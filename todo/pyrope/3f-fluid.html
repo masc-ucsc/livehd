@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>) and subtask B (per-stage token valids) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
+not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids) and subtask E (<code>fluid</code> lowering with a combinational handshake) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
 day and marks every rule below as TBD. Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -96,9 +96,39 @@ per site. Opt-out is the lambda attribute <code>validcheck=false</code>; Verilog
 <code>../fluid/examples/rtl/fflop.v</code> (no Fflop cell lowering). The attribute is spelled <code>retry</code>; the
 Fflop pin keeps its name.</td></tr>
 <tr><td>Q7</td><td>Tuple valid, side signals (2026-11-28)</td><td>A whole-tuple write sets one valid shared by its
-fields. Plain (non-fluid) inputs and outputs of a <code>fluid</code> are allowed as side signals that never abort.</td></tr>
+fields. Plain (non-fluid) inputs and outputs of a <code>fluid</code> are allowed as side signals that never abort.
+<em>Status (E review, 2026-11-28): the side-signal half is deferred, not dropped. The pinned grammar has no spelling for
+it (a port takes only <code>...</code>, <code>ref</code> or <code>reg</code>, and a port attribute <code>p:T::[…]</code>
+does not parse), so until one lands with the parser re-pin (L) every data port is a token and only
+<code>Clock</code>/<code>Reset</code>/<code>Clear</code> ports (also through a type alias) are side signals. For a fluid
+tuple output, "written" means the whole tuple, or every field the stage writes by a field path.</em></td></tr>
 <tr><td>Q8</td><td>Arrays and loop registers (2026-11-28)</td><td><code>= nil</code> arrays keep no per-entry valid. A
 <code>reg</code> declared inside a loop body gets its own valid per instance.</td></tr>
+<tr><td>Q9</td><td>Valid and retry never depend on each other (owner ruling 2026-11-28)</td><td>On a port the two
+bits are independent: any combination is legal, and retry may be asserted with no token present (as
+<code>!ready</code>; a full fluid flop does it). So a <code>mod</code> that issues a request stalls on
+<code>valid and retry</code>, never on retry alone. Inside an inferred stage the two wires of a port never depend on
+each other: an output's valid leaves out its own retry, and an input's retry leaves out its own valid
+(<code>in.retry = abort or not read</code>, where the input's own missing valid is not an abort cause). finc:
+<code>a_retry = r_retry</code>. fadd: <code>a_retry = !b_valid || s_retry</code>,
+<code>b_retry = !a_valid || s_retry</code>, <code>s_valid = a_valid &amp;&amp; b_valid</code>. Chosen over
+<code>abort or not read</code> with the own valid kept (what E emits today, and the hand-written
+<code>../fluid/examples/rtl/join_test.v</code>) and over <code>in.valid and (…)</code>; all three agree whenever the
+input is valid. Subtask M.</td></tr>
+<tr><td>Q10</td><td>What a lambda may instantiate (2026-11-28)</td><td><code>comb</code>: only <code>comb</code>.
+<code>pipe</code>: only <code>comb</code>. <code>fluid</code>: <code>comb</code>, <code>pipe</code> (through
+<code>stage[N]</code>, under R7) and <code>fluid</code>; a <code>mod</code> call in a fluid body is a compile error.
+<code>mod</code>: any kind. Every data argument of a <code>fluid</code> call is an explicit <code>fluid</code> variable or
+port (<code>Clock</code>, <code>Reset</code> and <code>Clear</code> are exempt), and its result is bound with
+<code>fluid</code>.</td></tr>
+<tr><td>Q11</td><td>Raw fluid block (2026-11-28)</td><td>The override for Q10 is a lambda attribute in the family of
+<code>timecheck</code> and <code>validcheck</code>: <code>fluid f::[fluidcheck=false](…)</code>. The ports stay fluid, so
+callers see an ordinary fluid block. The body is raw: nothing is inferred and nothing waits, it follows the
+<code>mod</code> rules for fluid values (tests <code>.[valid]</code>, drives <code>.[retry]</code> and the output
+<code>.[valid]</code>), and it may instantiate a <code>mod</code> or a unit read from Verilog. A <code>try</code> block is an
+error there, the invalid-read check still applies, and keeping the protocol is the author's job. Rejected: an
+override at the call site inside an inferred stage (the compiler would have to guess whether the instance freezes
+when the stage aborts).</td></tr>
 </table>
 
 <h3 id="model">The model in one place</h3>
@@ -115,43 +145,6 @@ valid or a register it owns holds a valid token.</p>
 <h2>Part 1 — LiveHD</h2>
 <h3>Subtasks — pending</h3>
 <ul class="subtasks">
-<li><strong>E — <code>fluid</code> lowering with a combinational handshake (R2, R6).</strong>
-  <ul>
-  <li>Each fluid port lowers to payload plus <code>_valid</code> and <code>_retry</code> (port naming to be fixed
-  with the Verilog writer).</li>
-  <li>The Liam rules give the handshake from where ports are read and written: a stage aborts when it reads an
-  invalid fluid input or writes a retried fluid output; an aborted stage changes nothing; an input is retried
-  when it is valid and was not consumed. See <a href="#liam">the equations</a>.</li>
-  <li><code>.[valid]</code> and <code>.[retry]</code> test without aborting; <code>.[fire]</code> is <code>valid and !retry</code>.
-  <code>try { } else { }</code> scopes the abort. An explicit <code>x.[retry] = true</code> looks at a token
-  without consuming it (the old <code>keep</code>, which stays an ordinary name).</li>
-  <li>Register and memory writes inside a stage are suppressed when the stage aborts.</li>
-  <li>Failing examples:<pre><code>// finc.prp: one input, the handshake passes straight through
-fluid finc(a:U8) -&gt; (r:U9) {
-  r = a + 1
-}
-
-// fadd.prp: a join. The stage fires only when both inputs are valid
-// and the output is not retried; otherwise both inputs are held.
-fluid fadd(a:U8, b:U8) -&gt; (s:U9) {
-  s = a + b
-}</code></pre><pre><code>module finc(input  [7:0] a, input  a_valid, output a_retry,
-            output [8:0] r, output r_valid, input  r_retry);
-  assign r       = a + 1;
-  assign r_valid = a_valid;
-  assign a_retry = a_valid &amp;&amp; r_retry;
-endmodule
-
-module fadd(input  [7:0] a, input  a_valid, output a_retry,
-            input  [7:0] b, input  b_valid, output b_retry,
-            output [8:0] s, output s_valid, input  s_retry);
-  wire abort = !a_valid || !b_valid || s_retry;
-  assign s       = a + b;
-  assign s_valid = !abort;
-  assign a_retry = a_valid &amp;&amp; abort;
-  assign b_retry = b_valid &amp;&amp; abort;
-endmodule</code></pre></li>
-  </ul></li>
 <li><strong>F — Fluid <code>stage</code> (R6).</strong>
   <ul>
   <li><code>stage</code> on a fluid value inserts a retry-aware register. The <code>Fflop</code> cell already
@@ -210,11 +203,118 @@ fluid bad(a:U16, b:U16) -&gt; (p:U32) {
   <li>Automatic credit buffering for a <code>pipe</code> in a fluid path (R7 option C).</li>
   <li>A per-token hook for selective kills (R3 option B).</li>
   </ul></li>
+<li><strong>L — Call rules and raw fluid blocks (Q10, Q11).</strong> Part of the fluid lowering (E).
+  <ul>
+  <li>Re-pin the parser first: <code>tree-sitter-pyrope</code> <code>d24e832a838c0e6b8d606771ea296ef22fd59884</code>,
+  integrity <code>sha256-RzqUN0OTVB8f8HtK0TeBZJNQADGXnNRQv39359ODYc4=</code> (both archive blocks of
+  <code>MODULE.bazel</code>). Before it, the hand-written parser read <code>fluid f::[attr](…)</code> and
+  <code>fluid f&lt;T&gt;(…)</code> as declarations; no node kind changed.</li>
+  <li><code>fluidcheck</code>: accept <code>true</code>/<code>false</code> on a <code>fluid</code> lambda only (an error on
+  <code>comb</code>, <code>pipe</code>, <code>mod</code>, and for any other value). With <code>false</code>, lower the ports as
+  for any fluid lambda and the body with the <code>mod</code> rules: no inferred valid or retry, no abort, explicit
+  <code>.[retry]</code> and <code>.[valid]</code> writes, <code>try</code> rejected.</li>
+  <li>Example that must lower (the reference, chapter "Raw fluid blocks"):<pre><code>fluid div_ip::[fluidcheck=false](req:DivReq) -&gt; (resp:DivResp) {
+  const m = ext_div(start=req.[valid], a=req.a, b=req.b, pop=!resp.[retry])   // any mod
+
+  req.[retry]  = !m.ready
+  resp         = (q=m.q, tag=m.tag)
+  resp.[valid] = m.done
+}</code></pre></li>
+  <li>E already
+  enforces the Q10 call rules (<code>fluid-calls-mod</code>, whose hint names <code>fluidcheck=false</code> and the
+  <code>mod</code>-level glue, and <code>fluid-call-arg</code>); the re-pin and <code>fluidcheck</code> remain.</li>
+  </ul></li>
+<li><strong>M — Input retry without its own valid (Q9, owner ruling 2026-11-28).</strong> A small follow-up to E.
+  <ul>
+  <li>For each input, leave its own "read and not valid" term out of the abort that feeds its retry, as E already
+  leaves an output's own retry out of its valid: <code>i.[retry] = abort_without_i or not read_i</code>. Nothing else
+  moves: the stage commit, the register enables and the output valids keep the full abort, and the behavior is the
+  same whenever the input is valid.</li>
+  <li>Goldens: <code>equiv/finc.v</code> becomes <code>assign a_retry = r_retry;</code>. <code>equiv/fadd.v</code> becomes
+  <code>assign a_retry = !b_valid || s_retry;</code> and <code>assign b_retry = !a_valid || s_retry;</code>
+  (<code>s_valid</code> stays <code>a_valid &amp;&amp; b_valid</code>).</li>
+  <li>The reference already states the rule (06d "The fluid rules": the equations, the two-wire paragraph, the
+  <code>finc</code> comment; the <code>fadd</code> module under Lowering). It says LiveHD still keeps the term in the
+  status box of 06d and in a row of 15-tbd: drop both when this lands, with the "Deviations" sentence of E.</li>
+  </ul></li>
 </ul>
-<p>Suggested order: K, then A, C, B, D, then E to G, with H measured after B and again after F.</p>
+<p>Suggested order: K, then A, C, B, D, then E to G (with L and M inside E), with H measured after B and again after F.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>E — <code>fluid</code> lowering with a combinational handshake (R2, R6) (2026-11-28).</strong>
+  A <code>fluid</code> lambda is desugared on the prpparse AST before it lowers (<code>inou/prp/prp2lnast_fluid.cpp</code>,
+  <code>Prp2lnast::desugar_fluid</code>, run per construct after the type-alias expansion) into an ordinary body plus
+  the handshake attributes, and then lowers as a <code>mod</code> whose tree carries the new <code>Lnast::is_fluid()</code>
+  flag (pushed by <code>push_streamed_destination</code>, copied by template specialization, compile-cache meta flag 32
+  with the compact magic bumped to <code>lhd.cln11</code>, and the <code>"fluid"</code> key of the <code>ln:</code> manifest).
+  The desugar sets a read flag <code>___fl&lt;k&gt;_r&lt;i&gt; = true</code> before every statement that reads a fluid input or
+  a fluid call result (an <code>elif</code> condition under the negation of the earlier ones), a write flag after every
+  write of a fluid output, expands each <code>try</code> into scope <em>k</em> (its flags, <code>___fl&lt;k&gt;_abort</code>,
+  the restore of the <code>mut</code>s and registers it wrote, and the <code>else</code> under the abort), rewrites
+  <code>x.[retry] = c</code> / <code>o.[valid] = c</code> into override flags, and appends the equations of the
+  <a href="#liam">design notes</a> as <code>o.[valid] = …</code> and <code>i.[retry] = …</code>. Isolation: the stage commit
+  is assigned once to <code>mut ___fl0_commit</code> and tolg ANDs it into every register enable and empty-register valid
+  (<code>Tolg::fluid_go</code>); a memory write runs under a commit <code>wire</code>. upass.tolg mints one
+  <code>&lt;root&gt;_valid</code>/<code>&lt;root&gt;_retry</code> pair per top-level data port in <code>setup_io_impl</code>
+  (<code>fluid_roots</code>; never in io_meta, like the minted clock, so call arity and result shapes are unchanged;
+  Clock/Reset/Clear ports are side signals; a tuple port is one transaction, Q7), binds <code>.[valid]</code> of a fluid
+  input and <code>.[retry]</code> of a fluid output to them, drives the minted outputs from the attribute writes
+  (<code>finalize_fluid</code>), and wires a fluid callee in <code>lower_func_call</code>: an argument that is a fluid input
+  or a fluid call result hands its token over (its valid drives the callee, the callee's retry is its retry); any
+  other argument (a <code>fluid mut</code> of a <code>mod</code>, whose valid joins the A demand through
+  <code>fluid_call_arg_names</code>) presents its valid and exposes <code>x.[retry]</code>; each output root is a fluid
+  result with <code>r.[valid]</code>, <code>r.[fire]</code> and <code>r.[retry] = c</code> (always accepted when never written).
+  Rules (codes): comb/pipe may not call a fluid (<code>fluid-call-from-comb</code>/<code>-pipe</code>), a fluid may not call
+  a mod (<code>fluid-calls-mod</code>, Q10), a fluid call is unconditional (<code>fluid-call-conditional</code>), a data
+  argument is an explicit fluid name (<code>fluid-call-arg</code>, Q10), <code>fluid-port-collision</code>,
+  <code>fluid-handshake-self</code>/<code>-write</code>, <code>fluid-token-shared</code>, <code>fluid-input-write</code>,
+  <code>fluid-try-output</code>/<code>-rewrite</code>/<code>-reg</code>, <code>fluid-output-timing</code>,
+  <code>fluid-mut-in-fluid</code>, <code>fluid-plain-stage</code>, <code>fluid-attr-not-fluid</code>,
+  <code>try-outside-fluid</code> (replaces K's try-not-implemented). Tests: <code>equiv/finc</code> and
+  <code>equiv/fadd</code> (the page pairs, LEC proven and Yosys agrees), <code>sim/fluid_try_else</code>,
+  <code>sim/fluid_retry_peek</code>, <code>sim/fluid_from_mod</code> (random valid/retry, a scoreboard in the mod, a
+  callee holding one operation in an empty register), groups <code>prp-errors-fluid-calls</code> and
+  <code>prp-errors-fluid-rules</code>, <code>prp-errors-try-outside-fluid</code>. Deviations: the page's goldens
+  disagreed with each other, so both follow the rules as implemented: <code>i.[retry] = abort or not read</code> (Q9,
+  so finc's <code>a_retry</code> is <code>!a_valid || r_retry</code>, not <code>r_retry</code>) and an output's valid
+  excludes its own retry (fadd's <code>s_valid</code> is <code>a_valid &amp;&amp; b_valid</code>; see Semantic cleanups).
+  Q7's plain data side signals have no spelling: the reference says every port of a fluid lambda is a token, so only
+  Clock/Reset/Clear are side signals (a producer that ties <code>_valid</code> high and ignores <code>_retry</code> gives
+  the same circuit; see the Q7 status in the Decisions table).
+  <em>Review fixes (2026-11-28).</em> An output's valid takes its own retry as false everywhere: the desugar emits
+  <code>___fl&lt;k&gt;_ax&lt;j&gt;</code> (scope k's abort with output j's retry false; a flag set in the else arm of try e
+  carries the suffix <code>e&lt;e&gt;</code> and is replaced by the else arm's own condition) and drops, from a write's commit,
+  the terms of an else arm that commit excludes, so composing the docs' <code>one2two</code> with <code>finc</code> (or two
+  outputs of one callee into one stage) has no structural valid/retry loop. A memory write keeps
+  <code>if ___fl&lt;k&gt;_go</code>, which tolg (<code>lower_if</code>, <code>fluid_mem_gate_</code>) applies to the cell's
+  write enable only; the memory (<code>Mem_info::fluid_gated</code>) forwards nothing in the cell and its same-cycle reads
+  replay the writes in logic under their path condition, so a payload never waits on the stage's retry; a memory or
+  array written in a <code>try</code> may not be read after it (<code>fluid-try-mem-read</code>), which also lets a
+  <code>mut</code> array drop the go wrap. Every <code>fluid</code> binding leaves a marker <code>mut ___flb_&lt;name&gt;</code>
+  (<code>= name</code> for a call result, <code>= true</code> for a <code>fluid mut</code>): tolg's <code>lower_store</code>
+  records it (no hardware), <code>check_fluid_calls_bound</code> rejects a fluid call whose result is not bound with
+  <code>fluid</code> (<code>fluid-call-unbound</code>: <code>const r = f(x)</code>, <code>o = f(x)</code>, an inline call, in a
+  mod or a fluid), and <code>lower_func_call</code> checks each data argument by the callee port it binds (named or
+  positional: <code>fluid-call-arg</code>; a <code>fluid mut</code> handed to two calls is <code>fluid-token-shared</code>).
+  The marker also keeps an unread result alive; <code>x.[retry] = c</code> is a DCE keepalive and upass.attributes no
+  longer records it (so <code>fluid-retry-twice</code> is reached). A destructured call (<code>fluid (o1, o2) = f(x)</code>,
+  <code>(p1=o1, …)</code>) gives each output its own token inside a fluid; <code>t.[retry]</code> on a multi-output binding
+  is <code>fluid-multi-output</code>, <code>t.o1.[retry]</code> works in a mod. An unread result in a fluid body is retried
+  (held) and a minted input retry nothing drove defaults to 1 (hold). A direct pipe call in a fluid is
+  <code>fluid-pipe-call</code>. Overrides keep isolation (<code>o.[valid]</code> ANDs the commit, <code>i.[retry]</code> ORs
+  the abort; <code>fluid-valid-override-else</code>). A tuple output is written when the whole tuple, or every field it
+  writes by a field path, is. tolg ignores the inferred retry of a Clock/Reset/Clear port spelled through a type alias;
+  a <code>wire</code> is not restored by a try. New tests: <code>sim/fluid_try_compose</code>,
+  <code>sim/fluid_mem_forward</code>, <code>sim/fluid_multi_out</code>, <code>sim/fluid_multi_relay</code>,
+  <code>sim/fluid_override_iso</code>, <code>sim/fluid_tuple_partial</code>, <code>sim/fluid_unread_result</code>,
+  <code>sim/fluid_side_ports</code>, and error fixtures for every new or untested code in the fluid-calls/fluid-rules
+  groups (<code>fluid-no-body</code> was unreachable and is gone).
+  Not done: subtask L (parser re-pin to <code>d24e832</code>, <code>fluidcheck=false</code> raw
+  blocks, Q11); the mod-side protocol checks (ignored request retry, <code>.[fire]</code> guard, stable payload); a
+  <code>fluid mut</code> inside a fluid body (needs F); fluid lambda types; a whole-tuple register written inside a
+  <code>try</code> hits the existing <code>unsupported-whole-tuple</code> limit of a conditional tuple-register copy;
+  the Pyrope writer prints a fluid unit as the desugared <code>mod</code> (its handshake attributes included).</li>
 <li><strong>B — Per-stage valid for conditional calls (R1) (2026-11-28).</strong>
   The path condition of a call or of a statement-level <code>if</code> is the valid of the token it starts, and it now
   travels with the stage registers. All of it is in <code>upass/tolg/upass_tolg.cpp</code>. Tolg marks <em>path glue</em>
@@ -561,6 +661,76 @@ also in the Pyrope reference and has a test.</p>
 <li><strong>B: a path condition never depends on how it is indexed.</strong> <code>if c[i]</code> in a loop over array
   lanes reads <code>c[i]</code> at the stage of the values it writes, like <code>if c</code> (it read the current
   cycle). Docs: 06b-instantiation. Test: <code>sim/stage_if_loop</code>.</li>
+<li><strong>E: an output's valid never depends on its own retry.</strong> <code>o.[valid] = written and no
+  abort of the stage other than o's own retry</code> (the page's draft read <code>written and not abort</code>). A retried
+  output stays presented and does not move; the fire (<code>valid and !retry</code>) is unchanged, two outputs of a
+  stage still see each other's retry, and composed fluid blocks never close a valid → retry → valid combinational loop
+  (with the draft, <code>finc</code> feeding <code>fadd</code> loops through <code>r_valid</code>/<code>a_retry</code>). The review (2026-11-28) made it hold everywhere: the
+  own retry is false also inside the abort of a <code>try</code> whose <code>else</code> arm runs instead (with only the
+  direct term dropped, <code>one2two</code>'s <code>o1_valid</code> read <code>o1_retry</code> through that abort, and
+  <code>one2two</code> feeding <code>finc</code> looped). Docs: 06d-fluid "The fluid rules", "Lowering". Tests:
+  <code>equiv/fadd</code>, <code>sim/fluid_try_else</code> (its o1 assertion changed to <code>o1_valid == v</code>),
+  <code>sim/fluid_try_compose</code>, <code>sim/fluid_multi_relay</code>.</li>
+<li><strong>E: what a fluid stage reads is decided per statement.</strong> A statement reads every fluid input its
+  expressions name where it runs; an <code>if</code>/<code>elif</code> chain reads a condition only where the earlier ones
+  are false; an <code>if</code> or <code>match</code> used as an expression reads all its arms (an <code>if</code> statement
+  consumes selectively); attribute reads never read the payload; a fluid input cannot be assigned. Docs: 06d-fluid.
+  Tests: <code>errors/fluid_input_write</code>, <code>sim/fluid_retry_peek</code>.</li>
+<li><strong>E: a stage cannot read the handshake half it computes</strong> (<code>in.[retry]</code>, <code>out.[valid]</code>,
+  <code>.[fire]</code> of its own ports), nor write the producer's half; <code>x.[retry]</code>/<code>x.[fire]</code> of a value
+  that is not fluid is an error instead of folding to nil. Docs: 06d-fluid. Tests: <code>errors/fluid_handshake_self</code>,
+  <code>fluid_handshake_write</code>, <code>fluid_attr_not_fluid</code>.</li>
+<li><strong>E: a fluid call is unconditional and a token has one consumer.</strong> The instance always exists and the
+  handshake says when a token moves; inside a fluid body an argument is handed over whole (a fluid input or another
+  call's result), never also read. Docs: 06d-fluid "Calling fluid blocks". Tests: <code>errors/fluid_call_conditional</code>,
+  <code>fluid_token_shared</code>, <code>fluid_call_arg_plain</code>.</li>
+<li><strong>E: <code>try</code> is valid only inside a <code>fluid</code> lambda</strong> (<code>try-outside-fluid</code>), and
+  restores what it wrote when it aborts; since a register reads its flop value, a register or output written in a
+  <code>try</code> may not also be written before it in the same stage. Docs: 06d-fluid "try blocks". Tests:
+  <code>errors/try_outside_fluid</code>, <code>fluid_try_rewrite</code>, <code>fluid_try_output</code>.</li>
+<li><strong>E: a fluid output has no landing cycle</strong> (it lowers as <code>@[]</code>; <code>@[N]</code> is
+  <code>fluid-output-timing</code>), and a plain <code>stage[N]</code> inside a fluid body is an error until F and G land
+  (it would drop a retried token). Docs: 06d-fluid. Tests: <code>errors/fluid_output_timing</code>,
+  <code>fluid_plain_stage</code>.</li>
+<li><strong>E (review): the handshake overrides keep isolation.</strong> <code>o.[valid] = c</code> replaced the whole
+  inferred valid, so an aborted stage (or one whose input was not valid) could present a token built from a stale
+  payload; <code>x.[retry] = false</code> consumed a token while the stage aborted. Now the override holds only where the
+  stage completes (<code>o.[valid]</code> is ANDed with the commit, with o's own retry false; an input override is ORed
+  with the abort), and an output's valid is not overridden inside an <code>else</code> arm
+  (<code>fluid-valid-override-else</code>). Docs: 06d-fluid "Holding a transaction". Tests:
+  <code>sim/fluid_override_iso</code>, <code>errors/fluid_valid_override_else</code>.</li>
+<li><strong>E (review): a fluid call result is bound with <code>fluid</code>, and a data argument is checked by the port it
+  binds.</strong> <code>const r = f(x)</code>, <code>o = f(x)</code> and an inline call compiled and silently dropped the
+  callee's handshake (inside a fluid body tokens were lost or invented; in a mod the request was tied always-valid);
+  they are now <code>fluid-call-unbound</code>, also across files. A data argument passed by name (<code>f(a=x)</code>) is
+  held to the same rule as a positional one (<code>fluid-call-arg</code>), and a <code>fluid mut</code> handed to two calls
+  is <code>fluid-token-shared</code> in a mod as in a fluid. Docs: 06d-fluid "Calling fluid blocks", "Protocol checks".
+  Tests: <code>errors/fluid_call_unbound</code>, <code>fluid_call_unbound_mod</code>, <code>fluid_call_arg_named</code>,
+  <code>fluid_call_arg_named_fluid</code>, <code>fluid_token_shared_mod</code>.</li>
+<li><strong>E (review): each output of a fluid call is its own token.</strong> Inside a fluid body a callee with several
+  outputs is bound one name per output (<code>fluid (o1, o2) = f(x)</code>; a single name was rejected with an error about
+  compiler text, now <code>fluid-multi-output</code>); in a mod <code>t.o1.[retry] = c</code> (dropped before) and the retry
+  of an output nobody reads (dropped before, so a token left through it) are honoured. Docs: 06d-fluid "Calling fluid
+  blocks". Tests: <code>sim/fluid_multi_out</code>, <code>sim/fluid_multi_relay</code>, <code>errors/fluid_multi_output</code>.</li>
+<li><strong>E (review): an unread fluid call result is held, not dropped.</strong> A call whose result the stage never
+  reads was removed as dead code and its argument's retry tied to 0 (every token consumed and lost); the instance now
+  stays, the result is retried, and a minted input retry nothing drives defaults to 1. In a mod a response whose retry
+  is never written is still always accepted. Docs: 06d-fluid "The fluid rules". Test: <code>sim/fluid_unread_result</code>.</li>
+<li><strong>E (review): a memory read after a write in the same fluid stage forwards under the write's path
+  condition</strong>; the stage commit gates only the physical write enable. With the commit in the forwarded value a
+  payload depended on its own stage's retry (a loop with a decode that holds a token by its payload). A memory or array
+  written inside a <code>try</code> is not read after it in the same stage (<code>fluid-try-mem-read</code>). Docs: 06d-fluid
+  "State in a fluid block", "try blocks". Tests: <code>sim/fluid_mem_forward</code>, <code>errors/fluid_try_mem_read</code>.</li>
+<li><strong>E (review): a tuple output is written when all of it is</strong> (decision Q7): by a whole-tuple write or by
+  writes of every field the stage writes by a field path; a field written only on some paths no longer sends a token
+  with an undefined field. Docs: 06d-fluid "The fluid rules". Test: <code>sim/fluid_tuple_partial</code>.</li>
+<li><strong>E (review): a direct <code>pipe</code> call inside a fluid body is an error</strong> (<code>fluid-pipe-call</code>):
+  its result landed a cycle later under the current token's valid. The <code>stage[N]</code> path is F/G. Docs: 06d-fluid
+  "Storage is explicit". Test: <code>errors/fluid_pipe_call</code>.</li>
+<li><strong>E (review): side signals and wires.</strong> A <code>Clock</code>/<code>Reset</code>/<code>Clear</code> port spelled
+  through a type alias is a side signal like the plain spelling (it failed with an error about generated code), and a
+  <code>wire</code> written in a <code>try</code> is not restored (that added a second driver). Docs: 06d-fluid "Lowering",
+  "try blocks". Test: <code>sim/fluid_side_ports</code>.</li>
 </ul>
 
 <h2>Part 2 — lhdsuite Pyrope edits (benchmark and test suite)</h2>
@@ -706,6 +876,10 @@ Lowercase <code>clear</code> stays an ordinary name and a legal named argument.<
 <code>x.[retry] = true</code>, <code>x.[fire]</code> and <code>f(req, clear=kill)</code>.</p>
 <p>Not added: <code>keep</code>. It is used as an ordinary name in LiveHD tests and in lhdsuite, and
 <code>x.[retry] = true</code> says the same thing.</p>
+<p>Second commit, <code>d24e832</code> (2026-11-28, pushed): the hand-written parser now accepts generics and
+<code>::[attrs]</code> on a <code>fluid</code> lambda, as the tree-sitter grammar already did
+(<code>fluid f::[fluidcheck=false](…)</code>, <code>fluid f&lt;T&gt;(…)</code>). A <code>fluid</code> declaration is unchanged. No
+grammar, node or keyword change; LiveHD still pins <code>eec336c</code> (subtask L).</p>
 <p>LiveHD side, done 2026-11-28 (subtask K, see landed): the <code>MODULE.bazel</code> pin and the reader. Files touched in the
 grammar repository: <code>grammar.js</code>, <code>src/</code> (generated parser, scanner),
 <code>queries/highlights.scm</code>, <code>test/corpus/try_statement.txt</code>,
@@ -721,8 +895,17 @@ grammar repository: <code>grammar.js</code>, <code>src/</code> (generated parser
 <li><strong>Fluid values in a <code>mod</code>.</strong> The reference says a <code>mod</code> never waits: it
 tests <code>.[valid]</code> or <code>.[fire]</code> and drives <code>.[retry]</code> itself, and only <code>fluid</code> bodies
 infer the handshake. This reading of R2 was not asked.</li>
-<li><strong>Spelling of a fluid stage.</strong> The reference uses <code>fluid stage[1] t = a</code>, which the
-grammar already accepts; R6 left the spelling open.</li>
+<li><strong>Fork into a join with no storage (found in review, not asked).</strong> A stage with two fluid outputs
+makes each valid depend on the other's retry (atomicity). A join fed directly by both makes each retry depend on the
+other's valid. Composed combinationally that is a loop (<code>x.valid</code> = … <code>and x.valid</code>) whatever
+the form of the input retry (Q9). It needs a diagnostic that asks for one tuple output (one transaction) or a
+<code>fluid stage</code> on the path, rather than a generic combinational-loop report.</li>
+<li><strong>Side signals against Q10.</strong> Q7 allows plain inputs and outputs on a <code>fluid</code> as side
+signals that never abort. The reference (chapter Lowering) says every data port of a <code>fluid</code> is a token and
+only <code>Clock</code>, <code>Reset</code> and <code>Clear</code> are side signals, there is no spelling for a plain
+port, and Q10 says every data argument of a <code>fluid</code> call is a fluid variable or port. Asked 2026-11-28.</li>
+<li><strong>Spelling of a fluid stage.</strong> The reference now uses <code>fluid stage[N] t = a</code>, in
+<code>mod</code> and in <code>fluid</code>; R6 had left the spelling open.</li>
 <li><strong>Bare <code>reg x:T</code>.</strong> boom4 has about 1,676 register declarations with no initializer.
 Checked 2026-11-28 (subtask A): the reference says every <code>reg</code> needs an initializer and never equates the
 bare form with <code>= nil</code>. LiveHD keeps its old meaning, the raw register (no reset, <code>.[valid]</code>
@@ -733,8 +916,9 @@ does) or held (as it does under reset)? (Clear on an <code>async=true</code> reg
 Q3.)</li>
 <li><strong>Explicit retry.</strong> Liam infers retry. The reference keeps an explicit
 <code>x.[retry] = cond</code> as an override, as it does for valid; confirm.</li>
-<li><strong><code>pipe</code> calls from <code>fluid</code>.</strong> Today a <code>pipe</code> call is legal only
-inside <code>mod</code>. R7 assumes a fluid body may call one.</li>
+<li><strong><code>pipe</code> calls from <code>fluid</code>.</strong> Settled by the reference (Q10): a fluid body
+calls a <code>pipe</code> through <code>stage[N]</code>, under R7. LiveHD still accepts a <code>pipe</code> call only inside
+<code>mod</code>.</li>
 </ul>
 
 <h2>Docs (updated 2026-11-27, with TBD markers)</h2>
@@ -769,8 +953,8 @@ pressure.</li>
 <li><strong>Isolation.</strong> An aborted stage consumes nothing, produces nothing, changes nothing.</li>
 </ul>
 <pre><code>abort     = (some input read and not valid) or (some output written and retried)
-out.valid = written and not abort
-in.retry  = in.valid and (abort or not read)
+out.valid = written and not abort   (out's own retry does not count as an abort)
+in.retry  = abort or not read       (in's own missing valid does not count as an abort, Q9)
 reg write = written and not abort</code></pre>
 <p>The thesis says valid/stop; the group uses valid/retry because the fluid flop registers the retry
 (<code>dinRetry</code> is the registered <code>shadowValid</code>), so it never chains combinationally across

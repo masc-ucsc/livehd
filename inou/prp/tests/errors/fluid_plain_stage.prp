@@ -1,0 +1,13 @@
+/*
+:name: fluid_plain_stage
+:type: error
+:error: a plain .stage\[N\]. inside a .fluid. lambda is not supported yet
+:help: fluid stage
+*/
+// 3f-fluid E: a plain `stage[N]` in a fluid body cannot hold a token the next
+// stage retries; until fluid storage (F) and the pipe-in-fluid check (G) land
+// it is an error, never a silent token loss.
+pub fluid fluid_plain_stage(a:U8) -> (r:U8) {
+  stage[1] t = a  // locate_error_here
+  r = t
+}

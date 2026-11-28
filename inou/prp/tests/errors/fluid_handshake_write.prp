@@ -1,0 +1,11 @@
+/*
+:name: fluid_handshake_write
+:type: error
+:error: cannot be written: for the fluid input
+:help: to hold the token
+*/
+// 3f-fluid E: writing the producer's half of a fluid input.
+pub fluid fluid_handshake_write(a:U8) -> (r:U8) {
+  a.[valid] = true  // locate_error_here
+  r = a
+}

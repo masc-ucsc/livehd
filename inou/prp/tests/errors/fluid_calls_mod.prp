@@ -1,0 +1,15 @@
+/*
+:name: fluid_calls_mod
+:type: error
+:tolg: 1
+:error: a .fluid. may call .comb., .pipe. and .fluid. only
+:help: make the callee
+*/
+// 3f-fluid E: a fluid instantiates a mod.
+mod m1(a:U8) -> (r:U8@[0]) {
+  r = a
+}
+
+pub fluid fluid_calls_mod(a:U8) -> (r:U8) {
+  r = m1(a)  // locate_error_here
+}

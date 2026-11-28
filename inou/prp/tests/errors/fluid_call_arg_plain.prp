@@ -1,0 +1,16 @@
+/*
+:name: fluid_call_arg_plain
+:type: error
+:error: is not a .fluid. variable: every data argument of a fluid call
+:help: fluid mut
+*/
+// 3f-fluid E (decision Q10): a data argument of a fluid call is an explicit
+// `fluid` variable or port; a plain input of a mod has no valid to present.
+fluid finc(a:U8) -> (r:U9) {
+  r = a + 1
+}
+
+pub mod fluid_call_arg_plain(x:U8) -> (o:U9@[0]) {
+  fluid s = finc(x)  // locate_error_here
+  o = if s.[valid] { s } else { 0 }
+}

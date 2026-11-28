@@ -1,0 +1,40 @@
+/*
+:name: fluid_tuple_partial
+:type: simulation
+*/
+// 3f-fluid E (decision Q7, Semantic cleanups): a tuple output is one token,
+// written when the whole tuple is or when every field it ever writes by a field
+// path is. `r` writes q only under c, so r is valid only then (it used to be
+// valid with an undefined q); `s` writes both fields on every path.
+pub fluid fluid_tuple_partial(a:(x:U8, y:U8), c:Bool) -> (r:(p:U8, q:U8), s:(p:U8, q:U8)) {
+  r.p = a.x
+  if c {
+    r.q = a.y
+    s.p = 1
+    s.q = a.x
+  } else {
+    s.q = 3
+    s.p = a.y
+  }
+}
+
+test fluid_tuple_partial.route {
+  mut dut = fluid_tuple_partial
+  tick 16 {
+    const va = clock != 5
+    const c  = clock#[0] == 1
+    const rr = clock#[1] == 1
+    const rs = clock#[2] == 1
+    dut.a.x     = clock
+    dut.a.y     = clock + 1
+    dut.c       = c
+    dut.a_valid = va
+    dut.c_valid = true
+    dut.r_retry = rr
+    dut.s_retry = rs
+    step
+    assert(dut.r_valid == (va and c and not rs), "r: both fields written only under c")
+    assert(dut.s_valid == (va and not rr), "s: written on every path")
+    assert(dut.r_valid implies (dut.r.p == clock and dut.r.q == clock + 1), "r payload")
+  }
+}

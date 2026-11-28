@@ -1,0 +1,39 @@
+/*
+:name: fluid_try_else
+:type: simulation
+*/
+// 3f-fluid E: `try` scopes the abort of a fluid stage (docs 06d "try blocks").
+// The token goes to o1 when o1 takes it, else to o2; when both push back the
+// stage aborts and inp is held. An output's valid never reads its own retry
+// (o1 stays presented while o1 is retried), so exactly one output fires per
+// consumed token.
+pub fluid fluid_try_else(inp:U8) -> (o1:U8, o2:U8) {
+  try {
+    o1 = inp                 // first choice
+  } else {
+    o2 = inp                 // taken when inp is valid but o1 is retried
+  }
+}
+
+test fluid_try_else.route {
+  mut dut = fluid_try_else
+  tick 16 {
+    const v  = clock != 1 and clock != 9
+    const r1 = clock#[1] == 1
+    const r2 = clock#[2] == 1
+    dut.inp       = clock + 3
+    dut.inp_valid = v
+    dut.o1_retry  = r1
+    dut.o2_retry  = r2
+    step
+    assert(dut.o1_valid == v, "o1 presented whenever a token is (its valid never reads its own retry, even through the else arm)")
+    assert(dut.o2_valid == (v and r1), "o2 presented when o1 is retried")
+    assert(dut.inp_retry == (not v or (r1 and r2)), "inp retried unless a token is taken (Q9: with no token too)")
+    const f1 = dut.o1_valid and not r1
+    const f2 = dut.o2_valid and not r2
+    assert(not (f1 and f2), "a token moves through one output")
+    assert((v and not dut.inp_retry) == (f1 or f2), "a consumed token comes out")
+    assert(f1 implies dut.o1 == clock + 3, "o1 payload")
+    assert(f2 implies dut.o2 == clock + 3, "o2 payload")
+  }
+}

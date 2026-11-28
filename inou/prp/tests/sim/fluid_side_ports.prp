@@ -1,0 +1,63 @@
+/*
+:name: fluid_side_ports
+:type: simulation
+*/
+// 3f-fluid E: a Clock port spelled through a type alias is a side signal like
+// `c:Clock` (both passes now classify it alike; the desugar used to give it a
+// handshake tolg never minted), and a `wire` written inside a `try` is not
+// restored when the try aborts (it has no state, so restoring it added a
+// second driver).
+type MyClk = Clock
+
+fluid areg(c:MyClk, a:U8) -> (r:U9) {
+  reg q:U8 = 0
+  q = a                        // updates only when the stage completes
+  r = q + 1
+}
+
+fluid wtry(a:U8) -> (r:U8) {
+  wire w:U8
+  try {
+    w = a ^ 1
+    r = w
+  }
+}
+
+pub mod fluid_side_ports(v:Bool, d:U8, busy:Bool) -> (x:U9@[0], fx:Bool@[0], y:U8@[0], fy:Bool@[0]) {
+  fluid mut a:U8 = nil
+  if v { a = d }
+  fluid s = areg(a=a)          // the Clock is bound by type
+  s.[retry] = busy
+  fx = s.[fire]
+  x  = if s.[valid] { s } else { 0 }
+
+  fluid mut b:U8 = nil
+  if v { b = d }
+  fluid t = wtry(b)
+  t.[retry] = busy
+  fy = t.[fire]
+  y  = if t.[fire] { t } else { 0 }
+}
+
+test fluid_side_ports.route {
+  mut dut = fluid_side_ports
+  mut last:U8 = 0
+  tick 16 {
+    const v    = clock != 3
+    const busy = clock == 7
+    dut.reset = clock == 0
+    dut.v     = v
+    dut.d     = clock + 2
+    dut.busy  = busy
+    step
+    if clock != 0 {
+      assert(dut.fx == (v and not busy), "areg fires with its token")
+      // after the edge: q took a (clock + 2) when the stage completed, and kept
+      // the last completed token when it aborted (busy)
+      assert(v implies dut.x == (if busy { last + 1 } else { clock + 3 }), "areg's register updates only with a completed stage")
+      assert(dut.fy == (v and not busy), "wtry fires with its token")
+      assert(dut.fy implies dut.y == ((clock + 2) ^ 1), "wtry payload")
+    }
+    if clock != 0 and v and not busy { last = clock + 2 }
+  }
+}

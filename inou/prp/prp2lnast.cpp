@@ -868,7 +868,8 @@ void Prp2lnast::check_writes_in_scope(const Lnast_nid& scope_stmts, std::vector<
         auto name = std::string(lnast->get_name(c0));
         check_shadowing(c, name);
         scope_stack[lvl].insert(name);
-      } else if (!c0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(c0)) && !c1.is_invalid() && lnast->get_name(c1) == "valid") {
+      } else if (!c0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(c0)) && !c1.is_invalid()
+                 && (lnast->get_name(c1) == "valid" || lnast->get_name(c1) == "retry")) {
         // 3f-fluid A: `x.[valid] = c` (or `t.f.[valid] = c`) writes a variable,
         // so it must be declared like the target of any other write.
         const auto target = lnast->get_name(c0);
@@ -2064,6 +2065,7 @@ void Prp2lnast::process_description() {
       h.stmt->parent = h.list;
     }
     pending_hoists_.clear();
+    desugar_fluid(c_ast);  // 3f-fluid E: `fluid` lambdas become ordinary bodies plus the handshake
     prpparse::link_parents(c_ast);
     for (prpparse::Ast* pre : top_prelude_) {
       prpparse::link_parents(pre);
@@ -2096,7 +2098,7 @@ void Prp2lnast::finalize_current_lnast() {
 }
 
 void Prp2lnast::push_streamed_destination(std::string_view name, std::string_view kind, bool timecheck_off, bool validcheck_off,
-                                          std::string_view lg_name) {
+                                          std::string_view lg_name, bool fluid) {
   destination_stack_.push_back(Destination_state{.lnast                  = std::move(lnast),
                                                  .builder                = std::move(builder),
                                                  .read_sites             = std::move(read_sites_),
@@ -2113,6 +2115,7 @@ void Prp2lnast::push_streamed_destination(std::string_view name, std::string_vie
   // Verilog-origin (user ruling 2026-09-28 (22)).
   lnast->set_skip_timecheck(timecheck_off);
   lnast->set_skip_validcheck(validcheck_off);
+  lnast->set_fluid(fluid);  // 3f-fluid E: a desugared `fluid` lambda (lowers as a mod)
   if (!lg_name.empty()) {
     lnast->set_lg_name(lg_name);
   }
@@ -4287,9 +4290,12 @@ bool Prp2lnast::lower_valid_write(TSNode lv, const Lnast_node& value) {
       }
     }
   }
-  if (names.size() != 1 || get_text(names.front()) != "valid") {
+  // `retry` (3f-fluid E): the back pressure of a fluid value, written the same
+  // way (`tok.[retry] = true` holds a token; tolg binds it to the handshake).
+  if (names.size() != 1 || (get_text(names.front()) != "valid" && get_text(names.front()) != "retry")) {
     return false;
   }
+  const std::string attr_name(get_text(names.front()));
   // The target: a variable, or a field path of one (`t.f.[valid] = c`).
   std::string      target;
   std::string_view at(ts_node_type(arg));
@@ -4311,12 +4317,12 @@ bool Prp2lnast::lower_valid_write(TSNode lv, const Lnast_node& value) {
     report_error(arg,
                  "valid-write-target",
                  "syntax",
-                 "`.[valid] = ...` needs a variable (or a field of one) on its left-hand side",
-                 "write `x.[valid] = cond` with `x` a declared variable");
+                 std::format("`.[{}] = ...` needs a variable (or a field of one) on its left-hand side", attr_name),
+                 std::format("write `x.[{}] = cond` with `x` a declared variable", attr_name));
   }
   auto idx = builder.add_child(Lnast_ntype::create_attr_set());
   lnast->add_child(idx, Lnast_node::create_ref(target));
-  lnast->add_child(idx, Lnast_node::create_const("valid"));
+  lnast->add_child(idx, Lnast_node::create_const(attr_name));
   lnast->add_child(idx, value);
   return true;
 }
@@ -6492,12 +6498,21 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     std::tie(stages_min, stages_max) = parse_pipe_depth(func_type_node);
     kind                             = "pipe";
   }
+  // 3f-fluid E: a `fluid` lambda lowers as a `mod` whose body desugar_fluid
+  // already rewrote (the read/write flags and the handshake attributes); the
+  // tree carries the fluid flag, so tolg mints its valid/retry ports and wires
+  // its call sites. Only a named definition streams into its own unit.
+  bool is_fluid_kind = false;
   if (kind.starts_with("fluid")) {
-    // A fluid func_def has no consumer downstream (func_extract, the runner and
-    // tolg skip the kind), so the lambda and every call to it used to vanish
-    // with 0 errors. Rejected until subtask E lowers the handshake (normally
-    // already reported by reject_unlowered_type_words before lowering).
-    reject_fluid(func_type_node, /*lambda=*/true);
+    is_fluid_kind = true;
+    kind          = "mod";
+    if (!hoist_name.empty() || ts_node_is_null(name_node)) {
+      report_error(func_type_node,
+                   "fluid-anonymous",
+                   "unsupported",
+                   "a `fluid` lambda must be a named definition of its own (not a tuple field or an anonymous value)",
+                   "define it at the top level: `fluid f(a:U8) -> (r:U8) { … }`, and call it by name");
+    }
   }
 
   // `::[lg="name"]` — explicit lgraph/module-name override (todo/pyrope/2f-lg).
@@ -6620,7 +6635,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
                    "anonymous lambdas cannot be exported");
     }
     // Normalize the fluid kind text ("fluid …" variants) to the bare kind.
-    std::string_view pub_kind = kind.size() >= 5 && kind.substr(0, 5) == "fluid" ? "fluid" : kind;
+    std::string_view pub_kind = kind;  // a fluid lambda already reads "mod" (3f-fluid E)
     lnast->add_pub(canonical_escaped_ident(trim(get_text(name_node))), pub_kind, mint_src(name_node), lg_value);
   }
   // The `lg` rename is pub-only: a non-pub (file-local) unit has no stable
@@ -6792,7 +6807,8 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
                               kind,
                               timecheck_off || lnast->get_skip_timecheck(),
                               validcheck_off || lnast->get_skip_validcheck(),
-                              is_pub ? lg_value : std::string_view{});
+                              is_pub ? lg_value : std::string_view{},
+                              is_fluid_kind);
     // The streamed destination has no enclosing func_def node from which the
     // source mapper can inherit the declaration span.  Seed its root so that
     // synthesized io/declaration nodes still map back to this function.
@@ -7151,6 +7167,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     }
     flush();
   };
+  fluid_signature_ = is_fluid_kind;  // 3f-fluid E: emit_arg_assign's output-cycle rule
   if (!ts_node_is_null(fdef)) {
     TSNode inp = child_by_field(fdef, "input");
     if (!ts_node_is_null(inp)) {
@@ -9174,13 +9191,14 @@ void Prp2lnast::process_spawn_statement(TSNode n) {
 // lambdas and declarations with E and F. Those subtasks replace these calls.
 void Prp2lnast::process_try_statement(TSNode n) {
   // `try { … } [else { … }]` (try_statement: code, else_code) is the abort
-  // scope of a fluid body. Lowering only the block would drop the atomicity
-  // (and the else block) silently.
+  // scope of a fluid stage (3f-fluid E): desugar_fluid expands every `try` of a
+  // `fluid` body before it lowers, so one that reaches here sits in a comb,
+  // pipe, mod or test, where nothing can abort.
   report_error(n,
-               "try-not-implemented",
-               "unsupported",
-               "`try` blocks are not implemented yet (the abort scope of a `fluid` body lands with fluid lowering)",
-               "write the statements without `try` for now; `try` has a meaning only inside a `fluid` lambda");
+               "try-outside-fluid",
+               "type",
+               "`try` is only valid inside a `fluid` lambda (it scopes the abort of a fluid stage, and nothing else aborts)",
+               "write the statements without `try`, or make the lambda `fluid`");
 }
 
 void Prp2lnast::reject_fluid(TSNode anchor, bool lambda) const {
@@ -9216,7 +9234,16 @@ void Prp2lnast::reject_unlowered_type_words(const prpparse::Ast* root) const {
     if (a->kind == prpparse::Kind::fluid_lambda) {
       reject_fluid(TSNode{a, prp_buf.get()}, /*lambda=*/true);
     }
+    // 3f-fluid E: a fluid lambda DEFINITION (a lambda with a body) lowers; a
+    // fluid lambda TYPE (a port, a field, an alias, a return) still has none.
+    const bool definition
+        = a->kind == prpparse::Kind::lambda && std::any_of(a->kids.begin(), a->kids.end(), [](const prpparse::Ast* k) {
+            return k->field == prpparse::Field::f_code;
+          });
     for (auto it = a->kids.rbegin(); it != a->kids.rend(); ++it) {
+      if (definition && (*it)->field == prpparse::Field::f_func_type) {
+        continue;
+      }
       stack.push_back(*it);  // reversed: the first offending node in source order wins
     }
   }
@@ -9440,7 +9467,7 @@ Lnast_node Prp2lnast::expr_to_node(TSNode n) {
         "test_statement",
         // still parsed by the pinned grammar; its dispatch is the `spawn-removed` error
         "spawn_statement",
-        // dispatches to the `try-not-implemented` error until fluid lowering lands
+        // dispatches to the `try-outside-fluid` error (desugar_fluid expands every try of a fluid body)
         "try_statement",
         "impl_statement",
         "scope_statement",
@@ -11403,8 +11430,17 @@ void Prp2lnast::emit_arg_assign(const Lnast_nid& tuple_parent, TSNode typed_iden
     // (an untyped *actual* into such a port is the call-site error instead).
     // The deleted check was `(is_mod || is_pipe) && !has_type && arg_name !=
     // "self"` → "lambda-needs-types".
+    if (is_mod && is_io_output && fluid_signature_ && !ts_node_is_null(timing)) {
+      // 3f-fluid E (docs 06d): a fluid output is latency-insensitive; retry can
+      // delay any token, so it has no landing cycle (it lowers as `@[]`).
+      report_error(timing,
+                   "fluid-output-timing",
+                   "type",
+                   std::format("fluid output '{}' declares a landing cycle: a fluid value is latency-insensitive", arg_name),
+                   "drop the `@[...]`; express latency bounds as fluid attributes when needed");
+    }
     if (is_mod && is_io_output) {
-      if (ts_node_is_null(timing)) {
+      if (ts_node_is_null(timing) && !fluid_signature_) {
         report_error(
             id,
             "mod-output-needs-cycle",

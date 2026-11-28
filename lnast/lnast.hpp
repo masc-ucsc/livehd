@@ -436,6 +436,13 @@ private:
   // Verilog-origin unit never gets the check either (see is_validcheck_off).
   // Persisted by the compile cache and the ln: manifest.
   bool                                             skip_validcheck_ = false;
+  // 3f-fluid E: this unit is a `fluid` lambda. prp2lnast desugars its body into
+  // ordinary statements plus the handshake attributes (`x.[valid]`,
+  // `x.[retry]`); it lowers like a `mod` (lambda kind "mod") whose GraphIO
+  // tolg extends with one `<port>_valid`/`<port>_retry` pair per top-level data
+  // port (never in io_meta, so call arity and result shape are unchanged).
+  // Persisted by the compile cache and the ln: manifest.
+  bool                                             fluid_           = false;
   // DCE mark-only mode: dead statement class-indices for the CURRENT body
   // (see is_dce_dead above). In-memory only — lg-only flows drop the LNAST
   // after tolg, and any body swap invalidates the ids.
@@ -831,7 +838,12 @@ public:
   // is_validcheck_off() also holds for every Verilog-origin unit.
   bool get_skip_validcheck() const noexcept { return skip_validcheck_; }
   void set_skip_validcheck(bool t) noexcept { skip_validcheck_ = t; }
-  bool is_validcheck_off() const noexcept { return verilog_origin_ || skip_validcheck_; }
+  // A fluid unit's payloads are don't-care wherever its handshake valid is
+  // false, so the invalid-read check never applies to it (3f-fluid E).
+  bool is_validcheck_off() const noexcept { return verilog_origin_ || skip_validcheck_ || fluid_; }
+  // ── 3f-fluid E: a `fluid` lambda (see fluid_)
+  bool is_fluid() const noexcept { return fluid_; }
+  void set_fluid(bool f) noexcept { fluid_ = f; }
 
   // ── external (blackbox) modules instantiated by this unit ─────────────────
   // Stamped by inou.slang for slang UninstantiatedDef instances

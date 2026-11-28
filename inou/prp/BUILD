@@ -324,23 +324,61 @@ _ERR_MERGED = {
         "clear_pin_no_reset",
         "clear_pin_no_reset_memory",
     ],
-    # 3f-fluid subtask K: Prp2lnast::process_try_statement, reached as a plain
-    # statement, as the last item of a code block, and inside a comb's single if.
-    "try-not-implemented": [
-        "try_block_value_not_implemented",
-        "try_in_if_not_implemented",
-        "try_not_implemented",
+    # 3f-fluid E: Prp2lnast::process_try_statement, reached outside a fluid
+    # lambda as a plain statement, as the last item of a code block, and inside
+    # a comb's single if (desugar_fluid expands every try of a fluid body).
+    "try-outside-fluid": [
+        "try_block_value_outside_fluid",
+        "try_in_if_outside_fluid",
+        "try_outside_fluid",
     ],
-    # 3f-fluid subtask K: Prp2lnast::reject_fluid (lambda, lambda type, and the
-    # declaration prefix with and without an initializer).
+    # 3f-fluid subtask K: Prp2lnast::reject_fluid for what still has no
+    # lowering: a fluid lambda TYPE and the `fluid stage` declaration (F).
     "fluid-not-implemented": [
-        "fluid_lambda_not_implemented",
         "fluid_lambda_type_field_not_implemented",
         "fluid_lambda_type_param_not_implemented",
         "fluid_lambda_type_return_not_implemented",
-        "fluid_mut_not_implemented",
         "fluid_stage_not_implemented",
         "fluid_type_alias_not_implemented",
+    ],
+    # 3f-fluid E: who may call a fluid (upass.tolg lower_func_call: comb and pipe
+    # may not) and the generated handshake port names (prp2lnast).
+    "fluid-calls": [
+        "fluid_anonymous",
+        "fluid_call_arg_named",
+        "fluid_call_arg_named_fluid",
+        "fluid_call_from_comb",
+        "fluid_call_from_pipe",
+        "fluid_call_unbound",
+        "fluid_call_unbound_mod",
+        "fluid_multi_output",
+        "fluid_pipe_call",
+        "fluid_port_collision",
+        "fluid_retry_twice",
+        "fluid_token_shared_mod",
+    ],
+    # 3f-fluid E: the other rules of a fluid body and of a fluid call
+    # (prp2lnast_fluid.cpp, upass.tolg).
+    "fluid-rules": [
+        "fluid_attr_not_fluid",
+        "fluid_call_arg",
+        "fluid_call_arg_plain",
+        "fluid_call_conditional",
+        "fluid_calls_mod",
+        "fluid_decl_not_call",
+        "fluid_handshake_self",
+        "fluid_handshake_write",
+        "fluid_input_write",
+        "fluid_mut_in_fluid",
+        "fluid_output_timing",
+        "fluid_plain_stage",
+        "fluid_port_modifier",
+        "fluid_token_shared",
+        "fluid_try_mem_read",
+        "fluid_try_output",
+        "fluid_try_reg",
+        "fluid_try_rewrite",
+        "fluid_valid_override_else",
     ],
 }
 

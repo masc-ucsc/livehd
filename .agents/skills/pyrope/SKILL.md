@@ -31,8 +31,9 @@ simulation, proof and placement workflows, see the [LiveHD skill](../livehd/SKIL
   words are capitalized (`U8`, `S4`, `Bool`, `Clock`, `Reset`, `Clear`); clocks and
   resets bind by TYPE, not by name. A flush is a `Clear` (`clr:Clear`, or
   `child(clear=flush)`): it acts as a reset on the registers and memories below
-  it (`clear_pin=false` opts one out). `try` and `fluid` parse but do not lower
-  yet (`try-not-implemented`, `fluid-not-implemented`): do not emit them.
+  it (`clear_pin=false` opts one out). `fluid` lambdas lower (every data port
+  gets `<port>_valid`/`<port>_retry`; `try` only inside a `fluid`), but
+  `fluid stage[N]` does not lower yet: do not emit it.
 * `match` is parallel and exclusive, not priority (use `if/elif` for
   priority). `@[N]` checks a cycle, `stage[N]` inserts flops. Outputs are named
   and assigned; `return X` does not exist.

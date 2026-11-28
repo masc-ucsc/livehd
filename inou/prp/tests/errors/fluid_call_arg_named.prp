@@ -1,0 +1,17 @@
+/*
+:name: fluid_call_arg_named
+:type: error
+:tolg: 1
+:error: is not a .fluid. variable
+:help: fluid mut
+*/
+// 3f-fluid E (decision Q10): a data argument passed by name is still a data
+// argument; only Clock, Reset and Clear ports take side signals.
+fluid finc(a:U8) -> (r:U9) {
+  r = a + 1
+}
+
+pub mod fluid_call_arg_named(x:U8) -> (o:U9@[0]) {
+  fluid s = finc(a=x)  // locate_error_here
+  o = s
+}

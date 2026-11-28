@@ -1,0 +1,29 @@
+/*
+:name: fluid_unread_result
+:type: simulation
+*/
+// 3f-fluid E: a fluid call result the stage never reads is retried (held),
+// so the token handed to the callee is not consumed: it used to be dropped
+// (the call was removed as dead code and the input's retry tied to 0).
+fluid inc(a:U8) -> (r:U8) {
+  wrap r = a + 1
+}
+
+pub fluid fluid_unread_result(a:U8, c:U8) -> (r:U8) {
+  fluid p = inc(a)             // never read
+  r = c
+}
+
+test fluid_unread_result.route {
+  mut dut = fluid_unread_result
+  tick 8 {
+    dut.a       = clock
+    dut.c       = clock + 1
+    dut.a_valid = true
+    dut.c_valid = clock != 4
+    dut.r_retry = clock == 6
+    step
+    assert(dut.a_retry, "a is never consumed")
+    assert(dut.r_valid == (clock != 4), "r passes c")
+  }
+}

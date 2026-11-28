@@ -1,0 +1,16 @@
+/*
+:name: fluid_valid_override_else
+:type: error
+:error: inside the .else. of a .try.
+:help: override the valid before
+*/
+// 3f-fluid E: an output's valid never depends on its own retry; an else arm
+// runs when its try aborts, which may be because that output is retried.
+pub fluid fluid_valid_override_else(a:U8) -> (o1:U8, o2:U8) {
+  try {
+    o1 = a
+  } else {
+    o2 = a
+    o1.[valid] = false  // locate_error_here
+  }
+}

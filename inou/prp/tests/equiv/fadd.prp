@@ -1,0 +1,13 @@
+/*
+:name: fadd
+:type: equiv
+*/
+// 3f-fluid E (R2, R6), the task-page pair: a join. The stage completes only
+// when both inputs are valid and the output is not retried; otherwise neither
+// input is consumed (an input that arrived early is held by its producer).
+// `s.[valid]` never depends on `s.[retry]` (3f-fluid semantic cleanup: an
+// output's valid excludes its own retry, so composed fluid blocks never close a
+// valid -> retry -> valid loop); the token moves when `s_valid && !s_retry`.
+pub fluid fadd(a:U8, b:U8) -> (s:U9) {
+  s = a + b
+}

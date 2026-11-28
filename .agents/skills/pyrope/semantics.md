@@ -121,7 +121,7 @@ is the final judge. Check each edit with `lhd` using the [CLI reference](../live
 | `pipe[N]` | Fixed latency `N > 0`: every output lands exactly N cycles after its inputs; **never** a comb input→output path. A feedback `reg` is state (adds no latency); an unconditionally-written feedforward `reg` is a pipeline stage counted in N. A conditional write ⇒ state register. |
 | `pipe[A..=B]` / bare `pipe` | Latency range / fully flexible; the **caller** picks via `stage[N]`. `pipe` calls are only legal inside `mod`. |
 | `mod` | No constraints (Mealy, Moore, orchestrator). **Every output declares its landing cycle at the interface**: `-> (x:U8@[2], y:U8@[0])`. `@[0]` = comb feedthrough (legal in `mod`, forbidden in `pipe`); `@[]` = unconstrained opt-out; omitting `@[...]` is a compile error. |
-| `fluid` | Transactional valid/retry handshakes. (TBD: parses, but `lhd` reports `fluid-not-implemented`; no lowering.) |
+| `fluid` | Transactional valid/retry handshakes inferred from the body (Liam rules); each data port `p` gets `p_valid`/`p_retry` ports. `fluid stage[N]` storage is still TBD. |
 
 ```pyrope
 comb add(a:U8, b:U8) -> (r:U9) { r = a + b }
@@ -873,10 +873,15 @@ Valid spec Pyrope that LiveHD does not lower yet (the `pyrope/15-tbd/` doc
 chapter is the authoritative list).
 Do not generate these unless explicitly asked:
 
-* `fluid` lambdas, `fluid` lambda types (`f:fluid(a:U8) -> (b:U8)`), `fluid`
-  declarations (`fluid stage[1] t = a`) and valid-retry handshakes:
-  `fluid-not-implemented`.
-* `try { … } else { … }` blocks (the fluid abort scope): `try-not-implemented`.
+* `fluid` lambda types (`f:fluid(a:U8) -> (b:U8)`) and fluid storage
+  (`fluid stage[1] t = a`): `fluid-not-implemented`; a plain `stage[N]` or a
+  `fluid mut` inside a `fluid` body (`fluid-plain-stage`,
+  `fluid-mut-in-fluid`), and a direct `pipe` call inside a `fluid` body
+  (`fluid-pipe-call`). `fluid` lambdas themselves lower (3f-fluid E), and
+  `try { … } else { … }` is valid only inside one (`try-outside-fluid`).
+  Bind every fluid call result with `fluid` (`fluid r = f(x)`, one name per
+  output for several outputs: `fluid (o1, o2) = f(x)`); `const r = f(x)` or an
+  inline call is `fluid-call-unbound`.
 * The verification **temporal library** — `past(x, n)`, `rose(x [, w])`,
   `fell`, `stable`, `changed`, `eventually(x, w)`, `always(x, w)`. Cycle
   arguments are **positional** (there is no `f[N](x)` bracket form in this

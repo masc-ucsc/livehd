@@ -1,0 +1,13 @@
+/*
+:name: fluid_anonymous
+:type: error
+:error: must be a named definition of its own
+:help: define it at the top level
+*/
+// 3f-fluid E: a fluid lambda is a named definition of its own (a fluid
+// unit with minted handshake ports), not a tuple field.
+const obj = (const k = 3, fluid m(x:U8) -> (y:U8) { y = x })  // locate_error_here
+
+pub mod fluid_anonymous(a:U8) -> (o:U8@[0]) {
+  o = a + obj.k
+}

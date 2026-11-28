@@ -1,0 +1,14 @@
+/*
+:name: try_in_if_outside_fluid
+:type: error
+:error: is only valid inside a .fluid. lambda
+*/
+// 3f-fluid E: a `try` nested in the single `if` of a one-output comb (the
+// statement-style body) is an error outside a `fluid` lambda.
+pub comb try_in_if_outside_fluid(a:U8, c:Bool) -> (o:U8) {
+  if c {
+    try { o = a }  // locate_error_here
+  } else {
+    o = 0
+  }
+}

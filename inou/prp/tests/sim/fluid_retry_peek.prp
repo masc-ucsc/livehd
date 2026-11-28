@@ -1,0 +1,41 @@
+/*
+:name: fluid_retry_peek
+:type: simulation
+*/
+// 3f-fluid E: an explicit `tok.[retry] = true` looks at a token without
+// consuming it (docs 06d "Holding a transaction"). An odd token is held for
+// two cycles (the stage completes, so `held` counts), then forwarded; an
+// even token passes at once. When `out` is retried the stage aborts: the
+// token is held and `held` does not move (isolation).
+pub fluid fluid_retry_peek(tok:U8) -> (out:U8) {
+  reg held:U2 = 0
+  if tok#[0] == 1 and held != 2 {
+    tok.[retry] = true         // looked at, not consumed
+    wrap held += 1
+  } else {
+    out  = tok
+    held = 0
+  }
+}
+
+test fluid_retry_peek.hold {
+  mut dut = fluid_retry_peek
+  tick 7 {
+    dut.reset     = clock == 0
+    dut.tok       = if clock < 4 { 3 } else { 4 }
+    dut.tok_valid = clock != 0
+    dut.out_retry = clock == 5
+    step
+    // Outputs read after the edge: `held` already counts this cycle's stage.
+    if clock == 1 or clock == 3 {
+      assert(dut.tok_retry and not dut.out_valid, "an odd token is looked at, not consumed")
+    }
+    if clock == 2 or clock == 4 or clock == 6 {
+      assert(not dut.tok_retry and dut.out_valid, "the token moves")
+      assert(dut.out == (if clock == 2 { 3 } else { 4 }), "payload")
+    }
+    if clock == 5 {
+      assert(dut.tok_retry and dut.out_valid, "a retried output holds the token and stays presented")
+    }
+  }
+}

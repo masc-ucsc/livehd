@@ -779,6 +779,41 @@ struct Io_setup {
   bool        clear_minted = false;
 };
 
+// ── 3f-fluid E: the handshake ports of a fluid unit ─────────────────────────
+// Every top-level DATA port of a `fluid` unit (a tuple port's leaves `req.op`
+// share the root `req`; Clock, Reset and Clear ports are side signals) carries
+// one transaction: an input root `r` gets the minted input `r_valid` and output
+// `r_retry`, an output root the reverse. The pair is never in io_meta, like the
+// minted clock/reset/clear, so call arity and result shape stay the source's.
+struct Fluid_roots {
+  std::vector<std::string> in;
+  std::vector<std::string> out;
+};
+[[nodiscard]] inline Fluid_roots fluid_roots(const Lnast& ln) {
+  Fluid_roots r;
+  const auto  add = [](std::vector<std::string>& v, std::string_view nm) {
+    if (nm.size() >= 2 && nm.front() == '`' && nm.back() == '`') {
+      nm = nm.substr(1, nm.size() - 2);
+    }
+    std::string root(nm.substr(0, nm.find('.')));
+    if (std::find(v.begin(), v.end(), root) == v.end()) {
+      v.push_back(std::move(root));
+    }
+  };
+  if (!ln.is_fluid()) {
+    return r;
+  }
+  for (const auto& e : ln.io_meta().inputs) {
+    if (e.sig == Io_sig::none && e.name != "__valid") {
+      add(r.in, e.name);
+    }
+  }
+  for (const auto& e : ln.io_meta().outputs) {
+    add(r.out, e.name);
+  }
+  return r;
+}
+
 // ── 3f-fluid A (R5): empty registers and the `.[valid]` demand ─────────────
 // A value's valid bit is hardware only when something READS it. The demand is
 // the set of names whose valid an `attr_get(…, 'valid')` reads, closed through
@@ -854,7 +889,10 @@ struct Valid_demand {
 // when the unit can produce an invalid value at all: a `nil` store, an
 // explicit valid write or a `.[valid]` read. Every other unit (almost all of
 // them) collects nothing more.
-[[nodiscard]] inline Valid_demand compute_valid_demand(const Lnast& lnast, bool checks = false) {
+// `extra` (3f-fluid E): names whose valid is read without a `.[valid]` (the
+// data arguments of a fluid call, whose valid drives the callee's `_valid`).
+[[nodiscard]] inline Valid_demand compute_valid_demand(const Lnast& lnast, bool checks = false,
+                                                       const std::vector<std::string>* extra = nullptr) {
   Valid_demand out;
   // Pass 1 (cheap): the `.[valid]` reads, as (result temp, read name). Almost
   // every unit has none, and then nothing else is collected.
@@ -897,6 +935,11 @@ struct Valid_demand {
     }
   };
   roots(lnast.get_root());
+  if (extra != nullptr) {
+    for (const auto& x : *extra) {
+      reads.emplace_back(std::string{}, x);
+    }
+  }
   nil_source          = nil_source || std::ranges::any_of(nil_stores, [&](std::string_view n) { return !wires.contains(n); });
   const bool want_chk = checks && (nil_source || !reads.empty());
   if (reads.empty() && !want_chk) {
@@ -1208,7 +1251,10 @@ public:
     // commit-point demand when the unit is checked (not Verilog-origin, no
     // `validcheck=false`) and can produce an invalid value at all.
     vld_check_on_ = lib_ != nullptr && !lnast_->is_validcheck_off();
-    vld_demand_   = compute_valid_demand(*lnast_, vld_check_on_);
+    {
+      const auto fluid_args = fluid_call_arg_names();  // 3f-fluid E: their valid drives a callee's `_valid`
+      vld_demand_           = compute_valid_demand(*lnast_, vld_check_on_, fluid_args.empty() ? nullptr : &fluid_args);
+    }
     for (auto c = lnast_->get_first_child(top); !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
       if (Lnast_ntype::is_stmts(lnast_->get_type(c))) {
         mark_default_only_prologue(c);
@@ -1265,6 +1311,7 @@ public:
       }
     }
     finalize_valid_checks();
+    finalize_fluid();  // 3f-fluid E: the minted handshake outputs
 
     // Outputs: connect each output's bound driver to its graph output sink. The
     // GraphIO carries the port widths cgen emits; fetch it so an unbounded
@@ -1989,6 +2036,10 @@ private:
       lower_valid_attr(dst, base);
       return;
     }
+    if ((attr_name == "retry" || attr_name == "fire") && !dst.is_invalid() && !base.is_invalid()) {
+      record(lnast_->get_name(dst), fluid_attr_read(nid, lnast_->get_name(base), attr_name), 1);  // 3f-fluid E
+      return;
+    }
     if (attr_name == "bits" || attr_name == "max" || attr_name == "min" || attr_name == "sign") {
       std::string_view base_name = base.is_invalid() ? std::string_view{} : lnast_->get_name(base);
       base_name                  = base_name.substr(0, base_name.find("___ssa_"));
@@ -2379,6 +2430,10 @@ private:
     }
     if (lnast_->get_name(key_n) == "valid") {
       lower_valid_write(nid, tgt, lnast_->get_sibling_next(key_n));  // 3f-fluid A: `x.[valid] = c`
+      return;
+    }
+    if (lnast_->get_name(key_n) == "retry") {
+      fluid_retry_write(nid, lnast_->get_name(tgt), lnast_->get_sibling_next(key_n));  // 3f-fluid E: `x.[retry] = c`
       return;
     }
     auto it = reg_info_.find(std::string(lnast_->get_name(tgt)));
@@ -2820,7 +2875,35 @@ private:
   // Wire each declared reg's din / enable / reset_pin / initial /
   // async / negreset after the whole body has been lowered (stores and attr
   // overrides arrive in any order relative to the declare).
+  // 3f-fluid E (Liam isolation): a register of a fluid unit updates only when
+  // its stage completes. The desugared body assigns the stage's commit once to
+  // `mut ___fl0_commit` (a DCE root), read here after the walk; reads in the
+  // body see the uncommitted values.
+  [[nodiscard]] Pin fluid_go() {
+    if (!lnast_->is_fluid() || !pin_map_.contains("___fl0_commit")) {
+      return {};
+    }
+    if (!fluid_go_pin_valid_) {
+      fluid_go_pin_       = nonzero1(resolve("___fl0_commit"));
+      fluid_go_pin_valid_ = true;
+    }
+    return fluid_go_pin_;
+  }
+  Pin  fluid_go_pin_;
+  bool fluid_go_pin_valid_ = false;
+
   void finalize_regs() {
+    if (const Pin fgo = fluid_go(); !fgo.is_invalid()) {
+      for (const auto& name : reg_order_) {
+        if (auto eit = pin_map_.find(en_key(name)); eit != pin_map_.end()) {
+          const auto en = eit->second;
+          if (en.is_const() && livehd::graph_util::const_of(en).is_known_false()) {
+            continue;  // never written
+          }
+          eit->second = en.is_const() && livehd::graph_util::const_of(en).is_known_true() ? fgo : and2(en, fgo);
+        }
+      }
+    }
     for (const auto& name : reg_order_) {
       auto& info = reg_info_.at(name);
       auto& flop = info.flop;
@@ -3462,6 +3545,17 @@ private:
     // Their original initializer stores remain in the marked LNAST for source
     // fidelity, but they must not mint hardware.
     if (comptime_array_names_.contains(lhs_text)) {
+      return;
+    }
+    if (lhs_text.starts_with("___flb_")) {
+      // 3f-fluid E: the desugar's marker of a `fluid` name (a fluid mut, or a
+      // fluid call result it reads). It builds no hardware.
+      auto v = std::string_view{lhs_text}.substr(7);
+      v      = v.substr(0, std::min(v.find('.'), v.find("___ssa_")));
+      fluid_marked_.insert(std::string(v));
+      if (Lnast_ntype::is_ref(lnast_->get_type(rhs))) {
+        mark_fluid_bound(lnast_->get_name(rhs));
+      }
       return;
     }
     if (!vld_demand_.empty()) {
@@ -4225,6 +4319,16 @@ private:
   // identity), so the common all-valid case mints nothing.
   [[nodiscard]] Pin valid_of_name(std::string_view name_in) {
     const std::string name{canon_io_name(name_in)};
+    // 3f-fluid E: a data input of a fluid unit is valid when its producer says
+    // so; a fluid call result when its callee does.
+    if (const auto r = fluid_port_root(name, /*want_in=*/true); !r.empty()) {
+      return g_->get_input_pin(r + "_valid");
+    }
+    if (!fluid_res_.empty()) {
+      if (const auto* res = fluid_result_of(name); res != nullptr) {
+        return res->valid;
+      }
+    }
     if (auto it = vld_root_.find(name); it != vld_root_.end()) {
       return vld_regs_.at(it->second).flop.create_driver_pin(0);
     }
@@ -4426,6 +4530,12 @@ private:
                       std::format("declare it `reg {}:T = nil` (with its reset) to make it an empty register", name));
       }
       return;  // a never-read empty register: no valid hardware
+    }
+    // 3f-fluid E: the valid of a fluid output is the minted `<root>_valid`
+    // (the desugared body writes it once, from the Liam rules).
+    if (const auto froot = fluid_port_root(name, /*want_in=*/false); !froot.empty()) {
+      fluid_out_drv_.insert_or_assign(froot + "_valid", fluid_value_pin(val_n));
+      return;
     }
     // A `const` is bound once, and an output's valid is not a value of this
     // unit (a fluid output's is, 3f-fluid B): neither may be written.
@@ -4814,6 +4924,15 @@ private:
       if (auto it = pin_map_.find(vdin_key(root)); it != pin_map_.end()) {
         din = it->second;
       }
+      if (const Pin fgo = fluid_go(); !fgo.is_invalid() && din != q) {
+        // 3f-fluid E: an aborted fluid stage neither fills nor empties it.
+        auto mux = make_node(Ntype_op::Mux);
+        livehd::graph_util::setup_sink_pid(mux, 0).connect_driver(fgo);
+        livehd::graph_util::setup_sink_pid(mux, 1).connect_driver(q);
+        livehd::graph_util::setup_sink_pid(mux, 2).connect_driver(din);
+        din = mux.create_driver_pin(0);
+        set_ubits(din, 1);
+      }
       // 3f-fluid D (R3/R5): a clear empties the register like reset does (its
       // payload keeps no reset). On an `async=true` register the clear stays
       // synchronous (decision Q3): `din = clear ? 0 : din`, `enable |= clear`.
@@ -5072,6 +5191,10 @@ private:
     // {0, 0} => none. The replay runs once every consumer of the dout is wired.
     std::vector<std::pair<int, int>> rd_replay;
     int64_t                          wensize = 1;  // the chunk count forward_mem_read splits a chunked write by
+    // 3f-fluid E: a write port's cell enable carries its fluid stage commit
+    // (lower_if, fluid_mem_gate_) that its forwarding must not: the cell
+    // forwards nothing and same-cycle reads replay the writes in logic.
+    bool                             fluid_gated = false;
     // Per WHOLE-array read (`x = mem`, and every rolled-loop body that reads the
     // array), in program order. The cell's read_all output is the COMMITTED
     // contents -- it has no collision-matrix row -- so each read takes it
@@ -7221,6 +7344,14 @@ private:
     livehd::graph_util::setup_sink_pid(mi.node, static_cast<hhds::Port_id>(base + 0)).connect_driver(addr);  // addr
     livehd::graph_util::setup_sink_pid(mi.node, static_cast<hhds::Port_id>(base + 3)).connect_driver(din);   // din
     auto en = path_en.is_invalid() ? en_const(true) : path_en;
+    if (!fluid_mem_gate_.empty() && !mi.is_array) {
+      // 3f-fluid E: the stage commit gates the cell's enable; the forwarding
+      // (Wr_site::en, replayed in logic by forward_mem_read) keeps path_en.
+      for (const auto& g : fluid_mem_gate_) {
+        en = and2(en, g);
+      }
+      mi.fluid_gated = true;
+    }
     if (chunk >= 0) {
       en = shl1_by(en, chunk);  // per-chunk write enable: bit `chunk` = path_cond
     }
@@ -8353,9 +8484,9 @@ private:
           int undef_upto = 0;
           // A partial write's old-value read reads the committed entry: the
           // writes it must see are replayed by forward_mem_read.
-          const auto row_order = mi.is_array                         ? Mem_info::Mem_order::program
-                                 : mi.rd_is_rmw[static_cast<size_t>(r)] ? Mem_info::Mem_order::old
-                                                                        : ordering;
+          const auto row_order  = mi.is_array                                              ? Mem_info::Mem_order::program
+                                  : mi.rd_is_rmw[static_cast<size_t>(r)] || mi.fluid_gated ? Mem_info::Mem_order::old
+                                                                                           : ordering;
           switch (row_order) {
             case Mem_info::Mem_order::program: fwd_upto = mi.rd_wr_before[static_cast<size_t>(r)]; break;
             case Mem_info::Mem_order::fwd    : fwd_upto = mi.n_user_wr; break;
@@ -8819,9 +8950,10 @@ private:
       if (replays) {
         for (int r = 0; r < n_rd; ++r) {
           const auto ri = static_cast<size_t>(r);
-          if (mi.rd_is_rmw[ri] || (mi.has_update && ordering == Mem_info::Mem_order::program)) {
+          const bool logic_fwd = mi.has_update || mi.fluid_gated;  // the cell forwards nothing
+          if (mi.rd_is_rmw[ri] || (logic_fwd && ordering == Mem_info::Mem_order::program)) {
             mi.rd_replay[ri] = {mi.rd_wr_before[ri], mi.rd_bulk_before[ri]};
-          } else if (mi.has_update && ordering == Mem_info::Mem_order::fwd) {
+          } else if (logic_fwd && ordering == Mem_info::Mem_order::fwd) {
             mi.rd_replay[ri] = {mi.n_user_wr, static_cast<int>(mi.bulk_sites.size())};
           }
         }
@@ -10424,6 +10556,43 @@ private:
         return;
       }
 
+      // 3f-fluid E (docs 06d "Calling fluid blocks"): `mod` and `fluid` may call
+      // a fluid; `comb` and `pipe` may not, and a `fluid` may not instantiate a
+      // `mod` (it has no handshake to wait on).
+      if (callee->is_fluid()) {
+        const auto ck = lnast_->get_lambda_kind();
+        if (ck == "comb" || ck.empty() || ck == "pipe") {
+          const bool is_pipe = ck == "pipe";
+          error_hint_at(nid,
+                        {is_pipe ? "fluid-call-from-pipe" : "fluid-call-from-comb", "type"},
+                        std::format("'{}' (a {}) calls the fluid '{}' -- only `mod` and `fluid` bodies may call a fluid lambda",
+                                    lnast_->get_top_module_name(),
+                                    is_pipe ? "pipe" : "comb",
+                                    callee_name),
+                        is_pipe ? "a pipe keeps an exact latency and never waits; call the fluid from a `mod` or a `fluid`"
+                                : "a comb has no handshake to wait on; call the fluid from a `mod` or a `fluid`");
+        }
+      } else if (lnast_->is_fluid() && kind == "pipe") {
+        // A pipe result lands N cycles later and its stage registers cannot
+        // hold a token the stage retries: called directly, the output would
+        // carry an earlier token's result under the current token's valid.
+        error_hint_at(nid,
+                      {"fluid-pipe-call", "unsupported"},
+                      std::format("the fluid '{}' calls the pipe '{}' directly: its result lands cycles later, outside the stage "
+                                  "that consumed the token",
+                                  lnast_->get_top_module_name(),
+                                  callee_name),
+                      "a pipe inside a fluid path goes through `stage[N]` (subtasks F, G); until then call it from a `mod`");
+      } else if (lnast_->is_fluid() && kind == "mod") {
+        error_hint_at(nid,
+                      {"fluid-calls-mod", "type"},
+                      std::format("the fluid '{}' instantiates the mod '{}' -- a `fluid` may call `comb`, `pipe` and `fluid` only",
+                                  lnast_->get_top_module_name(),
+                                  callee_name),
+                      "make the callee a `fluid` (it then waits on its tokens), declare this lambda a raw fluid block "
+                      "(`fluid f::[fluidcheck=false](…)`, TBD), or do the glue in a `mod` around both");
+      }
+
       // Only a `mod` may instantiate a pipe/mod callee (06-functions.md: `comb`
       // may not call a `pipe`/`mod`; pipe bodies use stage inference, not
       // instantiation). Without this gate a comb would silently grow a
@@ -10469,6 +10638,15 @@ private:
     // expose __valid in their GraphIO, so latch enables, properties, and any
     // descendants see the same guard that clocked state already receives.
     const Pin call_guard = effect_path_cond();
+    if (callee && callee->is_fluid() && !call_guard.is_invalid()) {
+      // 3f-fluid E: a fluid instance always exists; the handshake says when a
+      // token moves (docs 06d "Calling fluid blocks").
+      error_hint_at(nid,
+                    {"fluid-call-conditional", "type"},
+                    std::format("the call to the fluid '{}' is conditional: a fluid call must be unconditional", callee_name),
+                    "call it at the top level and set the request's valid with an `if` around its assignment "
+                    "(`fluid mut req:T = nil; if go { req = … }`)");
+    }
     auto      sub        = make_node(Ntype_op::Sub);
     sub.set_subnode(gio);
     last_lowered_sub_ = sub;
@@ -10561,6 +10739,7 @@ private:
     // read them (an idle memory port's enable may be bound after its clock,
     // positionally, or by a default).
     absl::flat_hash_map<std::string, Pin>           bound_pins;
+    absl::flat_hash_map<std::string, Lnast_nid>     bound_vals;          // 3f-fluid E: the actual of each bound input
     std::vector<std::tuple<std::string, Pin, bool>> const_clock_checks;  // (port, value, from_default)
     // A body-less lg: black box has no Clock/Reset types and its implicit
     // `clock`/`reset` are not in cio_lg: name them as a Verilog unit does.
@@ -10680,6 +10859,7 @@ private:
         return;
       }
       bound_pins[pname] = v.pin;
+      bound_vals[pname] = val;
       if (v.pin.is_const()) {
         const_clock_checks.emplace_back(pname, v.pin, false);
       } else {
@@ -10809,6 +10989,166 @@ private:
     for (const auto& [pname, value, from_default] : const_clock_checks) {
       check_const_clock_bind(nid, *gio, pname, value, callee.get(), bound_pins, from_default);
     }
+
+    // 3f-fluid E: the handshake of a fluid callee (its minted `<root>_valid` /
+    // `<root>_retry` ports, fluid_roots). An argument that is itself a fluid
+    // value of this unit (a fluid input, or another fluid call's result) hands
+    // its token over: its valid drives the callee and the callee's retry is its
+    // retry. Any other argument (a `fluid mut` of a mod) presents its valid
+    // (the path condition of its assignment) and exposes the callee's retry as
+    // `x.[retry]`. Each output root becomes a fluid result: `r.[valid]` is the
+    // callee's valid and `r.[retry] = c` drives the callee's retry (false when
+    // never written: always accepted).
+    absl::flat_hash_map<std::string, size_t> fluid_out_rec;  // callee output root -> fluid_res_ index
+    if (callee && callee->is_fluid()) {
+      const auto froots = fluid_roots(*callee);
+      for (const auto& r : froots.in) {
+        Lnast_nid   val;
+        std::string leaf_suffix;
+        if (const auto it = bound_vals.find(r); it != bound_vals.end()) {
+          val = it->second;
+        } else {
+          for (const auto& [pn, v] : bound_vals) {
+            if (pn.size() > r.size() && pn.starts_with(r) && pn[r.size()] == '.') {
+              val         = v;
+              leaf_suffix = pn.substr(r.size());
+              break;
+            }
+          }
+        }
+        if (!gio->has_input(r + "_valid") || !gio->has_output(r + "_retry")) {
+          error_hint_at(nid,
+                        {"fluid-stale-instance", "io"},
+                        std::format("the fluid '{}' has no handshake for its port `{}`", callee_full, r),
+                        "a compiler bug: delete the `--workdir` directory (its compile cache) and rebuild");
+        }
+        Pin  valid;
+        auto retry = sub.create_driver_pin(r + "_retry");
+        set_ubits(retry, 1);
+        if (!val.is_invalid() && Lnast_ntype::is_ref(lnast_->get_type(val))) {
+          std::string xname(lnast_->get_name(val));
+          if (!leaf_suffix.empty() && xname.ends_with(leaf_suffix)) {
+            xname = xname.substr(0, xname.size() - leaf_suffix.size());
+          }
+          if (const auto xr = fluid_port_root(xname, /*want_in=*/true); !xr.empty() && fluid_plain(xname) == xr) {
+            valid = g_->get_input_pin(xr + "_valid");
+            if (fluid_out_drv_.contains(xr + "_retry")) {
+              // Defensive: the desugar reports a token handed twice first.
+              error_hint_at(nid,
+                            {"fluid-token-shared", "type"},
+                            std::format("the fluid input `{}` is handed to two fluid calls", xr),
+                            "a token has one consumer");
+            }
+            fluid_out_drv_.insert_or_assign(xr + "_retry", retry);
+            fluid_in_handed_.insert(xr);
+          } else if (auto* res = fluid_result_of(xname); res != nullptr) {
+            valid = res->valid;
+            if (res->retry_set) {
+              error_hint_at(nid,
+                            {"fluid-token-shared", "type"},
+                            std::format("the fluid value `{}` already has a consumer", fluid_plain(xname)),
+                            "a token has one consumer");
+            }
+            res->retry_drv = retry;
+            res->retry_set = true;
+            res->retry_sink.connect_driver(retry);
+          } else {
+            // Decision Q10: a data argument is a fluid value -- inside a fluid
+            // body one of its fluid inputs or another fluid call's result, in a
+            // mod a `fluid`-declared name (its `___flb_` marker). Whether the
+            // argument is written by position or by name does not matter.
+            const auto plain = fluid_plain(xname);
+            if (lnast_->is_fluid()) {
+              error_hint_at(nid,
+                            {"fluid-call-arg", "type"},
+                            std::format("`{}` is not a fluid value of this stage: the data argument `{}` of the fluid '{}' is a "
+                                        "fluid input or the result of another fluid call",
+                                        plain,
+                                        r,
+                                        callee_name),
+                            "a value the stage computes reaches a fluid call through a `fluid stage` (subtask F)");
+            }
+            if (!has_fluid_marker(plain)) {
+              error_hint_at(
+                  nid,
+                  {"fluid-call-arg", "type"},
+                  std::format("`{}` is not a `fluid` variable: every data argument of a fluid call (here `{}` of '{}') "
+                              "is an explicit fluid variable or port",
+                              plain,
+                              r,
+                              callee_name),
+                  std::format("declare it `fluid mut {}:T = nil` and assign it under the condition that makes it valid", plain));
+            }
+            if (fluid_arg_by_name_.contains(plain)) {
+              error_hint_at(nid,
+                            {"fluid-token-shared", "type"},
+                            std::format("the fluid value `{}` is handed to two fluid calls", plain),
+                            "a token has one consumer: copy it into a second `fluid mut` under the same condition");
+            }
+            valid = valid_of_name(xname);
+            const Fluid_arg fa{valid, retry};
+            fluid_arg_by_name_.insert_or_assign(fluid_plain(xname), fa);
+            if (leaf_suffix.empty()) {
+              if (const auto pit = pin_map_.find(xname); pit != pin_map_.end()) {
+                fluid_arg_by_pin_.insert_or_assign(pit->second, fa);
+              }
+            }
+          }
+        } else if (!val.is_invalid()) {
+          error_hint_at(nid,
+                        {"fluid-call-arg", "type"},
+                        std::format("the data argument `{}` of the fluid '{}' is a constant, not a fluid variable", r, callee_name),
+                        "bind it to a `fluid mut` under the condition that makes it valid");
+        }
+        sub.create_sink_pin(r + "_valid").connect_driver(valid.is_invalid() ? en_const(true) : nonzero1(valid));
+      }
+      fluid_calls_.push_back(
+          Fluid_call{.nid = nid, .callee = std::string(callee_name), .first = fluid_res_.size(), .count = froots.out.size()});
+      for (const auto& r : froots.out) {
+        if (!gio->has_output(r + "_valid") || !gio->has_input(r + "_retry")) {
+          error_hint_at(nid,
+                        {"fluid-stale-instance", "io"},
+                        std::format("the fluid '{}' has no handshake for its output `{}`", callee_full, r),
+                        "a compiler bug: delete the `--workdir` directory (its compile cache) and rebuild");
+        }
+        Fluid_result res;
+        res.valid = sub.create_driver_pin(r + "_valid");
+        set_ubits(res.valid, 1);
+        res.retry_sink = sub.create_sink_pin(r + "_retry");
+        fluid_out_rec.emplace(r, fluid_res_.size());
+        fluid_res_.push_back(res);
+      }
+    }
+    // Names a fluid result answers to: the call's dst, the variable it lands in,
+    // and `dst.root` for a multi-root callee.
+    const auto note_fluid_names = [&](std::string_view dst_txt) {
+      if (fluid_out_rec.empty()) {
+        return;
+      }
+      std::vector<std::string> bases{fluid_plain(dst_txt)};
+      if (!dst_txt.empty() && dst_txt.front() == '%') {
+        if (auto v = lhs_var_of_temp_dst(nid, dst_txt); !v.empty()) {
+          bases.push_back(fluid_plain(v));
+        }
+      }
+      for (const auto& b : bases) {
+        if (fluid_out_rec.size() == 1) {
+          fluid_res_by_name_.insert_or_assign(b, fluid_out_rec.begin()->second);
+        }
+        for (const auto& [root, idx] : fluid_out_rec) {
+          fluid_res_by_name_.insert_or_assign(b + "." + root, idx);
+        }
+      }
+    };
+    const auto note_fluid_pin = [&](std::string_view output_name, const Pin& p) {
+      if (fluid_out_rec.empty()) {
+        return;
+      }
+      const auto root = std::string(output_name.substr(0, output_name.find('.')));
+      if (const auto it = fluid_out_rec.find(root); it != fluid_out_rec.end()) {
+        fluid_res_by_pin_.insert_or_assign(p, it->second);
+      }
+    };
 
     // Minted-clock wiring: the callee's implicit "clock" input exists on its
     // GraphIO (register_io pre-declared it) but not in its io_meta — wire it
@@ -10961,6 +11301,7 @@ private:
           return;
         }
         auto out_dpin = sub.create_driver_pin(output_name);
+        note_fluid_pin(output_name, out_dpin);  // 3f-fluid E
         if (const auto t = stamp_sub_out_time(sub, out_dpin, oe2, kind)) {
           out_stages.emplace_back(Sub_out{oe2.stages_min, oe2.stages_max, kind == "pipe", sub, out_dpin.get_port_id()});
         } else {
@@ -10975,6 +11316,7 @@ private:
           std::move(out_stages),
           comb_unwrap_prefix(kind, cio.outputs),
       };
+      note_fluid_names(dst_name);  // 3f-fluid E
       return;
     }
 
@@ -10986,6 +11328,8 @@ private:
       return;
     }
     auto    out_dpin = sub.create_driver_pin(output_name);
+    note_fluid_pin(output_name, out_dpin);  // 3f-fluid E
+    note_fluid_names(dst_name);
     int32_t mw       = io_mw(oe);
     if (oe.kind == Io_kind::boolean) {
       set_ubits(out_dpin, 1);
@@ -14052,6 +14396,22 @@ private:
     if (child.is_invalid()) {
       return;
     }
+    // 3f-fluid E (Liam isolation): `if ___fl<k>_go { m[a] = d }` is how the
+    // fluid desugar spells "this memory write lands only when its stage
+    // commits". The commit gates the PHYSICAL write enable only; the path
+    // condition the stage's later reads forward under stays the write's own
+    // (a read matters only when the stage commits), so no payload depends on
+    // the stage's own retry (no valid -> retry -> payload loop).
+    if (!unique && lnast_->is_fluid() && Lnast_ntype::is_ref(lnast_->get_type(child))
+        && is_fluid_go_name(lnast_->get_name(child))) {
+      const auto body = lnast_->get_sibling_next(child);
+      if (!body.is_invalid() && Lnast_ntype::is_stmts(lnast_->get_type(body)) && lnast_->is_last_child(body)) {
+        fluid_mem_gate_.push_back(nonzero1(leaf(child).pin));
+        lower_stmts(body);
+        fluid_mem_gate_.pop_back();
+        return;
+      }
+    }
     // A field read deferred to the end of the body (resolve_pending_tgets) is
     // lowered there against the final name state, not at its reference.
     const size_t tgets_base = pending_tgets_.size();
@@ -14940,6 +15300,323 @@ private:
   bool                                                                            clear_minted_ = false;
   Pin                                                                             clear_pin_;
   bool                                                                            clear_pin_valid_ = false;
+  // ── 3f-fluid E: the fluid handshake ─────────────────────────────────────────
+  // fluid_out_drv_: the driver of each minted handshake OUTPUT of this fluid
+  // unit (`<out>_valid`, `<in>_retry`), set by the desugared body's
+  // `o.[valid] = …` / `i.[retry] = …` or by a fluid call an input is handed to.
+  absl::flat_hash_map<std::string, Pin>                                           fluid_out_drv_;
+  struct Fluid_result {  // one output root of a fluid call
+    Pin  valid;          // the callee's `<root>_valid`
+    Pin  retry_sink;     // the callee's `<root>_retry` input (driven once)
+    Pin  retry_drv;      // what drives it (the caller's `x.[retry] = c`)
+    bool retry_set = false;
+    bool bound     = false;  // bound with `fluid` (its `___flb_` marker read it)
+  };
+  std::vector<Fluid_result>                fluid_res_;
+  absl::flat_hash_map<std::string, size_t> fluid_res_by_name_;
+  absl::flat_hash_map<Pin, size_t>         fluid_res_by_pin_;
+  struct Fluid_arg {  // a value handed to a fluid call (mod side)
+    Pin valid;        // what drives the callee's `<root>_valid` (invalid = true)
+    Pin retry;        // the callee's `<root>_retry`
+  };
+  absl::flat_hash_map<std::string, Fluid_arg> fluid_arg_by_name_;
+  absl::flat_hash_map<Pin, Fluid_arg>         fluid_arg_by_pin_;
+  absl::flat_hash_set<std::string>            fluid_in_handed_;  // fluid inputs of this unit handed to a fluid call
+  struct Fluid_call {                                            // a call to a fluid lambda: its results must be bound with `fluid`
+    Lnast_nid   nid;
+    std::string callee;
+    size_t      first = 0;  // its fluid_res_ entries [first, first + count)
+    size_t      count = 0;
+  };
+  std::vector<Fluid_call> fluid_calls_;
+  std::vector<Pin>        fluid_mem_gate_;  // open `if ___fl<k>_go` gates (lower_if)
+
+  // `___fl<k>_go` (any SSA version): the commit wire of a fluid stage scope.
+  [[nodiscard]] static bool is_fluid_go_name(std::string_view nm) {
+    nm = nm.substr(0, nm.find("___ssa_"));
+    if (!nm.starts_with("___fl") || !nm.ends_with("_go") || nm.size() <= 8) {
+      return false;
+    }
+    const auto mid = nm.substr(5, nm.size() - 8);
+    return std::ranges::all_of(mid, [](char c) { return c >= '0' && c <= '9'; });
+  }
+  // Whether `name` was declared `fluid` in this unit: the desugar leaves a
+  // `mut ___flb_<name>` marker after every fluid declaration.
+  [[nodiscard]] bool has_fluid_marker(std::string_view name) const { return fluid_marked_.contains(fluid_plain(name)); }
+  absl::flat_hash_set<std::string> fluid_marked_;  // names the desugar marked `fluid` (lower_store)
+  // A marker read `name`: every fluid call result it names is bound.
+  void                             mark_fluid_bound(std::string_view name) {
+    if (auto* res = fluid_result_of(name); res != nullptr) {
+      res->bound = true;
+    }
+    const auto plain = fluid_plain(name) + ".";
+    for (const auto& [nm, idx] : fluid_res_by_name_) {
+      if (nm.starts_with(plain)) {
+        fluid_res_[idx].bound = true;
+      }
+    }
+  }
+  // Decision Q10: a fluid call result is bound with `fluid` -- otherwise its
+  // handshake would be dropped silently (`const r = f(x)`, `o = f(x)`, an
+  // inline call). The desugar marks every `fluid` binding (`___flb_<name>`).
+  void check_fluid_calls_bound() {
+    for (const auto& c : fluid_calls_) {
+      for (size_t i = c.first; i < c.first + c.count; ++i) {
+        if (!fluid_res_[i].bound) {
+          error_hint_at(c.nid,
+                        {"fluid-call-unbound", "type"},
+                        std::format("the result of the fluid call '{}' is not bound with `fluid`: its valid/retry handshake would "
+                                    "be ignored",
+                                    c.callee),
+                        "bind it: `fluid r = f(x)` (`fluid (o1, o2) = f(x)` for several outputs), then read `r` or its "
+                        "`.[valid]`/`.[fire]` and drive `r.[retry]`");
+        }
+      }
+    }
+  }
+  // A Clock/Reset/Clear input of this fluid unit: a side signal, no handshake.
+  [[nodiscard]] bool is_fluid_side_input(std::string_view name) const {
+    const auto plain = fluid_plain(name);
+    const auto root  = std::string_view{plain}.substr(0, plain.find('.'));
+    return std::ranges::any_of(lnast_->io_meta().inputs,
+                               [&](const Lnast_io_entry& e) { return e.sig != Io_sig::none && canon_io_name(e.name) == root; });
+  }
+  // A fluid call result with several output roots bound to one name
+  // (`fluid t = f(x)`, `t.o1`, `t.o2`): its handshake is per output.
+  [[nodiscard]] bool is_multi_fluid_result(std::string_view name) const {
+    const auto plain = fluid_plain(name) + ".";
+    return std::ranges::any_of(fluid_res_by_name_, [&](const auto& kv) { return kv.first.starts_with(plain); });
+  }
+  [[noreturn]] void multi_result_error(Lnast_nid at, std::string_view name, std::string_view attr) {
+    const auto plain = fluid_plain(name);
+    if (lnast_->is_fluid()) {
+      // The handshake write is the desugar's (anchored at the body): point at
+      // the call whose results the name binds.
+      const auto pre = plain + ".";
+      for (const auto& [nm, idx] : fluid_res_by_name_) {
+        if (!nm.starts_with(pre)) {
+          continue;
+        }
+        for (const auto& c : fluid_calls_) {
+          if (idx >= c.first && idx < c.first + c.count) {
+            at = c.nid;
+          }
+        }
+      }
+    }
+    error_hint_at(at,
+                  {"fluid-multi-output", "type"},
+                  std::format("`{}.[{}]`: `{}` binds every output of a fluid call with several outputs, and each output has its "
+                              "own handshake",
+                              plain,
+                              attr,
+                              plain),
+                  lnast_->is_fluid()
+                      ? std::string{"bind one name per output: `fluid (o1, o2) = f(x)`"}
+                      : std::format("name the output: `{}.<output>.[{}]`, or bind one name per output", plain, attr));
+  }
+
+  [[nodiscard]] static std::string fluid_plain(std::string_view nm) {
+    nm = canon_io_name(nm);
+    if (const auto p = nm.find("___ssa_"); p != std::string_view::npos) {
+      nm = nm.substr(0, p);
+    }
+    return std::string(nm);
+  }
+  // The root of `name` when it is a data input (`want_in`) or output of this
+  // fluid unit; empty otherwise.
+  [[nodiscard]] std::string fluid_port_root(std::string_view name, bool want_in) const {
+    if (!lnast_->is_fluid()) {
+      return {};
+    }
+    const auto  plain = fluid_plain(name);
+    const auto  root  = plain.substr(0, plain.find('.'));
+    const auto  roots = fluid_roots(*lnast_);
+    const auto& v     = want_in ? roots.in : roots.out;
+    return std::find(v.begin(), v.end(), root) != v.end() ? root : std::string{};
+  }
+  [[nodiscard]] const Fluid_result* fluid_result_of(std::string_view name) const {
+    if (auto it = fluid_res_by_name_.find(fluid_plain(name)); it != fluid_res_by_name_.end()) {
+      return &fluid_res_[it->second];
+    }
+    if (auto pit = pin_map_.find(std::string(name)); pit != pin_map_.end()) {
+      if (auto it = fluid_res_by_pin_.find(pit->second); it != fluid_res_by_pin_.end()) {
+        return &fluid_res_[it->second];
+      }
+    }
+    return nullptr;
+  }
+  [[nodiscard]] Fluid_result* fluid_result_of(std::string_view name) {
+    return const_cast<Fluid_result*>(std::as_const(*this).fluid_result_of(name));
+  }
+  [[nodiscard]] const Fluid_arg* fluid_arg_of(std::string_view name) const {
+    if (auto it = fluid_arg_by_name_.find(fluid_plain(name)); it != fluid_arg_by_name_.end()) {
+      return &it->second;
+    }
+    if (auto pit = pin_map_.find(std::string(name)); pit != pin_map_.end()) {
+      if (auto it = fluid_arg_by_pin_.find(pit->second); it != fluid_arg_by_pin_.end()) {
+        return &it->second;
+      }
+    }
+    return nullptr;
+  }
+  [[nodiscard]] Pin fluid_value_pin(const Lnast_nid& val_n) {
+    if (val_n.is_invalid()) {
+      return en_const(true);
+    }
+    if (Lnast_ntype::is_const(lnast_->get_type(val_n))) {
+      const auto c = Dlop::from_pyrope(lnast_->get_name(val_n));
+      return en_const(c && !c->is_invalid() && !c->is_nil() && !c->is_known_false() && !c->is_known_zero());
+    }
+    return nonzero1(resolve(lnast_->get_name(val_n)));
+  }
+  // `x.[retry]` / `x.[fire]` reads (lower_attr_get).
+  [[nodiscard]] Pin fluid_attr_read(const Lnast_nid& at, std::string_view base, std::string_view attr) {
+    if (attr == "retry") {
+      if (const auto r = fluid_port_root(base, /*want_in=*/false); !r.empty()) {
+        return g_->get_input_pin(r + "_retry");  // the consumer's back pressure
+      }
+      if (const auto* a = fluid_arg_of(base); a != nullptr) {
+        return a->retry;
+      }
+      if (const auto* res = fluid_result_of(base); res != nullptr) {
+        return res->retry_set ? res->retry_drv : en_const(false);
+      }
+    } else if (attr == "fire") {
+      if (const auto* res = fluid_result_of(base); res != nullptr) {
+        return and2(res->valid, not1(res->retry_set ? res->retry_drv : en_const(false)));
+      }
+      if (const auto* a = fluid_arg_of(base); a != nullptr) {
+        return and2(a->valid.is_invalid() ? en_const(true) : a->valid, not1(a->retry));
+      }
+    }
+    if (is_multi_fluid_result(base)) {
+      multi_result_error(at, base, attr);
+    }
+    error_hint_at(at,
+                  {"fluid-attr-not-fluid", "type"},
+                  std::format("`{}.[{}]` has no meaning here: `{}` is not a fluid value (a fluid port, a value handed to a fluid "
+                              "call, or a fluid call result)",
+                              fluid_plain(base),
+                              attr,
+                              fluid_plain(base)),
+                  "bind the call with `fluid r = f(x)` and read the handshake of `x` or `r`");
+  }
+  // `x.[retry] = c` (lower_attr_set). True when handled.
+  void fluid_retry_write(const Lnast_nid& at, std::string_view target, const Lnast_nid& val_n) {
+    if (const auto r = fluid_port_root(target, /*want_in=*/true); !r.empty()) {
+      if (fluid_in_handed_.contains(r)) {
+        // The desugar never answers the retry of an input it handed off: the
+        // call that took it was not bound with `fluid` (it saw a plain read).
+        check_fluid_calls_bound();
+        error_hint_at(at,
+                      {"fluid-token-shared", "type"},
+                      std::format("the fluid input `{}` is handed to a fluid call, so this stage may not also answer its retry", r),
+                      "a token has one consumer: read it in the stage, or pass it to one fluid call");
+      }
+      fluid_out_drv_.insert_or_assign(r + "_retry", fluid_value_pin(val_n));
+      return;
+    }
+    if (lnast_->is_fluid() && is_fluid_side_input(target)) {
+      // A Clock/Reset/Clear port (here through a type alias the desugar cannot
+      // see through): a side signal has no handshake, so the inferred retry
+      // the desugar wrote for it is dropped.
+      return;
+    }
+    if (auto* res = fluid_result_of(target); res != nullptr) {
+      if (res->retry_set) {
+        error_hint_at(at,
+                      {"fluid-retry-twice", "type"},
+                      std::format("`{}.[retry]` is bound twice", fluid_plain(target)),
+                      "compute the back pressure in one expression and write it once");
+      }
+      res->retry_drv = fluid_value_pin(val_n);
+      res->retry_set = true;
+      res->retry_sink.connect_driver(res->retry_drv);
+      return;
+    }
+    if (is_multi_fluid_result(target)) {
+      multi_result_error(at, target, "retry");
+    }
+    error_hint_at(
+        at,
+        {"fluid-attr-not-fluid", "type"},
+        std::format("`{}.[retry]` cannot be written: `{}` is not the result of a fluid call{}",
+                    fluid_plain(target),
+                    fluid_plain(target),
+                    lnast_->is_fluid() ? " (inside a fluid body, `fluid p = f(…)` binds a call to a `fluid` lambda)" : ""),
+        "the back pressure of a fluid call result is written in its caller: `fluid r = f(x); r.[retry] = busy`");
+  }
+  // Drive every minted handshake output (end of build) and tie off the retry of
+  // a fluid call result nobody pushed back on (always accepted).
+  void finalize_fluid() {
+    check_fluid_calls_bound();
+    for (auto& res : fluid_res_) {
+      if (!res.retry_set) {
+        res.retry_sink.connect_driver(en_const(false));
+        res.retry_set = true;
+      }
+    }
+    if (!lnast_->is_fluid()) {
+      return;
+    }
+    const auto roots = fluid_roots(*lnast_);
+    // A handshake nothing drove: an output is not valid, an input is held
+    // (retry = 1: a token nobody consumed must not be dropped).
+    const auto drive = [&](const std::string& nm, bool dflt) {
+      auto sink = g_->get_output_pin(nm);
+      if (sink.is_invalid()) {
+        return;
+      }
+      const auto it = fluid_out_drv_.find(nm);
+      sink.connect_driver(it != fluid_out_drv_.end() ? it->second : en_const(dflt));
+    };
+    for (const auto& r : roots.in) {
+      drive(r + "_retry", true);
+    }
+    for (const auto& r : roots.out) {
+      drive(r + "_valid", false);
+    }
+  }
+  // The data arguments of every fluid call of this unit: their valid drives the
+  // callee's `_valid`, so they join the valid demand (compute_valid_demand).
+  [[nodiscard]] std::vector<std::string> fluid_call_arg_names() const {
+    std::vector<std::string> out;
+    if (registry_ == nullptr) {
+      return out;
+    }
+    std::function<void(const Lnast_nid&)> walk = [&](const Lnast_nid& nid) {
+      if (Lnast_ntype::is_func_call(lnast_->get_type(nid))) {
+        const auto dst = lnast_->get_first_child(nid);
+        const auto cn  = dst.is_invalid() ? dst : lnast_->get_sibling_next(dst);
+        if (!cn.is_invalid()) {
+          std::string name(lnast_->get_name(cn));
+          if (name.size() >= 2 && name.front() == '\'' && name.back() == '\'') {
+            name = name.substr(1, name.size() - 2);
+          }
+          if (const auto callee = resolve_callee_lnast(name, *registry_, lnast_->get_top_module_name());
+              callee && callee->is_fluid()) {
+            for (auto a = lnast_->get_sibling_next(cn); !a.is_invalid(); a = lnast_->get_sibling_next(a)) {
+              auto v = a;
+              if (Lnast_ntype::is_store(lnast_->get_type(a))) {
+                const auto k = lnast_->get_first_child(a);
+                v            = k.is_invalid() ? k : lnast_->get_sibling_next(k);
+              }
+              if (!v.is_invalid() && Lnast_ntype::is_ref(lnast_->get_type(v))) {
+                out.emplace_back(lnast_->get_name(v));
+              }
+            }
+          }
+        }
+        return;
+      }
+      for (auto c = lnast_->get_first_child(nid); !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
+        walk(c);
+      }
+    };
+    walk(lnast_->get_root());
+    return out;
+  }
   std::vector<std::pair<Pin, Pin>> clear_sync_markers_;  // clear -> its `__clear_sync` marker
   Pin                                                                             en_true_pin_;
   Pin                                                                             en_false_pin_;
@@ -18738,6 +19415,52 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
       }
       plan.stamp(clear_name, 1, true);
       clear_minted = true;
+    }
+  }
+
+  // 3f-fluid E: the handshake of every data port of a fluid unit (fluid_roots),
+  // appended after the implicit ports.
+  if (lnast->is_fluid()) {
+    absl::flat_hash_set<std::string> taken;
+    for (const auto* v : {&lnast->io_meta().inputs, &lnast->io_meta().outputs}) {
+      for (const auto& e : *v) {
+        std::string_view nm = e.name;
+        if (nm.size() >= 2 && nm.front() == '`' && nm.back() == '`') {
+          nm = nm.substr(1, nm.size() - 2);
+        }
+        taken.emplace(nm);
+      }
+    }
+    for (const auto* nm : {&clock_name, &reset_name, &clear_name, &valid_name}) {
+      if (!nm->empty()) {
+        taken.insert(*nm);
+      }
+    }
+    const auto roots = fluid_roots(*lnast);
+    const auto mint  = [&](const std::string& root, std::string_view suffix, bool is_input) {
+      const std::string nm = root + std::string(suffix);
+      if (!taken.insert(nm).second) {
+        livehd::diag::err("upass.tolg", "fluid-port-collision", "io")
+            .at(port_decl_span(nm, true).start_byte != 0 ? port_decl_span(nm, true) : port_decl_span(nm, false))
+            .msg("'{}' is a `fluid` lambda: its port `{}` gets the handshake port `{}`, which clashes with another port",
+                 mod_name.substr(mod_name.rfind('.') + 1),
+                 root,
+                 nm)
+            .hint(std::format("rename `{}`", nm))
+            .fatal();
+      }
+      if (plan.want(nm, is_input, pid)) {
+        ++pid;
+      }
+      plan.stamp(nm, 1, true);
+    };
+    for (const auto& r : roots.in) {
+      mint(r, "_valid", true);
+      mint(r, "_retry", false);
+    }
+    for (const auto& r : roots.out) {
+      mint(r, "_valid", false);
+      mint(r, "_retry", true);
     }
   }
 

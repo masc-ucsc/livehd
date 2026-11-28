@@ -1,0 +1,17 @@
+/*
+:name: fluid_pipe_call
+:type: error
+:tolg: 1
+:error: calls the pipe .mulp. directly
+:help: stage
+*/
+// 3f-fluid E: a pipe result lands cycles after the stage that consumed the
+// token, so a direct pipe call inside a fluid body would pair an earlier
+// token's result with the current valid (the pipe path is subtasks F, G).
+pipe[1] mulp(a:U8, b:U8) -> (c:U16) {
+  c = a * b
+}
+
+pub fluid fluid_pipe_call(a:U8, b:U8) -> (r:U16) {
+  r = mulp(a, b)  // locate_error_here
+}

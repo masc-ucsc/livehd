@@ -367,7 +367,7 @@ protected:
   absl::node_hash_map<Lnast_nid, Prp_stmt_rw> capture_rw_;
 
   void push_streamed_destination(std::string_view name, std::string_view kind, bool timecheck_off, bool validcheck_off,
-                                 std::string_view lg_name);
+                                 std::string_view lg_name, bool fluid = false);
   std::shared_ptr<Lnast> pop_streamed_destination();
   void                   finalize_current_lnast();
   // True iff `rs.name` is visible at the recorded site (see Read_site).
@@ -599,6 +599,12 @@ protected:
   void     reject_fluid_decl(TSNode decl) const;
   bool     lower_valid_write(TSNode lv, const Lnast_node& value);
   void     reject_unlowered_type_words(const prpparse::Ast* root) const;
+  // 3f-fluid E (prp2lnast_fluid.cpp): desugar every `fluid` lambda of a
+  // construct into an ordinary body plus the handshake attributes, and drop the
+  // `fluid` prefix of a fluid binding in the other bodies.
+  friend class Fluid_desugar;
+  bool     fluid_signature_ = false;  // the lambda whose signature lowers is a `fluid`
+  void     desugar_fluid(prpparse::Ast* root);
   void     process_impl_statement(TSNode n);
 
   // Expressions: returns an Lnast_node (ref or const) naming the result

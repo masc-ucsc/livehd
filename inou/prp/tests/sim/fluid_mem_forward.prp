@@ -1,0 +1,73 @@
+/*
+:name: fluid_mem_forward
+:type: simulation
+*/
+// 3f-fluid E: a memory read after a write in the same fluid stage forwards the
+// write under its path condition, while the stage commit gates only the
+// physical write enable (isolation). With the commit in the forwarded value the
+// output payload depended on the stage's own retry, and feeding it to the docs'
+// "Holding a transaction" decode (which retries a token by its payload) closed
+// a combinational loop. The scoreboard keeps a model memory: a read sees the
+// write of its own stage, and an aborted stage leaves the memory unchanged.
+fluid memf(wa:U2, wd:U8, ra:U2) -> (o:U8) {
+  reg m:[4]U8 = 0
+  m[wa] = wd                   // lands only when the stage commits
+  o = m[ra]                    // program order: wd when ra == wa
+}
+
+fluid dec(tok:U8) -> (out:U8) {
+  if tok == 3 {
+    tok.[retry] = true         // looked at, not consumed
+  } else {
+    out = tok
+  }
+}
+
+pub mod fluid_mem_forward(go:Bool, busy:Bool, wsel:U2, rsel:U2, val:U8) -> (errors:U8@[0], n:U16@[0]) {
+  reg model:[4]U8 = 0
+  reg nerr:U8     = 0
+  reg cnt:U16     = 0
+
+  fluid mut wa:U2 = nil
+  fluid mut wd:U8 = nil
+  fluid mut ra:U2 = nil
+  if go {
+    wa = wsel
+    wd = val
+    ra = rsel
+  }
+  fluid q = memf(wa, wd, ra)
+  fluid z = dec(q)
+  z.[retry] = busy
+
+  const expect = if rsel == wsel { val } else { model[rsel] }
+  const taken  = go and not wa.[retry]
+  if wa.[retry] != wd.[retry] or wa.[retry] != ra.[retry] { wrap nerr += 1 }
+  if taken != z.[fire] { wrap nerr += 1 }   // memf commits exactly when dec forwards its token
+  if z.[fire] {
+    if z != expect { wrap nerr += 1 }
+    wrap cnt += 1
+  }
+  if taken {
+    model[wsel] = val
+  }
+  errors = nerr
+  n      = cnt
+}
+
+test fluid_mem_forward.scoreboard {
+  mut dut = fluid_mem_forward
+  mut rnd:U32 = 0x1357_9bdf
+  tick 300 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock == 0
+    dut.go    = rnd#[2] == 1 or rnd#[4] == 1
+    dut.busy  = rnd#[8] == 1 and rnd#[10] == 1
+    dut.wsel  = rnd#[12..=13]
+    dut.rsel  = rnd#[14..=15]
+    dut.val   = rnd#[16..=19]  // small values: 3 shows up and is held by dec
+    step
+  }
+  assert(dut.errors == 0, "reads see their own stage's write; an aborted stage writes nothing")
+  assert(dut.n > 60, "tokens flow")
+}

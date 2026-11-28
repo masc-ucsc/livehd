@@ -1,0 +1,10 @@
+/*
+:name: fluid_port_collision
+:type: error
+:error: clashes with the handshake of the fluid port
+:help: rename
+*/
+// 3f-fluid E: a declared port takes the name of a generated handshake port.
+pub fluid fluid_port_collision(a:U8, a_valid:U8) -> (r:U9) {  // locate_error_here
+  r = a + a_valid
+}

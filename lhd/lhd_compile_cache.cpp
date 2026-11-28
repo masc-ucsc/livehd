@@ -1882,7 +1882,7 @@ std::string lnast_unit_dir(std::string_view snapshot_file) {
 
 std::string lowered_lnast_dir(size_t index) { return std::format("unit_{:08}", index); }
 
-constexpr std::string_view kCompactLnastMagic{"lhd.cln10"};  // cln10: 3f-fluid D clear flags
+constexpr std::string_view kCompactLnastMagic{"lhd.cln11"};  // cln11: 3f-fluid E fluid flag (cln10: D clear flags)
 
 // The header pairs the magic with the stored body's semantic hash. The defer
 // hit path compares it against the inventory row, so a snapshot that was
@@ -1939,6 +1939,9 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
   }
   if (ln->get_skip_validcheck()) {
     meta_flags |= 16;  // 3f-fluid C: `::[validcheck=false]`
+  }
+  if (ln->is_fluid()) {
+    meta_flags |= 32;  // 3f-fluid E: a `fluid` lambda (minted handshake ports)
   }
   write_pod<uint8_t>(os, meta_flags);
   write_string(os, ln->get_lambda_kind());
@@ -2162,7 +2165,7 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
   auto ln = std::make_shared<Lnast>(name);
 
   const auto meta_flags = read_pod<uint8_t>(is);
-  if ((meta_flags & ~uint8_t{31}) != 0) {
+  if ((meta_flags & ~uint8_t{63}) != 0) {
     throw Lhd_error{"config", "compact compile-cache LNAST has invalid metadata flags", "the unit will be rebuilt cold"};
   }
   ln->set_template((meta_flags & 1) != 0);
@@ -2170,6 +2173,7 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
   ln->set_skip_timecheck((meta_flags & 4) != 0);
   ln->set_package_unit((meta_flags & 8) != 0);
   ln->set_skip_validcheck((meta_flags & 16) != 0);
+  ln->set_fluid((meta_flags & 32) != 0);
   ln->set_lambda_kind(read_string(is));
   const auto simulation_init = read_string(is);
   ln->set_lg_name(read_string(is));

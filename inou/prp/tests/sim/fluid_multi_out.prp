@@ -1,0 +1,57 @@
+/*
+:name: fluid_multi_out
+:type: simulation
+*/
+// 3f-fluid E: a fluid callee with several outputs, called from a mod. Each
+// output is its own token with its own handshake: `t.o1.[retry]` on a single
+// name binding, and per-name retries on a destructured binding, where an
+// output nobody reads still has its retry honoured (it was dropped, so a
+// token went out on o2 although o2 pushed back).
+fluid one2two(inp:U8) -> (o1:U8, o2:U8) {
+  try {
+    o1 = inp
+  } else {
+    o2 = inp
+  }
+}
+
+pub mod fluid_multi_out(v:Bool, d:U8, r1:Bool, r2:Bool)
+    -> (f1:Bool@[0], f2:Bool@[0], ar:Bool@[0], g1:Bool@[0], br:Bool@[0], x:U8@[0]) {
+  fluid mut a:U8 = nil
+  if v { a = d }
+  fluid t = one2two(a)
+  t.o1.[retry] = r1
+  t.o2.[retry] = r2
+  f1 = t.o1.[fire]
+  f2 = t.o2.[fire]
+  ar = a.[retry]
+  x  = if t.o1.[fire] { t.o1 } else { 0 }
+
+  fluid mut b:U8 = nil
+  if v { b = d }
+  fluid (o1, o2) = one2two(b)  // o2 is never read: its retry still counts
+  o2.[retry] = r2
+  o1.[retry] = r1
+  g1 = o1.[fire]
+  br = b.[retry]
+}
+
+test fluid_multi_out.route {
+  mut dut = fluid_multi_out
+  tick 16 {
+    const v  = clock != 2 and clock != 11
+    const r1 = clock#[0] == 1
+    const r2 = clock#[1] == 1
+    dut.v  = v
+    dut.d  = clock + 5
+    dut.r1 = r1
+    dut.r2 = r2
+    step
+    assert(dut.f1 == (v and not r1), "o1 fires unless retried")
+    assert(dut.f2 == (v and r1 and not r2), "o2 fires when o1 pushes back and o2 does not")
+    assert(dut.ar == (not v or (r1 and r2)), "the request is held when both outputs push back")
+    assert(dut.f1 implies dut.x == clock + 5, "o1 payload")
+    assert(dut.g1 == (v and not r1), "destructured o1")
+    assert(dut.br == (not v or (r1 and r2)), "an unread output's retry still holds the request")
+  }
+}

@@ -11155,6 +11155,7 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
   clone->set_verilog_origin(tmpl->is_verilog_origin());
   clone->set_skip_timecheck(tmpl->get_skip_timecheck());
   clone->set_skip_validcheck(tmpl->get_skip_validcheck());
+  clone->set_fluid(tmpl->is_fluid());  // 3f-fluid E: a specialized fluid template stays fluid
   // The body keeps the template's demoted SSA versions (`w__w1`, a template
   // restored from `ln:` is re-SSA'd before it is cloned): keep what they are
   // versions of.
@@ -14543,7 +14544,9 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
   // and `::[timecheck=false]` covers the lifted slice too.
   body->set_verilog_origin(src->is_verilog_origin());
   body->set_skip_timecheck(src->get_skip_timecheck());
-  body->set_skip_validcheck(src->get_skip_validcheck());
+  // A slice lifted out of a fluid unit is not itself fluid (the handshake is the
+  // parent's), but its payloads are don't-care like the parent's (3f-fluid E).
+  body->set_skip_validcheck(src->get_skip_validcheck() || src->is_fluid());
   // The storage type has a sign bit, but the index only takes values in this
   // elaborated domain. Preserve that tighter fact for shift/range analysis.
   const auto last_index
@@ -18743,6 +18746,11 @@ bool dce_is_keepalive_attr_set(const Lnast& staging, const Lnast_nid& node) {
   // delete the user's block annotation.
   if (staging.get_name(key) == "__synth_scope" || staging.get_name(key).starts_with("synth.") || staging.get_name(key) == "__region"
       || staging.get_name(key) == "__region_ware" || staging.get_name(key) == "__region_delay") {
+    return true;
+  }
+  // 3f-fluid E: `r.[retry] = c` drives a fluid call's back pressure, which is
+  // observable even when nobody reads `r` (or the field `t.o1` it targets).
+  if (staging.get_name(key) == "retry") {
     return true;
   }
   if (staging.get_name(key) != "type") {
