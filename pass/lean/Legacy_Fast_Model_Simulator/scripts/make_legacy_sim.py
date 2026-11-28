@@ -57,7 +57,8 @@ the schedule is its field k.
 The certificate is the one the model was emitted with: it gives the input widths cert_trace
 uses, the design hash and the ordinals of `lhdcert-ckpt v1` checkpoints. The model keeps its own
 state record; a checkpoint converts it by certificate ordinal (each flop `st_<name>` and memory
-`st_<name>` of the certificate's `_io.json`, --io, default `<Top>_io.json` beside the model).
+`st_<name>` of the certificate's `_io.json`, --io, default `<Top>_io.json` beside the model; a
+memory's synchronous read register, flop `<memory>.rd<port>`, is `st_<memory>_rdata_<port>`).
 A name the record lacks, a width that differs, or a state field no certificate flop or memory
 names is refused: the checkpoint would not hold the whole state. A restored memory is a table
 of its words below its depth, built once, and its default past them. A model with one clock
@@ -301,6 +302,11 @@ def trace_driver(a, src, text, top, ins, outs, stateful) -> int:
     errs, flop_map, mem_map = [], [], []
     for f in cflops:
         cands = [f"st_{sanitize_lean(f['name'])}", f"st_id_{sanitize_lean(f['name'])}"]
+        # a memory's synchronous read register: `<memory>.rd<port>` in the certificate
+        # (design_io_meta.cpp), `st_<memory>_rdata_<port>` in the model (emit_legacy_schema.cpp)
+        rd = re.fullmatch(r"(.*)\.rd(\d+)", f["name"])
+        if rd:
+            cands.append(f"st_{sanitize_lean(rd.group(1) + '_rdata_' + rd.group(2))}")
         fld = next((c for c in cands if c in sflops), None)
         if fld is None:
             errs.append(f"flop {f['ordinal']} `{f['name']}`: no state field {cands[0]}")
