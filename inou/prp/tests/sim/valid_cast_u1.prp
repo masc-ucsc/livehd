@@ -1,0 +1,27 @@
+/*
+:name: valid_cast_u1
+:type: simulation
+*/
+// 3f-fluid G cleanup: a handshake read is a Bool like any other, so a scalar
+// cast converts it (`U1(x.[valid])` was rejected with "no scalar operand"):
+// directly, through a const copy, and widened.
+pub mod valid_cast_u1(v:Bool, a:U4) -> (o:U1@[0], c:U1@[0], w:U3@[0]) {
+  mut x:U4 = nil
+  if v { x = a }
+  o = U1(x.[valid])
+  const live = x.[valid]
+  c = U1(live)
+  w = U3(x.[valid]) + 2
+}
+
+test valid_cast_u1.values {
+  mut dut = valid_cast_u1
+  tick 6 {
+    dut.v = (clock & 1) == 1
+    dut.a = 5
+    step
+    const want:U1 = if (clock & 1) == 1 { 1 } else { 0 }
+    assert(dut.o == want and dut.c == want, "U1 of a valid is 1 when valid, 0 otherwise")
+    assert(dut.w == want + 2, "a wider cast zero-extends the Bool")
+  }
+}

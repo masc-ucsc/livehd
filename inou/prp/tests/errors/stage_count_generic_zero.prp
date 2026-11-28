@@ -1,0 +1,17 @@
+/*
+:name: stage_count_generic_zero
+:type: error
+:error: invalid stage count .stage.latency.. in .dly.: the generic .latency. is bound to 0, but a stage delivers its value at least one cycle later
+:help: bind .latency. to an integer of at least 1
+*/
+// 3f-fluid P: a generic stage count is held to the rule of a literal one
+// (`stage[0]` is invalid-stage-count) when the lambda is specialized, here
+// with the generic's default.
+mod dly<latency=0>(a:U8) -> (o:U8@[]) {
+  stage[latency] t = a
+  o = t
+}
+
+pub mod stage_count_generic_zero(a:U8) -> (o:U8@[]) {
+  o = dly(a)  // locate_error_here
+}

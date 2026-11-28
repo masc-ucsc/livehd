@@ -1025,6 +1025,20 @@ struct Valid_demand {
         if (!c1.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(c1)) && lnast.get_sibling_next(c1).is_invalid()) {
           sources[std::string(lnast.get_name(c0))].emplace_back(lnast.get_name(c1));
         }
+      } else if (Lnast_ntype::is_tuple_add(t) || Lnast_ntype::is_tuple_concat(t)) {
+        // A tuple built from values (`%tuplecopy = (a=row.a, b=row.b)`, the
+        // runner's spelling of `const t = row`): its valid is its fields'.
+        auto& src = sources[std::string(lnast.get_name(c0))];
+        for (auto c = c1; !c.is_invalid(); c = lnast.get_sibling_next(c)) {
+          auto v = c;
+          if (Lnast_ntype::is_store(lnast.get_type(c))) {
+            const auto k = lnast.get_first_child(c);
+            v            = k.is_invalid() ? k : lnast.get_sibling_next(k);
+          }
+          if (!v.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(v))) {
+            src.emplace_back(lnast.get_name(v));
+          }
+        }
       } else if (is_valid_flow_op(t)) {
         auto& src = sources[std::string(lnast.get_name(c0))];
         for (auto c = c1; !c.is_invalid(); c = lnast.get_sibling_next(c)) {
@@ -1039,6 +1053,29 @@ struct Valid_demand {
     }
   };
   walk(lnast.get_root());
+  // A tuple's valid is the AND of its fields' (decision Q7): demanding the
+  // root demands each field the body writes (`tok.a = row.a` after the
+  // detuple), so the valid of the value a field is copied from is tracked too
+  // (semantic cleanup G: a field-by-field copy from an empty tuple register
+  // read a constant valid 1, and no valid flop was built).
+  absl::flat_hash_map<std::string, std::vector<std::string>> fields_of;
+  for (const auto& [key, srcs] : sources) {
+    if (const auto root = Valid_demand::root_of(key); root.size() != key.size()) {
+      fields_of[std::string(root)].push_back(key);
+    }
+  }
+  const auto push_fields = [&](const std::string& name, std::vector<std::string>& todo) {
+    if (const auto root = Valid_demand::root_of(name); root.size() != name.size()) {
+      todo.emplace_back(root);  // a field's valid is its tuple's (an empty tuple register shares one)
+      return;
+    }
+    // A whole-tuple copy (`tok = row`) versions the root (`tok___ssa_1`) while
+    // its detupled fields keep the plain name (`tok.a`).
+    const auto base = std::string_view{name}.substr(0, name.find("___ssa_"));
+    if (const auto it = fields_of.find(base); it != fields_of.end()) {
+      todo.insert(todo.end(), it->second.begin(), it->second.end());
+    }
+  };
   std::vector<std::string> work;
   for (const auto& [tmp, src] : reads) {
     const auto cp = tmp.empty() ? valid_copy.end() : valid_copy.find(tmp);
@@ -1064,6 +1101,7 @@ struct Valid_demand {
         }
       }
     }
+    push_fields(name, work);
   }
   if (want_chk) {
     absl::flat_hash_set<std::string_view> outs;
@@ -1094,6 +1132,7 @@ struct Valid_demand {
           }
         }
       }
+      push_fields(name, chk_roots);
     }
   }
   return out;
@@ -3921,6 +3960,30 @@ private:
       }
       return;
     }
+    if (lnast_->is_fluid() && lhs_text.starts_with("___flp")) {
+      // 3f-fluid G: `mut ___flp<N>_<r> = r`, the desugar's marker of a pipe
+      // called through `stage[N] r = p(…)` in an inferred fluid body.
+      claim_fluid_pipe_call(nid, lhs_text, rhs);
+      return;
+    }
+    if (lnast_->is_fluid() && lhs_text.starts_with("___fll_")) {
+      // 3f-fluid G: `mut ___fll_<r> = lost`, true when a token of the pipe
+      // result r arrived and its stage did not take it: an invalid-read site
+      // (a simulation error, decision Q4), opted out by `validcheck=false`.
+      if (!lnast_->get_skip_validcheck() && lib_ != nullptr) {
+        const Val lost = leaf(rhs);
+        if (!lost.pin.is_invalid() && !(lost.pin.is_const() && livehd::graph_util::const_of(lost.pin).is_known_false())) {
+          auto v = std::string_view{lhs_text}.substr(7);
+          v      = v.substr(0, std::min(v.find('.'), v.find("___ssa_")));
+          mint_undefined_marker(nid,
+                                not1(nonzero1(lost.pin)),
+                                std::format("{} (pipe token `{}` lost: its stage did not take it in the cycle it arrived)",
+                                            livehd::graph_util::lgundef_invalid_read,
+                                            v));
+        }
+      }
+      return;
+    }
     if (!vld_demand_.empty()) {
       note_store_valid(lhs_text, rhs);  // 3f-fluid A: the valid shadow of a demanded `mut`/temp
       if (!vld_demand_.chk.empty()) {
@@ -4705,6 +4768,27 @@ private:
       Pin all;
       for (const auto& f : it->second) {
         all = and2(all, valid_of_name(f));
+      }
+      return all;
+    }
+    // A versioned tuple root (`tok___ssa_1`, after a whole-tuple copy) is the
+    // tuple of its plainly named fields (`tok.a`).
+    if (const auto p = name.find("___ssa_"); p != std::string::npos && name.find('.') == std::string::npos) {
+      if (vld_fields_.contains(name.substr(0, p))) {
+        return valid_of_name(name.substr(0, p));
+      }
+    }
+    // A tuple built from values (`const t = row`, which the runner spells
+    // `%tuplecopy = (a=row.a, b=row.b)` then `t = %tuplecopy`): the AND of
+    // its fields' valids (decision Q7).
+    if (const auto it = tuple_recs_.find(name); it != tuple_recs_.end()) {
+      const auto rec = it->second;  // copy: valid_of_leaf may grow the maps
+      Pin        all;
+      for (const auto& e : rec.elems) {
+        all = and2(all, valid_of_leaf(e));
+      }
+      for (const auto& [k, v] : rec.named) {
+        all = and2(all, valid_of_leaf(v));
       }
       return all;
     }
@@ -10942,16 +11026,13 @@ private:
                                 : "a comb has no handshake to wait on; call the fluid from a `mod` or a `fluid`");
         }
       } else if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck() && kind == "pipe") {
-        // A pipe result lands N cycles later and its stage registers cannot
-        // hold a token the stage retries: called directly, the output would
-        // carry an earlier token's result under the current token's valid.
-        error_hint_at(nid,
-                      {"fluid-pipe-call", "unsupported"},
-                      std::format("the fluid '{}' calls the pipe '{}' directly: its result lands cycles later, outside the stage "
-                                  "that consumed the token",
-                                  lnast_->get_top_module_name(),
-                                  callee_name),
-                      "a pipe inside a fluid path goes through `stage[N]` (subtasks F, G); until then call it from a `mod`");
+        // 3f-fluid G (R7): a pipe inside an inferred fluid body is called
+        // through `stage[N] r = p(…)` (the desugar's `___flp<N>_<r>` marker
+        // claims it, check_fluid_pipe_calls); the call is untimed here, since
+        // the fluid stage carries the token (stamp_sub_out_time). Any other
+        // pipe call would pair an earlier token's result with the current
+        // token's valid: fluid-pipe-call.
+        fluid_pipe_calls_.push_back(Fluid_pipe_call{nid, std::string(callee_name), {}, {}, 0, 0, false});
       } else if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck() && kind == "mod") {
         // A raw fluid block (`fluidcheck=false`, 3f-fluid L) instantiates what
         // a `mod` may: nothing in its body is inferred, so nothing freezes.
@@ -11671,6 +11752,9 @@ private:
     }
 
     std::string dst_name(lnast_->get_name(dst));
+    if (!fluid_pipe_calls_.empty() && fluid_pipe_calls_.back().nid == nid) {
+      fluid_pipe_calls_.back().dst = fluid_plain(dst_name);  // 3f-fluid G: matched by the `___flp` marker
+    }
 
     if (cio.outputs.empty()) {
       // Sink instance (no outputs): inputs/clock/reset are wired above; there
@@ -11781,6 +11865,18 @@ private:
   std::optional<std::pair<int64_t, int64_t>> stamp_sub_out_time(const hhds::Node_class& sub, const Pin& out_dpin,
                                                                 const Lnast_io_entry& oe, std::string_view kind) {
     if (kind == "comb" || oe.stages_min < 0) {
+      return std::nullopt;
+    }
+    if (kind == "pipe" && lnast_->is_fluid() && !lnast_->get_skip_fluidcheck()) {
+      // 3f-fluid G: a pipe called from an inferred fluid body is untimed (the
+      // fluid stage that holds its result is the timing); record its latency
+      // for the `stage[N]` check (check_fluid_pipe_calls).
+      if (!fluid_pipe_calls_.empty() && !fluid_pipe_calls_.back().claimed) {
+        auto& fc = fluid_pipe_calls_.back();
+        fc.outs.push_back(out_dpin);
+        fc.cmin = oe.stages_min;
+        fc.cmax = oe.stages_max < oe.stages_min ? oe.stages_min : oe.stages_max;
+      }
       return std::nullopt;
     }
     const int64_t cmin = oe.stages_min;
@@ -15723,6 +15819,89 @@ private:
     size_t      count = 0;
   };
   std::vector<Fluid_call> fluid_calls_;
+  // 3f-fluid G: a pipe called from an inferred fluid body, claimed by the
+  // desugar's `___flp<N>_<r>` marker of `stage[N] r = p(…)`.
+  struct Fluid_pipe_call {
+    Lnast_nid        nid;
+    std::string      callee;
+    std::string      dst;   // the call's result name (fluid_plain)
+    std::vector<Pin> outs;  // its output pins
+    int64_t          cmin    = 0;
+    int64_t          cmax    = 0;
+    bool             claimed = false;
+  };
+  std::vector<Fluid_pipe_call> fluid_pipe_calls_;
+  void                         claim_fluid_pipe_call(const Lnast_nid& nid, std::string_view lhs_text, const Lnast_nid& rhs) {
+    // `___flp<N>_<r>`: N is the declared stage count.
+    auto       body = std::string_view{lhs_text}.substr(6);
+    const auto us   = body.find('_');
+    int64_t    n    = 0;
+    if (us == std::string_view::npos || std::from_chars(body.data(), body.data() + us, n).ec != std::errc{}) {
+      return;
+    }
+    const std::string rname = Lnast_ntype::is_ref(lnast_->get_type(rhs)) ? fluid_plain(lnast_->get_name(rhs)) : std::string{};
+    const Pin rpin = rname.empty()
+                         ? Pin{}
+                         : (pin_map_.contains(canon_io_name(lnast_->get_name(rhs))) ? resolve(lnast_->get_name(rhs)) : Pin{});
+    // A pipe with several outputs: r names the call's result tuple (its
+    // instance view), whose output pins are the call's.
+    const Sub_result* rsub = nullptr;
+    if (Lnast_ntype::is_ref(lnast_->get_type(rhs))) {
+      if (const auto it = sub_results_.find(std::string(lnast_->get_name(rhs))); it != sub_results_.end()) {
+        rsub = &it->second;
+      }
+    }
+    for (auto& fc : fluid_pipe_calls_) {
+      if (fc.claimed) {
+        continue;
+      }
+      const bool by_pin = !rpin.is_invalid() && std::find(fc.outs.begin(), fc.outs.end(), rpin) != fc.outs.end();
+      const bool by_sub = rsub != nullptr && !fc.outs.empty() && fc.outs.front().get_master_node() == rsub->sub;
+      if (!by_pin && !by_sub && (rname.empty() || fc.dst != rname)) {
+        continue;
+      }
+      fc.claimed = true;
+      if (n != fc.cmin && !lnast_->is_timecheck_off()) {
+        error_hint_at(nid,
+                      {"fluid-pipe-latency", "time"},
+                      std::format("`stage[{}] {}` calls the pipe '{}', whose result lands {} cycle(s) after the call: in a fluid "
+                                  "body the stage count is the pipe's latency",
+                                  n,
+                                  rname,
+                                  fc.callee,
+                                  fc.cmin),
+                      std::format("write `stage[{}] {} = …`; a longer delay is a `fluid stage` after it", fc.cmin, rname));
+      }
+      return;
+    }
+    // No pipe call produced r: the callee is a comb (spliced), a cast or
+    // another non-pipe. Its value is not delayed, while the token's valid
+    // would be: a plain stage in a fluid body only calls a pipe.
+    error_hint_at(nid,
+                  {"fluid-plain-stage", "type"},
+                  std::format("`stage[{}] {}` in the fluid '{}' does not call a `pipe`: a plain `stage[N]` inside a fluid body "
+                              "calls a pipe, whose N cycles carry the token",
+                              n,
+                              rname,
+                              lnast_->get_top_module_name()),
+                  "store a computed token in a `fluid stage[N]` (a retry-aware fluid register)");
+  }
+  // Every pipe call of an inferred fluid body goes through `stage[N]`.
+  void check_fluid_pipe_calls() {
+    for (const auto& fc : fluid_pipe_calls_) {
+      if (fc.claimed) {
+        continue;
+      }
+      error_hint_at(fc.nid,
+                    {"fluid-pipe-call", "unsupported"},
+                    std::format("the fluid '{}' calls the pipe '{}' directly: its result lands cycles later, outside the stage "
+                                "that consumed the token",
+                                lnast_->get_top_module_name(),
+                                fc.callee),
+                    "call a pipe from a fluid body through `stage[N] r = p(…)` (N its latency): the result is then a token "
+                    "of the stage N later");
+    }
+  }
   std::vector<Pin>        fluid_mem_gate_;  // open `if ___fl<k>_go` gates (lower_if)
 
   // `___fl<k>_go` (any SSA version): the commit wire of a fluid stage scope.
@@ -15962,6 +16141,7 @@ private:
   // a fluid call result nobody pushed back on (always accepted).
   void finalize_fluid() {
     check_fluid_calls_bound();
+    check_fluid_pipe_calls();
     for (auto& res : fluid_res_) {
       if (!res.retry_set) {
         res.retry_sink.connect_driver(en_const(false));

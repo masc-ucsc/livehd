@@ -398,6 +398,36 @@ _ERR_MERGED = {
         "fluid_stage_value",
         "fluid_stage_write",
     ],
+    # 3f-fluid G (R7): a pipe inside a fluid body (prp2lnast_fluid.cpp
+    # pipe_stage/check_pipe_drop, upass.tolg check_fluid_pipe_calls): a token
+    # the arrival stage provably leaves unread, a held pipe result, and the
+    # stage count of a pipe call.
+    "fluid-pipe": [
+        "fluid_pipe_cast",
+        "fluid_pipe_clock_pin",
+        "fluid_pipe_comb",
+        "fluid_pipe_drop",
+        "fluid_pipe_drop_input",
+        "fluid_pipe_latency",
+        "fluid_pipe_latency_generic",
+        "fluid_pipe_retry",
+        "fluid_pipe_tuple_lvalue",
+        "fluid_pipe_unread",
+    ],
+    # 3f-fluid P: a generic pipe depth or stage count is held to the rules of a
+    # literal one (upass.runner maybe_specialize_template_call), and a pipe
+    # called with its default bind keeps its depth (timecheck).
+    "generic-depth": [
+        "pipe_depth_generic_mismatch",
+        "pipe_depth_generic_zero",
+        "stage_count_generic_zero",
+    ],
+    # 3f-fluid G cleanup: a handshake read is a Bool (docs 04-variables).
+    "handshake-bool": [
+        "valid_read_int_assign",
+        "valid_read_int_bind",
+        "valid_read_int_op",
+    ],
     # 3f-fluid L: raw fluid blocks (`fluidcheck=false`, decision Q11): the
     # attribute's own rules (prp2lnast), what a raw body may not do
     # (prp2lnast_fluid.cpp), and the invalid-read check it keeps (upass.tolg).

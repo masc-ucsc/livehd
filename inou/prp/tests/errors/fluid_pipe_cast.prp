@@ -1,0 +1,12 @@
+/*
+:name: fluid_pipe_cast
+:type: error
+:error: a plain .stage.N.. inside a .fluid. lambda calls a .pipe.
+:help: fluid stage
+*/
+// 3f-fluid G: a cast is no pipe call.
+pub fluid fluid_pipe_cast(a:U8) -> (r:U16) {
+  stage[2] t = U16(a)  // locate_error_here
+  fluid stage[1] q = t
+  r = q
+}

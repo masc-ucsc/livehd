@@ -1138,6 +1138,9 @@ protected:
   void        check_call_arg_kind(const Lnast_io_entry& e, const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
                                   const Lnast_node& actual, std::string_view callee, const livehd::diag::Span& call_span) const;
   // The kind rule itself: `got` bound to an input declared `want`.
+  [[nodiscard]] bool actual_is_signal(const Lnast_node& actual) const;
+  void               warn_reset_clear_int(Io_sig sig, std::string_view port, const Lnast_node& actual, std::string_view callee,
+                                          const livehd::diag::Span& call_span) const;
   static void check_bind_kind(const Lnast_io_entry& e, Io_kind want, upass::Kind got, std::string_view callee,
                               const livehd::diag::Span& call_span);
   // Whether a Sub-instance call may omit input `e`: lnast.tolg drives it from
@@ -1763,6 +1766,12 @@ protected:
   // Frame-scoped and saved/restored around each body walk, like
   // func_param_bindings_.
   absl::flat_hash_map<std::string, std::string> generic_cast_binds_;
+  // 3f-fluid G cleanup: the results of handshake reads (`x.[valid]`,
+  // `.[retry]`, `.[fire]`): Bools, so a scalar cast converts them.
+  absl::flat_hash_set<std::string>              handshake_bool_;
+  // Tuple registers declared `reset_pin=false` (raw): never empty, so a whole
+  // write marks no valid (try_detuple_store).
+  absl::flat_hash_set<std::string>              detuple_raw_regs_;
   // Phase D recursion fuel. Per-callee depth is capped at kInlineMaxDepth
   // (active frames of the same callee); inline_budget_ is a per-run total
   // splice cap so a non-terminating / exponential unroll bails instead of

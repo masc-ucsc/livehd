@@ -1,0 +1,19 @@
+/*
+:name: fluid_pipe_tuple_lvalue
+:type: error
+:error: a .stage. pipe call declares one name
+*/
+// 3f-fluid G: a pipe result is one token with one name (a pipe with several
+// outputs is read through its fields, `t.x`); a tuple lvalue was reported
+// as a conditional stage.
+pipe[2] p2(a:U8) -> (x:U9, y:U9) {
+  x = a + 1
+  y = a + 2
+}
+
+pub fluid fluid_pipe_tuple_lvalue(clock:Clock, a:U8) -> (r:U9) {
+  const run = !r.[retry]
+  const g   = Clock(clock_pin=clock, enable=run)
+  stage[2] (t, z) = p2(a, clock=g)  // locate_error_here
+  r = t
+}

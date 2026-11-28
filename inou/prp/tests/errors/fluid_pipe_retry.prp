@@ -1,0 +1,16 @@
+/*
+:name: fluid_pipe_retry
+:type: error
+:error: is the result of a .pipe., which keeps moving
+:help: fluid stage
+*/
+// 3f-fluid G (R7): a pipe never accepts retry, so its result cannot be held.
+pipe[1] inc(a:U8) -> (y:U9) { y = a + 1 }
+
+pub fluid fluid_pipe_retry(a:U8) -> (p:U9) {
+  reg acc:U9 = 0
+  p = acc
+  stage[1] r = inc(a)
+  r.[retry] = acc == 0  // locate_error_here
+  acc = r
+}

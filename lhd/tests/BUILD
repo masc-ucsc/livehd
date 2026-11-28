@@ -2825,6 +2825,7 @@ _SIM_WARN_CASES = [
     "mem",
     "vmem",
     "invalid",  # 3f-fluid C: residual invalid-read checks fail the test
+    "pipe",  # 3f-fluid G: a pipe token lost in a fluid body fails the test
 ]
 
 [

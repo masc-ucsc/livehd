@@ -748,6 +748,19 @@ protected:
   // (A,B-1); bare pipe -> (1,0) (max 0 = unconstrained). pipe[0], zero-min
   // ranges, descending ranges and non-literal depths are compile errors.
   std::pair<int64_t, int64_t> parse_pipe_depth(TSNode pipe_lambda_node);
+  // 3f-fluid P: `pipe[N]` whose N is one name that is not a visible constant
+  // returns kPipeDepthDeferred and leaves the name here; once the lambda's
+  // generics are known, a generic N rides LNAST as `stages(ref N, ref N)`
+  // and is folded when the template is specialized (any other name is
+  // invalid-pipe-depth).
+  static constexpr int64_t    kPipeDepthDeferred = -2;
+  std::string                 pipe_depth_name_;
+  TSNode                      pipe_depth_node_{};
+  // A stage-count text of parse_stage_slot that names a generic (not a
+  // number, not "nil"): its stages child is a ref the specialization folds.
+  [[nodiscard]] static bool   stage_count_is_name(std::string_view txt) {
+    return !txt.empty() && txt != "nil" && !(txt.front() >= '0' && txt.front() <= '9') && txt.front() != '-';
+  }
 
   // 2f-type_bound — max/min for an integer type bound this front end cannot
   // fold to a constant, most importantly a GENERIC width:

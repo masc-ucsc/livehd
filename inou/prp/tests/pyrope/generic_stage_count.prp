@@ -1,0 +1,24 @@
+/*
+:name: generic_stage_count
+:type: compile
+*/
+// 3f-fluid P: a `stage[N]` count may be a generic of the enclosing lambda
+// (`stage[latency] t = …`), folded when the lambda is specialized; the
+// generic also sizes a generic pipe called at that count.
+pipe[n] dlyp<n=1>(a:U8) -> (y:U8) { y = a }
+
+mod dly<latency=2>(a:U8) -> (o:U8@[], p:U8@[]) {
+  stage[latency] t = a
+  stage[latency] u = dlyp<n=latency>(a)
+  o = t
+  p = u
+}
+
+pub mod generic_stage_count(a:U8) -> (o:U8@[], p:U8@[], q:U8@[], s:U8@[]) {
+  const d2 = dly(a)                   // the default, two cycles
+  const d4 = dly<latency=4>(a)
+  o = d2.o
+  p = d2.p
+  q = d4.o
+  s = d4.p
+}

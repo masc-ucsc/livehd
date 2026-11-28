@@ -13,21 +13,24 @@
 # counts the residual checks (`pass.lnast_sim ... invalid_checks:N`).
 #
 # Usage: sim_warn_undefined_test.sh [<case>]
-#   case: div | mem | vmem | invalid    (default: all four)
+#   case: div | mem | vmem | invalid | pipe    (default: all five)
+#
+# 3f-fluid G (R7): a pipe token that its fluid stage may leave unread is
+# checked the same way where the compiler cannot prove it (`pipe`).
 # Each bazel target (sim_warn_undefined_<case>, grouped by the sim_warn_undefined_test suite) runs one case.
 set -euo pipefail
 
 LHD="${LHD:-lhd/lhd}"
 [ -x "$LHD" ] || LHD="./bazel-bin/lhd/lhd"
 D=lhd/tests/sim_warn_undefined
-cases="${1:-div mem vmem invalid}"
+cases="${1:-div mem vmem invalid pipe}"
 W=$(mktemp -d "${TEST_TMPDIR:-/tmp}/simwarn.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 has_case() { [[ " $cases " == *" $1 "* ]]; }
 
 for c in $cases; do
-  case "$c" in div | mem | vmem | invalid) ;; *) fail "unknown case '$c' (div|mem|vmem|invalid)" ;; esac
+  case "$c" in div | mem | vmem | invalid | pipe) ;; *) fail "unknown case '$c' (div|mem|vmem|invalid|pipe)" ;; esac
 done
 
 if has_case div; then
@@ -113,6 +116,24 @@ be=sim
     "$LHD" sim "$W/optout_rt.prp" --workdir "$W/r$be" >"$W/r$be.out" 2>"$W/r$be.err" ||
       { cat "$W/optout_rt.prp" "$W/r$be.err" "$W/r$be.out"; fail "$be: the recompiled opt-out must pass"; }
     grep -q 'invalid_checks:0' "$W/r$be.out" || { cat "$W/r$be.out"; fail "$be: the recompiled opt-out carries a check"; }
+  fi
+  if has_case pipe; then
+    # A pipe token lost in a fluid body (one credit too many): one error at the
+    # statement that reads the result, the test fails; validcheck=false and
+    # sim.warn_undefined=false silence it like any invalid read.
+    if "$LHD" sim "$D/fluid_pipe_residue.prp" --workdir "$W/fp$be" >"$W/fp$be.out" 2>"$W/fp$be.err"; then
+      cat "$W/fp$be.err"; fail "$be: fluid_pipe_residue.prp must fail (a lost pipe token is a simulation error)"
+    fi
+    grep 'lhd sim: error:' "$W/fp$be.err" >"$W/fp$be.e" || true
+    [ "$(wc -l <"$W/fp$be.e")" -eq 1 ] || { cat "$W/fp$be.err"; fail "$be: expected 1 lost-token error (one per site)"; }
+    grep -q 'invalid read (pipe token .t. lost: its stage did not take it in the cycle it arrived) at .*fluid_pipe_residue.prp:21' "$W/fp$be.e" ||
+      { cat "$W/fp$be.e"; fail "$be: lost pipe token site"; }
+    grep -q 'invalid_checks:1' "$W/fp$be.out" || { cat "$W/fp$be.out"; fail "$be: expected invalid_checks:1 for the pipe token"; }
+    grep -q 'fluid_pipe_residue.consumer_stalls (fail)' "$W/fp$be.out" || { cat "$W/fp$be.out"; fail "$be: the test must be reported failing"; }
+    sed 's/^fluid cpipe(a:U8)/fluid cpipe::[validcheck=false](a:U8)/' "$D/fluid_pipe_residue.prp" >"$W/fp_optout.prp"
+    "$LHD" sim "$W/fp_optout.prp" --workdir "$W/fq$be" >"$W/fq$be.out" 2>"$W/fq$be.err" ||
+      { cat "$W/fq$be.err" "$W/fq$be.out"; fail "$be: validcheck=false must drop the lost-token check"; }
+    grep -q 'invalid_checks:0' "$W/fq$be.out" || { cat "$W/fq$be.out"; fail "$be: validcheck=false still carries a check"; }
   fi
   echo "($cases) - success"
 }

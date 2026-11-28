@@ -1,0 +1,14 @@
+/*
+:name: valid_read_int_op
+:type: error
+:error: operator .\+. requires integer operands
+*/
+// 3f-fluid G cleanup: a handshake read (`.[valid]`, `.[retry]`, `.[fire]`)
+// is a Bool like any other (docs 04-variables "Optional"), so integer
+// arithmetic on it is a type error, as on a Bool variable; `U1(x.[valid])`
+// converts it.
+pub mod valid_read_int_op(a:U8, en:Bool) -> (o:U2@[0]) {
+  reg x:U8 = nil
+  if en { x = a }
+  o = x.[valid] + 1  // locate_error_here
+}

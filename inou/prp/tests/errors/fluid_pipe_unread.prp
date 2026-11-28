@@ -1,0 +1,13 @@
+/*
+:name: fluid_pipe_unread
+:type: error
+:error: the .pipe. result .r. is never read
+:help: read .r.
+*/
+// 3f-fluid G (R7): a pipe result nobody reads loses every token it carries.
+pipe[1] inc(a:U8) -> (y:U9) { y = a + 1 }
+
+pub fluid fluid_pipe_unread(a:U8) -> (p:U8) {
+  stage[1] r = inc(a)  // locate_error_here
+  p = a
+}

@@ -1,0 +1,51 @@
+/*
+:name: tuple_loop_valid
+:type: simulation
+*/
+// 3f-fluid G cleanup (lhdsuite S6, BranchKillablePipeline): a tuple empty
+// register in an unrolled loop whose fields are copied into a `mut` carried
+// to the next iteration. The carried tuple's valid is the AND of its fields'
+// (decision Q7), and each field's is the valid of the register it was copied
+// from, so the token's valid travels with it: two register stages, two cycles.
+// The field copies made no valid flop and the valid read a constant 1.
+type Row = (a:U4, b:U4)
+pub mod tuple_loop_valid(clock:Clock, reset:Reset, v:U1, a:U4, b:U4) -> (ov:U1@[], oa:U4@[]) {
+  mut tok:Row = (a=a, b=b)
+  if v == 0 { tok = nil }
+  for i in 0..<2 {
+    reg row:Row = nil
+    const held = row
+    row = (a=tok.a, b=tok.b)
+    if not tok.[valid] { row = nil }
+    tok.a = held.a
+    tok.b = held.b
+  }
+  const live = tok.[valid]
+  ov = if live { 1 } else { 0 }
+  oa = if live { tok.a } else { 0sb? }
+}
+
+test tuple_loop_valid.two_stages {
+  mut d = tuple_loop_valid
+  mut v1 = false
+  mut v2 = false
+  mut a1:U4 = 0
+  mut a2:U4 = 0
+  tick 14 {
+    const v = clock == 3 or clock == 4 or clock == 8
+    const a:U4 = clock#[0..<4]
+    d.reset = clock == 0
+    d.v = if v { 1 } else { 0 }
+    d.a = a
+    d.b = 4
+    v2 = v1
+    v1 = v and clock != 0
+    a2 = a1
+    a1 = a
+    step
+    assert(d.ov == (if v2 { 1 } else { 0 }), "the valid arrives with its token, two cycles later")
+    if v2 {
+      assert(d.oa == a2, "the payload of that token")
+    }
+  }
+}

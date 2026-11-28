@@ -53,6 +53,14 @@
 // and commit, and the N fluid flops between two stages are ordinary registers
 // (fflop.v) whose din side is written like an output of the earlier stage and
 // whose q side is read like an input of the later one.
+//
+// 3f-fluid G: `stage[N] r = p(args)` calls a `pipe` (see pipe_stage): the
+// call starts an operation when its stage commits and its operands are valid
+// (the start is written like an output of the stage), N valid registers
+// (`___ffpv<m>`) carry the token, and r is read N stages later like an input
+// that cannot be held. A token its stage may provably leave unread is
+// `fluid-pipe-drop` (check_pipe_drop); any other loss is a run-time
+// invalid-read site (the `___fll_<r>` marker tolg lowers).
 
 #include <algorithm>
 #include <array>
@@ -494,6 +502,8 @@ private:
     int         ff     = -1;     // a fluid stage (`fluid stage[N] t = …`): its ffs_ index
     std::string vtext;           // its valid when not `text.[valid]` (a fluid stage: the fluid flop's q valid)
     std::string rlhs;            // its retry lands in `const rlhs` instead of `text.[retry]`
+    bool        pipe = false;    // a pipe token (`stage[N] r = p(…)`, subtask G): it can never be held
+    const Ast*  site = nullptr;  // the first statement that reads it (diagnostics)
   };
   struct Out {  // a fluid output port
     std::string              name;
@@ -502,6 +512,7 @@ private:
     int                      stage = -1;     // the stage that writes it (subtask F)
     std::string              rtext;          // its retry when not `text.[retry]` (a fluid stage's din side)
     std::string              vlhs;           // its valid lands in `const vlhs` instead of `text.[valid]`
+    std::string              vand;           // ANDed into its valid (a pipe token: its operands are valid)
     std::vector<std::string> fields;      // the fields written by a field path (`o.f = …`), in first-write order
   };
   // A flag is keyed by its scope (the map index), its port, and its else
@@ -614,6 +625,12 @@ private:
           }
         }
         if (!data) {
+          if (Ast* tc = kid(c, F::f_type); tc != nullptr) {
+            Ast* ty = tc->kind == K::type_cast ? kid(tc, F::f_type) : tc;
+            if (ty != nullptr && ty->kind == K::clock_type) {
+              clock_ports_.insert(nm);
+            }
+          }
           continue;
         }
         if (is_in) {
@@ -967,16 +984,10 @@ private:
     }
     if (decl != nullptr) {
       if (Ast* st = kid(decl, F::f_storage); st != nullptr && st->kind == K::stage_decl) {
-        // A plain stage register cannot hold a token the next stage retries
-        // (docs 06d "pipe inside a fluid path"): `fluid stage[N]` is the
-        // retry-aware register (subtask F); until the pipe-in-fluid check
-        // (subtask G) a plain one is an error, never a silent token loss.
-        p_.report_error(node(st),
-                        "fluid-plain-stage",
-                        "unsupported",
-                        "a plain `stage[N]` inside a `fluid` lambda is not supported yet: its register would drop a token the "
-                        "next stage retries",
-                        "store the token in a `fluid stage[N]` (a retry-aware fluid register), or move the pipeline into a `mod`");
+        // Subtask G (docs 06d "pipe inside a fluid path"): a plain `stage[N]`
+        // in a fluid body is how a `pipe` is called (`stage[N] r = p(…)`).
+        pipe_stage(s, st, k, depth, out);
+        return;
       }
     }
     if (!try_decls_.empty() && decl != nullptr) {
@@ -1206,6 +1217,16 @@ private:
       auto& c = cons_[it->second];
       if (attr != "retry") {
         handshake_write_error(names.front(), x, attr, /*is_cons=*/true);
+      }
+      if (c.pipe) {
+        p_.report_error(node(names.front()),
+                        "fluid-pipe-retry",
+                        "type",
+                        std::format("`{}` is the result of a `pipe`, which keeps moving: its token cannot be held with "
+                                    "`{}.[retry]`",
+                                    x,
+                                    x),
+                        "store it in a `fluid stage[1]` first and hold that, or stall the pipe with a gated Clock");
       }
       if (c.fwd) {
         token_shared(arg, c);
@@ -1523,6 +1544,15 @@ private:
     const Ast*        stmt  = nullptr;
     int               first = 0;
     int               n     = 1;
+    // Subtask G: a pipe token (`stage[N] r = p(…)`). Its cells are only the
+    // valid chain (`___ffpv<m>`); the pipe holds the payload. `clk` is the
+    // Clock bound to the pipe (a `clock_pin=` on the declaration, else a
+    // Clock named in the call), `adv` the enable of a gated Clock built in the
+    // body (`Clock(clock_pin=c, enable=e)`): the pipe advances only then.
+    bool              pipe  = false;
+    std::string       clk;
+    std::string       adv;
+    std::string       vattr;  // the valid chain's register attributes (its `clock_pin` is the ungated Clock)
     [[nodiscard]] int last() const { return first + n - 1; }
   };
   // The register attributes a fluid stage passes to its fluid flops.
@@ -1545,6 +1575,106 @@ private:
     return st != nullptr && st->kind == K::stage_decl;
   }
 
+  // Subtask G: a plain `stage[N] r = …` (no `fluid` prefix) in an inferred
+  // fluid body: a pipe token when its value is a call (pipe_stage).
+  [[nodiscard]] static bool is_pipe_stage_stmt(const Ast* s) {
+    if (s == nullptr || (s->kind != K::assignment && s->kind != K::declaration_statement) || is_fluid_decl_stmt(s)) {
+      return false;
+    }
+    const Ast* decl = kid(s, F::f_decl);
+    const Ast* st   = decl == nullptr ? nullptr : kid(decl, F::f_storage);
+    return st != nullptr && st->kind == K::stage_decl;
+  }
+
+  // The Clocks a pipe token may be bound to: the lambda's `Clock` ports and the
+  // top-level locals declared `Clock` (`const g = Clock(clock_pin=c,
+  // enable=e)`, `wire g:Clock`), each with the enable text of a gated one.
+  absl::flat_hash_set<std::string> clock_ports_;
+  struct Clock_local {
+    std::string enable;  // the enable text of a gate built here ("" = not one)
+    std::string base;    // its `clock_pin=` (the ungated Clock), or empty
+  };
+  absl::flat_hash_map<std::string, Clock_local> clock_locals_;
+  void                                          collect_clock_locals() {
+    for (const auto* s : code_->kids) {
+      if ((s->kind != K::assignment && s->kind != K::declaration_statement) || kid(s, F::f_decl) == nullptr) {
+        continue;
+      }
+      const Ast*              lv = kid(s, F::f_lvalue);
+      std::vector<const Ast*> roots;
+      lvalue_roots(lv, roots);
+      if (roots.size() != 1) {
+        continue;
+      }
+      bool        is_clock = false;
+      std::string enable;
+      std::string base;
+      if (lv != nullptr && lv->kind == K::typed_identifier) {
+        const Ast* tc = kid(lv, F::f_type);
+        const Ast* ty = (tc != nullptr && tc->kind == K::type_cast) ? kid(tc, F::f_type) : tc;
+        is_clock      = ty != nullptr && ty->kind == K::clock_type;
+      }
+      if (const Ast* rv = kid(s, F::f_rvalue); rv != nullptr && rv->kind == K::function_call_expression) {
+        const Ast* fn = kid(rv, F::f_function);
+        if (fn != nullptr && raw(fn) == "Clock") {
+          is_clock = true;
+          if (const Ast* args = kid(rv, F::f_argument); args != nullptr) {
+            for (const auto* item : args->kids) {
+              if (item->kind == K::arg_assignment && kid(item, F::f_lvalue) != nullptr && kid(item, F::f_rvalue) != nullptr
+                  && raw(kid(item, F::f_lvalue)) == "enable") {
+                enable = raw(kid(item, F::f_rvalue));
+              } else if (item->kind == K::arg_assignment && kid(item, F::f_lvalue) != nullptr && kid(item, F::f_rvalue) != nullptr
+                         && raw(kid(item, F::f_lvalue)) == "clock_pin" && kid(item, F::f_rvalue)->kind == K::identifier) {
+                base = name_of(kid(item, F::f_rvalue));
+              }
+            }
+          }
+        }
+      }
+      if (is_clock) {
+        clock_locals_[name_of(roots.front())] = Clock_local{.enable = enable, .base = base};
+      }
+    }
+  }
+
+  // The Clock a pipe token runs on (see Ff::clk): a Clock named by a call
+  // argument (a `clock_pin=` on the declaration is rejected by pipe_stage:
+  // the pipe's Clock is bound at the call).
+  void pipe_clock(Ff& f, const Ast* s) {
+    const Ast* rv = kid(s, F::f_rvalue);
+    if (rv != nullptr && rv->kind == K::function_call_expression) {
+      if (const Ast* args = kid(rv, F::f_argument); args != nullptr) {
+        for (const auto* item : args->kids) {
+          const Ast* val = item->kind == K::arg_assignment ? kid(item, F::f_rvalue) : item;
+          if (val == nullptr || val->kind != K::identifier) {
+            continue;
+          }
+          if (const auto nm = name_of(val); clock_ports_.contains(nm) || clock_locals_.contains(nm)) {
+            f.clk         = nm;
+            const auto cp = std::format("clock_pin={}", nm);
+            f.attr_clk    = cp;
+            f.attr_all    = f.attr_all.empty() ? cp : std::format("{}, {}", cp, f.attr_all);
+            break;
+          }
+        }
+      }
+    }
+    f.vattr = f.attr_all;
+    if (auto it = clock_locals_.find(f.clk); it != clock_locals_.end() && !it->second.enable.empty()) {
+      f.adv = it->second.enable;
+      // The valid bits run on the UNGATED Clock and move only when the pipe
+      // advances, so reset and clear always empty them (a reset is active
+      // whatever the clock gating), and a token taken while the pipe is
+      // stalled leaves the last bit (emit_fluid_flops).
+      if (!it->second.base.empty()) {
+        f.vattr = std::format("clock_pin={}", it->second.base);
+        if (const auto rest = f.attr_all.find(", "); rest != std::string::npos) {
+          f.vattr += f.attr_all.substr(rest);
+        }
+      }
+    }
+  }
+
   [[nodiscard]] static bool is_top_stmt(const Ast* s) {
     return s->named && s->kind != K::comment && s->kind != K::lambda && s->kind != K::type_statement
            && s->kind != K::enum_assignment && s->kind != K::import_statement && s->kind != K::test_statement;
@@ -1564,7 +1694,28 @@ private:
       case K::type_cast     :
       case K::constant      :
       case K::attribute_list: return;
-      case K::attribute_read: ident_nodes(kid(n, F::f_argument), out); return;
+      case K::attribute_read: {
+        // The handshake of a port (`r.[retry]`, `a.[valid]`) is a signal of
+        // the current cycle, not a read of the payload: it ties a statement to
+        // no stage (subtask G: `enable=!r.[retry]` of a gated pipe Clock).
+        const Ast* arg = kid(n, F::f_argument);
+        if (arg != nullptr && arg->kind == K::identifier && port_names_.contains(name_of(arg))) {
+          bool handshake = true;
+          for (const auto* al : n->kids) {
+            if (al->kind == K::attribute_list) {
+              for (const auto* nm : kids_of(al, F::f_name)) {
+                const auto a = raw(nm);
+                handshake    = handshake && (a == "valid" || a == "retry" || a == "fire");
+              }
+            }
+          }
+          if (handshake) {
+            return;
+          }
+        }
+        ident_nodes(arg, out);
+        return;
+      }
       case K::dot_expression:
         if (!n->kids.empty()) {
           ident_nodes(n->kids.front(), out);
@@ -1705,8 +1856,9 @@ private:
   // writes it). A fixed point: stages only grow.
   void assign_stages() {
     int cells = 0;
+    collect_clock_locals();
     for (auto* s : code_->kids) {
-      if (!is_top_stmt(s) || !is_fluid_stage_stmt(s)) {
+      if (!is_top_stmt(s) || (!is_fluid_stage_stmt(s) && !is_pipe_stage_stmt(s))) {
         continue;
       }
       std::vector<const Ast*> roots;
@@ -1721,7 +1873,11 @@ private:
       f.n     = std::max(1, stage_depth(kid(kid(s, F::f_decl), F::f_storage)));
       f.type  = lvalue_type_text(kid(s, F::f_lvalue));
       f.stmt  = s;
+      f.pipe  = is_pipe_stage_stmt(s);
       stage_attrs(f, static_cast<int>(ffs_.size()));
+      if (f.pipe) {
+        pipe_clock(f, s);
+      }
       cells += f.n;
       ff_by_name_.emplace(f.name, static_cast<int>(ffs_.size()));
       ffs_.push_back(std::move(f));
@@ -1742,7 +1898,7 @@ private:
         if (!is_top_stmt(s)) {
           continue;
         }
-        const bool              fs = is_fluid_stage_stmt(s);
+        const bool              fs = is_fluid_stage_stmt(s) || (is_pipe_stage_stmt(s) && ff_by_name_.contains(stage_name(s)));
         const bool              fc = !fs && is_fluid_decl_stmt(s);
         std::vector<const Ast*> rd;
         ident_nodes((fs || fc) ? kid(s, F::f_rvalue) : s, rd);
@@ -1800,6 +1956,13 @@ private:
         break;
       }
     }
+  }
+
+  // The one name a stage declaration declares, or "".
+  [[nodiscard]] std::string stage_name(const Ast* s) const {
+    std::vector<const Ast*> roots;
+    lvalue_roots(kid(s, F::f_lvalue), roots);
+    return roots.size() == 1 ? name_of(roots.front()) : std::string{};
   }
 
   [[noreturn]] void stage_cycle_error(const Ast* s, const absl::flat_hash_set<std::string>& wr, const std::vector<const Ast*>& rd) {
@@ -1876,6 +2039,9 @@ private:
     }
     auto&     c  = cons_[i];
     const int st = stage_of_scope(k);
+    if (c.site == nullptr) {
+      c.site = at;
+    }
     if (c.stage < 0) {
       c.stage = st;
     } else if (c.stage != st) {
@@ -1906,6 +2072,38 @@ private:
                                   o.stage,
                                   st),
                       "write it in one stage");
+    }
+  }
+
+  // The register attributes of a `fluid stage` or a pipe token: only those
+  // its registers take (kFluidStageAttrs), and `reset_pin` names a signal.
+  void stage_attr_checks(const Ast* lv) {
+    if (const Ast* blk = stage_attr_block(lv); blk != nullptr) {
+      for (const auto* item : blk->kids) {
+        if (!item->named || item->kind == K::comment) {
+          continue;
+        }
+        const Ast* alv = item->kind == K::attribute_assignment ? kid(item, F::f_lvalue) : item;
+        if (item->kind == K::attribute_assignment && alv != nullptr && kid(item, F::f_rvalue) != nullptr
+            && std::find(kFluidStageAttrs.begin(), kFluidStageAttrs.end(), raw(alv)) != kFluidStageAttrs.end()) {
+          if (raw(alv) == "reset_pin"
+              && (raw(kid(item, F::f_rvalue)) == "false" || kid(item, F::f_rvalue)->kind != K::identifier)) {
+            p_.report_error(node(item),
+                            "fluid-stage-attr",
+                            "type",
+                            "`reset_pin` of a `fluid stage` names a reset signal: its valid bits always reset (empty)",
+                            "write `reset_pin=rst` with a `Reset` input of the lambda, or drop it for the implicit reset");
+          }
+          continue;
+        }
+        p_.report_error(node(item),
+                        "fluid-stage-attr",
+                        "type",
+                        std::format("`{}` is not an attribute of a `fluid stage`: its fluid flops take only {}",
+                                    raw(alv != nullptr ? alv : item),
+                                    "`clock_pin`, `reset_pin`, `clear_pin` and `async`"),
+                        "drop the attribute, or keep the value in a `reg` of your own");
+      }
     }
   }
 
@@ -1944,33 +2142,7 @@ private:
                       "a `fluid stage` declares one name (`fluid stage[1] t = …`): the token it stores",
                       "store each value in its own `fluid stage` (the later stage joins them), or pack them into one integer");
     }
-    if (const Ast* blk = stage_attr_block(lv); blk != nullptr) {
-      for (const auto* item : blk->kids) {
-        if (!item->named || item->kind == K::comment) {
-          continue;
-        }
-        const Ast* alv = item->kind == K::attribute_assignment ? kid(item, F::f_lvalue) : item;
-        if (item->kind == K::attribute_assignment && alv != nullptr && kid(item, F::f_rvalue) != nullptr
-            && std::find(kFluidStageAttrs.begin(), kFluidStageAttrs.end(), raw(alv)) != kFluidStageAttrs.end()) {
-          if (raw(alv) == "reset_pin"
-              && (raw(kid(item, F::f_rvalue)) == "false" || kid(item, F::f_rvalue)->kind != K::identifier)) {
-            p_.report_error(node(item),
-                            "fluid-stage-attr",
-                            "type",
-                            "`reset_pin` of a `fluid stage` names a reset signal: its valid bits always reset (empty)",
-                            "write `reset_pin=rst` with a `Reset` input of the lambda, or drop it for the implicit reset");
-          }
-          continue;
-        }
-        p_.report_error(node(item),
-                        "fluid-stage-attr",
-                        "type",
-                        std::format("`{}` is not an attribute of a `fluid stage`: its fluid flops take only {}",
-                                    raw(alv != nullptr ? alv : item),
-                                    "`clock_pin`, `reset_pin`, `clear_pin` and `async`"),
-                        "drop the attribute, or keep the value in a `reg` of your own");
-      }
-    }
+    stage_attr_checks(lv);
     Ast* rv = kid(s, F::f_rvalue);
     if (rv == nullptr) {
       p_.report_error(node(s),
@@ -2035,6 +2207,244 @@ private:
         Cons{.name = nm, .text = ff.text, .ff = fi, .vtext = fv(ff.last()), .rlhs = std::format("___ffr{}", ff.last())});
   }
 
+  // Subtask G (R7, docs 06d "pipe inside a fluid path"): `stage[N] r = p(…)`
+  // in stage k of an inferred fluid body. The call starts an operation when the
+  // stage commits: its start is written like an output of the stage (valid
+  // `___ffdv<first>` = the inferred valid of that write; retry = the pipe is
+  // stalled, `!adv`, when it runs on a gated Clock built in the body, else
+  // never), and N valid bits (`___ffpv<m>`, Ff::pipe) carry the token to stage
+  // k+N, where r is read like an input that cannot be held: a token the
+  // stage leaves unread is lost. That is a compile error where the arrival
+  // stage can wait on a signal the lambda does not control (a fluid input's
+  // valid, a fluid output's retry) and the pipe never stalls (check_pipe_drop),
+  // otherwise a run-time check (the `___fll_<r>` marker, an invalid-read site).
+  // The call itself lowers as `const r = p(…)`: tolg times a pipe called from
+  // an inferred fluid body as untimed (the fluid stage is the timing), checks
+  // that N is its latency (the `___flp<N>_<r>` marker), and keeps
+  // `fluid-pipe-call` for any other pipe call.
+  void pipe_stage(Ast* s, Ast* st, int k, int depth, std::vector<Ast*>& out) {
+    Ast*       lv      = kid(s, F::f_lvalue);
+    Ast*       rv      = kid(s, F::f_rvalue);
+    const auto nm      = stage_name(s);
+    auto       it      = ff_by_name_.find(nm);
+    // A builtin cast (`U16(a)`, `Bool(x)`) is no pipe (tolg claim_fluid_pipe_call
+    // rejects any other non-pipe callee).
+    const auto is_cast = [](std::string_view f) {
+      return f == "Bool" || (f.size() > 1 && (f[0] == 'U' || f[0] == 'S') && std::all_of(f.begin() + 1, f.end(), [](char c) {
+                               return c >= '0' && c <= '9';
+                             }));
+    };
+    if (rv == nullptr || rv->kind != K::function_call_expression
+        || (kid(rv, F::f_function) != nullptr && is_cast(raw(kid(rv, F::f_function))))) {
+      p_.report_error(node(st),
+                      "fluid-plain-stage",
+                      "type",
+                      "a plain `stage[N]` inside a `fluid` lambda calls a `pipe` (`stage[N] r = p(…)`): its registers cannot "
+                      "hold a token the next stage retries",
+                      "store a computed token in a `fluid stage[N]` (a retry-aware fluid register)");
+    }
+    // One name first: a tuple lvalue has no fluid stage entry (assign_stages
+    // skips it), which the top-level check below would misreport.
+    std::vector<const Ast*> roots;
+    lvalue_roots(lv, roots);
+    if (roots.size() != 1 || (lv->kind != K::identifier && lv->kind != K::typed_identifier)) {
+      p_.report_error(node(lv != nullptr ? lv : s),
+                      "fluid-stage-lvalue",
+                      "type",
+                      "a `stage` pipe call declares one name (`stage[3] r = p(…)`): the result token",
+                      "bind the pipe result to one name");
+    }
+    if (scopes_[k].parent != -1 || depth != 0 || cur_else() >= 0 || it == ff_by_name_.end() || ffs_[it->second].stmt != s) {
+      p_.report_error(node(s),
+                      "fluid-stage-conditional",
+                      "type",
+                      "a `stage[N]` pipe call must be at the top level of the fluid body (not inside an `if`, a loop, a "
+                      "`try` or a `{ }` block): its valid chain always exists and the stage commit says when an operation starts",
+                      "move it to the top level; start an operation only for a valid operand (an operand that is `nil` starts "
+                      "none)");
+    }
+    if (const int n = stage_depth(st); n < 1) {
+      p_.report_error(node(st),
+                      "fluid-stage-count",
+                      "type",
+                      n < 0 ? std::format("a `stage` depth in a fluid body is at most {}", kMaxFluidStageDepth)
+                            : "a `stage` pipe call in a fluid body needs one literal depth, the pipe's latency (`stage[3] r = "
+                              "p(…)`)",
+                      "write the latency of the pipe as a literal");
+    }
+    stage_attr_checks(lv);
+    if (const Ast* blk = stage_attr_block(lv); blk != nullptr) {
+      for (const auto* item : blk->kids) {
+        if (item->kind == K::attribute_assignment && kid(item, F::f_lvalue) != nullptr
+            && raw(kid(item, F::f_lvalue)) == "clock_pin") {
+          p_.report_error(node(item),
+                          "fluid-stage-attr",
+                          "type",
+                          "`clock_pin` on a `stage` pipe call: the Clock of a pipe is bound at the call, and the valid bits "
+                          "that carry its tokens follow it",
+                          "bind the Clock at the call: `stage[N] r = p(…, clock=g)`");
+        }
+      }
+    }
+    if (cons_idx_.contains(nm) || out_idx_.contains(nm)) {
+      p_.report_error(node(roots.front()),
+                      "fluid-stage-lvalue",
+                      "type",
+                      std::format("`{}` is already a fluid value of this lambda", nm),
+                      "give the pipe result its own name");
+    }
+    const auto fi = it->second;
+    const Ff&  ff = ffs_[fi];
+    // The valid chain: reset (and cleared) to empty, on the pipe's Clock, or
+    // for a gated Clock built in the body on its ungated Clock, moving only
+    // when the pipe advances (Ff::vattr, emit_fluid_flops). Declared here since
+    // that Clock may be a local of the body.
+    for (int m = ff.first; m <= ff.last(); ++m) {
+      out.push_back(
+          synth(std::format("reg {}{} = false", fv(m), ff.vattr.empty() ? std::string{} : std::format("::[{}]", ff.vattr)), s));
+    }
+    std::set<int> rd;
+    scan(rv, rd);
+    emit_read_flags(rd, k, s, out);
+    if (!ff.adv.empty()) {
+      out.push_back(synth(std::format("const ___ffa{}:Bool = {}", ff.first, ff.adv), s));
+    }
+    // An operation starts only for valid operands (decision R5: a `nil` value
+    // is no token): every local the arguments name, other than a fluid value of
+    // the stage (its valid is a wait, in the abort) or a Clock.
+    std::string operands;
+    {
+      std::vector<const Ast*> ids;
+      ident_nodes(kid(rv, F::f_argument), ids);
+      absl::flat_hash_set<std::string> seen;
+      for (const auto* id : ids) {
+        const auto an = name_of(id);
+        if (cons_idx_.contains(an) || port_names_.contains(an) || clock_locals_.contains(an) || !seen.insert(an).second) {
+          continue;
+        }
+        operands += std::format("{}{}.[valid]", operands.empty() ? "" : " and ", raw(id));
+      }
+    }
+    if (!operands.empty()) {
+      out.push_back(synth(std::format("const ___ffo{}:Bool = {}", ff.first, operands), s));
+    }
+    // The start: an output of this stage, retried only while the pipe stalls.
+    const int j = static_cast<int>(outs_.size());
+    outs_.push_back(Out{.name  = nm,
+                        .text  = nm,
+                        .rtext = ff.adv.empty() ? std::string{"false"} : std::format("!___ffa{}", ff.first),
+                        .vlhs  = std::format("___ffdv{}", ff.first),
+                        .vand  = operands.empty() ? std::string{} : std::format("___ffo{}", ff.first)});
+    // `const r:T = p(…)`: the pipe result, read by stage k+N.
+    auto* tmpl = synth(std::format("const {}{} = 0", ff.text, ff.type), s);
+    Ast*  nd   = kid(tmpl, F::f_decl);
+    Ast*  nlv  = kid(tmpl, F::f_lvalue);
+    for (auto*& c : s->kids) {
+      if (c->field == F::f_decl && nd != nullptr) {
+        nd->field = F::f_decl;
+        c         = nd;
+      } else if (c == lv && nlv != nullptr) {
+        nlv->field = F::f_lvalue;
+        c          = nlv;
+      }
+    }
+    out.push_back(s);
+    out.push_back(synth(std::format("mut {} = {}", prefixed_name(std::format("___flp{}_", ff.n), nm), ff.text), s));
+    note_producer(j, k, s);
+    scopes_[k].wr.insert({j, -1, -1});
+    out.push_back(synth(std::format("{} = true", flag_w(k, j, -1, -1)), s));
+    cons_idx_.emplace(nm, static_cast<int>(cons_.size()));
+    cons_.push_back(Cons{.name  = nm,
+                         .text  = ff.text,
+                         .ff    = fi,
+                         .vtext = fv(ff.last()),
+                         .rlhs  = std::format("___ffr{}", ff.last()),
+                         .pipe  = true});
+  }
+
+  // Subtask G: a pipe token the arrival stage can provably leave unread. With a
+  // pipe that never stalls (no gated Clock built in the body), the token is
+  // lost when it is never read, or when the stage that reads it may wait on a
+  // signal the lambda does not control: a fluid input's valid or a fluid
+  // output's retry (in the stage's own scope, outside any `try`). Anything
+  // else (a fluid call result, a fluid stage, a try) is checked at run time.
+  void check_pipe_drop() {
+    for (const auto& f : ffs_) {
+      if (!f.pipe || f.stmt == nullptr) {
+        continue;
+      }
+      const auto ci = cons_idx_.find(f.name);
+      if (ci == cons_idx_.end()) {
+        continue;
+      }
+      const auto& c = cons_[ci->second];
+      if (!c.read && !c.fwd) {
+        p_.report_error(node(f.stmt),
+                        "fluid-pipe-drop",
+                        "type",
+                        std::format("the `pipe` result `{}` is never read: a pipe cannot hold its result, so every token it "
+                                    "carries is lost",
+                                    f.name),
+                        std::format("read `{}` in the stage it arrives in, or drop the call", f.name));
+      }
+      if (!f.adv.empty() || c.stage < 0 || c.stage >= static_cast<int>(stage_root_.size())) {
+        continue;
+      }
+      const int   root = stage_root_[c.stage];
+      std::string cause;
+      for (const auto& [j, fld, e] : scopes_[root].wr) {
+        if (e < 0 && outs_[j].vlhs.empty()) {
+          cause = std::format("when `{}` is retried", outs_[j].name);
+          break;
+        }
+      }
+      if (cause.empty()) {
+        for (const auto& [i, e] : scopes_[root].rd) {
+          if (e < 0 && i != ci->second && cons_[i].ff < 0 && !cons_[i].result) {
+            cause = std::format("when `{}` is not valid", cons_[i].name);
+            break;
+          }
+        }
+      }
+      if (cause.empty()) {
+        continue;
+      }
+      p_.report_error(node(c.site != nullptr ? c.site : f.stmt),
+                      "fluid-pipe-drop",
+                      "type",
+                      std::format("{} the stage waits and the token in `{}` is lost: a `pipe` result cannot wait (its "
+                                  "pipe keeps moving)",
+                                  cause,
+                                  f.name),
+                      "stall the pipe with a gated Clock (`const g = Clock(clock_pin=clock, enable=e)`, then "
+                      "`stage[N] r = p(…, clock=g)` and hold its inputs while `!e`), or start an operation only when its "
+                      "result is sure to be accepted (store it in a `fluid stage` whose space you reserve)");
+    }
+  }
+
+  // Subtask G: the run-time residue of check_pipe_drop: `mut ___fll_<r>`
+  // holds "a token of r arrived and was not taken" (the token's valid, the
+  // retry its stage answers, and the pipe advancing); tolg lowers it as an
+  // invalid-read site (a simulation error, `validcheck=false` opts out).
+  void emit_pipe_lost_checks() {
+    for (const auto& f : ffs_) {
+      if (!f.pipe) {
+        continue;
+      }
+      const auto ci = cons_idx_.find(f.name);
+      if (ci == cons_idx_.end()) {
+        continue;
+      }
+      const auto& c    = cons_[ci->second];
+      std::string lost = std::format("{} and ___ffr{}", fv(f.last()), f.last());
+      if (!f.adv.empty()) {
+        lost += std::format(" and ___ffa{}", f.first);
+      }
+      tail_.push_back(
+          synth(std::format("mut {} = {}", prefixed_name("___fll_", f.name), lost), c.site != nullptr ? c.site : f.stmt));
+    }
+  }
+
   // A fluid stage handed whole to a fluid call: it is a fluid name (its
   // `___flb_` marker) whose valid is the last fluid flop's q valid (its
   // `___flv_` marker); the call's retry is read back after it
@@ -2056,7 +2466,10 @@ private:
       if (it == cons_idx_.end() || cons_[it->second].ff < 0 || !cons_[it->second].fwd) {
         continue;
       }
-      const auto& c = cons_[it->second];
+      auto& c = cons_[it->second];
+      if (c.site == nullptr) {
+        c.site = use;  // a pipe token's lost check points at the call that takes it
+      }
       out.push_back(synth(std::format("mut {} = true", marker_name(c.name)), use));
       out.push_back(synth(std::format("mut {} = {}", valid_marker_name(c.name), c.vtext), use));
     }
@@ -2073,7 +2486,7 @@ private:
     // (`___flrst<i>__<pin>`, also driven by tolg).
     absl::flat_hash_set<std::string> rsts;
     for (const auto& f : ffs_) {
-      if (rsts.insert(f.rst).second) {
+      if (!f.pipe && rsts.insert(f.rst).second) {
         head.push_back(synth(std::format("wire {}:Bool", f.rst), code_));
       }
     }
@@ -2086,6 +2499,9 @@ private:
     };
     for (const auto& f : ffs_) {
       const Ast* at = f.stmt != nullptr ? f.stmt : code_;  // diagnostics on the user's declaration
+      if (f.pipe) {
+        continue;  // its valid chain is declared where the call is (pipe_stage): its Clock may be a local
+      }
       for (int m = f.first; m <= f.last(); ++m) {
         head.push_back(synth(std::format("reg {}{} = nil", fq(m), decl(f.type, f.attr_clk)), at));
         head.push_back(synth(std::format("reg {}{} = nil", fsq(m), decl(f.type, f.attr_clk)), at));
@@ -2128,6 +2544,17 @@ private:
       for (int m = f.first; m <= f.last(); ++m) {
         const auto                 p = f.n == 1 ? f.name : std::format("{}_s{}", f.name, m - f.first);
         std::array<std::string, 4> names;
+        if (f.pipe) {
+          // A pipe token's cell is one valid bit (the pipe holds the payload).
+          names[3]        = std::format("___ffpv{}", m);
+          const auto want = std::format("{}_valid", p);
+          if (plain(want) && !taken.contains(want)) {
+            taken.insert(want);
+            names[3] += "__" + want;
+          }
+          cell_names_.push_back(std::move(names));
+          continue;
+        }
         for (size_t r = 0; r < roles.size(); ++r) {
           names[r]        = std::format("___ff{}{}", roles[r], m);
           const auto want = std::format("{}{}", p, suffix[r]);
@@ -2152,6 +2579,29 @@ private:
     }
     std::vector<Ast*> writes;
     for (const auto& f : ffs_) {
+      if (f.pipe) {
+        // The valid chain moves every cycle of the pipe's clock: a token
+        // started in stage s (`___ffdv<first>`) is valid at stage s+N. With a
+        // gated Clock built in the body the bits run on the ungated Clock
+        // (Ff::vattr) and move only when the pipe advances (`___ffa`); while
+        // it is stalled they hold, except that a token the arrival stage takes
+        // (`!___ffr<last>`) leaves the last bit: the pipe's frozen output is
+        // presented once, never twice.
+        for (int m = f.first; m <= f.last(); ++m) {
+          tail_.push_back(
+              synth(std::format("const ___ffpi{} = {}", m, m == f.first ? std::format("___ffdv{}", m) : fv(m - 1)), code_));
+          if (f.adv.empty()) {
+            writes.push_back(synth(std::format("{} = ___ffpi{}", fv(m), m), code_));
+            continue;
+          }
+          tail_.push_back(synth(
+              std::format("const ___ffph{} = {}{}", m, fv(m), m == f.last() ? std::format(" and ___ffr{}", m) : std::string{}),
+              code_));
+          writes.push_back(
+              synth(std::format("{} = if ___ffa{} {{ ___ffpi{} }} else {{ ___ffph{} }}", fv(m), f.first, m, m), code_));
+        }
+        continue;
+      }
       for (int m = f.first; m <= f.last(); ++m) {
         const auto din  = m == f.first ? std::format("___ffd{}", m) : fq(m - 1);
         const auto dinv = m == f.first ? std::format("___ffdv{}", m) : fv(m - 1);
@@ -2426,6 +2876,7 @@ private:
   }
 
   void emit_header_footer() {
+    check_pipe_drop();
     std::vector<Ast*> head;
     emit_fluid_flop_decls(head);
     for (size_t k = 0; k < scopes_.size(); ++k) {
@@ -2509,6 +2960,9 @@ private:
         // Under isolation too: an aborted stage presents no valid output.
         valid = std::format("(___flov{}_s and ___flov{}_v and {}) or (!___flov{}_s and ({}))", j, j, commit_x(0, jx), j, valid);
       }
+      if (!outs_[j].vand.empty()) {
+        valid = std::format("({}) and {}", valid, outs_[j].vand);
+      }
       if (outs_[j].vlhs.empty()) {
         tail_.push_back(synth(std::format("{}.[valid] = {}", outs_[j].text, valid), code_));
       } else {
@@ -2516,6 +2970,7 @@ private:
       }
     }
     emit_fluid_flops();
+    emit_pipe_lost_checks();
     std::vector<Ast*> all;
     all.reserve(head.size() + code_->kids.size() + tail_.size());
     all.insert(all.end(), head.begin(), head.end());

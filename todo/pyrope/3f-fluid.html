@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid) and subtask F (fluid stages) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
+not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages) and subtask G (pipe inside fluid, with side task P) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
 day and marks every rule below as TBD. Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -145,19 +145,6 @@ valid or a register it owns holds a valid token.</p>
 <h2>Part 1 — LiveHD</h2>
 <h3>Subtasks — pending</h3>
 <ul class="subtasks">
-<li><strong>G — <code>pipe</code> inside <code>fluid</code> (R7).</strong>
-  <ul>
-  <li>A pipe token that the consuming fluid stage could leave unread (it may abort in the arrival cycle) is an
-  error: compile time where provable, otherwise the R2 runtime and formal check.</li>
-  <li>No automatic stall and no automatic buffer. The explicit fixes are a gated <code>Clock</code> bound to the
-  pipe, or admitting an operation only when its result will be accepted.</li>
-  <li>Example that must be rejected:<pre><code>pipe[3] mul(a:U16, b:U16) -&gt; (c:U32) { c = a * b }
-
-fluid bad(a:U16, b:U16) -&gt; (p:U32) {
-  stage[3] r = mul(a, b)
-  p = r                         // locate_error_here: when `p` is retried the token in `r` is lost
-}</code></pre></li>
-  </ul></li>
 <li><strong>H — Clock gating and simulation from tokens.</strong>
   <ul>
   <li>Synthesis: the enable of a stage or of an empty register is its token valid, so
@@ -188,6 +175,101 @@ fluid bad(a:U16, b:U16) -&gt; (p:U32) {
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>G — <code>pipe</code> inside <code>fluid</code> (R7), with side task P (generic pipe depth) and the S6 cleanups (2026-11-28).</strong>
+  A fluid body calls a pipe through <code>stage[N] r = p(…)</code> (Q10). The desugar
+  (<code>inou/prp/prp2lnast_fluid.cpp</code>, <code>pipe_stage</code>, <code>check_pipe_drop</code>,
+  <code>emit_pipe_lost_checks</code>) registers the declaration as a stage of <code>assign_stages</code> (an
+  <code>Ff</code> with <code>pipe</code> set): the statement belongs to the stage of what its arguments read, and
+  <code>r</code> is read from stage s+N like a fluid stage's q side. The start is written like an output of stage s
+  (valid <code>___ffdv&lt;m&gt;</code> = the inferred valid of the write AND the valid of every local the arguments
+  name, so a <code>nil</code> operand starts nothing; retry <code>!e</code> when the pipe runs on a gated Clock built in
+  the body, <code>Clock(clock_pin=c, enable=e)</code>, bound by a call argument, else never; a
+  <code>clock_pin=</code> on the declaration is <code>fluid-stage-attr</code>).
+  N valid registers <code>___ffpv&lt;m&gt;__r_valid</code> (reset and cleared to empty, on the pipe's Clock; for a gated
+  Clock on its ungated Clock <code>c</code>, moving only while <code>e</code> is high, the last bit dropping a token taken
+  while the pipe is stalled; declared at the call so a local Clock is visible) carry the token; the call lowers as <code>const r = p(…)</code> plus a
+  marker <code>mut ___flp&lt;N&gt;_r = r</code>. upass.tolg times a pipe called from an inferred fluid body as untimed
+  (<code>stamp_sub_out_time</code>; <code>upass.timecheck</code> skips it too), so the arrival stage may join
+  <code>r</code> with a cycle-0 input; the marker claims the call (<code>claim_fluid_pipe_call</code>) and checks
+  N against the pipe's latency (<code>fluid-pipe-latency</code>); an unclaimed pipe call is still
+  <code>fluid-pipe-call</code>. A token is lost when its stage does not take it in the arrival cycle:
+  <code>lost = r_valid and r_retry [and e]</code>, with <code>r_retry</code> computed like any input's (Q9 form),
+  or the callee's retry when <code>r</code> is handed whole to a fluid call. Compile time (<code>fluid-pipe-drop</code>,
+  at the first statement reading <code>r</code>): <code>r</code> is never read, or (no gated Clock) the arrival
+  stage's own scope reads a fluid input of the lambda or writes a fluid output (a valid or a retry the lambda does not
+  control). Otherwise <code>mut ___fll_r = lost</code>, which tolg lowers as an "invalid read (pipe token <code>r</code>
+  lost …)" site: a simulation error once per site (Q4), dropped by <code>validcheck=false</code>.
+  <code>r.[retry] = c</code> is <code>fluid-pipe-retry</code>; a plain <code>stage[N]</code> over a computed value is
+  still <code>fluid-plain-stage</code> (new message). Tests: <code>sim/fluid_pipe_gated</code> (the gated-Clock fix,
+  random valid/retry scoreboard and full rate), <code>sim/fluid_pipe_credit</code> (start only when the result is sure
+  to be accepted: two counters written in their own stages against a two-entry fluid stage), the error group
+  <code>prp-errors-fluid-pipe</code> (<code>fluid_pipe_drop</code> = the page example with
+  <code>locate_error_here</code> on <code>p = r</code>, <code>fluid_pipe_drop_input</code>,
+  <code>fluid_pipe_unread</code>, <code>fluid_pipe_retry</code>, <code>fluid_pipe_latency</code>), the run-time residue
+  <code>lhd/tests:sim_warn_undefined_pipe</code> (<code>fluid_pipe_residue.prp</code>, one credit too many: one error
+  at the reading statement, the test fails, <code>validcheck=false</code> removes the check), and the updated
+  <code>errors/fluid_plain_stage</code> and <code>errors/fluid_pipe_call</code>.
+  <strong>P.</strong> <code>pipe[N]</code> and <code>stage[N]</code> take a generic of the lambda as N
+  (<code>Prp2lnast::parse_pipe_depth</code> defers a name until the generics are known, <code>parse_stage_slot</code>
+  accepts a generic binding; both ride LNAST as <code>stages(ref N, ref N)</code>, which the template specialization
+  folds through <code>copy_subtree_into</code>). Any other name is <code>invalid-pipe-depth</code> /
+  <code>invalid-stage-count</code>. Tests: <code>pyrope/generic_pipe_depth</code>, <code>pyrope/generic_stage_count</code>,
+  <code>sim/generic_stage_latency</code> (each specialization lands at its own cycle), <code>errors/pipe_depth_name</code>.
+  <strong>Cleanups</strong> (each in Semantic cleanups, with a fixture): the tuple-copy valid miscompile
+  (<code>sim/tuple_loop_valid</code> = the S6 repro, <code>sim/tuple_copy_valid</code>), <code>U1(x.[valid])</code>
+  (<code>sim/valid_cast_u1</code>), and integer binds to <code>Reset</code>/<code>Clear</code> inputs
+  (<code>warnings/clear_bind_int</code>, <code>warnings/reset_bind_int</code>).
+  Deviations: R2 also asks for a formal check; like C's residual check the lost-token site is read by the simulator
+  only (an <code>lgundef</code> marker). The compile-time rule is structural (the arrival stage's own scope, outside
+  any <code>try</code>), not a proof over the cone. Only a gated Clock built in the body counts as a stall; a Clock
+  input bound to the pipe is taken to run every cycle. The pipe runs every cycle of its clock (it is not called
+  conditionally), so its own state registers see the bubbles; a token's valid lives in the fluid's chain. A generic
+  stage count inside a fluid body stays a literal (<code>fluid-stage-count</code>), and a generic mod output cycle
+  (<code>@[n]</code>) is still <code>invalid-mod-cycle</code>.
+  lhdsuite: nothing breaks (MixedSocTop compiles; boom4 <code>exe/sim/multiply_latency</code>,
+  <code>int_to_fp_latency</code> and <code>execution_ports</code> pass). The new warnings name the edits to make before
+  they become errors: <code>clear-bind-int</code> at <code>boom4/exe/pyrope/FPExeUnit.prp:760</code>,
+  <code>FPUUnit.prp:5</code>, <code>IntToFPUnit.prp:8</code>, <code>PipelinedMulUnit.prp:6</code>
+  (<code>io_kill:U1</code> into a <code>Clear</code>: declare <code>io_kill:Clear</code> or pass
+  <code>Bool(io_kill)</code>); <code>reset-bind-int</code> at <code>FPExeUnit.prp:760</code> (<code>reset=0</code>:
+  write <code>false</code>) and at the <code>reset=reset</code> binds of units whose own <code>reset</code> is a
+  <code>U1</code> port: <code>boom4/exe/pyrope/BoomCore.prp</code> (507, 521, 539, 690, 715, 725, 727, 733),
+  <code>CSRFile.prp:223</code>, <code>FDivSqrtUnit2.prp:113,115</code>, <code>IntToFPUnit.prp:8</code>,
+  <code>boom4/ifu/pyrope/BoomFrontend.prp</code> (347, 353, 379, 383, 386, 389),
+  <code>gemmini/Mesh16/pyrope2/AccumulatorMem.prp:45</code>, <code>MeshWithDelays.prp:1344</code>,
+  <code>mixed_soc/pyrope/BoomEndpoint.prp:14</code>, <code>RocketEndpoint.prp:25</code>, <code>mixed_acc.prp:113</code>
+  (declare the port <code>reset:Reset</code>, which the style check already asks for).
+  Candidate cleanups found, not done: (a) subtask B's valid chain does not follow a call bound to a gated Clock in a
+  <code>mod</code> with two Clock variables (<code>if start { stage[3] t = mul(a, b, clock=g) }</code> is
+  <code>clock-ambiguous</code>: the path condition read 3 cycles later finds no single producing clock); (b) the
+  Pyrope writer's output for a tuple <code>= nil</code> carried across an unrolled loop does not recompile (selfcheck:
+  "assignment to the valid of undeclared variable tok"); (c) a test block cannot assign an array element
+  (<code>h[7] = h[6]</code>: "unsupported assignment lvalue"); (d) a generic mod output cycle (above).
+  <strong>Review fixes (2026-11-28).</strong> (1) A generic-depth pipe called with its default bind
+  (<code>mulp(a, b)</code> for <code>pipe[latency] mulp&lt;latency=2&gt;</code>) was spliced as a comb: the identity
+  specialization keeps the template's name, so the re-walk saw the template io (<code>stages(ref latency)</code>, read
+  as 0). A silent miscompile in a fluid body (0 cycles of latency under an N-bit valid chain) and in a mod (any
+  <code>stage[N]</code> passed). upass.runner now takes a <code>pipe</code> callee by its kind, so the call is a Sub
+  instance of the folded clone; <code>fluid-pipe-latency</code> and the timecheck latency range apply as for a literal.
+  (2) A folded generic depth or stage count is validated at the call that binds it
+  (<code>maybe_specialize_template_call</code>): an integer from 1 to 2^31-1, else
+  <code>invalid-pipe-depth</code> / <code>invalid-stage-count</code> (0, -1, a Bool or a type compiled, or failed with a
+  raw tolg error). (3) A gated pipe's valid bits run on the ungated Clock, enabled by the gate's enable: a reset or
+  clear while the pipe is stalled used to leave phantom tokens. (4) A token taken from the frozen output of a stalled
+  pipe leaves the last valid bit (it was taken again the next cycle, with no diagnostic). (5) A pipe with several
+  outputs is claimed by its result tuple (it was <code>fluid-pipe-call</code>). (6) <code>clock_pin=</code> on the
+  stage declaration never reached the call; it is now <code>fluid-stage-attr</code> (docs 06d no longer offer it).
+  (7) <code>stage[N] r = f(…)</code> over a comb or a cast compiled with the valid delayed and the value not; it is
+  <code>fluid-plain-stage</code> (a builtin cast in the desugar, any other non-pipe at tolg, where the marker claims no
+  pipe call). (8) A tuple lvalue reports <code>fluid-stage-lvalue</code> (was <code>fluid-stage-conditional</code>).
+  (9) A tuple copied in a declaration (<code>const t = row</code>, <code>const t:Row = row</code>,
+  <code>mut t = row</code>) keeps the register's valid. (10) The stricter Bool typing of handshake reads and the
+  stage rule of handshake reads are recorded in Semantic cleanups and the docs. Tests: <code>sim/fluid_pipe_generic</code>,
+  <code>sim/generic_pipe_default</code>, <code>sim/fluid_pipe_gated_reset</code>, <code>sim/fluid_pipe_gated_idle</code>,
+  <code>sim/fluid_pipe_tuple</code>, <code>sim/tuple_copy_valid</code> (<code>declcopy</code>), the groups
+  <code>prp-errors-fluid-pipe</code> (+ <code>fluid_pipe_cast</code>, <code>fluid_pipe_clock_pin</code>,
+  <code>fluid_pipe_comb</code>, <code>fluid_pipe_latency_generic</code>, <code>fluid_pipe_tuple_lvalue</code>),
+  <code>prp-errors-generic-depth</code> and <code>prp-errors-handshake-bool</code>.</li>
 <li><strong>F — Fluid <code>stage</code> (R6) (2026-11-28).</strong>
   <code>fluid stage[N] t = e</code> lowers inside an inferred <code>fluid</code> body, in the desugar
   (<code>inou/prp/prp2lnast_fluid.cpp</code>, the "fluid stages" section) plus small upass.tolg hooks. A pre-pass
@@ -847,6 +929,57 @@ also in the Pyrope reference and has a test.</p>
   through a type alias is a side signal like the plain spelling (it failed with an error about generated code), and a
   <code>wire</code> written in a <code>try</code> is not restored (that added a second driver). Docs: 06d-fluid "Lowering",
   "try blocks". Test: <code>sim/fluid_side_ports</code>.</li>
+<li><strong>G: a plain <code>stage[N]</code> in a fluid body calls a pipe.</strong> <code>stage[N] r = p(…)</code> is how a
+  fluid body instantiates a <code>pipe</code> (Q10); <code>r</code> is a token of the stage N later, an operation starts
+  only when its stage commits and every local its arguments name is valid (a <code>nil</code> operand starts nothing,
+  R5), and a plain stage over a computed value, a comb call or a cast stays <code>fluid-plain-stage</code>. A pipe
+  with several outputs gives one token read through its fields; its Clock is bound at the call
+  (<code>clock_pin=</code> on the declaration is <code>fluid-stage-attr</code>). With a gated Clock built in the body
+  the valid bits run on the ungated Clock and move only while the gate is enabled, so a reset or clear always empties
+  them (the ruling that reset is active whatever the gating), and a token taken from the frozen output of a stalled pipe
+  leaves the last bit, so it is taken once. Docs: 06d-fluid "pipe inside a fluid path". Tests:
+  <code>sim/fluid_pipe_gated</code>, <code>sim/fluid_pipe_credit</code>, <code>sim/fluid_pipe_gated_reset</code>,
+  <code>sim/fluid_pipe_gated_idle</code>, <code>sim/fluid_pipe_tuple</code>, <code>prp-errors-fluid-pipe</code>,
+  <code>errors/fluid_plain_stage</code>.</li>
+<li><strong>G: the handshake of a port ties a statement to no stage.</strong> In the stage assignment of a fluid body,
+  <code>r.[retry]</code> or <code>a.[valid]</code> of a port is a signal of the current cycle, not a read of the payload,
+  so <code>const run = !r.[retry]</code> belongs to the stage of what else it reads (it used to join the stage that
+  writes <code>r</code>, which made a gated pipe Clock a <code>fluid-stage-cycle</code>). Such a statement commits
+  with its own stage: <code>if a.[valid] { wrap cnt += 1 }</code> alone counts the cycles a token is presented, not the
+  tokens a later stage takes (count in the statement that reads the token). Docs: 06d-fluid "Storage is explicit". Test:
+  <code>sim/fluid_pipe_gated</code>.</li>
+<li><strong>G: a handshake read is a Bool.</strong> <code>U1(x.[valid])</code> (also <code>.[retry]</code>,
+  <code>.[fire]</code>, directly or through a <code>const</code> copy) converts like any Bool; it was "no scalar operand"
+  (upass.runner <code>handshake_bool_</code>). Being a Bool, it is also no integer: <code>x.[valid] + 1</code>,
+  <code>x.[valid] == 1</code>, assigning it to a <code>U1</code> or binding it to a <code>U1</code> input, which compiled
+  before G, are type errors, as for a Bool variable (write <code>U1(x.[valid])</code>). lhdsuite needs no edit: its
+  handshake reads (boom4 <code>BranchKillablePipeline</code>/<code>BranchUopPipeline</code>, rocket <code>Rocket</code>/<code>MulDiv</code>
+  and the rocket sims) are all Bool uses. Docs: 04-variables "Optional". Tests: <code>sim/valid_cast_u1</code>,
+  <code>prp-errors-handshake-bool</code> (<code>valid_read_int_op</code>, <code>valid_read_int_assign</code>,
+  <code>valid_read_int_bind</code>).</li>
+<li><strong>G: a tuple copied out of an empty tuple register keeps its valid.</strong> <code>m = t</code> or
+  <code>m.a = t.a; m.b = t.b</code> (also for a <code>mut</code> carried across an unrolled loop): demanding a tuple's
+  valid demands its written fields and a field's demand reaches its tuple root (tolg <code>compute_valid_demand</code>),
+  a versioned root (<code>tok___ssa_1</code> after a whole copy) reads its fields' valids, and DCE keeps the valid write
+  of a named variable (the whole-write marker of <code>t</code>, read only through <code>t.a</code>); a raw tuple register
+  (<code>reset_pin=false</code>) gets no whole-write marker. The valid read a constant 1 and no valid flop was built (a
+  miscompile, not only in loops: the S6 "works outside a loop" case was the direct read). A copy in a declaration keeps
+  it too: <code>const t = row</code> / <code>mut t = row</code> (a tuple of the fields, <code>%tuplecopy</code>,
+  whose valid is the AND of theirs) and <code>const t:Row = row</code> (DCE keeps the field writes of a root whose
+  <code>.[valid]</code> is read). Docs: 04-variables "Registers and valid". Tests: <code>sim/tuple_loop_valid</code>,
+  <code>sim/tuple_copy_valid</code>.</li>
+<li><strong>G: an integer bound to a <code>Reset</code> or <code>Clear</code> input warns.</strong> Both are Bool-like;
+  a <code>U1</code> or the constant <code>0</code> still binds (declared or minted input) but warns
+  (<code>reset-bind-int</code>, <code>clear-bind-int</code>, to become errors with the Clock/Reset typing ruling of
+  2026-11-26). The two were silent, while a <code>Bool</code> input already rejected an integer. Docs: 07-typesystem,
+  04b-attributes, 06b-instantiation. Tests: <code>warnings/clear_bind_int</code>, <code>warnings/reset_bind_int</code>.</li>
+<li><strong>P: a pipe depth or stage count may be a generic.</strong> <code>pipe[latency] f&lt;latency=3&gt;(…)</code>
+  and <code>stage[latency]</code> fold per specialization (they had to be literals or visible constants). The folded
+  value meets the rules of a literal (an integer of at least 1), a call with the default bind is a pipe of the default
+  depth, and a caller's <code>stage[M]</code> is checked against it. Docs: 06c-pipelining. Tests:
+  <code>pyrope/generic_pipe_depth</code>, <code>pyrope/generic_stage_count</code>, <code>sim/generic_stage_latency</code>,
+  <code>sim/generic_pipe_default</code>, <code>sim/fluid_pipe_generic</code>, <code>errors/pipe_depth_name</code>,
+  <code>prp-errors-generic-depth</code>.</li>
 </ul>
 
 <h2>Part 2 — lhdsuite Pyrope edits (benchmark and test suite)</h2>
@@ -1037,6 +1170,68 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
   <code>0sb?</code> guard.</li>
   <li>A <code>U1</code> binds to a <code>Clear</code> port and the constant <code>0</code> binds to a <code>Reset</code> port
   without a warning.</li>
+  </ol></li>
+<li><strong>S2 — Rocket divider as a <code>fluid</code> (2026-11-28).</strong>
+  <code>rocket/pyrope2/MulDiv.prp</code>: <code>MulDiv&lt;C, DIVIDE_ONLY&gt;</code> is a <code>pub fluid</code> with one
+  token in, <code>req:Request&lt;C&gt;</code> (<code>fn, dw, in1, in2, tag</code>), and one out, <code>resp:Response&lt;C&gt;</code>
+  (<code>data, tag</code>); the clock and reset are implicit. <code>reg state:Phase = nil</code> is the operation in flight
+  (<code>Phase.ready</code> is gone, <code>state.[valid]</code> is busy): idle, the stage reads <code>req</code> and starts it
+  (it aborts, changing nothing, while no request is presented); <code>doneMul</code>/<code>doneDiv</code> write <code>resp</code>
+  and <code>state = nil</code> (aborts, keeping the result, while <code>resp</code> is retried); the other phases touch no fluid
+  value and always commit. Every read of <code>req</code> moved inside the idle branch (top-level <code>const</code>s reading
+  <code>req</code> would make every cycle wait for a request). <code>io_kill</code> became the caller's clear; the iterative
+  multiplier path stays. <code>Rocket.prp</code>: <code>reg inFlight</code>, <code>runDiv</code>, the conditional call and the
+  four-wire <code>else</code> defaults are gone. Under <code>if C.useMulDiv</code> (comptime; accepted around a fluid call):
+  <code>fluid mut divRequest:arithmetic.Request&lt;C&gt; = nil</code> written under <code>if divideRequest</code>,
+  <code>fluid div = arithmetic.MulDiv&lt;…&gt;(divRequest, clock=pipeClock, clear=killMemory and acceptedDiv)</code>,
+  <code>div.[retry] = !divReady</code>. The busy reads (<code>blockedEX</code>, <code>divideBusy</code>, the clock-gate
+  <code>pending</code>, <code>acceptedDiv</code>) read <code>divRequest.[retry]</code>: by Q9 it does not depend on the request's
+  valid, and here it is exactly <code>state.[valid]</code>, so no plain (non-fluid) output is needed. Four <code>mut</code>
+  defaults remain only for <code>useMulDiv=false</code>. <code>killMemory</code> moved above the call (the clear is computed
+  before it). The rocket/sim drivers of the unit (<code>divider_profiles</code>, <code>muldiv_rv64</code>,
+  <code>mul_profiles</code>, <code>multiply_digits</code>) call the fluid from a mod with <code>d.[retry] = true</code>.
+  <code>mulDivClockGate</code> now gates only the pipelined multiplier (the fluid call is unconditional; the divider's idle gate
+  waits for H; README updated); S1 is untouched.
+  Workarounds for two compiler gaps (see 1 and 2 below): 13 Rocket pipeline registers (<code>paused, exALU, exOp, memOp, exWB,
+  memWB, wbControl, exStage, memStage, memTaken, wbStage, acceptedDiv, cacheBlocked</code>) say <code>reset_pin=false</code>
+  (R5: a register that must stay raw); without it each grew a valid flop with a reset, every output read invalid at cycle 0
+  (19 runtime invalid reads) and the divider never started (<code>exStage</code> is written only by field paths, so its valid
+  never set), so <code>div_program</code> failed. The marks alone leave the simulation recipe identical
+  (<code>words:3292 instructions:7606</code>); only <code>exALU</code>/<code>exStage</code> are needed once the clear argument stops
+  joining the valid demand.
+  Checked with the frozen lhd. Cycle-exact: a scratch random test runs the old mod and the new fluid side by side, 40,000
+  cycles of random requests, response retry and kills (a kill while busy, as Rocket issues it), on six configs (rv32,
+  rv32 divide-only, rv64, divUnroll=3/mulUnroll=3 with early-outs, rv64 divUnroll=4 early-out, mulUnroll=32 divide-only):
+  <code>io_req_ready == !req.[retry]</code>, response valid, and data/tag while valid agree every cycle (and a one-line
+  mutation of the new unit fails it). All 71 rocket/sim tests give the same status before and after (65 pass; the same 6 fail
+  in both with a pre-existing <code>clock-ambiguous</code> error in VM <code>RocketTile</code> configs), including
+  <code>div_program</code>, <code>core_clock</code>, <code>pipelined_mul</code>, <code>hpm_program</code> and the four unit
+  drivers with their latency asserts. <code>//bench:rocket_sim_pyrope2</code> (500k): sum <code>4760450083537923318</code>
+  unchanged, but the bench does not observe the divider (a divider returning <code>data ^ 1</code>, or one that almost never
+  responds, gives the same sum), so it is no evidence either way. Recipe <code>words:3292 instructions:7606
+  invalid_checks:0</code> becomes <code>words:3297 instructions:7651 invalid_checks:2</code>; cold setup 0.73–0.74 s →
+  0.74–0.75 s, run 0.312–0.315 s → 0.315–0.322 s (3 runs each). <code>lhd synth</code> of the standalone unit (rv32,
+  asap7 RVT FF): 2416 gates, area 273.78, 115 flops → 2452 gates, 278.82 (+1.8%), 116 flops (the state valid), depth 48 both.
+  <code>mixed_soc</code> <code>MixedSocTop</code> compiles.
+  Awkward (candidate cleanups):
+  <ol>
+  <li>Bug: <code>fluid_call_arg_names</code> (upass_tolg) adds every ref argument of a fluid call to the valid demand, also
+  <code>clear=</code> and <code>clock=</code>, so a raw <code>= nil</code> register feeding the clear becomes an empty register
+  (valid flop, reset, invalid after reset). Side-signal arguments should be skipped.</li>
+  <li>The valid of a <code>fluid mut</code> request ANDs the valid of its payload (the reference says it is the path condition
+  of its assignments), so a payload read from a <code>= nil</code> register demands that register's valid; an explicit
+  <code>req.[valid] = c</code> does not stop it, and a tuple register written only by field paths never becomes valid, so
+  the request is silently never valid (no diagnostic).</li>
+  <li>A single tuple output is read as <code>div.resp.tag</code>; the destructured rename <code>fluid (r=resp) = f(a)</code>
+  binds <code>r</code> in a mod, but <code>r.[retry] = c</code> is "<code>r</code> is not the result of a fluid call".</li>
+  <li><code>done and (s.resp != x)</code> with <code>done = s.[valid]</code> is a runtime invalid read while
+  <code>done</code> is false (the valid of <code>and</code> needs both operands); the drivers write
+  <code>if done { … } else { false }</code>.</li>
+  <li>A clear in the cycle an idle inferred stage takes a token drops it with <code>req.[retry] = 0</code> (the producer sees
+  it taken; the old <code>io_kill</code> let the accept win). Rocket never kills an idle divider, but should an input's retry
+  include the clear, as the fluid flop's <code>dinRetry</code> includes reset?</li>
+  <li>The Rocket unit now keeps two residual invalid-read checks (<code>dmem.address</code>, the write of
+  <code>pendingWrites</code>) that never fire; the cause was not identified.</li>
   </ol></li>
 </ul>
 

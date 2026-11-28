@@ -338,6 +338,9 @@ private:
     if ((kind != "pipe" && kind != "mod") || callee->io_meta().outputs.size() != 1) {
       return;
     }
+    if (kind == "pipe" && ln_->is_fluid() && !ln_->get_skip_fluidcheck()) {
+      return;  // 3f-fluid G: in an inferred fluid body a pipe result is a token of a later stage, untimed
+    }
     if (callee->io_meta().outputs.front().stages_min < 0) {
       return;  // callee output declared `@[]` — its landing cycle is unconstrained
     }

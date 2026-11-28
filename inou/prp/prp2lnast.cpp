@@ -3309,8 +3309,9 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
         TSNode storage          = ts_node_child_by_field_name(decl_node, "storage", 7);
         auto [min_txt, max_txt] = parse_stage_slot(storage);
         auto st                 = lnast->add_child(idx, Lnast_ntype::create_stages());
-        lnast->add_child(st, Lnast_node::create_const(min_txt));
-        lnast->add_child(st, Lnast_node::create_const(max_txt));
+        // A generic count (3f-fluid P) is a ref the specialization folds.
+        lnast->add_child(st, stage_count_is_name(min_txt) ? Lnast_node::create_ref(min_txt) : Lnast_node::create_const(min_txt));
+        lnast->add_child(st, stage_count_is_name(max_txt) ? Lnast_node::create_ref(max_txt) : Lnast_node::create_const(max_txt));
       }
     }
     if (has_comptime) {
@@ -3723,8 +3724,9 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
         TSNode storage          = ts_node_child_by_field_name(decl_node, "storage", 7);
         auto [min_txt, max_txt] = parse_stage_slot(storage);
         auto st                 = lnast->add_child(idx, Lnast_ntype::create_stages());
-        lnast->add_child(st, Lnast_node::create_const(min_txt));
-        lnast->add_child(st, Lnast_node::create_const(max_txt));
+        // A generic count (3f-fluid P) is a ref the specialization folds.
+        lnast->add_child(st, stage_count_is_name(min_txt) ? Lnast_node::create_ref(min_txt) : Lnast_node::create_const(min_txt));
+        lnast->add_child(st, stage_count_is_name(max_txt) ? Lnast_node::create_ref(max_txt) : Lnast_node::create_const(max_txt));
       }
       // A `comb` may not declare a `reg` (06-functions.md: comb
       // logic is all at cycle 0 and holds no state; the `::[debug]` exception
@@ -7246,12 +7248,41 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
   // Stamp stages(min,max) as the TRAILING child of every OUTPUT io
   // store entry (after the optional type subtree; downstream identifies it by
   // ntype, never by position). Inputs never carry the annotation.
+  // 3f-fluid P: `pipe[N]` with N a generic of this lambda rides as `ref N`;
+  // the specialization folds it (copy_subtree_into substitutes the bound
+  // constant), so every clone has its own literal depth.
+  std::string depth_generic;
+  if (is_pipe && stages_min == kPipeDepthDeferred) {
+    const auto& gens = lnast->get_generics();
+    bool        is_g = std::find(gens.begin(), gens.end(), pipe_depth_name_) != gens.end();
+    if (!is_g && !gen_idx.is_invalid()) {
+      for (auto g = lnast->get_first_child(gen_idx); !g.is_invalid(); g = lnast->get_sibling_next(g)) {
+        is_g = is_g || lnast->get_name(g) == pipe_depth_name_;
+      }
+    }
+    if (!is_g) {
+      report_error(
+          pipe_depth_node_,
+          "invalid-pipe-depth",
+          "type",
+          std::format("pipe depth `{}` is neither a literal, a compile-time constant nor a generic of this pipe", pipe_depth_name_),
+          std::format("write `pipe[3]`, or declare the depth as a generic: `pipe[{}] f<{}=3>(…)`",
+                      pipe_depth_name_,
+                      pipe_depth_name_));
+    }
+    depth_generic = pipe_depth_name_;
+  }
   if (is_pipe) {
     for (auto c = lnast->get_first_child(out_idx); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
       if (!Lnast_ntype::is_store(lnast->get_type(c))) {
         continue;
       }
       auto st = lnast->add_child(c, Lnast_ntype::create_stages());
+      if (!depth_generic.empty()) {
+        lnast->add_child(st, Lnast_node::create_ref(depth_generic));
+        lnast->add_child(st, Lnast_node::create_ref(depth_generic));
+        continue;
+      }
       lnast->add_child(st, Lnast_node::create_const(std::to_string(stages_min)));
       lnast->add_child(st, Lnast_node::create_const(std::to_string(stages_max)));
     }
@@ -7700,6 +7731,14 @@ std::pair<int64_t, int64_t> Prp2lnast::parse_pipe_depth(TSNode pipe_lambda_node)
     }
   }
 
+  // A single name that is no visible constant may be a generic of this
+  // lambda, whose generics are read after the kind (3f-fluid P): the caller
+  // decides once they are known.
+  if (!ts_node_is_null(index_n) && std::string_view(ts_node_type(index_n)) == "identifier") {
+    pipe_depth_name_ = std::string(canonical_escaped_ident(trim(get_text(index_n))));
+    pipe_depth_node_ = index_n;
+    return {kPipeDepthDeferred, kPipeDepthDeferred};
+  }
   report_error(depth,
                "invalid-pipe-depth",
                "type",
@@ -7787,11 +7826,20 @@ std::pair<std::string, std::string> Prp2lnast::parse_stage_slot(TSNode storage_n
     }
   }
 
+  // 3f-fluid P: a generic of the enclosing lambda (`stage[latency]`) rides as
+  // `ref latency`; the specialization folds it to the bound constant.
+  if (std::string_view(ts_node_type(index_n)) == "identifier") {
+    const auto nm = canonical_escaped_ident(trim(get_text(index_n)));
+    if (const auto hit = lookup_capture(nm); hit && hit->kind == Bind_kind::generic) {
+      return {std::string(nm), std::string(nm)};
+    }
+  }
   report_error(index_n,
                "invalid-stage-count",
                "type",
-               "stage count must be a literal integer (or a compile-time constant) or a literal ascending closed range",
-               "write `stage[3]`, `stage[2..=5]`, or `stage[]` to let the toolchain pick");
+               "stage count must be a literal integer (or a compile-time constant), a generic of the lambda, or a literal "
+               "ascending closed range",
+               "write `stage[3]`, `stage[2..=5]`, `stage[N]` with `N` a generic, or `stage[]` to let the toolchain pick");
 }
 
 // `x@[N]` → inert timecheck statement (see hpp).

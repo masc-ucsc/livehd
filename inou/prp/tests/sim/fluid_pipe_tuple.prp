@@ -1,0 +1,72 @@
+/*
+:name: fluid_pipe_tuple
+:type: simulation
+*/
+// 3f-fluid G (R7): a pipe with several outputs called from a fluid body
+// through `stage[N] t = p(…)`: one token, read through its fields. It was
+// rejected as a direct pipe call (`fluid-pipe-call`). The fluid_pipe_gated
+// scoreboard checks a value built from both fields.
+pipe[3] inc3(a:U8) -> (c:U9, d:U9) {
+  c = a + 1
+  d = a + 2
+}
+
+fluid gpipe(clock:Clock, a:U8) -> (r:U9) {
+  const run = !r.[retry]
+  const g   = Clock(clock_pin=clock, enable=run)
+  stage[3] t = inc3(a, clock=g)
+  r = (t.c + t.d) >> 1
+}
+
+pub mod fluid_pipe_tuple(have:Bool, busy:Bool) -> (errors:U8@[0], sent:U16@[0], got:U16@[0]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg nsent:U16 = 0
+  reg ngot:U16  = 0
+
+  fluid mut a:U8 = nil
+  if have { a = send }
+  fluid s = gpipe(a)
+  s.[retry] = busy
+
+  if have and not a.[retry] {
+    wrap send  += 1
+    wrap nsent += 1
+  }
+  if s.[fire] {
+    if s != expect + 1 { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  sent   = nsent
+  got    = ngot
+}
+
+test fluid_pipe_tuple.scoreboard {
+  mut dut = fluid_pipe_tuple
+  mut rnd:U32 = 0x1234_5678
+  tick 600 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.have  = rnd#[3] == 1 or rnd#[4] == 1
+    dut.busy  = rnd#[9] == 1
+    step
+    assert(dut.errors == 0, "every taken request comes back once, in order")
+    assert(dut.sent >= dut.got and dut.sent - dut.got <= 3, "at most the pipe's three tokens in flight")
+  }
+  assert(dut.got > 150, "tokens flow under random valid and retry")
+}
+
+test fluid_pipe_tuple.full_rate {
+  mut dut = fluid_pipe_tuple
+  tick 102 {
+    dut.reset = clock < 2
+    dut.have  = true
+    dut.busy  = false
+    step
+  }
+  assert(dut.errors == 0, "in order")
+  assert(dut.got >= 96, "one token per cycle without back pressure")
+}

@@ -1,0 +1,16 @@
+/*
+:name: fluid_pipe_drop
+:type: error
+:error: when .p. is retried the stage waits and the token in .r. is lost
+:help: gated Clock
+*/
+// 3f-fluid G (R7): the example of docs 06d "pipe inside a fluid path". The
+// stage that reads the pipe result also writes the fluid output `p`, so it
+// aborts whenever `p` is retried, while the pipe keeps moving: the token in
+// `r` would be lost. With no gated Clock on the pipe the compiler proves it.
+pipe[3] mul(a:U16, b:U16) -> (c:U32) { c = a * b }
+
+pub fluid fluid_pipe_drop(a:U16, b:U16) -> (p:U32) {
+  stage[3] r = mul(a, b)
+  p = r  // locate_error_here
+}
