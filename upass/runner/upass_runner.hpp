@@ -1256,8 +1256,9 @@ protected:
                                       std::size_t nbind, bool has_vararg, const std::vector<Lnast_node>& vararg_pos,
                                       const std::vector<std::pair<std::string, Lnast_node>>& vararg_named,
                                       const std::string& dst_name, const std::string& callee_name,
-                                      const livehd::diag::Span&                             call_span,
-                                      const absl::flat_hash_map<std::string, Generic_bind>& gbinds);
+                                      const livehd::diag::Span&                              call_span,
+                                      const absl::flat_hash_map<std::string, Generic_bind>&  gbinds,
+                                      const std::vector<std::pair<std::string, Lnast_node>>& minted_actuals = {});
   // Deep-copy `tmpl` verbatim into a fresh (TreeIO-backed) Lnast named
   // `mangled`, then inject a concrete prim_type_int / named-type child into
   // each untyped fixed input port per `inject`. Clears the template flag and

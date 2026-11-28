@@ -39,7 +39,7 @@ is the final judge. Check each edit with `lhd` using the [CLI reference](../live
   `clear=` named argument are all bare). `try` is a keyword (`` `try` `` as a name).
 * Built-in type names are **capitalized and reserved**: `U<N>`, `S<N>` (any
   digit string: `U1`, `U8`, `S4`, `U1333`), `Unsigned`, `Signed`, `Bool`,
-  `String`, `Clock`, `Reset`, `Clear` (`Clear` does not lower yet). They cannot name a variable, port, parameter,
+  `String`, `Clock`, `Reset`, `Clear`. They cannot name a variable, port, parameter,
   lambda or field (`const U4 = 3`, `x.U33`, `f(Clock=1)` are errors); a
   backticked one is a plain name (`` `U4` ``), never the type. The OLD
   lowercase spellings — `u`/`s`/`i` + digits (`u8`, `s4`, `i32`), `bool`,
@@ -392,6 +392,16 @@ const old = past[2](counter)  // pipelined: inserts 2 flops, shifts landing cycl
   named `clock`, or non-`Reset` named `reset`, is then a compile error; the
   body cannot name the minted `clock`, declare it as an input to read it) and
   every caller wires its own implicit clock/reset to it.
+* **`Clear` (a flush) binds by type like `Reset`.** The single `Clear` input
+  (`clr:Clear`, any name) is the implicit clear: every register/memory with a
+  reset value resets on `reset or clr`, an empty register (`= nil`, valid read)
+  empties, `clear_pin=false` opts one out, `clear_pin=other` names another, and
+  the clear is synchronous even on `async=true` registers (an `async=true`
+  memory cannot take one). `child(clear=flush)` binds a child's MINTED
+  `clear:Clear`; an unbound child Clear is wired from the caller's. The clear
+  floods DOWN from its binders only: a module no clear reaches keeps its port
+  list. A `comb` cannot declare a `Clear`; two `Clear` inputs leave no
+  implicit clear (`clear-ambiguous`); a Clock never binds to a Clear.
 * A `Clock` is not data: no arithmetic, no `if clk`, no `U1(clk)`/`Bool(clk)`
   (`clock-as-data`); it only drives clock pins or another `Clock` port. Its
   numeric view (a cycle counter) is readable only in debug contexts (`test`
@@ -858,9 +868,6 @@ Do not generate these unless explicitly asked:
   declarations (`fluid stage[1] t = a`) and valid-retry handshakes:
   `fluid-not-implemented`.
 * `try { … } else { … }` blocks (the fluid abort scope): `try-not-implemented`.
-* The `Clear` type (any use: port, cast, `does`, alias): `clear-not-implemented`.
-  Write a flush as a `Bool` folded into a named reset (`const any_rst = rst or flush`,
-  `reg r:U8:[reset_pin=any_rst] = 0`; `reset_pin` takes a name, not an expression).
 * The verification **temporal library** — `past(x, n)`, `rose(x [, w])`,
   `fell`, `stable`, `changed`, `eventually(x, w)`, `always(x, w)`. Cycle
   arguments are **positional** (there is no `f[N](x)` bracket form in this

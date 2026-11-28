@@ -549,7 +549,7 @@ Scalar_kind declared_scalar_kind(TSNode ty) {
     return Scalar_kind::unknown;
   }
   std::string_view t(ts_node_type(ty));
-  if (t == "bool_type" || t == "reset_type") {
+  if (t == "bool_type" || t == "reset_type" || t == "clear_type") {  // a `Clear` is Bool-like too
     return Scalar_kind::boolean;
   }
   if (t == "clock_type") {
@@ -2049,7 +2049,7 @@ void Prp2lnast::process_description() {
         p.type_alias_depth_ = 0;
       }
     } construct_state_guard{*this};
-    reject_unlowered_type_words(c_ast);  // 3f-fluid K: `Clear` / `fluid` signatures in any type position
+    reject_unlowered_type_words(c_ast);  // 3f-fluid K: `fluid` signatures in any type position
     construct_expansions_.clear();
     expand_type_applications(c_ast);
     for (const auto& h : pending_hoists_) {
@@ -8435,7 +8435,7 @@ void Prp2lnast::process_type_statement(TSNode n) {
         && (std::string_view(ts_node_type(alias)) == "uint_type" || std::string_view(ts_node_type(alias)) == "sint_type"
             || std::string_view(ts_node_type(alias)) == "bool_type" || std::string_view(ts_node_type(alias)) == "string_type"
             || std::string_view(ts_node_type(alias)) == "clock_type" || std::string_view(ts_node_type(alias)) == "reset_type"
-            || std::string_view(ts_node_type(alias)) == "clear_type");  // emit_type_expr reports clear-not-implemented
+            || std::string_view(ts_node_type(alias)) == "clear_type");
 
   // An alias of another NAMED type (`type Loc_t = pk.Req_t`, `type A = B`)
   // keeps its target as a `ref` in the type slot, so a port typed `Loc_t`
@@ -9147,7 +9147,7 @@ void Prp2lnast::process_spawn_statement(TSNode n) {
 // 3f-fluid subtask K: the not-implemented rejects for the syntax the re-pinned
 // parser accepts before LiveHD lowers it (todo/pyrope/3f-fluid.html). Each is a
 // clean `unsupported` error, never a silent drop: `try` lowers with the fluid
-// handshake (subtask E), `Clear` with clear/clear_pin (subtask D), `fluid`
+// handshake (subtask E; `Clear` with clear/clear_pin landed with subtask D), `fluid`
 // lambdas and declarations with E and F. Those subtasks replace these calls.
 void Prp2lnast::process_try_statement(TSNode n) {
   // `try { … } [else { … }]` (try_statement: code, else_code) is the abort
@@ -9158,15 +9158,6 @@ void Prp2lnast::process_try_statement(TSNode n) {
                "unsupported",
                "`try` blocks are not implemented yet (the abort scope of a `fluid` body lands with fluid lowering)",
                "write the statements without `try` for now; `try` has a meaning only inside a `fluid` lambda");
-}
-
-void Prp2lnast::reject_clear_type(TSNode anchor) const {
-  report_error(anchor,
-               "clear-not-implemented",
-               "unsupported",
-               "the `Clear` type is not implemented yet",
-               "pass the flush as a `Bool` input and fold it into a named reset: `const any_rst = rst or flush`, "
-               "then `reg r:U8:[reset_pin=any_rst] = 0`");
 }
 
 void Prp2lnast::reject_fluid(TSNode anchor, bool lambda) const {
@@ -9186,7 +9177,7 @@ void Prp2lnast::reject_fluid(TSNode anchor, bool lambda) const {
 }
 
 void Prp2lnast::reject_unlowered_type_words(const prpparse::Ast* root) const {
-  // A `Clear` type word or a `fluid` lambda signature can sit in any type
+  // A `fluid` lambda signature can sit in any type
   // position: a port, a lambda return, a tuple field, an array base, an enum
   // annotation, or a body-less lambda type (`f:fluid(a:U8) -> (b:U8)`). Most of
   // those never reach emit_type_expr (lambda-type signatures and enum
@@ -9199,9 +9190,7 @@ void Prp2lnast::reject_unlowered_type_words(const prpparse::Ast* root) const {
   while (!stack.empty()) {
     const prpparse::Ast* a = stack.back();
     stack.pop_back();
-    if (a->kind == prpparse::Kind::clear_type) {
-      reject_clear_type(TSNode{a, prp_buf.get()});
-    } else if (a->kind == prpparse::Kind::fluid_lambda) {
+    if (a->kind == prpparse::Kind::fluid_lambda) {
       reject_fluid(TSNode{a, prp_buf.get()}, /*lambda=*/true);
     }
     for (auto it = a->kids.rbegin(); it != a->kids.rend(); ++it) {
@@ -10453,9 +10442,6 @@ Lnast_node Prp2lnast::does_operand_to_node(TSNode n) {
     if (!lookup_capture(canonical_escaped_ident(name))) {
       check_type_name_spelling(n);  // `x does I8`, unless a value is named so
     }
-    if (name == "Clear") {
-      reject_clear_type(n);  // `x does Clear`: constprop has no Clear kind to decode
-    }
     if (is_prim_type_token(name)) {
       // Type-token operand (`a does U32`): a bare ref with NO read site —
       // check_undefined_reads must not demand a variable here. constprop
@@ -10900,7 +10886,7 @@ void Prp2lnast::emit_type_expr(const Lnast_nid& parent, TSNode type_node) {
   } else if (t == "reset_type") {
     lnast->add_child(parent, Lnast_ntype::create_prim_type_reset());
   } else if (t == "clear_type") {
-    reject_clear_type(type_node);  // not prim_type_none: the port would silently lose its type
+    lnast->add_child(parent, Lnast_ntype::create_prim_type_clear());
   } else if (t == "array_type") {
     auto   idx  = lnast->add_child(parent, Lnast_ntype::create_comp_type_array());
     TSNode base = child_by_field(type_node, "base");
@@ -10955,7 +10941,8 @@ void Prp2lnast::emit_bare_type_word(const Lnast_nid& parent, std::string_view wo
     return;
   }
   if (word == "Clear") {
-    reject_clear_type(anchor);  // it would otherwise fall through to an unsized integer
+    lnast->add_child(parent, Lnast_ntype::create_prim_type_clear());  // never the unsized-integer fallthrough
+    return;
   }
   // `U<N>` / `S<N>` / `Unsigned` / `Signed` (the emit_type_expr rule without a
   // constraint: the unsized words leave both bounds nil).
@@ -11030,18 +11017,14 @@ void Prp2lnast::reject_common_mistakes_attr_name(TSNode node, std::string_view n
   // `clock`/`reset` signal-classification attributes (`clk::[clock]`) are
   // gone: a clock or reset is declared with the `Clock`/`Reset` TYPE (docs 04b
   // "Synthesis attribute list"), and a register picks one with `*_pin`.
-  if (name == "clock" || name == "reset") {
-    report_error(node,
-                 "attr-name-mistake",
-                 "syntax",
-                 std::format("there is no `{}` attribute: a {} is declared by its type (`:{}`), not by an attribute",
-                             name,
-                             name,
-                             name == "clock" ? "Clock" : "Reset"),
-                 std::format("declare the input `:{}`; to pick a register's {} use `{}_pin=<wire>`",
-                             name == "clock" ? "Clock" : "Reset",
-                             name,
-                             name));
+  if (name == "clock" || name == "reset" || name == "clear") {
+    const std::string_view type_word = name == "clock" ? "Clock" : (name == "reset" ? "Reset" : "Clear");
+    report_error(
+        node,
+        "attr-name-mistake",
+        "syntax",
+        std::format("there is no `{}` attribute: a {} is declared by its type (`:{}`), not by an attribute", name, name, type_word),
+        std::format("declare the input `:{}`; to pick a register's {} use `{}_pin=<wire>`", type_word, name, name));
   }
   if (is_known(name)) {
     // The INVERSE rule, for the pin family: each of these NAMES A SIGNAL, so a
@@ -11049,7 +11032,7 @@ void Prp2lnast::reject_common_mistakes_attr_name(TSNode node, std::string_view n
     // text `true` and the mistake only surfaces much later, as tolg's
     // "reg 'r' names enable 'true' but 'top' has no such input/wire" — a
     // message about a signal the user never wrote.
-    if (!has_value && (name == "enable" || name == "clock_pin" || name == "reset_pin")) {
+    if (!has_value && (name == "enable" || name == "clock_pin" || name == "reset_pin" || name == "clear_pin")) {
       report_error(
           node,
           "attr-needs-value",
@@ -11270,15 +11253,16 @@ void Prp2lnast::emit_arg_assign(const Lnast_nid& tuple_parent, TSNode typed_iden
     if (!ts_node_is_null(ty) && lambda_kind == "comb" && !is_io_output) {
       // A comb holds no state (docs 04b "Implicit clock and reset"): a `Clock`
       // or `Reset` input is a compile error, and nothing is auto-wired into it.
-      if (const std::string_view tk(ts_node_type(ty)); tk == "clock_type" || tk == "reset_type") {
-        const bool clk = tk == "clock_type";
+      if (const std::string_view tk(ts_node_type(ty)); tk == "clock_type" || tk == "reset_type" || tk == "clear_type") {
+        const bool             clk  = tk == "clock_type";
+        const std::string_view word = clk ? "Clock" : (tk == "reset_type" ? "Reset" : "Clear");
         report_error(type_cast,
                      "comb-clock-reset-input",
                      "type",
                      std::format("`comb` input `{}` is a `{}`: a comb holds no state and can not declare a {} input",
                                  trim(get_text(id)),
-                                 clk ? "Clock" : "Reset",
-                                 clk ? "Clock" : "Reset"),
+                                 word,
+                                 word),
                      clk ? "make it a `mod` (a clocked module), or pass the value as data (`:Bool`)"
                          : "make it a `mod`, or pass the value as data (`:Bool`)");
       }
@@ -11630,7 +11614,7 @@ void Prp2lnast::check_attribute_value(TSNode item, std::string_view key, TSNode 
     }
     return TSNode{};
   };
-  if ((key == "clock_pin" || key == "reset_pin") && !ts_node_is_null(rv)) {
+  if ((key == "clock_pin" || key == "reset_pin" || key == "clear_pin") && !ts_node_is_null(rv)) {
     if (const auto r = find_ref(rv); !ts_node_is_null(r)) {
       report_error(r,
                    "pin-attr-ref",
@@ -11657,21 +11641,37 @@ void Prp2lnast::check_attribute_value(TSNode item, std::string_view key, TSNode 
         }
         return node;
       };
+      const std::string_view rv_type(ts_node_type(rv));
+      if (key == "clear_pin" && (rv_type == "constant" || rv_type == "bool_literal" || rv_type == "integer_literal")) {
+        // 3f-fluid D: a clear pin names a signal; the only constant is the
+        // opt-out `false` (`0`). `clear_pin=true` would clear every cycle.
+        const auto txt = trim(get_text(rv));
+        if (txt != "false" && txt != "0") {
+          report_error(rv,
+                       "pin-attr-constant",
+                       "syntax",
+                       std::format("`clear_pin={}`: a clear pin names a `Clear`, `U1` or `Bool` signal", txt),
+                       "name the clear signal, or write `clear_pin=false` to opt out of the clear");
+        }
+      }
       if (const auto e = find_expr(rv); !ts_node_is_null(e)) {
         const bool clock = key == "clock_pin";
-        report_error(rv,
-                     "pin-attr-expression",
-                     "syntax",
-                     std::format("`{}` must name a {} signal, not an expression: `{}`",
-                                 key,
-                                 clock ? "`Clock`" : "`Reset`, `U1` or `Bool`",
-                                 trim(get_text(rv))),
-                     clock ? std::string("name a `Clock` input, a child's `Clock` output, or a gated clock "
-                                         "(`const gclk = Clock(clock_pin=clk, enable=en)`, then `clock_pin=gclk`)")
-                           : std::format("give the reset a name first (`const soft_rst = {}`) and write "
-                                         "`reset_pin=soft_rst`; for an active-low reset name the input and set "
-                                         "`negreset=true`",
-                                         trim(get_text(rv))));
+        report_error(
+            rv,
+            "pin-attr-expression",
+            "syntax",
+            std::format("`{}` must name a {} signal, not an expression: `{}`",
+                        key,
+                        clock ? "`Clock`" : (key == "clear_pin" ? "`Clear`, `U1` or `Bool`" : "`Reset`, `U1` or `Bool`"),
+                        trim(get_text(rv))),
+            clock ? std::string("name a `Clock` input, a child's `Clock` output, or a gated clock "
+                                "(`const gclk = Clock(clock_pin=clk, enable=en)`, then `clock_pin=gclk`)")
+            : key == "clear_pin"
+                ? std::format("give the clear a name first (`const flush = {}`) and write `clear_pin=flush`", trim(get_text(rv)))
+                : std::format("give the reset a name first (`const soft_rst = {}`) and write "
+                              "`reset_pin=soft_rst`; for an active-low reset name the input and set "
+                              "`negreset=true`",
+                              trim(get_text(rv))));
       }
     }
   }
@@ -13594,7 +13594,14 @@ Lnast_node Prp2lnast::function_call_expr_to_node(TSNode n) {
   // `import("unit")` is a comptime builtin with its own canonical
   // lowering (validated string-literal argument; const-form callee).
   if (!has_receiver && func_ref.is_ref() && func_ref.get_name() == "Clear") {
-    reject_clear_type(n);  // `Clear(x)`: a type word, reported before the undefined-call fallback
+    // `Clear(x)`: a type word, reported before the undefined-call fallback
+    // (the Clock/Reset twin lives in check_undefined_reads, which a type word
+    // read never reaches here).
+    report_error(n,
+                 "no-clock-reset-cast",
+                 "type",
+                 "`Clear(...)` is not a cast: a Clear is Bool-like, a `Bool` expression binds to it without a cast",
+                 "pass the `Bool` expression itself (`clear=flush or kill`)");
   }
   if (!has_receiver && func_ref.is_ref() && func_ref.get_name() == "import") {
     auto ref = builder.mint_tmp_ref();

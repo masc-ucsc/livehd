@@ -810,7 +810,7 @@ protected:
   struct Does_operand {
     // `clock`/`reset`: the `Clock`/`Reset` types (distinct basic types, docs
     // 07-typesystem: `Clock does Bool` is false).
-    enum class Kind : uint8_t { integer, boolean, string, tuple, nil, unknown, clock, reset };
+    enum class Kind : uint8_t { integer, boolean, string, tuple, nil, unknown, clock, reset, clear };
     Kind                          kind    = Kind::unknown;
     bool                          max_inf = false;  // envelope max is +∞
     bool                          min_inf = false;  // envelope min is −∞

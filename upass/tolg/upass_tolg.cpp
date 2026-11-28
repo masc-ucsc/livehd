@@ -133,6 +133,7 @@ using WriteMap = absl::flat_hash_map<std::string, Pin>;
 using upass::io_port::comb_port_is_dead;
 using upass::io_port::declares_input_default;
 using upass::io_port::input_default_const;
+using upass::io_port::is_clear_candidate;
 using upass::io_port::is_clock_candidate;
 using upass::io_port::is_clock_input;
 using upass::io_port::is_reset_candidate;
@@ -727,6 +728,10 @@ struct Io_setup {
   std::string valid_name;
   bool        valid_minted = false;
   bool        valid_active = false;
+  // 3f-fluid D: the unit's Clear (its declared `Clear` input, or the minted
+  // `clear`); empty = no clear reaches it (the constant false).
+  std::string clear_name;
+  bool        clear_minted = false;
 };
 
 // ── 3f-fluid A (R5): empty registers and the `.[valid]` demand ─────────────
@@ -900,7 +905,9 @@ public:
       , reset_async_default_(async_default)
       , valid_name_(std::move(io_setup.valid_name))
       , valid_minted_(io_setup.valid_minted)
-      , valid_active_(io_setup.valid_active) {}
+      , valid_active_(io_setup.valid_active)
+      , clear_name_(std::move(io_setup.clear_name))
+      , clear_minted_(io_setup.clear_minted) {}
 
 private:
   // Deferred stage-reg creation: a declare(reg)+stages does NOT
@@ -2211,6 +2218,9 @@ private:
     auto  val   = val_n.is_invalid() ? std::string_view{"true"} : std::string_view(lnast_->get_name(val_n));
     if ((key == "reset_pin")) {
       info.reset_pin_name = std::string(val);
+    } else if ((key == "clear_pin")) {
+      info.clear_pin_name     = std::string(val);
+      info.clear_pin_is_const = val_n.is_invalid() || Lnast_ntype::is_const(lnast_->get_type(val_n));
     } else if ((key == "clock_pin")) {
       info.clock_pin_name     = std::string(val);
       info.clock_pin_is_const = val_n.is_invalid() || Lnast_ntype::is_const(lnast_->get_type(val_n));
@@ -2695,6 +2705,63 @@ private:
           din = canonical_latch_din(din, q, eit->second);
         }
       }
+      // 3f-fluid D (R3): a register with a reset value is also restored by its
+      // clear. A synchronous reset takes `reset | clear` (wire_flop_reset_pin);
+      // an `async=true` one keeps its async reset and gets the clear as a
+      // synchronous load (decision Q3): `din = clear ? reset value : din`,
+      // `enable |= clear`. A register without a reset value is never cleared
+      // (an empty register's valid flop is, finalize_valid_regs).
+      Pin reg_clr;
+      Pin clr_load;  // the async register's synchronous clear select
+      {
+        const std::string init_c     = !info.initial_txt.empty() ? info.initial_txt : info.init_txt;
+        const bool        has_init_c = !init_c.empty() && init_c != "nil";
+        const bool        rp_false_c = info.reset_pin_name == "false";
+        const bool        resets     = (has_init_c || (!info.reset_pin_name.empty() && !rp_false_c)) && !rp_false_c
+                                       && !(!has_init_c && vld_root_.contains(name));
+        if (resets) {
+          reg_clr = state_clear(info.clear_pin_name, info.clear_pin_is_const, std::format("reg '{}'", name), info.decl_nid);
+        } else if (!info.clear_pin_name.empty() && !info.clear_pin_is_const && !vld_root_.contains(name)
+                   && (rp_false_c || info.init_txt.empty())) {
+          error_hint_at(info.decl_nid,
+                        {"clear-pin-no-reset", "time"},
+                        std::format("reg '{}' names `clear_pin={}` but has no reset value: a clear restores the reset value",
+                                    name,
+                                    info.clear_pin_name),
+                        "give the register a reset value (`= 0`), make it an empty register (`= nil`), or drop `clear_pin`");
+        }
+        if (!reg_clr.is_invalid() && !info.is_latch && (info.has_sync ? !info.sync_val : reset_async_default_)) {
+          Pin value;
+          if (has_init_c && info.initial_is_ref) {
+            value = resolve_attr_signal(init_c);
+          } else if (has_init_c) {
+            if (auto iv = Dlop::from_pyrope(init_c); iv && !iv->is_invalid()) {
+              value = create_const(*g_, iv->is_nil() ? *Dlop::create_integer(0) : *iv);
+            }
+          } else {
+            value = create_const(*g_, *Dlop::create_integer(0));
+          }
+          if (!value.is_invalid()) {  // an invalid reset value is reported with the reset wiring below
+            clr_load = clear_sync_select(reg_clr);
+            auto mux = make_node(Ntype_op::Mux);
+            livehd::graph_util::setup_sink_pid(mux, 0).connect_driver(clr_load);
+            livehd::graph_util::setup_sink_pid(mux, 1).connect_driver(din);
+            livehd::graph_util::setup_sink_pid(mux, 2).connect_driver(value);
+            auto out = mux.create_driver_pin(0);
+            if (info.decl_mw > 0) {
+              if (info.is_signed) {
+                set_sbits(out, info.decl_mw);
+              } else {
+                set_ubits(out, info.decl_mw);
+              }
+            } else {
+              auto dit = mw_map_.find(din_key(name));
+              set_ubits(out, dit != mw_map_.end() ? dit->second : int32_t{1});
+            }
+            din = out;
+          }
+        }
+      }
       setup_sink_by_name(flop, "din").connect_driver(din);
 
       if (info.is_latch) {
@@ -2941,7 +3008,7 @@ private:
             // keeps both guards. An unconditionally-written reg with no
             // attribute leaves the pin unwired (the Flop default already is
             // "update every edge").
-            setup_sink_by_name(flop, "enable").connect_driver(fin);
+            setup_sink_by_name(flop, "enable").connect_driver(clr_load.is_invalid() ? fin : or2(fin, clr_load));
           }
         }
       }
@@ -3002,7 +3069,10 @@ private:
         continue;
       }
 
-      const auto neg = wire_flop_reset_pin(flop, info, std::format("reg '{}' has a reset value", name));
+      const auto neg = wire_flop_reset_pin(flop,
+                                           info,
+                                           std::format("reg '{}' has a reset value", name),
+                                           clr_load.is_invalid() ? reg_clr : Pin{});
       if (!neg) {
         return;
       }
@@ -3785,6 +3855,8 @@ private:
     // Per-reg flop-attr overrides (04b-attributes.md): a per-reg `sync` beats
     // the upass.reset_style flag; `reset_pin=false` opts out of reset.
     std::string         reset_pin_name;              // explicit reset_pin=NAME / "false"
+    std::string         clear_pin_name;              // 3f-fluid D: explicit clear_pin=NAME / "false"
+    bool                clear_pin_is_const = false;  // …a constant (`false`/`0` opts out)
     std::string         clock_pin_name;              // explicit clock_pin=NAME (beats implicit clock)
     bool                clock_pin_is_const = false;  // …that constprop folded to a constant (`const k = 0`)
     std::string         enable_name;                 // explicit enable=REF (ANDed onto the write-condition shadow)
@@ -3824,7 +3896,10 @@ private:
   // lives in resolve_reset_signal, which finalize_mems shares), else the
   // implicit reset. Returns whether the reset is active low, or nullopt
   // (reported) when the unit has no reset input to bind.
-  [[nodiscard]] std::optional<bool> wire_flop_reset_pin(hhds::Node_class& flop, const Reg_info& info, const std::string& what) {
+  // A synchronous clear (`clr`, 3f-fluid D) joins the reset: the pin takes the
+  // active-high `reset | clear` and the flop loses its negreset.
+  [[nodiscard]] std::optional<bool> wire_flop_reset_pin(hhds::Node_class& flop, const Reg_info& info, const std::string& what,
+                                                        const Pin& clr = Pin{}) {
     Pin  rpin;
     bool neg = false;
     if (!info.reset_pin_name.empty() && info.reset_pin_name != "false") {
@@ -3836,6 +3911,10 @@ private:
     } else {
       error_here("upass.tolg: {} but '{}' has no reset input (setup_io bug)", what, lnast_->get_top_module_name());
       return std::nullopt;
+    }
+    if (!clr.is_invalid() && !rpin.is_invalid()) {
+      rpin = or2(neg ? not1(rpin) : nonzero1(rpin), clear_sync_select(clr));
+      neg  = false;
     }
     setup_sink_by_name(flop, "reset_pin").connect_driver(rpin);
     return neg;
@@ -4152,6 +4231,20 @@ private:
       if (auto it = pin_map_.find(vdin_key(root)); it != pin_map_.end()) {
         din = it->second;
       }
+      // 3f-fluid D (R3/R5): a clear empties the register like reset does (its
+      // payload keeps no reset). On an `async=true` register the clear stays
+      // synchronous (decision Q3): `din = clear ? 0 : din`, `enable |= clear`.
+      const Pin vclr = state_clear(info.clear_pin_name, info.clear_pin_is_const, std::format("empty register '{}'", root), info.decl_nid);
+      Pin       vclr_ld;  // the async register's synchronous clear select
+      if (!vclr.is_invalid() && (info.has_sync ? !info.sync_val : reset_async_default_)) {
+        vclr_ld  = clear_sync_select(vclr);
+        auto mux = make_node(Ntype_op::Mux);
+        livehd::graph_util::setup_sink_pid(mux, 0).connect_driver(vclr_ld);
+        livehd::graph_util::setup_sink_pid(mux, 1).connect_driver(din);
+        livehd::graph_util::setup_sink_pid(mux, 2).connect_driver(create_const(*g_, *Dlop::create_integer(0)));
+        din = mux.create_driver_pin(0);
+        set_ubits(din, 1);
+      }
       setup_sink_by_name(flop, "din").connect_driver(din);
       // Same clock (and edge) as the payload.
       for (const auto* pin_name : {"clock_pin", "posclk"}) {
@@ -4165,10 +4258,13 @@ private:
       // finalize_regs already reported.)
       if (!info.enable_name.empty() && !info.enable_is_const) {
         if (const auto en = resolve_attr_signal(info.enable_name); !en.is_invalid()) {
-          setup_sink_by_name(flop, "enable").connect_driver(nonzero1(en));
+          setup_sink_by_name(flop, "enable").connect_driver(vclr_ld.is_invalid() ? nonzero1(en) : or2(nonzero1(en), vclr_ld));
         }
       }
-      const auto neg = wire_flop_reset_pin(flop, info, std::format("empty register '{}' needs a reset", root));
+      const auto neg = wire_flop_reset_pin(flop,
+                                           info,
+                                           std::format("empty register '{}' needs a reset", root),
+                                           vclr_ld.is_invalid() ? vclr : Pin{});
       if (!neg) {
         return;
       }
@@ -8026,6 +8122,33 @@ private:
           if (neg) {
             rst = not1(rst);
           }
+          // Reset EDGE: a per-memory `async`/`sync` attr beats the elaboration
+          // flag. Read once: the clear below and the cgen marker must agree.
+          bool mem_async = reset_async_default_;
+          if (auto av = attr_of("async"); !av.empty()) {
+            mem_async = av != "false" && av != "0";
+          } else if (auto sv = attr_of("sync"); !sv.empty()) {
+            mem_async = sv == "false" || sv == "0";
+          }
+          // 3f-fluid D (R3): a memory with a reset value is cleared like it is
+          // reset (`clear_pin=false` opts out, a name binds another clear).
+          // The whole-array reset has one edge, so an `async=true` memory
+          // cannot take the synchronous clear (decision Q3): fail closed.
+          {
+            const auto cpn       = attr_of("clear_pin");
+            const bool cpn_const = is_const_pin_text(cpn);
+            if (const Pin mclr = state_clear(cpn, cpn_const, std::format("memory '{}'", name), mi.decl_nid); !mclr.is_invalid()) {
+              if (mem_async) {
+                error_hint_at(
+                    mi.decl_nid,
+                    {"clear-async-memory", "unsupported"},
+                    std::format("memory '{}' has an asynchronous reset, which can not also take the synchronous clear", name),
+                    "add `clear_pin=false` to the memory, or make its reset synchronous");
+              } else {
+                rst = or2(nonzero1(rst), clear_sync_select(mclr));
+              }
+            }
+          }
           // Program writes are suppressed while reset is high, exactly like a
           // scalar reg's din. The reset arm already has PRIORITY in every
           // consumer (cgen inline, cgen_sim, pass/lec encode, pass/abc
@@ -8055,15 +8178,19 @@ private:
           // Preserve reset EDGE semantics as well as its value. The
           // whole-array Memory pin block is full, so cgen consumes this
           // node marker when it builds the event control.
-          bool async = reset_async_default_;
-          if (auto av = attr_of("async"); !av.empty()) {
-            async = av != "false" && av != "0";
-          } else if (auto sv = attr_of("sync"); !sv.empty()) {
-            async = sv == "false" || sv == "0";
-          }
-          if (async) {
+          if (mem_async) {
             mi.node.attr(livehd::attrs::memory_async_reset).set(1);
           }
+        } else if (const auto cpn = attr_of("clear_pin"); !cpn.empty() && !is_const_pin_text(cpn)) {
+          // 3f-fluid D (R3): the memory twin of finalize_regs' check -- a
+          // clear restores the reset value, so naming one on a memory with
+          // nothing to restore is an error, not a silently dropped pin.
+          error_hint_at(mi.decl_nid,
+                        {"clear-pin-no-reset", "time"},
+                        std::format("memory '{}' names `clear_pin={}` but has no reset value: a clear restores the reset value",
+                                    name,
+                                    cpn),
+                        "give the memory a reset value (`= 0`), or drop `clear_pin`");
         }
       }
 
@@ -8768,6 +8895,9 @@ private:
       if (reset_minted_ && name == reset_name_) {
         return Io_sig::reset;
       }
+      if (clear_minted_ && name == clear_name_) {
+        return Io_sig::clear;
+      }
       const auto* e = lnast_->io_meta().find(name);
       return e == nullptr ? Io_sig::none : e->sig;
     }
@@ -8878,10 +9008,10 @@ private:
       return;
     }
     const auto*    ce = cio.find(pname);
-    Lnast_io_entry minted;  // the child's minted `clock`/`reset`, bound by name
-    if (ce == nullptr && (pname == "clock" || pname == "reset")) {
+    Lnast_io_entry minted;  // the child's minted `clock`/`reset`/`clear`, bound by name
+    if (ce == nullptr && (pname == "clock" || pname == "reset" || pname == "clear")) {
       minted.name = std::string(pname);
-      minted.sig  = pname == "clock" ? Io_sig::clock : Io_sig::reset;
+      minted.sig  = pname == "clock" ? Io_sig::clock : (pname == "reset" ? Io_sig::reset : Io_sig::clear);
       ce          = &minted;
     }
     if (ce == nullptr) {
@@ -8907,6 +9037,18 @@ private:
                       what(),
                       *cls == Io_sig::reset ? "a `Reset`, not a Clock" : "data, not a Clock (there are no derived clocks)"),
           "bind a `Clock` (a clock input of this module); gate a clock with an enable instead of logic");
+    }
+    // 3f-fluid D: a `Clear` is Bool-like (a Bool, a Reset or another Clear
+    // binds to it), but a Clock never does: a Clock is not data.
+    if (ce->sig == Io_sig::clear && *cls == Io_sig::clock) {
+      error_hint_at(nid,
+                    {"clear-bind-clock", "type"},
+                    std::format("`Clear` input `{}` of `{}` is bound to {}, which is a `Clock`: a Clock is never a clear",
+                                pname,
+                                callee_bare,
+                                what()),
+                    "bind a `Bool` expression such as `flush or kill`");
+      return;
     }
     // A data input the callee never reads as data uses nothing as data (a
     // blackbox's unused `clk`, a Verilog cell's `ca` that only names a
@@ -9836,6 +9978,27 @@ private:
       // asserts inside resolve_sink_port (graph.cpp). The compiler must never
       // abort on user input — emit a clean port-mismatch diagnostic instead.
       if (!gio->has_input(pname)) {
+        // 3f-fluid D: `clear=` binds a child's MINTED clear, which exists only
+        // where the child holds clearable state; with none there is nothing to
+        // clear and the binding has no effect.
+        if (pname == "clear" && callee && !callee->is_verilog_origin() && cio.find("clear") == nullptr
+            && std::none_of(cio.inputs.begin(), cio.inputs.end(), &is_clear_candidate)) {
+          if (callee->tolg_clear_down().value_or(false)) {
+            // It holds clearable state, so it should have minted the input. The
+            // compile cache re-lowers every callee a caller-side clear edit can
+            // reach (lhd_compile_cache clear_flood_shape), so this is a broken
+            // invariant, never a user error: fail closed.
+            error_hint_at(nid,
+                          {"clear-stale-instance", "io"},
+                          std::format("'{}' needs its minted `clear` input, but its interface was built without one", callee_full),
+                          "a compiler bug: delete the `--workdir` directory (its compile cache) and rebuild");
+            return;
+          }
+          if (!v.pin.is_const()) {
+            check_clock_reset_bind(nid, cio, pname, v.pin, callee.get(), callee_bare);  // still never a Clock
+          }
+          continue;
+        }
         error_here(
             "upass.tolg: call to '{}' names input '{}' which the "
             "imported module does not have",
@@ -9957,6 +10120,14 @@ private:
           bound_ports.insert(pname);
           continue;
         }
+        if (auto_wire && is_clear_candidate(ie)) {
+          // 3f-fluid D (R4): an unbound child `Clear` is wired to this caller's
+          // clear, or to false when no clear reaches the caller.
+          const Pin clr = clear_sig();
+          sub.create_sink_pin(pname).connect_driver(clr.is_invalid() ? create_const(*g_, *Dlop::create_integer(0)) : clr);
+          bound_ports.insert(pname);
+          continue;
+        }
         // 06-functions.md: an omitted input with a declared default takes it
         // (the callee stays a normal unit; its port is driven from here).
         if (const auto dv = input_default_const(callee.get(), ie)) {
@@ -10039,6 +10210,33 @@ private:
       // The level at which the callee's regs see their minted reset asserted
       // (they are active-high unless they set `negreset=true`).
       pending_resets.emplace_back(r, "reset");
+    }
+
+    // 3f-fluid D (R4): the callee's minted `clear` (prepare_registry_abi
+    // minted it because a clear binder reaches it) takes this caller's clear,
+    // or false when no clear reaches the caller (another caller binds it).
+    // A conditional call needs nothing more here: a Pyrope callee reached
+    // conditionally has the __valid ABI, and latch_contract reopens its clock
+    // gate on the clear found in its registers' reset cones.
+    bool callee_declares_clear = false;
+    for (const auto& e : cio.inputs) {
+      if (is_clear_candidate(e) || e.name == "clear") {
+        callee_declares_clear = true;
+        break;
+      }
+    }
+    if (!callee_declares_clear && gio->has_input("clear") && !bound_ports.contains("clear")) {
+      const Pin clr = clear_sig();
+      sub.create_sink_pin("clear").connect_driver(clr.is_invalid() ? create_const(*g_, *Dlop::create_integer(0)) : clr);
+    } else if (!callee_declares_clear && !gio->has_input("clear") && callee && callee->tolg_needs_clear().value_or(false)) {
+      // The registry says a clear reaches this child, but its GraphIO has no
+      // `clear` input. The compile cache re-lowers every callee a caller-side
+      // clear edit can reach (lhd_compile_cache clear_flood_shape), so this is
+      // a broken invariant: refuse rather than leave its state uncleared.
+      error_hint_at(nid,
+                    {"clear-stale-instance", "io"},
+                    std::format("'{}' needs its minted `clear` input, but its interface was built without one", callee_full),
+                    "a compiler bug: delete the `--workdir` directory (its compile cache) and rebuild");
     }
 
     // Conditional state activation: each clock domain gets its own glitch-free
@@ -10486,6 +10684,108 @@ private:
       reset_pin_valid_ = true;
     }
     return reset_pin_;
+  }
+
+  // 3f-fluid D (R4): the unit's clear -- its ONE `Clear` input or the minted
+  // `clear` -- as a 1-bit pin; invalid when no clear reaches the unit (the
+  // constant false: nothing is built). Two or more `Clear` inputs leave no
+  // implicit clear: the first register or call relying on it reports it.
+  [[nodiscard]] Pin clear_sig() {
+    if (!clear_pin_valid_) {
+      std::vector<std::string_view> candidates;
+      for (const auto& e : lnast_->io_meta().inputs) {
+        if (is_clear_candidate(e)) {
+          candidates.push_back(e.name);
+        }
+      }
+      if (candidates.size() > 1) {
+        const auto top = lnast_->get_top_module_name();
+        error_hint_at(Lnast_nid{},
+                      {"clear-ambiguous", "time"},
+                      std::format("'{}' has {} `Clear` inputs (`{}`), so it has no implicit clear -- every register with a "
+                                  "reset value needs `clear_pin=…` (or `clear_pin=false`), and every child clear must be "
+                                  "bound",
+                                  top.substr(top.rfind('.') + 1),
+                                  candidates.size(),
+                                  absl::StrJoin(candidates, "`, `")),
+                      std::format("bind this one with `:[clear_pin={}]`, or pass the clear by name at a call", candidates.front()));
+      }
+      if (!clear_name_.empty()) {
+        auto p = g_->get_input_pin(clear_name_);
+        if (clear_minted_) {
+          set_ubits(p, 1);
+        }
+        clear_pin_ = nonzero1(p);
+      }
+      clear_pin_valid_ = true;
+    }
+    return clear_pin_;
+  }
+
+  // A pin attribute written as a literal constant rather than a signal name.
+  [[nodiscard]] static bool is_const_pin_text(std::string_view t) {
+    if (t.empty()) {
+      return false;
+    }
+    return t == "true" || t == "false" || t.front() == '-' || std::isdigit(static_cast<unsigned char>(t.front())) != 0;
+  }
+
+  // The clear of one state element (a register, an empty register's valid
+  // flop): its own `clear_pin=` (`false` opts out, a name binds another
+  // Clear/Bool), else the unit's clear. Invalid = never cleared.
+  [[nodiscard]] Pin state_clear(std::string_view clear_pin_name, bool is_const, std::string_view what, const Lnast_nid& at) {
+    if (clear_pin_name.empty()) {
+      return clear_sig();
+    }
+    if (is_const) {
+      const auto cv = Dlop::from_pyrope(clear_pin_name);
+      if (cv && !cv->is_invalid() && cv->is_known_false()) {
+        return Pin{};  // clear_pin=false: the opt-out
+      }
+      // A literal is rejected by prp2lnast (`pin-attr-constant`); this is a
+      // constant that folded to one (`const on = true`, `clear_pin=on`).
+      error_hint_at(at,
+                    {"pin-attr-constant", "syntax"},
+                    std::format("{} has `clear_pin={}`: a clear pin names a `Clear`/`Bool` signal", what, clear_pin_name),
+                    "name a `Clear` or `Bool` signal, or write `clear_pin=false` to opt out of the clear");
+      return Pin{};
+    }
+    const auto p = resolve_reset_signal(clear_pin_name);
+    if (p.is_invalid()) {
+      error_here("upass.tolg: {} names clear_pin '{}' but '{}' has no such input/wire",
+                 what,
+                 clear_pin_name,
+                 lnast_->get_top_module_name());
+      return Pin{};
+    }
+    return nonzero1(p);
+  }
+
+  // Every clear is routed through one marker cell per clear signal whose
+  // driver pin is named `__clear_sync…`: the conditional-call clock gate
+  // (graph/latch_contract.cpp) reads it as a CLEAR term, so a callee mixing
+  // reset-only, reset|clear and clear-only state on one clock opens its gate
+  // on the union instead of reporting ambiguous resets. A synchronous clear
+  // on an `async=true` register (decision Q3) is a din mux
+  // (`clr ? reset value : din`) plus `enable |= clr`, not the async reset
+  // pin, and its select is this marker too, so the gate reopens on it exactly
+  // as on a synchronous reset.
+  [[nodiscard]] Pin clear_sync_select(const Pin& clr) {
+    for (const auto& [src, marker] : clear_sync_markers_) {
+      if (src == clr) {
+        return marker;
+      }
+    }
+    auto node = make_node(Ntype_op::Or);
+    livehd::graph_util::setup_sink_pid(node, 0).connect_driver(clr);
+    livehd::graph_util::setup_sink_pid(node, 0).connect_driver(create_const(*g_, *Dlop::create_integer(0)));
+    auto marker = node.create_driver_pin(0);
+    set_ubits(marker, 1);
+    livehd::graph_util::set_pin_name(
+        marker,
+        clear_sync_markers_.empty() ? std::string("__clear_sync") : std::format("__clear_sync_{}", clear_sync_markers_.size()));
+    clear_sync_markers_.emplace_back(clr, marker);
+    return marker;
   }
 
   // The activation graph-input pin. Minted pins are stamped lazily like the
@@ -13941,6 +14241,11 @@ private:
   bool                                                                            valid_active_ = false;
   Pin                                                                             valid_pin_;
   bool                                                                            valid_pin_valid_ = false;
+  std::string                                                                     clear_name_;  // 3f-fluid D: empty = no clear
+  bool                                                                            clear_minted_ = false;
+  Pin                                                                             clear_pin_;
+  bool                                                                            clear_pin_valid_ = false;
+  std::vector<std::pair<Pin, Pin>> clear_sync_markers_;  // clear -> its `__clear_sync` marker
   Pin                                                                             en_true_pin_;
   Pin                                                                             en_false_pin_;
   bool                                                                            en_true_valid_  = false;
@@ -15453,7 +15758,8 @@ private:
   return result;
 }
 
-void collect_callee_names_impl(const std::shared_ptr<Lnast>& lnast, std::vector<std::string>& out) {
+void collect_callee_names_impl(const std::shared_ptr<Lnast>& lnast, std::vector<std::string>& out,
+                               std::vector<std::string>& clear_bound, std::vector<std::string>& clear_omitted) {
   std::function<void(const Lnast_nid&)> walk = [&](const Lnast_nid& nid) {
     if (lnast->is_dce_dead(nid)) {
       return;  // dce:mark — a dead instance call must not pull clock/reset
@@ -15474,6 +15780,16 @@ void collect_callee_names_impl(const std::shared_ptr<Lnast>& lnast, std::vector<
           if (nm.size() >= 2 && nm.front() == '\'' && nm.back() == '\'') {
             nm = nm.substr(1, nm.size() - 2);
           }
+          // 3f-fluid D: whether this call binds `clear=` by name (a Clear
+          // binder) or leaves the callee's clear to the caller.
+          bool binds_clear = false;
+          for (auto a = lnast->get_sibling_next(c1); !a.is_invalid() && !binds_clear; a = lnast->get_sibling_next(a)) {
+            if (Lnast_ntype::is_store(lnast->get_type(a))) {
+              const auto key = lnast->get_first_child(a);
+              binds_clear    = !key.is_invalid() && lnast->get_name(key) == "clear";
+            }
+          }
+          (binds_clear ? clear_bound : clear_omitted).push_back(nm);
           out.emplace_back(std::move(nm));
         }
       }
@@ -15489,11 +15805,16 @@ void collect_callee_names_impl(const std::shared_ptr<Lnast>& lnast, std::vector<
 // function of this immutable-during-tolg tree, queried by needs_clock_rec /
 // needs_reset_rec once per ancestor and phase — compute once.
 const std::vector<std::string>& collect_callee_names(const std::shared_ptr<Lnast>& lnast) {
-  auto& cache_slot = lnast->tolg_scan_cache().callee_names;
+  auto& cache      = lnast->tolg_scan_cache();
+  auto& cache_slot = cache.callee_names;
   if (!cache_slot.has_value()) {
     std::vector<std::string> names;
-    collect_callee_names_impl(lnast, names);
-    cache_slot = std::move(names);
+    std::vector<std::string> bound;
+    std::vector<std::string> omitted;
+    collect_callee_names_impl(lnast, names, bound, omitted);
+    cache_slot                  = std::move(names);
+    cache.clear_bound_callees   = std::move(bound);
+    cache.clear_omitted_callees = std::move(omitted);
   }
   return *cache_slot;
 }
@@ -15567,6 +15888,7 @@ struct Registry_abi_cache {
   absl::flat_hash_map<const Lnast*, bool> needs_clock;
   absl::flat_hash_map<const Lnast*, bool> needs_reset;
   absl::flat_hash_map<const Lnast*, bool> activation_capable;
+  absl::flat_hash_map<const Lnast*, bool> needs_clear;  // 3f-fluid D: a `clear` input is minted
 };
 
 Registry_abi_cache& registry_abi_cache() {
@@ -15738,6 +16060,100 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
   return *slot;
 }
 
+// 3f-fluid D (R3): the state a `Clear` restores in this unit -- a reg/latch
+// or register array with a reset value (its own `reset_pin=` included: a
+// clear rides any reset), or an empty register whose `.[valid]` is read (its
+// valid flop empties) -- that names no `clear_pin` of its own (`false` opts
+// out, a name binds another clear). A Verilog-origin unit has no Clear.
+[[nodiscard]] bool tree_declares_clearable_impl(const std::shared_ptr<Lnast>& lnast) {
+  if (lnast->is_verilog_origin()) {
+    return false;
+  }
+  absl::flat_hash_set<std::string>      own_clear;  // a clear_pin attr (any value)
+  absl::flat_hash_set<std::string>      rp_false;   // reset_pin=false
+  std::function<void(const Lnast_nid&)> collect = [&](const Lnast_nid& nid) {
+    if (Lnast_ntype::is_attr_set(lnast->get_type(nid))) {
+      const auto c0 = lnast->get_first_child(nid);
+      const auto c1 = c0.is_invalid() ? c0 : lnast->get_sibling_next(c0);
+      if (!c1.is_invalid() && Lnast_ntype::is_const(lnast->get_type(c1))) {
+        if (lnast->get_name(c1) == "clear_pin") {
+          own_clear.emplace(lnast->get_name(c0));
+        } else if (lnast->get_name(c1) == "reset_pin") {
+          const auto c2 = lnast->get_sibling_next(c1);
+          if (!c2.is_invalid() && lnast->get_name(c2) == "false") {
+            rp_false.emplace(lnast->get_name(c0));
+          }
+        }
+      }
+    }
+    for (auto c = lnast->get_first_child(nid); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
+      collect(c);
+    }
+  };
+  collect(lnast->get_root());
+
+  std::optional<Valid_demand>           demand;
+  std::function<bool(const Lnast_nid&)> walk = [&](const Lnast_nid& nid) -> bool {
+    if (Lnast_ntype::is_declare(lnast->get_type(nid))) {
+      const auto c0 = lnast->get_first_child(nid);
+      const auto c1 = c0.is_invalid() ? c0 : lnast->get_sibling_next(c0);
+      const auto c2 = c1.is_invalid() ? c1 : lnast->get_sibling_next(c1);
+      if (!c2.is_invalid() && Lnast_ntype::is_const(lnast->get_type(c2))) {
+        const auto mode     = lnast->get_name(c2);
+        const bool is_array = Lnast_ntype::is_comp_type_array(lnast->get_type(c1));
+        const auto name     = std::string(lnast->get_name(c0));
+        if ((mode == "reg" || mode.starts_with("reg ") || (!is_array && mode == "latch")) && !own_clear.contains(name)
+            && !rp_false.contains(name)) {
+          for (auto c = lnast->get_sibling_next(c2); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
+            const auto ct = lnast->get_type(c);
+            if (Lnast_ntype::is_stages(ct)) {
+              break;  // stage reg: no reset value
+            }
+            if (!Lnast_ntype::is_const(ct) && !Lnast_ntype::is_ref(ct)) {
+              continue;
+            }
+            const auto txt      = lnast->get_name(c);
+            const bool nil_init = Lnast_ntype::is_const(ct) && (txt == "nil" || (is_array && txt == "0sb?"));
+            if (is_array && Lnast_ntype::is_const(ct)) {
+              auto value = Dlop::from_pyrope(txt);
+              if (value && value->is_string() && hlop::memory_image(value->to_string())) {
+                break;  // power-on contents, no reset
+              }
+            }
+            if (!nil_init) {
+              return true;
+            }
+            if (!is_array && mode != "latch") {
+              if (!demand) {
+                demand = compute_valid_demand(*lnast);
+              }
+              if (demand->demanded(name) && !demand->is_raw(name)) {
+                return true;  // an empty register's valid flop empties on clear
+              }
+            }
+            break;
+          }
+        }
+      }
+    }
+    for (auto c = lnast->get_first_child(nid); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
+      if (walk(c)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  return walk(lnast->get_root());
+}
+
+[[nodiscard]] bool tree_declares_clearable(const std::shared_ptr<Lnast>& lnast) {
+  auto& slot = lnast->tolg_scan_cache().declares_clearable;
+  if (!slot.has_value()) {
+    slot = tree_declares_clearable_impl(lnast);
+  }
+  return *slot;
+}
+
 [[nodiscard]] bool needs_reset_rec(const std::shared_ptr<Lnast>& lnast, const uPass_tolg::Registry& registry,
                                    absl::flat_hash_map<std::string, bool>& memo, absl::flat_hash_set<std::string>& visiting) {
   prepare_registry_abi(registry);
@@ -15745,6 +16161,15 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
     return it->second;
   }
   return needs_transitive(lnast, registry, memo, visiting, &tree_declares_reset_reg);
+}
+
+// 3f-fluid D: whether this unit mints a `clear` input (prepare_registry_abi).
+[[nodiscard]] bool needs_clear_mint(const std::shared_ptr<Lnast>& lnast, const uPass_tolg::Registry& registry) {
+  prepare_registry_abi(registry);
+  if (const auto it = registry_abi_cache().needs_clear.find(lnast.get()); it != registry_abi_cache().needs_clear.end()) {
+    return it->second;
+  }
+  return lnast->tolg_needs_clear().value_or(false);
 }
 
 // Activation is an ABI property of the CALLEE, but it is discovered at call
@@ -15792,6 +16217,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
   cache.needs_clock.clear();
   cache.needs_reset.clear();
   cache.activation_capable.clear();
+  cache.needs_clear.clear();
 
   std::vector<std::shared_ptr<Lnast>> units;
   units.reserve(registry.size());
@@ -15920,6 +16346,116 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
   flood(activation, edges);
   flood(clock, clock_reverse);
   flood(reset, reset_reverse);
+  // 3f-fluid D (R4, decision Q2): a `clear` input is minted on a unit only
+  // where a clear actually reaches it. It floods DOWN from its binders -- a
+  // unit with a declared `Clear` input, and a call that binds `clear=` by
+  // name -- through the mod/pipe calls that leave the clear to the caller,
+  // and only into units that hold clearable state (or reach a mod/pipe that
+  // does). A unit no binder reaches keeps its port list: the clear there is
+  // the constant false and folds away. Never upward like reset.
+  std::vector<uint8_t>             clear_decl(units.size(), 0);  // declares a `Clear` input
+  std::vector<uint8_t>             clear_down(units.size(), 0);  // holds or reaches clearable state
+  std::vector<uint8_t>             clear_reach(units.size(), 0);
+  std::vector<std::vector<size_t>> clear_up(units.size());   // child -> callers that leave its clear to them
+  std::vector<std::vector<size_t>> clear_fwd(units.size());  // caller -> those children
+  for (size_t i = 0; i < units.size(); ++i) {
+    const auto& ins = units[i]->io_meta().inputs;
+    clear_decl[i]   = !units[i]->is_verilog_origin() && std::any_of(ins.begin(), ins.end(), &is_clear_candidate);
+    // The persisted results seed only a body restored from the compile cache:
+    // its metadata-only tree hides its calls, so neither the clearable state
+    // below it nor the binders above it can be rescanned. A live unit is
+    // recomputed from scratch -- seeding it from an earlier result would make
+    // a removed binder's minted `clear` sticky. (The compile cache re-lowers
+    // every unit a caller-side clear edit can reach: clear_flood_shape.)
+    const bool restored = units[i]->is_graph_restored();
+    clear_down[i]       = (restored && units[i]->tolg_clear_down().value_or(false)) || tree_declares_clearable(units[i]);
+    clear_reach[i]      = (restored && units[i]->tolg_needs_clear().value_or(false)) || clear_decl[i];
+  }
+  for (size_t i = 0; i < units.size(); ++i) {
+    if (units[i]->is_template() || units[i]->is_verilog_origin()) {
+      continue;  // a template is realized per call; a Verilog unit wires no Clear
+    }
+    (void)collect_callee_names(units[i]);  // fills the clear_* call lists
+    const auto& scan  = units[i]->tolg_scan_cache();
+    const auto  visit = [&](const std::vector<std::string>& names, bool binds) {
+      for (const auto& name : names) {
+        const auto child = resolve_index(name, units[i]->get_top_module_name());
+        if (!child.has_value() || units[*child]->is_verilog_origin()) {
+          continue;
+        }
+        const auto kind = units[*child]->get_lambda_kind();
+        if (kind != "pipe" && kind != "mod") {
+          continue;  // a comb holds no state and auto-wires nothing
+        }
+        const auto& cins = units[*child]->io_meta().inputs;
+        if (clear_decl[*child]) {
+          continue;  // a declared Clear: handled with the call shapes below
+        }
+        if (std::any_of(cins.begin(), cins.end(), [](const Lnast_io_entry& e) { return e.name == "clear"; })) {
+          continue;  // `clear=` binds that data input; nothing can be minted (clear-collision)
+        }
+        if (binds) {
+          clear_reach[*child] = 1;  // an explicit `clear=` binder
+        } else {
+          clear_up[*child].push_back(i);
+          clear_fwd[i].push_back(*child);
+        }
+      }
+    };
+    visit(*scan.clear_bound_callees, true);
+    visit(*scan.clear_omitted_callees, false);
+  }
+  // A caller that omits a child's DECLARED Clear auto-wires its own clear (or
+  // false): like a clearable child, it needs one when it is reached.
+  {
+    absl::flat_hash_map<size_t, absl::flat_hash_map<std::string, std::vector<Call_shape>>> shapes;
+    for (size_t i = 0; i < units.size(); ++i) {
+      if (units[i]->is_template() || units[i]->is_verilog_origin()) {
+        continue;
+      }
+      for (const auto& name : collect_callee_names(units[i])) {
+        const auto child = resolve_index(name, units[i]->get_top_module_name());
+        if (!child.has_value() || !clear_decl[*child] || clear_down[i]) {
+          continue;
+        }
+        const auto kind = units[*child]->get_lambda_kind();
+        if (kind != "pipe" && kind != "mod") {
+          continue;
+        }
+        auto [it, fresh] = shapes.try_emplace(i);
+        if (fresh) {
+          it->second = collect_call_shapes(units[i]);
+        }
+        if (const auto calls = it->second.find(name);
+            calls != it->second.end() && some_call_omits(calls->second, *units[*child], &is_clear_candidate)) {
+          clear_down[i] = 1;
+        }
+      }
+    }
+  }
+  flood(clear_down, clear_up);
+  {
+    std::vector<size_t> queue;
+    for (size_t i = 0; i < units.size(); ++i) {
+      if (clear_decl[i] || (clear_reach[i] && clear_down[i])) {
+        queue.push_back(i);
+      }
+    }
+    std::vector<uint8_t> queued(units.size(), 0);
+    for (const auto i : queue) {
+      queued[i] = 1;
+    }
+    for (size_t head = 0; head < queue.size(); ++head) {
+      for (const auto next : clear_fwd[queue[head]]) {
+        clear_reach[next] = 1;
+        if (!queued[next] && clear_down[next]) {
+          queued[next] = 1;
+          queue.push_back(next);
+        }
+      }
+    }
+  }
+
   // A unit that itself publishes `__next_active` is activation capable no
   // matter who reaches it — including a template, which is never a flood root.
   for (size_t i = 0; i < units.size(); ++i) {
@@ -15936,6 +16472,11 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
     units[i]->set_tolg_needs_clock(clock[i] != 0);
     units[i]->set_tolg_needs_reset(reset[i] != 0);
     units[i]->set_tolg_activation_capable(activation[i] != 0);
+    const bool mint_clear = !clear_decl[i] && clear_reach[i] && clear_down[i] && !units[i]->is_verilog_origin()
+                            && (units[i]->get_lambda_kind() == "mod" || units[i]->get_lambda_kind() == "pipe");
+    cache.needs_clear.emplace(units[i].get(), mint_clear);
+    units[i]->set_tolg_clear_down(clear_down[i] != 0);
+    units[i]->set_tolg_needs_clear(mint_clear);
   }
   cache.registry = &registry;
 }
@@ -15946,6 +16487,7 @@ void reset_registry_abi(const uPass_tolg::Registry& registry) {
   cache.needs_clock.clear();
   cache.needs_reset.clear();
   cache.activation_capable.clear();
+  cache.needs_clear.clear();
   prepare_registry_abi(registry);
 }
 
@@ -16531,11 +17073,72 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
     }
   }
 
+  // 3f-fluid D (R4): the Clear binds by type like the Reset. A declared
+  // `Clear` input is the unit's clear (two or more are reported lazily by
+  // clear_sig(), like reset_pin()); with none, a `clear` input is minted only
+  // where a clear binder reaches clearable state (prepare_registry_abi, the
+  // downward flood of decision Q2). Everywhere else the clear is false and no
+  // port appears.
+  std::string clear_name;
+  bool        clear_minted = false;
+  if (!lnast->is_verilog_origin()) {
+    clear_name = first_of(Io_sig::clear);
+    if (clear_name.empty() && needs_clear_mint(lnast, registry)) {
+      mint_collision("clear", "Clear");
+      // A body variable spelled `clear` would read (and `reset_pin=clear`
+      // would bind) the minted input instead of itself: a clean error too.
+      std::function<Lnast_nid(const Lnast_nid&)> find_var = [&](const Lnast_nid& nid) -> Lnast_nid {
+        if (Lnast_ntype::is_declare(lnast->get_type(nid))) {
+          if (const auto c0 = lnast->get_first_child(nid); !c0.is_invalid()) {
+            auto base = lnast->get_name(c0);
+            if (const auto p = base.find("___ssa_"); p != std::string_view::npos) {
+              base = base.substr(0, p);
+            }
+            if (base == "clear") {
+              return nid;
+            }
+          }
+        }
+        for (auto c = lnast->get_first_child(nid); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
+          if (const auto hit = find_var(c); !hit.is_invalid()) {
+            return hit;
+          }
+        }
+        return Lnast_nid{};
+      };
+      if (const auto hit = find_var(lnast->get_root()); !hit.is_invalid()) {
+        livehd::diag::err("upass.tolg", "clear-collision", "time")
+            .at(lnast->span_of(hit))
+            .msg(
+                "'{}' needs an implicit clear but has no `Clear` input, and minting `clear:Clear` clashes with its "
+                "variable `clear`",
+                mod_name.substr(mod_name.rfind('.') + 1))
+            .hint("rename the variable, or declare a `Clear` input (any name) to receive the clear")
+            .fatal();
+      }
+      clear_name = "clear";
+      if (plan.want(clear_name, /*is_input=*/true, pid)) {
+        ++pid;
+      }
+      plan.stamp(clear_name, 1, true);
+      clear_minted = true;
+    }
+  }
+
   if (const auto before = apply_io_plan(lib, *gio, plan)) {
     check_foreign_instances(lib, *gio, *before, registry);
   }
 
-  return {clock_name, clock_minted, reset_name, reset_minted, reset_neg, valid_name, valid_minted, valid_active};
+  return {clock_name,
+          clock_minted,
+          reset_name,
+          reset_minted,
+          reset_neg,
+          valid_name,
+          valid_minted,
+          valid_active,
+          clear_name,
+          clear_minted};
 }
 
 }  // namespace

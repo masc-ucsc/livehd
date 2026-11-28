@@ -6026,9 +6026,11 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
         if (a.node.is_ref()) {
           expanded = expand_tuple_actual(a.node.get_name(), a.key);
         }
-        if (!expanded && bind_minted_ok_ && (a.key == "clock" || a.key == "reset")) {
-          // The child's MINTED clock/reset (it declares none): bindable by name.
-          const auto want = a.key == "clock" ? Io_sig::clock : Io_sig::reset;
+        if (!expanded && bind_minted_ok_ && (a.key == "clock" || a.key == "reset" || a.key == "clear")) {
+          // The child's MINTED clock/reset/clear (it declares none): bindable by
+          // name. An explicit `clear=` is also what mints a child's clear
+          // (3f-fluid D: the clear floods down from its binders).
+          const auto want = a.key == "clock" ? Io_sig::clock : (a.key == "reset" ? Io_sig::reset : Io_sig::clear);
           if (std::none_of(io.inputs.begin(), io.inputs.end(), [&](const Lnast_io_entry& e) { return e.sig == want; })) {
             bind_minted_actuals_.emplace_back(a.key, a.node);
             continue;
@@ -6891,7 +6893,8 @@ bool uPass_runner::sub_input_may_be_omitted(const std::shared_ptr<Lnast>& callee
   if (upass::io_port::declares_input_default(callee.get(), e)) {
     return true;
   }
-  return (upass::io_port::is_clock_candidate(e) || upass::io_port::is_reset_candidate(e)) && !lm->get_lnast()->is_verilog_origin();
+  return (upass::io_port::is_clock_candidate(e) || upass::io_port::is_reset_candidate(e) || upass::io_port::is_clear_candidate(e))
+         && !lm->get_lnast()->is_verilog_origin();
 }
 
 void uPass_runner::warn_auto_wire_to_minted(const std::shared_ptr<Lnast>& callee, const Lnast_io_entry& e, std::string_view bare,
@@ -8550,7 +8553,8 @@ bool uPass_runner::try_inline_func_call() {
                                          dst_name,
                                          callee_name,
                                          call_span,
-                                         gbinds)) {
+                                         gbinds,
+                                         minted_actuals)) {
         return true;
       }
     }
@@ -14509,6 +14513,8 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
       body->add_child(st, Lnast_ntype::create_prim_type_clock());
     } else if (owner_port != nullptr && owner_port->sig == Io_sig::reset) {
       body->add_child(st, Lnast_ntype::create_prim_type_reset());
+    } else if (owner_port != nullptr && owner_port->sig == Io_sig::clear) {
+      body->add_child(st, Lnast_ntype::create_prim_type_clear());
     } else if (name == kLoopValid || name == kLoopNextActive) {
       body->add_child(st, Lnast_ntype::create_prim_type_bool());
     } else {
@@ -16173,8 +16179,9 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
                                                   std::size_t nbind, bool has_vararg, const std::vector<Lnast_node>& vararg_pos,
                                                   const std::vector<std::pair<std::string, Lnast_node>>& vararg_named,
                                                   const std::string& dst_name, const std::string& callee_name,
-                                                  const livehd::diag::Span&                             call_span,
-                                                  const absl::flat_hash_map<std::string, Generic_bind>& gbinds) {
+                                                  const livehd::diag::Span&                              call_span,
+                                                  const absl::flat_hash_map<std::string, Generic_bind>&  gbinds,
+                                                  const std::vector<std::pair<std::string, Lnast_node>>& minted_actuals) {
   const auto kind = std::string(callee->get_lambda_kind());
 
   // Readable bits/sign suffix from a declared (max,min) range — mirrors
@@ -16563,6 +16570,9 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
   for (const auto& [key, a] : vararg_named) {
     actuals.emplace_back(std::format("{}__{}", vname, key), a);
   }
+  // A named actual of the clone's minted clock/reset/clear rides the re-emitted
+  // call too (it used to be dropped here, so `f<T>(x, reset=r)` lost its reset).
+  actuals.insert(actuals.end(), minted_actuals.begin(), minted_actuals.end());
   // The specialized clone is instantiated as a Sub, so the handle's fields are
   // its declared output ports. Same reason as the declines in try_inline_func_call:
   // the runner's declared-type consumers run before tolg rebuilds the Sub.
@@ -22405,9 +22415,9 @@ void uPass_runner::check_instance_clock_poke(const std::shared_ptr<Lnast>& unit,
   // The MINTED clock/reset of a mod/pipe that declares none of that class: a
   // Clock / Reset input like a declared one (qa.md section 6).
   Io_sig sig = e != nullptr ? e->sig : Io_sig::none;
-  if (e == nullptr && (port == "clock" || port == "reset") && !unit->is_verilog_origin()
+  if (e == nullptr && (port == "clock" || port == "reset" || port == "clear") && !unit->is_verilog_origin()
       && (unit->get_lambda_kind() == "mod" || unit->get_lambda_kind() == "pipe")) {
-    const auto  want = port == "clock" ? Io_sig::clock : Io_sig::reset;
+    const auto  want = port == "clock" ? Io_sig::clock : (port == "reset" ? Io_sig::reset : Io_sig::clear);
     const auto& ins  = unit->io_meta().inputs;
     if (std::none_of(ins.begin(), ins.end(), [&](const Lnast_io_entry& i) { return i.sig == want; })) {
       sig = want;
@@ -22430,6 +22440,23 @@ void uPass_runner::check_instance_clock_poke(const std::shared_ptr<Lnast>& unit,
           std::format("the `Clock` input `{}` of `{}` can not be driven by a Bool expression (a Bool is not a Clock)", port, bare),
           "a test passes a real Clock such as the tick's `clock`; a derived clock is not allowed (use an enable)",
           "type");
+    }
+    return;
+  }
+  if (sig == Io_sig::clear) {
+    if (e == nullptr && got == upass::Kind::integer) {  // a declared Clear is kind-checked as a Bool input
+      fcall_arg_fail(span,
+                     "fcall-arg-kind",
+                     std::format("cannot bind integer value to the `Clear` input `{}` of `{}` (a Clear is Bool-like)", port, bare),
+                     "an integer never turns into a `Bool` implicitly: write `true`/`false`, `Bool(x)` or `x != 0`",
+                     "type");
+    }
+    if (value_is_clock) {
+      fcall_arg_fail(span,
+                     "clear-bind-clock",
+                     std::format("cannot bind a Clock to the `Clear` input `{}` of `{}`", port, bare),
+                     "a Clear takes a Bool expression such as `flush or kill`",
+                     "type");
     }
     return;
   }

@@ -1,0 +1,22 @@
+/*
+:name: clear_types
+:type: compile
+*/
+// 3f-fluid D (docs 07-typesystem): `Clear` is a distinct Bool-like basic type,
+// like `Reset`. Every type position the not-implemented rejects of subtask K
+// used to cover now lowers: a port, an alias (also of an array), an enum field,
+// a lambda-type signature, a local, the bare type word as a value, and `does`.
+type Flush   = Clear
+type Flushes = [2]Clear
+type G       = comb(a:Clear) -> (o:Bool)
+enum E       = (a:Clear, b)
+pub mod clear_types(c:Clear, f:Flush, rst:Reset, soft:Bool, a:U8) -> (o:U8@[0], busy:Bool@[0]) {
+  cassert(c does Clear and !(c does Reset) and !(c does Bool))
+  cassert(f does Clear)
+  cassert(!(rst does Clear) and !(Clear does Bool))
+  cassert(!(a does Clear))
+  const t = Clear
+  mut   m:Clear = soft
+  busy = c or m
+  o    = if c { 0 } else { a }
+}

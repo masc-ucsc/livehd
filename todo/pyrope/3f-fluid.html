@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects) and subtask A (empty registers) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
+not-implemented rejects), subtask A (empty registers) and subtask D (<code>Clear</code>) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
 day and marks every rule below as TBD. Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -190,43 +190,6 @@ pub mod discarded(start:Bool, a:U8) -&gt; (o:U9@[0]) {
   o = if v.[valid] { s } else { 0 }
 }</code></pre></li>
   </ul></li>
-<li><strong>D — <code>Clear</code> and <code>clear_pin</code> (R3, R4).</strong>
-  <ul>
-  <li>A <code>Clear</code> type with the <code>Reset</code> rules: Bool-like, bound by type, minted as
-  <code>clear:Clear</code> where a lambda has clearable state and declares none, auto-wired from the caller's
-  single <code>Clear</code>, <code>false</code> when no caller binds one (the logic then folds away).</li>
-  <li>A register's reset condition becomes <code>reset_pin or clear_pin</code>. <code>clear_pin=false</code>
-  opts out; <code>clear_pin=other</code> names another clear. A register or memory with no reset is untouched by
-  clear, except that an empty register (subtask A) becomes empty again.</li>
-  <li>To test it in a body, declare the input (<code>clr:Clear</code>), as for a minted clock or reset.</li>
-  <li>A clear reopens a conditional-call clock gate exactly as reset does.</li>
-  <li>Failing example. Today the call fails with <code>fcall-unknown-arg</code>:<pre><code>// clear_top.prp
-mod cnt(en:Bool) -&gt; (c:U8@[0], n:U8@[0]) {
-  reg count:U8 = 0                        // reset or clear restores 0
-  reg total:U8:[clear_pin=false] = 0      // reset only
-  if en {
-    wrap count += 1
-    wrap total += 1
-  }
-  c = count
-  n = total
-}
-
-pub mod clear_top(en:Bool, flush:Bool) -&gt; (c:U8@[0], n:U8@[0]) {
-  const u = cnt(en=en, clear=flush)       // binds the minted `clear:Clear` input
-  c = u.c
-  n = u.n
-}</code></pre><pre><code>module clear_top(input clock, input reset, input en, input flush,
-                 output [7:0] c, output [7:0] n);
-  reg [7:0] count, total;
-  always @(posedge clock) begin
-    if (reset || flush) count &lt;= 8'd0; else if (en) count &lt;= count + 8'd1;
-    if (reset)          total &lt;= 8'd0; else if (en) total &lt;= total + 8'd1;
-  end
-  assign c = count;
-  assign n = total;
-endmodule</code></pre></li>
-  </ul></li>
 <li><strong>E — <code>fluid</code> lowering with a combinational handshake (R2, R6).</strong>
   <ul>
   <li>Each fluid port lowers to payload plus <code>_valid</code> and <code>_retry</code> (port naming to be fixed
@@ -327,6 +290,71 @@ fluid bad(a:U16, b:U16) -&gt; (p:U32) {
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>D — <code>Clear</code> and <code>clear_pin</code> (R3, R4) (2026-11-28).</strong>
+  <code>Clear</code> lowers as a Bool-like signal class that binds by type like <code>Reset</code>:
+  <code>prim_type_clear</code> is appended to <code>lnast/lnast_nodes.def</code> and <code>Io_sig::clear</code> to
+  <code>lnast/lnast.hpp</code> (no persisted value shifts; the compact compile-cache LNAST is <code>lhd.cln10</code> and
+  carries three new ABI bits), and every <code>sig</code> switch gained a clear arm (upass.ssa re-emits a Clear port as a
+  Clear on specialization, constprop's <code>does</code> has a <code>Clear</code> kind, the Pyrope writer, LSP hover and
+  <code>lhd pyrope style</code> print it). <code>inou/prp/prp2lnast.cpp</code> drops K's
+  <code>clear-not-implemented</code> rejects (try/fluid stay rejected): a comb cannot declare a Clear,
+  <code>Clear(x)</code> is <code>no-clock-reset-cast</code>, and <code>clear_pin</code> follows the pin-attribute rules
+  (in <code>battr.hpp</code>). <strong>Minting (Q2)</strong> is a downward flood in <code>prepare_registry_abi</code>
+  (<code>upass/tolg/upass_tolg.cpp</code>): roots are units with a declared Clear and calls that bind
+  <code>clear=</code> to a child without a <code>clear</code> input; it crosses mod/pipe calls that leave the clear unbound,
+  into units that hold clearable state (<code>tree_declares_clearable</code>: a reg/latch/array with a reset value, or an
+  empty register whose valid is read, with no <code>clear_pin</code> of its own) or reach one. Only those units mint
+  <code>clear:Clear</code>; everything else keeps its exact port list and Verilog (lhdsuite rocket/pyrope2, whose
+  <code>BranchPredictor</code>/<code>ICache</code> take a data input named <code>clear</code> with
+  <code>reset_pin=clear</code> registers, and dino/pyrope2 emit byte-identical Verilog against the pre-K binary).
+  <code>clear_sig()</code> is the twin of <code>reset_pin()</code> (<code>clear-ambiguous</code> with two Clear inputs, an
+  invalid pin = false with none); a minted clear colliding with a port or a body variable named <code>clear</code> is
+  <code>clear-collision</code>. <strong>Registers:</strong> a synchronous register with a reset value takes
+  <code>(negreset ? !rst : rst) | clr</code> on its reset pin; an <code>async=true</code> one keeps its async reset and gets
+  the clear as a synchronous load (<code>din = clr ? init : din</code>, <code>enable |= clr</code>, Q3); an empty register's
+  valid flop takes the same (a register without a reset value is untouched; <code>clear_pin=x</code> on one is
+  <code>clear-pin-no-reset</code>); a memory with a reset ORs the clear into its whole-array reset, and an
+  <code>async=true</code> memory with a clear is <code>clear-async-memory</code>. <strong>Calls:</strong> the runner binds a
+  named <code>clear=</code> to the minted input (and template specialization now forwards the minted
+  clock/reset/clear actuals it used to drop); tolg wires an omitted declared Clear and a minted <code>clear</code> from the
+  caller's clear or <code>0</code>, ignores <code>clear=</code> on a child with nothing to clear, and rejects a Clock bound to
+  a Clear (<code>clear-bind-clock</code>, also on test pokes). <strong>Gate:</strong> <code>graph/latch_contract.cpp</code>
+  reopens a conditional call's clock on the clear found in the reset cones. tolg routes every clear (synchronous reset
+  pins, memories, and the synchronous load of an async register) through one <code>__clear_sync</code> marker per clear
+  signal; the gate collects the marker cones as clear terms (mapped through nested instances), and a clock domain whose
+  bindings are one common reset plus clear terms (<code>{reset, reset|clear}</code>, <code>{reset, clear}</code> with an
+  async register, <code>{reset|c1, reset|c2}</code>) opens on the union; any other mix (a hand-written
+  <code>rst or soft</code> beside <code>rst</code>) stays <code>activation-reset-ambiguous</code>. <strong>Incremental
+  compile:</strong> the minted clear depends on the callers, so <code>lhd/lhd_compile_cache.cpp</code> compares an edited
+  unit's clear-flood shape (its calls with their <code>clear=</code> binders and its <code>Clear</code> uses) against the
+  prior parse and re-lowers everything it imports when it moved; <code>prepare_registry_abi</code> seeds the flood from the
+  persisted flags only for bodies restored from the cache. <code>clear-stale-instance</code> is a broken-invariant guard.
+  <code>clear_pin=true</code> (any constant but <code>false</code>) is <code>pin-attr-constant</code>, and
+  <code>clear_pin=x</code> on a register array without a reset value is <code>clear-pin-no-reset</code>.
+  Tests: <code>equiv/clear_top</code> (the page pair, hierarchical golden), <code>clear_declared</code> (declared
+  <code>clr:Clear</code> read in the body, <code>clear_pin=false</code>, async, empty and raw registers),
+  <code>clear_flood</code> (two-level auto-wire, a stateless child gets no port, an explicit <code>clear=</code> override),
+  <code>clear_unbound_no_port</code> and <code>clear_unbound_mid</code> (no <code>clear</code> port on units no binder
+  reaches, pinned with <code>:equiv_lec_grep_not:</code>), <code>clear_flood_incr</code> (pins that the stateless
+  <code>incr</code> gets no port), all LEC proven and Yosys agreeing; <code>sim/clear_gate_mixed</code> (async register beside
+  <code>clear_pin=false</code>, two clears on one clock, under a conditional call); <code>errors/conditional_superset_reset</code>;
+  <code>lhd/tests:lhd_compile_cache_clear_test</code> (adding and removing a binder warm equals cold);
+  <code>sim/clear_empty_reg</code>, <code>clear_reopens_gate</code> (explicit and auto-wired clear while the call is absent,
+  async register), <code>clear_memory</code>, <code>clear_generic_call</code>; <code>pyrope/clear_types</code> (every type
+  position K rejected now lowers, <code>does</code>); errors group <code>prp-errors-clear-bind</code> (comb input, ambiguous,
+  Clock bound to a minted and to a declared Clear, port and variable collisions) plus <code>clear_cast</code>,
+  group <code>prp-errors-clear-pin</code> (<code>clear_pin_no_reset</code>, <code>clear_pin_no_reset_memory</code>,
+  <code>clear_pin_expression</code>, <code>clear_pin_constant</code>, <code>clear_pin_constant_folded</code>,
+  <code>clear_async_memory</code>). K's nine
+  <code>clear_*_not_implemented</code> fixtures are gone. Pyrope reference: TBD marks dropped in 04b, 04, 06b, 07;
+  15-tbd keeps only the clear of pipe tokens and fluid registers.
+  Deviations: a minted clear exists only where a binder reaches clearable state (Q2), so the page's "minted where a
+  lambda has clearable state" reads "where a clear reaches it" in the reference; an explicit <code>clear=</code> into a
+  child with nothing to clear is accepted and has no effect; state on reset only that shares a gated clock with cleared
+  state sees the reopened edge during a clear (the 2026-11-25 ruling for reset); the clear of stage registers and fluid
+  registers waits for B and F. Known gap: the clear ABI depends on the callers, and the compile cache does not invalidate a clean child that a
+  new binder reaches (the same holds for the <code>__valid</code> activation ABI): such a restored child is refused at the
+  call (<code>clear-stale-instance</code>, hint <code>--set lhd.incremental=false</code>) instead of being left uncleared.</li>
 <li><strong>A — Empty registers (R5) (2026-11-28).</strong>
   A <code>reg x:T = nil</code> whose <code>.[valid]</code> is read gets a 1-bit valid flop named
   <code>&lt;x&gt;_valid</code> beside the payload, reset to 0 by the implicit <code>reset</code> (or by the

@@ -174,7 +174,9 @@ enum class Io_kind : uint8_t { none, integer, boolean, string };
 // that only drives clock pins), so every width/kind path treats it as a `Bool`
 // port and only the binding rules (implicit clock/reset, call-site auto-wire)
 // read `sig`.
-enum class Io_sig : uint8_t { none, clock, reset };
+// `Clear` (3f-fluid D) is Bool-like and binds by type like a Reset; appended so
+// the persisted values (compile cache, ln: manifest) keep their meaning.
+enum class Io_sig : uint8_t { none, clock, reset, clear };
 
 struct Lnast_io_entry {
   std::string                           name           = {};  // field name, no $ / % prefix
@@ -255,6 +257,7 @@ struct Lnast_io_entry {
   Io_sig               sig = Io_sig::none;
   [[nodiscard]] bool   is_clock() const noexcept { return sig == Io_sig::clock; }
   [[nodiscard]] bool   is_reset() const noexcept { return sig == Io_sig::reset; }
+  [[nodiscard]] bool   is_clear() const noexcept { return sig == Io_sig::clear; }
 };
 struct Lnast_tree_io {
   std::vector<Lnast_io_entry> inputs;
@@ -335,7 +338,17 @@ private:
     std::optional<bool>                     needs_clock;
     std::optional<bool>                     needs_reset;
     std::optional<bool>                     activation_capable;
+    // 3f-fluid D (Clear): the leaf scan (state a clear restores), the
+    // transitive need (this unit or a mod/pipe it reaches holds such state),
+    // and the registry result (a `clear` input is minted here).
+    std::optional<bool>                     declares_clearable;
+    std::optional<bool>                     clear_down;
+    std::optional<bool>                     needs_clear;
     std::optional<std::vector<std::string>> callee_names;
+    // The callee names of the calls that bind `clear=` by name, and of those
+    // that do not (one entry per call), filled with callee_names.
+    std::optional<std::vector<std::string>> clear_bound_callees;
+    std::optional<std::vector<std::string>> clear_omitted_callees;
   };
   mutable Tolg_scan_cache tolg_scan_cache_;
 
@@ -770,6 +783,12 @@ public:
   void                set_tolg_needs_clock(bool value) const noexcept { tolg_scan_cache_.needs_clock = value; }
   void                set_tolg_needs_reset(bool value) const noexcept { tolg_scan_cache_.needs_reset = value; }
   void                set_tolg_activation_capable(bool value) const noexcept { tolg_scan_cache_.activation_capable = value; }
+  std::optional<bool> tolg_declares_clearable() const noexcept { return tolg_scan_cache_.declares_clearable; }
+  std::optional<bool> tolg_clear_down() const noexcept { return tolg_scan_cache_.clear_down; }
+  std::optional<bool> tolg_needs_clear() const noexcept { return tolg_scan_cache_.needs_clear; }
+  void                set_tolg_declares_clearable(bool value) const noexcept { tolg_scan_cache_.declares_clearable = value; }
+  void                set_tolg_clear_down(bool value) const noexcept { tolg_scan_cache_.clear_down = value; }
+  void                set_tolg_needs_clear(bool value) const noexcept { tolg_scan_cache_.needs_clear = value; }
 
   // ── deferred template (stamped by func_extract; cleared on a
   //     specialized clone). True ⇒ no LGraph at definition time. ───────────

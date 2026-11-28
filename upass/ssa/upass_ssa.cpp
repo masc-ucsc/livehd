@@ -176,9 +176,11 @@ Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid
     return ti;
   }
   if (Lnast_ntype::is_prim_type_clock_or_reset(tty)) {
-    // `Clock`/`Reset`: a 1-bit Bool-shaped port that binds by type.
+    // `Clock`/`Reset`/`Clear`: a 1-bit Bool-shaped port that binds by type.
     ti.kind = Io_kind::boolean;
-    ti.sig  = Lnast_ntype::is_prim_type_clock(tty) ? Io_sig::clock : Io_sig::reset;
+    ti.sig  = Lnast_ntype::is_prim_type_clock(tty)   ? Io_sig::clock
+              : Lnast_ntype::is_prim_type_clear(tty) ? Io_sig::clear
+                                                     : Io_sig::reset;
     return ti;
   }
   if (Lnast_ntype::is_prim_type_string(tty)) {
@@ -1016,7 +1018,9 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         // Specialization clones the structural IO tree, not its old io_meta.
         // Keep signal classes there so a Clock cannot become an untyped port.
         staging->add_child(a,
-                           f.sig == Io_sig::clock ? Lnast_ntype::create_prim_type_clock() : Lnast_ntype::create_prim_type_reset());
+                           f.sig == Io_sig::clock   ? Lnast_ntype::create_prim_type_clock()
+                           : f.sig == Io_sig::clear ? Lnast_ntype::create_prim_type_clear()
+                                                    : Lnast_ntype::create_prim_type_reset());
       } else if (f.kind == Io_kind::boolean) {
         staging->add_child(a, Lnast_ntype::create_prim_type_bool());
       } else if (const auto ait = array_type.find(f.name); ait != array_type.end()) {

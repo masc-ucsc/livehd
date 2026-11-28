@@ -62,7 +62,8 @@ void uPass_attributes_register_wiring(uPass_attributes& self) {
   auto& reg    = self.registry();
 
   // Pin-name attributes (memory / register port wiring).
-  for (const char* name : {"clock_pin", "reset_pin", "din", "addr", "enable", "wensize", "rdport", "fwd", "lat", "num"}) {
+  for (const char* name :
+       {"clock_pin", "reset_pin", "clear_pin", "din", "addr", "enable", "wensize", "rdport", "fwd", "lat", "num"}) {
     reg.register_exact(name, pin);
   }
   // Signal-classification attributes.

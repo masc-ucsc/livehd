@@ -1,0 +1,15 @@
+/*
+:name: clear_pin_constant_folded
+:type: error
+:tolg: 1
+:error: reg 'r' has `clear_pin=true`: a clear pin names a `Clear`/`Bool` signal
+:help: clear_pin=false
+*/
+// 3f-fluid D: a clear pin naming a comptime constant other than `false`
+// (here through a `const`) is rejected once it folds.
+pub mod clear_pin_constant_folded(en:Bool, d:U8) -> (q:U8@[0]) {
+  const on = true
+  reg r:U8:[clear_pin=on] = 0  // locate_error_here
+  if en { r = d }
+  q = r
+}

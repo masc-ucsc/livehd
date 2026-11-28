@@ -208,6 +208,14 @@ sh_test(
     data = ["//lhd"],
 )
 
+# 3f-fluid D: a callee's minted `clear` depends on its caller's binders, so a
+# caller-side `clear=` edit must re-lower the unchanged cached callee.
+sh_test(
+    name = "lhd_compile_cache_clear_test",
+    srcs = ["lhd_compile_cache_clear_test.sh"],
+    data = ["//lhd"],
+)
+
 # A dirty caller can re-enter an unchanged mod whose generic GraphIO was
 # retired after constant specialization in the cached generation.
 sh_test(

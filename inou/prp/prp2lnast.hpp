@@ -592,9 +592,8 @@ protected:
   unsigned simulation_test_depth_ = 0;
   void     process_spawn_statement(TSNode n);
   // 3f-fluid subtask K: clean `unsupported` rejects for parsed-but-unlowered
-  // syntax (`try`, the `Clear` type, `fluid` lambdas and declarations).
+  // syntax (`try`, `fluid` lambdas and declarations; `Clear` lowers since D).
   void     process_try_statement(TSNode n);
-  void     reject_clear_type(TSNode anchor) const;
   void     reject_fluid(TSNode anchor, bool lambda) const;
   void     reject_fluid_decl(TSNode decl) const;
   bool     lower_valid_write(TSNode lv, const Lnast_node& value);

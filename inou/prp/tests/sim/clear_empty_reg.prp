@@ -1,0 +1,55 @@
+/*
+:name: clear_empty_reg
+:type: simulation
+*/
+// 3f-fluid A + D (R3/R5): a clear empties an empty register exactly as reset
+// does (its valid flop takes reset|clear; the payload keeps no reset), and
+// restores a register with a reset value. `clear=flush` at the call binds the
+// child's minted clear; reset still works on its own.
+mod slot(push:Bool, pop:Bool, d:U8) -> (q:U8@[0], full:Bool@[0], seen:U8@[0]) {
+  reg s:U8 = nil
+  reg n:U8 = 0                    // pushes seen since the last reset or clear
+  full = s.[valid]
+  q    = if s.[valid] { s } else { 0 }
+  seen = n
+  if pop  { s = nil }
+  if push {
+    s = d
+    wrap n += 1
+  }
+}
+
+pub mod clear_empty_reg(push:Bool, pop:Bool, flush:Bool, d:U8) -> (q:U8@[0], full:Bool@[0], seen:U8@[0]) {
+  const u = slot(push=push, pop=pop, d=d, clear=flush)
+  q    = u.q
+  full = u.full
+  seen = u.seen
+}
+
+test clear_empty_reg.flush_empties {
+  mut dut = clear_empty_reg
+  mut want_full = false
+  mut want_q:U8 = 0
+  mut want_n:U8 = 0
+  tick 10 {
+    const rst = clock == 0
+    dut.reset = rst
+    dut.push  = clock == 1 or clock == 3 or clock == 6 or clock == 8
+    dut.pop   = false
+    dut.flush = clock == 2 or clock == 4
+    dut.d     = clock + 20
+    if rst or dut.flush {
+      want_full = false
+      want_n    = 0
+    } elif dut.push {
+      want_full = true
+      want_q    = clock + 20
+      wrap want_n += 1
+    }
+    step
+    assert(dut.full == want_full, "valid follows push, reset and clear")
+    assert(want_full implies (dut.q == want_q), "payload of a full slot")
+    assert((not want_full) implies (dut.q == 0), "an emptied slot reads through its valid")
+    assert(dut.seen == want_n, "the counter is restored by clear like by reset")
+  }
+}

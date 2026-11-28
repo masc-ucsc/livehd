@@ -3081,7 +3081,7 @@ void Lnast_prp_writer::emit_port_group(Lnast_nid tup_nid, bool is_output, bool i
         for (const auto& entry : entries) {
           if (entry.name == lnast->get_name(name_nid) && entry.kind == Io_kind::boolean) {
             const auto sig = effective_sig(entry);
-            print(sig == Io_sig::clock ? ":Clock" : sig == Io_sig::reset ? ":Reset" : ":Bool");
+            print(sig == Io_sig::clock ? ":Clock" : sig == Io_sig::reset ? ":Reset" : sig == Io_sig::clear ? ":Clear" : ":Bool");
             break;
           }
         }
@@ -4061,21 +4061,21 @@ void Lnast_prp_writer::plan_clock_reset_ports(Lnast_nid stmts_nid, bool is_mod) 
       clock_reset_port_type_[e.name] = "Clock";
     }
   }
-  for (const auto sig : {Io_sig::clock, Io_sig::reset}) {
+  for (const auto sig : {Io_sig::clock, Io_sig::reset, Io_sig::clear}) {
     std::vector<const Lnast_io_entry*> of;
     for (const auto* e : ports) {
       if (effective_sig(*e) == sig) {
         of.push_back(e);
       }
     }
-    const std::string_view        word = sig == Io_sig::clock ? "Clock" : "Reset";
-    const std::string_view        pin  = sig == Io_sig::clock ? "clock_pin" : "reset_pin";
+    const std::string_view        word = sig == Io_sig::clock ? "Clock" : sig == Io_sig::clear ? "Clear" : "Reset";
+    const std::string_view        pin  = sig == Io_sig::clock ? "clock_pin" : sig == Io_sig::clear ? "clear_pin" : "reset_pin";
     // The registers that name no `pin` of their own (a memory's per-store
     // clock included): the implicit clock/reset binds them.
     std::vector<std::string_view> unpinned;
     for (const auto& [reg, has_init] : regs) {
-      if (sig == Io_sig::reset && !has_init) {
-        continue;  // only an initialized register needs a reset
+      if (sig != Io_sig::clock && !has_init) {
+        continue;  // only an initialized register needs a reset (or a clear)
       }
       if (const auto it = pins.find(reg);
           it != pins.end() && (it->second.contains(pin) || (sig == Io_sig::clock && it->second.contains("__store_clock_pin")))) {
@@ -5722,6 +5722,7 @@ std::string Lnast_prp_writer::render_type_at(Lnast_nid type_nid) {
     case N::Lnast_ntype_prim_type_string: return "String";
     case N::Lnast_ntype_prim_type_clock : return "Clock";
     case N::Lnast_ntype_prim_type_reset : return "Reset";
+    case N::Lnast_ntype_prim_type_clear : return "Clear";
     case N::Lnast_ntype_prim_type_int   : {
       // prim_type_int( [max], [min] ) — both children optional (absent ⇒ unbounded).
       auto c_max = lnast->get_child(type_nid);

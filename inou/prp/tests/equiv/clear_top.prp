@@ -1,0 +1,26 @@
+/*
+:name: clear_top
+:type: equiv
+:verilog_top: clear_top
+:pyrope_top: clear_top
+*/
+// 3f-fluid D (R3/R4), the task-page pair: `clear=flush` at the call binds the
+// child's minted `clear:Clear` input. Every register with a reset value is
+// restored by reset OR clear; `clear_pin=false` keeps one on reset only. The
+// caller declares no Clear and nothing binds one above it, so no `clear`
+// port is minted on clear_top itself (the clear floods down, never up).
+mod cnt(en:Bool) -> (c:U8@[0], n:U8@[0]) {
+  reg count:U8 = 0                        // reset or clear restores 0
+  reg total:U8:[clear_pin=false] = 0      // reset only
+  if en {
+    wrap count += 1
+    wrap total += 1
+  }
+  c = count
+  n = total
+}
+pub mod clear_top(en:Bool, flush:Bool) -> (c:U8@[0], n:U8@[0]) {
+  const u = cnt(en=en, clear=flush)       // binds the minted `clear:Clear` input
+  c = u.c
+  n = u.n
+}

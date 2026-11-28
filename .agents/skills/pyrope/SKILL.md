@@ -29,9 +29,10 @@ simulation, proof and placement workflows, see the [LiveHD skill](../livehd/SKIL
   register: no payload reset, `q.[valid]` false until written, `q = nil` empties it);
   narrowing assignments need `wrap`/`sat`; `Bool` and integers never mix; type
   words are capitalized (`U8`, `S4`, `Bool`, `Clock`, `Reset`, `Clear`); clocks and
-  resets bind by TYPE, not by name. `Clear`, `try` and `fluid` parse but do not
-  lower yet (`clear-not-implemented`, `try-not-implemented`,
-  `fluid-not-implemented`): do not emit them.
+  resets bind by TYPE, not by name. A flush is a `Clear` (`clr:Clear`, or
+  `child(clear=flush)`): it acts as a reset on the registers and memories below
+  it (`clear_pin=false` opts one out). `try` and `fluid` parse but do not lower
+  yet (`try-not-implemented`, `fluid-not-implemented`): do not emit them.
 * `match` is parallel and exclusive, not priority (use `if/elif` for
   priority). `@[N]` checks a cycle, `stage[N]` inserts flops. Outputs are named
   and assigned; `return X` does not exist.

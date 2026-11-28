@@ -30,6 +30,9 @@ namespace upass::io_port {
 // A clock / reset input of a callee (the implicit-clock/reset candidates).
 [[nodiscard]] inline bool is_clock_candidate(const Lnast_io_entry& e) { return e.sig == Io_sig::clock; }
 [[nodiscard]] inline bool is_reset_candidate(const Lnast_io_entry& e) { return e.sig == Io_sig::reset; }
+// A `Clear` input (3f-fluid D): Bool-like, binds by type like a Reset. Never
+// stamped from a Verilog name.
+[[nodiscard]] inline bool is_clear_candidate(const Lnast_io_entry& e) { return e.sig == Io_sig::clear; }
 // The named input of `io` is a Clock / Reset.
 [[nodiscard]] inline bool is_clock_input(const Lnast_tree_io& io, std::string_view n) {
   const auto* e = io.find(n);

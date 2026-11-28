@@ -2886,8 +2886,8 @@ std::optional<uPass_constprop::Does_operand> uPass_constprop::decode_prim_type_t
     op.kind = Does_operand::Kind::string;
     return op;
   }
-  if (name == "Clock" || name == "Reset") {
-    op.kind = name == "Clock" ? Does_operand::Kind::clock : Does_operand::Kind::reset;
+  if (name == "Clock" || name == "Reset" || name == "Clear") {
+    op.kind = name == "Clock" ? Does_operand::Kind::clock : name == "Clear" ? Does_operand::Kind::clear : Does_operand::Kind::reset;
     return op;
   }
   const bool is_u = (name == "Unsigned");
@@ -2998,9 +2998,11 @@ std::optional<uPass_constprop::Does_operand> uPass_constprop::resolve_does_opera
       return t;
     }
   }
-  // A `Clock`/`Reset` input is its own basic type, not a Bool.
+  // A `Clock`/`Reset`/`Clear` input is its own basic type, not a Bool.
   if (const auto* pe = lm->get_lnast()->io_meta().find(name); pe != nullptr && pe->sig != Io_sig::none) {
-    op.kind = pe->sig == Io_sig::clock ? Does_operand::Kind::clock : Does_operand::Kind::reset;
+    op.kind = pe->sig == Io_sig::clock   ? Does_operand::Kind::clock
+              : pe->sig == Io_sig::clear ? Does_operand::Kind::clear
+                                         : Does_operand::Kind::reset;
     return op;
   }
   if (bundle_is_tuple) {
@@ -3123,8 +3125,9 @@ std::optional<bool> uPass_constprop::scalar_does(const Does_operand& a, const Do
   if (a.kind != b.kind) {
     return false;
   }
-  if (a.kind == Kind::string || a.kind == Kind::boolean || a.kind == Kind::clock || a.kind == Kind::reset) {
-    return true;  // same basic type of boolean/string/Clock/Reset → true
+  if (a.kind == Kind::string || a.kind == Kind::boolean || a.kind == Kind::clock || a.kind == Kind::reset
+      || a.kind == Kind::clear) {
+    return true;  // same basic type of boolean/string/Clock/Reset/Clear → true
   }
   // Both integer: envelope superset `a.max>=b.max and a.min<=b.min`, with
   // ±∞ flags short-circuiting the finite Dlop compares.

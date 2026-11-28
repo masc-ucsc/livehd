@@ -1,0 +1,73 @@
+/*
+:name: clear_gate_mixed
+:type: simulation
+*/
+// 3f-fluid D: one clock domain may mix state whose only binding is a clear
+// (the synchronous clear of an `async=true` register, decision Q3) with
+// reset-only state (`clear_pin=false`), or state on two different clears
+// (`clear_pin=c1` / `clear_pin=c2`). The conditional call's gate opens on
+// reset or any clear; state sees the reopened edge during a clear it does not
+// take, like non-reset state during a reset (2026-11-25 ruling).
+mod mixed() -> (q:U8@[0], k:U8@[0]) {
+  reg a:U8:[async=true] = 10
+  reg b:U8:[clear_pin=false] = 50
+  wrap a += 1
+  wrap b += 1
+  q = a
+  k = b
+}
+
+mod twoclr(c1:Clear, c2:Clear) -> (q:U8@[0], k:U8@[0]) {
+  reg a:U8:[clear_pin=c1] = 20
+  reg b:U8:[clear_pin=c2] = 70
+  wrap a += 1
+  wrap b += 1
+  q = a
+  k = b
+}
+
+pub mod clear_gate_mixed(kill:Bool, k1:Bool, k2:Bool, en:Bool) -> (q:U8@[0], k:U8@[0], tq:U8@[0], tk:U8@[0]) {
+  q  = 0
+  k  = 0
+  tq = 0
+  tk = 0
+  if en {
+    const u = mixed(clear=kill)
+    q  = u.q
+    k  = u.k
+    const t = twoclr(c1=k1, c2=k2)
+    tq = t.q
+    tk = t.k
+  }
+}
+
+test clear_gate_mixed.clear_while_absent {
+  mut d = clear_gate_mixed
+  mut want_q:U8  = 10
+  mut want_k:U8  = 50
+  mut want_tq:U8 = 20
+  mut want_tk:U8 = 70
+  tick 14 {
+    const active = clock == 1 or clock == 2 or clock == 6 or clock >= 11
+    const rst    = clock == 0
+    const kill   = clock == 3 or clock == 7
+    const k1     = clock == 4 or clock == 8
+    const k2     = clock == 5 or clock == 9
+    d.reset = rst
+    d.en    = active
+    d.kill  = kill
+    d.k1    = k1
+    d.k2    = k2
+    if rst or kill { want_q = 10 } elif active { wrap want_q += 1 }
+    if rst { want_k = 50 } elif active or kill { wrap want_k += 1 }
+    if rst or k1 { want_tq = 20 } elif active or k2 { wrap want_tq += 1 }
+    if rst or k2 { want_tk = 70 } elif active or k1 { wrap want_tk += 1 }
+    step
+    if active {
+      assert(d.q == want_q, "the async register's synchronous clear lands while the call is absent")
+      assert(d.k == want_k, "reset-only state sees the edge the clear reopens")
+      assert(d.tq == want_tq, "c1 clears a; a sees the edge c2 reopens")
+      assert(d.tk == want_tk, "c2 clears b; b sees the edge c1 reopens")
+    }
+  }
+}

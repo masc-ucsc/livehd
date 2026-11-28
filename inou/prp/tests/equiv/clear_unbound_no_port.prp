@@ -1,0 +1,32 @@
+/*
+:name: clear_unbound_no_port
+:type: equiv
+:verilog_top: clear_unbound_no_port
+:pyrope_top: clear_unbound_no_port
+:equiv_lec_grep_not: only in (impl|ref)
+*/
+// 3f-fluid D (decision Q2): the clear floods DOWN from its binders and never
+// up. `cnt` holds clearable state and one call binds `clear=flush`, so
+// `cnt` mints `clear:Clear`. `mid` also reaches `cnt`, but no binder
+// reaches `mid` (the top declares no Clear and passes none), so `mid` keeps
+// its exact port list and ties its child's clear to false; the top gains no
+// `clear` either. The grep pins "no extra port": LEC would only note an
+// unobservable one.
+mod cnt(en:Bool) -> (c:U8@[0]) {
+  reg count:U8 = 0
+  if en { wrap count += 1 }
+  c = count
+}
+mod mid(en:Bool) -> (c:U8@[0]) {
+  const u = cnt(en=en)                    // clear tied to false here
+  c = u
+}
+pub mod clear_unbound_no_port(en:Bool, flush:Bool) -> (a:U8@[0], b:U8@[0], t:U8@[0]) {
+  reg own:U8 = 0                          // clearable, but no clear reaches this unit
+  if en { wrap own += 2 }
+  const x = cnt(en=en, clear=flush)
+  const y = mid(en=en)
+  a = x
+  b = y
+  t = own
+}

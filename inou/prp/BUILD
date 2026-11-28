@@ -292,19 +292,30 @@ _ERR_MERGED = {
         "valid_write_reset_reg",
         "valid_write_undeclared",
     ],
-    # 3f-fluid subtask K: one fixture per call site of Prp2lnast::reject_clear_type
-    # (reject_unlowered_type_words covers the type positions: alias, array base,
-    # enum field, lambda-type signature).
-    "clear-not-implemented": [
-        "clear_array_alias_not_implemented",
-        "clear_cast_not_implemented",
-        "clear_does_not_implemented",
-        "clear_enum_field_not_implemented",
-        "clear_lambda_type_not_implemented",
-        "clear_local_type_not_implemented",
-        "clear_type_alias_not_implemented",
-        "clear_type_port_not_implemented",
-        "clear_value_not_implemented",
+    # 3f-fluid subtask D: the binding rules of the `Clear` type -- a comb declares
+    # none, two leave no implicit clear, a Clock never binds one (minted or
+    # declared), and the minted `clear` input never clashes with a port or a
+    # variable of that name (upass.tolg setup_io_impl / check_clock_reset_bind /
+    # clear_sig, prp2lnast comb-clock-reset-input).
+    "clear-bind": [
+        "clear_ambiguous",
+        "clear_bind_clock",
+        "clear_bind_clock_declared",
+        "clear_comb_input",
+        "clear_mint_collision",
+        "clear_var_collision",
+    ],
+    # 3f-fluid subtask D: per-state `clear_pin=` rules -- a name (never an
+    # expression), the only constant is the opt-out `false`, state with no reset
+    # value (register or memory) has nothing to clear, and an async memory can
+    # not take the synchronous clear.
+    "clear-pin": [
+        "clear_async_memory",
+        "clear_pin_constant",
+        "clear_pin_constant_folded",
+        "clear_pin_expression",
+        "clear_pin_no_reset",
+        "clear_pin_no_reset_memory",
     ],
     # 3f-fluid subtask K: Prp2lnast::process_try_statement, reached as a plain
     # statement, as the last item of a code block, and inside a comb's single if.

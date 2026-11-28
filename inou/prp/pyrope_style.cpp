@@ -986,8 +986,8 @@ class Detector {
       // The legacy lower-case spellings (`u1`, `bool`) parse as identifiers; the
       // compiler rejects them (renamed-type), but translated sources still use them.
       const auto tk = kind_of(ty);
-      if (tk == "reset_type" || tk == "clock_type" || tk == "bool_type" || (tk == "uint_type" && text(ty) == "U1")
-          || (tk == "identifier" && (text(ty) == "u1" || text(ty) == "bool"))) {
+      if (tk == "reset_type" || tk == "clock_type" || tk == "clear_type" || tk == "bool_type"
+          || (tk == "uint_type" && text(ty) == "U1") || (tk == "identifier" && (text(ty) == "u1" || text(ty) == "bool"))) {
         ports.try_emplace(text(id), Port{a, std::string(text(ty))});
       }
     });
@@ -1158,7 +1158,7 @@ class Detector {
       candidates.push_back(std::move(f));
     }
     for (const auto& [name, port] : ports) {
-      if (port.type == "Reset" || port.type == "Clock") {
+      if (port.type == "Reset" || port.type == "Clock" || port.type == "Clear") {
         continue;
       }
       const auto uses = reset_uses(name);
@@ -1193,7 +1193,7 @@ class Detector {
       candidates.push_back(std::move(f));
     }
     for (const auto& [name, port] : ports) {
-      if (port.type == "Reset" || port.type == "Clock") {
+      if (port.type == "Reset" || port.type == "Clock" || port.type == "Clear") {
         continue;
       }
       const bool functional = port.clock_pins > 0 && port.total == port.clock_pins;

@@ -2493,8 +2493,35 @@ const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph
     }
   };
 
+  const auto add_clear_term = [&](Reset_expr expr) {
+    std::vector<Reset_expr> terms;
+    if (expr.kind == Reset_expr::Kind::Or) {
+      terms = std::move(expr.children);
+    } else if (expr.kind != Reset_expr::Kind::Const) {
+      terms.push_back(std::move(expr));
+    }
+    for (auto& t : terms) {
+      if (std::find(result.clear_terms.begin(), result.clear_terms.end(), t) == result.clear_terms.end()) {
+        result.clear_terms.push_back(std::move(t));
+      }
+    }
+  };
+
   for (auto n : def->body().nodes()) {
     const auto op = gu::type_op_of(n);
+    if (op == Ntype_op::Or) {
+      // 3f-fluid D: upass.tolg routes every clear through one marker Or per
+      // unit whose driver pin is named `__clear_sync…`; its cone is a clear
+      // term, which lets the gate below accept a domain mixing reset and
+      // reset|clear (or clear-only) state.
+      const auto out = n.get_driver_pin(0);
+      if (!out.is_invalid() && gu::pin_name_of(out).starts_with("__clear_sync")) {
+        if (auto expr = reset_expr_of(out, false)) {
+          add_clear_term(std::move(*expr));
+        }
+      }
+      continue;
+    }
     if (op == Ntype_op::Memory) {
       // Memory.reset is active high after port lowering.
       const auto reset = gu::get_driver_of_sink_name(n, "reset");
@@ -2512,9 +2539,29 @@ const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph
     // lnast_llvm), so it must not require reopening the shared clock.
     if (op == Ntype_op::Flop || op == Ntype_op::Fflop || op == Ntype_op::Latch) {
       const bool is_async = (op != Ntype_op::Latch) && const_true(gu::get_driver_of_sink_name(n, "async"));
+      // 3f-fluid D (decision Q3): an async register's CLEAR stays synchronous,
+      // lowered by upass.tolg as `din = sel ? reset value : din` whose select
+      // is a marker pin named `__clear_sync…`. That synchronous load needs the
+      // clock edge, so it reopens the gate exactly like a synchronous reset.
+      hhds::Pin_class sync_clear;
+      if (is_async) {
+        const auto din = gu::get_driver_of_sink_name(n, "din");
+        if (!din.is_invalid() && !din.is_const() && !gu::is_graph_input_pin(din)
+            && gu::type_op_of(din.get_master_node()) == Ntype_op::Mux) {
+          for (auto sink : din.get_master_node().inp_sorted_pins()) {  // read-only walk
+            if (sink.get_port_id() == 0) {
+              const auto sel = sink.get_driver_pin();
+              if (!sel.is_invalid() && !sel.is_const() && gu::pin_name_of(sel).starts_with("__clear_sync")) {
+                sync_clear = sel;
+              }
+              break;
+            }
+          }
+        }
+      }
       add_clock(gu::get_driver_of_sink_name(n, "clock_pin"),
-                is_async ? hhds::Pin_class{} : gu::get_driver_of_sink_name(n, "reset_pin"),
-                const_true(gu::get_driver_of_sink_name(n, "negreset")));
+                is_async ? sync_clear : gu::get_driver_of_sink_name(n, "reset_pin"),
+                !is_async && const_true(gu::get_driver_of_sink_name(n, "negreset")));
       continue;
     }
     if (op != Ntype_op::Sub) {
@@ -2563,7 +2610,13 @@ const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph
         }
       }
     }
+    for (const auto& cterm : child.clear_terms) {
+      if (auto mapped = subst_reset_expr(cterm, binding)) {
+        add_clear_term(std::move(*mapped));
+      }
+    }
   }
+  std::sort(result.clear_terms.begin(), result.clear_terms.end());
 
   cache.clock_busy.erase(def.get());
   return cache.clock_memo.emplace(def.get(), std::move(result)).first->second;
@@ -4246,21 +4299,63 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
       return std::to_string(pid);
     };
     // Validate every domain before creating gates or rewiring the instance.
-    bool valid = true;
+    // 3f-fluid D: a clear reopens the gate exactly like reset. State on
+    // `reset`, on `reset | clear`, on `reset | other_clear` or on a clear
+    // only (the synchronous clear of an async register) share one domain:
+    // once the clear terms are set aside, every binding must be the same
+    // reset (or nothing). The gate then opens on the union, which only lets
+    // state see the edge during a clear (or reset) it does not take -- the
+    // 2026-11-25 ruling for reset. Two genuinely different resets stay
+    // ambiguous.
+    const auto& clear_terms    = clocks.clear_terms;
+    const auto  only_by_clears = [&](const std::vector<Reset_expr>& resets) {
+      const auto is_clear = [&](const Reset_expr& e) { return std::binary_search(clear_terms.begin(), clear_terms.end(), e); };
+      std::optional<Reset_expr> base;
+      for (const auto& b : resets) {
+        std::vector<Reset_expr> rest;
+        if (b.kind == Reset_expr::Kind::Or) {
+          for (const auto& c : b.children) {
+            if (!is_clear(c)) {
+              rest.push_back(c);
+            }
+          }
+        } else if (!is_clear(b)) {
+          rest.push_back(b);
+        }
+        if (rest.empty()) {
+          continue;
+        }
+        auto r = make_reset_combine(Reset_expr::Kind::Or, std::move(rest));
+        if (!base) {
+          base = std::move(r);
+        } else if (*base != r) {
+          return false;
+        }
+      }
+      return true;
+    };
+    std::map<uint32_t, Reset_expr> domain_reset;
+    bool                           valid = true;
     for (const auto& [clock, resets] : clocks.resets) {
+      Reset_expr rexpr = resets.front();
       if (resets.size() > 1) {
-        livehd::diag::err(from_pass, "activation-reset-ambiguous", "time")
-            .msg("conditional instance `{}` in `{}` clocks state with independent reset bindings on port `{}`",
-                 gu::debug_name(inst),
-                 g->get_name(),
-                 port_name(clock))
-            .hint("use a distinct clock port per reset domain for conditional activation")
-            .emit();
-        valid = false;
-        break;
+        auto all = make_reset_combine(Reset_expr::Kind::Or, resets);
+        if (!only_by_clears(resets)) {
+          livehd::diag::err(from_pass, "activation-reset-ambiguous", "time")
+              .msg("conditional instance `{}` in `{}` clocks state with independent reset bindings on port `{}`",
+                   gu::debug_name(inst),
+                   g->get_name(),
+                   port_name(clock))
+              .hint("use a distinct clock port per reset domain for conditional activation")
+              .emit();
+          valid = false;
+          break;
+        }
+        rexpr = std::move(all);
       }
       std::vector<uint32_t> rports;
-      collect_reset_ports(resets.front(), rports);
+      collect_reset_ports(rexpr, rports);
+      domain_reset.emplace(clock, std::move(rexpr));
       for (const auto rpid : rports) {
         const auto rit = bound.find(rpid);
         if (rit == bound.end() || rit->second.is_invalid()) {
@@ -4292,8 +4387,8 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
         continue;
       }
       auto enable = active;
-      if (const auto domain = clocks.resets.find(pid); domain != clocks.resets.end()) {
-        const auto& rexpr = domain->second.front();
+      if (const auto domain = domain_reset.find(pid); domain != domain_reset.end()) {
+        const auto& rexpr = domain->second;
         if (rexpr.kind == Reset_expr::Kind::Const && rexpr.value) {
           enable = gu::create_const(*g, *Dlop::create_integer(1));
         } else {

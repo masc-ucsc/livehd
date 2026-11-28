@@ -1,0 +1,28 @@
+/*
+:name: conditional_superset_reset
+:type: error
+:tolg: 1
+:error: independent reset bindings
+*/
+// 3f-fluid D: only a CLEAR may join a conditional callee's reset domain (the
+// gate opens on reset or clear). A hand-written soft reset `rst or soft`
+// next to plain `rst` state on the same clock is still two reset bindings.
+mod lane(rst:Reset, soft:Bool) -> (q:U8@[0], k:U8@[0]) {
+  const x = rst or soft
+  reg a:U8 = 1
+  reg b:U8:[reset_pin=x] = 2
+  wrap a += 1
+  wrap b += 1
+  q = a
+  k = b
+}
+
+pub mod conditional_superset_reset(rst:Reset, soft:Bool, en:Bool) -> (q:U8@[0], k:U8@[0]) {
+  q = 0
+  k = 0
+  if en {
+    const u = lane(soft=soft)
+    q = u.q
+    k = u.k
+  }
+}

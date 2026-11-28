@@ -221,10 +221,14 @@ LNAST_NODE( comp_type_lambda, comp_type_lambda )
 // saved ln: forest keeps decoding); prim_type_reset is the is_type upper bound.
 LNAST_NODE( prim_type_clock, prim_type_clock )
 LNAST_NODE( prim_type_reset, prim_type_reset )
+// The `Clear` built-in type (docs 07-typesystem, 3f-fluid D): a Bool-like
+// flush that binds BY TYPE like `Reset`. Appended last for the same reason;
+// prim_type_clear is now the is_type upper bound.
+LNAST_NODE( prim_type_clear, prim_type_clear )
 // Task 1t — DELETED: `prim_type_type`/`prim_type_ref` (moved into the declare
 // `mode` enum), `comp_type_mixin` (FIXME stub), `unknown_type` (folded into the
 // `prim_type_none` sentinel above), `type_def` (→ declare mode==type), and
-// `expr_type` (a named type is now a `ref` in the type slot). `prim_type_reset`
+// `expr_type` (a named type is now a `ref` in the type slot). `prim_type_clear`
 // is now the last type node (is_type upper bound).
 // FIXME: add union
 

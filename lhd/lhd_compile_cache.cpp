@@ -701,6 +701,51 @@ uint64_t source_interface_hash(const Lnast& ln) { return semantic_hash(ln); }
 
 bool interface_identical(const Lnast& a, const Lnast& b) { return semantic_identical(a, b); }
 
+// 3f-fluid D (R4, decision Q2): a `clear` input is minted on a callee only
+// where a clear binder reaches it, so a mod's interface depends on its CALLERS
+// (the flood runs downward, unlike the minted clock/reset). A caller-side edit
+// that adds, removes or re-routes a binder must therefore re-lower the callees
+// below it even though their own sources are unchanged. This is the part of a
+// unit that can move that flood: every call (callee spelling, whether it binds
+// `clear=` by name) and every `Clear` type use, over the unit and its streamed
+// lambdas, as a sorted list. Conservative: any call-list change counts.
+void clear_flood_shape_walk(const Lnast& ln, const Lnast_nid& nid, std::vector<std::string>& out) {
+  const auto type = ln.get_type(nid);
+  if (Lnast_ntype::is_prim_type_clear(type)) {
+    out.emplace_back("Clear");
+  }
+  if (Lnast_ntype::is_func_call(type)) {
+    const auto c0 = ln.get_first_child(nid);
+    const auto c1 = c0.is_invalid() ? c0 : ln.get_sibling_next(c0);
+    if (!c1.is_invalid()) {
+      bool binds = false;
+      for (auto a = ln.get_sibling_next(c1); !a.is_invalid(); a = ln.get_sibling_next(a)) {
+        if (Lnast_ntype::is_store(ln.get_type(a))) {
+          if (const auto key = ln.get_first_child(a); !key.is_invalid() && ln.get_name(key) == "clear") {
+            binds = true;
+          }
+        }
+      }
+      out.emplace_back(std::format("call:{}:{}", ln.get_name(c1), binds ? 1 : 0));
+    }
+  }
+  for (const auto& c : ln.children(nid)) {
+    clear_flood_shape_walk(ln, c, out);
+  }
+}
+
+std::vector<std::string> clear_flood_shape(const Lnast& ln) {
+  std::vector<std::string> out;
+  clear_flood_shape_walk(ln, ln.get_root(), out);
+  for (const auto& streamed : ln.streamed_lambdas()) {
+    if (streamed) {
+      clear_flood_shape_walk(*streamed, streamed->get_root(), out);
+    }
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
 std::string closure_key(const std::vector<Source_unit>& units) {
   std::string bytes;
   for (const auto& unit : units) {
@@ -736,7 +781,8 @@ struct Unit_match {
 // An interface edit crosses the scanner's reverse import edges. A body-only
 // edit crosses the edges legalize actually inlined.
 std::vector<std::string> clean_units(const std::vector<Source_unit>& units, const std::map<std::string, Unit_match>& match,
-                                     size_t reference_units, const Dependents& imports, const Dependents& inlined) {
+                                     size_t reference_units, const Dependents& imports, const Dependents& inlined,
+                                     const std::set<std::string>& clear_roots = {}) {
   if (reference_units != units.size() || match.size() != units.size()) {
     // The current edges cannot describe an exporter that left the closure.
     return {};
@@ -767,6 +813,19 @@ std::vector<std::string> clean_units(const std::vector<Source_unit>& units, cons
     }
   }
   propagate(dirty, inlined);
+  // 3f-fluid D: a unit whose clear-flood shape changed dirties everything it
+  // (transitively) imports: their minted `clear` inputs may appear or vanish.
+  if (!clear_roots.empty()) {
+    Dependents imported;  // importer -> the units it imports
+    for (const auto& [callee, callers] : imports) {
+      for (const auto& caller : callers) {
+        imported[caller].insert(callee);
+      }
+    }
+    std::set<std::string> down(clear_roots.begin(), clear_roots.end());
+    propagate(down, imported);
+    dirty.insert(down.begin(), down.end());
+  }
   std::vector<std::string> clean;
   for (const auto& unit : units) {
     if (!dirty.contains(unit.name)) {
@@ -1823,7 +1882,7 @@ std::string lnast_unit_dir(std::string_view snapshot_file) {
 
 std::string lowered_lnast_dir(size_t index) { return std::format("unit_{:08}", index); }
 
-constexpr std::string_view kCompactLnastMagic{"lhd.cln9"};
+constexpr std::string_view kCompactLnastMagic{"lhd.cln10"};  // cln10: 3f-fluid D clear flags
 
 // The header pairs the magic with the stored body's semantic hash. The defer
 // hit path compares it against the inventory row, so a snapshot that was
@@ -1896,6 +1955,10 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
     tolg_flags |= 4;
     tolg_flags |= *declares_reset_reg ? 8 : 0;
   }
+  if (const auto declares_clearable = ln->tolg_declares_clearable(); declares_clearable.has_value()) {
+    tolg_flags |= 16;
+    tolg_flags |= *declares_clearable ? 32 : 0;
+  }
   write_pod<uint8_t>(os, tolg_flags);
   uint8_t tolg_abi_flags = 0;
   if (const auto needs_clock = ln->tolg_needs_clock(); needs_clock.has_value()) {
@@ -1914,6 +1977,18 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
     tolg_abi_flags |= 64;
   }
   write_pod<uint8_t>(os, tolg_abi_flags);
+  // 3f-fluid D: the registry-derived Clear facts (a restored stub cannot
+  // rediscover the clearable state of its descendants, nor its minted clear).
+  uint8_t tolg_clear_flags = 0;
+  if (const auto clear_down = ln->tolg_clear_down(); clear_down.has_value()) {
+    tolg_clear_flags |= 1;
+    tolg_clear_flags |= *clear_down ? 2 : 0;
+  }
+  if (const auto needs_clear = ln->tolg_needs_clear(); needs_clear.has_value()) {
+    tolg_clear_flags |= 4;
+    tolg_clear_flags |= *needs_clear ? 8 : 0;
+  }
+  write_pod<uint8_t>(os, tolg_clear_flags);
   auto write_strings = [&](const std::vector<std::string>& strings) {
     write_pod<uint32_t>(os, static_cast<uint32_t>(strings.size()));
     for (const auto& text : strings) {
@@ -2095,8 +2170,8 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
   const auto simulation_init = read_string(is);
   ln->set_lg_name(read_string(is));
   const auto tolg_flags = read_pod<uint8_t>(is);
-  if ((tolg_flags & ~uint8_t{15}) != 0 || ((tolg_flags & 2) != 0 && (tolg_flags & 1) == 0)
-      || ((tolg_flags & 8) != 0 && (tolg_flags & 4) == 0)) {
+  if ((tolg_flags & ~uint8_t{63}) != 0 || ((tolg_flags & 2) != 0 && (tolg_flags & 1) == 0)
+      || ((tolg_flags & 8) != 0 && (tolg_flags & 4) == 0) || ((tolg_flags & 32) != 0 && (tolg_flags & 16) == 0)) {
     throw Lhd_error{"config", "compact compile-cache LNAST has invalid tolg flags", "the unit will be rebuilt cold"};
   }
   if ((tolg_flags & 1) != 0) {
@@ -2104,6 +2179,9 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
   }
   if ((tolg_flags & 4) != 0) {
     ln->set_tolg_declares_reset_reg((tolg_flags & 8) != 0);
+  }
+  if ((tolg_flags & 16) != 0) {
+    ln->set_tolg_declares_clearable((tolg_flags & 32) != 0);
   }
   const auto tolg_abi_flags = read_pod<uint8_t>(is);
   if ((tolg_abi_flags & ~uint8_t{127}) != 0 || ((tolg_abi_flags & 2) != 0 && (tolg_abi_flags & 1) == 0)
@@ -2120,6 +2198,17 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
     ln->set_tolg_activation_capable((tolg_abi_flags & 32) != 0);
   }
   ln->set_blackbox((tolg_abi_flags & 64) != 0);
+  const auto tolg_clear_flags = read_pod<uint8_t>(is);
+  if ((tolg_clear_flags & ~uint8_t{15}) != 0 || ((tolg_clear_flags & 2) != 0 && (tolg_clear_flags & 1) == 0)
+      || ((tolg_clear_flags & 8) != 0 && (tolg_clear_flags & 4) == 0)) {
+    throw Lhd_error{"config", "compact compile-cache LNAST has invalid clear flags", "the unit will be rebuilt cold"};
+  }
+  if ((tolg_clear_flags & 1) != 0) {
+    ln->set_tolg_clear_down((tolg_clear_flags & 2) != 0);
+  }
+  if ((tolg_clear_flags & 4) != 0) {
+    ln->set_tolg_needs_clear((tolg_clear_flags & 8) != 0);
+  }
   auto read_strings = [&]() {
     const auto count = read_pod<uint32_t>(is);
     if (count > (1U << 20)) {
@@ -2736,6 +2825,25 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
       }
     }
   }
+  // 3f-fluid D: an edited unit whose clear-flood shape moved (clear_flood_shape)
+  // re-lowers what it imports. Decoding the prior tree is paid only for edited
+  // units, never on the all-clean path.
+  std::set<std::string> clear_roots;
+  if (prior.compatible) {
+    for (const auto& unit : units) {
+      if (unit.exact_prior_match || !unit.lnast) {
+        continue;
+      }
+      const auto row = prior.units.find(unit.name);
+      if (row == prior.units.end()) {
+        continue;
+      }
+      const auto old = load_prior_unit(unit.name, row->second);
+      if (!old || clear_flood_shape(*old) != clear_flood_shape(*unit.lnast)) {
+        clear_roots.insert(unit.name);
+      }
+    }
+  }
   if (prior.compatible) {
     std::map<std::string, Unit_match> manifest_match;
     for (const auto& unit : units) {
@@ -2743,7 +2851,8 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
         manifest_match.emplace(unit.name, Unit_match{.body = unit.exact_prior_match, .interface = unit.exact_interface_match});
       }
     }
-    res.compile_cache_clean_units = clean_units(units, manifest_match, prior.units.size(), imports, inlined_dependents);
+    res.compile_cache_clean_units
+        = clean_units(units, manifest_match, prior.units.size(), imports, inlined_dependents, clear_roots);
   } else {
     res.compile_cache_clean_units.clear();
   }
@@ -2764,7 +2873,8 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
                                             .interface = it->second.interface_hash == unit.interface_hash});
       }
     }
-    const auto generation_clean = clean_units(units, generation_match, inventory->units.size(), imports, inlined_dependents);
+    const auto generation_clean
+        = clean_units(units, generation_match, inventory->units.size(), imports, inlined_dependents, clear_roots);
     const std::set<std::string> keep(generation_clean.begin(), generation_clean.end());
     std::erase_if(res.compile_cache_clean_units, [&keep](const std::string& unit) { return !keep.contains(unit); });
   }

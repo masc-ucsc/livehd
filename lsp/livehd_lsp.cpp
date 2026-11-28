@@ -1364,7 +1364,10 @@ void handle_hover(const rapidjson::Document& req) {
     if (io_hit != nullptr) {
       render = tok.name + " : ";
       if (io_hit->kind == Io_kind::boolean) {
-        render += io_hit->sig == Io_sig::clock ? "Clock" : io_hit->sig == Io_sig::reset ? "Reset" : "Bool";
+        render += io_hit->sig == Io_sig::clock   ? "Clock"
+                  : io_hit->sig == Io_sig::reset ? "Reset"
+                  : io_hit->sig == Io_sig::clear ? "Clear"
+                                                 : "Bool";
       } else if (io_hit->kind == Io_kind::string) {
         render += "String";
       } else if (io_hit->bits > 0) {
