@@ -1,0 +1,56 @@
+/*
+:name: wide_signed_lane
+:type: simulation
+*/
+// A wide array (64 x Signed(bits=10), 640 bits: lane writes on it are recognized outside loops) written with signed
+// values narrower than its elements. Each lane holds the value sign-extended to 10 bits, as a bitfield insert does;
+// a lane write that zero-filled the lane read back -1 as 127, 63 or 7.
+pub mod wide_signed_lane(x:S8, i:U6, j:U6) -> (y0:Signed(bits=10)@[0], y1:Signed(bits=10)@[0], y2:Signed(bits=10)@[0], yi:Signed(bits=10)@[0], s:Signed(bits=10)@[0]) {
+  reg xr:S8 = 0
+  reg ir:U6 = 0
+  reg jr:U6 = 0
+  xr = x
+  ir = i
+  jr = j
+  mut current:[64]Signed(bits=10) = 0
+  const p0:Signed(bits=10) = xr
+  const p1:Signed(bits=10) = xr >> 1
+  const p2:Signed(bits=4) = (xr >> 4)#sext[0..<4]
+  current[0] = p0
+  current[1] = p1
+  current[2] = p2
+  current[ir] = xr >> 2
+  y0 = current[0]
+  y1 = current[1]
+  y2 = current[2]
+  yi = current[jr]
+  mut node:Signed(bits=10) = 0
+  wrap node = current[0] + current[1]
+  s = node
+}
+
+test wide_signed_lane.sign_fill {
+  mut dut = wide_signed_lane
+  tick 200 {
+    const x:S8 = ((clock * 37 + 11)#[0..=7])#sext[0..=7]
+    const i:U6 = (clock * 7 + 3) % 64
+    const j:U6 = if (clock % 3) == 0 { i } else { (clock * 5 + 1) % 64 }
+    dut.x = x
+    dut.i = i
+    dut.j = j
+    step
+    mut e0:Signed(bits=10) = x
+    mut e1:Signed(bits=10) = x >> 1
+    mut e2:Signed(bits=10) = x >> 4
+    const ex:Signed(bits=10) = x >> 2
+    if i == 0 { e0 = ex }
+    if i == 1 { e1 = ex }
+    if i == 2 { e2 = ex }
+    mut ei:Signed(bits=10) = 0
+    if j == i { ei = ex } elif j == 0 { ei = e0 } elif j == 1 { ei = e1 } elif j == 2 { ei = e2 }
+    assert(dut.y0 == e0, "lane 0: an S8 sign-extended into its 10 bits")
+    assert(dut.y1 == e1, "lane 1: a 7-bit signed value sign-extended")
+    assert(dut.y2 == e2, "lane 2: a 4-bit signed value sign-extended")
+    assert(dut.yi == ei, "lane at a run-time index")
+  }
+}

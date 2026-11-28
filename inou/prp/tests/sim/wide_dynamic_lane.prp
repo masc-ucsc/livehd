@@ -1,0 +1,55 @@
+/*
+:name: wide_dynamic_lane
+:type: simulation
+*/
+// A lane of a wide packed value at a position computed at run time (`v#[(i*32)..+32]`, `w#[(i*5)..+5]`): outside loops it
+// used to be a variable shift of the whole value per access. Lanes that straddle a 64-bit word (5-bit lanes), the first
+// write onto a zero vector, a read after two writes, and positions written as i*32 and i<<5 must all behave as the plain
+// arithmetic says.
+pub mod wide_dynamic_lane(i1:U6, i2:U6, d1:U32, d2:U32, j:U6, k1:U8, k2:U8, e1:U5, e2:U5, m:U8) -> (r32:U32@[], r5:U5@[], r32b:U32@[]) {
+  mut v:Unsigned(bits=2048) = 0
+  v#[(i1*32)..+32] = d1
+  v#[(i2<<5)..+32] = d2
+  r32  = v#[(j*32)..+32]
+  r32b = v#[(j<<5)..+32]
+  mut w:Unsigned(bits=1280) = 0
+  w#[(k1*5)..+5] = e1
+  w#[(k2*5)..+5] = e2
+  r5 = w#[(m*5)..+5]
+}
+
+test wide_dynamic_lane.lanes {
+  mut dut = wide_dynamic_lane
+  tick 300 {
+    const i1:U6 = (clock * 7 + 3) % 64
+    const i2:U6 = (clock * 11 + 5) % 64
+    const j:U6  = (clock * 5 + (clock / 3)) % 64
+    const k1:U8 = (clock * 13 + 1) % 256
+    const k2:U8 = (clock * 17 + 9) % 256
+    const m:U8  = (clock * 3 + (clock / 5)) % 256
+    const d1:U32 = (clock * 2654435761 + 12345) & 0xffffffff
+    const d2:U32 = (clock * 40503 + 99991) & 0xffffffff
+    const e1:U5  = (clock + 7) % 32
+    const e2:U5  = (clock * 3 + 1) % 32
+    dut.i1 = i1
+    dut.i2 = i2
+    dut.j  = j
+    dut.k1 = k1
+    dut.k2 = k2
+    dut.m  = m
+    dut.d1 = d1
+    dut.d2 = d2
+    dut.e1 = e1
+    dut.e2 = e2
+    step
+    mut want32:U32 = 0
+    if j == i1 { want32 = d1 }
+    if j == i2 { want32 = d2 }
+    mut want5:U5 = 0
+    if m == k1 { want5 = e1 }
+    if m == k2 { want5 = e2 }
+    assert(dut.r32 == want32, "32-bit lane at i*32")
+    assert(dut.r32b == want32, "32-bit lane at i<<5")
+    assert(dut.r5 == want5, "5-bit lane, straddling words")
+  }
+}

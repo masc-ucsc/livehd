@@ -349,6 +349,7 @@ cc_binary(
     }),
     visibility = ["//visibility:public"],
     deps = [
+        "//core:debug_env",
         "//core:file_utils",
         "//core:serialization_hdrs",
         "//core:sim_program",

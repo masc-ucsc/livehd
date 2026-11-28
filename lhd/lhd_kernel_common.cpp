@@ -3073,7 +3073,8 @@ std::vector<std::string> sim_into(Options& opts, Result& res, Eprp_var& var, con
       if (auto uz = labels.find("unknown_zero"); uz != labels.end()) {
         request.unknown_zero = str_tools::parse_bool(uz->second).value_or(false);
       }
-      // sim.tune.dirty (the resolved tune vector): "true"/"false" when pinned, "auto" otherwise
+      // sim.tune.dirty (the resolved tune vector): "true"/"false" when sim.tune.dirty itself is pinned (explicit or
+      // tune file), "auto" otherwise -- a pinned fence alone does not force the gating (sim_tune_codegen_labels)
       if (auto d = labels.find("color_dirty"); d != labels.end() && d->second != "auto") {
         request.dirty = str_tools::parse_bool(d->second).value_or(false) ? "on" : "off";
       }

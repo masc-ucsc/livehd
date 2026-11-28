@@ -1,0 +1,32 @@
+/*
+:name: early_store_deferred_cast
+:type: simulation
+*/
+// Two registers of different widths swap through casts: `a = b` widens, `b = a#[0..<4]` narrows. A cast of a register
+// is loaded where its first user needs it, which can be after the other register was already stored in place (an
+// early, immediate state store): each must still see the value from before the edge.
+pub mod early_store_deferred_cast(x:U4) -> (oa:U8@[], ob:U4@[]) {
+  reg a:U8 = 5
+  reg b:U4 = 3
+  a = b
+  b = a#[0..<4]
+  oa = a
+  ob = b
+}
+
+test early_store_deferred_cast.t {
+  mut dut = early_store_deferred_cast
+  mut pa:U8 = 0
+  mut pb:U4 = 0
+  tick 20 {
+    dut.x = 1
+    step
+    if clock > 3 {
+      assert(dut.oa == pb, "a gets the old b")
+      assert(dut.ob == pa#[0..<4], "b gets the old a")
+      assert(dut.oa != dut.ob, "they keep swapping 3 and 5")
+    }
+    pa = dut.oa
+    pb = dut.ob
+  }
+}

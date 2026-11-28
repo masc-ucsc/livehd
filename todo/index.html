@@ -33,7 +33,7 @@
 <li><a href="livehd/3p-pnrflow.html">3p-pnrflow</a> — plan (2026-11-26): routing as a stage of <code>lhd synth</code> with an in-memory handoff, route-first as the only mode, no legalization before the router or the DEF output, the clock tree ahead of routing, and a clock/route loop. Nothing built.</li>
 <li><a href="livehd/3r-routefirst.html">3r-routefirst</a> — native track router with movable logic, <code>lhd route</code>. Routes minimax, sha3, ternip, eyeriss and NVDLA M, A, P and C, 15 to 51 times less CPU than OpenROAD in the recorded trials. NVDLA O is not closed (27 nets). The page keeps what is still to do; first on it are the pins of one cell that share tracks.</li>
 <li><a href="livehd/3s-postroute.html">3s-postroute</a> — proposed finishing pass after native routing (2026-11-24): use the free M2 and M3 tracks to strengthen the power grid and the clock network, together with filler cells and antenna repair. Not started.</li>
-<li><a href="pyrope/3f-fluid.html">3f-fluid</a></li>
+<li><a href="pyrope/3f-fluid.html">3f-fluid</a> — plan (2026-11-27): one rule set for conditional calls and multi-cycle work. Tokens per stage, <code>reg x = nil</code> as an empty register, an invalid-read check, a <code>Clear</code> type, and <code>fluid</code> with the Liam rules and explicit storage; plus the lhdsuite edits that benchmark it. Not started.</li>
 <li><a href="livehd/legalize_acyclic.md">legalize_acyclic</a> — acyclic repair landed; consumer cleanup and cross-boundary propagation follow-ups remain</li>
 </ul>
 </main>

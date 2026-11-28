@@ -1519,6 +1519,46 @@ public:
   llvm::Value* spill_ptr(size_t word, int byte) {
     return builder.CreateConstInBoundsGEP1_64(builder.getInt8Ty(), inputs, word * sizeof(uint64_t) + static_cast<unsigned>(byte));
   }
+  // A store made before the kernel ends (an immediate state store) into the `bits` bits of state from bit `bit` of
+  // word `word`: every kernel input that reads any of them is loaded first, right here. An input is loaded where it is
+  // first used, and a use can come later than the store although the op that reads it came first (a resize or a
+  // folded mux is a deferred cast, loaded when its own first user needs it); every later read then sees the value
+  // the input had before the store. Its memory no longer holds that value (input_clobbered).
+  std::vector<uint8_t>                              input_clobbered;
+  std::unordered_map<size_t, std::vector<uint32_t>> inputs_by_word;
+  bool                                              inputs_by_word_ready = false;
+  void                                              pin_state_inputs(size_t word, unsigned bit, uint64_t bits) {
+    if (!state_abi || bits == 0) {
+      return;
+    }
+    if (!inputs_by_word_ready) {
+      inputs_by_word_ready = true;
+      input_clobbered.assign(input_types.size(), 0);
+      for (size_t i = 0; i < input_types.size(); ++i) {
+        const size_t first = input_word_offsets[i];
+        for (size_t w = first; w < first + word_count(input_types[i].first + input_bits[i]); ++w) {
+          inputs_by_word[w].push_back(static_cast<uint32_t>(i));
+        }
+      }
+    }
+    const uint64_t begin = uint64_t{word} * 64 + bit;
+    const uint64_t end   = begin + bits;
+    for (uint64_t w = begin / 64; w < (end + 63) / 64; ++w) {
+      const auto it = inputs_by_word.find(static_cast<size_t>(w));
+      if (it == inputs_by_word.end()) {
+        continue;
+      }
+      for (const auto i : it->second) {
+        const uint64_t in_begin = uint64_t{input_word_offsets[i]} * 64 + input_bits[i];
+        if (in_begin < end && begin < in_begin + input_types[i].first) {
+          if (values[i] == nullptr) {
+            (void)get(Value{i, input_types[i].first, input_types[i].second});
+          }
+          input_clobbered[i] = 1;
+        }
+      }
+    }
+  }
   // Records whether storing `value` will change the `width` bits of state at `word` (the bits past
   // them in the last word are not the value's: whoever wrote them may have sign-extended). Call for
   // every store of the set BEFORE any of them is made.
@@ -2506,7 +2546,8 @@ Cgen_llvm::Value Cgen_llvm::dynamic_extract(Value source, Value count, uint32_t 
   size_t       offset = 0;
   if (impl_->inputs != nullptr && source.id < impl_->input_types.size() && impl_->input_types[source.id].first == source.width
       && (impl_->ensure_input_layout(), true) && !impl_->input_storage[source.id] && impl_->input_bits[source.id] == 0
-      && (impl_->input_fields.empty() || impl_->input_fields[source.id].alone)) {
+      && (impl_->input_fields.empty() || impl_->input_fields[source.id].alone)
+      && (impl_->input_clobbered.empty() || impl_->input_clobbered[source.id] == 0)) {  // (stored over: its loaded value)
     base   = impl_->inputs;  // a kernel input: its packed words are already in the input buffer
     offset = impl_->input_word_offsets[source.id];
   } else {
@@ -2551,12 +2592,23 @@ Cgen_llvm::Value Cgen_llvm::dynamic_insert(Value base, Value count, uint32_t len
   if (whole == nullptr || raw_count == nullptr || lane == nullptr) {
     return {};
   }
+  // A lane that sits at a multiple of its own (power-of-two) size is one store into a copy of the value, not the
+  // mask-and-shift arithmetic on the whole value (a variable shift of an 8192-bit value is a couple of thousand
+  // instructions; the copy is a hundred). The caller's value stays intact: it is an SSA value, not a carry.
+  if constexpr (std::endian::native == std::endian::little) {
+    if (base.width > 128 && raw_count->getType()->getIntegerBitWidth() <= 64 && result_width >= base.width) {
+      const auto buffer = lane_buffer_create(base);
+      if (lane_buffer_insert(buffer, count, len, value)) {
+        return lane_buffer_load(buffer, result_width, result_unsign);
+      }
+    }
+  }
   auto* next = insert_lane_value(b,
                                  cast_integer(b, whole, base.width, base.unsign),
                                  base.width,
                                  raw_count,
                                  len,
-                                 cast_integer(b, lane, len, true));
+                                 cast_integer(b, lane, len, value.unsign));
   return impl_->remember(cast_integer(b, next, result_width, true), result_width, result_unsign);
 }
 
@@ -2601,7 +2653,9 @@ bool Cgen_llvm::lane_buffer_insert(size_t buffer, Value count, uint32_t len, Val
     return false;
   }
   const auto& lb         = impl_->lane_buffers[buffer];
-  auto*       lane       = cast_integer(b, raw_value, len, true);
+  // the lane bits as every other insert sees them (bitfield_insert): a narrower signed value fills the lane with
+  // its sign, not with zeros
+  auto*       lane       = cast_integer(b, raw_value, len, value.unsign);
   const auto  alignment  = std::min(6u, impl_->known_trailing_zeros(raw_count));
   if constexpr (std::endian::native == std::endian::little) {
     if ((len == 8 || len == 16 || len == 32 || len == 64) && len <= (uint32_t{1} << alignment) && lb.width % len == 0
@@ -2620,6 +2674,52 @@ bool Cgen_llvm::lane_buffer_insert(size_t buffer, Value count, uint32_t len, Val
       b.SetInsertPoint(cont);
       return true;
     }
+  }
+  if (lb.width > 128 && raw_count->getType()->getIntegerBitWidth() <= 64) {
+    // Any other position: read-modify-write of the one or two words the lane touches. The generic arithmetic below
+    // is a pair of variable shifts of the whole value (a thousand-bit vector of 5-bit lanes written 256 times
+    // is a few hundred instructions a write).
+    const size_t nwords = word_count(lb.width);
+    auto*        i64    = b.getInt64Ty();
+    auto*        pos  = cast_integer(b, raw_count, 64, true);
+    auto*        valid  = b.CreateICmpULT(pos, b.getInt64(lb.width));
+    auto*        fn     = b.GetInsertBlock()->getParent();
+    auto*        write  = llvm::BasicBlock::Create(impl_->context, "lane.rmw", fn);
+    auto*        spill  = llvm::BasicBlock::Create(impl_->context, "lane.rmw.high", fn);
+    auto*        cont   = llvm::BasicBlock::Create(impl_->context, "lane.rmw.done", fn);
+    b.CreateCondBr(valid, write, cont);
+    b.SetInsertPoint(write);
+    auto* word   = b.CreateLShr(pos, 6);
+    auto* shift  = b.CreateAnd(pos, 63);
+    auto* mask   = llvm::ConstantInt::get(i64, len == 64 ? ~uint64_t{0} : (uint64_t{1} << len) - 1);
+    auto* lane64 = b.CreateZExt(lane, i64);
+    // Only the bits below the width are the value's: a lane that runs past the end leaves the padding of the last
+    // word as it is (zero), which every extract and compare of the value assumes.
+    const uint64_t tail     = lb.width % 64 == 0 ? ~uint64_t{0} : (uint64_t{1} << (lb.width % 64)) - 1;
+    const auto     in_value = [&](llvm::Value* at, llvm::Value* bits) -> llvm::Value* {
+      if (tail == ~uint64_t{0}) {
+        return bits;
+      }
+      return b.CreateAnd(bits,
+                         b.CreateSelect(b.CreateICmpEQ(at, b.getInt64(nwords - 1)), b.getInt64(tail), b.getInt64(~uint64_t{0})));
+    };
+    auto* lptr   = b.CreateInBoundsGEP(i64, lb.words, word);
+    auto* low    = b.CreateLoad(i64, lptr);
+    auto* lmask  = in_value(word, b.CreateShl(mask, shift));
+    b.CreateStore(b.CreateOr(b.CreateAnd(low, b.CreateNot(lmask)), b.CreateAnd(b.CreateShl(lane64, shift), lmask)), lptr);
+    auto* crosses = b.CreateAnd(b.CreateICmpUGT(b.CreateAdd(shift, b.getInt64(len)), b.getInt64(64)),
+                                b.CreateICmpULT(b.CreateAdd(word, b.getInt64(1)), b.getInt64(nwords)));
+    b.CreateCondBr(crosses, spill, cont);
+    b.SetInsertPoint(spill);
+    auto* back   = b.CreateSub(b.getInt64(64), shift);  // 1..63 here: the lane starts inside the word
+    auto* next   = b.CreateAdd(word, b.getInt64(1));
+    auto* hptr   = b.CreateInBoundsGEP(i64, lb.words, next);
+    auto* high   = b.CreateLoad(i64, hptr);
+    auto* hmask  = in_value(next, b.CreateLShr(mask, back));
+    b.CreateStore(b.CreateOr(b.CreateAnd(high, b.CreateNot(hmask)), b.CreateAnd(b.CreateLShr(lane64, back), hmask)), hptr);
+    b.CreateBr(cont);
+    b.SetInsertPoint(cont);
+    return true;
   }
   auto* whole = impl_->load_packed(lb.words, 0, lb.width, "lanes.value");
   impl_->store_packed(insert_lane_value(b, whole, lb.width, raw_count, len, lane), lb.words, 0, lb.width);
@@ -3775,6 +3875,9 @@ bool Cgen_llvm::add_state_output(size_t word, size_t previous_word, Value value,
     }
   }
   if (immediate && dirty.empty()) {  // the store seal() would make, now
+    impl_->pin_state_inputs(word,
+                            byte >= 0 ? static_cast<unsigned>(byte) * 8 : 0,
+                            byte >= 0 ? std::bit_ceil(std::max(8u, value.width)) : uint64_t{64} * word_count(value.width));
     if (byte >= 0) {
       auto* type = impl_->builder.getIntNTy(std::bit_ceil(std::max(8u, value.width)));
       impl_->builder.CreateStore(impl_->builder.CreateZExtOrBitCast(impl_->get(value), type), impl_->spill_ptr(word, byte));
@@ -3801,6 +3904,7 @@ bool Cgen_llvm::add_state_output_if(Value guard, bool when_zero, size_t word, Va
     }
   }
   if (immediate && dirty.empty()) {  // the branch seal() would make for this guard, now
+    impl_->pin_state_inputs(word, 0, uint64_t{64} * word_count(value.width));
     auto& b     = impl_->builder;
     auto* cond  = impl_->get(guard);
     auto* zero  = llvm::ConstantInt::get(cond->getType(), 0);
@@ -3819,6 +3923,40 @@ bool Cgen_llvm::add_state_output_if(Value guard, bool when_zero, size_t word, Va
     return true;
   }
   impl_->guarded_outputs.push_back({guard, when_zero, word, value, dirty});
+  return true;
+}
+
+bool Cgen_llvm::add_state_lane_if(Value guard, bool when_zero, size_t word, uint32_t width, Value position, uint32_t len, Value lane,
+                                  std::string& error) {
+  if (!impl_->state_abi || width == 0 || len == 0 || len > 64 || word > impl_->state_words || word_count(width) > impl_->state_words - word
+      || impl_->get(position) == nullptr || impl_->get(lane) == nullptr || (guard.width != 0 && impl_->get(guard) == nullptr)) {
+    error = "invalid LLVM state lane store";
+    return false;
+  }
+  impl_->pin_state_inputs(word, 0, uint64_t{64} * word_count(width));  // stored in place, now
+  auto& b = impl_->builder;
+  llvm::BasicBlock* cont = nullptr;
+  if (guard.width != 0) {
+    auto* cond  = impl_->get(guard);
+    auto* zero  = llvm::ConstantInt::get(cond->getType(), 0);
+    auto* taken = when_zero ? b.CreateICmpEQ(cond, zero) : b.CreateICmpNE(cond, zero);
+    auto* fn    = b.GetInsertBlock()->getParent();
+    auto* then  = llvm::BasicBlock::Create(impl_->context, "state.lane", fn);
+    cont        = llvm::BasicBlock::Create(impl_->context, "state.keep", fn);
+    llvm::MDBuilder md_w(impl_->context);
+    b.CreateCondBr(taken, then, cont, livehd::debug::env<"LHD_SIM_LLVM_LIKELY_UPDATE">() != nullptr ? nullptr : md_w.createBranchWeights(1, 255));
+    b.SetInsertPoint(then);
+  }
+  // the register's words are a lane buffer for the duration of the store
+  impl_->lane_buffers.push_back({impl_->word_ptr(impl_->outputs, word), width});
+  if (!lane_buffer_insert(impl_->lane_buffers.size() - 1, position, len, lane)) {
+    error = impl_->error.empty() ? "lane store" : impl_->error;
+    return false;
+  }
+  if (cont != nullptr) {
+    b.CreateBr(cont);
+    b.SetInsertPoint(cont);
+  }
   return true;
 }
 
@@ -5599,7 +5737,7 @@ bool Cgen_llvm::write_module(std::string_view path, std::string& error, bool tra
     // 0.41 s vs 0.22 s per 20k cycles), so it is opt-in, not a size heuristic.
     {
       int level = 2;
-      if (const auto* forced = std::getenv("LHD_SIM_LLVM_EMIT_OPT")) {
+      if (const auto* forced = livehd::debug::env<"LHD_SIM_LLVM_EMIT_OPT">()) {
         level = std::atoi(forced);
       }
       if (level != 2) {

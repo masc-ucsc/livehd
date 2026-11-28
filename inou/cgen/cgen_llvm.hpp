@@ -297,6 +297,10 @@ public:
   // `immediate` (only without `dirty` masks): its own branch right here, as add_state_output.
   bool add_state_output_if(Value guard, bool when_zero, size_t word, Value value, std::string& error,
                            const std::vector<Dirty_mask>& dirty = {}, bool immediate = false);
+  // A register written in place whose next value is itself with one lane replaced (`r#[p..+len] = lane`): store the
+  // lane (under `guard`, when there is one), not the whole value. `width`: the register's bits. No dirty masks.
+  bool add_state_lane_if(Value guard, bool when_zero, size_t word, uint32_t width, Value position, uint32_t len, Value lane,
+                         std::string& error);
   // Phase-barrier copy. Source and destination spans must not overlap.
   // Commit a dense shadow bank to disjoint ranges of the instance frames.
   struct State_span {

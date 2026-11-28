@@ -1,0 +1,39 @@
+/*
+:name: dead_memory_prune
+:type: simulation
+*/
+// A memory that no output can see (written, never read by anything that reaches an output) is not simulated when nothing
+// observes internal state; a memory an output depends on keeps its exact behaviour, also through a register that holds a read.
+pub mod dead_memory_prune(addr:U3, din:U8, we:Bool, raddr:U3) -> (q:U8@[], h:U8@[]) {
+  reg live:[8]U8 = 0
+  reg dead:[8]U8 = 0
+  reg held:U8    = 0
+  if we {
+    live[addr] = din
+    dead[addr] = din ^ 0x5a
+  }
+  held = live[raddr]
+  q    = live[raddr]
+  h    = held
+}
+
+test dead_memory_prune.outputs {
+  mut dut = dead_memory_prune
+  mut mem:U64 = 0
+  tick 200 {
+    const addr:U3 = (clock * 5 + 1) % 8
+    const raddr:U3 = (clock * 3 + 2) % 8
+    const din:U8 = (clock * 29 + 7) % 256
+    const we:Bool = (clock % 3) != 0
+    dut.addr  = addr
+    dut.raddr = raddr
+    dut.din   = din
+    dut.we    = we
+    const old:U8 = (mem >> (raddr * 8)) & 0xff
+    step
+    if we { mem = (mem & ~(0xff << (addr * 8))) | (din << (addr * 8)) }
+    const now:U8 = (mem >> (raddr * 8)) & 0xff
+    assert(dut.q == now, "memory read after this edge's write")
+    assert(dut.h == old, "register that sampled the read before the edge")
+  }
+}

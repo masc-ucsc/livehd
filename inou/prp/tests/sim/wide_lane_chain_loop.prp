@@ -1,0 +1,47 @@
+/*
+:name: wide_lane_chain_loop
+:type: simulation
+*/
+// A wide vector built by lane writes outside any loop (kept in a buffer and written in place) and then read by a
+// loop that takes a fresh copy of it and writes one lane of that copy per trip: the copy starts from the vector, the
+// loop's writes never reach the vector itself, and the vector is still whole after the loop.
+pub mod wide_lane_chain_loop(b:Unsigned(bits=2048), i1:U6, d1:U32, j:U6, d2:U32) -> (o:U32@[], w:U32@[], x:U32@[]) {
+  mut v:Unsigned(bits=2048) = b
+  v#[(i1*32)..+32] = d1
+  mut acc:U32 = 0
+  for k in 0..<16 {
+    mut t = v
+    t#[(k*32)..+32] = d2
+    wrap acc = acc + t#[(j*32)..+32]
+  }
+  o = acc
+  w = v#[(j*32)..+32]
+  v#[(j*32)..+32] = d2 ^ 0x5a5a5a5a
+  x = v#[(i1*32)..+32]
+}
+
+test wide_lane_chain_loop.t {
+  mut dut = wide_lane_chain_loop
+  tick 100 {
+    const i1:U6 = (clock * 7 + 3) % 64
+    const j:U6 = (clock * 5 + 1) % 32
+    const d1:U32 = (clock * 2654435761 + 1) & 0xffffffff
+    const d2:U32 = (clock * 40503 + 7) & 0xffffffff
+    dut.b = 0
+    dut.i1 = i1
+    dut.d1 = d1
+    dut.j = j
+    dut.d2 = d2
+    step
+    mut lane:U64 = 0
+    if j == i1 { lane = d1 }
+    mut sum:U64 = lane * 16
+    if j < 16 { sum = lane * 15 + d2 }
+    const want:U32 = sum & 0xffffffff
+    mut xi:U32 = d1
+    if j == i1 { xi = d2 ^ 0x5a5a5a5a }
+    assert(dut.o == want, "a fresh copy of the vector, one lane written per trip")
+    assert(dut.w == lane, "the vector after the loop")
+    assert(dut.x == xi, "a lane write on the vector after the loop")
+  }
+}

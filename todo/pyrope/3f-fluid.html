@@ -3,42 +3,619 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TODO 3f-fluid — fluid lambdas (valid/retry/fire)</title>
+<title>TODO 3f-fluid — tokens, fluid and Clear</title>
 <link rel="stylesheet" href="../todo.css">
 </head>
 <body>
 <nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
 <main>
-<h1><strong class="item-id">3f-fluid</strong> <code>fluid</code> lambdas (valid/retry/fire)</h1>
-<p><strong>Kept 2026-08-09 — one of the three main pending Pyrope features.</strong></p>
-<p>Transactional blocks where each input/output carries a valid/retry
-  handshake; a transaction advances only when <code>.[fire]</code>
-  (<code>.[valid] and !.[retry]</code>). Callable only from
-  <code>mod</code>/<code>fluid</code>. The frontend parses the
-  <code>fluid</code> kind (incl. <code>pub fluid</code>), but nothing lowers
-  the elastic machinery and no test exercises it.</p>
-<h2>Failing example (pyrope/verilog pair, sketch)</h2>
-<pre><code>// finc.prp — combinational fluid stage: handshake passes through
-fluid finc(a:u8) -&gt; (r:u9) {
+<h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
+<p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Nothing on this page is
+implemented, and LiveHD work is on hold while other edits are in flight. The Pyrope reference was updated the same
+day and marks every rule below as TBD. Decisions are in the table; everything else, including attribute and option
+names, is a proposal.</span></p>
+
+<p>One rule set for what a call means when it is not made every cycle, and for work that takes more than one cycle.
+The <code>if</code> around a call says whether a new operation starts. Operations already in flight complete.
+A value that may be absent carries a valid bit that the compiler owns, so clock gates and simulation guards come
+from the source instead of from hand-written enable logic. <code>fluid</code> adds back pressure with the Liam
+rules. The page has two parts: the LiveHD work, and the edits to the lhdsuite Pyrope trees that serve as its
+benchmark and test suite.</p>
+
+<h2>Why</h2>
+<ul>
+<li><strong>The current rule is unclear for multi-cycle callees.</strong> The reference described two meanings.
+A conditional stateful call gates the callee's clocks, so a 3-stage pipe called under a sparse condition delivers
+its result after three <em>enabled</em> cycles, and the only way to get it out is to call again, which also starts
+a new operation. Elsewhere the reference said the instance receives inputs with <code>.[valid] = false</code> and that
+pipe stages gate themselves as bubbles travel.</li>
+<li><strong>The designs build the missing behaviour by hand.</strong> None of boom4, rocket or minion uses
+<code>pipe</code>, <code>stage[N]</code>, <code>past[N]</code>, <code>.[valid]</code> or <code>fluid</code>. See
+<a href="#survey">the survey</a>: valid chains, hold counters, in-flight registers, per-stage clock gates and
+<code>reset or flush</code> wiring, all written out.</li>
+<li><strong>Simulation.</strong> On mixed_soc (2026-11-27) the tiles changed about 1% of their state per cycle,
+yet 93% of the activity-gated kernels woke every cycle, because wake-up follows input value changes. Turning
+per-field holds into guards cut dynamic instructions from 103G to 80G, and the remaining lever was copying a whole
+BOOM uop under one guard. A valid bit per token gives that guard at the source.</li>
+<li><strong>Goal (owner, 2026-11-27).</strong> Pyrope is a clean language for exploring architectural ideas quickly
+with designs as efficient as possible: low-level constructs when needed, a compiler that catches errors, good QoR,
+simulation and compile time. A direct translation from Chisel may keep FIFOs and <code>mod</code> calls. A cleaned
+tree may remove them, so cycle-exact agreement with the Chisel translation is not required of the clean trees.</li>
+</ul>
+
+<h2>Depends on</h2>
+<p>None. Related pages: <a class="xref" href="../livehd/2c-vschisel.html">2c-vschisel</a> subtask C implemented
+runtime activation for a stateful child (whole-callee clock gating with per-domain reset); its regressions must
+keep passing, because a single-stage <code>mod</code> behaves the same under R1.</p>
+
+<h2>Decisions (2026-11-27)</h2>
+<table>
+<tr><th>#</th><th>Topic</th><th>Decision</th></tr>
+<tr><td>R1</td><td>Scope of an absent value</td><td><strong>Per stage.</strong> The <code>if</code> around a call
+sets the valid of a new token. Only the logic between stage registers that reads the absent value is affected.
+Stage registers carry valid, state registers hold, and in-flight tokens complete. A stall is retry, not a false
+<code>if</code>. A single-stage <code>mod</code> still freezes, so the ruling of 2026-11-25 (a conditional
+<code>mod</code> call is clock gating, reset always active) is unchanged. Rejected: whole-lambda scope.</td></tr>
+<tr><td>R2</td><td>Reading an invalid value</td><td><strong>Waiting is fluid-only.</strong> Liam wait/restart
+applies only to <code>fluid</code> values, and <code>try</code> scopes it. In <code>comb</code>, <code>pipe</code>
+and <code>mod</code> an invalid read is a compile error where provable and a simulation and formal error otherwise.
+Synthesis may treat the value as X. No mux and no guard is added to the hardware, and the check must stay cheap.</td></tr>
+<tr><td>R3</td><td>Kill and flush</td><td><strong>One <code>clear</code>, which behaves like reset.</strong>
+Everything under a cleared lambda (registers and memories) sees it as a reset unless it opts out or binds a
+different clear. A <code>comb</code> has nothing to clear. The body can test it, like <code>if reset</code>.
+Selective and stage-specific kills stay explicit code. Rejected: a per-token hook, and no support at all.</td></tr>
+<tr><td>R4</td><td>How clear is wired</td><td><strong><code>Clear</code> is a type like <code>Clock</code> and
+<code>Reset</code></strong>, implicit unless declared. Binding by type, a minted <code>clear:Clear</code> input,
+auto-wiring to the caller's single <code>Clear</code>, <code>false</code> when there is none.
+<code>clear_pin=false</code> on a register is the opt-out; <code>clear_pin=other</code> binds another one.</td></tr>
+<tr><td>R5</td><td>Token-holding registers</td><td><strong><code>reg x:T = nil</code> starts empty.</strong> Reset and
+clear return it to invalid; the payload is never reset. A valid write fills it, <code>x = nil</code> empties it. No
+hardware when <code>.[valid]</code> is never read. A register that must stay raw says <code>reset_pin=false</code>.
+Writing an invalid value into such a register is legal (the bubble moves); writing one into a register with a
+reset value is the R2 error. Rejected: a separate marker attribute.</td></tr>
+<tr><td>R6</td><td>Fluid storage</td><td><strong>Explicit.</strong> A <code>fluid</code> boundary carries only
+the handshake, combinationally. Storage appears where the code asks with <code>stage</code>; on a fluid value
+that is a retry-aware register, the 2-entry fluid flop by default and a single register when no retry can reach
+it. Rejected: registering every fluid port (Liam 1.0) and letting the tool decide everywhere.</td></tr>
+<tr><td>R7</td><td><code>pipe</code> inside a retried path</td><td><strong>An error, fixed explicitly.</strong>
+<code>pipe[N]</code> keeps exact-N latency everywhere and never accepts retry. In fluid code a pipe token that
+could be dropped is reported like an invalid read. The designer stalls the pipe with a gated <code>Clock</code>,
+or starts an operation only when its result is sure to be accepted. Rejected for now: automatic stall and
+automatic credit buffering.</td></tr>
+<tr><td>R8</td><td>This round</td><td>Write the plan here and update the Pyrope reference. No implementation.</td></tr>
+</table>
+
+<h3 id="model">The model in one place</h3>
+<table>
+<tr><th>Kind</th><th>Latency promise</th><th>Output may be retried</th><th>Stage register</th><th>When no new token arrives</th></tr>
+<tr><td><code>comb</code></td><td>0</td><td>same stage as the caller</td><td>none</td><td>nothing to do</td></tr>
+<tr><td><code>pipe[N]</code></td><td>exactly N</td><td>never</td><td>one register and a valid bit</td><td>in-flight tokens complete; each stage clocks only for a valid token</td></tr>
+<tr><td><code>fluid</code></td><td>none (latency-insensitive)</td><td>yes</td><td>only where <code>stage</code> asks; fluid flop by default</td><td>in-flight tokens complete, or are held by retry</td></tr>
+<tr><td><code>mod</code></td><td>per output, <code>@[N]</code></td><td>raw wires</td><td>explicit <code>reg</code></td><td>a single-stage body freezes; a multi-stage body follows its tokens</td></tr>
+</table>
+<p>One fact drives clock gating and simulation skipping: a lambda has work in a cycle only if an input token is
+valid or a register it owns holds a valid token.</p>
+
+<h2>Part 1 — LiveHD</h2>
+<h3>Subtasks — pending</h3>
+<ul class="subtasks">
+<li><strong>A — Empty registers (R5).</strong>
+  <ul>
+  <li><code>reg x:T = nil</code> gets a valid bit that reset and clear return to false. The payload has no reset.
+  A valid write sets the bit, <code>x = nil</code> clears it, and a write of an invalid value clears it (a bubble).</li>
+  <li>The valid bit exists in hardware only when something reads it. Today <code>reg x = nil</code> binds no reset and
+  the register is treated as always valid; <code>reset_pin=false</code> keeps that raw meaning.</li>
+  <li>Tuple registers: one valid per field already exists in the reference; decide whether a whole-tuple write
+  shares one bit (see open questions).</li>
+  <li>Failing example:<pre><code>// slot1.prp: a one-entry holding register with no hand-written valid bit
+pub mod slot1(push:Bool, pop:Bool, d:U8) -&gt; (q:U8@[0], full:Bool@[0]) {
+  reg slot:U8 = nil             // empty after reset (and after clear)
+  full = slot.[valid]
+  q    = if slot.[valid] { slot } else { 0 }
+  if pop  { slot = nil }        // empties it
+  if push { slot = d }          // a valid write fills it (wins over pop)
+}</code></pre><pre><code>module slot1(input clock, input reset, input push, input pop,
+             input [7:0] d, output [7:0] q, output full);
+  reg       slot_valid;
+  reg [7:0] slot;               // payload: never reset
+  always @(posedge clock) begin
+    if (reset)     slot_valid &lt;= 1'b0;
+    else if (push) slot_valid &lt;= 1'b1;
+    else if (pop)  slot_valid &lt;= 1'b0;
+    if (push) slot &lt;= d;
+  end
+  assign full = slot_valid;
+  assign q    = slot_valid ? slot : 8'd0;
+endmodule</code></pre></li>
+  </ul></li>
+<li><strong>B — Per-stage valid for conditional calls (R1).</strong>
+  <ul>
+  <li>The path condition of a call is the valid of the token it starts. It travels with the stage registers:
+  the flops inserted for <code>stage[N]</code> and for <code>pipe</code> padding, and explicit registers that the
+  existing classification marks as stage (feedforward) registers.</li>
+  <li>A state register at home stage <em>k</em> is written only under the valid of the token at stage <em>k</em>.
+  A statement runs at the stage of the values it reads, guarded by the valid of those values, not by the current
+  value of an enclosing <code>if</code> condition computed at an earlier stage.</li>
+  <li>The caller reads the result's <code>.[valid]</code>. The duplicated "start" port and the hand-written
+  "result due" term disappear from callers.</li>
+  <li>Today <code>gate_activation_clocks</code> (<code>graph/latch_contract.cpp</code>) gates every clock of the
+  callee on the call condition. Keep that for a callee with no stage register; replace it with per-stage gating
+  otherwise. The reset rule does not change: each gate reopens on its domain's reset, and on clear (subtask D).</li>
+  <li>Keep green: <code>inou/prp/tests/sim/conditional_*.prp</code>, <code>cond_call_always_consumer.prp</code>,
+  <code>loop_roll_conditional_state_call.prp</code>.</li>
+  <li>Failing example. Today the multiplier freezes while <code>start</code> is false:<pre><code>// cond_acc.prp: a conditional call of a 2-cycle pipe feeding an accumulator
+pipe[2] mul(a:U8, b:U8) -&gt; (c:U16) { c = a * b }
+
+pub mod cond_acc(start:Bool, a:U8, b:U8) -&gt; (reg total:U32@[2] = 0) {
+  if start {
+    stage[2] r = mul(a, b)      // starts one token; its valid is `start`
+    wrap total = total + r      // a cycle-2 statement of that token
+  }
+}</code></pre><pre><code>// cond_acc.v: expected behaviour. In-flight products complete after start falls.
+module cond_acc(input clock, input reset, input start,
+                input [7:0] a, input [7:0] b, output reg [31:0] total);
+  reg        v1, v2;            // token valid, one bit per stage
+  reg [15:0] s1, s2;            // payload: no reset, clocked only for a valid token
+  always @(posedge clock) begin
+    v1 &lt;= reset ? 1'b0 : start;
+    v2 &lt;= reset ? 1'b0 : v1;
+    if (start) s1 &lt;= a * b;
+    if (v1)    s2 &lt;= s1;
+    if (reset)   total &lt;= 32'd0;
+    else if (v2) total &lt;= total + s2;
+  end
+endmodule</code></pre></li>
+  </ul></li>
+<li><strong>C — The invalid-read check (R2).</strong>
+  <ul>
+  <li>Hardware is unchanged: expressions evaluate the same whether an operand is valid or not, and an invalid
+  plain value is a don't-care for synthesis.</li>
+  <li>Proposed placement, to keep the cost low: the check sits at <strong>commit points</strong>, not at every
+  operation. A commit point is a write that takes effect into a register or memory that cannot be empty, an output
+  presented as valid, or a side effect such as <code>puts</code>. Garbage that is computed and then discarded is
+  legal.</li>
+  <li>Compile time first: prove "path condition implies valid" at each commit point. The block form
+  <code>if c { stage[N] p = f(x); use(p) }</code> discharges statically.</li>
+  <li>Simulation checks only the residue, through the existing <code>sim.warn_undefined</code> report path
+  (<code>__fkind__undefined</code> marker, reported once per site). Report the number of residual checks so the
+  cost is visible. Formal gets the same residue as assertions.</li>
+  <li>Direct translations need an opt-out in the style of <code>timecheck=false</code>, because every
+  <code>= nil</code> register of an imported design becomes "invalid until written" (name open).</li>
+  <li>Examples. (1) is already rejected today as <code>nil-operand</code>; (2) needs the runtime check; (3) must
+  stay legal:<pre><code>// (1) inou/prp/tests/errors: provably invalid at the commit point
+pub mod never_valid(a:U8) -&gt; (reg total:U16@[0] = 0) {
+  mut v:U8 = nil
+  wrap total = total + v        // locate_error_here: `v` is never assigned
+}
+
+// (2) inou/prp/tests/sim: not provable, so a runtime check remains
+pub mod maybe_valid(start:Bool, a:U8) -&gt; (reg total:U16@[0] = 0) {
+  mut v:U8 = nil
+  if start { v = a }
+  wrap total = total + v        // reported on a cycle where start is false
+}
+
+// (3) legal: garbage is computed but never committed, no check is emitted
+pub mod discarded(start:Bool, a:U8) -&gt; (o:U9@[0]) {
+  mut v:U8 = nil
+  if start { v = a }
+  const s = v + 1               // computed on an invalid `v` when !start
+  o = if v.[valid] { s } else { 0 }
+}</code></pre></li>
+  </ul></li>
+<li><strong>D — <code>Clear</code> and <code>clear_pin</code> (R3, R4).</strong>
+  <ul>
+  <li>A <code>Clear</code> type with the <code>Reset</code> rules: Bool-like, bound by type, minted as
+  <code>clear:Clear</code> where a lambda has clearable state and declares none, auto-wired from the caller's
+  single <code>Clear</code>, <code>false</code> when no caller binds one (the logic then folds away).</li>
+  <li>A register's reset condition becomes <code>reset_pin or clear_pin</code>. <code>clear_pin=false</code>
+  opts out; <code>clear_pin=other</code> names another clear. A register or memory with no reset is untouched by
+  clear, except that an empty register (subtask A) becomes empty again.</li>
+  <li>To test it in a body, declare the input (<code>clr:Clear</code>), as for a minted clock or reset.</li>
+  <li>A clear reopens a conditional-call clock gate exactly as reset does.</li>
+  <li>Failing example. Today the call fails with <code>fcall-unknown-arg</code>:<pre><code>// clear_top.prp
+mod cnt(en:Bool) -&gt; (c:U8@[0], n:U8@[0]) {
+  reg count:U8 = 0                        // reset or clear restores 0
+  reg total:U8:[clear_pin=false] = 0      // reset only
+  if en {
+    wrap count += 1
+    wrap total += 1
+  }
+  c = count
+  n = total
+}
+
+pub mod clear_top(en:Bool, flush:Bool) -&gt; (c:U8@[0], n:U8@[0]) {
+  const u = cnt(en=en, clear=flush)       // binds the minted `clear:Clear` input
+  c = u.c
+  n = u.n
+}</code></pre><pre><code>module clear_top(input clock, input reset, input en, input flush,
+                 output [7:0] c, output [7:0] n);
+  reg [7:0] count, total;
+  always @(posedge clock) begin
+    if (reset || flush) count &lt;= 8'd0; else if (en) count &lt;= count + 8'd1;
+    if (reset)          total &lt;= 8'd0; else if (en) total &lt;= total + 8'd1;
+  end
+  assign c = count;
+  assign n = total;
+endmodule</code></pre></li>
+  </ul></li>
+<li><strong>E — <code>fluid</code> lowering with a combinational handshake (R2, R6).</strong>
+  <ul>
+  <li>Each fluid port lowers to payload plus <code>_valid</code> and <code>_retry</code> (port naming to be fixed
+  with the Verilog writer).</li>
+  <li>The Liam rules give the handshake from where ports are read and written: a stage aborts when it reads an
+  invalid fluid input or writes a retried fluid output; an aborted stage changes nothing; an input is retried
+  when it is valid and was not consumed. See <a href="#liam">the equations</a>.</li>
+  <li><code>.[valid]</code> and <code>.[retry]</code> test without aborting; <code>.[fire]</code> is <code>valid and !retry</code>.
+  <code>try { } else { }</code> scopes the abort. An explicit <code>x.[retry] = true</code> looks at a token
+  without consuming it (the old <code>keep</code>, which stays an ordinary name).</li>
+  <li>Register and memory writes inside a stage are suppressed when the stage aborts.</li>
+  <li>Failing examples:<pre><code>// finc.prp: one input, the handshake passes straight through
+fluid finc(a:U8) -&gt; (r:U9) {
   r = a + 1
-}</code></pre>
-<pre><code>// finc.v — expected mapping (port naming per the fluid ABI to be fixed)
-module finc(input  [7:0] a, input  a_valid, output a_retry,
+}
+
+// fadd.prp: a join. The stage fires only when both inputs are valid
+// and the output is not retried; otherwise both inputs are held.
+fluid fadd(a:U8, b:U8) -&gt; (s:U9) {
+  s = a + b
+}</code></pre><pre><code>module finc(input  [7:0] a, input  a_valid, output a_retry,
             output [8:0] r, output r_valid, input  r_retry);
   assign r       = a + 1;
   assign r_valid = a_valid;
-  assign a_retry = r_retry;
-endmodule</code></pre>
-<h2>Docs (TBD markers)</h2>
-<ul>
-<li><a href="https://github.com/masc-ucsc/docs/blob/main/docs/pyrope/06d-fluid.md">docs/pyrope/06d-fluid.md</a> — chapter TBD admonition</li>
-<li><a href="https://github.com/masc-ucsc/docs/blob/main/docs/pyrope/06-functions.md">docs/pyrope/06-functions.md</a> — lambda-kinds list, <code>fluid</code> bullet</li>
-<li><a href="https://github.com/masc-ucsc/docs/blob/main/docs/pyrope/15-tbd.md">docs/pyrope/15-tbd.md</a></li>
+  assign a_retry = a_valid &amp;&amp; r_retry;
+endmodule
+
+module fadd(input  [7:0] a, input  a_valid, output a_retry,
+            input  [7:0] b, input  b_valid, output b_retry,
+            output [8:0] s, output s_valid, input  s_retry);
+  wire abort = !a_valid || !b_valid || s_retry;
+  assign s       = a + b;
+  assign s_valid = !abort;
+  assign a_retry = a_valid &amp;&amp; abort;
+  assign b_retry = b_valid &amp;&amp; abort;
+endmodule</code></pre></li>
+  </ul></li>
+<li><strong>F — Fluid <code>stage</code> (R6).</strong>
+  <ul>
+  <li><code>stage</code> on a fluid value inserts a retry-aware register. The <code>Fflop</code> cell already
+  exists in <code>graph/cell</code> (its back-pressure pin is named <code>stop</code>); nothing lowers to it.</li>
+  <li>Default implementation: the 2-entry fluid flop with registered retry. Emit one register and a valid bit
+  when the compiler proves no retry reaches it. Clear empties both entries.</li>
+  <li>Today <code>stage[N]</code> is rejected outside <code>mod</code> (<code>stage-not-in-mod</code>).</li>
+  <li>Failing example:<pre><code>// fbuf.prp: one explicit fluid register
+fluid fbuf(a:U8) -&gt; (r:U8) {
+  fluid stage[1] t = a          // a retry-aware register: the 2-entry fluid flop
+  r = t
+}</code></pre><pre><code>// fbuf.v: the reference is fflop.v from the fluid repository
+module fbuf(input clock, input reset, input clear,
+            input  [7:0] a, input  a_valid, output a_retry,
+            output [7:0] r, output r_valid, input  r_retry);
+  fflop #(.Size(8)) t (.clk(clock), .reset(reset), .clear(clear),
+    .din(a), .dinValid(a_valid), .dinRetry(a_retry),
+    .q(r),   .qValid(r_valid),   .qRetry(r_retry));
+endmodule</code></pre></li>
+  </ul></li>
+<li><strong>G — <code>pipe</code> inside <code>fluid</code> (R7).</strong>
+  <ul>
+  <li>A pipe token that the consuming fluid stage could leave unread (it may abort in the arrival cycle) is an
+  error: compile time where provable, otherwise the R2 runtime and formal check.</li>
+  <li>No automatic stall and no automatic buffer. The explicit fixes are a gated <code>Clock</code> bound to the
+  pipe, or admitting an operation only when its result will be accepted.</li>
+  <li>Example that must be rejected:<pre><code>pipe[3] mul(a:U16, b:U16) -&gt; (c:U32) { c = a * b }
+
+fluid bad(a:U16, b:U16) -&gt; (p:U32) {
+  stage[3] r = mul(a, b)
+  p = r                         // locate_error_here: when `p` is retried the token in `r` is lost
+}</code></pre></li>
+  </ul></li>
+<li><strong>H — Clock gating and simulation from tokens.</strong>
+  <ul>
+  <li>Synthesis: the enable of a stage or of an empty register is its token valid, so
+  <code>graph/clock_gate</code> receives the enable directly instead of recovering it from per-field muxes.
+  Measure gated flop bits and ICG count on the suite (asap7).</li>
+  <li>Simulation: one guard per token register group and per stage. Compare with the hold-peel result of
+  2026-11-27, and count skips with <code>sim.eval_counts</code>.</li>
+  <li>A lambda with no valid input token and no valid register is idle; use that as the block-level skip.</li>
+  </ul></li>
+<li><strong>I — Verification support.</strong>
+  <ul>
+  <li>One randomized harness for any <code>pipe</code> or <code>fluid</code> lambda: random valid on the inputs,
+  random retry on the outputs, a scoreboard against the combinational reference. The benches in the fluid
+  repository do this for Verilog.</li>
+  <li>Equivalence that compares payloads only where valid (the <code>lec_valid</code> idea already listed as TBD),
+  since payloads of absent tokens are don't-care.</li>
+  <li>Random extra delay in fluid registers during simulation, to expose latency assumptions.</li>
+  </ul></li>
+<li><strong>J — Later, not planned now.</strong>
+  <ul>
+  <li>Merge, split and retime of fluid stages (the thesis collapses four stages into one for a 3.7x faster
+  simulation and for equivalence checks).</li>
+  <li>Automatic credit buffering for a <code>pipe</code> in a fluid path (R7 option C).</li>
+  <li>A per-token hook for selective kills (R3 option B).</li>
+  </ul></li>
+<li><strong>K — Re-pin the parser and accept the new nodes.</strong> Do this first.
+  <ul>
+  <li>The grammar repository already has the syntax (see <a href="#grammar">Grammar changes</a>). LiveHD still
+  pins the previous commit, so <code>lhd</code> and its language server reject <code>try</code> and report
+  <code>Clear</code> as an unknown type.</li>
+  <li>Update both archive blocks in <code>MODULE.bazel</code> (<code>@prpparse</code> and
+  <code>@tree_sitter_pyrope</code> unzip the same archive): commit
+  <code>eec336c80613dedadeae278fd4f36a7fdc223ec8</code>, integrity
+  <code>sha256-r4kXv6gkJ8XQeQsfunANyynKYXpO8Yn5oHipafhN3f8=</code>.</li>
+  <li>Reader (<code>inou/prp</code>): two node kinds are new, <code>try_statement</code> (fields
+  <code>code</code>, <code>else_code</code>) and <code>clear_type</code>. Until subtasks D and E lower them,
+  report each with a clean "not implemented" diagnostic instead of an internal error.</li>
+  <li><code>prp_nodes.def</code> gained two entries in alphabetical order, so the numeric values of later node
+  kinds moved. Check anything that persists a kind number (compile cache, saved trees) and invalidate it.</li>
+  <li><code>try</code> and <code>Clear</code> are now reserved words. On 2026-11-27 no test under
+  <code>inou/prp/tests</code> and no lhdsuite source used either as a name; re-run the suite to confirm.</li>
+  <li>Update the Pyrope skill and the language-server diagnostics that still say <code>fluid</code> "parses only".</li>
+  </ul></li>
 </ul>
+<p>Suggested order: K, then A, C, B, D, then E to G, with H measured after B and again after F.</p>
+
+<h3>Subtasks — landed</h3>
+<p>None yet.</p>
+
+<h2>Part 2 — lhdsuite Pyrope edits (benchmark and test suite)</h2>
+<p>Suggestions for the clean trees (<code>rocket/pyrope2</code>, <code>boom4</code>, <code>minion/pyrope2</code>).
+Each is a small edit that uses one Part 1 subtask and removes hand-written control. The direct-translation trees
+stay as the reference. Line numbers are from 2026-11-27.</p>
+<h3>Subtasks — pending</h3>
+<ul class="subtasks">
+<li><strong>S1 — Rocket multiplier as a <code>pipe</code> (needs B).</strong>
+  <ul>
+  <li><code>rocket/pyrope2/Rocket.prp:234</code> calls <code>arithmetic.pipelined</code> under
+  <code>if !C.mulDivClockGate or issue or write</code> and passes <code>issue</code> again as a port.
+  <code>MulDiv.prp:166</code> enables its operand registers with that port.</li>
+  <li>Make <code>pipelined</code> a <code>pipe[1]</code> with a combinational body, call it under
+  <code>if issue</code>, and read the result where <code>write</code> holds. Removes <code>issue or write</code>, the
+  duplicated port and the <code>mulDivClockGate</code> knob for this unit.</li>
+  <li><code>write</code> is not the delayed <code>issue</code>: the instruction can be killed in EX. The caller
+  keeps its own qualification, and the compiler checks that <code>write</code> implies the result is valid.</li>
+  </ul></li>
+<li><strong>S2 — Rocket divider as a <code>fluid</code> (needs A, D, E).</strong>
+  <ul>
+  <li><code>Rocket.prp:489</code> keeps <code>reg inFlight</code>, computes
+  <code>runDiv = issueDiv or inFlight or reset</code>, and writes four default outputs in the else branch.
+  <code>MulDiv.prp</code> has the <code>state == Phase.ready</code> handshake and <code>io_kill</code>.</li>
+  <li>Sketch:<pre><code>fluid div(req:DivReq) -&gt; (resp:DivResp) {
+  reg op:DivState = nil                  // the in-flight operation; op.[valid] is "busy"
+  if op.[valid] {
+    if op.done {
+      resp = result(op)                  // aborts, so op is kept, while resp is retried
+      op   = nil
+    } else {
+      op = advance(op)
+    }
+  } else {
+    op = start(req)                      // consumes req; while busy req is not read, so it is held
+  }
+}
+
+fluid mut req:DivReq = nil
+if issue_div { req = (fn=alu_fn, a=rs1, b=rs2, tag=rd) }
+fluid resp = div(req, clear=kill_div)</code></pre></li>
+  <li>The same shape fits <code>minion/pyrope2/prim_mul_div.prp</code>, whose clock enable is
+  <code>req_valid | req_valid_early | ctl_ready == 0 | reset | chicken</code>.</li>
+  </ul></li>
+<li><strong>S3 — Rocket: implicit <code>Clear</code> (needs D).</strong>
+  <ul>
+  <li><code>Frontend.prp:55</code> passes <code>clear=U1(reset or …)</code> into <code>BranchPredictor</code>, which
+  declares <code>reg trained:[reset_pin=clear] = 0</code> (also <code>committed</code>, <code>speculative</code>);
+  <code>ICache.prp:11</code> does the same for <code>present</code>.</li>
+  <li>Bind a <code>Clear</code> at the call and drop the <code>reset_pin=clear</code> attributes. Tables that must
+  survive a flush take <code>clear_pin=false</code>.</li>
+  </ul></li>
+<li><strong>S4 — Rocket calls that stay as they are.</strong>
+  <ul>
+  <li>The FPU (<code>Rocket.prp:263</code>, <code>fpActive</code>), the performance counters
+  (<code>Performance.prp:110</code>) and the PTE cache (<code>TileTranslation.prp:81</code>) are called under a
+  condition the caller already has. A single-stage freeze is the right meaning; use them as the regression that
+  R1 does not change this case.</li>
+  <li>The hand-gated clocks in <code>RocketTile.prp:57</code> and <code>:184</code>
+  (<code>dcache.needsClock</code>, <code>frontend.needsClock</code>) are candidates for the idle rule of
+  subtask H once the cache request and response are fluid ports.</li>
+  </ul></li>
+<li><strong>S5 — BOOM valid chains as <code>pipe</code> and <code>stage[N]</code> (needs A, B).</strong>
+  <ul>
+  <li>About 10 call sites of <code>ValidPipe</code>/<code>EnabledPipe</code>
+  (<code>boom4/util/pyrope/EnabledPipe.prp</code>): <code>PipelinedMultiplier.prp</code>, <code>FmaPipe.prp</code>,
+  <code>IntToFPUnit.prp</code> and others.</li>
+  <li><code>PipelinedMultiplier</code> becomes <code>pipe[latency]</code> with a combinational body, called under
+  <code>if io_req_valid != 0</code>. The <code>reg valid</code> and the <code>EnabledPipe</code> chain disappear.
+  Delete <code>EnabledPipe.prp</code> when it has no users.</li>
+  </ul></li>
+<li><strong>S6 — BOOM killable pipelines stay a library lambda (needs A).</strong>
+  <ul>
+  <li>3 call sites of <code>BranchKillablePipeline</code>. The kill is per token
+  (<code>mask &amp; mispredict_mask</code>) and the mask is rewritten in flight (<code>mask &amp; ~resolve_mask</code>), so one
+  <code>clear</code> wire cannot express it.</li>
+  <li>Rewrite its storage as <code>= nil</code> registers so that <code>live</code> disappears, and take
+  <code>io_flush</code> as its <code>Clear</code>.</li>
+  </ul></li>
+<li><strong>S7 — BOOM issue slots and queue entries as empty registers (needs A, H).</strong>
+  <ul>
+  <li><code>boom4/exe/pyrope/IssueSlot.prp</code> declares 98 registers beside one <code>slot_valid</code>.
+  Declare one <code>reg slot:Uop = nil</code>; free it with <code>slot = nil</code>.</li>
+  <li>The same for ROB rows and LSU entries. These are entry arrays, not pipelines: they gain from A and H only.
+  This is the main simulation lever in BOOM.</li>
+  </ul></li>
+<li><strong>S8 — Queues that a fluid <code>stage</code> can replace (needs F).</strong>
+  <ul>
+  <li>About 24 queue-like call sites in boom4 and 4 in the clean Rocket tree. Where a 2-entry buffer is enough,
+  replace the FIFO instance with a fluid <code>stage</code>; keep real queues where depth matters.</li>
+  </ul></li>
+<li><strong>S9 — Minion clock gates derived from tokens (needs B, E).</strong>
+  <ul>
+  <li>28 hand-instantiated <code>prim_clk_gate</code> in 12 files. <code>txfmafrac_top.prp:20</code> has 13, one
+  per stage group; <code>vpu_lane.prp:301</code> keeps a 7-bit <code>txfma_clock_valid_delay</code> shift
+  register per unit.</li>
+  <li>Express the FMA as a <code>pipe</code> and let the tokens gate the stages. Chicken bits and early enables
+  keep an explicit <code>Clock(clock_pin=…, enable=…)</code>.</li>
+  <li>Check first: on 2026-11-27 the minion Pyrope tree did not compile (<code>clock-ambiguous</code> in
+  <code>vpu_lane</code>).</li>
+  </ul></li>
+<li><strong>S10 — Opt-out on the direct-translation trees (needs C).</strong>
+  <ul>
+  <li>Mark the imported trees so their <code>= nil</code> registers do not add runtime checks. They remain the
+  reference designs.</li>
+  </ul></li>
+<li><strong>S11 — Measurements.</strong>
+  <ul>
+  <li>Simulation: <code>mixed_soc/scripts/bench_chisel.sh</code>, run time and <code>sim.eval_counts</code>
+  skips, before and after each edit.</li>
+  <li>Synthesis: gated flop bits, ICG count, area and period on asap7 with the per-core SDC.</li>
+  <li>Correctness of a clean tree: program results and retirement order against the direct translation, not
+  cycle-by-cycle traces. Where the interface is unchanged, LEC with payloads compared only where valid.</li>
+  </ul></li>
+</ul>
+<h3>Subtasks — landed</h3>
+<p>None yet.</p>
+
+<h2 id="grammar">Grammar changes (landed 2026-11-27)</h2>
+<p><code>tree-sitter-pyrope</code> commit <code>eec336c</code> (pushed to <code>main</code>) adds the syntax this
+plan needs. The repository holds the tree-sitter grammar, the formatter (<code>prpfmt</code>) and the
+hand-written parser LiveHD uses (<code>prpparse</code>); all three were updated together and its suites pass
+(<code>make test</code>, the <code>prpparse</code> tests, and both parsers on every snippet of the Pyrope
+reference).</p>
+<table>
+<tr><th>Change</th><th>Tree</th><th>Notes</th></tr>
+<tr><td><code>try { … } [else { … }]</code></td><td><code>try_statement</code> with fields <code>code</code>,
+<code>else_code</code></td><td>A statement, never a value. Accepted in any body; restricting it to
+<code>fluid</code> lambdas is LiveHD's job. <code>try</code> is a reserved word; <code>`try`</code> is a
+name.</td></tr>
+<tr><td><code>Clear</code></td><td><code>clear_type</code> in a type position; an <code>identifier</code> as a
+value (<code>x does Clear</code>)</td><td>A reserved type word like <code>Clock</code> and <code>Reset</code>.
+Lowercase <code>clear</code> stays an ordinary name and a legal named argument.</td></tr>
+</table>
+<p>Already accepted before this commit, so no grammar change was needed: <code>fluid stage[1] t = a</code>,
+<code>reg x:T:[clear_pin=false] = 0</code>, <code>reg x:T = nil</code>, <code>x = nil</code>, <code>x.[valid]</code>,
+<code>x.[retry] = true</code>, <code>x.[fire]</code> and <code>f(req, clear=kill)</code>.</p>
+<p>Not added: <code>keep</code>. It is used as an ordinary name in LiveHD tests and in lhdsuite, and
+<code>x.[retry] = true</code> says the same thing.</p>
+<p>LiveHD side, not done (subtask K): the <code>MODULE.bazel</code> pin and the reader. Files touched in the
+grammar repository: <code>grammar.js</code>, <code>src/</code> (generated parser, scanner),
+<code>queries/highlights.scm</code>, <code>test/corpus/try_statement.txt</code>,
+<code>test/corpus/clear_type.txt</code>, <code>prpfmt/prpfmt.cc</code>, <code>prpparse/</code>
+(<code>prp_keywords.def</code>, <code>prp_nodes.def</code>, <code>token.hpp</code>, <code>parser.cpp</code>,
+<code>tests/parser_test.cpp</code>).</p>
+
+<h2>Open questions</h2>
+<ul>
+<li><strong>Fluid values in a <code>mod</code>.</strong> The reference says a <code>mod</code> never waits: it
+tests <code>.[valid]</code> or <code>.[fire]</code> and drives <code>.[retry]</code> itself, and only <code>fluid</code> bodies
+infer the handshake. This reading of R2 was not asked.</li>
+<li><strong>Plain inputs of a <code>fluid</code>.</strong> Under the Liam rules every port is a token. How a
+side signal with no handshake (a mispredict mask, a configuration value) enters a fluid lambda was not
+discussed.</li>
+<li><strong>Spelling of a fluid stage.</strong> The reference uses <code>fluid stage[1] t = a</code>, which the
+grammar already accepts; R6 left the spelling open.</li>
+<li><strong><code>retry</code> or <code>stop</code>.</strong> The attribute list named <code>stop</code> the
+canonical spelling and the <code>Fflop</code> cell pin is <code>stop</code>; the fluid chapter and the session of
+2026-11-27 use <code>.[retry]</code>. The reference now says <code>retry</code>; confirm, and rename or map the pin.</li>
+<li><strong>Bare <code>reg x:T</code>.</strong> boom4 has about 1,676 register declarations with no initializer.
+Assumed to mean the same as <code>= nil</code>; not verified.</li>
+<li><strong>Memories.</strong> A <code>= nil</code> array keeps today's meaning (no reset bound, contents undefined
+until written). Whether entries carry a valid bit was not decided; tracking one per entry is costly.</li>
+<li><strong>Opt-out name</strong> for machine-emitted code (subtask C).</li>
+<li><strong>Severity.</strong> The owner said simulation "error (or at least warning)" for an invalid read.</li>
+<li><strong>Clear details.</strong> Is clear always synchronous on an <code>async=true</code> register? Is a
+token presented in the clear cycle dropped (as <code>fflop.v</code> does) or held (as it does under reset)?</li>
+<li><strong>Valid granularity.</strong> The reference keeps one valid per tuple field; a fluid handshake is per
+transaction. Decide how a tuple token maps.</li>
+<li><strong>Explicit retry.</strong> Liam infers retry. The reference keeps an explicit
+<code>x.[retry] = cond</code> as an override, as it does for valid; confirm.</li>
+<li><strong><code>pipe</code> calls from <code>fluid</code>.</strong> Today a <code>pipe</code> call is legal only
+inside <code>mod</code>. R7 assumes a fluid body may call one.</li>
+</ul>
+
+<h2>Docs (updated 2026-11-27, with TBD markers)</h2>
+<ul>
+<li><a href="https://github.com/masc-ucsc/docs/blob/main/docs/pyrope/06b-instantiation.md">docs/pyrope/06b-instantiation.md</a> — conditional calls: tokens per stage, clear</li>
+<li><a href="https://github.com/masc-ucsc/docs/blob/main/docs/pyrope/06c-pipelining.md">docs/pyrope/06c-pipelining.md</a> — calling a <code>pipe</code> conditionally, <code>pipe</code> and retry</li>
+<li><a href="https://github.com/masc-ucsc/docs/blob/main/docs/pyrope/06d-fluid.md">docs/pyrope/06d-fluid.md</a> — rewritten around the Liam rules, explicit storage, clear</li>
+<li><a href="https://github.com/masc-ucsc/docs/blob/main/docs/pyrope/04-variables.md">docs/pyrope/04-variables.md</a> — valid rules, empty registers, the invalid-read rule</li>
+<li><a href="https://github.com/masc-ucsc/docs/blob/main/docs/pyrope/04b-attributes.md">docs/pyrope/04b-attributes.md</a> — <code>clear_pin</code>, <code>retry</code>, implicit clear</li>
+<li><a href="https://github.com/masc-ucsc/docs/blob/main/docs/pyrope/07-typesystem.md">docs/pyrope/07-typesystem.md</a> — the <code>Clear</code> type</li>
+<li><a href="https://github.com/masc-ucsc/docs/blob/main/docs/pyrope/08-memories.md">docs/pyrope/08-memories.md</a> — memories under clear, <code>= nil</code> arrays</li>
+<li><a href="https://github.com/masc-ucsc/docs/blob/main/docs/pyrope/06-functions.md">docs/pyrope/06-functions.md</a> — lambda-kinds list</li>
+<li><a href="https://github.com/masc-ucsc/docs/blob/main/docs/pyrope/15-tbd.md">docs/pyrope/15-tbd.md</a> — one row per subtask</li>
+<li><a href="https://github.com/masc-ucsc/docs/blob/main/docs/pyrope/21-deprecated.md">docs/pyrope/21-deprecated.md</a> — old fluid constructs mapped to the current spelling</li>
+</ul>
+
 <h2>Done when</h2>
-<p>The pair LECs (after fixing the handshake ABI), <code>.[fire]</code> gating
-  and registered fluid stages work, and 06d's examples elaborate. Then drop
-  the TBD marks in 06d/06/quick-intro.</p>
+<p>The example pairs of subtasks A, B, D, E and F pass LEC, the error and simulation examples of C and G report as
+described, the examples of the fluid chapter elaborate, and at least S1, S2, S5 and S7 are measured on mixed_soc
+with the results recorded. Then drop the TBD marks in the pages listed above.</p>
+
+<h2>Design notes</h2>
+<h3 id="liam">Liam rules and the generated handshake</h3>
+<p>From the thesis on fluid pipelines and Pyrope 1.0 (Liam, MEMOCODE 2017). A stage is the logic between stage
+registers.</p>
+<ul>
+<li><strong>Atomicity.</strong> A stage that completes updates everything it touched: outputs written become
+valid, registers written update, inputs read are consumed.</li>
+<li><strong>Abortion.</strong> A stage aborts when it reads an invalid input or writes an output with back
+pressure.</li>
+<li><strong>Consumption.</strong> Valid inputs are held until consumed.</li>
+<li><strong>Isolation.</strong> An aborted stage consumes nothing, produces nothing, changes nothing.</li>
+</ul>
+<pre><code>abort     = (some input read and not valid) or (some output written and retried)
+out.valid = written and not abort
+in.retry  = in.valid and (abort or not read)
+reg write = written and not abort</code></pre>
+<p>The thesis says valid/stop; the group uses valid/retry because the fluid flop registers the retry
+(<code>dinRetry</code> is the registered <code>shadowValid</code>), so it never chains combinationally across
+stages. A fluid port is wire-compatible with valid/ready: <code>retry = !ready</code>.</p>
+
+<h3 id="survey">Survey of the suite (2026-11-27)</h3>
+<p>Counts are greps over the Pyrope sources and are approximate.</p>
+<table>
+<tr><th>Pattern</th><th>Where</th><th>Hand-written today</th></tr>
+<tr><td>Fixed latency</td><td><code>rocket/pyrope2/Rocket.prp:234</code></td><td><code>if issue or write { product = pipelined(issue=issue, …) }</code></td></tr>
+<tr><td>Fixed latency</td><td><code>boom4/exe/pyrope/PipelinedMultiplier.prp</code>, <code>FmaPipe.prp</code></td><td>called every cycle with <code>io_req_valid</code>; <code>reg valid</code> plus <code>ValidPipe</code>/<code>EnabledPipe</code></td></tr>
+<tr><td>Fixed latency</td><td><code>minion/pyrope2/vpu_lane.prp:301</code></td><td>7-bit hold shift register feeding a <code>prim_clk_gate</code></td></tr>
+<tr><td>Fixed latency, per stage</td><td><code>minion/pyrope2/txfmafrac_top.prp:20</code></td><td>13 clock gates, one per stage group</td></tr>
+<tr><td>Variable latency</td><td><code>rocket/pyrope2/Rocket.prp:489</code></td><td><code>reg inFlight</code>, <code>runDiv</code>, four else-branch defaults</td></tr>
+<tr><td>Variable latency</td><td><code>minion/pyrope2/prim_mul_div.prp:19</code></td><td><code>clock_en = req_valid | req_valid_early | ctl_ready == 0 | reset | chicken</code></td></tr>
+<tr><td>Callee reports activity</td><td><code>rocket/pyrope2/RocketTile.prp:57</code></td><td><code>Clock(enable=reset or … or dcache.needsClock)</code>; <code>needsClock</code> also covers probes and LR/SC timers</td></tr>
+<tr><td>Caller knows activity</td><td><code>Rocket.prp:263</code>, <code>Performance.prp:110</code>, <code>TileTranslation.prp:81</code></td><td>the condition is occupancy the caller already has; freeze is correct</td></tr>
+<tr><td>Flush as reset</td><td><code>rocket/pyrope2/Frontend.prp:55</code>, <code>ICache.prp:11</code>, <code>boom4/util/pyrope/BranchKillablePipeline.prp</code></td><td><code>reset or flush</code> wired by hand into <code>reset_pin</code> or the live bits</td></tr>
+</table>
+<table>
+<tr><th></th><th>boom4</th><th>rocket (clean tree)</th><th>minion</th></tr>
+<tr><td>Runtime-conditional stateful calls</td><td>0</td><td>5</td><td>0</td></tr>
+<tr><td>Valid-only port bundles / valid with ready</td><td>331 / 149</td><td>54 / 35 (direct translation)</td><td>154 / 63</td></tr>
+<tr><td>Lambdas with a kill or flush input</td><td>51 of 140</td><td>7 of 25 (direct translation)</td><td>23 of 102</td></tr>
+<tr><td>Register declarations: total / <code>= nil</code> / no initializer / reset value</td><td>2654 / 195 / 1676 / 783</td><td>358 / 118 / 0 / 240</td><td>1652 / 442 / 96 / 1114</td></tr>
+<tr><td>Registers with a valid-like name</td><td>185</td><td>21</td><td>140</td></tr>
+<tr><td>Hand-instantiated clock gates</td><td>0</td><td>3 gated clocks</td><td>28 in 12 files</td></tr>
+</table>
+
+<h3>Evidence from the thesis</h3>
+<ul>
+<li>The fluid RISC-V cores sit on roughly the same area and delay curve as hand-written ones (VScale, PicoRV32,
+RI5CY, Zero-riscy): the control is 1-bit logic, much of it is optimized away, and the rest replaces ready/valid
+logic a designer writes anyway.</li>
+<li>Merging stages turns 4 to 6 stage cores into 1 to 3 stage cores from the same source.</li>
+<li>Collapsing four stages into one gave about 3.7x in simulation, within 40% of Spike, without cycle accuracy.</li>
+<li>The fluid flop holds two data registers (<code>q</code> and <code>shadowq</code>), which is why R6 keeps
+storage explicit and why a single register is emitted wherever no retry can arrive.</li>
+<li>The thesis does not cover kill or flush.</li>
+</ul>
+
+<h3>References</h3>
+<ul>
+<li>Fluid repository (<code>../fluid</code>, masc-ucsc/fluid): <code>examples/rtl/fflop.v</code>,
+<code>join_test.v</code>, <code>src/main/scala/elastic-reg.scala</code>, <code>docs/slides.pdf</code>.</li>
+<li>Thesis sources: <code>/Users/renau/projs/papers/ucscthesis/blake</code> (<code>language/paradigm.tex</code>,
+<code>language/implementation.tex</code>, <code>transform/</code>).</li>
+<li>Fluid Pipelines: Elastic Circuitry meets Out-of-Order Execution, ICCD 2016; Fluid Pipelines: Elasticity
+without Throughput Penalty, IWLS 2016; Liam: An Actor Based Programming Model for HDLs, MEMOCODE 2017.</li>
+</ul>
 </main>
 <footer><a href="../index.html">← All tasks</a> · LiveHD TODO · <code>pyrope</code></footer>
 </body>

@@ -36,6 +36,7 @@
 #include <thread>
 #include <vector>
 
+#include "debug_env.hpp"
 #include "file_utils.hpp"
 #include "fnv1a.hpp"
 #include "hlop/readmem.hpp"
@@ -2033,10 +2034,17 @@ int main(int argc, char** argv) {
     }
     // The JIT places an object when its first symbol is looked up: look the kernels up in the order the step calls
     // them, so that one cycle walks the code upward instead of jumping across the whole address space.
+    std::ofstream kernel_map;
+    if (livehd::debug::env<"LHD_SIM_KERNEL_MAP">() != nullptr) {
+      kernel_map.open(simdir + "/kernel_addrs.txt", std::ios::app);
+    }
     for (const auto& fname : d.kernel_names) {
       if (!fname.starts_with('<')) {
         std::string e2;
-        (void)objects.lookup(fname, e2);
+        auto        fn = objects.lookup(fname, e2);
+        if (kernel_map.is_open()) {
+          kernel_map << std::hex << reinterpret_cast<uintptr_t>(fn) << std::dec << "\t" << fname << "\n";
+        }
       }
     }
   }
