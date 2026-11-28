@@ -199,7 +199,7 @@ LR="$L/lroot"; OL="$L/olean"
 mkdir -p "$LR/LegacyRam2c" "$OL/LegacyRam2c"
 cp "$L/model/ram2c_Lgraph.lean" "$LR/LegacyRam2c/"
 python3 -I "$ROOT/pass/lean/Legacy_Fast_Model_Simulator/scripts/make_legacy_sim.py" "$LR/LegacyRam2c/ram2c_Lgraph.lean" \
-  --cycles "$STEPS" --stim --out "$LR/LegacyRam2c" --module-prefix LegacyRam2c > "$L/gen.log" 2>&1 \
+  --trace --io "$OUT/vc/ram2c_io.json" --out "$LR/LegacyRam2c" --module-prefix LegacyRam2c > "$L/gen.log" 2>&1 \
   || { tail -3 "$L/gen.log"; echo "FAIL: make_legacy_sim"; exit 1; }
 (cd "$ROOT/formal/lean" && ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean -R "$LR" -o "$OL/LegacyRam2c/ram2c_Lgraph.olean" \
    "$LR/LegacyRam2c/ram2c_Lgraph.lean" > "$L/build.log" 2>&1) \
@@ -207,8 +207,9 @@ python3 -I "$ROOT/pass/lean/Legacy_Fast_Model_Simulator/scripts/make_legacy_sim.
 grep -q sorry "$L/build.log" && { echo "FAIL: sorry in the legacy model"; exit 1; }
 grep -q 'theorem ram2c_next_refines_fast' "$LR/LegacyRam2c/ram2c_Lgraph.lean" \
   || { echo "FAIL: the bridge theorem for the next state was not emitted"; exit 1; }
-(cd "$ROOT/formal/lean" && ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean --run "$LR/LegacyRam2c/ram2c_LegacySim.lean" \
-   "$OUT/stim.txt" "$OUT/edges.txt" > "$L/legacy.txt" 2> "$L/legacy.err") || { cat "$L/legacy.err"; echo "FAIL: legacy run"; exit 1; }
+(cd "$ROOT/formal/lean" && ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean --run "$LR/LegacyRam2c/ram2c_LegacyTrace.lean" \
+   "$D" "$STEPS" "$OUT/stim.txt" edges:file:"$OUT/edges.txt" > "$L/legacy.txt" 2> "$L/legacy.err") \
+  || { cat "$L/legacy.err"; echo "FAIL: legacy run"; exit 1; }
 diff "$OUT/rtl_tb.txt" "$L/legacy.txt" > "$L/diff.txt" || { head -4 "$L/diff.txt"; echo "FAIL: legacy differs from the source"; exit 1; }
 echo "ok: the legacy model (bridge proofs elaborated) equals iverilog on all $STEPS steps under the random schedule"
 

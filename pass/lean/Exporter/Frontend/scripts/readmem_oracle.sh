@@ -201,14 +201,15 @@ LR="$W/lroot"; OL="$W/olean"
 mkdir -p "$LR/LegacyRam" "$OL/LegacyRam"
 cp "$W/legacy/ram_file_Lgraph.lean" "$LR/LegacyRam/"
 python3 -I "$ROOT/pass/lean/Legacy_Fast_Model_Simulator/scripts/make_legacy_sim.py" "$LR/LegacyRam/ram_file_Lgraph.lean" \
-  --cycles "$STEPS" --stim --out "$LR/LegacyRam" --module-prefix LegacyRam > "$W/legacy_gen.log" 2>&1 \
+  --trace --io "$W/vc/ram_file_io.json" --out "$LR/LegacyRam" --module-prefix LegacyRam > "$W/legacy_gen.log" 2>&1 \
   || { tail -3 "$W/legacy_gen.log"; echo "FAIL: make_legacy_sim (ram)"; exit 1; }
 (cd "$ROOT/formal/lean" && ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean -R "$LR" -o "$OL/LegacyRam/ram_file_Lgraph.olean" \
    "$LR/LegacyRam/ram_file_Lgraph.lean" > "$W/legacy_build.log" 2>&1) \
   || { grep -m5 error "$W/legacy_build.log"; echo "FAIL: legacy elaboration (ram, bridge proofs)"; exit 1; }
 grep -q sorry "$W/legacy_build.log" && { echo "FAIL: sorry in the legacy proofs (ram)"; exit 1; }
-(cd "$ROOT/formal/lean" && ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean --run "$LR/LegacyRam/ram_file_LegacySim.lean" \
-   "$OUT/stim.txt" > "$W/legacy.txt" 2> "$W/legacy.err") || { cat "$W/legacy.err"; echo "FAIL: legacy run (ram)"; exit 1; }
+(cd "$ROOT/formal/lean" && ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean --run "$LR/LegacyRam/ram_file_LegacyTrace.lean" \
+   "$W/vc/ram_file.dcert" "$STEPS" "$OUT/stim.txt" > "$W/legacy.txt" 2> "$W/legacy.err") \
+  || { cat "$W/legacy.err"; echo "FAIL: legacy run (ram)"; exit 1; }
 diff "$W/rtl.txt" "$W/legacy.txt" > "$W/diff_legacy.txt" || { head -4 "$W/diff_legacy.txt"; echo "FAIL: ram legacy differs from the source"; exit 1; }
 echo "ok: ram -- the legacy model (initState, bridge proofs) equals iverilog on all $STEPS steps"
 WC="$OUT/ram_alt"

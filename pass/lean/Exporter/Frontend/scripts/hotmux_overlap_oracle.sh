@@ -17,8 +17,9 @@ set -euo pipefail
 # Compared step by step against iverilog on the ORIGINAL RTL:
 #   IR      cert_trace (interpretDesign), every clock firing
 #   VC      cert_trace route:vc (compileDesign)
-#   legacy  the legacy fast model (make_legacy_sim.py --stim), compiled with
-#           `lean -R` into this run's directory
+#   legacy  the legacy fast model, compiled with `lean -R` into this run's
+#           directory, run by its trace driver (make_legacy_sim.py --trace
+#           --module-prefix) on the certificate
 #   FP      dcert2_memroute `outputs` under `edges:third` (every third step quiet;
 #           FP has no every-step schedule), compared with cert_trace `edges:third`
 # Two controls must DIFFER from the IR trace, which shows that the stimulus
@@ -146,14 +147,15 @@ LR="$OUT/lroot"; OL="$OUT/olean"
 mkdir -p "$LR/LegacyHot" "$OL/LegacyHot"
 cp "$OUT/legacy/hot_overlap_Lgraph.lean" "$LR/LegacyHot/"
 python3 -I "$ROOT/pass/lean/Legacy_Fast_Model_Simulator/scripts/make_legacy_sim.py" "$LR/LegacyHot/hot_overlap_Lgraph.lean" \
-  --cycles "$CYCLES" --stim --out "$LR/LegacyHot" --module-prefix LegacyHot > "$OUT/legacy_gen.log" 2>&1 \
+  --trace --io "$OUT/vc/hot_overlap_io.json" --out "$LR/LegacyHot" --module-prefix LegacyHot > "$OUT/legacy_gen.log" 2>&1 \
   || { tail -3 "$OUT/legacy_gen.log"; echo "FAIL: make_legacy_sim"; exit 1; }
 (ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean -R "$LR" -o "$OL/LegacyHot/hot_overlap_Lgraph.olean" \
    "$LR/LegacyHot/hot_overlap_Lgraph.lean" > "$OUT/legacy_build.log" 2>&1) \
   || { grep -m5 error "$OUT/legacy_build.log"; echo "FAIL: legacy elaboration (bridge proofs)"; exit 1; }
 grep -q sorry "$OUT/legacy_build.log" && { echo "FAIL: sorry in the legacy proofs"; exit 1; }
-(ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean --run "$LR/LegacyHot/hot_overlap_LegacySim.lean" "$OUT/stim.txt" \
-   > "$OUT/legacy.txt" 2> "$OUT/legacy.err") || { cat "$OUT/legacy.err"; echo "FAIL: legacy run"; exit 1; }
+(ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean --run "$LR/LegacyHot/hot_overlap_LegacyTrace.lean" \
+   "$OUT/vc/hot_overlap.dcert" "$CYCLES" "$OUT/stim.txt" > "$OUT/legacy.txt" 2> "$OUT/legacy.err") \
+  || { cat "$OUT/legacy.err"; echo "FAIL: legacy run"; exit 1; }
 same rtl legacy "legacy == RTL"
 
 # FP: `edges:third`, the schedule both drivers name so

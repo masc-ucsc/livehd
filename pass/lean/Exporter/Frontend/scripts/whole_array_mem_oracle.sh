@@ -240,7 +240,7 @@ for row in $ROWS; do
   LF=$(basename "$(ls "$L"/model/*_Lgraph.lean)"); top=${LF%_Lgraph.lean}
   cp "$L/model/$LF" "$L/lroot/$mod/"
   python3 -I "$ROOT/pass/lean/Legacy_Fast_Model_Simulator/scripts/make_legacy_sim.py" "$L/lroot/$mod/$LF" \
-    --cycles "$CYCLES" --stim --out "$L/lroot/$mod" --module-prefix "$mod" > "$L/gen.log" 2>&1 \
+    --trace --io "$IO" --out "$L/lroot/$mod" --module-prefix "$mod" > "$L/gen.log" 2>&1 \
     || { tail -3 "$L/gen.log"; echo "FAIL: $row make_legacy_sim"; exit 1; }
   (ulimit -s unlimited && LEAN_PATH="$LP:$L/olean" lean -R "$L/lroot" -o "$L/olean/$mod/${top}_Lgraph.olean" \
      "$L/lroot/$mod/$LF" > "$L/build.log" 2>&1) \
@@ -248,8 +248,9 @@ for row in $ROWS; do
   grep -q sorry "$L/build.log" && { echo "FAIL: $row sorry in the legacy model"; exit 1; }
   grep -q "theorem ${top}_next_refines_fast" "$L/lroot/$mod/$LF" \
     || { echo "FAIL: $row the bridge theorem for the next state was not emitted"; exit 1; }
-  (ulimit -s unlimited && LEAN_PATH="$LP:$L/olean" lean --run "$L/lroot/$mod/${top}_LegacySim.lean" "$R/stim.txt" \
-     > "$L/legacy.txt" 2> "$L/legacy.err") || { cat "$L/legacy.err"; echo "FAIL: $row legacy run"; exit 1; }
+  (ulimit -s unlimited && LEAN_PATH="$LP:$L/olean" lean --run "$L/lroot/$mod/${top}_LegacyTrace.lean" \
+     "$D" "$CYCLES" "$R/stim.txt" > "$L/legacy.txt" 2> "$L/legacy.err") \
+    || { cat "$L/legacy.err"; echo "FAIL: $row legacy run"; exit 1; }
   diff "$R/rtl.txt" "$L/legacy.txt" > "$L/diff.txt" \
     || { head -4 "$L/diff.txt"; echo "FAIL: $row legacy differs from the golden"; exit 1; }
   echo "ok: $row legacy (bridge proofs elaborated) equals iverilog at all $CYCLES cycles"
