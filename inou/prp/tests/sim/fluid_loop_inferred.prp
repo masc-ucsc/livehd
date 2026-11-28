@@ -1,0 +1,35 @@
+/*
+:name: fluid_loop_inferred
+:type: simulation
+*/
+// 3f-fluid L (review fix): a `for` loop inside an inferred fluid. A loop that
+// reads no handshake rolls into a lifted body, which is a stateless `comb`
+// (a fluid may not instantiate a `mod`: before the fix every such loop was
+// fluid-calls-mod); a loop that reads `a.[valid]` stays unrolled.
+pub fluid fluid_loop_inferred(a:U8) -> (r:U8, v:Bool) {
+  mut s:U8 = 0
+  for i in 0..<4 {
+    if a#[i] == 1 { wrap s += 1 }
+  }
+  mut hv = false
+  for i in 0..<4 {
+    if a == i { hv = a.[valid] }
+  }
+  r = s
+  v = hv
+}
+
+test fluid_loop_inferred.t {
+  mut dut = fluid_loop_inferred
+  tick 16 {
+    dut.a       = clock
+    dut.a_valid = true
+    dut.r_retry = false
+    dut.v_retry = false
+    step
+    const pop = clock#[0] + clock#[1] + clock#[2] + clock#[3]
+    assert(dut.r_valid and dut.v_valid, "valid")
+    assert(dut.r == pop, "the rolled loop counts the low four bits")
+    assert(dut.v == (clock < 4), "the unrolled loop reads a.[valid]")
+  }
+}

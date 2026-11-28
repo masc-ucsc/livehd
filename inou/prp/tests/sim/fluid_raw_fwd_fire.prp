@@ -1,0 +1,45 @@
+/*
+:name: fluid_raw_fwd_fire
+:type: simulation
+*/
+// 3f-fluid L (review fix): a raw fluid body that hands its input to a fluid
+// call still reads that input's handshake (the mod rule): its body never
+// writes `a.[retry]`, so `a.[retry]` is the callee's retry and `a.[fire]`
+// is `a.[valid] and !a.[retry]`. Before the fix the read marked the retry as
+// driven by the body and the call reported fluid-token-shared.
+fluid finc1(a:U8) -> (r:U8) { wrap r = a + 1 }
+
+pub fluid fluid_raw_fwd_fire::[fluidcheck=false](a:U8) -> (r:U8, n:U8, held:Bool) {
+  reg cnt:U8 = 0
+  fluid s = finc1(a)
+  if a.[fire] { wrap cnt += 1 }
+  n         = cnt
+  n.[valid] = true
+  held         = a.[retry]
+  held.[valid] = true
+  r         = s.r
+  r.[valid] = s.[valid]
+  s.[retry] = r.[retry]
+}
+
+test fluid_raw_fwd_fire.count {
+  mut dut = fluid_raw_fwd_fire
+  mut fired:U8 = 0
+  tick 16 {
+    const v  = clock#[0] == 1 or clock#[2] == 1
+    const rr = clock#[1] == 1 and clock#[3] == 1
+    dut.reset   = clock == 0
+    dut.a       = clock
+    dut.a_valid = v
+    dut.r_retry = rr
+    dut.n_retry = false
+    dut.held_retry = false
+    step
+    assert(dut.a_retry == rr, "the input's retry is the callee's, which passes the output's through")
+    assert(dut.held == rr, "a.[retry] reads the callee's retry")
+    assert(dut.r_valid == v, "valid")
+    assert(dut.r_valid implies dut.r == clock + 1, "payload")
+    if clock != 0 and v and not rr { wrap fired += 1 }
+  }
+  assert(dut.n == fired, "a.[fire] counts the tokens the callee took")
+}

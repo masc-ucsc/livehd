@@ -30,8 +30,12 @@ test fluid_override_iso.route {
     step
     const commit = va and vb and not ro and not rp
     assert(dut.o_valid == (va and vb and not rp and dut.a != 0), "o: overridden valid, never without its stage")
-    assert(dut.b_retry == not commit, "b consumed only when the stage completes")
-    assert(dut.a_retry == not commit, "a consumed when the stage completes")
+    // Q9 (subtask M): an input's retry leaves out its own valid, so each one
+    // is `not commit` with its own valid taken as true (both were `not commit`
+    // before M; the same whenever that input is valid).
+    assert(dut.b_retry == not (va and not ro and not rp), "b consumed only when the stage completes")
+    assert(dut.a_retry == not (vb and not ro and not rp), "a consumed when the stage completes")
+    assert((vb and not dut.b_retry) == commit, "b moves exactly when the stage commits")
     assert(dut.p_valid == (va and vb and not ro), "p presented when the stage could complete")
   }
 }

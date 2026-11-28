@@ -1,0 +1,30 @@
+/*
+:name: fluid_raw_pass
+:type: simulation
+*/
+// 3f-fluid L (decision Q11, Semantic cleanups): the invalid-read check applies
+// in a raw fluid body, and a fluid output commits its payload only while the
+// `.[valid]` the body drives for it is high. This block forwards its input
+// as is, so the payload is invalid whenever the input is; that is no error,
+// because the output is not valid then either (the simulation would stop with
+// an invalid-read error otherwise). A stalled input keeps its token.
+pub fluid fluid_raw_pass::[fluidcheck=false](a:U8) -> (r:U8) {
+  r         = a
+  r.[valid] = a.[valid]
+  a.[retry] = r.[retry]
+}
+
+test fluid_raw_pass.route {
+  mut dut = fluid_raw_pass
+  tick 16 {
+    const v  = clock#[0] == 1 or clock#[2] == 1
+    const rr = clock#[1] == 1 and clock#[3] == 1
+    dut.a       = clock + 7
+    dut.a_valid = v
+    dut.r_retry = rr
+    step
+    assert(dut.r_valid == v, "the valid is the body's")
+    assert(dut.a_retry == rr, "the retry is the body's")
+    assert(dut.r_valid implies dut.r == clock + 7, "payload")
+  }
+}

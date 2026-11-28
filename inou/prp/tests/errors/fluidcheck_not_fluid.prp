@@ -1,0 +1,11 @@
+/*
+:name: fluidcheck_not_fluid
+:type: error
+:error: the .fluidcheck. attribute is only valid on a .fluid. lambda
+:help: only a .fluid. body has inferred handshakes
+*/
+// 3f-fluid L: `fluidcheck` turns off the inferred handshake of a fluid body;
+// a mod has none.
+pub mod fluidcheck_not_fluid::[fluidcheck=false](a:U8) -> (r:U8@[0]) {  // locate_error_here
+  r = a
+}

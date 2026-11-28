@@ -2136,7 +2136,9 @@ void write_unit_meta(std::ofstream& ofs, const Lnast& ln) {
   ofs << ",\"template\":" << (ln.is_template() ? "true" : "false") << ",\"blackbox\":" << (ln.is_blackbox() ? "true" : "false")
       << ",\"skip_timecheck\":" << (ln.get_skip_timecheck() ? "true" : "false")
       << ",\"skip_validcheck\":" << (ln.get_skip_validcheck() ? "true" : "false")
-      << ",\"fluid\":" << (ln.is_fluid() ? "true" : "false") << ",\"lg_name\":\"" << json_escape_min(ln.get_lg_name()) << "\"";
+      << ",\"fluid\":" << (ln.is_fluid() ? "true" : "false")
+      << ",\"skip_fluidcheck\":" << (ln.get_skip_fluidcheck() ? "true" : "false") << ",\"lg_name\":\""
+      << json_escape_min(ln.get_lg_name()) << "\"";
   const auto write_strings = [&](std::string_view key, const std::vector<std::string>& values) {
     ofs << ",\"" << key << "\":[";
     for (size_t i = 0; i < values.size(); ++i) {
@@ -2603,6 +2605,9 @@ void restore_unit_meta(const rapidjson::Value& u, Lnast& ln) {
   }
   if (u.HasMember("fluid") && u["fluid"].IsBool()) {
     ln.set_fluid(u["fluid"].GetBool());  // 3f-fluid E
+  }
+  if (u.HasMember("skip_fluidcheck") && u["skip_fluidcheck"].IsBool()) {
+    ln.set_skip_fluidcheck(u["skip_fluidcheck"].GetBool());  // 3f-fluid L
   }
   if (u.HasMember("lg_name") && u["lg_name"].IsString()) {
     ln.set_lg_name(u["lg_name"].GetString());

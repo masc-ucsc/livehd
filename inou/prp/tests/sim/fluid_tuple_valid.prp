@@ -1,0 +1,40 @@
+/*
+:name: fluid_tuple_valid
+:type: simulation
+*/
+// 3f-fluid L (review fix): the `.[valid]` of a tuple output survives dead-code
+// elimination although no statement reads the tuple root (its io entries are
+// the fields). Before the fix r_valid was tied to 0 in both blocks.
+pub fluid fluid_tuple_valid_raw::[fluidcheck=false](a:U8) -> (r:(x:U8, y:U8)) {
+  r         = (x=a, y=a ^ 255)
+  r.[valid] = a.[valid]
+  a.[retry] = false
+}
+
+pub fluid fluid_tuple_valid(en:Bool) -> (r:(x:U8, y:U8)) {
+  r = (x=1, y=2)
+}
+
+test fluid_tuple_valid.raw {
+  mut dut = fluid_tuple_valid_raw
+  tick 8 {
+    dut.a       = clock
+    dut.a_valid = clock#[0] == 1
+    dut.r_retry = false
+    step
+    assert(dut.r_valid == (clock#[0] == 1), "the valid the body drives")
+    assert(dut.r_valid implies (dut.r.x == clock and dut.r.y == (clock ^ 255)), "payload")
+  }
+}
+
+test fluid_tuple_valid.inferred {
+  mut dut = fluid_tuple_valid
+  tick 4 {
+    dut.en       = true
+    dut.en_valid = true
+    dut.r_retry  = false
+    step
+    assert(dut.r_valid, "the stage reads no input")
+    assert(dut.r.x == 1 and dut.r.y == 2, "payload")
+  }
+}

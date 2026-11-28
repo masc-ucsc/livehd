@@ -1,0 +1,14 @@
+/*
+:name: fluid_raw_input_write
+:type: error
+:error: is a fluid input of this lambda and cannot be assigned
+:help: copy it into a
+*/
+// 3f-fluid L: the ports of a raw fluid block stay fluid, so an input is the
+// producer's, as in an inferred body.
+pub fluid fluid_raw_input_write::[fluidcheck=false](a:U8) -> (r:U8) {
+  a = 3  // locate_error_here
+  r = a
+  r.[valid] = a.[valid]
+  a.[retry] = r.[retry]
+}

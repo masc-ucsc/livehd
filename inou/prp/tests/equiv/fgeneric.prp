@@ -1,0 +1,28 @@
+/*
+:name: fgeneric
+:type: equiv
+*/
+// 3f-fluid L: a `fluid` lambda takes the same header as comb/mod/pipe
+// (tree-sitter-pyrope d24e832): `<generics>` and `::[attrs]` before the
+// arguments. `fid<T>` is an inferred fluid, `fraw<T>` a raw one
+// (`fluidcheck=false`) whose body passes the handshake through by hand; both
+// specialize per call like any generic lambda, and a raw block is an ordinary
+// fluid callee inside an inferred stage. The stage of `fgeneric` reads both
+// results and writes both outputs, so each output waits on both inputs and on
+// the other output's retry (decision Q9: never on its own).
+fluid fid<T>(a:T) -> (r:T) {
+  r = a
+}
+
+fluid fraw<T>::[fluidcheck=false](a:T) -> (r:T) {
+  r         = a
+  r.[valid] = a.[valid]
+  a.[retry] = r.[retry]
+}
+
+pub fluid fgeneric(a:U8, b:U4) -> (r:U8, s:U4) {
+  fluid x = fid(a)
+  fluid y = fraw(b)
+  r = x
+  s = y
+}

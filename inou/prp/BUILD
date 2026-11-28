@@ -366,6 +366,7 @@ _ERR_MERGED = {
         "fluid_call_conditional",
         "fluid_calls_mod",
         "fluid_decl_not_call",
+        "fluid_handshake_field",
         "fluid_handshake_self",
         "fluid_handshake_write",
         "fluid_input_write",
@@ -379,6 +380,19 @@ _ERR_MERGED = {
         "fluid_try_reg",
         "fluid_try_rewrite",
         "fluid_valid_override_else",
+    ],
+    # 3f-fluid L: raw fluid blocks (`fluidcheck=false`, decision Q11): the
+    # attribute's own rules (prp2lnast), what a raw body may not do
+    # (prp2lnast_fluid.cpp), and the invalid-read check it keeps (upass.tolg).
+    "fluid-raw": [
+        "fluid_raw_handshake_field",
+        "fluid_raw_handshake_write",
+        "fluid_raw_input_write",
+        "fluid_raw_invalid_read",
+        "fluid_raw_retry_read_order",
+        "fluid_raw_try",
+        "fluidcheck_bad_value",
+        "fluidcheck_not_fluid",
     ],
 }
 

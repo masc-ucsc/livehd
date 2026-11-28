@@ -1,0 +1,18 @@
+/*
+:name: fluid_raw_invalid_read
+:type: error
+:tolg: 1
+:error: invalid read: the value written into
+:help: guard the commit
+*/
+// 3f-fluid L (decision Q11): the invalid-read check still applies in a raw
+// fluid body, as in a mod: a payload stored only while its valid is low.
+pub fluid fluid_raw_invalid_read::[fluidcheck=false](a:U8) -> (r:U8) {
+  reg last:U8 = 0
+  if not a.[valid] {
+    last = a  // locate_error_here
+  }
+  r         = last
+  r.[valid] = true
+  a.[retry] = false
+}

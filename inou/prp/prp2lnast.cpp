@@ -2098,7 +2098,7 @@ void Prp2lnast::finalize_current_lnast() {
 }
 
 void Prp2lnast::push_streamed_destination(std::string_view name, std::string_view kind, bool timecheck_off, bool validcheck_off,
-                                          std::string_view lg_name, bool fluid) {
+                                          std::string_view lg_name, bool fluid, bool fluidcheck_off) {
   destination_stack_.push_back(Destination_state{.lnast                  = std::move(lnast),
                                                  .builder                = std::move(builder),
                                                  .read_sites             = std::move(read_sites_),
@@ -2116,6 +2116,7 @@ void Prp2lnast::push_streamed_destination(std::string_view name, std::string_vie
   lnast->set_skip_timecheck(timecheck_off);
   lnast->set_skip_validcheck(validcheck_off);
   lnast->set_fluid(fluid);  // 3f-fluid E: a desugared `fluid` lambda (lowers as a mod)
+  lnast->set_skip_fluidcheck(fluid && fluidcheck_off);  // 3f-fluid L: a raw fluid body
   if (!lg_name.empty()) {
     lnast->set_lg_name(lg_name);
   }
@@ -6527,6 +6528,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
   bool        has_lg        = false;
   bool        timecheck_off  = false;  // `::[timecheck=false]` (old spelling `::[hdl]`): timing checks off
   bool        validcheck_off = false;  // `::[validcheck=false]` (3f-fluid C): no invalid-read check
+  bool        fluidcheck_off = false;  // `::[fluidcheck=false]` (3f-fluid L): a raw fluid body
   TSNode      lg_node{};
   if (!ts_node_is_null(fdef)) {
     // The `::[…]` prefix lands in the function_definition_decl's `pipe_config`
@@ -6595,6 +6597,32 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
           // simulation check at its commit points (a register with a reset
           // value, an output, an assert). Hardware is the same either way.
           validcheck_off = check_off("the invalid-read check") || validcheck_off;
+          continue;
+        }
+        if (key == "fluidcheck") {
+          // `fluidcheck=false` (3f-fluid L, decision Q11): a raw fluid block.
+          // The ports stay fluid; the body follows the `mod` rules (desugar_fluid
+          // infers nothing, it drives the handshake itself and may instantiate
+          // a `mod`). Only a `fluid` lambda has fluid rules to turn off, and
+          // only `true`/`false` spell them.
+          const std::string_view val = ts_node_is_null(rv) ? std::string_view{} : trim(get_text(rv));
+          if (!is_fluid_kind) {
+            report_error(item,
+                         "fluidcheck-not-fluid",
+                         "type",
+                         std::format("the `fluidcheck` attribute is only valid on a `fluid` lambda, not on a `{}`", kind),
+                         "drop it: only a `fluid` body has inferred handshakes to turn off (`fluid f::[fluidcheck=false](…)`)");
+          }
+          if (val == "false") {
+            fluidcheck_off = true;
+          } else if (val != "true") {
+            report_error(item,
+                         "fluidcheck-bad-value",
+                         "type",
+                         "the `fluidcheck` attribute must be `false` (a raw fluid body that drives its own handshake) or "
+                         "`true` (the default)",
+                         "write `fluidcheck=false`");
+          }
           continue;
         }
         if (key != "lg") {
@@ -6808,7 +6836,8 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
                               timecheck_off || lnast->get_skip_timecheck(),
                               validcheck_off || lnast->get_skip_validcheck(),
                               is_pub ? lg_value : std::string_view{},
-                              is_fluid_kind);
+                              is_fluid_kind,
+                              fluidcheck_off);
     // The streamed destination has no enclosing func_def node from which the
     // source mapper can inherit the declaration span.  Seed its root so that
     // synthesized io/declaration nodes still map back to this function.

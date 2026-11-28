@@ -49,9 +49,11 @@ test fluid_multi_out.route {
     step
     assert(dut.f1 == (v and not r1), "o1 fires unless retried")
     assert(dut.f2 == (v and r1 and not r2), "o2 fires when o1 pushes back and o2 does not")
-    assert(dut.ar == (not v or (r1 and r2)), "the request is held when both outputs push back")
+    // Q9 (subtask M): the callee's input retry leaves out its own valid (it
+    // was `not v or (r1 and r2)` before M; the same whenever v holds).
+    assert(dut.ar == (r1 and r2), "the request is held when both outputs push back")
     assert(dut.f1 implies dut.x == clock + 5, "o1 payload")
     assert(dut.g1 == (v and not r1), "destructured o1")
-    assert(dut.br == (not v or (r1 and r2)), "an unread output's retry still holds the request")
+    assert(dut.br == (r1 and r2), "an unread output's retry still holds the request")
   }
 }

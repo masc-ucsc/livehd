@@ -1306,8 +1306,22 @@ public:
         if (!pin_map_.contains(ename)) {
           continue;
         }
-        const auto at = out_store_nid_.find(ename);
-        note_commit(at == out_store_nid_.end() ? Lnast_nid{} : at->second, valid_of_name(ename), std::format("output `{}`", ename));
+        const auto at  = out_store_nid_.find(ename);
+        const auto nid = at == out_store_nid_.end() ? Lnast_nid{} : at->second;
+        if (const auto froot = fluid_port_root(ename, /*want_in=*/false); !froot.empty()) {
+          // 3f-fluid L: a fluid output of a raw fluid block (the only fluid unit
+          // with the check on) commits its payload only while its own
+          // `.[valid]`, which the body drives, is high.
+          const auto vit = fluid_out_drv_.find(froot + "_valid");
+          const auto vld = valid_of_name(ename);
+          if (vit == fluid_out_drv_.end() || vld.is_invalid()
+              || (vld.is_const() && livehd::graph_util::const_of(vld).is_known_true())) {
+            continue;  // never presented, or valid by construction
+          }
+          vld_checks_.push_back(Valid_check{nid, vit->second, vld, std::format("output `{}`", ename)});
+          continue;
+        }
+        note_commit(nid, valid_of_name(ename), std::format("output `{}`", ename));
       }
     }
     finalize_valid_checks();
@@ -10572,7 +10586,7 @@ private:
                         is_pipe ? "a pipe keeps an exact latency and never waits; call the fluid from a `mod` or a `fluid`"
                                 : "a comb has no handshake to wait on; call the fluid from a `mod` or a `fluid`");
         }
-      } else if (lnast_->is_fluid() && kind == "pipe") {
+      } else if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck() && kind == "pipe") {
         // A pipe result lands N cycles later and its stage registers cannot
         // hold a token the stage retries: called directly, the output would
         // carry an earlier token's result under the current token's valid.
@@ -10583,14 +10597,17 @@ private:
                                   lnast_->get_top_module_name(),
                                   callee_name),
                       "a pipe inside a fluid path goes through `stage[N]` (subtasks F, G); until then call it from a `mod`");
-      } else if (lnast_->is_fluid() && kind == "mod") {
+      } else if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck() && kind == "mod") {
+        // A raw fluid block (`fluidcheck=false`, 3f-fluid L) instantiates what
+        // a `mod` may: nothing in its body is inferred, so nothing freezes.
         error_hint_at(nid,
                       {"fluid-calls-mod", "type"},
                       std::format("the fluid '{}' instantiates the mod '{}' -- a `fluid` may call `comb`, `pipe` and `fluid` only",
                                   lnast_->get_top_module_name(),
                                   callee_name),
                       "make the callee a `fluid` (it then waits on its tokens), declare this lambda a raw fluid block "
-                      "(`fluid f::[fluidcheck=false](…)`, TBD), or do the glue in a `mod` around both");
+                      "(`fluid f::[fluidcheck=false](…)`, whose body drives the handshake itself), or do the glue in a `mod` "
+                      "around both");
       }
 
       // Only a `mod` may instantiate a pipe/mod callee (06-functions.md: `comb`
@@ -11039,6 +11056,15 @@ private:
                             std::format("the fluid input `{}` is handed to two fluid calls", xr),
                             "a token has one consumer");
             }
+            if (fluid_live_retry_read_.contains(xr)) {
+              error_hint_at(fluid_live_retry_read_.at(xr),
+                            {"fluid-retry-read-order", "type"},
+                            std::format("`{}.[retry]` is read before `{}` is handed to the fluid '{}', whose retry it then is",
+                                        xr,
+                                        xr,
+                                        callee_name),
+                            "read the handshake of a handed input after the call");
+            }
             fluid_out_drv_.insert_or_assign(xr + "_retry", retry);
             fluid_in_handed_.insert(xr);
           } else if (auto* res = fluid_result_of(xname); res != nullptr) {
@@ -11058,7 +11084,9 @@ private:
             // mod a `fluid`-declared name (its `___flb_` marker). Whether the
             // argument is written by position or by name does not matter.
             const auto plain = fluid_plain(xname);
-            if (lnast_->is_fluid()) {
+            // A raw fluid block (`fluidcheck=false`, 3f-fluid L) follows the mod
+            // rule: a `fluid mut` of its body is a fluid name.
+            if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck()) {
               error_hint_at(nid,
                             {"fluid-call-arg", "type"},
                             std::format("`{}` is not a fluid value of this stage: the data argument `{}` of the fluid '{}' is a "
@@ -15322,6 +15350,8 @@ private:
   absl::flat_hash_map<std::string, Fluid_arg> fluid_arg_by_name_;
   absl::flat_hash_map<Pin, Fluid_arg>         fluid_arg_by_pin_;
   absl::flat_hash_set<std::string>            fluid_in_handed_;  // fluid inputs of this unit handed to a fluid call
+  // Raw fluid block: inputs whose live retry was read before any handoff (held).
+  absl::flat_hash_map<std::string, Lnast_nid> fluid_live_retry_read_;
   struct Fluid_call {                                            // a call to a fluid lambda: its results must be bound with `fluid`
     Lnast_nid   nid;
     std::string callee;
@@ -15472,6 +15502,23 @@ private:
   }
   // `x.[retry]` / `x.[fire]` reads (lower_attr_get).
   [[nodiscard]] Pin fluid_attr_read(const Lnast_nid& at, std::string_view base, std::string_view attr) {
+    // A raw fluid block (3f-fluid L) reading the retry of an input whose retry
+    // its body never writes (the desugar replaces the reads of a retry it
+    // writes): the callee's retry when the input is handed to a fluid call
+    // (the mod rule), else held (1). A handoff after such a read is reported
+    // by the call (fluid_live_retry_read_).
+    if (lnast_->get_skip_fluidcheck() && (attr == "retry" || attr == "fire")) {
+      if (const auto r = fluid_port_root(base, /*want_in=*/true); !r.empty() && fluid_plain(base) == r) {
+        Pin retry;
+        if (const auto it = fluid_out_drv_.find(r + "_retry"); it != fluid_out_drv_.end() && fluid_in_handed_.contains(r)) {
+          retry = it->second;
+        } else {
+          fluid_live_retry_read_.try_emplace(r, at);
+          retry = en_const(true);
+        }
+        return attr == "retry" ? retry : and2(g_->get_input_pin(r + "_valid"), not1(retry));
+      }
+    }
     if (attr == "retry") {
       if (const auto r = fluid_port_root(base, /*want_in=*/false); !r.empty()) {
         return g_->get_input_pin(r + "_retry");  // the consumer's back pressure

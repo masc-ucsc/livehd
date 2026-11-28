@@ -443,6 +443,13 @@ private:
   // port (never in io_meta, so call arity and result shape are unchanged).
   // Persisted by the compile cache and the ln: manifest.
   bool                                             fluid_           = false;
+  // 3f-fluid L (decision Q11): `::[fluidcheck=false]` on a fluid lambda, a raw
+  // fluid block. Its ports stay fluid (tolg mints the handshake as for any
+  // fluid unit) but its body follows the `mod` rules: prp2lnast infers
+  // nothing, tolg lets it instantiate a `mod` or a `pipe`, and the
+  // invalid-read check applies as in a `mod`. Persisted by the compile cache
+  // and the ln: manifest.
+  bool                                             skip_fluidcheck_ = false;
   // DCE mark-only mode: dead statement class-indices for the CURRENT body
   // (see is_dce_dead above). In-memory only — lg-only flows drop the LNAST
   // after tolg, and any body swap invalidates the ids.
@@ -839,11 +846,16 @@ public:
   bool get_skip_validcheck() const noexcept { return skip_validcheck_; }
   void set_skip_validcheck(bool t) noexcept { skip_validcheck_ = t; }
   // A fluid unit's payloads are don't-care wherever its handshake valid is
-  // false, so the invalid-read check never applies to it (3f-fluid E).
-  bool is_validcheck_off() const noexcept { return verilog_origin_ || skip_validcheck_ || fluid_; }
+  // false, so the invalid-read check never applies to it (3f-fluid E); a raw
+  // fluid body (`fluidcheck=false`, 3f-fluid L) is checked as a `mod` is.
+  bool is_validcheck_off() const noexcept { return verilog_origin_ || skip_validcheck_ || (fluid_ && !skip_fluidcheck_); }
   // ── 3f-fluid E: a `fluid` lambda (see fluid_)
   bool is_fluid() const noexcept { return fluid_; }
   void set_fluid(bool f) noexcept { fluid_ = f; }
+  // ── 3f-fluid L: `::[fluidcheck=false]`, a raw fluid body (see skip_fluidcheck_)
+  bool get_skip_fluidcheck() const noexcept { return skip_fluidcheck_; }
+  void set_skip_fluidcheck(bool t) noexcept { skip_fluidcheck_ = t; }
+  bool is_raw_fluid() const noexcept { return fluid_ && skip_fluidcheck_; }
 
   // ── external (blackbox) modules instantiated by this unit ─────────────────
   // Stamped by inou.slang for slang UninstantiatedDef instances

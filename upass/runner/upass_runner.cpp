@@ -2222,13 +2222,16 @@ void uPass_runner::emit_op_with_fold(bool fold_all) {
   const bool stream_mutation = stream_ssa_enabled_ && Lnast_ntype::is_store(op_ntype) && lm->current_num_children() > 2;
   // 3f-fluid A: `x.[valid]` is a fact of the VARIABLE x, not of its value:
   // `mut m = 5; m.[valid] = false` must not read `5.[valid]`. Keep the base.
+  // The same holds for the rest of the handshake (`.[retry]`, `.[fire]`):
+  // `r = 0; a.[retry] = r.[retry]` reads the fluid output r, not `0`.
   bool valid_base = false;
   if (Lnast_ntype::is_attr_get(op_ntype) && lm->current_num_children() == 3) {
     const auto peek = lm->save_cursor();
     lm->move_to_child();
     lm->move_to_sibling();
     lm->move_to_sibling();
-    valid_base = lm->current_raw_text() == "valid";
+    const auto attr = lm->current_raw_text();
+    valid_base      = attr == "valid" || attr == "retry" || attr == "fire";
     lm->restore_cursor(peek);
   }
 
@@ -11156,6 +11159,7 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
   clone->set_skip_timecheck(tmpl->get_skip_timecheck());
   clone->set_skip_validcheck(tmpl->get_skip_validcheck());
   clone->set_fluid(tmpl->is_fluid());  // 3f-fluid E: a specialized fluid template stays fluid
+  clone->set_skip_fluidcheck(tmpl->get_skip_fluidcheck());  // 3f-fluid L: ... and raw
   // The body keeps the template's demoted SSA versions (`w__w1`, a template
   // restored from `ln:` is re-SSA'd before it is cloned): keep what they are
   // versions of.
@@ -11543,6 +11547,36 @@ bool subtree_has_loop_control(const Lnast& ln, const Lnast_nid& nid, bool is_roo
     }
   }
   return false;
+}
+
+// The base names of the handshake attributes the subtree reads or writes
+// (`x.[valid]`, `x.[retry]`, `x.[fire]`). A handshake belongs to the variable
+// of the enclosing unit (a fluid port, a fluid call result, a `fluid mut`),
+// so it cannot cross a lifted loop body's plain data ports.
+void subtree_handshake_bases(const Lnast& ln, const Lnast_nid& nid, absl::flat_hash_set<std::string>& out) {
+  if (nid.is_invalid()) {
+    return;
+  }
+  const auto t = ln.get_type(nid);
+  if (Lnast_ntype::is_func_def(t)) {
+    return;
+  }
+  const auto is_hs = [](std::string_view a) { return a == "valid" || a == "retry" || a == "fire"; };
+  if (Lnast_ntype::is_attr_get(t) || Lnast_ntype::is_attr_set(t)) {
+    auto base = ln.get_first_child(nid);
+    if (base.is_valid() && Lnast_ntype::is_attr_get(t)) {
+      base = ln.get_sibling_next(base);
+    }
+    if (base.is_valid() && ln.get_type(base) == Lnast_ntype::Lnast_ntype_ref) {
+      if (auto key = ln.get_sibling_next(base);
+          key.is_valid() && ln.get_type(key) == Lnast_ntype::Lnast_ntype_const && is_hs(ln.get_name(key))) {
+        out.insert(std::string(ln.get_name(base)));
+      }
+    }
+  }
+  for (auto c : ln.children(nid)) {
+    subtree_handshake_bases(ln, c, out);
+  }
 }
 
 bool subtree_has_call(const Lnast& ln, const Lnast_nid& nid) {
@@ -13639,6 +13673,20 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
       }
     }
   }
+  // 3f-fluid L: the same for a handshake the body reads or writes on a name of
+  // the enclosing unit (`a.[valid]` of a fluid port, `s.[retry] = c` of a
+  // fluid call result): inside the lifted body the name is a plain port whose
+  // valid is 1, so the loop stays unrolled.
+  {
+    absl::flat_hash_set<std::string> hs;
+    subtree_handshake_bases(ln, body_stmts, hs);
+    for (const auto& n : hs) {
+      if (!is_local(n)) {
+        return refuse(std::format("the body uses the handshake of `{}`, which does not cross the lifted body's ports",
+                                  upass::Lnast_manager::user_name(n)));
+      }
+    }
+  }
   // A TUPLE-valued invariant the body reads only through constant fields --
   // `s.sel#[i]` of a child instance `const s = sub(..)`, `t.a` of a runtime
   // tuple local -- has no scalar type for one port (a single-output handle
@@ -14537,7 +14585,35 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
   // typed-carry `for` in a comb failed under the default compile.unroll=false.
   // The slice is stateless by construction: the same tolg gate already forbids
   // a reg or a mod instance anywhere in the enclosing comb's body.
-  body->set_lambda_kind(src->get_lambda_kind() == "comb" ? "comb" : "mod");
+  // Likewise out of an inferred `fluid` (3f-fluid L): a fluid may not
+  // instantiate a mod, and a call-free slice is a stateless comb (a register it
+  // writes is a carry whose flop stays in the fluid, under its commit). A slice
+  // with a call stays a mod, so a mod or fluid call inside the loop is still
+  // reported against the fluid.
+  bool slice_is_comb = src->get_lambda_kind() == "comb";
+  if (!slice_is_comb && src->is_fluid() && !src->get_skip_fluidcheck()) {
+    // Calls of built-ins (no registry entry) and of combs keep it a comb.
+    std::function<bool(const Lnast_nid&)> instantiates = [&](const Lnast_nid& n) {
+      if (n.is_invalid() || Lnast_ntype::is_func_def(src->get_type(n))) {
+        return false;
+      }
+      if (Lnast_ntype::is_func_call(src->get_type(n))) {
+        if (auto callee = src->get_sibling_next(src->get_first_child(n)); callee.is_valid()) {
+          if (const auto c = lookup_callee(src->get_name(callee)); c && c->get_lambda_kind() != "comb") {
+            return true;
+          }
+        }
+      }
+      for (auto c : src->children(n)) {
+        if (instantiates(c)) {
+          return true;
+        }
+      }
+      return false;
+    };
+    slice_is_comb = !instantiates(body_stmts);
+  }
+  body->set_lambda_kind(slice_is_comb ? "comb" : "mod");
   body->set_template(false);
   // The body's statements keep their unit's semantics: a Verilog-read unit's
   // bare `~` is Verilog's (user ruling 2026-09-29 (44) types only Pyrope's),
@@ -14546,7 +14622,7 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
   body->set_skip_timecheck(src->get_skip_timecheck());
   // A slice lifted out of a fluid unit is not itself fluid (the handshake is the
   // parent's), but its payloads are don't-care like the parent's (3f-fluid E).
-  body->set_skip_validcheck(src->get_skip_validcheck() || src->is_fluid());
+  body->set_skip_validcheck(src->get_skip_validcheck() || (src->is_fluid() && !src->get_skip_fluidcheck()));
   // The storage type has a sign bit, but the index only takes values in this
   // elaborated domain. Preserve that tighter fact for shift/range analysis.
   const auto last_index
@@ -18728,7 +18804,7 @@ namespace {
 // class declaration; even when the name has no surviving readers, we
 // keep the declaration so downstream consumers (lnastfmt, bitwidth)
 // still see it.
-bool dce_is_keepalive_attr_set(const Lnast& staging, const Lnast_nid& node) {
+bool dce_is_keepalive_attr_set(const Lnast& staging, const Lnast_nid& node, const Lnast_tree_io& io) {
   if (staging.get_type(node) != Lnast_ntype::Lnast_ntype_attr_set) {
     return false;
   }
@@ -18752,6 +18828,19 @@ bool dce_is_keepalive_attr_set(const Lnast& staging, const Lnast_nid& node) {
   // observable even when nobody reads `r` (or the field `t.o1` it targets).
   if (staging.get_name(key) == "retry") {
     return true;
+  }
+  // `o.[valid] = c` on a fluid output drives its minted `o_valid` pin. A
+  // scalar output is an io root (protected), but a tuple output's io entries
+  // are its fields (`r.x`, `r.y`), so the attr_set on the root `r` has no
+  // reader and would be swept (r_valid tied to 0).
+  if (staging.get_name(key) == "valid") {
+    const auto t = staging.get_name(tgt);
+    for (const auto& e : io.outputs) {
+      if (e.name == t || (e.name.size() > t.size() && e.name.starts_with(t) && e.name[t.size()] == '.')) {
+        return true;
+      }
+    }
+    return false;
   }
   if (staging.get_name(key) != "type") {
     return false;
@@ -18930,7 +19019,7 @@ void uPass_runner::dead_code_eliminate_staging() {
                 }
               }
             }
-          } else if (on_spine && N::is_dce_def_producing(ct) && !dce_is_keepalive_attr_set(*staging, c)) {
+          } else if (on_spine && N::is_dce_def_producing(ct) && !dce_is_keepalive_attr_set(*staging, c, io)) {
             if (auto fc = staging->get_first_child(c); fc.is_valid() && staging->get_type(fc) == N::Lnast_ntype_ref) {
               const auto id = c.get_class_index().value;
               defs_of[staging->get_name(fc)].push_back(id);

@@ -25,7 +25,9 @@
 //       o.[valid] = written and no abort of the stage, with o's own retry
 //                   taken as false everywhere (also in the aborts that enable
 //                   an else arm: `___fl<k>_ax<j>`), so it never depends on it
-//       i.[retry] = not (read and not abort)      (decision Q9: independent of valid)
+//       i.[retry] = not (read and not abort), with i's own valid taken as
+//                   true everywhere (decision Q9, subtask M: abort_without_i
+//                   or not read_i), so it never depends on its own valid
 //
 //   * isolation: the `mut ___fl0_commit` carries the stage's commit and tolg
 //     ANDs it into every register enable; a memory write runs under
@@ -221,8 +223,248 @@ public:
     emit_header_footer();
   }
 
+  // ── raw fluid blocks (subtask L, decision Q11) ────────────────────────────
+  // `fluid f::[fluidcheck=false](…)`: the ports stay fluid (tolg mints their
+  // valid/retry as for any fluid lambda), the body follows the `mod` rules.
+  // Nothing is inferred: no read/write flags, no abort, no commit. The body's
+  // own `i.[retry] = c` / `o.[valid] = c` writes land in a `mut` (so a write
+  // under an `if` keeps its path condition, mod style), and the footer drives
+  // the handshake from it once; an input whose retry is never written is held
+  // (tolg's default retry = 1), an output whose valid is never written is never
+  // valid. Reading the half the body drives (`i.[retry]`, `o.[valid]`, and
+  // `.[fire]` of either) reads that `mut` in program order; a half it never
+  // writes reads the live handshake (raw_handshake_read). The ports stay fluid
+  // (`fluid-input-write`, `fluid-handshake-field`). A `try` has no stage to
+  // abort (`fluid-raw-try`).
+  [[nodiscard]] bool is_raw(const Ast* lam) const {
+    const Ast* fdef = fdef_of(lam);
+    if (fdef == nullptr) {
+      return false;
+    }
+    for (const auto* pc : fdef->kids) {
+      if (pc->field != F::f_pipe_config || (pc->kind != K::attribute_sq && pc->kind != K::tuple_sq)) {
+        continue;
+      }
+      for (const auto* item : pc->kids) {
+        if (item->kind != K::attribute_assignment) {
+          continue;
+        }
+        const Ast* lv = kid(item, F::f_lvalue);
+        const Ast* rv = kid(item, F::f_rvalue);
+        if (lv != nullptr && rv != nullptr && raw(lv) == "fluidcheck" && raw(rv) == "false") {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  void run_raw(Ast* lam) {
+    raw_mode_ = true;
+    lam_      = lam;
+    code_     = kid(lam, F::f_code);
+    if (code_ == nullptr) {
+      return;
+    }
+    collect_ports();
+    // The halves the body drives, first: a read sees the body's `mut` only for
+    // a half it writes somewhere (in program order, so a read before the first
+    // write sees the default). A half it never writes reads the live handshake.
+    raw_scan_writes(code_);
+    raw_walk(code_);
+    // A `fluid` declaration in the body follows the mod rules too; the fluid
+    // inputs are fluid names a fluid call may take (decision Q10).
+    mod_fluid_names_.clear();
+    collect_fluid_names(code_);
+    for (const auto& c : cons_) {
+      mod_fluid_names_.insert(c.name);
+    }
+    strip_nonfluid(code_);
+    std::vector<Ast*> head;
+    for (size_t i = 0; i < cons_.size(); ++i) {
+      if (cons_[i].ov) {
+        head.push_back(synth(std::format("mut ___flrr{} = true", i), code_));
+        tail_.push_back(synth(std::format("{}.[retry] = ___flrr{}", cons_[i].text, i), code_));
+      }
+    }
+    for (size_t j = 0; j < outs_.size(); ++j) {
+      if (outs_[j].ov) {
+        head.push_back(synth(std::format("mut ___flrv{} = false", j), code_));
+        tail_.push_back(synth(std::format("{}.[valid] = ___flrv{}", outs_[j].text, j), code_));
+      }
+    }
+    std::vector<Ast*> all;
+    all.reserve(head.size() + code_->kids.size() + tail_.size());
+    all.insert(all.end(), head.begin(), head.end());
+    all.insert(all.end(), code_->kids.begin(), code_->kids.end());
+    all.insert(all.end(), tail_.begin(), tail_.end());
+    code_->kids = std::move(all);
+  }
+
+  void raw_scan_writes(const Ast* n) {
+    for (const auto* s : n->kids) {
+      if (s->kind == K::lambda) {
+        continue;
+      }
+      if (s->kind == K::assignment) {
+        if (const Ast* lv = kid(s, F::f_lvalue); lv != nullptr && lv->kind == K::attribute_read) {
+          if (const Ast* nm = single_attr(lv); nm != nullptr) {
+            const auto x    = name_of(kid(lv, F::f_argument));
+            const auto attr = raw(nm);
+            if (auto it = cons_idx_.find(x); it != cons_idx_.end() && attr == "retry") {
+              cons_[it->second].ov = true;
+            } else if (auto ot = out_idx_.find(x); ot != out_idx_.end() && attr == "valid") {
+              outs_[ot->second].ov = true;
+            }
+          }
+        }
+      }
+      raw_scan_writes(s);
+    }
+  }
+
+  void raw_walk(Ast* n) {
+    for (auto*& s : n->kids) {
+      if (s->kind == K::lambda) {
+        continue;  // its own rules
+      }
+      if (s->kind == K::try_statement) {
+        p_.report_error(node(s),
+                        "fluid-raw-try",
+                        "type",
+                        "`try` is not valid in a raw fluid block (`fluidcheck=false`): its body has no inferred stage to abort",
+                        "drive the handshake explicitly (`i.[retry] = …`, `o.[valid] = …`), or drop `fluidcheck=false` to let the "
+                        "compiler infer it");
+      }
+      if (s->kind == K::assignment) {
+        Ast* lv = kid(s, F::f_lvalue);
+        if (lv != nullptr && lv->kind == K::attribute_read) {
+          field_handshake_check(lv);
+          raw_handshake_write(s, lv);
+        } else if (lv != nullptr && kid(s, F::f_decl) == nullptr) {
+          // The ports stay fluid: an input is the producer's, as in an
+          // inferred body.
+          std::vector<const Ast*> roots;
+          lvalue_roots(lv, roots);
+          for (const auto* r : roots) {
+            if (const auto nm = name_of(r); cons_idx_.contains(nm)) {
+              input_write_error(r, nm);
+            }
+          }
+        }
+      }
+      if (s->kind == K::attribute_read) {
+        if (Ast* r = raw_handshake_read(s); r != nullptr) {
+          s = r;
+        }
+      }
+      raw_walk(s);
+    }
+  }
+
+  // The single attribute name of `x.[attr]` on a plain identifier, or null.
+  [[nodiscard]] static Ast* single_attr(const Ast* lv) {
+    Ast* arg = kid(lv, F::f_argument);
+    if (arg == nullptr || arg->kind != K::identifier) {
+      return nullptr;
+    }
+    Ast* one = nullptr;
+    for (auto* al : lv->kids) {
+      if (al->kind == K::attribute_list) {
+        for (auto* nm : kids_of(al, F::f_name)) {
+          if (one != nullptr) {
+            return nullptr;
+          }
+          one = nm;
+        }
+      }
+    }
+    return one;
+  }
+
+  // A read of the half of a port the raw body drives, in program order like
+  // any mod value: `i.[retry]` reads what the body wrote so far (true, held,
+  // before any write), `o.[valid]` likewise (false), and `.[fire]` is
+  // `valid and !retry` of the port. A half the body never writes is not
+  // replaced for an input (tolg reads the live retry: the callee's when the
+  // input is handed to a fluid call, mod rule, else held) and is `false` for
+  // an output (never valid). Returns the replacement expression.
+  Ast* raw_handshake_read(Ast* e) {
+    Ast* nm = single_attr(e);
+    if (nm == nullptr) {
+      return nullptr;
+    }
+    const auto  x    = name_of(kid(e, F::f_argument));
+    const auto  attr = raw(nm);
+    std::string text;
+    if (auto it = cons_idx_.find(x); it != cons_idx_.end()) {
+      if (!cons_[it->second].ov) {
+        return nullptr;
+      }
+      if (attr == "retry") {
+        text = std::format("___flrr{}", it->second);
+      } else if (attr == "fire") {
+        text = std::format("({}.[valid] and !___flrr{})", cons_[it->second].text, it->second);
+      } else {
+        return nullptr;
+      }
+    } else if (auto ot = out_idx_.find(x); ot != out_idx_.end()) {
+      const bool ov = outs_[ot->second].ov;
+      if (attr == "valid") {
+        text = ov ? std::format("___flrv{}", ot->second) : std::string{"false"};
+      } else if (attr == "fire") {
+        text = ov ? std::format("(___flrv{} and !{}.[retry])", ot->second, outs_[ot->second].text) : std::string{"false"};
+      } else {
+        return nullptr;
+      }
+    } else {
+      return nullptr;
+    }
+    auto* tmpl = synth(std::format("const ___flt = {}", text), e);
+    Ast*  rv   = kid(tmpl, F::f_rvalue);
+    if (rv == nullptr) {
+      return nullptr;
+    }
+    rv->field = e->field;
+    return rv;
+  }
+
+  void raw_handshake_write(Ast* s, Ast* lv) {
+    Ast* nm = single_attr(lv);
+    if (nm == nullptr) {
+      return;
+    }
+    const std::vector<Ast*> names{nm};
+    const auto              x    = name_of(kid(lv, F::f_argument));
+    const auto              attr = raw(nm);
+    std::string             flag;
+    if (auto it = cons_idx_.find(x); it != cons_idx_.end()) {
+      if (attr != "retry") {
+        handshake_write_error(names.front(), x, attr, /*is_cons=*/true);
+      }
+      flag = std::format("___flrr{}", it->second);  // ov: raw_scan_writes
+    } else if (auto ot = out_idx_.find(x); ot != out_idx_.end()) {
+      if (attr != "valid") {
+        handshake_write_error(names.front(), x, attr, /*is_cons=*/false);
+      }
+      flag = std::format("___flrv{}", ot->second);
+    } else {
+      return;  // a mut's valid (subtask A) or a fluid call result's retry (mod rules)
+    }
+    auto* tmpl = synth(std::format("{} = true", flag), lv);
+    if (Ast* nlv = kid(tmpl, F::f_lvalue); nlv != nullptr) {
+      for (auto*& c : s->kids) {
+        if (c == lv) {
+          nlv->field = F::f_lvalue;
+          c          = nlv;
+        }
+      }
+    }
+  }
+
 private:
   Prp2lnast& p_;
+  bool       raw_mode_ = false;  // `fluidcheck=false`: run_raw
   Ast*       lam_  = nullptr;
   Ast*       code_ = nullptr;
 
@@ -680,6 +922,9 @@ private:
       return;
     }
     if (s->kind == K::assignment) {
+      if (Ast* lv = kid(s, F::f_lvalue); lv != nullptr && lv->kind == K::attribute_read) {
+        field_handshake_check(lv);
+      }
       if (Ast* lv = kid(s, F::f_lvalue); lv != nullptr && lv->kind == K::attribute_read && override_stmt(s, lv, k, out)) {
         return;
       }
@@ -776,11 +1021,7 @@ private:
         continue;  // a declaration (a redeclared port is prp2lnast's error)
       }
       if (cons_idx_.contains(nm)) {
-        p_.report_error(node(r),
-                        "fluid-input-write",
-                        "type",
-                        std::format("`{}` is a fluid input of this lambda and cannot be assigned", nm),
-                        std::format("copy it into a `mut` first (`mut t = {}`)", nm));
+        input_write_error(r, nm);
       }
       if (auto it = out_idx_.find(nm); it != out_idx_.end()) {
         if (!try_entry_outs_.empty() && try_entry_outs_.back().contains(nm)) {
@@ -975,18 +1216,69 @@ private:
     return true;
   }
 
+  void input_write_error(const Ast* r, const std::string& nm) {
+    p_.report_error(node(r),
+                    "fluid-input-write",
+                    "type",
+                    std::format("`{}` is a fluid input of this lambda and cannot be assigned", nm),
+                    std::format("copy it into a `mut` first (`mut t = {}`)", nm));
+  }
+
+  // `p.f.[valid] = …` / `p.f.[retry] = …` on a fluid port: a tuple port is one
+  // transaction (decision Q7), so its handshake belongs to the whole port.
+  void field_handshake_check(const Ast* lv) {
+    const Ast* arg = kid(lv, F::f_argument);
+    if (arg == nullptr || arg->kind == K::identifier) {
+      return;
+    }
+    std::vector<const Ast*> roots;
+    lvalue_roots(arg, roots);
+    if (roots.size() != 1) {
+      return;
+    }
+    const auto nm = name_of(roots.front());
+    if (!cons_idx_.contains(nm) && !out_idx_.contains(nm)) {
+      return;
+    }
+    for (const auto* al : lv->kids) {
+      if (al->kind != K::attribute_list) {
+        continue;
+      }
+      for (const auto* a : kids_of(al, F::f_name)) {
+        const auto attr = raw(a);
+        if (attr == "valid" || attr == "retry" || attr == "fire") {
+          p_.report_error(node(lv),
+                          "fluid-handshake-field",
+                          "type",
+                          std::format("`{}.[{}]` names a field of the fluid port `{}`: a tuple port is one token, so its "
+                                      "handshake belongs to the whole port",
+                                      raw(arg),
+                                      attr,
+                                      nm),
+                          std::format("write `{}.[{}]` on the whole port", nm, attr));
+        }
+      }
+    }
+  }
+
   [[noreturn]] void handshake_write_error(const Ast* at, const std::string& x, const std::string& attr, bool is_cons) {
+    // A raw body (`fluidcheck=false`) drives its half of each port; an
+    // inferred one only overrides it.
+    const std::string_view verb = raw_mode_ ? "driven by this block" : "overridden";
     p_.report_error(node(at),
                     "fluid-handshake-write",
                     "type",
-                    std::format("`{}.[{}]` cannot be written: {} `{}` {}",
+                    std::format("`{}.[{}]` cannot be written: {} `{}` only its {} may be {}",
                                 x,
                                 attr,
                                 is_cons ? "for the fluid input" : "for the fluid output",
                                 x,
-                                is_cons ? "only its retry may be overridden" : "only its valid may be overridden"),
+                                is_cons ? "retry" : "valid",
+                                verb),
                     is_cons ? std::format("write `{}.[retry] = cond` to hold the token", x)
-                            : std::format("write `{}.[valid] = cond` to replace the inferred valid", x));
+                    : raw_mode_
+                        ? std::format("write `{}.[valid] = cond` to present the token; `{}.[retry]` is the consumer's", x, x)
+                        : std::format("write `{}.[valid] = cond` to replace the inferred valid", x));
   }
 
   // `fluid p = f(args)` in a fluid body: p is a fluid value the stage consumes,
@@ -1255,8 +1547,17 @@ private:
     return t.empty() ? std::string{"true"} : t;
   }
 
+  // An excluded port `jx` (decision Q9: the two wires of a port never depend
+  // on each other): jx >= 0 is output jx, whose retry is taken as false;
+  // jx <= -2 is input -jx-2, whose valid is taken as true (subtask M: an
+  // input's own missing valid is not an abort cause for its own retry).
+  [[nodiscard]] static int  in_excl(int i) { return -i - 2; }
+  [[nodiscard]] static bool skips_in(int jx, int i) { return jx <= -2 && i == -jx - 2; }
+  [[nodiscard]] static bool skips_out(int jx, int j) { return jx >= 0 && j == jx; }
+
   // The same with output jx's retry taken as false everywhere (decision Q9 /
-  // Semantic cleanups: an output's valid never depends on its own retry). A
+  // Semantic cleanups: an output's valid never depends on its own retry), or
+  // with input -jx-2's valid taken as true (its retry, subtask M). A
   // flag set in the else arm of try e is (path and abort_e and the aborts of
   // the else arms around e); with jx's retry false each abort can only turn
   // false (the terms are monotone in the retries), so the flag becomes
@@ -1276,16 +1577,19 @@ private:
   }
 
   [[nodiscard]] std::string ax_name(int k, int jx) {
-    auto name = std::format("___fl{}_ax{}", k, jx);
+    auto name = jx >= 0 ? std::format("___fl{}_ax{}", k, jx) : std::format("___fl{}_ai{}", k, -jx - 2);
     if (ax_emitted_.contains(name)) {
       return name;
     }
     std::string t;
     for (const auto& [i, e] : scopes_[k].rd) {
+      if (skips_in(jx, i)) {
+        continue;  // its own valid: true
+      }
       t += std::format("{}({} and !{}.[valid])", t.empty() ? "" : " or ", flag_x(flag_r(k, i, e), e, jx), cons_[i].text);
     }
     for (const auto& [j, f, e] : scopes_[k].wr) {
-      if (j == jx) {
+      if (skips_out(jx, j)) {
         continue;  // its own retry: false
       }
       t += std::format("{}({} and {}.[retry])", t.empty() ? "" : " or ", flag_x(flag_w(k, j, f, e), e, jx), outs_[j].text);
@@ -1321,6 +1625,9 @@ private:
       std::string a;
       bool        dropped = false;
       for (const auto& [i, e] : scopes_[j].rd) {
+        if (skips_in(jx, i)) {
+          continue;
+        }
         if (in_dead_else(e)) {
           dropped = true;
           continue;
@@ -1328,7 +1635,7 @@ private:
         a += std::format("{}({} and !{}.[valid])", a.empty() ? "" : " or ", flag_x(flag_r(j, i, e), e, jx), cons_[i].text);
       }
       for (const auto& [jj, f, e] : scopes_[j].wr) {
-        if (jj == jx) {
+        if (skips_out(jx, jj)) {
           continue;
         }
         if (in_dead_else(e)) {
@@ -1419,6 +1726,12 @@ private:
       if (c.fwd) {
         continue;  // its retry comes from the fluid call it was handed to
       }
+      // Q9 (subtask M): `i.[retry] = abort_without_i or not read_i`, with
+      // i's own valid taken as true everywhere (its read flags in an else arm
+      // and the commits included), as an output's valid takes its own retry
+      // as false. Retry never depends on the input's own valid, as `!ready`
+      // does not; the value is the same whenever i is valid.
+      const int   ix = in_excl(static_cast<int>(i));
       std::string consumed;
       for (size_t k = 0; k < scopes_.size(); ++k) {
         for (const auto& [ii, e] : scopes_[k].rd) {
@@ -1427,17 +1740,16 @@ private:
           }
           consumed += std::format("{}({} and {})",
                                   consumed.empty() ? "" : " or ",
-                                  flag_r(static_cast<int>(k), ii, e),
-                                  commit_text(static_cast<int>(k)));
+                                  flag_x(flag_r(static_cast<int>(k), ii, e), e, ix),
+                                  commit_x(static_cast<int>(k), ix));
         }
       }
-      // Q9: retry is independent of valid (`abort or not read`), as `!ready` is.
       // An unread result (or input) is held: retry = true.
       std::string retry = consumed.empty() ? std::string{"true"} : std::format("!({})", consumed);
       if (c.ov) {
         // The override holds where it runs, under isolation: an aborted stage
         // consumes nothing, whatever `x.[retry] = false` says.
-        retry = std::format("(___flor{}_s and (___flor{}_v or !({}))) or (!___flor{}_s and ({}))", i, i, commit_text(0), i, retry);
+        retry = std::format("(___flor{}_s and (___flor{}_v or !({}))) or (!___flor{}_s and ({}))", i, i, commit_x(0, ix), i, retry);
       }
       tail_.push_back(synth(std::format("{}.[retry] = {}", c.text, retry), code_));
     }
@@ -1471,7 +1783,11 @@ void Prp2lnast::desugar_fluid(prpparse::Ast* root) {
     stack.pop_back();
     if (is_fluid_definition(a)) {
       Fluid_desugar fd(*this);
-      fd.run(a);
+      if (fd.is_raw(a)) {
+        fd.run_raw(a);  // `fluidcheck=false` (subtask L): fluid ports, a mod-rules body
+      } else {
+        fd.run(a);
+      }
     }
     for (auto* k : a->kids) {
       stack.push_back(k);
