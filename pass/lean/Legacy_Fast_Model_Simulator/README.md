@@ -335,6 +335,13 @@ counter driver fires every domain on every step. A design with one clock domain
 emits exactly what it did before; its `--trace` driver refuses a schedule with a
 quiet cycle.
 
+The nightly tier (`pass/lean/tools/tests/run_tier.sh full`) runs such drivers in
+`pass/lean/tools/tests/legacy_sig_test.sh`: three signature benchmarks (every
+operator lhd's Verilog reader emits, Pyrope's whole-array memories and a memory
+written on two clocks, and VX_core from the census rows) against route:ir at
+every cycle, each with a control that must differ. The executable model has no
+proof, so this test is its check.
+
 Checked on B05 (`shirecache_mesh_master`, clocks `clk_i` and `noc_clk_i`): 20
 steps, identical to `cert_trace` both with every clock firing and with an
 independent random schedule per clock. That run emitted B05 without

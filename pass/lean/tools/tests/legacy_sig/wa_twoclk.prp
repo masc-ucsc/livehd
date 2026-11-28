@@ -1,0 +1,55 @@
+// legacy_sig_test.sh's second benchmark: memory semantics only the Pyrope front end produces, on
+// two clocks that fire apart.
+//   wm   a whole-array memory on clk_a: a per-entry write, then a bulk load of the whole array
+//        from `z` (the cell's `update`), and a reset `rst` that restores every entry to 0 (the
+//        `reset` pin); read per entry (`q`) and whole (`all`, the `read_all` output) before the
+//        stores ("old" ordering). Certificate: Op_MemLoad for the load and the reset, Op_MemToBus
+//        for the whole read.
+//   pm   a whole-array memory on clk_b: a per-entry write, a read (`m1`), a bulk clear, a read
+//        (`m2`) and the whole array (`pall`), in program order: each read sees the writes before
+//        it, the clear included.
+//   res  one memory written on BOTH clocks, port 0 on clk_a and port 1 on clk_b, with a
+//        registered read on each (`qa`, `qb`). Certificate: the commit table, one image for each
+//        clock firing alone and one for both.
+// (A whole-array memory with two per-entry write ports in a module with two clocks is refused by
+// pass.lean as "ports commit on more than one clock domain", so each has one.)
+pub mod wa_twoclk(clk_a:Clock, clk_b:Clock, rst:U1, ld:Bool, clr:Bool, z:U32, wf:Bool, a:U2, d:U8, ra:U2,
+                  we_a:Bool, aa:U3, da:U8, we_b:Bool, ab:U3, db:U8, rb:U3)
+    -> (q:U8@[0], all:U32@[0], m1:U8@[0], m2:U8@[0], pall:U32@[0], qa:U8@[], qb:U8@[]) {
+  reg wm:[4]U8:[clock_pin=clk_a, reset_pin=rst, ordering="old"] = 0
+  q = wm[ra]
+  all = wm
+  if wf {
+    wm[a] = d
+  }
+  if ld {
+    wm = z
+  }
+
+  reg pm:[4]U8:[clock_pin=clk_b] = nil
+  if wf {
+    pm[a] = d
+  }
+  m1 = pm[ra]
+  if clr {
+    pm = 0
+  }
+  m2 = pm[ra]
+  pall = pm
+
+  mut cfg = (
+    const addr      = (aa, ab, aa, rb),
+    const bits      = 8,
+    const size      = 8,
+    const clock_pin = (clk_a, clk_b, clk_a, clk_b),
+    const din       = (da, db, 0, 0),
+    const enable    = (we_a, we_b, 1, 1),
+    const fwd       = false,
+    const `type`    = 1,
+    const wensize   = 1,
+    const rdport    = (0, 0, 1, 1),
+  )
+  mut res = __memory(cfg)
+  qa = res[0]
+  qb = res[1]
+}

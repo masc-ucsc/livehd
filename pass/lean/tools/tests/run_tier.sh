@@ -13,12 +13,15 @@
 #          refusals), the drivers that need no lhd (quick_selftest.sh: dcert2_memroute's self-test and
 #          fixtures, lgraph-sim's command line), the operator corpus on every engine against ref
 #          (opcorpus_test.sh, interpreted), sym_observe_test, reach_selftest and judge_selftest.
-#   full   nightly (about 3.5 h): quick, then the sym, refmap, run, ckpt and lhd_ckpt_import
+#   full   nightly (about 4 h): quick, then the sym, refmap, run, ckpt and lhd_ckpt_import
 #          self-tests, xpatch, the certificates lhd writes (lhd_dcert_test.sh: DCERT4, admitted,
 #          and byte for byte the Lean literal's, dcert_parity.py), the lake side (CompileOpt,
 #          LgraphSim, and the Mathlib-side format theorems under the axiom gate, CertIOAudit), the
 #          census traces, the Verilog designs against Verilator on every route (vref_test.sh, with
-#          TV and legacy), the operator corpus natively on every route and TV (opcorpus_test.sh),
+#          TV and legacy), the legacy route on three signature benchmarks against route:ir
+#          (legacy_sig_test.sh: every Verilog operator, Pyrope's whole-array and two-clock
+#          memories, and VX_core from the census rows), the operator corpus natively on every
+#          route and TV (opcorpus_test.sh),
 #          the exporter's memory depth (design_scan_test's DesignScanMemoryDepth unit tests), the
 #          real scanner's multi-domain certificates in Lean (scanner_dcert_test.sh), and the
 #          exporter's oracles (pass/lean/Exporter/Frontend/scripts/*_oracle.sh: small designs
@@ -52,10 +55,11 @@
 #   STRICT=1     a SKIP fails the run
 #   CENSUS_ROWS  folder of census rows (<family>/rows/<design>/{lean/*.dcert,stim.txt}) and
 #   STAGE0       folder of their reference traces (out_<design>_<route>_32.txt), for the census
-#                traces (full); without them the test is a SKIP
+#                traces (full); without them the test is a SKIP. legacy_sig reads VX_core's row
+#                (vortex/rows/VX_core/{s2,stim.txt}); without it legacy_sig is a SKIP
 #   NATROOT      build-opt.sh ROOT for the native cert_trace and per-design simulators of the census
-#                traces, vref_test and opcorpus_test (default $OUT/natroot)
-#   verilator on PATH for vref_test (full); without it the test is a SKIP
+#                traces, vref_test, legacy_sig and opcorpus_test (default $OUT/natroot)
+#   verilator on PATH for vref_test and legacy_sig (full); without it each is a SKIP
 #   DESIGN_SCAN_TEST  the //pass/lean:design_scan_test binary (default
 #                bazel-bin/pass/lean/design_scan_test): the exporter's memory depth, the scanner's
 #                certificates and the exporter oracles' value gates run it (full); iverilog and vvp
@@ -213,6 +217,24 @@ if [[ "$TIER" == full ]]; then
   else
     run_test vref_test '^PASS vref_test' env LHD="$LHD" OUT="$OUT/out_vref" NATROOT="$NATROOT" PERDESIGN=1 \
       bash "$SCRIPT_DIR/vref_test.sh"
+  fi
+  # the legacy route on its three signature benchmarks; the script's last line says PASS, FAIL,
+  # or SKIP when something it needs (the census row, verilator) is missing. The note of a PASS
+  # is VX_core's build and run times (seconds)
+  if [[ ! -x "$LHD" ]]; then
+    record legacy_sig SKIP 0 "no lhd at $LHD"
+  else
+    t0=$SECONDS
+    env LHD="$LHD" OUT="$OUT/out_legacy_sig" NATROOT="$NATROOT" CENSUS_ROWS="${CENSUS_ROWS:-}" \
+      bash "$SCRIPT_DIR/legacy_sig_test.sh" > "$OUT/legacy_sig.log" 2>&1
+    rc=$?; last=$(tail -1 "$OUT/legacy_sig.log")
+    if [[ $rc -eq 0 && "$last" == "PASS legacy_sig_test:"* ]]; then
+      record legacy_sig PASS $((SECONDS - t0)) "$(grep -m1 '^time VX_core ' "$OUT/legacy_sig.log" | cut -c6-)"
+    elif [[ $rc -eq 0 && "$last" == "SKIP legacy_sig_test:"* ]]; then
+      record legacy_sig SKIP $((SECONDS - t0)) "${last#SKIP legacy_sig_test: }; log $OUT/legacy_sig.log"
+    else
+      record legacy_sig FAIL $((SECONDS - t0)) "exit $rc: $(grep -m1 '^FAIL' "$OUT/legacy_sig.log" | cut -c1-120); log $OUT/legacy_sig.log"
+    fi
   fi
   # the exporter's C++ unit tests of the memory depth, and the real scanner's multi-domain
   # certificates in Lean: both run design_scan_test
