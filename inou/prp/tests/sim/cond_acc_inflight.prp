@@ -1,0 +1,41 @@
+/*
+:name: cond_acc_inflight
+:type: simulation
+*/
+// 3f-fluid B (R1): a conditional call of a 2-cycle pipe starts one token per
+// cycle where `start` holds. A one-cycle start pulse still lands its product
+// two cycles later, after `start` fell: the pipe is not clock-gated (tokens
+// in flight complete), and the accumulate is a cycle-2 statement guarded by
+// the token's valid (`start` two cycles ago), not by the current `start`.
+pipe[2] mul(a:U8, b:U8) -> (c:U16) { c = a * b }
+pub mod cond_acc_inflight(start:Bool, a:U8, b:U8) -> (reg total:U32@[2] = 0) {
+  if start {
+    stage[2] r = mul(a, b)
+    wrap total = total + r
+  }
+}
+
+test cond_acc_inflight.pulse {
+  mut d = cond_acc_inflight
+  mut v1 = false
+  mut v2 = false
+  mut s1:U16 = 0
+  mut s2:U16 = 0
+  mut want:U32 = 0
+  tick 14 {
+    const rst   = clock == 0
+    const start = clock == 2 or clock == 7 or clock == 8
+    const a:U8  = 3 + (clock & 7)
+    d.reset = rst
+    d.start = start
+    d.a     = a
+    d.b     = 5
+    if rst { want = 0 } elif v2 { wrap want += s2 }
+    s2 = s1
+    v2 = if rst { false } else { v1 }
+    s1 = a * 5
+    v1 = if rst { false } else { start }
+    step
+    assert(d.total == want, "the product of a start pulse lands two cycles later")
+  }
+}

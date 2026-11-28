@@ -9,7 +9,7 @@
 // The outputs `a`/`b` deliberately show the payload of an EMPTY register (a
 // field write while it is empty), which the 3f-fluid C invalid-read check
 // reports at an output: `validcheck=false` keeps this a test of A alone.
-pub mod empty_tuple_reg::[validcheck=false](push:Bool, pop:Bool, upd:Bool, d:U8, e:U4) -> (full:Bool@[0], a:U8@[0], b:U4@[0], cp:Bool@[1]) {
+pub mod empty_tuple_reg::[validcheck=false](push:Bool, pop:Bool, upd:Bool, d:U8, e:U4) -> (full:Bool@[0], a:U8@[0], b:U4@[0], cp:Bool@[0]) {
   reg t:(a:U8, b:U4) = nil
   full = t.[valid]
   a    = t.a
@@ -19,7 +19,7 @@ pub mod empty_tuple_reg::[validcheck=false](push:Bool, pop:Bool, upd:Bool, d:U8,
   if push { t = (a=d, b=e) }    // a whole-tuple write fills it
 
   reg u:(a:U8, b:U4) = nil
-  u  = t                        // u's valid follows t's, one cycle later
+  u  = t                        // u's valid follows t's, one cycle later (state, @[0] like u)
   cp = u.[valid]
 }
 

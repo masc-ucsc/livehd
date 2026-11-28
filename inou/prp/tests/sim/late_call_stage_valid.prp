@@ -1,0 +1,47 @@
+/*
+:name: late_call_stage_valid
+:type: simulation
+*/
+// 3f-fluid B (R1): a call made at stage 2 under an if computed at stage 0.
+// The call's activation is the token valid at stage 2 (`start` two cycles
+// ago), so the single-stage counter is clock-gated by that delayed valid and
+// accumulates the stage-2 value of the same token. (Before B the call's
+// __valid sat at cycle 0 while its data was at cycle 2: a time error.)
+mod cnt(x:U8) -> (o:U8@[0]) {
+  reg n:U8 = 0
+  wrap n = n + x
+  o = n
+}
+
+pub mod late_call_stage_valid(start:Bool, a:U8) -> (o:U8@[2]) {
+  stage[2] r = a
+  o = 0
+  if start {
+    o = cnt(r)
+  }
+}
+
+test late_call_stage_valid.delayed_activation {
+  mut d = late_call_stage_valid
+  mut st1 = false
+  mut st2 = false
+  mut a1:U8 = 0
+  mut a2:U8 = 0
+  mut n:U8 = 0
+  tick 14 {
+    const rst   = clock == 0
+    const start = clock == 1 or clock == 2 or clock == 6 or clock == 10
+    const a:U8  = 1 + (clock & 7)
+    d.reset = rst
+    d.start = start
+    d.a     = a
+    if rst { n = 0 } elif st2 { wrap n += a2 }
+    st2 = if rst { false } else { st1 }
+    st1 = if rst { false } else { start }
+    a2  = a1
+    a1  = a
+    step
+    const want:U8 = if st2 { n } else { 0 }
+    assert(d.o == want, "the stage-2 call runs under the stage-2 token valid")
+  }
+}

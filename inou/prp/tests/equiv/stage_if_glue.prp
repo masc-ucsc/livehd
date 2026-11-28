@@ -1,0 +1,18 @@
+/*
+:name: stage_if_glue
+:type: equiv
+:verilog_top: stage_if_glue
+:pyrope_top: stage_if_glue
+*/
+// 3f-fluid B (R1, decision Q1): only path glue is retimed. The merge of a
+// statement-level write under `if opt` reads the token valid of the stage it
+// runs at (`opt` one cycle ago, a reset valid flop); a plain if-expression
+// whose select and arm are at different cycles keeps today's timing (the
+// select is the current `opt`).
+pub mod stage_if_glue(opt:Bool, a:U8) -> (o:U8@[1], p:U8@[1], reg n:U8@[0] = 0) {
+  stage[1] t = a
+  o = if opt { t } else { 0 }   // an if-expression: select at cycle 0
+  p = 0
+  if opt { p = t }              // a statement at stage 1: select = opt at stage 1
+  if opt { wrap n += 1 }        // stage 0: unchanged
+}

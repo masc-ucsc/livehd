@@ -9,7 +9,7 @@
 // (valid). The register may be declared just before the write.
 type Bp = (v:U4, taken:U4)
 
-pub mod empty_tuple_copy(push:Bool, sel:Bool, x:Bp) -> (f1:Bool@[0], f2:Bool@[1], f3:Bool@[0], s1:U4@[0], s3:U4@[0]) {
+pub mod empty_tuple_copy(push:Bool, sel:Bool, x:Bp) -> (f1:Bool@[0], f2:Bool@[0], f3:Bool@[0], s1:U4@[0], s3:U4@[0]) {
   reg r1:Bp = nil
   if push { r1 = x }            // an input tuple fills it
   f1 = r1.[valid]
@@ -18,7 +18,7 @@ pub mod empty_tuple_copy(push:Bool, sel:Bool, x:Bp) -> (f1:Bool@[0], f2:Bool@[1]
   mut m:(a:U4, b:U4) = nil
   if sel { m = (a=x.v, b=x.taken) }
   reg r2:(a:U4, b:U4) = nil
-  r2 = m                        // valid next = sel (a pipeline stage: @[1])
+  r2 = m                        // valid next = sel (state, homed with its payload: @[0])
   f2 = r2.[valid]
 
   mut p:Bp = nil

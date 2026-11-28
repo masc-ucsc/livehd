@@ -378,6 +378,18 @@ struct comb_reach_t {
 };
 inline constexpr comb_reach_t comb_reach{};
 
+// On a definition's input node (3f-fluid B, R1): set when some value of the
+// body lands after cycle 0 (a stage register, a pipe output, a call with a
+// latency). Such a body follows its tokens -- in-flight tokens complete and
+// every state register loads only under its token's valid -- so a conditional
+// caller does not gate its clocks (latch_contract::gate_activation_clocks).
+// Recorded by lnast.tolg when it finishes the body; persists with it.
+struct stage_tokens_t {
+  using value_type = uint8_t;
+  using storage    = hhds::flat_storage;
+};
+inline constexpr stage_tokens_t stage_tokens{};
+
 // Per-node / per-pin structural-correspondence id (pass/semdiff, task
 // 2f-semdiff). Two corresponding nodes across a ref/impl pair share one id; a
 // node with no counterpart gets 0. Stamped on the node AND its driver pin(s)
@@ -560,7 +572,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, preroute_exclude, node, always)           \
   APPLY(X, preroute_net_exclude, driver_pin, always) \
   APPLY(X, sta, node, analysis)                      \
-  APPLY(X, synth_policy, node, policy)         \
+  APPLY(X, synth_policy, node, policy)               \
   APPLY(X, ctrl_members, node, analysis)             \
   APPLY(X, ctrl_stats, node, analysis)               \
   APPLY(X, synth_region, node, analysis)             \
@@ -578,6 +590,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, simulation_init, node, always)            \
   APPLY(X, legalize_inlined, node, always)           \
   APPLY(X, comb_reach, node, analysis)               \
+  APPLY(X, stage_tokens, node, always)               \
   APPLY(X, match, driver_pin, matches)               \
   APPLY(X, proven, node, always)                     \
   APPLY(X, runtime_check, node, always)              \
@@ -587,7 +600,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, specialization_origin, node, always)      \
   APPLY(X, memory_module, node, always)              \
   APPLY(X, memory_async_reset, node, always)         \
-  APPLY(X, aggregate_origin, node, origin) \
+  APPLY(X, aggregate_origin, node, origin)           \
   APPLY(X, aggregate_source_index, node, always)     \
   APPLY(X, aggregate_lane_ordinal, node, always)     \
   APPLY(X, aggregate_bit_offset, node, always)       \

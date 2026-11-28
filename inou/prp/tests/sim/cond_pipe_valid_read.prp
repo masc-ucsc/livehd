@@ -1,0 +1,45 @@
+/*
+:name: cond_pipe_valid_read
+:type: simulation
+*/
+// 3f-fluid B (R1): `.[valid]` of a conditional pipe call's result and of a
+// stage value is the valid of the token that wrote it, at the cycle the value
+// lands: `start` two cycles ago. The unit has no reset (nothing in it has a
+// reset value), so its valid chain flops start at power-on 0. The result merged into `x` (empty before the
+// if) is valid exactly when a token arrives.
+pipe[2] mul(a:U8, b:U8) -> (c:U16) { c = a * b }
+pub mod cond_pipe_valid_read(start:Bool, a:U8, b:U8) -> (o:U16@[2], v:Bool@[2], w:Bool@[2]) {
+  mut x:U16 = nil
+  w = false
+  if start {
+    x = mul(a, b)
+    stage[2] s = a
+    w = s.[valid]
+  }
+  v = x.[valid]
+  o = if x.[valid] { x } else { 0 }
+}
+
+test cond_pipe_valid_read.token_valid {
+  mut d = cond_pipe_valid_read
+  mut v1 = false
+  mut v2 = false
+  mut p1:U16 = 0
+  mut p2:U16 = 0
+  tick 14 {
+    const start = clock == 2 or clock == 3 or clock == 8
+    const a:U8  = 2 + (clock & 7)
+    d.start = start
+    d.a     = a
+    d.b     = 3
+    v2 = v1
+    v1 = start
+    p2 = p1
+    p1 = a * 3
+    step
+    assert(d.v == v2, "a call result is valid two cycles after its start")
+    assert(d.w == v2, "a stage value carries the valid of its token")
+    const want:U16 = if v2 { p2 } else { 0 }
+    assert(d.o == want, "the valid result is the product of its start cycle")
+  }
+}

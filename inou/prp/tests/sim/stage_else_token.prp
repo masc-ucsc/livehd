@@ -1,0 +1,46 @@
+/*
+:name: stage_else_token
+:type: simulation
+*/
+// 3f-fluid B (R1): both arms of an if computed at stage 0 run at stage 1 for
+// the token of that cycle; the else arm's valid (`!c` one cycle ago) is
+// delayed as a whole, so after a reset there is no token and neither arm
+// runs (copying the negation over a delayed `c` would fire the else arm in
+// the first cycle after reset).
+pub mod stage_else_token(c:Bool, a:U8) -> (reg hi:U16@[1] = 0, reg lo:U16@[1] = 0) {
+  stage[1] s = a
+  if c {
+    wrap hi = hi + s
+  } else {
+    wrap lo = lo + s
+  }
+}
+
+test stage_else_token.no_token_after_reset {
+  mut d = stage_else_token
+  mut v1 = false
+  mut c1 = false
+  mut s1:U8 = 0
+  mut hi:U16 = 0
+  mut lo:U16 = 0
+  tick 14 {
+    const rst = clock == 0 or clock == 1 or clock == 7
+    const c   = clock == 3 or clock == 4 or clock == 8 or clock == 11
+    const a:U8 = 1 + clock
+    d.reset = rst
+    d.c     = c
+    d.a     = a
+    if rst {
+      hi = 0
+      lo = 0
+    } elif v1 {
+      if c1 { wrap hi += s1 } else { wrap lo += s1 }
+    }
+    v1 = !rst
+    c1 = c
+    s1 = a
+    step
+    assert(d.hi == hi, "the then arm runs at stage 1 for its token")
+    assert(d.lo == lo, "the else arm runs at stage 1, never for a missing token")
+  }
+}

@@ -1,0 +1,42 @@
+/*
+:name: cond_acc_clear
+:type: simulation
+*/
+// 3f-fluid B (R1, R3): the token valids of a conditional pipe call are reset
+// to 0 by the implicit reset and emptied by the unit's clear, like any state
+// register with a reset value: a `flush` drops the tokens in flight (the
+// products still in the pipe never accumulate) and restores `total`.
+pipe[2] mul(a:U8, b:U8) -> (c:U16) { c = a * b }
+pub mod cond_acc_clear(start:Bool, a:U8, b:U8, flush:Clear) -> (reg total:U32@[2] = 0) {
+  if start {
+    stage[2] r = mul(a, b)
+    wrap total = total + r
+  }
+}
+
+test cond_acc_clear.flush_drops_tokens {
+  mut d = cond_acc_clear
+  mut v1 = false
+  mut v2 = false
+  mut s1:U16 = 0
+  mut s2:U16 = 0
+  mut want:U32 = 0
+  tick 16 {
+    const rst   = clock == 0
+    const fl    = clock == 6 or clock == 12
+    const start = clock == 2 or clock == 4 or clock == 5 or clock == 6 or clock == 10 or clock == 11
+    const a:U8  = 3 + (clock & 7)
+    d.reset = rst
+    d.flush = fl
+    d.start = start
+    d.a     = a
+    d.b     = 7
+    if rst or fl { want = 0 } elif v2 { wrap want += s2 }
+    s2 = s1
+    v2 = if rst or fl { false } else { v1 }
+    s1 = a * 7
+    v1 = if rst or fl { false } else { start }
+    step
+    assert(d.total == want, "a clear drops the tokens in flight")
+  }
+}

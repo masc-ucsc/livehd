@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check) and subtask D (<code>Clear</code>) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
+not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>) and subtask B (per-stage token valids) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
 day and marks every rule below as TBD. Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -115,44 +115,6 @@ valid or a register it owns holds a valid token.</p>
 <h2>Part 1 — LiveHD</h2>
 <h3>Subtasks — pending</h3>
 <ul class="subtasks">
-<li><strong>B — Per-stage valid for conditional calls (R1).</strong>
-  <ul>
-  <li>The path condition of a call is the valid of the token it starts. It travels with the stage registers:
-  the flops inserted for <code>stage[N]</code> and for <code>pipe</code> padding, and explicit registers that the
-  existing classification marks as stage (feedforward) registers.</li>
-  <li>A state register at home stage <em>k</em> is written only under the valid of the token at stage <em>k</em>.
-  A statement runs at the stage of the values it reads, guarded by the valid of those values, not by the current
-  value of an enclosing <code>if</code> condition computed at an earlier stage.</li>
-  <li>The caller reads the result's <code>.[valid]</code>. The duplicated "start" port and the hand-written
-  "result due" term disappear from callers.</li>
-  <li>Today <code>gate_activation_clocks</code> (<code>graph/latch_contract.cpp</code>) gates every clock of the
-  callee on the call condition. Keep that for a callee with no stage register; replace it with per-stage gating
-  otherwise. The reset rule does not change: each gate reopens on its domain's reset, and on clear (subtask D).</li>
-  <li>Keep green: <code>inou/prp/tests/sim/conditional_*.prp</code>, <code>cond_call_always_consumer.prp</code>,
-  <code>loop_roll_conditional_state_call.prp</code>.</li>
-  <li>Failing example. Today the multiplier freezes while <code>start</code> is false:<pre><code>// cond_acc.prp: a conditional call of a 2-cycle pipe feeding an accumulator
-pipe[2] mul(a:U8, b:U8) -&gt; (c:U16) { c = a * b }
-
-pub mod cond_acc(start:Bool, a:U8, b:U8) -&gt; (reg total:U32@[2] = 0) {
-  if start {
-    stage[2] r = mul(a, b)      // starts one token; its valid is `start`
-    wrap total = total + r      // a cycle-2 statement of that token
-  }
-}</code></pre><pre><code>// cond_acc.v: expected behaviour. In-flight products complete after start falls.
-module cond_acc(input clock, input reset, input start,
-                input [7:0] a, input [7:0] b, output reg [31:0] total);
-  reg        v1, v2;            // token valid, one bit per stage
-  reg [15:0] s1, s2;            // payload: no reset, clocked only for a valid token
-  always @(posedge clock) begin
-    v1 &lt;= reset ? 1'b0 : start;
-    v2 &lt;= reset ? 1'b0 : v1;
-    if (start) s1 &lt;= a * b;
-    if (v1)    s2 &lt;= s1;
-    if (reset)   total &lt;= 32'd0;
-    else if (v2) total &lt;= total + s2;
-  end
-endmodule</code></pre></li>
-  </ul></li>
 <li><strong>E — <code>fluid</code> lowering with a combinational handshake (R2, R6).</strong>
   <ul>
   <li>Each fluid port lowers to payload plus <code>_valid</code> and <code>_retry</code> (port naming to be fixed
@@ -253,6 +215,95 @@ fluid bad(a:U16, b:U16) -&gt; (p:U32) {
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>B — Per-stage valid for conditional calls (R1) (2026-11-28).</strong>
+  The path condition of a call or of a statement-level <code>if</code> is the valid of the token it starts, and it now
+  travels with the stage registers. All of it is in <code>upass/tolg/upass_tolg.cpp</code>. Tolg marks <em>path glue</em>
+  while it builds (<code>Glue_scope</code>, <code>glue_nids_</code>): the And chain of <code>current_path_cond</code> /
+  <code>effect_path_cond</code>, the merge selects of <code>lower_if</code> (and the explicit else and
+  <code>merge_cond</code> under an activation), every merge mux of a statement-level write (a variable or its din/en/valid
+  shadow; <code>is_path_glue_var</code>), <code>lower_unique_merge</code> and <code>merge_sub_views</code>, the
+  <code>!guard || cond</code> of asserts, range and index checks and the C invalid-read markers
+  (<code>guard_implies</code>) and the commit conditions of <code>collect_reg_store_checks</code>. The merge of an
+  if/match-<em>expression</em> result temp is not glue (Q1). In <code>Time_checker</code> a glue And/Or over fixed cycles
+  runs at the latest one instead of reporting a mix, a call's <code>__valid</code> and an <code>fproperty</code>
+  <code>guard</code> leave the instance's meet (<code>is_token_control_sink</code>; this removes the old
+  <code>late_call</code> time error), and after <code>run()</code> <code>collect_tokens</code> lists every early read
+  (<code>Token_retime</code>): a glue-mux select earlier than its one non-constant arm cycle, a glue And/Or operand
+  earlier than the cell, a state register's enable earlier than its home stage, a <code>__valid</code>/guard earlier
+  than the instance's data, a memory write enable earlier than that port's address and data (the reset gate tolg ANDs
+  into it stays current, <code>reset_derived</code>), and a <code>.[valid]</code> placeholder earlier than its value.
+  <code>Tolg::apply_stage_tokens</code> feeds each through <code>token_delay</code>: a memoized chain of depth-1
+  1-bit flops named <code>&lt;source&gt;_v&lt;k&gt;</code> (<code>start_v2</code>), on the implicit clock, reset to 0
+  by the implicit reset (same negreset/async rules), emptied by the unit's clear (<code>reset | clear</code>, or a
+  synchronous <code>clear ? 0 : d</code> on an async or reset-less unit, Q3) and power-on 0 in a unit with no reset
+  (no reset port is ever minted for it). A chain resets to 0, "no token", so a delayed value is copied over delayed
+  inputs (sharing the chain of the path term) only where that copy maps no-token inputs to its own no-token value
+  (<code>token_clonable</code>: an And/Or of valids whose inputs share its cycle, a merge mux whose not-taken arm is 0,
+  and the negation of an assert guard, which must read "vacuous" without a token); anything else, the negated term of
+  an else arm included, is delayed whole. A unit with
+  every value at cycle 0 takes the old fast exit and is untouched. Multi-stage (some value after cycle 0: a stage
+  flop, a pipe output, a feedforward register, a child with a latency) is stamped on the definition's input node as
+  the new graph attribute <code>stage_tokens</code> (<code>graph/attrs.hpp</code>, carried like
+  <code>comb_reach</code>); <code>graph/latch_contract.cpp</code> <code>gate_activation_clocks</code> skips the
+  whole-callee gate for such a callee (in-flight tokens complete) and keeps it, with reset/clear reopening, for a
+  single-stage one (the 2026-11-25 ruling); a child forwarded its multi-stage parent's own <code>__valid</code> is gated
+  there now, since the parent no longer is. Callee side: a multi-stage unit with the <code>__valid</code> activation
+  ANDs <code>__valid</code> delayed to each state register's home stage into its enable (<code>Token_enable</code>).
+  <code>.[valid]</code> (extends A): the single result of a <code>pipe</code>/<code>mod</code> call reads the call's
+  guard at the cycle the result lands, and a stage value reads its store's path condition AND its source's valid at
+  the stage's cycle (<code>token_valid</code>, a passthrough the checker times like its value through
+  <code>vread_targets_</code>), only where a <code>.[valid]</code> read reaches the name (a check-only name keeps
+  reading a call result as valid). <code>-d stage-tokens</code> reports every multi-stage unit and its counts.
+  Tests: <code>equiv/cond_acc</code> (the page pair, LEC proven and Yosys agrees; the golden's token valids are
+  named <code>start_v1</code>/<code>start_v2</code>; state matching is excluded by design because the pipe keeps one
+  depth-2 payload flop), <code>equiv/stage_if_glue</code> (Q1: an if-expression keeps its select's cycle, a
+  statement-level merge reads the stage-1 valid), <code>sim/cond_acc_inflight</code> (a one-cycle start pulse lands
+  two cycles later), <code>sim/late_call_stage_valid</code> (a single-stage call at stage 2, gated by
+  <code>start_v2</code>), <code>sim/cond_pipe_valid_read</code> (<code>x.[valid]</code> of a call result and of a
+  stage value; a unit with no reset, power-on valid flops), <code>sim/nested_stage_if</code>,
+  <code>sim/cond_multistage_callee</code> (callee-side state enable, no clock gate),
+  <code>sim/cond_stage_mem_write</code> (memory write enable and assert guard at stage 2) and
+  <code>sim/cond_acc_clear</code> (a clear drops the tokens in flight) and <code>sim/stage_else_token</code> (both arms
+  of an if run at stage 1, and neither for the missing token after a reset); <code>AttrCarry</code> covers the new
+  attribute. Every keep-green fixture of the plan passes. lhdsuite (measured with <code>-d stage-tokens</code>):
+  rocket/pyrope2, rocket/pyrope and boom4 have no multi-stage unit and no token valid read, so their output is
+  unchanged (the S4 single-stage freezes stay). Deviations and gaps: payload enables are not built (a stage flop
+  still shifts every cycle; its payload is a don't-care without a token, and graph/clock_gate does not get a token
+  enable) — that is H, and it is why the cond_acc golden matches on <code>total</code> through LEC but not by state
+  names; the valid of a lambda argument still does not cross into the callee, nor does the valid of a field of a
+  multi-output call result; a <code>clear=</code> at a call clears only callee state (the caller-side token valids
+  follow the caller's own clear); a single-stage <code>mod</code> that instantiates a multi-stage child is still
+  whole-gated, so it freezes that child's tokens (the marker does not propagate up, since a callee may be lowered
+  after its caller); <code>timecheck=false</code> and Verilog-origin units are never retimed (every register is
+  state there); a call's <code>__valid</code> under the old legacy name-based gate of an imported callee is not
+  retimed. Side finding (pre-existing, not B): in <code>lhd sim</code> a testbench reads a memory read that forwards a
+  same-cycle write with the pre-edge values, where the emitted Verilog is combinational from the post-edge state
+  (<code>sim/cond_stage_mem_write</code> models what the simulator does).
+  <br><em>Review fixes (2026-11-28).</em> A clear is a reset, not a token (Q3): <code>split_clear</code> takes the
+  <code>__clear_sync</code> term out of a state register's enable (<code>path | clear</code>, or the din mux of an
+  async register with no enable); only the path part is retimed or token-ANDed and the clear is ORed back after the
+  token valid. Memories are state: in an activation-capable multi-stage unit every write port (<code>rdport</code> 0)
+  ANDs the <code>__valid</code> delayed to the port's cycle into its enable (<code>Token_mem_enable</code>, lane
+  vectors through <code>gate_lanes</code>); the memory reset write gate is recorded by tolg
+  (<code>reset_gate_nids_</code>, replacing the name-based <code>reset_derived</code>), skipped in the meet of the
+  write-enable And and never retimed, so a nested <code>if</code> with a later-stage inner condition over a memory
+  write now compiles. An empty register's valid flop is state whenever its payload is
+  (<code>valid_flop_payload_</code>; a <code>.[valid]</code> read driving a declared output used to make it
+  feedforward), so it homes with its payload and takes the token enable. A call's <code>__valid</code>/guard is met
+  after its data: earlier is retimed, later is the old "mixes values" time error again, and an argument-less call
+  runs at its activation's cycle. Valid chains take the consumer's clock, else the clock of the stage flop, memory
+  or call that put the late value at its cycle (<code>producer_clock</code>), else the implicit one; with none, a
+  coded <code>clock-ambiguous</code> error at the cell (no clockless flop, no spurious error with two clocks); the
+  memo key carries the clock and the reset owner. With no implicit reset a chain feeding a state register takes that
+  register's reset (and its clear), other chains the unit's single <code>Reset</code> input; with two
+  <code>Reset</code> inputs those start at 0 only. Two <code>Clear</code> inputs no longer make
+  <code>token_delay</code> report <code>clear-ambiguous</code>. A clockless array read (<code>c[i]</code> in a loop)
+  is timed by its inputs for the token pass (<code>token_tr</code>), so a loop <code>if c[i]</code> retimes like
+  <code>if c</code>. A staged tuple records one token valid (Q7). Tests: <code>sim/stage_async_clear</code>,
+  <code>sim/cond_callee_async_clear</code>, <code>sim/cond_callee_mem</code>, <code>sim/cond_callee_empty_reg</code>,
+  <code>sim/stage_if_loop</code>, <code>sim/stage_tuple_valid</code>, <code>sim/stage_token_two_resets</code>,
+  <code>sim/cond_stage_mem_nested</code>, <code>sim/cond_call_two_clocks</code>,
+  <code>errors/cond_call_late_valid</code>. Latches already take the current <code>__valid</code> in their enable.</li>
 <li><strong>C — The invalid-read check (R2) (2026-11-28).</strong>
   Hardware is unchanged; the check sits at commit points: a store into a register with a reset value, every
   output (mod/comb/pipe), and a runtime <code>assert</code> condition. All of it is in
@@ -477,6 +528,39 @@ fluid bad(a:U16, b:U16) -&gt; (p:U32) {
   <code>analyze()</code>); an anonymous <code>fluid(...) {}</code> value was already a parser error. The
   <code>clear-not-implemented</code> hint spells the flush as a named reset (<code>const any_rst = rst or flush</code>,
   <code>reset_pin=any_rst</code>) because <code>reset_pin</code> takes a name, not an expression.</li>
+</ul>
+
+<h3>Semantic cleanups</h3>
+<p>Changes to existing Pyrope semantics made while integrating the fluid rules (owner permission 2026-11-28). Each is
+also in the Pyrope reference and has a test.</p>
+<ul>
+<li><strong>B: every statement-level <code>if</code> is a token, not only one around a call.</strong> A path condition read
+  at a later stage reads its token valid there, also when the stage comes from a <code>stage[N]</code> inside the
+  <code>if</code> rather than from a call (<code>if start { stage[2] s = a; cnt += s }</code> now accumulates under
+  <code>start</code> two cycles ago). Decision Q1 named the path glue of a call; the same rule for any stage keeps one
+  meaning for "the statement runs at the stage of the values it reads". A plain if-expression keeps its select's cycle
+  (Q1). Docs: 06b-instantiation. Tests: <code>equiv/stage_if_glue</code>, <code>sim/nested_stage_if</code>,
+  <code>sim/stage_else_token</code>.</li>
+<li><strong>B: a <code>mod</code> with a value past cycle 0 is not frozen by a conditional call.</strong> A feedforward
+  <code>reg q@[N]</code> output (N &gt; 0), a <code>stage[N]</code> or a child with a latency makes a <code>mod</code>
+  multi-stage: a conditional call no longer gates its clock, and its state registers, memory writes and empty
+  register valids load under the token valid of their stage instead; a reset or clear still lands in its own cycle.
+  Docs: 06b-instantiation, 06c-pipelining. Tests: <code>sim/cond_multistage_callee</code>,
+  <code>sim/cond_callee_mem</code>, <code>sim/cond_callee_empty_reg</code>,
+  <code>sim/cond_callee_async_clear</code>.</li>
+<li><strong>B: <code>.[valid]</code> of a stage value and of a pipe/mod call result is the token valid</strong> (it read
+  <code>true</code>), a staged tuple included (one valid shared by its fields, Q7). Docs: 04-variables. Tests:
+  <code>sim/cond_pipe_valid_read</code>, <code>sim/stage_tuple_valid</code>.</li>
+<li><strong>B: the valid of an empty register homes with its payload.</strong> Its compiler-owned valid flop is state
+  whenever the payload is; before, a <code>.[valid]</code> read driving a declared output made the valid flop a
+  feedforward stage (one cycle after its payload), so <code>v = slot.[valid]</code> and <code>slot</code> disagreed
+  on their cycle (<code>late = next.[valid]</code> was <code>@[1]</code> beside <code>late_q</code> at
+  <code>@[0]</code>; both are now <code>@[0]</code>). Docs: 04-variables, 06b-instantiation. Tests:
+  <code>sim/cond_callee_empty_reg</code>; <code>sim/empty_reg_fill_drain</code>, <code>sim/empty_tuple_reg</code> and
+  <code>equiv/empty_tuple_copy</code> changed their valid output from <code>@[1]</code> to <code>@[0]</code>.</li>
+<li><strong>B: a path condition never depends on how it is indexed.</strong> <code>if c[i]</code> in a loop over array
+  lanes reads <code>c[i]</code> at the stage of the values it writes, like <code>if c</code> (it read the current
+  cycle). Docs: 06b-instantiation. Test: <code>sim/stage_if_loop</code>.</li>
 </ul>
 
 <h2>Part 2 — lhdsuite Pyrope edits (benchmark and test suite)</h2>

@@ -4236,6 +4236,14 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
       }
     }
 
+    // 3f-fluid B (R1): a multi-stage callee follows its tokens (in-flight ones
+    // complete, each state register loads under its own token valid), so the
+    // whole-callee gate, which would freeze them, applies only to a callee
+    // with no value past cycle 0 (the single-stage freeze, ruling 2026-11-25).
+    if (def->get_input_node().attr(livehd::attrs::stage_tokens).has()) {
+      continue;
+    }
+
     hhds::Pin_class guard;
     for (const auto& [pid, name] : names) {
       if (name == "__valid") {
@@ -4256,8 +4264,11 @@ int gate_activation_clocks(hhds::Graph* g, std::string_view from_pass, Clock_por
     // the root clock (and opens it for reset), so wrapping every forwarded
     // occurrence only builds redundant nested Clock_cells. A genuinely local
     // path guard is an And/Mux cone and does not reduce to this input root.
+    // A multi-stage parent is not gated itself, so its own __valid does not
+    // stop the root clock there: such a child is gated here.
     const auto [guard_root, inverted] = control_root(guard);
-    if (!inverted && !guard_root.is_invalid() && gu::is_graph_input_pin(guard_root) && gu::pin_name_of(guard_root) == "__valid") {
+    if (!inverted && !guard_root.is_invalid() && gu::is_graph_input_pin(guard_root) && gu::pin_name_of(guard_root) == "__valid"
+        && !g->get_input_node().attr(livehd::attrs::stage_tokens).has()) {
       continue;
     }
 

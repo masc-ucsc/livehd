@@ -1,0 +1,36 @@
+/*
+:name: stage_token_two_resets
+:type: simulation
+*/
+// 3f-fluid B (R1): a unit with two `Reset` inputs has no implicit reset, so
+// the token valid feeding a state register takes that register's own reset: a
+// token started while `r1` is asserted does not commit into `total` after
+// the reset, the same as with a single implicit reset (sim/stage_else_token).
+pub mod stage_token_two_resets(r1:Reset, r2:Reset, start:Bool, a:U8) -> (reg total:U16@[1]:[reset_pin=r1] = 0, reg z:U8@[1]:[reset_pin=r2] = 0) {
+  z = a
+  if start {
+    stage[1] s = a
+    wrap total = total + s
+  }
+}
+
+test stage_token_two_resets.reset_drops_token {
+  mut d = stage_token_two_resets
+  mut v1 = false
+  mut s1:U8 = 0
+  mut want:U16 = 0
+  tick 12 {
+    const r1    = clock == 0 or clock == 6
+    const start = clock == 2 or clock == 4 or clock == 6 or clock == 8
+    const a:U8  = 2 + clock
+    d.r1    = r1
+    d.r2    = clock == 0
+    d.start = start
+    d.a     = a
+    if r1 { want = 0 } elif v1 { wrap want += s1 }
+    v1 = if r1 { false } else { start }
+    s1 = a
+    step
+    assert(d.total == want, "a token started during its register's reset never commits")
+  }
+}

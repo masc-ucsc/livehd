@@ -1,0 +1,42 @@
+/*
+:name: nested_stage_if
+:type: simulation
+*/
+// 3f-fluid B (R1): an inner if on a stage-2 value inside an outer if computed
+// at stage 0. The accumulate runs at stage 2 under the outer token's valid at
+// stage 2 and the inner condition of the same token (before B the enable
+// mixed `start` of the current cycle with `r > 5` of an older token).
+pipe[2] mul(a:U8, b:U8) -> (c:U16) { c = a * b }
+pub mod nested_stage_if(start:Bool, a:U8, b:U8) -> (reg total:U32@[2] = 0) {
+  if start {
+    stage[2] r = mul(a, b)
+    if r > 5 {
+      wrap total = total + r
+    }
+  }
+}
+
+test nested_stage_if.inner_on_stage2 {
+  mut d = nested_stage_if
+  mut v1 = false
+  mut v2 = false
+  mut s1:U16 = 0
+  mut s2:U16 = 0
+  mut want:U32 = 0
+  tick 16 {
+    const rst   = clock == 0
+    const start = clock == 2 or clock == 3 or clock == 4 or clock == 9
+    const a:U8  = clock & 3
+    d.reset = rst
+    d.start = start
+    d.a     = a
+    d.b     = 3
+    if rst { want = 0 } elif v2 and s2 > 5 { wrap want += s2 }
+    s2 = s1
+    v2 = if rst { false } else { v1 }
+    s1 = a * 3
+    v1 = if rst { false } else { start }
+    step
+    assert(d.total == want, "the inner if and the outer token valid are both stage-2")
+  }
+}

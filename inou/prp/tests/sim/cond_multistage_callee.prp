@@ -1,0 +1,43 @@
+/*
+:name: cond_multistage_callee
+:type: simulation
+*/
+// 3f-fluid B (R1), callee side: a mod with a stage register, called under an
+// if. It is multi-stage, so the caller does not gate its clock (the token in
+// its stage register completes after `start` falls); its state register
+// `sum` homes at stage 1 and loads only under the valid of the token at stage
+// 1 (the caller's `start` one cycle ago, through the minted __valid).
+mod acc2(x:U8) -> (o:U16@[1]) {
+  reg sum:U16 = 0
+  stage[1] y = x
+  wrap sum = sum + y
+  o = sum
+}
+
+pub mod cond_multistage_callee(start:Bool, x:U8) -> (o:U16@[1]) {
+  o = 0
+  if start {
+    o = acc2(x)
+  }
+}
+
+test cond_multistage_callee.callee_tokens {
+  mut d = cond_multistage_callee
+  mut v1 = false
+  mut x1:U8 = 0
+  mut sum:U16 = 0
+  tick 14 {
+    const rst   = clock == 0
+    const start = clock == 2 or clock == 5 or clock == 6 or clock == 11
+    const x:U8  = 1 + (clock & 7)
+    d.reset = rst
+    d.start = start
+    d.x     = x
+    if rst { sum = 0 } elif v1 { wrap sum += x1 }
+    v1 = if rst { false } else { start }
+    x1 = x
+    step
+    const want:U16 = if v1 { sum } else { 0 }
+    assert(d.o == want, "the callee's stage-1 state loads under the stage-1 token valid")
+  }
+}

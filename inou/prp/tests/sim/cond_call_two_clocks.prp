@@ -1,0 +1,64 @@
+/*
+:name: cond_call_two_clocks
+:type: simulation
+*/
+// 3f-fluid B (R1): in a unit with two `Clock` inputs (no implicit clock) the
+// token valid of an if runs on the clock of the register or call that puts
+// the later value at its cycle: `start` is delayed on `ca` (the clock bound
+// to the pipe call) and `c` on `cb` (the clock of `t`). This used to fail
+// with a spurious `clock-ambiguous` error, or emit a clockless valid flop.
+pipe[2] mul(a:U8, b:U8) -> (c:U16) { c = a * b }
+
+mod two(ca:Clock, cb:Clock, start:Bool, a:U8, b:U8, c:Bool) -> (o:U16@[2], q:U8@[1], p:U8@[1]) {
+  o = 0
+  if start {
+    o = mul(a, b, clock=ca)
+  }
+  reg t:U8:[clock_pin=cb] = 0
+  t = a
+  q = t
+  p = 0
+  if c { p = t }
+}
+
+pub mod cond_call_two_clocks(clk:Clock, start:Bool, a:U8, b:U8, c:Bool) -> (o:U16@[2], q:U8@[1], p:U8@[1]) {
+  const gb = Clock(clock_pin=clk, enable=true)
+  const r  = two(ca=clk, cb=gb, start=start, a=a, b=b, c=c)
+  o = r.o
+  q = r.q
+  p = r.p
+}
+
+test cond_call_two_clocks.tokens_on_their_clocks {
+  mut d = cond_call_two_clocks
+  mut s1 = false
+  mut s2 = false
+  mut m1:U16 = 0
+  mut m2:U16 = 0
+  mut c1 = false
+  mut a1:U8 = 0
+  tick 10 {
+    const start = clock == 1 or clock == 2 or clock == 6
+    const c     = clock == 3 or clock == 4
+    const a:U8  = 2 + clock
+    const b:U8  = 3
+    d.start = start
+    d.c     = c
+    d.a     = a
+    d.b     = b
+    s2 = s1
+    m2 = m1
+    s1 = start
+    m1 = a * b
+    c1 = c
+    a1 = a
+    step
+    if clock >= 2 {
+      const wo:U16 = if s2 { m2 } else { 0 }
+      assert(d.o == wo, "the call's token valid is delayed on its clock")
+      const wp:U8 = if c1 { a1 } else { 0 }
+      assert(d.q == a1, "t lands one cycle later")
+      assert(d.p == wp, "the if's token valid is delayed on t's clock")
+    }
+  }
+}
