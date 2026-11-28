@@ -16,7 +16,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <unistd.h>  // getpid -- the self-check scratch dir
+#include <unistd.h>  // getpid -- the self-check scratch dir's fallback name
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -132,10 +132,18 @@ std::string recompile_error(const std::vector<std::string>& files) {
   if (files.empty() || !std::filesystem::exists(lhd, ec)) {
     return {};
   }
-  static std::atomic<int> seq{0};
-  const auto dir = std::filesystem::temp_directory_path(ec) / std::format("lhd_prp_selfcheck_{}_{}", ::getpid(), seq++);
-  std::filesystem::remove_all(dir, ec);
-  std::filesystem::create_directories(dir, ec);
+  // A fresh, unique scratch dir (mkdtemp). Naming it by pid collided: sandboxed test
+  // processes get the same small pids, so parallel tests sharing a TMPDIR wrote into one dir.
+  std::string tmpl = (std::filesystem::temp_directory_path(ec) / "lhd_prp_selfcheck_XXXXXX").string();
+  std::filesystem::path dir;
+  if (::mkdtemp(tmpl.data()) != nullptr) {
+    dir = tmpl;
+  } else {  // no writable temp dir: the previous name, so the failure shows as before
+    static std::atomic<int> seq{0};
+    dir = std::filesystem::temp_directory_path(ec) / std::format("lhd_prp_selfcheck_{}_{}", ::getpid(), seq++);
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir, ec);
+  }
   const auto  diag = (dir / "diag.jsonl").string();
   std::string cmd  = shell_quote(lhd) + " compile";
   for (const auto& f : files) {
