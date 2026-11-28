@@ -137,7 +137,17 @@ information.
   when the heuristic mislabels an input; the asserted level follows the flop's
   `negreset`, or an `_n`/`_ni` suffix for a name-detected input). The verdict
   detail line reports the resolved phase and warns `no primary reset input
-  found` when nothing was detected.
+  found` when nothing was detected. A name-detected input (and an explicit one
+  without `:lo`/`:hi`) takes the level its reset LOGIC states when every
+  top-level flop `reset_pin` and memory `reset` it reaches agrees on one
+  (`reset_input_polarity`: NOT and `== 0` invert, AND/OR, a reduce-OR, a bit
+  select and a mux's data arms keep the level; anything else, a mux select
+  included, leaves the name's level). `negedge rst_v[1]` and
+  `wire rst_n = scan ? 1 : rst_a` are therefore active low. By name both read
+  active high, so the prologue drove the reset's inactive level and the window
+  held it asserted (`equiv/lec/reset_polarity_structure*`). Structure never
+  adds a reset input: `scan` above stays free, so the prologue cannot force
+  that reset.
 - **auto — managed portfolio** (`formal.engine=auto`): sequential designs
   race `bmc:internal,bmc:lazy,ind:internal`, plus `bmc:intblast` when
   `formal.lec.int_blast` is enabled. Each arm encodes in its own forked process.

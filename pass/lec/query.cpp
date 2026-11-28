@@ -64,6 +64,121 @@ namespace {
 // and an attempt that outgrows memory is caught and reported (TIMEOUT-memory)
 // -- see out_of_memory_detail and child_death_cause.
 
+// The level at which a top input asserts the resets it reaches, read from the
+// reset logic itself: bit 0 set = it asserts a reset when HIGH, bit 1 set = when
+// LOW. The walk starts at every top-level Flop `reset_pin` (asserted high, or
+// low under `negreset`) and Memory `reset` (always asserted high: tolg puts a
+// NOT in front of an active-low one) and goes back through the operators whose
+// effect on the asserted level does not depend on the other operands: NOT and
+// an equality with zero invert it; AND, OR, a reduce-OR, a bit select
+// (Get_mask, a constant SRA, Sext) and a mux's data arms keep it. A reset whose
+// logic holds anything else (a mux select, XOR, a compare, state, an
+// instance, or more than kResetConeBudget cells) says nothing about any input.
+//
+// Only used to correct the name heuristic below. Without it a bit-selected or
+// derived reset gets the polarity its NAME suggests: `negedge rst_v[1]` and
+// `wire rst_n = scan ? 1 : rst_a` both read as active-high (`rst_v`, `rst_a`),
+// so the prologue drove the reset's INACTIVE level and the checked window held
+// it asserted, where every write is blocked.
+static absl::flat_hash_map<std::string, uint8_t> reset_input_polarity(std::initializer_list<hhds::Graph*> designs) {
+  constexpr int                             kResetConeBudget = 64;
+  absl::flat_hash_map<std::string, uint8_t> pol;
+  for (auto* g : designs) {
+    for (auto node : g->body().nodes(hhds::Node_order::forward)) {
+      const auto op = gu::type_op_of(node);
+      if (op != Ntype_op::Flop && op != Ntype_op::Memory) {
+        continue;
+      }
+      const auto rst = gu::get_driver_of_sink_name(node, op == Ntype_op::Memory ? "reset" : "reset_pin");
+      if (rst.is_invalid() || rst.is_const()) {
+        continue;
+      }
+      bool low = false;
+      if (op == Ntype_op::Flop) {
+        if (auto neg = gu::get_driver_of_sink_name(node, "negreset"); !neg.is_invalid()) {
+          if (!neg.is_const()) {
+            continue;
+          }
+          low = !neg.is_known_false();
+        }
+      }
+      absl::flat_hash_map<std::string, uint8_t>     found;
+      std::vector<std::pair<hhds::Pin_class, bool>> todo{
+          {rst, low}
+      };
+      bool ok     = true;
+      int  budget = kResetConeBudget;
+      while (ok && !todo.empty()) {
+        const auto [pin, inv] = todo.back();
+        todo.pop_back();
+        if (pin.is_const()) {
+          continue;
+        }
+        if (--budget < 0) {
+          ok = false;
+          break;
+        }
+        if (gu::is_graph_input_pin(pin)) {
+          found[std::string(gu::pin_name_of(pin))] |= inv ? uint8_t{2} : uint8_t{1};
+          continue;
+        }
+        const auto drv      = pin.get_master_node();
+        const auto operands = gu::inp_sink_drivers(drv);
+        switch (gu::type_op_of(drv)) {
+          case Ntype_op::Not:
+          case Ntype_op::And:
+          case Ntype_op::Or:
+          case Ntype_op::Ror:
+            for (const auto& o : operands) {
+              todo.emplace_back(o.driver, gu::type_op_of(drv) == Ntype_op::Not ? !inv : inv);
+            }
+            break;
+          case Ntype_op::Get_mask:
+          case Ntype_op::Sext:
+          case Ntype_op::SRA:
+            // The value is operand 0; the bit positions must be constants.
+            for (const auto& o : operands) {
+              if (o.get_port_id() == 0) {
+                todo.emplace_back(o.driver, inv);
+              } else if (!o.driver.is_const()) {
+                ok = false;
+              }
+            }
+            break;
+          case Ntype_op::EQ:
+            if (operands.size() == 2 && operands[0].driver.is_const() != operands[1].driver.is_const()) {
+              const auto& k = operands[0].driver.is_const() ? operands[0] : operands[1];
+              const auto& v = operands[0].driver.is_const() ? operands[1] : operands[0];
+              if (k.driver.is_known_false()) {
+                todo.emplace_back(v.driver, !inv);
+                break;
+              }
+            }
+            ok = false;
+            break;
+          case Ntype_op::Mux:
+            for (const auto& o : operands) {
+              if (o.get_port_id() != 0) {
+                todo.emplace_back(o.driver, inv);
+              } else if (!o.driver.is_const()) {
+                ok = false;  // the select picks which arm: its polarity is not fixed
+              }
+            }
+            break;
+          default: ok = false; break;
+        }
+      }
+      if (!ok) {
+        continue;
+      }
+      for (const auto& [name, bits] : found) {
+        pol[name] |= bits;
+      }
+    }
+  }
+  return pol;
+}
+
 // Explicit reset inputs override structural detection on every design. Only a
 // reset driven by the selected graph's own input can be controlled by the harness.
 static Io_name_map<bool> detect_resets(const Lec_options& opts, const auto& ins, std::initializer_list<hhds::Graph*> designs) {
@@ -71,6 +186,17 @@ static Io_name_map<bool> detect_resets(const Lec_options& opts, const auto& ins,
   if (opts.phase != "just_reset" && opts.phase != "after_reset") {
     return reset_negset;
   }
+  // A polarity guessed from a name gives way to the one the reset logic states
+  // (reset_input_polarity), when every reset the input reaches agrees on it.
+  std::optional<absl::flat_hash_map<std::string, uint8_t>> structural;
+  auto                                                     correct_by_structure = [&](std::string_view name, bool& low) {
+    if (!structural) {
+      structural = reset_input_polarity(designs);
+    }
+    if (auto it = structural->find(name); it != structural->end() && (it->second == 1 || it->second == 2)) {
+      low = it->second == 2;
+    }
+  };
   if (!opts.reset.empty()) {
     std::vector<std::string> tokens;
     str_tools::append_csv_names(tokens, opts.reset);
@@ -80,6 +206,7 @@ static Io_name_map<bool> detect_resets(const Lec_options& opts, const auto& ins,
       bool       low   = false;
       if (colon == std::string::npos) {
         (void)str_tools::reset_name_polarity(name, low);
+        correct_by_structure(name, low);
       } else {
         const auto polarity = tok.substr(colon + 1);
         low                 = polarity == "lo" || polarity == "low" || polarity == "n" || polarity == "0";
@@ -113,6 +240,7 @@ static Io_name_map<bool> detect_resets(const Lec_options& opts, const auto& ins,
   for (const auto& [name, info] : ins) {
     bool low = false;
     if (!reset_negset.contains(name) && str_tools::reset_name_polarity(name, low)) {
+      correct_by_structure(name, low);
       reset_negset[name] = low;
     }
   }
