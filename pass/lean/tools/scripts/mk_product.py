@@ -6,14 +6,18 @@
 <d0.v> and <d1.v> are the two designs' bound netlists (one flat module each, with its observers,
 as the certificates were exported from). The product `prod` holds both:
 - every implementation (D1) input is a product input of the same name; D1 gets all of them;
-- D0 gets, for the channel's `resp:` inputs, the slot's `resp:` words (in order), every other D0
-  input 0, and its clock: `clk_i` when `maxstall` is 0, otherwise `clk_i` gated by the slot
-  (D0 steps exactly when the slot fires: the .refmap's own stall choice), through a clock gate
-  whose enable latch is open while the clock is low (the glitch-free gate single_edge retimes);
-- output `ok`: in a step where the slot fires, every observed pair is equal (the slot's word, a
-  slice of a D1 port read as 0 unless its guard bit is set, against the channel's D0 output); in a
-  step where it does not, no `xfer` formula holds; and no more than `maxstall` periods in a row
-  without a step;
+- D0 gets the judge's input vector for an event (`specIn`, HDLProof/Check/RefMap.lean): for the
+  channel's `resp:` inputs, the slot's `resp:` words (in order); for its `sel:` inputs, their
+  constants, cut to the input's width (a `resp:` input keeps its word, and the first `sel:` of an
+  input counts); every other D0 input 0; and its clock: `clk_i` when `maxstall` is 0, otherwise
+  `clk_i` gated by the slot (D0 steps exactly when the slot fires: the .refmap's own stall
+  choice), through a clock gate whose enable latch is open while the clock is low (the
+  glitch-free gate single_edge retimes);
+- output `ok`: in a step where the slot fires, D0 allows the event (its `allow:` output is nonzero,
+  or zero for `allow:!<out>`, read on those inputs as the judge reads it) and every observed pair
+  is equal (the slot's word, a slice of a D1 port read as 0 unless its guard bit is set, against
+  the channel's D0 output); in a step where it does not, no `xfer` formula holds; and no more than
+  `maxstall` periods in a row without a step;
 - output `env_ok`: D1's `asm` output, and, with `period 2`, the real clock's input timing: in a
   step of phase 0 (a rising-edge step) after the first period, every input equals its value of the
   step before (inputs change only between a rising-edge step and the falling-edge step after it).
@@ -37,13 +41,15 @@ judge decides which.
 
   mk_product.py --dump <file.refmap> <d0.v> <d1.v> [<d0 top> <d1 top>]
 
-prints the contract as this script reads it (the chan's response inputs and observed outputs, the
-slot, every xfer, maxstall, period, asm) in the canonical form of
+prints the contract as this script reads it (the chan's allow output, its sel constants as the
+product applies them, its response inputs and observed outputs, the slot, every xfer, maxstall,
+period, asm) in the canonical form of
 `pass/lean/tools/tests/refmap_contract_dump.lean`, which prints the judge's reading of the same
 file (`HDLProof.Kit.RefMapFile.buildJudge`); judge_selftest.sh compares the two on its contracts.
 The grammar is the judge's: a Boolean is `!`, `&`, `|` and parentheses over atoms `<port>`,
 `<port>==<n>`, `1`, `0` (`|` binds loosest); a word is `<port>[<lo>:<len>]?<port>.<bit>`, the
-slice and the guard optional.
+slice and the guard optional; a number is Lean's `String.toNat?` (`toInt?` for a `sel:` value: a
+leading `-`), digits with single `_` between them.
 """
 import re, sys
 
@@ -75,7 +81,14 @@ def lst(args, k):
 
 
 def nat(s):
-    return int(s) if re.fullmatch(r'[0-9]+', s) else None
+    """Lean's `String.toNat?`: decimal digits, single `_` separators between them."""
+    return int(s.replace('_', '')) if re.fullmatch(r'[0-9]+(_[0-9]+)*', s) else None
+
+
+def integer(s):
+    """Lean's `String.toInt?`: `toNat?` with an optional leading `-`."""
+    v = nat(s[1:] if s.startswith('-') else s)
+    return None if v is None else (-v if s.startswith('-') else v)
 
 
 # ---- the contract, parsed as the judge parses it (HDLProof/Kit/RefMapFile.lean)
@@ -194,6 +207,21 @@ class Contract:
         self.chan = ch[0]
         if sl[0] != self.chan:
             fail(f'slot: no channel {sl[0]!r}')
+        al = arg(ch[1:], 'allow')
+        if al is None:
+            fail(f'chan {self.chan}: no allow:')
+        # (spec output, nonzero): the event is allowed when the output is nonzero (zero with `!`)
+        self.allow = (al[1:], False) if al.startswith('!') else (al, True)
+        # (spec input, value) in file order; `sel_of` applies them as the judge does
+        self.sel = []
+        for t in lst(ch[1:], 'sel'):
+            iv = t.split('=')
+            if len(iv) != 2:
+                fail(f'chan {self.chan}: sel:<input>=<value>,...')
+            v = integer(iv[1])
+            if v is None:
+                fail(f'chan {self.chan}: bad value {iv[1]!r}')
+            self.sel.append((iv[0], v))
         self.resp_in, self.obs0 = lst(ch[1:], 'resp'), lst(ch[1:], 'obs')
         self.kind = parse_bool(sl[1])
         self.resp = [parse_port(t) for t in lst(sl[2:], 'resp')]
@@ -214,6 +242,19 @@ class Contract:
         self.late = (any(late(p) for p in ports_of_bool(self.kind)) or any(late(p) for p in self.resp)
                      or any(late(w[0]) or (w[3] is not None and late(w[3][0])) for w in self.obs)
                      or any(late(p) for x in self.xfer for p in ports_of_bool(x)))
+
+
+def sel_of(C, in0):
+    """The D0 inputs an event sets to a constant, {input: value}, as the judge's `specIn` sets them
+    (`inVal`): a `resp:` input takes its response word instead, the first `sel:` of an input
+    counts, and the value is cut to the input's width (`mk_bv`)."""
+    out = {}
+    for (n, v) in C.sel:
+        if n not in in0:
+            fail(f'chan {C.chan}: no spec input {n!r}')
+        if n not in C.resp_in and n not in out:
+            out[n] = v % (1 << in0[n])
+    return out
 
 
 def ports_of_bool(e):
@@ -259,13 +300,16 @@ def dump(C, P, in0, out0):
         assert d in in0, f'no spec input {d}'
     for o in C.obs0:
         assert o in out0, f'no spec output {o}'
+    assert C.allow[0] in out0, f'no spec output {C.allow[0]}'
+    sel = sel_of(C, in0)
     for p in C.resp:
         width(p)
     for p in ports_of_bool(C.kind) + [p for x in C.xfer for p in ports_of_bool(x)]:
         width(p)
     if C.asm is not None:
         assert C.asm[0] in P.outs, f'no implementation output {C.asm[0]}'
-    print(f'chan {C.chan} resp={",".join(C.resp_in)} obs={",".join(C.obs0)}')
+    print(f'chan {C.chan} allow={"" if C.allow[1] else "!"}{C.allow[0]} '
+          f'sel={",".join(f"{n}={sel[n]}" for n in sorted(sel))} resp={",".join(C.resp_in)} obs={",".join(C.obs0)}')
     print(f'slot {C.chan} kind={canon_bool(C.kind)} resp={",".join(canon_port(p) for p in C.resp)} '
           f'obs={";".join(word(w) for w in C.obs)}')
     for x in C.xfer:
@@ -379,6 +423,9 @@ def main(refmap, d0p, d1p, outp, top0='uc_b03', top1='uc_b03', show=False):
     resp_in, resp_w = C.resp_in, C.resp
     assert len(resp_in) == len(resp_w), 'chan resp: and slot resp: differ in length'
     d0_in = {n: f"{w}'d0" for n, w in in0.items()}
+    for di, v in sel_of(C, in0).items():
+        assert di != clk, f'sel: {di} is the clock'
+        d0_in[di] = f"{in0[di]}'d{v}"
     for di, p in zip(resp_in, resp_w):
         assert di in in0, f'no spec input {di}'
         d0_in[di] = port_expr(p, PX)[0]
@@ -429,14 +476,17 @@ def main(refmap, d0p, d1p, outp, top0='uc_b03', top1='uc_b03', show=False):
         T.append(f'  wire eq_{i} = ({v}) == ({max(ln, out0[o0])}\'d0 | d0_{o0});')
         eqs.append(f'eq_{i}')
     T.append(f'  wire all_eq = {" && ".join(eqs) if eqs else "1" + chr(39) + "b1"};')
+    ao, anz = C.allow
+    assert ao in out0, f'no spec output {ao}'
+    T.append(f'  wire allowed = {"" if anz else "!"}(|d0_{ao});  // D0 allows the event (allow:)')
     T.append(f'  wire any_xfer = {xf};')
     T.append('  reg [15:0] holds = 16\'d0;  // periods in a row without a D0 step')
     if late:
         T.append(f'  always @(posedge {clk}) if (started) holds <= fire ? 16\'d0 : holds + 16\'d1;')
-        T.append(f'  assign ok = !started || ((fire ? all_eq : !any_xfer) && (holds <= 16\'d{R}));')
+        T.append(f'  assign ok = !started || ((fire ? allowed && all_eq : !any_xfer) && (holds <= 16\'d{R}));')
     else:
         T.append(f'  always @(posedge {clk}) holds <= fire ? 16\'d0 : holds + 16\'d1;')
-        T.append(f'  assign ok = (fire ? all_eq : !any_xfer) && (holds <= 16\'d{R});')
+        T.append(f'  assign ok = (fire ? allowed && all_eq : !any_xfer) && (holds <= 16\'d{R});')
     if asm is not None:
         assert asm[0] in outs, f'no implementation output {asm[0]}'
     env = [(f'd1_{asm[0]}' if asm[1] else f'!d1_{asm[0]}') if asm else "1'b1"]

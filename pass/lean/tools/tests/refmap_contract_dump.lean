@@ -1,7 +1,9 @@
 /-
 `refmap_contract_dump <file.refmap>...`: the judge's reading of each file's contract
 (`HDLProof.Kit.buildJudge`, the parser `sym_refmap` uses), in a canonical form, one item per
-line after a `== <file>` line: the chan's response inputs and observed outputs, the slot (its
+line after a `== <file>` line: the chan's allow output, the constants its `sel:` gives the spec
+inputs of an event (from the judge's own input vector, `specIn`: the value cut to the input's
+width, a response input left out, by input name), its response inputs and observed outputs, the slot (its
 firing formula as a prefix term, its response ports, its observed words with the slice and the
 guard resolved), every `xfer`, `maxstall`, `period`, `asm`. `scripts/mk_product.py --dump` prints
 the product's reading of the same file in the same form; `judge_selftest.sh` compares the two, so
@@ -49,7 +51,14 @@ def main (args : List String) : IO UInt32 := do
       let cn := ((lines.find? (·.key == "chan")).bind (·.args.head?)).getD "?"
       let inS (k : Nat) : String := (NS.inW.getD k ("?", 0)).1
       let outS (o : Nat) : String := (NS.outW.getD o ("?", 0)).1
-      IO.println s!"chan {cn} resp={",".intercalate (J.chan.respIn.map inS)} obs={",".intercalate (J.chan.obsOut.map outS)}"
+      -- the sel constants as the judge applies them: its input vector for an event (response
+      -- words 0) at each input a `sel:` names and no `resp:` does
+      let ev := specIn J.specInW J.chan []
+      let selKs := ((J.chan.sel.map (·.1)).eraseDups.filter fun k => !J.chan.respIn.contains k)
+      let sel := (selKs.map fun k => (inS k, bv_uint (ev.getD k default))).toArray.qsort (fun a b => a.1 < b.1)
+      let allow := (if J.chan.allow.nz then "" else "!") ++ outS J.chan.allow.out
+      IO.println s!"chan {cn} allow={allow} sel={",".intercalate (sel.toList.map fun (n, v) => s!"{n}={v}")} \
+        resp={",".intercalate (J.chan.respIn.map inS)} obs={",".intercalate (J.chan.obsOut.map outS)}"
       IO.println s!"slot {cn} kind={canonBit NI J.slot.kind} resp={",".intercalate (J.slot.resp.map (canonPort NI))} obs={";".intercalate (J.slot.obs.map (canonWord NI))}"
       for x in J.xfer do IO.println s!"xfer {canonBit NI x}"
       IO.println s!"maxstall {J.maxStall}"

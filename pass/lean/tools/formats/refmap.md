@@ -90,6 +90,15 @@ uses (`HDLProof/Kit/RefMapFile.lean`); `mk_product.py --dump` prints how the pro
 and `tests/refmap_contract_dump.lean` how the judge does, and `tests/judge_selftest.sh` checks that
 the two agree on its contracts.
 
+Both give the chan's `sel:` and `allow:` one meaning. An event of D0 (a step of the judge's
+alignment, a firing slot of the product) takes the spec input vector of the refinement (`specIn`):
+each `resp:` input its response word, each `sel:` input its constant cut to the input's width (a
+`resp:` input keeps its word; the first `sel:` of an input counts), every other input 0. The event
+must be allowed: the `allow:` output, read on D0 with those inputs, is nonzero (zero for
+`allow:!<out>`). The judge drops a candidate whose step is not allowed (`D0 does not allow the
+event`); the product wires the constants to D0's inputs and makes `ok` fail in a step where the
+slot fires and D0 does not allow it.
+
 | directive | meaning |
 |---|---|
 | `xfer <bool>` | an implementation transfer (repeatable): the spec may not hold (stutter) in a step where one is true |

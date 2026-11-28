@@ -46,6 +46,16 @@ set -euo pipefail
 #                                           trace's end (random inputs keeping asm): VALUE
 #                                           DIFFERENCE (the trace alone cannot tell it from a delay)
 #     product, @next with period 2          refused
+#   selS / selG / selB  a channel with a real sel: and a non-constant allow: (allow:!lock): selS
+#                 (D0) adds x when op = 1 (sel:op=1) and subtracts it when op = 0, and locks the
+#                 channel (lock, allow:!lock) after a word with bit 7 set; selG (a right D1) adds
+#                 x with bit 7 cleared and presents that word (resp:out:xm); selB presents x
+#                 whole, so its words match but D0 stops allowing them (a bug only allow: sees)
+#     random runs, selG / selB              MATCH FOUND / NO MATCH (D0 does not allow the event)
+#     product search, selG                  NO COUNTEREXAMPLE UP TO k (D0 gets op = 1)
+#     product search, selB                  COUNTEREXAMPLE at cycle m, its trace -> judge NO MATCH
+#                                           at step m (not allowed), and the same trace on selG
+#                                           -> MATCH FOUND
 #   options                                 sim:ir with check:7 (MATCH FOUND, the cross-check
 #                                           named; NO MATCH), a seed and label: (the report and
 #                                           the run's trace named), certificates with memories
@@ -56,7 +66,10 @@ set -euo pipefail
 #   exit codes                              every verdict comes with its own exit code
 #   one contract                            the judge (Kit/RefMapFile) and mk_product.py read every
 #                                           contract here, and one with every corner of the
-#                                           grammar, identically (both print a canonical form)
+#                                           grammar, identically (both print a canonical form,
+#                                           with allow: and the sel: constants as applied); one
+#                                           more for sel:'s corners (a negative value, an input
+#                                           named twice, a response input, `_` in a number)
 #
 # The judge's default route is vc (fp for a certificate with memories); two cases also run on fp.
 # SYM_NAT=<dir with native sym_refmap and sym_verify> uses them; otherwise the drivers run
@@ -192,7 +205,36 @@ module ramS(clk, we, wa, wd, ra, ok, rd_o);
 endmodule
 EOF
 sed 's/module ramS/module ramB/; s/m\[wa\] <= wd;/m[wa] <= wd + {7'"'"'d0, wd[0] \& wd[1]};/' "$OUT/ramS.v" > "$OUT/ramB.v"
-for d in accS acc2 acc2b pv0 pv1 pv1b rS rD rDb ramS ramB; do cert "$d" "$d" "$OUT/$d.v"; done
+# a channel whose sel: and allow: matter: D0 adds x only when op = 1 (the channel's sel:op=1), and
+# stops allowing events (allow:!lock) once a word with bit 7 set was taken; selG presents its
+# words with bit 7 cleared (resp:out:xm), selB presents them whole: the same sums, so only allow:
+# tells them apart
+cat > "$OUT/selS.v" <<'EOF'
+module selS(clk, op, x, lock, acc_o);
+  input clk; input op; input [7:0] x; output lock; output [7:0] acc_o;
+  reg [7:0] acc;
+  reg seen;
+  always @(posedge clk) begin
+    acc <= op ? acc + x : acc - x;
+    if (x[7]) seen <= 1'b1;
+  end
+  assign lock = seen;
+  assign acc_o = acc;
+endmodule
+EOF
+for v in selG selB; do
+  xm='{1'"'"'b0, x[6:0]}'; [[ $v = selB ]] && xm='x'
+  cat > "$OUT/$v.v" <<EOF
+module $v(clk, x, xm, acc_o);
+  input clk; input [7:0] x; output [7:0] xm; output [7:0] acc_o;
+  reg [7:0] acc;
+  assign xm = $xm;
+  always @(posedge clk) acc <= acc + xm;
+  assign acc_o = acc;
+endmodule
+EOF
+done
+for d in accS acc2 acc2b pv0 pv1 pv1b rS rD rDb ramS ramB selS selG selB; do cert "$d" "$d" "$OUT/$d.v"; done
 # the falling-edge capture makes pv* two slots per clock: single_edge then adds its 1-bit phase
 # divider, the flop `single_edge_phase` (created only when P > 1), which the certificate's
 # _io.json lists; accS (one edge, P = 1) gets none
@@ -241,6 +283,15 @@ for v in ramS ramB; do
   printf '%s\n' "impl ${v}_lean/$v.dcert" "spec ramS_lean/ramS.dcert" "chan step allow:ok resp:we,wa,wd,ra obs:rd_o" \
     "slot step 1 resp:in:we,in:wa,in:wd,in:ra obs:out:rd_o" "maxstall 0" > "$OUT/m_$v.refmap"
 done
+for v in selG selB; do
+  printf '%s\n' "impl ${v}_lean/$v.dcert" "spec selS_lean/selS.dcert" "chan add allow:!lock sel:op=1 resp:x obs:acc_o" \
+    "slot add 1 resp:out:xm obs:out:acc_o" "maxstall 0" > "$OUT/sel_$v.refmap"
+done
+# sel:'s corners, read only (op=-1 is 1 on the 1-bit op; op=0 after it does not count; x takes its
+# response word; 1_0 is ten to both parsers)
+printf '%s\n' "impl selG_lean/selG.dcert" "spec selS_lean/selS.dcert" \
+  "chan add allow:!lock sel:op=-1,op=0,x=1_0 resp:x obs:acc_o" "slot add 1 resp:out:xm obs:out:acc_o" \
+  "maxstall 1_0" > "$OUT/sel_corner.refmap"
 
 drv() { # <driver> args...
   local d=$1; shift
@@ -260,7 +311,8 @@ contracts=()
 : > "$OUT/contracts_py.txt"
 for e in acc2:accS:acc2 acc2b:accS:acc2b acc2_r0:accS:acc2 acc2_slot:accS:acc2 pv1:pv0:pv1 pv1b:pv0:pv1b \
          r_same:rS:rD r_late:rS:rD rb_late:rS:rDb r_lint:rS:rD r_lint2:rS:rD r_env:rS:rD r_same_env:rS:rD \
-         r_dead:rS:rD r_blind:rS:rD r_quiet:rS:rD r_slice:rS:rD m_ramS:ramS:ramS m_ramB:ramS:ramB grammar:rS:rD; do
+         r_dead:rS:rD r_blind:rS:rD r_quiet:rS:rD r_slice:rS:rD m_ramS:ramS:ramS m_ramB:ramS:ramB grammar:rS:rD \
+         sel_selG:selS:selG sel_selB:selS:selB sel_corner:selS:selG; do
   IFS=: read -r rm d0 d1 <<< "$e"
   contracts+=("$OUT/$rm.refmap")
   echo "== $OUT/$rm.refmap" >> "$OUT/contracts_py.txt"
@@ -273,7 +325,13 @@ canon() { grep -E '^(== |chan |slot |xfer |maxstall |period |asm )' "$1"; }
 diff <(canon "$OUT/contracts_lean.txt") <(canon "$OUT/contracts_py.txt") > "$OUT/contracts.diff" \
   && [[ $(canon "$OUT/contracts_lean.txt" | grep -c '^slot ') == "${#contracts[@]}" ]] \
   || { head -20 "$OUT/contracts.diff"; echo "FAIL: the judge and mk_product.py read a contract differently"; exit 1; }
-echo "ok: the judge and mk_product.py read the ${#contracts[@]} contracts identically"
+# both read allow: and apply sel: as the judge does (the corners: op=-1 is 1, the second op and the
+# response input x drop out, 1_0 is 10)
+sed -n '/sel_corner.refmap$/,$p' "$OUT/contracts_lean.txt" > "$OUT/contracts_corner.txt"
+grep -qx 'chan add allow=!lock sel=op=1 resp=x obs=acc_o' "$OUT/contracts_corner.txt" \
+  && grep -qx 'maxstall 10' "$OUT/contracts_corner.txt" \
+  || { cat "$OUT/contracts_corner.txt"; echo "FAIL: sel:'s corners are not read as the judge applies them"; exit 1; }
+echo "ok: the judge and mk_product.py read the ${#contracts[@]} contracts identically (allow: and sel: included)"
 N=0
 rc_of() { # the exit code a judge or product-search verdict promises (sym_refmap.lean, sym_verify.lean)
   case "$1" in
@@ -434,6 +492,29 @@ has "NO MATCH at step $((m - 1))" "the product's counterexample at cycle $m is t
 has "D1.s transaction #[0-9]+ \\(step [0-9]+\\) differs: out:y@next" "the @next product's counterexample shows the payload that differs"
 has 'the trace ends at step [0-9]+: the classification reads on to step [0-9]+, past it with random inputs' "a short trace is re-read past its end"
 has 'CLASS: VALUE DIFFERENCE' "past the trace's end, the skew is told apart from a delay"
+# sel: and allow: in the product: D0 gets op = 1, and ok fails where D0 does not allow the event,
+# exactly where the judge says NO MATCH (maxstall 0 and a slot that always fires: one alignment)
+judge "MATCH FOUND" sel_selG  random:40,8
+judge "NO MATCH"    sel_selB  random:40,8
+# why the last candidate fails is in the run's report
+not_allowed() { # <what>: the last judge run's report says D0 does not allow the step
+  grep -q 'candidate 0: step: D0 does not allow the event' "$OUT/jw_$N/judge.txt" \
+    || { sed -n '/last candidates/,/^CLASS/p' "$OUT/jw_$N/judge.txt"; echo "FAIL: $1"; exit 1; }
+  echo "ok:   $1"
+}
+not_allowed "selB's words match, but D0 does not allow them"
+product prod_sel_g sel_selG selS selG 2,4,8 "NO COUNTEREXAMPLE UP TO"
+grep -q "\.op(1'd1)" "$OUT/prod_sel_g.sv" && grep -q 'wire allowed = !(|d0_lock);' "$OUT/prod_sel_g.sv" \
+  || { grep -n 'u_d0\|allowed' "$OUT/prod_sel_g.sv"; echo "FAIL: the product does not apply sel: and allow:"; exit 1; }
+product prod_sel_b sel_selB selS selB 2,4,8 "COUNTEREXAMPLE"
+m=$(grep -o 'fails the property at cycle [0-9]*' "$OUT/prod_sel_b.search.log" | tail -1 | grep -o '[0-9]*$' || true)
+[[ -n "$m" ]] || { tail -4 "$OUT/prod_sel_b.search.log"; echo "FAIL: no counterexample cycle"; exit 1; }
+SELTSV=$(ls "$OUT"/prod_sel_b_sw2/*cex_inputs.tsv | head -1)
+judge "NO MATCH" sel_selB "trace:$SELTSV"
+has "NO MATCH at step $m:" "the product's counterexample at cycle $m is the judge's NO MATCH at step $m"
+not_allowed "the product's counterexample is an event D0 does not allow"
+judge "MATCH FOUND" sel_selG "trace:$SELTSV"
+echo "ok:   the same run on selG matches: the product's counterexample is the judge's NO MATCH only"
 printf '%s\n' "impl pv1b_lean/pv1b.dcert" "spec pv0_lean/pv0.dcert" "chan step allow:ok resp:x obs:dly_o" \
   "slot step 1 resp:in:x obs:out:y@next" "maxstall 0" "period 2" > "$OUT/pv_next.refmap"
 if "$PY" "$ROOT/pass/lean/tools/scripts/mk_product.py" "$OUT/pv_next.refmap" "$OUT/pv0.v" "$OUT/pv1b.v" \
