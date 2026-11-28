@@ -363,6 +363,24 @@ sh_test(
     env_inherit = ["PATH"],
 )
 
+# The reader's lowering of an asynchronous memory reset is the hand-written
+# Pyrope of the same memory. Per form (an input, active high, a bit select, a
+# derived reset, an element list, nested loops): the memory declaration, the
+# certificate's memory records, flops and outputs, and the LEC verdict of each
+# side against its own emitted Verilog agree.
+sh_test(
+    name = "slang_async_reset_memory_align",
+    srcs = ["tests/async_reset_memory_align_test.sh"],
+    data = glob(["tests/async_reset_memory_align/*"]) + [
+        "tests/async_reset_memory_align.py",
+        "//lhd",
+        "//ware:cgen_memory_rtl",
+    ],
+    # python3 for the declaration and certificate comparisons.
+    env_inherit = ["PATH"],
+    tags = ["cpu:4"],
+)
+
 # `initial-ignored` fires only for what the initial-block harvest dropped, and
 # names it: fully harvested blocks are silent.
 sh_test(

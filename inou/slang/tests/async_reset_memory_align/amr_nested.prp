@@ -1,0 +1,10 @@
+// Hand-written Pyrope of amr_nested.v: a two-dimensional register array; its
+// initializer is the reset contents, row by row.
+pub mod amr_nested::[timecheck=false](clk:Clock, rst_n:U1, we:U1, wi:U1, wj:U2, wd:U8, ri:U1, rj:U2) -> (rd:U8@[], all:U64@[]) {
+  reg m:[2][4]U8:[ordering="old", reset_pin=rst_n, async=true, negreset=true] = ((1, 2, 3, 4), (17, 18, 19, 20))
+  if we != 0 {
+    m[wi][wj] = wd
+  }
+  rd = m[ri][rj]
+  all = (m[1][3] << 56) | (m[1][2] << 48) | (m[1][1] << 40) | (m[1][0] << 32) | (m[0][3] << 24) | (m[0][2] << 16) | (m[0][1] << 8) | m[0][0]
+}
