@@ -32,8 +32,10 @@ simulation, proof and placement workflows, see the [LiveHD skill](../livehd/SKIL
   resets bind by TYPE, not by name. A flush is a `Clear` (`clr:Clear`, or
   `child(clear=flush)`): it acts as a reset on the registers and memories below
   it (`clear_pin=false` opts one out). `fluid` lambdas lower (every data port
-  gets `<port>_valid`/`<port>_retry`; `try` only inside a `fluid`), but
-  `fluid stage[N]` does not lower yet: do not emit it.
+  gets `<port>_valid`/`<port>_retry`; `try` only inside a `fluid`), and so
+  does `fluid stage[N] t = e` inside a `fluid` body (a 2-entry fluid flop
+  between two stages; a later stage reads a value of an earlier one only
+  through a fluid stage). Not in a `mod`, and not holding a tuple.
 * `match` is parallel and exclusive, not priority (use `if/elif` for
   priority). `@[N]` checks a cycle, `stage[N]` inserts flops. Outputs are named
   and assigned; `return X` does not exist.

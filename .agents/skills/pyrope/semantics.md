@@ -121,7 +121,7 @@ is the final judge. Check each edit with `lhd` using the [CLI reference](../live
 | `pipe[N]` | Fixed latency `N > 0`: every output lands exactly N cycles after its inputs; **never** a comb input→output path. A feedback `reg` is state (adds no latency); an unconditionally-written feedforward `reg` is a pipeline stage counted in N. A conditional write ⇒ state register. |
 | `pipe[A..=B]` / bare `pipe` | Latency range / fully flexible; the **caller** picks via `stage[N]`. `pipe` calls are only legal inside `mod`. |
 | `mod` | No constraints (Mealy, Moore, orchestrator). **Every output declares its landing cycle at the interface**: `-> (x:U8@[2], y:U8@[0])`. `@[0]` = comb feedthrough (legal in `mod`, forbidden in `pipe`); `@[]` = unconstrained opt-out; omitting `@[...]` is a compile error. |
-| `fluid` | Transactional valid/retry handshakes inferred from the body (Liam rules); each data port `p` gets `p_valid`/`p_retry` ports. `fluid stage[N]` storage is still TBD. |
+| `fluid` | Transactional valid/retry handshakes inferred from the body (Liam rules); each data port `p` gets `p_valid`/`p_retry` ports. `fluid stage[N] t = e` (top level of a fluid body) stores a token between two stages: each value belongs to the latest fluid stage its statement reads, a later stage reads an earlier value only through a fluid stage (`fluid-stage-cross`), a token has one consumer stage (`fluid-stage-split`), a variable is not written from the fluid stage that reads it (`fluid-stage-cycle`); `clock_pin`/`reset_pin`/`clear_pin`/`async` on the declaration go to its fluid flops (others: `fluid-stage-attr`), depth 1..1024. |
 
 ```pyrope
 comb add(a:U8, b:U8) -> (r:U9) { r = a + b }
@@ -873,11 +873,13 @@ Valid spec Pyrope that LiveHD does not lower yet (the `pyrope/15-tbd/` doc
 chapter is the authoritative list).
 Do not generate these unless explicitly asked:
 
-* `fluid` lambda types (`f:fluid(a:U8) -> (b:U8)`) and fluid storage
-  (`fluid stage[1] t = a`): `fluid-not-implemented`; a plain `stage[N]` or a
+* `fluid` lambda types (`f:fluid(a:U8) -> (b:U8)`) and fluid storage in a
+  `mod` (`fluid stage[1] t = a` outside a fluid body): `fluid-not-implemented`;
+  a fluid stage holding a tuple (`fluid-stage-tuple`); a plain `stage[N]` or a
   `fluid mut` inside a `fluid` body (`fluid-plain-stage`,
   `fluid-mut-in-fluid`), and a direct `pipe` call inside a `fluid` body
-  (`fluid-pipe-call`). `fluid` lambdas themselves lower (3f-fluid E), and
+  (`fluid-pipe-call`). `fluid` lambdas themselves lower (3f-fluid E), as
+  does `fluid stage[N]` inside a fluid body (3f-fluid F), and
   `try { … } else { … }` is valid only inside one (`try-outside-fluid`).
   Bind every fluid call result with `fluid` (`fluid r = f(x)`, one name per
   output for several outputs: `fluid (o1, o2) = f(x)`); `const r = f(x)` or an

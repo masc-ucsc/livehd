@@ -333,7 +333,8 @@ _ERR_MERGED = {
         "try_outside_fluid",
     ],
     # 3f-fluid subtask K: Prp2lnast::reject_fluid for what still has no
-    # lowering: a fluid lambda TYPE and the `fluid stage` declaration (F).
+    # lowering: a fluid lambda TYPE and a `fluid stage` in a `mod` (F lowers
+    # it inside a fluid body only).
     "fluid-not-implemented": [
         "fluid_lambda_type_field_not_implemented",
         "fluid_lambda_type_param_not_implemented",
@@ -380,6 +381,22 @@ _ERR_MERGED = {
         "fluid_try_reg",
         "fluid_try_rewrite",
         "fluid_valid_override_else",
+    ],
+    # 3f-fluid F: fluid stages (prp2lnast_fluid.cpp): a value crosses a stage
+    # only through a fluid stage, a token has one consumer stage, and a fluid
+    # stage is one top-level name with a literal depth.
+    "fluid-stage": [
+        "fluid_stage_attr",
+        "fluid_stage_conditional",
+        "fluid_stage_count",
+        "fluid_stage_cross",
+        "fluid_stage_cycle",
+        "fluid_stage_deep",
+        "fluid_stage_lvalue",
+        "fluid_stage_split",
+        "fluid_stage_tuple",
+        "fluid_stage_value",
+        "fluid_stage_write",
     ],
     # 3f-fluid L: raw fluid blocks (`fluidcheck=false`, decision Q11): the
     # attribute's own rules (prp2lnast), what a raw body may not do
@@ -1442,8 +1459,15 @@ _STATEMATCH_COMB = [
 # payload flop per stage (s1, s2); the Pyrope keeps the product in the pipe's
 # single depth-2 flop (per-stage payload flops with token enables are subtask
 # H), so the payload has no counterpart. The token valids pair by name.
+# fbuf (3f-fluid F): the golden is the task page's fflop instance with fflop.v
+# copied verbatim (shadowq, priv_qValidla2, ... inside instance t); the Pyrope
+# fluid flop names its registers t_q, t_shadow, t_valid, t_shadow_valid.
+# fbuf_attrs has the same golden shape (fflop.v instance t, clocked by clk1).
+# fbuf_noretry pairs its fluid-flop registers by name.
 _STATEMATCH_BY_DESIGN = [
     "cond_acc",
+    "fbuf",
+    "fbuf_attrs",
     "mem_fwd_selfwrite",
     "mem_pending_sync_init",
     "state_window_delay",

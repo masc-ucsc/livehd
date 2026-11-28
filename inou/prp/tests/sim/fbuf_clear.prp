@@ -1,0 +1,65 @@
+/*
+:name: fbuf_clear
+:type: simulation
+*/
+// 3f-fluid F (R3, R6): a clear empties both entries of a fluid flop. The mod
+// binds `clear=kill` at the call (decision Q2: a clear floods down from an
+// explicit binding), so fbuf gets a clear port and its fluid flop's two valid
+// registers are emptied by it like a reset; the payloads keep no reset. The
+// test fills both entries while the consumer stalls, clears, and checks that
+// nothing is presented afterwards and that the next token taken is the next
+// one the producer presents (the dropped ones never come back).
+fluid fbuf(a:U8) -> (r:U8) {
+  fluid stage[1] t = a
+  r = t
+}
+
+pub mod fbuf_clear(have:Bool, busy:Bool, kill:Bool) -> (rv:Bool@[0], r:U8@[0], sent:U8@[0], held:Bool@[0]) {
+  reg send:U8 = 0
+  fluid mut a:U8 = nil
+  if have { a = send }
+  fluid s = fbuf(a, clear=kill)
+  s.[retry] = busy
+  if have and not a.[retry] { wrap send += 1 }
+  rv   = s.[valid]
+  r    = if s.[valid] { s } else { 0 }
+  sent = send
+  held = a.[retry]
+}
+
+test fbuf_clear.clear_empties_both_entries {
+  mut dut = fbuf_clear
+  tick 14 {
+    dut.reset = clock < 2
+    dut.have  = clock >= 2 and clock < 6        // tokens 0, 1 taken, then the flop is full
+    dut.busy  = clock < 7
+    dut.kill  = clock == 7
+    step
+    if clock == 6 {
+      assert(dut.rv and dut.r == 0 and dut.held, "both entries full, the producer is retried")
+    }
+    if clock == 8 or clock == 9 {
+      assert(not dut.rv, "a clear empties both entries")
+      assert(not dut.held, "and the flop takes tokens again")
+    }
+  }
+}
+
+test fbuf_clear.resume_after_clear {
+  mut dut = fbuf_clear
+  mut first:U8 = 0
+  mut seen = false
+  tick 16 {
+    dut.reset = clock < 2
+    dut.have  = (clock >= 2 and clock < 6) or clock >= 9
+    dut.busy  = clock < 7
+    dut.kill  = clock == 7
+    if clock == 9 { first = dut.sent }
+    step
+    if dut.rv and not seen and clock >= 9 {
+      assert(dut.r == first, "the next token out is the first one presented after the clear")
+      seen = true
+    }
+  }
+  assert(seen, "tokens flow after the clear")
+}

@@ -16405,7 +16405,8 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
                                  label,
                                  callee_name,
                                  kind),
-                     "annotate the actual, e.g. `x:U8`");
+                     "annotate the actual, e.g. `x:U8`; a stored value takes the type of its declaration "
+                     "(`stage[1] t:U8 = …`, `fluid stage[1] t:U8 = …`)");
     };
     if (!av_set || !av.is_ref()) {
       fail();

@@ -963,6 +963,22 @@ struct Valid_demand {
   std::vector<std::string>                                   reset_regs;  // registers with a reset value (want_chk)
   std::function<void(const Lnast_nid&)>                      walk = [&](const Lnast_nid& nid) {
     const auto t  = lnast.get_type(nid);
+    if (Lnast_ntype::is_func_call(t)) {
+      // A named argument `store(ref port, value)` binds the CALLEE's port: it
+      // is not a write of a local that happens to share the port's name
+      // (3f-fluid F: `finc(a=x)` inside a fluid with an input `a` made the
+      // valid read of `a` demand x's).
+      for (auto c = lnast.get_first_child(nid); !c.is_invalid(); c = lnast.get_sibling_next(c)) {
+        if (Lnast_ntype::is_store(lnast.get_type(c))) {
+          for (auto g = lnast.get_first_child(c); !g.is_invalid(); g = lnast.get_sibling_next(g)) {
+            walk(g);
+          }
+        } else {
+          walk(c);
+        }
+      }
+      return;
+    }
     if (want_chk) {
       const auto d0 = lnast.get_first_child(nid);
       if (Lnast_ntype::is_declare(t) && !d0.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(d0))) {
@@ -1270,6 +1286,8 @@ public:
     // Wire every declared reg's din/enable/reset/initial now that
     // all stores and per-reg attr overrides have been seen.
     finalize_regs();
+    widen_untyped_regs();
+    sign_fluid_flops();
     finalize_valid_regs();
     cur_color_ = 0;  // the last reg's region must not leak into mem/output glue
     // An output array built entry by entry is its memory's whole read.
@@ -2134,6 +2152,25 @@ private:
         if (mw <= 0) {
           mw = mw_lookup(din_key(name));
         }
+      } else if (lnast_->is_fluid() && name.substr(0, name.find("___ssa_")).starts_with("___flrst")) {
+        // 3f-fluid F: the fluid desugar's `wire ___flrst:Bool` is the unit's
+        // implicit reset (a fluid flop retries its input while reset is high,
+        // as fflop.v does), or 0 in a unit without one; `___flrst<i>__<pin>`
+        // is the `reset_pin=<pin>` of one fluid stage, active as its flops'.
+        const std::string_view base = std::string_view(name).substr(0, name.find("___ssa_"));
+        const auto             sep  = base.find("__", 8);
+        if (sep != std::string_view::npos) {
+          const std::string rst{base.substr(sep + 2)};
+          const Pin         rp  = resolve_reset_signal(rst);
+          const bool        neg = rst == reset_name_ ? reset_neg_ : reset_active_low(std::nullopt, rst);
+          din = rp.is_invalid() ? create_const(*g_, *Dlop::create_integer(0)) : neg ? not1(nonzero1(rp)) : nonzero1(rp);
+        } else {
+          din = reset_name_.empty() ? create_const(*g_, *Dlop::create_integer(0))
+                : reset_neg_        ? not1(nonzero1(reset_pin()))
+                                    : nonzero1(reset_pin());
+        }
+        driven = true;
+        mw     = 1;
       } else {
         if (!undriven_is_x) {
           error_here(
@@ -2906,9 +2943,312 @@ private:
   Pin  fluid_go_pin_;
   bool fluid_go_pin_valid_ = false;
 
-  void finalize_regs() {
-    if (const Pin fgo = fluid_go(); !fgo.is_invalid()) {
+  // 3f-fluid F: the commit a register of a fluid unit updates under. A
+  // fluid flop register (`___ff…`, a `fluid stage`) follows its own
+  // handshake and is never gated; a register written in a later stage of the
+  // body has its stage's commit in `mut ___flc_<reg>`; any other register
+  // takes the stage-0 commit (fluid_go).
+  [[nodiscard]] Pin fluid_go_of(std::string_view reg_name) {
+    if (!lnast_->is_fluid()) {
+      return {};
+    }
+    std::string root{reg_name};
+    if (auto p = root.find("___ssa_"); p != std::string::npos) {
+      root.resize(p);
+    }
+    root = root.substr(0, root.find('.'));
+    if (root.starts_with("___ff")) {
+      return {};
+    }
+    if (const auto key = "___flc_" + root; pin_map_.contains(key)) {
+      return nonzero1(resolve(key));
+    }
+    return fluid_go();
+  }
+
+  // 3f-fluid F: the value of a Boolean cone its constant operands decide
+  // (And/Or/Xor/EQ/Not/Mux over 1-bit values), else nullopt. tolg builds a
+  // folded `x and false` as an And cell; the folder runs after tolg.
+  [[nodiscard]] static std::optional<bool> known_bool(const Pin& p, int depth = 0) {
+    namespace gu = livehd::graph_util;
+    if (p.is_invalid()) {
+      return std::nullopt;
+    }
+    if (p.is_const()) {
+      const auto& v = gu::const_of(p);
+      if (v.is_known_false()) {
+        return false;
+      }
+      if (v.is_known_true()) {
+        return true;
+      }
+      return std::nullopt;
+    }
+    if (depth > 24) {
+      return std::nullopt;
+    }
+    const auto                            node = p.get_master_node();
+    const auto                            op   = gu::type_op_of(node);
+    std::vector<std::pair<uint64_t, Pin>> ins;
+    for (auto sink : node.inp_sorted_pins()) {
+      for (const auto& drv : sink.get_driver_pins()) {
+        ins.emplace_back(static_cast<uint64_t>(sink.get_port_id()), drv);
+      }
+    }
+    switch (op) {
+      case Ntype_op::And:
+      case Ntype_op::Or : {
+        const bool absorb = op == Ntype_op::Or;  // the value one operand decides
+        bool       all    = true;
+        for (const auto& [pid, d] : ins) {
+          if (gu::bits_of(d) > 1) {
+            return std::nullopt;
+          }
+          const auto v = known_bool(d, depth + 1);
+          if (v.has_value() && *v == absorb) {
+            return absorb;
+          }
+          all = all && v.has_value();
+        }
+        return all ? std::optional<bool>(!absorb) : std::nullopt;
+      }
+      case Ntype_op::EQ: {
+        if (ins.size() != 2 || gu::bits_of(ins[0].second) > 1 || gu::bits_of(ins[1].second) > 1) {
+          return std::nullopt;
+        }
+        const auto a = known_bool(ins[0].second, depth + 1);
+        const auto b = known_bool(ins[1].second, depth + 1);
+        if (a.has_value() && b.has_value()) {
+          return *a == *b;
+        }
+        return std::nullopt;
+      }
+      case Ntype_op::Not: {
+        if (ins.size() != 1 || gu::bits_of(ins[0].second) > 1) {
+          return std::nullopt;
+        }
+        const auto a = known_bool(ins[0].second, depth + 1);
+        return a.has_value() ? std::optional<bool>(!*a) : std::nullopt;
+      }
+      case Ntype_op::Mux: {
+        Pin sel;
+        Pin arm[2];
+        for (const auto& [pid, d] : ins) {
+          if (pid == 0) {
+            sel = d;
+          } else if (pid <= 2) {
+            arm[pid - 1] = d;
+          } else {
+            return std::nullopt;
+          }
+        }
+        const auto s = known_bool(sel, depth + 1);
+        if (!s.has_value()) {
+          const auto a = known_bool(arm[0], depth + 1);
+          const auto b = known_bool(arm[1], depth + 1);
+          return a.has_value() && b.has_value() && *a == *b ? a : std::nullopt;
+        }
+        return known_bool(arm[*s ? 1 : 0], depth + 1);
+      }
+      default: return std::nullopt;
+    }
+  }
+
+  // 3f-fluid F: a fluid flop whose shadow valid can never be set (its next
+  // value folded to 0: no retry reaches the flop) is a single register and a
+  // valid bit, like a pipe stage (docs 06d "Storage is explicit"). Its shadow
+  // valid reads 0 and its shadow payload, then unread, is not built.
+  void fold_fluid_shadows() {
+    if (!lnast_->is_fluid()) {
+      return;
+    }
+    const auto               base_of = [](std::string_view n) { return n.substr(0, n.find("___ssa_")); };
+    std::vector<std::string> drop;
+    for (const auto& name : reg_order_) {
+      const auto base = base_of(name);
+      if (!base.starts_with("___ffsv")) {
+        continue;
+      }
+      const auto& info = reg_info_.at(name);
+      const Pin   q    = info.flop.create_driver_pin(0);
+      bool        zero = true;  // never written: holds its reset value 0
+      if (auto dit = pin_map_.find(din_key(name)); dit != pin_map_.end()) {
+        const Pin  din = dit->second;
+        const auto v   = known_bool(din);
+        zero           = din == q || (v.has_value() && !*v);
+      }
+      if (!zero) {
+        continue;
+      }
+      drop.push_back(name);
+      const auto rest = base.substr(7);
+      const auto sq   = std::format("___ffsq{}", rest.substr(0, rest.find("__")));
+      for (const auto& other : reg_order_) {
+        const auto ob = base_of(other);
+        if (ob == sq || (ob.starts_with(sq) && ob.substr(sq.size()).starts_with("__"))) {
+          drop.push_back(other);
+        }
+      }
+    }
+    if (drop.empty()) {
+      return;
+    }
+    for (const auto& name : drop) {
+      auto       it   = reg_info_.find(name);
+      auto       flop = it->second.flop;
+      const auto q    = flop.create_driver_pin(0);
+      const auto zero = create_const(*g_, *Dlop::create_integer(0));
+      for (const auto& e : livehd::graph_util::Edge_vec(q.out_edges().begin(), q.out_edges().end())) {
+        e.sink.del_sink(q);
+        zero.connect_sink(e.sink);
+      }
+      plain_reg_flops_.erase(flop.get_debug_nid());
+      reg_map_.erase(name);
+      reg_info_.erase(it);
+      flop.del_node();
+    }
+    const absl::flat_hash_set<std::string> gone(drop.begin(), drop.end());
+    std::erase_if(reg_order_, [&](const auto& n) { return gone.contains(std::string(n)); });
+  }
+
+  // The width of a register's next value, looking through muxes to the q of an
+  // untyped register (whose width widen_untyped_regs is still settling).
+  [[nodiscard]] static int32_t din_width(const Pin& p, const absl::flat_hash_set<uint64_t>& untyped, int depth) {
+    namespace gu = livehd::graph_util;
+    if (p.is_invalid() || p.is_const()) {
+      return p.is_invalid() ? 0 : static_cast<int32_t>(gu::bits_of(p));
+    }
+    const auto node = p.get_master_node();
+    const auto op   = gu::type_op_of(node);
+    if (op == Ntype_op::Mux && depth < 32) {
+      int32_t w = 0;
+      for (auto sink : node.inp_sorted_pins()) {
+        if (sink.get_port_id() == 0) {
+          continue;  // the select
+        }
+        for (const auto& d : sink.get_driver_pins()) {
+          w = std::max(w, din_width(d, untyped, depth + 1));
+        }
+      }
+      return w;
+    }
+    return static_cast<int32_t>(gu::bits_of(p));
+  }
+
+  // An untyped register takes the width of its value. The value was lowered
+  // while every untyped register's q still had its provisional 1-bit width, so
+  // a register copied from another untyped register (`r2 = r1` with `r1` read
+  // before its write, or a fluid flop chain) recorded 1 bit and was truncated.
+  // Widen to a fixed point through the copies and muxes; pass.bitwidth then
+  // recomputes the cells in between.
+  void widen_untyped_regs() {
+    namespace gu = livehd::graph_util;
+    absl::flat_hash_set<uint64_t> untyped;
+    for (const auto& name : reg_order_) {
+      if (const auto& info = reg_info_.at(name); info.decl_mw == 0 && !info.is_latch) {
+        untyped.insert(info.flop.get_debug_nid());
+      }
+    }
+    for (int round = 0; round < 64; ++round) {
+      bool changed = false;
       for (const auto& name : reg_order_) {
+        const auto& info = reg_info_.at(name);
+        if (!untyped.contains(info.flop.get_debug_nid())) {
+          continue;
+        }
+        const auto q = info.flop.create_driver_pin(0);
+        if (round == 0 && gu::bits_of(q) != 1) {
+          untyped.erase(info.flop.get_debug_nid());  // a real width: only the provisional 1 bit is suspect
+          continue;
+        }
+        const auto din = gu::get_driver_of_sink_name(info.flop, "din");
+        const auto w   = din_width(din, untyped, 0);
+        if (w > static_cast<int32_t>(gu::bits_of(q))) {
+          set_ubits(q, w);
+          mw_map_[name] = w;
+          changed       = true;
+        }
+      }
+      if (!changed) {
+        return;
+      }
+    }
+  }
+
+  // The sign of a register's next value, looking through muxes to the q of an
+  // untyped fluid flop register (whose sign sign_fluid_flops is settling).
+  [[nodiscard]] static bool din_signed(const Pin& p, const absl::flat_hash_set<uint64_t>& ff,
+                                       const absl::flat_hash_set<uint64_t>& sgn, int depth) {
+    namespace gu = livehd::graph_util;
+    if (p.is_invalid() || p.is_const()) {
+      return pin_can_be_negative(p);
+    }
+    const auto node = p.get_master_node();
+    const auto op   = gu::type_op_of(node);
+    if (op == Ntype_op::Flop && ff.contains(node.get_debug_nid())) {
+      return sgn.contains(node.get_debug_nid());
+    }
+    if (op == Ntype_op::Mux && depth < 32) {
+      for (auto sink : node.inp_sorted_pins()) {
+        if (sink.get_port_id() == 0) {
+          continue;  // the select
+        }
+        for (const auto& d : sink.get_driver_pins()) {
+          if (din_signed(d, ff, sgn, depth + 1)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+    return pin_can_be_negative(p);
+  }
+
+  // 3f-fluid F: an untyped fluid flop register keeps its value's sign, as a
+  // pipe `stage` does (token_delay): its q is signed when its next value can
+  // be negative, to a fixed point through the flop chain (q, shadow, next
+  // cell). A plain untyped `reg` is unchanged.
+  void sign_fluid_flops() {
+    if (!lnast_->is_fluid()) {
+      return;
+    }
+    namespace gu = livehd::graph_util;
+    absl::flat_hash_set<uint64_t> ff;
+    absl::flat_hash_set<uint64_t> sgn;
+    for (const auto& name : reg_order_) {
+      if (const auto& info = reg_info_.at(name); info.decl_mw == 0 && !info.is_latch && name.starts_with("___ff")) {
+        ff.insert(info.flop.get_debug_nid());
+      }
+    }
+    for (int round = 0; round < 64 && !ff.empty(); ++round) {
+      bool changed = false;
+      for (const auto& name : reg_order_) {
+        const auto& info = reg_info_.at(name);
+        const auto  nid  = info.flop.get_debug_nid();
+        if (!ff.contains(nid) || sgn.contains(nid)) {
+          continue;
+        }
+        if (din_signed(gu::get_driver_of_sink_name(info.flop, "din"), ff, sgn, 0)) {
+          const auto q = info.flop.create_driver_pin(0);
+          set_sbits(q, std::max<int32_t>(1, gu::bits_of(q)));
+          sgn.insert(nid);
+          changed = true;
+        }
+      }
+      if (!changed) {
+        return;
+      }
+    }
+  }
+
+  void finalize_regs() {
+    fold_fluid_shadows();
+    if (lnast_->is_fluid()) {
+      for (const auto& name : reg_order_) {
+        const Pin fgo = fluid_go_of(name);
+        if (fgo.is_invalid()) {
+          continue;
+        }
         if (auto eit = pin_map_.find(en_key(name)); eit != pin_map_.end()) {
           const auto en = eit->second;
           if (en.is_const() && livehd::graph_util::const_of(en).is_known_false()) {
@@ -2921,6 +3261,15 @@ private:
     for (const auto& name : reg_order_) {
       auto& info = reg_info_.at(name);
       auto& flop = info.flop;
+
+      // 3f-fluid F: a fluid flop register `___ff<role><m>__<label>` takes its
+      // label (`t_q`, `t_valid`, …) as its netlist name.
+      if (lnast_->is_fluid() && info.name_override.empty() && name.starts_with("___ff")) {
+        const std::string_view base = std::string_view(name).substr(0, name.find("___ssa_"));
+        if (const auto sep = base.find("__", 5); sep != std::string_view::npos && sep + 2 < base.size()) {
+          info.name_override = std::string(base.substr(sep + 2));
+        }
+      }
 
       // Hierarchical / overridden flop name. `name_override` (`reg
       // x::[name=…]`) replaces the local name; `hier_prefix` (runner `__hier`,
@@ -4938,7 +5287,7 @@ private:
       if (auto it = pin_map_.find(vdin_key(root)); it != pin_map_.end()) {
         din = it->second;
       }
-      if (const Pin fgo = fluid_go(); !fgo.is_invalid() && din != q) {
+      if (const Pin fgo = fluid_go_of(root); !fgo.is_invalid() && din != q) {
         // 3f-fluid E: an aborted fluid stage neither fills nor empties it.
         auto mux = make_node(Ntype_op::Mux);
         livehd::graph_util::setup_sink_pid(mux, 0).connect_driver(fgo);
@@ -9416,7 +9765,13 @@ private:
     }
     setup_sink_by_name(flop, "din").connect_driver(v.pin);
     auto q = flop.create_driver_pin(0);
-    set_ubits(q, v.mw);
+    // A stage delays its value: a value that can be negative stays signed
+    // (semantic cleanup F; it read back zero-extended before).
+    if (pin_can_be_negative(v.pin)) {
+      set_sbits(q, v.mw);
+    } else {
+      set_ubits(q, v.mw);
+    }
     // Keep the stage register's RTL name on q, exactly like finalize_regs does
     // for a `reg`. Without it cgen synthesizes `flop_<nid>`, and pass/lec's
     // tier-1 state pairing (which is BY NAME) then matches nothing: every flop
@@ -11086,7 +11441,9 @@ private:
             const auto plain = fluid_plain(xname);
             // A raw fluid block (`fluidcheck=false`, 3f-fluid L) follows the mod
             // rule: a `fluid mut` of its body is a fluid name.
-            if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck()) {
+            // A `fluid stage` of an inferred body (3f-fluid F) is marked like a
+            // fluid mut: its valid is the fluid flop's q valid.
+            if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck() && !has_fluid_marker(plain)) {
               error_hint_at(nid,
                             {"fluid-call-arg", "type"},
                             std::format("`{}` is not a fluid value of this stage: the data argument `{}` of the fluid '{}' is a "
@@ -11094,7 +11451,8 @@ private:
                                         plain,
                                         r,
                                         callee_name),
-                            "a value the stage computes reaches a fluid call through a `fluid stage` (subtask F)");
+                            "a value the stage computes reaches a fluid call through a `fluid stage` (`fluid stage[1] t = …`, then "
+                            "pass `t`)");
             }
             if (!has_fluid_marker(plain)) {
               error_hint_at(
@@ -11113,7 +11471,13 @@ private:
                             std::format("the fluid value `{}` is handed to two fluid calls", plain),
                             "a token has one consumer: copy it into a second `fluid mut` under the same condition");
             }
-            valid = valid_of_name(xname);
+            // 3f-fluid F: a fluid stage presents its fluid flop's q valid
+            // (`mut ___flv_<name>`, left by the desugar).
+            if (const auto vk = "___flv_" + plain; lnast_->is_fluid() && pin_map_.contains(vk)) {
+              valid = resolve(vk);
+            } else {
+              valid = valid_of_name(xname);
+            }
             const Fluid_arg fa{valid, retry};
             fluid_arg_by_name_.insert_or_assign(fluid_plain(xname), fa);
             if (leaf_suffix.empty()) {
@@ -15632,6 +15996,24 @@ private:
     if (registry_ == nullptr) {
       return out;
     }
+    // 3f-fluid F: a fluid stage presents its fluid flop's valid (`___flv_<name>`),
+    // not the A valid of its payload register.
+    absl::flat_hash_set<std::string> staged;
+    if (lnast_->is_fluid()) {
+      std::function<void(const Lnast_nid&)> scan = [&](const Lnast_nid& nid) {
+        if (Lnast_ntype::is_store(lnast_->get_type(nid))) {
+          if (const auto lhs = lnast_->get_first_child(nid); !lhs.is_invalid()) {
+            if (const auto nm = fluid_plain(lnast_->get_name(lhs)); nm.starts_with("___flv_")) {
+              staged.insert(nm.substr(7));
+            }
+          }
+        }
+        for (auto c = lnast_->get_first_child(nid); !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
+          scan(c);
+        }
+      };
+      scan(lnast_->get_root());
+    }
     std::function<void(const Lnast_nid&)> walk = [&](const Lnast_nid& nid) {
       if (Lnast_ntype::is_func_call(lnast_->get_type(nid))) {
         const auto dst = lnast_->get_first_child(nid);
@@ -15649,7 +16031,8 @@ private:
                 const auto k = lnast_->get_first_child(a);
                 v            = k.is_invalid() ? k : lnast_->get_sibling_next(k);
               }
-              if (!v.is_invalid() && Lnast_ntype::is_ref(lnast_->get_type(v))) {
+              if (!v.is_invalid() && Lnast_ntype::is_ref(lnast_->get_type(v))
+                  && !staged.contains(fluid_plain(lnast_->get_name(v)))) {
                 out.emplace_back(lnast_->get_name(v));
               }
             }

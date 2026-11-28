@@ -1868,6 +1868,11 @@ void Prp2lnast::check_wire_scope(const Lnast_nid& node) const {
         if (loop_wires.contains(wname)) {
           continue;
         }
+        // 3f-fluid F: the fluid desugar's `wire ___flrst:Bool` is the unit's
+        // reset, which upass.tolg drives (finalize_wires).
+        if (wname.starts_with("___flrst")) {
+          continue;
+        }
         const auto dit     = driver_count.find(wname);
         int        drivers = dit == driver_count.end() ? 0 : dit->second;
         // Discount the inline-tuple TYPE's shape-seed store (see
@@ -9241,8 +9246,9 @@ void Prp2lnast::reject_fluid(TSNode anchor, bool lambda) const {
     report_error(anchor,
                  "fluid-not-implemented",
                  "unsupported",
-                 "`fluid` declarations are not implemented yet (no retry-aware storage is generated)",
-                 "drop the `fluid` prefix (`stage[1] t = a` in a `mod`) and handle back pressure explicitly");
+                 "this `fluid` declaration is not implemented: fluid storage is `fluid stage[N]` inside a `fluid` lambda",
+                 "move the fluid stage into a `fluid` lambda and call it from here, or drop the `fluid` prefix (`stage[1] t = a` "
+                 "in a `mod`) and handle back pressure explicitly");
   }
 }
 
@@ -9281,8 +9287,9 @@ void Prp2lnast::reject_unlowered_type_words(const prpparse::Ast* root) const {
 void Prp2lnast::reject_fluid_decl(TSNode decl) const {
   // `fluid stage[1] t = a` / `fluid mut x = …` (the var_or_let_or_reg `fluid`
   // field): decode_decl reads only the storage word, so the prefix used to be
-  // dropped and the plain register or variable built. Rejected until subtask F
-  // lowers fluid storage.
+  // dropped and the plain register or variable built. desugar_fluid lowers a
+  // `fluid stage` inside a fluid body (subtask F) and a `fluid mut` of a mod;
+  // what reaches here (a `fluid stage` in a `mod`, `fluid reg`) is rejected.
   if (ts_node_is_null(decl)) {
     return;
   }

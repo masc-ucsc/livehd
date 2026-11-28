@@ -1,0 +1,87 @@
+/*
+:name: fluid_stage_join
+:type: simulation
+*/
+// 3f-fluid F (R6): fluid stages inside a fluid body. `x` is a token stage 0
+// computes and stores; it is handed whole to a fluid call; the call's result
+// goes through two more fluid flops (`fluid stage[2]`); the last stage joins it
+// with a second input `b`. Each value belongs to a stage (the latest fluid
+// stage its statement reads), and each stage aborts, commits and answers retry
+// on its own (the Liam rules per stage). The mod drives the two inputs with
+// independent random valids and the output with random retry; the k-th result
+// must be (k + 2) + k, in order.
+fluid finc(a:U9) -> (r:U10) {
+  r = a + 1
+}
+
+fluid fpipe(a:U8, b:U8) -> (r:U11) {
+  fluid stage[1] x = a + 1      // stage 0: computes, stores the token
+  fluid y = finc(x)             // the stored token handed whole to a fluid call
+  fluid stage[2] z = y          // two fluid flops: from stage 1 to stage 3
+  r = z + b                     // stage 3: a join of z and b
+}
+
+pub mod fluid_stage_join(hava:Bool, havb:Bool, busy:Bool) -> (errors:U8@[0], got:U16@[0], senta:U16@[0], sentb:U16@[0]) {
+  reg sa:U8     = 0
+  reg sb:U8     = 0
+  reg k:U8      = 0
+  reg nerr:U8   = 0
+  reg ngot:U16  = 0
+  reg na:U16    = 0
+  reg nb:U16    = 0
+
+  fluid mut a:U8 = nil
+  fluid mut b:U8 = nil
+  if hava { a = sa }
+  if havb { b = sb }
+  fluid s = fpipe(a, b)
+  s.[retry] = busy
+
+  if hava and not a.[retry] {
+    wrap sa += 1
+    wrap na += 1
+  }
+  if havb and not b.[retry] {
+    wrap sb += 1
+    wrap nb += 1
+  }
+  if s.[fire] {
+    const want:U11 = k + 2 + k
+    if s != want { wrap nerr += 1 }
+    wrap k    += 1
+    wrap ngot += 1
+  }
+  errors = nerr
+  got    = ngot
+  senta  = na
+  sentb  = nb
+}
+
+test fluid_stage_join.scoreboard {
+  mut dut = fluid_stage_join
+  mut rnd:U32 = 0x0BAD_F00D
+  tick 800 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.hava  = rnd#[3] == 1 or rnd#[5] == 1
+    dut.havb  = rnd#[4] == 1 or rnd#[6] == 1
+    dut.busy  = rnd#[9] == 1 and rnd#[2] == 1
+    step
+    assert(dut.errors == 0, "every result pairs the k-th a with the k-th b, in order")
+    assert(dut.got <= dut.sentb, "the join consumes b only with a result")
+  }
+  assert(dut.got > 200, "tokens flow through four fluid flops and a fluid call")
+}
+
+test fluid_stage_join.full_rate {
+  mut dut = fluid_stage_join
+  tick 104 {
+    dut.reset = clock < 2
+    dut.hava  = true
+    dut.havb  = true
+    dut.busy  = false
+    step
+  }
+  assert(dut.errors == 0, "in order")
+  assert(dut.got >= 98, "one token per cycle through every fluid stage without back pressure")
+}

@@ -1,0 +1,18 @@
+/*
+:name: fbuf_noretry
+:type: equiv
+*/
+// 3f-fluid F (R6): where no retry can reach a fluid stage it is a single
+// register and a valid bit, like a pipe stage (docs 06d "Storage is
+// explicit"). Stage 1 reads `t` and writes only a register, so nothing ever
+// retries `t`: the fluid flop's shadow valid never sets and upass.tolg builds
+// neither it nor the shadow payload. The golden has exactly three registers
+// (`t_q`, `t_valid`, `total`), the names the fluid flop takes, and
+// prp-statematch-fbuf_noretry pairs every Pyrope register with one of them by
+// name, so a shadow entry the compiler failed to drop fails that target.
+pub fluid fbuf_noretry(a:U8) -> (s:U16) {
+  reg total:U16 = 0
+  fluid stage[1] t = a          // stage 0 writes t
+  wrap total = total + t        // stage 1: reads t, never retries it
+  s = total                     // stage 0 (it reads only state): the running sum with each token
+}

@@ -1,0 +1,13 @@
+/*
+:name: fluid_stage_write
+:type: error
+:error: .t. is a fluid stage of this lambda and cannot be assigned again
+:help: copy it into a .mut.
+*/
+// 3f-fluid F: the name of a fluid stage is the stored token, read by the stage
+// that consumes it.
+pub fluid fluid_stage_write(a:U8) -> (r:U8) {
+  fluid stage[1] t = a
+  t = 3  // locate_error_here
+  r = t
+}

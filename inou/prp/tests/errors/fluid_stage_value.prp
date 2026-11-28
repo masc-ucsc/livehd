@@ -1,0 +1,11 @@
+/*
+:name: fluid_stage_value
+:type: error
+:error: a .fluid stage. needs a value
+:help: write the token it stores
+*/
+// 3f-fluid F: a fluid stage stores the token of its value.
+pub fluid fluid_stage_value(a:U8) -> (r:U8) {
+  fluid stage[1] t  // locate_error_here
+  r = a
+}

@@ -1,0 +1,11 @@
+/*
+:name: fluid_stage_count
+:type: error
+:error: a .fluid stage. needs one literal depth
+:help: fluid stage\[1\]
+*/
+// 3f-fluid F: a fluid stage inserts exactly N fluid flops.
+pub fluid fluid_stage_count(a:U8) -> (r:U8) {
+  fluid stage[1..=2] t = a  // locate_error_here
+  r = t
+}

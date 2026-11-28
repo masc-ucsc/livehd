@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin) and subtask M (input retry without its own valid) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
+not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid) and subtask F (fluid stages) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
 day and marks every rule below as TBD. Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -145,26 +145,6 @@ valid or a register it owns holds a valid token.</p>
 <h2>Part 1 — LiveHD</h2>
 <h3>Subtasks — pending</h3>
 <ul class="subtasks">
-<li><strong>F — Fluid <code>stage</code> (R6).</strong>
-  <ul>
-  <li><code>stage</code> on a fluid value inserts a retry-aware register. The <code>Fflop</code> cell already
-  exists in <code>graph/cell</code> (its back-pressure pin is named <code>stop</code>); nothing lowers to it.</li>
-  <li>Default implementation: the 2-entry fluid flop with registered retry. Emit one register and a valid bit
-  when the compiler proves no retry reaches it. Clear empties both entries.</li>
-  <li>Today <code>stage[N]</code> is rejected outside <code>mod</code> (<code>stage-not-in-mod</code>).</li>
-  <li>Failing example:<pre><code>// fbuf.prp: one explicit fluid register
-fluid fbuf(a:U8) -&gt; (r:U8) {
-  fluid stage[1] t = a          // a retry-aware register: the 2-entry fluid flop
-  r = t
-}</code></pre><pre><code>// fbuf.v: the reference is fflop.v from the fluid repository
-module fbuf(input clock, input reset, input clear,
-            input  [7:0] a, input  a_valid, output a_retry,
-            output [7:0] r, output r_valid, input  r_retry);
-  fflop #(.Size(8)) t (.clk(clock), .reset(reset), .clear(clear),
-    .din(a), .dinValid(a_valid), .dinRetry(a_retry),
-    .q(r),   .qValid(r_valid),   .qRetry(r_retry));
-endmodule</code></pre></li>
-  </ul></li>
 <li><strong>G — <code>pipe</code> inside <code>fluid</code> (R7).</strong>
   <ul>
   <li>A pipe token that the consuming fluid stage could leave unread (it may abort in the arrival cycle) is an
@@ -208,6 +188,69 @@ fluid bad(a:U16, b:U16) -&gt; (p:U32) {
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>F — Fluid <code>stage</code> (R6) (2026-11-28).</strong>
+  <code>fluid stage[N] t = e</code> lowers inside an inferred <code>fluid</code> body, in the desugar
+  (<code>inou/prp/prp2lnast_fluid.cpp</code>, the "fluid stages" section) plus small upass.tolg hooks. A pre-pass
+  gives every top-level statement a stage (per-value stage index, a fixed point): <code>t</code> written in stage s is
+  read from stage s+N on, a fluid call result from the stage of its arguments, a statement belongs to the latest stage it
+  reads (0 when none), and every write of a variable, output or register moves to the latest stage that writes it
+  (registers and memories are state, read anywhere). Each stage is a root scope with its own read/write flags, abort,
+  commit and E equations; the din side of <code>t</code> is written like an output of stage s (dinValid = the inferred
+  valid of that write, dinRetry = shadow valid or reset), the q side read like an input of stage s+N (qValid, qRetry = the
+  inferred retry, or the callee's retry when <code>t</code> is handed whole to a fluid call through the new
+  <code>___flb_</code>/<code>___flv_</code> markers). Q6: each of the N fluid flops is <code>fflop.v</code>
+  (<code>USE_SELF_W2R1</code>) in ordinary registers declared in the header, payload <code>t_q</code> and shadow
+  <code>t_shadow</code> (<code>= nil</code>, no reset), <code>t_valid</code> and <code>t_shadow_valid</code> (reset, so a
+  unit's clear empties both entries; a token presented in the clear cycle is dropped as in fflop.v); its next-state logic
+  closes the footer (every register read into a const before any is written). The reset term of dinRetry is
+  <code>wire ___flrst</code>, which tolg <code>finalize_wires</code> drives from the implicit reset (prp2lnast's
+  <code>wire-undriven</code> skips it). tolg: <code>fluid_go_of</code> never gates a <code>___ff…</code> register by a
+  commit and gives a register written in a later stage that stage's commit (<code>mut ___flc_&lt;reg&gt;</code>, also for an
+  empty register's valid flop); <code>fold_fluid_shadows</code> deletes the shadow valid and shadow payload when the shadow
+  valid's next value folds to 0 (<code>known_bool</code> over And/Or/EQ/Not/Mux; no retry reaches the flop), leaving one
+  register and a valid bit; a fluid flop register <code>___ff&lt;role&gt;&lt;m&gt;__&lt;label&gt;</code> takes its label as its netlist
+  name. Rules: <code>fluid-stage-cross</code>, <code>fluid-stage-split</code> (input, call result, fluid stage or
+  output in two stages), <code>fluid-stage-conditional</code>, <code>fluid-stage-count</code>,
+  <code>fluid-stage-lvalue</code>, <code>fluid-stage-tuple</code>, and <code>fluid-input-write</code> for a fluid
+  stage assigned again; <code>fluid-plain-stage</code>, <code>fluid-mut-in-fluid</code> and <code>fluid-call-arg</code>
+  now point at <code>fluid stage</code>; a <code>fluid stage</code> in a <code>mod</code> and <code>fluid reg</code> keep
+  <code>fluid-not-implemented</code> with a new message. Tests: <code>equiv/fbuf</code> (the page pair, the fflop module
+  inlined from <code>../fluid/examples/rtl/fflop.v</code>; LEC proven, Yosys agrees), <code>equiv/fbuf_noretry</code>
+  (one register and a valid bit; LEC proven and <code>prp-statematch-fbuf_noretry</code> pairs exactly
+  <code>t_q</code>, <code>t_valid</code>, <code>total</code> by name, so a leftover shadow fails),
+  <code>sim/fbuf_random_retry</code> (random valid/retry scoreboard: no token lost or duplicated, order kept, at most two
+  in flight; a fill-and-drain test; a full-rate test, 1 token/cycle without back pressure),
+  <code>sim/fbuf_clear</code> (<code>clear=kill</code> at the call empties both entries; the next token out is the first
+  presented after the clear), <code>sim/fluid_stage_join</code> (a computed token stored, handed to a fluid call, two more
+  fluid flops, a join with a second input; random scoreboard and full rate), <code>equiv/reg_untyped_chain</code>, and the
+  error group <code>prp-errors-fluid-stage</code> (7 fixtures). Deviations: the page's fbuf golden has a
+  <code>clear</code> port, but fbuf declares no <code>Clear</code> and Q2 floods a clear only from a binder, so the golden
+  ties the flop's clear to 0 (sim/fbuf_clear covers the clear); <code>fbuf</code> is in
+  <code>_STATEMATCH_BY_DESIGN</code> (the golden keeps fflop.v's register names). Not done: a <code>fluid stage</code> in a
+  <code>mod</code> or in a raw fluid block (the docs allow the <code>mod</code> form; it needs the mod-side fluid-mut retry
+  wiring), a fluid stage holding a tuple
+  (the flop's conditional whole-tuple register copy hits <code>unsupported-whole-tuple</code> in detuple), and a
+  <code>fluid mut</code> inside a fluid body (the docs do not define it; a computed token handed to a call whose result the
+  same stage reads closes a valid/retry loop, which is why the docs route it through a fluid stage).
+  <br><em>Review fixes (2026-11-28).</em> <code>assign_stages</code> stops when a stage passes the sum of every N (a variable
+  written from the fluid stage that reads it, <code>mut x = a; fluid stage[1] t = x; x = t</code>, used to stop silently
+  at a 256-round cap with stage 255): new code <code>fluid-stage-cycle</code>. The depth is parsed with
+  <code>from_chars</code> and capped at 1024 (<code>fluid-stage-count</code>; <code>fluid stage[99999999999]</code> was an
+  internal <code>stoi</code> crash). The declaration's attributes reach the fluid flops (<code>clock_pin</code> on all four
+  registers; <code>reset_pin</code>, <code>clear_pin</code>, <code>async</code> on both valids; <code>reset_pin=r</code> also
+  gets its own <code>wire ___flrst&lt;i&gt;__r</code>, driven by tolg from that reset), the generated registers carry the
+  declaration's span, and any other attribute (or <code>reset_pin=false</code>) is <code>fluid-stage-attr</code>; they
+  were dropped silently, so a fluid stage in a two-clock fluid was <code>clock-ambiguous</code>. An untyped fluid stage
+  keeps its value's sign (tolg <code>sign_fluid_flops</code>, see Semantic cleanups). A missing value is
+  <code>fluid-stage-value</code>; the <code>fluid-stage-lvalue</code> hint no longer suggests a tuple. The flop labels avoid
+  every port name, side ports included. <code>fcall-untyped-actual</code>'s hint names the typed stage
+  (<code>fluid stage[1] t:U8 = …</code>): an untyped fluid stage still hands no declared type to a generic call. The docs
+  narrow "a single register where no retry reaches it" to what the lambda itself shows (TBD: a caller that ties the
+  retry to 0 keeps the shadow, since <code>fold_fluid_shadows</code> runs per lambda before specialization). New tests:
+  <code>equiv/fbuf_attrs</code> (two clocks, two resets and a clear; LEC proven, and refuted with the wrong reset),
+  <code>sim/fluid_stage_signed</code>, <code>sim/stage_untyped_signed</code>, <code>sim/reg_untyped_read_early</code>, errors
+  <code>fluid_stage_attr</code>, <code>fluid_stage_cycle</code>, <code>fluid_stage_deep</code>, <code>fluid_stage_value</code>
+  (the <code>prp-errors-fluid-stage</code> group now has 11).</li>
 <li><strong>L — Call rules and raw fluid blocks (Q10, Q11) (2026-11-28).</strong>
   The parser is re-pinned to <code>tree-sitter-pyrope</code> <code>d24e832</code> (both archive blocks of
   <code>MODULE.bazel</code>; integrity <code>sha256-RzqUN0OTVB8f8HtK0TeBZJNQADGXnNRQv39359ODYc4=</code> recomputed from
@@ -663,6 +706,31 @@ fluid bad(a:U16, b:U16) -&gt; (p:U32) {
 <p>Changes to existing Pyrope semantics made while integrating the fluid rules (owner permission 2026-11-28). Each is
 also in the Pyrope reference and has a test.</p>
 <ul>
+<li><strong>F: an untyped register copied from another untyped register keeps the value's width.</strong>
+  A register declared without a type (<code>reg r2 = 0</code>) whose value comes from another untyped register read before
+  that register's write (<code>c = r1; r1 = a; r2 = c</code>) was truncated to 1 bit: tolg lowered the copy while
+  <code>r1</code> still had its provisional 1-bit width. tolg <code>widen_untyped_regs</code> now widens such a register
+  (one still at the provisional 1 bit) to its value's width, to a fixed point through copies and muxes; a typed reader
+  of the early read then sees the full width too. A fluid <code>stage[N]</code> chains its fluid flops this way. Only the
+  register path is fixed: an untyped combinational reader (<code>q = c + 1</code> with <code>q</code> an untyped output)
+  keeps the provisional width, as before this change (TBD in docs 04-variables). Tests:
+  <code>equiv/reg_untyped_chain</code>, <code>sim/reg_untyped_read_early</code>.</li>
+<li><strong>F: an untyped <code>stage</code> or <code>fluid stage</code> keeps its value's sign.</strong> A stage delays its
+  value, but tolg stamped the stage register unsigned, so <code>stage[1] t = a - 200</code> read back zero-extended (312
+  for -200) into a wider signed reader, in sim and in Verilog. <code>make_stage_flop</code> now stamps the register signed
+  when its value can be negative (as the per-stage token delays already did), and <code>sign_fluid_flops</code> does the
+  same for the fluid flop registers, to a fixed point through the q/shadow chain. A plain untyped <code>reg</code> is
+  unchanged (still unsigned; TBD in docs 04-variables). Docs: 06c-pipelining (<code>stage[N]</code>), 06d-fluid "Storage
+  is explicit", 04-variables. Tests: <code>sim/stage_untyped_signed</code>, <code>sim/fluid_stage_signed</code>.</li>
+<li><strong>F: a named call argument is not a write of a local of the same name.</strong> The valid-demand scan read
+  <code>finc(a=x)</code> as <code>a = x</code>, so in a unit with its own <code>a</code> a read of <code>a.[valid]</code>
+  demanded <code>x</code>'s valid (an empty-register valid flop for a register that needs none). Test:
+  <code>sim/fluid_stage_join</code> (its input <code>a</code> and finc's port <code>a</code>).</li>
+<li><strong>F: each value of a fluid body belongs to a stage.</strong> With fluid stages a body has several stages; a
+  statement belongs to the latest stage it reads, writes of one name move to its latest writing stage, a value crosses a
+  stage only through a fluid stage (<code>fluid-stage-cross</code>) and a token has one consumer stage
+  (<code>fluid-stage-split</code>). A body with no fluid stage is one stage, unchanged. Docs: 06d-fluid "Storage is
+  explicit". Tests: <code>prp-errors-fluid-stage</code>, <code>sim/fluid_stage_join</code>.</li>
 <li><strong>L: a raw fluid body reads the live handshake of a half it never writes.</strong> Only a written half is the
   body's program-order <code>mut</code>; an input handed to a fluid call reads the callee's retry (the mod rule, read after
   the call: <code>fluid-retry-read-order</code>), another unwritten input reads held, an unwritten output valid reads
@@ -901,7 +969,76 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
   </ul></li>
 </ul>
 <h3>Subtasks — landed</h3>
-<p>None yet.</p>
+<ul class="subtasks">
+<li><strong>S3 — Rocket: implicit <code>Clear</code> (2026-11-28).</strong>
+  <code>rocket/pyrope2/BranchPredictor.prp</code>: <code>BranchPredictor</code>, <code>history</code> and
+  <code>returnStack</code> declare <code>clear:Clear</code> (same name, so the ports keep their names); the children are
+  called with the clear unbound and pick up the caller's. <code>trained</code>/<code>committed</code>/<code>speculative</code>
+  drop <code>reset_pin=clear</code>; the return-stack registers become <code>= 0</code> and lose their hand-written
+  <code>if clear { … = 0 }</code>. The body still tests the clear where it gates table writes (BTB tags/targets, BHT
+  counters, directions) and RAS <code>available</code>, so <code>Frontend</code> keeps binding
+  <code>clear=reset or imem.flushIcache</code> (now without the <code>U1</code> cast); with only the flush, those writes
+  would happen during reset. <code>ICache.prp</code>: <code>way</code> no longer declares <code>clear:Reset</code>;
+  <code>present</code> keeps a plain <code>= 0</code> and gets the minted clear from <code>way&lt;C&gt;(clear=invalidate != 0, …)</code>,
+  so it is reset on <code>rst | invalidate</code> as before. No table needed <code>clear_pin=false</code>: every table
+  (BTB tags/targets/slots/actions/conditional/directions, BHT counters, the way tags and <code>rowArray</code>) has no reset
+  value, so the clear does not reach it.
+  Checked with the frozen lhd: <code>//bench:rocket_sim_pyrope2</code> sum <code>4760450083537923318</code> unchanged at
+  500k (the selected config has <code>btbEntries=0</code>, so the bench covers only the ICache change); the
+  <code>rocket/sim</code> unit tests <code>history_table</code>, <code>return_stack</code>, <code>static_prediction</code>,
+  <code>icache_geometry</code> pass (and fail when <code>present</code> or the RAS registers take
+  <code>clear_pin=false</code>); LEC against HEAD is PROVEN-full for <code>ICache</code>, <code>Frontend</code> and
+  <code>RocketTile</code> on the default config, and for <code>Frontend</code> with
+  <code>btbEntries=4, nRAS=2, bhtEntries=16, bhtCounterLength=2, bhtHistoryLength=4, bhtHistoryBits=2, icacheWays=2</code>
+  and with <code>btbEntries=4, nRAS=1, branchPredictionModeCSR=true</code>; <code>mixed_soc</code>
+  <code>MixedSocTop</code> compiles.</li>
+<li><strong>S6 — BOOM killable pipelines on empty registers and <code>Clear</code> (2026-11-28).</strong>
+  <code>boom4/util/pyrope/BranchKillablePipeline.prp</code>: the <code>live</code> bit vector and the <code>masks</code>/<code>tags</code>
+  register arrays are gone. Each stage is declared in the unrolled loop as <code>reg stage_mask:BrMask = nil</code> (its valid is the
+  stage's live bit) beside <code>reg stage_tag:Tag = nil</code> (its valid is never read, so it is a plain payload register). The token
+  entering a stage is a <code>mut mask</code> whose valid is written once (<code>mask.[valid] = io_req_valid == 1</code>) and carried to
+  the next iteration; <code>stage_mask = mask &amp; ~resolve</code> takes the token's valid, and the per-token kill stays explicit:
+  <code>if (mask &amp; mispredict) != 0 { stage_mask = nil }</code>. The payload still shifts every cycle (<code>nil</code> changes
+  only the valid). The ports become <code>io_flush:Clear</code> and <code>reset:Reset</code> (both were <code>U1</code>, ORed by hand
+  into the live bits), and <code>timecheck=false</code> is dropped. The output mask is guarded
+  (<code>if live { mask } else { 0sb? }</code>); without the guard the output is an invalid read (C) and <code>lhd sim</code> fails at
+  cycle 0. The same edit is applied to <code>BranchUopPipeline.prp</code> <code>shift</code> and its <code>BranchUopPipeline</code> wrapper
+  (<code>reset:Reset</code>, <code>flush:Clear</code>), used by <code>IntToFPUnit</code> and <code>FPUUnit</code> (the
+  <code>BranchKillablePipeline_1/_2</code> of the Verilog tree) and by the wakeup delay of <code>FPExeUnit</code>. Its <code>Uop</code>
+  payload stays a raw <code>[stages]</code> array. No call site changed: <code>io_flush=io_kill</code> and <code>flush=io_kill</code>
+  (<code>U1</code>) and <code>FPExeUnit</code>'s <code>reset=0</code> bind as before.
+  Not converted: <code>EnabledPipe</code>/<code>ValidPipe</code> (S5 replaces those call sites with <code>pipe[N]</code> and deletes the
+  file); <code>ElasticReg</code> (its occupancy counter also drives <code>count</code> and <code>enqReady</code>, and
+  <code>front</code>/<code>back</code> are already <code>= nil</code>); <code>BranchQueue</code> behind
+  <code>BranchKillableQueue</code>/<code>_1</code>/<code>_5</code>/<code>_7</code> (its entries live in register arrays, which carry no
+  per-entry valid (Q8), and its flush is per entry, <code>flush &amp; canFlush</code>, so it is not a <code>Clear</code>).
+  Checked with the frozen lhd: the boom bench (100k cycles) still gives <code>sum=6034797118373429972</code>. The recipe label
+  goes from <code>words:23222 instructions:113631</code> to <code>words:23249 instructions:113665</code>, with
+  <code>invalid_checks:0</code> in both (the guards cost 3 instructions; the rest comes from one 1-bit valid flop per stage instead of a
+  packed live vector). Setup went from 7.9–8.3 s to 8.2–8.5 s and run from 0.72–0.77 s to 0.76–0.77 s, with a cold compile cache
+  in both cases (noise). <code>exe/sim/multiply_latency</code>, the only boom4 sim test that reaches the edited units (latencies
+  1..5, with flushes), passes before and after. Two scratch comparison tests (stages 1..4, 4000 cycles of random
+  valid/flush/mispredict/resolve/reset against HEAD's unit) agree on every valid, and on every payload while it is valid. They fail
+  when the kill line is dropped or when <code>io_flush</code> is not a <code>Clear</code>. LEC with ref = new (whose
+  <code>br_mask</code> is <code>?</code> while invalid) and impl = HEAD, with <code>formal.reset_cycles=6</code> because the payload
+  has no reset on either side: PROVEN-bounded(12) for <code>BranchKillablePipeline</code> and <code>FPUUnit</code>, PROVEN-bounded(6)
+  for <code>PipelinedMulUnit</code>, <code>IntToFPUnit</code> and <code>FPExeUnit</code>. It is not PROVEN-full because HEAD's packed
+  live vector does not pair with the per-stage valid flops (<code>formal.lec.match</code> needs equal widths).
+  <code>mixed_soc</code> <code>MixedSocTop</code> compiles.
+  Awkward (candidate cleanups):
+  <ol>
+  <li>A tuple empty register loses its valid when its fields are copied into a <code>mut</code> carried across an unrolled loop:
+  no valid flop is built, the clear goes unused, and the valid output is tied to 1, all without a diagnostic. The same copy
+  outside a loop works.</li>
+  <li>A whole-tuple carry across loop iterations, or a tuple <code>if</code>-expression, is "cannot be scalarized". That forced
+  the packed <code>Tag</code> word and the raw <code>rows</code> array.</li>
+  <li><code>U1(x.[valid])</code> is rejected ("no scalar operand"), so the code says <code>if live { 1 } else { 0 }</code>.</li>
+  <li>A valid does not cross a port, so the separate <code>io_resp_valid</code> stays and the payload outputs need the
+  <code>0sb?</code> guard.</li>
+  <li>A <code>U1</code> binds to a <code>Clear</code> port and the constant <code>0</code> binds to a <code>Reset</code> port
+  without a warning.</li>
+  </ol></li>
+</ul>
 
 <h2 id="grammar">Grammar changes (landed 2026-11-27)</h2>
 <p><code>tree-sitter-pyrope</code> commit <code>eec336c</code> (pushed to <code>main</code>) adds the syntax this
@@ -953,7 +1090,8 @@ signals that never abort. The reference (chapter Lowering) says every data port 
 only <code>Clock</code>, <code>Reset</code> and <code>Clear</code> are side signals, there is no spelling for a plain
 port, and Q10 says every data argument of a <code>fluid</code> call is a fluid variable or port. Asked 2026-11-28.</li>
 <li><strong>Spelling of a fluid stage.</strong> The reference now uses <code>fluid stage[N] t = a</code>, in
-<code>mod</code> and in <code>fluid</code>; R6 had left the spelling open.</li>
+<code>mod</code> and in <code>fluid</code>; R6 had left the spelling open. Subtask F implements that spelling inside a
+<code>fluid</code> body; the <code>mod</code> form is still open work.</li>
 <li><strong>Bare <code>reg x:T</code>.</strong> boom4 has about 1,676 register declarations with no initializer.
 Checked 2026-11-28 (subtask A): the reference says every <code>reg</code> needs an initializer and never equates the
 bare form with <code>= nil</code>. LiveHD keeps its old meaning, the raw register (no reset, <code>.[valid]</code>
@@ -961,7 +1099,8 @@ reads 1), which is also what <code>= nil</code> meant before A; only a <code>= n
 read is now empty. Whether the bare form should become an error or an empty register is still open.</li>
 <li><strong>Clear details.</strong> Is a token presented in the clear cycle dropped (as <code>fflop.v</code>
 does) or held (as it does under reset)? (Clear on an <code>async=true</code> register is decided: synchronous,
-Q3.)</li>
+Q3.) Subtask F implements the fluid flop as fflop.v does: the token is dropped (dinRetry is shadow valid or reset, not
+clear); confirm.</li>
 <li><strong>Explicit retry.</strong> Liam infers retry. The reference keeps an explicit
 <code>x.[retry] = cond</code> as an override, as it does for valid; confirm.</li>
 <li><strong><code>pipe</code> calls from <code>fluid</code>.</strong> Settled by the reference (Q10): a fluid body

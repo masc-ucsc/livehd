@@ -1,0 +1,34 @@
+/*
+:name: reg_untyped_read_early
+:type: simulation
+*/
+// Semantic cleanup F (widen_untyped_regs): an untyped register read before its
+// write (`c = r1` ahead of `r1 = a`) has its value's width, both for the
+// untyped register copied from it (`r2 = c`) and for a typed reader
+// (`p:U9 = c + 1`). TBD (docs 04-variables): an UNTYPED combinational reader
+// of such a register (`q = c + 1` with `q` untyped) keeps the narrow width.
+pub mod reg_untyped_read_early(a:U8) -> (o@[], p:U9@[]) {
+  reg r1 = 0
+  reg r2 = 0
+  const c = r1
+  p = c + 1
+  r1 = a
+  r2 = c
+  o = r2
+}
+
+test reg_untyped_read_early.widths {
+  mut dut = reg_untyped_read_early
+  mut d1:U8 = 0
+  tick 40 {
+    dut.reset = clock < 2
+    const v:U8 = (clock * 37 + 200)#[0..<8]
+    dut.a = v
+    step
+    if clock > 4 {
+      assert(dut.p == v + 1, "typed reader sees r1 at full width")
+      assert(dut.o == d1, "untyped copy keeps r1's width")
+    }
+    d1 = v
+  }
+}
