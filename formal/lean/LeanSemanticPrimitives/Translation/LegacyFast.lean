@@ -57,3 +57,28 @@ again, which is exponential, so those keep the `if`. `lmux_eq` unfolds it to the
 @[simp] theorem lmux_beq {α : Sort u} {β : Type} [BEq β] [LawfulBEq β] [DecidableEq β] (x y : β) (a b : α) :
     lmux (x == y) a b = if x = y then a else b := by
   unfold lmux; by_cases h : x = y <;> simp [h]
+
+/-- `x <<< n` (`BitVec.shiftLeft`) without building `x.toNat <<< n` when `n ≥ w`. Core computes
+`BitVec.ofNat w (x.toNat <<< n)`, which first allocates a natural number of about `n` bits, and
+the fast model shifts by run-time amounts as wide as their operands: VX_core shifts a 24-bit 1 by
+a 32-bit `count - 1`, which is 2^32 - 1 at `count = 0`, so a step built a 512 MB number and took
+4.4 s (2.2 GB resident). The result is 0 there, so nothing needs computing. The `@[csimp]` lemmas
+swap it in for compiled code only, both for `BitVec.shiftLeft` and for the `<<<` instance, which
+names `BitVec.shiftLeft` inside the instance and is not reached by the first lemma. -/
+def shiftLeft_fast {w : Nat} (x : BitVec w) (n : Nat) : BitVec w :=
+  if w ≤ n then 0#w else BitVec.ofNat w (x.toNat <<< n)
+
+@[csimp] theorem shiftLeft_eq_fast : @BitVec.shiftLeft = @shiftLeft_fast := by
+  funext w x n
+  unfold shiftLeft_fast
+  split
+  · exact BitVec.shiftLeft_eq_zero ‹w ≤ n›
+  · rfl
+
+/-- The `<<<` instance with `shiftLeft_fast`. -/
+@[reducible] def instHShiftLeft_fast {w : Nat} : HShiftLeft (BitVec w) Nat (BitVec w) := ⟨shiftLeft_fast⟩
+
+@[csimp] theorem instHShiftLeftNat_eq_fast : @BitVec.instHShiftLeftNat = @instHShiftLeft_fast := by
+  funext w
+  show (⟨BitVec.shiftLeft⟩ : HShiftLeft (BitVec w) Nat (BitVec w)) = ⟨shiftLeft_fast⟩
+  rw [shiftLeft_eq_fast]
