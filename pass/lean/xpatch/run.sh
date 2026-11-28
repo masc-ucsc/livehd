@@ -11,14 +11,17 @@ set -euo pipefail
 #            emitted theorem file embeds the product's certificate and is exactly sym_verify's
 #            template; Lean compiles it, and refuses three corrupted copies of it
 #   jump     only A runs (cert_trace from power-on, its state at every cycle); transport.py writes
-#            B's state at cycles 10, 20, 30 and 40; lhd_ckpt import-lhd (no `fill`) writes each
-#            as a checkpoint of B, and lhd_ckpt check validates it; nothing in this step runs B
+#            B's state at cycles 10, 20, 30 and 40 as lhdcert-ckpt v1 checkpoints of B (by the
+#            names in B's _io.json, with the design hash from lhd_ckpt init on B's certificate,
+#            nothing filled in); lhd_ckpt seal adds each one's digest and lhd_ckpt check
+#            validates it; nothing in this step runs B
 #   compare  B from power-on: every jumped state equals B's state (lhd_ckpt diff, counted); B
 #            resumes from the jumped cycle-20 state to cycle 40 with the same state and outputs;
 #            the product's run, split by prefix, equals A's run, B's run and the monitor. B's
 #            outputs equal A's (no output reads flg), so flg is checked in the states
 # Controls: the wrong monitor is not k-inductive, has a counterexample from power-on, and its
-# jumped states differ; import-lhd refuses a state with one of B's flops left out; Lean's
+# jumped states differ; transport.py refuses a B with a flop the relation gives no value for,
+# and lhd_ckpt check refuses the cycle-40 state with B's flop flg left out; Lean's
 # certificate reader refuses a non-certificate; checks.py's comparisons and the grader below each
 # catch deliberately corrupted inputs. A RESULT line follows each command in $OUT/run.log, and the
 # checks at the end grade them, each naming the log line it read.
@@ -189,23 +192,53 @@ ats=(); for j in $(seq 0 40); do ats+=("ckpt-at:$j:$AS/$j.ckpt"); done
 drv "$CT" "$OUT/A/top_lean/top.dcert" 40 "$D/tb.stim" "${ats[@]}"
 cp "$LAST" "$OUT/A/poweron.trace"
 res "run A" "exit $RC, $(ls "$AS" | wc -l) states (cycles 0..40), $(nsteps) STEP lines"
+# B's design hash, the `design` line of the checkpoint lhd_ckpt init writes from B's certificate
+# (transport.py takes the hash only, nothing of the state)
+drv "$CK" init "$OUT/B/top_lean/top.dcert" "$OUT/B/init.ckpt"
+BH=$(sed -n 's/^design \([0-9a-f]\{16\}\)$/\1/p' "$OUT/B/init.ckpt" 2> /dev/null || true)
+res "B design hash" "init exit $RC: ${BH:-none}"
 for R in product product_wrong; do
   JP="$OUT/jump_$R"
-  run python3 "$SCRIPT_DIR/transport.py" $R "$AS" "$OUT/A/top_lean/top_io.json" "$D/tb.stim" 10,20,30,40 "$JP"
+  run python3 "$SCRIPT_DIR/transport.py" $R "$AS" "$OUT/A/top_lean/top_io.json" "$D/tb.stim" 10,20,30,40 \
+    "$OUT/B/top_lean/top_io.json" "${BH:-none}" "$JP"
   res "jump $R" "exit $RC: $(first "^transport $R: points" | sed 's/^[^;]*; //')"
   res "jump $R monitor" "$(first "^transport $R: m_flg at" | sed 's/^transport [^:]*: //')"
   for n in 10 20 30 40; do
-    drv "$CK" import-lhd "$OUT/B/top_lean/top.dcert" "$JP/ckp$n" "$JP/$n.ckpt" inst:t
-    imp="import exit $RC: $(first '^(OK|REFUSED)')"
+    drv "$CK" seal "$JP/unsealed/$n.ckpt" "$JP/$n.ckpt"
+    sl="seal exit $RC"
     drv "$CK" check "$OUT/B/top_lean/top.dcert" "$JP/$n.ckpt"
-    res "import $R $n" "$imp; check exit $RC: $(first '^(OK|REFUSED)')"
+    res "write $R $n" "$sl; check exit $RC: $(first '^(OK|REFUSED)')"
   done
 done
-# the import is strict (no `fill`): the cycle-40 state with B's flop flg left out must be refused
-NEG="$OUT/jump_incomplete/ckp40"; mkdir -p "$NEG"; cp "$OUT/jump_product/ckp40/"* "$NEG/"
-python3 -c "import json,sys; p=sys.argv[1]; d=json.load(open(p)); del d['t.flg']; json.dump(d, open(p,'w'))" "$NEG/regs.json"
-drv "$CK" import-lhd "$OUT/B/top_lean/top.dcert" "$NEG" "$OUT/jump_incomplete/40.ckpt" inst:t
-res "import without flop flg" "exit $RC: $(first '^(OK|REFUSED)')"
+# nothing is filled in: transport.py refuses a B with a flop the relation gives no value for (B's
+# _io.json with one more flop, `extra`), and writes no checkpoint
+NEG="$OUT/jump_incomplete"; mkdir -p "$NEG"
+run python3 - "$OUT/B/top_lean/top_io.json" "$NEG/B_extra_io.json" <<'EOF'
+import json, sys
+io = json.load(open(sys.argv[1]))
+io['flops'].append({'name': 'extra', 'ordinal': len(io['flops']), 'width': 1})
+json.dump(io, open(sys.argv[2], 'w'), indent=1)
+print('flops', [(f['ordinal'], f['name']) for f in io['flops']])
+EOF
+run python3 "$SCRIPT_DIR/transport.py" product "$AS" "$OUT/A/top_lean/top_io.json" "$D/tb.stim" 10,20,30,40 \
+  "$NEG/B_extra_io.json" "${BH:-none}" "$NEG/extra"
+res "jump with a flop the relation does not give" \
+  "exit $RC: $(first '^REFUSED'); checkpoints written $(find "$NEG/extra" -name '*.ckpt' 2> /dev/null | wc -l)"
+# the Lean side is strict too: the cycle-40 state with B's flop flg left out (resealed) is refused
+run python3 - "$OUT/B/top_lean/top_io.json" "$OUT/jump_product/40.ckpt" "$NEG/unsealed40.ckpt" <<'EOF'
+import json, sys
+k = next(f['ordinal'] for f in json.load(open(sys.argv[1]))['flops'] if f['name'] == 'flg')
+ls = open(sys.argv[2]).read().split('\n')
+i = ls.index(next(l for l in ls if l.startswith('flops ')))
+n = int(ls[i].split()[1])
+ls = ls[:i] + [f'flops {n - 1}'] + ls[i + 1:i + 1 + k] + ls[i + 2 + k:]
+open(sys.argv[3], 'w').write(''.join(l + '\n' for l in ls if l and not l.startswith('digest ')))
+print(f'flop {k} (flg) left out: flops {n} -> {n - 1}; digest line dropped')
+EOF
+drv "$CK" seal "$NEG/unsealed40.ckpt" "$NEG/40.ckpt"
+sl="seal exit $RC"
+drv "$CK" check "$OUT/B/top_lean/top.dcert" "$NEG/40.ckpt"
+res "check without flop flg" "$sl; check exit $RC: $(first '^(OK|REFUSED)')"
 J1=$(wc -l < "$L")
 cnt() { sed -n "$((J0 + 1)),${J1}p" "$L" | grep -E '^\$ ' | grep -cF -- "$1" || true; }
 res "simulator commands in step 3" "cert_trace on A $(cnt "cert_trace.lean $OUTR/A/"), on B $(cnt "cert_trace.lean $OUTR/B/"), on a product $(cnt "cert_trace.lean $OUTR/product"); lhd sim $(cnt 'lhd sim'); sym_verify $(cnt 'sym_verify.lean')"
@@ -302,14 +335,17 @@ expect "prove product_wrong base k:3 init:reset" '^exit 1: RESULT: COUNTEREXAMPL
 # set from then on (product); cleared by the next write, cycle 10's (product_wrong)
 mflg() { case $1 in product) echo '1, 1, 1, 1';; product_wrong) echo '1, 0, 0, 0';; esac; }
 expect "run A"             '^exit 0, 41 states \(cycles 0\.\.40\), 40 STEP lines$'
+expect "B design hash"     '^init exit 0: [0-9a-f]{16}$'
 for R in product product_wrong; do
   expect "jump $R" '^exit 0: counters \{"A_states_read": 41, "B_steps_simulated": 0, "R_evaluations": 4, "monitor_steps": 40, "next_state_crosschecks": 40\}$'
   expect "jump $R monitor" "^m_flg at cycles \[10, 20, 30, 40\]: \[$(mflg $R)\]\$"
   for n in 10 20 30 40; do
-    expect "import $R $n" "^import exit 0: OK: imported cycle $n: 3 flops, 1 memories \(instance .t.\); check exit 0: OK: cycle $n, 3 flops, 1 memories, 0 ext sections$"
+    expect "write $R $n" "^seal exit 0; check exit 0: OK: cycle $n, 3 flops, 1 memories, 0 ext sections$"
   done
 done
-expect "import without flop flg" '^exit 1: REFUSED: flop [0-9]+ \(flg\): regs\.json has no key .t\.flg.'
+expect "jump with a flop the relation does not give" \
+  "^exit 1: REFUSED: B's flop 3 \(extra\): the relation gives no value \(nothing is filled in\); checkpoints written 0$"
+expect "check without flop flg" '^seal exit 0; check exit 1: REFUSED: ckpt: 2 flops, the certificate declares 3$'
 expect "simulator commands in step 3" '^cert_trace on A 1, on B 0, on a product 0; lhd sim 0; sym_verify 0$'
 # step 4
 expect "B from power-on"   '^exit 0, 41 states \(cycles 0\.\.40\), 40 STEP lines$'

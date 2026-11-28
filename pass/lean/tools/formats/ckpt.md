@@ -177,9 +177,8 @@ It reads both layouts `lhd sim` has written:
   nothing written, never read as 0.
 - The earlier one: `<workdir>/ckpt/<test>/ckp<N>/` with `regs.json` (registers by name), one
   `<inst>.<memory>.hex` per memory (`$readmemh` words), and `meta.json` (the cycle). `lhd sim` has
-  not written it since 2026-11-21. `pass/lean/xpatch/transport.py` still writes it: xpatch builds
-  a design's state from another design's run, by flop and memory name, and imports it here. So
-  the reader stays.
+  not written it since 2026-11-21, and nothing else writes it: `pass/lean/xpatch/transport.py`
+  writes `lhdcert-ckpt v1` directly (below).
 
 - Names come from the `_io.json` beside the certificate. Flop `n` is the key `<inst>.<n>`: the
   field `n` of instance `<inst>` (earlier layout: the `regs.json` key). Memory `k` is
@@ -204,6 +203,11 @@ version handles a flat design: registers of sub-instances need `map:` lines.
 layouts (the earlier one written from the current one by a converter in the test) to
 byte-identical checkpoints, and checks that a Lean run from power-on reaches the first one and
 that a Lean run of 10 cycles from each reaches the next.
+
+A state built outside `lhd sim` is written as an `lhdcert-ckpt v1` checkpoint directly: write the
+lines (the `design` line from `lhd_ckpt init` on the certificate), run `lhd_ckpt seal`, then
+`lhd_ckpt check`. `pass/lean/xpatch/transport.py` does this for a state it builds from another
+design's run.
 
 ## Running from a checkpoint
 

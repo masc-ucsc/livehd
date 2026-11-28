@@ -33,6 +33,11 @@ The one obligation is a commuting square, for every state, monitor value and inp
     stepB (R s h) i  =  R (stepA s i) (mon h s i)
 
 Then B's state N cycles after power-on is `R s_N h_N`, with `s_N` and `h_N` taken from A's run.
+`transport.py` writes it as an `lhdcert-ckpt v1` checkpoint of B
+(`pass/lean/tools/formats/ckpt.md`), which every Lean route resumes from: B's flops and memory by
+the names in B's `_io.json`, and B's design hash from `lhd_ckpt init`. Every flop and memory of B
+must get its value from R; nothing is filled in. `lhd_ckpt seal` adds the digest and
+`lhd_ckpt check` validates the checkpoint against B's certificate.
 `Transport.lean` proves this for any step functions. For a concrete pair, the base fact and the
 square are proved as an invariant of a **product design** (A and B side by side, plus the monitor,
 with an output `ok` that is 1 when B's state equals `R (A's state) h`) by
@@ -72,7 +77,7 @@ from a jumped state; and that the control fails. Every command and its output ar
 |---|---|
 | `run.sh` | the whole flow and its checks |
 | `gen.py` | writes A, B, the product designs and the testbench |
-| `transport.py` | applies the monitor and R to A's run |
+| `transport.py` | applies the monitor and R to A's run, and writes B's states as checkpoints |
 | `checks.py` | comparisons and their selftest |
 | `Transport.lean` | the general theorem |
 
