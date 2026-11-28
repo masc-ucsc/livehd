@@ -5,8 +5,7 @@ set -euo pipefail
 # A Pyrope design (an accumulator with a power-on value, a free-running counter, a RAM) and its
 # testbench run under `lhd sim` with a checkpoint every 10 cycles (`c<N>/`: state.bin, frame.bin,
 # meta.json; the layout from sim/drv.tb.json and sim/<stem>.dut.json). The same design is
-# exported to a Lean certificate. Each checkpoint is also written in the earlier layout
-# (`ckp<N>/`: regs.json, one .hex per memory, meta.json) by an independent converter below.
+# exported to a Lean certificate.
 # The RAM comes in five shapes, each a different path through the export and the state layout:
 #   12 x 8    depth below its 2^4 table: the index is clamped (the certificate's address check)
 #   16 x 8    a power of two: no clamp
@@ -14,19 +13,19 @@ set -euo pipefail
 #   12 x 5    a small RAM lhd sim bit-packs (stride = width)
 #   12 x 72   two state words per entry
 # Checks, per shape:
-#   import     every checkpoint imports, in both layouts, to byte-identical checkpoints (names from
-#              the certificate's _io.json: flops by name, the memory by its cell's instance name)
-#              that pass `lhd_ckpt check`
+#   import     every checkpoint imports (names from the certificate's _io.json: flops by name, the
+#              memory by its cell's instance name) to a checkpoint that passes `lhd_ckpt check`
 #   power-on   cert_trace from power-on for 10 cycles on the testbench's inputs ends in the
 #              imported cycle-10 checkpoint
 #   resume     from each imported checkpoint N, cert_trace (ir and vc) runs 10 cycles and ends
 #              in the imported checkpoint N + 10
 # Controls (12 x 8): a flipped register value resumes to a different state; a key no field has is
 # refused, and imported with `fill` (a note names it); a memory word changed in state.bin resumes
-# to a different state; a map file that names a missing memory is refused; the same two
-# refusals in the earlier layout; a layout import-lhd does not know is refused with nothing
-# written (a meta.json without `words`, a .dut.json field whose `bits` is renamed), while the
-# unmodified copy imports.
+# to a different state; a map file that names a missing memory is refused; a layout import-lhd
+# does not know is refused with nothing written (a meta.json without `words`, a .dut.json field
+# whose `bits` is renamed), while the unmodified copy imports; the earlier layout (`ckp<N>/` with
+# regs.json, which lhd sim has not written since 2026-11-21) and a folder without state.bin are
+# refused with a message that names the current layout, and nothing is written.
 # emit-map and fill (RS-17): the map `emit-map` prints, given back as map:, reproduces the import;
 # a map naming a missing memory is imported with `fill` (a note names it) and the memory is then
 # the power-on image, not the testbench's (it wrote word 3).
@@ -44,36 +43,6 @@ command -v python3 >/dev/null || { echo "python3 not on PATH" >&2; exit 2; }
 rm -rf -- "$OUT"
 mkdir -p "$OUT"
 
-# the earlier layout, written from the current one: regs.json (flops; inputs as <inst>.__in.<name>),
-# <inst>.<memory>.hex, meta.json (the cycle as a string)
-cat > "$OUT/old_layout.py" <<'EOF'
-import json, os, sys
-ck, sim, out = sys.argv[1:4]
-test = os.path.basename(os.path.dirname(ck.rstrip('/')))
-man = json.load(open(f'{sim}/drv.tb.json'))
-t = next(t for t in man['tests'] if ''.join(c if c.isalnum() else '_' for c in t['name']) == test)
-whole = int.from_bytes(open(f'{ck}/state.bin', 'rb').read(), 'little')
-bits = lambda off, w: (whole >> off) & ((1 << w) - 1)
-store = lambda b: 8 if b <= 8 else 16 if b <= 16 else 32 if b <= 32 else (b + 63) // 64 * 64
-os.makedirs(out, exist_ok=True)
-regs = {}
-for i in t['instances']:
-    for f in json.load(open(f"{sim}/{i['stem']}.dut.json"))['fields']:
-        off, b, key = (i['base'] + f['word']) * 64, f['bits'], f"{i['var']}.{f['name']}"
-        if b == 0:
-            continue
-        if f['kind'] == 2:
-            regs[key] = hex(bits(off, b))
-        elif f['kind'] == 0:
-            regs[f"{i['var']}.__in.{f['name']}"] = hex(bits(off, b))
-        elif f['kind'] == 3:
-            stride = b if store(b) != b and b * f['entries'] <= 128 else store(b)
-            with open(f'{out}/{key}.hex', 'w') as h:
-                for e in range(f['entries']):
-                    h.write('%x\n' % bits(off + e * stride, b))
-json.dump(regs, open(f'{out}/regs.json', 'w'), indent=1)
-json.dump({'cycle': str(json.load(open(f'{ck}/meta.json'))['cycle'])}, open(f'{out}/meta.json', 'w'))
-EOF
 # set <key> (entry <e> of a memory, or - for a flop) to <value> in a copy's state.bin
 cat > "$OUT/patch_state.py" <<'EOF'
 import json, os, sys
@@ -171,14 +140,11 @@ EOF
   S="$V/sim/ckpt/top_run"; SIM="$V/sim/sim"
   for n in 10 20 30 40; do
     [[ -f "$S/c$n/state.bin" && -f "$S/c$n/meta.json" ]] || { ls "$S"; echo "FAIL: no checkpoint c$n ($1)"; exit 1; }
-    python3 "$OUT/old_layout.py" "$S/c$n" "$SIM" "$V/old/top_run/ckp$n" || { echo "FAIL: old layout of c$n ($1)"; exit 1; }
   done
   I="$V/imp"; mkdir -p "$I"
   for n in 10 20 30 40; do
     expect 0 "OK: imported cycle $n: 2 flops, 1 memories (instance \`t\`)" ck import-lhd "$C" "$S/c$n" "$I/$n.ckpt"
     expect 0 "OK: cycle $n" ck check "$C" "$I/$n.ckpt"
-    expect 0 "OK: imported cycle $n: 2 flops, 1 memories (instance \`t\`)" ck import-lhd "$C" "$V/old/top_run/ckp$n" "$I/old$n.ckpt"
-    cmp -s "$I/$n.ckpt" "$I/old$n.ckpt" || { echo "FAIL: c$n and ckp$n import differently ($1)"; exit 1; }
   done
   expect 0 "" ct "$C" 10 "$V/tb.stim" ckpt-out:"$I/lean10.ckpt"
   expect 0 "SAME" ck diff "$I/lean10.ckpt" "$I/10.ckpt"
@@ -188,7 +154,7 @@ EOF
       expect 0 "SAME" ck diff "$I/r$n.$rt.ckpt" "$I/$((n + 10)).ckpt"
     done
   done
-  echo "ok: $1 ($D x $W): checkpoints 10..40 imported in both layouts, power-on and resume match"
+  echo "ok: $1 ($D x $W): checkpoints 10..40 imported, power-on and resume match"
 }
 
 for v in "v16x8 16 8" "v1000x8 1000 8" "v12x5 12 5" "v12x72 12 72" "v12x8 12 8"; do
@@ -226,14 +192,8 @@ expect 0 "note: memory 0 (arr_1): no memory \`t.nosuch\`, took its power-on imag
   ck import-lhd "$C" "$S/c20" "$K/mf.ckpt" map:"$K/bad.map" fill
 expect 1 "DIFFER: memory 0" ck diff "$K/mf.ckpt" "$I/20.ckpt"
 echo "ok: RS-17 import-lhd emit-map reproduces the import; fill takes a missing memory's power-on image"
-# the earlier layout's refusals
-O="$V/old/top_run/ckp20"
-mkdir -p "$K/oldmiss"; cp -r "$O" "$K/oldmiss/ckp20"; sed -i 's/"t.cnt"/"t.cnt_old"/' "$K/oldmiss/ckp20/regs.json"
-expect 1 "REFUSED: flop 1 (cnt): regs.json has no key \`t.cnt\`" ck import-lhd "$C" "$K/oldmiss/ckp20" "$K/oldmiss.ckpt"
-printf 'mem 0 t.nosuch.hex\n' > "$K/oldbad.map"
-expect 1 "REFUSED: memory 0 (arr_1): no file \`t.nosuch.hex\`" ck import-lhd "$C" "$O" "$K/x.ckpt" map:"$K/oldbad.map"
-# a layout import-lhd does not know (case C15): neither layout carries a version, so a key of the
-# current one that is missing (meta.json's `words`; a .dut.json field's `bits`, renamed) is
+# a layout import-lhd does not know (case C15): the layout carries no version, so a key of it
+# that is missing (meta.json's `words`; a .dut.json field's `bits`, renamed) is
 # refused, naming the file and the key, and nothing is written; the unmodified copy imports
 cpy plain
 expect 0 "OK: imported cycle 20" ck import-lhd "$C" "$K/plain/top_run/c20" "$K/plain.ckpt" sim:"$SIM"
@@ -258,5 +218,20 @@ expect 2 "no \`bits\`: not a layout import-lhd knows" \
   ck import-lhd "$C" "$K/plain/top_run/c20" "$K/nobits.ckpt" sim:"$K/simbits"
 [[ ! -e "$K/nobits.ckpt" ]] || { echo "FAIL: import-lhd wrote $K/nobits.ckpt for a layout it refused"; exit 1; }
 echo "ok: a checkpoint layout import-lhd does not know is refused (meta.json without words, a field without bits)"
+# the earlier layout (`ckp<N>/`: regs.json, one .hex per memory, meta.json with the cycle as a
+# string), which lhd sim has not written since 2026-11-21: refused (exit 2), naming the current
+# layout, with nothing written; so is a folder with neither state.bin nor regs.json
+mkdir -p "$K/earlier/top_run/ckp20"
+printf '{"t.acc": "0x41", "t.cnt": "0x14", "t.__in.din": "0x3"}\n' > "$K/earlier/top_run/ckp20/regs.json"
+printf '{"cycle": "20"}\n' > "$K/earlier/top_run/ckp20/meta.json"
+printf '0\n0\n0\n3\n' > "$K/earlier/top_run/ckp20/t.arr.hex"
+expect 2 "is the earlier lhd sim layout (\`ckp<N>/\` with regs.json), which lhd sim has not written since 2026-11-21 and import-lhd no longer reads; it reads the current one, \`<workdir>/ckpt/<test>/c<N>/\` with state.bin, frame.bin and meta.json" \
+  ck import-lhd "$C" "$K/earlier/top_run/ckp20" "$K/earlier.ckpt" inst:t
+[[ ! -e "$K/earlier.ckpt" ]] || { echo "FAIL: import-lhd wrote $K/earlier.ckpt for the earlier layout"; exit 1; }
+mkdir -p "$K/empty/top_run/c20"
+expect 2 "has no state.bin; import-lhd reads lhd sim's checkpoint folder, the current one, \`<workdir>/ckpt/<test>/c<N>/\`" \
+  ck import-lhd "$C" "$K/empty/top_run/c20" "$K/empty.ckpt"
+[[ ! -e "$K/empty.ckpt" ]] || { echo "FAIL: import-lhd wrote $K/empty.ckpt for a folder without state.bin"; exit 1; }
+echo "ok: the earlier layout (regs.json) and a folder without state.bin are refused, naming the current layout"
 
 echo "PASS lhd_ckpt_import_test: $N driver runs"
