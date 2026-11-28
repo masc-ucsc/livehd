@@ -231,9 +231,9 @@ http_archive(
 http_archive(
     name = "prpparse",
     build_file = "//packages:prpparse.BUILD",
-    integrity = "sha256-r4kXv6gkJ8XQeQsfunANyynKYXpO8Yn5oHipafhN3f8=",
-    strip_prefix = "tree-sitter-pyrope-eec336c80613dedadeae278fd4f36a7fdc223ec8/prpparse",
-    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/eec336c80613dedadeae278fd4f36a7fdc223ec8.zip"],
+    integrity = "sha256-RzqUN0OTVB8f8HtK0TeBZJNQADGXnNRQv39359ODYc4=",
+    strip_prefix = "tree-sitter-pyrope-d24e832a838c0e6b8d606771ea296ef22fd59884/prpparse",
+    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/d24e832a838c0e6b8d606771ea296ef22fd59884.zip"],
 )
 
 # Local co-development swap (replace the archive above):
@@ -273,9 +273,9 @@ http_archive(
 http_archive(
     name = "tree_sitter_pyrope",
     build_file = "//packages:prpfmt.BUILD",
-    integrity = "sha256-r4kXv6gkJ8XQeQsfunANyynKYXpO8Yn5oHipafhN3f8=",
-    strip_prefix = "tree-sitter-pyrope-eec336c80613dedadeae278fd4f36a7fdc223ec8",
-    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/eec336c80613dedadeae278fd4f36a7fdc223ec8.zip"],
+    integrity = "sha256-RzqUN0OTVB8f8HtK0TeBZJNQADGXnNRQv39359ODYc4=",
+    strip_prefix = "tree-sitter-pyrope-d24e832a838c0e6b8d606771ea296ef22fd59884",
+    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/d24e832a838c0e6b8d606771ea296ef22fd59884.zip"],
 )
 
 # Local co-development swap (replace the archive above):
