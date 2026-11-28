@@ -1,0 +1,10 @@
+/*
+:name: clear_local_type_not_implemented
+:type: error
+:error: the `Clear` type is not implemented yet
+*/
+// 3f-fluid subtask K: a `Clear`-typed local is rejected like a `Clear` port.
+pub mod clear_local_type_not_implemented(a:Bool) -> (o:Bool@[0]) {
+  mut c:Clear = a  // locate_error_here
+  o = a
+}

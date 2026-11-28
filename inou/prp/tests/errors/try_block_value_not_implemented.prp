@@ -1,0 +1,14 @@
+/*
+:name: try_block_value_not_implemented
+:type: error
+:error: `try` blocks are not implemented yet
+*/
+// 3f-fluid subtask K: a `try` that ends a code block is a statement, never the
+// block's value, and still reports not implemented.
+pub comb try_block_value_not_implemented(a:U8) -> (o:U8) {
+  mut x:U8 = a
+  const v = {
+    try { x = 3 }  // locate_error_here
+  }
+  o = x
+}

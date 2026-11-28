@@ -238,6 +238,27 @@ TEST(LnastPrpWriter, BarePortNamesPassThrough) {
   EXPECT_NE(output.find("in"), std::string::npos) << output;
 }
 
+// 3f-fluid subtask K: the re-pinned parser reserves the type word `Clear` and
+// the keyword `try`, so a name spelled so (from Verilog, say) must be written
+// back backticked. The lowercase `clear` stays an ordinary, bare name.
+TEST(LnastPrpWriter, ClearAndTryNamesAreBackticked) {
+  auto ln = std::make_shared<Lnast>("clear_try_name_test");
+  ln->set_root(Lnast_ntype::create_top());
+  auto stmts = ln->add_child(ln->get_root(), Lnast_ntype::create_stmts());
+
+  auto a1 = ln->add_child(stmts, Lnast_ntype::create_store());
+  ln->add_child(a1, Lnast_node::create_ref("Clear"));
+  ln->add_child(a1, Lnast_node::create_ref("try"));
+  auto a2 = ln->add_child(stmts, Lnast_ntype::create_store());
+  ln->add_child(a2, Lnast_node::create_ref("clear"));
+  ln->add_child(a2, Lnast_node::create_ref("Clear"));
+
+  auto output = run_and_emit(ln, {"noop"});
+  EXPECT_NE(output.find("`Clear`"), std::string::npos) << output;
+  EXPECT_NE(output.find("`try`"), std::string::npos) << output;
+  EXPECT_EQ(output.find("`clear`"), std::string::npos) << output;
+}
+
 // ── Test 8: if/else with unknown condition — structure preserved ──────────────
 // if cond { out = then_v } else { out = else_v }
 // `cond`/`then_v`/`else_v` are undeclared — constprop can't fold the cond

@@ -1,0 +1,11 @@
+/*
+:name: clear_value_not_implemented
+:type: error
+:error: the `Clear` type is not implemented yet
+*/
+// 3f-fluid subtask K: a bare `Clear` used as a value is the type word, not a
+// variable; it must not fall through to an unsized integer type.
+pub comb clear_value_not_implemented(a:Bool) -> (o:Bool) {
+  const t = Clear  // locate_error_here
+  o = a
+}

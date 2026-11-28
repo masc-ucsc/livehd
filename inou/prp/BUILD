@@ -283,6 +283,38 @@ _ERR_MERGED = {
         "keyword_as_identifier",
         "nil_as_name",
     ],
+    # 3f-fluid subtask K: one fixture per call site of Prp2lnast::reject_clear_type
+    # (reject_unlowered_type_words covers the type positions: alias, array base,
+    # enum field, lambda-type signature).
+    "clear-not-implemented": [
+        "clear_array_alias_not_implemented",
+        "clear_cast_not_implemented",
+        "clear_does_not_implemented",
+        "clear_enum_field_not_implemented",
+        "clear_lambda_type_not_implemented",
+        "clear_local_type_not_implemented",
+        "clear_type_alias_not_implemented",
+        "clear_type_port_not_implemented",
+        "clear_value_not_implemented",
+    ],
+    # 3f-fluid subtask K: Prp2lnast::process_try_statement, reached as a plain
+    # statement, as the last item of a code block, and inside a comb's single if.
+    "try-not-implemented": [
+        "try_block_value_not_implemented",
+        "try_in_if_not_implemented",
+        "try_not_implemented",
+    ],
+    # 3f-fluid subtask K: Prp2lnast::reject_fluid (lambda, lambda type, and the
+    # declaration prefix with and without an initializer).
+    "fluid-not-implemented": [
+        "fluid_lambda_not_implemented",
+        "fluid_lambda_type_field_not_implemented",
+        "fluid_lambda_type_param_not_implemented",
+        "fluid_lambda_type_return_not_implemented",
+        "fluid_mut_not_implemented",
+        "fluid_stage_not_implemented",
+        "fluid_type_alias_not_implemented",
+    ],
 }
 
 [

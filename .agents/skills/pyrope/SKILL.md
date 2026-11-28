@@ -27,8 +27,10 @@ simulation, proof and placement workflows, see the [LiveHD skill](../livehd/SKIL
   needs simulation behind it.
 * Use an explicit initializer to communicate intent (`reg q:U8 = nil` has no reset);
   narrowing assignments need `wrap`/`sat`; `Bool` and integers never mix; type
-  words are capitalized (`U8`, `S4`, `Bool`, `Clock`, `Reset`); clocks and
-  resets bind by TYPE, not by name.
+  words are capitalized (`U8`, `S4`, `Bool`, `Clock`, `Reset`, `Clear`); clocks and
+  resets bind by TYPE, not by name. `Clear`, `try` and `fluid` parse but do not
+  lower yet (`clear-not-implemented`, `try-not-implemented`,
+  `fluid-not-implemented`): do not emit them.
 * `match` is parallel and exclusive, not priority (use `if/elif` for
   priority). `@[N]` checks a cycle, `stage[N]` inserts flops. Outputs are named
   and assigned; `return X` does not exist.

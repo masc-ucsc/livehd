@@ -1,0 +1,12 @@
+/*
+:name: fluid_stage_not_implemented
+:type: error
+:error: `fluid` declarations are not implemented yet
+*/
+// 3f-fluid subtask K: `fluid stage[1] t = a` used to drop the `fluid` prefix
+// and build a plain stage register. Rejected until subtask F lowers the
+// retry-aware register.
+pub mod fluid_stage_not_implemented(a:U8) -> (o:U8@[1]) {
+  fluid stage[1] t = a  // locate_error_here
+  o = t
+}

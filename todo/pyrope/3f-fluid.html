@@ -10,8 +10,8 @@
 <nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
-<p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Nothing on this page is
-implemented, and LiveHD work is on hold while other edits are in flight. The Pyrope reference was updated the same
+<p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
+not-implemented rejects) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
 day and marks every rule below as TBD. Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -83,6 +83,22 @@ could be dropped is reported like an invalid read. The designer stalls the pipe 
 or starts an operation only when its result is sure to be accepted. Rejected for now: automatic stall and
 automatic credit buffering.</td></tr>
 <tr><td>R8</td><td>This round</td><td>Write the plan here and update the Pyrope reference. No implementation.</td></tr>
+<tr><td>Q1</td><td>Retiming a select (2026-11-28)</td><td>Retime only path glue: the if/merge muxes built from a call's
+path condition. A plain if-expression whose select and arms differ in cycle stays as today.</td></tr>
+<tr><td>Q2</td><td>Clear flood direction (2026-11-28)</td><td>Downward from binders only (a declared <code>Clear</code>
+input, or an explicit <code>clear=</code> at a call), never upward like reset.</td></tr>
+<tr><td>Q3</td><td>Clear on <code>async=true</code> (2026-11-28)</td><td>Clear is synchronous, also on an
+<code>async=true</code> register.</td></tr>
+<tr><td>Q4</td><td>Residual invalid-read check (2026-11-28)</td><td>A simulation ERROR that fails the test, reported once
+per site. Opt-out is the lambda attribute <code>validcheck=false</code>; Verilog-origin units skip the check.</td></tr>
+<tr><td>Q5</td><td>Invalid write into a reset register (2026-11-28)</td><td>A compile error only when provable.</td></tr>
+<tr><td>Q6</td><td>Fluid stage realisation (2026-11-28)</td><td>Decompose into ordinary Flops following
+<code>../fluid/examples/rtl/fflop.v</code> (no Fflop cell lowering). The attribute is spelled <code>retry</code>; the
+Fflop pin keeps its name.</td></tr>
+<tr><td>Q7</td><td>Tuple valid, side signals (2026-11-28)</td><td>A whole-tuple write sets one valid shared by its
+fields. Plain (non-fluid) inputs and outputs of a <code>fluid</code> are allowed as side signals that never abort.</td></tr>
+<tr><td>Q8</td><td>Arrays and loop registers (2026-11-28)</td><td><code>= nil</code> arrays keep no per-entry valid. A
+<code>reg</code> declared inside a loop body gets its own valid per instance.</td></tr>
 </table>
 
 <h3 id="model">The model in one place</h3>
@@ -105,8 +121,8 @@ valid or a register it owns holds a valid token.</p>
   A valid write sets the bit, <code>x = nil</code> clears it, and a write of an invalid value clears it (a bubble).</li>
   <li>The valid bit exists in hardware only when something reads it. Today <code>reg x = nil</code> binds no reset and
   the register is treated as always valid; <code>reset_pin=false</code> keeps that raw meaning.</li>
-  <li>Tuple registers: one valid per field already exists in the reference; decide whether a whole-tuple write
-  shares one bit (see open questions).</li>
+  <li>Tuple registers: one valid per field already exists in the reference; a whole-tuple write sets one valid
+  shared by the tuple's fields (decision Q7).</li>
   <li>Failing example:<pre><code>// slot1.prp: a one-entry holding register with no hand-written valid bit
 pub mod slot1(push:Bool, pop:Bool, d:U8) -&gt; (q:U8@[0], full:Bool@[0]) {
   reg slot:U8 = nil             // empty after reset (and after clear)
@@ -335,29 +351,41 @@ fluid bad(a:U16, b:U16) -&gt; (p:U32) {
   <li>Automatic credit buffering for a <code>pipe</code> in a fluid path (R7 option C).</li>
   <li>A per-token hook for selective kills (R3 option B).</li>
   </ul></li>
-<li><strong>K — Re-pin the parser and accept the new nodes.</strong> Do this first.
-  <ul>
-  <li>The grammar repository already has the syntax (see <a href="#grammar">Grammar changes</a>). LiveHD still
-  pins the previous commit, so <code>lhd</code> and its language server reject <code>try</code> and report
-  <code>Clear</code> as an unknown type.</li>
-  <li>Update both archive blocks in <code>MODULE.bazel</code> (<code>@prpparse</code> and
-  <code>@tree_sitter_pyrope</code> unzip the same archive): commit
-  <code>eec336c80613dedadeae278fd4f36a7fdc223ec8</code>, integrity
-  <code>sha256-r4kXv6gkJ8XQeQsfunANyynKYXpO8Yn5oHipafhN3f8=</code>.</li>
-  <li>Reader (<code>inou/prp</code>): two node kinds are new, <code>try_statement</code> (fields
-  <code>code</code>, <code>else_code</code>) and <code>clear_type</code>. Until subtasks D and E lower them,
-  report each with a clean "not implemented" diagnostic instead of an internal error.</li>
-  <li><code>prp_nodes.def</code> gained two entries in alphabetical order, so the numeric values of later node
-  kinds moved. Check anything that persists a kind number (compile cache, saved trees) and invalidate it.</li>
-  <li><code>try</code> and <code>Clear</code> are now reserved words. On 2026-11-27 no test under
-  <code>inou/prp/tests</code> and no lhdsuite source used either as a name; re-run the suite to confirm.</li>
-  <li>Update the Pyrope skill and the language-server diagnostics that still say <code>fluid</code> "parses only".</li>
-  </ul></li>
 </ul>
 <p>Suggested order: K, then A, C, B, D, then E to G, with H measured after B and again after F.</p>
 
 <h3>Subtasks — landed</h3>
-<p>None yet.</p>
+<ul class="subtasks">
+<li><strong>K — Re-pin the parser and accept the new nodes (2026-11-28).</strong>
+  <code>MODULE.bazel</code>: both <code>@prpparse</code> and <code>@tree_sitter_pyrope</code> now pin
+  tree-sitter-pyrope <code>eec336c</code> (integrity recomputed with the curl/openssl recipe, it matches), and
+  <code>lhd/BUILD</code> <code>compile_salt</code> hashes <code>@prpparse</code> too, since the
+  <code>inou_prp</code> archive does not contain the parser objects. Nothing persists prpparse kind numbers (the
+  reader matches node kinds by name or by the compiled enum; the compile cache stores LNAST, not parse trees), so
+  no further invalidation was needed. <code>inou/prp/prp2lnast.cpp</code> rejects the new syntax with
+  <code>unsupported</code> errors until D, E and F lower it: <code>try-not-implemented</code>
+  (<code>process_try_statement</code> in <code>stmt_dispatch</code>; <code>try_statement</code> also added to
+  <code>block_stmt_kinds</code>, <code>expr_has_side_effects</code> and the comb <code>has_stmt</code> walk),
+  <code>clear-not-implemented</code> (<code>reject_clear_type</code> from <code>emit_type_expr</code>,
+  <code>emit_bare_type_word</code>, <code>does_operand_to_node</code>, a <code>Clear(x)</code> call, a scalar
+  <code>type X = Clear</code> alias and a typed destructure) and <code>fluid-not-implemented</code>
+  (<code>reject_fluid</code>: a <code>fluid</code> lambda or lambda type, which used to vanish together with every
+  call to it, and the <code>fluid</code> declaration prefix, which used to be dropped so <code>fluid stage[1] t = a</code>
+  built a plain stage register). <code>core/str_tools.hpp</code> <code>is_pyrope_type_word</code> includes
+  <code>Clear</code>, so the Pyrope writer backticks it (<code>try</code> comes from <code>prp_keywords.def</code>).
+  Tests: <code>prp-errors-clear-not-implemented</code> (6 fixtures), <code>prp-errors-try-not-implemented</code> (3),
+  <code>prp-errors-fluid-not-implemented</code> (4, including the page's <code>finc</code> example), all with
+  <code>locate_error_here</code>; <code>comptime/clear_try_names.prp</code> (backticked <code>Clear</code>/<code>try</code>
+  and lowercase <code>clear</code> stay names, also through the formatter round trip); and
+  <code>LnastPrpWriter.ClearAndTryNamesAreBackticked</code>. No <code>.prp</code> under <code>inou/prp/tests</code>
+  or lhdsuite uses <code>try</code> or <code>Clear</code> as a name (comments only). Skill
+  (<code>.agents/skills/pyrope</code>) and the Pyrope reference status notes (02-basics reserved words, 06d, 07
+  <code>Clear</code>, 15-tbd) updated; TBD marks stay because no rule is implemented yet. Deviations: the language
+  server needed no edit (no "parses only" text exists there; it shows the reader errors through
+  <code>analyze()</code>); an anonymous <code>fluid(...) {}</code> value was already a parser error. The
+  <code>clear-not-implemented</code> hint spells the flush as a named reset (<code>const any_rst = rst or flush</code>,
+  <code>reset_pin=any_rst</code>) because <code>reset_pin</code> takes a name, not an expression.</li>
+</ul>
 
 <h2>Part 2 — lhdsuite Pyrope edits (benchmark and test suite)</h2>
 <p>Suggestions for the clean trees (<code>rocket/pyrope2</code>, <code>boom4</code>, <code>minion/pyrope2</code>).
@@ -496,7 +524,7 @@ Lowercase <code>clear</code> stays an ordinary name and a legal named argument.<
 <code>x.[retry] = true</code>, <code>x.[fire]</code> and <code>f(req, clear=kill)</code>.</p>
 <p>Not added: <code>keep</code>. It is used as an ordinary name in LiveHD tests and in lhdsuite, and
 <code>x.[retry] = true</code> says the same thing.</p>
-<p>LiveHD side, not done (subtask K): the <code>MODULE.bazel</code> pin and the reader. Files touched in the
+<p>LiveHD side, done 2026-11-28 (subtask K, see landed): the <code>MODULE.bazel</code> pin and the reader. Files touched in the
 grammar repository: <code>grammar.js</code>, <code>src/</code> (generated parser, scanner),
 <code>queries/highlights.scm</code>, <code>test/corpus/try_statement.txt</code>,
 <code>test/corpus/clear_type.txt</code>, <code>prpfmt/prpfmt.cc</code>, <code>prpparse/</code>
@@ -504,28 +532,20 @@ grammar repository: <code>grammar.js</code>, <code>src/</code> (generated parser
 <code>tests/parser_test.cpp</code>).</p>
 
 <h2>Open questions</h2>
+<p>Answered on 2026-11-28 and moved to the Decisions table: plain inputs of a <code>fluid</code> (Q7),
+<code>retry</code> or <code>stop</code> (Q6), memories (Q8), the opt-out name and severity of the invalid-read check
+(Q4), clear on <code>async=true</code> (Q3), and valid granularity (Q7).</p>
 <ul>
 <li><strong>Fluid values in a <code>mod</code>.</strong> The reference says a <code>mod</code> never waits: it
 tests <code>.[valid]</code> or <code>.[fire]</code> and drives <code>.[retry]</code> itself, and only <code>fluid</code> bodies
 infer the handshake. This reading of R2 was not asked.</li>
-<li><strong>Plain inputs of a <code>fluid</code>.</strong> Under the Liam rules every port is a token. How a
-side signal with no handshake (a mispredict mask, a configuration value) enters a fluid lambda was not
-discussed.</li>
 <li><strong>Spelling of a fluid stage.</strong> The reference uses <code>fluid stage[1] t = a</code>, which the
 grammar already accepts; R6 left the spelling open.</li>
-<li><strong><code>retry</code> or <code>stop</code>.</strong> The attribute list named <code>stop</code> the
-canonical spelling and the <code>Fflop</code> cell pin is <code>stop</code>; the fluid chapter and the session of
-2026-11-27 use <code>.[retry]</code>. The reference now says <code>retry</code>; confirm, and rename or map the pin.</li>
 <li><strong>Bare <code>reg x:T</code>.</strong> boom4 has about 1,676 register declarations with no initializer.
 Assumed to mean the same as <code>= nil</code>; not verified.</li>
-<li><strong>Memories.</strong> A <code>= nil</code> array keeps today's meaning (no reset bound, contents undefined
-until written). Whether entries carry a valid bit was not decided; tracking one per entry is costly.</li>
-<li><strong>Opt-out name</strong> for machine-emitted code (subtask C).</li>
-<li><strong>Severity.</strong> The owner said simulation "error (or at least warning)" for an invalid read.</li>
-<li><strong>Clear details.</strong> Is clear always synchronous on an <code>async=true</code> register? Is a
-token presented in the clear cycle dropped (as <code>fflop.v</code> does) or held (as it does under reset)?</li>
-<li><strong>Valid granularity.</strong> The reference keeps one valid per tuple field; a fluid handshake is per
-transaction. Decide how a tuple token maps.</li>
+<li><strong>Clear details.</strong> Is a token presented in the clear cycle dropped (as <code>fflop.v</code>
+does) or held (as it does under reset)? (Clear on an <code>async=true</code> register is decided: synchronous,
+Q3.)</li>
 <li><strong>Explicit retry.</strong> Liam infers retry. The reference keeps an explicit
 <code>x.[retry] = cond</code> as an override, as it does for valid; confirm.</li>
 <li><strong><code>pipe</code> calls from <code>fluid</code>.</strong> Today a <code>pipe</code> call is legal only

@@ -1,0 +1,13 @@
+/*
+:name: fluid_lambda_type_return_not_implemented
+:type: error
+:error: `fluid` lambdas are not implemented yet
+*/
+// 3f-fluid subtask K review: a `fluid` lambda type as a lambda output type
+// used to compile with 0 errors.
+comb mk() -> (o:fluid(a:U8) -> (r:U8)) {  // locate_error_here
+  o = nil
+}
+pub comb fluid_lambda_type_return_not_implemented(a:U8) -> (o:U8) {
+  o = a
+}

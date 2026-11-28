@@ -30,12 +30,13 @@ is the final judge. Check each edit with `lhd` using the [CLI reference](../live
   `_0`, `_1`, … are reserved, not bindable. Backtick-escape any string —
   including keywords — as an identifier: `` `while` ``. **Reserved-word
   matching is CASE-SENSITIVE**: only the exact spelling is reserved, so `if`
-  needs backticks but `IF`/`If` are ordinary names, and `Clock`/`Reset` (type
-  words) need backticks as names while `clock`/`reset` do NOT (the minted
-  `clock:Clock`, a tick's `clock`, `acc.reset = clock < 2` are all bare).
+  needs backticks but `IF`/`If` are ordinary names, and `Clock`/`Reset`/`Clear`
+  (type words) need backticks as names while `clock`/`reset`/`clear` do NOT (the
+  minted `clock:Clock`, a tick's `clock`, `acc.reset = clock < 2`, a
+  `clear=` named argument are all bare). `try` is a keyword (`` `try` `` as a name).
 * Built-in type names are **capitalized and reserved**: `U<N>`, `S<N>` (any
   digit string: `U1`, `U8`, `S4`, `U1333`), `Unsigned`, `Signed`, `Bool`,
-  `String`, `Clock`, `Reset`. They cannot name a variable, port, parameter,
+  `String`, `Clock`, `Reset`, `Clear` (`Clear` does not lower yet). They cannot name a variable, port, parameter,
   lambda or field (`const U4 = 3`, `x.U33`, `f(Clock=1)` are errors); a
   backticked one is a plain name (`` `U4` ``), never the type. The OLD
   lowercase spellings — `u`/`s`/`i` + digits (`u8`, `s4`, `i32`), `bool`,
@@ -117,7 +118,7 @@ is the final judge. Check each edit with `lhd` using the [CLI reference](../live
 | `pipe[N]` | Fixed latency `N > 0`: every output lands exactly N cycles after its inputs; **never** a comb input→output path. A feedback `reg` is state (adds no latency); an unconditionally-written feedforward `reg` is a pipeline stage counted in N. A conditional write ⇒ state register. |
 | `pipe[A..=B]` / bare `pipe` | Latency range / fully flexible; the **caller** picks via `stage[N]`. `pipe` calls are only legal inside `mod`. |
 | `mod` | No constraints (Mealy, Moore, orchestrator). **Every output declares its landing cycle at the interface**: `-> (x:U8@[2], y:U8@[0])`. `@[0]` = comb feedthrough (legal in `mod`, forbidden in `pipe`); `@[]` = unconstrained opt-out; omitting `@[...]` is a compile error. |
-| `fluid` | Transactional valid/retry handshakes. (TBD: parses only, no lowering.) |
+| `fluid` | Transactional valid/retry handshakes. (TBD: parses, but `lhd` reports `fluid-not-implemented`; no lowering.) |
 
 ```pyrope
 comb add(a:U8, b:U8) -> (r:U9) { r = a + b }
@@ -850,7 +851,13 @@ Valid spec Pyrope that LiveHD does not lower yet (the `pyrope/15-tbd/` doc
 chapter is the authoritative list).
 Do not generate these unless explicitly asked:
 
-* `fluid` lambdas / valid-retry handshakes (parses only).
+* `fluid` lambdas, `fluid` lambda types (`f:fluid(a:U8) -> (b:U8)`), `fluid`
+  declarations (`fluid stage[1] t = a`) and valid-retry handshakes:
+  `fluid-not-implemented`.
+* `try { … } else { … }` blocks (the fluid abort scope): `try-not-implemented`.
+* The `Clear` type (any use: port, cast, `does`, alias): `clear-not-implemented`.
+  Write a flush as a `Bool` folded into a named reset (`const any_rst = rst or flush`,
+  `reg r:U8:[reset_pin=any_rst] = 0`; `reset_pin` takes a name, not an expression).
 * The verification **temporal library** — `past(x, n)`, `rose(x [, w])`,
   `fell`, `stable`, `changed`, `eventually(x, w)`, `always(x, w)`. Cycle
   arguments are **positional** (there is no `f[N](x)` bracket form in this

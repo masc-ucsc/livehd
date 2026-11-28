@@ -1,0 +1,10 @@
+/*
+:name: fluid_type_alias_not_implemented
+:type: error
+:error: `fluid` lambdas are not implemented yet
+*/
+// 3f-fluid subtask K: a fluid lambda TYPE has no lowering either.
+type Fadd = fluid(a:U8, b:U8) -> (s:U9)  // locate_error_here
+pub comb fluid_type_alias_not_implemented(a:U8) -> (o:U8) {
+  o = a
+}

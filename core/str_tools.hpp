@@ -209,7 +209,7 @@ namespace str_tools {
 
 // A Pyrope built-in TYPE WORD (docs 07-typesystem "Built-in types"): `U<N>` /
 // `S<N>` (`U` or `S` followed by one or more ASCII digits: `U1`, `U8`, `S20`),
-// `Unsigned`, `Signed`, `Bool`, `String`, `Clock`, `Reset`. They are reserved:
+// `Unsigned`, `Signed`, `Bool`, `String`, `Clock`, `Reset`, `Clear`. They are reserved:
 // a bare one is always the type (or its cast), never a name. Mirrors prpparse
 // token.hpp is_type_word (the lexer's reserved-word test) exactly.
 [[nodiscard]] inline bool is_pyrope_type_word(std::string_view s) {
@@ -222,7 +222,7 @@ namespace str_tools {
       return true;
     }
   }
-  return s == "Unsigned" || s == "Signed" || s == "Bool" || s == "String" || s == "Clock" || s == "Reset";
+  return s == "Unsigned" || s == "Signed" || s == "Bool" || s == "String" || s == "Clock" || s == "Reset" || s == "Clear";
 }
 
 // The former lowercase type spellings (docs 07-typesystem "Built-in types"):

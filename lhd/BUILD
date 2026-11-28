@@ -87,6 +87,7 @@ genrule(
         "//pass/synth:synth_srcs",
         "//graph",
         "//inou/prp:inou_prp",
+        "@prpparse",  # the parser archive: inou_prp's archive does not contain prpparse's objects, so a parser-only re-pin must change the salt too
         "//inou/slang:inou_slang",
         "//lnast",
         "//pass/bitfuzz:pass_bitfuzz",

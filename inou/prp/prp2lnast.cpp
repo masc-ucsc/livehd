@@ -459,7 +459,7 @@ bool Prp2lnast::expr_has_side_effects(TSNode n) const {
   // effects are not captured by the discarded top-level value.
   if (t == "function_call_expression" || t == "assignment" || t == "enum_assignment" || t == "attribute_set" || t == "lambda"
       || t == "if_expression" || t == "match_expression" || t == "scope_statement" || t == "while_statement" || t == "for_statement"
-      || t == "loop_statement") {
+      || t == "loop_statement" || t == "try_statement") {
     return true;
   }
   for (TSNode c : ts_node_named_children(n)) {
@@ -2038,6 +2038,7 @@ void Prp2lnast::process_description() {
         p.type_alias_depth_ = 0;
       }
     } construct_state_guard{*this};
+    reject_unlowered_type_words(c_ast);  // 3f-fluid K: `Clear` / `fluid` signatures in any type position
     construct_expansions_.clear();
     expand_type_applications(c_ast);
     for (const auto& h : pending_hoists_) {
@@ -2723,6 +2724,7 @@ void Prp2lnast::process_statement(TSNode n) {
       {     "import_statement",      &Prp2lnast::process_import_statement},
       {       "test_statement",        &Prp2lnast::process_test_statement},
       {      "spawn_statement",       &Prp2lnast::process_spawn_statement},
+      {        "try_statement",         &Prp2lnast::process_try_statement},
       {       "impl_statement",        &Prp2lnast::process_impl_statement},
   };
   // Expression-as-statement node kinds (lowered for side effects).
@@ -3211,6 +3213,7 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
 
   // Decode storage class + comptime/pub modifiers from the decl's structured fields.
   auto [kind, has_comptime, has_pub] = decode_decl(decl_node);
+  reject_fluid_decl(decl_node);
 
   // A timed stage decl with no initializer (`stage[1] out@[4]`) is LEGAL (qa.md Q39 item 7,
   // docs 15-tbd.md "Other parser rules"): the value arrives from a later assignment.
@@ -4247,6 +4250,7 @@ void Prp2lnast::process_assignment(TSNode n) {
   TSNode op   = child_by_field(n, "operator");
   TSNode rv   = child_by_field(n, "rvalue");
   TSNode tc   = child_by_field(n, "type");  // outer type_cast on complex lvalue
+  reject_fluid_decl(decl);
 
   // A `ref`-parameter method/comb (`comb set_x(ref self, …)`) mutates its
   // receiver, so its RESULT cannot be consumed in a right-hand-side expression
@@ -6402,6 +6406,13 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     std::tie(stages_min, stages_max) = parse_pipe_depth(func_type_node);
     kind                             = "pipe";
   }
+  if (kind.starts_with("fluid")) {
+    // A fluid func_def has no consumer downstream (func_extract, the runner and
+    // tolg skip the kind), so the lambda and every call to it used to vanish
+    // with 0 errors. Rejected until subtask E lowers the handshake (normally
+    // already reported by reject_unlowered_type_words before lowering).
+    reject_fluid(func_type_node, /*lambda=*/true);
+  }
 
   // `::[lg="name"]` — explicit lgraph/module-name override (todo/pyrope/2f-lg).
   // The attribute rides the function_definition_decl's `pipe_config` slot
@@ -7271,7 +7282,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
           }
           std::string_view tt(ts_node_type(node));
           if (tt == "assignment" || tt == "declaration_statement" || tt == "control_statement" || tt == "while_statement"
-              || tt == "for_statement" || tt == "loop_statement") {
+              || tt == "for_statement" || tt == "loop_statement" || tt == "try_statement") {
             return true;
           }
           for (TSNode sc : ts_node_named_children(node)) {
@@ -8310,6 +8321,9 @@ void Prp2lnast::process_type_statement(TSNode n) {
     return;  // a parametric alias is a template (register_type_template), not a declaration
   }
   reject_std_declaration(name, "type");
+  if (TSNode ft = child_by_field(n, "func_type"); !ts_node_is_null(ft) && std::string_view(ts_node_type(ft)) == "fluid_lambda") {
+    reject_fluid(ft, /*lambda=*/true);  // `type F = fluid …`: a fluid signature has no lowering yet
+  }
   // `pub type X = …`: an exportable type alias — registered as a pub of kind
   // "type" so an importer's `x:pkg.X` can bind it (the alias's scalar range
   // rides pub_values as its `uN`/`sN` text — see harvest_pub_values).
@@ -8337,7 +8351,8 @@ void Prp2lnast::process_type_statement(TSNode n) {
       = !ts_node_is_null(alias)
         && (std::string_view(ts_node_type(alias)) == "uint_type" || std::string_view(ts_node_type(alias)) == "sint_type"
             || std::string_view(ts_node_type(alias)) == "bool_type" || std::string_view(ts_node_type(alias)) == "string_type"
-            || std::string_view(ts_node_type(alias)) == "clock_type" || std::string_view(ts_node_type(alias)) == "reset_type");
+            || std::string_view(ts_node_type(alias)) == "clock_type" || std::string_view(ts_node_type(alias)) == "reset_type"
+            || std::string_view(ts_node_type(alias)) == "clear_type");  // emit_type_expr reports clear-not-implemented
 
   // An alias of another NAMED type (`type Loc_t = pk.Req_t`, `type A = B`)
   // keeps its target as a `ref` in the type slot, so a port typed `Loc_t`
@@ -9046,6 +9061,85 @@ void Prp2lnast::process_spawn_statement(TSNode n) {
                "`if not <cond> { continue }`, and check an invariant with an `if`-block inside the loop");
 }
 
+// 3f-fluid subtask K: the not-implemented rejects for the syntax the re-pinned
+// parser accepts before LiveHD lowers it (todo/pyrope/3f-fluid.html). Each is a
+// clean `unsupported` error, never a silent drop: `try` lowers with the fluid
+// handshake (subtask E), `Clear` with clear/clear_pin (subtask D), `fluid`
+// lambdas and declarations with E and F. Those subtasks replace these calls.
+void Prp2lnast::process_try_statement(TSNode n) {
+  // `try { … } [else { … }]` (try_statement: code, else_code) is the abort
+  // scope of a fluid body. Lowering only the block would drop the atomicity
+  // (and the else block) silently.
+  report_error(n,
+               "try-not-implemented",
+               "unsupported",
+               "`try` blocks are not implemented yet (the abort scope of a `fluid` body lands with fluid lowering)",
+               "write the statements without `try` for now; `try` has a meaning only inside a `fluid` lambda");
+}
+
+void Prp2lnast::reject_clear_type(TSNode anchor) const {
+  report_error(anchor,
+               "clear-not-implemented",
+               "unsupported",
+               "the `Clear` type is not implemented yet",
+               "pass the flush as a `Bool` input and fold it into a named reset: `const any_rst = rst or flush`, "
+               "then `reg r:U8:[reset_pin=any_rst] = 0`");
+}
+
+void Prp2lnast::reject_fluid(TSNode anchor, bool lambda) const {
+  if (lambda) {
+    report_error(anchor,
+                 "fluid-not-implemented",
+                 "unsupported",
+                 "`fluid` lambdas are not implemented yet (no valid/retry handshake is generated)",
+                 "write a `mod` with explicit valid and retry (or ready) ports for now");
+  } else {
+    report_error(anchor,
+                 "fluid-not-implemented",
+                 "unsupported",
+                 "`fluid` declarations are not implemented yet (no retry-aware storage is generated)",
+                 "drop the `fluid` prefix (`stage[1] t = a` in a `mod`) and handle back pressure explicitly");
+  }
+}
+
+void Prp2lnast::reject_unlowered_type_words(const prpparse::Ast* root) const {
+  // A `Clear` type word or a `fluid` lambda signature can sit in any type
+  // position: a port, a lambda return, a tuple field, an array base, an enum
+  // annotation, or a body-less lambda type (`f:fluid(a:U8) -> (b:U8)`). Most of
+  // those never reach emit_type_expr (lambda-type signatures and enum
+  // annotations are not lowered as types), so a per-site check silently
+  // accepted them. Walk the whole construct once before lowering it instead.
+  if (root == nullptr) {
+    return;
+  }
+  std::vector<const prpparse::Ast*> stack{root};
+  while (!stack.empty()) {
+    const prpparse::Ast* a = stack.back();
+    stack.pop_back();
+    if (a->kind == prpparse::Kind::clear_type) {
+      reject_clear_type(TSNode{a, prp_buf.get()});
+    } else if (a->kind == prpparse::Kind::fluid_lambda) {
+      reject_fluid(TSNode{a, prp_buf.get()}, /*lambda=*/true);
+    }
+    for (auto it = a->kids.rbegin(); it != a->kids.rend(); ++it) {
+      stack.push_back(*it);  // reversed: the first offending node in source order wins
+    }
+  }
+}
+
+void Prp2lnast::reject_fluid_decl(TSNode decl) const {
+  // `fluid stage[1] t = a` / `fluid mut x = …` (the var_or_let_or_reg `fluid`
+  // field): decode_decl reads only the storage word, so the prefix used to be
+  // dropped and the plain register or variable built. Rejected until subtask F
+  // lowers fluid storage.
+  if (ts_node_is_null(decl)) {
+    return;
+  }
+  if (TSNode fl = child_by_field(decl, "fluid"); !ts_node_is_null(fl)) {
+    reject_fluid(fl, /*lambda=*/false);
+  }
+}
+
 void Prp2lnast::process_impl_statement(TSNode n) {
   // Simplified: emit as a placeholder assert to preserve node count.
   auto idx = builder.add_child(Lnast_ntype::create_cassert());
@@ -9251,6 +9345,8 @@ Lnast_node Prp2lnast::expr_to_node(TSNode n) {
         "test_statement",
         // still parsed by the pinned grammar; its dispatch is the `spawn-removed` error
         "spawn_statement",
+        // dispatches to the `try-not-implemented` error until fluid lowering lands
+        "try_statement",
         "impl_statement",
         "scope_statement",
     };
@@ -10216,7 +10312,7 @@ std::optional<Dlop> Prp2lnast::resolve_type_int_value(TSNode n) const {
 
 bool Prp2lnast::is_prim_type_token(std::string_view txt) {
   // A bare built-in type word (`U8`, `S4`, `Unsigned`, `Signed`, `Bool`,
-  // `String`, `Clock`, `Reset`). A backticked `` `U8` `` keeps its backticks
+  // `String`, `Clock`, `Reset`, `Clear`). A backticked `` `U8` `` keeps its backticks
   // through get_text, so it is a plain name here.
   return str_tools::is_pyrope_type_word(txt);
 }
@@ -10273,6 +10369,9 @@ Lnast_node Prp2lnast::does_operand_to_node(TSNode n) {
     auto name = trim(get_text(n));
     if (!lookup_capture(canonical_escaped_ident(name))) {
       check_type_name_spelling(n);  // `x does I8`, unless a value is named so
+    }
+    if (name == "Clear") {
+      reject_clear_type(n);  // `x does Clear`: constprop has no Clear kind to decode
     }
     if (is_prim_type_token(name)) {
       // Type-token operand (`a does U32`): a bare ref with NO read site —
@@ -10717,6 +10816,8 @@ void Prp2lnast::emit_type_expr(const Lnast_nid& parent, TSNode type_node) {
     lnast->add_child(parent, Lnast_ntype::create_prim_type_clock());
   } else if (t == "reset_type") {
     lnast->add_child(parent, Lnast_ntype::create_prim_type_reset());
+  } else if (t == "clear_type") {
+    reject_clear_type(type_node);  // not prim_type_none: the port would silently lose its type
   } else if (t == "array_type") {
     auto   idx  = lnast->add_child(parent, Lnast_ntype::create_comp_type_array());
     TSNode base = child_by_field(type_node, "base");
@@ -10769,6 +10870,9 @@ void Prp2lnast::emit_bare_type_word(const Lnast_nid& parent, std::string_view wo
   if (word == "Reset") {
     lnast->add_child(parent, Lnast_ntype::create_prim_type_reset());
     return;
+  }
+  if (word == "Clear") {
+    reject_clear_type(anchor);  // it would otherwise fall through to an unsized integer
   }
   // `U<N>` / `S<N>` / `Unsigned` / `Signed` (the emit_type_expr rule without a
   // constraint: the unsized words leave both bounds nil).
@@ -13406,6 +13510,9 @@ Lnast_node Prp2lnast::function_call_expr_to_node(TSNode n) {
 
   // `import("unit")` is a comptime builtin with its own canonical
   // lowering (validated string-literal argument; const-form callee).
+  if (!has_receiver && func_ref.is_ref() && func_ref.get_name() == "Clear") {
+    reject_clear_type(n);  // `Clear(x)`: a type word, reported before the undefined-call fallback
+  }
   if (!has_receiver && func_ref.is_ref() && func_ref.get_name() == "import") {
     auto ref = builder.mint_tmp_ref();
     lower_import_call(n, arg, ref);
@@ -14079,7 +14186,7 @@ Lnast_node Prp2lnast::tuple_to_node(TSNode n, bool /*is_square*/, bool field_typ
         if (!ts_node_is_null(ty)) {
           std::string_view tt(ts_node_type(ty));
           if (tt == "uint_type" || tt == "sint_type" || tt == "bool_type" || tt == "string_type" || tt == "clock_type"
-              || tt == "reset_type") {
+              || tt == "reset_type" || tt == "clear_type") {
             auto ts_idx = builder.add_child(Lnast_ntype::create_type_spec());
             lnast->add_child(ts_idx, tg_ref);
             emit_type_expr(ts_idx, ty);

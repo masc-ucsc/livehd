@@ -591,6 +591,13 @@ protected:
   void     process_test_statement(TSNode n);
   unsigned simulation_test_depth_ = 0;
   void     process_spawn_statement(TSNode n);
+  // 3f-fluid subtask K: clean `unsupported` rejects for parsed-but-unlowered
+  // syntax (`try`, the `Clear` type, `fluid` lambdas and declarations).
+  void     process_try_statement(TSNode n);
+  void     reject_clear_type(TSNode anchor) const;
+  void     reject_fluid(TSNode anchor, bool lambda) const;
+  void     reject_fluid_decl(TSNode decl) const;
+  void     reject_unlowered_type_words(const prpparse::Ast* root) const;
   void     process_impl_statement(TSNode n);
 
   // Expressions: returns an Lnast_node (ref or const) naming the result

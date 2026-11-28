@@ -1,0 +1,10 @@
+/*
+:name: clear_cast_not_implemented
+:type: error
+:error: the `Clear` type is not implemented yet
+*/
+// 3f-fluid subtask K: `Clear(x)` reports the not-implemented type before the
+// generic undefined-call fallback.
+pub comb clear_cast_not_implemented(a:Bool) -> (o:Bool) {
+  o = Clear(a)  // locate_error_here
+}

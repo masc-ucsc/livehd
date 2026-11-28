@@ -1,0 +1,13 @@
+/*
+:name: clear_type_port_not_implemented
+:type: error
+:error: the `Clear` type is not implemented yet
+*/
+// 3f-fluid subtask K: `Clear` is a reserved type word in the parser, but
+// LiveHD does not lower it yet (subtask D). A `Clear` port must be a clean
+// unsupported error, not a port that silently loses its type.
+pub mod clear_type_port_not_implemented(flush:Clear, en:Bool, d:U8) -> (q:U8@[0]) {  // locate_error_here
+  reg r:U8 = 0
+  if en { r = d }
+  q = r
+}
