@@ -860,6 +860,28 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
     }
     m.read_ports   = info.read_ports;
     m.write_ports  = info.write_ports;
+    // A port with no clock pin of its own commits on the memory's BASE clock:
+    // the first port that carries one. Every other reader of the cell applies
+    // this rule -- cgen (`base_clock_dpin` for the wrapper, `clock_dpin` for an
+    // inline array), pass/lec (`lane_of`) -- and tolg relies on it: a Pyrope reg
+    // array, whole-array or not, and a `__memory` with one shared clock get that
+    // clock on port 0 only, so a second write port has no clock pin. Such a port
+    // is NOT on the implicit clock. Reading it so was right only by accident:
+    // with one explicit clock in the design the join below folded the implicit
+    // domain back onto it, but with two the join does not guess, and the port
+    // became a domain of its own -- a whole-array cell was refused as committing
+    // on more than one domain, and a plain memory got a commit table entry for
+    // a clock no input drives. Only a memory with no clock on any port is on the
+    // implicit clock. An asynchronous read's constant clock (yosys ties an
+    // unused one to x) clocks nothing and is skipped, as in cgen.
+    Node_pin base_clock;
+    for (const auto& port : info.ports) {
+      if (port.clock.is_invalid() || (port.rdport && !info.sync && pin_is_const(port.clock))) {
+        continue;
+      }
+      base_clock = port.clock;
+      break;
+    }
     for (const auto& port : info.ports) {
       MemoryPort p;
       p.port_id    = port.port_id;
@@ -885,16 +907,17 @@ DesignScan scan_design(hhds::Graph& graph, const ScanOptions& options) {
       if (commits) {
         const std::string what = "memory n_" + std::to_string(m.id) + " (`" + m.raw_name + "`) port "
                                  + std::to_string(port.port_id) + (port.rdport ? " (sync read)" : " (write)");
-        if (auto why = gated_clock_refusal(port.clock, clocks, what)) {
+        const Node_pin clock = port.clock.is_invalid() ? base_clock : port.clock;
+        if (auto why = gated_clock_refusal(clock, clocks, what)) {
           fatal(ctx, *why);
         }
         lc::Commit_class cc;
         cc.role = lc::Net_role::Clock;
-        if (port.clock.is_invalid()) {
+        if (clock.is_invalid()) {
           cc.implicit_clock = true;
           cc.rising         = info.posclk != 0;
         } else {
-          const auto root = lc::control_root(port.clock);
+          const auto root = lc::control_root(clock);
           if (root.net.is_invalid()) {
             fatal(ctx,
                   what
