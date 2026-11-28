@@ -24,6 +24,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -81,7 +82,8 @@ struct Field {
 
 struct Undef_site {
   std::string what, where;
-  size_t      word = 0;
+  size_t      word  = 0;
+  bool        fatal = false;  // 3f-fluid C: an invalid-read check fails the test (decision Q4)
 };
 
 struct Dut {
@@ -153,7 +155,10 @@ Dut load_dut(const std::string& simdir, const std::string& stem) {
     u.sim_init = d["sim_init"].GetString();
   }
   for (const auto& x : d["undefined"].GetArray()) {
-    u.undefined.push_back({x["what"].GetString(), x["where"].GetString(), x["word"].GetUint64()});
+    u.undefined.push_back({x["what"].GetString(),
+                           x["where"].GetString(),
+                           x["word"].GetUint64(),
+                           x.HasMember("fatal") && x["fatal"].IsBool() && x["fatal"].GetBool()});
   }
   for (const auto& f : d["fields"].GetArray()) {
     Field fld;
@@ -668,7 +673,8 @@ struct Fail_info {
   bool        has   = false;
   int64_t     cycle = 0;
   std::string cond, file, msg, loc;
-  int         line = 0;
+  int         line         = 0;
+  bool        invalid_read = false;  // 3f-fluid C: the first failure is an invalid-read check, not an assert
 };
 
 struct Ckpt_cfg {
@@ -775,6 +781,7 @@ struct Rt_ctx : prp_tb::Rt {
   std::vector<const Dut*>                       inst_duts;  // per instance of the running test
   std::vector<size_t>                           inst_bases;
   std::set<std::pair<std::string, std::string>> reported;
+  size_t                                        undefined_errors = 0;  // fatal sites hit (3f-fluid C): each fails the test
 };
 
 long poll_period(const Ckpt_cfg& c) { return c.every > 0 ? c.every : 256; }
@@ -1398,6 +1405,39 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
     char when[40] = "";
     if (rt->cycle >= 0) {
       std::snprintf(when, sizeof when, " (cycle %lld)", static_cast<long long>(rt->cycle));
+    }
+    if (u.fatal && rt->replaying) {
+      continue;  // a trace replay re-runs a test that already reported
+    }
+    if (u.fatal) {
+      // 3f-fluid C (decision Q4): a value that may be invalid (`nil`) reached a
+      // commit point the compiler could not prove valid, and it was invalid.
+      std::fprintf(stderr,
+                   "lhd sim: error: %s at %s%s: the committed value is invalid (nil); later occurrences at this site are not "
+                   "reported (--set sim.warn_undefined=false silences)\n",
+                   u.what.c_str(),
+                   u.where.c_str(),
+                   when);
+      ++rt->undefined_errors;
+      if (!rt->first->has) {
+        rt->first->has   = true;
+        rt->first->cycle = rt->cycle;
+        rt->first->cond  = u.what;
+        rt->first->loc   = u.where;
+        // `where` is "file:line" (else module.value): the result JSON's
+        // prp_file/line point at the site like an assert's.
+        rt->first->file = u.where;
+        rt->first->line = 0;
+        if (const auto colon = u.where.rfind(':'); colon != std::string::npos && colon + 1 < u.where.size()
+                                                     && std::all_of(u.where.begin() + static_cast<std::ptrdiff_t>(colon) + 1,
+                                                                    u.where.end(),
+                                                                    [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+          rt->first->file = u.where.substr(0, colon);
+          rt->first->line = std::atoi(u.where.c_str() + colon + 1);
+        }
+        rt->first->invalid_read = true;
+      }
+      continue;
     }
     std::fprintf(stderr,
                  "lhd sim: warning: %s at %s%s: the value is undefined; later occurrences at this site are not reported "
@@ -2160,6 +2200,7 @@ int main(int argc, char** argv) {
     }
 
     long      fails = -1;
+    long      invalid_reads = 0;  // 3f-fluid C: invalid-read checks hit (part of `fails`)
     Fail_info first;
     std::string eval_json;
     uint64_t  sim_cycles = 0;
@@ -2359,6 +2400,10 @@ int main(int argc, char** argv) {
             std::vector<uint64_t> resolved(args.size());
             rt.resolved_params = resolved.data();
             fails = run(&rt, state.data(), args.data());
+            if (fails >= 0 && rt.undefined_errors > 0) {
+              invalid_reads = static_cast<long>(rt.undefined_errors);
+              fails += invalid_reads;  // 3f-fluid C: an invalid read fails the test
+            }
             for (const auto& inst : t["instances"].GetArray()) {
               if (!inst.HasMember("eval_word")) {
                 continue;
@@ -2450,10 +2495,16 @@ int main(int argc, char** argv) {
       std::printf("FAIL %s (%s)\n", name.c_str(), err.c_str());
       ++fail_tests;
     } else if (fails > 0) {
+      // An invalid read (3f-fluid C) is counted apart from the failed asserts.
+      std::string what = std::format("{} assert(s) failed", fails - invalid_reads);
+      if (invalid_reads > 0) {
+        what = fails == invalid_reads ? std::format("{} invalid read(s)", invalid_reads)
+                                      : std::format("{}, {} invalid read(s)", what, invalid_reads);
+      }
       if (first.has) {
-        std::printf("FAIL %s (%ld assert(s) failed; first at %s clock=%ld)\n", name.c_str(), fails, first.loc.c_str(), static_cast<long>(first.cycle));
+        std::printf("FAIL %s (%s; first at %s clock=%ld)\n", name.c_str(), what.c_str(), first.loc.c_str(), static_cast<long>(first.cycle));
       } else {
-        std::printf("FAIL %s (%ld assert(s) failed)\n", name.c_str(), fails);
+        std::printf("FAIL %s (%s)\n", name.c_str(), what.c_str());
       }
       ++fail_tests;
     } else {
@@ -2469,6 +2520,9 @@ int main(int argc, char** argv) {
       } else if (fails > 0 && first.has) {
         rj += ",\"cycle\":" + std::to_string(first.cycle) + ",\"failing_assert\":\"" + escape(first.cond) + "\",\"prp_file\":\""
               + escape(first.file) + "\",\"line\":" + std::to_string(first.line);
+        if (invalid_reads > 0) {
+          rj += ",\"invalid_reads\":" + std::to_string(invalid_reads);
+        }
         if (!first.msg.empty()) {
           rj += ",\"msg\":\"" + escape(first.msg) + "\"";
         }

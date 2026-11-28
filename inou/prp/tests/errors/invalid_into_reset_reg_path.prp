@@ -1,0 +1,20 @@
+/*
+:name: invalid_into_reset_reg_path
+:type: error
+:tolg: 1
+:error: invalid read: the value written into .slot. is never valid
+:help: x.\[valid\]
+*/
+// 3f-fluid C (R2, decision Q5): `v` is valid only when `c` holds, and the
+// write commits only when `c` does not, so the path condition proves the
+// committed value is invalid whenever the write takes effect. Neither operand
+// is a comptime nil, so constprop cannot see it; tolg's proof does.
+pub mod invalid_into_reset_reg_path(c:Bool, d:U8) -> (q:U8@[0]) {
+  reg slot:U8 = 0
+  mut v:U8 = nil
+  if c { v = d }
+  q = slot
+  if !c {
+    slot = v                    // locate_error_here
+  }
+}

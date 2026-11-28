@@ -714,3 +714,57 @@ TEST(LnastPrpWriter, GroupedTimecheckReattachesToStore) {
   const auto output = run_and_emit(ln, {"noop"});
   EXPECT_NE(output.find("out = src@[2]"), std::string::npos) << output;
 }
+
+// 3f-fluid A/C: a Pyrope `reg e:U8 = nil` is an EMPTY register (a valid bit
+// when `.[valid]` is read); the bare `reg e:U8` is the raw register. The writer
+// must keep `= nil` or a write/recompile round trip silently turns the empty
+// register into a raw one. A Verilog-origin unit's nil is the reader's "no
+// initializer" sentinel and keeps the bare form.
+static std::shared_ptr<Lnast> make_nil_reg_lnast(bool verilog_origin) {
+  auto ln = std::make_shared<Lnast>("nil_reg");
+  ln->set_verilog_origin(verilog_origin);
+  ln->set_root(Lnast_ntype::create_top());
+  auto stmts = ln->add_child(ln->get_root(), Lnast_ntype::create_stmts());
+  auto decl  = ln->add_child(stmts, Lnast_ntype::create_declare());
+  ln->add_child(decl, Lnast_node::create_ref("e"));
+  auto type = ln->add_child(decl, Lnast_ntype::create_prim_type_int());
+  ln->add_child(type, Lnast_node::create_const("255"));
+  ln->add_child(type, Lnast_node::create_const("0"));
+  ln->add_child(decl, Lnast_node::create_const("reg"));
+  ln->add_child(decl, Lnast_node::create_const("nil"));
+  auto store = ln->add_child(stmts, Lnast_ntype::create_store());
+  ln->add_child(store, Lnast_node::create_ref("e"));
+  ln->add_child(store, Lnast_node::create_ref("din"));
+  return ln;
+}
+
+// run_and_emit, keeping the unit flags the writer reads: the runner's staging
+// tree is a fresh Lnast, while pass.prp_writer hands the writer the unit (whose
+// body the staging replaces) with its origin and opt-out flags.
+static std::string run_and_emit_with_flags(const std::shared_ptr<Lnast>& ln) {
+  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  uPass_runner runner(lm, {"noop"});
+  runner.run();
+  auto staging = runner.take_staging();
+  if (!staging) {
+    return "";
+  }
+  staging->set_verilog_origin(ln->is_verilog_origin());
+  staging->set_skip_validcheck(ln->get_skip_validcheck());
+  std::ostringstream oss;
+  Lnast_prp_writer   writer(oss, staging);
+  writer.write_all();
+  return oss.str();
+}
+
+TEST(LnastPrpWriter, EmptyRegisterKeepsNilInitializer) {
+  const auto output = run_and_emit_with_flags(make_nil_reg_lnast(false));
+  EXPECT_NE(output.find("reg e"), std::string::npos) << output;
+  EXPECT_NE(output.find("= nil"), std::string::npos) << "`reg e = nil` lost its initializer (bare = raw register):\n" << output;
+}
+
+TEST(LnastPrpWriter, VerilogOriginNilRegisterStaysBare) {
+  const auto output = run_and_emit_with_flags(make_nil_reg_lnast(true));
+  EXPECT_NE(output.find("reg e"), std::string::npos) << output;
+  EXPECT_EQ(output.find("= nil"), std::string::npos) << "a Verilog-origin raw register must stay bare:\n" << output;
+}

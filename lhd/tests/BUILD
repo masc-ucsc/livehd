@@ -2824,6 +2824,7 @@ _SIM_WARN_CASES = [
     "div",
     "mem",
     "vmem",
+    "invalid",  # 3f-fluid C: residual invalid-read checks fail the test
 ]
 
 [

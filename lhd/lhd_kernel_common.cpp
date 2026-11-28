@@ -2134,7 +2134,8 @@ void write_unit_meta(std::ofstream& ofs, const Lnast& ln) {
   // template flag must survive independently of the tree, just as they do in
   // the compile cache; otherwise reload lowers an unspecialized body as hardware.
   ofs << ",\"template\":" << (ln.is_template() ? "true" : "false") << ",\"blackbox\":" << (ln.is_blackbox() ? "true" : "false")
-      << ",\"skip_timecheck\":" << (ln.get_skip_timecheck() ? "true" : "false") << ",\"lg_name\":\""
+      << ",\"skip_timecheck\":" << (ln.get_skip_timecheck() ? "true" : "false")
+      << ",\"skip_validcheck\":" << (ln.get_skip_validcheck() ? "true" : "false") << ",\"lg_name\":\""
       << json_escape_min(ln.get_lg_name()) << "\"";
   const auto write_strings = [&](std::string_view key, const std::vector<std::string>& values) {
     ofs << ",\"" << key << "\":[";
@@ -2596,6 +2597,9 @@ void restore_unit_meta(const rapidjson::Value& u, Lnast& ln) {
   }
   if (u.HasMember("skip_timecheck") && u["skip_timecheck"].IsBool()) {
     ln.set_skip_timecheck(u["skip_timecheck"].GetBool());
+  }
+  if (u.HasMember("skip_validcheck") && u["skip_validcheck"].IsBool()) {
+    ln.set_skip_validcheck(u["skip_validcheck"].GetBool());
   }
   if (u.HasMember("lg_name") && u["lg_name"].IsString()) {
     ln.set_lg_name(u["lg_name"].GetString());
@@ -3097,7 +3101,10 @@ std::vector<std::string> sim_into(Options& opts, Result& res, Eprp_var& var, con
       Phase_timer phase(res, "pass.lnast_sim");
       const auto  emitted = livehd::lnast_llvm::emit_sim(request);
       if (emitted.ok) {
-        res.recipe_steps.emplace_back(std::format("pass.lnast_sim words:{} instructions:{}", emitted.words, emitted.instructions));
+        res.recipe_steps.emplace_back(std::format("pass.lnast_sim words:{} instructions:{} invalid_checks:{}",
+                                                  emitted.words,
+                                                  emitted.instructions,
+                                                  emitted.invalid_checks));
         return emitted.stems;
       }
       declined = emitted.why;

@@ -11154,6 +11154,7 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
   clone->set_simulation_init(tmpl->get_simulation_init());
   clone->set_verilog_origin(tmpl->is_verilog_origin());
   clone->set_skip_timecheck(tmpl->get_skip_timecheck());
+  clone->set_skip_validcheck(tmpl->get_skip_validcheck());
   // The body keeps the template's demoted SSA versions (`w__w1`, a template
   // restored from `ln:` is re-SSA'd before it is cloned): keep what they are
   // versions of.
@@ -12161,6 +12162,85 @@ void gather_loop_decls(const Lnast& ln, const Lnast_nid& definition, absl::flat_
       for (const auto& name : it->second) {
         if (arrays.emplace(name).second) {
           work.emplace_back(name);
+        }
+      }
+    }
+  }
+}
+
+// 3f-fluid C (Loop_scope_facts::maybe_invalid): the names under `definition`
+// (not inside a nested lambda) whose valid may be false. Seeds: a `x = nil`
+// store (not a wire's forward declaration, not an array, which keeps no valid)
+// and an explicit `x.[valid] = …` write; then every statement target that
+// reads a seeded name, to a fixpoint. A `.[valid]` read yields a valid Bool and
+// a call's outputs never carry the callee's valid (it does not cross a call
+// port), so neither propagates.
+void gather_maybe_invalid(const Lnast& ln, const Lnast_nid& definition, const absl::flat_hash_set<std::string>& wires,
+                          const absl::flat_hash_set<std::string>& arrays, absl::flat_hash_set<std::string>& out) {
+  absl::flat_hash_map<std::string, std::vector<std::string>> readers;  // source -> statement targets that read it
+  std::vector<std::string>                                   seeds;
+  const auto                                                 root_of = [](std::string_view n) {
+    const auto dot = n.find('.');
+    return dot == std::string_view::npos ? n : n.substr(0, dot);
+  };
+  std::vector<std::string_view>         srcs;
+  std::function<void(const Lnast_nid&)> refs = [&](const Lnast_nid& nid) {
+    if (Lnast_ntype::is_ref(ln.get_type(nid))) {
+      srcs.push_back(ln.get_name(nid));
+    }
+    for (auto c : ln.children(nid)) {
+      refs(c);
+    }
+  };
+  std::function<void(const Lnast_nid&)> walk = [&](const Lnast_nid& nid) {
+    for (auto c : ln.children(nid)) {
+      const auto t = ln.get_type(c);
+      if (Lnast_ntype::is_func_def(t) || Lnast_ntype::is_io(t)) {
+        continue;  // a port declaration (an untyped one is `store(ref, nil)`) is no value
+      }
+      const auto target = ln.get_first_child(c);
+      if (Lnast_ntype::is_primitive_op(t) && !Lnast_ntype::is_attr_get(t) && !target.is_invalid()
+          && Lnast_ntype::is_ref(ln.get_type(target))) {
+        const std::string name(ln.get_name(target));
+        const auto        v0 = ln.get_sibling_next(target);
+        if (Lnast_ntype::is_store(t) && !v0.is_invalid() && ln.get_sibling_next(v0).is_invalid()
+            && Lnast_ntype::is_const(ln.get_type(v0)) && ln.get_name(v0) == "nil") {
+          if (!wires.contains(name) && !arrays.contains(name) && !arrays.contains(std::string(root_of(name)))) {
+            seeds.push_back(name);
+          }
+        } else if (Lnast_ntype::is_attr_set(t)) {
+          if (!v0.is_invalid() && ln.get_name(v0) == "valid") {
+            seeds.push_back(name);
+          }
+        } else {
+          srcs.clear();
+          for (auto k = v0; !k.is_invalid(); k = ln.get_sibling_next(k)) {
+            refs(k);
+          }
+          for (const auto s : srcs) {
+            if (s != name) {
+              readers[std::string(s)].push_back(name);
+            }
+          }
+        }
+      }
+      walk(c);
+    }
+  };
+  walk(definition);
+  while (!seeds.empty()) {
+    auto name = std::move(seeds.back());
+    seeds.pop_back();
+    if (!out.insert(name).second) {
+      continue;
+    }
+    if (const auto root = root_of(name); root.size() != name.size()) {
+      seeds.emplace_back(root);  // a field write: the tuple's valid ANDs its fields
+    }
+    if (const auto it = readers.find(name); it != readers.end()) {
+      for (const auto& r : it->second) {
+        if (!out.contains(r)) {
+          seeds.push_back(r);
         }
       }
     }
@@ -13349,6 +13429,7 @@ uPass_runner::Loop_scope_facts& uPass_runner::loop_scope_facts(const Lnast_nid& 
   auto [it, fresh] = per_tree.definitions.try_emplace(definition);
   if (fresh) {
     gather_loop_decls(*tree, definition, it->second.wires, it->second.regs, it->second.arrays, it->second.comptimes);
+    gather_maybe_invalid(*tree, definition, it->second.wires, it->second.arrays, it->second.maybe_invalid);
   }
   return it->second;
 }
@@ -13541,6 +13622,20 @@ bool uPass_runner::plan_loop_roll(const Lnast_nid& body_stmts, const std::string
       out.constants.emplace_back(n, *value);
     } else {
       out.invariants.emplace_back(n);
+    }
+  }
+  // 3f-fluid C: a valid does not cross the lifted body's ports (each port is a
+  // plain value, valid inside the body), so a boundary name that may be
+  // invalid keeps the loop unrolled: its `.[valid]` reads and the invalid-read
+  // check stay exact.
+  if (!facts.maybe_invalid.empty()) {
+    for (const auto* names : {&out.carries, &out.finals, &out.invariants}) {
+      for (const auto& n : *names) {
+        if (facts.maybe_invalid.contains(n)) {
+          return refuse(std::format("`{}` may be invalid (`nil`) and its valid does not cross the lifted body's ports",
+                                    upass::Lnast_manager::user_name(n)));
+        }
+      }
     }
   }
   // A TUPLE-valued invariant the body reads only through constant fields --
@@ -14448,6 +14543,7 @@ std::shared_ptr<Lnast> uPass_runner::lift_loop_body(const Lnast_nid& body_stmts,
   // and `::[timecheck=false]` covers the lifted slice too.
   body->set_verilog_origin(src->is_verilog_origin());
   body->set_skip_timecheck(src->get_skip_timecheck());
+  body->set_skip_validcheck(src->get_skip_validcheck());
   // The storage type has a sign bit, but the index only takes values in this
   // elaborated domain. Preserve that tighter fact for shift/range analysis.
   const auto last_index

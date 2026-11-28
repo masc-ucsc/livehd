@@ -1,0 +1,21 @@
+/*
+:name: invalid_check_enable
+:type: compile
+:expect_instances: *=0
+*/
+// 3f-fluid C (R2): a write takes effect only on a cycle where the register
+// loads. With `enable=en` the register holds while en is low, which is
+// exactly when `v` is invalid, so the committed value is always valid: no
+// residual check (zero instances), and the write that happens only under !en
+// (it never takes effect) is no compile-time `invalid-read` either.
+pub mod invalid_check_enable(en:Bool, a:U8) -> (q:U8@[0], q2:U8@[0]) {
+  reg r:U8:[enable=en] = 0
+  mut v:U8 = nil
+  if en { v = a }
+  r = v
+  q = r
+
+  reg s:U8:[enable=en] = 0
+  if !en { s = v }
+  q2 = s
+}

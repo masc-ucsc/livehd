@@ -266,6 +266,11 @@ inline constexpr std::string_view lgundef_module_name = "lgundef";
 // consumers recognize the marker by this payload (no fproperty kind or lgassert
 // location starts with \x1f).
 inline constexpr std::string_view lgundef_name_prefix = "\x1flgundef\x1f";
+// The <what> of a 3f-fluid C invalid-read check (an `lgundef` minted by tolg at
+// a commit point; "invalid read (<detail>)"). Unlike the other sites, a hit is a
+// simulation ERROR (decision Q4): the simulator fails the test. Recognized by
+// this prefix.
+inline constexpr std::string_view lgundef_invalid_read = "invalid read";
 
 // Reserved sub-module name for a materialized user property (pass/formal, task
 // 2f-formal): an `fproperty` Sub instance carries a 1-bit `cond` plus, packed in

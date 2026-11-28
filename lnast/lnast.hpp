@@ -431,6 +431,11 @@ private:
   // or a tree inou.slang produced: the TIMING checks are off (see
   // is_timecheck_off). Persisted by the compile cache and the ln: manifest.
   bool                                             skip_timecheck_ = false;
+  // `::[validcheck=false]` on this lambda (3f-fluid C, decision Q4): no
+  // invalid-read check (compile time or simulation) at its commit points. A
+  // Verilog-origin unit never gets the check either (see is_validcheck_off).
+  // Persisted by the compile cache and the ln: manifest.
+  bool                                             skip_validcheck_ = false;
   // DCE mark-only mode: dead statement class-indices for the CURRENT body
   // (see is_dce_dead above). In-memory only — lg-only flows drop the LNAST
   // after tolg, and any body swap invalidates the ids.
@@ -822,6 +827,11 @@ public:
   // ── `::[timecheck=false]` (also stamped by inou.slang); see is_timecheck_off
   bool get_skip_timecheck() const noexcept { return skip_timecheck_; }
   void set_skip_timecheck(bool t) noexcept { skip_timecheck_ = t; }
+  // ── `::[validcheck=false]` (3f-fluid C): the invalid-read check is off.
+  // is_validcheck_off() also holds for every Verilog-origin unit.
+  bool get_skip_validcheck() const noexcept { return skip_validcheck_; }
+  void set_skip_validcheck(bool t) noexcept { skip_validcheck_ = t; }
+  bool is_validcheck_off() const noexcept { return verilog_origin_ || skip_validcheck_; }
 
   // ── external (blackbox) modules instantiated by this unit ─────────────────
   // Stamped by inou.slang for slang UninstantiatedDef instances

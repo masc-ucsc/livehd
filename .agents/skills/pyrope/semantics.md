@@ -464,6 +464,15 @@ const old = past[2](counter)  // pipelined: inserts 2 flops, shifts landing cycl
   wire-ring/comb-loop check); plain regs become cycle-0 state and an undriven
   `wire` reads `x`. The Verilog importer and the Pyrope writer set it;
   hand-written code uses it only as an escape hatch.
+* Invalid reads (3f-fluid C): a value that may be `nil` must not be COMMITTED
+  (written into a `reg` with a reset value, driven on an output, or read by
+  an `assert`) unless the path proves it valid (`if start { v = a }` then
+  `if start { total = total + v }` or `if v.[valid] { … }`). Provably invalid
+  is the compile error `invalid-read`; otherwise `lhd sim` reports
+  `lhd sim: error: invalid read …` and fails the test. Computing garbage and
+  discarding it is fine. `nil` is not a don't-care: use `0sb?`
+  (`o = if rd { m[i] } else { 0sb? }`). `::[validcheck=false]` on a lambda
+  opts out (combine: `::[timecheck=false, validcheck=false]`).
 * Multi-cycle reset code: assign a lambda **by name** (no parens):
   `reg arr:[1024]Tag = my_reset_mod`.
 

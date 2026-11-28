@@ -74,6 +74,9 @@ struct Result {
     std::string what;   // e.g. "division by zero"
     std::string where;  // "file:line", else module.value
     size_t      word = 0;
+    // 3f-fluid C (decision Q4): an invalid-read check ("invalid read (…)", a
+    // commit point tolg could not prove valid) is a simulation ERROR.
+    bool        fatal = false;
   };
   std::vector<Undefined> undefined;
 };

@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects), subtask A (empty registers) and subtask D (<code>Clear</code>) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
+not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check) and subtask D (<code>Clear</code>) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
 day and marks every rule below as TBD. Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -153,43 +153,6 @@ module cond_acc(input clock, input reset, input start,
   end
 endmodule</code></pre></li>
   </ul></li>
-<li><strong>C — The invalid-read check (R2).</strong>
-  <ul>
-  <li>Hardware is unchanged: expressions evaluate the same whether an operand is valid or not, and an invalid
-  plain value is a don't-care for synthesis.</li>
-  <li>Proposed placement, to keep the cost low: the check sits at <strong>commit points</strong>, not at every
-  operation. A commit point is a write that takes effect into a register or memory that cannot be empty, an output
-  presented as valid, or a side effect such as <code>puts</code>. Garbage that is computed and then discarded is
-  legal.</li>
-  <li>Compile time first: prove "path condition implies valid" at each commit point. The block form
-  <code>if c { stage[N] p = f(x); use(p) }</code> discharges statically.</li>
-  <li>Simulation checks only the residue, through the existing <code>sim.warn_undefined</code> report path
-  (<code>__fkind__undefined</code> marker, reported once per site). Report the number of residual checks so the
-  cost is visible. Formal gets the same residue as assertions.</li>
-  <li>Direct translations need an opt-out in the style of <code>timecheck=false</code>, because every
-  <code>= nil</code> register of an imported design becomes "invalid until written" (name open).</li>
-  <li>Examples. (1) is already rejected today as <code>nil-operand</code>; (2) needs the runtime check; (3) must
-  stay legal:<pre><code>// (1) inou/prp/tests/errors: provably invalid at the commit point
-pub mod never_valid(a:U8) -&gt; (reg total:U16@[0] = 0) {
-  mut v:U8 = nil
-  wrap total = total + v        // locate_error_here: `v` is never assigned
-}
-
-// (2) inou/prp/tests/sim: not provable, so a runtime check remains
-pub mod maybe_valid(start:Bool, a:U8) -&gt; (reg total:U16@[0] = 0) {
-  mut v:U8 = nil
-  if start { v = a }
-  wrap total = total + v        // reported on a cycle where start is false
-}
-
-// (3) legal: garbage is computed but never committed, no check is emitted
-pub mod discarded(start:Bool, a:U8) -&gt; (o:U9@[0]) {
-  mut v:U8 = nil
-  if start { v = a }
-  const s = v + 1               // computed on an invalid `v` when !start
-  o = if v.[valid] { s } else { 0 }
-}</code></pre></li>
-  </ul></li>
 <li><strong>E — <code>fluid</code> lowering with a combinational handshake (R2, R6).</strong>
   <ul>
   <li>Each fluid port lowers to payload plus <code>_valid</code> and <code>_retry</code> (port naming to be fixed
@@ -290,6 +253,76 @@ fluid bad(a:U16, b:U16) -&gt; (p:U32) {
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>C — The invalid-read check (R2) (2026-11-28).</strong>
+  Hardware is unchanged; the check sits at commit points: a store into a register with a reset value, every
+  output (mod/comb/pipe), and a runtime <code>assert</code> condition. All of it is in
+  <code>upass/tolg/upass_tolg.cpp</code>: <code>compute_valid_demand(…, checks)</code> adds a check-only demand
+  (<code>Valid_demand::chk</code>, closed through copies and operators from the commit points, tuple-output leaves
+  included) that never mints a valid flop, so an empty register reached only through it reads valid; it is computed only
+  when the unit can produce an invalid value at all (a <code>x = nil</code> store that is not a <code>wire</code>
+  forward declaration, an explicit valid write, or a <code>.[valid]</code> read), so every other unit lowers exactly as
+  before. A's valid shadows carry it (a <code>set_mask</code> bit write into a <code>nil</code> base takes only the
+  written value's valid, <code>wire</code>s and arrays carry none, Q8), <code>note_commit</code> records each output and
+  assert point with its effect path, and every write into a register with a reset value is recorded in program order
+  (<code>note_reg_store</code>): a write commits only where it takes effect, i.e. its path holds, no later write
+  holds (last write wins), and the register loads (its <code>enable=</code>, every clock-gate enable on its clock, and
+  neither its reset, which includes a synchronous clear, nor an async register's clear;
+  <code>collect_reg_store_checks</code>, <code>reg_load_cond</code>). <code>finalize_valid_checks</code> decides
+  <code>commit → valid</code> by an exact truth table over
+  the 1-bit cone (<code>prove_valid</code>: And/Or/Xor/Not/EQ/2-arm Mux, up to 12 leaves, else unknown; a mux whose
+  arms agree and an And/Or operand past a dominating value add no leaf, and an if-merge of a check-only valid
+  shadow whose arms all agree builds no mux): proven = no
+  check; the path is satisfiable but never meets the valid = compile error <code>invalid-read</code> (Q5, e.g.
+  <code>slot = nil</code> into <code>reg slot:U8 = 0</code>); otherwise one <code>lgundef</code> marker named
+  <code>invalid read (…)</code> (<code>graph_util::lgundef_invalid_read</code>) through the existing
+  <code>__fkind__undefined</code> path (<code>mint_undefined_marker</code>, split out of
+  <code>lower_undefined_marker</code>). The
+  nil-operand error of upass.constprop stays. Simulation: <code>pass/lnast_llvm</code> marks those sites
+  <code>fatal</code> in <code>dut.json</code>, <code>lhd/lhd_sim_llvm_rt.cpp</code> prints
+  <code>lhd sim: error: invalid read (…) at file:line (cycle N)</code> once per site and fails the test (Q4),
+  <code>--set sim.warn_undefined=false</code> silences it (default unchanged), and the recipe label reads
+  <code>pass.lnast_sim words:… instructions:… invalid_checks:N</code>. Opt-out: lambda attribute
+  <code>validcheck=false</code> (prp2lnast, parsed like <code>timecheck</code>; <code>Lnast::skip_validcheck</code>,
+  <code>is_validcheck_off()</code> also true for every Verilog-origin unit, carried by func_extract, template clones,
+  compile-cache meta flag 16 and the <code>ln:</code> manifest, and printed back by the Pyrope writer). Writer fix left
+  from A: <code>upass/prp_writer</code> printed <code>reg e:U8 = nil</code> bare (= raw register); it now keeps
+  <code>= nil</code> for Pyrope units and the bare form for Verilog-origin ones (slang, lg2lnast).
+  Tests: errors/<code>never_valid</code> (nil-operand), group <code>prp-errors-invalid-read</code>
+  (<code>invalid_into_reset_reg</code>, <code>invalid_into_reset_reg_path</code>,
+  <code>invalid_output_never_valid</code>); pyrope/<code>discarded</code> and <code>invalid_check_block</code> (zero
+  markers, <code>:expect_instances: *=0</code>), <code>invalid_check_residue</code> (two), <code>invalid_check_optout</code>
+  (zero, and no compile error); <code>lhd/tests:sim_warn_undefined_invalid</code> (the maybe_valid example fails once at
+  cycle 3 with <code>invalid_checks:1</code>, passes under <code>sim.warn_undefined=false</code>; discarded, block form
+  and an opt-out pass with <code>invalid_checks:0</code>; the writer keeps <code>validcheck=false</code>);
+  pyrope/<code>invalid_check_override</code>, <code>invalid_check_enable</code>, <code>invalid_check_gated_clock</code>
+  (a write that never takes effect, an enable or a clock gate that blocks the load: zero markers),
+  sim/<code>valid_after_loop</code> and <code>sim_warn_undefined/invalid_read_loop.prp</code> (the valid survives a loop);
+  the shell test also recompiles the writer's opt-out output and checks the result JSON's
+  <code>prp_file</code>/<code>line</code>/<code>invalid_reads</code>;
+  equiv/roundtrip/<code>writer_empty_reg_nil</code> and <code>LnastPrpWriter.EmptyRegisterKeepsNilInitializer</code> /
+  <code>VerilogOriginNilRegisterStaysBare</code>. sim/<code>empty_tuple_reg</code> shows the payload of an empty register on
+  an output on purpose and now says <code>validcheck=false</code>.
+  Survey (2026-11-28): the 291 corpus designs that mention <code>nil</code> or <code>.[valid]</code> compile with no new
+  error; markers only in A's equiv fixtures that drive an empty register's payload unguarded (empty_reg_enable 2,
+  empty_reg_loop 1, empty_reg_valid_write 1, empty_tuple_copy 2; equivalence only, no simulation). lhdsuite:
+  rocket/pyrope, dino/pyrope, dino/pyrope2, boom4 (523 units) and minion/pyrope have none; minion/pyrope2 still stops in
+  upass as before; rocket/pyrope2 keeps 2 (<code>DCacheDataArray.prp:19</code>,
+  <code>data = if reading { … } else { nil }</code>, both specializations), which fire whenever the array is not read, so
+  <code>//bench:rocket_sim_pyrope2</code> and mixed_soc fail until that line says <code>else { 0sb? }</code>
+  (<code>nil</code> is not a don't-care) or the unit says <code>validcheck=false</code>; the lhdsuite edit to
+  <code>else { 0sb? }</code> is made (uncommitted, lands with C; 20k-cycle checksum unchanged). Review fixes: boom4 ITLB
+  had 3 residual checks with no <code>nil</code> in the source (inlined-output seeds, equal-arm merges past 12
+  leaves), now 0 (pyrope/<code>invalid_check_two_loop_const</code>). No direct-translation tree needs
+  an S10 mark today (the writer emits raw registers bare and no <code>mut … = nil</code>).
+  Deviations and gaps: formal does not see the residue (pass/formal ignores <code>lgundef</code>; a twin
+  <code>fproperty</code> would also make cgen emit a runtime assert, so it is TBD); <code>puts</code> has no runtime
+  lowering inside a lambda, so it is not a commit point; memory writes are not checked; an empty register whose
+  <code>.[valid]</code> is never read carries no valid (R5: no hardware), so its content counts as valid; the valid does
+  not cross a call port (as in A), nor a rolled loop's ports, so the runner does not roll a loop when a carried, final or
+  invariant name may be invalid (<code>Loop_scope_facts::maybe_invalid</code>: a <code>= nil</code> store or a valid
+  write, closed forward; such a loop unrolls and stays exact); emitted Verilog keeps the marker's
+  dead condition logic (synthesis drops it); writes into raw or bare registers are not commit points.
+</li>
 <li><strong>D — <code>Clear</code> and <code>clear_pin</code> (R3, R4) (2026-11-28).</strong>
   <code>Clear</code> lowers as a Bool-like signal class that binds by type like <code>Reset</code>:
   <code>prim_type_clear</code> is appended to <code>lnast/lnast_nodes.def</code> and <code>Io_sig::clear</code> to
@@ -549,6 +582,12 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
   <ul>
   <li>Mark the imported trees so their <code>= nil</code> registers do not add runtime checks. They remain the
   reference designs.</li>
+  <li>Survey after C (2026-11-28): no direct-translation tree adds a check today (rocket/pyrope, dino/pyrope,
+  minion/pyrope, boom4: zero), because the writer emits their raw registers bare and an unread empty register carries no
+  valid; mark them with <code>validcheck=false</code> only if a regeneration starts producing checks. The one edit
+  needed is in a clean tree: <code>rocket/pyrope2/DCacheDataArray.prp:19</code> drove <code>else { nil }</code> on an
+  output as a don't-care; it now writes <code>0sb?</code> (otherwise <code>//bench:rocket_sim_pyrope2</code> and
+  mixed_soc fail with an invalid-read error).</li>
   </ul></li>
 <li><strong>S11 — Measurements.</strong>
   <ul>

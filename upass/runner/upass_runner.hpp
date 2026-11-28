@@ -1941,6 +1941,13 @@ protected:
     absl::flat_hash_set<std::string>          regs;       // declared `reg`
     absl::flat_hash_set<std::string>          arrays;     // declared with an array type (also via a `type` alias)
     absl::flat_hash_set<std::string>          comptimes;  // declared `comptime` (never a carry of a rolled body)
+    // 3f-fluid C: the names whose valid may be false -- a `= nil` store or an
+    // explicit `x.[valid] = …` write, closed forward through every statement
+    // that reads one (flow-insensitive, so conservative). A valid does not cross
+    // a lifted loop body's ports, so such a name never becomes one (the loop
+    // stays unrolled and the valid, its `.[valid]` reads and the invalid-read
+    // check stay exact).
+    absl::flat_hash_set<std::string>          maybe_invalid;
     // Straight-line def-use (name -> every name its writes read), per scope:
     // the definition's own statements, and the body of each enclosing loop.
     absl::flat_hash_map<Lnast_nid, Name_deps> deps;

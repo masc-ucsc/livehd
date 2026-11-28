@@ -1,0 +1,16 @@
+/*
+:name: discarded
+:type: compile
+:expect_instances: *=0
+*/
+// 3f-fluid C (R2), example 3 of the task page: garbage is computed on an
+// invalid `v` when !start, but it is never committed (the output reads it only
+// under `v.[valid]`), so the compiler proves the output valid and emits no
+// residual check (no `lgundef` marker: zero instances; `lhd sim` reports
+// invalid_checks:0, see lhd/tests/sim_warn_undefined_test.sh).
+pub mod discarded(start:Bool, a:U8) -> (o:U9@[0]) {
+  mut v:U8 = nil
+  if start { v = a }
+  const s = v + 1               // computed on an invalid `v` when !start
+  o = if v.[valid] { s } else { 0 }
+}

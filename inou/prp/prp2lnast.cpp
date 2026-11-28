@@ -63,6 +63,8 @@ static constexpr std::string_view call_inst_name_marker         = "__inst_name";
 // `::[timecheck=false]`. upass/func_extract stamps the extracted lambda (and
 // only it) as timing-check free; keep the spelling in sync there.
 static constexpr std::string_view lambda_timecheck_false_marker = "__timecheck_false";
+// Likewise for `::[validcheck=false]` (3f-fluid C: no invalid-read check).
+static constexpr std::string_view lambda_validcheck_false_marker = "__validcheck_false";
 
 namespace {
 std::string slurp_file(std::string_view filename) {
@@ -2093,7 +2095,7 @@ void Prp2lnast::finalize_current_lnast() {
   check_wire_drivers();
 }
 
-void Prp2lnast::push_streamed_destination(std::string_view name, std::string_view kind, bool timecheck_off,
+void Prp2lnast::push_streamed_destination(std::string_view name, std::string_view kind, bool timecheck_off, bool validcheck_off,
                                           std::string_view lg_name) {
   destination_stack_.push_back(Destination_state{.lnast                  = std::move(lnast),
                                                  .builder                = std::move(builder),
@@ -2110,6 +2112,7 @@ void Prp2lnast::push_streamed_destination(std::string_view name, std::string_vie
   // `::[timecheck=false]` relaxes TIMING only; it never marks Pyrope as
   // Verilog-origin (user ruling 2026-09-28 (22)).
   lnast->set_skip_timecheck(timecheck_off);
+  lnast->set_skip_validcheck(validcheck_off);
   if (!lg_name.empty()) {
     lnast->set_lg_name(lg_name);
   }
@@ -6507,7 +6510,8 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
   // misplaced `lg` on a non-lambda is rejected by reject_common_mistakes_attr_name.
   std::string lg_value;
   bool        has_lg        = false;
-  bool        timecheck_off = false;  // `::[timecheck=false]` (old spelling `::[hdl]`): timing checks off
+  bool        timecheck_off  = false;  // `::[timecheck=false]` (old spelling `::[hdl]`): timing checks off
+  bool        validcheck_off = false;  // `::[validcheck=false]` (3f-fluid C): no invalid-read check
   TSNode      lg_node{};
   if (!ts_node_is_null(fdef)) {
     // The `::[…]` prefix lands in the function_definition_decl's `pipe_config`
@@ -6537,6 +6541,22 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
         } else if (it == "identifier" || it == "ref_identifier") {
           key = trim(get_text(item));
         }
+        // A boolean lambda attribute: `false`/`0` switches the check off,
+        // `true`/`1` (or no value) keeps it, anything else is `<key>-bad-value`.
+        const auto check_off = [&](std::string_view what) {
+          const std::string_view val = ts_node_is_null(rv) ? std::string_view{} : trim(get_text(rv));
+          if (val == "false" || val == "0") {
+            return true;
+          }
+          if (!val.empty() && val != "true" && val != "1") {
+            report_error(item,
+                         std::format("{}-bad-value", key),
+                         "type",
+                         std::format("the `{}` attribute must be `false` (opt out of {}) or `true`", key, what),
+                         std::format("write `{}=false`", key));
+          }
+          return false;
+        };
         if (key == "timecheck") {
           // `timecheck=false` opts a lambda OUT of the Pyrope timing / comb-cycle
           // checks: a plain reg is an always_ff cycle-0 STATE element (not a
@@ -6547,20 +6567,19 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
           // prp_writer emits it on Pyrope regenerated from Verilog (which
           // routinely carries these firtool/handshake shapes). `timecheck=true`
           // (the default) keeps all checks.
-          const std::string_view val = ts_node_is_null(rv) ? std::string_view{} : trim(get_text(rv));
-          if (val == "false" || val == "0") {
-            timecheck_off = true;
-          } else if (!val.empty() && val != "true" && val != "1") {
-            report_error(item,
-                         "timecheck-bad-value",
-                         "type",
-                         "the `timecheck` attribute must be `false` (opt out of the timing/comb-loop checks) or `true`",
-                         "write `timecheck=false`");
-          }
+          timecheck_off = check_off("the timing/comb-loop checks") || timecheck_off;
           continue;
         }
         if (key == "hdl") {
           timecheck_off = true;  // DEPRECATED spelling of `timecheck=false` (same effect)
+          continue;
+        }
+        if (key == "validcheck") {
+          // `validcheck=false` (3f-fluid C, decision Q4) opts a lambda out of
+          // the invalid-read check: no compile-time `invalid-read` error and no
+          // simulation check at its commit points (a register with a reset
+          // value, an output, an assert). Hardware is the same either way.
+          validcheck_off = check_off("the invalid-read check") || validcheck_off;
           continue;
         }
         if (key != "lg") {
@@ -6772,6 +6791,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     push_streamed_destination(streamed_name,
                               kind,
                               timecheck_off || lnast->get_skip_timecheck(),
+                              validcheck_off || lnast->get_skip_validcheck(),
                               is_pub ? lg_value : std::string_view{});
     // The streamed destination has no enclosing func_def node from which the
     // source mapper can inherit the declaration span.  Seed its root so that
@@ -6791,6 +6811,9 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     // checks off for everything else in it.
     if (timecheck_off) {
       lnast->add_child(kind_idx, Lnast_node::create_const(lambda_timecheck_false_marker));
+    }
+    if (validcheck_off) {
+      lnast->add_child(kind_idx, Lnast_node::create_const(lambda_validcheck_false_marker));
     }
     signature_parent = fd_idx;
     // An anonymous lambda is a comptime value: `const f = comb(…){…}` binds a

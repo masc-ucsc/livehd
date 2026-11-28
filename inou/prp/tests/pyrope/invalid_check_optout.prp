@@ -1,0 +1,18 @@
+/*
+:name: invalid_check_optout
+:type: compile
+:expect_instances: *=0
+*/
+// 3f-fluid C (decision Q4): `::[validcheck=false]` opts a lambda out of the
+// invalid-read check: no residual check (zero instances) and no compile-time
+// `invalid-read` error either (the else-path `nil` write into the reset
+// register `slot` is the error of errors/invalid_into_reset_reg.prp). The
+// hardware is the same with or without the attribute.
+pub mod invalid_check_optout::[validcheck=false](start:Bool, a:U8) -> (reg total:U16@[0] = 0, q:U8@[0]) {
+  mut v:U8 = nil
+  if start { v = a }
+  wrap total = total + v
+  reg slot:U8 = 0
+  q = slot
+  if start { slot = a } else { slot = nil }
+}

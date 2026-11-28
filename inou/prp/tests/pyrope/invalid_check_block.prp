@@ -1,0 +1,16 @@
+/*
+:name: invalid_check_block
+:type: compile
+:expect_instances: *=0
+*/
+// 3f-fluid C (R2): the block form discharges statically. Each commit is guarded
+// by a condition that implies the committed value is valid (the same `start`
+// that assigns `v`, or `v.[valid]` itself), so no residual check remains.
+pub mod invalid_check_block(start:Bool, a:U8) -> (reg total:U16@[0] = 0, reg t2:U16@[0] = 0, o:U8@[0]) {
+  mut v:U8 = nil
+  if start { v = a }
+  if start { wrap total = total + v }
+  if v.[valid] { wrap t2 = t2 + v }
+  o = 0
+  if start { o = v }            // the output's other path keeps its valid 0
+}

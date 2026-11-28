@@ -1232,8 +1232,16 @@ void Lnast_prp_writer::write_module() {
   // `file.entity` (Verilog flattens to the entity at emission), so re-emitting
   // an inert `lg=` would only mislead. A re-compiled `fun3` is named
   // `<file>.fun3` exactly as the original was.
-  if (!is_pipe && lnast->is_timecheck_off()) {
-    print("::[timecheck=false]");
+  // `validcheck=false` (3f-fluid C) round-trips the source's own opt-out of
+  // the invalid-read check. A Verilog-origin unit has no check either, but
+  // its re-emitted Pyrope is not marked here (decision Q4 leaves marking the
+  // direct-translation trees to their owners).
+  {
+    const bool tc = !is_pipe && lnast->is_timecheck_off();
+    const bool vc = lnast->get_skip_validcheck();
+    if (tc || vc) {
+      print(tc && vc ? "::[timecheck=false, validcheck=false]" : tc ? "::[timecheck=false]" : "::[validcheck=false]");
+    }
   }
   plan_clock_reset_ports(lnast->get_sibling_next(io_nid), is_mod);
   emit_module_header(io_nid, is_mod && !is_pipe);
@@ -4906,11 +4914,16 @@ void Lnast_prp_writer::write_declare() {
     }
   }
 
-  // A `const 'nil'` value is the slang reader's "no reset / no initializer"
-  // sentinel — emit a bare declaration (`reg r:u8`) so tolg gives the flop no
-  // reset pin (sync reset is carried by the body mux instead).  `= nil` is not
-  // a reparsable initializer for an integer reg.
+  // A `const 'nil'` value has two meanings. From a Verilog-origin unit (the
+  // slang reader, lg2lnast) it is the "no reset / no initializer" sentinel:
+  // emit a bare declaration (`reg r:u8`, the raw register) so tolg gives the
+  // flop no reset pin (sync reset is carried by the body mux instead). From
+  // Pyrope it is the source's `reg x:T = nil`, an EMPTY register (3f-fluid
+  // A: a valid bit when `.[valid]` is read), which the bare form would turn
+  // into a raw one on recompile: keep `= nil` there.
   const bool nil_value = has_value && current_ntype() == Lnast_ntype::Lnast_ntype_const && current_text() == "nil";
+  const bool nil_empty_reg = nil_value && !lnast->is_verilog_origin() && (kw == "reg" || kw.starts_with("reg "))
+                             && kw.find("latch") == std::string::npos;
 
   // The Pyrope grammar has no `latch` declaration keyword: spell a latch as
   // `reg x:T:[latch=true]` — prp2lnast converts it back to a mode-"latch"
@@ -4965,6 +4978,8 @@ void Lnast_prp_writer::write_declare() {
   }
   if (wire_as_const || (kw == "wire" && !has_value)) {
     print(" = nil");  // a forward declaration: the body store is its one bind
+  } else if (nil_empty_reg) {
+    print(" = nil");  // an empty register (see nil_value): not the bare raw form
   } else if (has_value && !nil_value) {
     print(" = ");
     if (current_ntype() == Lnast_ntype::Lnast_ntype_tuple_add) {

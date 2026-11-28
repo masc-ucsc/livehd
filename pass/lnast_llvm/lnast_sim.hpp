@@ -37,6 +37,7 @@ struct Sim_emitted {
   std::vector<std::string> stems;  // native DUT descriptors written (`<stem>.dut.json`)
   size_t                   words        = 0;
   size_t                   instructions = 0;
+  size_t                   invalid_checks = 0;  // 3f-fluid C: residual invalid-read checks the kernels evaluate
 };
 
 Sim_emitted emit_sim(const Sim_request& request);

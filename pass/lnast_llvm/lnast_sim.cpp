@@ -488,8 +488,15 @@ Sim_emitted emit_sim(const Sim_request& request) {
       }
       d += "],\"undefined\":[";
       for (size_t i = 0; i < gen.undefined.size(); ++i) {
-        d += std::format("{}{{\"what\":\"{}\",\"where\":\"{}\",\"word\":{}}}", i ? "," : "", esc(gen.undefined[i].what),
-                         esc(gen.undefined[i].where), gen.undefined[i].word);
+        d += std::format("{}{{\"what\":\"{}\",\"where\":\"{}\",\"word\":{}{}}}",
+                         i ? "," : "",
+                         esc(gen.undefined[i].what),
+                         esc(gen.undefined[i].where),
+                         gen.undefined[i].word,
+                         gen.undefined[i].fatal ? ",\"fatal\":true" : "");
+        if (gen.undefined[i].fatal) {
+          ++result.invalid_checks;  // 3f-fluid C: a residual invalid-read check
+        }
       }
       d += "]}\n";
       if (!write_if_different(base + ".dut.json", d)) {

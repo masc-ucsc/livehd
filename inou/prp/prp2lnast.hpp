@@ -366,7 +366,8 @@ protected:
   // a slice holds pointers to the entries while it adds more.
   absl::node_hash_map<Lnast_nid, Prp_stmt_rw> capture_rw_;
 
-  void push_streamed_destination(std::string_view name, std::string_view kind, bool timecheck_off, std::string_view lg_name);
+  void push_streamed_destination(std::string_view name, std::string_view kind, bool timecheck_off, bool validcheck_off,
+                                 std::string_view lg_name);
   std::shared_ptr<Lnast> pop_streamed_destination();
   void                   finalize_current_lnast();
   // True iff `rs.name` is visible at the recorded site (see Read_site).

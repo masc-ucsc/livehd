@@ -24,6 +24,7 @@
 #include "diag.hpp"
 #include "hlop/memory_init.hpp"
 #include "lnast.hpp"
+#include "node_util.hpp"
 #include "pyrope_literal.hpp"
 #include "sim_compile_workers.hpp"
 
@@ -2370,7 +2371,8 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       if (c.size() < 2 || ty(c[0]) != NT::Lnast_ntype_ref || ty(c[1]) != NT::Lnast_ntype_ref) {
         bail("fcall shape");
       }
-      if (constexpr std::string_view prefix = "\x1flgundef\x1f"; nm(c[1]) == "lgundef" && !lib_.contains("lgundef")) {
+      if (constexpr std::string_view prefix = livehd::graph_util::lgundef_name_prefix;
+          nm(c[1]) == livehd::graph_util::lgundef_module_name && !lib_.contains(std::string(livehd::graph_util::lgundef_module_name))) {
         // A sim.warn_undefined marker (pass.lg2lnast, `lhd sim` only): `cond` is true while the access it
         // guards stays defined, the path condition already folded in; the name is "<prefix><what>\x1f<loc>".
         if (c.size() != 3 || ty(c[2]) != NT::Lnast_ntype_store || kids(c[2]).size() != 2) {
@@ -6515,7 +6517,10 @@ Result Gen::run(const Sim_objects& out) {
       reg_fields.push_back(f);
     }
     for (const auto& site : undefined_sites_) {
-      res.undefined.push_back({site.what, site.where, tape.locs[tape.arrays[site.array].loc]});
+      res.undefined.push_back({site.what,
+                               site.where,
+                               tape.locs[tape.arrays[site.array].loc],
+                               site.what.starts_with(livehd::graph_util::lgundef_invalid_read)});
     }
     for (const auto& h : hidden_) {  // a clock gate's enable latch: state like any other (checkpoints)
       Field f;

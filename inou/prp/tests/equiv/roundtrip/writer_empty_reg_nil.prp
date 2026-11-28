@@ -1,0 +1,14 @@
+// 3f-fluid A: `reg e:U8 = nil` is an EMPTY register (its valid flop resets
+// to 0), while the bare `reg r:U8` is the raw register (`.[valid]` reads 1).
+// The writer printed both bare, so the re-emitted design read `e.[valid]` as 1
+// and lost the valid flop and its reset. The re-emit must stay equivalent.
+pub mod writer_empty_reg_nil(push:Bool, pop:Bool, d:U8) -> (q:U8@[0], full:Bool@[0], raw_full:Bool@[0], rq:U8@[0]) {
+  reg e:U8 = nil
+  reg r:U8
+  full     = e.[valid]
+  raw_full = r.[valid]
+  q        = if e.[valid] { e } else { 0 }
+  rq       = r
+  if pop  { e = nil }
+  if push { e = d; r = d }
+}

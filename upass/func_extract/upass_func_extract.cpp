@@ -512,11 +512,19 @@ struct Lambda_extractor {
     const auto func_kind     = std::string(current_text());
     // `::[timecheck=false]` on THIS lambda: prp2lnast hangs a marker const off
     // the kind node (lambda_timecheck_false_marker there).
-    bool       timecheck_off = false;
+    // `::[validcheck=false]` (3f-fluid C) rides the same node as
+    // `__validcheck_false`; either marker may come first.
+    bool       timecheck_off  = false;
+    bool       validcheck_off = false;
     if (lm->has_child()) {
       const auto saved = lm->save_cursor();
       move_to_child();
-      timecheck_off = Lnast_ntype::is_const(lm->current_type()) && current_text() == "__timecheck_false";
+      do {
+        if (Lnast_ntype::is_const(lm->current_type())) {
+          timecheck_off  = timecheck_off || current_text() == "__timecheck_false";
+          validcheck_off = validcheck_off || current_text() == "__validcheck_false";
+        }
+      } while (move_to_sibling());
       lm->restore_cursor(saved);
     }
 
@@ -552,6 +560,7 @@ struct Lambda_extractor {
       // ruling 2026-09-28 (22)): it never makes a Pyrope lambda Verilog-origin.
       new_lnast->set_verilog_origin(file_ln->is_verilog_origin());
       new_lnast->set_skip_timecheck(file_ln->get_skip_timecheck() || timecheck_off);
+      new_lnast->set_skip_validcheck(file_ln->get_skip_validcheck() || validcheck_off);
       for (const auto& p : file_ln->get_pub_list()) {
         if (p.name == func_name && !p.lg.empty()) {
           new_lnast->set_lg_name(p.lg);

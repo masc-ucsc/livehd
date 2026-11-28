@@ -285,6 +285,13 @@ _ERR_MERGED = {
     ],
     # 3f-fluid subtask A: one fixture per rejected `x.[valid] = c` target (tolg
     # lower_valid_write, prp2lnast check_writes_in_scope).
+    # 3f-fluid subtask C: the compile-time invalid-read check (upass.tolg
+    # finalize_valid_checks): a commit point that is provably never valid.
+    "invalid-read": [
+        "invalid_into_reset_reg",
+        "invalid_into_reset_reg_path",
+        "invalid_output_never_valid",
+    ],
     "valid-write": [
         "valid_write_const",
         "valid_write_output",
