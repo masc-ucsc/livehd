@@ -28,7 +28,8 @@ the quiet steps are where an ASYNCHRONOUS reset and a synchronous one differ.
 `file:<path>` reads an `edges v1` schedule, so independent clock domains can be
 driven independently: one line per listed step, `at <cycle> <b0> <b1> ...`,
 `b<k>` = 1 when clock ordinal k fires; a step not listed fires every clock.
-The legacy driver (make_legacy_sim.py --stim) reads the same file.
+The legacy driver (make_legacy_sim.py --trace) reads the same files, with the same readers
+(HDLProof/Run/Stim).
 
 Output: one line per step, `STEP <k> <out0> <out1> ...`, each output as its
 unsigned value (`bv_uint`). Runs the SPEC, not a residual: the FP drivers

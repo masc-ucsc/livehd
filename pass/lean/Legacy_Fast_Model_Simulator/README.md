@@ -290,40 +290,50 @@ so a hand-rolled link fails on `initialize_…_OpBridge` / `initialize_mathlib_M
 
 The default stimulus is a generic counter, enough to show the model computing.
 
-To drive real vectors, generate with `--stim`. The driver then reads a
-`stim v1` file named on its own command line -- the format
-`formal/lean/Futamura_Projection_Scripts/cert_trace.lean` reads -- and prints
-`STEP <k> <out0> <out1> ...`, cert_trace's own format, so the legacy trace and
-the IR (`cert_trace`) or verified-compiler (`cert_trace ... route:vc`) trace compare line for
-line:
+To drive real vectors, generate with `--trace`. It writes `<Top>_LegacyTrace.lean`:
+the model followed by a driver that takes cert_trace's arguments, with the certificate
+first (`<exe> <cert.dcert> <cycles> <stim> [edges:...] [init:...] [ckpt-in:<file>]
+[ckpt-at:<k>:<file>] [ckpt-out:<file>]`). It reads the stimulus (`stim v1`) and the
+edge schedule with cert_trace's own readers (`pass/lean/tools/HDLProof/Run/Stim.lean`),
+on the shared trace loop (`HDLProof/Run/Trace.lean`, `traceRun`), and prints
+`STEP <k> <out0> <out1> ...`, cert_trace's own lines, so the legacy trace and the IR
+(`cert_trace`) or verified-compiler (`cert_trace ... route:vc`) trace compare line for
+line. It reads and writes `lhdcert-ckpt v1` checkpoints by the certificate's names
+(`--io`, the certificate's `_io.json`). Build it with `build-opt.sh` and
+`EXTRA_MODULES=Translation/LegacyFast` (`--build <root>`), or run it interpreted:
 
 ```bash
 python3 pass/lean/Legacy_Fast_Model_Simulator/scripts/make_legacy_sim.py \
-        formal/lean/LegacySims/<Top>_Lgraph.lean --cycles 20 --stim \
-        --out formal/lean/LegacySims --module-prefix LegacySims
-cd formal/lean && lake build LegacySims.<Top>_Lgraph
-lake env lean --run LegacySims/<Top>_LegacySim.lean <stim file>
+        <out>/<Top>_Lgraph.lean --trace --io <cert>/<Top>_io.json --out <dir>
+cd formal/lean && LEAN_PATH=$PWD/.olean-dev lean --run <dir>/<Top>_LegacyTrace.lean \
+        <cert>/<Top>.dcert 20 <stim file>
 ```
 
-Checked on B11 (`minion_tlb`) and B12 (`picorv32`): 20 steps, byte-identical to
-`cert_trace` on the same certificate and stimulus.
+See `pass/lean/tools/formats/ckpt.md`.
+
+A model emitted with `emit_fast_bridge=true` imports `OpBridge`, and so Mathlib,
+which `build-opt.sh` does not build, so `--trace` alone refuses it. Compile it on
+its own (lake, or `lean -R <root>`) and add `--module-prefix <P>`: the driver then
+imports `<P>.<Top>_Lgraph`
+instead of holding the model, so the run is of the model whose bridge proofs were
+elaborated (`--build` refuses `--module-prefix`). The exporter's oracles
+(`pass/lean/Exporter/Frontend/scripts/*_oracle.sh`) run their legacy models this way.
+
+The older `--stim` driver, with its own stimulus and edge readers, was retired: the
+generator refuses it and names `--trace`. It had been checked on B11 (`minion_tlb`)
+and B12 (`picorv32`): 20 steps, byte-identical to `cert_trace` on the same
+certificate and stimulus.
 
 **Two or more clock domains.** The model then has a `<Top>_edges` record with
 one `Bool` per domain (`edge_<clock>`), and `<Top>_next` and `<Top>_step` take
 it as their first argument. A flop or memory whose domain does not fire on a
 step holds its value; an asserted asynchronous reset still resets its flop.
-With `--stim`, the driver takes an optional second file: an `edges v1` schedule
-(`at <cycle> <one bit per clock>`), the format of cert_trace's
-`edges:file:<path>`. Without it, every domain fires on every step (cert_trace's
-`edges:all`). A design with one clock domain emits exactly what it did before.
-
-`--trace` writes one file instead, `<Top>_LegacyTrace.lean`: the model followed by
-a driver that takes cert_trace's arguments, with the certificate first
-(`<exe> <cert.dcert> <cycles> <stim> [edges:...] [init:...] [ckpt-in:<file>]
-[ckpt-at:<k>:<file>] [ckpt-out:<file>]`), and reads and writes `lhdcert-ckpt v1`
-checkpoints by the certificate's names (`--io`, the certificate's `_io.json`).
-Build it with `build-opt.sh` and `EXTRA_MODULES=Translation/LegacyFast`
-(`--build <root>`). See `pass/lean/tools/formats/ckpt.md`.
+The `--trace` driver takes cert_trace's schedule: `edges:file:<path>`, an
+`edges v1` file (`at <cycle> <one bit per clock>`, a cycle not listed fires every
+clock), `edges:third`, or by default `edges:all`, every domain on every step. The
+counter driver fires every domain on every step. A design with one clock domain
+emits exactly what it did before; its `--trace` driver refuses a schedule with a
+quiet cycle.
 
 Checked on B05 (`shirecache_mesh_master`, clocks `clk_i` and `noc_clk_i`): 20
 steps, identical to `cert_trace` both with every clock firing and with an

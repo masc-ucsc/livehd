@@ -242,7 +242,10 @@ The TV and legacy routes are compiled per design, so each has its own driver, wi
   `interpretDesign`, T4 and T5 make its resume exact; this driver does not run that proof.
 - Legacy: `make_legacy_sim.py <Top>_Lgraph.lean --trace [--io <cert _io.json>] [--build <root>]`
   writes `<Top>_LegacyTrace.lean`, the model then its driver, which takes the certificate as its
-  first argument. The model keeps its own record. A checkpoint converts it by the certificate's
+  first argument. It is the generator's one trace driver (its `--stim` driver was retired). With
+  `--module-prefix <P>` the file holds the driver only and imports `<P>.<Top>_Lgraph`, a model
+  compiled on its own: that is how a model with proof bridges (`emit_fast_bridge`, which imports
+  Mathlib) runs, interpreted (`--build` refuses it). The model keeps its own record. A checkpoint converts it by the certificate's
   names (`_io.json`): flop `<name>` is field `st_<name>`, memory `<name>` is field `st_<name>`,
   a function of the address; a memory restored from a checkpoint is a table of its words below
   its depth, built once, and its default past them. The generator refuses a name the record

@@ -5,8 +5,7 @@ The `stim v1` and `edges v1` formats, as a library, so a driver can turn a file 
 list `Compiler.Direct.refTrace` takes. These are the one reader of each and the one set of
 per-cycle rules for every trace driver: `cert_trace`, `cert_run`, the per-design TV and legacy
 `--trace` drivers (`Run/Trace`), and `dcert2_memroute` (its stimulus and its `edges:file:`). The
-legacy generator's older `--stim` mode still writes its own copy into each driver it generates.
-The formats and rules:
+formats and rules:
 
 * `stim v1`: `in <ordinal> <width> <value>` (every cycle) and `at <cycle> in <ordinal> <width>
   <value>` (that cycle wins); an unlisted input is 0 at its declared width.

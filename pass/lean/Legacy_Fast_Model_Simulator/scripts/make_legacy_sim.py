@@ -35,28 +35,24 @@ and run on v4.36.0-rc1.  Very wide records may additionally need
 BEWARE EXACTLY 256 ON LEAN < 4.35.0 (lean4 issue #15527): the compiler accepts
 it, the 8-bit count wraps to 0, and every field leaks on free, silently.
 
-Usage:  scripts/make_legacy_sim.py <Top>_Lgraph.lean [--cycles N] [--out DIR] [--stim]
+Usage:  scripts/make_legacy_sim.py <Top>_Lgraph.lean --trace [--io <cert _io.json>] [--out DIR]
+                                   [--module-prefix P | --build ROOT]
+        scripts/make_legacy_sim.py <Top>_Lgraph.lean [--cycles N] [--init reset|zero] [--out DIR]
+                                   [--module-prefix P]
 
---stim makes the driver read a `stim v1` file named on ITS command line, the
-format Futamura_Projection_Scripts/cert_trace.lean reads, and print
-`STEP <k> <out0> <out1> ...` (outputs as unsigned values, in `<Top>_out` order),
-cert_trace's own format, so a legacy trace and an IR or TV trace compare line
-for line. Input ordinal i is the i-th field of `<Top>_in`: the exporter writes
-the `_io.json` inputs and the `_in` fields in the same order. Without --stim the
-driver keeps its built-in counter stimulus and `cycle N out/flop` lines.
-
-A model with two or more clock domains has a `<Top>_edges` record (one Bool per
-domain, in clock-ordinal order) that `<Top>_step` takes first. Without --stim
-every clock fires on every cycle. With --stim the driver takes an optional
-second argument, an `edges v1` schedule -- `at <cycle> <b0> <b1> ...`, one bit
-per clock ordinal, unlisted cycles fire every clock -- the file cert_trace reads
-with `edges:file:<path>`.
-
---trace writes ONE file, <Top>_LegacyTrace.lean: the model, then a driver that takes
-cert_trace's arguments and checkpoints (pass/lean/tools/HDLProof/Run/Trace.lean, traceRun):
+--trace writes <Top>_LegacyTrace.lean: the model, then a driver that takes cert_trace's arguments
+and checkpoints (pass/lean/tools/HDLProof/Run/Trace.lean, traceRun):
 
     <exe> <cert.dcert> <cycles> <stim> [edges:all|edges:third|edges:file:<path>]
           [init:reset|init:zero] [ckpt-in:<file>] [ckpt-at:<cycle>:<file>] [ckpt-out:<file>]
+
+It prints cert_trace's lines, `STEP <k> <out0> <out1> ...` (outputs as unsigned values, in
+`<Top>_out` order), and reads the stimulus and the edge schedule with cert_trace's readers
+(HDLProof/Run/Stim), so a legacy trace and an IR, VC or TV trace compare line for line. Input
+ordinal i is the i-th field of `<Top>_in`: the exporter writes the `_io.json` inputs and the
+`_in` fields in the same order. A model with two or more clock domains has a `<Top>_edges` record
+(one Bool per domain, in clock-ordinal order) that `<Top>_step` takes first; clock ordinal k of
+the schedule is its field k.
 
 The certificate is the one the model was emitted with: it gives the input widths cert_trace
 uses, the design hash and the ordinals of `lhdcert-ckpt v1` checkpoints. The model keeps its own
@@ -75,6 +71,13 @@ with proof bridges (`formal.lean.emit_fast_bridge=true`, which imports OpBridge 
 the model and its proofs are elaborated once, and the driver loads them. Without --module-prefix
 such a model is refused (build-opt.sh does not build Mathlib). --build compiles one file with the
 model in it, so it refuses --module-prefix.
+
+Without --trace the driver, <Top>_LegacySim.lean, runs the model for --cycles cycles on a
+built-in counter stimulus, every clock firing, and prints `cycle N out/flop` lines: enough to
+show the model computing.
+
+--stim, an older driver with its own stimulus and edge readers, was retired: it is refused, and
+--trace reads the same files.
 """
 import argparse, json, os, pathlib, re, subprocess, sys
 
@@ -119,10 +122,9 @@ def main() -> int:
                          "or all zero (`default`)")
     ap.add_argument("--out", default=None)
     ap.add_argument("--stim", action="store_true",
-                    help="read a `stim v1` file named on the driver's command line and print "
-                         "cert_trace's `STEP k <outputs>` lines")
+                    help="retired, refused: use --trace")
     ap.add_argument("--trace", action="store_true",
-                    help="one file, the model and a driver with cert_trace's arguments and "
+                    help="the model and a driver with cert_trace's arguments, lines and "
                          "lhdcert-ckpt v1 checkpoints (see the module docstring)")
     ap.add_argument("--io", default=None,
                     help="--trace: the certificate's _io.json (default <Top>_io.json beside the model)")
@@ -133,6 +135,11 @@ def main() -> int:
                     help="lake library (or lean -R root) the design module sits in, e.g. LegacySims; "
                          "with it the driver imports <prefix>.<Top>_Lgraph instead of holding the model")
     a = ap.parse_args()
+    if a.stim:
+        print("make_legacy_sim: --stim was retired; generate the driver with --trace, which takes "
+              "cert_trace's arguments (<cert.dcert> <cycles> <stim> [edges:file:<path>] ...) and reads "
+              "the same stimulus and edge files; --io names the certificate's _io.json", file=sys.stderr)
+        return 2
 
     src = pathlib.Path(a.lean_file)
     text = src.read_text()
@@ -221,109 +228,6 @@ partial def run : Nat -> Nat -> {state_ty} -> IO Unit
 def main : IO Unit := do
   IO.println "top {top} cycles {a.cycles} inputs {len(ins)} outputs {len(outs)} state {nstate}"
   run {a.cycles} 0 {start}
-'''
-    if a.stim:
-        in_fields_s = "\n".join(f"    {n} := inVal st cyc {i} {w}" for i, (n, w) in enumerate(ins))
-        # The edges schedule parser is always emitted (a one-domain model just
-        # ignores the file); mkEdges only when the model has an edges record.
-        edges_code = '''
-/-- An `edges v1` schedule, read exactly as cert_trace's `edges:file:` reads it. -/
-def parseEdges (txt : String) : Except String (List (Nat × Array Bool)) := do
-  let body := ((txt.splitOn "\\n").map (fun l => (l.splitOn "\\r").headD "")).filter
-                (fun l => l != "" && !l.startsWith "#")
-  match body with
-  | [] => .error "empty edges file"
-  | hdr :: rest =>
-    if hdr != "edges v1" then .error s!"line 1: expected \\"edges v1\\", got {repr hdr}"
-    rest.mapM fun l =>
-      match (l.splitOn " ").filter (· != "") with
-      | "at" :: c :: bits =>
-          match c.toNat?, bits.mapM (fun b => match b with | "0" => some false | "1" => some true | _ => none) with
-          | some c, some bs => pure (c, bs.toArray)
-          | _, _ => throw s!"unparseable {repr l}"
-      | _ => throw s!"unrecognised {repr l}"
-'''
-        if edges:
-            edges_code += f"""
-/-- Clock ordinal k fires unless the schedule lists this cycle with b<k> = 0. -/
-def mkEdges (sched : List (Nat × Array Bool)) (cyc : Nat) : {top}_edges :=
-  let bs := (sched.find? (fun r => r.1 == cyc)).map (·.2) |>.getD #[]
-  {{ {", ".join(f"{e} := bs.getD {k} true" for k, e in enumerate(edges))} }}
-"""
-        edge_call = "(mkEdges sched cyc) " if edges else ""
-        lean = f'''-- GENERATED by pass/lean/Legacy_Fast_Model_Simulator/scripts/make_legacy_sim.py --stim
--- Runs the legacy fast model `{top}_step` for {a.cycles} cycles on a `stim v1` file.
---   <exe> <stim file>   prints `STEP <k> <out0> <out1> ...`, cert_trace's format.
-import {imp}
-
--- See the non-stimulus driver: both limits scale with the design's port count.
-set_option maxRecDepth 100000
-set_option maxHeartbeats 0
-
-open {top}_Lgraph
-
-/-- `stim v1`, read exactly as Futamura_Projection_Scripts/cert_trace.lean reads
-it: `in <ordinal> <width> <value>` (every cycle) and
-`at <cycle> in <ordinal> <width> <value>` (that cycle wins); unlisted inputs 0. -/
-structure Stim where
-  every : List (Nat × Nat × Int) := []
-  at_   : List (Nat × Nat × Nat × Int) := []
-
-def parseStim (txt : String) : Except String Stim := do
-  let body := ((txt.splitOn "\\n").map (fun l => (l.splitOn "\\r").headD "")).filter
-                (fun l => l != "" && !l.startsWith "#")
-  match body with
-  | [] => .error "empty stimulus file"
-  | hdr :: rest =>
-    if hdr != "stim v1" then .error s!"line 1: expected \\"stim v1\\", got {{repr hdr}}"
-    let mut st : Stim := {{}}
-    for l in rest do
-      match (l.splitOn " ").filter (· != "") with
-      | ["at", c, "in", i, w, v] =>
-          match c.toNat?, i.toNat?, w.toNat?, v.toInt? with
-          | some c, some i, some w, some v => st := {{ st with at_ := st.at_ ++ [(c, i, w, v)] }}
-          | _, _, _, _ => throw s!"unparseable {{repr l}}"
-      | ["in", i, w, v] =>
-          match i.toNat?, w.toNat?, v.toInt? with
-          | some i, some w, some v => st := {{ st with every := st.every ++ [(i, w, v)] }}
-          | _, _, _ => throw s!"unparseable {{repr l}}"
-      | _ => throw s!"unrecognised {{repr l}}"
-    pure st
-
-/-- The value at the stimulus's width, then placed at the field's width: the
-same bits cert_trace's `mk_bv w v` hands the certificate. -/
-def inVal (st : Stim) (cyc ord w : Nat) : BitVec w :=
-  match st.at_.find? (fun t => t.1 == cyc && t.2.1 == ord) with
-  | some (_, _, sw, v) => BitVec.ofNat w (BitVec.ofInt sw v).toNat
-  | none =>
-    match st.every.find? (fun t => t.1 == ord) with
-    | some (_, sw, v) => BitVec.ofNat w (BitVec.ofInt sw v).toNat
-    | none => 0
-
-def mkIn (st : Stim) (cyc : Nat) : {top}_in := {{
-{in_fields_s}
-}}
-{edges_code}
-partial def run (st : Stim) (sched : List (Nat × Array Bool)) : Nat -> Nat -> {state_ty} -> IO Unit
-  | 0,     _,   _ => pure ()
-  | n + 1, cyc, s => do
-      let (s', o) := {step_fn} {edge_call}(mkIn st cyc) s
-      IO.println ("STEP " ++ toString cyc ++ " " ++ {out_prints})
-      run st sched n (cyc + 1) s'
-
-def main (args : List String) : IO UInt32 := do
-  let (path, edgesPath) ← match args with
-    | [p] => pure (p, none)
-    | [p, q] => pure (p, some q)
-    | _ => do IO.eprintln "usage: <driver> <stim v1 file> [edges v1 file]"; return 2
-  let sched ← match edgesPath with
-    | none => pure []
-    | some q => match parseEdges (← IO.FS.readFile q) with
-      | .ok rows => pure rows
-      | .error e => do IO.eprintln s!"edges: {{e}}"; return 2
-  match parseStim (← IO.FS.readFile path) with
-  | .error e => do IO.eprintln s!"stimulus: {{e}}"; return 2
-  | .ok st => do run st sched {a.cycles} 0 {start}; return 0
 '''
     p = dst / f"{top}_LegacySim.lean"
     p.write_text(lean)
