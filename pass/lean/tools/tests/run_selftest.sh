@@ -31,7 +31,8 @@ set -euo pipefail
 #             busm_mealy, seqm and seqm_init: 300 cycles of random ticks, stepped once, twice from
 #             one state, after two peeks, and reloaded from a checkpoint, against ref
 #             (tests/engine_check.lean, interpreted against .olean-dev): exactly 13 x 4 x 4 = 208
-#             runs (RS-01); control: one certificate gives 52, which the exact count rejects
+#             runs (RS-01), and each certificate's run passes engine_check's coverage check;
+#             control: one certificate gives 52, which the exact count rejects
 #   refusals  (RS-09) another design's checkpoint, a host section the bind file does not fit,
 #             ckpt-at outside the run (exit 2), load: with no host memory (exit 2), a truncated
 #             ELF, a file that is not a certificate (exit 3); each has its accepted twin above

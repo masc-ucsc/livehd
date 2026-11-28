@@ -5,7 +5,8 @@
 #          codec's and admission's guards (CertIOChecks), the axiom gate, the format theorems' gate
 #          lines), a check that .olean-dev is a build of these sources (check_fresh.sh), the axiom
 #          gate's own controls, the Lean-only checks (image_check: program images; engine_examples: every engine
-#          on lgraph-sim's in-Lean examples, and the ir route's refusal of the malformed ones), the
+#          on lgraph-sim's in-Lean examples, each example's run covered, and the ir route's refusal
+#          of the malformed ones), the
 #          certificate format (dcert_version_check: the codec on every version; cert_admit_selftest.sh:
 #          every driver admits DCERT4 and refuses the rest, on certificates built from the committed
 #          fixtures/ram12.dcert; dcert_delta_controls.sh: the one Python certificate reader and its

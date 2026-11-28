@@ -8,7 +8,8 @@ Conformance of the engines `EngineSelector` builds (`HDLProof/Run/Engine`).
 every route and knob combination (ir staged and raw; ref; vc optimized or not, each with the
 event-driven step on tables and on functions, the scan step and the full step; fp's encoded
 engine with and without shared tails, and its earlier step `loop:full`) runs `<cycles>` cycles of pseudo-random inputs and clock edges (a fixed
-generator, so every engine sees the same ticks) three ways:
+generator, so every engine sees the same ticks; `ticksOf` says how they exercise a design: reset
+inputs mostly inactive with pulses, corner values, every clock both firing and quiet) four ways:
 - plain: one step per cycle;
 - twice: each cycle first steps from the state with other inputs, drops that result, then steps
   from the SAME state with the real inputs (a closed loop's guess and final step without a peek);
@@ -24,6 +25,16 @@ certificates. `Knobs.parse` must map
 the drivers' options as the module header's table says. A control: `ref` with every clock
 firing on every cycle must differ from `ref` on at least one certificate, or the ticks do not
 exercise the edges and the comparison proves little.
+
+Coverage, per certificate, on `ref`'s run (the comparison proves little on a run that does not
+exercise the design): its outputs must take at least `minDistinct` distinct vectors (fewer only
+when they have fewer values or the run fewer cycles); when it has flops, some flop bit must
+change; when it has flops or memories, the all-clocks control must fire on it alone; and when the
+run has at least 16 cycles, every clock must fire on some cycle and be quiet on another. A
+certificate that fails any of these FAILS, unless `constantOutputs` lists it (by example name or
+file name) with the reason; a listed certificate that passes them all fails too (a stale entry).
+Each certificate's line gives the counts: distinct output vectors, flop bits that changed, input
+bits that changed.
 
 With `--examples` in place of the certificates, the certificates are the in-Lean examples
 lgraph-sim carries (`Compiler.Direct.Examples.registry`, all but the 200,000-node chain), so the
@@ -44,29 +55,103 @@ import LeanSemanticPrimitives.Compiler.DirectExamples
 
 open Compiler HDLProof HDLProof.Run
 
-/-- A fixed 64-bit linear congruential generator. -/
-def lcg (x : UInt64) : UInt64 := x * 6364136223846793005 + 1442695040888963407
+/-- A 64-bit mixer (splitmix64's finalizer): every bit of the result depends on every bit of `x`,
+so draws for neighbouring cycles and inputs are unrelated. (The linear congruential generator
+used before drew a 1-bit input from one low bit of the state, which nearly alternated from cycle
+to cycle: an active-low reset was asserted every other cycle, and a counter behind it never
+showed anything but 0.) -/
+def mix (x : UInt64) : UInt64 :=
+  let x := (x ^^^ (x >>> 30)) * 0xBF58476D1CE4E5B9
+  let x := (x ^^^ (x >>> 27)) * 0x94D049BB133111EB
+  x ^^^ (x >>> 31)
 
-/-- Cycle `k`'s inputs and edges, from seed `seed`: each input a random value of its width; each
-clock fires on three cycles of four. -/
-def tick (D : DesignCert) (seed : UInt64) (k : Nat) : ClockEdges × RuntimeInput := Id.run do
-  let mut x := lcg (seed + UInt64.ofNat k * 0x9E3779B97F4A7C15)
-  let mut ins : RuntimeInput := #[]
-  for j in [0:maxInput D] do
-    x := lcg x
-    let w := inputWidth D j
-    let v := (x >>> 11).toNat * 2 ^ 53 + (lcg x >>> 11).toNat
-    ins := ins.push (mk_bv w (Int.ofNat (v % 2 ^ w)))
-  let mut es : ClockEdges := #[]
-  for _ in [0:D.clocks.size] do
-    x := lcg x
-    es := es.push ((x >>> 33) % 4 != 0)
-  return (es, ins)
+/-- Draw `t` for cycle `k`, stream `j` (an input ordinal, or `clockStream + c` for clock `c`). -/
+def rnd (seed : UInt64) (k j : Nat) (t : Nat := 0) : UInt64 :=
+  mix (mix (mix (seed + UInt64.ofNat k) + UInt64.ofNat j) + UInt64.ofNat t)
+
+def clockStream : Nat := 1 <<< 32
+
+/-- A random value of `w` bits for cycle `k`, input `j`: as many 64-bit draws as `w` needs. -/
+def wide (seed : UInt64) (k j w : Nat) : Nat := Id.run do
+  let mut v := 0
+  for t in [0:(w + 63) / 64] do
+    v := v * 2 ^ 64 + (rnd seed k j (t + 1)).toNat
+  return v % 2 ^ w
+
+/-- The inputs that drive a reset, each with its polarity (`true`: active low): the reset input of
+an asynchronous flop (`flopQAsync`), and a flop's reset pin when it is an input or an `Op_Not` of
+one. The first reading of an input counts. -/
+def resetInputs (D : DesignCert) : Std.HashMap Nat Bool := Id.run do
+  let inputOf (s : Nat) : Option Nat := match D.sources[s]? with
+    | some (.input j _) => some j
+    | _ => none
+  let mut m : Std.HashMap Nat Bool := {}
+  for s in D.sources do
+    if let .flopQAsync _ _ ri _ al := s then
+      unless m.contains ri do m := m.insert ri al
+  for f in D.flops do
+    if let some p := f.resetPin then
+      let r : Option (Nat × Bool) := match inputOf p, D.nodeAt? p with
+        | some j, _ => some (j, f.resetActiveLow)
+        | none, some { op := .Op_Not, deps := ds, .. } => (ds[0]?.bind inputOf).map (·, !f.resetActiveLow)
+        | _, _ => none
+      if let some (j, al) := r then
+        unless m.contains j do m := m.insert j al
+  return m
+
+/-- The ticks of an `n`-cycle run from seed `seed`, made to exercise the design:
+- a reset input (`resetInputs`) is inactive except on pulses (one cycle in 16, at random, and the
+  middle cycle of the run): a reset asserted on half the cycles holds a counter at its reset
+  value, and the comparison then sees one output vector;
+- every other input takes a random value of its width, except on one cycle in 16 each: 0 and all
+  ones (the corners a comparison or a carry turns on);
+- clock `c` fires by blocks of 4 cycles, the block's kind turning with the block and the clock:
+  every cycle, three in four (at random), every other cycle, one in four (at random). Within 16
+  cycles every clock fires and is quiet, together with the others and apart from them. -/
+def ticksOf (D : DesignCert) (seed : UInt64) (n : Nat) : Array (ClockEdges × RuntimeInput) := Id.run do
+  let rst := resetInputs D
+  let mut out : Array (ClockEdges × RuntimeInput) := #[]
+  for k in [0:n] do
+    let mut ins : RuntimeInput := #[]
+    for j in [0:maxInput D] do
+      let w := inputWidth D j
+      let r := rnd seed k j
+      let v : Nat := match rst[j]? with
+        | some activeLow =>
+          let on := r % 16 == 0 || k == n / 2
+          if activeLow then (if on then 0 else 2 ^ w - 1) else (if on then 1 else 0)
+        | none =>
+          match (r >>> 60).toNat with
+          | 0 => 0
+          | 1 => 2 ^ w - 1
+          | _ => wide seed k j w
+      ins := ins.push (mk_bv w (Int.ofNat v))
+    let mut es : ClockEdges := #[]
+    for c in [0:D.clocks.size] do
+      let r := rnd seed k (clockStream + c)
+      es := es.push (match (k / 4 + c) % 4 with
+        | 0 => true
+        | 1 => r % 4 != 0
+        | 2 => (k + c) % 2 == 0
+        | _ => r % 4 == 0)
+    out := out.push (es, ins)
+  return out
+
+/-- The set bits of `x`. -/
+def popcount (x : Nat) : Nat := Id.run do
+  let mut x := x
+  let mut c := 0
+  while x > 0 do
+    c := c + x % 2
+    x := x / 2
+  return c
 
 /-- A run's outputs (one line per cycle) and its final checkpoint. -/
 structure Res where
   outs : Array String
   ckpt : ByteArray
+  /-- per flop, the bits that changed on some cycle (a run with `track`) -/
+  toggled : Array Nat := #[]
 
 inductive Mode where
   | plain | twice | peeked | reloaded
@@ -78,12 +163,15 @@ def Mode.name : Mode → String
 def outLine (o : Array BV) : String := " ".intercalate (o.toList.map fun b => toString (bv_uint b))
 
 /-- Run engine `E` from `s0` for `n` cycles of `ticks` in mode `m`; `refOuts` (ref's lines, when
-given) checks the peeks. -/
+given) checks the peeks; `track` records which flop bits change. -/
 def runE {σ : Type} (D : DesignCert) (E : Engine σ) (s0 : RuntimeState) (n : Nat)
-    (ticks : Array (ClockEdges × RuntimeInput)) (m : Mode) (refOuts : Array String := #[]) :
-    Except String Res := do
+    (ticks : Array (ClockEdges × RuntimeInput)) (m : Mode) (refOuts : Array String := #[])
+    (track : Bool := false) : Except String Res := do
   let mut q := E.load s0
   let mut outs : Array String := #[]
+  let flopsOf (q : σ) : Array Nat := if track then (E.view q).flops.map fun b => (bv_uint b).toNat else #[]
+  let mut prevF := flopsOf q
+  let mut toggled : Array Nat := prevF.map fun _ => 0
   for k in [0:n] do
     if m == .reloaded && k == n / 2 then
       q := E.reload q (Ckpt.restore (Ckpt.save D 0 k #[] (E.view q)))
@@ -111,7 +199,11 @@ def runE {σ : Type} (D : DesignCert) (E : Engine σ) (s0 : RuntimeState) (n : N
     | .ok (o, q') =>
       outs := outs.push (outLine o)
       q := q'
-  return { outs, ckpt := Ckpt.render (Ckpt.save D 0 n #[] (E.view q)) }
+      if track then
+        let f := flopsOf q
+        toggled := (toggled.zip (prevF.zip f)).map fun (t, a, b) => t ||| (a ^^^ b)
+        prevF := f
+  return { outs, ckpt := Ckpt.render (Ckpt.save D 0 n #[] (E.view q)), toggled }
 
 /-- The combinations every certificate runs. -/
 def combos : List (String × Knobs) :=
@@ -149,6 +241,45 @@ def parseCases : List (List String × Option (Knobs × List String)) :=
 the message `EngineSelector` gives); every other combination must build. None today. -/
 def exampleRefusals : List (String × String × String) := []
 
+/-- The distinct output vectors a certificate's run must show (fewer only when its outputs have
+fewer values, or the run fewer cycles). -/
+def minDistinct : Nat := 4
+
+/-- Certificates the coverage check may not fail, each with the reason (outputs that stay constant
+on any inputs, say): by example name, or by file name. None today. -/
+def constantOutputs : List (String × String) := []
+
+/-- What `ref`'s run of a certificate leaves unexercised (empty: nothing), and its counts: `n`
+cycles of `ticks`, `ref`'s result (with `track`), whether firing every clock changed it. -/
+def coverage (D : DesignCert) (n : Nat) (ticks : Array (ClockEdges × RuntimeInput)) (ref : Res)
+    (ctrl : Bool) : List String × String := Id.run do
+  let distinct := (ref.outs.foldl (fun (acc : Std.HashSet String) o => acc.insert o) {}).size
+  let outBits := D.outputs.foldl (fun a o => a + o.width) 0
+  let need := min minDistinct (min n (2 ^ outBits))
+  let flopBits := D.flops.foldl (fun a f => a + f.width) 0
+  let flopTog := ref.toggled.foldl (fun a t => a + popcount t) 0
+  -- the input bits that change between two cycles of the ticks
+  let mut inTog : Array Nat := #[]
+  for k in [1:n] do
+    let a := ticks[k - 1]!.2
+    let b := ticks[k]!.2
+    inTog := (List.range b.size).toArray.map fun j =>
+      inTog.getD j 0 ||| ((bv_uint (a.getD j default)).toNat ^^^ (bv_uint b[j]!).toNat)
+  let inBits := (List.range (maxInput D)).foldl (fun a j => a + inputWidth D j) 0
+  let mut bad : List String := []
+  if distinct < need then
+    bad := bad ++ [s!"{distinct} distinct output vectors, fewer than {need}"]
+  if flopBits > 0 && flopTog == 0 then
+    bad := bad ++ [s!"no bit of the {D.flops.size} flops changes"]
+  if D.flops.size + D.memories.size > 0 && !ctrl then
+    bad := bad ++ ["firing every clock on every cycle changes nothing (the all-clocks control)"]
+  if n ≥ 16 then
+    for c in [0:D.clocks.size] do
+      unless ticks.any (fun t => t.1.getD c false) && ticks.any (fun t => !t.1.getD c false) do
+        bad := bad ++ [s!"clock {c} does not both fire and stay quiet"]
+  return (bad, s!"{n} cycles, {distinct} distinct output vectors, {flopTog} of {flopBits} flop bits \
+    and {inTog.foldl (fun a t => a + popcount t) 0} of {inBits} input bits changed")
+
 /-- The certificates of a run: the files given, or the in-Lean examples (`--examples`). -/
 def certsOf (args : List String) : IO (Except String (List (String × DesignCert))) := do
   if args == ["--examples"] then
@@ -179,11 +310,11 @@ def main (args : List String) : IO UInt32 := do
       | .ok cs => pure cs
       | .error e => do IO.println s!"FAIL {e}"; return 1
     for (cert, D) in certs do
-      let ticks := (Array.range n).map (tick D 12345)
+      let ticks := ticksOf D 12345 n
       let s0 := Direct.resetState D
       let ref ← match EngineSelector D { route := .ref } with
         | .error e => do IO.println s!"FAIL {cert}: ref: {e.message}"; return 1
-        | .ok b => match runE D b.engine s0 n ticks .plain with
+        | .ok b => match runE D b.engine s0 n ticks .plain (track := true) with
           | .ok r => pure r
           | .error e => do IO.println s!"FAIL {cert}: ref: {e}"; return 1
       for (name, k) in combos do
@@ -220,11 +351,23 @@ def main (args : List String) : IO UInt32 := do
       -- the control: every clock fires
       let allE : Engine RuntimeState :=
         Engine.ofStep "all-clocks" fun e i s => .ok (interpretDesign D (e.map fun _ => true) i s)
-      match runE D allE s0 n ticks .plain with
-      | .ok r => if r.outs != ref.outs || r.ckpt.data != ref.ckpt.data then controlHit := true
-      | .error _ => controlHit := true
-      let distinct := (ref.outs.foldl (fun (acc : Std.HashSet String) o => acc.insert o) {}).size
-      IO.println s!"ok {cert}: {n} cycles, {distinct} distinct output vectors"
+      let ctrl := match runE D allE s0 n ticks .plain with
+        | .ok r => r.outs != ref.outs || r.ckpt.data != ref.ckpt.data
+        | .error _ => true
+      if ctrl then controlHit := true
+      -- coverage: the run exercises this certificate, or the list says why it cannot
+      let (bad, counts) := coverage D n ticks ref ctrl
+      let key := if examples then cert else ((System.FilePath.mk cert).fileName.getD cert)
+      match bad, constantOutputs.find? (·.1 == key) with
+      | [], none => IO.println s!"ok {cert}: {counts}"
+      | _, some (_, why) =>
+        if bad.isEmpty then
+          IO.println s!"FAIL {cert}: listed as constant-output ({why}), but its run is covered: {counts}"
+          fails := fails + 1
+        else IO.println s!"ok {cert}: listed as constant-output ({why}): {counts}"
+      | _, none =>
+        IO.println s!"FAIL {cert}: coverage: {"; ".intercalate bad} ({counts})"
+        fails := fails + 1
     -- the malformed examples: the ir route refuses each, with the direct simulator's message
     if examples then
       for (name, D) in Compiler.Direct.Examples.rejectRegistry do
