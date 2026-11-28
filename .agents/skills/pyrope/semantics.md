@@ -17,7 +17,10 @@ is the final judge. Check each edit with `lhd` using the [CLI reference](../live
 * Use an explicit initializer to show the intended value:
     - a concrete value (`0`, `false`, `""`, `(x=1)`) — the normal case
     - `nil` — invalid / "no value yet"; *reading* it is an error; the default
-      for tuples; `reg x = nil` declares a register with **no reset**;
+      for tuples; `reg x = nil` declares an *empty* register: its payload has
+      **no reset**, its `.[valid]` is false after reset, a value fills it and
+      `x = nil` empties it (the valid bit is hardware only when `.[valid]` is
+      read; `reg x:[reset_pin=false] = nil` stays raw and always valid);
       `const x = nil` / `wire x = nil` forward-declare an as-yet-unbound net
       (see Wire below)
     - `0sb?` / `0ub?` / `0ub10??01` — unknown bits (Verilog `x`); a valid

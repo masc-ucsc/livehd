@@ -783,6 +783,8 @@ protected:
     std::optional<std::string>     init_ref;
     std::optional<std::string>     shape_tmp;
     uPass_detuple_registry::Layout fields;
+    bool                           init_nil{false};  // `reg t:T = nil`: an empty tuple register (3f-fluid A)
+    bool                           mut_nil{false};   // `mut t:T = nil`: every field starts invalid (3f-fluid A)
   };
   struct Detuple_split {
     uPass_detuple_registry::Layout fields;
@@ -792,6 +794,9 @@ protected:
     // The first whole-tuple store is the CONSTRUCTION (its unnamed values bind
     // like call arguments); later whole-tuple stores are plain assignments.
     bool                           whole_bound{false};
+    // `reg t:T = nil` (3f-fluid A): its leaves are empty registers sharing one
+    // valid, so a whole-tuple write also writes `t.[valid]`.
+    bool                           init_nil{false};
   };
   struct Detuple_index_alias {
     std::string memory;
@@ -835,6 +840,13 @@ protected:
 
   bool        try_detuple_declare();
   bool        try_detuple_store();
+  bool        try_detuple_store_impl();
+  // 3f-fluid A: does the unit being lowered read a `.[valid]` anywhere? The
+  // detupler's valid markers (empty tuple registers, `mut t:T = nil`) are
+  // emitted only then, so a design that never reads a valid is unchanged.
+  bool        unit_reads_valid();
+  void        detuple_emit_mut_nil_valid(std::string_view var, const uPass_detuple_registry::Layout& fields);
+  absl::flat_hash_map<const Lnast*, bool> reads_valid_cache_;
   bool        try_detuple_tuple_add();
   bool        try_detuple_tuple_get();
   bool        try_detuple_typespec();

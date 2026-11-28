@@ -866,6 +866,17 @@ void Prp2lnast::check_writes_in_scope(const Lnast_nid& scope_stmts, std::vector<
         auto name = std::string(lnast->get_name(c0));
         check_shadowing(c, name);
         scope_stack[lvl].insert(name);
+      } else if (!c0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(c0)) && !c1.is_invalid() && lnast->get_name(c1) == "valid") {
+        // 3f-fluid A: `x.[valid] = c` (or `t.f.[valid] = c`) writes a variable,
+        // so it must be declared like the target of any other write.
+        const auto target = lnast->get_name(c0);
+        const auto name   = target.substr(0, target.find('.'));
+        if (!name.empty() && !prp_name_is_tmp(name) && !is_declared(name)) {
+          report_error(c,
+                       "assign-no-decl",
+                       "name",
+                       std::format("assignment to the valid of undeclared variable '{}' (declare it with `mut`/`reg` first)", name));
+        }
       }
     } else if (Lnast_ntype::is_store(ct)) {
       auto name = first_ref_name(c);
@@ -3756,6 +3767,16 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
       if (!ts_node_is_null(ty) && std::string_view(ts_node_type(ty)) == "expression_type") {
         for (TSNode child : ts_node_named_children(ty)) {
           if (std::string_view(ts_node_type(child)) == "tuple") {
+            // 3f-fluid A: the nil still clears the valid (docs 04-variables
+            // "Optional"): `mut t:(…) = nil` is `t.[valid] = false` over the
+            // defaults. Only a file that reads a valid says so, so no other
+            // design's LNAST changes.
+            if (kind_sv == "mut" && prp_file.find(".[valid]") != std::string::npos) {
+              auto vidx = builder.add_child(Lnast_ntype::create_attr_set());
+              lnast->add_child(vidx, ref);
+              lnast->add_child(vidx, Lnast_node::create_const("valid"));
+              lnast->add_child(vidx, Lnast_node::create_const("false"));
+            }
             return ref;
           }
         }
@@ -4244,6 +4265,59 @@ TSNode Prp2lnast::find_ref_param_call(TSNode n) const {
   return TSNode{};
 }
 
+bool Prp2lnast::lower_valid_write(TSNode lv, const Lnast_node& value) {
+  TSNode arg = child_by_field(lv, "argument");
+  if (ts_node_is_null(arg)) {
+    return false;
+  }
+  // Exactly one attribute, `valid`.
+  std::vector<TSNode> names;
+  for (uint32_t i = 0; i < ts_node_named_child_count(lv); ++i) {
+    TSNode al = ts_node_named_child(lv, i);
+    if (std::string_view(ts_node_type(al)) != "attribute_list") {
+      continue;
+    }
+    for (uint32_t j = 0; j < ts_node_child_count(al); ++j) {
+      const char* fname = ts_node_field_name_for_child(al, j);
+      if (fname != nullptr && std::string_view(fname) == "name") {
+        names.push_back(ts_node_child(al, j));
+      }
+    }
+  }
+  if (names.size() != 1 || get_text(names.front()) != "valid") {
+    return false;
+  }
+  // The target: a variable, or a field path of one (`t.f.[valid] = c`).
+  std::string      target;
+  std::string_view at(ts_node_type(arg));
+  if (at == "identifier") {
+    target = std::string(canonical_escaped_ident(trim(get_text(arg))));
+  } else if (at == "dot_expression") {
+    for (TSNode seg : ts_node_named_children(arg)) {
+      if (std::string_view(ts_node_type(seg)) != "identifier") {
+        target.clear();
+        break;
+      }
+      if (!target.empty()) {
+        target.push_back('.');
+      }
+      target.append(canonical_escaped_ident(trim(get_text(seg))));
+    }
+  }
+  if (target.empty()) {
+    report_error(arg,
+                 "valid-write-target",
+                 "syntax",
+                 "`.[valid] = ...` needs a variable (or a field of one) on its left-hand side",
+                 "write `x.[valid] = cond` with `x` a declared variable");
+  }
+  auto idx = builder.add_child(Lnast_ntype::create_attr_set());
+  lnast->add_child(idx, Lnast_node::create_ref(target));
+  lnast->add_child(idx, Lnast_node::create_const("valid"));
+  lnast->add_child(idx, value);
+  return true;
+}
+
 void Prp2lnast::process_assignment(TSNode n) {
   TSNode decl = child_by_field(n, "decl");
   TSNode lv   = child_by_field(n, "lvalue");
@@ -4409,6 +4483,15 @@ void Prp2lnast::process_assignment(TSNode n) {
     rvalue_node  = constant_text_to_node(text);
   } else {
     rvalue_node = expr_to_node(rv);
+  }
+
+  // 3f-fluid A: `x.[valid] = c` (docs 04-variables "Optional") is an explicit
+  // valid write, lowered to `attr_set(x, 'valid', c)`: the next valid of an
+  // empty register, the current valid of a `mut`. Other attribute lvalues keep
+  // the plain-name path (and its assign-no-decl error).
+  if (ts_node_is_null(decl) && op_kind == "assign" && !ts_node_is_null(lv) && std::string_view(ts_node_type(lv)) == "attribute_read"
+      && lower_valid_write(lv, rvalue_node)) {
+    return;
   }
 
   // Compound assignment: lower `a OP= b` to `OP tmp a b; assign a tmp`.

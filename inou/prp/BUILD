@@ -283,6 +283,15 @@ _ERR_MERGED = {
         "keyword_as_identifier",
         "nil_as_name",
     ],
+    # 3f-fluid subtask A: one fixture per rejected `x.[valid] = c` target (tolg
+    # lower_valid_write, prp2lnast check_writes_in_scope).
+    "valid-write": [
+        "valid_write_const",
+        "valid_write_output",
+        "valid_write_raw_reg",
+        "valid_write_reset_reg",
+        "valid_write_undeclared",
+    ],
     # 3f-fluid subtask K: one fixture per call site of Prp2lnast::reject_clear_type
     # (reject_unlowered_type_words covers the type positions: alias, array base,
     # enum field, lambda-type signature).

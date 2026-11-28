@@ -2220,6 +2220,17 @@ void uPass_runner::emit_op_with_fold(bool fold_all) {
   // every later read has already moved past (`w = 0sb?; w[0] = a; o = w[0]`
   // read all-X).
   const bool stream_mutation = stream_ssa_enabled_ && Lnast_ntype::is_store(op_ntype) && lm->current_num_children() > 2;
+  // 3f-fluid A: `x.[valid]` is a fact of the VARIABLE x, not of its value:
+  // `mut m = 5; m.[valid] = false` must not read `5.[valid]`. Keep the base.
+  bool valid_base = false;
+  if (Lnast_ntype::is_attr_get(op_ntype) && lm->current_num_children() == 3) {
+    const auto peek = lm->save_cursor();
+    lm->move_to_child();
+    lm->move_to_sibling();
+    lm->move_to_sibling();
+    valid_base = lm->current_raw_text() == "valid";
+    lm->restore_cursor(peek);
+  }
 
   if (lm->has_child()) {
     lm->move_to_child();
@@ -2238,6 +2249,13 @@ void uPass_runner::emit_op_with_fold(bool fold_all) {
       } else if (idx == 0 && stream_mutation && Lnast_ntype::is_ref(lm->get_raw_ntype())
                  && stream_ssa_ref_name(lm->current_text()) != lm->current_text()) {
         emit_leaf(Lnast_node::create_ref(stream_ssa_ref_name(lm->current_text())));
+      } else if (valid_base && idx == 1 && lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_ref) {
+        if (const auto renamed = stream_ssa_enabled_ ? stream_ssa_ref_name(lm->current_text()) : std::string(lm->current_text());
+            renamed != lm->current_text()) {
+          emit_leaf(Lnast_node::create_ref(renamed));
+        } else {
+          emit_current_leaf();
+        }
       } else if (!is_lhs && lm->get_raw_ntype() == Lnast_ntype::Lnast_ntype_ref) {
         emit_ref_or_folded(lm->current_text());
       } else if (!is_lhs && Lnast_ntype::is_store(lm->get_raw_ntype())) {
@@ -19310,6 +19328,8 @@ bool uPass_runner::try_detuple_declare() {
         }
         Detuple_split split{.fields = it->second, .mode = mode_text, .memory = is_array, .dimension = dim_node};
         split.whole_bound = !init.is_invalid();  // the declaration's own initializer is the construction
+        const bool nil_fill = broadcast_init && broadcast_init->get_name() == "nil" && !is_array;
+        split.init_nil      = nil_fill && (mode_text == "reg" || mode_text.starts_with("reg "));  // an empty tuple register (3f-fluid A)
         detuple_splits_.insert_or_assign(var, split);
         for (std::size_t i = 0; i < split.fields.size(); ++i) {
           const auto&               field      = split.fields[i];
@@ -19320,6 +19340,9 @@ bool uPass_runner::try_detuple_declare() {
                                mode_text,
                                field_init ? &*field_init : nullptr,
                                is_array ? &split.dimension : nullptr);
+        }
+        if (nil_fill && (mode_text == "mut" || mode_text.starts_with("mut "))) {
+          detuple_emit_mut_nil_valid(var, split.fields);
         }
         return true;
       }
@@ -19359,10 +19382,16 @@ bool uPass_runner::try_detuple_declare() {
   if (init.is_invalid() || (Lnast_ntype::is_const(ln->get_type(init)) && detuple_text(init) == "nil")) {
     if (auto fields = detuple_predecl_fields_.find(var); fields != detuple_predecl_fields_.end() && !fields->second.empty()) {
       Detuple_split split{.fields = std::move(fields->second), .mode = mode_text, .memory = false};
+      // `reg t:T = nil` whose type's fields arrived first: still an empty
+      // tuple register (3f-fluid A).
+      split.init_nil = (mode_text == "reg" || mode_text.starts_with("reg ")) && !init.is_invalid();
       detuple_predecl_fields_.erase(fields);
       detuple_splits_.insert_or_assign(var, split);
       for (const auto& field : split.fields) {
         detuple_emit_declare(var + "." + field.name, field.type, mode_text);
+      }
+      if ((mode_text == "mut" || mode_text.starts_with("mut ")) && !init.is_invalid()) {
+        detuple_emit_mut_nil_valid(var, split.fields);
       }
       return true;
     }
@@ -19375,6 +19404,10 @@ bool uPass_runner::try_detuple_declare() {
   if (!init.is_invalid() && Lnast_ntype::is_ref(ln->get_type(init))) {
     pending.init_ref = std::string(detuple_text(init));
   }
+  pending.init_nil = (mode_text == "reg" || mode_text.starts_with("reg ")) && !init.is_invalid()
+                     && Lnast_ntype::is_const(ln->get_type(init)) && detuple_text(init) == "nil";
+  pending.mut_nil  = (mode_text == "mut" || mode_text.starts_with("mut ")) && !init.is_invalid()
+                    && Lnast_ntype::is_const(ln->get_type(init)) && detuple_text(init) == "nil";
   // Untyped struct reg `reg V = (x=20, y=40)`: the named all-const init
   // literal was already recorded (it precedes the declare). Seed one UNTYPED
   // leaf per entry — like an untyped scalar `reg foo = 20`, bitwidth infers
@@ -19885,6 +19918,7 @@ std::string uPass_runner::detuple_registry_key(std::string_view type_name) const
 void uPass_runner::detuple_commit_pending_split(const Detuple_pending_decl& pending) {
   Detuple_split split{.fields = pending.fields, .mode = pending.mode, .memory = false};
   split.whole_bound = pending.init_ref.has_value();  // the declaration's own initializer is the construction
+  split.init_nil    = pending.init_nil;
   detuple_splits_.insert_or_assign(pending.name, split);
 
   // The initializer's SHAPE must match the declared layout. Extra entries used
@@ -19901,6 +19935,10 @@ void uPass_runner::detuple_commit_pending_split(const Detuple_pending_decl& pend
     }
   }
   const bool is_reg = pending.mode == "reg" || pending.mode.starts_with("reg ");
+  // An empty tuple register (`= nil`) keeps the nil on every leaf, exactly like
+  // a scalar `reg x:T = nil` (3f-fluid A: tolg pairs the leaves with one shared
+  // valid when it is read).
+  const Lnast_node nil_init = Lnast_node::create_const("nil");
   if (is_reg) {
     // A register's reset value must fit each leaf's declared range, like a
     // scalar `reg r:u4 = 20` (the reset was silently truncated).
@@ -19914,7 +19952,10 @@ void uPass_runner::detuple_commit_pending_split(const Detuple_pending_decl& pend
     const auto&                      field = split.fields[i];
     const std::optional<Lnast_node>& init  = inits[i];
     const auto                       leaf  = pending.name + "." + field.name;
-    detuple_emit_declare(leaf, field.type, pending.mode, is_reg && init ? &*init : nullptr);
+    detuple_emit_declare(leaf,
+                         field.type,
+                         pending.mode,
+                         is_reg && init ? &*init : (is_reg && pending.init_nil ? &nil_init : nullptr));
     // A mut tuple's initializer is an ordinary scalar assignment, not a
     // register reset. Running it through the shared pass dispatch creates
     // the field entry and attaches the declared type/range facts before
@@ -19924,10 +19965,152 @@ void uPass_runner::detuple_commit_pending_split(const Detuple_pending_decl& pend
       detuple_emit_store(leaf, {*init});
     }
   }
+  if (pending.mut_nil) {
+    detuple_emit_mut_nil_valid(pending.name, split.fields);
+  }
   detuple_emit_field_attributes(pending);
 }
 
+bool uPass_runner::unit_reads_valid() {
+  auto scan = [this](const std::shared_ptr<Lnast>& ln) {
+    if (!ln) {
+      return false;
+    }
+    const auto [it, fresh] = reads_valid_cache_.try_emplace(ln.get(), false);
+    if (!fresh) {
+      return it->second;
+    }
+    bool                                  found = false;
+    std::function<void(const Lnast_nid&)> walk  = [&](const Lnast_nid& nid) {
+      if (found) {
+        return;
+      }
+      if (Lnast_ntype::is_attr_get(ln->get_type(nid))) {
+        const auto c0 = ln->get_first_child(nid);
+        const auto c1 = c0.is_invalid() ? c0 : ln->get_sibling_next(c0);
+        const auto c2 = c1.is_invalid() ? c1 : ln->get_sibling_next(c1);
+        found         = !c2.is_invalid() && ln->get_name(c2) == "valid";
+        return;
+      }
+      for (auto c = ln->get_first_child(nid); !c.is_invalid(); c = ln->get_sibling_next(c)) {
+        walk(c);
+      }
+    };
+    walk(ln->get_root());
+    reads_valid_cache_[ln.get()] = found;
+    return found;
+  };
+  return scan(root_lnast_) || scan(lm->unit_lnast()) || scan(lm->get_lnast());
+}
+
+// 3f-fluid A: `mut t:T = nil` -- every field of the tuple starts invalid. The
+// detupler emits no nil store for a mut tuple's leaves (the declaration alone
+// looks like an uninitialized `mut x:T`), so it says so with explicit
+// `t.f.[valid] = false` writes, only in a unit that reads a valid.
+void uPass_runner::detuple_emit_mut_nil_valid(std::string_view var, const uPass_detuple_registry::Layout& fields) {
+  if (lm->get_lnast()->is_verilog_origin() || !unit_reads_valid()) {
+    return;
+  }
+  const bool saved   = detuple_synthetic_;
+  detuple_synthetic_ = true;
+  for (const auto& field : fields) {
+    emit_inline_op(Lnast_ntype::create_attr_set(),
+                   std::string(var) + "." + field.name,
+                   {Lnast_node::create_const("valid"), Lnast_node::create_const("false")});
+  }
+  detuple_synthetic_ = saved;
+}
+
+// 3f-fluid A, decision Q7: a whole-tuple write into an empty tuple register
+// (`reg t:T = nil`) sets ONE valid shared by its fields. The detupler splits
+// the write into per-leaf stores, which tolg cannot tell from field writes
+// (those leave the valid alone), so a whole write is followed by an explicit
+// `t.[valid] = v`: true for a value, or the source's own valid when it is
+// another empty tuple register. (A whole `t = nil` needs no marker: its
+// per-leaf nil stores empty the register.)
 bool uPass_runner::try_detuple_store() {
+  if (detuple_registry_ == nullptr || detuple_synthetic_ || !lm->has_child()) {
+    return false;
+  }
+  // Read the store's shape BEFORE the detupler consumes it. The destination's
+  // split is looked up only AFTERWARDS: the store may be what commits a pending
+  // declaration (`reg t:T = nil` followed directly by `if c { t = x }`).
+  std::string lhs_text;
+  std::string rhs_text;
+  bool        rhs_ref = false;
+  bool        whole   = false;  // `t = v`: one value, no field keys
+  bool        binds   = false;  // the declaration's own shape/init bind, not a write
+  std::string nil_var;          // `t = nil`
+  {
+    const auto& ln  = lm->get_lnast();
+    const auto  lhs = ln->get_first_child(lm->get_current_nid());
+    const auto  rhs = lhs.is_invalid() ? lhs : ln->get_sibling_next(lhs);
+    if (!rhs.is_invalid() && Lnast_ntype::is_ref(ln->get_type(lhs)) && ln->get_sibling_next(rhs).is_invalid()
+        && Lnast_ntype::is_const(ln->get_type(rhs)) && detuple_text(rhs) == "nil") {
+      nil_var = detuple_split_name(detuple_text(lhs));
+    }
+    if (!rhs.is_invalid() && Lnast_ntype::is_ref(ln->get_type(lhs)) && ln->get_sibling_next(rhs).is_invalid()
+        && !(Lnast_ntype::is_const(ln->get_type(rhs)) && detuple_text(rhs) == "nil")) {
+      whole    = true;
+      lhs_text = std::string(detuple_text(lhs));
+      rhs_text = std::string(detuple_text(rhs));
+      rhs_ref  = Lnast_ntype::is_ref(ln->get_type(rhs));
+      if (detuple_pending_decl_ && detuple_split_name(lhs_text) == detuple_pending_decl_->name && rhs_ref
+          && (rhs_text == detuple_pending_decl_->shape_tmp || rhs_text == detuple_pending_decl_->init_ref)) {
+        binds = true;
+      }
+    }
+  }
+  // A tuple LITERAL is valid (its leaves are stored one by one); any other
+  // value (a mut tuple that may be nil, an input, another empty register)
+  // carries its own valid, read here.
+  const bool literal = rhs_ref && detuple_tuple_values_.contains(detuple_split_name(rhs_text));
+  if (!try_detuple_store_impl()) {
+    return false;
+  }
+  if (!nil_var.empty()) {
+    // `m = nil` on a mut tuple empties every field (its leaves get no nil
+    // store a later pass keeps). An empty tuple register needs nothing: its
+    // per-leaf nil stores reach tolg.
+    if (const auto it = detuple_splits_.find(nil_var); it != detuple_splits_.end() && !it->second.memory
+        && (it->second.mode == "mut" || it->second.mode.starts_with("mut "))) {
+      detuple_emit_mut_nil_valid(nil_var, it->second.fields);
+    }
+    return true;
+  }
+  if (!whole || binds) {
+    return true;
+  }
+  // 3f-fluid A, decision Q7: a whole-tuple write into an empty tuple register
+  // (`reg t:T = nil`) sets its ONE shared valid from the value's valid. The
+  // detupler split the write into per-leaf stores, which tolg cannot tell from
+  // field writes (those leave the valid alone), so the write is followed by an
+  // explicit `t.[valid] = v`. tolg reads the copy as a dependency, not as a
+  // `.[valid]` read of the source: a destination valid nobody reads adds no
+  // hardware. (A whole `t = nil` needs no marker: its per-leaf nil stores
+  // empty the register.)
+  const auto var = detuple_split_name(lhs_text);
+  const auto it  = detuple_splits_.find(var);
+  if (it == detuple_splits_.end() || !it->second.init_nil || it->second.memory || lm->get_lnast()->is_verilog_origin() || !unit_reads_valid()) {
+    return true;  // (Verilog has no `.[valid]`: a struct register there is never empty)
+  }
+  const auto src = rhs_ref ? detuple_split_name(rhs_text) : std::string{};
+  if (src == var) {
+    return true;  // an SSA carry between two versions of the same aggregate (or `t = t`): no write
+  }
+  detuple_synthetic_ = true;
+  if (!rhs_ref || literal) {
+    emit_inline_op(Lnast_ntype::create_attr_set(), var, {Lnast_node::create_const("valid"), Lnast_node::create_const("true")});
+  } else {
+    const auto tmp = std::format("%tuplevalid{}", ++inline_seq_);
+    emit_inline_op(Lnast_ntype::create_attr_get(), tmp, {Lnast_node::create_ref(src), Lnast_node::create_const("valid")});
+    emit_inline_op(Lnast_ntype::create_attr_set(), var, {Lnast_node::create_const("valid"), Lnast_node::create_ref(tmp)});
+  }
+  detuple_synthetic_ = false;
+  return true;
+}
+
+bool uPass_runner::try_detuple_store_impl() {
   if (detuple_registry_ == nullptr || detuple_synthetic_ || !lm->has_child()) {
     return false;
   }

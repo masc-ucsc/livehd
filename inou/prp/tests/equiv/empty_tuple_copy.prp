@@ -1,0 +1,31 @@
+/*
+:name: empty_tuple_copy
+:type: equiv
+*/
+// 3f-fluid A (decision Q7): a whole-tuple write into an empty tuple register
+// sets its one valid from the VALUE's valid, whatever the value is: an input
+// tuple (valid), a `mut` tuple declared `= nil` and written only under an
+// `if` (valid on that path), or a `mut` tuple whose fields are all written
+// (valid). The register may be declared just before the write.
+type Bp = (v:U4, taken:U4)
+
+pub mod empty_tuple_copy(push:Bool, sel:Bool, x:Bp) -> (f1:Bool@[0], f2:Bool@[1], f3:Bool@[0], s1:U4@[0], s3:U4@[0]) {
+  reg r1:Bp = nil
+  if push { r1 = x }            // an input tuple fills it
+  f1 = r1.[valid]
+  s1 = r1.v
+
+  mut m:(a:U4, b:U4) = nil
+  if sel { m = (a=x.v, b=x.taken) }
+  reg r2:(a:U4, b:U4) = nil
+  r2 = m                        // valid next = sel (a pipeline stage: @[1])
+  f2 = r2.[valid]
+
+  mut p:Bp = nil
+  p.v     = x.taken
+  p.taken = x.v                 // every field written: p is valid
+  reg r3:Bp = nil
+  if push { r3 = p }
+  f3 = r3.[valid]
+  s3 = r3.v
+}

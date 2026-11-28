@@ -1,0 +1,22 @@
+/*
+:name: empty_tuple_unread_copy
+:type: equiv
+*/
+// 3f-fluid A: copying one empty tuple register into another copies its valid,
+// but a valid nobody reads is no hardware: no valid flop and no implicit reset
+// is added, even when the unit reads some other `.[valid]` (here a module
+// with a plain `reset:U1` data input would otherwise clash with a minted
+// `reset:Reset`; reduced from lhdsuite boom4 FA2MicroBTBBranchPredictorBank).
+type Bk = (v:U4, taken:U4)
+
+pub mod empty_tuple_unread_copy(reset:U1, a:U4, b:U4) -> (o:U4@[0], ro:U1@[0], w:Bool@[0]) {
+  reg second:Bk = nil
+  reg third:Bk  = nil
+  second = (v=a, taken=b)
+  third  = second               // copies second's valid, which nobody reads
+  o  = third.v ^ third.taken
+  ro = reset
+
+  mut z:U8 = a
+  w = z.[valid]                 // the unit does read a valid: always 1 here
+}

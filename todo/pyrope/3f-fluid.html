@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
+not-implemented rejects) and subtask A (empty registers) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
 day and marks every rule below as TBD. Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -115,35 +115,6 @@ valid or a register it owns holds a valid token.</p>
 <h2>Part 1 — LiveHD</h2>
 <h3>Subtasks — pending</h3>
 <ul class="subtasks">
-<li><strong>A — Empty registers (R5).</strong>
-  <ul>
-  <li><code>reg x:T = nil</code> gets a valid bit that reset and clear return to false. The payload has no reset.
-  A valid write sets the bit, <code>x = nil</code> clears it, and a write of an invalid value clears it (a bubble).</li>
-  <li>The valid bit exists in hardware only when something reads it. Today <code>reg x = nil</code> binds no reset and
-  the register is treated as always valid; <code>reset_pin=false</code> keeps that raw meaning.</li>
-  <li>Tuple registers: one valid per field already exists in the reference; a whole-tuple write sets one valid
-  shared by the tuple's fields (decision Q7).</li>
-  <li>Failing example:<pre><code>// slot1.prp: a one-entry holding register with no hand-written valid bit
-pub mod slot1(push:Bool, pop:Bool, d:U8) -&gt; (q:U8@[0], full:Bool@[0]) {
-  reg slot:U8 = nil             // empty after reset (and after clear)
-  full = slot.[valid]
-  q    = if slot.[valid] { slot } else { 0 }
-  if pop  { slot = nil }        // empties it
-  if push { slot = d }          // a valid write fills it (wins over pop)
-}</code></pre><pre><code>module slot1(input clock, input reset, input push, input pop,
-             input [7:0] d, output [7:0] q, output full);
-  reg       slot_valid;
-  reg [7:0] slot;               // payload: never reset
-  always @(posedge clock) begin
-    if (reset)     slot_valid &lt;= 1'b0;
-    else if (push) slot_valid &lt;= 1'b1;
-    else if (pop)  slot_valid &lt;= 1'b0;
-    if (push) slot &lt;= d;
-  end
-  assign full = slot_valid;
-  assign q    = slot_valid ? slot : 8'd0;
-endmodule</code></pre></li>
-  </ul></li>
 <li><strong>B — Per-stage valid for conditional calls (R1).</strong>
   <ul>
   <li>The path condition of a call is the valid of the token it starts. It travels with the stage registers:
@@ -356,6 +327,66 @@ fluid bad(a:U16, b:U16) -&gt; (p:U32) {
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>A — Empty registers (R5) (2026-11-28).</strong>
+  A <code>reg x:T = nil</code> whose <code>.[valid]</code> is read gets a 1-bit valid flop named
+  <code>&lt;x&gt;_valid</code> beside the payload, reset to 0 by the implicit <code>reset</code> (or by the
+  register's own <code>reset_pin</code>, with the same <code>negreset</code>/<code>async</code> rules as the payload
+  would use); the payload keeps no reset and is written only by valid writes, so <code>x = nil</code> changes only the
+  valid. All of it is in <code>upass/tolg/upass_tolg.cpp</code>: <code>compute_valid_demand</code> (the names whose
+  <code>.[valid]</code> an <code>attr_get</code> reads, closed through copies and operators so a bubble moves
+  through a chain of empty registers), <code>declare_valid_reg</code>, <code>store_valid_reg</code>,
+  <code>finalize_valid_regs</code>, the <code>\x01vdin:</code> (next valid of a register) and <code>\x01vld:</code>
+  (current valid of a <code>mut</code>/temp) shadow keys that the existing branch merges handle, and
+  <code>tree_declares_reset_reg_impl</code>, which now counts such a register so the <code>reset</code> port is
+  minted (it rides the existing <code>declares_reset_reg</code> cache bit). A unit with no <code>.[valid]</code>
+  read has an empty demand and lowers exactly as before: the emitted Verilog of the 78 test designs with
+  <code>= nil</code> or bare registers, and of rocket/pyrope2 MulDiv, IBuf, ICache and boom4
+  BranchKillablePipeline, is byte-identical before and after. Reads: an empty register reads its valid flop; a
+  register with a reset value, a raw one (<code>reset_pin=false</code>), a bare <code>reg x:T</code>, an input and
+  any plain value read 1; a <code>mut</code> reads its shadow (<code>nil</code> gives 0, <code>a = b op c</code> the
+  AND of the operands). upass folds the static cases (<code>derive_valid</code> in
+  <code>upass/attributes/upass_attributes_read.cpp</code>: a known value is true, a comptime <code>nil</code> is false;
+  registers, inliner nil seeds and values with an explicit valid write stay for tolg). <code>x.[valid] = c</code>:
+  <code>inou/prp/prp2lnast.cpp</code> <code>lower_valid_write</code> lowers the attribute lvalue to
+  <code>attr_set(x, 'valid', c)</code> (it used to fail with <code>assign-no-decl</code>); tolg writes the next valid of
+  an empty register or the current valid of a <code>mut</code>, and reports <code>valid-write-reset-reg</code> on a
+  register with a reset value. E can reuse this path for <code>retry</code>. Q7: the detupler
+  (<code>upass/runner/upass_runner.cpp</code>) keeps the <code>nil</code> on the leaves of an empty tuple register,
+  tolg pairs the leaves with one valid keyed by the tuple root, a whole-tuple write is followed by a synthesized
+  <code>t.[valid] = v</code> (true for a tuple literal, otherwise <code>v = src.[valid]</code>, which tolg's demand reads
+  as a dependency of <code>t</code>'s valid, never as a read of its own),
+  <code>t = nil</code> clears it through its per-leaf nil stores, and a field write leaves it alone, so a token can be
+  edited in place. Q8: a register declared in an unrolled loop body gets its own valid per instance. Bare
+  <code>reg x:T</code>: the reference says every <code>reg</code> needs an initializer and nowhere equates the bare form
+  with <code>= nil</code>, so it keeps today's meaning, the raw register (reads <code>.[valid]</code> as 1).
+  Tests: <code>equiv/slot1</code> (the page pair), <code>empty_reg_unread</code> (no valid flop and no reset port),
+  <code>empty_reg_raw</code> (also the bare form), <code>empty_reg_valid_write</code>, <code>empty_reg_loop</code>,
+  <code>mut_valid_read</code> (all LEC proven, Yosys agrees); <code>sim/empty_reg_fill_drain</code> (fill, drain,
+  push over pop, a bubble moving through a second empty register) and <code>sim/empty_tuple_reg</code>;
+  <code>comptime/valid_fold</code>; <code>errors/valid_write_reset_reg</code>. The Pyrope reference
+  (04-variables "Registers and valid", 04b, 01b, 15-tbd) no longer marks the rule TBD, except clear.
+  Review fixes (2026-11-28): the hold of a <code>mut</code>'s valid shadow at an <code>if</code> merge is 1 (an absent
+  shadow is valid), so <code>mut y = a; if c { y = nil }</code> reads <code>!c</code>; the runner keeps the base of
+  <code>x.[valid]</code> unfolded (<code>mut m = 5; m.[valid] = false</code> read <code>5.[valid]</code>) and
+  <code>derive_valid</code> never folds a name an explicit valid write targets; a whole-tuple write takes the value's
+  valid (input tuples, <code>mut</code> tuples, a register declared just before the write and named-type tuples all
+  lost it); <code>mut t:T = nil</code> marks every leaf invalid (<code>t.f.[valid] = false</code>, emitted only in a unit
+  or file that reads a valid, so no other design's LNAST changes), and <code>t.[valid] = c</code> on a <code>mut</code>
+  tuple writes every leaf; a valid copy into a register whose valid nobody reads adds no flop and no reset (lhdsuite
+  boom4 BoomTile failed with <code>reset-collision</code>; its Verilog is byte-identical to the K baseline again);
+  <code>enable=</code> gates the valid flop; an explicit <code>reset_pin=</code> no longer resets the payload; the
+  valid flop is named after every declaration is seen (<code>&lt;x&gt;_vld</code> when the unit declares
+  <code>&lt;x&gt;_valid</code> anywhere); <code>x.[valid] = c</code> on an undeclared name is <code>assign-no-decl</code>, on a
+  raw or bare register <code>valid-write-reset-reg</code>, on a <code>const</code> or an output
+  <code>valid-write-target</code> (an input is a writable by-value copy, as <code>a = 3</code> is); finalize_regs and
+  finalize_valid_regs share the reset wiring (<code>wire_flop_reset_pin</code>/<code>wire_flop_reset_mode</code>). Tests:
+  <code>equiv/mut_valid_hold</code>, <code>empty_tuple_copy</code>, <code>empty_reg_enable</code>,
+  <code>empty_tuple_unread_copy</code>; <code>errors/valid_write_*</code> (merged group <code>prp-errors-valid-write</code>).
+  Deviations: clear is subtask D and is not wired yet. Latches and stage registers never get a valid.
+  <code>.[valid]</code> of a call result or a stage variable reads 1 until B, and so does <code>.[valid]</code> of a lambda
+  input inside a non-inlined callee (the argument's valid does not cross the call port yet: an empty register passed to
+  <code>comb f(x)</code> reads <code>x.[valid] == 1</code> in <code>f</code>). A tuple literal written whole into an empty
+  tuple register is valid even when one of its values is not. The invalid-read check is C.</li>
 <li><strong>K — Re-pin the parser and accept the new nodes (2026-11-28).</strong>
   <code>MODULE.bazel</code>: both <code>@prpparse</code> and <code>@tree_sitter_pyrope</code> now pin
   tree-sitter-pyrope <code>eec336c</code> (integrity recomputed with the curl/openssl recipe, it matches), and
@@ -542,7 +573,10 @@ infer the handshake. This reading of R2 was not asked.</li>
 <li><strong>Spelling of a fluid stage.</strong> The reference uses <code>fluid stage[1] t = a</code>, which the
 grammar already accepts; R6 left the spelling open.</li>
 <li><strong>Bare <code>reg x:T</code>.</strong> boom4 has about 1,676 register declarations with no initializer.
-Assumed to mean the same as <code>= nil</code>; not verified.</li>
+Checked 2026-11-28 (subtask A): the reference says every <code>reg</code> needs an initializer and never equates the
+bare form with <code>= nil</code>. LiveHD keeps its old meaning, the raw register (no reset, <code>.[valid]</code>
+reads 1), which is also what <code>= nil</code> meant before A; only a <code>= nil</code> register whose valid is
+read is now empty. Whether the bare form should become an error or an empty register is still open.</li>
 <li><strong>Clear details.</strong> Is a token presented in the clear cycle dropped (as <code>fflop.v</code>
 does) or held (as it does under reset)? (Clear on an <code>async=true</code> register is decided: synchronous,
 Q3.)</li>

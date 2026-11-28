@@ -1,0 +1,15 @@
+/*
+:name: empty_reg_raw
+:type: equiv
+*/
+// 3f-fluid A (R5): `reset_pin=false` keeps an empty register raw -- no reset
+// of any kind and always valid -- so its `.[valid]` reads 1 and no reset port
+// is minted. A bare `reg x:T` (no initializer) is raw the same way.
+pub mod empty_reg_raw(en:Bool, d:U8) -> (q:U8@[0], v:Bool@[0], w:Bool@[0]) {
+  reg s:U8:[reset_pin=false] = nil
+  reg b:U8
+  if en { s = d; b = d }
+  q = s ^ b
+  v = s.[valid]
+  w = b.[valid]
+}

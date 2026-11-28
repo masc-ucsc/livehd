@@ -1,0 +1,31 @@
+/*
+:name: mut_valid_hold
+:type: equiv
+*/
+// 3f-fluid A: a `mut` that is valid before an `if` keeps that valid on the
+// path that does not touch it (the hold of a value valid is 1, not 0), an
+// explicit `x.[valid] = c` is not folded away by a known value, and a nil
+// written only under a runtime condition is not a compile-time nil.
+pub mod mut_valid_hold(c:Bool, k:Bool, p:Bool, a:U8) -> (w1:Bool@[0], w2:Bool@[0], w3:Bool@[0], w4:Bool@[0], w5:Bool@[0], o:U8@[0]) {
+  mut y:U8 = a
+  if c { y = nil }
+  w1 = y.[valid]                // !c
+
+  mut z:U8 = 3
+  if k { z = nil }
+  w2 = z.[valid]                // !k
+
+  mut m:U8 = a
+  if c { m.[valid] = p }
+  w3 = m.[valid]                // !c or p
+
+  mut q:U8 = nil
+  q = a
+  if k { q = nil }
+  w4 = q.[valid]                // !k
+  o  = if q.[valid] { q } else { 0 }
+
+  mut e:U8 = 5
+  e.[valid] = false
+  w5 = e.[valid]                // 0: the explicit write wins over the known value
+}

@@ -597,6 +597,7 @@ protected:
   void     reject_clear_type(TSNode anchor) const;
   void     reject_fluid(TSNode anchor, bool lambda) const;
   void     reject_fluid_decl(TSNode decl) const;
+  bool     lower_valid_write(TSNode lv, const Lnast_node& value);
   void     reject_unlowered_type_words(const prpparse::Ast* root) const;
   void     process_impl_statement(TSNode n);
 

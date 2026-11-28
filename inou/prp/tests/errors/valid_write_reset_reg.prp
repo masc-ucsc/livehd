@@ -1,0 +1,15 @@
+/*
+:name: valid_write_reset_reg
+:type: error
+:tolg: 1
+:error: cannot be written
+:help: empty register
+*/
+// 3f-fluid A (R5): a register with a reset value can never be empty, so its
+// valid cannot be written.
+pub mod valid_write_reset_reg(kill:Bool, d:U8) -> (q:U8@[0]) {
+  reg s:U8 = 0
+  s = d
+  if kill { s.[valid] = false }   // locate_error_here
+  q = s
+}

@@ -1,0 +1,13 @@
+/*
+:name: valid_write_output
+:type: error
+:tolg: 1
+:error: is an output
+:help: fluid
+*/
+// 3f-fluid A: an output's valid is not a value of a plain module (a fluid
+// output's is, 06d-fluid), so writing it is an error, not a silent drop.
+pub mod valid_write_output(c:Bool, a:U8) -> (w:Bool@[0]) {
+  w.[valid] = c                 // locate_error_here
+  w = a == 3
+}

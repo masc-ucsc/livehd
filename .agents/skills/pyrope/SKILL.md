@@ -25,7 +25,8 @@ simulation, proof and placement workflows, see the [LiveHD skill](../livehd/SKIL
 * Never weaken a check, change a reference, or alter the reference setup to get
   a pass. `refuted` is a bug to find; `unknown`/timeout is inconclusive and
   needs simulation behind it.
-* Use an explicit initializer to communicate intent (`reg q:U8 = nil` has no reset);
+* Use an explicit initializer to communicate intent (`reg q:U8 = nil` is an empty
+  register: no payload reset, `q.[valid]` false until written, `q = nil` empties it);
   narrowing assignments need `wrap`/`sat`; `Bool` and integers never mix; type
   words are capitalized (`U8`, `S4`, `Bool`, `Clock`, `Reset`, `Clear`); clocks and
   resets bind by TYPE, not by name. `Clear`, `try` and `fluid` parse but do not

@@ -447,6 +447,11 @@ void uPass_attributes::process_attr_set() {
 
   // Phase 2 side-state writes — keep these BEFORE dispatch so handlers can
   // see the updated maps.
+  if (!target.empty() && attr_name == "valid") {
+    const auto plain = std::string_view{target}.substr(0, std::string_view{target}.find("___ssa_"));
+    valid_written_.emplace(plain);
+    valid_written_.emplace(Bundle::get_first_level(plain));
+  }
   if (!target.empty() && !attr_name.empty()) {
     if (attr_name == "type") {
       Decl_kind kind = Decl_kind::unknown;

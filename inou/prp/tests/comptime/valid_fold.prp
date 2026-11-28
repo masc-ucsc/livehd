@@ -1,0 +1,27 @@
+/*
+:name: valid_fold
+:type: comptime
+:verifier_pass: 8
+:verifier_fail: 0
+*/
+// 3f-fluid A: `.[valid]` folds at compile time wherever the value is static
+// (docs 04-variables "Optional"): a known value is valid, `nil` is not, and
+// unknown bits (`0sb?`) are still a valid value.
+const k = 3
+cassert(k.[valid])
+cassert(7.[valid])
+
+mut v1:U32 = nil                 // v1 is not valid
+cassert(not v1.[valid])
+mut v2:U32 = 0                   // v2 is valid
+cassert(v2.[valid])
+
+v2 = 0sb?                        // poison data, still valid
+cassert(v2.[valid])
+
+mut b:S8 = nil
+cassert(b.[valid] == false)
+b = 0
+cassert(b.[valid])
+const res = b + 1
+cassert(res.[valid])

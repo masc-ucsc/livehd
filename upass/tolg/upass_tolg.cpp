@@ -729,6 +729,157 @@ struct Io_setup {
   bool        valid_active = false;
 };
 
+// ── 3f-fluid A (R5): empty registers and the `.[valid]` demand ─────────────
+// A value's valid bit is hardware only when something READS it. The demand is
+// the set of names whose valid an `attr_get(…, 'valid')` reads, closed through
+// the copies and operators that compute it (`a = b op c` is valid when b and c
+// are: docs 04-variables "Optional"), so the bubble of an empty register moves
+// through a chain of them. A unit with no `.[valid]` read has an empty demand
+// and lowers exactly as before.
+struct Valid_demand {
+  absl::flat_hash_set<std::string>      names;     // valid is read (directly or through a copy/operator)
+  absl::flat_hash_set<std::string>      raw_regs;  // `reset_pin=false`: a raw register, always valid
+  [[nodiscard]] bool                    empty() const { return names.empty(); }
+  // A register name is valid-tracked when its own name or its tuple ROOT (the
+  // name before the first '.') is demanded: a tuple register shares one valid
+  // across its fields (decision Q7).
+  [[nodiscard]] static std::string_view root_of(std::string_view n) {
+    const auto dot = n.find('.');
+    return dot == std::string_view::npos ? n : n.substr(0, dot);
+  }
+  [[nodiscard]] bool demanded(std::string_view n) const {
+    if (names.empty()) {
+      return false;
+    }
+    if (names.contains(n)) {
+      return true;
+    }
+    for (auto dot = n.find('.'); dot != std::string_view::npos; dot = n.find('.', dot + 1)) {
+      if (names.contains(n.substr(0, dot))) {
+        return true;
+      }
+    }
+    return false;
+  }
+  [[nodiscard]] bool is_raw(std::string_view n) const { return raw_regs.contains(n) || raw_regs.contains(root_of(n)); }
+};
+
+// Operators whose result is valid iff every operand is (the valid flows
+// through them). Anything else (a call, a memory read, an attribute read)
+// produces a valid value.
+[[nodiscard]] inline bool is_valid_flow_op(Lnast_ntype::Lnast_ntype_int t) {
+  using N = Lnast_ntype;
+  return N::is_bit_and(t) || N::is_bit_or(t) || N::is_bit_not(t) || N::is_bit_xor(t) || N::is_red_or(t) || N::is_red_and(t)
+         || N::is_red_xor(t) || N::is_popcount(t) || N::is_log_and(t) || N::is_log_or(t) || N::is_log_not(t) || N::is_plus(t)
+         || N::is_minus(t) || N::is_mult(t) || N::is_div(t) || N::is_mod(t) || N::is_shl(t) || N::is_sra(t) || N::is_sext(t)
+         || N::is_set_mask(t) || N::is_get_mask(t) || N::is_concat(t) || N::is_ne(t) || N::is_eq(t) || N::is_lt(t) || N::is_le(t)
+         || N::is_gt(t) || N::is_ge(t);
+}
+
+[[nodiscard]] inline Valid_demand compute_valid_demand(const Lnast& lnast) {
+  Valid_demand out;
+  // Pass 1 (cheap): the `.[valid]` reads, as (result temp, read name). Almost
+  // every unit has none, and then nothing else is collected.
+  std::vector<std::pair<std::string, std::string>> reads;
+  std::function<void(const Lnast_nid&)>            roots = [&](const Lnast_nid& nid) {
+    if (Lnast_ntype::is_attr_get(lnast.get_type(nid))) {
+      const auto c0 = lnast.get_first_child(nid);
+      const auto c1 = c0.is_invalid() ? c0 : lnast.get_sibling_next(c0);
+      const auto c2 = c1.is_invalid() ? c1 : lnast.get_sibling_next(c1);
+      if (!c2.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(c1)) && lnast.get_name(c2) == "valid") {
+        reads.emplace_back(Lnast_ntype::is_ref(lnast.get_type(c0)) ? std::string(lnast.get_name(c0)) : std::string{},
+                           std::string(lnast.get_name(c1)));
+      }
+      return;
+    }
+    for (auto c = lnast.get_first_child(nid); !c.is_invalid(); c = lnast.get_sibling_next(c)) {
+      roots(c);
+    }
+  };
+  roots(lnast.get_root());
+  if (reads.empty()) {
+    return out;
+  }
+  absl::flat_hash_set<std::string> read_tmps;
+  for (const auto& [tmp, src] : reads) {
+    if (!tmp.empty()) {
+      read_tmps.insert(tmp);
+    }
+  }
+  // Pass 2: what each name's valid reads, and the raw (`reset_pin=false`) regs.
+  // A valid COPY (`tmp = src.[valid]; dst.[valid] = tmp`, which the runner
+  // emits for every whole-tuple write into an empty tuple register) makes src
+  // a source of dst, not a demand of its own: an unread destination valid must
+  // leave the hardware unchanged.
+  absl::flat_hash_map<std::string, std::vector<std::string>> sources;
+  absl::flat_hash_map<std::string, int>                      tmp_uses;    // every ref occurrence of a read temp
+  absl::flat_hash_map<std::string, std::vector<std::string>> valid_copy;  // read temp -> the names whose valid it sets
+  std::function<void(const Lnast_nid&)>                      walk = [&](const Lnast_nid& nid) {
+    const auto t  = lnast.get_type(nid);
+    if (Lnast_ntype::is_ref(t)) {
+      if (const auto nm = lnast.get_name(nid); read_tmps.contains(nm)) {
+        ++tmp_uses[std::string(nm)];
+      }
+    }
+    const auto c0 = lnast.get_first_child(nid);
+    if (!c0.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(c0))) {
+      const auto c1 = lnast.get_sibling_next(c0);
+      if (Lnast_ntype::is_attr_set(t)) {
+        const auto c2 = c1.is_invalid() ? c1 : lnast.get_sibling_next(c1);
+        if (!c1.is_invalid() && lnast.get_name(c1) == "reset_pin" && !c2.is_invalid() && lnast.get_name(c2) == "false") {
+          out.raw_regs.emplace(lnast.get_name(c0));
+        }
+        if (!c1.is_invalid() && lnast.get_name(c1) == "valid" && !c2.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(c2))
+            && read_tmps.contains(lnast.get_name(c2))) {
+          valid_copy[std::string(lnast.get_name(c2))].emplace_back(lnast.get_name(c0));
+        }
+      } else if (Lnast_ntype::is_store(t)) {
+        if (!c1.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(c1)) && lnast.get_sibling_next(c1).is_invalid()) {
+          sources[std::string(lnast.get_name(c0))].emplace_back(lnast.get_name(c1));
+        }
+      } else if (is_valid_flow_op(t)) {
+        auto& src = sources[std::string(lnast.get_name(c0))];
+        for (auto c = c1; !c.is_invalid(); c = lnast.get_sibling_next(c)) {
+          if (Lnast_ntype::is_ref(lnast.get_type(c))) {
+            src.emplace_back(lnast.get_name(c));
+          }
+        }
+      }
+    }
+    for (auto c = c0; !c.is_invalid(); c = lnast.get_sibling_next(c)) {
+      walk(c);
+    }
+  };
+  walk(lnast.get_root());
+  std::vector<std::string> work;
+  for (const auto& [tmp, src] : reads) {
+    const auto cp = tmp.empty() ? valid_copy.end() : valid_copy.find(tmp);
+    // The temp's refs: its own definition plus one per copy, and nothing else.
+    if (cp != valid_copy.end() && tmp_uses[tmp] == 1 + static_cast<int>(cp->second.size())) {
+      for (const auto& dst : cp->second) {
+        sources[dst].push_back(src);
+      }
+      continue;
+    }
+    work.push_back(src);
+  }
+  while (!work.empty()) {
+    auto name = std::move(work.back());
+    work.pop_back();
+    if (!out.names.insert(name).second) {
+      continue;
+    }
+    if (const auto it = sources.find(name); it != sources.end()) {
+      for (const auto& s : it->second) {
+        if (!out.names.contains(s)) {
+          work.push_back(s);
+        }
+      }
+    }
+  }
+  return out;
+}
+
 // Builds one hhds::Graph from one post-upass / post-SSA function-tree Lnast.
 class Tolg {
 public:
@@ -891,6 +1042,7 @@ public:
     decl_reset_pin_.clear();  // one unit per walk; never carry a name across modules
     collect_decl_reset_pins(top);
     scan_arm_scopes(top);
+    vld_demand_ = compute_valid_demand(*lnast_);  // 3f-fluid A: empty when no `.[valid]` is read
     for (auto c = lnast_->get_first_child(top); !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
       if (Lnast_ntype::is_stmts(lnast_->get_type(c))) {
         mark_default_only_prologue(c);
@@ -906,6 +1058,7 @@ public:
     // Wire every declared reg's din/enable/reset/initial now that
     // all stores and per-reg attr overrides have been seen.
     finalize_regs();
+    finalize_valid_regs();
     cur_color_ = 0;  // the last reg's region must not leak into mem/output glue
     // An output array built entry by entry is its memory's whole read.
     for (const auto& name : output_array_mems_) {
@@ -1491,6 +1644,9 @@ private:
       cur_srcid_ = g_->source_locator().import_from(lnast_->source_locator(), id);
     }
     lower_node_dispatch(nid, t);
+    if (!vld_demand_.empty() && is_valid_flow_op(t)) {
+      note_op_valid(nid);
+    }
     cur_srcid_ = saved_srcid;
   }
 
@@ -1643,6 +1799,10 @@ private:
     auto              base      = dst.is_invalid() ? dst : lnast_->get_sibling_next(dst);
     auto              attr      = base.is_invalid() ? base : lnast_->get_sibling_next(base);
     const std::string attr_name = attr.is_invalid() ? std::string{} : std::string(lnast_->get_name(attr));
+    if (attr_name == "valid" && !dst.is_invalid() && !base.is_invalid()) {
+      lower_valid_attr(dst, base);
+      return;
+    }
     if (attr_name == "bits" || attr_name == "max" || attr_name == "min" || attr_name == "sign") {
       std::string_view base_name = base.is_invalid() ? std::string_view{} : lnast_->get_name(base);
       base_name                  = base_name.substr(0, base_name.find("___ssa_"));
@@ -2029,6 +2189,10 @@ private:
           }
         }
       }
+      return;
+    }
+    if (lnast_->get_name(key_n) == "valid") {
+      lower_valid_write(nid, tgt, lnast_->get_sibling_next(key_n));  // 3f-fluid A: `x.[valid] = c`
       return;
     }
     auto it = reg_info_.find(std::string(lnast_->get_name(tgt)));
@@ -2829,33 +2993,19 @@ private:
             name);
         return;
       }
-      const bool wants_reset = (has_init || (!info.reset_pin_name.empty() && !rp_false)) && !rp_false;
+      // 3f-fluid A: the payload of an empty register whose valid is read is
+      // never reset, even with an explicit `reset_pin=` (that reset empties
+      // its valid flop, finalize_valid_regs).
+      const bool wants_reset
+          = (has_init || (!info.reset_pin_name.empty() && !rp_false)) && !rp_false && !(!has_init && vld_root_.contains(name));
       if (!wants_reset) {
         continue;
       }
 
-      Pin  rpin;
-      bool neg = false;
-      if (!info.reset_pin_name.empty()) {
-        // Usually a graph input, but a reset synchronizer drives it from a
-        // DERIVED module-level signal — wire from that signal's driver instead.
-        // THE ladder lives in resolve_reset_signal so finalize_mems resolves a
-        // register array's `reset_pin=<wire>` identically; the two used to
-        // differ and an array silently lost its reset.
-        rpin = resolve_reset_signal(info.reset_pin_name);
-        neg  = reset_active_low(info.negreset, info.reset_pin_name);
-      } else if (!reset_name_.empty()) {
-        rpin = reset_pin();
-        neg  = info.negreset.value_or(reset_neg_);
-      } else {
-        error_here(
-            "upass.tolg: reg '{}' has a reset value but '{}' has no "
-            "reset input (setup_io bug)",
-            name,
-            lnast_->get_top_module_name());
+      const auto neg = wire_flop_reset_pin(flop, info, std::format("reg '{}' has a reset value", name));
+      if (!neg) {
         return;
       }
-      setup_sink_by_name(flop, "reset_pin").connect_driver(rpin);
       if (has_init && info.initial_is_ref) {
         auto initial_pin = resolve_attr_signal(init);
         if (initial_pin.is_invalid()) {
@@ -2883,14 +3033,7 @@ private:
         }
         setup_sink_by_name(flop, "initial").connect_driver(create_const(*g_, *iv));
       }
-      if (neg) {
-        setup_sink_by_name(flop, "negreset").connect_driver(create_const(*g_, *Dlop::create_integer(1)));
-      }
-      // sync-vs-async: per-reg `sync` attr beats the elaboration flag.
-      const bool async = info.has_sync ? !info.sync_val : reset_async_default_;
-      if (async) {
-        setup_sink_by_name(flop, "async").connect_driver(create_const(*g_, *Dlop::create_integer(1)));
-      }
+      wire_flop_reset_mode(flop, info, *neg);
     }
   }
 
@@ -3066,6 +3209,9 @@ private:
     // fidelity, but they must not mint hardware.
     if (comptime_array_names_.contains(lhs_text)) {
       return;
+    }
+    if (!vld_demand_.empty()) {
+      note_store_valid(lhs_text, rhs);  // 3f-fluid A: the valid shadow of a demanded `mut`/temp
     }
     // Docs (04b "comptime"): a `comptime` variable must be compile-time
     // known or a compile error is generated.
@@ -3267,6 +3413,9 @@ private:
         // a second store would be silently lost.
         error_here("upass.tolg: stage reg '{}' stored more than once in '{}'", lhs_name, lnast_->get_top_module_name());
         return;
+      }
+      if (store_valid_reg(lhs_name, rhs)) {
+        return;  // `x = nil` into an empty register: only its valid changes
       }
       auto v = leaf(rhs);
       record(din_key(lhs_name), v.pin, v.mw);
@@ -3507,6 +3656,13 @@ private:
         // record()/resolve() key on the backtick-stripped name.
         scalar_decl_.insert(std::string(canon_io_name(lnast_->get_name(name_nid))));
       }
+      if (mode == "mut" || mode.starts_with("mut ")) {
+        // 3f-fluid A: a mut tuple's leaves, so `t.[valid] = c` writes each one.
+        const std::string leaf{canon_io_name(lnast_->get_name(name_nid))};
+        if (const auto dot = leaf.find('.'); dot != std::string::npos) {
+          mut_leaves_[leaf.substr(0, dot)].push_back(leaf);
+        }
+      }
       if (mode == "const" || mode.starts_with("const ")) {
         const_decl_.insert(std::string(canon_io_name(lnast_->get_name(name_nid))));
       }
@@ -3606,7 +3762,11 @@ private:
     reg_map_.emplace(std::string(name), flop);
     reg_order_.emplace_back(name);
     info.decl_color = cur_color_;
+    const bool empty_reg = !is_latch && info.init_txt == "nil";
     reg_info_.emplace(std::string(name), std::move(info));
+    if (empty_reg) {
+      declare_valid_reg(name);  // 3f-fluid A: only when its `.[valid]` is read
+    }
     plain_reg_flops_[flop.get_debug_nid()] = std::string(name);
     // Seed the enable shadow false: a store rebinds it true, the branch-mux
     // machinery turns conditional writes into the OR-of-conditions chain.
@@ -3657,6 +3817,372 @@ private:
         .append(n);
   }
 
+  // The reset of a flop that resets, shared by finalize_regs and
+  // finalize_valid_regs (an empty register's valid flop) so the two cannot
+  // drift: the reg's own `reset_pin=` (usually a graph input, but a reset
+  // synchronizer drives it from a DERIVED module-level signal -- THE ladder
+  // lives in resolve_reset_signal, which finalize_mems shares), else the
+  // implicit reset. Returns whether the reset is active low, or nullopt
+  // (reported) when the unit has no reset input to bind.
+  [[nodiscard]] std::optional<bool> wire_flop_reset_pin(hhds::Node_class& flop, const Reg_info& info, const std::string& what) {
+    Pin  rpin;
+    bool neg = false;
+    if (!info.reset_pin_name.empty() && info.reset_pin_name != "false") {
+      rpin = resolve_reset_signal(info.reset_pin_name);
+      neg  = reset_active_low(info.negreset, info.reset_pin_name);
+    } else if (!reset_name_.empty()) {
+      rpin = reset_pin();
+      neg  = info.negreset.value_or(reset_neg_);
+    } else {
+      error_here("upass.tolg: {} but '{}' has no reset input (setup_io bug)", what, lnast_->get_top_module_name());
+      return std::nullopt;
+    }
+    setup_sink_by_name(flop, "reset_pin").connect_driver(rpin);
+    return neg;
+  }
+  // negreset, and sync-vs-async (a per-reg `sync` attr beats the elaboration flag).
+  void wire_flop_reset_mode(hhds::Node_class& flop, const Reg_info& info, bool neg) {
+    if (neg) {
+      setup_sink_by_name(flop, "negreset").connect_driver(create_const(*g_, *Dlop::create_integer(1)));
+    }
+    if (info.has_sync ? !info.sync_val : reset_async_default_) {
+      setup_sink_by_name(flop, "async").connect_driver(create_const(*g_, *Dlop::create_integer(1)));
+    }
+  }
+
+  // ── 3f-fluid A (R5): empty registers and value valids ──────────────────────
+  // `reg x:T = nil` is an EMPTY register when its `.[valid]` is demanded
+  // (Valid_demand): a 1-bit valid flop beside the payload, reset (implicit or
+  // the reg's reset_pin) to 0; the payload keeps no reset. A tuple register
+  // shares one valid across its fields (decision Q7), keyed by the tuple root.
+  // `\x01vdin:<root>` is the valid flop's next-state shadow (seeded with its
+  // q, so an unwritten path holds); `\x01vld:<name>` is the CURRENT valid of a
+  // demanded mut/temp (absent = valid). A register whose valid is never read
+  // gets neither, so its hardware is unchanged.
+  static constexpr std::string_view kVdinPrefix{
+      "\x01"
+      "vdin:"};
+  static constexpr std::string_view kVldPrefix{
+      "\x01"
+      "vld:"};
+  [[nodiscard]] static std::string vdin_key(std::string_view n) { return std::string(kVdinPrefix).append(n); }
+  [[nodiscard]] static std::string vld_key(std::string_view n) { return std::string(kVldPrefix).append(n); }
+
+  struct Vld_reg {
+    hhds::Node_class flop;
+    std::string      field;  // the first Reg_info declared under this root: its reset/clock/enable attrs drive the valid flop
+    std::string      base;   // the root without its SSA suffix (the flop is named `<base>_valid`)
+    std::string      name;   // the flop name, set in finalize_valid_regs
+  };
+
+  // At a nil-init reg declare: mint (once per root) the valid flop when the
+  // register's valid is read and it is not raw (`reset_pin=false`).
+  void declare_valid_reg(std::string_view name) {
+    if (!vld_demand_.demanded(name) || vld_demand_.is_raw(name)) {
+      return;
+    }
+    const std::string root{Valid_demand::root_of(name)};
+    vld_root_.insert_or_assign(std::string(name), root);
+    if (vld_regs_.contains(root)) {
+      return;
+    }
+    auto flop = make_node(Ntype_op::Flop);
+    auto q    = flop.create_driver_pin(0);
+    set_ubits(q, 1);
+    std::string base{root};
+    if (auto p = base.find("___ssa_"); p != std::string::npos) {
+      base.resize(p);
+    }
+    // Named in finalize_valid_regs, once every declaration is known.
+    vld_regs_.emplace(root, Vld_reg{flop, std::string(name), std::move(base)});
+    vld_order_.push_back(root);
+    record(vdin_key(root), q, 1);  // hold unless a path writes it
+  }
+
+  // `<reg>_valid`, the name a hand-written valid register usually has (LEC
+  // pairs flops by name); `<reg>_vld` when the design already uses that name
+  // anywhere in the unit (a later declaration included).
+  [[nodiscard]] std::string valid_reg_name(std::string_view base) const {
+    auto taken = [&](const std::string& n) {
+      return reg_map_.contains(n) || scalar_decl_.contains(n) || is_output_port(n)
+             || std::ranges::any_of(lnast_->io_meta().inputs, [&](const Lnast_io_entry& e) { return canon_io_name(e.name) == n; })
+             || std::ranges::any_of(vld_regs_, [&](const auto& kv) { return kv.second.name == n; });
+    };
+    std::string vname = std::string(base) + "_valid";
+    if (taken(vname)) {
+      vname = std::string(base) + "_vld";
+    }
+    return vname;
+  }
+
+  // A store into a register: update the valid of an empty one. Returns true
+  // when the store is a `nil` write the payload must not see (the payload of an
+  // empty register is never reset nor overwritten with X; only its valid
+  // drops). A whole-value write of a scalar sets the valid from the value's own
+  // valid; a FIELD write of a tuple register leaves the shared valid alone (the
+  // runner marks a whole-tuple write with an explicit `t.[valid] = true`).
+  [[nodiscard]] bool store_valid_reg(std::string_view lhs_name, const Lnast_nid& rhs) {
+    if (vld_root_.empty()) {
+      return false;
+    }
+    const auto it = vld_root_.find(lhs_name);
+    if (it == vld_root_.end()) {
+      return false;
+    }
+    if (Lnast_ntype::is_const(lnast_->get_type(rhs)) && lnast_->get_name(rhs) == "nil") {
+      record(vdin_key(it->second), en_const(false), 1);
+      return true;
+    }
+    if (it->second == lhs_name) {
+      const auto v = valid_of_leaf(rhs);
+      record(vdin_key(it->second), v.is_invalid() ? en_const(true) : v, 1);
+    }
+    return false;
+  }
+
+  // The current valid of a named value; an invalid Pin means "valid" (and2's
+  // identity), so the common all-valid case mints nothing.
+  [[nodiscard]] Pin valid_of_name(std::string_view name_in) {
+    const std::string name{canon_io_name(name_in)};
+    if (auto it = vld_root_.find(name); it != vld_root_.end()) {
+      return vld_regs_.at(it->second).flop.create_driver_pin(0);
+    }
+    if (auto it = vld_regs_.find(name); it != vld_regs_.end()) {
+      return it->second.flop.create_driver_pin(0);
+    }
+    if (auto it = pin_map_.find(vld_key(name)); it != pin_map_.end()) {
+      return it->second;
+    }
+    if (auto it = vld_fields_.find(name); it != vld_fields_.end()) {
+      Pin all;
+      for (const auto& f : it->second) {
+        all = and2(all, valid_of_name(f));
+      }
+      return all;
+    }
+    return Pin{};
+  }
+
+  [[nodiscard]] Pin valid_of_leaf(const Lnast_nid& nid) {
+    if (Lnast_ntype::is_const(lnast_->get_type(nid))) {
+      return lnast_->get_name(nid) == "nil" ? en_const(false) : Pin{};
+    }
+    return valid_of_name(lnast_->get_name(nid));
+  }
+
+  // A store into a demanded non-register name: its valid is the value's.
+  void note_store_valid(std::string_view lhs, const Lnast_nid& rhs) {
+    if (!lnast_->get_sibling_next(rhs).is_invalid() || reg_map_.contains(lhs) || pending_stage_.contains(lhs)) {
+      return;
+    }
+    const std::string name{canon_io_name(lhs)};
+    if (!vld_demand_.demanded(name)) {
+      return;
+    }
+    const auto v = valid_of_leaf(rhs);
+    if (v.is_invalid() && !pin_map_.contains(vld_key(name)) && branch_writes_.empty()) {
+      return;  // valid, and never invalid before: keep the shadow absent (= valid)
+    }
+    record(vld_key(name), v.is_invalid() ? en_const(true) : v, 1);
+    note_valid_field(name);
+  }
+
+  // A dotted name with a valid shadow contributes to its tuple root's valid
+  // (`p.[valid]` of a mut tuple ANDs its fields).
+  void note_valid_field(std::string_view name) {
+    const auto root = Valid_demand::root_of(name);
+    if (root.size() == name.size()) {
+      return;
+    }
+    auto& fields = vld_fields_[std::string(root)];
+    if (std::ranges::find(fields, name) == fields.end()) {
+      fields.emplace_back(name);
+    }
+  }
+
+  // `a = b op c`: a is valid when every operand is.
+  void note_op_valid(const Lnast_nid& nid) {
+    const auto dst = lnast_->get_first_child(nid);
+    if (dst.is_invalid() || !Lnast_ntype::is_ref(lnast_->get_type(dst))) {
+      return;
+    }
+    const std::string name{canon_io_name(lnast_->get_name(dst))};
+    if (!vld_demand_.names.contains(name)) {
+      return;
+    }
+    Pin all;
+    for (auto c = lnast_->get_sibling_next(dst); !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
+      all = and2(all, valid_of_leaf(c));
+    }
+    if (!all.is_invalid() || pin_map_.contains(vld_key(name)) || !branch_writes_.empty()) {
+      record(vld_key(name), all.is_invalid() ? en_const(true) : all, 1);
+    }
+  }
+
+  // `dst = base.[valid]`. A register with a reset value, a raw register
+  // (`reset_pin=false`), a bare `reg x:T`, an input and any plain value read 1;
+  // a literal `nil` reads 0; an empty register reads its valid flop; a mut or
+  // temp reads its valid shadow.
+  void lower_valid_attr(const Lnast_nid& dst, const Lnast_nid& base) {
+    auto v = valid_of_leaf(base);
+    if (v.is_invalid()) {
+      v = en_const(true);
+    }
+    record(lnast_->get_name(dst), v, 1);
+  }
+
+  // `x.[valid] = c` (attr_set(x, 'valid', c)): an explicit valid write. On an
+  // empty register it is the next valid (like a write); on a mut it is the
+  // current valid. A register with a reset value can never be empty.
+  void lower_valid_write(const Lnast_nid& nid, const Lnast_nid& tgt, const Lnast_nid& val_n) {
+    const std::string name{canon_io_name(lnast_->get_name(tgt))};
+    auto              value = [&]() -> Pin {
+      if (val_n.is_invalid()) {
+        return en_const(true);
+      }
+      if (Lnast_ntype::is_const(lnast_->get_type(val_n))) {
+        const auto c = Dlop::from_pyrope(lnast_->get_name(val_n));
+        if (!c || c->is_invalid() || c->is_nil()) {
+          return en_const(false);
+        }
+        return en_const(!c->is_known_false() && !c->is_known_zero());
+      }
+      return nonzero1(resolve(lnast_->get_name(val_n)));
+    };
+    std::string root;
+    if (vld_regs_.contains(name)) {
+      root = name;
+    } else if (auto it = vld_root_.find(name); it != vld_root_.end()) {
+      root = it->second;
+    }
+    if (!root.empty()) {
+      record(vdin_key(root), value(), 1);
+      return;
+    }
+    // A register (or a tuple register's root) that is not an empty register.
+    const Reg_info* reg = nullptr;
+    if (auto it = reg_info_.find(name); it != reg_info_.end()) {
+      reg = &it->second;
+    } else {
+      const auto prefix = name + ".";
+      for (const auto& r : reg_order_) {
+        if (r.starts_with(prefix)) {
+          reg = &reg_info_.at(r);
+          break;
+        }
+      }
+    }
+    if (reg != nullptr) {
+      const std::string& init = !reg->initial_txt.empty() ? reg->initial_txt : reg->init_txt;
+      if (!init.empty() && init != "nil") {
+        error_hint_at(nid,
+                      {"valid-write-reset-reg", "type"},
+                      std::format("`{}.[valid]` cannot be written: `{}` has a reset value, so it is always valid", name, name),
+                      std::format("declare it `reg {}:T = nil` to make it an empty register", name));
+      } else if (reg->reset_pin_name == "false" || init.empty()) {
+        // A raw (`reset_pin=false`) or bare (`reg x:T`) register is always
+        // valid: the write would vanish without a word.
+        error_hint_at(nid,
+                      {"valid-write-reset-reg", "type"},
+                      std::format("`{}.[valid]` cannot be written: `{}` is {}, so it is always valid",
+                                  name,
+                                  name,
+                                  init.empty() ? "a register without `= nil`" : "a raw register (`reset_pin=false`)"),
+                      std::format("declare it `reg {}:T = nil` (with its reset) to make it an empty register", name));
+      }
+      return;  // a never-read empty register: no valid hardware
+    }
+    // A `const` is bound once, and an output's valid is not a value of this
+    // unit (a fluid output's is, 3f-fluid B): neither may be written.
+    const std::string vroot{Valid_demand::root_of(name)};
+    const bool        is_out = std::ranges::any_of(lnast_->io_meta().outputs, [&](const Lnast_io_entry& e) {
+      const auto o = canon_io_name(e.name);
+      return o == name || o == vroot || (o.size() > vroot.size() && o.starts_with(vroot) && o[vroot.size()] == '.');
+    });
+    if (is_out || const_decl_.contains(logical_key(vroot))) {
+      error_hint_at(nid,
+                    {"valid-write-target", "type"},
+                    std::format("`{}.[valid]` cannot be written: `{}` is {}", name, vroot, is_out ? "an output" : "a `const`"),
+                    is_out ? "write the valid of a `mut` (or an empty register) and assign it; output valids are part of fluid "
+                             "stages (TBD, 06d-fluid)"
+                           : "declare it `mut` to change its valid");
+      return;
+    }
+    if (vld_demand_.demanded(name)) {
+      // A (sub)tuple of a mut writes the valid of every leaf under it: the
+      // tuple's own valid is the AND of its fields (docs 04-variables), so a
+      // later field write revalidates only that field.
+      const auto v = value();
+      bool       any_leaf = false;
+      if (const auto it = mut_leaves_.find(vroot); it != mut_leaves_.end()) {
+        for (const auto& leaf : it->second) {
+          if (leaf.size() > name.size() && leaf.starts_with(name) && leaf[name.size()] == '.') {
+            record(vld_key(leaf), v, 1);
+            note_valid_field(leaf);
+            any_leaf = true;
+          }
+        }
+      }
+      if (!any_leaf) {
+        record(vld_key(name), v, 1);
+        note_valid_field(name);
+      }
+    }
+  }
+
+  // Wire every empty register's valid flop: din = the merged next valid, the
+  // payload's clock, and the payload's reset (implicit `reset` or its
+  // reset_pin) to 0 with the same negreset/async rules as finalize_regs.
+  void finalize_valid_regs() {
+    for (const auto& root : vld_order_) {
+      auto&       vr   = vld_regs_.at(root);
+      const auto& info = reg_info_.at(vr.field);
+      auto        flop = vr.flop;
+      cur_srcid_       = hhds::SourceId_invalid;
+      if (const auto id = lnast_->get_srcid(info.decl_nid); id != hhds::SourceId_invalid) {
+        cur_srcid_ = g_->source_locator().import_from(lnast_->source_locator(), id);
+      }
+      cur_color_ = info.decl_color;
+      auto q     = flop.create_driver_pin(0);
+      vr.name    = valid_reg_name(vr.base);
+      livehd::graph_util::set_pin_name(q, vr.name);
+      flop.set_name(vr.name);
+      plain_reg_flops_[flop.get_debug_nid()] = vr.name;  // a state register for the time checker, like its payload
+      Pin din = q;
+      if (auto it = pin_map_.find(vdin_key(root)); it != pin_map_.end()) {
+        din = it->second;
+      }
+      setup_sink_by_name(flop, "din").connect_driver(din);
+      // Same clock (and edge) as the payload.
+      for (const auto* pin_name : {"clock_pin", "posclk"}) {
+        if (const auto drv = livehd::graph_util::get_driver_of_sink_name(info.flop, pin_name); !drv.is_invalid()) {
+          setup_sink_by_name(flop, pin_name).connect_driver(drv);
+        }
+      }
+      // The payload's `enable=` gates every update of the register, its valid
+      // included: a write the enable blocks neither stores the data nor fills
+      // the register. (A constant enable is the Flop default or an error
+      // finalize_regs already reported.)
+      if (!info.enable_name.empty() && !info.enable_is_const) {
+        if (const auto en = resolve_attr_signal(info.enable_name); !en.is_invalid()) {
+          setup_sink_by_name(flop, "enable").connect_driver(nonzero1(en));
+        }
+      }
+      const auto neg = wire_flop_reset_pin(flop, info, std::format("empty register '{}' needs a reset", root));
+      if (!neg) {
+        return;
+      }
+      setup_sink_by_name(flop, "initial").connect_driver(create_const(*g_, *Dlop::create_integer(0)));
+      wire_flop_reset_mode(flop, info, *neg);
+    }
+  }
+  Valid_demand                                               vld_demand_;
+  absl::flat_hash_map<std::string, Vld_reg>                  vld_regs_;    // tuple/scalar root -> valid flop
+  std::vector<std::string>                                   vld_order_;   // roots in declaration order
+  absl::flat_hash_map<std::string, std::string>              vld_root_;    // empty-register name -> its root
+  absl::flat_hash_map<std::string, std::vector<std::string>> vld_fields_;  // mut tuple root -> fields with a valid shadow
+  absl::flat_hash_map<std::string, std::vector<std::string>> mut_leaves_;  // mut tuple root -> its declared leaves
+
   // The "hold" value for a reg's din shadow on an unwritten conditional path:
   // the reg's q (current value), so a conditional write auto-holds (Verilog
   // non-blocking `<=` semantics) even when no branch reads the reg (a pure
@@ -3667,6 +4193,26 @@ private:
   // don't-care none-of slot. `var` is a din shadow key iff it carries the
   // din_key() `\x01din:` prefix.
   [[nodiscard]] std::optional<Pin> reg_hold_pin(std::string_view var) {
+    // 3f-fluid A: an empty register's next valid holds its current valid. A
+    // value valid shadow with no recorded pre-if entry is VALID (an absent
+    // shadow means valid; a nil store records its 0 explicitly), or, for a mut
+    // tuple root, the AND of its fields' shadows. Never the 64-bit nil_pin(),
+    // which would widen the merge.
+    if (var.starts_with(kVdinPrefix)) {
+      if (auto it = vld_regs_.find(var.substr(kVdinPrefix.size())); it != vld_regs_.end()) {
+        return it->second.flop.create_driver_pin(0);
+      }
+      return std::nullopt;
+    }
+    if (var.starts_with(kVldPrefix)) {
+      Pin all;
+      if (auto it = vld_fields_.find(var.substr(kVldPrefix.size())); it != vld_fields_.end()) {
+        for (const auto& f : it->second) {
+          all = and2(all, valid_of_name(f));
+        }
+      }
+      return all.is_invalid() ? en_const(true) : all;
+    }
     constexpr std::string_view din_prefix{
         "\x01"
         "din:"};
@@ -12417,6 +12963,9 @@ private:
   // Can lower_if drop the merge of `var` (a pin_map_ key some arm wrote) for
   // the `if` spanning preorder [lo, hi]?
   [[nodiscard]] bool arm_local(std::string_view var, int32_t lo, int32_t hi) {
+    if (var.starts_with(kVldPrefix)) {
+      return arm_local(var.substr(kVldPrefix.size()), lo, hi);  // a valid shadow lives and dies with its variable
+    }
     // A shadow key (\x01din:/\x01en:) is no reference; a dotted name may be
     // read through a field path; state, arrays and memories are read by name
     // after the walk (finalize_regs/wires/mems, output_array_mems_).
@@ -15108,6 +15657,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
   };
   collect_rp(lnast->get_root());
 
+  std::optional<Valid_demand>           demand;  // computed on the first nil-init reg only
   std::function<bool(const Lnast_nid&)> walk = [&](const Lnast_nid& nid) -> bool {
     if (Lnast_ntype::is_declare(lnast->get_type(nid))) {
       auto c0 = lnast->get_first_child(nid);
@@ -15146,6 +15696,17 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
                 }
                 if (!nil_init && !explicit_rp.contains(std::string(lnast->get_name(c0)))) {
                   return true;
+                }
+                // 3f-fluid A: an empty register whose `.[valid]` is read has a
+                // valid flop reset by the implicit reset (unless it binds its own
+                // reset_pin, or is raw with `reset_pin=false`).
+                if (nil_init && !is_array && mode != "latch" && !explicit_rp.contains(std::string(lnast->get_name(c0)))) {
+                  if (!demand) {
+                    demand = compute_valid_demand(*lnast);
+                  }
+                  if (demand->demanded(lnast->get_name(c0)) && !demand->is_raw(lnast->get_name(c0))) {
+                    return true;
+                  }
                 }
                 break;
               }

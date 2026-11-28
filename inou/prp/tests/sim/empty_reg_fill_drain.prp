@@ -1,0 +1,39 @@
+/*
+:name: empty_reg_fill_drain
+:type: simulation
+*/
+// 3f-fluid A (R5): `reg x:T = nil` is an empty register. Reset empties it, a
+// valid write fills it, `x = nil` drains it, and copying one empty register
+// into another moves the bubble (the copy's valid is the source's).
+pub mod empty_reg_fill_drain(push:Bool, pop:Bool, d:U8) -> (q:U8@[0], full:Bool@[0], late:Bool@[1], late_q:U8@[0]) {
+  reg slot:U8 = nil
+  full = slot.[valid]
+  q    = if slot.[valid] { slot } else { 0 }
+  if pop  { slot = nil }
+  if push { slot = d }        // a push wins over a pop in the same cycle
+
+  reg next:U8 = nil           // follows slot one cycle later, bubbles included
+  next   = slot
+  late   = next.[valid]
+  late_q = if next.[valid] { next } else { 0 }
+}
+
+test empty_reg_fill_drain.fill_drain {
+  mut dut = empty_reg_fill_drain
+  tick 9 {
+    dut.reset = clock == 0
+    dut.push  = clock == 2 or clock == 5
+    dut.pop   = clock == 4 or clock == 5 or clock == 6
+    dut.d     = clock + 10
+    step
+    const filled = clock == 2 or clock == 3 or clock == 5
+    assert(dut.full == filled, "slot valid")
+    assert((clock == 2 or clock == 3) implies (dut.q == 12), "slot holds the pushed value")
+    assert((clock == 5) implies (dut.q == 15), "push wins over pop")
+    assert((not filled) implies (dut.q == 0), "an empty slot reads through its valid")
+    const moved = clock == 3 or clock == 4 or clock == 6
+    assert(dut.late == moved, "the bubble moves one cycle later")
+    assert((clock == 3 or clock == 4) implies (dut.late_q == 12), "late payload")
+    assert((clock == 6) implies (dut.late_q == 15), "late payload after refill")
+  }
+}
