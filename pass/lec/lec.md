@@ -374,7 +374,16 @@ information.
   br_ram_flops_tile (16x32, EnableReset=0) refuted both cvc5 obligations at
   checked step 1 on a read of never-written entry 0 and now proves UNBOUNDED
   (ind, ~1 s). The same tie exists for a single packed size*bits flop (the
-  slang const-indexed unpacked array). Companion rule in `pass.liberty gensim`:
+  slang const-indexed unpacked array). When that flop is cgen's inline storage
+  of the memory (`__lhdmem_h<hex>_e_data`, whose name decodes to the memory's)
+  and has a reset pin, BMC starts it at its constant `initial`, the way the
+  reference memory starts at its initializer: a memory's initializer is its
+  reset value AND its power-on contents, and cgen writes both (an `initial`
+  block and the reset arm), but the read-back flop keeps one `initial` beside
+  its reset pin, which the flop rule reads as a reset value only. Before, with
+  a reset the prologue could not force (a derived one), the reference started
+  at its initializer against a free implementation and refuted
+  (`equiv/lec/mem_storage_poweron*`). Companion rule in `pass.liberty gensim`:
   a QN cell is modeled `Flop(Not(D))` so the model's state IS the pin the
   netlist observes -- `Not(Flop(D))` shared the complement and refuted every
   resetless register read before its first write on ASAP7 only. Regression:

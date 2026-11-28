@@ -5883,6 +5883,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // a reset pin. See `adopt_flops` below.
     absl::flat_hash_set<std::string>  ref_uninit_flops;
     absl::flat_hash_set<std::string>  impl_reset_pin_flops;
+    // The constant `initial` of each implementation flop that HAS a reset pin
+    // (first wins, like `init`). Not a power-on value by itself (see
+    // power_init); the memory power-on rule below reads it for the flop that
+    // holds a memory's storage.
+    Io_name_map<Val>                  impl_reset_flop_init;
     {
       Io_name_map<int>                 fw;
       Io_name_map<bool>                fsgn;  // sign of the NARROWEST decl (the value semantics of the shared init)
@@ -5971,6 +5976,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           if (nop == Ntype_op::Flop && !has_reset_pin && !power_init[side_ix].count(key)) {
             if (auto iv = flop_initial(tm, node, w, opts.gold_x != "zero")) {
               power_init[side_ix][key] = *iv;
+            }
+          }
+          if (nop == Ntype_op::Flop && has_reset_pin && side_ix == 1 && !impl_reset_flop_init.contains(key)) {
+            if (auto iv = flop_initial(tm, node, w, opts.gold_x != "zero")) {
+              impl_reset_flop_init[key] = *iv;
             }
           }
           if (nop == Ntype_op::Flop && has_reset_pin) {
@@ -6351,6 +6361,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     Io_name_map<cvc5::Term> impl_mem = ref_mem;
     Io_name_map<Mem_x_state> ref_mem_x;
     std::set<std::string>    bridged_mem_keys;
+    // Reference memory key -> the implementation flop that try_bridge tied it
+    // to, when that flop is cgen's inline storage OF THIS memory (its name
+    // decodes to the memory's name): `reg [N-1:0][W-1:0] __lhdmem_h<hex>_e_data`
+    // reads back as one flat flop.
+    Io_name_map<std::string> ref_mem_storage_flop;
 
     // ── Memory <-> single-wide-flop init bridge ───────────────────────────────
     // A behavioral memory (one SMT array) on one design can appear on the OTHER
@@ -6426,7 +6441,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       auto try_bridge = [&](const Io_name_map<Mem_cut>& mem_side,
                             const Io_name_map<Mem_cut>& other_mem_side,
                             const Io_name_map<int>&     mem_side_flops,
-                            const Io_name_map<int>&     other_side_flops) {
+                            const Io_name_map<int>&     other_side_flops,
+                            Io_name_map<std::string>*   storage_flop) {
         for (const auto& [mkey, mc] : mem_side) {
           const Mem_sig& sig = mc.sig;
           if (other_mem_side.count(mkey)) {
@@ -6465,10 +6481,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           ref_mem[mkey]  = arr;
           impl_mem[mkey] = arr;
           bridged_mem_keys.insert(mkey);
+          if (storage_flop != nullptr && !mc.name.empty()
+              && decode_cgen_memory_correspondence(cand) == memory_correspondence_name(mc.name)) {
+            (*storage_flop)[mkey] = cand;
+          }
         }
       };
-      try_bridge(ref_mem_keys, impl_mem_keys, ref_flop_w, impl_flop_w);  // ref memory <-> impl wide flop
-      try_bridge(impl_mem_keys, ref_mem_keys, impl_flop_w, ref_flop_w);  // impl memory <-> ref wide flop
+      try_bridge(ref_mem_keys, impl_mem_keys, ref_flop_w, impl_flop_w, &ref_mem_storage_flop);  // ref memory <-> impl wide flop
+      try_bridge(impl_mem_keys, ref_mem_keys, impl_flop_w, ref_flop_w, nullptr);                // impl memory <-> ref wide flop
 
       // ── Memory <-> storage-flop bank init bridge ────────────────────────
       // The pass.abc memory=true shape (find_mem_entry_bank): the other design
@@ -6666,6 +6686,21 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       } else if (ri != ref_mem_init.end() && rs != ref_mem.end() && rg != ref_mem_sig.end()) {
         // The implementation's array stays the free (shared) one: see above.
         rs->second = apply_memory_init(rs->second, rg->second, ri->second);
+        // ...unless the implementation holds this memory as cgen's inline
+        // storage flop. A memory's initializer is its reset value AND its
+        // power-on contents, and cgen spells both (`initial` block + reset
+        // arm), but the re-read flop keeps them as one `initial` beside its
+        // reset pin, which the flop rule above reads as a reset value only.
+        // That flop gets the memory rule: its `initial` is its power-on
+        // contents, so the two sides start from their own stated contents
+        // (equal or not) rather than initialized against free.
+        if (auto sf = ref_mem_storage_flop.find(key); sf != ref_mem_storage_flop.end()) {
+          auto fi = impl_reset_flop_init.find(sf->second);
+          auto fs = impl_state.find(sf->second);
+          if (fi != impl_reset_flop_init.end() && fs != impl_state.end() && fi->second.width == fs->second.width) {
+            fs->second = fi->second;
+          }
+        }
       } else if (ii != impl_mem_init.end() && is != impl_mem.end() && ig != impl_mem_sig.end()) {
         // Do not apply the tie to ROMs: their contents can arrive through a
         // different encoding channel, and a one-sided ROM init must remain
