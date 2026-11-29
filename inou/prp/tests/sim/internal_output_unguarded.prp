@@ -2,14 +2,13 @@
 :name: internal_output_unguarded
 :type: simulation
 */
-// 3f-fluid finish round (review): an internal mod output that presents a
-// payload beside its own valid (a valid-qualified bundle, boom4 `IssueSlot*`)
-// is still an invalid-read commit point, because the payload's valid does not
-// cross the call port yet. Written unguarded (`data = t.a`) it fails at cycle
-// 0 (lhd/tests/sim_warn_undefined invalid_read_hier); the idiom is a `0sb?`
-// guard (or `validcheck=false` on the lambda), which this test runs. `live
-// and t.f != 0` with `live` false is valid (the cleanup round's
-// short-circuit valid of `and`), so `busy` needs no guard.
+// 3f-fluid finish round (review), then VP: an internal mod output that presents
+// a payload beside its own valid (a valid-qualified bundle, boom4 `IssueSlot*`).
+// The `0sb?` guard written here is no longer needed (the valid crosses the
+// call port and `top` commits the payload only under `e.valid`:
+// sim/valid_port_output runs the unguarded form); this test keeps the guarded
+// idiom working. `live and t.f != 0` with `live` false is valid (the cleanup
+// round's short-circuit valid of `and`), so `busy` needs no guard.
 mod entry(clk:Clock, rst:Reset, go:U1, x:U8, drop:U1) -> (data:U8@[], busy:U1@[], valid:U1@[]) {
   reg t:(a:U8, f:U1) = nil
   const live = t.[valid]

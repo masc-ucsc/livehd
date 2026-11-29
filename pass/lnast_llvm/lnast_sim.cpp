@@ -381,6 +381,14 @@ Sim_emitted emit_sim(const Sim_request& request) {
     objects.dirty          = request.dirty;
     objects.prune_dead     = request.prune_dead;
     objects.observed_cells = request.observed_cells;
+    for (const auto& g : graphs) {
+      if (g->get_name() == root) {
+        if (const auto tie = g->get_input_node().attr(livehd::attrs::valid_port_inputs); tie.has() && !tie.get().empty()) {
+          objects.valid_tie_inputs = absl::StrSplit(tie.get(), '\n');
+        }
+        break;
+      }
+    }
     // sim.warn_undefined is a run-time switch (drv.bin --set sim.warn_undefined=false), so the sites
     // are always instrumented, as inou.cgen.sim does.
     objects.warn_undefined = true;

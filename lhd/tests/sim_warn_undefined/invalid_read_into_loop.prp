@@ -1,0 +1,27 @@
+// 3f-fluid VP: a value that may be invalid across a call port (the child's
+// output) enters a rolled loop body on a hidden valid, and its carried value
+// leaves on its own: the write into `r` after the loop is checked.
+mod child(en:Bool, x:U8) -> (o:U8@[0]) {
+  mut v:U8 = nil
+  if en { v = x }
+  o = v
+}
+pub mod invalid_read_into_loop(en:Bool, x:U8) -> (q:U8@[1]) {
+  reg r:U8 = 0
+  const c = child(en, x)
+  mut acc:U8 = 0
+  for i in 0..<4 {
+    acc = acc ^ (c.o >> i)
+  }
+  r = acc
+  q = r
+}
+test invalid_read_into_loop.never_enabled {
+  mut dut = invalid_read_into_loop
+  tick 4 {
+    dut.reset = clock == 0
+    dut.en  = false
+    dut.x   = 3
+    step
+  }
+}

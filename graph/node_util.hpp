@@ -271,6 +271,13 @@ inline constexpr std::string_view lgundef_name_prefix = "\x1flgundef\x1f";
 // simulation ERROR (decision Q4): the simulator fails the test. Recognized by
 // this prefix.
 inline constexpr std::string_view lgundef_invalid_read = "invalid read";
+// 3f-fluid VP: a <what> prefix for a check that applies only while its module
+// is the TOP of the simulation (an output commit point: inside an instance the
+// output's valid crosses the call port and the consumer checks it), followed
+// by the module's graph name and a space. The simulator drops such a site
+// unless its module is the top (an instance body spliced into its parent keeps
+// its module's name) and strips the prefix.
+inline constexpr std::string_view lgundef_top_only     = "@top ";
 
 // Reserved sub-module name for a materialized user property (pass/formal, task
 // 2f-formal): an `fproperty` Sub instance carries a 1-bit `cond` plus, packed in

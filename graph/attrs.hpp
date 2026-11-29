@@ -354,6 +354,17 @@ struct simulation_init_t {
 };
 inline constexpr simulation_init_t simulation_init{};
 
+// 3f-fluid VP: newline-separated, sorted names of the hidden `<entry>__valid`
+// INPUTS tolg minted on this module (the valid that crosses a call port),
+// stored on the module input node. A simulation whose top is this module ties
+// them to 1 (its testbench drives valid values); a declared port is never one,
+// whatever its spelling.
+struct valid_port_inputs_t {
+  using value_type = std::string;
+  using storage    = hhds::flat_storage;
+};
+inline constexpr valid_port_inputs_t valid_port_inputs{};
+
 // Newline-separated, sorted names of callee definitions whose bodies
 // pass.legalize dissolved into this graph while repairing a false hierarchy
 // loop.  The compile cache reads the attribute back from the serialized graph
@@ -609,7 +620,8 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, place, node, placement)                   \
   APPLY(X, lut, node, always)                        \
   APPLY(X, time_range, any_pin, always)              \
-  APPLY(X, pending_time, any_pin, always)
+  APPLY(X, pending_time, any_pin, always)            \
+  APPLY(X, valid_port_inputs, node, always)
 
 // Keep the tag-only view for registration and for callers enumerating tags.
 #define LIVEHD_ATTR_TAG_ONLY(X, tag, role, group) X(tag)

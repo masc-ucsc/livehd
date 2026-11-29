@@ -473,6 +473,13 @@ const old = past[2](counter)  // pipelined: inserts 2 flops, shifts landing cycl
   discarding it is fine. `nil` is not a don't-care: use `0sb?`
   (`o = if rd { m[i] } else { 0sb? }`). `::[validcheck=false]` on a lambda
   opts out (combine: `::[timecheck=false, validcheck=false]`).
+  The valid crosses `comb`/`mod` call ports (a hidden `<entry>__valid` port
+  per port entry, minted only where needed; avoid naming a port `x__valid`):
+  an output is a commit point only at the top, an instance's output is checked
+  by its consumer, so a valid-qualified bundle needs no `0sb?` guard. A
+  `pipe` port carries no valid: a value handed to one commits there; a write
+  into a memory with a reset value commits too. An empty
+  register's valid is hardware only where its own lambda reads it.
 * Multi-cycle reset code: assign a lambda **by name** (no parens):
   `reg arr:[1024]Tag = my_reset_mod`.
 

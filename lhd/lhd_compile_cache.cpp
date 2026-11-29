@@ -51,6 +51,7 @@
 #include "rapidjson/writer.h"
 #include "semdiff.hpp"
 #include "upass_runner.hpp"
+#include "upass_tolg.hpp"
 #include "woothash.hpp"
 #include "worker_pool.hpp"  // livehd::run_workers (big-stack workers)
 
@@ -2012,6 +2013,10 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
     tolg_clear_flags |= *needs_clear ? 8 : 0;
   }
   write_pod<uint8_t>(os, tolg_clear_flags);
+  // 3f-fluid VP: the local valid-port facts (a restored stub cannot rescan its
+  // body); "\x00" marks an absent value.
+  write_string(os, ln->tolg_valid_summary().has_value() ? *ln->tolg_valid_summary() : std::string(1, '\0'));
+  write_string(os, ln->tolg_valid_ports().has_value() ? *ln->tolg_valid_ports() : std::string(1, '\0'));
   auto write_strings = [&](const std::vector<std::string>& strings) {
     write_pod<uint32_t>(os, static_cast<uint32_t>(strings.size()));
     for (const auto& text : strings) {
@@ -2234,6 +2239,12 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
   }
   if ((tolg_clear_flags & 4) != 0) {
     ln->set_tolg_needs_clear((tolg_clear_flags & 8) != 0);
+  }
+  if (auto valid_summary = read_string(is); valid_summary != std::string_view("\0", 1)) {
+    ln->set_tolg_valid_summary(std::move(valid_summary));
+  }
+  if (auto valid_ports = read_string(is); valid_ports != std::string_view("\0", 1)) {
+    ln->set_tolg_valid_ports(std::move(valid_ports));
   }
   auto read_strings = [&]() {
     const auto count = read_pod<uint32_t>(is);
@@ -2870,6 +2881,20 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
       }
     }
   }
+  // 3f-fluid VP: the hidden valid ports are bounded at restore time
+  // (compile_cache_restore_graphs), which needs what each unit may call.
+  {
+    std::map<std::string, std::vector<std::string>> imported;
+    for (const auto& unit : units) {
+      imported[unit.name];
+    }
+    for (const auto& [target, importers] : imports) {
+      for (const auto& importer : importers) {
+        imported[importer].push_back(target);
+      }
+    }
+    res.compile_cache_imports.assign(imported.begin(), imported.end());
+  }
   if (prior.compatible) {
     std::map<std::string, Unit_match> manifest_match;
     for (const auto& unit : units) {
@@ -3095,7 +3120,7 @@ bool compile_cache_restore_lg_artifact(Options& opts, Result& res, const std::st
 }
 
 Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std::string& lib_path,
-                                           const std::vector<Compile_source>* deferred) {
+                                           const std::vector<Compile_source>* deferred, std::string_view top) {
   if (res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty()) {
     return Graph_restore::miss;
   }
@@ -3235,6 +3260,116 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
     // that name's second occurrence: on a Verilog-derived design full of
     // defaulted parameters (minion: 61 such pairs) no one-module edit could
     // ever reuse a graph.
+    // 3f-fluid VP: the owners that must run live for the hidden valid ports
+    // (see the loop below). `cached` holds the restored trees; every other
+    // entry is re-lowered: its prior metadata stands for it with its body
+    // unknown (havoc), and one placeholder per live owner stands for the units
+    // it may add, calling anything it imports.
+    std::string vp_top;
+    bool        vp_top_lost = false;  // a named top the prior generation did not hold
+    if (!top.empty() && top != "-auto-top") {
+      vp_top      = resolve_top_name(expected->lnast_order, top, /*diag_pass=*/"");
+      vp_top_lost = vp_top.empty();
+    }
+    absl::flat_hash_map<std::string, std::vector<std::string>> imports_of(res.compile_cache_imports.begin(),
+                                                                        res.compile_cache_imports.end());
+    const auto valid_port_live_owners = [&](const std::vector<std::shared_ptr<Lnast>>& restored,
+                                            const std::set<std::string>&                live_owners) {
+      std::vector<uPass_tolg::Valid_port_bound> bound;
+      std::vector<std::string>                  owner_at;
+      std::set<std::string>                     live;  // the owners re-lowered now
+      for (size_t i = 0; i < expected->lnast_order.size(); ++i) {
+        const auto& name  = expected->lnast_order[i];
+        auto        owner = owner_of(name, res);
+        if (restored[i]) {
+          bound.push_back(uPass_tolg::Valid_port_bound{.ln = restored[i]});
+        } else {
+          std::shared_ptr<Lnast> old;
+          try {
+            old = load_compact_lnast(res.compile_cache_scope + "/lg/lowered_ln/" + lowered_lnast_dir(i), name);
+          } catch (...) {
+            old = nullptr;
+          }
+          if (!old) {
+            return std::vector<std::string>{};  // no prior metadata: the stale-instance check stays the guard
+          }
+          bound.push_back(uPass_tolg::Valid_port_bound{.ln = std::move(old), .havoc = true});
+          live.insert(owner);
+        }
+        owner_at.push_back(std::move(owner));
+      }
+      for (const auto& o : live_owners) {
+        live.insert(o);
+      }
+      for (const auto& unit : res.compile_cache_unit_keys) {
+        if (!clean.contains(unit.first)) {
+          live.insert(unit.first);
+        }
+      }
+      if (live.empty()) {
+        return std::vector<std::string>{};
+      }
+      if (vp_top_lost) {
+        return std::vector<std::string>(owner_at.begin(), owner_at.end());  // nothing to bound against
+      }
+      // Whether an owner's new body may mint a nil: its current trees (when the
+      // compile holds them) or its prior facts; an owner none of whose trees
+      // is here counts as minting one.
+      std::map<std::string, bool> may_nil;
+      for (const auto& o : live) {
+        bool seen = false;
+        bool nil  = false;
+        for (const auto& ln : var.lnasts) {
+          if (ln && owner_of(ln->get_top_module_name(), res) == o) {
+            seen = true;
+            nil  = nil || uPass_tolg::may_mint_nil(*ln);
+          }
+        }
+        for (size_t i = 0; i < bound.size(); ++i) {
+          if (owner_at[i] == o && bound[i].ln->tolg_valid_summary().value_or(std::string{}).find("\tN") != std::string::npos) {
+            nil = true;
+          }
+        }
+        may_nil[o] = nil || !seen;
+      }
+      const size_t                  real = bound.size();
+      std::map<std::string, size_t> placeholder_at;
+      for (const auto& o : live) {
+        placeholder_at.emplace(o, real + placeholder_at.size());
+      }
+      for (const auto& o : live) {
+        std::set<std::string> reach{o};
+        if (const auto it = imports_of.find(o); it != imports_of.end()) {
+          reach.insert(it->second.begin(), it->second.end());
+        }
+        bool nil = may_nil[o];
+        for (const auto& r : reach) {
+          if (const auto it = may_nil.find(r); it != may_nil.end()) {
+            nil = nil || it->second;  // an inlined edit carries its nil along
+          }
+        }
+        uPass_tolg::Valid_port_bound placeholder{.havoc = true, .havoc_nil = nil};
+        for (size_t i = 0; i < real; ++i) {
+          if (reach.contains(owner_at[i])) {
+            placeholder.may_call.push_back(i);
+          }
+        }
+        for (size_t i = 0; i < real; ++i) {
+          if (owner_at[i] == o && bound[i].havoc) {
+            bound[i].havoc_nil = nil;
+            bound[i].may_call.push_back(placeholder_at.at(o));  // what it may add is reached through it
+          }
+        }
+        bound.push_back(std::move(placeholder));
+      }
+      std::vector<std::string> out;
+      for (const auto i : uPass_tolg::valid_port_unstable(bound, vp_top)) {
+        if (i < real && !bound[i].havoc) {
+          out.push_back(owner_at[i]);
+        }
+      }
+      return out;
+    };
     std::vector<std::shared_ptr<Lnast>> cached(expected->lnast_order.size());
     // Graph names of runner-minted trees no kept call site mints any more.
     std::set<std::string>               unminted;
@@ -3340,6 +3475,16 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
               return stored.owner == owner;
             })) {
           stale_records.insert(owner);
+        }
+      }
+      // 3f-fluid VP: a restored body was built with the hidden valid ports (and
+      // the output commit placement) its generation solved, and they depend on
+      // the units around it. Bound them with every live unit's new body unknown
+      // (uPass_tolg::valid_port_unstable); a restored unit whose ports may move,
+      // and every restored caller binding them, runs live too.
+      for (auto& owner : valid_port_live_owners(cached, run_live)) {
+        if (clean.contains(owner) && !run_live.contains(owner)) {
+          stale_records.insert(std::move(owner));
         }
       }
       if (stale_records.empty()) {

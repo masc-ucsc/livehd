@@ -1,0 +1,21 @@
+// 3f-fluid VP: a nil handed to a non-inlined comb crosses its input port and
+// comes back on its output port; the consumer commits it into a register.
+comb pass1(a:U8) -> (b:U8) {
+  b = a
+}
+pub mod invalid_read_through_port(go:Bool, x:U8) -> (q:U8@[1]) {
+  reg r:U8 = 0
+  mut w:U8 = nil
+  if go { w = x }
+  r = pass1(w).b
+  q = r
+}
+test invalid_read_through_port.go_drops {
+  mut d = invalid_read_through_port
+  tick 4 {
+    d.reset = clock == 0
+    d.go = clock != 2
+    d.x = 7
+    step
+  }
+}

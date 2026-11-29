@@ -1,8 +1,7 @@
-// 3f-fluid finish round review: an output of an instantiated unit is still a
-// commit point. Its valid does not cross the call port yet, so the consumer
-// `o = i.data` reads it as valid: the check must stay at `inner`'s output
-// or the invalid value reaches the top-level output unreported. `go` drops
-// on cycle 2: `lhd sim` reports the invalid read once and fails the test.
+// 3f-fluid VP: the valid of `inner`'s output crosses the call port
+// (`data__valid`), so the invalid value is reported where it is committed, at
+// the top-level output `o = i.data`, not inside the instance. `go` drops on
+// cycle 2: `lhd sim` reports the invalid read once and fails the test.
 mod inner(go:Bool, x:U8) -> (data:U8@[0]) {
   mut v:U8 = nil
   if go { v = x }

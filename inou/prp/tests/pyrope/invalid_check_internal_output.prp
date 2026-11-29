@@ -1,23 +1,22 @@
 /*
 :name: invalid_check_internal_output
 :type: compile
-:expect_instances: e=1 g=1 *=5
+:expect_instances: e=1 g=1 *=7
 */
-// 3f-fluid finish round (review), docs 04-variables "Reading an invalid value":
-// every output is an invalid-read commit point, also an output of a unit
-// another unit instantiates. Its valid does not cross the call port yet (docs
-// 15-tbd), so the consumer reads it as valid and could not check it; dropping
-// the check at the internal output (the finish round's first version) let an
-// invalid value reach a top-level output unreported. The unguarded payload
-// outputs of `entry` and of the specialization of `gentry` keep one run-time
-// check each, where they are produced; `p = g.data` adds none (it reads
-// valid); the top-level output `raw` keeps one. Each check is an `lgundef`
-// marker (no hardware). Instances: `e`, `g` and the three markers.
+// 3f-fluid VP, docs 04-variables "Reading an invalid value": an output commits
+// only where its unit is the top of a simulation. The unguarded payload
+// outputs of `entry` and of the specialization of `gentry` keep a TOP-ONLY
+// check each (the simulator drops it inside an instance), because their valid
+// crosses the call port (`data__valid`) and the consumer checks it at its own
+// commit points: `o` (valid only where `e.valid` holds: proven at run time)
+// and `p = g.data` get one check each, and the top-level output `raw` keeps
+// its own. Each check is an `lgundef` marker (no hardware). Instances: `e`,
+// `g` and the five markers.
 mod entry(go:U1, x:U8, drop:U1) -> (data:U8@[], busy:U1@[], valid:U1@[]) {
   reg t:(a:U8, f:U1) = nil
   const live = t.[valid]
   if go != 0 { t = (a=x, f=x#[0..+1]) } elif drop != 0 { t = nil }
-  data = t.a                              // checked here
+  data = t.a                              // checked here only at the top
   busy = U1(live and t.f != 0)            // valid: `and` short-circuits
   valid = U1(live)
 }
@@ -25,7 +24,7 @@ mod entry(go:U1, x:U8, drop:U1) -> (data:U8@[], busy:U1@[], valid:U1@[]) {
 mod gentry<W=8>(go:Bool, x:Unsigned(bits=W)) -> (data:Unsigned(bits=W)@[0]) {
   mut v:Unsigned(bits=W) = nil
   if go { v = x }
-  data = v                                // checked here (in the specialization)
+  data = v                                // checked at the top only (in the specialization)
 }
 
 pub mod invalid_check_internal_output(go:U1, x:U8, drop:U1) -> (o:U8@[], p:U8@[0], raw:U8@[0]) {

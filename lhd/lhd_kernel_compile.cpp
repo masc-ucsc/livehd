@@ -1574,6 +1574,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
     // the dead spelling's helpers. Without `--top` (a library compile) every
     // unit still lowers.
     absl::flat_hash_set<const Lnast*> unlowered;
+    std::string                       valid_port_top;  // 3f-fluid VP: only what the top reaches decides the hidden valid ports
     if (!opts.top.empty() && opts.top != "-auto-top") {
       std::vector<std::string> names;
       for (const auto& ln : var.lnasts) {
@@ -1585,8 +1586,10 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
         for (const auto& ln : uPass_tolg::unreferenced_private_combs(var.lnasts, top)) {
           unlowered.insert(ln.get());
         }
+        valid_port_top = top;
       }
     }
+    uPass_tolg::set_valid_port_top(std::move(valid_port_top));
     // 2f-lg: reject two units pinned to the same artifact name (lg="…")
     // before any GraphIO is created.
     uPass_tolg::detect_lg_collisions(var.lnasts);
@@ -2585,7 +2588,7 @@ void compile_sources(Options& opts, Result& res, const Ir_inputs& ir) {
     res.compile_cache_diag_mark = livehd::diag::sink().records().size();
     auto restore                = Graph_restore::miss;
     if (res.compile_cache.enabled && need_graphs && !emits_need_lnast(opts) && ir.ln_dirs.empty() && ir.lg_dirs.empty()) {
-      restore = compile_cache_restore_graphs(res, var, lib_path, deferred);
+      restore = compile_cache_restore_graphs(res, var, lib_path, deferred, opts.top);
     }
     const bool graph_cache_hit = restore == Graph_restore::complete;
     // Bare `lhd compile FILE.prp` (no emit) still lowers to LGraphs for max

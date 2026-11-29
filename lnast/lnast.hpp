@@ -349,6 +349,14 @@ private:
     // that do not (one entry per call), filled with callee_names.
     std::optional<std::vector<std::string>> clear_bound_callees;
     std::optional<std::vector<std::string>> clear_omitted_callees;
+    // 3f-fluid VP: the unit's local valid-port facts (upass_tolg
+    // valid_port_facts, text form), set by the registry pass and persisted by
+    // the compile cache: a restored metadata-only tree cannot rescan its body.
+    std::optional<std::string>              valid_summary;
+    // 3f-fluid VP: the unit's solved hidden valid ports (valid_ports_text), set
+    // by the registry pass and persisted with the lowered metadata: a restored
+    // body was built with them, and the compile cache compares them.
+    std::optional<std::string>              valid_ports;
   };
   mutable Tolg_scan_cache tolg_scan_cache_;
 
@@ -808,6 +816,10 @@ public:
   void                set_tolg_declares_clearable(bool value) const noexcept { tolg_scan_cache_.declares_clearable = value; }
   void                set_tolg_clear_down(bool value) const noexcept { tolg_scan_cache_.clear_down = value; }
   void                set_tolg_needs_clear(bool value) const noexcept { tolg_scan_cache_.needs_clear = value; }
+  const std::optional<std::string>& tolg_valid_summary() const noexcept { return tolg_scan_cache_.valid_summary; }
+  void set_tolg_valid_summary(std::string value) const { tolg_scan_cache_.valid_summary = std::move(value); }
+  const std::optional<std::string>& tolg_valid_ports() const noexcept { return tolg_scan_cache_.valid_ports; }
+  void set_tolg_valid_ports(std::string value) const { tolg_scan_cache_.valid_ports = std::move(value); }
 
   // ── deferred template (stamped by func_extract; cleared on a
   //     specialized clone). True ⇒ no LGraph at definition time. ───────────

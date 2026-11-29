@@ -16,6 +16,7 @@
 #include <map>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -795,6 +796,12 @@ struct Io_setup {
   // activation-capable `pipe[N]` comes from its caller (`__valid_v1` ..
   // `__valid_v<N-1>`), so the caller's token chain is the only one.
   int32_t     valid_taps   = 0;
+  // 3f-fluid VP: the data port entries whose valid crosses the boundary on a
+  // hidden `<entry>__valid` input / output (solve_valid_ports), and whether
+  // the outputs are the unit's own commit points (Valid_ports::local_commit).
+  std::vector<std::string> valid_in_ports;
+  std::vector<std::string> valid_out_ports;
+  bool                     valid_local_commit = true;
 };
 
 // ── 3f-fluid E: the handshake ports of a fluid unit ─────────────────────────
@@ -913,9 +920,15 @@ struct Valid_demand {
 // explicit valid write or a `.[valid]` read. Every other unit (almost all of
 // them) collects nothing more.
 // `extra` (3f-fluid E): names whose valid is read without a `.[valid]` (the
-// data arguments of a fluid call, whose valid drives the callee's `_valid`).
+// data arguments of a fluid call, whose valid drives the callee's `_valid`;
+// 3f-fluid VP: a demanded output root and an argument whose valid crosses into
+// a callee). `force_chk` (3f-fluid VP): close the commit-point demand even with
+// no local `nil`: a valid that arrives on a port may be invalid. `extra_chk`
+// (3f-fluid VP): check-only roots besides the commit points (an argument whose
+// valid a callee checks but does not read).
 [[nodiscard]] inline Valid_demand compute_valid_demand(const Lnast& lnast, bool checks = false,
-                                                       const std::vector<std::string>* extra = nullptr) {
+                                                       const std::vector<std::string>* extra = nullptr, bool force_chk = false,
+                                                       const std::vector<std::string>* extra_chk = nullptr) {
   Valid_demand out;
   // Cleanup round, item 10: the `fluid mut` names of a mod (or a raw fluid
   // block), from the desugar's `mut ___flb_<name> = true` marker. The valid of
@@ -1023,7 +1036,7 @@ struct Valid_demand {
     }
   }
   nil_source          = nil_source || std::ranges::any_of(nil_stores, [&](std::string_view n) { return !wires.contains(n); });
-  const bool want_chk = checks && (nil_source || !reads.empty());
+  const bool want_chk = checks && (nil_source || !reads.empty() || force_chk);
   if (reads.empty() && !want_chk) {
     return out;
   }
@@ -1043,6 +1056,7 @@ struct Valid_demand {
   absl::flat_hash_map<std::string, std::vector<std::string>> valid_copy;  // read temp -> the names whose valid it sets
   std::vector<std::string>                                   chk_roots;   // 3f-fluid C: commit points (want_chk)
   std::vector<std::string>                                   reset_regs;  // registers with a reset value (want_chk)
+  absl::flat_hash_map<std::string, std::vector<std::string>> entry_writes;  // memory -> the values its entry writes store (want_chk)
   std::function<void(const Lnast_nid&)>                      walk = [&](const Lnast_nid& nid) {
     const auto t  = lnast.get_type(nid);
     if (Lnast_ntype::is_func_call(t)) {
@@ -1104,6 +1118,18 @@ struct Valid_demand {
           valid_copy[std::string(lnast.get_name(c2))].emplace_back(lnast.get_name(c0));
         }
       } else if (Lnast_ntype::is_store(t)) {
+        if (want_chk && !c1.is_invalid() && !lnast.get_sibling_next(c1).is_invalid()
+            && !Lnast_ntype::is_type(lnast.get_type(lnast.get_sibling_next(c1)))) {
+          // store(mem, idx…, val): an entry write (a commit point when the
+          // memory has a reset value, 3f-fluid VP).
+          auto last = c1;
+          for (auto c = c1; !c.is_invalid(); c = lnast.get_sibling_next(c)) {
+            last = c;
+          }
+          if (Lnast_ntype::is_ref(lnast.get_type(last))) {
+            entry_writes[std::string(lnast.get_name(c0))].emplace_back(lnast.get_name(last));
+          }
+        }
         if (!c1.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(c1)) && lnast.get_sibling_next(c1).is_invalid()) {
           if (fluid_mut_root(lnast.get_name(c0)) && !fluid_mut_root(lnast.get_name(c1))) {
             fluid_payloads.emplace_back(lnast.get_name(c1));  // item 10: a payload, not the request's valid
@@ -1204,9 +1230,15 @@ struct Valid_demand {
       if (const auto it = sources.find(r); it != sources.end()) {
         chk_roots.insert(chk_roots.end(), it->second.begin(), it->second.end());
       }
+      if (const auto it = entry_writes.find(r); it != entry_writes.end()) {  // a reg array with a reset value
+        chk_roots.insert(chk_roots.end(), it->second.begin(), it->second.end());
+      }
     }
     // Item 10: the payload of a fluid request commits where the call takes it.
     chk_roots.insert(chk_roots.end(), fluid_payloads.begin(), fluid_payloads.end());
+    if (extra_chk != nullptr) {  // 3f-fluid VP: an argument whose valid a callee checks
+      chk_roots.insert(chk_roots.end(), extra_chk->begin(), extra_chk->end());
+    }
     while (!chk_roots.empty()) {
       auto name = std::move(chk_roots.back());
       chk_roots.pop_back();
@@ -1225,6 +1257,1508 @@ struct Valid_demand {
   }
   return out;
 }
+
+// The canonical spelling of an io / port name: slang's backtick marker
+// (``p.q``) stripped unless the content has whitespace (a bare lg name cannot).
+[[nodiscard]] inline std::string_view io_canon_name(std::string_view name) {
+  if (name.size() >= 2 && name.front() == '`' && name.back() == '`') {
+    auto inner = name.substr(1, name.size() - 2);
+    for (const char c : inner) {
+      if (std::isspace(static_cast<unsigned char>(c))) {
+        return name;
+      }
+    }
+    return inner;
+  }
+  return name;
+}
+
+// ── 3f-fluid VP: the valid across a call port ───────────────────────────────
+// The valid of a value crosses a non-inlined call boundary on a hidden 1-bit
+// port, one per data port ENTRY (a scalar port, or one leaf of a tuple port:
+// docs 04-variables keeps a valid per tuple entry): `<leaf>__valid` beside an
+// input or an output, minted only where it is both
+//  - DEMANDED: the callee reads the input's valid (`.[valid]`), checks it at a
+//    commit point (a register or memory with a reset value, an assert, a value
+//    handed to a port that carries no valid), or passes it to an output whose
+//    valid a caller demands; a caller reads the output's valid or commits it
+//    (its own output -- it may be a top --, a commit point, or an argument
+//    whose port is demanded); and
+//  - MAYBE INVALID: a `nil` can reach it (a `nil` store, an empty register,
+//    an explicit valid write), in this unit or through other valid ports.
+// Everywhere else the port list is the one the source declares, so a design
+// that never uses a valid keeps its interfaces (and Verilog) unchanged.
+// valid_port_facts() is the LOCAL half, a pure function of one post-upass tree,
+// computed by a forward walk in program order (a name redeclared or rewritten
+// starts over; an if merges its arms), field by field: for each SINK of the
+// unit (an output leaf `O:<leaf>`, a call argument `A:<call>:<key>`, the
+// `.[valid]` reads `V`, the commit points `C`) the ENDPOINTS its valid flows
+// from (an input path `I:<path>`, a call result path `R:<call>:<path>` or
+// `R:<call>:*`, a local nil `N`), and the callee of each call. A unit that
+// does not model valids (`fluid`, read from Verilog) records only its calls
+// (`X`): its callees present their outputs to it as commit points.
+// solve_valid_ports() solves the registry over these facts; the text form is
+// persisted by the compile cache (a restored unit's tree hides its body).
+struct Valid_port_facts {
+  bool                                         external = false;  // `X`: only the calls (a unit that does not model valids)
+  std::vector<std::string>                     calls;              // callee spelling, by call index
+  std::map<std::string, std::set<std::string>> flows;              // sink -> endpoints
+};
+
+[[nodiscard]] inline std::string valid_port_facts_text(const Valid_port_facts& f) {
+  std::string out;
+  if (f.external) {
+    out.append("X\n");
+  }
+  for (const auto& c : f.calls) {
+    out.append("K\t").append(c).push_back('\n');
+  }
+  for (const auto& [sink, eps] : f.flows) {
+    out.append("F\t").append(sink);
+    for (const auto& e : eps) {
+      out.append("\t").append(e);
+    }
+    out.push_back('\n');
+  }
+  return out;
+}
+
+[[nodiscard]] inline Valid_port_facts parse_valid_port_facts(std::string_view text) {
+  Valid_port_facts f;
+  while (!text.empty()) {
+    const auto nl   = text.find('\n');
+    auto       line = text.substr(0, nl);
+    text            = nl == std::string_view::npos ? std::string_view{} : text.substr(nl + 1);
+    std::vector<std::string_view> cols;
+    for (size_t p = 0;;) {
+      const auto t = line.find('\t', p);
+      cols.push_back(line.substr(p, t == std::string_view::npos ? std::string_view::npos : t - p));
+      if (t == std::string_view::npos) {
+        break;
+      }
+      p = t + 1;
+    }
+    if (cols.size() == 1 && cols[0] == "X") {
+      f.external = true;
+    } else if (cols.size() >= 2 && cols[0] == "K") {
+      f.calls.emplace_back(cols[1]);
+    } else if (cols.size() >= 2 && cols[0] == "F") {
+      auto& eps = f.flows[std::string(cols[1])];
+      for (size_t i = 2; i < cols.size(); ++i) {
+        eps.emplace(cols[i]);
+      }
+    }
+  }
+  return f;
+}
+
+// A DATA port of a unit that may carry a hidden valid: not a Clock/Reset/Clear
+// (side signals), not a compiler-minted `__` port.
+[[nodiscard]] inline bool valid_port_data_entry(const Lnast_io_entry& e) {
+  return e.sig == Io_sig::none && !e.name.starts_with("__") && !e.name.starts_with("`__");
+}
+
+// The hidden valid port of a data port entry (`x__valid`, `t.a__valid`).
+[[nodiscard]] inline std::string valid_port_name(std::string_view entry) { return absl::StrCat(io_canon_name(entry), "__valid"); }
+
+// How a unit takes part in the valid-port pass.
+//  part:   a `comb`/`mod`, or a rolled loop body (`__loop<N>`, whose carried
+//          value's valid rides beside it around the loop: valid_port_loop_unit):
+//          its ports may carry a hidden valid; it is a caller.
+//  opaque: a `pipe` (its result carries the call's token valid): a caller, but
+//          its ports carry no valid, so its outputs are its own commit points
+//          and a value handed to it is committed by the caller.
+//  ext:    a unit that does not model valids (`fluid`: its own handshake; read
+//          from Verilog): only its calls count, and a callee presents its
+//          outputs to it as commit points.
+//  none:   a template, a black box, a `test` block (it drives a top).
+enum class Vp_kind : uint8_t { none, part, opaque, ext };
+
+[[nodiscard]] inline Vp_kind valid_port_kind(const Lnast& ln) {
+  if (ln.is_template() || ln.is_blackbox()) {
+    return Vp_kind::none;
+  }
+  const auto name   = ln.get_graph_name();
+  const auto entity = name.substr(name.rfind('.') + 1);
+  if (!entity.empty() && entity.front() == '%') {
+    return Vp_kind::none;
+  }
+  if (ln.is_fluid() || ln.is_verilog_origin()) {
+    return Vp_kind::ext;
+  }
+  const auto kind = ln.get_lambda_kind();
+  if (entity.starts_with("__loop") && (kind == "comb" || kind == "pipe" || kind == "mod")) {
+    return Vp_kind::part;  // a rolled loop body: its carries pair their valids (valid_port_loop_unit)
+  }
+  if (entity.starts_with("__")) {
+    return Vp_kind::none;
+  }
+  if (kind == "pipe") {
+    return Vp_kind::opaque;
+  }
+  if (kind == "comb" || kind == "mod") {
+    return Vp_kind::part;
+  }
+  return Vp_kind::none;
+}
+
+// A callee whose data inputs carry no valid: the caller commits what it hands
+// them (a `pipe`, a unit read from Verilog, a black box).
+
+// A rolled loop body: its `<x>__carry_out` feeds its `<x>__carry_in` of the next
+// trip (a self-edge of the loop descriptor), and so do their hidden valids.
+[[nodiscard]] inline bool valid_port_loop_unit(const Lnast& ln) {
+  const auto name = ln.get_graph_name();
+  return name.substr(name.rfind('.') + 1).starts_with("__loop");
+}
+[[nodiscard]] inline bool valid_port_callee_opaque(const Lnast& ln) {
+  return valid_port_kind(ln) == Vp_kind::opaque || ln.is_verilog_origin() || ln.is_blackbox();
+}
+
+// One argument of a call node: its key (a named `store` key, canonical, or
+// `#<pos>` for the pos-th positional actual) and its value node. Reserved
+// call-site keys (instance name, loop suffix, synth marker, generic binding)
+// are skipped. The ONE spelling of the call-site argument walk, shared by the
+// facts and by Tolg::valid_port_args.
+template <typename Fn>
+inline void for_each_call_arg(const Lnast& ln, const Lnast_nid& callee_n, Fn&& fn) {
+  size_t pos = 0;
+  for (auto a = ln.get_sibling_next(callee_n); !a.is_invalid(); a = ln.get_sibling_next(a)) {
+    if (Lnast_ntype::is_store(ln.get_type(a))) {
+      const auto kn = ln.get_first_child(a);
+      if (kn.is_invalid()) {
+        continue;
+      }
+      const auto val = ln.get_sibling_next(kn);
+      std::string key(io_canon_name(ln.get_name(kn)));
+      if (key == "__inst_name" || key == "__inst_suffix" || key == "__synth_call" || key == "__generic_arg" || val.is_invalid()) {
+        continue;
+      }
+      fn(key, val);
+    } else {
+      fn(std::format("#{}", pos++), a);
+    }
+  }
+}
+
+// The callee input entry (canonical name) an argument key binds, as the call
+// lowering binds it: `#<pos>` the pos-th declared input, `__ufcs_arg` the
+// `self` receiver, else the named port. Empty when the key names no input.
+[[nodiscard]] inline std::string valid_port_arg_input(std::string_view key, const std::vector<Lnast_io_entry>& inputs) {
+  if (key.starts_with('#')) {
+    size_t pos = 0;
+    std::from_chars(key.data() + 1, key.data() + key.size(), pos);
+    return pos < inputs.size() ? std::string(io_canon_name(inputs[pos].name)) : std::string{};
+  }
+  if (key == "__ufcs_arg") {
+    return !inputs.empty() && inputs.front().name == "self" ? std::string("self") : std::string{};
+  }
+  return std::string(key);
+}
+
+[[nodiscard]] inline std::string_view vp_unquote(std::string_view nm) {
+  if (nm.size() >= 2 && ((nm.front() == '\'' && nm.back() == '\'') || (nm.front() == '"' && nm.back() == '"'))) {
+    nm = nm.substr(1, nm.size() - 2);
+  }
+  return nm;
+}
+
+// Every call of a tree, in the order valid_port_facts numbers them (a rolled
+// loop's reference body is skipped: only its lowering payload is lowered).
+template <typename Fn>
+inline void for_each_lowered_call(const Lnast& ln, Fn&& fn) {
+  std::function<void(const Lnast_nid&)> walk = [&](const Lnast_nid& nid) {
+    const auto t = ln.get_type(nid);
+    if (Lnast_ntype::is_func_def(t) || Lnast_ntype::is_io(t)) {
+      return;
+    }
+    if (Lnast_ntype::is_func_call(t)) {
+      const auto c0 = ln.get_first_child(nid);
+      const auto c1 = c0.is_invalid() ? c0 : ln.get_sibling_next(c0);
+      if (!c1.is_invalid()) {
+        fn(nid, c0, c1);
+      }
+      return;
+    }
+    size_t pos = 0;
+    for (auto c = ln.get_first_child(nid); !c.is_invalid(); c = ln.get_sibling_next(c), ++pos) {
+      if (Lnast_ntype::is_rolled_for(t) && pos != lnast_rolled_for::lowering_payload) {
+        continue;
+      }
+      walk(c);
+    }
+  };
+  walk(ln.get_root());
+}
+
+[[nodiscard]] inline Valid_port_facts valid_port_facts(const Lnast& ln) {
+  Valid_port_facts f;
+  const auto       kind = valid_port_kind(ln);
+  if (kind == Vp_kind::none) {
+    return f;
+  }
+  if (kind == Vp_kind::ext) {
+    f.external = true;
+    for_each_lowered_call(ln, [&](const Lnast_nid&, const Lnast_nid&, const Lnast_nid& c1) {
+      f.calls.emplace_back(vp_unquote(ln.get_name(c1)));
+    });
+    return f;
+  }
+  using Set = std::vector<int>;  // sorted endpoint ids
+  std::vector<std::string>             ep_str;
+  absl::flat_hash_map<std::string, int> ep_idx;
+  const auto                           ep = [&](std::string s) -> int {
+    if (const auto it = ep_idx.find(s); it != ep_idx.end()) {
+      return it->second;
+    }
+    const int id = static_cast<int>(ep_str.size());
+    ep_idx.emplace(s, id);
+    ep_str.push_back(std::move(s));
+    return id;
+  };
+  const auto uni = [](Set& a, const Set& b) {
+    if (b.empty()) {
+      return;
+    }
+    Set out;
+    out.reserve(a.size() + b.size());
+    std::ranges::set_union(a, b, std::back_inserter(out));
+    a = std::move(out);
+  };
+  const int  n_ep  = ep("N");
+  const auto canon = [](std::string_view nm) { return std::string(io_canon_name(nm)); };
+  const auto root_of = [](std::string_view n) { return n.substr(0, n.find('.')); };
+
+  // Declarations and markers (program order does not matter for these).
+  absl::flat_hash_set<std::string> regs;        // every register (a value read from one is valid unless it is empty)
+  absl::flat_hash_set<std::string> nil_regs;    // declared `= nil` (empty)
+  absl::flat_hash_set<std::string> reset_regs;  // with a reset value: a write is a commit point
+  absl::flat_hash_set<std::string> raw;         // `reset_pin=false`
+  absl::flat_hash_set<std::string> arrays;      // an array (a memory) keeps no valid (decision Q8)
+  absl::flat_hash_set<std::string> reset_arrays;  // a reg array with a reset value: a write is a commit point
+  absl::flat_hash_set<std::string> wires;
+  absl::flat_hash_map<std::string, int> tmp_uses;  // `.[valid]` read temps -> their uses
+  absl::flat_hash_map<std::string, int> tmp_copies;  // ... -> the valid writes that copy them
+  {
+    absl::flat_hash_set<std::string>     vtmps;
+    std::function<void(const Lnast_nid&)> pre = [&](const Lnast_nid& nid) {
+      const auto t  = ln.get_type(nid);
+      const auto c0 = ln.get_first_child(nid);
+      const auto c1 = c0.is_invalid() ? c0 : ln.get_sibling_next(c0);
+      if (Lnast_ntype::is_func_def(t) || Lnast_ntype::is_io(t)) {
+        return;
+      }
+      if (!c0.is_invalid() && Lnast_ntype::is_ref(ln.get_type(c0)) && !c1.is_invalid()) {
+        const std::string dst = canon(ln.get_name(c0));
+        if (Lnast_ntype::is_declare(t)) {
+          const auto mode = ln.get_sibling_next(c1);
+          const auto init = mode.is_invalid() ? mode : ln.get_sibling_next(mode);
+          const bool array = Lnast_ntype::is_comp_type_array(ln.get_type(c1));
+          if (array) {
+            arrays.insert(dst);
+          }
+          if (!mode.is_invalid() && Lnast_ntype::is_const(ln.get_type(mode))) {
+            const auto m      = ln.get_name(mode);
+            const bool is_reg = m == "reg" || m.starts_with("reg ");
+            if (m == "wire") {
+              wires.insert(dst);
+            } else if (is_reg || m == "latch") {
+              regs.insert(dst);
+            }
+            if (is_reg && !init.is_invalid()) {
+              const bool nil   = Lnast_ntype::is_const(ln.get_type(init)) && ln.get_name(init) == "nil";
+              const bool value = Lnast_ntype::is_ref(ln.get_type(init))
+                                 || Lnast_ntype::is_tuple_add(ln.get_type(init))
+                                 || (Lnast_ntype::is_const(ln.get_type(init)) && !nil && ln.get_name(init) != "0sb?");
+              if (nil) {
+                nil_regs.insert(dst);
+              } else if (value) {
+                (array ? reset_arrays : reset_regs).insert(dst);
+              }
+            }
+          }
+        } else if (Lnast_ntype::is_attr_set(t)) {
+          const auto c2 = ln.get_sibling_next(c1);
+          if (ln.get_name(c1) == "reset_pin" && !c2.is_invalid() && ln.get_name(c2) == "false") {
+            raw.insert(dst);
+          } else if (ln.get_name(c1) == "valid" && !c2.is_invalid() && Lnast_ntype::is_ref(ln.get_type(c2))) {
+            ++tmp_copies[canon(ln.get_name(c2))];
+          }
+        } else if (Lnast_ntype::is_attr_get(t)) {
+          if (const auto c2 = ln.get_sibling_next(c1); !c2.is_invalid() && ln.get_name(c2) == "valid") {
+            vtmps.insert(dst);
+          }
+        }
+      }
+      size_t pos = 0;
+      for (auto c = c0; !c.is_invalid(); c = ln.get_sibling_next(c), ++pos) {
+        if (Lnast_ntype::is_rolled_for(t) && pos == lnast_rolled_for::source_body) {
+          continue;
+        }
+        pre(c);
+      }
+    };
+    pre(ln.get_root());
+    if (!vtmps.empty()) {
+      std::function<void(const Lnast_nid&)> count = [&](const Lnast_nid& nid) {
+        if (Lnast_ntype::is_ref(ln.get_type(nid))) {
+          if (auto nm = canon(ln.get_name(nid)); vtmps.contains(nm)) {
+            ++tmp_uses[nm];
+          }
+        }
+        for (auto c = ln.get_first_child(nid); !c.is_invalid(); c = ln.get_sibling_next(c)) {
+          count(c);
+        }
+      };
+      count(ln.get_root());
+    }
+  }
+  // A `.[valid]` read whose temp only feeds valid copies (`d.[valid] = s.[valid]`)
+  // is a flow s -> d, not a demand.
+  const auto copy_tmp = [&](const std::string& tmp) {
+    const auto u = tmp_uses.find(tmp);
+    const auto c = tmp_copies.find(tmp);
+    return u != tmp_uses.end() && c != tmp_copies.end() && u->second == 1 + c->second;
+  };
+
+  // The data ports.
+  std::vector<std::string> in_names;
+  std::vector<std::string> out_names;
+  for (const auto& e : ln.io_meta().inputs) {
+    if (valid_port_data_entry(e)) {
+      in_names.emplace_back(canon(e.name));
+    }
+  }
+  for (const auto& e : ln.io_meta().outputs) {
+    if (valid_port_data_entry(e)) {
+      out_names.emplace_back(canon(e.name));
+    }
+  }
+
+  // The forward walk. env: name (a dotted path for a field) -> the endpoints of
+  // its current valid; a field without its own entry reads its nearest
+  // prefix's, narrowed to the field (`I:t` read as `t.a` is `I:t.a`).
+  std::map<std::string, Set, std::less<>>                       env;
+  std::vector<std::pair<std::string, std::optional<Set>>>*      log = nullptr;  // undo log of the current if arm
+  absl::flat_hash_map<std::string, Set>                         wire_acc;       // every value a wire is driven with
+  absl::flat_hash_map<std::string, Set>                         wire_final;     // the previous round's wire_acc
+  absl::flat_hash_map<std::string, Set>                         tmp_eps;        // a copy temp -> the endpoints it copies
+  std::map<std::string, Set>                                    sinks;
+  std::vector<std::string>                                      calls;
+  const auto put = [&](const std::string& k, Set v) {
+    if (log != nullptr) {
+      const auto it = env.find(k);
+      log->emplace_back(k, it == env.end() ? std::optional<Set>{} : std::optional<Set>{it->second});
+    }
+    env[k] = std::move(v);
+  };
+  const auto erase_tree = [&](const std::string& k) {
+    if (auto it = env.find(k); it != env.end()) {
+      if (log != nullptr) {
+        log->emplace_back(it->first, it->second);
+      }
+      env.erase(it);
+    }
+    const std::string pre = k + ".";
+    for (auto it = env.lower_bound(pre); it != env.end() && it->first.starts_with(pre);) {
+      if (log != nullptr) {
+        log->emplace_back(it->first, it->second);
+      }
+      it = env.erase(it);
+    }
+  };
+  const auto refine = [&](const Set& s, std::string_view suffix) {
+    Set out;
+    for (const int id : s) {
+      const std::string& e = ep_str[static_cast<size_t>(id)];
+      if (e.starts_with("I:")) {
+        out.push_back(ep(absl::StrCat(e, ".", suffix)));
+      } else if (e.starts_with("R:")) {
+        out.push_back(e.ends_with(":*") ? ep(absl::StrCat(std::string_view(e).substr(0, e.size() - 1), suffix))
+                                        : ep(absl::StrCat(e, ".", suffix)));
+      } else {
+        out.push_back(id);
+      }
+    }
+    std::ranges::sort(out);
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+  };
+  const auto lookup = [&](std::string_view n) -> std::optional<Set> {
+    std::string_view p = n;
+    for (;;) {
+      if (const auto it = env.find(p); it != env.end()) {
+        return p.size() == n.size() ? it->second : refine(it->second, n.substr(p.size() + 1));
+      }
+      const auto dot = p.rfind('.');
+      if (dot == std::string_view::npos) {
+        return std::nullopt;
+      }
+      p = p.substr(0, dot);
+    }
+  };
+  std::string scratch;  // "<name>." for the range of a name's fields
+  const auto  fields_begin = [&](std::string_view n) {
+    scratch.assign(n);
+    scratch.push_back('.');
+    return env.lower_bound(scratch);
+  };
+  const auto is_field_of = [](std::string_view key, std::string_view n) {
+    return key.size() > n.size() && key[n.size()] == '.' && key.starts_with(n);
+  };
+  // A versioned tuple root (`tok___ssa_1`) is the tuple of its plain fields.
+  const auto strip_ssa = [](std::string_view n) -> std::string {
+    const auto root = n.substr(0, n.find('.'));
+    const auto p    = root.find("___ssa_");
+    if (p == std::string_view::npos) {
+      return std::string(n);
+    }
+    return absl::StrCat(root.substr(0, p), n.substr(root.size()));
+  };
+  const auto reg_read = [&](const std::string& r) {
+    return nil_regs.contains(r) && !raw.contains(r) ? Set{ep("E:" + r)} : Set{};
+  };
+  const auto special = [&](std::string_view root) { return regs.contains(root) || arrays.contains(root) || wires.contains(root); };
+  const auto read_special = [&](std::string_view root) -> Set {
+    const std::string r(root);
+    if (regs.contains(r)) {
+      return reg_read(r);
+    }
+    if (wires.contains(r)) {
+      const auto it = wire_final.find(r);
+      return it == wire_final.end() ? Set{} : it->second;
+    }
+    return {};  // an array (decision Q8)
+  };
+  const auto subs_of = [&](std::string_view n, Set& s) {
+    for (auto it = fields_begin(n); it != env.end() && is_field_of(it->first, n); ++it) {
+      uni(s, it->second);
+    }
+  };
+  const auto read = [&](std::string_view raw_name) -> Set {
+    const std::string n = canon(raw_name);
+    if (const auto root = root_of(n); special(root)) {
+      return read_special(root);
+    }
+    Set  s;
+    auto l = lookup(n);
+    if (!l && !env.contains(n)) {
+      if (const auto st = strip_ssa(n); st != n) {
+        if (special(root_of(st))) {
+          return read_special(root_of(st));
+        }
+        l = lookup(st);
+        subs_of(st, s);
+      }
+    }
+    if (l) {
+      uni(s, *l);
+    }
+    subs_of(n, s);
+    return s;
+  };
+  const auto value_eps = [&](const Lnast_nid& v) -> Set {
+    if (v.is_invalid()) {
+      return {};
+    }
+    if (Lnast_ntype::is_const(ln.get_type(v))) {
+      return ln.get_name(v) == "nil" ? Set{n_ep} : Set{};
+    }
+    if (Lnast_ntype::is_ref(ln.get_type(v))) {
+      return read(ln.get_name(v));
+    }
+    return {};
+  };
+  // dst = src, field by field.
+  const auto assign = [&](const std::string& dst, std::string_view src_raw) {
+    const std::string src = canon(src_raw);
+    if (special(root_of(src)) || special(root_of(strip_ssa(src)))) {
+      auto v = read(src);
+      erase_tree(dst);
+      put(dst, std::move(v));
+      return;
+    }
+    std::string from = src;
+    auto        l    = lookup(from);
+    std::vector<std::pair<std::string, Set>> subs;
+    const auto  collect = [&](const std::string& n) {
+      const std::string pre = n + ".";
+      for (auto it = env.lower_bound(pre); it != env.end() && it->first.starts_with(pre); ++it) {
+        subs.emplace_back(it->first.substr(n.size()), it->second);
+      }
+    };
+    collect(from);
+    if (!l && subs.empty()) {
+      if (const auto st = strip_ssa(src); st != src) {
+        from = st;
+        l    = lookup(from);
+        collect(from);
+      }
+    }
+    erase_tree(dst);
+    if (l) {
+      put(dst, std::move(*l));
+    } else if (subs.empty()) {
+      put(dst, {});
+    }
+    for (auto& [suffix, s] : subs) {
+      put(dst + suffix, std::move(s));
+    }
+  };
+  const auto add_sink = [&](const std::string& sink, const Set& s) {
+    if (!s.empty()) {
+      uni(sinks[sink], s);
+    }
+  };
+
+  std::function<void(const Lnast_nid&)> stmt;
+  const auto block = [&](const Lnast_nid& stmts) {
+    for (auto c = ln.get_first_child(stmts); !c.is_invalid(); c = ln.get_sibling_next(c)) {
+      stmt(c);
+    }
+  };
+  // Runs each arm on the entry state and merges: a name an arm leaves alone
+  // keeps its entry value in that arm; with no else, the entry value is kept.
+  const auto branches = [&](const std::vector<Lnast_nid>& arms, bool has_else) {
+    using Log = std::vector<std::pair<std::string, std::optional<Set>>>;
+    auto* outer = log;
+    // Per touched name: the arms that touched it and the union of the values
+    // they left (an arm that leaves a name alone contributes its entry value).
+    struct Touched {
+      size_t arms     = 0;
+      size_t last_arm = SIZE_MAX;
+      Set    vals;
+    };
+    absl::flat_hash_map<std::string, Touched> touched;
+    std::vector<std::string>                  keys;
+    for (size_t ai = 0; ai < arms.size(); ++ai) {
+      Log local;
+      log = &local;
+      block(arms[ai]);
+      log = outer;
+      for (const auto& [k, old] : local) {
+        auto [it, fresh] = touched.try_emplace(k);
+        if (fresh) {
+          keys.push_back(k);
+        }
+        if (it->second.last_arm != ai) {
+          it->second.last_arm = ai;
+          ++it->second.arms;
+          uni(it->second.vals, lookup(k).value_or(Set{}));
+        }
+      }
+      for (auto it = local.rbegin(); it != local.rend(); ++it) {  // undo the arm
+        if (it->second.has_value()) {
+          env[it->first] = std::move(*it->second);
+        } else {
+          env.erase(it->first);
+        }
+      }
+    }
+    for (const auto& k : keys) {
+      auto& t      = touched.at(k);
+      Set   merged = std::move(t.vals);
+      if (!has_else || t.arms < arms.size()) {
+        uni(merged, lookup(k).value_or(Set{}));  // some path keeps the entry value
+      }
+      put(k, std::move(merged));
+    }
+  };
+  stmt = [&](const Lnast_nid& nid) {
+    const auto t  = ln.get_type(nid);
+    const auto c0 = ln.get_first_child(nid);
+    const auto c1 = c0.is_invalid() ? c0 : ln.get_sibling_next(c0);
+    using N       = Lnast_ntype;
+    if (N::is_func_def(t) || N::is_io(t)) {
+      return;
+    }
+    if (N::is_stmts(t)) {
+      block(nid);
+      return;
+    }
+    if (N::is_if(t) || N::is_unique_if(t)) {
+      // (cond, stmts)+ [stmts]
+      std::vector<Lnast_nid> arms;
+      size_t                 count = 0;
+      for (auto c = c0; !c.is_invalid(); c = ln.get_sibling_next(c), ++count) {
+        if (N::is_stmts(ln.get_type(c))) {
+          arms.push_back(c);
+        }
+      }
+      branches(arms, count % 2 == 1);
+      return;
+    }
+    if (N::is_rolled_for(t)) {
+      size_t pos = 0;
+      for (auto c = c0; !c.is_invalid(); c = ln.get_sibling_next(c), ++pos) {
+        if (pos == lnast_rolled_for::lowering_payload) {
+          block(c);
+        }
+      }
+      return;
+    }
+    if (N::is_for(t) || N::is_while(t)) {
+      std::vector<Lnast_nid> arms;
+      for (auto c = c0; !c.is_invalid(); c = ln.get_sibling_next(c)) {
+        if (N::is_stmts(ln.get_type(c))) {
+          arms.push_back(c);
+        }
+      }
+      for (int it = 0; it < 2; ++it) {  // a carried value reaches the next iteration
+        branches(arms, false);
+      }
+      return;
+    }
+    if (N::is_func_call(t)) {
+      if (c1.is_invalid()) {
+        return;
+      }
+      const size_t k = calls.size();
+      calls.emplace_back(vp_unquote(ln.get_name(c1)));
+      for_each_call_arg(ln, c1, [&](const std::string& key, const Lnast_nid& val) {
+        auto s = value_eps(val);
+        if (!s.empty()) {
+          uni(sinks[std::format("A:{}:{}", k, key)], s);
+        }
+      });
+      if (N::is_ref(ln.get_type(c0))) {
+        const std::string dst = canon(ln.get_name(c0));
+        erase_tree(dst);
+        put(dst, Set{ep(std::format("R:{}:*", k))});
+      }
+      return;
+    }
+    if (N::is_cassert(t)) {
+      if (!c0.is_invalid() && N::is_ref(ln.get_type(c0))
+          && (c1.is_invalid() || !N::is_const(ln.get_type(c1))
+              || (ln.get_name(c1) != "__fkind__cassert" && ln.get_name(c1) != "__fkind__undefined"))) {
+        add_sink("C", read(ln.get_name(c0)));
+      }
+      return;
+    }
+    if (c0.is_invalid() || !N::is_ref(ln.get_type(c0))) {
+      for (auto c = c0; !c.is_invalid(); c = ln.get_sibling_next(c)) {
+        if (N::is_stmts(ln.get_type(c))) {
+          block(c);
+        }
+      }
+      return;
+    }
+    const std::string dst  = canon(ln.get_name(c0));
+    const auto        root = std::string(root_of(dst));
+    if (N::is_store(t) || N::is_dp_assign(t)) {
+      if (c1.is_invalid()) {
+        return;
+      }
+      const auto c2 = ln.get_sibling_next(c1);
+      if (!c2.is_invalid() && !N::is_type(ln.get_type(c2))) {
+        // store(mem, idx, val): an entry write. A memory keeps no valid (Q8);
+        // one with a reset value cannot be empty: the write is a commit point.
+        if (reset_arrays.contains(root)) {
+          auto last = c2;
+          for (auto c = c2; !c.is_invalid(); c = ln.get_sibling_next(c)) {
+            last = c;
+          }
+          add_sink("C", value_eps(last));
+        }
+        return;
+      }
+      if (regs.contains(root) || arrays.contains(root)) {
+        if (reset_regs.contains(root)) {
+          add_sink("C", value_eps(c1));
+        }
+        return;
+      }
+      if (wires.contains(root)) {
+        if (!(N::is_const(ln.get_type(c1)) && ln.get_name(c1) == "nil")) {
+          uni(wire_acc[root], value_eps(c1));
+        }
+        return;
+      }
+      if (N::is_ref(ln.get_type(c1))) {
+        assign(dst, ln.get_name(c1));
+      } else {
+        auto s = value_eps(c1);
+        erase_tree(dst);
+        put(dst, std::move(s));
+      }
+      return;
+    }
+    if (N::is_declare(t)) {
+      if (!special(root)) {
+        erase_tree(dst);  // a fresh variable (a redeclaration starts over)
+        put(dst, {});
+      }
+      return;
+    }
+    if (N::is_attr_set(t)) {
+      const auto c2 = c1.is_invalid() ? c1 : ln.get_sibling_next(c1);
+      if (c2.is_invalid() || ln.get_name(c1) != "valid" || regs.contains(root)) {
+        return;  // an empty register's valid is its `E` endpoint
+      }
+      if (N::is_ref(ln.get_type(c2))) {
+        if (const auto it = tmp_eps.find(canon(ln.get_name(c2))); it != tmp_eps.end()) {
+          auto s = it->second;
+          erase_tree(dst);
+          put(dst, std::move(s));
+          return;
+        }
+      } else if (ln.get_name(c2) == "true" || ln.get_name(c2) == "1") {
+        return;
+      }
+      erase_tree(dst);
+      put(dst, Set{n_ep});
+      return;
+    }
+    if (N::is_attr_get(t)) {
+      const auto c2 = c1.is_invalid() ? c1 : ln.get_sibling_next(c1);
+      if (!c2.is_invalid() && ln.get_name(c2) == "valid" && N::is_ref(ln.get_type(c1))) {
+        auto s = read(ln.get_name(c1));
+        if (copy_tmp(dst)) {
+          tmp_eps[dst] = std::move(s);
+        } else {
+          add_sink("V", s);
+        }
+      }
+      erase_tree(dst);
+      put(dst, {});
+      return;
+    }
+    if (N::is_tuple_get(t)) {
+      if (c1.is_invalid() || !N::is_ref(ln.get_type(c1))) {
+        erase_tree(dst);
+        put(dst, {});
+        return;
+      }
+      std::string joined;
+      bool        all_const = true;
+      for (auto ix = ln.get_sibling_next(c1); !ix.is_invalid(); ix = ln.get_sibling_next(ix)) {
+        if (!N::is_const(ln.get_type(ix))) {
+          all_const = false;
+          break;
+        }
+        joined.append(joined.empty() ? "" : ".").append(canon(vp_unquote(ln.get_name(ix))));
+      }
+      const std::string base = canon(ln.get_name(c1));
+      if (all_const && !joined.empty()) {
+        assign(dst, absl::StrCat(base, ".", joined));
+      } else {
+        auto s = special(root_of(base)) ? Set{} : read(base);  // a memory read is valid (Q8)
+        erase_tree(dst);
+        put(dst, std::move(s));
+      }
+      return;
+    }
+    if (N::is_tuple_add(t)) {
+      Set                                           whole;
+      std::vector<std::pair<std::string, Lnast_nid>> named;
+      for (auto c = c1; !c.is_invalid(); c = ln.get_sibling_next(c)) {
+        if (N::is_store(ln.get_type(c))) {
+          const auto kk = ln.get_first_child(c);
+          const auto v  = kk.is_invalid() ? kk : ln.get_sibling_next(kk);
+          if (!v.is_invalid() && (N::is_const(ln.get_type(kk)) || N::is_ref(ln.get_type(kk)))) {
+            named.emplace_back(canon(vp_unquote(ln.get_name(kk))), v);
+          }
+        } else {
+          uni(whole, value_eps(c));
+        }
+      }
+      std::vector<std::pair<std::string, Set>> plain;  // values read before dst is cleared
+      std::vector<std::pair<std::string, std::string>> copies;
+      for (const auto& [k, v] : named) {
+        if (N::is_ref(ln.get_type(v))) {
+          copies.emplace_back(k, std::string(ln.get_name(v)));
+        } else {
+          plain.emplace_back(k, value_eps(v));
+        }
+      }
+      // A field copied from a name: read it before dst is rewritten (`t = (a=t.b)`).
+      std::vector<std::pair<std::string, std::pair<std::optional<Set>, std::vector<std::pair<std::string, Set>>>>> snap;
+      for (const auto& [k, src] : copies) {
+        const std::string s = canon(src);
+        std::vector<std::pair<std::string, Set>> subs;
+        const std::string pre = s + ".";
+        for (auto it = env.lower_bound(pre); it != env.end() && it->first.starts_with(pre); ++it) {
+          subs.emplace_back(it->first.substr(s.size()), it->second);
+        }
+        std::optional<Set> l = special(root_of(s)) ? std::optional<Set>{read(s)} : lookup(s);
+        if (!l && subs.empty()) {
+          l = read(s);
+        }
+        snap.emplace_back(k, std::make_pair(std::move(l), std::move(subs)));
+      }
+      erase_tree(dst);
+      if (!whole.empty() || named.empty()) {
+        put(dst, std::move(whole));
+      }
+      for (auto& [k, s] : plain) {
+        put(dst + "." + k, std::move(s));
+      }
+      for (auto& [k, v] : snap) {
+        if (v.first) {
+          put(dst + "." + k, std::move(*v.first));
+        }
+        for (auto& [suffix, s] : v.second) {
+          put(dst + "." + k + suffix, std::move(s));
+        }
+      }
+      return;
+    }
+    if (is_valid_flow_op(t) || N::is_tuple_concat(t) || N::is_delay_assign(t)) {
+      // A bit-range write into a `nil` base is legal: only the written
+      // value's valid flows (tolg note_op_valid).
+      Set  s;
+      auto first = N::is_set_mask(t) ? (c1.is_invalid() ? c1 : ln.get_sibling_next(c1)) : c1;
+      for (auto c = first; !c.is_invalid(); c = ln.get_sibling_next(c)) {
+        if (N::is_ref(ln.get_type(c))) {
+          uni(s, read(ln.get_name(c)));
+        }
+      }
+      erase_tree(dst);
+      put(dst, std::move(s));
+      return;
+    }
+    if (N::defines_first_child(t)) {
+      erase_tree(dst);  // anything else produces a valid value
+      put(dst, {});
+    }
+  };
+  // The body; a `wire` reads every value it is driven with (wherever the
+  // write sits), so a design with wires walks again until those settle.
+  for (int round = 0; round < 4; ++round) {
+    env.clear();
+    sinks.clear();
+    calls.clear();
+    tmp_eps.clear();
+    wire_acc.clear();
+    for (const auto& n : in_names) {
+      env[n] = Set{ep("I:" + n)};
+    }
+    for (auto c = ln.get_first_child(ln.get_root()); !c.is_invalid(); c = ln.get_sibling_next(c)) {
+      if (Lnast_ntype::is_stmts(ln.get_type(c))) {
+        block(c);
+      }
+    }
+    if (wires.empty() || wire_acc == wire_final) {
+      break;
+    }
+    wire_final = wire_acc;
+  }
+  for (const auto& o : out_names) {
+    add_sink("O:" + o, read(o));
+  }
+  // An empty register is invalid where its own lambda reads its valid (R5):
+  // its `E` endpoint is a nil there, and nothing elsewhere.
+  absl::flat_hash_set<int> live_empty;
+  if (const auto it = sinks.find("V"); it != sinks.end()) {
+    for (const int id : it->second) {
+      if (ep_str[static_cast<size_t>(id)].starts_with("E:")) {
+        live_empty.insert(id);
+      }
+    }
+  }
+  f.calls = std::move(calls);
+  for (const auto& [sink, s] : sinks) {
+    std::set<std::string> eps;
+    bool                  cross = false;
+    for (const int id : s) {
+      const std::string& e = ep_str[static_cast<size_t>(id)];
+      if (e.starts_with("E:")) {
+        if (live_empty.contains(id)) {
+          eps.insert("N");
+        }
+        continue;
+      }
+      cross = cross || e.starts_with("I:") || e.starts_with("R:");
+      eps.insert(e);
+    }
+    // Only a sink that reaches an input or a call can matter across units,
+    // plus an output or an argument (it may carry a local nil out).
+    if (eps.empty() || (!cross && !sink.starts_with("O:") && !sink.starts_with("A:"))) {
+      continue;
+    }
+    f.flows.emplace(sink, std::move(eps));
+  }
+  return f;
+}
+
+// 3f-fluid VP: the hidden valid ports of one unit (solve_valid_ports).
+struct Valid_ports {
+  std::vector<std::string> in;   // input entries with `<entry>__valid`, in port order
+  std::vector<std::string> out;  // output entries with `<entry>__valid`, in port order
+  // Its outputs are its own commit points: its ports carry no valid (a `pipe`,
+  // a rolled loop body) or a caller that does not model valids (a `fluid`, a
+  // unit read from Verilog) instantiates it. Else an output commits only where
+  // the unit is the top of a simulation (lnast_llvm), and inside an instance
+  // the consumer commits the valid that crossed the port.
+  bool local_commit = true;
+  bool operator==(const Valid_ports&) const = default;
+};
+
+[[nodiscard]] inline std::string valid_ports_text(const Valid_ports& p) {
+  return absl::StrCat("in:", absl::StrJoin(p.in, ","), "\tout:", absl::StrJoin(p.out, ","), "\tlocal:", p.local_commit ? 1 : 0);
+}
+
+const Valid_ports& valid_ports_of(const Lnast* ln, const uPass_tolg::Registry& registry);
+// The unit a call spelling of `caller` lowers to (resolve_callee_lnast, with
+// an exact-name index first).
+std::shared_ptr<Lnast> valid_port_callee(std::string_view name, const uPass_tolg::Registry& registry, std::string_view caller);
+
+// 3f-fluid VP: one unit of the registry solve (solve_valid_ports).
+struct Vp_unit {
+  const Lnast*                       ln            = nullptr;
+  Vp_kind                            kind          = Vp_kind::none;
+  bool                               callee_opaque = false;  // its data inputs carry no valid: the caller commits what it hands them
+  bool                               check_on      = false;  // not `validcheck=false`
+  bool                               loop          = false;  // a rolled loop body (valid_port_loop_unit)
+  Valid_port_facts                   facts;
+  std::vector<int64_t>               target;  // per call: the callee's index, -1 unresolved (a builtin passes its arguments' valids)
+  const std::vector<Lnast_io_entry>* inputs = nullptr;  // every declared input (positional binding)
+  std::vector<std::string>           in_entries;        // canonical, "" for a side signal (same order as `inputs`)
+  std::vector<std::string>           out_entries;       // data outputs, canonical
+  std::string                        unwrap;            // a comb's lone tuple output: `r.a` reads output `t.a`
+  // Compile-cache bounds (uPass_tolg::valid_port_unstable): a unit whose new
+  // body is not known yet. 1: LOW, no flow and no call; 2: HIGH, every input
+  // and result reaches every output and argument of any call in havoc_calls,
+  // all of them demanded, and a nil too when havoc_nil.
+  uint8_t                            havoc     = 0;
+  bool                               havoc_nil = false;
+  std::vector<int64_t>               havoc_calls;
+};
+
+[[nodiscard]] inline Vp_unit make_vp_unit(const Lnast& ln) {
+  Vp_unit u;
+  u.ln            = &ln;
+  u.kind          = valid_port_kind(ln);
+  u.callee_opaque = valid_port_callee_opaque(ln);
+  u.check_on      = !ln.is_validcheck_off() && !ln.is_verilog_origin();
+  u.loop          = u.kind == Vp_kind::part && valid_port_loop_unit(ln);
+  u.inputs        = &ln.io_meta().inputs;
+  for (const auto& e : ln.io_meta().inputs) {
+    u.in_entries.emplace_back(valid_port_data_entry(e) ? std::string(io_canon_name(e.name)) : std::string{});
+  }
+  std::string prefix;
+  bool        lone = ln.get_lambda_kind() == "comb";
+  for (const auto& e : ln.io_meta().outputs) {
+    if (!valid_port_data_entry(e)) {
+      continue;
+    }
+    const std::string nm(io_canon_name(e.name));
+    const auto        r = nm.substr(0, nm.find('.'));
+    if (nm.find('.') == std::string::npos || (!prefix.empty() && prefix != r)) {
+      lone = false;
+    }
+    prefix = r;
+    u.out_entries.push_back(nm);
+  }
+  if (lone && !prefix.empty()) {
+    u.unwrap = prefix;
+  }
+  return u;
+}
+
+// The entries of `names` a path selects: the entry itself, the entries under
+// it (a tuple root), or the entry it is under (a deeper field or bit). `*`
+// selects every entry. Sorted once, so a selection costs a few binary searches.
+class Vp_matcher {
+public:
+  explicit Vp_matcher(const std::vector<std::string>& names) {
+    for (size_t i = 0; i < names.size(); ++i) {
+      if (!names[i].empty()) {
+        sorted_.emplace_back(names[i], static_cast<int>(i));
+      }
+    }
+    std::ranges::sort(sorted_);
+  }
+  [[nodiscard]] std::vector<int> operator()(std::string_view p) const {
+    std::vector<int> out;
+    if (p == "*") {
+      for (const auto& [n, i] : sorted_) {
+        out.push_back(i);
+      }
+      std::ranges::sort(out);
+      return out;
+    }
+    const auto at = [&](std::string_view key) {
+      return std::ranges::lower_bound(sorted_, key, std::less<>{}, [](const auto& e) -> std::string_view { return e.first; });
+    };
+    if (auto it = at(p); it != sorted_.end() && it->first == p) {
+      out.push_back(it->second);
+    }
+    const std::string under = absl::StrCat(p, ".");
+    for (auto it = at(under); it != sorted_.end() && std::string_view(it->first).starts_with(under); ++it) {
+      out.push_back(it->second);
+    }
+    for (auto dot = p.rfind('.'); out.empty() && dot != std::string_view::npos && dot > 0; dot = p.rfind('.', dot - 1)) {
+      if (auto it = at(p.substr(0, dot)); it != sorted_.end() && it->first == p.substr(0, dot)) {
+        out.push_back(it->second);
+      }
+    }
+    return out;
+  }
+
+private:
+  std::vector<std::pair<std::string, int>> sorted_;
+};
+
+[[nodiscard]] inline std::vector<int> vp_match(const std::vector<std::string>& names, std::string_view p) { return Vp_matcher(names)(p); }
+
+// Solves the registry: MAYBE INVALID floods forward from each local nil
+// (through a call result into the caller, through an argument into the callee),
+// DEMANDED floods backward from each `.[valid]` read and commit point (a
+// unit's own outputs count for its call results where it may be a top: every
+// unit, or only `top` when the compile names one; they count for its inputs
+// only when a caller demands them, or where they are its own commit points). A
+// port is minted where both meet. With a `top` (>= 0), only the units it
+// reaches count: a dead caller does not change an interface. Integer ids and
+// worklists: each fact is visited once per id it can change.
+[[nodiscard]] inline std::vector<Valid_ports> solve_valid_ports(const std::vector<Vp_unit>& units, int64_t top) {
+  const size_t n = units.size();
+  // Global ids of the data entries.
+  std::vector<std::vector<int>> in_id(n);
+  std::vector<std::vector<int>> out_id(n);
+  std::vector<int>              in_unit;
+  std::vector<int>              out_unit;
+  for (size_t i = 0; i < n; ++i) {
+    for (const auto& e : units[i].in_entries) {
+      in_id[i].push_back(e.empty() ? -1 : static_cast<int>(in_unit.size()));
+      if (!e.empty()) {
+        in_unit.push_back(static_cast<int>(i));
+      }
+    }
+    for (size_t k = 0; k < units[i].out_entries.size(); ++k) {
+      out_id[i].push_back(static_cast<int>(out_unit.size()));
+      out_unit.push_back(static_cast<int>(i));
+    }
+  }
+  std::vector<Vp_matcher> in_m;
+  std::vector<Vp_matcher> out_m;
+  in_m.reserve(n);
+  out_m.reserve(n);
+  for (size_t i = 0; i < n; ++i) {
+    in_m.emplace_back(units[i].in_entries);
+    out_m.emplace_back(units[i].out_entries);
+  }
+  // Reachability from the top, and the callers that do not model valids.
+  std::vector<uint8_t> reach(n, top < 0 ? 1 : 0);
+  if (top >= 0 && static_cast<size_t>(top) < n) {
+    std::vector<size_t> todo{static_cast<size_t>(top)};
+    reach[static_cast<size_t>(top)] = 1;
+    while (!todo.empty()) {
+      const auto i = todo.back();
+      todo.pop_back();
+      const auto visit = [&](int64_t c) {
+        if (c >= 0 && !reach[static_cast<size_t>(c)]) {
+          reach[static_cast<size_t>(c)] = 1;
+          todo.push_back(static_cast<size_t>(c));
+        }
+      };
+      if (units[i].havoc != 1) {
+        for (const auto c : units[i].target) {
+          visit(c);
+        }
+      }
+      if (units[i].havoc == 2) {
+        for (const auto c : units[i].havoc_calls) {
+          visit(c);
+        }
+      }
+    }
+  }
+  std::vector<uint8_t> ext_called(n, 0);
+  for (size_t i = 0; i < n; ++i) {
+    if (!reach[i] || units[i].kind != Vp_kind::ext || units[i].havoc == 1) {
+      continue;
+    }
+    for (const auto c : units[i].havoc == 2 ? units[i].havoc_calls : units[i].target) {
+      if (c >= 0) {
+        ext_called[static_cast<size_t>(c)] = 1;
+      }
+    }
+  }
+  std::vector<uint8_t> local_commit(n, 1);
+  for (size_t i = 0; i < n; ++i) {
+    local_commit[i] = units[i].kind != Vp_kind::part || ext_called[i];
+  }
+  const auto may_be_top = [&](size_t i) { return top < 0 || static_cast<int64_t>(i) == top; };
+
+  // The flows, as ids. kind: 'O' an output (sink = its out id), 'A' an argument
+  // into a `part` callee (sink = the callee in ids), 'V', 'C' (a commit point,
+  // also an argument into an opaque callee, and the output of a unit whose
+  // outputs are its own commit points), 'H' a HIGH havoc unit.
+  struct Flow {
+    char             kind = 0;
+    std::vector<int> sink;
+    std::vector<int> ins;  // input ids of this unit
+    std::vector<int> res;  // output ids of callees
+    bool             nil = false;
+  };
+  std::vector<std::vector<Flow>> flows(n);
+  for (size_t i = 0; i < n; ++i) {
+    const auto& u = units[i];
+    if (!reach[i] || u.havoc == 1 || (u.kind != Vp_kind::part && u.kind != Vp_kind::opaque)) {
+      continue;
+    }
+    if (u.havoc == 2) {
+      Flow h;
+      h.kind = 'H';
+      h.nil  = u.havoc_nil;
+      for (const int id : in_id[i]) {
+        if (id >= 0) {
+          h.ins.push_back(id);
+        }
+      }
+      for (const auto c : u.havoc_calls) {
+        if (c < 0 || units[static_cast<size_t>(c)].kind != Vp_kind::part) {
+          continue;
+        }
+        h.res.insert(h.res.end(), out_id[static_cast<size_t>(c)].begin(), out_id[static_cast<size_t>(c)].end());
+        for (const int id : in_id[static_cast<size_t>(c)]) {
+          if (id >= 0) {
+            h.sink.push_back(id);  // every data input of every callee
+          }
+        }
+      }
+      flows[i].push_back(std::move(h));
+      continue;
+    }
+    // A builtin (an unresolved call) passes its arguments' valids: R:k:* of it
+    // stands for the endpoints of its A:k:* sinks.
+    absl::flat_hash_map<size_t, std::vector<std::string>> passthru;
+    for (const auto& [sk, eps] : u.facts.flows) {
+      if (!sk.starts_with("A:")) {
+        continue;
+      }
+      size_t     k = 0;
+      const auto c = sk.find(':', 2);
+      if (c == std::string::npos) {
+        continue;
+      }
+      std::from_chars(sk.data() + 2, sk.data() + c, k);
+      if (k < u.target.size() && u.target[k] < 0) {
+        auto& v = passthru[k];
+        v.insert(v.end(), eps.begin(), eps.end());
+      }
+    }
+    std::function<void(std::string_view, Flow&, int)> add_ep = [&](std::string_view e, Flow& fl, int depth) {
+      if (e == "N") {
+        fl.nil = true;
+      } else if (e.starts_with("I:")) {
+        for (const int x : in_m[i](e.substr(2))) {
+          fl.ins.push_back(in_id[i][static_cast<size_t>(x)]);
+        }
+      } else if (e.starts_with("R:")) {
+        const auto c = e.find(':', 2);
+        if (c == std::string_view::npos) {
+          return;
+        }
+        size_t k = 0;
+        std::from_chars(e.data() + 2, e.data() + c, k);
+        const auto path = e.substr(c + 1);
+        if (k >= u.target.size()) {
+          return;
+        }
+        if (u.target[k] < 0) {
+          if (const auto it = passthru.find(k); it != passthru.end() && depth < 16) {
+            for (const auto& pe : it->second) {
+              add_ep(pe, fl, depth + 1);
+            }
+          }
+          return;
+        }
+        const auto  ci = static_cast<size_t>(u.target[k]);
+        const auto& cu = units[ci];
+        if (cu.kind != Vp_kind::part) {
+          return;  // its result carries no valid (a pipe's is the call's token valid)
+        }
+        auto m = out_m[ci](path);
+        if (m.empty() && !cu.unwrap.empty() && path != "*") {
+          m = out_m[ci](absl::StrCat(cu.unwrap, ".", path));
+        }
+        for (const int x : m) {
+          fl.res.push_back(out_id[ci][static_cast<size_t>(x)]);
+        }
+      }
+    };
+    for (const auto& [sk, eps] : u.facts.flows) {
+      Flow fl;
+      if (sk.starts_with("O:")) {
+        const auto x = std::ranges::find(u.out_entries, std::string_view(sk).substr(2));
+        if (x == u.out_entries.end()) {
+          continue;
+        }
+        fl.kind = 'O';
+        fl.sink.push_back(out_id[i][static_cast<size_t>(x - u.out_entries.begin())]);
+      } else if (sk.starts_with("A:")) {
+        const auto c = sk.find(':', 2);
+        size_t     k = 0;
+        if (c == std::string::npos) {
+          continue;
+        }
+        std::from_chars(sk.data() + 2, sk.data() + c, k);
+        if (k >= u.target.size() || u.target[k] < 0) {
+          continue;  // a builtin's argument (above)
+        }
+        const auto  ci = static_cast<size_t>(u.target[k]);
+        const auto& cu = units[ci];
+        if (cu.kind == Vp_kind::part) {
+          const auto entry = valid_port_arg_input(std::string_view(sk).substr(c + 1), *cu.inputs);
+          for (const int x : in_m[ci](entry)) {
+            fl.sink.push_back(in_id[ci][static_cast<size_t>(x)]);
+          }
+          if (fl.sink.empty()) {
+            continue;
+          }
+          fl.kind = 'A';
+        } else if (cu.callee_opaque) {
+          const auto entry = valid_port_arg_input(std::string_view(sk).substr(c + 1), *cu.inputs);
+          if (in_m[ci](entry).empty()) {
+            continue;  // a side signal (clock, reset, the loop's `__valid`)
+          }
+          fl.kind = 'C';
+        } else {
+          continue;
+        }
+      } else if (sk == "V" || sk == "C") {
+        fl.kind = sk[0];
+      } else {
+        continue;
+      }
+      for (const auto& e : eps) {
+        add_ep(e, fl, 0);
+      }
+      std::ranges::sort(fl.ins);
+      fl.ins.erase(std::unique(fl.ins.begin(), fl.ins.end()), fl.ins.end());
+      std::ranges::sort(fl.res);
+      fl.res.erase(std::unique(fl.res.begin(), fl.res.end()), fl.res.end());
+      if (fl.kind == 'O' && local_commit[i]) {
+        // Its own commit point (and still a source for nothing: no port).
+        fl.kind = 'C';
+        fl.sink.clear();
+      }
+      flows[i].push_back(std::move(fl));
+    }
+    // A rolled loop body's carry: its `<x>__carry_out` is the next trip's
+    // `<x>__carry_in`, as if the body called itself.
+    if (u.loop && !local_commit[i]) {
+      for (size_t k = 0; k < u.in_entries.size(); ++k) {
+        const auto& ci = u.in_entries[k];
+        if (!ci.ends_with("__carry_in")) {
+          continue;
+        }
+        const auto co = absl::StrCat(std::string_view(ci).substr(0, ci.size() - 3), "out");
+        if (const auto x = std::ranges::find(u.out_entries, co); x != u.out_entries.end()) {
+          Flow carry;
+          carry.kind = 'A';
+          carry.sink.push_back(in_id[i][k]);
+          carry.res.push_back(out_id[i][static_cast<size_t>(x - u.out_entries.begin())]);
+          flows[i].push_back(std::move(carry));
+        }
+      }
+    }
+  }
+
+  // DEMANDED (backward).
+  std::vector<uint8_t> d_in(in_unit.size(), 0);
+  std::vector<uint8_t> d_out(out_unit.size(), 0);
+  std::vector<std::vector<std::pair<int, int>>> by_out_sink(out_unit.size());  // out id -> (unit, flow) whose O sink it is
+  std::vector<std::vector<std::pair<int, int>>> by_in_sink(in_unit.size());    // in id -> (unit, flow) A sinks binding it
+  for (size_t i = 0; i < n; ++i) {
+    for (size_t f = 0; f < flows[i].size(); ++f) {
+      const auto& fl = flows[i][f];
+      if (fl.kind == 'O') {
+        by_out_sink[static_cast<size_t>(fl.sink.front())].emplace_back(static_cast<int>(i), static_cast<int>(f));
+      } else if (fl.kind == 'A') {
+        for (const int x : fl.sink) {
+          by_in_sink[static_cast<size_t>(x)].emplace_back(static_cast<int>(i), static_cast<int>(f));
+        }
+      }
+    }
+  }
+  std::vector<int> win;   // newly demanded in ids
+  std::vector<int> wout;  // newly demanded out ids
+  const auto demand_in = [&](int x) {
+    if (!d_in[static_cast<size_t>(x)]) {
+      d_in[static_cast<size_t>(x)] = 1;
+      win.push_back(x);
+    }
+  };
+  const auto demand_out = [&](int x) {
+    if (!d_out[static_cast<size_t>(x)]) {
+      d_out[static_cast<size_t>(x)] = 1;
+      wout.push_back(x);
+    }
+  };
+  std::vector<std::vector<uint8_t>> flow_dem(n);
+  const auto demand_flow = [&](size_t i, size_t f, bool ins) {
+    auto& done = flow_dem[i][f];
+    if (done >= (ins ? 2 : 1)) {
+      return;
+    }
+    done            = ins ? 2 : 1;
+    const auto& fl  = flows[i][f];
+    for (const int x : fl.res) {
+      demand_out(x);
+    }
+    if (ins) {
+      for (const int x : fl.ins) {
+        demand_in(x);
+      }
+    }
+  };
+  for (size_t i = 0; i < n; ++i) {
+    flow_dem[i].assign(flows[i].size(), 0);
+    for (size_t f = 0; f < flows[i].size(); ++f) {
+      const auto& fl = flows[i][f];
+      switch (fl.kind) {
+        case 'V':
+        case 'H': demand_flow(i, f, true); break;
+        case 'C':
+          if (units[i].check_on) {
+            demand_flow(i, f, true);
+          }
+          break;
+        case 'O':
+          if (units[i].check_on && may_be_top(i)) {
+            demand_flow(i, f, false);  // a top's output check reads its call results' valids
+          }
+          break;
+        default: break;
+      }
+    }
+  }
+  while (!win.empty() || !wout.empty()) {
+    if (!wout.empty()) {
+      const int x = wout.back();
+      wout.pop_back();
+      for (const auto& [i, f] : by_out_sink[static_cast<size_t>(x)]) {
+        demand_flow(static_cast<size_t>(i), static_cast<size_t>(f), true);
+      }
+      continue;
+    }
+    const int x = win.back();
+    win.pop_back();
+    for (const auto& [i, f] : by_in_sink[static_cast<size_t>(x)]) {
+      demand_flow(static_cast<size_t>(i), static_cast<size_t>(f), true);
+    }
+  }
+
+  // MAYBE INVALID (forward).
+  std::vector<uint8_t>                          m_in(in_unit.size(), 0);
+  std::vector<uint8_t>                          m_out(out_unit.size(), 0);
+  std::vector<std::vector<std::pair<int, int>>> by_in_src(in_unit.size());    // in id -> flows reading it
+  std::vector<std::vector<std::pair<int, int>>> by_out_src(out_unit.size());  // out id -> flows reading it
+  for (size_t i = 0; i < n; ++i) {
+    for (size_t f = 0; f < flows[i].size(); ++f) {
+      const auto& fl = flows[i][f];
+      if (fl.kind != 'O' && fl.kind != 'A' && fl.kind != 'H') {
+        continue;
+      }
+      for (const int x : fl.ins) {
+        by_in_src[static_cast<size_t>(x)].emplace_back(static_cast<int>(i), static_cast<int>(f));
+      }
+      for (const int x : fl.res) {
+        by_out_src[static_cast<size_t>(x)].emplace_back(static_cast<int>(i), static_cast<int>(f));
+      }
+    }
+  }
+  std::vector<int> min_;
+  std::vector<int> mout;
+  std::vector<std::vector<uint8_t>> fired(n);
+  const auto fire = [&](size_t i, size_t f) {
+    if (fired[i][f]) {
+      return;
+    }
+    fired[i][f]    = 1;
+    const auto& fl = flows[i][f];
+    if (fl.kind == 'O' || fl.kind == 'H') {
+      if (fl.kind == 'O' || units[i].kind == Vp_kind::part) {
+        for (const int x : fl.kind == 'O' ? fl.sink : out_id[i]) {
+          if (!m_out[static_cast<size_t>(x)]) {
+            m_out[static_cast<size_t>(x)] = 1;
+            mout.push_back(x);
+          }
+        }
+      }
+    }
+    if (fl.kind == 'A' || fl.kind == 'H') {
+      for (const int x : fl.sink) {
+        if (!m_in[static_cast<size_t>(x)]) {
+          m_in[static_cast<size_t>(x)] = 1;
+          min_.push_back(x);
+        }
+      }
+    }
+  };
+  for (size_t i = 0; i < n; ++i) {
+    fired[i].assign(flows[i].size(), 0);
+    for (size_t f = 0; f < flows[i].size(); ++f) {
+      if (flows[i][f].nil) {
+        fire(i, f);
+      }
+    }
+  }
+  while (!min_.empty() || !mout.empty()) {
+    if (!mout.empty()) {
+      const int x = mout.back();
+      mout.pop_back();
+      for (const auto& [i, f] : by_out_src[static_cast<size_t>(x)]) {
+        fire(static_cast<size_t>(i), static_cast<size_t>(f));
+      }
+      continue;
+    }
+    const int x = min_.back();
+    min_.pop_back();
+    for (const auto& [i, f] : by_in_src[static_cast<size_t>(x)]) {
+      fire(static_cast<size_t>(i), static_cast<size_t>(f));
+    }
+  }
+
+  std::vector<Valid_ports> out(n);
+  for (size_t i = 0; i < n; ++i) {
+    out[i].local_commit = local_commit[i] != 0;
+    if (!reach[i] || units[i].kind != Vp_kind::part) {
+      continue;
+    }
+    const auto&          u = units[i];
+    std::vector<uint8_t> in_on(u.in_entries.size(), 0);
+    std::vector<uint8_t> out_on(u.out_entries.size(), 0);
+    for (size_t k = 0; k < in_id[i].size(); ++k) {
+      const int x = in_id[i][k];
+      in_on[k]    = x >= 0 && m_in[static_cast<size_t>(x)] && d_in[static_cast<size_t>(x)];
+    }
+    for (size_t k = 0; k < out_id[i].size(); ++k) {
+      const int x = out_id[i][k];
+      out_on[k]   = m_out[static_cast<size_t>(x)] && d_out[static_cast<size_t>(x)];
+    }
+    if (u.loop) {
+      // A carry's two valid ports exist together: the loop descriptor ties them.
+      for (size_t k = 0; k < u.in_entries.size(); ++k) {
+        const auto& ci = u.in_entries[k];
+        if (!ci.ends_with("__carry_in")) {
+          continue;
+        }
+        const auto co = absl::StrCat(std::string_view(ci).substr(0, ci.size() - 3), "out");
+        if (const auto x = std::ranges::find(u.out_entries, co); x != u.out_entries.end()) {
+          auto& o = out_on[static_cast<size_t>(x - u.out_entries.begin())];
+          o = in_on[k] = (in_on[k] || o) ? 1 : 0;
+        }
+      }
+    }
+    for (size_t k = 0; k < u.in_entries.size(); ++k) {
+      if (in_on[k] && std::ranges::find(out[i].in, u.in_entries[k]) == out[i].in.end()) {
+        out[i].in.push_back(u.in_entries[k]);
+      }
+    }
+    for (size_t k = 0; k < u.out_entries.size(); ++k) {
+      if (out_on[k]) {
+        out[i].out.push_back(u.out_entries[k]);
+      }
+    }
+  }
+  return out;
+}
+
 
 // Builds one hhds::Graph from one post-upass / post-SSA function-tree Lnast.
 class Tolg {
@@ -1249,7 +2783,10 @@ public:
       , valid_active_(io_setup.valid_active)
       , clear_name_(std::move(io_setup.clear_name))
       , clear_minted_(io_setup.clear_minted)
-      , valid_taps_(io_setup.valid_taps) {}
+      , valid_taps_(io_setup.valid_taps)
+      , vld_in_ports_(io_setup.valid_in_ports.begin(), io_setup.valid_in_ports.end())
+      , vld_out_ports_(std::move(io_setup.valid_out_ports))
+      , vld_local_commit_(io_setup.valid_local_commit) {}
 
 private:
   // Deferred stage-reg creation: a declare(reg)+stages does NOT
@@ -1396,8 +2933,37 @@ public:
     // `validcheck=false`) and can produce an invalid value at all.
     vld_check_on_ = lib_ != nullptr && !lnast_->is_validcheck_off();
     {
-      const auto fluid_args = fluid_call_arg_names();  // 3f-fluid E: their valid drives a callee's `_valid`
-      vld_demand_           = compute_valid_demand(*lnast_, vld_check_on_, fluid_args.empty() ? nullptr : &fluid_args);
+      auto                     extra     = fluid_call_arg_names();  // 3f-fluid E: their valid drives a callee's `_valid`
+      // 3f-fluid VP: a demanded output's valid drives its `<root>__valid`, and
+      // an argument's valid the callee's `<root>__valid` input. A valid that
+      // arrives on a port (an input, a call result) may be invalid, so the
+      // commit points are checked even with no `nil` in this body.
+      // The valid on a port is the check-only valid (an output is a
+      // commit-point root; an argument bound to a callee's hidden valid, or
+      // handed to a port that carries none, is added as one): it adds no valid
+      // flop (an empty register this lambda does not read the valid of counts
+      // as valid, R5).
+      bool                     force_chk = !vld_in_ports_.empty() || !vld_out_ports_.empty();
+      std::vector<std::string> extra_chk;
+      valid_port_args(force_chk, extra_chk);
+      // A `validcheck=false` unit gets no commit point, but a valid it passes
+      // on a port is still computed.
+      vld_demand_ = compute_valid_demand(*lnast_,
+                                         vld_check_on_ || (lib_ != nullptr && (force_chk || !extra_chk.empty())),
+                                         extra.empty() ? nullptr : &extra,
+                                         force_chk || !extra_chk.empty(),
+                                         extra_chk.empty() ? nullptr : &extra_chk);
+    }
+    // 3f-fluid VP: name the hidden valid inputs, so a simulation whose top this
+    // is ties them to 1 (its testbench drives valid values) -- never by
+    // spelling: a declared `foo__valid` port is data.
+    if (!vld_in_ports_.empty()) {
+      std::vector<std::string> names;
+      for (const auto& e : vld_in_ports_) {
+        names.push_back(valid_port_name(e));
+      }
+      std::ranges::sort(names);
+      g_->get_input_node().attr(livehd::attrs::valid_port_inputs).set(absl::StrJoin(names, "\n"));
     }
     for (auto c = lnast_->get_first_child(top); !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
       if (Lnast_ntype::is_stmts(lnast_->get_type(c))) {
@@ -1445,11 +3011,19 @@ public:
     cur_color_ = 0;  // the last wire's region must not leak into output glue
     check_nil_array_outputs();
 
+    // 3f-fluid VP: drive each hidden output valid (after the registers, so an
+    // empty register's valid flop exists).
+    drive_valid_out_ports();
     // 3f-fluid C: every output is presented as valid (a commit point); then
-    // decide every commit point seen during the walk. An output of an
-    // instantiated unit stays one: its valid does not cross the call port yet
-    // (docs 15-tbd), so its consumer reads it as valid and nothing downstream
-    // could check it (finish round review: dropping the check here lost it).
+    // decide every commit point seen during the walk. 3f-fluid VP: an output
+    // of a `comb`/`mod` commits only where this unit is the top of a
+    // simulation (a top-only check, lnast_llvm): inside an instance its valid
+    // crosses the port wherever a consumer demands it (solve_valid_ports), and
+    // the consumer's own commit point checks it. A unit whose ports carry no
+    // valid (a `pipe`, a rolled loop body) or that a `fluid` / Verilog unit
+    // instantiates commits its outputs itself (Valid_ports::local_commit). A
+    // provably invalid output stays a compile error here (it is invalid in
+    // every context).
     if (vld_check_on_ && !vld_demand_.chk.empty()) {
       for (const auto& e : lnast_->io_meta().outputs) {
         const std::string ename{canon_io_name(e.name)};
@@ -1471,7 +3045,7 @@ public:
           vld_checks_.push_back(Valid_check{nid, vit->second, vld, std::format("output `{}`", ename)});
           continue;
         }
-        note_commit(nid, valid_of_name(ename), std::format("output `{}`", ename));
+        note_commit(nid, valid_of_name(ename), std::format("output `{}`", ename), /*top_only=*/!vld_local_commit_);
       }
     }
     finalize_valid_checks();
@@ -1602,16 +3176,7 @@ private:
   // (library.txt is whitespace-delimited), so keep it quoted — those rare ids
   // stay `` `a b` ``.
   [[nodiscard]] static std::string_view canon_io_name(std::string_view name) {
-    if (name.size() >= 2 && name.front() == '`' && name.back() == '`') {
-      auto inner = name.substr(1, name.size() - 2);
-      for (const char c : inner) {
-        if (std::isspace(static_cast<unsigned char>(c))) {
-          return name;  // genuinely needs quoting (whitespace) — leave as-is
-        }
-      }
-      return inner;
-    }
-    return name;
+    return io_canon_name(name);  // whitespace content: genuinely needs quoting, left as-is
   }
 
   // An undriven (all-`?`) UNSIGNED value exactly `mw` bits wide. Unlike
@@ -4881,6 +6446,12 @@ private:
     if (const auto r = fluid_port_root(name, /*want_in=*/true); !r.empty()) {
       return g_->get_input_pin(r + "_valid");
     }
+    // 3f-fluid VP: an input whose valid crosses the call port reads it.
+    if (!vld_in_ports_.empty()) {
+      if (auto v = input_port_valid(name); v.has_value()) {
+        return *v;
+      }
+    }
     if (!fluid_res_.empty()) {
       if (const auto* res = fluid_result_of(name); res != nullptr) {
         return res->valid;
@@ -5100,6 +6671,13 @@ private:
         first = lnast_->get_sibling_next(first);
       }
       for (auto c = first; !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
+        // A `nil` literal operand that reaches tolg is a marker, not a value
+        // (a `nil` value operand is the earlier nil-operand error): the open
+        // bound of `get_mask(d, x, lo, nil)` (`x#[..]`), the "no other operand" of
+        // the runner's aggregate pack `concat(x_packed, agg, nil)`. No valid.
+        if (Lnast_ntype::is_const(lnast_->get_type(c)) && lnast_->get_name(c) == "nil") {
+          continue;
+        }
         all = and2(all, valid_of_leaf(c));
       }
     }
@@ -5231,6 +6809,9 @@ private:
     Pin         path;  // effect path condition at the commit (invalid = always)
     Pin         vld;   // the committed value's valid
     std::string desc;  // "value written into `total`", "output `o`", "assert condition"
+    // 3f-fluid VP: an output commits only at the top of a simulation; inside an
+    // instance its valid crosses the port and its consumer commits it.
+    bool        top_only = false;
   };
 
   [[nodiscard]] bool reg_has_reset_value(std::string_view name) const {
@@ -5242,14 +6823,57 @@ private:
     return !init.empty() && init != "nil" && init != "0sb?";
   }
 
-  void note_commit(const Lnast_nid& nid, const Pin& vld, std::string desc) {
+  void note_commit(const Lnast_nid& nid, const Pin& vld, std::string desc, bool top_only = false) {
     if (!vld_check_on_ || vld.is_invalid()) {
       return;  // valid by construction: nothing to check
     }
     if (vld.is_const() && livehd::graph_util::const_of(vld).is_known_true()) {
       return;
     }
-    vld_checks_.push_back(Valid_check{nid, effect_path_cond(), vld, std::move(desc)});
+    vld_checks_.push_back(Valid_check{nid, effect_path_cond(), vld, std::move(desc), top_only});
+  }
+
+  // 3f-fluid VP: drive `<entry>__valid` of each output entry whose valid
+  // crosses the boundary: the entry's own valid (the one its commit point reads).
+  void drive_valid_out_ports() {
+    for (const auto& e : vld_out_ports_) {
+      auto sink = g_->get_output_pin(valid_port_name(e));
+      if (sink.is_invalid()) {
+        continue;
+      }
+      const Pin v = valid_of_name(e);
+      sink.connect_driver(v.is_invalid() ? en_const(true) : nonzero1(v));
+    }
+  }
+
+  // 3f-fluid VP: the valid of an input name whose valid arrives on a hidden
+  // port: an entry (or a field or bit below it) reads its `<entry>__valid`, a
+  // tuple root the AND of its entries' (an entry with no port is valid).
+  // nullopt: no hidden port covers the name.
+  [[nodiscard]] std::optional<Pin> input_port_valid(const std::string& name) {
+    if (vld_in_ports_.contains(name)) {
+      return g_->get_input_pin(valid_port_name(name));
+    }
+    for (auto dot = name.rfind('.'); dot != std::string::npos && dot > 0; dot = name.rfind('.', dot - 1)) {
+      if (const auto prefix = name.substr(0, dot); vld_in_ports_.contains(prefix)) {
+        return g_->get_input_pin(valid_port_name(prefix));
+      }
+    }
+    std::vector<std::string> under;
+    for (const auto& e : vld_in_ports_) {
+      if (e.size() > name.size() && e.starts_with(name) && e[name.size()] == '.') {
+        under.push_back(e);
+      }
+    }
+    if (under.empty()) {
+      return std::nullopt;
+    }
+    std::ranges::sort(under);  // deterministic AND order
+    Pin all;
+    for (const auto& e : under) {
+      all = and2(all, g_->get_input_pin(valid_port_name(e)));
+    }
+    return all;
   }
 
   // One write into a register with a reset value, in program order: its
@@ -5259,6 +6883,32 @@ private:
     Pin       path;
     Pin       vld;
   };
+
+  // 3f-fluid VP: one entry write into a memory with a reset value whose value
+  // may be invalid: it commits where its path holds and the memory is not
+  // being reset (a register write is not checked during its reset either).
+  struct Mem_store_check {
+    Lnast_nid   nid;
+    Pin         path;
+    Pin         vld;
+    std::string mem;
+  };
+  void collect_mem_store_checks() {
+    if (mem_store_checks_.empty()) {
+      return;
+    }
+    Glue_scope glue(*this);  // commit conditions are path glue
+    for (auto& c : mem_store_checks_) {
+      Pin commit = c.path;
+      if (const auto it = mem_map_.find(c.mem); it != mem_map_.end()) {
+        if (const auto rst = livehd::graph_util::get_driver_of_sink_name(it->second.node, "reset"); !rst.is_invalid()) {
+          commit = and2(commit, not1(nonzero1(rst)));
+        }
+      }
+      vld_checks_.push_back(Valid_check{c.nid, commit, c.vld, std::format("value written into `{}`", c.mem)});
+    }
+    mem_store_checks_.clear();
+  }
 
   void note_reg_store(const Lnast_nid& nid, std::string_view reg, const Pin& vld) {
     auto [it, fresh] = reg_store_checks_.try_emplace(std::string(reg));
@@ -5519,6 +7169,7 @@ private:
   // After finalize_regs (register resets are wired) and the output bind.
   void finalize_valid_checks() {
     collect_reg_store_checks();
+    collect_mem_store_checks();
     for (auto& chk : vld_checks_) {
       const auto proof = prove_valid(chk.path, chk.vld);
       if (proof == Valid_proof::always) {
@@ -5535,7 +7186,15 @@ private:
         continue;
       }
       const auto cond = chk.path.is_invalid() ? chk.vld : guard_implies(chk.path, chk.vld);
-      mint_undefined_marker(chk.nid, cond, std::format("{} ({})", livehd::graph_util::lgundef_invalid_read, chk.desc));
+      // A top-only check names its module: a simulation splices instance bodies
+      // into their parents, so only the module itself can tell it is the top.
+      mint_undefined_marker(chk.nid,
+                            cond,
+                            std::format("{}{} ({})",
+                                        chk.top_only ? absl::StrCat(livehd::graph_util::lgundef_top_only, lnast_->get_graph_name(), " ")
+                                                     : std::string{},
+                                        livehd::graph_util::lgundef_invalid_read,
+                                        chk.desc));
     }
     vld_checks_.clear();
   }
@@ -7848,6 +9507,14 @@ private:
     }
     auto val = idxs.back();
     idxs.pop_back();
+    // 3f-fluid VP: a memory with a reset value cannot be empty, so a write that
+    // takes effect is a commit point (docs 04-variables "Reading an invalid
+    // value"); decided once its reset is wired (collect_mem_store_checks).
+    if (vld_check_on_ && !mi.is_array && mi.reset_init.has_value()) {
+      if (const auto v = valid_of_leaf(val); !v.is_invalid() && !(v.is_const() && livehd::graph_util::const_of(v).is_known_true())) {
+        mem_store_checks_.push_back(Mem_store_check{lnast_->get_parent(lhs), effect_path_cond(), v, std::string(lhs_name)});
+      }
+    }
     Pin  write_in_range;  // Verilog-origin write: the "address is inside [0, size)" term of its enable
     auto addr = flatten_mem_addr(mi, idxs, lhs_name, &write_in_range);
     if (addr.is_invalid()) {
@@ -8478,7 +10145,15 @@ private:
           array_scalar_views_[std::string(lnast_->get_name(dst))] = array_view_of(*oe);
         }
         const auto v = sub_output_val(srt->second.sub, *oe);
+        // 3f-fluid VP: a field of a multi-output result carries its output's valid.
+        Pin        pv;
+        if (const auto vit = srt->second.out_valid.find(canon_io_name(oe->name)); vit != srt->second.out_valid.end()) {
+          pv = vit->second;
+        }
         record(lnast_->get_name(dst), v.pin, v.mw);
+        if (const std::string vname{canon_io_name(lnast_->get_name(dst))}; !pv.is_invalid() && vld_demand_.tracked(vname)) {
+          record(vld_key(vname), pv, 1);
+        }
         return;
       }
       // 1a-mem — res[N] on a __memory result: bind the N-th read port's dout.
@@ -10288,6 +11963,13 @@ private:
         return;
       }
       sub.create_driver_pin(*op).connect_sink(sub.create_sink_pin(*ip));
+      // 3f-fluid VP: a carried value's hidden valid rides the same self-edge
+      // (solve_valid_ports mints a carry's two valid ports together).
+      const auto vip = input_pid(valid_port_name(lnast_->get_name(in_n)));
+      const auto vop = output_pid(valid_port_name(lnast_->get_name(out_n)));
+      if (vip && vop) {
+        sub.create_driver_pin(*vop).connect_sink(sub.create_sink_pin(*vip));
+      }
     }
   }
 
@@ -11427,13 +13109,14 @@ private:
         // receiver names the NAMESPACE — it is not an argument of a no-self
         // callee. (A true `ref self` mod method splices in the runner and
         // never reaches the Sub path.)
-        if (pname == "__ufcs_arg" && (cio.inputs.empty() || cio.inputs[0].name != "self")) {
-          continue;
-        }
         // The UFCS receiver of a non-inlined `self` comb (`a.twice()` with
-        // compile.upass.inline=false) drives the callee's `self` input.
+        // compile.upass.inline=false) drives the callee's `self` input
+        // (valid_port_arg_input: the one key -> input rule).
         if (pname == "__ufcs_arg") {
-          pname = "self";
+          pname = valid_port_arg_input(pname, cio.inputs);
+          if (pname.empty()) {
+            continue;
+          }
         }
         // Reserved call-site instance name / loop-iteration suffix — already
         // consumed for sub.set_name above; never a callee port (don't bind,
@@ -11462,7 +13145,7 @@ private:
               cio.inputs.size());
           return;
         }
-        pname = std::string(canon_io_name(cio.inputs[pos].name));
+        pname = valid_port_arg_input(std::format("#{}", pos), cio.inputs);
         ++pos;
         val = a;
       }
@@ -11547,6 +13230,36 @@ private:
       auto active = call_guard.is_invalid() ? create_const(*g_, *Dlop::create_integer(1)) : call_guard;
       sub.create_sink_pin("__valid").connect_driver(active);
       bound_ports.insert("__valid");
+    }
+    // 3f-fluid VP: an input entry whose valid crosses the port takes its bound
+    // actual's valid (an omitted input, bound to its default, is valid). A
+    // callee whose data inputs carry no valid (a `pipe`, a rolled loop body, a
+    // unit read from Verilog, a black box) consumes what it is handed as
+    // valid: the hand-off is a commit point here.
+    if (callee && !callee->is_fluid()) {
+      // A fluid body hands a pipe its payloads under the token valid (the
+      // pipe's activation), never as a commit of its own.
+      const bool opaque = valid_port_callee_opaque(*callee) && !lnast_->is_fluid();
+      for (const auto& ie : cio.inputs) {
+        if (!valid_port_data_entry(ie)) {
+          continue;
+        }
+        const std::string entry{canon_io_name(ie.name)};
+        const auto        bv = bound_vals.find(entry);
+        if (opaque) {
+          if (bv != bound_vals.end()) {
+            note_commit(nid, valid_of_leaf(bv->second), std::format("value passed to `{}.{}`", callee_bare, entry));
+          }
+          continue;
+        }
+        const auto port = valid_port_name(entry);
+        if (!gio->has_input(port) || cio.find(port) != nullptr || bound_ports.contains(port)) {
+          continue;
+        }
+        const Pin v = bv == bound_vals.end() ? Pin{} : valid_of_leaf(bv->second);
+        sub.create_sink_pin(port).connect_driver(v.is_invalid() ? en_const(true) : nonzero1(v));
+        bound_ports.insert(port);
+      }
     }
     // Every declared input must be driven — checked per-port so an omitted input
     // is caught even when another was bound twice (a bare provided==declared
@@ -12026,6 +13739,7 @@ private:
           {cio.outputs.begin(), cio.outputs.end()},
           std::move(out_stages),
           comb_unwrap_prefix(kind, cio.outputs),
+          sub_output_valids(sub, gio, cio, kind),
       };
       note_fluid_names(dst_name);  // 3f-fluid E
       return;
@@ -12069,16 +13783,26 @@ private:
     // the direct record above (resolve() reads pin_map_).
     // 3f-fluid B (R1): the result of a pipe/mod call is one token, valid where
     // the call ran, at the cycle the result lands (`r.[valid]`).
-    if (kind != "comb" && !call_guard.is_invalid() && !vld_demand_.empty()) {
+    // 3f-fluid VP: and the callee's own valid of the output, when it crosses.
+    auto out_valids = sub_output_valids(sub, gio, cio, kind);
+    if (!vld_demand_.empty()) {
+      const std::string vname{canon_io_name(dst_name)};
+      Pin               v;
       // Only where a `.[valid]` read reaches it: a check-only name (the
-      // invalid-read check) keeps reading a call result as valid.
-      if (const std::string vname{canon_io_name(dst_name)}; vld_demand_.demanded(vname)) {
-        record(vld_key(vname), token_valid(call_guard, out_dpin), 1);
+      // invalid-read check) keeps reading a call's token as valid.
+      if (kind != "comb" && !call_guard.is_invalid() && vld_demand_.demanded(vname)) {
+        v = token_valid(call_guard, out_dpin);
+      }
+      if (const auto it = out_valids.find(output_name); it != out_valids.end() && vld_demand_.tracked(vname)) {
+        v = and2(v, it->second);
+      }
+      if (!v.is_invalid()) {
+        record(vld_key(vname), v, 1);
       }
     }
     note_sub_view_write(dst_name);
     staged_fields_.erase(dst_name);  // a fresh result: no stale merged/staged fields
-    sub_results_[dst_name] = Sub_result{sub, {oe}, {}, comb_unwrap_prefix(kind, cio.outputs)};
+    sub_results_[dst_name] = Sub_result{sub, {oe}, {}, comb_unwrap_prefix(kind, cio.outputs), std::move(out_valids)};
     // A following stage[N] re-stamps the pinned pick on the instance.
     if (const auto t = stamp_sub_out_time(sub, out_dpin, oe, kind)) {
       sub.attr(livehd::attrs::time_range).set({t->first, t->second});
@@ -16511,6 +18235,51 @@ private:
       drive(r + "_valid", false);
     }
   }
+  // 3f-fluid VP: the arguments whose valid this unit must compute although no
+  // `.[valid]` reads it (compute_valid_demand extra_chk): one bound to a callee
+  // input that takes a hidden `<entry>__valid`, or handed to a callee whose
+  // data inputs carry no valid (a commit point here). `any_result` is set when
+  // some callee presents a hidden output valid (a call result may then be
+  // invalid, so this unit's commit points are checked).
+  void valid_port_args(bool& any_result, std::vector<std::string>& chk) const {
+    if (registry_ == nullptr) {
+      return;
+    }
+    if (const auto k = valid_port_kind(*lnast_); k != Vp_kind::part && k != Vp_kind::opaque) {
+      return;
+    }
+    for_each_lowered_call(*lnast_, [&](const Lnast_nid&, const Lnast_nid&, const Lnast_nid& cn) {
+      const auto callee = valid_port_callee(vp_unquote(lnast_->get_name(cn)), *registry_, lnast_->get_top_module_name());
+      if (!callee || callee->is_fluid()) {
+        return;
+      }
+      const bool  opaque = valid_port_callee_opaque(*callee);
+      const auto& vp     = valid_ports_of(callee.get(), *registry_);
+      any_result         = any_result || !vp.out.empty();
+      if (vp.in.empty() && !opaque) {
+        return;
+      }
+      const auto& cins = callee->io_meta().inputs;
+      for_each_call_arg(*lnast_, cn, [&](const std::string& key, const Lnast_nid& val) {
+        if (!Lnast_ntype::is_ref(lnast_->get_type(val))) {
+          return;  // a constant's valid needs no tracking
+        }
+        const auto entry = valid_port_arg_input(key, cins);
+        if (entry.empty()) {
+          return;
+        }
+        const bool hit = opaque ? std::ranges::any_of(cins,
+                                                      [&](const Lnast_io_entry& e) {
+                                                        return valid_port_data_entry(e) && canon_io_name(e.name) == entry;
+                                                      })
+                                : !vp_match(vp.in, entry).empty();
+        if (hit) {
+          chk.emplace_back(lnast_->get_name(val));
+        }
+      });
+    });
+  }
+
   // The data arguments of every fluid call of this unit: their valid drives the
   // callee's `_valid`, so they join the valid demand (compute_valid_demand).
   [[nodiscard]] std::vector<std::string> fluid_call_arg_names() const {
@@ -16615,6 +18384,13 @@ private:
   // `__valid_v1` .. `__valid_v<valid_taps_>` (Io_setup::valid_taps), and the
   // instances whose callee takes them, with that callee's clock port.
   int32_t                                                    valid_taps_ = 0;
+  // 3f-fluid VP: the input entries whose valid arrives on `<entry>__valid`, the
+  // output entries whose valid this unit drives on `<entry>__valid`, and
+  // whether its outputs are its own commit points (else top-only checks).
+  absl::flat_hash_set<std::string>                                                      vld_in_ports_;
+  std::vector<std::string>                                                              vld_out_ports_;
+  bool                                                                                  vld_local_commit_ = true;
+  std::vector<Mem_store_check>                                                          mem_store_checks_;  // collect_mem_store_checks
   std::vector<std::pair<hhds::Node_class, std::string>>      tap_subs_;
   absl::flat_hash_set<std::string>                                                      token_names_;
   const absl::flat_hash_set<uint64_t>*                                                  token_uniform_ = nullptr;
@@ -16678,7 +18454,48 @@ private:
     // result IS that tuple (06-functions "Binding return values"), so `t.a`
     // reads output `r.a`. Empty otherwise (a mod/pipe handle keeps `m.r.a`).
     std::string unwrap;
+    // 3f-fluid VP: output entry -> the callee's `<entry>__valid` driver pin,
+    // for each output whose valid crosses the boundary.
+    absl::flat_hash_map<std::string, Pin> out_valid;
   };
+  // 3f-fluid VP: the hidden output valids an instance presents (timed like their outputs).
+  [[nodiscard]] absl::flat_hash_map<std::string, Pin> sub_output_valids(const hhds::Node_class& sub, const auto& gio,
+                                                                        const auto& cio, std::string_view kind) {
+    absl::flat_hash_map<std::string, Pin> out;
+    for (const auto& oe : cio.outputs) {
+      if (!valid_port_data_entry(oe)) {
+        continue;
+      }
+      const std::string entry{canon_io_name(oe.name)};
+      const auto        port = valid_port_name(entry);
+      if (out.contains(entry) || !gio->has_output(port) || cio.find(port) != nullptr) {
+        continue;
+      }
+      Pin p = sub.create_driver_pin(port);
+      set_ubits(p, 1);
+      if (!lnast_->is_fluid()) {  // a fluid body times a pipe call by its fluid stage (check_fluid_pipe_calls)
+        (void)stamp_sub_out_time(sub, p, oe, kind);
+      }
+      // Callees lower first: a finished callee whose valid is a constant gives
+      // the constant, so a valid-by-construction output proves here too.
+      if (gio->has_graph()) {
+        if (const auto cg = gio->get_graph(); cg && !lowering_pass().pending.contains(cg->get_name())) {
+          if (const auto s = cg->get_output_pin(port); !s.is_invalid()) {
+            if (const auto d = s.get_driver_pins(); d.size() == 1 && d.front().is_const()) {
+              const auto c = livehd::graph_util::const_of(d.front());
+              if (c.is_known_true()) {
+                p = en_const(true);
+              } else if (c.is_known_zero()) {
+                p = en_const(false);
+              }
+            }
+          }
+        }
+      }
+      out.emplace(entry, p);
+    }
+    return out;
+  }
   // The lone-tuple-output prefix of a comb callee's outputs (Sub_result::unwrap).
   [[nodiscard]] static std::string comb_unwrap_prefix(std::string_view kind, const std::vector<Lnast_io_entry>& outputs) {
     if (kind != "comb") {
@@ -19404,6 +21221,9 @@ struct Registry_abi_cache {
   absl::flat_hash_map<const Lnast*, bool> needs_reset;
   absl::flat_hash_map<const Lnast*, bool> activation_capable;
   absl::flat_hash_map<const Lnast*, bool> needs_clear;  // 3f-fluid D: a `clear` input is minted
+  absl::flat_hash_map<const Lnast*, Valid_ports> valid_ports;  // 3f-fluid VP: the hidden valid ports (solve_valid_ports)
+  std::string                                    vp_top;       // ... solved for this top (valid_port_top_name)
+  absl::flat_hash_map<std::string, std::shared_ptr<Lnast>> by_name;  // concrete units by exact name (valid_port_callee)
 };
 
 Registry_abi_cache& registry_abi_cache() {
@@ -19723,21 +21543,58 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
   return out;
 }
 
+// 3f-fluid VP: the top a compile names (uPass_tolg::set_valid_port_top); empty
+// for a library compile or a simulation (any unit may be a top).
+std::string& valid_port_top_name() {
+  static std::string name;
+  return name;
+}
+
+// 3f-fluid VP: the registry as solve_valid_ports inputs. A unit restored from
+// the compile cache has a metadata-only tree: its facts are the ones persisted
+// when it was lowered. `resolve` maps a callee spelling of a caller to an index.
+template <typename Resolve>
+[[nodiscard]] std::vector<Vp_unit> vp_units_of(const std::vector<std::shared_ptr<Lnast>>& units, Resolve&& resolve) {
+  std::vector<Vp_unit> out;
+  out.reserve(units.size());
+  for (size_t i = 0; i < units.size(); ++i) {
+    const auto& ln = units[i];
+    auto        u  = make_vp_unit(*ln);
+    if (u.kind != Vp_kind::none) {
+      std::string text = ln->is_graph_restored() ? ln->tolg_valid_summary().value_or(std::string{})
+                                                 : valid_port_facts_text(valid_port_facts(*ln));
+      u.facts          = parse_valid_port_facts(text);
+      ln->set_tolg_valid_summary(std::move(text));
+    }
+    u.target.assign(u.facts.calls.size(), -1);
+    for (size_t k = 0; k < u.facts.calls.size(); ++k) {
+      if (const auto c = resolve(u.facts.calls[k], ln->get_top_module_name()); c.has_value() && *c != i) {
+        u.target[k] = static_cast<int64_t>(*c);
+      }
+    }
+    out.push_back(std::move(u));
+  }
+  return out;
+}
+
 void prepare_registry_abi(const uPass_tolg::Registry& registry) {
   auto& cache = registry_abi_cache();
-  if (cache.registry == &registry) {
+  if (cache.registry == &registry && cache.vp_top == valid_port_top_name()) {
     return;
   }
+  cache.vp_top   = valid_port_top_name();
   cache.registry = nullptr;
   cache.needs_clock.clear();
   cache.needs_reset.clear();
   cache.activation_capable.clear();
   cache.needs_clear.clear();
+  cache.valid_ports.clear();
 
   std::vector<std::shared_ptr<Lnast>> units;
   units.reserve(registry.size());
   absl::flat_hash_map<const Lnast*, size_t> by_ptr;
   absl::flat_hash_map<std::string, size_t>  by_exact_name;
+  cache.by_name.clear();
   for (const auto& ln : registry) {
     if (!ln) {
       continue;
@@ -19746,6 +21603,9 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
     units.push_back(ln);
     by_ptr.emplace(ln.get(), idx);
     by_exact_name[std::string(ln->get_top_module_name())] = idx;
+    if (!ln->is_template()) {
+      cache.by_name.try_emplace(std::string(ln->get_top_module_name()), ln);
+    }
   }
 
   auto resolve_index = [&](std::string_view name, std::string_view caller_unit) -> std::optional<size_t> {
@@ -19759,6 +21619,59 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
     const auto it = by_ptr.find(ln.get());
     return it == by_ptr.end() ? std::nullopt : std::optional<size_t>{it->second};
   };
+
+  // 3f-fluid VP: the hidden valid ports, where a demand meets a maybe-invalid
+  // value (they add no state, so nothing below depends on them).
+  {
+    // The concrete unit a call lowers to (valid_port_callee), never a template.
+    const auto vp_resolve = [&](std::string_view name, std::string_view caller_unit) -> std::optional<size_t> {
+      if (const auto it = cache.by_name.find(name); it != cache.by_name.end()) {
+        return by_ptr.at(it->second.get());
+      }
+      return resolve_index(name, caller_unit);
+    };
+    auto          vp  = vp_units_of(units, vp_resolve);
+    int64_t       top = -1;
+    if (const auto& want = valid_port_top_name(); !want.empty()) {
+      if (const auto it = by_exact_name.find(want); it != by_exact_name.end()) {
+        top = static_cast<int64_t>(it->second);
+      }
+    }
+    auto                     ports = solve_valid_ports(vp, top);
+    const bool               trace = livehd::diag::enabled("upass.tolg", "valid-ports");
+    std::vector<std::string> stale;
+    for (size_t i = 0; i < units.size(); ++i) {
+      if (trace && units[i]->tolg_valid_summary().has_value() && !units[i]->tolg_valid_summary()->empty()) {
+        livehd::diag::info("upass.tolg", "valid-ports", "io")
+            .msg("'{}': in [{}] out [{}] local {}; facts:\n{}",
+                 units[i]->get_top_module_name(),
+                 absl::StrJoin(ports[i].in, ", "),
+                 absl::StrJoin(ports[i].out, ", "),
+                 ports[i].local_commit ? 1 : 0,
+                 *units[i]->tolg_valid_summary())
+            .emit();
+      }
+      // A body the compile cache restored was built with the ports it persisted;
+      // the cache re-lowers every unit whose ports may move (valid_port_unstable),
+      // so a difference here is a broken invariant: fail closed.
+      auto text = valid_ports_text(ports[i]);
+      if (units[i]->is_graph_restored() && units[i]->tolg_valid_ports().has_value() && *units[i]->tolg_valid_ports() != text) {
+        stale.emplace_back(units[i]->get_top_module_name());
+      }
+      units[i]->set_tolg_valid_ports(std::move(text));
+      if (!ports[i].in.empty() || !ports[i].out.empty() || !ports[i].local_commit) {
+        cache.valid_ports.emplace(units[i].get(), std::move(ports[i]));
+      }
+    }
+    if (!stale.empty()) {
+      livehd::diag::err("upass.tolg", "valid-port-stale-instance", "io")
+          .msg("the hidden valid ports of {} changed, but the compile cache restored {} built with the old ones",
+               absl::StrJoin(stale, ", "),
+               stale.size() == 1 ? "its body" : "their bodies")
+          .hint("a compiler bug: delete the `--workdir` directory (its compile cache) and rebuild")
+          .fatal();
+    }
+  }
 
   std::vector<std::vector<size_t>> edges(units.size());
   std::vector<std::vector<size_t>> clock_reverse(units.size());
@@ -19996,6 +21909,23 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry) {
   cache.registry = &registry;
 }
 
+std::shared_ptr<Lnast> valid_port_callee(std::string_view name, const uPass_tolg::Registry& registry, std::string_view caller) {
+  prepare_registry_abi(registry);
+  const auto& by_name = registry_abi_cache().by_name;
+  if (const auto it = by_name.find(name); it != by_name.end()) {
+    return it->second;
+  }
+  return resolve_callee_lnast(name, registry, caller);
+}
+
+const Valid_ports& valid_ports_of(const Lnast* ln, const uPass_tolg::Registry& registry) {
+  static const Valid_ports none;
+  prepare_registry_abi(registry);
+  const auto& ports = registry_abi_cache().valid_ports;
+  const auto  it    = ports.find(ln);
+  return it == ports.end() ? none : it->second;
+}
+
 void reset_registry_abi(const uPass_tolg::Registry& registry) {
   auto& cache    = registry_abi_cache();
   cache.registry = nullptr;
@@ -20003,6 +21933,7 @@ void reset_registry_abi(const uPass_tolg::Registry& registry) {
   cache.needs_reset.clear();
   cache.activation_capable.clear();
   cache.needs_clear.clear();
+  cache.valid_ports.clear();
   prepare_registry_abi(registry);
 }
 
@@ -20752,6 +22683,49 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
     }
   }
 
+  // 3f-fluid VP: the hidden valid port of each data entry whose valid crosses
+  // the boundary (solve_valid_ports), appended last so no existing port moves.
+  std::vector<std::string> valid_in_ports;
+  std::vector<std::string> valid_out_ports;
+  const auto&              vp = valid_ports_of(lnast.get(), registry);
+  if (!vp.in.empty() || !vp.out.empty()) {
+    absl::flat_hash_map<std::string, bool> taken;  // name -> declared as an input
+    for (const auto* v : {&lnast->io_meta().inputs, &lnast->io_meta().outputs}) {
+      for (const auto& e : *v) {
+        taken.emplace(io_canon_name(e.name), v == &lnast->io_meta().inputs);
+      }
+    }
+    const auto mint = [&](const std::string& entry, bool is_input) {
+      const std::string nm = valid_port_name(entry);
+      if (const auto it = taken.find(nm); it != taken.end()) {
+        livehd::diag::err("upass.tolg", "valid-port-collision", "io")
+            .at(port_decl_span(nm, it->second))
+            .msg("the valid of {} `{}` of '{}' crosses the call boundary on the hidden port `{}`, which clashes with its {} `{}`",
+                 is_input ? "input" : "output",
+                 entry,
+                 mod_name.substr(mod_name.rfind('.') + 1),
+                 nm,
+                 it->second ? "input" : "output",
+                 nm)
+            .hint(std::format("rename `{}` (a name ending in `__valid` is where the hidden valid ports go)", nm))
+            .fatal();
+      }
+      taken.emplace(nm, is_input);
+      if (plan.want(nm, is_input, pid)) {
+        ++pid;
+      }
+      plan.stamp(nm, 1, true);
+    };
+    for (const auto& e : vp.in) {
+      mint(e, true);
+      valid_in_ports.push_back(e);
+    }
+    for (const auto& e : vp.out) {
+      mint(e, false);
+      valid_out_ports.push_back(e);
+    }
+  }
+
   if (const auto before = apply_io_plan(lib, *gio, plan)) {
     check_foreign_instances(lib, *gio, *before, registry);
   }
@@ -20766,10 +22740,169 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
           valid_active,
           clear_name,
           clear_minted,
-          valid_taps};
+          valid_taps,
+          std::move(valid_in_ports),
+          std::move(valid_out_ports),
+          vp.local_commit};
 }
 
 }  // namespace
+
+void uPass_tolg::set_valid_port_top(std::string top) { valid_port_top_name() = std::move(top); }
+
+bool uPass_tolg::may_mint_nil(const Lnast& ln) {
+  // A `wire x = nil` is a forward declaration, not a value: its declaration
+  // and its `nil` stores do not count.
+  absl::flat_hash_set<std::string>            wires;
+  std::function<void(const Lnast&, const Lnast_nid&)> find_wires = [&](const Lnast& t, const Lnast_nid& nid) {
+    if (Lnast_ntype::is_declare(t.get_type(nid))) {
+      const auto c0   = t.get_first_child(nid);
+      const auto c1   = c0.is_invalid() ? c0 : t.get_sibling_next(c0);
+      const auto mode = c1.is_invalid() ? c1 : t.get_sibling_next(c1);
+      if (!mode.is_invalid() && Lnast_ntype::is_const(t.get_type(mode)) && t.get_name(mode) == "wire") {
+        wires.emplace(io_canon_name(t.get_name(c0)));
+      }
+    }
+    for (auto c = t.get_first_child(nid); !c.is_invalid(); c = t.get_sibling_next(c)) {
+      find_wires(t, c);
+    }
+  };
+  find_wires(ln, ln.get_root());
+  for (const auto& s : ln.streamed_lambdas()) {
+    if (s) {
+      find_wires(*s, s->get_root());
+    }
+  }
+  std::function<bool(const Lnast&, const Lnast_nid&)> walk = [&](const Lnast& t, const Lnast_nid& nid) -> bool {
+    const auto ty = t.get_type(nid);
+    if (Lnast_ntype::is_io(ty)) {
+      return false;  // a port's `nil` is its (absent) default, not a value
+    }
+    if ((Lnast_ntype::is_declare(ty) || Lnast_ntype::is_store(ty)) && !wires.empty()) {
+      if (const auto c0 = t.get_first_child(nid); !c0.is_invalid() && wires.contains(io_canon_name(t.get_name(c0)))) {
+        return false;  // a wire's forward declaration
+      }
+    }
+    if (Lnast_ntype::is_const(ty) && t.get_name(nid) == "nil") {
+      return true;
+    }
+    if (Lnast_ntype::is_attr_set(ty)) {
+      const auto c0 = t.get_first_child(nid);
+      const auto c1 = c0.is_invalid() ? c0 : t.get_sibling_next(c0);
+      if (!c1.is_invalid() && t.get_name(c1) == "valid") {
+        return true;
+      }
+    }
+    for (auto c = t.get_first_child(nid); !c.is_invalid(); c = t.get_sibling_next(c)) {
+      if (walk(t, c)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (walk(ln, ln.get_root())) {
+    return true;
+  }
+  return std::ranges::any_of(ln.streamed_lambdas(), [&](const auto& s) { return s && walk(*s, s->get_root()); });
+}
+
+std::vector<size_t> uPass_tolg::valid_port_unstable(const std::vector<Valid_port_bound>& units, std::string_view top) {
+  absl::flat_hash_map<const Lnast*, size_t> by_ptr;
+  absl::flat_hash_map<std::string, size_t>  by_name;
+  Registry                                   registry;
+  for (size_t i = 0; i < units.size(); ++i) {
+    registry.push_back(units[i].ln);
+    if (units[i].ln) {
+      by_ptr.emplace(units[i].ln.get(), i);
+      if (!units[i].ln->is_template()) {
+        by_name.try_emplace(std::string(units[i].ln->get_top_module_name()), i);
+      }
+    }
+  }
+  const auto resolve = [&](std::string_view name, std::string_view caller) -> std::optional<size_t> {
+    if (const auto it = by_name.find(name); it != by_name.end()) {
+      return it->second;
+    }
+    const auto ln = resolve_callee_lnast(name, registry, caller);
+    if (!ln) {
+      return std::nullopt;
+    }
+    const auto it = by_ptr.find(ln.get());
+    return it == by_ptr.end() ? std::nullopt : std::optional<size_t>{it->second};
+  };
+  // Every tree here is compact metadata: its facts are the persisted ones. A
+  // unit with no tree is a placeholder for the units a re-lowered owner may
+  // add (a `comb`/`mod` with no ports, calling what it may call).
+  static const std::vector<Lnast_io_entry> no_inputs;
+  std::vector<Vp_unit>                     lo;
+  lo.reserve(units.size());
+  for (size_t i = 0; i < units.size(); ++i) {
+    if (!units[i].ln) {
+      Vp_unit u;
+      u.kind     = Vp_kind::part;
+      u.check_on = true;
+      u.inputs   = &no_inputs;
+      lo.push_back(std::move(u));
+      continue;
+    }
+    const auto& ln = *units[i].ln;
+    auto        u  = make_vp_unit(ln);
+    if (u.kind != Vp_kind::none) {
+      u.facts = parse_valid_port_facts(ln.tolg_valid_summary().value_or(std::string{}));
+    }
+    u.target.assign(u.facts.calls.size(), -1);
+    for (size_t k = 0; k < u.facts.calls.size(); ++k) {
+      if (const auto c = resolve(u.facts.calls[k], ln.get_top_module_name()); c.has_value() && *c != i) {
+        u.target[k] = static_cast<int64_t>(*c);
+      }
+    }
+    lo.push_back(std::move(u));
+  }
+  int64_t top_i = -1;
+  if (!top.empty()) {
+    if (const auto it = by_name.find(top); it != by_name.end()) {
+      top_i = static_cast<int64_t>(it->second);
+    }
+  }
+  auto hi = lo;
+  for (size_t i = 0; i < units.size(); ++i) {
+    if (!units[i].havoc) {
+      continue;
+    }
+    lo[i].havoc     = 1;
+    hi[i].havoc     = 2;
+    hi[i].havoc_nil = units[i].havoc_nil;
+    hi[i].havoc_calls.assign(hi[i].target.begin(), hi[i].target.end());
+    for (const auto c : units[i].may_call) {
+      if (c < units.size() && c != i) {
+        hi[i].havoc_calls.push_back(static_cast<int64_t>(c));
+      }
+    }
+  }
+  const auto pl = solve_valid_ports(lo, top_i);
+  const auto ph = solve_valid_ports(hi, top_i);
+  std::vector<uint8_t> moved(units.size(), 0);
+  for (size_t i = 0; i < units.size(); ++i) {
+    if (!units[i].ln) {
+      continue;
+    }
+    const auto  tl        = valid_ports_text(pl[i]);
+    const auto& persisted = units[i].ln->tolg_valid_ports();
+    moved[i] = tl != valid_ports_text(ph[i]) || (persisted.has_value() ? *persisted != tl : tl != valid_ports_text(Valid_ports{}));
+  }
+  // A unit whose ports may move re-lowers, and so does every caller binding them.
+  std::vector<size_t> out;
+  for (size_t i = 0; i < units.size(); ++i) {
+    bool redo = moved[i] != 0;
+    for (size_t k = 0; !redo && k < lo[i].target.size(); ++k) {
+      redo = lo[i].target[k] >= 0 && moved[static_cast<size_t>(lo[i].target[k])];
+    }
+    if (redo) {
+      out.push_back(i);
+    }
+  }
+  return out;
+}
 
 // A compiler-minted (`%`-named entity) unit — the comb a `test` block lowers
 // to — is simulation-only: its body holds

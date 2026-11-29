@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages), subtask G (pipe inside fluid, with side task P), subtask H (clock gating and simulation from tokens), the cleanup round CL and the finish round FIN (the fluid chapter's examples as fixtures, one valid chain per conditional pipe call; its internal-output change was withdrawn in review) landed 2026-11-28; the pending subtasks I and J are not implemented. The Pyrope reference was updated the same
+not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages), subtask G (pipe inside fluid, with side task P), subtask H (clock gating and simulation from tokens), the cleanup round CL, the finish round FIN (the fluid chapter's examples as fixtures, one valid chain per conditional pipe call; its internal-output change was withdrawn in review) and subtask VP (the valid across call ports, then internal outputs are not commit points) landed 2026-11-28; the pending subtasks I and J are not implemented. The Pyrope reference was updated the same
 day; its TBD marks now remain only on rules that are not implemented as written (listed in FIN below). Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -166,6 +166,61 @@ valid or a register it owns holds a valid token.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>VP — The valid across call ports, then internal outputs are not commit points (2026-11-28).</strong>
+  All in <code>upass/tolg/upass_tolg.cpp</code> unless noted. (1) <em>Cross-unit valid demand.</em> <code>valid_port_facts</code> reads one
+  post-upass tree by a forward walk in program order (a name redeclared or rewritten starts over, an <code>if</code> merges its arms, a
+  rolled loop's reference body is skipped), field by field: for each sink (an output entry <code>O:</code>, a call argument
+  <code>A:&lt;call&gt;:&lt;key&gt;</code>, the <code>.[valid]</code> reads <code>V</code>, the commit points <code>C</code>: asserts and the values written into a
+  register or memory with a reset value) the endpoints its valid flows from (an input path <code>I:</code>, a call result path
+  <code>R:&lt;call&gt;:&lt;path&gt;</code>, a local nil <code>N</code>); a value read from a register is valid except from an empty register its own lambda
+  reads the valid of; arrays keep none (Q8); a <code>fluid</code> or Verilog unit records only its calls (<code>X</code>). One helper pair
+  (<code>for_each_call_arg</code>, <code>valid_port_arg_input</code>) maps call arguments to callee inputs for the facts, the solver,
+  <code>Tolg::valid_port_args</code> and the call lowering's positional/UFCS rule. <code>solve_valid_ports</code> (run first in
+  <code>prepare_registry_abi</code> over interned ids with worklists, cached in <code>Registry_abi_cache::valid_ports</code>) floods DEMANDED
+  backward (a <code>.[valid]</code> read; a commit point with the check on; a unit's own outputs for its call results where it may be a top;
+  an input only through an output a caller demands) and MAYBE INVALID forward; a builtin call passes its arguments' valids. Kinds
+  (<code>valid_port_kind</code>): a <code>comb</code>/<code>mod</code> may take ports, and so does a rolled loop body (<code>__loop&lt;N&gt;</code>), whose
+  carried value pairs its two valid ports (<code>valid_port_loop_unit</code>: the solver treats the carry as the body calling itself and
+  mints both or neither; <code>lower_rolled_for</code> ties them with a self-edge like the carry); a <code>pipe</code> is a caller whose own ports carry
+  no valid; a <code>fluid</code>/Verilog unit is a caller that does not track valids. A hidden <code>&lt;entry&gt;__valid</code> input or
+  output, one per port ENTRY (a tuple leaf: docs 04-variables keeps a valid per entry), is minted (<code>setup_io_impl</code>, appended last)
+  only where both meet; a declared port of that name is <code>valid-port-collision</code>. With <code>--top</code>
+  (<code>uPass_tolg::set_valid_port_top</code>, <code>lhd/lhd_kernel_compile.cpp</code>) only the units the top reaches count, and only the top's
+  outputs demand its call results as a top. In the callee an input entry with a port reads it (<code>input_port_valid</code>, a tuple root the
+  AND of its entries) and an output entry's port is driven by its own valid (<code>drive_valid_out_ports</code>); in the caller an argument's
+  valid drives the callee's input port (check-only demand, <code>compute_valid_demand</code> <code>extra_chk</code>) and each result field records its
+  output entry's valid (<code>sub_output_valids</code>), AND the B token valid. (2) <em>Internal outputs.</em> An output of a
+  <code>comb</code>/<code>mod</code> is TOP-ONLY (<code>graph_util::lgundef_top_only</code> plus the module's graph name: <code>pass/lnast_llvm</code> keeps the
+  check only when that module is the simulation top, so a child body spliced into its parent drops it), except where the unit commits
+  its outputs itself (<code>Valid_ports::local_commit</code>: a <code>pipe</code>, or a unit a <code>fluid</code>/Verilog unit instantiates). A value
+  handed to a port that carries no valid (a <code>pipe</code>, a Verilog unit, a black box) is a commit point at the call, and a write into a memory with a reset value is one too (<code>collect_mem_store_checks</code>, not during its
+  reset). At the sim top tolg NAMES the hidden inputs (graph attr <code>valid_port_inputs</code>, <code>graph/attrs.hpp</code>);
+  <code>pass/lnast_llvm/lnast_sim.cpp</code> passes them in <code>Sim_objects::valid_tie_inputs</code> and only those read 1, so a declared
+  <code>foo__valid</code> port is data. An output that is invalid whenever it is presented stays the compile error in every context.
+  (3) <em>Compile cache</em> (<code>lhd/lhd_compile_cache.cpp</code>). The facts and the solved ports (<code>Lnast::tolg_valid_summary</code>,
+  <code>tolg_valid_ports</code>) are persisted with the lowered metadata. At restore, <code>uPass_tolg::valid_port_unstable</code> bounds the
+  ports of every unit with every live unit's new body unknown (solved once with no flow and once with every flow of the live units, a
+  nil only where the owner's new tree may mint one (<code>may_mint_nil</code>), calls to anything its owner imports,
+  <code>Result::compile_cache_imports</code>); a restored unit whose ports may move, and every restored caller binding them, runs live too. A
+  restored unit whose solved ports still differ is the fail-closed <code>valid-port-stale-instance</code>. A design with no nil re-lowers only
+  what was edited. <em>Review fixes</em> (2026-11-28, from the VP review): per-entry ports (a field left invalid no longer invalidates its
+  sibling across a port); rolled loop bodies take part (callers, and their ports carry valids, a carry's around the loop); memory writes commit; <code>--top</code> bounds
+  the solve (a dead caller no longer changes the top); explicit tie list instead of name matching; order-sensitive, field-level facts
+  (boom: 7422 hidden bindings, most on the replicas of rolled loop instances, 338 of them tied to 1 -- a first trip's carried
+  valid --, and no specialization added; the review measured 7765, 971 and 3 more specializations); solver on interned ids
+  (boom <code>lnast.tolg</code> 0.75 s next to <code>pass.upass</code> 2.5 s on a loaded machine, was 4.2 s); cache invalidation by bounds (the sibling case is warm == cold, an argument swap with no
+  nil re-lowers only the caller); the declarations moved beside their own comments. <em>lhdsuite</em>: not re-measured after the review
+  fixes beyond boom4 compiling (see the list above for the earlier numbers). Tests: <code>sim/valid_port_comb_input</code>,
+  <code>sim/valid_port_output</code>, <code>sim/valid_port_tuple_field</code> (per-entry valids in both directions),
+  <code>sim/valid_port_loop_caller</code> (a loop body as caller), <code>sim/valid_port_user_name</code> (a declared <code>foo__valid</code> input),
+  <code>errors/invalid_read_dead_caller</code>, <code>errors/valid_port_collision</code>, <code>lhd/tests:sim_warn_undefined_invalid</code>
+  (<code>invalid_read_hier</code>, <code>invalid_read_inner_top</code>, <code>invalid_read_bundle</code>, and the review cases
+  <code>invalid_read_through_port</code>, <code>invalid_read_loop_call</code>, <code>invalid_read_into_loop</code>, <code>invalid_read_mem_write</code>),
+  <code>lhd/tests:lhd_compile_cache_valid_port_test</code> (caller-side and callee-side edits, the sibling case, the no-nil case),
+  <code>lhd/tests:valid_port_top_test</code>, <code>pyrope/invalid_check_internal_output</code>, <code>graph:attr_carry_test</code>. The fixture
+  <code>errors/invalid_read_through_hier</code> was dropped (it repeated <code>errors/invalid_internal_output_never_valid</code>). Deviations: the
+  empty-register rule is per lambda (see Semantic cleanups); the compile-time proof does not see through a port (only a constant callee
+  valid folds), so a guarded consumer keeps one run-time check per committed output (it never fires); the formal half is still TBD (as in C).</li>
 <li><strong>FIN — Finish round: the fluid chapter's examples, one valid chain per token, internal output checks (withdrawn) (2026-11-28).</strong>
   (15) <em>Internal outputs: tried, then withdrawn in review.</em> The round first dropped the output commit points of every unit
   another unit instantiates (docs 04-variables then made only a top-level output one), so a valid-qualified output bundle (boom4
@@ -175,7 +230,8 @@ valid or a register it owns holds a valid token.</p>
   counted as instantiated was decided over the whole registry (a dead caller, or another file, turned off a unit's own
   <code>test</code> and <code>--top</code> check). Back to C: every output is a commit point; the
   <code>Registry_abi_cache::instantiated</code> fact and <code>unit_is_instantiated</code> are removed. Moving the check to the consumer
-  needs the valid to cross the port (15-tbd, the hidden valid port per output with its cross-unit demand pass and cache key): pending.
+  needs the valid to cross the port (15-tbd, the hidden valid port per output with its cross-unit demand pass and cache key): pending
+  then; landed with VP (above).
   The <code>IssueSlot*</code> marks stay (no lhdsuite edit). Tests: <code>errors/invalid_internal_output_never_valid</code> (a provably invalid
   internal output is the compile error again), <code>lhd/tests/sim_warn_undefined</code> <code>invalid_read_hier</code> (an invalid internal
   output fails the test at its own site), <code>pyrope/invalid_check_internal_output</code> (both internal outputs keep their check,
@@ -967,6 +1023,41 @@ valid or a register it owns holds a valid token.</p>
 <p>Changes to existing Pyrope semantics made while integrating the fluid rules (owner permission 2026-11-28). Each is
 also in the Pyrope reference and has a test.</p>
 <ul>
+<li><strong>VP: only a top-level output is an invalid-read commit point.</strong> The valid of an instantiated <code>comb</code>/<code>mod</code> output
+  crosses the call port, so its consumer checks it where it commits it; the unit's own output check fires only where it is the top of a
+  simulation (a test driving it directly). A valid-qualified output bundle needs no <code>0sb?</code> guard and no
+  <code>validcheck=false</code>. An output invalid whenever it is presented is still the compile error in every context. A unit whose ports
+  carry no valid (a <code>pipe</code>) or that a <code>fluid</code>/Verilog unit instantiates keeps its outputs as its own
+  commit points. Docs 04-variables "Reading an invalid value". Tests: <code>lhd/tests:sim_warn_undefined_invalid</code>,
+  <code>sim/valid_port_output</code>, <code>errors/invalid_read_dead_caller</code>.</li>
+<li><strong>VP review: a tuple port keeps a valid per entry.</strong> The VP draft shared one valid per port root, so a field left invalid
+  made a valid sibling read through the call invalid (a false simulation error, a regression for inputs). Each entry now takes its own
+  <code>&lt;entry&gt;__valid</code>, as docs 04-variables keeps a valid per tuple entry (decision Q7's shared valid is for a whole-tuple write
+  into an empty register, which still drives every entry from the one valid). Test: <code>sim/valid_port_tuple_field</code>.</li>
+<li><strong>VP review: a write into a memory with a reset value is a commit point.</strong> Docs 04-variables listed it, but it was TBD;
+  with internal outputs no longer commit points, a child's invalid output written into a memory went unchecked. It commits where its
+  path holds and the memory is not being reset (as a register write). Test: <code>invalid_read_mem_write</code> in
+  <code>lhd/tests:sim_warn_undefined_invalid</code>.</li>
+<li><strong>VP review: a value handed to a call port that carries no valid is a commit point.</strong> An input of a <code>pipe</code>, of a
+  unit read from Verilog or of a black box consumes what it is handed as valid, so the hand-off is where an invalid value commits.
+  Docs 04-variables.</li>
+<li><strong>VP review: a rolled loop body's ports carry valids.</strong> The runner lifts a <code>for</code> into its own unit only when no local
+  <code>nil</code> reaches its boundary, but a value that is invalid across a call port still could, and the body read it as valid (a lost
+  check, and a <code>.[valid]</code> read of a lane's argument inside the body read 1). The body is now an instance like any other: a hidden
+  valid on an argument, on a result, and on both sides of a carried value's loop edge. Docs 04-variables. Tests:
+  <code>sim/valid_port_loop_caller</code>, <code>invalid_read_loop_call</code> and <code>invalid_read_into_loop</code> in
+  <code>lhd/tests:sim_warn_undefined_invalid</code>.</li>
+<li><strong>VP review: with <code>--top</code>, only the units the top reaches decide the hidden valid ports.</strong> A caller the top never
+  reaches (a dead wrapper, another file) gave the top a hidden input that the emitted Verilog then read undriven. Without <code>--top</code>
+  (a library compile, a simulation) every unit counts. Docs 04-variables. Test: <code>lhd/tests:valid_port_top_test</code>.</li>
+<li><strong>VP: an empty register's valid is hardware only where its own lambda reads it.</strong> R5's "read" is per lambda: a value
+  read from an empty register no <code>.[valid]</code> read of its lambda reaches (directly or through a copy or an operator) counts as
+  valid, also across a call port, so a callee that reads <code>x.[valid]</code> or a caller that reads <code>r.[valid]</code> of a result
+  never adds a valid flop (and its reset) on the other side of the port; a design's state follows from its own lambdas.
+  Docs 04-variables "Registers and valid". Test: <code>sim/valid_port_comb_input</code> (<code>blind</code>).</li>
+<li><strong>VP: <code>validcheck=false</code> silences the lambda's own commit points, not its consumers'.</strong> A valid that crosses a
+  call port is computed in such a lambda as anywhere else (the consumer checks it). Docs 04b-attributes "validcheck". (lhdsuite
+  boom4 keeps its <code>IssueSlot*</code> marks and still simulates: the consumers' checks never fire.)</li>
 <li><strong>FIN (withdrawn in review): every output stays an invalid-read commit point.</strong> The round first made only a
   top-level output one, but the valid does not cross a call port yet, so the consumer read an internal output as valid and the check
   was lost rather than moved. Docs 04-variables now says so (TBD until the valid crosses the port); a valid-qualified output bundle
@@ -1353,6 +1444,8 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
   keep an explicit <code>Clock(clock_pin=…, enable=…)</code>.</li>
   <li>Check first: on 2026-11-27 the minion Pyrope tree did not compile (<code>clock-ambiguous</code> in
   <code>vpu_lane</code>).</li>
+  <li>2026-11-28: <code>minion/pyrope2</code> compiles and simulates, and the TXFMA lane clock follows the FMA's tokens
+  (S9a under landed). Left: the FMA as a <code>pipe</code> (blockers listed in S9a).</li>
   </ul></li>
 <li><strong>S10 — Opt-out on the direct-translation trees (needs C).</strong>
   <ul>
@@ -1376,6 +1469,66 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
 </ul>
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>S9a — minion/pyrope2 compiles and simulates; the TXFMA lane clock follows the tokens (2026-11-28, uncommitted).</strong>
+  <ul>
+  <li>Compile. <code>minion/pyrope2</code> predated several rules. Source fixes:
+  <code>intpipe_csr_pmu_read_interface.prp</code> types <code>read_addr</code> (<code>concat-untyped-lane</code>);
+  <code>txfma_e1.prp</code> types <code>eprod_lo</code>/<code>eprod_hi</code> as <code>U10</code> (<code>bitnot-untyped</code>);
+  <code>vpu_lane.prp</code> registers name <code>clock_pin=`clock`</code> (<code>clock-ambiguous</code>, the edit 37fa572 made in
+  <code>minion/pyrope</code>); <code>minion_top.prp</code> binds <code>reset</code> to a Bool (<code>reset-bind-int</code>).
+  Workarounds for the compiler problems below: <code>minion_dcache_replay_queue.prp</code> splits the ready-info loop in two
+  (the fill-error check reads the stored accepted bits, which the first loop never changes), spells the AMO commands as a
+  <code>comptime</code> tuple instead of a nested <code>comb</code>, and starts <code>rq_conflict_matrix_d</code> at 0 (every row is
+  written); <code>vpu_ctrl.prp</code> builds <code>store_data</code> lane by lane and starts the two lane arrays at 0;
+  <code>txfma_4_2_compressor_array</code> is a <code>comb</code> and the first <code>txfma_wallace1</code> level is four explicit calls.</li>
+  <li>Simulate. With the bench driver (<code>minion_prog_tb.prp</code>, 100k cycles, frozen lhd) <code>minion/pyrope</code> and
+  <code>minion/pyrope2</code> both print <code>retired=41321 last_pc=1032</code>, so pyrope2 matches without restructuring.
+  <code>vpu_top_tb</code> and <code>tensora_rf_tb</code> pass on pyrope2. Setup with no cache (<code>lhd.incremental=false</code>): 7.3 s for pyrope
+  and 22.6 s for pyrope2. Best of 3 <code>lhd_simrt</code> runs: 595 ms for pyrope, 630 ms for pyrope2, 633 ms after the S9 edit.</li>
+  <li>S9 part. <code>txfma_top</code> gains the output <code>active</code>, the OR of the stage valids
+  <code>ctrl_valid_f0..f6</code> (every register of the unit loads only under one of them or <code>in_valid</code>);
+  <code>vpu_txfma_trans_top</code> forwards it. <code>vpu_lane</code> drops <code>txfma_clock_valid_delay</code> (the 7-bit shift register, its
+  mux, the <code>ex_txfma_clock_valid</code> port, its 8 bindings in <code>vpu_top</code> and the <code>vpu_ctrl</code> output) and clocks the FMA
+  with <code>Clock(clock_pin=`clock`, enable=ex_txfma_valid == 1 or txfma_active or chicken_bit_vpulane == 1)</code>. The enable is this
+  lane's own token, no longer the any-lane <code>clock_valid</code>, or a token in flight. The 13 <code>prim_clk_gate</code> instances of
+  <code>txfmafrac_top</code> become <code>Clock(clock_pin=txfma_clk, enable=…)</code> values on the same stage valids.</li>
+  <li>Checked with a random driver (scratch <code>/private/tmp/claude-501/-Users-renau-projs-livehd/d53b6736-0f2d-4ac4-94eb-7307c8c66079/scratchpad/mp2/txfma_rand_tb.prp</code>, <code>fma_lane_tb.prp</code>,
+  <code>fma_lane_old.prp</code>, <code>fma_lane_new.prp</code>). It runs 8000 cycles with 968 tokens of random command, dtype, rounding mode and
+  operands, and checksums the outputs L = 1..12 cycles after each token. The checksums are identical for the
+  <code>minion/pyrope</code> <code>txfma_top</code> and for the pyrope2 one before and after, and for a lane wrapper with the old
+  7-cycle gate and with the token gate. A gate without <code>active</code> changes every checksum, so the test does see the
+  gating. Synthesis (<code>lhd synth</code> of the wrapper, asap7, timing off): 15864 to 15781 gates, area 1657.6 to 1655.0;
+  no ICG, since asap7 marks every ICG <code>dont_use</code>.</li>
+  <li>Not done: the FMA as a <code>pipe</code>. <code>trans_coefficients</code> come into the middle of the pipeline from the separate trans-ROM
+  pipeline, but a pipe takes every input at cycle 0. The control, exponent and fraction units are cross-coupled through
+  forward <code>wire</code>s. The stage registers live in seven f-modules on per-group clocks, and the operand and multiplier
+  groups are narrower than the token (<code>if use_mul { stage… }</code>). The lane gate is H's idle rule written by hand: H has no
+  instance-level "busy" (a clock enable for an instance from its tokens in flight), so the OR stays in the source.</li>
+  <li>Compiler problems (frozen lhd, repros in <code>/private/tmp/claude-501/-Users-renau-projs-livehd/d53b6736-0f2d-4ac4-94eb-7307c8c66079/scratchpad/mp2/repros/</code>):
+  (a) <code>repro_two_arrays_one_loop.prp</code>: two arrays written in one loop and one of them written again at a runtime index
+  is <code>upass.tolg: internal — memory 'd' lowered 0 write sites but the pre-scan counted 1</code>;
+  (b) <code>repro_nil_array_whole_read.prp</code>: <code>mut d:[2]U32 = nil</code> with every lane written, then <code>d#[..]</code> (or
+  <code>q = d</code>), is <code>invalid-read</code> "never valid";
+  (c) <code>repro_array_0sbq_init.prp</code>: <code>mut d:[2]U32 = 0sb?</code> is "array element <code>d.0</code> (value 0sb?) does not fit its
+  declared range";
+  (d) <code>vpu_ctrl_array_whole_read/</code> (<code>lhd compile vpu_ctrl.prp --top vpu_ctrl</code>):
+  <code>mut zz:[2]U8 = 0; zz[1] = id_core_inst_bits#[0..&lt;8]; f2_core_ctrl.store_data = zz#[..]</code> is <code>invalid-read</code>
+  "never valid" inside <code>vpu_ctrl</code>; a standalone module with the same lines compiles, and line ddmin could not shrink the unit;
+  (e) <code>nested_comb_in_loop.prp</code> + <code>_tb</code>: a <code>comb</code> that calls another <code>comb</code>, called inside a loop, makes
+  <code>lhd sim</code> refuse with "module call inside a compact-loop body (inline it first)". A loop calling a stateless
+  <code>mod</code> does the same (<code>txfma_wallace1</code>), although docs 05b say every loop unrolls semantically;
+  (f) <code>sim_nil_regarray_whole_copy.prp</code> + <code>_tb</code>: <code>mut d:[8]U8 = q</code> (a whole copy of a reg array, with or without a
+  reset) with every lane rewritten in a loop makes <code>lhd sim</code> fail with "read of undefined 'q'";
+  (g) that <code>lhd sim</code> error names the first module it skipped ("call to unknown module
+  'minion_dcache_replay_queue…'") but gives the reason of another one (<code>txfma_wallace1</code>);
+  (h) <code>bool_array_read_type.prp</code>: <code>o:Bool</code> assigned <code>q[0]</code> of a <code>[N]Bool</code> register array is "cannot assign
+  integer value to <code>o</code>";
+  (i) speed: pyrope2 has half the LGraph nodes of pyrope (79k vs 173k) but in 363 graphs instead of 141 (20k skeleton nodes vs 2.5k),
+  and its LGraph passes take 10 to 30 times longer (aegraph 2.9 s vs 0.1 s, bitwidth 2.1 vs 0.1, specialize 4.2 vs 0.8).</li>
+  <li>Bench: <code>bench/defs.bzl</code> turns the minion <code>pyrope2</code> knob on (<code>minion_compile_pyrope2</code>,
+  <code>minion_sim_pyrope2</code>, same gates and cycles as <code>minion_sim_pyrope</code>). <code>minion/BUILD</code>'s
+  <code>pyrope2</code>/<code>pyrope2_top</code> filegroups drop <code>allow_empty</code>. Not run through bazel, because livehd is being rebuilt.</li>
+  </ul></li>
 <li><strong>S3 — Rocket: implicit <code>Clear</code> (2026-11-28).</strong>
   <code>rocket/pyrope2/BranchPredictor.prp</code>: <code>BranchPredictor</code>, <code>history</code> and
   <code>returnStack</code> declare <code>clear:Clear</code> (same name, so the ports keep their names); the children are

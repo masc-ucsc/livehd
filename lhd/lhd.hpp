@@ -433,6 +433,9 @@ struct Result {
   std::vector<std::pair<std::string, std::string>> compile_cache_unit_keys;
   std::vector<std::pair<std::string, uint64_t>>    compile_cache_unit_interfaces;  // source interface hash per unit
   std::vector<std::string>                         compile_cache_clean_units;
+  // 3f-fluid VP: each source unit and the source units it imports (a re-lowered
+  // unit may call any of them: lhd_compile_cache valid-port bounds).
+  std::vector<std::pair<std::string, std::vector<std::string>>> compile_cache_imports;
   std::vector<std::string>                         compile_cache_restored_graphs;
   // Clean final graph bodies to overlay after a diagnostic-carrying partial
   // restore is refused and the complete pipeline runs live.

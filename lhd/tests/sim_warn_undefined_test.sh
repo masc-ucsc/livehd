@@ -89,14 +89,27 @@ be=sim
     # read apart from failed asserts.
     grep -q '"prp_file":"[^"]*invalid_read.prp","line":8,"invalid_reads":1' "$W/i$be/sim/sim_tests.json" ||
       { cat "$W/i$be/sim/sim_tests.json"; fail "$be: the result JSON must name the invalid-read site"; }
-    # An instantiated unit's output stays a commit point (its valid does not
-    # cross the call port yet, so its consumer could not check it).
+    # 3f-fluid VP: an instantiated unit's output valid crosses the call port, so
+    # the invalid value is reported where the consumer commits it (the top-level
+    # output), not inside the instance (whose own check is top-only).
     if "$LHD" sim "$D/invalid_read_hier.prp" --workdir "$W/h$be" >"$W/h$be.out" 2>"$W/h$be.err"; then
-      cat "$W/h$be.err"; fail "$be: invalid_read_hier.prp must fail (an internal output is still checked)"
+      cat "$W/h$be.err"; fail "$be: invalid_read_hier.prp must fail (the consumer checks the internal output)"
     fi
-    grep -q 'invalid read (output .data.) at .*invalid_read_hier.prp:9 (cycle 2)' "$W/h$be.err" ||
-      { cat "$W/h$be.err"; fail "$be: invalid-read site at the internal output"; }
-    grep -q 'invalid_checks:1' "$W/h$be.out" || { cat "$W/h$be.out"; fail "$be: expected invalid_checks:1 for the internal output"; }
+    grep 'lhd sim: error:' "$W/h$be.err" >"$W/h$be.e" || true
+    [ "$(wc -l <"$W/h$be.e")" -eq 1 ] || { cat "$W/h$be.err"; fail "$be: expected 1 invalid-read error through the hierarchy"; }
+    grep -q 'invalid read (output .o.) at .*invalid_read_hier.prp:13 (cycle 2)' "$W/h$be.e" ||
+      { cat "$W/h$be.e"; fail "$be: invalid-read site at the consumer's output"; }
+    grep -q 'invalid_checks:1' "$W/h$be.out" || { cat "$W/h$be.out"; fail "$be: expected invalid_checks:1 (the instance's check is top-only)"; }
+    # A test that drives the unit directly still checks it (its top-only check).
+    if "$LHD" sim "$D/invalid_read_inner_top.prp" --workdir "$W/t$be" >"$W/t$be.out" 2>"$W/t$be.err"; then
+      cat "$W/t$be.err"; fail "$be: invalid_read_inner_top.prp must fail (the unit is the top of this test)"
+    fi
+    grep -q 'invalid read (output .data.) at .*invalid_read_inner_top.prp:8 (cycle 2)' "$W/t$be.err" ||
+      { cat "$W/t$be.err"; fail "$be: invalid-read site at the directly driven unit"; }
+    # A valid-qualified bundle needs no guard: its residual check never fires.
+    "$LHD" sim "$D/invalid_read_bundle.prp" --workdir "$W/b$be" >"$W/b$be.out" 2>"$W/b$be.err" ||
+      { cat "$W/b$be.err" "$W/b$be.out"; fail "$be: invalid_read_bundle.prp must pass"; }
+    ! grep -q 'lhd sim: error:' "$W/b$be.err" || { cat "$W/b$be.err"; fail "$be: the guarded bundle reported an invalid read"; }
     # The loop keeps the carried value's valid (the loop is not rolled), so the
     # write after it is still checked.
     if "$LHD" sim "$D/invalid_read_loop.prp" --workdir "$W/l$be" >"$W/l$be.out" 2>"$W/l$be.err"; then
@@ -105,6 +118,26 @@ be=sim
     grep -q 'invalid read (value written into .total.) at .*invalid_read_loop.prp:10 (cycle 3)' "$W/l$be.err" ||
       { cat "$W/l$be.err"; fail "$be: invalid-read site after a loop"; }
     grep -q 'invalid_checks:1' "$W/l$be.out" || { cat "$W/l$be.out"; fail "$be: expected invalid_checks:1 after a loop"; }
+    # 3f-fluid VP review: commit points the valid crossing a port must still
+    # reach. Each case fails at exactly one site.
+    expect_invalid() {  # <fixture> <grep pattern of the one error>
+      if "$LHD" sim "$D/$1.prp" --workdir "$W/x$1" >"$W/x$1.out" 2>"$W/x$1.err"; then
+        cat "$W/x$1.err"; fail "$be: $1.prp must fail"
+      fi
+      grep 'lhd sim: error:' "$W/x$1.err" >"$W/x$1.e" || true
+      [ "$(wc -l <"$W/x$1.e")" -eq 1 ] || { cat "$W/x$1.err"; fail "$be: expected 1 invalid-read error in $1"; }
+      grep -q "$2" "$W/x$1.e" || { cat "$W/x$1.e"; fail "$be: invalid-read site in $1"; }
+    }
+    # A nil crossing a comb's input and output port, committed into a register.
+    expect_invalid invalid_read_through_port 'invalid read (value written into .r.) at .*invalid_read_through_port.prp:10 (cycle 2)'
+    # A rolled loop body is a caller, and its carried value's valid rides beside
+    # it: the lane's nil crosses into the callee and back, and out of the loop.
+    expect_invalid invalid_read_loop_call 'invalid read (output .q.) at .*invalid_read_loop_call.prp:15 (cycle 3)'
+    # A value that may be invalid across a port enters a rolled loop body on a
+    # hidden valid and leaves it on the carried value's.
+    expect_invalid invalid_read_into_loop 'invalid read (value written into .r.) at .*invalid_read_into_loop.prp:16 (cycle 1)'
+    # A write into a memory with a reset value commits (not during its reset).
+    expect_invalid invalid_read_mem_write 'invalid read (value written into .mem.) at .*invalid_read_mem_write.prp:12 (cycle 1)'
     "$LHD" sim "$D/invalid_read.prp" --set sim.warn_undefined=false --workdir "$W/i$be" >/dev/null 2>"$W/i$be.off.err" ||
       { cat "$W/i$be.off.err"; fail "$be: sim.warn_undefined=false must silence the invalid-read error"; }
     ! grep -q 'lhd sim: error:' "$W/i$be.off.err" || { cat "$W/i$be.off.err"; fail "$be: sim.warn_undefined=false still reports"; }

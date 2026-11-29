@@ -45,8 +45,10 @@ void compile_cache_materialize_sources(Result& res, Eprp_var& var, const std::ve
 enum class Graph_restore { miss, partial, complete };
 
 // A partial restore supplies the complete mixed forest for live lowering.
+// `top`: the compile's --top (empty or "-auto-top": none), which bounds the
+// hidden valid ports the same way tolg solves them.
 Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std::string& lib_path,
-                                           const std::vector<Compile_source>* deferred);
+                                           const std::vector<Compile_source>* deferred, std::string_view top = {});
 // After a warning-carrying partial restore runs the full pipeline live, replace
 // clean definitions with their validated cached final bodies. This retains the
 // live diagnostic stream while keeping unchanged graph presentation H5-exact.

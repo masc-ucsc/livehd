@@ -225,6 +225,21 @@ sh_test(
     data = ["//lhd"],
 )
 
+# 3f-fluid VP: a hidden `<root>__valid` port depends on the callers' demand and
+# the callee's body, so an edit on either side must re-lower the other side.
+sh_test(
+    name = "lhd_compile_cache_valid_port_test",
+    srcs = ["lhd_compile_cache_valid_port_test.sh"],
+    data = ["//lhd"],
+)
+
+# 3f-fluid VP: a caller the --top never reaches does not change the top's ports.
+sh_test(
+    name = "valid_port_top_test",
+    srcs = ["valid_port_top_test.sh"],
+    data = ["//lhd"],
+)
+
 # A dirty caller can re-enter an unchanged mod whose generic GraphIO was
 # retired after constant specialization in the cached generation.
 sh_test(

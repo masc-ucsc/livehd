@@ -2372,7 +2372,8 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
         bail("fcall shape");
       }
       if (constexpr std::string_view prefix = livehd::graph_util::lgundef_name_prefix;
-          nm(c[1]) == livehd::graph_util::lgundef_module_name && !lib_.contains(std::string(livehd::graph_util::lgundef_module_name))) {
+          nm(c[1]) == livehd::graph_util::lgundef_module_name
+          && !lib_.contains(std::string(livehd::graph_util::lgundef_module_name))) {
         // A sim.warn_undefined marker (pass.lg2lnast, `lhd sim` only): `cond` is true while the access it
         // guards stays defined, the path condition already folded in; the name is "<prefix><what>\x1f<loc>".
         if (c.size() != 3 || ty(c[2]) != NT::Lnast_ntype_store || kids(c[2]).size() != 2) {
@@ -2382,10 +2383,27 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
         if (text.starts_with(prefix)) {
           text.erase(0, prefix.size());
         }
-        const auto sep   = text.find('\x1f');
+        const auto  sep   = text.find('\x1f');
         std::string what  = sep == std::string::npos ? std::string{"undefined value"} : text.substr(0, sep);
         std::string where = sep == std::string::npos ? text : text.substr(sep + 1);
-        const V     cond  = operand(kids(c[2])[1], env);
+        if (what.starts_with(livehd::graph_util::lgundef_top_only)) {
+          // 3f-fluid VP: an output commit point checks only at the top; inside an
+          // instance the consumer checks the valid that crossed the port. The
+          // marker names its module ("@top <module> invalid read (…)"): an
+          // instance body spliced into its parent keeps its own name (a
+          // specialization of the top is `<top>__…`).
+          what.erase(0, livehd::graph_util::lgundef_top_only.size());
+          const auto sp     = what.find(' ');
+          const auto module = what.substr(0, sp);
+          const auto top    = top_ln_->get_top_module_name();
+          if (ln_ != top_ln_ || sp == std::string::npos
+              || !(top == module
+                   || (top.size() > module.size() + 2 && top.starts_with(module) && top.substr(module.size(), 2) == "__"))) {
+            break;
+          }
+          what.erase(0, sp + 1);
+        }
+        const V cond = operand(kids(c[2])[1], env);
         undefined_at(k_->binary(Op::eq, cond, k_->constant(1, 0, true), 1, true), what, std::move(where), true);
         break;
       }
@@ -4968,6 +4986,12 @@ Result Gen::run(const Sim_objects& out) {
     Env top_in;
     for (const auto& f : top_->in) {
       top_in[f.name] = top_->clocks.contains(f.name) ? tape.clock() : tape.input(f.word, f.bits, !f.sign);
+      // 3f-fluid VP: a hidden `<entry>__valid` input (the valid that crosses a
+      // call port when the unit is instantiated; tolg names them, never the
+      // spelling) reads 1 at the top: the testbench drives valid values.
+      if (std::ranges::find(out.valid_tie_inputs, f.name) != out.valid_tie_inputs.end()) {
+        top_in[f.name] = tape.constant(1, f.bits, true);
+      }
     }
     cur_.assign(regs_.size(), V{});
     held_.assign(regs_.size(), V{});

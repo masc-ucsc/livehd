@@ -106,6 +106,34 @@ struct uPass_tolg {
   // performed safely while calls are lowered in arbitrary definition order.
   static void gate_activation_clocks(const std::vector<std::shared_ptr<hhds::Graph>>& graphs);
 
+  // 3f-fluid VP: the hidden `<entry>__valid` ports (the valid that crosses a
+  // call port) are solved over the whole registry. With a named top (`--top`),
+  // only the units it reaches count, so a dead caller cannot change a unit's
+  // interface; empty for a library compile or a simulation (any unit may be a
+  // top). Call before detect_lg_collisions.
+  static void set_valid_port_top(std::string top);
+
+  // 3f-fluid VP, for the compile cache. Whether a (pre-upass) tree can mint a
+  // `nil` at all: a `nil` literal or an explicit valid write.
+  static bool may_mint_nil(const Lnast& ln);
+  // One unit of the PREVIOUS generation (its compact metadata tree, which holds
+  // its persisted valid-port facts and ports) for valid_port_unstable. `havoc`:
+  // the unit is re-lowered and its new body is unknown; then `havoc_nil` says
+  // whether it may mint a `nil` (may_mint_nil) and `may_call` lists the units
+  // (indexes) it may call besides the ones it called before.
+  struct Valid_port_bound {
+    std::shared_ptr<Lnast> ln;
+    bool                   havoc     = false;
+    bool                   havoc_nil = false;
+    std::vector<size_t>    may_call;
+  };
+  // The units (indexes) that must re-lower because their hidden valid ports, or
+  // where their outputs commit, may differ from the persisted ones once the
+  // havoc units change (the ports are bounded below and above by solving with
+  // no and with every flow of the havoc units), plus every unit that calls one
+  // of those. `top`: the resolved top name, as set_valid_port_top.
+  static std::vector<size_t> valid_port_unstable(const std::vector<Valid_port_bound>& units, std::string_view top);
+
   // Phase 2 — build the body graph. `reset_style` is the elaboration
   // flag (`upass.reset_style=sync|async`, default sync — target-dependent,
   // FPGA-typical): it decides whether implicit-reset flops tie their `async`

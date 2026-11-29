@@ -1,0 +1,23 @@
+// 3f-fluid VP: a valid-qualified output bundle (boom4 `IssueSlot*`) needs no
+// `0sb?` guard and no `validcheck=false`: the payload's valid crosses the
+// call port and the consumer commits the payload only under the bundle's own
+// valid. The one residual check (at `o`, which the prover cannot see through
+// the port) never fires.
+mod entry(clk:Clock, rst:Reset, go:U1, x:U8, drop:U1) -> (data:U8@[], busy:U1@[], valid:U1@[]) {
+  reg t:(a:U8, f:U1) = nil
+  const live = t.[valid]
+  if go != 0 { t = (a=x, f=x#[0..+1]) } elif drop != 0 { t = nil }
+  data = t.a
+  busy = U1(live and t.f != 0)
+  valid = U1(live)
+}
+
+pub mod invalid_read_bundle(clk:Clock, rst:Reset, go:U1, x:U8, drop:U1) -> (o:U8@[]) {
+  const e = entry(clk, rst, go, x, drop)
+  o = if e.valid != 0 { e.data } else { 0 }
+}
+
+test invalid_read_bundle.run {
+  mut d = invalid_read_bundle
+  tick 20 { d.rst = clock < 2; d.go = U1(clock % 4 == 1); d.x = clock; d.drop = U1(clock % 4 == 3); step }
+}

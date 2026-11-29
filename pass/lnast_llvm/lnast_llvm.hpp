@@ -106,6 +106,9 @@ struct Sim_objects {
   // stay in the catalog but are never updated, so it is only for runs that observe outputs (no VCD, probe or query).
   bool        prune_dead     = false;
   std::vector<std::string> observed_cells;
+  // 3f-fluid VP: the top's hidden `<entry>__valid` inputs (graph attr
+  // valid_port_inputs): the testbench drives valid values, so they read 1.
+  std::vector<std::string> valid_tie_inputs;
 };
 Result generate_sim(const Lnast& ln, const std::vector<std::shared_ptr<Lnast>>& lib, const Sim_objects& out);
 

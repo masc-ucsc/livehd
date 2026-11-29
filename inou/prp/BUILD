@@ -291,6 +291,9 @@ _ERR_MERGED = {
         "invalid_into_reset_reg",
         "invalid_into_reset_reg_path",
         "invalid_output_never_valid",
+        # 3f-fluid VP: a provably invalid output stays the compile error with
+        # its valid crossing the port, also beside a dead caller.
+        "invalid_read_dead_caller",
     ],
     "valid-write": [
         "valid_write_const",

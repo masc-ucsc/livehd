@@ -1,0 +1,23 @@
+// 3f-fluid VP: a test that drives a unit directly still checks its outputs.
+// `inner` is also instantiated by `outer`, so its output takes a hidden
+// valid and its own check is a top-only one: here `inner` IS the top, so the
+// check fires at its output when `go` drops on cycle 2.
+pub mod inner(go:Bool, x:U8) -> (data:U8@[0]) {
+  mut v:U8 = nil
+  if go { v = x }
+  data = v
+}
+
+pub mod outer(go:Bool, x:U8) -> (o:U8@[0]) {
+  const i = inner(go, x)
+  o = if go { i.data } else { 0 }
+}
+
+test inner.go_drops {
+  mut d = inner
+  tick 5 {
+    d.go = clock != 2
+    d.x  = 7
+    step
+  }
+}

@@ -65,6 +65,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::placement_rc).set(std::string{"physical_rc_blob"});
   livehd::graph_util::Placement_block::set(src, std::string{"region:7"});
   src.attr(la::simulation_init).set(std::string{"simulation_init_blob"});
+  src.attr(la::valid_port_inputs).set(std::string{"x__valid"});
   src.attr(la::proven).set(uint32_t{3});
   src.attr(la::runtime_check).set(uint32_t{5});
   src.attr(la::mem_address_proven).set(uint32_t{1});
@@ -85,7 +86,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   src.attr(la::stage_tokens).set(uint8_t{1});
   src.attr(la::physical_open_inputs).set(std::vector<std::string>{"A", "B2"});
   gu::set_match(src, 9);  // the NODE overload of the dual-role `match`
-  static_assert(kNodeTagsStamped == 41, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
+  static_assert(kNodeTagsStamped == 42, "a node-kind tag was added to LIVEHD_FOR_EACH_ATTR_TAG: stamp and check it here");
 
   gu::carry_node_attrs(src, dst);
 
@@ -111,6 +112,7 @@ TEST(AttrCarry, EveryNodeAttributeSurvivesARebuild) {
   EXPECT_EQ(dst.attr(la::placement_rc).get(), "physical_rc_blob");
   EXPECT_EQ(livehd::graph_util::Placement_block::text(dst), "region:7");
   EXPECT_EQ(dst.attr(la::simulation_init).get(), "simulation_init_blob");
+  EXPECT_EQ(dst.attr(la::valid_port_inputs).get(), "x__valid");
   EXPECT_EQ(dst.attr(la::proven).get(), 3u);
   EXPECT_EQ(dst.attr(la::runtime_check).get(), 5u);
   EXPECT_EQ(dst.attr(la::mem_address_proven).get(), 1u);
