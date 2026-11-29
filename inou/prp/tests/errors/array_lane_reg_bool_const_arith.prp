@@ -1,0 +1,13 @@
+/*
+:name: array_lane_reg_bool_const_arith
+:type: error
+:error: requires integer operands \(q\.1:Bool
+*/
+// CL2 review: a constant-index lane of a REGISTER `[N]Bool` array is a Bool, as a
+// runtime-index lane and a `mut` array's lane already were. It read as a 1-bit
+// integer (no folded value carried the element type), so `q[1] + 1` compiled.
+pub mod array_lane_reg_bool_const_arith(b:Bool, w:U2) -> (o:U3@[]) {
+  reg q:[4]Bool = false
+  q[w] = b
+  o = q[1] + 1
+}

@@ -156,6 +156,12 @@ public:
   // the SOURCE field through this (the typed-tuple-literal lowering types
   // the extraction tmp, not the field). Transient; cleared with the stash.
   absl::flat_hash_map<std::string, std::string> tget_origin;
+  // Runtime-indexed element read: tuple_get dst tmp → the ARRAY it reads one
+  // entry of (`q[i]`, `i` not a compile-time value). No field path names the
+  // entry, so tget_origin cannot; the element's declared facts are the array's
+  // `__elem_*` attrs (decl_facts::lookup_operand), exactly what a constant
+  // index reads. Transient; cleared with the stash.
+  absl::flat_hash_map<std::string, std::string> tget_array_elem;
   // Names whose CONDITIONAL writes (the arms of an `if`/`match` expression's
   // temp) did not all copy one origin: none of them may record it
   // (uPass_constprop::note_copy_origin). Transient; cleared with the stash.

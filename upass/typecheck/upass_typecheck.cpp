@@ -257,19 +257,23 @@ void uPass_typecheck::require_all(Kind required, Kind result, std::string_view s
 // How an operand reads in a message: a literal is `<const>`, a compiler temp
 // that read a field (`c.rdy`, `t.f`) names that field, a call-result temp
 // names the call (`cmp(…).lt`), and an inlined callee's `inl3_x` is its `x`.
-std::string_view uPass_typecheck::operand_label(const upass::Operand& o) const {
+std::string uPass_typecheck::operand_label(const upass::Operand& o) const {
   if (o.name.empty()) {
     return "<const>";
   }
   if (runner_st != nullptr && Lnast::is_tmp(o.name)) {
     if (const auto it = runner_st->tget_origin.find(o.name); it != runner_st->tget_origin.end()) {
-      return upass::Lnast_manager::user_name(it->second);
+      return std::string(upass::Lnast_manager::user_name(it->second));
     }
     if (const auto it = runner_st->call_result_label.find(o.name); it != runner_st->call_result_label.end()) {
       return it->second;
     }
+    // An entry read of an array (`q[i]`): name the array, not the read temp.
+    if (const auto it = runner_st->tget_array_elem.find(o.name); it != runner_st->tget_array_elem.end()) {
+      return std::format("{}[…]", upass::Lnast_manager::user_name(it->second));
+    }
   }
-  return upass::Lnast_manager::user_name(o.name);
+  return std::string(upass::Lnast_manager::user_name(o.name));
 }
 
 // Format the operands as "name:kind, name:kind" so an op with no source span

@@ -1,0 +1,22 @@
+/*
+:name: comb_unsized_port_inline
+:type: simulation
+*/
+// CL2 review: a comb with an unsized integer input (`a:Unsigned`) is inlined,
+// so each call computes at its actual's width. As a standalone module it got a
+// 1-bit port that truncated both actuals (o1 read 0 or 1 here).
+comb addone(a:Unsigned) -> (r:Unsigned) {
+  r = a + 1
+}
+mod comb_unsized_port_inline(x:U8, y:U16) -> (o1:U9@[], o2:U17@[]) {
+  o1 = addone(a=x)
+  o2 = addone(a=y)
+}
+test comb_unsized_port_inline.v {
+  mut dut = comb_unsized_port_inline
+  dut.x = 200
+  dut.y = 1000
+  step
+  assert(dut.o1 == 201)
+  assert(dut.o2 == 1001)
+}

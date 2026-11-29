@@ -287,6 +287,26 @@ inline upass::Kind bundle_kind(const Bundle& b) {
   return b.get_entry(bundle_path::of_string("0")).kind;
 }
 
+// A 1-D array's element shape, shared by the site that records an entry read
+// (uPass_constprop::process_tuple_get -> Symbol_table::tget_array_elem) and
+// the site that reads its facts back (lookup_operand), so both agree on which
+// arrays qualify. A local or register array carries the runner's `__elem_*`
+// attrs on its root bundle; an array PORT carries them in io_meta.
+inline bool array_elem_is_bool(const Bundle& b) {
+  const auto& ek = b.get_attr("__elem_kind");
+  return !ek.is_invalid() && ek.is_just_i64() && ek.to_just_i64() == static_cast<int64_t>(upass::Kind::boolean);
+}
+inline bool is_1d_array_bundle(const Bundle& b) {
+  if (b.get_attr("__elem_max").is_invalid()) {
+    return false;
+  }
+  const auto& flat = b.get_attr("__array_flat_size");
+  return flat.is_invalid() || flat.same_repr(b.get_attr("__array_size"));
+}
+inline bool is_1d_scalar_array_port(const Lnast_io_entry* pe) {
+  return pe != nullptr && pe->array_size > 0 && pe->inner_dims.empty() && pe->elem_bits > 0;
+}
+
 // The declared facts of an OPERAND: `name` itself, or, for a tuple_get temp
 // (`child.o`, `t.f`, which has no type of its own), the field it was read
 // from; a bare single-output Sub instance handle (`const t = nz(a=x)`, or a
@@ -310,6 +330,45 @@ inline std::optional<Facts> lookup_operand(const Symbol_table& st, const Lnast* 
   if (const auto origin = st.tget_origin.find(name); origin != st.tget_origin.end()) {
     if (auto of = lookup(st, ln, origin->second); of && of->kind != Num::none) {
       return of;
+    }
+  }
+  if ((!f || f->kind == Num::none) && Lnast::is_tmp(name)) {
+    // An entry read of a 1-D array (`q[i]`, or a constant `q[1]` of a
+    // register or port array whose lane holds no folded value): the array's
+    // element type, whatever the index.
+    if (const auto ae = st.tget_array_elem.find(name); ae != st.tget_array_elem.end()) {
+      if (const auto ab = st.get_bundle(ae->second); ab) {
+        const auto& emax = ab->get_attr("__elem_max");
+        const auto& emin = ab->get_attr("__elem_min");
+        Facts       ef;
+        if (array_elem_is_bool(*ab)) {
+          ef.kind          = Num::boolean;
+          ef.has_type_spec = true;
+          return ef;
+        }
+        if (!emax.is_invalid() && !emin.is_invalid() && emax.is_integer() && emin.is_integer()) {
+          ef.has_type_spec = true;
+          ef.range_max     = emax;
+          ef.range_min     = emin;
+          ef.kind          = emin.is_negative() ? Num::signed_int : Num::unsigned_int;
+          ef.bits = emin.is_negative() ? static_cast<uint32_t>(std::max<int64_t>(emax.get_signed_bits(), emin.get_signed_bits()))
+                                       : static_cast<uint32_t>(emax.get_payload_bits());
+          return ef;
+        }
+      }
+      if (const auto* pe = ln != nullptr ? ln->io_meta().find(ae->second) : nullptr; is_1d_scalar_array_port(pe)) {
+        Facts ef;
+        ef.has_type_spec = true;
+        if (pe->elem_bool) {
+          ef.kind = Num::boolean;
+          return ef;
+        }
+        ef.bits      = static_cast<uint32_t>(pe->elem_bits);
+        ef.kind      = pe->elem_signed ? Num::signed_int : Num::unsigned_int;
+        ef.range_max = upass::max_from_bits(ef.bits, pe->elem_signed);
+        ef.range_min = upass::min_from_bits(ef.bits, pe->elem_signed);
+        return ef;
+      }
     }
   }
   if (!f || f->kind == Num::none) {

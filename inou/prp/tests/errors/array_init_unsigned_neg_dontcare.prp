@@ -1,0 +1,12 @@
+/*
+:name: array_init_unsigned_neg_dontcare
+:type: error
+:error: does not fit its declared range \(the element type is unsigned\)
+*/
+// CL2 review: the don't-care exemption of an unsigned array element is for an
+// unknown SIGN bit (`0sb?`). `0sb1?` has a known sign bit of 1 (-2 or -1):
+// it is negative and does not fit a U8 element.
+comb array_init_unsigned_neg_dontcare(i:U2) -> (o:U8) {
+  mut a:[4]U8 = 0sb1?
+  o = a[i]
+}

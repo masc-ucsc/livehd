@@ -1766,6 +1766,13 @@ bool Lowering::view_only(const hhds::Pin_class& ra) {
     if (type_op_of(n) != Ntype_op::Sub || !n.is_loop_subnode()) {
       return false;
     }
+    // A carry seed (`mut d:[N]T = q` then a loop rewriting `d`) is stored into the carry variable as a
+    // packed value before the first trip: it needs the packed copy, not the memory name (CL2 e).
+    for (const auto& c : n.subnode_group().carries()) {
+      if (c.input_port() == snk.get_port_id()) {
+        return false;
+      }
+    }
     auto io   = n.get_subnode_io();
     auto body = n.get_subnode_graph();
     if (!io || !body) {
@@ -2049,27 +2056,51 @@ bool Lowering::lower_loop(const hhds::Node_class& node, const Loop_group* part) 
   }
   {
     // Module calls in the body are spliced into the body graph (in memory), so the loop stays one `for`
-    // with everything inline: no call per trip.
-    std::vector<hhds::Node_class> calls;
-    for (const auto& bn : body->body().nodes(hhds::Node_order::forward)) {
+    // with everything inline: no call per trip. A spliced callee may itself call a module (a comb calling
+    // a comb), so splice until the body holds no call; the bound only stops a recursive hierarchy.
+    constexpr int kMaxSpliceDepth = 64;
+
+    const auto is_call = [&](const hhds::Node_class& bn) {
       if (type_op_of(bn) != Ntype_op::Sub || bn.is_loop_subnode()) {
-        continue;
+        return false;
       }
       auto io = bn.get_subnode_io();
-      if (io && !livehd::graph_util::is_marker_module_name(io->get_name()) && bn.get_subnode_graph()) {
+      return io && !livehd::graph_util::is_marker_module_name(io->get_name()) && bn.get_subnode_graph();
+    };
+    std::vector<hhds::Node_class> calls;
+    for (const auto& bn : body->body().nodes(hhds::Node_order::forward)) {
+      if (is_call(bn)) {
         calls.push_back(bn);
       }
     }
-    if (!calls.empty()) {
+    // Each round splices the calls the previous round cloned in (splice hands them back), so the body is
+    // walked once, not once per nesting level.
+    for (int depth = 0; !calls.empty(); ++depth) {
+      if (depth >= kMaxSpliceDepth) {
+        why = std::format("module call nested more than {} levels inside a compact-loop body", kMaxSpliceDepth);
+        return false;
+      }
       livehd::graph_util::Host_inliner inliner(body.get(), "pass.lg2lnast");
       size_t                           spliced = 0;
+      std::string                      refused;
+      std::vector<hhds::Node_class>    cloned;
       for (const auto& c : calls) {
-        spliced += inliner.splice(c) ? 1 : 0;
+        if (inliner.splice(c, &cloned)) {
+          ++spliced;
+        } else if (refused.empty()) {
+          refused = std::string(c.get_subnode_io()->get_name());
+        }
       }
       inliner.flush();
       if (spliced != calls.size()) {
-        why = "module call inside a compact-loop body that cannot be inlined";
+        why = std::format("call to '{}' inside a compact-loop body that cannot be inlined", refused);
         return false;
+      }
+      calls.clear();
+      for (const auto& c : cloned) {
+        if (is_call(c)) {
+          calls.push_back(c);
+        }
       }
     }
   }

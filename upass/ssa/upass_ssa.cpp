@@ -1045,6 +1045,12 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         auto ty = staging->add_child(a, Lnast_ntype::create_prim_type_int());
         staging->add_child(ty, leaf(f.bound_max_text));
         staging->add_child(ty, leaf(f.bound_min_text));
+      } else if (!f.type_name.empty() && std::ranges::find(lnast->get_generics(), f.type_name) != lnast->get_generics().end()) {
+        // A port typed by a type-valued generic (`din:T`) keeps its `ref T`:
+        // the specializer substitutes it, and a tuple binding expands it into
+        // the field leaves (a streamed `fluid` template lost it here, so
+        // `f<T=Pair>` made an untyped `din`, CL2 g).
+        staging->add_child(a, Lnast_node::create_ref(f.type_name));
       }
       // Re-emit the trailing stages(min,max) annotation so the
       // post-SSA io tree keeps the pipe contract visible (the LN pipe upass
@@ -1748,8 +1754,11 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       return true;
     }
     if (port_prefix.contains(path)) {
-      tget_alias.insert_or_assign(std::move(dst),
-                                  std::move(path));  // interior — defer to the deeper read
+      // Interior — defer to the deeper read. A WHOLE use of the sub-tuple
+      // (`const l = p.u`, `f(din=p.u)`) reads it by its port path, which the
+      // runner rebuilds from the ABI leaves (the temp itself has no driver).
+      rename_map.insert_or_assign(dst, path);
+      tget_alias.insert_or_assign(std::move(dst), std::move(path));
       return true;
     }
     return false;
@@ -1949,6 +1958,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
               return;
             }
             if (port_prefix.contains(path)) {
+              rename_map.insert_or_assign(dst, path);  // a whole use reads the port path (see the straight-line twin)
               tget_alias.insert_or_assign(std::move(dst),
                                           std::move(path));  // interior
               return;

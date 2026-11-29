@@ -1,0 +1,75 @@
+/*
+:name: bool_array_lane_read
+:type: simulation
+*/
+// CL2 (f): a lane of a `[N]Bool` array is a Bool. `o:Bool = q[0]` was
+// "cannot assign integer value to `o`" when the array was a `mut` (or a
+// register written from one): a constant-index read took the [0,1] array
+// envelope as a 1-bit integer type. A runtime-index read (`U1(q[i])`, in a
+// loop or not) had no declared type at all and the cast failed in tolg.
+comptime const Size = 4
+mod bool_array_lane_read(err:U2, push:Bool, en:Bool, pe:U2, ok:U1, sel:U2) -> (o:Bool@[], m:U4@[], s:U1@[], b:Bool@[]) {
+  reg q:[Size]Bool = false
+  mut d:[Size]Bool = q
+  for j in 0..<Size {
+    mut x = q[j]
+    for i in 0..<2 {
+      if err#[i] == 1 {
+        x = false
+      }
+    }
+    d[j] = x
+  }
+  if push {
+    d[pe] = ok == 1
+  }
+  if en {
+    for i in 0..<Size {
+      q[i] = d[i]
+    }
+  }
+  o = q[0]
+  mut mm:U4 = 0
+  for i in 0..<Size {
+    mm#[i] = U1(q[i])
+  }
+  m = mm
+  s = U1(q[sel])
+  mut e:[2]Bool = false
+  e[1] = push
+  b = e[1]
+}
+
+test bool_array_lane_read.golden {
+  mut dut = bool_array_lane_read
+  mut g   = 0
+  tick 40 {
+    const err  = (clock * 3) & 3
+    const push = (clock & 1) == 1
+    const en   = (clock % 5) != 4
+    const pe   = (clock * 7) & 3
+    const ok   = (clock >> 1) & 1
+    const sel  = (clock + 1) & 3
+    dut.err  = err
+    dut.push = push
+    dut.en   = en
+    dut.pe   = pe
+    dut.ok   = ok
+    dut.sel  = sel
+    mut d = g
+    if err != 0 {
+      d = 0
+    }
+    if push {
+      d = d - (d & (1 << pe)) + (ok << pe)
+    }
+    if en {
+      g = d
+    }
+    step
+    assert(dut.m == g)
+    assert(dut.o == ((g & 1) == 1))
+    assert(dut.s == ((g >> sel) & 1))
+    assert(dut.b == push)
+  }
+}

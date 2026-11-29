@@ -234,6 +234,16 @@ cc_test(
 # per-file glob below. To add a fixture to a group, list its stem here; run one by
 # hand with `tests/pyrope_test.py -i inou/prp/tests/errors/<stem>.prp`.
 _ERR_MERGED = {
+    # 3f-fluid CL2 review: array lane types, array don't-care inits, unsized generic binds.
+    "cl2-array-elem": [
+        "array_init_bool_partial_dontcare",
+        "array_init_unsigned_neg_dontcare",
+        "array_lane_port_bool_const_eq",
+        "array_lane_port_bool_rt_arith",
+        "array_lane_port_u1_const_cond",
+        "array_lane_reg_bool_const_arith",
+        "generic_unsized_bind_mod_port",
+    ],
     # Rows of the `mistakes[]` table in prp2lnast.cpp (not a Pyrope attribute name).
     "attribute-names": [
         "attribute_bit_singular",

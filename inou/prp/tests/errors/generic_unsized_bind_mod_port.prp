@@ -1,0 +1,20 @@
+/*
+:name: generic_unsized_bind_mod_port
+:type: error
+:error: bound to an integer type with no width
+*/
+// CL2 review: a type generic bound to an unsized integer type (`T=Unsigned`)
+// that types a `mod` port has no width to give it. It minted a 1-bit `U0`
+// port that truncated the actual (`outer__U0`, `.a(a[0])`), and through a
+// nested `inner<T=T>` it did so silently.
+mod inner<T>(a:T) -> (r:T@[1]) {
+  reg x:T = 0
+  x = a
+  r = x
+}
+mod outer<T>(a:T) -> (r:T@[1]) {
+  r = inner<T=T>(a=a)
+}
+mod generic_unsized_bind_mod_port(a:U8) -> (q:U8@[1]) {
+  q = outer<T=Unsigned>(a=a)
+}

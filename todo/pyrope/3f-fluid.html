@@ -168,6 +168,90 @@ valid or a register it owns holds a valid token.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>CL2 — compiler gaps from the minion pyrope2 / S8 lhdsuite work (2026-11-29, uncommitted).</strong>
+  (a) Two arrays written in one rolled loop, one written again at a runtime index (<code>upass.tolg: internal — memory 'd' lowered 0
+  write sites but the pre-scan counted 1</code>): with more than one loop output, an array carry came back as a <code>tuple_get</code> straight into
+  the array name, which is no write of its memory; it now goes through a temp and a whole-array <code>store</code>, as a register carry and the
+  single-output form already did (<code>upass/runner/upass_runner.cpp</code> <code>emit_rolled_loop_call</code>). (b) <code>mut d:[2]U32 = nil</code> with every lane
+  written, then <code>d#[..]</code> / <code>q = d</code>, and the minion pyrope2 <code>vpu_ctrl</code> <code>store_data = f2_store_data_lane#[..]</code> shape already compiled
+  with the current lhd (fixed by an earlier round); kept as a regression. (c) <code>0sb?</code> initializes an array of any element type (the
+  element store check took the don't-care's <code>?</code> sign bit as a negative value, and as an integer written into a <code>[N]Bool</code>; see
+  Semantic cleanups). (d) <code>lhd sim</code> splices module calls into a compact-loop body until none is left (a <code>comb</code> calling a <code>comb</code>, a
+  stateless <code>mod</code> such as the txfma compressor array), with a depth bound against recursion (<code>pass/lg2lnast/pass_lg2lnast.cpp</code>
+  <code>lower_loop</code>); a call that cannot be inlined is named in the error, and <code>lhd sim</code>'s "does not cover this run" message now gives the
+  reason of the module the failure names, not of the first skipped one (<code>pass/lnast_llvm/lnast_sim.cpp</code>). (e) <code>mut d:[8]U8 = q</code>
+  (a whole copy of a <code>reg</code> array) seeding a loop: lg2lnast handed the memory NAME to the loop as a packed carry seed ("read of
+  undefined 'q'"); a read-all bus that seeds a loop carry is now never a view alias (<code>view_only</code>). (f) A lane of a <code>[N]Bool</code> array is a
+  <code>Bool</code> (a constant-index read took the [0,1] array envelope as a 1-bit integer: "cannot assign integer value to <code>o</code>"), and a
+  runtime-indexed lane read keeps the element's declared type (<code>Symbol_table::tget_array_elem</code>, read by
+  <code>decl_facts::lookup_operand</code>, for a body array and for a rolled loop body's array port), so <code>U1(q[i])</code> lowers (it failed in tolg
+  with "built-in cast <code>U1(...)</code> has no scalar operand"). (g) Generic tuples: the specialized clone of a generic lambda spells a typed
+  tuple's SSA versions <code>i__w1</code>, which the tuple scalarizer now maps back to <code>i</code> (<code>detuple_split_name</code>), so
+  <code>reg r:(x:Unsigned(bits=W), y:U4)</code> written whole under an <code>if</code>, and FM's fluid flops of such a tuple, scalarize; a tuple INPUT PORT
+  bound to an inlined generic <code>comb</code> parameter is bound as the tuple of its leaves (<code>%tuplecopy</code>); a streamed <code>fluid</code> template keeps its
+  <code>din:T</code> port type through the SSA io rebuild (<code>upass/ssa/upass_ssa.cpp</code>), so <code>f&lt;T=Pair&gt;</code> expands into field ports; a nested call's
+  generic argument <code>g&lt;T=T&gt;</code> in a generic body is substituted by the bound type's spelling (it got a <code>prim_type_int</code> node, so a scalar
+  <code>T=U8</code> reached FM's generated <code>___fstage_…</code> lambda unbound and its ports untyped: a silent wrong-width fluid stage in a type-generic
+  <code>mod</code>); and a port the substitution already typed takes no second injected type, while a deferred tuple-field bound is still patched.
+  lhdsuite S8 (scratch copy only, nothing edited): boom4 <code>TLBuffer_a32d64s2k3z4c</code> and <code>TLBuffer_a32d64s3k3z4c</code> (5 <code>ChannelQueue</code>s each,
+  beats typed by <code>sourceBits</code>) convert with FM's pattern (<code>fluid mut xIn:BeatX = nil; if v != 0 { xIn = xBeat }; fluid stage[1] xQueue =
+  xIn; xQueue.[retry] = consume == 0</code>, outputs <code>U1(!xIn.[retry])</code>, <code>U1(xQueue.[valid])</code>, <code>if xQueue.[valid] { xQueue.f } else { 0sb? }</code>;
+  the import line goes). A random-traffic compare of the converted <code>s2k3z4c</code> against the original (scratch <code>tlcmp/</code>, 3000 cycles,
+  4625 valid beats) agrees on every ready/valid and on every payload while valid. The boom bench sum changes from 6034797118373429972 to
+  3207369430028467968, because <code>boom_tb.prp</code> samples <code>auto_buffer_out_a_bits_*</code> and <code>out_c_bits_*</code> every cycle, valid or not: with the
+  sampled bits qualified by their valid, the unconverted and the converted trees both give 3207369430028467968 (lhd sim only, no
+  Verilog involved). Re-pinning needs the same valid qualification in <code>boom_tb_verilator.cpp</code>, with the Verilog regenerated out of the
+  Pyrope. The minion pyrope2 workarounds of S9a all revert (the replay queue's split loop, nested AMO <code>comb</code> and <code>rq_conflict_matrix_d =
+  rq_conflict_matrix_q</code>; vpu_ctrl's <code>= nil</code> lane arrays and <code>store_data = f2_store_data_lane#[..]</code>; the compressor array as a <code>mod</code> called
+  in a loop): <code>minion_prog_tb</code> 100k cycles prints <code>retired=41321 last_pc=1032</code>, as before. (h) Compile speed: minion pyrope2 is 32 s
+  against 7 s for minion/pyrope on this box (specialize 7.3 s, aegraph 4.6+3.4 s, bitwidth 3.4+2.5 s, tolg 3.2 s). Profile (<code>sample</code>): 28% is
+  <code>specialize_per_binding</code> refolding each constant specialization (8 <code>vpu_lane</code>, 8 <code>vpu_bypass</code>, 8 <code>vpu_sh_sw</code>, 14 compressor variants
+  that pyrope keeps as one module each), and the top self time (~22%) is hhds's forward-order rebuild (<code>Graph::ensure_forward_caches</code>)
+  at every <code>ForwardClassIterator</code> after a mutation (bitwidth <code>bw_pass</code>, <code>Bitwidth_rewrite</code>, cprop <code>stable_nodes</code>). Each is linear in
+  the graph it walks; there is no superlinear hot spot to fix in livehd (an incremental forward order would be an hhds change), so
+  nothing changed here. Tests: <code>sim/array_two_carry_loop</code> (golden model, 200 random cycles), <code>sim/nil_array_whole_read</code>,
+  <code>sim/array_dontcare_init</code>, <code>sim/loop_nested_comb_call</code> (is_rd/is_x per lane and a <code>csa</code> mod in a loop, golden),
+  <code>sim/regarray_whole_copy_loop</code>, <code>sim/bool_array_lane_read</code>, <code>sim/generic_tuple_types</code>, <code>sim/fluid_generic_tuple</code> (random valid/retry
+  scoreboard over <code>tbuf&lt;T=Pair&gt;</code>, <code>tbuf&lt;T=U8&gt;</code>, <code>fs&lt;T=Pair&gt;</code> and <code>fsg&lt;W=6&gt;</code>); the six array/loop fixtures fail on the pre-CL2 lhd except
+  <code>nil_array_whole_read</code>, and the two generic ones failed with <code>unsupported-whole-tuple</code>, an undriven port or a wrong payload
+  before the matching fix. Not done: a type-valued generic INFERRED from a tuple actual (<code>m(din=p)</code> with no <code>&lt;T=…&gt;</code>, and FM's mod fluid
+  stage of an untyped tuple-valued call result) stays <code>fcall-untyped-actual</code>; <code>t.x</code> on a single tuple OUTPUT of a <code>mod</code> instance stays
+  <code>unknown-field</code> (<code>t.q.x</code> works); the "names the wrong module" message has no fixture (no module is left that lg2lnast refuses in a
+  small design).</li>
+<li><strong>CL2 review fixes (2026-11-29, uncommitted).</strong>
+  (1) Array lane types for every array kind: a constant-index lane of a <code>reg</code> array or of an array PORT had no type (no
+  folded value carried the element facts), so <code>reg q:[4]Bool; q[1] + 1</code> and <code>p:[4]Bool; p[1] == 1</code> compiled while the runtime
+  index was rejected, and <code>U1(b[2])</code> / <code>U1(q[2])</code> failed in tolg. Every 1-D array entry read, any index, is now recorded in
+  <code>Symbol_table::tget_array_elem</code> (<code>uPass_constprop::note_array_entry_read</code>) and typed by <code>decl_facts::lookup_operand</code>;
+  the shape predicates are one set of helpers (<code>array_elem_is_bool</code>, <code>is_1d_array_bundle</code>,
+  <code>is_1d_scalar_array_port</code>) shared by both sites. A type error on a runtime-indexed lane names the array (<code>q[…]:Bool</code>), not
+  the read temp (<code>%o_0</code>).
+  (2) The don't-care exemption of the array element-store check followed any <code>?</code> bit: <code>mut e:[2]Bool = 0ub1?</code> and
+  <code>mut a:[4]U8 = 0sb1?</code> (a known negative) compiled. It now mirrors the scalar rule: a Bool element takes only a single unknown
+  bit (<code>0sb?</code>, <code>0ub?</code>), an unsigned element is exempt only when the sign bit is <code>?</code>.
+  (3) A tuple input port, or a sub-tuple of one, used whole as a value: SSA's interior port read now renames its temp to the port
+  path (<code>p.u</code>), and the runner rebuilds a user variable bound to a whole input-port prefix from the ABI leaves
+  (<code>try_stream_tuple_port_copy_store</code>). <code>const l = p</code>, <code>const l = p.u</code>, <code>pass&lt;T=P&gt;(din=p.u)</code>, a non-generic
+  <code>fpair(din=p.u)</code>, a <code>mut</code> copy written later and a typed local merged under an <code>if</code> all failed in tolg before
+  (unresolved <code>p</code> / <code>%l_0</code>, or <code>unknown argument din</code>).
+  (4) <code>generic_cast_token</code> spelled an unbounded <code>T=Unsigned</code> bind <code>U0</code>; CL2's nested <code>g&lt;T=T&gt;</code> substitution carried it
+  into a silent 1-bit <code>inner__U0</code>. The token is now empty for an unbounded envelope, and a type generic bound to an unsized
+  integer type that types a <code>mod</code>/<code>pipe</code>/<code>fluid</code> port is <code>fcall-untyped-actual</code> (it minted <code>outer__U0</code> with
+  <code>.a(a[0])</code> even before CL2).
+  (5) A non-template <code>comb</code> with an unsized integer input (<code>a:Unsigned</code>) is never a standalone-module candidate: as a
+  module the port was 1 bit wide and both actuals were truncated (<code>lhd sim</code> computed 1 for <code>addone(a=200)</code>).
+  (6) <code>lower_loop</code> splices the subs each round's splice hands back instead of rescanning the body per nesting level;
+  clang-format on the CL2 hunks.
+  Tests: <code>errors/</code> group <code>prp-errors-cl2-array-elem</code> (<code>array_lane_reg_bool_const_arith</code>,
+  <code>array_lane_port_bool_const_eq</code>, <code>array_lane_port_bool_rt_arith</code>, <code>array_lane_port_u1_const_cond</code>,
+  <code>array_init_bool_partial_dontcare</code>, <code>array_init_unsigned_neg_dontcare</code>, <code>generic_unsized_bind_mod_port</code>),
+  <code>sim/array_lane_const_index_types</code>, <code>sim/tuple_port_subtuple_copy</code>, <code>sim/comb_unsized_port_inline</code>. lhdsuite: the
+  hand-written Pyrope of minion (pyrope, pyrope2), cva6, boom4 (exe, ifu, lsu), chipyard, fpu, ibex, mixed_soc, rocket
+  (pyrope, pyrope2) and xiangshan (Mini16 pyrope/pyrope2, Backend) compiles with no edit.
+  Left undone (all pre-existing): a <code>reg</code> array initializer with a partly unknown value (<code>reg e:[2]Bool = 0ub1?</code>,
+  <code>reg e:[2]U8 = 0sb1?</code>) is not checked (bitwidth judges no unknown range, and the element-store kind check sees no register
+  init); the scalar <code>mut a:U8 = 0sb1?</code> is still accepted; a non-generic <code>mod</code> input port of an unsized integer type is
+  still a 1-bit port (15-tbd row).</li>
 <li><strong>FM — fluid stage in a mod / raw block, tuple-typed fluid stages, timecheck=false stage merge (2026-11-29, uncommitted).</strong>
   (1) <code>fluid stage[N] t = x</code> in a <code>mod</code> or a raw fluid block (<code>fluidcheck=false</code>) follows the mod rules of a
   fluid call: it stores a fluid name whole (a <code>fluid mut</code>, a fluid call result, another fluid stage, in a raw block a fluid input;
@@ -1261,6 +1345,27 @@ valid or a register it owns holds a valid token.</p>
 <p>Changes to existing Pyrope semantics made while integrating the fluid rules (owner permission 2026-11-28). Each is
 also in the Pyrope reference and has a test.</p>
 <ul>
+<li><strong>CL2: <code>0sb?</code> initializes an array of any element type.</strong> <code>mut d:[2]U32 = 0sb?</code> was "does not fit its declared
+  range (the element type is unsigned)" (the don't-care's sign bit is <code>?</code>, not a negative value), and <code>mut b:[4]Bool = 0sb?</code> was "is a
+  boolean but is written an integer value". The don't-care is accepted for every element type, as for a scalar. Review refinement:
+  exactly the scalar rule, a Bool element takes only a single unknown bit (<code>0sb?</code>, <code>0ub?</code>; <code>0ub1?</code> is an integer) and an
+  unsigned element is exempt only when the sign bit is <code>?</code> (<code>0sb1?</code> is negative). Docs 08-memories.
+  Tests: <code>sim/array_dontcare_init</code>, <code>errors/array_init_bool_partial_dontcare</code>, <code>errors/array_init_unsigned_neg_dontcare</code>.</li>
+<li><strong>CL2: an array lane has the element's type, for any index.</strong> A constant-index lane of a <code>mut [N]Bool</code> array read as a
+  1-bit integer (the array's [0,1] envelope), so <code>o:Bool = d[0]</code> was <code>assign-type-mismatch</code>; a runtime-indexed lane had no type at all, so
+  <code>U1(q[i])</code> failed in tolg. Both now read the element type (<code>Bool</code>, or the declared <code>U4</code>/<code>S8</code> range). Review refinement: the
+  same for a <code>reg</code> array and an array port at a constant index (they had no type, so <code>q[1] + 1</code> on a <code>[N]Bool</code> and
+  <code>if q[1]</code> on a <code>[N]U1</code> port compiled). Backward-incompatible: a Bool lane in arithmetic, or a U1 lane as a condition, is now a
+  type error at every index (cast with <code>U1(q[1])</code> / compare with <code>q[1] == 1</code>); no lhdsuite design used either. Docs 08-memories.
+  Tests: <code>sim/bool_array_lane_read</code>, <code>sim/array_lane_const_index_types</code>, <code>errors/array_lane_reg_bool_const_arith</code>,
+  <code>errors/array_lane_port_bool_const_eq</code>, <code>errors/array_lane_port_u1_const_cond</code>.</li>
+<li><strong>CL2 review: an unsized integer type gives no port width.</strong> A type generic bound to <code>Unsigned</code>/<code>Int</code> that types a
+  <code>mod</code>/<code>pipe</code>/<code>fluid</code> port specialized a 1-bit <code>U0</code> port that truncated the actual; it is now
+  <code>fcall-untyped-actual</code>. A <code>comb</code> with an unsized input (<code>a:Unsigned</code>) is always inlined (it became a 1-bit
+  standalone module). Docs 06-functions. Tests: <code>errors/generic_unsized_bind_mod_port</code>, <code>sim/comb_unsized_port_inline</code>.</li>
+<li><strong>CL2 review: a tuple input port or a sub-tuple of one is a value.</strong> <code>const l = p</code>, <code>const l = p.u</code> and
+  <code>f(din=p.u)</code> read an undriven name in tolg; they now copy the port's leaves. Docs 06-functions. Test:
+  <code>sim/tuple_port_subtuple_copy</code>.</li>
 <li><strong>FM: a <code>stage[N]</code> in a <code>timecheck=false</code> mod keeps its token.</strong> The attribute turned off B's
   token chain with the checks, so a stage result merged under its call condition read the current condition (silently <code>?</code>
   in the landing cycle). The chain is semantic: the condition of the <code>if</code> that starts the stage is now delayed with the
@@ -1729,6 +1834,41 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
   <li>Correctness of a clean tree: program results and retirement order against the direct translation, not
   cycle-by-cycle traces. Where the interface is unchanged, LEC with payloads compared only where valid.</li>
   </ul></li>
+<li><strong>S12 — fpu core (mascrtl fluid FPU) (2026-11-29, uncommitted; needs A, D, E, F for the clean tree).</strong>
+  <ul>
+  <li>New lhdsuite core <code>fpu</code>: the SCOORE FPU from <code>mascrtl/code/fpu</code> plus the retry-stage library it
+  instantiates (<code>code/retry</code>), verbatim in <code>fpu/verilog/</code>, generated Pyrope in <code>fpu/pyrope/</code>,
+  CORES entry with <code>v_flags=-DDELTA_ERROR_24</code> (the one fault-injection hook whose default is the broken code), sim
+  driver + Verilator twin with an IEEE-754 oracle, <code>fp_op_predec</code> verify sidecar. Every pipeline register is a
+  valid/retry stage (<code>stage_flop_retry</code>: <code>shadowq</code> on posedge, <code>q</code> on negedge), operations
+  carry a 10-bit tag and complete out of order. <code>fpu/README.md</code> has the handshake and the findings.</li>
+  <li>Results with the frozen HEAD lhd: the verbatim tree does NOT read (<code>wide-wildcard-case</code>, a 76-bit
+  <code>casez</code> in <code>fp_sqrt64.v</code>), and package <code>const</code> variables read as <code>?</code> (silent
+  miscompile of <code>FP_ROUND_*</code>/<code>Reclock_*</code>). With both worked around in a copy: generated Pyrope re-reads;
+  <code>lhd lec</code> Pyrope vs Verilog PROVEN-full (effort=proof, ~1 s, 47/47 defs) / TESTED-sampled(2080) (effort=test,
+  ~26 s); <code>lhd sim</code> on the Pyrope tree, on the Verilog lg, and Verilator agree on the 4M-cycle checksum; the
+  oracle finds only 1-ulp FADDD/FMULD rounding misses (a design defect, ~3e-5). Known-failing: <code>lec_bug</code>
+  (effort=test sampler finds no vector, TIMEOUT; effort=proof refutes), <code>synth_lec_synth</code> (latch inferred for
+  <code>fp_lead0</code>'s complete <code>casez</code>, then a word-level cycle through it),
+  <code>compile_pyrope_parallel</code> (ambiguous import of shared <code>stage_pN</code> children). Repros under
+  <code>/private/tmp/claude-501/fpu-repros/</code>.</li>
+  <li>Simulation gap worth a Part 1 note: the retry stages sample <code>qRetry</code> on the negedge, so the consumer must
+  change <code>in_retry</code> in the high phase. An <code>lhd sim</code> <code>step</code> applies inputs before the posedge,
+  so the shared driver keeps <code>in_retry=0</code>; only the Verilator twin's <code>--high-phase</code> mode exercises
+  consumer stalls (132k ops, all exact or 1-ulp).</li>
+  <li>Clean tree (<code>fpu/pyrope2</code>, future): one <code>fluid</code> stage per pipeline register, no
+  <code>stage_pN</code> instances or concatenated <code>din</code> buses.<pre><code>fluid fpu(req:(op, src1, src2, round, tag)) -&gt; (resp:(result, tag, icc)) {
+  const d = denorm(req)              // unpack, predecode, NaN; one fluid stage
+  fluid add  = add_unit(d.add)       // align -&gt; add -&gt; lead0-normalize, a stage each
+  fluid mul  = mul_unit(d.mul)       // partial products, one stage per level
+  fluid div  = div_pool(d.div)       // 4 iterative dividers behind a fluid arbiter (the S2 shape)
+  fluid sqrt = sqrt_unit(d.sqrt)
+  resp = normalize(merge(add, mul, div, sqrt))   // the result queue is a fluid merge; tag keeps OoO visible
+}</code></pre>The <code>start</code>/<code>out_retry</code> and <code>fpu_ready</code>/<code>in_retry</code> pairs become
+  the generated handshake of <code>req</code>/<code>resp</code>; the busy latch, the negedge <code>q</code> and the
+  <code>rci</code>/<code>rco</code> re-clocking chain disappear. Not cycle-exact with the Verilog: check it with the same
+  tag-level IEEE oracle, not LEC.</li>
+  </ul></li>
 </ul>
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
@@ -1767,7 +1907,7 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
   forward <code>wire</code>s. The stage registers live in seven f-modules on per-group clocks, and the operand and multiplier
   groups are narrower than the token (<code>if use_mul { stage… }</code>). The lane gate is H's idle rule written by hand: H has no
   instance-level "busy" (a clock enable for an instance from its tokens in flight), so the OR stays in the source.</li>
-  <li>Compiler problems (frozen lhd, repros in <code>/private/tmp/claude-501/-Users-renau-projs-livehd/d53b6736-0f2d-4ac4-94eb-7307c8c66079/scratchpad/mp2/repros/</code>):
+  <li>Compiler problems (CL2 fixed (a) to (h) and profiled (i), see CL2 above; frozen lhd, repros in <code>/private/tmp/claude-501/-Users-renau-projs-livehd/d53b6736-0f2d-4ac4-94eb-7307c8c66079/scratchpad/mp2/repros/</code>):
   (a) <code>repro_two_arrays_one_loop.prp</code>: two arrays written in one loop and one of them written again at a runtime index
   is <code>upass.tolg: internal — memory 'd' lowered 0 write sites but the pre-scan counted 1</code>;
   (b) <code>repro_nil_array_whole_read.prp</code>: <code>mut d:[2]U32 = nil</code> with every lane written, then <code>d#[..]</code> (or

@@ -895,6 +895,7 @@ protected:
   // before a dotted access chain. Record only the structural alias and delay
   // materialization until a scalar leaf is selected.
   bool                                    try_stream_tuple_port_alias_store();
+  bool                                    try_stream_tuple_port_copy_store();
   // Cursor on a just-dispatched 2-child store. A runtime tuple VALUE bound to
   // a variable that can be rewritten under control flow gets one scalar leaf
   // per runtime field, so its field reads merge per leaf (see definition).

@@ -1,0 +1,11 @@
+/*
+:name: array_init_bool_partial_dontcare
+:type: error
+:error: is a boolean but is written an integer value
+*/
+// CL2 review: only a single unknown bit (`0sb?`, `0ub?`) initializes a
+// `[N]Bool` array, as for a scalar Bool. `0ub1?` (2 or 3) is an integer.
+comb array_init_bool_partial_dontcare(i:U1) -> (o:Bool) {
+  mut e:[2]Bool = 0ub1?
+  o = e[i]
+}

@@ -397,8 +397,15 @@ Sim_emitted emit_sim(const Sim_request& request) {
     const auto gen         = generate_sim(*top, lnasts, objects);
     lap("kernels (lnast_llvm)");
     if (!gen.ok) {
-      for (const auto& [name, why] : skipped) {  // usually the real reason: a callee that was not lowered
-        return fail(std::format("{} ({}: {})", gen.why, name, why));
+      // Usually the real reason is a callee that was not lowered: give the reason of the module the failure
+      // names ("call to unknown module 'm'"), not of whichever module was skipped first (CL2 d).
+      for (const auto& [name, why] : skipped) {
+        if (gen.why.find(std::format("'{}'", name)) != std::string::npos) {
+          return fail(std::format("{} ({}: {})", gen.why, name, why));
+        }
+      }
+      for (const auto& [name, why] : skipped) {
+        return fail(std::format("{} (also not lowered: {}: {})", gen.why, name, why));
       }
       return fail(gen.why);
     }

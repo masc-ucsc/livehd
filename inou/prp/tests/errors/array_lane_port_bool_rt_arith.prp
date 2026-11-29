@@ -1,0 +1,10 @@
+/*
+:name: array_lane_port_bool_rt_arith
+:type: error
+:error: requires integer operands \(q\[
+*/
+// CL2 review: a runtime-indexed lane's diagnostic names the array (`q[…]`),
+// not the compiler temp of the read (`%o_0`).
+comb array_lane_port_bool_rt_arith(i:U2, q:[4]Bool) -> (o:U3) {
+  o = q[i] + 1
+}

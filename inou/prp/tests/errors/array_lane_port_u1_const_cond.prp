@@ -1,0 +1,14 @@
+/*
+:name: array_lane_port_u1_const_cond
+:type: error
+:error: condition must be boolean
+*/
+// CL2 review: a constant-index lane of a `[N]U1` input port is a U1 (an
+// integer), so it is not a condition, exactly like `if q[i]` and like a lane of
+// a local `mut q:[4]U1`. It used to be accepted (the lane had no type).
+comb array_lane_port_u1_const_cond(q:[4]U1) -> (o:U2) {
+  o = 0
+  if q[1] {
+    o = 1
+  }
+}

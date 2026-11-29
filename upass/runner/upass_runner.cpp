@@ -3529,6 +3529,14 @@ void uPass_function_registry::ensure(const std::vector<std::shared_ptr<Lnast>>& 
           special = true;
           break;
         }
+        // An unsized integer input (`a:Unsigned`, `a:Int`) has no port width:
+        // as a standalone module it became a 1-bit port that truncated every
+        // actual. Inline it, where the actual's own width flows in.
+        if (e.kind == Io_kind::integer && e.bits == 0 && !e.has_range && !e.wide_range_max && e.type_name.empty()
+            && e.array_size == 0) {
+          special = true;
+          break;
+        }
       }
       f.sub_candidate = is_comb && !ln->is_template() && !io.outputs.empty() && !special;
     }
@@ -8999,7 +9007,33 @@ bool uPass_runner::try_inline_func_call() {
       }
     }
     if (param_set[i]) {
-      emit_inline_binding(pname, param_val[i]);
+      // A composite (tuple) input port exists only as its ABI leaves: bind the
+      // parameter leaf by leaf, so the body sees the same tuple as for a local
+      // tuple actual (`f<T=Pair>(din=p)` with `p:Pair` an input; binding the
+      // bare port name left an undriven `p` for tolg, CL2 g).
+      bool by_leaf = false;
+      if (param_val[i].is_ref()) {
+        if (const auto port = resolve_stream_port_path(param_val[i].get_name());
+            port && stream_port_prefix_.contains(*port) && !stream_port_in_leaf_.contains(*port)) {
+          const auto                                      prefix = *port + ".";
+          std::vector<std::pair<std::string, Lnast_node>> fields;
+          for (const auto& leaf : stream_port_in_leaf_) {
+            if (leaf.starts_with(prefix)) {
+              fields.emplace_back(leaf.substr(prefix.size()), Lnast_node::create_ref(leaf));
+            }
+          }
+          std::ranges::sort(fields, {}, &decltype(fields)::value_type::first);
+          if (!fields.empty()) {
+            const auto tmp = std::format("%tuplecopy{}", ++inline_seq_);
+            emit_inline_tuple(tmp, fields);
+            emit_inline_binding(pname, Lnast_node::create_ref(tmp));
+            by_leaf = true;
+          }
+        }
+      }
+      if (!by_leaf) {
+        emit_inline_binding(pname, param_val[i]);
+      }
       if (e.is_ref && param_val[i].is_ref()) {
         writebacks.emplace_back(std::string(param_val[i].get_name()), Lnast_node::create_ref(pname));
       }
@@ -9566,7 +9600,53 @@ std::optional<std::string> uPass_runner::resolve_stream_port_path(std::string_vi
   return std::nullopt;
 }
 
+// A user variable bound to a whole tuple INPUT port or one of its sub-tuples
+// (`const l = p`, `const l = p.u`): the port exists only as its ABI leaves,
+// so a store of its name copied an undriven `p`. Rebuild the value from the
+// leaves, as a field-by-field local would be (a compiler temp is a disposable
+// carrier instead: try_stream_tuple_port_alias_store aliases it).
+bool uPass_runner::try_stream_tuple_port_copy_store() {
+  if (lm->current_num_children() != 2 || !lm->has_child()) {
+    return false;
+  }
+  const auto saved = lm->save_cursor();
+  lm->move_to_child();
+  if (!Lnast_ntype::is_ref(lm->get_raw_ntype())) {
+    lm->restore_cursor(saved);
+    return false;
+  }
+  const std::string dst(lm->current_text());
+  if (Lnast::is_tmp(dst) || stream_port_prefix_.contains(dst) || !lm->move_to_sibling()
+      || !Lnast_ntype::is_ref(lm->get_raw_ntype())) {
+    lm->restore_cursor(saved);
+    return false;
+  }
+  const auto source = resolve_stream_port_path(lm->current_text());
+  lm->restore_cursor(saved);
+  if (!source || !stream_port_prefix_.contains(*source) || stream_port_in_leaf_.contains(*source)) {
+    return false;
+  }
+  const auto                                      prefix = *source + ".";
+  std::vector<std::pair<std::string, Lnast_node>> fields;
+  for (const auto& leaf : stream_port_in_leaf_) {
+    if (leaf.starts_with(prefix)) {
+      fields.emplace_back(leaf.substr(prefix.size()), Lnast_node::create_ref(leaf));
+    }
+  }
+  if (fields.empty()) {
+    return false;  // an output prefix: not a value to read
+  }
+  std::ranges::sort(fields, {}, &decltype(fields)::value_type::first);
+  const auto tmp = std::format("%tuplecopy{}", ++inline_seq_);
+  emit_inline_tuple(tmp, fields);
+  detuple_emit_store(dst, {Lnast_node::create_ref(tmp)});
+  return true;
+}
+
 bool uPass_runner::try_stream_tuple_port_alias_store() {
+  if (try_stream_tuple_port_copy_store()) {
+    return true;
+  }
   // A branch-local copy is a real mux arm, not a disposable carrier alias.
   // Recording `result_tmp -> ar.x` in the runner-global alias map would drop
   // the store itself; a later arm would overwrite that map and the unique-if
@@ -10165,7 +10245,7 @@ bool uPass_runner::try_lower_dynamic_tuple_index(const std::string& dst, const s
 // CONSTRUCTOR / cast (`T(a)`): a named type verbatim, a Bool bind `Bool`, an
 // integer envelope its `U<N>`/`S<N>` spelling (upass::classify_typecast reads
 // it back). Empty when the bind is not a type (constant / lambda) — those
-// never stand in a callee slot.
+// never stand in a callee slot — or an unbounded integer envelope.
 std::string uPass_runner::generic_cast_token(const Generic_bind& gb) {
   if (!gb.type_name.empty()) {
     return gb.type_name;
@@ -10186,6 +10266,11 @@ std::string uPass_runner::generic_cast_token(const Generic_bind& gb) {
       const int nb = (gb.min && gb.min->is_integer()) ? static_cast<int>(gb.min->get_signed_bits()) : mb;
       bits         = std::max(mb, nb);
     }
+  }
+  if (bits <= 0) {
+    // An unbounded envelope (`T=Unsigned`, `T=Int`) has no scalar spelling:
+    // never mint `U0`/`S0` (a 1-bit cast that silently truncates the actual).
+    return {};
   }
   return (is_signed ? "S" : "U") + std::to_string(bits);
 }
@@ -10340,6 +10425,19 @@ void uPass_runner::copy_subtree_into(const std::shared_ptr<Lnast>& src, const Ln
               dst->add_child(dst_parent, Lnast_node::create_ref(token));
               return;
             }
+          }
+        }
+        // A nested call's generic ARGUMENT (`g<T=T>(…)` in a generic body,
+        // the value slot of `store(__generic_arg, ref T, name)`) is read by
+        // its text: it needs the type's spelling, never a type node (a
+        // `prim_type_int` there has none, so a scalar `T=U8` reached the
+        // nested lambda unbound and its ports untyped, CL2 g).
+        if (const auto ap = src->get_parent(src_nid); !ap.is_invalid() && Lnast_ntype::is_store(src->get_type(ap))
+                                                      && src->get_first_child(ap) != src_nid
+                                                      && src->get_name(src->get_first_child(ap)) == call_generic_arg_marker) {
+          if (const auto token = generic_cast_token(gb); !token.empty()) {
+            dst->add_child(dst_parent, Lnast_node::create_ref(token));
+            return;
           }
         }
         // Expand record types in a port declaration. A nested call's named
@@ -11324,12 +11422,29 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
           })) {
         continue;
       }
+      if (patch_ref_bounds(entry, sp)) {
+        continue;  // rewritten in place
+      }
+      // A port the substitution already typed (its `ref T` became the bound
+      // type) takes no second type child.
+      {
+        bool   typed = false;
+        size_t pos   = 0;
+        for (auto c : clone->children(entry)) {
+          if (pos++ < 2) {
+            continue;  // name, default
+          }
+          const auto ct = clone->get_type(c);
+          typed = typed || Lnast_ntype::is_prim_type_int(ct) || Lnast_ntype::is_prim_type_bool(ct) || Lnast_ntype::is_ref(ct)
+                  || Lnast_ntype::is_tuple_add(ct) || Lnast_ntype::is_comp_type_array(ct);
+        }
+        if (typed) {
+          continue;
+        }
+      }
       if (sp.kind == Io_kind::boolean) {
         clone->add_child(entry, Lnast_ntype::create_prim_type_bool());
         continue;
-      }
-      if (patch_ref_bounds(entry, sp)) {
-        continue;  // rewritten in place
       }
       if (!sp.type_name.empty()) {
         clone->add_child(entry, Lnast_node::create_ref(sp.type_name));
@@ -15558,11 +15673,15 @@ void uPass_runner::emit_rolled_loop_call(const Loop_roll_plan& plan, const Lnast
       auto bind = staging->add_child(lowered, Lnast_ntype::create_store());
       staging->add_child(bind, Lnast_node::create_ref(name));
       staging->add_child(bind, Lnast_node::create_ref(dst));
-    } else if (plan.registers.contains(raw_name)) {
+    } else if (const auto at = plan.types.find(raw_name);
+               plan.registers.contains(raw_name) || (at != plan.types.end() && at->second.array_size > 0)) {
       // A register carry returns the flop's NEXT value, so it must reach the
       // register through a STORE (tolg's next-state write). A tuple_get
       // straight into the register name rebinds the name instead: the flop
-      // keeps its Q forever and a later read sees D.
+      // keeps its Q forever and a later read sees D. An ARRAY carry is a
+      // whole-array write of its memory, the same store the single-output
+      // form emits (a tuple_get into the array name lowered no write, so a
+      // later `d[i] = v` desynced tolg's write-site count, CL2 a).
       const auto next = "%" + plan.inst + "_" + raw_name + "_next";
       auto       pick = staging->add_child(lowered, Lnast_ntype::create_tuple_get());
       staging->add_child(pick, Lnast_node::create_ref(next));
@@ -16503,7 +16622,7 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
   const auto& gens = callee->get_generics();
   auto        is_generic_name
       = [&](const std::string& tn) { return !tn.empty() && std::find(gens.begin(), gens.end(), tn) != gens.end(); };
-  auto spec_port_of_bind = [&](const Generic_bind& gb) -> std::optional<Spec_port> {
+  auto spec_port_of_bind = [&](const std::string& g, const Generic_bind& gb) -> std::optional<Spec_port> {
     if (!gb.type_name.empty()) {
       suffix.push_back(gb.type_name);
       return Spec_port{true, std::nullopt, std::nullopt, gb.type_name};
@@ -16513,6 +16632,20 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
       return bool_spec_port();
     }
     if (gb.kind == Io_kind::integer && (gb.max || gb.min)) {
+      // An unbounded envelope (`T=Unsigned`, `T=Int`) has no width to give a
+      // hardware port: it minted a 1-bit `U0` port that silently truncated
+      // the actual.
+      if (!gb.max || !gb.max->is_integer()) {
+        fcall_arg_fail(call_span,
+                       "fcall-untyped-actual",
+                       std::format("generic `{}` of template `{}` is bound to an integer type with no width, but it types a "
+                                   "port and a `{}` boundary needs an explicit width",
+                                   g,
+                                   callee_name,
+                                   kind),
+                       std::format("bind a sized type, e.g. `{}<{}=U8>(…)`", callee_name, g),
+                       "type");
+      }
       suffix.push_back(suffix_for(gb.max, gb.min));
       return Spec_port{true, gb.max, gb.min, {}};
     }
@@ -16651,7 +16784,7 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
     }
     if (is_generic) {
       if (auto it = gbinds.find(e.type_name); it != gbinds.end()) {
-        if (auto sp = spec_port_of_bind(it->second); sp) {
+        if (auto sp = spec_port_of_bind(it->first, it->second); sp) {
           inject[i] = std::move(*sp);
           continue;
         }
@@ -16677,7 +16810,7 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
         continue;
       }
       if (auto it = gbinds.find(o.type_name); it != gbinds.end()) {
-        if (auto sp = spec_port_of_bind(it->second); sp) {
+        if (auto sp = spec_port_of_bind(it->first, it->second); sp) {
           out_inject[i] = std::move(*sp);
         }
       }
@@ -18688,6 +18821,7 @@ void uPass_runner::run() {
   open_fill_arrays_.clear();
   split_tuple_leaves_.clear();
   symbol_table_.tget_origin.clear();
+  symbol_table_.tget_array_elem.clear();
   symbol_table_.origin_poisoned.clear();
   symbol_table_.typed_fields.clear();
   symbol_table_.sub_output_ranges.clear();
@@ -19405,6 +19539,12 @@ std::string uPass_runner::detuple_split_name(std::string_view var) const {
       if (const auto base = var.substr(0, pos); detuple_splits_.contains(base)) {
         return std::string(base);
       }
+    }
+    // A specialized clone of a generic lambda spells its SSA versions
+    // `x__w<N>` (ssa_version_base): `const i:(x:Unsigned(bits=W), y:U4) = v`
+    // binds its value to `i__w1`, still the split tuple `i` (CL2 g).
+    if (const auto base = ssa_version_base(var); !base.empty() && detuple_splits_.contains(base)) {
+      return std::string(base);
     }
   }
   return std::string(var);

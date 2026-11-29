@@ -1,0 +1,59 @@
+/*
+:name: tuple_port_subtuple_copy
+:type: simulation
+*/
+// CL2 review: a tuple input port, or a sub-tuple of one, used WHOLE as a value
+// (`const l = p`, `const l = p.u`, `pass<T=P>(din=p.u)`, a non-generic
+// `fpair(din=p.u)`, a `mut` copy written later, a typed local merged under an
+// `if`). The port exists only as its leaves, so the copy read an undriven `p`
+// (or `%l_0`) in tolg; it is now rebuilt from the leaves.
+type P = (x:U8, y:U4)
+type Q = (u:P, w:P)
+comb pass<T>(din:T) -> (q:T) {
+  q = din
+}
+comb fpair(din:P) -> (s:U8) {
+  wrap s = din.x + U8(din.y)
+}
+mod tuple_port_subtuple_copy(p:Q, c:Bool) -> (a:U8@[], b:U4@[], d:U8@[], e:U8@[], f:U4@[], g:U8@[], h:U4@[]) {
+  const t = pass<T=P>(din=p.u)
+  a = t.q.x
+  b = t.q.y
+  d = fpair(din=p.w)
+  const l = p.u
+  e = l.x
+  mut m = p.w
+  if c {
+    m.y = 3
+  }
+  f = m.y
+  mut k:P = nil
+  if c {
+    k = p.u
+  } else {
+    k = p.w
+  }
+  g = k.x
+  h = k.y
+}
+test tuple_port_subtuple_copy.v {
+  mut dut = tuple_port_subtuple_copy
+  dut.p.u.x = 0x20
+  dut.p.u.y = 5
+  dut.p.w.x = 0x40
+  dut.p.w.y = 2
+  dut.c = true
+  step
+  assert(dut.a == 0x20)
+  assert(dut.b == 5)
+  assert(dut.d == 0x42)
+  assert(dut.e == 0x20)
+  assert(dut.f == 3)
+  assert(dut.g == 0x20)
+  assert(dut.h == 5)
+  dut.c = false
+  step
+  assert(dut.f == 2)
+  assert(dut.g == 0x40)
+  assert(dut.h == 2)
+}

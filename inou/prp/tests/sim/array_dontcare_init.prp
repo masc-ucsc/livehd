@@ -1,0 +1,43 @@
+/*
+:name: array_dontcare_init
+:type: simulation
+*/
+// CL2 (c): `0sb?` is the don't-care and initializes an array of ANY element
+// type. `mut d:[2]U32 = 0sb?` was "array element d.0 (value 0sb?) does not fit
+// its declared range (the element type is unsigned)", and a `[N]Bool` array
+// "is a boolean but is written an integer value". The don't-care sign bit is
+// '?', not a negative value.
+mod array_dontcare_init(a:U64, b:Bool, en:Bool) -> (o:U64@[], ob:Bool@[], os:S8@[], oq:U64@[]) {
+  mut d:[2]U32 = 0sb?
+  mut e:[2]Bool = 0sb?
+  mut f:[2]S8 = 0sb?
+  for i in 0..<2 {
+    d[i] = a#[(32*i)..<(32*i + 32)]
+    e[i] = b
+    f[i] = S8(a#[(8*i)..<(8*i + 7)])
+  }
+  o  = d#[..]
+  ob = e[1]
+  os = f[0]
+
+  reg q:[2]U32 = 0
+  if en {
+    q = d
+  }
+  oq = q#[..]
+}
+
+test array_dontcare_init.lanes {
+  mut dut = array_dontcare_init
+  tick 4 {
+    const a = 0x0123_4567_89ab_cd71 + clock
+    dut.a  = a
+    dut.b  = clock == 1
+    dut.en = true
+    step
+    assert(dut.o == a)
+    assert(dut.ob == (clock == 1))
+    assert(dut.os == (a & 0x7F))
+    assert(dut.oq == a)
+  }
+}
