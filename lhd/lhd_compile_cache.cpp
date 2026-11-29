@@ -3273,6 +3273,10 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
     }
     absl::flat_hash_map<std::string, std::vector<std::string>> imports_of(res.compile_cache_imports.begin(),
                                                                         res.compile_cache_imports.end());
+    // The prior metadata tree of each re-lowered entry, loaded once for every
+    // round of the loop below (nullptr: none on disk).
+    std::vector<std::shared_ptr<Lnast>> vp_prior(expected->lnast_order.size());
+    std::vector<uint8_t>                vp_prior_tried(expected->lnast_order.size(), 0);
     const auto valid_port_live_owners = [&](const std::vector<std::shared_ptr<Lnast>>& restored,
                                             const std::set<std::string>&                live_owners) {
       std::vector<uPass_tolg::Valid_port_bound> bound;
@@ -3284,12 +3288,15 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
         if (restored[i]) {
           bound.push_back(uPass_tolg::Valid_port_bound{.ln = restored[i]});
         } else {
-          std::shared_ptr<Lnast> old;
-          try {
-            old = load_compact_lnast(res.compile_cache_scope + "/lg/lowered_ln/" + lowered_lnast_dir(i), name);
-          } catch (...) {
-            old = nullptr;
+          if (!vp_prior_tried[i]) {
+            vp_prior_tried[i] = 1;
+            try {
+              vp_prior[i] = load_compact_lnast(res.compile_cache_scope + "/lg/lowered_ln/" + lowered_lnast_dir(i), name);
+            } catch (...) {
+              vp_prior[i] = nullptr;
+            }
           }
+          std::shared_ptr<Lnast> old = vp_prior[i];
           if (!old) {
             return std::vector<std::string>{};  // no prior metadata: the stale-instance check stays the guard
           }
@@ -3314,28 +3321,42 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
       }
       // Whether an owner's new body may mint a nil: its current trees (when the
       // compile holds them) or its prior facts; an owner none of whose trees
-      // is here counts as minting one.
-      std::map<std::string, bool> may_nil;
+      // is here counts as minting one. One pass over the trees and one over the
+      // units (not one of each per owner).
+      std::map<std::string, std::pair<bool, bool>> owner_nil;  // live owner -> (seen, nil)
       for (const auto& o : live) {
-        bool seen = false;
-        bool nil  = false;
-        for (const auto& ln : var.lnasts) {
-          if (ln && owner_of(ln->get_top_module_name(), res) == o) {
-            seen = true;
-            nil  = nil || uPass_tolg::may_mint_nil(*ln);
-          }
+        owner_nil.emplace(o, std::pair<bool, bool>{false, false});
+      }
+      for (const auto& ln : var.lnasts) {
+        if (!ln) {
+          continue;
         }
-        for (size_t i = 0; i < bound.size(); ++i) {
-          if (owner_at[i] == o && bound[i].ln->tolg_valid_summary().value_or(std::string{}).find("\tN") != std::string::npos) {
-            nil = true;
-          }
+        const auto it = owner_nil.find(owner_of(ln->get_top_module_name(), res));
+        if (it == owner_nil.end()) {
+          continue;
         }
-        may_nil[o] = nil || !seen;
+        it->second.first  = true;
+        it->second.second = it->second.second || uPass_tolg::may_mint_nil(*ln);
+      }
+      for (size_t i = 0; i < bound.size(); ++i) {
+        const auto it = owner_nil.find(owner_at[i]);
+        if (it != owner_nil.end() && !it->second.second
+            && bound[i].ln->tolg_valid_summary().value_or(std::string{}).find("\tN") != std::string::npos) {
+          it->second.second = true;
+        }
+      }
+      std::map<std::string, bool> may_nil;
+      for (const auto& [o, seen_nil] : owner_nil) {
+        may_nil[o] = seen_nil.second || !seen_nil.first;
       }
       const size_t                  real = bound.size();
       std::map<std::string, size_t> placeholder_at;
       for (const auto& o : live) {
         placeholder_at.emplace(o, real + placeholder_at.size());
+      }
+      std::map<std::string, std::vector<size_t>> units_of_owner;  // owner -> its unit indices, ascending
+      for (size_t i = 0; i < real; ++i) {
+        units_of_owner[owner_at[i]].push_back(i);
       }
       for (const auto& o : live) {
         std::set<std::string> reach{o};
@@ -3349,15 +3370,18 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
           }
         }
         uPass_tolg::Valid_port_bound placeholder{.havoc = true, .havoc_nil = nil};
-        for (size_t i = 0; i < real; ++i) {
-          if (reach.contains(owner_at[i])) {
-            placeholder.may_call.push_back(i);
+        for (const auto& r : reach) {
+          if (const auto it = units_of_owner.find(r); it != units_of_owner.end()) {
+            placeholder.may_call.insert(placeholder.may_call.end(), it->second.begin(), it->second.end());
           }
         }
-        for (size_t i = 0; i < real; ++i) {
-          if (owner_at[i] == o && bound[i].havoc) {
-            bound[i].havoc_nil = nil;
-            bound[i].may_call.push_back(placeholder_at.at(o));  // what it may add is reached through it
+        std::ranges::sort(placeholder.may_call);  // unit order
+        if (const auto it = units_of_owner.find(o); it != units_of_owner.end()) {
+          for (const auto i : it->second) {
+            if (bound[i].havoc) {
+              bound[i].havoc_nil = nil;
+              bound[i].may_call.push_back(placeholder_at.at(o));  // what it may add is reached through it
+            }
           }
         }
         bound.push_back(std::move(placeholder));

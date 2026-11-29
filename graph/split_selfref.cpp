@@ -1285,6 +1285,42 @@ static bool sub_closure_is_comb(const std::shared_ptr<hhds::Graph>& cg, Sub_comb
 using Sub_dep_key   = std::pair<hhds::Gid, uint32_t>;
 using Sub_dep_cache = Comb_dependency_cache;
 
+// The drivers of the inputs of Sub `n` that `deps` names, appended to `out` in
+// no particular order (every caller computes a set or a reachability answer,
+// which no visit order changes). `inputs` keeps each Sub's input drivers by
+// port id for one walk: a walk reaches a large instance through many of its
+// outputs, and rescanning every input pin per output dominated (XiangShan
+// Backend).
+using Sub_input_drivers = absl::flat_hash_map<hhds::Node_class, absl::flat_hash_map<uint32_t, hhds::Pin_class>>;
+static void push_sub_input_drivers(const hhds::Node_class& n, const absl::flat_hash_set<uint32_t>& deps, Sub_input_drivers& inputs,
+                                   std::vector<hhds::Pin_class>& out) {
+  if (deps.empty()) {
+    return;
+  }
+  auto [it, fresh] = inputs.try_emplace(n);
+  if (fresh) {
+    for (auto sink : n.inp_sorted_pins()) {
+      it->second.emplace(static_cast<uint32_t>(sink.get_port_id()), sink.get_driver_pin());
+    }
+  }
+  const auto& drivers = it->second;
+  if (deps.size() <= drivers.size()) {
+    for (const auto pid : deps) {
+      if (const auto d = drivers.find(pid); d != drivers.end()) {
+        out.push_back(d->second);
+      }
+    }
+  } else {
+    for (const auto& [pid, drv] : drivers) {
+      if (deps.contains(pid)) {
+        out.push_back(drv);
+      }
+    }
+  }
+}
+
+static const absl::flat_hash_set<uint32_t>& sub_output_deps_ref(const hhds::Node_class& inst, uint32_t out_pid, Sub_dep_cache& cache);
+
 static absl::flat_hash_set<uint32_t> sub_output_deps(const hhds::Node_class& inst, uint32_t out_pid, Sub_dep_cache& cache) {
   absl::flat_hash_set<uint32_t> res;
   if (inst.is_invalid() || inst.is_loop_subnode()) {
@@ -1335,170 +1371,173 @@ static absl::flat_hash_set<uint32_t> sub_output_deps(const hhds::Node_class& ins
   // ONE pass for every output of this callee. Which input ports an output depends on is a fact about the
   // callee alone, and a caller asks for output after output (CVA6/XiangShan decode lanes: hundreds of
   // outputs of one large module): a backward walk per output walked the whole cone each time. Here a
-  // dependency set (a bitset over the callee's input ports) is computed per driver pin, once, by an
-  // iterative post-order walk, and the cache is filled for every output port.
+  // dependency set (a bitset over the callee's input ports) is computed per driver pin, once, and the
+  // cache is filled for every output port.
   std::vector<uint32_t>                   index_to_pid;
   absl::flat_hash_map<std::string, uint32_t> name_to_index;
   for (const auto& [nm, pid] : in_name2pid) {
     name_to_index.emplace(nm, static_cast<uint32_t>(index_to_pid.size()));
     index_to_pid.push_back(pid);
   }
-  const size_t                         W = (index_to_pid.size() + 63) / 64 + 1;
-  std::vector<uint64_t>                pool;      // one W-word set per slot
-  std::vector<uint8_t>                 finished;  // per slot: its set is complete
-  // A cone with a combinational cycle: a set completed while an ancestor on the stack was still open
-  // took that ancestor's PARTIAL set and is missing whatever the cycle reaches. Memoized sets are then
-  // under-approximations, so the exact per-output walk below answers instead.
-  bool                                 cyclic = false;
-  absl::flat_hash_map<hhds::Pin_class, uint32_t> memo;
+  const size_t W = (index_to_pid.size() + 63) / 64 + 1;
+  // An iterative Tarjan walk over the driver pins (a node per pin; its kids are
+  // the drivers its value combinationally reads). Components close successors
+  // first, so a component's set is its members' input bits OR the sets of the
+  // components their kids sit in: exact backward reachability for every pin in
+  // one pass, a combinational cycle sharing one set. (A post-order walk with a
+  // per-output exact re-walk once a cycle showed up was quadratic on a large
+  // cyclic callee: XiangShan Backend.)
+  constexpr uint32_t                             kOpen = UINT32_MAX;
+  Sub_input_drivers                              sub_inputs;  // push_sub_input_drivers, for this callee walk
+  absl::flat_hash_map<hhds::Pin_class, uint32_t> id_of;
+  std::vector<uint32_t>                          order;    // Tarjan index
+  std::vector<uint32_t>                          low;      // Tarjan lowlink
+  std::vector<uint32_t>                          comp_of;  // kOpen until its component closes
+  std::vector<int64_t>                           leaf;     // input index, or -1
+  std::vector<std::vector<uint32_t>>             kid_ids;
+  std::vector<uint32_t>                          tarjan;   // the Tarjan stack
+  std::vector<uint64_t>                          bits;     // W words per component
+  uint32_t                                       n_comps = 0;
   struct Frame {
-    hhds::Pin_class              pin;
-    uint32_t                     slot = 0;
+    uint32_t                     id = 0;
     std::vector<hhds::Pin_class> kids;
     size_t                       next = 0;
   };
   std::vector<Frame> stack;
-  const auto enter = [&](const hhds::Pin_class& d) -> int64_t {
-    if (d.is_invalid() || d.is_const()) {
-      return -1;
-    }
-    if (auto it = memo.find(d); it != memo.end()) {
-      return it->second;  // finished, or on the stack (a loop: its partial set, as the seeded recursion guard)
-    }
-    const auto slot = static_cast<uint32_t>(pool.size() / W);
-    pool.resize(pool.size() + W, 0);
-    finished.push_back(1);  // a leaf is complete now; a pushed frame clears this until it pops
-    memo.emplace(d, slot);
+  // A new node for pin d (not yet known), pushed as an open frame.
+  const auto open = [&](const hhds::Pin_class& d) -> uint32_t {
+    const auto id = static_cast<uint32_t>(order.size());
+    id_of.emplace(d, id);
+    order.push_back(id);
+    low.push_back(id);
+    comp_of.push_back(kOpen);
+    leaf.push_back(-1);
+    kid_ids.emplace_back();
+    tarjan.push_back(id);
+    Frame f;
+    f.id = id;
     if (is_graph_input_pin(d)) {
       if (auto it = name_to_index.find(std::string{pin_name_of(d)}); it != name_to_index.end()) {
-        pool[slot * W + it->second / 64] |= uint64_t{1} << (it->second % 64);
+        leaf[id] = it->second;
       }
-      return slot;
-    }
-    auto dn = d.get_master_node();
-    if (dn.is_invalid()) {
-      return slot;
-    }
-    const auto op = type_op_of(dn);
-    if (op == Ntype_op::Memory || op == Ntype_op::Flop || op == Ntype_op::Latch || op == Ntype_op::Fflop) {
-      return slot;  // state cuts the cone, so it contributes no comb dependency
-    }
-    Frame f;
-    f.pin  = d;
-    f.slot = slot;
-    if (op == Ntype_op::Sub) {
-      const auto inner = sub_output_deps(dn, static_cast<uint32_t>(d.get_port_id()), cache);
-      for (auto sink : dn.inp_sorted_pins()) {
-        if (inner.contains(static_cast<uint32_t>(sink.get_port_id()))) {
+    } else if (auto dn = d.get_master_node(); !dn.is_invalid()) {
+      const auto op = type_op_of(dn);
+      if (op == Ntype_op::Memory || op == Ntype_op::Flop || op == Ntype_op::Latch || op == Ntype_op::Fflop) {
+        // state cuts the cone, so it contributes no comb dependency
+      } else if (op == Ntype_op::Sub) {
+        push_sub_input_drivers(dn, sub_output_deps_ref(dn, static_cast<uint32_t>(d.get_port_id()), cache), sub_inputs, f.kids);
+      } else {
+        for (auto sink : dn.inp_sorted_pins()) {
           f.kids.push_back(sink.get_driver_pin());
         }
       }
-    } else {
-      for (auto sink : dn.inp_sorted_pins()) {
-        f.kids.push_back(sink.get_driver_pin());
-      }
     }
-    if (!f.kids.empty()) {
-      finished[slot] = 0;
-      stack.push_back(std::move(f));
-    }
-    return slot;
+    stack.push_back(std::move(f));
+    return id;
   };
-  const auto settle = [&]() {
-    while (!stack.empty()) {
-      if (stack.back().next < stack.back().kids.size()) {
-        const auto kid = stack.back().kids[stack.back().next++];
-        enter(kid);  // may push a frame
-        continue;
+  const auto close = [&](uint32_t v) {
+    if (low[v] != order[v]) {
+      return;
+    }
+    const uint32_t c = n_comps++;
+    bits.resize(static_cast<size_t>(n_comps) * W, 0);
+    size_t first = tarjan.size();
+    do {
+      --first;
+      comp_of[tarjan[first]] = c;
+    } while (tarjan[first] != v);
+    for (size_t k = first; k < tarjan.size(); ++k) {
+      const auto m = tarjan[k];
+      if (leaf[m] >= 0) {
+        bits[c * W + static_cast<size_t>(leaf[m]) / 64] |= uint64_t{1} << (static_cast<size_t>(leaf[m]) % 64);
       }
-      const auto f = std::move(stack.back());
-      stack.pop_back();
-      for (const auto& kid : f.kids) {
+      for (const auto w : kid_ids[m]) {
+        const auto wc = comp_of[w];  // closed: in this component or a successor one
+        if (wc != c) {
+          for (size_t i = 0; i < W; ++i) {
+            bits[c * W + i] |= bits[static_cast<size_t>(wc) * W + i];
+          }
+        }
+      }
+    }
+    tarjan.resize(first);
+  };
+  // The component of pin d (walking whatever of its cone is new), or -1.
+  const auto walk = [&](const hhds::Pin_class& d) -> int64_t {
+    if (d.is_invalid() || d.is_const()) {
+      return -1;
+    }
+    if (const auto it = id_of.find(d); it != id_of.end()) {
+      return comp_of[it->second];  // closed: every walk ends with an empty stack
+    }
+    const auto root = open(d);
+    while (!stack.empty()) {
+      auto& f = stack.back();
+      if (f.next < f.kids.size()) {
+        const auto kid = f.kids[f.next++];
         if (kid.is_invalid() || kid.is_const()) {
           continue;
         }
-        if (auto it = memo.find(kid); it != memo.end()) {
-          cyclic = cyclic || finished[it->second] == 0;  // an open ancestor: the cycle's partial set
-          for (size_t w = 0; w < W; ++w) {
-            pool[f.slot * W + w] |= pool[it->second * W + w];
+        const auto v = f.id;
+        if (const auto it = id_of.find(kid); it != id_of.end()) {
+          const auto w = it->second;
+          kid_ids[v].push_back(w);
+          if (comp_of[w] == kOpen) {
+            low[v] = std::min(low[v], order[w]);  // on the Tarjan stack: a cycle
           }
+          continue;
         }
-      }
-      finished[f.slot] = 1;
-    }
-  };
-  // The exact backward reachability of one output (a cyclic cone only): one walk, a `seen` set.
-  const auto exact_deps = [&](const hhds::Pin_class& seed) {
-    absl::flat_hash_set<uint32_t>        deps;
-    absl::flat_hash_set<hhds::Pin_class> seen;
-    std::vector<hhds::Pin_class>         work{seed};
-    while (!work.empty()) {
-      auto d = work.back();
-      work.pop_back();
-      if (d.is_invalid() || d.is_const() || !seen.insert(d).second) {
+        kid_ids[v].push_back(static_cast<uint32_t>(order.size()));
+        open(kid);  // invalidates f
         continue;
       }
-      if (is_graph_input_pin(d)) {
-        if (auto it = in_name2pid.find(std::string{pin_name_of(d)}); it != in_name2pid.end()) {
-          deps.insert(it->second);
-        }
-        continue;
-      }
-      auto dn = d.get_master_node();
-      if (dn.is_invalid()) {
-        continue;
-      }
-      const auto op = type_op_of(dn);
-      if (op == Ntype_op::Memory || op == Ntype_op::Flop || op == Ntype_op::Latch || op == Ntype_op::Fflop) {
-        continue;
-      }
-      if (op == Ntype_op::Sub) {
-        const auto inner = sub_output_deps(dn, static_cast<uint32_t>(d.get_port_id()), cache);
-        for (auto sink : dn.inp_sorted_pins()) {
-          if (inner.contains(static_cast<uint32_t>(sink.get_port_id()))) {
-            work.push_back(sink.get_driver_pin());
-          }
-        }
-        continue;
-      }
-      for (auto sink : dn.inp_sorted_pins()) {
-        work.push_back(sink.get_driver_pin());
+      const auto v = f.id;
+      stack.pop_back();
+      close(v);
+      if (!stack.empty()) {
+        auto& parent = stack.back();
+        low[parent.id] = std::min(low[parent.id], low[v]);
       }
     }
-    return deps;
+    return comp_of[root];
   };
-  std::vector<std::pair<Sub_dep_key, hhds::Pin_class>> seeds;
-  std::vector<absl::flat_hash_set<uint32_t>>           fast;
   for (const auto& od : gio->get_output_pin_decls()) {
     auto                          opn = cg->get_output_pin(od.name);
     absl::flat_hash_set<uint32_t> deps;
-    hhds::Pin_class               seed;
     if (!opn.is_invalid()) {
-      seed = opn.get_driver_pin();  // a graph output pin is a sink: at most one driver
-      if (!seed.is_invalid()) {
-        const auto slot = enter(seed);
-        settle();
-        if (slot >= 0) {
-          for (size_t k = 0; k < index_to_pid.size(); ++k) {
-            if ((pool[static_cast<size_t>(slot) * W + k / 64] >> (k % 64)) & 1) {
-              deps.insert(index_to_pid[k]);
-            }
+      const auto c = walk(opn.get_driver_pin());  // a graph output pin is a sink: at most one driver
+      if (c >= 0) {
+        for (size_t k = 0; k < index_to_pid.size(); ++k) {
+          if ((bits[static_cast<size_t>(c) * W + k / 64] >> (k % 64)) & 1) {
+            deps.insert(index_to_pid[k]);
           }
         }
       }
     }
-    seeds.emplace_back(Sub_dep_key{inst.get_subnode_gid(), static_cast<uint32_t>(od.port_id)}, seed);
-    fast.push_back(std::move(deps));
-  }
-  for (size_t i = 0; i < seeds.size(); ++i) {
-    const auto& [okey, seed] = seeds[i];
-    auto deps                = cyclic && !seed.is_invalid() ? exact_deps(seed) : std::move(fast[i]);
+    const Sub_dep_key okey{inst.get_subnode_gid(), static_cast<uint32_t>(od.port_id)};
     if (okey == key) {
       res = deps;
     }
     cache[okey] = std::move(deps);
   }
   return res;
+}
+
+// sub_output_deps as a reference into the cache (it fills the cache for the
+// key on every path): a hot caller must not copy a large set per visit. Valid
+// until the next call that may insert into the cache.
+static const absl::flat_hash_set<uint32_t>& sub_output_deps_ref(const hhds::Node_class& inst, uint32_t out_pid, Sub_dep_cache& cache) {
+  static const absl::flat_hash_set<uint32_t> none;
+  if (inst.is_invalid() || inst.is_loop_subnode()) {
+    return none;
+  }
+  const Sub_dep_key key{inst.get_subnode_gid(), out_pid};
+  if (const auto it = cache.find(key); it != cache.end()) {
+    return it->second;
+  }
+  (void)sub_output_deps(inst, out_pid, cache);
+  const auto it = cache.find(key);
+  return it == cache.end() ? none : it->second;
 }
 
 bool comb_pin_depends_on(const hhds::Pin_class& driver, const hhds::Node_class& target, Comb_dependency_cache* dependencies) {
@@ -1537,6 +1576,7 @@ bool comb_pin_depends_on(const hhds::Pin_class& driver, const hhds::Node_class& 
   Sub_dep_cache                        local_dependencies;
   auto&                                dep_cache = dependencies ? *dependencies : local_dependencies;
   std::vector<hhds::Pin_class>         work{driver};
+  Sub_input_drivers                    sub_inputs;  // push_sub_input_drivers, for this walk
   while (!work.empty()) {
     auto d = work.back();
     work.pop_back();
@@ -1558,12 +1598,7 @@ bool comb_pin_depends_on(const hhds::Pin_class& driver, const hhds::Node_class& 
       // Follow only the inputs this particular output actually depends on. An
       // empty set (loop sub, black box, state-fed output) leaves the instance a
       // boundary, which is how every Sub used to be treated.
-      const auto deps = sub_output_deps(n, static_cast<uint32_t>(d.get_port_id()), dep_cache);
-      for (auto sink : n.inp_sorted_pins()) {
-        if (deps.contains(static_cast<uint32_t>(sink.get_port_id()))) {
-          work.push_back(sink.get_driver_pin());
-        }
-      }
+      push_sub_input_drivers(n, sub_output_deps_ref(n, static_cast<uint32_t>(d.get_port_id()), dep_cache), sub_inputs, work);
       continue;
     }
     for (auto sink : n.inp_sorted_pins()) {

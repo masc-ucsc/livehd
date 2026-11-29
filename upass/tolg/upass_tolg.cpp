@@ -10,6 +10,7 @@
 #include <charconv>
 #include <cstdint>
 #include <cstdlib>
+#include <deque>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -811,17 +812,19 @@ struct Io_setup {
 // `r_retry`, an output root the reverse. The pair is never in io_meta, like the
 // minted clock/reset/clear, so call arity and result shape stay the source's.
 struct Fluid_roots {
-  std::vector<std::string> in;
-  std::vector<std::string> out;
+  std::vector<std::string>             in;
+  std::vector<std::string>             out;
+  absl::flat_hash_set<std::string>     in_set;   // membership of `in` (fluid_port_root)
+  absl::flat_hash_set<std::string>     out_set;  // membership of `out`
 };
 [[nodiscard]] inline Fluid_roots fluid_roots(const Lnast& ln) {
   Fluid_roots r;
-  const auto  add = [](std::vector<std::string>& v, std::string_view nm) {
+  const auto  add = [](std::vector<std::string>& v, absl::flat_hash_set<std::string>& seen, std::string_view nm) {
     if (nm.size() >= 2 && nm.front() == '`' && nm.back() == '`') {
       nm = nm.substr(1, nm.size() - 2);
     }
     std::string root(nm.substr(0, nm.find('.')));
-    if (std::find(v.begin(), v.end(), root) == v.end()) {
+    if (seen.insert(root).second) {
       v.push_back(std::move(root));
     }
   };
@@ -830,11 +833,11 @@ struct Fluid_roots {
   }
   for (const auto& e : ln.io_meta().inputs) {
     if (e.sig == Io_sig::none && e.name != "__valid") {
-      add(r.in, e.name);
+      add(r.in, r.in_set, e.name);
     }
   }
   for (const auto& e : ln.io_meta().outputs) {
-    add(r.out, e.name);
+    add(r.out, r.out_set, e.name);
   }
   return r;
 }
@@ -1491,6 +1494,132 @@ inline void for_each_lowered_call(const Lnast& ln, Fn&& fn) {
   walk(ln.get_root());
 }
 
+// The forward walk's environment of valid_port_facts: each dotted name (a
+// field `t.a` under its prefix `t`) is interned once into a prefix tree, so the
+// nearest set prefix of a name and the set fields under it cost a hash lookup
+// and a walk of the live part of its subtree, never ordered-map compares of
+// long shared name prefixes (a large unit has millions of them).
+class Vp_env {
+public:
+  using Set = std::vector<int>;  // sorted endpoint ids
+
+  // A name's id, -1 when it was never interned (then no field of it was either).
+  [[nodiscard]] int find_id(std::string_view n) const {
+    const auto it = ids_.find(n);
+    return it == ids_.end() ? -1 : it->second;
+  }
+  // A name's id, interning it and its dotted prefixes.
+  int intern(std::string_view n) {
+    if (const auto it = ids_.find(n); it != ids_.end()) {
+      return it->second;
+    }
+    const auto dot    = n.rfind('.');
+    const int  parent = dot == std::string_view::npos ? -1 : intern(n.substr(0, dot));
+    const int  id     = static_cast<int>(names_.size());
+    names_.emplace_back(n);
+    ids_.emplace(names_.back(), id);
+    parent_.push_back(parent);
+    kids_.emplace_back();
+    if (parent >= 0) {
+      kids_[static_cast<size_t>(parent)].push_back(id);
+    }
+    set_.push_back(0);
+    live_.push_back(0);
+    val_.emplace_back();
+    return id;
+  }
+  [[nodiscard]] std::string_view name(int id) const { return names_[static_cast<size_t>(id)]; }
+  // The value of a set name, nullptr when it is not set.
+  [[nodiscard]] const Set* get(int id) const {
+    return id >= 0 && set_[static_cast<size_t>(id)] ? &val_[static_cast<size_t>(id)] : nullptr;
+  }
+  void set(int id, Set v) {
+    const auto i = static_cast<size_t>(id);
+    if (!set_[i]) {
+      set_[i] = 1;
+      for (int p = id; p >= 0; p = parent_[static_cast<size_t>(p)]) {
+        ++live_[static_cast<size_t>(p)];
+      }
+    }
+    val_[i] = std::move(v);
+  }
+  void erase(int id) {
+    const auto i = static_cast<size_t>(id);
+    if (!set_[i]) {
+      return;
+    }
+    set_[i] = 0;
+    val_[i] = Set{};
+    for (int p = id; p >= 0; p = parent_[static_cast<size_t>(p)]) {
+      --live_[static_cast<size_t>(p)];
+    }
+  }
+  // The nearest set name among id and its dotted prefixes, -1 for none.
+  [[nodiscard]] int nearest_of(int id) const {
+    for (; id >= 0; id = parent_[static_cast<size_t>(id)]) {
+      if (set_[static_cast<size_t>(id)]) {
+        return id;
+      }
+    }
+    return -1;
+  }
+  // The nearest set name among n and its dotted prefixes (n need not be interned).
+  [[nodiscard]] int nearest(std::string_view n) const {
+    int id = find_id(n);
+    while (id < 0) {
+      const auto dot = n.rfind('.');
+      if (dot == std::string_view::npos) {
+        return -1;
+      }
+      n  = n.substr(0, dot);
+      id = find_id(n);
+    }
+    return nearest_of(id);
+  }
+  // Every set name under id (its fields at any depth, not id itself). fn must
+  // not change the environment.
+  template <typename Fn>
+  void for_each_field(int id, Fn&& fn) {
+    if (id < 0 || live_[static_cast<size_t>(id)] == set_[static_cast<size_t>(id)]) {
+      return;
+    }
+    stack_.clear();
+    stack_.push_back(id);
+    while (!stack_.empty()) {
+      const int top = stack_.back();
+      stack_.pop_back();
+      for (const int k : kids_[static_cast<size_t>(top)]) {
+        if (live_[static_cast<size_t>(k)] == 0) {
+          continue;
+        }
+        if (set_[static_cast<size_t>(k)]) {
+          fn(k);
+        }
+        if (live_[static_cast<size_t>(k)] > set_[static_cast<size_t>(k)]) {
+          stack_.push_back(k);
+        }
+      }
+    }
+  }
+  void clear() {
+    std::ranges::fill(set_, 0);
+    std::ranges::fill(live_, 0);
+    for (auto& v : val_) {
+      v.clear();
+    }
+  }
+
+private:
+  absl::flat_hash_map<std::string_view, int> ids_;    // keys view names_ (a deque: stable)
+  std::deque<std::string>                    names_;
+  std::vector<int>                           parent_;
+  std::vector<std::vector<int>>              kids_;
+  std::vector<uint8_t>                       set_;
+  std::vector<int>                           live_;  // set names in the subtree, itself included
+  std::vector<Set>                           val_;
+  std::vector<int>                           stack_;
+};
+
 [[nodiscard]] inline Valid_port_facts valid_port_facts(const Lnast& ln) {
   Valid_port_facts f;
   const auto       kind = valid_port_kind(ln);
@@ -1638,74 +1767,83 @@ inline void for_each_lowered_call(const Lnast& ln, Fn&& fn) {
   // The forward walk. env: name (a dotted path for a field) -> the endpoints of
   // its current valid; a field without its own entry reads its nearest
   // prefix's, narrowed to the field (`I:t` read as `t.a` is `I:t.a`).
-  std::map<std::string, Set, std::less<>>                       env;
-  std::vector<std::pair<std::string, std::optional<Set>>>*      log = nullptr;  // undo log of the current if arm
+  Vp_env                                                        env;
+  std::vector<std::pair<int, std::optional<Set>>>*              log = nullptr;  // undo log of the current if arm (name ids)
   absl::flat_hash_map<std::string, Set>                         wire_acc;       // every value a wire is driven with
   absl::flat_hash_map<std::string, Set>                         wire_final;     // the previous round's wire_acc
+  absl::flat_hash_set<std::string>                              wires_read;     // the wires this round read
   absl::flat_hash_map<std::string, Set>                         tmp_eps;        // a copy temp -> the endpoints it copies
   std::map<std::string, Set>                                    sinks;
   std::vector<std::string>                                      calls;
-  const auto put = [&](const std::string& k, Set v) {
+  const auto put_id = [&](int id, Set v) {
     if (log != nullptr) {
-      const auto it = env.find(k);
-      log->emplace_back(k, it == env.end() ? std::optional<Set>{} : std::optional<Set>{it->second});
+      const Set* old = env.get(id);
+      log->emplace_back(id, old == nullptr ? std::optional<Set>{} : std::optional<Set>{*old});
     }
-    env[k] = std::move(v);
+    env.set(id, std::move(v));
   };
-  const auto erase_tree = [&](const std::string& k) {
-    if (auto it = env.find(k); it != env.end()) {
-      if (log != nullptr) {
-        log->emplace_back(it->first, it->second);
-      }
-      env.erase(it);
+  const auto put = [&](std::string_view k, Set v) { put_id(env.intern(k), std::move(v)); };
+  std::vector<int> erased;  // erase_tree scratch
+  const auto       erase_tree = [&](std::string_view k) {
+    const int id = env.find_id(k);
+    if (id < 0) {
+      return;  // never set, and neither was a field of it (a field interns its prefixes)
     }
-    const std::string pre = k + ".";
-    for (auto it = env.lower_bound(pre); it != env.end() && it->first.starts_with(pre);) {
+    erased.clear();
+    if (env.get(id) != nullptr) {
+      erased.push_back(id);
+    }
+    env.for_each_field(id, [&](int f) { erased.push_back(f); });
+    for (const int f : erased) {
       if (log != nullptr) {
-        log->emplace_back(it->first, it->second);
+        log->emplace_back(f, *env.get(f));
       }
-      it = env.erase(it);
+      env.erase(f);
     }
   };
+  // An endpoint narrowed to a field suffix, memoized by (endpoint, suffix).
+  absl::flat_hash_map<std::string, uint32_t> suffix_ids;
+  absl::flat_hash_map<uint64_t, int>         narrowed;
   const auto refine = [&](const Set& s, std::string_view suffix) {
+    uint32_t sid = 0;
+    if (const auto it = suffix_ids.find(suffix); it != suffix_ids.end()) {
+      sid = it->second;
+    } else {
+      sid = static_cast<uint32_t>(suffix_ids.size());
+      suffix_ids.emplace(std::string(suffix), sid);
+    }
     Set out;
+    out.reserve(s.size());
     for (const int id : s) {
-      const std::string& e = ep_str[static_cast<size_t>(id)];
-      if (e.starts_with("I:")) {
-        out.push_back(ep(absl::StrCat(e, ".", suffix)));
-      } else if (e.starts_with("R:")) {
-        out.push_back(e.ends_with(":*") ? ep(absl::StrCat(std::string_view(e).substr(0, e.size() - 1), suffix))
-                                        : ep(absl::StrCat(e, ".", suffix)));
-      } else {
-        out.push_back(id);
+      const uint64_t key = (static_cast<uint64_t>(static_cast<uint32_t>(id)) << 32) | sid;
+      if (const auto it = narrowed.find(key); it != narrowed.end()) {
+        out.push_back(it->second);
+        continue;
       }
+      int                nid = id;
+      const std::string& e   = ep_str[static_cast<size_t>(id)];
+      if (e.starts_with("I:")) {
+        nid = ep(absl::StrCat(e, ".", suffix));
+      } else if (e.starts_with("R:")) {
+        nid = e.ends_with(":*") ? ep(absl::StrCat(std::string_view(e).substr(0, e.size() - 1), suffix)) : ep(absl::StrCat(e, ".", suffix));
+      }
+      narrowed.emplace(key, nid);
+      out.push_back(nid);
     }
     std::ranges::sort(out);
     out.erase(std::unique(out.begin(), out.end()), out.end());
     return out;
   };
-  const auto lookup = [&](std::string_view n) -> std::optional<Set> {
-    std::string_view p = n;
-    for (;;) {
-      if (const auto it = env.find(p); it != env.end()) {
-        return p.size() == n.size() ? it->second : refine(it->second, n.substr(p.size() + 1));
-      }
-      const auto dot = p.rfind('.');
-      if (dot == std::string_view::npos) {
-        return std::nullopt;
-      }
-      p = p.substr(0, dot);
+  // The value of the nearest set name among n and its dotted prefixes, narrowed to n.
+  const auto lookup_at = [&](int id, std::string_view n) -> std::optional<Set> {
+    if (id < 0) {
+      return std::nullopt;
     }
+    const auto len = env.name(id).size();
+    return len == n.size() ? *env.get(id) : refine(*env.get(id), n.substr(len + 1));
   };
-  std::string scratch;  // "<name>." for the range of a name's fields
-  const auto  fields_begin = [&](std::string_view n) {
-    scratch.assign(n);
-    scratch.push_back('.');
-    return env.lower_bound(scratch);
-  };
-  const auto is_field_of = [](std::string_view key, std::string_view n) {
-    return key.size() > n.size() && key[n.size()] == '.' && key.starts_with(n);
-  };
+  const auto lookup    = [&](std::string_view n) -> std::optional<Set> { return lookup_at(env.nearest(n), n); };
+  const auto lookup_id = [&](int k) -> std::optional<Set> { return lookup_at(env.nearest_of(k), env.name(k)); };
   // A versioned tuple root (`tok___ssa_1`) is the tuple of its plain fields.
   const auto strip_ssa = [](std::string_view n) -> std::string {
     const auto root = n.substr(0, n.find('.'));
@@ -1718,22 +1856,26 @@ inline void for_each_lowered_call(const Lnast& ln, Fn&& fn) {
   const auto reg_read = [&](const std::string& r) {
     return nil_regs.contains(r) && !raw.contains(r) ? Set{ep("E:" + r)} : Set{};
   };
-  const auto special = [&](std::string_view root) { return regs.contains(root) || arrays.contains(root) || wires.contains(root); };
+  absl::flat_hash_set<std::string> specials;  // regs, arrays and wires: one lookup per name
+  specials.reserve(regs.size() + arrays.size() + wires.size());
+  specials.insert(regs.begin(), regs.end());
+  specials.insert(arrays.begin(), arrays.end());
+  specials.insert(wires.begin(), wires.end());
+  const auto special = [&](std::string_view root) { return specials.contains(root); };
   const auto read_special = [&](std::string_view root) -> Set {
     const std::string r(root);
     if (regs.contains(r)) {
       return reg_read(r);
     }
     if (wires.contains(r)) {
+      wires_read.insert(r);
       const auto it = wire_final.find(r);
       return it == wire_final.end() ? Set{} : it->second;
     }
     return {};  // an array (decision Q8)
   };
   const auto subs_of = [&](std::string_view n, Set& s) {
-    for (auto it = fields_begin(n); it != env.end() && is_field_of(it->first, n); ++it) {
-      uni(s, it->second);
-    }
+    env.for_each_field(env.find_id(n), [&](int f) { uni(s, *env.get(f)); });
   };
   const auto read = [&](std::string_view raw_name) -> Set {
     const std::string n = canon(raw_name);
@@ -1742,7 +1884,7 @@ inline void for_each_lowered_call(const Lnast& ln, Fn&& fn) {
     }
     Set  s;
     auto l = lookup(n);
-    if (!l && !env.contains(n)) {
+    if (!l && env.get(env.find_id(n)) == nullptr) {
       if (const auto st = strip_ssa(n); st != n) {
         if (special(root_of(st))) {
           return read_special(root_of(st));
@@ -1782,10 +1924,7 @@ inline void for_each_lowered_call(const Lnast& ln, Fn&& fn) {
     auto        l    = lookup(from);
     std::vector<std::pair<std::string, Set>> subs;
     const auto  collect = [&](const std::string& n) {
-      const std::string pre = n + ".";
-      for (auto it = env.lower_bound(pre); it != env.end() && it->first.starts_with(pre); ++it) {
-        subs.emplace_back(it->first.substr(n.size()), it->second);
-      }
+      env.for_each_field(env.find_id(n), [&](int f) { subs.emplace_back(std::string(env.name(f).substr(n.size())), *env.get(f)); });
     };
     collect(from);
     if (!l && subs.empty()) {
@@ -1820,7 +1959,7 @@ inline void for_each_lowered_call(const Lnast& ln, Fn&& fn) {
   // Runs each arm on the entry state and merges: a name an arm leaves alone
   // keeps its entry value in that arm; with no else, the entry value is kept.
   const auto branches = [&](const std::vector<Lnast_nid>& arms, bool has_else) {
-    using Log = std::vector<std::pair<std::string, std::optional<Set>>>;
+    using Log = std::vector<std::pair<int, std::optional<Set>>>;
     auto* outer = log;
     // Per touched name: the arms that touched it and the union of the values
     // they left (an arm that leaves a name alone contributes its entry value).
@@ -1829,8 +1968,8 @@ inline void for_each_lowered_call(const Lnast& ln, Fn&& fn) {
       size_t last_arm = SIZE_MAX;
       Set    vals;
     };
-    absl::flat_hash_map<std::string, Touched> touched;
-    std::vector<std::string>                  keys;
+    absl::flat_hash_map<int, Touched> touched;  // by name id
+    std::vector<int>                  keys;
     for (size_t ai = 0; ai < arms.size(); ++ai) {
       Log local;
       log = &local;
@@ -1844,24 +1983,24 @@ inline void for_each_lowered_call(const Lnast& ln, Fn&& fn) {
         if (it->second.last_arm != ai) {
           it->second.last_arm = ai;
           ++it->second.arms;
-          uni(it->second.vals, lookup(k).value_or(Set{}));
+          uni(it->second.vals, lookup_id(k).value_or(Set{}));
         }
       }
       for (auto it = local.rbegin(); it != local.rend(); ++it) {  // undo the arm
         if (it->second.has_value()) {
-          env[it->first] = std::move(*it->second);
+          env.set(it->first, std::move(*it->second));
         } else {
           env.erase(it->first);
         }
       }
     }
-    for (const auto& k : keys) {
+    for (const int k : keys) {
       auto& t      = touched.at(k);
       Set   merged = std::move(t.vals);
       if (!has_else || t.arms < arms.size()) {
-        uni(merged, lookup(k).value_or(Set{}));  // some path keeps the entry value
+        uni(merged, lookup_id(k).value_or(Set{}));  // some path keeps the entry value
       }
-      put(k, std::move(merged));
+      put_id(k, std::move(merged));
     }
   };
   stmt = [&](const Lnast_nid& nid) {
@@ -2077,10 +2216,7 @@ inline void for_each_lowered_call(const Lnast& ln, Fn&& fn) {
       for (const auto& [k, src] : copies) {
         const std::string s = canon(src);
         std::vector<std::pair<std::string, Set>> subs;
-        const std::string pre = s + ".";
-        for (auto it = env.lower_bound(pre); it != env.end() && it->first.starts_with(pre); ++it) {
-          subs.emplace_back(it->first.substr(s.size()), it->second);
-        }
+        env.for_each_field(env.find_id(s), [&](int f) { subs.emplace_back(std::string(env.name(f).substr(s.size())), *env.get(f)); });
         std::optional<Set> l = special(root_of(s)) ? std::optional<Set>{read(s)} : lookup(s);
         if (!l && subs.empty()) {
           l = read(s);
@@ -2131,18 +2267,34 @@ inline void for_each_lowered_call(const Lnast& ln, Fn&& fn) {
     calls.clear();
     tmp_eps.clear();
     wire_acc.clear();
+    wires_read.clear();
     for (const auto& n : in_names) {
-      env[n] = Set{ep("I:" + n)};
+      env.set(env.intern(n), Set{ep("I:" + n)});
     }
     for (auto c = ln.get_first_child(ln.get_root()); !c.is_invalid(); c = ln.get_sibling_next(c)) {
       if (Lnast_ntype::is_stmts(ln.get_type(c))) {
         block(c);
       }
     }
-    if (wires.empty() || wire_acc == wire_final) {
+    if (wires.empty()) {
       break;
     }
+    // Settled once every wire this round READ already had its final value
+    // (an empty set is no entry): another round would read the same values
+    // and repeat this one exactly. An unread wire's value only matters to the
+    // output reads below, which see this round's.
+    const auto same_wire = [&](const std::string& w) {
+      const auto a = wire_acc.find(w);
+      const auto b = wire_final.find(w);
+      const bool ea = a == wire_acc.end() || a->second.empty();
+      const bool eb = b == wire_final.end() || b->second.empty();
+      return ea || eb ? ea == eb : a->second == b->second;
+    };
+    const bool settled = std::ranges::all_of(wires_read, same_wire);
     wire_final = wire_acc;
+    if (settled) {
+      break;
+    }
   }
   for (const auto& o : out_names) {
     add_sink("O:" + o, read(o));
@@ -2301,8 +2453,6 @@ private:
   std::vector<std::pair<std::string, int>> sorted_;
 };
 
-[[nodiscard]] inline std::vector<int> vp_match(const std::vector<std::string>& names, std::string_view p) { return Vp_matcher(names)(p); }
-
 // Solves the registry: MAYBE INVALID floods forward from each local nil
 // (through a call result into the caller, through an argument into the callee),
 // DEMANDED floods backward from each `.[valid]` read and commit point (a
@@ -2330,14 +2480,6 @@ private:
       out_id[i].push_back(static_cast<int>(out_unit.size()));
       out_unit.push_back(static_cast<int>(i));
     }
-  }
-  std::vector<Vp_matcher> in_m;
-  std::vector<Vp_matcher> out_m;
-  in_m.reserve(n);
-  out_m.reserve(n);
-  for (size_t i = 0; i < n; ++i) {
-    in_m.emplace_back(units[i].in_entries);
-    out_m.emplace_back(units[i].out_entries);
   }
   // Reachability from the top, and the callers that do not model valids.
   std::vector<uint8_t> reach(n, top < 0 ? 1 : 0);
@@ -2382,6 +2524,37 @@ private:
   }
   const auto may_be_top = [&](size_t i) { return top < 0 || static_cast<int64_t>(i) == top; };
 
+  // No local nil can reach a flow (nor a HIGH havoc unit mint one): nothing is
+  // MAYBE INVALID, so no port is minted (a design that never uses a valid):
+  // only where the outputs commit stands.
+  bool any_nil = false;
+  for (size_t i = 0; i < n && !any_nil; ++i) {
+    const auto& u = units[i];
+    if (!reach[i] || u.havoc == 1 || (u.kind != Vp_kind::part && u.kind != Vp_kind::opaque)) {
+      continue;
+    }
+    if (u.havoc == 2) {
+      any_nil = u.havoc_nil;
+      continue;
+    }
+    any_nil = std::ranges::any_of(u.facts.flows, [](const auto& fl) { return fl.second.contains("N"); });
+  }
+  if (!any_nil) {
+    std::vector<Valid_ports> out(n);
+    for (size_t i = 0; i < n; ++i) {
+      out[i].local_commit = local_commit[i] != 0;
+    }
+    return out;
+  }
+  std::vector<Vp_matcher> in_m;
+  std::vector<Vp_matcher> out_m;
+  in_m.reserve(n);
+  out_m.reserve(n);
+  for (size_t i = 0; i < n; ++i) {
+    in_m.emplace_back(units[i].in_entries);
+    out_m.emplace_back(units[i].out_entries);
+  }
+
   // The flows, as ids. kind: 'O' an output (sink = its out id), 'A' an argument
   // into a `part` callee (sink = the callee in ids), 'V', 'C' (a commit point,
   // also an argument into an opaque callee, and the output of a unit whose
@@ -2422,6 +2595,11 @@ private:
       flows[i].push_back(std::move(h));
       continue;
     }
+    // out_entries name -> first index (the O: sinks and the carry lookup below).
+    absl::flat_hash_map<std::string_view, size_t> out_ix;
+    for (size_t k = 0; k < u.out_entries.size(); ++k) {
+      out_ix.emplace(u.out_entries[k], k);
+    }
     // A builtin (an unresolved call) passes its arguments' valids: R:k:* of it
     // stands for the endpoints of its A:k:* sinks.
     absl::flat_hash_map<size_t, std::vector<std::string>> passthru;
@@ -2440,7 +2618,16 @@ private:
         v.insert(v.end(), eps.begin(), eps.end());
       }
     }
-    std::function<void(std::string_view, Flow&, int)> add_ep = [&](std::string_view e, Flow& fl, int depth) {
+    for (auto& [pk, pv] : passthru) {
+      std::ranges::sort(pv);  // a duplicate endpoint would be expanded twice
+      pv.erase(std::unique(pv.begin(), pv.end()), pv.end());
+    }
+    // A passthrough result is expanded once per flow (a worklist, not a
+    // recursion): chained builtins would otherwise expand every path of the
+    // DAG of their results, exponentially.
+    absl::flat_hash_set<size_t> expanded_k;
+    std::vector<size_t>         pending_k;
+    std::function<void(std::string_view, Flow&)> add_ep = [&](std::string_view e, Flow& fl) {
       if (e == "N") {
         fl.nil = true;
       } else if (e.starts_with("I:")) {
@@ -2459,10 +2646,8 @@ private:
           return;
         }
         if (u.target[k] < 0) {
-          if (const auto it = passthru.find(k); it != passthru.end() && depth < 16) {
-            for (const auto& pe : it->second) {
-              add_ep(pe, fl, depth + 1);
-            }
+          if (passthru.contains(k) && expanded_k.insert(k).second) {
+            pending_k.push_back(k);
           }
           return;
         }
@@ -2483,12 +2668,12 @@ private:
     for (const auto& [sk, eps] : u.facts.flows) {
       Flow fl;
       if (sk.starts_with("O:")) {
-        const auto x = std::ranges::find(u.out_entries, std::string_view(sk).substr(2));
-        if (x == u.out_entries.end()) {
+        const auto x = out_ix.find(std::string_view(sk).substr(2));
+        if (x == out_ix.end()) {
           continue;
         }
         fl.kind = 'O';
-        fl.sink.push_back(out_id[i][static_cast<size_t>(x - u.out_entries.begin())]);
+        fl.sink.push_back(out_id[i][x->second]);
       } else if (sk.starts_with("A:")) {
         const auto c = sk.find(':', 2);
         size_t     k = 0;
@@ -2524,8 +2709,17 @@ private:
       } else {
         continue;
       }
+      expanded_k.clear();
+      pending_k.clear();
       for (const auto& e : eps) {
-        add_ep(e, fl, 0);
+        add_ep(e, fl);
+      }
+      while (!pending_k.empty()) {
+        const auto pk = pending_k.back();
+        pending_k.pop_back();
+        for (const auto& pe : passthru.at(pk)) {
+          add_ep(pe, fl);
+        }
       }
       std::ranges::sort(fl.ins);
       fl.ins.erase(std::unique(fl.ins.begin(), fl.ins.end()), fl.ins.end());
@@ -2547,11 +2741,11 @@ private:
           continue;
         }
         const auto co = absl::StrCat(std::string_view(ci).substr(0, ci.size() - 3), "out");
-        if (const auto x = std::ranges::find(u.out_entries, co); x != u.out_entries.end()) {
+        if (const auto x = out_ix.find(co); x != out_ix.end()) {
           Flow carry;
           carry.kind = 'A';
           carry.sink.push_back(in_id[i][k]);
-          carry.res.push_back(out_id[i][static_cast<size_t>(x - u.out_entries.begin())]);
+          carry.res.push_back(out_id[i][x->second]);
           flows[i].push_back(std::move(carry));
         }
       }
@@ -2733,20 +2927,25 @@ private:
     }
     if (u.loop) {
       // A carry's two valid ports exist together: the loop descriptor ties them.
+      absl::flat_hash_map<std::string_view, size_t> out_ix;  // first index of each output entry
+      for (size_t k = 0; k < u.out_entries.size(); ++k) {
+        out_ix.emplace(u.out_entries[k], k);
+      }
       for (size_t k = 0; k < u.in_entries.size(); ++k) {
         const auto& ci = u.in_entries[k];
         if (!ci.ends_with("__carry_in")) {
           continue;
         }
         const auto co = absl::StrCat(std::string_view(ci).substr(0, ci.size() - 3), "out");
-        if (const auto x = std::ranges::find(u.out_entries, co); x != u.out_entries.end()) {
-          auto& o = out_on[static_cast<size_t>(x - u.out_entries.begin())];
+        if (const auto x = out_ix.find(co); x != out_ix.end()) {
+          auto& o = out_on[x->second];
           o = in_on[k] = (in_on[k] || o) ? 1 : 0;
         }
       }
     }
+    absl::flat_hash_set<std::string_view> in_seen;
     for (size_t k = 0; k < u.in_entries.size(); ++k) {
-      if (in_on[k] && std::ranges::find(out[i].in, u.in_entries[k]) == out[i].in.end()) {
+      if (in_on[k] && in_seen.insert(u.in_entries[k]).second) {
         out[i].in.push_back(u.in_entries[k]);
       }
     }
@@ -4793,6 +4992,11 @@ private:
     }
     const auto               base_of = [](std::string_view n) { return n.substr(0, n.find("___ssa_")); };
     std::vector<std::string> drop;
+    // `___ffsq...` payload registers by every prefix that ends before a "__"
+    // (and by the whole name), built once: the shadows of one root share them.
+    absl::flat_hash_map<std::string, std::vector<std::string>> sq_by_prefix;
+    bool                                                         sq_built = false;
+    absl::flat_hash_set<std::string>                             dropped;
     for (const auto& name : reg_order_) {
       const auto base = base_of(name);
       if (!base.starts_with("___ffsv")) {
@@ -4809,13 +5013,29 @@ private:
       if (!zero) {
         continue;
       }
-      drop.push_back(name);
+      if (dropped.insert(name).second) {
+        drop.push_back(name);
+      }
       const auto rest = base.substr(7);
       const auto sq   = std::format("___ffsq{}", rest.substr(0, rest.find("__")));
-      for (const auto& other : reg_order_) {
-        const auto ob = base_of(other);
-        if (ob == sq || (ob.starts_with(sq) && ob.substr(sq.size()).starts_with("__"))) {
-          drop.push_back(other);
+      if (!sq_built) {
+        sq_built = true;
+        for (const auto& other : reg_order_) {
+          const auto ob = base_of(other);
+          if (!ob.starts_with("___ffsq")) {
+            continue;
+          }
+          sq_by_prefix[std::string(ob)].push_back(other);
+          for (auto p = ob.find("__", 7); p != std::string_view::npos; p = ob.find("__", p + 1)) {
+            sq_by_prefix[std::string(ob.substr(0, p))].push_back(other);
+          }
+        }
+      }
+      if (const auto sit = sq_by_prefix.find(sq); sit != sq_by_prefix.end()) {
+        for (const auto& other : sit->second) {
+          if (dropped.insert(other).second) {
+            drop.push_back(other);
+          }
         }
       }
     }
@@ -5466,10 +5686,35 @@ private:
     }
   }
 
-  [[nodiscard]] bool is_output_port(std::string_view name) const {
-    const auto& outs = lnast_->io_meta().outputs;
-    return std::ranges::any_of(outs, [&](const Lnast_io_entry& e) { return canon_io_name(e.name) == name; });
+  // The io_meta port names as sets, built once on first use (io_meta is fixed
+  // while the unit is lowered): is_output_port, valid_reg_name and
+  // lower_valid_write were a linear scan of the ports per call.
+  struct Io_name_index {
+    absl::flat_hash_set<std::string> out_names;
+    absl::flat_hash_set<std::string> out_roots;  // the root (before the first '.') of every output
+    absl::flat_hash_set<std::string> in_names;
+    absl::flat_hash_set<std::string> side_in_names;  // Clock/Reset/Clear inputs (Io_sig != none)
+  };
+  mutable std::optional<Io_name_index> io_names_;
+  [[nodiscard]] const Io_name_index&   io_name_index() const {
+    if (!io_names_) {
+      Io_name_index ix;
+      for (const auto& e : lnast_->io_meta().outputs) {
+        const std::string o{canon_io_name(e.name)};
+        ix.out_roots.insert(o.substr(0, o.find('.')));
+        ix.out_names.insert(o);
+      }
+      for (const auto& e : lnast_->io_meta().inputs) {
+        ix.in_names.emplace(std::string(canon_io_name(e.name)));
+        if (e.sig != Io_sig::none) {
+          ix.side_in_names.emplace(std::string(canon_io_name(e.name)));
+        }
+      }
+      io_names_ = std::move(ix);
+    }
+    return *io_names_;
   }
+  [[nodiscard]] bool is_output_port(std::string_view name) const { return io_name_index().out_names.contains(name); }
 
   // Per array output, which lanes are driven (see nil_array_output_lanes_).
   using Lane_coverage = absl::flat_hash_map<std::string, std::vector<bool>>;
@@ -6402,8 +6647,7 @@ private:
   [[nodiscard]] std::string valid_reg_name(std::string_view base) const {
     auto taken = [&](const std::string& n) {
       return reg_map_.contains(n) || scalar_decl_.contains(n) || is_output_port(n)
-             || std::ranges::any_of(lnast_->io_meta().inputs, [&](const Lnast_io_entry& e) { return canon_io_name(e.name) == n; })
-             || std::ranges::any_of(vld_regs_, [&](const auto& kv) { return kv.second.name == n; });
+             || io_name_index().in_names.contains(n) || vld_names_used_.contains(n);
     };
     std::string vname = std::string(base) + "_valid";
     if (taken(vname)) {
@@ -6620,9 +6864,8 @@ private:
     if (root.size() == name.size()) {
       return;
     }
-    auto& fields = vld_fields_[std::string(root)];
-    if (std::ranges::find(fields, name) == fields.end()) {
-      fields.emplace_back(name);
+    if (vld_field_seen_.emplace(std::string(name)).second) {
+      vld_fields_[std::string(root)].emplace_back(name);
     }
   }
 
@@ -6722,12 +6965,18 @@ private:
     if (auto it = reg_info_.find(name); it != reg_info_.end()) {
       reg = &it->second;
     } else {
-      const auto prefix = name + ".";
-      for (const auto& r : reg_order_) {
-        if (r.starts_with(prefix)) {
-          reg = &reg_info_.at(r);
-          break;
+      if (reg_order_.size() < reg_prefix_done_) {
+        reg_prefix_first_.clear();  // fold_fluid_shadows dropped registers
+        reg_prefix_done_ = 0;
+      }
+      for (; reg_prefix_done_ < reg_order_.size(); ++reg_prefix_done_) {
+        const std::string_view rn = reg_order_[reg_prefix_done_];
+        for (auto dot = rn.find('.'); dot != std::string_view::npos; dot = rn.find('.', dot + 1)) {
+          reg_prefix_first_.emplace(std::string(rn.substr(0, dot)), std::string(rn));
         }
+      }
+      if (const auto pit = reg_prefix_first_.find(name); pit != reg_prefix_first_.end()) {
+        reg = &reg_info_.at(pit->second);
       }
     }
     if (reg != nullptr) {
@@ -6759,10 +7008,8 @@ private:
     // A `const` is bound once, and an output's valid is not a value of this
     // unit (a fluid output's is, 3f-fluid B): neither may be written.
     const std::string vroot{Valid_demand::root_of(name)};
-    const bool        is_out = std::ranges::any_of(lnast_->io_meta().outputs, [&](const Lnast_io_entry& e) {
-      const auto o = canon_io_name(e.name);
-      return o == name || o == vroot || (o.size() > vroot.size() && o.starts_with(vroot) && o[vroot.size()] == '.');
-    });
+    // An output named `name`, or any output under the root `vroot`.
+    const bool        is_out = io_name_index().out_names.contains(name) || io_name_index().out_roots.contains(vroot);
     if (is_out || const_decl_.contains(logical_key(vroot))) {
       error_hint_at(nid,
                     {"valid-write-target", "type"},
@@ -6859,16 +7106,19 @@ private:
         return g_->get_input_pin(valid_port_name(prefix));
       }
     }
-    std::vector<std::string> under;
-    for (const auto& e : vld_in_ports_) {
-      if (e.size() > name.size() && e.starts_with(name) && e[name.size()] == '.') {
-        under.push_back(e);
-      }
+    if (vld_in_sorted_.empty()) {
+      vld_in_sorted_.assign(vld_in_ports_.begin(), vld_in_ports_.end());
+      std::ranges::sort(vld_in_sorted_);  // once: the ports under a name are one sorted range
+    }
+    std::vector<std::string> under;  // sorted: a deterministic AND order
+    const std::string        under_prefix = name + ".";
+    for (auto it = std::ranges::lower_bound(vld_in_sorted_, under_prefix); it != vld_in_sorted_.end() && it->starts_with(under_prefix);
+         ++it) {
+      under.push_back(*it);
     }
     if (under.empty()) {
       return std::nullopt;
     }
-    std::ranges::sort(under);  // deterministic AND order
     Pin all;
     for (const auto& e : under) {
       all = and2(all, g_->get_input_pin(valid_port_name(e)));
@@ -7016,14 +7266,19 @@ private:
         overflow = true;
         return zeros;
       }
-      const size_t i = n_leaves++;
-      Bits         b{};
-      for (size_t a = 0; a < (size_t{1} << kMaxLeaves); ++a) {
-        if ((a >> i) & 1U) {
-          b[a / 64] |= uint64_t{1} << (a % 64);
+      // The truth-table column of leaf i, built once for the process.
+      static const std::array<Bits, kMaxLeaves> patterns = [] {
+        std::array<Bits, kMaxLeaves> tab{};
+        for (size_t li = 0; li < kMaxLeaves; ++li) {
+          for (size_t a = 0; a < (size_t{1} << kMaxLeaves); ++a) {
+            if ((a >> li) & 1U) {
+              tab[li][a / 64] |= uint64_t{1} << (a % 64);
+            }
+          }
         }
-      }
-      return b;
+        return tab;
+      }();
+      return patterns[n_leaves++];
     };
     std::function<Bits(const Pin&)> eval = [&](const Pin& p) -> Bits {
       if (overflow) {
@@ -7204,8 +7459,21 @@ private:
   // reset_pin) to 0 with the same negreset/async rules as finalize_regs.
   void finalize_valid_regs() {
     for (const auto& root : vld_order_) {
-      auto&       vr   = vld_regs_.at(root);
-      const auto& info = reg_info_.at(vr.field);
+      auto& vr  = vld_regs_.at(root);
+      const auto rit = reg_info_.find(vr.field);
+      if (rit == reg_info_.end()) {
+        // fold_fluid_shadows dropped the payload register this valid flop was
+        // minted under: it can never be filled, so it reads 0 like the shadow.
+        const auto dq   = vr.flop.create_driver_pin(0);
+        const auto zero = create_const(*g_, *Dlop::create_integer(0));
+        for (const auto& e : livehd::graph_util::Edge_vec(dq.out_edges().begin(), dq.out_edges().end())) {
+          e.sink.del_sink(dq);
+          zero.connect_sink(e.sink);
+        }
+        vr.flop.del_node();
+        continue;
+      }
+      const auto& info = rit->second;
       auto        flop = vr.flop;
       cur_srcid_       = hhds::SourceId_invalid;
       if (const auto id = lnast_->get_srcid(info.decl_nid); id != hhds::SourceId_invalid) {
@@ -7214,6 +7482,7 @@ private:
       cur_color_ = info.decl_color;
       auto q     = flop.create_driver_pin(0);
       vr.name    = valid_reg_name(vr.base);
+      vld_names_used_.insert(vr.name);
       livehd::graph_util::set_pin_name(q, vr.name);
       flop.set_name(vr.name);
       plain_reg_flops_[flop.get_debug_nid()] = vr.name;  // a state register for the time checker, like its payload
@@ -7284,6 +7553,12 @@ private:
   std::vector<std::string>                                   reg_store_order_;   // registers in first-write order
   absl::flat_hash_map<std::string, Lnast_nid>                out_store_nid_;
   absl::flat_hash_map<std::string, Vld_reg>                  vld_regs_;    // tuple/scalar root -> valid flop
+  absl::flat_hash_set<std::string>                           vld_names_used_;  // the Vld_reg::name set so far (valid_reg_name)
+  absl::flat_hash_set<std::string>                           vld_field_seen_;  // names noted in vld_fields_ (note_valid_field)
+  // The first register of reg_order_ under each dotted prefix (lower_valid_write),
+  // extended incrementally: reg_order_ only grows during the walk.
+  absl::flat_hash_map<std::string, std::string>              reg_prefix_first_;
+  size_t                                                     reg_prefix_done_ = 0;
   std::vector<std::string>                                   vld_order_;   // roots in declaration order
   absl::flat_hash_map<std::string, std::string>              vld_root_;    // empty-register name -> its root
   absl::flat_hash_map<std::string, std::vector<std::string>> vld_fields_;  // mut tuple root -> fields with a valid shadow
@@ -13383,11 +13658,13 @@ private:
         if (const auto it = bound_vals.find(r); it != bound_vals.end()) {
           val = it->second;
         } else {
+          // The smallest matching key: the hash map's order is not stable.
+          const std::string* best = nullptr;
           for (const auto& [pn, v] : bound_vals) {
-            if (pn.size() > r.size() && pn.starts_with(r) && pn[r.size()] == '.') {
+            if (pn.size() > r.size() && pn.starts_with(r) && pn[r.size()] == '.' && (best == nullptr || pn < *best)) {
+              best        = &pn;
               val         = v;
               leaf_suffix = pn.substr(r.size());
-              break;
             }
           }
         }
@@ -13540,10 +13817,10 @@ private:
       }
       for (const auto& b : bases) {
         if (fluid_out_rec.size() == 1) {
-          fluid_res_by_name_.insert_or_assign(b, fluid_out_rec.begin()->second);
+          note_fluid_res_name(b, fluid_out_rec.begin()->second);
         }
         for (const auto& [root, idx] : fluid_out_rec) {
-          fluid_res_by_name_.insert_or_assign(b + "." + root, idx);
+          note_fluid_res_name(b + "." + root, idx);
         }
       }
     };
@@ -13831,10 +14108,12 @@ private:
       // fluid stage that holds its result is the timing); record its latency
       // for the `stage[N]` check (check_fluid_pipe_calls).
       if (!fluid_pipe_calls_.empty() && !fluid_pipe_calls_.back().claimed) {
-        auto& fc = fluid_pipe_calls_.back();
+        auto&         fc   = fluid_pipe_calls_.back();
+        const int64_t omax = oe.stages_max < oe.stages_min ? oe.stages_min : oe.stages_max;
+        // Every output of a multi-output call: the interval spans them all.
+        fc.cmin = fc.outs.empty() ? oe.stages_min : std::min<int64_t>(fc.cmin, oe.stages_min);
+        fc.cmax = fc.outs.empty() ? omax : std::max<int64_t>(fc.cmax, omax);
         fc.outs.push_back(out_dpin);
-        fc.cmin = oe.stages_min;
-        fc.cmax = oe.stages_max < oe.stages_min ? oe.stages_min : oe.stages_max;
       }
       return std::nullopt;
     }
@@ -14272,7 +14551,7 @@ private:
   // (once per signal). An inferred fluid body aborts while any is high (the
   // desugar's `wire ___flclrab`, driven in finalize_wires).
   void note_state_clear(const Pin& c) {
-    if (!c.is_invalid() && std::ranges::find(state_clears_, c) == state_clears_.end()) {
+    if (!c.is_invalid() && state_clears_seen_.insert(c).second) {
       state_clears_.push_back(c);
     }
   }
@@ -14287,10 +14566,8 @@ private:
   // pin, and its select is this marker too, so the gate reopens on it exactly
   // as on a synchronous reset.
   [[nodiscard]] Pin clear_sync_select(const Pin& clr) {
-    for (const auto& [src, marker] : clear_sync_markers_) {
-      if (src == clr) {
-        return marker;
-      }
+    if (const auto it = clear_sync_ix_.find(clr); it != clear_sync_ix_.end()) {
+      return it->second;
     }
     auto node = make_node(Ntype_op::Or);
     livehd::graph_util::setup_sink_pid(node, 0).connect_driver(clr);
@@ -14301,6 +14578,7 @@ private:
         marker,
         clear_sync_markers_.empty() ? std::string("__clear_sync") : std::format("__clear_sync_{}", clear_sync_markers_.size()));
     clear_sync_markers_.emplace_back(clr, marker);
+    clear_sync_ix_.emplace(clr, marker);
     return marker;
   }
 
@@ -17809,6 +18087,8 @@ private:
   bool                                                                            clear_minted_ = false;
   Pin                                                                             clear_pin_;
   bool                                                                            clear_pin_valid_ = false;
+  absl::flat_hash_set<Pin> state_clears_seen_;  // membership of state_clears_
+  absl::flat_hash_map<Pin, Pin> clear_sync_ix_;  // clear -> its marker (clear_sync_markers_, by lookup)
   std::vector<Pin> state_clears_;  // item 13: the clears that reach some state of this unit (note_state_clear)
   // ── 3f-fluid E: the fluid handshake ─────────────────────────────────────────
   // fluid_out_drv_: the driver of each minted handshake OUTPUT of this fluid
@@ -17853,6 +18133,7 @@ private:
     bool             claimed = false;
   };
   std::vector<Fluid_pipe_call> fluid_pipe_calls_;
+  size_t                       fluid_pipe_first_open_ = 0;  // every call before it is claimed (claim_fluid_pipe_call)
   void                         claim_fluid_pipe_call(const Lnast_nid& nid, std::string_view lhs_text, const Lnast_nid& rhs) {
     // `___flp<N>_<r>`: N is the declared stage count.
     auto       body = std::string_view{lhs_text}.substr(6);
@@ -17873,7 +18154,11 @@ private:
         rsub = &it->second;
       }
     }
-    for (auto& fc : fluid_pipe_calls_) {
+    while (fluid_pipe_first_open_ < fluid_pipe_calls_.size() && fluid_pipe_calls_[fluid_pipe_first_open_].claimed) {
+      ++fluid_pipe_first_open_;  // claims come in order: never rescan the claimed prefix
+    }
+    for (size_t fi = fluid_pipe_first_open_; fi < fluid_pipe_calls_.size(); ++fi) {
+      auto& fc = fluid_pipe_calls_[fi];
       if (fc.claimed) {
         continue;
       }
@@ -17940,14 +18225,23 @@ private:
   [[nodiscard]] bool has_fluid_marker(std::string_view name) const { return fluid_marked_.contains(fluid_plain(name)); }
   absl::flat_hash_set<std::string> fluid_marked_;  // names the desugar marked `fluid` (lower_store)
   // A marker read `name`: every fluid call result it names is bound.
-  void                             mark_fluid_bound(std::string_view name) {
+  // A name a fluid result answers to (fluid_res_by_name_), indexed under every
+  // dotted prefix of it (fluid_res_under_): the names under `t` are one lookup.
+  void note_fluid_res_name(const std::string& nm, size_t idx) {
+    if (fluid_res_by_name_.insert_or_assign(nm, idx).second) {
+      for (auto dot = nm.find('.'); dot != std::string::npos; dot = nm.find('.', dot + 1)) {
+        fluid_res_under_[nm.substr(0, dot)].push_back(nm);
+      }
+    }
+  }
+  absl::flat_hash_map<std::string, std::vector<std::string>> fluid_res_under_;
+  void                                                       mark_fluid_bound(std::string_view name) {
     if (auto* res = fluid_result_of(name); res != nullptr) {
       res->bound = true;
     }
-    const auto plain = fluid_plain(name) + ".";
-    for (const auto& [nm, idx] : fluid_res_by_name_) {
-      if (nm.starts_with(plain)) {
-        fluid_res_[idx].bound = true;
+    if (const auto it = fluid_res_under_.find(fluid_plain(name)); it != fluid_res_under_.end()) {
+      for (const auto& nm : it->second) {
+        fluid_res_[fluid_res_by_name_.at(nm)].bound = true;
       }
     }
   }
@@ -17955,6 +18249,9 @@ private:
   // handshake would be dropped silently (`const r = f(x)`, `o = f(x)`, an
   // inline call). The desugar marks every `fluid` binding (`___flb_<name>`).
   void check_fluid_calls_bound() {
+    if (std::exchange(fluid_calls_bound_checked_, true)) {
+      return;  // reported once (fluid_retry_write's error path runs it early, finalize_fluid again)
+    }
     for (const auto& c : fluid_calls_) {
       for (size_t i = c.first; i < c.first + c.count; ++i) {
         if (!fluid_res_[i].bound) {
@@ -17969,32 +18266,30 @@ private:
       }
     }
   }
+  bool fluid_calls_bound_checked_ = false;
   // A Clock/Reset/Clear input of this fluid unit: a side signal, no handshake.
   [[nodiscard]] bool is_fluid_side_input(std::string_view name) const {
     const auto plain = fluid_plain(name);
     const auto root  = std::string_view{plain}.substr(0, plain.find('.'));
-    return std::ranges::any_of(lnast_->io_meta().inputs,
-                               [&](const Lnast_io_entry& e) { return e.sig != Io_sig::none && canon_io_name(e.name) == root; });
+    return io_name_index().side_in_names.contains(root);
   }
   // A fluid call result with several output roots bound to one name
   // (`fluid t = f(x)`, `t.o1`, `t.o2`): its handshake is per output.
   [[nodiscard]] bool is_multi_fluid_result(std::string_view name) const {
-    const auto plain = fluid_plain(name) + ".";
-    return std::ranges::any_of(fluid_res_by_name_, [&](const auto& kv) { return kv.first.starts_with(plain); });
+    return fluid_res_under_.contains(fluid_plain(name));
   }
   [[noreturn]] void multi_result_error(Lnast_nid at, std::string_view name, std::string_view attr) {
     const auto plain = fluid_plain(name);
     if (lnast_->is_fluid()) {
       // The handshake write is the desugar's (anchored at the body): point at
       // the call whose results the name binds.
-      const auto pre = plain + ".";
-      for (const auto& [nm, idx] : fluid_res_by_name_) {
-        if (!nm.starts_with(pre)) {
-          continue;
-        }
-        for (const auto& c : fluid_calls_) {
-          if (idx >= c.first && idx < c.first + c.count) {
-            at = c.nid;
+      if (const auto uit = fluid_res_under_.find(plain); uit != fluid_res_under_.end()) {
+        for (const auto& nm : uit->second) {
+          const auto idx = fluid_res_by_name_.at(nm);
+          for (const auto& c : fluid_calls_) {
+            if (idx >= c.first && idx < c.first + c.count) {
+              at = c.nid;
+            }
           }
         }
       }
@@ -18026,10 +18321,13 @@ private:
     }
     const auto  plain = fluid_plain(name);
     const auto  root  = plain.substr(0, plain.find('.'));
-    const auto  roots = fluid_roots(*lnast_);
-    const auto& v     = want_in ? roots.in : roots.out;
-    return std::find(v.begin(), v.end(), root) != v.end() ? root : std::string{};
+    if (!fluid_roots_cache_) {
+      fluid_roots_cache_ = fluid_roots(*lnast_);  // once per unit (io_meta is fixed by now)
+    }
+    const auto& v = want_in ? fluid_roots_cache_->in_set : fluid_roots_cache_->out_set;
+    return v.contains(root) ? root : std::string{};
   }
+  mutable std::optional<Fluid_roots> fluid_roots_cache_;
   [[nodiscard]] const Fluid_result* fluid_result_of(std::string_view name) const {
     if (auto it = fluid_res_by_name_.find(fluid_plain(name)); it != fluid_res_by_name_.end()) {
       return &fluid_res_[it->second];
@@ -18260,6 +18558,16 @@ private:
         return;
       }
       const auto& cins = callee->io_meta().inputs;
+      // Indexed once per call, not once per argument.
+      absl::flat_hash_set<std::string> data_entries;  // an opaque callee: its data input entries
+      if (opaque) {
+        for (const auto& e : cins) {
+          if (valid_port_data_entry(e)) {
+            data_entries.emplace(std::string(canon_io_name(e.name)));
+          }
+        }
+      }
+      const Vp_matcher vp_in(vp.in);
       for_each_call_arg(*lnast_, cn, [&](const std::string& key, const Lnast_nid& val) {
         if (!Lnast_ntype::is_ref(lnast_->get_type(val))) {
           return;  // a constant's valid needs no tracking
@@ -18268,11 +18576,7 @@ private:
         if (entry.empty()) {
           return;
         }
-        const bool hit = opaque ? std::ranges::any_of(cins,
-                                                      [&](const Lnast_io_entry& e) {
-                                                        return valid_port_data_entry(e) && canon_io_name(e.name) == entry;
-                                                      })
-                                : !vp_match(vp.in, entry).empty();
+        const bool hit = opaque ? data_entries.contains(entry) : !vp_in(entry).empty();
         if (hit) {
           chk.emplace_back(lnast_->get_name(val));
         }
@@ -18380,6 +18684,10 @@ private:
   // 3f-fluid H: each stage flop -> the token valid of the value it carries.
   absl::flat_hash_map<uint64_t, Pin>                                                    stage_flop_path_;
   absl::flat_hash_map<std::tuple<uint64_t, uint64_t, int64_t, uint64_t, uint64_t>, Pin> token_delay_memo_;
+  // drive_valid_taps of an UNCONDITIONAL call (constant activation): the tap is a
+  // real reset-to-0 flop chain fed by the constant, not the constant itself, so
+  // the callee's stage enables stay closed while the pipeline fills.
+  bool token_delay_through_const_ = false;
   // 3f-fluid finish round (16): this pipe's inner token valids arrive on
   // `__valid_v1` .. `__valid_v<valid_taps_>` (Io_setup::valid_taps), and the
   // instances whose callee takes them, with that callee's clock port.
@@ -18388,6 +18696,7 @@ private:
   // output entries whose valid this unit drives on `<entry>__valid`, and
   // whether its outputs are its own commit points (else top-only checks).
   absl::flat_hash_set<std::string>                                                      vld_in_ports_;
+  std::vector<std::string>                                                              vld_in_sorted_;  // vld_in_ports_ sorted (input_port_valid)
   std::vector<std::string>                                                              vld_out_ports_;
   bool                                                                                  vld_local_commit_ = true;
   std::vector<Mem_store_check>                                                          mem_store_checks_;  // collect_mem_store_checks
@@ -18962,7 +19271,9 @@ public:
         if (bound) {
           continue;
         }
+        token_delay_through_const_ = act.is_const();
         sink.connect_driver(nonzero1(token_delay(act, k, token_clock(clk), {})));
+        token_delay_through_const_ = false;
       }
     }
     tap_subs_.clear();
@@ -19185,7 +19496,7 @@ private:
   // unit with no implicit reset (two `Reset` inputs) a chain feeding a state
   // register takes that register's own reset (`reset_owner`).
   [[nodiscard]] Pin token_delay(const Pin& drv, int64_t delta, const Pin& clk, const hhds::Node_class& reset_owner = {}) {
-    if (delta <= 0 || drv.is_invalid() || drv.is_const()) {
+    if (delta <= 0 || drv.is_invalid() || (drv.is_const() && !token_delay_through_const_)) {
       return drv;
     }
     hhds::Node_class owner;
@@ -19222,7 +19533,8 @@ private:
       // delayed inputs (constants stay).
       const auto src  = drv.get_master_node();
       auto       copy = make_node(livehd::graph_util::type_op_of(src));
-      for (auto sink : src.inp_sorted_pins()) {
+      // SNAPSHOT: token_delay below creates nodes while this walks.
+      for (const auto& sink : src.inp_pins_snapshot()) {
         for (const auto& d : sink.get_driver_pins()) {
           livehd::graph_util::setup_sink_pid(copy, sink.get_port_id()).connect_driver(token_delay(d, delta, clk, owner));
         }
@@ -19307,7 +19619,7 @@ private:
                                             })) {
       base.resize(p);  // a tap of a chain names the chain's source
     }
-    if (base.empty() || base.find('.') != std::string::npos) {
+    if (base.empty() || base.find('.') != std::string::npos || drv.is_const()) {
       base = "token";
     }
     std::string vname = std::format("{}_v{}", base, delta);

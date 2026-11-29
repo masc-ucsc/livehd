@@ -1313,6 +1313,9 @@ protected:
   // re-cloning the same signature within one tree; cross-tree dedup is by name
   // in pass_upass's queue drain).
   absl::flat_hash_set<std::string> specialized_emitted_;
+  // Per generic template: its `stages(ref G, ...)` refs (generic name, in an io depth), found by one walk
+  // (maybe_specialize_template_call). The weak_ptr rejects a freed tree whose address was reused.
+  absl::flat_hash_map<const Lnast*, std::pair<std::weak_ptr<Lnast>, std::vector<std::pair<std::string, bool>>>> generic_stage_refs_;
   // Set only while emit_named_instance_call RE-WALKS the call it just emitted
   // for an IDENTITY specialization. That call names the template's own module
   // name (the clone kept it), so without this the re-walk would resolve the

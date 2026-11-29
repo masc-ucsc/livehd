@@ -83,5 +83,8 @@ pub mod itop(en:Bool, flush:Bool) -> (c:U8@[0]) {
 EOF
 out=$(compile w5.v warm2) || fail "warm compile after a comment edit failed: $out"
 diff -q "$W/src/w5.v" "$W/src/cold_bind.v" >/dev/null || fail "a comment edit changed the netlist"
+# ... and the cached callee is not re-lowered (a comment edit may re-lower no unit at all).
+echo "$out" | grep -o 'pass.formal active:[^"]*' | grep -q 'cnt\.cnt' \
+  && fail "a comment edit must reuse the cached callee: $(echo "$out" | grep -o 'pass.formal active:[^"]*')"
 
 echo "PASS: a caller-side clear binder edit re-lowers the cached callee (warm == cold)"

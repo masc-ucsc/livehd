@@ -673,8 +673,7 @@ struct Fail_info {
   bool        has   = false;
   int64_t     cycle = 0;
   std::string cond, file, msg, loc;
-  int         line         = 0;
-  bool        invalid_read = false;  // 3f-fluid C: the first failure is an invalid-read check, not an assert
+  int         line = 0;
 };
 
 struct Ckpt_cfg {
@@ -794,6 +793,9 @@ struct Checkpoint {
   std::filesystem::path    path;
   std::vector<std::string> pool;
   Fail_info                first;
+  // Invalid-read (fatal undefined) state: a hit before the checkpoint must survive a resume.
+  size_t                                          undefined_errors = 0;
+  std::vector<std::pair<std::string, std::string>> reported;
 };
 
 bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint64_t* state, int64_t cycle, int64_t stmt,
@@ -857,6 +859,17 @@ bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint
       }
       w.EndObject();
     }
+    w.Key("undefined_errors");
+    w.Uint64(rt.undefined_errors);
+    w.Key("undefined_reported");
+    w.StartArray();
+    for (const auto& [what, where] : rt.reported) {
+      w.StartArray();
+      w.String(what.data(), static_cast<rapidjson::SizeType>(what.size()));
+      w.String(where.data(), static_cast<rapidjson::SizeType>(where.size()));
+      w.EndArray();
+    }
+    w.EndArray();
     w.EndObject();
     std::ofstream f(tmp + "/meta.json");
     f << buf.GetString() << '\n';
@@ -920,7 +933,7 @@ std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle,
       }
       continue;
     }
-    Checkpoint ck{cycle, md["stmt"].GetInt64(), cycle, cycle, path, rt.pool, {}};
+    Checkpoint ck{cycle, md["stmt"].GetInt64(), cycle, cycle, path, rt.pool, {}, 0, {}};
     if (has("tick_index") && md["tick_index"].IsInt64() && has("period") && md["period"].IsInt64() && has("strings")
         && md["strings"].IsArray()) {
       ck.tick_index = md["tick_index"].GetInt64();
@@ -960,6 +973,20 @@ std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle,
         }
       }
     }
+    if (has("undefined_errors")) {
+      if (!md["undefined_errors"].IsUint64()) {
+        continue;
+      }
+      ck.undefined_errors = md["undefined_errors"].GetUint64();
+    }
+    if (has("undefined_reported") && md["undefined_reported"].IsArray()) {
+      for (const auto& pr : md["undefined_reported"].GetArray()) {
+        if (pr.IsArray() && pr.Size() == 2 && pr[0].IsString() && pr[1].IsString()) {
+          ck.reported.emplace_back(std::string(pr[0].GetString(), pr[0].GetStringLength()),
+                                   std::string(pr[1].GetString(), pr[1].GetStringLength()));
+        }
+      }
+    }
     all.push_back(std::move(ck));
     if (strict_args) {
       break;
@@ -982,7 +1009,10 @@ bool restore_checkpoint(Rt_ctx& rt, const Checkpoint& ck, std::vector<uint64_t>&
   rt.tick_index  = ck.tick_index;
   rt.period      = ck.period;
   if (!rt.replaying) {
-    *rt.first = ck.first;
+    *rt.first          = ck.first;
+    rt.undefined_errors = ck.undefined_errors;
+    rt.reported.clear();
+    rt.reported.insert(ck.reported.begin(), ck.reported.end());
   }
   rt.pool = ck.pool;
   rt.interned.clear();
@@ -1435,7 +1465,6 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
           rt->first->file = u.where.substr(0, colon);
           rt->first->line = std::atoi(u.where.c_str() + colon + 1);
         }
-        rt->first->invalid_read = true;
       }
       continue;
     }

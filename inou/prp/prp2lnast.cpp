@@ -231,6 +231,7 @@ Prp2lnast::Prp2lnast(std::string_view filename, std::string_view module_name, st
   src_filename = std::string(filename);
   src_relpath  = livehd::srcloc::workspace_relative(filename);
   prp_file     = std::string(source);
+  reads_valid_text_ = -1;
   next_synth_base_ = static_cast<uint32_t>(prp_file.size()) + 1;
 
   // Whole-file ingestion: the locator derives the content hash + line-offset
@@ -2562,6 +2563,11 @@ std::string_view Prp2lnast::scan_overflow_in_gap(uint32_t prev_end, uint32_t gap
   if (prev_end >= gap_end) {
     return {};
   }
+  // A statement the fluid desugar (or a type-alias expansion) synthesized lives in a
+  // segment past the end of the file: no source gap precedes it.
+  if (gap_end > prp_file.size()) {
+    return {};
+  }
   // The `wrap`/`sat` overflow keyword is an anonymous prefix the prpparse CST
   // does not materialize, so recover it from the raw source gap before the
   // statement. The gap can also hold the enclosing scope's opening `{` (first
@@ -3345,6 +3351,15 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
   }
 }
 
+// True when the source spells `.[valid]` or uses `fluid` (whose handshake
+// observes a valid without spelling it); scanned once per file.
+bool Prp2lnast::reads_valid_text() {
+  if (reads_valid_text_ < 0) {
+    reads_valid_text_ = (prp_file.find(".[valid]") != std::string::npos || prp_file.find("fluid") != std::string::npos) ? 1 : 0;
+  }
+  return reads_valid_text_ == 1;
+}
+
 Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node& rvalue, TSNode decl_node, TSNode type_cast_node,
                                                 bool rhs_is_fcall, std::string_view rhs_fcall_name, std::string_view overflow_kind,
                                                 bool rhs_name_bindable, std::optional<int64_t> resolved_rvalue_int,
@@ -3786,7 +3801,7 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
             // "Optional"): `mut t:(…) = nil` is `t.[valid] = false` over the
             // defaults. Only a file that reads a valid says so, so no other
             // design's LNAST changes.
-            if (kind_sv == "mut" && prp_file.find(".[valid]") != std::string::npos) {
+            if (kind_sv == "mut" && reads_valid_text()) {
               auto vidx = builder.add_child(Lnast_ntype::create_attr_set());
               lnast->add_child(vidx, ref);
               lnast->add_child(vidx, Lnast_node::create_const("valid"));

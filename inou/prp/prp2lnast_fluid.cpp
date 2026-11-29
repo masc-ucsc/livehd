@@ -66,6 +66,7 @@
 #include <array>
 #include <charconv>
 #include <format>
+#include <map>
 #include <set>
 #include <string>
 #include <tuple>
@@ -242,6 +243,7 @@ public:
     stage_root_.push_back(0);
     root_stage_[0] = 0;
     assign_stages();
+    index_try_writes(code_, nullptr);
     walk_block(code_, 0, 0);
     emit_header_footer();
   }
@@ -498,6 +500,7 @@ private:
     bool        fwd    = false;  // passed whole to a fluid call (its handshake goes there)
     bool        read   = false;
     bool        ov     = false;  // `x.[retry] = c` override used
+    int         ov_root = 0;     // the root scope of the stage whose body holds that override
     int         stage  = -1;     // the stage that consumes it (subtask F: one stage per token)
     int         ff     = -1;     // a fluid stage (`fluid stage[N] t = …`): its ffs_ index
     std::string vtext;           // its valid when not `text.[valid]` (a fluid stage: the fluid flop's q valid)
@@ -509,11 +512,13 @@ private:
     std::string              name;
     std::string              text;
     bool                     ov = false;  // `o.[valid] = c` override used
+    int                      ov_root = 0;    // the root scope of the stage whose body holds that override
     int                      stage = -1;     // the stage that writes it (subtask F)
     std::string              rtext;          // its retry when not `text.[retry]` (a fluid stage's din side)
     std::string              vlhs;           // its valid lands in `const vlhs` instead of `text.[valid]`
     std::string              vand;           // ANDed into its valid (a pipe token: its operands are valid)
     std::vector<std::string> fields;      // the fields written by a field path (`o.f = …`), in first-write order
+    absl::flat_hash_map<std::string, int> field_ix;  // fields: name -> index
   };
   // A flag is keyed by its scope (the map index), its port, and its else
   // context: the innermost `try` whose `else` arm sets it (-1 = none).
@@ -530,15 +535,21 @@ private:
   std::vector<Scope>                            scopes_;
   absl::flat_hash_set<std::string>              mem_regs_;  // `reg m:[N]T`: memories
   absl::flat_hash_set<std::string>              arrays_;    // `mut a:[N]T`
-  absl::flat_hash_set<std::string>              outs_written_;
-  std::vector<absl::flat_hash_set<std::string>> try_entry_outs_;  // outputs written before each open try
+  absl::flat_hash_map<std::string, size_t>      outs_written_;    // output -> write sequence of its first write
+  size_t                                        write_seq_ = 0;   // next write sequence (outputs and registers)
+  std::vector<size_t>                           try_entry_outs_;  // write_seq_ at the entry of each open try
   std::vector<absl::flat_hash_set<std::string>> try_decls_;       // names declared inside each open try
   std::vector<std::set<std::string>>            try_ov_;          // override flags written inside each open try
   int                                           snap_        = 0;
   bool                                          need_commit_ = false;
   absl::flat_hash_set<std::string>              regs_;            // scalar registers declared in the body
-  absl::flat_hash_set<std::string>              regs_written_;    // registers written so far (program order)
-  std::vector<absl::flat_hash_set<std::string>> try_entry_regs_;  // registers written before each open try
+  absl::flat_hash_map<std::string, size_t>      regs_written_;    // register -> write sequence of its first write
+  std::vector<size_t>                           try_entry_regs_;  // write_seq_ at the entry of each open try
+  absl::flat_hash_map<const Ast*, absl::flat_hash_set<std::string>> try_writes_;  // names a try body writes (index_try_writes)
+  int                                           elif_guard_n_ = 0;  // `___flg<n>`: running elif guards
+  absl::flat_hash_map<std::pair<int, int>, std::string> commit_memo_;  // commit_x results
+  std::vector<std::vector<std::tuple<int, int, int>>> wr_by_out_;  // output j -> (scope, field, else) in scope order
+  std::vector<std::vector<std::pair<int, int>>>        rd_by_in_;  // input i -> (scope, else) in scope order
   absl::flat_hash_set<std::string>              wires_;           // `wire`s declared in the body (no state, never restored)
   std::vector<absl::flat_hash_set<std::string>> try_mem_writes_;  // memories/arrays written inside each open try
   absl::flat_hash_set<std::string>              closed_try_mem_;  // ... inside a try that has closed (no later read)
@@ -550,6 +561,38 @@ private:
   std::vector<Ast*>                             tail_;            // the footer statements (emit_header_footer)
 
   [[nodiscard]] int cur_else() const { return else_stack_.empty() ? -1 : else_stack_.back(); }
+
+  // The root scope (the stage's own) of scope k.
+  [[nodiscard]] int scope_root(int k) const {
+    while (scopes_[k].parent >= 0) {
+      k = scopes_[k].parent;
+    }
+    return k;
+  }
+
+  [[nodiscard]] static bool written_before(const absl::flat_hash_map<std::string, size_t>& m, const std::string& nm, size_t entry) {
+    const auto it = m.find(nm);
+    return it != m.end() && it->second < entry;
+  }
+
+  // Per-port views of the scopes' flag sets, built once at the footer.
+  void build_port_index() {
+    if (port_index_built_ && wr_by_out_.size() == outs_.size() && rd_by_in_.size() == cons_.size()) {
+      return;
+    }
+    port_index_built_ = true;
+    wr_by_out_.assign(outs_.size(), {});
+    rd_by_in_.assign(cons_.size(), {});
+    for (size_t k = 0; k < scopes_.size(); ++k) {
+      for (const auto& [i, e] : scopes_[k].rd) {
+        rd_by_in_[i].emplace_back(static_cast<int>(k), e);
+      }
+      for (const auto& [j, f, e] : scopes_[k].wr) {
+        wr_by_out_[j].emplace_back(static_cast<int>(k), f, e);
+      }
+    }
+  }
+  bool port_index_built_ = false;
 
   // The valid of consumed value i and the retry of produced value j as the
   // equations read them: the port handshake, or (a fluid stage) the fluid
@@ -651,16 +694,21 @@ private:
     }
     // Each data port `p` mints `p_valid` and `p_retry`: no declared port may
     // take those names.
-    std::vector<std::string> data;
+    absl::flat_hash_set<std::string> data;
     for (const auto& c : cons_) {
-      data.push_back(c.name);
+      data.insert(c.name);
     }
     for (const auto& o : outs_) {
-      data.push_back(o.name);
+      data.insert(o.name);
     }
     for (const auto& [nm, at] : all) {
-      for (const auto& d : data) {
-        if (nm == d + "_valid" || nm == d + "_retry") {
+      // `nm == d + "_valid"` or `d + "_retry"`: strip the suffix, look `d` up.
+      for (const std::string_view suffix : {std::string_view{"_valid"}, std::string_view{"_retry"}}) {
+        if (nm.size() <= suffix.size() || nm.compare(nm.size() - suffix.size(), suffix.size(), suffix) != 0) {
+          continue;
+        }
+        const std::string d = nm.substr(0, nm.size() - suffix.size());
+        if (data.contains(d)) {
           p_.report_error(
               node(at),
               "fluid-port-collision",
@@ -722,6 +770,35 @@ private:
         }
         return;
       default: return;
+    }
+  }
+
+  // try_writes_[try] = what collect_writes(try body) finds, for every try of the
+  // body in one walk: a try's set is merged into the enclosing try's on close.
+  void index_try_writes(const Ast* n, absl::flat_hash_set<std::string>* cur) {
+    if (n == nullptr || n->kind == K::lambda) {
+      return;
+    }
+    if (n->kind == K::try_statement) {
+      absl::flat_hash_set<std::string> mine;
+      for (const auto* c : n->kids) {
+        index_try_writes(c, c->field == F::f_code ? &mine : cur);
+      }
+      if (cur != nullptr) {
+        cur->insert(mine.begin(), mine.end());
+      }
+      try_writes_[n] = std::move(mine);
+      return;
+    }
+    if (cur != nullptr && n->kind == K::assignment) {
+      std::vector<const Ast*> roots;
+      lvalue_roots(kid(n, F::f_lvalue), roots);
+      for (const auto* r : roots) {
+        cur->insert(name_of(r));
+      }
+    }
+    for (const auto* k : n->kids) {
+      index_try_writes(k, cur);
     }
   }
 
@@ -998,6 +1075,13 @@ private:
     switch (s->kind) {
       case K::if_expression: {
         const auto conds = kids_of(s, F::f_condition);
+        // An `init` binding (`if const t = a; c elif …`) is visible only inside
+        // its own branch, so a guard outside the `if` that re-reads an earlier
+        // condition could name an undefined `t`: with an init anywhere the read
+        // flag of an `elif` is set unconditionally (an over-approximation).
+        const bool  has_init = kid(s, F::f_init) != nullptr;
+        std::string gtext;      // every condition of conds[0..gcov) false
+        size_t      gcov = 0;
         for (size_t j = 0; j < conds.size(); ++j) {
           std::set<int> rj;
           scan(conds[j], rj);
@@ -1005,19 +1089,37 @@ private:
             rd.insert(rj.begin(), rj.end());
             continue;
           }
-          // `elif cj`: cj is read only where every earlier condition is false.
+          // `elif cj`: cj is read only where every earlier condition is false
+          // (a running const, so the guards stay linear in the chain length).
           std::string guard;
-          for (size_t i = 0; i < j; ++i) {
-            guard += std::format("{}!({})", i == 0 ? "" : " and ", raw(conds[i]));
+          if (!has_init) {
+            while (gcov < j) {
+              const auto neg = std::format("!({})", raw(conds[gcov]));
+              if (gcov == 0) {
+                gtext = neg;
+              } else {
+                const auto nm = std::format("___flg{}", elif_guard_n_++);
+                out.push_back(synth(std::format("const {} = {} and {}", nm, gtext, neg), conds[gcov]));
+                gtext = nm;
+              }
+              ++gcov;
+            }
+            guard = gtext;
           }
           std::string body;
           for (const int i : rj) {
             note_consumer(i, k, conds[j]);
             scopes_[k].rd.insert({i, cur_else()});
-            note_else_flag(flag_r(k, i, cur_else()), /*guarded=*/true);
-            body += std::format("{} = true\n", flag_r(k, i, cur_else()));
+            note_else_flag(flag_r(k, i, cur_else()), /*guarded=*/!guard.empty());
+            if (guard.empty()) {
+              out.push_back(synth(std::format("{} = true", flag_r(k, i, cur_else())), conds[j]));
+            } else {
+              body += std::format("{} = true\n", flag_r(k, i, cur_else()));
+            }
           }
-          out.push_back(synth(std::format("if {} {{\n{}}}", guard, body), conds[j]));
+          if (!guard.empty()) {
+            out.push_back(synth(std::format("if {} {{\n{}}}", guard, body), conds[j]));
+          }
         }
         emit_read_flags(rd, k, s, out);
         for (auto* c : s->kids) {
@@ -1072,7 +1174,7 @@ private:
         input_write_error(r, nm);
       }
       if (auto it = out_idx_.find(nm); it != out_idx_.end()) {
-        if (!try_entry_outs_.empty() && try_entry_outs_.back().contains(nm)) {
+        if (!try_entry_outs_.empty() && written_before(outs_written_, nm, try_entry_outs_.back())) {
           p_.report_error(node(r),
                           "fluid-try-output",
                           "type",
@@ -1082,37 +1184,49 @@ private:
         // `o.f = …` writes one field of a tuple output (decision Q7: the
         // token is written once every field it writes is, or the whole tuple).
         int f = -1;
-        if (lv->kind == K::dot_expression && lv->kids.size() >= 2 && lv->kids.front() == r) {
+        // The dot expression whose receiver is the root (`o.a.b`, `o.a[1]`,
+        // `o.a[1].b` all write the field `a`): found below selections too.
+        const Ast* dn = lv;
+        while (dn != nullptr && !(dn->kind == K::dot_expression && !dn->kids.empty() && dn->kids.front() == r)) {
+          if (dn->kind == K::dot_expression && !dn->kids.empty()) {
+            dn = dn->kids.front();
+          } else if (dn->kind == K::member_selection || dn->kind == K::bit_selection) {
+            dn = kid(dn, F::f_argument);
+          } else {
+            dn = nullptr;
+          }
+        }
+        if (dn != nullptr && dn->kids.size() >= 2) {
           const Ast* fid = nullptr;
-          for (size_t q = 1; q < lv->kids.size() && fid == nullptr; ++q) {
-            if (lv->kids[q]->named) {
-              fid = lv->kids[q];
+          for (size_t q = 1; q < dn->kids.size() && fid == nullptr; ++q) {
+            if (dn->kids[q]->named) {
+              fid = dn->kids[q];
             }
           }
           if (fid != nullptr && fid->kind == K::identifier) {
-            auto&      fl = outs_[it->second].fields;
+            auto&      o  = outs_[it->second];
             const auto fn = name_of(fid);
-            const auto fi = std::find(fl.begin(), fl.end(), fn);
-            f             = static_cast<int>(fi - fl.begin());
-            if (fi == fl.end()) {
-              fl.push_back(fn);
+            const auto [fx, inserted] = o.field_ix.try_emplace(fn, static_cast<int>(o.fields.size()));
+            if (inserted) {
+              o.fields.push_back(fn);
             }
+            f = fx->second;
           }
         }
         wr.insert({it->second, f});
-        outs_written_.insert(nm);
+        outs_written_.try_emplace(nm, write_seq_++);
       }
       if (regs_.contains(nm)) {
         // A register reads its current (flop) value, so a try can restore only
         // that: a register the try writes may not be written before it.
-        if (!try_entry_regs_.empty() && try_entry_regs_.back().contains(nm)) {
+        if (!try_entry_regs_.empty() && written_before(regs_written_, nm, try_entry_regs_.back())) {
           p_.report_error(node(r),
                           "fluid-try-rewrite",
                           "type",
                           std::format("register `{}` is written inside a `try` and also before it in the same stage", nm),
                           "write it once per stage: inside the `try`, or in its `else`, or after it");
         }
-        regs_written_.insert(nm);
+        regs_written_.try_emplace(nm, write_seq_++);
       }
     }
     // A memory write obeys isolation: it lands only when its stage (and every
@@ -1123,7 +1237,12 @@ private:
     // wrote it would see an aborted write, so it is an error
     // (fluid-try-mem-read); a `mut` array has no state, so that rule alone
     // isolates it.
-    if (decl == nullptr && lv != nullptr && lv->kind == K::member_selection && !roots.empty()) {
+    // `m[i].f = v` writes an element field: the selection is the first kid of the dot.
+    const Ast* mlv = lv;
+    while (mlv != nullptr && mlv->kind == K::dot_expression && !mlv->kids.empty()) {
+      mlv = mlv->kids.front();
+    }
+    if (decl == nullptr && mlv != nullptr && mlv->kind == K::member_selection && !roots.empty()) {
       const auto nm     = name_of(roots.front());
       const bool in_try = !try_decls_.empty() && !try_decls_.back().contains(nm);
       if ((mem_regs_.contains(nm) || arrays_.contains(nm)) && in_try) {
@@ -1232,6 +1351,7 @@ private:
         token_shared(arg, c);
       }
       c.ov = true;
+      c.ov_root = scope_root(k);
       flag = std::format("___flor{}", it->second);
     } else if (auto ot = out_idx_.find(x); ot != out_idx_.end()) {
       if (attr != "valid") {
@@ -1248,8 +1368,9 @@ private:
                                     x),
                         "override the valid before the `try` or inside it");
       }
-      outs_[ot->second].ov = true;
-      flag                 = std::format("___flov{}", ot->second);
+      outs_[ot->second].ov      = true;
+      outs_[ot->second].ov_root = scope_root(k);
+      flag                      = std::format("___flov{}", ot->second);
     } else {
       return false;  // a mut's valid (subtask A) or a mod-side binding
     }
@@ -2374,6 +2495,38 @@ private:
   // output's retry (in the stage's own scope, outside any `try`). Anything
   // else (a fluid call result, a fluid stage, a try) is checked at run time.
   void check_pipe_drop() {
+    // What makes a stage wait, once per root scope (not once per token): the
+    // first waiting output, and the first two waiting inputs (one of them may
+    // be the token's own).
+    struct Root_cause {
+      std::string wr;
+      int         rd1 = -1;
+      int         rd2 = -1;
+    };
+    absl::flat_hash_map<int, Root_cause> root_causes;
+    const auto                           cause_of = [&](int root) -> const Root_cause& {
+      auto [rit, fresh] = root_causes.try_emplace(root);
+      if (fresh) {
+        auto& rc = rit->second;
+        for (const auto& [j, fld, e] : scopes_[root].wr) {
+          if (e < 0 && outs_[j].vlhs.empty()) {
+            rc.wr = std::format("when `{}` is retried", outs_[j].name);
+            break;
+          }
+        }
+        for (const auto& [i, e] : scopes_[root].rd) {
+          if (e < 0 && cons_[i].ff < 0 && !cons_[i].result) {
+            if (rc.rd1 < 0) {
+              rc.rd1 = i;
+            } else {
+              rc.rd2 = i;
+              break;
+            }
+          }
+        }
+      }
+      return rit->second;
+    };
     for (const auto& f : ffs_) {
       if (!f.pipe || f.stmt == nullptr) {
         continue;
@@ -2396,19 +2549,12 @@ private:
         continue;
       }
       const int   root = stage_root_[c.stage];
-      std::string cause;
-      for (const auto& [j, fld, e] : scopes_[root].wr) {
-        if (e < 0 && outs_[j].vlhs.empty()) {
-          cause = std::format("when `{}` is retried", outs_[j].name);
-          break;
-        }
-      }
+      const auto& rc    = cause_of(root);
+      std::string cause = rc.wr;
       if (cause.empty()) {
-        for (const auto& [i, e] : scopes_[root].rd) {
-          if (e < 0 && i != ci->second && cons_[i].ff < 0 && !cons_[i].result) {
-            cause = std::format("when `{}` is not valid", cons_[i].name);
-            break;
-          }
+        const int wi = rc.rd1 != ci->second ? rc.rd1 : rc.rd2;
+        if (wi >= 0) {
+          cause = std::format("when `{}` is not valid", cons_[wi].name);
         }
       }
       if (cause.empty()) {
@@ -2671,10 +2817,18 @@ private:
     const int kt = static_cast<int>(scopes_.size());
     scopes_.push_back(Scope{.parent = k});
     else_parent_[kt] = cur_else();
-    absl::flat_hash_set<std::string> writes;
-    collect_writes(t, writes);
-    try_entry_outs_.push_back(outs_written_);
-    try_entry_regs_.push_back(regs_written_);
+    // The names the body writes: indexed once for the whole fluid body
+    // (index_try_writes), so a nested try does not re-walk its parent's body.
+    absl::flat_hash_set<std::string>        local_writes;
+    const absl::flat_hash_set<std::string>* writes_p = &local_writes;
+    if (const auto wt = try_writes_.find(static_cast<const Ast*>(s)); wt != try_writes_.end()) {
+      writes_p = &wt->second;
+    } else {
+      collect_writes(t, local_writes);
+    }
+    const auto& writes = *writes_p;
+    try_entry_outs_.push_back(write_seq_);
+    try_entry_regs_.push_back(write_seq_);
     try_decls_.emplace_back();
     try_ov_.emplace_back();
     try_mem_writes_.emplace_back();
@@ -2840,6 +2994,16 @@ private:
   // { o2 = a }` would still name o2's retry, a structural path that closes a
   // loop when both outputs feed one consumer).
   [[nodiscard]] std::string commit_x(int k, int jx) {
+    const auto key = std::make_pair(k, jx);
+    if (const auto it = commit_memo_.find(key); it != commit_memo_.end()) {
+      return it->second;
+    }
+    auto t = commit_x_build(k, jx);
+    commit_memo_.emplace(key, t);
+    return t;
+  }
+
+  [[nodiscard]] std::string commit_x_build(int k, int jx) {
     std::set<int> chain;
     for (int j = k; j >= 0; j = scopes_[j].parent) {
       chain.insert(j);
@@ -2857,31 +3021,38 @@ private:
       std::string a;
       bool        dropped = false;
       for (const auto& [i, e] : scopes_[j].rd) {
-        if (skips_in(jx, i)) {
-          continue;
-        }
-        if (in_dead_else(e)) {
+        if (!skips_in(jx, i) && in_dead_else(e)) {
           dropped = true;
-          continue;
+          break;
         }
-        a += std::format("{}({} and !{})", a.empty() ? "" : " or ", flag_x(flag_r(j, i, e), e, jx), cons_valid(i));
       }
-      for (const auto& [jj, f, e] : scopes_[j].wr) {
-        if (skips_out(jx, jj)) {
-          continue;
-        }
-        if (in_dead_else(e)) {
-          dropped = true;
-          continue;
-        }
-        a += std::format("{}({} and {})", a.empty() ? "" : " or ", flag_x(flag_w(j, jj, f, e), e, jx), out_retry(jj));
-      }
-      add_clear_abort(j, a);
       if (!dropped) {
-        a = ax_name(j, jx);  // the shared const
-      } else if (a.empty()) {
-        continue;
+        for (const auto& [jj, f, e] : scopes_[j].wr) {
+          if (!skips_out(jx, jj) && in_dead_else(e)) {
+            dropped = true;
+            break;
+          }
+        }
+      }
+      if (!dropped) {
+        a = ax_name(j, jx);  // the shared const (it emits the flags' own dependencies)
       } else {
+        for (const auto& [i, e] : scopes_[j].rd) {
+          if (skips_in(jx, i) || in_dead_else(e)) {
+            continue;
+          }
+          a += std::format("{}({} and !{})", a.empty() ? "" : " or ", flag_x(flag_r(j, i, e), e, jx), cons_valid(i));
+        }
+        for (const auto& [jj, f, e] : scopes_[j].wr) {
+          if (skips_out(jx, jj) || in_dead_else(e)) {
+            continue;
+          }
+          a += std::format("{}({} and {})", a.empty() ? "" : " or ", flag_x(flag_w(j, jj, f, e), e, jx), out_retry(jj));
+        }
+        add_clear_abort(j, a);
+        if (a.empty()) {
+          continue;
+        }
         a = std::format("({})", a);
       }
       t += std::format("{}!{}", t.empty() ? "" : " and ", a);
@@ -2892,17 +3063,16 @@ private:
   // o.[valid] for output jx: written (the whole tuple, or every field it ever
   // writes by a field path) and committed, with its own retry as false.
   [[nodiscard]] std::string valid_text(int jx) {
+    build_port_index();
+    std::map<int, std::vector<std::pair<int, int>>> by_field;  // field -> (scope, else) in scope order
+    for (const auto& [k, ff, e] : wr_by_out_[jx]) {
+      by_field[ff].emplace_back(k, e);
+    }
     const auto written = [&](int f) {
       std::string t;
-      for (size_t k = 0; k < scopes_.size(); ++k) {
-        for (const auto& [j, ff, e] : scopes_[k].wr) {
-          if (j != jx || ff != f) {
-            continue;
-          }
-          t += std::format("{}({} and {})",
-                           t.empty() ? "" : " or ",
-                           flag_x(flag_w(static_cast<int>(k), j, ff, e), e, jx),
-                           commit_x(static_cast<int>(k), jx));
+      if (const auto fit = by_field.find(f); fit != by_field.end()) {
+        for (const auto& [k, e] : fit->second) {
+          t += std::format("{}({} and {})", t.empty() ? "" : " or ", flag_x(flag_w(k, jx, f, e), e, jx), commit_x(k, jx));
         }
       }
       return t.empty() ? std::string{"false"} : std::format("({})", t);
@@ -2977,23 +3147,19 @@ private:
       // does not; the value is the same whenever i is valid.
       const int   ix = in_excl(static_cast<int>(i));
       std::string consumed;
-      for (size_t k = 0; k < scopes_.size(); ++k) {
-        for (const auto& [ii, e] : scopes_[k].rd) {
-          if (ii != static_cast<int>(i)) {
-            continue;
-          }
-          consumed += std::format("{}({} and {})",
-                                  consumed.empty() ? "" : " or ",
-                                  flag_x(flag_r(static_cast<int>(k), ii, e), e, ix),
-                                  commit_x(static_cast<int>(k), ix));
-        }
+      build_port_index();
+      for (const auto& [k, e] : rd_by_in_[i]) {
+        consumed += std::format("{}({} and {})",
+                                consumed.empty() ? "" : " or ",
+                                flag_x(flag_r(k, static_cast<int>(i), e), e, ix),
+                                commit_x(k, ix));
       }
       // An unread result (or input) is held: retry = true.
       std::string retry = consumed.empty() ? std::string{"true"} : std::format("!({})", consumed);
       if (c.ov) {
         // The override holds where it runs, under isolation: an aborted stage
         // consumes nothing, whatever `x.[retry] = false` says.
-        retry = std::format("(___flor{}_s and (___flor{}_v or !({}))) or (!___flor{}_s and ({}))", i, i, commit_x(0, ix), i, retry);
+        retry = std::format("(___flor{}_s and (___flor{}_v or !({}))) or (!___flor{}_s and ({}))", i, i, commit_x(c.ov_root, ix), i, retry);
       }
       if (c.rlhs.empty()) {
         tail_.push_back(synth(std::format("{}.[retry] = {}", c.text, retry), code_));
@@ -3006,7 +3172,7 @@ private:
       std::string valid = valid_text(jx);
       if (outs_[j].ov) {
         // Under isolation too: an aborted stage presents no valid output.
-        valid = std::format("(___flov{}_s and ___flov{}_v and {}) or (!___flov{}_s and ({}))", j, j, commit_x(0, jx), j, valid);
+        valid = std::format("(___flov{}_s and ___flov{}_v and {}) or (!___flov{}_s and ({}))", j, j, commit_x(outs_[j].ov_root, jx), j, valid);
       }
       if (!outs_[j].vand.empty()) {
         valid = std::format("({}) and {}", valid, outs_[j].vand);

@@ -16524,65 +16524,74 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
   // in. Hold that value to the rules a literal meets (prp2lnast
   // parse_pipe_depth/parse_stage_slot): an integer, at least 1, within int32.
   if (!gens.empty()) {
-    const auto io_root = callee->get_first_child(callee->get_root());
-    const auto in_io   = [&](Lnast_nid n) {
-      for (; !n.is_invalid(); n = callee->get_parent(n)) {
-        if (n == io_root) {
-          return Lnast_ntype::is_io(callee->get_type(io_root));
-        }
-      }
-      return false;
-    };
-    const auto walk = [&](auto&& self, const Lnast_nid& n) -> void {
-      if (Lnast_ntype::is_stages(callee->get_type(n))) {
-        for (const auto& c : callee->children(n)) {
-          if (!Lnast_ntype::is_ref(callee->get_type(c)) || !is_generic_name(std::string(callee->get_name(c)))) {
-            continue;
+    // The generic `stages` refs of a template do not change between its calls:
+    // one walk per callee (cached; the weak_ptr guards a freed tree's address
+    // being reused), then every call validates just that list.
+    auto& cached = generic_stage_refs_[callee.get()];
+    if (cached.first.lock() != callee) {
+      cached.first = callee;
+      cached.second.clear();
+      const auto io_root = callee->get_first_child(callee->get_root());
+      const auto in_io   = [&](Lnast_nid n) {
+        for (; !n.is_invalid(); n = callee->get_parent(n)) {
+          if (n == io_root) {
+            return Lnast_ntype::is_io(callee->get_type(io_root));
           }
-          const std::string      g{callee->get_name(c)};
-          const bool             depth = in_io(n);
-          const auto             it    = gbinds.find(g);
-          std::optional<int64_t> v;
-          std::string            shown = "a non-constant";
-          if (it != gbinds.end() && !it->second.const_text.empty()) {
-            shown = it->second.const_text;
-            if (auto d = Dlop::from_pyrope(it->second.const_text);
-                d && !d->is_invalid() && d->is_integer() && !d->has_unknowns() && d->get_signed_bits() <= 62) {
-              v = d->to_just_i64();
+        }
+        return false;
+      };
+      const auto walk = [&](auto&& self, const Lnast_nid& n) -> void {
+        if (Lnast_ntype::is_stages(callee->get_type(n))) {
+          for (const auto& c : callee->children(n)) {
+            if (!Lnast_ntype::is_ref(callee->get_type(c)) || !is_generic_name(std::string(callee->get_name(c)))) {
+              continue;
             }
-          } else if (it != gbinds.end() && !it->second.type_name.empty()) {
-            shown = std::format("the type `{}`", it->second.type_name);
-          } else if (it != gbinds.end() && !it->second.func_name.empty()) {
-            shown = "a lambda";
-          } else if (it != gbinds.end()) {
-            shown = "a type";
+            cached.second.push_back({std::string(callee->get_name(c)), in_io(n)});
           }
-          if (v && *v >= 1 && *v <= std::numeric_limits<int32_t>::max()) {
-            continue;
-          }
-          const std::string why
-              = !v       ? "it must be a compile-time integer"
-                : *v < 1 ? (depth ? "a pipe has at least one stage" : "a stage delivers its value at least one cycle later")
-                         : std::format("it exceeds the maximum of {}", std::numeric_limits<int32_t>::max());
-          fcall_arg_fail(call_span,
-                         depth ? "invalid-pipe-depth" : "invalid-stage-count",
-                         std::format("invalid {} {} in `{}`: the generic `{}` is bound to {}, but {}",
-                                     depth ? "pipe depth" : "stage count",
-                                     depth ? std::format("`pipe[{}]`", g) : std::format("`stage[{}]`", g),
-                                     callee_name,
-                                     g,
-                                     shown,
-                                     why),
-                         std::format("bind `{}` to an integer of at least 1, e.g. `{}<{}=1>(…)`", g, callee_name, g),
-                         "type");
+          return;
         }
-        return;
+        for (const auto& c : callee->children(n)) {
+          self(self, c);
+        }
+      };
+      walk(walk, callee->get_root());
+    }
+    for (const auto& [g, depth] : cached.second) {
+      const auto             it = gbinds.find(g);
+      std::optional<int64_t> v;
+      std::string            shown = "a non-constant";
+      if (it != gbinds.end() && !it->second.const_text.empty()) {
+        shown = it->second.const_text;
+        if (auto d = Dlop::from_pyrope(it->second.const_text);
+            d && !d->is_invalid() && d->is_integer() && !d->has_unknowns() && d->get_signed_bits() <= 62) {
+          v = d->to_just_i64();
+        }
+      } else if (it != gbinds.end() && !it->second.type_name.empty()) {
+        shown = std::format("the type `{}`", it->second.type_name);
+      } else if (it != gbinds.end() && !it->second.func_name.empty()) {
+        shown = "a lambda";
+      } else if (it != gbinds.end()) {
+        shown = "a type";
       }
-      for (const auto& c : callee->children(n)) {
-        self(self, c);
+      if (v && *v >= 1 && *v <= std::numeric_limits<int32_t>::max()) {
+        continue;
       }
-    };
-    walk(walk, callee->get_root());
+      const std::string why
+          = !v       ? "it must be a compile-time integer"
+            : *v < 1 ? (depth ? "a pipe has at least one stage" : "a stage delivers its value at least one cycle later")
+                     : std::format("it exceeds the maximum of {}", std::numeric_limits<int32_t>::max());
+      fcall_arg_fail(call_span,
+                     depth ? "invalid-pipe-depth" : "invalid-stage-count",
+                     std::format("invalid {} {} in `{}`: the generic `{}` is bound to {}, but {}",
+                                 depth ? "pipe depth" : "stage count",
+                                 depth ? std::format("`pipe[{}]`", g) : std::format("`stage[{}]`", g),
+                                 callee_name,
+                                 g,
+                                 shown,
+                                 why),
+                     std::format("bind `{}` to an integer of at least 1, e.g. `{}<{}=1>(…)`", g, callee_name, g),
+                     "type");
+    }
   }
 
   std::vector<Spec_port> inject(nbind);
@@ -18721,6 +18730,10 @@ void uPass_runner::run() {
   detuple_replay_    = false;
   detuple_synthetic_ = false;
   inline_tags_unit_  = nullptr;  // rescan: a new tree may reuse a freed address
+  reads_valid_cache_.clear();    // keyed by Lnast*: a freed clone may reuse an address
+  handshake_bool_.clear();
+  detuple_raw_regs_.clear();
+  generic_stage_refs_.clear();
   if (stream_ssa_enabled_) {
     for (const auto& nid : root_lnast_->depth_preorder(root_lnast_->get_root())) {
       if (nid.is_invalid() || !Lnast_ntype::is_declare(root_lnast_->get_type(nid))) {
@@ -18930,7 +18943,7 @@ namespace {
 // class declaration; even when the name has no surviving readers, we
 // keep the declaration so downstream consumers (lnastfmt, bitwidth)
 // still see it.
-bool dce_is_keepalive_attr_set(const Lnast& staging, const Lnast_nid& node, const Lnast_tree_io& io) {
+bool dce_is_keepalive_attr_set(const Lnast& staging, const Lnast_nid& node, const absl::flat_hash_set<std::string>& out_roots) {
   if (staging.get_type(node) != Lnast_ntype::Lnast_ntype_attr_set) {
     return false;
   }
@@ -18961,10 +18974,8 @@ bool dce_is_keepalive_attr_set(const Lnast& staging, const Lnast_nid& node, cons
   // reader and would be swept (r_valid tied to 0).
   if (staging.get_name(key) == "valid") {
     const auto t = staging.get_name(tgt);
-    for (const auto& e : io.outputs) {
-      if (e.name == t || (e.name.size() > t.size() && e.name.starts_with(t) && e.name[t.size()] == '.')) {
-        return true;
-      }
+    if (out_roots.contains(t)) {  // an output, or a dotted prefix of one
+      return true;
     }
     // The valid of a named variable is read through its fields as well
     // (`tok.a = row.a` then `tok.[valid]`: the tuple's valid is its fields',
@@ -19025,6 +19036,14 @@ void uPass_runner::dead_code_eliminate_staging() {
   // we can't see is never deleted.
   const auto& io               = lm->get_lnast()->io_meta();
   const bool  io_known         = !io.inputs.empty() || !io.outputs.empty();
+  // Every output name plus its dotted prefixes (`r`, `r.x` for `r.x.y`): one lookup per `x.[valid]` store.
+  absl::flat_hash_set<std::string> out_roots;
+  for (const auto& e : io.outputs) {
+    out_roots.insert(e.name);
+    for (auto p = e.name.find('.'); p != std::string::npos; p = e.name.find('.', p + 1)) {
+      out_roots.insert(e.name.substr(0, p));
+    }
+  }
   // Pyrope provenance emission is a source-preserving view.  In particular,
   // a module-local parameter must survive even when its only dataflow user is
   // otherwise dead; the writer needs that named definition to reproduce the
@@ -19159,7 +19178,7 @@ void uPass_runner::dead_code_eliminate_staging() {
                 }
               }
             }
-          } else if (on_spine && N::is_dce_def_producing(ct) && !dce_is_keepalive_attr_set(*staging, c, io)) {
+          } else if (on_spine && N::is_dce_def_producing(ct) && !dce_is_keepalive_attr_set(*staging, c, out_roots)) {
             if (auto fc = staging->get_first_child(c); fc.is_valid() && staging->get_type(fc) == N::Lnast_ntype_ref) {
               const auto id = c.get_class_index().value;
               defs_of[staging->get_name(fc)].push_back(id);

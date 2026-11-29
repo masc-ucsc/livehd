@@ -51,6 +51,10 @@ protected:
   std::map<std::string, std::string>       import_bindings_;
   [[nodiscard]] std::string                canonical_import_unit(std::string_view spelling) const;
   std::string                              prp_file;
+  // 3f-fluid A: does the source read a valid (`.[valid]` spelled, or any fluid
+  // handshake)? -1 = not scanned yet; computed once per file, reset with prp_file.
+  int                                      reads_valid_text_ = -1;
+  [[nodiscard]] bool                       reads_valid_text();
   std::string                              src_filename;  // source path, for diagnostic spans
   std::string                              src_relpath;   // workspace-relative form for SourceId minting
   // Own the buffer + parser so the arena-allocated Ast (and the source bytes the

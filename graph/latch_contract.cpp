@@ -2501,9 +2501,7 @@ const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph
       terms.push_back(std::move(expr));
     }
     for (auto& t : terms) {
-      if (std::find(result.clear_terms.begin(), result.clear_terms.end(), t) == result.clear_terms.end()) {
-        result.clear_terms.push_back(std::move(t));
-      }
+      result.clear_terms.push_back(std::move(t));  // sorted + deduplicated once below
     }
   };
 
@@ -2617,6 +2615,7 @@ const Clock_input_ports& clock_input_interface(const std::shared_ptr<hhds::Graph
     }
   }
   std::sort(result.clear_terms.begin(), result.clear_terms.end());
+  result.clear_terms.erase(std::unique(result.clear_terms.begin(), result.clear_terms.end()), result.clear_terms.end());
 
   cache.clock_busy.erase(def.get());
   return cache.clock_memo.emplace(def.get(), std::move(result)).first->second;

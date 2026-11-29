@@ -27,6 +27,7 @@ cc_library(
         "//upass/aeg:upass_aeg",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/strings",
         "@hlop//hlop",
     ],
 )

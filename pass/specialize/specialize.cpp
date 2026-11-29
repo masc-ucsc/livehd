@@ -85,28 +85,37 @@ void fold_activation_chain(hhds::Graph& graph, std::string_view port_name, const
   if (input.is_invalid()) {
     return;
   }
-  for (bool changed = true; changed;) {
-    changed = false;
-    for (const auto& edge : gu::Edge_vec(input.out_edges().begin(), input.out_edges().end())) {
-      auto flop = edge.sink.get_master_node();
-      if (gu::type_op_of(flop) != Ntype_op::Flop
-          || Ntype::get_sink_name(Ntype_op::Flop, static_cast<int>(edge.sink.get_port_id())) != "din"
-          || !gu::get_driver_of_sink_name(flop, "enable").is_invalid()
-          || !gu::get_driver_of_sink_name(flop, "pipe_min").is_invalid()) {
-        continue;
-      }
-      const auto q = flop.get_driver_pin(0);
-      if (q.is_invalid() || gu::bits_of(q) != 1) {
-        continue;
-      }
-      for (const auto& reader : gu::Edge_vec(q.out_edges().begin(), q.out_edges().end())) {
-        reader.sink.del_sink(q);
-        reader.sink.connect_driver(input);
-      }
-      flop.del_node();
-      changed = true;
-      break;  // the input's readers changed: scan them again
+  // Worklist: a removed flop hands its readers to `input`, so a flop that read it
+  // becomes the next candidate. Each flop has one `din`, so it is queued once.
+  std::vector<hhds::Node_class> work;
+  const auto                    queue_din_flop = [&](const auto& edge) {
+    auto flop = edge.sink.get_master_node();
+    if (gu::type_op_of(flop) == Ntype_op::Flop
+        && Ntype::get_sink_name(Ntype_op::Flop, static_cast<int>(edge.sink.get_port_id())) == "din") {
+      work.push_back(flop);
     }
+  };
+  for (const auto& edge : gu::Edge_vec(input.out_edges().begin(), input.out_edges().end())) {
+    queue_din_flop(edge);
+  }
+  while (!work.empty()) {
+    auto flop = work.back();
+    work.pop_back();
+    if (!gu::get_driver_of_sink_name(flop, "enable").is_invalid() || !gu::get_driver_of_sink_name(flop, "pipe_min").is_invalid()) {
+      continue;
+    }
+    const auto q = flop.get_driver_pin(0);
+    if (q.is_invalid() || gu::bits_of(q) != 1) {
+      continue;
+    }
+    for (const auto& reader : gu::Edge_vec(q.out_edges().begin(), q.out_edges().end())) {
+      reader.sink.del_sink(q);
+      reader.sink.connect_driver(input);
+      if (reader.sink.get_master_node() != flop) {  // a self-loop reader dies with the flop
+        queue_din_flop(reader);
+      }
+    }
+    flop.del_node();
   }
 }
 }  // namespace
