@@ -311,6 +311,25 @@ cd formal/lean && LEAN_PATH=$PWD/.olean-dev lean --run <dir>/<Top>_LegacyTrace.l
 
 See `pass/lean/tools/formats/ckpt.md`.
 
+Compiled, the model runs the fast forms of `formal/lean/LeanSemanticPrimitives/Translation/LegacyFast.lean`.
+Its `@[csimp]` theorems swap core `BitVec`'s operations (`ofNat`, `ofInt`, `toInt`, `+`, `-`, `*`, `~~~`,
+`<<<`, `sshiftRight`) and the model's helpers (`bv_zext`, `bv_sext`, `bitvec_nonzero`, `sem_sra`,
+`sem_udiv`, `mem_load`, `mem_to_bus`) for forms that compute no `2 ^ w`. `sem_get_mask` on a run of ones
+becomes one shift and one mask, and a byte-enable write computes its mask once, on `Nat`. This applies
+to compiled code only: the model's text and its proofs do not change. `Translation/LegacyFastAudit`
+gates the theorems (`.build-proj.sh`), and `pass/lean/tools/tests/legacy_fast_check.lean` (quick tier)
+checks the compiled forms against the definitions. Measured on legacy_sig's benchmarks (2026-11-28,
+interleaved runs of the native drivers, 10 rounds, CPU time, the same STEP lines as before):
+
+| benchmark | cycles | before | after | per cycle before / after |
+|---|---:|---:|---:|---:|
+| VX_core | 300 | 26.60 s | 0.70 s (37.9x) | 88.2 ms / 1.9 ms |
+| allops | 4,096 | 3.50 s | 0.72 s (4.9x) | 0.84 ms / 0.16 ms |
+| wa_twoclk | 4,096 | 0.21 s | 0.17 s (1.3x) | 0.037 ms / 0.027 ms |
+
+On VX_core's certificate the same 300 cycles take 1.48 s on `cert_trace route:ir` and 0.60 s on
+`route:vc`. The driver's setup (about 0.1 s) did not change.
+
 A model emitted with `emit_fast_bridge=true` imports `OpBridge`, and so Mathlib,
 which `build-opt.sh` does not build, so `--trace` alone refuses it. Compile it on
 its own (lake, or `lean -R <root>`) and add `--module-prefix <P>`: the driver then

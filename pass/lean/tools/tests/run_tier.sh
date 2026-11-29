@@ -134,8 +134,8 @@ fi
 # every test below runs on formal/lean/.olean-dev: it must be a build of these sources
 run_test fresh_build - bash "$SCRIPT_DIR/check_fresh.sh" "$ROOT"
 run_test axiom_gate_controls '^axiom_gate_controls: PASS' bash "$ROOT/pass/lean/specialization/tests/axiom_gate_controls.sh"
-for c in native_symbolic fp_symbolic mem_addr_check getmask_fast_check wide_fast_check residual_opt_check \
-         residual_inc_check stim_tab_check ckpt_check image_check; do
+for c in native_symbolic fp_symbolic mem_addr_check getmask_fast_check wide_fast_check legacy_fast_check \
+         residual_opt_check residual_inc_check stim_tab_check ckpt_check image_check; do
   run_test "$c" '^PASS' lean_check "$c"
 done
 run_test engine_examples '^PASS engine: [1-9][0-9]* runs$' lean_check engine_check 64 --examples

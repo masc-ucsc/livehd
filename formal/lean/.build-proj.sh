@@ -59,8 +59,9 @@ ROOTS=(
   # translation validation's reifier (a meta-program; the per-design TV drivers use it)
   LeanSemanticPrimitives.Compiler.ReifyGen
   # the legacy models' fast operators (the per-design legacy drivers import it; interpreted runs
-  # read it from .olean-dev)
+  # read it from .olean-dev) and the axiom gate of their @[csimp] theorems
   LeanSemanticPrimitives.Translation.LegacyFast
+  LeanSemanticPrimitives.Translation.LegacyFastAudit
   # fp: the memory route's variants, residual IO and the drivers' shared runner support
   LeanSemanticPrimitives.Projection.MemVariantSim
   LeanSemanticPrimitives.Projection.ResidualIO
