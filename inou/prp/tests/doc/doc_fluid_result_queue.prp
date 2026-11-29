@@ -1,0 +1,28 @@
+/*
+:name: doc_fluid_result_queue
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:226 must elaborate.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+type AddResp  = (state:U10, sum:U64)
+type MulResp  = (state:U10, prod:U64)
+type SqrtResp = (state:U10, root:U64)
+type DivResp  = (state:U10, quot:U64)
+type FpuResp  = (state:U10, result:U64, icc:U3)
+comb add_to_resp(add:AddResp) -> (r:FpuResp)    { r = (state=add.state, result=add.sum, icc=0) }
+comb mul_to_resp(mul:MulResp) -> (r:FpuResp)    { r = (state=mul.state, result=mul.prod, icc=1) }
+comb sqrt_to_resp(sqrt:SqrtResp) -> (r:FpuResp) { r = (state=sqrt.state, result=sqrt.root, icc=2) }
+comb div_to_resp(div:DivResp) -> (r:FpuResp)    { r = (state=div.state, result=div.quot, icc=3) }
+// ---- begin 06d-fluid.md:226 ----
+fluid result_queue(add:AddResp, mul:MulResp, sqrt:SqrtResp, div:DivResp)
+  -> (resp:FpuResp) {
+
+  // priority: add > mul > sqrt > div
+  if add.[valid]    { resp = add_to_resp(add) }
+  elif mul.[valid]  { resp = mul_to_resp(mul) }
+  elif sqrt.[valid] { resp = sqrt_to_resp(sqrt) }
+  elif div.[valid]  { resp = div_to_resp(div) }
+  // if resp is retried the stage aborts, and the selected input is held too
+}
+// ---- end 06d-fluid.md:226 ----

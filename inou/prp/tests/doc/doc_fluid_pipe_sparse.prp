@@ -1,0 +1,17 @@
+/*
+:name: doc_fluid_pipe_sparse
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06c-pipelining.md:184 must elaborate.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+// ---- begin 06c-pipelining.md:184 ----
+pipe[3] mul(a:U16, b:U16) -> (c:U32) { c = a * b }
+
+mod sparse(start:Bool, a:U16, b:U16) -> (reg total:U48@[3] = 0) {
+  if start {
+    stage[3] p = mul(a, b)      // one token per cycle in which `start` holds
+    wrap total = total + p      // runs at cycle 3 of that token
+  }
+}
+// ---- end 06c-pipelining.md:184 ----

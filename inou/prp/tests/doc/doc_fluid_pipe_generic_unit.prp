@@ -1,0 +1,23 @@
+/*
+:name: doc_fluid_pipe_generic_unit
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06c-pipelining.md:122 must elaborate.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+// ---- begin 06c-pipelining.md:122 ----
+pipe[latency] mul<latency=3>(a:U64, b:U64) -> (c:U64) { wrap c = a * b }
+
+mod unit<latency=3>(go:Bool, a:U64, b:U64) -> (p:U64@[]) {
+  mut r:U64 = nil
+  if go {
+    stage[latency] t = mul<latency=latency>(a, b)   // the pipe and the stage agree per specialization
+    r = t
+  }
+  p = if r.[valid] { r } else { 0 }
+}
+// ---- end 06c-pipelining.md:122 ----
+
+pub mod top(go:Bool, a:U64, b:U64) -> (p:U64@[]) {
+  p = unit<latency=2>(go=go, a=a, b=b)
+}

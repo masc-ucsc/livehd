@@ -1,0 +1,16 @@
+/*
+:name: doc_fluid_lat_attrs
+:type: error
+:tolg: 1
+:error: protocol attributes are not implemented
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:857 must give its error.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+type FpuReq  = (op:U7, src1:U64)
+type FpuResp = (result:U64)
+// ---- begin 06d-fluid.md:857 ----
+fluid[lat=1..=70, ordered=true] fpu(req:FpuReq) -> (resp:FpuResp) {
+  // ...
+}
+// ---- end 06d-fluid.md:857 ----

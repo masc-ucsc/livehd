@@ -6515,6 +6515,19 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
   if (kind.starts_with("fluid")) {
     is_fluid_kind = true;
     kind          = "mod";
+    // 3f-fluid finish round: `fluid[lat=1..=70, ordered=true] f(…)` (docs 06d
+    // "Relation to pipe") parses, but nothing checks those protocol
+    // attributes yet; reject them rather than drop them silently.
+    if (!ts_node_is_null(func_type_node)) {
+      if (TSNode cfg = child_by_field(func_type_node, "config"); !ts_node_is_null(cfg)) {
+        report_error(cfg,
+                     "fluid-config-not-implemented",
+                     "unsupported",
+                     std::format("the `fluid{}` protocol attributes are not implemented: nothing would check them",
+                                 trim(get_text(cfg))),
+                     "drop the bracket (`fluid f(…)`); a latency bound or an ordering promise is not checked yet");
+      }
+    }
     if (!hoist_name.empty() || ts_node_is_null(name_node)) {
       report_error(func_type_node,
                    "fluid-anonymous",
@@ -10615,11 +10628,27 @@ TSNode Prp2lnast::tuple_type_inner(TSNode type_cast_node) const {
 void Prp2lnast::emit_tuple_type_field_specs(std::string_view path, TSNode tuple_node) {
   size_t anon_pos = 0;  // `_:T` entries are stamped by position (`path.0`, `path.1`)
   for (TSNode item : ts_node_named_children(tuple_node)) {
-    if (std::string_view(ts_node_type(item)) != "typed_field") {
+    TSNode                 fid;
+    TSNode                 ftc;
+    const std::string_view itype{ts_node_type(item)};
+    // `typed_identifier`: `(const state:U10, …)`, the declaration keyword is
+    // its own sibling item.
+    if (itype == "typed_field" || itype == "typed_identifier") {
+      fid = child_by_field(item, "identifier");
+      ftc = child_by_field(item, "type");
+    } else if (itype == "assignment") {
+      // 3f-fluid finish round: a typed field with a default (`state:U10 = nil`,
+      // `const state: U10 = nil`, docs 06d `FpuReq`) has a width like the bare
+      // `state:U10`: stamp it too, or a port of the type has no width.
+      TSNode lv = child_by_field(item, "lvalue");
+      if (ts_node_is_null(lv) || std::string_view(ts_node_type(lv)) != "typed_identifier") {
+        continue;
+      }
+      fid = child_by_field(lv, "identifier");
+      ftc = child_by_field(lv, "type");
+    } else {
       continue;
     }
-    TSNode fid = child_by_field(item, "identifier");
-    TSNode ftc = child_by_field(item, "type");
     if (ts_node_is_null(fid) || ts_node_is_null(ftc)) {
       continue;
     }

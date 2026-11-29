@@ -709,7 +709,12 @@ bool interface_identical(const Lnast& a, const Lnast& b) { return semantic_ident
 // unit that can move that flood: every call (callee spelling, whether it binds
 // `clear=` by name) and every `Clear` type use, over the unit and its streamed
 // lambdas, as a sorted list. Conservative: any call-list change counts.
-void clear_flood_shape_walk(const Lnast& ln, const Lnast_nid& nid, std::vector<std::string>& out) {
+// The activation flood (`__valid`, the per-stage valid taps of a pipe) runs
+// downward the same way from a call under a runtime `if`/`match` arm
+// (upass_tolg collect_guarded_callee_names), so each call also records whether
+// it sits in such an arm: an unconditional call made conditional re-lowers
+// the callee too.
+void clear_flood_shape_walk(const Lnast& ln, const Lnast_nid& nid, std::vector<std::string>& out, bool guarded) {
   const auto type = ln.get_type(nid);
   if (Lnast_ntype::is_prim_type_clear(type)) {
     out.emplace_back("Clear");
@@ -726,20 +731,25 @@ void clear_flood_shape_walk(const Lnast& ln, const Lnast_nid& nid, std::vector<s
           }
         }
       }
-      out.emplace_back(std::format("call:{}:{}", ln.get_name(c1), binds ? 1 : 0));
+      out.emplace_back(std::format("call:{}:{}:{}", ln.get_name(c1), binds ? 1 : 0, guarded ? 1 : 0));
     }
   }
+  // Child 0 of an if is the first condition (the surrounding context); every
+  // later child is an arm or a later condition, hence conditionally reached.
+  const bool branches = Lnast_ntype::is_if(type) || Lnast_ntype::is_unique_if(type);
+  size_t     ordinal  = 0;
   for (const auto& c : ln.children(nid)) {
-    clear_flood_shape_walk(ln, c, out);
+    clear_flood_shape_walk(ln, c, out, guarded || (branches && ordinal != 0));
+    ++ordinal;
   }
 }
 
 std::vector<std::string> clear_flood_shape(const Lnast& ln) {
   std::vector<std::string> out;
-  clear_flood_shape_walk(ln, ln.get_root(), out);
+  clear_flood_shape_walk(ln, ln.get_root(), out, false);
   for (const auto& streamed : ln.streamed_lambdas()) {
     if (streamed) {
-      clear_flood_shape_walk(*streamed, streamed->get_root(), out);
+      clear_flood_shape_walk(*streamed, streamed->get_root(), out, false);
     }
   }
   std::sort(out.begin(), out.end());
@@ -824,7 +834,11 @@ std::vector<std::string> clean_units(const std::vector<Source_unit>& units, cons
     }
     std::set<std::string> down(clear_roots.begin(), clear_roots.end());
     propagate(down, imported);
-    dirty.insert(down.begin(), down.end());
+    // Their interfaces may move, so every other importer of them re-binds too
+    // (a restored instance would keep the old port list).
+    std::set<std::string> up(down.begin(), down.end());
+    propagate(up, imports);
+    dirty.insert(up.begin(), up.end());
   }
   std::vector<std::string> clean;
   for (const auto& unit : units) {

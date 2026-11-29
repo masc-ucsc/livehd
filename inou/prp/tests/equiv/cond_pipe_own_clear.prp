@@ -1,0 +1,24 @@
+/*
+:name: cond_pipe_own_clear
+:type: equiv
+:verilog_top: cond_pipe_own_clear
+:pyrope_top: cond_pipe_own_clear
+:equiv_impl_grep_not: __valid_v
+:equiv_impl_grep: ^reg valid_v2;
+:equiv_impl_grep: ^reg go_v3;
+*/
+// 3f-fluid finish round review: a conditionally called pipe with its own
+// `Clear` input keeps its own token chain. The stage valid taps
+// (`__valid_v1` ..) carry the caller's chain, which never sees the pipe's
+// clear, so such a pipe takes no taps: its `valid_v1`, `valid_v2` empty on
+// `clr` and gate its payload stages (before the fix the declared `clr` was
+// a dangling port). Same for a pipe with its own `Reset` or a minted
+// reset/clear. LEC compares outputs and statematch pairs every register by name.
+pipe[3] mx(clr:Clear, a:U8) -> (c:U8) { c = a ^ 5 }
+
+pub mod cond_pipe_own_clear(go:Bool, fl:Bool, a:U8) -> (o:U8@[3], ov:Bool@[3]) {
+  mut r:U8 = nil
+  if go { r = mx(clr=fl, a=a) }
+  o = if r.[valid] { r } else { 0 }
+  ov = r.[valid]
+}

@@ -1,0 +1,16 @@
+/*
+:name: doc_fluid_switch
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:172 must elaborate.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+// ---- begin 06d-fluid.md:172 ----
+fluid switch(s:Bool, a:U32, b:U32) -> (o:U32) {
+  if s {
+    o = a            // consumes s and a; b is not read, so it is held
+  } else {
+    o = b            // consumes s and b
+  }
+}
+// ---- end 06d-fluid.md:172 ----

@@ -1,0 +1,17 @@
+/*
+:name: doc_fluid_pipe_drop
+:type: error
+:tolg: 1
+:error: when .p. is retried the stage waits and the token in .r. is lost
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:723 must give its error.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+// ---- begin 06d-fluid.md:723 ----
+pipe[3] mul(a:U16, b:U16) -> (c:U32) { c = a * b }
+
+fluid bad(a:U16, b:U16) -> (p:U32) {
+  stage[3] r = mul(a, b)
+  p = r                      // ERROR: when p is retried, the token in r is lost
+}
+// ---- end 06d-fluid.md:723 ----

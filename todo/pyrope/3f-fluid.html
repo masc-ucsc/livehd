@@ -11,8 +11,8 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages), subtask G (pipe inside fluid, with side task P) and subtask H (clock gating and simulation from tokens) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
-day and marks every rule below as TBD. Decisions are in the table; everything else, including attribute and option
+not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages), subtask G (pipe inside fluid, with side task P), subtask H (clock gating and simulation from tokens), the cleanup round CL and the finish round FIN (the fluid chapter's examples as fixtures, one valid chain per conditional pipe call; its internal-output change was withdrawn in review) landed 2026-11-28; the pending subtasks I and J are not implemented. The Pyrope reference was updated the same
+day; its TBD marks now remain only on rules that are not implemented as written (listed in FIN below). Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
 <p>One rule set for what a call means when it is not made every cycle, and for work that takes more than one cycle.
@@ -166,6 +166,65 @@ valid or a register it owns holds a valid token.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>FIN — Finish round: the fluid chapter's examples, one valid chain per token, internal output checks (withdrawn) (2026-11-28).</strong>
+  (15) <em>Internal outputs: tried, then withdrawn in review.</em> The round first dropped the output commit points of every unit
+  another unit instantiates (docs 04-variables then made only a top-level output one), so a valid-qualified output bundle (boom4
+  <code>IssueSlot*</code>) would not need <code>validcheck=false</code>. Review showed that this loses the check instead of moving it: the valid
+  does not cross a call port yet, so the consumer reads the internal output as valid and nothing checks it anywhere (an invalid value
+  reached a top-level output with no compile error and no run-time check, also where it was provably invalid), and whether a unit
+  counted as instantiated was decided over the whole registry (a dead caller, or another file, turned off a unit's own
+  <code>test</code> and <code>--top</code> check). Back to C: every output is a commit point; the
+  <code>Registry_abi_cache::instantiated</code> fact and <code>unit_is_instantiated</code> are removed. Moving the check to the consumer
+  needs the valid to cross the port (15-tbd, the hidden valid port per output with its cross-unit demand pass and cache key): pending.
+  The <code>IssueSlot*</code> marks stay (no lhdsuite edit). Tests: <code>errors/invalid_internal_output_never_valid</code> (a provably invalid
+  internal output is the compile error again), <code>lhd/tests/sim_warn_undefined</code> <code>invalid_read_hier</code> (an invalid internal
+  output fails the test at its own site), <code>pyrope/invalid_check_internal_output</code> (both internal outputs keep their check,
+  <code>p = g.data</code> adds none: <code>*=5</code>), <code>sim/internal_output_unguarded</code> (the S7 repro, written with the
+  <code>0sb?</code> guard idiom). The repro's second item (<code>live and t.f != 0</code>) was already fixed by CL (12).
+  (16) <em>One valid chain per token.</em> A <code>pipe[N]</code> called under an <code>if</code> kept the caller's chain
+  (<code>start_v1..vN</code>, the result valid and the path glue) and its own (<code>valid_v1..v{N-1}</code>, the payload stage enables
+  of H), the same bits twice. An activation-capable <code>pipe</code> with one fixed latency <code>N &gt;= 2</code> on every output and at most
+  one <code>Clock</code> now declares the hidden inputs <code>__valid_v1</code> .. <code>__valid_v&lt;N-1&gt;</code> after every other port
+  (<code>setup_io_impl</code>, <code>Io_setup::valid_taps</code>); in the callee <code>token_delay(__valid, k)</code> returns that input
+  (<code>k &gt;= N</code> chains from the last tap), and in the caller <code>drive_valid_taps</code> (run after <code>apply_stage_tokens</code>, so the
+  activation is retimed) drives each tap from <code>token_delay(activation, k)</code> on the instance's clock: the memoized chain the
+  result valid uses. A <code>pipe[3]</code> under an <code>if</code> keeps 3 one-bit flops instead of 5. A unit read back from Verilog binds the
+  taps by name (never driven twice). Test: <code>equiv/cond_pipe_one_chain</code> (LEC, statematch with a golden that has exactly the
+  three chain flops, v2prp2v; <code>:equiv_impl_grep:</code> pins <code>start_v3</code>, no <code>start_v4</code>, no <code>valid_v*</code> and the two
+  tap bindings). <code>equiv/cond_acc</code> still proves against its golden (whose pipe keeps a power-on <code>valid_v1</code>).
+  Review fixes: a <code>pipe</code> with its own reset or clear (a declared <code>Reset</code>/<code>Clear</code> input, or a minted one) takes no
+  taps, since its chain follows that reset/clear and the caller's chain cannot (before, a declared <code>Clear</code> was a dangling port;
+  <code>equiv/cond_pipe_own_clear</code>); the taps are built under the time checker's uniform glue, so a compound activation
+  (<code>if start { if s2 { … } }</code>) taps <code>start_vk &amp; s2_vk</code> instead of delaying the AND on a second chain (6 flops, not 8);
+  an lg: black box with taps gets them driven (they are not arguments of <code>cio_lg</code>); a declared port spelled
+  <code>__valid_v&lt;k&gt;</code> is the error <code>valid-tap-collision</code> (<code>errors/valid_tap_collision</code>); and the compile cache's
+  <code>clear_flood_shape</code> records whether each call sits in a runtime <code>if</code> arm, so an importer's uncond/cond edit re-lowers
+  the cached callee, and every unit a changed shape re-lowers also re-lowers its other importers
+  (<code>lhd/tests/lhd_compile_cache_activation_test.sh</code>; the uncond-to-cond miscompile dated from B).
+  (Done when) <em>The fluid chapter's examples.</em> Every <code>pyrope</code> snippet of docs 06d (22) and the token/fluid ones of
+  06b, 06c, 04-variables, 04b and 07 (9) is a fixture <code>inou/prp/tests/doc/doc_fluid_*.prp</code>: the snippet verbatim between marker
+  lines plus only the declarations it names; one target, <code>//inou/prp:prp-doc-fluid</code>, runs all 31 (27 elaborate, 4 give their
+  error: <code>call_unbound</code>, <code>pipe_drop</code>, <code>invalid_read</code>, <code>lat_attrs</code>). Compiler gaps fixed on the way:
+  a tuple type whose fields carry a default or a declaration keyword (<code>const state: U10 = nil</code>, the 06d <code>FpuReq</code>) gave a port
+  "no width" (<code>emit_tuple_type_field_specs</code> in <code>inou/prp/prp2lnast.cpp</code> now stamps those fields too;
+  <code>pyrope/type_field_default_port</code>); <code>stage[1] out@[4] = add(…)</code> (06d) reported "the value never materialized" because
+  the front end emits the check before the stage register exists (<code>lower_timecheck</code> defers it to the end of the walk,
+  <code>resolve_deferred_timechecks</code>; <code>errors/stage_timecheck_wrong_cycle</code>); <code>fluid[lat=…, ordered=…]</code> was silently
+  ignored and is now <code>fluid-config-not-implemented</code> (docs TBD). Docs fixed where they were wrong or incomplete: the
+  <code>fpu</code> signature example now writes its output, the <code>cpu</code> example has a real port list and binds the response with the
+  rename form, <code>fmadd</code> uses the rename form (a single name bound to a one-output call is the instance, so a tuple output is
+  <code>p.r.v</code> and cannot be handed whole to another call: TBD, not changed), the 04-variables invalid-read example says the
+  first write is a compile error when both writes are present (the later write wins whenever <code>v</code> is valid).
+  TBD marks dropped (implemented as written): 04-variables (the <code>fluid</code> kind and its signature), 04b (<code>fluidcheck</code>), 06b
+  and 06c (an if/match expression over a conditional call, a constant or array-lane stage input, an unconditional call of an
+  activation-capable callee: all landed with H's review fixes). Remaining TBDs in the pages under Docs: 06d (a <code>fluid stage</code>
+  in a <code>mod</code> or a raw fluid block, a tuple-typed fluid stage, removing the shadow when a caller ties the retry to 0, the
+  <code>mod</code>-side protocol checks, a stable payload under <code>valid and retry</code>, <code>fluid[…]</code> attributes, a plain data side
+  signal, the single-name binding of a tuple output); 04-variables (the select's own valid in an if-expression, the valid across a
+  call port, formal and memory-write checks); 04b (<code>retry</code> on a register, <code>retime</code>, the temporal library); 06b/06c (a
+  <code>clear=</code> at a call does not drop the tokens of a callee without clearable state, <code>retime</code>, <code>__flop</code>, the
+  <code>pipe[1]</code> state-output idiom, a <code>fluid stage</code> in a <code>mod</code>); 07/08 (stdlib, <code>regref</code>, <code>macro</code>).
+  Deviations: formal still ignores the run-time checks (as in C).</li>
 <li><strong>CL — Cleanup round: compiler bugs and semantic gaps from the lhdsuite fluid edits (S2/S6) (2026-11-28).</strong>
   In <code>upass/tolg/upass_tolg.cpp</code> unless noted. (9) <code>fluid_call_arg_names</code> binds each argument to the callee's
   port (positional by declaration order, named by key) and keeps only DATA ports (<code>fluid_roots(callee).in</code>): a
@@ -908,6 +967,25 @@ valid or a register it owns holds a valid token.</p>
 <p>Changes to existing Pyrope semantics made while integrating the fluid rules (owner permission 2026-11-28). Each is
 also in the Pyrope reference and has a test.</p>
 <ul>
+<li><strong>FIN (withdrawn in review): every output stays an invalid-read commit point.</strong> The round first made only a
+  top-level output one, but the valid does not cross a call port yet, so the consumer read an internal output as valid and the check
+  was lost rather than moved. Docs 04-variables now says so (TBD until the valid crosses the port); a valid-qualified output bundle
+  uses a <code>0sb?</code> guard or <code>validcheck=false</code>. Tests: <code>errors/invalid_internal_output_never_valid</code>,
+  <code>pyrope/invalid_check_internal_output</code>, <code>sim/internal_output_unguarded</code>, <code>lhd/tests/sim_warn_undefined</code>.</li>
+<li><strong>FIN: a conditionally called <code>pipe</code> takes its stage valids from the caller.</strong> The pipe's payload stages and
+  state registers load under the caller's token chain (hidden inputs <code>__valid_v1..</code>) instead of a chain of their own, so a reset
+  or a clear of the caller also stops a token in flight inside the pipe (the result's valid already dropped it; only an absent
+  token's payload, a don't-care, differs). A pipe with its own reset or clear keeps its own chain; a declared port named like a tap is
+  <code>valid-tap-collision</code>. Docs: 06c-pipelining. Tests: <code>equiv/cond_pipe_one_chain</code>, <code>equiv/cond_pipe_own_clear</code>,
+  <code>errors/valid_tap_collision</code>.</li>
+<li><strong>FIN: <code>fluid[lat=…, ordered=…]</code> is rejected.</strong> The bracket parsed and was dropped silently; it is now
+  <code>fluid-config-not-implemented</code> until something checks it. Docs: 06d, 15-tbd. Test: <code>doc/doc_fluid_lat_attrs</code>.</li>
+<li><strong>FIN: a typed tuple field with a default has a width.</strong> <code>type T = (const f: U10 = nil)</code>,
+  <code>(f:U10 = 0)</code> or <code>(const f:U10)</code> gave a port of type <code>T</code> "no width" while <code>(f:U10)</code> had one; all
+  spellings now give the same port. Test: <code>pyrope/type_field_default_port</code>, <code>doc/doc_fluid_fpu_types</code>.</li>
+<li><strong>FIN: <code>stage[N] x@[k] = …</code> checks the stage register.</strong> The check ran before the register existed and
+  reported an internal "never materialized" error; it now checks the landing cycle (docs 06d example). Tests:
+  <code>doc/doc_fluid_static_latency</code>, <code>errors/stage_timecheck_wrong_cycle</code>.</li>
 <li><strong>H: the payload of an absent token holds.</strong> A stage register (and a fluid flop's payload) loaded
   every cycle, so the payload a stage held without a token was whatever its input carried; it now loads only under the
   token valid at its stage and keeps its old value otherwise. Reading it without a token is the R2 invalid read either
@@ -1504,14 +1582,69 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
   without error, and the valid does not cross the port anyway, so a valid-qualified output bundle needs either
   <code>validcheck=false</code> or a <code>0sb?</code> guard per output. Repro:
   <code>/private/tmp/claude-501/-Users-renau-projs-livehd/d53b6736-0f2d-4ac4-94eb-7307c8c66079/scratchpad/s7s5/repro/internal_output_check.prp</code>
-  (<code>lhd sim</code> on it: 2 checks, both fire at cycle 0).</li>
+  (<code>lhd sim</code> on it: 2 checks, both fire at cycle 0). FIN (15) tried to fix it and was withdrawn in review (the check was lost, not moved):
+  the marks stay until the valid crosses the call port; <code>sim/internal_output_unguarded</code> runs the repro with the <code>0sb?</code> guard.</li>
   <li><code>live and t.f != 0</code> with <code>live = t.[valid]</code> false is an invalid read: the valid of <code>and</code> needs both
   operands (as in S2). Same repro, output <code>busy</code>.</li>
   <li>A pipe called under a condition keeps two valid chains: the caller's <code>token_v1..vN</code> and the callee's own
-  <code>valid_v1..</code> that gate its payload stages (<code>PipelinedMulUnit</code>, latency 3: 3 + 2 one-bit flops).</li>
+  <code>valid_v1..</code> that gate its payload stages (<code>PipelinedMulUnit</code>, latency 3: 3 + 2 one-bit flops). Fixed in FIN (16): one chain, 3 flops.</li>
   <li>Pre-existing, not from this edit: with <code>fastTageBPD=true</code> (and the <code>megaTapeout</code> preset)
   <code>boom4/ifu/pyrope/FastTageBase.prp:37–40</code> (<code>out.target/jal/taken</code>) is an invalid read at cycle 0 on HEAD too, so
   <code>mixed_soc/scripts/check_profiles.py</code> stops at its vm4 fastTage case.</li>
+  </ol></li>
+<li><strong>S1 — Rocket multiplier as a pipe (2026-11-28).</strong>
+  <code>rocket/pyrope2/MulDiv.prp</code>: <code>pipelined</code> is now
+  <code>pub pipe[1] pipelined&lt;W&gt;(a, b, fn, word) -&gt; (result)</code> with the combinational body (the
+  <code>lhs</code>/<code>rhs</code>/<code>high</code>/<code>half</code> operand registers and the <code>issue</code> port are gone).
+  A new <code>pub mod pipelinedUnit&lt;W&gt;(a, b, fn, issue, word) -&gt; (result@[])</code> calls it as
+  <code>if issue { stage[1] p = pipelined&lt;W&gt;(…); product = p }</code> and returns
+  <code>if product.[valid] { product } else { 0sb? }</code>. <code>Rocket.prp</code> calls <code>pipelinedUnit</code> once, with
+  <code>issue=exStage.valid and exOp.mul</code> and <code>clock=pipeClock</code>, and writes <code>wbData</code> under its own
+  MEM-stage condition (<code>memStage.valid and memOp.mul and !memStage.exception</code>). The
+  <code>if !C.mulDivClockGate or issue or write</code> wrapper and the second <code>issue</code> are gone. The
+  <code>mulDivClockGate</code> knob gated nothing else, so it is removed from <code>RocketConfig.params</code>, the README and the
+  <code>core_clock</code>, <code>div_program</code> and <code>pipelined_mul</code> profiles. <code>pipelined_mul</code> used to compare a gated
+  RV64 tile with an ungated one (<code>open64</code>); it now compares the RV64 tile with a <code>clockGate=true</code> copy (<code>gated64</code>).
+  <code>multiply_digits</code> calls <code>pipelinedUnit</code> and checks the product in the cycle it lands. In the test's sampling
+  that is right after the step of phase 1, so the assert starts at phase 1. Before, it compared the held product whenever the divider was done.
+  In the emitted Verilog, the pipe's <code>result</code> flop loads under <code>__valid</code> (= <code>issue</code>), and the unit's
+  <code>issue_v1</code> selects the result. The unit binds no reset, so that flop is power-on 0.
+  Deviation: the stage lives in a separate <code>mod</code> rather than inline in <code>Rocket</code>, because
+  <code>Rocket</code> is <code>timecheck=false</code> and tolg does not retime there (B). Inline, the merge
+  <code>product = p</code> takes the current cycle's <code>issue</code> as its select, so the product reads <code>?</code> whenever EX
+  holds a non-multiply in the cycle the product lands. This is silent: no diagnostic, and <code>pipelined_mul</code> failed at cycle 81. Dropping
+  <code>timecheck=false</code> does not help. HEAD's <code>Rocket</code> passes the time check (checked on the <code>pipelined_mul</code> profiles),
+  but the inline read then mixes the product (cycle 1) with the MEM-stage registers (cycle 0), a <code>mixes values at different cycles</code>
+  error at the <code>RegFile</code> call. The <code>0sb?</code> guard also means that nothing checks that the MEM condition implies a valid product.
+  Checked with the frozen lhd. All 71 <code>rocket/sim</code> tests give the same status before and after (65 pass; the same 6 VM
+  configs fail with <code>clock-ambiguous</code>). <code>//bench:rocket_sim_pyrope2</code> (500k): sum 4760450083537923318 and
+  recipe <code>words:3298 instructions:7651 invalid_checks:3</code>, both unchanged (pipelinedMul is off there). Setup is 0.72–0.74 s
+  in both, and the runs take 170 ms before and 169–179 ms after.
+  The same bench with <code>selected = params(mulUnroll=32)</code> goes from <code>words:3304 instructions:7608</code> to
+  <code>3301 / 7605</code>, 179–180 ms in both, with the same sum. That sum equals the default one, so the bench does not observe multiplies.
+  With <code>params(xLen=64, mulUnroll=64)</code>: 3334 / 7955 becomes 3326 / 7943, sum 595056260442216926 in both, 174 / 173 ms.
+  Side by side: a scratch test drives HEAD's operand-register mod and the new unit with 40,000 cycles of random issue,
+  <code>fn</code>, <code>word</code> and operands (zero, all-ones, sign-bit and word-boundary cases included) at W=32 and 64. The
+  products agree on every issue cycle (more than 20,000), and two one-line mutations of the new body (MULHSU right operand
+  sign-extended, the MULW test inverted) fail it. Timing at core level: a per-cycle hash of the
+  <code>pipelined_mul</code> firmware trace (valid, PC, and the cycle of success) is the same in all three runs, HEAD gated
+  (<code>mulDivClockGate=true</code>), HEAD ungated and new: <code>h=9774358152098713159</code>, success at cycles 167 / 171. The
+  MULHSU mutation also fails <code>multiply_digits</code> and <code>pipelined_mul</code>. <code>lhd synth</code> of the
+  flattened unit (asap7 RVT FF): rv32 goes from 5322 gates, area 634.29, depth 68 to 5354 gates, 631.11, depth 69; rv64 from 20757 gates, 2492.46
+  to 20748 gates, 2482.55, depth 132 in both. The registers go from <code>lhs</code>/<code>rhs</code>/<code>high</code>/<code>half</code> (2W+4 bits,
+  enabled by issue) to <code>result</code> (W bits, enabled by issue) plus <code>issue_v1</code>. mixed_soc <code>MixedSocTop</code> compiles.
+  Awkward (candidate cleanups):
+  <ol>
+  <li>A <code>stage[N]</code> result merged under its call condition in a <code>timecheck=false</code> unit is not retimed and gets no
+  diagnostic: the merge select and <code>x.[valid]</code> read the current condition, where the timed unit reads
+  <code>go_v1</code>. Repro (compare <code>off</code> and <code>on</code> in the emitted Verilog):
+  <code>/private/tmp/claude-501/-Users-renau-projs-livehd/d53b6736-0f2d-4ac4-94eb-7307c8c66079/scratchpad/s1/repro/stage_merge_timecheck_off.prp</code>.
+  Either retime it, or reject a merged stage result there.</li>
+  <li>A hand-pipelined unit (stage registers written as state, all at cycle 0) cannot take a pipe result into its next stage when it
+  is time-checked: the result's cycle 1 mixes with the registers' cycle 0. So <code>pipelined</code> cannot be called inline in
+  <code>Rocket</code> until item 1 is fixed.</li>
+  <li>The <code>if product.[valid] { product } else { 0sb? }</code> output emits two cascaded muxes on <code>issue_v1</code>
+  (<code>pipelinedUnit</code>'s Verilog). This is minor: synthesis folds them.</li>
   </ol></li>
 </ul>
 

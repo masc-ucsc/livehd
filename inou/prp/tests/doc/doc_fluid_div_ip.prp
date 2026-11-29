@@ -1,0 +1,28 @@
+/*
+:name: doc_fluid_div_ip
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:480 must elaborate.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+type DivReq  = (a:U32, b:U32)
+type DivResp = (q:U32, tag:U4)
+mod ext_div(start:Bool, a:U32, b:U32, pop:Bool) -> (ready:Bool@[0], done:Bool@[0], q:U32@[0], tag:U4@[0]) {
+  reg busy:Bool = false
+  reg acc:U32 = 0
+  if start and !busy { busy = true; wrap acc = a + b } elif busy and pop { busy = false }
+  ready = !busy
+  done  = busy
+  q     = acc
+  tag   = 0
+}
+// ---- begin 06d-fluid.md:480 ----
+fluid div_ip::[fluidcheck=false](req:DivReq) -> (resp:DivResp) {
+  // any mod, also one read from Verilog; it runs every cycle
+  const m = ext_div(start=req.[valid], a=req.a, b=req.b, pop=!resp.[retry])
+
+  req.[retry]  = !m.ready          // the body drives the handshake itself
+  resp         = (q=m.q, tag=m.tag)
+  resp.[valid] = m.done
+}
+// ---- end 06d-fluid.md:480 ----

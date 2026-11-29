@@ -1,0 +1,24 @@
+// 3f-fluid finish round review: an output of an instantiated unit is still a
+// commit point. Its valid does not cross the call port yet, so the consumer
+// `o = i.data` reads it as valid: the check must stay at `inner`'s output
+// or the invalid value reaches the top-level output unreported. `go` drops
+// on cycle 2: `lhd sim` reports the invalid read once and fails the test.
+mod inner(go:Bool, x:U8) -> (data:U8@[0]) {
+  mut v:U8 = nil
+  if go { v = x }
+  data = v
+}
+
+pub mod invalid_read_hier(go:Bool, x:U8) -> (o:U8@[0]) {
+  const i = inner(go, x)
+  o = i.data
+}
+
+test invalid_read_hier.go_drops {
+  mut d = invalid_read_hier
+  tick 5 {
+    d.go = clock != 2
+    d.x  = 7
+    step
+  }
+}

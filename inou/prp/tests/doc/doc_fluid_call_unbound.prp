@@ -1,0 +1,20 @@
+/*
+:name: doc_fluid_call_unbound
+:type: error
+:tolg: 1
+:error: is not bound with .fluid.
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:398 must give its error.
+// The text between the two marker lines is the snippet, verbatim (indented into a body);
+// anything else only declares what it names.
+type FpuReq  = (op:U7, src1:U64)
+type FpuResp = (result:U64)
+fluid fpu(req:FpuReq) -> (resp:FpuResp) { resp = (result=req.src1) }
+mod caller(go:Bool, op:U7, x:U64) -> (o:U64@[0]) {
+  fluid mut fpu_req:FpuReq = nil
+  if go { fpu_req = (op=op, src1=x) }
+// ---- begin 06d-fluid.md:398 ----
+  const fpu_resp = fpu(fpu_req)  // ERROR: fluid call result must be fluid
+// ---- end 06d-fluid.md:398 ----
+  o = fpu_resp.resp.result
+}

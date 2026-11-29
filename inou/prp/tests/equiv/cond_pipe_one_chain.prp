@@ -1,0 +1,27 @@
+/*
+:name: cond_pipe_one_chain
+:type: equiv
+:verilog_top: cond_pipe_one_chain
+:pyrope_top: cond_pipe_one_chain
+:equiv_impl_grep_not: ^reg valid_v
+:equiv_impl_grep: ^reg start_v3;
+:equiv_impl_grep_not: ^reg start_v4;
+:equiv_impl_grep: \.__valid_v1\(start_v1\)
+:equiv_impl_grep: \.__valid_v2\(start_v2\)
+*/
+// 3f-fluid finish round (16): a conditionally called 3-cycle pipe keeps ONE
+// valid chain per token. The caller already keeps `start` delayed 1..3 cycles
+// (the result's valid at cycle 3, and the path glue); the pipe takes its inner
+// stage valids from that chain (`__valid_v1`, `__valid_v2`) instead of
+// building its own `valid_v1`, `valid_v2`. Three one-bit flops where the
+// pipe and its caller kept five. LEC compares outputs and statematch pairs
+// every register by name (the golden has no other register); the greps pin
+// the flop count and the binding.
+pipe[3] mul(a:U8, b:U8) -> (c:U16) { c = a * b }
+
+pub mod cond_pipe_one_chain(start:Bool, a:U8, b:U8) -> (o:U16@[3], ov:Bool@[3]) {
+  mut r:U16 = nil
+  if start { r = mul(a, b) }
+  o = if r.[valid] { r } else { 0 }
+  ov = r.[valid]
+}

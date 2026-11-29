@@ -487,6 +487,24 @@ _ERR_MERGED = {
     for group, names in _ERR_MERGED.items()
 ]
 
+# 3f-fluid "Done when": every example of the fluid chapter (docs 06d) and the
+# fluid parts of 06b/06c/04-variables/04b/07 elaborates, and an example marked
+# as an error gives its error. Each tests/doc/doc_fluid_*.prp holds one snippet
+# verbatim between marker lines, plus only the declarations it names; one
+# target runs them all (repeated `-i`). Keep a fixture in step with its snippet
+# when the docs change.
+sh_test(
+    name = "prp-doc-fluid",
+    srcs = ["tests/pyrope_test.py"],
+    args = [x for f in sorted(glob(["tests/doc/doc_fluid_*.prp"])) for x in ["-i", "$(location //inou/prp:%s)" % f]],
+    data = [
+        "//inou/prp:tests/lec.py",
+        "//inou/prp:tests/prplib.py",
+        "//inou/prp:tests/pyrope_test.py",
+        "//lhd",
+    ] + ["//inou/prp:%s" % f for f in glob(["tests/doc/doc_fluid_*.prp"])],
+)
+
 # Pyrope rejects a statically out-of-range array index in uPass. A dynamic
 # index cannot be decided until execution, so the emitted Verilog keeps a bounds
 # assertion on the index; native simulation checks the in-range values. The
@@ -659,6 +677,14 @@ sh_test(
     srcs = ["tests/imports/lg_import_test.sh"],
     data = ["//lhd"],
     deps = ["//inou/yosys:scripts"],
+)
+
+# 3f-fluid finish round review: an lg: black-box pipe whose interface carries
+# the stage valid taps (`__valid_v1` ..) gets them driven by a conditional caller.
+sh_test(
+    name = "prp-import-lg-pipe-taps",
+    srcs = ["tests/imports/lg_import_pipe_taps_test.sh"],
+    data = ["//lhd"],
 )
 
 # What a PLAIN `import("unit")` binds to when that same unit is ALSO supplied as

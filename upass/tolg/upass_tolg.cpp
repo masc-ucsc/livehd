@@ -791,6 +791,10 @@ struct Io_setup {
   // `clear`); empty = no clear reaches it (the constant false).
   std::string clear_name;
   bool        clear_minted = false;
+  // 3f-fluid finish round (16): the token valid of each inner stage of an
+  // activation-capable `pipe[N]` comes from its caller (`__valid_v1` ..
+  // `__valid_v<N-1>`), so the caller's token chain is the only one.
+  int32_t     valid_taps   = 0;
 };
 
 // ── 3f-fluid E: the handshake ports of a fluid unit ─────────────────────────
@@ -1244,7 +1248,8 @@ public:
       , valid_minted_(io_setup.valid_minted)
       , valid_active_(io_setup.valid_active)
       , clear_name_(std::move(io_setup.clear_name))
-      , clear_minted_(io_setup.clear_minted) {}
+      , clear_minted_(io_setup.clear_minted)
+      , valid_taps_(io_setup.valid_taps) {}
 
 private:
   // Deferred stage-reg creation: a declare(reg)+stages does NOT
@@ -1400,6 +1405,7 @@ public:
         lower_stmts(c);
       }
     }
+    resolve_deferred_timechecks();
     // Walk done: drop the statement anchor so finalize-time diagnostics are
     // unlocated rather than mislocated at whatever statement came last
     // (finalize_regs / create_stage_flop re-anchor per entity).
@@ -1440,7 +1446,10 @@ public:
     check_nil_array_outputs();
 
     // 3f-fluid C: every output is presented as valid (a commit point); then
-    // decide every commit point seen during the walk.
+    // decide every commit point seen during the walk. An output of an
+    // instantiated unit stays one: its valid does not cross the call port yet
+    // (docs 15-tbd), so its consumer reads it as valid and nothing downstream
+    // could check it (finish round review: dropping the check here lost it).
     if (vld_check_on_ && !vld_demand_.chk.empty()) {
       for (const auto& e : lnast_->io_meta().outputs) {
         const std::string ename{canon_io_name(e.name)};
@@ -11135,6 +11144,9 @@ private:
         if ((d.name == "clock") || (d.name == "reset")) {
           continue;  // implicit; wired from the parent below, not an argument
         }
+        if (d.name.starts_with("__valid_v")) {
+          continue;  // 3f-fluid finish round (16): a stage valid tap, driven by drive_valid_taps
+        }
         cio_lg.inputs.push_back(Lnast_io_entry{.name      = d.name,
                                                .bits      = static_cast<int32_t>(d.bits),
                                                .is_signed = !d.unsign,
@@ -11940,6 +11952,20 @@ private:
         sink.connect_driver(raw_clock);
       }
       deferred_clocks.clear();
+      // 3f-fluid finish round (16): its inner stage valids are this unit's
+      // token chain (drive_valid_taps, once the activation is retimed).
+      // An lg: black box (no callee Lnast) takes them too, on its implicit
+      // `clock`; a Verilog-origin callee is bound by name like any port.
+      if (gio->has_input("__valid_v1") && !(callee && callee->is_verilog_origin()) && !bound_ports.contains("__valid_v1")) {
+        std::string clk = "clock";
+        for (const auto& e : cio.inputs) {
+          if (is_clock_candidate(e)) {
+            clk = std::string(canon_io_name(e.name));
+            break;
+          }
+        }
+        tap_subs_.emplace_back(sub, std::move(clk));
+      }
     }
     if (!call_guard.is_invalid() && !deferred_clocks.empty()) {
       if (active_resets.size() + pending_resets.size() > 1) {
@@ -12117,18 +12143,46 @@ private:
       return;  // `::[timecheck=false]` turns off every `@[N]` check
     }
     const std::string name(canon_io_name(lnast_->get_name(ref)));  // pin_map_ is keyed canonically
-    auto              it = pin_map_.find(name);
+    const int64_t     a_min = const_val(mn);
+    const int64_t     a_max = mx.is_invalid() ? a_min : const_val(mx);
+    auto              it    = pin_map_.find(name);
     if (it == pin_map_.end()) {
-      error_here(
-          "upass.tolg: `@[N]` check on '{}' — the value never "
-          "materialized in the graph",
-          name);
+      // 3f-fluid finish round: `stage[1] out@[4] = add(…)` (docs 06d) checks
+      // a stage register the front end declares after the check; its flop is
+      // built at the din store, later in the walk (resolve_deferred_timechecks).
+      deferred_timechecks_.push_back({name, a_min, a_max, cur_srcid_});
       return;
     }
-    const int64_t a_min = const_val(mn);
-    const int64_t a_max = mx.is_invalid() ? a_min : const_val(mx);
     it->second.attr(livehd::attrs::pending_time).set({a_min, a_max});
     pending_checks_.push_back({it->second, name, a_min, a_max});
+  }
+
+  struct Deferred_timecheck {
+    std::string    name;
+    int64_t        a_min;
+    int64_t        a_max;
+    hhds::SourceId srcid;
+  };
+  std::vector<Deferred_timecheck> deferred_timechecks_;
+
+  // The `@[N]` checks lower_timecheck met before their value existed.
+  void resolve_deferred_timechecks() {
+    const auto saved = cur_srcid_;
+    for (const auto& d : deferred_timechecks_) {
+      cur_srcid_ = d.srcid;
+      auto it    = pin_map_.find(d.name);
+      if (it == pin_map_.end()) {
+        error_here(
+            "upass.tolg: `@[N]` check on '{}' — the value never "
+            "materialized in the graph",
+            d.name);
+        continue;
+      }
+      it->second.attr(livehd::attrs::pending_time).set({d.a_min, d.a_max});
+      pending_checks_.push_back({it->second, d.name, d.a_min, d.a_max});
+    }
+    deferred_timechecks_.clear();
+    cur_srcid_ = saved;
   }
 
   // The `Clock` variables the body introduces besides the module's inputs (docs
@@ -16557,6 +16611,11 @@ private:
   // 3f-fluid H: each stage flop -> the token valid of the value it carries.
   absl::flat_hash_map<uint64_t, Pin>                                                    stage_flop_path_;
   absl::flat_hash_map<std::tuple<uint64_t, uint64_t, int64_t, uint64_t, uint64_t>, Pin> token_delay_memo_;
+  // 3f-fluid finish round (16): this pipe's inner token valids arrive on
+  // `__valid_v1` .. `__valid_v<valid_taps_>` (Io_setup::valid_taps), and the
+  // instances whose callee takes them, with that callee's clock port.
+  int32_t                                                    valid_taps_ = 0;
+  std::vector<std::pair<hhds::Node_class, std::string>>      tap_subs_;
   absl::flat_hash_set<std::string>                                                      token_names_;
   const absl::flat_hash_set<uint64_t>*                                                  token_uniform_ = nullptr;
   [[nodiscard]] static uint64_t key_nid(const Pin& p) { return p.get_master_node().get_debug_nid(); }
@@ -17033,6 +17092,66 @@ public:
     token_uniform_ = nullptr;
   }
 
+  // 3f-fluid finish round (16): drive the inner stage valids of every pipe
+  // instance that takes them (`__valid_v<k>`, Io_setup::valid_taps) from this
+  // unit's token chain: its activation (as retimed by apply_stage_tokens)
+  // delayed k cycles on the instance's clock. The memoized chain is the one
+  // the call's result valid and path glue use, so the token has one chain:
+  // `uniform` (Stage_tokens::uniform) rebuilds a compound activation
+  // (`start and s2`) over the delayed leaves the glue already keeps.
+  void drive_valid_taps(const absl::flat_hash_set<uint64_t>* uniform) {
+    if (tap_subs_.empty()) {
+      return;
+    }
+    cur_srcid_     = hhds::SourceId_invalid;
+    cur_color_     = 0;
+    token_uniform_ = uniform;
+    for (auto& [sub, clk_port] : tap_subs_) {
+      auto gio = sub.get_subnode_io();
+      if (gio == nullptr) {
+        continue;
+      }
+      absl::flat_hash_map<uint64_t, std::string> names;
+      for (const auto& d : gio->get_input_pin_decls()) {
+        names.emplace(static_cast<uint64_t>(d.port_id), d.name);
+      }
+      Pin act;
+      Pin clk;
+      for (auto sink : sub.inp_sorted_pins()) {
+        const auto it = names.find(static_cast<uint64_t>(sink.get_port_id()));
+        if (it == names.end()) {
+          continue;
+        }
+        for (const auto& d : sink.get_driver_pins()) {
+          if (it->second == "__valid") {
+            act = d;
+          } else if (it->second == clk_port) {
+            clk = d;
+          }
+        }
+      }
+      if (act.is_invalid()) {
+        act = create_const(*g_, *Dlop::create_integer(1));
+      }
+      Glue_scope glue(*this);
+      for (int32_t k = 1; gio->has_input(std::format("__valid_v{}", k)); ++k) {
+        auto sink = sub.create_sink_pin(std::format("__valid_v{}", k));
+        bool bound = sink.is_invalid();
+        for (const auto& d : sink.get_driver_pins()) {
+          (void)d;
+          bound = true;  // bound by name (a unit read back from Verilog)
+          break;
+        }
+        if (bound) {
+          continue;
+        }
+        sink.connect_driver(nonzero1(token_delay(act, k, token_clock(clk), {})));
+      }
+    }
+    tap_subs_.clear();
+    token_uniform_ = nullptr;
+  }
+
   // 3f-fluid H: stage flop `s.flop` (depth N, din landing `s.delta` cycles
   // after its token valid `s.path`) becomes N depth-1 flops, stage i loading
   // only under the token valid at its cycle. The original node stays the last
@@ -17256,6 +17375,18 @@ private:
     if (reset_name_.empty() && !reset_owner.is_invalid()
         && !livehd::graph_util::get_driver_of_sink_name(reset_owner, "reset_pin").is_invalid()) {
       owner = reset_owner;
+    }
+    // 3f-fluid finish round (16): in a pipe that takes its inner token valids
+    // from the caller, the activation delayed by k <= N-1 cycles is the
+    // caller's chain tap `__valid_v<k>` (one chain per token, not two).
+    if (valid_taps_ > 0 && owner.is_invalid() && !valid_name_.empty() && implicit_clock_ok() && clk == clock_pin()
+        && drv == valid_pin()) {
+      const int64_t k   = std::min<int64_t>(delta, valid_taps_);
+      auto          tap = g_->get_input_pin(std::format("__valid_v{}", k));
+      if (!tap.is_invalid()) {
+        set_ubits(tap, 1);
+        return k == delta ? tap : token_delay(tap, delta - k, clk, owner);
+      }
     }
     const auto pin_key
         = [](const Pin& p) { return p.is_invalid() ? uint64_t{0} : (key_nid(p) << 8U) ^ static_cast<uint64_t>(p.get_port_id()); };
@@ -20555,6 +20686,72 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
     }
   }
 
+  // 3f-fluid finish round (16): an activation-capable `pipe[N]` (one fixed
+  // latency N >= 2 on every output, at most one Clock) takes the token valid
+  // of its inner stages from the caller, which already keeps that chain for
+  // the result's valid: `__valid_v1` .. `__valid_v<N-1>`, appended last so no
+  // existing port moves. Its own chain would repeat the caller's flops.
+  // Not for a pipe with its own reset or clear (a declared `Reset`/`Clear`
+  // input, or a minted one): its token chain follows that reset/clear
+  // (token_reset/token_clear), which the caller's chain cannot see.
+  int32_t    valid_taps      = 0;
+  const bool own_reset_clear = !reset_name.empty() || !clear_name.empty()
+                               || std::ranges::any_of(lnast->io_meta().inputs, [](const Lnast_io_entry& e) {
+                                    return is_reset_candidate(e) || is_clear_candidate(e);
+                                  });
+  if (valid_active && !own_reset_clear && lnast->get_lambda_kind() == "pipe" && !lnast->is_verilog_origin() && !lnast->is_fluid()) {
+    int32_t n  = -1;
+    bool    ok = !lnast->io_meta().outputs.empty();
+    for (const auto& e : lnast->io_meta().outputs) {
+      if (e.stages_min != e.stages_max || e.stages_max < 2 || (n >= 0 && e.stages_max != n)) {
+        ok = false;
+        break;
+      }
+      n = e.stages_max;
+    }
+    const auto clocks = std::count_if(lnast->io_meta().inputs.begin(), lnast->io_meta().inputs.end(), &is_clock_candidate);
+    if (ok && clocks <= 1) {
+      valid_taps = n - 1;
+      // A declared port spelled like a tap would be taken over silently.
+      for (const auto* v : {&lnast->io_meta().inputs, &lnast->io_meta().outputs}) {
+        for (const auto& e : *v) {
+          std::string_view nm = e.name;
+          if (nm.size() >= 2 && nm.front() == '`' && nm.back() == '`') {
+            nm = nm.substr(1, nm.size() - 2);
+          }
+          int32_t k = 0;
+          if (!nm.starts_with("__valid_v")) {
+            continue;
+          }
+          const auto digits = nm.substr(9);
+          if (digits.empty() || std::from_chars(digits.data(), digits.data() + digits.size(), k).ptr != digits.data() + digits.size()
+              || k < 1 || k > valid_taps) {
+            continue;
+          }
+          const bool is_input = v == &lnast->io_meta().inputs;
+          livehd::diag::err("upass.tolg", "valid-tap-collision", "io")
+              .at(port_decl_span(e.name, is_input))
+              .msg("'{}' is a `pipe[{}]` called under a condition: it takes the token valid of its inner stages on the hidden "
+                   "inputs `__valid_v1` .. `__valid_v{}`, which clash with its {} `{}`",
+                   mod_name.substr(mod_name.rfind('.') + 1),
+                   n,
+                   valid_taps,
+                   is_input ? "input" : "output",
+                   nm)
+              .hint(std::format("rename `{}`", nm))
+              .fatal();
+        }
+      }
+      for (int32_t k = 1; k <= valid_taps; ++k) {
+        const auto nm = std::format("__valid_v{}", k);
+        if (plan.want(nm, /*is_input=*/true, pid)) {
+          ++pid;
+        }
+        plan.stamp(nm, 1, true);
+      }
+    }
+  }
+
   if (const auto before = apply_io_plan(lib, *gio, plan)) {
     check_foreign_instances(lib, *gio, *before, registry);
   }
@@ -20568,7 +20765,8 @@ void check_foreign_instances(hhds::GraphLibrary& lib, const hhds::GraphIO& gio, 
           valid_minted,
           valid_active,
           clear_name,
-          clear_minted};
+          clear_minted,
+          valid_taps};
 }
 
 }  // namespace
@@ -21047,6 +21245,7 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
     Lnast::Lowering_scope lowering_body(*lnast);
     Tolg                  builder(lnast, g_shared.get(), std::move(io_setup), &registry, &lib, reset_style == "async");
     builder.build();
+    absl::flat_hash_set<uint64_t> tap_uniform;  // the time checker's uniform glue (Stage_tokens::uniform)
 
     // The combined pipe/mod time checker at the tolg seam. A `comb` runs it too
     // (2c-wire) — but only its acyclicity phase — to catch a combinational loop
@@ -21071,6 +21270,7 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
         // whole-callee clock gate, graph/latch_contract.cpp).
         const auto tokens = checker.collect_tokens(builder.is_valid_active(), builder.has_single_implicit_clock());
         builder.apply_stage_tokens(tokens);
+        tap_uniform = tokens.uniform;
         if (tokens.multi_stage) {
           g_shared->get_input_node().attr(livehd::attrs::stage_tokens).set(uint8_t{1});
         }
@@ -21087,6 +21287,7 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
         }
       }
     }
+    builder.drive_valid_taps(&tap_uniform);  // 3f-fluid finish round (16): after the activation is retimed
   }
   // If duplicate names replaced a body, keep the provenance of the surviving definition.
   lowering_pass().units.insert_or_assign(std::string(lnast->get_graph_name()), lnast.get());

@@ -1,0 +1,17 @@
+/*
+:name: doc_fluid_static_latency
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:837 must elaborate.
+// The text between the two marker lines is the snippet, verbatim (indented into a body);
+// anything else only declares what it names.
+pipe[3] mul(a:U16, b:U16) -> (c:U32) { c = a * b }
+comb add(a:U32, b:U32) -> (s:U33) { s = a + b }
+mod static_latency(a:U16, b:U16, cin:U32) -> (o:U33@[4]) {
+  stage[3] c = cin
+// ---- begin 06d-fluid.md:837 ----
+  stage[3] tmp = mul(a=a, b=b)
+  stage[1] out@[4] = add(a=tmp@[3], b=c@[3])
+// ---- end 06d-fluid.md:837 ----
+  o = out
+}

@@ -216,6 +216,15 @@ sh_test(
     data = ["//lhd"],
 )
 
+# 3f-fluid B/FIN: a callee's activation ABI (`__valid`, a pipe's stage valid
+# taps) depends on whether a caller calls it under an `if`, so an importer's
+# uncond <-> cond edit must re-lower the unchanged cached callee.
+sh_test(
+    name = "lhd_compile_cache_activation_test",
+    srcs = ["lhd_compile_cache_activation_test.sh"],
+    data = ["//lhd"],
+)
+
 # A dirty caller can re-enter an unchanged mod whose generic GraphIO was
 # retired after constant specialization in the cached generation.
 sh_test(

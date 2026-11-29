@@ -1,0 +1,28 @@
+/*
+:name: doc_fluid_attr_clear
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/04b-attributes.md:643 must elaborate.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+// ---- begin 04b-attributes.md:643 ----
+mod cnt(clr:Clear, en:Bool) -> (c:U8@[0], n:U8@[0]) {
+  reg count:U8 = 0                        // reset or clear restores 0
+  reg total:U8:[clear_pin=false] = 0      // reset only
+  reg last:U8 = nil                       // empty again after reset or clear
+  if en {
+    wrap count += 1
+    wrap total += 1
+    last = count
+  }
+  if clr { puts("flushed at count={count}") }   // a declared Clear can be tested
+  c = count
+  n = total
+}
+
+mod top(en:Bool, flush:Bool) -> (c:U8@[0], n:U8@[0]) {
+  const u = cnt(clr=flush, en=en)         // a Bool binds to a Clear without a cast
+  c = u.c
+  n = u.n
+}
+// ---- end 04b-attributes.md:643 ----

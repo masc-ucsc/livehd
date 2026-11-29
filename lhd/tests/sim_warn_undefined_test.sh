@@ -89,6 +89,14 @@ be=sim
     # read apart from failed asserts.
     grep -q '"prp_file":"[^"]*invalid_read.prp","line":8,"invalid_reads":1' "$W/i$be/sim/sim_tests.json" ||
       { cat "$W/i$be/sim/sim_tests.json"; fail "$be: the result JSON must name the invalid-read site"; }
+    # An instantiated unit's output stays a commit point (its valid does not
+    # cross the call port yet, so its consumer could not check it).
+    if "$LHD" sim "$D/invalid_read_hier.prp" --workdir "$W/h$be" >"$W/h$be.out" 2>"$W/h$be.err"; then
+      cat "$W/h$be.err"; fail "$be: invalid_read_hier.prp must fail (an internal output is still checked)"
+    fi
+    grep -q 'invalid read (output .data.) at .*invalid_read_hier.prp:9 (cycle 2)' "$W/h$be.err" ||
+      { cat "$W/h$be.err"; fail "$be: invalid-read site at the internal output"; }
+    grep -q 'invalid_checks:1' "$W/h$be.out" || { cat "$W/h$be.out"; fail "$be: expected invalid_checks:1 for the internal output"; }
     # The loop keeps the carried value's valid (the loop is not rolled), so the
     # write after it is still checked.
     if "$LHD" sim "$D/invalid_read_loop.prp" --workdir "$W/l$be" >"$W/l$be.out" 2>"$W/l$be.err"; then
