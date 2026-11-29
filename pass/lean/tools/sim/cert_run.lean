@@ -397,7 +397,7 @@ def runFrom {σ : Type} (o : Opts) (D : DesignCert) (io : IoMeta) (bind : Bind) 
       say s!"loaded {spec.path}: {img.segments.size} segments, entry 0x{hexS img.entry}"
   if let some m := ckptAtOutside o.ckptAt c0 o.max then
     IO.eprintln m; return 2
-  let ctx := { Ctx.mk' D bind stim edges with moore }
+  let ctx := { Ctx.mk' D bind stim edges (c0 + o.max) with moore }
   -- automatic compaction: on a run that may reach it, for a design with memories whose
   -- certificate meets `compacted_outputs`' hypotheses
   let mut o := o

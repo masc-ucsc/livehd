@@ -57,11 +57,29 @@ structure Ctx where
   /-- one evaluation of the outputs per cycle (module header, step 5); the driver sets it only
   for a design `Compiler.Moore.isMoore` accepts -/
   moore   : Bool := false
+  /-- `edges` as a table (`EdgeTab.of`), when there is one: the same edges, built once -/
+  edgeTab : Option EdgeTab := none
 
-def Ctx.mk' (D : DesignCert) (bind : Bind) (stim : Option Stim) (edges : EdgeSpec) : Ctx :=
+/-- The context of a run that ends before cycle `lim`. -/
+def Ctx.mk' (D : DesignCert) (bind : Bind) (stim : Option Stim) (edges : EdgeSpec) (lim : Nat) :
+    Ctx :=
   { D, bind, stim, edges,
     inW := (Array.range (maxInput D)).map (inputWidth D),
-    stimTab := stim.map (StimTab.of D) }
+    stimTab := stim.map (StimTab.of D),
+    edgeTab := some (EdgeTab.of D edges lim) }
+
+/-- The clocks that fire on cycle `k`: from the table when there is one, else `edgesAt`. -/
+@[inline] def Ctx.edgesOn (ctx : Ctx) (k : Nat) : ClockEdges :=
+  match ctx.edgeTab with
+  | some t => t.at k
+  | none => edgesAt ctx.D ctx.edges k
+
+/-- A run's context gives `edgesAt`'s edges on every cycle. -/
+theorem Ctx.edgesOn_mk' (D : DesignCert) (bind : Bind) (stim : Option Stim) (edges : EdgeSpec)
+    (lim k : Nat) : (Ctx.mk' D bind stim edges lim).edgesOn k = edgesAt D edges k :=
+  EdgeTab.at_of D edges lim k
+
+#audit_axioms HDLProof.Run.Ctx.edgesOn_mk'
 
 /-- The engine's state (`E.view s` is the design's), the host, the cycle. -/
 structure LoopState (σ : Type) where
@@ -199,7 +217,7 @@ def cycleStep {σ : Type} (ctx : Ctx) (E : Engine σ) (st : LoopState σ) :
     Except (String × LoopState σ) (CycleOut σ) :=
   match st with
   | ⟨q, host, k⟩ =>
-    let e := edgesAt ctx.D ctx.edges k
+    let e := ctx.edgesOn k
     let guess := ctx.guess k
     match E.peek? with
     | some pk =>

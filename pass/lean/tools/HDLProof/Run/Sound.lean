@@ -89,7 +89,7 @@ theorem cycleStep_spec {σ : Type} {ctx : Ctx} {E : Engine σ} {Inv : σ → Pro
   obtain ⟨q, host, k⟩ := st
   unfold cycleStep at h
   dsimp only at h hq ⊢
-  generalize edgesAt ctx.D ctx.edges k = e at h
+  generalize ctx.edgesOn k = e at h
   generalize ctx.guess k = guess at h
   cases hp : E.peek? with
   | some pk =>
@@ -229,7 +229,7 @@ theorem cycleStep_stepFinal {σ : Type} {ctx : Ctx} {E : Engine σ} {Inv : σ �
   obtain ⟨q, host, k⟩ := st
   unfold cycleStep at h
   dsimp only at h hq ⊢
-  generalize edgesAt ctx.D ctx.edges k = e at h
+  generalize ctx.edgesOn k = e at h
   generalize ctx.guess k = guess at h ⊢
   cases hp : E.peek? with
   | some pk =>

@@ -12,6 +12,11 @@ wins), name ordinals past the last input, and use negative and wide values. Ever
 (cert_trace, cert_run, the per-design TV and legacy `--trace` drivers, dcert2_memroute) reads
 stimuli through these.
 
+`EdgeTab.at` (the edge schedule as a table, built once per run) is `edgesAt` on every cycle by
+its theorem (`EdgeTab.at_of`); the compiled lookup is checked here too, on schedules with rows
+out of order, repeated cycles (the first row wins), cycles no row names, rows past the run's end,
+and rows with fewer and more bits than the design has clocks, for `all` and `third` as well.
+
 Prints `PASS stim_tab: <n> cases` or one `FAIL` line per case that went wrong.
 -/
 import HDLProof.Run.Stim
@@ -70,9 +75,42 @@ def genStim (seed n ords cyc : Nat) : String := Id.run do
     else out := out ++ s!"at {c} in {i} {w} {v}\n"
   return out
 
+/-- A design with `n` clocks. -/
+def dClocks (n : Nat) : DesignCert :=
+  { (design #[]) with clocks := (Array.range n).map fun i => { name := s!"clk{i}" } }
+
+/-- An `edges v1` file of `n` rows at cycles `0 .. cyc - 1` in random order (repeats likely),
+each with 0 .. 4 bits. -/
+def genEdges (seed n cyc : Nat) : String := Id.run do
+  let mut x := seed
+  let mut out := "edges v1\n# generated\n"
+  for _ in [0:n] do
+    x := next x; let c := x % cyc
+    x := next x; let nb := x % 5
+    let mut bits : Array String := #[]
+    for _ in [0:nb] do
+      x := next x; bits := bits.push (if x % 2 == 0 then "0" else "1")
+    out := out ++ s!"at {c} {" ".intercalate bits.toList}\n"
+  return out
+
 def main : IO UInt32 := do
   let mut fails : Array String := #[]
   let mut n := 0
+  -- the edge table against `edgesAt`: run ends below, at and past the rows' cycles
+  for nclk in [0, 1, 2, 3] do
+    let D := dClocks nclk
+    for seed in [1, 2, 3, 4, 5] do
+      for (rows, cyc) in [(0, 1), (1, 5), (8, 20), (60, 20), (200, 90)] do
+        match parseEdges (genEdges (seed * 104729 + rows) rows cyc) with
+        | .error e => fails := fails.push s!"edges seed {seed} rows {rows}: {e}"
+        | .ok rs =>
+          for e in [EdgeSpec.file rs, .file rs.reverse, .all, .third] do
+            for lim in [0, 7, cyc, cyc + 10] do
+              let t := EdgeTab.of D e lim
+              for k in [0:cyc + 15] do
+                n := n + 1
+                if t.at k != edgesAt D e k then
+                  fails := fails.push s!"edges {nclk} clocks seed {seed} rows {rows} lim {lim} cycle {k}: EdgeTab.at differs"
   for (dn, D) in [("gaps", dGaps), ("wide", dWide), ("none", dNone)] do
     for seed in [1, 2, 3, 4, 5, 6, 7, 8] do
       for (lines, ords) in [(0, 3), (5, 3), (60, 9), (400, 9), (2000, 4)] do

@@ -497,6 +497,28 @@ def Cfg.edgesAt (cfg : Cfg) (D : DesignCert) (k : Nat) : ClockEdges :=
   | some (_, rows) => HDLProof.Run.edgesAt D (.file rows) k
   | none => scheduleEdges cfg.edgeMode D k
 
+/-- A file's rows as a table for a run that ends before cycle `lim`, built once
+(`Run/Stim.EdgeTab`); `none` without a file. -/
+def Cfg.edgeTab (cfg : Cfg) (D : DesignCert) (lim : Nat) : Option HDLProof.Run.EdgeTab :=
+  cfg.edgeFile.map fun (_, rows) => HDLProof.Run.EdgeTab.of D (.file rows) lim
+
+/-- The clocks that fire on cycle `k`, a file's from its table (`Cfg.edgesOn_edgeTab`: the same as
+`Cfg.edgesAt`). -/
+@[inline] def Cfg.edgesOn (cfg : Cfg) (D : DesignCert) (tab : Option HDLProof.Run.EdgeTab)
+    (k : Nat) : ClockEdges :=
+  match tab with
+  | some t => t.at k
+  | none => cfg.edgesAt D k
+
+theorem Cfg.edgesOn_edgeTab (cfg : Cfg) (D : DesignCert) (lim k : Nat) :
+    cfg.edgesOn D (cfg.edgeTab D lim) k = cfg.edgesAt D k := by
+  unfold Cfg.edgesOn Cfg.edgeTab Cfg.edgesAt
+  cases cfg.edgeFile with
+  | none => rfl
+  | some p => exact HDLProof.Run.EdgeTab.at_of D _ lim k
+
+#audit_axioms Cfg.edgesOn_edgeTab
+
 def Cfg.describeEdges (cfg : Cfg) (D : DesignCert) : String :=
   match cfg.edgeFile with
   | some (p, rows) => s!"edges v1 file {p} ({rows.length} listed cycle(s); a cycle it does not \
@@ -688,8 +710,10 @@ effEn {ws.effEn} origEn {ws.origEn} mask {ws.mask} pred {ws.pred} phaseSrc {ws.p
 ({cfg.start} .. {cfg.start + cfg.cycles})"
           return 2
       let ckptHash := if cfg.ckptAt.isEmpty && cfg.ckptOut.isNone then 0 else hash.get
-      -- the stimulus as tables, built once (`Run/Stim.StimTab`, `inputAt`'s rules)
+      -- the stimulus and the edge file as tables, built once (`Run/Stim.StimTab`, `inputAt`'s
+      -- rules; `Run/Stim.EdgeTab`, `edgesAt`'s edges: `Cfg.edgesOn_edgeTab`)
       let tab := cfg.stim.map (HDLProof.Run.StimTab.of D)
+      let etab := cfg.edgeTab D (cfg.start + cfg.cycles)
       let saveAt (k : Nat) (st : StateM) (ok : Bool) : IO Unit := do
         let due := (cfg.ckptAt.filter (·.1 == k)).map (·.2) ++
           (if k == cfg.start + cfg.cycles then cfg.ckptOut.toList else [])
@@ -730,7 +754,7 @@ did not step or was refused"
             st := (StateM.decStateM sv).getD st
             stKnown := true
           saveAt k st (!bad && !policyBad)
-          let e := cfg.edgesAt D k
+          let e := cfg.edgesOn D etab k
           if let some rc := (← RunAdmission.refuseEdges? D k e) then return rc
           let i := match tab with
                    | some t => t.inputAt k
@@ -781,7 +805,7 @@ did not step or was refused"
       else
         for k in List.range' cfg.start cfg.cycles do
           saveAt k st (!bad && !policyBad)
-          let e := cfg.edgesAt D k
+          let e := cfg.edgesOn D etab k
           if let some rc := (← RunAdmission.refuseEdges? D k e) then return rc
           let i := match tab with
                    | some t => t.inputAt k

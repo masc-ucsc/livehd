@@ -11,7 +11,8 @@ arguments and prints `cert_trace`'s lines, so the traces compare line for line:
 
 * `STEP <k> <out0> <out1> ...`: each output's unsigned value, before the edge.
 * The stimulus (`stim v1`), the edge schedule and the start states are `cert_trace`'s
-  (`Run/Stim`: `StimTab`, `edgesAt`; `Direct.resetState`, `Direct.zeroState`).
+  (`Run/Stim`: `StimTab`, `EdgeTab`, built once per run: `edgesAt`'s edges on every cycle,
+  `EdgeTab.at_of`; `Direct.resetState`, `Direct.zeroState`).
 * Checkpoints are `lhdcert-ckpt v1` (`Compiler/Ckpt`, `formats/ckpt.md`) with absolute cycle
   numbers: `ckpt-in:` starts at the checkpoint's cycle; `ckpt-at:` and `ckpt-out:` write the
   bytes every other route writes for the same state.
@@ -69,7 +70,7 @@ structure TraceSim (σ : Type) where
 /-- `traceRun`'s cycles `k .. stop - 1` from state `s`: the state goes from one cycle to the next as
 this function's argument (module header). The final state and the number of compactions, or
 `none` after a refused step, which is reported. -/
-partial def traceLoop {σ : Type} (D : DesignCert) (sim : TraceSim σ) (edges : EdgeSpec) (tab : StimTab)
+partial def traceLoop {σ : Type} (D : DesignCert) (sim : TraceSim σ) (edges : EdgeTab) (tab : StimTab)
     (saveAt : Nat → σ → IO Unit) (start stop compactK : Nat) (k : Nat) (s : σ)
     (compactions : Nat) : IO (Option (σ × Nat)) := do
   if k ≥ stop then return some (s, compactions)
@@ -80,7 +81,7 @@ partial def traceLoop {σ : Type} (D : DesignCert) (sim : TraceSim σ) (edges : 
       | some f => (f 0 k s, compactions + 1)
       | none => (s, compactions)
     else (s, compactions)
-  match sim.step (edgesAt D edges k) (tab.inputAt k) s with
+  match sim.step (edges.at k) (tab.inputAt k) s with
   | .error e =>
     (← IO.getStdout).flush
     IO.eprintln s!"step {k}: refused: {e}"
@@ -167,8 +168,8 @@ def traceRun {σ : Type} (route : String) (D : DesignCert) (sim : TraceSim σ) (
     if let some rc ← sim.atStart cycles start (saveAt start s) then return rc
     -- automatic compaction does not apply to a route that keeps its memories as tables
     if compactAuto && !sim.autoCompact then compactK := 0
-    let some (sEnd, compactions) ← traceLoop D sim edges tab saveAt start (start + cycles) compactK
-        start s 0
+    let some (sEnd, compactions) ← traceLoop D sim (EdgeTab.of D edges (start + cycles)) tab saveAt
+        start (start + cycles) compactK start s 0
       | return 1
     saveAt (start + cycles) sEnd
     if compactK > 0 then
