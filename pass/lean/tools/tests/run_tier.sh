@@ -6,7 +6,8 @@
 #          lines), a check that .olean-dev is a build of these sources (check_fresh.sh), the axiom
 #          gate's own controls, the Lean-only checks (image_check: program images; engine_examples: every engine
 #          on lgraph-sim's in-Lean examples, each example's run covered, and the ir route's refusal
-#          of the malformed ones), the
+#          of the malformed ones; engine_example: formats/engine.md's worked example on every route
+#          and mode, its known trace and checkpoint, and the document's listing of it), the
 #          certificate format (dcert_version_check: the codec on every version; cert_admit_selftest.sh:
 #          every driver admits DCERT4 and refuses the rest, on certificates built from the committed
 #          fixtures/ram12.dcert; dcert_delta_controls.sh: the one Python certificate reader and its
@@ -139,6 +140,65 @@ for c in native_symbolic fp_symbolic mem_addr_check getmask_fast_check wide_fast
   run_test "$c" '^PASS' lean_check "$c"
 done
 run_test engine_examples '^PASS engine: [1-9][0-9]* runs$' lean_check engine_check 64 --examples
+# formats/engine.md's worked example (tests/engine_example.lean) on fixtures/ram12.dcert, on every
+# route and mode: each prints the known trace and writes the known checkpoint; and the listing in
+# engine.md is the file between its listing markers
+engine_example() {
+  local d="$OUT/out_engine_example" ex="$SCRIPT_DIR/engine_example.lean" doc="$SCRIPT_DIR/../formats/engine.md"
+  local bad=0 n=0 opts tag
+  mkdir -p "$d"
+  if ! diff <(sed -n '/^-- engine.md listing: begin$/,/^-- engine.md listing: end$/p' "$ex" | sed '1d;$d') \
+       <(sed -n '/^<!-- engine_example.lean listing: begin -->$/,/^<!-- engine_example.lean listing: end -->$/p' "$doc" \
+         | sed '1,2d' | sed '$d' | sed '$d') > "$d/listing.diff"; then
+    echo "FAIL: engine.md's listing is not tests/engine_example.lean (diff in $d/listing.diff)"; bad=1
+  fi
+  cat > "$d/want.txt" <<'EOF'
+OUTPUTS bad_rd ok_rd ok_w0 rd_o
+STEP 0 1 1 1 0
+STEP 1 1 1 1 17
+STEP 2 1 1 1 34
+STEP 3 0 1 1 254
+STEP 4 1 1 1 0
+STEP 5 1 1 1 254
+STEP 6 1 1 1 0
+STEP 7 1 1 1 90
+CKPT cycle 8
+STEP 8 1 1 1 17
+STEP 9 0 1 1 254
+EOF
+  cat > "$d/want.ckpt" <<'EOF'
+lhdcert-ckpt v1
+design f2c2fbae336c4010
+cycle 8
+flops 0
+mems 1
+mem 4 8 12 0 5
+0 fe
+1 11
+2 22
+3 5a
+b fe
+exts 0
+digest 0b4fab79fd67776c
+EOF
+  for opts in "" "mem:fun" "inc:scan" "inc:off" "opt:off" "route:ir" "route:ir ir:raw" "route:ref" \
+              "route:fp" "route:fp share:off" "route:fp loop:full"; do
+    tag=${opts:-default}; tag=${tag//[: ]/_}; n=$((n + 1))
+    # shellcheck disable=SC2086
+    if ! lean_check engine_example "$SCRIPT_DIR/fixtures/ram12.dcert" 8 "$d/$tag.ckpt" $opts \
+         > "$d/$tag.out" 2> "$d/$tag.err"; then
+      echo "FAIL: [$opts] exited non-zero: $(head -1 "$d/$tag.err")"; bad=1
+    elif ! cmp -s "$d/$tag.out" "$d/want.txt"; then
+      echo "FAIL: [$opts] trace differs:"; diff "$d/want.txt" "$d/$tag.out" | head -5; bad=1
+    elif ! cmp -s "$d/$tag.ckpt" "$d/want.ckpt"; then
+      echo "FAIL: [$opts] checkpoint differs:"; diff "$d/want.ckpt" "$d/$tag.ckpt" | head -5; bad=1
+    else
+      echo "same [$opts] ($(head -1 "$d/$tag.err"))"
+    fi
+  done
+  [[ $bad -eq 0 ]] && echo "PASS engine_example: $n routes and modes, the listing"
+}
+run_test engine_example '^PASS engine_example' engine_example
 run_test quick_selftest '^PASS quick_selftest' env OUT="$OUT/out_quick" bash "$SCRIPT_DIR/quick_selftest.sh"
 run_test dcert_version_check '^PASS dcert_version_check' lean_check dcert_version_check "$SCRIPT_DIR/fixtures/ram12.dcert"
 run_test cert_admit_selftest '^PASS cert_admit_selftest' env OUT="$OUT/out_cert_admit" bash "$SCRIPT_DIR/cert_admit_selftest.sh"
