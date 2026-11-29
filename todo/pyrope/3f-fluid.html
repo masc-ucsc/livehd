@@ -166,6 +166,62 @@ valid or a register it owns holds a valid token.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>CL — Cleanup round: compiler bugs and semantic gaps from the lhdsuite fluid edits (S2/S6) (2026-11-28).</strong>
+  In <code>upass/tolg/upass_tolg.cpp</code> unless noted. (9) <code>fluid_call_arg_names</code> binds each argument to the callee's
+  port (positional by declaration order, named by key) and keeps only DATA ports (<code>fluid_roots(callee).in</code>): a
+  <code>clear=</code>/<code>clock=</code>/<code>reset=</code> argument no longer joins the valid demand, so its source stays a
+  raw register (no <code>k_valid</code> flop). (10) A <code>fluid mut</code> request (<code>mut ___flb_x = true</code> marker,
+  mod or raw fluid block; the set is collected once by <code>compute_valid_demand</code> into
+  <code>Valid_demand::fluid_muts</code> before lowering, since the desugar may place the marker after the first
+  assignment, and it includes the <code>%</code> temp of an if/match expression stored whole into one) takes its valid
+  from the path condition of its assignments: <code>compute_valid_demand</code>
+  does not follow a store into it to its payload (the payload becomes a check-only root), and
+  <code>note_store_valid</code> records valid true for a value, false for <code>nil</code>, and the token's own valid for
+  another fluid mut, a fluid call result or a fluid input; the payload's valid rides a separate shadow
+  (<code>pvl_key</code>, merged like the valid shadows) and is a commit point at the call (<code>Valid_check</code> with the
+  request valid as its path: "payload of the fluid request <code>x</code>"). (11) <code>fluid_result_of</code> falls back
+  to a tuple record whose leaves are all pins of one fluid output, so <code>fluid (r=resp) = f(a)</code> in a mod makes
+  <code>r</code> that output's token (<code>r.[retry]</code>, <code>.[valid]</code>, <code>.[fire]</code>). (12)
+  <code>note_op_valid</code> folds <code>log_and</code>/<code>log_or</code> from the right: <code>valid(a) and (!a or
+  v_rest)</code>, <code>valid(a) and (a or v_rest)</code>; if-expressions already took the taken arm's valid (merge mux).
+  (13) an inferred fluid body with state (registers, memories, fluid stages, pipe calls) declares
+  <code>wire ___flclrab:Bool</code> in the desugar (<code>inou/prp/prp2lnast_fluid.cpp</code>, <code>add_clear_abort</code>),
+  ORed into the abort of every root (stage) scope; <code>finalize_wires</code> drives it with the OR of every clear that
+  reaches some state of the unit (<code>state_clears_</code>, filled by <code>state_clear</code> for the implicit clear and
+  each <code>clear_pin=&lt;pin&gt;</code>; 0 when none), so a clear cycle takes no token, delivers none and commits nothing
+  (review round: the first version ORed only the implicit clear into the input retries in
+  <code>finalize_fluid</code>, which duplicated a token passed to an output or a child call and missed
+  <code>clear_pin=c</code>); a fluid flop's din retry also gains the clear that empties it: the desugar (<code>inou/prp/prp2lnast_fluid.cpp</code>, <code>flop_retry_text</code>) adds a
+  <code>wire ___flclr:Bool</code> (or <code>___flclr&lt;i&gt;__&lt;pin&gt;</code> for <code>clear_pin=&lt;pin&gt;</code>, none for
+  <code>clear_pin=false</code>) that <code>finalize_wires</code> drives, and <code>prp2lnast.cpp</code> exempts it from
+  <code>wire-undriven</code> like <code>___flrst</code> (decided by the coordinator, pending owner confirmation; see Open
+  questions). (14) Rocket's residual invalid-read checks are valid by construction but too large for the
+  compile-time proof: the three left in <code>rocket/pyrope2</code> (output <code>io_dmem_keep_clock_enabled</code>, the
+  writes into <code>fencePending</code> and <code>pendingWrites</code>; <code>dmem.address</code> is no longer among them) each
+  reach more than 16 opaque leaves (measured with the leaf limit raised to 16 for the probe), while
+  <code>prove_valid</code> tabulates at most 12. For <code>pendingWrites</code> the valid is
+  <code>lateWrite ? (replayLoad ? 1 : div.[valid]) : 1</code> and <code>lateWrite and !replayLoad</code> implies
+  <code>divReady and div.[valid]</code>, but the path's <code>reserve</code> disjunct pulls in the writeback exception
+  cone. They stay cheap run-time checks that never fire; no change. lhdsuite: on a scratch copy of
+  <code>rocket/pyrope2</code> all 13 <code>reset_pin=false</code> marks of <code>Rocket.prp</code> can go (lines 49, 51–60, 65,
+  67: <code>paused</code>, <code>exALU</code>, <code>exOp</code>, <code>memOp</code>, <code>exWB</code>, <code>memWB</code>,
+  <code>wbControl</code>, <code>exStage</code>, <code>memStage</code>, <code>memTaken</code>, <code>wbStage</code>,
+  <code>acceptedDiv</code>, <code>cacheBlocked</code>), with the comment above them (lines 46–48); the emitted Rocket
+  Verilog keeps the same registers (no <code>_valid</code> flop), the bench prints <code>sum=4760450083537923318</code> at
+  500k cycles (the pinned <code>sim_expect</code>) with and without the marks, and <code>rocket/sim/div_program</code> passes.
+  Tests: <code>sim/and_valid_short_circuit</code>, <code>sim/clear_drops_taken_token</code> (an inferred body with an empty
+  register and one with a fluid stage), <code>sim/clear_aborts_fluid_stage</code> (every token answered once, in order,
+  through a clear: a counter beside a pass-through, a token handed to a child, a <code>clear_pin=c</code> register, a child
+  whose state ignores the clear), <code>sim/fluid_mut_if_expr</code>, <code>sim/valid_write_after_assign</code>,
+  <code>lhd/tests/sim_warn_undefined/fluid_req_payload_uncond.prp</code> (an unconditional <code>a = p</code> and
+  <code>fluid mut b = p</code> commit their payload at the call), <code>sim/fluid_mut_payload_nil_reg</code>, <code>sim/destructure_retry_in_mod</code>,
+  <code>lhd/tests:sim_warn_undefined_fluidreq</code> (an invalid payload of a valid request fails at run time, once, at
+  the call; a guard written after the payload in <code>and</code> fails), <code>upass/tolg:fluid_side_arg_valid_test</code>
+  (no valid flop on a <code>clear=</code> source). Deviation: (4) is not done. A hidden valid port per data input/output
+  of a non-inlined call needs, for outputs, a demand pass across units before a callee's interface is built (the
+  caller's <code>.[valid]</code> read decides the callee's ports, like the clear flood) and a compile-cache key for that port
+  shape; the input half alone would leave the rule half-implemented, so both stay TBD (docs 15-tbd). Also left: the
+  select's own valid is not part of an if-expression's valid (docs 04-variables TBD).</li>
 <li><strong>H — Clock gating and simulation from tokens (2026-11-28).</strong>
   (1) Payload enables. Every feedforward stage flop that <code>make_stage_flop</code> builds (a <code>stage[N]</code>, an
   LN-inserted pipe output flop, the deficit flops of a call read later than it lands, a staged tuple or multi-output
@@ -1073,6 +1129,52 @@ also in the Pyrope reference and has a test.</p>
   <code>pyrope/generic_pipe_depth</code>, <code>pyrope/generic_stage_count</code>, <code>sim/generic_stage_latency</code>,
   <code>sim/generic_pipe_default</code>, <code>sim/fluid_pipe_generic</code>, <code>errors/pipe_depth_name</code>,
   <code>prp-errors-generic-depth</code>.</li>
+<li><strong>CL: a side-signal argument of a fluid call carries no token.</strong> A <code>clear=</code>,
+  <code>clock=</code> or <code>reset=</code> argument joined the caller's valid demand as if it bound a data port, so a raw
+  <code>reg k = nil</code> feeding a clear became an empty register with a valid flop (lhdsuite carried
+  <code>reset_pin=false</code> marks against it). Only arguments that bind a data port count now. Docs: 06d-fluid "Calling
+  fluid blocks". Test: <code>upass/tolg:fluid_side_arg_valid_test</code>.</li>
+<li><strong>CL: the valid of a <code>fluid mut</code> request is its path condition only.</strong> It ANDed the valid of
+  the value assigned, so a payload with its own valid (a field of a <code>= nil</code> tuple register written per field,
+  whose shared valid never rises) silently kept the request invalid and the callee never started. Now a value makes
+  it valid, <code>nil</code> empties it, <code>x.[valid] = c</code> overrides it, and a token assigned whole (another fluid
+  mut, a fluid call result, a fluid input) keeps its own valid; the payload is a don't-care for hardware and a commit
+  point of the invalid-read check where the call takes a valid request. Docs: 06d-fluid "Calling fluid blocks",
+  15-tbd. Tests: <code>sim/fluid_mut_payload_nil_reg</code>, <code>lhd/tests:sim_warn_undefined_fluidreq</code>.</li>
+<li><strong>CL: a renamed fluid output in a mod is the token.</strong> <code>fluid (r=resp) = f(a)</code> with a tuple
+  <code>resp</code> bound <code>r</code> to a record of the output's leaves, and <code>r.[retry] = c</code> failed with
+  "not the result of a fluid call"; <code>r</code> now answers to the output's handshake. Docs: 06d-fluid. Test:
+  <code>sim/destructure_retry_in_mod</code>.</li>
+<li><strong>CL: <code>and</code>/<code>or</code> short-circuit validity.</strong> Every operator took the AND of its operands'
+  valids, so <code>done and (s.resp != x)</code> was an invalid read whenever <code>done</code> was false, while the
+  equivalent <code>if done { s.resp != x } else { false }</code> passed. <code>a and b</code> is now valid when a is valid
+  and false or both are valid, <code>a or b</code> when a is valid and true or both are valid, left to right; bitwise
+  <code>&amp;</code>/<code>|</code> keep the AND. Docs: 04-variables "Optional". Tests: <code>sim/and_valid_short_circuit</code>,
+  <code>lhd/tests:sim_warn_undefined_fluidreq</code> (<code>and_order</code>).</li>
+<li><strong>CL: a clear that reaches a fluid body's state aborts the body.</strong> An inferred fluid body took a token
+  in the cycle its clear emptied the register it stored it in, with <code>in.[retry]</code> low, so the producer
+  believed it moved; the fluid flop dropped it the same way (as <code>fflop.v</code> does). While a clear that reaches
+  some state of an inferred body is high (the unit's implicit clear or any <code>clear_pin=&lt;pin&gt;</code> of a register,
+  memory or fluid stage), every stage of the body now aborts: every input retries, no output is presented and nothing
+  commits, while the state takes the clear. A first version only ORed the implicit clear into the input retries; a
+  token could then be retried and delivered in the same cycle (a duplicate, when the body also passed it to an output
+  or a child call) and a <code>clear_pin=c</code> register still dropped it (review round). A body without state passes
+  tokens through a clear; a token handed whole to a child call follows the child's own clear. A fluid flop also ORs the
+  clear that empties it into its din retry (none for <code>clear_pin=false</code>: <code>equiv/fbuf_attrs</code> keeps its
+  golden); a raw fluid block drives its own retry. Decided by the coordinator, pending owner confirmation. Docs:
+  06d-fluid "Clear", "Storage is explicit", 15-tbd. Tests: <code>sim/clear_drops_taken_token</code>,
+  <code>sim/clear_aborts_fluid_stage</code>.</li>
+<li><strong>CL review: an if/match expression stored into a <code>fluid mut</code> is its statement form.</strong>
+  <code>a = if ok { d } else { nil }</code> made the request valid every cycle with an invalid payload (a run-time invalid
+  read), while <code>if ok { a = d } else { a = nil }</code> gave valid = <code>ok</code>. The expression's temp now follows
+  the request rules (a value makes it valid, a <code>nil</code> arm empties it, a token arm moves its valid and payload);
+  a plain variable that holds <code>nil</code> is still a value (valid request, invalid payload). Docs: 06d-fluid
+  "Calling fluid blocks". Test: <code>sim/fluid_mut_if_expr</code>.</li>
+<li><strong>CL review: <code>x.[valid] = c</code> applies to the value x holds now.</strong> After an unconditional
+  <code>x = d</code> the SSA pass left the attr_set on the declaration's version, so the write vanished (a plain
+  <code>mut</code> read the assignment's valid; a <code>fluid mut</code> request was valid every cycle). The target of a
+  <code>valid</code> attr_set now binds the live SSA version (<code>upass/ssa/upass_ssa.cpp</code>). Docs: 04-variables
+  "Optional", 06d-fluid. Test: <code>sim/valid_write_after_assign</code>.</li>
 </ul>
 
 <h2>Part 2 — lhdsuite Pyrope edits (benchmark and test suite)</h2>
@@ -1326,6 +1428,91 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
   <li>The Rocket unit now keeps two residual invalid-read checks (<code>dmem.address</code>, the write of
   <code>pendingWrites</code>) that never fire; the cause was not identified.</li>
   </ol></li>
+<li><strong>S7/S5 — BOOM issue slots as empty tuple registers; the integer multiplier as a pipe (2026-11-28).</strong>
+  <strong>S7.</strong> <code>boom4/exe/pyrope/IssueSlot.prp</code>, <code>IssueSlot_16.prp</code> (109 and 107 payload registers, two of
+  them <code>[10]U1</code>/<code>[4]U1</code> arrays) and <code>IssueSlot_8.prp</code> (26) each declare one
+  <code>reg slot:format.Uop&lt;…&gt; = nil</code> (<code>IssuePayload.Uop</code>, now <code>pub</code>; <code>IssueSlot_8</code> uses a local
+  26-field <code>Entry</code>) in place of the registers and <code>slot_valid</code>. Dispatch is one whole-tuple write (it sets the shared
+  valid); issue, <code>io_clear</code>, a mispredicted branch and <code>io_kill</code> empty the slot with <code>slot = nil</code>
+  (<code>io_kill</code> written last, so it still wins over a dispatch); the scheduling fields (issued, partial agen/dgen, speculative
+  children, bypass hints, <code>br_mask</code>, busy bits, and <code>fu_code</code> under a partial issue) are field writes, which keep the
+  valid. <code>io_valid = U1(slot.[valid])</code>; the hand-written next-valid expression became two named Bools,
+  <code>stays</code> and <code>killed</code>. <code>reset:U1</code> became <code>reset:Reset</code> (it resets the valid flop). The flat port list is
+  unchanged, so no caller changed. The three units say <code>validcheck=false</code>: their payload outputs are a valid-qualified bundle
+  (the callers read them beside <code>io_valid</code>, and the collapsing queues shift them unconditionally). Without it
+  <code>IssueSlot_8</code> alone gets 320 checks and <code>lhd sim</code> fails at cycle 0 on 40 sites (see 1 below); a <code>0sb?</code> guard
+  on each of the ~200 outputs would add a select per output to every slot.
+  ROB rows and LSU entries are not converted: <code>RobBank</code> keeps packed bit vectors and a <code>reg ram:[rows]</code> array, and
+  <code>LSU</code> keeps <code>reg loadUops/storeUops:[N]QueueUop = nil</code> arrays indexed by head/tail pointers. A register array has
+  no per-entry valid (Q8), so the edit would mean per-entry registers declared in an unrolled loop with mux trees for every
+  dynamic index: not a clear win.
+  <strong>S5.</strong> <code>PipelinedMultiplier.prp</code> is now
+  <code>pub pipe[latency] PipelinedMultiplier&lt;latency=3&gt;(fn, dw, in1, in2) -&gt; (data)</code> with the combinational body (the
+  operand registers, <code>reg valid</code> and the <code>EnabledPipe</code> chain are gone). <code>PipelinedMulUnit</code> drops
+  <code>timecheck=false</code> and calls it as
+  <code>if io_req_valid != 0 { stage[latency] p = PipelinedMultiplier&lt;latency=latency&gt;(…); product = p }</code>, with
+  <code>io_resp_bits_data = if product.[valid] { product } else { 0sb? }</code>; <code>io_kill</code> is a <code>Clear</code> (it empties the
+  caller-side token valids <code>token_v1..vN</code>; <code>UniqueExeUnit</code> binds <code>io_kill != 0</code>, and so does
+  <code>exe/sim/multiply_latency</code> with <code>flush != 0</code>, which removes the clear-bind-int warning at
+  <code>PipelinedMulUnit.prp:6</code>). The <code>BranchKillablePipeline</code> call that carries the tag and the response valid is unchanged.
+  In the emitted Verilog the product loads one stage per token (<code>___pipe0_data</code>, <code>___pipe1_data</code>, <code>data</code>, gated by
+  the callee's own <code>valid_v1</code>/<code>valid_v2</code>). <code>FmaPipe</code> is not converted: its core
+  <code>MulAddRecFNPipe_l2_e*_s*</code> is a stateful two-stage mod with its own <code>validin</code>/<code>validout</code>, so a pipe body
+  means rewriting that pair first. <code>EnabledPipe.prp</code> stays: <code>EnabledPipe</code> is still used by <code>IntToFP</code>,
+  <code>FPToFP</code> and <code>IntToFPUnit</code>, and <code>ValidPipe</code> by <code>FmaPipe</code> and <code>FPU</code> (twice). All of these units are
+  <code>timecheck=false</code>, where B does not retime.
+  <strong>Measured</strong> with the frozen lhd on the flattened tree (bench <code>copy_core_pyrope</code> layout,
+  <code>--setup-only --set sim.vcd=false --set compile.unknown_zero=true</code>, then <code>lhd_simrt +cycles=100000</code>; the run times
+  are the best of 7 runs taken in turn across the four builds at load average 3; the setups are cold, two each):
+  <table>
+  <tr><th></th><th>HEAD</th><th>S7</th><th>S5</th><th>S7+S5</th></tr>
+  <tr><td>recipe words / instructions</td><td>23249 / 113665</td><td>23727 / 111839</td><td>23251 / 113666</td><td>23729 / 111840</td></tr>
+  <tr><td>invalid_checks</td><td>0</td><td>0</td><td>0</td><td>0</td></tr>
+  <tr><td>setup (ms)</td><td>8539, 9063</td><td>8432, 9150</td><td>8341, 9064</td><td>8580, 8880</td></tr>
+  <tr><td>exec, best (median) real</td><td>0.69 s (0.69)</td><td>0.65 s (0.66)</td><td>0.69 s (0.69)</td><td>0.65 s (0.67)</td></tr>
+  <tr><td>sum</td><td colspan="4">6034797118373429972 in every run (also the <code>--run-only</code> form, pass)</td></tr>
+  <tr><td>sim.eval_counts</td><td colspan="4"><code>tile.free_run.acc attempted=800001 executed=800001 skipped=0</code> in all four (the tile is one kernel)</td></tr>
+  </table>
+  S7 cuts 1.6% of the kernel instructions and about 6% of the run time; S5 changes nothing measurable (the bench runs
+  few multiplies). The words grow by 478 because the shared <code>Uop</code> spells <code>fu_code_0..9</code>/<code>iq_type_0..3</code> as scalars
+  where the old slots had <code>[10]U1</code>/<code>[4]U1</code> arrays (320 more state fields over the 24 full-uop slots); a scratch
+  tuple-versus-flat register pair gives equal words and 63 against 71 instructions. mixed_soc (<code>run_sim.py pyrope</code>, 36k cycles, four
+  BOOM tiles): setup 76.3 s → 75.4 s, words 295142 → 289129, instructions 1606066 → 1596926, invalid_checks 24 in both, exec best of
+  4 runs taken in turn 6.76 s → 6.73 s (noise), sum 6893873800832869613 (the oracle) in both.
+  <strong>Checked.</strong> LEC with ref = new and impl = HEAD (<code>formal.effort=proof</code>, <code>formal.reset_cycles=2</code>):
+  PROVEN-full for <code>IssueSlot</code>, <code>IssueSlot_8</code> and <code>IssueSlot_16</code>. The payload outputs compare exactly, because
+  <code>slot = nil</code> leaves the payload alone. Dropping <code>killed</code> from the nil condition is REFUTED-cex.
+  <code>PipelinedMulUnit</code>: the proof hits the time limit (TIMEOUT-time at 240 s, also as BMC with bound 5; it is the 64×64 multiply), and
+  the sampled check is TESTED-sampled(2052). A scratch side-by-side simulation runs HEAD's unit and the new one
+  for latencies 1..5: 6000 cycles of xorshift-random valid, kill, fn, dw, branch masks, mispredict/resolve, tags and operands,
+  sign-bit cases included. <code>io_resp_valid</code> agrees every cycle, and data, tag and mask agree while it is valid. The latency
+  is unchanged, so valid responses match cycle for cycle. A one-token mutation (the MULH right operand sign-extended for MULHSU)
+  fails it. The boom4 sim tests <code>execution_ports</code>, <code>multiply_latency</code>, <code>queue_profiles</code>,
+  <code>wide_mem_queue</code>, <code>wide_issue_queues</code> and <code>int_to_fp_latency</code> pass before and after. <code>mixed_soc/scripts/check_profiles.py</code> (run on the edited tree only): the three <code>MixedSocTop</code> presets
+  (oracle sum), the CS152 coherent four-hart program, one to three BOOM sockets, the branch and commit logs, the NMI platform tile, the 4/5-level
+  VM cases (also swBPD, boom2BPD, alpha21264BPD), RoCC, the medium, large, mega, megaTapeout, giga, megaTapeoutCore and cs152Default
+  presets with the dependent FP program, the custom predictor, Large with four matrix queues, the 3- and 6-cycle FMA, the four ISA
+  configs, 0/9/16 PMPs, triggers, LR.D, the Mega Tapeout four-load sum (89 simultaneous writebacks), the invalid memory-queue
+  diagnostic, and the <code>boom4/common</code>, <code>lsu</code> and <code>exe</code> unit tests all pass. Steps that fail on HEAD too were
+  skipped or relaxed. The fastTageBPD VM case was skipped. From megaTapeout on, the runs used
+  <code>--set sim.warn_undefined=false</code>, for the <code>FastTageBase</code> reads (4 below). <code>exe/sim/rob_rows</code> was skipped:
+  it exits 7 with <code>native LLVM color requires external symbol _memset_pattern16</code> on HEAD as well. The <code>ifu</code> unit tests were
+  not rerun (no edited unit).
+  Awkward (candidate cleanups):
+  <ol>
+  <li>An internal <code>mod</code> output is an invalid-read commit point. 04-variables says an internal output propagates its valid
+  without error, and the valid does not cross the port anyway, so a valid-qualified output bundle needs either
+  <code>validcheck=false</code> or a <code>0sb?</code> guard per output. Repro:
+  <code>/private/tmp/claude-501/-Users-renau-projs-livehd/d53b6736-0f2d-4ac4-94eb-7307c8c66079/scratchpad/s7s5/repro/internal_output_check.prp</code>
+  (<code>lhd sim</code> on it: 2 checks, both fire at cycle 0).</li>
+  <li><code>live and t.f != 0</code> with <code>live = t.[valid]</code> false is an invalid read: the valid of <code>and</code> needs both
+  operands (as in S2). Same repro, output <code>busy</code>.</li>
+  <li>A pipe called under a condition keeps two valid chains: the caller's <code>token_v1..vN</code> and the callee's own
+  <code>valid_v1..</code> that gate its payload stages (<code>PipelinedMulUnit</code>, latency 3: 3 + 2 one-bit flops).</li>
+  <li>Pre-existing, not from this edit: with <code>fastTageBPD=true</code> (and the <code>megaTapeout</code> preset)
+  <code>boom4/ifu/pyrope/FastTageBase.prp:37–40</code> (<code>out.target/jal/taken</code>) is an invalid read at cycle 0 on HEAD too, so
+  <code>mixed_soc/scripts/check_profiles.py</code> stops at its vm4 fastTage case.</li>
+  </ol></li>
 </ul>
 
 <h2 id="grammar">Grammar changes (landed 2026-11-27)</h2>
@@ -1387,8 +1574,10 @@ reads 1), which is also what <code>= nil</code> meant before A; only a <code>= n
 read is now empty. Whether the bare form should become an error or an empty register is still open.</li>
 <li><strong>Clear details.</strong> Is a token presented in the clear cycle dropped (as <code>fflop.v</code>
 does) or held (as it does under reset)? (Clear on an <code>async=true</code> register is decided: synchronous,
-Q3.) Subtask F implements the fluid flop as fflop.v does: the token is dropped (dinRetry is shadow valid or reset, not
-clear); confirm.</li>
+Q3.) Decided by the coordinator on 2026-11-28 (cleanup round, item 13), pending owner confirmation: held. An
+inferred fluid body ORs its clear into every input retry and a fluid flop retries its input under a clear as under
+reset (<code>dinRetry = shadowValid or reset or clear</code>, the clear that empties it), so a producer never believes a dropped token was taken;
+this departs from <code>fflop.v</code>. Confirm.</li>
 <li><strong>Explicit retry.</strong> Liam infers retry. The reference keeps an explicit
 <code>x.[retry] = cond</code> as an override, as it does for valid; confirm.</li>
 <li><strong><code>pipe</code> calls from <code>fluid</code>.</strong> Settled by the reference (Q10): a fluid body

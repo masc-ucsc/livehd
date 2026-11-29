@@ -1,0 +1,49 @@
+/*
+:name: destructure_retry_in_mod
+:type: simulation
+*/
+// 3f-fluid cleanup round (item 11): a destructured fluid call result in a mod.
+// `fluid (r=resp) = f(a)` binds `r` to the tuple output `resp`; `r` is
+// that output's token, so `r.[retry] = busy`, `r.[valid]` and `r.[fire]`
+// are its handshake (before, the retry write failed with "`r` is not the
+// result of a fluid call", and the output had to be read as `s.resp.data`).
+type Resp = (data:U8, tag:U2)
+fluid f(req:U8) -> (resp:Resp) {
+  reg q:U8 = nil
+  if q.[valid] {
+    resp = (data=q, tag=1)
+    q    = nil
+  } else {
+    q = req
+  }
+}
+
+pub mod destructure_retry_in_mod(have:Bool, d:U8, busy:Bool) -> (o:U8@[0], fired:Bool@[0], sent:U8@[0], got:U8@[0]) {
+  reg ns:U8 = 0
+  reg ng:U8 = 0
+  fluid mut a:U8 = nil
+  if have { a = d }
+  fluid (r=resp) = f(a)
+  r.[retry] = busy
+  o     = if r.[valid] { r.data } else { 0 }
+  fired = r.[fire]
+  if a.[valid] and not a.[retry] { wrap ns += 1 }
+  if r.[fire] { wrap ng += 1 }
+  sent = ns
+  got  = ng
+}
+
+test destructure_retry_in_mod.backpressure {
+  mut dut = destructure_retry_in_mod
+  tick 30 {
+    dut.reset = clock < 2
+    dut.have  = true
+    dut.d     = 5
+    dut.busy  = clock#[0..=1] != 0      // retried three cycles of four
+    step
+    if dut.busy { assert(!dut.fired, "a retried response does not fire") }
+    if dut.fired { assert(dut.o == 5, "payload") }
+  }
+  assert(dut.got > 2, "responses flow")
+  assert(dut.sent <= dut.got + 1, "the unit holds one token while retried")
+}

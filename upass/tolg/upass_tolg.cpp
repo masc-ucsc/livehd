@@ -844,6 +844,11 @@ struct Valid_demand {
   // register reached only through it reads valid), so the hardware does not
   // change; its valid shadow feeds only the invalid-read check.
   absl::flat_hash_set<std::string>      chk;
+  // Cleanup round, item 10: the `fluid mut` requests of a mod (or a raw fluid
+  // block), collected once before lowering (the desugar's marker may follow
+  // the first assignment), plus the temp of an if/match expression stored
+  // whole into one (`a = if c { v } else { nil }` is the statement form).
+  absl::flat_hash_set<std::string>      fluid_muts;
   [[nodiscard]] bool                    empty() const { return names.empty() && chk.empty(); }
   // A register name is valid-tracked when its own name or its tuple ROOT (the
   // name before the first '.') is demanded: a tuple register shares one valid
@@ -908,6 +913,65 @@ struct Valid_demand {
 [[nodiscard]] inline Valid_demand compute_valid_demand(const Lnast& lnast, bool checks = false,
                                                        const std::vector<std::string>* extra = nullptr) {
   Valid_demand out;
+  // Cleanup round, item 10: the `fluid mut` names of a mod (or a raw fluid
+  // block), from the desugar's `mut ___flb_<name> = true` marker. The valid of
+  // such a request is the path condition of its assignments (and its explicit
+  // `.[valid]` writes), not its payload's: a payload copied into it does not
+  // join the valid demand; it is checked (check-only) where the call commits it.
+  auto&        fluid_muts = out.fluid_muts;
+  if (!lnast.is_fluid() || lnast.get_skip_fluidcheck()) {
+    const auto strip = [](std::string_view nm) { return std::string(nm.substr(0, std::min(nm.find('.'), nm.find("___ssa_")))); };
+    std::vector<std::pair<std::string, std::string>> temp_stores;  // (target, `%t`) of a whole-value store
+    absl::flat_hash_set<std::string>                 op_temps;     // temps an operator (not a store) defines
+    std::function<void(const Lnast_nid&)>            scan = [&](const Lnast_nid& nid) {
+      const auto t  = lnast.get_type(nid);
+      const auto c0 = lnast.get_first_child(nid);
+      const auto c1 = c0.is_invalid() ? c0 : lnast.get_sibling_next(c0);
+      if (Lnast_ntype::is_store(t)) {
+        if (!c1.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(c0)) && Lnast_ntype::is_const(lnast.get_type(c1))
+            && lnast.get_name(c1) == "true") {
+          if (auto nm = lnast.get_name(c0); nm.starts_with("___flb_")) {
+            fluid_muts.emplace(strip(nm.substr(7)));
+          }
+        }
+        if (!c1.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(c0)) && Lnast_ntype::is_ref(lnast.get_type(c1))
+            && lnast.get_sibling_next(c1).is_invalid() && lnast.get_name(c1).starts_with('%')) {
+          temp_stores.emplace_back(strip(lnast.get_name(c0)), strip(lnast.get_name(c1)));
+        }
+        return;
+      }
+      if (!c0.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(c0)) && lnast.get_name(c0).starts_with('%')) {
+        op_temps.insert(strip(lnast.get_name(c0)));
+      }
+      for (auto c = c0; !c.is_invalid(); c = lnast.get_sibling_next(c)) {
+        scan(c);
+      }
+    };
+    scan(lnast.get_root());
+    // An if/match expression lowers to `%t` stored in each arm, then `a = %t`:
+    // for a fluid mut `a`, `%t` follows the request rules (a value makes it
+    // valid, a `nil` arm empties it), as the statement form does.
+    // A nested expression (an arm that is itself an if expression) closes the set.
+    for (bool grew = true; grew;) {
+      grew = false;
+      for (const auto& [dst, tmp] : temp_stores) {
+        if (fluid_muts.contains(dst) && !op_temps.contains(tmp)) {
+          grew = fluid_muts.insert(tmp).second || grew;
+        }
+      }
+    }
+  }
+  const auto fluid_mut_root = [&](std::string_view nm) -> bool {
+    if (fluid_muts.empty()) {
+      return false;
+    }
+    nm = nm.substr(0, std::min(nm.find('.'), nm.find("___ssa_")));
+    if (nm.size() >= 1 && nm.front() == '`') {
+      nm = nm.substr(1);
+    }
+    return fluid_muts.contains(nm);
+  };
+  std::vector<std::string>                         fluid_payloads;  // what a fluid mut's stores copy (check-only, want_chk)
   // Pass 1 (cheap): the `.[valid]` reads, as (result temp, read name). Almost
   // every unit has none, and then nothing else is collected.
   std::vector<std::pair<std::string, std::string>> reads;
@@ -1037,7 +1101,11 @@ struct Valid_demand {
         }
       } else if (Lnast_ntype::is_store(t)) {
         if (!c1.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(c1)) && lnast.get_sibling_next(c1).is_invalid()) {
-          sources[std::string(lnast.get_name(c0))].emplace_back(lnast.get_name(c1));
+          if (fluid_mut_root(lnast.get_name(c0)) && !fluid_mut_root(lnast.get_name(c1))) {
+            fluid_payloads.emplace_back(lnast.get_name(c1));  // item 10: a payload, not the request's valid
+          } else {
+            sources[std::string(lnast.get_name(c0))].emplace_back(lnast.get_name(c1));
+          }
         }
       } else if (Lnast_ntype::is_tuple_add(t) || Lnast_ntype::is_tuple_concat(t)) {
         // A tuple built from values (`%tuplecopy = (a=row.a, b=row.b)`, the
@@ -1133,6 +1201,8 @@ struct Valid_demand {
         chk_roots.insert(chk_roots.end(), it->second.begin(), it->second.end());
       }
     }
+    // Item 10: the payload of a fluid request commits where the call takes it.
+    chk_roots.insert(chk_roots.end(), fluid_payloads.begin(), fluid_payloads.end());
     while (!chk_roots.empty()) {
       auto name = std::move(chk_roots.back());
       chk_roots.pop_back();
@@ -2222,6 +2292,38 @@ private:
                 : reset_neg_        ? not1(nonzero1(reset_pin()))
                                     : nonzero1(reset_pin());
         }
+        driven = true;
+        mw     = 1;
+      } else if (lnast_->is_fluid() && name.substr(0, name.find("___ssa_")) == "___flclrab") {
+        // Cleanup round, item 13: the desugar's `wire ___flclrab:Bool` aborts
+        // every stage of an inferred fluid body while a clear that reaches its
+        // state is high (0 when none does): no token is taken, retried and
+        // lost, and none is delivered while the body's state is cleared.
+        Pin any;
+        for (const auto& c : state_clears_) {
+          any = or2(any, c);
+        }
+        din    = any.is_invalid() ? create_const(*g_, *Dlop::create_integer(0)) : any;
+        driven = true;
+        mw     = 1;
+      } else if (lnast_->is_fluid() && name.substr(0, name.find("___ssa_")).starts_with("___flclr")) {
+        // Cleanup round, item 13: the desugar's `wire ___flclr:Bool` is the
+        // clear that empties a fluid stage's flops (the unit's implicit clear,
+        // or 0 without one); `___flclr<i>__<pin>` is its `clear_pin=<pin>`.
+        // The flop retries its input while it is high, as under reset, so a
+        // token presented in a clear cycle is never taken and dropped.
+        const std::string_view base = std::string_view(name).substr(0, name.find("___ssa_"));
+        const auto             sep  = base.find("__", 8);
+        Pin                    clr;
+        if (sep != std::string_view::npos) {
+          const std::string cp{base.substr(sep + 2)};
+          if (const Pin rp = resolve_reset_signal(cp); !rp.is_invalid()) {
+            clr = nonzero1(rp);
+          }
+        } else {
+          clr = implicit_clear_if_any();
+        }
+        din    = clr.is_invalid() ? create_const(*g_, *Dlop::create_integer(0)) : clr;
         driven = true;
         mw     = 1;
       } else {
@@ -4682,6 +4784,12 @@ private:
       "vld:"};
   [[nodiscard]] static std::string vdin_key(std::string_view n) { return std::string(kVdinPrefix).append(n); }
   [[nodiscard]] static std::string vld_key(std::string_view n) { return std::string(kVldPrefix).append(n); }
+  // Cleanup round, item 10: the payload valid of a `fluid mut` request (its
+  // request valid is its vld_key shadow).
+  static constexpr std::string_view kPvlPrefix{
+      "\x01"
+      "pvl:"};
+  [[nodiscard]] static std::string pvl_key(std::string_view n) { return std::string(kPvlPrefix).append(n); }
 
   struct Vld_reg {
     hhds::Node_class flop;
@@ -4816,6 +4924,35 @@ private:
     return valid_of_name(lnast_->get_name(nid));
   }
 
+  // Cleanup round, item 10: a `fluid mut` request of a mod or raw fluid block
+  // (a field of one included), and the values that carry a token whole.
+  [[nodiscard]] bool is_fluid_mut(std::string_view name) const {
+    if (vld_demand_.fluid_muts.empty()) {
+      return false;
+    }
+    const auto plain = fluid_plain(name);
+    return vld_demand_.fluid_muts.contains(std::string_view{plain}.substr(0, plain.find('.')));
+  }
+  [[nodiscard]] bool is_fluid_token(std::string_view name) const {
+    return is_fluid_mut(name) || fluid_result_of(name) != nullptr || !fluid_port_root(name, /*want_in=*/true).empty();
+  }
+  // The payload valid of a fluid mut (invalid Pin = valid): its own shadow, or
+  // for a tuple the AND of its fields'.
+  [[nodiscard]] Pin payload_valid_of(std::string_view name_in) {
+    const std::string name{canon_io_name(name_in)};
+    if (auto it = pin_map_.find(pvl_key(name)); it != pin_map_.end()) {
+      return it->second;
+    }
+    Pin all;
+    if (auto it = vld_fields_.find(name); it != vld_fields_.end()) {
+      const auto fields = it->second;  // copy: the recursion may grow the map
+      for (const auto& f : fields) {
+        all = and2(all, payload_valid_of(f));
+      }
+    }
+    return all;
+  }
+
   // A store into a demanded non-register name: its valid is the value's.
   void note_store_valid(std::string_view lhs, const Lnast_nid& rhs) {
     if (!lnast_->get_sibling_next(rhs).is_invalid() || reg_map_.contains(lhs) || pending_stage_.contains(lhs)
@@ -4830,7 +4967,27 @@ private:
     if (!vld_demand_.tracked(name)) {
       return;
     }
-    const auto v = valid_of_leaf(rhs);
+    auto v = valid_of_leaf(rhs);
+    if (is_fluid_mut(name)) {
+      // Cleanup round, item 10: the valid of a `fluid mut` request is the path
+      // condition of its assignments (docs 06d), not its payload's: a value
+      // stored into it makes it valid, `nil` empties it, and a token (another
+      // fluid mut, a fluid call result, a fluid input) moves with its own
+      // valid. The payload's valid is kept apart (pvl_key) for the check where
+      // the call takes the request (an invalid payload part is a don't-care
+      // for hardware, and an invalid-read error in simulation).
+      const bool is_nil   = Lnast_ntype::is_const(lnast_->get_type(rhs)) && lnast_->get_name(rhs) == "nil";
+      const bool is_token = Lnast_ntype::is_ref(lnast_->get_type(rhs)) && is_fluid_token(lnast_->get_name(rhs));
+      if (vld_check_on_ && !vld_demand_.chk.empty()) {
+        // Another fluid mut (an if/match expression's temp included) hands
+        // over its payload's valid, not its request valid.
+        const Pin pv = is_token && is_fluid_mut(lnast_->get_name(rhs)) ? payload_valid_of(lnast_->get_name(rhs)) : v;
+        record(pvl_key(name), pv.is_invalid() ? en_const(true) : pv, 1);
+      }
+      if (!is_nil && !is_token) {
+        v = Pin{};
+      }
+    }
     if (v.is_invalid() && !pin_map_.contains(vld_key(name)) && branch_writes_.empty()) {
       return;  // valid, and never invalid before: keep the shadow absent (= valid)
     }
@@ -4899,17 +5056,43 @@ private:
     if (!vld_demand_.names.contains(name) && !vld_demand_.chk.contains(name)) {
       return;
     }
-    Pin        all;
-    // `set_mask(dst, base, value, lo, hi)`: a bit-range write into a `nil`
-    // base is legal (the written bits drive the value, the base contributes
-    // nothing it covers), so only the written value's valid flows.
-    const bool skip_base = Lnast_ntype::is_set_mask(lnast_->get_type(nid));
-    auto       first     = lnast_->get_sibling_next(dst);
-    if (skip_base && !first.is_invalid()) {
-      first = lnast_->get_sibling_next(first);
-    }
-    for (auto c = first; !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
-      all = and2(all, valid_of_leaf(c));
+    Pin all;
+    // `a and b` / `a or b` short-circuit validity (cleanup round, item 12):
+    // `a and b` is valid when a is valid and false, or a and b are both
+    // valid (valid(a) and (!a or valid(b))); `a or b` when a is valid and
+    // true, or both are valid. A chain folds from the right, so the first
+    // operand that decides the result hides the validity of the later ones.
+    if (const auto ot = lnast_->get_type(nid); Lnast_ntype::is_log_and(ot) || Lnast_ntype::is_log_or(ot)) {
+      const bool             is_and = Lnast_ntype::is_log_and(ot);
+      std::vector<Lnast_nid> ops;
+      for (auto c = lnast_->get_sibling_next(dst); !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
+        ops.push_back(c);
+      }
+      for (auto i = ops.size(); i-- > 0;) {
+        const auto va = valid_of_leaf(ops[i]);
+        if (i + 1 == ops.size()) {
+          all = va;
+          continue;
+        }
+        if (all.is_invalid()) {
+          all = va;  // the rest is valid: only this operand's own valid remains
+          continue;
+        }
+        const Pin val = bool_value_of(ops[i]);
+        all           = and2(va, or2(is_and ? not1(val) : val, all));
+      }
+    } else {
+      // `set_mask(dst, base, value, lo, hi)`: a bit-range write into a `nil`
+      // base is legal (the written bits drive the value, the base contributes
+      // nothing it covers), so only the written value's valid flows.
+      const bool skip_base = Lnast_ntype::is_set_mask(ot);
+      auto       first     = lnast_->get_sibling_next(dst);
+      if (skip_base && !first.is_invalid()) {
+        first = lnast_->get_sibling_next(first);
+      }
+      for (auto c = first; !c.is_invalid(); c = lnast_->get_sibling_next(c)) {
+        all = and2(all, valid_of_leaf(c));
+      }
     }
     if (all.is_invalid() && check_only_valid_holds(name)) {
       return;
@@ -4936,19 +5119,7 @@ private:
   // current valid. A register with a reset value can never be empty.
   void lower_valid_write(const Lnast_nid& nid, const Lnast_nid& tgt, const Lnast_nid& val_n) {
     const std::string name{canon_io_name(lnast_->get_name(tgt))};
-    auto              value = [&]() -> Pin {
-      if (val_n.is_invalid()) {
-        return en_const(true);
-      }
-      if (Lnast_ntype::is_const(lnast_->get_type(val_n))) {
-        const auto c = Dlop::from_pyrope(lnast_->get_name(val_n));
-        if (!c || c->is_invalid() || c->is_nil()) {
-          return en_const(false);
-        }
-        return en_const(!c->is_known_false() && !c->is_known_zero());
-      }
-      return nonzero1(resolve(lnast_->get_name(val_n)));
-    };
+    const auto        value = [&]() -> Pin { return bool_value_of(val_n); };
     std::string root;
     if (vld_regs_.contains(name)) {
       root = name;
@@ -4995,7 +5166,7 @@ private:
     // 3f-fluid E: the valid of a fluid output is the minted `<root>_valid`
     // (the desugared body writes it once, from the Liam rules).
     if (const auto froot = fluid_port_root(name, /*want_in=*/false); !froot.empty()) {
-      fluid_out_drv_.insert_or_assign(froot + "_valid", fluid_value_pin(val_n));
+      fluid_out_drv_.insert_or_assign(froot + "_valid", bool_value_of(val_n));
       return;
     }
     // A `const` is bound once, and an output's valid is not a value of this
@@ -5470,6 +5641,9 @@ private:
         return it->second.flop.create_driver_pin(0);
       }
       return std::nullopt;
+    }
+    if (var.starts_with(kPvlPrefix)) {
+      return en_const(true);  // an absent payload shadow is valid
     }
     if (var.starts_with(kVldPrefix)) {
       Pin all;
@@ -11582,6 +11756,18 @@ private:
             } else {
               valid = valid_of_name(xname);
             }
+            // Cleanup round, item 10: the payload of a `fluid mut` request
+            // commits here, while the request is valid (a commit point of the
+            // invalid-read check; the hardware is unchanged).
+            if (vld_check_on_ && is_fluid_mut(plain)) {
+              if (const auto pv = payload_valid_of(xname);
+                  !pv.is_invalid() && !(pv.is_const() && livehd::graph_util::const_of(pv).is_known_true())) {
+                vld_checks_.push_back(Valid_check{nid,
+                                                  valid.is_invalid() ? Pin{} : nonzero1(valid),
+                                                  pv,
+                                                  std::format("payload of the fluid request `{}`", plain)});
+              }
+            }
             const Fluid_arg fa{valid, retry};
             fluid_arg_by_name_.insert_or_assign(fluid_plain(xname), fa);
             if (leaf_suffix.empty()) {
@@ -12250,6 +12436,17 @@ private:
     return clear_pin_;
   }
 
+  // 3f-fluid cleanup round: the unit's implicit clear when it has one (invalid otherwise), never
+  // reporting `clear-ambiguous`: for compiler-built glue (item 13) that only
+  // follows the clear when the unit has a single one.
+  [[nodiscard]] Pin implicit_clear_if_any() {
+    if (!clear_pin_valid_
+        && std::ranges::count_if(lnast_->io_meta().inputs, [](const Lnast_io_entry& e) { return is_clear_candidate(e); }) > 1) {
+      return Pin{};
+    }
+    return clear_sig();
+  }
+
   // A pin attribute written as a literal constant rather than a signal name.
   [[nodiscard]] static bool is_const_pin_text(std::string_view t) {
     if (t.empty()) {
@@ -12263,7 +12460,9 @@ private:
   // Clear/Bool), else the unit's clear. Invalid = never cleared.
   [[nodiscard]] Pin state_clear(std::string_view clear_pin_name, bool is_const, std::string_view what, const Lnast_nid& at) {
     if (clear_pin_name.empty()) {
-      return clear_sig();
+      auto c = clear_sig();
+      note_state_clear(c);
+      return c;
     }
     if (is_const) {
       const auto cv = Dlop::from_pyrope(clear_pin_name);
@@ -12286,7 +12485,18 @@ private:
                  lnast_->get_top_module_name());
       return Pin{};
     }
-    return nonzero1(p);
+    auto c = nonzero1(p);
+    note_state_clear(c);
+    return c;
+  }
+
+  // Cleanup round, item 13: every clear that reaches some state of this unit
+  // (once per signal). An inferred fluid body aborts while any is high (the
+  // desugar's `wire ___flclrab`, driven in finalize_wires).
+  void note_state_clear(const Pin& c) {
+    if (!c.is_invalid() && std::ranges::find(state_clears_, c) == state_clears_.end()) {
+      state_clears_.push_back(c);
+    }
   }
 
   // Every clear is routed through one marker cell per clear signal whose
@@ -14799,6 +15009,9 @@ private:
     if (var.starts_with(kVldPrefix)) {
       return arm_local(var.substr(kVldPrefix.size()), lo, hi);  // a valid shadow lives and dies with its variable
     }
+    if (var.starts_with(kPvlPrefix)) {
+      return arm_local(var.substr(kPvlPrefix.size()), lo, hi);
+    }
     // A shadow key (\x01din:/\x01en:) is no reference; a dotted name may be
     // read through a field path; state, arrays and memories are read by name
     // after the walk (finalize_regs/wires/mems, output_array_mems_).
@@ -15818,6 +16031,7 @@ private:
   bool                                                                            clear_minted_ = false;
   Pin                                                                             clear_pin_;
   bool                                                                            clear_pin_valid_ = false;
+  std::vector<Pin> state_clears_;  // item 13: the clears that reach some state of this unit (note_state_clear)
   // ── 3f-fluid E: the fluid handshake ─────────────────────────────────────────
   // fluid_out_drv_: the driver of each minted handshake OUTPUT of this fluid
   // unit (`<out>_valid`, `<in>_retry`), set by the desugared body's
@@ -16047,7 +16261,46 @@ private:
         return &fluid_res_[it->second];
       }
     }
-    return nullptr;
+    // A tuple bound from ONE output of a fluid call (`fluid (r=resp) = f(a)`
+    // with a tuple `resp`: `r` is the record of the output's leaves): it
+    // answers to that output when every leaf is a pin of it (cleanup round,
+    // item 11). A record that mixes outputs (or plain values) is not a token.
+    if (fluid_res_by_pin_.empty()) {
+      return nullptr;
+    }
+    const auto rit = tuple_recs_.find(std::string(name));
+    if (rit == tuple_recs_.end()) {
+      return nullptr;
+    }
+    std::optional<size_t> idx;
+    bool                  ok   = true;
+    const auto            leaf = [&](const Lnast_nid& e) {
+      if (!ok) {
+        return;
+      }
+      if (!Lnast_ntype::is_ref(lnast_->get_type(e))) {
+        ok = false;
+        return;
+      }
+      const auto* r = fluid_result_of(lnast_->get_name(e));
+      if (r == nullptr) {
+        ok = false;
+        return;
+      }
+      const auto i = static_cast<size_t>(r - fluid_res_.data());
+      if (idx && *idx != i) {
+        ok = false;
+        return;
+      }
+      idx = i;
+    };
+    for (const auto& e : rit->second.elems) {
+      leaf(e);
+    }
+    for (const auto& [k, e] : rit->second.named) {
+      leaf(e);
+    }
+    return ok && idx ? &fluid_res_[*idx] : nullptr;
   }
   [[nodiscard]] Fluid_result* fluid_result_of(std::string_view name) {
     return const_cast<Fluid_result*>(std::as_const(*this).fluid_result_of(name));
@@ -16063,7 +16316,10 @@ private:
     }
     return nullptr;
   }
-  [[nodiscard]] Pin fluid_value_pin(const Lnast_nid& val_n) {
+  // A value as a Bool: an absent value is true, a constant folds (`nil` and
+  // an invalid constant are false), anything else is "nonzero". Shared by the
+  // handshake writes, `x.[valid] = c` and the `and`/`or` valid fold.
+  [[nodiscard]] Pin bool_value_of(const Lnast_nid& val_n) {
     if (val_n.is_invalid()) {
       return en_const(true);
     }
@@ -16134,7 +16390,7 @@ private:
                       std::format("the fluid input `{}` is handed to a fluid call, so this stage may not also answer its retry", r),
                       "a token has one consumer: read it in the stage, or pass it to one fluid call");
       }
-      fluid_out_drv_.insert_or_assign(r + "_retry", fluid_value_pin(val_n));
+      fluid_out_drv_.insert_or_assign(r + "_retry", bool_value_of(val_n));
       return;
     }
     if (lnast_->is_fluid() && is_fluid_side_input(target)) {
@@ -16150,7 +16406,7 @@ private:
                       std::format("`{}.[retry]` is bound twice", fluid_plain(target)),
                       "compute the back pressure in one expression and write it once");
       }
-      res->retry_drv = fluid_value_pin(val_n);
+      res->retry_drv = bool_value_of(val_n);
       res->retry_set = true;
       res->retry_sink.connect_driver(res->retry_drv);
       return;
@@ -16192,6 +16448,8 @@ private:
       const auto it = fluid_out_drv_.find(nm);
       sink.connect_driver(it != fluid_out_drv_.end() ? it->second : en_const(dflt));
     };
+    // A clear that reaches the body's state aborts the stage in the desugared
+    // body (`___flclrab`, cleanup round item 13): no glue here.
     for (const auto& r : roots.in) {
       drive(r + "_retry", true);
     }
@@ -16235,11 +16493,28 @@ private:
           }
           if (const auto callee = resolve_callee_lnast(name, *registry_, lnast_->get_top_module_name());
               callee && callee->is_fluid()) {
+            // Only an argument that binds a DATA port of the callee carries a
+            // token (cleanup round, item 9): a `clear=`, `clock=` or `reset=`
+            // argument (any Clock/Reset/Clear port) is a side signal, so its
+            // source never joins the valid demand (it got a valid flop).
+            const auto  froots = fluid_roots(*callee);
+            const auto& cins   = callee->io_meta().inputs;
+            size_t      pos    = 0;
             for (auto a = lnast_->get_sibling_next(cn); !a.is_invalid(); a = lnast_->get_sibling_next(a)) {
-              auto v = a;
+              auto        v = a;
+              std::string pname;
               if (Lnast_ntype::is_store(lnast_->get_type(a))) {
                 const auto k = lnast_->get_first_child(a);
                 v            = k.is_invalid() ? k : lnast_->get_sibling_next(k);
+                if (!k.is_invalid()) {
+                  pname = std::string(canon_io_name(lnast_->get_name(k)));
+                }
+              } else if (pos < cins.size()) {
+                pname = std::string(canon_io_name(cins[pos++].name));
+              }
+              const auto proot = std::string_view{pname}.substr(0, pname.find('.'));
+              if (std::ranges::find(froots.in, proot) == froots.in.end()) {
+                continue;  // a side signal, an instance name marker, or an unknown port (reported by the call)
               }
               if (!v.is_invalid() && Lnast_ntype::is_ref(lnast_->get_type(v))
                   && !staged.contains(fluid_plain(lnast_->get_name(v)))) {

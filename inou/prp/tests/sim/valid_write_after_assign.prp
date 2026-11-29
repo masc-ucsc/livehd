@@ -1,0 +1,53 @@
+/*
+:name: valid_write_after_assign
+:type: simulation
+*/
+// 3f-fluid cleanup round: `x.[valid] = c` after an unconditional `x = d`
+// changes the valid of the value x now holds. The SSA pass used to leave the
+// attr_set on the declaration's version, so the write vanished: a plain mut
+// read the assignment's valid, and a `fluid mut` request was valid every
+// cycle (docs 06d: the explicit override wins in program order).
+fluid finc(req:U8) -> (resp:U9) {
+  resp = req + 1
+}
+
+pub mod valid_write_after_assign(have:Bool, ok:Bool, d:U8) -> (v:Bool@[0], o:U8@[0], fv:Bool@[0], cv:Bool@[0], tv:Bool@[0]) {
+  mut a:U8 = nil
+  a = d
+  a.[valid] = have
+  v = a.[valid]
+  o = if a.[valid] { a } else { 0 }
+
+  fluid mut r:U8 = nil
+  r = d
+  r.[valid] = have
+  fluid s = finc(req=r)
+  fv = s.[valid]
+
+  mut c:U8 = nil
+  c = d
+  if ok {
+    c.[valid] = false
+  }
+  cv = c.[valid]
+
+  mut t:(x:U8, y:U8) = (x=0, y=0)
+  t = (x=d, y=d)
+  t.[valid] = have
+  tv = t.[valid]
+}
+
+test valid_write_after_assign.t {
+  mut dut = valid_write_after_assign
+  tick 8 {
+    dut.have = clock#[0] == 1
+    dut.ok   = clock#[1] == 1
+    dut.d    = 3
+    step
+    assert(dut.v == dut.have, "a plain mut takes the override")
+    assert(dut.o == (if dut.have { 3 } else { 0 }), "the guarded read")
+    assert(dut.fv == dut.have, "a fluid mut request takes the override")
+    assert(dut.cv == (not dut.ok), "a conditional override")
+    assert(dut.tv == dut.have, "a whole-tuple override")
+  }
+}

@@ -1869,8 +1869,9 @@ void Prp2lnast::check_wire_scope(const Lnast_nid& node) const {
           continue;
         }
         // 3f-fluid F: the fluid desugar's `wire ___flrst:Bool` is the unit's
-        // reset, which upass.tolg drives (finalize_wires).
-        if (wname.starts_with("___flrst")) {
+        // reset, which upass.tolg drives (finalize_wires); `wire ___flclr:Bool`
+        // (cleanup round, item 13) is the clear that empties a fluid stage.
+        if (wname.starts_with("___flrst") || wname.starts_with("___flclr")) {
           continue;
         }
         const auto dit     = driver_count.find(wname);

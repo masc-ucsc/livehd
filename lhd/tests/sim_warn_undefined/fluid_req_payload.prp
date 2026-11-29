@@ -1,0 +1,26 @@
+// 3f-fluid cleanup round (item 10): the valid of a `fluid mut` request is the
+// path condition of its assignment; its payload commits where the fluid call
+// takes it. Here the request is valid every cycle while its payload `p` is
+// nil on cycle 3: `lhd sim` reports one invalid read at the call and fails.
+fluid finc(req:U8) -> (resp:U9) {
+  resp = req + 1
+}
+
+pub mod fluid_req_payload(have:Bool, ok:Bool, d:U8) -> (got:U9@[0]) {
+  mut p:U8 = nil
+  if ok { p = d }
+  fluid mut a:U8 = nil
+  if have { a = p }
+  fluid s = finc(a)
+  got = if s.[valid] { s } else { 0 }
+}
+
+test fluid_req_payload.payload_drops {
+  mut dut = fluid_req_payload
+  tick 6 {
+    dut.have = true
+    dut.ok   = clock != 3
+    dut.d    = 2
+    step
+  }
+}

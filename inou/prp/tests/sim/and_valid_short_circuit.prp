@@ -1,0 +1,38 @@
+/*
+:name: and_valid_short_circuit
+:type: simulation
+*/
+// 3f-fluid cleanup round (item 12): `and`, `or` and if-expressions
+// short-circuit validity, left to right. `a and b` is valid when a is valid
+// and false, or when both are valid (valid(a) and (!a or valid(b))); `a or b`
+// when a is valid and true, or both are valid. An if-expression takes the valid
+// of the arm it selects. So `done and (s.resp != d)` never reads the payload of
+// an absent response: before, its valid needed both operands and the output
+// was an invalid read in every cycle without a response.
+fluid f(req:U8) -> (resp:U8) {
+  resp = req
+}
+
+pub mod and_valid_short_circuit(have:Bool, d:U8) -> (wrong:Bool@[0], idle:Bool@[0], wrong3:Bool@[0], pick:U8@[0]) {
+  fluid mut a:U8 = nil
+  if have { a = d }
+  fluid s = f(a)
+  const done = s.[valid]
+  wrong  = done and (s.resp != d)            // the payload only where done
+  idle   = not done or (s.resp == d)         // `or`: the payload only where !done is false
+  wrong3 = have and done and (s.resp != d)   // a chain folds from the right
+  pick   = if done { s.resp } else { 0 }     // the taken arm's valid
+}
+
+test and_valid_short_circuit.run {
+  mut dut = and_valid_short_circuit
+  tick 8 {
+    dut.have = clock#[0] == 1
+    dut.d    = clock
+    step
+    assert(!dut.wrong, "payload")
+    assert(dut.idle, "idle or matching")
+    assert(!dut.wrong3, "chain")
+    assert(dut.pick == (if clock#[0] == 1 { clock } else { 0 }), "pick")
+  }
+}

@@ -1,0 +1,77 @@
+/*
+:name: clear_drops_taken_token
+:type: simulation
+*/
+// 3f-fluid cleanup round (item 13): a clear in the cycle an idle inferred
+// fluid unit takes a token. The clear resets the empty register the stage would
+// load the token into, so before this change the token was lost while the
+// producer saw `req.[retry]` low (taken). A clear that reaches the state of an
+// inferred fluid body now aborts every stage of the body (every input retries,
+// no output is presented, nothing commits), and a fluid stage's flops retry
+// their input under the clear as under reset: the producer keeps the token and
+// presents it again after the clear (see also clear_aborts_fluid_stage).
+fluid slowinc(req:U8) -> (resp:U9) {
+  reg op:U8 = nil
+  if op.[valid] {
+    resp = op + 1
+    op   = nil
+  } else {
+    op = req
+  }
+}
+
+fluid sinc(req:U8) -> (resp:U9) {   // the same through a fluid stage
+  fluid stage[1] t = req
+  resp = t + 1
+}
+
+pub mod clear_drops_taken_token(have:Bool, d:U8, kill:Bool) -> (taken:Bool@[0], rv:Bool@[0], taken2:Bool@[0], rv2:Bool@[0]) {
+  fluid mut a:U8 = nil
+  if have { a = d }
+  fluid s = slowinc(a, clear=kill)
+  taken = have and not a.[retry]
+  rv    = s.[valid]
+
+  fluid mut b:U8 = nil
+  if have { b = d }
+  fluid s2 = sinc(b, clear=kill)
+  taken2 = have and not b.[retry]
+  rv2    = s2.[valid]
+}
+
+test clear_drops_taken_token.run {
+  mut dut = clear_drops_taken_token
+  mut took  = false
+  mut resp  = false
+  mut took2 = false
+  mut resp2 = false
+  tick 8 {
+    dut.reset = clock < 2
+    dut.have  = clock == 3
+    dut.kill  = clock == 3
+    dut.d     = 7
+    step
+    if clock == 3 and dut.taken { took = true }
+    if clock > 3 and dut.rv { resp = true }
+    if clock == 3 and dut.taken2 { took2 = true }
+    if clock > 3 and dut.rv2 { resp2 = true }
+  }
+  assert(not took, "a clear cycle retries the request")
+  assert(not took or resp, "a token the unit took is answered")
+  assert(not took2, "a clear cycle retries the request (fluid stage)")
+  assert(not took2 or resp2, "a token the fluid stage took is answered")
+}
+
+test clear_drops_taken_token.after {
+  mut dut = clear_drops_taken_token
+  mut got = 0
+  tick 10 {
+    dut.reset = clock < 2
+    dut.have  = clock >= 3 and got == 0
+    dut.kill  = clock == 3
+    dut.d     = 7
+    step
+    if dut.rv { got = 1 }
+  }
+  assert(got == 1, "held through the clear, then answered")
+}

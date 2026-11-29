@@ -1,0 +1,26 @@
+// 3f-fluid cleanup round (item 12): `and` short-circuits validity left to
+// right, so the operand that guards must come first. `(s.resp != d) and done`
+// reads the payload of an absent response whenever there is none (the valid
+// of its first operand is needed before `done` can hide it): one invalid read
+// at the output, and the test fails. `done and (s.resp != d)` passes
+// (inou/prp/tests/sim/and_valid_short_circuit).
+fluid f(req:U8) -> (resp:U8) {
+  resp = req
+}
+
+pub mod and_order(have:Bool, d:U8) -> (wrong:Bool@[0]) {
+  fluid mut a:U8 = nil
+  if have { a = d }
+  fluid s = f(a)
+  const done = s.[valid]
+  wrong = (s.resp != d) and done
+}
+
+test and_order.reversed {
+  mut dut = and_order
+  tick 6 {
+    dut.have = clock != 2
+    dut.d    = clock
+    step
+  }
+}

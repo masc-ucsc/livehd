@@ -2288,7 +2288,14 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       // reg/memory — never in rename_map) the rename is a no-op and the base
       // name is kept exactly as before. tuple_get/tuple_concat dsts (fresh
       // temps) and attr_get/attr_set entities stay verbatim.
-      const bool rename_target = Lnast_ntype::is_store(type) || Lnast_ntype::is_tuple_add(type);
+      // `x.[valid] = c` (attr_set(x, 'valid', c)) changes the valid of the
+      // value x holds NOW: after `x = d` it is x___ssa_1's, not the stale
+      // declaration version's (3f-fluid cleanup round: the write vanished, and
+      // `x.[valid]` read the assignment's valid).
+      const auto key_sub       = lnast->get_sibling_next(lnast->get_first_child(child));
+      const bool valid_set     = Lnast_ntype::is_attr_set(type) && !key_sub.is_invalid()
+                                 && Lnast_ntype::is_const(lnast->get_type(key_sub)) && lnast->get_name(key_sub) == "valid";
+      const bool rename_target = Lnast_ntype::is_store(type) || Lnast_ntype::is_tuple_add(type) || valid_set;
       bool       first         = true;
       for (auto sub : lnast->children(child)) {
         if (first) {

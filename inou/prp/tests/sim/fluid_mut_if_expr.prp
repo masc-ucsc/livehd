@@ -1,0 +1,47 @@
+/*
+:name: fluid_mut_if_expr
+:type: simulation
+*/
+// 3f-fluid cleanup round (item 10): an if expression stored whole into a
+// `fluid mut` request is its statement form: `a = if ok { d } else { nil }`
+// is `if ok { a = d } else { a = nil }`, so the `nil` arm empties the request
+// (valid = ok) instead of making a valid request with an invalid payload (a
+// run-time invalid read). A nested expression and a token arm follow the same
+// rule.
+fluid finc(req:U8) -> (resp:U9) {
+  resp = req + 1
+}
+
+pub mod fluid_mut_if_expr(have:Bool, ok:Bool, d:U8) -> (av:Bool@[0], got:U9@[0], bv:Bool@[0], got2:U9@[0], cv:Bool@[0]) {
+  fluid mut a:U8 = nil
+  a = if ok { d } else { nil }
+  av = a.[valid]
+  fluid s = finc(a)
+  got = if s.[valid] { s } else { 0 }
+
+  fluid mut b:U8 = nil
+  b = if ok { if have { d } else { nil } } else { nil }
+  bv = b.[valid]
+  fluid s2 = finc(b)
+  got2 = if s2.[valid] { s2 } else { 0 }
+
+  fluid mut t:U8 = nil
+  if have { t = d }
+  fluid mut c:U8 = if ok { t } else { nil }
+  cv = c.[valid]
+}
+
+test fluid_mut_if_expr.t {
+  mut dut = fluid_mut_if_expr
+  tick 8 {
+    dut.have = clock#[0] == 1
+    dut.ok   = clock#[1] == 1
+    dut.d    = 2
+    step
+    assert(dut.av == dut.ok, "a nil arm empties the request")
+    assert(dut.got == (if dut.ok { 3 } else { 0 }), "the callee sees the request")
+    assert(dut.bv == (dut.ok and dut.have), "a nested expression")
+    assert(dut.got2 == (if dut.ok and dut.have { 3 } else { 0 }), "the nested request")
+    assert(dut.cv == (dut.ok and dut.have), "a token arm moves its valid")
+  }
+}

@@ -13,24 +13,28 @@
 # counts the residual checks (`pass.lnast_sim ... invalid_checks:N`).
 #
 # Usage: sim_warn_undefined_test.sh [<case>]
-#   case: div | mem | vmem | invalid | pipe    (default: all five)
+#   case: div | mem | vmem | invalid | pipe | fluidreq    (default: all six)
 #
 # 3f-fluid G (R7): a pipe token that its fluid stage may leave unread is
 # checked the same way where the compiler cannot prove it (`pipe`).
+#
+# 3f-fluid cleanup round: the payload of a `fluid mut` request commits where
+# the fluid call takes it, while the request is valid, and `and` short-circuits
+# validity left to right (`fluidreq`).
 # Each bazel target (sim_warn_undefined_<case>, grouped by the sim_warn_undefined_test suite) runs one case.
 set -euo pipefail
 
 LHD="${LHD:-lhd/lhd}"
 [ -x "$LHD" ] || LHD="./bazel-bin/lhd/lhd"
 D=lhd/tests/sim_warn_undefined
-cases="${1:-div mem vmem invalid pipe}"
+cases="${1:-div mem vmem invalid pipe fluidreq}"
 W=$(mktemp -d "${TEST_TMPDIR:-/tmp}/simwarn.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 has_case() { [[ " $cases " == *" $1 "* ]]; }
 
 for c in $cases; do
-  case "$c" in div | mem | vmem | invalid | pipe) ;; *) fail "unknown case '$c' (div|mem|vmem|invalid|pipe)" ;; esac
+  case "$c" in div | mem | vmem | invalid | pipe | fluidreq) ;; *) fail "unknown case '$c' (div|mem|vmem|invalid|pipe|fluidreq)" ;; esac
 done
 
 if has_case div; then
@@ -134,6 +138,35 @@ be=sim
     "$LHD" sim "$W/fp_optout.prp" --workdir "$W/fq$be" >"$W/fq$be.out" 2>"$W/fq$be.err" ||
       { cat "$W/fq$be.err" "$W/fq$be.out"; fail "$be: validcheck=false must drop the lost-token check"; }
     grep -q 'invalid_checks:0' "$W/fq$be.out" || { cat "$W/fq$be.out"; fail "$be: validcheck=false still carries a check"; }
+  fi
+  if has_case fluidreq; then
+    # A request valid while its payload is nil: one error at the call.
+    if "$LHD" sim "$D/fluid_req_payload.prp" --workdir "$W/fr$be" >"$W/fr$be.out" 2>"$W/fr$be.err"; then
+      cat "$W/fr$be.err"; fail "$be: fluid_req_payload.prp must fail (an invalid payload of a valid request)"
+    fi
+    grep 'lhd sim: error:' "$W/fr$be.err" >"$W/fr$be.e" || true
+    [ "$(wc -l <"$W/fr$be.e")" -eq 1 ] || { cat "$W/fr$be.err"; fail "$be: expected 1 invalid-payload error (one per site)"; }
+    grep -q 'invalid read (payload of the fluid request .a.) at .*fluid_req_payload.prp:14 (cycle 3)' "$W/fr$be.e" ||
+      { cat "$W/fr$be.e"; fail "$be: invalid-payload site"; }
+    grep -q 'fluid_req_payload.payload_drops (fail)' "$W/fr$be.out" || { cat "$W/fr$be.out"; fail "$be: the test must be reported failing"; }
+    # An unconditional `a = p` (and `fluid mut b = p`) makes the request valid
+    # and commits its payload at the call, whatever order the marker lands in.
+    if "$LHD" sim "$D/fluid_req_payload_uncond.prp" --workdir "$W/fu$be" >"$W/fu$be.out" 2>"$W/fu$be.err"; then
+      cat "$W/fu$be.err"; fail "$be: fluid_req_payload_uncond.prp must fail (an invalid payload of a valid request)"
+    fi
+    grep 'lhd sim: error:' "$W/fu$be.err" >"$W/fu$be.e" || true
+    [ "$(wc -l <"$W/fu$be.e")" -eq 2 ] || { cat "$W/fu$be.err"; fail "$be: expected 2 invalid-payload errors (one per call)"; }
+    grep -q 'invalid read (payload of the fluid request .a.) at .*fluid_req_payload_uncond.prp:16 (cycle 3)' "$W/fu$be.e" ||
+      { cat "$W/fu$be.e"; fail "$be: unconditional request site"; }
+    grep -q 'invalid read (payload of the fluid request .b.) at .*fluid_req_payload_uncond.prp:19 (cycle 3)' "$W/fu$be.e" ||
+      { cat "$W/fu$be.e"; fail "$be: declared request site"; }
+    # The guard operand of `and` comes first: the reversed order reads the
+    # payload of an absent response.
+    if "$LHD" sim "$D/and_order.prp" --workdir "$W/ao$be" >"$W/ao$be.out" 2>"$W/ao$be.err"; then
+      cat "$W/ao$be.err"; fail "$be: and_order.prp must fail (the payload is read before its guard)"
+    fi
+    grep -q 'invalid read (output .wrong.) at .*and_order.prp:16 (cycle 2)' "$W/ao$be.err" ||
+      { cat "$W/ao$be.err"; fail "$be: reversed-and site"; }
   fi
   echo "($cases) - success"
 }
