@@ -360,6 +360,17 @@ bool Hoister::run() {
     }
     io->set_unsign(name, unsign);
     auto new_in = body_.graph->get_input_pin(name);
+    // The body reads the port through its input PIN: stamp the width and sign there too, as every other graph
+    // input carries them. A pin with no bits makes the writers fall back to a scalar or guess a width (the
+    // Verilog concat lane code padded a 2-bit hoisted field to 3 bits and shifted every packed field above it).
+    if (bits > 0) {
+      gu::set_bits(new_in, bits);
+    }
+    if (unsign) {
+      gu::set_unsign(new_in);
+    } else {
+      gu::set_sign(new_in);
+    }
 
     for (size_t i = 0; i < body_.instances.size(); ++i) {
       const auto& inst  = body_.instances[i];

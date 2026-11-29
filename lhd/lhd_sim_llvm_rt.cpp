@@ -780,6 +780,10 @@ struct Rt_ctx : prp_tb::Rt {
   std::vector<const Dut*>                       inst_duts;  // per instance of the running test
   std::vector<size_t>                           inst_bases;
   std::set<std::pair<std::string, std::string>> reported;
+  // Per instance, per Dut::undefined site: 1 once the site's (what, where) is in `reported`, so a site that keeps
+  // firing costs one byte test instead of building and looking up a string pair every flagged cycle. Only grows with
+  // `reported`; restore_checkpoint replaces `reported` and clears it.
+  std::vector<std::vector<uint8_t>>             inst_seen;
   size_t                                        undefined_errors = 0;  // fatal sites hit (3f-fluid C): each fails the test
 };
 
@@ -1013,6 +1017,9 @@ bool restore_checkpoint(Rt_ctx& rt, const Checkpoint& ck, std::vector<uint64_t>&
     rt.undefined_errors = ck.undefined_errors;
     rt.reported.clear();
     rt.reported.insert(ck.reported.begin(), ck.reported.end());
+    for (auto& seen : rt.inst_seen) {
+      std::fill(seen.begin(), seen.end(), uint8_t{0});
+    }
   }
   rt.pool = ck.pool;
   rt.interned.clear();
@@ -1424,12 +1431,21 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
   auto*       rt  = static_cast<Rt_ctx*>(base);
   const auto& d   = *rt->inst_duts[inst];
   uint64_t*   st  = state + rt->inst_bases[inst];
-  for (const auto& u : d.undefined) {
+  auto*       seen
+      = inst < rt->inst_seen.size() && rt->inst_seen[inst].size() == d.undefined.size() ? rt->inst_seen[inst].data() : nullptr;
+  for (size_t k = 0; k < d.undefined.size(); ++k) {
+    const auto& u = d.undefined[k];
     if (st[u.word] == 0) {
       continue;
     }
     st[u.word] = 0;
-    if (!rt->warn_undefined || !rt->reported.insert({u.what, u.where}).second) {
+    if (!rt->warn_undefined || (seen != nullptr && seen[k] != 0)) {
+      continue;
+    }
+    if (seen != nullptr) {
+      seen[k] = 1;  // its pair is in `reported` after the insert below, whether new or not
+    }
+    if (!rt->reported.insert({u.what, u.where}).second) {
       continue;
     }
     char when[40] = "";
@@ -2412,6 +2428,7 @@ int main(int argc, char** argv) {
           for (const auto& in : t["instances"].GetArray()) {
             rt.inst_duts.push_back(&duts.at(in["stem"].GetString()));
             rt.inst_bases.push_back(in["base"].GetUint64());
+            rt.inst_seen.emplace_back(rt.inst_duts.back()->undefined.size(), uint8_t{0});
           }
           rt.sites = &sites;
           rt.file  = man["file"].GetString();

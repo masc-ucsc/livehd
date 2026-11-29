@@ -133,6 +133,10 @@ TEST(LoopHoist, InvariantConeMovesToEveryParentOnce) {
   // The body's And now reads the new input where the Not used to be.
   auto hoisted_in = f.body->get_input_pin("__hoist0");
   ASSERT_FALSE(hoisted_in.is_invalid());
+  // The body reads the input PIN: it carries the width and sign too, not only the declaration (a pin with no bits
+  // padded a packed lane in the Verilog writer; an unsigned pin for a signed value zero-extended a sext mask).
+  EXPECT_EQ(gu::bits_of(hoisted_in), 8);
+  EXPECT_TRUE(gu::is_unsign(hoisted_in));
   bool feeds_and = false;
   for (const auto& e : hoisted_in.out_edges()) {
     feeds_and |= gu::type_op_of(e.sink.get_master_node()) == Ntype_op::And;
@@ -283,4 +287,25 @@ TEST(LoopHoist, PartialScopeHoistsUnlessAnOutsideGraphInstantiatesTheBody) {
     EXPECT_EQ(stats.hoisted_values, 0u) << "a body outside the scope is never rewritten";
     EXPECT_EQ(count_op(f.body, Ntype_op::Not), 1u);
   }
+}
+
+// A SIGNED invariant (lhdsuite mixed_soc: the sext mask of an outer-loop compare) keeps its sign on the new input pin,
+// not only on the port declaration: the body reads the pin, and an unsigned pin zero-extended the mask in the Verilog
+// AND (`__hoist2 & wide` kept bit 0 of the update only).
+TEST(LoopHoist, HoistedInputPinKeepsTheSign) {
+  auto f = make("signed", false);
+  for (auto node : f.body->body().nodes()) {
+    if (gu::type_op_of(node) == Ntype_op::Not) {
+      gu::set_sign(node.create_driver_pin(0));
+    }
+  }
+  const auto stats = livehd::cprop::hoist_loop_invariants({f.parent, f.body});
+  ASSERT_EQ(stats.hoisted_values, 1u);
+  const auto& added = f.body->get_io()->get_input_pin_decls().back();
+  EXPECT_EQ(added.name, "__hoist0");
+  EXPECT_FALSE(added.unsign);
+  auto hoisted_in = f.body->get_input_pin("__hoist0");
+  ASSERT_FALSE(hoisted_in.is_invalid());
+  EXPECT_EQ(gu::bits_of(hoisted_in), 8);
+  EXPECT_FALSE(gu::is_unsign(hoisted_in));
 }

@@ -1,0 +1,25 @@
+// lhdsuite boom4/mixed_soc Verilator find (2026-11-29): a typed tuple packed with #[..]
+// inside a rolled loop. Field r (U2) is an if-expression mixing the literal 2 and a 2-bit
+// slice; it is loop-invariant, so loop_hoist moves it out of the body as __hoist<k>. The
+// hoist stamped the width on the new port declaration only, not on its input pin, and the
+// Verilog concat lane code then read the lane as 1 bit and padded it to the 2-bit window
+// plus one ({1'b0,__hoist0}), shifting q and p up by one bit (o = 0xa5 instead of 0x55
+// for sel=1 x=1 a=1 v=0 t=0 p=5).
+type Uop<rb> = (a:U1, r:Unsigned(bits=rb), q:U1, p:U4)
+comb pack<rb=2>(uop:Uop<rb>) -> (bits:Unsigned(bits=6+rb)) {
+  bits = (uop.a, uop.r, uop.q, uop.p)#[..]
+}
+comb anyhit<n=4>(v:Unsigned(bits=n), t:U2) -> (hit:U1) {
+  hit = 0
+  for i in 0..<n {
+    if v#[i] != 0 and U2(i) == t { hit = 1 }
+  }
+}
+pub comb loop_hoist_packed_lane(sel:U1, x:U2, a:U1, v:U4, t:U2, p:U4) -> (o:U8) {
+  mut c:U8 = 0
+  for lane in 0..<1 {
+    const h = anyhit<n=4>(v=v, t=t)
+    c#[(lane*8)..+8] = pack<rb=2>(uop=(a=a#[lane], r=if sel#[lane] != 0 { 2 } else { x#[(lane*2)..+2] }, q=h, p=p#[(lane*4)..+4]))
+  }
+  o = c
+}

@@ -1,0 +1,17 @@
+// lhdsuite mixed_soc Verilator find (2026-11-29, gemmini Mesh16 Mesh.prp): inside the inner of two rolled
+// loops, `if row == 2 { acc = acc | ... }` tests only the OUTER index, so loop_hoist moves the select out of
+// the inner body as __hoist<k>: a 1-bit SIGNED mask (sext of the compare, -1 or 0) ANDed with the wide update.
+// The hoist marked the sign on the new port declaration only, not on its input pin, so the body read the mask
+// as unsigned: the Verilog AND zero-extended it (`__hoist2 & (wide)`) and kept only bit 0 of the update
+// (mixed_soc's mesh results were lost: acc=0).
+pub comb loop_hoist_signed_mask(a:U32) -> (o:U32) {
+  mut acc:U32 = 0
+  for row in 0..<3 {
+    for col in 0..<4 {
+      if row == 2 {
+        acc = acc | (a#[(col*8)..+8] << (col*8))
+      }
+    }
+  }
+  o = acc
+}

@@ -468,4 +468,60 @@ TEST(CgenVerilog, AsyncReadClockDoesNotSplitWriteDomain) {
   }
 }
 
+// A graph-IO pin without a `bits` attr is declared with its GraphIO width also
+// in procedural (non-structural) emission, and every reader that sizes an
+// operand by its declaration sees that width: a packed Concat lane exactly as
+// wide as the port is pasted bare (not padded as if the port were one bit),
+// and a Sext that keeps fewer bits than the port selects them first.
+TEST(CgenVerilog, AttrlessIoWidthInProceduralEmission) {
+  const std::string name = "procedural_attrless_io";
+  auto&             lib  = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto              io   = lib.create_io(name);
+  io->add_input("a", 1);
+  io->set_bits("a", 2);
+  io->set_unsign("a", true);
+  io->add_input("b", 2);
+  io->set_bits("b", 2);
+  io->set_unsign("b", true);
+  io->add_input("s", 3);
+  io->set_bits("s", 4);
+  io->add_output("joined", 4);
+  io->set_bits("joined", 4);
+  io->set_unsign("joined", true);
+  io->add_output("sx", 5);
+  io->set_bits("sx", 4);
+  io->add_output("nb", 6);
+  io->set_bits("nb", 2);
+  io->set_unsign("nb", true);
+  auto graph = io->create_graph();
+  // "a" and "s" keep no pin `bits` (only their GraphIO declaration); "b" has one.
+  gu::set_ubits(graph->get_input_pin("b"), 2);
+  auto concat = gu::create_typed_node(*graph, Ntype_op::Concat, 4);
+  graph->get_input_pin("a").connect_sink(gu::setup_sink_pid(concat, 0));
+  gu::create_const(*graph, *Dlop::create_integer(2)).connect_sink(gu::setup_sink_pid(concat, 1));
+  graph->get_input_pin("b").connect_sink(gu::setup_sink_pid(concat, 2));
+  gu::create_const(*graph, *Dlop::create_integer(2)).connect_sink(gu::setup_sink_pid(concat, 3));
+  gu::set_ubits(concat.create_driver_pin(0), 4);
+  concat.create_driver_pin(0).connect_sink(graph->get_output_pin("joined"));
+  auto sx = gu::create_typed_node(*graph, Ntype_op::Sext, 4);
+  graph->get_input_pin("s").connect_sink(gu::setup_sink_pid(sx, 0));
+  gu::create_const(*graph, *Dlop::create_integer(2)).connect_sink(gu::setup_sink_pid(sx, 1));
+  gu::set_sbits(sx.create_driver_pin(0), 4);
+  sx.create_driver_pin(0).connect_sink(graph->get_output_pin("sx"));
+  // A Not is not wiring, so the module is emitted procedurally.
+  auto inv = gu::create_typed_node(*graph, Ntype_op::Not);
+  graph->get_input_pin("b").connect_sink(gu::setup_sink_pid(inv, 0));
+  gu::set_ubits(inv.create_driver_pin(0), 2);
+  inv.create_driver_pin(0).connect_sink(graph->get_output_pin("nb"));
+  std::filesystem::create_directories(name);
+  Cgen_verilog{name}.do_from_graph(graph);
+  std::ifstream     input(name + "/" + name + ".v");
+  const std::string verilog{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+  ASSERT_NE(verilog.find("output reg"), std::string::npos) << verilog;  // procedural, not structural
+  EXPECT_NE(verilog.find("input [1:0] a"), std::string::npos) << verilog;
+  EXPECT_NE(verilog.find("{a,b}"), std::string::npos) << verilog;
+  EXPECT_EQ(verilog.find("'b0,a}"), std::string::npos) << verilog;
+  EXPECT_NE(verilog.find("$signed(s[1:0])"), std::string::npos) << verilog;
+}
+
 }  // namespace

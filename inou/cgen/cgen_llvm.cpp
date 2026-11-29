@@ -1513,9 +1513,28 @@ public:
   // group. A compare and a select per store was a third more code on a register-heavy design, and
   // hundreds of selects in one block is the instruction scheduler's quadratic case (boom: 1.6 s of
   // LLVM became 4.0 s, 34k cycles/s became 23k).
+  // Per dirty-mask group, the change terms of every store in it. They are OR-reduced as a balanced tree
+  // (or_tree): a running `acc | diff` per store made a left-deep chain as long as the stores sharing a
+  // group (tens of thousands in mixed_soc), and the `icmp ne acc, 0` on it sent LLVM's
+  // AggressiveInstCombine (optimizeShiftInOrChain recurses once per chained Or) past the 8 MB stack.
   struct Changes {
-    std::map<std::vector<std::pair<size_t, uint64_t>>, llvm::Value*> groups;
+    std::map<std::vector<std::pair<size_t, uint64_t>>, std::vector<llvm::Value*>> groups;
   };
+  // OR of `terms` (non-empty) as a balanced pairwise tree: depth log2(n), not n.
+  llvm::Value* or_tree(std::vector<llvm::Value*> terms) {
+    while (terms.size() > 1) {
+      std::vector<llvm::Value*> next;
+      next.reserve((terms.size() + 1) / 2);
+      for (size_t i = 0; i + 1 < terms.size(); i += 2) {
+        next.push_back(builder.CreateOr(terms[i], terms[i + 1]));
+      }
+      if (terms.size() % 2 != 0) {
+        next.push_back(terms.back());
+      }
+      terms = std::move(next);
+    }
+    return terms.front();
+  }
   llvm::Value* spill_ptr(size_t word, int byte) {
     return builder.CreateConstInBoundsGEP1_64(builder.getInt8Ty(), inputs, word * sizeof(uint64_t) + static_cast<unsigned>(byte));
   }
@@ -1574,27 +1593,19 @@ public:
                                builder.getIntNTy(width));
     llvm::Value* diff = width <= 64 ? builder.CreateXor(old, value) : builder.CreateICmpNE(old, value);
     diff              = builder.CreateZExt(diff, builder.getInt64Ty());
-    auto [it, inserted]
-        = changes.groups.try_emplace(std::vector<std::pair<size_t, uint64_t>>(by_word.begin(), by_word.end()), diff);
-    if (!inserted) {
-      it->second = builder.CreateOr(it->second, diff);
-    }
+    changes.groups[std::vector<std::pair<size_t, uint64_t>>(by_word.begin(), by_word.end())].push_back(diff);
   }
   // Sets the dirty bits of every group that saw a change. Call after the stores.
   void mark_changes(const Changes& changes) {
-    std::map<size_t, llvm::Value*> bits;  // dirty word -> what to OR in
-    for (const auto& [masks, acc] : changes.groups) {
-      auto* different = builder.CreateICmpNE(acc, builder.getInt64(0));
+    std::map<size_t, std::vector<llvm::Value*>> bits;  // dirty word -> what to OR in
+    for (const auto& [masks, terms] : changes.groups) {
+      auto* different = builder.CreateICmpNE(or_tree(terms), builder.getInt64(0));
       for (const auto& [word, mask] : masks) {
-        auto* set           = builder.CreateSelect(different, builder.getInt64(mask), builder.getInt64(0));
-        auto [it, inserted] = bits.try_emplace(word, set);
-        if (!inserted) {
-          it->second = builder.CreateOr(it->second, set);
-        }
+        bits[word].push_back(builder.CreateSelect(different, builder.getInt64(mask), builder.getInt64(0)));
       }
     }
-    for (const auto& [word, set] : bits) {
-      or_state_word(word, set);
+    for (const auto& [word, sets] : bits) {
+      or_state_word(word, or_tree(sets));
     }
   }
   // OR the masks in while `different` (an i1) holds.

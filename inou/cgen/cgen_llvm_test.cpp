@@ -2,6 +2,7 @@
 
 #include "cgen_llvm.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <filesystem>
@@ -9,6 +10,7 @@
 #include <functional>
 #include <string>
 #include <system_error>
+#include <unordered_map>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -2773,4 +2775,65 @@ TEST(CgenLlvm, HotmuxOverlapAndMuxSelectorPastTheArmsNeverTrap) {
   }
   std::filesystem::remove(path);
   std::filesystem::remove(object);
+}
+
+TEST(CgenLlvm, StateChangeAccumulatorIsABalancedOrTree) {
+  if constexpr (std::endian::native != std::endian::little) {
+    return;
+  }
+  constexpr size_t n = 300;  // stores sharing one dirty group (the old chain: 299 deep; the tree: 9)
+  Cgen_llvm        kernel("change_tree", Cgen_llvm::State_layout{n + 1, {}});
+  std::string      error;
+
+  const auto dirty = std::vector<Cgen_llvm::Dirty_mask>(1, Cgen_llvm::Dirty_mask{.word = n, .mask = 1});
+  for (size_t i = 0; i < n; ++i) {
+    ASSERT_TRUE(kernel.add_state_output(i, i, kernel.constant(16, i + 1), dirty, error)) << error;
+  }
+  const auto bc = std::filesystem::temp_directory_path() / "livehd-change-tree.bc";
+  ASSERT_TRUE(kernel.write_bitcode(bc.string(), error)) << error;
+  auto buffer = llvm::MemoryBuffer::getFile(bc.string());
+  ASSERT_TRUE(buffer);
+  llvm::LLVMContext context;
+  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  ASSERT_TRUE(module);
+  const auto* function = (*module)->getFunction("change_tree");
+  ASSERT_NE(function, nullptr);
+  // Longest path of Or instructions (operand to user) anywhere in the function.
+  std::unordered_map<const llvm::Value*, size_t> depth;
+  size_t                                         deepest = 0;
+  for (const auto& block : *function) {
+    for (const auto& inst : block) {
+      if (inst.getOpcode() != llvm::Instruction::Or) {
+        continue;
+      }
+      size_t d = 1;
+      for (const auto& op : inst.operands()) {
+        if (const auto it = depth.find(op.get()); it != depth.end()) {
+          d = std::max(d, it->second + 1);
+        }
+      }
+      depth[&inst] = d;
+      deepest      = std::max(deepest, d);
+    }
+  }
+  EXPECT_LE(deepest, 2 * static_cast<size_t>(std::bit_width(n)) + 4);
+  std::filesystem::remove(bc);
+
+  const auto obj = std::filesystem::temp_directory_path() / "livehd-change-tree.o";
+  ASSERT_TRUE(kernel.write_object(obj.string(), error)) << error;
+  livehd::sim::Native_objects objects;
+  ASSERT_TRUE(objects.load(obj.string(), error)) << error;
+  auto fn = objects.lookup("change_tree", error);
+  ASSERT_NE(fn, nullptr) << error;
+  std::vector<uint64_t> state(n + 1, 0);
+  for (size_t i = 0; i < n; ++i) {
+    state[i] = i + 1;  // every store is a no-op: no change, no dirty bit
+  }
+  fn(state.data(), nullptr);
+  EXPECT_EQ(state[n], 0u);
+  state[n / 2] = 0;  // one store changes its word
+  fn(state.data(), nullptr);
+  EXPECT_EQ(state[n / 2], n / 2 + 1);
+  EXPECT_EQ(state[n], 1u);
+  std::filesystem::remove(obj);
 }

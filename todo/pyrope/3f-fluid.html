@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages), subtask G (pipe inside fluid, with side task P), subtask H (clock gating and simulation from tokens), the cleanup round CL, the finish round FIN (the fluid chapter's examples as fixtures, one valid chain per conditional pipe call; its internal-output change was withdrawn in review) and subtask VP (the valid across call ports, then internal outputs are not commit points) landed 2026-11-28; the pending subtasks I and J are not implemented. The Pyrope reference was updated the same
+not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages), subtask G (pipe inside fluid, with side task P), subtask H (clock gating and simulation from tokens), the cleanup round CL, the finish round FIN (the fluid chapter's examples as fixtures, one valid chain per conditional pipe call; its internal-output change was withdrawn in review) and subtask VP (the valid across call ports, then internal outputs are not commit points) landed 2026-11-28, and subtask VF (Verilog emission and simulation runtime fixes found by the Verilator baselines) on 2026-11-29; the pending subtasks I and J are not implemented. The Pyrope reference was updated the same
 day; its TBD marks now remain only on rules that are not implemented as written (listed in FIN below). Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -90,7 +90,9 @@ input, or an explicit <code>clear=</code> at a call), never upward like reset.</
 <tr><td>Q3</td><td>Clear on <code>async=true</code> (2026-11-28)</td><td>Clear is synchronous, also on an
 <code>async=true</code> register.</td></tr>
 <tr><td>Q4</td><td>Residual invalid-read check (2026-11-28)</td><td>A simulation ERROR that fails the test, reported once
-per site. Opt-out is the lambda attribute <code>validcheck=false</code>; Verilog-origin units skip the check.</td></tr>
+per site. Opt-out is the lambda attribute <code>validcheck=false</code>; Verilog-origin units skip the check.
+(As implemented in C and documented in 04-variables, the run-wide <code>--set sim.warn_undefined=false</code> also silences
+it; lhdsuite runs past the pre-existing <code>FastTageBase</code> invalid reads depend on that.)</td></tr>
 <tr><td>Q5</td><td>Invalid write into a reset register (2026-11-28)</td><td>A compile error only when provable.</td></tr>
 <tr><td>Q6</td><td>Fluid stage realisation (2026-11-28)</td><td>Decompose into ordinary Flops following
 <code>../fluid/examples/rtl/fflop.v</code> (no Fflop cell lowering). The attribute is spelled <code>retry</code>; the
@@ -166,6 +168,60 @@ valid or a register it owns holds a valid token.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>VF — Verilog emission fidelity and simulation runtime fixes from the Verilator baselines (2026-11-29).</strong>
+  The Verilator baselines regenerate the Verilog OUT OF THE PYROPE (<code>lhd compile --emit-dir verilog:</code>; the
+  Verilog checked in beside the lhdsuite trees matches only a small default configuration) and compare it with
+  <code>lhd sim</code> of the same Pyrope on the lhdsuite testbench pair. (1)+(2) <em>Hoisted loop inputs.</em>
+  <code>pass/cprop/loop_hoist.cpp</code> declared each new <code>__hoist&lt;k&gt;</code> body input with its width and sign on the GraphIO
+  declaration only; the input PIN the body reads had neither. Two Verilog miscompiles followed (pre-existing, not from
+  this plan): the concat lane code read the pin as 1 bit and padded a 2-bit field to its window plus one
+  (<code>{1'b0,__hoist0}</code>, shifting every packed field above it: boom4 and mixed_soc), and a signed hoisted value
+  (the <code>sext</code> mask of an outer-loop compare, gemmini <code>Mesh.prp</code> <code>if row == 15 { ob = ob | … }</code>) was read
+  as unsigned, so <code>__hoist2 &amp; wide</code> zero-extended the mask and kept bit 0 of every update (mixed_soc
+  <code>acc=0</code>). The second one is the "Gemmini/mesh" mismatch that remained after hand-patching the lanes. The hoist now
+  stamps <code>bits</code> and the sign on the pin, as <code>pass/color/color_reduce.cpp</code> already did for its pattern inputs;
+  and <code>Cgen_verilog::decl_bits_of</code> (<code>inou/cgen/cgen_verilog.cpp</code>) falls back to the declared port width
+  (<code>io_decl_bits_</code>) in both wiring modes, not only under structural wiring. Other passes that add graph inputs
+  (<code>color_reduce</code>, <code>loop_cleanup</code>, <code>specialize</code>, <code>liberty</code>) were checked: they stamp the pin or
+  copy whole declarations. Tests: p2v2p fixtures <code>inou/prp/tests/p2v2p/loop_hoist_packed_lane.prp</code> and
+  <code>loop_hoist_signed_mask.prp</code> (emitted Verilog LEC'd against the Pyrope; both REFUTED with the old binary), and
+  <code>LoopHoist.HoistedInputPinKeepsTheSign</code> plus pin assertions in <code>pass/cprop/loop_hoist_test.cpp</code>.
+  (3) <em><code>sim.warn_undefined</code> cost.</em> <code>undefined_cb</code> (<code>lhd/lhd_sim_llvm_rt.cpp</code>) built a
+  (what, where) string pair and probed the reported set on every flagged cycle, also for sites already reported. A per-instance,
+  per-site byte (<code>Rt_ctx::inst_seen</code>) now short-circuits that; it is set once the pair is in the set and cleared when
+  <code>restore_checkpoint</code> replaces the set, so output and the checkpointed <code>undefined_errors</code>/<code>reported</code> state
+  are unchanged. boom 100k cycles with 464 firing sites (the 2026-11-28 setup): 38.97 s with the check on before, 1.56 s
+  after (1.55 s with it off); the output is byte-identical. (4) <em>mixed_soc setup stack overflow.</em> The recursion is LLVM's
+  <code>optimizeShiftInOrChain</code> (AggressiveInstCombine, one frame per Or of a one-use chain under <code>icmp ne X, 0</code>), not
+  LiveHD's. The chain was <code>inou/cgen/cgen_llvm.cpp</code>'s per-dirty-group change accumulator (<code>note_change</code>: one
+  <code>acc | diff</code> per state store, left-deep). The terms are now kept per group and OR-reduced as a balanced tree
+  (<code>Impl::or_tree</code>, also for the per-word dirty sets of <code>mark_changes</code>); <code>lhd sim --setup-only</code> of
+  mixed_soc completes with the default 8 MB stack. Test: <code>CgenLlvm.StateChangeAccumulatorIsABalancedOrTree</code>
+  (Or depth stays logarithmic over 300 stores of one group; the dirty bit is still set only on a change).
+  <em>Baselines after the fixes</em> (Verilator 5.054 -O3, best of 5, 18 jobs; lhd sim with
+  <code>sim.warn_undefined=false</code> as Verilator does no such check):
+  <table>
+  <tr><th>design</th><th>cycles</th><th>Verilator exec</th><th>lhd_simrt exec</th><th>lhd/Verilator</th><th>checksum (both = lhdsuite oracle)</th></tr>
+  <tr><td>rocket (pyrope2)</td><td>500,000</td><td>178 ms</td><td>139 ms</td><td>0.78x</td><td>4760450083537923318</td></tr>
+  <tr><td>boom4</td><td>100,000</td><td>527 ms</td><td>648 ms</td><td>1.23x</td><td>6034797118373429972</td></tr>
+  <tr><td>mixed_soc</td><td>36,000</td><td>5,213 ms</td><td>7,045 ms</td><td>1.35x</td><td>6893873800832869613</td></tr>
+  </table>
+  Build side: Verilog emit 0.5 / 5.7 / 58.5 s, Verilator build (verilate + make) 1.7 / 5.0 / 66.1 s, <code>lhd sim --setup-only</code>
+  0.7 / 8.6 / 76.5 s (rocket / boom / mixed_soc; partly warm compile caches). With the fresh setups no invalid-read site fires, and
+  <code>sim.warn_undefined=true</code> costs nothing measurable (boom 0.78-0.81 s either way, mixed_soc 7.0-7.2 s). No Pyrope semantics
+  changed (no Semantic cleanups, no docs TBD affected).
+  <em>Review fixes.</em> (a) <code>sim.warn_undefined=false</code> also drops the Q4 invalid-read error, not only the warnings
+  (<code>undefined_cb</code> tests it before the fatal branch). That predates VF: C made it a second, run-wide opt-out beside
+  <code>validcheck=false</code>, documented in 04-variables and checked by <code>lhd/tests:sim_warn_undefined_invalid</code>/<code>_pipe</code>,
+  and the lhdsuite megaTapeout/fastTage runs rely on it, so it stays (now also noted in the Q4 row). Because the table above ran with it
+  off, the three setups were re-run with the check on (the lhdsuite default; best of 3, current <code>lhd_simrt</code>): rocket
+  (<code>invalid_checks:2</code>) 263 ms, boom (<code>invalid_checks:0</code>) 775 ms, mixed_soc (<code>invalid_checks:24</code>) 6,922 ms. Each
+  exits 0 with no <code>lhd sim: error</code> or warning line and the oracle checksum, and is within 1% of the off run (265 / 775 / 6,866 ms).
+  So no residual invalid read fires in any baseline. (b) <code>CgenVerilog.AttrlessIoWidthInProceduralEmission</code>
+  (<code>inou/cgen/cgen_verilog_test.cpp</code>) covers the <code>decl_bits_of</code> fallback in procedural emission: a port with only a
+  GraphIO width is pasted bare as a Concat lane of its own width (<code>{a,b}</code>, not padded as a 1-bit net), and a Sext that keeps 2 of
+  its 4 bits emits <code>$signed(s[1:0])</code>. All three assertions fail with the <code>structural_wiring_</code> gate restored.
+  (c) The new lines were clang-formatted (the test's dirty mask is a named local).</li>
 <li><strong>VP — The valid across call ports, then internal outputs are not commit points (2026-11-28).</strong>
   All in <code>upass/tolg/upass_tolg.cpp</code> unless noted. (1) <em>Cross-unit valid demand.</em> <code>valid_port_facts</code> reads one
   post-upass tree by a forward walk in program order (a name redeclared or rewritten starts over, an <code>if</code> merges its arms, a
