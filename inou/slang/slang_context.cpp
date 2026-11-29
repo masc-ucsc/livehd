@@ -14,9 +14,13 @@
 
 #include "diag.hpp"
 #include "iassert.hpp"
+#include "slang/ast/ASTVisitor.h"
+#include "slang/ast/expressions/CallExpression.h"
 #include "slang/ast/expressions/ConversionExpression.h"
 #include "slang/ast/expressions/OperatorExpressions.h"
 #include "slang/ast/symbols/CompilationUnitSymbols.h"
+#include "slang/ast/symbols/SubroutineSymbols.h"
+#include "slang/ast/symbols/VariableSymbols.h"
 #include "slang/ast/types/AllTypes.h"
 #include "slang_location.hpp"
 #include "str_tools.hpp"
@@ -469,6 +473,113 @@ std::string Slang_context::to_int_value(const std::string& v) {
 }
 
 // ── constant evaluation ──────────────────────────────────────────────────────
+
+namespace {
+// The scope `const` variables (is_scope_const_variable) a tree reads, with the
+// first read's range. follow_calls also walks the bodies of the user
+// functions/tasks it calls (their reads lower inline). A nested instance
+// contributes only its port connections: its body lowers on its own.
+struct Const_variable_refs : public slang::ast::ASTVisitor<Const_variable_refs, slang::ast::VisitFlags::AllGood> {
+  std::vector<std::pair<const slang::ast::ValueSymbol*, slang::SourceRange>> refs;
+  absl::flat_hash_set<const slang::ast::Symbol*>                             seen;
+  absl::flat_hash_set<const slang::ast::SubroutineSymbol*>                   subs;
+  bool                                                                       follow_calls = false;
+
+  void handle(const slang::ast::ValueExpressionBase& e) {
+    if (is_scope_const_variable(e.symbol) && seen.insert(&e.symbol).second) {
+      refs.emplace_back(&e.symbol, e.sourceRange);
+    }
+  }
+  void handle(const slang::ast::CallExpression& c) {
+    visitDefault(c);
+    if (follow_calls && !c.isSystemCall()) {
+      const auto* sub = std::get<0>(c.subroutine);
+      if (sub != nullptr && subs.insert(sub).second) {
+        sub->visit(*this);
+      }
+    }
+  }
+  void handle(const slang::ast::InstanceSymbol& inst) { inst.visitExprs(*this); }
+  void handle(const slang::ast::GenerateBlockSymbol& g) {
+    if (!g.isUninstantiated) {
+      visitDefault(g);
+    }
+  }
+};
+}  // namespace
+
+std::optional<slang::SVInt> Slang_context::const_variable_value(const slang::ast::Symbol& sym) {
+  if (!is_scope_const_variable(sym)) {
+    return std::nullopt;
+  }
+  if (auto it = const_var_cache_.find(&sym); it != const_var_cache_.end()) {
+    return it->second;
+  }
+  if (!const_var_visiting_.insert(&sym).second) {
+    return std::nullopt;  // a cyclic initializer (slang reports it)
+  }
+  auto fold = [&]() -> std::optional<slang::SVInt> {
+    const auto& var  = sym.as<slang::ast::VariableSymbol>();
+    const auto* init = var.getInitializer();
+    const auto& type = var.getType();
+    if (init == nullptr || !type.isIntegral()) {
+      return std::nullopt;
+    }
+    // slang's evaluator does not fold a const-variable read, so bind every
+    // such variable the initializer reads to its own (recursively folded)
+    // value first: `const T B = {A, 2'b01};`.
+    Const_variable_refs deps;
+    init->visit(deps);
+    slang::ast::EvalContext ctx(sym);
+    for (const auto& [dep, range] : deps.refs) {
+      auto dv = const_variable_value(*dep);
+      if (!dv) {
+        return std::nullopt;
+      }
+      ctx.createLocal(dep, slang::ConstantValue(*dv));
+    }
+    auto cv = init->eval(ctx);
+    if (cv.bad() || !cv.isInteger()) {
+      return std::nullopt;
+    }
+    auto conv = cv.convertToInt(type.getBitWidth(), type.isSigned(), type.isFourState());
+    if (!conv.isInteger()) {
+      return std::nullopt;
+    }
+    return conv.integer();
+  };
+  auto v = fold();
+  const_var_visiting_.erase(&sym);
+  const_var_cache_.insert_or_assign(&sym, v);
+  return v;
+}
+
+void Slang_context::bind_const_variables(const slang::ast::InstanceBodySymbol& body) {
+  // One walk per module. The bindings stay for the whole module (eval_ctx_ is
+  // per module), so tier-1 try_eval folds reads of them directly with no
+  // per-expression retry.
+  Const_variable_refs refs;
+  refs.follow_calls = true;
+  body.visit(refs);
+  for (const auto& [sym, range] : refs.refs) {
+    if (eval_ctx_->findLocal(sym) != nullptr) {
+      continue;
+    }
+    if (auto v = const_variable_value(*sym)) {
+      eval_ctx_->createLocal(sym, slang::ConstantValue(*v));
+      continue;
+    }
+    if (is_package_const_variable(*sym)) {
+      emit_unsupported(range,
+                       "package-const-not-folded",
+                       absl::StrCat("the package `const` variable `",
+                                    sym->name,
+                                    "` has no value the slang reader can fold (it would read as `?`)"),
+                       "only an integral `const` whose initializer is a constant expression of literals, parameters and other "
+                       "such constants folds (a constant function reading one does not); use a `localparam` instead");
+    }
+  }
+}
 
 std::optional<slang::ConstantValue> Slang_context::try_eval(const slang::ast::Expression& expr) {
   if (!eval_ctx_) {

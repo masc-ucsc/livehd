@@ -721,6 +721,15 @@ sh_test(
     data = ["//lhd"],
 )
 
+# Separate compilation against ln: closures (lhdsuite compile_pyrope_parallel):
+# a generic template re-exported by several ln: emissions loads once; two
+# different units with one name stay import-ambiguous.
+sh_test(
+    name = "prp-import-ln-shared-template",
+    srcs = ["tests/imports/ln_shared_template_test.sh"],
+    data = ["//lhd"],
+)
+
 # What a PLAIN `import("unit")` binds to when that same unit is ALSO supplied as
 # a pre-built IR input -- distinct from prp-import-lg above, which covers the
 # EXPLICIT `import("lg:name")` form. The contract:

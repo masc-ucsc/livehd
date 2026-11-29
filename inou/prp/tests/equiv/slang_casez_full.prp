@@ -1,0 +1,12 @@
+/*
+:name: slang_casez_full
+:type: equiv
+:verilog_top: slang_casez_full
+:pyrope_top: slang_casez_full
+*/
+// Independent model of slang_casez_full.v: a complete casez with no default is
+// a combinational priority encoder (inou/slang/tests/const_var_casez_oracle.sh
+// checks that the emitted Pyrope has no latch).
+pub comb slang_casez_full(d:U3) -> (y:U4) {
+  y = if (d & 4) != 0 { 1 } elif (d & 2) != 0 { 2 } elif d == 1 { 3 } else { 4 }
+}

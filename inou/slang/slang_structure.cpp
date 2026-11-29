@@ -2204,6 +2204,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
 
   body_ = body;
   eval_ctx_.emplace(body->asSymbol(), slang::ast::EvalFlags::CacheResults);
+  bind_const_variables(*body);
 
   builder_.lnast = std::make_shared<Lnast>(unit_name);
   builder_.lnast->set_lambda_kind("mod");

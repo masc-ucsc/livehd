@@ -186,6 +186,53 @@ valid or a register it owns holds a valid token.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>FB — reader/LEC/sim bugs found by the lhdsuite fluid FPU core (2026-11-29, uncommitted).</strong>
+  Seven findings from S12 (repros in <code>/private/tmp/claude-501/fpu-repros/</code>), each fixed with a regression test.
+  (1) <em>Wide casez</em>: <code>inou/slang/slang_stmt.cpp</code> <code>case_item_match_wide</code> builds the masked compare of a
+  wildcard item wider than 64 bits with wide hex literals (it was refused as <code>wide-wildcard-case</code>; the 76-bit casez of
+  <code>fp_sqrt64.v</code>). (2) <em>Package <code>const</code> variables</em> (silent miscompile, every read was <code>?</code>):
+  <code>Slang_context::const_variable_value</code> reads a package / compilation-unit <code>const</code> variable with a constant
+  initializer as that value in <code>read_symbol</code>, and <code>bind_const_variables</code> binds every such variable a module reads
+  (also inside the functions it calls) as an EvalContext local once per module, so tier-1 folds of casez items such as
+  <code>{2'b10, FP_ROUND_ZERO}</code> keep their wildcards; user-call folding accepts them as static. Review follow-up: an initializer
+  reading another const (<code>B = {A, 2'b01}</code>) binds it first (recursive, memoized, cycle-guarded); a module-scope
+  <code>const</code> folds the same way (it was a silent <code>?</code> in a casez item); a package const the reader cannot fold (an
+  unpacked table, a constant function reading another const, which slang's evaluator refuses) is the error
+  <code>package-const-not-folded</code>, never a silent <code>?</code>; the per-expression retry walk is gone (it cost ~1.5x reader
+  time on expression-heavy modules of any design declaring a package const); a casez/casex item whose wildcard bits do not fold
+  (<code>{1'b?, sig}</code>) is <code>casez-nonconst-wildcard</code> (it compared against <code>?</code>); a casez item with x bits
+  (never matches) is a Bool <code>0 == 1</code> condition, narrow and wide (the integer <code>0</code> it returned failed
+  <code>cond-not-bool</code>). The three copies of the scope-const predicate are one helper, <code>is_scope_const_variable</code>. (3) <em>Complete casez without default</em>: <code>case_is_exhaustive</code> is
+  now a cube-cover (tautology) check over the constant items for <code>case</code>/<code>casez</code>/<code>casex</code> of any width (it
+  was plain <code>case</code> under 20 bits), shared by the latch analysis, so <code>fp_lead0</code>'s 30/34-bit leading-one encoders
+  are combinational (don't-care else) instead of latches. (4) <em>Sampled LEC on a differing pair</em>: the hang was not the
+  sampler but its confirmation of the mismatch it had found: cvc5's <code>Term::substitute</code> scans the replacement list for
+  every node (<code>std::find</code>), O(nodes x symbols), ~300k x ~20k on the fpu. <code>pass/lec/term_sim.cpp</code>
+  <code>substitute_all</code> (iterative, one hash lookup per node) replaces it in <code>Input_sampler::run</code>'s
+  <code>confirms</code> and <code>Term_sim::substitution</code>; <code>lec_bug</code> under <code>formal.effort=test</code> now ends
+  <code>REFUTED-cex</code> in ~26-47 s (was <code>TIMEOUT-time</code> with 0 vectors), the good pair stays
+  <code>TESTED-sampled(2072-2080)</code> in ~17-35 s. (5) <em>Parallel compile</em>: a dependency's <code>ln:</code> emission re-exports the
+  generic templates it specialized (with their identity specializations), so <code>fp_ex</code> saw <code>stage_p2.stage_p2</code> from
+  <code>ln_stage_p2</code>, <code>ln_fp_add64</code>, <code>ln_fp_denorm</code>, ... <code>lhd/lhd_kernel_compile.cpp</code> <code>Ln_unit_dedup</code>
+  loads a unit with the same name, template-ness and manifest content hash once (all four ln: loaders); a different body under one
+  name stays <code>import-ambiguous</code>. (6) <em>High-phase inputs in <code>lhd sim</code></em>: the mechanism already existed for
+  Verilog lg DUTs (a Bool poke of the clock port is an explicit waveform, one clock event per <code>step</code>, AGENTS.md); a
+  Pyrope DUT's <code>Clock</code> input refused the Bool poke (<code>clock-bound-to-bool</code>). The check is dropped for test pokes
+  (see Semantic cleanups), so one rule covers both: <code>acc.clk = (clock &amp; 1) == 0</code>, inputs driven before an odd
+  <code>step</code> are the high phase. A two-step-per-cycle fpu driver (<code>in_retry</code> stalling 1/3 of the cycles, changed in the
+  high phase) gives the same checksum on the Pyrope tree, on the Verilog lg and in the Verilator twin's <code>--high-phase</code>
+  (200k cycles: issued=132396 done=132386 stalls=23302 sum=2611376118002930251). (7) <em>lhdsuite <code>verif/v2v.sh</code></em> (not
+  edited, reported): its second filelist loop (the <code>ref_all.sv</code> build, line ~230) skips only empty lines; it needs the
+  same <code>rel=${rel%$'\r'}</code> plus <code>"" | \#* | //* ) continue</code> case as the first loop (line 107).
+  Tests: <code>//inou/slang:slang_const_var_casez_oracle</code> (an <code>lhd sim</code> oracle with known outputs, since LEC against
+  regenerated Pyrope cannot see a reader bug, plus a no-latch check of a 24-bit leading-one casez), <code>equiv/slang_wide_casez</code>,
+  <code>equiv/slang_pkg_const_var</code> (hand-written Pyrope twins, so the LEC does catch the reader), <code>equiv/slang_casez_full</code>,
+  <code>//pass/lec:lec_unit_test</code> <code>SubstituteAllMatchesCvc5AndScales</code>, <code>//inou/prp:prp-import-ln-shared-template</code>,
+  <code>sim/half_cycle_clock</code>, <code>errors/spec_tests_clk_const_name_poke</code>, <code>errors/spec_tests_clk_int_poke</code>.
+  <code>errors/spec_tests_clk_bool_poke</code> is removed (its rule changed; the constant cases keep
+  their fixtures). Docs: <code>inou/slang/README.md</code>; ../docs 05b-statements "Running cycles" (explicit clock waveform),
+  07-typesystem. FPU results (scratch copy of lhdsuite <code>fpu</code>, Pyrope regenerated from the VERBATIM mascrtl RTL with the
+  README recipe, no edits): see S12.</li>
 <li><strong>RUL — the owner's 2026-11-29 rulings R-A to R-D (2026-11-29, uncommitted).</strong>
   (R-A) Handshake attribute reads never shape the inferred handshake. The desugar already set no read flag for
   <code>x.[valid]</code> (subtask M left the inferred abort term free of the input's own valid), but a body that tests
@@ -1459,6 +1506,17 @@ valid or a register it owns holds a valid token.</p>
 <p>Changes to existing Pyrope semantics made while integrating the fluid rules (owner permission 2026-11-28). Each is
 also in the Pyrope reference and has a test.</p>
 <ul>
+<li><strong>FB: a test may drive a DUT's <code>Clock</code> input with a Bool waveform.</strong> <code>acc.clk = (clock &amp; 1) == 0</code>
+  on a Pyrope DUT was the error <code>clock-bound-to-bool</code> ("a derived clock is not allowed"), while the same poke of a Verilog lg
+  DUT's clock port was already the explicit-waveform mode (each <code>step</code> one clock event: rise kernels on 0-&gt;1, fall kernels
+  on 1-&gt;0). Now both are the waveform mode, so a test can change inputs between a rising and a falling edge (the high phase a
+  negedge register or a two-edge elastic stage samples). Only a test pokes an instance, so hardware still never derives a clock;
+  a constant (<code>acc.clk = true</code>, or a name bound to one, <code>const lo = false</code> then <code>acc.clk = lo</code>) is still an
+  error (<code>clock-bound-to-constant</code>), an integer waveform (<code>acc.clk = clock &amp; 1</code>, silently a level before) is now the
+  error <code>fcall-arg-kind</code> (a waveform is a Bool, no implicit integer conversion), and a DUT with more than one Clock input still
+  cannot be driven this way. Docs 05b-statements "Running cycles", 07-typesystem. Tests: <code>sim/half_cycle_clock</code> (replaces
+  <code>errors/spec_tests_clk_bool_poke</code>), <code>errors/spec_tests_clk_const_name_poke</code>,
+  <code>errors/spec_tests_clk_int_poke</code>.</li>
 <li><strong>RUL (owner ruling R-A): a handshake test is an observation.</strong> A body that tests an input's own valid
   (<code>if a.[valid] { o = a }</code>) made <code>a_retry</code> depend on <code>a_valid</code>, and one that tests an output's own retry made its
   valid depend on it; the input's retry is now evaluated with its own valid as 1 and the output's valid with its own retry as
@@ -2000,6 +2058,21 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
   change <code>in_retry</code> in the high phase. An <code>lhd sim</code> <code>step</code> applies inputs before the posedge,
   so the shared driver keeps <code>in_retry=0</code>; only the Verilator twin's <code>--high-phase</code> mode exercises
   consumer stalls (132k ops, all exact or 1-ulp).</li>
+  <li>Re-run after Part 1 subtask FB (2026-11-29, by hand on a scratch copy of <code>fpu</code>, new lhd): the Pyrope tree
+  regenerated from the VERBATIM <code>fpu/verilog</code> with the README recipe (no casez/const edits) compiles; no latch is
+  left outside <code>register.prp</code> (the intended latch pair). <code>compile_verilog</code>, <code>compile_pyrope</code> pass;
+  <code>lec</code> Pyrope vs Verilog <code>PROVEN-full</code> with <code>effort=proof</code> (~2 s) and <code>TESTED-sampled(2080)</code> with the
+  default <code>effort=test</code> (~35 s); <code>lec_bug</code> <code>REFUTED-cex</code>, exit 10, ~47 s under <code>effort=test</code> (the
+  regenerated <code>fp_op_predec.prp</code> spells the line <code>op_predec.e5 = t56</code>, so the CORES <code>variant_bug_find</code>
+  anchor must become <code>  op_predec.e5 = t56</code>, replace unchanged); <code>compile_pyrope_parallel</code> builds and is
+  structurally identical to the monolithic compile; <code>lhd sim</code> of the Pyrope tree and of the Verilog lg and Verilator all
+  print <code>issued=2998930 done=2998924 stalls=0 sum=999039697922368205</code> at 4M cycles (the pinned
+  <code>sim_expect</code>); <code>synth_lec_synth</code> synthesizes both passes and its netlist LEC ends <code>TIMEOUT-time</code> (the bench
+  accepts it; the latch / word-level cycle refutation is gone; the gate-level unrolling is still slow to encode for the sampler and
+  the 120 s proof). A high-phase driver (two <code>step</code>s per cycle on an explicit clock, <code>in_retry</code> stalling 1/3 of the
+  cycles) now runs in <code>lhd sim</code> and matches the Verilator twin's <code>--high-phase</code> checksum. lhdsuite edits to make
+  (not done here): <code>verif/v2v.sh</code> comment skip in its second filelist loop, the bug anchor above, regenerate
+  <code>fpu/pyrope</code> and drop the README's workaround and known-failing notes, optionally add the high-phase driver.</li>
   <li>Clean tree (<code>fpu/pyrope2</code>, future): one <code>fluid</code> stage per pipeline register, no
   <code>stage_pN</code> instances or concatenated <code>din</code> buses.<pre><code>fluid fpu(req:(op, src1, src2, round, tag)) -&gt; (resp:(result, tag, icc)) {
   const d = denorm(req)              // unpack, predecode, NaN; one fluid stage
@@ -2016,6 +2089,37 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
 </ul>
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>S12 pyrope2 — fpu/pyrope2, the clean fluid FPU (2026-11-29, uncommitted).</strong>
+  <ul>
+  <li>Tree. 7 files, 865 lines (generated <code>fpu/pyrope</code>: 52 files, 2851). Same <code>fpu</code> ports as
+  <code>fpu.v</code>; the core is <code>fluid fpu_core(req:FpuReq) -&gt; (resp:FpuResp)</code>, so
+  <code>start</code>/<code>out_retry</code> and <code>fpu_ready</code>/<code>in_retry</code> are its generated handshake. Every
+  pipeline register of the original is a <code>fluid stage[1]</code> (no <code>stage_*</code>, no retry flops, no negedge
+  <code>q</code>, no latch <code>register</code>, no <code>rci</code>/<code>rco</code>). denorm is a fluid switch to the unit
+  of the op; add/mult are stage chains; the result queue is a fluid priority merge; the 4-divider pool is ONE fluid lambda
+  with four <code>reg dK:DivSt = nil</code> (first free starts, first finished leaves, each side in its own
+  <code>try</code>); sqrt is one empty register. <code>FIX_ROUNDING</code> (comptime, default false) adds the missing
+  sticky bits of FADDD/FMULD/FSQRTD.</li>
+  <li>Results (frozen lhd 5b8422503). Default: <code>lhd sim</code> of <code>sim/fpu_tb.prp</code> prints the pinned
+  <code>sim_expect</code> (4M cycles, <code>sum=999039697922368205</code>), as does Verilator on Verilog emitted from
+  pyrope2, with the same 86 FADDD/FMULD 1-ulp misses; <code>bench/defs.bzl</code> turns the fpu pyrope2 knob on.
+  <code>FIX_ROUNDING = true</code>: every result exact. Divides and square roots (which the original cannot run in
+  Verilator) are exact; the twin's <code>--high-phase</code> consumer stalls work on the emitted Verilog (1M cycles with
+  divides, no stray/lost tag). New <code>sim/fpu2_stress_tb.prp</code>: a harness mod drives <code>fpu_core</code> with random
+  valid and random <code>resp.[retry]</code> (all op kinds), tag scoreboard plus order-independent checksum; a stalled and a
+  never-stalled harness agree; a mutation that frees a divider whose result was retried fails it. Speed, 4M cycles best of 5:
+  <code>lhd_simrt</code> 530 ms (pyrope 728 ms); Verilator with the oracle 953 ms on the emitted Verilog (1051 ms on
+  <code>verilog/</code>). <code>lhd synth</code> asap7, ABC: 56,013 gates / area 5769.5 (pyrope 67,523 / 6904.2).</li>
+  <li>Compiler problems (repros in <code>/private/tmp/claude-501/fpu2-repros/</code>, README there): (r1) a 2-output fluid
+  dispatcher reconverging into a priority merge is a false "combinational loop" (also as a raw block), which is why the
+  pool is one lambda instead of four divider instances behind an arbiter; (r2) a <code>fluid stage</code> of a tuple-typed fluid
+  call result: <code>%ws_0</code> unresolved (untyped) or "cannot be scalarized" (typed); (r3) a tuple literal inside a
+  <code>try</code> is "assignment to undeclared variable"; (r4) an imported tuple type as a local alias is a scalar, and as a
+  generic binding "a constant"; (r5) a nested tuple field of a comb result copied whole: <code>%aws_0</code>;
+  (r6) misleading "unknown argument" for a single-name tuple call result handed on; (r7) a tuple
+  <code>mut x:T = nil</code> written in a <code>try</code> "cannot be scalarized"; (r8) a stage reading two exclusive outputs of one
+  switch (one through the pool) is a join that never fires, a silent deadlock with no diagnostic.</li>
+  </ul></li>
 <li><strong>S9a — minion/pyrope2 compiles and simulates; the TXFMA lane clock follows the tokens (2026-11-28, uncommitted).</strong>
   <ul>
   <li>Compile. <code>minion/pyrope2</code> predated several rules. Source fixes:

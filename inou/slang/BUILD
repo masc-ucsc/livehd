@@ -73,6 +73,15 @@ sh_test(
     data = ["//lhd"],
 )
 
+# Reader oracle (lhdsuite fpu): package `const` variables read as their initializer,
+# a casez wider than 64 bits reads, a complete casez without default is not a latch.
+# Checked by `lhd sim` against known outputs (LEC cannot see a reader bug).
+sh_test(
+    name = "slang_const_var_casez_oracle",
+    srcs = ["tests/const_var_casez_oracle.sh"],
+    data = ["//lhd"],
+)
+
 # A DPI-C import call has no hardware body: outputs and return value read X (yosys-slang semantics).
 sh_test(
     name = "slang_dpi_call_x",

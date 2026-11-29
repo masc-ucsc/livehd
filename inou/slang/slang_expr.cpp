@@ -39,7 +39,8 @@ struct Static_call_arg_scan : public slang::ast::ASTVisitor<Static_call_arg_scan
   void handle(const slang::ast::ValueExpressionBase& e) {
     const auto kind = e.symbol.kind;
     if (kind != slang::ast::SymbolKind::Parameter && kind != slang::ast::SymbolKind::EnumValue
-        && kind != slang::ast::SymbolKind::Genvar && (ctx == nullptr || ctx->findLocal(&e.symbol) == nullptr)) {
+        && kind != slang::ast::SymbolKind::Genvar && !is_scope_const_variable(e.symbol)
+        && (ctx == nullptr || ctx->findLocal(&e.symbol) == nullptr)) {
       all_static = false;
     }
   }
@@ -639,6 +640,13 @@ std::string Slang_context::read_symbol(const slang::ast::ValueSymbol& sym, slang
     if (cv.isInteger()) {
       return const_text(cv.integer());
     }
+  }
+  // A scope `const` variable (`const T K = 2'b10;`) is not an elaboration
+  // constant to slang. A package/unit one has no driver inside the module, so
+  // without this every read became `?` (bind_const_variables reports one that
+  // does not fold); a module one folds the same way.
+  if (auto kv = const_variable_value(sym)) {
+    return const_text(*kv);
   }
 
   // A whole read of a per-field bundle struct OR a per-element bundle array:

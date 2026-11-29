@@ -601,6 +601,73 @@ void Slang_context::lower_conditional(const slang::ast::ConditionalStatement& st
   }
 }
 
+namespace {
+// Does a case item contain a literal with wildcard bits (z for casez, x or z
+// for casex)?
+struct Wildcard_literal_scan : public slang::ast::ASTVisitor<Wildcard_literal_scan, slang::ast::VisitFlags::AllGood> {
+  bool xz    = false;  // casex: x bits are wildcards too
+  bool found = false;
+  void check(const slang::SVInt& v) {
+    for (int32_t i = 0; i < static_cast<int32_t>(v.getBitWidth()) && !found; ++i) {
+      auto b = v[i];
+      found  = b.isUnknown() && (xz || b.value == slang::logic_t::Z_VALUE);
+    }
+  }
+  void handle(const slang::ast::IntegerLiteral& e) { check(e.getValue()); }
+  void handle(const slang::ast::UnbasedUnsizedIntegerLiteral& e) {
+    const auto v = e.getLiteralValue();
+    found        = found || (v.isUnknown() && (xz || v.value == slang::logic_t::Z_VALUE));
+  }
+};
+}  // namespace
+
+bool Slang_context::has_wildcard_literal(const slang::ast::Expression& item, slang::ast::CaseStatementCondition cond_kind) {
+  Wildcard_literal_scan scan;
+  scan.xz = cond_kind == slang::ast::CaseStatementCondition::WildcardXOrZ;
+  item.visit(scan);
+  return scan.found;
+}
+
+// A wildcard (casez/casex) item wider than 64 bits: the same masked compare as
+// the narrow path in case_item_match, with the mask and value built as hex
+// literals of the compare width (the item width, or the selector's when wider;
+// bits above the item literal are zero-extended and so must be clear).
+std::string Slang_context::case_item_match_wide(const std::string& sel, const Tinfo& si, const slang::SVInt& sv,
+                                                slang::ast::CaseStatementCondition cond_kind, const slang::ast::Expression& item) {
+  using slang::ast::CaseStatementCondition;
+  const int         nbits = static_cast<int>(sv.getBitWidth());
+  const int         width = std::max(nbits, static_cast<int>(si.bits));
+  std::vector<bool> mask(width, true), val(width, false);
+  for (int i = 0; i < nbits; ++i) {
+    auto b = sv[i];
+    if (b.isUnknown()) {
+      const bool is_z = b.value == slang::logic_t::Z_VALUE;
+      if (cond_kind == CaseStatementCondition::WildcardXOrZ || is_z) {
+        mask[i] = false;  // wildcard bit
+        continue;
+      }
+      emit_warning(item.sourceRange, "casez-x-item", "comptime", "x bits in a casez item never match (two-state)");
+      return case_never_match();  // a Bool condition, never the integer 0 (cond-not-bool)
+    }
+    val[i] = b.value != 0;
+  }
+  auto hex = [width](const std::vector<bool>& v) {
+    std::string out;
+    for (int nib = (width + 3) / 4 - 1; nib >= 0; --nib) {
+      int d = 0;
+      for (int k = 3; k >= 0; --k) {
+        const int i = nib * 4 + k;
+        d           = (d << 1) | ((i < width && v[i]) ? 1 : 0);
+      }
+      out.push_back("0123456789abcdef"[d]);
+    }
+    return absl::StrCat("0x", out);
+  };
+  auto sp     = to_pattern(sel, si.bits, si.is_signed);
+  auto masked = builder_.create_bit_and_stmts(sp, hex(mask));
+  return builder_.create_eq_stmts(masked, hex(val));
+}
+
 // Build the per-item match condition for a case arm expression. `sel` is the
 // lowered selector, `si` its type info. Wildcard bits (z for casez, x+z for
 // casex) compare only the known bits.
@@ -632,8 +699,7 @@ std::string Slang_context::case_item_match(const std::string& sel, const Tinfo& 
       if (sv.hasUnknown()) {
         auto nbits = static_cast<int>(sv.getBitWidth());
         if (nbits > 64) {
-          emit_unsupported(item.sourceRange, "wide-wildcard-case", "wildcard case items wider than 64 bits");
-          return "0";
+          return case_item_match_wide(sel, si, sv, cond_kind, item);
         }
         uint64_t mask = 0, val = 0;
         bool     has_x_nonwild = false;
@@ -654,7 +720,7 @@ std::string Slang_context::case_item_match(const std::string& sel, const Tinfo& 
         }
         if (has_x_nonwild) {
           emit_warning(item.sourceRange, "casez-x-item", "comptime", "x bits in a casez item never match (two-state)");
-          return "0";
+          return case_never_match();  // a Bool condition, never the integer 0 (cond-not-bool)
         }
         if (nbits < 64) {
           // Bits above the item literal are zero-extended: a wider selector must
@@ -668,6 +734,15 @@ std::string Slang_context::case_item_match(const std::string& sel, const Tinfo& 
         auto masked = builder_.create_bit_and_stmts(sp, std::to_string(mask));
         return builder_.create_eq_stmts(masked, std::to_string(val));
       }
+    } else if (has_wildcard_literal(item, cond_kind)) {
+      // A wildcard item that does not fold (`{1'b?, sig}`): its wildcard bits
+      // are only known per value, and the plain `==` below would compare them
+      // as `?` (an unknown, not a don't-care).
+      emit_unsupported(item.sourceRange,
+                       "casez-nonconst-wildcard",
+                       "a casez/casex item with wildcard bits must be a constant expression for --reader slang",
+                       "split the item: compare the runtime part with `==` and drop the wildcard bits");
+      return case_never_match();
     }
   }
 
@@ -681,8 +756,65 @@ std::string Slang_context::case_item_match(const std::string& sel, const Tinfo& 
   return builder_.create_eq_stmts(sel, to_int_value(lower_rvalue(item)));
 }
 
+namespace {
+// One case item as a cube over the selector bits: 0, 1 or -1 (don't care).
+using Case_cube = std::vector<int8_t>;
+
+// Tautology check on a cube list (the unate-recursive paradigm): do the cubes
+// cover every value of `width` bits? Splits on the most-specified bit and
+// recurses into both cofactors. `budget` bounds the recursion; running out
+// answers false (not proven exhaustive), which only costs a latch/priority
+// fallback, never correctness.
+bool case_cubes_cover(const std::vector<Case_cube>& cubes, size_t width, int& budget) {
+  if (--budget < 0 || cubes.empty()) {
+    return false;
+  }
+  std::vector<int> specified(width, 0);
+  for (const auto& c : cubes) {
+    bool all_dc = true;
+    for (size_t i = 0; i < width; ++i) {
+      if (c[i] >= 0) {
+        all_dc = false;
+        ++specified[i];
+      }
+    }
+    if (all_dc) {
+      return true;
+    }
+  }
+  size_t split = 0;
+  for (size_t i = 1; i < width; ++i) {
+    if (specified[i] > specified[split]) {
+      split = i;
+    }
+  }
+  for (int8_t b = 0; b < 2; ++b) {
+    std::vector<Case_cube> sub;
+    for (const auto& c : cubes) {
+      if (c[split] < 0 || c[split] == b) {
+        sub.push_back(c);
+        sub.back()[split] = -1;
+      }
+    }
+    if (!case_cubes_cover(sub, width, budget)) {
+      return false;
+    }
+  }
+  return true;
+}
+}  // namespace
+
 bool Slang_context::case_is_exhaustive(const slang::ast::CaseStatement& stmt) {
-  if (stmt.condition != slang::ast::CaseStatementCondition::Normal) {
+  using slang::ast::CaseStatementCondition;
+  // Coverage of the 2-state selector space by constant items. A plain `case`
+  // item is a point; a `casez` item treats z bits as wildcards and `casex`
+  // x and z bits (the same reading case_item_match lowers). A `casez` item
+  // with an x bit never matches a 2-state selector, so it covers nothing. A
+  // plain-case item with x/z bits keeps the whole case non-exhaustive (its
+  // lowered compare is not a 2-state point). `case inside` is not analyzed.
+  const auto cond = stmt.condition;
+  if (cond != CaseStatementCondition::Normal && cond != CaseStatementCondition::WildcardJustZ
+      && cond != CaseStatementCondition::WildcardXOrZ) {
     return false;
   }
   // Unsized case items can widen a small unsigned selector to 32 bits.
@@ -696,26 +828,65 @@ bool Slang_context::case_is_exhaustive(const slang::ast::CaseStatement& stmt) {
     }
     selector = &conv.operand();
   }
-  auto bits = selector->type->getBitWidth();
-  if (!selector->type->isIntegral() || selector->type->isSigned() || bits == 0 || bits >= 20) {
+  if (!selector->type->isIntegral() || !stmt.expr.type->isIntegral()) {
     return false;
   }
-  const uint64_t                count = 1ULL << bits;
-  absl::flat_hash_set<uint64_t> values;
+  const size_t bits  = selector->type->getBitWidth();
+  const size_t wbits = stmt.expr.type->getBitWidth();  // compare width (items and the widened selector)
+  if (bits == 0 || wbits < bits || (selector->type->isSigned() && wbits != bits)) {
+    return false;
+  }
+  std::vector<Case_cube> cubes;
   for (const auto& group : stmt.items) {
     for (const auto* item : group.expressions) {
+      if (item->kind == slang::ast::ExpressionKind::ValueRange) {
+        return false;
+      }
       auto cv = try_eval(*item);
-      if (!cv || !cv->isInteger() || cv->integer().hasUnknown()) {
+      if (!cv || !cv->isInteger()) {
         return false;
       }
-      auto value = cv->integer().as<uint64_t>();
-      if (!value || *value >= count) {
+      const auto& sv    = cv->integer();
+      const auto  nbits = static_cast<size_t>(sv.getBitWidth());
+      if (cond == CaseStatementCondition::Normal && sv.hasUnknown()) {
         return false;
       }
-      values.insert(*value);
+      Case_cube cube(wbits, 0);  // bits above a narrower item literal are zero
+      bool      never = false;
+      for (size_t i = 0; i < nbits && i < wbits; ++i) {
+        auto b = sv[static_cast<int32_t>(i)];
+        if (b.isUnknown()) {
+          const bool is_z = b.value == slang::logic_t::Z_VALUE;
+          if (cond == CaseStatementCondition::WildcardXOrZ || is_z) {
+            cube[i] = -1;
+          } else {
+            never = true;  // x bit in a casez item: never matches
+          }
+          continue;
+        }
+        cube[i] = b.value != 0 ? 1 : 0;
+      }
+      for (size_t i = wbits; i < nbits && !never; ++i) {
+        auto b = sv[static_cast<int32_t>(i)];
+        if (!b.isUnknown() && b.value != 0) {
+          never = true;  // a set bit above the compare width cannot match
+        }
+      }
+      // The widened selector's bits above its own width are always 0.
+      for (size_t i = bits; i < wbits && !never; ++i) {
+        if (cube[i] == 1) {
+          never = true;
+        }
+      }
+      if (never) {
+        continue;
+      }
+      cube.resize(bits);
+      cubes.push_back(std::move(cube));
     }
   }
-  return values.size() == count;
+  int budget = 1 << 16;
+  return case_cubes_cover(cubes, bits, budget);
 }
 
 void Slang_context::lower_case(const slang::ast::CaseStatement& stmt) {

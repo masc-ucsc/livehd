@@ -22955,24 +22955,31 @@ void uPass_runner::check_instance_clock_poke(const std::shared_ptr<Lnast>& unit,
       sig = want;
     }
   }
-  const bool value_const = value.is_const();
   if (sig == Io_sig::clock) {
-    if (value_const) {
+    // A name that folds to a constant (`const lo = false`, `h.clk = lo`) is a
+    // constant too: it never edges.
+    if (value.is_const() || (value.is_ref() && try_fold_ref(value.get_name()).has_value())) {
       fcall_arg_fail(span,
                      "clock-bound-to-constant",
                      std::format("the `Clock` input `{}` of `{}` can not be bound to a constant", port, bare),
                      "a Clock is a real signal, never `1`/`true`: pass the tick's `clock` (or another Clock), or leave the input "
                      "unbound to auto-wire it",
                      "type");
+    } else if (got == upass::Kind::integer && !value_is_clock) {
+      // An integer is not a Bool waveform (no implicit conversion, as for a Bool input).
+      fcall_arg_fail(span,
+                     "fcall-arg-kind",
+                     std::format("cannot drive the `Clock` input `{}` of `{}` with an integer (a clock waveform is a Bool)",
+                                 port,
+                                 bare),
+                     "drive a Bool waveform such as `(clock & 1) == 0`, or pass a Clock such as the tick's `clock`",
+                     "type");
     }
-    if (got == upass::Kind::boolean && !value_is_clock) {
-      fcall_arg_fail(
-          span,
-          "clock-bound-to-bool",
-          std::format("the `Clock` input `{}` of `{}` can not be driven by a Bool expression (a Bool is not a Clock)", port, bare),
-          "a test passes a real Clock such as the tick's `clock`; a derived clock is not allowed (use an enable)",
-          "type");
-    }
+    // A non-constant Bool poke (`acc.clk = (clock & 1) == 0`) is the test's
+    // EXPLICIT clock waveform: each `step` is then one clock event (the rise
+    // kernels on a 0->1 change, the fall kernels on 1->0), so a test can change
+    // inputs between a rising and the next falling edge (the high phase). Only a
+    // test pokes an instance handle, so no hardware Clock is ever derived.
     return;
   }
   if (sig == Io_sig::clear) {
@@ -23158,12 +23165,8 @@ void uPass_runner::check_tick_body_kinds() {
           value_is_clock = operand_is_clock();
           return operand().first;
         });
-        check_instance_clock_poke(hit->second,
-                                  port,
-                                  got,
-                                  Lnast_ntype::is_const(lm->current_type()) ? lm->current_node() : Lnast_node{},
-                                  value_is_clock,
-                                  lm->current_span());
+        // The value node itself: a name that folds to a constant is a constant clock.
+        check_instance_clock_poke(hit->second, port, got, lm->current_node(), value_is_clock, lm->current_span());
         // A tick body's own names carry no derived range: only a literal's is known.
         check_instance_poke(hit->second,
                             port,

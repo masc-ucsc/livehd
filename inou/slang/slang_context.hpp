@@ -83,6 +83,30 @@ inline const slang::ast::ValueSymbol* lhs_base_symbol(const slang::ast::Expressi
   }
 }
 
+// A static `const` VARIABLE declared in a package, a compilation unit or a
+// module body (`const T K = 2'b10;`). It is never written after its
+// initializer, so when that initializer folds (Slang_context::const_variable_value)
+// every read is that value. slang does not treat it as an elaboration
+// constant (tier-1 eval of a read fails), so the reader binds it itself.
+inline bool is_scope_const_variable(const slang::ast::Symbol& sym) {
+  if (sym.kind != slang::ast::SymbolKind::Variable
+      || !sym.as<slang::ast::VariableSymbol>().flags.has(slang::ast::VariableFlags::Const)) {
+    return false;
+  }
+  const auto* scope = sym.getParentScope();
+  if (scope == nullptr) {
+    return false;
+  }
+  const auto k = scope->asSymbol().kind;
+  return k == slang::ast::SymbolKind::Package || k == slang::ast::SymbolKind::CompilationUnit
+         || k == slang::ast::SymbolKind::InstanceBody;
+}
+// A package / compilation-unit `const` variable: no module drives it, so a
+// read the reader cannot fold has no other lowering (it would read as `?`).
+inline bool is_package_const_variable(const slang::ast::Symbol& sym) {
+  return is_scope_const_variable(sym) && sym.getParentScope()->asSymbol().kind != slang::ast::SymbolKind::InstanceBody;
+}
+
 // ── per-module lowering state ─────────────────────────────────────────────
 // Everything that describes ONE module body while it lowers: the Lnast under
 // construction, its symbol tables, and the role/shape classification of its
@@ -953,6 +977,28 @@ private:
   struct Tinfo;  // fwd (defined below)
   std::string case_item_match(const std::string& sel, const Tinfo& si, const slang::ast::Expression& item,
                               slang::ast::CaseStatementCondition cond_kind);
+  // A case-arm condition that never holds (an x-bit casez item): a Bool
+  // (`0 == 1`, folded by constprop), since an arm condition is never an integer.
+  std::string case_never_match() { return mark_bool(builder_.create_eq_stmts("0", "1")); }
+  static bool has_wildcard_literal(const slang::ast::Expression& item, slang::ast::CaseStatementCondition cond_kind);
+  std::string case_item_match_wide(const std::string& sel, const Tinfo& si, const slang::SVInt& sv,
+                                   slang::ast::CaseStatementCondition cond_kind, const slang::ast::Expression& item);
+  // The value of a package / compilation-unit / module scope `const` VARIABLE
+  // (is_scope_const_variable) whose initializer folds to an integral constant
+  // (`package p; const T K = 2'b10;`), converted to the variable's type. An
+  // initializer reading other such constants (`const T B = {A, 2'b01};`)
+  // binds them first, recursively (memoized, cycle-guarded). nullopt for
+  // anything else (non-integral types such as unpacked tables, initializers
+  // that do not fold).
+  std::optional<slang::SVInt> const_variable_value(const slang::ast::Symbol& sym);
+  absl::flat_hash_map<const slang::ast::Symbol*, std::optional<slang::SVInt>> const_var_cache_;
+  absl::flat_hash_set<const slang::ast::Symbol*>                              const_var_visiting_;
+  // Binds, as eval_ctx_ locals for the whole module, every scope `const`
+  // variable the body reads (also inside the functions it calls) whose value
+  // folds, so tier-1 try_eval folds expressions that read them (a casez item
+  // `{2'b10, FP_ROUND_ZERO}`). A package/unit one that does not fold is an
+  // `package-const-not-folded` error (it would silently read as `?`).
+  void bind_const_variables(const slang::ast::InstanceBodySymbol& body);
   void        lower_for_loop(const slang::ast::ForLoopStatement& stmt);
   // When slang cannot yet prove the upper bound of a canonical increasing
   // C-style loop, preserve it as an LNAST range loop. uPass then sees the
