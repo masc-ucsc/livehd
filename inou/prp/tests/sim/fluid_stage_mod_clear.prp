@@ -1,0 +1,91 @@
+/*
+:name: fluid_stage_mod_clear
+:type: simulation
+*/
+// 3f-fluid FM (R3, Q2): a clear empties both entries of a fluid stage in a
+// `mod`. `fluid_stage_mod_clear` declares `kill:Clear`, so its fluid stage
+// `t` is cleared by it (a declared Clear input is a binder, decision Q2);
+// `u` names another clear with `clear_pin=flush`, and `w` opts out with
+// `clear_pin=false`. Each test fills both entries while the consumer stalls,
+// clears, and checks that nothing is presented afterwards and that the next
+// token out is the first one presented after the clear.
+pub mod fluid_stage_mod_clear(have:Bool, busy:Bool, kill:Clear, flush:Bool)
+    -> (tv:Bool@[0], t_out:U8@[0], uv:Bool@[0], u_out:U8@[0], wv:Bool@[0], sent:U8@[0], held:Bool@[0]) {
+  reg send:U8 = 0
+  fluid mut a:U8 = nil
+  fluid mut b:U8 = nil
+  fluid mut c:U8 = nil
+  if have { a = send; b = send; c = send }
+  fluid stage[1] t = a                     // cleared by `kill`
+  fluid stage[1] u::[clear_pin=flush] = b  // cleared by `flush` only
+  fluid stage[1] w::[clear_pin=false] = c  // never cleared
+  t.[retry] = busy
+  u.[retry] = busy
+  w.[retry] = busy
+  if have and not a.[retry] { wrap send += 1 }
+  tv    = t.[valid]
+  t_out = if t.[valid] { t } else { 0 }
+  uv    = u.[valid]
+  u_out = if u.[valid] { u } else { 0 }
+  wv    = w.[valid]
+  sent  = send
+  held  = a.[retry]
+}
+
+test fluid_stage_mod_clear.clear_empties_both_entries {
+  mut dut = fluid_stage_mod_clear
+  tick 14 {
+    dut.reset = clock < 2
+    dut.have  = clock >= 2 and clock < 6        // tokens 0, 1 taken, then the flop is full
+    dut.busy  = clock < 11                      // nothing leaves: only the clear empties
+    dut.kill  = clock == 7
+    dut.flush = false
+    step
+    if clock == 6 {
+      assert(dut.tv and dut.t_out == 0 and dut.held, "both entries full, the producer is retried")
+    }
+    if clock == 8 or clock == 9 {
+      assert(not dut.tv, "a clear empties both entries")
+      assert(not dut.held, "and the flop takes tokens again")
+      assert(dut.uv, "a stage bound to another clear keeps its tokens")
+      assert(dut.wv, "a stage opted out keeps its tokens")
+    }
+  }
+}
+
+test fluid_stage_mod_clear.clear_pin {
+  mut dut = fluid_stage_mod_clear
+  tick 12 {
+    dut.reset = clock < 2
+    dut.have  = clock >= 2 and clock < 6
+    dut.busy  = clock < 11
+    dut.kill  = false
+    dut.flush = clock == 7
+    step
+    if clock == 8 {
+      assert(not dut.uv, "`clear_pin=flush` empties u")
+      assert(dut.tv, "t keeps its tokens")
+      assert(dut.wv, "w keeps its tokens")
+    }
+  }
+}
+
+test fluid_stage_mod_clear.resume_after_clear {
+  mut dut = fluid_stage_mod_clear
+  mut first:U8 = 0
+  mut seen = false
+  tick 16 {
+    dut.reset = clock < 2
+    dut.have  = (clock >= 2 and clock < 6) or clock >= 9
+    dut.busy  = clock < 7
+    dut.kill  = clock == 7
+    dut.flush = false
+    if clock == 9 { first = dut.sent }
+    step
+    if dut.tv and not seen and clock >= 9 {
+      assert(dut.t_out == first, "the next token out is the first one presented after the clear")
+      seen = true
+    }
+  }
+  assert(seen, "tokens flow after the clear")
+}

@@ -1,0 +1,22 @@
+/*
+:name: stage_timecheck_off_gated
+:type: equiv
+*/
+// 3f-fluid FM review: a `::[timecheck=false]` mod whose `stage[N]` sits
+// outside every `if` of its body is not timed (no stage token): its
+// conditional caller clock-gates the whole callee as before FM, so the stage
+// register `d` and the accumulator `sum` load together, only on a call (and
+// in reset). Under the first FM cut `sum` loaded one cycle after each call
+// (its enable took the call condition delayed to the cycle of `d`).
+mod acc::[timecheck=false](a:U8) -> (s:U8@[]) {
+  stage[1] d = a
+  reg sum:U8 = 0
+  wrap sum = sum + d
+  s = sum
+}
+
+pub mod stage_timecheck_off_gated(go:Bool, a:U8) -> (o:U8@[]) {
+  mut v:U8 = 0
+  if go { v = acc(a=a) }
+  o = v
+}

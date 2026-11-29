@@ -1,0 +1,59 @@
+/*
+:name: stage_timecheck_off_tokens
+:type: simulation
+*/
+// 3f-fluid FM review: a `::[timecheck=false]` mod with a `stage[N]` under an
+// `if` follows its tokens (its conditional caller does not clock-gate it), but
+// only that `if` reads its condition with the token: its other registers, the
+// unconditional stage `d` and `last`, still load under the CURRENT call
+// condition (cycle-0 state), so `last` is the `a` of the previous call. (The
+// unit with no stage under an `if` is equiv/stage_timecheck_off_gated.)
+pipe[1] inc(a:U8) -> (b:U8) { wrap b = a + 1 }
+
+mod acc2::[timecheck=false](c:Bool, a:U8) -> (s:U8@[], r:U8@[]) {
+  stage[1] d = a                     // not reset: holds `?` until the first call
+  reg last:U8 = 0
+  last = d
+  s = last
+  mut x:U8 = nil
+  if c {
+    stage[1] t = inc(a)
+    x = t
+  }
+  r = if x.[valid] { x } else { 0 }
+}
+
+// The output is sampled at the edge (the inputs already carry the next cycle).
+pub mod stage_timecheck_off_tokens(go:Bool, a:U8) -> (o:U8@[]) {
+  mut v:U8 = 0
+  if go { v = acc2(c=false, a=a).s }
+  reg so:U8 = 0
+  so = v
+  o  = so
+}
+
+test stage_timecheck_off_tokens.current_call {
+  mut dut = stage_timecheck_off_tokens
+  mut rnd:U32 = 0x0BAD_F00D
+  mut d:U8 = 0
+  mut last:U8 = 0
+  mut calls = 0
+  tick 120 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    const go = rnd#[3] == 1 and clock >= 2
+    mut a:U8 = 0
+    if clock >= 2 { a = rnd#[8..<16] }
+    dut.go = go
+    dut.a  = a
+    step
+    if go and calls >= 2 {
+      assert(dut.o == last, "a stage under an if does not delay the call condition of the other registers")
+    }
+    if go {
+      last = d
+      d = a
+      calls += 1
+    }
+  }
+}

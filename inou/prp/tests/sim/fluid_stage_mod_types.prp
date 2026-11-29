@@ -1,0 +1,117 @@
+/*
+:name: fluid_stage_mod_types
+:type: simulation
+*/
+// 3f-fluid FM review: payload types of a fluid stage in a `mod`. The generated
+// fluid lambda sits at file scope, so every type the body can name must reach
+// it: `kbuf` is a generic mod whose payload names a body-local const (`K`,
+// bound like a generic), `abuf` stores a tuple whose fields are typed by a
+// file-scope alias and by a local one (spelled out), and `chain` stores an
+// untyped stage of a tuple `fluid mut` in a second untyped stage (it takes the
+// first stage's type). Each scoreboard checks order and every field under
+// random valid and retry.
+type Inner = U8
+
+mod kbuf<W>(have:Bool, busy:Bool, v:Unsigned(bits=W+2)) -> (h:Unsigned(bits=W+2)@[], hv:Bool@[], taken:Bool@[]) {
+  const K = 2
+  fluid mut x:Unsigned(bits=W+K) = nil
+  if have { x = v }
+  fluid stage[1] t = x
+  t.[retry] = busy
+  hv    = t.[valid]
+  h     = if t.[valid] { t } else { 0 }
+  taken = have and not x.[retry]
+}
+
+mod abuf(have:Bool, busy:Bool, v:U8) -> (hx:U8@[], hy:U4@[], hv:Bool@[], taken:Bool@[]) {
+  type Nib = U4
+  fluid mut p:(x:Inner, y:Nib) = nil
+  if have { p = (x=v, y=v#[0..<4]) }
+  fluid stage[1] t = p
+  t.[retry] = busy
+  hv    = t.[valid]
+  hx    = if t.[valid] { t.x } else { 0 }
+  hy    = if t.[valid] { t.y } else { 0 }
+  taken = have and not p.[retry]
+}
+
+type Beat = (x:U8, y:U4)
+
+mod chain(have:Bool, busy:Bool, v:U8) -> (hx:U8@[], hy:U4@[], hv:Bool@[], taken:Bool@[]) {
+  fluid mut p:Beat = nil
+  if have { p = (x=v, y=v#[0..<4]) }
+  fluid stage[1] t = p
+  fluid stage[1] t2 = t                // typed by `t` (a tuple: no generic fallback)
+  t2.[retry] = busy
+  hv    = t2.[valid]
+  hx    = if t2.[valid] { t2.x } else { 0 }
+  hy    = if t2.[valid] { t2.y } else { 0 }
+  taken = have and not p.[retry]
+}
+
+pub mod fluid_stage_mod_types(have:Bool, busy:Bool) -> (errors:U8@[], got:U16@[]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg ngot:U16  = 0
+  const k = kbuf<8>(have, busy, v=send)
+  const a = abuf(have, busy, v=send)
+  if k.taken { wrap send += 1 }
+  if k.hv and not busy {
+    if k.h != expect or !a.hv or a.hx != expect or a.hy != expect#[0..<4] { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  got    = ngot
+}
+
+pub mod fluid_stage_mod_chain(have:Bool, busy:Bool) -> (errors:U8@[], got:U16@[], sent:U16@[]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg ngot:U16  = 0
+  reg nsent:U16 = 0
+  const c = chain(have, busy, v=send)
+  if c.taken {
+    wrap send  += 1
+    wrap nsent += 1
+  }
+  if c.hv and not busy {
+    if c.hx != expect or c.hy != expect#[0..<4] { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  got    = ngot
+  sent   = nsent
+}
+
+test fluid_stage_mod_types.scoreboard {
+  mut dut = fluid_stage_mod_types
+  mut rnd:U32 = 0xC0FF_EE11
+  tick 400 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.have  = rnd#[3] == 1 or rnd#[4] == 1
+    dut.busy  = rnd#[9] == 1
+    step
+    assert(dut.errors == 0, "a local-const width and alias-typed tuple fields keep every token, in order")
+  }
+  assert(dut.got > 100, "tokens flow")
+}
+
+test fluid_stage_mod_chain.scoreboard {
+  mut dut = fluid_stage_mod_chain
+  mut rnd:U32 = 0x0BAD_F00D
+  tick 400 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.have  = rnd#[3] == 1 or rnd#[5] == 1
+    dut.busy  = rnd#[8] == 1
+    step
+    assert(dut.errors == 0, "every field of every token comes back through two stages, in order")
+    assert(dut.sent >= dut.got and dut.sent - dut.got <= 4, "two fluid flops hold at most four tokens")
+  }
+  assert(dut.got > 100, "tuple tokens flow through the chain")
+}

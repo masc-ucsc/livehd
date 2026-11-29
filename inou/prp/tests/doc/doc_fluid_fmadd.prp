@@ -2,17 +2,17 @@
 :name: doc_fluid_fmadd
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:353 must elaborate.
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:359 must elaborate.
 // The text between the two marker lines is the snippet, verbatim;
 // anything else only declares what it names.
 type FpIn  = (v:U32)
 type FpOut = (v:U32)
 fluid fmul(a:FpIn, b:FpIn) -> (r:FpOut) { r = (v=(a.v * b.v)#[0..+32]) }
 fluid fadd_fp(p:FpOut, c:FpIn) -> (r:FpOut) { r = (v=(p.v + c.v)#[0..+32]) }
-// ---- begin 06d-fluid.md:353 ----
+// ---- begin 06d-fluid.md:359 ----
 fluid fmadd(a:FpIn, b:FpIn, c:FpIn) -> (r:FpOut) {
   fluid (p=r) = fmul(a, b)         // p is the token on fmul's output r
   fluid (s=r) = fadd_fp(p, c)      // a join of p and c
   r = s
 }
-// ---- end 06d-fluid.md:353 ----
+// ---- end 06d-fluid.md:359 ----

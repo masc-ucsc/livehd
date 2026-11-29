@@ -2,14 +2,14 @@
 :name: doc_fluid_decode
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:259 must elaborate.
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:261 must elaborate.
 // The text between the two marker lines is the snippet, verbatim;
 // anything else only declares what it names.
 type FetchTok  = (pc:U32, inst:U32)
 type DecodeTok = (pc:U32, rd:U5, rs1:U5)
 comb raw_hazard(inst:U32) -> (h:Bool) { h = inst#[0..+7] == 0x33 }
 comb decode_inst(tok:FetchTok) -> (d:DecodeTok) { d = (pc=tok.pc, rd=tok.inst#[7..+5], rs1=tok.inst#[15..+5]) }
-// ---- begin 06d-fluid.md:259 ----
+// ---- begin 06d-fluid.md:261 ----
 fluid decode(tok:FetchTok) -> (out:DecodeTok) {
   if raw_hazard(tok.inst) {
     tok.[retry] = true       // looked at, not consumed: tok stays for the next cycle
@@ -17,4 +17,4 @@ fluid decode(tok:FetchTok) -> (out:DecodeTok) {
     out = decode_inst(tok)
   }
 }
-// ---- end 06d-fluid.md:259 ----
+// ---- end 06d-fluid.md:261 ----

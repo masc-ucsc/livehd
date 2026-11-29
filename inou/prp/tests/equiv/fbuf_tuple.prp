@@ -1,0 +1,14 @@
+/*
+:name: fbuf_tuple
+:type: equiv
+*/
+// 3f-fluid FM (Q7): a fluid stage holding a tuple stores one token: its fluid
+// flops copy the tuple whole and one valid covers both fields. The untyped
+// stage of the tuple port takes the port's type. The golden is fbuf's fflop
+// over the 12 payload bits.
+type Pair = (x:U8, y:U4)
+
+pub fluid fbuf_tuple(a:Pair) -> (r:Pair) {
+  fluid stage[1] t = a
+  r = t
+}

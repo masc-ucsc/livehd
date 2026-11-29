@@ -2,15 +2,15 @@
 :name: doc_fluid_fpipe
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:601 must elaborate.
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:607 must elaborate.
 // The text between the two marker lines is the snippet, verbatim;
 // anything else only declares what it names.
 fluid finc(a:U9) -> (r:U10) { r = a + 1 }
-// ---- begin 06d-fluid.md:601 ----
+// ---- begin 06d-fluid.md:607 ----
 fluid fpipe(a:U8, b:U8) -> (r:U11) {
   fluid stage[1] x = a + 1      // stage 0: computes the token and stores it
   fluid y = finc(x)             // the stored token handed whole to a fluid call
   fluid stage[2] z = y          // two fluid flops: from stage 1 to stage 3
   r = z + b                     // stage 3: a join of z and b
 }
-// ---- end 06d-fluid.md:601 ----
+// ---- end 06d-fluid.md:607 ----

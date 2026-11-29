@@ -1158,6 +1158,7 @@ protected:
   };
   std::vector<Hoist>                 pending_hoists_;
   std::vector<prpparse::Ast*>        top_prelude_;  // hoisted aliases of the top-level construct, lowered before it
+  absl::flat_hash_set<std::string>   fluid_stage_lambdas_;  // 3f-fluid FM: the `___fstage_…` lambdas generated so far
   int                                hoisted_alias_counter_ = 0;
   [[nodiscard]] prpparse::Ast*       hoist_type_alias(prpparse::Ast* node, const prpparse::Ast* use, const std::string& expanded_text);
   void                               note_import_binding(const prpparse::Ast* assignment);

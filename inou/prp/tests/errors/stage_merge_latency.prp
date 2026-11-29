@@ -1,0 +1,24 @@
+/*
+:name: stage_merge_latency
+:type: error
+:tolg: 1
+:error: merges results that land 1 and 2 cycles after the condition
+*/
+// 3f-fluid FM review: stage results of different fixed latencies merged into
+// one variable under the `if` that starts them: one select cannot follow both
+// tokens (each lands in its own cycle). Rejected in checked and
+// `::[timecheck=false]` mods alike.
+pipe[2] inc(a:U8) -> (b:U8) { wrap b = a + 1 }
+pipe[1] inc2(a:U8) -> (b:U8) { wrap b = a + 2 }
+
+pub mod stage_merge_latency(g1:Bool, g2:Bool, a:U8) -> (r:U8@[]) {
+  mut x:U8 = nil
+  if g1 {   // locate_error_here
+    stage[2] t = inc(a)
+    x = t
+  } elif g2 {
+    stage[1] u = inc2(a)
+    x = u
+  }
+  r = if x.[valid] { x } else { 0 }
+}

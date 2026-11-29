@@ -3774,6 +3774,9 @@ private:
       const auto op = livehd::graph_util::type_op_of(n);
       if (op == Ntype_op::And || op == Ntype_op::Or || op == Ntype_op::Mux || op == Ntype_op::Hotmux) {
         glue_nids_.insert(n.get_debug_nid());
+        if (!if_frames_.empty()) {
+          glue_frame_.insert_or_assign(n.get_debug_nid(), if_frames_.back());  // 3f-fluid FM
+        }
       }
     }
     if (!cur_synth_.empty()) {
@@ -11928,6 +11931,8 @@ private:
         const int64_t realized = so.cmin;
         so.node.attr(livehd::attrs::time_range).set({realized, realized});
         sub_time_[{so.node.get_debug_nid(), so.out_pid}] = {realized, realized};
+        stage_sub_outs_.insert({so.node.get_debug_nid(), so.out_pid});  // 3f-fluid FM: timed under timecheck=false too
+        note_local_stage();
       }
     } else if (min_nil || max_nil) {
       error_here(
@@ -11987,6 +11992,8 @@ private:
     // of the flop the valid of the token at that stage as its enable.
     if (const Pin path = effect_path_cond(); !path.is_invalid() && !path.is_const()) {
       stage_flop_path_.insert_or_assign(flop.get_debug_nid(), path);
+      note_token_path(path);
+      note_local_stage();
     }
     // The LN-inserted pipe output flop (vs a user `stage[N]` reg) is
     // the narrowing target: LG pass1 rewrites its depth to (min−σ, max−σ).
@@ -13256,6 +13263,7 @@ private:
     const Pin call_guard = effect_path_cond();
     if (kind != "comb" && !call_guard.is_invalid()) {
       ++token_calls_;  // 3f-fluid H: a conditional pipe/mod call starts a token (see lower_if)
+      note_token_path(call_guard);
     }
     if (callee && callee->is_fluid() && !call_guard.is_invalid()) {
       // 3f-fluid E: a fluid instance always exists; the handshake says when a
@@ -17192,6 +17200,14 @@ private:
         return;
       }
     }
+    // 3f-fluid FM: this `if` is a frame for the glue its arms and merges build.
+    struct If_frame_scope {
+      std::vector<uint32_t>& frames;
+      If_frame_scope(std::vector<uint32_t>& f, uint32_t id) : frames(f) { frames.push_back(id); }
+      ~If_frame_scope() { frames.pop_back(); }
+      If_frame_scope(const If_frame_scope&)            = delete;
+      If_frame_scope& operator=(const If_frame_scope&) = delete;
+    } if_frame{if_frames_, ++if_frame_seq_};
     // A field read deferred to the end of the body (resolve_pending_tgets) is
     // lowered there against the final name state, not at its reference.
     const size_t tgets_base = pending_tgets_.size();
@@ -18704,6 +18720,47 @@ private:
   absl::flat_hash_set<std::string>                                                      token_names_;
   const absl::flat_hash_set<uint64_t>*                                                  token_uniform_ = nullptr;
   [[nodiscard]] static uint64_t key_nid(const Pin& p) { return p.get_master_node().get_debug_nid(); }
+  // 3f-fluid FM: the pins of a token's path condition (each branch condition of
+  // the ifs around a conditional call or stage, their running ANDs, the
+  // activation): under `::[timecheck=false]` only these are retimed.
+  absl::flat_hash_set<std::pair<uint64_t, uint64_t>> token_path_pins_;
+  // 3f-fluid FM: the `if` statements being lowered (innermost last), the ones
+  // whose arms hold a `stage[N]` (a stage flop or a stage-claimed call), and
+  // the `if` each path-glue cell was built in. Under timecheck=false only the
+  // glue of those ifs is retimed: another `if` over the same condition keeps
+  // it current, and a unit whose stages sit outside every `if` is not timed.
+  std::vector<uint32_t>                              if_frames_;
+  uint32_t                                           if_frame_seq_ = 0;
+  absl::flat_hash_set<uint32_t>                      token_frames_;
+  absl::flat_hash_map<uint64_t, uint32_t>            glue_frame_;
+  bool                                               local_stage_ = false;
+  void                                               note_local_stage() {
+    if (path_terms_.empty()) {
+      return;
+    }
+    local_stage_ = true;
+    token_frames_.insert(if_frames_.begin(), if_frames_.end());
+  }
+  void note_token_path(const Pin& guard) {
+    if (path_terms_.empty()) {
+      return;  // only the activation: no `if` of this body starts the token
+    }
+    const auto add = [&](const Pin& p) {
+      if (!p.is_invalid() && !p.is_const()) {
+        token_path_pins_.insert({p.get_master_node().get_debug_nid(), static_cast<uint64_t>(p.get_port_id())});
+      }
+    };
+    add(guard);
+    for (size_t i = 0; i < path_terms_.size(); ++i) {
+      add(path_terms_[i].cond);
+      if (i < path_folded_.size()) {
+        add(path_folded_[i]);
+      }
+    }
+    if (valid_active_ || valid_minted_) {
+      add(valid_pin());
+    }
+  }
   // The negation an assert guard takes (guard_implies): a delay passes it.
   absl::flat_hash_set<uint64_t> token_through_;
   // Whether a delay of `p` may be built as the same cell over delayed inputs.
@@ -18751,6 +18808,9 @@ private:
     return false;
   }
   absl::flat_hash_map<std::string, Sub_out>       sub_out_stages_;
+  // 3f-fluid FM: the instance outputs a `stage[N] x = call(…)` claims (their
+  // latency is the stage's, also in a `::[timecheck=false]` unit).
+  absl::flat_hash_set<std::pair<uint64_t, uint64_t>> stage_sub_outs_;
   // Multi-output instance results: fcall dst name -> (Sub node, callee
   // outputs); consumed by tuple_get field reads.
   struct Sub_result {
@@ -19143,6 +19203,19 @@ public:
   [[nodiscard]] absl::flat_hash_map<uint64_t, std::string>&& take_plain_reg_flops() { return std::move(plain_reg_flops_); }
   [[nodiscard]] absl::flat_hash_set<uint64_t>&&              take_inserted_flops() { return std::move(inserted_flops_); }
   [[nodiscard]] absl::flat_hash_set<uint64_t>&&              take_wire_cuts() { return std::move(wire_cut_nids_); }
+  [[nodiscard]] absl::flat_hash_set<std::pair<uint64_t, uint64_t>>&& take_stage_sub_outs() { return std::move(stage_sub_outs_); }
+  [[nodiscard]] absl::flat_hash_set<std::pair<uint64_t, uint64_t>>&& take_token_path_pins() { return std::move(token_path_pins_); }
+  // 3f-fluid FM: the path-glue cells built by an `if` that holds a stage.
+  [[nodiscard]] absl::flat_hash_set<uint64_t>                        take_token_glue() {
+    absl::flat_hash_set<uint64_t> out;
+    for (const auto& [nid, frame] : glue_frame_) {
+      if (token_frames_.contains(frame)) {
+        out.insert(nid);
+      }
+    }
+    return out;
+  }
+  [[nodiscard]] bool                                         has_local_stage() const { return local_stage_; }
   [[nodiscard]] absl::flat_hash_set<uint64_t>&&              take_glue_nids() { return std::move(glue_nids_); }
   [[nodiscard]] absl::flat_hash_map<uint64_t, Pin>&&         take_vread_targets() { return std::move(vread_targets_); }
   [[nodiscard]] bool                                         is_valid_active() const { return valid_active_; }
@@ -19677,6 +19750,7 @@ public:
     int64_t min = 0;
     int64_t max = 0;
     bool    any = false;  // constants — unify with any cycle
+    bool    operator==(const TR&) const = default;
   };
 
   Time_checker(hhds::Graph* g, const std::shared_ptr<Lnast>& ln, std::vector<Pending_rec>&& pendings,
@@ -20089,7 +20163,9 @@ public:
     // flops and no `@[N]` landing cycles, so the σ-timing phase below is
     // pipe/mod-specific and skipped. A `::[timecheck=false]` (or Verilog-read)
     // lambda opts out of every timing check, so it stops here too.
-    if (ln_->get_lambda_kind() == "comb" || timecheck_off) {
+    lenient_ = timecheck_off && ln_->get_lambda_kind() == "mod" && !ln_->is_verilog_origin() && !ln_->is_fluid() && local_stage_
+               && (!flop_depth_.empty() || !stage_sub_outs_.empty());
+    if (ln_->get_lambda_kind() == "comb" || (timecheck_off && !lenient_)) {
       return;
     }
     // A split output is evaluated like a state q: cut from its instance (it
@@ -20114,6 +20190,25 @@ public:
       if (i < nn) {
         eval_node(nodes[i]);
       }
+    }
+    if (lenient_) {
+      // State is cycle-0 (no state pinning), and nothing is checked: the cycles
+      // only feed the token pass (collect_tokens). A ring through a memory (a
+      // stage result written back to the register file it reads) leaves no
+      // order in which every input is evaluated first, so re-run until settled.
+      for (int pass = 0; pass < 8; ++pass) {
+        const auto before = tr_;
+        for (const size_t i : order) {
+          if (i < nn) {
+            eval_node(nodes[i]);
+          }
+        }
+        if (tr_ == before) {
+          break;
+        }
+      }
+      timed_ = true;
+      return;
     }
     // Fast exit for modules with no declared timing. The σ-fixpoint below and
     // phases 5/6 produce/consume tr_ ONLY through pendings_ (declared `@[N]` /
@@ -20328,6 +20423,82 @@ public:
     timed_ = true;
   }
 
+  // 3f-fluid FM: the instance outputs a `stage[N]` declaration claims. Set
+  // before run().
+  void set_stage_sub_outs(absl::flat_hash_set<std::pair<uint64_t, uint64_t>>&& outs,
+                          absl::flat_hash_set<std::pair<uint64_t, uint64_t>>&& token_pins,
+                          absl::flat_hash_set<uint64_t>&& token_glue, bool local_stage) {
+    stage_sub_outs_  = std::move(outs);
+    token_path_pins_ = std::move(token_pins);
+    token_glue_      = std::move(token_glue);
+    local_stage_     = local_stage;
+  }
+
+  // 3f-fluid FM: whether a register's din was merged by an `if` that holds a
+  // stage (its write lands with that stage's token): the glue muxes of its din.
+  [[nodiscard]] bool token_written(const hhds::Pin_class& din) const {
+    using livehd::graph_util::type_op_of;
+    std::vector<hhds::Pin_class>  work{din};
+    absl::flat_hash_set<uint64_t> seen;
+    while (!work.empty() && seen.size() < 256) {
+      const auto p = work.back();
+      work.pop_back();
+      if (p.is_invalid() || p.is_const() || livehd::graph_util::is_graph_input_pin(p)) {
+        continue;
+      }
+      const auto n   = p.get_master_node();
+      const auto nid = n.get_debug_nid();
+      if (!seen.insert(nid).second) {
+        continue;
+      }
+      if (token_glue_.contains(nid)) {
+        return true;
+      }
+      const auto op = type_op_of(n);
+      if (!glue_.contains(nid) || (op != Ntype_op::Mux && op != Ntype_op::Hotmux)) {
+        continue;
+      }
+      for (auto sink : n.inp_sorted_pins()) {
+        for (const auto& d : sink.get_driver_pins()) {
+          work.push_back(d);
+        }
+      }
+    }
+    return false;
+  }
+
+  // 3f-fluid FM: under timecheck=false only a token's own path condition is
+  // retimed (Q1: the glue of the call's path condition): a branch condition of
+  // the ifs around a conditional call or stage, or glue built only from them.
+  [[nodiscard]] bool token_path(const hhds::Pin_class& p, int depth = 0) const {
+    using livehd::graph_util::type_op_of;
+    if (p.is_invalid() || p.is_const()) {
+      return true;
+    }
+    if (token_path_pins_.contains({p.get_master_node().get_debug_nid(), static_cast<uint64_t>(p.get_port_id())})) {
+      return true;
+    }
+    if (livehd::graph_util::is_graph_input_pin(p) || depth > 8) {
+      return false;
+    }
+    const auto n = p.get_master_node();
+    if (!glue_.contains(n.get_debug_nid())) {
+      return false;
+    }
+    const auto op = type_op_of(n);
+    if (op != Ntype_op::And && op != Ntype_op::Or && op != Ntype_op::Not) {
+      return false;
+    }
+    for (auto sink : n.inp_sorted_pins()) {
+      for (const auto& d : sink.get_driver_pins()) {
+        if (!token_path(d, depth + 1)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   // 3f-fluid B: tolg's memory reset write gates and empty-register valid
   // flops (-> their payloads). Set before run().
   void set_token_info(absl::flat_hash_set<uint64_t>&& reset_gates, absl::flat_hash_map<uint64_t, uint64_t>&& valid_payload,
@@ -20394,6 +20565,9 @@ public:
       if (!fixed(t) || t.min >= target) {
         return;
       }
+      if (lenient_ && (!token_path(drv) || (glue_.contains(at.get_debug_nid()) && !token_glue_.contains(at.get_debug_nid())))) {
+        return;  // 3f-fluid FM: timecheck=false retimes a token's own path condition, in the glue of its own `if`, only
+      }
       if (clk.is_invalid()) {
         clk = producer_clock(late_from);
       }
@@ -20435,8 +20609,9 @@ public:
           return op == Ntype_op::Mux ? sink.get_port_id() == 0
                                      : livehd::graph_util::is_hotmux_control(sink.get_port_id(), control_end);
         };
-        TR   arms{0, 0, true};
-        bool one = true;
+        TR                   arms{0, 0, true};
+        bool                 one = true;
+        std::vector<int64_t> late_arms;  // the distinct fixed cycles > 0 of the arms
         for (auto sink : node.inp_sorted_pins()) {
           if (is_sel(sink)) {
             continue;
@@ -20449,7 +20624,37 @@ public:
             if (!fixed(t) || (!arms.any && arms.min != t.min)) {
               one = false;
             }
+            if (fixed(t) && t.min > 0 && std::find(late_arms.begin(), late_arms.end(), t.min) == late_arms.end()) {
+              late_arms.push_back(t.min);
+            }
             arms = t;
+          }
+        }
+        if (late_arms.size() > 1 && (!lenient_ || token_glue_.contains(nid))) {
+          // 3f-fluid FM: results of different fixed latencies merged by an `if`
+          // whose condition starts their tokens: one select cannot follow both
+          // (each arm lands in its own cycle), so the merge is rejected.
+          bool token_sel = false;
+          for (auto sink : node.inp_sorted_pins()) {
+            if (is_sel(sink)) {
+              for (const auto& drv : sink.get_driver_pins()) {
+                const TR t = pin_tr(drv);
+                token_sel
+                    = token_sel || (fixed(t) && t.min < *std::max_element(late_arms.begin(), late_arms.end()) && token_path(drv));
+              }
+            }
+          }
+          if (token_sel) {
+            std::sort(late_arms.begin(), late_arms.end());
+            error_at_node(node,
+                          livehd::diag::Id{"stage-merge-latency", "time"},
+                          "upass.tolg: '{}' merges results that land {} and {} cycles after the condition that starts "
+                          "them into one variable — its select cannot follow both tokens; give each result its own "
+                          "variable (read under its own `.[valid]`), or pad the shorter one with `stage[N]` to the "
+                          "same latency",
+                          ln_->get_top_module_name(),
+                          late_arms.front(),
+                          late_arms.back());
           }
         }
         if (!one || arms.any) {
@@ -20525,15 +20730,23 @@ public:
         // token at h. A synchronous clear of an async register (`enable |=
         // clear`, decision Q3) is a reset: it stays current, with or without
         // a token.
-        const TR      home                  = tr_.contains(nid) ? tr_.at(nid) : TR{0, 0, true};
+        // 3f-fluid FM: under timecheck=false state stays at cycle 0; a write
+        // merged by an `if` that holds a stage lands at the cycle of its din (a
+        // stage result written under the path that started it), any other
+        // write loads under the current condition.
+        const auto    din                   = livehd::graph_util::get_driver_of_sink_name(node, "din");
+        const TR      home                  = !lenient_            ? (tr_.contains(nid) ? tr_.at(nid) : TR{0, 0, true})
+                                              : token_written(din) ? pin_tr(din)
+                                                                   : TR{0, 0, false};
         const int64_t h                     = fixed(home) ? home.min : 0;
         const auto    clk                   = livehd::graph_util::get_driver_of_sink_name(node, "clock_pin");
         const auto    sink                  = driven_sink_at(node, en_pid);
         const auto    drv                   = sink.is_invalid() ? hhds::Pin_class{} : sink.get_driver_pin();
         const auto [path, path_sink, clear] = split_clear(node, drv);
         if (valid_active) {
-          const TR t = path.is_invalid() ? TR{0, 0, true} : pin_tr(path);
-          out.enables.push_back(Token_enable{node, drv, path, clear, fixed(t) && t.min < h ? h - t.min : 0, h});
+          const TR   t   = path.is_invalid() ? TR{0, 0, true} : pin_tr(path);
+          const bool may = !lenient_ || token_path(path);  // 3f-fluid FM
+          out.enables.push_back(Token_enable{node, drv, path, clear, may && fixed(t) && t.min < h ? h - t.min : 0, h});
         } else if (!path.is_invalid()) {
           late(node, path_sink.is_invalid() ? sink : path_sink, path, h, clk, {}, node);
         }
@@ -21015,7 +21228,7 @@ private:
       return {0, 0, true};
     }
     TR out = it->second.any ? TR{0, 0, false} : it->second;
-    if (const auto dit = sub_time_.find(key); dit != sub_time_.end()) {
+    if (const auto dit = sub_time_.find(key); dit != sub_time_.end() && (!lenient_ || stage_sub_outs_.contains(key))) {
       out.min += dit->second.first;
       out.max += dit->second.second;
     }
@@ -21040,7 +21253,7 @@ private:
       // Each instance output lands at its own declared interval; a split
       // instance's output is pinned by the fixpoint (unconstrained before).
       const auto key = std::pair{mn.get_debug_nid(), static_cast<uint64_t>(dpin.get_port_id())};
-      if (split_.contains(key.first)) {
+      if (split_.contains(key.first) && !lenient_) {  // FM: no pinning fixpoint under timecheck=false
         const auto it = out_tr_.find(key);
         return it == out_tr_.end() ? TR{0, 0, true} : it->second;
       }
@@ -21073,7 +21286,9 @@ private:
     // A state flop's q is pinned (sigma(q)=sigma(din)) outside this
     // function; pass 1 leaves it unconstrained.
     if (state_.contains(nid)) {
-      if (!tr_.contains(nid)) {
+      if (lenient_) {
+        tr_[nid] = {0, 0, false};  // 3f-fluid FM: cycle-0 state under timecheck=false
+      } else if (!tr_.contains(nid)) {
         tr_[nid] = {0, 0, true};
       }
       return;
@@ -21167,6 +21382,37 @@ private:
     }
     const auto din_pid = static_cast<uint64_t>(Ntype::get_sink_pid(Ntype_op::Flop, "din"));
 
+    if (is_mem && lenient_) {
+      // 3f-fluid FM: under timecheck=false a memory is cycle-0 state: a read
+      // lands with its address (a write never times it, a registered read adds
+      // nothing).
+      constexpr int                   kStride = static_cast<int>(Ntype::Memory_port_stride);
+      absl::flat_hash_set<int>        write_ports;
+      std::vector<std::pair<int, TR>> addrs;
+      for (auto sink : node.inp_sorted_pins()) {
+        const auto raw_pid = static_cast<int>(sink.get_port_id());
+        const auto sname   = Ntype::get_sink_name(Ntype_op::Memory, raw_pid % kStride);
+        if (sname == "rdport") {
+          if (const auto d = sink.get_driver_pin();
+              !d.is_invalid() && d.is_const() && livehd::graph_util::const_of(d).is_known_zero()) {
+            write_ports.insert(raw_pid / kStride);
+          }
+        } else if (sname == "addr") {
+          for (const auto& drv : sink.get_driver_pins()) {
+            addrs.emplace_back(raw_pid / kStride, pin_tr(drv));
+          }
+        }
+      }
+      TR at{0, 0, false};
+      for (const auto& [port, t] : addrs) {
+        if (!write_ports.contains(port) && !t.any) {
+          at = {std::max(at.min, t.min), std::max(at.max, t.max), false};
+        }
+      }
+      tr_[nid] = at;
+      return;
+    }
+
     for (auto sink : node.inp_sorted_pins()) {  // read-only walk
       const auto spid = static_cast<uint64_t>(sink.get_port_id());
       if (din_only && spid != din_pid) {
@@ -21201,9 +21447,10 @@ private:
             meet = {std::min(meet.min, t.min), std::max(meet.max, t.max), false};
             continue;
           }
-          if (glue_logic && meet.min == meet.max && t.min == t.max) {
+          if ((glue_logic && meet.min == meet.max && t.min == t.max) || lenient_) {
             // 3f-fluid B: path glue over conditions of different cycles runs at
-            // the latest one; the token pass delays the earlier operands.
+            // the latest one; the token pass delays the earlier operands. Under
+            // timecheck=false (FM) any mix lands at the latest cycle, unchecked.
             meet = {std::max(meet.min, t.min), std::max(meet.max, t.max), false};
             continue;
           }
@@ -21234,7 +21481,7 @@ private:
         meet = t;
         continue;
       }
-      if (t.min == t.max && meet.min == meet.max && t.min <= meet.min) {
+      if ((t.min == t.max && meet.min == meet.max && t.min <= meet.min) || lenient_) {
         continue;
       }
       error_at_node(node,
@@ -21295,6 +21542,19 @@ private:
   absl::flat_hash_map<uint64_t, TR>                          tr_;
   absl::flat_hash_set<uint64_t>                              split_;   // Subs split per output (on a ring)
   absl::flat_hash_map<std::pair<uint64_t, uint64_t>, TR>     out_tr_;  // their pinned (nid, output pid) cycles
+  // 3f-fluid FM: a `::[timecheck=false]` mod (not read from Verilog) still
+  // times the values of its `stage[N]` declarations, for the token pass only
+  // (B's token chain is semantic, not a check): no timing error, every register
+  // and memory is cycle-0 state, and only a stage flop or an instance output a
+  // `stage[N]` claims (stage_sub_outs_) adds cycles.
+  bool                                                       lenient_ = false;
+  absl::flat_hash_set<std::pair<uint64_t, uint64_t>>         stage_sub_outs_;
+  absl::flat_hash_set<std::pair<uint64_t, uint64_t>>         token_path_pins_;
+  // The glue cells of an `if` that holds a stage (only those are retimed under
+  // timecheck=false), and whether any stage sits under an `if` of the body (a
+  // unit without one is not timed at all: a conditional caller gates it).
+  absl::flat_hash_set<uint64_t>                              token_glue_;
+  bool                                                       local_stage_ = false;
   // 3f-fluid B (R1): the path-glue cells, the `.[valid]` placeholders (-> the
   // value whose cycle they take), and whether the full σ analysis ran.
   absl::flat_hash_set<uint64_t>                              glue_;
@@ -23709,6 +23969,10 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
                              builder.take_glue_nids(),
                              builder.take_vread_targets());
         checker.set_token_info(builder.take_reset_gates(), builder.take_valid_flop_payloads(), builder.take_stage_flop_paths());
+        checker.set_stage_sub_outs(builder.take_stage_sub_outs(),
+                                   builder.take_token_path_pins(),
+                                   builder.take_token_glue(),
+                                   builder.has_local_stage());
         checker.run();
         // 3f-fluid B (R1): the per-stage token valids, and the marker that
         // tells a conditional caller this body follows its tokens (no

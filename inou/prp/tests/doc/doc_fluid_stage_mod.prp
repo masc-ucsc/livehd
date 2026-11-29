@@ -1,0 +1,18 @@
+/*
+:name: doc_fluid_stage_mod
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:676 must elaborate.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+// ---- begin 06d-fluid.md:676 ----
+mod channel(have:Bool, a:U8, busy:Bool) -> (r:U8@[], rv:Bool@[], ready:Bool@[]) {
+  fluid mut x:U8 = nil
+  if have { x = a }            // x.[valid] is `have`
+  fluid stage[1] t = x         // one fluid flop between producer and consumer
+  t.[retry] = busy             // back pressure from the consumer
+  ready = not x.[retry]        // registered: never a combinational path from busy
+  rv    = t.[valid]
+  r     = if t.[valid] { t } else { 0 }
+}
+// ---- end 06d-fluid.md:676 ----

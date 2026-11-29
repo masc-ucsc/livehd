@@ -9323,9 +9323,10 @@ void Prp2lnast::reject_fluid(TSNode anchor, bool lambda) const {
     report_error(anchor,
                  "fluid-not-implemented",
                  "unsupported",
-                 "this `fluid` declaration is not implemented: fluid storage is `fluid stage[N]` inside a `fluid` lambda",
-                 "move the fluid stage into a `fluid` lambda and call it from here, or drop the `fluid` prefix (`stage[1] t = a` "
-                 "in a `mod`) and handle back pressure explicitly");
+                 "this `fluid` declaration is not implemented: fluid storage is `fluid stage[N]` inside a `mod` or a "
+                 "`fluid` lambda (a `comb` or a `pipe` holds no fluid storage, and there is no `fluid reg` or `fluid wire`)",
+                 "write `fluid stage[N] t = x` in a `mod` or a `fluid` lambda, or drop the `fluid` prefix (`stage[1] t = a`) "
+                 "and handle back pressure explicitly");
   }
 }
 
@@ -9365,8 +9366,9 @@ void Prp2lnast::reject_fluid_decl(TSNode decl) const {
   // `fluid stage[1] t = a` / `fluid mut x = …` (the var_or_let_or_reg `fluid`
   // field): decode_decl reads only the storage word, so the prefix used to be
   // dropped and the plain register or variable built. desugar_fluid lowers a
-  // `fluid stage` inside a fluid body (subtask F) and a `fluid mut` of a mod;
-  // what reaches here (a `fluid stage` in a `mod`, `fluid reg`) is rejected.
+  // `fluid stage` inside a fluid body (subtask F), in a mod or a raw fluid block
+  // (subtask FM) and a `fluid mut` of a mod; what reaches here (a `fluid
+  // stage` in a `comb` or a `pipe`, `fluid reg`) is rejected.
   if (ts_node_is_null(decl)) {
     return;
   }

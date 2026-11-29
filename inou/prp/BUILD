@@ -340,8 +340,8 @@ _ERR_MERGED = {
         "try_outside_fluid",
     ],
     # 3f-fluid subtask K: Prp2lnast::reject_fluid for what still has no
-    # lowering: a fluid lambda TYPE and a `fluid stage` in a `mod` (F lowers
-    # it inside a fluid body only).
+    # lowering: a fluid lambda TYPE and a `fluid stage` in a `pipe` or a
+    # `comb` (F lowers it inside a fluid body, FM in a mod or a raw block).
     "fluid-not-implemented": [
         "fluid_lambda_type_field_not_implemented",
         "fluid_lambda_type_param_not_implemented",
@@ -400,8 +400,13 @@ _ERR_MERGED = {
         "fluid_stage_cycle",
         "fluid_stage_deep",
         "fluid_stage_lvalue",
+        "fluid_stage_mod_arg",
+        "fluid_stage_mod_conditional",
+        "fluid_stage_mod_untyped",
+        "fluid_stage_mod_wider",
         "fluid_stage_split",
         "fluid_stage_tuple",
+        "fluid_stage_tuple_local",
         "fluid_stage_value",
         "fluid_stage_write",
     ],
@@ -1525,9 +1530,15 @@ _STATEMATCH_COMB = [
 # fluid flop names its registers t_q, t_shadow, t_valid, t_shadow_valid.
 # fbuf_attrs has the same golden shape (fflop.v instance t, clocked by clk1).
 # fbuf_noretry pairs its fluid-flop registers by name.
+# fbuf_tuple, fraw_stage and fstage_mod (3f-fluid FM) have the same golden
+# shape; fraw_stage and fstage_mod also keep their fluid flop in a generated
+# `___fstage_…` instance (a fluid stage in a mod or a raw block is a call).
 _STATEMATCH_BY_DESIGN = [
     "fbuf",
     "fbuf_attrs",
+    "fbuf_tuple",
+    "fraw_stage",
+    "fstage_mod",
     "mem_fwd_selfwrite",
     "mem_pending_sync_init",
     "state_window_delay",

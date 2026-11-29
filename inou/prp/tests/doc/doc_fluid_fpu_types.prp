@@ -2,10 +2,10 @@
 :name: doc_fluid_fpu_types
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:71 must elaborate.
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:73 must elaborate.
 // The text between the two marker lines is the snippet, verbatim;
 // anything else only declares what it names.
-// ---- begin 06d-fluid.md:71 ----
+// ---- begin 06d-fluid.md:73 ----
 type FpuReq = (
   const state: U10 = nil,
   const round: U2  = nil,
@@ -24,4 +24,4 @@ fluid fpu(req:FpuReq) -> (resp:FpuResp) {
   // req and resp have payload fields plus .[valid], .[retry], and .[fire]
   resp = (state=req.state, result=req.src1 + req.src2, icc=0)
 }
-// ---- end 06d-fluid.md:71 ----
+// ---- end 06d-fluid.md:73 ----

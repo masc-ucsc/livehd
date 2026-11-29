@@ -1,11 +1,12 @@
 /*
 :name: fluid_stage_tuple
 :type: error
-:error: a .fluid stage. holding a tuple is not supported yet
-:help: store each value in its own .fluid stage.
+:error: a .fluid stage. holding a tuple literal needs a declared type
+:help: declare it: .fluid stage\[N\] t:T = \(…\). with a tuple type T
 */
-// 3f-fluid F: the fluid flop copies its payload under a condition, which a
-// tuple register does not support yet (docs 06d "Storage is explicit", TBD).
+// 3f-fluid F, FM (Q7): a tuple payload is one token, its fluid flops copy it
+// whole (sim/fluid_stage_tuple, equiv/fbuf_tuple); a tuple literal names no type
+// for them, so an untyped fluid stage of one is rejected.
 pub fluid fluid_stage_tuple(a:U8, b:U8) -> (r:U9) {
   fluid stage[1] t = (const v=a, const k=b)  // locate_error_here
   r = t.v + t.k

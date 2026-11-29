@@ -5,7 +5,7 @@
 :help: store each value in its own .fluid stage.
 */
 // 3f-fluid F: one fluid stage stores one token, so each value gets its own
-// (a tuple in a fluid stage is fluid-stage-tuple, not supported yet).
+// (a tuple held in one fluid stage needs a declared tuple type, subtask FM).
 pub fluid fluid_stage_lvalue(a:U8, b:U8) -> (r:U9) {
   fluid stage[1] (x, y) = (a, b)  // locate_error_here
   r = x + y

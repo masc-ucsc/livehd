@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages), subtask G (pipe inside fluid, with side task P), subtask H (clock gating and simulation from tokens), the cleanup round CL, the finish round FIN (the fluid chapter's examples as fixtures, one valid chain per conditional pipe call; its internal-output change was withdrawn in review) and subtask VP (the valid across call ports, then internal outputs are not commit points) landed 2026-11-28, subtask VF (Verilog emission and simulation runtime fixes found by the Verilator baselines), subtask TG (token-valid-gated simulation kernels, debug-only) and subtask TG2 (in-kernel cleanups, the cost model and the opt-in option <code>sim.tune.region</code>) on 2026-11-29; the pending subtasks I and J are not implemented. The Pyrope reference was updated the same
+not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages), subtask G (pipe inside fluid, with side task P), subtask H (clock gating and simulation from tokens), the cleanup round CL, the finish round FIN (the fluid chapter's examples as fixtures, one valid chain per conditional pipe call; its internal-output change was withdrawn in review) and subtask VP (the valid across call ports, then internal outputs are not commit points) landed 2026-11-28, subtask VF (Verilog emission and simulation runtime fixes found by the Verilator baselines), subtask TG (token-valid-gated simulation kernels, debug-only) and subtask TG2 (in-kernel cleanups, the cost model and the opt-in option <code>sim.tune.region</code>) on 2026-11-29, and subtask FM (a fluid stage in a <code>mod</code> or a raw block, tuple-typed fluid stages, the token chain of a <code>timecheck=false</code> stage) the same day; the pending subtasks I and J are not implemented. The Pyrope reference was updated the same
 day; its TBD marks now remain only on rules that are not implemented as written (listed in FIN below). Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -168,6 +168,80 @@ valid or a register it owns holds a valid token.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>FM — fluid stage in a mod / raw block, tuple-typed fluid stages, timecheck=false stage merge (2026-11-29, uncommitted).</strong>
+  (1) <code>fluid stage[N] t = x</code> in a <code>mod</code> or a raw fluid block (<code>fluidcheck=false</code>) follows the mod rules of a
+  fluid call: it stores a fluid name whole (a <code>fluid mut</code>, a fluid call result, another fluid stage, in a raw block a fluid input;
+  anything else is the new <code>fluid-stage-arg</code>), takes its valid (the path condition of a <code>fluid mut</code>), <code>x.[retry]</code> reads
+  the stage's registered retry (shadow full, reset or clear), and <code>t</code> is the stored token (<code>t.[valid]</code>, <code>t.[retry] = c</code>,
+  never written: always accepted, <code>t.[fire]</code>, handed whole to a fluid call or another fluid stage). It sits at the top level of the
+  body (<code>fluid-stage-conditional</code>, mod wording). Implementation (<code>inou/prp/prp2lnast_fluid.cpp</code>
+  <code>lower_mod_fluid_stage</code>, from <code>strip_nonfluid</code> and <code>run_raw</code>): the statement becomes a call to a generated fluid
+  lambda holding the same fluid stage, <code>fluid ___fstage_&lt;lambda&gt;_t(din:T) -&gt; (q:T) { fluid stage[N] t:T = din; q = t }</code> and
+  <code>fluid (t=q) = ___fstage_&lt;lambda&gt;_t(din=x)</code>, so F's fflop.v decomposition (Q6), the mod-side fluid-call wiring, clear
+  auto-wiring (Q2) and the sim/Verilog flows are reused unchanged. <code>T</code> is the stage's declared type, else the stored
+  <code>fluid mut</code>'s or raw input port's (a body-local <code>type X = …</code> is spelled out); the lambda is nested beside the statement,
+  or, when <code>T</code> is unknown or names a generic of the enclosing lambda, generated at file scope (<code>top_prelude_</code>) with those
+  generics as its own, bound by name at the call (a lambda nested in a generic mod does not specialize). <code>async</code> and
+  <code>clear_pin=false</code> stay on the inner stage; <code>clock_pin</code>, <code>reset_pin</code> and <code>clear_pin=k</code> become
+  <code>clock=</code>/<code>reset=</code>/<code>clear=</code> binds. A <code>fluid stage</code> in a <code>comb</code>/<code>pipe</code> keeps
+  <code>fluid-not-implemented</code> (new message). (2) Tuple payloads (Q7): a fluid body's fluid flop intermediates
+  (<code>___ffi</code>, <code>___ffsqv</code>, the q-side <code>t</code>) carry the declared type, so the whole-tuple copies scalarize; an untyped
+  fluid stage of an input port takes the port's type (<code>assign_stages</code>); a typed tuple literal is accepted and an untyped one is
+  <code>fluid-stage-tuple</code> with a "declare its type" message. (3) S1: a <code>::[timecheck=false]</code> mod (not Verilog-origin, not fluid)
+  with a <code>stage[N]</code> now runs the time checker leniently (<code>upass/tolg/upass_tolg.cpp</code> <code>Time_checker::lenient_</code>): no
+  error, registers and memories are cycle-0 state (a read lands with its address), a mix lands at the latest cycle, and only a stage flop or
+  an instance output a <code>stage[N]</code> claims (<code>stage_sub_outs_</code>) adds cycles; then <code>collect_tokens</code> retimes only a
+  token's own path condition (<code>token_path_pins_</code>, noted at each conditional call and stage flop; Q1's "glue of the call's path
+  condition"), so <code>if go { stage[1] t = p(a); x = t }</code> selects with <code>go_v1</code> while <code>if memValid { w = x }</code> keeps the
+  current <code>memValid</code>. Rejecting was not needed. Tests: <code>equiv/fstage_mod</code> (mod stage vs the inlined fflop golden),
+  <code>equiv/fraw_stage</code> (raw block = fbuf.v), <code>equiv/fbuf_tuple</code> (tuple payload, 12-bit fflop golden; all three LEC proven, Yosys
+  agrees, in <code>_STATEMATCH_BY_DESIGN</code>), <code>sim/fluid_stage_mod</code> (random valid/retry scoreboard, fill-and-drain, full rate, a
+  2-deep stage handed to a fluid call), <code>sim/fluid_stage_mod_clear</code> (declared Clear, <code>clear_pin=flush</code>,
+  <code>clear_pin=false</code>, resume after clear), <code>sim/fluid_stage_mod_generic</code> (payload <code>Unsigned(bits=W)</code>, W=8 and 4),
+  <code>sim/fluid_stage_tuple</code> (tuple port, typed tuple literal, tuple stage in a mod), <code>sim/stage_merge_timecheck_off</code> (the S1 repro;
+  fails on the pre-FM lhd), <code>doc/doc_fluid_stage_mod</code>, errors <code>fluid_stage_mod_arg</code>, <code>fluid_stage_mod_conditional</code>
+  (group fluid-stage, now 13), and the updated <code>fluid_stage_not_implemented</code> (a <code>pipe</code>) and <code>fluid_stage_tuple</code>.
+  Deviations: a mod-side fluid stage is an instance of its own (<code>___fstage_…</code>), not inline registers, so its flops are named
+  <code>t_q</code>/<code>t_valid</code>/… inside that instance. Not done: a tuple whose field widths name a generic (<code>unsupported-whole-tuple</code> on
+  the whole-tuple register copy; also in a fluid body: <code>fluid f&lt;W&gt;(din:(x:Unsigned(bits=W), y:U4))</code>), and an untyped
+  tuple-valued call result stored in a mod (a generic bound to a tuple actual does not specialize; plain generic lambdas with a tuple
+  <code>T</code> fail the same way). lhdsuite (scratch copies only, nothing edited): rocket/pyrope2 inlines <code>pipelinedUnit</code> into
+  <code>Rocket.prp</code> with <code>mut product:Unsigned(bits=C.xLen) = nil; if exStage.valid and exOp.mul { stage[1] p =
+  arithmetic.pipelined&lt;C.xLen&gt;(a=ex_rs[0], b=ex_rs[1], fn=exALU.alu_fn#[0..&lt;2], word=exALU.alu_dw == 0, clock=pipeClock); product = p }</code>
+  and the existing <code>if memStage.valid and memOp.mul and !memStage.exception { wbData = product }</code> (no <code>0sb?</code> guard, so the
+  invalid-read check now covers it): bench sum 4760450083537923318 unchanged, pipelined_mul, multiply_digits and 13 more rocket/sim tests
+  pass (<code>pipelinedUnit</code> stays for multiply_digits). S8: boom4 <code>TLBuffer_a32d64s1k3z4u</code>'s two <code>ChannelQueue</code>s become
+  fluid stages in the mod (boom bench sum 6034797118373429972 unchanged, PASS); the generic <code>TLBuffer_a32d64s2k3z4c</code> and
+  <code>s3k3z4c</code> (5 queues each, beats typed by <code>sourceBits</code>) hit the generic-width tuple limit above; BoomFrontend's
+  <code>ElasticReg</code> (<code>correctionQueue</code>) is the same 2-entry shape (not tried); the <code>FetchQueue</code>s are 1-entry pipeline queues
+  with a combinational ready (not a fluid flop); rocket/pyrope2 <code>TLBuffer</code>'s two <code>Queue</code>s (DEPTH=2) are unused by the tile.
+  <strong>Review fixes (2026-11-29).</strong> (R1) The generated <code>___fstage_…</code> lambda is now always at file scope: the body's
+  local <code>type</code> aliases are spelled out also inside a tuple type (<code>spell_local_types</code>), and the body's local
+  <code>const</code>s the payload type names become generics bound at the call (<code>local_consts_</code>), so
+  <code>fluid mut x:Unsigned(bits=W+K)</code> with a local <code>const K</code> and <code>fluid mut p:(x:Inner, y:Nib)</code> compile (before:
+  <code>undefined-read</code> of <code>K</code>, <code>tuple-field</code> on <code>t.x</code>). (R2) A mod stage records its type, so a later untyped
+  stage storing it is typed (a tuple chain <code>t = p; t2 = t</code> no longer falls to the generic path). (R3) The din port keeps the
+  stored name's own type and the stage's declared type stays on the inner stage, so a wider value is <code>bitwidth-overflow</code> at the
+  stage, as in a fluid body (it truncated silently). (R4) Storing an untyped <code>fluid mut</code> is the new
+  <code>fluid-stage-type</code> (it named <code>din</code> of <code>___fstage_…</code>). (R5) In a fluid body an untyped stage of a typed
+  top-level local or of an earlier stage takes that type, and one of an untyped local holding a tuple literal is
+  <code>fluid-stage-tuple</code> (it failed in tolg on a generated wire). (R6) <code>timecheck=false</code>: lenient timing turns on only when
+  a stage flop or a stage-claimed call sits under an <code>if</code> of the body (<code>Tolg::note_local_stage</code>, not for the
+  activation alone), so a unit whose stages are all unconditional is not timed and its conditional caller clock-gates it as before FM;
+  the retime is keyed on the glue cells built by the <code>if</code> that holds the stage (<code>if_frames_</code>,
+  <code>token_frames_</code>, <code>glue_frame_</code>, <code>Time_checker::token_glue_</code>), not on the condition pin, so another
+  <code>if go</code> keeps the current <code>go</code>; a state register's enable is delayed to its din's cycle only when that din was merged
+  by such an <code>if</code> (<code>token_written</code>). (R7) Stage results of different fixed latencies merged into one variable by the
+  <code>if</code> that starts them are the new <code>stage-merge-latency</code> (checked and lenient; before both silently selected with the
+  current condition). Tests: <code>sim/fluid_stage_mod_types</code>, <code>sim/fluid_stage_typed_local</code>,
+  <code>sim/stage_timecheck_off_unrelated_if</code>, <code>sim/stage_timecheck_off_tokens</code>, <code>equiv/stage_timecheck_off_gated</code>
+  (LEC proven against the gated-freeze model, refuted against the first FM cut's behaviour), errors <code>fluid_stage_mod_wider</code>,
+  <code>fluid_stage_mod_untyped</code>, <code>fluid_stage_tuple_local</code> (group fluid-stage, now 16), <code>stage_merge_latency</code>.
+  Found, not fixed (pre-existing): <code>lhd sim</code> does not freeze a non-reset register (a stage flop) of a clock-gated callee (the
+  emitted Verilog does; Icarus agrees with the gated model, the pre-FM lhd fails the same <code>lhd sim</code> check); a lambda written by
+  hand nested in a mod with a tuple field typed by an alias fails with <code>tuple-field</code>; a <code>= nil</code> local passed to a
+  narrower call port or a narrower typed local is not range-checked at all (<code>mut a:U16 = nil; if c { a = d }; f(x=a)</code> with
+  <code>x:U8</code> compiles); the overflow message of a fluid stage names its din temp <code>___ffd&lt;n&gt;</code>.</li>
 <li><strong>TG2 — Token-region simulation: in-kernel cleanups, cost model, opt-in option (2026-11-29, uncommitted; default off).</strong>
   Steps S5 and S6 of the token-sim plan plus a cost model. (S5, <code>pass/lnast_llvm/lnast_llvm.cpp</code> <code>build_kernel</code>,
   hunks marked <code>3f-fluid TG2</code>) a region kernel runs only while its predicate holds, so its roots under that
@@ -1187,6 +1261,31 @@ valid or a register it owns holds a valid token.</p>
 <p>Changes to existing Pyrope semantics made while integrating the fluid rules (owner permission 2026-11-28). Each is
 also in the Pyrope reference and has a test.</p>
 <ul>
+<li><strong>FM: a <code>stage[N]</code> in a <code>timecheck=false</code> mod keeps its token.</strong> The attribute turned off B's
+  token chain with the checks, so a stage result merged under its call condition read the current condition (silently <code>?</code>
+  in the landing cycle). The chain is semantic: the condition of the <code>if</code> that starts the stage is now delayed with the
+  token; every other select, enable, register and memory stays cycle-0. Docs 04b-attributes "timecheck". Test:
+  <code>sim/stage_merge_timecheck_off</code>. Review refinement: the delay is per <code>if</code>, not per signal (another <code>if</code>
+  over the same condition keeps it current, and so does a register written under it), and a unit whose stages all sit outside every
+  <code>if</code> is not timed at all, so its conditional caller still clock-gates it whole. Tests:
+  <code>sim/stage_timecheck_off_unrelated_if</code>, <code>sim/stage_timecheck_off_tokens</code>, <code>equiv/stage_timecheck_off_gated</code>.</li>
+<li><strong>FM review: stage results of different latencies cannot share a merge.</strong> <code>if g { stage[2] t = p2(a); x = t } elif h
+  { stage[1] u = p1(a); x = u }</code> selected <code>x</code> with the current <code>g</code>/<code>h</code> in checked and
+  <code>timecheck=false</code> mods alike (one select cannot follow two tokens landing in different cycles), silently wrong. It is now the
+  compile error <code>stage-merge-latency</code> when two arms land at different cycles after the condition that starts them (an arm at
+  cycle 0, e.g. the pre-<code>if</code> value, keeps today's behaviour). Docs 06c-pipelining, 04b-attributes "timecheck". Test:
+  <code>errors/stage_merge_latency</code>.</li>
+<li><strong>FM review: a fluid stage takes the type of a typed local or an earlier stage; a typed mod stage never narrows.</strong> An
+  untyped fluid stage of a typed top-level local (<code>const v:Beat = …</code>) or of an earlier fluid stage takes its type (as one of an
+  input port did); one of an untyped local holding a tuple literal is <code>fluid-stage-tuple</code>. In a mod, the stage's din keeps the
+  stored value's type, so <code>fluid stage[1] t:U8 = a16</code> is <code>bitwidth-overflow</code> as in a fluid body (it truncated), and an
+  untyped stored <code>fluid mut</code> is <code>fluid-stage-type</code>. Docs 06d. Tests: <code>sim/fluid_stage_typed_local</code>,
+  <code>sim/fluid_stage_mod_types</code>, <code>errors/fluid_stage_mod_wider</code>, <code>errors/fluid_stage_mod_untyped</code>,
+  <code>errors/fluid_stage_tuple_local</code>.</li>
+<li><strong>FM: an untyped fluid stage of an input port takes the port's type.</strong> Same width and sign as before, but the
+  stage now hands a declared type to a generic fluid call and its fluid flops copy a tuple payload whole. A tuple literal still needs
+  a declared type (<code>fluid-stage-tuple</code>, now a type rule instead of "not supported"). Docs 06d "Storage is explicit". Tests:
+  <code>equiv/fbuf_tuple</code>, <code>sim/fluid_stage_tuple</code>.</li>
 <li><strong>VP: only a top-level output is an invalid-read commit point.</strong> The valid of an instantiated <code>comb</code>/<code>mod</code> output
   crosses the call port, so its consumer checks it where it commits it; the unit's own output check fires only where it is the top of a
   simulation (a test driving it directly). A valid-qualified output bundle needs no <code>0sb?</code> guard and no

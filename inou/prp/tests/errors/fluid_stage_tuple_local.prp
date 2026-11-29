@@ -1,0 +1,13 @@
+/*
+:name: fluid_stage_tuple_local
+:type: error
+:error: an untyped tuple, needs a declared type
+:help: declare it
+*/
+// 3f-fluid FM review: an untyped fluid stage of an untyped local holding a
+// tuple literal has no type for its fluid flops (a typed local types it).
+pub fluid fluid_stage_tuple_local(a:U8, b:U4) -> (r:U8) {
+  const v = (x=a, y=b)
+  fluid stage[1] t = v   // locate_error_here
+  r = t.x + t.y
+}

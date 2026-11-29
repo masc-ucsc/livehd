@@ -2,7 +2,7 @@
 :name: doc_fluid_div
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:327 must elaborate.
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:329 must elaborate.
 // The text between the two marker lines is the snippet, verbatim;
 // anything else only declares what it names.
 type DivReq   = (a:U32, b:U32)
@@ -11,7 +11,7 @@ type DivState = (q:U32, n:U6, done:Bool)
 comb start(req:DivReq) -> (s:DivState)  { s = (q=req.a, n=0, done=false) }
 comb advance(op:DivState) -> (o:DivState) { o = (q=op.q, n=(op.n + 1)#[0..+6], done=op.n == 31) }
 comb result(op:DivState) -> (r:DivResp)  { r = (q=op.q) }
-// ---- begin 06d-fluid.md:327 ----
+// ---- begin 06d-fluid.md:329 ----
 fluid div(req:DivReq) -> (resp:DivResp) {
   reg op:DivState = nil            // empty after reset or clear
 
@@ -26,4 +26,4 @@ fluid div(req:DivReq) -> (resp:DivResp) {
     op = start(req)                // consumes req; while busy, req is not read and is held
   }
 }
-// ---- end 06d-fluid.md:327 ----
+// ---- end 06d-fluid.md:329 ----

@@ -2,10 +2,10 @@
 :name: doc_fluid_one2two_regfile
 :type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:279 must elaborate.
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:281 must elaborate.
 // The text between the two marker lines is the snippet, verbatim;
 // anything else only declares what it names.
-// ---- begin 06d-fluid.md:279 ----
+// ---- begin 06d-fluid.md:281 ----
 fluid one2two(inp:U64) -> (o1:U64, o2:U64) {
   try {
     o1 = inp                 // first choice
@@ -20,4 +20,4 @@ fluid regfile(r1addr:U5, r2addr:U5, waddr:U5, wdata:U64) -> (r1:U64, r2:U64) {
   try { r2 = data[r2addr] }
   try { data[waddr] = wdata }
 }
-// ---- end 06d-fluid.md:279 ----
+// ---- end 06d-fluid.md:281 ----

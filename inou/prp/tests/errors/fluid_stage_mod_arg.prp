@@ -1,0 +1,13 @@
+/*
+:name: fluid_stage_mod_arg
+:type: error
+:error: in a .mod. a .fluid stage. stores a fluid variable whole
+:help: declare the token .fluid mut x:T = nil.
+*/
+// 3f-fluid FM: in a `mod` a fluid stage stores a fluid name whole, as a fluid
+// call argument is (decision Q10): its valid is the token's, and its retry is
+// read back through it (`x.[retry]`). A plain input has neither.
+pub mod fluid_stage_mod_arg(a:U8) -> (o:U8@[]) {
+  fluid stage[1] t = a  // locate_error_here
+  o = if t.[valid] { t } else { 0 }
+}

@@ -1,0 +1,114 @@
+/*
+:name: fluid_stage_mod
+:type: simulation
+*/
+// 3f-fluid FM: `fluid stage[N] t = x` inside a `mod` (docs 06d "Storage is
+// explicit"). The mod drives the handshake itself: the stage stores the fluid
+// mut `a` whole (its valid is the path condition `have`), `a.[retry]` reads the
+// stage's registered retry (shadow full or reset), `t.[valid]` says a token is
+// held and `t.[retry] = busy` holds it. The scoreboard presents a counter under
+// random valid and random retry and checks that every token that fires comes
+// back once and in order, with at most two in flight per fluid flop. A second
+// unit chains a 2-deep fluid stage into a fluid call (`t` handed whole) to
+// check the token moves through both.
+fluid finc(a:U8) -> (r:U8) { wrap r = a + 1 }
+
+pub mod fluid_stage_mod(have:Bool, busy:Bool) -> (errors:U8@[0], sent:U16@[0], got:U16@[0], held:Bool@[0],
+                                                errors2:U8@[0], sent2:U16@[0], got2:U16@[0]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg nsent:U16 = 0
+  reg ngot:U16  = 0
+
+  fluid mut a:U8 = nil
+  if have { a = send }           // a.[valid] is `have`
+  fluid stage[1] t = a           // one fluid flop in the mod
+  t.[retry] = busy               // back pressure from the consumer
+
+  if have and not a.[retry] {    // taken by the stage: present the next one
+    wrap send  += 1
+    wrap nsent += 1
+  }
+  if t.[valid] and not busy {    // t fires
+    if t != expect { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  sent   = nsent
+  got    = ngot
+  held   = a.[retry]
+
+  // A 2-deep fluid stage handed whole to a fluid call.
+  reg send2:U8   = 0
+  reg expect2:U8 = 1
+  reg nerr2:U8   = 0
+  reg nsent2:U16 = 0
+  reg ngot2:U16  = 0
+  fluid mut b:U8 = nil
+  if have { b = send2 }
+  fluid stage[2] u = b
+  fluid s = finc(u)
+  s.[retry] = busy
+  if have and not b.[retry] {
+    wrap send2  += 1
+    wrap nsent2 += 1
+  }
+  if s.[fire] {
+    if s != expect2 { wrap nerr2 += 1 }
+    wrap expect2 += 1
+    wrap ngot2   += 1
+  }
+  errors2 = nerr2
+  sent2   = nsent2
+  got2    = ngot2
+}
+
+test fluid_stage_mod.scoreboard {
+  mut dut = fluid_stage_mod
+  mut rnd:U32 = 0x1234_5678
+  tick 600 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.have  = rnd#[3] == 1 or rnd#[4] == 1
+    dut.busy  = rnd#[9] == 1
+    step
+    assert(dut.errors == 0, "every taken token comes back once, in order")
+    assert(dut.sent >= dut.got and dut.sent - dut.got <= 2, "a fluid flop holds at most two tokens")
+    assert(dut.errors2 == 0, "the 2-deep stage hands every token to the call, in order")
+    assert(dut.sent2 >= dut.got2 and dut.sent2 - dut.got2 <= 4, "two fluid flops hold at most four tokens")
+  }
+  assert(dut.got > 150, "tokens flow under random valid and retry")
+  assert(dut.got2 > 150, "tokens flow through the chain")
+}
+
+test fluid_stage_mod.fill_and_drain {
+  mut dut = fluid_stage_mod
+  tick 12 {
+    dut.reset = clock < 2
+    dut.have  = clock >= 2
+    dut.busy  = clock >= 2 and clock < 8   // the consumer stalls: both entries fill
+    step
+    if clock >= 5 and clock < 8 {
+      assert(dut.sent == 2 and dut.got == 0, "two tokens held while the consumer retries")
+      assert(dut.held, "a full fluid flop retries its producer")
+    }
+  }
+  assert(dut.errors == 0, "the held tokens leave in order")
+  assert(dut.got >= 4, "the flop drains once the consumer accepts")
+}
+
+test fluid_stage_mod.full_rate {
+  mut dut = fluid_stage_mod
+  tick 102 {
+    dut.reset = clock < 2
+    dut.have  = true
+    dut.busy  = false
+    step
+  }
+  assert(dut.errors == 0 and dut.errors2 == 0, "in order")
+  assert(dut.got >= 98, "one token per cycle without back pressure")
+  assert(dut.sent - dut.got <= 1, "a token waits one cycle in the flop")
+  assert(dut.got2 >= 96, "one token per cycle through the 2-deep stage")
+}

@@ -1,0 +1,111 @@
+// The handshake LiveHD generates for fraw_stage.prp, the same as for fbuf.prp (todo/pyrope/3f-fluid.html): one
+// fflop between the input and the output. fraw_stage declares no `Clear`, so
+// the flop's clear is tied off.
+module fraw_stage(input clock, input reset,
+            input  [7:0] a, input  a_valid, output a_retry,
+            output [7:0] r, output r_valid, input  r_retry);
+  fflop #(.Size(8)) t (.clk(clock), .reset(reset), .clear(1'b0),
+    .din(a), .dinValid(a_valid), .dinRetry(a_retry),
+    .q(r),   .qValid(r_valid),   .qRetry(r_retry));
+endmodule
+
+// fflop: the fluid flop, ../fluid/examples/rtl/fflop.v (USE_SELF_W2R1, the
+// Flop based W2R1 variation), copied verbatim minus the license banner and the
+// latch-based alternative, plus the two payload enables of subtask H (marked
+// below): a payload register loads only when it holds a token next cycle.
+module fflop
+  #(parameter Size=1)
+    (input                     clk
+     ,input                    reset
+     ,input                    clear
+
+     ,input  logic [Size-1:0]  din
+     ,input  logic             dinValid
+     ,output logic             dinRetry
+
+     ,output logic [Size-1:0]  q
+     ,input  logic             qRetry
+     ,output logic             qValid
+     );
+
+  logic [Size-1:0] shadowq;
+  logic c1;
+  logic c2;
+  logic shadowValid;
+
+  logic          priv_qValid;
+  always_comb begin
+    qValid = priv_qValid;
+  end
+
+  logic          priv_dinRetry;
+  always_comb begin
+    dinRetry = priv_dinRetry;
+  end
+
+  // Inputs private signals
+  logic          priv_qRetry;
+  always_comb begin
+    priv_qRetry = qRetry;
+  end
+  logic          priv_dinValid;
+  always_comb begin
+    priv_dinValid = dinValid;
+  end
+
+  always_comb begin
+    c1 = (priv_qValid & priv_qRetry); // resend (even with failure, we can have a resend)
+    c2 = priv_dinValid | shadowValid; // pending
+  end
+
+  always @(posedge clk) begin
+    if (reset || clear) begin
+      shadowValid <= 'b0;
+    end else begin
+      shadowValid <= (c1 & c2);
+    end
+  end
+
+  logic s_enable;
+  always_comb begin
+    s_enable = !shadowValid;
+  end
+
+  // LiveHD subtask H (payload enables): the shadow loads only a token the
+  // retry turns back (c1 and c2 while it is empty); fflop.v loads it whenever
+  // it is empty. Its valid is unchanged, so only don't-care payload differs.
+  always@ (posedge clk) begin
+    if (s_enable & c1 & c2) begin
+      shadowq <= din;
+    end
+  end
+
+  always @(posedge clk) begin
+    if (c1) begin
+      q <= q;
+    end else if (!c2) begin
+      q <= q;  // LiveHD subtask H: no token pending, the payload holds
+    end else if (s_enable) begin
+      q <= din;
+    end else begin
+      q <= shadowq;
+    end
+  end
+
+  logic priv_qValidla2;
+  always @(posedge clk) begin
+    if (reset || clear) begin
+      priv_qValidla2 <='b0;
+    end else begin
+      priv_qValidla2 <= (c1 | c2);
+    end
+  end
+
+  always_comb begin
+    priv_qValid = priv_qValidla2;
+  end
+
+  always_comb begin
+   priv_dinRetry = shadowValid | reset;
+  end
+endmodule

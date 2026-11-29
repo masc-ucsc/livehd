@@ -1,0 +1,85 @@
+/*
+:name: fluid_stage_tuple
+:type: simulation
+*/
+// 3f-fluid FM (Q7): a tuple payload is one token in a fluid stage; its fluid
+// flops copy the tuple whole and one valid covers every field. `fbuf_pair`
+// stores a tuple input port (an untyped fluid stage of a port takes the port's
+// type), `fpack` stores a tuple literal under a declared type, and the mod
+// stores a `fluid mut p:Pair` in a fluid stage of its own. The scoreboard
+// checks every field of every token that fires, in order, under random valid
+// and random retry (the packed path: one token from two scalar inputs).
+type Pair = (x:U8, y:U4)
+
+fluid fbuf_pair(a:Pair) -> (r:Pair) {
+  fluid stage[1] t = a
+  r = t
+}
+
+fluid fpack(a:U8, b:U4) -> (r:Pair) {
+  fluid stage[1] t:Pair = (x=a, y=b)
+  r = t
+}
+
+pub mod fluid_stage_tuple(have:Bool, busy:Bool) -> (errors:U8@[0], got:U16@[0], sent:U16@[0],
+                                                  errors2:U8@[0], got2:U16@[0]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg ngot:U16  = 0
+  reg nsent:U16 = 0
+
+  fluid mut p:Pair = nil
+  if have { p = (x=send, y=send#[0..<4]) }
+  fluid stage[1] m = p                 // a tuple fluid stage in the mod
+  fluid s1 = fbuf_pair(a=m)
+  s1.[retry] = busy
+  if have and not p.[retry] {
+    wrap send  += 1
+    wrap nsent += 1
+  }
+  if s1.[fire] {
+    if s1.r.x != expect or s1.r.y != expect#[0..<4] { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  got    = ngot
+  sent   = nsent
+
+  // A tuple literal stored under a declared type, fed by two scalar tokens.
+  reg send2:U8   = 0
+  reg expect2:U8 = 0
+  reg nerr2:U8   = 0
+  reg ngot2:U16  = 0
+  fluid mut a:U8 = nil
+  fluid mut b:U4 = nil
+  if have { a = send2; b = send2#[0..<4] }
+  fluid s2 = fpack(a, b)
+  s2.[retry] = busy
+  if have and not a.[retry] { wrap send2 += 1 }
+  if s2.[fire] {
+    if s2.r.x != expect2 or s2.r.y != expect2#[0..<4] { wrap nerr2 += 1 }
+    wrap expect2 += 1
+    wrap ngot2   += 1
+  }
+  errors2 = nerr2
+  got2    = ngot2
+}
+
+test fluid_stage_tuple.scoreboard {
+  mut dut = fluid_stage_tuple
+  mut rnd:U32 = 0x0BAD_F00D
+  tick 500 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.have  = rnd#[3] == 1 or rnd#[5] == 1
+    dut.busy  = rnd#[8] == 1
+    step
+    assert(dut.errors == 0, "every field of every token comes back, in order")
+    assert(dut.sent >= dut.got and dut.sent - dut.got <= 4, "two fluid flops hold at most four tokens")
+    assert(dut.errors2 == 0, "every field of every packed token comes back, in order")
+  }
+  assert(dut.got > 120, "tuple tokens flow under random valid and retry")
+  assert(dut.got2 > 120, "packed tuple tokens flow")
+}
