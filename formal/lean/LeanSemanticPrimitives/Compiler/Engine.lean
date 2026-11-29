@@ -35,6 +35,7 @@ the step (measured: vc's environment copied on every step, about 1.8 ms more per
 
 Mathlib-free.
 -/
+import LeanSemanticPrimitives.Projection.AxiomGate
 import LeanSemanticPrimitives.Compiler.DirectStagedSound
 import LeanSemanticPrimitives.Compiler.DirectCheck
 
@@ -298,7 +299,7 @@ theorem refEngine_sound (D : DesignCert) : (refEngine D).Sound (interpretDesign 
 
 end Compiler
 
-#print axioms Compiler.Engine.run_sound
-#print axioms Compiler.Engine.trace_sound
-#print axioms Compiler.Engine.runFinal_sound
-#print axioms Compiler.irEngine_sound
+#audit_axioms Compiler.Engine.run_sound
+#audit_axioms Compiler.Engine.trace_sound
+#audit_axioms Compiler.Engine.runFinal_sound
+#audit_axioms Compiler.irEngine_sound

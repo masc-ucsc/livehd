@@ -29,6 +29,7 @@ step update it once, not twice. `CompileOpt` closes these against `interpretDesi
 
 Mathlib-free.
 -/
+import LeanSemanticPrimitives.Projection.AxiomGate
 import LeanSemanticPrimitives.Compiler.Engine
 import LeanSemanticPrimitives.Compiler.ResidualWork
 
@@ -265,6 +266,6 @@ theorem vcFullEngine_sound (R : ResidualProgram) : (vcFullEngine R).Sound (denot
 
 end Compiler
 
-#print axioms Compiler.vcEngine_sound
-#print axioms Compiler.vcEvFunEngine_sound
-#print axioms Compiler.vcScanEngine_sound
+#audit_axioms Compiler.vcEngine_sound
+#audit_axioms Compiler.vcEvFunEngine_sound
+#audit_axioms Compiler.vcScanEngine_sound
