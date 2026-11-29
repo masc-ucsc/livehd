@@ -64,9 +64,14 @@ ROOTS=(
   # read it from .olean-dev) and the axiom gate of their @[csimp] theorems
   LeanSemanticPrimitives.Translation.LegacyFast
   LeanSemanticPrimitives.Translation.LegacyFastAudit
-  # fp: the memory route's variants, residual IO and the drivers' shared runner support
+  # fp: the memory route's variants, residual IO, the drivers' shared runner support and the
+  # scalar route's total variant (hwAPVarT, which the generation drivers specialize)
   LeanSemanticPrimitives.Projection.MemVariantSim
   LeanSemanticPrimitives.Projection.ResidualIO
+  LeanSemanticPrimitives.Projection.RunnerSupport
+  LeanSemanticPrimitives.Projection.RewriteTotal
+  # the prototypes (Projection/Proto), built so that the probes importing them keep compiling; no
+  # library module and no driver imports them
   LeanSemanticPrimitives.Projection.Proto.RunnerSupport
   LeanSemanticPrimitives.Projection.Proto.PartialEvaluatorFast
   LeanSemanticPrimitives.Projection.Proto.PartialEvaluatorSummary

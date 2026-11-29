@@ -42,6 +42,7 @@ export LEAN_PATH="$OUT"
 TOOLS="$(cd ../../pass/lean/tools && pwd)"
 ROOTS=(
   # vc (the chain below ResidualWork) and the fp memory route's variants and runner support
+  # (Projection.RunnerSupport; the probes' Proto.RunnerSupport comes with a probe that imports it)
   LeanSemanticPrimitives.Compiler.ResidualWork
   # the routes as engines (a route's step on a state of its own kind) and their soundness
   LeanSemanticPrimitives.Compiler.Engine
@@ -52,7 +53,7 @@ ROOTS=(
   LeanSemanticPrimitives.Projection.ResidualIO
   LeanSemanticPrimitives.Projection.MixProgram
   LeanSemanticPrimitives.Projection.SecondProjection
-  LeanSemanticPrimitives.Projection.Proto.RunnerSupport
+  LeanSemanticPrimitives.Projection.RunnerSupport
   LeanSemanticPrimitives.Projection.Proto.PartialEvaluatorFast
   LeanSemanticPrimitives.Projection.Proto.PartialEvaluatorSummary
   LeanSemanticPrimitives.Projection.Proto.PartialEvaluatorShift

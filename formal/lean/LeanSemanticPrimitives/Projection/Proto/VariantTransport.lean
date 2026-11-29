@@ -23,6 +23,7 @@ a `#guard` checks it computationally, which is a check and not a proof.
 import LeanSemanticPrimitives.Projection.HardwareInterpreter
 import LeanSemanticPrimitives.Projection.SurfaceSemantics
 import LeanSemanticPrimitives.Projection.Proto.InterpreterVariant
+import LeanSemanticPrimitives.Projection.RewriteTotal   -- idxOf_name, funNames_mapF, sFn_mem
 
 namespace Projection
 namespace ProtoVar
@@ -143,31 +144,8 @@ theorem funNames_replace {P : SProgram} {g : SFun} (hg : g.name = "main") :
   · have hne' : ¬(h.name = "main") := fun hc => hn (beq_iff_eq.mpr hc)
     simp [Function.comp_apply, hne']
 
-/-- `idxOf` finds a name at a position that really holds that name. -/
-theorem idxOf_name : ∀ {fs : List SFun} {f : String} {i : Nat},
-    idxOf (fs.map SFun.name) f = some i → ∃ fd, fs[i]? = some fd ∧ fd.name = f
-  | [],      _, _, h => by simp [idxOf] at h
-  | g :: gs, f, i, h => by
-      by_cases hn : g.name == f
-      · simp only [List.map_cons, idxOf, hn, if_true, Option.some.injEq] at h
-        subst h
-        exact ⟨g, rfl, beq_iff_eq.mp hn⟩
-      · simp only [List.map_cons, idxOf, hn, if_false] at h
-        obtain ⟨j, hj, rfl⟩ : ∃ j, idxOf (gs.map SFun.name) f = some j ∧ i = j + 1 := by
-          cases hj : idxOf (gs.map SFun.name) f with
-          | none   => simp [hj] at h
-          | some j => exact ⟨j, rfl, by simpa [hj] using h.symm⟩
-        obtain ⟨fd, hfd, hname⟩ := idxOf_name hj
-        exact ⟨fd, by simpa using hfd, hname⟩
-
-/-- Generalised: replacement by any NAME-PRESERVING function that is the
-identity off `main`.  `hwSVar` replaces a fixed `SFun`; `hwSVarT` replaces the
-BODY of whichever function is named `main`.  Both are instances. -/
-theorem funNames_mapF {P : SProgram} {F : SFun → SFun}
-    (hname : ∀ h, (F h).name = h.name) :
-    funNames { P with funs := P.funs.map F } = funNames P := by
-  simp only [funNames, List.map_map]
-  exact List.map_congr_left (fun h _ => hname h)
+-- `idxOf_name` and `funNames_mapF` are in `Projection/RewriteTotal.lean` (the memory route's
+-- variant uses them too).
 
 theorem sFn_mapF {P : SProgram} {F : SFun → SFun}
     (hname : ∀ h, (F h).name = h.name)
@@ -206,20 +184,7 @@ theorem sFn_replace {P : SProgram} {g : SFun} (hg : g.name = "main")
 def mainFreeB (P : SProgram) : Bool :=
   P.funs.all (fun fd => fd.name == "main" || noMainCallB fd.body)
 
-/-- A `sFn` hit is a genuine member of the function list, carrying its name. -/
-theorem sFn_mem {P : SProgram} {f : String} {fd : SFun} (h : sFn P f = some fd) :
-    fd ∈ P.funs ∧ fd.name = f := by
-  unfold sFn at h
-  cases hi : idxOf (funNames P) f with
-  | none   => rw [hi] at h; simp at h
-  | some i =>
-      rw [hi] at h
-      simp only [Option.bind_some] at h
-      obtain ⟨fd', hfd', hname⟩ :=
-        idxOf_name (fs := P.funs) (f := f) (i := i) (by simpa [funNames] using hi)
-      rw [hfd'] at h
-      cases h
-      exact ⟨List.mem_of_getElem? hfd', hname⟩
+-- `sFn_mem` is in `Projection/RewriteTotal.lean`.
 
 /-- The Bool check really does establish the predicate. -/
 theorem mainFreeB_sound {P : SProgram} (h : mainFreeB P = true) : MainFreeFuns P := by

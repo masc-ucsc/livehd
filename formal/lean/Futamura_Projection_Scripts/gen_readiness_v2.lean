@@ -57,7 +57,8 @@ reference disagreement /
 2 setup, unsupported, or a refused configuration / 3 out of fuel at the
 requested budget.
 -/
-import LeanSemanticPrimitives.Projection.Proto.RunnerSupport
+import LeanSemanticPrimitives.Projection.RunnerSupport
+import LeanSemanticPrimitives.Projection.RewriteTotal   -- hwAPVarT
 import LeanSemanticPrimitives.Projection.CertLoad
 import LeanSemanticPrimitives.Projection.CertLoadAny   -- admitFile (DCERT4, readCertChecked)
 import LeanSemanticPrimitives.Compiler.RunAdmission   -- C3 edges / C4 reset polarity

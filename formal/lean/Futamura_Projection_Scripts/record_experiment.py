@@ -44,6 +44,8 @@ CODE_FORK  = ['Futamura_Projection_Scripts/proto_probe.lean',
               'LeanSemanticPrimitives/Projection/Proto/InterpreterVariant.lean',
               'LeanSemanticPrimitives/Projection/Proto/PartialEvaluatorFast.lean']
 CODE_TOTAL = ['Futamura_Projection_Scripts/total_probe.lean',
+              'LeanSemanticPrimitives/Projection/RunnerSupport.lean',
+              'LeanSemanticPrimitives/Projection/RewriteTotal.lean',
               'LeanSemanticPrimitives/Projection/Proto/RunnerSupport.lean',
               'LeanSemanticPrimitives/Projection/Proto/VariantExec.lean',
               'LeanSemanticPrimitives/Projection/Proto/VariantAdequacy.lean',

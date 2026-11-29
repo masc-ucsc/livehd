@@ -95,7 +95,7 @@ import LeanSemanticPrimitives.Projection.MemVariantSim
 import LeanSemanticPrimitives.Projection.MemFused
 import LeanSemanticPrimitives.Projection.MemRunFast
 import LeanSemanticPrimitives.Projection.ShareTails
-import LeanSemanticPrimitives.Projection.Proto.RunnerSupport
+import LeanSemanticPrimitives.Projection.RunnerSupport
 import LeanSemanticPrimitives.Compiler.CertIOCodec   -- readCertChecked, the one admission (Mathlib-free)
 import LeanSemanticPrimitives.Compiler.RunAdmission   -- C3 edges / C4 reset polarity
 import LeanSemanticPrimitives.Compiler.DirectSemantics -- the reference step, computed in one dense pass

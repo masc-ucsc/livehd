@@ -49,7 +49,8 @@ benchmark pass and must never be entered as one.
 Exit: 0 generation and checking OK / 1 checker rejection / 2 setup or
 unsupported / 3 out of fuel at the requested budget.
 -/
-import LeanSemanticPrimitives.Projection.Proto.RunnerSupport
+import LeanSemanticPrimitives.Projection.RunnerSupport
+import LeanSemanticPrimitives.Projection.RewriteTotal   -- hwAPVarT
 import LeanSemanticPrimitives.Projection.CertLoad
 import LeanSemanticPrimitives.Projection.CertLoadAny   -- admitFile (DCERT4, readCertChecked)
 import LeanSemanticPrimitives.Compiler.RunAdmission   -- C3 edges / C4 reset polarity

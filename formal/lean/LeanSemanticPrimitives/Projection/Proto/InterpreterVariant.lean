@@ -112,6 +112,8 @@ remains the reference until a proved source-to-source equivalence connects
 the two.
 -/
 import LeanSemanticPrimitives.Projection.HardwareInterpreter
+-- `InlineReport` (the rewrite's report), shared with the total rewrite the library uses
+import LeanSemanticPrimitives.Projection.RewriteTotal
 
 namespace Projection
 namespace ProtoVar
@@ -202,19 +204,7 @@ partial def argsBeforeHole (x : String) : List SExp → Bool
 
 end
 
-structure InlineReport where
-  found       : Bool := false
-  selfRef     : Nat  := 0
-  useInNext   : Nat  := 0
-  useLater    : Nat  := 0
-  nextStrict  : Bool := false
-  beforeTotal : Bool := false
-  applied     : Bool := false
-  deriving Repr, Inhabited
-
-def InlineReport.ok (r : InlineReport) : Bool :=
-  r.found && r.selfRef == 0 && r.useInNext == 1 && r.useLater == 0
-    && r.nextStrict && r.beforeTotal && r.applied
+-- `InlineReport` and `InlineReport.ok` are in `Projection/RewriteTotal.lean` (imported above).
 
 /-- The rewrite AT THIS NODE, with its side conditions reported either way. -/
 def inlineNextLet (x : String) : SExp → Option (SExp × InlineReport)
