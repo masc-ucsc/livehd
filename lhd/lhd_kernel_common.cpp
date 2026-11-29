@@ -3093,6 +3093,8 @@ std::vector<std::string> sim_into(Options& opts, Result& res, Eprp_var& var, con
       for (const auto& [k, v] : opts.sets) {
         if (k == "pass.lg2lnast.passes") {
           request.passes = v;
+        } else if (k == "sim.tune.region") {  // 3f-fluid TG2: token-region kernels (off | on | auto)
+          request.region = v;
         }
       }
       // the last source holds the test blocks; the modules it imports are the DUTs

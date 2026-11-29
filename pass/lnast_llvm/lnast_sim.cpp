@@ -380,6 +380,7 @@ Sim_emitted emit_sim(const Sim_request& request) {
     objects.dump_bitcode   = request.dump_bitcode;
     objects.unknown_zero   = request.unknown_zero;
     objects.dirty          = request.dirty;
+    objects.region         = request.region;  // 3f-fluid TG2
     objects.prune_dead     = request.prune_dead;
     objects.observed_cells = request.observed_cells;
     for (const auto& g : graphs) {

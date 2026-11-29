@@ -209,8 +209,9 @@ importing the lg) and compares the per-cycle `TRACE` lines byte for byte.
    - A small design is a kernel or two that run every clock anyway, and cut small enough to skip
      anything it loses more at the cuts (picorv32 6.5M -> 2.3M cycles/s): it is not gated.
    `LHD_SIM_LNAST_STATS=1` makes the simulator print how often each kernel ran.
-   - *Token regions* (3f-fluid TG; debug, off by default: `LHD_SIM_LNAST_REGION=1`, minimum size
-     `LHD_SIM_LNAST_REGION_MIN`, 32 words gated and 64 not). A register that loads only under a runtime
+   - *Token regions* (3f-fluid TG, TG2; `--set sim.tune.region=off|on|auto`, default `off`; the debug
+     variable `LHD_SIM_LNAST_REGION=0|1|auto` overrides it; minimum size `LHD_SIM_LNAST_REGION_MIN`, 32 words
+     gated and 64 not under `on`). A register that loads only under a runtime
      guard (`if (P) r = d`: a stage payload under its token valid, an empty register's fill, a clock
      gate's enable) holds while P is off. The ops only such registers of ONE predicate need form a
      region: emitted as one block (after every reader of its registers, so they stay in place) and cut
@@ -222,6 +223,27 @@ importing the lg) and compares the per-cycle `TRACE` lines byte for byte.
      6.56 s (ungated default 6.94 s), boom 100k 645 -> 634 ms ungated and 833 -> 819 ms gated, RocketTile
      500k 137 -> 142 ms ungated and 252 -> 264 ms gated; an 8-lane token fixture (sim.eval_counts on) gated 3.24 -> 1.76 ms
      with regions of any size (its regions are below the default minimum). Not a win everywhere, so off.
+     Inside a region kernel the predicate is known to hold (TG2): its roots store without a guard branch and
+     the predicate reads as a constant where its value is implied, and a spill read only by the region's
+     later kernels is stored right away even gated. So a region kernel must never run while its predicate
+     is off: both dispatchers test it before every call. `auto` is a static cost model (`Region_costs` in
+     `pass/lnast_llvm/lnast_llvm.cpp`; `LHD_SIM_LNAST_REGION_COST` overrides its numbers for calibration):
+     per region and cycle, words saved while the predicate is off (an idle share guessed from the predicate:
+     a token valid or a clock-gate activation, else any enable; ungated, only a share, since LLVM already
+     sinks guard-only work in one kernel) against the predicate test and call per region kernel, the words
+     it reads that other ops compute, and the words its block makes cross kernels (`region_seam_words`:
+     values live across the block, weighted by the chance they stayed in one kernel before). An ungated
+     view that would be one kernel gets no region; a design too large for activity gating (over 1M words)
+     is gated when the regions auto would take gated (a trial on a copy of the view: the same minimum, gain
+     test and seam drop) cover 20% of it or more, and planned again ungated when the regions that survive
+     `qualify_regions` once it is cut cover less (`LHD_SIM_LNAST_GATE_WORDS=min,max`, debug, moves the two
+     activity-gating bounds, 200k and 1M words, for tests). Measured 2026-11-29 (lhd_simrt best of 5, mixed_soc
+     best of 3, checksums equal in every run): RocketTile ungated off/on/auto 134/140/135 ms (auto makes
+     no region: one kernel), gated 248/263/251 ms; boom ungated 642/645/644 ms, gated 832/818/822 ms;
+     mixed_soc off (ungated) 6.94 s, on (ungated) 6.76 s, auto 6.56 s (it gates, 1,852 region kernels of
+     6,928), forced gated off/on 7.16/6.59 s; the token fixtures form no region in any mode (all below the
+     minimum). Verilator on Verilog regenerated from the same Pyrope: mixed_soc 5.21 s, boom 527 ms,
+     RocketTile 178 ms.
 
 11. **A module is lowered once, on its own** -- the unit that is reused when it did not change.
    Instances that depend on each other in a ring (a call needs an output of a call that needs one

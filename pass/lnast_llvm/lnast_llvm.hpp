@@ -66,7 +66,7 @@ struct Result {
   size_t                    words = 0;
   size_t                    gate_word = 0, gate_bits = 0;
   size_t                    instructions = 0;
-  // 3f-fluid TG (token regions, LHD_SIM_LNAST_REGION): empty, or one entry per `edge_functions` kernel.
+  // 3f-fluid TG (token regions, Sim_objects::region): empty, or one entry per `edge_functions` kernel.
   // An entry with `word` >= 0 is a region kernel: the caller runs it exactly when bits [shift, shift +
   // width) of state word `word` are not all zero (all zero when `neg`), read right before the call,
   // and never by its dirty bit (it is nobody's reader: its bit, when gated, is ignored and left out of
@@ -114,6 +114,10 @@ struct Sim_objects {
   // sim.tune.dirty: "on" gates the kernels by activity, "off" never does, "auto" decides from the size of the design
   // (see Gen::run).
   std::string dirty          = "auto";
+  // 3f-fluid TG2: sim.tune.region, token-region kernels (Result::edge_guards): "off" none, "on" every region of the
+  // minimum size, "auto" the regions a static cost model expects to pay (and, on a design too large for activity
+  // gating, gating with them when they cover a large share of it). LHD_SIM_LNAST_REGION (debug) overrides it.
+  std::string region         = "off";
   // Drop the registers that cannot influence any output or memory (the cones that feed only them go too). Their fields
   // stay in the catalog but are never updated, so it is only for runs that observe outputs (no VCD, probe or query).
   bool        prune_dead     = false;

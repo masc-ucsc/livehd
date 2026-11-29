@@ -57,6 +57,10 @@ struct Expand_loop {
   Loop_site site;
 };
 
+// 3f-fluid TG2: sim.tune.region=auto gated a design too large to gate for regions that did not survive qualify_regions:
+// generate_sim plans it again ungated.
+struct Ungate_retry {};
+
 struct Unsupported {
   std::string why;
 };
@@ -3559,6 +3563,12 @@ struct Region {
   uint32_t  begin = 0, end = 0;  // positions in View::order
   size_t    k_first = 0, k_last = 0;  // its kernels (qualify_regions)
   bool      ok      = false;          // its kernels run only while the predicate holds
+  // 3f-fluid TG2: its predicate key (assign_regions), its words of code, the words it reads that other ops of the
+  // view compute (each becomes a spill), and what the cost model (region_gain) expects it to save per cycle.
+  uint32_t  key      = 0;
+  uint64_t  words    = 0;
+  uint64_t  in_spill = 0;
+  double    gain     = 0;
 };
 
 // What one kernel family computes: the ops it needs, in the order they are emitted, and where its
@@ -4277,8 +4287,9 @@ size_t rank_readers_first(const Tape& t, const View& v, std::vector<uint32_t>& r
 // (fluid is gating: a stage without a token holds). The ops that only the guarded roots of ONE
 // predicate need -- their exclusive cone -- form a region. Emitted as a contiguous block and cut into
 // kernels of their own, a region computes nothing anybody else reads, so the caller may skip its
-// kernels on P alone: no dirty bit, no compare of the data it reads, gated or not. Debug-only for now
-// (LHD_SIM_LNAST_REGION, off by default; LHD_SIM_LNAST_REGION_MIN: words a region needs).
+// kernels on P alone: no dirty bit, no compare of the data it reads, gated or not. 3f-fluid TG2: the option
+// sim.tune.region=off|on|auto (Sim_objects::region, default off; LHD_SIM_LNAST_REGION overrides it;
+// LHD_SIM_LNAST_REGION_MIN: words a region needs), auto through the cost model (Region_costs).
 constexpr uint32_t kTagNone = ~uint32_t{0}, kTagMany = ~uint32_t{0} - 1, kTagSeveral = ~uint32_t{0} - 2;
 
 // 3f-fluid TG: a root that may join a region: a register (not a latch) under a runtime guard.
@@ -4401,13 +4412,122 @@ std::vector<uint32_t> region_tags(const Tape& t, const View& v, Region_keys& key
   return tag;
 }
 
+// 3f-fluid TG2: sim.tune.region=auto forms a region only where a static cost model expects it to pay (no profiling
+// run: setup does not simulate). Per region and cycle, in words of code (an op on a 64-bit value is one):
+//  - saved: its words while the predicate is off. The idle share is a guess from the predicate alone: a token valid or
+//    a clock-gate activation (a latch) is idle most cycles, any other enable less. Ungated, LLVM already sinks much of
+//    a guard-only cone under the guard's branch inside one kernel, so only a share of that is saved (`sink`).
+//  - paid: per region kernel the predicate test every cycle and the call while it runs; per word it reads that another
+//    op computes, and per word live across the region's block (region_seam_words, known once it is placed), a store
+//    and a load (and a compare when gated): the block cuts the kernel it sits in, so those words cross kernels.
+// An ungated view that would be ONE kernel gets no region: every region cuts it, and everything live at a cut then
+// crosses kernels (an 8-lane token fixture ran 1.90 ms as one kernel, 4.65 ms with its regions in 33 kernels).
+struct Region_costs {
+  double   test = 3, call = 8;                   // per region kernel: the predicate test, the call (while it runs)
+  double   idle_token = 0.75, idle_other = 0.4;  // the share of cycles the predicate is off (a guess)
+  double   sink          = 0.5;                  // ungated: the share of the region's words one kernel would not skip
+  double   spill_ungated = 2, spill_gated = 3;   // a word the block makes cross kernels: store, load (and compare, gated)
+  // a word the region reads that another op computes: a store and a load ungated (one 10,000-word kernel held both);
+  // gated, the kernels are 150 to 300 words and most such words crossed kernels already
+  double   in_ungated = 2, in_gated = 1;
+  uint64_t min_gated = 16, min_ungated = 32;  // auto: the smallest region the model looks at
+  double   gate_share = 0.2;                  // auto gates a design too large to gate when regions cover this share
+  // LHD_SIM_LNAST_REGION_COST (debug, calibration): the numbers above, comma separated, in that order.
+  static const Region_costs& get() {
+    static const Region_costs costs = [] {
+      Region_costs c;
+      if (const char* text = livehd::debug::env<"LHD_SIM_LNAST_REGION_COST">(); text != nullptr) {
+        std::array<double*, 9> reals{&c.test,
+                                     &c.call,
+                                     &c.idle_token,
+                                     &c.idle_other,
+                                     &c.sink,
+                                     &c.spill_ungated,
+                                     &c.spill_gated,
+                                     &c.in_ungated,
+                                     &c.in_gated};
+        std::vector<double>    v;
+        for (const char* p = text; *p != '\0';) {
+          char* next = nullptr;
+          v.push_back(std::strtod(p, &next));
+          p = next == p ? p + 1 : next;
+          while (*p == ',' || *p == ' ') {
+            ++p;
+          }
+        }
+        for (size_t i = 0; i < v.size() && i < reals.size(); ++i) {
+          *reals[i] = v[i];
+        }
+        if (v.size() > 9) {
+          c.min_gated = static_cast<uint64_t>(v[9]);
+        }
+        if (v.size() > 10) {
+          c.min_ungated = static_cast<uint64_t>(v[10]);
+        }
+        if (v.size() > 11) {
+          c.gate_share = v[11];
+        }
+      }
+      return c;
+    }();
+    return costs;
+  }
+};
+struct Region_policy {
+  bool                 cost_model = false;  // auto: region_gain decides
+  bool                 gated      = false;
+  uint64_t             chunk      = 0;  // the view's kernel size (cut_kernels target)
+  std::vector<uint8_t> drop;            // per predicate key: left out after placement (its seams cost more)
+  size_t               declined = 0;    // regions over the minimum size the model left out (statistics)
+};
+// The smallest region (words of code) on forms, gated and not; LHD_SIM_LNAST_REGION_MIN (debug) overrides it.
+constexpr uint64_t kRegionGatedMinWords = 32, kRegionUngatedMinWords = 64;
+
+// 3f-fluid TG2: sim.tune.region (Sim_objects::region): off, on (every region of the minimum size) or auto (the cost
+// model). LHD_SIM_LNAST_REGION (debug) overrides it: 0 or off, 1 or on, auto.
+enum class Region_mode : uint8_t { off, on, automatic };
+Region_mode region_mode_of(std::string_view option) {
+  const char*      text = livehd::debug::env<"LHD_SIM_LNAST_REGION">();
+  std::string_view s    = text != nullptr && text[0] != '\0' ? std::string_view{text} : option;
+  if (s == "auto") {
+    return Region_mode::automatic;
+  }
+  return s.empty() || s == "0" || s == "off" || s == "false" ? Region_mode::off : Region_mode::on;
+}
+
+double region_spill_words(const Region_policy& p) {
+  const auto& c = Region_costs::get();
+  return p.gated ? c.spill_gated : c.spill_ungated;
+}
+
+// 3f-fluid TG2: words saved minus words paid per cycle (see Region_costs), before the seams.
+double region_gain(const Region_policy& p, uint64_t words, uint64_t in_spill, double idle) {
+  const auto&  c = Region_costs::get();
+  const double kernels
+      = std::max<double>(1.0, std::ceil(static_cast<double>(words) / static_cast<double>(2 * std::max<uint64_t>(1, p.chunk))));
+  const double saved = idle * static_cast<double>(words) * (p.gated ? 1.0 : c.sink);
+  return saved - kernels * (c.test + (1.0 - idle) * c.call) - (p.gated ? c.in_gated : c.in_ungated) * static_cast<double>(in_spill);
+}
+
+// 3f-fluid TG2: the share of the words of view 'v' its regions take: all of them, or only those qualify_regions kept.
+double region_words_share(const Tape& t, const View& v, bool kept_only) {
+  uint64_t total = 0, covered = 0;
+  for (const auto id : v.order) {
+    total += op_size(t, id);
+  }
+  for (const auto& r : v.regions) {
+    covered += !kept_only || r.ok ? r.words : 0;
+  }
+  return total == 0 ? 0.0 : static_cast<double>(covered) / static_cast<double>(total);
+}
+
 // 3f-fluid TG: form the regions of the rise view 'v' (its final order): a predicate whose exclusive
 // ops come to 'min_words' words of code or more gets them as ONE contiguous block, placed where its
 // last op was (or right after the predicate, when that is computed later), so every op the block
 // reads is computed before it -- nothing outside a region reads an op of it, so moving its ops later
 // keeps the order a dataflow order. 'form' false: only the statistics ('print').
 void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool print,
-                    const std::function<std::string(uint32_t)>& name_of) {
+                    const std::function<std::string(uint32_t)>& name_of, Region_policy* policy = nullptr) {  // 3f-fluid TG2: policy
   using K = Tape::K;
   v.regions.clear();
   v.region_breaks.clear();
@@ -4486,6 +4606,11 @@ void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool 
   std::array<size_t, 6> size_hist{}, in_hist{};
   const auto            bucket = [](uint64_t w) -> size_t { return w < 8 ? 0 : w < 32 ? 1 : w < 128 ? 2 : w < 512 ? 3 : w < 2048 ? 4 : 5; };
   uint64_t              taken_words = 0;
+  std::vector<uint64_t> spill_of(nkeys, 0);  // 3f-fluid TG2
+  std::vector<double>   gain_of(nkeys, 0);
+  if (policy != nullptr) {
+    policy->declined = 0;
+  }
   for (uint32_t g = 0; g < nkeys; ++g) {
     const auto& pred = keys.keys[g].pred;
     if (count[g] == 0) {
@@ -4505,6 +4630,24 @@ void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool 
     }
     if (!form || words[g] < min_words || roots[g] == 0 || pred.width > 64 || p.width > 64 || p.width == 0) {
       continue;
+    }
+    {  // 3f-fluid TG2: what it reads that other ops compute, and (auto) whether it pays
+      uint64_t in_spill = 0;
+      for (const auto id : reads[g]) {
+        if (t.ops[id].kind != K::input && !Tape::is_free(t.ops[id].kind)) {
+          in_spill += op_size(t, id);
+        }
+      }
+      spill_of[g] = in_spill;
+      if (policy != nullptr && policy->cost_model) {
+        const auto&  c    = Region_costs::get();
+        const double idle = is_token_name(pred_name(pred, 0)) || p.kind == K::latch ? c.idle_token : c.idle_other;
+        gain_of[g]        = region_gain(*policy, words[g], in_spill, idle);
+        if ((g < policy->drop.size() && policy->drop[g] != 0) || gain_of[g] <= 0) {
+          ++policy->declined;
+          continue;
+        }
+      }
     }
     uint32_t target = last[g];
     if (!Tape::is_free(p.kind)) {
@@ -4680,6 +4823,8 @@ void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool 
                    keys.keys[g].neg ? " (when zero)" : "",
                    static_cast<unsigned long long>(words[g]),
                    roots[g],
+                   static_cast<unsigned long long>(spill_of[g]),  // 3f-fluid TG2
+                   gain_of[g],
                    taken[g] != 0 ? " taken" : "");
     }
   }
@@ -4736,8 +4881,12 @@ void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool 
     if (auto it = at.find(p); it != at.end()) {
       for (const auto g : it->second) {
         Region r;
-        r.pred  = keys.keys[g].pred;
-        r.neg   = keys.keys[g].neg;
+        r.pred     = keys.keys[g].pred;
+        r.neg      = keys.keys[g].neg;
+        r.key      = g;  // 3f-fluid TG2
+        r.words    = words[g];
+        r.in_spill = spill_of[g];
+        r.gain     = gain_of[g];
         r.begin = static_cast<uint32_t>(order.size());
         groups.emplace_back(block[g].front(), r.begin);
         last_group = Tape::none;
@@ -4757,6 +4906,112 @@ void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool 
     v.pos[v.order[p]] = p;
   }
   v.groups = std::move(groups);
+}
+
+// 3f-fluid TG2: per region of 'v' (placed by assign_regions) the words its block makes cross kernels: a value computed
+// before the block and read after it crosses kernels now, where it did so before only if a cut fell between its
+// definition and its last read anyway. The kernels are 'chunk' to 2 x 'chunk' words, so a value whose definition and
+// read are 'span' words of code apart (the block not counted) already crossed with probability span / (1.5 x chunk).
+std::vector<double> region_seam_words(const Tape& t, const View& v, uint64_t chunk) {
+  const auto          n = static_cast<uint32_t>(v.order.size());
+  std::vector<double> seam(v.regions.size(), 0.0);
+  if (v.regions.empty()) {
+    return seam;
+  }
+  std::vector<uint32_t> last_use(t.ops.size(), 0);
+  for (uint32_t p = 0; p < n; ++p) {
+    view_operands(t, v, v.order[p], [&](const Tape::Ref& r) { last_use[r.id] = std::max(last_use[r.id], p); });
+  }
+  std::vector<uint64_t> size_to(n + 1, 0);  // words of code in order[0, p)
+  for (uint32_t p = 0; p < n; ++p) {
+    size_to[p + 1] = size_to[p] + op_size(t, v.order[p]);
+  }
+  // the regions in order of position (assign_regions appends them in order), and the region words before each
+  std::vector<uint64_t> region_to(v.regions.size() + 1, 0);
+  for (size_t ri = 0; ri < v.regions.size(); ++ri) {
+    region_to[ri + 1] = region_to[ri] + (size_to[v.regions[ri].end] - size_to[v.regions[ri].begin]);
+  }
+  const double period = 1.5 * static_cast<double>(std::max<uint64_t>(1, chunk));
+  for (uint32_t p = 0; p < n; ++p) {
+    const auto id = v.order[p];
+    const auto q  = last_use[id];
+    if (q <= p || v.folded(id)) {
+      continue;
+    }
+    // the regions wholly between p and q: begin > p and end <= q
+    const auto first
+        = std::upper_bound(v.regions.begin(), v.regions.end(), p, [](uint32_t x, const Region& r) { return x < r.begin; });
+    size_t a = static_cast<size_t>(first - v.regions.begin()), z = a;
+    while (z < v.regions.size() && v.regions[z].end <= q) {
+      ++z;
+    }
+    if (a == z) {
+      continue;
+    }
+    const double span = static_cast<double>(size_to[q] - size_to[p + 1] - (region_to[z] - region_to[a]));
+    const double same = span >= period ? 0.0 : 1.0 - span / period;  // the chance it stayed in one kernel
+    for (size_t ri = a; ri < z && same > 0; ++ri) {
+      seam[ri] += same * static_cast<double>(op_size(t, id));
+    }
+  }
+  return seam;
+}
+
+// 3f-fluid TG2: sim.tune.region=auto on view 'v': the regions the cost model takes ('policy'), placed, measured at
+// their seams, then placed again without the ones whose seams cost more than they save. Returns how many regions the
+// model declined and how many were dropped at their seams.
+std::pair<size_t, size_t> place_auto_regions(const Tape& t, View& v, uint64_t min_words, Region_policy& policy, bool print,
+                                             const std::function<std::string(uint32_t)>& name_of) {
+  const auto order = v.order;
+  const auto pos   = v.pos;
+  const auto grps  = v.groups;
+  assign_regions(t, v, min_words, true, false, name_of, &policy);
+  const auto seams   = region_seam_words(t, v, policy.chunk);
+  size_t     dropped = 0;
+  for (size_t ri = 0; ri < v.regions.size(); ++ri) {
+    const auto& r = v.regions[ri];
+    if (livehd::debug::env<"LHD_SIM_LNAST_REGION_NAMES">() != nullptr) {  // debug: the auto decisions
+      std::fprintf(stderr,
+                   "lnast_llvm: auto region key %u: %llu words, %llu read computed, gain %.1f, seam %.1f words\n",
+                   r.key,
+                   static_cast<unsigned long long>(r.words),
+                   static_cast<unsigned long long>(r.in_spill),
+                   r.gain,
+                   seams[ri]);
+    }
+    if (r.gain - region_spill_words(policy) * seams[ri] <= 0) {
+      policy.drop.resize(std::max<size_t>(policy.drop.size(), r.key + 1), 0);
+      policy.drop[r.key] = 1;
+      ++dropped;
+    }
+  }
+  const size_t declined = policy.declined;
+  if (dropped != 0 || print) {  // (again for the statistics too: the same order when nothing was dropped)
+    v.order  = order;
+    v.pos    = pos;
+    v.groups = grps;
+    assign_regions(t, v, min_words, true, print, name_of, &policy);
+  }
+  return {declined, dropped};
+}
+
+// 3f-fluid TG2: the share of the words of view 'v' that sim.tune.region=auto would give regions were the view gated: on
+// a copy, ordered and sized as a gated view, the regions place_auto_regions takes (the same minimum, gain test and
+// seams as the gated run).
+double auto_region_trial(const Tape& t, const View& v, uint64_t min_words, const std::function<std::string(uint32_t)>& name_of) {
+  View       trial  = v;
+  const auto words  = view_size(t, trial);
+  trial.chunk_words = chunk_target(true, trial.order.size(), words);
+  trial.deep        = words > 4 * trial.chunk_words;
+  if (trial.deep) {
+    order_view(t, trial);
+  }
+  Region_policy policy;
+  policy.cost_model = true;
+  policy.gated      = true;
+  policy.chunk      = trial.chunk_words;
+  place_auto_regions(t, trial, min_words, policy, false, name_of);
+  return region_words_share(t, trial, false);
 }
 
 // 3f-fluid TG: once the view is cut and its registers placed (in place or pending), keep the regions
@@ -5243,14 +5498,250 @@ void cut_kernels(const Tape& t, View& v, uint64_t target, bool gated) {
   }
 }
 
+// Identify structurally matching kernels whose literal constants differ across
+// occurrences (e.g. tile/hart IDs, router coordinates, MMIO masks) so ONLY the
+// varying constant slots are emitted through `bind_constant`, leaving identical
+// constants untouched as LLVM ConstantInts.
+void plan_constant_bindings(const Tape& t, std::vector<Kernel_job>& jobs) {
+  if (jobs.size() < 2 || livehd::debug::env<"LHD_SIM_LNAST_NO_CONST_BIND">() != nullptr) {
+    return;
+  }
+  using K = Tape::K;
+  struct Const_slot {
+    uint32_t op_id  = 0;
+    size_t   offset = 0;
+    size_t   count  = 0;
+    uint32_t width  = 0;
+  };
+  struct Job_consts {
+    std::vector<Const_slot> slots;
+    std::vector<uint64_t>   words;
+  };
+  using Shape_key = std::tuple<uint64_t, uint64_t, size_t, size_t>;
+  std::vector<Job_consts>                             per_job(jobs.size());
+  absl::flat_hash_map<Shape_key, std::vector<size_t>> buckets;
+
+  const auto mask_word
+      = [](uint64_t v, uint32_t bits) { return bits == 0 ? 0ULL : (bits >= 64 ? v : (v & ((uint64_t{1} << bits) - 1))); };
+  const auto extend_word = [&](uint64_t v, uint32_t bits, bool unsign) {
+    uint64_t m = mask_word(v, bits);
+    if (!unsign && bits > 0 && bits < 64 && ((m >> (bits - 1)) & 1) != 0) {
+      m |= ~((uint64_t{1} << bits) - 1);
+    }
+    return m;
+  };
+
+  for (size_t j = 0; j < jobs.size(); ++j) {
+    const auto& job  = jobs[j];
+    const View& v    = *job.view;
+    const auto  here = [&](uint32_t id) { return v.pos[id] != Tape::none && v.pos[id] >= job.begin && v.pos[id] < job.end; };
+
+    absl::flat_hash_set<uint32_t> fixed_consts;
+    absl::flat_hash_set<uint32_t> exact_width_consts;
+    for (uint32_t p = job.begin; p < job.end; ++p) {
+      const auto& o = t.ops[v.order[p]];
+      if (o.kind == K::array_clear && o.b.id != Tape::none) {
+        fixed_consts.insert(o.b.id);
+      } else if (o.kind == K::binary
+                 && (static_cast<Op>(o.bop) == Op::shl || static_cast<Op>(o.bop) == Op::lshr || static_cast<Op>(o.bop) == Op::ashr)
+                 && std::max(o.a.width, o.width) > 4096) {
+        fixed_consts.insert(o.b.id);
+      } else if (o.kind == K::binary && static_cast<Op>(o.bop) == Op::lshr && !t.ops[o.a.id].unsign) {
+        fixed_consts.insert(o.a.id);
+      } else if (o.kind == K::concat || o.kind == K::loop_begin || o.kind == K::loop_end || o.kind == K::array_write
+                 || o.kind == K::lane_set || o.kind == K::count_bits || o.kind == K::sign_extend) {
+        view_operands(t, v, v.order[p], [&](const Tape::Ref& r) { exact_width_consts.insert(r.id); });
+      }
+      view_operands(t, v, v.order[p], [&](const Tape::Ref& r) {
+        if (r.width != t.ops[r.id].width || r.unsign != t.ops[r.id].unsign) {
+          exact_width_consts.insert(r.id);
+        }
+      });
+    }
+    for (const auto* root : v.published[job.index]) {
+      root_operands(v, *root, [&](const Tape::Ref& r) { exact_width_consts.insert(r.id); });
+      if (root->guarded && root->loc != root->home && root_mode(v, *root) == 2) {
+        exact_width_consts.insert(root->hold.id);
+      }
+    }
+
+    uint64_t   h0  = mix_sig(static_cast<uint64_t>(v.level + 2));
+    uint64_t   h1  = mix_sig(0x7f4a7c159e3779b9ULL ^ static_cast<uint64_t>(v.level + 2));
+    const auto mix = [&](uint64_t x) {
+      h0 = combine_sig(h0, x);
+      h1 = combine_sig(h1, x ^ 0xa0761d6478bd642fULL);
+    };
+
+    absl::flat_hash_map<uint32_t, uint32_t> op_num;
+    absl::flat_hash_map<uint32_t, uint32_t> const_num;
+    auto&                                   jc = per_job[j];
+
+    const auto push_const_limbs = [&](uint32_t id, const Tape::Op& d) {
+      const size_t start      = jc.words.size();
+      const size_t limb_count = std::max<size_t>(1, (d.width + 63) / 64);
+      uint64_t     sign_fill  = 0;
+      for (size_t w = 0; w < limb_count; ++w) {
+        uint64_t raw = 0;
+        if (d.kind == K::constant) {
+          raw = w == 0 ? d.imm : sign_fill;
+        } else if (w < d.n) {
+          raw = t.words[d.x + w];
+        } else {
+          raw = sign_fill;
+        }
+        const uint32_t rem  = w + 1 == limb_count && d.width % 64 != 0 ? d.width % 64 : 64;
+        const uint64_t word = w + 1 == limb_count ? extend_word(raw, rem, d.unsign) : raw;
+        if (w + 1 == limb_count && !d.unsign && ((word >> 63) & 1) != 0) {
+          sign_fill = ~uint64_t{0};
+        }
+        jc.words.push_back(word);
+      }
+      jc.slots.push_back({id, start, limb_count, d.width});
+    };
+
+    const auto hash_ref = [&](const Tape::Ref& r) {
+      const auto& d = t.ops[r.id];
+      if ((d.kind == K::constant || d.kind == K::constant_words) && d.width != 0 && !fixed_consts.contains(r.id)) {
+        auto [it, added] = const_num.try_emplace(r.id, static_cast<uint32_t>(const_num.size() + 1));
+        if (added) {
+          push_const_limbs(r.id, d);
+        }
+        const uint64_t w_key = exact_width_consts.contains(r.id) ? d.width : static_cast<uint64_t>((d.width + 63) / 64);
+        mix((static_cast<uint64_t>(r.unsign) << 32) ^ (exact_width_consts.contains(r.id) ? r.width : 0u));
+        mix((uint64_t{2} << 48) ^ (static_cast<uint64_t>(exact_width_consts.contains(r.id)) << 47)
+            ^ (static_cast<uint64_t>(d.unsign) << 33) ^ (w_key << 16) ^ it->second);
+        return;
+      }
+      if (const auto fc = v.folded(r.id)) {
+        mix((static_cast<uint64_t>(r.unsign) << 32) ^ r.width);
+        mix(1);
+        mix(*fc);
+        return;
+      }
+      mix((static_cast<uint64_t>(r.unsign) << 32) ^ r.width);
+      if (d.kind == K::constant) {
+        mix(3);
+        mix((static_cast<uint64_t>(d.unsign) << 32) ^ d.width);
+        mix(mask_word(d.imm, d.width));
+        return;
+      }
+      if (d.kind == K::constant_words) {
+        mix(4);
+        mix((static_cast<uint64_t>(d.unsign) << 32) ^ d.width);
+        for (uint32_t w = 0; w < d.n; ++w) {
+          mix(t.words[d.x + w]);
+        }
+        return;
+      }
+      auto [it, added] = op_num.try_emplace(r.id, static_cast<uint32_t>(op_num.size() + 1));
+      (void)added;
+      mix((uint64_t{5} << 48) ^ (static_cast<uint64_t>(here(r.id)) << 40) ^ (static_cast<uint64_t>(d.kind == K::input) << 39)
+          ^ (static_cast<uint64_t>(d.unsign) << 38) ^ (static_cast<uint64_t>(d.width) << 16) ^ it->second);
+    };
+
+    for (uint32_t p = job.begin; p < job.end; ++p) {
+      const uint32_t i = v.order[p];
+      const auto&    o = t.ops[i];
+      if (o.kind != K::array_write && o.kind != K::array_clear && v.folded(i)) {
+        continue;
+      }
+      auto [it, added] = op_num.try_emplace(i, static_cast<uint32_t>(op_num.size() + 1));
+      (void)added;
+      mix((static_cast<uint64_t>(o.kind) << 40) ^ (static_cast<uint64_t>(o.bop) << 32) ^ (static_cast<uint64_t>(o.unsign) << 31)
+          ^ o.width);
+      mix(it->second);
+      switch (o.kind) {
+        case K::count_bits     :
+        case K::bitfield_insert:
+        case K::sign_extend    :
+        case K::loop_phi       :
+        case K::loop_final     :
+        case K::lane_get       :
+        case K::lane_set       : mix(o.imm); break;
+        case K::loop_begin:
+          mix(o.imm);
+          mix(t.words[o.c.id]);
+          mix(o.n);
+          break;
+        case K::array_read :
+        case K::array_write:
+        case K::array_clear:
+          mix(t.arrays[o.imm].bits);
+          mix(t.arrays[o.imm].size);
+          break;
+        default: break;
+      }
+      view_operands(t, v, i, hash_ref);
+    }
+    for (const auto* root : v.published[job.index]) {
+      const int mode = root_mode(v, *root);
+      mix((static_cast<uint64_t>(mode) << 40) ^ (static_cast<uint64_t>(root->guarded) << 39)
+          ^ (static_cast<uint64_t>(root->when_zero) << 38) ^ (static_cast<uint64_t>(root->loc == root->home) << 37)
+          ^ (static_cast<uint64_t>(is_pending(*root)) << 36) ^ (static_cast<uint64_t>(root->value.unsign) << 35)
+          ^ root->value.width);
+      root_operands(v, *root, hash_ref);
+      if (root->guarded && root->loc != root->home && mode == 2) {
+        hash_ref(root->hold);
+      }
+    }
+    if (!jc.slots.empty()) {
+      buckets[{h0, h1, jc.slots.size(), jc.words.size()}].push_back(j);
+    }
+  }
+
+  for (const auto& [key, members] : buckets) {
+    (void)key;
+    if (members.size() < 2) {
+      continue;
+    }
+    const auto& first = per_job[members.front()];
+    for (size_t s = 0; s < first.slots.size(); ++s) {
+      const size_t off    = first.slots[s].offset;
+      const size_t cnt    = first.slots[s].count;
+      uint32_t     max_w  = first.slots[s].width;
+      uint32_t     min_w  = first.slots[s].width;
+      bool         varies = false;
+      for (size_t m = 1; m < members.size(); ++m) {
+        const auto& other = per_job[members[m]];
+        max_w             = std::max(max_w, other.slots[s].width);
+        min_w             = std::min(min_w, other.slots[s].width);
+        if (other.slots[s].offset != off || other.slots[s].count != cnt) {
+          varies = true;
+          continue;
+        }
+        for (size_t w = 0; w < cnt; ++w) {
+          if (other.words[off + w] != first.words[off + w]) {
+            varies = true;
+            break;
+          }
+        }
+      }
+      if (varies || min_w != max_w) {
+        for (const size_t idx : members) {
+          jobs[idx].bind_consts.emplace(per_job[idx].slots[s].op_id, max_w);
+        }
+      }
+    }
+  }
+}
+
 // Replay one scheduled slice and separate its executable shape from its state bindings.
 void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, size_t words, std::string& bitcode,
                   Cgen_llvm::Kernel_binding& binding) {
-  const View& v                               = *job.view;
+  const View& v    = *job.view;
   const auto& slot = v.slot;
   const auto  self = static_cast<uint32_t>(v.first_bit + job.index);
   using K          = Tape::K;
   const auto here  = [&](uint32_t id) { return v.pos[id] != Tape::none && v.pos[id] >= job.begin && v.pos[id] < job.end; };
+
+  // 3f-fluid TG2: a token-region kernel runs only while its predicate holds (qualify_regions, edge_guards): its roots
+  // under that predicate are plain stores (no branch), and the predicate reads as the constant it is implied to be.
+  const Region* region
+      = job.index < v.kguard.size() && v.kguard[job.index] >= 0 ? &v.regions[static_cast<size_t>(v.kguard[job.index])] : nullptr;
+  const auto assumed = [&](const Root& root) {
+    return region != nullptr && root.guarded && root_mode(v, root) == 2 && root.guard.id == region->pred.id
+           && root.guard.width == region->pred.width && root.guard.unsign == region->pred.unsign && root.when_zero == region->neg;
+  };
   std::vector<Cgen_llvm::State_input>   layout;
   absl::flat_hash_map<uint32_t, size_t> in_index;
   const auto                            need = [&](uint32_t id) {
@@ -5281,6 +5772,12 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
   absl::flat_hash_map<uint32_t, size_t> chain_buffer;
   for (const auto& [id, index] : in_index) {
     map[id] = k.input(index);
+  }
+  if (region != nullptr) {  // 3f-fluid TG2: the predicate, read whole: zero (when zero) or a one-bit one
+    const auto& d = t.ops[region->pred.id];
+    if (in_index.contains(region->pred.id) && region->pred.width == d.width && (region->neg || d.width == 1)) {
+      map[region->pred.id] = k.constant(d.width, region->neg ? 0 : 1, d.unsign);
+    }
   }
   const auto val = [&](const Tape::Ref& r) {
     auto it = map.find(r.id);
@@ -5328,38 +5825,43 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
     map[id] = value;
   };
   std::string error;
-  const bool  immediate   = !gate.on && livehd::debug::env<"LHD_SIM_LNAST_LATE_PUBLISH">() == nullptr;
-  const auto  store_spill = [&](uint32_t i) {
+  const bool  late_publish = livehd::debug::env<"LHD_SIM_LNAST_LATE_PUBLISH">() != nullptr;  // 3f-fluid TG2: named
+  const bool  immediate    = !gate.on && !late_publish;
+  const auto  store_spill  = [&](uint32_t i) {
     if (v.spill[i] != 0 && !v.folded(i)) {
-      const auto& d = t.ops[i];
+      const auto& d     = t.ops[i];
+      auto        marks = gate.marks(slot[i], self);
+      // 3f-fluid TG2: a region kernel's spill is read only by the region's later kernels, which are nobody's
+      // readers: no marks, so it is stored right away even when gated (not kept live to the end of the kernel).
+      const bool  now   = immediate || (region != nullptr && marks.empty() && !late_publish);
       if (!k.add_state_output(t.locs[slot[i]],
                               t.locs[slot[i]],
                               val(Tape::Ref{i, d.width, d.unsign}),
-                              gate.marks(slot[i], self),
+                              marks,
                               error,
                               t.spill_byte[slot[i]],
-                              immediate)) {
+                              now)) {
         bail("kernel boundary value: " + error);
       }
     }
   };
   const auto publish = [&](const Root* root, bool now) {
-    const auto word = t.locs[root->loc];
-    const auto mode = root_mode(v, *root);
-    bool       ok   = false;
+    const auto      word    = t.locs[root->loc];
+    const auto      mode    = assumed(*root) ? 1 : root_mode(v, *root);  // 3f-fluid TG2: 1 under the region's predicate
+    bool            ok      = false;
     // What changes is the register (at the commit, when the value goes to a pending word first).
-    const auto changes = is_pending(*root) ? root->home : root->loc;
-    const auto was     = t.locs[changes];
-    const auto marks   = gate.marks(changes, self, is_pending(*root));
+    const auto      changes = is_pending(*root) ? root->home : root->loc;
+    const auto      was     = t.locs[changes];
+    const auto      marks   = gate.marks(changes, self, is_pending(*root));
     // A register that becomes itself with one lane replaced (`r#[p..+len] = x`, a packed vector used as an array)
     // stores that lane in place; the whole-value copy is the cost of a packed register against an array.
-    const Tape::Op* lane = nullptr;
+    const Tape::Op* lane    = nullptr;
     {
       const auto  id = root->guarded ? root->data.id : root->value.id;
       const auto& d  = t.ops[id];
       // (its operands exist only in the kernel that computes the write)
-      if (here(id) && marks.empty() && root->loc == root->home && root->q != Tape::none && d.kind == K::lane_set && d.a.id == root->q
-          && d.width == root->value.width && livehd::debug::env<"LHD_SIM_LNAST_NO_LANE_STORE">() == nullptr) {
+      if (here(id) && marks.empty() && root->loc == root->home && root->q != Tape::none && d.kind == K::lane_set
+          && d.a.id == root->q && d.width == root->value.width && livehd::debug::env<"LHD_SIM_LNAST_NO_LANE_STORE">() == nullptr) {
         lane = &d;
       }
     }
@@ -6239,14 +6741,42 @@ Result Gen::run(const Sim_objects& out) {
     // small design is a kernel or two that run every clock anyway, and cut small enough to skip
     // anything it loses more at the cuts (picorv32 6.5M -> 2.3M cycles/s, dino 5.8M -> 4.4M): only a
     // large design is gated. LHD_SIM_LNAST_GATE (debug): 0 never, 1 always.
-    bool gated = false;
+    bool       gated       = false;
+    // 3f-fluid TG2: token regions (sim.tune.region; LHD_SIM_LNAST_REGION, debug, overrides it). auto_gated: the design
+    // is gated only because auto expects its regions to pay for it (checked again once they are qualified, below).
+    const auto region_mode = region_mode_of(out.region);
+    bool       auto_gated  = false;
+    // the smallest region looked at, gated or not (LHD_SIM_LNAST_REGION_MIN, debug, overrides it); auto looks at smaller
+    // regions (the cost model decides)
+    const auto region_min  = [&](bool g) -> uint64_t {
+      const char* min_text = livehd::debug::env<"LHD_SIM_LNAST_REGION_MIN">();
+      const auto& costs    = Region_costs::get();
+      if (min_text != nullptr) {
+        return std::strtoull(min_text, nullptr, 10);
+      }
+      if (region_mode == Region_mode::automatic) {
+        return g ? costs.min_gated : costs.min_ungated;
+      }
+      return g ? kRegionGatedMinWords : kRegionUngatedMinWords;
+    };
+    absl::flat_hash_map<size_t, std::string> region_names;  // a register's or input's location -> its name (regions)
+    for (const auto& reg : regs_) {
+      region_names.emplace(reg.field.word, reg.field.name);
+    }
+    for (const auto& f : top_->in) {
+      region_names.emplace(f.word, f.name);
+    }
+    const std::function<std::string(uint32_t)> name_of = [&](uint32_t id) {
+      const auto it = region_names.find(static_cast<size_t>(tape.ops[id].imm));
+      return it == region_names.end() ? std::string{} : it->second;
+    };
     {
       uint64_t size = 0;
       for (View* v : {&rise, &fall, &settle}) {
         order_view(tape, *v);
         size += view_size(tape, *v);
       }
-      const char* text = livehd::debug::env<"LHD_SIM_LNAST_GATE">();
+      const char*        text          = livehd::debug::env<"LHD_SIM_LNAST_GATE">();
       // Gating pays only where most kernels sleep most cycles: minion (219k words) gains 4.6x, boom (95k) a few percent,
       // while a dense design of 100-170k words (matched_filter and gemmini Pyrope2, every kernel active each cycle)
       // lost 6x to 30x in 150-word kernels. 200k words and above.
@@ -6257,6 +6787,13 @@ Result Gen::run(const Sim_objects& out) {
       // the same code in 150 big ungated kernels in 14 s (Verilator 5 s). A design that large is ungated by default;
       // sim.tune.dirty=on gates it anyway.
       constexpr uint64_t kGateMinWords = 200000, kGateMaxWords = 1000000;
+      // 3f-fluid TG2: LHD_SIM_LNAST_GATE_WORDS (debug, calibration): "min,max" in place of the two bounds.
+      uint64_t           gate_min = kGateMinWords, gate_max = kGateMaxWords;
+      if (const char* bounds = livehd::debug::env<"LHD_SIM_LNAST_GATE_WORDS">(); bounds != nullptr) {
+        char* next = nullptr;
+        gate_min   = std::strtoull(bounds, &next, 10);
+        gate_max   = next != nullptr && *next == ',' ? std::strtoull(next + 1, nullptr, 10) : gate_max;
+      }
       if (text != nullptr) {
         gated = text[0] != '0';
       } else if (out.dirty == "on") {
@@ -6264,7 +6801,22 @@ Result Gen::run(const Sim_objects& out) {
       } else if (out.dirty == "off") {
         gated = false;
       } else {
-        gated = size > kGateMinWords && size <= kGateMaxWords;
+        gated = size > gate_min && size <= gate_max;
+        // 3f-fluid TG2: sim.tune.region=auto on a design too large to gate: gated with its token regions when the regions
+        // auto would take gated (auto_region_trial: the cost model's minimum, gain test and seams) are a large share of
+        // it (mixed_soc 36k cycles: ungated 6.94 s, gated with regions 6.56 s).
+        if (!gated && size > gate_max && region_mode == Region_mode::automatic) {
+          const double share = auto_region_trial(tape, rise, region_min(true), name_of);
+          gated              = share >= Region_costs::get().gate_share;
+          auto_gated         = gated;
+          if (timer.on) {
+            std::fprintf(stderr,
+                         "lnast_llvm: regions: auto %s the design (%llu words, %.1f%% in regions)\n",
+                         gated ? "gates" : "does not gate",
+                         static_cast<unsigned long long>(size),
+                         100.0 * share);
+          }
+        }
       }
       // Readers of a register before its writer (rank_readers_first): a few rounds, each from the
       // order the one before produced. What an order costs is counted where it is paid, after the
@@ -6356,24 +6908,33 @@ Result Gen::run(const Sim_objects& out) {
     // 3f-fluid TG: token regions of the rise view (LHD_SIM_LNAST_REGION, debug, off by default): each
     // becomes kernels of its own that the caller runs only while its predicate holds. Statistics only
     // under LHD_SIM_LNAST_TIME.
-    const bool regions_on = [] {
-      const char* text = livehd::debug::env<"LHD_SIM_LNAST_REGION">();
-      return text != nullptr && text[0] != '\0' && text[0] != '0';
-    }();
+    // 3f-fluid TG2: sim.tune.region (region_mode, above): on forms every region of the minimum size, auto only those the
+    // cost model expects to pay (Region_policy), placed, then measured at their seams, then placed again without the
+    // ones whose seams cost more than they save.
+    const bool regions_on = region_mode != Region_mode::off;
     if (regions_on || timer.on) {
-      const char*    min_text  = livehd::debug::env<"LHD_SIM_LNAST_REGION_MIN">();
-      const uint64_t min_words = min_text != nullptr ? std::strtoull(min_text, nullptr, 10) : (gated ? 32 : 64);
-      absl::flat_hash_map<size_t, std::string> loc_name;
-      for (const auto& reg : regs_) {
-        loc_name.emplace(reg.field.word, reg.field.name);
+      const uint64_t min_words = region_min(gated);
+      Region_policy  policy;  // 3f-fluid TG2
+      policy.cost_model     = region_mode == Region_mode::automatic;
+      policy.gated          = gated;
+      policy.chunk          = rise.chunk_words;
+      const bool one_kernel = view_size(tape, rise) <= 4 * rise.chunk_words;
+      const bool form       = regions_on && !(policy.cost_model && one_kernel && !gated);
+      if (form && policy.cost_model) {
+        const auto [declined, dropped] = place_auto_regions(tape, rise, min_words, policy, timer.on, name_of);
+        if (timer.on) {
+          std::fprintf(
+              stderr,
+              "lnast_llvm: regions: auto (%s, chunk %llu): %zu below the cost model, %zu dropped at their seams, %zu taken\n",
+              gated ? "gated" : "ungated",
+              static_cast<unsigned long long>(policy.chunk),
+              declined,
+              dropped,
+              rise.regions.size());
+        }
+      } else {
+        assign_regions(tape, rise, min_words, form, timer.on, name_of, &policy);
       }
-      for (const auto& f : top_->in) {
-        loc_name.emplace(f.word, f.name);
-      }
-      assign_regions(tape, rise, min_words, regions_on, timer.on, [&](uint32_t id) {
-        const auto it = loc_name.find(static_cast<size_t>(tape.ops[id].imm));
-        return it == loc_name.end() ? std::string{} : it->second;
-      });
     }
     const size_t first_spill = tape.locs.size();
     for (View* v : {&rise, &fall, &settle}) {
@@ -6451,6 +7012,20 @@ Result Gen::run(const Sim_objects& out) {
                      rise.cut.size() - 1,
                      reasons.empty() ? "" : "; dropped: ",
                      reasons.c_str());
+      }
+    }
+    // 3f-fluid TG2: a design auto gated for its regions (auto_region_trial) whose regions, once cut and qualified, no
+    // longer cover the share that paid for it is planned again ungated (generate_sim): gated without them it runs the
+    // small kernels a dense design loses at (see kGateMaxWords).
+    if (auto_gated) {
+      const double kept = region_words_share(tape, rise, true);
+      if (kept < Region_costs::get().gate_share) {
+        if (timer.on) {
+          std::fprintf(stderr,
+                       "lnast_llvm: regions: %.1f%% of the words in qualified regions: planned again ungated\n",
+                       100.0 * kept);
+        }
+        throw Ungate_retry{};
       }
     }
     // ---- activity gating: which kernels read and which write every state location (see Activity) ----
@@ -7524,6 +8099,8 @@ Result generate_sim(const Lnast& ln, const std::vector<std::shared_ptr<Lnast>>& 
       return g.run(o);
     } catch (const Expand_loop& loop) {
       expanded.insert(loop.site);
+    } catch (const Ungate_retry&) {  // 3f-fluid TG2
+      o.dirty = "off";
     }
   }
 }

@@ -575,8 +575,9 @@ struct Sim_set_option {
   // `--set` parser checks it), the run (a drv.bin argument), or both.
   enum class Stage { lhd, codegen, run, both };
   // The sim_profile.md §3 trial-cost class of a TUNABLE knob (none = not one):
-  // R = a drv.bin argument, H = a host rebuild, G = regenerated C++.
-  enum class Tune { none, perf_r, perf_h, perf_g };
+  // R = a drv.bin argument, H = a host rebuild, G = regenerated C++. manual: a
+  // speed knob the tuner never moves (no tv1 key), set by hand only.
+  enum class Tune { none, perf_r, perf_h, perf_g, manual };
   std::string_view name;           // flag under sim.*, e.g. "checkpoint_min_secs" or "tune.dirty"
   std::string_view default_value;  // shown by `lhd list options`
   Kind             kind;
@@ -679,6 +680,15 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
      "llvm|auto selects the native simulator; the removed slop backend reports unsupported", Sim_set_option::Stage::codegen,
      Sim_set_option::Tune::perf_g,
      "be"},
+    {"tune.region",
+     "off", Sim_set_option::Kind::tune_mode,
+     "off|on|auto — token-region kernels: a register that loads only under a runtime guard (a stage payload under its "
+     "token valid, a clock-gate activation) holds while the guard is off, so the ops only it needs become kernels the "
+     "simulator calls only while the guard holds, with no change check. on: every region of at least 32 words (gated) "
+     "or 64 (ungated); auto: only regions a static cost model expects to pay (none in a small ungated design), and a "
+     "design too large for activity gating is gated when its regions cover a large share of it. Speed only: the "
+     "simulated values never change (LHD_SIM_LNAST_REGION, a debug override, wins)", Sim_set_option::Stage::codegen,
+     Sim_set_option::Tune::manual},
     {"tune.export",
      "", Sim_set_option::Kind::path,
      "legacy generated-driver tuning export path; the native runtime does not produce tuning decisions"},
@@ -691,7 +701,8 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
 };
 
 // Only speed knobs live under sim.tune.*: every entry there is either a tunable
-// knob (a trial-cost class and a tv1 key) or one of the tuner's controls, and
+// knob (a trial-cost class and a tv1 key), a manual speed knob (Tune::manual:
+// no tv1 key, the tuner never moves it) or one of the tuner's controls, and
 // every tunable knob lives there. A semantic, observability or plumbing knob
 // placed under `tune` fails the BUILD, not a test.
 consteval bool sim_tune_registry_ok() {
@@ -699,8 +710,9 @@ consteval bool sim_tune_registry_ok() {
     const bool in_tune = s.name.starts_with("tune.");
     const bool control
         = s.name == "tune.profile" || s.name == "tune.export" || s.name == "tune.profile_dir" || s.name == "tune.profile_stride";
-    const bool knob = s.tune != Sim_set_option::Tune::none;
-    if (in_tune != (control || knob) || (control && knob) || knob == s.tv_key.empty()) {
+    const bool knob   = s.tune != Sim_set_option::Tune::none;
+    const bool manual = s.tune == Sim_set_option::Tune::manual;  // a speed knob outside the tune vector
+    if (in_tune != (control || knob) || (control && knob) || (knob && !manual) == s.tv_key.empty()) {
       return false;
     }
     if (knob && s.stage != Sim_set_option::Stage::codegen && s.tune == Sim_set_option::Tune::perf_g) {
@@ -709,7 +721,7 @@ consteval bool sim_tune_registry_ok() {
   }
   return true;
 }
-static_assert(sim_tune_registry_ok(), "sim.tune.* holds only speed knobs (with a tv1 key) plus the tuner controls");
+static_assert(sim_tune_registry_ok(), "sim.tune.* holds only speed knobs (a tv1 key unless manual) plus the tuner controls");
 
 // The `synth.*` command-namespace options (consumed by synth_command -- the
 // one-shot compile -> pass.color reduce -> pass.color synth -> pass.abc ->
