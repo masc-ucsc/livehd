@@ -10,8 +10,8 @@
 // earlier in the same source period. Keeping the array tiny makes BMC and
 // memory-correspondence retries cheap.
 pub mod phase_mem_write_read::[timecheck=false](clk:Clock, we:U1, wa:U1, wd:U2, ra:U1) -> (q:U2@[]) {
-  reg mem:[2]U2:[ordering="old", clock_pin=clk]
-  reg q:U2:[clock_pin=clk, posclk=false]
+  reg mem:[2]U2:[ordering="old", clock_pin=clk, reset_pin=false] = 0sb?
+  reg q:U2:[clock_pin=clk, posclk=false, reset_pin=false] = 0sb?
   if we != 0 {
     mem[wa] = wd
   }

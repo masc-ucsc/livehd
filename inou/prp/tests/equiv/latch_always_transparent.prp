@@ -17,6 +17,6 @@
 // latch inferred for signal ... from always_latch process"), so the miter fails
 // and there is still no round trip. It goes out as `always_comb` + blocking `=`.
 pub mod latch_always_transparent::[timecheck=false](c:U2) -> (o:U8@[]) {
-  reg o:U8:[latch=true]
+  reg o:U8:[latch=true, reset_pin=false] = 0sb?
   o = if c == 0 { 192 } else { 255 }
 }

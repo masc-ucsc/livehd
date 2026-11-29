@@ -59,7 +59,7 @@ endmodule
 EOF
 cat >"$W/neg_wide.prp" <<'EOF'
 pub mod top(`clock`:Clock, `reset`:Reset, io_en:U1) -> (io_q:U1@[0]) {
-  reg cnt:U1:[initial=0, reset_pin=`reset`, async=true]
+  reg cnt:U1:[initial=0, reset_pin=`reset`, async=true] = nil
   if io_en != 0 {
     wrap cnt = cnt + 1
   }

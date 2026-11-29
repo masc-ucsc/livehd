@@ -10,8 +10,8 @@
 // value committed in the preceding period. Rise and fall may sample different
 // values of d; a formal scheduler must not collapse them into one input sample.
 pub mod phase_posneg_pipeline::[timecheck=false](clk:Clock, d:U4) -> (rise_o:U4@[], fall_o:U4@[]) {
-  reg rise:U4:[clock_pin=clk]
-  reg fall:U4:[clock_pin=clk, posclk=false]
+  reg rise:U4:[clock_pin=clk, reset_pin=false] = 0sb?
+  reg fall:U4:[clock_pin=clk, posclk=false, reset_pin=false] = 0sb?
 
   wrap rise = fall + d
   fall = rise ^ d

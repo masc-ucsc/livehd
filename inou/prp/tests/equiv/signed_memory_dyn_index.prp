@@ -19,7 +19,7 @@
 // stored into an `s17` element may not fit it, and `::[timecheck=false]` no
 // longer excuses that (user ruling 2026-09-28 (22), errors/timecheck_false_overflow.prp).
 pub mod signed_memory_dyn_index::[timecheck=false](clk:Clock, en:U1, sel:U2, d:S17) -> (o:S17@[]) {
-  reg q:[4]U17:[ordering="old"]
+  reg q:[4]U17:[ordering="old", reset_pin=false] = 0sb?
   o = 0sb?
   if en != 0 {
     q[sel] = d#[0..=16]

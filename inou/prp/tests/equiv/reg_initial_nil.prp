@@ -1,0 +1,17 @@
+/*
+:name: reg_initial_nil
+:type: equiv
+*/
+// Semantic cleanup (3f-fluid RUL review): on a scalar register `initial=` is
+// the reset value, so `reg s:T:[initial=5] = nil` resets to 5 and mints the
+// implicit reset like `= 5` (it used to fail with an internal setup_io error;
+// `reset_pin=false` makes it the power-on value instead). An initializer
+// written only of `?` digits is no reset value whatever its sign prefix:
+// `0ub????_????` is raw exactly like `0sb?`.
+pub mod reg_initial_nil(en:Bool, d:U8) -> (q:U8@[0], p:U8@[0]) {
+  reg s:U8:[initial=5] = nil
+  reg u:U8 = 0ub????_????
+  if en { s = d; u = ~d }
+  q = s
+  p = u
+}

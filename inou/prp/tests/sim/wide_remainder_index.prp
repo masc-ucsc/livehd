@@ -1,5 +1,5 @@
 pub mod wide_remainder_index(clk:Clock, index:U96, write:Bool, value:U5) -> (element:U5@[], residue:U3@[]) {
-  reg entries:[7]U5:[ordering="old"]
+  reg entries:[7]U5:[ordering="old", reset_pin=false] = 0sb?
   const slot = index % 7
   if write { entries[slot] = value }
   element = entries[slot]

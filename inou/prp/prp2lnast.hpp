@@ -55,6 +55,9 @@ protected:
   // handshake)? -1 = not scanned yet; computed once per file, reset with prp_file.
   int                                      reads_valid_text_ = -1;
   [[nodiscard]] bool                       reads_valid_text();
+  // Owner ruling R-C (2026-11-29): a `reg` with no initializer (reg-needs-init).
+  [[nodiscard]] static std::string         reg_raw_spelling(std::string_view decl);
+  [[noreturn]] void                        report_reg_needs_init(TSNode at, TSNode decl);
   std::string                              src_filename;  // source path, for diagnostic spans
   std::string                              src_relpath;   // workspace-relative form for SourceId minting
   // Own the buffer + parser so the arena-allocated Ast (and the source bytes the

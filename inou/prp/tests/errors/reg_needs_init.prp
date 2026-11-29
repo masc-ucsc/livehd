@@ -1,0 +1,15 @@
+/*
+:name: reg_needs_init
+:type: error
+:error: has no initializer
+:help: reset_pin=false\] = 0sb\?
+*/
+// Owner ruling R-C (2026-11-29): a `reg` states what reset does to it. A bare
+// `reg x:T` used to be the raw register; it is now an error whose hint offers
+// `= nil` (an empty register), `= <value>` (a reset value) and the raw
+// spelling `reg x:T:[reset_pin=false] = 0sb?`.
+pub mod reg_needs_init(en:Bool, d:U8) -> (q:U8@[0]) {
+  reg s:U8          // locate_error_here
+  if en { s = d }
+  q = s
+}

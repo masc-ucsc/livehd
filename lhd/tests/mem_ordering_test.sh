@@ -55,7 +55,7 @@ rc=0
 gen() { # $1 = attribute text (may be empty)
   cat >"${TMP}/m.prp" <<EOF
 pub mod m$1(clk:Clock, a1:U2, a2:U2, d2:U2, a4:U2) -> (o1:U2@[], o4:U2@[]) {
-  reg mem:[4]U2$2
+  reg mem:[4]U2$2 = 0sb?
   o1 = mem[a1]
   mem[a2] = d2
   o4 = mem[a4]
@@ -136,7 +136,7 @@ LIB=inou/prp/tests/abc/test.lib
 if [ -f "${LIB}" ]; then
   cat >"${TMP}/w.prp" <<'EOF'
 pub mod w(clk:Clock, a:U2, d2:U2, d3:U2, ra:U2) -> (o:U2@[]) {
-  reg mem:[4]U2:[ordering="fwd"]
+  reg mem:[4]U2:[ordering="fwd", reset_pin=false] = 0sb?
   mem[a] = d2
   mem[a] = d3
   o = mem[ra]

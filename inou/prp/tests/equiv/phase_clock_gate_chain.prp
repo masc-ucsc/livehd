@@ -10,7 +10,7 @@
 // Clock_cell recognition must translate the Verilog chain to the root-clock
 // register enable `en0 & en1` before comparing the two representations.
 pub mod phase_clock_gate_chain::[timecheck=false](clk:Clock, en0:U1, en1:U1, d:U3) -> (q:U3@[]) {
-  reg state:U3:[clock_pin=clk]
+  reg state:U3:[clock_pin=clk, reset_pin=false] = 0sb?
   if en0 != 0 and en1 != 0 {
     state = d
   }

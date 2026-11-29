@@ -19,8 +19,8 @@ else
 fi
 cat > "$W/edges.prp" <<'PRP'
 pub mod edges::[timecheck=false](clk:Clock, d:U3) -> (q:U3@[]) {
-  reg early:U3:[clock_pin=clk]
-  reg late:U3:[clock_pin=clk, posclk=false]
+  reg early:U3:[clock_pin=clk, reset_pin=false] = 0sb?
+  reg late:U3:[clock_pin=clk, posclk=false, reset_pin=false] = 0sb?
   early = d
   if (early & 1) != 0 { late = d ^ 0ub111 }
   q = late ^ early

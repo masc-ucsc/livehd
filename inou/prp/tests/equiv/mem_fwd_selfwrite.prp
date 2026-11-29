@@ -36,7 +36,7 @@
 // forwarding logic -- measured. Clearing every entry on both sides makes the
 // post-reset state concrete, so the comparison is about behaviour.
 pub mod rf(rst:Bool, a:U4, wsel:U1, rsel:U1, we:Bool) -> (z:U4@[0]) {
-  reg t:[2]U4
+  reg t:[2]U4:[reset_pin=false] = 0sb?
   if rst {
     t[0] = 0
     t[1] = 0

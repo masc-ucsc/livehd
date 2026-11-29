@@ -13,7 +13,7 @@
 // replay must WARN loudly (formalfail-replay-no-refire) instead of silently
 // writing a VCD in which the assert never fires.
 pub mod freeinit_cex(clock:Clock, en:U1) -> (o:U8@[0]) {
-  reg r:U8  // never written: r holds its (free) power-on value forever
+  reg r:U8:[reset_pin=false] = 0sb?  // never written: r holds its (free) power-on value forever
   o = r & (U8(en) | 0xfe)
 }
 

@@ -11,7 +11,7 @@
 // The independent oracle is required: native Slang can merge the illegal
 // overlapping procedural drivers back into the intended packed update.
 pub mod packed_slice_updates::[timecheck=false](clock:Clock, reset:Reset, wake:U16, data:U96) -> (q:U96@[]) {
-  reg dep:U96:[initial=0, reset_pin=reset, async=true]
+  reg dep:U96:[initial=0, reset_pin=reset, async=true] = nil
   const q__w1 = dep
   if not reset {
     if ((wake >> 15) & 1) != 0 {

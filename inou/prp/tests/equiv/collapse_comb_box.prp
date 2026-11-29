@@ -14,7 +14,7 @@ pub comb collapse_comb_box_fn(a:U3, b:U3) -> (y:U3) {
 
 pub mod collapse_comb_box::[timecheck=false](clk:Clock, a:U3, b:U3) -> (q:U3@[]) {
   mut mixed = collapse_comb_box_fn::[name=u_fn](a = a, b = b)
-  reg acc:U3:[clock_pin=clk]
+  reg acc:U3:[clock_pin=clk, reset_pin=false] = 0sb?
   acc = acc ^ mixed
   q = acc
 }

@@ -1,0 +1,17 @@
+/*
+:name: reg_raw_spelling
+:type: equiv
+*/
+// Owner ruling R-C (2026-11-29): the raw register (no reset of any kind, an
+// unknown power-on value, always valid) is spelled
+// `reg x:T:[reset_pin=false] = 0sb?`. An unknown is no reset value, so a
+// scalar `= 0sb?` is raw also without the attribute, as an array always was
+// (before, it was a reset to an unknown value). Neither mints a reset port.
+pub mod reg_raw_spelling(en:Bool, d:U8) -> (q:U8@[0], v:Bool@[0], w:Bool@[0]) {
+  reg a:U8:[reset_pin=false] = 0sb?
+  reg b:U8 = 0sb?
+  if en { a = d; b = ~d }
+  q = a ^ b
+  v = a.[valid]
+  w = b.[valid]
+}

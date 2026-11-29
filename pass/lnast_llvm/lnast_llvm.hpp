@@ -117,7 +117,7 @@ struct Sim_objects {
   // 3f-fluid TG2: sim.tune.region, token-region kernels (Result::edge_guards): "off" none, "on" every region of the
   // minimum size, "auto" the regions a static cost model expects to pay (and, on a design too large for activity
   // gating, gating with them when they cover a large share of it). LHD_SIM_LNAST_REGION (debug) overrides it.
-  std::string region         = "off";
+  std::string region         = "auto";  // owner ruling R-D: the same default as sim.tune.region (lhd.hpp)
   // Drop the registers that cannot influence any output or memory (the cones that feed only them go too). Their fields
   // stay in the catalog but are never updated, so it is only for runs that observe outputs (no VCD, probe or query).
   bool        prune_dead     = false;

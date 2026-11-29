@@ -309,9 +309,21 @@ _ERR_MERGED = {
         # its valid crossing the port, also beside a dead caller.
         "invalid_read_dead_caller",
     ],
+    # Owner ruling R-C (prp2lnast report_reg_needs_init): a `reg` with no
+    # initializer, one fixture per shape of the hint's spellings.
+    "reg-needs-init": [
+        "reg_needs_init",
+        "reg_needs_init_attrs",
+        "reg_needs_init_clear",
+        "reg_needs_init_empty_attr",
+        "reg_needs_init_initial",
+        "reg_needs_init_output",
+        "reg_needs_init_tuple",
+    ],
     "valid-write": [
         "valid_write_const",
         "valid_write_output",
+        "valid_write_raw_dontcare",
         "valid_write_raw_reg",
         "valid_write_reset_reg",
         "valid_write_undeclared",
@@ -1543,10 +1555,14 @@ _STATEMATCH_COMB = [
 # fbuf_tuple, fraw_stage and fstage_mod (3f-fluid FM) have the same golden
 # shape; fraw_stage and fstage_mod also keep their fluid flop in a generated
 # `___fstage_…` instance (a fluid stage in a mod or a raw block is a call).
+# fpu_add_pipe and fpu_resq_merge (3f-fluid RUL, owner ruling R-A) are the MASC
+# FPU's hand-written stage chains with each `stage` as an fflop.v instance.
 _STATEMATCH_BY_DESIGN = [
     "fbuf",
     "fbuf_attrs",
     "fbuf_tuple",
+    "fpu_add_pipe",
+    "fpu_resq_merge",
     "fraw_stage",
     "fstage_mod",
     "mem_fwd_selfwrite",

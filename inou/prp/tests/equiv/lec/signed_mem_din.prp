@@ -9,7 +9,7 @@ explicitly, was falsely refuted, and `_2`, which really zero-extends the sum,
 was falsely proven.
 */
 pub mod signed_mem_din::[timecheck=false](clk:Clock, we:U1, wa:U2, ra:U2, a:S4, b:S4) -> (q:S8@[]) {
-  reg mem:[4]S8:[ordering="old"]
+  reg mem:[4]S8:[ordering="old", reset_pin=false] = 0sb?
   if we != 0 {
     mem[wa] = a + b
   }

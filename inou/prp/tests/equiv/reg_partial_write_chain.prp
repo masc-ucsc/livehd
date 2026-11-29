@@ -17,7 +17,7 @@
 // upass/tolg lower_set_mask: the RMW base keys off the base OPERAND's din
 // accumulator, not only the direct dst==base shape.
 pub mod top(clock:Clock, reset:Reset, en7:U1, en6:U1, d:U2) -> (q:U2@[0]) {
-  reg data:U8
+  reg data:U8:[reset_pin=false] = 0sb?
   if en7 != 0 {
     data#[7..=7] = d & 1
   }

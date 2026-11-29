@@ -12,10 +12,10 @@
 // still order it: a latch with a reset_pin used to refuse that proof and report
 // `color-plan-not-lowerable`.
 pub mod phase_pair_ring(clk_i:Clock, reset_i:U1, run:U1, lo_en_i:U1, hi_en_i:U1) -> (lo:U1@[], hi:U1@[], sampled:U1@[]) {
-  reg lo_en_2p:U1:[initial=0, reset_pin=reset_i, async=true, enable=clk_i, latch=true]
-  reg hi_en_1p:U1:[initial=0, reset_pin=reset_i, async=true, enable=clk_i, enable_high=false, latch=true]
-  reg q_lo_reg:U1:[initial=0, reset_pin=reset_i, async=true, enable=clk_i, enable_high=false, latch=true]
-  reg q_hi_reg:U1:[initial=0, reset_pin=reset_i, async=true, enable=clk_i, latch=true]
+  reg lo_en_2p:U1:[initial=0, reset_pin=reset_i, async=true, enable=clk_i, latch=true] = nil
+  reg hi_en_1p:U1:[initial=0, reset_pin=reset_i, async=true, enable=clk_i, enable_high=false, latch=true] = nil
+  reg q_lo_reg:U1:[initial=0, reset_pin=reset_i, async=true, enable=clk_i, enable_high=false, latch=true] = nil
+  reg q_hi_reg:U1:[initial=0, reset_pin=reset_i, async=true, enable=clk_i, latch=true] = nil
   lo_en_2p = lo_en_i
   hi_en_1p = hi_en_i
   if lo_en_2p != 0 {

@@ -16,8 +16,8 @@
 // `valid_q = valid_q`). Both `x#[i] = v` and `x#[lo..=hi] = v` are writable
 // LHS forms; the writer now spells the runtime one out instead of losing it.
 pub mod dynbit::[timecheck=false](clk_i:Clock, rst_ni:U1, wen_i:U1, waddr_i:U3, wdata_i:U4) -> (q_o:U8@[], r_o:U8@[]) {
-  reg valid_q:U8:[clock_pin=clk_i]
-  reg nib_q:U8:[clock_pin=clk_i]
+  reg valid_q:U8:[clock_pin=clk_i, reset_pin=false] = 0sb?
+  reg nib_q:U8:[clock_pin=clk_i, reset_pin=false] = 0sb?
   if rst_ni == 0 {
     valid_q = 0
     nib_q   = 0

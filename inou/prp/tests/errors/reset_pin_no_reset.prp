@@ -1,0 +1,15 @@
+/*
+:name: reset_pin_no_reset
+:type: error
+:tolg: 1
+:error: names `reset_pin=r` but its initializer `0sb\?` is all unknown
+:help: reset_pin=false
+*/
+// Owner ruling R-C review: an all-unknown initializer is no reset value, so a
+// named reset has nothing to restore. It used to leave `r` dangling without a
+// word; the raw register is `reset_pin=false`.
+pub mod reset_pin_no_reset(r:Reset, en:Bool, d:U8) -> (q:U8@[0]) {
+  reg s:U8:[reset_pin=r] = 0sb?   // locate_error_here
+  if en { s = d }
+  q = s
+}

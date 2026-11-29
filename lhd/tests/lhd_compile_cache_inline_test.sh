@@ -31,7 +31,7 @@ fail() {
 
 cat > "$W/src/sreg.prp" <<'EOF'
 pub mod sreg::[timecheck=false](`clock`:Clock, `reset`:U1, d:U64) -> (q:U64@[]) {
-  reg r:U64:[initial=0, reset_pin=`reset`, async=false]
+  reg r:U64:[initial=0, reset_pin=`reset`, async=false] = nil
   q = r
   r = d
 }

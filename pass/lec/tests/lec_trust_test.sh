@@ -32,7 +32,7 @@ WORK="${TEST_TMPDIR:-/tmp/lectrust}"; mkdir -p "$WORK"; fail=0
 leaf() {  # $1 = dir
   cat > "$1/leaf.prp" <<'EOF'
 pub mod leaf(g:U1, d:U8) -> (q:U8@[]) {
-  reg ql:U8:[latch=true]
+  reg ql:U8:[latch=true, reset_pin=false] = 0sb?
   if g == 1 {
     ql = d
   }

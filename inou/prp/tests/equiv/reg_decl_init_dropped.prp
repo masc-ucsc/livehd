@@ -8,7 +8,7 @@
 // and explicitly attach resetless initial contents; `= 1` would instead request
 // a reset value and introduce a different interface.
 pub mod reg_decl_init_dropped::[timecheck=false](clk:Clock, we:U1, a:U2, d:U4) -> (q:U4@[], full_n:U1@[]) {
-  reg mem:[4]U4:[ordering="old"]
+  reg mem:[4]U4:[ordering="old", reset_pin=false] = 0sb?
   reg internal_full_n:U1:[initial=1, reset_pin=false] = nil
   if we != 0 {
     mem[a] = d

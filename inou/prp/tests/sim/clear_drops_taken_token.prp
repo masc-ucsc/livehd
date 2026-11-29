@@ -2,14 +2,15 @@
 :name: clear_drops_taken_token
 :type: simulation
 */
-// 3f-fluid cleanup round (item 13): a clear in the cycle an idle inferred
-// fluid unit takes a token. The clear resets the empty register the stage would
-// load the token into, so before this change the token was lost while the
-// producer saw `req.[retry]` low (taken). A clear that reaches the state of an
-// inferred fluid body now aborts every stage of the body (every input retries,
-// no output is presented, nothing commits), and a fluid stage's flops retry
-// their input under the clear as under reset: the producer keeps the token and
-// presents it again after the clear (see also clear_aborts_fluid_stage).
+// Owner ruling R-B (2026-11-29): a clear in the cycle a fluid unit takes a
+// token DROPS that token, exactly like ../fluid/examples/rtl/fflop.v (its
+// dinRetry is shadowValid | reset, never the clear). The clear empties the
+// register the token was stored into while the producer saw `req.[retry]` low
+// (taken), so the token is never answered. This reverts the cleanup round's
+// item 13 (a clear aborted every stage of the body, and fluid flops retried
+// their input under the clear). The two units below take the token and drop
+// it: an empty register (`slowinc`) and a fluid stage (`sinc`). A token
+// presented after the clear flows as usual.
 fluid slowinc(req:U8) -> (resp:U9) {
   reg op:U8 = nil
   if op.[valid] {
@@ -25,21 +26,24 @@ fluid sinc(req:U8) -> (resp:U9) {   // the same through a fluid stage
   resp = t + 1
 }
 
-pub mod clear_drops_taken_token(have:Bool, d:U8, kill:Bool) -> (taken:Bool@[0], rv:Bool@[0], taken2:Bool@[0], rv2:Bool@[0]) {
+pub mod clear_drops_taken_token(have:Bool, d:U8, kill:Bool) -> (taken:Bool@[0], rv:Bool@[0], r:U9@[0], taken2:Bool@[0], rv2:Bool@[0], r2:U9@[0]) {
   fluid mut a:U8 = nil
   if have { a = d }
   fluid s = slowinc(a, clear=kill)
   taken = have and not a.[retry]
   rv    = s.[valid]
+  r     = if s.[valid] { s } else { 0 }
 
   fluid mut b:U8 = nil
   if have { b = d }
   fluid s2 = sinc(b, clear=kill)
   taken2 = have and not b.[retry]
   rv2    = s2.[valid]
+  r2     = if s2.[valid] { s2 } else { 0 }
 }
 
-test clear_drops_taken_token.run {
+// One token, presented only in the clear cycle: taken (no retry) and dropped.
+test clear_drops_taken_token.dropped {
   mut dut = clear_drops_taken_token
   mut took  = false
   mut resp  = false
@@ -56,22 +60,30 @@ test clear_drops_taken_token.run {
     if clock == 3 and dut.taken2 { took2 = true }
     if clock > 3 and dut.rv2 { resp2 = true }
   }
-  assert(not took, "a clear cycle retries the request")
-  assert(not took or resp, "a token the unit took is answered")
-  assert(not took2, "a clear cycle retries the request (fluid stage)")
-  assert(not took2 or resp2, "a token the fluid stage took is answered")
+  assert(took, "a token presented in the clear cycle is taken (the clear never retries)")
+  assert(not resp, "and dropped with the state the clear empties")
+  assert(took2, "a fluid stage takes it too (fflop.v: dinRetry = shadowValid | reset)")
+  assert(not resp2, "and the fluid stage drops it")
 }
 
+// The producer sends 7 in the clear cycle and 9 afterwards: only 9 comes back.
 test clear_drops_taken_token.after {
   mut dut = clear_drops_taken_token
-  mut got = 0
-  tick 10 {
+  mut got:U9  = 0
+  mut got2:U9 = 0
+  mut sent9   = false
+  mut sent9b  = false
+  tick 12 {
     dut.reset = clock < 2
-    dut.have  = clock >= 3 and got == 0
     dut.kill  = clock == 3
-    dut.d     = 7
+    dut.have  = clock == 3 or (clock >= 4 and not (sent9 and sent9b))
+    dut.d     = if clock == 3 { 7 } else { 9 }
     step
-    if dut.rv { got = 1 }
+    if clock >= 4 and dut.taken { sent9 = true }
+    if clock >= 4 and dut.taken2 { sent9b = true }
+    if dut.rv and got == 0 { got = dut.r }
+    if dut.rv2 and got2 == 0 { got2 = dut.r2 }
   }
-  assert(got == 1, "held through the clear, then answered")
+  assert(got == 10, "the token sent in the clear cycle is lost; the next one is answered")
+  assert(got2 == 10, "the same through the fluid stage")
 }

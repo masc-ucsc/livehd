@@ -1,0 +1,16 @@
+/*
+:name: fretry_pass
+:type: equiv
+*/
+// Owner ruling R-A (2026-11-29): `x.[retry] = <expr>` is the author's, set
+// independently of the input's own valid: inside it `a.[valid]` reads as
+// true. The common pass-through copies the output's back pressure to every
+// input; here the author also wrote the valid in (`and a.[valid]`,
+// `or not b.[valid]`), which R-A folds away, so both retries are
+// `o.[retry]`. The body still tests the inputs' valids to pick one, and those
+// tests never reach a retry.
+pub fluid fretry_pass(a:U8, b:U8) -> (o:U8) {
+  a.[retry] = o.[retry] and a.[valid]
+  b.[retry] = o.[retry] or not b.[valid]
+  if a.[valid] { o = a } elif b.[valid] { o = b }
+}

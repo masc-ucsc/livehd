@@ -22,8 +22,8 @@
 // would give 2 cycles instead of 1, silently. Neither fix may model
 // transparency — opposite-phase commit classes are what make it correct.
 pub mod ms8(clk:Bool, d:U8) -> (q:U8@[0]) {
-  reg m:U8:[latch=true]
-  reg s:U8:[latch=true]
+  reg m:U8:[latch=true, reset_pin=false] = 0sb?
+  reg s:U8:[latch=true, reset_pin=false] = 0sb?
   if !clk { m = d }
   if clk  { s = m }
   q = s

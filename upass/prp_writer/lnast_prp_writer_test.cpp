@@ -763,8 +763,12 @@ TEST(LnastPrpWriter, EmptyRegisterKeepsNilInitializer) {
   EXPECT_NE(output.find("= nil"), std::string::npos) << "`reg e = nil` lost its initializer (bare = raw register):\n" << output;
 }
 
-TEST(LnastPrpWriter, VerilogOriginNilRegisterStaysBare) {
+// Owner ruling R-C (2026-11-29): a bare `reg e:T` is the error reg-needs-init,
+// so a Verilog-origin raw register (no reset) is written with the explicit raw
+// spelling, never bare and never `= nil` (an empty register).
+TEST(LnastPrpWriter, VerilogOriginNilRegisterIsRaw) {
   const auto output = run_and_emit_with_flags(make_nil_reg_lnast(true));
   EXPECT_NE(output.find("reg e"), std::string::npos) << output;
-  EXPECT_EQ(output.find("= nil"), std::string::npos) << "a Verilog-origin raw register must stay bare:\n" << output;
+  EXPECT_EQ(output.find("= nil"), std::string::npos) << "a Verilog-origin raw register is not an empty register:\n" << output;
+  EXPECT_NE(output.find("reset_pin=false] = 0sb?"), std::string::npos) << "a raw register is written explicitly:\n" << output;
 }

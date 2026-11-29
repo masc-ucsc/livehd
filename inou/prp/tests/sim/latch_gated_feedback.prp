@@ -14,8 +14,8 @@
 // high Q. Both LLVM and Slop run these same assertions.
 pub mod gated_feedback(clk:Clock, clear:Bool, run:Bool, d:U8) -> (low:U8@[], high:U8@[], sampled:U8@[1], observed:U8@[]) {
   const local_clock = Clock(clock_pin=clk, enable=run)
-  reg lo:U8:[latch=true, enable=local_clock, enable_high=false, reset_pin=clear, async=true, initial=0]
-  reg hi:U8:[latch=true, enable=local_clock, reset_pin=clear, async=true, initial=0]
+  reg lo:U8:[latch=true, enable=local_clock, enable_high=false, reset_pin=clear, async=true, initial=0] = nil
+  reg hi:U8:[latch=true, enable=local_clock, reset_pin=clear, async=true, initial=0] = nil
   reg sample:U8:[clock_pin=clk] = 0
   reg observer:U8:[clock_pin=clk, posclk=false] = 0
   const shared_next = (hi + 1) & 255
@@ -94,7 +94,7 @@ test alternating_phases.edge_then_settle {
 // sampler has no reset; the high-phase data latch resets independently.
 pub mod resettable_enable_feedback(clk:Clock, clear:Bool, run:Bool, d:U1) -> (q:U1@[], sampled:U1@[1]) {
   const local_clock = Clock(clock_pin=clk, enable=run)
-  reg value:U1:[latch=true, enable=local_clock, reset_pin=clear, async=true, initial=0]
+  reg value:U1:[latch=true, enable=local_clock, reset_pin=clear, async=true, initial=0] = nil
   reg can_write:U1:[latch=true, enable=local_clock, enable_high=false] = nil
   reg sample:U1:[clock_pin=clk] = 0
   can_write = if value == 0 { 1 } else { 0 }

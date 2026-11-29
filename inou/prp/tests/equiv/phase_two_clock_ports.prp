@@ -11,8 +11,8 @@
 // and reads `rise` in the SAME source period, after the rise batch committed it.
 // See the golden .v for why the clock analysis has to be design-wide.
 pub mod phase_two_clock_ports::[timecheck=false](clk:Clock, d:U3) -> (q:U3@[]) {
-  reg rise:U3:[clock_pin=clk]
-  reg fall:U3:[clock_pin=clk, posclk=false]
+  reg rise:U3:[clock_pin=clk, reset_pin=false] = 0sb?
+  reg fall:U3:[clock_pin=clk, posclk=false, reset_pin=false] = 0sb?
   rise = d
   fall = rise
   q = fall

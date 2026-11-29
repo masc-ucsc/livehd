@@ -21,7 +21,7 @@
 
 // prp-style-allow likely-unrolled-loop
 pub mod top(clk_i:Clock, en_i:U1, wa_i:U3, wd_i:U3, ra_i:U3) -> (rd_o:U3@[]) {
-  reg q:[8]U3:[ordering="old", clock_pin=clk_i]
+  reg q:[8]U3:[ordering="old", clock_pin=clk_i, reset_pin=false] = 0sb?
   mut d:[8]U3 = 0
   d[0] = q[0]
   d[1] = q[1]

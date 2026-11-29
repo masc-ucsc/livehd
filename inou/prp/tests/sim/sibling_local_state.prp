@@ -6,12 +6,12 @@ pub mod sibling_local_state(clock:Clock, left:U1, right:U1, data:U8) -> (a:U8@[]
   a = 0
   b = 0
   if left != 0 {
-    reg previous:U8:[clock_pin=clock]
+    reg previous:U8:[clock_pin=clock, reset_pin=false] = 0sb?
     previous = data
     a = previous
   }
   if right != 0 {
-    reg previous:U8:[clock_pin=clock]
+    reg previous:U8:[clock_pin=clock, reset_pin=false] = 0sb?
     previous = ~data
     b = previous
   }

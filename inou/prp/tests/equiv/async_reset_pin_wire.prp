@@ -13,7 +13,7 @@
 // The clock-gating path already handles a derived net here; the reset path does not.
 pub mod async_reset_pin_wire::[timecheck=false](CLK:Clock, CLR:U1, D:U1) -> (Q:U1@[]) {
   wire CLRn:U1
-  reg r:U1:[initial=0, reset_pin=CLRn, async=true, negreset=true, clock_pin=CLK]
+  reg r:U1:[initial=0, reset_pin=CLRn, async=true, negreset=true, clock_pin=CLK] = nil
   CLRn = (~CLR) & 1
   Q = 0ub?
   r = D

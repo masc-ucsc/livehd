@@ -1,0 +1,14 @@
+/*
+:name: reg_needs_init_initial
+:type: error
+:error: has no initializer
+:help: `reg s:U8:\[initial=3\] = nil` \(`initial=` is its reset value\), or `reg s:U8:\[initial=3, reset_pin=false\] = nil` \(a raw register: no reset, `initial=` is its power-on value\)$
+*/
+// Owner ruling R-C review: with `initial=` the hint offers two distinct forms
+// (it used to print `= nil` twice with opposite labels, and the raw one did
+// not compile).
+pub mod reg_needs_init_initial(d:U8) -> (q:U8@[0]) {
+  reg s:U8:[initial=3]   // locate_error_here
+  s = d
+  q = s
+}

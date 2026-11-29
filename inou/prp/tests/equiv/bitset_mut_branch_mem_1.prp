@@ -13,7 +13,7 @@
 // writes. The read_all pin and its reported width must both be 16*4 bits;
 // otherwise the first set_mask truncates the retained high lanes.
 pub mod foo(a:U64, load:Bool, clear_low:Bool, rst_n:U1) -> (o:U64@[0]) {
-  reg q:[16]U4
+  reg q:[16]U4:[reset_pin=false] = 0sb?
   mut d:U64 = 0
   d = q
   if clear_low {

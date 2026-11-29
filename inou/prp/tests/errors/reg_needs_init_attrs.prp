@@ -1,0 +1,13 @@
+/*
+:name: reg_needs_init_attrs
+:type: error
+:error: has no initializer
+:help: clock_pin=c2, reset_pin=false\] = 0sb\?
+*/
+// Owner ruling R-C (2026-11-29): attributes do not stand for an initializer;
+// the raw spelling keeps them and adds `reset_pin=false`.
+pub mod reg_needs_init_attrs(c2:Clock, d:U8) -> (q:U8@[]) {
+  reg s:U8:[clock_pin=c2]   // locate_error_here
+  s = d
+  q = s
+}

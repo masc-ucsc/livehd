@@ -150,24 +150,26 @@ CHECK_AUTO
   # 3f-fluid TG2: the typed option (sim.tune.region) instead of the debug variable: on makes region kernels, auto
   # makes none in a small ungated design (one kernel: every region would cut it) and prints the same trace gated,
   # and the debug variable still overrides the option (LHD_SIM_LNAST_REGION=0 with sim.tune.region=on: none).
-  for v in opt_on opt_on_g1 opt_auto opt_auto_g1 opt_env_off; do
-    local mode=on genv=() renv=()
+  # opt_default: no option at all, so the default (auto since 2026-11-29, owner-approved) behaves as opt_auto.
+  for v in opt_on opt_on_g1 opt_auto opt_auto_g1 opt_env_off opt_default; do
+    local mode=on genv=() renv=() mset=()
     case $v in
       opt_auto*) mode=auto ;;
     esac
+    [ "$v" = opt_default ] || mset=(--set sim.tune.region=$mode)
     case $v in
       *_g1) genv=(LHD_SIM_LNAST_GATE=1 LHD_SIM_LNAST_CHUNK=8) ;;
       opt_env_off) renv=(LHD_SIM_LNAST_REGION=0) ;;
       *) genv=(LHD_SIM_LNAST_GATE=0) ;;
     esac
     (cd "$d" && env -u LHD_SIM_LNAST_REGION LHD_SIM_LNAST_REGION_MIN=1 ${genv[@]+"${genv[@]}"} ${renv[@]+"${renv[@]}"} \
-      "$LHD_ABS" sim lg:lg tb.prp --workdir "w_$v" --set sim.init_zero=true --set sim.tune.region=$mode --diag-fmt pretty >"sim_$v.log" 2>&1) \
+      "$LHD_ABS" sim lg:lg tb.prp --workdir "w_$v" --set sim.init_zero=true ${mset[@]+"${mset[@]}"} --diag-fmt pretty >"sim_$v.log" 2>&1) \
       || { cat "$d/sim_$v.log" >&2; fail "lhd sim ($v) failed"; return 1; }
     grep -a "puts:TRACE" "$d/sim_$v.log" | sed "s/.*puts://" >"$d/sim_$v.trace"
     cmp -s "$d/sim_$v.trace" "$d/base.trace" || { diff "$d/sim_$v.trace" "$d/base.trace" | head -6 >&2; fail "lhd sim trace differs ($v)"; return 1; }
     local want=some
     case $v in
-      opt_auto | opt_env_off) want=none ;;
+      opt_auto | opt_env_off | opt_default) want=none ;;
       opt_auto_g1) want=any ;;
     esac
     python3 -I - "$d/w_$v/sim" "$want" <<'CHECK_OPT' || { fail "sim.tune.region ($v): region kernels in the descriptor"; return 1; }
@@ -274,6 +276,7 @@ done
 if [ "$SHARD" -eq 0 ]; then
   "$LHD_ABS" describe sim.tune.region --diag-fmt pretty >"$W/describe.log" 2>&1 \
     && grep -q "token-region kernels" "$W/describe.log" && grep -q "off" "$W/describe.log" \
+    && grep -Eq 'sim.tune.region = auto|"default":"auto"' "$W/describe.log" \
     || { cat "$W/describe.log" >&2; echo "FAIL: lhd describe sim.tune.region" >&2; failed=1; }
   if "$LHD_ABS" sim "$(cd inou/prp/tests/sim && pwd)/stage_payload_enable.prp" --workdir "$W/w_bad" --set sim.tune.region=maybe \
     --diag-fmt pretty >"$W/bad.log" 2>&1; then

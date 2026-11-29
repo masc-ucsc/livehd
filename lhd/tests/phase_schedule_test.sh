@@ -67,8 +67,8 @@ endmodule
 EOF
 cat > "$WORK/edges.prp" <<'EOF'
 pub mod edges::[timecheck=false](clk:Clock, d_lo:U3, d_hi:U3) -> (rise_o:U3@[], fall_o:U3@[]) {
-  reg rise:U3:[clock_pin=clk]
-  reg fall:U3:[clock_pin=clk, posclk=false]
+  reg rise:U3:[clock_pin=clk, reset_pin=false] = 0sb?
+  reg fall:U3:[clock_pin=clk, posclk=false, reset_pin=false] = 0sb?
   rise = d_lo
   fall = d_hi
   rise_o = rise
@@ -106,8 +106,8 @@ endmodule
 EOF
 cat > "$WORK/inv.prp" <<'EOF'
 pub mod inv::[timecheck=false](clk:Clock, d:U3) -> (q:U3@[]) {
-  reg early:U3:[clock_pin=clk]
-  reg late:U3:[clock_pin=clk, posclk=false]
+  reg early:U3:[clock_pin=clk, reset_pin=false] = 0sb?
+  reg late:U3:[clock_pin=clk, posclk=false, reset_pin=false] = 0sb?
   early = d
   if (early & 1) != 0 {
     late = d ^ 0ub111
@@ -121,9 +121,9 @@ EOF
 # honoured and the two flavours have collapsed into one.
 cat > "$WORK/inv_bad.prp" <<'EOF'
 pub mod inv::[timecheck=false](clk:Clock, d:U3) -> (q:U3@[]) {
-  reg early:U3:[clock_pin=clk]
-  reg prev:U3:[clock_pin=clk]
-  reg late:U3:[clock_pin=clk, posclk=false]
+  reg early:U3:[clock_pin=clk, reset_pin=false] = 0sb?
+  reg prev:U3:[clock_pin=clk, reset_pin=false] = 0sb?
+  reg late:U3:[clock_pin=clk, posclk=false, reset_pin=false] = 0sb?
   prev = early
   early = d
   if (prev & 1) != 0 {

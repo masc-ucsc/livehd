@@ -63,7 +63,7 @@ EOF
 
 cat > "$W/lat.prp" <<'EOF'
 pub mod lat8(en:Bool, d:U8) -> (q:U8@[0]) {
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   q = l
   if en {
     l = d
@@ -206,7 +206,7 @@ echo "ok: a coincident-edge latch/flop pair is refused with a named diagnostic"
 # would reject it and take a live fixture down with it.
 cat > "$W/mix.prp" <<'EOF'
 pub mod mix8(clk:Clock, en:Bool, d:U8) -> (q:U8@[1]) {
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   reg f:U8 = 0
   q = f
   if en {
@@ -255,7 +255,7 @@ cat > "$W/twoclk_lat.prp" <<'EOF'
 pub mod tcl(clk:Clock, clkb:Clock, en:Bool, d:U8) -> (qa:U8@[1], ql:U8@[0]) {
   reg ra:U8:[clock_pin=clk] = 0
   reg rb:U8:[clock_pin=clkb] = 0
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   qa = rb
   ql = l
   ra = d

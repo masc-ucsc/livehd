@@ -1870,9 +1870,8 @@ void Prp2lnast::check_wire_scope(const Lnast_nid& node) const {
           continue;
         }
         // 3f-fluid F: the fluid desugar's `wire ___flrst:Bool` is the unit's
-        // reset, which upass.tolg drives (finalize_wires); `wire ___flclr:Bool`
-        // (cleanup round, item 13) is the clear that empties a fluid stage.
-        if (wname.starts_with("___flrst") || wname.starts_with("___flclr")) {
+        // reset, which upass.tolg drives (finalize_wires).
+        if (wname.starts_with("___flrst")) {
           continue;
         }
         const auto dit     = driver_count.find(wname);
@@ -3269,6 +3268,13 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
                  "move the register into a `pipe`/`mod` body, or pass the value through an output");
   }
 
+  // Owner ruling R-C (2026-11-29): a `reg` always states what reset does to
+  // it. A bare `reg x:T` (no initializer) used to be the raw register; it is
+  // now an error whose hint spells the three explicit forms.
+  if (kind == "reg") {
+    report_reg_needs_init(n, lvalue_node);
+  }
+
   // For each typed_identifier in the lvalue, emit: attr_set <ref> "type" kind
   auto emit_decl_attrs = [&](TSNode ti) {
     TSNode id = child_by_field(ti, "identifier");
@@ -3349,6 +3355,80 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
       emit_decl_attrs(c);
     }
   }
+}
+
+// Owner ruling R-C (2026-11-29): `reg-needs-init`. `decl` is the text
+// `x:T` / `x:T:[attrs]` / `x` of the register as written (no initializer).
+// The raw form carries `reset_pin=false` (replacing a named reset); with an
+// `initial=` it is `= nil` (initial= is then the power-on value), else
+// `= 0sb?` (an unknown power-on value).
+std::string Prp2lnast::reg_raw_spelling(std::string_view decl) {
+  std::string      d(trim(decl));
+  const char*      init = d.find("initial=") != std::string::npos ? " = nil" : " = 0sb?";
+  if (const auto rp = d.find("reset_pin="); rp != std::string::npos) {
+    auto end = d.find_first_of(",]", rp);
+    end      = end == std::string::npos ? d.size() : end;
+    return std::format("{}reset_pin=false{}{}", d.substr(0, rp), d.substr(end), init);
+  }
+  if (d.ends_with(":[]")) {
+    return std::format("{}reset_pin=false]{}", d.substr(0, d.size() - 1), init);
+  }
+  if (!d.empty() && d.back() == ']') {
+    if (const auto open = d.rfind(":["); open != std::string::npos) {
+      return std::format("{}, reset_pin=false]{}", d.substr(0, d.size() - 1), init);
+    }
+  }
+  return d.find(':') == std::string::npos ? std::format("{}::[reset_pin=false]{}", d, init)
+                                          : std::format("{}:[reset_pin=false]{}", d, init);
+}
+
+void Prp2lnast::report_reg_needs_init(TSNode at, TSNode decl) {
+  // `reg (a:T, b:T)`: name its first register by its own text.
+  if (std::string_view(ts_node_type(decl)) != "typed_identifier") {
+    std::vector<TSNode> todo{decl};
+    while (!todo.empty()) {
+      const TSNode c = todo.back();
+      todo.pop_back();
+      if (std::string_view(ts_node_type(c)) == "typed_identifier") {
+        decl = c;
+        break;
+      }
+      std::vector<TSNode> kids;
+      for (TSNode k : ts_node_named_children(c)) {
+        kids.push_back(k);
+      }
+      todo.insert(todo.end(), kids.rbegin(), kids.rend());
+    }
+  }
+  const std::string d(trim(get_raw_text(decl)));
+  // A clear restores the reset value, so a register with a (non-false)
+  // `clear_pin=` has no raw form; a ref `initial=` (an async load) is no
+  // power-on constant.
+  const auto cp      = d.find("clear_pin=");
+  const bool clears  = cp != std::string::npos && !std::string_view(d).substr(cp + 10).starts_with("false");
+  const bool initial = d.find("initial=") != std::string::npos;
+  const bool init_rf = d.find("initial=ref ") != std::string::npos;
+  std::string hint;
+  if (initial) {
+    hint = std::format("write `reg {} = nil` (`initial=` is its reset value)", d);
+    if (!clears && !init_rf) {
+      hint += std::format(", or `reg {}` (a raw register: no reset, `initial=` is its power-on value)", reg_raw_spelling(d));
+    }
+  } else {
+    hint = std::format("write `reg {} = nil` (an empty register: invalid after reset until written){} `reg {} = <value>` (its "
+                       "reset value)",
+                       d,
+                       clears ? ", or" : ",",
+                       d);
+    if (!clears) {
+      hint += std::format(", or `reg {}` (a raw register: no reset, unknown power-on value)", reg_raw_spelling(d));
+    }
+  }
+  report_error(at,
+               "reg-needs-init",
+               "type",
+               std::format("register `{}` has no initializer: a `reg` must say what reset does to it", d),
+               hint);
 }
 
 // True when the source spells `.[valid]` or uses `fluid` (whose handshake
@@ -7422,6 +7502,9 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     TSNode or_id = child_by_field(or_typed, "identifier");
     if (ts_node_is_null(or_id)) {
       continue;
+    }
+    if (ts_node_is_null(or_def)) {
+      report_reg_needs_init(or_typed, or_typed);  // owner ruling R-C: `-> (reg q:T)` states its reset too
     }
     auto or_ref = Lnast_node::create_ref(get_text(or_id));
     auto setix  = builder.add_child(Lnast_ntype::create_attr_set());

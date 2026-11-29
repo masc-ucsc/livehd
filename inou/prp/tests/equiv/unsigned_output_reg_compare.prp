@@ -14,7 +14,7 @@
 // `signed [7:0]`: -1 == 255, never true, so `tc` was stuck at 0. Silent
 // miscompile -- it compiled clean and LEC refuted it.
 pub mod unsigned_output_reg_compare::[timecheck=false](clk:Clock) -> (tc:U1@[], cv:U8@[]) {
-  reg cv:U8
+  reg cv:U8:[reset_pin=false] = 0sb?
   tc = 0ub?
   cv = (cv + 1)#[0..=7]
   tc = Unsigned(cv == 255)

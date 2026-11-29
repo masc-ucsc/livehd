@@ -7,7 +7,7 @@
 
 // The empty else is unreachable: both values of the selector write q.
 pub mod latch_match_exhaustive(sel:U1, a:U4, b:U4) -> (q:U4@[]) {
-  reg q:U4:[latch=true]
+  reg q:U4:[latch=true, reset_pin=false] = 0sb?
   match sel {
     == 0 {
       q = a

@@ -82,7 +82,7 @@ expect_fail_with() { # <label> <code> <cmd...>
 cat > "$W/lverify.prp" <<'EOF'
 pub mod lhold_tb() -> (ok:Bool@[0]) {
   reg cyc:U3 = 0
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   const c  = cyc
   const lq = l
   const en = (c == 0) or (c == 4)
@@ -223,7 +223,7 @@ echo "ok: lec REFUTES an enable-polarity flip (the proof above is not vacuous)"
 # that the two misleading OLD failure modes never come back.
 cat > "$W/lsim.prp" <<'EOF'
 pub mod lhold8(en:Bool, d:U8) -> (q:U8@[0]) {
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   q = l
   if en {
     l = d

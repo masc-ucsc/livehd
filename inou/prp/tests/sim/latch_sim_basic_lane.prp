@@ -25,7 +25,7 @@
 // schedule was validated against iverilog (always_latch golden, per-frame
 // sampling): q = 5,5,5,5,42,42.
 pub mod lhold8(en:Bool, d:U8) -> (q:U8@[0]) {
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   q = l
   if en {
     l = d
@@ -67,7 +67,7 @@ test lhold8.window_capture_and_hold {
 // Mirror of latch_sim_hold; same assert-visibility rule (observe q only while
 // CLOSED, keep d stable across the closing edge). Flips green at M5.
 pub mod llow8(g:Bool, d:U8) -> (q:U8@[0]) {
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   q = l
   if !g {
     l = d
@@ -175,8 +175,8 @@ test lrst8.async_reset_wins {
 // Schedule validated against iverilog (always_latch pair golden): q at end of
 // c0..c4 = x,5,5,77,77; asserts only at c2 and c4.
 pub mod ms8(clk:Bool, d:U8) -> (q:U8@[0]) {
-  reg m:U8:[latch=true]
-  reg s:U8:[latch=true]
+  reg m:U8:[latch=true, reset_pin=false] = 0sb?
+  reg s:U8:[latch=true, reset_pin=false] = 0sb?
   q = s
   if !clk {
     m = d
@@ -237,7 +237,7 @@ test ms8.one_cycle_latency {
 // offline): the latch and the flop each gate one cycle, so q holds at BOTH
 // c=2 (enable drops via the LATCH) and c=3 (via the FLOP).
 pub mod negen8(clk:Clock, g:Bool, wen:Bool, arm:Bool, d:U8) -> (q:U8@[0]) {
-  reg lat:Bool:[latch=true]                        // transparent: open while g is 0
+  reg lat:Bool:[latch=true, reset_pin=false] = 0sb?                        // transparent: open while g is 0
   if !g {
     lat = wen
   }

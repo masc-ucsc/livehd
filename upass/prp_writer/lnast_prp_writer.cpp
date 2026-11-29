@@ -4961,10 +4961,25 @@ void Lnast_prp_writer::write_declare() {
     print(":");
     print(type_suffix);
   }
+  // Owner ruling R-C (2026-11-29): a register with no initializer (a value-less
+  // declare, or a Verilog-origin unit's `nil` "no reset" sentinel) is the raw
+  // register, and a bare `reg x:T` is now the error reg-needs-init: spell it
+  // `reg x:T:[reset_pin=false] = 0sb?`. One that names a reset pin but no
+  // value resets to 0 (tolg: a nil initial value is 0), so it is written `= 0`.
+  const bool is_reg_kw   = kw == "reg" || kw.starts_with("reg ");
+  const bool raw_reg     = is_reg_kw && (!has_value || (nil_value && !nil_empty_reg));
+  auto       it          = folded_attrs_.find(std::string(lhs));
+  const bool has_rp      = it != folded_attrs_.end() && it->second.find("reset_pin=") != std::string::npos;
+  const bool rp_named    = has_rp && it->second.find("reset_pin=false") == std::string::npos;
+  // `initial=` beside `reset_pin=false` is a power-on value (tolg): `= nil`
+  // keeps it the only value (`= 0sb?` would be a second, contradicting one).
+  const bool has_initial = it != folded_attrs_.end() && it->second.find("initial=") != std::string::npos;
+  if (raw_reg && !has_rp) {
+    extra_attr = extra_attr.empty() ? std::string{"reset_pin=false"} : extra_attr + ", reset_pin=false";
+  }
   // Fold any collected reg/memory attributes onto the declaration.  With a type
   // the suffix is `:[…]` (single colon after the type); without one it is the
   // `::[…]` prefix form.
-  auto it = folded_attrs_.find(std::string(lhs));
   if (it != folded_attrs_.end() || !extra_attr.empty()) {
     print(type_suffix.empty() ? "::[" : ":[");
     if (it != folded_attrs_.end()) {
@@ -4978,6 +4993,8 @@ void Lnast_prp_writer::write_declare() {
   }
   if (wire_as_const || (kw == "wire" && !has_value)) {
     print(" = nil");  // a forward declaration: the body store is its one bind
+  } else if (raw_reg) {
+    print(has_initial ? " = nil" : rp_named ? " = 0" : " = 0sb?");  // see raw_reg: never the bare (error) form
   } else if (nil_empty_reg) {
     print(" = nil");  // an empty register (see nil_value): not the bare raw form
   } else if (has_value && !nil_value) {

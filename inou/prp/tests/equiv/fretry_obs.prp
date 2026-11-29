@@ -1,0 +1,12 @@
+/*
+:name: fretry_obs
+:type: equiv
+*/
+// Owner ruling R-A (2026-11-29): a test of a port's own handshake never makes
+// the port's other wire depend on it. `if a.[valid]` reads a only when it is
+// valid, yet a's retry leaves its own valid out (the stage retries a whenever o
+// is retried). Before the ruling a_retry was !(a_valid && !o_retry).
+// fretry_obs_out is the output side.
+pub fluid fretry_obs(a:U8) -> (o:U8) {
+  if a.[valid] { o = a }
+}

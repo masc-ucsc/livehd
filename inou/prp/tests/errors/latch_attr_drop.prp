@@ -23,7 +23,7 @@
 // every latch declare, so nothing is being dropped there (that exemption is
 // what keeps the six live latch equiv goldens compiling).
 pub mod ldrop(en:Bool, d:U8, ck2:Clock) -> (q:U8@[0]) {
-  reg l:U8:[latch=true, clock_pin=ck2, posclk=false, initial=3]
+  reg l:U8:[latch=true, clock_pin=ck2, posclk=false, initial=3] = nil
   if en {
     l = d
   }

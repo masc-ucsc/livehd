@@ -681,7 +681,7 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
      Sim_set_option::Tune::perf_g,
      "be"},
     {"tune.region",
-     "off", Sim_set_option::Kind::tune_mode,
+     "auto", Sim_set_option::Kind::tune_mode,
      "off|on|auto — token-region kernels: a register that loads only under a runtime guard (a stage payload under its "
      "token valid, a clock-gate activation) holds while the guard is off, so the ops only it needs become kernels the "
      "simulator calls only while the guard holds, with no change check. on: every region of at least 32 words (gated) "

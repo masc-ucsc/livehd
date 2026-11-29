@@ -63,6 +63,31 @@ using livehd::graph_util::set_unsign;
 using livehd::graph_util::setup_sink_by_name;
 
 using Pin      = hhds::Pin_class;
+
+namespace {
+// `0sb?` / `0ub?` (any number of `?` digits, `_` separators allowed,
+// either sign prefix): an initializer written only of unknown digits. A
+// register or array initialized with it has no reset value (owner ruling
+// R-C, 2026-11-29: the raw register is `reg x:T:[reset_pin=false] = 0sb?`;
+// a scalar `= 0sb?` is raw with or without the `reset_pin=false`, never a
+// reset to an unknown). The rule is on the spelling, so `0ub????_????` and
+// `0sb?` mean the same; a literal with any known digit (`0ub0?`) is a
+// (partly unknown) reset value.
+[[nodiscard]] bool is_dont_care_init(std::string_view t) {
+  if ((!t.starts_with("0sb") && !t.starts_with("0ub")) || t.size() == 3) {
+    return false;
+  }
+  bool any = false;
+  for (const char c : t.substr(3)) {
+    if (c == '?') {
+      any = true;
+    } else if (c != '_') {
+      return false;
+    }
+  }
+  return any;
+}
+}  // namespace
 using WriteMap = absl::flat_hash_map<std::string, Pin>;
 
 // The DRIVEN sink pin of `node` at port `pid`, or an invalid pin when that port
@@ -1090,7 +1115,7 @@ struct Valid_demand {
             && (lnast.get_name(mode) == "reg" || lnast.get_name(mode).starts_with("reg "))
             && (Lnast_ntype::is_ref(lnast.get_type(init))
                 || (Lnast_ntype::is_const(lnast.get_type(init)) && lnast.get_name(init) != "nil"
-                    && lnast.get_name(init) != "0sb?"))) {
+                    && !is_dont_care_init(lnast.get_name(init))))) {
           reset_regs.emplace_back(lnast.get_name(d0));
         }
       } else if (Lnast_ntype::is_cassert(t) && !d0.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(d0))) {
@@ -1698,7 +1723,7 @@ private:
               const bool nil   = Lnast_ntype::is_const(ln.get_type(init)) && ln.get_name(init) == "nil";
               const bool value = Lnast_ntype::is_ref(ln.get_type(init))
                                  || Lnast_ntype::is_tuple_add(ln.get_type(init))
-                                 || (Lnast_ntype::is_const(ln.get_type(init)) && !nil && ln.get_name(init) != "0sb?");
+                                 || (Lnast_ntype::is_const(ln.get_type(init)) && !nil && !is_dont_care_init(ln.get_name(init)));
               if (nil) {
                 nil_regs.insert(dst);
               } else if (value) {
@@ -4070,38 +4095,6 @@ private:
         }
         driven = true;
         mw     = 1;
-      } else if (lnast_->is_fluid() && name.substr(0, name.find("___ssa_")) == "___flclrab") {
-        // Cleanup round, item 13: the desugar's `wire ___flclrab:Bool` aborts
-        // every stage of an inferred fluid body while a clear that reaches its
-        // state is high (0 when none does): no token is taken, retried and
-        // lost, and none is delivered while the body's state is cleared.
-        Pin any;
-        for (const auto& c : state_clears_) {
-          any = or2(any, c);
-        }
-        din    = any.is_invalid() ? create_const(*g_, *Dlop::create_integer(0)) : any;
-        driven = true;
-        mw     = 1;
-      } else if (lnast_->is_fluid() && name.substr(0, name.find("___ssa_")).starts_with("___flclr")) {
-        // Cleanup round, item 13: the desugar's `wire ___flclr:Bool` is the
-        // clear that empties a fluid stage's flops (the unit's implicit clear,
-        // or 0 without one); `___flclr<i>__<pin>` is its `clear_pin=<pin>`.
-        // The flop retries its input while it is high, as under reset, so a
-        // token presented in a clear cycle is never taken and dropped.
-        const std::string_view base = std::string_view(name).substr(0, name.find("___ssa_"));
-        const auto             sep  = base.find("__", 8);
-        Pin                    clr;
-        if (sep != std::string_view::npos) {
-          const std::string cp{base.substr(sep + 2)};
-          if (const Pin rp = resolve_reset_signal(cp); !rp.is_invalid()) {
-            clr = nonzero1(rp);
-          }
-        } else {
-          clr = implicit_clear_if_any();
-        }
-        din    = clr.is_invalid() ? create_const(*g_, *Dlop::create_integer(0)) : clr;
-        driven = true;
-        mw     = 1;
       } else {
         if (!undriven_is_x) {
           error_here(
@@ -5294,14 +5287,14 @@ private:
       Pin clr_load;  // the async register's synchronous clear select
       {
         const std::string init_c     = !info.initial_txt.empty() ? info.initial_txt : info.init_txt;
-        const bool        has_init_c = !init_c.empty() && init_c != "nil";
+        const bool        has_init_c = !init_c.empty() && init_c != "nil" && !is_dont_care_init(init_c);
         const bool        rp_false_c = info.reset_pin_name == "false";
         const bool        resets     = (has_init_c || (!info.reset_pin_name.empty() && !rp_false_c)) && !rp_false_c
                                        && !(!has_init_c && vld_root_.contains(name));
         if (resets) {
           reg_clr = state_clear(info.clear_pin_name, info.clear_pin_is_const, std::format("reg '{}'", name), info.decl_nid);
         } else if (!info.clear_pin_name.empty() && !info.clear_pin_is_const && !vld_root_.contains(name)
-                   && (rp_false_c || info.init_txt.empty())) {
+                   && (rp_false_c || info.init_txt.empty() || is_dont_care_init(init_c))) {
           error_hint_at(info.decl_nid,
                         {"clear-pin-no-reset", "time"},
                         std::format("reg '{}' names `clear_pin={}` but has no reset value: a clear restores the reset value",
@@ -5620,8 +5613,30 @@ private:
         }
       }
       const std::string init     = !info.initial_txt.empty() ? info.initial_txt : info.init_txt;
-      const bool        has_init = !init.empty() && init != "nil";
-      const bool        rp_false = info.reset_pin_name == "false";
+      if (is_dont_care_init(init)) {
+        // Owner ruling R-C (2026-11-29): `reg x:T:[reset_pin=false] = 0sb?` is
+        // the explicit raw register: no reset of any kind, an unknown power-on
+        // value, always valid (what a bare `reg x:T` meant before it became
+        // the error reg-needs-init). An unknown is no reset value, so `= 0sb?`
+        // is raw also without the attribute, as on an array. A named reset
+        // has nothing to restore, so binding one is an error rather than a
+        // reset input left dangling without a word. A Verilog-origin unit's
+        // `if (rst) q <= 'x` (slang: `reset_pin=rst` with `0ub??…`) is a
+        // reset to an unknown, which refines to no reset: raw, no error.
+        if (!info.reset_pin_name.empty() && info.reset_pin_name != "false" && !lnast_->is_verilog_origin()) {
+          error_hint_at(info.decl_nid,
+                        {"reset-pin-no-reset", "time"},
+                        std::format("reg '{}' names `reset_pin={}` but its initializer `{}` is all unknown, so a reset has "
+                                    "no value to restore",
+                                    name,
+                                    info.reset_pin_name,
+                                    init),
+                        "give the register a reset value (`= 0`), or write `reset_pin=false` for a raw register");
+        }
+        continue;
+      }
+      const bool has_init = !init.empty() && init != "nil";
+      const bool rp_false = info.reset_pin_name == "false";
       // A nil declaration explicitly opts out of reset. An initial attribute
       // beside reset_pin=false supplies power-on contents instead, matching a
       // resetless RTL register and the existing memory initialization contract.
@@ -5638,7 +5653,8 @@ private:
       if (rp_false && has_init) {
         error_here(
             "upass.tolg: reg '{}' has a non-nil initializer but "
-            "`reset_pin=false` — drop the init or the override",
+            "`reset_pin=false` — drop the init or the override (the raw register with no reset is "
+            "`reset_pin=false` with `= 0sb?`)",
             name);
         return;
       }
@@ -6984,20 +7000,21 @@ private:
     }
     if (reg != nullptr) {
       const std::string& init = !reg->initial_txt.empty() ? reg->initial_txt : reg->init_txt;
-      if (!init.empty() && init != "nil") {
+      const bool         raw  = init.empty() || is_dont_care_init(init) || reg->reset_pin_name == "false";
+      if (!raw && init != "nil") {
         error_hint_at(nid,
                       {"valid-write-reset-reg", "type"},
                       std::format("`{}.[valid]` cannot be written: `{}` has a reset value, so it is always valid", name, name),
                       std::format("declare it `reg {}:T = nil` to make it an empty register", name));
-      } else if (reg->reset_pin_name == "false" || init.empty()) {
-        // A raw (`reset_pin=false`) or bare (`reg x:T`) register is always
-        // valid: the write would vanish without a word.
+      } else if (raw) {
+        // A raw register (`= 0sb?`, `reset_pin=false`; an initializer-less
+        // one only comes from a non-Pyrope LNAST) is always valid: the write
+        // would vanish without a word.
         error_hint_at(nid,
                       {"valid-write-reset-reg", "type"},
-                      std::format("`{}.[valid]` cannot be written: `{}` is {}, so it is always valid",
+                      std::format("`{}.[valid]` cannot be written: `{}` is a raw register (no reset), so it is always valid",
                                   name,
-                                  name,
-                                  init.empty() ? "a register without `= nil`" : "a raw register (`reset_pin=false`)"),
+                                  name),
                       std::format("declare it `reg {}:T = nil` (with its reset) to make it an empty register", name));
       }
       return;  // a never-read empty register: no valid hardware
@@ -7070,7 +7087,7 @@ private:
       return false;
     }
     const std::string& init = !it->second.initial_txt.empty() ? it->second.initial_txt : it->second.init_txt;
-    return !init.empty() && init != "nil" && init != "0sb?";
+    return !init.empty() && init != "nil" && !is_dont_care_init(init);
   }
 
   void note_commit(const Lnast_nid& nid, const Pin& vld, std::string desc, bool top_only = false) {
@@ -7861,7 +7878,7 @@ private:
     const auto packed_mw = static_cast<int32_t>(view.size * view.elem_mw);
     if (Lnast_ntype::is_const(lnast_->get_type(rhs))) {
       auto txt = lnast_->get_name(rhs);
-      auto v   = (txt == "nil" || txt == "0sb?") ? Dlop::create_integer(0) : whole_array_const(txt);
+      auto v   = (txt == "nil" || is_dont_care_init(txt)) ? Dlop::create_integer(0) : whole_array_const(txt);
       if (!v || !v->is_integer()) {
         error_here("upass.tolg: whole-array value '{}' for '{}' is not an integer", txt, what);
         return {};
@@ -8684,7 +8701,7 @@ private:
       }
       if (Lnast_ntype::is_const(ct)) {
         auto txt = lnast_->get_name(c);
-        if (txt == "nil" || txt == "0sb?") {
+        if (txt == "nil" || is_dont_care_init(txt)) {
           break;
         }
         auto v = whole_array_const(txt);
@@ -8954,7 +8971,7 @@ private:
     }
     if (Lnast_ntype::is_const(rt)) {
       auto txt = lnast_->get_name(rhs);
-      if (txt == "nil" || txt == "0sb?") {
+      if (txt == "nil" || is_dont_care_init(txt)) {
         return create_const(*g_, *Dlop::create_integer(0));  // zero-filled
       }
       auto v = whole_array_const(txt);
@@ -9250,7 +9267,7 @@ private:
     }
     if (Lnast_ntype::is_const(rt)) {
       auto txt = lnast_->get_name(rhs);
-      if (txt == "nil" || txt == "0sb?") {
+      if (txt == "nil" || is_dont_care_init(txt)) {
         mi.init_wired = true;  // zero-filled default
         return;
       }
@@ -14501,17 +14518,6 @@ private:
     return clear_pin_;
   }
 
-  // 3f-fluid cleanup round: the unit's implicit clear when it has one (invalid otherwise), never
-  // reporting `clear-ambiguous`: for compiler-built glue (item 13) that only
-  // follows the clear when the unit has a single one.
-  [[nodiscard]] Pin implicit_clear_if_any() {
-    if (!clear_pin_valid_
-        && std::ranges::count_if(lnast_->io_meta().inputs, [](const Lnast_io_entry& e) { return is_clear_candidate(e); }) > 1) {
-      return Pin{};
-    }
-    return clear_sig();
-  }
-
   // A pin attribute written as a literal constant rather than a signal name.
   [[nodiscard]] static bool is_const_pin_text(std::string_view t) {
     if (t.empty()) {
@@ -14525,9 +14531,7 @@ private:
   // Clear/Bool), else the unit's clear. Invalid = never cleared.
   [[nodiscard]] Pin state_clear(std::string_view clear_pin_name, bool is_const, std::string_view what, const Lnast_nid& at) {
     if (clear_pin_name.empty()) {
-      auto c = clear_sig();
-      note_state_clear(c);
-      return c;
+      return clear_sig();
     }
     if (is_const) {
       const auto cv = Dlop::from_pyrope(clear_pin_name);
@@ -14550,18 +14554,7 @@ private:
                  lnast_->get_top_module_name());
       return Pin{};
     }
-    auto c = nonzero1(p);
-    note_state_clear(c);
-    return c;
-  }
-
-  // Cleanup round, item 13: every clear that reaches some state of this unit
-  // (once per signal). An inferred fluid body aborts while any is high (the
-  // desugar's `wire ___flclrab`, driven in finalize_wires).
-  void note_state_clear(const Pin& c) {
-    if (!c.is_invalid() && state_clears_seen_.insert(c).second) {
-      state_clears_.push_back(c);
-    }
+    return nonzero1(p);
   }
 
   // Every clear is routed through one marker cell per clear signal whose
@@ -18103,9 +18096,7 @@ private:
   bool                                                                            clear_minted_ = false;
   Pin                                                                             clear_pin_;
   bool                                                                            clear_pin_valid_ = false;
-  absl::flat_hash_set<Pin> state_clears_seen_;  // membership of state_clears_
   absl::flat_hash_map<Pin, Pin> clear_sync_ix_;  // clear -> its marker (clear_sync_markers_, by lookup)
-  std::vector<Pin> state_clears_;  // item 13: the clears that reach some state of this unit (note_state_clear)
   // ── 3f-fluid E: the fluid handshake ─────────────────────────────────────────
   // fluid_out_drv_: the driver of each minted handshake OUTPUT of this fluid
   // unit (`<out>_valid`, `<in>_retry`), set by the desugared body's
@@ -18499,6 +18490,13 @@ private:
                       "compute the back pressure in one expression and write it once");
       }
       res->retry_drv = bool_value_of(val_n);
+      if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck()) {
+        // Owner ruling R-A at a call boundary: a fluid call result is a token
+        // this body consumes, so its retry reads the result's own valid as 1
+        // (`if m.[valid] { o = m }` observes, it adds no valid -> retry path),
+        // exactly as an input port's retry does (finalize_fluid).
+        res->retry_drv = cofactor_cone(res->retry_drv, res->valid, en_const(true));
+      }
       res->retry_set = true;
       res->retry_sink.connect_driver(res->retry_drv);
       return;
@@ -18517,6 +18515,109 @@ private:
   }
   // Drive every minted handshake output (end of build) and tie off the retry of
   // a fluid call result nobody pushed back on (always accepted).
+  // Owner ruling R-A (2026-11-29): `root` with `var` (a graph input) read as
+  // the constant `val` along every combinational path. The cells of the
+  // fan-in cone of `root` that depend on `var` are cloned with `var`
+  // replaced (the originals keep their other readers); a register, memory,
+  // instance or graph input is a leaf, so a dependence through state or
+  // through a callee (a token handed to a fluid call answers with the callee's
+  // own retry) is kept. Used for Q9 on the ports of an inferred fluid body: an
+  // input's retry reads its own valid as true, an output's valid reads its own
+  // retry as false, whatever `.[valid]` / `.[retry]` tests the body wrote.
+  [[nodiscard]] Pin cofactor_cone(const Pin& root, const Pin& var, const Pin& val) {
+    if (root.is_invalid() || var.is_invalid()) {
+      return root;
+    }
+    const auto clonable = [](Ntype_op op) {
+      switch (op) {
+        case Ntype_op::Sum     :
+        case Ntype_op::Mult    :
+        case Ntype_op::Div     :
+        case Ntype_op::Rem     :
+        case Ntype_op::And     :
+        case Ntype_op::Or      :
+        case Ntype_op::Xor     :
+        case Ntype_op::Ror     :
+        case Ntype_op::Not     :
+        case Ntype_op::Get_mask:
+        case Ntype_op::Set_mask:
+        case Ntype_op::Sext    :
+        case Ntype_op::Concat  :
+        case Ntype_op::LT      :
+        case Ntype_op::GT      :
+        case Ntype_op::EQ      :
+        case Ntype_op::SHL     :
+        case Ntype_op::SRA     :
+        case Ntype_op::Mux     :
+        case Ntype_op::Hotmux  :
+        case Ntype_op::Rxor    :
+        case Ntype_op::Popcount: return true;
+        default                : return false;
+      }
+    };
+    absl::flat_hash_map<Pin, Pin>     repl;  // driver -> its cofactor (itself when independent of var)
+    std::vector<std::pair<Pin, bool>> stack{
+        {root, false}
+    };
+    while (!stack.empty()) {
+      auto [p, expanded] = stack.back();
+      stack.pop_back();
+      if (repl.contains(p)) {
+        continue;
+      }
+      if (p == var) {
+        repl.emplace(p, val);
+        continue;
+      }
+      if (p.is_const() || livehd::graph_util::is_graph_input_pin(p)) {
+        repl.emplace(p, p);
+        continue;
+      }
+      const auto n  = p.get_master_node();
+      const auto op = livehd::graph_util::type_op_of(n);
+      if (!clonable(op)) {
+        repl.emplace(p, p);
+        continue;
+      }
+      const auto ins = livehd::graph_util::inp_sink_drivers(n);
+      if (!expanded) {
+        stack.emplace_back(p, true);
+        for (const auto& in : ins) {
+          if (!repl.contains(in.driver)) {
+            stack.emplace_back(in.driver, false);
+          }
+        }
+        continue;
+      }
+      bool changed = false;
+      for (const auto& in : ins) {
+        const auto it = repl.find(in.driver);
+        if (it != repl.end() && it->second != in.driver) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) {
+        repl.emplace(p, p);
+        continue;
+      }
+      auto clone = make_node(op);
+      for (const auto& in : ins) {
+        const auto it = repl.find(in.driver);
+        (it == repl.end() ? in.driver : it->second).connect_sink(clone.create_sink_pin(in.sink.get_port_id()));
+      }
+      auto cd = clone.create_driver_pin(p.get_port_id());
+      if (const auto b = livehd::graph_util::bits_of(p); b > 0) {
+        livehd::graph_util::set_bits(cd, b);
+      }
+      if (!livehd::graph_util::is_unsign(p)) {
+        livehd::graph_util::set_sign(cd);
+      }
+      repl.emplace(p, cd);
+    }
+    return repl.at(root);
+  }
+
   void finalize_fluid() {
     check_fluid_calls_bound();
     check_fluid_pipe_calls();
@@ -18540,8 +18641,25 @@ private:
       const auto it = fluid_out_drv_.find(nm);
       sink.connect_driver(it != fluid_out_drv_.end() ? it->second : en_const(dflt));
     };
-    // A clear that reaches the body's state aborts the stage in the desugared
-    // body (`___flclrab`, cleanup round item 13): no glue here.
+    // Owner ruling R-A (2026-11-29), decision Q9: in an inferred body the
+    // two wires of a port never depend on each other, whatever handshake
+    // tests the body itself wrote (`if a.[valid] { o = a }`: a test of an
+    // attribute is an observation, not a consumption). An input's retry is
+    // evaluated with its own valid as 1 and an output's valid with its own
+    // retry as 0. A raw block (fluidcheck=false) drives its handshake as
+    // written.
+    if (!lnast_->get_skip_fluidcheck()) {
+      for (const auto& r : roots.in) {
+        if (auto it = fluid_out_drv_.find(r + "_retry"); it != fluid_out_drv_.end() && !fluid_in_handed_.contains(r)) {
+          it->second = cofactor_cone(it->second, g_->get_input_pin(r + "_valid"), en_const(true));
+        }
+      }
+      for (const auto& r : roots.out) {
+        if (auto it = fluid_out_drv_.find(r + "_valid"); it != fluid_out_drv_.end()) {
+          it->second = cofactor_cone(it->second, g_->get_input_pin(r + "_retry"), en_const(false));
+        }
+      }
+    }
     for (const auto& r : roots.in) {
       drive(r + "_retry", true);
     }
@@ -21870,6 +21988,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
 // counted (tolg later requires it const; the reset NEED is already real).
 [[nodiscard]] bool tree_declares_reset_reg_impl(const std::shared_ptr<Lnast>& lnast) {
   absl::flat_hash_set<std::string>      explicit_rp;
+  absl::flat_hash_set<std::string>      has_initial;  // an `initial=` attribute
   std::function<void(const Lnast_nid&)> collect_rp = [&](const Lnast_nid& nid) {
     if (Lnast_ntype::is_attr_set(lnast->get_type(nid))) {
       auto c0 = lnast->get_first_child(nid);
@@ -21877,6 +21996,8 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
         auto c1 = lnast->get_sibling_next(c0);
         if (!c1.is_invalid() && Lnast_ntype::is_const(lnast->get_type(c1)) && lnast->get_name(c1) == "reset_pin") {
           explicit_rp.emplace(lnast->get_name(c0));
+        } else if (!c1.is_invalid() && Lnast_ntype::is_const(lnast->get_type(c1)) && lnast->get_name(c1) == "initial") {
+          has_initial.emplace(lnast->get_name(c0));
         }
       }
     }
@@ -21916,7 +22037,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
               }
               if (Lnast_ntype::is_const(ct) || Lnast_ntype::is_ref(ct)) {
                 const auto txt      = lnast->get_name(c);
-                const bool nil_init = Lnast_ntype::is_const(ct) && (txt == "nil" || (is_array && txt == "0sb?"));
+                const bool nil_init = Lnast_ntype::is_const(ct) && (txt == "nil" || is_dont_care_init(txt));
                 if (is_array && Lnast_ntype::is_const(ct)) {
                   auto value = Dlop::from_pyrope(txt);
                   if (value && value->is_string() && hlop::memory_image(value->to_string())) {
@@ -21926,10 +22047,19 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
                 if (!nil_init && !explicit_rp.contains(std::string(lnast->get_name(c0)))) {
                   return true;
                 }
+                // `reg x:T:[initial=5] = nil`: on a scalar, `initial=` is the
+                // reset value (the lowering resets to it), so the implicit reset
+                // is needed as for `= 5` (`reset_pin=false` makes it the
+                // power-on value instead; on an array it is power-on contents).
+                if (txt == "nil" && !is_array && has_initial.contains(std::string(lnast->get_name(c0)))
+                    && !explicit_rp.contains(std::string(lnast->get_name(c0)))) {
+                  return true;
+                }
                 // 3f-fluid A: an empty register whose `.[valid]` is read has a
                 // valid flop reset by the implicit reset (unless it binds its own
                 // reset_pin, or is raw with `reset_pin=false`).
-                if (nil_init && !is_array && mode != "latch" && !explicit_rp.contains(std::string(lnast->get_name(c0)))) {
+                if (nil_init && txt == "nil" && !is_array && mode != "latch"
+                    && !explicit_rp.contains(std::string(lnast->get_name(c0)))) {
                   if (!demand) {
                     demand = compute_valid_demand(*lnast);
                   }
@@ -21976,8 +22106,9 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
   if (lnast->is_verilog_origin()) {
     return false;
   }
-  absl::flat_hash_set<std::string>      own_clear;  // a clear_pin attr (any value)
-  absl::flat_hash_set<std::string>      rp_false;   // reset_pin=false
+  absl::flat_hash_set<std::string>      own_clear;    // a clear_pin attr (any value)
+  absl::flat_hash_set<std::string>      rp_false;     // reset_pin=false
+  absl::flat_hash_set<std::string>      has_initial;  // initial= (a scalar's reset value)
   std::function<void(const Lnast_nid&)> collect = [&](const Lnast_nid& nid) {
     if (Lnast_ntype::is_attr_set(lnast->get_type(nid))) {
       const auto c0 = lnast->get_first_child(nid);
@@ -21985,6 +22116,8 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
       if (!c1.is_invalid() && Lnast_ntype::is_const(lnast->get_type(c1))) {
         if (lnast->get_name(c1) == "clear_pin") {
           own_clear.emplace(lnast->get_name(c0));
+        } else if (lnast->get_name(c1) == "initial") {
+          has_initial.emplace(lnast->get_name(c0));
         } else if (lnast->get_name(c1) == "reset_pin") {
           const auto c2 = lnast->get_sibling_next(c1);
           if (!c2.is_invalid() && lnast->get_name(c2) == "false") {
@@ -22020,7 +22153,7 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
               continue;
             }
             const auto txt      = lnast->get_name(c);
-            const bool nil_init = Lnast_ntype::is_const(ct) && (txt == "nil" || (is_array && txt == "0sb?"));
+            const bool nil_init = Lnast_ntype::is_const(ct) && (txt == "nil" || is_dont_care_init(txt));
             if (is_array && Lnast_ntype::is_const(ct)) {
               auto value = Dlop::from_pyrope(txt);
               if (value && value->is_string() && hlop::memory_image(value->to_string())) {
@@ -22030,7 +22163,10 @@ void prepare_registry_abi(const uPass_tolg::Registry& registry);
             if (!nil_init) {
               return true;
             }
-            if (!is_array && mode != "latch") {
+            if (txt == "nil" && !is_array && has_initial.contains(name)) {
+              return true;  // `initial=` is the reset value of a scalar register
+            }
+            if (txt == "nil" && !is_array && mode != "latch") {
               if (!demand) {
                 demand = compute_valid_demand(*lnast);
               }

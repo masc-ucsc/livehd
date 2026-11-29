@@ -131,6 +131,24 @@ callers see an ordinary fluid block. The body is raw: nothing is inferred and no
 error there, the invalid-read check still applies, and keeping the protocol is the author's job. Rejected: an
 override at the call site inside an inferred stage (the compiler would have to guess whether the instance freezes
 when the stage aborts).</td></tr>
+<tr><td>R-A</td><td>Handshake attribute reads are observations (owner ruling 2026-11-29)</td><td>Reading
+<code>x.[valid]</code> / <code>x.[retry]</code> / <code>x.[fire]</code> never affects the inferred fluid behavior: a test creates no
+read/consume flag and never makes an input's retry depend on its own valid (nor an output's valid on its own retry).
+The user may set <code>x.[retry] = &lt;any expr&gt;</code> independently of valid (the common pass-through:
+<code>in.[retry] = out.[retry]</code>). Implemented as a structural cofactor (subtask RUL). Cross-checked against the
+hand-written fluid RTL of the MASC FPU.</td></tr>
+<tr><td>R-B</td><td>Clear during an accept (owner ruling 2026-11-29)</td><td>A token presented in the clear cycle is
+DROPPED (no retry), exactly like <code>fflop.v</code> (<code>dinRetry = shadowValid | reset</code>). Reverts the cleanup round's
+item 13 (218b993d3: a clear aborted every stage of the body through <code>___flclrab</code>, and fluid flops retried their
+input under the clear through <code>___flclr</code>).</td></tr>
+<tr><td>R-C</td><td>A register states its reset (owner ruling 2026-11-29)</td><td>A bare <code>reg x:T</code> with no
+initializer (also an output <code>-&gt; (reg q:T)</code>) is the compile error <code>reg-needs-init</code>; the hint offers
+<code>= nil</code> (empty register), <code>= &lt;value&gt;</code> (reset value) and the raw spelling
+<code>reg x:T:[reset_pin=false] = 0sb?</code>. The Pyrope writer (also for Verilog-origin units) emits the raw form. Every
+inou/prp fixture is fixed; lhdsuite is surveyed and a rewrite script is provided, lhdsuite itself is not edited.</td></tr>
+<tr><td>R-D</td><td>Token-region simulation default (owner ruling 2026-11-29)</td><td>Explicitly approved default change:
+<code>--set sim.tune.region</code> defaults to <code>auto</code> (was <code>off</code>). Measured on minion, dino, gemmini, picorv32 and
+matched_filter (no design regresses beyond noise).</td></tr>
 </table>
 
 <h3 id="model">The model in one place</h3>
@@ -168,6 +186,102 @@ valid or a register it owns holds a valid token.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>RUL — the owner's 2026-11-29 rulings R-A to R-D (2026-11-29, uncommitted).</strong>
+  (R-A) Handshake attribute reads never shape the inferred handshake. The desugar already set no read flag for
+  <code>x.[valid]</code> (subtask M left the inferred abort term free of the input's own valid), but a body that tests
+  <code>i.[valid]</code> itself sets its read flag under that test, so the test reached <code>i.[retry]</code> (L's open note:
+  <code>if a.[valid] { r = a }</code> gave <code>a_retry = !(a_valid and !r_retry)</code>). Now <code>upass/tolg/upass_tolg.cpp</code>
+  <code>finalize_fluid</code> cofactors, in an inferred body (not a raw block), each input's retry at its own valid = 1 and each
+  output's valid at its own retry = 0 (<code>cofactor_cone</code>: the combinational cells of the cone that depend on the port wire
+  are cloned with it replaced by the constant; registers, memories, instances and graph inputs are leaves, so a token handed to
+  a fluid call keeps the callee's retry). An explicit <code>x.[retry] = c</code> is honoured as written, except that inside it
+  <code>x.[valid]</code> also reads as true. Priority merge: <code>if a.[valid] { o = a } elif b.[valid] { o = b }</code> gives
+  <code>a_retry = o_retry</code>, <code>b_retry = a_valid or o_retry</code>, <code>o_valid = a_valid or b_valid</code>. Cross-check against
+  hand-written fluid RTL (mascrtl <code>code/fpu/rtl</code>; <code>code/scoore_ce/rtl</code> has no retry handshake, and
+  <code>code/retry/rtl/stage_flop_retry.v</code> is <code>fflop.v</code> with a negedge payload): three patterns written as Pyrope
+  fluid code with no hand-written stage module (fluid stages only) and LEC-proven against Verilog that keeps the hand-written
+  equations: <code>equiv/fpu_add_pipe</code> (the straight <code>stage</code> chain of <code>fp_add64.v</code>), <code>equiv/fpu_div_branch</code>
+  (the operand fork of <code>fp_div64.v</code>, <code>retry_div = (prop_retry_out &amp;&amp; special_select) || (sel_retry_out &amp;&amp;
+  ~special_select)</code>: an exact match) and <code>equiv/fpu_resq_merge</code> (the priority merge into <code>s_res_q</code> of
+  <code>fp_result_queue.v</code>). Finding (a semantic difference, by design of Q9, not a bug to fix): the hand-written merge ANDs
+  each input's own valid into its retry (<code>res_retry_mult = res_retry | (add_ready &amp; mult_ready)</code>, likewise
+  <code>fp_denorm.v</code>'s <code>out_retry</code>), LiveHD leaves it out (<code>res_retry | add_ready</code>); the two agree whenever
+  the input is valid, so they compose identically, but a LEC against the unmodified hand-written module refutes on the
+  no-token case; the golden keeps the Q9 form and quotes the hand-written one. The payloads of absent tokens differ too
+  (hand-written drives them, Pyrope leaves them <code>0sb?</code>; the goldens spell them <code>'bx</code>). Tests:
+  <code>equiv/fpu_add_pipe</code>, <code>equiv/fpu_div_branch</code>, <code>equiv/fpu_resq_merge</code> (merge4 + fluid stage; fails on the
+  pre-RUL lhd), <code>equiv/fretry_pass</code> (<code>in.[retry] = out.[retry]</code> with valid tests), <code>equiv/fretry_obs</code>
+  (<code>if a.[valid] { o = a }</code>: <code>a_retry = o_retry</code>), <code>equiv/fretry_obs_out</code> (<code>if p.[retry] { } else {
+  p = b }</code>: <code>p_valid = b_valid</code>); all LEC proven, Yosys agrees except <code>fpu_add_pipe</code> (inconclusive in its
+  3 s budget, tolerated); <code>fpu_add_pipe</code> and <code>fpu_resq_merge</code> are in <code>_STATEMATCH_BY_DESIGN</code>.
+  (R-B) Reverted the cleanup round's item 13: <code>inou/prp/prp2lnast_fluid.cpp</code> no longer declares
+  <code>wire ___flclrab</code> nor adds it to the root abort terms, and <code>flop_retry_text</code> is fflop.v's
+  <code>(shadow valid or reset)</code> again (no <code>___flclr</code> wire); <code>upass/tolg/upass_tolg.cpp</code> loses the two
+  <code>finalize_wires</code> drivers, <code>state_clears_</code>/<code>note_state_clear</code> and <code>implicit_clear_if_any</code>;
+  <code>prp2lnast.cpp</code>'s wire exemption for <code>___flclr</code> goes. Tests: <code>sim/clear_drops_taken_token</code> rewritten (a token
+  presented only in the clear cycle is taken and never answered, through an empty register and through a fluid stage; the next
+  token is answered), <code>sim/clear_aborts_fluid_stage</code> renamed <code>sim/clear_fluid_body</code> (pass-through, child and
+  <code>clear_pin=false</code> child return every token exactly once; the <code>clear_pin=c</code> register drops token 0 and returns
+  1..3 in order); <code>sim/fbuf_clear</code> and <code>sim/fluid_stage_mod_clear</code> pass unchanged.
+  (R-C) <code>reg-needs-init</code> (<code>inou/prp/prp2lnast.cpp</code> <code>process_declaration_statement</code> and the output-register
+  synthesis, <code>report_reg_needs_init</code>/<code>reg_raw_spelling</code>; the hint spells the three forms with the declaration's own
+  attributes: a declared <code>reset_pin=r</code> becomes <code>reset_pin=false</code>, an <code>initial=</code> keeps <code>= nil</code>). The
+  raw spelling did not compile (tolg rejected <code>reset_pin=false</code> with a non-nil initializer); now an initializer whose every
+  bit is unknown (<code>0sb?</code>, <code>is_dont_care_init</code>) is no reset value at all, on a scalar as on an array (tolg
+  <code>finalize_regs</code>, the clear wiring, and the reset-input scans <code>tree_declares_reset_reg_impl</code> and the clear-binder
+  scan, where only a literal <code>nil</code> still means an empty register): <code>reg x:T:[reset_pin=false] = 0sb?</code> and
+  <code>reg x:T = 0sb?</code> are both the raw register (no reset port, always valid). The writer
+  (<code>upass/prp_writer/lnast_prp_writer.cpp</code>) emits a value-less register and a Verilog-origin <code>nil</code> sentinel as
+  <code>reg x:T:[reset_pin=false] = 0sb?</code> (<code>= nil</code> beside an <code>initial=</code>, <code>= 0</code> beside a named
+  <code>reset_pin</code>). Every bare register in the tree was rewritten by
+  <code>bare_reg_fix.py</code> (scratchpad): 110 in 80 inou/prp fixtures (all but <code>errors/reg_in_comb_uninit</code>, which keeps the
+  bare form because reg-in-comb fires first) and the Pyrope embedded in 17 lhd/pass test scripts; the writer unit test
+  <code>VerilogOriginNilRegisterStaysBare</code> became <code>VerilogOriginNilRegisterIsRaw</code>, and
+  <code>inou/slang/tests/scalar_initial_no_reset_test.sh</code> greps the raw form. Tests: <code>errors/reg_needs_init</code>,
+  <code>errors/reg_needs_init_output</code>, <code>errors/reg_needs_init_attrs</code>, <code>equiv/reg_raw_spelling</code> (both spellings,
+  no reset port). lhdsuite survey (tracked <code>*.prp</code>, bare registers per tree): boom4 1,973 (common 33, exe 1,117, ifu 133,
+  lsu 564, util 126), chipyard 241, cva6 531 (+2 tests), dino/pyrope 10, gemmini 335 / pyrope2 252 / Mesh8 2,197 / Mesh16
+  8,729 / controller 6, ibex 107, matched_filter 4 (+5 tests), minion 1,791 / pyrope2 346, mixed_soc 27, picorv32 143, rocket
+  561 (+5 sim), xiangshan Backend 186,557 / Mini16 5,314; rocket/pyrope2 and dino/pyrope2 have none (fpu/pyrope, untracked, has
+  96). On a scratch copy rewritten by the script, rocket/pyrope2 (sum=4760450083537923318), boom4
+  (sum=6034797118373429972), minion/pyrope2 (retired=41321 last_pc=1032) and dino/pyrope2 (sum=2439160879491747994) compile
+  and give their bench results unchanged with the new lhd. lhdsuite needs that rewrite applied (every tree above except
+  rocket/pyrope2 and dino/pyrope2) before it compiles with this lhd.
+  (R-D) <code>sim.tune.region</code> defaults to <code>auto</code> (<code>lhd/lhd.hpp</code> kSimSetOptions,
+  <code>pass/lnast_llvm/lnast_sim.hpp</code> <code>Sim_request::region</code>); <code>token_region_test</code> checks that a run with no option
+  behaves as <code>auto</code> and that <code>lhd describe</code> reports the default. Measured (lhd_simrt best of 3, the same fresh lhd,
+  off vs auto, checksums equal): minion 100k 393 vs 385 ms (auto gates it: 551 region kernels of 1,084), dino 16M 915 vs 916 ms,
+  gemmini 25k 20 vs 21 ms, picorv32 6M 332 vs 332 ms, matched_filter 10M 885 vs 886 ms (no region in the last four: one
+  ungated kernel each). No design regresses beyond noise, so the cost model is unchanged.
+  Deviations: the R-A cofactor also covers an output's valid at its own retry (the symmetric half of Q9, so a body testing
+  <code>o.[retry]</code> stays loop-free); a scalar <code>= 0sb?</code> without <code>reset_pin=false</code> became raw too (it was a reset to an
+  unknown value; arrays already worked that way), because the explicit spelling must not depend on the attribute surviving
+  DCE (an unused latch lost its <code>reset_pin=false</code> attr_set and was then given a reset).
+  <em>Review fixes.</em> (a) R-A at a call boundary: the retry an inferred body answers into a fluid call result is cofactored
+  at that result's own valid = 1 (<code>fluid_retry_write</code>), so <code>fluid m = inc(a); if m.[valid] { o = m } elif b.[valid]
+  { o = b }</code> gives <code>a_retry = o_retry</code> once <code>inc</code> is inlined (it was <code>!(a_valid and !((a_valid or b_valid) and
+  o_retry))</code>); an input handed to a call needs nothing more, since the callee applies R-A to its own ports. A valid test
+  routed through a call (a <code>comb</code> helper kept as an instance) stays opaque: <code>cofactor_cone</code> treats an instance as a
+  leaf, so the retry keeps the valid term there (correct, more conservative); documented in 06d instead of flattening callees.
+  (b) The all-unknown rule is on the spelling, either sign prefix: <code>0ub????_????</code> is raw like <code>0sb?</code> (it reset to X and
+  minted a reset port); every tolg site that compared against the literal <code>"0sb?"</code> (empty-register commits, the
+  reg/array reset scans, <code>reg_has_reset_value</code>, the memory declare/whole-array paths) now calls
+  <code>is_dont_care_init</code>. (c) <code>reg x:T:[reset_pin=r] = 0sb?</code> silently dropped the named reset (input <code>r</code> left
+  dangling): now the error <code>reset-pin-no-reset</code> (a Verilog-origin unit's <code>if (rst) q &lt;= 'x</code>, which slang
+  reads as <code>reset_pin=rst</code> with <code>0ub??…</code>, is a reset to an unknown and refines to the raw register without an error). (d) <code>reg x:T:[initial=5] = nil</code> failed with the internal "has no reset
+  input (setup_io bug)": <code>tree_declares_reset_reg</code>/<code>tree_declares_clearable</code> now count a scalar's <code>initial=</code> beside
+  <code>= nil</code> as its reset value (what the lowering already did when a reset existed). (e) The <code>reg-needs-init</code> hint: with
+  <code>initial=</code> it offers <code>= nil</code> (reset value) and <code>:[initial=N, reset_pin=false] = nil</code> (raw, power-on value N)
+  instead of the same string twice; with a non-false <code>clear_pin=</code> it omits the raw form (it would fail
+  clear-pin-no-reset); a list lvalue <code>reg (a:T, b:T)</code> names its first register; <code>:[]</code> gives
+  <code>:[reset_pin=false]</code>. (f) Writing <code>.[valid]</code> of <code>reg x:T:[reset_pin=false] = 0sb?</code> said "has a reset value"; now
+  "is a raw register". (g) <code>Sim_objects::region</code> (<code>pass/lnast_llvm/lnast_llvm.hpp</code>, used by <code>lhd pass
+  lnast-llvm</code>) defaults to <code>auto</code> like <code>sim.tune.region</code>. (h) <code>equiv/fretry_pass</code> now writes the input's own valid
+  into its explicit retry (<code>and a.[valid]</code>, <code>or not b.[valid]</code>), so it fails if the R-A cofactor is removed. Tests:
+  <code>equiv/fretry_obs_call</code>, <code>equiv/reg_initial_nil</code>, <code>errors/reset_pin_no_reset</code>,
+  <code>errors/valid_write_raw_dontcare</code>, <code>errors/reg_needs_init_initial</code>, <code>errors/reg_needs_init_clear</code>,
+  <code>errors/reg_needs_init_tuple</code>, <code>errors/reg_needs_init_empty_attr</code> (the seven reg-needs-init fixtures share the
+  merged target <code>prp-errors-reg-needs-init</code>).</li>
 <li><strong>CL2 — compiler gaps from the minion pyrope2 / S8 lhdsuite work (2026-11-29, uncommitted).</strong>
   (a) Two arrays written in one rolled loop, one written again at a runtime index (<code>upass.tolg: internal — memory 'd' lowered 0
   write sites but the pre-scan counted 1</code>): with more than one loop output, an array carry came back as a <code>tuple_get</code> straight into
@@ -632,7 +746,7 @@ valid or a register it owns holds a valid token.</p>
   <code>wire ___flclr:Bool</code> (or <code>___flclr&lt;i&gt;__&lt;pin&gt;</code> for <code>clear_pin=&lt;pin&gt;</code>, none for
   <code>clear_pin=false</code>) that <code>finalize_wires</code> drives, and <code>prp2lnast.cpp</code> exempts it from
   <code>wire-undriven</code> like <code>___flrst</code> (decided by the coordinator, pending owner confirmation; see Open
-  questions). (14) Rocket's residual invalid-read checks are valid by construction but too large for the
+  questions; reverted 2026-11-29 by owner ruling R-B, subtask RUL). (14) Rocket's residual invalid-read checks are valid by construction but too large for the
   compile-time proof: the three left in <code>rocket/pyrope2</code> (output <code>io_dmem_keep_clock_enabled</code>, the
   writes into <code>fencePending</code> and <code>pendingWrites</code>; <code>dmem.address</code> is no longer among them) each
   reach more than 16 opaque leaves (measured with the leaf limit raised to 16 for the probe), while
@@ -937,10 +1051,10 @@ valid or a register it owns holds a valid token.</p>
   <code>sim/fluid_raw_fluid_mut</code>, <code>sim/fluid_valid_in_loop</code>, <code>sim/fluid_const_out_retry</code>,
   <code>sim/fluid_loop_inferred</code>, <code>sim/fluid_tuple_valid</code>, errors <code>fluid_raw_input_write</code>,
   <code>fluid_raw_handshake_field</code>, <code>fluid_raw_retry_read_order</code> (group <code>fluid-raw</code>) and
-  <code>fluid_handshake_field</code> (group <code>fluid-rules</code>). Open: Q9 holds for the inferred abort term only; a body
+  <code>fluid_handshake_field</code> (group <code>fluid-rules</code>). Open (resolved by RUL, owner ruling R-A): Q9 holds for the inferred abort term only; a body
   that tests <code>i.[valid]</code> itself (<code>if a.[valid] { r = a } else { r = 0 }</code>) still has the test reach
   <code>a_retry</code> (<code>!(a_valid and !r_retry)</code>). 06d now says so; making it structural needs a cofactor of the
-  retry cone at <code>i.[valid] = 1</code> (owner to confirm the reading).</li>
+  retry cone at <code>i.[valid] = 1</code> (owner to confirm the reading; confirmed by owner ruling R-A and implemented in RUL).</li>
 <li><strong>M — Input retry without its own valid (Q9) (2026-11-28).</strong> The desugar's exclusion of an output's
   own retry (<code>___fl&lt;k&gt;_ax&lt;j&gt;</code>, <code>commit_x</code>, <code>flag_x</code>) now also excludes an input's
   own valid (<code>___fl&lt;k&gt;_ai&lt;i&gt;</code>), and <code>i.[retry]</code> is <code>not (read_i and commit)</code> with i's
@@ -1345,6 +1459,35 @@ valid or a register it owns holds a valid token.</p>
 <p>Changes to existing Pyrope semantics made while integrating the fluid rules (owner permission 2026-11-28). Each is
 also in the Pyrope reference and has a test.</p>
 <ul>
+<li><strong>RUL (owner ruling R-A): a handshake test is an observation.</strong> A body that tests an input's own valid
+  (<code>if a.[valid] { o = a }</code>) made <code>a_retry</code> depend on <code>a_valid</code>, and one that tests an output's own retry made its
+  valid depend on it; the input's retry is now evaluated with its own valid as 1 and the output's valid with its own retry as
+  0 (also inside an explicit <code>a.[retry] = c</code>). Unchanged whenever a token is present. Docs 06d-fluid "The fluid rules".
+  Tests: equiv/fretry_obs, equiv/fretry_obs_out, equiv/fretry_pass, equiv/fpu_resq_merge.</li>
+<li><strong>RUL (owner ruling R-B): a clear never retries.</strong> The cleanup round's "a clear that reaches a fluid body's
+  state aborts the body" (below) is reverted: a token presented in the clear cycle is taken and dropped, as by
+  <code>fflop.v</code>. Docs 06d-fluid "Clear", "Storage is explicit", 15-tbd. Tests: sim/clear_drops_taken_token,
+  sim/clear_fluid_body.</li>
+<li><strong>RUL (owner ruling R-C): every <code>reg</code> states its reset.</strong> A bare <code>reg x:T</code> (the raw register) and a
+  bare output <code>-&gt; (reg q:T)</code> are the error <code>reg-needs-init</code>; the raw register is
+  <code>reg x:T:[reset_pin=false] = 0sb?</code>. Two consequences: (1) a scalar <code>= 0sb?</code> sets no reset value (it was a reset
+  to an unknown value; an array already worked that way), with or without <code>reset_pin=false</code>; (2) the old
+  <code>reg x:T:[reset_pin=r]</code> with no value (reset to 0, unknown power-on value in simulation) has no spelling left:
+  <code>= 0</code> is the reset value and, as for every flop, also its power-on value (<code>lhd/tests/lhd_sim_init_zero_test.sh</code>
+  adjusted). <code>reg x:T:[reset_pin=false] = nil</code> stays accepted as the older raw spelling. Docs 04-variables "Registers and
+  valid", 04b-attributes, 08-memories "Reset and initialization", 01b-quick_intro, 06b-instantiation. Tests:
+  errors/reg_needs_init, errors/reg_needs_init_output, errors/reg_needs_init_attrs, equiv/reg_raw_spelling,
+  equiv/empty_reg_raw.</li>
+<li><strong>RUL review: the all-unknown and <code>initial=</code> rules made uniform.</strong> (1) An initializer written only of
+  <code>?</code> digits is no reset value whatever its sign prefix (<code>0ub????_????</code> reset to X before, <code>0sb?</code> did not);
+  a literal with a known digit stays a (partly unknown) reset value. (2) A named reset beside such an initializer
+  (<code>reg x:T:[reset_pin=r] = 0sb?</code>) is the error <code>reset-pin-no-reset</code> (it silently dropped the reset). (3) On a scalar
+  register <code>initial=N</code> is the reset value also beside <code>= nil</code> (<code>reg x:T:[initial=5] = nil</code> resets to 5 and binds
+  the implicit reset; it was an internal error without an explicit <code>reset_pin=</code>, and the reset value with one); beside
+  <code>reset_pin=false</code> it is the power-on value. (4) R-A covers a fluid call result: the body's retry into the call reads the
+  result's own valid as 1; a test routed through a call stays opaque. Docs 04-variables "Registers and valid", 04b-attributes
+  (<code>initial</code>, <code>reset_pin</code>), 06d-fluid "The fluid rules". Tests: equiv/reg_initial_nil, errors/reset_pin_no_reset,
+  equiv/fretry_obs_call.</li>
 <li><strong>CL2: <code>0sb?</code> initializes an array of any element type.</strong> <code>mut d:[2]U32 = 0sb?</code> was "does not fit its declared
   range (the element type is unsigned)" (the don't-care's sign bit is <code>?</code>, not a negative value), and <code>mut b:[4]Bool = 0sb?</code> was "is a
   boolean but is written an integer value". The don't-care is accepted for every element type, as for a scalar. Review refinement:
@@ -1688,7 +1831,8 @@ also in the Pyrope reference and has a test.</p>
   and false or both are valid, <code>a or b</code> when a is valid and true or both are valid, left to right; bitwise
   <code>&amp;</code>/<code>|</code> keep the AND. Docs: 04-variables "Optional". Tests: <code>sim/and_valid_short_circuit</code>,
   <code>lhd/tests:sim_warn_undefined_fluidreq</code> (<code>and_order</code>).</li>
-<li><strong>CL: a clear that reaches a fluid body's state aborts the body.</strong> An inferred fluid body took a token
+<li><strong>CL: a clear that reaches a fluid body's state aborts the body.</strong> (Reverted 2026-11-29 by owner ruling
+  R-B, subtask RUL: a token presented in the clear cycle is dropped, as by <code>fflop.v</code>.) An inferred fluid body took a token
   in the cycle its clear emptied the register it stored it in, with <code>in.[retry]</code> low, so the producer
   believed it moved; the fluid flop dropped it the same way (as <code>fflop.v</code> does). While a clear that reaches
   some state of an inferred body is high (the unit's implicit clear or any <code>clear_pin=&lt;pin&gt;</code> of a register,
@@ -1698,7 +1842,7 @@ also in the Pyrope reference and has a test.</p>
   or a child call) and a <code>clear_pin=c</code> register still dropped it (review round). A body without state passes
   tokens through a clear; a token handed whole to a child call follows the child's own clear. A fluid flop also ORs the
   clear that empties it into its din retry (none for <code>clear_pin=false</code>: <code>equiv/fbuf_attrs</code> keeps its
-  golden); a raw fluid block drives its own retry. Decided by the coordinator, pending owner confirmation. Docs:
+  golden); a raw fluid block drives its own retry. Decided by the coordinator, pending owner confirmation (reverted 2026-11-29 by owner ruling R-B, subtask RUL). Docs:
   06d-fluid "Clear", "Storage is explicit", 15-tbd. Tests: <code>sim/clear_drops_taken_token</code>,
   <code>sim/clear_aborts_fluid_stage</code>.</li>
 <li><strong>CL review: an if/match expression stored into a <code>fluid mut</code> is its statement form.</strong>
@@ -2263,7 +2407,7 @@ reads 1), which is also what <code>= nil</code> meant before A; only a <code>= n
 read is now empty. Whether the bare form should become an error or an empty register is still open.</li>
 <li><strong>Clear details.</strong> Is a token presented in the clear cycle dropped (as <code>fflop.v</code>
 does) or held (as it does under reset)? (Clear on an <code>async=true</code> register is decided: synchronous,
-Q3.) Decided by the coordinator on 2026-11-28 (cleanup round, item 13), pending owner confirmation: held. An
+Q3.) Decided by the coordinator on 2026-11-28 (cleanup round, item 13), pending owner confirmation: held. <strong>Owner ruling R-B (2026-11-29): dropped, exactly like <code>fflop.v</code>; item 13 is reverted (subtask RUL).</strong> An
 inferred fluid body ORs its clear into every input retry and a fluid flop retries its input under a clear as under
 reset (<code>dinRetry = shadowValid or reset or clear</code>, the clear that empties it), so a producer never believes a dropped token was taken;
 this departs from <code>fflop.v</code>. Confirm.</li>

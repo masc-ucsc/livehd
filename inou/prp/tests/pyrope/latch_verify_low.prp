@@ -20,7 +20,7 @@
 // hazard), this refutes while latch_verify_hold still proves.
 pub mod llow_tb() -> (ok:Bool@[0]) {
   reg cyc:U3 = 0
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   const c  = cyc
   const lq = l
   const g  = not ((c == 0) or (c == 4))   // gate LOW (open) at c==0 and c==4

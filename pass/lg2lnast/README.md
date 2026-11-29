@@ -209,7 +209,7 @@ importing the lg) and compares the per-cycle `TRACE` lines byte for byte.
    - A small design is a kernel or two that run every clock anyway, and cut small enough to skip
      anything it loses more at the cuts (picorv32 6.5M -> 2.3M cycles/s): it is not gated.
    `LHD_SIM_LNAST_STATS=1` makes the simulator print how often each kernel ran.
-   - *Token regions* (3f-fluid TG, TG2; `--set sim.tune.region=off|on|auto`, default `off`; the debug
+   - *Token regions* (3f-fluid TG, TG2; `--set sim.tune.region=off|on|auto`, default `auto` since 2026-11-29 (owner-approved; measured: no design regresses); the debug
      variable `LHD_SIM_LNAST_REGION=0|1|auto` overrides it; minimum size `LHD_SIM_LNAST_REGION_MIN`, 32 words
      gated and 64 not under `on`). A register that loads only under a runtime
      guard (`if (P) r = d`: a stage payload under its token valid, an empty register's fill, a clock

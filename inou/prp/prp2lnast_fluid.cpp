@@ -2091,10 +2091,6 @@ private:
     std::string       attr_all;  // the declaration's register attributes (`clock_pin=c, clear_pin=false`), or empty
     std::string       attr_clk;  // only its `clock_pin=c` (the payload registers have no reset), or empty
     std::string       rst;       // what retries the producer while reset is high: `___flrst` or `___flrst<i>__<pin>`
-    // What retries the producer while the clear that empties the flops is high
-    // (cleanup round, item 13): `___flclr` (the unit's clear),
-    // `___flclr<i>__<pin>` (`clear_pin=<pin>`), or empty (`clear_pin=false`).
-    std::string       clr;
     const Ast*        stmt  = nullptr;
     int               first = 0;
     int               n     = 1;
@@ -2358,7 +2354,6 @@ private:
   // any other attribute.
   void stage_attrs(Ff& f, int idx) const {
     f.rst          = "___flrst";
-    f.clr          = "___flclr";
     const Ast* blk = stage_attr_block(f.stmt == nullptr ? nullptr : kid(f.stmt, F::f_lvalue));
     if (blk == nullptr) {
       return;
@@ -2379,8 +2374,6 @@ private:
         f.attr_clk = raw(item);
       } else if (raw(lv) == "reset_pin") {
         f.rst = std::format("___flrst{}__{}", idx, raw(rv));
-      } else if (raw(lv) == "clear_pin") {
-        f.clr = raw(rv) == "false" ? std::string{} : std::format("___flclr{}__{}", idx, raw(rv));
       }
     }
     for (const auto& a : all) {
@@ -3092,9 +3085,6 @@ private:
       if (!f.pipe && rsts.insert(f.rst).second) {
         head.push_back(synth(std::format("wire {}:Bool", f.rst), code_));
       }
-      if (!f.pipe && !f.clr.empty() && rsts.insert(f.clr).second) {
-        head.push_back(synth(std::format("wire {}:Bool", f.clr), code_));
-      }
     }
     // `:T:[attrs]`, `:T`, `::[attrs]` or nothing.
     const auto decl = [](const std::string& type, const std::string& attrs) {
@@ -3127,11 +3117,10 @@ private:
   [[nodiscard]] const std::string&        fsv(int m) const { return cell_names_[m][2]; }
   [[nodiscard]] const std::string&        fv(int m) const { return cell_names_[m][3]; }
   // fflop.v's dinRetry of fluid flop cell m: its shadow is full, or its reset
-  // is high, or (cleanup round, item 13) the clear that empties it is high, so
-  // a token presented while the flop is cleared is retried, never dropped.
-  [[nodiscard]] std::string               flop_retry_text(const Ff& f, int m) const {
-    return f.clr.empty() ? std::format("({} or {})", fsv(m), f.rst) : std::format("({} or {} or {})", fsv(m), f.rst, f.clr);
-  }
+  // is high. A clear empties both entries but never retries the producer
+  // (owner ruling R-B, 2026-11-29: a token presented in the clear cycle is
+  // dropped, exactly as fflop.v does).
+  [[nodiscard]] std::string flop_retry_text(const Ff& f, int m) const { return std::format("({} or {})", fsv(m), f.rst); }
 
   void name_fluid_flops() {
     absl::flat_hash_set<std::string> taken(port_names_.begin(), port_names_.end());  // Clock/Reset/Clear ports too
@@ -3354,23 +3343,10 @@ private:
     for (const auto& [j, f, e] : scopes_[k].wr) {
       t += std::format("{}({} and {})", t.empty() ? "" : " or ", flag_w(k, j, f, e), out_retry(j));
     }
-    add_clear_abort(k, t);
+    // A clear is not an abort cause (owner ruling R-B, 2026-11-29, which
+    // reverted the cleanup round's item 13): a token taken in the clear cycle
+    // is dropped with the state the clear empties, exactly as fflop.v drops one.
     return t.empty() ? std::string{"false"} : t;
-  }
-
-  // Cleanup round, item 13 (Semantic cleanups): while a clear that reaches
-  // some state of the body is high, every stage of the body aborts: it takes
-  // no token (every input retries), presents no output and commits nothing,
-  // while its state takes the clear. `wire ___flclrab:Bool` is the OR of
-  // those clears (the unit's implicit one and every `clear_pin=<pin>`), which
-  // tolg drives (finalize_wires) once every register has been lowered. A body
-  // without state has nothing a clear could lose and keeps no such term.
-  static constexpr std::string_view kClearAbort{"___flclrab"};
-  bool                              clear_abort_ = false;  // set by emit_header_footer: the body has state
-  void                              add_clear_abort(int k, std::string& t) const {
-    if (clear_abort_ && scopes_[k].parent == -1) {
-      t += std::format("{}{}", t.empty() ? "" : " or ", kClearAbort);
-    }
   }
 
   [[nodiscard]] std::string commit_text(int k) const {
@@ -3432,7 +3408,6 @@ private:
       }
       t += std::format("{}({} and {})", t.empty() ? "" : " or ", flag_x(flag_w(k, j, f, e), e, jx), out_retry(j));
     }
-    add_clear_abort(k, t);
     // The dependencies are emitted by the flag_x calls above, before this one
     // (they always name a try whose body ends earlier: no cycle).
     ax_emitted_.insert(name);
@@ -3502,7 +3477,6 @@ private:
           }
           a += std::format("{}({} and {})", a.empty() ? "" : " or ", flag_x(flag_w(j, jj, f, e), e, jx), out_retry(jj));
         }
-        add_clear_abort(j, a);
         if (a.empty()) {
           continue;
         }
@@ -3545,10 +3519,6 @@ private:
   void emit_header_footer() {
     check_pipe_drop();
     std::vector<Ast*> head;
-    clear_abort_ = need_commit_ || !ffs_.empty();
-    if (clear_abort_) {
-      head.push_back(synth(std::format("wire {}:Bool", kClearAbort), code_));
-    }
     emit_fluid_flop_decls(head);
     for (size_t k = 0; k < scopes_.size(); ++k) {
       for (const auto& [i, e] : scopes_[k].rd) {

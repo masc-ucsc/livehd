@@ -13,7 +13,7 @@ comb top(a::[`comptime`], b::[`comptime`], c) -> (r) {
   cassert((true, true, false) == r)
 }
 
-reg x:U32
+reg x:U32:[reset_pin=false] = 0sb?
 
 const z = top(a=10, b=30, c=x)
 cassert(z == (true, true, false))

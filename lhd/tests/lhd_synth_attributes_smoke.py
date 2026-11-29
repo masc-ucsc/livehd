@@ -298,7 +298,7 @@ assert any("color" not in n.get("source_policy", {}) for d in inline_groups["def
 def memory_regions(pin, fold, *extra):
     src = work / ("mem_" + pin + ".prp")
     src.write_text('pub mod mem_' + pin + '::[timecheck=false](a:U3,d:U8,we:Bool,clk:Clock)->(o:U8@[0]) {\n'
-                   '  reg q:[8]U8:[clock_pin=clk' + (',synth.memory="' + pin + '"' if pin != "none" else "") + ']\n'
+                   '  reg q:[8]U8:[clock_pin=clk' + (',synth.memory="' + pin + '"' if pin != "none" else "") + '] = 0sb?\n'
                    '  if we { q[a] = d }\n  o = q[a]\n}')
     doc, _ = synth("mem_" + pin, src, "synth.memory=" + {"auto": "auto", "true": "flops", "false": "macro"}[fold], *extra)
     table = doc["qor"]["abc"]["memories"]

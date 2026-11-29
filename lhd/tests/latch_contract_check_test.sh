@@ -131,8 +131,8 @@ expect_accepted() {
 # except for the phases, which is exactly what rule C must key on.
 cat > "$W/ms.prp" <<'PRP'
 pub mod ms8(clk:Bool, d:U8) -> (q:U8@[0]) {
-  reg m:U8:[latch=true]
-  reg s:U8:[latch=true]
+  reg m:U8:[latch=true, reset_pin=false] = 0sb?
+  reg s:U8:[latch=true, reset_pin=false] = 0sb?
   if !clk { m = d }
   if clk  { s = m }
   q = s
@@ -145,8 +145,8 @@ expect_accepted ms "master/slave (opposite phases)" "$W/ms.prp"
 # pair above would mean it is indiscriminate. Only one verdict each is correct.
 cat > "$W/ms_same.prp" <<'PRP'
 pub mod ms8(clk:Bool, d:U8) -> (q:U8@[0]) {
-  reg m:U8:[latch=true]
-  reg s:U8:[latch=true]
+  reg m:U8:[latch=true, reset_pin=false] = 0sb?
+  reg s:U8:[latch=true, reset_pin=false] = 0sb?
   if clk { m = d }
   if clk { s = m }
   q = s
