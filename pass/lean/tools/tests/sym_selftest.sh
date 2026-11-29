@@ -463,8 +463,12 @@ run1 sym_verify "CHECK REJECTED"      "$P" "conj:$OUT/pair_missing.spec" jobs:4 
 run  sym_verify "CHECK REJECTED"      "$C" ok_good k:1 "$LIAR"
 run1 sym_verify "SOLVER FAILED"       "$C" ok_good k:1 "solver:$(command -v false)"
 grep -q 'RESULT: SOLVER FAILED (base): solver exit 1' "$OUT/run_$N.log" || { tail -3 "$OUT/run_$N.log"; echo "FAIL: the solver failure is not named"; exit 1; }
-# solver: naming the cadical the toolchain ships, as the README says
-CADICAL="$(dirname "$(cd "$ROOT/formal/lean" && elan which lean)")/cadical"
+# solver: naming the cadical the toolchain ships, as the README says: the pinned toolchain's
+# bin folder, found from formal/lean/lean-toolchain (not `elan which`, so it works without elan
+# on PATH, as from cron)
+PIN="$(tr -d ' \n' < "$ROOT/formal/lean/lean-toolchain")"
+CADICAL="${ELAN_HOME:-$HOME/.elan}/toolchains/${PIN/leanprover\/lean4:/leanprover--lean4---}/bin/cadical"
+[[ -x "$CADICAL" ]] || { echo "FAIL: no cadical at $CADICAL (the pinned toolchain $PIN)"; exit 1; }
 run1 sym_verify "INVARIANT PROVED"    "$C" ok_good k:1 "solver:$CADICAL"
 M4="$OUT/ram4_lean/ram4.dcert"
 M4B="$OUT/ram4b_lean/ram4b.dcert"
