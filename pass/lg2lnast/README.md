@@ -209,6 +209,19 @@ importing the lg) and compares the per-cycle `TRACE` lines byte for byte.
    - A small design is a kernel or two that run every clock anyway, and cut small enough to skip
      anything it loses more at the cuts (picorv32 6.5M -> 2.3M cycles/s): it is not gated.
    `LHD_SIM_LNAST_STATS=1` makes the simulator print how often each kernel ran.
+   - *Token regions* (3f-fluid TG; debug, off by default: `LHD_SIM_LNAST_REGION=1`, minimum size
+     `LHD_SIM_LNAST_REGION_MIN`, 32 words gated and 64 not). A register that loads only under a runtime
+     guard (`if (P) r = d`: a stage payload under its token valid, an empty register's fill, a clock
+     gate's enable) holds while P is off. The ops only such registers of ONE predicate need form a
+     region: emitted as one block (after every reader of its registers, so they stay in place) and cut
+     into kernels of their own, which nothing outside reads. The caller runs those kernels exactly while
+     P holds (`edge_guards` in the kernel descriptor), with no dirty bit and no compare of what they
+     read, gated or not; a region with a pending register, a reader outside it or a predicate it cannot
+     read before the call keeps ordinary dispatch. `LHD_SIM_LNAST_TIME=1` prints the regions found,
+     taken and kept. Measured 2026-11-29 (lhd_simrt, best of 3): mixed_soc 36k cycles gated 7.14 s ->
+     6.56 s (ungated default 6.94 s), boom 100k 645 -> 634 ms ungated and 833 -> 819 ms gated, RocketTile
+     500k 137 -> 142 ms ungated and 252 -> 264 ms gated; an 8-lane token fixture (sim.eval_counts on) gated 3.24 -> 1.76 ms
+     with regions of any size (its regions are below the default minimum). Not a win everywhere, so off.
 
 11. **A module is lowered once, on its own** -- the unit that is reused when it did not change.
    Instances that depend on each other in a ring (a call needs an output of a call that needs one

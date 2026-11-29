@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages), subtask G (pipe inside fluid, with side task P), subtask H (clock gating and simulation from tokens), the cleanup round CL, the finish round FIN (the fluid chapter's examples as fixtures, one valid chain per conditional pipe call; its internal-output change was withdrawn in review) and subtask VP (the valid across call ports, then internal outputs are not commit points) landed 2026-11-28, and subtask VF (Verilog emission and simulation runtime fixes found by the Verilator baselines) on 2026-11-29; the pending subtasks I and J are not implemented. The Pyrope reference was updated the same
+not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages), subtask G (pipe inside fluid, with side task P), subtask H (clock gating and simulation from tokens), the cleanup round CL, the finish round FIN (the fluid chapter's examples as fixtures, one valid chain per conditional pipe call; its internal-output change was withdrawn in review) and subtask VP (the valid across call ports, then internal outputs are not commit points) landed 2026-11-28, subtask VF (Verilog emission and simulation runtime fixes found by the Verilator baselines) and subtask TG (token-valid-gated simulation kernels, debug-only) on 2026-11-29; the pending subtasks I and J are not implemented. The Pyrope reference was updated the same
 day; its TBD marks now remain only on rules that are not implemented as written (listed in FIN below). Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -168,6 +168,58 @@ valid or a register it owns holds a valid token.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>TG — Token-valid-gated simulation kernels (2026-11-29, uncommitted; debug-only, off by default).</strong>
+  The owner direction "fluid is gating": a region of the simulation is skipped on its token valid alone, with no
+  data-change check. Steps S0 to S4 of the token-sim plan (S5 to S9 are not done). (S1) <code>region_tags</code>
+  (<code>pass/lnast_llvm/lnast_llvm.cpp</code>, extracted from the "ops needed under exactly one guard" statistics,
+  which now read it) tags each op of the rise view with the one predicate whose guarded register roots alone need
+  it (a predicate is the root's guard view plus its polarity), iterated to a fixed point; a memory read or write, a
+  latch, and a loop that is not all one region count as always needed. Under <code>LHD_SIM_LNAST_TIME</code> it
+  prints sizes, words read from outside, token-named predicates (<code>*valid*</code>, <code>&lt;cond&gt;_v&lt;k&gt;</code>),
+  tokens hidden in an And (0 on every bench, so S9b is not needed), loops in regions. (S3) With
+  <code>LHD_SIM_LNAST_REGION=1</code>, <code>assign_regions</code> moves each region of at least
+  <code>LHD_SIM_LNAST_REGION_MIN</code> words (32 gated, 64 ungated) into one block of the order, placed after its
+  last op, its predicate and every reader of the registers it writes (so a pipeline's stages come last stage first
+  and stay in place); <code>cut_kernels</code> breaks at the block bounds even when the view would be one kernel.
+  (S4) <code>qualify_regions</code> keeps a region whose kernels hold only its ops, publish only its roots, all in
+  place, are read by nothing outside, and whose predicate is readable before the call (an input not written inside,
+  or a value an earlier kernel spilled; at most 64 bits). Its kernels are left out of <code>Activity</code> readers
+  and the input marks, and the descriptor gains <code>edge_guards</code> (word, shift, width, polarity per edge
+  kernel; absent when no region is kept, so descriptors and design hashes are unchanged with the feature off;
+  contract in <code>lnast_llvm.hpp</code>). The dispatchers (<code>inou/prp/tb_llvm.cpp</code>
+  <code>call</code>/<code>phase</code>: a region kernel is called under its predicate and never inside a group test;
+  <code>pass/lnast_llvm/lnast_llvm_run.cpp</code>, which also writes per-kernel call counts) run it exactly while
+  the predicate holds, gated or not. (S0/S4 numbers, same binary, lhd_simrt best of 3, Verilog for Verilator
+  regenerated out of the Pyrope by <code>vbase.sh</code>; checksums match in every run.) mixed_soc 36k cycles:
+  ungated (default) 6.94 s off / 6.86 s on, gated (forced) 7.14 s off / 6.56 s on (689 of 690 regions kept,
+  2,022 of 7,120 kernels); boom 100k: ungated 645 / 634 ms, gated 833 / 819 ms (166 region kernels of 486, 89
+  never called, 92% of their calls skipped; executions 17.85M to 17.78M); RocketTile 500k: ungated 137 / 142 ms,
+  gated 252 / 264 ms (executions 10.0M to 10.7M: the extra cuts cost more than the 8 region kernels save).
+  tokensim (<code>tok.prp</code> 8 lanes, 200k cycles, with <code>sim.eval_counts</code>): its regions are 2 to 16
+  words, below the minimum, so on equals off; with <code>LHD_SIM_LNAST_REGION_MIN=1</code> gated chunk 20 goes from
+  3.23M to 70.7k kernel executions (6.5 to 1.84 ms) and gated default chunk from 205k to 58.6k (3.24 to 1.76 ms,
+  under the ungated 1.90 ms), while ungated it is slower (4.65 ms, 33 kernels). A smaller minimum hurts the large
+  ungated designs (boom 682 ms, Rocket 189 ms at 16 words). Recommendation: keep it off; it wins on mixed_soc gated
+  and on token-heavy designs, loses 4 to 5% on RocketTile. Tests: <code>//pass/lnast_llvm:token_region_test</code>
+  (fixtures <code>tests/token_lanes.prp</code>: four 3-stage pipe lanes at different token rates, one never started,
+  plus a conditionally called stateful mod whose clock-gate latch is the predicate; <code>tests/token_traps.prp</code>:
+  reset values under rare enables with the testbench driving reset, a multi-bit enable, an else-arm update, a loop
+  inside a region, an issue-slot entry, a register read after its writer; <code>tests/token_when_zero.sv</code>: a
+  register that holds while its condition is one, so its region kernel is called while the predicate is ZERO):
+  every REGION x GATE x CHUNK (1, 8, 20) variant prints the plain kernels' trace, the idle lane's region kernels are
+  never called (also in <code>sim.eval_counts</code> through <code>lhd sim</code>), <code>lhd sim</code> agrees gated
+  and not, a replay from a checkpoint taken while regions are idle matches; and <code>sim/cond_acc_inflight</code>,
+  <code>stage_payload_enable</code>, <code>fbuf_random_retry</code>, <code>fluid_pipe_gated</code> print the same with
+  regions. Manual sweeps: all 374 <code>inou/prp/tests/sim</code> fixtures and the 27 <code>lnast_llvm_diff_test</code>
+  designs with regions of any size, gated (chunk 1 and 8) and not: identical. Deviations: the option stays a debug
+  environment variable (S6's <code>sim.tune.region</code> is not added, defaults unchanged); no front end produces a
+  when-zero guard from a flop enable (an enable lowers as <code>if (en) r = d</code>); the when-zero polarity comes
+  only from a hold mux <code>r' = c ? r : x</code> that <code>pass.enableopt</code> leaves a mux (it has another reader)
+  and that keeps the register's width, which <code>token_when_zero.sv</code> builds on purpose: the test requires its
+  when-zero region kernel (edge_guards neg 1 in <code>kernel.json</code> and the <code>lhd sim</code> descriptor) to run on
+  some cycles and not others, and dropping the polarity in either dispatcher (<code>tb_llvm.cpp</code>,
+  <code>lnast_llvm_run.cpp</code>) fails it; the plan's "regions at the end of the view" is replaced by "after their readers"
+  (fewer pending registers). No Pyrope semantics changed (no Semantic cleanups).</li>
 <li><strong>VF — Verilog emission fidelity and simulation runtime fixes from the Verilator baselines (2026-11-29).</strong>
   The Verilator baselines regenerate the Verilog OUT OF THE PYROPE (<code>lhd compile --emit-dir verilog:</code>; the
   Verilog checked in beside the lhdsuite trees matches only a small default configuration) and compare it with

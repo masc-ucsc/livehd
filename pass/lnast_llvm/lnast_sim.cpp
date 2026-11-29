@@ -425,6 +425,14 @@ Sim_emitted emit_sim(const Sim_request& request) {
       d += std::format(",\"gate_word\":{},\"gate_bits\":{}", gen.gate_word, gen.gate_bits);
       d += ",\"edge\":" + str_list(gen.edge_functions) + ",\"fall\":" + str_list(gen.fall_functions)
            + ",\"settle\":" + str_list(gen.settle_functions);
+      if (!gen.edge_guards.empty()) {  // 3f-fluid TG: token-region kernels (lnast_llvm.hpp): word, shift, width, neg per edge kernel
+        d += ",\"edge_guards\":[";
+        for (size_t i = 0; i < gen.edge_guards.size(); ++i) {
+          const auto& g = gen.edge_guards[i];
+          d += std::format("{}{},{},{},{}", i ? "," : "", g.word, g.shift, g.width, g.neg ? 1 : 0);
+        }
+        d += "]";
+      }
       d += std::format(",\"commit\":\"{}\",\"fall_commit\":\"{}\"", esc(gen.commit_function), esc(gen.fall_commit_function));
       d += ",\"clocks\":" + str_list(gen.clocks);
       if (const auto it = init_programs.find(root); it != init_programs.end()) {

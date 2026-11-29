@@ -1,5 +1,5 @@
 //  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
-// lnast_llvm_run DIR CYCLES: load the kernel objects DIR/kernel.json lists and print one
+// lnast_llvm_run DIR CYCLES [CALLS]: load the kernel objects DIR/kernel.json lists and print one
 // `TRACE <cycle> name=value ...` line per cycle, driven by the same closed-form
 // stimulus the Pyrope testbench uses:
 //   input i, cycle c:  (((c+1)*P_i + (c+1)*(c+1)*Q_i) >> 3) masked to the width
@@ -127,7 +127,31 @@ int main(int argc, char** argv) {
   struct Call {
     livehd::sim::Native_function fn;
     long                         bit;  // -1: always (a commit kernel, or no gating)
+    // 3f-fluid TG: a token-region kernel (lnast_llvm.hpp edge_guards) runs exactly when bits [shift, shift +
+    // width) of state word `guard` are non-zero (zero when `neg`); its dirty bit is ignored.
+    long                         guard = -1;
+    unsigned                     shift = 0, width = 0;
+    bool                         neg   = false;
+    std::string                  name;
+    uint64_t                     runs = 0;
   };
+  // "edge_guards": [word,shift,width,neg, ...] (3f-fluid TG; absent: no region kernel)
+  std::vector<long long> guards;
+  if (auto at = js.find("\"edge_guards\":"); at != std::string::npos) {
+    const char* p   = js.c_str() + js.find('[', at) + 1;
+    const char* end = js.c_str() + js.find(']', at);
+    while (p < end) {
+      char* next = nullptr;
+      guards.push_back(std::strtoll(p, &next, 10));
+      if (next == p) {
+        break;
+      }
+      p = next;
+      while (p < end && (*p == ',' || *p == ' ')) {
+        ++p;
+      }
+    }
+  }
   std::vector<Call> calls;
   long              next_bit = 0;
   const auto        resolve  = [&](const std::string& key, bool gated) {
@@ -137,7 +161,16 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "lookup %s: %s\n", fn.c_str(), error.c_str());
         return false;
       }
-      calls.push_back({entry, gated && gate_bits != 0 ? next_bit : -1});
+      Call call{entry, gated && gate_bits != 0 ? next_bit : -1};
+      call.name = fn;
+      // 3f-fluid TG: the edge kernels are numbered first, so next_bit is the edge index here
+      if (key == "edge" && static_cast<size_t>(next_bit) * 4 + 3 < guards.size() && guards[next_bit * 4] >= 0) {
+        call.guard = static_cast<long>(guards[next_bit * 4]);
+        call.shift = static_cast<unsigned>(guards[next_bit * 4 + 1]);
+        call.width = static_cast<unsigned>(guards[next_bit * 4 + 2]);
+        call.neg   = guards[next_bit * 4 + 3] != 0;
+      }
+      calls.push_back(call);
       next_bit += gated ? 1 : 0;
     }
     return true;
@@ -148,8 +181,16 @@ int main(int argc, char** argv) {
   }
   uint64_t   kernel_runs = 0;
   const auto entry       = [&](uint64_t* state, void** resources) {
-    for (const auto& call : calls) {
-      if (call.bit >= 0) {
+    for (auto& call : calls) {
+      if (call.guard >= 0) {  // 3f-fluid TG
+        uint64_t v = state[call.guard] >> call.shift;
+        if (call.width < 64) {
+          v &= (uint64_t{1} << call.width) - 1;
+        }
+        if ((v != 0) == call.neg) {
+          continue;
+        }
+      } else if (call.bit >= 0) {
         auto&          word = state[gate_word + static_cast<size_t>(call.bit) / 64];
         const uint64_t mask = uint64_t{1} << (call.bit % 64);
         if ((word & mask) == 0) {
@@ -158,6 +199,7 @@ int main(int argc, char** argv) {
         word &= ~mask;
       }
       ++kernel_runs;
+      ++call.runs;
       call.fn(state, resources);
     }
   };
@@ -219,6 +261,12 @@ int main(int argc, char** argv) {
         }
       }
       std::printf("\n");
+    }
+  }
+  if (argc > 3) {  // 3f-fluid TG: lnast_llvm_run DIR CYCLES CALLS_FILE writes the calls per kernel
+    std::ofstream out(argv[3]);
+    for (const auto& call : calls) {
+      out << call.name << " " << call.runs << (call.guard >= 0 ? " token" : "") << "\n";
     }
   }
   if (std::getenv("LNAST_LLVM_STATS") != nullptr) {  // how much the gating skipped

@@ -66,6 +66,18 @@ struct Result {
   size_t                    words = 0;
   size_t                    gate_word = 0, gate_bits = 0;
   size_t                    instructions = 0;
+  // 3f-fluid TG (token regions, LHD_SIM_LNAST_REGION): empty, or one entry per `edge_functions` kernel.
+  // An entry with `word` >= 0 is a region kernel: the caller runs it exactly when bits [shift, shift +
+  // width) of state word `word` are not all zero (all zero when `neg`), read right before the call,
+  // and never by its dirty bit (it is nobody's reader: its bit, when gated, is ignored and left out of
+  // any group test). Skipping it is exact: while that predicate is off its registers hold, and nothing
+  // outside its kernels reads what they compute.
+  struct Guard {
+    int64_t  word  = -1;
+    uint32_t shift = 0, width = 0;
+    bool     neg   = false;
+  };
+  std::vector<Guard> edge_guards;
   // sim.warn_undefined (Sim_objects::warn_undefined): a statement that can compute a value the source
   // leaves undefined (a division or remainder by zero, a memory access outside its array) owns one
   // state word, set non-zero by the edge kernels when it happens. The words are consecutive, in this

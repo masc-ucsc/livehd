@@ -157,6 +157,13 @@ struct Dut {
   std::string              stem, module;
   size_t                   words = 0, gate_word = 0, gate_bits = 0;
   std::vector<std::string> edge, fall, settle, objects, clocks;
+  // 3f-fluid TG: per edge kernel, a token region's predicate (lnast_llvm.hpp Result::edge_guards; word -1: none)
+  struct Guard {
+    int64_t  word  = -1;
+    uint32_t shift = 0, width = 0;
+    bool     neg   = false;
+  };
+  std::vector<Guard> edge_guards;
   std::vector<size_t>      undefined_words;  // sim.warn_undefined: one state word per undefined-access site (consecutive)
   std::string              commit, fall_commit;
   std::vector<Field>       fields;
@@ -362,6 +369,12 @@ std::vector<Dut> load_duts(const std::string& simdir) {
     strs("settle", u.settle);
     strs("objects", u.objects);
     strs("clocks", u.clocks);
+    if (d.HasMember("edge_guards") && d["edge_guards"].IsArray()) {  // 3f-fluid TG: four numbers per edge kernel
+      const auto& g = d["edge_guards"].GetArray();
+      for (rapidjson::SizeType i = 0; i + 3 < g.Size(); i += 4) {
+        u.edge_guards.push_back({g[i].GetInt64(), g[i + 1].GetUint(), g[i + 2].GetUint(), g[i + 3].GetUint() != 0});
+      }
+    }
     for (const auto& x : d["undefined"].GetArray()) {
       u.undefined_words.push_back(x["word"].GetUint64());
     }
@@ -540,9 +553,29 @@ public:
       b_.CreateStore(b_.CreateAdd(b_.CreateLoad(i64_, tk), b_.CreateSub(t1, t0)), tk);
     };
     size_t     bit  = 0;
-    const auto call = [&](Function* self, const std::string& name) {
+    const auto call = [&](Function* self, const std::string& name, const Dut::Guard* guard = nullptr) {
       llvm::FunctionCallee callee = kernel(name);
       Value*               s      = self->getArg(0);
+      if (guard != nullptr && guard->word >= 0) {  // 3f-fluid TG: a token-region kernel runs on its predicate alone
+        bit += d.gate_bits != 0 ? 1 : 0;           // its dirty bit is nobody's business
+        Value* w = b_.CreateLoad(i64_, b_.CreateGEP(i64_, s, {ConstantInt::get(i64_, static_cast<uint64_t>(guard->word))}));
+        if (guard->shift != 0) {
+          w = b_.CreateLShr(w, ConstantInt::get(i64_, guard->shift));
+        }
+        if (guard->width < 64) {
+          w = b_.CreateAnd(w, ConstantInt::get(i64_, (uint64_t{1} << guard->width) - 1));
+        }
+        Value* on   = guard->neg ? b_.CreateICmpEQ(w, ConstantInt::get(i64_, 0)) : b_.CreateICmpNE(w, ConstantInt::get(i64_, 0));
+        auto*  then = BasicBlock::Create(ctx_, "token", self);
+        auto*  cont = BasicBlock::Create(ctx_, "next", self);
+        b_.CreateCondBr(on, then, cont);
+        b_.SetInsertPoint(then);
+        add_evaluations(self, 1, 1);
+        invoke(self, name, callee, s);
+        b_.CreateBr(cont);
+        b_.SetInsertPoint(cont);
+        return;
+      }
       if (d.gate_bits == 0) {
         add_evaluations(self, 1, 1);
         invoke(self, name, callee, s);
@@ -570,11 +603,24 @@ public:
     };
     // A zero dirty word skips its entire group. Within a live group re-read every
     // bit in order: a kernel can mark a later kernel during this same phase.
-    const auto phase = [&](Function* self, const std::vector<std::string>& functions, size_t first_bit) {
+    const auto phase = [&](Function* self, const std::vector<std::string>& functions, size_t first_bit,
+                           const std::vector<Dut::Guard>* guards = nullptr) {
       add_evaluations(self, 0, functions.size());
-      bit = first_bit;
+      bit                = first_bit;
+      const auto guarded = [&](size_t i) { return guards != nullptr && i < guards->size() && (*guards)[i].word >= 0; };
       for (size_t i = 0; i < functions.size();) {
-        const size_t count = std::min(64 - bit % 64, functions.size() - i);
+        if (guarded(i)) {  // 3f-fluid TG: outside any group test
+          call(self, functions[i], &(*guards)[i]);
+          ++i;
+          continue;
+        }
+        size_t count = std::min(64 - bit % 64, functions.size() - i);
+        for (size_t j = 1; j < count; ++j) {  // 3f-fluid TG: a group ends at a region kernel
+          if (guarded(i + j)) {
+            count = j;
+            break;
+          }
+        }
         BasicBlock*  next  = nullptr;
         if (d.gate_bits != 0 && count > 1) {
           const uint64_t mask   = (~uint64_t{0} >> (64 - count)) << (bit % 64);
@@ -597,7 +643,7 @@ public:
     const size_t fall_bit   = d.edge.size();
     const size_t settle_bit = fall_bit + d.fall.size();
     const auto   edge       = [&](Function* fn, bool fall) {
-      phase(fn, fall ? d.fall : d.edge, fall ? fall_bit : 0);
+      phase(fn, fall ? d.fall : d.edge, fall ? fall_bit : 0, fall ? nullptr : &d.edge_guards);  // 3f-fluid TG: guards
       const auto& commit = fall ? d.fall_commit : d.commit;
       if (!commit.empty()) {
         plain(fn, commit);

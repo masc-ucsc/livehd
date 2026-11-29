@@ -2,6 +2,7 @@
 #include "lnast_llvm.hpp"
 
 #include <algorithm>
+#include <array>  // 3f-fluid TG
 #include <bit>
 #include <cctype>
 #include <chrono>
@@ -3546,36 +3547,58 @@ struct Root {
   uint32_t  q      = Tape::none;  // a register's root: the op that reads the register (its current value)
 };
 
+// 3f-fluid TG: a token region of a view (see assign_regions): the ops only the guarded register roots
+// of one predicate need, as one block of the order, and the kernels it was cut into.
+struct Region_key {
+  Tape::Ref pred;
+  bool      neg = false;  // the roots update while the predicate is zero
+};
+struct Region {
+  Tape::Ref pred;
+  bool      neg   = false;
+  uint32_t  begin = 0, end = 0;  // positions in View::order
+  size_t    k_first = 0, k_last = 0;  // its kernels (qualify_regions)
+  bool      ok      = false;          // its kernels run only while the predicate holds
+};
+
 // What one kernel family computes: the ops it needs, in the order they are emitted, and where its
 // results go. A view replays the tape at ONE level of the root clock, so whatever reads the clock is
 // a constant in it: `fold_*` holds what that makes of each op (a clock gate is off, a latch on the
 // other phase is closed and reads as its held value, ...).
 struct View {
-  std::string                                tag;              // file/symbol suffix: "e" rise, "f" fall, "s" settle
-  int                   level   = 0;      // the root clock while this view runs
-  bool                  effects = false;  // memory writes happen in this view
-  bool                  neg_mem = false;  // ... of the negedge memories (the fall view), else of the posedge ones
-  std::vector<Root>     roots;
+  std::string                           tag;              // file/symbol suffix: "e" rise, "f" fall, "s" settle
+  int                                   level   = 0;      // the root clock while this view runs
+  bool                                  effects = false;  // memory writes happen in this view
+  bool                                  neg_mem = false;  // ... of the negedge memories (the fall view), else of the posedge ones
+  std::vector<Root>                     roots;
   std::vector<std::vector<const Root*>> published;  // final live results in publication order, by kernel
   // Emission starts from the results one at a time (order_view): `rank`, when set, is the order of
   // those starts (per op: lower first; default: recorded order), and `groups` what came out -- the
   // start op and the first position of each run of ops emitted for one start.
-  std::vector<uint32_t>                      rank;
+  std::vector<uint32_t>                 rank;
   std::vector<std::pair<uint32_t, uint32_t>> groups;
   bool                                       deep = false;  // deepest operand cone first (order_view)
   uint32_t              chunk_words               = 0;  // kernel size chosen once from the original live operations of this phase
-  std::vector<uint32_t> order;     // the live computed ops, in emission order
-  std::vector<uint32_t> pos;       // per op: its index in `order` (none: not emitted)
-  std::vector<uint32_t> cut;       // kernel k replays order[cut[k], cut[k + 1])
-  std::vector<uint8_t>  spill;     // per op: read by another kernel of this view
+  std::vector<uint32_t> order;                          // the live computed ops, in emission order
+  std::vector<uint32_t> pos;                            // per op: its index in `order` (none: not emitted)
+  std::vector<uint32_t> cut;                            // kernel k replays order[cut[k], cut[k + 1])
+  std::vector<uint8_t>  spill;                          // per op: read by another kernel of this view
   // Per op: the state location a spilled value crosses kernels through. The view's own: the same op
   // is a different value in another clock phase, and two views taking turns on one word would never
   // let the kernels that read it rest (activity gating).
   std::vector<size_t>   slot;
   uint32_t              first_bit = 0;  // activity gating: kernel k of this view owns dirty bit first_bit + k
-  uint64_t              size = 0;  // words of code (cut_kernels)
-  std::vector<uint8_t>  fold_state;  // per op: 0 not evaluated, 1 not a constant, 2 the constant fold_value
+  uint64_t              size      = 0;  // words of code (cut_kernels)
+  std::vector<uint8_t>  fold_state;     // per op: 0 not evaluated, 1 not a constant, 2 the constant fold_value
   std::vector<uint64_t> fold_value;
+  // 3f-fluid TG: the token regions (assign_regions), the kernel breaks at their bounds (cut_kernels) and
+  // per kernel the region whose predicate alone decides whether it runs (qualify_regions; -1: none).
+  std::vector<Region>   regions;
+  std::vector<uint32_t> region_breaks;
+  std::vector<int32_t>  kguard;
+  // per op of the view: needed under exactly one guard, several guards only, always, other (region_tags,
+  // counted by assign_regions for the LHD_SIM_LNAST_TIME statistics)
+  std::array<size_t, 4> tag_counts{};
   // The kernel that computes (or, for an input or a constant, may as well publish) `id`.
   size_t                kernel_of(uint32_t id) const {
     if (pos[id] == Tape::none || cut.size() < 2) {
@@ -4249,6 +4272,634 @@ size_t rank_readers_first(const Tape& t, const View& v, std::vector<uint32_t>& r
   return behind;
 }
 
+// ---- 3f-fluid TG: token regions (todo/pyrope/3f-fluid.html, subtask TG) ----
+// A guarded register root 'if (P) r = data' with a runtime guard publishes nothing while P is off
+// (fluid is gating: a stage without a token holds). The ops that only the guarded roots of ONE
+// predicate need -- their exclusive cone -- form a region. Emitted as a contiguous block and cut into
+// kernels of their own, a region computes nothing anybody else reads, so the caller may skip its
+// kernels on P alone: no dirty bit, no compare of the data it reads, gated or not. Debug-only for now
+// (LHD_SIM_LNAST_REGION, off by default; LHD_SIM_LNAST_REGION_MIN: words a region needs).
+constexpr uint32_t kTagNone = ~uint32_t{0}, kTagMany = ~uint32_t{0} - 1, kTagSeveral = ~uint32_t{0} - 2;
+
+// 3f-fluid TG: a root that may join a region: a register (not a latch) under a runtime guard.
+bool region_root(const View& v, const Root& root) { return root.guarded && root.q != Tape::none && root_mode(v, root) == 2; }
+
+// 3f-fluid TG: the distinct predicates (guard view and polarity) of the region roots.
+struct Region_keys {
+  std::vector<Region_key>                                                  keys;
+  absl::flat_hash_map<std::tuple<uint32_t, uint32_t, bool, bool>, uint32_t> index;
+  uint32_t                                                                 of(const Root& r) {
+    auto [it, added] = index.try_emplace(std::tuple{r.guard.id, r.guard.width, r.guard.unsign, r.when_zero},
+                                         static_cast<uint32_t>(keys.size()));
+    if (added) {
+      keys.push_back({r.guard, r.when_zero});
+    }
+    return it->second;
+  }
+};
+
+// 3f-fluid TG: per op of view 'v' the one predicate whose region roots alone need it (an index into
+// 'keys'), else kTagSeveral (only region roots, of several predicates), kTagMany (something that runs
+// regardless needs it: another root, a guard, a memory read or write, a latch, a loop that is not all
+// one region) or kTagNone (not live). Iterated to a fixed point, so an op inside a loop that is read
+// through a back edge is tagged like its readers. The ops of a loop are one unit: a loop is in a
+// region only when every op of it is. (The "ops needed under exactly one guard" statistics read it.)
+std::vector<uint32_t> region_tags(const Tape& t, const View& v, Region_keys& keys) {
+  using K      = Tape::K;
+  const auto n = t.ops.size();
+  std::vector<uint32_t> tag(n, kTagNone), seed(n, kTagNone);
+  const auto            merge = [&](uint32_t id, uint32_t g) {
+    if (Tape::is_free(t.ops[id].kind)) {
+      return false;
+    }
+    auto&    x = tag[id];
+    uint32_t y = x;
+    if (x == kTagMany || g == kTagMany) {
+      y = kTagMany;
+    } else if (x == kTagNone) {
+      y = g;
+    } else if (x != g) {
+      y = kTagSeveral;
+    }
+    if (y == x) {
+      return false;
+    }
+    x = y;
+    return true;
+  };
+  for (int round = 0; round < 32; ++round) {
+    std::ranges::fill(tag, kTagNone);
+    for (const auto& root : v.roots) {
+      if (root_mode(v, root) == 0) {
+        continue;
+      }
+      if (region_root(v, root)) {
+        merge(root.guard.id, kTagMany);
+        merge(root.data.id, keys.of(root));
+      } else {
+        root_operands(v, root, [&](const Tape::Ref& r) { merge(r.id, kTagMany); });
+      }
+    }
+    for (const auto id : v.order) {
+      const auto k = t.ops[id].kind;
+      if (k == K::array_write || k == K::array_clear || k == K::array_read || k == K::latch) {
+        merge(id, kTagMany);
+      } else if (seed[id] != kTagNone) {
+        merge(id, seed[id]);
+      }
+    }
+    bool changed = true;
+    for (int pass = 0; changed && pass < 64; ++pass) {
+      changed = false;
+      for (size_t p = v.order.size(); p-- > 0;) {
+        const auto i = v.order[p];
+        if (tag[i] == kTagNone) {
+          continue;
+        }
+        view_operands(t, v, i, [&](const Tape::Ref& r) { changed = merge(r.id, tag[i]) || changed; });
+      }
+    }
+    if (changed) {  // no fixed point (not expected): no regions
+      break;
+    }
+    bool more = false;
+    for (const auto& [lb, le] : t.loops) {
+      if (v.pos[lb] == Tape::none) {
+        continue;
+      }
+      uint32_t region = kTagNone;
+      bool     mixed  = false;
+      for (uint32_t j = lb; j <= le; ++j) {
+        const auto g = tag[j];
+        if (Tape::is_free(t.ops[j].kind) || g == kTagNone) {
+          continue;
+        }
+        if (g >= keys.keys.size() || (region != kTagNone && region != g)) {
+          mixed = true;
+        } else {
+          region = g;
+        }
+      }
+      if (region == kTagNone) {
+        continue;
+      }
+      const uint32_t want = mixed ? kTagMany : region;  // the whole loop: always, or the region
+      for (uint32_t j = lb; j <= le; ++j) {
+        if (!Tape::is_free(t.ops[j].kind) && tag[j] != want && seed[j] != kTagMany) {
+          seed[j] = want;
+          more    = true;
+        }
+      }
+    }
+    if (!more) {
+      return tag;
+    }
+  }
+  for (const auto id : v.order) {
+    tag[id] = kTagMany;
+  }
+  return tag;
+}
+
+// 3f-fluid TG: form the regions of the rise view 'v' (its final order): a predicate whose exclusive
+// ops come to 'min_words' words of code or more gets them as ONE contiguous block, placed where its
+// last op was (or right after the predicate, when that is computed later), so every op the block
+// reads is computed before it -- nothing outside a region reads an op of it, so moving its ops later
+// keeps the order a dataflow order. 'form' false: only the statistics ('print').
+void assign_regions(const Tape& t, View& v, uint64_t min_words, bool form, bool print,
+                    const std::function<std::string(uint32_t)>& name_of) {
+  using K = Tape::K;
+  v.regions.clear();
+  v.region_breaks.clear();
+  Region_keys keys;
+  const auto  tag   = region_tags(t, v, keys);
+  const auto  nkeys = static_cast<uint32_t>(keys.keys.size());
+  const auto  n     = static_cast<uint32_t>(v.order.size());
+  v.tag_counts      = {};
+  for (const auto id : v.order) {
+    ++v.tag_counts[tag[id] < nkeys ? 0 : tag[id] == kTagSeveral ? 1 : tag[id] == kTagMany ? 2 : 3];
+  }
+  std::vector<uint64_t>                      words(nkeys, 0);
+  std::vector<uint32_t>                      last(nkeys, 0), roots(nkeys, 0);
+  std::vector<uint32_t>                      count(nkeys, 0);
+  std::vector<absl::flat_hash_set<uint32_t>> reads(nkeys);
+  absl::flat_hash_map<uint32_t, uint32_t>    loop_end;  // op of a loop -> the loop's last op
+  for (const auto& [lb, le] : t.loops) {
+    for (uint32_t j = lb; j < le; ++j) {
+      loop_end[j] = le;
+    }
+  }
+  uint64_t total = 0, exclusive = 0;
+  for (uint32_t p = 0; p < n; ++p) {
+    const auto id  = v.order[p];
+    total         += op_size(t, id);
+    const auto g   = tag[id];
+    if (g >= nkeys) {
+      continue;
+    }
+    exclusive += op_size(t, id);
+    words[g]  += op_size(t, id);
+    last[g]    = p;
+    ++count[g];
+    view_operands(t, v, id, [&](const Tape::Ref& r) {
+      if (tag[r.id] != g && !v.folded(r.id)) {
+        reads[g].insert(r.id);
+      }
+    });
+  }
+  for (const auto& root : v.roots) {
+    if (region_root(v, root)) {
+      ++roots[keys.of(root)];
+    }
+  }
+  std::vector<uint8_t>                                 taken(nkeys, 0);
+  std::vector<uint32_t>                                anchor(nkeys, 0), topo;
+  absl::flat_hash_map<uint32_t, std::vector<uint32_t>> at;  // position -> regions placed right after it
+  size_t                                               named = 0, named_and = 0;
+  const auto                                           is_token_name = [](const std::string& s) {
+    // a valid flop: '*valid*', or a token valid of the stage chain ('<cond>_v<k>', token_v<k>, start_v<k>)
+    const auto v_at = s.rfind("_v");
+    return s.find("valid") != std::string::npos
+           || (v_at != std::string::npos && v_at + 2 < s.size()
+               && std::all_of(s.begin() + static_cast<std::ptrdiff_t>(v_at) + 2, s.end(), [](char c) { return c >= '0' && c <= '9'; }));
+  };
+  // the name of a predicate: the input it tests (through a resize, a not or a compare)
+  std::function<std::string(const Tape::Ref&, int)> pred_name = [&](const Tape::Ref& r, int depth) -> std::string {
+    const auto& o = t.ops[r.id];
+    if (o.kind == K::input) {
+      return name_of(r.id);
+    }
+    if (depth < 4
+        && (o.kind == K::resize || o.kind == K::unary_not || o.kind == K::reduce_or
+            || (o.kind == K::binary && (static_cast<Op>(o.bop) == Op::ne || static_cast<Op>(o.bop) == Op::eq)))) {
+      return pred_name(o.a, depth + 1);
+    }
+    return {};
+  };
+  std::function<bool(const Tape::Ref&, int)> and_has_token = [&](const Tape::Ref& r, int depth) -> bool {
+    const auto& o = t.ops[r.id];
+    if (depth < 8 && o.kind == K::binary && static_cast<Op>(o.bop) == Op::bit_and) {
+      return and_has_token(o.a, depth + 1) || and_has_token(o.b, depth + 1);
+    }
+    return is_token_name(pred_name(r, 0));
+  };
+  std::array<size_t, 6> size_hist{}, in_hist{};
+  const auto            bucket = [](uint64_t w) -> size_t { return w < 8 ? 0 : w < 32 ? 1 : w < 128 ? 2 : w < 512 ? 3 : w < 2048 ? 4 : 5; };
+  uint64_t              taken_words = 0;
+  for (uint32_t g = 0; g < nkeys; ++g) {
+    const auto& pred = keys.keys[g].pred;
+    if (count[g] == 0) {
+      continue;
+    }
+    ++size_hist[bucket(words[g])];
+    uint64_t in = 0;
+    for (const auto id : reads[g]) {
+      in += op_size(t, id);
+    }
+    ++in_hist[bucket(in)];
+    const auto& p = t.ops[pred.id];
+    if (is_token_name(pred_name(pred, 0))) {
+      ++named;
+    } else if (p.kind == K::binary && static_cast<Op>(p.bop) == Op::bit_and && and_has_token(pred, 0)) {
+      ++named_and;
+    }
+    if (!form || words[g] < min_words || roots[g] == 0 || pred.width > 64 || p.width > 64 || p.width == 0) {
+      continue;
+    }
+    uint32_t target = last[g];
+    if (!Tape::is_free(p.kind)) {
+      if (v.pos[pred.id] == Tape::none) {
+        continue;
+      }
+      target = std::max(target, v.pos[pred.id]);
+    }
+    taken[g]     = 1;
+    taken_words += words[g];
+    anchor[g]    = target;
+  }
+  // A block may go anywhere after its anchor (nothing outside reads its ops): it goes after every
+  // reader of the registers it writes, so they stay in place (a pending root keeps a region from
+  // being skipped, see qualify_regions) -- a pipeline's stages come last stage first, as
+  // rank_readers_first orders them. A ring of regions keeps whatever order it gets.
+  {
+    absl::flat_hash_map<uint32_t, uint32_t> writer_of;  // register read op -> the taken region writing it
+    for (const auto& root : v.roots) {
+      if (region_root(v, root)) {
+        if (const auto g = keys.of(root); taken[g] != 0) {
+          writer_of[root.q] = g;
+        }
+      }
+    }
+    std::vector<std::vector<uint32_t>> readers(nkeys);  // region -> regions reading what it writes
+    for (uint32_t p = 0; p < n && !writer_of.empty(); ++p) {
+      const auto id = v.order[p];
+      view_operands(t, v, id, [&](const Tape::Ref& r) {
+        const auto it = writer_of.find(r.id);
+        if (it == writer_of.end()) {
+          return;
+        }
+        const auto g = tag[id];
+        if (g < nkeys && taken[g] != 0) {
+          if (g != it->second) {
+            readers[it->second].push_back(g);
+          }
+        } else {
+          anchor[it->second] = std::max(anchor[it->second], p);
+        }
+      });
+    }
+    // a root reading such a register is published by the kernel of its last computed operand
+    for (const auto& root : v.roots) {
+      if (root_mode(v, root) == 0) {
+        continue;
+      }
+      std::vector<uint32_t> written;
+      uint32_t              late = 0, region = Tape::none;
+      const auto            look = [&](const Tape::Ref& r) {
+        if (const auto it = writer_of.find(r.id); it != writer_of.end()) {
+          written.push_back(it->second);
+        }
+        if (!Tape::is_free(t.ops[r.id].kind) && v.pos[r.id] != Tape::none) {
+          const auto g = tag[r.id];
+          if (g < nkeys && taken[g] != 0) {
+            region = g;
+          } else {
+            late = std::max(late, v.pos[r.id]);
+          }
+        }
+      };
+      root_operands(v, root, look);
+      if (root.guarded && root_mode(v, root) == 2 && root.hold.id != Tape::none) {
+        look(root.hold);
+      }
+      for (const auto w : written) {
+        if (region != Tape::none) {
+          if (region != w) {
+            readers[w].push_back(region);
+          }
+        }
+        anchor[w] = std::max(anchor[w], late);
+      }
+    }
+    for (uint32_t round = 0; round < nkeys; ++round) {
+      bool moved = false;
+      for (uint32_t g = 0; g < nkeys; ++g) {
+        for (const auto b : readers[g]) {
+          if (taken[g] != 0 && anchor[b] > anchor[g]) {
+            anchor[g] = anchor[b];
+            moved     = true;
+          }
+        }
+      }
+      if (!moved) {
+        break;
+      }
+    }
+    // at one anchor, readers before writers (a depth-first topological order; a ring keeps its order)
+    std::vector<uint8_t> state(nkeys, 0);
+    std::vector<std::pair<uint32_t, size_t>> stack;
+    for (uint32_t first = 0; first < nkeys; ++first) {
+      if (taken[first] == 0 || state[first] != 0) {
+        continue;
+      }
+      state[first] = 1;
+      stack.emplace_back(first, 0);
+      while (!stack.empty()) {
+        auto& [g, next] = stack.back();
+        if (next < readers[g].size()) {
+          const auto b = readers[g][next++];
+          if (state[b] == 0) {
+            state[b] = 1;
+            stack.emplace_back(b, 0);
+          }
+          continue;
+        }
+        topo.push_back(g);  // after all its readers
+        stack.pop_back();
+      }
+    }
+  }
+  for (const auto g : topo) {
+    uint32_t target = anchor[g];
+    if (auto it = loop_end.find(v.order[target]); it != loop_end.end()) {  // never inside a loop
+      target = v.pos[it->second];
+    }
+    at[target].push_back(g);
+  }
+  size_t live_loops = 0, region_loops = 0;
+  for (const auto& [lb, le] : t.loops) {
+    if (v.pos[lb] != Tape::none) {
+      ++live_loops;
+      for (uint32_t j = lb; j <= le; ++j) {
+        if (!Tape::is_free(t.ops[j].kind)) {
+          region_loops += tag[j] < nkeys && taken[tag[j]] != 0 ? 1 : 0;
+          break;
+        }
+      }
+    }
+  }
+  if (print) {
+    std::fprintf(stderr,
+                 "lnast_llvm: regions (%s view): %u predicates, exclusive ops %llu of %llu words; sizes in words (<8/<32/<128/<512/<2k/more) "
+                 "%zu/%zu/%zu/%zu/%zu/%zu, words read from outside %zu/%zu/%zu/%zu/%zu/%zu; token-named predicates %zu, a token only "
+                 "inside an And %zu; taken %zu (min %llu words) covering %llu words; loops %zu, in a region %zu\n",
+                 v.tag.c_str(),
+                 nkeys,
+                 static_cast<unsigned long long>(exclusive),
+                 static_cast<unsigned long long>(total),
+                 size_hist[0],
+                 size_hist[1],
+                 size_hist[2],
+                 size_hist[3],
+                 size_hist[4],
+                 size_hist[5],
+                 in_hist[0],
+                 in_hist[1],
+                 in_hist[2],
+                 in_hist[3],
+                 in_hist[4],
+                 in_hist[5],
+                 named,
+                 named_and,
+                 static_cast<size_t>(std::ranges::count(taken, 1)),
+                 static_cast<unsigned long long>(min_words),
+                 static_cast<unsigned long long>(taken_words),
+                 live_loops,
+                 region_loops);
+  }
+  if (print && livehd::debug::env<"LHD_SIM_LNAST_REGION_NAMES">() != nullptr) {  // 3f-fluid TG debug: the predicates
+    for (uint32_t g = 0; g < nkeys; ++g) {
+      const auto& pr = keys.keys[g].pred;
+      std::fprintf(stderr,
+                   "lnast_llvm: region predicate %u: op %u kind %d w%u '%s'%s, %llu words, %u roots%s\n",
+                   g,
+                   pr.id,
+                   static_cast<int>(t.ops[pr.id].kind),
+                   pr.width,
+                   pred_name(pr, 0).c_str(),
+                   keys.keys[g].neg ? " (when zero)" : "",
+                   static_cast<unsigned long long>(words[g]),
+                   roots[g],
+                   taken[g] != 0 ? " taken" : "");
+    }
+  }
+  if (at.empty()) {
+    return;
+  }
+  // What moves: the ops of a taken region, and a whole loop of one (its free ops too: a loop is
+  // emitted as one run of op numbers).
+  std::vector<uint32_t> block_of(t.ops.size(), Tape::none);
+  for (uint32_t p = 0; p < n; ++p) {
+    const auto id = v.order[p];
+    if (tag[id] < nkeys && taken[tag[id]] != 0) {
+      block_of[id] = tag[id];
+    }
+  }
+  for (const auto& [lb, le] : t.loops) {
+    if (v.pos[lb] == Tape::none) {
+      continue;
+    }
+    uint32_t g = Tape::none;
+    for (uint32_t j = lb; j <= le && g == Tape::none; ++j) {
+      g = Tape::is_free(t.ops[j].kind) ? Tape::none : block_of[j];
+    }
+    for (uint32_t j = lb; j <= le && g != Tape::none; ++j) {
+      block_of[j] = g;
+    }
+  }
+  std::vector<std::vector<uint32_t>> block(nkeys);
+  for (uint32_t p = 0; p < n; ++p) {
+    if (const auto id = v.order[p]; block_of[id] != Tape::none) {
+      block[block_of[id]].push_back(id);
+    }
+  }
+  // The new order: everything else where it was, each taken region as one block at its place. The
+  // emission groups (order_view; cut_kernels reads them) follow, a region block being one of them.
+  const auto group_of = [&](uint32_t pos) {
+    const auto it = std::upper_bound(v.groups.begin(), v.groups.end(), pos, [](uint32_t q, const auto& gr) { return q < gr.second; });
+    return it == v.groups.begin() ? 0u : static_cast<uint32_t>(it - v.groups.begin()) - 1;
+  };
+  std::vector<uint32_t>                      order;
+  std::vector<std::pair<uint32_t, uint32_t>> groups;
+  uint32_t                                   last_group = Tape::none;
+  order.reserve(n);
+  for (uint32_t p = 0; p < n; ++p) {
+    const auto id = v.order[p];
+    if (block_of[id] == Tape::none) {
+      const auto gr = v.groups.empty() ? 0u : group_of(p);
+      if (gr != last_group) {
+        groups.emplace_back(id, static_cast<uint32_t>(order.size()));
+        last_group = gr;
+      }
+      order.push_back(id);
+    }
+    if (auto it = at.find(p); it != at.end()) {
+      for (const auto g : it->second) {
+        Region r;
+        r.pred  = keys.keys[g].pred;
+        r.neg   = keys.keys[g].neg;
+        r.begin = static_cast<uint32_t>(order.size());
+        groups.emplace_back(block[g].front(), r.begin);
+        last_group = Tape::none;
+        order.insert(order.end(), block[g].begin(), block[g].end());
+        r.end   = static_cast<uint32_t>(order.size());
+        v.region_breaks.push_back(r.begin);
+        v.region_breaks.push_back(r.end);
+        v.regions.push_back(r);
+      }
+    }
+  }
+  if (order.size() != n) {
+    bail("internal: token regions lost ops");
+  }
+  v.order = std::move(order);
+  for (uint32_t p = 0; p < n; ++p) {
+    v.pos[v.order[p]] = p;
+  }
+  v.groups = std::move(groups);
+}
+
+// 3f-fluid TG: once the view is cut and its registers placed (in place or pending), keep the regions
+// whose kernels may be skipped on their predicate alone: its kernels hold its ops and nothing else,
+// publish only its roots, all in place (the commit copies a pending word blindly, and reset writes
+// only the home word), and nothing outside reads what they compute; the predicate is readable when
+// the caller dispatches them (an input no kernel before the region's last one writes, or a value an
+// earlier kernel spilled), at most 64 bits. Marks 'kguard'; returns why the others failed.
+std::map<std::string, size_t> qualify_regions(const Tape& t, View& v) {
+  std::map<std::string, size_t> why;
+  const size_t                  kernels = v.cut.empty() ? 0 : v.cut.size() - 1;
+  v.kguard.assign(kernels, -1);
+  // One pass over the view and one over the roots, not one per region: per position the region
+  // holding it, per kernel the region that owns it, and per region the first root that disqualifies
+  // it (a root keeps the reason the per-region root walk would have met first).
+  constexpr uint32_t kOut   = ~uint32_t{0};
+  constexpr size_t   kNever = ~size_t{0};
+  const auto         n      = static_cast<uint32_t>(v.order.size());
+  const auto         nr     = static_cast<uint32_t>(v.regions.size());
+  std::vector<uint32_t> region_at(n, kOut);        // position -> the region holding it
+  std::vector<uint32_t> kernel_region(kernels, kOut);  // kernel -> the region that is all of it
+  std::vector<uint8_t>  own(nr, 0);                // its kernels hold its ops and nothing else
+  for (uint32_t ri = 0; ri < nr; ++ri) {
+    auto& r = v.regions[ri];
+    r.ok    = false;
+    if (r.begin >= r.end) {
+      continue;
+    }
+    r.k_first = v.kernel_of(v.order[r.begin]);
+    r.k_last  = v.kernel_of(v.order[r.end - 1]);
+    for (uint32_t p = r.begin; p < r.end; ++p) {
+      region_at[p] = ri;
+    }
+    if (v.cut[r.k_first] == r.begin && v.cut[r.k_last + 1] == r.end) {
+      own[ri] = 1;
+      for (size_t k = r.k_first; k <= r.k_last; ++k) {
+        kernel_region[k] = ri;
+      }
+    }
+  }
+  const auto region_of = [&](uint32_t id) {
+    const auto p = v.pos[id];
+    return p == Tape::none || p >= n ? kOut : region_at[p];
+  };
+  std::vector<size_t>      root_fail(nr, kNever);
+  std::vector<const char*> root_why(nr, nullptr);
+  const auto               note = [&](uint32_t ri, size_t i, const char* reason) {
+    if (i < root_fail[ri]) {
+      root_fail[ri] = i;
+      root_why[ri]  = reason;
+    }
+  };
+  absl::flat_hash_map<size_t, std::vector<size_t>> kernels_of_loc;  // published location -> the kernels publishing it
+  for (size_t i = 0; i < v.roots.size(); ++i) {
+    const auto& root = v.roots[i];
+    if (root_mode(v, root) == 0) {
+      continue;
+    }
+    kernels_of_loc[root.loc].push_back(root.kernel);
+    const uint32_t home = root.kernel < kernels ? kernel_region[root.kernel] : kOut;
+    if (home != kOut) {  // published by a region's kernels: one of its roots, in place
+      const auto& r = v.regions[home];
+      if (!region_root(v, root) || root.guard.id != r.pred.id || root.guard.width != r.pred.width
+          || root.guard.unsign != r.pred.unsign || root.when_zero != r.neg) {
+        note(home, i, "publishes another root");
+      } else if (is_pending(root)) {
+        note(home, i, "a root is pending");
+      }
+    }
+    const auto look = [&](const Tape::Ref& x) {  // a root another region's kernels publish reads it
+      if (const auto ra = region_of(x.id); ra != kOut && ra != home) {
+        note(ra, i, "read outside");
+      }
+    };
+    root_operands(v, root, look);
+    if (root.guarded && is_pending(root)) {
+      look(root.hold);
+    }
+  }
+  std::vector<uint8_t> read_outside(nr, 0);  // an op of the view outside the region reads one of its ops
+  for (uint32_t p = 0; p < n; ++p) {
+    const auto mine = region_at[p];
+    view_operands(t, v, v.order[p], [&](const Tape::Ref& x) {
+      if (const auto ra = region_of(x.id); ra != kOut && ra != mine) {
+        read_outside[ra] = 1;
+      }
+    });
+  }
+  for (uint32_t ri = 0; ri < nr; ++ri) {
+    auto& r = v.regions[ri];
+    if (r.begin >= r.end) {
+      continue;
+    }
+    const auto fail = [&](const char* reason) {
+      ++why[reason];
+      return false;
+    };
+    const auto check = [&]() {
+      if (own[ri] == 0) {
+        return fail("not its own kernels");
+      }
+      if (root_why[ri] != nullptr) {
+        return fail(root_why[ri]);
+      }
+      if (read_outside[ri] != 0) {
+        return fail("read outside");
+      }
+      const auto& d = t.ops[r.pred.id];
+      if (r.pred.width > 64 || d.width > 64 || d.width == 0) {
+        return fail("wide predicate");
+      }
+      if (d.kind == Tape::K::input) {
+        if (const auto it = kernels_of_loc.find(static_cast<size_t>(d.imm)); it != kernels_of_loc.end()) {
+          for (const auto k : it->second) {
+            if (k >= r.k_first && k < r.k_last) {
+              return fail("predicate written inside");
+            }
+          }
+        }
+      } else if (Tape::is_free(d.kind) || v.pos[r.pred.id] == Tape::none || v.kernel_of(r.pred.id) >= r.k_first
+                 || v.spill[r.pred.id] == 0 || v.slot[r.pred.id] == Tape::none) {
+        return fail("predicate not spilled before");
+      }
+      return true;
+    };
+    if (check()) {
+      r.ok = true;
+      for (size_t k = r.k_first; k <= r.k_last; ++k) {
+        v.kguard[k] = static_cast<int32_t>(ri);
+      }
+    }
+  }
+  return why;
+}
+
+uint64_t mix_sig(uint64_t x) {
+  x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+  return x ^ (x >> 31);
+}
+
+uint64_t combine_sig(uint64_t h, uint64_t v) { return mix_sig(h ^ mix_sig(v + 0x9e3779b97f4a7c15ULL)); }
+
 void cut_kernels(const Tape& t, View& v, uint64_t target, bool gated) {
   const auto n = static_cast<uint32_t>(v.order.size());
   v.cut.clear();
@@ -4298,29 +4949,202 @@ void cut_kernels(const Tape& t, View& v, uint64_t target, bool gated) {
   // twice (boom: 13 kernels 26.4k cycles/s and 7.8 s of LLVM, 55 kernels 35.0k and 1.7 s).
   v.size = size_to[n];
   v.cut.push_back(0);
-  for (uint32_t start = 0; size_to[n] > 4 * target && size_to[n] - size_to[start] > 2 * target;) {
-    uint32_t best = n;
-    for (uint32_t p = start + 1; p < n && size_to[p] - size_to[start] <= 2 * target; ++p) {
-      if (size_to[p] - size_to[start] < target || loop_tail.contains(v.order[p - 1])) {
-        continue;
-      }
-      if (best == n || crossing[p] < crossing[best]) {
-        best = p;
+  // 3f-fluid TG: a token region is always kernels of its own, whatever the size of the view.
+  if (size_to[n] > 4 * target || !v.region_breaks.empty()) {
+    std::vector<uint32_t> seg_breaks{0, n};
+    for (const auto b : v.region_breaks) {  // 3f-fluid TG
+      if (b > 0 && b < n) {
+        seg_breaks.push_back(b);
       }
     }
-    if (best == n) {  // one loop larger than the window: cut right after it
-      for (uint32_t p = start + 1; p < n; ++p) {
-        if (size_to[p] - size_to[start] >= target && !loop_tail.contains(v.order[p - 1])) {
-          best = p;
-          break;
+    std::ranges::sort(seg_breaks);  // 3f-fluid TG
+    seg_breaks.erase(std::unique(seg_breaks.begin(), seg_breaks.end()), seg_breaks.end());
+    const size_t          G = v.groups.size();
+    if (G >= 2 && livehd::debug::env<"LHD_SIM_LNAST_NO_DEDUP_CUT">() == nullptr) {
+      using K         = Tape::K;
+      const auto gbeg = [&](size_t g) { return v.groups[g].second; };
+      const auto gend = [&](size_t g) { return g + 1 < G ? v.groups[g + 1].second : n; };
+
+      std::vector<uint64_t>                   op_sig(t.ops.size(), 0);
+      std::vector<uint64_t>                   group_sig(G, 0);
+      absl::flat_hash_map<uint64_t, uint32_t> sig_freq;
+      for (size_t g = 0; g < G; ++g) {
+        const uint32_t gb   = gbeg(g);
+        const uint32_t ge   = gend(g);
+        uint64_t       gsig = mix_sig((static_cast<uint64_t>(ge - gb) << 32) ^ (size_to[ge] - size_to[gb]));
+        for (uint32_t p = gb; p < ge; ++p) {
+          const uint32_t i = v.order[p];
+          const auto&    o = t.ops[i];
+          uint64_t       h = mix_sig((static_cast<uint64_t>(o.kind) << 40) ^ (static_cast<uint64_t>(o.bop) << 32)
+                                     ^ (static_cast<uint64_t>(o.unsign) << 31) ^ o.width);
+          switch (o.kind) {
+            case K::count_bits     :
+            case K::bitfield_insert:
+            case K::sign_extend    :
+            case K::loop_begin     :
+            case K::loop_phi       :
+            case K::loop_final     :
+            case K::lane_get       :
+            case K::lane_set       : h = combine_sig(h, o.imm); break;
+            case K::array_read     :
+            case K::array_write    :
+            case K::array_clear:
+              h = combine_sig(h, (static_cast<uint64_t>(t.arrays[o.imm].bits) << 32) ^ t.arrays[o.imm].size);
+              break;
+            default: break;
+          }
+          view_operands(t, v, i, [&](const Tape::Ref& r) {
+            if (const auto fc = v.folded(r.id)) {
+              h = combine_sig(h, (static_cast<uint64_t>(r.unsign) << 32) ^ r.width);
+              h = combine_sig(h, *fc ^ 0x517cc1b727220a95ULL);
+            } else {
+              const auto& d = t.ops[r.id];
+              if ((d.kind == K::constant || d.kind == K::constant_words) && o.kind != K::concat) {
+                // Constants carry minimal bitwidths in LGraph (`1` is U1, `2` is U2):
+                // normalize by sign and 64-bit limb count so constant-differing cones group together.
+                h = combine_sig(h, 0x2222ULL ^ (static_cast<uint64_t>(d.unsign) << 32) ^ ((d.width + 63) / 64));
+              } else {
+                h = combine_sig(h, (static_cast<uint64_t>(r.unsign) << 32) ^ r.width);
+                if (d.kind == K::input) {
+                  h = combine_sig(h, 0x1111ULL ^ (static_cast<uint64_t>(d.unsign) << 32) ^ d.width);
+                } else if (d.kind == K::constant || d.kind == K::constant_words) {
+                  h = combine_sig(h, 0x2223ULL ^ (static_cast<uint64_t>(d.unsign) << 32) ^ d.width);
+                } else if (v.pos[r.id] >= gb && v.pos[r.id] < ge) {
+                  h = combine_sig(h, 0x3333ULL ^ (v.pos[r.id] - gb));
+                } else {
+                  h = combine_sig(h, 0x4444ULL ^ op_sig[r.id]);
+                }
+              }
+            }
+          });
+          op_sig[i] = h;
+          gsig      = combine_sig(gsig, h);
+        }
+        group_sig[g] = gsig;
+        ++sig_freq[gsig];
+      }
+
+      std::vector<uint8_t> is_shared(G, 0);
+      uint64_t             shared_words = 0;
+      for (size_t g = 0; g < G; ++g) {
+        if (sig_freq[group_sig[g]] >= 2) {
+          is_shared[g]  = 1;
+          shared_words += size_to[gend(g)] - size_to[gbeg(g)];
         }
       }
-      if (best == n) {
-        break;
+
+      // Segment at divergent cones and instance-repetition boundaries when the
+      // view carries repeated multi-cone blocks worth sharing across kernels.
+      if (shared_words >= 2 * target) {
+        const uint64_t min_run   = std::max<uint64_t>(1, target / 4);
+        const int64_t  max_cross = static_cast<int64_t>(std::max<uint64_t>(4, target / 4));
+        const auto     can_cut
+            = [&](uint32_t p) { return p > 0 && p < n && !loop_tail.contains(v.order[p - 1]) && crossing[p] <= max_cross; };
+
+        struct Run {
+          size_t begin, end;
+          bool   shared;
+          bool   substantive;
+        };
+        std::vector<Run> runs;
+        for (size_t g = 0; g < G;) {
+          size_t e = g + 1;
+          while (e < G && is_shared[e] == is_shared[g]) {
+            ++e;
+          }
+          const bool sh  = is_shared[g] != 0;
+          const bool sub = sh && (size_to[gend(e - 1)] - size_to[gbeg(g)] >= min_run);
+          runs.push_back({g, e, sh, sub});
+          g = e;
+        }
+
+        absl::flat_hash_set<uint64_t> sync_before, sync_after;
+        for (size_t r = 0; r < runs.size(); ++r) {
+          const auto& cur = runs[r];
+          if (cur.substantive) {
+            if (r > 0 && can_cut(gbeg(cur.begin))) {
+              seg_breaks.push_back(gbeg(cur.begin));
+              sync_before.insert(group_sig[cur.begin]);
+            }
+            if (r + 1 < runs.size() && can_cut(gend(cur.end - 1))) {
+              seg_breaks.push_back(gend(cur.end - 1));
+              sync_after.insert(group_sig[cur.end - 1]);
+            }
+            absl::flat_hash_set<uint64_t> epoch_sigs;
+            uint32_t                      epoch_pos = gbeg(cur.begin);
+            for (size_t g = cur.begin; g < cur.end; ++g) {
+              const uint32_t gp = gbeg(g);
+              if (epoch_sigs.contains(group_sig[g]) && size_to[gp] - size_to[epoch_pos] >= min_run && can_cut(gp)) {
+                seg_breaks.push_back(gp);
+                epoch_sigs.clear();
+                epoch_pos = gp;
+              }
+              epoch_sigs.insert(group_sig[g]);
+            }
+          }
+        }
+
+        std::ranges::sort(seg_breaks);
+        seg_breaks.erase(std::unique(seg_breaks.begin(), seg_breaks.end()), seg_breaks.end());
+
+        if (!sync_before.empty() || !sync_after.empty()) {
+          std::vector<uint32_t> synced;
+          size_t                seg_idx = 0;
+          uint32_t              last_b  = 0;
+          for (size_t g = 1; g < G; ++g) {
+            const uint32_t gp = gbeg(g);
+            while (seg_idx + 1 < seg_breaks.size() && seg_breaks[seg_idx + 1] <= gp) {
+              ++seg_idx;
+              last_b = seg_breaks[seg_idx];
+            }
+            const uint32_t seg_end = seg_breaks[std::min(seg_idx + 1, seg_breaks.size() - 1)];
+            if (gp == last_b || gp == seg_end || !is_shared[g]) {
+              continue;
+            }
+            const bool want
+                = sync_before.contains(group_sig[g]) || (is_shared[g - 1] != 0 && sync_after.contains(group_sig[g - 1]));
+            if (want && can_cut(gp) && size_to[gp] - size_to[last_b] >= min_run && size_to[seg_end] - size_to[gp] >= min_run) {
+              synced.push_back(gp);
+              last_b = gp;
+            }
+          }
+          seg_breaks.insert(seg_breaks.end(), synced.begin(), synced.end());
+          std::ranges::sort(seg_breaks);
+          seg_breaks.erase(std::unique(seg_breaks.begin(), seg_breaks.end()), seg_breaks.end());
+        }
       }
     }
-    v.cut.push_back(best);
-    start = best;
+
+    for (size_t s = 0; s + 1 < seg_breaks.size(); ++s) {
+      const uint32_t seg_end = seg_breaks[s + 1];
+      for (uint32_t start = seg_breaks[s]; size_to[seg_end] - size_to[start] > 2 * target;) {
+        uint32_t best = seg_end;
+        for (uint32_t p = start + 1; p < seg_end && size_to[p] - size_to[start] <= 2 * target; ++p) {
+          if (size_to[p] - size_to[start] < target || loop_tail.contains(v.order[p - 1])) {
+            continue;
+          }
+          if (best == seg_end || crossing[p] < crossing[best]) {
+            best = p;
+          }
+        }
+        if (best == seg_end) {  // one loop larger than the window: cut right after it
+          for (uint32_t p = start + 1; p < seg_end; ++p) {
+            if (size_to[p] - size_to[start] >= target && !loop_tail.contains(v.order[p - 1])) {
+              best = p;
+              break;
+            }
+          }
+          if (best == seg_end) {
+            break;
+          }
+        }
+        v.cut.push_back(best);
+        start = best;
+      }
+      if (seg_end < n) {
+        v.cut.push_back(seg_end);
+      }
+    }
   }
   v.cut.push_back(n);
   // A result that computes nothing -- a register taking another register's value (a pipeline stage),
@@ -5529,6 +6353,28 @@ Result Gen::run(const Sim_objects& out) {
         }
       }
     }
+    // 3f-fluid TG: token regions of the rise view (LHD_SIM_LNAST_REGION, debug, off by default): each
+    // becomes kernels of its own that the caller runs only while its predicate holds. Statistics only
+    // under LHD_SIM_LNAST_TIME.
+    const bool regions_on = [] {
+      const char* text = livehd::debug::env<"LHD_SIM_LNAST_REGION">();
+      return text != nullptr && text[0] != '\0' && text[0] != '0';
+    }();
+    if (regions_on || timer.on) {
+      const char*    min_text  = livehd::debug::env<"LHD_SIM_LNAST_REGION_MIN">();
+      const uint64_t min_words = min_text != nullptr ? std::strtoull(min_text, nullptr, 10) : (gated ? 32 : 64);
+      absl::flat_hash_map<size_t, std::string> loc_name;
+      for (const auto& reg : regs_) {
+        loc_name.emplace(reg.field.word, reg.field.name);
+      }
+      for (const auto& f : top_->in) {
+        loc_name.emplace(f.word, f.name);
+      }
+      assign_regions(tape, rise, min_words, regions_on, timer.on, [&](uint32_t id) {
+        const auto it = loc_name.find(static_cast<size_t>(tape.ops[id].imm));
+        return it == loc_name.end() ? std::string{} : it->second;
+      });
+    }
     const size_t first_spill = tape.locs.size();
     for (View* v : {&rise, &fall, &settle}) {
       cut_kernels(tape, *v, v->chunk_words, gated);
@@ -5584,6 +6430,29 @@ Result Gen::run(const Sim_objects& out) {
       }
     }
 
+    // 3f-fluid TG: the regions whose kernels may run on their predicate alone.
+    if (!rise.regions.empty()) {
+      const auto why = qualify_regions(tape, rise);
+      if (timer.on) {
+        size_t ok = 0, kernels = 0;
+        for (const auto& r : rise.regions) {
+          ok      += r.ok ? 1 : 0;
+          kernels += r.ok ? r.k_last - r.k_first + 1 : 0;
+        }
+        std::string reasons;
+        for (const auto& [reason, count] : why) {
+          reasons += std::format("{}{} {}", reasons.empty() ? "" : ", ", count, reason);
+        }
+        std::fprintf(stderr,
+                     "lnast_llvm: regions: %zu of %zu kept (%zu kernels of %zu)%s%s\n",
+                     ok,
+                     rise.regions.size(),
+                     kernels,
+                     rise.cut.size() - 1,
+                     reasons.empty() ? "" : "; dropped: ",
+                     reasons.c_str());
+      }
+    }
     // ---- activity gating: which kernels read and which write every state location (see Activity) ----
     Activity gate;
     {
@@ -5613,7 +6482,13 @@ Result Gen::run(const Sim_objects& out) {
         for (size_t c = 0; c + 1 < v->cut.size(); ++c) {
           const auto bit   = static_cast<uint32_t>(v->first_bit + c);
           const auto begin = v->cut[c], end = v->cut[c + 1];
+          // 3f-fluid TG: a region kernel runs on its predicate alone: it reads without being a reader (no
+          // producer compares or marks on its behalf).
+          const bool guard_only = c < v->kguard.size() && v->kguard[c] >= 0;
           kernel_operands(tape, *v, c, begin, end, [&](uint32_t id) {
+            if (guard_only) {  // 3f-fluid TG
+              return;
+            }
             const auto& d = tape.ops[id];
             if (d.kind == K::input) {
               gate.readers[d.imm].push_back(bit);
@@ -6062,63 +6937,35 @@ Result Gen::run(const Sim_objects& out) {
                 ++dup_by_kind[static_cast<size_t>(o.kind) & 31];
               }
             }
-            std::fprintf(stderr, "lnast_llvm: value numbering: %zu of %zu pure ops duplicate an earlier op (mux %zu/%zu, binary %zu/%zu, concat %zu/%zu, resize %zu/%zu)\n", dup, considered,
-                         dup_by_kind[static_cast<size_t>(K3::mux)], count_by_kind[static_cast<size_t>(K3::mux)], dup_by_kind[static_cast<size_t>(K3::binary)],
-                         count_by_kind[static_cast<size_t>(K3::binary)], dup_by_kind[static_cast<size_t>(K3::concat)], count_by_kind[static_cast<size_t>(K3::concat)],
-                         dup_by_kind[static_cast<size_t>(K3::resize)], count_by_kind[static_cast<size_t>(K3::resize)]);
+            std::fprintf(stderr,
+                         "lnast_llvm: value numbering: %zu of %zu pure ops duplicate an earlier op (mux %zu/%zu, binary %zu/%zu, "
+                         "concat %zu/%zu, resize %zu/%zu)\n",
+                         dup,
+                         considered,
+                         dup_by_kind[static_cast<size_t>(K3::mux)],
+                         count_by_kind[static_cast<size_t>(K3::mux)],
+                         dup_by_kind[static_cast<size_t>(K3::binary)],
+                         count_by_kind[static_cast<size_t>(K3::binary)],
+                         dup_by_kind[static_cast<size_t>(K3::concat)],
+                         count_by_kind[static_cast<size_t>(K3::concat)],
+                         dup_by_kind[static_cast<size_t>(K3::resize)],
+                         count_by_kind[static_cast<size_t>(K3::resize)]);
           }
-          {  // ops needed only under one guard: they could be computed inside its branch
-            constexpr uint32_t kNone = ~uint32_t{0}, kMany = ~uint32_t{0} - 1, kSeveral = ~uint32_t{0} - 2;
-            std::vector<uint32_t> tag(tape.ops.size(), kNone);
-            const auto merge = [&](uint32_t id, uint32_t g) {
-              if (tape.ops[id].kind == Tape::K::input || Tape::is_free(tape.ops[id].kind)) {
-                return;
-              }
-              auto& t = tag[id];
-              if (t == kMany || g == kMany) {
-                t = kMany;
-              } else if (t == kNone) {
-                t = g;
-              } else if (t != g) {
-                t = kSeveral;
-              }
-            };
-            for (const auto& root : rise.roots) {
-              const auto mode = root_mode(rise, root);
-              if (mode == 0) {
-                continue;
-              }
-              if (root.guarded && mode == 2) {
-                merge(root.guard.id, kMany);
-                merge(root.data.id, root.guard.id * 2 + (root.when_zero ? 1 : 0));
-                if (root.loc != root.home) {
-                  merge(root.hold.id, kMany);
-                }
-              } else {
-                root_operands(rise, root, [&](const Tape::Ref& r) { merge(r.id, kMany); });
-              }
-            }
-            for (size_t p = rise.order.size(); p-- > 0;) {
-              const auto  i = rise.order[p];
-              const auto& o = tape.ops[i];
-              if (tag[i] == kNone) {
-                continue;
-              }
-              view_operands(tape, rise, i, [&](const Tape::Ref& r) { merge(r.id, tag[i]); });
-              (void)o;
-            }
-            size_t only_one = 0, many = 0, dead = 0, several = 0;
-            for (const auto i : rise.order) {
-              only_one += tag[i] != kNone && tag[i] != kMany && tag[i] != kSeveral ? 1 : 0;
-              several += tag[i] == kSeveral ? 1 : 0;
-              many += tag[i] == kMany ? 1 : 0;
-              dead += tag[i] == kNone ? 1 : 0;
-            }
-            std::fprintf(stderr, "lnast_llvm: ops needed under exactly one guard: %zu, under several guards only: %zu, always: %zu, other: %zu (of %zu)\n", only_one, several, many, dead, rise.order.size());
+          {  // ops needed only under one guard: they could be computed inside its branch (3f-fluid TG: region_tags,
+             // counted by assign_regions, which always runs under LHD_SIM_LNAST_TIME)
+            const auto [only_one, several, many, dead] = rise.tag_counts;
+            std::fprintf(stderr,
+                         "lnast_llvm: ops needed under exactly one guard: %zu, under several guards only: %zu, always: %zu, other: "
+                         "%zu (of %zu)\n",
+                         only_one,
+                         several,
+                         many,
+                         dead,
+                         rise.order.size());
           }
           {  // sequential liveness: what can influence an output (through registers and memories)?
             using K4 = Tape::K;
-            std::vector<uint8_t> seen(tape.ops.size(), 0), reg_live(rise.roots.size(), 0);
+            std::vector<uint8_t>                             seen(tape.ops.size(), 0), reg_live(rise.roots.size(), 0);
             absl::flat_hash_map<size_t, std::vector<size_t>> roots_of_home;  // register field loc -> its roots in rise
             for (size_t r = 0; r < rise.roots.size(); ++r) {
               roots_of_home[rise.roots[r].home != Tape::none ? rise.roots[r].home : rise.roots[r].loc].push_back(r);
@@ -6298,6 +7145,28 @@ Result Gen::run(const Sim_objects& out) {
       f.word = tape.locs[f.word];
     }
     timer.lap("prune + cut + layout");
+    // 3f-fluid TG: where the caller reads the predicate of each region kernel (lnast_llvm.hpp, edge_guards).
+    if (std::ranges::any_of(rise.kguard, [](int32_t g) { return g >= 0; })) {
+      res.edge_guards.assign(rise.cut.size() - 1, Result::Guard{});
+      for (size_t c = 0; c < rise.kguard.size(); ++c) {
+        if (rise.kguard[c] < 0) {
+          continue;
+        }
+        const auto& r = rise.regions[static_cast<size_t>(rise.kguard[c])];
+        const auto& d = tape.ops[r.pred.id];
+        auto&       g = res.edge_guards[c];
+        if (d.kind == Tape::K::input) {
+          g.word = static_cast<int64_t>(tape.locs[static_cast<size_t>(d.imm)]);
+        } else {
+          const auto loc  = rise.slot[r.pred.id];
+          const int  byte = tape.spill_byte[loc];
+          g.word          = static_cast<int64_t>(tape.locs[loc]);
+          g.shift         = byte < 0 ? 0u : static_cast<uint32_t>(byte * 8);
+        }
+        g.width = std::min<uint32_t>(r.pred.width, d.width);
+        g.neg   = r.neg;
+      }
+    }
 
     // ---- kernels: replayed and compiled on the shared workers ----
     const auto              stem = out.object.ends_with(".llvm.o") ? out.object.substr(0, out.object.size() - 7) : out.object;
@@ -6589,6 +7458,14 @@ Result Gen::run(const Sim_objects& out) {
       list("fall", res.fall_functions);
       js << "  \"fall_commit\": \"" << res.fall_commit_function << "\",\n";
       list("settle", res.settle_functions);
+      if (!res.edge_guards.empty()) {  // 3f-fluid TG: word, shift, width, neg per edge kernel (word -1: none)
+        js << "  \"edge_guards\": [";
+        for (size_t i = 0; i < res.edge_guards.size(); ++i) {
+          const auto& g = res.edge_guards[i];
+          js << (i ? ", " : "") << g.word << "," << g.shift << "," << g.width << "," << (g.neg ? 1 : 0);
+        }
+        js << "],\n";
+      }
       list("objects", res.objects);
       dump("inputs", state_inputs, false);
       js << ",\n";

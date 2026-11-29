@@ -52,3 +52,24 @@ sh_test(
     shard_count = 6,
     data = glob(["tests/*.sv", "tests/*.prp", "tests/gen_tb.py"]) + ["//lhd", ":lnast_llvm_run"],
 )
+
+# 3f-fluid TG: token-region kernels (LHD_SIM_LNAST_REGION): traces identical across REGION x GATE x CHUNK,
+# idle region kernels never called, the Pyrope testbench and a checkpoint replay agree.
+sh_test(
+    name = "token_region_test",
+    size = "medium",
+    srcs = ["tests/token_region_test.sh"],
+    shard_count = 3,
+    data = [
+        "tests/gen_tb.py",
+        "tests/token_lanes.prp",
+        "tests/token_traps.prp",
+        "tests/token_when_zero.sv",
+        "//inou/prp:tests/sim/cond_acc_inflight.prp",
+        "//inou/prp:tests/sim/fbuf_random_retry.prp",
+        "//inou/prp:tests/sim/fluid_pipe_gated.prp",
+        "//inou/prp:tests/sim/stage_payload_enable.prp",
+        "//lhd",
+        ":lnast_llvm_run",
+    ],
+)

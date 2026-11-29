@@ -21,6 +21,10 @@ exports_files([
     "tests/pyrope/simple.prp",
     "tests/comptime/trivial_if.prp",
     "tests/sim/chained_clock_gates.prp",
+    "tests/sim/cond_acc_inflight.prp",  # 3f-fluid TG: //pass/lnast_llvm:token_region_test
+    "tests/sim/fbuf_random_retry.prp",
+    "tests/sim/fluid_pipe_gated.prp",
+    "tests/sim/stage_payload_enable.prp",
     "tests/sim/flop_feeds_transparent_high_latch.prp",
     "tests/sim/flop_sim_negedge_sole_clock.prp",
     "tests/sim/mem_color_direct.prp",
