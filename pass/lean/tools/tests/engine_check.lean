@@ -16,11 +16,17 @@ inputs mostly inactive with pulses, corner values, every clock both firing and q
 - peeked: each cycle peeks with other inputs, peeks with the real inputs (both outputs checked
   against ref's), then steps (a closed loop with a peek; plain for an engine without one);
 - reloaded: halfway, the state is replaced by the engine's reload of the restored checkpoint of
-  what it stands for (compaction; vc keeps its environment).
+  what it stands for (compaction; vc keeps its environment);
+- moore: a Moore closed loop's engine (`SelectedEngine.mooreEngine`: the route's own peek, or one
+  that evaluates the design's output cone, `Compiler/Moore`'s `coneOutputs`, whatever its size):
+  each cycle peeks with other inputs
+  and, on a design `isMoore` accepts, checks those outputs against ref's on the real inputs and
+  steps from there; on any other design it peeks again with the real inputs (checked), then steps
+  (plain for an engine with no peek at all, vc `inc:off`).
 Each run's outputs must be `ref`'s, cycle by cycle, and its final checkpoint `ref`'s, byte for
 byte (fp's state agrees with `ref`'s below every memory's depth, which is all a checkpoint
 reads). Every combination must build on every certificate given (a route that is not built is a
-failure, so none drops out silently), and the run count must be combinations x 4 modes x
+failure, so none drops out silently), and the run count must be combinations x 5 modes x
 certificates. `Knobs.parse` must map
 the drivers' options as the module header's table says. A control: `ref` with every clock
 firing on every cycle must differ from `ref` on at least one certificate, or the ticks do not
@@ -40,8 +46,8 @@ With `--examples` in place of the certificates, the certificates are the in-Lean
 lgraph-sim carries (`Compiler.Direct.Examples.registry`, all but the 200,000-node chain), so the
 check needs no lhd. There a route may refuse an example only where `exampleRefusals` lists it,
 with the start of the refusal's message (none today: every route, fp included, builds all 9);
-every other combination must build, and the run count is the combinations built x 4 modes
-(today 13 x 4 x 9 = 468). And each of the 14 malformed examples (`Examples.rejectRegistry`)
+every other combination must build, and the run count is the combinations built x 5 modes
+(today 13 x 5 x 9 = 585). And each of the 14 malformed examples (`Examples.rejectRegistry`)
 must be refused by `EngineSelector` on the ir route, with the direct simulator's message: one
 that builds is a failure.
 
@@ -154,19 +160,21 @@ structure Res where
   toggled : Array Nat := #[]
 
 inductive Mode where
-  | plain | twice | peeked | reloaded
+  | plain | twice | peeked | reloaded | moore
 deriving BEq, Repr
 
 def Mode.name : Mode → String
   | .plain => "plain" | .twice => "twice" | .peeked => "peeked" | .reloaded => "reloaded"
+  | .moore => "moore"
 
 def outLine (o : Array BV) : String := " ".intercalate (o.toList.map fun b => toString (bv_uint b))
 
 /-- Run engine `E` from `s0` for `n` cycles of `ticks` in mode `m`; `refOuts` (ref's lines, when
-given) checks the peeks; `track` records which flop bits change. -/
+given) checks the peeks; `track` records which flop bits change; `moore`: the design passes
+`Moore.isMoore` (mode `moore`). -/
 def runE {σ : Type} (D : DesignCert) (E : Engine σ) (s0 : RuntimeState) (n : Nat)
     (ticks : Array (ClockEdges × RuntimeInput)) (m : Mode) (refOuts : Array String := #[])
-    (track : Bool := false) : Except String Res := do
+    (track : Bool := false) (moore : Bool := false) : Except String Res := do
   let mut q := E.load s0
   let mut outs : Array String := #[]
   let flopsOf (q : σ) : Array Nat := if track then (E.view q).flops.map fun b => (bv_uint b).toNat else #[]
@@ -194,6 +202,23 @@ def runE {σ : Type} (D : DesignCert) (E : Engine σ) (s0 : RuntimeState) (n : N
             if let some r := refOuts[k]? then
               if outLine o != r then throw s!"cycle {k}: peek {outLine o} vs ref {r}"
             q := q2
+    if m == .moore then
+      if let some pk := E.peek? then
+        match pk e g q with
+        | .error (err, _) => throw s!"cycle {k} (peek): {err}"
+        | .ok (og, q1) =>
+          if moore then
+            -- one peek, with other inputs: a Moore design's outputs are the real inputs' too
+            if let some r := refOuts[k]? then
+              if outLine og != r then throw s!"cycle {k}: Moore peek {outLine og} vs ref {r}"
+            q := q1
+          else
+            match pk e i q1 with
+            | .error (err, _) => throw s!"cycle {k} (peek): {err}"
+            | .ok (o, q2) =>
+              if let some r := refOuts[k]? then
+                if outLine o != r then throw s!"cycle {k}: peek {outLine o} vs ref {r}"
+              q := q2
     match E.step e i q with
     | .error (err, _) => throw s!"cycle {k}: {err}"
     | .ok (o, q') =>
@@ -312,6 +337,7 @@ def main (args : List String) : IO UInt32 := do
     for (cert, D) in certs do
       let ticks := ticksOf D 12345 n
       let s0 := Direct.resetState D
+      let moore := Moore.isMoore D
       let ref ← match EngineSelector D { route := .ref } with
         | .error e => do IO.println s!"FAIL {cert}: ref: {e.message}"; return 1
         | .ok b => match runE D b.engine s0 n ticks .plain (track := true) with
@@ -333,10 +359,11 @@ def main (args : List String) : IO UInt32 := do
         | .ok b =>
           if allowed.isSome then
             IO.println s!"FAIL {cert}: {name}: built, but the list says the route refuses it"; fails := fails + 1
-          wantRuns := wantRuns + 4
-          for m in [Mode.plain, .twice, .peeked, .reloaded] do
+          wantRuns := wantRuns + 5
+          for m in [Mode.plain, .twice, .peeked, .reloaded, .moore] do
             runs := runs + 1
-            match runE D b.engine s0 n ticks m ref.outs with
+            let E := if m == .moore then b.mooreEngine (Moore.conePlan D) else b.engine
+            match runE D E s0 n ticks m ref.outs (moore := moore) with
             | .error e =>
               IO.println s!"FAIL {cert}: {name} {m.name}: {e}"; fails := fails + 1
             | .ok r =>
@@ -359,7 +386,7 @@ def main (args : List String) : IO UInt32 := do
       let (bad, counts) := coverage D n ticks ref ctrl
       let key := if examples then cert else ((System.FilePath.mk cert).fileName.getD cert)
       match bad, constantOutputs.find? (·.1 == key) with
-      | [], none => IO.println s!"ok {cert}: {counts}"
+      | [], none => IO.println s!"ok {cert}: {counts}{if moore then "; Moore" else ""}"
       | _, some (_, why) =>
         if bad.isEmpty then
           IO.println s!"FAIL {cert}: listed as constant-output ({why}), but its run is covered: {counts}"
@@ -378,7 +405,7 @@ def main (args : List String) : IO UInt32 := do
             IO.println s!"FAIL {name}: refused with another message: {e.message}"; fails := fails + 1
       IO.println s!"ok: the ir route refuses all {Compiler.Direct.Examples.rejectRegistry.length} malformed examples"
     -- every combination, in every mode, on every certificate (less the listed refusals)
-    if !examples then wantRuns := combos.length * 4 * certs.length
+    if !examples then wantRuns := combos.length * 5 * certs.length
   | _ =>
     IO.eprintln "usage: engine_check <cycles> (<cert.dcert> [<cert.dcert> ...] | --examples)"
     return 2
@@ -386,7 +413,7 @@ def main (args : List String) : IO UInt32 := do
     IO.println "FAIL control: firing every clock changed nothing on any certificate"
     fails := fails + 1
   unless runs == wantRuns do
-    IO.println s!"FAIL engine: {runs} runs, expected {wantRuns} ({combos.length} combinations x 4 modes per certificate, less the listed refusals)"
+    IO.println s!"FAIL engine: {runs} runs, expected {wantRuns} ({combos.length} combinations x 5 modes per certificate, less the listed refusals)"
     fails := fails + 1
   if fails == 0 then
     IO.println s!"PASS engine: {runs} runs"

@@ -29,10 +29,20 @@ set -euo pipefail
 #   vcd       the VCD names every port and has value changes
 #   engines   every route and knob combination `EngineSelector` builds (HDLProof/Run/Engine) on busm,
 #             busm_mealy, seqm and seqm_init: 300 cycles of random ticks, stepped once, twice from
-#             one state, after two peeks, and reloaded from a checkpoint, against ref
-#             (tests/engine_check.lean, interpreted against .olean-dev): exactly 13 x 4 x 4 = 208
+#             one state, after two peeks, reloaded from a checkpoint, and as a Moore loop's engine
+#             (one peek with other inputs on a Moore design), against ref
+#             (tests/engine_check.lean, interpreted against .olean-dev): exactly 13 x 5 x 4 = 260
 #             runs (RS-01), and each certificate's run passes engine_check's coverage check;
-#             control: one certificate gives 52, which the exact count rejects
+#             busm, seqm and seqm_init are Moore, busm_mealy is not;
+#             control: one certificate gives 65, which the exact count rejects
+#   moore     busm is Moore (Compiler/Moore's isMoore: every output registered): on ir, ir:raw, vc,
+#             ref, fp and fp loop:full each cycle peeks once (vc its own peek, the others the
+#             output cone's) and steps once (the summary's `evaluations` line: peeks = cycles,
+#             steps = applied), vc inc:off (no peek) steps once more only on a cycle where a
+#             request completed, with no mealy check; every trace file and the final
+#             checkpoint equal moore:off's (the Mealy loop), whose counts are higher (control).
+#             busm_mealy (an output that is mem_ready) is refused by the check, `moore: no` names
+#             the output, and the run stops with `mealy` on ir, vc and fp
 #   refusals  (RS-09) another design's checkpoint, a host section the bind file does not fit,
 #             ckpt-at outside the run (exit 2), load: with no host memory (exit 2), a truncated
 #             ELF, a file that is not a certificate (exit 3); each has its accepted twin above
@@ -266,6 +276,43 @@ cmp -s <(cut -d' ' -f3- "$OUT/t_lat3/bus.trace") <(cut -d' ' -f3- "$OUT/t_elf/bu
   && ! cmp -s "$OUT/t_lat3/bus.trace" "$OUT/t_elf/bus.trace" || { echo "FAIL: bus.trace under latency fixed:3"; exit 1; }
 echo "ok: RS-10 console.txt and bus.trace (fetch of word 0, 4 console writes, the same on vc, ref, fp; latency moves only the cycles)"
 
+# moore: busm is Moore; each cycle peeks once and steps once, on every route, with moore:off's traces
+num() { grep -o "^$1 [0-9]*" "$LOG" | cut -d' ' -f2; }
+for ro in "route:ir" "route:ir ir:raw" "route:vc" "route:vc inc:off" "route:ref" "route:fp" "route:fp loop:full"; do
+  tag=${ro// /_}; tag=${tag//:/_}
+  # shellcheck disable=SC2086
+  expect 0 exit "$B" bind:"$OUT/busm.bind" load:"$OUT/prog.elf" $ro trace:"$OUT/t_m_$tag" ckpt-out:"$OUT/m_$tag.ckpt" max:2000
+  if [[ $ro == *inc:off ]]; then has "moore: yes (no mealy check; route vc has no peek here, so it steps on the guess)"
+  else has "moore: yes (the outputs are evaluated once per cycle)"; fi
+  cyc=$(num cycles); app=$(num applied)
+  if [[ $ro == *inc:off ]]; then
+    # no peek: the guess's step, and one more on a cycle where a request completed
+    peeks=$(grep -o '^evaluations peeks [0-9]* steps [0-9]*' "$LOG" | cut -d' ' -f3)
+    steps=$(grep -o '^evaluations peeks [0-9]* steps [0-9]*' "$LOG" | cut -d' ' -f5)
+    [[ $peeks == 0 && $steps -gt $app ]] || { cat "$LOG"; echo "FAIL: moore $ro: evaluations"; exit 1; }
+  else
+    has "evaluations peeks $cyc steps $app"
+  fi
+  # shellcheck disable=SC2086
+  expect 0 exit "$B" bind:"$OUT/busm.bind" load:"$OUT/prog.elf" $ro moore:off trace:"$OUT/t_mo_$tag" ckpt-out:"$OUT/mo_$tag.ckpt" max:2000
+  has "moore: off (moore:off)"
+  ev=$(grep -o '^evaluations peeks [0-9]* steps [0-9]*' "$LOG")
+  # control: the Mealy loop evaluates the outputs again on a cycle where a request completed
+  [[ $(echo "$ev" | cut -d' ' -f3) -gt $cyc || $(echo "$ev" | cut -d' ' -f5) -gt $app ]] \
+    || { cat "$LOG"; echo "FAIL: moore:off $ro: no second evaluation ($ev)"; exit 1; }
+  for f in steps.trace inputs.stim bus.trace console.txt; do
+    cmp -s "$OUT/t_m_$tag/$f" "$OUT/t_mo_$tag/$f" || { echo "FAIL: moore $ro: $f differs from moore:off's"; exit 1; }
+  done
+  cmp -s "$OUT/m_$tag.ckpt" "$OUT/mo_$tag.ckpt" || { echo "FAIL: moore $ro: final checkpoint differs from moore:off's"; exit 1; }
+  cmp -s "$OUT/t_elf/steps.trace" "$OUT/t_m_$tag/steps.trace" || { echo "FAIL: moore $ro: steps.trace differs from ir's"; exit 1; }
+done
+# busm_mealy: the check refuses it (an output is mem_ready), and the loop stops with mealy
+for rt in ir vc fp; do
+  expect 1 mealy "$OUT/busm_mealy_lean/busm_mealy.dcert" bind:"$OUT/busm.bind" load:"$OUT/prog.elf" route:$rt max:2000
+  has "moore: no (output rdy_o reads an input in the same cycle)"
+done
+echo "ok: moore busm: one peek and one step per cycle on 7 route modes, traces and checkpoints equal moore:off's; busm_mealy refused, stops with mealy"
+
 # RS-11 image placement: 16-bit $readmemh words (word:2), an ELF placed at p_paddr, and vaddr
 expect 0 exit "$B" bind:"$OUT/busm.bind" load:"$OUT/prog16.hex" word:2 max:2000
 summary | cmp -s - "$OUT/elf.summary" || { cat "$LOG"; echo "FAIL: 16-bit hex (word:2) run differs from the elf run"; exit 1; }
@@ -464,19 +511,21 @@ grep -q '^\$var wire 1 .* mem_valid \$end$' "$OUT/busm.vcd" && grep -q '^\$var w
   && [[ $(grep -c '^#' "$OUT/busm.vcd") -gt 10 ]] || { head -20 "$OUT/busm.vcd"; echo "FAIL: vcd"; exit 1; }
 
 # RS-01 the engines `EngineSelector` builds, against ref (tests/engine_check.lean): every one of the
-# 13 route and knob combinations, in 4 modes, on the 4 certificates, so exactly 208 runs, and no
-# FAIL line (a route that is not built is one)
+# 13 route and knob combinations, in 5 modes, on the 4 certificates, so exactly 260 runs, and no
+# FAIL line (a route that is not built is one); busm, seqm and seqm_init are Moore, busm_mealy not
 (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev" lean --run "$ROOT/pass/lean/tools/tests/engine_check.lean" 300 \
    "$B" "$OUT/busm_mealy_lean/busm_mealy.dcert" "$OUT/seqm_lean/seqm.dcert" "$OUT/seqm_init_lean/seqm_init.dcert") \
-  > "$OUT/engine_check.log" 2>&1 && grep -qx 'PASS engine: 208 runs' "$OUT/engine_check.log" \
-  && ! grep -q '^FAIL\|^note ' "$OUT/engine_check.log" || { tail -5 "$OUT/engine_check.log"; echo "FAIL: engine_check"; exit 1; }
-# control: one certificate is 52 runs, which the exact count rejects (seqm_init, 100 cycles: on it
+  > "$OUT/engine_check.log" 2>&1 && grep -qx 'PASS engine: 260 runs' "$OUT/engine_check.log" \
+  && ! grep -q '^FAIL\|^note ' "$OUT/engine_check.log" \
+  && [[ $(grep -c '^ok .*; Moore$' "$OUT/engine_check.log") == 3 ]] && ! grep -q '^ok .*busm_mealy.*; Moore$' "$OUT/engine_check.log" \
+  || { tail -5 "$OUT/engine_check.log"; echo "FAIL: engine_check"; exit 1; }
+# control: one certificate is 65 runs, which the exact count rejects (seqm_init, 100 cycles: on it
 # engine_check's own all-clocks control fires, so the run passes and prints its count)
 (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev" lean --run "$ROOT/pass/lean/tools/tests/engine_check.lean" 100 \
    "$OUT/seqm_init_lean/seqm_init.dcert") > "$OUT/engine_check_one.log" 2>&1 || true
-grep -qx 'PASS engine: 52 runs' "$OUT/engine_check_one.log" && ! grep -qx 'PASS engine: 208 runs' "$OUT/engine_check_one.log" \
+grep -qx 'PASS engine: 65 runs' "$OUT/engine_check_one.log" && ! grep -qx 'PASS engine: 260 runs' "$OUT/engine_check_one.log" \
   || { tail -5 "$OUT/engine_check_one.log"; echo "FAIL: engine_check control (one certificate)"; exit 1; }
-echo "ok: RS-01 $(tail -1 "$OUT/engine_check.log"); control: one certificate gives 52"
+echo "ok: RS-01 $(tail -1 "$OUT/engine_check.log"); control: one certificate gives 65"
 
 # RS-22 make_sim_launcher.py: its controls on seqm's certificate module, then the launcher it emits
 LW="$OUT/launcher"

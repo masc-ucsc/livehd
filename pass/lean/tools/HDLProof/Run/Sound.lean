@@ -40,6 +40,7 @@ import LeanSemanticPrimitives.Compiler.DirectTrace
 import LeanSemanticPrimitives.Projection.CkptResume
 import LeanSemanticPrimitives.Compiler.DirectStagedSound
 import LeanSemanticPrimitives.Projection.AxiomGate
+import LeanSemanticPrimitives.Compiler.Moore
 
 namespace HDLProof
 namespace Run
@@ -109,6 +110,20 @@ theorem cycleStep_spec {σ : Type} {ctx : Ctx} {E : Engine σ} {Inv : σ → Pro
       | go inputs hh done events =>
         rw [hpl] at h
         dsimp only at h
+        by_cases hmo : ctx.moore = true
+        · -- Moore: one step from the peeked state
+          rw [ite_eq_left hmo] at h
+          cases h3 : E.step e inputs q1 with
+          | error err => rw [h3] at h; cases h
+          | ok r3 =>
+            obtain ⟨o', q3⟩ := r3
+            rw [h3] at h
+            cases h
+            obtain ⟨hq3, hsp⟩ := hs.step q1 hq1 e inputs o' q3 h3
+            refine ⟨hq3, Or.inl ⟨rfl, ?_⟩⟩
+            rw [← hv1]
+            exact hsp
+        rw [ite_eq_right hmo] at h
         cases h2 : (if inputs == guess then (Except.ok (og, q1) : Except (String × σ) (Array BV × σ))
             else pk e inputs q1) with
         | error err => rw [h2] at h; cases h
@@ -172,13 +187,166 @@ theorem cycleStep_spec {σ : Type} {ctx : Ctx} {E : Engine σ} {Inv : σ → Pro
               exact ⟨hqg, hspg⟩
             · simp only [heq, Bool.false_eq_true, ↓reduceIte] at h2
               exact hs.step q hq e inputs o q' h2
-          by_cases hm : (o == og) = true
+          by_cases hm : (ctx.moore || o == og) = true
           · simp only [hm, ↓reduceIte] at h
             cases h
             exact ⟨hq'.1, Or.inl ⟨rfl, hq'.2⟩⟩
           · simp only [hm, Bool.false_eq_true, ↓reduceIte] at h
             cases h
             exact ⟨hq, Or.inr ⟨rfl, rfl⟩⟩
+
+/-! ### The host acts on the outputs a cycle records (`stepFinal`)
+
+The host plans each cycle on the outputs before the edge, evaluated with the guess; the cycle then
+steps on the final inputs and records that step's outputs. On a Mealy design the loop checks that
+the two agree (`mealy` otherwise); on a Moore design it does not evaluate the outputs again, and
+`Compiler/Moore`'s `isMoore_sound` is why they agree. `cycleStep_stepFinal`: in an applied cycle,
+the recorded outputs are the outputs on the guess, and the host's plan on them is the inputs the
+cycle applied and the host state it committed. -/
+
+/-- The outputs a loop's engine gives: each step's and each peek's are `out` of the runtime state
+its state stands for, the edges and the inputs. -/
+structure LoopOut {σ : Type} (E : Engine σ) (Inv : σ → Prop)
+    (out : RuntimeState → ClockEdges → RuntimeInput → Array BV) : Prop where
+  step : ∀ q, Inv q → ∀ e i o q', E.step e i q = .ok (o, q') → o = out (E.view q) e i
+  peek : ∀ pk, E.peek? = some pk → ∀ q, Inv q → ∀ e i o q', pk e i q = .ok (o, q') →
+    o = out (E.view q) e i
+
+/-- **A cycle's host acts on the outputs the cycle records** (module section): for an engine whose
+outputs are `out`'s, and, when the loop runs as Moore, an `out` that does not depend on the inputs,
+an applied cycle's outputs are `out` on the guess, and the host's plan on them gives the inputs
+the cycle applied, its bus events and the host state it committed. -/
+theorem cycleStep_stepFinal {σ : Type} {ctx : Ctx} {E : Engine σ} {Inv : σ → Prop}
+    {Spec : RuntimeState → ClockEdges → RuntimeInput → Array BV → RuntimeState → Prop}
+    {out : RuntimeState → ClockEdges → RuntimeInput → Array BV}
+    (hs : LoopSpec E Inv Spec) (ho : LoopOut E Inv out)
+    (hm : ctx.moore = true → ∀ s e i i', out s e i = out s e i')
+    {st : LoopState σ} {co : CycleOut σ} (hq : Inv st.s)
+    (h : cycleStep ctx E st = .ok co) (ha : co.applied = true) :
+    co.outs = out (E.view st.s) co.tick.edges (ctx.guess st.cycle) ∧
+      ∃ hh done, plan ctx st.host st.cycle (ctx.guess st.cycle) co.outs =
+        .go co.tick.input hh done co.events ∧ co.next.host = (commit ctx hh done).1 := by
+  obtain ⟨q, host, k⟩ := st
+  unfold cycleStep at h
+  dsimp only at h hq ⊢
+  generalize edgesAt ctx.D ctx.edges k = e at h
+  generalize ctx.guess k = guess at h ⊢
+  cases hp : E.peek? with
+  | some pk =>
+    rw [hp] at h
+    dsimp only at h
+    cases h1 : pk e guess q with
+    | error err => rw [h1] at h; cases h
+    | ok r1 =>
+      obtain ⟨og, q1⟩ := r1
+      rw [h1] at h
+      dsimp only at h
+      obtain ⟨hq1, hv1⟩ := hs.peek pk hp q hq e guess og q1 h1
+      have hog := ho.peek pk hp q hq e guess og q1 h1
+      cases hpl : plan ctx host k guess og with
+      | stop why hh =>
+        rw [hpl] at h
+        cases h
+        cases ha
+      | go inputs hh done events =>
+        rw [hpl] at h
+        dsimp only at h
+        by_cases hmo : ctx.moore = true
+        · rw [ite_eq_left hmo] at h
+          cases h3 : E.step e inputs q1 with
+          | error err => rw [h3] at h; cases h
+          | ok r3 =>
+            obtain ⟨o', q3⟩ := r3
+            rw [h3] at h
+            cases h
+            -- the step's outputs are `out` on the final inputs, which are the guess's
+            have ho' : o' = og := by
+              rw [ho.step q1 hq1 e inputs o' q3 h3, hog, hv1]
+              exact hm hmo _ _ _ _
+            refine ⟨ho'.trans hog, hh, done, ?_, rfl⟩
+            rw [ho', hpl]
+        rw [ite_eq_right hmo] at h
+        cases h2 : (if inputs == guess then (Except.ok (og, q1) : Except (String × σ) (Array BV × σ))
+            else pk e inputs q1) with
+        | error err => rw [h2] at h; cases h
+        | ok r2 =>
+          obtain ⟨o, q2⟩ := r2
+          rw [h2] at h
+          dsimp only at h
+          -- the second peek's state stands for the same state, and its outputs are `out` on the
+          -- final inputs
+          have hq2 : Inv q2 ∧ E.view q2 = E.view q ∧ o = out (E.view q) e inputs := by
+            by_cases heq : (inputs == guess) = true
+            · simp only [heq, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h2
+              obtain ⟨rfl, rfl⟩ := h2
+              refine ⟨hq1, hv1, ?_⟩
+              rw [hog, beq_iff_eq.mp heq]
+            · simp only [heq, Bool.false_eq_true, ↓reduceIte] at h2
+              obtain ⟨hq2, hv2⟩ := hs.peek pk hp q1 hq1 e inputs o q2 h2
+              refine ⟨hq2, hv2.trans hv1, ?_⟩
+              rw [ho.peek pk hp q1 hq1 e inputs o q2 h2, hv1]
+          by_cases hmc : (o == og) = true
+          · simp only [hmc, ↓reduceIte] at h
+            cases h3 : E.step e inputs q2 with
+            | error err => rw [h3] at h; cases h
+            | ok r3 =>
+              obtain ⟨o', q3⟩ := r3
+              rw [h3] at h
+              cases h
+              have ho' : o' = og := by
+                rw [ho.step q2 hq2.1 e inputs o' q3 h3, hq2.2.1, ← hq2.2.2]
+                exact beq_iff_eq.mp hmc
+              refine ⟨ho'.trans hog, hh, done, ?_, rfl⟩
+              rw [ho', hpl]
+          · simp only [hmc, Bool.false_eq_true, ↓reduceIte] at h
+            cases h
+            cases ha
+  | none =>
+    rw [hp] at h
+    dsimp only at h
+    cases h1 : E.step e guess q with
+    | error err => rw [h1] at h; cases h
+    | ok r1 =>
+      obtain ⟨og, qg⟩ := r1
+      rw [h1] at h
+      dsimp only at h
+      have hog := ho.step q hq e guess og qg h1
+      cases hpl : plan ctx host k guess og with
+      | stop why hh =>
+        rw [hpl] at h
+        cases h
+        cases ha
+      | go inputs hh done events =>
+        rw [hpl] at h
+        dsimp only at h
+        cases h2 : (if inputs == guess then (Except.ok (og, qg) : Except (String × σ) (Array BV × σ))
+            else E.step e inputs q) with
+        | error err => rw [h2] at h; cases h
+        | ok r2 =>
+          obtain ⟨o, q'⟩ := r2
+          rw [h2] at h
+          dsimp only at h
+          -- the step's outputs are `out` on the final inputs
+          have hoi : o = out (E.view q) e inputs := by
+            by_cases heq : (inputs == guess) = true
+            · simp only [heq, ↓reduceIte, Except.ok.injEq, Prod.mk.injEq] at h2
+              obtain ⟨rfl, rfl⟩ := h2
+              rw [hog, beq_iff_eq.mp heq]
+            · simp only [heq, Bool.false_eq_true, ↓reduceIte] at h2
+              exact ho.step q hq e inputs o q' h2
+          by_cases hmc : (ctx.moore || o == og) = true
+          · simp only [hmc, ↓reduceIte] at h
+            cases h
+            have ho' : o = og := by
+              simp only [Bool.or_eq_true] at hmc
+              rcases hmc with hmo | hmc
+              · rw [hoi, hog]; exact hm hmo _ _ _ _
+              · exact beq_iff_eq.mp hmc
+            refine ⟨ho'.trans hog, hh, done, ?_, rfl⟩
+            rw [ho', hpl]
+          · simp only [hmc, Bool.false_eq_true, ↓reduceIte] at h
+            cases h
+            cases ha
 
 /-- `interpretDesign`'s step on runtime states: the exact routes' `Spec`. -/
 def SpecExact (D : DesignCert) (s : RuntimeState) (e : ClockEdges) (i : RuntimeInput) (o : Array BV)
@@ -204,6 +372,25 @@ theorem cycleStep_sound {σ : Type} {ctx : Ctx} {E : Engine σ} {Inv : σ → Pr
           { outputs := co.outs, nextState := E.view co.next.s }) ∨
         (co.applied = false ∧ E.view co.next.s = E.view st.s)) :=
   cycleStep_spec (LoopSpec.ofSound hs) hq h
+
+theorem LoopOut.ofSound {σ : Type} {E : Engine σ} {D : DesignCert} {Inv : σ → Prop}
+    (h : E.SoundWith (interpretDesign D) Inv) :
+    LoopOut E Inv (fun s e i => (interpretDesign D e i s).outputs) where
+  step q hq e i o q' hs := (h.step q hq e i o q' hs).2.1
+  peek pk hp q hq e i o q' hs := (h.peek pk hp q hq e i o q' hs).2.1
+
+/-- **On an engine sound against `interpretDesign`, the host acts on the outputs a cycle records**,
+when the loop runs as Moore only for a design `isMoore` accepts: an applied cycle's outputs are
+`interpretDesign`'s on the guess, and the host's plan on them gives the inputs it applied. -/
+theorem cycleStep_stepFinal_sound {σ : Type} {ctx : Ctx} {E : Engine σ} {Inv : σ → Prop}
+    (hs : E.SoundWith (interpretDesign ctx.D) Inv) (hm : ctx.moore = true → Moore.isMoore ctx.D = true)
+    {st : LoopState σ} {co : CycleOut σ} (hq : Inv st.s) (h : cycleStep ctx E st = .ok co)
+    (ha : co.applied = true) :
+    co.outs = (interpretDesign ctx.D co.tick.edges (ctx.guess st.cycle) (E.view st.s)).outputs ∧
+      ∃ hh done, plan ctx st.host st.cycle (ctx.guess st.cycle) co.outs =
+        .go co.tick.input hh done co.events ∧ co.next.host = (commit ctx hh done).1 :=
+  cycleStep_stepFinal (LoopSpec.ofSound hs) (LoopOut.ofSound hs)
+    (fun hmo s e i i' => Moore.isMoore_sound (hm hmo) e i i' s) hq h ha
 
 /-! ## A run -/
 
@@ -487,6 +674,12 @@ theorem ofStep_engineAgree {D : DesignCert} {name : String}
       exact ⟨trivial, h e i q r hfit hr⟩
   peek pk hp := by cases hp
 
+theorem LoopOut.ofAgree {σ : Type} {E : Engine σ} {D : DesignCert} {Inv : σ → Prop}
+    (h : EngineAgree D E Inv) :
+    LoopOut E (fun q => Inv q ∧ Fits D (E.view q)) (fun s e i => (interpretDesign D e i s).outputs) where
+  step q hq e i o q' hs := (h.step q hq.1 hq.2 e i o q' hs).2.1
+  peek pk hp q hq e i o q' hs := (h.peek pk hp q hq.1 hq.2 e i o q' hs).2.1
+
 theorem LoopSpec.ofAgree {σ : Type} {E : Engine σ} {D : DesignCert} {Inv : σ → Prop}
     (h : EngineAgree D E Inv) :
     LoopSpec E (fun q => Inv q ∧ Fits D (E.view q))
@@ -561,6 +754,18 @@ theorem runCycles_agree {σ : Type} {ctx : Ctx} {E : Engine σ} {Inv : σ → Pr
         obtain ⟨rfl, rfl, rfl, -⟩ := h
         exact ⟨rfl, by rw [hheld]; exact hag⟩
 
+/-- **On an engine that agrees, the host acts on the outputs a cycle records** (`fp`'s
+`cycleStep_stepFinal`). -/
+theorem cycleStep_stepFinal_agree {σ : Type} {ctx : Ctx} {E : Engine σ} {Inv : σ → Prop}
+    (hs : EngineAgree ctx.D E Inv) (hm : ctx.moore = true → Moore.isMoore ctx.D = true)
+    {st : LoopState σ} {co : CycleOut σ} (hq : Inv st.s) (hfit : Fits ctx.D (E.view st.s))
+    (h : cycleStep ctx E st = .ok co) (ha : co.applied = true) :
+    co.outs = (interpretDesign ctx.D co.tick.edges (ctx.guess st.cycle) (E.view st.s)).outputs ∧
+      ∃ hh done, plan ctx st.host st.cycle (ctx.guess st.cycle) co.outs =
+        .go co.tick.input hh done co.events ∧ co.next.host = (commit ctx hh done).1 :=
+  cycleStep_stepFinal (LoopSpec.ofAgree hs) (LoopOut.ofAgree hs)
+    (fun hmo s e i i' => Moore.isMoore_sound (hm hmo) e i i' s) (st := st) ⟨hq, hfit⟩ h ha
+
 /-- …in particular on a step that agrees (`fp`'s, `fpStep_agree`), from the run's own start
 state: the run prints `refTrace`'s outputs. -/
 theorem runCycles_fp_outputs {ctx : Ctx}
@@ -583,6 +788,9 @@ end
 #audit_axioms HDLProof.Run.runCycles_agree
 #audit_axioms HDLProof.Run.runCycles_fp_outputs
 #audit_axioms HDLProof.Run.cycleStep_spec
+#audit_axioms HDLProof.Run.cycleStep_stepFinal
+#audit_axioms HDLProof.Run.cycleStep_stepFinal_sound
+#audit_axioms HDLProof.Run.cycleStep_stepFinal_agree
 
 end Run
 end HDLProof

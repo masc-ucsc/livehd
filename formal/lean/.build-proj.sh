@@ -34,6 +34,8 @@ ROOTS=(
   # the routes as engines (a route's step on a state of its own kind) and their soundness
   LeanSemanticPrimitives.Compiler.Engine
   LeanSemanticPrimitives.Compiler.VcEngine
+  # the Moore check (no output reads an input in the same step) and the output cone's peeks
+  LeanSemanticPrimitives.Compiler.Moore
   # the certificate semantics stated as plain rules: every operator at every width as core
   # BitVec's operation (OpSpec), and the clock, reset, enable and memory rules (StateSpec),
   # each theorem with its axiom-gate line

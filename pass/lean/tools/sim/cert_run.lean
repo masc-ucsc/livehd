@@ -8,7 +8,7 @@ cert_run <cert> [bind:<file>] [stim:<file>] [edges:all|edges:third|edges:file:<p
          [max:<cycles>] [stop:<output>=<value>]
          [trace:<dir>] [vcd:<file>] [lockstep:<route>]
          [ckpt-at:<cycle>:<file>] [ckpt-out:<file>] [compact:<cycles>]
-         [inc:off|inc:scan] [mem:fun] [share:off] [loop:full] [ir:raw]
+         [inc:off|inc:scan] [mem:fun] [share:off] [loop:full] [ir:raw] [moore:off]
 ```
 
 A run steps the design cycle by cycle on a proved simulator (`route:ir`, the default; `vc`;
@@ -61,6 +61,14 @@ documents every option; in short:
   step. Each cycle uses
   the engine's state once (`cycleStep`: vc peeks with the guess, then takes one step), and the
   loop is a recursive function, so vc's environment and tables are updated in place.
+* A run with a bus checks the design once for MOORE outputs (`Compiler/Moore`'s `isMoore`: no
+  output depends on an input in the same cycle) and prints `moore: yes` or `moore: no (<why>)`.
+  On a Moore design each cycle evaluates the outputs once and steps once with the final inputs:
+  vc with its own peek, ir, ref and fp with a peek that evaluates the design's output cone
+  (`SelectedEngine.mooreEngine`; when the cone has more than 1/32 of the nodes, `ConePlan.cheap`,
+  they step on the guess and again on the final inputs instead), and no `mealy` check (`Run/Sound`'s `cycleStep_stepFinal`:
+  the host's plan on the recorded outputs gives the applied inputs). `moore:off` runs every
+  design as a Mealy one. The summary's `evaluations` line counts the engine's peeks and steps.
 
 The summary ends with `RESULT: <status>`. Exit code: 0 for `exit` with code 0, `stop-output`,
 `limit`, `breakpoint` and `watchpoint`; 1 for `exit` with another code and the failure
@@ -81,7 +89,7 @@ def usage : String :=
   "       [route:ir|vc|ref|fp] [opt:off] [init:reset|init:zero] [ckpt-in:<file>]\n" ++
   "       [load:<image>[@<addr>][:mem<k>]] [vaddr] [word:<bytes>] [max:<cycles>] [stop:<output>=<value>]\n" ++
   "       [trace:<dir>] [vcd:<file>] [lockstep:<route>] [ckpt-at:<cycle>:<file>] [ckpt-out:<file>]\n" ++
-  "       [compact:<cycles>] [inc:off|inc:scan] [mem:fun] [share:off] [loop:full] [ir:raw]"
+  "       [compact:<cycles>] [inc:off|inc:scan] [mem:fun] [share:off] [loop:full] [ir:raw] [moore:off]"
 
 structure Opts where
   bind     : Option String := none
@@ -144,7 +152,7 @@ def parseOpts (args : List String) : Except String Opts := do
       match (drop "compact:").toNat? with
       | some n => o := { o with compact := n, compactAuto := false }
       | none => throw s!"bad {a}"
-    else if ["route:", "opt:", "inc:", "mem:", "share:", "loop:", "ir:"].any (fun (p : String) => a.startsWith p) then
+    else if ["route:", "opt:", "inc:", "mem:", "share:", "loop:", "ir:", "moore:"].any (fun (p : String) => a.startsWith p) then
       match o.knobs.apply? a with
       | some (.ok k) => o := { o with knobs := k }
       | some (.error e) => throw e
@@ -195,11 +203,14 @@ def escapeBytes (b : ByteArray) : String :=
 
 def hexS (n : Nat) : String := String.ofList (Nat.toDigits 16 n)
 
-/-- The loop's counters: the status that stopped it, applied cycles, compactions. -/
+/-- The loop's counters: the status that stopped it, applied cycles, compactions, the engine's
+peeks and steps. -/
 structure Tally where
   status      : String := "limit"
   applied     : Nat := 0
   compactions : Nat := 0
+  peeks       : Nat := 0
+  steps       : Nat := 0
 
 /-- The trace files: steps, inputs, bus transfers, and the edges when not every clock fires. -/
 abbrev TraceH := IO.FS.Handle × IO.FS.Handle × IO.FS.Handle × Option IO.FS.Handle
@@ -232,7 +243,8 @@ partial def runLoop {σ σ2 : Type} (o : Opts) (ctx : Ctx) (io : IoMeta) (c0 : N
     IO.eprintln s!"cycle {k}: {e}"
     return (st, { t with status := "refused" })
   | .ok co =>
-    let t := if co.applied then { t with applied := t.applied + 1 } else t
+    let t := { t with applied := if co.applied then t.applied + 1 else t.applied,
+                      peeks := t.peeks + co.peeks, steps := t.steps + co.steps }
     if co.applied then
       if let some (sh, ih, bh, eh) := traceH then
         sh.putStrLn s!"STEP {k} {" ".intercalate (co.outs.toList.map fun b => toString (bv_uint b))}"
@@ -269,7 +281,7 @@ partial def runLoop {σ σ2 : Type} (o : Opts) (ctx : Ctx) (io : IoMeta) (c0 : N
 `hash` is the design hash, computed on its first use (a checkpoint written). -/
 def runWith {σ σ2 : Type} (o : Opts) (D : DesignCert) (io : IoMeta) (bind : Bind)
     (edges : EdgeSpec) (hash : Thunk Nat) (ctx : Ctx) (s0 : RuntimeState) (h0 : HostState) (c0 : Nat)
-    (E : Engine σ) (L : Option (Engine σ2)) : IO UInt32 := do
+    (E : Engine σ) (L : Option (Engine σ2)) (mooreNote : Option String) : IO UInt32 := do
   -- sinks
   let traceH ← match o.trace with
     | none => pure none
@@ -293,6 +305,7 @@ def runWith {σ σ2 : Type} (o : Opts) (D : DesignCert) (io : IoMeta) (bind : Bi
     writeCkpt D hash p st.cycle exts (E.view st.s)
   say s!"cert_run: route {E.name}, {D.flops.size} flops, {D.memories.size} memories, \
 {bind.buses.size} buses, {bind.regions.size} regions; start cycle {c0}"
+  if let some m := mooreNote then say m
   let t0 ← IO.monoNanosNow
   let (st, t) ← runLoop o ctx io c0 E L traceH vcd saveTo
     { s := E.load s0, host := h0, cycle := c0 } (L.map fun l => l.load s0) {}
@@ -310,6 +323,7 @@ def runWith {σ σ2 : Type} (o : Opts) (D : DesignCert) (io : IoMeta) (bind : Bi
   say s!"status {status}"
   say s!"cycles {st.cycle}"
   say s!"applied {applied}"
+  say s!"evaluations peeks {t.peeks} steps {t.steps}"
   if let some c := st.host.exitCode then say s!"exit_code {c}"
   unless st.host.console.isEmpty do say s!"console {escapeBytes st.host.console}"
   for (a, kind) in bind.devices do
@@ -326,9 +340,11 @@ def runWith {σ σ2 : Type} (o : Opts) (D : DesignCert) (io : IoMeta) (bind : Bi
   return (if ok then 0 else 1)
 
 /-- The run on engine `E`: the start state (power-on, zero, or a checkpoint), the images, the
-checkpoint cycles, the compaction policy and the lockstep engine; then `runWith`. -/
+checkpoint cycles, the compaction policy and the lockstep engine; then `runWith`. `moore`: the
+loop takes one evaluation of the outputs per cycle (`E` is then the selected engine's
+`mooreEngine`); `mooreNote`: the line saying so, for a run with a bus. -/
 def runFrom {σ : Type} (o : Opts) (D : DesignCert) (io : IoMeta) (bind : Bind) (stim : Option Stim)
-    (edges : EdgeSpec) (E : Engine σ) : IO UInt32 := do
+    (edges : EdgeSpec) (E : Engine σ) (moore : Bool) (mooreNote : Option String) : IO UInt32 := do
   -- the start: power-on (or zero), or a checkpoint (with its host section); the design hash
   -- only when a checkpoint is read or written
   let hash := designHashLazy D
@@ -381,7 +397,7 @@ def runFrom {σ : Type} (o : Opts) (D : DesignCert) (io : IoMeta) (bind : Bind) 
       say s!"loaded {spec.path}: {img.segments.size} segments, entry 0x{hexS img.entry}"
   if let some m := ckptAtOutside o.ckptAt c0 o.max then
     IO.eprintln m; return 2
-  let ctx := Ctx.mk' D bind stim edges
+  let ctx := { Ctx.mk' D bind stim edges with moore }
   -- automatic compaction: on a run that may reach it, for a design with memories whose
   -- certificate meets `compacted_outputs`' hypotheses
   let mut o := o
@@ -391,11 +407,11 @@ def runFrom {σ : Type} (o : Opts) (D : DesignCert) (io : IoMeta) (bind : Bind) 
     | some (.error why) => say s!"automatic compaction off: {why}"
     | none => pure ()
   match o.lockstep with
-  | none => runWith o D io bind edges hash ctx s0 h0 c0 E (none : Option (Engine Unit))
+  | none => runWith o D io bind edges hash ctx s0 h0 c0 E (none : Option (Engine Unit)) mooreNote
   | some r =>
     match EngineSelector D { o.runKnobs with route := r } with
     | .error e => IO.eprintln s!"lockstep: {e.message}"; return 3
-    | .ok b2 => runWith o D io bind edges hash ctx s0 h0 c0 E (some b2.engine)
+    | .ok b2 => runWith o D io bind edges hash ctx s0 h0 c0 E (some b2.engine) mooreNote
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -432,7 +448,25 @@ def main (args : List String) : IO UInt32 := do
       | .error e => do IO.eprintln e; return 2
     match EngineSelector D o.runKnobs with
     | .error e => IO.eprintln e.message; say "RESULT: refused"; return 3
-    | .ok b => runFrom o D io bind stim edges b.engine
+    | .ok b =>
+      -- Moore outputs: checked only for a run with a bus (without one the inputs are the guess)
+      if bind.buses.isEmpty then runFrom o D io bind stim edges b.engine false none
+      else if !o.knobs.moore then runFrom o D io bind stim edges b.engine false (some "moore: off (moore:off)")
+      else if Moore.isMoore D then
+        -- an engine with no peek of its own peeks with the output cone when it is small
+        let p := Moore.conePlan D
+        if b.engine.peek?.isSome || (b.moorePeek.isSome && p.cheap D) then
+          runFrom o D io bind stim edges (b.mooreEngine p) true
+            (some "moore: yes (the outputs are evaluated once per cycle)")
+        else if b.moorePeek.isNone then
+          runFrom o D io bind stim edges b.engine true (some s!"moore: yes (no mealy check; \
+route {b.engine.name} has no peek here, so it steps on the guess)")
+        else
+          runFrom o D io bind stim edges b.engine true (some s!"moore: yes (no mealy check; the \
+outputs' cone has {p.size} of {D.nodes.size} nodes, so route {b.engine.name} steps on the guess)")
+      else runFrom o D io bind stim edges b.engine false (some s!"moore: no ({match Moore.mealyOutput? D with
+          | some k => s!"output {io.outputName k} reads an input in the same cycle"
+          | none => "an output reads an input in the same cycle"})")
   catch e =>
     IO.eprintln s!"cert_run: {e}"
     return 3

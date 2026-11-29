@@ -46,6 +46,8 @@ ROOTS=(
   # the routes as engines (a route's step on a state of its own kind) and their soundness
   LeanSemanticPrimitives.Compiler.Engine
   LeanSemanticPrimitives.Compiler.VcEngine
+  # the Moore check and the output cone's peeks (a Moore closed loop's)
+  LeanSemanticPrimitives.Compiler.Moore
   LeanSemanticPrimitives.Projection.MemVariantSim
   LeanSemanticPrimitives.Projection.ResidualIO
   LeanSemanticPrimitives.Projection.MixProgram
