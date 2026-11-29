@@ -1472,13 +1472,11 @@ theorem projectMemDesignAtW_correct {sf wf : Nat} {D : DesignCert} {R : Program}
   exact ⟨r, hden, hok,
     fun v => specializeFour_correct_of hwMemAP_entry hwMemAP_erases hiff hproj v⟩
 
-/-- The honest bundle, on the extended route.  The ONLY field that differs from
+/-- The honest bundle, on the extended route.  The ONLY parameter that differs from
 `MemSimWFAt` is which checker admitted the design; the residual and the bound
 are the same artefacts, checked by the same `checkResidual`. -/
-structure MemSimWFAtW (sf wf : Nat) (sim : MemSimulator) : Prop where
-  proj  : projectMemDesignAt sf wf sim.design = .ok sim.prog
-  chk   : checkResidual sim.prog = some sim.bound
-  admit : admitsWB sim.design = true
+abbrev MemSimWFAtW (sf wf : Nat) (sim : MemSimulator) : Prop :=
+  MemSimWFBy projectMemDesignAt admitsWB sf wf sim
 
 /-- An originally-honest bundle is honest on the extended route too — the
 extension never un-admits anything. -/
@@ -1543,9 +1541,8 @@ theorem mkMemSimOfW_parts {D : DesignCert} {R : Program} {sim : MemSimulator}
 
 theorem mkMemSimOfW_wf {sf wf : Nat} {D : DesignCert} {R : Program}
     {sim : MemSimulator} (hproj : projectMemDesignAt sf wf D = .ok R)
-    (h : mkMemSimOfW D R = some sim) : MemSimWFAtW sf wf sim := by
-  obtain ⟨hd, hp, hchk, hadm⟩ := mkMemSimOfW_parts h
-  exact ⟨by rw [hd, hp]; exact hproj, by rw [hp]; exact hchk, by rw [hd]; exact hadm⟩
+    (h : mkMemSimOfW D R = some sim) : MemSimWFAtW sf wf sim :=
+  MemSimWFBy.of_parts hproj (mkMemSimOfW_parts h)
 
 /-- **At the returned bound.**  For an honest extended bundle on a state, input
 and edge vector the runtime policy accepts, the residual's run TERMINATES
@@ -1562,16 +1559,8 @@ theorem runMemSimW_correct {sf wf : Nat} {sim : MemSimulator}
     ∃ r : StateM.ResultM,
       runMemSim sim e i st = some r
       ∧ r.denote = Compiler.interpretDesign sim.design e i (StateM.denote st)
-      ∧ stateFullOKB sim.design r.nextState = true := by
-  obtain ⟨r, hden, hok, hiff⟩ := projectMemDesignAtW_correct hw.proj hw.admit hR
-  have hev : Eval sim.prog [] (.call sim.prog.entry
-      [.lit (encEdges e), .lit (encInput i), .lit (StateM.encStateM st)])
-      (StateM.encResultM r) := (hiff _).mpr rfl
-  have hfuel := checkResidual_complete hw.chk hev
-  refine ⟨r, ?_, hden, hok⟩
-  unfold runMemSim
-  rw [hfuel]
-  exact StateM.decResultM_encResultM r
+      ∧ stateFullOKB sim.design r.nextState = true :=
+  runMemSimBy_correct projectMemDesignAtW_correct hw hR
 
 /-! ## 4. Controls
 

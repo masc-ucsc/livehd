@@ -171,13 +171,33 @@ structure MemSimulator where
   bound  : Nat
 deriving Inhabited
 
+/-- The bundle is honest for a specializer `project` and an admission check `admits`: the
+residual really is `project`'s projection of this design, it passed the SAME production residual
+checker with this bound, and `admits` admits the design. Every route's bundle is this one at its
+specializer and its admission, under its own name:
+
+| bundle | specializer | admission |
+|---|---|---|
+| `MemSimWFAt` | `projectMemDesignAt` | `admitsB` |
+| `HwMem.MemSimWFAtW` | `projectMemDesignAt` | `admitsWB` (plain writes too) |
+| `MemVariant.MemSimWFAtV` | `MemVariant.projectMemVarDesignAt` (`env0` inlined) | `admitsB` |
+| `MemVariant.MemSimWFAtWV` | `MemVariant.projectMemVarDesignAt` | `admitsWB` |
+| `MemFused.MemSimWFAtF` | `MemFused.projectMemFDesignAt` (fused) | `admitsB` |
+| `MemFused.MemSimWFAtWF` | `MemFused.projectMemFDesignAt` | `admitsWB` |
+
+`MemSimWFBy.of_parts` makes one from what a constructor (`mkMemSimOf`, `mkMemSimOfW`) returns,
+and `runMemSimBy_correct` runs one, given the specializer's correctness theorem. -/
+structure MemSimWFBy (project : Nat → Nat → DesignCert → Except MixError Program)
+    (admits : DesignCert → Bool) (sf wf : Nat) (sim : MemSimulator) : Prop where
+  proj  : project sf wf sim.design = .ok sim.prog
+  chk   : checkResidual sim.prog = some sim.bound
+  admit : admits sim.design = true
+
 /-- The bundle is honest: the residual really is this design's memory-route
 projection, it passed the SAME production residual checker with this bound, and
 the design is admitted by the memory route. -/
-structure MemSimWFAt (sf wf : Nat) (sim : MemSimulator) : Prop where
-  proj  : projectMemDesignAt sf wf sim.design = .ok sim.prog
-  chk   : checkResidual sim.prog = some sim.bound
-  admit : admitsB sim.design = true
+abbrev MemSimWFAt (sf wf : Nat) (sim : MemSimulator) : Prop :=
+  MemSimWFBy projectMemDesignAt admitsB sf wf sim
 
 abbrev MemSimWF (sim : MemSimulator) : Prop := MemSimWFAt 20000 200 sim
 
@@ -250,11 +270,20 @@ theorem mkMemSimOf_parts {D : DesignCert} {R : Program} {sim : MemSimulator}
     exact ⟨rfl, rfl, hb, hadm⟩
   · simp at h
 
+/-- A bundle whose design, residual, bound and admission are a constructor's parts is honest for
+whichever specializer produced that residual from that design. -/
+theorem MemSimWFBy.of_parts {project : Nat → Nat → DesignCert → Except MixError Program}
+    {admits : DesignCert → Bool} {sf wf : Nat} {D : DesignCert} {R : Program}
+    {sim : MemSimulator} (hproj : project sf wf D = .ok R)
+    (h : sim.design = D ∧ sim.prog = R ∧ checkResidual R = some sim.bound ∧ admits D = true) :
+    MemSimWFBy project admits sf wf sim := by
+  obtain ⟨hd, hp, hchk, hadm⟩ := h
+  exact ⟨by rw [hd, hp]; exact hproj, by rw [hp]; exact hchk, by rw [hd]; exact hadm⟩
+
 theorem mkMemSimOf_wf {sf wf : Nat} {D : DesignCert} {R : Program}
     {sim : MemSimulator} (hproj : projectMemDesignAt sf wf D = .ok R)
-    (h : mkMemSimOf D R = some sim) : MemSimWFAt sf wf sim := by
-  obtain ⟨hd, hp, hchk, hadm⟩ := mkMemSimOf_parts h
-  exact ⟨by rw [hd, hp]; exact hproj, by rw [hp]; exact hchk, by rw [hd]; exact hadm⟩
+    (h : mkMemSimOf D R = some sim) : MemSimWFAt sf wf sim :=
+  MemSimWFBy.of_parts hproj (mkMemSimOf_parts h)
 
 /-- One cycle, through the residual, at the bound the checker returned. -/
 def runMemSim (sim : MemSimulator) (e : ClockEdges) (i : RuntimeInput)
@@ -264,6 +293,48 @@ def runMemSim (sim : MemSimulator) (e : ClockEdges) (i : RuntimeInput)
         [.lit (encEdges e), .lit (encInput i), .lit (StateM.encStateM st)]) with
   | .value v => StateM.decResultM v
   | _        => none
+
+/-- What a specializer's correctness theorem states, for an admission check: on an admitted
+design, and a state, input and edge vector the runtime policy accepts, the residual's entry
+evaluates to exactly the encoded result of the shared reference semantics, whose next state passes
+the same policy. `projectMemDesignAt_correct` is this for `projectMemDesignAt` and `admitsB`; every
+specializer and admission of `MemSimWFBy`'s table has its own. -/
+abbrev SpecializesCorrectly (project : Nat → Nat → DesignCert → Except MixError Program)
+    (admits : DesignCert → Bool) (sf wf : Nat) : Prop :=
+  ∀ {D : DesignCert} {R : Program} {i : RuntimeInput} {st : StateM} {e : ClockEdges},
+    project sf wf D = .ok R → admits D = true → runtimeFullOKB D i st e = true →
+    ∃ r : StateM.ResultM,
+      r.denote = Compiler.interpretDesign D e i (StateM.denote st)
+      ∧ stateFullOKB D r.nextState = true
+      ∧ ∀ v : Val,
+          Eval R [] (.call R.entry
+            ([encEdges e, encInput i, StateM.encStateM st].map Term.lit)) v
+          ↔ v = StateM.encResultM r
+
+/-- **At the returned bound, for every specializer and admission.**  For an honest bundle on a
+state, input and edge vector the runtime policy accepts, the residual's run TERMINATES within
+`sim.bound` — `.outOfFuel` is unreachable — decodes through the real result codec, agrees with
+the shared reference semantics, and leaves a state that passes the same policy, so the next cycle
+needs no new state check. Each route's `runMemSim*_correct` is this at its specializer's
+correctness theorem. -/
+theorem runMemSimBy_correct {project : Nat → Nat → DesignCert → Except MixError Program}
+    {admits : DesignCert → Bool} {sf wf : Nat} (hc : SpecializesCorrectly project admits sf wf)
+    {sim : MemSimulator} (hw : MemSimWFBy project admits sf wf sim)
+    {i : RuntimeInput} {st : StateM} {e : ClockEdges}
+    (hR : runtimeFullOKB sim.design i st e = true) :
+    ∃ r : StateM.ResultM,
+      runMemSim sim e i st = some r
+      ∧ r.denote = Compiler.interpretDesign sim.design e i (StateM.denote st)
+      ∧ stateFullOKB sim.design r.nextState = true := by
+  obtain ⟨r, hden, hok, hiff⟩ := hc hw.proj hw.admit hR
+  have hev : Eval sim.prog [] (.call sim.prog.entry
+      [.lit (encEdges e), .lit (encInput i), .lit (StateM.encStateM st)])
+      (StateM.encResultM r) := (hiff _).mpr rfl
+  have hfuel := checkResidual_complete hw.chk hev
+  refine ⟨r, ?_, hden, hok⟩
+  unfold runMemSim
+  rw [hfuel]
+  exact StateM.decResultM_encResultM r
 
 /-- **At the returned bound.**  For an honest bundle on a state, input and edge
 vector the runtime policy accepts, the residual's run TERMINATES within
@@ -276,16 +347,8 @@ theorem runMemSim_correct {sf wf : Nat} {sim : MemSimulator} (hw : MemSimWFAt sf
     ∃ r : StateM.ResultM,
       runMemSim sim e i st = some r
       ∧ r.denote = Compiler.interpretDesign sim.design e i (StateM.denote st)
-      ∧ stateFullOKB sim.design r.nextState = true := by
-  obtain ⟨r, hden, hok, hiff⟩ := projectMemDesignAt_correct hw.proj hw.admit hR
-  have hev : Eval sim.prog [] (.call sim.prog.entry
-      [.lit (encEdges e), .lit (encInput i), .lit (StateM.encStateM st)])
-      (StateM.encResultM r) := (hiff _).mpr rfl
-  have hfuel := checkResidual_complete hw.chk hev
-  refine ⟨r, ?_, hden, hok⟩
-  unfold runMemSim
-  rw [hfuel]
-  exact StateM.decResultM_encResultM r
+      ∧ stateFullOKB sim.design r.nextState = true :=
+  runMemSimBy_correct projectMemDesignAt_correct hw hR
 
 /-! ## Stage 5: executed, with genuine memory transitions
 
@@ -375,8 +438,10 @@ private def mQuiet : ClockEdges   := #[false]
 #audit_axioms memEntry_unique
 #audit_axioms projectMemDesignAt_correct
 #audit_axioms mkMemSimAt_design
+#audit_axioms MemSimWFBy.of_parts
 #audit_axioms mkMemSimOf_wf
 #audit_axioms projectMemDesign_correct
+#audit_axioms runMemSimBy_correct
 #audit_axioms runMemSim_correct
 
 end MemProjection
