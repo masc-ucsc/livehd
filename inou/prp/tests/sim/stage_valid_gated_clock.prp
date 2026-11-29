@@ -1,0 +1,60 @@
+/*
+:name: stage_valid_gated_clock
+:type: simulation
+*/
+// 3f-fluid H (the B gap found in G): a unit with two `Clock` variables (the
+// input `clk` and the gated `g` built in the body) has no implicit clock. A
+// `.[valid]` read of a stage value at cycle 3 used to fail with
+// `clock-ambiguous`: the placeholder that carries the valid lands with its value
+// (the call result on `g`), but the search for the clock of the valid chain
+// walked its early input instead. The chain now runs on `g`, so the token
+// valid moves only on the edges where the pipe moves (`en` high), and the
+// payload stages load only under it. The unit has no reset: the valid chain
+// is power-on empty.
+pipe[3] mul(a:U8, b:U8) -> (c:U16) { c = a * b }
+
+pub mod stage_valid_gated_clock(clk:Clock, en:Bool, start:Bool, a:U8, b:U8) -> (o:U16@[3], ov:Bool@[3]) {
+  const g = Clock(clock_pin=clk, enable=en)
+  o  = 0
+  ov = false
+  if start {
+    stage[3] t = mul(a, b, clock=g)
+    o  = t
+    ov = t.[valid]
+  }
+}
+
+test stage_valid_gated_clock.moves_with_the_gate {
+  mut d = stage_valid_gated_clock
+  mut v0 = false
+  mut v1 = false
+  mut v2 = false
+  mut m0:U16 = 0
+  mut m1:U16 = 0
+  mut m2:U16 = 0
+  mut seen = 0
+  tick 48 {
+    const en    = (clock % 5) != 3 and (clock % 7) != 5
+    const start = (clock % 3) == 0 or clock == 20 or clock == 21
+    const a:U8  = 3 + (clock & 15)
+    const b:U8  = 7
+    d.en    = en
+    d.start = start
+    d.a     = a
+    d.b     = b
+    if en {
+      v2 = v1
+      m2 = m1
+      v1 = v0
+      m1 = m0
+      v0 = start
+      m0 = a * b
+    }
+    step
+    const wo:U16 = if v2 { m2 } else { 0 }
+    assert(d.ov == v2, "the token valid moves on the gated clock's edges")
+    assert(d.o == wo, "the product lands after three enabled edges")
+    if v2 { seen += 1 }
+  }
+  assert(seen > 8, "tokens flow through the gated pipe")
+}

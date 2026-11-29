@@ -1485,17 +1485,14 @@ _STATEMATCH_COMB = [
 # semdiff pairs state by name AND width, so nothing can pair). Excluded
 # (2026-10-04) rather than left as permanent fixme placeholders; prp-equiv-* /
 # prp-v2prp2v-* carry the real claim.
-# cond_acc (3f-fluid B): the golden is the task page's flat form with one
-# payload flop per stage (s1, s2); the Pyrope keeps the product in the pipe's
-# single depth-2 flop (per-stage payload flops with token enables are subtask
-# H), so the payload has no counterpart. The token valids pair by name.
+# (cond_acc left this list with subtask H: the pipe's payload stages are
+# per-stage flops with token enables, and its golden keeps the pipe instance.)
 # fbuf (3f-fluid F): the golden is the task page's fflop instance with fflop.v
 # copied verbatim (shadowq, priv_qValidla2, ... inside instance t); the Pyrope
 # fluid flop names its registers t_q, t_shadow, t_valid, t_shadow_valid.
 # fbuf_attrs has the same golden shape (fflop.v instance t, clocked by clk1).
 # fbuf_noretry pairs its fluid-flop registers by name.
 _STATEMATCH_BY_DESIGN = [
-    "cond_acc",
     "fbuf",
     "fbuf_attrs",
     "mem_fwd_selfwrite",

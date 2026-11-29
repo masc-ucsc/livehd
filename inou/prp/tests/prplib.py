@@ -749,6 +749,22 @@ class PrpRunner:
                     print(ltxt)
                     return 1
 
+        # `:equiv_impl_grep:` / `:equiv_impl_grep_not:` (repeatable) pin a shape of
+        # the Verilog LiveHD emits for the Pyrope side (impl.v; Python re,
+        # MULTILINE): what the output-only LEC and the by-name state pairing
+        # cannot see, such as a register's enable (3f-fluid H). The plain leg
+        # only: -bitfuzz reshapes the wires the patterns name.
+        impl_txt = None
+        for tag, want in () if self.equiv_sets else (('equiv_impl_grep', True), ('equiv_impl_grep_not', False)):
+            for pat in (p for p in test.multi.get(tag, []) if p.strip()):
+                if impl_txt is None:
+                    with open(impl if os.path.isabs(impl) else os.path.join(tmp_dir, impl), errors='replace') as f:
+                        impl_txt = f.read()
+                if bool(re.search(pat, impl_txt, re.MULTILINE)) != want:
+                    print('{} - equiv - FAILED: the emitted Pyrope Verilog {} :{}: {} ({})'.format(
+                        name, 'never matched' if want else 'matched', tag, pat, impl))
+                    return 1
+
         # The SECOND, independent opinion on the same pair (`:yosys_lec: false`
         # opts a pair out). See run_yosys_lec. Not twice: a pair whose `lhd lec`
         # already ran lgcheck (`:set: formal.solver=lgyosys`, which must agree),

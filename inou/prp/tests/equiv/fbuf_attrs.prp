@@ -1,12 +1,14 @@
 /*
 :name: fbuf_attrs
 :type: equiv
+:equiv_impl_grep: ^if \([^\n]+\) begin\nt_q <=
+:equiv_impl_grep: ^if \([^\n]+\) begin\nt_shadow <=
 */
 // 3f-fluid F: a `fluid stage` passes its register attributes to its fluid
 // flops. In a fluid with two clocks and two resets, `clock_pin` and
 // `reset_pin` pick the flop's clock and reset (the producer is also retried
 // while that reset is high), and `clear_pin=false` keeps the unit's clear
-// away from it.
+// away from it. The :equiv_impl_grep: lines pin the payload enables (H).
 pub fluid fbuf_attrs(a:U8, clk2:Clock, clk1:Clock, r1:Reset, r2:Reset, kill:Clear) -> (r:U8) {
   fluid stage[1] t:U8:[clock_pin=clk1, reset_pin=r2, clear_pin=false] = a
   r = t

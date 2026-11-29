@@ -1,0 +1,20 @@
+// 3f-fluid H (lhd_clock_gate_test section 5): clock gates from token valids.
+// The payload stages of a pipe
+// called under `if start` load only under the token valid at their stage
+// (`start`, then its one-bit chain), and an empty register's payload loads only
+// on a valid write (`push`): graph/clock_gate receives those valids as plain
+// register enables and puts each group behind its own gate. Before H the pipe's
+// payload was one depth-2 flop (pipe_min=2, never gated) that shifted every
+// cycle.
+pipe[2] mix(a:U8, b:U8) -> (c:U16) { c = a + b }
+pub mod cg_tokens(start:Bool, a:U8, b:U8, push:Bool, pop:Bool, d:U8) -> (reg total:U32@[2] = 0, q:U8@[0], full:Bool@[0]) {
+  if start {
+    stage[2] r = mix(a, b)      // one token per start; in-flight tokens complete
+    wrap total = total + r
+  }
+  reg slot:U8 = nil             // empty register: payload loads only on a valid write
+  full = slot.[valid]
+  q    = if slot.[valid] { slot } else { 0 }
+  if pop  { slot = nil }
+  if push { slot = d }
+}

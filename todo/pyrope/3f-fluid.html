@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages) and subtask G (pipe inside fluid, with side task P) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
+not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages), subtask G (pipe inside fluid, with side task P) and subtask H (clock gating and simulation from tokens) landed 2026-11-28; nothing else on this page is implemented yet. The Pyrope reference was updated the same
 day and marks every rule below as TBD. Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -145,15 +145,6 @@ valid or a register it owns holds a valid token.</p>
 <h2>Part 1 — LiveHD</h2>
 <h3>Subtasks — pending</h3>
 <ul class="subtasks">
-<li><strong>H — Clock gating and simulation from tokens.</strong>
-  <ul>
-  <li>Synthesis: the enable of a stage or of an empty register is its token valid, so
-  <code>graph/clock_gate</code> receives the enable directly instead of recovering it from per-field muxes.
-  Measure gated flop bits and ICG count on the suite (asap7).</li>
-  <li>Simulation: one guard per token register group and per stage. Compare with the hold-peel result of
-  2026-11-27, and count skips with <code>sim.eval_counts</code>.</li>
-  <li>A lambda with no valid input token and no valid register is idle; use that as the block-level skip.</li>
-  </ul></li>
 <li><strong>I — Verification support.</strong>
   <ul>
   <li>One randomized harness for any <code>pipe</code> or <code>fluid</code> lambda: random valid on the inputs,
@@ -175,6 +166,78 @@ valid or a register it owns holds a valid token.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>H — Clock gating and simulation from tokens (2026-11-28).</strong>
+  (1) Payload enables. Every feedforward stage flop that <code>make_stage_flop</code> builds (a <code>stage[N]</code>, an
+  LN-inserted pipe output flop, the deficit flops of a call read later than it lands, a staged tuple or multi-output
+  call) records its token valid, the store's <code>effect_path_cond()</code> (the <code>__valid</code> activation included), in
+  <code>Tolg::stage_flop_path_</code>; the time checker (<code>collect_tokens</code>, after the step-5 narrowing) turns each
+  into a <code>Token_stage</code> (din cycle minus the path's cycle, fixed depth), and <code>Tolg::split_stage_flop</code>
+  (all in <code>upass/tolg/upass_tolg.cpp</code>) splits a depth-N flop into N depth-1 flops, stage i enabled by
+  <code>token_delay(path, delta + i)</code> (the memoized B chain, so a stage shares the valid flops the retimes use). The
+  original node stays the last stage (its q, readers and name); the earlier stages are named
+  <code>___pipe&lt;i&gt;_&lt;name&gt;</code>, exactly cgen's expansion of a depth-N flop, so the emitted Verilog keeps its names and
+  LEC/statematch pair by name (cgen, lg2lnast and <code>lec/encode</code> keep handling depth-N flops, which still exist
+  where no token reaches them: an unconditional pipe or stage). The din is timed with <code>token_tr(din, 0,
+  through_comb=true)</code>, which also looks through combinational cells into a clockless array view
+  (<code>a[i] + 1</code>, the <code>if c[i]</code> loop over lanes); a din with no cycle of its own (a constant) lands with its
+  path; when the path is computed after the din, the stages that load before it load every cycle and the later ones
+  under <code>token_delay(path, delta + i)</code> (<code>delta</code> negative). Only a ranged depth is left alone. F's fluid flops (<code>inou/prp/prp2lnast_fluid.cpp</code>
+  <code>emit_fluid_flops</code>): <code>t_q</code> loads under <code>!c1 and c2</code> (not resending, a token pending) and
+  <code>t_shadow</code> under <code>!shadow_valid and c1 and c2</code> (it captures a token the retry turns back), where fflop.v
+  loads them every cycle; the valids are fflop.v's, so only an absent token's payload differs. A's empty registers
+  already carry their write condition as the payload's enable pin (checked: <code>slot1</code> gates the same before and
+  after). (2) Synthesis: the split flops are plain depth-1 flops with an enable, so <code>graph/clock_gate</code>
+  <code>eligible()</code> takes them unchanged (it still skips depth-N flops). Measured with
+  <code>lhd synth --set synth.liberty=asap7</code>: the asap7-rvt-ff Liberty marks every ICG <code>dont_use</code>, so
+  <code>synth.clock_gate</code> resolves to off for it (by design: no usable ICG) and nothing is gated before or after;
+  with a scratch copy whose ICGs are usable: <code>cond_acc</code> 1 gate / 32 bits (HEAD) to 3 gates / 64 bits (the two
+  16-bit payload stages of <code>mul</code>), <code>fbuf</code> 0 to 1 gate / 16 bits (<code>t_q</code>, <code>t_shadow</code>),
+  <code>slot1</code> 0 / 0 at the default <code>clock_gate_min_bits=16</code> and 1 gate / 8 bits at 8, before and after.
+  lhdsuite: rocket/pyrope2 RocketTile and boom4 BoomTile have no multi-stage unit and no fluid, and their emitted
+  Verilog is byte-identical before and after (111 and 1032 files), so their gating is unchanged (RocketTile, with the usable-ICG copy:
+  58 gates over 534 registers, 3227 bits, before and after). (3) Simulation: a payload stage's enable makes it a guarded
+  root of <code>pass/lnast_llvm</code>, and the kernel already publishes every root of one guard under one branch
+  (<code>Cgen_llvm</code> seal groups guarded outputs by guard), so each token stage is one branch; LLVM then sinks the
+  payload's exclusive cone into that branch (checked in the machine code of a 4-stage, 8-lane 64-bit pipe called one
+  cycle in 16: the multiplies run inside the stage-0 branch). That pipe's edge kernel went from 3.84M to 2.37M cycle-counter
+  ticks over 1M cycles (<code>sim.eval_counts</code>; -38%), with more static code (194 to 249 instructions: the guards and
+  the valid chain). No separate block-level idle skip was added: an instance is not a kernel (kernels are per color after
+  flattening), and the existing activity gating already skips a kernel whose inputs did not change, which a stage without
+  a token now gives it (its payload holds instead of shifting). lhdsuite benches (lhd sim, setup + best of 3 runs of
+  <code>lhd_simrt</code>): rocket/pyrope2 500k cycles <code>words:3297 instructions:7651</code> before and after, 143 / 145
+  ms, <code>sum=4760450083537923318</code>; boom4 100k cycles <code>words:23249 instructions:113665</code> before and after,
+  703 / 688 ms, <code>sum=6034797118373429972</code> (noise: identical DUT). (4) The B gap found in G: in a unit with two
+  <code>Clock</code> variables, a <code>.[valid]</code> read of a stage value or call result on a gated <code>Clock</code>
+  (<code>if start { stage[3] t = mul(a, b, clock=g); ov = t.[valid] }</code>) was <code>clock-ambiguous</code>:
+  <code>producer_clock</code> walked the placeholder's early input instead of the value it lands with; it now follows the
+  value. Tests: <code>equiv/cond_acc</code> now compares in full and pairs every register by name
+  (<code>prp-statematch-cond_acc</code> enabled; the golden keeps the pipe instance with its two payload stages and its own
+  valid chain), <code>equiv/stage_payload_split</code> (a caller-side <code>stage[2]</code> under an if, golden with
+  <code>___pipe0_x</code>/<code>x</code> and their enables; LEC, statematch and v2prp2v), <code>sim/stage_payload_enable</code>
+  (caller-side stage, deficit flops of a <code>pipe[1..=3]</code> read at stage 3, a conditionally called multi-stage mod:
+  tokens complete), <code>sim/stage_valid_gated_clock</code> (the gap; valid and payload move only on the gated clock's
+  edges), <code>lhd/tests:lhd_clock_gate_test</code> section 5 (<code>clock_gate_tokens.prp</code>: 4 gates over 58 bits
+  where HEAD infers 2 over 40, mapped netlist proven). Updated goldens: <code>equiv/fbuf.v</code> and
+  <code>equiv/fbuf_attrs.v</code> (their fflop copy gains the two payload enables, marked), <code>equiv/fbuf_noretry.v</code>
+  (<code>t_q</code> loads with the stage-0 commit). Deviations: the golden of <code>cond_acc</code> is hierarchical (the
+  page writes it flat with <code>s1</code>/<code>s2</code>): a flat golden has no counterpart for the pipe's own valid chain,
+  and its activation port is named <code>go</code>, because a Verilog port spelled <code>__valid</code> reads back in the
+  v2prp2v round trip as the activation (a whole-callee clock gate). A's chain case (<code>b = a</code> with
+  <code>a</code> empty: <code>b</code>'s payload still loads when the moved token is a bubble) is not gated by the next
+  valid, since the A goldens drive an empty register's payload unguarded; no payload-cone sinking of our own in the kernel
+  (LLVM does it where the cone is exclusive). Review fixes (same day): an array-sourced, constant or late-path stage
+  is gated as described above (it used to keep shifting); an if/match expression over a conditional call reads the
+  token valid, and an always-active specialization drops the activation's valid chain (both in Semantic cleanups);
+  the equiv harness gained <code>:equiv_impl_grep:</code> / <code>:equiv_impl_grep_not:</code> (a regex over the Verilog
+  emitted for the Pyrope side, plain leg only; <code>inou/prp/tests/prplib.py</code>), because LEC compares outputs and
+  statematch pairs names, so neither sees an enable: <code>equiv/stage_payload_split</code>, <code>equiv/fbuf</code>,
+  <code>equiv/fbuf_attrs</code> and <code>equiv/fbuf_noretry</code> now pin the payload enables. New tests:
+  <code>equiv/stage_payload_timed</code> (array-lane din, constant din, path later than the din; LEC, statematch,
+  enables grepped), <code>sim/stage_payload_lanes</code> (<code>if go[i]</code> over lanes with <code>a[i]</code>, unrolled;
+  reads lane 0's stage register to check it holds), <code>sim/cond_call_if_expr</code>,
+  <code>sim/stage_payload_enable</code> <code>payload_holds</code>, <code>specialize_test</code>
+  <code>AnActivationTiedToOneDropsItsValidChain</code>. A stage inside a rolled loop body still fails the loop's
+  interface time check (<code>tolg-time-error</code> on the carry; unchanged, <code>compile.unroll=true</code> works).</li>
 <li><strong>G — <code>pipe</code> inside <code>fluid</code> (R7), with side task P (generic pipe depth) and the S6 cleanups (2026-11-28).</strong>
   A fluid body calls a pipe through <code>stage[N] r = p(…)</code> (Q10). The desugar
   (<code>inou/prp/prp2lnast_fluid.cpp</code>, <code>pipe_stage</code>, <code>check_pipe_drop</code>,
@@ -478,7 +541,8 @@ valid or a register it owns holds a valid token.</p>
   shadow; <code>is_path_glue_var</code>), <code>lower_unique_merge</code> and <code>merge_sub_views</code>, the
   <code>!guard || cond</code> of asserts, range and index checks and the C invalid-read markers
   (<code>guard_implies</code>) and the commit conditions of <code>collect_reg_store_checks</code>. The merge of an
-  if/match-<em>expression</em> result temp is not glue (Q1). In <code>Time_checker</code> a glue And/Or over fixed cycles
+  if/match-<em>expression</em> result temp is not glue (Q1; since H it is when an arm calls a pipe/mod, see Semantic
+  cleanups). In <code>Time_checker</code> a glue And/Or over fixed cycles
   runs at the latest one instead of reporting a mix, a call's <code>__valid</code> and an <code>fproperty</code>
   <code>guard</code> leave the instance's meet (<code>is_token_control_sink</code>; this removes the old
   <code>late_call</code> time error), and after <code>run()</code> <code>collect_tokens</code> lists every early read
@@ -788,6 +852,35 @@ valid or a register it owns holds a valid token.</p>
 <p>Changes to existing Pyrope semantics made while integrating the fluid rules (owner permission 2026-11-28). Each is
 also in the Pyrope reference and has a test.</p>
 <ul>
+<li><strong>H: the payload of an absent token holds.</strong> A stage register (and a fluid flop's payload) loaded
+  every cycle, so the payload a stage held without a token was whatever its input carried; it now loads only under the
+  token valid at its stage and keeps its old value otherwise. Reading it without a token is the R2 invalid read either
+  way (a don't-care for synthesis). Code that read a result outside its token did see a difference: the one such read
+  the compiler accepted silently, an if-expression over a conditional call (<code>o = if start { mix(a, b) } else { 0
+  }</code>, select left at cycle 0), returned the input of two cycles ago before and a stale payload after; the next
+  entry makes that expression read the token valid, so it now returns the result of the token it started. A golden
+  that exposes the payload of an absent token (the fflop copies of <code>equiv/fbuf</code>) changes. Docs: 06b-instantiation, 06c-pipelining, 06d-fluid.
+  Tests: <code>equiv/stage_payload_split</code>, <code>equiv/cond_acc</code> (statematch), <code>equiv/fbuf</code>,
+  <code>sim/stage_payload_enable</code> (<code>payload_holds</code>).</li>
+<li><strong>H: an if/match expression whose arm calls a pipe or mod is that call's path glue.</strong> B kept every
+  if/match-<em>expression</em> result temp out of the path glue (Q1), so <code>o = if start { mix(a, b) } else { 0 }</code>
+  selected with the current <code>start</code> while <code>if start { o = mix(a, b) } else { o = 0 }</code> selected with
+  <code>start</code> two cycles ago: two spellings of one statement with different results, and the expression read the
+  payload of a token it never started. Q1 names "the if/merge muxes built from a call's path condition" as path glue;
+  an expression whose arm starts a token is such a merge, so it is glue now (<code>lower_if</code> counts the
+  conditional pipe/mod calls its arms lower, <code>token_calls_</code>). A plain if-expression (no call in its arms)
+  keeps its select's cycle as before (<code>equiv/stage_if_glue</code> unchanged). Docs: 06b-instantiation,
+  06c-pipelining. Tests: <code>sim/cond_call_if_expr</code> (if-expression, match-expression and statement form agree).</li>
+<li><strong>H: an unconditional call does not depend on the callee's other callers.</strong> A callee that some call
+  site reaches under a condition has a <code>__valid</code> activation, and its unconditional instances tie it to 1. Its
+  valid chain (the per-stage valid flops of the activation, reset to "no token") still said "no token" for the first
+  cycles after reset, so the same unconditional call behaved differently depending on whether a conditional call of
+  the callee existed elsewhere (a state register at stage k skipped its first k loads), and every always-active
+  instance paid a chain flop plus a payload enable per stage. <code>pass/specialize</code>
+  (<code>fold_activation_chain</code>) now replaces each plain 1-bit flop delaying a <code>__valid</code> that a copy binds
+  to a true constant by its input, so the chain and the enables it drove fold away, as in a callee with no activation.
+  Docs: 06b-instantiation, 06c-pipelining. Tests: <code>pass/specialize:specialize_test</code>
+  (<code>AnActivationTiedToOneDropsItsValidChain</code>).</li>
 <li><strong>F: an untyped register copied from another untyped register keeps the value's width.</strong>
   A register declared without a type (<code>reg r2 = 0</code>) whose value comes from another untyped register read before
   that register's write (<code>c = r1; r1 = a; r2 = c</code>) was truncated to 1 bit: tolg lowered the copy while

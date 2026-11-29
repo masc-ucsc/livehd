@@ -1814,6 +1814,7 @@ sh_test(
         "abc_icg_q.lib",
         "clock_gate_chain.prp",
         "clock_gate_share.v",
+        "clock_gate_tokens.prp",
     ],
 )
 

@@ -1,0 +1,113 @@
+/*
+:name: stage_payload_enable
+:type: simulation
+*/
+// 3f-fluid H: every payload stage loads only under the token valid at that
+// stage, and in-flight tokens still complete. Three shapes: a caller-side
+// `stage[2] x = v` under an if (one depth-2 flop split into two flops enabled
+// by `start` and by its one-bit chain), the deficit flops of a call that lands
+// before its `stage[N]` (a pipe[1..=3] realized at its minimum and read at stage 3:
+// two caller flops on the
+// token valid at stages 1 and 2), and a multi-stage mod reached by a
+// conditional call (its own stage flop takes the call's __valid at its stage).
+// No unit has a reset: the valid chains are power-on empty. The outputs are
+// masked by the token valid, so holding and shifting look the same there; the
+// payload_holds test reads the caller-side stage register `x` itself, which
+// keeps its value on every edge with no token at its stage (stage 2 loads
+// under `start` one cycle earlier).
+pipe[1..=3] inc(a:U8) -> (c:U9) { c = a + 1 }
+
+mod twice(a:U8) -> (o:U9@[2]) {
+  stage[2] t = a + a
+  o = t
+}
+
+pub mod stage_payload_enable(start:Bool, go:Bool, a:U8, b:U8) -> (x2:U9@[2], y3:U9@[3], z2:U9@[2]) {
+  x2 = 0
+  y3 = 0
+  z2 = 0
+  if start {
+    stage[2] x = a + b
+    x2 = x
+    stage[3] y = inc(b)
+    y3 = y
+  }
+  if go {
+    z2 = twice(a)
+  }
+}
+
+test stage_payload_enable.tokens_complete {
+  mut d = stage_payload_enable
+  mut s1 = false
+  mut s2 = false
+  mut s3 = false
+  mut g1 = false
+  mut g2 = false
+  mut x1:U9 = 0
+  mut xx2:U9 = 0
+  mut y1:U9 = 0
+  mut y2:U9 = 0
+  mut yy3:U9 = 0
+  mut z1:U9 = 0
+  mut zz2:U9 = 0
+  mut hits = 0
+  tick 64 {
+    const start = (clock % 5) == 0 or clock == 31 or clock == 32 or clock == 33
+    const go    = (clock % 4) == 1 or clock == 40
+    const a:U8  = 9 + clock
+    const b:U8  = 200 - clock
+    d.start = start
+    d.go    = go
+    d.a     = a
+    d.b     = b
+    s3  = s2
+    yy3 = y2
+    s2  = s1
+    xx2 = x1
+    y2  = y1
+    s1  = start
+    x1  = a + b
+    y1  = b + 1
+    g2  = g1
+    zz2 = z1
+    g1  = go
+    z1  = a + a
+    step
+    const wx:U9 = if s2 { xx2 } else { 0 }
+    const wy:U9 = if s3 { yy3 } else { 0 }
+    const wz:U9 = if g2 { zz2 } else { 0 }
+    assert(d.x2 == wx, "a caller-side stage lands two cycles later under its token")
+    assert(d.y3 == wy, "the deficit stages of a call carry its token")
+    assert(d.z2 == wz, "a conditionally called multi-stage mod completes its token")
+    if s2 or s3 or g2 { hits += 1 }
+  }
+  assert(hits > 20, "tokens flow")
+}
+
+test stage_payload_enable.payload_holds {
+  mut d = stage_payload_enable
+  mut s1 = false
+  mut prev:U9 = 0
+  mut held = 0
+  mut loads = 0
+  tick 64 {
+    const start = (clock % 5) == 0 or clock == 31 or clock == 32
+    d.start = start
+    d.go    = false
+    d.a     = 9 + clock
+    d.b     = 200 - clock
+    step
+    if clock >= 2 {
+      if s1 {
+        loads += 1
+      } else {
+        assert(d.x == prev, "the stage-2 payload holds when no token reaches it")
+        held += 1
+      }
+    }
+    prev = d.x
+    s1   = start
+  }
+  assert(held > 30 and loads > 10, "both kinds of edge were seen")
+}

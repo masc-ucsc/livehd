@@ -1,6 +1,7 @@
 /*
 :name: fbuf_noretry
 :type: equiv
+:equiv_impl_grep: ^if \([^\n]+\) begin\nt_q <=
 */
 // 3f-fluid F (R6): where no retry can reach a fluid stage it is a single
 // register and a valid bit, like a pipe stage (docs 06d "Storage is
@@ -10,6 +11,7 @@
 // (`t_q`, `t_valid`, `total`), the names the fluid flop takes, and
 // prp-statematch-fbuf_noretry pairs every Pyrope register with one of them by
 // name, so a shadow entry the compiler failed to drop fails that target.
+// Subtask H: `t_q` loads only with a token (the :equiv_impl_grep: line).
 pub fluid fbuf_noretry(a:U8) -> (s:U16) {
   reg total:U16 = 0
   fluid stage[1] t = a          // stage 0 writes t

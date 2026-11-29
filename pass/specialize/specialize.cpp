@@ -68,6 +68,47 @@ std::vector<hhds::Node_class> zero_index_shifts(hhds::Graph& graph, hhds::Port_i
   }
   return result;
 }
+
+// 3f-fluid H: a body whose `__valid` activation is tied to a nonzero constant
+// starts a token every cycle, so the valid chain tolg built for it (token_delay:
+// plain 1-bit flops delaying `__valid`, reset to "no token") reads 1 from the
+// first cycle, as in a callee with no activation port at all (an unconditional
+// call means the same whether or not the callee is also called conditionally
+// elsewhere). Each such chain flop is replaced by its input before the
+// constant goes in, so the stage enables and the chain itself fold away. Only a
+// direct delay: a chain flop with a clear mux, an enable or a wider q stays.
+void fold_activation_chain(hhds::Graph& graph, std::string_view port_name, const Dlop& value) {
+  if (port_name != "__valid" || value.has_unknowns() || !value.is_known_true()) {
+    return;
+  }
+  const auto input = graph.get_input_pin(port_name);
+  if (input.is_invalid()) {
+    return;
+  }
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (const auto& edge : gu::Edge_vec(input.out_edges().begin(), input.out_edges().end())) {
+      auto flop = edge.sink.get_master_node();
+      if (gu::type_op_of(flop) != Ntype_op::Flop
+          || Ntype::get_sink_name(Ntype_op::Flop, static_cast<int>(edge.sink.get_port_id())) != "din"
+          || !gu::get_driver_of_sink_name(flop, "enable").is_invalid()
+          || !gu::get_driver_of_sink_name(flop, "pipe_min").is_invalid()) {
+        continue;
+      }
+      const auto q = flop.get_driver_pin(0);
+      if (q.is_invalid() || gu::bits_of(q) != 1) {
+        continue;
+      }
+      for (const auto& reader : gu::Edge_vec(q.out_edges().begin(), q.out_edges().end())) {
+        reader.sink.del_sink(q);
+        reader.sink.connect_driver(input);
+      }
+      flop.del_node();
+      changed = true;
+      break;  // the input's readers changed: scan them again
+    }
+  }
+}
 }  // namespace
 
 namespace {
@@ -462,6 +503,7 @@ int specialize_per_binding(std::vector<std::shared_ptr<hhds::Graph>>& graphs, co
               const auto constant = gu::create_const(*specialized, gu::const_of(value));
               for (const auto& port : io->get_input_pin_decls()) {
                 if (port.port_id == pid) {
+                  fold_activation_chain(*specialized, port.name, gu::const_of(value));
                   const auto input   = specialized->get_input_pin(port.name);
                   const auto readers = gu::Edge_vec(input.out_edges().begin(), input.out_edges().end());
                   for (const auto& edge : readers) {
@@ -840,6 +882,7 @@ void apply_context(hhds::Graph& g, const Context& ctx) {
       if (port.port_id != pid) {
         continue;
       }
+      fold_activation_chain(g, port.name, value);
       const auto constant = gu::create_const(g, value);
       const auto input    = g.get_input_pin(port.name);
       const auto readers  = gu::Edge_vec(input.out_edges().begin(), input.out_edges().end());

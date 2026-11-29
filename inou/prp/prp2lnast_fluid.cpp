@@ -2611,10 +2611,22 @@ private:
         tail_.push_back(synth(std::format("const ___ffc1_{} = {} and {}", m, fv(m), qret), code_));
         tail_.push_back(synth(std::format("const ___ffc2_{} = {} or {}", m, dinv, fsv(m)), code_));
         tail_.push_back(synth(std::format("const ___ffse{} = !{}", m, fsv(m)), code_));
+        // Subtask H: each payload register loads only when it will hold a
+        // token next cycle (fflop.v loads it every cycle it is not resending):
+        // the main entry when it is not resending and a token is pending
+        // (c2), the shadow when it captures a token the retry turns back
+        // (c1 and c2 while it is empty). Their valids are fflop.v's.
         writes.push_back(
-            synth(std::format("if !___ffc1_{} {{\n{} = if ___ffse{} {{ ___ffi{} }} else {{ ___ffsqv{} }}\n}}", m, fq(m), m, m, m),
+            synth(std::format("if !___ffc1_{} and ___ffc2_{} {{\n{} = if ___ffse{} {{ ___ffi{} }} else {{ ___ffsqv{} }}\n}}",
+                              m,
+                              m,
+                              fq(m),
+                              m,
+                              m,
+                              m),
                   code_));
-        writes.push_back(synth(std::format("if ___ffse{} {{\n{} = ___ffi{}\n}}", m, fsq(m), m), code_));
+        writes.push_back(
+            synth(std::format("if ___ffse{} and ___ffc1_{} and ___ffc2_{} {{\n{} = ___ffi{}\n}}", m, m, m, fsq(m), m), code_));
         writes.push_back(synth(std::format("{} = ___ffc1_{} and ___ffc2_{}", fsv(m), m, m), code_));
         writes.push_back(synth(std::format("{} = ___ffc1_{} or ___ffc2_{}", fv(m), m, m), code_));
       }
