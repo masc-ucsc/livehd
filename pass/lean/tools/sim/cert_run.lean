@@ -8,7 +8,8 @@ cert_run <cert> [bind:<file>] [stim:<file>] [edges:all|edges:third|edges:file:<p
          [max:<cycles>] [stop:<output>=<value>]
          [trace:<dir>] [vcd:<file>] [lockstep:<route>]
          [ckpt-at:<cycle>:<file>] [ckpt-out:<file>] [compact:<cycles>]
-         [inc:off|inc:scan] [mem:fun] [share:off] [loop:full] [ir:raw] [moore:off]
+         [inc:off|inc:scan] [mem:fun] [share:off] [loop:full] [fpmem:auto|tree|chain]
+         [ir:raw] [moore:off]
 ```
 
 A run steps the design cycle by cycle on a proved simulator (`route:ir`, the default; `vc`;
@@ -57,8 +58,10 @@ documents every option; in short:
   optimized and event-driven with its memories as tables, fp with shared tails. `inc:off` runs
   vc's full step every cycle (this driver's earlier vc step), `inc:scan` and `mem:fun` its other
   modes, `share:off` fp without shared tails, `loop:full` fp's earlier step (the whole state converted
-  every cycle; by default fp keeps its encoded state, `Run/FpEngine`), `ir:raw` the unstaged direct
-  step. Each cycle uses
+  every cycle; by default fp keeps its encoded state, `Run/FpEngine`), `fpmem:tree` and
+  `fpmem:chain` fp's memory images as balanced trees or as chains (`fpmem:auto`, the default, picks
+  by the static screen, and the line `fp memory images: ...` says which and why), `ir:raw`
+  the unstaged direct step. Each cycle uses
   the engine's state once (`cycleStep`: vc peeks with the guess, then takes one step), and the
   loop is a recursive function, so vc's environment and tables are updated in place.
 * A run with a bus checks the design once for MOORE outputs (`Compiler/Moore`'s `isMoore`: no
@@ -89,7 +92,8 @@ def usage : String :=
   "       [route:ir|vc|ref|fp] [opt:off] [init:reset|init:zero] [ckpt-in:<file>]\n" ++
   "       [load:<image>[@<addr>][:mem<k>]] [vaddr] [word:<bytes>] [max:<cycles>] [stop:<output>=<value>]\n" ++
   "       [trace:<dir>] [vcd:<file>] [lockstep:<route>] [ckpt-at:<cycle>:<file>] [ckpt-out:<file>]\n" ++
-  "       [compact:<cycles>] [inc:off|inc:scan] [mem:fun] [share:off] [loop:full] [ir:raw] [moore:off]"
+  "       [compact:<cycles>] [inc:off|inc:scan] [mem:fun] [share:off] [loop:full]\n" ++
+  "       [fpmem:auto|tree|chain] [ir:raw] [moore:off]"
 
 structure Opts where
   bind     : Option String := none
@@ -113,7 +117,7 @@ structure Opts where
   /-- `knobs.compact` is `none`: the period above is automatic -/
   compactAuto : Bool := true
   /-- the route and its knobs (`route:`, `opt:off`, `inc:`, `mem:`, `share:`, `loop:full`, `ir:raw`,
-  `moore:off`, `compact:`), read by `Knobs.apply?` as `cert_trace` reads them; the default route
+  `moore:off`, `fpmem:`, `compact:`), read by `Knobs.apply?` as `cert_trace` reads them; the default route
   is `ir` -/
   knobs    : Knobs := { route := .ir }
 
@@ -155,7 +159,7 @@ def parseOpts (args : List String) : Except String Opts := do
       match o.knobs.apply? a with
       | some (.ok k) => o := { o with knobs := k }
       | _ => throw s!"bad {a}"
-    else if ["route:", "opt:", "inc:", "mem:", "share:", "loop:", "ir:", "moore:"].any (fun (p : String) => a.startsWith p) then
+    else if ["route:", "opt:", "inc:", "mem:", "share:", "loop:", "ir:", "moore:", "fpmem:"].any (fun (p : String) => a.startsWith p) then
       match o.knobs.apply? a with
       | some (.ok k) => o := { o with knobs := k }
       | some (.error e) => throw e
@@ -454,6 +458,9 @@ def main (args : List String) : IO UInt32 := do
     match EngineSelector D o.runKnobs with
     | .error e => IO.eprintln e.message; say "RESULT: refused"; return 3
     | .ok b =>
+      -- fp's note: its memory images, trees or chains, and why (`fpMemChoice`)
+      if o.runKnobs.route matches .fp then
+        for n in b.notes do say n
       -- Moore outputs: checked only for a run with a bus (without one the inputs are the guess)
       if bind.buses.isEmpty then runFrom o D io bind stim edges b.engine false none
       else if !o.knobs.moore then runFrom o D io bind stim edges b.engine false (some "moore: off (moore:off)")

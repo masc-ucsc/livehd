@@ -101,6 +101,7 @@ import LeanSemanticPrimitives.Compiler.RunAdmission   -- C3 edges / C4 reset pol
 import LeanSemanticPrimitives.Compiler.DirectSemantics -- the reference step, computed in one dense pass
 import HDLProof.Run.Stim   -- the stim v1 and edges v1 readers every trace driver uses
 import HDLProof.Run.Kit    -- the start-checkpoint loader every trace driver uses
+import HDLProof.Run.Engine -- the knobs' `fpmem:` words and fp's memory-image rule (`fpMemChoice`)
 
 open Compiler Projection Projection.Hw Projection.HwMem Projection.MemProjection
 open Projection.Runner
@@ -391,7 +392,7 @@ NOT caller-supplied contents)"
 
 /-- An internally generated table at the declared geometry (word `k` holds `k + 1`). -/
 def rampImg (aw dw : Nat) : MemImg :=
-  ⟨(List.range (2 ^ aw)).map (fun k => mk_bv dw (Int.ofNat k + 1)), mk_bv dw 0⟩
+  ⟨(List.range (2 ^ aw)).map (fun k => mk_bv dw (Int.ofNat k + 1)), mk_bv dw 0, false⟩
 
 def rampStateOf (D : DesignCert) : StateM :=
   { flops := initFlopsOf D
@@ -489,6 +490,9 @@ structure Cfg where
   its list tails shared (`Projection/ShareTails`), and the one as specialized when that one gives
   no value: the step is `runMemSim` itself (`ShareTails.runMemSimS_eq`, `stepEnc_eq`). -/
   share : Bool := true
+  /-- `fpmem:auto|tree|chain` (`Run/Engine`'s knob, `fpMemChoice`): the state's memory images as
+  balanced trees or as chains; `auto` by the static screen. -/
+  fpMem : HDLProof.Run.FpMem := .auto
 
 /-- The clocks that fire on cycle `k`: an `edges v1` file's row (a cycle it does not list fires
 every clock, `Run/Stim.edgesAt`), else the mode's schedule. -/
@@ -675,6 +679,9 @@ arity {R.funs.map FunDef.arity}, checker bound {sim.bound}"
         else
           say "  tails shared: off (share:off)"
       -- the supplied or synthetic state, and the policy gate on it
+      -- the memory images: trees or chains (`fpmem:`, `Run/FpEngine.fpMemChoice`)
+      let (memTree, memNote) := HDLProof.Run.fpMemChoice D cfg.fpMem
+      say s!"  {memNote}"
       say s!"  init: {cfg.init.label}"
       say s!"  state provenance: {stateProv}"
       say s!"  state shape: {st0.flops.size} flop value(s), {st0.mems.size} image(s)"
@@ -726,7 +733,10 @@ effEn {ws.effEn} origEn {ws.origEn} mask {ws.mask} pred {ws.pred} phaseSrc {ws.p
 did not step or was refused"
       (← IO.getStdout).flush
       let t5 ← IO.monoMsNow
-      let mut st := st0
+      -- with trees, the run starts from the same state with its images as trees: the encoded
+      -- loop builds them after the whole-table check (`fpEncLoadVal`, `StateM.toTrees?`), the
+      -- comparing loop encodes them (`StateM.withTrees`); either way the state denotes `st0`
+      let mut st := if memTree then st0.withTrees else st0
       let mut tags : List String := []
       let mut outs : List (Array BV) := []
       let mut flops : List (Array BV) := []
@@ -743,7 +753,7 @@ did not step or was refused"
         -- * the state check runs once: every route's `runMemSim…_correct` gives `stateFullOKB` of
         --   the state it returns, so the check is its input, flop-bound and edge half
         --   (`runtimeFullOKB_after`), which depends only on sizes and is computed once per sizes.
-        let mut sv := StateM.encStateM st
+        let mut sv := HDLProof.Run.fpEncLoadVal memTree st0
         let mut stKnown := true
         let mut stateOK := false
         let mut fl : Array BV := st.flops
@@ -979,7 +989,9 @@ edges: auto (default: third on one clock, indep on more) | third (cert_trace's e
 checkpoints: ckpt-at:<cycle>:<file> (repeatable) ckpt-out:<file>\n  \
 loop:full: every cycle through runMemSim with the full state check (the default loop keeps the state \
 encoded and checks the state once; compare and trace use the full loop)\n  \
-share:off: run the residual as specialized (by default its list tails are shared, Projection/ShareTails)"
+share:off: run the residual as specialized (by default its list tails are shared, Projection/ShareTails)\n  \
+fpmem:auto|tree|chain: the state's memory images as balanced trees or as chains (Run/Engine's knob; \
+auto, the default, takes trees when the RAM words checked per cycle are at least 10 per node)"
 
 /-- An edge word: `edges:third` (`cert_trace`'s word for `edgeSchedule`, every clock quiet on
 cycles k % 3 = 2; RunnerSupport calls it `EdgeMode.all`), and this driver's own `edges:indep`
@@ -1046,11 +1058,19 @@ def parseCfg (rest : List String) : Except String Cfg := do
           | some k => ckptAt := ckptAt ++ [(k, ":".intercalate q)]
           | none => .error s!"ckpt-at: {repr k} is not a number"
         | _ => .error s!"ckpt-at expects <cycle>:<file>, got {repr t}"
+    -- `fpmem:` words, read by the knobs' own parser (`Run/Engine`'s `Knobs.apply?`)
+    let mut fpMem : HDLProof.Run.FpMem := .auto
+    for t in tl do
+      if t.startsWith "fpmem:" then
+        match ({} : HDLProof.Run.Knobs).apply? t with
+        | some (.ok k) => fpMem := k.fpMem
+        | some (.error e) => .error e
+        | none => pure ()
     let cfg : Cfg :=
       { stepFuel := sf, workFuel := wf, cycles := cyc, init := im, compare := cmp,
         stimProv := prov, supportOnly := sup, trace := tr, plainWrite := pw, edgeMode := em,
         route := route, outputs := op, autoStep := autoStep, autoWork := autoWork,
-        fullLoop := tl.contains "loop:full", share := !(tl.contains "share:off") }
+        fullLoop := tl.contains "loop:full", share := !(tl.contains "share:off"), fpMem := fpMem }
     .ok { cfg with ckptAt := ckptAt, ckptOut := ckptOut, edgeFile := edgeFile }
   | _ => .error usage
 
@@ -1063,10 +1083,10 @@ def selftest : IO UInt32 := do
   let dw := 8
   let aw := 2
   let words := (List.range (2 ^ aw)).map (fun k => mk_bv dw (Int.ofNat k))
-  let good : MemImg := ⟨words, mk_bv dw 0⟩
-  let dfltOnly : MemImg := ⟨words, mk_bv dw 7⟩          -- EVERY word equal, default differs
-  let shortOne : MemImg := ⟨words.take 2, mk_bv dw 0⟩   -- right words, wrong length
-  let oneWord : MemImg := ⟨words.set 1 (mk_bv dw 99), mk_bv dw 0⟩
+  let good : MemImg := ⟨words, mk_bv dw 0, false⟩
+  let dfltOnly : MemImg := ⟨words, mk_bv dw 7, false⟩         -- EVERY word equal, default differs
+  let shortOne : MemImg := ⟨words.take 2, mk_bv dw 0, false⟩  -- right words, wrong length
+  let oneWord : MemImg := ⟨words.set 1 (mk_bv dw 99), mk_bv dw 0, false⟩
   let ref : Int → BV := good.denote
   let mut ok := true
   let check (name : String) (got want : Bool) : IO Bool := do

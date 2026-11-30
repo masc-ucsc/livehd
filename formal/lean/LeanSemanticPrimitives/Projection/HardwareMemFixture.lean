@@ -264,7 +264,7 @@ theorem fullStep (i : RuntimeInput) (hi : i.size = 5)
 
 /-- Word `k` holds `k + 1`, so a write visibly changes something. -/
 def initTable : MemImg :=
-  ⟨(List.range 32).map (fun k => mk_bv 32 (Int.ofNat k + 1)), mk_bv 32 0⟩
+  ⟨(List.range 32).map (fun k => mk_bv 32 (Int.ofNat k + 1)), mk_bv 32 0, false⟩
 
 def fullState : StateM := { flops := #[mk_bv 32 0, mk_bv 32 0], mems := #[initTable] }
 
@@ -314,7 +314,7 @@ near misses do not. -/
 #guard runtimeOKB fullDesign #[mk_bv 5 20, mk_bv 32 0xFFFFFFFF, mk_bv 1 1,
                                mk_bv 1 1, mk_bv 1 0]
          { flops := #[mk_bv 32 0, mk_bv 32 0]
-         , mems := #[⟨(List.range 32).map (fun k => mk_bv 7 (Int.ofNat k)), mk_bv 32 0⟩] }
+         , mems := #[⟨(List.range 32).map (fun k => mk_bv 7 (Int.ofNat k)), mk_bv 32 0, false⟩] }
          #[true, true] == false
 
 /-- **Two steps at the strengthened shape.**  Only the SECOND step's input and

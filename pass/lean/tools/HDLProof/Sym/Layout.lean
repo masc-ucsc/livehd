@@ -138,7 +138,9 @@ theorem imgVals_length (m : MemImg) : (imgVals m).length = m.words.length + 1 :=
 
 theorem imgVar_rel {σ : Asg} {aw dw k : Nat} {m : MemImg}
     (hlen : m.words.length = 2 ^ aw) (hws : ∀ x ∈ m.words, x.width = dw) (hd : m.dflt.width = dw)
+    (ht : m.tree = false)
     (h : AgreeAt σ k (imgVals m)) : SRel σ (imgVar aw dw k) (MemImg.encMemImg m) := by
+  rw [MemImg.encMemImg_chain ht]
   unfold imgVals at h
   rw [AgreeAt_append, AgreeAt_cons] at h
   obtain ⟨hw, hdv, -⟩ := h
@@ -159,12 +161,13 @@ structure Shape where
   mds : List (Nat × Nat)
   deriving BEq, DecidableEq, Repr
 
-/-- A concrete state of exactly this shape. -/
+/-- A concrete state of exactly this shape, its memory images chains (the symbolic routes run on
+chains: `MemImg.tree` is the fp engine's `fpmem:tree` only). -/
 def StMatches (L : Shape) (st : StateM) : Prop :=
   st.flops.toList.map BV.width = L.fws ∧
   st.mems.size = L.mds.length ∧
   ∀ (j : Nat) (m : MemImg) (aw dw : Nat), st.mems[j]? = some m → L.mds[j]? = some (aw, dw) →
-    m.words.length = 2 ^ aw ∧ (∀ x ∈ m.words, x.width = dw) ∧ m.dflt.width = dw
+    m.words.length = 2 ^ aw ∧ (∀ x ∈ m.words, x.width = dw) ∧ m.dflt.width = dw ∧ m.tree = false
 
 def imgsVar : List (Nat × Nat) → Nat → List SVal
   | [], _ => []
@@ -180,14 +183,15 @@ theorem imgsVar_rel {σ : Asg} :
     ∀ (mds : List (Nat × Nat)) (ms : List MemImg) (k : Nat),
       ms.length = mds.length →
       (∀ (j : Nat) (m : MemImg) (aw dw : Nat), ms[j]? = some m → mds[j]? = some (aw, dw) →
-        m.words.length = 2 ^ aw ∧ (∀ x ∈ m.words, x.width = dw) ∧ m.dflt.width = dw) →
+        m.words.length = 2 ^ aw ∧ (∀ x ∈ m.words, x.width = dw) ∧ m.dflt.width = dw ∧
+          m.tree = false) →
       AgreeAt σ k (ms.flatMap imgVals) →
       SRelLF σ MemImg.encMemImg (imgsVar mds k) ms
   | [], [], _, _, _, _ => .nil
   | (aw, dw) :: mds, m :: ms, k, hl, hs, ha => by
       rw [List.flatMap_cons, AgreeAt_append] at ha
-      obtain ⟨h1, h2, h3⟩ := hs 0 m aw dw rfl rfl
-      refine .cons (imgVar_rel h1 h2 h3 ha.1) ?_
+      obtain ⟨h1, h2, h3, h4⟩ := hs 0 m aw dw rfl rfl
+      refine .cons (imgVar_rel h1 h2 h3 h4 ha.1) ?_
       have e : k + (imgVals m).length = k + 2 ^ aw + 1 := by rw [imgVals_length, h1]; omega
       rw [e] at ha
       exact imgsVar_rel mds ms _ (by simpa using hl)

@@ -58,6 +58,7 @@ before maps onto a knob, and every combination they could run is still built:
 | `mem:fun`   | `vcMem := .func` (memories as functions)    | cert_run, cert_trace              |
 | `share:off` | `fpShare := false`                          | cert_run, dcert2_memroute         |
 | `loop:full` | `fpLoopFull := true` (convert every step)   | cert_run, dcert2_memroute         |
+| `fpmem:M`   | `fpMem := .auto`, `.tree` or `.chain` (fp's memory images; `auto` by the static screen) | cert_run, cert_trace, dcert2_memroute |
 | `ir:raw`    | `irStaged := false` (`directStepRaw`)       | cert_run (the judge's step)       |
 | `compact:K` | `compact := some K` (`0`: off)              | cert_run, cert_trace, TV, legacy  |
 | `moore:off` | `moore := false` (a closed loop's Mealy check on every design) | cert_run (closed loop only) |
@@ -77,7 +78,10 @@ The engines and what proves them:
   `interpretDesign`'s and its state agrees below every memory's depth (a step is exact; a load goes
   through a checkpoint). OLDER, SLOWER with `loop:full`: the runtime-state step (`fpStep`), which
   converts the whole state to the residual's and back every step; `fpStep_agree`. Both with shared
-  tails unless `fpShare := false`.
+  tails unless `fpShare := false`. `fpEncEngine`'s memory images are cons chains or balanced trees
+  (`fpMem`: `fpmem:chain`, `fpmem:tree`, or `fpmem:auto`, the default, which takes trees when the
+  RAM words today's whole-table check visits per cycle are at least 10 per certificate node,
+  `fpMemChoice`); one note says which and why. `loop:full` keeps chains.
 
 `SelectedEngine.mooreEngine b p` is the engine a closed loop runs on a Moore design (`Run/Loop`,
 `Compiler/Moore`): the engine, with `moorePeek` as its peek when it has none of its own, so each
@@ -134,6 +138,8 @@ structure Knobs where
   `Run/Loop`); `false` (`moore:off`): it checks the outputs again with the final inputs, as for
   any design -/
   moore    : Bool := true
+  /-- how fp's encoded engine keeps its memory images (`fpmem:auto|tree|chain`, `fpMemChoice`) -/
+  fpMem    : FpMem := .auto
 deriving Inhabited, Repr
 
 /-- Apply one option to the knobs: `none` when the option is not a knob (the driver's own),
@@ -148,6 +154,12 @@ def Knobs.apply? (k : Knobs) (opt : String) : Option (Except String Knobs) :=
     some <| match (drop "compact:").toNat? with
       | some n => .ok { k with compact := some n }
       | none => .error s!"compact: {repr opt} is not a number of cycles"
+  else if opt.startsWith "fpmem:" then
+    some <| match drop "fpmem:" with
+      | "auto" => .ok { k with fpMem := .auto }
+      | "tree" => .ok { k with fpMem := .tree }
+      | "chain" => .ok { k with fpMem := .chain }
+      | _ => .error s!"unknown fp memory mode {opt} (fpmem:auto, fpmem:tree or fpmem:chain)"
   else
     match opt with
     | "opt:off" => some (.ok { k with vcOpt := false, fpShare := false })
@@ -254,9 +266,13 @@ def EngineSelector (D : DesignCert) (k : Knobs) : Except SelectError SelectedEng
         | some sim =>
           let sh := if k.fpShare then Projection.ShareTails.shareSim sim else none
           if k.fpLoopFull then
-            .ok ⟨_, Engine.ofStep "fp" (fpStep D ⟨sim, sh⟩), #[], true, some (fpFullMoorePeek D)⟩
-          else .ok ⟨_, fpEncEngine D sim sh, #[], true,
-            some fun p => fpEncMoorePeek D p (Thunk.mk fun _ => fpEncSizes D)⟩
+            .ok ⟨_, Engine.ofStep "fp" (fpStep D ⟨sim, sh⟩),
+              #["fp memory images: chains (loop:full converts the whole state every step)"], true,
+              some (fpFullMoorePeek D)⟩
+          else
+            let c := fpMemChoice D k.fpMem
+            .ok ⟨_, fpEncEngine D sim sh c.1, #[c.2], true,
+              some fun p => fpEncMoorePeek D p (Thunk.mk fun _ => fpEncSizes D)⟩
 
 /-- Run `cont` on the engine `knobs` name for `D`; the build's refusal otherwise. -/
 def withSelectedEngine {α : Type} (D : DesignCert) (k : Knobs)
@@ -417,7 +433,7 @@ theorem vcEngineOf_moorePeek (D : DesignCert) (k : Knobs) (R : ResidualProgram) 
   unfold vcEngineOf
   generalize (k.vcInc != .off && ResidualInc.wellOrdered R) = c
   cases k with
-  | mk route vcOpt vcInc vcMem irStaged fpShare fpLoopFull compact moore =>
+  | mk route vcOpt vcInc vcMem irStaged fpShare fpLoopFull compact moore fpMem =>
     cases c <;> cases vcInc <;> cases vcMem <;> rfl
 
 /-- A Moore loop on vc runs the engine `EngineSelector_vc_sound` is about. -/

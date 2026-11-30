@@ -102,9 +102,78 @@ def valAllBV : Val → Bool
   | .cons a rest => (asBV a).isSome && valAllBV rest
   | _            => false
 
+/-! ## Memory images as balanced trees
+
+An image can also be a TREE: `.ctor memTreeTag [t, dv, int n, int h]`. Its `n` words sit at the
+leaves of a binary tree `t` of height `h` (`MemTree.height n`, the least `h` with `n ≤ 2 ^ h`);
+`dv` is the default word. An inner node is `cons l r`. Word `x` sits at the path of `x`'s bits
+from bit 0 up: a clear bit goes to `l`, a set bit to `r`. A subtree that holds no word is one
+leaf, the default. A read or a write walks `h` levels, where a chain costs the whole table.
+
+`MemImage` builds trees (`encMemImg` of an image with `tree := true`; the fp engine's knob
+`fpmem:tree`), proves that the three primitives give a chain's answers on them, and proves that
+a tree the codec or a write builds holds only bit vectors. The whole-table check moves to where
+a tree is built (`MemTree.ofChain?`, which refuses a chain with a non-`BV` word). -/
+
+/-- Constructor tag of a tree image (`MemImage`'s `encMemImg` with `tree := true`). -/
+def memTreeTag : Nat := 127
+
+namespace MemTree
+
+/-- The height of a tree that holds `n` words: the least `h` with `n ≤ 2 ^ h`. -/
+def height (n : Nat) : Nat := if n ≤ 1 then 0 else (n - 1).log2 + 1
+
+/-- The leaf at word `x` of a tree of height `h`: bit 0 of `x` picks the subtree, and the walk
+goes on with `x / 2`. A leaf met early (a subtree with no words) is the answer. -/
+def get : Val → Nat → Nat → Val
+  | t, _, 0 => t
+  | .cons l r, x, h + 1 => if x % 2 = 0 then get l (x / 2) h else get r (x / 2) h
+  | t, _, _ + 1 => t
+
+/-- The tree with the leaf at word `x` replaced by `v`: the path to it is copied, the rest
+shared. -/
+def set : Val → Nat → Val → Nat → Val
+  | _, _, v, 0 => v
+  | .cons l r, x, v, h + 1 =>
+    if x % 2 = 0 then .cons (set l (x / 2) v h) r else .cons l (set r (x / 2) v h)
+  | t, _, _, _ + 1 => t
+
+/-- The tree of height `h` whose word `k` is `g k` (`none` past the last word; `pad` at a leaf
+with no word, and as the whole of a subtree with none). The specification; `bldA` is the
+same tree from an array. -/
+def bld (g : Nat → Option Val) (pad : Val) : Nat → Val
+  | 0 => (g 0).getD pad
+  | h + 1 =>
+    match g 0 with
+    | none => pad
+    | some _ => .cons (bld (fun k => g (2 * k)) pad h) (bld (fun k => g (2 * k + 1)) pad h)
+
+/-- `bld` from an array: word `k` of the subtree at `s` with stride `st` is `a[s + st * k]`
+(`bldA_eq`). Each word is visited once. -/
+def bldA (a : Array Val) (pad : Val) (s st : Nat) : Nat → Val
+  | 0 => a.getD s pad
+  | h + 1 =>
+    if s < a.size then .cons (bldA a pad s (2 * st) h) (bldA a pad (s + st) (2 * st) h) else pad
+
+end MemTree
+
+/-- The read on a tree image (`valMemRead`'s tree case): the default word must be a `BV`; an
+enabled read in range walks to its word, which must be a `BV`; out of range it is the default;
+a disabled read is zero. -/
+def memTreeRead (w : Nat) (tr dv : Val) (n h : Int) (av env : BV) : Option BV :=
+  match asBV dv with
+  | none => none
+  | some d =>
+    if bv_nonzero env then
+      if 0 ≤ bv_uint av ∧ bv_uint av < n then
+        (asBV (MemTree.get tr (bv_uint av).toNat h.toNat)).map (bv_resize w)
+      else some (bv_resize w d)
+    else some (mk_bv w 0)
+
 /-- The read, on an encoded image.  `none` is a genuine malformed-operand
 answer: a wrong tag, a wrong field count, a non-`BV` where one is required, or a
-word chain that is not entirely `BV`s. -/
+word chain that is not entirely `BV`s. A tree image (`memTreeTag`) is read by
+`memTreeRead`. -/
 def valMemRead (w : Nat) (img a en : Val) : Option BV :=
   match img, asBV a, asBV en with
   | .ctor t [ws, dv], some av, some env =>
@@ -112,6 +181,8 @@ def valMemRead (w : Nat) (img a en : Val) : Option BV :=
         (asBV dv).map (fun d =>
           if bv_nonzero env then bv_resize w (valMemWalk ws d (bv_uint av)) else mk_bv w 0)
       else none
+  | .ctor t [tr, dv, .int n, .int h], some av, some env =>
+      if t = memTreeTag then memTreeRead w tr dv n h av env else none
   | _, _, _ => none
 
 /-- Length of an encoded word chain. -/
@@ -131,6 +202,36 @@ unchanged; the caller refuses that case for an enabled write. -/
 def valMemSet : Val → Int → BV → Val
   | .cons a rest, x, v => if x = 0 then .cons (ofBV v) rest else .cons a (valMemSet rest (x - 1) v)
   | other,        _, _ => other
+
+/-- The plain write on a tree image (`valMemWrite`'s tree case): the default word must be a `BV`;
+an enabled write in range replaces its word (one path copied); an enabled write out of range is
+refused; a disabled write returns the image itself. -/
+def memTreeWrite (img tr dv : Val) (n h : Int) (av dval enval : BV) : Option Val :=
+  match asBV dv with
+  | none => none
+  | some _ =>
+    if bv_nonzero enval then
+      if 0 ≤ bv_uint av ∧ bv_uint av < n then
+        some (.ctor memTreeTag
+          [MemTree.set tr (bv_uint av).toNat (ofBV dval) h.toNat, dv, .int n, .int h])
+      else none
+    else some img
+
+/-- The byte-enabled write on a tree image (`valMemWriteBE`'s tree case): as `memTreeWrite`, the
+masked word computed against the word at the address, which must be a `BV`. -/
+def memTreeWriteBE (w : Nat) (img tr dv : Val) (n h : Int) (av dval bval : BV) (bw : Nat) :
+    Option Val :=
+  match asBV dv with
+  | none => none
+  | some _ =>
+    if bv_nonzero bval then
+      if 0 ≤ bv_uint av ∧ bv_uint av < n then
+        (asBV (MemTree.get tr (bv_uint av).toNat h.toNat)).map fun old =>
+          .ctor memTreeTag
+            [MemTree.set tr (bv_uint av).toNat (ofBV (cert_masked_update w old dval bval bw))
+               h.toNat, dv, .int n, .int h]
+      else none
+    else some img
 
 /-- The PLAIN write, on an encoded image.
 
@@ -157,6 +258,8 @@ def valMemWrite (img a d en : Val) : Option Val :=
              else none)
           else some img
       else none
+  | .ctor t [tr, dv, .int n, .int h], some av, some dval, some enval =>
+      if t = memTreeTag then memTreeWrite img tr dv n h av dval enval else none
   | _, _, _, _ => none
 
 /-- The byte-enabled write, on an encoded image.
@@ -184,6 +287,8 @@ def valMemWriteBE (w : Nat) (img a d bev : Val) (bw : Nat) : Option Val :=
              else none)
           else some img
       else none
+  | .ctor t [tr, dv, .int n, .int h], some av, some dval, some bval =>
+      if t = memTreeTag then memTreeWriteBE w img tr dv n h av dval bval bw else none
   | _, _, _, _ => none
 
 /-! ## Primitive evaluation

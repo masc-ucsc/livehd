@@ -211,7 +211,8 @@ theorem memAt_sound (ms : List MemImg) (x : Int) {σ : SEnv} {eml ei : SExp}
             (if (0:Int) ≤ x then ([] : List MemImg)[x.toNat]?.getD Hardware.absentImg
              else Hardware.absentImg))
           = Val.ctor memImgTag [.nil, ofBV (mk_bv 0 0)] := by
-        simp [MemImg.encMemImg, Hardware.absentImg, encListG, MemImg.tagMemImg, memImgTag]
+        simp [MemImg.encMemImg, MemImg.encChain, Hardware.absentImg, encListG, MemImg.tagMemImg,
+          memImgTag]
       rw [hv]
       exact SEval.mk (.cons .lit (.cons (SEval_prim2 .lit .lit rfl) .nil))
   | cons a rest ih =>
@@ -300,7 +301,7 @@ theorem srcValM_memConst (aw dw : Nat) (contents : Array Int) {σ : SEnv}
   have hv : MemImg.encMemImg (MemImg.ofMemConst dw contents)
       = Val.ctor memImgTag
           [encListG ofBV (contents.toList.map (mk_bv dw)), ofBV (mk_bv dw 0)] := by
-    simp [MemImg.encMemImg, MemImg.ofMemConst, MemImg.tagMemImg, memImgTag]
+    simp [MemImg.encMemImg, MemImg.encChain, MemImg.ofMemConst, MemImg.tagMemImg, memImgTag]
   rw [hv]
   refine SEval.mk (.cons ?_ (.cons (SEval_prim2 (.ref rfl) .lit rfl) .nil))
   exact romWords_sound contents.toList dw (.ref rfl) (.ref rfl)

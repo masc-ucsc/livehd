@@ -618,9 +618,9 @@ theorem twoMemDesign_arity :
 /-- Two distinct initialised tables, so a commit on one domain is visibly
 different from a commit on the other. -/
 def imgA : MemImg :=
-  ⟨(List.range 32).map (fun k => mk_bv 32 (Int.ofNat k + 1)), mk_bv 32 0⟩
+  ⟨(List.range 32).map (fun k => mk_bv 32 (Int.ofNat k + 1)), mk_bv 32 0, false⟩
 def imgB : MemImg :=
-  ⟨(List.range 32).map (fun k => mk_bv 32 (Int.ofNat k + 100)), mk_bv 32 0⟩
+  ⟨(List.range 32).map (fun k => mk_bv 32 (Int.ofNat k + 100)), mk_bv 32 0, false⟩
 
 def twoMemState : StateM := { flops := #[], mems := #[imgA, imgB] }
 

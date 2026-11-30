@@ -179,6 +179,8 @@ inductive Prim where
   -- FINITE MEMORY IMAGES.  `memRead w img a en` reads an ENCODED image: `img` is
   -- a two-field record holding the word list and the default word, both
   -- first-order, so nothing here reaches outside the encoding for a base image.
+  -- (Or a four-field TREE image, `memTreeTag`: the same words at the leaves of a
+  -- balanced tree, `ObjectLanguageSemantics`.)
   -- Appended at the end so no existing primitive is renumbered.
   | memRead
   -- `memWriteBE w img a d bev bw` -> the updated ENCODED image.

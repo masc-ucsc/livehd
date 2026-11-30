@@ -68,6 +68,7 @@ obligations at the end.  Wiring any bound into `Hw.checkResidual` is separately
 open and is not assumed here.
 -/
 import LeanSemanticPrimitives.Projection.RuntimeEncoding
+import LeanSemanticPrimitives.Projection.MemTree
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 namespace Projection
@@ -80,6 +81,11 @@ structure MemImg where
   words : List BV
   /-- the word at every address outside `[0, words.length)` -/
   dflt  : BV
+  /-- how the image is ENCODED (`encMemImg`), not what it means: a cons chain of its words
+  (`false`, every image but the fp engine's under `fpmem:tree`), or a balanced tree of them
+  (`true`, `ObjectLanguageSemantics`' `memTreeTag`). `denote`, `get` and every operation on the
+  words ignore it; the writes keep it. -/
+  tree  : Bool := false
 deriving Repr, Inhabited, DecidableEq
 
 namespace MemImg
@@ -102,18 +108,18 @@ def setAt (m : MemImg) (x : Int) (d : BV) : MemImg :=
   if 0 ≤ x ∧ x.toNat < m.words.length then { m with words := m.words.set x.toNat d } else m
 
 /-- A read/write memory covering an `aw`-bit address space. -/
-def zeroImg (aw dw : Nat) : MemImg := ⟨List.replicate (2 ^ aw) (mk_bv dw 0), mk_bv dw 0⟩
+def zeroImg (aw dw : Nat) : MemImg := ⟨List.replicate (2 ^ aw) (mk_bv dw 0), mk_bv dw 0, false⟩
 
 /-- A memory's POWER-ON image (DCERT3 `MemoryDesc.init`): word `a` is `init[a]`,
 or 0 past its end, as `lhd sim` fills a memory with 0 before it loads a file.
 A full `2 ^ aw` table like `zeroImg`, which it is when `init` is empty. -/
 def ofInit (aw dw : Nat) (init : Array Nat) : MemImg :=
-  ⟨(List.range (2 ^ aw)).map (fun a => mk_bv dw (init.getD a 0)), mk_bv dw 0⟩
+  ⟨(List.range (2 ^ aw)).map (fun a => mk_bv dw (init.getD a 0)), mk_bv dw 0, false⟩
 
 /-- `SourceDesc.memConst`: **actual contents**, zero above them.  The table is
 `contents.size` long, NOT `2 ^ aw`, and the words are preserved. -/
 def ofMemConst (dw : Nat) (contents : Array Int) : MemImg :=
-  ⟨contents.toList.map (mk_bv dw), mk_bv dw 0⟩
+  ⟨contents.toList.map (mk_bv dw), mk_bv dw 0, false⟩
 
 @[simp] theorem get_neg (m : MemImg) {x : Int} (h : x < 0) : m.get x = m.dflt := by
   simp [get, Int.not_le.mpr h]
@@ -227,19 +233,129 @@ theorem ofMemConst_above (dw : Nat) (contents : Array Int) {x : Int}
 
 def tagMemImg : Nat := 124
 
-@[inline] def encMemImg (m : MemImg) : Val :=
+/-- An image as a CHAIN: `ctor 124 [w0 :: w1 :: ... :: nil, dflt]`, the encoding of every image
+with `tree := false`. -/
+def encChain (m : MemImg) : Val :=
   .ctor tagMemImg [encListG ofBV m.words, ofBV m.dflt]
 
-def decMemImg (v : Val) : Option MemImg :=
+/-- An image's words as a TREE (`ObjectLanguageSemantics`, `MemTree`): word `k` is
+`ofBV words[k]`, a leaf past the words is the default. -/
+def treeOf (ws : List BV) (d : BV) : Val :=
+  MemTree.bld (fun k => (ws[k]?).map ofBV) (ofBV d) (MemTree.height ws.length)
+
+/-- An image as a TREE: `ctor 127 [tree, dflt, int n, int h]`, the encoding of an image with
+`tree := true`. -/
+def encTree (ws : List BV) (d : BV) : Val :=
+  .ctor memTreeTag [treeOf ws d, ofBV d, .int ws.length, .int (MemTree.height ws.length)]
+
+/-- `encTree` as compiled code runs it: the words in an array, the tree built from it, each word
+visited once (`encTree_eq_fast`). -/
+def encTreeFast (ws : List BV) (d : BV) : Val :=
+  let a := (ws.map ofBV).toArray
+  let h := MemTree.height a.size
+  .ctor memTreeTag [MemTree.bldA a (ofBV d) 0 1 h, ofBV d, .int a.size, .int h]
+
+@[csimp] theorem encTree_eq_fast : @encTree = @encTreeFast := by
+  funext ws d
+  unfold encTree encTreeFast treeOf
+  simp only [List.size_toArray, List.length_map]
+  rw [MemTree.bldA_eq]
+  congr 3
+  funext k
+  simp [List.getElem?_map]
+
+/-- The encoding of an image: a chain, or a tree when `m.tree`. -/
+@[inline] def encMemImg (m : MemImg) : Val :=
+  if m.tree then encTree m.words m.dflt else encChain m
+
+theorem encMemImg_chain {m : MemImg} (h : m.tree = false) : encMemImg m = encChain m := by
+  simp [encMemImg, h]
+
+theorem encMemImg_tree {m : MemImg} (h : m.tree = true) : encMemImg m = encTree m.words m.dflt := by
+  simp [encMemImg, h]
+
+/-- An encoding with two fields is a chain's: a tree's has four. -/
+theorem tree_false_of_two {m : MemImg} {t : Nat} {a b : Val} (h : encMemImg m = .ctor t [a, b]) :
+    m.tree = false := by
+  cases ht : m.tree
+  · rfl
+  · rw [encMemImg_tree ht] at h
+    simp [encTree] at h
+
+/-- A chain decodes to an image with `tree := false`. -/
+def decChain (v : Val) : Option MemImg :=
   (field2 tagMemImg v).bind (fun p =>
     (decListG asBV p.1).bind (fun ws =>
-      (asBV p.2).map (fun d => ⟨ws, d⟩)))
+      (asBV p.2).map (fun d => ⟨ws, d, false⟩)))
+
+/-- Words `i .. i + c - 1` of a tree of height `h`, each a `BV`. -/
+def treeWords (tr : Val) (h : Nat) : Nat → Nat → Option (List BV)
+  | _, 0 => some []
+  | i, c + 1 => (asBV (MemTree.get tr i h)).bind fun b => (treeWords tr h (i + 1) c).map (b :: ·)
+
+/-- A tree decodes to an image with `tree := true`, when it is the tree `encTree` builds of its
+words (checked by encoding them again), so the codec stays canonical. -/
+def decTree (v : Val) : Option MemImg :=
+  match v with
+  | .ctor t [tr, dv, .int n, .int _] =>
+    if t = memTreeTag then
+      match treeWords tr (MemTree.height n.toNat) 0 n.toNat, asBV dv with
+      | some ws, some d => if Val.beq (encTree ws d) v then some ⟨ws, d, true⟩ else none
+      | _, _ => none
+    else none
+  | _ => none
+
+def decMemImg (v : Val) : Option MemImg :=
+  match decChain v with
+  | some m => some m
+  | none => decTree v
+
+theorem decChain_encChain (m : MemImg) (h : m.tree = false) : decChain (encChain m) = some m := by
+  cases m with
+  | mk ws d t =>
+    simp only at h
+    subst h
+    simp [decChain, encChain, field2,
+          decListG_encListG (e := ofBV) (d := asBV) asBV_ofBV]
+
+theorem decChain_encTree (ws : List BV) (d : BV) : decChain (encTree ws d) = none := by
+  simp [decChain, encTree, field2]
+
+/-- The walk to word `k` of an image's tree finds the word. -/
+theorem get_treeOf (ws : List BV) (d : BV) {k : Nat} (hk : k < ws.length) :
+    MemTree.get (treeOf ws d) k (MemTree.height ws.length) = ofBV ws[k] := by
+  unfold treeOf
+  rw [MemTree.get_bld (fun l r h => by simp [ofBV, mkBV] at h) _ _ _
+      (fun j k hjk hj => by
+        simp only [Option.map_eq_none_iff, List.getElem?_eq_none_iff] at hj ⊢; omega)
+      (Nat.lt_of_lt_of_le hk (MemTree.height_ge _))]
+  simp [List.getElem?_eq_getElem hk]
+
+theorem treeWords_treeOf (ws : List BV) (d : BV) :
+    ∀ (c i : Nat), i + c = ws.length →
+      treeWords (treeOf ws d) (MemTree.height ws.length) i c = some (ws.drop i)
+  | 0, i, h => by simp [treeWords]; omega
+  | c + 1, i, h => by
+    have hi : i < ws.length := by omega
+    simp only [treeWords, get_treeOf ws d hi, asBV_ofBV, Option.bind_some,
+      treeWords_treeOf ws d c (i + 1) (by omega), Option.map_some]
+    rw [List.drop_eq_getElem_cons hi]
+
+theorem decTree_encTree (ws : List BV) (d : BV) : decTree (encTree ws d) = some ⟨ws, d, true⟩ := by
+  have hw := treeWords_treeOf ws d ws.length 0 (by omega)
+  simp only [List.drop_zero] at hw
+  unfold decTree
+  simp only [encTree, ↓reduceIte, Int.toNat_natCast, hw, asBV_ofBV, Val.beq_refl]
 
 @[simp] theorem decMemImg_encMemImg (m : MemImg) : decMemImg (encMemImg m) = some m := by
-  cases m with
-  | mk ws d =>
-    simp [decMemImg, encMemImg, field2,
-          decListG_encListG (e := ofBV) (d := asBV) asBV_ofBV]
+  unfold decMemImg
+  cases ht : m.tree
+  · rw [encMemImg_chain ht, decChain_encChain m ht]
+  · rw [encMemImg_tree ht, decChain_encTree]
+    simp only
+    rw [decTree_encTree]
+    cases m with
+    | mk ws d t => simp only at ht; subst ht; rfl
 
 def MemRel (v : Val) (m : MemImg) : Prop := decMemImg v = some m
 
@@ -541,14 +657,14 @@ theorem getGo_sound (ws : List BV) (x : Int) (d : BV) (ρ : Env) (n : Nat)
     rw [eval_call_succ m 0 _ hargs rfl rfl]
     exact getGo_body ws x d m (by omega)
 
-/-- **The ENCODED-IMAGE wrapper is correct.**  `call 1` on an `encMemImg` equals
+/-- **The ENCODED-IMAGE wrapper is correct.**  `call 1` on an `encChain` equals
 `MemImg.get` for every image and every run-time address -- negative, in range, or
 past the contents.  This is the theorem the module header claims; the table walk
 alone does not discharge it, because the wrapper also unpacks the constructor,
 finds the default word and does the sign test. -/
 theorem memGet_sound (m : MemImg) (x : Int) (ρ : Env) (n : Nat)
     (hn : 4 * m.words.length + 15 ≤ n) :
-    evalFuel n memProg ρ (.call 1 [.lit (encMemImg m), .lit (.int x)])
+    evalFuel n memProg ρ (.call 1 [.lit (encChain m), .lit (.int x)])
       = .value (ofBV (m.get x)) := by
   rcases n with _|_|_|_|_|_|_|_|j
   · omega
@@ -560,19 +676,19 @@ theorem memGet_sound (m : MemImg) (x : Int) (ρ : Env) (n : Nat)
   · omega
   · omega
   have hargs : evalFuelList (j + 7) memProg ρ
-      [.lit (encMemImg m), .lit (.int x)] = .inl [encMemImg m, Val.int x] :=
+      [.lit (encChain m), .lit (.int x)] = .inl [encChain m, Val.int x] :=
     evalList_cons_eq (j + 7) _ _ (eval_lit_succ (j + 6) _)
       (evalList_cons_eq (j + 7) _ _ (eval_lit_succ (j + 6) _) (evalList_nil_eq (j + 7)))
   rw [eval_call_succ (j + 7) 1 _ hargs rfl rfl]
-  have hf : evalFuel (j + 6) memProg [encMemImg m, Val.int x] (.prim .ctorFieldsP [.var 0])
+  have hf : evalFuel (j + 6) memProg [encChain m, Val.int x] (.prim .ctorFieldsP [.var 0])
       = .value (.cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil)) :=
     eval_prim_succ (j + 5) _ _
       (evalList_cons_eq (j + 5) _ _ (eval_var_succ (j + 4) 0 rfl) (evalList_nil_eq (j + 5)))
-      (by simp [evalPrim, encMemImg, listVal])
+      (by simp [evalPrim, encChain, listVal])
   show evalFuel (j + 7) memProg _ (Term.letIn _ _) = _
   rw [eval_letIn_succ (j + 6) _ hf]
   have hw : evalFuel (j + 5) memProg
-      [.cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encMemImg m, Val.int x]
+      [.cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encChain m, Val.int x]
       (.prim .hd [.var 0]) = .value (encListG ofBV m.words) :=
     eval_prim_succ (j + 4) _ _
       (evalList_cons_eq (j + 4) _ _ (eval_var_succ (j + 3) 0 rfl) (evalList_nil_eq (j + 4)))
@@ -580,7 +696,7 @@ theorem memGet_sound (m : MemImg) (x : Int) (ρ : Env) (n : Nat)
   rw [eval_letIn_succ (j + 5) _ hw]
   have hdf : evalFuel (j + 4) memProg
       [encListG ofBV m.words, .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil),
-       encMemImg m, Val.int x]
+       encChain m, Val.int x]
       (.prim .hd [.prim .tl [.var 1]]) = .value (ofBV m.dflt) :=
     eval_prim_succ (j + 3) _ _
       (evalList_cons_eq (j + 3) _ _
@@ -593,7 +709,7 @@ theorem memGet_sound (m : MemImg) (x : Int) (ρ : Env) (n : Nat)
   by_cases hneg : x < 0
   · have hc : evalFuel (j + 3) memProg
         [ofBV m.dflt, encListG ofBV m.words,
-         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encMemImg m, Val.int x]
+         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encChain m, Val.int x]
         (.prim .ltI [.var 4, .lit (.int 0)]) = .value (.bool true) :=
       eval_prim_succ (j + 2) _ _
         (evalList_cons_eq (j + 2) _ _ (eval_var_succ (j + 1) 4 rfl)
@@ -603,7 +719,7 @@ theorem memGet_sound (m : MemImg) (x : Int) (ρ : Env) (n : Nat)
         MemImg.get_neg m hneg]
   · have hc : evalFuel (j + 3) memProg
         [ofBV m.dflt, encListG ofBV m.words,
-         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encMemImg m, Val.int x]
+         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encChain m, Val.int x]
         (.prim .ltI [.var 4, .lit (.int 0)]) = .value (.bool false) :=
       eval_prim_succ (j + 2) _ _
         (evalList_cons_eq (j + 2) _ _ (eval_var_succ (j + 1) 4 rfl)
@@ -612,7 +728,7 @@ theorem memGet_sound (m : MemImg) (x : Int) (ρ : Env) (n : Nat)
     rw [eval_ite_false_succ (j + 3) _ _ hc]
     have hcargs : evalFuelList (j + 2) memProg
         [ofBV m.dflt, encListG ofBV m.words,
-         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encMemImg m, Val.int x]
+         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encChain m, Val.int x]
         [.var 1, .var 4, .var 0]
         = .inl [encListG ofBV m.words, Val.int x, ofBV m.dflt] :=
       evalList_cons_eq (j + 2) _ _ (eval_var_succ (j + 1) 1 rfl)
@@ -738,15 +854,15 @@ theorem setGo_body : ∀ (ws : List BV) (x : Int) (v : BV) (n : Nat),
             (by simp [evalPrim])]
       simp [encListG]
 
-/-- **The ENCODED-IMAGE update wrapper is correct.**  `call 3` on an `encMemImg`
-equals `encMemImg` of `setAt`, for every image, every run-time address and every
+/-- **The ENCODED-IMAGE update wrapper is correct.**  `call 3` on an `encChain`
+equals `encChain` of `setAt`, for every image, every run-time address and every
 value.  A negative address returns the image untouched; an address past the
 contents rebuilds it unchanged, which is `setAt`'s out-of-range no-op. -/
 theorem memSet_sound (m : MemImg) (x : Int) (v : BV) (ρ : Env) (n : Nat)
     (hn : 5 * m.words.length + 24 ≤ n) :
     evalFuel n memProg ρ
-      (.call 3 [.lit (encMemImg m), .lit (.int x), .lit (ofBV v)])
-      = .value (encMemImg (setAt m x v)) := by
+      (.call 3 [.lit (encChain m), .lit (.int x), .lit (ofBV v)])
+      = .value (encChain (setAt m x v)) := by
   rcases n with _|_|_|_|_|_|_|_|_|_|j
   · omega
   · omega
@@ -759,22 +875,22 @@ theorem memSet_sound (m : MemImg) (x : Int) (v : BV) (ρ : Env) (n : Nat)
   · omega
   · omega
   have hargs : evalFuelList (j + 9) memProg ρ
-      [.lit (encMemImg m), .lit (.int x), .lit (ofBV v)]
-      = .inl [encMemImg m, Val.int x, ofBV v] :=
+      [.lit (encChain m), .lit (.int x), .lit (ofBV v)]
+      = .inl [encChain m, Val.int x, ofBV v] :=
     evalList_cons_eq (j + 9) _ _ (eval_lit_succ (j + 8) _)
       (evalList_cons_eq (j + 9) _ _ (eval_lit_succ (j + 8) _)
         (evalList_cons_eq (j + 9) _ _ (eval_lit_succ (j + 8) _) (evalList_nil_eq (j + 9))))
   rw [eval_call_succ (j + 9) 3 _ hargs rfl rfl]
-  have hf : evalFuel (j + 8) memProg [encMemImg m, Val.int x, ofBV v]
+  have hf : evalFuel (j + 8) memProg [encChain m, Val.int x, ofBV v]
       (.prim .ctorFieldsP [.var 0])
       = .value (.cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil)) :=
     eval_prim_succ (j + 7) _ _
       (evalList_cons_eq (j + 7) _ _ (eval_var_succ (j + 6) 0 rfl) (evalList_nil_eq (j + 7)))
-      (by simp [evalPrim, encMemImg, listVal])
+      (by simp [evalPrim, encChain, listVal])
   show evalFuel (j + 9) memProg _ (Term.letIn _ _) = _
   rw [eval_letIn_succ (j + 8) _ hf]
   have hw : evalFuel (j + 7) memProg
-      [.cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encMemImg m, Val.int x, ofBV v]
+      [.cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encChain m, Val.int x, ofBV v]
       (.prim .hd [.var 0]) = .value (encListG ofBV m.words) :=
     eval_prim_succ (j + 6) _ _
       (evalList_cons_eq (j + 6) _ _ (eval_var_succ (j + 5) 0 rfl) (evalList_nil_eq (j + 6)))
@@ -782,7 +898,7 @@ theorem memSet_sound (m : MemImg) (x : Int) (v : BV) (ρ : Env) (n : Nat)
   rw [eval_letIn_succ (j + 7) _ hw]
   have hdf : evalFuel (j + 6) memProg
       [encListG ofBV m.words, .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil),
-       encMemImg m, Val.int x, ofBV v]
+       encChain m, Val.int x, ofBV v]
       (.prim .hd [.prim .tl [.var 1]]) = .value (ofBV m.dflt) :=
     eval_prim_succ (j + 5) _ _
       (evalList_cons_eq (j + 5) _ _
@@ -795,7 +911,7 @@ theorem memSet_sound (m : MemImg) (x : Int) (v : BV) (ρ : Env) (n : Nat)
   by_cases hneg : x < 0
   · have hc : evalFuel (j + 5) memProg
         [ofBV m.dflt, encListG ofBV m.words,
-         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encMemImg m,
+         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encChain m,
          Val.int x, ofBV v]
         (.prim .ltI [.var 4, .lit (.int 0)]) = .value (.bool true) :=
       eval_prim_succ (j + 4) _ _
@@ -807,7 +923,7 @@ theorem memSet_sound (m : MemImg) (x : Int) (v : BV) (ρ : Env) (n : Nat)
     rw [this]
   · have hc : evalFuel (j + 5) memProg
         [ofBV m.dflt, encListG ofBV m.words,
-         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encMemImg m,
+         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encChain m,
          Val.int x, ofBV v]
         (.prim .ltI [.var 4, .lit (.int 0)]) = .value (.bool false) :=
       eval_prim_succ (j + 4) _ _
@@ -818,7 +934,7 @@ theorem memSet_sound (m : MemImg) (x : Int) (v : BV) (ρ : Env) (n : Nat)
     have hpos : (0:Int) ≤ x := by omega
     have hcargs : evalFuelList (j + 2) memProg
         [ofBV m.dflt, encListG ofBV m.words,
-         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encMemImg m,
+         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encChain m,
          Val.int x, ofBV v]
         [.var 1, .var 4, .var 5]
         = .inl [encListG ofBV m.words, Val.int x, ofBV v] :=
@@ -827,7 +943,7 @@ theorem memSet_sound (m : MemImg) (x : Int) (v : BV) (ρ : Env) (n : Nat)
           (evalList_cons_eq (j + 2) _ _ (eval_var_succ (j + 1) 5 rfl) (evalList_nil_eq (j + 2))))
     have hinner : evalFuel (j + 3) memProg
         [ofBV m.dflt, encListG ofBV m.words,
-         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encMemImg m,
+         .cons (encListG ofBV m.words) (.cons (ofBV m.dflt) .nil), encChain m,
          Val.int x, ofBV v]
         (.call 2 [.var 1, .var 4, .var 5])
         = .value (encListG ofBV (m.words.set x.toNat v)) := by
@@ -837,7 +953,7 @@ theorem memSet_sound (m : MemImg) (x : Int) (v : BV) (ρ : Env) (n : Nat)
     rw [eval_prim_succ (j + 4) .mkCtorP
           [.lit (.int 124),
            .prim .consP [.call 2 [.var 1, .var 4, .var 5], .prim .consP [.var 0, .lit .nil]]]
-          (r := encMemImg (setAt m x v))
+          (r := encChain (setAt m x v))
           (evalList_cons_eq (j + 4) _ _ (eval_lit_succ (j + 3) _)
             (evalList_cons_eq (j + 4) _ _
               (eval_prim_succ (j + 3) .consP
@@ -857,9 +973,9 @@ theorem memSet_sound (m : MemImg) (x : Int) (v : BV) (ρ : Env) (n : Nat)
               (evalList_nil_eq (j + 4))))
           (by
             by_cases hin : x.toNat < m.words.length
-            · simp [evalPrim, encMemImg, setAt, tagMemImg, hpos, hin, valList]
+            · simp [evalPrim, encChain, setAt, tagMemImg, hpos, hin, valList]
             · rw [List.set_eq_of_length_le (by omega)]
-              simp [evalPrim, encMemImg, setAt, tagMemImg, hpos, hin, valList])]
+              simp [evalPrim, encChain, setAt, tagMemImg, hpos, hin, valList])]
 
 /-! ### An unsupported operand shape, and an ACTUAL admission check
 
@@ -992,12 +1108,12 @@ theorem valAllBV_encListG : ∀ (ws : List BV), valAllBV (encListG ofBV ws) = tr
   | nil => rfl
   | cons a t ih => simp [valAllBV, encListG, ih]
 
-/-- **The primitive is the reference read.**  For every image, address and
-enable, on valid operands. -/
-theorem valMemRead_eq (w : Nat) (m : MemImg) (a en : BV) :
-    valMemRead w (encMemImg m) (ofBV a) (ofBV en)
+/-! ### The primitives on a chain image (`tree := false`) -/
+
+theorem valMemRead_encChain (w : Nat) (m : MemImg) (a en : BV) :
+    valMemRead w (encChain m) (ofBV a) (ofBV en)
       = some (cert_mem_read w (denote m) a en) := by
-  unfold valMemRead encMemImg cert_mem_read
+  unfold valMemRead encChain cert_mem_read
   simp only [asBV_ofBV, memImgTag, tagMemImg, valAllBV_encListG, Bool.and_true,
              if_true, Option.map_some]
   by_cases hen : bv_nonzero en
@@ -1005,12 +1121,6 @@ theorem valMemRead_eq (w : Nat) (m : MemImg) (a en : BV) :
     rw [valMemWalk_eq m.words m.dflt (bv_uint a)]
     rfl
   · simp [hen]
-
-/-- …and therefore so is the evaluator case. -/
-theorem evalPrim_memRead (w : Nat) (m : MemImg) (a en : BV) :
-    evalPrim .memRead [.int (Int.ofNat w), encMemImg m, ofBV a, ofBV en]
-      = .ok (ofBV (cert_mem_read w (denote m) a en)) := by
-  simp [evalPrim, widthOf, valMemRead_eq w m a en]
 
 /-! ### The WRITE primitive's reference bridge -/
 
@@ -1041,23 +1151,205 @@ theorem valMemSet_encListG : ∀ (ws : List BV) (x : Int) (v : BV),
       rw [cons_set_step a t v hx]
       rfl
 
-/-- **The write primitive is the reference byte-enabled write**, on an admitted
-operand: enabled, in range, well-formed. -/
-theorem valMemWriteBE_eq (w : Nat) (m : MemImg) (a d bev : BV) (bw : Nat)
+theorem valMemWriteBE_encChain (w : Nat) (m : MemImg) (a d bev : BV) (bw : Nat)
     (hen : bv_nonzero bev) (hr : InRange m (bv_uint a)) :
-    valMemWriteBE w (encMemImg m) (ofBV a) (ofBV d) (ofBV bev) bw
-      = some (encMemImg (writeBE w m a d bev bw)) := by
+    valMemWriteBE w (encChain m) (ofBV a) (ofBV d) (ofBV bev) bw
+      = some (encChain (writeBE w m a d bev bw)) := by
   have hrange : valInRange (encListG ofBV m.words) (bv_uint a) = true :=
     (valInRange_iff m (bv_uint a)).mpr hr
   have hwalk : valMemWalk (encListG ofBV m.words) m.dflt (bv_uint a) = get m (bv_uint a) := by
     rw [valMemWalk_eq m.words m.dflt (bv_uint a)]; rfl
-  unfold valMemWriteBE encMemImg
+  unfold valMemWriteBE encChain
   simp only [asBV_ofBV, memImgTag, tagMemImg, valAllBV_encListG, Bool.and_true, if_true,
              hen, hrange, hwalk]
   unfold writeBE setAt
   obtain ⟨h0, hl⟩ := hr
   rw [valMemSet_encListG m.words (bv_uint a) _, if_pos h0]
   simp [hen, h0, hl]
+
+theorem valMemWrite_encChain (m : MemImg) (a d en : BV)
+    (hen : bv_nonzero en) (hr : InRange m (bv_uint a)) :
+    valMemWrite (encChain m) (ofBV a) (ofBV d) (ofBV en)
+      = some (encChain (writeEn m a d en)) := by
+  have hrange : valInRange (encListG ofBV m.words) (bv_uint a) = true :=
+    (valInRange_iff m (bv_uint a)).mpr hr
+  unfold valMemWrite encChain
+  simp only [asBV_ofBV, memImgTag, tagMemImg, valAllBV_encListG, Bool.and_true, if_true,
+             hen, hrange]
+  unfold writeEn setAt
+  obtain ⟨h0, hl⟩ := hr
+  rw [valMemSet_encListG m.words (bv_uint a) _]
+  simp [hen, h0, hl]
+
+theorem valMemWrite_encChain_disabled (m : MemImg) (a d en : BV) (hen : ¬ bv_nonzero en) :
+    valMemWrite (encChain m) (ofBV a) (ofBV d) (ofBV en) = some (encChain m) := by
+  unfold valMemWrite encChain
+  simp [asBV_ofBV, memImgTag, tagMemImg, valAllBV_encListG, hen]
+
+theorem valMemWrite_encChain_outOfRange (m : MemImg) (a d en : BV)
+    (hen : bv_nonzero en) (hr : ¬ InRange m (bv_uint a)) :
+    valMemWrite (encChain m) (ofBV a) (ofBV d) (ofBV en) = none := by
+  have hrange : valInRange (encListG ofBV m.words) (bv_uint a) = false := by
+    have := (valInRange_iff m (bv_uint a))
+    cases h : valInRange (encListG ofBV m.words) (bv_uint a)
+    · rfl
+    · exact absurd (this.mp h) hr
+  unfold valMemWrite encChain
+  simp [asBV_ofBV, memImgTag, tagMemImg, valAllBV_encListG, hen, hrange]
+
+theorem valMemWriteBE_encChain_disabled (w : Nat) (m : MemImg) (a d bev : BV) (bw : Nat)
+    (hen : ¬ bv_nonzero bev) :
+    valMemWriteBE w (encChain m) (ofBV a) (ofBV d) (ofBV bev) bw = some (encChain m) := by
+  unfold valMemWriteBE encChain
+  simp [asBV_ofBV, memImgTag, tagMemImg, valAllBV_encListG, hen]
+
+theorem valMemWriteBE_encChain_outOfRange (w : Nat) (m : MemImg) (a d bev : BV) (bw : Nat)
+    (hen : bv_nonzero bev) (hr : ¬ InRange m (bv_uint a)) :
+    valMemWriteBE w (encChain m) (ofBV a) (ofBV d) (ofBV bev) bw = none := by
+  have hrange : valInRange (encListG ofBV m.words) (bv_uint a) = false := by
+    have := (valInRange_iff m (bv_uint a))
+    cases h : valInRange (encListG ofBV m.words) (bv_uint a)
+    · rfl
+    · exact absurd (this.mp h) hr
+  unfold valMemWriteBE encChain
+  simp [asBV_ofBV, memImgTag, tagMemImg, valAllBV_encListG, hen, hrange]
+
+/-! ### The primitives on a tree image (`tree := true`)
+
+The same answers as on the chain of the same image: `MemTree.get_bld` finds the word at the
+address, `MemTree.set_bld` makes the updated tree the tree of the updated words, and the range
+check reads the word count the tree carries. -/
+
+theorem inRange_tree_iff (m : MemImg) (x : Int) :
+    (0 ≤ x ∧ x < (m.words.length : Int)) ↔ InRange m x := by
+  unfold InRange; omega
+
+/-- Replacing word `x` of an image's tree is the tree of the updated words. -/
+theorem set_treeOf (ws : List BV) (d v : BV) {x : Nat} (hx : x < ws.length) :
+    MemTree.set (treeOf ws d) x (ofBV v) (MemTree.height ws.length)
+      = treeOf (ws.set x v) d := by
+  unfold treeOf
+  rw [List.length_set,
+    MemTree.set_bld _ _ x _
+      (fun j k hjk hj => by
+        simp only [Option.map_eq_none_iff, List.getElem?_eq_none_iff] at hj ⊢; omega)
+      (Nat.lt_of_lt_of_le hx (MemTree.height_ge _))
+      (by simp [List.getElem?_eq_getElem hx])]
+  congr 1
+  funext k
+  unfold MemTree.upd
+  by_cases hk : k = x
+  · subst hk; simp [List.getElem?_set_self hx]
+  · simp only [hk, ite_false]
+    rw [List.getElem?_set_ne (Ne.symm hk)]
+
+theorem valMemRead_encTree (w : Nat) (m : MemImg) (a en : BV) :
+    valMemRead w (encTree m.words m.dflt) (ofBV a) (ofBV en)
+      = some (cert_mem_read w (denote m) a en) := by
+  unfold valMemRead encTree memTreeRead cert_mem_read
+  simp only [asBV_ofBV, ↓reduceIte]
+  by_cases hen : bv_nonzero en
+  · simp only [hen, ↓reduceIte]
+    by_cases hr : 0 ≤ bv_uint a ∧ bv_uint a < (m.words.length : Int)
+    · have hk : (bv_uint a).toNat < m.words.length := by omega
+      simp only [hr, and_self, ↓reduceIte, Int.toNat_natCast, get_treeOf m.words m.dflt hk,
+        asBV_ofBV, Option.map_some, denote_eq_get, get, hr.1, List.getElem?_eq_getElem hk,
+        Option.getD_some]
+    · simp only [hr, ↓reduceIte, denote_eq_get, get]
+      by_cases h0 : 0 ≤ bv_uint a
+      · have hk : ¬ (bv_uint a).toNat < m.words.length := by omega
+        simp [h0, List.getElem?_eq_none_iff.mpr (Nat.le_of_not_lt hk)]
+      · simp [h0]
+  · simp [hen]
+
+theorem valMemWrite_encTree (m : MemImg) (a d en : BV)
+    (hen : bv_nonzero en) (hr : InRange m (bv_uint a)) :
+    valMemWrite (encTree m.words m.dflt) (ofBV a) (ofBV d) (ofBV en)
+      = some (encTree (writeEn m a d en).words (writeEn m a d en).dflt) := by
+  have hr' := (inRange_tree_iff m _).mpr hr
+  have hk : (bv_uint a).toNat < m.words.length := by have := hr'.2; omega
+  unfold valMemWrite encTree memTreeWrite
+  simp only [asBV_ofBV, ↓reduceIte, hen, hr', and_self, Int.toNat_natCast,
+    set_treeOf m.words m.dflt d hk]
+  unfold writeEn setAt
+  simp [hen, hr.1, hk, List.length_set]
+
+theorem valMemWriteBE_encTree (w : Nat) (m : MemImg) (a d bev : BV) (bw : Nat)
+    (hen : bv_nonzero bev) (hr : InRange m (bv_uint a)) :
+    valMemWriteBE w (encTree m.words m.dflt) (ofBV a) (ofBV d) (ofBV bev) bw
+      = some (encTree (writeBE w m a d bev bw).words (writeBE w m a d bev bw).dflt) := by
+  have hr' := (inRange_tree_iff m _).mpr hr
+  have hk : (bv_uint a).toNat < m.words.length := by have := hr'.2; omega
+  unfold valMemWriteBE encTree memTreeWriteBE
+  simp only [asBV_ofBV, ↓reduceIte, hen, hr', and_self, Int.toNat_natCast,
+    get_treeOf m.words m.dflt hk, Option.map_some, set_treeOf m.words m.dflt _ hk]
+  unfold writeBE setAt
+  simp [hen, hr.1, hk, List.length_set, get, List.getElem?_eq_getElem hk]
+
+theorem valMemWrite_encTree_disabled (ws : List BV) (dv a d en : BV) (hen : ¬ bv_nonzero en) :
+    valMemWrite (encTree ws dv) (ofBV a) (ofBV d) (ofBV en) = some (encTree ws dv) := by
+  unfold valMemWrite memTreeWrite
+  simp [encTree, hen]
+
+theorem valMemWriteBE_encTree_disabled (w : Nat) (ws : List BV) (dv a d bev : BV) (bw : Nat)
+    (hen : ¬ bv_nonzero bev) :
+    valMemWriteBE w (encTree ws dv) (ofBV a) (ofBV d) (ofBV bev) bw = some (encTree ws dv) := by
+  unfold valMemWriteBE memTreeWriteBE
+  simp [encTree, hen]
+
+theorem valMemWrite_encTree_outOfRange (m : MemImg) (a d en : BV)
+    (hen : bv_nonzero en) (hr : ¬ InRange m (bv_uint a)) :
+    valMemWrite (encTree m.words m.dflt) (ofBV a) (ofBV d) (ofBV en) = none := by
+  have hr' : ¬ (0 ≤ bv_uint a ∧ bv_uint a < (m.words.length : Int)) :=
+    fun h => hr ((inRange_tree_iff m _).mp h)
+  unfold valMemWrite memTreeWrite
+  simp only [encTree, asBV_ofBV, ↓reduceIte, hen, hr']
+
+theorem valMemWriteBE_encTree_outOfRange (w : Nat) (m : MemImg) (a d bev : BV) (bw : Nat)
+    (hen : bv_nonzero bev) (hr : ¬ InRange m (bv_uint a)) :
+    valMemWriteBE w (encTree m.words m.dflt) (ofBV a) (ofBV d) (ofBV bev) bw = none := by
+  have hr' : ¬ (0 ≤ bv_uint a ∧ bv_uint a < (m.words.length : Int)) :=
+    fun h => hr ((inRange_tree_iff m _).mp h)
+  unfold valMemWriteBE memTreeWriteBE
+  simp only [encTree, asBV_ofBV, ↓reduceIte, hen, hr']
+
+/-! ### The bridge, on every image
+
+Each statement is about `encMemImg m`, a chain or a tree as `m.tree` says, and holds for both. -/
+
+theorem writeEn_tree (m : MemImg) (a d en : BV) : (writeEn m a d en).tree = m.tree := by
+  unfold writeEn setAt; split <;> (try split) <;> rfl
+
+theorem writeBE_tree (w : Nat) (m : MemImg) (a d bev : BV) (bw : Nat) :
+    (writeBE w m a d bev bw).tree = m.tree := by
+  unfold writeBE setAt; split <;> (try split) <;> rfl
+
+/-- **The primitive is the reference read.**  For every image, address and
+enable, on valid operands. -/
+theorem valMemRead_eq (w : Nat) (m : MemImg) (a en : BV) :
+    valMemRead w (encMemImg m) (ofBV a) (ofBV en)
+      = some (cert_mem_read w (denote m) a en) := by
+  cases ht : m.tree
+  · rw [encMemImg_chain ht]; exact valMemRead_encChain w m a en
+  · rw [encMemImg_tree ht]; exact valMemRead_encTree w m a en
+
+/-- …and therefore so is the evaluator case. -/
+theorem evalPrim_memRead (w : Nat) (m : MemImg) (a en : BV) :
+    evalPrim .memRead [.int (Int.ofNat w), encMemImg m, ofBV a, ofBV en]
+      = .ok (ofBV (cert_mem_read w (denote m) a en)) := by
+  simp [evalPrim, widthOf, valMemRead_eq w m a en]
+
+/-- **The write primitive is the reference byte-enabled write**, on an admitted
+operand: enabled, in range, well-formed. -/
+theorem valMemWriteBE_eq (w : Nat) (m : MemImg) (a d bev : BV) (bw : Nat)
+    (hen : bv_nonzero bev) (hr : InRange m (bv_uint a)) :
+    valMemWriteBE w (encMemImg m) (ofBV a) (ofBV d) (ofBV bev) bw
+      = some (encMemImg (writeBE w m a d bev bw)) := by
+  cases ht : m.tree
+  · rw [encMemImg_chain ht, encMemImg_chain (by rw [writeBE_tree]; exact ht)]
+    exact valMemWriteBE_encChain w m a d bev bw hen hr
+  · rw [encMemImg_tree ht, encMemImg_tree (by rw [writeBE_tree]; exact ht)]
+    exact valMemWriteBE_encTree w m a d bev bw hen hr
 
 /-! ### The PLAIN write, at the encoding
 
@@ -1069,56 +1361,46 @@ theorem valMemWrite_eq (m : MemImg) (a d en : BV)
     (hen : bv_nonzero en) (hr : InRange m (bv_uint a)) :
     valMemWrite (encMemImg m) (ofBV a) (ofBV d) (ofBV en)
       = some (encMemImg (writeEn m a d en)) := by
-  have hrange : valInRange (encListG ofBV m.words) (bv_uint a) = true :=
-    (valInRange_iff m (bv_uint a)).mpr hr
-  unfold valMemWrite encMemImg
-  simp only [asBV_ofBV, memImgTag, tagMemImg, valAllBV_encListG, Bool.and_true, if_true,
-             hen, hrange]
-  unfold writeEn setAt
-  obtain ⟨h0, hl⟩ := hr
-  rw [valMemSet_encListG m.words (bv_uint a) _]
-  simp [hen, h0, hl]
+  cases ht : m.tree
+  · rw [encMemImg_chain ht, encMemImg_chain (by rw [writeEn_tree]; exact ht)]
+    exact valMemWrite_encChain m a d en hen hr
+  · rw [encMemImg_tree ht, encMemImg_tree (by rw [writeEn_tree]; exact ht)]
+    exact valMemWrite_encTree m a d en hen hr
 
 /-- A DISABLED plain write is admitted and returns the EXACT prior image value
 -- the same `Val`, not a reconstruction of it. -/
 theorem valMemWrite_disabled (m : MemImg) (a d en : BV) (hen : ¬ bv_nonzero en) :
     valMemWrite (encMemImg m) (ofBV a) (ofBV d) (ofBV en) = some (encMemImg m) := by
-  unfold valMemWrite encMemImg
-  simp [asBV_ofBV, memImgTag, tagMemImg, valAllBV_encListG, hen]
+  cases ht : m.tree
+  · rw [encMemImg_chain ht]; exact valMemWrite_encChain_disabled m a d en hen
+  · rw [encMemImg_tree ht]; exact valMemWrite_encTree_disabled m.words m.dflt a d en hen
 
 /-- **An enabled plain write outside the table is REFUSED** by the primitive,
 not dropped. -/
 theorem valMemWrite_refuses_outOfRange (m : MemImg) (a d en : BV)
     (hen : bv_nonzero en) (hr : ¬ InRange m (bv_uint a)) :
     valMemWrite (encMemImg m) (ofBV a) (ofBV d) (ofBV en) = none := by
-  have hrange : valInRange (encListG ofBV m.words) (bv_uint a) = false := by
-    have := (valInRange_iff m (bv_uint a))
-    cases h : valInRange (encListG ofBV m.words) (bv_uint a)
-    · rfl
-    · exact absurd (this.mp h) hr
-  unfold valMemWrite encMemImg
-  simp [asBV_ofBV, memImgTag, tagMemImg, valAllBV_encListG, hen, hrange]
+  cases ht : m.tree
+  · rw [encMemImg_chain ht]; exact valMemWrite_encChain_outOfRange m a d en hen hr
+  · rw [encMemImg_tree ht]; exact valMemWrite_encTree_outOfRange m a d en hen hr
 
 /-- A DISABLED write is admitted and leaves the encoded image alone. -/
 theorem valMemWriteBE_disabled (w : Nat) (m : MemImg) (a d bev : BV) (bw : Nat)
     (hen : ¬ bv_nonzero bev) :
     valMemWriteBE w (encMemImg m) (ofBV a) (ofBV d) (ofBV bev) bw
       = some (encMemImg m) := by
-  unfold valMemWriteBE encMemImg
-  simp [asBV_ofBV, memImgTag, tagMemImg, valAllBV_encListG, hen]
+  cases ht : m.tree
+  · rw [encMemImg_chain ht]; exact valMemWriteBE_encChain_disabled w m a d bev bw hen
+  · rw [encMemImg_tree ht]; exact valMemWriteBE_encTree_disabled w m.words m.dflt a d bev bw hen
 
 /-- **An enabled write outside the table is REFUSED**, by the primitive itself --
 not dropped, and not silently applied to a table that has no such address. -/
 theorem valMemWriteBE_refuses_outOfRange (w : Nat) (m : MemImg) (a d bev : BV) (bw : Nat)
     (hen : bv_nonzero bev) (hr : ¬ InRange m (bv_uint a)) :
     valMemWriteBE w (encMemImg m) (ofBV a) (ofBV d) (ofBV bev) bw = none := by
-  have hrange : valInRange (encListG ofBV m.words) (bv_uint a) = false := by
-    have := (valInRange_iff m (bv_uint a))
-    cases h : valInRange (encListG ofBV m.words) (bv_uint a)
-    · rfl
-    · exact absurd (this.mp h) hr
-  unfold valMemWriteBE encMemImg
-  simp [asBV_ofBV, memImgTag, tagMemImg, valAllBV_encListG, hen, hrange]
+  cases ht : m.tree
+  · rw [encMemImg_chain ht]; exact valMemWriteBE_encChain_outOfRange w m a d bev bw hen hr
+  · rw [encMemImg_tree ht]; exact valMemWriteBE_encTree_outOfRange w m a d bev bw hen hr
 
 /-- …and the evaluator case inherits all three. -/
 theorem evalPrim_memWriteBE (w : Nat) (m : MemImg) (a d bev : BV) (bw : Nat)
@@ -1127,6 +1409,175 @@ theorem evalPrim_memWriteBE (w : Nat) (m : MemImg) (a d bev : BV) (bw : Nat)
       [.int (Int.ofNat w), encMemImg m, ofBV a, ofBV d, ofBV bev, .int (Int.ofNat bw)]
       = .ok (encMemImg (writeBE w m a d bev bw)) := by
   simp [evalPrim, widthOf, valMemWriteBE_eq w m a d bev bw hen hr]
+
+/-! ### Where a tree is built: the whole-table check, and good trees
+
+A chain is checked word by word on every access: the gate `valAllBV` refuses a chain with a
+word that is not a `BV` (`valMemRead_refuses_badWords`). A tree is checked once, where it is
+built: `ofChain?` builds the tree of a chain image only when every word of the chain is a `BV`
+and so is the default, and refuses the chain otherwise (`ofChain?_refuses_badWords`). The fp
+engine builds its trees so (`StateM.toTrees?`), from the chains of the state it loads.
+
+A good tree is one `encMemImg` builds (`TreeGood`): every word a `BV`, the tree the codec
+gives for them. What `ofChain?` builds is good (`ofChain?_good`), the writes keep a tree good
+(`valMemWrite_good`, `valMemWriteBE_good`), and a read of a good tree with `BV` operands never
+refuses (`valMemRead_good`). So a run never meets a tree with a bad word: the primitives check
+only the word they read, and that check never fails. -/
+
+/-- The words of a chain, in order, after `acc`. -/
+def chainArr : Val → Array Val → Array Val
+  | .cons a rest, acc => chainArr rest (acc.push a)
+  | _, acc => acc
+
+/-- **The tree of a chain image, built only after the whole-table check**: every word of the
+chain a `BV` (`valAllBV`) and the default one too. A chain that fails it is refused (`none`). -/
+def ofChain? (v : Val) : Option Val :=
+  match v with
+  | .ctor t [ws, dv] =>
+    if t = memImgTag && valAllBV ws && (asBV dv).isSome then
+      let a := chainArr ws #[]
+      let h := MemTree.height a.size
+      some (.ctor memTreeTag [MemTree.bldA a dv 0 1 h, dv, .int a.size, .int h])
+    else none
+  | _ => none
+
+/-- A good tree image: the tree `encMemImg` builds for some image, so every word is a `BV`. -/
+def TreeGood (v : Val) : Prop := ∃ m : MemImg, m.tree = true ∧ v = encMemImg m
+
+theorem chainArr_encListG : ∀ (ws : List BV) (acc : Array Val),
+    chainArr (encListG ofBV ws) acc = acc ++ (ws.map ofBV).toArray
+  | [], acc => by simp [chainArr, encListG]
+  | b :: ws, acc => by
+    show chainArr (encListG ofBV ws) (acc.push (ofBV b)) = _
+    rw [chainArr_encListG ws]
+    simp
+
+theorem eq_ofBV_of_asBV {v : Val} {b : BV} (h : asBV v = some b) : v = ofBV b :=
+  canonical_BV h
+
+/-- A chain that passes the gate is the encoding of its words. -/
+theorem valAllBV_inv : ∀ {ws : Val}, valAllBV ws = true → ∃ l : List BV, ws = encListG ofBV l
+  | .nil, _ => ⟨[], rfl⟩
+  | .cons a rest, h => by
+    simp only [valAllBV, Bool.and_eq_true, Option.isSome_iff_exists] at h
+    obtain ⟨⟨b, hb⟩, hr⟩ := h
+    obtain ⟨l, hl⟩ := valAllBV_inv hr
+    exact ⟨b :: l, by rw [eq_ofBV_of_asBV hb, hl]; rfl⟩
+  | .int _, h => by simp [valAllBV] at h
+  | .bool _, h => by simp [valAllBV] at h
+  | .ctor _ _, h => by simp [valAllBV] at h
+
+/-- The tree `ofChain?` builds of a chain image is the tree encoding of the same image. -/
+theorem ofChain?_encChain (m : MemImg) : ofChain? (encChain m) = some (encTree m.words m.dflt) := by
+  unfold ofChain? encChain
+  simp only [tagMemImg, memImgTag, ↓reduceIte, valAllBV_encListG, asBV_ofBV, Option.isSome_some,
+    Bool.and_self, chainArr_encListG, Array.empty_append]
+  rw [encTree_eq_fast]
+  rfl
+
+theorem ofChain?_encMemImg {m : MemImg} (h : m.tree = false) :
+    ofChain? (encMemImg m) = some (encMemImg { m with tree := true }) := by
+  rw [encMemImg_chain h, ofChain?_encChain, encMemImg_tree rfl]
+
+/-- **The whole-table check, where a tree is built**: a chain with a word that is not a `BV`
+is refused, as the chain's own gate refuses it (`valMemRead_refuses_badWords`). -/
+theorem ofChain?_refuses_badWords (ws dv : Val) (h : valAllBV ws = false) :
+    ofChain? (.ctor memImgTag [ws, dv]) = none := by
+  simp [ofChain?, h]
+
+/-- …and so is one whose default is not a `BV`. -/
+theorem ofChain?_refuses_badDefault (ws dv : Val) (h : asBV dv = none) :
+    ofChain? (.ctor memImgTag [ws, dv]) = none := by
+  simp [ofChain?, h]
+
+/-- **What `ofChain?` builds is good.** -/
+theorem ofChain?_good {v t : Val} (h : ofChain? v = some t) : TreeGood t := by
+  -- what `ofChain?` accepts is the chain of an image
+  have key : ∃ l d, v = encChain ⟨l, d, false⟩ := by
+    unfold ofChain? at h
+    split at h
+    · rename_i tg ws dv
+      split at h
+      · rename_i hc
+        simp only [Bool.and_eq_true, decide_eq_true_eq, Option.isSome_iff_exists] at hc
+        obtain ⟨⟨htg, hall⟩, ⟨d, hd⟩⟩ := hc
+        obtain ⟨l, hl⟩ := valAllBV_inv hall
+        exact ⟨l, d, by rw [htg, hl, eq_ofBV_of_asBV hd]; rfl⟩
+      · cases h
+    · cases h
+  obtain ⟨l, d, rfl⟩ := key
+  rw [ofChain?_encChain] at h
+  cases h
+  exact ⟨⟨l, d, true⟩, rfl, by rw [encMemImg_tree rfl]⟩
+
+theorem encMemImg_good {m : MemImg} (h : m.tree = true) : TreeGood (encMemImg m) := ⟨m, h, rfl⟩
+
+/-- **A read of a good tree never refuses**, given `BV` operands: no word of it is bad. -/
+theorem valMemRead_good (w : Nat) {v a en : Val} (hv : TreeGood v) {a' en' : BV}
+    (ha : asBV a = some a') (he : asBV en = some en') : (valMemRead w v a en).isSome := by
+  obtain ⟨m, -, rfl⟩ := hv
+  rw [eq_ofBV_of_asBV ha, eq_ofBV_of_asBV he, valMemRead_eq]
+  rfl
+
+/-- **A plain write keeps a tree good.** -/
+theorem valMemWrite_good {v a d en v' : Val} (hv : TreeGood v)
+    (h : valMemWrite v a d en = some v') : TreeGood v' := by
+  obtain ⟨m, hm, rfl⟩ := hv
+  cases ha : asBV a with
+  | none =>
+    rw [encMemImg_tree hm] at h
+    simp [valMemWrite, encTree, ha] at h
+  | some a' =>
+  cases hd : asBV d with
+  | none =>
+    rw [encMemImg_tree hm] at h
+    simp [valMemWrite, encTree, ha, hd] at h
+  | some d' =>
+  cases he : asBV en with
+  | none =>
+    rw [encMemImg_tree hm] at h
+    simp [valMemWrite, encTree, ha, hd, he] at h
+  | some en' =>
+  rw [eq_ofBV_of_asBV ha, eq_ofBV_of_asBV hd, eq_ofBV_of_asBV he] at h
+  by_cases hen : bv_nonzero en'
+  · by_cases hr : InRange m (bv_uint a')
+    · rw [valMemWrite_eq m a' d' en' hen hr] at h
+      cases h
+      exact encMemImg_good (by rw [writeEn_tree]; exact hm)
+    · rw [valMemWrite_refuses_outOfRange m a' d' en' hen hr] at h; cases h
+  · rw [valMemWrite_disabled m a' d' en' hen] at h
+    cases h
+    exact encMemImg_good hm
+
+/-- **A byte-enabled write keeps a tree good.** -/
+theorem valMemWriteBE_good (w : Nat) {v a d bev v' : Val} (bw : Nat) (hv : TreeGood v)
+    (h : valMemWriteBE w v a d bev bw = some v') : TreeGood v' := by
+  obtain ⟨m, hm, rfl⟩ := hv
+  cases ha : asBV a with
+  | none =>
+    rw [encMemImg_tree hm] at h
+    simp [valMemWriteBE, encTree, ha] at h
+  | some a' =>
+  cases hd : asBV d with
+  | none =>
+    rw [encMemImg_tree hm] at h
+    simp [valMemWriteBE, encTree, ha, hd] at h
+  | some d' =>
+  cases he : asBV bev with
+  | none =>
+    rw [encMemImg_tree hm] at h
+    simp [valMemWriteBE, encTree, ha, hd, he] at h
+  | some b' =>
+  rw [eq_ofBV_of_asBV ha, eq_ofBV_of_asBV hd, eq_ofBV_of_asBV he] at h
+  by_cases hen : bv_nonzero b'
+  · by_cases hr : InRange m (bv_uint a')
+    · rw [valMemWriteBE_eq w m a' d' b' bw hen hr] at h
+      cases h
+      exact encMemImg_good (by rw [writeBE_tree]; exact hm)
+    · rw [valMemWriteBE_refuses_outOfRange w m a' d' b' bw hen hr] at h; cases h
+  · rw [valMemWriteBE_disabled w m a' d' b' bw hen] at h
+    cases h
+    exact encMemImg_good hm
 
 /-! ### Arity, encoding and malformed-operand behaviour
 
@@ -1167,6 +1618,44 @@ theorem valMemRead_refuses_badWords (w : Nat) (ws dv a en : Val) (h : valAllBV w
 /- a non-BV address is an error -/
 #guard (evalPrim .memRead
           [.int 32, encMemImg (zeroImg 5 32), .nil, ofBV (mk_bv 1 1)]).isOk == false
+
+/- THE SAME CONTROLS ON A TREE (`tree := true`): the whole-table check moved to where a tree is
+   built. A chain with a bad word is refused there; a good tree's word reads as the chain's; a
+   bad word put into a tree by hand is refused only when it is read. -/
+#guard MemImg.ofChain? (.ctor 124 [.cons (ofBV (mk_bv 32 1)) (.cons (.int 5) .nil), ofBV (mk_bv 32 7)]) == none
+#guard (MemImg.ofChain? (encMemImg (zeroImg 3 32))) == some (encMemImg { zeroImg 3 32 with tree := true })
+#guard (match evalPrim .memRead
+          [.int 32, encMemImg { ofMemConst 32 #[11, 22, 33] with tree := true }, ofBV (mk_bv 5 1),
+           ofBV (mk_bv 1 1)] with
+        | .ok v => v == ofBV (mk_bv 32 22) | _ => false)
+#guard (match evalPrim .memRead
+          [.int 32, encMemImg { ofMemConst 32 #[11, 22, 33] with tree := true }, ofBV (mk_bv 5 9),
+           ofBV (mk_bv 1 1)] with
+        | .ok v => v == ofBV (mk_bv 32 0) | _ => false)
+#guard (match evalPrim .memWriteBE
+          [.int 32, encMemImg { zeroImg 5 32 with tree := true }, ofBV (mk_bv 8 255),
+           ofBV (mk_bv 32 0xDEADBEEF), ofBV (mk_bv 4 0xF), .int 8] with
+        | .error _ => true | _ => false)
+#guard (match evalPrim .memWriteBE
+          [.int 32, encMemImg { zeroImg 5 32 with tree := true }, ofBV (mk_bv 5 7),
+           ofBV (mk_bv 32 0xFFFFFFFF), ofBV (mk_bv 4 1), .int 8] with
+        | .ok img => img == encMemImg { (writeBE 32 (zeroImg 5 32) (mk_bv 5 7) (mk_bv 32 0xFFFFFFFF)
+                                          (mk_bv 4 1) 8) with tree := true }
+                     && decMemImg img == some { (writeBE 32 (zeroImg 5 32) (mk_bv 5 7)
+                                          (mk_bv 32 0xFFFFFFFF) (mk_bv 4 1) 8) with tree := true }
+        | _ => false)
+/- a hand-made tree of 2 words whose word 1 is not a BV: reading word 0 succeeds (only the word
+   read is checked), reading word 1 is refused; `decMemImg` refuses the tree, which no codec built -/
+#guard (match evalPrim .memRead
+          [.int 32, .ctor memTreeTag [.cons (ofBV (mk_bv 32 4)) (.int 5), ofBV (mk_bv 32 0), .int 2,
+             .int 1], ofBV (mk_bv 1 0), ofBV (mk_bv 1 1)] with
+        | .ok v => v == ofBV (mk_bv 32 4) | _ => false)
+#guard (match evalPrim .memRead
+          [.int 32, .ctor memTreeTag [.cons (ofBV (mk_bv 32 4)) (.int 5), ofBV (mk_bv 32 0), .int 2,
+             .int 1], ofBV (mk_bv 1 1), ofBV (mk_bv 1 1)] with
+        | .error _ => true | _ => false)
+#guard decMemImg (.ctor memTreeTag [.cons (ofBV (mk_bv 32 4)) (.int 5), ofBV (mk_bv 32 0), .int 2, .int 1])
+       == none
 
 /-! ### Discriminating runs of the WRITE primitive -/
 
@@ -1397,6 +1886,81 @@ def decStateM (v : Val) : Option StateM :=
           decArr_encArr (e := MemImg.encMemImg) (d := MemImg.decMemImg)
             MemImg.decMemImg_encMemImg]
 
+/-- `t` is an element of the cons chain `v`. -/
+inductive ListMem (t : Val) : Val → Prop
+  | head (rest : Val) : ListMem t (.cons t rest)
+  | tail (a : Val) {rest : Val} : ListMem t rest → ListMem t (.cons a rest)
+
+/-! ### The state with its memories as trees (the fp engine's `fpmem:tree`)
+
+`withTrees` marks every memory image a tree; it denotes the same state (`denote_withTrees`).
+`toTrees?` builds the same thing on an encoded state, with the whole-table check of every image
+(`MemImg.ofChain?`): `toTrees?_encStateM` says it gives `encStateM s.withTrees` for a state of
+chains, and a state with an image that fails the check is refused (`toTrees?_refuses`). -/
+
+/-- Every memory image of the state as a tree. -/
+def withTrees (s : StateM) : StateM :=
+  { s with mems := s.mems.map fun m => { m with tree := true } }
+
+@[simp] theorem denote_withTrees (s : StateM) : s.withTrees.denote = s.denote := by
+  simp only [denote, withTrees, Array.map_map]
+  rfl
+
+/-- Each image of an encoded list of images as its tree (`MemImg.ofChain?`); `none` when one is
+refused. -/
+def memsToTrees : Val → Option Val
+  | .cons m rest => (MemImg.ofChain? m).bind fun t => (memsToTrees rest).map (.cons t)
+  | .nil => some .nil
+  | _ => none
+
+/-- An encoded state with every memory image as its tree, each built after the whole-table check;
+`none` when an image fails it. -/
+def toTrees? (v : Val) : Option Val :=
+  match v with
+  | .ctor t [fs, ms] =>
+    if t = tagStateM then (memsToTrees ms).map fun ms' => .ctor tagStateM [fs, ms'] else none
+  | _ => none
+
+theorem memsToTrees_encListG : ∀ (l : List MemImg), (∀ m ∈ l, m.tree = false) →
+    memsToTrees (encListG MemImg.encMemImg l)
+      = some (encListG MemImg.encMemImg (l.map fun m => { m with tree := true }))
+  | [], _ => rfl
+  | m :: l, h => by
+    show (MemImg.ofChain? (MemImg.encMemImg m)).bind
+        (fun t => (memsToTrees (encListG MemImg.encMemImg l)).map (Val.cons t)) = _
+    rw [MemImg.ofChain?_encMemImg (h m (List.mem_cons_self ..)),
+      memsToTrees_encListG l (fun m' hm' => h m' (List.mem_cons_of_mem _ hm'))]
+    rfl
+
+/-- **The trees of a state of chains** are the encoding of the state with its images as trees. -/
+theorem toTrees?_encStateM (s : StateM) (h : ∀ m ∈ s.mems, m.tree = false) :
+    toTrees? (encStateM s) = some (encStateM s.withTrees) := by
+  unfold toTrees? encStateM encArr
+  simp only [↓reduceIte]
+  rw [memsToTrees_encListG s.mems.toList (fun m hm => h m (Array.mem_toList_iff.mp hm))]
+  simp [withTrees]
+
+/-- **A state with an image that fails the whole-table check is refused.** -/
+theorem toTrees?_refuses {fs m rest : Val} (h : MemImg.ofChain? m = none) :
+    toTrees? (.ctor tagStateM [fs, .cons m rest]) = none := by
+  simp [toTrees?, memsToTrees, h]
+
+/-- What `toTrees?` builds holds only good trees, so a run on it never meets a bad word. -/
+theorem memsToTrees_good : ∀ {ms ms' : Val}, memsToTrees ms = some ms' →
+    ∀ t, ListMem t ms' → MemImg.TreeGood t
+  | .cons m rest, ms', h, t, ht => by
+    simp only [memsToTrees, Option.bind_eq_some_iff, Option.map_eq_some_iff] at h
+    obtain ⟨t0, h0, r, hr, rfl⟩ := h
+    cases ht with
+    | head => exact MemImg.ofChain?_good h0
+    | tail _ ht => exact memsToTrees_good hr t ht
+  | .nil, ms', h, t, ht => by
+    simp only [memsToTrees, Option.some.injEq] at h
+    subst h; cases ht
+  | .int _, _, h, _, _ => by simp [memsToTrees] at h
+  | .bool _, _, h, _, _ => by simp [memsToTrees] at h
+  | .ctor _ _, _, h, _, _ => by simp [memsToTrees] at h
+
 /-- `StateRelM v s` -- object value `v` denotes memory-aware state `s`. -/
 def StateRelM (v : Val) (s : StateM) : Prop := decStateM v = some s
 
@@ -1589,7 +2153,7 @@ namespace Hardware
 
 /-- The empty image: no words, zero-width zero default.  This is what the
 reference reads for an absent memory. -/
-def absentImg : MemImg := ⟨[], mk_bv 0 0⟩
+def absentImg : MemImg := ⟨[], mk_bv 0 0, false⟩
 
 @[simp] theorem absentImg_denote : MemImg.denote absentImg = (fun _ => mk_bv 0 0) := by
   funext x
@@ -1792,6 +2356,30 @@ section Audit
 #audit_axioms Projection.StateM.denote_memFree
 #audit_axioms Projection.StateM.StateRelM_functional
 #audit_axioms Projection.StateM.StateRelM_denote_functional
+-- the tree encoding (`tree := true`), its bridge, and the check where a tree is built
+#audit_axioms Projection.MemImg.encTree_eq_fast
+#audit_axioms Projection.MemImg.get_treeOf
+#audit_axioms Projection.MemImg.set_treeOf
+#audit_axioms Projection.MemImg.decTree_encTree
+#audit_axioms Projection.MemImg.tree_false_of_two
+#audit_axioms Projection.MemImg.valMemRead_encChain
+#audit_axioms Projection.MemImg.valMemRead_encTree
+#audit_axioms Projection.MemImg.valMemWrite_encTree
+#audit_axioms Projection.MemImg.valMemWriteBE_encTree
+#audit_axioms Projection.MemImg.valMemWrite_eq
+#audit_axioms Projection.MemImg.valMemWrite_disabled
+#audit_axioms Projection.MemImg.valMemWrite_refuses_outOfRange
+#audit_axioms Projection.MemImg.ofChain?_encChain
+#audit_axioms Projection.MemImg.ofChain?_refuses_badWords
+#audit_axioms Projection.MemImg.ofChain?_refuses_badDefault
+#audit_axioms Projection.MemImg.ofChain?_good
+#audit_axioms Projection.MemImg.valMemRead_good
+#audit_axioms Projection.MemImg.valMemWrite_good
+#audit_axioms Projection.MemImg.valMemWriteBE_good
+#audit_axioms Projection.StateM.denote_withTrees
+#audit_axioms Projection.StateM.toTrees?_encStateM
+#audit_axioms Projection.StateM.toTrees?_refuses
+#audit_axioms Projection.StateM.memsToTrees_good
 end Audit
 
 end Projection

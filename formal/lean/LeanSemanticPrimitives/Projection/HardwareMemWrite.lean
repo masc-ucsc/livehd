@@ -165,7 +165,7 @@ theorem writeEn_denote {m : MemImg} {a d en : BV} (h : InRange m (bv_uint a)) :
 
 /-! ## Executed controls -/
 
-private def t4 : MemImg := ⟨(List.range 4).map (fun k => mk_bv 8 (Int.ofNat k)), mk_bv 8 9⟩
+private def t4 : MemImg := ⟨(List.range 4).map (fun k => mk_bv 8 (Int.ofNat k)), mk_bv 8 9, false⟩
 
 /- enabled: the addressed word changes and NOTHING else does -/
 #guard (writeEn t4 (mk_bv 2 1) (mk_bv 8 77) (mk_bv 1 1)).words

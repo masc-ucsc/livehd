@@ -8,7 +8,8 @@ traces are compared line by line.
 
     lean --run Futamura_Projection_Scripts/cert_trace.lean <cert> <cycles> <stim>
          [edges:all|edges:third|edges:file:<path>] [init:reset|init:zero] [route:ir|vc|ref|fp]
-         [opt:off] [opt:stats] [inc:off|inc:scan] [mem:fun] [share:off] [loop:full] [ir:raw]
+         [opt:off] [opt:stats] [inc:off|inc:scan] [mem:fun] [share:off] [loop:full]
+         [fpmem:auto|tree|chain] [ir:raw]
          [ckpt-in:<file>] [ckpt-at:<cycle>:<file>] [ckpt-out:<file>] [compact:<cycles>]
 
 The route runs as the engine `EngineSelector` builds from the route options (`HDLProof/Run/Engine`;
@@ -16,7 +17,9 @@ route:ir is this driver's default), and the loop is `HDLProof/Run/Trace`'s `trac
 per-design TV and legacy drivers run too: the same stimulus table, edge schedules, start states,
 checkpoints and compaction for every route. `route:ref` runs `interpretDesign` itself;
 `route:fp` the Futamura projection's residual on its encoded state (`Run/FpEngine`; `share:off`
-without shared tails, `loop:full` its earlier step); `ir:raw` the unstaged direct step.
+without shared tails, `loop:full` its earlier step, `fpmem:tree` and `fpmem:chain` its memory
+images as balanced trees or as chains, `fpmem:auto` the default's choice by the static screen,
+which `opt:stats` prints); `ir:raw` the unstaged direct step.
 
 `stim v1` is the stimulus format every driver reads (dcert2_memroute too), what an
 RTL testbench can replay: `in <ordinal> <width> <value>` (every cycle) and
@@ -113,7 +116,8 @@ open Compiler HDLProof.Run
 def usage : String :=
   "usage: cert_trace <cert> <cycles> <stim> [edges:all|edges:third|edges:file:<path>] " ++
   "[init:reset|init:zero] [route:ir|vc|ref|fp] [opt:off] [opt:stats] [inc:off|inc:scan] [mem:fun] " ++
-  "[share:off] [loop:full] [ir:raw] [ckpt-in:<file>] [ckpt-at:<cycle>:<file>] [ckpt-out:<file>] " ++
+  "[share:off] [loop:full] [fpmem:auto|tree|chain] [ir:raw] [ckpt-in:<file>] [ckpt-at:<cycle>:<file>] " ++
+  "[ckpt-out:<file>] " ++
   "[compact:<cycles>]"
 
 def main (args : List String) : IO UInt32 := do

@@ -84,10 +84,29 @@ theorem all_eq_of {ws : List Nat} {dw : Nat} (h : ws.all (· == dw) = true) : �
   have := List.all_eq_true.mp h w hw
   simpa using this
 
+/-- An image with a shape is a chain: the shape is read from a two-field image, and a tree image
+has four fields. -/
+theorem imgShapeOf_tree {σ : Asg} {s : SVal} {m : MemImg} {aw dw : Nat}
+    (hr : SRel σ s (MemImg.encMemImg m)) (h : imgShapeOf s = some (aw, dw)) : m.tree = false := by
+  unfold imgShapeOf at h
+  split at h
+  · obtain ⟨vs, he, rl⟩ := SRel_ctor_inv hr
+    obtain ⟨_, _, rfl, _, rl'⟩ := SRelL_cons_inv rl
+    obtain ⟨_, _, rfl, _, rl''⟩ := SRelL_cons_inv rl'
+    cases rl''
+    exact MemImg.tree_false_of_two he
+  · exact MemImg.tree_false_of_two (SRel_conc_inv hr)
+  · cases h
+
 theorem imgShapeOf_sound {σ : Asg} {s : SVal} {m : MemImg} {aw dw : Nat}
     (hr : SRel σ s (MemImg.encMemImg m)) (h : imgShapeOf s = some (aw, dw)) :
-    m.words.length = 2 ^ aw ∧ (∀ x ∈ m.words, x.width = dw) ∧ m.dflt.width = dw := by
-  unfold MemImg.encMemImg at hr
+    m.words.length = 2 ^ aw ∧ (∀ x ∈ m.words, x.width = dw) ∧ m.dflt.width = dw ∧
+      m.tree = false := by
+  have ht := imgShapeOf_tree hr h
+  suffices H : m.words.length = 2 ^ aw ∧ (∀ x ∈ m.words, x.width = dw) ∧ m.dflt.width = dw from
+    ⟨H.1, H.2.1, H.2.2, ht⟩
+  rw [MemImg.encMemImg_chain ht] at hr
+  unfold MemImg.encChain at hr
   unfold imgShapeOf at h
   split at h
   · rename_i t wl d
@@ -150,7 +169,8 @@ theorem imgsShapeOf_sound {σ : Asg} :
     ∀ (s : SVal) (ms : List MemImg) (ps : List (Nat × Nat)),
       SRel σ s (encListG MemImg.encMemImg ms) → imgsShapeOf s = some ps →
       ms.length = ps.length ∧ ∀ (j : Nat) (m : MemImg) (aw dw : Nat), ms[j]? = some m → ps[j]? = some (aw, dw) →
-        m.words.length = 2 ^ aw ∧ (∀ x ∈ m.words, x.width = dw) ∧ m.dflt.width = dw
+        m.words.length = 2 ^ aw ∧ (∀ x ∈ m.words, x.width = dw) ∧ m.dflt.width = dw ∧
+          m.tree = false
   | .conc v, ms, ps, hr, h => by
       have := SRel_conc_inv hr
       subst this

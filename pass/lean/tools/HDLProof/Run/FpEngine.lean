@@ -16,11 +16,21 @@ that every cycle. `fpEncEngine` keeps the residual's own state value between ste
   the sizes a driver uses (`maxInput D` inputs, one edge per clock) and checks a state that is
   not known to pass (a loaded one that does not) in full;
 * the runtime state is built only when a driver asks for it (`view`: checkpoints, compaction,
-  lockstep).
+  lockstep);
+* with `tree` (the knob `fpmem:tree`, or `fpmem:auto` on a design the screen picks), the state's
+  memory images are balanced trees (`MemImage`'s `encMemImg` with `tree := true`): `load` builds
+  them from the chains of the loaded state, after the whole-table check (`StateM.toTrees?`), and a
+  read or a write then walks `log2 depth` levels instead of checking the whole table. The
+  residual is the same program; the memory primitives take both encodings.
 
-`fpEncEngine_agree`: the engine agrees with `interpretDesign` (`EngineAgree`). A step is exactly
-`interpretDesign`'s step on the state its value stands for; only `load` goes through a checkpoint,
-so a loaded state agrees with the one given below every memory's depth, as `fpStep`'s does.
+`fpEncEngine_agree`: the engine agrees with `interpretDesign` (`EngineAgree`), with chains or
+trees. A step is exactly `interpretDesign`'s step on the state its value stands for; only `load`
+goes through a checkpoint, so a loaded state agrees with the one given below every memory's
+depth, as `fpStep`'s does.
+
+`fpMemChoice D m` is the knob's rule (`fpmem:auto|tree|chain`): `auto` takes trees when the RAM
+words today's whole-table check visits per cycle (`ramGateWords`) are at least 10 per certificate
+node, the static screen of the study in `Projection/README_memory_images.md`.
 
 Mathlib-free.
 -/
@@ -74,9 +84,16 @@ def fpEncView (q : FpEncState) : RuntimeState :=
   | some st => st.denote
   | none => { flops := #[], mems := #[] }
 
-/-- The `fp` engine on the residual's own state (module header). -/
-def fpEncEngine (D : DesignCert) (sim : MemSimulator) (sh : Option (Program × Nat)) :
-    Engine FpEncState :=
+/-- A loaded state's value: the encoding of `st`, with its memory images as trees when `tree`
+(built from the chains, each after the whole-table check: `StateM.toTrees?`; a state it refuses
+stays chains, whose primitives then refuse it at its first access). -/
+def fpEncLoadVal (tree : Bool) (st : StateM) : Val :=
+  let sv := StateM.encStateM st
+  if tree then (StateM.toTrees? sv).getD sv else sv
+
+/-- The `fp` engine on the residual's own state (module header); `tree`: memory images as trees. -/
+def fpEncEngine (D : DesignCert) (sim : MemSimulator) (sh : Option (Program × Nat))
+    (tree : Bool := false) : Engine FpEncState :=
   -- the input and edge halves of the check depend on sizes only: once, for the sizes drivers use
   let inN := maxInput D
   let inOK := inputOKB D inN
@@ -86,7 +103,7 @@ def fpEncEngine (D : DesignCert) (sim : MemSimulator) (sh : Option (Program × N
   { name := "fp"
     load := fun s =>
       let st := CkptStateM.toStateM (Ckpt.save D 0 0 #[] s)
-      { sv := StateM.encStateM st, ok := stateFullOKB D st }
+      { sv := fpEncLoadVal tree st, ok := stateFullOKB D st }
     step := fun e i q =>
       if fpEncPass D inN inOK eN eOK fbOK e i q then fpEncCore sim sh e i q
       else .error ("fp: the runtime policy refuses the state, the input or the edge vector", q)
@@ -115,46 +132,83 @@ def FpEncInv (D : DesignCert) (q : FpEncState) : Prop :=
   ∃ st, q.sv = StateM.encStateM st ∧ (q.ok = true → stateFullOKB D st = true)
 
 theorem fpEnc_view {D : DesignCert} {sim : MemSimulator} {sh : Option (Program × Nat)}
-    {q : FpEncState} {st : StateM} (h : q.sv = StateM.encStateM st) :
-    (fpEncEngine D sim sh).view q = st.denote := by
+    {tree : Bool} {q : FpEncState} {st : StateM} (h : q.sv = StateM.encStateM st) :
+    (fpEncEngine D sim sh tree).view q = st.denote := by
   show fpEncView q = _
   unfold fpEncView
   rw [h, StateM.decStateM_encStateM]
 
+/-- The state a checkpoint gives has its memory images as chains. -/
+theorem toStateM_chains (c : Ckpt.Ckpt) : ∀ m ∈ (CkptStateM.toStateM c).mems, m.tree = false := by
+  intro m hm
+  simp only [CkptStateM.toStateM, Array.mem_map] at hm
+  obtain ⟨mc, -, rfl⟩ := hm
+  rfl
+
+/-- What a load builds: the encoding of the checkpoint's state, with its images as trees when
+`tree` (`toTrees?` accepts every chain a checkpoint gives). -/
+theorem fpEncLoadVal_eq (tree : Bool) (c : Ckpt.Ckpt) :
+    fpEncLoadVal tree (CkptStateM.toStateM c)
+      = StateM.encStateM (if tree then (CkptStateM.toStateM c).withTrees else CkptStateM.toStateM c) := by
+  unfold fpEncLoadVal
+  cases tree
+  · rfl
+  · simp only [ite_true]
+    rw [StateM.toTrees?_encStateM _ (toStateM_chains c)]
+    rfl
+
+/-- Trees or chains, the state check reads the same words. -/
+theorem stateFullOKB_withTrees (D : DesignCert) (st : StateM) :
+    stateFullOKB D st.withTrees = stateFullOKB D st := by
+  simp only [stateFullOKB, stateOKB, flopShapeOKB, StateM.withTrees, Array.getElem?_map]
+  congr 2
+  congr 1
+  funext idx
+  cases D.memories[idx]? <;> cases st.mems[idx]? <;> rfl
+
 /-- The state a load builds stands for the restored checkpoint of the state given. -/
 theorem fpEnc_load_view {D : DesignCert} {sim : MemSimulator} {sh : Option (Program × Nat)}
-    (hdepth : MemAddr.depthError D = none) (s : RuntimeState) :
-    (fpEncEngine D sim sh).view ((fpEncEngine D sim sh).load s) = Ckpt.restore (Ckpt.save D 0 0 #[] s) := by
-  rw [fpEnc_view (st := CkptStateM.toStateM (Ckpt.save D 0 0 #[] s)) rfl]
-  exact CkptStateM.toStateM_denote _ (save_depths hdepth 0 0 #[] s)
+    {tree : Bool} (hdepth : MemAddr.depthError D = none) (s : RuntimeState) :
+    (fpEncEngine D sim sh tree).view ((fpEncEngine D sim sh tree).load s)
+      = Ckpt.restore (Ckpt.save D 0 0 #[] s) := by
+  rw [fpEnc_view (fpEncLoadVal_eq tree (Ckpt.save D 0 0 #[] s))]
+  cases tree
+  · exact CkptStateM.toStateM_denote _ (save_depths hdepth 0 0 #[] s)
+  · simp only [ite_true, StateM.denote_withTrees]
+    exact CkptStateM.toStateM_denote _ (save_depths hdepth 0 0 #[] s)
 
 /-- **The encoded `fp` engine agrees with `interpretDesign`**, for the residual of `D` (fused,
-plain writes admitted), with or without its tails shared. -/
+plain writes admitted), with or without its tails shared, with its memory images as chains or
+as trees. -/
 theorem fpEncEngine_agree {D : DesignCert} {R : Program} {sf wf : Nat} {sim : MemSimulator}
-    {sh : Option (Program × Nat)}
+    {sh : Option (Program × Nat)} {tree : Bool}
     (hsem : Direct.DesignSemWF D) (hdepth : MemAddr.depthError D = none)
     (hroot : Ckpt.imgRootError D = none) (hword : Ckpt.wordError D = none)
     (hproj : MemFused.projectMemFDesignAt sf wf D = .ok R) (hsim : mkMemSimOfW D R = some sim)
     (hsh : sh = ShareTails.shareSim sim ∨ sh = none) :
-    EngineAgree D (fpEncEngine D sim sh) (FpEncInv D) := by
+    EngineAgree D (fpEncEngine D sim sh tree) (FpEncInv D) := by
   obtain ⟨hd, hp, hchk0, -⟩ := mkMemSimOfW_parts hsim
   have hchk : Hw.checkResidual sim.prog = some sim.bound := by rw [hp]; exact hchk0
   have hw : MemFused.MemSimWFAtWF sf wf sim := MemFused.mkMemSimOfW_wfF hproj hsim
   -- the load, through a checkpoint
-  have hload : ∀ s, Fits D s → FpEncInv D ((fpEncEngine D sim sh).load s) ∧
-      Fits D ((fpEncEngine D sim sh).view ((fpEncEngine D sim sh).load s)) ∧
-      StateAgree D ((fpEncEngine D sim sh).view ((fpEncEngine D sim sh).load s)) s := by
+  have hload : ∀ s, Fits D s → FpEncInv D ((fpEncEngine D sim sh tree).load s) ∧
+      Fits D ((fpEncEngine D sim sh tree).view ((fpEncEngine D sim sh tree).load s)) ∧
+      StateAgree D ((fpEncEngine D sim sh tree).view ((fpEncEngine D sim sh tree).load s)) s := by
     intro s hfit
     rw [fpEnc_load_view hdepth s]
-    refine ⟨⟨CkptStateM.toStateM (Ckpt.save D 0 0 #[] s), rfl, fun h => h⟩, ⟨?_, ?_⟩,
-      restore_save_agree 0 0 #[] hfit.1 hfit.2⟩
+    have hinv : FpEncInv D ((fpEncEngine D sim sh tree).load s) := by
+      refine ⟨_, fpEncLoadVal_eq tree (Ckpt.save D 0 0 #[] s), fun h => ?_⟩
+      cases tree
+      · exact h
+      · rw [if_pos rfl, stateFullOKB_withTrees]; exact h
+    refine ⟨hinv, ⟨?_, ?_⟩, restore_save_agree 0 0 #[] hfit.1 hfit.2⟩
     · simp [Ckpt.restore, Ckpt.save]
     · exact wordsFit_restore (Ckpt.validate_save D 0 0 #[] s hroot hword)
   refine ⟨hload, fun _ s _ hs => hload s hs, ?_, fun pk hpk => by cases hpk⟩
   -- a step
   intro q hq hfit e i o q' hs
   obtain ⟨st, hsv, hok⟩ := hq
-  have hview : (fpEncEngine D sim sh).view q = st.denote := fpEnc_view hsv
+  have hview : (fpEncEngine D sim sh tree).view q = st.denote := fpEnc_view hsv
   -- the policy passed
   have hpass : fpEncPass D (maxInput D) (inputOKB D (maxInput D)) D.clocks.size
       (edgesOKB D (Array.replicate D.clocks.size true)) (flopBoundOKB D D.flops.size) e i q = true →
@@ -220,7 +274,7 @@ theorem fpEncEngine_agree {D : DesignCert} {R : Program} {sf wf : Nat} {sim : Me
           obtain ⟨hsp, hop⟩ := MemRunFast.next_from_parts hv hparts hrun
           rw [hos, Option.some.injEq] at hop
           subst hop
-          have hview' : (fpEncEngine D sim sh).view { sv := sp, ok := true } = r.nextState.denote :=
+          have hview' : (fpEncEngine D sim sh tree).view { sv := sp, ok := true } = r.nextState.denote :=
             fpEnc_view hsp
           have hr : interpretDesign D e i st.denote = r.denote := by rw [hden, hd]
           refine ⟨⟨r.nextState, hsp, fun _ => by rw [← hd]; exact hfullr⟩, ?_⟩
@@ -298,12 +352,12 @@ theorem fpEncMoorePeek_ok {D : DesignCert} {sz : Thunk (Nat × Bool × Bool × B
 
 /-- The `fp` engines with their Moore peeks agree with `interpretDesign`, as without them. -/
 theorem fpEncEngine_moore_agree {D : DesignCert} {R : Program} {sf wf : Nat} {sim : MemSimulator}
-    {sh : Option (Program × Nat)}
+    {sh : Option (Program × Nat)} {tree : Bool}
     (hsem : Direct.DesignSemWF D) (hdepth : MemAddr.depthError D = none)
     (hroot : Ckpt.imgRootError D = none) (hword : Ckpt.wordError D = none)
     (hproj : MemFused.projectMemFDesignAt sf wf D = .ok R) (hsim : mkMemSimOfW D R = some sim)
     (hsh : sh = ShareTails.shareSim sim ∨ sh = none) :
-    EngineAgree D ((fpEncEngine D sim sh).withPeek
+    EngineAgree D ((fpEncEngine D sim sh tree).withPeek
       (fpEncMoorePeek D (Moore.conePlan D) (Thunk.mk fun _ => fpEncSizes D))) (FpEncInv D) :=
   (fpEncEngine_agree hsem hdepth hroot hword hproj hsim hsh).withPeek
     fun _ _ _ _ _ _ _ hs => fpEncMoorePeek_ok hs
@@ -313,6 +367,74 @@ theorem fpFull_moore_agree {D : DesignCert} {step : ClockEdges → RuntimeInput 
     EngineAgree D ((Engine.ofStep name step).withPeek (fpFullMoorePeek D (Moore.conePlan D)))
       (fun _ => True) :=
   (ofStep_engineAgree h).withPeek fun _ _ _ _ _ _ _ hs => moorePeekOf_ok hs
+
+/-! ## Trees or chains: `fpmem:auto`'s static screen
+
+The study (`Projection/README_memory_images.md`) measured that a word today's whole-table check
+visits costs about 13 ns, and a residual node about 1 to 3 us a cycle. So the RAM words the
+check visits per cycle, over the certificate's nodes, predict the share of a cycle that trees
+remove: from about 10 words per node, a tenth of the cycle or more. Only RAM words count: a ROM
+(a `memConst` source) stays a chain, so its reads gain nothing. -/
+
+/-- The RAM a memory operand at `slot` reads: its first operand followed through writes and loads
+to the source; `some idx` for `memImg idx` (a state memory), `none` for a ROM or anything else.
+`fuel` bounds the walk. -/
+def ramOf (D : DesignCert) : Nat → Nat → Option Nat
+  | 0, _ => none
+  | fuel + 1, slot =>
+    if slot < D.sources.size then
+      match D.sources[slot]? with
+      | some (.memImg idx _ _) => some idx
+      | _ => none
+    else
+      match D.nodes[slot - D.sources.size]? with
+      | some c =>
+        match c.op with
+        | .Op_MemWrite | .Op_MemWriteBE _ | .Op_MemLoad _ =>
+          match c.deps[0]? with
+          | some d => ramOf D fuel d
+          | none => none
+        | _ => none
+      | none => none
+
+/-- The RAM words today's whole-table check visits per cycle: each read, plain write and
+byte-enabled write adds the depth of the RAM it reaches. -/
+def ramGateWords (D : DesignCert) : Nat :=
+  D.nodes.foldl (fun acc c =>
+    match c.op with
+    | .Op_MemRead | .Op_MemWrite | .Op_MemWriteBE _ =>
+      match c.deps[0]? >>= ramOf D (D.nodes.size + 1) >>= fun idx => D.memories[idx]? with
+      | some md => acc + md.depth
+      | none => acc
+    | _ => acc) 0
+
+/-- How fp keeps its state's memory images (the knob `fpmem:`). -/
+inductive FpMem where
+  /-- the static screen decides (`fpMemChoice`); the default -/
+  | auto
+  /-- balanced trees: a read or a write walks `log2 depth` levels (`Projection/MemTree`) -/
+  | tree
+  /-- cons chains, as before the knob: every access checks the whole table first -/
+  | chain
+deriving BEq, Inhabited, Repr
+
+/-- `x / y` with two decimals, for a note. -/
+def ratio2 (x y : Nat) : String :=
+  if y = 0 then "inf" else
+  let c := (x * 100 + y / 2) / y
+  let f := c % 100
+  s!"{c / 100}.{if f < 10 then "0" else ""}{f}"
+
+/-- Trees or chains for design `D`, and the note that says which and why. -/
+def fpMemChoice (D : DesignCert) : FpMem → Bool × String
+  | .tree => (true, "fp memory images: trees (fpmem:tree)")
+  | .chain => (false, "fp memory images: chains (fpmem:chain)")
+  | .auto =>
+    let g := ramGateWords D
+    let n := D.nodes.size
+    let tree := g > 0 && g ≥ 10 * n
+    (tree, s!"fp memory images: {if tree then "trees" else "chains"} (fpmem:auto: {g} RAM words \
+      checked per cycle over {n} nodes = {ratio2 g n} per node, {if tree then "at least" else "under"} 10)")
 
 end Run
 end HDLProof

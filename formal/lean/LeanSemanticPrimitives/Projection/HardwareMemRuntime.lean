@@ -204,13 +204,13 @@ theorem admits_run {D : DesignCert} {i : RuntimeInput} {st : StateM} {e : ClockE
 /-- A table of the right LENGTH whose words are the wrong width: `FullTable`
 cannot see this, `MemShapeOK` refuses it. -/
 private def narrowImg : MemImg :=
-  ⟨(List.range 32).map (fun k => mk_bv 7 (Int.ofNat k)), mk_bv 32 0⟩
+  ⟨(List.range 32).map (fun k => mk_bv 7 (Int.ofNat k)), mk_bv 32 0, false⟩
 /-- …and one whose words are right but whose DEFAULT is not. -/
 private def badDfltImg : MemImg :=
-  ⟨(List.range 32).map (fun k => mk_bv 32 (Int.ofNat k)), mk_bv 7 0⟩
+  ⟨(List.range 32).map (fun k => mk_bv 32 (Int.ofNat k)), mk_bv 7 0, false⟩
 /-- …and one that is simply too short. -/
 private def shortImg : MemImg :=
-  ⟨(List.range 16).map (fun k => mk_bv 32 (Int.ofNat k)), mk_bv 32 0⟩
+  ⟨(List.range 16).map (fun k => mk_bv 32 (Int.ofNat k)), mk_bv 32 0, false⟩
 
 #guard MemImg.FullTable 5 narrowImg       -- the OLD shape accepts it
 #guard memImgOKB { aw := 5, dw := 32, nextImg := 7, clock := 0 } narrowImg == false
