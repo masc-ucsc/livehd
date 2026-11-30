@@ -1,13 +1,11 @@
 /-
 # Loading a real certificate, and running it both ways
 
-Phase 6 infrastructure.  FP's ported DCERT1 loader is `Compiler/CertIOV1.lean`
-(namespace `Compiler.CertIO.V1`; on master the unqualified `Compiler.CertIO`
-is DCERT4, read by `Projection/CertLoadAny.lean`); this file is what uses it.
-FP HISTORY: no driver reads DCERT1 (each admits DCERT4 only); the checks below
-stay as the record of FP's codec:
+Phase 6 infrastructure.  Every driver admits DCERT4 only (`Projection/CertLoadAny.lean`,
+`Compiler.CertIO`). FP's old DCERT1 codec (`Compiler/CertIOV1.lean`) is kept as FP history
+for `Compiler/CertIORoute.lean`; its round-trip and malformed-input checks, which used to sit
+here, were removed on 2026-11-30, so no driver builds the DCERT1 codec any more. This file has:
 
-  * round-trip and malformed-input regressions for the TRUSTED parser;
   * a per-field support report -- all six `SupportedByProjection` conjuncts
     reported SEPARATELY, because "supported" is not one fact and a failure in
     one field says something quite different from a failure in another;
@@ -24,12 +22,11 @@ proof about it, and nothing below claims otherwise.
 -/
 
 import LeanSemanticPrimitives.Projection.ProjectedStep
-import LeanSemanticPrimitives.Compiler.CertIOV1
 
 namespace Projection
 namespace CertLoad
 
-open Compiler Compiler.CertIO.V1 Projection.Hw
+open Compiler Projection.Hw
 
 /-! ## The six support fields, decided separately -/
 
@@ -111,60 +108,6 @@ partial def tagsOf : Term → List Nat
 
 def tagsIn (R : Program) : List Nat :=
   ((R.funs.map (fun fd => tagsOf fd.body)).flatten).eraseDups
-
-/-! ## Round trip and malformed input
-
-The parser is trusted, so these are REGRESSIONS, not a verification of it. -/
-
-/-- Field-wise, because `DesignCert` has no `DecidableEq` (`ClockDesc` aside,
-the point is that `Repr`-level equality is not what matters here). -/
-def certEq (a b : DesignCert) : Bool :=
-  a.sources == b.sources && a.nodes == b.nodes && a.outputs == b.outputs &&
-  a.flops == b.flops && a.memories == b.memories
-
-def roundTrips (D : DesignCert) : Bool :=
-  match parseCert (renderCert D) with
-  | .ok D'   => certEq D D'
-  | .error _ => false
-
-#guard roundTrips Projection.Acceptance.tinyD
-#guard roundTrips Projection.Acceptance.seqD
-
-/-- A design exercising every record shape DCERT1 v1 can express: all six
-source tags, a payload-carrying operator, both flop option fields present and
-absent, and a memory. -/
-def wideD : DesignCert where
-  sources  := #[.input 0 4, .const 4 (-3), .flopQ 0 4,
-                .flopQAsync 1 4 2 7 true, .memImg 0 2 4, .memConst 2 4 #[0, 1, 2, 3]]
-  nodes    := #[{ op := .Op_Sum 1, width := 4, deps := #[0, 1], origin := 9 },
-                { op := .Op_MuxBool, width := 4, deps := #[0, 1, 2] },
-                { op := .Op_Not, width := 4, deps := #[6] }]
-  outputs  := #[{ slot := 7, width := 4 }, { slot := 8, width := 2 }]
-  flops    := #[{ width := 4, din := 6, enable := none, resetPin := none,
-                  resetValue := 0, resetActiveLow := false },
-                { width := 4, din := 7, enable := some 0, resetPin := some 1,
-                  resetValue := 5, resetActiveLow := true }]
-  memories := #[{ aw := 2, dw := 4, nextImg := 8 }]
-
-#guard roundTrips wideD
--- …and a negative `const`, which is the one place `readInt` differs from `readNat`
-#guard (match parseCert (renderCert wideD) with
-        | .ok D'   => D'.sources[1]? == some (.const 4 (-3))
-        | .error _ => false)
-
-def rejects (s : String) : Bool := (parseCert s.toUTF8).toOption.isNone
-
--- malformed inputs, each failing for a DIFFERENT reason
-#guard rejects ""                                   -- no magic
-#guard rejects "DCERX1\n0 0 0 0 0\n"                -- wrong magic
-#guard rejects "DCERT1\n"                           -- truncated: no counts
-#guard rejects "DCERT1\n1\n0 0 4\n0\n0\n0\n"        -- count 1 source, missing nodes count
-#guard rejects "DCERT1\n0\n1\n99 0 4 0 7\n0\n0\n0\n"   -- unknown opcode 99
-#guard rejects "DCERT1\n0\n0\n0\n0\n0\n7\n"         -- trailing garbage
-#guard rejects "DCERT1\n2\n0 0 4\n0\n0\n0\n0\n"     -- source count exceeds records
-#guard rejects "DCERT1\n1\n9 0 4\n0\n0\n0\n0\n"     -- unknown source tag 9
--- …and the minimal WELL-formed file is accepted
-#guard (parseCert "DCERT1\n0\n0\n0\n0\n0\n".toUTF8).toOption.isSome
 
 /-! ## IO helpers -/
 
