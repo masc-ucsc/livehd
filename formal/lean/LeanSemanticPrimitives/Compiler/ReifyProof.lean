@@ -508,29 +508,34 @@ def elabProveDesignFacts : CommandElab := fun stx => do
     logInfo m!"prove_design_facts: {f}.R/.compilesOk/.hR/.parts emitted"
   | _ => throwUnsupportedSyntax
 
-/-- `prove_reified_chunked … opt`: the model `reify_design_chunked … opt` emitted, of the
-optimized program `applyCert R c` (`R` the compiled program, `c` the optimizer's certificate,
-which the checker accepted), is `interpretDesign`.
+/-- `prove_reified_chunked … opt [tables]`: the model `reify_design_chunked … opt [tables]`
+emitted from the optimized program's literals (`emitProgLiterals`) is `interpretDesign`. The
+program is `applyCert R c`: `R` the compiled program, `c` the optimizer's certificate, which the
+checker accepted.
 
     <F>.R, .compilesOk, .hR, .parts   compileDesign D = .ok <F>.R        (as without `opt`)
     <F>.cert                          the certificate, a literal
-    <F>.seg{j}, <F>.chunk{j}_eq       chunk_j e = runBindings seg_j e      (as without `opt`)
-    <F>.Ropt                          the optimized program: the model's literals (sources and
-                                      roots) and the segments' bindings
+    <F>.seg{j}, <F>.chunk{j}_eq       chunk_j e = runBindings seg_j e      (as without `opt`;
+                                      runBindingsF, on tables)
+    <F>.Ropt                          the program: the model's literals (sources and roots) and
+                                      the segments' bindings
     <F>.valid    validate <F>.R <F>.cert = true                            (decide +kernel)
     <F>.applied  applyCert <F>.R <F>.cert = <F>.Ropt                       (decide +kernel)
-    <F>.env_eq   the chunks, composed, are runBindings of <F>.Ropt's bindings
-    <F>.eq_denote  F e i st = denoteResidual <F>.Ropt e i st
+    <F>.env_eq   the chunks, composed, are the binding walk of <F>.Ropt
+    <F>.eq_denote  F e i st = denoteResidual <F>.Ropt e i st   (denoteResidualF, on tables)
     <F>.correct    F e i st = interpretDesign D e i st
+                   (on tables: absRes (F e i st) = interpretDesign D e i (absS st),
+                    through ResidualFlat.denoteResidualF_abs)
                    (eq_denote, applied, validate_sound valid, compileDesign_correct hR)
 
 The model side is the chunked one: no goal grows with the design. The checker and the rebuild
 are evaluated by the kernel over the whole program, whose arrays the kernel walks as lists, and
 that does not scale: measured, SoomRV CacheWriteInterface (90 nodes) proves in 25 s; on IntALU
 (416 nodes) the kernel's evaluation of `valid` alone passes 8 GB. -/
-def proveChunkedOpt (d f : Ident) (csize : Nat) (R : ResidualProgram) (c : ResidualOpt.OptCert) :
-    CommandElabM Unit := do
+def proveChunkedProg (d f : Ident) (csize : Nat) (R : ResidualProgram)
+    (c : ResidualOpt.OptCert) (tables : Bool) : CommandElabM Unit := do
   let R' := ResidualOpt.applyCert R c
+  let what := s!"prove_reified_chunked … opt{if tables then " … tables" else ""}"
   let base  := f.getId
   let nb    := R'.bindings.size
   let nseg  := if nb == 0 then 1 else (nb + csize - 1) / csize
@@ -544,8 +549,8 @@ def proveChunkedOpt (d f : Ident) (csize : Nat) (R : ResidualProgram) (c : Resid
   let env ← getEnv
   for nm in [base, base ++ `srcs, base ++ `roots, base ++ Name.mkSimple "chunk0"] do
     if !(env.contains nm) then
-      throwError "prove_reified_chunked … opt: `{nm}` is not in scope. This command proves \
-        the model `reify_design_chunked {d} as {f} … opt` emits."
+      throwError "{what}: `{nm}` is not in scope. This command proves the model \
+        `reify_design_chunked {d} as {f}` emits with the same clauses."
   markPhase "prover_start"
   emitDesignFacts d base
   markPhase "compiles_ok"
@@ -553,19 +558,35 @@ def proveChunkedOpt (d f : Ident) (csize : Nat) (R : ResidualProgram) (c : Resid
   let hRNm   := mkIdent (base ++ `hR)
   let certNm := mkIdent (base ++ `cert)
   let roptNm := mkIdent (base ++ `Ropt)
-  addLiteralDef certNm.getId (mkConst ``ResidualOpt.OptCert) (toExpr c)
-  -- the segments of the optimized program and the per-chunk obligations
+  -- the segments of the program and the per-chunk obligations
   for j in [0 : nseg] do
     let lit ← liftTermElabM (ReifyProof.qBindingsList (R'.bindings.extract (bnd j) (bnd (j+1))))
     elabCommand (← `(command| def $(segNm j) : List Compiler.ResidualBinding := $lit))
-    elabCommand (← `(command|
-      theorem $(eqNmJ j) ($eId : Compiler.SlotEnv) :
-          $(chkNm j) $eId = Compiler.runBindings $(segNm j) $eId := by
-        -- `delta`, not `simp only [chunk_j]`: see the unoptimized path below
-        delta $(chkNm j):ident
-        simp only [$(segNm j):ident, Compiler.runBindings,
-                   Compiler.denoteExpr, Compiler.refBVs,
-                   List.map_cons, List.map_nil]))
+    if tables then
+      elabCommand (← `(command|
+        theorem $(eqNmJ j) ($eId : Compiler.ResidualFlat.SlotEnvF) :
+            $(chkNm j) $eId = Compiler.ResidualFlat.runBindingsF $(segNm j) $eId := by
+          -- `delta`, not `simp only [chunk_j]`: see the unoptimized path below
+          delta $(chkNm j):ident
+          simp only [$(segNm j):ident, Compiler.ResidualFlat.runBindingsF,
+                     Compiler.ResidualFlat.denoteExprF, Compiler.ResidualFlat.refBVsF,
+                     Compiler.ResidualFlat.tvBV, Compiler.ResidualFlat.tvMem,
+                     Compiler.ResidualFlat.rmemReadF, Compiler.ResidualFlat.rmemWriteF,
+                     Compiler.ResidualFlat.rmemWriteBEF, Compiler.ResidualFlat.rmemLoadF,
+                     Compiler.ResidualFlat.rmemToBusF, List.map_cons, List.map_nil]
+          -- simp does not rewrite inside the `Decidable` instance of an `if` whose condition
+          -- reads a table operator's result: the two sides then differ only in the instance
+          -- (a table operator unfolded or not), which `rfl` unfolds
+          all_goals rfl))
+    else
+      elabCommand (← `(command|
+        theorem $(eqNmJ j) ($eId : Compiler.SlotEnv) :
+            $(chkNm j) $eId = Compiler.runBindings $(segNm j) $eId := by
+          -- `delta`, not `simp only [chunk_j]`: see the unoptimized path below
+          delta $(chkNm j):ident
+          simp only [$(segNm j):ident, Compiler.runBindings,
+                     Compiler.denoteExpr, Compiler.refBVs,
+                     List.map_cons, List.map_nil]))
     markPhase s!"chunk_eq {j}"
   let appTerm ← liftTermElabM do
     let rec go (j : Nat) : TermElabM Term :=
@@ -581,62 +602,101 @@ def proveChunkedOpt (d f : Ident) (csize : Nat) (R : ResidualProgram) (c : Resid
     def $roptNm : Compiler.ResidualProgram :=
       { sources := $srcsId, bindings := ($appTerm).toArray, outputs := $outsId,
         flopUpdates := $flopsId, memoryUpdates := $memsId }))
-  -- the proved checker accepts the certificate, and the fixed rebuild is the program above
+  -- the program is denoteResidual-equal to the compiled one, through the proved checker, which
+  -- accepts the certificate, and the fixed rebuild
   let validNm := mkIdent (base ++ `valid)
   let applNm  := mkIdent (base ++ `applied)
+  addLiteralDef certNm.getId (mkConst ``ResidualOpt.OptCert) (toExpr c)
   elabCommand (← `(command|
     theorem $validNm : Compiler.ResidualOpt.validate $rNm $certNm = true := by decide +kernel))
   markPhase "valid"
   elabCommand (← `(command|
     theorem $applNm : Compiler.ResidualOpt.applyCert $rNm $certNm = $roptNm := by decide +kernel))
   markPhase "applied"
-  -- the chunks, composed, are the binding walk of the optimized program
+  -- the chunks, composed, are the binding walk of the program
   let segsEq := mkIdent (base ++ `segs_eq)
   elabCommand (← `(command|
     theorem $segsEq : ($roptNm).bindings.toList = $appTerm := rfl))
-  let srcEnv ← liftTermElabM `(Compiler.sourceEnvArr $srcsId $iId $stId)
+  let srcEnv ← liftTermElabM (if tables then `(Compiler.ResidualFlat.sourceEnvF $srcsId $iId $stId)
+                              else `(Compiler.sourceEnvArr $srcsId $iId $stId))
   let mut comp := srcEnv
   for j in [0 : nseg] do
     comp ← liftTermElabM `($(chkNm j) $comp)
   let mut rules : Array (TSyntax `Lean.Parser.Tactic.rwRule) :=
     #[← `(Lean.Parser.Tactic.rwRule| $segsEq:ident)]
   for _ in [0 : nseg - 1] do
-    rules := rules.push (← `(Lean.Parser.Tactic.rwRule| Compiler.runBindings_append))
+    rules := rules.push (← if tables then `(Lean.Parser.Tactic.rwRule| Compiler.ResidualFlat.runBindingsF_append)
+                           else `(Lean.Parser.Tactic.rwRule| Compiler.runBindings_append))
   for j in [0 : nseg] do
     rules := rules.push (← `(Lean.Parser.Tactic.rwRule| $(eqNmJ j):ident))
   let envEq := mkIdent (base ++ `env_eq)
-  elabCommand (← `(command|
-    theorem $envEq ($iId : Compiler.RuntimeInput) ($stId : Compiler.RuntimeState) :
-        $comp = Compiler.runBindings (($roptNm).bindings.toList) $srcEnv := by
-      rw [$rules,*]))
+  if tables then
+    elabCommand (← `(command|
+      theorem $envEq ($iId : Compiler.RuntimeInput) ($stId : Compiler.ResidualFlat.RuntimeStateF) :
+          $comp = Compiler.ResidualFlat.runBindingsF (($roptNm).bindings.toList) $srcEnv := by
+        rw [$rules,*]))
+  else
+    elabCommand (← `(command|
+      theorem $envEq ($iId : Compiler.RuntimeInput) ($stId : Compiler.RuntimeState) :
+          $comp = Compiler.runBindings (($roptNm).bindings.toList) $srcEnv := by
+        rw [$rules,*]))
   markPhase "env_eq"
-  -- the model is the optimized program's step: its roots are the program's (`stepOfEnv_congr`)
+  -- the model is the program's step: its roots are the program's (`stepOfEnv_congr`)
   let eqdNm := mkIdent (base ++ `eq_denote)
-  elabCommand (← `(command|
-    theorem $eqdNm : ∀ ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
-        ($stId : Compiler.RuntimeState),
-        $f $eId $iId $stId = Compiler.denoteResidual $roptNm $eId $iId $stId := by
-      intro $eId:ident $iId:ident $stId:ident
-      rw [Compiler.denoteResidual_eq_stepOfEnv_run,
-        Compiler.stepOfEnv_congr (R := $roptNm) (R' := $rootsId) rfl rfl rfl,
-        show ($roptNm).sources = $srcsId from rfl, ← $envEq:ident $iId $stId]
-      rfl))
+  if tables then
+    elabCommand (← `(command|
+      theorem $eqdNm : ∀ ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
+          ($stId : Compiler.ResidualFlat.RuntimeStateF),
+          $f $eId $iId $stId = Compiler.ResidualFlat.denoteResidualF $roptNm $eId $iId $stId := by
+        intro $eId:ident $iId:ident $stId:ident
+        rw [Compiler.ResidualFlat.denoteResidualF,
+          Compiler.ResidualFlat.stepOfEnvF_congr (R := $roptNm) (R' := $rootsId) rfl rfl rfl,
+          show ($roptNm).sources = $srcsId from rfl, ← $envEq:ident $iId $stId]
+        rfl))
+  else
+    elabCommand (← `(command|
+      theorem $eqdNm : ∀ ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
+          ($stId : Compiler.RuntimeState),
+          $f $eId $iId $stId = Compiler.denoteResidual $roptNm $eId $iId $stId := by
+        intro $eId:ident $iId:ident $stId:ident
+        rw [Compiler.denoteResidual_eq_stepOfEnv_run,
+          Compiler.stepOfEnv_congr (R := $roptNm) (R' := $rootsId) rfl rfl rfl,
+          show ($roptNm).sources = $srcsId from rfl, ← $envEq:ident $iId $stId]
+        rfl))
   markPhase "eq_denote"
-  let corNm := mkIdent (base ++ `correct)
+  -- the program's step is interpretDesign's
+  let semNm := mkIdent (base ++ `Ropt_correct)
   elabCommand (← `(command|
-    theorem $corNm : ∀ ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
+    theorem $semNm : ∀ ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
         ($stId : Compiler.RuntimeState),
-        $f $eId $iId $stId = Compiler.interpretDesign $d $eId $iId $stId := by
+        Compiler.denoteResidual $roptNm $eId $iId $stId = Compiler.interpretDesign $d $eId $iId $stId := by
       intro $eId:ident $iId:ident $stId:ident
-      rw [$eqdNm:ident $eId $iId $stId, ← $applNm:ident,
-        Compiler.ResidualOpt.validate_sound $validNm $eId $iId $stId]
+      rw [← $applNm:ident, Compiler.ResidualOpt.validate_sound $validNm $eId $iId $stId]
       exact Compiler.compileDesign_correct $d $rNm $hRNm $eId $iId $stId))
+  let corNm := mkIdent (base ++ `correct)
+  if tables then
+    elabCommand (← `(command|
+      theorem $corNm : ∀ ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
+          ($stId : Compiler.ResidualFlat.RuntimeStateF),
+          Compiler.ResidualFlat.absRes ($f $eId $iId $stId)
+            = Compiler.interpretDesign $d $eId $iId (Compiler.ResidualFlat.absS $stId) := by
+        intro $eId:ident $iId:ident $stId:ident
+        rw [$eqdNm:ident $eId $iId $stId, Compiler.ResidualFlat.denoteResidualF_abs]
+        exact $semNm:ident $eId $iId (Compiler.ResidualFlat.absS $stId)))
+  else
+    elabCommand (← `(command|
+      theorem $corNm : ∀ ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
+          ($stId : Compiler.RuntimeState),
+          $f $eId $iId $stId = Compiler.interpretDesign $d $eId $iId $stId := by
+        intro $eId:ident $iId:ident $stId:ident
+        rw [$eqdNm:ident $eId $iId $stId]
+        exact $semNm:ident $eId $iId $stId))
   markPhase "correct"
   markPhase "audit_start"
-  auditOrThrow (base ++ `correct) "prove_reified_chunked … opt"
+  auditOrThrow (base ++ `correct) what
   markPhase "audit_done"
-  logInfo m!"prove_reified_chunked: {corNm} proved over the optimized program's {nb} \
-    binding(s) ({R.bindings.size} compiled) in {nseg} chunk(s) of at most {csize}"
+  logInfo m!"{what}: {corNm} proved over the optimized program's {nb} binding(s) \
+    ({R.bindings.size} compiled) in {nseg} chunk(s) of at most {csize}"
 
 /-- `prove_reified_chunked <designCert> as <name> [size <n>]` — proves the model
 `reify_design_chunked` emitted, with the SAME `size`.
@@ -653,13 +713,13 @@ step needs no per-slot facts at all.
 
 Emits `<F>.correct : <F> = interpretDesign <D>` and audits its axioms. -/
 syntax (name := proveReifiedChunked) "prove_reified_chunked " ident " as " ident
-  (" size " num)? (&" opt")? (" using " ident)? (" facts_imported ")?
+  (" size " num)? (&" opt")? (&" tables")? (" using " ident)? (" facts_imported ")?
   (" design_facts_imported ")? : command
 
 @[command_elab proveReifiedChunked]
 def elabProveReifiedChunked : CommandElab := fun stx => do
   match stx with
-  | `(command| prove_reified_chunked $d:ident as $f:ident $[size $sz]? $[opt%$o]? $[using $ns]?
+  | `(command| prove_reified_chunked $d:ident as $f:ident $[size $sz]? $[opt%$o]? $[tables%$tb]? $[using $ns]?
         $[facts_imported%$fi]? $[design_facts_imported%$dfi]?) => do
     let factsImported := fi.isSome
     let designFactsImported := dfi.isSome
@@ -669,17 +729,18 @@ def elabProveReifiedChunked : CommandElab := fun stx => do
       match compileDesign cert with
       | .error _ => throwError "prove_reified_chunked: compileDesign refused {d}"
       | .ok R    => pure (cert, R)
-    if o.isSome then
+    if o.isSome || tb.isSome then
       if ns.isSome || factsImported || designFactsImported then
-        throwError "prove_reified_chunked … opt: `using`, `facts_imported` and \
+        throwError "prove_reified_chunked … opt/tables: `using`, `facts_imported` and \
           `design_facts_imported` are for the module backend, which proves the \
-          unoptimized model only"
+          unoptimized model with memories as functions only"
       let c := ResidualOpt.optimizeRaw R
-      if ResidualOpt.validate R c then
-        proveChunkedOpt d f (match sz with | some k => max 1 k.getNat | none => 32) R c
+      if o.isSome && ResidualOpt.validate R c then
+        proveChunkedProg d f (match sz with | some k => max 1 k.getNat | none => 32) R c tb.isSome
         return
-      -- the checker refused: `reify_design_chunked … opt` emitted the unoptimized model,
-      -- which the path below proves
+      -- no `opt`, or the checker refused: `reify_design_chunked` emitted the unoptimized model
+      -- (with `tables`, on tables), which the path below proves
+    let tables := tb.isSome
     markPhase "prover_start"
     -- A memory WITH a commit table (decision #9) is rewritten to `memPick`, the
     -- form the generated model has; without one, `memNext` unfolds as before.
@@ -782,6 +843,21 @@ def elabProveReifiedChunked : CommandElab := fun stx => do
       for j in [0 : nseg] do
         let lit ← liftTermElabM (ReifyProof.qBindingsList (R.bindings.extract (bnd j) (bnd (j+1))))
         elabCommand (← `(command| def $(segNm j) : List Compiler.ResidualBinding := $lit))
+        if tables then
+          elabCommand (← `(command|
+            theorem $(eqNmJ j) ($eArg : Compiler.ResidualFlat.SlotEnvF) :
+                $(chkNm j) $eArg = Compiler.ResidualFlat.runBindingsF $(segNm j) $eArg := by
+              delta $(chkNm j):ident
+              simp only [$(segNm j):ident, Compiler.ResidualFlat.runBindingsF,
+                         Compiler.ResidualFlat.denoteExprF, Compiler.ResidualFlat.refBVsF,
+                         Compiler.ResidualFlat.tvBV, Compiler.ResidualFlat.tvMem,
+                         Compiler.ResidualFlat.rmemReadF, Compiler.ResidualFlat.rmemWriteF,
+                         Compiler.ResidualFlat.rmemWriteBEF, Compiler.ResidualFlat.rmemLoadF,
+                         Compiler.ResidualFlat.rmemToBusF, List.map_cons, List.map_nil]
+              -- see `proveChunkedProg`: the sides may differ in an `if`'s instance only
+              all_goals rfl))
+          markPhase s!"chunk_eq {j}"
+          continue
         elabCommand (← `(command|
           theorem $(eqNmJ j) ($eArg : Compiler.SlotEnv) :
               $(chkNm j) $eArg = Compiler.runBindings $(segNm j) $eArg := by
@@ -957,22 +1033,64 @@ def elabProveReifiedChunked : CommandElab := fun stx => do
         all_goals rfl))
     markPhase "segs_eq"
     -- 3. compose the chunks into ONE environment equality
-    let srcEnv ← liftTermElabM `(Compiler.sourceEnvArr ($d).sources $iId $stId)
+    let srcEnv ← liftTermElabM (if tables then `(Compiler.ResidualFlat.sourceEnvF ($d).sources $iId $stId)
+                                else `(Compiler.sourceEnvArr ($d).sources $iId $stId))
     let mut comp := srcEnv
     for j in [0 : nseg] do
       comp ← liftTermElabM `($(chkNm j) $comp)
     let mut rules : Array (TSyntax `Lean.Parser.Tactic.rwRule) :=
       #[← `(Lean.Parser.Tactic.rwRule| $segsEq:ident)]
     for _ in [0 : nseg - 1] do
-      rules := rules.push (← `(Lean.Parser.Tactic.rwRule| Compiler.runBindings_append))
+      rules := rules.push (← if tables then `(Lean.Parser.Tactic.rwRule| Compiler.ResidualFlat.runBindingsF_append)
+                             else `(Lean.Parser.Tactic.rwRule| Compiler.runBindings_append))
     for j in [0 : nseg] do
       rules := rules.push (← `(Lean.Parser.Tactic.rwRule| $(eqNmJ j):ident))
     let envEq := mkIdent (base ++ `env_eq)
-    elabCommand (← `(command|
-      theorem $envEq ($iId : Compiler.RuntimeInput) ($stId : Compiler.RuntimeState) :
-          $comp = Compiler.runBindings (($rNm).bindings.toList) $srcEnv := by
-        rw [$rules,*]))
+    if tables then
+      elabCommand (← `(command|
+        theorem $envEq ($iId : Compiler.RuntimeInput) ($stId : Compiler.ResidualFlat.RuntimeStateF) :
+            $comp = Compiler.ResidualFlat.runBindingsF (($rNm).bindings.toList) $srcEnv := by
+          rw [$rules,*]))
+    else
+      elabCommand (← `(command|
+        theorem $envEq ($iId : Compiler.RuntimeInput) ($stId : Compiler.RuntimeState) :
+            $comp = Compiler.runBindings (($rNm).bindings.toList) $srcEnv := by
+          rw [$rules,*]))
     markPhase "env_eq"
+    if tables then
+      -- 4. the roots are `stepOfEnvF` of the certificate's (`emitCertRoots`), which are the
+      -- compiled program's by `compileDesign_parts`; then the step on tables, read through them,
+      -- is `interpretDesign`'s (`denoteResidualF_abs`, `compileDesign_correct`)
+      let eId   := mkIdent (Name.mkSimple "e")
+      let rootsId := mkIdent (base ++ `roots)
+      let eqdNm := mkIdent (base ++ `eq_denote)
+      elabCommand (← `(command|
+        theorem $eqdNm : ∀ ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
+            ($stId : Compiler.ResidualFlat.RuntimeStateF),
+            $f $eId $iId $stId = Compiler.ResidualFlat.denoteResidualF $rNm $eId $iId $stId := by
+          intro $eId:ident $iId:ident $stId:ident
+          rw [Compiler.ResidualFlat.denoteResidualF,
+            Compiler.ResidualFlat.stepOfEnvF_congr (R := $rNm) (R' := $rootsId) $oProjNm:ident
+              $fProjNm:ident $mProjNm:ident,
+            $sNm:ident, ← $envEq:ident $iId $stId]
+          rfl))
+      markPhase "eq_denote"
+      let corNm := mkIdent (base ++ `correct)
+      elabCommand (← `(command|
+        theorem $corNm : ∀ ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
+            ($stId : Compiler.ResidualFlat.RuntimeStateF),
+            Compiler.ResidualFlat.absRes ($f $eId $iId $stId)
+              = Compiler.interpretDesign $d $eId $iId (Compiler.ResidualFlat.absS $stId) := by
+          intro $eId:ident $iId:ident $stId:ident
+          rw [$eqdNm:ident $eId $iId $stId, Compiler.ResidualFlat.denoteResidualF_abs]
+          exact Compiler.compileDesign_correct $d $rNm $hRNm $eId $iId (Compiler.ResidualFlat.absS $stId)))
+      markPhase "correct"
+      markPhase "audit_start"
+      auditOrThrow (base ++ `correct) "prove_reified_chunked … tables"
+      markPhase "audit_done"
+      logInfo m!"prove_reified_chunked … tables: {corNm} proved over {nb} binding(s) in \
+        {nseg} chunk(s) of at most {csize}"
+      return
     -- 4. the roots, read from that environment exactly as denoteResidual reads them
     let dfNm := mkIdent (base ++ `D_flops)
     let flopsLit ← liftTermElabM do

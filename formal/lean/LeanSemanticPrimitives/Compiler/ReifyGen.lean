@@ -19,6 +19,7 @@ import Lean
 import LeanSemanticPrimitives.Compiler.CompileDesignDefs
 import LeanSemanticPrimitives.Compiler.FastResidual
 import LeanSemanticPrimitives.Compiler.ResidualInc
+import LeanSemanticPrimitives.Compiler.ReifyTab
 
 open Lean Elab Command Meta
 open Compiler.Residual
@@ -305,6 +306,30 @@ def valSyntaxEnv (envId : Term) : ResidualExpr → MetaM Term :=
     let rmm := mkIdent ``Compiler.refMem
     if isMem then `($rmm $envId $(quote r)) else `($rbv $envId $(quote r)))
 
+/-- TABLE form (`tables`): `valSyntaxEnv` with memories as vc's tables. Every operand is
+read from the environment as it stands (`tvBV`, `tvMem`: `refBVF`, `refMemF` as calls); a memory
+operator is its table form (`ReifyTab`: `rmemReadF`, `rmemWriteF`, ...), which is `denoteExprF`'s
+case. -/
+def valSyntaxEnvF (envId : Term) (e : ResidualExpr) : MetaM Term := do
+  let rbv := mkIdent ``Compiler.ResidualFlat.tvBV
+  let rmm := mkIdent ``Compiler.ResidualFlat.tvMem
+  let bv  : ResidualRef → MetaM Term := fun r => `($rbv $envId $(quote r))
+  let mem : ResidualRef → MetaM Term := fun r => `($rmm $envId $(quote r))
+  match e with
+  | .rmemRead w m a en => do
+      `($(mkIdent ``Compiler.ResidualFlat.rmemReadF) $(quote w) $(← mem m) $(← bv a) $(← bv en))
+  | .rmemWrite m a d en => do
+      `($(mkIdent ``Compiler.ResidualFlat.rmemWriteF) $(← mem m) $(← bv a) $(← bv d) $(← bv en))
+  | .rmemWriteBE w bw m a d be => do
+      `($(mkIdent ``Compiler.ResidualFlat.rmemWriteBEF) $(quote w) $(← mem m) $(← bv a) $(← bv d)
+         $(← bv be) $(quote bw))
+  | .rmemLoad w n m b en => do
+      `($(mkIdent ``Compiler.ResidualFlat.rmemLoadF) $(quote w) $(quote n) $(← mem m) $(← bv b)
+         $(← bv en))
+  | .rmemToBus w n m => do
+      `($(mkIdent ``Compiler.ResidualFlat.rmemToBusF) $(quote w) $(quote n) $(← mem m))
+  | e => valSyntaxG (fun _ r => bv r) e
+
 /-- How a slot is written in terms of the named values, at an EXPLICIT
 environment rather than the `e0` the value definitions bind, with the same
 `isMem` discipline `valRef` uses for binding operands.
@@ -423,7 +448,7 @@ def elabReifyDesignNamed : CommandElab := fun stx => do
       {R.bindings.size} bindings"
   | _ => throwUnsupportedSyntax
 
-/-- `reify_design_chunked <designCert> as <name> [size <n>] [opt]` — OPT-IN.
+/-- `reify_design_chunked <designCert> as <name> [size <n>] [opt] [tables]` — OPT-IN.
 
 Emits the model as BOUNDED CHUNKS: each chunk is a `SlotEnv → SlotEnv` that
 pushes at most `n` bindings (default 32), reading every operand from the
@@ -442,9 +467,15 @@ With `opt`, the model is of the program vc runs: `compileDesign`'s, after the pr
 from one slot, unread code and sources dropped). Its sources and roots are literals
 (`emitProgLiterals`), and its next state is `stepOfEnv`'s (`emitChunkedModelProg`).
 `prove_reified_chunked … opt` proves it. When the checker refuses the optimizer's certificate,
-the model is the unoptimized one, as vc then runs. -/
+the model is the unoptimized one, as vc then runs.
+
+With `tables`, the model keeps every memory as vc's table (`ReifyTab`): its chunks are
+`SlotEnvF → SlotEnvF` (`valSyntaxEnvF`), it steps a `RuntimeStateF`, and its next state is
+`stepOfEnvF`'s. A write updates one word of its table instead of putting a function in front of
+the image. Without `opt`, its sources and roots are the certificate's (`emitCertRoots`).
+`prove_reified_chunked … tables` proves it. -/
 syntax (name := reifyDesignChunked) "reify_design_chunked " ident " as " ident
-  (" size " num)? (&" opt")? : command
+  (" size " num)? (&" opt")? (&" tables")? : command
 
 /-- Emit `<base>.chunk{j}` for `j` in `[lo, hi)`, and nothing else.
 
@@ -452,7 +483,7 @@ Split out of `reify_design_chunked` so the SAME emission can be driven over a
 sub-range into a separate module. The chunk bodies do not depend on each other
 -- each is `SlotEnv → SlotEnv` over its own slice -- so a range is meaningful
 and the union over a tiling is exactly what the whole-design call emits. -/
-def emitChunkDefs (R : ResidualProgram) (base : Name) (csize lo hi : Nat) :
+def emitChunkDefs (R : ResidualProgram) (base : Name) (csize lo hi : Nat) (tables : Bool := false) :
     CommandElabM Unit := do
   let nb    := R.bindings.size
   let bnd   : Nat → Nat := fun j => min (j * csize) nb
@@ -468,17 +499,23 @@ def emitChunkDefs (R : ResidualProgram) (base : Name) (csize lo hi : Nat) :
       let b := R.bindings[idx]!
       let isMem := match b.ty with | .mem _ _ => true | .bv _ => false
       let cur ← liftTermElabM `($(envNm pos):ident)
-      let rhs ← liftTermElabM (NamedModel.valSyntaxEnv cur b.rhs)
+      let rhs ← liftTermElabM (if tables then NamedModel.valSyntaxEnvF cur b.rhs
+                               else NamedModel.valSyntaxEnv cur b.rhs)
       -- `mkIdent` on a RESOLVED constant: writing `Compiler.CertVal.bv`
       -- inside the quotation picks up a macro scope and reaches the probe as
       -- `Compiler.CertVal.bv✝`, which resolves to nothing there.
-      let cbv  := mkIdent ``CertVal.bv
-      let cmem := mkIdent ``CertVal.mem
+      let cbv  := mkIdent (if tables then ``ResidualFlat.FVal.bv else ``CertVal.bv)
+      let cmem := mkIdent (if tables then ``ResidualFlat.FVal.mem else ``CertVal.mem)
       let v ← liftTermElabM (if isMem then `($cmem $rhs) else `($cbv $rhs))
       body ← `(let $(envNm (pos+1)):ident := ($(envNm pos):ident).push $v
                $body)
-    elabCommand (← `(command|
-      def $(chkNm j) ($(envNm 0) : Compiler.SlotEnv) : Compiler.SlotEnv := $body))
+    if tables then
+      elabCommand (← `(command|
+        def $(chkNm j) ($(envNm 0) : Compiler.ResidualFlat.SlotEnvF) :
+            Compiler.ResidualFlat.SlotEnvF := $body))
+    else
+      elabCommand (← `(command|
+        def $(chkNm j) ($(envNm 0) : Compiler.SlotEnv) : Compiler.SlotEnv := $body))
 
 /-- Emit the model `<f>` itself: source env, the chunks in order, then the
 roots read off the final environment exactly as `denoteResidual` reads them.
@@ -542,14 +579,15 @@ def emitChunkedModel (R : ResidualProgram) (d f : Ident) (csize : Nat) :
         ($stId : Compiler.RuntimeState) :
         Compiler.RuntimeResult := $full))
 
-/-- The model of a program whose sources and roots come from literals (`reify_design_chunked …
-opt`: the optimized program's sources are not the certificate's): the sources read from `srcs`,
-the chunks `<f>.chunk{j}` in order, then the outputs and the next state by `stepOfEnv roots` on
-the final environment, which reads only `roots`' outputs, flop updates and memory updates
-(`ResidualInc.stepOfEnv_eq_fast` makes compiled code store each next image as the function its slot holds,
-not a closure over the environment). -/
-def emitChunkedModelProg (nb : Nat) (f : Ident) (csize : Nat) (srcs roots : Term) :
-    CommandElabM Unit := do
+/-- The model of a program whose sources and roots are given as terms (`reify_design_chunked …
+opt`: the optimized program's sources are not the certificate's; `… tables`): the sources read
+from `srcs`, the chunks `<f>.chunk{j}` in order, then the outputs and the next state by
+`stepOfEnv roots` on the final environment, which reads only `roots`' outputs, flop updates and
+memory updates (`ResidualInc.stepOfEnv_eq_fast` makes compiled code store each next image as the
+function its slot holds, not a closure over the environment); with `tables`, `sourceEnvF` and
+`stepOfEnvF` on vc's tables (`ReifyTab`). -/
+def emitChunkedModelProg (nb : Nat) (f : Ident) (csize : Nat) (srcs roots : Term)
+    (tables : Bool := false) : CommandElabM Unit := do
   let nseg  := if nb == 0 then 1 else (nb + csize - 1) / csize
   let base  := f.getId
   let iId   := mkIdent (Name.mkSimple "i")
@@ -557,7 +595,8 @@ def emitChunkedModelProg (nb : Nat) (f : Ident) (csize : Nat) (srcs roots : Term
   let eId   := mkIdent (Name.mkSimple "e")
   let chkNm : Nat → Ident := fun j => mkIdent (base ++ Name.mkSimple s!"chunk{j}")
   let fin := mkIdent (Name.mkSimple s!"c{nseg}")
-  let mut mbody ← `($(mkIdent ``ResidualInc.stepOfEnv) $roots $fin $eId $stId)
+  let mut mbody ← if tables then `($(mkIdent ``ResidualFlat.stepOfEnvF) $roots $fin $eId $stId)
+    else `($(mkIdent ``ResidualInc.stepOfEnv) $roots $fin $eId $stId)
   for t in [0 : nseg] do
     let j := nseg - 1 - t
     let cj := mkIdent (Name.mkSimple s!"c{j+1}")
@@ -565,12 +604,21 @@ def emitChunkedModelProg (nb : Nat) (f : Ident) (csize : Nat) (srcs roots : Term
     mbody ← `(let $cj:ident := $(chkNm j) $pj
               $mbody)
   let c0 := mkIdent (Name.mkSimple "c0")
-  let full ← `(let $c0:ident : Compiler.SlotEnv := Compiler.sourceEnvArr $srcs $iId $stId
-               $mbody)
-  elabCommand (← `(command|
-    def $f ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
-        ($stId : Compiler.RuntimeState) :
-        Compiler.RuntimeResult := $full))
+  if tables then
+    let full ← `(let $c0:ident : Compiler.ResidualFlat.SlotEnvF :=
+                   $(mkIdent ``ResidualFlat.sourceEnvF) $srcs $iId $stId
+                 $mbody)
+    elabCommand (← `(command|
+      def $f ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
+          ($stId : Compiler.ResidualFlat.RuntimeStateF) :
+          Array BV × Compiler.ResidualFlat.RuntimeStateF := $full))
+  else
+    let full ← `(let $c0:ident : Compiler.SlotEnv := Compiler.sourceEnvArr $srcs $iId $stId
+                 $mbody)
+    elabCommand (← `(command|
+      def $f ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
+          ($stId : Compiler.RuntimeState) :
+          Compiler.RuntimeResult := $full))
 
 /-- The optimized program's literals, for `reify_design_chunked … opt` and its prover: its
 sources `<f>.srcs`, outputs `<f>.outs`, flop updates `<f>.flops` and memory updates `<f>.mems`
@@ -589,6 +637,16 @@ def emitProgLiterals (R : ResidualProgram) (f : Ident) : CommandElabM Unit := do
       { sources := #[], bindings := #[], outputs := $outsId, flopUpdates := $flopsId,
         memoryUpdates := $memsId }))
 
+/-- The compiled program's roots, from the certificate: `<f>.roots` is the program with
+`compileDesign`'s outputs, flop updates and memory updates (`compileOutput`, `compileFlop`,
+`compileMemory` over the certificate's) and no sources or bindings. -/
+def emitCertRoots (d f : Ident) : CommandElabM Unit := do
+  elabCommand (← `(command|
+    def $(mkIdent (f.getId ++ `roots)) : Compiler.ResidualProgram :=
+      { sources := #[], bindings := #[], outputs := ($d).outputs.map Compiler.compileOutput,
+        flopUpdates := ($d).flops.map Compiler.compileFlop,
+        memoryUpdates := ($d).memories.map Compiler.compileMemory }))
+
 /-- `compileDesign` on the certificate an identifier names, or an error. -/
 def residualOf (who : String) (d : Ident) : CommandElabM ResidualProgram :=
   liftTermElabM do
@@ -601,28 +659,43 @@ def residualOf (who : String) (d : Ident) : CommandElabM ResidualProgram :=
 @[command_elab reifyDesignChunked]
 def elabReifyDesignChunked : CommandElab := fun stx => do
   match stx with
-  | `(command| reify_design_chunked $d:ident as $f:ident $[size $sz]? $[opt%$o]?) => do
+  | `(command| reify_design_chunked $d:ident as $f:ident $[size $sz]? $[opt%$o]? $[tables%$tb]?) => do
     let R ← residualOf "reify_design_chunked" d
     markPhase "reify_compiled"
     let csize := match sz with | some k => max 1 k.getNat | none => 32
-    if o.isSome then
-      -- the program vc runs: the proved optimizer's (`ResidualOpt.optimizeWith`), or the
-      -- compiled program itself when the checker refuses the optimizer's certificate
-      let (R', ok) := ResidualOpt.optimizeWith R
-      if ok then
-        let nb' := R'.bindings.size
-        let nseg' := if nb' == 0 then 1 else (nb' + csize - 1) / csize
-        emitProgLiterals R' f
-        emitChunkDefs R' f.getId csize 0 nseg'
-        markPhase "reify_chunks_emitted"
-        emitChunkedModelProg nb' f csize (mkIdent (f.getId ++ `srcs)) (mkIdent (f.getId ++ `roots))
-        markPhase "reify_model_emitted"
-        logInfo m!"reify_design_chunked: {f} emitted from the optimized program, sources \
-          {R.sources.size} -> {R'.sources.size}, bindings {R.bindings.size} -> {nb'}, \
-          {nseg'} chunk(s) of at most {csize}"
-        return
+    let tables := tb.isSome
+    -- the program vc runs: the proved optimizer's (`ResidualOpt.optimizeWith`), or the
+    -- compiled program itself when the checker refuses the optimizer's certificate
+    let (R', ok) := if o.isSome then ResidualOpt.optimizeWith R else (R, false)
+    if o.isSome && !ok then
       logInfo m!"reify_design_chunked: the checker refused the optimizer's certificate for \
         {d}; {f} is emitted from the compiled program, unoptimized (as vc runs it)"
+    if ok then
+      let nb' := R'.bindings.size
+      let nseg' := if nb' == 0 then 1 else (nb' + csize - 1) / csize
+      emitProgLiterals R' f
+      emitChunkDefs R' f.getId csize 0 nseg' tables
+      markPhase "reify_chunks_emitted"
+      emitChunkedModelProg nb' f csize (mkIdent (f.getId ++ `srcs)) (mkIdent (f.getId ++ `roots))
+        tables
+      markPhase "reify_model_emitted"
+      logInfo m!"reify_design_chunked: {f} emitted from the optimized program\
+        {if tables then ", memories as tables" else ""}, sources {R.sources.size} -> \
+        {R'.sources.size}, bindings {R.bindings.size} -> {nb'}, {nseg'} chunk(s) of at most {csize}"
+      return
+    if tables then
+      -- the compiled program, its sources and roots read from the certificate (`emitCertRoots`),
+      -- as `prove_reified_chunked … tables` relates them to `compileDesign`'s, chunk by chunk
+      let nb := R.bindings.size
+      let nseg := if nb == 0 then 1 else (nb + csize - 1) / csize
+      emitCertRoots d f
+      emitChunkDefs R f.getId csize 0 nseg true
+      markPhase "reify_chunks_emitted"
+      emitChunkedModelProg nb f csize (← `(($d).sources)) (mkIdent (f.getId ++ `roots)) true
+      markPhase "reify_model_emitted"
+      logInfo m!"reify_design_chunked: {f} emitted, memories as tables, {R.sources.size} sources, \
+        {nb} bindings, {nseg} chunk(s) of at most {csize}"
+      return
     let nsrc  := R.sources.size
     let nb    := R.bindings.size
     let nseg  := if nb == 0 then 1 else (nb + csize - 1) / csize

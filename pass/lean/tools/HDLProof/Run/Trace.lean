@@ -23,7 +23,8 @@ arguments and prints `cert_trace`'s lines, so the traces compare line for line:
   when it reads or writes a checkpoint (`Run/Kit`). It changes no output when the step
   is `interpretDesign` (`Run/Sound`, `compacted_outputs`), which a reified step is by its
   per-design theorem (`ReifyProof`: `prove_reified_chunked` for the chunked step, `… opt` for
-  the chunked step of the optimized program).
+  the chunked step of the optimized program). `traceMainTab` is the trace main of a step that
+  keeps memories as vc's tables (`… tables`): no automatic compaction.
 
 `traceRun` is the loop for any state type (`TraceSim`): the legacy model keeps its own record
 and is converted only where a checkpoint is taken or read
@@ -194,6 +195,27 @@ def traceMain (route : String) (D : DesignCert)
       view := id
       restore := Ckpt.restore
       compact := some fun hash k s => Ckpt.restore (Ckpt.save D hash k #[] s) } args
+
+/-- The trace main of a route compiled for `D` whose step keeps memories as vc's tables
+(`ResidualFlat.RuntimeStateF`), as translation validation's reified step with `tables` does
+(`ReifyGen`, `ReifyTab`): the start and a restored checkpoint are loaded into tables over each
+memory's depth (`ResidualFlat.ofState`, vc's load), and a checkpoint is taken of the state the
+tables stand for (`ResidualFlat.absS`; `absS_ofState`: a load stands for the state loaded). A
+write updates its table instead of adding a function in front of the image, so the run needs no
+automatic compaction (vc's tables do not take it either); an explicit `compact:<K>` reloads the
+restored checkpoint, as on every route. -/
+def traceMainTab (route : String) (D : DesignCert)
+    (step : ClockEdges → RuntimeInput → ResidualFlat.RuntimeStateF →
+      Array BV × ResidualFlat.RuntimeStateF) (args : List String) : IO UInt32 :=
+  let depth := vcDepth D
+  traceRun route D
+    { init := fun z => ResidualFlat.ofState depth (startState D z)
+      step := fun e i s => .ok (step e i s)
+      view := ResidualFlat.absS
+      restore := fun c => ResidualFlat.ofState depth (Ckpt.restore c)
+      compact := some fun hash k s =>
+        ResidualFlat.ofState depth (Ckpt.restore (Ckpt.save D hash k #[] (ResidualFlat.absS s)))
+      autoCompact := false } args
 
 /-- The trace main's view of a route's engine (`Compiler/Engine`): the start is the engine's
 load of the power-on or all-zero state, a checkpoint is loaded from its restored state, compaction

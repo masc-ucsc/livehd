@@ -234,13 +234,18 @@ The TV and legacy routes are compiled per design, so each has its own driver, wi
 `cert_trace`'s arguments and lines (`HDLProof/Run/Trace.lean`, `traceRun`):
 
 - TV: `pass/lean/tools/scripts/make_tv_sim.py <cert> --out <dir> [--build <root>]` writes one
-  file, `<Name>TvSim.lean`: the certificate, its step reified by `reify_design_chunked … opt`
-  (`Compiler/ReifyGen`, run while the file is compiled: the program vc runs, after the proved
-  optimizer; `--optimizer off` reifies the compiled program as it is) and `traceMain`. The step has
-  `interpretDesign`'s type, so checkpoints are taken of its state as it is, and it compacts as
-  `cert_trace` does. Where `prove_reified_chunked` (`… opt` for the optimized step;
+  file, `<Name>TvSim.lean`: the certificate, its step reified by `reify_design_chunked … opt
+  tables` (`Compiler/ReifyGen`, run while the file is compiled: the program vc runs, after the
+  proved optimizer, with memories as vc's tables; `--optimizer off` reifies the compiled program
+  as it is, `--mem fun` keeps memories as functions) and `traceMainTab` (`traceMain` with `--mem
+  fun`). With tables, a start or restored checkpoint is loaded into tables over each memory's depth
+  and a checkpoint is taken of the state the tables stand for (`ResidualFlat.absS`), so it writes
+  every other route's bytes; it compacts only on an explicit `compact:<K>`. With `--mem fun` the
+  step has `interpretDesign`'s type, checkpoints are taken of its state as it is, and it compacts
+  as `cert_trace` does. Where `prove_reified_chunked` (with the same `opt` and `tables` clauses;
   `Compiler/ReifyProof`; `prove_reified` for the plain reifier) proves the step equal to
-  `interpretDesign`, T4 and T5 make its resume exact; this driver does not run that proof.
+  `interpretDesign` (with tables: read through the tables, from the state they stand for), T4 and
+  T5 make its resume exact; this driver does not run that proof.
 - Legacy: `make_legacy_sim.py <Top>_Lgraph.lean --trace [--io <cert _io.json>] [--build <root>]`
   writes `<Top>_LegacyTrace.lean`, the model then its driver, which takes the certificate as its
   first argument. It is the generator's one trace driver (its `--stim` driver was retired). With

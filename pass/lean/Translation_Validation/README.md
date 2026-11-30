@@ -123,6 +123,14 @@ nodes) proves in 25 s, while on IntALU (416 nodes) the kernel's evaluation of th
 passes 8 GB (where the unoptimized chunked proof takes 21 s and under 1 GB). The probe is
 `probes/d3/d3_tv_opt_test.lean`; the sweep's reifiers above are unchanged.
 
+`… tables` (with or without `opt`) keeps every memory as vc's table (`Compiler/ReifyTab`,
+`ResidualFlat.FMem`) instead of a function: a write updates its table and a read is two array
+reads, where a function image adds a layer per write per step. The step then works on
+`ResidualFlat.RuntimeStateF`, and the theorem reads it through the tables:
+`absRes (F e i st) = interpretDesign D e i (absS st)` (`ResidualFlat.denoteResidualF_abs`). Without
+`opt` the proof relates the model to `compileDesign` chunk by chunk, as the unoptimized proof does,
+at its cost (IntALU: 23 s, 0.9 GB).
+
 ## Build
 
 1. **`lhd`**, to write certificates:

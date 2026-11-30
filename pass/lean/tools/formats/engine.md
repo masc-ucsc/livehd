@@ -455,8 +455,8 @@ Checkpoints and certificates:
 - Speed. The choice of a Moore peek by the cone's size (`Moore.ConePlan.cheap`) and automatic compaction
   are policies.
 - The TV and legacy routes. They are per-design programs, not engines `EngineSelector` builds.
-  TV's per-design proof (`prove_reified_chunked`, `… opt` for the optimized step its driver runs
-  by default) is not run by its driver; legacy has no proof.
+  TV's per-design proof (`prove_reified_chunked`, `… opt tables` for the step its driver runs by
+  default) is not run by its driver; legacy has no proof.
 
 ## 4. The run kit
 

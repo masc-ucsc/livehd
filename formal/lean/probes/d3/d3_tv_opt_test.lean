@@ -14,6 +14,12 @@ rules:
   reset, a byte-enable write, a whole-array load and a whole-array read.
 * `zDesign`: no node at all (one empty chunk).
 
+With `tables` the models keep memories as vc's tables (`Compiler/ReifyTab`), and the theorem is
+`absRes (F e i st) = interpretDesign D e i (absS st)`: the table step, read through the tables, is
+`interpretDesign`'s from the state the tables stand for. `tables` without `opt` reifies the
+compiled program, its sources and roots read from the certificate, and the proof relates it to
+`compileDesign` chunk by chunk, as the unoptimized proof does.
+
 Each model is checked against `interpretDesign` on stimuli with every clock pattern (the theorem
 is the claim; the runs show the models are the ones proved). Each `correct` is audited
 (`prove_reified_chunked` refuses an axiom outside propext, Classical.choice, Quot.sound) and its
@@ -96,6 +102,19 @@ prove_reified_chunked fxMemAll as kMem size 2 opt
 reify_design_chunked zDesign as kZ size 32 opt
 prove_reified_chunked zDesign as kZ size 32 opt
 
+reify_design_chunked fxOpt as tOpt size 2 opt tables
+prove_reified_chunked fxOpt as tOpt size 2 opt tables
+reify_design_chunked fxMemAll as tMem size 2 opt tables
+prove_reified_chunked fxMemAll as tMem size 2 opt tables
+reify_design_chunked zDesign as tZ size 32 opt tables
+prove_reified_chunked zDesign as tZ size 32 opt tables
+reify_design_chunked fxMemAll as tMemC size 3 tables
+prove_reified_chunked fxMemAll as tMemC size 3 tables
+reify_design_chunked fxOpt as tPlain size 2 tables
+prove_reified_chunked fxOpt as tPlain size 2 tables
+reify_design_chunked zDesign as tZC size 32 tables
+prove_reified_chunked zDesign as tZC size 32 tables
+
 /-- info: 'kOpt.correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms kOpt.correct
@@ -105,6 +124,25 @@ prove_reified_chunked zDesign as kZ size 32 opt
 /-- info: 'kZ.correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms kZ.correct
+
+/-- info: 'tOpt.correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms tOpt.correct
+/-- info: 'tMem.correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms tMem.correct
+/-- info: 'tZ.correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms tZ.correct
+/-- info: 'tMemC.correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms tMemC.correct
+/-- info: 'tPlain.correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms tPlain.correct
+/-- info: 'tZC.correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms tZC.correct
 
 -- the optimizer changed the programs (else this probe would test nothing it did not before)
 #guard kOpt.srcs.size < fxOpt.sources.size
@@ -122,3 +160,22 @@ def agreesAll (D : DesignCert) (F : ClockEdges → RuntimeInput → RuntimeState
 #guard (List.range 24).all (agreesAll fxOpt kOpt)
 #guard (List.range 24).all (agreesAll fxMemAll kMem)
 #guard (List.range 8).all (agreesAll zDesign kZ)
+
+open Compiler.D3 in
+/-- As `agreesAll`, for a model on tables: started from the tables of the stimulus state (over
+each memory's `2 ^ aw` words), read back through them. -/
+def agreesAllTab (D : DesignCert)
+    (F : ClockEdges → RuntimeInput → ResidualFlat.RuntimeStateF → Array BV × ResidualFlat.RuntimeStateF)
+    (k : Nat) : Bool :=
+  (List.range (2 ^ D.clocks.size)).all fun p =>
+    let e : ClockEdges := Array.ofFn (n := D.clocks.size) fun j => p.testBit j.val
+    let s := ResidualFlat.ofState (fun m => (D.memories[m]?.map (2 ^ ·.aw)).getD 0) (stimSt D k)
+    sameResult (ResidualFlat.absRes (F e (stimIn D k) s))
+      (interpretDesign D e (stimIn D k) (stimSt D k)) (addrPlan D)
+
+#guard (List.range 24).all (agreesAllTab fxOpt tOpt)
+#guard (List.range 24).all (agreesAllTab fxMemAll tMem)
+#guard (List.range 24).all (agreesAllTab fxMemAll tMemC)
+#guard (List.range 24).all (agreesAllTab fxOpt tPlain)
+#guard (List.range 8).all (agreesAllTab zDesign tZC)
+#guard (List.range 8).all (agreesAllTab zDesign tZ)
