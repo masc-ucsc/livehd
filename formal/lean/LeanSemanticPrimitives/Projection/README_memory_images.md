@@ -119,8 +119,8 @@ Every run of every arm printed route:ir's trace.
 | rst1024 | synthetic: 1K words, a reset loop | 2000 | trees (254.76 per node) | 17.4 | 2.76 | 6.32 [6.29, 6.34] | 0.994 [0.991, 0.996] |
 | BranchTargetBuffer | two 4K tables, 583 nodes | 2000 | trees (28.10 per node) | 1.07 | 0.641 | 1.67 [1.65, 1.68] | 1.001 [0.992, 1.010] |
 | BranchPredictor | census row | 64 | chains (2.86 per node) | 266 | 260 | 1.02 [1.01, 1.03] | (one process: no master arm) |
-| Core | census row | 32 | chains (1.04 per node) | 754 | 753 | 1.00 [0.93, 1.08] | (one process: no master arm) |
-| SoC | census row | 32 | chains (0.71 per node) | 1,134 | 1,104 | 1.03 [0.91, 1.16] | (one process: no master arm) |
+| Core | census row | 32 | chains (1.04 per node) | 593 | 586 | 1.01 [1.01, 1.01] | (one process: no master arm) |
+| SoC | census row | 32 | chains (0.71 per node) | 917 | 918 | 1.00 [0.98, 1.01] | (one process: no master arm) |
 | VX_core | census row | 128 | chains (0.18 per node) | 76.4 | 76.5 | 1.00 [0.98, 1.01] | 1.009 [0.999, 1.020] |
 | Vortex | census row | 128 | chains (0.38 per node) | 102 | 100 | 1.01 [1.00, 1.02] | 1.007 [0.998, 1.016] |
 | VX_cluster | census row | 128 | chains (0.38 per node) | 101 | 99.9 | 1.01 [1.00, 1.01] | 0.999 [0.992, 1.006] |
@@ -130,10 +130,11 @@ What it shows:
 
 - Where `fpmem:auto` picks trees, they win by the memory share of the cycle, as the study
   predicted: from 1.67x (BranchTargetBuffer) to about 4,850x (ExternalBusMem).
-- Where it keeps chains (every census speed row), trees would gain 0% to 3%, within or near the
-  noise. So nothing is lost by keeping chains there. (Core and SoC ran while the host was busy,
-  with a 1-minute load up to 95 and the measuring CPU's sibling up to 19% busy, so their intervals
-  are wide.)
+- Where it keeps chains (every census speed row), trees would gain 0% to 2%, within or near the
+  noise. So nothing is lost by keeping chains there. (Core and SoC were measured twice: the first
+  runs overlapped another job's large build, with a 1-minute load up to 95, and gave wide
+  intervals, 1.00x [0.93, 1.08] and 1.03x [0.91, 1.16]; the table holds the rerun at a load of
+  about 7.)
 - On chains, the extra shape test in the primitives costs under 1%: today's master over chains is
   0.994 to 1.009 on the light designs.
 - A tree costs a little more to build: on ExternalBusMem the load and step 0 take 7.8 s with
