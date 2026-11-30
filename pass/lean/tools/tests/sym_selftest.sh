@@ -37,6 +37,8 @@ set -euo pipefail
 #   rem3   signed a % 3 (truncated): a negative a gives a negative or zero remainder, -2 <= r <= 2,
 #          -1 % 3 == -1, and the registered remainder read signed is > -3, PROVED; the sign bit
 #          is never set, r >= 0, and -1 % 3 == 2 (Euclidean), each COUNTEREXAMPLE
+#   bulk_ok / bulk_bad (built by tests/gen_gap_certs.lean; Op_MemLoad and Op_MemToBus): cert_trace
+#     route:fp with fpmem:tree and with fpmem:chain prints route:ir's 40 lines on a random stimulus
 #   getmask_sym / setmask_sym (built by tests/gen_gap_certs.lean): when the input mask equals
 #          0xA5, the result equals that of the constant mask 0xA5 (output 0) PROVED; compared
 #          with 0xA4 (output 1) COUNTEREXAMPLE
@@ -301,6 +303,24 @@ echo "ok: $(tail -1 "$OUT/stim_tab_check.log")"
 # certificates no Verilog front end emits (symbolic masks, whole-memory load)
 (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev" lean --run "$ROOT/pass/lean/tools/tests/gen_gap_certs.lean" "$OUT/gap") \
   > "$OUT/gen_gap_certs.log" 2>&1 || { tail -5 "$OUT/gen_gap_certs.log"; echo "FAIL: gen_gap_certs"; exit 1; }
+# the whole-memory load and pack (Op_MemLoad, Op_MemToBus) with fp's memory images as trees and as
+# chains (the interpreter's loadR/packR and loadW/packW): cert_trace prints route:ir's lines
+awk 'BEGIN { srand(5); print "stim v1"; for (k = 0; k < 40; k++) for (j = 0; j < 4; j++)
+  printf "at %d in %d 32 %d\n", k, j, int(rand() * 4294967296) }' > "$OUT/gap/bulk.stim"
+for c in bulk_ok bulk_bad; do
+  for r in "route:ir" "route:fp fpmem:tree" "route:fp fpmem:chain"; do
+    # shellcheck disable=SC2086
+    (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev" lean --run Futamura_Projection_Scripts/cert_trace.lean \
+      "$OUT/gap/$c.dcert" 40 "$OUT/gap/bulk.stim" edges:third $r) > "$OUT/gap/$c.${r//[: ]/_}.txt" 2>&1 \
+      || { tail -3 "$OUT/gap/$c.${r//[: ]/_}.txt"; echo "FAIL: cert_trace $c $r"; exit 1; }
+  done
+  [[ $(grep -c '^STEP' "$OUT/gap/$c.route_ir.txt") == 40 ]] || { echo "FAIL: $c: route:ir did not print 40 steps"; exit 1; }
+  for m in tree chain; do
+    cmp -s <(grep '^STEP' "$OUT/gap/$c.route_ir.txt") <(grep '^STEP' "$OUT/gap/$c.route_fp_fpmem_$m.txt") \
+      || { echo "FAIL: $c: route:fp fpmem:$m differs from route:ir"; exit 1; }
+  done
+done
+echo "ok: bulk_ok and bulk_bad (Op_MemLoad, Op_MemToBus): route:fp with trees and with chains prints route:ir's lines"
 rc_of() { # the exit code a sym_verify verdict promises (sym_verify.lean: its header and `attempt`)
   case "$1" in
     "INVARIANT PROVED") echo 0 ;;

@@ -31,7 +31,7 @@ set -euo pipefail
 #             busm_mealy, seqm and seqm_init: 300 cycles of random ticks, stepped once, twice from
 #             one state, after two peeks, reloaded from a checkpoint, and as a Moore loop's engine
 #             (one peek with other inputs on a Moore design), against ref
-#             (tests/engine_check.lean, interpreted against .olean-dev): exactly 13 x 5 x 4 = 260
+#             (tests/engine_check.lean, interpreted against .olean-dev): exactly 16 x 5 x 4 = 320
 #             runs (RS-01), and each certificate's run passes engine_check's coverage check;
 #             busm, seqm and seqm_init are Moore, busm_mealy is not;
 #             control: one certificate gives 65, which the exact count rejects
@@ -511,21 +511,21 @@ grep -q '^\$var wire 1 .* mem_valid \$end$' "$OUT/busm.vcd" && grep -q '^\$var w
   && [[ $(grep -c '^#' "$OUT/busm.vcd") -gt 10 ]] || { head -20 "$OUT/busm.vcd"; echo "FAIL: vcd"; exit 1; }
 
 # RS-01 the engines `EngineSelector` builds, against ref (tests/engine_check.lean): every one of the
-# 13 route and knob combinations, in 5 modes, on the 4 certificates, so exactly 260 runs, and no
+# 16 route and knob combinations, in 5 modes, on the 4 certificates, so exactly 320 runs, and no
 # FAIL line (a route that is not built is one); busm, seqm and seqm_init are Moore, busm_mealy not
 (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev" lean --run "$ROOT/pass/lean/tools/tests/engine_check.lean" 300 \
    "$B" "$OUT/busm_mealy_lean/busm_mealy.dcert" "$OUT/seqm_lean/seqm.dcert" "$OUT/seqm_init_lean/seqm_init.dcert") \
-  > "$OUT/engine_check.log" 2>&1 && grep -qx 'PASS engine: 260 runs' "$OUT/engine_check.log" \
+  > "$OUT/engine_check.log" 2>&1 && grep -qx 'PASS engine: 320 runs' "$OUT/engine_check.log" \
   && ! grep -q '^FAIL\|^note ' "$OUT/engine_check.log" \
   && [[ $(grep -c '^ok .*; Moore$' "$OUT/engine_check.log") == 3 ]] && ! grep -q '^ok .*busm_mealy.*; Moore$' "$OUT/engine_check.log" \
   || { tail -5 "$OUT/engine_check.log"; echo "FAIL: engine_check"; exit 1; }
-# control: one certificate is 65 runs, which the exact count rejects (seqm_init, 100 cycles: on it
+# control: one certificate is 80 runs, which the exact count rejects (seqm_init, 100 cycles: on it
 # engine_check's own all-clocks control fires, so the run passes and prints its count)
 (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev" lean --run "$ROOT/pass/lean/tools/tests/engine_check.lean" 100 \
    "$OUT/seqm_init_lean/seqm_init.dcert") > "$OUT/engine_check_one.log" 2>&1 || true
-grep -qx 'PASS engine: 65 runs' "$OUT/engine_check_one.log" && ! grep -qx 'PASS engine: 260 runs' "$OUT/engine_check_one.log" \
+grep -qx 'PASS engine: 80 runs' "$OUT/engine_check_one.log" && ! grep -qx 'PASS engine: 320 runs' "$OUT/engine_check_one.log" \
   || { tail -5 "$OUT/engine_check_one.log"; echo "FAIL: engine_check control (one certificate)"; exit 1; }
-echo "ok: RS-01 $(tail -1 "$OUT/engine_check.log"); control: one certificate gives 65"
+echo "ok: RS-01 $(tail -1 "$OUT/engine_check.log"); control: one certificate gives 80"
 
 # RS-22 make_sim_launcher.py: its controls on seqm's certificate module, then the launcher it emits
 LW="$OUT/launcher"

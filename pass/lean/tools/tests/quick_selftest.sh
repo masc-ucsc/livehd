@@ -11,9 +11,12 @@ set -euo pipefail
 #   RS-03  dcert2_memroute's in-repo fixtures (full, mixed, twomem, lane) are admitted,
 #          specialized, run 4 cycles and compared with the reference (MEMROUTE OK); a run of the
 #          `full` fixture resumed from its own cycle-4 checkpoint prints the full run's lines from
-#          cycle 4 on and writes the same final checkpoint. Controls: the ROM-write fixture is
-#          refused admission (exit 6), an unknown fixture is refused (exit 2), another fixture's
-#          checkpoint is refused (exit 2, the design hash).
+#          cycle 4 on and writes the same final checkpoint. Each fixture also runs 8 cycles with
+#          its memory images as trees and as chains (fpmem:tree, fpmem:chain), compared with the
+#          reference on every cycle: the same lines and final checkpoint. Controls: the ROM-write
+#          fixture is refused admission (exit 6), an unknown fixture is refused (exit 2), another
+#          fixture's checkpoint is refused (exit 2, the design hash), fpmem:trees is not a mode
+#          (exit 2).
 #   RS-05  lgraph-sim's command line (formal/lean/Main.lean, the examples DirectExamples
 #          carries): --list names the 10 examples and the 14 malformed ones; two-domain-counters
 #          on a two-clock input trace prints the counts derived by hand from its certificate;
@@ -73,14 +76,30 @@ grep -q "state provenance: checkpoint $F/full4.ckpt, [0-9]* bytes, cycle 4" "$LO
 cmp -s <(steps "$LOG") <(sed -n '5,$p' "$F/full.txt") \
   || { diff <(steps "$LOG") <(sed -n '5,$p' "$F/full.txt") || true; echo "FAIL: the resumed fixture run's lines"; exit 1; }
 cmp -s "$F/full8.ckpt" "$F/full8r.ckpt" || { echo "FAIL: the resumed fixture run's final checkpoint"; exit 1; }
+# the fp memory images as trees and as chains (fpmem:): the same lines, compared with the reference
+# step on every cycle, and the same final checkpoint
+for f in full mixed twomem lane; do
+  for m in tree chain; do
+    mr --fixture $f 200000 5000 8 init:reset outputs fpmem:$m ckpt-out:"$F/$f.$m.ckpt"
+    want 0 "RESULT: MEMROUTE OK" "dcert2_memroute --fixture $f fpmem:$m"
+    grep -q "fp memory images: ${m}s (fpmem:$m)" "$LOG" || { cat "$LOG"; echo "FAIL: --fixture $f fpmem:$m: no note"; exit 1; }
+    steps "$LOG" > "$F/$f.$m.txt"
+  done
+  cmp -s "$F/$f.tree.txt" "$F/$f.chain.txt" && cmp -s "$F/$f.tree.ckpt" "$F/$f.chain.ckpt" \
+    || { echo "FAIL: --fixture $f: fpmem:tree and fpmem:chain differ"; exit 1; }
+done
+cmp -s "$F/full.tree.txt" "$F/full.txt" && cmp -s "$F/full.tree.ckpt" "$F/full8.ckpt" \
+  || { echo "FAIL: --fixture full: fpmem:tree differs from the default run"; exit 1; }
 # controls
+mr --fixture full 200000 5000 4 init:reset fpmem:trees
+want 2 "unknown fp memory mode fpmem:trees" "dcert2_memroute fpmem:trees (not a mode)"
 mr --fixture romwrite 200000 5000 4
 want 6 "RESULT: MEMROUTE ADMISSION REFUSED" "dcert2_memroute --fixture romwrite (a write to a ROM)"
 mr --fixture nosuch auto auto 4
 want 2 "REFUSING: unknown fixture" "dcert2_memroute --fixture nosuch"
 mr --fixture mixed 200000 5000 4 ckpt:"$F/full4.ckpt"
 want 2 "does not match the certificate's" "dcert2_memroute --fixture mixed from the full fixture's checkpoint"
-echo "ok: RS-03 dcert2_memroute fixtures: 4 run and compared, a resume from a checkpoint, 3 refusals"
+echo "ok: RS-03 dcert2_memroute fixtures: 4 run and compared, with fpmem:tree and fpmem:chain too, a resume from a checkpoint, 4 refusals"
 
 # RS-05 lgraph-sim's command line
 G=$OUT/lgraph; mkdir -p "$G"

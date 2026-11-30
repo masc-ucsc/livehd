@@ -190,7 +190,7 @@ exts 0
 digest 0b4fab79fd67776c
 EOF
   for opts in "" "mem:fun" "inc:scan" "inc:off" "opt:off" "route:ir" "route:ir ir:raw" "route:ref" \
-              "route:fp" "route:fp share:off" "route:fp loop:full"; do
+              "route:fp" "route:fp share:off" "route:fp loop:full" "route:fp fpmem:tree" "route:fp fpmem:chain"; do
     tag=${opts:-default}; tag=${tag//[: ]/_}; n=$((n + 1))
     # shellcheck disable=SC2086
     if ! lean_check engine_example "$SCRIPT_DIR/fixtures/ram12.dcert" 8 "$d/$tag.ckpt" $opts \

@@ -7,7 +7,9 @@ Conformance of the engines `EngineSelector` builds (`HDLProof/Run/Engine`).
 `EngineSelector_*_sound` and `EngineSelector_fp_agree` PROVE what these runs check. For each certificate,
 every route and knob combination (ir staged and raw; ref; vc optimized or not, each with the
 event-driven step on tables and on functions, the scan step and the full step; fp's encoded
-engine with and without shared tails, and its earlier step `loop:full`) runs `<cycles>` cycles of pseudo-random inputs and clock edges (a fixed
+engine with and without shared tails, its memory images as trees (`fpmem:tree`, with and without
+shared tails) and as chains (`fpmem:chain`) besides `fpmem:auto`'s choice, and its earlier step
+`loop:full`) runs `<cycles>` cycles of pseudo-random inputs and clock edges (a fixed
 generator, so every engine sees the same ticks; `ticksOf` says how they exercise a design: reset
 inputs mostly inactive with pulses, corner values, every clock both firing and quiet) four ways:
 - plain: one step per cycle;
@@ -47,9 +49,15 @@ lgraph-sim carries (`Compiler.Direct.Examples.registry`, all but the 200,000-nod
 check needs no lhd. There a route may refuse an example only where `exampleRefusals` lists it,
 with the start of the refusal's message (none today: every route, fp included, builds all 9);
 every other combination must build, and the run count is the combinations built x 5 modes
-(today 13 x 5 x 9 = 585). And each of the 14 malformed examples (`Examples.rejectRegistry`)
+(today 16 x 5 x 9 = 720). And each of the 14 malformed examples (`Examples.rejectRegistry`)
 must be refused by `EngineSelector` on the ir route, with the direct simulator's message: one
 that builds is a failure.
+
+The fpmem controls, on every certificate with memories (`fpMemControls`): the encoded engine's
+load holds one tree image per memory under `fpmem:tree` and one chain per memory under
+`fpmem:chain`, so the tree runs really run on trees; and a word that is not a `BV`, put into the
+loaded chains, makes the tree builder (`StateM.toTrees?`, the whole-table check where a tree is
+built) refuse the state, while the loaded chains themselves are accepted.
 
 Prints `PASS engine: <n> runs` or one `FAIL` line per run or option list that went wrong.
 -/
@@ -240,11 +248,15 @@ def combos : List (String × Knobs) :=
      (s!"vc{o} inc:scan", { route := .vc, vcOpt := opt, vcInc := .scan }),
      (s!"vc{o} inc:off", { route := .vc, vcOpt := opt, vcInc := .off })]) ++
   [("fp", { route := .fp }), ("fp share:off", { route := .fp, fpShare := false }),
-   ("fp loop:full", { route := .fp, fpLoopFull := true })]
+   ("fp loop:full", { route := .fp, fpLoopFull := true }),
+   -- the memory images as trees and as chains, whatever `fpmem:auto` picks for the design
+   ("fp fpmem:tree", { route := .fp, fpMem := .tree }),
+   ("fp fpmem:tree share:off", { route := .fp, fpMem := .tree, fpShare := false }),
+   ("fp fpmem:chain", { route := .fp, fpMem := .chain })]
 
 def knobKey (k : Knobs) : String :=
   s!"{k.route.name} opt={k.vcOpt} inc={repr k.vcInc} mem={repr k.vcMem} staged={k.irStaged} \
-    share={k.fpShare} compact={k.compact}"
+    share={k.fpShare} compact={k.compact} fpmem={repr k.fpMem}"
 
 /-- `Knobs.parse` on the drivers' options: the expected knobs (from the defaults) and leftovers,
 or an error. -/
@@ -260,7 +272,11 @@ def parseCases : List (List String × Option (Knobs × List String)) :=
    (["compact:0"], some ({ compact := some 0 }, [])),
    (["compact:7", "compact:256"], some ({ compact := some 256 }, [])),
    (["compact:x"], none),
-   (["route:zz"], none)]
+   (["route:zz"], none),
+   (["route:fp", "fpmem:tree"], some ({ route := .fp, fpMem := .tree }, [])),
+   (["fpmem:tree", "fpmem:chain"], some ({ fpMem := .chain }, [])),
+   (["fpmem:chain", "fpmem:auto", "max:3"], some ({ fpMem := .auto }, ["max:3"])),
+   (["fpmem:trees"], none)]
 
 /-- `--examples`: the routes that may refuse an example, as (example, combination, the start of
 the message `EngineSelector` gives); every other combination must build. None today. -/
@@ -304,6 +320,50 @@ def coverage (D : DesignCert) (n : Nat) (ticks : Array (ClockEdges × RuntimeInp
         bad := bad ++ [s!"clock {c} does not both fire and stay quiet"]
   return (bad, s!"{n} cycles, {distinct} distinct output vectors, {flopTog} of {flopBits} flop bits \
     and {inTog.foldl (fun a t => a + popcount t) 0} of {inBits} input bits changed")
+
+/-- The tree images (`memTreeTag`) and chain images (`memImgTag`) in an encoded state's memory
+list. -/
+def imgKinds (sv : Projection.Val) : Nat × Nat :=
+  match sv with
+  | .ctor _ [_, ms] =>
+    let rec go : Projection.Val → Nat × Nat → Nat × Nat
+      | .cons (.ctor t _) rest, (a, b) =>
+        go rest (if t = Projection.memTreeTag then (a + 1, b) else if t = Projection.memImgTag then (a, b + 1) else (a, b))
+      | .cons _ rest, acc => go rest acc
+      | _, acc => acc
+    go ms (0, 0)
+  | _ => (0, 0)
+
+/-- The `fpmem` controls on design `D` (with memories): `fpEncEngine`'s load under trees holds
+one tree image per memory and no chain, under chains the reverse (so the tree runs above run on
+trees); a word that is not a `BV`, put into the loaded state's first image, is refused by the
+whole-table check where the tree is built (`toTrees?`) and, under chains, by the primitives'
+gate (the step fails); in a tree, a read of that word refuses. -/
+def fpMemControls (cert : String) (D : DesignCert) (s0 : RuntimeState) : List String := Id.run do
+  if D.memories.size == 0 then return []
+  match fpResidual D with
+  | .error e => return [s!"{cert}: fpmem control: no residual: {e}"]
+  | .ok R =>
+    match Projection.HwMem.mkMemSimOfW D R with
+    | none => return [s!"{cert}: fpmem control: the residual is not admitted"]
+    | some sim =>
+      let mut bad : List String := []
+      let qt := (fpEncEngine D sim none true).load s0
+      let qc := (fpEncEngine D sim none false).load s0
+      if imgKinds qt.sv != (D.memories.size, 0) then
+        bad := bad ++ [s!"{cert}: fpmem:tree loads {imgKinds qt.sv} (trees, chains), not {D.memories.size} trees"]
+      if imgKinds qc.sv != (0, D.memories.size) then
+        bad := bad ++ [s!"{cert}: fpmem:chain loads {imgKinds qc.sv} (trees, chains), not {D.memories.size} chains"]
+      -- a bad word in the chain state: the tree builder refuses the state
+      match qc.sv with
+      | .ctor t [fs, .cons (.ctor ti [.cons _ ws, dv]) rest] =>
+        let badChain := Projection.Val.ctor t [fs, .cons (.ctor ti [.cons (.int 5) ws, dv]) rest]
+        if (Projection.StateM.toTrees? badChain).isSome then
+          bad := bad ++ [s!"{cert}: toTrees? built trees from a chain with a word that is not a BV"]
+        if (Projection.StateM.toTrees? qc.sv).isNone then
+          bad := bad ++ [s!"{cert}: toTrees? refused the loaded chains"]
+      | _ => bad := bad ++ [s!"{cert}: the chain state has an unexpected shape"]
+      return bad
 
 /-- The certificates of a run: the files given, or the in-Lean examples (`--examples`). -/
 def certsOf (args : List String) : IO (Except String (List (String × DesignCert))) := do
@@ -375,6 +435,9 @@ def main (args : List String) : IO UInt32 := do
                 unless r.ckpt.data == ref.ckpt.data do
                   IO.println s!"FAIL {cert}: {name} {m.name}: final checkpoint differs from ref's"
                   fails := fails + 1
+      -- the fpmem controls: trees and chains are what the knob says, a bad word is refused
+      for f in fpMemControls cert D s0 do
+        IO.println s!"FAIL {f}"; fails := fails + 1
       -- the control: every clock fires
       let allE : Engine RuntimeState :=
         Engine.ofStep "all-clocks" fun e i s => .ok (interpretDesign D (e.map fun _ => true) i s)

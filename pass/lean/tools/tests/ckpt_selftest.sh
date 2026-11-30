@@ -26,15 +26,19 @@ set -euo pipefail
 #                           a word past depth, a word value, order, a repeated default
 #   exit codes              usage 2, a missing file 2
 #   routes                  on pw and on tc (two clocks, an asynchronous reset, a ROM): IR,
-#                           VC, FP and REF (cert_trace) and FP (dcert2_memroute) print the same
+#                           VC, FP (fpmem:auto, fpmem:tree, fpmem:chain) and REF (cert_trace)
+#                           and FP (dcert2_memroute, fpmem:auto, tree and chain) print the same
 #                           trace and write byte-identical checkpoints at cycle 9 and at the
-#                           end, so FP's two drivers agree (RS-21); a run resumed from each
-#                           route's cycle-9 checkpoint on each route prints the full run's lines
+#                           end, so FP's two drivers and its two memory encodings agree (RS-21);
+#                           a run resumed from each route's (and FP tree mode's) cycle-9
+#                           checkpoint on each route and memory mode prints the full run's lines
 #                           from cycle 9 on and the same final checkpoint; a refused checkpoint
 #                           stops both drivers
 #   cert_run edges (RS-08)  cert_run with an edges v1 file (tc) and with edges:third (pw)
 #                           prints cert_trace's lines, and its trace's edges.edges is the file;
-#                           control: without the file, no edges.edges and other lines
+#                           control: without the file, no edges.edges and other lines; cert_run
+#                           route:fp with fpmem:tree and fpmem:chain prints them too and names its
+#                           choice, and fpmem:trees is refused (exit 2)
 #   dcert2_memroute options (RS-13)  the start controls (narrow refused, ramp runs), a start
 #                           checkpoint, route:var and route:plain, nocompare with share:off and
 #                           loop:full, trace, the default schedule, an edges v1 file,
@@ -298,20 +302,31 @@ EOF
     echo "at $k $(( (k % 2) != 0 ? 1 : 0 )) $(( ((k + 1) % 3) != 0 ? 1 : 0 ))"
   done; } > "$R/tc.edges"
 steps() { grep '^STEP' "$1" > "$2" || true; }
+# a route tag's cert_trace options: fp's memory images as trees (fptree) and as chains (fpchain)
+rto() { case $1 in fptree) echo "route:fp fpmem:tree" ;; fpchain) echo "route:fp fpmem:chain" ;; *) echo "route:$1" ;; esac; }
 for d in pw tc; do
   cert="$OUT/${d}_lean/$d.dcert"
   if [[ $d == pw ]]; then ctE="edges:third"; mrE="edges:third"; else ctE="edges:file:$R/tc.edges"; mrE="edges:indep"; fi
-  for rt in ir vc fp ref; do
+  for rt in ir vc fp ref fptree fpchain; do
     t=$rt; [[ $rt == fp ]] && t=ctfp
-    ct "$cert" $CYC "$R/$d.stim" $ctE route:$rt ckpt-at:$K:"$R/$d.$t.$K.ckpt" ckpt-out:"$R/$d.$t.end.ckpt"
-    [[ $RC == 0 ]] || { cat "$LOG"; echo "FAIL: cert_trace $d route:$rt"; exit 1; }
+    # shellcheck disable=SC2046
+    ct "$cert" $CYC "$R/$d.stim" $ctE $(rto $rt) ckpt-at:$K:"$R/$d.$t.$K.ckpt" ckpt-out:"$R/$d.$t.end.ckpt"
+    [[ $RC == 0 ]] || { cat "$LOG"; echo "FAIL: cert_trace $d $(rto $rt)"; exit 1; }
     steps "$LOG" "$R/$d.$t.txt"
   done
   mr "$cert" auto auto $CYC init:reset outputs $mrE stim:"$R/$d.stim" ckpt-at:$K:"$R/$d.fp.$K.ckpt" ckpt-out:"$R/$d.fp.end.ckpt"
   [[ $RC == 0 ]] && grep -q 'RESULT: MEMROUTE OK' "$LOG" || { tail -5 "$LOG"; echo "FAIL: dcert2_memroute $d"; exit 1; }
   steps "$LOG" "$R/$d.fp.txt"
+  # dcert2_memroute with trees and with chains: it compares every cycle with the reference step
+  for m in tree chain; do
+    mr "$cert" auto auto $CYC init:reset outputs $mrE stim:"$R/$d.stim" fpmem:$m \
+      ckpt-at:$K:"$R/$d.mr$m.$K.ckpt" ckpt-out:"$R/$d.mr$m.end.ckpt"
+    [[ $RC == 0 ]] && grep -q 'RESULT: MEMROUTE OK' "$LOG" && grep -q "fp memory images: ${m}s (fpmem:$m)" "$LOG" \
+      || { tail -5 "$LOG"; echo "FAIL: dcert2_memroute $d fpmem:$m"; exit 1; }
+    steps "$LOG" "$R/$d.mr$m.txt"
+  done
   [[ $(wc -l < "$R/$d.ir.txt") == "$CYC" ]] || { echo "FAIL: $d: $(wc -l < "$R/$d.ir.txt") steps"; exit 1; }
-  for rt in vc fp ctfp ref; do
+  for rt in vc fp ctfp ref fptree fpchain mrtree mrchain; do
     cmp -s "$R/$d.ir.txt" "$R/$d.$rt.txt" || { diff "$R/$d.ir.txt" "$R/$d.$rt.txt" | head; echo "FAIL: $d: $rt trace"; exit 1; }
     for c in $K end; do
       cmp -s "$R/$d.ir.$c.ckpt" "$R/$d.$rt.$c.ckpt" || { echo "FAIL: $d: $rt checkpoint at $c differs from ir's"; exit 1; }
@@ -321,16 +336,17 @@ for d in pw tc; do
   cmp -s "$R/$d.fp.txt" "$R/$d.ctfp.txt" || { echo "FAIL: $d: cert_trace route:fp and dcert2_memroute differ"; exit 1; }
   expect 0 "OK: cycle $K" check "$cert" "$R/$d.ir.$K.ckpt"
   sed -n "$((K + 1)),\$p" "$R/$d.ir.txt" > "$R/$d.tail.txt"
-  for a in ir vc fp; do
-    for b in ir vc fp ref; do
-      ct "$cert" $((CYC - K)) "$R/$d.stim" $ctE route:$b ckpt-in:"$R/$d.$a.$K.ckpt" ckpt-out:"$R/$d.r.$a.$b.ckpt"
+  for a in ir vc fp fptree; do
+    for b in ir vc fp ref fptree fpchain; do
+      # shellcheck disable=SC2046
+      ct "$cert" $((CYC - K)) "$R/$d.stim" $ctE $(rto $b) ckpt-in:"$R/$d.$a.$K.ckpt" ckpt-out:"$R/$d.r.$a.$b.ckpt"
       [[ $RC == 0 ]] || { cat "$LOG"; echo "FAIL: $d: resume $a on $b"; exit 1; }
       steps "$LOG" "$R/$d.r.$a.$b.txt"
     done
     mr "$cert" auto auto $((CYC - K)) ckpt:"$R/$d.$a.$K.ckpt" outputs $mrE stim:"$R/$d.stim" ckpt-out:"$R/$d.r.$a.mr.ckpt"
     [[ $RC == 0 ]] && grep -q 'RESULT: MEMROUTE OK' "$LOG" || { tail -5 "$LOG"; echo "FAIL: $d: resume $a on fp"; exit 1; }
     steps "$LOG" "$R/$d.r.$a.mr.txt"
-    for b in ir vc fp ref mr; do
+    for b in ir vc fp ref fptree fpchain mr; do
       cmp -s "$R/$d.r.$a.$b.txt" "$R/$d.tail.txt" \
         || { diff "$R/$d.r.$a.$b.txt" "$R/$d.tail.txt" | head; echo "FAIL: $d: resume $a on $b: trace"; exit 1; }
       cmp -s "$R/$d.r.$a.$b.ckpt" "$R/$d.ir.end.ckpt" || { echo "FAIL: $d: resume $a on $b: final checkpoint"; exit 1; }
@@ -338,7 +354,7 @@ for d in pw tc; do
   done
   # the cycle-9 checkpoints of ctfp and ref are ir's bytes (checked above), so their resumes are ir's
 done
-echo "ok: RS-21 cert_trace route:fp and route:ref: the same lines and checkpoints as ir and as dcert2_memroute, resumes on both"
+echo "ok: RS-21 cert_trace route:fp (fpmem:auto, tree, chain) and route:ref: the same lines and checkpoints as ir and as dcert2_memroute (also fpmem:tree and chain), resumes across routes and memory modes"
 
 # RS-08 cert_run with an edge schedule: an edges v1 file (tc) and edges:third (pw)
 cr "$OUT/tc_lean/tc.dcert" stim:"$R/tc.stim" edges:file:"$R/tc.edges" trace:"$R/cr_tc" max:$CYC
@@ -354,6 +370,16 @@ want 0 "RESULT: limit" "cert_run tc, every clock"
 [[ ! -e "$R/cr_tc_all/edges.edges" ]] && ! cmp -s "$R/cr_tc_all/steps.trace" "$R/tc.ir.txt" \
   || { echo "FAIL: cert_run tc without a schedule: an edges.edges, or the same lines"; exit 1; }
 echo "ok: RS-08 cert_run edges:file and edges:third print cert_trace's lines; edges.edges is the schedule"
+# cert_run with fp's memory images as trees and as chains: cert_trace's lines, the choice named
+for m in tree chain; do
+  cr "$OUT/tc_lean/tc.dcert" stim:"$R/tc.stim" edges:file:"$R/tc.edges" trace:"$R/cr_tc_$m" max:$CYC route:fp fpmem:$m
+  want 0 "RESULT: limit" "cert_run tc route:fp fpmem:$m"
+  grep -q "^fp memory images: ${m}s (fpmem:$m)" "$LOG" || { cat "$LOG"; echo "FAIL: cert_run fpmem:$m: no note"; exit 1; }
+  cmp -s "$R/cr_tc_$m/steps.trace" "$R/tc.ir.txt" || { echo "FAIL: cert_run tc route:fp fpmem:$m: steps.trace"; exit 1; }
+done
+cr "$OUT/tc_lean/tc.dcert" stim:"$R/tc.stim" max:$CYC route:fp fpmem:trees
+want 2 "unknown fp memory mode fpmem:trees" "cert_run fpmem:trees (not a mode)"
+echo "ok: cert_run route:fp fpmem:tree and fpmem:chain print cert_trace's lines; fpmem:trees is refused"
 
 # RS-13 dcert2_memroute's options, on pw (one clock) and tc (two)
 S="outputs edges:third stim:$R/pw.stim"
