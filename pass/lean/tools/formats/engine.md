@@ -131,6 +131,7 @@ structure Knobs where
   fpLoopFull : Bool := false
   compact    : Option Nat := none
   moore      : Bool := true
+  fpMem      : FpMem := .auto
 ```
 
 The defaults are the fastest proved combination: vc, optimized, event-driven, memories as tables.
@@ -147,10 +148,12 @@ Each knob has a word that the drivers take on their command line.
 | `fpLoopFull` | `false` | `loop:full` (`true`) | fp's earlier step on runtime states (`fpStep`), which converts the whole state every step |
 | `compact` | `none` | `compact:K` (`some K`; `compact:0` is off) | the compaction period of a run: `none` is automatic (every `autoCompactK` cycles when the run and the certificate allow), `some 0` off, `some K` every `K` cycles; `EngineSelector` does not read it, the loops do: `traceRun` (`cert_trace`, the TV and legacy drivers) and `cert_run` |
 | `moore` | `true` | `moore:off` (`false`) | whether a closed loop takes one evaluation of the outputs per cycle on a Moore design; `EngineSelector` does not read it, `cert_run` does |
+| `fpMem` | `.auto` | `fpmem:auto`, `fpmem:tree` (`.tree`), `fpmem:chain` (`.chain`) | how fp's encoded engine holds its state's memory images: balanced trees (a read or a write walks `log2 depth` levels) or cons chains (every access checks the whole table first, as before the knob); `.auto` takes trees when the RAM words that check visits per cycle are at least 10 per certificate node (`fpMemChoice`), chains otherwise; `loop:full` keeps chains. [`Projection/README_memory_images.md`](../../../../formal/lean/LeanSemanticPrimitives/Projection/README_memory_images.md) has the study behind it |
 
 - `Knobs.apply? k opt` applies one option. It gives `none` when `opt` is not a knob word,
-  `some (.ok k')` with the new knobs, or `some (.error msg)`. The two errors are
-  `unknown route route:<x>` and `compact: "<opt>" is not a number of cycles`.
+  `some (.ok k')` with the new knobs, or `some (.error msg)`. The three errors are
+  `unknown route route:<x>`, `compact: "<opt>" is not a number of cycles` and
+  `unknown fp memory mode fpmem:<x> (fpmem:auto, fpmem:tree or fpmem:chain)`.
 - `Knobs.parse k opts` applies a list of options in order. It returns the knobs and the options
   that are not knobs, in their order, for the driver.
 
@@ -185,12 +188,16 @@ structure SelectError where
   only earlier slots (`ResidualInc.wellOrdered`), and the fanout table (`ResidualInc.fanout`).
 - ref: nothing. Its step is `interpretDesign D` itself.
 - fp: the certificate checks (`fpChecks`), the specialization (`fpResidual`), the residual's
-  check (`Projection.HwMem.mkMemSimOfW`) and the shared tails (`Projection.ShareTails.shareSim`).
+  check (`Projection.HwMem.mkMemSimOfW`), the shared tails (`Projection.ShareTails.shareSim`) and
+  the choice of memory images (`fpMemChoice D k.fpMem`: trees or chains, and why).
 
 The fields of `SelectedEngine`:
 - `σ` and `engine`: the engine, on its route's state type.
 - `notes`: one line per thing prepared. vc gives two: the optimizer's verdict and sizes, and the
-  incremental mode (`cert_trace opt:stats` prints them).
+  incremental mode (`cert_trace opt:stats` prints them). fp gives one: its memory images, trees or
+  chains, and why, for example `fp memory images: trees (fpmem:auto: 16384 RAM words checked per
+  cycle over 583 nodes = 28.10 per node, at least 10)` (`cert_trace opt:stats`, `cert_run` and
+  `dcert2_memroute` print it).
 - `autoCompact`: whether automatic compaction helps. It is `false` for vc's default engine,
   which keeps memories as tables.
 - `moorePeek`: for an engine with no peek of its own, a peek that evaluates the design's output
@@ -245,7 +252,9 @@ A built engine can still refuse a step:
 | `route:vc mem:fun` | `vcEvFunEngine R (ResidualInc.fanout R)` | `VcFunState` | yes | `denoteResidual R` |
 | `route:vc inc:scan` | `vcScanEngine R` | `VcFunState` | yes | `denoteResidual R` |
 | `route:vc inc:off` | `vcFullEngine R` | `RuntimeState` | no | `denoteResidual R` |
-| `route:fp` | `fpEncEngine D sim sh` | `FpEncState` | no | `interpretDesign D`, up to agreement below each memory's depth |
+| `route:fp` | `fpEncEngine D sim sh t` (`t` from `fpMemChoice`) | `FpEncState` | no | `interpretDesign D`, up to agreement below each memory's depth |
+| `route:fp fpmem:tree` | `fpEncEngine D sim sh true` | `FpEncState` | no | the same |
+| `route:fp fpmem:chain` | `fpEncEngine D sim sh false` | `FpEncState` | no | the same |
 | `route:fp loop:full` | `Engine.ofStep "fp" (fpStep D ⟨sim, sh⟩)` | `RuntimeState` | no | the same |
 
 - ir is the direct simulator. Its staged step specializes each node once (`Compiler/DirectStaged`).
@@ -264,7 +273,12 @@ A built engine can still refuse a step:
   (`dcert2_memroute`'s route). Its engine keeps the residual's state encoded between steps,
   checks the runtime policy's size half once, and decodes only the outputs (`Run/FpEngine`).
   `loop:full` converts the whole state to the residual's and back every step. fp builds its state
-  through a checkpoint, which keeps only the words below each memory's depth. So its state agrees
+  through a checkpoint, which keeps only the words below each memory's depth. Its memory images
+  are chains (every access checks the whole table, O(depth)) or balanced trees (O(log depth)):
+  `fpmem:tree`, `fpmem:chain`, or `fpmem:auto`, which takes trees when the RAM words checked per
+  cycle are at least 10 per node. A tree is built at load, after the same whole-table check, and
+  only from the state's memories; ROM literals stay chains. Traces and checkpoints are the same
+  either way. [`Projection/README_memory_images.md`](../../../../formal/lean/LeanSemanticPrimitives/Projection/README_memory_images.md) has the study, the measurements and the design. So its state agrees
   with `interpretDesign`'s there, and its outputs are exact (section 3).
 - `Route.parse?` and `Route.name` convert between a route and its word.
 
@@ -385,6 +399,19 @@ fp's form, `EngineAgree D E Inv` (`HDLProof/Run/Sound.lean`), is weaker than `So
 - The reason: fp's encoded state is built through a checkpoint, which keeps only the words below
   each depth. No step reads past a depth (`Projection/MemAddrSound`), so the outputs are exact.
 - `fpEncEngine_agree` and `fpStep_agree` (both gate) prove it for the two fp engines.
+  `fpEncEngine_agree` holds with the memory images as chains and as trees (`fpEncEngine D sim sh t`
+  for either `t`).
+
+The memory images (`Projection/MemTree`, `Projection/MemImage`, all gate):
+
+| theorem | says |
+|---|---|
+| `MemTree.get_bld`, `MemTree.set_bld` | the walk to a word of a tree finds the word; replacing it gives the tree of the updated words |
+| `MemImg.valMemRead_eq`, `valMemWrite_eq`, `valMemWriteBE_eq` and their disabled and out-of-range twins | each memory primitive on `encMemImg m` is the reference operation, for a chain and for a tree (their statements are unchanged) |
+| `MemImg.valMemRead_refuses_badWords` | a chain with a word that is not a bit vector is refused (unchanged) |
+| `MemImg.ofChain?_refuses_badWords`, `StateM.toTrees?_refuses` | a tree is built only after the same whole-table check: a chain, or a state, with a bad word is refused there |
+| `MemImg.ofChain?_good`, `valMemWrite_good`, `valMemWriteBE_good`, `valMemRead_good` | what is built is a good tree (one `encMemImg` builds), the writes keep it good, and a read of it never refuses |
+| `HwMem.memLoadO_agree`, `HwMem.memToBusO_agree` | `Op_MemLoad` and `Op_MemToBus` in the interpreter are the reference's on both encodings |
 
 Loops (`HDLProof/Run/Sound.lean`):
 
@@ -473,8 +500,9 @@ Checkpoints and certificates:
   table, `tests/ckpt_selftest.sh`), not proved. `StimTab.inputAt` is tested against `inputAt`, not
   proved equal.
 - That a step succeeds. `Sound` speaks only of steps that succeed.
-- Speed. The choice of a Moore peek by the cone's size (`Moore.ConePlan.cheap`) and automatic compaction
-  are policies.
+- Speed. The choice of a Moore peek by the cone's size (`Moore.ConePlan.cheap`), automatic compaction
+  and `fpmem:auto`'s choice of fp's memory images (`fpMemChoice`) are policies. Each choice is
+  proved correct whichever way it goes.
 - The TV and legacy routes. They are per-design programs, not engines `EngineSelector` builds.
   TV's per-design proof (`prove_reified_chunked`, `… opt tables` for the step its driver runs by
   default) is not run by its driver; legacy has no proof.
@@ -891,7 +919,8 @@ $ROOT/nat/engine_example ../../pass/lean/tools/tests/fixtures/ram12.dcert 8 $OUT
 
 It prints these lines, and writes the same checkpoint bytes, with every knob setting the test
 runs: none (vc's default), `mem:fun`, `inc:scan`, `inc:off`, `opt:off`, `route:ir`,
-`route:ir ir:raw`, `route:ref`, `route:fp`, `route:fp share:off` and `route:fp loop:full`.
+`route:ir ir:raw`, `route:ref`, `route:fp`, `route:fp share:off`, `route:fp loop:full`,
+`route:fp fpmem:tree` and `route:fp fpmem:chain`.
 `cert_trace` on the same stimulus prints the same `STEP` lines.
 
 ```
