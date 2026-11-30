@@ -55,7 +55,7 @@ set -euo pipefail
 #                           control: the lines differ from the power-on run's
 #   TV compaction (RS-14)   the TV driver with compact:3 prints its lines and final checkpoint;
 #                           control: compact:0 compacts nothing
-#   make_tv_sim (RS-15)     --reifier plain, --chunk 4, --optimizer off and --mem fun (with --name)
+#   make_tv_sim (RS-15)     --reifier plain, --chunk 4, --optimizer on and --mem fun (with --name)
 #                           give drivers that print IR's lines; controls: a missing certificate
 #                           and the plain reifier with --optimizer on or --mem table are refused
 #   legacy refusals (RS-16) make_legacy_sim.py --trace refuses an _io.json whose flop name,
@@ -552,22 +552,22 @@ expect 1 "DIFFER: flop 0: 8'h5 vs 8'h0" diff "$C/reset.ckpt" "$R/pw.zero0.ckpt"
 echo "ok: RS-07 init:zero on cert_trace (ir, vc), TV, legacy and cert_run: lhd_ckpt's zero start, the same lines and end state"
 echo "ok: RS-14 the TV driver's compact:3 keeps its lines and final checkpoint; compact:0 compacts nothing"
 
-# RS-15 make_tv_sim.py's options: the plain reifier, a chunk size, the unoptimized program and
+# RS-15 make_tv_sim.py's options: the plain reifier, a chunk size, the optimized program and
 # memories as functions, under other names
-for v in "tvp pwPlain --reifier plain" "tvc pwC4 --chunk 4" "tvn pwNoOpt --optimizer off" \
-         "tvf pwFun --mem fun" "tvnf pwNoOptFun --optimizer off --mem fun"; do
+for v in "tvp pwPlain --reifier plain" "tvc pwC4 --chunk 4" "tvn pwOpt --optimizer on" \
+         "tvf pwFun --mem fun" "tvnf pwOptFun --optimizer on --mem fun"; do
   set -- $v; dir=$1; nm=$2; shift 2
   python3 -I "$ROOT/pass/lean/tools/scripts/make_tv_sim.py" "$PW" --out "$P/$dir" --name "$nm" "$@" > "$P/$dir.gen.log" 2>&1 \
     || { cat "$P/$dir.gen.log"; echo "FAIL: make_tv_sim.py $v"; exit 1; }
   src="$P/$dir/${nm}TvSim.lean"
   case $dir in
     tvp) grep -q 'reify_design cert as tvStep$' "$src" || { echo "FAIL: --reifier plain"; exit 1; } ;;
-    tvc) grep -q 'reify_design_chunked cert as tvStep size 4 opt tables$' "$src" || { echo "FAIL: --chunk 4"; exit 1; } ;;
-    tvn) grep -q 'reify_design_chunked cert as tvStep size 32 tables$' "$src" || { echo "FAIL: --optimizer off"; exit 1; } ;;
-    tvf) grep -q 'reify_design_chunked cert as tvStep size 32 opt$' "$src" && grep -q 'traceMain "tv"' "$src" \
+    tvc) grep -q 'reify_design_chunked cert as tvStep size 4 tables$' "$src" || { echo "FAIL: --chunk 4"; exit 1; } ;;
+    tvn) grep -q 'reify_design_chunked cert as tvStep size 32 opt tables$' "$src" || { echo "FAIL: --optimizer on"; exit 1; } ;;
+    tvf) grep -q 'reify_design_chunked cert as tvStep size 32$' "$src" && grep -q 'traceMain "tv"' "$src" \
            || { echo "FAIL: --mem fun"; exit 1; } ;;
-    tvnf) grep -q 'reify_design_chunked cert as tvStep size 32$' "$src" && grep -q 'traceMain "tv"' "$src" \
-           || { echo "FAIL: --optimizer off --mem fun"; exit 1; } ;;
+    tvnf) grep -q 'reify_design_chunked cert as tvStep size 32 opt$' "$src" && grep -q 'traceMain "tv"' "$src" \
+           || { echo "FAIL: --optimizer on --mem fun"; exit 1; } ;;
   esac
   if [[ -n "$CK_NAT" ]]; then
     python3 -I "$ROOT/pass/lean/tools/scripts/make_tv_sim.py" "$PW" --out "$P/$dir" --name "$nm" "$@" --build "$(dirname "$CK_NAT")" \
@@ -584,7 +584,7 @@ python3 -I "$ROOT/pass/lean/tools/scripts/make_tv_sim.py" "$PW" --out "$P/tvx" -
 [[ $RC == 2 ]] && grep -q 'no optimized form' "$P/tvx.gen.log" || { cat "$P/tvx.gen.log"; echo "FAIL: make_tv_sim.py --reifier plain --optimizer on"; exit 1; }
 python3 -I "$ROOT/pass/lean/tools/scripts/make_tv_sim.py" "$PW" --out "$P/tvx" --reifier plain --optimizer off --mem table > "$P/tvx.gen.log" 2>&1 && RC=0 || RC=$?
 [[ $RC == 2 ]] && grep -q 'keeps memories as functions' "$P/tvx.gen.log" || { cat "$P/tvx.gen.log"; echo "FAIL: make_tv_sim.py --reifier plain --mem table"; exit 1; }
-echo "ok: RS-15 make_tv_sim.py --reifier plain, --chunk 4, --optimizer off, --mem fun, both, --name$([[ -n "$CK_NAT" ]] && echo ", --build"): IR's lines; a missing certificate and the plain reifier with the optimizer or tables refused"
+echo "ok: RS-15 make_tv_sim.py --reifier plain, --chunk 4, --optimizer on, --mem fun, both, --name$([[ -n "$CK_NAT" ]] && echo ", --build"): IR's lines; a missing certificate and the plain reifier with the optimizer or tables refused"
 
 # RS-16 make_legacy_sim.py --trace refuses an _io.json the model does not match
 python3 -I - "$OUT/pw_lean/pw_io.json" "$P" <<'PY'

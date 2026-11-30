@@ -129,15 +129,21 @@ d="$OUT/allops"
 # allops on the per-design simulators
 if [[ "${PERDESIGN:-0}" == 1 && -s "$d/verilator.txt" ]]; then
   cert="$d/lean/allops.dcert"
-  "$PY" -I "$ROOT/pass/lean/tools/scripts/make_tv_sim.py" "$cert" --out "$d/tv" > "$d/tv.gen.log" 2>&1
-  tvs=$(ls "$d"/tv/*TvSim.lean 2>/dev/null)
-  if [[ -n "$tvs" ]] && (cd "$L" && EXTRA_MODULES=Compiler/ReifyGen OPT=-O2 ROOT="$NATROOT" \
-        bash Futamura_Projection_Scripts/build-opt.sh "$tvs") > "$d/tv.build.log" 2>&1; then
-    n=$((n + 1))
-    (cd "$d" && bash -c "ulimit -s unlimited; '$NATROOT/nat/$(basename "$tvs" .lean)' $CYCLES stim.txt edges:file:edges.txt") \
-      2> "$d/ct_tv.err" | grep '^STEP' > "$d/ct_tv.txt"
-    cmp -s "$d/ct_tv.txt" "$d/verilator.txt" && echo "same allops tv" || fail "allops tv differs from Verilator"
-  else fail "allops tv: generate or build (logs in $d)"; fi
+  # TV's two programs: the compiled one (the default) and the optimized one (--optimizer on)
+  for tvopt in off on; do
+    tv="tv_$tvopt"
+    "$PY" -I "$ROOT/pass/lean/tools/scripts/make_tv_sim.py" "$cert" --out "$d/$tv" --name "allops_$tv" \
+      --optimizer $tvopt > "$d/$tv.gen.log" 2>&1
+    tvs=$(ls "$d/$tv"/*TvSim.lean 2>/dev/null)
+    if [[ -n "$tvs" ]] && (cd "$L" && EXTRA_MODULES=Compiler/ReifyGen OPT=-O2 ROOT="$NATROOT" \
+          bash Futamura_Projection_Scripts/build-opt.sh "$tvs") > "$d/$tv.build.log" 2>&1; then
+      n=$((n + 1))
+      (cd "$d" && bash -c "ulimit -s unlimited; '$NATROOT/nat/$(basename "$tvs" .lean)' $CYCLES stim.txt edges:file:edges.txt") \
+        2> "$d/ct_$tv.err" | grep '^STEP' > "$d/ct_$tv.txt"
+      cmp -s "$d/ct_$tv.txt" "$d/verilator.txt" && echo "same allops tv (optimizer $tvopt)" \
+        || fail "allops tv (optimizer $tvopt) differs from Verilator"
+    else fail "allops tv (optimizer $tvopt): generate or build (logs in $d)"; fi
+  done
   (cd "$d" && "$LHD" compile lg:lg --top allops --workdir legw --emit-dir lean:leg \
      --set formal.lean.emit_cert=false) > "$d/legacy.log" 2>&1
   "$PY" -I "$ROOT/pass/lean/Legacy_Fast_Model_Simulator/scripts/make_legacy_sim.py" "$d/leg/allops_Lgraph.lean" \

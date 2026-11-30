@@ -116,7 +116,8 @@ use the same one.
 `reify_design_chunked D as F … opt` reifies the program vc runs, after the proved optimizer
 (`ResidualOpt`), with its sources and roots as literals; `prove_reified_chunked D as F … opt`
 proves it through the optimizer's checker (`validate_sound`). The per-design TV drivers
-(`pass/lean/tools/scripts/make_tv_sim.py`) use it by default. The model side of the proof is the
+(`pass/lean/tools/scripts/make_tv_sim.py`) use it with `--optimizer on`; their default is the
+unoptimized program, whose proof scales. The model side of the proof is the
 chunked one, but the checker (`validate`) and the rebuild (`applyCert`) are evaluated by the
 kernel over the whole program, and that does not scale: measured, SoomRV CacheWriteInterface (90
 nodes) proves in 25 s, while on IntALU (416 nodes) the kernel's evaluation of the checker alone

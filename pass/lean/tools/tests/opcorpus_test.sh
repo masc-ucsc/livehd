@@ -95,15 +95,20 @@ EOF
   cmp -s <(grep '^STEP' "$OUT/refuse_const_ref.out") <(grep '^STEP' "$OUT/refuse_const_ir.out") \
     || fail "refuse_const: ir differs from ref"
   if [[ "${PERDESIGN:-0}" == 1 ]]; then
-    n=$((n + 1))
-    "$PY" -I "$ROOT/pass/lean/tools/scripts/make_tv_sim.py" "$cert" --out "$OUT/tv" > "$OUT/tv.gen.log" 2>&1
-    tvs=$(ls "$OUT"/tv/*TvSim.lean 2>/dev/null)
-    if [[ -n "$tvs" ]] && (cd "$L" && EXTRA_MODULES=Compiler/ReifyGen OPT=-O2 ROOT="$NATROOT" \
-          bash Futamura_Projection_Scripts/build-opt.sh "$tvs") > "$OUT/tv.build.log" 2>&1; then
-      (cd "$OUT" && bash -c "ulimit -s unlimited; '$NATROOT/nat/$(basename "$tvs" .lean)' 256 stim.txt edges:file:edges.txt") \
-        2> "$OUT/ct_tv.err" | grep '^STEP' > "$OUT/ct_tv.txt"
-      cmp -s "$OUT/ct_tv.txt" "$OUT/ct_route_ref.txt" && echo "same tv" || fail "tv differs from route:ref"
-    else fail "tv: generate or build (logs in $OUT)"; fi
+    # TV's two programs: the compiled one (the default) and the optimized one (--optimizer on)
+    for tvopt in off on; do
+      n=$((n + 1)); tv="tv_$tvopt"
+      "$PY" -I "$ROOT/pass/lean/tools/scripts/make_tv_sim.py" "$cert" --out "$OUT/$tv" --name "opcorpus_$tv" \
+        --optimizer $tvopt > "$OUT/$tv.gen.log" 2>&1
+      tvs=$(ls "$OUT/$tv"/*TvSim.lean 2>/dev/null)
+      if [[ -n "$tvs" ]] && (cd "$L" && EXTRA_MODULES=Compiler/ReifyGen OPT=-O2 ROOT="$NATROOT" \
+            bash Futamura_Projection_Scripts/build-opt.sh "$tvs") > "$OUT/$tv.build.log" 2>&1; then
+        (cd "$OUT" && bash -c "ulimit -s unlimited; '$NATROOT/nat/$(basename "$tvs" .lean)' 256 stim.txt edges:file:edges.txt") \
+          2> "$OUT/ct_$tv.err" | grep '^STEP' > "$OUT/ct_$tv.txt"
+        cmp -s "$OUT/ct_$tv.txt" "$OUT/ct_route_ref.txt" && echo "same tv (optimizer $tvopt)" \
+          || fail "tv (optimizer $tvopt) differs from route:ref"
+      else fail "tv (optimizer $tvopt): generate or build (logs in $OUT)"; fi
+    done
   fi
 fi
 

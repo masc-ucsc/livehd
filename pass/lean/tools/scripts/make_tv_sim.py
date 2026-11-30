@@ -26,11 +26,13 @@ proved equal to `interpretDesign` per design by `prove_reified_chunked` (`prove_
 --reifier plain; Compiler/ReifyProof, on the
 Mathlib side), which this driver does not run.
 
-The step is the program vc runs (`--optimizer on`, the default for the chunked reifier):
-`compileDesign`'s program after the proved optimizer (`reify_design_chunked … opt`;
-`prove_reified_chunked … opt` proves it, through the optimizer's checker,
-`ResidualOpt.validate_sound`). `--optimizer off` reifies the compiled program as it is, as vc's
-`opt:off` runs it; the plain reifier has no optimized form.
+`--optimizer off` (the default) reifies `compileDesign`'s program as it is, as vc's `opt:off`
+runs it. `--optimizer on` reifies the program vc runs by default: `compileDesign`'s program after
+the proved optimizer (`reify_design_chunked … opt`; `prove_reified_chunked … opt` proves it,
+through the optimizer's checker, `ResidualOpt.validate_sound`). The optimized step runs faster
+(1.8-2.3x per cycle on the Vortex rows), but its per-design proof checks only on small designs
+(the IntALU and BTB proofs ran out of memory at 10 GB), so it is not the default. The plain
+reifier has no optimized form.
 
 Memories are vc's tables (`--mem table`, the default for the chunked reifier: `reify_design_chunked
 … tables`, `Compiler/ReifyTab`, driven by `HDLProof.Run.traceMainTab`): a write updates one word
@@ -63,8 +65,8 @@ def main() -> int:
     ap.add_argument("--chunk", type=int, default=32, help="reify_design_chunked's chunk size")
     ap.add_argument("--reifier", default="chunked", choices=("chunked", "plain"))
     ap.add_argument("--optimizer", choices=("on", "off"), default=None,
-                    help="the optimized program (on: the default for the chunked reifier) or the "
-                         "compiled one (off)")
+                    help="the optimized program (on; its per-design proof checks only on small "
+                         "designs) or the compiled one (off, the default)")
     ap.add_argument("--mem", choices=("table", "fun"), default=None,
                     help="memories as tables (the default for the chunked reifier) or as functions")
     ap.add_argument("--build", default="", help="ROOT: build the driver there with build-opt.sh")
@@ -80,7 +82,7 @@ def main() -> int:
     dst = out / f"{name}.dcert"
     if not dst.exists() or dst.read_bytes() != cert.read_bytes():
         shutil.copyfile(cert, dst)
-    opt = a.optimizer or ("on" if a.reifier == "chunked" else "off")
+    opt = a.optimizer or "off"
     if opt == "on" and a.reifier != "chunked":
         print("--optimizer on: the plain reifier has no optimized form (use --reifier chunked)", file=sys.stderr)
         return 2

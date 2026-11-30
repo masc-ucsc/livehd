@@ -234,10 +234,10 @@ The TV and legacy routes are compiled per design, so each has its own driver, wi
 `cert_trace`'s arguments and lines (`HDLProof/Run/Trace.lean`, `traceRun`):
 
 - TV: `pass/lean/tools/scripts/make_tv_sim.py <cert> --out <dir> [--build <root>]` writes one
-  file, `<Name>TvSim.lean`: the certificate, its step reified by `reify_design_chunked … opt
-  tables` (`Compiler/ReifyGen`, run while the file is compiled: the program vc runs, after the
-  proved optimizer, with memories as vc's tables; `--optimizer off` reifies the compiled program
-  as it is, `--mem fun` keeps memories as functions) and `traceMainTab` (`traceMain` with `--mem
+  file, `<Name>TvSim.lean`: the certificate, its step reified by `reify_design_chunked …
+  tables` (`Compiler/ReifyGen`, run while the file is compiled: `compileDesign`'s program, with
+  memories as vc's tables; `--optimizer on` reifies the program vc runs, after the proved
+  optimizer (`… opt tables`), `--mem fun` keeps memories as functions) and `traceMainTab` (`traceMain` with `--mem
   fun`). With tables, a start or restored checkpoint is loaded into tables over each memory's depth
   and a checkpoint is taken of the state the tables stand for (`ResidualFlat.absS`), so it writes
   every other route's bytes; it compacts only on an explicit `compact:<K>`. With `--mem fun` the
