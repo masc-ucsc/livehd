@@ -11,8 +11,8 @@ nothing about the reified artifact that actually runs.
 
 `prove_reified D as F` closes that gap.  It emits, for the reified `F`:
 
-    <F>_eq_compileAndRun : ∀ e i st, F e i st = compileAndRun D e i st
-    <F>_correct          : ∀ e i st, F e i st = interpretDesign D e i st
+    F.eq_compileAndRun : ∀ e i st, F e i st = compileAndRun D e i st
+    F.correct          : ∀ e i st, F e i st = interpretDesign D e i st
 
 The second is the one that matters: the straight-line definition agrees with the
 SOURCE semantics, for every input and every state.  Not sampled — quantified.

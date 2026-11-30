@@ -30,8 +30,9 @@ Mathlib side), which this driver does not run.
 runs it. `--optimizer on` reifies the program vc runs by default: `compileDesign`'s program after
 the proved optimizer (`reify_design_chunked … opt`; `prove_reified_chunked … opt` proves it,
 through the optimizer's checker, `ResidualOpt.validate_sound`). The optimized step runs faster
-(1.8-2.3x per cycle on the Vortex rows), but its per-design proof checks only on small designs
-(the IntALU and BTB proofs ran out of memory at 10 GB), so it is not the default. The plain
+(1.25-1.28x per run on the Vortex rows against the default, both with tables: census steps 30
+and 31), but its per-design proof checks only on small designs (the IntALU and BTB proofs ran
+out of memory at 10 GB), so it is not the default. The plain
 reifier has no optimized form.
 
 Memories are vc's tables (`--mem table`, the default for the chunked reifier: `reify_design_chunked
