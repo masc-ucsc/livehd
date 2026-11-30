@@ -240,7 +240,7 @@ std::atomic<uint64_t> ram_max_mb{0};
 
 void set_ram_max_mb(uint64_t mb) { ram_max_mb.store(mb, std::memory_order_relaxed); }
 
-uint64_t configured_budget_bytes() {
+uint64_t host_budget_bytes() {
   const uint64_t mb      = ram_max_mb.load(std::memory_order_relaxed);
   const uint64_t ceiling = default_ram_max_bytes();
   if (mb == 0) {
@@ -251,18 +251,8 @@ uint64_t configured_budget_bytes() {
   return phys == 0 ? requested : std::min(requested, phys);
 }
 
-uint64_t install_memory_backstop(bool replace) { return arm_address_space_limit(configured_budget_bytes(), replace); }
-
-uint64_t arm_child_share(int nsiblings) {
-  if (nsiblings <= 1) {
-    return 0;  // a lone child already inherits the parent's whole-budget cap
-  }
-  const uint64_t budget = configured_budget_bytes();
-  if (budget == 0) {
-    return 0;  // unenforceable -- do not gate
-  }
-  return arm_address_space_limit(budget / static_cast<uint64_t>(nsiblings));
-}
+// configured_budget_bytes, install_memory_backstop and arm_child_share live in
+// host_budget.cpp: they see the host-wide allowance.
 
 uint64_t default_ram_max_bytes() {
   const uint64_t phys = physical_ram_bytes();

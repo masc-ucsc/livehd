@@ -1,6 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "job_manager.hpp"
 
+#include "host_mem.hpp"
+
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/mman.h>
@@ -179,7 +181,8 @@ Host_resources host_resources() {
     h.available = static_cast<uint64_t>(vm.free_count + vm.inactive_count) * static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
   }
 #endif
-  h.rss = rss_of(getpid());
+  h.rss    = rss_of(getpid());
+  h.budget = livehd::cost::configured_budget_bytes();  // net of the other lhd processes on the host
   return h;
 }
 struct Job_manager::Shared {
@@ -241,7 +244,8 @@ struct Job_manager::Shared {
     const uint64_t allocated = actual > baseline ? actual - baseline : 0;
     const uint64_t remainder = reserved > allocated ? reserved - allocated : 0;
     const uint64_t projected = sat_add(sat_add(actual, remainder), prediction);
-    memory                   = !h.ram || !h.available || projected > h.ram / 2 || sat_add(remainder, prediction) > h.available;
+    memory = !h.ram || !h.available || projected > h.ram / 2 || sat_add(remainder, prediction) > h.available
+             || (h.budget != 0 && projected > h.budget);  // the host-wide lhd budget left to this process
     return !memory;
   }
 };

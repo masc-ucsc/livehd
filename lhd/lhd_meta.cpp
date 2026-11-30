@@ -1222,6 +1222,8 @@ int help_pass(const std::string& sub) {
         "  MEASURED process footprint against lhd.ram_max_mb (auto = 80% of physical RAM) —\n"
         "  never swap, because swapping an oversize run does not make it succeed, it makes\n"
         "  it take the machine down slowly. --set lhd.ram_max_mb=N pins it (CI, shared hosts).\n"
+        "  The ceiling is HOST-WIDE: every live lhd process of this user shares it, so this\n"
+        "  run gets what the others' measured footprints leave (a refusal names their pids).\n"
         "  It also refuses while the process ADDRESS SPACE nears the RLIMIT_AS memory\n"
         "  backstop (virtual memory runs above RSS, and ABC does not check its mallocs).\n"
         "  A refusal reads `TIMEOUT-memory: ...` (code memory-oversize); an allocation that\n"

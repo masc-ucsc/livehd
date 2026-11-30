@@ -41,7 +41,10 @@
 // (verified: malloc->NULL, mmap->MAP_FAILED, new->bad_alloc). The allowance now
 // includes explicit VA-only allocator headroom; see arm_address_space_limit().
 
+#include <array>
 #include <cstdint>
+#include <string>
+#include <vector>
 
 namespace livehd::cost {
 
@@ -108,9 +111,12 @@ namespace livehd::cost {
 // The kernel sets it once, after option parsing, then re-installs the backstop.
 void set_ram_max_mb(uint64_t mb);
 
-// The ceiling this process is configured for: lhd.ram_max_mb when set (clamped
-// to physical RAM), else default_ram_max_bytes(). 0 means "unenforceable -- do
-// not gate". It is checked against MEASURED footprint, never a projection.
+// The ceiling this process may use NOW: host_budget_bytes() (lhd.ram_max_mb
+// when set, clamped to physical RAM, else default_ram_max_bytes()) minus what
+// the other live lhd processes of this user hold, as last published by the
+// watchdog (see HOST-WIDE BUDGET below); the static budget when no watchdog
+// runs. 0 means "unenforceable -- do not gate". It is checked against MEASURED
+// footprint, never a projection.
 [[nodiscard]] uint64_t configured_budget_bytes();
 
 // Resolve the ceiling (configured_budget_bytes) and arm the RLIMIT_AS
@@ -120,7 +126,8 @@ void set_ram_max_mb(uint64_t mb);
 [[nodiscard]] uint64_t install_memory_backstop(bool replace = false);
 
 // Re-arm THIS process (a just-forked child) at its 1/nsiblings share of the
-// budget. Returns the installed limit, or 0 if nothing was armed.
+// CURRENT allowance (configured_budget_bytes(), already net of the other lhd
+// processes on the host). Returns the installed limit, or 0 if nothing was armed.
 //
 // WHY THIS EXISTS. RLIMIT_AS is PER-PROCESS, and it is inherited across fork --
 // so N racing children each inherit a cap allowing the FULL budget. The backstop
@@ -148,5 +155,107 @@ void set_ram_max_mb(uint64_t mb);
 // `budget_mb` MiB when positive (an explicit limit for a tool or a test), else
 // default_ram_max_bytes().
 [[nodiscard]] uint64_t budget_bytes(int budget_mb);
+
+// ---------------------------------------------------------------------------
+// HOST-WIDE BUDGET. RLIMIT_AS and the sampled gates above are PER PROCESS, so
+// N concurrent lhd processes (bazel running several bench tests, a `make -j18`
+// of lhd runs) each got the whole 80%-of-RAM budget and together hung a 64 GiB
+// host (2026-11-30). The configured budget (lhd.ram_max_mb, auto = 80% of RAM)
+// is therefore HOST-WIDE: it is shared by every live lhd process of this user
+// (and their descendants: a forked prover, an exec'd yosys or lhd worker).
+//
+// Each lhd measures the others DIRECTLY -- no shared file, because bazel's
+// darwin sandbox may block writes outside the sandbox: macOS proc_listpids
+// (this uid) + proc_pidinfo (comm "lhd", ppid) + proc_pid_rusage
+// ri_phys_footprint; Linux /proc/<pid>/stat (comm, ppid) + statm RSS. A
+// process is in the lhd family when it, or an ancestor, is named `lhd`; this
+// process's own subtree is "mine", the rest of the family is "others".
+//
+//   allowance = clamp(budget - others, floor, budget)
+//               and at most mine + (host available - 10% of RAM)   [host floor]
+//   floor     = min(512 MiB, budget / 4)   (a tiny run can always start)
+//
+// A watchdog thread (start_memory_watchdog, ~every 400 ms, one process-table
+// scan) publishes the allowance -- configured_budget_bytes() returns it, so
+// every sampled admission (pass/abc, pass/usyn, measure_synth, Job_manager,
+// fork_race child shares) refuses cleanly against the host-wide number -- and
+// re-arms the SOFT RLIMIT_AS to vsz + 1.25 * (allowance - mine), never above
+// the startup backstop (install_memory_backstop). Lowering happens when others
+// grow, raising back when they shrink; the next oversized allocation then fails
+// with bad_alloc / MAP_FAILED, which LiveHD already reports as the designed
+// `memory-exhausted` TIMEOUT-memory error. Without a running watchdog (unit
+// tests, tools) configured_budget_bytes() is the static budget.
+//
+// It is SAMPLED: two processes that both see the same free room and grow into
+// it within one interval can overshoot by that room until the next sample.
+// The host floor (growth stops while available memory is under 10% of RAM)
+// and the per-process static backstop bound that window.
+
+struct Lhd_peer {
+  int      pid   = 0;
+  uint64_t bytes = 0;
+};
+// One sample of the host. `ok` is false when the process table could not be
+// read; host_allowance() then falls back to the static budget.
+struct Host_usage {
+  uint64_t                others    = 0;  // lhd family outside this process's subtree
+  uint64_t                mine      = 0;  // this process + its descendants
+  uint64_t                available = 0;  // host available memory, 0 = unknown
+  uint64_t                ram       = 0;  // physical_ram_bytes() at sample time
+  int                     nothers   = 0;  // how many processes `others` sums
+  std::array<Lhd_peer, 6> peers{};        // the largest of them, descending
+  bool                    ok = false;
+};
+
+// A process-table row for the family classifier (pure; unit tested).
+struct Process_row {
+  int  pid = 0, ppid = 0;
+  bool lhd = false;  // named lhd (or the test root)
+};
+enum class Lhd_role : uint8_t { none, mine, other };
+// Role of each row: mine = `self` or a descendant of it; other = named lhd or a
+// descendant of one, and not mine; none otherwise.
+[[nodiscard]] std::vector<Lhd_role> classify_lhd_processes(const std::vector<Process_row>& rows, int self);
+
+// The static budget: lhd.ram_max_mb when set (clamped to physical RAM), else
+// default_ram_max_bytes(). This is the host-wide total; 0 = unenforceable.
+[[nodiscard]] uint64_t host_budget_bytes();
+// min(512 MiB, budget / 4): the allowance never drops below it.
+[[nodiscard]] uint64_t host_floor_bytes(uint64_t budget);
+// This process's (and its subtree's) share of `budget` given `usage` (see the
+// formula above). Pure.
+[[nodiscard]] uint64_t host_allowance(uint64_t budget, const Host_usage& usage);
+// The soft RLIMIT_AS to install: vsz + 1.25 * max(allowance - mine, 64 MiB),
+// never above `ceiling` (the startup backstop; 0 = none), and -- while the
+// subtree is at or over its allowance -- never above `prev` (the limit in
+// force), so a process that is out of room cannot creep upward one minimum
+// headroom per sample. Pure.
+[[nodiscard]] uint64_t next_soft_limit(uint64_t vsz, uint64_t allowance, uint64_t mine, uint64_t prev, uint64_t ceiling);
+// A forked child's slice of the CURRENT allowance (not the static budget).
+[[nodiscard]] uint64_t child_share_bytes(uint64_t allowance, int nsiblings);
+
+// Read the host now (the watchdog's probe).
+[[nodiscard]] Host_usage sample_host_usage();
+// Publish `usage`: compute the allowance, store it for configured_budget_bytes()
+// and the diagnostics, and re-arm the soft RLIMIT_AS when a backstop is
+// installed. Returns the allowance. The watchdog calls it with
+// sample_host_usage(); tests inject a usage directly.
+uint64_t apply_host_usage(const Host_usage& usage);
+// sample_host_usage() + apply_host_usage(), synchronously.
+uint64_t refresh_memory_allowance();
+// Start the watchdog thread (idempotent; samples once synchronously first).
+// Called by lhd's main next to install_memory_backstop().
+void start_memory_watchdog();
+// Test hook: when non-zero, the lhd family is the strict descendants of
+// `root` instead of processes named lhd (a test's helper processes).
+void set_lhd_family_root_for_test(int root);
+
+// One sentence for a memory failure: empty while the allowance is the whole
+// budget; otherwise names the other lhd pids and footprints (and the host
+// floor) plus the hint (run fewer lhd at once, --set lhd.ram_max_mb).
+[[nodiscard]] std::string host_budget_note();
+// The same, async-signal-safe (write(2) only, no allocation), for the fatal
+// signal handler. Writes nothing when the note would be empty.
+void write_host_budget_note(int fd);
 
 }  // namespace livehd::cost

@@ -614,6 +614,7 @@ static void crash_handler(int sig, siginfo_t* info, void* uctx) {
       crash_write(crash_step_);
       crash_write("\n");
     }
+    livehd::cost::write_host_budget_note(2);  // the host-wide budget: who else holds it (signal-safe)
     crash_write(
         "lhd: hint: run on a host with more memory or a larger --set lhd.ram_max_mb, lower it so admission "
         "refuses earlier, or color/decompose into smaller pieces\n");

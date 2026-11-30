@@ -357,9 +357,11 @@ std::string cvc5_undecided_detail(const cvc5::Result& r, int timeout_s) {
 // An in-process std::bad_alloc caught at a query entry point (the encoder or a
 // solver outgrew the memory backstop). Classifies TIMEOUT-memory.
 std::string out_of_memory_detail(std::string_view where, std::string_view what) {
-  return std::format("out of memory in {} ({}): the memory backstop (RLIMIT_AS) denied an allocation; the run is TIMEOUT-memory",
+  const auto shared = livehd::cost::host_budget_note();  // the budget is host-wide: name who else holds it
+  return std::format("out of memory in {} ({}): the memory backstop (RLIMIT_AS) denied an allocation{}; the run is TIMEOUT-memory",
                      where,
-                     what);
+                     what,
+                     shared.empty() ? std::string{} : " (" + shared + ")");
 }
 
 // Join a (sorted) token list, capping the count so a 1000-flop bank doesn't bury

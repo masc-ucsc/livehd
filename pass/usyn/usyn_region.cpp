@@ -44,8 +44,9 @@ livehd::synth::Region_rewrite rewrite_region(const livehd::synth::Lnet& net, con
     if (admitted_last && now - last_admission < std::chrono::milliseconds(2)) {
       return true;
     }
-    last_admission = now;
-    admitted_last  = effort.admit(since(), sample());
+    last_admission             = now;
+    effort.process_limit_bytes = livehd::cost::configured_budget_bytes();  // host-wide: shrinks as other lhd grow
+    admitted_last              = effort.admit(since(), sample());
     return admitted_last;
   };
 
