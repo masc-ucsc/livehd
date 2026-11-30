@@ -107,7 +107,8 @@ enum class Ntype_op : uint8_t {
   Memory,
   Flop,   // Asynchronous & sync reset flop
   Latch,  // Latch
-  Fflop,  // Fluid flop
+  Fflop,  // Fluid flop: one fflop.v (ware/fluid/fflop.v); sinks valid/clock_pin/din/flush/stop/reset_pin,
+          // drivers q (0), qValid (1), dinRetry (2). Semantics and expand(): graph/fflop.hpp
   Sub,    // Sub module instance. Conservatively loop-last at the op level; the
           // per-instance hhds cut bit is cleared when the child body is pure.
   //------------------END LOOP-LAST
@@ -289,7 +290,8 @@ public:
   // must address an output by <PID> instead of the single "Y" driver name.
   // (Memory/Sub/IO.) This is about the cell's output arity -- NOT about a sink
   // pin being fed by several drivers; for that, see is_sink_single_driver().
-  static inline constexpr bool has_multiple_driver_pins(Ntype_op op) { return is_unlimited_driver(op); }
+  // An Fflop has exactly three (q, qValid, dinRetry; graph/fflop.hpp).
+  static inline constexpr bool has_multiple_driver_pins(Ntype_op op) { return is_unlimited_driver(op) || op == Ntype_op::Fflop; }
 
   // ===========================================================================
   // ONE DRIVER PER SINK PIN -- and the OPERAND BANK convention that follows.

@@ -47,6 +47,7 @@
 #include "liberty_dff.hpp"
 #include "liberty_text.hpp"
 #include "job_manager.hpp"
+#include "fflop.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "lhd_sim_options.hpp"
 #include "lnast.hpp"
@@ -734,6 +735,21 @@ void remap_library_state_failure(Lhd_error& e) {
 
 }  // namespace
 
+// Replace every Fflop cell of the graphs on `var` by its fflop.v
+// decomposition (graph/fflop.hpp). Each graph is scanned once per process: a
+// cell only appears through livehd::fflop::collapse_instances or an lg: input.
+void expand_fflop_cells(Eprp_var& var) {
+  static std::mutex                             mu;
+  static absl::flat_hash_set<const hhds::Graph*> scanned;
+  std::lock_guard                               lock(mu);
+  for (const auto& g : var.graphs) {
+    if (g && scanned.insert(g.get()).second && livehd::fflop::has_fflop(*g)) {
+      const int n = livehd::fflop::expand(*g);
+      livehd::diag::info("lhd", "fflop-expanded", "progress").msg("expanded {} fluid flop cell(s) in '{}'", n, g->get_name()).emit();
+    }
+  }
+}
+
 // Run one registered EPRP method synchronously, stdout captured to a log.
 void run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict& labels, Options& opts, Result& res) {
   // One perfetto slice per pipeline step (`--define profiling=1` builds; a
@@ -763,6 +779,9 @@ void run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict&
     // it in the hint) has to happen with fd 1 already restored, and the
     // redirect only lifts when this scope ends.
     try {
+      // A fluid flop cell (graph/fflop.hpp) reaches a pass only as its fflop.v
+      // decomposition: only semdiff models the cell itself.
+      expand_fflop_cells(var);
       // Reject unresolved compiled IR before codegen, mapping or proof. This
       // also covers lg: inputs and cache restores which skip bitwidth.
       if (mapper_of_method(method) || method == "pass.formal" || method == "pass.lec"

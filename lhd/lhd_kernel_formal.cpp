@@ -5775,6 +5775,9 @@ void lec_command(Options& opts, Result& res) {
   }
   load_side_graphs(opts, res, opts.ref_kind, opts.ref_path, "ref", ref_var);
   load_side_graphs(opts, res, opts.impl_kind, opts.impl_path, "impl", impl_var);
+  // A fluid flop cell is proved as its fflop.v decomposition (graph/fflop.hpp).
+  expand_fflop_cells(ref_var);
+  expand_fflop_cells(impl_var);
   opts.sets.resize(assume_sets);
   for (const auto* design : {&ref_var, &impl_var}) {
     for (const auto& graph : design->graphs) {
@@ -5957,6 +5960,47 @@ void lec_command(Options& opts, Result& res) {
       text = ss.str();
     }
     o.match = livehd::lec::parse_match_pairs(text);
+    // A pair of fluid flop cells (graph/fflop.hpp) names the four flops each
+    // cell is proved as (expand_fflop_cells ran at load): `a=b` that resolves
+    // to no state but whose a.q=b.q does becomes a.q=b.q, a.shadowq=b.shadowq,
+    // a.shadowValid=b.shadowValid and a.priv_qValidla2=b.priv_qValidla2.
+    // Each role takes the first spelling that resolves on that side: fflop.v's
+    // and the cell's (q, priv_qValidla2) or the Pyrope `___fflop_*` mod's (qr, qValid).
+    const auto resolves = [](hhds::Graph* g, const std::string& n) {
+      return livehd::lec::match_names_error(g, g, {{n, n}}).empty();
+    };
+    static const std::array<std::vector<std::string>, 4> kRoles{{
+        {".q", ".qr"}, {".shadowq"}, {".shadowValid"}, {".priv_qValidla2", ".qValid"}}};
+    std::vector<std::pair<std::string, std::string>> pairs;
+    for (const auto& [a, b] : o.match) {
+      if (resolves(ref_g.get(), a) || resolves(impl_g.get(), b)) {
+        pairs.emplace_back(a, b);
+        continue;
+      }
+      std::vector<std::pair<std::string, std::string>> cell;
+      for (const auto& spellings : kRoles) {
+        std::string ra, rb;
+        for (const auto& s : spellings) {
+          if (ra.empty() && resolves(ref_g.get(), a + s)) {
+            ra = a + s;
+          }
+          if (rb.empty() && resolves(impl_g.get(), b + s)) {
+            rb = b + s;
+          }
+        }
+        if (ra.empty() || rb.empty()) {
+          cell.clear();
+          break;
+        }
+        cell.emplace_back(ra, rb);
+      }
+      if (cell.empty()) {
+        pairs.emplace_back(a, b);  // reported unresolved below
+      } else {
+        pairs.insert(pairs.end(), cell.begin(), cell.end());
+      }
+    }
+    o.match = std::move(pairs);
   }
 
   if (!o.trust.empty()) {
@@ -8192,6 +8236,7 @@ void formal_verify_command(Options& opts, Result& res) {
       opts.sets.emplace_back("compile.formal.assume_check", "false");
     }
     load_side_graphs(opts, res, kind, path, "impl", var);
+    expand_fflop_cells(var);  // a fluid flop cell is checked as its fflop.v decomposition
     opts.compile_formal_preflight = saved_preflight;
     opts.sets.resize(saved_sets);
   }

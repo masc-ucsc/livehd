@@ -42,6 +42,14 @@ void Pass_semdiff::setup() {
       "sweep every def pair (entity-paired; --top scopes to its subtree) and aggregate state stats (false = one top pair)",
       "true");
   m.add_label_optional("save", "save both lg: libraries back (default: on; off under stats iteration sweeps)", "");
+  m.add_label_optional("match",
+                       "explicit state pairs 'ref=impl' (comma/newline-separated) or @FILE, the formal.lec.match "
+                       "spelling: tier-1 anchors like a name match",
+                       "");
+  m.add_label_optional("fflop",
+                       "true: first collapse every instance of a fluid-flop module (Verilog fflop of ware/fluid, a "
+                       "Pyrope fluid stage's ___fstage_* lambda) into one Fflop cell on both sides (graph/fflop.hpp)",
+                       "false");
   m.add_label_optional("inline_absent",
                        "dissolve each instance whose def the other side lacks (a cgen memory wrapper, a synthesis "
                        "region) into its caller first, as lec[hier] does (default: on under stats; needs save off)",

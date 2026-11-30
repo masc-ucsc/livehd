@@ -401,7 +401,7 @@ bool data_sink_port(Ntype_op op, int pid) {
   switch (op) {
     case Ntype_op::Flop  :
     case Ntype_op::Latch : return pid == 3 || pid == 4;              // din, enable
-    case Ntype_op::Fflop : return pid == 0 || pid == 3 || pid == 5;  // valid, din, stop
+    case Ntype_op::Fflop : return pid == 0 || pid == 3 || pid == 5 || pid == 6;  // valid, din, flush, stop
     case Ntype_op::Memory: {
       // Port k's pins sit at k*Memory_port_stride + role (graph/cell.hpp), so
       // test the role: a raw pid would drop every port but the first.

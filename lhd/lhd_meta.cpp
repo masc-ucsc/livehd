@@ -702,7 +702,7 @@ int describe_command(const Options& opts) {
     return 0;
   }
   if (name == "pass") {
-    print_json_line(R"json({"schema_version":1,"name":"pass","description":"Run a single graph pass over lg: inputs. Subcommands: color <alg> (acyclic|synth|path|mincut|flat|reduce node coloring/rewrite), partition (region->module Sub split), single_edge (edge normalization: latches/negedge -> posedge flops, verification only), satopt (bounded proof-backed logic simplification, committed), abc (combinational ABC tech-map), usyn (native register-rooted synthesis with optional tmap), opentimer (OpenTimer STA on a tech-mapped module -> timing.json), formal (single-design property checks: proven obligations marked in place; `lhd describe \"pass formal\"`), liberty gensim <file.lib> (Liberty -> sim models), semdiff (structural diff/match of two lg: libraries via --ref/--impl; `lhd describe \"pass semdiff\"`), analyze (read-only structural diagnosis: comb loops, clock endpoints, coloring validity), lg2lnast (prototype graph -> ordinary front-end LNAST: --emit-dir ln:DIR or lnast-dump:DIR; combinational cells, flops, sub instances)","args":{"required":[{"name":"subcommand","type":"enum","values":["color","partition","single_edge","satopt","abc","usyn","opentimer","formal","liberty","semdiff","analyze","lg2lnast"]},{"name":"inputs","type":"lg:DIR","positional":true,"repeatable":true}],"optional":[{"name":"top","type":"string"},{"name":"emit-dir","type":"lg:DIR/"},{"name":"ref","type":"lg:DIR (semdiff)"},{"name":"impl","type":"lg:DIR (semdiff)"}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass color acyclic --top m lg:dir","lhd pass abc --top m lg:dir --emit-dir lg:net","lhd pass liberty gensim sky130.lib --emit-dir lg:models","lhd pass semdiff --ref lg:gold --impl lg:opt --top adder"]})json");
+    print_json_line(R"json({"schema_version":1,"name":"pass","description":"Run a single graph pass over lg: inputs. Subcommands: color <alg> (acyclic|synth|path|mincut|flat|reduce node coloring/rewrite), partition (region->module Sub split), single_edge (edge normalization: latches/negedge -> posedge flops, verification only), fflop (fluid-flop module instances -> one Fflop cell each), satopt (bounded proof-backed logic simplification, committed), abc (combinational ABC tech-map), usyn (native register-rooted synthesis with optional tmap), opentimer (OpenTimer STA on a tech-mapped module -> timing.json), formal (single-design property checks: proven obligations marked in place; `lhd describe \"pass formal\"`), liberty gensim <file.lib> (Liberty -> sim models), semdiff (structural diff/match of two lg: libraries via --ref/--impl; `lhd describe \"pass semdiff\"`), analyze (read-only structural diagnosis: comb loops, clock endpoints, coloring validity), lg2lnast (prototype graph -> ordinary front-end LNAST: --emit-dir ln:DIR or lnast-dump:DIR; combinational cells, flops, sub instances)","args":{"required":[{"name":"subcommand","type":"enum","values":["color","partition","single_edge","fflop","satopt","abc","usyn","opentimer","formal","liberty","semdiff","analyze","lg2lnast"]},{"name":"inputs","type":"lg:DIR","positional":true,"repeatable":true}],"optional":[{"name":"top","type":"string"},{"name":"emit-dir","type":"lg:DIR/"},{"name":"ref","type":"lg:DIR (semdiff)"},{"name":"impl","type":"lg:DIR (semdiff)"}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass color acyclic --top m lg:dir","lhd pass abc --top m lg:dir --emit-dir lg:net","lhd pass liberty gensim sky130.lib --emit-dir lg:models","lhd pass semdiff --ref lg:gold --impl lg:opt --top adder"]})json");
     return 0;
   }
   if (name == "pass usyn") {
@@ -1083,6 +1083,23 @@ int help_pass(const std::string& sub) {
         "  lhd pass partition --top m lg:dir --emit-dir lg:parts\n");
     return print_options_section({"pass.partition."});
   }
+  if (sub == "fflop") {
+    std::print(
+        "lhd pass fflop — fluid-flop module instances -> one Fflop cell each\n"
+        "\n"
+        "usage: lhd pass fflop [--top M] lg:DIR --emit-dir lg:OUT/\n"
+        "  Every instance of a fluid-flop module becomes ONE Fflop cell (graph/fflop.hpp,\n"
+        "  the behaviour of ware/fluid/fflop.v): the Verilog module fflop and its\n"
+        "  parameter specializations, its Pyrope translation, and the ___fstage_* lambda\n"
+        "  of a Pyrope fluid stage. A tuple payload is concatenated, first leaf most\n"
+        "  significant. Commands that do not model the cell (sim, synth, cgen, lec)\n"
+        "  expand it back to fflop.v's four flops; `lhd pass semdiff` pairs the cells\n"
+        "  (or collapses in memory with --set pass.semdiff.fflop=true).\n"
+        "\n"
+        "examples:\n"
+        "  lhd pass fflop --top fpu lg:v.lg --emit-dir lg:v_fflop.lg\n");
+    return 0;
+  }
   if (sub == "single_edge") {
     std::print(
         "lhd pass single_edge — edge normalization: latches + negedge state -> posedge flops\n"
@@ -1356,6 +1373,7 @@ int help_pass(const std::string& sub) {
       "                       cone extraction into shared pat_* defs (all in place)\n"
       "  partition            region -> module Sub split (-> new lg:)\n"
       "  single_edge          latches + negedge state -> posedge flops (verification only; -> new lg:)\n"
+      "  fflop                fluid-flop module instances -> one Fflop cell each (-> new lg:)\n"
       "  satopt               bounded proof-backed logic simplification (committed rewrites)\n"
       "  abc                  combinational ABC tech-map (-> new lg:)\n"
       "  opentimer            OpenTimer STA on a tech-mapped module (-> timing.json)\n"

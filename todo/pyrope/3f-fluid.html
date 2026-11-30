@@ -186,6 +186,27 @@ valid or a register it owns holds a valid token.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>FF — the Fflop cell, the collapse, and the FPU made cycle-exact (2026-11-30).</strong>
+  Owner answers 2026-11-30: LiveHD has ONE fflop cell equal to <code>fflop.v</code> (latch- and flop-based implementations
+  are legal implementations of it; this supersedes Q6's "no Fflop cell lowering" for the opt-in paths below); fix the
+  lhdsuite FPU Verilog so every stage is a real fluid flop and make pyrope2 match it. <code>Ntype_op::Fflop</code> is
+  redefined (<code>graph/fflop.hpp</code>: sinks valid/clock_pin/din/flush/stop/reset_pin, drivers q/qValid/dinRetry);
+  <code>livehd::fflop::collapse_instances</code> turns an instance of the Verilog <code>fflop</code> (ware/fluid), its
+  translation, a <code>___fstage_*</code> lambda or a <code>___fflop_*</code> mod into one cell, and
+  <code>expand</code> rebuilds the four flops for every consumer but semdiff (lhd <code>run_step</code>, lg loads, lec).
+  User spellings: <code>lhd pass fflop</code>, <code>--set pass.semdiff.fflop=true</code>,
+  <code>--set pass.semdiff.match=@FILE</code> (formal.lec.match spelling; a cell pair expands to its four flops in lec),
+  and the lambda attribute <code>fflop=true|false</code> (fluid body, raw block, mod: each typed fluid stage is an
+  instance of a generated exact-fflop.v mod <code>___fflop_*</code> whose registers carry fflop.v's names).
+  <strong>Default on, owner approved 2026-11-30</strong>: every typed fluid stage lowers this way (payload while invalid
+  is don't-care, unused shadow entries stay); <code>::[fflop=false]</code> keeps the register lowering. Fallout: the
+  equiv goldens fbuf, fbuf_attrs, fbuf_tuple, fraw_stage, fstage_mod, fpu_add_pipe lost their subtask-H payload enables
+  (fflop.v exactly), fpu_resq_merge's no-token payload is x, fbuf_noretry now expects the whole fluid flop. FPU: <code>fpu/verilog/stage.v</code> instantiates
+  <code>fflop</code>, <code>register.v</code> is a flop; pyrope2's divider and square root are rewritten as raw blocks
+  with the Verilog structure (iverilog lockstep: 0 differences in 16 mixes of 20000 cycles); semdiff verilog=pyrope 100%
+  by name, verilog=pyrope2 29/29 under <code>fpu/verif/pyrope2.map</code>; lec verilog=pyrope PROVEN-full,
+  verilog=pyrope2 TESTED-sampled (effort=test) / PROVEN-bounded(6) (effort=proof). Test: <code>//lhd/tests:lhd_fflop_test</code>.
+  Progress log: <code>/tmp/fpu_fflop_progress.md</code>.</li>
 <li><strong>FP2 — compiler gaps found by fpu/pyrope2 (2026-11-29, uncommitted).</strong>
   The eight problems S12 pyrope2 lists, plus three nits, each with a repro in <code>/private/tmp/claude-501/fpu2r/</code> and a
   regression test. (r1) <em>False loop through a switch and a merge</em>: a fluid output's valid read the retry of every other

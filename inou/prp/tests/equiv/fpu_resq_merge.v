@@ -14,7 +14,8 @@ module fpu_resq_merge(input clock, input reset,
                       output [7:0] ex,   output ex_valid,  input ex_retry);
   wire       res_retry;
   wire       ex_start_next = add_valid | mult_valid | sqrt_valid | div_valid;
-  wire [7:0] ex_next = add_valid ? add : mult_valid ? mult : sqrt_valid ? sqrt : div;
+  // No token: the payload is don't-care (an Fflop loads it every free cycle).
+  wire [7:0] ex_next = add_valid ? add : mult_valid ? mult : sqrt_valid ? sqrt : div_valid ? div : 8'bx;
   assign add_retry  = res_retry;
   assign mult_retry = res_retry | add_valid;
   assign sqrt_retry = res_retry | add_valid | mult_valid;
@@ -26,8 +27,7 @@ endmodule
 
 // fflop: the fluid flop, ../fluid/examples/rtl/fflop.v (USE_SELF_W2R1, the
 // Flop based W2R1 variation), copied verbatim minus the license banner and the
-// latch-based alternative, plus the two payload enables of subtask H (marked
-// below): a payload register loads only when it holds a token next cycle.
+// latch-based alternative (exactly: it is LiveHD's Fflop cell, graph/fflop.hpp).
 module fflop
   #(parameter Size=1)
     (input                     clk
@@ -86,11 +86,8 @@ module fflop
     s_enable = !shadowValid;
   end
 
-  // LiveHD subtask H (payload enables): the shadow loads only a token the
-  // retry turns back (c1 and c2 while it is empty); fflop.v loads it whenever
-  // it is empty. Its valid is unchanged, so only don't-care payload differs.
   always@ (posedge clk) begin
-    if (s_enable & c1 & c2) begin
+    if (s_enable) begin
       shadowq <= din;
     end
   end
@@ -98,8 +95,6 @@ module fflop
   always @(posedge clk) begin
     if (c1) begin
       q <= q;
-    end else if (!c2) begin
-      q <= q;  // LiveHD subtask H: no token pending, the payload holds
     end else if (s_enable) begin
       q <= din;
     end else begin

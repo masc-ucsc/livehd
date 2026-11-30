@@ -63,6 +63,7 @@
 // invalid-read site (the `___fll_<r>` marker tolg lowers).
 
 #include <algorithm>
+#include <optional>
 #include <array>
 #include <charconv>
 #include <format>
@@ -196,8 +197,11 @@ public:
       fluid_muts_.clear();
       const auto  saved_ctx = stage_ctx_;
       const auto* saved_top = stage_top_;
+      const bool  saved_ff  = fflop_cells_;
       const Ast*  ft        = kid(n, F::f_func_type);
       stage_ctx_            = (ft != nullptr && ft->kind == K::mod_lambda) ? Stage_ctx::mod : Stage_ctx::none;
+      // A mod's fluid stages hold fflop.v mod instances (`fflop=false` opts out).
+      fflop_cells_          = stage_ctx_ != Stage_ctx::mod || take_lambda_bool(n, "fflop").value_or(true);
       stage_top_            = kid(n, F::f_code);
       generic_stack_.push_back(generics_of(n));
       lambda_names_.push_back(kid(n, F::f_name) == nullptr ? std::string{} : name_of(kid(n, F::f_name)));
@@ -214,6 +218,7 @@ public:
       local_consts_    = std::move(saved_local_consts);
       stage_ctx_       = saved_ctx;
       stage_top_       = saved_top;
+      fflop_cells_     = saved_ff;
       mod_fluid_names_ = std::move(saved);
       fluid_types_     = std::move(saved_types);
       fluid_muts_      = std::move(saved_muts);
@@ -317,13 +322,44 @@ public:
     }
   }
 
+  // Consume a boolean lambda attribute `name=true|false` (removed from the
+  // definition, so nothing after the desugar sees it).
+  std::optional<bool> take_lambda_bool(Ast* lam, std::string_view name) {
+    Ast* fdef = const_cast<Ast*>(fdef_of(lam));
+    if (fdef == nullptr) {
+      return std::nullopt;  // no attributes: the caller's default
+    }
+    for (auto* pc : fdef->kids) {
+      if (pc->field != F::f_pipe_config || (pc->kind != K::attribute_sq && pc->kind != K::tuple_sq)) {
+        continue;
+      }
+      for (auto it = pc->kids.begin(); it != pc->kids.end(); ++it) {
+        if ((*it)->kind != K::attribute_assignment) {
+          continue;
+        }
+        const Ast* lv = kid(*it, F::f_lvalue);
+        const Ast* rv = kid(*it, F::f_rvalue);
+        if (lv != nullptr && rv != nullptr && raw(lv) == name && (raw(rv) == "true" || raw(rv) == "false")) {
+          const bool v = raw(rv) == "true";
+          pc->kids.erase(it);
+          return v;
+        }
+      }
+    }
+    return std::nullopt;
+  }
+
   void run(Ast* lam) {
     lam_  = lam;
     code_ = kid(lam, F::f_code);
     if (code_ == nullptr) {
       return;  // a body-less fluid lambda is a lambda type (reject_unlowered_type_words)
     }
+    fflop_cells_ = take_lambda_bool(lam, "fflop").value_or(true);
     collect_ports();
+    // fflop_mod: the generics and local types/consts a stage type may name.
+    generic_stack_.push_back(generics_of(lam));
+    collect_local_types(code_);
     port_outs_ = outs_.size();
     scopes_.push_back(Scope{.parent = -1});
     stage_root_.push_back(0);
@@ -332,6 +368,7 @@ public:
     index_try_writes(code_, nullptr);
     walk_block(code_, 0, 0);
     emit_header_footer();
+    generic_stack_.pop_back();
   }
 
   // ── raw fluid blocks (subtask L, decision Q11) ────────────────────────────
@@ -371,8 +408,9 @@ public:
   }
 
   void run_raw(Ast* lam) {
-    raw_mode_ = true;
-    lam_      = lam;
+    raw_mode_    = true;
+    lam_         = lam;
+    fflop_cells_ = take_lambda_bool(lam, "fflop").value_or(true);
     code_     = kid(lam, F::f_code);
     if (code_ == nullptr) {
       return;
@@ -593,6 +631,11 @@ public:
 private:
   Prp2lnast& p_;
   bool       raw_mode_ = false;  // `fluidcheck=false`: run_raw
+  // `fluid f::[fflop=true](…)`: each typed fluid stage of the body is one
+  // instance of a generated fflop.v mod (`___fflop_*`), which
+  // livehd::fflop::collapse_instances turns into one Fflop cell.
+  bool        fflop_cells_ = true;
+  std::string fflop_targs_;  // the last fflop_mod's generic bindings (`<T=T>`), or empty
   Ast*       lam_  = nullptr;
   Ast*       code_ = nullptr;
 
@@ -2266,6 +2309,12 @@ private:
       gdecl += ">";
       targs += ">";
     }
+    // The generated lambda's stage is an fflop.v mod instance too
+    // (Fluid_desugar::fflop_mod) unless this body opted out or the payload is
+    // the lambda's own untyped generic.
+    if (!fflop_cells_ || untyped) {
+      gdecl += "::[fflop=false]";
+    }
     const std::string lam_text = std::format("fluid {}{}({}{}) -> ({}{}) {{\n  fluid stage[{}] {} = {}\n  {} = {}\n}}",
                                              fname,
                                              gdecl,
@@ -3363,6 +3412,16 @@ private:
       if (f.pipe) {
         continue;  // its valid chain is declared where the call is (pipe_stage): its Clock may be a local
       }
+      if (fflop_cell(f)) {
+        // The fluid flop is an instance (emit_fluid_flops): its q, q valid
+        // and dinRetry come back on wires.
+        for (int m = f.first; m <= f.last(); ++m) {
+          head.push_back(synth(std::format("wire {}{} = nil", fq(m), f.type), at));
+          head.push_back(synth(std::format("wire {}:Bool = nil", fv(m)), at));
+          head.push_back(synth(std::format("wire {}:Bool = nil", fsv(m)), at));
+        }
+        continue;
+      }
       for (int m = f.first; m <= f.last(); ++m) {
         head.push_back(synth(std::format("reg {}{} = nil", fq(m), decl(f.type, f.attr_clk)), at));
         head.push_back(synth(std::format("reg {}{} = nil", fsq(m), decl(f.type, f.attr_clk)), at));
@@ -3434,6 +3493,112 @@ private:
     }
   }
 
+  // A fluid stage lowered to fflop.v mod instances (`fflop=true`): it needs
+  // its payload type (the wires carry it) and no register attribute (the
+  // instance takes the unit's implicit clock and reset).
+  [[nodiscard]] bool fflop_cell(const Ff& f) const {
+    // clock_pin / reset_pin / clear_pin bind the mod's clock / reset / clear
+    // at the call (fflop_binds); async goes on the mod's two valids.
+    return fflop_cells_ && !f.pipe && !f.type.empty();
+  }
+  // The value of attribute `key` in a stage's register attributes, or empty.
+  [[nodiscard]] static std::string fflop_attr(const Ff& f, std::string_view key) {
+    size_t i = 0;
+    while (i < f.attr_all.size()) {
+      size_t end = f.attr_all.find(',', i);
+      if (end == std::string::npos) {
+        end = f.attr_all.size();
+      }
+      auto item = std::string_view{f.attr_all}.substr(i, end - i);
+      i         = end + 1;
+      while (!item.empty() && item.front() == ' ') {
+        item.remove_prefix(1);
+      }
+      if (const auto eq = item.find('='); eq != std::string_view::npos && item.substr(0, eq) == key) {
+        auto v = item.substr(eq + 1);
+        while (!v.empty() && v.back() == ' ') {
+          v.remove_suffix(1);
+        }
+        return std::string{v};
+      }
+    }
+    return {};
+  }
+  // `clock_pin=c, reset_pin=r` of a stage -> `, clock=c, reset=r` call binds.
+  [[nodiscard]] static std::string fflop_binds(const Ff& f) {
+    std::string out;
+    if (const auto v = fflop_attr(f, "clock_pin"); !v.empty()) {
+      out += std::format(", clock={}", v);
+    }
+    if (const auto v = fflop_attr(f, "reset_pin"); !v.empty()) {
+      out += std::format(", reset={}", v);
+    }
+    if (const auto v = fflop_attr(f, "clear_pin"); !v.empty()) {
+      out += std::format(", clear={}", v);
+    }
+    return out;
+  }
+
+  // The fflop.v mod a fluid flop instance calls (file scope, one per stage
+  // label): exactly fflop.v USE_SELF_W2R1, both payload entries loaded every
+  // cycle they are free, as the Fflop cell defines it (graph/fflop.hpp). Its
+  // registers carry fflop.v's names (q, shadowq, shadowValid, priv_qValidla2),
+  // so they pair by name with a Verilog fflop instance.
+  std::string fflop_mod(const Ff& f, int m) {
+    const auto plain = [](std::string_view w) {
+      return !w.empty() && std::all_of(w.begin(), w.end(), [](char ch) {
+        return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_';
+      });
+    };
+    std::string base = "___fflop";
+    for (const auto& ln : lambda_names_) {
+      base += plain(ln) ? std::format("_{}", ln) : std::string{};
+    }
+    const auto label = f.n == 1 ? f.name : std::format("{}_s{}", f.name, m - f.first);
+    base += plain(label) ? std::format("_{}", label) : std::string{};
+    std::string fname = base;
+    for (int i = 1; p_.fluid_stage_lambdas_.contains(fname); ++i) {
+      fname = std::format("{}_{}", base, i);
+    }
+    p_.fluid_stage_lambdas_.insert(fname);
+    // At file scope: local type aliases are spelled out, and a generic of the
+    // enclosing lambda or a local const the type names becomes the mod's own
+    // generic, bound by name at the call (fflop_targs_).
+    const auto               t    = spell_local_types(f.type);
+    std::vector<std::string> gens = generics_in(t);
+    for (const auto& [pos, w] : type_words(t)) {
+      if (local_consts_.contains(w) && std::find(gens.begin(), gens.end(), w) == gens.end()) {
+        gens.push_back(w);
+      }
+    }
+    std::string gdecl;
+    fflop_targs_.clear();
+    for (const auto& g : gens) {
+      gdecl += std::format("{}{}", gdecl.empty() ? "<" : ", ", g);
+      fflop_targs_ += std::format("{}{}={}", fflop_targs_.empty() ? "<" : ", ", g, g);
+    }
+    if (!gens.empty()) {
+      gdecl += ">";
+      fflop_targs_ += ">";
+    }
+    // A clear_pin binds a declared clear (false: none), async goes on the valids.
+    const std::string clear_port = fflop_attr(f, "clear_pin").empty() ? std::string{} : std::string{", clear:Clear"};
+    const std::string vattr      = fflop_attr(f, "async") == "true" ? std::string{":[async=true]"} : std::string{};
+    const auto  text = std::format(
+        "mod {}{}::[timecheck=false, validcheck=false](fflop_din{}, fflop_din_valid:Bool, fflop_q_retry:Bool, reset:Reset{}) -> "
+        "(fflop_dout{}@[], fflop_dout_valid:Bool@[], fflop_din_retry:Bool@[]) {{\n"
+        "  reg q{} = nil\n  reg shadowq{} = nil\n  reg shadowValid:Bool{} = false\n  reg priv_qValidla2:Bool{} = false\n"
+        "  const qo{} = q\n  const sqo{} = shadowq\n  const svo = shadowValid\n  const qvo = priv_qValidla2\n"
+        "  const c1 = qvo and fflop_q_retry\n  const c2 = fflop_din_valid or svo\n"
+        "  fflop_dout = qo\n  fflop_dout_valid = qvo\n  fflop_din_retry = svo or reset\n"
+        "  if !c1 {{\n    q = if svo {{ sqo }} else {{ fflop_din }}\n  }}\n"
+        "  if !svo {{\n    shadowq = fflop_din\n  }}\n"
+        "  shadowValid = c1 and c2\n  priv_qValidla2 = c1 or c2\n}}",
+        fname, gdecl, t, clear_port, t, t, t, vattr, vattr, t, t);
+    p_.top_prelude_.push_back(synth(text, f.stmt != nullptr ? f.stmt : code_));
+    return fname;
+  }
+
   // The fluid flop next-state logic (fflop.v, USE_SELF_W2R1), after every valid
   // and retry is known. Every register value is read into a const before any
   // register is written; tolg never gates a `___ff` register by a stage commit.
@@ -3465,6 +3630,26 @@ private:
               code_));
           writes.push_back(
               synth(std::format("{} = if ___ffa{} {{ ___ffpi{} }} else {{ ___ffph{} }}", fv(m), f.first, m, m), code_));
+        }
+        continue;
+      }
+      if (fflop_cell(f)) {
+        for (int m = f.first; m <= f.last(); ++m) {
+          const auto din   = m == f.first ? std::format("___ffd{}", m) : fq(m - 1);
+          const auto dinv  = m == f.first ? std::format("___ffdv{}", m) : fv(m - 1);
+          const auto qret  = m == f.last() ? std::format("___ffr{}", m) : flop_retry_text(f, m + 1);
+          const auto mname = fflop_mod(f, m);
+          const auto label = f.n == 1 ? f.name : std::format("{}_s{}", f.name, m - f.first);
+          tail_.push_back(synth(std::format("const ___ffi{}{} = {}", m, f.type, din), code_));
+          // A generic call takes no `::[name=…]` (the grammar has no spelling
+          // for both); its instance keeps the default name.
+          const auto call = fflop_targs_.empty() ? std::format("{}::[name={}]", mname, label) : mname + fflop_targs_;
+          tail_.push_back(synth(std::format("const ___ffo{} = {}(fflop_din=___ffi{}, fflop_din_valid={}, fflop_q_retry={}{})",
+                                            m, call, m, dinv, qret, fflop_binds(f)),
+                                code_));
+          writes.push_back(synth(std::format("{} = ___ffo{}.fflop_dout", fq(m), m), code_));
+          writes.push_back(synth(std::format("{} = ___ffo{}.fflop_dout_valid", fv(m), m), code_));
+          writes.push_back(synth(std::format("{} = ___ffo{}.fflop_din_retry", fsv(m), m), code_));
         }
         continue;
       }

@@ -556,6 +556,8 @@ void              mirror_log_to_stderr(const std::string& log_path);
 std::string       map_diag_category(std::string_view category);
 void              setup_diag(const Options& opts, std::string_view step);
 void              run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict& labels, Options& opts, Result& res);
+// Fluid flop cells (graph/fflop.hpp) -> their fflop.v decomposition, once per graph.
+void              expand_fflop_cells(Eprp_var& var);
 // pass.satopt over `var` with the caller's labels plus the --set pass.satopt.*
 // options, the workdir proof cache and the report harvest (res.satopt_json).
 void              run_satopt_step(Eprp_var& var, Eprp_var::Eprp_dict labels, Options& opts, Result& res);

@@ -13238,9 +13238,12 @@ private:
         // pipe call would pair an earlier token's result with the current
         // token's valid: fluid-pipe-call.
         fluid_pipe_calls_.push_back(Fluid_pipe_call{nid, std::string(callee_name), {}, {}, 0, 0, false});
-      } else if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck() && kind == "mod") {
+      } else if (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck() && kind == "mod"
+                 && callee_name.find("___fflop_") == std::string_view::npos) {
         // A raw fluid block (`fluidcheck=false`, 3f-fluid L) instantiates what
         // a `mod` may: nothing in its body is inferred, so nothing freezes.
+        // The `___fflop_*` mod of a `fflop=true` fluid stage is the desugar's
+        // own fluid flop: it runs every cycle by design (graph/fflop.hpp).
         error_hint_at(nid,
                       {"fluid-calls-mod", "type"},
                       std::format("the fluid '{}' instantiates the mod '{}' -- a `fluid` may call `comb`, `pipe` and `fluid` only",

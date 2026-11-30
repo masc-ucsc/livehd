@@ -2393,6 +2393,21 @@ sh_test(
     ],
 )
 
+# The fluid flop cell (graph/fflop.hpp): a Verilog pipeline of ware/fluid fflop
+# instances vs the Pyrope fluid stages of a `fflop=true` body pair 100% in
+# semdiff and are LEC PROVEN; `lhd pass fflop` is proved equal to its input and
+# emits through the expansion; a mutant fflop is refuted.
+sh_test(
+    name = "lhd_fflop_test",
+    srcs = ["lhd_fflop_test.sh"],
+    data = [
+        "fflop_pipe.prp",
+        "fflop_pipe.v",
+        "//lhd",
+        "//ware/fluid:fluid_rtl",
+    ],
+)
+
 # Single-use equal-width Set_mask chains share one emitted procedural
 # accumulator. This avoids quadratic full-width copies in downstream Yosys.
 sh_test(
