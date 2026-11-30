@@ -9,6 +9,16 @@ rev = "v4.36.0-rc1"
 [[lean_lib]]
 name = "LeanSemanticPrimitives"
 
+# The proof tools (pass/lean/tools, `HDLProof`), for the one module that joins them with the
+# Mathlib side: `HDLProof.Run.EngineInterp` (vc's engine, as `EngineSelector` returns it, is
+# `interpretDesign`'s). Build it by name, `lake build HDLProof.Run.EngineInterp`: lake then builds
+# it and the HDLProof modules it imports. The library has no root file (`HDLProof.lean`), so
+# `lake build HDLProof` is not a target. The rest of HDLProof is Mathlib-free and `.build-proj.sh`
+# builds it into .olean-dev. Not in `defaultTargets`.
+[[lean_lib]]
+name = "HDLProof"
+srcDir = "../../pass/lean/tools"
+
 # Generated per-design simulator launchers (pass/lean/Lgraph_IR_Semantics_Simulator/scripts/make_sim_launcher.py).
 # Not in `defaultTargets`: a real design's certificate literal is megabytes of
 # array elements, and nothing else needs it elaborated.

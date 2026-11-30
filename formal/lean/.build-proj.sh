@@ -34,6 +34,10 @@ ROOTS=(
   # the routes as engines (a route's step on a state of its own kind) and their soundness
   LeanSemanticPrimitives.Compiler.Engine
   LeanSemanticPrimitives.Compiler.VcEngine
+  # the axiom gate of vc's chain to interpretDesign, its Mathlib-free links (the optimizer's
+  # theorems, Engine.Sound.of_ref_eq, the full-step engine); the lake side gates the rest
+  # (CompileOpt, HDLProof.Run.EngineInterp)
+  LeanSemanticPrimitives.Compiler.VcAudit
   # the Moore check (no output reads an input in the same step) and the output cone's peeks
   LeanSemanticPrimitives.Compiler.Moore
   # the certificate semantics stated as plain rules: every operator at every width as core

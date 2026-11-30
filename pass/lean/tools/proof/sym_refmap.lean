@@ -75,8 +75,8 @@ are the engines `HDLProof/Run/Engine`'s `EngineSelector` builds with `inc:off`, 
 the runtime state itself, since the search steps from many states: `ir` the post-lowering IR
 stepped directly (the staged step after one `checkDesign`, `EngineSelector_ir_sound`), `vc` the
 verified compiler's straight-line program after its optimizer (`compileDesign` once,
-`denoteResidual` of the optimized program every step, `EngineSelector_vc_sound` and
-`compileOpt_correct`; the default; `sim:tv` is the old name and is still accepted). `ir`
+`denoteResidual` of the optimized program every step, `EngineSelector_vc_sound_interp` (lake
+side); the default; `sim:tv` is the old name and is still accepted). `ir`
 and `vc` need a memory-free certificate; without `sim:` a certificate with memories uses `fp`. With `ir` or `vc` every run is also cross-checked against `fp` on its
 first `check:` steps (default 4; outputs and next state), and a NO MATCH (of the search, or of a
 positive control) is re-run on `fp` alone before it is reported: two proved routes must agree,

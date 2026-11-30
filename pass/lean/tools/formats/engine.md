@@ -307,6 +307,15 @@ it, or anything it uses, rests on an axiom other than `propext`, `Classical.choi
 `Quot.sound`: a `sorry`, a `native_decide` or a declared axiom. The other theorems are checked by
 Lean as usual, and most print their axioms (`#print axioms`).
 
+vc's chain to `interpretDesign` is gated link by link. The Mathlib-free links
+(`ResidualOpt.validate_sound`, `ResidualOpt.optimize_correct`, `Engine.Sound.of_ref_eq`,
+`vcFullEngine_sound`) are gated in `Compiler/VcAudit.lean`, which `.build-proj.sh` builds; the other
+vc engines in `Compiler/VcEngine.lean`; `EngineSelector_vc_sound` in `HDLProof/Run/Engine.lean`. On
+the lake side, the compiler's theorems (`compileOp_correct`, `compileGraph_correct`,
+`compileDesign_correct`, `compileAndRun_correct`) and every theorem of `Compiler/CompileOpt.lean`
+are gated in `CompileOpt`, and `EngineSelector_vc_sound_interp` and its Moore form in
+`HDLProof/Run/EngineInterp.lean`.
+
 Whole runs of one engine (`Compiler/Engine.lean`):
 
 | theorem | says | assumes |
@@ -327,7 +336,7 @@ The engines (`Compiler/Engine.lean`, `Compiler/VcEngine.lean`, `Compiler/Moore.l
 | `irEngine_moore_sound`, `irRawEngine_moore_sound`, `refEngine_moore_sound` (gate) | these engines with their Moore peeks (`irMoorePeek`, `refMoorePeek` on `Moore.conePlan D`) are sound as without them | as without them |
 | `Engine.SoundWith.withPeek` | a peek that hands its state back and gives `ref`'s outputs keeps an engine sound | that peek property |
 
-vc against the design (`Compiler/CompileOpt.lean`, the lake side, which imports Mathlib):
+vc against the design (`Compiler/CompileOpt.lean`, the lake side, which imports Mathlib; all gate):
 
 | theorem | says | assumes |
 |---|---|---|
@@ -345,13 +354,25 @@ What `EngineSelector` returns (`HDLProof/Run/Engine.lean`, all gate):
 | `EngineSelector_runCycles_fp` | a closed-loop run on fp's engine, from the load of `s0`, prints `Direct.refTrace`'s outputs from `s0` and ends in a state that agrees with `Direct.refTrace`'s | as above, and `Fits ctx.D s0` |
 | `EngineSelector_ir_moore_sound`, `EngineSelector_ref_moore_sound`, `EngineSelector_vc_moore_sound`, `EngineSelector_fp_moore_agree` | `b.mooreEngine (Moore.conePlan D)` is sound (agrees, for fp) as `b.engine` is | as for the engine |
 
+vc's selected engine against the design (`HDLProof/Run/EngineInterp.lean`, the lake side, which
+imports Mathlib; gate):
+
+| theorem | says | assumes |
+|---|---|---|
+| `EngineSelector_vc_sound_interp` | `b.engine.Sound (interpretDesign D)`, for every vc mode | `k.route = .vc` and `EngineSelector D k = .ok b` |
+| `EngineSelector_vc_moore_sound_interp` | `(b.mooreEngine p).Sound (interpretDesign D)`, for every cone plan `p` | as for the engine |
+
 - The selector runs every check its route needs, so these theorems have no hypothesis about the
   design. The ir theorem needs no `Direct.checkDesign` argument: a successful selection implies it.
 - vc's statement comes in two halves, in two builds. `EngineSelector_vc_sound` is in the
-  Mathlib-free build. `compileOpt_correct` and `compileDesign_correct` are on the lake side, which
-  does not build `HDLProof`. No single theorem states both. Together they say the vc engine is
-  `interpretDesign`'s. On the lake side, the `*_interp` theorems join the two for each vc engine
-  (with `Engine.Sound.of_ref_eq`).
+  Mathlib-free build: the engine is its program's `denoteResidual`'s. `compileOpt_correct` and
+  `compileDesign_correct` are on the lake side: that program is `interpretDesign`'s.
+  `EngineSelector_vc_sound_interp` states both in one theorem: with `k.route = .vc`, the engine
+  `EngineSelector D k` returns is sound against `interpretDesign D`, in every mode, with no
+  hypothesis about the design. It is on the lake side, which builds `HDLProof.Run.Engine` and the
+  modules it imports for it (the `HDLProof` library in `lakefile.toml`).
+  `EngineSelector_vc_moore_sound_interp` says the same of the Moore loop's engine. CompileOpt's
+  `*_interp` theorems say it for each vc engine by name (with `Engine.Sound.of_ref_eq`).
 
 fp's form, `EngineAgree D E Inv` (`HDLProof/Run/Sound.lean`), is weaker than `Sound`:
 - `Fits D s`: `s` has one memory per declared memory, and every word below a memory's depth is no
@@ -711,10 +732,16 @@ leanc -O2 -o my_program main.o App_Host.o $LIB
 ### The lake side
 
 `lake build LeanSemanticPrimitives.Compiler.CompileOpt` builds the theorems that import Mathlib:
-`compileDesign_correct`, `compileOpt_correct` and the `*_interp` theorems. `lake build
+`compileDesign_correct`, `compileOpt_correct` and the `*_interp` theorems, under the axiom gate.
+`lake build
 LeanSemanticPrimitives.Compiler.CertIOAudit` builds the certificate format's theorems under the
-axiom gate. Lake reads Mathlib from `formal/lean/.lake/packages` (Mathlib `v4.36.0-rc1`,
-`lakefile.toml`). A program needs none of this to run.
+axiom gate. `lake build HDLProof.Run.EngineInterp` builds `EngineSelector_vc_sound_interp` and
+`EngineSelector_vc_moore_sound_interp` under the axiom gate, and the `HDLProof` modules it
+imports (`HDLProof.Run.Engine` and 8 more). Lake finds them through the `HDLProof` library in
+`lakefile.toml` (`srcDir` `../../pass/lean/tools`); name the module, since the library has no root
+file. The rest of `HDLProof` is built by `.build-proj.sh` only. Lake reads Mathlib from
+`formal/lean/.lake/packages` (Mathlib `v4.36.0-rc1`, `lakefile.toml`). A program needs none of this
+to run.
 
 ### Freshness
 
@@ -740,6 +767,7 @@ and exits 1, when the build is stale. Every self-test here runs it first.
 | the closed loop | `HDLProof.Run.Loop`, with `HDLProof.Run.Host` for `cert_run`'s host |
 | the loop theorems | `HDLProof.Run.Sound` |
 | vc against `interpretDesign` (lake side) | `LeanSemanticPrimitives.Compiler.CompileOpt` |
+| vc's selected engine against `interpretDesign` (lake side) | `HDLProof.Run.EngineInterp` |
 | an axiom gate of your own (`#audit_axioms`) | `LeanSemanticPrimitives.Projection.AxiomGate` |
 
 ## 7. A worked example

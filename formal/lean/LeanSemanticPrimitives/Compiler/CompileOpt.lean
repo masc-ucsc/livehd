@@ -13,6 +13,9 @@ program, each step after the first reusing the last step's unchanged values, is
 `runEvFlatOpt_correct` of that step with memories as tables (`ResidualFlat`). The
 `*_interp` theorems say each of vc's engines (`Compiler/VcEngine`) is `interpretDesign`'s, step for
 step (`Engine.Sound`), so a loop over any engine (`Engine.run_sound`) runs `interpretDesign`.
+`EngineSelector_vc_sound_interp` (`pass/lean/tools/HDLProof/Run/EngineInterp.lean`, also on the
+lake side) says it of the engine `EngineSelector` returns for any vc knobs: it joins the
+Mathlib-free `EngineSelector_vc_sound` with `compileDesign_correct` and `compileOpt_correct`.
 
 Mathlib side, because `compileDesign_correct` is.
 -/
@@ -22,6 +25,7 @@ import LeanSemanticPrimitives.Compiler.ResidualInc
 import LeanSemanticPrimitives.Compiler.ResidualEv
 import LeanSemanticPrimitives.Compiler.ResidualFlat
 import LeanSemanticPrimitives.Compiler.VcEngine
+import LeanSemanticPrimitives.Projection.AxiomGate
 
 namespace Compiler
 
@@ -115,8 +119,20 @@ theorem vcFullEngine_sound_interp (D : DesignCert) (R : ResidualProgram) (hc : c
 
 end Compiler
 
-#print axioms Compiler.compileOpt_correct
-#print axioms Compiler.runIncOpt_correct
-#print axioms Compiler.runEvOpt_correct
-#print axioms Compiler.runEvFlatOpt_correct
-#print axioms Compiler.vcEngine_sound_interp
+-- The axiom gate (`Projection.AxiomGate`): each line fails the build on any axiom outside
+-- `propext`, `Classical.choice`, `Quot.sound`. The compiler's own theorems (`CompileOp`,
+-- `CompileDesign`) print nothing, so they are gated here; the Mathlib-free links of the chain are
+-- gated in `Compiler/VcAudit`, the selector's in `HDLProof/Run/EngineInterp.lean`.
+#audit_axioms Compiler.compileOp_correct
+#audit_axioms Compiler.compileGraph_correct
+#audit_axioms Compiler.compileDesign_correct
+#audit_axioms Compiler.compileAndRun_correct
+#audit_axioms Compiler.compileOpt_correct
+#audit_axioms Compiler.runIncOpt_correct
+#audit_axioms Compiler.runEvOpt_correct
+#audit_axioms Compiler.runEvFlatOpt_correct
+#audit_axioms Compiler.vcEngine_sound_interp
+#audit_axioms Compiler.vcEngine_sound_interp_noopt
+#audit_axioms Compiler.vcEvFunEngine_sound_interp
+#audit_axioms Compiler.vcScanEngine_sound_interp
+#audit_axioms Compiler.vcFullEngine_sound_interp

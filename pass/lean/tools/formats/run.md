@@ -149,7 +149,8 @@ the design steps. `HDLProof/Run/Sound.lean` proves:
 - `EngineSelector_ir_sound`, `EngineSelector_ref_sound`, `EngineSelector_vc_sound` (`Run/Engine.lean`): the engines
   `EngineSelector` builds are sound (`Engine.SoundWith`: every step and peek); for `vc` against its
   program's `denoteResidual`, which `compileDesign_correct` and `compileOpt_correct` make
-  `interpretDesign` (`CompileOpt`'s `*_interp`).
+  `interpretDesign`: `EngineSelector_vc_sound_interp` (`Run/EngineInterp.lean`, on the lake side)
+  states vc's engine sound against `interpretDesign` in one theorem.
 - `cycleStep_stepFinal` (`_sound`, `_agree` for `fp`): in an applied cycle the recorded outputs
   are `interpretDesign`'s on the guess, and the host's plan on them gives the inputs the cycle
   applied and the host state it committed. On a Mealy design the `mealy` check gives this; on a

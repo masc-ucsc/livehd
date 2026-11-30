@@ -16,11 +16,13 @@
 #          (opcorpus_test.sh, interpreted), sym_observe_test, reach_selftest and judge_selftest.
 #   full   nightly (about 4 h): quick, then the sym, refmap, run, ckpt and lhd_ckpt_import
 #          self-tests, xpatch, the certificates lhd writes (lhd_dcert_test.sh: DCERT4, admitted,
-#          and byte for byte the Lean literal's, dcert_parity.py), the lake side (CompileOpt,
-#          LgraphSim, and the Mathlib-side format theorems under the axiom gate, CertIOAudit), the
-#          census traces, the Verilog designs against Verilator on every route (vref_test.sh, with
-#          TV and legacy), the legacy route on three signature benchmarks against route:ir
-#          (legacy_sig_test.sh: every Verilog operator, Pyrope's whole-array and two-clock
+#          and byte for byte the Lean literal's, dcert_parity.py), the lake side (LgraphSim, and
+#          under the axiom gate vc's compiler and optimizer against interpretDesign, CompileOpt, the
+#          Mathlib-side format theorems, CertIOAudit, and vc's engine as EngineSelector returns it
+#          against interpretDesign, HDLProof.Run.EngineInterp, which builds HDLProof.Run.Engine's
+#          closure under lake too), the census traces, the Verilog designs against Verilator on
+#          every route (vref_test.sh, with TV and legacy), the legacy route on three signature
+#          benchmarks against route:ir (legacy_sig_test.sh: every Verilog operator, Pyrope's whole-array and two-clock
 #          memories, and VX_core from the census rows), the operator corpus natively on every
 #          route and TV (opcorpus_test.sh),
 #          the exporter's memory depth (design_scan_test's DesignScanMemoryDepth unit tests), the
@@ -238,11 +240,12 @@ if [[ "$TIER" == full ]]; then
       record "$t" SKIP 0 "no lhd at $LHD"
     done
   fi
-  # the Mathlib side: the verified compiler's optimizer, lgraph-sim, and the certificate format's
-  # theorems (the round trip, injectivity), whose #audit_axioms lines fail the build on a sorry or
-  # a native axiom (CertIOAudit)
+  # the Mathlib side: the verified compiler's optimizer, lgraph-sim, the certificate format's
+  # theorems (the round trip, injectivity) and vc's engine as EngineSelector returns it against
+  # interpretDesign (EngineSelector_vc_sound_interp), whose #audit_axioms lines fail the build on a
+  # sorry or a native axiom (CompileOpt, CertIOAudit, HDLProof.Run.EngineInterp)
   run_test lake - bash -c "cd '$L' && lake build LeanSemanticPrimitives.Compiler.CompileOpt LgraphSim \
-    LeanSemanticPrimitives.Compiler.CertIOAudit"
+    LeanSemanticPrimitives.Compiler.CertIOAudit HDLProof.Run.EngineInterp"
   if [[ -n "${CENSUS_ROWS:-}" && -n "${STAGE0:-}" ]]; then
     census_traces() {
       local nr="$NATROOT" bad=0 n=0

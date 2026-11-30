@@ -70,7 +70,8 @@ The engines and what proves them:
   `vcEvFunEngine`, `vcScanEngine`, or `vcFullEngine` (also for a program that is not
   well-ordered). Each is sound against `denoteResidual` of the program it runs
   (`Compiler/VcEngine`), and so against `interpretDesign` (`CompileOpt`'s `*_interp`, on the
-  lake side).
+  lake side; `EngineSelector_vc_sound_interp` in `Run/EngineInterp`, also on the lake side, for
+  the engine `EngineSelector` returns).
 - fp: `fpEncEngine` (`Run/FpEngine`): the residual's state kept encoded between steps, the policy's
   size half checked once per sizes, only the outputs decoded; `fpEncEngine_agree`: its outputs are
   `interpretDesign`'s and its state agrees below every memory's depth (a step is exact; a load goes
@@ -306,7 +307,8 @@ theorem vcEngineOf_sound (D : DesignCert) (k : Knobs) (R : ResidualProgram) :
 
 /-- vc's engine is `denoteResidual`'s of the compiled program, optimized unless `opt:off`
 (`ResidualOpt.optimize` is the optimizer's program); `compileDesign_correct` and
-`compileOpt_correct` (lake side) make that `interpretDesign`'s. -/
+`compileOpt_correct` (lake side) make that `interpretDesign`'s, and
+`EngineSelector_vc_sound_interp` (`Run/EngineInterp`, lake side) states the two together. -/
 theorem EngineSelector_vc_sound {D : DesignCert} {k : Knobs} {b : SelectedEngine} (hr : k.route = .vc)
     (h : EngineSelector D k = .ok b) : ∃ R0, compileDesign D = .ok R0 ∧
       b.engine.Sound (denoteResidual (if k.vcOpt then ResidualOpt.optimize R0 else R0)) := by
