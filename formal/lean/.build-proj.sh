@@ -68,6 +68,10 @@ ROOTS=(
   # read it from .olean-dev) and the axiom gate of their @[csimp] theorems
   LeanSemanticPrimitives.Translation.LegacyFast
   LeanSemanticPrimitives.Translation.LegacyFastAudit
+  # the axiom gate of every other @[csimp] theorem (FastBV, the residual and vc steps, the direct
+  # step, the checkpoint restore, ...): no library module or driver imports it. The quick tier's
+  # csimp_gate check fails when a @[csimp] theorem has no #audit_axioms line in a built module.
+  LeanSemanticPrimitives.Compiler.CsimpAudit
   # fp: the memory route's variants, residual IO, the drivers' shared runner support and the
   # scalar route's total variant (hwAPVarT, which the generation drivers specialize)
   LeanSemanticPrimitives.Projection.MemVariantSim
