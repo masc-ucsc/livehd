@@ -1,0 +1,3 @@
+# ld64 -exported_symbols_list for -c dbg macOS builds of //inou/yosys:yosys2:
+# export NOTHING. An unoptimized yosys2 linked -rdynamic exports ~every weak C++
+# definition, and dyld spent ~4 s coalescing them on every process start.

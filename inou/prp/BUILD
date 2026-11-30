@@ -2391,7 +2391,11 @@ _SYNTH_MAPPERS = "abc,usyn"
 ) for src in _SYNTH_SOURCES if src.split("/")[-1] != "pipeline.prp"]
 
 # The pipeline fixture covers two libraries and two mappers. Each independent
-# pair retains both graph and emitted-Verilog equivalence obligations.
+# pair retains both graph and emitted-Verilog equivalence obligations. Its
+# `:usyn_set:` caps the per-endpoint/pair search work (2M, default 16M): USYN
+# exhausts its default caps on this small multiplier, ~30 s of a -c dbg run that
+# tripped the harness's 45 s per-command guard under load; every USYN phase
+# still runs (137 -> 138 test_qn cells).
 [sh_test(
     name = "prp-synth-pipeline-" + mapper + "-" + lib,
     srcs = ["tests/integration.py"],

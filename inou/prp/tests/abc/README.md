@@ -25,6 +25,7 @@ Optional `:key: value` source-header fields (JSON profiles use the same keys):
 | `source` | JSON profiles only: existing input relative to this directory |
 | `compile_set` | Space-separated compile `key=value` options |
 | `synth_set` | Space-separated synthesis options, such as `synth.memory=flops` |
+| `<mapper>_set` | Synthesis options for one mapper only, such as `usyn_set: pass.usyn.endpoint_work=2000000` |
 | `libs` | Local Liberty stems; defaults to `test`, optionally `test test_qn` |
 | `readers` | Compile reader names; defaults to the normal reader |
 | `ref_top` | Handwritten reference top; defaults to `reference` |
