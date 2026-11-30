@@ -24,6 +24,7 @@
 #include "graph_library_singleton.hpp"
 #include "hhds/graph.hpp"
 #include "liberty_dff.hpp"
+#include "liberty_text.hpp"
 #include "node_util.hpp"
 
 // clang-format off: ABC cmd.h requires main.h to define Abc_Frame_t.
@@ -203,11 +204,11 @@ std::string liberty_prevalidate(const std::string& files) {
   std::stringstream ss(files);
   std::string       path;
   while (ss >> path) {
-    std::ifstream ifs(path, std::ios::binary);
-    if (!ifs.good()) {
+    const auto text = livehd::liberty::read_liberty_file(path);  // a .gz library decompressed
+    if (!text) {
       continue;  // a genuinely missing file is reported on the open path
     }
-    const std::string body((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+    const std::string& body = *text;
     size_t            i = 0;
     for (;;) {  // skip whitespace + comments
       while (i < body.size() && std::isspace(static_cast<unsigned char>(body[i]))) {

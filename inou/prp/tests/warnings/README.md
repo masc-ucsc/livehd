@@ -19,6 +19,11 @@ target (see `inou/prp/BUILD`).
 ```
 
 - `:type: warning` selects the warning harness (`PrpRunner.run_warning`).
+- `:stage: lgraph` (optional) also lowers to LGraph, for a warning that
+  tolg emits (`fluid-join-exclusive`); without it only the front end and
+  uPass run.
+- `:count: N` (optional): exactly N emitted warnings match `:warning:`, so
+  a fixture can pin that its look-alike shapes are not warned.
 - `:warning:` and `:help:` are matched with `re.search` (literal-substring
   fallback when the value is not a valid regex), exactly like `tests/errors/`'s
   `:error:` / `:help:`.

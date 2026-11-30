@@ -1,0 +1,84 @@
+/*
+:name: fluid_join_relay
+:type: simulation
+*/
+// fpu pyrope2 r8 (review): two shapes that read both exclusive outputs of one
+// fluid switch and do NOT deadlock, so fluid-join-exclusive must not warn on
+// them (warnings/fluid_join_exclusive.prp pins the count):
+//   * pair: one side goes through a relay that holds a token (fbuf has a
+//     fluid stage). The even token parks there until the next odd token
+//     arrives, then the join fires.
+//   * sep: a merge written as two separate `if x.[valid]` reads.
+fluid disp(i:U8) -> (a:U8, b:U8) {
+  if i#[0] == 1 { a = i } else { b = i }
+}
+
+fluid fbuf(i:U8) -> (o:U8) {
+  fluid stage[1] t:U8 = i
+  o = t
+}
+
+fluid pair(i:U8) -> (o:U8) {
+  fluid (a=a, b=b) = disp(i=i)
+  fluid (q=o) = fbuf(i=b)
+  wrap o = a + q
+}
+
+fluid sep(i:U8) -> (o:U8) {
+  fluid (a=a, b=b) = disp(i=i)
+  if a.[valid] { o = a }
+  if b.[valid] { o = b }
+}
+
+pub mod fluid_join_relay(have:Bool) -> (got:U16@[0], sent:U16@[0], got2:U16@[0], sent2:U16@[0], sin2:U32@[0], sout2:U32@[0]) {
+  reg send:U8  = 0
+  reg ng:U16   = 0
+  reg ns:U16   = 0
+  fluid mut req:U8 = nil
+  if have { req = send }
+  fluid (r=o) = pair(i=req)
+  r.[retry] = false
+  if have and not req.[retry] {
+    wrap send += 1
+    wrap ns   += 1
+  }
+  if r.[fire] { wrap ng += 1 }
+
+  reg send2:U8  = 0
+  reg ng2:U16   = 0
+  reg ns2:U16   = 0
+  reg ssum:U32  = 0
+  reg gsum:U32  = 0
+  fluid mut req2:U8 = nil
+  if have { req2 = send2 }
+  fluid (r2=o) = sep(i=req2)
+  r2.[retry] = false
+  if have and not req2.[retry] {
+    wrap send2 += 1
+    wrap ns2   += 1
+    wrap ssum  += send2
+  }
+  if r2.[fire] {
+    wrap ng2  += 1
+    wrap gsum += r2
+  }
+  got   = ng
+  sent  = ns
+  got2  = ng2
+  sent2 = ns2
+  sin2  = ssum
+  sout2 = gsum
+}
+
+test fluid_join_relay.flows {
+  mut dut = fluid_join_relay
+  tick 120 {
+    dut.reset = clock == 0
+    dut.have  = clock < 100
+    step
+  }
+  assert(dut.got > 20, "the relayed join fires")
+  assert(dut.got2 > 50, "the separate-if merge flows")
+  assert(dut.sent2 == dut.got2, "every merged token came back")
+  assert(dut.sin2 == dut.sout2, "with its payload")
+}

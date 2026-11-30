@@ -1,0 +1,3 @@
+// A pub tuple type for import_tuple_type_alias.prp.
+pub type Pair = (x:U8, y:U4)
+pub type Byte = U5    // a scalar alias (a generic actual `T=ta.Byte`)

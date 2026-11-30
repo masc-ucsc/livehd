@@ -132,6 +132,51 @@ class Fluid_desugar {
 public:
   Fluid_desugar(Prp2lnast& p) : p_(p) {}
 
+  // r2 (fpu pyrope2): the fluid lambdas of this file that take no generic, by
+  // name, with their outputs' declared type texts (`:T`) in port order. An
+  // untyped fluid stage of a call result to one of them takes that output's
+  // type (a tuple payload needs one: its fluid flops copy it whole).
+  using Fluid_out_types                   = Prp2lnast::Fluid_out_types;
+  const Fluid_out_types* file_fluid_outs_ = nullptr;
+  // Only a file-scope lambda is indexed: a call resolves a bare name to it. A
+  // lambda nested in a body (or a second definition of the name) makes the
+  // name ambiguous for the rest of the file: its entry becomes empty (no type
+  // known, the stage keeps the old rules).
+  void index_fluid_outs(Ast* root, Fluid_out_types& outs) const {
+    std::vector<std::pair<Ast*, bool>> scan{{root, false}};  // (node, inside a lambda body)
+    while (!scan.empty()) {
+      auto [a, nested] = scan.back();
+      scan.pop_back();
+      if (a->kind == K::lambda || is_fluid_definition(a)) {
+        if (const Ast* nm = kid(a, F::f_name); nm != nullptr && (nested || outs.contains(name_of(nm)))) {
+          outs.insert_or_assign(name_of(nm), std::vector<std::pair<std::string, std::string>>{});
+          nested = true;
+        }
+      }
+      if (!nested && is_fluid_definition(a) && kid(a, F::f_name) != nullptr && generics_of(a).empty()) {
+        std::vector<std::pair<std::string, std::string>> ports;
+        for (const auto* k : kids_of(fdef_of(a), F::f_output)) {
+          if (k->kind != K::arg_list) {
+            continue;
+          }
+          for (const auto* c : k->kids) {
+            if (c->kind != K::typed_identifier || kid(c, F::f_identifier) == nullptr) {
+              continue;
+            }
+            const Ast* tc = kid(c, F::f_type);
+            const Ast* ty = (tc != nullptr && tc->kind == K::type_cast) ? kid(tc, F::f_type) : tc;
+            ports.emplace_back(name_of(kid(c, F::f_identifier)), ty == nullptr ? std::string{} : std::format(":{}", raw(ty)));
+          }
+        }
+        outs.insert_or_assign(name_of(kid(a, F::f_name)), std::move(ports));
+      }
+      const bool inner = nested || a->kind == K::lambda || is_fluid_definition(a);
+      for (auto* k : a->kids) {
+        scan.emplace_back(k, inner);
+      }
+    }
+  }
+
   // ── non-fluid bodies: `fluid mut x = nil` and `fluid p = f(args)` in a mod ──
   void strip_nonfluid(Ast* n) {
     if (n == nullptr) {
@@ -279,6 +324,7 @@ public:
       return;  // a body-less fluid lambda is a lambda type (reject_unlowered_type_words)
     }
     collect_ports();
+    port_outs_ = outs_.size();
     scopes_.push_back(Scope{.parent = -1});
     stage_root_.push_back(0);
     root_stage_[0] = 0;
@@ -565,6 +611,13 @@ private:
     std::string rlhs;            // its retry lands in `const rlhs` instead of `text.[retry]`
     bool        pipe = false;    // a pipe token (`stage[N] r = p(…)`, subtask G): it can never be held
     const Ast*  site = nullptr;  // the first statement that reads it (diagnostics)
+    // r8 (fpu pyrope2): where its tokens come from: the fluid call (index in
+    // this body) and the local name of that call's result. It is not followed
+    // through relays (a fluid stage, a fluid unit): a relay may hold a token,
+    // so a token behind it can meet a later token of the other output.
+    // -1: an input port (no known origin).
+    int         origin_call = -1;
+    std::string origin_name;
   };
   struct Out {  // a fluid output port
     std::string              name;
@@ -605,7 +658,7 @@ private:
   std::vector<size_t>                           try_entry_regs_;  // write_seq_ at the entry of each open try
   absl::flat_hash_map<const Ast*, absl::flat_hash_set<std::string>> try_writes_;  // names a try body writes (index_try_writes)
   int                                           elif_guard_n_ = 0;  // `___flg<n>`: running elif guards
-  absl::flat_hash_map<std::pair<int, int>, std::string> commit_memo_;  // commit_x results
+  absl::flat_hash_map<std::tuple<int, int, std::string>, std::string> commit_memo_;       // commit_x results
   std::vector<std::vector<std::tuple<int, int, int>>> wr_by_out_;  // output j -> (scope, field, else) in scope order
   std::vector<std::vector<std::pair<int, int>>>        rd_by_in_;  // input i -> (scope, else) in scope order
   absl::flat_hash_set<std::string>              wires_;           // `wire`s declared in the body (no state, never restored)
@@ -616,6 +669,18 @@ private:
   absl::flat_hash_set<std::string>              cond_flags_;      // flags set under control flow inside an else arm
   absl::flat_hash_map<int, int>                 else_parent_;     // try scope -> the else context its statement sits in
   absl::flat_hash_set<std::string>              ax_emitted_;      // `___fl<k>_ax<j>` already in tail_
+  // The arms around the statement being walked: (if/match statement, arm
+  // index), or (loop statement, -1) inside a loop body (its iterations are not
+  // exclusive). flag_paths_ keeps, per flag, the arm stack of every site that
+  // sets it (flags_exclusive).
+  using Arm_path                                                        = std::vector<std::pair<const Ast*, int>>;
+  int                                                     fluid_call_n_ = 0;  // r8: fluid calls of this body, in order
+  size_t                                                  port_outs_    = 0;  // r8: outs_[0, port_outs_) are output ports
+  absl::flat_hash_map<std::string, const Ast*>            read_site_;         // r8: a read flag -> its first statement
+  Arm_path                                                arm_stack_;
+  std::vector<std::string>                                valid_guards_;  // r8: the conditions of the if arms around the walk
+  absl::flat_hash_set<std::string>                        unguarded_rd_;  // r8: read flags set somewhere not under their own `.[valid]`
+  absl::flat_hash_map<std::string, std::vector<Arm_path>> flag_paths_;
   std::vector<Ast*>                             tail_;            // the footer statements (emit_header_footer)
 
   [[nodiscard]] int cur_else() const { return else_stack_.empty() ? -1 : else_stack_.back(); }
@@ -787,6 +852,70 @@ private:
   }
 
   // ── lvalues ──────────────────────────────────────────────────────────────
+  // r2 (fpu pyrope2): the (local, callee output) pairs a fluid call binding
+  // names: `(a=o1, b)` gives (a, o1) and (b, b); a single bare name gives
+  // (name, "") (the instance, or the output of a one-output callee).
+  void binding_pairs(const Ast* lv, std::vector<std::pair<std::string, std::string>>& out) const {
+    if (lv == nullptr) {
+      return;
+    }
+    if (lv->kind == K::identifier || lv->kind == K::typed_identifier) {
+      std::vector<const Ast*> r;
+      lvalue_roots(lv, r);
+      if (r.size() == 1) {
+        out.emplace_back(name_of(r.front()), std::string{});
+      }
+      return;
+    }
+    const auto item = [&](const Ast* k) {
+      if (k->kind == K::named_lvalue) {
+        std::vector<const Ast*> parts;
+        for (auto* c : k->kids) {
+          if (c->named && c->field != F::f_type) {
+            parts.push_back(c);
+          }
+        }
+        if (parts.size() == 2) {
+          std::vector<const Ast*> a;
+          std::vector<const Ast*> b;
+          lvalue_roots(parts[0], a);
+          lvalue_roots(parts[1], b);
+          if (a.size() == 1 && b.size() == 1) {
+            out.emplace_back(name_of(a.front()), name_of(b.front()));
+          }
+        }
+        return;
+      }
+      std::vector<const Ast*> r;
+      lvalue_roots(k, r);
+      if (r.size() == 1) {
+        out.emplace_back(name_of(r.front()), name_of(r.front()));
+      }
+    };
+    if (lv->kind == K::lvalue_list || lv->kind == K::tuple || lv->kind == K::paren_group) {
+      for (auto* k : lv->kids) {
+        if (!k->named || k->field == F::f_type) {
+          continue;
+        }
+        if (k->kind == K::lvalue_item && k->kids.size() == 1) {
+          item(k->kids.front());
+        } else if (k->kind == K::lvalue_item) {
+          for (auto* c : k->kids) {
+            if (c->named && c->field != F::f_type) {
+              item(c);
+            }
+          }
+        } else {
+          item(k);
+        }
+      }
+      return;
+    }
+    if (lv->kind == K::named_lvalue) {
+      item(lv);
+    }
+  }
+
   void lvalue_roots(const Ast* lv, std::vector<const Ast*>& out) const {
     if (lv == nullptr) {
       return;
@@ -835,8 +964,14 @@ private:
 
   // try_writes_[try] = what collect_writes(try body) finds, for every try of the
   // body in one walk: a try's set is merged into the enclosing try's on close.
+  // A tuple literal's `(a=x, …)` items name fields, not variables (r3, fpu
+  // pyrope2: a tuple literal inside a try was restored as variable `a`).
+  [[nodiscard]] static bool is_write_free_expr(const Ast* n) {
+    return n->kind == K::tuple || n->kind == K::paren_group || n->kind == K::tuple_sq;
+  }
+
   void index_try_writes(const Ast* n, absl::flat_hash_set<std::string>* cur) {
-    if (n == nullptr || n->kind == K::lambda) {
+    if (n == nullptr || n->kind == K::lambda || is_write_free_expr(n)) {
       return;
     }
     if (n->kind == K::try_statement) {
@@ -863,7 +998,7 @@ private:
   }
 
   void collect_writes(const Ast* n, absl::flat_hash_set<std::string>& out) const {
-    if (n == nullptr || n->kind == K::lambda) {
+    if (n == nullptr || n->kind == K::lambda || is_write_free_expr(n)) {
       return;
     }
     if (n->kind == K::assignment) {
@@ -1057,6 +1192,11 @@ private:
       note_consumer(i, k, use);
       scopes_[k].rd.insert({i, e});
       note_else_flag(flag_r(k, i, e));
+      note_flag_path(flag_r(k, i, e));
+      read_site_.try_emplace(flag_r(k, i, e), use);
+      if (!under_own_valid(cons_[i].name)) {
+        unguarded_rd_.insert(flag_r(k, i, e));
+      }
       out.push_back(synth(std::format("{} = true", flag_r(k, i, e)), use));
     }
   }
@@ -1102,6 +1242,86 @@ private:
   void note_else_flag(const std::string& flag, bool guarded = false) {
     if (!else_cond_.empty() && (guarded || else_cond_.back() > 0)) {
       cond_flags_.insert(flag);
+    }
+  }
+
+  // r8: an if arm around the walk tests `name.[valid]` in its condition: a
+  // read there happens only when that token is there, so it never waits.
+  [[nodiscard]] bool under_own_valid(const std::string& name) const {
+    const auto pat = name + ".[valid]";
+    for (const auto& g : valid_guards_) {
+      for (size_t at = g.find(pat); at != std::string::npos; at = g.find(pat, at + 1)) {
+        if (at == 0 || !(std::isalnum(static_cast<unsigned char>(g[at - 1])) || g[at - 1] == '_' || g[at - 1] == '.')) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  // r1 (fpu pyrope2): where a flag is set, as the arms around the site.
+  void note_flag_path(const std::string& flag) { flag_paths_[flag].push_back(arm_stack_); }
+
+  // Two sites never run in one evaluation of the stage: they sit in different
+  // arms of one if/elif/else or match, and no loop body encloses that
+  // statement (two iterations could take both arms).
+  [[nodiscard]] static bool paths_exclusive(const Arm_path& a, const Arm_path& b) {
+    const size_t n = std::min(a.size(), b.size());
+    for (size_t i = 0; i < n; ++i) {
+      if (a[i] == b[i]) {
+        if (a[i].second < 0) {
+          return false;  // inside one loop body
+        }
+        continue;
+      }
+      return a[i].first == b[i].first && a[i].second >= 0 && b[i].second >= 0;
+    }
+    return false;  // one site encloses the other (or the same arm)
+  }
+
+  // Flags a and b are never both set: every site of one is exclusive with
+  // every site of the other. A flag with no recorded site (set outside the
+  // statement walk) is exclusive with nothing.
+  [[nodiscard]] bool flags_exclusive(const std::string& a, const std::string& b) const {
+    if (a == b) {
+      return false;
+    }
+    const auto ia = flag_paths_.find(a);
+    const auto ib = flag_paths_.find(b);
+    if (ia == flag_paths_.end() || ib == flag_paths_.end()) {
+      return false;
+    }
+    for (const auto& pa : ia->second) {
+      for (const auto& pb : ib->second) {
+        if (!paths_exclusive(pa, pb)) {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  // Walk the kids of a branching statement, each block in its arm (if, match)
+  // or in a loop body (for, while, loop).
+  void walk_arms(Ast* s, int k, int depth) {
+    const bool arms  = s->kind == K::if_expression || s->kind == K::match_expression;
+    const auto conds = s->kind == K::if_expression ? kids_of(s, F::f_condition) : std::vector<Ast*>{};
+    int        arm   = 0;
+    for (auto* c : s->kids) {
+      if (!is_block(c) || c->field == F::f_init) {
+        walk_nested(c, k, depth);
+        continue;
+      }
+      const bool guard = arms && static_cast<size_t>(arm) < conds.size();
+      if (guard) {
+        valid_guards_.push_back(raw(conds[arm]));
+      }
+      arm_stack_.emplace_back(s, arms ? arm++ : -1);
+      walk_nested(c, k, depth);
+      arm_stack_.pop_back();
+      if (guard) {
+        valid_guards_.pop_back();
+      }
     }
   }
 
@@ -1171,6 +1391,10 @@ private:
             note_consumer(i, k, conds[j]);
             scopes_[k].rd.insert({i, cur_else()});
             note_else_flag(flag_r(k, i, cur_else()), /*guarded=*/!guard.empty());
+            note_flag_path(flag_r(k, i, cur_else()));  // outside the arms of this if: never exclusive with them
+            if (!under_own_valid(cons_[i].name)) {
+              unguarded_rd_.insert(flag_r(k, i, cur_else()));
+            }
             if (guard.empty()) {
               out.push_back(synth(std::format("{} = true", flag_r(k, i, cur_else())), conds[j]));
             } else {
@@ -1182,9 +1406,7 @@ private:
           }
         }
         emit_read_flags(rd, k, s, out);
-        for (auto* c : s->kids) {
-          walk_nested(c, k, depth);
-        }
+        walk_arms(s, k, depth);
         out.push_back(s);
         return;
       }
@@ -1202,9 +1424,7 @@ private:
           }
         }
         emit_read_flags(rd, k, s, out);
-        for (auto* c : s->kids) {
-          walk_nested(c, k, depth);
-        }
+        walk_arms(s, k, depth);
         out.push_back(s);
         return;
       default: break;
@@ -1322,6 +1542,7 @@ private:
       note_producer(j, k, s);
       scopes_[k].wr.insert({j, f, cur_else()});
       note_else_flag(flag_w(k, j, f, cur_else()));
+      note_flag_path(flag_w(k, j, f, cur_else()));
       out.push_back(synth(std::format("{} = true", flag_w(k, j, f, cur_else())), s));
     }
 
@@ -1579,12 +1800,15 @@ private:
     const auto markers = fluid_markers(s);
     check_call_args(rv, /*in_fluid=*/true);
     emit_ff_handoffs(rv, s, out);
+    // r8: the results of this call share its origin (a relay through another
+    // call does not keep the origin: that unit may hold a token).
+    const int call_id = fluid_call_n_++;
     // Each output of the callee is its own token: a destructured result gives
     // each name its own read flags and retry.
     for (const auto* r : roots) {
       const auto pname = name_of(r);
       cons_idx_.emplace(pname, static_cast<int>(cons_.size()));
-      cons_.push_back(Cons{.name = pname, .text = raw(r), .result = true});
+      cons_.push_back(Cons{.name = pname, .text = raw(r), .result = true, .origin_call = call_id, .origin_name = pname});
     }
     make_const_decl(s, decl);
     out.push_back(s);
@@ -2422,7 +2646,35 @@ private:
     int cells = 0;
     collect_clock_locals();
     absl::flat_hash_map<std::string, std::string> local_decl_types;  // `const v:T = …` above the stage
+    absl::flat_hash_map<std::string, std::string> call_out_types;    // r2: a fluid call result -> its output's type
+    absl::flat_hash_map<std::string, std::string> imported_results;  // r2: a result of an imported fluid call -> the callee
     for (auto* s : code_->kids) {
+      if (file_fluid_outs_ != nullptr && is_top_stmt(s) && is_fluid_decl_stmt(s) && !is_fluid_stage_stmt(s)) {
+        const Ast* rv = kid(s, F::f_rvalue);
+        const Ast* fn = rv != nullptr && rv->kind == K::function_call_expression ? kid(rv, F::f_function) : nullptr;
+        const auto fname = fn != nullptr ? raw(fn).substr(0, raw(fn).find('<')) : std::string{};
+        if (fn != nullptr && fname.find('.') != std::string::npos) {
+          std::vector<std::pair<std::string, std::string>> pairs;
+          binding_pairs(kid(s, F::f_lvalue), pairs);
+          for (const auto& pr : pairs) {
+            imported_results.insert_or_assign(pr.first, fname);
+          }
+        } else if (fn != nullptr) {
+          if (const auto ci = file_fluid_outs_->find(name_of(fn)); ci != file_fluid_outs_->end()) {
+            std::vector<std::pair<std::string, std::string>> pairs;
+            binding_pairs(kid(s, F::f_lvalue), pairs);
+            for (const auto& [local, field] : pairs) {
+              for (const auto& [o, ty] : ci->second) {
+                if ((field.empty() && ci->second.size() == 1) || o == field) {
+                  if (!ty.empty()) {
+                    call_out_types.insert_or_assign(local, ty);
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
       if (is_top_stmt(s) && !is_fluid_stage_stmt(s) && !is_pipe_stage_stmt(s)
           && (s->kind == K::assignment || s->kind == K::declaration_statement) && kid(s, F::f_decl) != nullptr) {
         // Subtask FM: a typed local types an untyped fluid stage storing it; an
@@ -2468,6 +2720,19 @@ private:
           f.type = lt->second;  // a typed local of the body
         } else if (auto fs = ff_by_name_.find(name_of(rv)); fs != ff_by_name_.end()) {
           f.type = ffs_[fs->second].type;  // an earlier fluid stage
+        } else if (auto ct = call_out_types.find(name_of(rv)); ct != call_out_types.end()) {
+          f.type = ct->second;  // r2: a fluid call result of a fluid lambda of this file
+        } else if (auto ir = imported_results.find(name_of(rv)); ir != imported_results.end()) {
+          // r2: the output types of an imported fluid lambda are not known
+          // while this file lowers; its result may be a tuple.
+          p_.report_error(node(rv),
+                          "fluid-stage-tuple",
+                          "type",
+                          std::format("a `fluid stage` holding `{}`, a result of the imported fluid `{}`, needs a declared "
+                                      "type: its fluid flops copy the payload whole, and that output's type is not known here",
+                                      raw(rv),
+                                      ir->second),
+                          std::format("declare it: `fluid stage[N] {}:T = {}` with the output's type T", f.name, raw(rv)));
         }
       }
       stage_attrs(f, static_cast<int>(ffs_.size()));
@@ -3421,17 +3686,25 @@ private:
   // (the value is the same; without them o1's valid in `try { o1 = a } else
   // { o2 = a }` would still name o2's retry, a structural path that closes a
   // loop when both outputs feed one consumer).
-  [[nodiscard]] std::string commit_x(int k, int jx) {
-    const auto key = std::make_pair(k, jx);
+  //
+  // With a `site` flag (the write flag of the output whose valid this is, or
+  // the read flag of the input whose retry it is), a term whose flag is never
+  // set together with `site` (flags_exclusive: the other arm of an if or a
+  // match) is left out too: it is false wherever the commit is ANDed with
+  // `site`. Without that, `if c { a = i } else { b = i }` gives a.[valid] a
+  // structural path from b.[retry], which closes a false loop when a and b
+  // meet again in one consumer (a priority merge).
+  [[nodiscard]] std::string commit_x(int k, int jx, const std::string& site = {}) {
+    auto key = std::make_tuple(k, jx, site);
     if (const auto it = commit_memo_.find(key); it != commit_memo_.end()) {
       return it->second;
     }
-    auto t = commit_x_build(k, jx);
-    commit_memo_.emplace(key, t);
+    auto t = commit_x_build(k, jx, site);
+    commit_memo_.emplace(std::move(key), t);
     return t;
   }
 
-  [[nodiscard]] std::string commit_x_build(int k, int jx) {
+  [[nodiscard]] std::string commit_x_build(int k, int jx, const std::string& site) {
     std::set<int> chain;
     for (int j = k; j >= 0; j = scopes_[j].parent) {
       chain.insert(j);
@@ -3444,19 +3717,20 @@ private:
       }
       return false;
     };
+    const auto  excl = [&](const std::string& fl) { return !site.empty() && flags_exclusive(site, fl); };
     std::string t;
     for (int j = k; j >= 0; j = scopes_[j].parent) {
       std::string a;
       bool        dropped = false;
       for (const auto& [i, e] : scopes_[j].rd) {
-        if (!skips_in(jx, i) && in_dead_else(e)) {
+        if (!skips_in(jx, i) && (in_dead_else(e) || excl(flag_r(j, i, e)))) {
           dropped = true;
           break;
         }
       }
       if (!dropped) {
         for (const auto& [jj, f, e] : scopes_[j].wr) {
-          if (!skips_out(jx, jj) && in_dead_else(e)) {
+          if (!skips_out(jx, jj) && (in_dead_else(e) || excl(flag_w(j, jj, f, e)))) {
             dropped = true;
             break;
           }
@@ -3466,13 +3740,13 @@ private:
         a = ax_name(j, jx);  // the shared const (it emits the flags' own dependencies)
       } else {
         for (const auto& [i, e] : scopes_[j].rd) {
-          if (skips_in(jx, i) || in_dead_else(e)) {
+          if (skips_in(jx, i) || in_dead_else(e) || excl(flag_r(j, i, e))) {
             continue;
           }
           a += std::format("{}({} and !{})", a.empty() ? "" : " or ", flag_x(flag_r(j, i, e), e, jx), cons_valid(i));
         }
         for (const auto& [jj, f, e] : scopes_[j].wr) {
-          if (skips_out(jx, jj) || in_dead_else(e)) {
+          if (skips_out(jx, jj) || in_dead_else(e) || excl(flag_w(j, jj, f, e))) {
             continue;
           }
           a += std::format("{}({} and {})", a.empty() ? "" : " or ", flag_x(flag_w(j, jj, f, e), e, jx), out_retry(jj));
@@ -3499,7 +3773,10 @@ private:
       std::string t;
       if (const auto fit = by_field.find(f); fit != by_field.end()) {
         for (const auto& [k, e] : fit->second) {
-          t += std::format("{}({} and {})", t.empty() ? "" : " or ", flag_x(flag_w(k, jx, f, e), e, jx), commit_x(k, jx));
+          t += std::format("{}({} and {})",
+                           t.empty() ? "" : " or ",
+                           flag_x(flag_w(k, jx, f, e), e, jx),
+                           commit_x(k, jx, flag_w(k, jx, f, e)));
         }
       }
       return t.empty() ? std::string{"false"} : std::format("({})", t);
@@ -3514,6 +3791,69 @@ private:
       all += std::format("{}{}", all.empty() ? "" : " and ", written(static_cast<int>(f)));
     }
     return whole == "false" ? all : std::format("{} or ({})", whole, all);
+  }
+
+  // r8 (fpu pyrope2): a stage that reads two exclusive outputs of one
+  // dispatcher (a switch writes them in different arms, so they are never
+  // valid together) is a join that never fires: a silent deadlock. Two markers
+  // let tolg see it across units (it has the callee's LNAST at the call):
+  //   * `mut ___flx_<a>__<b> = true`: outputs a and b of THIS lambda are
+  //     exclusive (every write of one is in another arm than every write of
+  //     the other);
+  //   * `mut ___flj_<p>__<q> = true` (at the second read): this stage joins
+  //     tokens of the call results p and q of one fluid call, read directly
+  //     (not through a relay that may hold a token) and not under an `if`
+  //     that tests that token's own `.[valid]` (a merge).
+  // tolg warns (fluid-join-exclusive) when the callee marked that pair.
+  void emit_exclusive_markers() {
+    build_port_index();
+    const auto flags_of = [&](int j) {
+      std::vector<std::string> fl;
+      for (const auto& [k, f, e] : wr_by_out_[j]) {
+        fl.push_back(flag_w(k, j, f, e));
+      }
+      return fl;
+    };
+    for (size_t a = 0; a < port_outs_; ++a) {
+      const auto fa = flags_of(static_cast<int>(a));
+      for (size_t b = a + 1; b < port_outs_ && !fa.empty(); ++b) {
+        const auto fb = flags_of(static_cast<int>(b));
+        bool       ex = !fb.empty();
+        for (const auto& x : fa) {
+          for (const auto& y : fb) {
+            ex = ex && flags_exclusive(x, y);
+          }
+        }
+        if (ex) {
+          tail_.push_back(synth(std::format("mut ___flx_{}__{} = true", outs_[a].name, outs_[b].name), code_));
+        }
+      }
+    }
+    std::set<std::pair<std::string, std::string>> done;
+    for (size_t k = 0; k < scopes_.size(); ++k) {
+      for (auto i1 = scopes_[k].rd.begin(); i1 != scopes_[k].rd.end(); ++i1) {
+        for (auto i2 = std::next(i1); i2 != scopes_[k].rd.end(); ++i2) {
+          const auto& c1 = cons_[i1->first];
+          const auto& c2 = cons_[i2->first];
+          if (i1->second != i2->second || c1.origin_call < 0 || c1.origin_call != c2.origin_call
+              || c1.origin_name == c2.origin_name) {
+            continue;
+          }
+          const auto f1 = flag_r(static_cast<int>(k), i1->first, i1->second);
+          const auto f2 = flag_r(static_cast<int>(k), i2->first, i2->second);
+          if (flags_exclusive(f1, f2) || !unguarded_rd_.contains(f1) || !unguarded_rd_.contains(f2)) {
+            continue;  // a merge: never both read in one evaluation, or a read waits for its own valid
+          }
+          auto key = std::minmax(c1.origin_name, c2.origin_name);
+          if (!done.insert({key.first, key.second}).second) {
+            continue;
+          }
+          const auto s2   = read_site_.find(f2);
+          const Ast* site = s2 != read_site_.end() ? s2->second : code_;
+          tail_.push_back(synth(std::format("mut ___flj_{}__{} = true", key.first, key.second), site));
+        }
+      }
+    }
   }
 
   void emit_header_footer() {
@@ -3575,7 +3915,7 @@ private:
         consumed += std::format("{}({} and {})",
                                 consumed.empty() ? "" : " or ",
                                 flag_x(flag_r(k, static_cast<int>(i), e), e, ix),
-                                commit_x(k, ix));
+                                commit_x(k, ix, flag_r(k, static_cast<int>(i), e)));
       }
       // An unread result (or input) is held: retry = true.
       std::string retry = consumed.empty() ? std::string{"true"} : std::format("!({})", consumed);
@@ -3606,6 +3946,7 @@ private:
         tail_.push_back(synth(std::format("const {} = {}", outs_[j].vlhs, valid), code_));  // a fluid stage's dinValid
       }
     }
+    emit_exclusive_markers();
     emit_fluid_flops();
     emit_pipe_lost_checks();
     std::vector<Ast*> all;
@@ -3623,12 +3964,16 @@ void Prp2lnast::desugar_fluid(prpparse::Ast* root) {
   }
   Fluid_desugar d(*this);
   d.strip_nonfluid(root);
+  // r2: the declared output types of the file's non-generic fluid lambdas
+  // (this construct's added to the earlier ones).
+  d.index_fluid_outs(root, fluid_out_types_);
   std::vector<prpparse::Ast*> stack{root};
   while (!stack.empty()) {
     auto* a = stack.back();
     stack.pop_back();
     if (is_fluid_definition(a)) {
       Fluid_desugar fd(*this);
+      fd.file_fluid_outs_ = &fluid_out_types_;
       if (fd.is_raw(a)) {
         fd.run_raw(a);  // `fluidcheck=false` (subtask L): fluid ports, a mod-rules body
       } else {

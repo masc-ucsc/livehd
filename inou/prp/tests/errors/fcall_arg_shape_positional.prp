@@ -1,0 +1,18 @@
+/*
+:name: fcall_arg_shape_positional
+:type: error
+:error: is a tuple with fields \(x\), but `k` has fields \(x, y\)
+:help: pass a tuple with the parameter's fields
+*/
+// fpu pyrope2 review: a typed tuple (or a tuple port) passed positionally to
+// the one unset tuple parameter binds only when its leaves are exactly the
+// parameter's. An extra field was a partial bind and a late "unresolved
+// reference 'k'" from tolg; other field names were "argument `p` must be
+// named", which naming does not fix.
+type P = (x:U8, y:U8)
+comb sum(p:(x:U8)) -> (s:U8) { s = p.x }
+pub mod fcall_arg_shape_positional(a:U8) -> (o:U8@[0]) {
+  reg k:P = (x=0, y=0)
+  k = (x=a, y=a)
+  o = sum(k)    // locate_error_here
+}

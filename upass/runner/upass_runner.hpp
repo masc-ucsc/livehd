@@ -84,6 +84,7 @@ struct uPass_detuple_registry {
   using Layout = std::vector<Field>;
 
   absl::flat_hash_map<std::string, Layout>                                        named_types;
+  absl::flat_hash_map<std::string, std::string>                                   aliases;  // `type Q = P`: key(Q) -> key(P)
   absl::flat_hash_map<std::string, absl::flat_hash_map<std::string, std::string>> file_imports;
 };
 
@@ -853,6 +854,7 @@ protected:
   std::string detuple_text(const Lnast_nid& nid) const;
   std::string detuple_split_name(std::string_view var) const;
   std::string detuple_registry_key(std::string_view type_name) const;
+  std::string                             detuple_resolve_alias(std::string key) const;
   void        detuple_emit_field_attributes(const Detuple_pending_decl& pending);
   void        detuple_commit_pending_split(const Detuple_pending_decl& pending);
   bool        detuple_finalize_pending_decl();
@@ -1518,6 +1520,7 @@ protected:
   // builds dst's bundle — used to splat a multi-output callee's returns so
   // the caller's destructuring tuple_gets fold.
   void emit_inline_tuple(const std::string& dst, const std::vector<std::pair<std::string, Lnast_node>>& fields);
+  void emit_nested_tuple(const std::string& dst, const std::vector<std::pair<std::string, std::string>>& leaves);
 
   // Emits `lhs : uN/sN` (a type_spec) the same way, so the attributes pass
   // records the inlined param/output's declared width — that's what lets

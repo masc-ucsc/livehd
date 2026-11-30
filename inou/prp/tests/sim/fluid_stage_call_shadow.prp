@@ -1,0 +1,53 @@
+/*
+:name: fluid_stage_call_shadow
+:type: simulation
+*/
+// fpu pyrope2 r2 (review): an untyped `fluid stage` of a call result takes
+// the callee's declared output type, looked up by the callee's name among the
+// file-scope fluid lambdas. A nested fluid lambda with the same name (here
+// `f` inside `other`, with a tuple payload) overwrote that entry, so the
+// U8 stage in `h` was typed `:P` and failed with "unresolved reference
+// '%tupleleaf1'". A nested definition now makes the name ambiguous (no type
+// taken from it).
+type P = (x:U8, y:U8)
+
+fluid f(i:U8) -> (o:U8) { o = i }
+
+pub mod other(a:P) -> (b:P@[0]) {
+  fluid f(i:P) -> (o:P) { o = i }
+  b = a
+}
+
+fluid h(i:U8) -> (o:U8) {
+  fluid (r=o) = f(i=i)
+  fluid stage[1] s = r
+  o = s
+}
+
+pub mod fluid_stage_call_shadow(have:Bool) -> (got:U16@[0], last:U8@[0]) {
+  reg send:U8 = 0
+  reg ng:U16  = 0
+  reg l:U8    = 0
+  fluid mut req:U8 = nil
+  if have { req = send }
+  fluid (r=o) = h(i=req)
+  r.[retry] = false
+  if have and not req.[retry] { wrap send += 1 }
+  if r.[fire] {
+    wrap ng += 1
+    l = r
+  }
+  got  = ng
+  last = l
+}
+
+test fluid_stage_call_shadow.run {
+  mut dut = fluid_stage_call_shadow
+  tick 30 {
+    dut.reset = clock == 0
+    dut.have  = true
+    step
+  }
+  assert(dut.got > 20, "flows")
+  assert(dut.last == (dut.got - 1)#[0..<8], "in order")
+}

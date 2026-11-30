@@ -186,6 +186,70 @@ valid or a register it owns holds a valid token.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>FP2 — compiler gaps found by fpu/pyrope2 (2026-11-29, uncommitted).</strong>
+  The eight problems S12 pyrope2 lists, plus three nits, each with a repro in <code>/private/tmp/claude-501/fpu2r/</code> and a
+  regression test. (r1) <em>False loop through a switch and a merge</em>: a fluid output's valid read the retry of every other
+  output the stage writes (<code>written_b and b_retry</code> in its commit), also when the two are written in different arms of one
+  <code>if</code>, so a switch whose outputs meet in a priority merge (whose retries read the other valids) closed a structural loop,
+  in a raw block too. <code>inou/prp/prp2lnast_fluid.cpp</code> records the arms around every flag site (<code>arm_stack_</code>:
+  if/elif/else and match arms; a loop body is never exclusive) and <code>commit_x</code> leaves out of an output's valid (and an
+  input's retry) the terms of flags that are never set together with its own write (read) flag (<code>flags_exclusive</code>). Values
+  are unchanged; only the structural dependence goes. (r2) <em>Fluid stage of a tuple call result</em>: typed, the stage's din copy
+  was "cannot be scalarized"; a whole copy of a tuple with no split of its own (a call result, a field of one, a snapshot) now
+  reads each leaf by its field path (<code>upass_runner.cpp</code> detuple store fallback: slot ref, comptime leaf or multi-key
+  <code>tuple_get</code>). Untyped, the fluid flops had no type: an untyped fluid stage of a call result of a non-generic fluid lambda
+  declared earlier in the file takes that output's declared type (<code>Prp2lnast::fluid_out_types_</code>, see Semantic cleanups).
+  (r3) <em>Tuple literal in a try</em>: the <code>a=</code> items of <code>(a=i, b=…)</code> were collected as writes of variables
+  <code>a</code>/<code>b</code> to restore on abort; tuple literals are skipped (<code>is_write_free_expr</code>). (r4) <em>Imported tuple
+  type</em>: <code>type Q = ta.P</code> lowered to no layout (a scalar) and <code>type Q2 = Q</code> published none; an alias now carries
+  <code>ref ta.P</code> like an annotation and is recorded as a registry alias resolved at each lookup
+  (<code>detuple_resolve_alias</code>; the target file may publish after the alias's file); <code>f&lt;T=ta.P&gt;</code> binds a type, not
+  the record its dotted read folds to. (r5) <em>Nested field of a comb result copied whole</em> (<code>o = t.p</code>, either arm of an
+  if): <code>try_resolve_tuple_get</code> rebuilds a sub-tuple from its leaf slots (<code>emit_nested_tuple</code>). (r6) <em>Single-name
+  tuple call result handed on</em>: "unknown argument <code>a</code>" is now <code>fcall-arg-shape</code>, naming both shapes and the fix
+  (pass <code>t.r</code> or bind <code>(t=r)</code>). (r7) <em><code>mut x:T = nil</code> written in a try</em>: its restore from the snapshot
+  is the r2 whole-copy fallback (a nil leaf is its value). (r8) <em>Join of exclusive outputs</em>: the callee marks output pairs it
+  writes in different arms (<code>mut ___flx_a__b</code>), the caller marks stages that join two results of one call read directly
+  (<code>mut ___flj_p__q</code>; see FP2R for the relay and merge cases); tolg warns <code>fluid-join-exclusive</code>. Nits: (a) the <code>lhd synth</code> timing steps (fast report and ranker, stage timer, domino and
+  PCRS Liberty) read a <code>.lib.gz</code> like the mapper (<code>read_liberty_file</code>, zlib); (b) a single tuple parameter takes a
+  tuple held in leaves (a typed tuple variable, a tuple port) positionally (docs 06-functions exception 1; it was "must be named");
+  (c) the two <code>rci</code> ports of the emitted Verilog are not a duplicate: <code>rci:(clk:U1, cmd:U4)</code> is a tuple port, which
+  cgen flattens to the leaves <code>rci.clk</code>/<code>rci.cmd</code> by design (the mascrtl Verilog has one packed struct port); declare
+  <code>rci:U5</code> in pyrope2 to keep one port. <em>Divider pool</em>: with r1, a scratch copy of <code>fpu/pyrope2/fpu_div.prp</code> writes
+  the pool as the S12 sketch, four <code>fluid divider</code> instances (one empty register each) behind a <code>fluid arbiter</code>
+  (a try chain: first free divider) and a <code>fluid merge4</code> (priority, lowest index first); <code>sim/fpu_tb.prp</code> at 4M cycles
+  prints the pinned <code>issued=2998930 done=2998924 stalls=0 sum=999039697922368205</code> and <code>sim/fpu2_stress_tb.prp</code> passes
+  with the same checksums and stall counts as the one-lambda pool. Tests: sim/fluid_switch_merge, sim/fluid_unit_pool,
+  sim/fluid_stage_call_tuple, sim/fluid_try_tuple, sim/comb_nested_tuple_field, imports/import_tuple_type_alias,
+  errors/fcall_arg_shape_instance, warnings/fluid_join_exclusive (the warning harness gains <code>:stage: lgraph</code>),
+  <code>//lhd/tests:lhd_synth_liberty_gz_test</code>. Docs: 06d-fluid (switch and merge, join warning, untyped fluid stage of a
+  call result), 07-typesystem (aliases of imported types).</li>
+<li><strong>FP2R — review fixes to FP2 (2026-11-29, uncommitted).</strong>
+  (r8) The join warning was a false positive behind a relay that holds a token (a fluid stage, a one-input unit with one): the held
+  token meets a later token of the other output and the join fires. Origins are no longer followed through relays, and a read under
+  an <code>if</code> that tests that token's own <code>.[valid]</code> (a merge written as separate <code>if</code>s) is not a join
+  (<code>under_own_valid</code>, <code>unguarded_rd_</code>); the warning fixture reads the two outputs directly and pins
+  <code>:count: 1</code> (new warning-harness header: exactly N matching warnings). (r2) The output-type index takes only file-scope
+  fluid lambdas; a nested lambda (or a second definition) with the same name makes the name ambiguous (no type), so a nested
+  <code>fluid f</code> no longer types a top-level <code>f</code>'s stage; an untyped fluid stage of an imported fluid's result is
+  <code>fluid-stage-tuple</code> ("needs a declared type", was "unresolved '%ws_0'"). Whole-copy fallback
+  (<code>try_detuple_store_impl</code>): only a source with a known tuple shape (a scalar keeps <code>unsupported-whole-tuple</code>,
+  was "unresolved '%tupleleaf1'"); a named field the destination lacks is <code>tuple-assignment-shape</code> as in the direct form
+  (it was dropped); (r7) a slot that is the destination leaf itself (a <code>reg</code> snapshot restored by an aborted try) is read
+  through the snapshot, so a tuple <code>reg</code> written in a try no longer reports <code>st.x = st.x</code> as a self-assignment
+  (tuple, field-by-field and nested regs match the scalar-register reference). (r4) <code>f&lt;T=ta.Byte&gt;</code>, an imported
+  scalar alias, binds a type (range from the exporter's pub list through the file's import binding). (r6/nit) Shape diagnostics read
+  the actual's fields from its typed split or tuple port leaves too, compare field sets (not order), and a positional tuple actual
+  binds only on an exact leaf fit (an extra or other field is <code>fcall-arg-shape</code>, was a late "unresolved 'k'" or "must be
+  named"). (gz) One gzip-aware reader <code>pass/liberty/liberty_text</code> (<code>livehd::liberty::read_liberty_file</code>) for the
+  synth timing steps, <code>liberty_sdc_units</code> (the SDC period was scaled by a default 1 ps) and the pass/liberty scans (DFF pick,
+  tech proxy, prevalidate). Tests: sim/fluid_join_relay, sim/fluid_try_tuple_reg, sim/fluid_stage_call_shadow,
+  imports/import_fluid_stage_untyped, errors/tuple_assign_scalar, errors/tuple_assign_extra_field,
+  errors/fcall_arg_shape_positional, errors/fcall_arg_shape_typed, imports/import_tuple_type_alias (scalar alias case),
+  warnings/fluid_join_exclusive (count), <code>lhd_synth_liberty_gz_test</code> (now with an SDC and a 1 ns library, comparing
+  diagnostics and the timing report). Not fixed: a named tuple argument whose type nests an imported alias inside a local tuple type
+  (<code>type L = (n:ta.Nest, k:B)</code>, <code>get(v=l)</code>) still fails to bind; it now says so ("its leaves could not be bound
+  here") instead of reporting a field mismatch that does not exist.</li>
 <li><strong>FB — reader/LEC/sim bugs found by the lhdsuite fluid FPU core (2026-11-29, uncommitted).</strong>
   Seven findings from S12 (repros in <code>/private/tmp/claude-501/fpu-repros/</code>), each fixed with a regression test.
   (1) <em>Wide casez</em>: <code>inou/slang/slang_stmt.cpp</code> <code>case_item_match_wide</code> builds the masked compare of a
@@ -1506,6 +1570,14 @@ valid or a register it owns holds a valid token.</p>
 <p>Changes to existing Pyrope semantics made while integrating the fluid rules (owner permission 2026-11-28). Each is
 also in the Pyrope reference and has a test.</p>
 <ul>
+<li><strong>FP2: an untyped fluid stage of a call result takes the callee output's type.</strong> <code>fluid (r=o) = f(x)</code> then
+  <code>fluid stage[1] s = r</code> left the fluid flops untyped, which only worked for a scalar (a tuple payload read back as an
+  unresolved reference). When <code>f</code> is a non-generic fluid lambda declared earlier in the same file, the stage now takes
+  <code>o</code>'s declared type, as an untyped stage of an input port already took the port's. Docs 06d-fluid "Storage is explicit".
+  Test: sim/fluid_stage_call_tuple.</li>
+<li><strong>FP2: a single tuple parameter takes a typed tuple or a tuple port positionally.</strong> <code>post(a)</code> with
+  <code>comb post(s:P)</code> and <code>a:P</code> a port or a typed tuple variable was "argument <code>s</code> must be named", while an untyped
+  tuple value bound; docs 06-functions exception 1 (one ordinary parameter) covers both. Test: imports/import_tuple_type_alias.</li>
 <li><strong>FB: a test may drive a DUT's <code>Clock</code> input with a Bool waveform.</strong> <code>acc.clk = (clock &amp; 1) == 0</code>
   on a Pyrope DUT was the error <code>clock-bound-to-bool</code> ("a derived clock is not allowed"), while the same poke of a Verilog lg
   DUT's clock port was already the explicit-waveform mode (each <code>step</code> one clock event: rise kernels on 0-&gt;1, fall kernels
@@ -2110,7 +2182,7 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
   never-stalled harness agree; a mutation that frees a divider whose result was retried fails it. Speed, 4M cycles best of 5:
   <code>lhd_simrt</code> 530 ms (pyrope 728 ms); Verilator with the oracle 953 ms on the emitted Verilog (1051 ms on
   <code>verilog/</code>). <code>lhd synth</code> asap7, ABC: 56,013 gates / area 5769.5 (pyrope 67,523 / 6904.2).</li>
-  <li>Compiler problems (repros in <code>/private/tmp/claude-501/fpu2-repros/</code>, README there): (r1) a 2-output fluid
+  <li>Compiler problems (repros in <code>/private/tmp/claude-501/fpu2-repros/</code>, README there; all fixed by FP2 in Part 1): (r1) a 2-output fluid
   dispatcher reconverging into a priority merge is a false "combinational loop" (also as a raw block), which is why the
   pool is one lambda instead of four divider instances behind an arbiter; (r2) a <code>fluid stage</code> of a tuple-typed fluid
   call result: <code>%ws_0</code> unresolved (untyped) or "cannot be scalarized" (typed); (r3) a tuple literal inside a

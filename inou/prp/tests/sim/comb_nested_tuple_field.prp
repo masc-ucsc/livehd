@@ -1,0 +1,40 @@
+/*
+:name: comb_nested_tuple_field
+:type: simulation
+*/
+// fpu pyrope2 r5: a nested tuple field of a comb call result copied whole
+// (`o = t.p`, `mut c:In = t.p`, either arm of an if) read back as
+// "unresolved reference '%ws_0'" / "%aws_0": the field read `t.p` of an
+// inlined result names a sub-tuple, whose slots are only the leaves
+// `p.x`, `p.y`. It is now rebuilt as a tuple of those leaves.
+type In  = (x:U8, y:U8)
+type Out = (p:In, q:U8)
+
+comb g(a:U8) -> (r:Out) { r = (p=(x=a, y=a ^ 0xFF), q=a) }
+
+pub comb comb_nested_tuple_field(a:U8, b:U8, s:Bool) -> (o:In, c2:In, z:U8) {
+  const t = g(a=a)
+  const u = g(a=b)
+  o = t.p
+  mut c:In = if s { t.p } else { u.p }
+  c2 = c
+  mut d:In = (x=0, y=0)
+  if s { d = t.p } else { d = u.p }
+  wrap z = d.x + d.y
+}
+
+test comb_nested_tuple_field.values {
+  mut dut = comb_nested_tuple_field
+  tick 8 {
+    const a:U8 = (clock * 17)#[0..<8]
+    const b:U8 = (clock * 5 + 1)#[0..<8]
+    dut.a = a
+    dut.b = b
+    dut.s = clock#[0] == 1
+    step
+    assert(dut.o.x == a and dut.o.y == (a ^ 0xFF), "o = t.p")
+    const pick:U8 = if clock#[0] == 1 { a } else { b }
+    assert(dut.c2.x == pick and dut.c2.y == (pick ^ 0xFF), "c = t.p or u.p by s")
+    assert(dut.z == 0xFF, "x + (x ^ 0xFF) wraps to 0xFF")
+  }
+}

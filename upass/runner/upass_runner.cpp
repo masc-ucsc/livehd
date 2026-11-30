@@ -5992,6 +5992,144 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
     }
     return {};
   };
+  // fpu pyrope2 r6/nit: the fields of a ref actual, for shape diagnostics:
+  // the leaf paths of a typed tuple (its split) or of a tuple port (its ABI
+  // leaves) when `full`, else the top-level names of an instance (its
+  // outputs) or of a bundle-shaped value. Empty: no shape known.
+  const auto actual_fields = [&](const std::string& nm, bool& full) {
+    std::vector<std::string> out;
+    full = true;
+    if (const auto split = detuple_splits_.find(detuple_split_name(nm)); split != detuple_splits_.end() && !split->second.memory) {
+      for (const auto& f : split->second.fields) {
+        out.push_back(f.name);
+      }
+      return out;
+    }
+    if (const auto port = resolve_stream_port_path(nm); port && stream_port_prefix_.contains(*port)) {
+      const auto prefix = *port + ".";
+      for (const auto& leaf : stream_port_in_leaf_) {
+        if (leaf.starts_with(prefix)) {
+          out.push_back(leaf.substr(prefix.size()));
+        }
+      }
+      std::ranges::sort(out);
+      return out;
+    }
+    full = false;
+    const auto add_top = [&](std::string_view p) {
+      auto top = std::string(p.substr(0, p.find('.')));
+      if (std::ranges::find(out, top) == out.end()) {
+        out.push_back(std::move(top));
+      }
+    };
+    if (const auto ports = symbol_table_.sub_output_names.find(nm); ports != symbol_table_.sub_output_names.end()) {
+      for (const auto& p : ports->second) {
+        add_top(p);
+      }
+    } else if (const auto shape = try_tuple_shape(nm)) {
+      for (const auto& [slot, pos] : *shape) {
+        (void)pos;
+        add_top(slot);
+      }
+    }
+    return out;
+  };
+  // The leaf paths of the tuple parameter `group` (below its name).
+  const auto param_leaves = [&](std::string_view group) {
+    std::vector<std::string> out;
+    const auto               prefix = std::string(canonical_port_name(group)) + ".";
+    for (std::size_t i = 0; i < nbind; ++i) {
+      if (const auto pn = canonical_port_name(io.inputs[i].name); pn.starts_with(prefix)) {
+        out.emplace_back(pn.substr(prefix.size()));
+      }
+    }
+    return out;
+  };
+  const auto tops_of = [](const std::vector<std::string>& leaves) {
+    std::vector<std::string> out;
+    for (const auto& l : leaves) {
+      auto top = l.substr(0, l.find('.'));
+      if (std::ranges::find(out, top) == out.end()) {
+        out.push_back(std::move(top));
+      }
+    }
+    return out;
+  };
+  const auto join_fields = [](const std::vector<std::string>& v) {
+    std::string t;
+    for (const auto& s : v) {
+      t += t.empty() ? s : ", " + s;
+    }
+    return t;
+  };
+  const auto same_set = [](std::vector<std::string> a, std::vector<std::string> b) {
+    std::ranges::sort(a);
+    std::ranges::sort(b);
+    return a == b;
+  };
+  // A tuple parameter `key` and the actual `src` (spelled `shown`) do not
+  // fit: name what differs. False when no shape of the actual is known.
+  const auto report_shape = [&](std::string_view key, const std::string& src, const std::string& shown) {
+    const auto want = param_leaves(key);
+    bool       full = false;
+    const auto have = actual_fields(src, full);
+    if (want.empty() || have.empty()) {
+      return false;
+    }
+    const auto want_top = tops_of(want);
+    const auto have_top = full ? tops_of(have) : have;
+    if (!same_set(want_top, have_top)) {
+      // A value that is not a typed tuple and whose first field is none of
+      // the parameter's: likely a call bound to one name (the instance).
+      const bool instance = !full && std::ranges::find(want_top, have_top.front()) == want_top.end();
+      fcall_arg_fail(call_span,
+                     "fcall-arg-shape",
+                     std::format("argument `{}` of `{}` is a tuple with fields ({}), but `{}` has fields ({})",
+                                 key,
+                                 callee_name,
+                                 join_fields(want_top),
+                                 shown,
+                                 join_fields(have_top)),
+                     instance ? std::format("if `{}` is a call bound to one name, it is the instance and its fields are the "
+                                            "callee's outputs: pass the output (`{}={}.{}`) or bind it by name "
+                                            "(`const ({}={}) = …`, `fluid ({}={}) = …`)",
+                                            shown,
+                                            key,
+                                            shown,
+                                            have_top.front(),
+                                            shown,
+                                            have_top.front(),
+                                            shown,
+                                            have_top.front())
+                              : std::string{"pass a tuple with the parameter's fields"});
+    }
+    if (full && !same_set(want, have)) {
+      std::vector<std::string> missing;
+      std::vector<std::string> extra;
+      for (const auto& w : want) {
+        if (std::ranges::find(have, w) == have.end()) {
+          missing.push_back(w);
+        }
+      }
+      for (const auto& h : have) {
+        if (std::ranges::find(want, h) == want.end()) {
+          extra.push_back(h);
+        }
+      }
+      fcall_arg_fail(call_span,
+                     "fcall-arg-shape",
+                     std::format("argument `{}` of `{}` is a tuple with fields ({}), and so is `{}`, but its nested "
+                                 "leaves differ{}{}",
+                                 key,
+                                 callee_name,
+                                 join_fields(want_top),
+                                 shown,
+                                 missing.empty() ? std::string{} : std::format(": it lacks {}", join_fields(missing)),
+                                 extra.empty() ? std::string{} : std::format("{} has {} too", missing.empty() ? ":" : ";", join_fields(extra))),
+                     "pass a tuple of the parameter's type");
+    }
+    return false;
+  };
   bool vararg_bound = false;  // the var-arg param was bound by its own name
   for (std::size_t ai = 0; ai < actuals.size(); ++ai) {
     const auto& a = actuals[ai];
@@ -6056,6 +6194,35 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
         if (!expanded) {
           if (!commit) {
             return false;  // unknown argument
+          }
+          // r6 (fpu pyrope2): `a` IS a parameter, a tuple one (its ABI leaves
+          // are `a.x`, …), and the actual did not expand into it. Name what
+          // differs; the usual cause is a call bound to one name, whose value
+          // is the instance (its fields are the callee's outputs).
+          if (a.node.is_ref() && !param_leaves(a.key).empty()) {
+            const std::string actual_name(a.node.get_name());
+            std::string       shown = actual_name;
+            if (!lm->in_inline_frame()) {
+              shown = shown.substr(0, shown.find("___ssa_"));
+            }
+            report_shape(a.key, actual_name, shown);
+            bool       full = false;
+            const auto have = actual_fields(actual_name, full);
+            fcall_arg_fail(call_span,
+                           "fcall-arg-shape",
+                           have.empty() ? std::format("argument `{}` of `{}` is a tuple with fields ({}), but `{}` has no known "
+                                                      "fields",
+                                                      a.key,
+                                                      callee_name,
+                                                      join_fields(tops_of(param_leaves(a.key))),
+                                                      shown)
+                                        : std::format("argument `{}` of `{}` is a tuple with fields ({}), and so is `{}`, but "
+                                                      "its leaves could not be bound here",
+                                                      a.key,
+                                                      callee_name,
+                                                      join_fields(tops_of(param_leaves(a.key))),
+                                                      shown),
+                           "pass a tuple with the parameter's fields (a typed tuple variable or a tuple literal)");
           }
           fcall_arg_fail(call_span,
                          "fcall-unknown-arg",
@@ -6132,6 +6299,47 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
       if (a.node.is_ref()) {
         if (const auto group = pun_group(a); !group.empty() && expand_tuple_actual(a.node.get_name(), group)) {
           continue;
+        }
+      }
+      // Exception 1 for a tuple held in leaves (fpu pyrope2 nit): a typed
+      // tuple variable or a tuple input port (`post(a)` with `a:P`) has no
+      // bundle shape, so it never looked like a tuple actual; with one tuple
+      // parameter left unset, it binds that parameter's leaves.
+      if (!is_tuple_actual && a.node.is_ref()) {
+        const std::string nm(a.node.get_name());
+        const auto        split = detuple_splits_.find(detuple_split_name(nm));
+        const auto        port  = resolve_stream_port_path(nm);
+        if ((split != detuple_splits_.end() && !split->second.memory) || (port && stream_port_prefix_.contains(*port))) {
+          std::string group;
+          bool        unique = true;
+          for (std::size_t i = first_param; i < nbind && unique; ++i) {
+            if (param_set[i]) {
+              continue;
+            }
+            const auto pn = canonical_port_name(io.inputs[i].name);
+            const auto dp = pn.find('.');
+            if (dp == std::string_view::npos) {
+              unique = false;  // a scalar parameter is unset too: the call must name it
+              continue;
+            }
+            const auto root = std::string(pn.substr(0, dp));
+            unique          = group.empty() || group == root;
+            group           = root;
+          }
+          if (unique && !group.empty()) {
+            // Only an exact fit binds: an actual with other (or extra) leaves
+            // is a shape error, never a partial bind.
+            bool       full = false;
+            const auto have = actual_fields(nm, full);
+            if (full && !same_set(have, param_leaves(group))) {
+              if (!commit) {
+                return false;
+              }
+              report_shape(group, nm, lm->in_inline_frame() ? nm : nm.substr(0, nm.find("___ssa_")));
+            } else if (expand_tuple_actual(nm, group)) {
+              continue;
+            }
+          }
         }
       }
       if (is_tuple_actual) {
@@ -10130,7 +10338,49 @@ bool uPass_runner::try_resolve_tuple_get() {
     emit_inline_binding(dst, Lnast_node::create_ref(*rname));
     return true;
   }
+  // (3) a NESTED sub-tuple (`t.p` of `t = g(…)`, whose slots are the leaves
+  // `p.x`, `p.y`): rebuild it as a tuple of those leaves, so a whole copy
+  // or a later field read of dst resolves like any tuple value.
+  if (const auto slots = symbol_table_.tuple_slot_ref.find(src); slots != symbol_table_.tuple_slot_ref.end()) {
+    const std::string                                prefix = key + ".";
+    std::vector<std::pair<std::string, std::string>> leaves;  // (path below key, ref)
+    for (const auto& [slot, ref] : slots->second) {
+      if (slot.starts_with(prefix)) {
+        leaves.emplace_back(slot.substr(prefix.size()), ref);
+      }
+    }
+    if (!leaves.empty()) {
+      emit_nested_tuple(dst, leaves);
+      return true;
+    }
+  }
   return false;
+}
+
+// Build `dst` from (dotted path, ref) leaves: one tuple level per path
+// segment (a nested level is a tuple temp of its own).
+void uPass_runner::emit_nested_tuple(const std::string& dst, const std::vector<std::pair<std::string, std::string>>& leaves) {
+  std::vector<std::string>                                                           order;
+  absl::flat_hash_map<std::string, std::vector<std::pair<std::string, std::string>>> groups;
+  std::vector<std::pair<std::string, Lnast_node>>                                    fields;
+  for (const auto& [path, ref] : leaves) {
+    const auto dot = path.find('.');
+    if (dot == std::string::npos) {
+      fields.emplace_back(path, Lnast_node::create_ref(ref));
+      continue;
+    }
+    const auto head = path.substr(0, dot);
+    if (!groups.contains(head)) {
+      order.push_back(head);
+    }
+    groups[head].emplace_back(path.substr(dot + 1), ref);
+  }
+  for (const auto& head : order) {
+    const auto sub = std::format("{}__{}", dst, head);
+    emit_nested_tuple(sub, groups.at(head));
+    fields.emplace_back(head, Lnast_node::create_ref(sub));
+  }
+  emit_inline_tuple(dst, fields);
 }
 
 bool uPass_runner::try_lower_dynamic_tuple_index(const std::string& dst, const std::string& src, const std::string& idx_ref) {
@@ -15908,10 +16158,10 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
       }
     }
     if (detuple_registry_ != nullptr) {
-      if (const auto it = detuple_registry_->named_types.find(detuple_registry_key(tn));
+      if (const auto it = detuple_registry_->named_types.find(detuple_resolve_alias(detuple_registry_key(tn)));
           it != detuple_registry_->named_types.end()) {
         gb.tuple_fields       = it->second;
-        std::string signature = detuple_registry_key(tn);
+        std::string signature = detuple_resolve_alias(detuple_registry_key(tn));
         for (const auto& field : gb.tuple_fields) {
           signature += std::format("\n{}:{}:{}:{}",
                                    field.name,
@@ -15922,7 +16172,11 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
             signature += std::format("[{}]", dim);
           }
         }
-        gb.type_name = tn + "__" + std::to_string(livehd::hash_util::fnv1a64(signature));
+        // An imported type (`ta.P`) names its specialization without the dot:
+        // the clone registers and reads it as one type identifier.
+        std::string base = tn;
+        std::ranges::replace(base, '.', '_');
+        gb.type_name = base + "__" + std::to_string(livehd::hash_util::fnv1a64(signature));
         return gb;
       }
     }
@@ -15968,6 +16222,34 @@ absl::flat_hash_map<std::string, uPass_runner::Generic_bind> uPass_runner::resol
       }
       gb.const_text = s;
       return gb;
+    }
+    // r4 (fpu pyrope2): an imported tuple type (`f<T=ta.P>`) is a type, not
+    // the comptime record its dotted read would fold to.
+    if (detuple_registry_ != nullptr && s.find('.') != std::string::npos
+        && detuple_registry_->named_types.contains(detuple_resolve_alias(detuple_registry_key(s)))) {
+      return bind_of_type_name(s, std::move(from));
+    }
+    // ... and so is an imported scalar alias (`f<T=ta.Byte>`, `pub type Byte =
+    // U8`): its range comes off the exporter's pub list, as for `x:ta.Byte`.
+    if (const auto member = s.rfind('.'); member != std::string::npos && detuple_registry_ != nullptr) {
+      // The namespace is this file's import binding (`const ta = import("lib")`).
+      std::string target = s.substr(0, member);
+      const auto  file   = detuple_registry_->file_imports.find(detuple_file_name(lm->get_lnast()->get_top_module_name()));
+      if (file != detuple_registry_->file_imports.end()) {
+        if (const auto binding = file->second.find(target); binding != file->second.end()) {
+          target = binding->second;
+        }
+      }
+      Dlop imax;
+      Dlop imin;
+      if (imported_alias_range(target + s.substr(member), imax, imin) || imported_alias_range(s, imax, imin)) {
+        Generic_bind gb;
+        gb.from = std::move(from);
+        gb.kind = Io_kind::integer;
+        gb.max  = imax;
+        gb.min  = imin;
+        return gb;
+      }
     }
     // A ref to THIS frame's own function-valued param (`apply_g<F=f>` inside
     // `outer(f)`, `s` is the frame-tagged `inlN_f`) forwards the function it is
@@ -19764,6 +20046,20 @@ bool uPass_runner::try_detuple_declare() {
   const std::string var{detuple_text(name)};
   const std::string mode_text{detuple_text(mode)};
 
+  // r4 (fpu pyrope2): `type Q = P` / `type Q = pkg.P` names the layout of P:
+  // publish it under Q too, so `reg r:Q`, `fluid stage[1] t:Q` and a
+  // `T=Q` binding split like `:P` does (they kept Q as a scalar). The
+  // ordinary declaration still runs.
+  if (mode_text == "type" && detuple_registry_ != nullptr && Lnast_ntype::is_ref(ln->get_type(type))) {
+    // Recorded as an alias, resolved at each lookup: an imported target's
+    // file may publish its layout after this file wrapper runs.
+    auto target = detuple_registry_key(ln->get_name(type));
+    if (auto self = detuple_registry_key(var); self != target) {
+      detuple_registry_->aliases.insert_or_assign(std::move(self), std::move(target));
+    }
+    return false;
+  }
+
   // Named tuple memory: the owning file-level runner has already published the
   // type layout. Scalarize immediately, before any other pass sees the
   // aggregate declaration.
@@ -19791,7 +20087,7 @@ bool uPass_runner::try_detuple_declare() {
       elem = type;  // `reg instr:Decode` — the named type IS the type slot
     }
     if (!elem.is_invalid() && Lnast_ntype::is_ref(ln->get_type(elem))) {
-      if (const auto it = detuple_registry_->named_types.find(detuple_registry_key(ln->get_name(elem)));
+      if (const auto it = detuple_registry_->named_types.find(detuple_resolve_alias(detuple_registry_key(ln->get_name(elem))));
           it != detuple_registry_->named_types.end()) {
         // Resolve the initializer BEFORE committing the split. A ref init is a
         // whole-ELEMENT tuple value: fanning the un-projected aggregate into
@@ -20393,6 +20689,19 @@ void uPass_runner::detuple_publish_named_type(std::string_view name, std::string
     return;
   }
   detuple_registry_->named_types.insert_or_assign(detuple_registry_key(name), nit->second);
+}
+
+// r4: a registry key through the type aliases (`type Q = P`, `type Q = pkg.P`)
+// to the key that holds a layout (itself when none does).
+std::string uPass_runner::detuple_resolve_alias(std::string key) const {
+  for (int hops = 0; hops < 16 && detuple_registry_ != nullptr && !detuple_registry_->named_types.contains(key); ++hops) {
+    const auto it = detuple_registry_->aliases.find(key);
+    if (it == detuple_registry_->aliases.end()) {
+      break;
+    }
+    key = it->second;
+  }
+  return key;
 }
 
 std::string uPass_runner::detuple_registry_key(std::string_view type_name) const {
@@ -21006,6 +21315,60 @@ bool uPass_runner::try_detuple_store_impl() {
     }
     return false;
   }
+  // A tuple value with no split of its own (a call result, a field of one, an
+  // untyped const holding a split tuple's copy, a fluid stage payload): read
+  // each leaf by its field path (one key per level) and store it. Only a
+  // source with a known tuple shape takes this path (a scalar keeps the
+  // unsupported-whole-tuple error below); a named field the destination lacks
+  // is a shape error, as for a tuple literal.
+  const auto src_shape = rest.size() == 1 && rest[0].is_ref() && !split.memory
+                             ? try_tuple_shape(rest[0].get_name())
+                             : std::optional<std::vector<std::pair<std::string, bool>>>{};
+  const bool src_tuple = src_shape && !src_shape->empty()
+                         && !(src_shape->size() == 1 && src_shape->front().first == "0");  // "0": a scalar's carrier
+  if (src_tuple) {
+    const std::string src(rest[0].get_name());
+    const auto        bundle = symbol_table_.get_bundle(src);
+    const bool        named  = std::ranges::none_of(*src_shape, [](const auto& s) { return s.second; });
+    for (const auto& [key, positional] : *src_shape) {
+      (void)positional;
+      const bool known = std::ranges::any_of(split.fields, [&](const auto& f) {
+        return f.name == key || (f.name.size() > key.size() && f.name.starts_with(key) && f.name[key.size()] == '.');
+      });
+      if (named && !known) {
+        detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` names unknown field `{}`", var, key));
+        return true;
+      }
+    }
+    for (const auto& field : split.fields) {
+      const auto leaf = var + "." + field.name;
+      // A slot that IS this leaf (a snapshot of the register taken before
+      // any write, restored by an aborted `try`) is read through the
+      // snapshot below: `st.x = st.x` would read as a user self-assignment.
+      if (auto slot = try_tuple_slot_ref(src, field.name); slot && *slot != leaf) {
+        write_leaf(var + "." + field.name, Lnast_node::create_ref(*slot));
+        continue;
+      }
+      if (bundle) {
+        // A comptime leaf (a nil snapshot, a constant field) is its value.
+        if (const Dlop& t = bundle->get_trivial(bundle_path::of_string(field.name)); !t.is_invalid()) {
+          write_leaf(var + "." + field.name, Lnast_node::create_const(std::string(t.to_pyrope())));
+          continue;
+        }
+      }
+      std::vector<Lnast_node> keys{Lnast_node::create_ref(src)};
+      for (size_t b = 0; b <= field.name.size();) {
+        const auto e = std::min(field.name.find('.', b), field.name.size());
+        keys.emplace_back(Lnast_node::create_const(field.name.substr(b, e - b)));
+        b = e + 1;
+      }
+      const auto tmp = std::format("%tupleleaf{}", ++inline_seq_);
+      emit_inline_op(Lnast_ntype::create_tuple_get(), tmp, keys);
+      write_leaf(var + "." + field.name, Lnast_node::create_ref(tmp));
+    }
+    split_it->second.whole_bound = true;
+    return true;
+  }
   detuple_error("unsupported-whole-tuple",
                 std::format("whole-tuple operation on `{}` cannot be scalarized", var),
                 "select or assign scalar fields explicitly");
@@ -21199,7 +21562,8 @@ bool uPass_runner::try_detuple_typespec() {
       // Inner's leaves under its own name (`inner.d`, `inner.v`).
       const auto field = std::string(text.substr(dot + 1));
       if (Lnast_ntype::is_ref(ln->get_type(type))) {
-        if (const auto nested = detuple_registry_->named_types.find(detuple_registry_key(detuple_text(type)));
+        if (const auto nested
+            = detuple_registry_->named_types.find(detuple_resolve_alias(detuple_registry_key(detuple_text(type))));
             nested != detuple_registry_->named_types.end()) {
           for (const auto& leaf : nested->second) {
             detuple_predecl_fields_[root].push_back({field + "." + leaf.name, leaf.type});

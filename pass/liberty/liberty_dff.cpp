@@ -23,6 +23,7 @@
 
 #include "cell.hpp"
 #include "dlop.hpp"
+#include "liberty_text.hpp"
 #include "node_util.hpp"
 #include "scanner.hpp"
 #include "units.hpp"
@@ -38,15 +39,11 @@ std::string read_files(const std::string& lib_files, size_t* reads = nullptr) {
   std::stringstream ss(lib_files);
   std::string       path;
   while (ss >> path) {
-    std::ifstream ifs(path, std::ios::binary);
-    if (ifs) {
+    if (auto text = livehd::liberty::read_liberty_file(path)) {  // a .gz library decompressed
       if (reads) {
         ++*reads;
       }
-      std::array<char, 65536> block;
-      while (ifs.read(block.data(), block.size()) || ifs.gcount() > 0) {
-        all.append(block.data(), static_cast<size_t>(ifs.gcount()));
-      }
+      all.append(*text);
       all.push_back('\n');
     }
   }

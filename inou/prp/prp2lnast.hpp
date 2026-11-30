@@ -612,6 +612,11 @@ protected:
   friend class Fluid_desugar;
   bool     fluid_signature_ = false;  // the lambda whose signature lowers is a `fluid`
   void     desugar_fluid(prpparse::Ast* root);
+  // r2 (fpu pyrope2): the declared output types of the non-generic fluid
+  // lambdas lowered so far in this file (name -> (output, `:T`) in port
+  // order), filled construct by construct by desugar_fluid.
+  using Fluid_out_types = absl::flat_hash_map<std::string, std::vector<std::pair<std::string, std::string>>>;
+  Fluid_out_types fluid_out_types_;
   void     process_impl_statement(TSNode n);
 
   // Expressions: returns an Lnast_node (ref or const) naming the result

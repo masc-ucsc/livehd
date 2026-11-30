@@ -922,10 +922,9 @@ livehd::placement::late::Sdc_units liberty_sdc_units(const std::string& liberty_
   if (liberty_path.empty()) {
     return units;
   }
-  std::ifstream lib(liberty_path);
-  std::string   head(1 << 16, '\0');
-  lib.read(head.data(), static_cast<std::streamsize>(head.size()));
-  head.resize(static_cast<size_t>(lib.gcount()));
+  // The head of the first library (a .gz one decompressed, like every
+  // Liberty reader: the units are near the top).
+  const std::string head = livehd::liberty::read_liberty_file(liberty_path, 1 << 16).value_or("");
   static const std::regex unit_re(R"(time_unit\s*:\s*"?\s*([0-9.]+)\s*(fs|ps|ns|us)\s*"?)");
   if (std::smatch m; std::regex_search(head, m, unit_re)) {
     const double scale = std::strtod(m[1].str().c_str(), nullptr);

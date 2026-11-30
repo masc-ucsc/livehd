@@ -51,10 +51,24 @@ filegroup(
         "clock_topology.hpp",
         "liberty_dff.cpp",
         "liberty_dff.hpp",
+        "liberty_text.cpp",
+        "liberty_text.hpp",
         "scanner.hpp",
         "units.hpp",
     ],
     visibility = ["//pass/synth:__pkg__", "//pass/opentimer:__pkg__"],
+)
+
+# A Liberty file as text, a gzipped one decompressed (every reader of a
+# Liberty goes through it, so a .gz library works wherever the mapper's does).
+cc_library(
+    name = "liberty_text",
+    srcs = ["liberty_text.cpp"],
+    hdrs = ["liberty_text.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = ["@zlib//:zlib"],
 )
 
 # Liberty DFF-cell scan + model, shared with pass.abc (no Pass_plugin so it can be
@@ -68,6 +82,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":clock_function",
+        ":liberty_text",
         ":scanner",
         ":units",
         "//graph",
@@ -95,18 +110,20 @@ cc_library(
         exclude = [
             "*test*.cpp",
             "liberty_dff.cpp",
+            "liberty_text.cpp",
             "timing_model.cpp",
         ],
     ),
     hdrs = glob(
         ["*.hpp"],
-        exclude = ["liberty_dff.hpp", "timing_model.hpp"],
+        exclude = ["liberty_dff.hpp", "liberty_text.hpp", "timing_model.hpp"],
     ),
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
         ":liberty_dff",
+        ":liberty_text",
         "//graph",
         "//pass/common:pass",
         "@abc",

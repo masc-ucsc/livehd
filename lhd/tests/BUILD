@@ -1912,6 +1912,17 @@ sh_test(
     ],
 )
 
+# A gzipped Liberty through the whole synth flow (mapper and timing steps alike), with the same QoR as the plain file.
+sh_test(
+    name = "lhd_synth_liberty_gz_test",
+    size = "small",
+    srcs = ["lhd_synth_liberty_gz_test.sh"],
+    data = _FLOW_DATA + [
+        "abc_arst_q.lib",
+        "synth_signed_dead.v",
+    ],
+)
+
 # Constant bits across instance boundaries (pass.specialize's per-bit join on the mapper's copy): fewer gates than with it off,
 # proven equivalent to the source by the graph-native LEC.
 sh_test(

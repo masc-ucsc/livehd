@@ -3782,6 +3782,13 @@ private:
     error_at(Lnast_nid{}, "{}", std::format(fmt, std::forward<Args>(args)...));
   }
 
+  // A located warning with a `help:` line (r8).
+  void warn_hint_at(const Lnast_nid& nid, livehd::diag::Id id, std::string msg, std::string hint) {
+    auto d = locate_record(nid, livehd::diag::Severity::warning, id.code, id.category, std::move(msg));
+    d.hint = std::move(hint);
+    livehd::diag::sink().emit(std::move(d));
+  }
+
   // Non-fatal sibling: emit a located warning and continue lowering.
   template <typename... Args>
   void warn_at(const Lnast_nid& nid, livehd::diag::Id id, std::format_string<Args...> fmt, Args&&... args) {
@@ -5901,6 +5908,17 @@ private:
     // Their original initializer stores remain in the marked LNAST for source
     // fidelity, but they must not mint hardware.
     if (comptime_array_names_.contains(lhs_text)) {
+      return;
+    }
+    if (lhs_text.starts_with("___flx_")) {
+      return;  // r8: this lambda's exclusive-output marker, read by its callers (fluid_exclusive_pairs)
+    }
+    if (lhs_text.starts_with("___flj_")) {
+      // r8: the desugar's marker of a stage joining two results of one fluid
+      // call (check_fluid_joins).
+      auto v = std::string_view{lhs_text}.substr(7);
+      v      = v.substr(0, v.find("___ssa_"));
+      fluid_joins_.emplace_back(nid, std::string(v));
       return;
     }
     if (lhs_text.starts_with("___flb_")) {
@@ -13811,8 +13829,11 @@ private:
         }
         sub.create_sink_pin(r + "_valid").connect_driver(valid.is_invalid() ? en_const(true) : nonzero1(valid));
       }
-      fluid_calls_.push_back(
-          Fluid_call{.nid = nid, .callee = std::string(callee_name), .first = fluid_res_.size(), .count = froots.out.size()});
+      fluid_calls_.push_back(Fluid_call{.nid       = nid,
+                                        .callee    = std::string(callee_name),
+                                        .first     = fluid_res_.size(),
+                                        .count     = froots.out.size(),
+                                        .exclusive = fluid_exclusive_pairs(*callee, froots.out)});
       for (const auto& r : froots.out) {
         if (!gio->has_output(r + "_valid") || !gio->has_input(r + "_retry")) {
           error_hint_at(nid,
@@ -13821,6 +13842,7 @@ private:
                         "a compiler bug: delete the `--workdir` directory (its compile cache) and rebuild");
         }
         Fluid_result res;
+        res.root  = r;
         res.valid = sub.create_driver_pin(r + "_valid");
         set_ubits(res.valid, 1);
         res.retry_sink = sub.create_sink_pin(r + "_retry");
@@ -18108,6 +18130,7 @@ private:
     Pin  retry_drv;      // what drives it (the caller's `x.[retry] = c`)
     bool retry_set = false;
     bool bound     = false;  // bound with `fluid` (its `___flb_` marker read it)
+    std::string root;               // the callee's output name
   };
   std::vector<Fluid_result>                fluid_res_;
   absl::flat_hash_map<std::string, size_t> fluid_res_by_name_;
@@ -18126,8 +18149,82 @@ private:
     std::string callee;
     size_t      first = 0;  // its fluid_res_ entries [first, first + count)
     size_t      count = 0;
+    std::set<std::pair<std::string, std::string>> exclusive;  // r8: output pairs never valid together (callee's `___flx_`)
   };
-  std::vector<Fluid_call> fluid_calls_;
+  std::vector<Fluid_call>                        fluid_calls_;
+  std::vector<std::pair<Lnast_nid, std::string>> fluid_joins_;  // r8: the `___flj_<p>__<q>` markers of this body
+  // r8: the exclusive output pairs a fluid lambda marked (`mut ___flx_<a>__<b>`,
+  // top level of its body), as (a, b) with a < b.
+  [[nodiscard]] static std::set<std::pair<std::string, std::string>> fluid_exclusive_pairs(const Lnast&                    ln,
+                                                                                           const std::vector<std::string>& outs) {
+    std::set<std::pair<std::string, std::string>> out;
+    const auto                                    stmts = ln.get_first_child(ln.get_root());
+    for (auto top = stmts; !top.is_invalid(); top = ln.get_sibling_next(top)) {
+      if (!Lnast_ntype::is_stmts(ln.get_type(top))) {
+        continue;
+      }
+      for (auto s = ln.get_first_child(top); !s.is_invalid(); s = ln.get_sibling_next(s)) {
+        if (!Lnast_ntype::is_store(ln.get_type(s)) && !Lnast_ntype::is_declare(ln.get_type(s))) {
+          continue;
+        }
+        const auto lhs = ln.get_first_child(s);
+        if (lhs.is_invalid()) {
+          continue;
+        }
+        auto nm = std::string_view{ln.get_name(lhs)};
+        if (!nm.starts_with("___flx_")) {
+          continue;
+        }
+        nm = nm.substr(7);
+        nm = nm.substr(0, nm.find("___ssa_"));
+        for (auto sep = nm.find("__"); sep != std::string_view::npos; sep = nm.find("__", sep + 1)) {
+          const std::string a(nm.substr(0, sep));
+          const std::string b(nm.substr(sep + 2));
+          if (std::ranges::find(outs, a) != outs.end() && std::ranges::find(outs, b) != outs.end()) {
+            out.insert(std::minmax(a, b));
+            break;
+          }
+        }
+      }
+    }
+    return out;
+  }
+  // r8: warn on a stage that joins two exclusive outputs of one dispatcher.
+  void check_fluid_joins() {
+    for (const auto& [nid, text] : fluid_joins_) {
+      for (auto sep = text.find("__"); sep != std::string::npos; sep = text.find("__", sep + 1)) {
+        const auto  p  = text.substr(0, sep);
+        const auto  q  = text.substr(sep + 2);
+        const auto* rp = fluid_result_of(p);
+        const auto* rq = fluid_result_of(q);
+        if (rp == nullptr || rq == nullptr) {
+          continue;
+        }
+        const auto ip = static_cast<size_t>(rp - fluid_res_.data());
+        const auto iq = static_cast<size_t>(rq - fluid_res_.data());
+        for (const auto& c : fluid_calls_) {
+          const auto in = [&](size_t i) { return i >= c.first && i < c.first + c.count; };
+          if (!in(ip) || !in(iq)) {
+            continue;
+          }
+          const auto& ra = rp->root;
+          const auto& rb = rq->root;
+          if (c.exclusive.contains(std::minmax(ra, rb))) {
+            warn_hint_at(nid,
+                         {"fluid-join-exclusive", "type"},
+                         std::format("this stage joins tokens of `{}` and `{}`, two outputs of the fluid '{}' that are never valid "
+                                     "together (it writes them in different arms): the join never fires, a deadlock",
+                                     p,
+                                     q,
+                                     c.callee),
+                         "read them in a merge (`if a.[valid] { … } elif b.[valid] { … }`), or carry what the stage needs in one "
+                         "token");
+          }
+        }
+        break;
+      }
+    }
+  }
   // 3f-fluid G: a pipe called from an inferred fluid body, claimed by the
   // desugar's `___flp<N>_<r>` marker of `stage[N] r = p(…)`.
   struct Fluid_pipe_call {
@@ -18621,6 +18718,7 @@ private:
   void finalize_fluid() {
     check_fluid_calls_bound();
     check_fluid_pipe_calls();
+    check_fluid_joins();
     for (auto& res : fluid_res_) {
       if (!res.retry_set) {
         res.retry_sink.connect_driver(en_const(false));

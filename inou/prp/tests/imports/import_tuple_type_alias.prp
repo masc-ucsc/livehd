@@ -1,0 +1,78 @@
+/*
+:name: import_tuple_type_alias
+:type: simulation
+*/
+// fpu pyrope2 r4 (and a positional-argument nit), an imported tuple type:
+//   * a local alias `type Q = ta.Pair` (and `type Q2 = Q`) was a scalar: a
+//     `reg k:Q` or a `fluid stage[1] a:Q` read back as "unresolved
+//     reference '%tuplecopy1'" / "'%ws_0'" (an alias published no layout);
+//   * `fbuf<T=ta.Pair>` was "bound to a constant" (the dotted name folded to
+//     the type's record value);
+//   * `sum(k)`, one tuple parameter and a typed tuple (or a tuple port) as
+//     the positional actual, was "argument `p` must be named" (a tuple held
+//     in leaves had no bundle shape, so it never looked like a tuple);
+//   * `idt<T=ta.Byte>`, an imported SCALAR alias, was "bound to a constant"
+//     too (only an imported tuple type was resolved as a type).
+const ta = import("lib_tuple_alias")
+type Q  = ta.Pair
+type Q2 = Q
+
+fluid fbuf<T>(i:T) -> (o:T) {
+  fluid stage[1] t:T = i
+  o = t
+}
+
+comb sum(p:ta.Pair) -> (s:U8) { wrap s = p.x + p.y }
+
+comb idt<T>(i:T) -> (o:T) { wrap o = i + 1 }
+
+fluid chain(i:Q) -> (o:Q) {
+  fluid stage[1] a:Q2 = i
+  fluid (b=o) = fbuf<T=ta.Pair>(i=a)
+  fluid (c=o) = fbuf<T=Q>(i=b)
+  o = c
+}
+
+pub mod import_tuple_type_alias(have:Bool, busy:Bool, w:ta.Pair) -> (errors:U8@[0], got:U16@[0], last:U8@[], ws:U8@[0], bw:U8@[0]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg ngot:U16  = 0
+  reg keep:Q    = nil
+  fluid mut req:Q = nil
+  if have { req = (x=send, y=send#[2..<6]) }
+  fluid (r=o) = chain(i=req)
+  r.[retry] = busy
+  if have and not req.[retry] { wrap send += 1 }
+  if r.[fire] {
+    if r.x != expect or r.y != expect#[2..<6] { wrap nerr += 1 }
+    keep = r
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  got    = ngot
+  last   = if keep.[valid] { sum(keep) } else { 0 }
+  ws     = sum(w)
+  bw     = idt<T=ta.Byte>(i=w.x#[0..<5])
+}
+
+test import_tuple_type_alias.scoreboard {
+  mut dut = import_tuple_type_alias
+  mut rnd:U32 = 0x7531_bdf9
+  tick 300 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock == 0
+    dut.have  = rnd#[3] == 1 or rnd#[5] == 1
+    dut.busy  = rnd#[11] == 1
+    dut.w.x   = 7
+    dut.w.y   = 3
+    step
+    assert(dut.ws == 10, "sum(w) of a tuple port, positional")
+    assert(dut.bw == 8, "idt<T=ta.Byte>, an imported scalar alias")
+  }
+  assert(dut.errors == 0, "in order, both fields")
+  assert(dut.got > 60, "tokens flow")
+  wrap const e:U8 = dut.got - 1
+  assert(dut.last == ((e + e#[2..<6])#[0..<8]), "sum(keep) of the last token, positional")
+}

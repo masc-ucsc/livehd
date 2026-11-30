@@ -1,0 +1,20 @@
+/*
+:name: fcall_arg_shape_instance
+:type: error
+:error: is a tuple with fields \(x, y\), but `t` has fields \(q, r\)
+:help: it is the instance and its fields are the callee's outputs
+*/
+// fpu pyrope2 r6: a call with several outputs bound to ONE name is the
+// instance (its fields are the callee's outputs). Handing it to a tuple
+// parameter was "unknown argument `a`" although `a` is the parameter; the
+// diagnostic now names both shapes and the fix.
+type P = (x:U8, y:U8)
+comb g(a:U8) -> (r:P, q:U8) {
+  r = (x=a, y=a)
+  q = a
+}
+comb h(a:P) -> (z:U8) { wrap z = a.x + a.y }
+pub comb top(a:U8) -> (z:U8) {
+  const t = g(a=a)
+  z = h(a=t)
+}

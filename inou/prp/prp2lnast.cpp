@@ -2031,6 +2031,7 @@ void Prp2lnast::lower_streamed_top_level(TSNode c, std::string_view& pending_ove
 
 void Prp2lnast::process_description() {
   builder.idx_stmts = lnast->add_child(lnast->get_root(), Lnast_ntype::create_stmts());
+  fluid_out_types_.clear();  // r2: per file (desugar_fluid)
   // 2f-stream: stream the file's top-level constructs. Each parse_next() yields
   // one construct and recycles the previous one's CST arena, so the whole parse
   // tree never exists at once. Nested scopes within a construct still lower via
@@ -8679,6 +8680,27 @@ void Prp2lnast::process_type_statement(TSNode n) {
   for (uint32_t i = 0; named_alias && i < ts_node_named_child_count(alias); ++i) {
     named_alias = std::string_view(ts_node_type(ts_node_named_child(alias, i))) == "identifier";
   }
+  // r4 (fpu pyrope2): an alias of an IMPORTED named type (`type Q = ta.P`)
+  // carries `ref ta.P` too, the same spelling a `:ta.P` annotation emits
+  // (emit_type_expr); it used to get no layout at all (a scalar).
+  bool dotted_alias = false;
+  if (!named_alias && !ts_node_is_null(alias) && std::string_view(ts_node_type(alias)) == "expression_type") {
+    const auto text = trim(get_text(alias));
+    bool       ok   = !text.empty() && text.find('.') != std::string_view::npos;
+    bool       head = true;
+    for (const char ch : text) {
+      if (ch == '.') {
+        ok   = ok && !head;
+        head = true;
+        continue;
+      }
+      const bool alpha = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
+      const bool digit = ch >= '0' && ch <= '9';
+      ok               = ok && (alpha || (digit && !head));
+      head             = false;
+    }
+    dotted_alias = ok && !head;
+  }
 
   // Alias bounds, including each leaf of a record, fold at specialization.
   prelower_int_type_bounds(alias);
@@ -8698,6 +8720,8 @@ void Prp2lnast::process_type_statement(TSNode n) {
     // `:Nope_t` annotation), and not the removed `I<N>` spelling.
     check_type_name_spelling(alias);
     record_type_name_read(alias);
+    lnast->add_child(idx, Lnast_node::create_ref(trim(get_text(alias))));
+  } else if (dotted_alias) {
     lnast->add_child(idx, Lnast_node::create_ref(trim(get_text(alias))));
   } else {
     lnast->add_child(idx, Lnast_ntype::create_prim_type_none());
