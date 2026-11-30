@@ -55,8 +55,9 @@ set -euo pipefail
 #                           control: the lines differ from the power-on run's
 #   TV compaction (RS-14)   the TV driver with compact:3 prints its lines and final checkpoint;
 #                           control: compact:0 compacts nothing
-#   make_tv_sim (RS-15)     --reifier plain and --chunk 4 (with --name) give drivers that print
-#                           IR's lines; control: a missing certificate is refused
+#   make_tv_sim (RS-15)     --reifier plain, --chunk 4 and --optimizer off (with --name) give
+#                           drivers that print IR's lines; controls: a missing certificate and
+#                           the plain reifier with --optimizer on are refused
 #   legacy refusals (RS-16) make_legacy_sim.py --trace refuses an _io.json whose flop name,
 #                           flop width, extra flop or missing memory the model does not match;
 #                           control: the unedited one is accepted (section 5)
@@ -551,14 +552,18 @@ expect 1 "DIFFER: flop 0: 8'h5 vs 8'h0" diff "$C/reset.ckpt" "$R/pw.zero0.ckpt"
 echo "ok: RS-07 init:zero on cert_trace (ir, vc), TV, legacy and cert_run: lhd_ckpt's zero start, the same lines and end state"
 echo "ok: RS-14 the TV driver's compact:3 keeps its lines and final checkpoint; compact:0 compacts nothing"
 
-# RS-15 make_tv_sim.py's options: the plain reifier and a chunk size, under other names
-for v in "tvp pwPlain --reifier plain" "tvc pwC4 --chunk 4"; do
+# RS-15 make_tv_sim.py's options: the plain reifier, a chunk size and the unoptimized program,
+# under other names
+for v in "tvp pwPlain --reifier plain" "tvc pwC4 --chunk 4" "tvn pwNoOpt --optimizer off"; do
   set -- $v; dir=$1; nm=$2; shift 2
   python3 -I "$ROOT/pass/lean/tools/scripts/make_tv_sim.py" "$PW" --out "$P/$dir" --name "$nm" "$@" > "$P/$dir.gen.log" 2>&1 \
     || { cat "$P/$dir.gen.log"; echo "FAIL: make_tv_sim.py $v"; exit 1; }
   src="$P/$dir/${nm}TvSim.lean"
-  if [[ $dir == tvp ]]; then grep -q 'reify_design cert as tvStep$' "$src" || { echo "FAIL: --reifier plain"; exit 1; }
-  else grep -q 'reify_design_chunked cert as tvStep size 4$' "$src" || { echo "FAIL: --chunk 4"; exit 1; }; fi
+  case $dir in
+    tvp) grep -q 'reify_design cert as tvStep$' "$src" || { echo "FAIL: --reifier plain"; exit 1; } ;;
+    tvc) grep -q 'reify_design_chunked cert as tvStep size 4 opt$' "$src" || { echo "FAIL: --chunk 4"; exit 1; } ;;
+    tvn) grep -q 'reify_design_chunked cert as tvStep size 32$' "$src" || { echo "FAIL: --optimizer off"; exit 1; } ;;
+  esac
   if [[ -n "$CK_NAT" ]]; then
     python3 -I "$ROOT/pass/lean/tools/scripts/make_tv_sim.py" "$PW" --out "$P/$dir" --name "$nm" "$@" --build "$(dirname "$CK_NAT")" \
       > "$P/$dir.build.log" 2>&1 && grep -q "^make_tv_sim: built " "$P/$dir.build.log" && [[ -x "$CK_NAT/${nm}TvSim" ]] \
@@ -570,7 +575,9 @@ for v in "tvp pwPlain --reifier plain" "tvc pwC4 --chunk 4"; do
 done
 python3 -I "$ROOT/pass/lean/tools/scripts/make_tv_sim.py" "$OUT/no_such.dcert" --out "$P/tvx" > "$P/tvx.gen.log" 2>&1 && RC=0 || RC=$?
 [[ $RC == 2 ]] && grep -q 'no such certificate' "$P/tvx.gen.log" || { cat "$P/tvx.gen.log"; echo "FAIL: make_tv_sim.py on a missing certificate"; exit 1; }
-echo "ok: RS-15 make_tv_sim.py --reifier plain, --chunk 4, --name$([[ -n "$CK_NAT" ]] && echo ", --build"): IR's lines; a missing certificate refused"
+python3 -I "$ROOT/pass/lean/tools/scripts/make_tv_sim.py" "$PW" --out "$P/tvx" --reifier plain --optimizer on > "$P/tvx.gen.log" 2>&1 && RC=0 || RC=$?
+[[ $RC == 2 ]] && grep -q 'no optimized form' "$P/tvx.gen.log" || { cat "$P/tvx.gen.log"; echo "FAIL: make_tv_sim.py --reifier plain --optimizer on"; exit 1; }
+echo "ok: RS-15 make_tv_sim.py --reifier plain, --chunk 4, --optimizer off, --name$([[ -n "$CK_NAT" ]] && echo ", --build"): IR's lines; a missing certificate and the plain reifier with the optimizer refused"
 
 # RS-16 make_legacy_sim.py --trace refuses an _io.json the model does not match
 python3 -I - "$OUT/pw_lean/pw_io.json" "$P" <<'PY'

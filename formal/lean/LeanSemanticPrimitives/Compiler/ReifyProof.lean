@@ -259,6 +259,20 @@ theorem flopNextV_resize_din (w : Nat) (din : BV) (en rst : Option BV)
       flopNextV w din en rst rv ral old edge asyncReset := by
   simp only [flopNextV, bv_resize_idempotent]
 
+/-- `denoteResidual` is `stepOfEnv` on the environment the binding walk ends in. -/
+theorem denoteResidual_eq_stepOfEnv_run (R : ResidualProgram) (e : ClockEdges) (i : RuntimeInput)
+    (s : RuntimeState) :
+    denoteResidual R e i s
+      = ResidualInc.stepOfEnv R (runBindings R.bindings.toList (sourceEnvArr R.sources i s)) e s :=
+  rfl
+
+/-- `stepOfEnv` reads a program's outputs, flop updates and memory updates and nothing else. -/
+theorem stepOfEnv_congr {R R' : ResidualProgram} (ho : R.outputs = R'.outputs)
+    (hf : R.flopUpdates = R'.flopUpdates) (hm : R.memoryUpdates = R'.memoryUpdates)
+    (env : SlotEnv) (e : ClockEdges) (s : RuntimeState) :
+    ResidualInc.stepOfEnv R env e s = ResidualInc.stepOfEnv R' env e s := by
+  simp only [ResidualInc.stepOfEnv, ho, hf, hm]
+
 /-- `prove_reified <designCert> as <reifiedDef>` -/
 syntax (name := proveReified) "prove_reified " ident " as " ident : command
 
@@ -494,6 +508,136 @@ def elabProveDesignFacts : CommandElab := fun stx => do
     logInfo m!"prove_design_facts: {f}.R/.compilesOk/.hR/.parts emitted"
   | _ => throwUnsupportedSyntax
 
+/-- `prove_reified_chunked … opt`: the model `reify_design_chunked … opt` emitted, of the
+optimized program `applyCert R c` (`R` the compiled program, `c` the optimizer's certificate,
+which the checker accepted), is `interpretDesign`.
+
+    <F>.R, .compilesOk, .hR, .parts   compileDesign D = .ok <F>.R        (as without `opt`)
+    <F>.cert                          the certificate, a literal
+    <F>.seg{j}, <F>.chunk{j}_eq       chunk_j e = runBindings seg_j e      (as without `opt`)
+    <F>.Ropt                          the optimized program: the model's literals (sources and
+                                      roots) and the segments' bindings
+    <F>.valid    validate <F>.R <F>.cert = true                            (decide +kernel)
+    <F>.applied  applyCert <F>.R <F>.cert = <F>.Ropt                       (decide +kernel)
+    <F>.env_eq   the chunks, composed, are runBindings of <F>.Ropt's bindings
+    <F>.eq_denote  F e i st = denoteResidual <F>.Ropt e i st
+    <F>.correct    F e i st = interpretDesign D e i st
+                   (eq_denote, applied, validate_sound valid, compileDesign_correct hR)
+
+The model side is the chunked one: no goal grows with the design. The checker and the rebuild
+are evaluated by the kernel over the whole program, whose arrays the kernel walks as lists, and
+that does not scale: measured, SoomRV CacheWriteInterface (90 nodes) proves in 25 s; on IntALU
+(416 nodes) the kernel's evaluation of `valid` alone passes 8 GB. -/
+def proveChunkedOpt (d f : Ident) (csize : Nat) (R : ResidualProgram) (c : ResidualOpt.OptCert) :
+    CommandElabM Unit := do
+  let R' := ResidualOpt.applyCert R c
+  let base  := f.getId
+  let nb    := R'.bindings.size
+  let nseg  := if nb == 0 then 1 else (nb + csize - 1) / csize
+  let bnd   : Nat → Nat := fun j => min (j * csize) nb
+  let iId   := mkIdent (Name.mkSimple "i")
+  let stId  := mkIdent (Name.mkSimple "st")
+  let eId   := mkIdent (Name.mkSimple "e")
+  let segNm : Nat → Ident := fun j => mkIdent (base ++ Name.mkSimple s!"seg{j}")
+  let chkNm : Nat → Ident := fun j => mkIdent (base ++ Name.mkSimple s!"chunk{j}")
+  let eqNmJ : Nat → Ident := fun j => mkIdent (base ++ Name.mkSimple s!"chunk{j}_eq")
+  let env ← getEnv
+  for nm in [base, base ++ `srcs, base ++ `roots, base ++ Name.mkSimple "chunk0"] do
+    if !(env.contains nm) then
+      throwError "prove_reified_chunked … opt: `{nm}` is not in scope. This command proves \
+        the model `reify_design_chunked {d} as {f} … opt` emits."
+  markPhase "prover_start"
+  emitDesignFacts d base
+  markPhase "compiles_ok"
+  let rNm    := mkIdent (base ++ `R)
+  let hRNm   := mkIdent (base ++ `hR)
+  let certNm := mkIdent (base ++ `cert)
+  let roptNm := mkIdent (base ++ `Ropt)
+  addLiteralDef certNm.getId (mkConst ``ResidualOpt.OptCert) (toExpr c)
+  -- the segments of the optimized program and the per-chunk obligations
+  for j in [0 : nseg] do
+    let lit ← liftTermElabM (ReifyProof.qBindingsList (R'.bindings.extract (bnd j) (bnd (j+1))))
+    elabCommand (← `(command| def $(segNm j) : List Compiler.ResidualBinding := $lit))
+    elabCommand (← `(command|
+      theorem $(eqNmJ j) ($eId : Compiler.SlotEnv) :
+          $(chkNm j) $eId = Compiler.runBindings $(segNm j) $eId := by
+        -- `delta`, not `simp only [chunk_j]`: see the unoptimized path below
+        delta $(chkNm j):ident
+        simp only [$(segNm j):ident, Compiler.runBindings,
+                   Compiler.denoteExpr, Compiler.refBVs,
+                   List.map_cons, List.map_nil]))
+    markPhase s!"chunk_eq {j}"
+  let appTerm ← liftTermElabM do
+    let rec go (j : Nat) : TermElabM Term :=
+      if j + 1 ≥ nseg then `($(segNm j))
+      else do `($(segNm j) ++ $(← go (j+1)))
+    go 0
+  let srcsId  := mkIdent (base ++ `srcs)
+  let outsId  := mkIdent (base ++ `outs)
+  let flopsId := mkIdent (base ++ `flops)
+  let memsId  := mkIdent (base ++ `mems)
+  let rootsId := mkIdent (base ++ `roots)
+  elabCommand (← `(command|
+    def $roptNm : Compiler.ResidualProgram :=
+      { sources := $srcsId, bindings := ($appTerm).toArray, outputs := $outsId,
+        flopUpdates := $flopsId, memoryUpdates := $memsId }))
+  -- the proved checker accepts the certificate, and the fixed rebuild is the program above
+  let validNm := mkIdent (base ++ `valid)
+  let applNm  := mkIdent (base ++ `applied)
+  elabCommand (← `(command|
+    theorem $validNm : Compiler.ResidualOpt.validate $rNm $certNm = true := by decide +kernel))
+  markPhase "valid"
+  elabCommand (← `(command|
+    theorem $applNm : Compiler.ResidualOpt.applyCert $rNm $certNm = $roptNm := by decide +kernel))
+  markPhase "applied"
+  -- the chunks, composed, are the binding walk of the optimized program
+  let segsEq := mkIdent (base ++ `segs_eq)
+  elabCommand (← `(command|
+    theorem $segsEq : ($roptNm).bindings.toList = $appTerm := rfl))
+  let srcEnv ← liftTermElabM `(Compiler.sourceEnvArr $srcsId $iId $stId)
+  let mut comp := srcEnv
+  for j in [0 : nseg] do
+    comp ← liftTermElabM `($(chkNm j) $comp)
+  let mut rules : Array (TSyntax `Lean.Parser.Tactic.rwRule) :=
+    #[← `(Lean.Parser.Tactic.rwRule| $segsEq:ident)]
+  for _ in [0 : nseg - 1] do
+    rules := rules.push (← `(Lean.Parser.Tactic.rwRule| Compiler.runBindings_append))
+  for j in [0 : nseg] do
+    rules := rules.push (← `(Lean.Parser.Tactic.rwRule| $(eqNmJ j):ident))
+  let envEq := mkIdent (base ++ `env_eq)
+  elabCommand (← `(command|
+    theorem $envEq ($iId : Compiler.RuntimeInput) ($stId : Compiler.RuntimeState) :
+        $comp = Compiler.runBindings (($roptNm).bindings.toList) $srcEnv := by
+      rw [$rules,*]))
+  markPhase "env_eq"
+  -- the model is the optimized program's step: its roots are the program's (`stepOfEnv_congr`)
+  let eqdNm := mkIdent (base ++ `eq_denote)
+  elabCommand (← `(command|
+    theorem $eqdNm : ∀ ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
+        ($stId : Compiler.RuntimeState),
+        $f $eId $iId $stId = Compiler.denoteResidual $roptNm $eId $iId $stId := by
+      intro $eId:ident $iId:ident $stId:ident
+      rw [Compiler.denoteResidual_eq_stepOfEnv_run,
+        Compiler.stepOfEnv_congr (R := $roptNm) (R' := $rootsId) rfl rfl rfl,
+        show ($roptNm).sources = $srcsId from rfl, ← $envEq:ident $iId $stId]
+      rfl))
+  markPhase "eq_denote"
+  let corNm := mkIdent (base ++ `correct)
+  elabCommand (← `(command|
+    theorem $corNm : ∀ ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
+        ($stId : Compiler.RuntimeState),
+        $f $eId $iId $stId = Compiler.interpretDesign $d $eId $iId $stId := by
+      intro $eId:ident $iId:ident $stId:ident
+      rw [$eqdNm:ident $eId $iId $stId, ← $applNm:ident,
+        Compiler.ResidualOpt.validate_sound $validNm $eId $iId $stId]
+      exact Compiler.compileDesign_correct $d $rNm $hRNm $eId $iId $stId))
+  markPhase "correct"
+  markPhase "audit_start"
+  auditOrThrow (base ++ `correct) "prove_reified_chunked … opt"
+  markPhase "audit_done"
+  logInfo m!"prove_reified_chunked: {corNm} proved over the optimized program's {nb} \
+    binding(s) ({R.bindings.size} compiled) in {nseg} chunk(s) of at most {csize}"
+
 /-- `prove_reified_chunked <designCert> as <name> [size <n>]` — proves the model
 `reify_design_chunked` emitted, with the SAME `size`.
 
@@ -509,13 +653,13 @@ step needs no per-slot facts at all.
 
 Emits `<F>.correct : <F> = interpretDesign <D>` and audits its axioms. -/
 syntax (name := proveReifiedChunked) "prove_reified_chunked " ident " as " ident
-  (" size " num)? (" using " ident)? (" facts_imported ")?
+  (" size " num)? (&" opt")? (" using " ident)? (" facts_imported ")?
   (" design_facts_imported ")? : command
 
 @[command_elab proveReifiedChunked]
 def elabProveReifiedChunked : CommandElab := fun stx => do
   match stx with
-  | `(command| prove_reified_chunked $d:ident as $f:ident $[size $sz]? $[using $ns]?
+  | `(command| prove_reified_chunked $d:ident as $f:ident $[size $sz]? $[opt%$o]? $[using $ns]?
         $[facts_imported%$fi]? $[design_facts_imported%$dfi]?) => do
     let factsImported := fi.isSome
     let designFactsImported := dfi.isSome
@@ -525,6 +669,17 @@ def elabProveReifiedChunked : CommandElab := fun stx => do
       match compileDesign cert with
       | .error _ => throwError "prove_reified_chunked: compileDesign refused {d}"
       | .ok R    => pure (cert, R)
+    if o.isSome then
+      if ns.isSome || factsImported || designFactsImported then
+        throwError "prove_reified_chunked … opt: `using`, `facts_imported` and \
+          `design_facts_imported` are for the module backend, which proves the \
+          unoptimized model only"
+      let c := ResidualOpt.optimizeRaw R
+      if ResidualOpt.validate R c then
+        proveChunkedOpt d f (match sz with | some k => max 1 k.getNat | none => 32) R c
+        return
+      -- the checker refused: `reify_design_chunked … opt` emitted the unoptimized model,
+      -- which the path below proves
     markPhase "prover_start"
     -- A memory WITH a commit table (decision #9) is rewritten to `memPick`, the
     -- form the generated model has; without one, `memNext` unfolds as before.

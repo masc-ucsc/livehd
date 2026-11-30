@@ -18,6 +18,7 @@ function in the logic, so there is no term the logic could quantify over.
 import Lean
 import LeanSemanticPrimitives.Compiler.CompileDesignDefs
 import LeanSemanticPrimitives.Compiler.FastResidual
+import LeanSemanticPrimitives.Compiler.ResidualInc
 
 open Lean Elab Command Meta
 open Compiler.Residual
@@ -87,6 +88,53 @@ def markPhase (msg : String) : CommandElabM Unit := do
   if path.isEmpty then return
   let t ← IO.monoMsNow
   IO.FS.withFile path IO.FS.Mode.append fun h => h.putStrLn s!"{msg} t={t}"
+
+/-! ## Literals of the residual program
+
+The optimized program's sources and roots are not the certificate's, so a model of it reads them
+from literals the reifier adds. -/
+
+deriving instance ToExpr for ValueType
+deriving instance ToExpr for SourceDesc
+deriving instance ToExpr for ResidualExpr
+deriving instance ToExpr for ResidualBinding
+deriving instance ToExpr for ResidualOutput
+deriving instance ToExpr for ResidualFlopUpdate
+deriving instance ToExpr for MemCommit
+deriving instance ToExpr for ResidualMemoryUpdate
+deriving instance ToExpr for ResidualProgram
+deriving instance ToExpr for ResidualOpt.Just
+deriving instance ToExpr for ResidualOpt.OptCert
+
+/-- Add `nm : ty := val` (a literal), compiled, so the model can read it, with its equation
+lemmas enabled, so `simp [nm]` can unfold it. -/
+def addLiteralDef (nm : Name) (ty val : Expr) : CommandElabM Unit :=
+  liftCoreM do
+    addAndCompile <| .defnDecl
+      { name := nm, levelParams := [], type := ty, value := val,
+        hints := ReducibilityHints.abbrev, safety := DefinitionSafety.safe }
+    enableRealizationsForConst nm
+
+/-- Add `nm : Array α` holding `xs`, as LIST pieces of at most `piece` elements
+(`nm.lit0`, `nm.lit1`, ...) and `nm := (nm.lit0 ++ (nm.lit1 ++ ...)).toArray`: no single term
+(for the elaborator, the kernel or the code generator) holds every element of a large array. -/
+def addLiteralArray {α : Type} [ToExpr α] (nm : Name) (xs : Array α) (piece : Nat := 256) :
+    CommandElabM Unit := do
+  let ty := toTypeExpr α
+  let listTy := mkApp (mkConst ``List [Level.zero]) ty
+  let n := (xs.size + piece - 1) / piece
+  let pieceNm : Nat → Name := fun k => nm ++ Name.mkSimple s!"lit{k}"
+  for k in [0 : n] do
+    addLiteralDef (pieceNm k) listTy (toExpr (xs.extract (k * piece) ((k + 1) * piece)).toList)
+  let nil := mkApp (mkConst ``List.nil [Level.zero]) ty
+  let mut body := if n == 0 then nil else mkConst (pieceNm (n - 1))
+  for j in [1 : n] do
+    let k := n - 1 - j
+    body := mkAppN (mkConst ``HAppend.hAppend [Level.zero, Level.zero, Level.zero])
+      #[listTy, listTy, listTy, mkApp2 (mkConst ``instHAppendOfAppend [Level.zero]) listTy
+          (mkApp (mkConst ``List.instAppend [Level.zero]) ty), mkConst (pieceNm k), body]
+  addLiteralDef nm (mkApp (mkConst ``Array [Level.zero]) ty)
+    (mkApp2 (mkConst ``List.toArray [Level.zero]) ty body)
 
 
 /-- A memory WITH a commit table (DCERT3, decision #9), in a generated model:
@@ -375,7 +423,7 @@ def elabReifyDesignNamed : CommandElab := fun stx => do
       {R.bindings.size} bindings"
   | _ => throwUnsupportedSyntax
 
-/-- `reify_design_chunked <designCert> as <name> [size <n>]` — OPT-IN.
+/-- `reify_design_chunked <designCert> as <name> [size <n>] [opt]` — OPT-IN.
 
 Emits the model as BOUNDED CHUNKS: each chunk is a `SlotEnv → SlotEnv` that
 pushes at most `n` bindings (default 32), reading every operand from the
@@ -387,9 +435,16 @@ let-chain. Each binding is computed ONCE per sample, as in `reify_design_shared`
 And each chunk carries a SEPARATE obligation `chunk_j e = runBindings seg_j e`
 for an arbitrary `e`, so no single proof goal grows with the design -- which is
 what a monolithic chain cannot promise, and what `prove_reified_chunked`
-composes with `Compiler.runBindings_append`. -/
+composes with `Compiler.runBindings_append`.
+
+With `opt`, the model is of the program vc runs: `compileDesign`'s, after the proved optimizer
+(`ResidualOpt.optimizeWith`: constants folded and shared, copies and repeated expressions read
+from one slot, unread code and sources dropped). Its sources and roots are literals
+(`emitProgLiterals`), and its next state is `stepOfEnv`'s (`emitChunkedModelProg`).
+`prove_reified_chunked … opt` proves it. When the checker refuses the optimizer's certificate,
+the model is the unoptimized one, as vc then runs. -/
 syntax (name := reifyDesignChunked) "reify_design_chunked " ident " as " ident
-  (" size " num)? : command
+  (" size " num)? (&" opt")? : command
 
 /-- Emit `<base>.chunk{j}` for `j` in `[lo, hi)`, and nothing else.
 
@@ -487,6 +542,53 @@ def emitChunkedModel (R : ResidualProgram) (d f : Ident) (csize : Nat) :
         ($stId : Compiler.RuntimeState) :
         Compiler.RuntimeResult := $full))
 
+/-- The model of a program whose sources and roots come from literals (`reify_design_chunked …
+opt`: the optimized program's sources are not the certificate's): the sources read from `srcs`,
+the chunks `<f>.chunk{j}` in order, then the outputs and the next state by `stepOfEnv roots` on
+the final environment, which reads only `roots`' outputs, flop updates and memory updates
+(`ResidualInc.stepOfEnv_eq_fast` makes compiled code store each next image as the function its slot holds,
+not a closure over the environment). -/
+def emitChunkedModelProg (nb : Nat) (f : Ident) (csize : Nat) (srcs roots : Term) :
+    CommandElabM Unit := do
+  let nseg  := if nb == 0 then 1 else (nb + csize - 1) / csize
+  let base  := f.getId
+  let iId   := mkIdent (Name.mkSimple "i")
+  let stId  := mkIdent (Name.mkSimple "st")
+  let eId   := mkIdent (Name.mkSimple "e")
+  let chkNm : Nat → Ident := fun j => mkIdent (base ++ Name.mkSimple s!"chunk{j}")
+  let fin := mkIdent (Name.mkSimple s!"c{nseg}")
+  let mut mbody ← `($(mkIdent ``ResidualInc.stepOfEnv) $roots $fin $eId $stId)
+  for t in [0 : nseg] do
+    let j := nseg - 1 - t
+    let cj := mkIdent (Name.mkSimple s!"c{j+1}")
+    let pj := mkIdent (Name.mkSimple s!"c{j}")
+    mbody ← `(let $cj:ident := $(chkNm j) $pj
+              $mbody)
+  let c0 := mkIdent (Name.mkSimple "c0")
+  let full ← `(let $c0:ident : Compiler.SlotEnv := Compiler.sourceEnvArr $srcs $iId $stId
+               $mbody)
+  elabCommand (← `(command|
+    def $f ($eId : Compiler.ClockEdges) ($iId : Compiler.RuntimeInput)
+        ($stId : Compiler.RuntimeState) :
+        Compiler.RuntimeResult := $full))
+
+/-- The optimized program's literals, for `reify_design_chunked … opt` and its prover: its
+sources `<f>.srcs`, outputs `<f>.outs`, flop updates `<f>.flops` and memory updates `<f>.mems`
+(`addLiteralArray`), and `<f>.roots`, the program with those roots and no sources or bindings. -/
+def emitProgLiterals (R : ResidualProgram) (f : Ident) : CommandElabM Unit := do
+  let base := f.getId
+  addLiteralArray (base ++ `srcs) R.sources
+  addLiteralArray (base ++ `outs) R.outputs
+  addLiteralArray (base ++ `flops) R.flopUpdates
+  addLiteralArray (base ++ `mems) R.memoryUpdates
+  let outsId  := mkIdent (base ++ `outs)
+  let flopsId := mkIdent (base ++ `flops)
+  let memsId  := mkIdent (base ++ `mems)
+  elabCommand (← `(command|
+    def $(mkIdent (base ++ `roots)) : Compiler.ResidualProgram :=
+      { sources := #[], bindings := #[], outputs := $outsId, flopUpdates := $flopsId,
+        memoryUpdates := $memsId }))
+
 /-- `compileDesign` on the certificate an identifier names, or an error. -/
 def residualOf (who : String) (d : Ident) : CommandElabM ResidualProgram :=
   liftTermElabM do
@@ -499,10 +601,28 @@ def residualOf (who : String) (d : Ident) : CommandElabM ResidualProgram :=
 @[command_elab reifyDesignChunked]
 def elabReifyDesignChunked : CommandElab := fun stx => do
   match stx with
-  | `(command| reify_design_chunked $d:ident as $f:ident $[size $sz]?) => do
+  | `(command| reify_design_chunked $d:ident as $f:ident $[size $sz]? $[opt%$o]?) => do
     let R ← residualOf "reify_design_chunked" d
     markPhase "reify_compiled"
     let csize := match sz with | some k => max 1 k.getNat | none => 32
+    if o.isSome then
+      -- the program vc runs: the proved optimizer's (`ResidualOpt.optimizeWith`), or the
+      -- compiled program itself when the checker refuses the optimizer's certificate
+      let (R', ok) := ResidualOpt.optimizeWith R
+      if ok then
+        let nb' := R'.bindings.size
+        let nseg' := if nb' == 0 then 1 else (nb' + csize - 1) / csize
+        emitProgLiterals R' f
+        emitChunkDefs R' f.getId csize 0 nseg'
+        markPhase "reify_chunks_emitted"
+        emitChunkedModelProg nb' f csize (mkIdent (f.getId ++ `srcs)) (mkIdent (f.getId ++ `roots))
+        markPhase "reify_model_emitted"
+        logInfo m!"reify_design_chunked: {f} emitted from the optimized program, sources \
+          {R.sources.size} -> {R'.sources.size}, bindings {R.bindings.size} -> {nb'}, \
+          {nseg'} chunk(s) of at most {csize}"
+        return
+      logInfo m!"reify_design_chunked: the checker refused the optimizer's certificate for \
+        {d}; {f} is emitted from the compiled program, unoptimized (as vc runs it)"
     let nsrc  := R.sources.size
     let nb    := R.bindings.size
     let nseg  := if nb == 0 then 1 else (nb + csize - 1) / csize

@@ -113,6 +113,16 @@ use the same one.
 | `shared` | each binding computed once | no proof bridge; `--prove` is refused |
 | `chunked` | bindings grouped into chunks (`--chunk-size`) | `prove_reified_chunked`, or `--proof-backend module` |
 
+`reify_design_chunked D as F … opt` reifies the program vc runs, after the proved optimizer
+(`ResidualOpt`), with its sources and roots as literals; `prove_reified_chunked D as F … opt`
+proves it through the optimizer's checker (`validate_sound`). The per-design TV drivers
+(`pass/lean/tools/scripts/make_tv_sim.py`) use it by default. The model side of the proof is the
+chunked one, but the checker (`validate`) and the rebuild (`applyCert`) are evaluated by the
+kernel over the whole program, and that does not scale: measured, SoomRV CacheWriteInterface (90
+nodes) proves in 25 s, while on IntALU (416 nodes) the kernel's evaluation of the checker alone
+passes 8 GB (where the unoptimized chunked proof takes 21 s and under 1 GB). The probe is
+`probes/d3/d3_tv_opt_test.lean`; the sweep's reifiers above are unchanged.
+
 ## Build
 
 1. **`lhd`**, to write certificates:

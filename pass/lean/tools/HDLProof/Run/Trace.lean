@@ -22,7 +22,8 @@ arguments and prints `cert_trace`'s lines, so the traces compare line for line:
   checkpoint carries design hash 0 (`restore` ignores it), so a run computes the design hash only
   when it reads or writes a checkpoint (`Run/Kit`). It changes no output when the step
   is `interpretDesign` (`Run/Sound`, `compacted_outputs`), which a reified step is by its
-  per-design theorem (`ReifyProof`: `prove_reified_chunked` for the chunked step).
+  per-design theorem (`ReifyProof`: `prove_reified_chunked` for the chunked step, `… opt` for
+  the chunked step of the optimized program).
 
 `traceRun` is the loop for any state type (`TraceSim`): the legacy model keeps its own record
 and is converted only where a checkpoint is taken or read
