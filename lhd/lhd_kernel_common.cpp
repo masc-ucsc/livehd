@@ -45,6 +45,7 @@
 #include "hhds/tree.hpp"
 #include "host_mem.hpp"
 #include "liberty_dff.hpp"
+#include "liberty_text.hpp"
 #include "job_manager.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "lhd_sim_options.hpp"
