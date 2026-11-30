@@ -1,0 +1,78 @@
+/*
+:name: has_instance_port
+:type: simulation
+*/
+// `x has "field"` on DUT instances. In a `test` block, `<instance> has "name"` is a compile-time constant: true
+// iff the instance's module has a port or register the testbench can read as `<instance>.name`. An `if` arm it
+// rules out is dropped before anything reads it, so one driver can serve DUT variants with and without a port
+// (lhdsuite boom4/sim/boom_tb.prp: the Pyrope BoomTile has trace ports, the Chisel Verilog one does not). Outside a
+// test, `r has "o"` on a kept call result answers from the callee's declared outputs (it used to fold to false).
+
+mod has_port_with(a:U8) -> (o:U9@[0], extra:U9@[0]) {
+  reg seen:U8 = 0
+  seen = a
+  o = a + 1
+  extra = a + 7
+}
+
+mod has_port_without(a:U8) -> (o:U9@[0]) {
+  o = a + 1
+}
+
+mod has_instance_port(a:U8) -> (z:U9@[0], y:U9@[0], w:Bool@[0]) {
+  const r = has_port_without(a=a)
+  if r has "o" {
+    z = r.o
+  } else {
+    z = 0
+  }
+  if r has "extra" {
+    y = r.extra   // never elaborated: has_port_without has no `extra`
+  } else {
+    y = 5
+  }
+  w = r has 'o'
+}
+
+test has_instance_port.variants() {
+  mut p = has_port_with
+  mut q = has_port_without
+  p.a = 3
+  q.a = 3
+  step
+  // the same code for both variants: the arm reading `.extra` exists only for the DUT that has it
+  mut sum = 0
+  if p has "extra" {
+    const e = p.extra - 1
+    sum += e
+  } else {
+    sum += 100
+  }
+  if q has "extra" {
+    const e = q.extra - 1
+    sum += e
+  } else {
+    sum += 100
+  }
+  assert(sum == 109)
+  assert(p has "seen" and p.seen == 3)  // a register reads like a port
+  assert(not (q has "seen"))
+  assert(q has 'a' and q has "o")
+  const pv = if p has "extra" { p.extra } else { 0 }
+  const qv = if q has "extra" { q.extra } elif q has "o" { q.o } else { 0 }
+  assert(pv == 10)
+  assert(qv == 4)
+  if not (q has "extra") or q.extra == 0 {
+    sum += 1
+  }
+  assert(sum == 110)
+}
+
+test has_instance_port.call_result() {
+  mut t = has_instance_port
+  t.a = 3
+  step
+  assert(t.z == 4)
+  assert(t.y == 5)
+  assert(t.w)
+}

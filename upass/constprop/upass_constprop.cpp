@@ -3354,10 +3354,15 @@ void uPass_constprop::fold_has(const std::string& dst) {
     return;
   }
   std::shared_ptr<Bundle const> b;
+  std::string                   lhs;
   if (is_type(Lnast_ntype::Lnast_ntype_ref)) {
-    b = st().get_bundle(current_text());
+    lhs = std::string(current_text());
+    b   = st().get_bundle(lhs);
   }
-  if (!b) {
+  // A kept call (`const r = sub(a=1)`, a Sub instance): its fields are exactly the callee's declared outputs, which
+  // the handle's bundle does not hold (it would answer a false `r has "o"`).
+  const auto outs = lhs.empty() ? st().sub_output_names.end() : st().sub_output_names.find(lhs);
+  if (!b && outs == st().sub_output_names.end()) {
     return;
   }
   if (!move_to_sibling()) {
@@ -3370,6 +3375,21 @@ void uPass_constprop::fold_has(const std::string& dst) {
     key_val = st().get_trivial(current_text());
   }
   if (key_val.is_invalid()) {
+    return;
+  }
+  if (outs != st().sub_output_names.end()) {
+    if (!key_val.is_string()) {
+      return;  // an instance's fields are named: leave a positional key to the usual error
+    }
+    const std::string s       = strip_pyrope_quotes(key_val.to_pyrope());
+    const auto        unquote = [](std::string_view name) {
+      return name.size() >= 2 && name.front() == '`' && name.back() == '`' ? name.substr(1, name.size() - 2) : name;
+    };
+    const bool found = std::ranges::any_of(outs->second, [&](const std::string& o) {
+      const auto on = unquote(o);
+      return on == s || (on.size() > s.size() && on.starts_with(s) && on[s.size()] == '.');
+    });
+    store_trivial(dst, Dlop::create_bool(found));
     return;
   }
 

@@ -163,7 +163,8 @@ struct Dut {
     uint32_t shift = 0, width = 0;
     bool     neg   = false;
   };
-  std::vector<Guard> edge_guards;
+  std::vector<Guard>       edge_guards;
+  int64_t                  undefined_any_word = -1;  // summary flag word set when any undefined site fires
   std::vector<size_t>      undefined_words;  // sim.warn_undefined: one state word per undefined-access site (consecutive)
   std::string              commit, fall_commit;
   std::vector<Field>       fields;
@@ -374,6 +375,9 @@ std::vector<Dut> load_duts(const std::string& simdir) {
       for (rapidjson::SizeType i = 0; i + 3 < g.Size(); i += 4) {
         u.edge_guards.push_back({g[i].GetInt64(), g[i + 1].GetUint(), g[i + 2].GetUint(), g[i + 3].GetUint() != 0});
       }
+    }
+    if (d.HasMember("undefined_any_word") && d["undefined_any_word"].IsInt64()) {
+      u.undefined_any_word = d["undefined_any_word"].GetInt64();
     }
     for (const auto& x : d["undefined"].GetArray()) {
       u.undefined_words.push_back(x["word"].GetUint64());
@@ -739,6 +743,9 @@ public:
       discover(s);
     }
     for (const auto s : stmts) {
+      prune_dead(s);  // `if inst has "x"` arms the DUT rules out: no walker below reads them
+    }
+    for (const auto s : stmts) {
       discover_clock_drives(s);
     }
     size_t base = 0;
@@ -949,6 +956,9 @@ private:
   }
 
   void discover_clock_drives(TSNode n) {
+    if (is_dead(n)) {
+      return;
+    }
     if (ntype(n) == "assignment") {
       std::string base, port;
       if (inst_dot(field(n, "lvalue"), base, port)) {
@@ -1035,7 +1045,7 @@ private:
   }
 
   void collect_assigns(TSNode n) {
-    if (ts_node_is_null(n)) {
+    if (ts_node_is_null(n) || is_dead(n)) {
       return;
     }
     if (ntype(n) == "assignment") {
@@ -1313,7 +1323,7 @@ private:
 
   // Create the slot of every local the body assigns (an identifier lvalue that is not an instance or a port).
   void collect_locals(TSNode n) {
-    if (ts_node_is_null(n)) {
+    if (ts_node_is_null(n) || is_dead(n)) {
       return;
     }
     if (ntype(n) == "assignment") {
@@ -1580,6 +1590,159 @@ private:
     }
     return inst_index(base) >= 0;
   }
+
+  // `<instance> has "<name>"` (or 'name'): a compile-time constant in a test -- true iff the instance's module has a
+  // cell the testbench can read as `<instance>.<name>` (an input, output, register or clock port; what port_read
+  // accepts). nullopt when `lhs` is not a DUT instance (then the expression is not an instance introspection).
+  std::optional<bool> inst_has(TSNode lhs, TSNode key) const {
+    lhs = prp_ast::unwrap_expression(lhs);
+    while (!ts_node_is_null(lhs) && ts_node_named_child_count(lhs) == 1
+           && (ntype(lhs) == "expression_item" || ntype(lhs) == "paren_group" || ntype(lhs) == "expression_list")) {
+      lhs = ts_node_named_child(lhs, 0);
+    }
+    if (ts_node_is_null(lhs) || ntype(lhs) != "identifier") {
+      return std::nullopt;
+    }
+    const int ix = inst_index(text_of(src_, lhs));
+    if (ix < 0) {
+      return std::nullopt;
+    }
+    key = prp_ast::unwrap_expression(key);
+    while (!ts_node_is_null(key) && ts_node_named_child_count(key) == 1
+           && (ntype(key) == "expression_item" || ntype(key) == "paren_group" || ntype(key) == "constant")) {
+      key = ts_node_named_child(key, 0);
+    }
+    std::string name = ts_node_is_null(key) ? std::string{} : text_of(src_, key);
+    const bool  quoted = name.size() >= 2 && (name.front() == '"' || name.front() == '\'') && name.back() == name.front();
+    if (!quoted || (name.front() == '"' && name.find('{') != std::string::npos)) {
+      fail("`" + text_of(src_, lhs) + " has ...` in a test takes a constant string name (\"port\" or 'port'): "
+           + (ts_node_is_null(key) ? std::string{} : text_of(src_, key).substr(0, 40)));
+    }
+    name = name.substr(1, name.size() - 2);
+    const Dut& dut = *insts_[static_cast<size_t>(ix)].dut;
+    if (const Field* f = dut.find(name); f != nullptr) {
+      return f->kind != 3;
+    }
+    return std::find(dut.clocks.begin(), dut.clocks.end(), name) != dut.clocks.end();
+  }
+
+  // A condition the test can decide at compile time: `inst has "x"`, `true`/`false`, `not`/`!` of one, and
+  // `and`/`or` where the known side settles it. nullopt for a runtime condition. An `if` arm whose condition is a
+  // known false (or that follows a known-true arm) is dropped before anything reads it, so the fields it names need not
+  // exist on that DUT.
+  std::optional<bool> const_cond(TSNode n) const {
+    if (ts_node_is_null(n)) {
+      return std::nullopt;
+    }
+    std::vector<TSNode> kids;
+    for (TSNode c : ts_node_named_children(n)) {
+      kids.push_back(c);
+    }
+    const auto t = ntype(n);
+    if (t == "bool_literal") {
+      return text_of(src_, n) == "true";
+    }
+    if (t == "unary_expression") {
+      if (kids.size() == 2 && ntype(kids[0]) == "op_log_not") {
+        if (const auto v = const_cond(kids[1]); v) {
+          return !*v;
+        }
+      }
+      return std::nullopt;
+    }
+    if (t != "expression_item" && t != "paren_group" && t != "expression_list" && t != "constant" && t != "tuple") {
+      return std::nullopt;
+    }
+    if (kids.size() == 1) {
+      return const_cond(kids[0]);
+    }
+    return const_cond_kids(kids, 0, kids.size());
+  }
+  std::optional<bool> const_cond_kids(const std::vector<TSNode>& kids, size_t b, size_t e) const {
+    if (e - b == 1) {
+      return const_cond(kids[b]);
+    }
+    for (size_t i = e; i-- > b;) {  // the loosest operator splits: `and`/`or`
+      if (ntype(kids[i]) != "binary_logical_op") {
+        continue;
+      }
+      const std::string op = text_of(src_, kids[i]);
+      if (op != "and" && op != "or") {
+        return std::nullopt;
+      }
+      const auto l = const_cond_kids(kids, b, i);
+      const auto r = const_cond_kids(kids, i + 1, e);
+      const bool settle = op == "or";  // the value that decides alone
+      if ((l && *l == settle) || (r && *r == settle)) {
+        return settle;
+      }
+      if (l && r) {
+        return !settle;
+      }
+      return std::nullopt;
+    }
+    if (e - b == 3 && ntype(kids[b + 1]) == "binary_compare_op" && text_of(src_, kids[b + 1]) == "has") {
+      return inst_has(kids[b], kids[b + 2]);
+    }
+    if (e - b == 2 && ntype(kids[b]) == "op_log_not") {
+      if (const auto v = const_cond(kids[b + 1]); v) {
+        return !*v;
+      }
+    }
+    return std::nullopt;
+  }
+
+  // The arms of a statement `if`: (condition or null for `else`, scope).
+  std::vector<std::pair<TSNode, TSNode>> if_arms(TSNode n) const {
+    std::vector<std::pair<TSNode, TSNode>> arms;
+    TSNode                                 pend{};
+    for (TSNode c : ts_node_named_children(n)) {
+      if (ntype(c) == "scope_statement") {
+        arms.emplace_back(pend, c);
+        pend = TSNode{};
+      } else if (ntype(c) != "comment") {
+        pend = c;
+      }
+    }
+    return arms;
+  }
+
+  // Mark the arms of every `if` a compile-time condition rules out (see const_cond); every walker skips them.
+  void prune_dead(TSNode n) {
+    if (ts_node_is_null(n) || dead_.contains(n.a)) {
+      return;
+    }
+    if (ntype(n) == "if_expression") {
+      bool taken = false;
+      for (const auto& [cond, scope] : if_arms(n)) {
+        if (taken) {
+          if (!ts_node_is_null(cond)) {
+            dead_.insert(cond.a);
+          }
+          dead_.insert(scope.a);
+          continue;
+        }
+        if (!ts_node_is_null(cond)) {
+          if (const auto k = const_cond(cond); k) {
+            dead_.insert(cond.a);  // decided: nothing reads it at run time
+            if (!*k) {
+              dead_.insert(scope.a);
+              continue;
+            }
+            taken = true;
+          }
+        } else {
+          taken = true;
+        }
+        prune_dead(scope);
+      }
+      return;
+    }
+    for (TSNode c : ts_node_named_children(n)) {
+      prune_dead(c);
+    }
+  }
+  bool is_dead(TSNode n) const { return !ts_node_is_null(n) && dead_.contains(n.a); }
 
   // An integer literal of any size: exactly the bits its value needs plus a sign bit. A `?` bit makes it a literal
   // the runtime draws once per run.
@@ -1898,6 +2061,20 @@ private:
     }
     if (ts_node_is_null(else_body)) {
       fail("an `if` used as a value in a test needs an `else` arm (otherwise the unmatched case has no value): " + text_of(src_, n).substr(0, 40));
+    }
+    // `inst has "x"` and other compile-time conditions: a known-false arm is dropped, a known-true one ends the chain
+    for (size_t i = 0; i < arms.size(); ++i) {
+      const auto k = const_cond(arms[i].first);
+      if (!k) {
+        continue;
+      }
+      if (*k) {
+        else_body = arms[i].second;
+        arms.resize(i);
+        break;
+      }
+      arms.erase(arms.begin() + static_cast<std::ptrdiff_t>(i));
+      --i;
     }
     const auto arm_node = [&](TSNode block) {
       std::vector<TSNode> stmts;
@@ -2302,6 +2479,24 @@ private:
       return v;
     }
     const std::string op = text_of(src_, kids[at]);
+    if (loosest == 0 && (op == "and" || op == "or")) {  // a side `inst has "x"` settles skips the other's reads
+      const bool settle = op == "or";
+      const auto lk     = const_cond_kids(kids, b, at);
+      const auto rk     = const_cond_kids(kids, at + 1, e);
+      if ((lk && *lk == settle) || (rk && *rk == settle)) {
+        return boolean(b_.getInt1(settle));
+      }
+    }
+    if (loosest == 1 && op == "has") {  // `inst has "port"`: a compile-time constant (see inst_has)
+      if (at - b != 1 || e - at != 2) {
+        fail("unsupported `has` form in test: " + text_of(src_, kids[b]).substr(0, 40));
+      }
+      const auto k = inst_has(kids[b], kids[at + 1]);
+      if (!k) {
+        fail("`has` in a test needs a DUT instance on its left: " + text_of(src_, kids[b]).substr(0, 40));
+      }
+      return boolean(b_.getInt1(*k));
+    }
     Val               l  = eval_kids(kids, b, at);
     Val               r  = eval_kids(kids, at + 1, e);
     if (loosest == 0) {
@@ -2647,9 +2842,14 @@ private:
         }
         if (!in.dut->undefined_words.empty()) {
           // an edge kernel flagged an undefined access: let the runtime report the site (one cold call, off the hot path)
-          Value* any = c64(0);
-          for (const auto w : in.dut->undefined_words) {
-            any = b_.CreateOr(any, b_.CreateLoad(m_.i64_, word_ptr(in, w)));
+          Value* any = nullptr;
+          if (in.dut->undefined_any_word >= 0) {
+            any = b_.CreateLoad(m_.i64_, word_ptr(in, static_cast<size_t>(in.dut->undefined_any_word)));
+          } else {
+            any = c64(0);
+            for (const auto w : in.dut->undefined_words) {
+              any = b_.CreateOr(any, b_.CreateLoad(m_.i64_, word_ptr(in, w)));
+            }
           }
           auto* hit  = BasicBlock::Create(m_.ctx(), "undef.hit", fn_);
           auto* cont = BasicBlock::Create(m_.ctx(), "undef.cont", fn_);
@@ -2691,51 +2891,43 @@ private:
   }
 
   void if_stmt(TSNode n) {
-    struct Arm {
-      TSNode cond{};
-      TSNode scope{};
-      bool   has_cond = false;
-    };
-    std::vector<Arm> arms;
-    TSNode           pend{};
-    bool             have_pend = false;
-    for (TSNode c : ts_node_named_children(n)) {
-      if (ntype(c) == "scope_statement") {
-        arms.push_back({have_pend ? pend : TSNode{}, c, have_pend});
-        have_pend = false;
-      } else {
-        pend      = c;
-        have_pend = true;
-      }
-    }
-    if (arms.empty() || !arms.front().has_cond) {
+    const auto arms = if_arms(n);
+    if (arms.empty() || ts_node_is_null(arms.front().first)) {
       fail("unsupported if form in test");
     }
     auto* done = BasicBlock::Create(m_.ctx(), "if.end", fn_);
     ++depth_;
-    for (size_t i = 0; i < arms.size(); ++i) {
+    bool open = true;  // the insertion block still falls through to `done` (no arm taken yet)
+    for (const auto& [cond, scope] : arms) {
+      if (is_dead(scope)) {
+        continue;  // a compile-time condition rules this arm out (`inst has "x"` false, or an earlier arm always taken)
+      }
+      const bool always = ts_node_is_null(cond) || is_dead(cond);  // `else`, or a condition decided true
       BasicBlock* next = nullptr;
-      if (arms[i].has_cond) {
-        Value* c    = to_i1(eval(arms[i].cond));
+      if (!always) {
+        Value* c    = to_i1(eval(cond));
         auto*  then = BasicBlock::Create(m_.ctx(), "if.then", fn_);
         next        = BasicBlock::Create(m_.ctx(), "if.else", fn_);
         b_.CreateCondBr(c, then, next);
         b_.SetInsertPoint(then);
       }
-      for (TSNode c : ts_node_named_children(arms[i].scope)) {
+      for (TSNode c : ts_node_named_children(scope)) {
         stmt(c);
       }
       b_.CreateBr(done);
-      if (next != nullptr) {
-        b_.SetInsertPoint(next);
+      if (next == nullptr) {
+        open = false;
+        break;
       }
+      b_.SetInsertPoint(next);
     }
-    if (arms.back().has_cond) {
-      b_.CreateBr(done);  // no else: fall out
+    if (open) {
+      b_.CreateBr(done);  // no arm matched: fall out
     }
     --depth_;
     b_.SetInsertPoint(done);
   }
+
 
   void spill_frame() {
     Value* frame = b_.CreateLoad(m_.ptr_, rt_word(prp_tb::kRtFrame));
@@ -2885,6 +3077,9 @@ private:
         return false;
       }
       if (ntype(kids[i]) == "binary_compare_op") {
+        if (text_of(src_, kids[i]) == "has") {
+          return false;  // `inst has "x"` is a compile-time Bool, not two operand values to print
+        }
         ++ncmp;
         at = i;
       }
@@ -2969,6 +3164,7 @@ private:
   std::map<std::string, llvm::AllocaInst*> locals_;
   std::map<std::string, unsigned>      local_w_;  // each local's width in bits (signed, sign bit included)
   std::set<std::string>                declared_;
+  std::set<const prpparse::Ast*>       dead_;  // `if` arms (and decided conditions) a compile-time `has` rules out
   std::map<std::string, Array_info>    arrays_;  // test-local positional tables
   std::vector<Assign>                  assigns_;
   std::vector<Assert_site>             sites_;

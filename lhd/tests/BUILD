@@ -287,6 +287,15 @@ sh_test(
     data = ["//lhd"],
 )
 
+# `inst has "port"` in a test block is a compile-time constant: one testbench drives a Pyrope DUT with an extra
+# port, one without it, and a Verilog lg: library without it; the arm reading the port exists only where it does.
+sh_test(
+    name = "lhd_sim_has_port_test",
+    size = "large",
+    srcs = ["lhd_sim_has_port_test.sh"],
+    data = ["//lhd"],
+)
+
 # Two imported units (and the testbench itself) that each define `pub comb top`:
 # the sim driver must bind every import to its own unit's class, not collapse
 # them onto the shared entity name and compare a module with itself.
