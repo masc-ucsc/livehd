@@ -135,14 +135,22 @@ fi
 
 rc=0
 # build_one <label> <root> <src> <olean>: the module name is the source path
-# relative to <root>.
+# relative to <root>. A `sorry` is only a warning to lean; here it fails the module like an error
+# (its controls: pass/lean/specialization/tests/axiom_gate_controls.sh).
 build_one() {
   mkdir -p "$(dirname "$4")"
   printf '  %-38s ' "$1"
   t0=$(date +%s%N)
   if out=$(taskset -c 0-3 nice -n 19 ionice -c3 lean -R "$2" -o "$4" "$3" 2>&1); then
-    t1=$(date +%s%N); printf 'ok   %5s ms\n' "$(( (t1-t0)/1000000 ))"
-    [ -n "$out" ] && echo "$out" | sed 's/^/      /'
+    t1=$(date +%s%N)
+    if grep -qE "declaration uses ['\`]sorry['\`]" <<< "$out"; then
+      printf 'FAIL %5s ms (declaration uses sorry)\n' "$(( (t1-t0)/1000000 ))"
+      grep -E "declaration uses ['\`]sorry['\`]" <<< "$out" | head -25 | sed 's/^/      /'
+      rc=1
+    else
+      printf 'ok   %5s ms\n' "$(( (t1-t0)/1000000 ))"
+      [ -n "$out" ] && echo "$out" | sed 's/^/      /'
+    fi
   else
     t1=$(date +%s%N); printf 'FAIL %5s ms\n' "$(( (t1-t0)/1000000 ))"
     echo "$out" | head -25 | sed 's/^/      /'

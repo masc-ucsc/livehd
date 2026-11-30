@@ -6,6 +6,11 @@
 # refuses `sorryAx`, a user axiom and a `_native` axiom (the native variant
 # admitting only the last). Needs the gate's olean: run
 # `formal/lean/.build-proj.sh Projection/AxiomGate` first.
+#
+# Then the build's own `sorry` check: lean only warns on a `sorry`, and .build-proj.sh's build_one
+# fails the module on that warning (prints FAIL, sets rc=1). The control runs build_one itself,
+# read from .build-proj.sh, on a module with a `sorry` (must FAIL) and on the same module proved
+# (must pass), in a temporary folder.
 set -euo pipefail
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../.." && pwd)"
 cd "$R/formal/lean"
@@ -18,4 +23,22 @@ out=$(LEAN_PATH="$PWD/.olean-dev" lean "$R/pass/lean/specialization/tests/axiom_
 # The only permitted diagnostics are the two `sorry` declarations the controls need.
 extra=$(echo "$out" | grep -v 'declaration uses `sorry`' | grep -v '^$' || true)
 if [ -n "$extra" ]; then echo "$extra"; echo "axiom_gate_controls: FAIL (unexpected output)"; exit 1; fi
-echo "axiom_gate_controls: PASS (7 controls)"
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/axiom_gate_controls.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+fn=$(sed -n '/^build_one() {$/,/^}$/p' .build-proj.sh)
+[ -n "$fn" ] || { echo "axiom_gate_controls: FAIL (no build_one in .build-proj.sh)"; exit 1; }
+eval "$fn"
+printf 'theorem sorryControl : (2 : Nat) = 2 := sorry\n' > "$tmp/SorryControl.lean"
+printf 'theorem sorryControl : (2 : Nat) = 2 := rfl\n' > "$tmp/ProvedControl.lean"
+rc=0
+build_one SorryControl "$tmp" "$tmp/SorryControl.lean" "$tmp/o/SorryControl.olean" > "$tmp/sorry.out" || true
+if [ "$rc" != 1 ] || ! grep -q ' FAIL .*(declaration uses sorry)' "$tmp/sorry.out"; then
+  cat "$tmp/sorry.out"; echo "axiom_gate_controls: FAIL (build_one passed a module with a sorry)"; exit 1
+fi
+rc=0
+build_one ProvedControl "$tmp" "$tmp/ProvedControl.lean" "$tmp/o/ProvedControl.olean" > "$tmp/proved.out" || true
+if [ "$rc" != 0 ] || ! grep -q ' ok ' "$tmp/proved.out"; then
+  cat "$tmp/proved.out"; echo "axiom_gate_controls: FAIL (build_one failed a module with no sorry)"; exit 1
+fi
+echo "axiom_gate_controls: PASS (7 controls; build_one fails a module with a sorry and passes it proved)"
