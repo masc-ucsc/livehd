@@ -92,9 +92,12 @@ partial def traceLoop {σ : Type} (D : DesignCert) (sim : TraceSim σ) (edges : 
     IO.println s!"STEP {k} {" ".intercalate (outs.toList.map (fun o => toString (bv_uint o)))}"
     traceLoop D sim edges tab saveAt start stop compactK (k + 1) s' compactions
 
-/-- `cert_trace`'s loop, for a route compiled for `D` (named `route` in messages). -/
-def traceRun {σ : Type} (route : String) (D : DesignCert) (sim : TraceSim σ) (args : List String) :
-    IO UInt32 := do
+/-- `cert_trace`'s loop, for a route compiled for `D` (named `route` in messages). The compaction
+period is `knobs.compact` (`none`: automatic, `some 0`: off, `some K`: every `K` cycles); a
+`compact:<K>` argument sets it, read by `Knobs.apply?`. The other knobs are the caller's
+(`EngineSelector` reads them). -/
+def traceRun {σ : Type} (route : String) (D : DesignCert) (sim : TraceSim σ) (args : List String)
+    (knobs : Knobs := {}) : IO UInt32 := do
   match args with
   | cyc :: stimPath :: rest =>
     let some cycles := cyc.toNat? | IO.eprintln s!"cycles {repr cyc} is not a number"; return 2
@@ -103,8 +106,10 @@ def traceRun {σ : Type} (route : String) (D : DesignCert) (sim : TraceSim σ) (
     let mut ckptIn : Option String := none
     let mut ckptAt : Array (Nat × String) := #[]
     let mut ckptOut : Option String := none
-    let mut compactK : Nat := 0
-    let mut compactAuto := true
+    let mut knobs := knobs
+    if knobs.compact.getD 0 > 0 && sim.compact.isNone then
+      IO.eprintln s!"compact: route {route} has no compaction"
+      return 2
     let mut sched := false
     for opt in rest do
       if opt.startsWith "edges:file:" then
@@ -114,13 +119,14 @@ def traceRun {σ : Type} (route : String) (D : DesignCert) (sim : TraceSim σ) (
       else if opt.startsWith "ckpt-out:" then
         ckptOut := some (opt.replace "ckpt-out:" "")
       else if opt.startsWith "compact:" then
-        match (opt.replace "compact:" "").toNat? with
-        | some k =>
-          if k > 0 && sim.compact.isNone then
+        match knobs.apply? opt with
+        | some (.ok k) =>
+          if k.compact.getD 0 > 0 && sim.compact.isNone then
             IO.eprintln s!"compact: route {route} has no compaction"
             return 2
-          compactK := k; compactAuto := false
-        | none => do IO.eprintln s!"compact: {repr opt} is not a number of cycles"; return 2
+          knobs := k
+        | some (.error e) => do IO.eprintln e; return 2
+        | none => do IO.eprintln s!"unknown option {opt}"; return 2
       else if opt.startsWith "ckpt-at:" then
         match (opt.replace "ckpt-at:" "").splitOn ":" with
         | k :: p@(_ :: _) =>
@@ -142,6 +148,8 @@ def traceRun {σ : Type} (route : String) (D : DesignCert) (sim : TraceSim σ) (
       | .ok e => pure e
       | .error e => do IO.eprintln s!"edges: {e}"; return 2
     let tab := StimTab.of D st
+    let compactAuto := knobs.compact.isNone
+    let mut compactK : Nat := knobs.compact.getD 0
     if compactAuto && sim.compact.isSome then
       match autoCompact D cycles with
       | some (.ok k) => compactK := k

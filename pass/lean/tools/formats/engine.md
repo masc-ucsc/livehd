@@ -145,7 +145,7 @@ Each knob has a word that the drivers take on their command line.
 | `irStaged` | `true` | `ir:raw` (`false`) | ir runs the staged step (`Staged.step`), or `Direct.directStepRaw` |
 | `fpShare` | `true` | `share:off` (`false`) | fp shares the residual's list tails (`Projection.ShareTails`) |
 | `fpLoopFull` | `false` | `loop:full` (`true`) | fp's earlier step on runtime states (`fpStep`), which converts the whole state every step |
-| `compact` | `none` | `compact:K` (`some K`; `compact:0` is off) | a compaction period for the program's own policy; `EngineSelector` does not read it, and `cert_run` and `cert_trace` parse `compact:` themselves |
+| `compact` | `none` | `compact:K` (`some K`; `compact:0` is off) | the compaction period of a run: `none` is automatic (every `autoCompactK` cycles when the run and the certificate allow), `some 0` off, `some K` every `K` cycles; `EngineSelector` does not read it, the loops do: `traceRun` (`cert_trace`, the TV and legacy drivers) and `cert_run` |
 | `moore` | `true` | `moore:off` (`false`) | whether a closed loop takes one evaluation of the outputs per cycle on a Moore design; `EngineSelector` does not read it, `cert_run` does |
 
 - `Knobs.apply? k opt` applies one option. It gives `none` when `opt` is not a knob word,
@@ -516,8 +516,10 @@ An open loop knows every cycle's inputs in advance: a stimulus.
 - `TraceSim.ofEngine D E autoCompact atStart` makes one from an engine.
 - `traceLoop` is the loop: one recursive function, the state as its argument, one `STEP` line per
   cycle.
-- `traceRun route D sim args` is `cert_trace`'s whole program after the certificate: it reads the
-  arguments, the stimulus, the edges and the checkpoints, compacts, and runs `traceLoop`.
+- `traceRun route D sim args knobs` is `cert_trace`'s whole program after the certificate: it reads
+  the arguments, the stimulus, the edges and the checkpoints, compacts with the period
+  `knobs.compact` (a `compact:<K>` argument sets it; `knobs` defaults to `{}`, automatic), and runs
+  `traceLoop`.
 - `traceMain route D step args` is the same for a step on `RuntimeState` (translation validation's
   per-design drivers).
 

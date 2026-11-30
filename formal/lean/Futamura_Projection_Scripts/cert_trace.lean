@@ -142,7 +142,7 @@ def main (args : List String) : IO UInt32 := do
         if optStats then
           for n in sel.notes do IO.eprintln n
         return none
-      traceRun knobs.route.name D (TraceSim.ofEngine D sel.engine sel.autoCompact atStart) targs
+      traceRun knobs.route.name D (TraceSim.ofEngine D sel.engine sel.autoCompact atStart) targs knobs
     | .error e =>
       -- the route refuses the design: ir reports it at the first cycle (a run of 0 cycles still
       -- writes the checkpoints due at its start), vc and the others at once
@@ -160,7 +160,7 @@ def main (args : List String) : IO UInt32 := do
         | _ =>
           IO.eprintln e.message
           return some 1
-      traceRun knobs.route.name D (TraceSim.ofEngine D (refEngine D) true atStart) targs
+      traceRun knobs.route.name D (TraceSim.ofEngine D (refEngine D) true atStart) targs knobs
   | _ =>
     IO.eprintln usage
     return 2

@@ -107,11 +107,14 @@ structure Opts where
   lockstep : Option Route := none
   ckptAt   : Array (Nat × String) := #[]
   ckptOut  : Option String := none
+  /-- the compaction period the loop uses: `knobs.compact` (set by `compact:<K>`), or, when that is
+  `none`, `autoCompactK` when the run and design allow; set before the run -/
   compact  : Nat := 0
-  /-- no `compact:` option: compact every `autoCompactK` cycles when the run and design allow -/
+  /-- `knobs.compact` is `none`: the period above is automatic -/
   compactAuto : Bool := true
-  /-- the route and its knobs (`route:`, `opt:off`, `inc:`, `mem:`, `share:`, `loop:full`, `ir:raw`),
-  read by `Knobs.apply?` as `cert_trace` reads them; the default route is `ir` -/
+  /-- the route and its knobs (`route:`, `opt:off`, `inc:`, `mem:`, `share:`, `loop:full`, `ir:raw`,
+  `moore:off`, `compact:`), read by `Knobs.apply?` as `cert_trace` reads them; the default route
+  is `ir` -/
   knobs    : Knobs := { route := .ir }
 
 def parseOpts (args : List String) : Except String Opts := do
@@ -149,9 +152,9 @@ def parseOpts (args : List String) : Except String Opts := do
       | _ => throw s!"ckpt-at expects <cycle>:<file>, got {a}"
     else if a.startsWith "ckpt-out:" then o := { o with ckptOut := some (drop "ckpt-out:") }
     else if a.startsWith "compact:" then
-      match (drop "compact:").toNat? with
-      | some n => o := { o with compact := n, compactAuto := false }
-      | none => throw s!"bad {a}"
+      match o.knobs.apply? a with
+      | some (.ok k) => o := { o with knobs := k }
+      | _ => throw s!"bad {a}"
     else if ["route:", "opt:", "inc:", "mem:", "share:", "loop:", "ir:", "moore:"].any (fun (p : String) => a.startsWith p) then
       match o.knobs.apply? a with
       | some (.ok k) => o := { o with knobs := k }
@@ -398,10 +401,12 @@ def runFrom {σ : Type} (o : Opts) (D : DesignCert) (io : IoMeta) (bind : Bind) 
   if let some m := ckptAtOutside o.ckptAt c0 o.max then
     IO.eprintln m; return 2
   let ctx := { Ctx.mk' D bind stim edges (c0 + o.max) with moore }
-  -- automatic compaction: on a run that may reach it, for a design with memories whose
-  -- certificate meets `compacted_outputs`' hypotheses
+  -- compaction: `knobs.compact` (`compact:<K>`), or automatic when it is `none`: on a run that
+  -- may reach it, for a design with memories whose certificate meets `compacted_outputs`' hypotheses
   let mut o := o
-  if o.compactAuto then
+  if let some k := o.knobs.compact then
+    o := { o with compact := k, compactAuto := false }
+  else
     match autoCompact D o.max with
     | some (.ok k) => o := { o with compact := k }
     | some (.error why) => say s!"automatic compaction off: {why}"

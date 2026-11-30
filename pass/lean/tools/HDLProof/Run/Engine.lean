@@ -59,7 +59,7 @@ before maps onto a knob, and every combination they could run is still built:
 | `share:off` | `fpShare := false`                          | cert_run, dcert2_memroute         |
 | `loop:full` | `fpLoopFull := true` (convert every step)   | cert_run, dcert2_memroute         |
 | `ir:raw`    | `irStaged := false` (`directStepRaw`)       | cert_run (the judge's step)       |
-| `compact:K` | `compact := some K` (`0`: off)              | cert_run, cert_trace              |
+| `compact:K` | `compact := some K` (`0`: off)              | cert_run, cert_trace, TV, legacy  |
 | `moore:off` | `moore := false` (a closed loop's Mealy check on every design) | cert_run (closed loop only) |
 
 The engines and what proves them:
