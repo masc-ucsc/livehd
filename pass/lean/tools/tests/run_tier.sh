@@ -3,8 +3,13 @@
 #
 #   quick  every commit (about 30 min): .build-proj.sh (every module, DirectTests' guards, the DCERT4
 #          codec's and admission's guards (CertIOChecks), the axiom gate, the format theorems' gate
-#          lines), a check that .olean-dev is a build of these sources (check_fresh.sh), the axiom
-#          gate's own controls, the Lean-only checks (image_check: program images; engine_examples: every engine
+#          lines, the @[csimp] theorems' gate lines; a module whose build says `declaration uses
+#          sorry` fails), a check that .olean-dev is a build of these sources (check_fresh.sh), the
+#          axiom gate's own controls and the build's sorry check's (axiom_gate_controls.sh), every
+#          @[csimp] theorem gated (csimp_gate_check.sh: Lean reads each @[csimp] theorem of the
+#          built library and fails when one has no #audit_axioms line in a built module, after its
+#          negative control, a fixture whose ungated theorems it must report), the Lean-only checks
+#          (image_check: program images; engine_examples: every engine
 #          on lgraph-sim's in-Lean examples, each example's run covered, and the ir route's refusal
 #          of the malformed ones; engine_example: formats/engine.md's worked example on every route
 #          and mode, its known trace and checkpoint, and the document's listing of it), the
@@ -137,6 +142,7 @@ fi
 # every test below runs on formal/lean/.olean-dev: it must be a build of these sources
 run_test fresh_build - bash "$SCRIPT_DIR/check_fresh.sh" "$ROOT"
 run_test axiom_gate_controls '^axiom_gate_controls: PASS' bash "$ROOT/pass/lean/specialization/tests/axiom_gate_controls.sh"
+run_test csimp_gate '^PASS csimp_gate: ' bash "$SCRIPT_DIR/csimp_gate_check.sh" "$OUT/csimp_gate"
 for c in native_symbolic fp_symbolic mem_addr_check getmask_fast_check wide_fast_check legacy_fast_check \
          residual_opt_check residual_inc_check stim_tab_check ckpt_check image_check; do
   run_test "$c" '^PASS' lean_check "$c"
