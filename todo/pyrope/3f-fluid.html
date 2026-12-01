@@ -2182,6 +2182,13 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
 </ul>
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>S5r/S8/S9b — more fluid conversions (2026-12-01).</strong> lhdsuite 6b7b326 (livehd ca8ff3b93 + 026cf469c for the compiler fixes they needed):
+  S5 IntToFP and FPToFP as <code>pipe[latency]</code> with comb bodies called under the request valid (IntToFPUnit, FPU; EnabledPipe.prp deleted;
+  FPExeUnit on empty registers in 60ded9c); S8 BoomFrontend's ElasticReg correction queue and rocket/pyrope2 TLBuffer's two Queues as fluid stages
+  (ElasticReg.prp, ChannelQueue.prp deleted; TLBuffer ready is 0 during reset); S9 minion trans-ROM and SH/SW clock gates follow each unit's token.
+  Checksums unchanged, sim speed unchanged. Skipped: boom FetchQueue (1-entry, same-cycle ready + bypass), BranchQueue/BranchKillable queues
+  (per-entry kill), deep queues (FetchBuffer, FTQ, STQ, LSU, MSHR), rocket ShiftQueue (5 entries + bypass), state-machine clock gates.
+  Open: a generic <code>pipe</code> whose body reassigns a typed <code>mut</code> from an if-expression gets latency 0.</li>
 <li><strong>S12 pyrope2 — fpu/pyrope2, the clean fluid FPU (2026-11-29, uncommitted).</strong>
   <ul>
   <li>Tree. 7 files, 865 lines (generated <code>fpu/pyrope</code>: 52 files, 2851). Same <code>fpu</code> ports as
