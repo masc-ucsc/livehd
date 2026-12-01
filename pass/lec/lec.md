@@ -213,10 +213,27 @@ information.
   flops pair by instance name whatever their implementation (a Verilog
   `fflop_pipe` against its Pyrope fluid body becomes structurally identical, no
   solver call). A candidate that fails the proof stays an instance, with an
-  `fflop-not-collapsed` warning naming the verdict. Latch or negedge
-  implementations (`stage_latch_retry`, `stage_flop_retry`) are equivalent
-  only under an input-timing assumption LEC does not model yet, so they stay
-  instances. `pass.semdiff.fflop` and `lhd pass fflop` use the same check.
+  `fflop-not-collapsed` warning naming the verdict. A negedge implementation
+  (`ware/fluid/stage_flop_retry.v`: negedge q, posedge valid/shadow) is
+  equivalent to fflop.v only when the inputs it samples at the fall change right
+  after the posedge, so it is checked per instance: every def input that
+  reaches a negedge flop combinationally (the retry stage: qRetry, into
+  q_enable) must come from a posedge flop, an Fflop cell, a constant, the reset
+  net (assumed synchronous), or another instance's output whose driver inside
+  that instance is such a pin (a neighbour stage's `dinRetry = shadowValid |
+  reset`); inputs that feed only posedge state may come from anywhere. The
+  check then wraps both sides in posedge registers on every fluid input and
+  output and retimes the candidate's negedge flops to posedge (a flop whose
+  controls read only posedge state becomes its expression; any other holds the
+  value of the next fall, its controls reading each posedge register's next
+  value), so the ordinary engines prove it. Latch builds (`stage_latch_retry`,
+  `stage_flop_retry` without `FLOP_RETRY_USE_FLOPS`) stay instances, with the
+  reason. In `lhd lec` an instance is collapsed only when its key (graph
+  entity / cell name) is a verified fluid flop on BOTH sides (info
+  `fflop-one-sided` lists the others): a fluid flop collapsed on one side would
+  compare fflop.v's timing against the other side's real implementation (a
+  negedge stage, or a netlist body of mapped cells the check cannot see into).
+  `pass.semdiff.fflop` and `lhd pass fflop` use the same check.
 - **Valid-qualified fluid-flop state** (`formal.lec.valid_qualified`, default
   true since 2026-12-01 (owner); `false` restores full payload equality only.
   The weaker relation can also LOSE a proof (an output that reads a payload while
@@ -224,10 +241,9 @@ information.
   qualified run that ends below an unbounded proof (and is not refuted) is
   re-solved once with full equality and the better verdict is kept (detail
   `full payload equality (the valid-qualified relation was not inductive)`);
-  single-step inductive miter). Fluid flops are recognized by name for now (the
-  `Fflop` cell of a `fflop`/`___fstage_*`/`___fflop_*` instance); recognizing
-  fflop.v-behaviour retry stages structurally (inline flops, latch pairs,
-  negedge) is the next step (todo 3f-fluid). A fluid flop's payload is don't-care
+  single-step inductive miter). Fluid flops are the verified ones above;
+  recognizing flattened fluid flops structurally (inline flops of a netlist that
+  kept no instance) is still open (todo 3f-fluid). A fluid flop's payload is don't-care
   while its valid is clear (owner ruling 2026-11-30, `fflop.v`), so two
   correct implementations may load different garbage there and full equality
   of the payload cut is not inductive (lhdsuite fpu: Verilog `stage` dins are

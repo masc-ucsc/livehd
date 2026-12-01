@@ -149,13 +149,19 @@ Retiming); a design that needs the split writes explicit stage registers in the 
 3057 ps, explicit stages 543 / 1863 ps; the opt-in <code>synth.flatten=true</code> + <code>pass.abc.flow</code> with
 <code>dretime</code> moves no flop (the flops are region boundaries and the 2opt-freq E ruling keeps <code>dretime</code> out
 of the built-in flows). Also under J: automatic credit buffering for a <code>pipe</code> in a fluid path (R7 option C).</li>
-<li><strong>Structural fluid-flop recognition.</strong> Owner 2026-12-01: names are enough for now. <code>Fflop</code> cells
-come from instances of fluid-flop modules recognized by name (<code>fflop</code>, <code>___fstage_*</code>,
-<code>___fflop_*</code>, graph/fflop.hpp), and <code>formal.lec.valid_qualified</code> (on by default since 2026-12-01) and
-<code>pass.semdiff.fflop</code> hide the fluid logic of those. Scope when it is done (owner answer (a)): only stages with
-fflop.v's behaviour (a main entry and one more FIFO entry, each with a valid, registered retry), in any form: inline
-flops, the latch pair of <code>stage_latch_retry</code>, the negedge <code>stage_flop_retry</code>. One-entry buffers with a
-combinational ready (Chisel <code>Queue(1, pipe=true)</code>, <code>ElasticReg</code>) are not fluid flops.</li>
+<li><strong>Fluid-flop recognition, what is left.</strong> Done (livehd 635d80657 + this change): an instance whose def
+is a fluid-flop family or is named "fluid" becomes an <code>Fflop</code> cell only after <code>lhd lec</code> proves the def
+equivalent to fflop.v (pass/lec/fflop_verify); the negedge <code>stage_flop_retry</code> is proven per instance when every
+input it samples at the fall comes from a posedge flop or a fluid flop (owner 2026-12-01), with registered I/O and its
+negedge flops retimed; <code>lhd lec</code> collapses an instance only when both sides verify it. Post-synthesis: a
+flattened Pyrope fluid netlist keeps <code>t1_s.q[i]</code>/<code>.shadowq[i]</code>/<code>.shadowValid</code>/<code>.priv_qValidla2</code>
+and proves against the RTL in 0.1 s; a hierarchical netlist proves against its own RTL. Left: (1) the latch build of
+<code>stage_latch_retry</code>/<code>stage_flop_retry</code> (latch windows need the same retiming per phase); (2) a netlist
+whose stage body is mapped cells (state inside <code>DFFx1</code> instances, negedge as an inverted clock) is not
+verifiable, so a netlist of a negedge stage against an fflop.v RTL is refuted on the half-cycle output timing;
+(3) grouping flattened flops of a netlist that kept no instance (names <code>&lt;inst&gt;.q</code> etc.) back into a fluid
+flop. Scope (owner answer (a)): only stages with fflop.v's behaviour; one-entry buffers with a combinational ready
+(Chisel <code>Queue(1, pipe=true)</code>, <code>ElasticReg</code>) are not fluid flops.</li>
 </ul>
 <h3>Documented, not implemented yet</h3>
 <p>Each is a row of docs <code>15-tbd.md</code> and a TBD mark where it is described.</p>

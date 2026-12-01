@@ -14,7 +14,9 @@
 #include "cell.hpp"
 #include "diag.hpp"
 #include "hhds/attrs/name.hpp"
+#include "attr_carry.hpp"
 #include "hlop/dlop.hpp"
+#include "inline_sub.hpp"
 #include "node_util.hpp"
 
 namespace livehd::fflop {
@@ -299,11 +301,159 @@ Cell_outs make_cell(hhds::Graph& g, const Def_ports& d, const std::function<hhds
 // collapse_instances, plain (`verify` null: the name families, flop bodies) or
 // checked (also "fluid" in the def or instance name, latch bodies, and the def
 // must pass `verify`).
-int collapse_impl(hhds::Graph& g, const Verifier* verify) {
+// The inputs of `io`'s body whose value reaches a negedge flop or a latch
+// combinationally (through no posedge flop): the inputs a latch / negedge stage
+// samples away from the posedge.
+absl::flat_hash_set<hhds::Port_id> phase_read_inputs(hhds::GraphIO& io) {
+  absl::flat_hash_set<hhds::Port_id> out;
+  auto                               body = io.get_graph();
+  if (!body) {
+    return out;
+  }
+  const auto clock_pid = Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin");
+  for (const auto& decl : io.get_input_pin_decls()) {
+    auto                                   in = body->get_input_pin(decl.name);
+    std::vector<hhds::Pin_class>           work;
+    absl::flat_hash_set<hhds::Class_index> seen;
+    bool                                   hit = false;
+    for (const auto& e : in.out_edges()) {
+      work.push_back(e.sink);
+    }
+    while (!work.empty() && !hit) {
+      auto s = work.back();
+      work.pop_back();
+      if (gu::is_graph_output_pin(s)) {
+        continue;
+      }
+      auto       n  = s.get_master_node();
+      const auto op = gu::type_op_of(n);
+      if (op == Ntype_op::Flop) {
+        hit = s.get_port_id() != clock_pid && gu::get_driver_of_sink_name(n, "posclk").is_known_false();
+        continue;
+      }
+      if (op == Ntype_op::Latch || op == Ntype_op::Sub || op == Ntype_op::Memory) {
+        hit = true;
+        continue;
+      }
+      if (!seen.insert(n.get_class_index()).second) {
+        continue;
+      }
+      for (const auto& e : n.out_edges()) {
+        work.push_back(e.sink);
+      }
+    }
+    if (hit) {
+      out.insert(decl.port_id);
+    }
+  }
+  return out;
+}
+
+// Whether pin `p` changes only right after the posedge: a constant, the reset
+// net (assumed synchronous), a posedge flop, an Fflop cell, logic over such
+// pins, or an instance output whose driver inside the instance's body is such a
+// pin (a body input continues at the instance's driver of that port). A graph
+// input, a negedge flop, a latch or a memory is not.
+struct Stable_walk {
+  absl::flat_hash_set<hhds::Class_index>       reset_pins;  // top-level reset nets
+  absl::flat_hash_map<hhds::Class_index, bool> memo;        // top-level pins only
+  int                                          budget = 50000;
+
+  bool pin(const hhds::Pin_class& p, std::vector<hhds::Node_class>& stack) {
+    if (--budget < 0) {
+      return false;
+    }
+    if (p.is_invalid() || p.is_const()) {
+      return true;
+    }
+    const bool top = stack.empty();
+    if (top) {
+      if (reset_pins.contains(p.get_class_index())) {
+        return true;
+      }
+      if (auto it = memo.find(p.get_class_index()); it != memo.end()) {
+        return it->second;
+      }
+    }
+    bool ok = false;
+    if (gu::is_graph_input_pin(p)) {
+      if (!top) {
+        auto inst = stack.back();
+        stack.pop_back();
+        ok = true;
+        for (auto s : inst.inp_sorted_pins()) {
+          if (s.get_port_id() == p.get_port_id()) {
+            ok = pin(s.get_driver_pin(), stack);
+          }
+        }
+        stack.push_back(inst);
+      }
+    } else {
+      auto       n  = p.get_master_node();
+      const auto op = gu::type_op_of(n);
+      if (op == Ntype_op::Flop) {
+        ok = !gu::get_driver_of_sink_name(n, "posclk").is_known_false();
+      } else if (op == Ntype_op::Fflop) {
+        ok = true;
+      } else if (op == Ntype_op::Sub) {
+        auto io   = n.get_subnode_io();
+        auto body = io ? io->get_graph() : nullptr;
+        if (body && stack.size() < 4) {
+          for (const auto& decl : io->get_output_pin_decls()) {
+            if (decl.port_id == p.get_port_id()) {
+              stack.push_back(n);
+              ok = pin(body->get_output_pin(decl.name).get_driver_pin(), stack);
+              stack.pop_back();
+            }
+          }
+        }
+      } else if (op != Ntype_op::Latch && op != Ntype_op::Memory) {
+        ok = true;
+        for (auto sink : n.inp_sorted_pins()) {
+          for (const auto& drv : sink.get_driver_pins()) {
+            ok = ok && pin(drv, stack);
+          }
+        }
+      }
+    }
+    if (top) {
+      memo[p.get_class_index()] = ok;
+    }
+    return ok;
+  }
+};
+
+// Instance `inst` of a latch / negedge stage gets every input it samples away
+// from the posedge from a posedge-stable source (see Stable_walk), which is what
+// its registered-io behaviour check assumes.
+bool posedge_sourced(const hhds::Node_class& inst, const Def_ports& d, Stable_walk& walk) {
+  auto io = inst.get_subnode_io();
+  if (!io) {
+    return false;
+  }
+  const auto reads = phase_read_inputs(*io);
+  for (auto sink : inst.inp_sorted_pins()) {
+    const auto pid = sink.get_port_id();
+    if (pid == d.reset || pid == d.clk || !reads.contains(pid)) {
+      continue;
+    }
+    std::vector<hhds::Node_class> stack;
+    if (!walk.pin(sink.get_driver_pin(), stack)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+int collapse_impl(hhds::Graph& g, const Verifier* verify, const std::function<bool(const std::string&)>* keep = nullptr,
+                  bool warn = true) {
   absl::flat_hash_map<hhds::Gid, std::optional<Def_ports>> cache;
   absl::flat_hash_map<hhds::Gid, Def_ports>                fresh_ports;  // ports of every candidate def, verified or not
   absl::flat_hash_map<hhds::Gid, std::pair<std::string, std::string>> refused;   // def -> (name, why)
   absl::flat_hash_set<hhds::Gid>                                      accepted;  // refused with clear honored, accepted with it tied off
+  absl::flat_hash_set<hhds::Gid>                                      phase_defs;  // latch / negedge bodies: checked per instance
+  std::vector<std::pair<hhds::Node_class, Def_ports>>                 phase_pending;
+  std::vector<std::pair<std::string, std::string>>                    phase_refused;  // instance -> why
   std::vector<std::pair<hhds::Node_class, Def_ports>>      todo;  // by value: the cache rehashes
   for (auto n : g.body().nodes()) {
     if (gu::type_op_of(n) != Ntype_op::Sub) {
@@ -326,19 +476,30 @@ int collapse_impl(hhds::Graph& g, const Verifier* verify) {
       if (ports) {
         fresh_ports.emplace(io->get_gid(), *it->second);
       }
-      if (ports && verify != nullptr && !(*verify)(*io, *it->second, &why)) {
+      const bool phase = ports && verify != nullptr && has_phase_state(*io);
+      if (phase) {
+        // A latch / negedge retry stage: checked per instance below, with its
+        // inputs and outputs registered, when its inputs come from posedge flops.
+        phase_defs.insert(io->get_gid());
+        it->second.reset();
+        why = "a latch or negedge body is a fluid flop only when its inputs come from posedge flops or fluid flops";
+      } else if (ports && verify != nullptr && !(*verify)(*io, *it->second, &why)) {
         it->second.reset();
       }
       // A Pyrope/Verilog fluid-flop family always says why it stays an instance;
       // a module that is only NAMED fluid says so when its ports were a fluid
       // flop's but its behaviour was not (a plain fluid lambda stays silent).
       const bool strong = family == "fflop" || family == "fstage" || family == "pfflop";
-      if (!it->second && (strong || ports)) {
+      if (!it->second && (strong || ports) && !phase_defs.contains(io->get_gid())) {
         refused.emplace(io->get_gid(), std::pair{std::string{io->get_name()}, why});  // reported below unless an instance is accepted
       }
     }
     if (it->second) {
       todo.emplace_back(n, *it->second);
+    } else if (verify != nullptr && phase_defs.contains(io->get_gid())) {
+      auto d          = fresh_ports.at(io->get_gid());
+      d.registered_io = true;
+      phase_pending.emplace_back(n, d);
     } else if (verify != nullptr && fresh_ports.contains(io->get_gid())) {
       // A def that ignores its clear port (a constant-specialized copy of an
       // instance that ties clear off, `fflop__k<hash>`) is a fluid flop with clear
@@ -362,13 +523,54 @@ int collapse_impl(hhds::Graph& g, const Verifier* verify) {
       }
     }
   }
+  // Latch / negedge stages, per instance: checked against fflop.v with
+  // registered inputs and outputs once every input the stage samples away from
+  // the posedge is posedge-stable.
+  if (!phase_pending.empty()) {
+    Stable_walk walk;
+    for (const auto& [inst, d] : phase_pending) {
+      for (auto sink : inst.inp_sorted_pins()) {
+        if (sink.get_port_id() == d.reset) {
+          if (auto r = sink.get_driver_pin(); !r.is_invalid()) {
+            walk.reset_pins.insert(r.get_class_index());
+          }
+        }
+      }
+    }
+    for (const auto& [inst, d] : phase_pending) {
+      auto        io   = inst.get_subnode_io();
+      const auto  who  = gu::has_name(inst) ? std::string{gu::node_name_of(inst)} : std::string{io->get_name()};
+      std::string why2;
+      bool        latch = false;
+      if (auto body = io->get_graph()) {
+        for (auto bn : body->body().nodes()) {
+          latch = latch || gu::type_op_of(bn) == Ntype_op::Latch;
+        }
+      }
+      if (latch) {
+        why2 = "a latch body: only a negedge-flop retry stage is checked against fflop.v so far";
+      } else if (!posedge_sourced(inst, d, walk)) {
+        why2 = "a latch or negedge retry stage with an input sampled away from the posedge that does not come from a posedge flop or a fluid flop";
+      } else if ((*verify)(*io, d, &why2)) {
+        todo.emplace_back(inst, d);
+        continue;
+      }
+      phase_refused.emplace_back(who, why2);
+    }
+  }
+  for (const auto& [who, why] : warn ? phase_refused : decltype(phase_refused){}) {
+    livehd::diag::warn("graph.fflop", "fflop-not-collapsed", "unsupported")
+        .msg("'{}' is named like a fluid flop but is not collapsed into an Fflop cell: {}", who, why)
+        .emit();
+  }
   for (const auto& [gid, nw] : refused) {
-    if (!accepted.contains(gid)) {
+    if (warn && !accepted.contains(gid)) {
       livehd::diag::warn("graph.fflop", "fflop-not-collapsed", "unsupported")
           .msg("'{}' is named like a fluid flop but is not collapsed into an Fflop cell: {}", nw.first, nw.second)
           .emit();
     }
   }
+  int collapsed = 0;
   for (auto& [inst, d] : todo) {
     absl::flat_hash_map<hhds::Port_id, hhds::Pin_class> in;
     for (auto sink : inst.inp_sorted_pins()) {
@@ -391,6 +593,10 @@ int collapse_impl(hhds::Graph& g, const Verifier* verify) {
         }
       }
     }
+    if (keep != nullptr && !(*keep)(std::format("{}/{}", entity_of(g.get_name()), iname))) {
+      continue;
+    }
+    ++collapsed;
     auto                                                     cell = make_cell(g, d, drv_of, iname);
     std::vector<std::pair<hhds::Pin_class, hhds::Pin_class>> rewires;
     for (auto out : inst.out_sorted_pins()) {
@@ -407,7 +613,7 @@ int collapse_impl(hhds::Graph& g, const Verifier* verify) {
       src.connect_sink(sink);
     }
   }
-  return static_cast<int>(todo.size());
+  return collapsed;
 }
 
 }  // namespace
@@ -416,9 +622,38 @@ int collapse_instances(hhds::Graph& g) { return collapse_impl(g, nullptr); }
 
 int collapse_instances(hhds::Graph& g, const Verifier& verify) { return collapse_impl(g, &verify); }
 
-std::shared_ptr<hhds::Graph> reference_graph(hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d) {
+int collapse_instances(hhds::Graph& g, const Verifier& verify, const std::function<bool(const std::string&)>& keep, bool warn) {
+  return collapse_impl(g, &verify, &keep, warn);
+}
+
+bool has_phase_state(hhds::GraphIO& io) {
+  auto body = io.get_graph();
+  if (!body) {
+    return false;
+  }
+  for (auto n : body->body().nodes()) {
+    const auto op = gu::type_op_of(n);
+    if (op == Ntype_op::Latch) {
+      return true;
+    }
+    if (op == Ntype_op::Flop && gu::get_driver_of_sink_name(n, "posclk").is_known_false()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+namespace {
+
+// The shell both sides of the behaviour check share: `model`'s ports, posedge
+// registers on the fluid inputs and outputs when d.registered_io, and the core
+// `core(g, drv_of)` builds, which returns the pin of each output port.
+std::shared_ptr<hhds::Graph> shell_graph(
+    hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d, std::string_view tag,
+    const std::function<absl::flat_hash_map<hhds::Port_id, hhds::Pin_class>(hhds::Graph&, const std::function<hhds::Pin_class(hhds::Port_id)>&)>&
+        core) {
   static std::atomic<uint64_t> seq{0};
-  auto io = lib.create_io(std::format("__fflop_ref_{}_{}", entity_of(model.get_name()), seq.fetch_add(1)));
+  auto io = lib.create_io(std::format("__fflop_{}_{}_{}", tag, entity_of(model.get_name()), seq.fetch_add(1)));
   for (const auto& p : model.get_input_pin_decls()) {
     io->add_input(p.name, p.port_id);
     if (p.bits != 0) {
@@ -435,20 +670,371 @@ std::shared_ptr<hhds::Graph> reference_graph(hhds::GraphLibrary& lib, hhds::Grap
   }
   auto                                              g = io->create_graph();
   absl::flat_hash_map<hhds::Port_id, std::string> in_name;
+  absl::flat_hash_map<hhds::Port_id, uint32_t>    in_bits;
   for (const auto& p : model.get_input_pin_decls()) {
     in_name[p.port_id] = p.name;
+    in_bits[p.port_id] = p.bits;
   }
+  hhds::Pin_class clk;
+  if (auto it = in_name.find(d.clk); it != in_name.end()) {
+    clk = g->get_input_pin(it->second);
+  }
+  const auto reg = [&](const hhds::Pin_class& src, const std::string& name, int32_t bits) {
+    auto f = make_flop(*g, name, std::max<int32_t>(1, bits));
+    if (!clk.is_invalid()) {
+      clk.connect_sink(gu::setup_sink_by_name(f, "clock_pin"));
+    }
+    src.connect_sink(gu::setup_sink_by_name(f, "din"));
+    return f.get_driver_pin(0);
+  };
+  const auto fluid_input = [&](hhds::Port_id pid) {
+    return pid == d.din_valid || pid == d.q_retry || pid == d.clear || pid == d.reset
+           || std::ranges::any_of(d.din, [&](const auto& p) { return p.first == pid; });
+  };
+  absl::flat_hash_map<hhds::Port_id, hhds::Pin_class> regd;
   const auto drv_of = [&](hhds::Port_id pid) -> hhds::Pin_class {
     auto it = in_name.find(pid);
-    return it == in_name.end() ? hhds::Pin_class{} : g->get_input_pin(it->second);
+    if (it == in_name.end()) {
+      return {};
+    }
+    auto pin = g->get_input_pin(it->second);
+    if (!d.registered_io || !fluid_input(pid)) {
+      return pin;
+    }
+    auto [r, fresh] = regd.try_emplace(pid);
+    if (fresh) {
+      r->second = reg(pin, "__rin_" + it->second, static_cast<int32_t>(in_bits[pid]));
+    }
+    return r->second;
   };
-  auto cell = make_cell(*g, d, drv_of, "fluid");
+  auto outs = core(*g, drv_of);
   for (const auto& p : model.get_output_pin_decls()) {
-    if (auto it = cell.out.find(p.port_id); it != cell.out.end()) {
-      it->second.connect_sink(g->get_output_pin(p.name));
+    auto it = outs.find(p.port_id);
+    if (it == outs.end() || it->second.is_invalid()) {
+      continue;
+    }
+    auto src = d.registered_io ? reg(it->second, "__rout_" + p.name, static_cast<int32_t>(p.bits)) : it->second;
+    src.connect_sink(g->get_output_pin(p.name));
+  }
+  return g;
+}
+
+
+// In a registered shell (d.registered_io) every input of the candidate, reset
+// included, comes from a posedge register, so within one clock period only the
+// clock moves. A negedge flop N then becomes a posedge flop holding, after edge
+// t+1, the value N takes at the fall that follows it: its controls are N's own
+// with every posedge register P read as P's NEXT value `reset ? RV : (E ? D :
+// P)` (what P holds when N samples at the fall) and every negedge flop read as
+// is (its value from the previous fall, which is what N samples). Readers keep
+// reading N: a posedge reader at edge t+1 and an output sampled there see the
+// value of the fall before it, which is what N now holds. A latch body, or any
+// asynchronous reset, is refused (`why` set; the graph is then unusable).
+bool retime_negedge_to_posedge(hhds::Graph& g, std::string* why) {
+  std::vector<hhds::Node_class>                           neg;
+  absl::flat_hash_map<hhds::Class_index, hhds::Node_class> pos_of_q;  // posedge flop Q pin -> flop
+  for (auto n : g.body().nodes()) {
+    const auto op = gu::type_op_of(n);
+    if (op == Ntype_op::Latch) {
+      *why = "a latch body: only a negedge-flop retry stage is checked against fflop.v so far";
+      return false;
+    }
+    if (op != Ntype_op::Flop) {
+      continue;
+    }
+    if (gu::get_driver_of_sink_name(n, "async").is_known_true()) {
+      *why = std::format("flop `{}` has an asynchronous reset", gu::debug_name(n));
+      return false;
+    }
+    if (gu::get_driver_of_sink_name(n, "posclk").is_known_false()) {
+      neg.push_back(n);
+    } else {
+      pos_of_q.emplace(n.get_driver_pin(0).get_class_index(), n);
     }
   }
+  if (neg.empty()) {
+    return true;
+  }
+  const auto mux = [&](const hhds::Pin_class& like, const hhds::Pin_class& sel, const hhds::Pin_class& if0,
+                       const hhds::Pin_class& if1) {
+    auto m = gu::create_typed_node(g, Ntype_op::Mux);
+    sel.connect_sink(gu::setup_sink_pid(m, 0));
+    if0.connect_sink(gu::setup_sink_pid(m, 1));
+    if1.connect_sink(gu::setup_sink_pid(m, 2));
+    auto o = m.create_driver_pin(0);
+    gu::set_bits(o, gu::bits_of(like));
+    if (gu::is_unsign(like)) {
+      gu::set_unsign(o);
+    } else {
+      gu::set_sign(o);
+    }
+    return o;
+  };
+  // A flop's next value from its own controls (current-state terms).
+  const auto next_of = [&](const hhds::Node_class& f) {
+    const auto      q = f.get_driver_pin(0);
+    hhds::Pin_class v = gu::get_driver_of_sink_name(f, "din");
+    if (v.is_invalid()) {
+      v = q;
+    }
+    if (const auto en = gu::get_driver_of_sink_name(f, "enable"); !en.is_invalid()) {
+      v = mux(q, en, q, v);
+    }
+    if (const auto rst = gu::get_driver_of_sink_name(f, "reset_pin"); !rst.is_invalid()) {
+      auto rv = gu::get_driver_of_sink_name(f, "initial");
+      if (rv.is_invalid()) {
+        rv = make_const(g, 0);
+      }
+      const auto negr = gu::get_driver_of_sink_name(f, "negreset");
+      v               = (negr.is_const() && !negr.is_known_false()) ? mux(q, rst, rv, v) : mux(q, rst, v, rv);
+    }
+    return v;
+  };
+  // A PURE negedge flop -- no enable, controls that read no negedge flop -- holds
+  // during a period exactly `reset ? RV : D` evaluated on the period's posedge
+  // state: it is that expression, not a register. Every reader (and the rebuild
+  // below) reads the expression, so the check has no candidate-only state.
+  absl::flat_hash_set<hhds::Class_index> neg_q;
+  for (const auto& n : neg) {
+    neg_q.insert(n.get_driver_pin(0).get_class_index());
+  }
+  const auto reads_negedge = [&](const hhds::Pin_class& root) {
+    std::vector<hhds::Pin_class>           work{root};
+    absl::flat_hash_set<hhds::Class_index> seen;
+    while (!work.empty()) {
+      auto p = work.back();
+      work.pop_back();
+      if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p)) {
+        continue;
+      }
+      if (neg_q.contains(p.get_class_index())) {
+        return true;
+      }
+      auto n = p.get_master_node();
+      if (gu::is_type_register(n) || !seen.insert(n.get_class_index()).second) {
+        continue;
+      }
+      for (auto sink : n.inp_sorted_pins()) {
+        for (const auto& drv : sink.get_driver_pins()) {
+          work.push_back(drv);
+        }
+      }
+    }
+    return false;
+  };
+  absl::flat_hash_map<hhds::Class_index, hhds::Pin_class> pure_value;  // pure negedge Q pin -> its expression
+  std::vector<hhds::Node_class>                           kept;
+  for (const auto& n : neg) {
+    const auto en   = gu::get_driver_of_sink_name(n, "enable");
+    bool       pure = en.is_invalid() || (en.is_const() && en.is_known_true());
+    for (const char* pin : {"din", "reset_pin", "initial"}) {
+      if (pure) {
+        if (auto drv = gu::get_driver_of_sink_name(n, pin); !drv.is_invalid() && reads_negedge(drv)) {
+          pure = false;
+        }
+      }
+    }
+    if (!pure || gu::get_driver_of_sink_name(n, "din").is_invalid()) {
+      kept.push_back(n);
+      continue;
+    }
+    const auto      q = n.get_driver_pin(0);
+    hhds::Pin_class v = gu::get_driver_of_sink_name(n, "din");
+    if (const auto rst = gu::get_driver_of_sink_name(n, "reset_pin"); !rst.is_invalid()) {
+      auto rv = gu::get_driver_of_sink_name(n, "initial");
+      if (rv.is_invalid()) {
+        rv = make_const(g, 0);
+      }
+      const auto negr = gu::get_driver_of_sink_name(n, "negreset");
+      v               = (negr.is_const() && !negr.is_known_false()) ? mux(q, rst, rv, v) : mux(q, rst, v, rv);
+    }
+    pure_value.emplace(q.get_class_index(), v);
+  }
+  absl::flat_hash_map<hhds::Class_index, hhds::Pin_class> next_q;
+  absl::flat_hash_map<hhds::Class_index, bool>            dep;
+  std::function<bool(const hhds::Pin_class&)>             depends = [&](const hhds::Pin_class& p) -> bool {
+    if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p)) {
+      return false;
+    }
+    if (pos_of_q.contains(p.get_class_index())) {
+      return true;
+    }
+    const auto n = p.get_master_node();
+    if (gu::is_type_register(n) || gu::type_op_of(n) == Ntype_op::Sub) {
+      return false;
+    }
+    if (auto it = dep.find(n.get_class_index()); it != dep.end()) {
+      return it->second;
+    }
+    dep[n.get_class_index()] = false;
+    bool d                   = false;
+    for (auto sink : n.inp_sorted_pins()) {
+      for (const auto& drv : sink.get_driver_pins()) {
+        d = depends(drv) || d;
+      }
+    }
+    dep[n.get_class_index()] = d;
+    return d;
+  };
+  absl::flat_hash_map<hhds::Class_index, hhds::Node_class> clone_of;
+  std::function<hhds::Pin_class(const hhds::Pin_class&)>   rebuild = [&](const hhds::Pin_class& p) -> hhds::Pin_class {
+    if (auto it = pure_value.find(p.get_class_index()); it != pure_value.end()) {
+      return it->second;  // the value from the previous fall: current-state terms
+    }
+    if (auto it = pos_of_q.find(p.get_class_index()); it != pos_of_q.end()) {
+      auto [nx, fresh] = next_q.try_emplace(p.get_class_index());
+      if (fresh) {
+        nx->second = next_of(it->second);
+      }
+      return nx->second;
+    }
+    if (!depends(p)) {
+      return p;
+    }
+    const auto       n = p.get_master_node();
+    hhds::Node_class neo;
+    if (auto c = clone_of.find(n.get_class_index()); c != clone_of.end()) {
+      neo = c->second;
+    } else {
+      neo = gu::create_typed_node(g, gu::type_op_of(n));
+      gu::carry_attr<livehd::attrs::lut_t>(n, neo);
+      clone_of.emplace(n.get_class_index(), neo);
+      for (auto sink : n.inp_pins_snapshot()) {
+        const auto pid = static_cast<int>(sink.get_port_id());
+        for (const auto& drv : sink.get_driver_pins()) {
+          rebuild(drv).connect_sink(gu::setup_sink_pid(neo, pid));
+        }
+      }
+      for (auto dp : n.out_pins_snapshot()) {
+        auto o = neo.create_driver_pin(dp.get_port_id());
+        gu::set_bits(o, gu::bits_of(dp));
+        if (gu::is_unsign(dp)) {
+          gu::set_unsign(o);
+        } else {
+          gu::set_sign(o);
+        }
+      }
+    }
+    return neo.create_driver_pin(p.get_port_id());
+  };
+  // Rebuild every negedge control first (from the untouched graph), then swap.
+  struct Swap {
+    hhds::Node_class n;
+    std::string      pin;
+    hhds::Pin_class  drv;
+  };
+  std::vector<Swap> swaps;
+  for (const auto& n : kept) {
+    for (const char* pin : {"din", "enable", "reset_pin", "initial"}) {
+      const auto drv = gu::get_driver_of_sink_name(n, pin);
+      if (drv.is_invalid() || !depends(drv)) {
+        continue;
+      }
+      swaps.push_back({n, pin, rebuild(drv)});
+    }
+  }
+  const auto posclk_pid = Ntype::get_sink_pid(Ntype_op::Flop, "posclk");
+  for (const auto& s : swaps) {
+    const auto pid = Ntype::get_sink_pid(Ntype_op::Flop, s.pin);
+    for (auto sink : s.n.inp_pins_snapshot()) {
+      if (sink.get_port_id() == pid) {
+        sink.del_sink();
+      }
+    }
+    s.drv.connect_sink(gu::setup_sink_by_name(s.n, s.pin));
+  }
+  for (const auto& n : kept) {
+    for (auto sink : n.inp_pins_snapshot()) {
+      if (sink.get_port_id() == posclk_pid) {
+        sink.del_sink();  // posclk unset: a posedge flop
+      }
+    }
+  }
+  // Pure flops: every remaining reader moves to the expression; the flop is
+  // left without readers (unobservable, skipped by the encoder).
+  for (const auto& n : neg) {
+    const auto q  = n.get_driver_pin(0);
+    auto       it = pure_value.find(q.get_class_index());
+    if (it == pure_value.end()) {
+      continue;
+    }
+    std::vector<hhds::Pin_class> readers;
+    for (const auto& e : q.out_edges()) {
+      readers.push_back(e.sink);
+    }
+    for (const auto& s : readers) {
+      s.del_sink(q);
+      it->second.connect_sink(s);
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+std::shared_ptr<hhds::Graph> reference_graph(hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d) {
+  auto g = shell_graph(lib, model, d, "ref", [&](hhds::Graph& gg, const std::function<hhds::Pin_class(hhds::Port_id)>& drv_of) {
+    return make_cell(gg, d, drv_of, "u").out;
+  });
   expand(*g);
+  return g;
+}
+
+std::shared_ptr<hhds::Graph> candidate_graph(hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d,
+                                             hhds::Graph* def, std::string* why) {
+  // A port-only stand-in for the candidate def in `lib`: the instance points at
+  // it, and the inline splices `def`'s own body in its place.
+  static std::atomic<uint64_t> seq{0};
+  auto stand = lib.create_io(std::format("__fflop_stand_{}_{}", entity_of(model.get_name()), seq.fetch_add(1)));
+  for (const auto& p : model.get_input_pin_decls()) {
+    stand->add_input(p.name, p.port_id);
+    if (p.bits != 0) {
+      stand->set_bits(p.name, p.bits);
+    }
+    stand->set_unsign(p.name, p.unsign);
+  }
+  for (const auto& p : model.get_output_pin_decls()) {
+    stand->add_output(p.name, p.port_id);
+    if (p.bits != 0) {
+      stand->set_bits(p.name, p.bits);
+    }
+    stand->set_unsign(p.name, p.unsign);
+  }
+  hhds::Node_class inst;
+  auto g = shell_graph(lib, model, d, "cand", [&](hhds::Graph& gg, const std::function<hhds::Pin_class(hhds::Port_id)>& drv_of) {
+    inst = gu::create_typed_node(gg, Ntype_op::Sub);
+    inst.set_subnode(stand);
+    inst.attr(hhds::attrs::name).set("u");
+    for (const auto& p : model.get_input_pin_decls()) {
+      if (auto dr = drv_of(p.port_id); !dr.is_invalid()) {
+        dr.connect_sink(inst.create_sink_pin(p.port_id));
+      }
+    }
+    absl::flat_hash_map<hhds::Port_id, hhds::Pin_class> outs;
+    for (const auto& p : model.get_output_pin_decls()) {
+      auto o = inst.create_driver_pin(p.port_id);
+      if (p.bits != 0) {
+        gu::set_bits(o, static_cast<int32_t>(p.bits));
+      }
+      outs[p.port_id] = o;
+    }
+    return outs;
+  });
+  if (!gu::inline_sub_instance(g.get(), inst, "graph.fflop", def)) {
+    if (why != nullptr) {
+      *why = "its body cannot be inlined for the check";
+    }
+    return nullptr;
+  }
+  if (d.registered_io) {
+    std::string w;
+    if (!retime_negedge_to_posedge(*g, &w)) {
+      if (why != nullptr) {
+        *why = std::move(w);
+      }
+      return nullptr;
+    }
+  }
   return g;
 }
 

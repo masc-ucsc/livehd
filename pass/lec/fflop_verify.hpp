@@ -21,4 +21,8 @@ bool verify_fluid_flop(hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std
 // The checked collapse: fflop::collapse_instances(g, verify_fluid_flop).
 int collapse_verified_fluid_flops(hhds::Graph& g);
 
+// With a keep filter (see livehd::fflop::collapse_instances): `keep(key)` gets
+// "<graph entity>/<cell name>" of each verified instance.
+int collapse_verified_fluid_flops(hhds::Graph& g, const std::function<bool(const std::string&)>& keep, bool warn);
+
 }  // namespace livehd::lec

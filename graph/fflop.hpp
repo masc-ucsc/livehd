@@ -58,7 +58,17 @@ struct Def_ports {
   std::vector<std::pair<hhds::Port_id, uint32_t>> din;  // (port, bits), MSB leaf first
   std::vector<std::pair<hhds::Port_id, uint32_t>> q;
   uint32_t                                        bits = 0;
+  // Behaviour-check mode, set by collapse_instances for a body with a latch or
+  // a negedge flop (a mascrtl retry stage): such a stage is a fluid flop only
+  // when its inputs change right after the posedge (owner ruling 2026-11-30),
+  // which holds when every input comes from a posedge flop or a fluid flop. The
+  // check then registers every input and output with a posedge flop on both
+  // sides.
+  bool registered_io = false;
 };
+
+// True when `io`'s body holds a latch or a negedge flop.
+[[nodiscard]] bool has_phase_state(hhds::GraphIO& io);
 
 // The family a def name belongs to: "fflop" (Verilog `fflop`, `fflop_p<N>`,
 // with or without a `__k<hash>` specialization suffix), "fstage" (a Pyrope
@@ -90,10 +100,32 @@ int collapse_instances(hhds::Graph& g);
 // Each def is checked once per call.
 int collapse_instances(hhds::Graph& g, const Verifier& verify);
 
+// The same, where `keep(key)` decides each accepted instance: key is
+// "<graph entity>/<cell name>"; false leaves the instance as it is. A keep
+// that records keys and returns false is a probe; `warn` false silences the
+// refusal warnings (for a probe pass). lhd lec probes both sides and collapses
+// only the keys both accept: a fluid flop implemented differently (a negedge
+// stage vs fflop.v) is renamed only where its counterpart is too.
+int collapse_instances(hhds::Graph& g, const Verifier& verify, const std::function<bool(const std::string&)>& keep, bool warn);
+
 // A new graph in `lib` with `model`'s ports whose body is one fluid flop (the
-// fflop.v decomposition of an Fflop cell) wired to those ports: the reference a
-// behaviour check proves a candidate def against.
+// fflop.v decomposition of an Fflop cell named `u`) wired to those ports: the
+// reference a behaviour check proves a candidate def against. With
+// d.registered_io every fluid input (din, dinValid, qRetry, clear) reaches the
+// cell through a posedge flop `__rin_<port>` and every output leaves through one
+// `__rout_<port>`: inputs that change right after the posedge, outputs sampled at
+// the next one.
 [[nodiscard]] std::shared_ptr<hhds::Graph> reference_graph(hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d);
+
+// The candidate side of the same check: a new graph in `lib` with `model`'s
+// ports whose body is `def` (the candidate's own body) inlined as instance `u`,
+// with the same posedge registers as reference_graph when d.registered_io.
+// Null when the body cannot be inlined.
+// With d.registered_io the candidate's negedge flops are then retimed to posedge
+// (sound because every input is registered: see retime_negedge_to_posedge); a
+// latch body, or a cone the retiming cannot split, gives null with `why` set.
+[[nodiscard]] std::shared_ptr<hhds::Graph> candidate_graph(hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d,
+                                                         hhds::Graph* def, std::string* why = nullptr);
 
 // Replace every Fflop cell of `g` by its fflop.v decomposition. Returns how
 // many cells were expanded.

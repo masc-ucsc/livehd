@@ -5804,12 +5804,55 @@ void lec_command(Options& opts, Result& res) {
   // verified fluid flop the same register names on both sides
   // (<instance>.q/.shadowq/.shadowValid/.priv_qValidla2): fluid flops pair by
   // instance name whatever their implementation, and valid_qualified sees them.
+  //
+  // Only on both sides: an instance is collapsed when its key (graph entity /
+  // cell name) is a verified fluid flop in ref AND impl. A fluid flop collapsed
+  // on one side only would compare fflop.v's timing against the other side's
+  // real implementation (a negedge stage, or a mapped-cell netlist body the
+  // check cannot see into): both keep what they are instead.
   if (formal_boolean(label("fflop", "true"))) {
-    int collapsed = 0;
+    std::set<std::string> keys[2];
+    int                   si = 0;
     for (auto* side : {&ref_var, &impl_var}) {
       for (const auto& g : side->graphs) {
         if (g) {
-          const int n = livehd::lec::collapse_verified_fluid_flops(*g);
+          (void)livehd::lec::collapse_verified_fluid_flops(
+              *g,
+              [&](const std::string& k) {
+                keys[si].insert(k);
+                return false;
+              },
+              true);
+        }
+      }
+      ++si;
+    }
+    std::set<std::string> both;
+    std::vector<std::string> one_sided;
+    for (const auto& k : keys[0]) {
+      (keys[1].contains(k) ? both.insert(k), static_cast<void>(0) : one_sided.push_back("ref:" + k));
+    }
+    for (const auto& k : keys[1]) {
+      if (!keys[0].contains(k)) {
+        one_sided.push_back("impl:" + k);
+      }
+    }
+    if (!one_sided.empty()) {
+      std::string list;
+      for (size_t i = 0; i < one_sided.size() && i < 8; ++i) {
+        list += (i ? ", " : "") + one_sided[i];
+      }
+      livehd::diag::info("pass.lec", "fflop-one-sided", "progress")
+          .msg("{} fluid flop instance(s) verified on one side only, kept as written on both: {}{}", one_sided.size(), list,
+               one_sided.size() > 8 ? ", ..." : "")
+          .emit();
+    }
+    int collapsed = 0;
+    for (auto* side : {&ref_var, &impl_var}) {
+      for (const auto& g : side->graphs) {
+        if (g && !both.empty()) {
+          const int n = livehd::lec::collapse_verified_fluid_flops(
+              *g, [&](const std::string& k) { return both.contains(k); }, false);
           if (n > 0) {
             // Expand here: expand_fflop_cells skips a graph it already scanned
             // (the compile pipeline's own expansion), and the encoder models

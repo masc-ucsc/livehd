@@ -72,7 +72,7 @@ std::vector<std::pair<std::string, std::string>> structural_pairs(hhds::Graph& i
   absl::flat_hash_set<std::string> used;
   const auto add = [&](std::string_view reg, const std::string& state) {
     if (!state.empty() && used.insert(state).second) {
-      pairs.emplace_back(std::format("{}.{}", cell, reg), state);
+      pairs.emplace_back(std::format("{}.{}", cell, reg), std::format("{}.{}", cell, state));
     }
   };
   if (d.q.size() == 1) {
@@ -119,7 +119,8 @@ bool verify_fluid_flop(hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std
   static hhds::GraphLibrary scratch;
   // A def is checked with its clear honored, or (an instance that ties clear
   // off: d.clear unset by the caller) with the reference ignoring it.
-  const auto key = std::format("{}:{}:{}", static_cast<const void*>(io.get_library()), io.get_gid(), d.clear == hhds::Port_invalid ? 0 : 1);
+  const auto key = std::format("{}:{}:{}:{}", static_cast<const void*>(io.get_library()), io.get_gid(), d.clear == hhds::Port_invalid ? 0 : 1,
+                               d.registered_io ? 1 : 0);
   std::lock_guard           lock(mu);
   if (auto it = memo.find(key); it != memo.end()) {
     if (!it->second.ok && why != nullptr) {
@@ -132,7 +133,12 @@ bool verify_fluid_flop(hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std
   if (!impl) {
     v.why = "no body";
   } else {
-    auto        ref = livehd::fflop::reference_graph(scratch, io, d);
+    // Both sides share one shell (the def's ports, posedge registers around the
+    // fluid ports for a latch / negedge body): the reference fluid flop and the
+    // candidate's own body, each as instance `u`.
+    auto ref  = livehd::fflop::reference_graph(scratch, io, d);
+    std::string cand_why;
+    auto        cand = livehd::fflop::candidate_graph(scratch, io, d, impl.get(), &cand_why);
     Lec_options o;
     o.engine          = "auto";
     o.effort          = Effort::Legacy;  // a proof, not a sample
@@ -140,7 +146,7 @@ bool verify_fluid_flop(hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std
     o.min_timeout     = 5;
     o._deadline       = std::chrono::steady_clock::now() + std::chrono::seconds(o.timeout);
     o.valid_qualified = true;
-    o.match           = structural_pairs(*impl, io, d, "fluid");
+    o.match           = structural_pairs(*impl, io, d, "u");
     // The payload of an empty fluid flop is don't-care: every q leaf is compared
     // only while qValid is set.
     const auto qvalid = port_name(io, d.q_valid, true);
@@ -150,7 +156,15 @@ bool verify_fluid_flop(hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std
         o.valid_outputs.emplace_back(q, qvalid);
       }
     }
-    const auto r = prove_equal(ref.get(), impl.get(), o);
+    if (!cand) {
+      v.why = cand_why.empty() ? "its body cannot be inlined for the check" : cand_why;
+      memo.emplace(key, v);
+      if (why != nullptr) {
+        *why = v.why;
+      }
+      return false;
+    }
+    const auto r = prove_equal(ref.get(), cand.get(), o);
     v.ok         = r.verdict == Verdict::Proven && !r.bounded && !r.unsupported && !r.nothing_compared;
     if (!v.ok && livehd::debug::env<"LHD_FFLOP_VERIFY_LOG">() != nullptr) {
       std::fprintf(stderr, "fflop_verify %s: %s\n  witness: %s\n", std::string(io.get_name()).c_str(), r.detail.c_str(), r.witness.c_str());
@@ -172,6 +186,12 @@ int collapse_verified_fluid_flops(hhds::Graph& g) {
   return livehd::fflop::collapse_instances(g, [](hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std::string* why) {
     return verify_fluid_flop(io, d, why);
   });
+}
+
+int collapse_verified_fluid_flops(hhds::Graph& g, const std::function<bool(const std::string&)>& keep, bool warn) {
+  return livehd::fflop::collapse_instances(
+      g, [](hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std::string* why) { return verify_fluid_flop(io, d, why); }, keep,
+      warn);
 }
 
 }  // namespace livehd::lec

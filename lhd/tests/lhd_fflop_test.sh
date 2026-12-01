@@ -96,4 +96,68 @@ grep -q "___fflop" "$W/on.v" || fail "the default lowering does not instantiate 
 # (No LEC between the two: they differ only in an absent token's payload, which
 # the register lowering holds and fflop.v reloads; r exposes it while invalid.)
 
+# 6. A mascrtl retry stage (ware/fluid/stage_flop_retry.v: negedge q, posedge
+#    valid/shadow) is a fluid flop when every input it samples at the fall comes
+#    from a posedge flop or a fluid flop: then it is proved against fflop.v with
+#    registered inputs/outputs (negedge flops retimed, graph/fflop.cpp).
+SF=ware/fluid/stage_flop_retry.v
+RC=ware/fluid/retry_common.v
+perl -0pe 's/module stage_flop_retry/module fluid_retry_stage/; s/\n\s*,input\s+ReclkIOType\s+rci[^\n]*//; s/\n\s*,output\s+ReclkIOType\s+rco[^\n]*//; s/always \@\(posedge clk\) begin\s*if \(\(rci\.cmd == Reclock_Clear\) \|\| reset\) begin\s*rco\.cmd <= 0;\s*end\s*end//' \
+  "$SF" >"$W/fluid_retry_stage.v"
+grep -q "rci\|rco" "$W/fluid_retry_stage.v" && fail "the reclock ports were not removed"
+grep -q "negedge clk" "$W/fluid_retry_stage.v" || fail "the retry stage lost its negedge q"
+cat >"$W/rpipe.v" <<'EOF'
+module fflop_pipe(input clock, input reset, input [7:0] a, input a_valid, output a_retry,
+                  output [7:0] r, output r_valid, input r_retry);
+  reg r_retry_q;
+  always @(posedge clock) r_retry_q <= r_retry;
+  wire [7:0] t1; wire t1_valid; wire t1_retry;
+  STAGE #(.Size(8)) t1_s(.clk(clock), .reset(reset),CLR .din(a + 8'd1), .dinValid(a_valid), .dinRetry(a_retry),
+                         .q(t1), .qRetry(t1_retry), .qValid(t1_valid));
+  STAGE #(.Size(8)) t2_s(.clk(clock), .reset(reset),CLR .din(t1), .dinValid(t1_valid), .dinRetry(t1_retry),
+                         .q(r), .qRetry(r_retry_q), .qValid(r_valid));
+endmodule
+EOF
+sed -e 's/STAGE/fflop/g' -e "s/CLR/ .clear(1'b0),/g" "$W/rpipe.v" >"$W/rpipe_ff.v"
+sed -e 's/STAGE/fluid_retry_stage/g' -e 's/CLR//g' "$W/rpipe.v" >"$W/rpipe_rs.v"
+"$LHD" compile "$FF" "$W/rpipe_ff.v" --top fflop_pipe --emit-dir lg:"$W/rf.lg" --workdir "$W/wrf" -q 2>/dev/null \
+  || fail "compile of the registered fflop pipe failed"
+"$LHD" compile "$RC" "$W/fluid_retry_stage.v" "$W/rpipe_rs.v" --top fflop_pipe --emit-dir lg:"$W/rs.lg" --workdir "$W/wrs" -q 2>"$W/crs.err" \
+  || fail "compile of the retry-stage pipe failed: $(cat "$W/crs.err")"
+"$LHD" pass fflop --top fflop_pipe lg:"$W/rs.lg" --emit-dir lg:"$W/rsc.lg" >"$W/pfr.log" 2>&1 \
+  || fail "pass fflop of the retry-stage pipe failed: $(cat "$W/pfr.log")"
+grep -q "collapsed 2 fluid flop instance" "$W/pfr.log" || fail "the retry stages were not collapsed: $(cat "$W/pfr.log")"
+"$LHD" lec --ref lg:"$W/rf.lg" --impl lg:"$W/rs.lg" --top fflop_pipe --set formal.effort=proof \
+  --set formal.lec.valid_outputs=r:r_valid --workdir "$W/lwr" --result-json "$W/lecr.json" -q >"$W/lecr.log" 2>&1 \
+  || fail "lec of the retry-stage pipe refused: $(cat "$W/lecr.log")"
+grep -q '"proven-full"' "$W/lecr.json" || fail "retry-stage pipe != fflop pipe: $(cat "$W/lecr.json")"
+
+# 6b. qRetry straight from a primary input reaches the negedge q enable: that
+#     stage is refused (t2_s); t1_s, whose qRetry is t2_s's posedge dinRetry, is not.
+sed -e 's/fflop #(.Size(8))/fluid_retry_stage #(.Size(8))/' -e "s/ .clear(1'b0),//" "$V" >"$W/rs_raw.v"
+"$LHD" compile "$RC" "$W/fluid_retry_stage.v" "$W/rs_raw.v" --top fflop_pipe --emit-dir lg:"$W/rr.lg" --workdir "$W/wrr" -q 2>/dev/null \
+  || fail "compile of the raw retry-stage pipe failed"
+"$LHD" pass fflop --top fflop_pipe lg:"$W/rr.lg" --emit-dir lg:"$W/rrc.lg" >"$W/pfrr.log" 2>&1 \
+  || fail "pass fflop of the raw retry-stage pipe failed: $(cat "$W/pfrr.log")"
+grep -q "collapsed 1 fluid flop instance" "$W/pfrr.log" || fail "expected only t1_s collapsed: $(cat "$W/pfrr.log")"
+grep -q "'t2_s'.*sampled away from the posedge" "$W/pfrr.log" || fail "t2_s refused without the input reason: $(cat "$W/pfrr.log")"
+
+# 6c. A mutant retry stage (q always reloads) is refuted, not collapsed.
+sed -e 's/q_enable <= !c1;/q_enable <= 1;/' "$W/fluid_retry_stage.v" >"$W/fluid_retry_bug.v"
+cmp -s "$W/fluid_retry_stage.v" "$W/fluid_retry_bug.v" && fail "the retry-stage mutant edit did not apply"
+"$LHD" compile "$RC" "$W/fluid_retry_bug.v" "$W/rpipe_rs.v" --top fflop_pipe --emit-dir lg:"$W/rb.lg" --workdir "$W/wrb" -q 2>/dev/null \
+  || fail "compile of the retry-stage mutant failed"
+"$LHD" pass fflop --top fflop_pipe lg:"$W/rb.lg" --emit-dir lg:"$W/rbc.lg" >"$W/pfrb.log" 2>&1 \
+  || fail "pass fflop of the retry-stage mutant failed: $(cat "$W/pfrb.log")"
+grep -q "collapsed 0 fluid flop instance" "$W/pfrb.log" || fail "the retry-stage mutant was collapsed: $(cat "$W/pfrb.log")"
+
+# 6d. The latch build of the same stage is not checked yet: refused, with why.
+grep -v '^.define FLOP_RETRY_USE_FLOPS' "$W/fluid_retry_stage.v" >"$W/fluid_latch_stage.v"
+"$LHD" compile "$RC" "$W/fluid_latch_stage.v" "$W/rpipe_rs.v" --top fflop_pipe --emit-dir lg:"$W/rl.lg" --workdir "$W/wrl" -q 2>/dev/null \
+  || fail "compile of the latch retry stage failed"
+"$LHD" pass fflop --top fflop_pipe lg:"$W/rl.lg" --emit-dir lg:"$W/rlc.lg" >"$W/pfrl.log" 2>&1 \
+  || fail "pass fflop of the latch retry stage failed: $(cat "$W/pfrl.log")"
+grep -q "collapsed 0 fluid flop instance" "$W/pfrl.log" || fail "the latch retry stage was collapsed: $(cat "$W/pfrl.log")"
+grep -q "a latch body" "$W/pfrl.log" || fail "the latch stage refused without the latch reason: $(cat "$W/pfrl.log")"
+
 echo "PASS: lhd_fflop_test"
