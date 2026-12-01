@@ -1,0 +1,19 @@
+/*
+:name: stage_count_expr_zero
+:type: error
+:error: invalid stage count 0
+*/
+// A stage count folded from an expression over a generic follows the rules
+// of a literal one: at least 1.
+mod delay<latency=4>(v:Bool, d:U8) -> (o:U8@[]) {
+  mut r:U8 = nil
+  if v {
+    stage[latency - 2] t = d
+    r = t
+  }
+  o = if r.[valid] { r } else { 0 }
+}
+
+pub mod top(v:Bool, d:U8) -> (o:U8@[]) {
+  o = delay<latency=2>(v, d)
+}

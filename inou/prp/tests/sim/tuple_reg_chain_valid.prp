@@ -1,0 +1,70 @@
+/*
+:name: tuple_reg_chain_valid
+:type: simulation
+*/
+// A chain of empty tuple registers copied whole under a condition (a uop
+// pipeline: each stage holds the whole record and its valid is the stage's
+// live bit). The whole-tuple valid copy (`s2.[valid] = s1.[valid]`) used to
+// narrow every source field's valid endpoints by every destination field name
+// in the valid-port analysis: the endpoint sets grew ~fields^depth (5 stages
+// of 40 fields: 2.6M endpoints, 1.4 s; 80 fields 30 s; this 6-stage chain did
+// not finish). Now linear; the result is checked cycle by cycle.
+type T = (f0:U8, f1:U8, f2:U8, f3:U8, f4:U8, f5:U8, f6:U8, f7:U8, f8:U8, f9:U8, f10:U8, f11:U8, f12:U8, f13:U8, f14:U8, f15:U8, f16:U8, f17:U8, f18:U8, f19:U8, f20:U8, f21:U8, f22:U8, f23:U8, f24:U8, f25:U8, f26:U8, f27:U8, f28:U8, f29:U8, f30:U8, f31:U8, f32:U8, f33:U8, f34:U8, f35:U8, f36:U8, f37:U8, f38:U8, f39:U8)
+pub mod tuple_reg_chain_valid(v:Bool, kill:Bool, a:U8) -> (o:U8@[], ov:Bool@[]) {
+  reg s1:T = nil
+  reg s2:T = nil
+  reg s3:T = nil
+  reg s4:T = nil
+  reg s5:T = nil
+  reg s6:T = nil
+  if v { s1 = (f0=a ^ 0, f1=a ^ 1, f2=a ^ 2, f3=a ^ 3, f4=a ^ 4, f5=a ^ 5, f6=a ^ 6, f7=a ^ 7, f8=a ^ 8, f9=a ^ 9, f10=a ^ 10, f11=a ^ 11, f12=a ^ 12, f13=a ^ 13, f14=a ^ 14, f15=a ^ 15, f16=a ^ 16, f17=a ^ 17, f18=a ^ 18, f19=a ^ 19, f20=a ^ 20, f21=a ^ 21, f22=a ^ 22, f23=a ^ 23, f24=a ^ 24, f25=a ^ 25, f26=a ^ 26, f27=a ^ 27, f28=a ^ 28, f29=a ^ 29, f30=a ^ 30, f31=a ^ 31, f32=a ^ 32, f33=a ^ 33, f34=a ^ 34, f35=a ^ 35, f36=a ^ 36, f37=a ^ 37, f38=a ^ 38, f39=a ^ 39) } else { s1 = nil }
+  if s1.[valid] and not kill { s2 = s1 } else { s2 = nil }
+  if s2.[valid] and not kill { s3 = s2 } else { s3 = nil }
+  if s3.[valid] and not kill { s4 = s3 } else { s4 = nil }
+  if s4.[valid] and not kill { s5 = s4 } else { s5 = nil }
+  s6 = s5
+  if kill { s6 = nil }
+  ov = s6.[valid]
+  o = if s6.[valid] { s6.f39 ^ s6.f0 ^ s6.f17 } else { 0 }
+}
+
+test tuple_reg_chain_valid.run {
+  mut d = tuple_reg_chain_valid
+  mut p1 = false
+  mut p2 = false
+  mut p3 = false
+  mut p4 = false
+  mut p5 = false
+  mut p6 = false
+  mut y1:U8 = 0
+  mut y2:U8 = 0
+  mut y3:U8 = 0
+  mut y4:U8 = 0
+  mut y5:U8 = 0
+  mut y6:U8 = 0
+  tick 24 {
+    const go   = (clock % 3) != 2
+    const kl   = clock == 11
+    const a:U8 = 5 * clock
+    d.v    = go
+    d.kill = kl
+    d.a    = a
+    step
+    // the edge moves every stage one down; a kill empties stages 2..6
+    p6 = p5 and not kl
+    y6 = y5
+    p5 = p4 and not kl
+    y5 = y4
+    p4 = p3 and not kl
+    y4 = y3
+    p3 = p2 and not kl
+    y3 = y2
+    p2 = p1 and not kl
+    y2 = y1
+    p1 = go
+    y1 = a
+    assert(d.ov == p6, "the valid follows its token through the 6 stages")
+    const wo:U8 = if p6 { (y6 ^ 39) ^ (y6 ^ 0) ^ (y6 ^ 17) } else { 0 }
+    assert(d.o == wo, "the payload of the token that is valid")
+  }
+}

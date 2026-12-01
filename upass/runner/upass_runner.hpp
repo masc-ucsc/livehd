@@ -365,6 +365,8 @@ protected:
   void bake_integer_bound(std::string_view var, Dlop& out);
   void borrow_scalar_alias(const std::string& alias, Dlop& max, Dlop& min, upass::Kind& kind);
   void bake_decl_pre_step(bool is_declare);
+  // Fold a `stages(ref X, …)` stage count of a declare to its constant.
+  void fold_stage_count_refs(const Lnast_nid& decl_nid);
 
   // Drain the dotted-bake stash (Symbol_table::pending_decl_facts):
   // apply declared facts to fields that just received their first value.

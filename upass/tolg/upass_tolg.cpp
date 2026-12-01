@@ -1179,6 +1179,12 @@ struct Valid_demand {
             src.emplace_back(lnast.get_name(v));
           }
         }
+      } else if (Lnast_ntype::is_tuple_get(t)) {
+        // A field read (`%t = p.s`, an instance result or a `stage[N]` over
+        // one) carries the valid of the value it reads.
+        if (!c1.is_invalid() && Lnast_ntype::is_ref(lnast.get_type(c1))) {
+          sources[std::string(lnast.get_name(c0))].emplace_back(lnast.get_name(c1));
+        }
       } else if (is_valid_flow_op(t)) {
         auto& src = sources[std::string(lnast.get_name(c0))];
         for (auto c = c1; !c.is_invalid(); c = lnast.get_sibling_next(c)) {
@@ -1798,6 +1804,9 @@ private:
   absl::flat_hash_map<std::string, Set>                         wire_final;     // the previous round's wire_acc
   absl::flat_hash_set<std::string>                              wires_read;     // the wires this round read
   absl::flat_hash_map<std::string, Set>                         tmp_eps;        // a copy temp -> the endpoints it copies
+  // ... -> the endpoints of the copied tuple's FIELDS (each already names a
+  // source leaf: never narrowed again by a destination field name).
+  absl::flat_hash_map<std::string, Set>                         tmp_field_eps;
   std::map<std::string, Set>                                    sinks;
   std::vector<std::string>                                      calls;
   const auto put_id = [&](int id, Set v) {
@@ -1923,6 +1932,30 @@ private:
     }
     subs_of(n, s);
     return s;
+  };
+  // read(), split into the value's own endpoints (`whole`, narrowed when a
+  // field of a copy reads it) and those of its set fields (`fields`).
+  const auto read_parts = [&](std::string_view raw_name, Set& whole, Set& fields) {
+    const std::string n = canon(raw_name);
+    if (const auto root = root_of(n); special(root)) {
+      whole = read_special(root);
+      return;
+    }
+    auto l = lookup(n);
+    if (!l && env.get(env.find_id(n)) == nullptr) {
+      if (const auto st = strip_ssa(n); st != n) {
+        if (special(root_of(st))) {
+          whole = read_special(root_of(st));
+          return;
+        }
+        l = lookup(st);
+        subs_of(st, fields);
+      }
+    }
+    if (l) {
+      uni(whole, *l);
+    }
+    subs_of(n, fields);
   };
   const auto value_eps = [&](const Lnast_nid& v) -> Set {
     if (v.is_invalid()) {
@@ -2162,7 +2195,30 @@ private:
       }
       if (N::is_ref(ln.get_type(c2))) {
         if (const auto it = tmp_eps.find(canon(ln.get_name(c2))); it != tmp_eps.end()) {
-          auto s = it->second;
+          auto       s   = it->second;
+          const auto fit = tmp_field_eps.find(canon(ln.get_name(c2)));
+          // A whole-tuple copy (`d.[valid] = s.[valid]` after the field
+          // stores): the valid of s is the AND of its own and its fields'
+          // valids, so every entry of d takes all of them. The field part
+          // already names source leaves: an entry of d takes it as it is
+          // (narrowing `I:a` read through s.f0 by d's field f1 named a path
+          // that does not exist, and a chain of such copies grew the endpoint
+          // sets exponentially: 5 stages of a 40-field tuple, 2.6M endpoints).
+          if (fit != tmp_field_eps.end() && !fit->second.empty()) {
+            std::vector<int> fields;
+            env.for_each_field(env.find_id(dst), [&](int f) { fields.push_back(f); });
+            erase_tree(dst);
+            if (fields.empty()) {
+              uni(s, fit->second);
+            }
+            for (const int f : fields) {
+              Set v = s.empty() ? Set{} : refine(s, env.name(f).substr(dst.size() + 1));
+              uni(v, fit->second);
+              put_id(f, std::move(v));
+            }
+            put(dst, std::move(s));
+            return;
+          }
           erase_tree(dst);
           put(dst, std::move(s));
           return;
@@ -2177,12 +2233,17 @@ private:
     if (N::is_attr_get(t)) {
       const auto c2 = c1.is_invalid() ? c1 : ln.get_sibling_next(c1);
       if (!c2.is_invalid() && ln.get_name(c2) == "valid" && N::is_ref(ln.get_type(c1))) {
-        auto s = read(ln.get_name(c1));
         if (copy_tmp(dst)) {
-          tmp_eps[dst] = std::move(s);
-        } else {
-          add_sink("V", s);
+          Set whole;
+          Set fields;
+          read_parts(ln.get_name(c1), whole, fields);
+          tmp_eps[dst]       = std::move(whole);
+          tmp_field_eps[dst] = std::move(fields);
+          erase_tree(dst);
+          put(dst, {});
+          return;
         }
+        add_sink("V", read(ln.get_name(c1)));
       }
       erase_tree(dst);
       put(dst, {});
@@ -2291,6 +2352,7 @@ private:
     sinks.clear();
     calls.clear();
     tmp_eps.clear();
+    tmp_field_eps.clear();
     wire_acc.clear();
     wires_read.clear();
     for (const auto& n : in_names) {
@@ -10358,6 +10420,14 @@ private:
           if (auto fit = sft->second.find(joined); fit != sft->second.end()) {
             const auto v = fit->second;  // record may grow the maps
             record(lnast_->get_name(dst), v.pin, v.mw);
+            // 3f-fluid B (R1): the field of a `stage[N]` over a call carries
+            // the stage's token valid (recorded on the root).
+            if (const std::string vname{canon_io_name(lnast_->get_name(dst))}; vld_demand_.tracked(vname)) {
+              if (const auto rit = pin_map_.find(vld_key(canon_io_name(src_name))); rit != pin_map_.end()) {
+                const auto pv = rit->second;
+                record(vld_key(vname), pv, 1);
+              }
+            }
             return;
           }
         }
@@ -10462,6 +10532,14 @@ private:
         Pin        pv;
         if (const auto vit = srt->second.out_valid.find(canon_io_name(oe->name)); vit != srt->second.out_valid.end()) {
           pv = vit->second;
+        }
+        // 3f-fluid B (R1): and its token valid (a conditional pipe/mod call,
+        // or the `stage[N]` over it: the root's valid).
+        if (const auto tit = srt->second.tok_valid.find(canon_io_name(oe->name)); tit != srt->second.tok_valid.end()) {
+          pv = and2(pv, tit->second);
+        }
+        if (const auto rit = pin_map_.find(vld_key(canon_io_name(src_name))); rit != pin_map_.end()) {
+          pv = and2(pv, rit->second);
         }
         record(lnast_->get_name(dst), v.pin, v.mw);
         if (const std::string vname{canon_io_name(lnast_->get_name(dst))}; !pv.is_invalid() && vld_demand_.tracked(vname)) {
@@ -11782,8 +11860,30 @@ private:
             = make_stage_flop(absl::StrCat(name, "_", oname), sub_output_val(res.sub, res.outputs[i]), deficit[i], deficit[i]);
       }
     }
+    // 3f-fluid B (R1): the stage carries the token that wrote it, as the
+    // single-output stage does (note_stage_valid): valid where its store ran
+    // and where the call result was, at cycle n. Every output lands at n now,
+    // so the root holds one valid that each field read takes.
+    if (!vld_demand_.empty() && !res.outputs.empty()) {
+      const std::string first{canon_io_name(res.outputs.front().name)};
+      const auto        fit    = fields.find(first);
+      const Pin         target = fit != fields.end() ? fit->second.pin : sub_output_val(res.sub, res.outputs.front()).pin;
+      record_stage_valid(
+          name,
+          [&] {
+            Pin all;
+            for (const auto& [k, tv] : res.tok_valid) {
+              all = and2(all, tv);
+            }
+            return all;
+          },
+          target);
+    }
     note_sub_view_write(name);
     sub_results_[std::string(name)] = res;
+    if (pin_map_.contains(vld_key(canon_io_name(name)))) {
+      sub_results_[std::string(name)].tok_valid.clear();  // the root's stage valid replaces the call's
+    }
     if (!fields.empty()) {
       staged_fields_[std::string(name)] = std::move(fields);
     }
@@ -14059,6 +14159,16 @@ private:
           out_stages.emplace_back(std::nullopt);
         }
       }
+      // 3f-fluid B (R1): each output of a pipe/mod call is a token valid
+      // where the call ran, at the cycle that output lands (the single-output
+      // rule below, per output): `if v { const r = two(a, b); t = r.s }`.
+      absl::flat_hash_map<std::string, Pin> tok_valid;
+      if (kind != "comb" && !call_guard.is_invalid() && vld_demand_.demanded(canon_io_name(dst_name))) {
+        for (const auto& oe2 : cio.outputs) {
+          const std::string output_name{canon_io_name(oe2.name)};
+          tok_valid.emplace(output_name, token_valid(call_guard, sub.create_driver_pin(output_name)));
+        }
+      }
       note_sub_view_write(dst_name);
       staged_fields_.erase(dst_name);  // a fresh result: no stale merged/staged fields
       sub_results_[dst_name] = Sub_result{
@@ -14067,6 +14177,7 @@ private:
           std::move(out_stages),
           comb_unwrap_prefix(kind, cio.outputs),
           sub_output_valids(sub, gio, cio, kind),
+          std::move(tok_valid),
       };
       note_fluid_names(dst_name);  // 3f-fluid E
       return;
@@ -19045,6 +19156,10 @@ private:
     // 3f-fluid VP: output entry -> the callee's `<entry>__valid` driver pin,
     // for each output whose valid crosses the boundary.
     absl::flat_hash_map<std::string, Pin> out_valid;
+    // A MULTI-output pipe/mod call under a condition: output entry -> the
+    // token valid of that output (the call's path condition at the cycle the
+    // output lands), as the single-output result's `r.[valid]`.
+    absl::flat_hash_map<std::string, Pin> tok_valid;
   };
   // 3f-fluid VP: the hidden output valids an instance presents (timed like their outputs).
   [[nodiscard]] absl::flat_hash_map<std::string, Pin> sub_output_valids(const hhds::Node_class& sub, const auto& gio,

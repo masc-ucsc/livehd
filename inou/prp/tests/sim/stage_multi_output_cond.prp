@@ -1,0 +1,69 @@
+/*
+:name: stage_multi_output_cond
+:type: simulation
+*/
+// `stage[N] p = f(...)` over a pipe with SEVERAL outputs, called under a
+// condition, lands where the single-output call does: `p.s` and its
+// `.[valid]` are the token of the start cycle, N cycles later. The field read
+// used to take the call-cycle valid (the result reported valid one cycle
+// after the call with unknown data). Also the unstaged multi-output call
+// result (`r.x`) and the single-output stage as the reference.
+pipe[latency] two<latency=3>(a:U8, b:U8) -> (s:U9, x:U8) {
+  s = a + b
+  x = a ^ b
+}
+pipe[latency] one<latency=3>(a:U8, b:U8) -> (s:U9) {
+  s = a + b
+}
+
+pub mod stage_multi_output_cond(v:Bool, a:U8, b:U8) -> (tv:Bool@[], ts:U9@[], xv:Bool@[], xs:U8@[], ov:Bool@[], os:U9@[]) {
+  mut t:U9 = nil
+  mut x:U8 = nil
+  mut o:U9 = nil
+  if v {
+    stage[3] p = two<latency=3>(a, b)
+    t = p.s
+    const r = two<latency=3>(a, b)
+    x = r.x
+    stage[3] q = one<latency=3>(a, b)
+    o = q
+  }
+  tv = t.[valid]
+  ts = if t.[valid] { t } else { 0 }
+  xv = x.[valid]
+  xs = if x.[valid] { x } else { 0 }
+  ov = o.[valid]
+  os = if o.[valid] { o } else { 0 }
+}
+
+test stage_multi_output_cond.latency {
+  mut d = stage_multi_output_cond
+  mut v1 = false
+  mut v2 = false
+  mut v3 = false
+  mut a1:U8 = 0
+  mut a2:U8 = 0
+  mut a3:U8 = 0
+  tick 12 {
+    const start = clock == 1 or clock == 5 or clock == 6
+    const a:U8  = 10 + clock
+    d.v = start
+    d.a = a
+    d.b = 20
+    v3 = v2
+    v2 = v1
+    v1 = start
+    a3 = a2
+    a2 = a1
+    a1 = a
+    step
+    assert(d.tv == v3, "a staged multi-output result is valid 3 cycles after its start")
+    assert(d.ov == v3, "the single-output stage lands 3 cycles after its start")
+    assert(d.xv == v3, "an unstaged multi-output pipe result is valid 3 cycles after its start")
+    const ws:U9 = if v3 { a3 + 20 } else { 0 }
+    const wx:U8 = if v3 { a3 ^ 20 } else { 0 }
+    assert(d.ts == ws, "the staged field is the sum of its start cycle")
+    assert(d.os == ws, "the single-output stage is the sum of its start cycle")
+    assert(d.xs == wx, "the unstaged field is the xor of its start cycle")
+  }
+}

@@ -21369,6 +21369,50 @@ bool uPass_runner::try_detuple_store_impl() {
     split_it->second.whole_bound = true;
     return true;
   }
+  // An instance result (a multi-output pipe/mod call, an alias or `stage[N]`
+  // of one) has no bundle shape: its fields are the callee's output ports
+  // (Symbol_table::sub_output_names, flattened `rsp.sum`). Every leaf of the
+  // destination must be one of those outputs and every output a field of the
+  // destination (the named-tuple assignment rule); each leaf then reads its
+  // output through tuple_get, as the shaped source above does.
+  if (rest.size() == 1 && rest[0].is_ref() && !split.memory) {
+    const std::string src(rest[0].get_name());
+    if (const auto on = symbol_table_.sub_output_names.find(src); on != symbol_table_.sub_output_names.end() && !on->second.empty()) {
+      const auto& outs = on->second;
+      for (const auto& o : outs) {
+        const bool known = std::ranges::any_of(split.fields, [&](const auto& f) {
+          return f.name == o || (f.name.size() > o.size() && f.name.starts_with(o) && f.name[o.size()] == '.')
+                 || (o.size() > f.name.size() && o.starts_with(f.name) && o[f.name.size()] == '.');
+        });
+        if (!known) {
+          detuple_error("tuple-assignment-shape", std::format("tuple assignment to `{}` names unknown field `{}`", var, o));
+          return true;
+        }
+      }
+      const auto missing = std::ranges::find_if(split.fields, [&](const auto& f) { return std::ranges::find(outs, f.name) == outs.end(); });
+      if (missing == split.fields.end()) {
+        for (const auto& field : split.fields) {
+          std::vector<Lnast_node> keys{Lnast_node::create_ref(src)};
+          for (size_t b = 0; b <= field.name.size();) {
+            const auto e = std::min(field.name.find('.', b), field.name.size());
+            keys.emplace_back(Lnast_node::create_const(field.name.substr(b, e - b)));
+            b = e + 1;
+          }
+          const auto tmp = std::format("%tupleleaf{}", ++inline_seq_);
+          emit_inline_op(Lnast_ntype::create_tuple_get(), tmp, keys);
+          write_leaf(var + "." + field.name, Lnast_node::create_ref(tmp));
+        }
+        split_it->second.whole_bound = true;
+        return true;
+      }
+      detuple_error("tuple-assignment-shape",
+                    std::format("tuple assignment to `{}` leaves field `{}` unset: the call has no output `{}`",
+                                var,
+                                missing->name,
+                                missing->name));
+      return true;
+    }
+  }
   detuple_error("unsupported-whole-tuple",
                 std::format("whole-tuple operation on `{}` cannot be scalarized", var),
                 "select or assign scalar fields explicitly");
@@ -22541,10 +22585,65 @@ void uPass_runner::borrow_scalar_alias(const std::string& alias_type, Dlop& out_
 // mode/type_name on the Bundle. No pass ever walks a
 // type subtree again; until subtask E retires them, the passes' own walks
 // coexist (their maps stay authoritative for their checks).
+// `stage[tail]` with `comptime const tail = latency - 1`, or `stage[latency - 1]`
+// (prp2lnast lowered the expression to a temp before the declaration): the
+// stage count rides the declare as `stages(ref X, ref X)`. Fold it IN PLACE
+// once X is a known constant (after the generics are bound), as a `[N]`
+// array dimension is, and hold it to the rules of a literal count. A generic
+// name is folded by the specialization itself (and validated at the call).
+void uPass_runner::fold_stage_count_refs(const Lnast_nid& decl_nid) {
+  auto* ln = lm->get_lnast().get();
+  for (auto c = ln->get_first_child(decl_nid); !c.is_invalid(); c = ln->get_sibling_next(c)) {
+    if (!Lnast_ntype::is_stages(ln->get_type(c))) {
+      continue;
+    }
+    for (auto s = ln->get_first_child(c); !s.is_invalid(); s = ln->get_sibling_next(s)) {
+      if (!Lnast_ntype::is_ref(ln->get_type(s))) {
+        continue;
+      }
+      const std::string name{ln->get_name(s)};
+      const auto        v = fold_frame_ref(name);
+      if (!v) {
+        if (!(ln->is_template() && !lm->in_inline_frame()) && !symbol_table_.import_pending) {
+          livehd::diag::sink().emit(livehd::diag::Diagnostic{
+              .severity = livehd::diag::Severity::error,
+              .code     = "invalid-stage-count",
+              .category = "type",
+              .pass     = "upass.runner",
+              .message  = "the stage count is not a compile-time integer",
+              .span     = lm->current_span(),
+              .hint     = "write `stage[N]` with a literal, a `comptime const` or an expression over generic parameters",
+          });
+        }
+        continue;
+      }
+      if (!v->is_integer() || !v->is_just_i64() || v->to_just_i64() < 1
+          || v->to_just_i64() > std::numeric_limits<int32_t>::max()) {
+        livehd::diag::sink().emit(livehd::diag::Diagnostic{
+            .severity = livehd::diag::Severity::error,
+            .code     = "invalid-stage-count",
+            .category = "type",
+            .pass     = "upass.runner",
+            .message  = std::format("invalid stage count {}: a stage delivers its value at least one cycle later",
+                                   std::string(v->to_pyrope())),
+            .span     = lm->current_span(),
+            .hint     = "use a count of at least 1, or a plain assignment for a same-cycle value",
+        });
+        continue;
+      }
+      ln->set_name(s, std::to_string(v->to_just_i64()));
+      ln->set_type(s, Lnast_ntype::create_const());
+    }
+  }
+}
+
 void uPass_runner::bake_decl_pre_step(bool is_declare) {
   // Cursor on the declare/type_spec node; restored before returning.
   if (!lm->has_child()) {
     return;
+  }
+  if (is_declare) {
+    fold_stage_count_refs(lm->get_current_nid());
   }
   lm->move_to_child();
   if (!Lnast_ntype::is_ref(lm->get_raw_ntype())) {

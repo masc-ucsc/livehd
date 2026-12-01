@@ -747,6 +747,13 @@ protected:
   // stage[A..<B] -> ascending literal range; bare `stage` / `stage[]` ->
   // ("nil","nil") (toolchain picks). Anything else is a compile error.
   std::pair<std::string, std::string> parse_stage_slot(TSNode storage_node);
+  // `stage[latency - 1]`: a stage count written as a compile-time expression
+  // this front end cannot fold (over a generic) is lowered to statements AT
+  // THE CURRENT STATEMENT POSITION (before the declaration's cluster head, as
+  // prelower_type_bounds) and parse_stage_slot returns the resulting ref,
+  // which the runner folds once the generics are bound.
+  void                                prelower_stage_count(TSNode storage_node);
+  absl::flat_hash_map<uint32_t, Lnast_node> prelowered_stage_counts_;
 
   // Emit `timecheck(ref name, const N, const N)` recording an
   // `x@[N]` cycle check (flop-free, inert — consumed by the future pipe/mod

@@ -1093,9 +1093,16 @@ private:
       }
     }
     for (TSNode c : ts_node_named_children(n)) {
+      if (is_tuple_field(n, c)) {
+        collect_assigns(field(c, "rvalue"));  // `(e1=1, …)`: `e1` names a field, not a local
+        continue;
+      }
       collect_assigns(c);
     }
   }
+  // A named entry of a tuple literal (`(e1=1, e0=0)`, a DUT tuple poke): an
+  // `assignment` node that names a field, never a test local.
+  static bool is_tuple_field(TSNode parent, TSNode c) { return ntype(parent) == "tuple" && ntype(c) == "assignment"; }
   static int scalar_width(const std::string& src, TSNode type) {
     if (ts_node_is_null(type)) {
       return 0;
@@ -1336,6 +1343,10 @@ private:
       }
     }
     for (TSNode c : ts_node_named_children(n)) {
+      if (is_tuple_field(n, c)) {
+        collect_locals(field(c, "rvalue"));
+        continue;
+      }
       collect_locals(c);
     }
   }
@@ -1576,6 +1587,76 @@ private:
     }
     b_.CreateBr(cont);
     b_.SetInsertPoint(cont);
+  }
+
+  // `d.t = (e1=1, e0=0)`: a tuple input of the DUT is its flattened leaf ports
+  // (`t.e1`, `t.e0`). A tuple literal drives each leaf; a named entry picks its
+  // field, a positional one the next field in declaration order, and a nested
+  // tuple recurses. Every field must be given (a tuple assignment names the
+  // whole value). False when `fld` is a port itself or `rv` is no tuple literal.
+  bool port_write_tuple(const std::string& base, const std::string& fld, TSNode rv) {
+    TSNode tup = prp_ast::unwrap_expression(rv);
+    while (!ts_node_is_null(tup) && ts_node_named_child_count(tup) == 1
+           && (ntype(tup) == "expression_item" || ntype(tup) == "paren_group" || ntype(tup) == "expression_list")) {
+      tup = ts_node_named_child(tup, 0);
+    }
+    const int ix = inst_index(base);
+    if (ts_node_is_null(tup) || ntype(tup) != "tuple" || ix < 0) {
+      return false;
+    }
+    const Instance& in = insts_[static_cast<size_t>(ix)];
+    if (in.dut->find(fld) != nullptr) {
+      return false;
+    }
+    const std::string        prefix = fld + ".";
+    std::vector<std::string> kids;  // the fields of `fld`, in port order
+    for (const auto& f : in.dut->fields) {
+      if (f.kind == 0 && f.name.starts_with(prefix)) {
+        auto top = f.name.substr(prefix.size());
+        top      = top.substr(0, top.find('.'));
+        if (std::ranges::find(kids, top) == kids.end()) {
+          kids.push_back(std::move(top));
+        }
+      }
+    }
+    if (kids.empty()) {
+      return false;
+    }
+    size_t                pos = 0;
+    std::set<std::string> written;
+    for (TSNode item : ts_node_named_children(tup)) {
+      if (ntype(item) == "comment") {
+        continue;
+      }
+      std::string name;
+      TSNode      val = item;
+      if (ntype(item) == "assignment") {
+        name = lvalue_name(src_, field(item, "lvalue"));
+        val  = field(item, "rvalue");
+      } else if (pos < kids.size()) {
+        name = kids[pos];
+      } else {
+        fail("cannot drive '" + base + "." + fld + "': the tuple has more entries than its " + std::to_string(kids.size())
+             + " field(s)");
+      }
+      ++pos;
+      if (std::ranges::find(kids, name) == kids.end()) {
+        fail("cannot drive '" + base + "." + fld + "': it has no field '" + name + "'");
+      }
+      if (!written.insert(name).second) {
+        fail("cannot drive '" + base + "." + fld + "': field '" + name + "' is given twice");
+      }
+      const std::string sub = prefix + name;
+      if (!port_write_tuple(base, sub, val)) {
+        port_write(base, sub, eval(val));
+      }
+    }
+    for (const auto& k : kids) {
+      if (!written.contains(k)) {
+        fail("cannot drive '" + base + "." + fld + "': the tuple leaves field '" + k + "' unset (give every field)");
+      }
+    }
+    return true;
   }
 
   bool inst_dot(TSNode n, std::string& base, std::string& fld) const {
@@ -2704,6 +2785,9 @@ private:
     const std::string bop = compound_binop(n);
     std::string       base, fld;
     if (inst_dot(lv, base, fld)) {
+      if (bop.empty() && port_write_tuple(base, fld, rv)) {
+        return;
+      }
       Val r = eval(rv);
       port_write(base, fld, bop.empty() ? r : fold_binary(bop, port_read(base, fld), r));
       return;

@@ -3292,6 +3292,9 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
     // rewrite_decls_to_declare merges a CONTIGUOUS attr_set/type_spec run, so
     // nothing may be inserted once the cluster head below is emitted.
     prelower_type_bounds(child_by_field(ti, "type"));
+    if (kind == "stage") {
+      prelower_stage_count(ts_node_child_by_field_name(decl_node, "storage", 7));
+    }
     Lnast_node ref = identifier_to_node(id, /*for_lvalue=*/true);
     check_capture_shadow(ref.get_name(), id);
     auto& b      = note_binding(ref.get_name(), has_comptime ? Bind_kind::comptime : Bind_kind::runtime);
@@ -3794,6 +3797,9 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
     // declaration WITH an initializer takes (`reg d:unsigned(bits=N) = nil`).
     if (has_decl) {
       prelower_type_bounds(tc);
+      if (kind_sv == "stage") {
+        prelower_stage_count(ts_node_child_by_field_name(decl_node, "storage", 7));
+      }
     }
     Lnast_node ref = identifier_to_node(id, /*for_lvalue=*/true);
     Lnast_nid  reg_decl_head{};  // set for `reg` decls; the init value rides this cluster head
@@ -7939,11 +7945,34 @@ std::pair<std::string, std::string> Prp2lnast::parse_stage_slot(TSNode storage_n
     }
   }
 
+  // An expression over comptime values (`stage[latency - 1]`): folded here
+  // when it can be, else prelower_stage_count lowered it to a temp before the
+  // declaration and the runner folds that ref once the generics are bound.
+  if (const auto it = prelowered_stage_counts_.find(ts_node_start_byte(index_n)); it != prelowered_stage_counts_.end()) {
+    const std::string nm(it->second.get_name());
+    return {nm, nm};
+  }
+  if (std::string_view(ts_node_type(index_n)) != "identifier") {
+    if (const auto v = resolve_type_int_value(index_n); v && v->is_integer() && v->is_just_i64()) {
+      if (v->to_just_i64() < 1) {
+        report_error(index_n,
+                     "invalid-stage-count",
+                     "type",
+                     std::format("invalid stage count {}: a stage delivers its value at least one cycle later", v->to_just_i64()),
+                     "use `stage[1]`, or a plain assignment for a same-cycle value");
+      }
+      const auto txt = std::to_string(v->to_just_i64());
+      return {txt, txt};
+    }
+  }
+
   // 3f-fluid P: a generic of the enclosing lambda (`stage[latency]`) rides as
-  // `ref latency`; the specialization folds it to the bound constant.
+  // `ref latency`; the specialization folds it to the bound constant. So does a
+  // `comptime const` whose value is only known then (`tail = latency - 1`):
+  // the runner folds it at the declaration.
   if (std::string_view(ts_node_type(index_n)) == "identifier") {
     const auto nm = canonical_escaped_ident(trim(get_text(index_n)));
-    if (const auto hit = lookup_capture(nm); hit && hit->kind == Bind_kind::generic) {
+    if (const auto hit = lookup_capture(nm); hit && (hit->kind == Bind_kind::generic || hit->kind == Bind_kind::comptime)) {
       return {std::string(nm), std::string(nm)};
     }
   }
@@ -7953,6 +7982,47 @@ std::pair<std::string, std::string> Prp2lnast::parse_stage_slot(TSNode storage_n
                "stage count must be a literal integer (or a compile-time constant), a generic of the lambda, or a literal "
                "ascending closed range",
                "write `stage[3]`, `stage[2..=5]`, `stage[N]` with `N` a generic, or `stage[]` to let the toolchain pick");
+}
+
+// `stage[E]` with E an expression this front end cannot fold (see hpp).
+void Prp2lnast::prelower_stage_count(TSNode storage_node) {
+  if (ts_node_is_null(storage_node)) {
+    return;
+  }
+  TSNode slot{};
+  for (TSNode c : ts_node_named_children(storage_node)) {
+    if (std::string_view(ts_node_type(c)) == "timing_slot") {
+      slot = c;
+      break;
+    }
+  }
+  TSNode index_n = ts_node_is_null(slot) ? TSNode{} : child_by_field(slot, "index");
+  if (ts_node_is_null(index_n)) {
+    return;
+  }
+  const std::string_view t(ts_node_type(index_n));
+  if (t == "identifier" || t == "constant" || resolve_cycle_value(index_n) || resolve_type_int_value(index_n)) {
+    return;
+  }
+  if (t == "expression_item" && ts_node_named_child_count(index_n) == 3) {
+    TSNode op = ts_node_named_child(index_n, 1);
+    if (std::string_view(ts_node_type(op)) == "binary_other_op") {
+      TSNode inner = ts_node_named_child(op, 0);
+      if (!ts_node_is_null(inner)) {
+        const std::string_view k(ts_node_type(inner));
+        if (k == "op_range_inclusive" || k == "op_range_exclusive") {
+          return;  // a range keeps the literal-range rules of parse_stage_slot
+        }
+      }
+    }
+  }
+  if (!is_comptime_expression(index_n)) {
+    return;  // a runtime value: parse_stage_slot reports invalid-stage-count
+  }
+  const Lnast_node n = expr_to_node(index_n);
+  if (n.is_ref()) {
+    prelowered_stage_counts_.insert_or_assign(ts_node_start_byte(index_n), n);
+  }
 }
 
 // `x@[N]` → inert timecheck statement (see hpp).
