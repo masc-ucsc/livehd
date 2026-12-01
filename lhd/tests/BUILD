@@ -2408,6 +2408,27 @@ sh_test(
     ],
 )
 
+# 3f-fluid subtask I: `lhd sim --set sim.fuzz.lambda`, the generated randomized harness for a fluid or pipe lambda
+# (random valid/retry, in-order scoreboard against a reference, located first mismatch, reproducible seed), and
+# `--set sim.fluid.jitter`, random legal holds in every fluid flop that expose latency assumptions.
+sh_test(
+    name = "lhd_sim_fluid_fuzz_test",
+    srcs = ["lhd_sim_fluid_fuzz_test.sh"],
+    data = [
+        "fluid_fuzz.prp",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "lhd_sim_fluid_jitter_test",
+    srcs = ["lhd_sim_fluid_jitter_test.sh"],
+    data = [
+        "fluid_fuzz.prp",
+        "//lhd",
+    ],
+)
+
 # Single-use equal-width Set_mask chains share one emitted procedural
 # accumulator. This avoids quadratic full-width copies in downstream Yosys.
 sh_test(

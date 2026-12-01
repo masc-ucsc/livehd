@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3f-fluid</strong> Tokens, <code>fluid</code> and <code>Clear</code>: conditional calls, valid/retry, empty registers</h1>
 <p><span class="status">Plan rewritten 2026-11-27 from a question-and-answer session. Subtask K (parser re-pin and clean
-not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages), subtask G (pipe inside fluid, with side task P), subtask H (clock gating and simulation from tokens), the cleanup round CL, the finish round FIN (the fluid chapter's examples as fixtures, one valid chain per conditional pipe call; its internal-output change was withdrawn in review) and subtask VP (the valid across call ports, then internal outputs are not commit points) landed 2026-11-28, subtask VF (Verilog emission and simulation runtime fixes found by the Verilator baselines), subtask TG (token-valid-gated simulation kernels, debug-only) and subtask TG2 (in-kernel cleanups, the cost model and the opt-in option <code>sim.tune.region</code>) on 2026-11-29, and subtask FM (a fluid stage in a <code>mod</code> or a raw block, tuple-typed fluid stages, the token chain of a <code>timecheck=false</code> stage) the same day; the pending subtasks I and J are not implemented. The Pyrope reference was updated the same
+not-implemented rejects), subtask A (empty registers), subtask C (the invalid-read check), subtask D (<code>Clear</code>), subtask B (per-stage token valids), subtask E (<code>fluid</code> lowering with a combinational handshake), subtask L (raw fluid blocks, the parser re-pin), subtask M (input retry without its own valid), subtask F (fluid stages), subtask G (pipe inside fluid, with side task P), subtask H (clock gating and simulation from tokens), the cleanup round CL, the finish round FIN (the fluid chapter's examples as fixtures, one valid chain per conditional pipe call; its internal-output change was withdrawn in review) and subtask VP (the valid across call ports, then internal outputs are not commit points) landed 2026-11-28, subtask VF (Verilog emission and simulation runtime fixes found by the Verilator baselines), subtask TG (token-valid-gated simulation kernels, debug-only) and subtask TG2 (in-kernel cleanups, the cost model and the opt-in option <code>sim.tune.region</code>) on 2026-11-29, and subtask FM (a fluid stage in a <code>mod</code> or a raw block, tuple-typed fluid stages, the token chain of a <code>timecheck=false</code> stage) the same day; subtask I (verification support) landed 2026-11-30, and the pending subtask J is not implemented. The Pyrope reference was updated the same
 day; its TBD marks now remain only on rules that are not implemented as written (listed in FIN below). Decisions are in the table; everything else, including attribute and option
 names, is a proposal.</span></p>
 
@@ -165,15 +165,6 @@ valid or a register it owns holds a valid token.</p>
 <h2>Part 1 — LiveHD</h2>
 <h3>Subtasks — pending</h3>
 <ul class="subtasks">
-<li><strong>I — Verification support.</strong>
-  <ul>
-  <li>One randomized harness for any <code>pipe</code> or <code>fluid</code> lambda: random valid on the inputs,
-  random retry on the outputs, a scoreboard against the combinational reference. The benches in the fluid
-  repository do this for Verilog.</li>
-  <li>Equivalence that compares payloads only where valid (the <code>lec_valid</code> idea already listed as TBD),
-  since payloads of absent tokens are don't-care.</li>
-  <li>Random extra delay in fluid registers during simulation, to expose latency assumptions.</li>
-  </ul></li>
 <li><strong>J — Later, not planned now.</strong>
   <ul>
   <li>Merge, split and retime of fluid stages (the thesis collapses four stages into one for a 3.7x faster
@@ -186,6 +177,83 @@ valid or a register it owns holds a valid token.</p>
 
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>I — Verification support (2026-11-30).</strong>
+  The three items: a randomized harness, valid-qualified equivalence, and random fluid-flop delay.
+  <ul>
+  <li><strong>Randomized harness</strong>, <code>lhd sim f.prp --set sim.fuzz.lambda=NAME</code>
+  (<code>lhd/lhd_sim_fuzz.{hpp,cpp}</code>). lhd writes the testbench as ordinary Pyrope <code>test</code> code into
+  <code>&lt;workdir&gt;/fuzz/fuzz_NAME.prp</code>, and the normal LLVM testbench flow runs it, so there is no new
+  runtime. It is written in two passes. Before the compile, a stub declares the instances, so they get kernels.
+  After the compile, the full harness is generated from the <code>&lt;stem&gt;.dut.json</code> descriptors (every port
+  leaf, its width and sign; tuple payloads and leaves wider than 64 bits included).
+  Token ports are found by name (<code>x</code>, <code>x_valid</code>, <code>x_retry</code>), so a
+  <code>fluid</code> lambda and a mod with fluid-style ports both work.
+  Each harness cycle is two tick iterations. In the first, the harness drives and the step only settles: the
+  DUT's clock is driven explicitly and stays low. In the second, it reads the settled handshake, scores it, and the
+  step is the rising edge.
+  The harness behaves like a legal producer and consumer. An idle input presents its next token with
+  probability <code>sim.fuzz.valid</code> (50%) and holds it until it is taken. Each output is retried with
+  probability <code>sim.fuzz.retry</code> (30%), with no retry during the drain. Each input sends
+  <code>sim.fuzz.tokens</code> tokens (200).
+  The payload of token k is a hash of <code>--seed</code>, the port, the leaf and k, so a run is reproducible, and a
+  lost, duplicated or reordered token is a payload mismatch.
+  References (<code>sim.fuzz.golden</code>):
+  <ul>
+  <li>A <code>comb</code> with the same ports: output token j of every output must equal the comb of input token j of
+  every input. This mode assumes join semantics.</li>
+  <li>Nothing (the default), or a lambda with the same fluid ports: a second instance runs at another timing. It
+  takes inputs as soon as it can, and a two-entry queue holds its outputs. The design's output is retried while the
+  queue is empty, and the stream must be equal.</li>
+  <li>For a <code>pipe[N]</code> lambda, a comb is required: out(t) must equal comb(in(t-N)), with N read from the
+  literal <code>pipe[N] NAME</code>.</li>
+  </ul>
+  The first mismatch fails the test with
+  <code>fluid fuzz: first mismatch on output 'r' of 'NAME': token K (cycle C): r design=… reference=…</code>.
+  The end checks report every input not drained (a deadlock, or a stall of 2000 cycles), a token the reference still
+  holds (lost), and a design token left unmatched (duplicated).
+  Usage errors cover an out-of-range value, a golden without a lambda, a pipe without a golden, an unknown or
+  ambiguous name, and a golden whose ports do not match.
+  On the existing fixtures, the harness passes <code>fpipe</code>, <code>fbuf_pair</code>, <code>cpipe</code>,
+  <code>gpipe</code> and <code>memf</code>, with and without jitter. It flags, as the rules allow, the designs whose
+  output order depends on timing: <code>merge</code>/<code>core</code> (priority merge),
+  <code>one2two</code> (<code>try</code>/<code>else</code> on retry) and <code>pool</code> (out-of-order arbiter).
+  Docs 06d says to check those with a scoreboard that does not depend on order.</li>
+  <li><strong>Equivalence only where valid</strong> landed in e9f356bb9:
+  <code>formal.lec.valid_qualified</code> and <code>formal.lec.valid_outputs</code>
+  (<code>//pass/lec:lec_valid_qualified_test</code>).</li>
+  <li><strong>Random fluid-flop delay</strong>, <code>lhd sim --set sim.fluid.jitter=P</code> (0..99, default 0, seed
+  <code>--seed</code>). <code>Prp2lnast::Sim_fluid_jitter</code>, set by <code>sim_command</code>, makes
+  <code>Fluid_desugar::fflop_mod</code> generate each <code>___fflop_*</code> mod (the default lowering of a typed
+  fluid stage) with an xorshift32 (<code>jitter_lfsr</code>, seeded from the seed and the mod name) and
+  <code>jitter_shown</code>.
+  With probability P% in a cycle, the flop withholds its token: <code>fflop_dout_valid = qvo and !jhold</code>,
+  and <code>c1 = qvo and (q_retry or jhold)</code> makes it resend inside. <code>dinRetry</code> is still fflop.v's,
+  so the shadow takes the producer's token as for any retry. A token presented and retried in the previous cycle is
+  never withdrawn. This is legal fluid behaviour that only adds latency.
+  The exact mod is generated when P is 0. The compile cache context carries <code>sim_fluid_jitter=P:seed</code>,
+  so a jittered front end is never reused for a run without jitter, or the reverse.
+  Untyped stages and <code>fflop=false</code> stages are not jittered.
+  Measured with jitter 25:
+  <ul>
+  <li>The scoreboards of <code>fbuf_random_retry</code>, <code>fluid_stage_mod</code>, <code>fluid_stage_join</code>,
+  <code>fluid_unit_pool</code>, <code>fluid_pipe_credit</code>, <code>fluid_pipe_gated</code>,
+  <code>fluid_stage_tuple</code>, <code>fluid_try_compose</code> and <code>fluid_switch_merge</code> pass.</li>
+  <li>The latency-counting <code>full_rate</code> and <code>fill_and_drain</code> tests fail, as intended.</li>
+  </ul></li>
+  </ul>
+  Tests: <code>//lhd/tests:lhd_sim_fluid_fuzz_test</code> and <code>//lhd/tests:lhd_sim_fluid_jitter_test</code>
+  (fixtures in <code>lhd/tests/fluid_fuzz.prp</code>).
+  <ul>
+  <li>A correct two-stage fluid pipeline passes against itself and against its comb, with and without jitter.</li>
+  <li>A <code>pipe[2]</code> passes against its comb.</li>
+  <li>A stage that ignores retry is caught with a located message.</li>
+  <li>A mod that assumes the fluid flop's one-cycle latency passes at full rate without jitter and fails with
+  jitter 20.</li>
+  <li>Jitter 50 slows a full-rate run by more than 25%, the same seed writes the same harness, and a
+  jitter-free rerun in the same workdir is not stale.</li>
+  </ul>
+  Docs: 06d-fluid.md "Testing fluid code" (Randomized harness, Random fluid-flop delay), and the
+  <code>lhd sim --help</code> options and example.</li>
 <li><strong>FF — the Fflop cell, the collapse, and the FPU made cycle-exact (2026-11-30).</strong>
   Owner answers 2026-11-30: LiveHD has ONE fflop cell equal to <code>fflop.v</code> (latch- and flop-based implementations
   are legal implementations of it; this supersedes Q6's "no Fflop cell lowering" for the opt-in paths below); fix the

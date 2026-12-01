@@ -939,6 +939,11 @@ std::string context_descriptor(const Options& opts) {
                                   opts.compile_formal_preflight);
   // Keep opt-in optimized graphs separate from unoptimized source compiles.
   text += std::format("|satopt={}", satopt_during_compile(opts));
+  // lhd sim --set sim.fluid.jitter: the generated fflop mods carry the random hold (Prp2lnast::Sim_fluid_jitter, set
+  // by sim_command), so the front end's output differs from a run without it.
+  if (const auto jitter = Prp2lnast::sim_fluid_jitter(); jitter.percent > 0) {
+    text += std::format("|sim_fluid_jitter={}:{}", jitter.percent, jitter.seed);
+  }
   // Seed identity: scope_name alone is a stem/--top, so two different designs
   // in one workdir would otherwise alias one scope and inherit each other's
   // prior_units — which ghost pruning may then delete from a shared lg: dir.

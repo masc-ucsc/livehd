@@ -1,6 +1,7 @@
 //  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #pragma once
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
@@ -1329,6 +1330,20 @@ public:
             std::map<std::string, std::string> import_bindings = {});
 
   ~Prp2lnast();
+
+  // `lhd sim --set sim.fluid.jitter=P` (3f-fluid subtask I): every fluid stage
+  // lowered to an fflop.v mod (`___fflop_*`, the default lowering) gets a
+  // simulation-only random hold: with probability P% a cycle the flop withholds
+  // its token (qValid low to the consumer, resend inside), a legal extra
+  // latency. 0 (the default) generates the exact fflop.v mod. Set once per
+  // process before any conversion (lhd sim does, and keys its compile cache on
+  // it); never set by synthesis, lec or compile.
+  struct Sim_fluid_jitter {
+    uint32_t percent = 0;  // 0..99
+    uint64_t seed    = 0;  // lhd.seed: one seed per run, each mod salts it with its own name
+  };
+  static void                    set_sim_fluid_jitter(Sim_fluid_jitter j);
+  [[nodiscard]] static Sim_fluid_jitter sim_fluid_jitter();
 
   std::shared_ptr<Lnast> get_lnast() { return std::move(lnast); }
   void                   dump_tree_sitter() const;

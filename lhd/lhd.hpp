@@ -639,6 +639,34 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
      "or remainder by zero, a memory write or read outside its array -- naming the source location and cycle. One "
      "line per site (a soft limit, not a count); the simulated value is unchanged (X for a division, a dropped write, "
      "a 0 read). Usually a design bug, hence on by default", Sim_set_option::Stage::run},
+    // ---- sim.fuzz.* / sim.fluid.*: the randomized fluid harness and the fluid-flop jitter (3f-fluid subtask I,
+    // lhd_sim_fuzz.hpp). Off by default; one seed for both, lhd.seed (--seed).
+    {"fuzz.lambda",
+     "", Sim_set_option::Kind::path,
+     "NAME — instead of the file's tests, run a generated randomized harness on the fluid or pipe lambda NAME (a mod "
+     "with x/x_valid/x_retry ports too): random valid on its inputs, random retry on its outputs, and every output "
+     "token checked in order against a reference (sim.fuzz.golden); the first mismatch is reported with its output, "
+     "token index and cycle. The harness is written to <workdir>/fuzz/fuzz_NAME.prp. Seed: --seed"},
+    {"fuzz.golden",
+     "", Sim_set_option::Kind::path,
+     "NAME — the reference of sim.fuzz.lambda: a comb with the same ports (output token j == the comb of input token j), "
+     "or a lambda with the same fluid ports (same token streams). Empty: a second instance of sim.fuzz.lambda at "
+     "another timing. A pipe[N] lambda needs a comb golden"},
+    {"fuzz.tokens",
+     "200", Sim_set_option::Kind::count,
+     "tokens the harness sends on every input of sim.fuzz.lambda"},
+    {"fuzz.valid",
+     "50", Sim_set_option::Kind::count,
+     "1..100: percent chance per cycle that an idle input of the harness presents its next token"},
+    {"fuzz.retry",
+     "30", Sim_set_option::Kind::count,
+     "0..99: percent chance per cycle that the harness retries an output (none while it drains)"},
+    {"fluid.jitter",
+     "0", Sim_set_option::Kind::count,
+     "0..99: percent chance per cycle that each fluid flop (a typed fluid stage lowered to its ___fflop mod, the "
+     "default) withholds its token for that cycle: valid low to the consumer, the flop resends inside. Legal fluid "
+     "behaviour that only adds latency, so a latency-insensitive design still passes and one that assumes a latency "
+     "fails. Simulation only; seed: --seed", Sim_set_option::Stage::codegen},
     {"checkpoint",
      "true", Sim_set_option::Kind::boolean,
      "periodic editable state checkpoints of the DUT + testbench (default on; --restart-cycle needs them)", Sim_set_option::Stage::run},

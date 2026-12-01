@@ -79,6 +79,31 @@
 #include "str_tools.hpp"
 
 namespace {
+// lhd sim --set sim.fluid.jitter (Prp2lnast::Sim_fluid_jitter): one setting per
+// process, written before any conversion runs.
+Prp2lnast::Sim_fluid_jitter g_sim_fluid_jitter;
+
+// The jitter LFSR seed of one generated fflop mod: the run seed salted with the
+// mod's name (FNV-1a, then a splitmix64 finalizer), never 0 (xorshift32 state).
+uint32_t fflop_jitter_seed(std::string_view fname, uint64_t seed) {
+  uint64_t h = 0xcbf29ce484222325ULL;
+  for (const char ch : fname) {
+    h = (h ^ static_cast<unsigned char>(ch)) * 0x100000001b3ULL;
+  }
+  uint64_t z = h + seed + 0x9e3779b97f4a7c15ULL;
+  z          = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  z          = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+  z ^= z >> 31;
+  const auto s = static_cast<uint32_t>(z ^ (z >> 32));
+  return s == 0 ? 1u : s;
+}
+}  // namespace
+
+void Prp2lnast::set_sim_fluid_jitter(Sim_fluid_jitter j) { g_sim_fluid_jitter = j; }
+
+Prp2lnast::Sim_fluid_jitter Prp2lnast::sim_fluid_jitter() { return g_sim_fluid_jitter; }
+
+namespace {
 using prpparse::Ast;
 using K = prpparse::Kind;
 using F = prpparse::Field;
@@ -3584,6 +3609,36 @@ private:
     // A clear_pin binds a declared clear (false: none), async goes on the valids.
     const std::string clear_port = fflop_attr(f, "clear_pin").empty() ? std::string{} : std::string{", clear:Clear"};
     const std::string vattr      = fflop_attr(f, "async") == "true" ? std::string{":[async=true]"} : std::string{};
+    // `lhd sim --set sim.fluid.jitter=P` (subtask I): a simulation-only random
+    // hold. With probability P% a cycle (an xorshift32 per mod, seeded from
+    // lhd.seed and the mod's name) the flop withholds its token: qValid is low
+    // to the consumer and the flop resends inside (c1), exactly as if the
+    // consumer had retried a token it never saw; dinRetry stays fflop.v's, so
+    // the shadow takes the producer's token as for any retry. A token already
+    // presented and retried in the previous cycle is never withdrawn
+    // (jitter_shown), so the flop still keeps a presented token on its output
+    // until it fires. Legal fluid behaviour: only the latency grows.
+    if (const auto jit = Prp2lnast::sim_fluid_jitter(); jit.percent > 0) {
+      const auto thresh = static_cast<uint32_t>((uint64_t{jit.percent} * 65536) / 100);
+      const auto jtext  = std::format(
+          "mod {}{}::[timecheck=false, validcheck=false](fflop_din{}, fflop_din_valid:Bool, fflop_q_retry:Bool, reset:Reset{}) -> "
+          "(fflop_dout{}@[], fflop_dout_valid:Bool@[], fflop_din_retry:Bool@[]) {{\n"
+          "  reg q{} = nil\n  reg shadowq{} = nil\n  reg shadowValid:Bool{} = false\n  reg priv_qValidla2:Bool{} = false\n"
+          "  reg jitter_lfsr:U32 = {}\n  reg jitter_shown:Bool = false\n"
+          "  const qo{} = q\n  const sqo{} = shadowq\n  const svo = shadowValid\n  const qvo = priv_qValidla2\n"
+          "  const jl = jitter_lfsr\n  const jhold = jl#[0..<16] < {} and !jitter_shown\n"
+          "  const c1 = qvo and (fflop_q_retry or jhold)\n  const c2 = fflop_din_valid or svo\n"
+          "  fflop_dout = qo\n  fflop_dout_valid = qvo and !jhold\n  fflop_din_retry = svo or reset\n"
+          "  if !c1 {{\n    q = if svo {{ sqo }} else {{ fflop_din }}\n  }}\n"
+          "  if !svo {{\n    shadowq = fflop_din\n  }}\n"
+          "  shadowValid = c1 and c2\n  priv_qValidla2 = c1 or c2\n"
+          "  jitter_shown = qvo and !jhold and fflop_q_retry\n"
+          "  const jt1 = jl ^ (jl << 13)\n  const jx1 = jt1#[0..<32]\n  const jx2 = jx1 ^ (jx1 >> 17)\n"
+          "  const jt3 = jx2 ^ (jx2 << 5)\n  jitter_lfsr = jt3#[0..<32]\n}}",
+          fname, gdecl, t, clear_port, t, t, t, vattr, vattr, fflop_jitter_seed(fname, jit.seed), t, t, thresh);
+      p_.top_prelude_.push_back(synth(jtext, f.stmt != nullptr ? f.stmt : code_));
+      return fname;
+    }
     const auto  text = std::format(
         "mod {}{}::[timecheck=false, validcheck=false](fflop_din{}, fflop_din_valid:Bool, fflop_q_retry:Bool, reset:Reset{}) -> "
         "(fflop_dout{}@[], fflop_dout_valid:Bool@[], fflop_din_retry:Bool@[]) {{\n"

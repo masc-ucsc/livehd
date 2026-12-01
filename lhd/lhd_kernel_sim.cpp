@@ -32,8 +32,10 @@
 #include "graph_library_singleton.hpp"
 #include "job_manager.hpp"
 #include "lhd_kernel_internal.hpp"
+#include "lhd_sim_fuzz.hpp"
 #include "compile_salt.hpp"
 #include "pass.hpp"
+#include "prp2lnast.hpp"
 #include "prp_sim.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -554,6 +556,24 @@ void sim_command(Options& opts, Result& res) {
   if (run_only && opts.sim_dump_bitcode) {
     throw Lhd_error{"usage", "sim.dump_bitcode requires simulator setup", "use --setup-only to write LLVM bitcode"};
   }
+  // 3f-fluid subtask I (lhd_sim_fuzz.hpp): --set sim.fluid.jitter gives every fflop-lowered fluid stage a random hold
+  // (the front end generates it; the compile cache keys on it), and --set sim.fuzz.lambda replaces the file's tests by
+  // a generated randomized harness: a stub now (its instances get kernels), the full harness after the compile.
+  const auto fuzz = sim_fuzz::parse(opts);
+  if (!run_only) {
+    Prp2lnast::set_sim_fluid_jitter({fuzz.jitter, fuzz.seed});
+  }
+  if (!fuzz.lambda.empty()) {
+    if (!test_sel.empty()) {
+      throw Lhd_error{"usage",
+                      std::format("--set sim.fuzz.lambda runs only its generated harness; drop the test selector '{}'", test_sel),
+                      ""};
+    }
+    file = sim_fuzz::harness_path(simroot, fuzz);
+    if (!run_only) {
+      sim_fuzz::write_stub(file, fuzz);
+    }
+  }
   if (run_only && eval_counts) {
     const auto manifest = livehd::file_utils::read_file(simdir + "/" + std::string(prp_tb::kManifest));
     if (!manifest || manifest->find("\"eval_word\"") == std::string::npos) {
@@ -682,6 +702,15 @@ void sim_command(Options& opts, Result& res) {
     }
     if (res.status != "pass") {
       return;
+    }
+    if (!fuzz.lambda.empty()) {
+      try {
+        sim_fuzz::write_harness(file, simdir, fuzz, sources);
+      } catch (const Lhd_error& e) {
+        setup_outcome->thrown_cls = e.cls;
+        setup_outcome->thrown_msg = e.msg;
+        throw;
+      }
     }
     std::string err;
     int         gen_rc = 0;

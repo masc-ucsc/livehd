@@ -237,6 +237,8 @@ cc_library(
         "lhd_meta.cpp",
         "lhd_options.cpp",
         "lhd_result.cpp",
+        "lhd_sim_fuzz.cpp",
+        "lhd_sim_fuzz.hpp",
         "lhd_sim_options.cpp",
         "lhd_sim_options.hpp",
     ],
