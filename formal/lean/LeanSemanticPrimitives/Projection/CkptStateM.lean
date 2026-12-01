@@ -27,7 +27,7 @@ open Compiler Compiler.Ckpt
 def memImgOf (m : MemCk) : MemImg :=
   let t := memTable m
   ⟨(List.range (2 ^ m.aw)).map (fun a => mk_bv m.dw ((t[a]?.getD m.dflt : Nat) : Int)),
-   mk_bv m.dw (m.dflt : Int)⟩
+   mk_bv m.dw (m.dflt : Int), false⟩
 
 /-- The FP route's state for a checkpoint. -/
 def toStateM (c : Ckpt) : StateM :=

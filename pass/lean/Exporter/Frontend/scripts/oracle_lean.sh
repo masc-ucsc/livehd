@@ -5,8 +5,9 @@
 # Where each module the oracles load is built:
 #   .olean-dev  cert_trace and dcert2_memroute (Futamura_Projection_Scripts) import the proof tools
 #               (HDLProof, in pass/lean/tools) and the Mathlib-free core. Only
-#               formal/lean/.build-proj.sh builds them, into formal/lean/.olean-dev; lake's
-#               LEAN_PATH has no HDLProof, so a driver run on lake's path alone fails to load.
+#               formal/lean/.build-proj.sh builds them, into formal/lean/.olean-dev; lake builds
+#               only HDLProof.Run.EngineInterp and its imports (not HDLProof.Run.Trace), so a
+#               driver run on lake's path alone fails to load.
 #   lake        the legacy models' proof bridges (Translation/OpBridge and the *Bridge modules)
 #               import Mathlib, so only lake builds them, into formal/lean/.lake/build. Translation
 #               validation (d3_sweep.py) runs under lake's own environment and loads lake-built

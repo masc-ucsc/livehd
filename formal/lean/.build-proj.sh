@@ -34,6 +34,10 @@ ROOTS=(
   # the routes as engines (a route's step on a state of its own kind) and their soundness
   LeanSemanticPrimitives.Compiler.Engine
   LeanSemanticPrimitives.Compiler.VcEngine
+  # the axiom gate of vc's chain to interpretDesign, its Mathlib-free links (the optimizer's
+  # theorems, Engine.Sound.of_ref_eq, the full-step engine); the lake side gates the rest
+  # (CompileOpt, HDLProof.Run.EngineInterp)
+  LeanSemanticPrimitives.Compiler.VcAudit
   # the Moore check (no output reads an input in the same step) and the output cone's peeks
   LeanSemanticPrimitives.Compiler.Moore
   # the certificate semantics stated as plain rules: every operator at every width as core
@@ -64,6 +68,10 @@ ROOTS=(
   # read it from .olean-dev) and the axiom gate of their @[csimp] theorems
   LeanSemanticPrimitives.Translation.LegacyFast
   LeanSemanticPrimitives.Translation.LegacyFastAudit
+  # the axiom gate of every other @[csimp] theorem (FastBV, the residual and vc steps, the direct
+  # step, the checkpoint restore, ...): no library module or driver imports it. The quick tier's
+  # csimp_gate check fails when a @[csimp] theorem has no #audit_axioms line in a built module.
+  LeanSemanticPrimitives.Compiler.CsimpAudit
   # fp: the memory route's variants, residual IO, the drivers' shared runner support and the
   # scalar route's total variant (hwAPVarT, which the generation drivers specialize)
   LeanSemanticPrimitives.Projection.MemVariantSim
@@ -131,14 +139,22 @@ fi
 
 rc=0
 # build_one <label> <root> <src> <olean>: the module name is the source path
-# relative to <root>.
+# relative to <root>. A `sorry` is only a warning to lean; here it fails the module like an error
+# (its controls: pass/lean/specialization/tests/axiom_gate_controls.sh).
 build_one() {
   mkdir -p "$(dirname "$4")"
   printf '  %-38s ' "$1"
   t0=$(date +%s%N)
   if out=$(taskset -c 0-3 nice -n 19 ionice -c3 lean -R "$2" -o "$4" "$3" 2>&1); then
-    t1=$(date +%s%N); printf 'ok   %5s ms\n' "$(( (t1-t0)/1000000 ))"
-    [ -n "$out" ] && echo "$out" | sed 's/^/      /'
+    t1=$(date +%s%N)
+    if grep -qE "declaration uses ['\`]sorry['\`]" <<< "$out"; then
+      printf 'FAIL %5s ms (declaration uses sorry)\n' "$(( (t1-t0)/1000000 ))"
+      grep -E "declaration uses ['\`]sorry['\`]" <<< "$out" | head -25 | sed 's/^/      /'
+      rc=1
+    else
+      printf 'ok   %5s ms\n' "$(( (t1-t0)/1000000 ))"
+      [ -n "$out" ] && echo "$out" | sed 's/^/      /'
+    fi
   else
     t1=$(date +%s%N); printf 'FAIL %5s ms\n' "$(( (t1-t0)/1000000 ))"
     echo "$out" | head -25 | sed 's/^/      /'

@@ -31,6 +31,7 @@ open Std.Tactic.BVDecide Projection.MemProjection Projection.Hw Projection.HwMem
 
 def imgMatchesB (m : MemImg) (p : Nat × Nat) : Bool :=
   m.words.length == 2 ^ p.1 && m.words.all (fun x => x.width == p.2) && m.dflt.width == p.2
+    && !m.tree
 
 def stMatchesB (L : Shape) (st : StateM) : Bool :=
   st.flops.toList.map BV.width == L.fws && st.mems.size == L.mds.length
@@ -46,8 +47,8 @@ theorem stMatchesB_sound {L : Shape} {st : StateM} (h : stMatchesB L st = true) 
     rw [List.mem_iff_getElem?]
     exact ⟨j, by rw [List.getElem?_zip_eq_some]; exact ⟨hj1, h2⟩⟩
   have := hall _ hmem
-  simp only [imgMatchesB, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at this
-  exact ⟨this.1.1, this.1.2, this.2⟩
+  simp only [imgMatchesB, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, Bool.not_eq_true'] at this
+  exact ⟨this.1.1.1, this.1.1.2, this.1.2, this.2⟩
 
 /-- The number of primary variables a state of layout `L` takes. -/
 def layoutSize (L : Shape) : Nat := L.fws.length + (L.mds.map fun p => 2 ^ p.1 + 1).sum

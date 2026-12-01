@@ -986,7 +986,7 @@ def zeroState : StateM := { flops := #[], mems := #[MemImg.zeroImg 5 32] }
 /-- …and an INITIALISED one: word `k` holds `k + 1`, so a read returns
 something the scalar node can actually change. -/
 def initImg : MemImg :=
-  ⟨(List.range 32).map (fun k => mk_bv 32 (Int.ofNat k + 1)), mk_bv 32 0⟩
+  ⟨(List.range 32).map (fun k => mk_bv 32 (Int.ofNat k + 1)), mk_bv 32 0, false⟩
 
 def initState : StateM := { flops := #[], mems := #[initImg] }
 

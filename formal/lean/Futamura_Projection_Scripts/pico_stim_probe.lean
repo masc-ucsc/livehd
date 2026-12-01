@@ -25,7 +25,7 @@ import LeanSemanticPrimitives.Compiler.CertIOCodec
 open Compiler Projection Projection.HwMem
 
 def rampImg (aw dw : Nat) (dflt : Int) : MemImg :=
-  ⟨(List.range (2 ^ aw)).map (fun _ => mk_bv dw dflt), mk_bv dw dflt⟩
+  ⟨(List.range (2 ^ aw)).map (fun _ => mk_bv dw dflt), mk_bv dw dflt, false⟩
 
 /-- The supplied ROM image (once a `memstate v1` file, a format no driver reads now), inline. -/
 def picoImg : MemImg :=

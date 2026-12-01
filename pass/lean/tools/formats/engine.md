@@ -131,6 +131,7 @@ structure Knobs where
   fpLoopFull : Bool := false
   compact    : Option Nat := none
   moore      : Bool := true
+  fpMem      : FpMem := .auto
 ```
 
 The defaults are the fastest proved combination: vc, optimized, event-driven, memories as tables.
@@ -147,10 +148,12 @@ Each knob has a word that the drivers take on their command line.
 | `fpLoopFull` | `false` | `loop:full` (`true`) | fp's earlier step on runtime states (`fpStep`), which converts the whole state every step |
 | `compact` | `none` | `compact:K` (`some K`; `compact:0` is off) | the compaction period of a run: `none` is automatic (every `autoCompactK` cycles when the run and the certificate allow), `some 0` off, `some K` every `K` cycles; `EngineSelector` does not read it, the loops do: `traceRun` (`cert_trace`, the TV and legacy drivers) and `cert_run` |
 | `moore` | `true` | `moore:off` (`false`) | whether a closed loop takes one evaluation of the outputs per cycle on a Moore design; `EngineSelector` does not read it, `cert_run` does |
+| `fpMem` | `.auto` | `fpmem:auto`, `fpmem:tree` (`.tree`), `fpmem:chain` (`.chain`) | how fp's encoded engine holds its state's memory images: balanced trees (a read or a write walks `log2 depth` levels) or cons chains (every access checks the whole table first, as before the knob); `.auto` takes trees when the RAM words that check visits per cycle are at least 10 per certificate node (`fpMemChoice`), chains otherwise; `loop:full` keeps chains. [`Projection/README_memory_images.md`](../../../../formal/lean/LeanSemanticPrimitives/Projection/README_memory_images.md) has the study behind it |
 
 - `Knobs.apply? k opt` applies one option. It gives `none` when `opt` is not a knob word,
-  `some (.ok k')` with the new knobs, or `some (.error msg)`. The two errors are
-  `unknown route route:<x>` and `compact: "<opt>" is not a number of cycles`.
+  `some (.ok k')` with the new knobs, or `some (.error msg)`. The three errors are
+  `unknown route route:<x>`, `compact: "<opt>" is not a number of cycles` and
+  `unknown fp memory mode fpmem:<x> (fpmem:auto, fpmem:tree or fpmem:chain)`.
 - `Knobs.parse k opts` applies a list of options in order. It returns the knobs and the options
   that are not knobs, in their order, for the driver.
 
@@ -185,12 +188,16 @@ structure SelectError where
   only earlier slots (`ResidualInc.wellOrdered`), and the fanout table (`ResidualInc.fanout`).
 - ref: nothing. Its step is `interpretDesign D` itself.
 - fp: the certificate checks (`fpChecks`), the specialization (`fpResidual`), the residual's
-  check (`Projection.HwMem.mkMemSimOfW`) and the shared tails (`Projection.ShareTails.shareSim`).
+  check (`Projection.HwMem.mkMemSimOfW`), the shared tails (`Projection.ShareTails.shareSim`) and
+  the choice of memory images (`fpMemChoice D k.fpMem`: trees or chains, and why).
 
 The fields of `SelectedEngine`:
 - `σ` and `engine`: the engine, on its route's state type.
 - `notes`: one line per thing prepared. vc gives two: the optimizer's verdict and sizes, and the
-  incremental mode (`cert_trace opt:stats` prints them).
+  incremental mode (`cert_trace opt:stats` prints them). fp gives one: its memory images, trees or
+  chains, and why, for example `fp memory images: trees (fpmem:auto: 16384 RAM words checked per
+  cycle over 583 nodes = 28.10 per node, at least 10)` (`cert_trace opt:stats`, `cert_run` and
+  `dcert2_memroute` print it).
 - `autoCompact`: whether automatic compaction helps. It is `false` for vc's default engine,
   which keeps memories as tables.
 - `moorePeek`: for an engine with no peek of its own, a peek that evaluates the design's output
@@ -245,7 +252,9 @@ A built engine can still refuse a step:
 | `route:vc mem:fun` | `vcEvFunEngine R (ResidualInc.fanout R)` | `VcFunState` | yes | `denoteResidual R` |
 | `route:vc inc:scan` | `vcScanEngine R` | `VcFunState` | yes | `denoteResidual R` |
 | `route:vc inc:off` | `vcFullEngine R` | `RuntimeState` | no | `denoteResidual R` |
-| `route:fp` | `fpEncEngine D sim sh` | `FpEncState` | no | `interpretDesign D`, up to agreement below each memory's depth |
+| `route:fp` | `fpEncEngine D sim sh t` (`t` from `fpMemChoice`) | `FpEncState` | no | `interpretDesign D`, up to agreement below each memory's depth |
+| `route:fp fpmem:tree` | `fpEncEngine D sim sh true` | `FpEncState` | no | the same |
+| `route:fp fpmem:chain` | `fpEncEngine D sim sh false` | `FpEncState` | no | the same |
 | `route:fp loop:full` | `Engine.ofStep "fp" (fpStep D ⟨sim, sh⟩)` | `RuntimeState` | no | the same |
 
 - ir is the direct simulator. Its staged step specializes each node once (`Compiler/DirectStaged`).
@@ -264,7 +273,12 @@ A built engine can still refuse a step:
   (`dcert2_memroute`'s route). Its engine keeps the residual's state encoded between steps,
   checks the runtime policy's size half once, and decodes only the outputs (`Run/FpEngine`).
   `loop:full` converts the whole state to the residual's and back every step. fp builds its state
-  through a checkpoint, which keeps only the words below each memory's depth. So its state agrees
+  through a checkpoint, which keeps only the words below each memory's depth. Its memory images
+  are chains (every access checks the whole table, O(depth)) or balanced trees (O(log depth)):
+  `fpmem:tree`, `fpmem:chain`, or `fpmem:auto`, which takes trees when the RAM words checked per
+  cycle are at least 10 per node. A tree is built at load, after the same whole-table check, and
+  only from the state's memories; ROM literals stay chains. Traces and checkpoints are the same
+  either way. [`Projection/README_memory_images.md`](../../../../formal/lean/LeanSemanticPrimitives/Projection/README_memory_images.md) has the study, the measurements and the design. So its state agrees
   with `interpretDesign`'s there, and its outputs are exact (section 3).
 - `Route.parse?` and `Route.name` convert between a route and its word.
 
@@ -307,6 +321,15 @@ it, or anything it uses, rests on an axiom other than `propext`, `Classical.choi
 `Quot.sound`: a `sorry`, a `native_decide` or a declared axiom. The other theorems are checked by
 Lean as usual, and most print their axioms (`#print axioms`).
 
+vc's chain to `interpretDesign` is gated link by link. The Mathlib-free links
+(`ResidualOpt.validate_sound`, `ResidualOpt.optimize_correct`, `Engine.Sound.of_ref_eq`,
+`vcFullEngine_sound`) are gated in `Compiler/VcAudit.lean`, which `.build-proj.sh` builds; the other
+vc engines in `Compiler/VcEngine.lean`; `EngineSelector_vc_sound` in `HDLProof/Run/Engine.lean`. On
+the lake side, the compiler's theorems (`compileOp_correct`, `compileGraph_correct`,
+`compileDesign_correct`, `compileAndRun_correct`) and every theorem of `Compiler/CompileOpt.lean`
+are gated in `CompileOpt`, and `EngineSelector_vc_sound_interp` and its Moore form in
+`HDLProof/Run/EngineInterp.lean`.
+
 Whole runs of one engine (`Compiler/Engine.lean`):
 
 | theorem | says | assumes |
@@ -327,7 +350,7 @@ The engines (`Compiler/Engine.lean`, `Compiler/VcEngine.lean`, `Compiler/Moore.l
 | `irEngine_moore_sound`, `irRawEngine_moore_sound`, `refEngine_moore_sound` (gate) | these engines with their Moore peeks (`irMoorePeek`, `refMoorePeek` on `Moore.conePlan D`) are sound as without them | as without them |
 | `Engine.SoundWith.withPeek` | a peek that hands its state back and gives `ref`'s outputs keeps an engine sound | that peek property |
 
-vc against the design (`Compiler/CompileOpt.lean`, the lake side, which imports Mathlib):
+vc against the design (`Compiler/CompileOpt.lean`, the lake side, which imports Mathlib; all gate):
 
 | theorem | says | assumes |
 |---|---|---|
@@ -345,13 +368,25 @@ What `EngineSelector` returns (`HDLProof/Run/Engine.lean`, all gate):
 | `EngineSelector_runCycles_fp` | a closed-loop run on fp's engine, from the load of `s0`, prints `Direct.refTrace`'s outputs from `s0` and ends in a state that agrees with `Direct.refTrace`'s | as above, and `Fits ctx.D s0` |
 | `EngineSelector_ir_moore_sound`, `EngineSelector_ref_moore_sound`, `EngineSelector_vc_moore_sound`, `EngineSelector_fp_moore_agree` | `b.mooreEngine (Moore.conePlan D)` is sound (agrees, for fp) as `b.engine` is | as for the engine |
 
+vc's selected engine against the design (`HDLProof/Run/EngineInterp.lean`, the lake side, which
+imports Mathlib; gate):
+
+| theorem | says | assumes |
+|---|---|---|
+| `EngineSelector_vc_sound_interp` | `b.engine.Sound (interpretDesign D)`, for every vc mode | `k.route = .vc` and `EngineSelector D k = .ok b` |
+| `EngineSelector_vc_moore_sound_interp` | `(b.mooreEngine p).Sound (interpretDesign D)`, for every cone plan `p` | as for the engine |
+
 - The selector runs every check its route needs, so these theorems have no hypothesis about the
   design. The ir theorem needs no `Direct.checkDesign` argument: a successful selection implies it.
 - vc's statement comes in two halves, in two builds. `EngineSelector_vc_sound` is in the
-  Mathlib-free build. `compileOpt_correct` and `compileDesign_correct` are on the lake side, which
-  does not build `HDLProof`. No single theorem states both. Together they say the vc engine is
-  `interpretDesign`'s. On the lake side, the `*_interp` theorems join the two for each vc engine
-  (with `Engine.Sound.of_ref_eq`).
+  Mathlib-free build: the engine is its program's `denoteResidual`'s. `compileOpt_correct` and
+  `compileDesign_correct` are on the lake side: that program is `interpretDesign`'s.
+  `EngineSelector_vc_sound_interp` states both in one theorem: with `k.route = .vc`, the engine
+  `EngineSelector D k` returns is sound against `interpretDesign D`, in every mode, with no
+  hypothesis about the design. It is on the lake side, which builds `HDLProof.Run.Engine` and the
+  modules it imports for it (the `HDLProof` library in `lakefile.toml`).
+  `EngineSelector_vc_moore_sound_interp` says the same of the Moore loop's engine. CompileOpt's
+  `*_interp` theorems say it for each vc engine by name (with `Engine.Sound.of_ref_eq`).
 
 fp's form, `EngineAgree D E Inv` (`HDLProof/Run/Sound.lean`), is weaker than `Sound`:
 - `Fits D s`: `s` has one memory per declared memory, and every word below a memory's depth is no
@@ -364,6 +399,19 @@ fp's form, `EngineAgree D E Inv` (`HDLProof/Run/Sound.lean`), is weaker than `So
 - The reason: fp's encoded state is built through a checkpoint, which keeps only the words below
   each depth. No step reads past a depth (`Projection/MemAddrSound`), so the outputs are exact.
 - `fpEncEngine_agree` and `fpStep_agree` (both gate) prove it for the two fp engines.
+  `fpEncEngine_agree` holds with the memory images as chains and as trees (`fpEncEngine D sim sh t`
+  for either `t`).
+
+The memory images (`Projection/MemTree`, `Projection/MemImage`, all gate):
+
+| theorem | says |
+|---|---|
+| `MemTree.get_bld`, `MemTree.set_bld` | the walk to a word of a tree finds the word; replacing it gives the tree of the updated words |
+| `MemImg.valMemRead_eq`, `valMemWrite_eq`, `valMemWriteBE_eq` and their disabled and out-of-range twins | each memory primitive on `encMemImg m` is the reference operation, for a chain and for a tree (their statements are unchanged) |
+| `MemImg.valMemRead_refuses_badWords` | a chain with a word that is not a bit vector is refused (unchanged) |
+| `MemImg.ofChain?_refuses_badWords`, `StateM.toTrees?_refuses` | a tree is built only after the same whole-table check: a chain, or a state, with a bad word is refused there |
+| `MemImg.ofChain?_good`, `valMemWrite_good`, `valMemWriteBE_good`, `valMemRead_good` | what is built is a good tree (one `encMemImg` builds), the writes keep it good, and a read of it never refuses |
+| `HwMem.memLoadO_agree`, `HwMem.memToBusO_agree` | `Op_MemLoad` and `Op_MemToBus` in the interpreter are the reference's on both encodings |
 
 Loops (`HDLProof/Run/Sound.lean`):
 
@@ -452,8 +500,9 @@ Checkpoints and certificates:
   table, `tests/ckpt_selftest.sh`), not proved. `StimTab.inputAt` is tested against `inputAt`, not
   proved equal.
 - That a step succeeds. `Sound` speaks only of steps that succeed.
-- Speed. The choice of a Moore peek by the cone's size (`Moore.ConePlan.cheap`) and automatic compaction
-  are policies.
+- Speed. The choice of a Moore peek by the cone's size (`Moore.ConePlan.cheap`), automatic compaction
+  and `fpmem:auto`'s choice of fp's memory images (`fpMemChoice`) are policies. Each choice is
+  proved correct whichever way it goes.
 - The TV and legacy routes. They are per-design programs, not engines `EngineSelector` builds.
   TV's per-design proof (`prove_reified_chunked`, `… opt tables` for the step its driver runs by
   default) is not run by its driver; legacy has no proof.
@@ -711,10 +760,16 @@ leanc -O2 -o my_program main.o App_Host.o $LIB
 ### The lake side
 
 `lake build LeanSemanticPrimitives.Compiler.CompileOpt` builds the theorems that import Mathlib:
-`compileDesign_correct`, `compileOpt_correct` and the `*_interp` theorems. `lake build
+`compileDesign_correct`, `compileOpt_correct` and the `*_interp` theorems, under the axiom gate.
+`lake build
 LeanSemanticPrimitives.Compiler.CertIOAudit` builds the certificate format's theorems under the
-axiom gate. Lake reads Mathlib from `formal/lean/.lake/packages` (Mathlib `v4.36.0-rc1`,
-`lakefile.toml`). A program needs none of this to run.
+axiom gate. `lake build HDLProof.Run.EngineInterp` builds `EngineSelector_vc_sound_interp` and
+`EngineSelector_vc_moore_sound_interp` under the axiom gate, and the `HDLProof` modules it
+imports (`HDLProof.Run.Engine` and 8 more). Lake finds them through the `HDLProof` library in
+`lakefile.toml` (`srcDir` `../../pass/lean/tools`); name the module, since the library has no root
+file. The rest of `HDLProof` is built by `.build-proj.sh` only. Lake reads Mathlib from
+`formal/lean/.lake/packages` (Mathlib `v4.36.0-rc1`, `lakefile.toml`). A program needs none of this
+to run.
 
 ### Freshness
 
@@ -740,6 +795,7 @@ and exits 1, when the build is stale. Every self-test here runs it first.
 | the closed loop | `HDLProof.Run.Loop`, with `HDLProof.Run.Host` for `cert_run`'s host |
 | the loop theorems | `HDLProof.Run.Sound` |
 | vc against `interpretDesign` (lake side) | `LeanSemanticPrimitives.Compiler.CompileOpt` |
+| vc's selected engine against `interpretDesign` (lake side) | `HDLProof.Run.EngineInterp` |
 | an axiom gate of your own (`#audit_axioms`) | `LeanSemanticPrimitives.Projection.AxiomGate` |
 
 ## 7. A worked example
@@ -863,7 +919,8 @@ $ROOT/nat/engine_example ../../pass/lean/tools/tests/fixtures/ram12.dcert 8 $OUT
 
 It prints these lines, and writes the same checkpoint bytes, with every knob setting the test
 runs: none (vc's default), `mem:fun`, `inc:scan`, `inc:off`, `opt:off`, `route:ir`,
-`route:ir ir:raw`, `route:ref`, `route:fp`, `route:fp share:off` and `route:fp loop:full`.
+`route:ir ir:raw`, `route:ref`, `route:fp`, `route:fp share:off`, `route:fp loop:full`,
+`route:fp fpmem:tree` and `route:fp fpmem:chain`.
 `cert_trace` on the same stimulus prints the same `STEP` lines.
 
 ```

@@ -53,9 +53,9 @@ theorem field2_inv {tg : Nat} {v a b : Val} (h : field2 tg v = some (a, b)) : v 
     · cases h
   · cases h
 
-theorem canonical_memImg : Canonical MemImg.encMemImg MemImg.decMemImg := by
-  intro v m h
-  unfold MemImg.decMemImg at h
+theorem canonical_decChain {v : Val} {m : MemImg} (h : MemImg.decChain v = some m) :
+    v = MemImg.encMemImg m := by
+  unfold MemImg.decChain at h
   cases hf : field2 MemImg.tagMemImg v with
   | none => simp [hf] at h
   | some p =>
@@ -72,7 +72,37 @@ theorem canonical_memImg : Canonical MemImg.encMemImg MemImg.decMemImg := by
         rw [field2_inv hf]
         have h1 : a = encListG ofBV ws := canonical_listG (e := ofBV) (d := asBV) canonical_BV hw
         have h2 : b = ofBV d := canonical_BV hd
-        simp [MemImg.encMemImg, h1, h2]
+        simp [MemImg.encMemImg, MemImg.encChain, h1, h2]
+
+theorem canonical_decTree {v : Val} {m : MemImg} (h : MemImg.decTree v = some m) :
+    v = MemImg.encMemImg m := by
+  unfold MemImg.decTree at h
+  split at h
+  · split at h
+    · split at h
+      · rename_i ws d _ _
+        split at h
+        · rename_i hb
+          cases h
+          rw [MemImg.encMemImg_tree rfl]
+          exact (Val.beq_iff.mp hb).symm
+        · cases h
+      · cases h
+    · cases h
+  · cases h
+
+/-- The image codec is canonical, for chains and trees alike. -/
+theorem canonical_memImg : Canonical MemImg.encMemImg MemImg.decMemImg := by
+  intro v m h
+  unfold MemImg.decMemImg at h
+  cases hc : MemImg.decChain v with
+  | some m' =>
+    rw [hc] at h
+    cases h
+    exact canonical_decChain hc
+  | none =>
+    rw [hc] at h
+    exact canonical_decTree h
 
 theorem canonical_stateM : Canonical StateM.encStateM StateM.decStateM := by
   intro v st h

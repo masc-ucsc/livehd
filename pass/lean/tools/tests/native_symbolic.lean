@@ -158,13 +158,13 @@ def testState : IO Nat := do
     for addr in List.range 4 do
       for be in List.range 4 do
         checkStep "memory" memory #[true, edge] #[mk_bv 2 addr, mk_bv 8 165, mk_bv 2 be]
-          { flops := #[], mems := #[⟨[mk_bv 8 17, mk_bv 8 34, mk_bv 8 51, mk_bv 8 68], mk_bv 8 0⟩] }
+          { flops := #[], mems := #[⟨[mk_bv 8 17, mk_bv 8 34, mk_bv 8 51, mk_bv 8 68], mk_bv 8 0, false⟩] }
         count := count + 1
   for async in [false, true] do
     for edge in [false, true] do
       for en in [0, 1] do
         checkStep "bulk-memory" (bulkMemory async) #[false, edge] #[mk_bv 32 305419896, mk_bv 1 en]
-          { flops := #[], mems := #[⟨[mk_bv 8 17, mk_bv 8 34, mk_bv 8 51, mk_bv 8 68], mk_bv 8 0⟩] }
+          { flops := #[], mems := #[⟨[mk_bv 8 17, mk_bv 8 34, mk_bv 8 51, mk_bv 8 68], mk_bv 8 0, false⟩] }
         count := count + 1
   for edgeA in [false, true] do
     for edgeB in [false, true] do
@@ -173,7 +173,7 @@ def testState : IO Nat := do
           for enB in [0, 1] do
             checkStep "two-clock-memory" twoClockMemory #[edgeA, edgeB]
               #[mk_bv 2 1, mk_bv 8 165, mk_bv 1 enA, mk_bv 2 addrB, mk_bv 8 90, mk_bv 1 enB]
-              { flops := #[], mems := #[⟨[mk_bv 8 17, mk_bv 8 34, mk_bv 8 51, mk_bv 8 68], mk_bv 8 0⟩] }
+              { flops := #[], mems := #[⟨[mk_bv 8 17, mk_bv 8 34, mk_bv 8 51, mk_bv 8 68], mk_bv 8 0, false⟩] }
             count := count + 1
   return count
 

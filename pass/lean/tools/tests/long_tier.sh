@@ -18,6 +18,15 @@
 #                     differs from Stage 0 (STAGE0/out_<design>_<route>_32.txt), the four 4,096-cycle
 #                     traces of a design differ, or a trace changed since PREV_SPEED for the same
 #                     certificate. Compare table $OUT/speed_compare.tsv.
+#                     Then the paired speed check (user, 2026-11-30): last week's binaries (PREV_BIN,
+#                     which L1 keeps in $OUT/l1/bin every week) and this week's run alternately, one
+#                     run at a time, pinned to one logical CPU (L1_CPU), L1_PAIRS pairs (default 5)
+#                     of every design, tool, route and 0 and 4,096 cycles, the order swapped every
+#                     pair. Both arms see the same host, so every difference whose 95% interval
+#                     excludes 1 is flagged, SLOWER or FASTER, whatever its size (reported, never
+#                     failed). FAIL: a pair whose two traces differ, or a failed run. Table
+#                     $OUT/speed_paired.tsv (long_compare.py paired). Without last week's binaries
+#                     (the first week) it is skipped, and the note says so.
 #   L2 fp_census      route:fp of cert_trace and dcert2_memroute (`auto auto 32 init:reset nocompare
 #                     outputs stim:<stim> edges:third`, its current words), 32 cycles, against
 #                     cert_trace route:ir, on the same rows. Table $OUT/fp.tsv: wall, CPU, peak RSS of
@@ -26,7 +35,8 @@
 #                     auto budget and retry, before its first step). FAIL: a trace differs from
 #                     route:ir's, or a run fails. Compare table $OUT/fp_compare.tsv (PREV_FP).
 #   L3 sym_survey     scripts/sym_survey.py (sym_probe: one symbolic step per certificate and route fp,
-#                     ir, vc, one at a time, 20 GB cap, 30 min timeout) on SURVEY_INPUTS. Table
+#                     ir, vc, one at a time, 20 GB cap, 90 min timeout, `ulimit -s unlimited` so a
+#                     deep design's probe does not die on the 8 MB stack) on SURVEY_INPUTS. Table
 #                     $OUT/survey.tsv. FAIL: a status that was OK in PREV_SURVEY is now REFUSED,
 #                     DRIFT, TIMEOUT, KILLED or MISSING. Compare table $OUT/survey_compare.tsv.
 #   L4 cert_corpus    every certificate of SURVEY_INPUTS, of the ROUNDTRIP tables (the converted
@@ -57,6 +67,9 @@
 #                 PREV_FP ($PREV_LONG/fp.tsv) and PREV_SURVEY ($PREV_LONG/survey.tsv)
 #   PREV_SPEED, PREV_FP, PREV_SURVEY   last week's tables; unset or missing: the first week, nothing
 #                 compared
+#   PREV_BIN      last week's cert_trace and cert_run (default $PREV_LONG/l1/bin), for L1's paired check
+#   L1_PAIRS      pairs per row of the paired check (default 5); L1_CPU the logical CPU it pins to
+#                 (default 30; keep away from 0-3, where the system's interrupts land)
 #   SURVEY_INPUTS the certificate list (`family=<path>/<Top>_Lgraph.lean` or `family=<path>.dcert`
 #                 lines) of L3 and L4
 #   SURVEY_SIZES  a census TSV with family, block, nodes (sym_survey.py --sizes: smallest first, fp
@@ -77,6 +90,7 @@ MEMCAP="$SCRIPT_DIR/../scripts/memcap.py"
 LONG_MEM="${LONG_MEM:-20G}"
 LONG_ITEMS="${LONG_ITEMS:-L1 L2 L3 L4 L5}"
 if [[ -n "${PREV_LONG:-}" ]]; then
+  PREV_BIN="${PREV_BIN:-$PREV_LONG/l1/bin}"
   PREV_SPEED="${PREV_SPEED:-$PREV_LONG/speed.tsv}"
   PREV_FP="${PREV_FP:-$PREV_LONG/fp.tsv}"
   PREV_SURVEY="${PREV_SURVEY:-$PREV_LONG/survey.tsv}"
@@ -104,14 +118,16 @@ long_natives() {
 
 # long_measure <out prefix> <binary> <args...>: one run under the memory cap, nice 19, unlimited
 # stack, timed by /usr/bin/time; stdout in <prefix>.txt, stderr in <prefix>.err. Sets M_RC, M_WALL,
-# M_CPU (user + sys) and M_RSS (MB); a value /usr/bin/time did not write is `-`.
+# M_CPU (user + sys) and M_RSS (MB); a value /usr/bin/time did not write is `-`. With M_PIN set, the
+# run is pinned to that logical CPU (taskset).
 long_measure() {
   local o=$1 bin=$2; shift 2
-  local q="" a
+  local q="" a pin=""
   for a in "$@"; do q+=" $(printf %q "$a")"; done
+  [[ -n "${M_PIN:-}" ]] && pin="taskset -c $(printf %q "$M_PIN") "
   rm -f "$o.time"
   "$PY" "$MEMCAP" --mem "$LONG_MEM" -- bash -c "ulimit -s unlimited; exec /usr/bin/time \
--f 'wall %e s user %U s sys %S s rss %M KB' -o $(printf %q "$o.time") nice -n19 $(printf %q "$bin")$q \
+-f 'wall %e s user %U s sys %S s rss %M KB' -o $(printf %q "$o.time") ${pin}nice -n19 $(printf %q "$bin")$q \
 > $(printf %q "$o.txt") 2> $(printf %q "$o.err")" < /dev/null
   M_RC=$?
   M_WALL=$(grep -o 'wall [0-9.]*' "$o.time" 2>/dev/null | cut -d' ' -f2); M_WALL=${M_WALL:--}
@@ -162,12 +178,67 @@ l1_run() { # <dir> <row> <tool> <route> <cycles> <round> <stim>: one measured ru
   echo "$r $tool $rt $cyc (round $round): exit $M_RC, wall $M_WALL s, cpu $M_CPU s, rss $M_RSS MB, $check"
 }
 
+# l1_pair <dir> <row> <tool> <route> <cycles> <pair> <arm> <bin dir> <stim>: one pinned run of the
+# paired check, one pairs.tsv row
+l1_pair() {
+  local d=$1 rd=$2 tool=$3 rt=$4 cyc=$5 pair=$6 arm=$7 bin=$8 stim=$9
+  local r cert o steps sha
+  r=$(basename "$rd"); cert=$(ls "$rd"/lean/*.dcert | head -1)
+  o="$d/pair_${r}_${tool}_${rt}_${cyc}_${pair}_$arm"
+  if [[ $tool == cert_trace ]]; then
+    M_PIN="$L1_CPU" long_measure "$o" "$bin/cert_trace" "$cert" "$cyc" "$stim" edges:third "route:$rt"
+    grep '^STEP' "$o.txt" > "$o.steps"; rm -f "$o.txt"
+  else
+    rm -rf "$o.d"
+    M_PIN="$L1_CPU" long_measure "$o" "$bin/cert_run" "$cert" "stim:$stim" edges:third "route:$rt" "max:$cyc" "trace:$o.d"
+    grep '^STEP' "$o.d/steps.trace" > "$o.steps" 2>/dev/null; rm -rf "$o.d"
+  fi
+  steps=$(grep -c '^STEP' "$o.steps")
+  sha=-; [[ $cyc -gt 0 ]] && sha=$(sha16 "$o.steps")
+  rm -f "$o.steps"
+  [[ $M_RC -eq 0 && $steps -ne $cyc ]] && M_RC=99
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$r" "$tool" "$rt" "$cyc" "$pair" "$arm" "$M_RC" \
+    "$M_WALL" "$M_CPU" "$M_RSS" "$sha" >> "$d/pairs.tsv"
+}
+
+# the paired check: last week's binaries against this week's, alternately on one pinned CPU
+l1_paired() {
+  local d=$1; shift
+  local -a rows=("$@")
+  local pair rd tool rt cyc arms arm
+  L1_CPU="${L1_CPU:-30}"
+  printf 'design\ttool\troute\tcycles\tpair\tarm\texit\twall_s\tcpu_s\tpeak_rss_mb\ttrace_sha256_16\n' > "$d/pairs.tsv"
+  echo "paired check: $L1_PAIRS pairs, CPU $L1_CPU, last week's binaries $PREV_BIN ($(cat "$PREV_BIN/COMMIT" 2>/dev/null || echo '?')), load $(load)"
+  for pair in $(seq 1 "$L1_PAIRS"); do
+    if (( pair % 2 )); then arms="prev new"; else arms="new prev"; fi
+    for rd in "${rows[@]}"; do
+      for tool in cert_trace cert_run; do
+        for rt in ir vc; do
+          for cyc in 0 4096; do
+            local stim="$rd/stim.txt"; [[ $cyc == 4096 ]] && stim="$d/stim_$(basename "$rd")_4096.txt"
+            for arm in $arms; do
+              if [[ $arm == prev ]]; then l1_pair "$d" "$rd" "$tool" "$rt" "$cyc" "$pair" prev "$PREV_BIN" "$stim"
+              else l1_pair "$d" "$rd" "$tool" "$rt" "$cyc" "$pair" new "$d/bin" "$stim"; fi
+            done
+          done
+        done
+      done
+    done
+    echo "pair $pair done, load $(load)"
+  done
+  "$PY" "$SCRIPT_DIR/../scripts/long_compare.py" paired "$d/pairs.tsv" "$OUT/speed_paired.tsv" \
+    --keys design,tool,route,cycles --metrics cpu_s,wall_s
+}
+
 L1_census_speed() {
   local d="$OUT/l1" rd r tool rt cyc round
   local -a rows
   mkdir -p "$d"
   long_natives "$d/natives.log" cert_trace cert_run \
     || { echo "RESULT FAIL the natives did not build or are stale ($d/natives.log)"; return 1; }
+  # this week's binaries, kept for next week's paired check
+  mkdir -p "$d/bin"
+  cp "$NATROOT/nat/cert_trace" "$NATROOT/nat/cert_run" "$d/bin/" && echo "$COMMIT" > "$d/bin/COMMIT"
   mapfile -t rows < <(census_rows)
   [[ ${#rows[@]} -gt 0 ]] || { echo "RESULT FAIL no census rows in $CENSUS_ROWS"; return 1; }
   printf 'design\ttool\troute\tcycles\tround\texit\twall_s\tcpu_s\tpeak_rss_mb\ttrace_sha256_16\ttrace_check\tcert_sha256_16\n' \
@@ -218,8 +289,17 @@ L1_census_speed() {
   local crc=$?
   echo "$cmp"
   awk -F'\t' 'NR > 1 && $NF != "" && $0 ~ /REPORT|TRACE CHANGED/' "$OUT/speed_compare.tsv" | head -50
-  local res="${#rows[@]} designs, $(($(wc -l < "$OUT/speed.tsv") - 1)) measurements ($OUT/speed.tsv); $bad32 of $n32 32-cycle traces differ from Stage 0; $bad4k designs whose 4,096-cycle traces disagree; $nfail runs failed; against last week: $cmp ($OUT/speed_compare.tsv)"
-  if [[ $nfail -eq 0 && $bad32 -eq 0 && $bad4k -eq 0 && $crc -eq 0 ]]; then echo "RESULT PASS $res"
+  local pcmp="skipped: no last week's binaries (PREV_BIN ${PREV_BIN:-unset})" prc=0
+  L1_PAIRS="${L1_PAIRS:-5}"
+  if [[ -n "${PREV_BIN:-}" && -x "$PREV_BIN/cert_trace" && -x "$PREV_BIN/cert_run" ]]; then
+    l1_paired "$d" "${rows[@]}" > "$d/paired.log" 2>&1; prc=$?
+    head -1 "$d/paired.log"
+    pcmp=$(tail -1 "$d/paired.log")
+    awk -F'\t' 'NR > 1 && $NF != "no difference"' "$OUT/speed_paired.tsv" | head -60
+    pcmp="$pcmp ($OUT/speed_paired.tsv)"
+  fi
+  local res="${#rows[@]} designs, $(($(wc -l < "$OUT/speed.tsv") - 1)) measurements ($OUT/speed.tsv); $bad32 of $n32 32-cycle traces differ from Stage 0; $bad4k designs whose 4,096-cycle traces disagree; $nfail runs failed; against last week: $cmp ($OUT/speed_compare.tsv); paired with last week's binaries: $pcmp"
+  if [[ $nfail -eq 0 && $bad32 -eq 0 && $bad4k -eq 0 && $crc -eq 0 && $prc -eq 0 ]]; then echo "RESULT PASS $res"
   else echo "RESULT FAIL $res"; return 1; fi
 }
 
@@ -301,7 +381,9 @@ L3_sym_survey() {
   [[ -n "${SURVEY_SIZES:-}" ]] && args+=(--sizes "$SURVEY_SIZES")
   [[ -n "${SURVEY_ONLY:-}" ]] && args+=(--only "$SURVEY_ONLY")
   echo "load at the start $(load)"
-  "$PY" "$SCRIPT_DIR/../scripts/sym_survey.py" "${args[@]}" || { echo "RESULT FAIL sym_survey.py stopped (exit $?)"; return 1; }
+  # the probes inherit the stack limit (a deep design's symbolic step overflows the 8 MB default)
+  (ulimit -s unlimited && "$PY" "$SCRIPT_DIR/../scripts/sym_survey.py" "${args[@]}") \
+    || { echo "RESULT FAIL sym_survey.py stopped (exit $?)"; return 1; }
   echo "load at the end $(load)"
   cp "$d/survey.tsv" "$OUT/survey.tsv"
   local counts cmp crc

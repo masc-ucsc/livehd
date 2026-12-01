@@ -1246,7 +1246,7 @@ cannot be supplied here, which is exactly the gap this module closes. -/
 theorem mixed_not_SlotVals : ¬ SlotVals mixedVals mixedArg := by
   intro h
   have := h 0 (by decide)
-  simp [mixedVals, mixedArg, MemImg.encMemImg, encBV, ofBV, mkBV,
+  simp [mixedVals, mixedArg, MemImg.encMemImg, MemImg.encChain, encBV, ofBV, mkBV,
         MemImg.zeroImg, MemImg.tagMemImg, bvTag] at this
 
 /-- `Op_And` over the two scalar slots, in the environment that STILL holds the

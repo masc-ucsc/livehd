@@ -21,7 +21,8 @@ function id is reused.
 * `applyOpM` dispatches the real opcodes 26 (`Op_MemRead`), 27 (`Op_MemWrite`)
   and 28 (`Op_MemWriteBE`) to the corresponding object primitives, and 29
   (`Op_MemLoad n`) and 30 (`Op_MemToBus n`, decision #2) to the object
-  functions `memLoadO` / `memToBusO`, reading operands in certificate dependency
+  functions `memLoadO` / `memToBusO` (each with a second alternative for a tree
+  image, `loadR` / `packR`, built from the memory primitives), reading operands in certificate dependency
   order and taking the node width and the payload (`byte_w`, the entry count
   `n`) from the certificate; every other opcode DELEGATES to the original
   `applyOp`.
@@ -295,7 +296,12 @@ def fMemLoadO : SFun :=
                   .mk memImgTag
                     [C "loadW" [R "ws", P .bvUint [R "bus"], int 0, R "n", R "w",
                                 C "pow2O" [R "w"]],
-                     R "df"])])
+                     R "df"]),
+                 -- a tree image (`memTreeTag`): the same words loaded through the plain
+                 -- write primitive, `loadR`
+                 (memTreeTag, ["tr", "df", "nn", "hh"],
+                  C "loadR" [R "img", int 0, R "n", R "w", C "pow2O" [R "w"],
+                             P .bvUint [R "bus"], R "nn"])])
               (R "img") }
 
 /-- `packW(ws, df, i, n, p)` -- entries `i .. n-1` (a missing word reads `df`),
@@ -319,7 +325,44 @@ def fMemToBusO : SFun :=
   , body := .switch (R "img")
               [(memImgTag, ["ws", "df"],
                 P .bvMk [R "w", C "packW" [R "ws", R "df", int 0, R "n",
-                                           C "pow2O" [P .divI [R "w", R "n"]]]])] }
+                                           C "pow2O" [P .divI [R "w", R "n"]]]]),
+               -- a tree image (`memTreeTag`): the same entries read through the read
+               -- primitive, `packR`
+               (memTreeTag, ["tr", "df", "nn", "hh"],
+                P .bvMk [R "w", C "packR" [R "img", int 0, R "n",
+                                           C "pow2O" [P .divI [R "w", R "n"]],
+                                           P .divI [R "w", R "n"]]])] }
+
+/-- `loadR(img, i, n, dw, p, rest, nn)` -- `loadW` on a TREE image (`memLoadO`'s tree case):
+while `i < n` and `i < nn` (the tree's word count), word `i` becomes the low `dw` bits of `rest`
+(the bus shifted right by `i * dw`, `p = 2 ^ dw`), written with the plain write primitive at
+address `i` (an `i + 1`-bit address, which holds `i`) under enable 1. From there on the image is
+unchanged. -/
+def fLoadR : SFun :=
+  { name := "loadR", params := ["img", "i", "n", "dw", "p", "rest", "nn"], inline := true
+  , body := .ite (P .ltI [R "i", R "n"])
+              (.ite (P .ltI [R "i", R "nn"])
+                (C "loadR"
+                  [.prim .memWrite [R "img", P .bvMk [P .addI [R "i", int 1], R "i"],
+                                    P .bvMk [R "dw", R "rest"], P .bvMk [int 1, int 1]],
+                   P .addI [R "i", int 1], R "n", R "dw", R "p", P .divI [R "rest", R "p"],
+                   R "nn"])
+                (R "img"))
+              (R "img") }
+
+/-- `packR(img, i, n, p, d)` -- `packW` on a TREE image (`memToBusO`'s tree case): entries
+`i .. n-1`, each read with the read primitive at `d` bits (address `i`, an `i + 1`-bit address;
+a missing word reads the default), cut by `p = 2 ^ d`, packed with entry `i` lowest. -/
+def fPackR : SFun :=
+  { name := "packR", params := ["img", "i", "n", "p", "d"], inline := true
+  , body := .ite (P .ltI [R "i", R "n"])
+              (P .addI
+                [P .modI [P .bvUint [.prim .memRead [R "d", R "img",
+                                                     P .bvMk [P .addI [R "i", int 1], R "i"],
+                                                     P .bvMk [int 1, int 1]]], R "p"],
+                 P .mulI [R "p", C "packR" [R "img", P .addI [R "i", int 1], R "n", R "p",
+                                            R "d"]]])
+              (int 0) }
 
 /-- `heldO(aimg, env, n, ms, idx)` -- what a memory keeps on a step it does not
 commit (`srcMemHeld`): the stored image, or with an ASYNCHRONOUS whole-array
@@ -393,7 +436,9 @@ def hwMemS : SProgram :=
                          -- the whole-array operators (decision #2), after them
                          fPow2O, fLoadW, fMemLoadO, fPackW, fMemToBusO,
                          -- the asynchronous reset's held image (decision #2)
-                         fHeldO]
+                         fHeldO,
+                         -- the whole-array operators on a tree image, after them
+                         fLoadR, fPackR]
   , entry := "mainM" }
 
 def hwMemResolved : Except String (Program × List Bool) := resolveProgram hwMemS

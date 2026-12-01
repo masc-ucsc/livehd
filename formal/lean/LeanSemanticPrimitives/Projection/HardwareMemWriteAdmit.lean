@@ -1727,7 +1727,7 @@ run it. -/
 /- **DISABLED: the WHOLE image survives, not merely its words.**  The previous
    control compared `words` only, which cannot see the default or the widths.
    This compares the ENCODED images, which carry both. -/
-private def dImg : MemImg := ⟨[mk_bv 8 11, mk_bv 8 22, mk_bv 8 33, mk_bv 8 44], mk_bv 8 7⟩
+private def dImg : MemImg := ⟨[mk_bv 8 11, mk_bv 8 22, mk_bv 8 33, mk_bv 8 44], mk_bv 8 7, false⟩
 #guard MemImg.encMemImg (MemImg.writeEn dImg (mk_bv 2 1) (mk_bv 8 99) (mk_bv 4 0))
        == MemImg.encMemImg dImg
 /- a NONZERO default is carried through an ENABLED write too -/
@@ -1788,7 +1788,7 @@ must come back exactly. -/
 
 /-- A state with a NONZERO default, so default preservation is observable. -/
 def pwState : StateM :=
-  ⟨#[], #[⟨[mk_bv 8 11, mk_bv 8 22, mk_bv 8 33, mk_bv 8 44], mk_bv 8 7⟩]⟩
+  ⟨#[], #[⟨[mk_bv 8 11, mk_bv 8 22, mk_bv 8 33, mk_bv 8 44], mk_bv 8 7, false⟩]⟩
 
 /-- address 1, datum 99, enable 8 — wide, and zero in bit 0. -/
 def pwIn : RuntimeInput := #[mk_bv 2 1, mk_bv 8 99, mk_bv 4 8]
@@ -1839,7 +1839,7 @@ every word's VALUE, every word's WIDTH, and the DEFAULT.  Nothing is sampled. -/
 /-- The image the reference commits for memory 0 after one step. -/
 private def refImg (e : ClockEdges) (i : RuntimeInput) (st : StateM) : MemImg :=
   match (plainRamDesign.memories[0]?) with
-  | none    => ⟨[], mk_bv 0 0⟩
+  | none    => ⟨[], mk_bv 0 0, false⟩
   | some md =>
       if fires e md.clock then
         MemImg.writeEn (st.mems[0]!) (i[0]!) (i[1]!) (i[2]!)

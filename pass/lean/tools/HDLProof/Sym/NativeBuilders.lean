@@ -723,15 +723,22 @@ theorem img_rel {σ : Asg} {s : SVal} {m : MemImg} {ws : List SVal} {d : SVal}
     (hr : SRel σ s (MemImg.encMemImg m)) (h : imgParts s = some (ws, d)) :
     SRelL σ ws (m.words.map ofBV) ∧ SRel σ d (ofBV m.dflt) := by
   obtain ⟨vs, vd, he, hws, hd⟩ := imgParts_sound hr h
-  simp only [MemImg.encMemImg, encListG_listVal, Val.ctor.injEq, List.cons.injEq, and_true] at he
+  rw [MemImg.encMemImg_chain (MemImg.tree_false_of_two he)] at he
+  simp only [MemImg.encChain, encListG_listVal, Val.ctor.injEq, List.cons.injEq, and_true] at he
   obtain ⟨-, hl, hdd⟩ := he
   have e1 := listVal_inj hl
   subst e1; subst hdd
   exact ⟨hws, hd⟩
 
-theorem encMemImg_listVal (m : MemImg) :
+/-- A related image with symbolic parts is a chain. -/
+theorem img_tree {σ : Asg} {s : SVal} {m : MemImg} {ws : List SVal} {d : SVal}
+    (hr : SRel σ s (MemImg.encMemImg m)) (h : imgParts s = some (ws, d)) : m.tree = false := by
+  obtain ⟨vs, vd, he, -, -⟩ := imgParts_sound hr h
+  exact MemImg.tree_false_of_two he
+
+theorem encMemImg_listVal (m : MemImg) (ht : m.tree = false) :
     MemImg.encMemImg m = .ctor memImgTag [listVal (m.words.map ofBV), ofBV m.dflt] := by
-  simp [MemImg.encMemImg, encListG_listVal, memImgTag, MemImg.tagMemImg]
+  simp [MemImg.encMemImg, MemImg.encChain, ht, encListG_listVal, memImgTag, MemImg.tagMemImg]
 
 /-! ## memLoad -/
 
@@ -763,7 +770,7 @@ theorem memLoad_sound {σ : Asg} {w n : Nat} {image bus en r : SVal} {m : MemImg
     obtain ⟨_, ue⟩ := rel_uintM he hE
     obtain ⟨hlen, hall⟩ := wordsAt_sound words values _ hws hv
     rw [List.length_map] at hlen
-    rw [encMemImg_listVal]
+    rw [encMemImg_listVal _ (by rw [memLoadImg_tree]; exact img_tree hm hip)]
     have hdf : (memLoadImg w n m b0 e0).dflt = m.dflt := by
       unfold memLoadImg loadImg; split <;> rfl
     rw [hdf]

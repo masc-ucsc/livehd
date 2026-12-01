@@ -108,7 +108,7 @@ image and never over "every image with this denotation": two images can denote
 exactly the same function and still disagree about which addresses they hold. -/
 
 /-- No words at all, with a 32-bit zero default. -/
-def emptyZero : MemImg := ⟨[], mk_bv 32 0⟩
+def emptyZero : MemImg := ⟨[], mk_bv 32 0, false⟩
 
 /-- An image whose default and every word are the same value reads that value
 at EVERY address, in range or not. -/

@@ -14,7 +14,7 @@ staged), and compares the state it ends in with the checkpoint where a step can 
 flop at its width, every memory word below `depth`). `HDLProof/Reach/Defs.lean`'s
 `checkReachOn_sound` proves, once for every design and every engine whose run is
 `interpretDesign`'s (`EngineSelector_ir_sound`, `EngineSelector_ref_sound`, and for vc
-`EngineSelector_vc_sound` with `compileOpt_correct`), that a `REACHABLE` answer means the
+`EngineSelector_vc_sound_interp`, on the lake side), that a `REACHABLE` answer means the
 checkpoint is reachable in the reference semantics (`refTrace`, iterated `interpretDesign`).
 `route:fp` is refused: its state agrees with `interpretDesign`'s only below each memory's depth.
 The route knobs are `cert_run`'s (`ir:raw` the unstaged step, `runDirect`'s).
