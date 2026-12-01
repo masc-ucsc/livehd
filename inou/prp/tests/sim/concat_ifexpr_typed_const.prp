@@ -1,0 +1,46 @@
+/*
+:name: concat_ifexpr_typed_const
+:type: simulation
+*/
+// A concat that is the value of an if-expression arm, assigned to a typed
+// destination. The arm stores into the if-expression's result temp (`%x_0`),
+// and tolg demanded a declared type of that compiler temp ("'%x_0' is assigned
+// a concat but has no declared type"). The layout rule now checks the
+// SOURCE destination `x` against the concat width carried by the temp
+// (tests/errors/concat_ifexpr_width keeps the mismatch an error).
+comb pick(a:U8, b:Bool) -> (r:U16) {
+  const x:U16 = if b { (a, a)#[..] } else { 0 }
+  r = x
+}
+
+comb gpick<K=1>(a:U8, b:Bool) -> (r:U16) {
+  const k:U8 = K
+  const x:U16 = if b { (a, k)#[..] } else { (k, a)#[..] }
+  r = x
+}
+
+pub mod concat_ifexpr_typed_const(a:U8, b:Bool) -> (c:U16@[0], g:U16@[0], m:U16@[0]) {
+  c = pick(a, b)
+  g = gpick<K=0x5A>(a, b)
+  const lo:U8 = 0x11
+  mut y:U16 = 0
+  y = if b { 7 } else { (a, lo)#[..] }
+  m = y
+}
+
+test concat_ifexpr_typed_const.values {
+  mut d = concat_ifexpr_typed_const
+  tick 12 {
+    const a:U8 = 0x40 + clock
+    const b = clock % 3 == 0
+    d.a = a
+    d.b = b
+    step
+    const c:U16 = if b { a * 257 } else { 0 }
+    assert(d.c == c, "typed const from an if-expression with a concat arm")
+    const g:U16 = if b { a + 0x5A00 } else { 0x5A + a * 256 }  // the first lane is the low byte
+    assert(d.g == g, "generic comb: a concat in every arm")
+    const m:U16 = if b { 7 } else { a + 0x1100 }
+    assert(d.m == m, "typed mut reassigned from an if-expression with a concat arm")
+  }
+}

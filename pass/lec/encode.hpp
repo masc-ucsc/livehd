@@ -513,6 +513,10 @@ public:
   // (Lec_options::unobserved_outputs): emitted as one constant on every side, so
   // a miter never compares them.
   void set_unobserved_outputs(const std::vector<std::string>* names) { unobserved_outputs_ = names; }
+  // Valid-qualified outputs of the encoded top (Lec_options::valid_outputs):
+  // each (payload, valid) pair emits the payload as `valid != 0 ? payload : 0`,
+  // so a miter compares it only where the valid is set.
+  void set_valid_outputs(const std::vector<std::pair<std::string, std::string>>* pairs) { valid_outputs_ = pairs; }
 
   // Shared state-aware boxes for STATEFUL collapsed leaves (keyed by the box
   // correspondence key from set_box_keys). When a collapsed leaf has an entry
@@ -711,6 +715,7 @@ private:
   const Io_name_map<bool>*                            collapse_defs_ = nullptr;
   const std::vector<std::string>*                     ignore_memory_ = nullptr;
   const std::vector<std::string>*                      unobserved_outputs_ = nullptr;
+  const std::vector<std::pair<std::string, std::string>>* valid_outputs_      = nullptr;
   const absl::flat_hash_map<std::string, State_box>*  state_boxes_   = nullptr;
   const absl::flat_hash_map<std::string, Comb_box>*   comb_boxes_    = nullptr;
   const Io_name_map<std::string>*                     box_keys_      = nullptr;

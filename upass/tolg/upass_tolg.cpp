@@ -16246,6 +16246,21 @@ private:
     if (const auto dkey = logical_key(dest_name); dkey.empty() || dkey.starts_with("___")) {
       return;
     }
+    // The result temp of an if/match EXPRESSION (`%x_0`, prp2lnast's minted
+    // tmp) is a compiler temp too: `const x:U16 = if b { (a, a)#[..] } else
+    // { 0 }` stores the concat into it in one arm. The layout rule belongs to
+    // the SOURCE destination that reads the temp, so carry the concat width
+    // onto the temp; the store into `x` is then checked against it. Arms of
+    // different widths keep the wider one, which no single declared width
+    // can match by mistake.
+    if (const auto dkey = logical_key(dest_name); dkey.starts_with("%")) {
+      const int32_t w  = cit->second;  // copy: the insert below may rehash
+      auto [it, fresh] = concat_result_mw_.try_emplace(dkey, w);
+      if (!fresh) {
+        it->second = std::max(it->second, w);
+      }
+      return;
+    }
     auto dt = decl_type_lookup(dest_name);
     if (!dt) {
       error_at(anchor,

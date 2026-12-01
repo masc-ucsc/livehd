@@ -657,6 +657,16 @@ sh_test(
 )
 
 sh_test(
+    name = "lec_valid_qualified_test",
+    srcs = ["tests/lec_valid_qualified_test.sh"],
+    data = [
+        "//lhd",
+        "//ware/fluid:fluid_rtl",
+    ],
+    tags = ["no-sandbox"],  # fluid-flop payloads compared only under their valid; real bugs still refute
+)
+
+sh_test(
     name = "lec_mem_diverge_test",
     srcs = ["tests/lec_mem_diverge_test.sh"],
     data = ["//lhd"],

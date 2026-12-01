@@ -199,6 +199,41 @@ information.
   `tests/lec_observe_test.sh` (dead bits prove, live bits never prove under
   `ind` and refute under `auto`), `tests/observe_test.cpp`,
   `inou/prp/tests/equiv/obs_{dead,live}_bits*`.
+- **Valid-qualified fluid-flop state** (`formal.lec.valid_qualified`, default
+  false; single-step inductive miter). A fluid flop's payload is don't-care
+  while its valid is clear (owner ruling 2026-11-30, `fflop.v`), so two
+  correct implementations may load different garbage there and full equality
+  of the payload cut is not inductive (lhdsuite fpu: Verilog `stage` dins are
+  built from other expressions than pyrope2's while `dinValid=0`). With the
+  option each paired payload cut (fflop.v's names after the Fflop expansion:
+  `<cell>.q` guarded by `<cell>.priv_qValidla2`, `<cell>.shadowq` by
+  `<cell>.shadowValid`; or a `___fflop_*` mod's `<cell>.qr` by
+  `<cell>.qValid`) whose 1-bit valid cut is paired too is related only under
+  that valid: the implementation's current payload is seeded
+  `v ? s : fresh` over the shared symbols, so the hypothesis is
+  `v -> q_ref == q_impl`, and the payload's next state is compared only where
+  a next valid (either side's, or an X reference valid) is set. Valid bits are
+  compared exactly. Soundness does not depend on the guess: the relation is
+  weaker than full equality (initially true whenever full equality is), it is
+  re-proven every step, and every output obligation is unchanged, so a payload
+  an output reads while invalid still makes the step fail (and BMC refutes it).
+  BMC compares outputs, never state, and is unaffected. The verdict detail says
+  `valid-qualified state: N fluid-flop payload cut(s) ...`. A windowed cut
+  qualifies (the guard wraps the window seed); a bit-blasted one does not, and
+  a qualified cut leaves the observability reduction. The phase-composed step
+  (latch/negedge designs) keeps full cuts.
+- **Valid-qualified outputs** (`formal.lec.valid_outputs=payload:valid,...`,
+  default empty). An ASSUMPTION about the environment: the consumer ignores a
+  payload output while its valid output is low. Each listed payload output is
+  encoded `valid != 0 ? payload : 0` on both sides in every engine (comb, ind,
+  BMC, phase), so it is compared only in valid cycles; the valid output keeps
+  its exact compare point, and an X reference valid keeps the payload compared.
+  The verdict discloses it (`N output(s) compared only while their valid is
+  set (formal.lec.valid_outputs=...)`), it is part of the verdict-cache key,
+  and the hierarchical driver applies it to the top def only. Without it a
+  Verilog that exposes a stage's `q` directly (fpu `norm_icc`) and a Pyrope
+  that zeroes the output while invalid differ observably, and that is a real
+  difference. Tests: `tests/lec_valid_qualified_test.sh`.
 - **Register-cone decomposition** (`formal.lec.cones`, default on): the classical
   compare-point method (van Eijk's register correspondence; "compare points" in
   Formality/Conformal). Cutting at name-matched registers already makes each

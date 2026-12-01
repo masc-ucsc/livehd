@@ -5569,6 +5569,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       denc.set_collapse_defs(collapse_ptr);
       denc.set_ignore_memory(&opts.ignore_memory);
       denc.set_unobserved_outputs(&opts.unobserved_outputs);
+      denc.set_valid_outputs(&opts.valid_outputs);
       denc.set_state_boxes(state_boxes_ptr);
       denc.set_comb_boxes(comb_boxes_ptr);
       denc.set_force_multi_clock(force_multi_clock);
@@ -5673,6 +5674,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     enc.set_collapse_defs(collapse_ptr);
     enc.set_ignore_memory(&opts.ignore_memory);
     enc.set_unobserved_outputs(&opts.unobserved_outputs);
+    enc.set_valid_outputs(&opts.valid_outputs);
     enc.set_state_boxes(state_boxes_ptr);
     enc.set_comb_boxes(comb_boxes_ptr);
     enc.set_force_multi_clock(force_multi_clock);
@@ -8933,6 +8935,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     penc.set_collapse_defs(collapse_ptr);
     penc.set_ignore_memory(&opts.ignore_memory);
     penc.set_unobserved_outputs(&opts.unobserved_outputs);
+    penc.set_valid_outputs(&opts.valid_outputs);
     penc.set_state_boxes(state_boxes_ptr);
     penc.set_comb_boxes(comb_boxes_ptr);
     penc.set_force_multi_clock(force_multi_clock);
@@ -9443,6 +9446,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   enc.set_collapse_defs(collapse_ptr);
   enc.set_ignore_memory(&opts.ignore_memory);
   enc.set_unobserved_outputs(&opts.unobserved_outputs);
+  enc.set_valid_outputs(&opts.valid_outputs);
   enc.set_state_boxes(state_boxes_ptr);
   enc.set_comb_boxes(comb_boxes_ptr);
   enc.set_force_multi_clock(force_multi_clock);
@@ -9481,6 +9485,80 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     ind_shared[0]  = &window_side_shared[0];
     ind_shared[1]  = &window_side_shared[1];
     res.detail    += window_note();
+  }
+  // ── Valid-qualified fluid-flop payloads (formal.lec.valid_qualified) ─────
+  // A fluid flop (graph/fflop.hpp, expanded to fflop.v's four flops) holds a
+  // payload that is don't-care while its valid is clear, and two correct
+  // implementations legitimately load different garbage there. Full equality
+  // of such a payload cut is then not inductive. Relate it only under its
+  // (exactly paired, 1-bit) valid cut instead: the implementation's current
+  // payload is seeded `v ? s : fresh` over the shared symbols, so the
+  // hypothesis is `v -> q_ref == q_impl`, and the step compares the payload's
+  // next state only where the reference's next valid is set (the valid's own
+  // next state is compared exactly). Soundness does not depend on the guess:
+  // the relation is weaker than full equality (initially true whenever full
+  // equality is), it is re-proven every step, and every output obligation is
+  // unchanged, so a payload an output reads while invalid still refutes the
+  // step. Only this single-step arm qualifies; the phase-composed step above
+  // keeps full cuts.
+  absl::flat_hash_map<std::string, std::string> vq_valid_of;     // payload cut key -> its valid cut key
+  absl::flat_hash_set<std::string>              vq_guards;       // the valid cut keys used as guards
+  std::vector<cvc5::Term>                       vq_guard_terms;  // their shared current-state symbols (case-split below)
+  Io_name_map<Val>                              vq_side_shared;
+  if (opts.valid_qualified && opts.assumptions == nullptr) {
+    // (payload suffix, valid suffix) in the canonical ('.' -> '_') key: fflop.v
+    // names (the Fflop expansion) and the Pyrope ___fflop_* mod's main entry.
+    static constexpr std::pair<std::string_view, std::string_view> kRoles[] = {
+        {      "_q", "_priv_qValidla2"},
+        {"_shadowq",    "_shadowValid"},
+        {     "_qr",         "_qValid"}
+    };
+    for (const auto& [key, w] : ind_side[0]) {
+      // A windowed key qualifies too: the guard wraps whichever seed the
+      // implementation gets (the wide symbol or its window).
+      if (!ind_side[1].contains(key) || ind_bitblast.contains(key)) {
+        continue;
+      }
+      std::string vkey;
+      for (const auto& [ps, vs] : kRoles) {
+        if (key.size() > ps.size() && std::string_view(key).ends_with(ps)) {
+          std::string cand = key.substr(0, key.size() - ps.size()) + std::string(vs);
+          if (ind_side[0].contains(cand) && ind_side[1].contains(cand)) {
+            vkey = std::move(cand);
+            break;
+          }
+        }
+      }
+      if (vkey.empty() || ind_side[0].at(vkey) != 1 || ind_side[1].at(vkey) != 1 || ind_bitblast.contains(vkey)) {
+        continue;
+      }
+      const auto sit = ind_shared[1]->find(key);
+      const auto vit = ind_shared[1]->find(vkey);
+      if (sit == ind_shared[1]->end() || vit == ind_shared[1]->end() || sit->second.term.isNull() || vit->second.term.isNull()
+          || vit->second.width != 1 || !sit->second.x_mask.isNull()) {
+        continue;
+      }
+      vq_valid_of.emplace(key, vkey);
+    }
+    if (!vq_valid_of.empty()) {
+      vq_side_shared = *ind_shared[1];
+      std::vector<std::string> names;
+      for (const auto& [key, vkey] : vq_valid_of) {
+        const Val& s        = ind_shared[1]->at(key);
+        const Val& v        = ind_shared[1]->at(vkey);
+        cvc5::Term on       = tm.mkTerm(cvc5::Kind::EQUAL, {v.term, tm.mkBitVector(1, 1)});
+        cvc5::Term fr       = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(s.width)), std::string("\x01vq:") + key + ":i");
+        vq_side_shared[key] = Val{tm.mkTerm(cvc5::Kind::ITE, {on, s.term, fr}), s.width, s.is_signed};
+        if (vq_guards.insert(vkey).second && v.term.getKind() == cvc5::Kind::CONSTANT) {
+          vq_guard_terms.push_back(v.term);
+        }
+        names.push_back(display_name(key));
+      }
+      ind_shared[1] = &vq_side_shared;
+      std::sort(names.begin(), names.end());
+      res.detail += "; valid-qualified state: " + std::to_string(vq_valid_of.size())
+                    + " fluid-flop payload cut(s) related only where their valid is set {" + join_capped(names) + "}";
+    }
   }
   Encoded re = enc.encode(ref, ind_shared[0], "", &shared_mems);
   enc.set_x_dontcare(false);
@@ -9869,7 +9947,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     const std::string          nxt_pfx("\x01nxt:");
     for (const auto& [key, w] : ind_side[0]) {
       if (!ind_side[1].contains(key) || ind_bitblast.contains(key) || ind_tied_state.contains("nxt:" + display_name(key))
-          || merge_partners.contains(key)) {
+          || merge_partners.contains(key) || vq_guards.contains(key) || vq_valid_of.contains(key)) {
         continue;
       }
       const auto sit = shared.find(key);
@@ -10181,6 +10259,26 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
     }
     cvc5::Term diff = tm.mkTerm(cvc5::Kind::DISTINCT, {rfit, ifit});
+    // A valid-qualified payload cut (see above) differs only where a next
+    // valid is set (either side's, so a reference X valid the implementation
+    // resolves to 1 still compares); the valid is compared exactly on its own.
+    if (!vq_valid_of.empty() && name.starts_with("\x01nxt:")) {
+      if (auto vq = vq_valid_of.find(std::string_view(name).substr(5)); vq != vq_valid_of.end()) {
+        const std::string vnk = std::string("\x01nxt:") + vq->second;
+        auto              rvn = re.outputs.find(vnk);
+        auto              ivn = ie.outputs.find(vnk);
+        if (rvn != re.outputs.end() && ivn != ie.outputs.end()) {
+          const cvc5::Term one = tm.mkBitVector(1, 1);
+          cvc5::Term       von = tm.mkTerm(cvc5::Kind::OR,
+                                           {tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, rvn->second, 1), one}),
+                                            tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, ivn->second, 1), one})});
+          if (cvc5::Term u = fit_x_mask_to(tm, rvn->second, 1); !u.isNull()) {
+            von = tm.mkTerm(cvc5::Kind::OR, {von, tm.mkTerm(cvc5::Kind::EQUAL, {u, one})});
+          }
+          diff = tm.mkTerm(cvc5::Kind::AND, {von, diff});
+        }
+      }
+    }
     bad             = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
     ind_diffs.push_back({display_name(name), diff});
   }
@@ -10212,6 +10310,84 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     bad             = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
     ind_diffs.push_back({display_name(b->base), diff});
   }
+  // ── Valid case split (formal.lec.valid_qualified) ─────────────────────────
+  // A qualified payload is read through `v ? s : fresh` on the implementation
+  // side only, so a datapath cone downstream of it is no longer the same term
+  // on both sides (a mux sits at its leaves), and proving two multiplier
+  // networks equal UNDER a free `v` is a hard SAT problem even when the two
+  // sides compute the very same products. Split each obligation on the guard
+  // valids in its support: it is UNSAT iff every cofactor is (each guard is a
+  // free symbol), and in a cofactor the muxes fold away, so a cone both sides
+  // compute alike hash-conses to one term and simplifies to `false`. Only
+  // obligations with at most kVqSplit guards in their support are split
+  // (2^kVqSplit cofactors); the others stay whole.
+  if (!vq_guard_terms.empty() && !ind_diffs.empty()) {
+    constexpr size_t                                kVqSplit = 6;
+    const absl::flat_hash_set<cvc5::Term>           guard_set(vq_guard_terms.begin(), vq_guard_terms.end());
+    std::vector<std::pair<std::string, cvc5::Term>> split;
+    int                                             n_split = 0, n_cof = 0, n_folded = 0;
+    for (const auto& [dn, dt] : ind_diffs) {
+      std::vector<cvc5::Term>         support;
+      absl::flat_hash_set<cvc5::Term> seen;
+      std::vector<cvc5::Term>         st{dt};
+      while (!st.empty() && support.size() <= kVqSplit) {
+        auto t = st.back();
+        st.pop_back();
+        if (!seen.insert(t).second) {
+          continue;
+        }
+        if (t.getKind() == cvc5::Kind::CONSTANT) {
+          if (guard_set.contains(t)) {
+            support.push_back(t);
+          }
+          continue;
+        }
+        for (size_t i = 0; i < t.getNumChildren(); ++i) {
+          st.push_back(t[i]);
+        }
+      }
+      if (support.empty() || support.size() > kVqSplit) {
+        split.emplace_back(dn, dt);
+        continue;
+      }
+      ++n_split;
+      const cvc5::Term zero = tm.mkBitVector(1, 0);
+      const cvc5::Term one  = tm.mkBitVector(1, 1);
+      bool             kept = false;
+      for (uint32_t m = 0; m < (1u << support.size()); ++m) {
+        std::vector<cvc5::Term> vals;
+        vals.reserve(support.size());
+        for (size_t i = 0; i < support.size(); ++i) {
+          vals.push_back(((m >> i) & 1u) != 0 ? one : zero);
+        }
+        const cvc5::Term cof = solver.simplify(dt.substitute(support, vals));
+        ++n_cof;
+        if (cof.isBooleanValue() && !cof.getBooleanValue()) {
+          ++n_folded;
+          continue;  // both sides are the same term in this case
+        }
+        std::string label = dn + "@v";
+        for (size_t i = 0; i < support.size(); ++i) {
+          label += ((m >> i) & 1u) != 0 ? '1' : '0';
+        }
+        split.emplace_back(std::move(label), cof);
+        kept = true;
+      }
+      if (!kept) {
+        split.emplace_back(dn, tm.mkFalse());  // every case folded: still one (trivial) compare point
+      }
+    }
+    if (n_split > 0) {
+      ind_diffs = std::move(split);
+      bad       = cvc5::Term{};
+      for (const auto& [dn, dt] : ind_diffs) {
+        bad = bad.isNull() ? dt : tm.mkTerm(cvc5::Kind::OR, {bad, dt});
+      }
+      res.detail
+          += std::format("; valid case split: {} obligation(s) into {} cofactor(s), {} folded to equal", n_split, n_cof, n_folded);
+    }
+  }
+
   // Memory next-state contents: corresponding memories must hold equal contents
   // after the step (DISTINCT over array sort). A memory present on only one side
   // is an unmatched cut — unless it was paired with a flop bank above.
@@ -12145,6 +12321,22 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       solver.push();
       solver.assertFormula(dt);
       cvc5::Result dr = solve_check();
+      if (dr.isSat() && livehd::debug::env<"LHD_LEC_DECOMP_LOG">() != nullptr) {
+        // The two compared values of a differing cut (a valid-qualified cut
+        // wraps its DISTINCT in an AND with the guard).
+        cvc5::Term d = dt;
+        if (d.getKind() == cvc5::Kind::AND && d.getNumChildren() == 2) {
+          d = d[1];
+        }
+        if (d.getKind() == cvc5::Kind::DISTINCT && d.getNumChildren() == 2) {
+          std::fprintf(stderr,
+                       "[LEC_CUT] %s ref=%s\n[LEC_CUT] %s imp=%s\n",
+                       dn.c_str(),
+                       solver.getValue(d[0]).toString().c_str(),
+                       dn.c_str(),
+                       solver.getValue(d[1]).toString().c_str());
+        }
+      }
       solver.pop();
       const auto cut_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - cut_t0).count();
       if (dr.isUnsat()) {

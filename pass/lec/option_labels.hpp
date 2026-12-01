@@ -6,6 +6,29 @@
 
 namespace livehd::lec {
 
+// formal.lec.valid_outputs: comma-separated `payload:valid` output pairs
+// (Lec_options::valid_outputs). An item without ':' is ignored.
+inline std::vector<std::pair<std::string, std::string>> parse_valid_outputs(std::string_view spec) {
+  std::vector<std::pair<std::string, std::string>> out;
+  while (!spec.empty()) {
+    const auto comma = spec.find(',');
+    auto       item  = spec.substr(0, comma);
+    spec             = comma == std::string_view::npos ? std::string_view{} : spec.substr(comma + 1);
+    while (!item.empty() && item.front() == ' ') {
+      item.remove_prefix(1);
+    }
+    while (!item.empty() && item.back() == ' ') {
+      item.remove_suffix(1);
+    }
+    const auto colon = item.find(':');
+    if (colon == std::string_view::npos || colon == 0 || colon + 1 == item.size()) {
+      continue;
+    }
+    out.emplace_back(std::string(item.substr(0, colon)), std::string(item.substr(colon + 1)));
+  }
+  return out;
+}
+
 // Each entry point supplies its label lookup and its existing integer and Boolean conversions.
 inline Lec_options parse_formal_options(const auto& label, const auto& integer, const auto& boolean) {
   Lec_options o;
@@ -37,6 +60,8 @@ inline void parse_comparison_options(Lec_options& o, const auto& label, const au
   o.profile     = label("profile", "internal");
   str_tools::append_csv_names(o.collapse, label("collapse", ""));
   str_tools::append_csv_names(o.trust, label("trust", ""));
+  o.valid_qualified = boolean(label("valid_qualified", "false"));
+  o.valid_outputs   = parse_valid_outputs(label("valid_outputs", ""));
 }
 
 inline bool engine_is_forced(const Lec_options& o) { return o.engine != "auto" || o.portfolio != "auto"; }

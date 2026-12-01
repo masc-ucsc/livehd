@@ -1188,13 +1188,18 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
   for (const auto& [mk, mv] : o.mem_match) {
     mem_pairs.push_back(mk + "=" + mv);
   }
+  std::vector<std::string> vo_pairs;
+  vo_pairs.reserve(o.valid_outputs.size());
+  for (const auto& [payload, valid] : o.valid_outputs) {
+    vo_pairs.push_back(payload + ":" + valid);
+  }
   // ignore_memory / trust / mem_match / ignore_assumes / unobserved_outputs change WHAT is claimed
   // (a boxed memory, an assumed-equal leaf, a memory pairing, dropped design
   // assumptions), so a verdict obtained under one setting must never replay
   // under another.
   return std::format(
       "{:016x}{:016x}:{:016x}{:016x}|e={};gx={};b={};dc={};ph={};rc={};r={};m=[{}];um=[{}];c=[{}];ac={};da={};a={};sv={};"
-      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}]",
+      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}];vq={};vo=[{}]",
       dref.h0,
       dref.h1,
       dimpl.h0,
@@ -1219,7 +1224,9 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
       o.ignore_assumes ? 1 : 0,
       o.profile,
       o.portfolio,
-      sorted_join(o.unobserved_outputs));  // a block proven with a port left out must not replay where it is read
+      sorted_join(o.unobserved_outputs),  // a block proven with a port left out must not replay where it is read
+      o.valid_qualified ? 1 : 0,
+      sorted_join(vo_pairs));  // a payload compared only under its valid is a weaker claim
 }
 
 // The detail of a verdict-cache hit. Names the matched digests (ref:impl,
@@ -1520,6 +1527,17 @@ static void lec_publish_state_reports(Result& res, const std::map<std::string, L
 // opt-in flag wiring them back up here, not a re-implementation. Every branch
 // below is guarded on > 0, so it is inert until then.
 static void disclose_lec_helpers(livehd::lec::Query_result& r, const livehd::lec::Lec_options& o) {
+  if (!o.valid_outputs.empty()) {
+    // An environment assumption (the consumer ignores a payload while its
+    // valid is low), so every verdict carries it.
+    std::string pairs;
+    for (const auto& [payload, valid] : o.valid_outputs) {
+      pairs += (pairs.empty() ? "" : ", ") + payload + ":" + valid;
+    }
+    r.detail += std::format("; {} output(s) compared only while their valid is set (formal.lec.valid_outputs={})",
+                            o.valid_outputs.size(),
+                            pairs);
+  }
   if (o.proven_helpers > 0) {
     r.detail += std::format("; using {} proven impl invariant(s)", o.proven_helpers);
   }
@@ -2837,6 +2855,9 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     livehd::lec::Lec_options o = base;
     o.design_assumes           = base.design_assumes && assume_cones.contains(name);
     o.unobserved_outputs       = unobserved;
+    if (name != top_key) {
+      o.valid_outputs.clear();  // formal.lec.valid_outputs names the TOP's ports only
+    }
     if (budget_on && name != top_key) {
       // Each def gets the elapsed wall allowance left when dispatched.
       // Parallel workers do not consume one another's time allowance.

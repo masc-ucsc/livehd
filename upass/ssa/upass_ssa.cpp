@@ -491,6 +491,28 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     }
     return {smin, smax};
   };
+  // A generic pipe depth (`pipe[N] f<N=2>`) rides its output's stages node as
+  // `ref N` until the specializer substitutes the bound constant
+  // (prp2lnast). read_stages reads it as (0,0); keep the ref names so the
+  // rebuilt io below re-emits them. Without this a template body that SSA had
+  // to rewrite (any reassigned `mut`) lost its depth, and every
+  // specialization got latency 0 (`stage[2]` on its result was rejected).
+  std::pair<std::string, std::string>                                   stage_refs_ctx;
+  absl::flat_hash_map<std::string, std::pair<std::string, std::string>> deferred_stage_refs;  // leaf -> (min, max) text
+  auto                                                                  read_stage_refs = [&](Lnast_nid st_nid) {
+    auto c = lnast->get_first_child(st_nid);
+    if (c.is_invalid()) {
+      return;
+    }
+    auto c2 = lnast->get_sibling_next(c);
+    if (c2.is_invalid()) {
+      c2 = c;
+    }
+    if (!Lnast_ntype::is_ref(lnast->get_type(c)) && !Lnast_ntype::is_ref(lnast->get_type(c2))) {
+      return;
+    }
+    stage_refs_ctx = {std::string(lnast->get_name(c)), std::string(lnast->get_name(c2))};
+  };
 
   // ── Named port types (`req:Req_t`, `a:pk.Byte`, `p:Pair_t`) ──────────────
   // A named type resolves to the unit that declares it: its
@@ -768,6 +790,24 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     if (!Lnast_ntype::is_store(lnast->get_type(assign_nid))) {
       return;
     }
+    // Every leaf this entry flattens to (directly, through a composite type or
+    // a named tuple type) inherits the deferred generic depth in force when it
+    // was pushed; the guard restores the enclosing one on every exit.
+    struct Stage_refs_scope {
+      std::pair<std::string, std::string>&                                   ctx;
+      absl::flat_hash_map<std::string, std::pair<std::string, std::string>>& map;
+      std::vector<Flat_field>&                                               leaves;
+      size_t                                                                 first;
+      std::pair<std::string, std::string>                                    saved;
+      ~Stage_refs_scope() {
+        if (!ctx.first.empty()) {
+          for (size_t i = first; i < leaves.size(); ++i) {
+            map.try_emplace(leaves[i].name, ctx);
+          }
+        }
+        ctx = std::move(saved);
+      }
+    } stage_refs_scope{stage_refs_ctx, deferred_stage_refs, out, out.size(), stage_refs_ctx};
     auto name_nid = lnast->get_first_child(assign_nid);
     if (name_nid.is_invalid() || !Lnast_ntype::is_ref(lnast->get_type(name_nid))) {
       return;
@@ -797,6 +837,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     int32_t smax = inh_smax;
     if (!type_nid.is_invalid() && Lnast_ntype::is_stages(lnast->get_type(type_nid))) {
       std::tie(smin, smax) = read_stages(type_nid);
+      read_stage_refs(type_nid);
       // A type may still FOLLOW the stages child: trees are append-only, so
       // the generic specializer injects `-> (r:T@[N])`'s concrete type after
       // the re-emitted stages slot (store(r, nil, stages, prim_type_int)).
@@ -810,6 +851,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       auto st_nid = lnast->get_sibling_next(type_nid);
       if (!st_nid.is_invalid() && Lnast_ntype::is_stages(lnast->get_type(st_nid))) {
         std::tie(smin, smax) = read_stages(st_nid);
+        read_stage_refs(st_nid);
       }
     }
 
@@ -1058,7 +1100,15 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       // A mod re-emits EVERY output's slot: `@[0]` (0,0) is a real check the
       // LG checker must see, and the `@[]` opt-out (-1) re-emits as `nil` so
       // tolg skips the pending record (1a-mem follow-up).
-      if (!is_input && (f.stages_min > 0 || lnast->get_lambda_kind() == "mod")) {
+      if (const auto dit = deferred_stage_refs.find(f.name); !is_input && dit != deferred_stage_refs.end()) {
+        auto leaf = [](const std::string& txt) {
+          const bool lit = txt.empty() || txt == "nil" || std::isdigit(static_cast<unsigned char>(txt.front())) != 0;
+          return lit ? Lnast_node::create_const(txt.empty() ? "nil" : txt) : Lnast_node::create_ref(txt);
+        };
+        auto st = staging->add_child(a, Lnast_ntype::create_stages());
+        staging->add_child(st, leaf(dit->second.first));
+        staging->add_child(st, leaf(dit->second.second));
+      } else if (!is_input && (f.stages_min > 0 || lnast->get_lambda_kind() == "mod")) {
         auto st = staging->add_child(a, Lnast_ntype::create_stages());
         staging->add_child(st, Lnast_node::create_const(f.stages_min < 0 ? "nil" : std::to_string(f.stages_min)));
         staging->add_child(st, Lnast_node::create_const(f.stages_max < 0 ? "nil" : std::to_string(f.stages_max)));

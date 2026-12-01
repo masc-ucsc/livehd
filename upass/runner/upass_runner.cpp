@@ -1783,6 +1783,19 @@ void uPass_runner::check_concat_dest(std::string_view dest_name, std::string_vie
   if (lm && lm->get_lnast() && lm->get_lnast()->is_verilog_origin()) {
     return;
   }
+  // The result temp of an if/match EXPRESSION (`%x_0`) carries the concat
+  // width on to the SOURCE destination that reads it (`const x:U16 = if b {
+  // (a, a)#[..] } else { 0 }`), whose store is then checked below. Arms of
+  // different widths keep the wider one. upass.tolg's check_concat_dest_width
+  // does the same.
+  if (dest_name.starts_with("%")) {
+    const uint32_t w = cit->second;  // copy: the insert below may rehash
+    auto [it, fresh] = concat_result_bits_.try_emplace(std::string(dest_name), w);
+    if (!fresh) {
+      it->second = std::max(it->second, w);
+    }
+    return;
+  }
   // Only a SOURCE-level destination is checked. A store into a compiler temp
   // (an SSA staging name a frontend minted, a `___N`) is an internal move, not
   // a declaration the user wrote, and demanding a type of it would reject a
