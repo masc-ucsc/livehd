@@ -3169,7 +3169,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         flat_top = g.get();
       }
     }
-    if (flat_top != nullptr && flat_top->grouped_hierarchy().instances().begin() != flat_top->grouped_hierarchy().instances().end()) {
+    // One view object: begin() and end() of two separate temporary views are not comparable.
+    bool hierarchical = false;
+    if (flat_top != nullptr) {
+      auto instances = flat_top->grouped_hierarchy().instances();
+      hierarchical   = instances.begin() != instances.end();
+    }
+    if (hierarchical) {
       const auto nodes = livehd::graph_util::flat_node_count(flat_top, [&](hhds::Gid gid) -> hhds::Graph* {
         const auto it = by_gid.find(gid);
         return it == by_gid.end() ? nullptr : it->second;
