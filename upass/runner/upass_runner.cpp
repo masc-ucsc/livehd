@@ -5097,6 +5097,53 @@ bool uPass_runner::try_lower_wrap_sat() {
   if (const auto pos = type_src.find("___ssa_"); pos != std::string::npos) {
     type_src.resize(pos);
   }
+  // A tuple-typed destination (`wrap t = (a=…, b=…)`, `sat t = u`) narrows field
+  // by field (docs 04b: the prefix narrows into the declared type, and a tuple's
+  // type is its fields'): one scalar wrap/sat per leaf into `t.<field>`,
+  // reassembled as a tuple for the store that follows, which writes each leaf.
+  // Without this the store saw the call's scalar result and failed as
+  // unsupported-whole-tuple. Nested fields keep the old path.
+  if (const auto split = detuple_splits_.find(detuple_split_name(type_src));
+      split != detuple_splits_.end() && !split->second.memory && !value_name.empty() && !split->second.fields.empty()
+      && std::ranges::none_of(split->second.fields, [](const auto& f) { return f.name.find('.') != std::string::npos; })) {
+    const std::string                               base = split->first;
+    const auto                                      leaves = split->second.fields;  // a copy: the walk below may rehash the map
+    std::vector<std::pair<std::string, Lnast_node>> fields;
+    for (const auto& f : leaves) {
+      Lnast_node leaf;
+      if (auto slot = try_tuple_slot_ref(value_name, f.name)) {
+        leaf = Lnast_node::create_ref(*slot);
+      } else {
+        const auto get = std::format("%wrapleaf{}", ++inline_seq_);
+        emit_inline_op(N::create_tuple_get(), get, {Lnast_node::create_ref(value_name), Lnast_node::create_const(f.name)});
+        leaf = Lnast_node::create_ref(get);
+      }
+      const auto out = std::format("%wrapfield{}", ++inline_seq_);
+      if (!scratch_forest_) {
+        scratch_forest_ = hhds::Forest::create();
+      }
+      auto body = scratch_forest_->create_tree_temp("inl-wrap");
+      auto s    = std::make_shared<Lnast>(body, std::string(root_lnast_->get_top_module_name()));
+      auto root = s->set_root(N::create_func_call());
+      stamp_scratch_srcid(s, root);
+      s->add_child(root, Lnast_node::create_ref(out));
+      s->add_child(root, Lnast_node::create_ref(is_wrap ? "wrap" : "sat"));
+      auto va = s->add_child(root, N::create_store());
+      s->add_child(va, Lnast_node::create_ref("v"));
+      s->add_child(va, leaf);
+      auto ta = s->add_child(root, N::create_store());
+      s->add_child(ta, Lnast_node::create_ref("type"));
+      s->add_child(ta, Lnast_node::create_ref(base + "." + f.name));
+      flush_deferred_emits();
+      lm->push_source(s, "", 0);
+      process_lnast();  // the scalar wrap/sat lowers through this function
+      flush_deferred_emits();
+      lm->pop_source();
+      fields.emplace_back(f.name, Lnast_node::create_ref(out));
+    }
+    emit_inline_tuple(dst, fields);
+    return true;
+  }
   // A destination that holds no bits has nothing to narrow into: a bit range
   // whose width only folds here (`wrap d#[1..+k]`, `k` a generic or a comptime
   // const computed by a call, that folds to 0 -- prp2lnast rejects the forms

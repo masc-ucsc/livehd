@@ -1,0 +1,39 @@
+/*
+:name: tuple_wrap_sat
+:type: simulation
+*/
+// `wrap`/`sat` into a tuple-typed destination narrows each field into its own
+// declared type (docs 04b, wrap and sat modifier: the prefix narrows into the
+// destination's type). It used to fail in the detupler (unsupported-whole-tuple):
+// the store saw the scalar result of one wrap call. Without the prefix the same
+// assignment is still a bitwidth-overflow error. U8 and S4 fields: unsigned
+// rollover, signed rollover, unsigned and signed saturation, in-range values.
+type P = (a:U8, b:S4)
+
+comb g(x:P) -> (y:P, z:P) {
+  wrap const r:P = (a=x.a + 1, b=x.b + 1)
+  sat const s:P = (a=x.a + 1, b=x.b + 1)
+  y = r
+  z = s
+}
+
+mod top(a:U8, b:S4) -> (ya:U8@[0], yb:S4@[0], za:U8@[0], zb:S4@[0]) {
+  const o = g(x=(a=a, b=b))
+  ya = o.y.a
+  yb = o.y.b
+  za = o.z.a
+  zb = o.z.b
+}
+
+test top.narrow {
+  mut d = top
+  d.a = 255
+  d.b = 7
+  step
+  assert(d.ya == 0 and d.yb == -8, "wrap narrows each field")
+  assert(d.za == 255 and d.zb == 7, "sat clamps each field")
+  d.a = 3
+  d.b = -3
+  step
+  assert(d.ya == 4 and d.yb == -2 and d.za == 4 and d.zb == -2, "in range: unchanged")
+}
