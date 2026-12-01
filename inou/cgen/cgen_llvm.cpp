@@ -34,6 +34,7 @@
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/Analysis/PostDominators.h"
+#include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/Analysis/TargetTransformInfo.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/Bitcode/BitcodeReader.h"
@@ -5639,6 +5640,20 @@ std::string Cgen_llvm::inline_bitcode(std::string& error, bool track_changed) {
   return {bytes.data(), bytes.size()};
 }
 
+// A native kernel is freestanding: write_object rejects every undefined symbol,
+// compiler libcalls included. LLVM's default library info for Darwin offers
+// memset_pattern{4,8,16}, which LoopIdiomRecognize forms from a store loop (a
+// repeated wide constant), so such a kernel failed with "requires external
+// symbol _memset_pattern16" (boom4 exe/sim/rob_rows). Mark them unavailable so
+// the loop stays a loop. Registered before the PassBuilder defaults, it wins.
+static void register_freestanding_library_info(llvm::FunctionAnalysisManager& function_analyses, const llvm::Triple& triple) {
+  llvm::TargetLibraryInfoImpl library(triple);
+  library.setUnavailable(llvm::LibFunc_memset_pattern4);
+  library.setUnavailable(llvm::LibFunc_memset_pattern8);
+  library.setUnavailable(llvm::LibFunc_memset_pattern16);
+  function_analyses.registerPass([library] { return llvm::TargetLibraryAnalysis(library); });
+}
+
 bool Cgen_llvm::write_module(std::string_view path, std::string& error, bool track_changed, bool native, bool dump_bitcode) {
   (void)llvm_debug_args();
   Llvm_pass_profile profile("kernel", path);
@@ -5727,6 +5742,7 @@ bool Cgen_llvm::write_module(std::string_view path, std::string& error, bool tra
   tuning.LoopUnrolling    = false;
   tuning.LoopInterleaving = false;
   llvm::PassBuilder pass_builder(machine.get(), tuning, std::nullopt, profile.callbacks());
+  register_freestanding_library_info(function_analyses, impl_->module->getTargetTriple());
   pass_builder.registerModuleAnalyses(module_analyses);
   pass_builder.registerCGSCCAnalyses(cgscc_analyses);
   pass_builder.registerFunctionAnalyses(function_analyses);
@@ -6089,6 +6105,7 @@ bool Cgen_llvm::link_bitcode_object(std::string_view host_path, const std::vecto
   tuning.LoopUnrolling    = false;
   tuning.LoopInterleaving = false;
   llvm::PassBuilder pass_builder(machine.get(), tuning, std::nullopt, profile.callbacks());
+  register_freestanding_library_info(function_analyses, module->getTargetTriple());
   pass_builder.registerModuleAnalyses(module_analyses);
   pass_builder.registerCGSCCAnalyses(cgscc_analyses);
   pass_builder.registerFunctionAnalyses(function_analyses);
