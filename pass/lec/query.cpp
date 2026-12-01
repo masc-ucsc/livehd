@@ -13314,8 +13314,10 @@ Query_result prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options&
     const bool qualified = opts.valid_qualified && first.detail.find("valid-qualified state:") != std::string::npos;
     const bool full      = first.verdict == Verdict::Proven && !first.bounded;
     const bool expired   = opts._deadline != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= opts._deadline;
+    // Only a run that finished without an unbounded proof earns it: a timed-out or
+    // wall-killed run would spend its whole budget a second time.
     if (qualified && !full && first.verdict != Verdict::Refuted && !first.unsupported && !first.nothing_compared && !expired
-        && !is_sampled(opts.effort)) {
+        && !first.wall_killed && !first.ind_wall_killed && !is_sampled(opts.effort)) {
       Lec_options strict     = opts;
       strict.valid_qualified = false;
       Query_result second    = prove_equal_unchecked(ref, impl, strict, sub_lib);
