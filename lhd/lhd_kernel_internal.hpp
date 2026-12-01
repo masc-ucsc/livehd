@@ -69,12 +69,34 @@ struct Set_pass {
 // `formal.<flag>`. Everything else on pass.lec is ref/impl-pairing machinery:
 // canonical spelling `formal.lec.<flag>`.
 inline constexpr std::string_view kFormalCommonFlags[] = {
-    "abc",           "abc_budget",  "abc_mem",     "assume_check", "bound",
-    "engine",        "profile",     "portfolio",   "effort",
-    "ignore_memory", "mine",        "partitions",   "pdr",
-    "pdr_timeout",   "phase",       "report",      "reset",        "reset_cycles",
-    "retry",         "reuse",       "sec_timeout", "solver",       "spec_mining_timeout",
-    "simfail",       "simfail_run", "split",       "stats",        "timeout",
+    "abc",
+    "abc_budget",
+    "abc_mem",
+    "assume_check",
+    "bound",
+    "engine",
+    "profile",
+    "portfolio",
+    "effort",
+    "ignore_memory",
+    "mine",
+    "partitions",
+    "pdr",
+    "pdr_timeout",
+    "phase",
+    "report",
+    "reset",
+    "reset_cycles",
+    "retry",
+    "reuse",
+    "sec_timeout",
+    "solver",
+    "spec_mining_timeout",
+    "simfail",
+    "simfail_run",
+    "split",
+    "stats",
+    "timeout",
     "witness",
 };
 
@@ -84,10 +106,33 @@ inline constexpr std::string_view kFormalCommonFlags[] = {
 // pass.abc honors under ANY coloring, and the other algorithms' own knobs --
 // stays `pass.color.<flag>`.
 inline constexpr std::string_view kColorSynthFlags[] = {
-    "boundary_wiring", "convex",     "ctrl_cones",         "ctrl_max_gate",   "ctrl_min_gate", "deep_path", "deep_side", "flop_to_flop",
-    "forward",         "join",       "join_gain",          "join_trials",        "liberty",         "mapper",
-    "max_gate",        "max_ge",     "memory_color_first", "min_color_nodes", "min_gate",     "min_ge",  "mode",    "name_weight",
-    "stop_arith",      "stop_cmp",   "stop_mux",           "stop_shift",
+    "boundary_wiring",
+    "convex",
+    "ctrl_cones",
+    "ctrl_max_gate",
+    "ctrl_min_gate",
+    "deep_path",
+    "deep_side",
+    "flop_to_flop",
+    "forward",
+    "isolate_divergence",
+    "join",
+    "join_gain",
+    "join_trials",
+    "liberty",
+    "mapper",
+    "max_gate",
+    "max_ge",
+    "memory_color_first",
+    "min_color_nodes",
+    "min_gate",
+    "min_ge",
+    "mode",
+    "name_weight",
+    "stop_arith",
+    "stop_cmp",
+    "stop_mux",
+    "stop_shift",
 };
 
 // The common/specific split of a method shared by two namespaces (Set_pass
@@ -288,10 +333,10 @@ inline constexpr Retired_set_option kRetiredSetOptions[] = {
 // and to `lhd pass abc|usyn` alike). The pass.abc.<key> / pass.usyn.<key> spellings are retired: one knob,
 // one name, whichever mapper runs.
 inline constexpr std::string_view kSynthMapperLabels[] = {
-    "adder",           "multiplier",      "barrel",          "block_size", "specialize",    "state_sweep",
-    "merge_registers", "flat_sweep",      "clock_gate",      "clock_gate_depth", "clock_gate_min_bits",
-    "unroll_carry",    "drop_init",       "port_bypass",     "boundary_buffer",  "boundary_drive",
-    "boundary_rounds", "max_fanout",      "reg_margin",      "region_opts",      "area_relax",      "boundary",        "derived_clock",   "flatten",
+    "adder",           "multiplier",  "barrel",          "block_size",       "specialize",          "state_sweep",
+    "merge_registers", "flat_sweep",  "clock_gate",      "clock_gate_depth", "clock_gate_min_bits", "unroll_carry",
+    "drop_init",       "port_bypass", "boundary_buffer", "boundary_drive",   "boundary_rounds",     "max_fanout",
+    "reg_margin",      "region_opts", "area_relax",      "boundary",         "derived_clock",       "flatten",
 };
 inline std::string_view retired_set_hint(std::string_view method, std::string_view flag) {
   if ((method == "pass.abc" && flag == "threads") || (method == "synth" && flag == "place.threads")) {
@@ -383,7 +428,8 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
     return "use --set synth.wire_rc=<ohm/um,fF/um | RC file | auto>: one wire RC for synthesis timing and placement";
   }
   if (method == "synth" && flag == "place.reset_fanout") {
-    return "a reset tree is ordinary logic now: its cap per driver is synth.max_fanout (pipelining: synth.place.pcrs.reset_pipeline)";
+    return "a reset tree is ordinary logic now: its cap per driver is synth.max_fanout (pipelining: "
+           "synth.place.pcrs.reset_pipeline)";
   }
   if (method == "synth" && flag == "place.repair.reset") {
     return "this retired control was removed (clock/reset networks are never sized pre-CTS); drop the setting";
@@ -411,7 +457,7 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
 
 inline constexpr Set_pass kSetPasses[] = {
     {     "compile.upass",        "pass.upass",      Set_pass::List::all},
-    {     "compile.cprop",      "pass.aegraph",   Set_pass::List::common},  // low_lanes, loop_hoist
+    {     "compile.cprop",      "pass.aegraph",   Set_pass::List::common}, // low_lanes, loop_hoist
     {   "compile.aegraph",      "pass.aegraph", Set_pass::List::specific},
     {  "compile.bitwidth",     "pass.bitwidth",      Set_pass::List::all},
     {   "compile.bitfuzz",      "pass.bitfuzz",      Set_pass::List::all},
@@ -436,7 +482,7 @@ inline constexpr Set_pass kSetPasses[] = {
     {        "formal.lec",          "pass.lec", Set_pass::List::specific},
     {      "pass.semdiff",      "pass.semdiff",      Set_pass::List::all},
     {      "pass.analyze",      "pass.analyze",      Set_pass::List::all},
-    {    "pass.lg2lnast",    "pass.lg2lnast",      Set_pass::List::all},
+    {     "pass.lg2lnast",     "pass.lg2lnast",      Set_pass::List::all},
 };
 
 struct Ir_inputs {
@@ -654,10 +700,10 @@ inline std::vector<bool>                         follows_bitwidth(const std::vec
 }
 // `compile.aegraph.cost` (synth|sim|auto, default auto: sim under `lhd sim`, synth elsewhere) resolved to the profile pass.aegraph
 // runs: `auto` is `sim` under `lhd sim` and `synth` everywhere else; an explicit synth|sim overrides it.
-std::string              resolve_aegraph_cost(const Options& opts);
+std::string resolve_aegraph_cost(const Options& opts);
 // The engine identity the compile-cache descriptor names ("aegraph:both:cost=sim"): the resolved extraction
 // cost profile. The spelling is the one the default had when several engines existed, so caches stay valid.
-std::string              cprop_engine_descriptor(const Options& opts);
+std::string cprop_engine_descriptor(const Options& opts);
 
 void save_ln_dir(Options& opts, Result& res, const std::vector<std::shared_ptr<Lnast>>& units, const std::string& dir);
 std::vector<std::shared_ptr<Lnast>> load_ln_dir(const std::string& dir);
@@ -673,9 +719,9 @@ void                     emit_isabelle_outputs(Options& opts, Result& res, Eprp_
 void                     emit_lean_outputs(Options& opts, Result& res, Eprp_var& var);
 void                     emit_pyrope_outputs(Options& opts, Result& res, Eprp_var& var);
 void                     emit_pyrope_single_file(Options& opts, Result& res, Eprp_var& var);
-std::vector<std::string>            harvest_source_files(Result& res, const std::vector<std::shared_ptr<Lnast>>& units,
-                                                         std::vector<std::string> closure);
-void                                write_depfile(const Options& opts, Result& res);
+std::vector<std::string> harvest_source_files(Result& res, const std::vector<std::shared_ptr<Lnast>>& units,
+                                              std::vector<std::string> closure);
+void                     write_depfile(const Options& opts, Result& res);
 void                     write_unused_inputs(const Options& opts, Result& res, const std::vector<std::string>& closure);
 
 void                                validate_emits(const Options& opts);
@@ -745,50 +791,50 @@ void compile_sources(Options& opts, Result& res, const Ir_inputs& inputs);
 void compile_command(Options& opts, Result& res);
 void scan_command(Options& opts, Result& res);
 
-std::string shell_quote(const std::string& value);
-std::string locate_lgcheck();
-std::string locate_lgcheck_yosys();
-std::string materialize_verilog(Options& opts, Result& res, const std::string& kind, const std::string& path,
-                                std::string_view side);
-void        sim_command(Options& opts, Result& res);
+std::string                shell_quote(const std::string& value);
+std::string                locate_lgcheck();
+std::string                locate_lgcheck_yosys();
+std::string                materialize_verilog(Options& opts, Result& res, const std::string& kind, const std::string& path,
+                                               std::string_view side);
+void                       sim_command(Options& opts, Result& res);
 // manifest.json named entries (see lhd_kernel_common.cpp) and the recorded
 // invocation a generated directory replays.
 void                       manifest_put(const std::string& dir, std::string_view key, std::string_view json_value);
 std::optional<std::string> manifest_get(const std::string& dir, std::string_view key);
 void record_invocation(const Options& opts, std::string_view command, const std::string& workdir, const std::string& dir);
-void        load_side_graphs(Options& opts, Result& res, const std::string& kind, const std::string& path, std::string_view side,
-                             Eprp_var& var);
-void        lec_command(Options& opts, Result& res);
-void        formal_command(Options& opts, Result& res);
-void        semdiff_command(Options& opts, Result& res);
-void        load_lg_into_var(const std::string& library_path, Eprp_var& var);
+void load_side_graphs(Options& opts, Result& res, const std::string& kind, const std::string& path, std::string_view side,
+                      Eprp_var& var);
+void lec_command(Options& opts, Result& res);
+void formal_command(Options& opts, Result& res);
+void semdiff_command(Options& opts, Result& res);
+void load_lg_into_var(const std::string& library_path, Eprp_var& var);
 // Apply the nested-color moves recorded by pass.partition (pass/partition/nest_regions.hpp) to the in-memory library
 // at `library_path`; call it on a run's final netlist, after any region cache has been saved.
 std::vector<livehd::partition::Region_entry> apply_region_nesting(const std::string& library_path);
 // <workdir>/synth/color_index.json: every region (color) of the run with its group path, parent region and source
 // files, plus a content hash per file; a rerun reports how many colors depend only on unchanged sources.
-void        write_color_index(const std::vector<livehd::partition::Region_entry>& regions, const std::string& path);
-void        pass_command(Options& opts, Result& res);
+void write_color_index(const std::vector<livehd::partition::Region_entry>& regions, const std::string& path);
+void pass_command(Options& opts, Result& res);
 // Stamp labels["top"] with --top resolved once against the graphs in `var`
 // (full internal `file.entity` name; an unresolvable name passes through).
-void        set_top_label(const Options& opts, const Eprp_var& var, Eprp_var::Eprp_dict& labels, std::string_view diag_pass);
+void set_top_label(const Options& opts, const Eprp_var& var, Eprp_var::Eprp_dict& labels, std::string_view diag_pass);
 // Slurp a pass's "qor" sidecar label into the envelope's "qor" member.
-void        embed_qor_sidecar(const Eprp_var::Eprp_dict& labels, Result& res);
+void embed_qor_sidecar(const Eprp_var::Eprp_dict& labels, Result& res);
 // Fill res.abc_incr from the technology-map report in res.qor_json (a bare technology-map
 // or the `abc` member of a synth report); no-op when there is none.
-void        harvest_abc_incremental(Result& res);
+void harvest_abc_incremental(Result& res);
 // pass.opentimer's STA reuse counters, from the `sta` qor object (its own
 // report, or the `sta` member of a fused synth envelope) into res.sta_incr.
-void        harvest_sta_incremental(Result& res, std::string_view sta_json);
+void harvest_sta_incremental(Result& res, std::string_view sta_json);
 // Parse signed and list-valued macro-anchor settings without losing the -1 sentinel
 // or accepting a numeric prefix of a malformed value.
-int                 parse_macro_anchor_dead_space_refreshes(std::string_view text);
+int  parse_macro_anchor_dead_space_refreshes(std::string_view text);
 std::vector<double> parse_macro_anchor_milestones(std::string_view text);
 // `lhd synth`: compile -> pass.color reduce -> pass.color synth -> pass.abc ->
 // pass.opentimer over
 // ONE in-memory design (lhd_kernel_synth.cpp).
-void route_command(Options& opts, Result& res);
-void        synth_command(Options& opts, Result& res);
-void        tool_command(Options& opts, Result& res);
+void                route_command(Options& opts, Result& res);
+void                synth_command(Options& opts, Result& res);
+void                tool_command(Options& opts, Result& res);
 
 }  // namespace lhd

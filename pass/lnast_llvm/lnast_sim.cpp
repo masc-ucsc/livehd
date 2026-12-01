@@ -511,7 +511,11 @@ Sim_emitted emit_sim(const Sim_request& request) {
       for (const auto& r : gen.regs) {
         field_row(r, r.entries != 0 ? 3 : 2);
       }
-      d += "],\"undefined\":[";
+      d += "],";
+      if (gen.undefined_any_word >= 0) {
+        d += std::format("\"undefined_any_word\":{},", gen.undefined_any_word);
+      }
+      d += "\"undefined\":[";
       for (size_t i = 0; i < gen.undefined.size(); ++i) {
         d += std::format("{}{{\"what\":\"{}\",\"where\":\"{}\",\"word\":{}{}}}",
                          i ? "," : "",

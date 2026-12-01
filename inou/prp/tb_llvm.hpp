@@ -39,6 +39,6 @@ bool discover_cells(const std::string& file, std::vector<std::string>& cells, st
 // replay tool runs it; the simulation object itself carries no tracing code).
 int generate(const std::string& file, const std::string& simdir, const std::string& test_sel,
              std::vector<prp_sim::Test_info>& tests, std::string& err, bool also_trace, bool dump_bitcode, bool eval_counts,
-             std::optional<uint64_t> cache_salt);
+             bool profile_use, std::optional<uint64_t> cache_salt);
 
 }  // namespace prp_tb

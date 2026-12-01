@@ -5573,13 +5573,13 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   if (implicit_reset) {
     // A minted reset is a Reset like a declared one: drive it a Bool (`!= 0`),
     // exactly as the declared-Reset ports below, never a bare integer.
-    test_text += "    _lec_dut.`reset` = _drv_reset[`clock`] != 0\n";
+    test_text += "    _lec_dut.reset = _drv_reset[clock] != 0\n";
   }
   for (const auto& w : win) {
     if (clock_port.contains(w.flat)) {
       continue;  // a Clock is the sim clock, never poked
     }
-    test_text += std::format("    _lec_dut.{} = _drv_{}[`clock`]{}\n",
+    test_text += std::format("    _lec_dut.{} = _drv_{}[clock]{}\n",
                              lecfail_flat_ident(w.dotted, w.flat),
                              w.flat,
                              bool_port.contains(w.flat) || reset_port.contains(w.flat) ? " != 0" : "");
@@ -7539,13 +7539,13 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
   // (explicit port via the input loop; implicit via the trace; NONE for a
   // reset-less design — `_dut.reset` would be an unknown field).
   if (implicit_reset) {
-    test_text += "    _dut.`reset` = _drv_reset[`clock`] != 0\n";  // a Bool, like a declared Reset
+    test_text += "    _dut.reset = _drv_reset[clock] != 0\n";  // a Bool, like a declared Reset
   }
   for (const auto& w : win) {
     if (lecfail_is_clock_type(w.decl)) {
       continue;  // a Clock is the sim clock, never poked
     }
-    test_text += std::format("    _dut.{} = _drv_{}[`clock`]{}\n",
+    test_text += std::format("    _dut.{} = _drv_{}[clock]{}\n",
                              lecfail_flat_ident(w.dotted, w.flat),
                              w.flat,
                              lecfail_is_bool_type(w.decl) || lecfail_is_reset_type(w.decl) ? " != 0" : "");
@@ -7603,7 +7603,7 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
       }
       chk = rebuilt;
     }
-    test_text += std::format("    if `clock` == {} {{\n      {}\n    }}\n", tr.diverge_cycle, chk);
+    test_text += std::format("    if clock == {} {{\n      {}\n    }}\n", tr.diverge_cycle, chk);
   }
   test_text += "    step\n  }\n}\n";
 

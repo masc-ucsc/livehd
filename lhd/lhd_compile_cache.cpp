@@ -36,6 +36,7 @@
 
 #include "attrs.hpp"
 #include "compile_salt.hpp"
+#include "debug_env.hpp"
 #include "diag.hpp"
 #include "eprp.hpp"
 #include "file_utils.hpp"
@@ -3122,6 +3123,197 @@ bool compile_cache_restore_lg_artifact(Options& opts, Result& res, const std::st
   // process: the stored set IS the cold set.
   replay_pipeline_diags(*expected);
   return true;
+}
+
+namespace {
+
+std::string sim_artifact_key(const Options& opts, const Result& res) {
+  std::string raw;
+  raw += "v1|";
+  raw += res.compile_cache_closure_key;
+  raw += "|top=";
+  raw += opts.top;
+  raw += "|obs=";
+  raw += opts.sim_observe ? "1" : "0";
+  raw += "|bc=";
+  raw += opts.sim_dump_bitcode ? "1" : "0";
+  raw += "|tb=";
+  raw += opts.sim_testbench_file;
+  auto sets = opts.sets;
+  std::ranges::sort(sets);
+  for (const auto& [k, v] : sets) {
+    // Skip runtime/testbench-only options that do not affect DUT kernel objects or dut.json.
+    if (k == "sim.eval_counts" || k == "sim.vcd" || k == "sim.vcd_fake_delay" || k == "sim.init_zero"
+        || k == "sim.warn_undefined" || k == "lhd.jobs" || k.starts_with("sim.checkpoint")
+        || k.starts_with("sim.tune.profile")) {
+      continue;
+    }
+    raw += '|';
+    raw += k;
+    raw += '=';
+    raw += v;
+  }
+  const auto add_env = [&](std::string_view name, const char* val) {
+    if (val != nullptr) {
+      raw += '|';
+      raw += name;
+      raw += '=';
+      raw += val;
+    }
+  };
+  add_env("LHD_SIM_LNAST_CHUNK", livehd::debug::env<"LHD_SIM_LNAST_CHUNK">());
+  add_env("LHD_SIM_LNAST_REGION", livehd::debug::env<"LHD_SIM_LNAST_REGION">());
+  add_env("LHD_SIM_LNAST_GATE", livehd::debug::env<"LHD_SIM_LNAST_GATE">());
+  add_env("LHD_SIM_LNAST_NO_GUARD", livehd::debug::env<"LHD_SIM_LNAST_NO_GUARD">());
+  add_env("LHD_SIM_LNAST_NO_LANES", livehd::debug::env<"LHD_SIM_LNAST_NO_LANES">());
+  add_env("LHD_SIM_LNAST_NO_VN", livehd::debug::env<"LHD_SIM_LNAST_NO_VN">());
+  add_env("LHD_SIM_LNAST_KEEP_DEAD", livehd::debug::env<"LHD_SIM_LNAST_KEEP_DEAD">());
+  add_env("LHD_SIM_LNAST_NO_DEDUP_CUT", livehd::debug::env<"LHD_SIM_LNAST_NO_DEDUP_CUT">());
+  add_env("LHD_SIM_LNAST_NO_CONST_BIND", livehd::debug::env<"LHD_SIM_LNAST_NO_CONST_BIND">());
+  // Every other codegen knob the DUT objects depend on (the lnast_llvm tape/kernel cutter and the cgen LLVM
+  // shaping passes), so a developer A/B run under a changed LHD_SIM_* never restores the other configuration's objects.
+  add_env("LHD_SIM_LNAST_GATE_WORDS", livehd::debug::env<"LHD_SIM_LNAST_GATE_WORDS">());
+  add_env("LHD_SIM_LNAST_LATE_PUBLISH", livehd::debug::env<"LHD_SIM_LNAST_LATE_PUBLISH">());
+  add_env("LHD_SIM_LNAST_NO_CHAIN", livehd::debug::env<"LHD_SIM_LNAST_NO_CHAIN">());
+  add_env("LHD_SIM_LNAST_NO_LANE_STORE", livehd::debug::env<"LHD_SIM_LNAST_NO_LANE_STORE">());
+  add_env("LHD_SIM_LNAST_NO_PEEL", livehd::debug::env<"LHD_SIM_LNAST_NO_PEEL">());
+  add_env("LHD_SIM_LNAST_NO_UNROLL", livehd::debug::env<"LHD_SIM_LNAST_NO_UNROLL">());
+  add_env("LHD_SIM_LNAST_ORDER", livehd::debug::env<"LHD_SIM_LNAST_ORDER">());
+  add_env("LHD_SIM_LNAST_REGION_COST", livehd::debug::env<"LHD_SIM_LNAST_REGION_COST">());
+  add_env("LHD_SIM_LNAST_REGION_MIN", livehd::debug::env<"LHD_SIM_LNAST_REGION_MIN">());
+  add_env("LHD_SIM_LNAST_REGION_NAMES", livehd::debug::env<"LHD_SIM_LNAST_REGION_NAMES">());
+  add_env("LHD_SIM_LNAST_UNROLL", livehd::debug::env<"LHD_SIM_LNAST_UNROLL">());
+  add_env("LHD_SIM_LLVM_ARGS", livehd::debug::env<"LHD_SIM_LLVM_ARGS">());
+  add_env("LHD_SIM_LLVM_BRANCH_CROSS", livehd::debug::env<"LHD_SIM_LLVM_BRANCH_CROSS">());
+  add_env("LHD_SIM_LLVM_BRANCH_MIN", livehd::debug::env<"LHD_SIM_LLVM_BRANCH_MIN">());
+  add_env("LHD_SIM_LLVM_EMIT_OPT", livehd::debug::env<"LHD_SIM_LLVM_EMIT_OPT">());
+  add_env("LHD_SIM_LLVM_LIKELY_UPDATE", livehd::debug::env<"LHD_SIM_LLVM_LIKELY_UPDATE">());
+  add_env("LHD_SIM_LLVM_NO_ADDR_SELECT", livehd::debug::env<"LHD_SIM_LLVM_NO_ADDR_SELECT">());
+  add_env("LHD_SIM_LLVM_NO_ARM_LOADS", livehd::debug::env<"LHD_SIM_LLVM_NO_ARM_LOADS">());
+  add_env("LHD_SIM_LLVM_NO_ARRAY_CARRY", livehd::debug::env<"LHD_SIM_LLVM_NO_ARRAY_CARRY">());
+  add_env("LHD_SIM_LLVM_NO_BRANCH", livehd::debug::env<"LHD_SIM_LLVM_NO_BRANCH">());
+  add_env("LHD_SIM_LLVM_NO_RESET_SPLIT", livehd::debug::env<"LHD_SIM_LLVM_NO_RESET_SPLIT">());
+  add_env("LHD_SIM_LLVM_NO_SCOPE_SINK", livehd::debug::env<"LHD_SIM_LLVM_NO_SCOPE_SINK">());
+  add_env("LHD_SIM_LLVM_NO_SINK", livehd::debug::env<"LHD_SIM_LLVM_NO_SINK">());
+  add_env("LHD_SIM_LLVM_REMAT_DIST", livehd::debug::env<"LHD_SIM_LLVM_REMAT_DIST">());
+  add_env("LHD_SIM_LLVM_RESET_CALLS", livehd::debug::env<"LHD_SIM_LLVM_RESET_CALLS">());
+  add_env("LHD_SIM_LLVM_SHRINK", livehd::debug::env<"LHD_SIM_LLVM_SHRINK">());
+  add_env("LHD_SIM_LLVM_WORD_ABI", livehd::debug::env<"LHD_SIM_LLVM_WORD_ABI">());
+  return std::format("{:016x}", hash_bytes(raw));
+}
+
+}  // namespace
+
+bool compile_cache_restore_sim_artifact(Options& opts, Result& res, const std::string& simdir) {
+  if (!opts.incremental || res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty()
+      || res.compile_cache_clean_units.size() != res.compile_cache_unit_keys.size() || res.compile_cache_unit_keys.empty()) {
+    return false;
+  }
+  if (livehd::debug::env<"LHD_SIM_LNAST_TIME">() != nullptr) {
+    return false;
+  }
+  Phase_timer phase(res, "compile.cache.sim_artifact");
+  auto        expected = read_graph_inventory(res);
+  if (!expected || expected->closure_key != res.compile_cache_closure_key) {
+    return false;
+  }
+  const fs::path cache_file = fs::path(simdir) / ".sim_dut_cache.txt";
+  const auto     text       = livehd::file_utils::read_file(cache_file.string());
+  if (!text) {
+    return false;
+  }
+  std::istringstream in(*text);
+  std::string        stored_key;
+  std::string        recipe_step;
+  if (!std::getline(in, stored_key) || !std::getline(in, recipe_step)) {
+    return false;
+  }
+  if (stored_key != sim_artifact_key(opts, res)) {
+    return false;
+  }
+  size_t          checked = 0;
+  std::string     line;
+  std::error_code ec;
+  while (std::getline(in, line)) {
+    if (line.empty()) {
+      continue;
+    }
+    const auto tab = line.find('\t');
+    if (tab == std::string::npos) {
+      return false;
+    }
+    const std::string name     = line.substr(0, tab);
+    const uint64_t    exp_size = std::strtoull(line.c_str() + tab + 1, nullptr, 10);
+    const fs::path    p        = fs::path(simdir) / name;
+    ec.clear();
+    const auto sz = fs::file_size(p, ec);
+    if (ec || sz != exp_size) {
+      return false;
+    }
+    ++checked;
+  }
+  if (checked == 0 || !fs::exists(fs::path(simdir) / "manifest.json", ec) || ec) {
+    return false;
+  }
+  res.compile_cache.hits += std::count_if(expected->rows.begin(), expected->rows.end(), [](const Graph_row& row) {
+    return row.has_body && row.design;
+  });
+  replay_pipeline_diags(*expected);
+  if (!recipe_step.empty()) {
+    res.recipe_steps.push_back(recipe_step);
+  }
+  return true;
+}
+
+void compile_cache_store_sim_artifact(const Options& opts, const Result& res, const std::string& simdir) {
+  if (!opts.incremental || res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty()) {
+    return;
+  }
+  std::string recipe_step;
+  for (auto it = res.recipe_steps.rbegin(); it != res.recipe_steps.rend(); ++it) {
+    if (it->starts_with("pass.lnast_sim ")) {
+      recipe_step = *it;
+      break;
+    }
+  }
+  std::vector<std::pair<std::string, uint64_t>> files;
+  std::error_code                               ec;
+  for (const auto& entry : fs::directory_iterator(simdir, ec)) {
+    if (ec || !entry.is_regular_file(ec)) {
+      continue;
+    }
+    const auto name = entry.path().filename().string();
+    if (name.ends_with(".dut.json") || name.ends_with(".llvm.o")
+        || (opts.sim_dump_bitcode && name.ends_with(".bc"))) {
+      ec.clear();
+      const auto sz = entry.file_size(ec);
+      if (!ec) {
+        files.emplace_back(name, sz);
+      }
+    }
+  }
+  if (files.empty()) {
+    return;
+  }
+  std::ranges::sort(files);
+  std::string out = sim_artifact_key(opts, res) + "\n" + recipe_step + "\n";
+  for (const auto& [name, sz] : files) {
+    out += std::format("{}\t{}\n", name, sz);
+  }
+  const fs::path dst = fs::path(simdir) / ".sim_dut_cache.txt";
+  const fs::path tmp = fs::path(simdir) / std::format(".sim_dut_cache.{}.tmp", static_cast<long>(::getpid()));
+  std::ofstream  ofs(tmp, std::ios::binary | std::ios::trunc);
+  if (!ofs) {
+    return;
+  }
+  ofs.write(out.data(), static_cast<std::streamsize>(out.size()));
+  ofs.close();
+  if (ofs) {
+    fs::rename(tmp, dst, ec);
+  }
+  if (ec) {
+    fs::remove(tmp, ec);
+  }
 }
 
 Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std::string& lib_path,

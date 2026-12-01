@@ -1,4 +1,4 @@
-pub mod abc_comb_loop::[timecheck=false](`clock`:Clock, a:U8) -> (o:U8@[]) {
+pub mod abc_comb_loop::[timecheck=false](clock:Clock, a:U8) -> (o:U8@[]) {
   reg q:U8:[reset_pin=false] = 0sb?
   wire feedback:U8
   feedback = (feedback & a) | q

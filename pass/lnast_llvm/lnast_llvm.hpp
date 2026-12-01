@@ -91,6 +91,8 @@ struct Result {
     bool        fatal = false;
   };
   std::vector<Undefined> undefined;
+  // Summary flag word set non-zero whenever any undefined site triggers; -1 when `undefined` is empty.
+  int64_t                undefined_any_word = -1;
 };
 
 // Writes `<dir>/kernel*.llvm.o` and `<dir>/kernel.json` (the layout and the kernel lists, for

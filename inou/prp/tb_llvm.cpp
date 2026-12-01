@@ -482,7 +482,8 @@ struct Instance {
 
 class Module_gen {
 public:
-  explicit Module_gen(bool counts) : eval_counts(counts), mod_("prp_tb", ctx_), b_(ctx_) {
+  explicit Module_gen(bool counts, const std::map<std::string, uint64_t>* prof = nullptr, uint64_t prof_max = 0)
+      : eval_counts(counts), profile_calls_(prof), profile_max_(prof_max), mod_("prp_tb", ctx_), b_(ctx_) {
     i64_ = llvm::Type::getInt64Ty(ctx_);
     i1_  = llvm::Type::getInt1Ty(ctx_);
     ptr_ = llvm::PointerType::get(ctx_, 0);
@@ -490,7 +491,27 @@ public:
     kernel_ty_ = llvm::FunctionType::get(void_, {ptr_, ptr_}, false);
   }
 
-  const bool eval_counts;
+  const bool                             eval_counts;
+  const std::map<std::string, uint64_t>* profile_calls_ = nullptr;
+  uint64_t                               profile_max_   = 0;
+
+  void attach_branch_prof(llvm::Instruction* br, uint64_t taken_calls) {
+    if (profile_calls_ == nullptr || profile_max_ == 0 || br == nullptr) {
+      return;
+    }
+    const uint64_t cap = std::min(taken_calls, profile_max_);
+    const uint32_t w_t = static_cast<uint32_t>(std::min<uint64_t>(cap + 1, 1000000));
+    const uint32_t w_f = static_cast<uint32_t>(std::min<uint64_t>((profile_max_ - cap) + 1, 1000000));
+    br->setMetadata(llvm::LLVMContext::MD_prof, llvm::MDBuilder(ctx_).createBranchWeights(w_t, w_f));
+  }
+
+  uint64_t kernel_calls_of(const std::string& name) const {
+    if (profile_calls_ == nullptr) {
+      return 0;
+    }
+    const auto it = profile_calls_->find(name);
+    return it == profile_calls_->end() ? 0 : it->second;
+  }
 
   llvm::LLVMContext& ctx() { return ctx_; }
   llvm::Module&      mod() { return mod_; }
@@ -562,17 +583,17 @@ public:
       Value*               s      = self->getArg(0);
       if (guard != nullptr && guard->word >= 0) {  // 3f-fluid TG: a token-region kernel runs on its predicate alone
         bit += d.gate_bits != 0 ? 1 : 0;           // its dirty bit is nobody's business
-        Value* w = b_.CreateLoad(i64_, b_.CreateGEP(i64_, s, {ConstantInt::get(i64_, static_cast<uint64_t>(guard->word))}));
-        if (guard->shift != 0) {
-          w = b_.CreateLShr(w, ConstantInt::get(i64_, guard->shift));
+        uint64_t gmask = 0;
+        if (guard->shift < 64) {
+          const uint32_t eff_w = std::min<uint32_t>(guard->width, 64 - guard->shift);
+          gmask                = (eff_w >= 64 ? ~uint64_t{0} : ((uint64_t{1} << eff_w) - 1)) << guard->shift;
         }
-        if (guard->width < 64) {
-          w = b_.CreateAnd(w, ConstantInt::get(i64_, (uint64_t{1} << guard->width) - 1));
-        }
+        Value* w    = b_.CreateAnd(b_.CreateLoad(i64_, b_.CreateGEP(i64_, s, {ConstantInt::get(i64_, static_cast<uint64_t>(guard->word))})),
+                                   ConstantInt::get(i64_, gmask));
         Value* on   = guard->neg ? b_.CreateICmpEQ(w, ConstantInt::get(i64_, 0)) : b_.CreateICmpNE(w, ConstantInt::get(i64_, 0));
         auto*  then = BasicBlock::Create(ctx_, "token", self);
         auto*  cont = BasicBlock::Create(ctx_, "next", self);
-        b_.CreateCondBr(on, then, cont);
+        attach_branch_prof(b_.CreateCondBr(on, then, cont), kernel_calls_of(name));
         b_.SetInsertPoint(then);
         add_evaluations(self, 1, 1);
         invoke(self, name, callee, s);
@@ -593,7 +614,7 @@ public:
       Value* on   = b_.CreateICmpNE(b_.CreateAnd(w, ConstantInt::get(i64_, mask)), ConstantInt::get(i64_, 0));
       auto*  then = BasicBlock::Create(ctx_, "run", self);
       auto*  cont = BasicBlock::Create(ctx_, "next", self);
-      b_.CreateCondBr(on, then, cont);
+      attach_branch_prof(b_.CreateCondBr(on, then, cont), kernel_calls_of(name));
       b_.SetInsertPoint(then);
       Value* w2 = b_.CreateLoad(i64_, gp);
       b_.CreateStore(b_.CreateAnd(w2, ConstantInt::get(i64_, ~mask)), gp);
@@ -612,6 +633,167 @@ public:
       add_evaluations(self, 0, functions.size());
       bit                = first_bit;
       const auto guarded = [&](size_t i) { return guards != nullptr && i < guards->size() && (*guards)[i].word >= 0; };
+      if (eval_counts && d.gate_bits != 0 && functions.size() >= 64) {
+        // Instrumented large gated phase: compact table-driven cttz dispatcher so
+        // eval_counts compiles in milliseconds instead of emitting thousands of cycle-counter blocks.
+        std::vector<llvm::Constant*> fn_ptrs;
+        fn_ptrs.reserve(functions.size());
+        std::vector<llvm::Constant*> slot_ids;
+        if (eval_counts) {
+          slot_ids.reserve(functions.size());
+        }
+        for (const auto& name : functions) {
+          fn_ptrs.push_back(llvm::cast<llvm::Constant>(kernel(name).getCallee()));
+          if (eval_counts) {
+            const auto slot = profile_slot.try_emplace(name, profile_slot.size()).first;
+            slot_ids.push_back(ConstantInt::get(i64_, slot->second));
+          }
+        }
+        auto* fn_arr_ty = llvm::ArrayType::get(ptr_, fn_ptrs.size());
+        auto* fn_table  = new llvm::GlobalVariable(mod_,
+                                                   fn_arr_ty,
+                                                   true,
+                                                   llvm::GlobalValue::InternalLinkage,
+                                                   llvm::ConstantArray::get(fn_arr_ty, fn_ptrs),
+                                                   "sim_fns_" + d.sym);
+        llvm::GlobalVariable* slot_table = nullptr;
+        if (eval_counts) {
+          auto* slot_arr_ty = llvm::ArrayType::get(i64_, slot_ids.size());
+          slot_table        = new llvm::GlobalVariable(mod_,
+                                                       slot_arr_ty,
+                                                       true,
+                                                       llvm::GlobalValue::InternalLinkage,
+                                                       llvm::ConstantArray::get(slot_arr_ty, slot_ids),
+                                                       "sim_slots_" + d.sym);
+        }
+        auto*                        entry_ty = llvm::ArrayType::get(i64_, 4);
+        std::vector<llvm::Constant*> plan_entries;
+        for (size_t i = 0; i < functions.size();) {
+          if (guarded(i)) {
+            const auto& g        = (*guards)[i];
+            uint64_t    gmask    = 0;
+            if (g.shift < 64) {
+              const uint32_t eff_w = std::min<uint32_t>(g.width, 64 - g.shift);
+              gmask                = (eff_w >= 64 ? ~uint64_t{0} : ((uint64_t{1} << eff_w) - 1)) << g.shift;
+            }
+            plan_entries.push_back(llvm::ConstantArray::get(
+                entry_ty,
+                {ConstantInt::get(i64_, gmask),
+                 ConstantInt::get(i64_, static_cast<uint64_t>(g.word)),
+                 ConstantInt::get(i64_, i),
+                 ConstantInt::get(i64_, g.neg ? 2 : 1)}));
+            ++bit;
+            ++i;
+            continue;
+          }
+          size_t count = std::min(64 - bit % 64, functions.size() - i);
+          for (size_t j = 1; j < count; ++j) {
+            if (guarded(i + j)) {
+              count = j;
+              break;
+            }
+          }
+          const size_t   lo   = bit % 64;
+          const uint64_t mask = (~uint64_t{0} >> (64 - count)) << lo;
+          const uint64_t word = d.gate_word + bit / 64;
+          const uint64_t foff = static_cast<uint64_t>(i) - static_cast<uint64_t>(lo);
+          plan_entries.push_back(llvm::ConstantArray::get(
+              entry_ty,
+              {ConstantInt::get(i64_, mask),
+               ConstantInt::get(i64_, word),
+               ConstantInt::get(i64_, foff),
+               ConstantInt::get(i64_, 0)}));
+          bit += count;
+          i += count;
+        }
+        auto* plan_arr_ty = llvm::ArrayType::get(entry_ty, plan_entries.size());
+        auto* plan_table  = new llvm::GlobalVariable(mod_,
+                                                     plan_arr_ty,
+                                                     true,
+                                                     llvm::GlobalValue::InternalLinkage,
+                                                     llvm::ConstantArray::get(plan_arr_ty, plan_entries),
+                                                     "sim_plan_" + d.sym);
+
+        Value* s        = self->getArg(0);
+        auto*  null_ptr = llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(ptr_));
+        const auto emit_indirect_call = [&](Value* k_idx) {
+          add_evaluations(self, 1, 1);
+          Value* fp = b_.CreateLoad(ptr_, b_.CreateInBoundsGEP(ptr_, fn_table, {k_idx}));
+          if (!eval_counts) {
+            b_.CreateCall(kernel_ty_, fp, {s, null_ptr});
+            return;
+          }
+          Value* slot = b_.CreateLoad(i64_, b_.CreateInBoundsGEP(i64_, slot_table, {k_idx}));
+          auto*  t0   = b_.CreateIntrinsic(i64_, llvm::Intrinsic::readcyclecounter, {});
+          b_.CreateCall(kernel_ty_, fp, {s, null_ptr});
+          auto*  t1   = b_.CreateIntrinsic(i64_, llvm::Intrinsic::readcyclecounter, {});
+          Value* base = b_.CreateAdd(ConstantInt::get(i64_, d.words + 1 + 2), b_.CreateShl(slot, ConstantInt::get(i64_, 1)));
+          Value* n    = b_.CreateGEP(i64_, s, {base});
+          Value* tk   = b_.CreateGEP(i64_, s, {b_.CreateAdd(base, ConstantInt::get(i64_, 1))});
+          b_.CreateStore(b_.CreateAdd(b_.CreateLoad(i64_, n), ConstantInt::get(i64_, 1)), n);
+          b_.CreateStore(b_.CreateAdd(b_.CreateLoad(i64_, tk), b_.CreateSub(t1, t0)), tk);
+        };
+
+        auto* pre      = b_.GetInsertBlock();
+        auto* loop_hdr = BasicBlock::Create(ctx_, "disp.hdr", self);
+        auto* is_dirty = BasicBlock::Create(ctx_, "disp.dirty", self);
+        auto* bit_loop = BasicBlock::Create(ctx_, "disp.bit", self);
+        auto* is_guard = BasicBlock::Create(ctx_, "disp.guard", self);
+        auto* guard_do = BasicBlock::Create(ctx_, "disp.gdo", self);
+        auto* loop_inc = BasicBlock::Create(ctx_, "disp.inc", self);
+        auto* loop_end = BasicBlock::Create(ctx_, "disp.end", self);
+
+        b_.CreateBr(loop_hdr);
+        b_.SetInsertPoint(loop_hdr);
+        auto* idx = b_.CreatePHI(i64_, 2, "p.idx");
+        idx->addIncoming(ConstantInt::get(i64_, 0), pre);
+        Value* ep       = b_.CreateInBoundsGEP(entry_ty, plan_table, {idx});
+        Value* mask_v   = b_.CreateLoad(i64_, b_.CreateInBoundsGEP(i64_, ep, {ConstantInt::get(i64_, 0)}));
+        Value* word_v   = b_.CreateLoad(i64_, b_.CreateInBoundsGEP(i64_, ep, {ConstantInt::get(i64_, 1)}));
+        Value* foff_v   = b_.CreateLoad(i64_, b_.CreateInBoundsGEP(i64_, ep, {ConstantInt::get(i64_, 2)}));
+        Value* kind_v   = b_.CreateLoad(i64_, b_.CreateInBoundsGEP(i64_, ep, {ConstantInt::get(i64_, 3)}));
+        b_.CreateCondBr(b_.CreateICmpEQ(kind_v, ConstantInt::get(i64_, 0)), is_dirty, is_guard);
+
+        b_.SetInsertPoint(is_dirty);
+        Value* gp        = b_.CreateGEP(i64_, s, {word_v});
+        Value* init_act  = b_.CreateAnd(b_.CreateLoad(i64_, gp), mask_v);
+        b_.CreateCondBr(b_.CreateIsNotNull(init_act), bit_loop, loop_inc);
+
+        b_.SetInsertPoint(bit_loop);
+        auto* rem_phi = b_.CreatePHI(i64_, 2, "d.rem");
+        auto* act_phi = b_.CreatePHI(i64_, 2, "d.act");
+        rem_phi->addIncoming(mask_v, is_dirty);
+        act_phi->addIncoming(init_act, is_dirty);
+        Value* b_idx   = b_.CreateIntrinsic(i64_, llvm::Intrinsic::cttz, {act_phi, b_.getTrue()});
+        Value* clr_msk = b_.CreateNot(b_.CreateShl(ConstantInt::get(i64_, 1), b_idx));
+        b_.CreateStore(b_.CreateAnd(b_.CreateLoad(i64_, gp), clr_msk), gp);
+        emit_indirect_call(b_.CreateAdd(foff_v, b_idx));
+        Value* next_rem = b_.CreateAnd(rem_phi, b_.CreateShl(ConstantInt::get(i64_, ~uint64_t{1}), b_idx));
+        Value* next_act = b_.CreateAnd(b_.CreateLoad(i64_, gp), next_rem);
+        auto*  bit_back = b_.GetInsertBlock();
+        rem_phi->addIncoming(next_rem, bit_back);
+        act_phi->addIncoming(next_act, bit_back);
+        b_.CreateCondBr(b_.CreateIsNotNull(next_act), bit_loop, loop_inc);
+
+        b_.SetInsertPoint(is_guard);
+        Value* gw     = b_.CreateLoad(i64_, b_.CreateGEP(i64_, s, {word_v}));
+        Value* nz     = b_.CreateICmpNE(b_.CreateAnd(gw, mask_v), ConstantInt::get(i64_, 0));
+        Value* is_neg = b_.CreateICmpEQ(kind_v, ConstantInt::get(i64_, 2));
+        Value* run_g  = b_.CreateXor(nz, is_neg);
+        b_.CreateCondBr(run_g, guard_do, loop_inc);
+
+        b_.SetInsertPoint(guard_do);
+        emit_indirect_call(foff_v);
+        b_.CreateBr(loop_inc);
+
+        b_.SetInsertPoint(loop_inc);
+        Value* next_idx = b_.CreateAdd(idx, ConstantInt::get(i64_, 1));
+        idx->addIncoming(next_idx, loop_inc);
+        b_.CreateCondBr(b_.CreateICmpULT(next_idx, ConstantInt::get(i64_, plan_entries.size())), loop_hdr, loop_end);
+
+        b_.SetInsertPoint(loop_end);
+        return;
+      }
       for (size_t i = 0; i < functions.size();) {
         if (guarded(i)) {  // 3f-fluid TG: outside any group test
           call(self, functions[i], &(*guards)[i]);
@@ -625,22 +807,65 @@ public:
             break;
           }
         }
-        BasicBlock*  next  = nullptr;
         if (d.gate_bits != 0 && count > 1) {
-          const uint64_t mask   = (~uint64_t{0} >> (64 - count)) << (bit % 64);
-          Value*         gp     = b_.CreateGEP(i64_, self->getArg(0), {ConstantInt::get(i64_, d.gate_word + bit / 64)});
-          Value*         any    = b_.CreateAnd(b_.CreateLoad(i64_, gp), ConstantInt::get(i64_, mask));
+          const size_t   lo     = bit % 64;
+          const uint64_t mask   = (~uint64_t{0} >> (64 - count)) << lo;
+          Value*         s      = self->getArg(0);
+          Value*         gp     = b_.CreateGEP(i64_, s, {ConstantInt::get(i64_, d.gate_word + bit / 64)});
+          Value*         w0     = b_.CreateLoad(i64_, gp);
+          Value*         any    = b_.CreateAnd(w0, ConstantInt::get(i64_, mask));
           auto*          active = BasicBlock::Create(ctx_, "active", self);
-          next                  = BasicBlock::Create(ctx_, "next.group", self);
-          b_.CreateCondBr(b_.CreateIsNotNull(any), active, next);
+          auto*          next   = BasicBlock::Create(ctx_, "next.group", self);
+          uint64_t       grp_max = 0;
+          if (profile_calls_ != nullptr) {
+            for (size_t j = 0; j < count; ++j) {
+              grp_max = std::max(grp_max, kernel_calls_of(functions[i + j]));
+            }
+          }
+          attach_branch_prof(b_.CreateCondBr(b_.CreateIsNotNull(any), active, next), grp_max);
           b_.SetInsertPoint(active);
+          Value* cur_w = w0;
+          for (size_t j = 0; j < count; ++j) {
+            const uint64_t bmask     = uint64_t{1} << (lo + j);
+            const auto&    name      = functions[i++];
+            ++bit;
+            Value* on        = b_.CreateICmpNE(b_.CreateAnd(cur_w, ConstantInt::get(i64_, bmask)), ConstantInt::get(i64_, 0));
+            auto*  then      = BasicBlock::Create(ctx_, "run", self);
+            auto*  cont      = BasicBlock::Create(ctx_, "next", self);
+            auto*  from_skip = b_.GetInsertBlock();
+            attach_branch_prof(b_.CreateCondBr(on, then, cont), kernel_calls_of(name));
+            b_.SetInsertPoint(then);
+            b_.CreateStore(b_.CreateAnd(cur_w, ConstantInt::get(i64_, ~bmask)), gp);
+            add_evaluations(self, 1, 1);
+            invoke(self, name, kernel(name), s);
+            if (j + 1 < count) {
+              Value*         reloaded = b_.CreateLoad(i64_, gp);
+              const uint64_t rem_mask = (~uint64_t{0} >> (64 - (count - 1 - j))) << (lo + j + 1);
+              auto*          from_run = b_.GetInsertBlock();
+              uint64_t       rem_max  = 0;
+              if (profile_calls_ != nullptr) {
+                for (size_t k = j + 1; k < count; ++k) {
+                  rem_max = std::max(rem_max, kernel_calls_of(functions[i + (k - j - 1)]));
+                }
+              }
+              attach_branch_prof(b_.CreateCondBr(b_.CreateIsNotNull(b_.CreateAnd(reloaded, ConstantInt::get(i64_, rem_mask))), cont, next),
+                                 rem_max);
+              b_.SetInsertPoint(cont);
+              auto* phi = b_.CreatePHI(i64_, 2, "dw");
+              phi->addIncoming(cur_w, from_skip);
+              phi->addIncoming(reloaded, from_run);
+              cur_w = phi;
+            } else {
+              b_.CreateBr(cont);
+              b_.SetInsertPoint(cont);
+            }
+          }
+          b_.CreateBr(next);
+          b_.SetInsertPoint(next);
+          continue;
         }
         for (size_t j = 0; j < count; ++j) {
           call(self, functions[i++]);
-        }
-        if (next) {
-          b_.CreateBr(next);
-          b_.SetInsertPoint(next);
         }
       }
     };
@@ -3459,7 +3684,7 @@ bool discover_cells(const std::string& file, std::vector<std::string>& cells, st
 }
 
 int generate(const std::string& file, const std::string& simdir, const std::string& test_sel,
-             std::vector<prp_sim::Test_info>& tests, std::string& err, bool also_trace, bool dump_bitcode, bool eval_counts,
+             std::vector<prp_sim::Test_info>& tests, std::string& err, bool also_trace, bool dump_bitcode, bool eval_counts, bool profile_use,
              std::optional<uint64_t> cache_salt) {
   try {
     const std::string src = slurp(file);
@@ -3485,8 +3710,27 @@ int generate(const std::string& file, const std::string& simdir, const std::stri
     std::vector<Test_result> results;
     // One pass over the `test` blocks per object: the simulation object (no tracing code) and, on request,
     // the trace object the VCD replay tool runs. Only the first pass reports the tests.
+    std::map<std::string, uint64_t> profile_calls;
+    uint64_t                        profile_max = 0;
+    if (!eval_counts && profile_use) {
+      const std::string prof = slurp(simdir + "/eval_kernels.txt");
+      if (!prof.empty()) {
+        std::istringstream pin(prof);
+        std::string        pline;
+        while (std::getline(pin, pline)) {
+          std::istringstream ls(pline);
+          std::string        tname, iname, kname;
+          uint64_t           calls = 0;
+          if (ls >> tname >> iname >> kname >> calls) {
+            auto& slot = profile_calls[kname];
+            slot += calls;
+            profile_max = std::max(profile_max, slot);
+          }
+        }
+      }
+    }
     const auto               build = [&](bool trace, const std::string& object) -> bool {
-      Module_gen               mg(eval_counts);
+      Module_gen               mg(eval_counts, profile_calls.empty() ? nullptr : &profile_calls, profile_max);
       std::vector<Test_result> mine;
       size_t                   index = 0;
       for (TSNode c : ts_node_named_children(root_node)) {

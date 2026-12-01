@@ -87,6 +87,10 @@ void Pass_color::setup() {
   m.add_label_optional("memory_color_first",
                        "cones: seed memory address/data inputs first, then grow memory cones round-robin under max_gate",
                        "false");
+  m.add_label_optional("isolate_divergence",
+                       "cones: isolate unique/divergent cones from structurally repeated cones during merging so "
+                       "near-duplicate modules or local edits keep shared region boundaries",
+                       "false");
   m.add_label_optional("stop_mux",
                        "cones: stop data colors at muxes and place muxes with control; false puts muxes in data colors "
                        "and allows their data cones to merge. Select/enable logic stays separate with ctrl_cones=true. "
@@ -345,6 +349,9 @@ std::string params_json(std::string_view alg, const Color_opts& opts, const Eprp
                        opts.min_gate,
                        opts.boundary_wiring,
                        opts.memory_color_first);
+      if (opts.isolate_divergence) {
+        s += ",\"isolate_divergence\":true";
+      }
       // Only the control walk reads it; without ctrl_cones there is no mux
       // policy to report, and printing one would claim a decision nothing made.
       if (opts.ctrl_cones) {
@@ -531,6 +538,7 @@ void Pass_color::color(Eprp_var& var) {
   const char* stop_default = mapper == "usyn" ? "false" : "true";
   opts.ctrl_cones          = parse_bool(var.get("ctrl_cones", stop_default));
   opts.memory_color_first  = parse_bool(var.get("memory_color_first", "false"));
+  opts.isolate_divergence  = parse_bool(var.get("isolate_divergence", "false"));
   if (const std::string library{var.get("liberty", "")}; !library.empty()) {
     for (const auto& cell : livehd::liberty::scan_memory_cells(library)) {
       auto& ports  = opts.library_ports[cell.name];
@@ -553,15 +561,15 @@ void Pass_color::color(Eprp_var& var) {
       }
     }
   }
-  opts.mux_in_data   = !parse_bool(var.get("stop_mux", stop_default));
-  opts.stop_arith    = parse_bool(var.get("stop_arith", stop_default));
-  opts.stop_cmp      = parse_bool(var.get("stop_cmp", stop_default));
-  opts.stop_shift    = parse_bool(var.get("stop_shift", stop_default));
-  opts.flop_to_flop  = parse_bool(var.get("flop_to_flop", mapper == "usyn" ? "true" : "false"));
-  opts.convex        = parse_bool(var.get("convex", "false"));
-  opts.deep_path     = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "deep_path", "60"), 100));
-  opts.deep_side     = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "deep_side", "10"), 100));
-  opts.join_trials   = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "join_trials", "0"), 1024));
+  opts.mux_in_data  = !parse_bool(var.get("stop_mux", stop_default));
+  opts.stop_arith   = parse_bool(var.get("stop_arith", stop_default));
+  opts.stop_cmp     = parse_bool(var.get("stop_cmp", stop_default));
+  opts.stop_shift   = parse_bool(var.get("stop_shift", stop_default));
+  opts.flop_to_flop = parse_bool(var.get("flop_to_flop", mapper == "usyn" ? "true" : "false"));
+  opts.convex       = parse_bool(var.get("convex", "false"));
+  opts.deep_path    = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "deep_path", "60"), 100));
+  opts.deep_side    = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "deep_side", "10"), 100));
+  opts.join_trials  = static_cast<uint32_t>(std::min<uint64_t>(parse_count(var, "join_trials", "0"), 1024));
   for (const auto pair : absl::StrSplit(var.get("join", ""), ',', absl::SkipEmpty())) {
     const std::vector<std::string_view> ends = absl::StrSplit(pair, ':');
     uint32_t                            a = 0, b = 0;
@@ -733,8 +741,8 @@ void Pass_color::color(Eprp_var& var) {
   // ONE graph (the scratch flat def) and must fold its outcome into the same
   // aggregate the per-def path uses, and it must build the descriptor while the
   // flat def still exists.
-  Color_stats stats_acc;
-  std::string flat_info;
+  Color_stats                             stats_acc;
+  std::string                             flat_info;
   std::vector<Color_opts::Join_candidate> join_candidates;  // the top's (flat) coloring only
 
   // ---- VIRTUAL FLATTENING -------------------------------------------------

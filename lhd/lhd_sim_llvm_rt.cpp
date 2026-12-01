@@ -8,7 +8,7 @@
 // shape `lhd sim` reads from the old driver (`PASS name` lines, `--result-json` array, exit code).
 //
 // Supported driver arguments: --list-tests, --test NAME (repeatable), --seed N, --init-zero,
-// --result-json PATH, --set KEY=VALUE (sim.unknown_zero, sim.warn_undefined: others ignored),
+// --result-json PATH, --set KEY=VALUE (sim.unknown_zero, sim.warn_undefined, sim.tune.profile=on: others ignored),
 // --no-checkpoint / --ckpt-dir DIR, --restart-cycle N, +param=VALUE.
 
 #include <sys/wait.h>
@@ -89,6 +89,7 @@ struct Undef_site {
 struct Dut {
   std::string              sim_init;  // the simulation-only initialization program (core/sim_program.hpp), encoded; empty: none
   std::vector<Undef_site>  undefined;
+  int64_t                  undefined_any_word = -1;
   std::string              stem;
   size_t                   words = 0;
   std::vector<std::string> kernel_names;
@@ -153,6 +154,9 @@ Dut load_dut(const std::string& simdir, const std::string& stem) {
   }
   if (d.HasMember("sim_init") && d["sim_init"].IsString()) {
     u.sim_init = d["sim_init"].GetString();
+  }
+  if (d.HasMember("undefined_any_word") && d["undefined_any_word"].IsInt64()) {
+    u.undefined_any_word = d["undefined_any_word"].GetInt64();
   }
   for (const auto& x : d["undefined"].GetArray()) {
     u.undefined.push_back({x["what"].GetString(),
@@ -1431,6 +1435,9 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
   auto*       rt  = static_cast<Rt_ctx*>(base);
   const auto& d   = *rt->inst_duts[inst];
   uint64_t*   st  = state + rt->inst_bases[inst];
+  if (d.undefined_any_word >= 0) {
+    st[d.undefined_any_word] = 0;
+  }
   auto*       seen
       = inst < rt->inst_seen.size() && rt->inst_seen[inst].size() == d.undefined.size() ? rt->inst_seen[inst].data() : nullptr;
   for (size_t k = 0; k < d.undefined.size(); ++k) {
@@ -1923,7 +1930,7 @@ int main(int argc, char** argv) {
   const std::string simdir = argv[1];
   std::vector<std::string> only;
   std::string              result_json;
-  bool                     list_tests = false, init_zero = false, unknown_zero = false, warn_undefined = true;
+  bool                     list_tests = false, init_zero = false, unknown_zero = false, warn_undefined = true, use_profile = false;
   uint64_t                 seed = 1;
   Ckpt_cfg                 ckpt;
   long                     restart_cycle = -1;
@@ -1951,6 +1958,8 @@ int main(int argc, char** argv) {
         unknown_zero = true;
       } else if (kv == "sim.warn_undefined=false") {
         warn_undefined = false;
+      } else if (kv == "sim.tune.profile=on") {
+        use_profile = true;
       } else if (kv == "sim.init_zero=true") {
         init_zero = true;
       }
@@ -2119,16 +2128,51 @@ int main(int argc, char** argv) {
     }
     // The JIT places an object when its first symbol is looked up: look the kernels up in the order the step calls
     // them, so that one cycle walks the code upward instead of jumping across the whole address space.
+    // When a profile from an earlier run (`eval_kernels.txt`) is present, place hot kernels first (in call order)
+    // and cold/never-called kernels last so hot code packs tightly into consecutive pages.
+    std::map<std::string, uint64_t> profile_calls;
+    // Only with --set sim.tune.profile=on (lhd passes it when a --workdir holds the profile).
+    if (const auto prof = use_profile ? livehd::file_utils::read_file(simdir + "/eval_kernels.txt") : std::nullopt; prof && !prof->empty()) {
+      std::istringstream pin(*prof);
+      std::string        pline;
+      while (std::getline(pin, pline)) {
+        std::istringstream ls(pline);
+        std::string        tname, iname, kname;
+        uint64_t           calls = 0;
+        if (ls >> tname >> iname >> kname >> calls) {
+          profile_calls[kname] += calls;
+        }
+      }
+    }
     std::ofstream kernel_map;
     if (livehd::debug::env<"LHD_SIM_KERNEL_MAP">() != nullptr) {
       kernel_map.open(simdir + "/kernel_addrs.txt", std::ios::app);
     }
-    for (const auto& fname : d.kernel_names) {
-      if (!fname.starts_with('<')) {
-        std::string e2;
-        auto        fn = objects.lookup(fname, e2);
-        if (kernel_map.is_open()) {
-          kernel_map << std::hex << reinterpret_cast<uintptr_t>(fn) << std::dec << "\t" << fname << "\n";
+    const auto lookup_kernel = [&](const std::string& fname) {
+      std::string e2;
+      auto        fn = objects.lookup(fname, e2);
+      if (kernel_map.is_open()) {
+        kernel_map << std::hex << reinterpret_cast<uintptr_t>(fn) << std::dec << "\t" << fname << "\n";
+      }
+    };
+    if (profile_calls.empty()) {
+      for (const auto& fname : d.kernel_names) {
+        if (!fname.starts_with('<')) {
+          lookup_kernel(fname);
+        }
+      }
+    } else {
+      for (int tier = 0; tier < 3; ++tier) {
+        for (const auto& fname : d.kernel_names) {
+          if (fname.starts_with('<')) {
+            continue;
+          }
+          const auto     it = profile_calls.find(fname);
+          const uint64_t c  = it == profile_calls.end() ? 0 : it->second;
+          const int      kt = c >= 1000 ? 0 : (c > 0 ? 1 : 2);
+          if (kt == tier) {
+            lookup_kernel(fname);
+          }
         }
       }
     }

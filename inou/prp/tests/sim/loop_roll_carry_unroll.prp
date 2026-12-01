@@ -37,9 +37,9 @@ test loop_roll_carry.accumulates {
   mut dut = loop_roll_carry
 
   tick 3 {
-    if `clock` == 0 {
+    if clock == 0 {
       dut.x = 3
-    } elif `clock` == 1 {
+    } elif clock == 1 {
       dut.x = 0
     } else {
       dut.x = 7
@@ -49,9 +49,9 @@ test loop_roll_carry.accumulates {
 
     // Six applications of `acc += x + i`, i = 0..5, so the loop value is
     // 6*x + (0+1+2+3+4+5) = 6*x + 15.
-    if `clock` == 0 {
+    if clock == 0 {
       assert(dut.total == 33, "6*3 + 15")
-    } elif `clock` == 1 {
+    } elif clock == 1 {
       assert(dut.total == 15, "the index contribution alone")
     } else {
       assert(dut.total == 57, "6*7 + 15")

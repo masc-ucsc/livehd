@@ -345,14 +345,14 @@ mod valid_stage::[timecheck=false](in_valid:Bool, clear:Bool) -> (out_valid:Bool
   valid_r = if clear { false } else { in_valid }
 }
 
-pub mod dut::[timecheck=false](d:U4, `reset`:Reset) -> (q:U4@[0], valid:Bool@[0]) {
+pub mod dut::[timecheck=false](d:U4, reset:Reset) -> (q:U4@[0], valid:Bool@[0]) {
   mut x:U4 = d
   for i in 0..<2 {
     x = pipe_cell<U4>(d=x).q
   }
-  mut v:Bool = not `reset`
+  mut v:Bool = not reset
   for i in 0..<3 {
-    v = valid_stage(in_valid=v, clear=`reset`)
+    v = valid_stage(in_valid=v, clear=reset)
   }
   q = x
   valid = v

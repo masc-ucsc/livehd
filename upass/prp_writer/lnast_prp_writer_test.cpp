@@ -259,6 +259,30 @@ TEST(LnastPrpWriter, ClearAndTryNamesAreBackticked) {
   EXPECT_EQ(output.find("`clear`"), std::string::npos) << output;
 }
 
+// `clock` and `reset` are ordinary names since the upper-case type rule (only the
+// types `Clock`/`Reset` are reserved): a translated Verilog port or wire with
+// either spelling is written bare, never with the old-style backticks.
+TEST(LnastPrpWriter, ClockAndResetNamesAreBare) {
+  auto ln = std::make_shared<Lnast>("clock_reset_name_test");
+  ln->set_root(Lnast_ntype::create_top());
+  auto stmts = ln->add_child(ln->get_root(), Lnast_ntype::create_stmts());
+
+  auto a1 = ln->add_child(stmts, Lnast_ntype::create_store());
+  ln->add_child(a1, Lnast_node::create_ref("reset"));
+  ln->add_child(a1, Lnast_node::create_ref("clock"));
+  auto a2 = ln->add_child(stmts, Lnast_ntype::create_store());
+  ln->add_child(a2, Lnast_node::create_ref("Reset"));
+  ln->add_child(a2, Lnast_node::create_ref("Clock"));
+
+  auto output = run_and_emit(ln, {"noop"});
+  EXPECT_EQ(output.find("`reset`"), std::string::npos) << output;
+  EXPECT_EQ(output.find("`clock`"), std::string::npos) << output;
+  EXPECT_NE(output.find("reset"), std::string::npos) << output;
+  // The type words stay reserved, so they are still backticked.
+  EXPECT_NE(output.find("`Reset`"), std::string::npos) << output;
+  EXPECT_NE(output.find("`Clock`"), std::string::npos) << output;
+}
+
 // ── Test 8: if/else with unknown condition — structure preserved ──────────────
 // if cond { out = then_v } else { out = else_v }
 // `cond`/`then_v`/`else_v` are undeclared — constprop can't fold the cond

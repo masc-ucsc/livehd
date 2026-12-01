@@ -33,15 +33,15 @@ namespace livehd::lnast_llvm {
 
 namespace {
 
-using V = Cgen_llvm::Value;
-using Op = Cgen_llvm::Binary_op;
+using V       = Cgen_llvm::Value;
+using Op      = Cgen_llvm::Binary_op;
 using Op_kind = Cgen_llvm::Binary_op;
 
 // LHD_SIM_LNAST_TIME=1 prints where generation time goes (walk vs LLVM) to stderr.
 struct Phase_timer {
   bool                                  on = livehd::debug::env<"LHD_SIM_LNAST_TIME">() != nullptr;
   std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
-  void lap(const char* what) {
+  void                                  lap(const char* what) {
     if (!on) {
       return;
     }
@@ -138,8 +138,8 @@ std::optional<Literal> parse_literal(std::string_view text) {
     l.unk.assign(l.mag.size(), 0);
   }
   for (size_t i = 0; i < spelling.digits.size(); ++i) {
-    const char   c   = spelling.digits[spelling.digits.size() - 1 - i];
-    const size_t bit = i * bpd;
+    const char   c        = spelling.digits[spelling.digits.size() - 1 - i];
+    const size_t bit      = i * bpd;
     const bool   unknown  = c == '?';
     auto&        words    = unknown ? l.unk : l.mag;
     const auto   digit    = unknown ? (uint64_t{1} << bpd) - 1 : static_cast<uint64_t>(c <= '9' ? c - '0' : c - 'a' + 10);
@@ -200,10 +200,10 @@ Type type_of_range(const Literal& max, const Literal& min) {
     t.bits = std::max<uint32_t>(1, bit_length(max.mag));
     return t;
   }
-  t.sign                = true;
-  const uint32_t pos    = bit_length(max.mag) + 1;
-  const uint32_t neg    = is_pow2(min.mag) ? bit_length(min.mag) : bit_length(min.mag) + 1;
-  t.bits                = std::max<uint32_t>(std::max(pos, neg), 1);
+  t.sign             = true;
+  const uint32_t pos = bit_length(max.mag) + 1;
+  const uint32_t neg = is_pow2(min.mag) ? bit_length(min.mag) : bit_length(min.mag) + 1;
+  t.bits             = std::max<uint32_t>(std::max(pos, neg), 1);
   return t;
 }
 
@@ -259,9 +259,9 @@ public:
     uint32_t x = 0, n = 0;
   };
   struct Array {
-    uint32_t bits = 0;
-    uint64_t size = 0;
-    size_t   loc  = 0;
+    uint32_t bits    = 0;
+    uint64_t size    = 0;
+    size_t   loc     = 0;
     bool     negedge = false;  // written at the falling edge (the fall view), not the rising one
   };
   std::vector<Op>       ops;
@@ -278,7 +278,7 @@ public:
     locs.push_back(none);
     return loc_bits.size() - 1;
   }
-  std::vector<std::pair<uint32_t, uint32_t>> loops;  // outermost loops: [loop_begin, last loop_final or loop_end]
+  std::vector<std::pair<uint32_t, uint32_t>>          loops;  // outermost loops: [loop_begin, last loop_final or loop_end]
   // Per loop_begin op: the carries (by index) that live in a lane buffer for the loop (recognize_lanes).
   absl::flat_hash_map<uint32_t, std::vector<uint8_t>> memory_carries;
 
@@ -337,18 +337,29 @@ public:
       if (auto it = memo.find(id); it != memo.end()) {
         return it->second;
       }
-      memo[id] = id;  // a cycle through a node we do not clone leaves it as is
+      memo[id]   = id;  // a cycle through a node we do not clone leaves it as is
       const Op o = ops[id];
       switch (o.kind) {
-        case K::latch: case K::wire: case K::loop_begin: case K::loop_end: case K::loop_final: case K::loop_index:
-        case K::loop_phi: case K::array_read: case K::array_write: case K::array_clear: case K::input: case K::clock:
-        case K::edge: case K::constant: case K::constant_words:
-          return id;
-        default: break;
+        case K::latch         :
+        case K::wire          :
+        case K::loop_begin    :
+        case K::loop_end      :
+        case K::loop_final    :
+        case K::loop_index    :
+        case K::loop_phi      :
+        case K::array_read    :
+        case K::array_write   :
+        case K::array_clear   :
+        case K::input         :
+        case K::clock         :
+        case K::edge          :
+        case K::constant      :
+        case K::constant_words: return id;
+        default               : break;
       }
-      Op      n      = o;
-      bool    change = false;
-      const auto sub = [&](Ref& r) {
+      Op         n      = o;
+      bool       change = false;
+      const auto sub    = [&](Ref& r) {
         if (r.id == none) {
           return;
         }
@@ -492,18 +503,17 @@ public:
       for (const auto m : scc) {
         has_wire = has_wire || ops[m].kind == K::wire;
         switch (ops[m].kind) {
-          case K::wire:
-          case K::resize:
-          case K::concat:
-          case K::unary_not:
-          case K::reduce_or:
-          case K::count_bits:
+          case K::wire           :
+          case K::resize         :
+          case K::concat         :
+          case K::unary_not      :
+          case K::reduce_or      :
+          case K::count_bits     :
           case K::bitfield_insert:
-          case K::sign_extend:
-          case K::binary:
-          case K::mux:
-            break;
-          default: pure = false;
+          case K::sign_extend    :
+          case K::binary         :
+          case K::mux            : break;
+          default                : pure = false;
         }
       }
       const bool cyclic = scc.size() > 1 || (scc.size() == 1 && ops[scc[0]].kind == K::wire && ops[scc[0]].a.id == scc[0]);
@@ -847,17 +857,17 @@ public:
         continue;
       }
       switch (o.kind) {
-        case K::resize:
-        case K::concat:
-        case K::unary_not:
-        case K::reduce_or:
-        case K::count_bits:
+        case K::resize         :
+        case K::concat         :
+        case K::unary_not      :
+        case K::reduce_or      :
+        case K::count_bits     :
         case K::bitfield_insert:
-        case K::sign_extend:
-        case K::binary:
-        case K::mux:
-        case K::lane_get: break;
-        default         : continue;
+        case K::sign_extend    :
+        case K::binary         :
+        case K::mux            :
+        case K::lane_get       : break;
+        default                : continue;
       }
       std::string key;
       key.reserve(64);
@@ -935,14 +945,14 @@ private:
   std::map<std::tuple<uint64_t, uint32_t, bool>, uint32_t> constants_;
   std::vector<uint32_t>                                    open_;
   uint32_t                                                 clock_ = none;
-  absl::flat_hash_map<size_t, uint32_t> edges_;
+  absl::flat_hash_map<size_t, uint32_t>                    edges_;
 
 public:
-  absl::flat_hash_map<uint32_t, Loop_site> expandable_loops;
+  absl::flat_hash_map<uint32_t, Loop_site>             expandable_loops;
   // The users of each op that is the base of a lane_set outside loops (a lane vector built one write at a time):
   // a write may be made in place once every other user of the version it replaces has been emitted.
   absl::flat_hash_map<uint32_t, std::vector<uint32_t>> lane_users;
-  absl::flat_hash_map<uint32_t, std::string> names;  // diagnostics: latch op -> the latch's name
+  absl::flat_hash_map<uint32_t, std::string>           names;  // diagnostics: latch op -> the latch's name
 };
 
 // Lane access at a position that depends on a loop index. `x#[i*8..+8] = y#[(31-i)*8..+8]` reaches
@@ -1029,7 +1039,7 @@ void recognize_lanes(Tape& t) {
   // The same position written two ways: `i * 32` and `i << 5` (a product by a power of two is a shift). Only a
   // product that cannot lose a bit at its width (an unsigned operand read whole) is the plain multiple of its base.
   const auto scaled = [&](uint32_t id) -> std::pair<uint32_t, uint64_t> {
-    id = same(id);
+    id            = same(id);
     const auto& s = t.ops[id];
     if (is_binary(id, Op::shl)) {
       const auto by = small_constant(s.b, 64);
@@ -1089,7 +1099,7 @@ void recognize_lanes(Tape& t) {
       in_loop[i] = 1;
     }
   }
-  const auto n = static_cast<uint32_t>(t.ops.size());
+  const auto n          = static_cast<uint32_t>(t.ops.size());
   // Outside a loop a lane access is worth recognizing when the value is wide and the position is not a
   // constant (a constant position folds to a cheap constant shift): the shift form costs a full-width
   // variable shift of the whole value (128 words for 8192 bits) per access.
@@ -1249,12 +1259,13 @@ void recognize_lanes(Tape& t) {
       if (lane == 0 || lane > 64 || !is_binary(down, Op::lshr) || !exact(t.ops[down].b) || !same_position(t.ops[down].b.id, at)) {
         continue;
       }
-      const auto x  = same(t.ops[down].a.id);
+      const auto x         = same(t.ops[down].a.id);
       // the value as the shifts see it: a constant base (a vector that starts as zero) reaches the tape as a
       // 1-bit constant resized to the full width, which `same` sees through
-      const auto xw = t.ops[down].a.id;
+      const auto xw        = t.ops[down].a.id;
       const bool zero_base = t.ops[xw].kind == K::constant && t.ops[xw].imm == 0;  // widened where the lane op is emitted
-      if ((t.ops[xw].width != o.width && !zero_base) || !t.ops[xw].unsign || t.ops[filled].width < o.width || t.ops[down].width < o.width) {
+      if ((t.ops[xw].width != o.width && !zero_base) || !t.ops[xw].unsign || t.ops[filled].width < o.width
+          || t.ops[down].width < o.width) {
         continue;
       }
       bool masked = false;
@@ -1385,17 +1396,17 @@ public:
 
 private:
   struct Reg_info {
-    Field                    field;
-    std::string              local;  // name inside its module
+    Field                      field;
+    std::string                local;  // name inside its module
     std::optional<std::string> reset_pin;
-    bool                     negreset = false;
-    bool                     sync     = true;
-    std::optional<Literal>   initial;
-    std::optional<Literal>   image;  // a memory's non-zero initial image: size*bits packed, entry 0 low
-    std::string              image_path;   // a memory preloaded from a file (`std.readmemh/b`): read by the runtime
-    int                      image_radix = 0;
-    bool                       has_clock = false;
-    uint64_t                   mem_size  = 0;  // > 0: a memory of mem_size entries (field.bits = entry bits)
+    bool                       negreset = false;
+    bool                       sync     = true;
+    std::optional<Literal>     initial;
+    std::optional<Literal>     image;       // a memory's non-zero initial image: size*bits packed, entry 0 low
+    std::string                image_path;  // a memory preloaded from a file (`std.readmemh/b`): read by the runtime
+    int                        image_radix = 0;
+    bool                       has_clock   = false;
+    uint64_t                   mem_size    = 0;  // > 0: a memory of mem_size entries (field.bits = entry bits)
     // What the element is clocked by (a clock port or a clock gate's output; empty: the root clock) and
     // on which edge; a latch has no clock: it follows its data while `enable` (active high unless
     // !enable_high) holds.
@@ -1423,19 +1434,19 @@ private:
     absl::flat_hash_map<std::string, Type>   wires;
     absl::flat_hash_map<std::string, V>      wire_ops;
   };
-  const absl::flat_hash_set<Loop_site>& expanded_;
-  const Lnast*     ln_;      // the LNAST of the frame being executed
-  const Lnast*     top_ln_;
-  std::string      fn_name_;
-  Tape*                                                     k_ = nullptr;
-  std::vector<Reg_info> regs_;
-  absl::flat_hash_map<std::string, const Lnast*>            lib_;
-  absl::flat_hash_map<std::string, std::unique_ptr<Frame>>  frames_;  // key: instance path
-  Frame*                                                    fr_  = nullptr;
-  Frame*                                                    top_ = nullptr;
-  absl::flat_hash_map<std::string, Env>                     inst_env_;  // per walk: instance path -> final env
-  std::vector<V>                                            cur_, next_;  // per walk register values / next state
-  size_t                                   words_ = 0;
+  const absl::flat_hash_set<Loop_site>&                    expanded_;
+  const Lnast*                                             ln_;  // the LNAST of the frame being executed
+  const Lnast*                                             top_ln_;
+  std::string                                              fn_name_;
+  Tape*                                                    k_ = nullptr;
+  std::vector<Reg_info>                                    regs_;
+  absl::flat_hash_map<std::string, const Lnast*>           lib_;
+  absl::flat_hash_map<std::string, std::unique_ptr<Frame>> frames_;  // key: instance path
+  Frame*                                                   fr_  = nullptr;
+  Frame*                                                   top_ = nullptr;
+  absl::flat_hash_map<std::string, Env>                    inst_env_;    // per walk: instance path -> final env
+  std::vector<V>                                           cur_, next_;  // per walk register values / next state
+  size_t                                                   words_ = 0;
   // Each call site binds the same formal ports in every occurrence of its
   // parent definition. Cache only source operands. Values and registers still
   // come from the current instance's environment.
@@ -1479,7 +1490,7 @@ private:
     log_.push_back({&env, name, it == env.end() ? std::nullopt : std::optional<V>(it->second)});
     env[name] = v;
   }
-  static constexpr bool record_ = true;  // one walk: the settled outputs are a replay of the same tape
+  static constexpr bool           record_ = true;  // one walk: the settled outputs are a replay of the same tape
   // The enclosing `if` conditions, as (condition, taken when it is zero). Their AND is only built
   // when something asks for it (a memory write under a condition): an `if` whose arms only assign
   // merges by mux on the condition itself, and a 257-arm unique_if used to record three path ops per
@@ -1516,7 +1527,7 @@ private:
     return acc;
   }
   // A memory write happens when its statement is reached AND its (possibly gated) clock takes the edge.
-  V                     write_enable(const Reg_info& r, const Env& env) {
+  V write_enable(const Reg_info& r, const Env& env) {
     V enable = path_enable();
     if (!r.clock_name.empty()) {
       auto it = env.find(r.clock_name);
@@ -1529,7 +1540,7 @@ private:
     }
     return enable;
   }
-  size_t              mem_array(const std::string& name, const Env& env) {
+  size_t mem_array(const std::string& name, const Env& env) {
     auto it = fr_->reg_idx.find(name);
     if (it == fr_->reg_idx.end() || regs_[it->second].mem_size == 0) {
       bail("'" + name + "' is not a memory");
@@ -1578,12 +1589,12 @@ private:
     V       active;  // 1 bit: this register is being reset
     Literal init;
   };
-  std::vector<Reset_item> reset_items_;
+  std::vector<Reset_item>             reset_items_;
   absl::flat_hash_map<std::string, V> reset_active_;  // reset pin name (+ polarity) -> its active condition
-  void   run_frame(Frame& f, Env& env);
-  void exec_block(const std::vector<Lnast_nid>& stmts, Env& env);
-  void exec_if(const std::vector<Lnast_nid>& c, size_t at, Env& env);
-  void exec_for(const std::vector<Lnast_nid>& c, Env& env);
+  void                                run_frame(Frame& f, Env& env);
+  void                                exec_block(const std::vector<Lnast_nid>& stmts, Env& env);
+  void                                exec_if(const std::vector<Lnast_nid>& c, size_t at, Env& env);
+  void                                exec_for(const std::vector<Lnast_nid>& c, Env& env);
   // ---- clocks, clock gates and latches ----
   // A clock gate `Clock(clock_pin=clk, enable=en)` is what an ICG is: `clk & h`, where the latch `h`
   // follows `en` while `clk` is low (`invert`: `clk | !h`, `h` open while `clk` is high). Its output
@@ -1592,12 +1603,12 @@ private:
   struct Gate {
     V    clk;    // the clock it gates (the root clock or another gate's output)
     V    latch;  // h
-    bool invert = false;
+    bool invert   = false;
     // Recognized from a plain `latch & clk` AND (not a Clock() cell): glitch-free only when the latch
     // is closed while `clk` is high, which is checked once every latch is complete (check_and_gates).
     bool from_and = false;
   };
-  void check_and_gates();
+  void                        check_and_gates();
   // The recognized `clk & latch` ANDs something is CLOCKED by (clock_enables walked through them). An AND only
   // read as a value (a latch enable, data) is plain logic in every view and needs no glitch-free proof.
   absl::flat_hash_set<size_t> clocked_ands_;
@@ -1611,17 +1622,17 @@ private:
   // `clk & enable` where `enable` is a plain function of top inputs (no state): the gate hardware spells without an
   // enable latch. Inputs change between steps, never while the clock is high, so it behaves as the latch-based gate whose
   // latch closes at the rise: model exactly that, with a hidden latch transparent while the clock is low.
-  bool input_cone(size_t id, absl::flat_hash_map<size_t, bool>& memo) const;
-  void raw_and_gate(size_t out_id, size_t clk_id, size_t enable_id);
-  absl::flat_hash_map<size_t, Gate> gates_;      // gate output op -> its parts
-  std::vector<Hidden_latch>         hidden_;     // one per clock gate: state the design does not name
-  struct Unknown_site {  // one `?` literal drawn at power-on
+  bool                              input_cone(size_t id, absl::flat_hash_map<size_t, bool>& memo) const;
+  void                              raw_and_gate(size_t out_id, size_t clk_id, size_t enable_id);
+  absl::flat_hash_map<size_t, Gate> gates_;   // gate output op -> its parts
+  std::vector<Hidden_latch>         hidden_;  // one per clock gate: state the design does not name
+  struct Unknown_site {                       // one `?` literal drawn at power-on
     std::string name;
     size_t      loc  = 0;
     uint32_t    bits = 0;
   };
-  bool                              draw_unknown_ = false;  // sim.unknown_zero is off
-  std::vector<Unknown_site>         unknown_sites_;
+  bool                                     draw_unknown_ = false;  // sim.unknown_zero is off
+  std::vector<Unknown_site>                unknown_sites_;
   absl::flat_hash_map<std::string, size_t> unknown_locs_;  // literal -> its draw's state location (one draw per literal)
   // sim.warn_undefined: one site per statement that can compute a value the source leaves undefined
   // (a division or remainder by zero, a memory access outside its array). Each site is a one-word
@@ -1633,13 +1644,13 @@ private:
     std::string what, where;
     size_t      array = 0;
   };
-  bool                              warn_undefined_ = false;
-  std::vector<Undefined_site>       undefined_sites_;
-  void                              undefined_if(V condition, std::string_view what, const Lnast_nid& stmt, bool path = true);
-  void                              undefined_at(V condition, std::string_view what, std::string where, bool path);
+  bool                        warn_undefined_ = false;
+  std::vector<Undefined_site> undefined_sites_;
+  void                        undefined_if(V condition, std::string_view what, const Lnast_nid& stmt, bool path = true);
+  void                        undefined_at(V condition, std::string_view what, std::string where, bool path);
   // Out-of-range condition of a memory address (none when the address cannot leave the array).
-  V                                 outside(V address, uint64_t size);
-  std::vector<size_t>               latch_ops_;  // every latch op (registers declared `latch`, and the hidden ones)
+  V                           outside(V address, uint64_t size);
+  std::vector<size_t>         latch_ops_;  // every latch op (registers declared `latch`, and the hidden ones)
   // What a latch's held value follows: `if (guard) held = data`, in every view where the guard can be on.
   struct Latch_update {
     size_t   loc = 0;
@@ -1669,7 +1680,7 @@ private:
     late_gates_.clear();
   }
   // AND of `enables` (empty: no value, i.e. always).
-  V                         all_of(const std::vector<V>& enables) {
+  V all_of(const std::vector<V>& enables) {
     V acc;
     for (const auto& e : enables) {
       acc = acc.width == 0 ? e : k_->binary(Op::bit_and, acc, e, 1, true);
@@ -1685,10 +1696,10 @@ private:
     }
     return nullptr;
   }
-  void                                finish_latch(Frame& f, size_t idx, const Env& pre, const Env& end);
-  void                                bypass_exclusive_latches();
+  void     finish_latch(Frame& f, size_t idx, const Env& pre, const Env& end);
+  void     bypass_exclusive_latches();
   // Statements under `stmts`, nested blocks included (a loop's size for the unroll budget).
-  uint64_t                            count_statements(const Lnast_nid& stmts) const {
+  uint64_t count_statements(const Lnast_nid& stmts) const {
     uint64_t n = 0;
     for (const auto& s : kids(stmts)) {
       ++n;
@@ -1726,15 +1737,15 @@ private:
   }
   void collect_assigned(const Lnast_nid& stmts, std::vector<std::string>& out, absl::flat_hash_set<std::string>& seen) const;
   absl::flat_hash_map<std::string, std::pair<int64_t, int64_t>> ranges_;  // range tmp -> [first, last] (literal bounds)
-  void exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env);
+  void                                                          exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env);
 
-  V    operand(const Lnast_nid& n, const Env& env);
-  V    literal(const Literal& l);
-  static size_t bail_idx(std::string why) { bail(std::move(why)); }
-  V    fit(V v, Type t) { return k_->resize(v, t.bits, !t.sign); }
-  V    fit_to(V v, uint32_t bits, bool sign) { return k_->resize(v, bits, !sign); }
+  V                   operand(const Lnast_nid& n, const Env& env);
+  V                   literal(const Literal& l);
+  static size_t       bail_idx(std::string why) { bail(std::move(why)); }
+  V                   fit(V v, Type t) { return k_->resize(v, t.bits, !t.sign); }
+  V                   fit_to(V v, uint32_t bits, bool sign) { return k_->resize(v, bits, !sign); }
   std::optional<Type> typed_next(const std::vector<Lnast_nid>& stmts, size_t i, const std::string& dst) const;
-  V    combine(Env& env, const V& c, const V& t, const V& f);
+  V                   combine(Env& env, const V& c, const V& t, const V& f);
 };
 
 void Gen::undefined_if(V condition, std::string_view what, const Lnast_nid& stmt, bool path) {
@@ -1785,10 +1796,10 @@ V Gen::literal(const Literal& l) {
   if (draw_unknown_ && !l.unk.empty()) {
     // Unknown bits drawn once per run: a state word nothing writes, filled at power-on from the seeded PRNG
     // (a field with fill 2), under the literal's mask; the known bits are fixed.
-    const uint32_t n = l.raw_bits;
+    const uint32_t n   = l.raw_bits;
     // One literal is ONE draw wherever it is spelled (the graph has one constant node; lg2lnast prints
     // it at every use): the key is the whole literal, so equal spellings share one state word.
-    std::string key = std::to_string(n) + (l.raw_signed ? "s" : "u");
+    std::string    key = std::to_string(n) + (l.raw_signed ? "s" : "u");
     for (size_t w = 0; w < l.unk.size(); ++w) {
       key += ":" + std::to_string(l.raw[w]) + "/" + std::to_string(l.unk[w]);
     }
@@ -1813,7 +1824,7 @@ V Gen::literal(const Literal& l) {
     return v;
   }
   if (!l.negative) {
-    const uint32_t w = std::max<uint32_t>(1, bit_length(l.mag));
+    const uint32_t w     = std::max<uint32_t>(1, bit_length(l.mag));
     auto           words = twos_words(l, w);
     return k_->constant_words(w, words, true);
   }
@@ -1895,93 +1906,129 @@ void Gen::setup_io(const Lnast_nid& io, Frame& fr) {
 void Gen::collect_attrs(Frame& fr) {
   const auto& stmts = fr.stmts;
   // declarations first: an attr_set may precede the declare it configures (memory ordering)
-  for (int pass = 0; pass < 2; ++pass)
-  for (const auto& s : stmts) {
-    const auto t = ty(s);
-    if (pass == 1 && t != Lnast_ntype::Lnast_ntype_attr_set) {
-      continue;
-    }
-    if (pass == 0 && t != Lnast_ntype::Lnast_ntype_declare) {
-      continue;
-    }
-    if (t == Lnast_ntype::Lnast_ntype_declare) {
-      auto c = kids(s);
-      if (c.size() == 3 && nm(c[2]) == "mut" && ty(c[1]) != Lnast_ntype::Lnast_ntype_comp_type_array) {
-        fr.wires[nm(c[0])] = type_node(c[1]);
+  for (int pass = 0; pass < 2; ++pass) {
+    for (const auto& s : stmts) {
+      const auto t = ty(s);
+      if (pass == 1 && t != Lnast_ntype::Lnast_ntype_attr_set) {
         continue;
       }
-      if (c.size() < 4 || nm(c[2]) != "reg") {
-        bail("declare of a non-register");
+      if (pass == 0 && t != Lnast_ntype::Lnast_ntype_declare) {
+        continue;
       }
-      Reg_info r;
-      r.local      = nm(c[0]);
-      r.field.name = fr.prefix + nm(c[0]);
-      if (ty(c[1]) == Lnast_ntype::Lnast_ntype_comp_type_array) {
-        auto ac = kids(c[1]);
-        if (ac.size() != 2) {
-          bail("array type shape");
+      if (t == Lnast_ntype::Lnast_ntype_declare) {
+        auto c = kids(s);
+        if (c.size() == 3 && nm(c[2]) == "mut" && ty(c[1]) != Lnast_ntype::Lnast_ntype_comp_type_array) {
+          fr.wires[nm(c[0])] = type_node(c[1]);
+          continue;
         }
-        auto tt      = type_node(ac[0]);
-        r.field.bits = tt.bits;
-        r.field.sign = tt.sign;
-        auto txt     = nm(ac[1]);
-        if (txt.size() < 3 || txt.front() != '[' || txt.back() != ']') {
-          bail("array size '" + txt + "'");
+        if (c.size() < 4 || nm(c[2]) != "reg") {
+          bail("declare of a non-register");
         }
-        auto n = parse_literal(std::string_view(txt).substr(1, txt.size() - 2));
-        if (!n || n->negative || n->mag.size() != 1 || n->mag[0] == 0) {
-          bail("array size '" + txt + "'");
-        }
-        r.mem_size = n->mag[0];
-      } else {
-        auto tt      = type_node(c[1]);
-        r.field.bits = tt.bits;
-        r.field.sign = tt.sign;
-      }
-      fr.reg_idx[r.local] = regs_.size();
-      fr.owned.push_back(regs_.size());
-      regs_.push_back(std::move(r));
-    } else if (t == Lnast_ntype::Lnast_ntype_attr_set) {
-      auto c = kids(s);
-      if (c.size() != 3) {
-        bail("attr_set arity");
-      }
-      const auto target = nm(c[0]);
-      const auto key    = nm(c[1]);
-      auto       it     = fr.reg_idx.find(target);
-      if (it == fr.reg_idx.end()) {
-        bail("attr_set on '" + target + "' which is not a register");
-      }
-      auto& r = regs_[it->second];
-      if (r.mem_size != 0) {
-        if (key == "ordering") {
-          if (nm(c[2]) != "\"old\"") {
-            bail("memory ordering other than old");
+        Reg_info r;
+        r.local      = nm(c[0]);
+        r.field.name = fr.prefix + nm(c[0]);
+        if (ty(c[1]) == Lnast_ntype::Lnast_ntype_comp_type_array) {
+          auto ac = kids(c[1]);
+          if (ac.size() != 2) {
+            bail("array type shape");
           }
-        } else if (key == "__store_clock_pin") {
+          auto tt      = type_node(ac[0]);
+          r.field.bits = tt.bits;
+          r.field.sign = tt.sign;
+          auto txt     = nm(ac[1]);
+          if (txt.size() < 3 || txt.front() != '[' || txt.back() != ']') {
+            bail("array size '" + txt + "'");
+          }
+          auto n = parse_literal(std::string_view(txt).substr(1, txt.size() - 2));
+          if (!n || n->negative || n->mag.size() != 1 || n->mag[0] == 0) {
+            bail("array size '" + txt + "'");
+          }
+          r.mem_size = n->mag[0];
+        } else {
+          auto tt      = type_node(c[1]);
+          r.field.bits = tt.bits;
+          r.field.sign = tt.sign;
+        }
+        fr.reg_idx[r.local] = regs_.size();
+        fr.owned.push_back(regs_.size());
+        regs_.push_back(std::move(r));
+      } else if (t == Lnast_ntype::Lnast_ntype_attr_set) {
+        auto c = kids(s);
+        if (c.size() != 3) {
+          bail("attr_set arity");
+        }
+        const auto target = nm(c[0]);
+        const auto key    = nm(c[1]);
+        auto       it     = fr.reg_idx.find(target);
+        if (it == fr.reg_idx.end()) {
+          bail("attr_set on '" + target + "' which is not a register");
+        }
+        auto& r = regs_[it->second];
+        if (r.mem_size != 0) {
+          if (key == "ordering") {
+            if (nm(c[2]) != "\"old\"") {
+              bail("memory ordering other than old");
+            }
+          } else if (key == "__store_clock_pin") {
+            fr.clocks.insert(nm(c[2]));
+            r.clock_name = nm(c[2]);
+          } else if (key == "__store_posclk") {
+            if (nm(c[2]) == "false") {
+              r.negedge = true;  // its writes happen in the fall view, with the negedge registers
+            }
+          } else if (key == "initial") {
+            // The packed contents, entry 0 in the low bits (pass.lg2lnast, 04b-attributes.md).
+            auto lit = parse_literal(nm(c[2]));
+            if (!lit || lit->negative) {
+              bail("memory image '" + nm(c[2]) + "' is not an unsigned integer");
+            }
+            r.initial = Literal{false, {0}};  // initialized: not undefined at power-on
+            if (bit_length(lit->mag) != 0) {
+              r.image = *lit;
+            }
+          } else if (key == "initial_file") {
+            const auto img = hlop::memory_image(nm(c[2]));
+            if (!img) {
+              bail("memory preload '" + nm(c[2]) + "' is not a readmem command");
+            }
+            r.image_path  = img->path;
+            r.image_radix = img->radix;
+          } else if (key == "reset_pin") {
+            if (nm(c[2]) != "false" && nm(c[2]) != "nil") {
+              r.reset_pin = nm(c[2]);
+            }
+          } else if (key == "sync") {
+            r.sync = nm(c[2]) != "false";
+          } else if (key == "negreset") {
+            r.negreset = nm(c[2]) == "true";
+          } else {
+            bail("unsupported memory attribute '" + key + "'");
+          }
+          continue;
+        }
+        if (key == "clock_pin") {
           fr.clocks.insert(nm(c[2]));
+          r.has_clock  = true;
           r.clock_name = nm(c[2]);
-        } else if (key == "__store_posclk") {
-          if (nm(c[2]) == "false") {
-            r.negedge = true;  // its writes happen in the fall view, with the negedge registers
-          }
+        } else if (key == "posclk") {
+          r.negedge = nm(c[2]) == "false";
+        } else if (key == "latch") {
+          r.latch = nm(c[2]) != "false";
+        } else if (key == "enable") {
+          r.has_enable  = true;
+          r.enable_name = nm(c[2]);
+        } else if (key == "enable_high") {
+          r.enable_high = nm(c[2]) != "false";
         } else if (key == "initial") {
-          // The packed contents, entry 0 in the low bits (pass.lg2lnast, 04b-attributes.md).
-          auto lit = parse_literal(nm(c[2]));
-          if (!lit || lit->negative) {
-            bail("memory image '" + nm(c[2]) + "' is not an unsigned integer");
+          const auto text = nm(c[2]);
+          if (text == "nil") {
+            continue;  // no initializer
           }
-          r.initial = Literal{false, {0}};  // initialized: not undefined at power-on
-          if (bit_length(lit->mag) != 0) {
-            r.image = *lit;
+          auto lit = text == "true" ? parse_literal("1") : text == "false" ? parse_literal("0") : parse_literal(text);
+          if (!lit) {
+            bail("register '" + target + "' has a non-numeric initial value '" + text + "'");
           }
-        } else if (key == "initial_file") {
-          const auto img = hlop::memory_image(nm(c[2]));
-          if (!img) {
-            bail("memory preload '" + nm(c[2]) + "' is not a readmem command");
-          }
-          r.image_path  = img->path;
-          r.image_radix = img->radix;
+          r.initial = *lit;
         } else if (key == "reset_pin") {
           if (nm(c[2]) != "false" && nm(c[2]) != "nil") {
             r.reset_pin = nm(c[2]);
@@ -1991,43 +2038,8 @@ void Gen::collect_attrs(Frame& fr) {
         } else if (key == "negreset") {
           r.negreset = nm(c[2]) == "true";
         } else {
-          bail("unsupported memory attribute '" + key + "'");
+          bail("unsupported attribute '" + key + "'");
         }
-        continue;
-      }
-      if (key == "clock_pin") {
-        fr.clocks.insert(nm(c[2]));
-        r.has_clock  = true;
-        r.clock_name = nm(c[2]);
-      } else if (key == "posclk") {
-        r.negedge = nm(c[2]) == "false";
-      } else if (key == "latch") {
-        r.latch = nm(c[2]) != "false";
-      } else if (key == "enable") {
-        r.has_enable  = true;
-        r.enable_name = nm(c[2]);
-      } else if (key == "enable_high") {
-        r.enable_high = nm(c[2]) != "false";
-      } else if (key == "initial") {
-        const auto text = nm(c[2]);
-        if (text == "nil") {
-          continue;  // no initializer
-        }
-        auto lit = text == "true" ? parse_literal("1") : text == "false" ? parse_literal("0") : parse_literal(text);
-        if (!lit) {
-          bail("register '" + target + "' has a non-numeric initial value '" + text + "'");
-        }
-        r.initial = *lit;
-      } else if (key == "reset_pin") {
-        if (nm(c[2]) != "false" && nm(c[2]) != "nil") {
-          r.reset_pin = nm(c[2]);
-        }
-      } else if (key == "sync") {
-        r.sync = nm(c[2]) != "false";
-      } else if (key == "negreset") {
-        r.negreset = nm(c[2]) == "true";
-      } else {
-        bail("unsupported attribute '" + key + "'");
       }
     }
   }
@@ -2062,14 +2074,14 @@ void Gen::exec_if(const std::vector<Lnast_nid>& c, size_t at, Env& env) {
   if (at + 1 >= c.size()) {
     bail("if arm without a body");
   }
-  V       cond  = operand(c[at], env);
+  V            cond = operand(c[at], env);
   const size_t mark = log_.size();
   push_path(cond, false);
   exec_block(kids(c[at + 1]), env);
   pop_path();
   // final value of every name the then-arm wrote, then roll the env back to the state before the arm
-  absl::flat_hash_map<std::string, V>   then_vals;
-  std::vector<std::string>              order;
+  absl::flat_hash_map<std::string, V> then_vals;
+  std::vector<std::string>            order;
   for (size_t i = mark; i < log_.size(); ++i) {
     if (!env.contains(log_[i].name)) {
       continue;  // scoped away by a loop inside the arm (leave_body): nothing to merge
@@ -2122,8 +2134,8 @@ void Gen::exec_if(const std::vector<Lnast_nid>& c, size_t at, Env& env) {
     if (!prior && !n.empty() && n.back() == next_tag) {
       prior = env.at(n.substr(0, n.size() - 1));  // not written yet: it holds Q
     }
-    auto        ti    = then_vals.find(n);
-    auto        ei    = else_vals.find(n);
+    auto ti = then_vals.find(n);
+    auto ei = else_vals.find(n);
     if (!prior && (ti == then_vals.end() || ei == else_vals.end())) {
       // Written in one arm only and undefined before: a compiler temp there is (nearly always) that
       // arm's own value -- lg2lnast nests a Mux arm's cells inside the arm. The merge is the arm's
@@ -2152,13 +2164,15 @@ void Gen::collect_assigned(const Lnast_nid& stmts, std::vector<std::string>& out
     const auto t = ty(s);
     if (t == NT::Lnast_ntype_stmts) {
       collect_assigned(s, out, seen);
-    } else if (t == NT::Lnast_ntype_if || t == NT::Lnast_ntype_unique_if || t == NT::Lnast_ntype_for || t == NT::Lnast_ntype_while) {
+    } else if (t == NT::Lnast_ntype_if || t == NT::Lnast_ntype_unique_if || t == NT::Lnast_ntype_for
+               || t == NT::Lnast_ntype_while) {
       for (const auto& k : kids(s)) {
         if (ty(k) == NT::Lnast_ntype_stmts) {
           collect_assigned(k, out, seen);
         }
       }
-    } else if (t == NT::Lnast_ntype_type_spec || t == NT::Lnast_ntype_attr_set || t == NT::Lnast_ntype_declare || t == NT::Lnast_ntype_range) {
+    } else if (t == NT::Lnast_ntype_type_spec || t == NT::Lnast_ntype_attr_set || t == NT::Lnast_ntype_declare
+               || t == NT::Lnast_ntype_range) {
       continue;
     } else {
       const auto k = kids(s);
@@ -2225,11 +2239,12 @@ void Gen::exec_for(const std::vector<Lnast_nid>& c, Env& env) {
   // rolled). LHD_SIM_LNAST_UNROLL=N (debug, to see what unrolling would buy): unroll any loop of up
   // to N trips and 16,384 body statements in all; 0 never.
   const Loop_site site{ln_, c[2].get_class_index()};
-  const uint64_t trips = static_cast<uint64_t>(hi - lo + 1);
-  const bool expandable = trips <= 16384 && count_statements(c[2]) <= 16384 / trips;
+  const uint64_t  trips      = static_cast<uint64_t>(hi - lo + 1);
+  const bool      expandable = trips <= 16384 && count_statements(c[2]) <= 16384 / trips;
   {
-    const auto     forced = unroll_limit();
-    const bool unroll = (expanded_.contains(site) && expandable) || (forced ? trips <= *forced && expandable : trips < 5 && !has_loop(c[2]));
+    const auto forced = unroll_limit();
+    const bool unroll
+        = (expanded_.contains(site) && expandable) || (forced ? trips <= *forced && expandable : trips < 5 && !has_loop(c[2]));
     if (unroll) {
       uint32_t width = 1;
       while (width < 63 && (uint64_t{1} << width) <= static_cast<uint64_t>(hi)) {
@@ -2281,11 +2296,11 @@ void Gen::exec_block(const std::vector<Lnast_nid>& stmts, Env& env) {
 }
 
 void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
-  const auto  s = stmts[i];
-  const auto  t = ty(s);
-  const auto  c = kids(s);
-  using NT      = Lnast_ntype;
-  size_t      consumed = 1;
+  const auto s    = stmts[i];
+  const auto t    = ty(s);
+  const auto c    = kids(s);
+  using NT        = Lnast_ntype;
+  size_t consumed = 1;
 
   auto dst_name = [&]() -> std::string {
     if (c.empty() || ty(c[0]) != NT::Lnast_ntype_ref) {
@@ -2305,9 +2320,8 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
   auto sw          = [](const V& v) { return v.unsign ? v.width + 1 : v.width; };  // signed-equivalent width
 
   switch (t) {
-    case NT::Lnast_ntype_declare:
-    case NT::Lnast_ntype_attr_set:
-      break;  // collected up front
+    case NT::Lnast_ntype_declare     :
+    case NT::Lnast_ntype_attr_set    : break;  // collected up front
     case NT::Lnast_ntype_delay_assign: {
       // The settled value of a net assigned further down (an instance on a ring of instances).
       if (c.size() != 3 || ty(c[1]) != NT::Lnast_ntype_ref || nm(c[2]) != "1") {
@@ -2341,18 +2355,17 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       ranges_[nm(c[0])] = {as_int(c[1]), as_int(c[2])};
       break;
     }
-    case NT::Lnast_ntype_for:
-      exec_for(c, env);
-      break;
+    case NT::Lnast_ntype_for  : exec_for(c, env); break;
     case NT::Lnast_ntype_store: {
-      if (c.size() == 3 && ty(c[0]) == NT::Lnast_ntype_ref && fr_->reg_idx.contains(nm(c[0])) && regs_[fr_->reg_idx.at(nm(c[0]))].mem_size != 0) {
+      if (c.size() == 3 && ty(c[0]) == NT::Lnast_ntype_ref && fr_->reg_idx.contains(nm(c[0]))
+          && regs_[fr_->reg_idx.at(nm(c[0]))].mem_size != 0) {
         const auto& r = regs_[fr_->reg_idx.at(nm(c[0]))];
         if (!record_) {
           break;  // the settle walk reads the post-edge memory; the writes were applied in walk A
         }
-        V           address = operand(c[1], env);
-        V           data    = k_->resize(operand(c[2], env), r.field.bits, !r.field.sign);
-        const V     enable  = write_enable(r, env);
+        V       address = operand(c[1], env);
+        V       data    = k_->resize(operand(c[2], env), r.field.bits, !r.field.sign);
+        const V enable  = write_enable(r, env);
         if (const V out = warn_undefined_ ? outside(address, r.mem_size) : V{}; out.width != 0) {
           undefined_if(k_->binary(Op::bit_and, enable, out, 1, true), "memory write outside the array", s, false);
         }
@@ -2479,7 +2492,8 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       if (c.size() != 3 || ty(c[1]) != NT::Lnast_ntype_ref) {
         bail("tuple_get shape");
       }
-      const auto& r = regs_[fr_->reg_idx.count(nm(c[1])) ? fr_->reg_idx.at(nm(c[1])) : bail_idx("tuple_get of a non-memory '" + nm(c[1]) + "'")];
+      const auto& r = regs_[fr_->reg_idx.count(nm(c[1])) ? fr_->reg_idx.at(nm(c[1]))
+                                                         : bail_idx("tuple_get of a non-memory '" + nm(c[1]) + "'")];
       if (r.mem_size == 0) {
         bail("tuple_get of a register");
       }
@@ -2487,7 +2501,7 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       if (const V out = warn_undefined_ ? outside(address, r.mem_size) : V{}; out.width != 0) {
         undefined_if(out, "memory read outside the array", s);
       }
-      V v       = k_->array_read(mem_array(nm(c[1]), env), address, r.field.bits, !r.field.sign);
+      V v = k_->array_read(mem_array(nm(c[1]), env), address, r.field.bits, !r.field.sign);
       if (v.width == 0) {
         bail("memory read");
       }
@@ -2507,15 +2521,11 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       put(env, name, fit(it->second, type_node(c[1])));
       break;
     }
-    case NT::Lnast_ntype_if:
-    case NT::Lnast_ntype_unique_if:
-      exec_if(c, 0, env);
-      break;
-    case NT::Lnast_ntype_stmts:
-      exec_block(c, env);
-      break;
-    case NT::Lnast_ntype_plus:
-    case NT::Lnast_ntype_minus: {
+    case NT::Lnast_ntype_if       :
+    case NT::Lnast_ntype_unique_if: exec_if(c, 0, env); break;
+    case NT::Lnast_ntype_stmts    : exec_block(c, env); break;
+    case NT::Lnast_ntype_plus     :
+    case NT::Lnast_ntype_minus    : {
       const auto dst = dst_name();
       if (c.size() < 3) {
         bail("arithmetic arity");
@@ -2524,11 +2534,11 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       V          acc = operand(c[1], env);
       auto       tn  = result_type(dst);
       for (size_t j = 2; j < c.size(); ++j) {
-        V rhs = operand(c[j], env);
+        V        rhs = operand(c[j], env);
         uint32_t w;
         bool     sign;
         if (tn && j + 1 == c.size()) {
-          w = tn->bits;
+          w    = tn->bits;
           sign = tn->sign;
         } else {
           w    = std::max(sw(acc), sw(rhs)) + 1;
@@ -2589,7 +2599,7 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       break;
     }
     case NT::Lnast_ntype_bit_and:
-    case NT::Lnast_ntype_bit_or:
+    case NT::Lnast_ntype_bit_or :
     case NT::Lnast_ntype_bit_xor: {
       const auto dst = dst_name();
       if (c.size() < 2) {
@@ -2599,8 +2609,8 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       for (size_t j = 1; j < c.size(); ++j) {
         ops.push_back(operand(c[j], env));
       }
-      auto     tn = result_type(dst);
-      uint32_t w  = 0;
+      auto     tn   = result_type(dst);
+      uint32_t w    = 0;
       bool     sign = false;
       if (tn) {
         w    = tn->bits;
@@ -2647,7 +2657,12 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
             while (k_->ops[out_id].kind == Tape::K::resize && k_->ops[out_id].a.id != Tape::none) {
               out_id = k_->ops[out_id].a.id;
             }
-            gates_[out_id] = Gate{V{clk_id, 1, true}, V{lat_id, 1, true}, false, true};
+            gates_[out_id] = Gate{
+                V{clk_id, 1, true},
+                V{lat_id, 1, true},
+                false,
+                true
+            };
             break;
           }
         }
@@ -2658,8 +2673,8 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
           }
           if (!gates_.contains(out_id)) {
             for (int swap = 0; swap < 2; ++swap) {
-              const size_t clk_id = base(pair_ops[swap]);
-              const size_t en_id  = base(pair_ops[1 - swap]);
+              const size_t                      clk_id = base(pair_ops[swap]);
+              const size_t                      en_id  = base(pair_ops[1 - swap]);
               absl::flat_hash_map<size_t, bool> memo;
               if (k_->ops[clk_id].kind == Tape::K::clock && k_->ops[en_id].kind != Tape::K::latch && input_cone(en_id, memo)) {
                 raw_and_gate(out_id, clk_id, en_id);
@@ -2675,16 +2690,16 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
     case NT::Lnast_ntype_bit_not: {
       const auto dst = dst_name();
       if (c.size() == 3) {  // bit_not(dst, a, bits): unsigned complement over `bits`
-        V a = operand(c[1], env);
+        V    a    = operand(c[1], env);
         auto bits = parse_literal(nm(c[2]));
         if (!bits || bits->negative || bits->mag.size() != 1 || bits->mag[0] == 0) {
           bail("bit_not width");
         }
         finish(dst, k_->unary_not(a, static_cast<uint32_t>(bits->mag[0]), true));
       } else if (c.size() == 2) {
-        V a  = operand(c[1], env);
-        auto tn = result_type(dst);
-        const uint32_t w = tn ? tn->bits : sw(a) ;
+        V              a  = operand(c[1], env);
+        auto           tn = result_type(dst);
+        const uint32_t w  = tn ? tn->bits : sw(a);
         finish(dst, k_->unary_not(a, w, false));
       } else {
         bail("bit_not arity");
@@ -2731,22 +2746,23 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
         if (!record_) {
           break;
         }
-        V      bus  = k_->resize(operand(c[2], env), total, true);
-        size_t arr  = mem_array(nm(c[1]), env);
+        V              bus   = k_->resize(operand(c[2], env), total, true);
+        size_t         arr   = mem_array(nm(c[1]), env);
         const uint32_t abits = std::max<uint32_t>(1, 64 - static_cast<uint32_t>(__builtin_clzll(r.mem_size)));
         for (uint64_t e = 0; e < r.mem_size; ++e) {
-          V piece = k_->resize(k_->binary(Op::lshr, bus, k_->constant(32, e * r.field.bits, true), total, true), r.field.bits, true);
+          V piece
+              = k_->resize(k_->binary(Op::lshr, bus, k_->constant(32, e * r.field.bits, true), total, true), r.field.bits, true);
           if (!k_->array_write(arr, write_enable(r, env), k_->constant(abits, e, true), V{piece.id, piece.width, !r.field.sign})) {
             bail("whole-array write");
           }
         }
         break;
       }
-      V base = operand(c[1], env);
-      V ins  = operand(c[2], env);
-      auto     tn = result_type(dst);
-      uint32_t w  = tn ? tn->bits : std::max<uint32_t>(base.width, static_cast<uint32_t>(hi->mag[0]));
-      bool     sg = tn ? tn->sign : !base.unsign;
+      V        base = operand(c[1], env);
+      V        ins  = operand(c[2], env);
+      auto     tn   = result_type(dst);
+      uint32_t w    = tn ? tn->bits : std::max<uint32_t>(base.width, static_cast<uint32_t>(hi->mag[0]));
+      bool     sg   = tn ? tn->sign : !base.unsign;
       finish(dst, k_->bitfield_insert(base, ins, static_cast<uint32_t>(lo->mag[0]), static_cast<uint32_t>(hi->mag[0]), w, !sg));
       break;
     }
@@ -2774,12 +2790,15 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
         V    v  = operand(c[j], env);
         auto wl = parse_literal(nm(c[j + 1]));
         if (!wl || wl->negative || wl->mag.size() != 1 || wl->mag[0] == 0) {
-          bail(std::format("invalid concat lane width '{}' for lane {} of '{}' in '{}'", nm(c[j + 1]), j / 2, dst,
+          bail(std::format("invalid concat lane width '{}' for lane {} of '{}' in '{}'",
+                           nm(c[j + 1]),
+                           j / 2,
+                           dst,
                            ln_->get_top_module_name()));
         }
         const auto w = static_cast<uint32_t>(wl->mag[0]);
         // the lane is the low `w` bits of the value, as an unsigned window
-        V x = v.width == w ? v : k_->resize(v, w, v.unsign);
+        V          x = v.width == w ? v : k_->resize(v, w, v.unsign);
         lanes.push_back(V{x.id, w, true});
       }
       finish(dst, k_->concat(lanes));
@@ -2811,19 +2830,19 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       if (c.size() != 3) {
         bail("compare arity");
       }
-      V        a  = operand(c[1], env);
-      V        b  = operand(c[2], env);
-      Op       op = t == NT::Lnast_ntype_eq   ? Op::eq
-                    : t == NT::Lnast_ntype_ne ? Op::ne
-                    : t == NT::Lnast_ntype_lt ? Op::lt
-                    : t == NT::Lnast_ntype_le ? Op::le
-                    : t == NT::Lnast_ntype_gt ? Op::gt
-                                              : Op::ge;
+      V  a  = operand(c[1], env);
+      V  b  = operand(c[2], env);
+      Op op = t == NT::Lnast_ntype_eq   ? Op::eq
+              : t == NT::Lnast_ntype_ne ? Op::ne
+              : t == NT::Lnast_ntype_lt ? Op::lt
+              : t == NT::Lnast_ntype_le ? Op::le
+              : t == NT::Lnast_ntype_gt ? Op::gt
+                                        : Op::ge;
       put(env, dst, k_->binary(op, a, b, 1, true));
       break;
     }
-    case NT::Lnast_ntype_red_or:
-    case NT::Lnast_ntype_red_xor:
+    case NT::Lnast_ntype_red_or  :
+    case NT::Lnast_ntype_red_xor :
     case NT::Lnast_ntype_popcount: {
       const auto dst = dst_name();
       if (c.size() < 2) {
@@ -2839,12 +2858,12 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
         if (c.size() != 2) {
           bail("reduction arity");
         }
-        V a = operand(c[1], env);
+        V              a  = operand(c[1], env);
         // the lowering masks to the live low bits first, so the operand is non-negative
         const uint32_t w  = a.width;
         auto           tn = result_type(dst);
         const uint32_t rw = tn ? tn->bits : 32;
-        V r = k_->count_bits(a, w, rw, t == NT::Lnast_ntype_red_xor);
+        V              r  = k_->count_bits(a, w, rw, t == NT::Lnast_ntype_red_xor);
         if (tn) {
           consumed = 2;
         }
@@ -2852,19 +2871,18 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       }
       break;
     }
-    default:
-      bail(std::format("unsupported statement '{}'", Lnast_ntype::debug_name(t)));
+    default: bail(std::format("unsupported statement '{}'", Lnast_ntype::debug_name(t)));
   }
   i += consumed;
 }
 
 Gen::Frame* Gen::build_frame(const Lnast* ln, const std::string& prefix) {
-  auto fr    = std::make_unique<Frame>();
-  fr->ln     = ln;
-  fr->prefix = prefix;
+  auto fr            = std::make_unique<Frame>();
+  fr->ln             = ln;
+  fr->prefix         = prefix;
   const Lnast* saved = ln_;
   ln_                = ln;
-  Lnast_nid top = ln->get_root();
+  Lnast_nid top      = ln->get_root();
   if (ty(top) != Lnast_ntype::Lnast_ntype_top) {
     auto rc = kids(top);
     if (rc.empty() || ty(rc[0]) != Lnast_ntype::Lnast_ntype_top) {
@@ -2941,23 +2959,23 @@ bool Gen::input_cone(size_t id, absl::flat_hash_map<size_t, bool>& memo) const {
   if (const auto it = memo.find(id); it != memo.end()) {
     return it->second;
   }
-  memo[id]     = true;  // a ring through pure ops cannot reach state
-  const auto& o = k_->ops[id];
+  memo[id]       = true;  // a ring through pure ops cannot reach state
+  const auto& o  = k_->ops[id];
   bool        ok = true;
   switch (o.kind) {
-    case K::input        : ok = top_in_locs_.contains(o.imm); break;
-    case K::constant     :
-    case K::constant_words: break;
-    case K::resize       :
-    case K::unary_not    :
-    case K::reduce_or    :
-    case K::count_bits   :
-    case K::sign_extend  :
-    case K::binary       :
-    case K::mux          :
+    case K::input          : ok = top_in_locs_.contains(o.imm); break;
+    case K::constant       :
+    case K::constant_words : break;
+    case K::resize         :
+    case K::unary_not      :
+    case K::reduce_or      :
+    case K::count_bits     :
+    case K::sign_extend    :
+    case K::binary         :
+    case K::mux            :
     case K::bitfield_insert:
-    case K::concat       : k_->for_each_operand(o, [&](const Tape::Ref& r) { ok = ok && input_cone(r.id, memo); }); break;
-    default              : ok = false; break;
+    case K::concat         : k_->for_each_operand(o, [&](const Tape::Ref& r) { ok = ok && input_cone(r.id, memo); }); break;
+    default                : ok = false; break;
   }
   memo[id] = ok;
   return ok;
@@ -2965,13 +2983,14 @@ bool Gen::input_cone(size_t id, absl::flat_hash_map<size_t, bool>& memo) const {
 
 void Gen::raw_and_gate(size_t out_id, size_t clk_id, size_t enable_id) {
   const V clk{clk_id, 1, true};
-  const V en = k_->binary(Op::ne, V{enable_id, k_->ops[enable_id].width, k_->ops[enable_id].unsign}, k_->constant(1, 0, true), 1, true);
+  const V en
+      = k_->binary(Op::ne, V{enable_id, k_->ops[enable_id].width, k_->ops[enable_id].unsign}, k_->constant(1, 0, true), 1, true);
   Hidden_latch h;
-  h.name = fr_->prefix + "rawgate" + std::to_string(raw_gates_++) + "__en";
-  h.loc  = k_->new_loc(1);
-  const V held = k_->input(h.loc, 1, true);
-  const V lat  = k_->latch(held, Tape::none);
-  h.op         = lat.id;
+  h.name                                   = fr_->prefix + "rawgate" + std::to_string(raw_gates_++) + "__en";
+  h.loc                                    = k_->new_loc(1);
+  const V held                             = k_->input(h.loc, 1, true);
+  const V lat                              = k_->latch(held, Tape::none);
+  h.op                                     = lat.id;
   k_->names[static_cast<uint32_t>(lat.id)] = h.name;
   k_->set_latch(lat.id, k_->unary_not(clk, 1, true), en);
   gates_[out_id] = Gate{clk, lat, false, true};
@@ -3448,7 +3467,7 @@ void Gen::finish_frame(Frame& f, const Env& pre, const Env& end) {
       }
     }
     if (r.mem_size != 0) {
-      if (r.reset_pin) {  // reset reloads the whole image (zero unless `image`) at the edge, over any write
+      if (r.reset_pin) {        // reset reloads the whole image (zero unless `image`) at the edge, over any write
         const V* rv = nullptr;  // an input or any signal settled this cycle
         if (auto e = end.find(*r.reset_pin); e != end.end()) {
           rv = &e->second;
@@ -3490,7 +3509,7 @@ void Gen::finish_frame(Frame& f, const Env& pre, const Env& end) {
     V    n  = nx != end.end() ? nx->second : end.at(r.local);
     // A gated clock: the register takes the edge only while every gate on the way to the root clock
     // is on. Spelled as the hold mux, so it is published under that condition like any enable.
-    V gate_all{};  // the gates on this register's clock, all of them on (none: width 0)
+    V    gate_all{};  // the gates on this register's clock, all of them on (none: width 0)
     if (!r.clock_name.empty()) {
       const V* clock = signal(r.clock_name, pre, end);
       if (clock == nullptr) {
@@ -3616,7 +3635,7 @@ struct View {
     }
     return static_cast<size_t>(std::upper_bound(cut.begin(), cut.end(), pos[id]) - cut.begin()) - 1;
   }
-  size_t count_live() const { return order.size(); }
+  size_t                  count_live() const { return order.size(); }
   // The constant op `id` is in this view, if fold() found one (lookup only: safe from the workers).
   std::optional<uint64_t> folded(uint32_t id) const {
     return id < fold_state.size() && fold_state[id] == 2 ? std::optional<uint64_t>(fold_value[id]) : std::nullopt;
@@ -3648,7 +3667,7 @@ std::optional<uint64_t> fold(const Tape& t, View& v, uint32_t id, int depth = 0)
     };
     switch (o.kind) {
       case K::clock   : r = static_cast<uint64_t>(v.level); break;
-      case K::edge: r = v.effects && (o.imm < 2 ? o.imm == 1 : t.arrays[o.imm - 2].negedge) == v.neg_mem; break;
+      case K::edge    : r = v.effects && (o.imm < 2 ? o.imm == 1 : t.arrays[o.imm - 2].negedge) == v.neg_mem; break;
       case K::constant: r = o.imm & mask(o.width); break;
       case K::resize:
         if (auto a = get(o.a); a && (o.a.unsign || ((*a >> (o.a.width - 1)) & 1) == 0)) {
@@ -3782,8 +3801,10 @@ struct Activity {
   size_t                             bits       = 0;           // kernels
   size_t                             dirty_loc  = Tape::none;  // tape locations, then (after the layout) words
   size_t                             next_loc   = Tape::none;
-  size_t                             dirty_word = 0;
-  size_t                             next_word  = 0;
+  size_t                             dirty_word         = 0;
+  size_t                             next_word          = 0;
+  int64_t                            undefined_any_word = -1;
+  std::vector<uint8_t>               is_undefined_array;
   std::vector<std::vector<uint32_t>> readers, writers;  // per state location: kernel bits
   std::vector<std::vector<uint32_t>> array_readers, array_writers;
   static constexpr uint32_t          nobody = ~uint32_t{0};
@@ -3818,6 +3839,9 @@ struct Activity {
       add(out, dirty_word, array_readers[array], nobody);
       add(out, dirty_word, array_writers[array], self);
     }
+    if (undefined_any_word >= 0 && array < is_undefined_array.size() && is_undefined_array[array] != 0) {
+      out.push_back({static_cast<size_t>(undefined_any_word), uint64_t{1}});
+    }
     return out;
   }
   std::vector<Cgen_llvm::Dirty_mask> all() const {
@@ -3832,10 +3856,11 @@ struct Activity {
 };
 
 struct Kernel_job {
-  std::string name, object;
-  const View* view  = nullptr;
-  size_t      index = 0;
-  uint32_t    begin = 0, end = 0;  // positions in view->order
+  std::string                             name, object;
+  const View*                             view  = nullptr;
+  size_t                                  index = 0;
+  uint32_t                                begin = 0, end = 0;  // positions in view->order
+  absl::flat_hash_map<uint32_t, uint32_t> bind_consts;         // constant tape op -> canonical width
 };
 
 // A register root that publishes into a pending word: the register itself changes at the commit.
@@ -3881,8 +3906,15 @@ uint32_t chunk_target(bool gated, size_t operations, uint64_t words) {
   // Mesh8 has 39k live operations expanding to 157k words. Smaller cuts avoid expensive wide
   // instruction selection. BOOM's 87k mostly single-word operations run fastest with the coarser
   // target. Count both dimensions so a short, wide pipeline can also fold across its stages.
-  if (forced != 0 || gated) {
-    return forced != 0 ? forced : 150u;
+  if (forced != 0) {
+    return forced;
+  }
+  if (gated) {
+    // Small/medium designs (Minion ~30k words, BOOM ~100k words) peak around 150 words/kernel.
+    // Huge SoCs (>400k words, e.g., 16-core MixedSoC at 1.2M words) produce 6,900+ tiny kernels at
+    // 150 words, thrashing L1I and dirty-bit boundaries; 600 words cuts kernel count ~3.4x and speeds up
+    // execution by ~20-30% while still skipping idle tiles cleanly.
+    return words >= 400000 ? 600u : 150u;
   }
   // A design of 300,000 operations or more (the 16-hart mixed SoC: 1.9M) is cut anyway; 3,000-word kernels run as fast
   // as 10,000-word ones there (13.4 s against 14.3 s for 36,000 cycles) and compile in parallel more evenly (28 s
@@ -4016,7 +4048,8 @@ void order_view(const Tape& t, View& v) {
           break;
         }
         const auto& d = t.ops[root.data.id];
-        if (d.kind != K::mux || d.width != root.value.width || d.unsign != root.value.unsign || (d.b.id == root.q) == (d.c.id == root.q)) {
+        if (d.kind != K::mux || d.width != root.value.width || d.unsign != root.value.unsign
+            || (d.b.id == root.q) == (d.c.id == root.q)) {
           break;
         }
         root.when_zero = d.c.id == root.q;
@@ -4058,7 +4091,7 @@ void order_view(const Tape& t, View& v) {
     std::vector<uint32_t> ops;
     size_t                next = 0;
   };
-  std::vector<Frame> stack;
+  std::vector<Frame>    stack;
   // Of a unit's operands the deepest cone is emitted first (Sethi-Ullman): while the long cone is
   // computed, nothing else of this unit is being held, so values live for a shorter stretch of the
   // order and fewer of them cross a cut (boundary values: minion 26,678 -> 23,026 and 193k -> 201k
@@ -4138,9 +4171,9 @@ void order_view(const Tape& t, View& v) {
               const auto name  = t.names.find(u);
               const auto en    = v.folded(t.ops[u].a.id);
               ring            += std::format("{}{}({})",
-                                  shown++ ? " -> " : "",
-                                  name == t.names.end() ? std::format("latch#{}", u) : name->second,
-                                  en ? (*en != 0 ? "open" : "closed") : "enable not constant");
+                                             shown++ ? " -> " : "",
+                                             name == t.names.end() ? std::format("latch#{}", u) : name->second,
+                                             en ? (*en != 0 ? "open" : "closed") : "enable not constant");
             }
           }
           if (livehd::debug::env<"LHD_SIM_LNAST_DEBUG">() != nullptr) {  // the enable cone of each latch on the ring
@@ -4167,7 +4200,10 @@ void order_view(const Tape& t, View& v) {
             };
             for (size_t k = from > 0 ? from - 1 : 0; k < stack.size(); ++k) {
               const auto id = stack[k].u;
-              std::fprintf(stderr, "ring value #%u %s %s\n", id, kinds[static_cast<int>(t.ops[id].kind)],
+              std::fprintf(stderr,
+                           "ring value #%u %s %s\n",
+                           id,
+                           kinds[static_cast<int>(t.ops[id].kind)],
                            t.names.contains(id) ? t.names.at(id).c_str() : "");
               if (t.ops[id].kind == K::latch) {
                 std::fprintf(stderr, "ring latch #%u enable:\n", stack[k].u);
@@ -4288,7 +4324,7 @@ size_t rank_readers_first(const Tape& t, const View& v, std::vector<uint32_t>& r
 // predicate need -- their exclusive cone -- form a region. Emitted as a contiguous block and cut into
 // kernels of their own, a region computes nothing anybody else reads, so the caller may skip its
 // kernels on P alone: no dirty bit, no compare of the data it reads, gated or not. 3f-fluid TG2: the option
-// sim.tune.region=off|on|auto (Sim_objects::region, default off; LHD_SIM_LNAST_REGION overrides it;
+// sim.tune.region=off|on|auto (Sim_objects::region, default auto; LHD_SIM_LNAST_REGION overrides it;
 // LHD_SIM_LNAST_REGION_MIN: words a region needs), auto through the cost model (Region_costs).
 constexpr uint32_t kTagNone = ~uint32_t{0}, kTagMany = ~uint32_t{0} - 1, kTagSeveral = ~uint32_t{0} - 2;
 
@@ -5499,6 +5535,232 @@ void cut_kernels(const Tape& t, View& v, uint64_t target, bool gated) {
   }
 }
 
+// Identify structurally matching kernels whose literal constants differ across
+// occurrences (e.g. tile/hart IDs, router coordinates, MMIO masks) so ONLY the
+// varying constant slots are emitted through `bind_constant`, leaving identical
+// constants untouched as LLVM ConstantInts.
+void plan_constant_bindings(const Tape& t, std::vector<Kernel_job>& jobs) {
+  if (jobs.size() < 2 || livehd::debug::env<"LHD_SIM_LNAST_NO_CONST_BIND">() != nullptr) {
+    return;
+  }
+  using K = Tape::K;
+  struct Const_slot {
+    uint32_t op_id  = 0;
+    size_t   offset = 0;
+    size_t   count  = 0;
+    uint32_t width  = 0;
+  };
+  struct Job_consts {
+    std::vector<Const_slot> slots;
+    std::vector<uint64_t>   words;
+  };
+  using Shape_key = std::tuple<uint64_t, uint64_t, size_t, size_t>;
+  std::vector<Job_consts>                             per_job(jobs.size());
+  absl::flat_hash_map<Shape_key, std::vector<size_t>> buckets;
+
+  const auto mask_word
+      = [](uint64_t v, uint32_t bits) { return bits == 0 ? 0ULL : (bits >= 64 ? v : (v & ((uint64_t{1} << bits) - 1))); };
+  const auto extend_word = [&](uint64_t v, uint32_t bits, bool unsign) {
+    uint64_t m = mask_word(v, bits);
+    if (!unsign && bits > 0 && bits < 64 && ((m >> (bits - 1)) & 1) != 0) {
+      m |= ~((uint64_t{1} << bits) - 1);
+    }
+    return m;
+  };
+
+  for (size_t j = 0; j < jobs.size(); ++j) {
+    const auto& job  = jobs[j];
+    const View& v    = *job.view;
+    const auto  here = [&](uint32_t id) { return v.pos[id] != Tape::none && v.pos[id] >= job.begin && v.pos[id] < job.end; };
+
+    absl::flat_hash_set<uint32_t> fixed_consts;
+    absl::flat_hash_set<uint32_t> exact_width_consts;
+    for (uint32_t p = job.begin; p < job.end; ++p) {
+      const auto& o = t.ops[v.order[p]];
+      if (o.kind == K::array_clear && o.b.id != Tape::none) {
+        fixed_consts.insert(o.b.id);
+      } else if (o.kind == K::binary
+                 && (static_cast<Op>(o.bop) == Op::shl || static_cast<Op>(o.bop) == Op::lshr || static_cast<Op>(o.bop) == Op::ashr)
+                 && std::max(o.a.width, o.width) > 4096) {
+        fixed_consts.insert(o.b.id);
+      } else if (o.kind == K::binary && static_cast<Op>(o.bop) == Op::lshr && !t.ops[o.a.id].unsign) {
+        fixed_consts.insert(o.a.id);
+      } else if (o.kind == K::concat || o.kind == K::loop_begin || o.kind == K::loop_end || o.kind == K::array_write
+                 || o.kind == K::lane_set || o.kind == K::count_bits || o.kind == K::sign_extend) {
+        view_operands(t, v, v.order[p], [&](const Tape::Ref& r) { exact_width_consts.insert(r.id); });
+      }
+      view_operands(t, v, v.order[p], [&](const Tape::Ref& r) {
+        if (r.width != t.ops[r.id].width || r.unsign != t.ops[r.id].unsign) {
+          exact_width_consts.insert(r.id);
+        }
+      });
+    }
+    for (const auto* root : v.published[job.index]) {
+      root_operands(v, *root, [&](const Tape::Ref& r) { exact_width_consts.insert(r.id); });
+      if (root->guarded && root->loc != root->home && root_mode(v, *root) == 2) {
+        exact_width_consts.insert(root->hold.id);
+      }
+    }
+
+    uint64_t   h0  = mix_sig(static_cast<uint64_t>(v.level + 2));
+    uint64_t   h1  = mix_sig(0x7f4a7c159e3779b9ULL ^ static_cast<uint64_t>(v.level + 2));
+    const auto mix = [&](uint64_t x) {
+      h0 = combine_sig(h0, x);
+      h1 = combine_sig(h1, x ^ 0xa0761d6478bd642fULL);
+    };
+
+    absl::flat_hash_map<uint32_t, uint32_t> op_num;
+    absl::flat_hash_map<uint32_t, uint32_t> const_num;
+    auto&                                   jc = per_job[j];
+
+    const auto push_const_limbs = [&](uint32_t id, const Tape::Op& d) {
+      const size_t start      = jc.words.size();
+      const size_t limb_count = std::max<size_t>(1, (d.width + 63) / 64);
+      uint64_t     sign_fill  = 0;
+      for (size_t w = 0; w < limb_count; ++w) {
+        uint64_t raw = 0;
+        if (d.kind == K::constant) {
+          raw = w == 0 ? d.imm : sign_fill;
+        } else if (w < d.n) {
+          raw = t.words[d.x + w];
+        } else {
+          raw = sign_fill;
+        }
+        const uint32_t rem  = w + 1 == limb_count && d.width % 64 != 0 ? d.width % 64 : 64;
+        const uint64_t word = w + 1 == limb_count ? extend_word(raw, rem, d.unsign) : raw;
+        if (w + 1 == limb_count && !d.unsign && ((word >> 63) & 1) != 0) {
+          sign_fill = ~uint64_t{0};
+        }
+        jc.words.push_back(word);
+      }
+      jc.slots.push_back({id, start, limb_count, d.width});
+    };
+
+    const auto hash_ref = [&](const Tape::Ref& r) {
+      const auto& d = t.ops[r.id];
+      if ((d.kind == K::constant || d.kind == K::constant_words) && d.width != 0 && !fixed_consts.contains(r.id)) {
+        auto [it, added] = const_num.try_emplace(r.id, static_cast<uint32_t>(const_num.size() + 1));
+        if (added) {
+          push_const_limbs(r.id, d);
+        }
+        const uint64_t w_key = exact_width_consts.contains(r.id) ? d.width : static_cast<uint64_t>((d.width + 63) / 64);
+        mix((static_cast<uint64_t>(r.unsign) << 32) ^ (exact_width_consts.contains(r.id) ? r.width : 0u));
+        mix((uint64_t{2} << 48) ^ (static_cast<uint64_t>(exact_width_consts.contains(r.id)) << 47)
+            ^ (static_cast<uint64_t>(d.unsign) << 33) ^ (w_key << 16) ^ it->second);
+        return;
+      }
+      if (const auto fc = v.folded(r.id)) {
+        mix((static_cast<uint64_t>(r.unsign) << 32) ^ r.width);
+        mix(1);
+        mix(*fc);
+        return;
+      }
+      mix((static_cast<uint64_t>(r.unsign) << 32) ^ r.width);
+      if (d.kind == K::constant) {
+        mix(3);
+        mix((static_cast<uint64_t>(d.unsign) << 32) ^ d.width);
+        mix(mask_word(d.imm, d.width));
+        return;
+      }
+      if (d.kind == K::constant_words) {
+        mix(4);
+        mix((static_cast<uint64_t>(d.unsign) << 32) ^ d.width);
+        for (uint32_t w = 0; w < d.n; ++w) {
+          mix(t.words[d.x + w]);
+        }
+        return;
+      }
+      auto [it, added] = op_num.try_emplace(r.id, static_cast<uint32_t>(op_num.size() + 1));
+      (void)added;
+      mix((uint64_t{5} << 48) ^ (static_cast<uint64_t>(here(r.id)) << 40) ^ (static_cast<uint64_t>(d.kind == K::input) << 39)
+          ^ (static_cast<uint64_t>(d.unsign) << 38) ^ (static_cast<uint64_t>(d.width) << 16) ^ it->second);
+    };
+
+    for (uint32_t p = job.begin; p < job.end; ++p) {
+      const uint32_t i = v.order[p];
+      const auto&    o = t.ops[i];
+      if (o.kind != K::array_write && o.kind != K::array_clear && v.folded(i)) {
+        continue;
+      }
+      auto [it, added] = op_num.try_emplace(i, static_cast<uint32_t>(op_num.size() + 1));
+      (void)added;
+      mix((static_cast<uint64_t>(o.kind) << 40) ^ (static_cast<uint64_t>(o.bop) << 32) ^ (static_cast<uint64_t>(o.unsign) << 31)
+          ^ o.width);
+      mix(it->second);
+      switch (o.kind) {
+        case K::count_bits     :
+        case K::bitfield_insert:
+        case K::sign_extend    :
+        case K::loop_phi       :
+        case K::loop_final     :
+        case K::lane_get       :
+        case K::lane_set       : mix(o.imm); break;
+        case K::loop_begin:
+          mix(o.imm);
+          mix(t.words[o.c.id]);
+          mix(o.n);
+          break;
+        case K::array_read :
+        case K::array_write:
+        case K::array_clear:
+          mix(t.arrays[o.imm].bits);
+          mix(t.arrays[o.imm].size);
+          break;
+        default: break;
+      }
+      view_operands(t, v, i, hash_ref);
+    }
+    for (const auto* root : v.published[job.index]) {
+      const int mode = root_mode(v, *root);
+      mix((static_cast<uint64_t>(mode) << 40) ^ (static_cast<uint64_t>(root->guarded) << 39)
+          ^ (static_cast<uint64_t>(root->when_zero) << 38) ^ (static_cast<uint64_t>(root->loc == root->home) << 37)
+          ^ (static_cast<uint64_t>(is_pending(*root)) << 36) ^ (static_cast<uint64_t>(root->value.unsign) << 35)
+          ^ root->value.width);
+      root_operands(v, *root, hash_ref);
+      if (root->guarded && root->loc != root->home && mode == 2) {
+        hash_ref(root->hold);
+      }
+    }
+    if (!jc.slots.empty()) {
+      buckets[{h0, h1, jc.slots.size(), jc.words.size()}].push_back(j);
+    }
+  }
+
+  for (const auto& [key, members] : buckets) {
+    (void)key;
+    if (members.size() < 2) {
+      continue;
+    }
+    const auto& first = per_job[members.front()];
+    for (size_t s = 0; s < first.slots.size(); ++s) {
+      const size_t off    = first.slots[s].offset;
+      const size_t cnt    = first.slots[s].count;
+      uint32_t     max_w  = first.slots[s].width;
+      uint32_t     min_w  = first.slots[s].width;
+      bool         varies = false;
+      for (size_t m = 1; m < members.size(); ++m) {
+        const auto& other = per_job[members[m]];
+        max_w             = std::max(max_w, other.slots[s].width);
+        min_w             = std::min(min_w, other.slots[s].width);
+        if (other.slots[s].offset != off || other.slots[s].count != cnt) {
+          varies = true;
+          continue;
+        }
+        for (size_t w = 0; w < cnt; ++w) {
+          if (other.words[off + w] != first.words[off + w]) {
+            varies = true;
+            break;
+          }
+        }
+      }
+      if (varies || min_w != max_w) {
+        for (const size_t idx : members) {
+          jobs[idx].bind_consts.emplace(per_job[idx].slots[s].op_id, max_w);
+        }
+      }
+    }
+  }
+}
 
 // Replay one scheduled slice and separate its executable shape from its state bindings.
 void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, size_t words, std::string& bitcode,
@@ -5562,14 +5824,44 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
       if (auto lb = chain_buffer.find(r.id); lb != chain_buffer.end()) {
         // a lane vector kept in its buffer: the whole value only when something needs it as a value
         made = k.lane_buffer_load(lb->second, d.width, d.unsign);
+      } else if (d.kind == K::constant) {
+        if (const auto bc = job.bind_consts.find(r.id); bc != job.bind_consts.end()) {
+          uint64_t val64 = d.width >= 64 ? d.imm : (d.imm & ((uint64_t{1} << d.width) - 1));
+          if (!d.unsign && d.width > 0 && d.width < 64 && ((val64 >> (d.width - 1)) & 1) != 0) {
+            val64 |= ~((uint64_t{1} << d.width) - 1);
+          }
+          made = k.bind_constant(bc->second, val64, d.unsign);
+        } else {
+          made = k.constant(d.width, d.imm, d.unsign);
+        }
+      } else if (d.kind == K::constant_words) {
+        std::vector<uint64_t> cw(t.words.begin() + d.x, t.words.begin() + d.x + d.n);
+        if (const auto bc = job.bind_consts.find(r.id); bc != job.bind_consts.end()) {
+          const size_t limbs = std::max<size_t>(1, (bc->second + 63) / 64);
+          cw.resize(limbs, 0);
+          if (!d.unsign && d.width > 0 && d.width < bc->second) {
+            const size_t   sign_w = (d.width - 1) / 64;
+            const uint32_t sign_b = (d.width - 1) % 64;
+            if (((cw[sign_w] >> sign_b) & 1) != 0) {
+              if (sign_b < 63) {
+                cw[sign_w] |= ~((uint64_t{1} << (sign_b + 1)) - 1);
+              }
+              for (size_t w = sign_w + 1; w < limbs; ++w) {
+                cw[w] = ~uint64_t{0};
+              }
+            }
+          }
+          made = k.bind_constant_words(bc->second, cw, d.unsign);
+        } else {
+          made = k.constant_words(d.width, cw, d.unsign);
+        }
       } else if (auto c = v.folded(r.id)) {  // a constant in this view (the clock, and what it decides)
         made = k.constant(d.width, *c, d.unsign);
-      } else if (d.kind == K::constant) {
-        made = k.constant(d.width, d.imm, d.unsign);
-      } else if (d.kind == K::constant_words) {
-        made = k.constant_words(d.width, std::vector<uint64_t>(t.words.begin() + d.x, t.words.begin() + d.x + d.n), d.unsign);
       } else {
-        bail(std::format("internal: a value is read before its definition (op {}, kind {}, width {})", r.id, static_cast<int>(d.kind), d.width));
+        bail(std::format("internal: a value is read before its definition (op {}, kind {}, width {})",
+                         r.id,
+                         static_cast<int>(d.kind),
+                         d.width));
       }
       it = map.emplace(r.id, made).first;
     }
@@ -5578,10 +5870,17 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
     if (r.width == 0) {
       return V{it->second.id, 0, r.unsign};  // a zero-width view, as before
     }
+    if (const auto bc = job.bind_consts.find(r.id);
+        bc != job.bind_consts.end() && r.width == t.ops[r.id].width && r.unsign == t.ops[r.id].unsign) {
+      return it->second;
+    }
     const auto value = k.resize(it->second, r.width, r.unsign);
     if (value.width == 0) {
       bail(std::format("internal: invalid reference to tape op {} ({}, mapped width {}, requested width {})",
-                       r.id, static_cast<unsigned>(t.ops[r.id].kind), it->second.width, r.width));
+                       r.id,
+                       static_cast<unsigned>(t.ops[r.id].kind),
+                       it->second.width,
+                       r.width));
     }
     return value;
   };
@@ -5684,13 +5983,14 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
   // the machine code was spill traffic). A register is written in place, so a store may only precede no read of
   // the same words in this kernel: no later op reads them (the loads are made where they are first used) and no
   // other result of the kernel reads or writes them (a chain of copies keeps its order, at the end).
-  absl::flat_hash_set<const Root*>          early_done;
-  std::vector<std::vector<const Root*>>     early_at(job.end - job.begin);
+  absl::flat_hash_set<const Root*>      early_done;
+  std::vector<std::vector<const Root*>> early_at(job.end - job.begin);
   if (immediate) {
-    const auto words_of = [&](size_t word, uint32_t bits) { return std::pair<size_t, size_t>{word, std::max<size_t>(1, (bits + 63) / 64)}; };
-    absl::flat_hash_map<size_t, uint32_t> last_read;     // state word -> last position of an op reading it
-    absl::flat_hash_map<size_t, uint32_t> root_reads;    // state word -> reads by the results of this kernel
-    absl::flat_hash_map<size_t, uint32_t> root_writes;   // state word -> results of this kernel storing there
+    const auto words_of
+        = [&](size_t word, uint32_t bits) { return std::pair<size_t, size_t>{word, std::max<size_t>(1, (bits + 63) / 64)}; };
+    absl::flat_hash_map<size_t, uint32_t> last_read;    // state word -> last position of an op reading it
+    absl::flat_hash_map<size_t, uint32_t> root_reads;   // state word -> reads by the results of this kernel
+    absl::flat_hash_map<size_t, uint32_t> root_writes;  // state word -> results of this kernel storing there
     const auto                            input_range = [&](const Tape::Ref& r, auto&& fn) {
       const auto& d = t.ops[r.id];
       if (d.kind == K::input) {
@@ -5701,14 +6001,10 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
       }
     };
     for (uint32_t p = job.begin; p < job.end; ++p) {
-      view_operands(t, v, v.order[p], [&](const Tape::Ref& r) {
-        input_range(r, [&](size_t w) { last_read[w] = p; });
-      });
+      view_operands(t, v, v.order[p], [&](const Tape::Ref& r) { input_range(r, [&](size_t w) { last_read[w] = p; }); });
     }
     for (const auto* root : v.published[job.index]) {
-      root_operands(v, *root, [&](const Tape::Ref& r) {
-        input_range(r, [&](size_t w) { ++root_reads[w]; });
-      });
+      root_operands(v, *root, [&](const Tape::Ref& r) { input_range(r, [&](size_t w) { ++root_reads[w]; }); });
       if (root->guarded && root->loc != root->home && root_mode(v, *root) == 2) {
         input_range(root->hold, [&](size_t w) { ++root_reads[w]; });
       }
@@ -5736,7 +6032,8 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
         const auto lr = last_read.find(w);
         const auto rr = root_reads.find(w);
         const auto rw = root_writes.find(w);
-        usable        = (lr == last_read.end() || lr->second <= *ready) && rr == root_reads.end() && rw != root_writes.end() && rw->second == 1;
+        usable        = (lr == last_read.end() || lr->second <= *ready) && rr == root_reads.end() && rw != root_writes.end()
+                        && rw->second == 1;
       }
       if (usable) {
         early_at[*ready - job.begin].push_back(root);
@@ -5778,8 +6075,8 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
       continue;  // a constant in this view: made on demand
     }
     switch (o.kind) {
-      case K::input:
-      case K::constant:
+      case K::input         :
+      case K::constant      :
       case K::constant_words:
       case K::clock         :
       case K::edge          : break;  // on demand
@@ -5904,7 +6201,7 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
         break;
       }
       case K::loop_index:
-      case K::loop_phi:
+      case K::loop_phi  :
       case K::loop_final: break;  // mapped by their loop_begin / loop_end
       case K::loop_end  : {
         std::vector<V> next, fin;
@@ -5978,9 +6275,9 @@ void build_kernel(const Tape& t, const Kernel_job& job, const Activity& gate, si
             bail("lane write");
           }
           // Inserting i can rehash map and invalidate references to its elements.
-          const V carry = map.at(o.a.id);
+          const V carry  = map.at(o.a.id);
           lane_buffer[i] = buffer;
-          map[i] = carry;
+          map[i]         = carry;
         } else {
           V base = val(o.a);
           if (base.width < o.width) {
@@ -6045,7 +6342,7 @@ Result Gen::run(const Sim_objects& out) {
     ln_  = top_ln_;
     top_ = build_frame(top_ln_, "");
     timer.lap("collect (decls/attrs/frames)");
-    fr_  = top_;
+    fr_ = top_;
     if (std::ranges::none_of(top_->in, [&](const auto& f) { return top_->clocks.contains(f.name); })
         && std::ranges::any_of(regs_, [](const Reg_info& r) { return r.latch; })) {
       // The state is latches and no flop or memory names a clock: the design's clock reaches the latch enable as
@@ -6085,12 +6382,13 @@ Result Gen::run(const Sim_objects& out) {
     // ---- one walk: next state, memory writes and the output expressions, all on the tape ----
     k_ = &tape;
     Env top_in;
+    const absl::flat_hash_set<std::string> valid_tie(out.valid_tie_inputs.begin(), out.valid_tie_inputs.end());
     for (const auto& f : top_->in) {
       top_in[f.name] = top_->clocks.contains(f.name) ? tape.clock() : tape.input(f.word, f.bits, !f.sign);
       // 3f-fluid VP: a hidden `<entry>__valid` input (the valid that crosses a
       // call port when the unit is instantiated; tolg names them, never the
       // spelling) reads 1 at the top: the testbench drives valid values.
-      if (std::ranges::find(out.valid_tie_inputs, f.name) != out.valid_tie_inputs.end()) {
+      if (valid_tie.contains(f.name)) {
         top_in[f.name] = tape.constant(1, f.bits, true);
       }
     }
@@ -6148,6 +6446,10 @@ Result Gen::run(const Sim_objects& out) {
             .emit();
       }
     }
+    size_t undefined_any_loc = Tape::none;
+    if (!undefined_sites_.empty()) {
+      undefined_any_loc = tape.new_loc(64);
+    }
     for (const auto& site : undefined_sites_) {  // consecutive locations: the class polls one run of words
       tape.arrays[site.array].loc = tape.new_loc(64);
     }
@@ -6188,7 +6490,7 @@ Result Gen::run(const Sim_objects& out) {
         bail("nets that are assigned only from each other (a combinational cycle of wires)");
       }
     }
-    check_and_gates();  // every latch is complete and every settled read resolved
+    check_and_gates();                                                // every latch is complete and every settled read resolved
     if (livehd::debug::env<"LHD_SIM_LNAST_NO_LANES">() == nullptr) {  // debug A/B: lane access as plain arithmetic
       recognize_lanes(tape);
     }
@@ -6223,12 +6525,12 @@ Result Gen::run(const Sim_objects& out) {
     // Verilator removes the same variables; here 49% of the 160,000 registers of the 16-hart SoC are unobservable.
     std::vector<uint8_t> dead_reg(regs_.size(), 0);
     if (out.prune_dead && livehd::debug::env<"LHD_SIM_LNAST_KEEP_DEAD">() == nullptr) {
-      const size_t                                      n = tape.ops.size();
-      std::vector<uint8_t>                              seen(n, 0), reg_live(regs_.size(), 0);
-      std::vector<uint32_t>                             work;
-      absl::flat_hash_map<size_t, size_t>               reg_of_loc;
-      absl::flat_hash_map<size_t, std::vector<size_t>>  latch_of_loc;
-      absl::flat_hash_map<size_t, std::vector<size_t>>  resets_of_reg;
+      const size_t                                     n = tape.ops.size();
+      std::vector<uint8_t>                             seen(n, 0), reg_live(regs_.size(), 0);
+      std::vector<uint32_t>                            work;
+      absl::flat_hash_map<size_t, size_t>              reg_of_loc;
+      absl::flat_hash_map<size_t, std::vector<size_t>> latch_of_loc;
+      absl::flat_hash_map<size_t, std::vector<size_t>> resets_of_reg;
       for (size_t i = 0; i < regs_.size(); ++i) {
         reg_of_loc.emplace(regs_[i].field.word, i);
       }
@@ -6281,7 +6583,7 @@ Result Gen::run(const Sim_objects& out) {
         }
       }
       while (!work.empty()) {
-        const auto  id = work.back();
+        const auto id = work.back();
         work.pop_back();
         const auto& o = tape.ops[id];
         if (o.kind == Tape::K::input) {
@@ -6326,12 +6628,16 @@ Result Gen::run(const Sim_objects& out) {
         }
       }
       if (timer.on) {
-        std::fprintf(stderr, "lnast_llvm: dead memories dropped: %zu of %zu (%zu write sites)\n", dead_memories, tape.arrays.size(), dead_writes);
+        std::fprintf(stderr,
+                     "lnast_llvm: dead memories dropped: %zu of %zu (%zu write sites)\n",
+                     dead_memories,
+                     tape.arrays.size(),
+                     dead_writes);
       }
       size_t dead = 0;
       for (size_t i = 0; i < regs_.size(); ++i) {
-        dead_reg[i] = regs_[i].mem_size == 0 && !regs_[i].latch && reg_live[i] == 0 ? 1 : 0;
-        dead       += dead_reg[i];
+        dead_reg[i]  = regs_[i].mem_size == 0 && !regs_[i].latch && reg_live[i] == 0 ? 1 : 0;
+        dead        += dead_reg[i];
       }
       std::erase_if(reset_items_, [&](const Reset_item& item) { return dead_reg[item.idx] != 0; });
       if (timer.on) {
@@ -6895,7 +7201,10 @@ Result Gen::run(const Sim_objects& out) {
         }
         for (size_t i = 0; i < std::min<size_t>(20, by_readers.size()); ++i) {
           const auto it = loc_name.find(by_readers[i].second);
-          std::fprintf(stderr, "lnast_llvm: loc %zu read by %zu kernels: %s\n", by_readers[i].second, by_readers[i].first,
+          std::fprintf(stderr,
+                       "lnast_llvm: loc %zu read by %zu kernels: %s\n",
+                       by_readers[i].second,
+                       by_readers[i].first,
                        it == loc_name.end() ? "(boundary slot)" : it->second.c_str());
         }
         {  // where the ops live: emission run lengths per root, grouped by the register's hierarchical name
@@ -6915,8 +7224,8 @@ Result Gen::run(const Sim_objects& out) {
               }
             }
           }
-          absl::flat_hash_map<std::string, uint64_t> per;
-          uint64_t                                   unknown = 0;
+          absl::flat_hash_map<std::string, uint64_t>              per;
+          uint64_t                                                unknown = 0;
           std::vector<absl::flat_hash_map<std::string, uint64_t>> kernel_keys(rise.cut.size());
           for (size_t g = 0; g < rise.groups.size(); ++g) {
             const uint32_t end  = g + 1 < rise.groups.size() ? rise.groups[g + 1].second : static_cast<uint32_t>(rise.order.size());
@@ -6943,7 +7252,13 @@ Result Gen::run(const Sim_objects& out) {
             std::string key;
             size_t      dots = 0;
             for (const char ch : it->second) {
-              if (ch == '.' && ++dots == (it->second.starts_with("chip.system.tile_prci") ? 5u : (it->second.starts_with("chip.system.sbus") ? 6u : (it->second.starts_with("soc.soc.soc") ? 8u : 3u)))) {
+              if (ch == '.'
+                  && ++dots
+                         == (it->second.starts_with("chip.system.tile_prci")
+                                 ? 5u
+                                 : (it->second.starts_with("chip.system.sbus")
+                                        ? 6u
+                                        : (it->second.starts_with("soc.soc.soc") ? 8u : 3u)))) {
                 break;
               }
               key += ch;
@@ -6962,7 +7277,12 @@ Result Gen::run(const Sim_objects& out) {
                 }
               }
               if (all != 0) {
-                std::fprintf(stderr, "lnast_llvm: kernel-module e%zu %s %llu/%llu\n", k, best.c_str(), static_cast<unsigned long long>(most), static_cast<unsigned long long>(all));
+                std::fprintf(stderr,
+                             "lnast_llvm: kernel-module e%zu %s %llu/%llu\n",
+                             k,
+                             best.c_str(),
+                             static_cast<unsigned long long>(most),
+                             static_cast<unsigned long long>(all));
               }
             }
           }
@@ -6973,11 +7293,14 @@ Result Gen::run(const Sim_objects& out) {
           std::ranges::sort(rows, std::greater<>{});
           std::fprintf(stderr, "lnast_llvm: ops by module (unattributed %llu):\n", static_cast<unsigned long long>(unknown));
           for (size_t i = 0; i < std::min<size_t>(60, rows.size()); ++i) {
-            std::fprintf(stderr, "lnast_llvm:   %9llu %s\n", static_cast<unsigned long long>(rows[i].first), rows[i].second.c_str());
+            std::fprintf(stderr,
+                         "lnast_llvm:   %9llu %s\n",
+                         static_cast<unsigned long long>(rows[i].first),
+                         rows[i].second.c_str());
           }
           {
             std::vector<std::pair<uint64_t, std::string>> wide;
-            uint64_t total_wide = 0;
+            uint64_t                                      total_wide = 0;
             for (const auto& reg : regs_) {
               if (reg.field.bits >= 512) {
                 wide.emplace_back(reg.field.bits, reg.field.name);
@@ -6990,32 +7313,43 @@ Result Gen::run(const Sim_objects& out) {
               for (size_t i = 0; i < tape.arrays.size() && i < regs_.size(); ++i) {
                 const auto& a = tape.arrays[i];
                 if (a.size != 0 && a.bits * a.size >= 2048) {
-                  big.emplace_back(a.bits * a.size, std::to_string(a.size) + "x" + std::to_string(a.bits) + " " + regs_[i].field.name);
+                  big.emplace_back(a.bits * a.size,
+                                   std::to_string(a.size) + "x" + std::to_string(a.bits) + " " + regs_[i].field.name);
                 }
               }
               std::ranges::sort(big, std::greater<>{});
               std::fprintf(stderr, "lnast_llvm: big arrays (>=2048 bits): %zu\n", big.size());
               for (size_t i = 0; i < std::min<size_t>(60, big.size()); ++i) {
-                std::fprintf(stderr, "lnast_llvm:   array %llu %s\n", static_cast<unsigned long long>(big[i].first), big[i].second.c_str());
+                std::fprintf(stderr,
+                             "lnast_llvm:   array %llu %s\n",
+                             static_cast<unsigned long long>(big[i].first),
+                             big[i].second.c_str());
               }
             }
-            std::fprintf(stderr, "lnast_llvm: wide registers (>=512 bits): %zu totalling %llu bits\n", wide.size(), static_cast<unsigned long long>(total_wide));
+            std::fprintf(stderr,
+                         "lnast_llvm: wide registers (>=512 bits): %zu totalling %llu bits\n",
+                         wide.size(),
+                         static_cast<unsigned long long>(total_wide));
             for (size_t i = 0; i < std::min<size_t>(40, wide.size()); ++i) {
-              std::fprintf(stderr, "lnast_llvm:   wide %llu %s\n", static_cast<unsigned long long>(wide[i].first), wide[i].second.c_str());
+              std::fprintf(stderr,
+                           "lnast_llvm:   wide %llu %s\n",
+                           static_cast<unsigned long long>(wide[i].first),
+                           wide[i].second.c_str());
             }
           }
           {
-            std::map<std::string, size_t> wide_ops;
+            std::map<std::string, size_t>      wide_ops;
             std::map<std::string, std::string> example;
             for (uint32_t id : rise.order) {
               const auto& o = tape.ops[id];
               if (o.width < 2048) {
                 continue;
               }
-              std::string key = "w" + std::to_string(o.width) + " kind " + std::to_string(static_cast<int>(o.kind)) + " bop " + std::to_string(o.bop);
+              std::string key = "w" + std::to_string(o.width) + " kind " + std::to_string(static_cast<int>(o.kind)) + " bop "
+                                + std::to_string(o.bop);
               if (o.kind == K::input) {
-                const auto it = loc_to_name.find(o.imm);
-                key += " " + (it == loc_to_name.end() ? std::string("?") : it->second);
+                const auto it  = loc_to_name.find(o.imm);
+                key           += " " + (it == loc_to_name.end() ? std::string("?") : it->second);
               }
               ++wide_ops[key];
             }
@@ -7054,10 +7388,18 @@ Result Gen::run(const Sim_objects& out) {
               }
             }
             std::function<void(uint32_t, int)> walk = [&](uint32_t id, int depth) {
-              const auto& o = tape.ops[id];
+              const auto& o  = tape.ops[id];
               const auto  rt = root_of.find(id);
-              std::fprintf(stderr, "lnast_llvm: users %*s op %u kind %d bop %u w %u%s%s\n", depth * 2, "", id, static_cast<int>(o.kind), o.bop, o.width,
-                           rt == root_of.end() ? "" : " ROOT ", rt == root_of.end() ? "" : rt->second.c_str());
+              std::fprintf(stderr,
+                           "lnast_llvm: users %*s op %u kind %d bop %u w %u%s%s\n",
+                           depth * 2,
+                           "",
+                           id,
+                           static_cast<int>(o.kind),
+                           o.bop,
+                           o.width,
+                           rt == root_of.end() ? "" : " ROOT ",
+                           rt == root_of.end() ? "" : rt->second.c_str());
               if (depth >= 7 || rt != root_of.end()) {
                 return;
               }
@@ -7081,10 +7423,18 @@ Result Gen::run(const Sim_objects& out) {
               std::string extra;
               if (o.kind == K::input) {
                 const auto it = loc_to_name.find(o.imm);
-                extra = it == loc_to_name.end() ? "?" : it->second;
+                extra         = it == loc_to_name.end() ? "?" : it->second;
               }
-              std::fprintf(stderr, "lnast_llvm: trace %*s op %u kind %d bop %u w %u imm %llu %s\n", depth * 2, "", id, static_cast<int>(o.kind), o.bop, o.width,
-                           static_cast<unsigned long long>(o.imm), extra.c_str());
+              std::fprintf(stderr,
+                           "lnast_llvm: trace %*s op %u kind %d bop %u w %u imm %llu %s\n",
+                           depth * 2,
+                           "",
+                           id,
+                           static_cast<int>(o.kind),
+                           o.bop,
+                           o.width,
+                           static_cast<unsigned long long>(o.imm),
+                           extra.c_str());
               if (o.kind == K::concat) {
                 for (uint32_t j = 0; j < std::min<uint32_t>(o.n, 6); ++j) {
                   dump(tape.refs[o.x + j].id, depth + 1, max);
@@ -7107,10 +7457,15 @@ Result Gen::run(const Sim_objects& out) {
                   break;
                 }
               }
-              std::fprintf(stderr, "lnast_llvm: kernel %s%zu roots %zu first %s\n", rise.tag.c_str(), k, rise.published[k].size(), first.c_str());
+              std::fprintf(stderr,
+                           "lnast_llvm: kernel %s%zu roots %zu first %s\n",
+                           rise.tag.c_str(),
+                           k,
+                           rise.published[k].size(),
+                           first.c_str());
               if (k + 1 < rise.cut.size()) {
-                using K5 = Tape::K;
-                size_t n = 0, loops = 0, reads = 0, writes = 0;
+                using K5      = Tape::K;
+                size_t      n = 0, loops = 0, reads = 0, writes = 0;
                 std::string arrays;
                 for (uint32_t p = rise.cut[k]; p < rise.cut[k + 1]; ++p) {
                   const auto& o = tape.ops[rise.order[p]];
@@ -7132,8 +7487,13 @@ Result Gen::run(const Sim_objects& out) {
                       stack.emplace_back(rise.order[p], p);
                     } else if (o.kind == K5::loop_end && !stack.empty()) {
                       const auto& b = tape.ops[stack.back().first];
-                      std::fprintf(stderr, "lnast_llvm: loop e%zu trip %llu body %u carries %u depth %zu\n", k, static_cast<unsigned long long>(b.imm),
-                                   p - stack.back().second, b.n, stack.size());
+                      std::fprintf(stderr,
+                                   "lnast_llvm: loop e%zu trip %llu body %u carries %u depth %zu\n",
+                                   k,
+                                   static_cast<unsigned long long>(b.imm),
+                                   p - stack.back().second,
+                                   b.n,
+                                   stack.size());
                       stack.pop_back();
                     }
                   }
@@ -7143,20 +7503,42 @@ Result Gen::run(const Sim_objects& out) {
                   if (want.find("," + std::to_string(k) + ",") != std::string::npos) {
                     for (uint32_t p = rise.cut[k]; p < rise.cut[k + 1]; ++p) {
                       const auto& o = tape.ops[rise.order[p]];
-                      std::fprintf(stderr, "lnast_llvm: detail e%zu op %u kind %d bop %u width %u a (%u,%u) b (%u,%u) c (%u,%u) imm %llu x %u n %u\n", k, rise.order[p],
-                                   static_cast<int>(o.kind), o.bop, o.width, o.a.id, o.a.width, o.b.id, o.b.width, o.c.id, o.c.width,
-                                   static_cast<unsigned long long>(o.imm), o.x, o.n);
+                      std::fprintf(stderr,
+                                   "lnast_llvm: detail e%zu op %u kind %d bop %u width %u a (%u,%u) b (%u,%u) c (%u,%u) imm %llu x "
+                                   "%u n %u\n",
+                                   k,
+                                   rise.order[p],
+                                   static_cast<int>(o.kind),
+                                   o.bop,
+                                   o.width,
+                                   o.a.id,
+                                   o.a.width,
+                                   o.b.id,
+                                   o.b.width,
+                                   o.c.id,
+                                   o.c.width,
+                                   static_cast<unsigned long long>(o.imm),
+                                   o.x,
+                                   o.n);
                     }
                   }
                 }
-                std::fprintf(stderr, "lnast_llvm: kernel-ops %s%zu ops %zu loops %zu array_reads %zu array_writes %zu arrays:%s\n", rise.tag.c_str(), k, n, loops, reads, writes, arrays.c_str());
+                std::fprintf(stderr,
+                             "lnast_llvm: kernel-ops %s%zu ops %zu loops %zu array_reads %zu array_writes %zu arrays:%s\n",
+                             rise.tag.c_str(),
+                             k,
+                             n,
+                             loops,
+                             reads,
+                             writes,
+                             arrays.c_str());
               }
             }
           }
         }
         {  // plain results that read their own register: hold-like logic the guard detection did not take
-          size_t self_ref = 0, self_ref_1bit = 0, not_self = 0, mux_top = 0;
-          absl::flat_hash_set<uint32_t> sels;
+          size_t                                self_ref = 0, self_ref_1bit = 0, not_self = 0, mux_top = 0;
+          absl::flat_hash_set<uint32_t>         sels;
           std::vector<std::pair<uint32_t, int>> work;
           for (const auto& root : rise.roots) {
             if (root.guarded || root_mode(rise, root) == 0) {
@@ -7188,7 +7570,7 @@ Result Gen::run(const Sim_objects& out) {
               ++not_self;
             }
           }
-          size_t on_total = 0, on_mux_q = 0, on_self = 0, on_unconditional = 0;
+          size_t                        on_total = 0, on_mux_q = 0, on_self = 0, on_unconditional = 0;
           absl::flat_hash_set<uint32_t> on_sels;
           for (const auto& root : rise.roots) {
             if (!root.guarded || root_mode(rise, root) != 1) {
@@ -7215,11 +7597,17 @@ Result Gen::run(const Sim_objects& out) {
               }
               tape.for_each_operand(tape.ops[id], [&](const Tape::Ref& r) { work.emplace_back(r.id, depth + 1); });
             }
-            on_self += found ? 1 : 0;
+            on_self          += found ? 1 : 0;
             on_unconditional += (root.q == Tape::none) ? 1 : 0;
           }
-          std::fprintf(stderr, "lnast_llvm: always-on guarded results: %zu, data = mux with own register arm: %zu (%zu distinct selects), reads own register within 4 ops: %zu, no register read op: %zu\n",
-                       on_total, on_mux_q, on_sels.size(), on_self, on_unconditional);
+          std::fprintf(stderr,
+                       "lnast_llvm: always-on guarded results: %zu, data = mux with own register arm: %zu (%zu distinct selects), "
+                       "reads own register within 4 ops: %zu, no register read op: %zu\n",
+                       on_total,
+                       on_mux_q,
+                       on_sels.size(),
+                       on_self,
+                       on_unconditional);
           {
             absl::flat_hash_map<uint64_t, size_t> members;
             for (const auto& root : rise.roots) {
@@ -7227,17 +7615,24 @@ Result Gen::run(const Sim_objects& out) {
                 ++members[(static_cast<uint64_t>(root.guard.id) << 1) | (root.when_zero ? 1u : 0u)];
               }
             }
-            size_t ones = 0, big = 0, mid = 0, total = 0;
+            size_t              ones = 0, big = 0, mid = 0, total = 0;
             std::vector<size_t> counts;
             for (const auto& [key, n] : members) {
               counts.push_back(n);
-              ones += n == 1 ? 1 : 0;
-              mid += n >= 8 ? 1 : 0;
-              big += n >= 64 ? 1 : 0;
+              ones  += n == 1 ? 1 : 0;
+              mid   += n >= 8 ? 1 : 0;
+              big   += n >= 64 ? 1 : 0;
               total += n;
             }
             std::ranges::sort(counts, std::greater<>{});
-            std::fprintf(stderr, "lnast_llvm: guard sharing: %zu guarded results under %zu guards, %zu guards with one result, %zu with >=8, %zu with >=64; largest:", total, members.size(), ones, mid, big);
+            std::fprintf(stderr,
+                         "lnast_llvm: guard sharing: %zu guarded results under %zu guards, %zu guards with one result, %zu with "
+                         ">=8, %zu with >=64; largest:",
+                         total,
+                         members.size(),
+                         ones,
+                         mid,
+                         big);
             for (size_t i = 0; i < std::min<size_t>(8, counts.size()); ++i) {
               std::fprintf(stderr, " %zu", counts[i]);
             }
@@ -7245,19 +7640,27 @@ Result Gen::run(const Sim_objects& out) {
           }
           {  // structural duplicates over the flattened tape (value numbering of the pure ops)
             using K3 = Tape::K;
-            absl::flat_hash_map<uint32_t, uint32_t> vn;  // op id -> representative id
+            absl::flat_hash_map<uint32_t, uint32_t>    vn;  // op id -> representative id
             absl::flat_hash_map<std::string, uint32_t> seen;
-            size_t dup = 0, considered = 0, dup_by_kind[32] = {0}, count_by_kind[32] = {0};
-            const auto rep = [&](const Tape::Ref& r) {
+            size_t                                     dup = 0, considered = 0, dup_by_kind[32] = {0}, count_by_kind[32] = {0};
+            const auto                                 rep = [&](const Tape::Ref& r) {
               const auto it = vn.find(r.id);
               return it == vn.end() ? r.id : it->second;
             };
             for (const auto i : rise.order) {
               const auto& o = tape.ops[i];
               switch (o.kind) {
-                case K3::resize: case K3::concat: case K3::unary_not: case K3::reduce_or: case K3::count_bits: case K3::bitfield_insert:
-                case K3::sign_extend: case K3::binary: case K3::mux: case K3::lane_get: break;
-                default: continue;
+                case K3::resize         :
+                case K3::concat         :
+                case K3::unary_not      :
+                case K3::reduce_or      :
+                case K3::count_bits     :
+                case K3::bitfield_insert:
+                case K3::sign_extend    :
+                case K3::binary         :
+                case K3::mux            :
+                case K3::lane_get       : break;
+                default                 : continue;
               }
               ++considered;
               ++count_by_kind[static_cast<size_t>(o.kind) & 31];
@@ -7327,8 +7730,8 @@ Result Gen::run(const Sim_objects& out) {
               }
             }
             absl::flat_hash_set<uint64_t> array_live;
-            std::vector<uint32_t> live_work;
-            const auto push = [&](uint32_t id) {
+            std::vector<uint32_t>         live_work;
+            const auto                    push = [&](uint32_t id) {
               if (id != Tape::none && seen[id] == 0) {
                 seen[id] = 1;
                 live_work.push_back(id);
@@ -7351,7 +7754,7 @@ Result Gen::run(const Sim_objects& out) {
                 if (auto it = roots_of_home.find(static_cast<size_t>(o.imm)); it != roots_of_home.end()) {
                   for (const auto r : it->second) {
                     if (reg_live[r] == 0) {
-                      reg_live[r] = 1;
+                      reg_live[r]      = 1;
                       const auto& root = rise.roots[r];
                       if (root.guarded) {
                         push(root.guard.id);
@@ -7380,10 +7783,23 @@ Result Gen::run(const Sim_objects& out) {
               ++total_ops;
               live_ops += seen[i];
             }
-            std::fprintf(stderr, "lnast_llvm: observable from the outputs: %zu of %zu register results, %zu of %zu rise ops (%zu arrays read)\n", live_roots, rise.roots.size(), live_ops, total_ops, array_live.size());
+            std::fprintf(
+                stderr,
+                "lnast_llvm: observable from the outputs: %zu of %zu register results, %zu of %zu rise ops (%zu arrays read)\n",
+                live_roots,
+                rise.roots.size(),
+                live_ops,
+                total_ops,
+                array_live.size());
           }
-          std::fprintf(stderr, "lnast_llvm: plain results: %zu read their own register within 4 ops (%zu 1-bit, %zu top-level mux on %zu distinct selects), %zu do not\n",
-                       self_ref, self_ref_1bit, mux_top, sels.size(), not_self);
+          std::fprintf(stderr,
+                       "lnast_llvm: plain results: %zu read their own register within 4 ops (%zu 1-bit, %zu top-level mux on %zu "
+                       "distinct selects), %zu do not\n",
+                       self_ref,
+                       self_ref_1bit,
+                       mux_top,
+                       sels.size(),
+                       not_self);
         }
         size_t plain = 0, guarded = 0, pend = 0, spills = 0, unread = 0;
         for (View* v : {&rise, &fall, &settle}) {
@@ -7430,6 +7846,14 @@ Result Gen::run(const Sim_objects& out) {
       place(gate.next_loc);
       gate.dirty_word = tape.locs[gate.dirty_loc];
       gate.next_word  = tape.locs[gate.next_loc];
+    }
+    if (undefined_any_loc != Tape::none) {
+      place(undefined_any_loc);
+      gate.undefined_any_word = static_cast<int64_t>(tape.locs[undefined_any_loc]);
+      gate.is_undefined_array.assign(tape.arrays.size(), 0);
+      for (const auto& site : undefined_sites_) {
+        gate.is_undefined_array[site.array] = 1;
+      }
     }
     for (auto& f : top_->in) {
       if (!top_->clocks.contains(f.name)) {
@@ -7535,6 +7959,7 @@ Result Gen::run(const Sim_objects& out) {
         jobs.push_back(std::move(job));
       }
     }
+    plan_constant_bindings(tape, jobs);
     const size_t words = words_;
     {
       struct Encoded {
@@ -7676,8 +8101,8 @@ Result Gen::run(const Sim_objects& out) {
                    q_words[1],
                    latch_ops_.size());
       // What the rise view publishes: results by shape, and how many distinct enables the guarded ones share.
-      size_t                          plain = 0, guarded = 0, guarded_in_place = 0, folded_on = 0;
-      absl::flat_hash_set<uint32_t>   guards;
+      size_t                                plain = 0, guarded = 0, guarded_in_place = 0, folded_on = 0;
+      absl::flat_hash_set<uint32_t>         guards;
       absl::flat_hash_map<uint32_t, size_t> kind_count;
       for (const auto& root : rise.roots) {
         const auto mode = root_mode(rise, root);
@@ -7688,7 +8113,7 @@ Result Gen::run(const Sim_objects& out) {
           ++plain;
         } else {
           ++guarded;
-          folded_on += mode == 1 ? 1 : 0;
+          folded_on        += mode == 1 ? 1 : 0;
           guarded_in_place += root.loc == root.home ? 1 : 0;
           guards.insert(root.guard.id);
         }
@@ -7696,8 +8121,13 @@ Result Gen::run(const Sim_objects& out) {
       for (const auto i : rise.order) {
         ++kind_count[static_cast<uint32_t>(tape.ops[i].kind)];
       }
-      std::fprintf(stderr, "lnast_llvm: rise roots: %zu plain, %zu guarded (%zu in place, %zu always on, %zu distinct guards)\n", plain,
-                   guarded, guarded_in_place, folded_on, guards.size());
+      std::fprintf(stderr,
+                   "lnast_llvm: rise roots: %zu plain, %zu guarded (%zu in place, %zu always on, %zu distinct guards)\n",
+                   plain,
+                   guarded,
+                   guarded_in_place,
+                   folded_on,
+                   guards.size());
       std::string kinds;
       for (const auto& [k, n] : kind_count) {
         kinds += std::format(" k{}={}", k, n);
@@ -7721,8 +8151,8 @@ Result Gen::run(const Sim_objects& out) {
         f.entry_bits  = r.field.bits;
         f.image_path  = r.image_path;
         f.image_radix = r.image_radix;
-        f.bits       = static_cast<uint32_t>(Cgen_llvm::array_state_words(r.field.bits, r.mem_size) * 64);
-        f.sign       = false;
+        f.bits        = static_cast<uint32_t>(Cgen_llvm::array_state_words(r.field.bits, r.mem_size) * 64);
+        f.sign        = false;
       }
       if (r.initial) {
         f.has_init = true;
@@ -7759,6 +8189,7 @@ Result Gen::run(const Sim_objects& out) {
       f.fill = 2;
       reg_fields.push_back(f);
     }
+    res.undefined_any_word = gate.undefined_any_word;
     for (const auto& site : undefined_sites_) {
       res.undefined.push_back({site.what,
                                site.where,
@@ -7825,9 +8256,9 @@ Result Gen::run(const Sim_objects& out) {
       js << "\n}\n";
     }
 
-    res.inputs  = state_inputs;
-    res.outputs = top_->out;
-    res.regs    = reg_fields;
+    res.inputs    = state_inputs;
+    res.outputs   = top_->out;
+    res.regs      = reg_fields;
     res.words     = words;
     res.gate_word = gate.dirty_word;
     res.gate_bits = gate.on ? gate.bits : 0;

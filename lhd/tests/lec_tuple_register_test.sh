@@ -31,7 +31,7 @@ def run(label, source, expected):
         assert rc != 0, (label, payload)
 
 for label, edit in [('good', lambda s: s),
-                    ('missing_flush', lambda s: s.replace('`reset` | flush', '`reset`')),
+                    ('missing_flush', lambda s: s.replace('reset | flush', 'reset')),
                     ('wrong_enable', lambda s: s.replace('enable != 0', 'enable == 0')),
                     ('wrong_reset', lambda s: s.replace('= 0\n', '= 1\n'))]:
     root = work / label

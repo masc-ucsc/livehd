@@ -15,7 +15,7 @@ def stimulus(i, cycle):
 
 
 if external:
-    clocked = top in {"comb_reg", "repeated_state"}
+    clocked = top in {"comb_reg", "repeated_state", "near_dup_tiles"}
     print("module oracle; longint unsigned c;")
     bindings = []
     for i, f in enumerate(inputs):

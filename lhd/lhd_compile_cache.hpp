@@ -68,6 +68,10 @@ Overlay_status compile_cache_overlay_clean_graphs(Result& res, Eprp_var& var, co
 // All-clean, lg-only fast path: validate the immutable cached library by its
 // published file inventory and reuse/materialize it without deserializing IR.
 bool compile_cache_restore_lg_artifact(Options& opts, Result& res, const std::string& lib_path);
+// All-clean, sim-only fast path: validate existing simdir outputs against the
+// closure key and sim options, skipping LGraph deserialization and pass.lnast_sim.
+bool compile_cache_restore_sim_artifact(Options& opts, Result& res, const std::string& simdir);
+void compile_cache_store_sim_artifact(const Options& opts, const Result& res, const std::string& simdir);
 void compile_cache_store_graphs(Options& opts, Result& res, const Eprp_var& var, const std::string& lib_path);
 // F6 ghost-def elimination, MANIFEST-scoped: delete stored graphs that this
 // compile's own units used to define but no longer do (renamed/removed

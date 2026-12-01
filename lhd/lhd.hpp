@@ -687,7 +687,7 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
     // below enforces it), plus the tuner's own controls.
     {"tune.profile",
      "auto", Sim_set_option::Kind::tune_mode,
-     "legacy profile selection (auto|on|off); the native runtime does not collect generated-driver profiles", Sim_set_option::Stage::both},
+     "kernel-profile guided JIT layout (auto|on|off): only `on` with --workdir collects eval_kernels.txt on the first run and uses it on later runs; auto/off ignore it", Sim_set_option::Stage::both},
     {"tune.dirty",
      "auto", Sim_set_option::Kind::tri,
      "legacy generated-driver color activation option (auto|on|off); native kernels schedule activity from the design", Sim_set_option::Stage::codegen,

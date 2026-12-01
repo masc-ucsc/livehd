@@ -30,14 +30,14 @@ pub mod load(clk:Clock, rst:Reset, addr:U2, wen:Bool, din:U8) -> (data:U8@[], bi
 test preload(expected:U8=0x12) {
   mut m = load
   tick 6 {
-    m.addr = if `clock` < 2 { 0 } else { 2 }
-    m.rst = `clock` == 0 or `clock` == 5
-    m.wen = `clock` == 3
+    m.addr = if clock < 2 { 0 } else { 2 }
+    m.rst = clock == 0 or clock == 5
+    m.wen = clock == 3
     m.din = 0x42
     step
-    if `clock` < 2 { assert(m.data == expected) }
-    elif `clock` == 2 { assert(m.data == 0xab); assert(m.binary == 0xab) }
-    elif `clock` >= 4 { assert(m.data == 0x42) }
+    if clock < 2 { assert(m.data == expected) }
+    elif clock == 2 { assert(m.data == 0xab); assert(m.binary == 0xab) }
+    elif clock >= 4 { assert(m.data == 0x42) }
   }
 }
 PRP

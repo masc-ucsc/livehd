@@ -589,9 +589,9 @@ Cycle_fixture truncated_cone_cycle(const char* dir) {
   };
   auto a    = g->get_input_pin("a");
   auto b    = g->get_input_pin("b");
-  auto deep = node(Ntype_op::Xor, a, b);                                        // 24
-  auto mid  = node(Ntype_op::And, deep.create_driver_pin(0), a);                // 8
-  auto side = node(Ntype_op::Xor, a, b);                                        // 24
+  auto deep = node(Ntype_op::Xor, a, b);                          // 24
+  auto mid  = node(Ntype_op::And, deep.create_driver_pin(0), a);  // 8
+  auto side = node(Ntype_op::Xor, a, b);                          // 24
   auto top  = node(Ntype_op::And, mid.create_driver_pin(0), side.create_driver_pin(0));
   auto tail = node(Ntype_op::And, mid.create_driver_pin(0), b);
   make_flop(*g, top.create_driver_pin(0), 8);
@@ -645,8 +645,8 @@ Between_fixture color_between(const char* dir) {
     r.connect_sink(livehd::graph_util::setup_sink_pid(n, 0));
     return n;
   };
-  auto a = g->get_input_pin("a");
-  auto b = g->get_input_pin("b");
+  auto a  = g->get_input_pin("a");
+  auto b  = g->get_input_pin("b");
   // near: three xors, 72 predicted.
   auto n1 = node(Ntype_op::Xor, a, b);
   auto n2 = node(Ntype_op::Xor, n1.create_driver_pin(0), a);
@@ -2162,4 +2162,74 @@ TEST(ColorSynthCones, BudgetCutCannotHideWordLookupStrideOrObservedSlice) {
   EXPECT_EQ(node_color_of(shift), node_color_of(amount));
   EXPECT_EQ(node_color_of(shift), node_color_of(slice));
   EXPECT_EQ(uncolored_count(g.get()), 0u);
+}
+
+TEST(ColorSynthCones, IsolateDivergenceKeepsSharedTileConesSymmetric) {
+  auto build = [](std::string_view db, bool isolate) {
+    auto& lib = livehd::Hhds_graph_library::instance(std::string(db));
+    auto  io  = lib.create_io("two_tiles");
+    io->add_input("x0", 8);
+    io->add_input("y0", 8);
+    io->add_input("x1", 8);
+    io->add_input("y1", 8);
+    auto g = io->create_graph();
+    for (auto p : {"x0", "y0", "x1", "y1"}) {
+      set_bits(g->get_input_pin(p), 8);
+    }
+
+    struct Tile {
+      hhds::Node_class shared, left, right, extra;
+    };
+    auto make_tile = [&](const char* px, const char* py, bool with_extra) {
+      Tile t;
+      t.shared = create_typed_node(*g, Ntype_op::And, 8);  // 8 AIG
+      g->get_input_pin(px).connect_sink(livehd::graph_util::setup_sink_pid(t.shared, 0));
+      g->get_input_pin(py).connect_sink(livehd::graph_util::setup_sink_pid(t.shared, 0));
+
+      t.left = create_typed_node(*g, Ntype_op::Xor, 8);  // 24 AIG
+      t.shared.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(t.left, 0));
+      g->get_input_pin(px).connect_sink(livehd::graph_util::setup_sink_pid(t.left, 0));
+      make_flop(*g, t.left.create_driver_pin(0), 8);
+
+      t.right = create_typed_node(*g, Ntype_op::Or, 8);  // 8 AIG
+      t.shared.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(t.right, 0));
+      g->get_input_pin(py).connect_sink(livehd::graph_util::setup_sink_pid(t.right, 0));
+      make_flop(*g, t.right.create_driver_pin(0), 8);
+
+      if (with_extra) {
+        // Unique cone in tile 0 that overlaps `left` strongly enough to steal
+        // its budget (24 + 8 + 24 = 56 > 44) unless divergence is isolated.
+        t.extra = create_typed_node(*g, Ntype_op::Xor, 8);  // 24 AIG
+        t.left.create_driver_pin(0).connect_sink(livehd::graph_util::setup_sink_pid(t.extra, 0));
+        g->get_input_pin(py).connect_sink(livehd::graph_util::setup_sink_pid(t.extra, 0));
+        make_flop(*g, t.extra.create_driver_pin(0), 8);
+      }
+      return t;
+    };
+
+    const auto t0   = make_tile("x0", "y0", true);
+    const auto t1   = make_tile("x1", "y1", false);
+    auto       opts = capped_opts(56);  // fits shared(8) + left(24) + right(8) = 40, or left(32) + extra(24) = 56, not all 64
+    opts.isolate_divergence = isolate;
+    Color_synth(opts, "cones").label(g.get());
+    EXPECT_EQ(uncolored_count(g.get()), 0u);
+    return std::tuple{g, t0, t1};
+  };
+
+  {
+    auto [g, t0, t1] = build("lgdb_iso_div_off", false);
+    // Without isolation, `extra` merges with `t0.left` (overlap 32 > overlap 8),
+    // leaving `t0.right` stranded while `t1.left` and `t1.right` merge.
+    EXPECT_EQ(node_color_of(t0.left), node_color_of(t0.extra));
+    EXPECT_NE(node_color_of(t0.left), node_color_of(t0.right));
+    EXPECT_EQ(node_color_of(t1.left), node_color_of(t1.right));
+  }
+  {
+    auto [g, t0, t1] = build("lgdb_iso_div_on", true);
+    // With isolation, `t0.extra` is kept in its own divergent region and both
+    // tiles merge their shared {shared, left, right} cones identically.
+    EXPECT_NE(node_color_of(t0.left), node_color_of(t0.extra));
+    EXPECT_EQ(node_color_of(t0.left), node_color_of(t0.right));
+    EXPECT_EQ(node_color_of(t1.left), node_color_of(t1.right));
+  }
 }

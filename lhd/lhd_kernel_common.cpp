@@ -47,6 +47,7 @@
 #include "liberty_dff.hpp"
 #include "liberty_text.hpp"
 #include "job_manager.hpp"
+#include "lhd_compile_cache.hpp"
 #include "fflop.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "lhd_sim_options.hpp"
@@ -3284,6 +3285,7 @@ void emit_sim_outputs(Options& opts, Result& res, Eprp_var& var) {
   }
   std::ranges::sort(manifest);
   write_manifest(dir, "sim", manifest);
+  compile_cache_store_sim_artifact(opts, res, dir);
   res.outputs.push_back(dir);
 }
 

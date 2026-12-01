@@ -6,7 +6,7 @@
 // :verilog_re:/:verilog_not_re: headers.
 const dut = import("lg:async_reset_unknown_slices")
 
-test unknown_slices.`reset` {
+test unknown_slices.reset {
   mut acc = dut
   mut cycle:U32 = 0
   tick 4 {

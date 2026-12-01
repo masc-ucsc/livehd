@@ -18,7 +18,7 @@ test generic_pipe_default.latency {
   tick 12 {
     dut.a     = clock + 10
     step
-    if clock >= 4 {  // after the step `clock` is the next cycle (the same checks pass on literal pipe[2]/pipe[3])
+    if clock >= 4 {  // after the step clock is the next cycle (the same checks pass on literal pipe[2]/pipe[3])
       assert(dut.o2 == clock + 10 - 1, "the default bind lands two cycles later")
       assert(dut.o3 == clock + 10 - 2, "the explicit bind lands three cycles later")
     }

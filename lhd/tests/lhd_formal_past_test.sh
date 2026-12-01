@@ -56,7 +56,7 @@ const dut = import("dly.dly")
 
 formal dly.mirrors_past {
   mut acc = dut
-  assert((past(acc.`reset`, 1) == 0) implies (acc.dout == past(acc.din, 1)),
+  assert((past(acc.reset, 1) == 0) implies (acc.dout == past(acc.din, 1)),
          "after reset, dout is din delayed one cycle")
 }
 EOF

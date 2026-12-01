@@ -2634,6 +2634,16 @@ void compile_sources(Options& opts, Result& res, const Ir_inputs& ir) {
       write_unused_inputs(opts, res, closure);
       return;
     }
+    const auto* sim_out = find_slot(opts.emit_dirs, "sim");
+    const bool  sim_artifact_only = sim_out != nullptr && opts.emit_dirs.size() == 1 && opts.emits.empty() && opts.dumps.empty()
+                                    && ir.ln_dirs.empty() && ir.lg_dirs.empty();
+    if (all_sources_clean && sim_artifact_only && compile_cache_restore_sim_artifact(opts, res, sim_out->path)) {
+      res.outputs.push_back(sim_out->path);
+      const auto closure = harvest_source_files(res, var.lnasts, std::move(captured_paths));
+      write_depfile(opts, res);
+      write_unused_inputs(opts, res, closure);
+      return;
+    }
     if (deferred && lnastfmt_enabled(opts)) {
       compile_cache_materialize_sources(res, var, sources);
       run_step("pass.lnastfmt", var, {}, opts, res);
