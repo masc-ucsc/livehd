@@ -15,6 +15,7 @@
 #include "graph_library_singleton.hpp"
 #include "diag.hpp"
 #include "fflop.hpp"
+#include "fflop_verify.hpp"
 #include "core/hash_util.hpp"
 #include "file_utils.hpp"
 #include "synth_policy.hpp"
@@ -92,8 +93,10 @@ void semdiff_command(Options& opts, Result& res) {
   // Verilog fflop of ware/fluid, its translation, a Pyrope fluid stage's
   // generated lambda) becomes one Fflop cell on both sides first, so the two
   // designs pair fluid flop to fluid flop (graph/fflop.hpp; in memory only).
-  if (truthy("fflop", "false")) {
-    if (truthy("save", stats ? "0" : "1")) {
+  // Default: on whenever the run does not write the libraries back.
+  const bool saving = truthy("save", stats ? "0" : "1");
+  if (truthy("fflop", saving ? "false" : "true")) {
+    if (saving) {
       throw Lhd_error{"usage",
                       "pass semdiff: fflop=true collapses fluid flops in the loaded libraries, which a saving run would write back",
                       "pass --set pass.semdiff.save=0 (the --stats default), or use `lhd pass fflop` to write a collapsed copy"};
@@ -102,12 +105,12 @@ void semdiff_command(Options& opts, Result& res) {
     for (auto* side : {&ref_var, &impl_var}) {
       for (const auto& g : side->graphs) {
         if (g) {
-          collapsed += livehd::fflop::collapse_instances(*g);
+          collapsed += livehd::lec::collapse_verified_fluid_flops(*g);
         }
       }
     }
     if (!opts.quiet) {
-      std::print("semdiff: collapsed {} fluid flop instance(s) into Fflop cells\n", collapsed);
+      std::print("semdiff: collapsed {} fluid flop instance(s) into Fflop cells (each proven equivalent to fflop.v)\n", collapsed);
     }
   }
 
@@ -1430,7 +1433,7 @@ void pass_command(Options& opts, Result& res) {
     {
       Phase_timer phase(res, "pass.fflop");
       for (const auto& g : graphs) {
-        collapsed += livehd::fflop::collapse_instances(*g);
+        collapsed += livehd::lec::collapse_verified_fluid_flops(*g);
       }
     }
     std::error_code ec;

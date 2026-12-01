@@ -165,6 +165,12 @@ void Pass_lec::setup() {
                        "proof is re-solved once with full payload equality and the better verdict is kept, so the option only adds "
                        "proofs. false: full payload equality only",
                        "true");
+  m.add_label_optional("fflop",
+                       "pair fluid flops (default true): a fluid-flop candidate (a fluid-flop module family, or \"fluid\" "
+                       "in its def or instance name, with a fluid flop's ports) whose def lhd lec proves equivalent to "
+                       "fflop.v becomes one Fflop cell on both sides first, so every verified fluid flop expands to the "
+                       "same register names on both sides and pairs by instance name. false keeps them as instances",
+                       "true");
   m.add_label_optional("valid_outputs",
                        "valid-qualified TOP outputs: comma-separated payload:valid output pairs. Each payload output is "
                        "compared only in cycles where its valid output is non-zero (both sides read it as valid ? payload "

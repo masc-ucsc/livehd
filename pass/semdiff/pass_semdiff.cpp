@@ -47,9 +47,11 @@ void Pass_semdiff::setup() {
                        "spelling: tier-1 anchors like a name match",
                        "");
   m.add_label_optional("fflop",
-                       "true: first collapse every instance of a fluid-flop module (Verilog fflop of ware/fluid, a "
-                       "Pyrope fluid stage's ___fstage_* lambda) into one Fflop cell on both sides (graph/fflop.hpp)",
-                       "false");
+                       "collapse every fluid flop into one Fflop cell on both sides first (graph/fflop.hpp): an instance "
+                       "of a fluid-flop module (Verilog fflop of ware/fluid, a Pyrope fluid stage's ___fstage_*/___fflop_* "
+                       "lambda, or \"fluid\" in the def or instance name) whose def lhd lec proves equivalent to fflop.v. "
+                       "Default: on when the run does not save the libraries back (save=0, the --stats default)",
+                       "");
   m.add_label_optional("inline_absent",
                        "dissolve each instance whose def the other side lacks (a cgen memory wrapper, a synthesis "
                        "region) into its caller first, as lec[hier] does (default: on under stats; needs save off)",

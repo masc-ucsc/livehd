@@ -25,6 +25,7 @@
 #include "debug_env.hpp"
 #include "diag.hpp"
 #include "encode.hpp"
+#include "fflop_verify.hpp"
 #include "file_utils.hpp"
 #include "fold_body.hpp"
 #include "formal_blocks.hpp"
@@ -5796,6 +5797,35 @@ void lec_command(Options& opts, Result& res) {
   }
   load_side_graphs(opts, res, opts.ref_kind, opts.ref_path, "ref", ref_var);
   load_side_graphs(opts, res, opts.impl_kind, opts.impl_path, "impl", impl_var);
+  // formal.lec.fflop (default true): a fluid-flop candidate (graph/fflop.hpp: a
+  // fluid-flop module family, or "fluid" in its def or instance name) whose def
+  // lhd lec proves equivalent to fflop.v (pass/lec/fflop_verify) becomes one
+  // Fflop cell on both sides first. The expansion below then gives every
+  // verified fluid flop the same register names on both sides
+  // (<instance>.q/.shadowq/.shadowValid/.priv_qValidla2): fluid flops pair by
+  // instance name whatever their implementation, and valid_qualified sees them.
+  if (formal_boolean(label("fflop", "true"))) {
+    int collapsed = 0;
+    for (auto* side : {&ref_var, &impl_var}) {
+      for (const auto& g : side->graphs) {
+        if (g) {
+          const int n = livehd::lec::collapse_verified_fluid_flops(*g);
+          if (n > 0) {
+            // Expand here: expand_fflop_cells skips a graph it already scanned
+            // (the compile pipeline's own expansion), and the encoder models
+            // only the fflop.v decomposition.
+            livehd::fflop::expand(*g);
+          }
+          collapsed += n;
+        }
+      }
+    }
+    if (collapsed > 0) {
+      livehd::diag::info("pass.lec", "fflop-collapsed", "progress")
+          .msg("{} verified fluid flop instance(s) paired as Fflop cells", collapsed)
+          .emit();
+    }
+  }
   // A fluid flop cell is proved as its fflop.v decomposition (graph/fflop.hpp).
   expand_fflop_cells(ref_var);
   expand_fflop_cells(impl_var);

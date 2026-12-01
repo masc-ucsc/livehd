@@ -41,6 +41,8 @@ filegroup(
         "encode.hpp",
         "effort.cpp",
         "effort.hpp",
+        "fflop_verify.cpp",
+        "fflop_verify.hpp",
         "fresh_solver.hpp",
         "solver_profile.cpp",
         "solver_profile.hpp",
@@ -137,6 +139,23 @@ cc_library(
         "//:without_abc": [],
         "//conditions:default": ["@abc"],
     }),
+)
+
+# The behaviour check of a fluid-flop candidate (graph/fflop.hpp): proven against
+# fflop.v before it becomes an Fflop cell.
+cc_library(
+    name = "fflop_verify",
+    srcs = ["fflop_verify.cpp"],
+    hdrs = ["fflop_verify.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":lec_query",
+        "//core",
+        "//graph",
+        "@hhds//hhds:graph",
+    ],
 )
 
 # L3 plugin: pass.lec (the lec.* set-option registry + lhd lec entry point).

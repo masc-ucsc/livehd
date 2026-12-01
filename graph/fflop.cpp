@@ -3,11 +3,14 @@
 #include "fflop.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <functional>
 #include <format>
 #include <string>
 #include <string_view>
 
 #include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
 #include "cell.hpp"
 #include "diag.hpp"
 #include "hhds/attrs/name.hpp"
@@ -39,6 +42,21 @@ std::string_view entity_of(std::string_view n) {
     n = n.substr(d + 1);
   }
   return n;
+}
+
+bool contains_fluid(std::string_view s) {
+  constexpr std::string_view key = "fluid";
+  for (size_t i = 0; i + key.size() <= s.size(); ++i) {
+    bool hit = true;
+    for (size_t j = 0; j < key.size() && hit; ++j) {
+      const char c = s[i + j];
+      hit          = (c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) == key[j];
+    }
+    if (hit) {
+      return true;
+    }
+  }
+  return false;
 }
 
 enum class Role { none, clk, reset, clear, din, din_valid, q_retry, q, q_valid, din_retry };
@@ -127,18 +145,21 @@ std::string def_family(std::string_view def_name) {
   if (def_name.find("___fflop_") != std::string_view::npos) {
     return "pfflop";  // a Pyrope fluid stage of a `fflop=true` lambda
   }
+  if (contains_fluid(n)) {
+    return "fluid";  // a candidate by name: collapsed only after a behaviour check
+  }
   return {};
 }
 
-std::optional<Def_ports> fluid_flop_def(hhds::GraphIO& io, std::string* why) {
+std::optional<Def_ports> fluid_flop_def(hhds::GraphIO& io, std::string* why, bool allow_latch) {
   const auto refuse = [&](std::string r) -> std::optional<Def_ports> {
     if (why != nullptr) {
       *why = std::move(r);
     }
     return std::nullopt;
   };
-  if (def_family(io.get_name()).empty()) {
-    return refuse("not a fluid flop module name (fflop, fflop_p<N>, ___fstage_*)");
+  if (def_family(io.get_name()).empty() && !allow_latch) {
+    return refuse("not a fluid flop module name (fflop, fflop_p<N>, ___fstage_*, ___fflop_*, *fluid*)");
   }
   Def_ports d;
   for (const auto& p : io.get_input_pin_decls()) {
@@ -192,18 +213,97 @@ std::optional<Def_ports> fluid_flop_def(hhds::GraphIO& io, std::string* why) {
     const auto op = gu::type_op_of(n);
     if (op == Ntype_op::Flop) {
       ++flops;
+    } else if (op == Ntype_op::Latch && allow_latch) {
+      ++flops;  // a latch-based retry stage: the behaviour check decides
     } else if (op == Ntype_op::Latch || op == Ntype_op::Memory || op == Ntype_op::Fflop || op == Ntype_op::Sub) {
       return refuse(std::format("the body holds a {}", Ntype::get_name(op)));
     }
   }
   if (flops < 2) {
-    return refuse("the body holds fewer than two flops");
+    return refuse("the body holds fewer than two state elements");
   }
   return d;
 }
 
-int collapse_instances(hhds::Graph& g) {
+namespace {
+
+// The Fflop cell of `d` in `g`, its sinks driven by drv_of(port) (an unbound
+// port stays open), named `name` when not empty. `out` maps each output port of
+// the def to the pin carrying it: qValid, dinRetry, and each q leaf (MSB leaf
+// first), a slice of the cell's bus when q is a tuple held in leaves.
+struct Cell_outs {
+  hhds::Node_class                                    node;
+  absl::flat_hash_map<hhds::Port_id, hhds::Pin_class> out;
+};
+
+Cell_outs make_cell(hhds::Graph& g, const Def_ports& d, const std::function<hhds::Pin_class(hhds::Port_id)>& drv_of,
+                    const std::string& name) {
+  auto f = gu::create_typed_node(g, Ntype_op::Fflop);
+  if (!name.empty()) {
+    f.attr(hhds::attrs::name).set(name);
+  }
+  const auto hook = [&](hhds::Port_id pid, std::string_view pin) {
+    if (pid == hhds::Port_invalid) {
+      return;
+    }
+    if (auto dr = drv_of(pid); !dr.is_invalid()) {
+      dr.connect_sink(gu::setup_sink_by_name(f, pin));
+    }
+  };
+  hook(d.clk, "clock_pin");
+  hook(d.reset, "reset_pin");
+  hook(d.clear, "flush");
+  hook(d.din_valid, "valid");
+  hook(d.q_retry, "stop");
+  if (d.din.size() == 1) {
+    hook(d.din.front().first, "din");
+  } else {
+    auto          cat  = gu::create_typed_node(g, Ntype_op::Concat);
+    hhds::Port_id lane = 0;
+    for (const auto& [pid, b] : d.din) {
+      auto dr = drv_of(pid);
+      (dr.is_invalid() ? make_const(g, 0) : dr).connect_sink(cat.create_sink_pin(lane));
+      make_const(g, b).connect_sink(cat.create_sink_pin(lane + 1));
+      lane += 2;
+    }
+    drv0(cat, static_cast<int32_t>(d.bits)).connect_sink(gu::setup_sink_by_name(f, "din"));
+  }
+  auto q  = f.create_driver_pin(q_pid);
+  auto qv = f.create_driver_pin(qvalid_pid);
+  auto dr = f.create_driver_pin(dinretry_pid);
+  gu::set_bits(q, static_cast<int32_t>(d.bits));
+  gu::set_unsign(q);
+  gu::set_bits(qv, 1);
+  gu::set_unsign(qv);
+  gu::set_bits(dr, 1);
+  gu::set_unsign(dr);
+  Cell_outs c{f, {}};
+  c.out[d.q_valid]   = qv;
+  c.out[d.din_retry] = dr;
+  int hi             = static_cast<int>(d.bits);
+  for (const auto& [pid, b] : d.q) {
+    const int lo = hi - static_cast<int>(b);
+    if (d.q.size() == 1) {
+      c.out[pid] = q;
+    } else {
+      auto s = gu::create_get_mask(g, q, lo, hi).create_driver_pin(0);
+      gu::set_bits(s, hi - lo);
+      gu::set_unsign(s);
+      c.out[pid] = s;
+    }
+    hi = lo;
+  }
+  return c;
+}
+
+// collapse_instances, plain (`verify` null: the name families, flop bodies) or
+// checked (also "fluid" in the def or instance name, latch bodies, and the def
+// must pass `verify`).
+int collapse_impl(hhds::Graph& g, const Verifier* verify) {
   absl::flat_hash_map<hhds::Gid, std::optional<Def_ports>> cache;
+  absl::flat_hash_map<hhds::Gid, Def_ports>                fresh_ports;  // ports of every candidate def, verified or not
+  absl::flat_hash_map<hhds::Gid, std::pair<std::string, std::string>> refused;   // def -> (name, why)
+  absl::flat_hash_set<hhds::Gid>                                      accepted;  // refused with clear honored, accepted with it tied off
   std::vector<std::pair<hhds::Node_class, Def_ports>>      todo;  // by value: the cache rehashes
   for (auto n : g.body().nodes()) {
     if (gu::type_op_of(n) != Ntype_op::Sub) {
@@ -213,18 +313,60 @@ int collapse_instances(hhds::Graph& g) {
     if (!io || n.subnode_loop()) {
       continue;
     }
+    const auto family = def_family(io->get_name());
+    const bool named  = verify != nullptr && gu::has_name(n) && contains_fluid(gu::node_name_of(n));
+    if (family.empty() && !named) {
+      continue;
+    }
     auto [it, fresh] = cache.try_emplace(io->get_gid());
     if (fresh) {
       std::string why;
-      it->second = fluid_flop_def(*io, &why);
-      if (!it->second && !def_family(io->get_name()).empty()) {
-        livehd::diag::warn("graph.fflop", "fflop-not-collapsed", "unsupported")
-            .msg("'{}' is named like a fluid flop but is not collapsed into an Fflop cell: {}", io->get_name(), why)
-            .emit();
+      it->second         = fluid_flop_def(*io, &why, verify != nullptr);
+      const bool ports   = it->second.has_value();
+      if (ports) {
+        fresh_ports.emplace(io->get_gid(), *it->second);
+      }
+      if (ports && verify != nullptr && !(*verify)(*io, *it->second, &why)) {
+        it->second.reset();
+      }
+      // A Pyrope/Verilog fluid-flop family always says why it stays an instance;
+      // a module that is only NAMED fluid says so when its ports were a fluid
+      // flop's but its behaviour was not (a plain fluid lambda stays silent).
+      const bool strong = family == "fflop" || family == "fstage" || family == "pfflop";
+      if (!it->second && (strong || ports)) {
+        refused.emplace(io->get_gid(), std::pair{std::string{io->get_name()}, why});  // reported below unless an instance is accepted
       }
     }
     if (it->second) {
       todo.emplace_back(n, *it->second);
+    } else if (verify != nullptr && fresh_ports.contains(io->get_gid())) {
+      // A def that ignores its clear port (a constant-specialized copy of an
+      // instance that ties clear off, `fflop__k<hash>`) is a fluid flop with clear
+      // tied off: accepted for an instance whose clear is constant 0 or open.
+      auto d = fresh_ports.at(io->get_gid());
+      bool tied = true;
+      for (auto sink : n.inp_sorted_pins()) {
+        if (sink.get_port_id() == d.clear) {
+          const auto dr = sink.get_driver_pin();
+          tied          = dr.is_invalid() || (dr.is_const() && gu::const_of(dr).is_known_zero());
+        }
+      }
+      if (tied && d.clear != hhds::Port_invalid) {
+        auto noclear  = d;
+        noclear.clear = hhds::Port_invalid;
+        std::string why2;
+        if ((*verify)(*io, noclear, &why2)) {
+          todo.emplace_back(n, noclear);
+          accepted.insert(io->get_gid());
+        }
+      }
+    }
+  }
+  for (const auto& [gid, nw] : refused) {
+    if (!accepted.contains(gid)) {
+      livehd::diag::warn("graph.fflop", "fflop-not-collapsed", "unsupported")
+          .msg("'{}' is named like a fluid flop but is not collapsed into an Fflop cell: {}", nw.first, nw.second)
+          .emit();
     }
   }
   for (auto& [inst, d] : todo) {
@@ -233,17 +375,14 @@ int collapse_instances(hhds::Graph& g) {
       in.try_emplace(sink.get_port_id(), sink.get_driver_pin());
     }
     const auto drv_of = [&](hhds::Port_id pid) -> hhds::Pin_class {
-      if (pid == hhds::Port_invalid) {
-        return {};
-      }
       auto it = in.find(pid);
       return it == in.end() ? hhds::Pin_class{} : it->second;
     };
-    auto f = gu::create_typed_node(g, Ntype_op::Fflop);
+    std::string iname;
     if (gu::has_name(inst)) {
       // A Pyrope fluid stage's `___fstage_*` call is named
       // `u_<entity>_<stage>_<k>`: the cell takes the stage's name.
-      std::string iname{gu::node_name_of(inst)};
+      iname = std::string{gu::node_name_of(inst)};
       if (auto io = inst.get_subnode_io(); io && def_family(io->get_name()) == "fstage") {
         const auto pre = std::format("u_{}_", entity_of(io->get_name()));
         if (const auto us = iname.rfind('_'); iname.starts_with(pre) && us != std::string::npos && us > pre.size()
@@ -251,81 +390,66 @@ int collapse_instances(hhds::Graph& g) {
           iname = iname.substr(pre.size(), us - pre.size());
         }
       }
-      f.attr(hhds::attrs::name).set(iname);
     }
-    const auto hook = [&](hhds::Port_id pid, std::string_view pin) {
-      if (auto dr = drv_of(pid); !dr.is_invalid()) {
-        dr.connect_sink(gu::setup_sink_by_name(f, pin));
-      }
-    };
-    hook(d.clk, "clock_pin");
-    hook(d.reset, "reset_pin");
-    hook(d.clear, "flush");
-    hook(d.din_valid, "valid");
-    hook(d.q_retry, "stop");
-    if (d.din.size() == 1) {
-      hook(d.din.front().first, "din");
-    } else {
-      auto          cat  = gu::create_typed_node(g, Ntype_op::Concat);
-      hhds::Port_id lane = 0;
-      for (const auto& [pid, b] : d.din) {
-        auto dr = drv_of(pid);
-        (dr.is_invalid() ? make_const(g, 0) : dr).connect_sink(cat.create_sink_pin(lane));
-        make_const(g, b).connect_sink(cat.create_sink_pin(lane + 1));
-        lane += 2;
-      }
-      drv0(cat, static_cast<int32_t>(d.bits)).connect_sink(gu::setup_sink_by_name(f, "din"));
-    }
-    auto q  = f.create_driver_pin(q_pid);
-    auto qv = f.create_driver_pin(qvalid_pid);
-    auto dr = f.create_driver_pin(dinretry_pid);
-    gu::set_bits(q, static_cast<int32_t>(d.bits));
-    gu::set_unsign(q);
-    gu::set_bits(qv, 1);
-    gu::set_unsign(qv);
-    gu::set_bits(dr, 1);
-    gu::set_unsign(dr);
-    // The q leaves: leaf i (MSB first) is bits [hi-w, hi) of the cell's bus.
-    absl::flat_hash_map<hhds::Port_id, std::pair<int, int>> leaf_window;
-    {
-      int hi = static_cast<int>(d.bits);
-      for (const auto& [pid, b] : d.q) {
-        leaf_window[pid]  = {hi - static_cast<int>(b), hi};
-        hi               -= static_cast<int>(b);
-      }
-    }
-    auto                                                     io = inst.get_subnode_io();
+    auto                                                     cell = make_cell(g, d, drv_of, iname);
     std::vector<std::pair<hhds::Pin_class, hhds::Pin_class>> rewires;
     for (auto out : inst.out_sorted_pins()) {
-      const auto      pid = out.get_port_id();
-      hhds::Pin_class src;
-      if (pid == d.q_valid) {
-        src = qv;
-      } else if (pid == d.din_retry) {
-        src = dr;
-      } else if (auto w = leaf_window.find(pid); w != leaf_window.end()) {
-        if (d.q.size() == 1) {
-          src = q;
-        } else {
-          src = gu::create_get_mask(g, q, w->second.first, w->second.second).create_driver_pin(0);
-          gu::set_bits(src, w->second.second - w->second.first);
-          gu::set_unsign(src);
-        }
-      }
-      if (src.is_invalid()) {
+      auto src = cell.out.find(out.get_port_id());
+      if (src == cell.out.end()) {
         continue;
       }
       for (const auto& e : out.out_edges()) {
-        rewires.emplace_back(src, e.sink);
+        rewires.emplace_back(src->second, e.sink);
       }
     }
-    (void)io;
     inst.del_node();
     for (const auto& [src, sink] : rewires) {
       src.connect_sink(sink);
     }
   }
   return static_cast<int>(todo.size());
+}
+
+}  // namespace
+
+int collapse_instances(hhds::Graph& g) { return collapse_impl(g, nullptr); }
+
+int collapse_instances(hhds::Graph& g, const Verifier& verify) { return collapse_impl(g, &verify); }
+
+std::shared_ptr<hhds::Graph> reference_graph(hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d) {
+  static std::atomic<uint64_t> seq{0};
+  auto io = lib.create_io(std::format("__fflop_ref_{}_{}", entity_of(model.get_name()), seq.fetch_add(1)));
+  for (const auto& p : model.get_input_pin_decls()) {
+    io->add_input(p.name, p.port_id);
+    if (p.bits != 0) {
+      io->set_bits(p.name, p.bits);
+    }
+    io->set_unsign(p.name, p.unsign);
+  }
+  for (const auto& p : model.get_output_pin_decls()) {
+    io->add_output(p.name, p.port_id);
+    if (p.bits != 0) {
+      io->set_bits(p.name, p.bits);
+    }
+    io->set_unsign(p.name, p.unsign);
+  }
+  auto                                              g = io->create_graph();
+  absl::flat_hash_map<hhds::Port_id, std::string> in_name;
+  for (const auto& p : model.get_input_pin_decls()) {
+    in_name[p.port_id] = p.name;
+  }
+  const auto drv_of = [&](hhds::Port_id pid) -> hhds::Pin_class {
+    auto it = in_name.find(pid);
+    return it == in_name.end() ? hhds::Pin_class{} : g->get_input_pin(it->second);
+  };
+  auto cell = make_cell(*g, d, drv_of, "fluid");
+  for (const auto& p : model.get_output_pin_decls()) {
+    if (auto it = cell.out.find(p.port_id); it != cell.out.end()) {
+      it->second.connect_sink(g->get_output_pin(p.name));
+    }
+  }
+  expand(*g);
+  return g;
 }
 
 bool has_fflop(hhds::Graph& g) {

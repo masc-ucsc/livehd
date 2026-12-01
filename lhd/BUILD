@@ -293,6 +293,7 @@ cc_library(
         "//pass/enableopt:pass_enableopt",
         "//pass/isabelle:pass_isabelle",
         "//pass/lean:pass_lean",
+        "//pass/lec:fflop_verify",
         "//pass/lec:lec_query",
         "//pass/lec:pass_lec",
         "//pass/legalize",

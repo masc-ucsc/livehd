@@ -2,6 +2,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -61,18 +63,37 @@ struct Def_ports {
 // The family a def name belongs to: "fflop" (Verilog `fflop`, `fflop_p<N>`,
 // with or without a `__k<hash>` specialization suffix), "fstage" (a Pyrope
 // `___fstage_*` lambda), "pfflop" (the `___fflop_*` mod of a fluid stage in a
-// `fluid f::[fflop=true]` body), or empty.
+// `fluid f::[fflop=true]` body), "fluid" (any other module whose name contains
+// "fluid", case-insensitive: a candidate only, collapsed after a behaviour
+// check), or empty.
 [[nodiscard]] std::string def_family(std::string_view def_name);
 
 // The fluid-flop ports of `io` when its name is in a family above, its ports
 // are the fluid flop's and its body holds exactly the fluid flop's state
 // (four Flops, or two when the shadow was folded away; no other state, no
 // instance). `why` gets the reason of a refusal.
-[[nodiscard]] std::optional<Def_ports> fluid_flop_def(hhds::GraphIO& io, std::string* why = nullptr);
+// allow_latch: the body may hold latches too (a latch-based retry stage), and any
+// name is accepted; only meaningful when a behaviour check decides afterwards.
+[[nodiscard]] std::optional<Def_ports> fluid_flop_def(hhds::GraphIO& io, std::string* why = nullptr, bool allow_latch = false);
+
+// A behaviour check: true when the def behaves as fflop.v (pass/lec/fflop_verify
+// proves it against reference_graph). `why` gets the reason of a refusal.
+using Verifier = std::function<bool(hhds::GraphIO&, const Def_ports&, std::string*)>;
 
 // Replace every Sub instance in `g` whose def is a fluid flop by one Fflop
 // cell named like the instance. Returns how many were replaced.
 int collapse_instances(hhds::Graph& g);
+
+// The checked form: a candidate is an instance whose def is in a family above
+// or whose def or instance name contains "fluid"; it is collapsed only when its
+// ports are a fluid flop's and `verify` accepts the def (latch bodies allowed).
+// Each def is checked once per call.
+int collapse_instances(hhds::Graph& g, const Verifier& verify);
+
+// A new graph in `lib` with `model`'s ports whose body is one fluid flop (the
+// fflop.v decomposition of an Fflop cell) wired to those ports: the reference a
+// behaviour check proves a candidate def against.
+[[nodiscard]] std::shared_ptr<hhds::Graph> reference_graph(hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d);
 
 // Replace every Fflop cell of `g` by its fflop.v decomposition. Returns how
 // many cells were expanded.

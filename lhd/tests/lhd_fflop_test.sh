@@ -62,6 +62,28 @@ cmp -s "$FF" "$W/fflop_bug.v" && fail "the mutant edit did not apply"
   --workdir "$W/lwb" -q >"$W/lecb.log" 2>&1
 rc=$?
 [ "$rc" = 10 ] || fail "the mutant was not refuted (exit $rc): $(cat "$W/lecb.log")"
+# A fluid flop is collapsed only after lhd lec proves its def equivalent to
+# fflop.v (pass/lec/fflop_verify): the mutant keeps its instances, and says why.
+"$LHD" pass fflop --top fflop_pipe lg:"$W/b.lg" --emit-dir lg:"$W/bc.lg" >"$W/pfb.log" 2>&1 \
+  || fail "pass fflop of the mutant failed: $(cat "$W/pfb.log")"
+grep -q "collapsed 0 fluid flop instance" "$W/pfb.log" || fail "the mutant fluid flop was collapsed: $(cat "$W/pfb.log")"
+grep -q "fflop-not-collapsed" "$W/pfb.log" || fail "the refused mutant gave no reason: $(cat "$W/pfb.log")"
+
+# 4b. A module that is only NAMED fluid (my_fluid_buf: fflop.v with its registers
+#     renamed) is a fluid flop by behaviour: collapsed after the proof, and the
+#     collapse is proved equal to the Pyrope fluid stages.
+sed -e 's/^module fflop$/module my_fluid_buf/' -e 's/\bshadowq\b/skid_data/g' -e 's/\bshadowValid\b/skid_valid/g' \
+    -e 's/\bpriv_qValidla2\b/out_valid/g' "$FF" >"$W/my_fluid_buf.v"
+grep -q "module my_fluid_buf" "$W/my_fluid_buf.v" || fail "the rename edit did not apply"
+sed -e 's/fflop #(.Size(8))/my_fluid_buf #(.Size(8))/' "$V" >"$W/fluid_pipe.v"
+"$LHD" compile "$W/my_fluid_buf.v" "$W/fluid_pipe.v" --top fflop_pipe --emit-dir lg:"$W/n.lg" --workdir "$W/wn" -q 2>/dev/null \
+  || fail "compile of the renamed fluid flop failed"
+"$LHD" pass fflop --top fflop_pipe lg:"$W/n.lg" --emit-dir lg:"$W/nc.lg" >"$W/pfn.log" 2>&1 \
+  || fail "pass fflop of the renamed fluid flop failed: $(cat "$W/pfn.log")"
+grep -q "collapsed 2 fluid flop instance" "$W/pfn.log" || fail "my_fluid_buf was not collapsed: $(cat "$W/pfn.log")"
+"$LHD" lec --ref lg:"$W/n.lg" --impl lg:"$W/p.lg" --top fflop_pipe --set formal.effort=proof \
+  --workdir "$W/lwn" --result-json "$W/lecn.json" -q >"$W/lecn.log" 2>&1 || fail "lec of my_fluid_buf refused: $(cat "$W/lecn.log")"
+grep -q '"proven-full"' "$W/lecn.json" || fail "my_fluid_buf != the Pyrope fluid stages: $(cat "$W/lecn.json")"
 
 # 5. ::[fflop=false] opts a body out: its stages keep the register lowering.
 sed -e 's/pub fluid fflop_pipe(/pub fluid fflop_pipe::[fflop=false](/' "$P" >"$W/fflop_off.prp"

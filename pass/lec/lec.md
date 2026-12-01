@@ -199,6 +199,24 @@ information.
   `tests/lec_observe_test.sh` (dead bits prove, live bits never prove under
   `ind` and refute under `auto`), `tests/observe_test.cpp`,
   `inou/prp/tests/equiv/obs_{dead,live}_bits*`.
+- **Verified fluid flops** (`formal.lec.fflop`, default true). Before the
+  proof, every fluid-flop candidate on both sides (an instance of a fluid-flop
+  module family -- Verilog `fflop`, Pyrope `___fstage_*`/`___fflop_*` -- or of a
+  def, or an instance, whose name contains "fluid", with a fluid flop's ports)
+  is proven equivalent to fflop.v of the same width (`pass/lec/fflop_verify`:
+  the def against `fflop::reference_graph`, unbounded, q compared only while
+  qValid is set, its four registers paired by structure; cached per def) and
+  only then becomes one `Fflop` cell. A def that ignores its clear port (a
+  constant-specialized copy, `fflop__k<hash>`) is accepted for an instance that
+  ties clear off. The expansion then names every verified fluid flop's registers
+  `<instance>.q/.shadowq/.shadowValid/.priv_qValidla2` on both sides, so fluid
+  flops pair by instance name whatever their implementation (a Verilog
+  `fflop_pipe` against its Pyrope fluid body becomes structurally identical, no
+  solver call). A candidate that fails the proof stays an instance, with an
+  `fflop-not-collapsed` warning naming the verdict. Latch or negedge
+  implementations (`stage_latch_retry`, `stage_flop_retry`) are equivalent
+  only under an input-timing assumption LEC does not model yet, so they stay
+  instances. `pass.semdiff.fflop` and `lhd pass fflop` use the same check.
 - **Valid-qualified fluid-flop state** (`formal.lec.valid_qualified`, default
   true since 2026-12-01 (owner); `false` restores full payload equality only.
   The weaker relation can also LOSE a proof (an output that reads a payload while
