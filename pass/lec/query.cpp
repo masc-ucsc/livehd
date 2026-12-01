@@ -10325,7 +10325,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     constexpr size_t                                kVqSplit = 6;
     const absl::flat_hash_set<cvc5::Term>           guard_set(vq_guard_terms.begin(), vq_guard_terms.end());
     std::vector<std::pair<std::string, cvc5::Term>> split;
-    int                                             n_split = 0, n_cof = 0, n_folded = 0;
+    int                                             n_split = 0, n_cof = 0, n_folded = 0, n_dup = 0;
+    absl::flat_hash_set<cvc5::Term>                 seen_cofactors;
     for (const auto& [dn, dt] : ind_diffs) {
       std::vector<cvc5::Term>         support;
       absl::flat_hash_set<cvc5::Term> seen;
@@ -10366,6 +10367,13 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           ++n_folded;
           continue;  // both sides are the same term in this case
         }
+        // A guard that does not reach this cone leaves two cases with the same
+        // (hash-consed) term: proving it once covers both.
+        if (!seen_cofactors.insert(cof).second) {
+          ++n_dup;
+          kept = true;
+          continue;
+        }
         std::string label = dn + "@v";
         for (size_t i = 0; i < support.size(); ++i) {
           label += ((m >> i) & 1u) != 0 ? '1' : '0';
@@ -10384,7 +10392,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         bad = bad.isNull() ? dt : tm.mkTerm(cvc5::Kind::OR, {bad, dt});
       }
       res.detail
-          += std::format("; valid case split: {} obligation(s) into {} cofactor(s), {} folded to equal", n_split, n_cof, n_folded);
+          += std::format("; valid case split: {} obligation(s) into {} cofactor(s), {} folded to equal, {} duplicate(s)", n_split, n_cof, n_folded, n_dup);
     }
   }
 
