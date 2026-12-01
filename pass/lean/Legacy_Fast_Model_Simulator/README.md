@@ -214,6 +214,13 @@ A clean audit prints `[propext]` and nothing else.  Treat `sorryAx` as a
 failure, and `ofReduceBool` as a declaration that the result rests on compiled
 code (`native_decide`) rather than on the kernel alone.
 
+The equivalence bridge of §3 (`emit_fast_bridge=true`) is such a result: the
+emitter proves its graph facts (`<base>_bridge_nodup`, `<base>_bridge_some`,
+`<base>_bridge_depord`, `<base>_phiTree_keys_sub`) by `native_decide`, so the
+bridge theorems print `Lean.ofReduceBool`. They rest on compiled code, outside
+the three-axiom policy (`propext`, `Classical.choice`, `Quot.sound`) of the rest
+of the library, and no build gates them with `#audit_axioms`.
+
 ```bash
 # append to a copy of the generated file, then elaborate that file
 #print axioms <Top>_Lgraph.<Top>_comb_cert_refines_cert

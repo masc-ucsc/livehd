@@ -117,7 +117,7 @@ trailing bytes after the digest line, and a digest mismatch.
   width, each memory word below `depth` by its unsigned value) give equal outputs and next
   states that agree again, on every input and clock vector. `trace_agree` extends it to every
   tick sequence.
-- `resume_exact_reached`: for every state a run from power-on reaches, a run from its saved and
+- `resume_exact_reached` (T5): for every state a run from power-on reaches, a run from its saved and
   restored checkpoint prints exactly the outputs the run itself prints, on every tick
   sequence. `resume_exact_from_ckpt` says the same for a run that started from a valid
   checkpoint, so a chain of resumes is exact too.
