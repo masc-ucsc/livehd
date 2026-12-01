@@ -1,0 +1,20 @@
+/*
+:name: fluid_raw_retry_read_order
+:type: error
+:tolg: 1
+:error: is read before
+:help: after the call
+*/
+// 3f-fluid L: a raw body that never writes `a.[retry]` reads the live retry,
+// which is the callee's once `a` is handed to a fluid call; a read before
+// the call cannot see it.
+fluid finc4(a:U8) -> (r:U8) { wrap r = a + 1 }
+
+pub fluid fluid_raw_retry_read_order::[fluidcheck=false](a:U8) -> (r:U8, h:Bool) {
+  h         = a.[retry]  // locate_error_here
+  h.[valid] = true
+  fluid s = finc4(a)
+  r         = s.r
+  r.[valid] = s.[valid]
+  s.[retry] = r.[retry]
+}

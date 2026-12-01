@@ -1,0 +1,44 @@
+/*
+:name: regarray_whole_copy_loop
+:type: simulation
+*/
+// CL2 (e): `mut d:[8]U8 = q` (a whole copy of a register array) seeding a
+// loop that rewrites every lane made `lhd sim` fail with "read of undefined
+// 'q'": the loop's carry seed named the memory instead of its packed
+// contents. The seed is now the packed copy.
+mod regarray_whole_copy_loop(x:U5, push:Bool, k:U3) -> (o:U8@[], ok:U8@[]) {
+  reg q:[8]U8 = 0
+  mut d:[8]U8 = q
+  for i in 0..<8 {
+    mut row = q[i]
+    if push {
+      row#[x#[0..<3]] = 1
+    }
+    d[i] = row
+  }
+  if push {
+    for i in 0..<8 {
+      q[i] = d[i]
+    }
+  }
+  o  = q[x#[0..<3]]
+  ok = q[k]
+}
+
+test regarray_whole_copy_loop.golden {
+  mut dut = regarray_whole_copy_loop
+  mut g   = 0
+  tick 20 {
+    const x    = (clock * 5 + 1) & 31
+    const push = (clock & 3) != 2
+    dut.x    = x
+    dut.push = push
+    dut.k    = (clock * 3) & 7
+    if push {
+      g = g | ((1 << (x & 7)) * 0x0101_0101_0101_0101)
+    }
+    step
+    assert(dut.ok == ((g >> (8 * ((clock * 3) & 7))) & 255), "every row gets the bit")
+    assert(dut.o == ((g >> (8 * (x & 7))) & 255))
+  }
+}

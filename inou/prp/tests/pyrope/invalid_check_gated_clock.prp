@@ -1,0 +1,17 @@
+/*
+:name: invalid_check_gated_clock
+:type: compile
+:expect_instances: *=0
+*/
+// 3f-fluid C (R2): a register on a gated clock (`Clock(clock_pin=…,
+// enable=en)`) takes no edge while en is low, which is exactly when `v` is
+// invalid, so its write is always valid when it takes effect: no residual
+// check (zero instances).
+pub mod invalid_check_gated_clock::[timecheck=false](clk:Clock, rst:Reset, en:Bool, a:U8) -> (q:U8@[1]) {
+  const gclk = Clock(clock_pin=clk, enable=en)
+  reg r:U8:[clock_pin=gclk, reset_pin=rst] = 0
+  mut v:U8 = nil
+  if en { v = a }
+  r = v
+  q = r
+}

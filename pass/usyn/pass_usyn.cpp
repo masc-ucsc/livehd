@@ -507,6 +507,12 @@ bool mapped_better(const livehd::synth::Mapped_cost& candidate, const livehd::sy
   const auto area = compare(candidate.area, incumbent.area);
   return area ? area < 0 : compare(candidate.maximum_region_delay, incumbent.maximum_region_delay) < 0;
 }
+// The host-wide budget's note (who else holds it), as a "; ..." suffix.
+std::string shared_budget_suffix() {
+  const auto note = livehd::cost::host_budget_note();
+  return note.empty() ? std::string{} : "; " + note;
+}
+
 // An allocation failed under the process memory backstop (lhd_main arms
 // RLIMIT_AS at this budget). The failing frame has unwound and released what
 // it held.
@@ -517,8 +523,9 @@ bool mapped_better(const livehd::synth::Mapped_cost& candidate, const livehd::sy
            livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_memory),
            budget == 0 ? std::string{"the host's memory (no process memory budget could be computed)"}
                        : std::format("the process RAM ceiling of {} MiB (lhd.ram_max_mb, auto = 80% of physical RAM; "
-                                     "also the RLIMIT_AS backstop)",
-                                     budget >> 20))
+                                     "also the RLIMIT_AS backstop){}",
+                                     budget >> 20,
+                                     shared_budget_suffix()))
       .hint("color into smaller regions and synthesize those, or synthesize on a host with more memory")
       .fatal();
 }
@@ -945,7 +952,10 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   resources.entry_bytes         = livehd::cost::process_footprint_bytes();
   resources.process_limit_bytes = livehd::cost::configured_budget_bytes();
   usyn::Budget work{options.work};
-  work.admission             = [&] { return resources.admit(elapsed(), livehd::cost::process_footprint_bytes()); };
+  work.admission             = [&] {
+    resources.process_limit_bytes = livehd::cost::configured_budget_bytes();  // host-wide: shrinks as other lhd grow
+    return resources.admit(elapsed(), livehd::cost::process_footprint_bytes());
+  };
   // One Liberty content snapshot prices native cells. cost_mode ranks logical
   // choices with it; the domino profile prices CMOS cones with it.
   const auto read_cost_model = [&](usyn::Budget& budget) -> std::optional<std::pair<usyn::Native_cost_model, std::string>> {

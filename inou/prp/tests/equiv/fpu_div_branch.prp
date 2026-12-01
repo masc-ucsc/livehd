@@ -1,0 +1,14 @@
+/*
+:name: fpu_div_branch
+:type: equiv
+*/
+// Owner ruling R-A (2026-11-29), cross-checked against hand-written fluid RTL:
+// the operand fork of the MASC FPU divider (mascrtl code/fpu/rtl/fp_div64.v,
+// `retry_div = (prop_retry_out && special_select) || (sel_retry_out &&
+// ~special_select)`). A token goes to the special-case path or to the divider
+// selector; the input's retry is the retry of the branch it takes, and it never
+// depends on the input's own valid (the hand-written equation does not either:
+// an exact match). Bit 8 of the operand is `special_select`.
+pub fluid fpu_div_branch(a:U9) -> (prop:U8, sel:U8) {
+  if a#[8] != 0 { prop = a#[0..<8] } else { sel = a#[0..<8] }
+}

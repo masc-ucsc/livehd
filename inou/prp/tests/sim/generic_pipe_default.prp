@@ -1,0 +1,26 @@
+/*
+:name: generic_pipe_default
+:type: simulation
+*/
+// 3f-fluid P: a pipe whose depth is a generic is a pipe of that depth also
+// when the call takes the default bind (`p(a)`, two cycles): it was spliced
+// as a comb, so `o = p(a)` landed at cycle 0. The explicit bind `p<N=3>`
+// lands three cycles later.
+pipe[N] p<N=2>(a:U8) -> (o:U8) { o = a }
+
+pub mod generic_pipe_default(a:U8) -> (o2:U8@[2], o3:U8@[3]) {
+  o2 = p(a)
+  o3 = p<N=3>(a)
+}
+
+test generic_pipe_default.latency {
+  mut dut = generic_pipe_default
+  tick 12 {
+    dut.a     = clock + 10
+    step
+    if clock >= 4 {  // after the step clock is the next cycle (the same checks pass on literal pipe[2]/pipe[3])
+      assert(dut.o2 == clock + 10 - 1, "the default bind lands two cycles later")
+      assert(dut.o3 == clock + 10 - 2, "the explicit bind lands three cycles later")
+    }
+  }
+}

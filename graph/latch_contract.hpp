@@ -521,6 +521,11 @@ struct Clock_input_ports {
   std::map<uint32_t, std::vector<Reset_expr>> resets;
   bool                                        complete        = true;
   bool                                        resets_complete = true;
+  // 3f-fluid D: the Or-terms (over the declared input ports) that are a
+  // CLEAR rather than a reset: the cone of every `__clear_sync…` marker
+  // upass.tolg routes a unit's clear through, plus the children's clear terms
+  // mapped through their bindings. Sorted, deduplicated.
+  std::vector<Reset_expr> clear_terms;
 };
 
 struct Clock_port_cache {

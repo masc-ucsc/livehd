@@ -136,6 +136,7 @@ cc_library(
         ":file_utils",
         ":option_text",
         ":serialization_hdrs",
+        "//pass/cost:host_mem",  # Job_manager admits within the host-wide lhd.ram_max_mb allowance
         "@hhds//hhds:core",  # diag Span/excerpts ride the hhds source locator
         "@hlop//hlop:hlop",
         "@abseil-cpp//absl/container:btree",

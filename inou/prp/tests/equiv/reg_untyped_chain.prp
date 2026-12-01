@@ -1,0 +1,17 @@
+/*
+:name: reg_untyped_chain
+:type: equiv
+*/
+// An untyped register copied from another untyped register read before its
+// write (`c = r1`, then `r1 = a`, `r2 = c`) takes the width of the value it
+// holds. upass.tolg lowered the copy while `r1` still had its provisional 1-bit
+// width, so `r2` was silently truncated to 1 bit (3f-fluid F semantic cleanup:
+// a fluid stage[N] chains its fluid flops this way).
+pub mod reg_untyped_chain(a:U8) -> (o:U8@[]) {
+  reg r1 = 0
+  reg r2 = 0
+  const c = r1
+  r1 = a
+  r2 = c
+  o = r2
+}

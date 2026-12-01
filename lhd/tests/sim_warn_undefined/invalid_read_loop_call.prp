@@ -1,0 +1,25 @@
+// 3f-fluid VP: a rolled loop body is a caller too. The nil handed to the
+// non-inlined comb crosses into it, the comb's result carries it back into the
+// carried `acc`, whose valid rides beside it around the loop and out of it:
+// the top-level output catches the invalid lane at cycle 3.
+comb pass1(x:U8) -> (y:U8) {
+  y = x
+}
+pub mod invalid_read_loop_call(go:U4, x:U8) -> (q:U8@[0]) {
+  mut acc:U8 = 0
+  for i in 0..<4 {
+    mut w:U8 = nil
+    if go#[i] == 1 { w = x }
+    wrap acc = acc + pass1(w).y
+  }
+  q = acc
+}
+test invalid_read_loop_call.lane_drops {
+  mut d = invalid_read_loop_call
+  tick 6 {
+    d.go = 15
+    if clock == 3 { d.go = 7 }
+    d.x = 5
+    step
+  }
+}

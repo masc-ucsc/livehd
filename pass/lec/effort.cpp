@@ -471,9 +471,9 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
       std::vector<cvc5::Term> all(base);
       all.push_back(bad);
       cvc5::Solver simp(tm_);
-      auto         t = simp.simplify(tm_.mkTerm(cvc5::Kind::AND, all).substitute(sub.from, sub.to));
+      auto         t = simp.simplify(substitute_all(tm_, tm_.mkTerm(cvc5::Kind::AND, all), sub.from, sub.to));
       if (!t.isBooleanValue() && !sub.read_from.empty()) {
-        t = simp.simplify(t.substitute(sub.read_from, sub.read_to));
+        t = simp.simplify(substitute_all(tm_, t, sub.read_from, sub.read_to));
       }
       return t.isBooleanValue() && t.getBooleanValue();
     }

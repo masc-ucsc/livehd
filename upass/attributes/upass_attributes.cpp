@@ -444,9 +444,19 @@ void uPass_attributes::process_attr_set() {
       || attr_name.starts_with("synth.")) {
     return;
   }
+  // 3f-fluid E: `x.[retry] = c` is a runtime handshake write tolg binds to a
+  // fluid port or call (and checks: fluid-retry-twice), not a value fact.
+  if (attr_name == "retry") {
+    return;
+  }
 
   // Phase 2 side-state writes — keep these BEFORE dispatch so handlers can
   // see the updated maps.
+  if (!target.empty() && attr_name == "valid") {
+    const auto plain = std::string_view{target}.substr(0, std::string_view{target}.find("___ssa_"));
+    valid_written_.emplace(plain);
+    valid_written_.emplace(Bundle::get_first_level(plain));
+  }
   if (!target.empty() && !attr_name.empty()) {
     if (attr_name == "type") {
       Decl_kind kind = Decl_kind::unknown;

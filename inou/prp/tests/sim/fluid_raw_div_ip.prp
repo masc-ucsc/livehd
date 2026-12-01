@@ -1,0 +1,101 @@
+/*
+:name: fluid_raw_div_ip
+:type: simulation
+*/
+// 3f-fluid L (decision Q11): a raw fluid block. `fluidcheck=false` keeps the
+// fluid ports of `div_ip` (its caller binds it with `fluid` and sees an
+// ordinary valid/retry handshake) and makes the body raw: nothing is inferred,
+// it instantiates a `mod` (a multi-cycle divider with its own start/ready and
+// done/pop protocol), and drives `req.[retry]` and `resp.[valid]` itself.
+// The body is the reference example (06d-fluid "Raw fluid blocks") as written.
+// The testbench drives random valid and retry; the scoreboard in the mod checks
+// that every accepted request comes back once, in order, with its quotient.
+type DivReq  = (a:U8, b:U8)
+type DivResp = (q:U8, tag:U8)
+
+// A divider with a plain mod protocol: takes `a, b` when `start and ready`,
+// subtracts one `b` per cycle, then holds `q` (and the sequence number of
+// the operation, `tag`) with `done` until `pop`.
+mod ext_div(start:Bool, a:U8, b:U8, pop:Bool) -> (ready:Bool@[0], done:Bool@[0], q:U8@[0], tag:U8@[0]) {
+  reg busy:Bool = false
+  reg fin:Bool  = false
+  reg rem:U8    = 0
+  reg dvs:U8    = 1
+  reg quo:U8    = 0
+  reg seq:U8    = 0
+  reg otag:U8   = 0
+
+  ready = not busy and not fin
+  done  = fin
+  q     = quo
+  tag   = otag
+
+  if fin {
+    if pop { fin = false }
+  } elif busy {
+    if rem >= dvs {
+      wrap rem = rem - dvs
+      wrap quo += 1
+    } else {
+      busy = false
+      fin  = true
+    }
+  } elif start {
+    busy = true
+    rem  = a
+    dvs  = b
+    quo  = 0
+    otag = seq
+    wrap seq += 1
+  }
+}
+
+fluid div_ip::[fluidcheck=false](req:DivReq) -> (resp:DivResp) {
+  const m = ext_div(start=req.[valid], a=req.a, b=req.b, pop=!resp.[retry])   // any mod
+
+  req.[retry]  = !m.ready
+  resp         = (q=m.q, tag=m.tag)
+  resp.[valid] = m.done
+}
+
+// Request n divides a = b*(q+1) - 1 by b = (n & 7) + 1, so q = n & 15.
+pub mod fluid_raw_div_ip(have:Bool, busy:Bool) -> (errors:U8@[0], sent:U16@[0], got:U16@[0]) {
+  reg nerr:U8   = 0
+  reg nsent:U16 = 0
+  reg ngot:U16  = 0
+
+  const n    = nsent#[0..=7]
+  const qx   = n#[0..=3]
+  const bx   = n#[0..=2] + 1
+  fluid mut x:DivReq = nil
+  if have { x = (a=bx * (qx + 1) - 1, b=bx) }
+  fluid s = div_ip(x)
+  s.[retry] = busy             // back pressure from the consumer
+
+  if have and not x.[retry] {  // taken: present the next request
+    wrap nsent += 1
+  }
+  if s.[fire] {
+    if s.resp.tag != ngot#[0..=7]           { wrap nerr += 1 }
+    if s.resp.q   != s.resp.tag#[0..=3]     { wrap nerr += 1 }
+    wrap ngot += 1
+  }
+  errors = nerr
+  sent   = nsent
+  got    = ngot
+}
+
+test fluid_raw_div_ip.scoreboard {
+  mut dut = fluid_raw_div_ip
+  mut rnd:U32 = 0x1234_5678
+  tick 600 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock == 0
+    dut.have  = rnd#[3] == 1
+    dut.busy  = rnd#[9] == 1 and rnd#[11] == 1
+    step
+  }
+  assert(dut.errors == 0, "every accepted request comes back once, in order, with its quotient")
+  assert(dut.got > 25, "tokens flow under random valid and retry")
+  assert(dut.sent == dut.got or dut.sent == dut.got + 1, "no token lost or duplicated")
+}

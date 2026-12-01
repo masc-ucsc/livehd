@@ -44,6 +44,8 @@ CODE_FORK  = ['Futamura_Projection_Scripts/proto_probe.lean',
               'LeanSemanticPrimitives/Projection/Proto/InterpreterVariant.lean',
               'LeanSemanticPrimitives/Projection/Proto/PartialEvaluatorFast.lean']
 CODE_TOTAL = ['Futamura_Projection_Scripts/total_probe.lean',
+              'LeanSemanticPrimitives/Projection/RunnerSupport.lean',
+              'LeanSemanticPrimitives/Projection/RewriteTotal.lean',
               'LeanSemanticPrimitives/Projection/Proto/RunnerSupport.lean',
               'LeanSemanticPrimitives/Projection/Proto/VariantExec.lean',
               'LeanSemanticPrimitives/Projection/Proto/VariantAdequacy.lean',
@@ -453,7 +455,7 @@ def cmd_selftest(_a):
     tmp = tempfile.mkdtemp(prefix='recordtest-', dir=scratch)
     try:
         cert = os.path.join(tmp, 'f.dcert')
-        open(cert, 'w').write('DCERT1\n0\n0\n0\n0\n0\n')
+        open(cert, 'w').write('DCERT4\n0\n0\n0\n0\n0\n1\n5 clock\n')
         manifest = os.path.join(tmp, 'out.jsonl')
 
         def run(logtext, runner, capture=None):

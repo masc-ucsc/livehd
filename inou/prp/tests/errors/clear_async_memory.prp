@@ -1,0 +1,14 @@
+/*
+:name: clear_async_memory
+:type: error
+:tolg: 1
+:error: has an asynchronous reset, which can not also take the synchronous clear
+:help: clear_pin=false
+*/
+// 3f-fluid D (decision Q3): a clear is synchronous; the one whole-array reset
+// of an `async=true` memory can not carry it.
+pub mod clear_async_memory(flush:Clear, we:Bool, wa:U2, d:U8, ra:U2) -> (q:U8@[0]) {
+  reg m:[4]U8:[async=true] = 0  // locate_error_here
+  q = m[ra]
+  if we { m[wa] = d }
+}

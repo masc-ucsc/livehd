@@ -1,0 +1,34 @@
+/*
+:name: fluid_raw_fluid_mut
+:type: simulation
+*/
+// 3f-fluid L (review fix): a raw fluid body follows the mod rules, so a
+// `fluid mut` assigned under a condition is a fluid call argument whose valid
+// is that path condition (before the fix: fluid-call-arg). The body takes its
+// input into q only while the callee's input is not retried.
+fluid finc2(a:U8) -> (r:U8) { wrap r = a + 1 }
+
+pub fluid fluid_raw_fluid_mut::[fluidcheck=false](a:U8) -> (r:U8) {
+  fluid mut q:U8 = nil
+  if a.[valid] { q = a }
+  fluid s = finc2(q)
+  a.[retry] = q.[retry]
+  r         = s.r
+  r.[valid] = s.[valid]
+  s.[retry] = r.[retry]
+}
+
+test fluid_raw_fluid_mut.pass {
+  mut dut = fluid_raw_fluid_mut
+  tick 16 {
+    const v  = clock#[0] == 1 or clock#[2] == 1
+    const rr = clock#[1] == 1 and clock#[3] == 1
+    dut.a       = clock + 3
+    dut.a_valid = v
+    dut.r_retry = rr
+    step
+    assert(dut.r_valid == v, "q is valid when a is")
+    assert(dut.a_retry == rr, "back pressure goes through q")
+    assert(dut.r_valid implies dut.r == clock + 4, "payload")
+  }
+}

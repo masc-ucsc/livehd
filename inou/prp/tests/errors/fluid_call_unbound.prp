@@ -1,0 +1,24 @@
+/*
+:name: fluid_call_unbound
+:type: error
+:tolg: 1
+:error: is not bound with .fluid.
+:help: bind it
+*/
+// 3f-fluid E (decision Q10): a fluid call result is bound with `fluid`. A
+// `const` binding (or an inline call) would drop the callee's handshake: the
+// stage would present its output while the callee still holds the request.
+fluid slowinc(req:U8) -> (resp:U9) {
+  reg op:U8 = nil
+  if op.[valid] {
+    resp = op + 1
+    op   = nil
+  } else {
+    op = req
+  }
+}
+
+pub fluid fluid_call_unbound(a:U8) -> (r:U9) {
+  const p = slowinc(a)  // locate_error_here
+  r = p
+}

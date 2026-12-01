@@ -1,0 +1,32 @@
+/*
+:name: clear_flood_incr
+:type: equiv
+:pyrope_top: incr
+:verilog_top: incr
+:equiv_lec_grep_not: only in (impl|ref)
+*/
+// 3f-fluid D (decision Q2): the clear_flood design checked at `incr`. The
+// caller's clear floods down to every stateful callee, but `incr` holds no
+// state, so its port list is exactly what it declares (no minted `clear`); the
+// grep pin fails on an extra port LEC would otherwise only note.
+mod leaf(en:Bool) -> (q:U4@[0]) {
+  reg c:U4 = 1
+  if en { wrap c += 1 }
+  q = c
+}
+mod mid(en:Bool) -> (q:U4@[0]) {
+  q = leaf(en=en)
+}
+mod incr(a:U4) -> (q:U5@[0]) {
+  q = a + 1
+}
+mod own(en:Bool) -> (q:U6@[0]) {
+  reg c:U6 = 2
+  if en { wrap c += 1 }
+  q = c
+}
+pub mod clear_flood(clr:Clear, kill:Bool, en:Bool) -> (a:U4@[0], b:U5@[0], g:U6@[0]) {
+  a = mid(en=en)
+  b = incr(a=a)
+  g = own(en=en, clear=kill)
+}

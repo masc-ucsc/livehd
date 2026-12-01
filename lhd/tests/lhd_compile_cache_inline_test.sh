@@ -30,8 +30,8 @@ fail() {
 }
 
 cat > "$W/src/sreg.prp" <<'EOF'
-pub mod sreg::[timecheck=false](`clock`:Clock, `reset`:U1, d:U64) -> (q:U64@[]) {
-  reg r:U64:[initial=0, reset_pin=`reset`, async=false]
+pub mod sreg::[timecheck=false](clock:Clock, reset:U1, d:U64) -> (q:U64@[]) {
+  reg r:U64:[initial=0, reset_pin=reset, async=false] = nil
   q = r
   r = d
 }
@@ -63,13 +63,13 @@ cat > "$W/src/ptop.prp" <<'EOF'
 const sreg = import("sreg.sreg")
 const immg = import("immg.immg")
 const alu  = import("alu.alu")
-pub mod ptop::[timecheck=false](`clock`:Clock, `reset`:U1, x:U64) -> (y:U64@[]) {
+pub mod ptop::[timecheck=false](clock:Clock, reset:U1, x:U64) -> (y:U64@[]) {
   wire _s_q:U64 = nil
   wire _alu_o:U64 = nil
   mut i = immg::[name=i](io_instruction = _s_q)
   mut a = alu::[name=a](a = i, b = x)
   _alu_o = a
-  mut s = sreg::[name=s](`clock` = `clock`, `reset` = `reset`, d = _alu_o)
+  mut s = sreg::[name=s](clock = clock, reset = reset, d = _alu_o)
   _s_q = s
   y = _alu_o
 }

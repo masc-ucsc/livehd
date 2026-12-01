@@ -99,6 +99,11 @@ public:
   [[nodiscard]] Value input(size_t index) const;
   [[nodiscard]] Value constant(uint32_t width, uint64_t value, bool unsign = true);
   [[nodiscard]] Value constant_words(uint32_t width, const std::vector<uint64_t>& words, bool unsign = true);
+  // Like `constant` / `constant_words`, for a constant that differs across
+  // structurally identical kernel instances: kept symbolic until `write_kernel_group`
+  // binds each instance's value (or folds invariant columns back to constants).
+  [[nodiscard]] Value bind_constant(uint32_t width, uint64_t value, bool unsign = true);
+  [[nodiscard]] Value bind_constant_words(uint32_t width, const std::vector<uint64_t>& words, bool unsign = true);
   [[nodiscard]] Value resize(Value value, uint32_t result_width, bool result_unsign);
   // Most-significant lane first; adjacent slices of one value stay a wide slice.
   [[nodiscard]] Value concat(const std::vector<Value>& lanes);
@@ -126,10 +131,10 @@ public:
   [[nodiscard]] Value  lane_buffer_load(size_t buffer, uint32_t result_width, bool result_unsign);
   [[nodiscard]] Value  lane_buffer_extract(size_t buffer, Value count, uint32_t len, uint32_t result_width, bool result_unsign);
   bool                 lane_buffer_insert(size_t buffer, Value count, uint32_t len, Value value);
-  [[nodiscard]] Value mux(Value select, Value when_false, Value when_true, uint32_t result_width, bool result_unsign);
-  [[nodiscard]] Value hotmux(const std::vector<Value>& inputs, uint32_t result_width, bool result_unsign);
-  [[nodiscard]] Value indexed_mux(Value select, const std::vector<Value>& arms, uint32_t result_width, bool result_unsign);
-  [[nodiscard]] Value lut(Value table, Value address, uint32_t result_width, bool result_unsign);
+  [[nodiscard]] Value  mux(Value select, Value when_false, Value when_true, uint32_t result_width, bool result_unsign);
+  [[nodiscard]] Value  hotmux(const std::vector<Value>& inputs, uint32_t result_width, bool result_unsign);
+  [[nodiscard]] Value  indexed_mux(Value select, const std::vector<Value>& arms, uint32_t result_width, bool result_unsign);
+  [[nodiscard]] Value  lut(Value table, Value address, uint32_t result_width, bool result_unsign);
   // Resource indices address a caller-owned array of data pointers, never
   // functions. Memory layout is the shared packed simulator ABI.
   struct Memory {
@@ -158,20 +163,20 @@ public:
     // enabled write or a read outside [0, size)), or no_site.
     size_t   warn_site          = no_site;
   };
-  static constexpr size_t no_site = ~size_t{0};
+  static constexpr size_t     no_site = ~size_t{0};
   // A clockless (type=2) array as a kernel-local std::array: entries are
   // stored at their natural width (8/16/32/64 bits, wider ones in whole
   // 64-bit words), so an array of 8/16/32/64-bit entries has exactly the
   // layout of its packed value. It holds no state: a read sequence seeds it
   // with the cycle's base contents, applies the writes that precede the read
   // in program order, and loads.
-  [[nodiscard]] size_t    array_create(uint32_t bits, uint64_t size);
-  bool                    array_seed(size_t array, Value base);
+  [[nodiscard]] size_t        array_create(uint32_t bits, uint64_t size);
+  bool                        array_seed(size_t array, Value base);
   // The same array living IN the state allocation (state ABI only), at word `word`, in its natural
   // layout (array_state_words 64-bit words): reads and writes go straight to the state, so there is
   // no seed and no publish. A write lands at once, program order decides what later reads see.
   [[nodiscard]] static size_t array_state_words(uint32_t bits, uint64_t size);
-  [[nodiscard]] size_t    array_create_in_state(uint32_t bits, uint64_t size, size_t word);
+  [[nodiscard]] size_t        array_create_in_state(uint32_t bits, uint64_t size, size_t word);
   // Zero every entry when `condition` is non-zero.
   // `dirty`: masks ORed in whenever the array is cleared.
   bool                        array_clear_if(size_t array, Value condition, const std::vector<Dirty_mask>& dirty = {});
@@ -181,38 +186,38 @@ public:
   // The same reload from a CONSTANT image already in the array's state layout (array_state_image): one
   // private constant table and a memcpy, linear in the array (array_load_if of a wide constant shifts it
   // once per entry). The array must live in the state (array_create_in_state).
-  bool array_load_words_if(size_t array, Value condition, const std::vector<uint64_t>& words,
-                           const std::vector<Dirty_mask>& dirty = {});
+  bool                        array_load_words_if(size_t array, Value condition, const std::vector<uint64_t>& words,
+                                                  const std::vector<Dirty_mask>& dirty = {});
   // `packed` (size*bits bits, entry 0 low, little-endian words) laid out as array_create_in_state stores
   // an array of `size` entries of `bits` bits: array_state_words(bits, size) words.
   [[nodiscard]] static std::vector<uint64_t> array_state_image(uint32_t bits, uint64_t size, const std::vector<uint64_t>& packed);
   // `values[i]` is replaced by `overrides[i]` while `condition` is non-zero, as ONE branch the optimizer is
   // told is unlikely (a reset) with a phi per value: the hot path pays a compare, not a select per register.
-  bool                    unlikely_override(Value condition, const std::vector<Value>& values, const std::vector<Value>& overrides,
-                                            std::vector<Value>& results);
+  bool                unlikely_override(Value condition, const std::vector<Value>& values, const std::vector<Value>& overrides,
+                                        std::vector<Value>& results);
   // State ABI: while `condition` is non-zero, store each value into its state word(s), on a branch the
   // optimizer is told is unlikely (a reset). The stores happen where this is called, so a state copy
   // made before it (copy_state) is overwritten and nothing is paid when the condition is clear.
   // `dirty`: masks ORed in whenever the condition holds (no compare: a reset is rare).
-  bool                        state_store_if(Value condition, const std::vector<std::pair<size_t, Value>>& stores,
-                                             const std::vector<Dirty_mask>& dirty = {});
+  bool                state_store_if(Value condition, const std::vector<std::pair<size_t, Value>>& stores,
+                                     const std::vector<Dirty_mask>& dirty = {});
   // `dirty` (an array in the state only): masks ORed in when the write changes the entry.
-  bool array_write(size_t array, Value enable, Value address, Value data, const std::vector<Dirty_mask>& dirty = {});
-  [[nodiscard]] Value     array_read(size_t array, Value address, uint32_t result_width, bool result_unsign);
-  [[nodiscard]] Value     array_read_all(size_t array, uint32_t result_width, bool result_unsign);
-  void                    bind_memory(std::string_view symbol, const Memory& memory);
-  [[nodiscard]] Value     memory_read(std::string_view symbol, Value address, uint32_t result_width, bool result_unsign);
-  [[nodiscard]] Value     memory_read_all(std::string_view symbol, uint32_t result_width, bool result_unsign);
-  bool                    memory_apply(std::string_view symbol, Value data);
-  bool                    memory_clear(std::string_view symbol);
-  bool                    memory_stage_whole(std::string_view symbol, Value enable, Value force, Value data);
-  bool                    memory_stage_write(std::string_view symbol, Value enable, Value address, Value data);
+  bool                array_write(size_t array, Value enable, Value address, Value data, const std::vector<Dirty_mask>& dirty = {});
+  [[nodiscard]] Value array_read(size_t array, Value address, uint32_t result_width, bool result_unsign);
+  [[nodiscard]] Value array_read_all(size_t array, uint32_t result_width, bool result_unsign);
+  void                bind_memory(std::string_view symbol, const Memory& memory);
+  [[nodiscard]] Value memory_read(std::string_view symbol, Value address, uint32_t result_width, bool result_unsign);
+  [[nodiscard]] Value memory_read_all(std::string_view symbol, uint32_t result_width, bool result_unsign);
+  bool                memory_apply(std::string_view symbol, Value data);
+  bool                memory_clear(std::string_view symbol);
+  bool                memory_stage_whole(std::string_view symbol, Value enable, Value force, Value data);
+  bool                memory_stage_write(std::string_view symbol, Value enable, Value address, Value data);
   // Phase-barrier entry writes, emitted into a native commit object.
-  bool                    memory_commit(std::string_view symbol);
+  bool                memory_commit(std::string_view symbol);
   // sim.warn_undefined: on a cold branch taken when `condition` is non-zero,
   // set the `hit` flag of resource `site` (a __lhd_undef_site*); the caller
   // polls it after the call and reports the first hit of each site.
-  bool                    undefined_if(Value condition, size_t site);
+  bool                undefined_if(Value condition, size_t site);
 
   // Values cross the ABI as packed little-endian 64-bit words. `index` is the
   // logical output number; physical word offsets are derived from the exact
@@ -284,15 +289,23 @@ public:
   // register), store into `word`, and OR dirty masks when the value changes.
   // For a private little-endian spill, byte selects its aligned offset in both
   // words. A narrow spill owns the full 8, 16 or 32 bits of its storage lane.
+  // `immediate` (only without `dirty` masks): store right here instead of with every other output when the kernel
+  // is sealed, so the value is not kept live for the rest of the kernel. The caller guarantees that nothing later in
+  // the kernel reads the words or depends on the order of the stores.
   bool add_state_output(size_t word, size_t previous_word, Value value, const std::vector<Dirty_mask>& dirty, std::string& error,
-                        int byte = -1);
+                        int byte = -1, bool immediate = false);
   // The same store, performed only while `guard` is non-zero (`when_zero`: only while it is zero): a
   // register that keeps its value when its enable is off is not rewritten, and what only its new
   // value needs can sink under the test. Outputs of one guard share one branch, taken after every
   // unconditional output is stored. No dirty masks: the caller owns change tracking for these.
   // `dirty`: masks ORed in when the store changes the word (compared inside the guarded block).
+  // `immediate` (only without `dirty` masks): its own branch right here, as add_state_output.
   bool add_state_output_if(Value guard, bool when_zero, size_t word, Value value, std::string& error,
-                           const std::vector<Dirty_mask>& dirty = {});
+                           const std::vector<Dirty_mask>& dirty = {}, bool immediate = false);
+  // A register written in place whose next value is itself with one lane replaced (`r#[p..+len] = lane`): store the
+  // lane (under `guard`, when there is one), not the whole value. `width`: the register's bits. No dirty masks.
+  bool add_state_lane_if(Value guard, bool when_zero, size_t word, uint32_t width, Value position, uint32_t len, Value lane,
+                         std::string& error);
   // Phase-barrier copy. Source and destination spans must not overlap.
   // Commit a dense shadow bank to disjoint ranges of the instance frames.
   struct State_span {
@@ -406,11 +419,12 @@ public:
   bool write_object(std::string_view path, std::string& error, bool track_changed = true, std::string_view cache_path = {},
                     bool* reused = nullptr, bool dump_bitcode = false);
 
-  // Canonical state byte offsets, in order of first use. Equal bitcode is
-  // executable with any of its original bindings, including indexed memories.
+  // Canonical state byte offsets, dirty masks, and per-instance constants, in
+  // order of first use. Equal bitcode is executable with any of its original
+  // bindings, including indexed memories and instance-specific constants.
   struct Kernel_binding {
     std::string           name;
-    std::vector<uint64_t> byte_offsets, masks;
+    std::vector<uint64_t> byte_offsets, masks, constants;
   };
   bool        encode_kernel(std::string& bitcode, Kernel_binding& binding, std::string& error);
   static bool write_kernel_group(std::string_view bitcode, const std::vector<Kernel_binding>& instances, std::string_view path,

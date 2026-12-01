@@ -24,8 +24,8 @@ set -euo pipefail
 #            iverilog at every cycle.
 #   FP       admits the certificate, specializes and executes it and compares
 #            it with the reference itself (RESULT MEMROUTE OK), and its trace
-#            equals IR's under FP's own schedule (FP `edges:all` = cert_trace
-#            `edges:third`: every third cycle quiet; FP has no every-cycle mode).
+#            equals IR's under `edges:third` on both (every third cycle quiet;
+#            FP has no every-cycle schedule).
 #   D3       translation validation (d3_sweep.py, its default generator) passes
 #            every gate on every row's certificate, the proof included, and
 #            rejects a memory mutation.
@@ -66,11 +66,9 @@ command -v iverilog >/dev/null && command -v vvp >/dev/null || { echo "iverilog/
 rm -rf -- "$OUT"
 mkdir -p "$OUT"
 cd "$ROOT/formal/lean"
-LP=$(lake env printenv LEAN_PATH)
+source "$SCRIPT_DIR/oracle_lean.sh"   # LP: .olean-dev, then lake's path
+oracle_lean "$OUT" legacy d3
 EQ="$ROOT/inou/prp/tests/equiv"
-# the legacy bridge's lemmas are not in the package root
-lake build LeanSemanticPrimitives.Translation.WholeArrayBridge > "$OUT/lake.log" 2>&1 \
-  || { tail -5 "$OUT/lake.log"; echo "FAIL: lake build WholeArrayBridge"; exit 1; }
 
 ct() { # <dcert> <stim> <out> <cert_trace options...>
   local dc=$1 st=$2 o=$3; shift 3
@@ -242,7 +240,7 @@ for row in $ROWS; do
   LF=$(basename "$(ls "$L"/model/*_Lgraph.lean)"); top=${LF%_Lgraph.lean}
   cp "$L/model/$LF" "$L/lroot/$mod/"
   python3 -I "$ROOT/pass/lean/Legacy_Fast_Model_Simulator/scripts/make_legacy_sim.py" "$L/lroot/$mod/$LF" \
-    --cycles "$CYCLES" --stim --out "$L/lroot/$mod" --module-prefix "$mod" > "$L/gen.log" 2>&1 \
+    --trace --io "$IO" --out "$L/lroot/$mod" --module-prefix "$mod" > "$L/gen.log" 2>&1 \
     || { tail -3 "$L/gen.log"; echo "FAIL: $row make_legacy_sim"; exit 1; }
   (ulimit -s unlimited && LEAN_PATH="$LP:$L/olean" lean -R "$L/lroot" -o "$L/olean/$mod/${top}_Lgraph.olean" \
      "$L/lroot/$mod/$LF" > "$L/build.log" 2>&1) \
@@ -250,15 +248,16 @@ for row in $ROWS; do
   grep -q sorry "$L/build.log" && { echo "FAIL: $row sorry in the legacy model"; exit 1; }
   grep -q "theorem ${top}_next_refines_fast" "$L/lroot/$mod/$LF" \
     || { echo "FAIL: $row the bridge theorem for the next state was not emitted"; exit 1; }
-  (ulimit -s unlimited && LEAN_PATH="$LP:$L/olean" lean --run "$L/lroot/$mod/${top}_LegacySim.lean" "$R/stim.txt" \
-     > "$L/legacy.txt" 2> "$L/legacy.err") || { cat "$L/legacy.err"; echo "FAIL: $row legacy run"; exit 1; }
+  (ulimit -s unlimited && LEAN_PATH="$LP:$L/olean" lean --run "$L/lroot/$mod/${top}_LegacyTrace.lean" \
+     "$D" "$CYCLES" "$R/stim.txt" > "$L/legacy.txt" 2> "$L/legacy.err") \
+    || { cat "$L/legacy.err"; echo "FAIL: $row legacy run"; exit 1; }
   diff "$R/rtl.txt" "$L/legacy.txt" > "$L/diff.txt" \
     || { head -4 "$L/diff.txt"; echo "FAIL: $row legacy differs from the golden"; exit 1; }
   echo "ok: $row legacy (bridge proofs elaborated) equals iverilog at all $CYCLES cycles"
   # FP: admitted, specialized, executed and compared with its own reference
   fp() { # <dcert> <out prefix>
     (ulimit -s unlimited && LEAN_PATH="$LP" lean --tstack=1048576 --run Futamura_Projection_Scripts/dcert2_memroute.lean \
-       "$1" 20000 200 "$CYCLES" zero edges:all "stim:$R/stim.txt" outputs > "$2.log" 2> "$2.err") \
+       "$1" 20000 200 "$CYCLES" init:reset edges:third "stim:$R/stim.txt" outputs > "$2.log" 2> "$2.err") \
       || { tail -5 "$2.log"; cat "$2.err"; echo "FAIL: $row FP runner on $1"; exit 1; }
     grep -q 'RESULT: MEMROUTE OK' "$2.log" || { grep RESULT "$2.log"; echo "FAIL: $row FP did not run the memory"; exit 1; }
     grep '^STEP' "$2.log" > "$2.txt"

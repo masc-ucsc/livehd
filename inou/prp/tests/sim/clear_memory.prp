@@ -1,0 +1,45 @@
+/*
+:name: clear_memory
+:type: simulation
+*/
+// 3f-fluid D (R3): a register array with a reset value is cleared like it is
+// reset (every entry restored in one cycle through the whole-array reset);
+// `clear_pin=false` keeps one on reset only.
+mod mem(we:Bool, wa:U2, din:U8, ra:U2) -> (o:U8@[0], p:U8@[0]) {
+  reg m:[4]U8:[ordering="old"] = 7
+  reg n:[4]U8:[ordering="old", clear_pin=false] = 9
+  o = m[ra]
+  p = n[ra]
+  if we {
+    m[wa] = din
+    n[wa] = din
+  }
+}
+
+pub mod clear_memory(we:Bool, wa:U2, din:U8, ra:U2, flush:Clear) -> (o:U8@[0], p:U8@[0]) {
+  const u = mem(we=we, wa=wa, din=din, ra=ra)   // the declared Clear is auto-wired
+  o = u.o
+  p = u.p
+}
+
+test clear_memory.flush_restores {
+  mut d = clear_memory
+  tick 12 {
+    d.reset = clock == 0
+    d.we    = clock >= 1 and clock <= 4
+    d.wa    = clock - 1
+    d.din   = clock + 40
+    d.flush = clock == 6
+    d.ra    = clock % 4
+    step
+    const entry = clock % 4
+    if clock == 5 {
+      assert(d.o == entry + 41, "written entries hold before the clear")
+      assert(d.p == entry + 41, "the opted-out array holds them too")
+    }
+    if clock >= 6 {
+      assert(d.o == 7, "the clear restores every entry of the array")
+      assert(d.p == entry + 41, "clear_pin=false keeps the array on reset only")
+    }
+  }
+}

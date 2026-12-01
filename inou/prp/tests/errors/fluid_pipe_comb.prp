@@ -1,0 +1,16 @@
+/*
+:name: fluid_pipe_comb
+:type: error
+:tolg: 1
+:error: does not call a .pipe.
+:help: fluid stage
+*/
+// 3f-fluid G: a plain `stage[N]` in a fluid body calls a pipe; over a comb
+// call the valid was delayed N cycles but the value was not.
+comb add1(a:U8) -> (c:U9) { c = a + 1 }
+
+pub fluid fluid_pipe_comb(a:U8) -> (r:U9) {
+  stage[3] t = add1(a)  // locate_error_here
+  fluid stage[1] q = t
+  r = q
+}

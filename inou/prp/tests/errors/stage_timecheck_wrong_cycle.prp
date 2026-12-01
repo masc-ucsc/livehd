@@ -1,0 +1,19 @@
+/*
+:name: stage_timecheck_wrong_cycle
+:type: error
+:tolg: 1
+:error: .out. in .* lands at cycle\(s\) \(4,4\) but \(5,5\) is asserted
+*/
+// 3f-fluid finish round: `stage[1] out@[k] = …` (docs 06d "Relation to
+// pipe") checks the stage register's landing cycle. The front end declares the
+// register after the check and tolg builds its flop at the din store, so the
+// check waits for it (it reported "the value never materialized" before).
+// `out` lands at cycle 4, not 5.
+pipe[3] mul(a:U16, b:U16) -> (c:U32) { c = a * b }
+comb add(a:U32, b:U32) -> (s:U33) { s = a + b }
+pub mod stage_timecheck_wrong_cycle(a:U16, b:U16, cin:U32) -> (o:U33@[4]) {
+  stage[3] c = cin
+  stage[3] tmp = mul(a=a, b=b)
+  stage[1] out@[5] = add(a=tmp@[3], b=c@[3])
+  o = out
+}

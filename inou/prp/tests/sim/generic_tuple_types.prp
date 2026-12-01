@@ -1,0 +1,66 @@
+/*
+:name: generic_tuple_types
+:type: simulation
+*/
+// CL2 (g): tuples whose field widths name a generic, and generics bound to a
+// tuple type.
+//   * `reg r:(x:Unsigned(bits=W), y:U4)` written whole under an `if`: the
+//     specialized clone spells the typed tuple's SSA versions `i__w1`, which
+//     the tuple scalarizer did not map back to `i` (unsupported-whole-tuple).
+//   * `comb pass<T>(din:T)` with `T=Pair` and a tuple INPUT PORT as the
+//     actual: the port exists only as its leaves, and binding the bare name
+//     left an undriven `p` for tolg.
+type Pair = (x:U8, y:U4)
+
+mod hold<W>(a:Unsigned(bits=W), b:U4, en:Bool) -> (ox:Unsigned(bits=W)@[], oy:U4@[]) {
+  reg r:(x:Unsigned(bits=W), y:U4) = nil
+  const i:(x:Unsigned(bits=W), y:U4) = (x=a, y=b)
+  if en { r = i }
+  ox = if r.[valid] { r.x } else { 0 }
+  oy = if r.[valid] { r.y } else { 0 }
+}
+
+comb pass<T>(din:T) -> (q:T) {
+  q = din
+}
+
+pub mod generic_tuple_types(a:U8, b:U4, en:Bool, p:Pair) -> (hx:U8@[], hy:U4@[], h6:U6@[], px:U8@[], py:U4@[]) {
+  const h = hold<W=8>(a=a, b=b, en=en)
+  hx = h.ox
+  hy = h.oy
+  const g = hold<W=6>(a=a#[0..<6], b=b, en=en)
+  h6 = g.ox
+  const t = pass<T=Pair>(din=p)
+  px = t.q.x
+  py = t.q.y
+}
+
+test generic_tuple_types.values {
+  mut dut = generic_tuple_types
+  mut lx  = 0
+  mut ly  = 0
+  mut any = false
+  tick 12 {
+    const a  = (clock * 29 + 7) & 255
+    const b  = (clock * 3 + 1) & 15
+    const en = (clock % 3) != 1
+    dut.a   = a
+    dut.b   = b
+    dut.en  = en
+    dut.p.x = a ^ 0x5a
+    dut.p.y = b ^ 9
+    if en {
+      lx  = a
+      ly  = b
+      any = true
+    }
+    step
+    if any {
+      assert(dut.hx == lx)
+      assert(dut.hy == ly)
+      assert(dut.h6 == (lx & 63))
+    }
+    assert(dut.px == (a ^ 0x5a))
+    assert(dut.py == (b ^ 9))
+  }
+}

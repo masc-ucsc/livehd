@@ -23,7 +23,7 @@ const dut = import("lg:quadratic")
 test quadratic.exhaustive {
   mut acc = dut
   tick 65536 {
-    mut x:S16 = `clock` - 32768
+    mut x:S16 = clock - 32768
     acc.x = x
     step
     // The structural netlist declares plain (unsigned) ports, so y carries the

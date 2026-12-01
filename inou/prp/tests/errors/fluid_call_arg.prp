@@ -1,0 +1,15 @@
+/*
+:name: fluid_call_arg
+:type: error
+:error: must be a fluid variable or port, not an expression
+:help: bind the value to a .fluid mut.
+*/
+// 3f-fluid E: an expression as a fluid call argument.
+fluid finc(a:U8) -> (r:U9) {
+  r = a + 1
+}
+
+pub mod fluid_call_arg(x:U8) -> (o:U9@[0]) {
+  fluid s = finc(x + 1)  // locate_error_here
+  o = if s.[valid] { s } else { 0 }
+}

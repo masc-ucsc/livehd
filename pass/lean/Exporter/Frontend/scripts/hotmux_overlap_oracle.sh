@@ -17,10 +17,11 @@ set -euo pipefail
 # Compared step by step against iverilog on the ORIGINAL RTL:
 #   IR      cert_trace (interpretDesign), every clock firing
 #   VC      cert_trace route:vc (compileDesign)
-#   legacy  the legacy fast model (make_legacy_sim.py --stim), compiled with
-#           `lean -R` into this run's directory
-#   FP      dcert2_memroute `outputs`; FP's `edges:all` leaves every third step
-#           quiet, so it is compared with cert_trace `edges:third`
+#   legacy  the legacy fast model, compiled with `lean -R` into this run's
+#           directory, run by its trace driver (make_legacy_sim.py --trace
+#           --module-prefix) on the certificate
+#   FP      dcert2_memroute `outputs` under `edges:third` (every third step quiet;
+#           FP has no every-step schedule), compared with cert_trace `edges:third`
 # Two controls must DIFFER from the IR trace, which shows that the stimulus
 # really overlaps the controls and that the comparison tells the answers apart:
 #   rtl_or      the RTL with the arms ORed together (the blaster's answer)
@@ -124,7 +125,8 @@ grep -q 'x' "$OUT/rtl.txt" && { grep -m3 'x' "$OUT/rtl.txt"; echo "FAIL: the RTL
 [[ $(wc -l < "$OUT/rtl.txt") -eq $CYCLES ]] || { echo "FAIL: the RTL run did not produce $CYCLES steps"; exit 1; }
 
 cd "$ROOT/formal/lean"
-LP=$(lake env printenv LEAN_PATH)
+source "$SCRIPT_DIR/oracle_lean.sh"   # LP: .olean-dev, then lake's path
+oracle_lean "$OUT" legacy
 ct() { # <out> <options...>
   local o=$1; shift
   (ulimit -s unlimited && LEAN_PATH="$LP" lean --tstack=1048576 --run Futamura_Projection_Scripts/cert_trace.lean \
@@ -145,20 +147,21 @@ LR="$OUT/lroot"; OL="$OUT/olean"
 mkdir -p "$LR/LegacyHot" "$OL/LegacyHot"
 cp "$OUT/legacy/hot_overlap_Lgraph.lean" "$LR/LegacyHot/"
 python3 -I "$ROOT/pass/lean/Legacy_Fast_Model_Simulator/scripts/make_legacy_sim.py" "$LR/LegacyHot/hot_overlap_Lgraph.lean" \
-  --cycles "$CYCLES" --stim --out "$LR/LegacyHot" --module-prefix LegacyHot > "$OUT/legacy_gen.log" 2>&1 \
+  --trace --io "$OUT/vc/hot_overlap_io.json" --out "$LR/LegacyHot" --module-prefix LegacyHot > "$OUT/legacy_gen.log" 2>&1 \
   || { tail -3 "$OUT/legacy_gen.log"; echo "FAIL: make_legacy_sim"; exit 1; }
 (ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean -R "$LR" -o "$OL/LegacyHot/hot_overlap_Lgraph.olean" \
    "$LR/LegacyHot/hot_overlap_Lgraph.lean" > "$OUT/legacy_build.log" 2>&1) \
   || { grep -m5 error "$OUT/legacy_build.log"; echo "FAIL: legacy elaboration (bridge proofs)"; exit 1; }
 grep -q sorry "$OUT/legacy_build.log" && { echo "FAIL: sorry in the legacy proofs"; exit 1; }
-(ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean --run "$LR/LegacyHot/hot_overlap_LegacySim.lean" "$OUT/stim.txt" \
-   > "$OUT/legacy.txt" 2> "$OUT/legacy.err") || { cat "$OUT/legacy.err"; echo "FAIL: legacy run"; exit 1; }
+(ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean --run "$LR/LegacyHot/hot_overlap_LegacyTrace.lean" \
+   "$OUT/vc/hot_overlap.dcert" "$CYCLES" "$OUT/stim.txt" > "$OUT/legacy.txt" 2> "$OUT/legacy.err") \
+  || { cat "$OUT/legacy.err"; echo "FAIL: legacy run"; exit 1; }
 same rtl legacy "legacy == RTL"
 
-# FP: its `edges:all` is cert_trace's `edges:third`
+# FP: `edges:third`, the schedule both drivers name so
 ct ir_third edges:third
 (ulimit -s unlimited && LEAN_PATH="$LP" lean --tstack=1048576 --run Futamura_Projection_Scripts/dcert2_memroute.lean \
-   "$OUT/vc/hot_overlap.dcert" 20000 200 "$CYCLES" zero edges:all "stim:$OUT/stim.txt" outputs nocompare \
+   "$OUT/vc/hot_overlap.dcert" 20000 200 "$CYCLES" init:reset edges:third "stim:$OUT/stim.txt" outputs nocompare \
    > "$OUT/fp.log" 2> "$OUT/fp.err") || { tail -3 "$OUT/fp.log"; cat "$OUT/fp.err"; echo "FAIL: FP runner"; exit 1; }
 grep '^STEP' "$OUT/fp.log" > "$OUT/fp.txt"
 same ir_third fp "FP == IR with every third step quiet"

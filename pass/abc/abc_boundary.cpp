@@ -1862,7 +1862,11 @@ synth::Ware_score Abc_backend::score(hhds::GraphLibrary& outlib, std::string_vie
   const uint64_t memory_entry  = cost::process_footprint_bytes();
   const uint64_t ceiling       = cost::configured_budget_bytes();
   const uint64_t budget        = ceiling > memory_entry ? ceiling - memory_entry : 0;  // headroom left at entry
-  const auto     within_budget = [&] { return ceiling == 0 || cost::process_footprint_bytes() < ceiling; };
+  // Re-read per sample: the ceiling is the HOST-WIDE allowance, which shrinks while other lhd processes grow.
+  const auto     within_budget = [&] {
+    const uint64_t now = cost::configured_budget_bytes();
+    return now == 0 || cost::process_footprint_bytes() < now;
+  };
   uint64_t cells = 0;
   for (const auto& q : design.rows) {
     cells += static_cast<uint64_t>(std::max(q.gates, 0));
@@ -2675,8 +2679,10 @@ synth::Io_decision Abc_backend::io_region(hhds::Graph& graph, const synth::Io_en
     flow.wire_loads             = wire.enabled();
     flow.annotate_wire_commands = tool_owned_flow_;
     flow.size_to_budget         = std::format("upsize {}; dnsize {}", budget_flag_, budget_flag_);
-    const auto ceiling          = cost::configured_budget_bytes();
-    const auto admission        = [&](std::string_view) { return ceiling == 0 || cost::process_footprint_bytes() <= ceiling; };
+    const auto admission = [](std::string_view) {  // the host-wide allowance, re-read per sample
+      const auto ceiling = cost::configured_budget_bytes();
+      return ceiling == 0 || cost::process_footprint_bytes() <= ceiling;
+    };
     const auto mapped        = execute_flow(frame, flow, admission);
     auto*      candidate     = Abc_FrameReadNtk(frame);
     const auto after         = physical_flow_qor(candidate, wire.enabled());

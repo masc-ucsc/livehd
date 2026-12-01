@@ -1,0 +1,16 @@
+/*
+:name: fluid_token_shared
+:type: error
+:error: this stage may not also
+:help: a token has one consumer
+*/
+// 3f-fluid E: a fluid input is both read and handed to a fluid call.
+fluid finc(a:U8) -> (r:U9) {
+  r = a + 1
+}
+
+pub fluid fluid_token_shared(a:U8) -> (r:U9, q:U8) {
+  fluid p = finc(a)
+  r = p
+  q = a  // locate_error_here
+}

@@ -1,0 +1,15 @@
+/*
+:name: valid_write_raw_reg
+:type: error
+:tolg: 1
+:error: raw register
+:help: empty register
+*/
+// 3f-fluid A (R5): a raw register (`reset_pin=false`) is always valid, so
+// writing its valid would vanish without a word.
+pub mod valid_write_raw_reg(k:Bool, p:Bool, d:U8) -> (q:U8@[0]) {
+  reg s:U8:[reset_pin=false] = nil
+  if p { s = d }
+  if k { s.[valid] = false }    // locate_error_here
+  q = s
+}

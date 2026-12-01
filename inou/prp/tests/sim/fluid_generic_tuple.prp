@@ -1,0 +1,93 @@
+/*
+:name: fluid_generic_tuple
+:type: simulation
+*/
+// CL2 (g): fluid stages whose payload is a tuple named by a generic.
+//   * `mod tbuf<T>` with a fluid stage of a `T=Pair` value (and `T=U8`).
+//   * `fluid fs<T>(din:T)` called with `T=Pair`: a streamed fluid template
+//     lost its `din:T` port type in the SSA io rebuild, so the clone had an
+//     untyped `din` and the caller's `din.x`/`din.y` named no port.
+//   * `fluid fsg<W>(din:(x:Unsigned(bits=W), y:U4))`: a fluid stage of a tuple
+//     with a generic-width field (unsupported-whole-tuple on the fluid flop's
+//     shadow copy).
+// The scoreboard checks order and both fields under random valid and retry
+// (the lhdsuite boom4 TLBuffer channel queues as fluid stages need these).
+type Pair = (x:U8, y:U4)
+
+mod tbuf<T>(have:Bool, busy:Bool, v:T) -> (h:T@[], hv:Bool@[], taken:Bool@[]) {
+  fluid mut x:T = nil
+  if have { x = v }
+  fluid stage[1] t = x
+  t.[retry] = busy
+  hv    = t.[valid]
+  h     = if t.[valid] { t } else { 0sb? }
+  taken = have and not x.[retry]
+}
+
+fluid fs<T>(din:T) -> (q:T) {
+  fluid stage[1] t:T = din
+  q = t
+}
+
+fluid fsg<W>(din:(x:Unsigned(bits=W), y:U4)) -> (q:(x:Unsigned(bits=W), y:U4)) {
+  fluid stage[1] t:(x:Unsigned(bits=W), y:U4) = din
+  q = t
+}
+
+mod tcall(have:Bool, busy:Bool, v:Pair) -> (hx:U8@[], hy:U4@[], hv:Bool@[], taken:Bool@[]) {
+  fluid mut x:Pair = nil
+  if have { x = v }
+  fluid (t=q) = fs<T=Pair>(din=x)
+  t.[retry] = busy
+  hv    = t.[valid]
+  hx    = if t.[valid] { t.x } else { 0 }
+  hy    = if t.[valid] { t.y } else { 0 }
+  taken = have and not x.[retry]
+}
+
+mod wcall(have:Bool, busy:Bool, a:U6, b:U4) -> (hx:U6@[], hy:U4@[], hv:Bool@[]) {
+  fluid mut x:(x:U6, y:U4) = nil
+  if have { x = (x=a, y=b) }
+  fluid (t=q) = fsg<W=6>(din=x)
+  t.[retry] = busy
+  hv = t.[valid]
+  hx = if t.[valid] { t.x } else { 0 }
+  hy = if t.[valid] { t.y } else { 0 }
+}
+
+pub mod fluid_generic_tuple(have:Bool, busy:Bool) -> (errors:U8@[], got:U16@[]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg ngot:U16  = 0
+  const p:Pair = (x=send, y=send#[2..<6])
+  const a = tbuf<T=Pair>(have, busy, v=p)
+  const b = tbuf<T=U8>(have, busy, v=send)
+  const c = tcall(have, busy, v=p)
+  const d = wcall(have, busy, a=send#[0..<6], b=send#[2..<6])
+  if a.taken { wrap send += 1 }
+  if a.hv and not busy {
+    if a.h.x != expect or a.h.y != expect#[2..<6] or !b.hv or b.h != expect { wrap nerr += 1 }
+    if !c.hv or c.hx != expect or c.hy != expect#[2..<6] { wrap nerr += 1 }
+    if !d.hv or d.hx != expect#[0..<6] or d.hy != expect#[2..<6] { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  if a.taken != c.taken { wrap nerr += 1 }
+  errors = nerr
+  got    = ngot
+}
+
+test fluid_generic_tuple.scoreboard {
+  mut dut = fluid_generic_tuple
+  mut rnd:U32 = 0xC0FF_EE11
+  tick 400 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.have  = rnd#[3] == 1 or rnd#[4] == 1
+    dut.busy  = rnd#[9] == 1
+    step
+    assert(dut.errors == 0, "every instance keeps every token, in order")
+  }
+  assert(dut.got > 100, "tokens flow")
+}

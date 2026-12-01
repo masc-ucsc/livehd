@@ -1,0 +1,35 @@
+/*
+:name: doc_fluid_cpu
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:377 must elaborate.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+type FpuReq  = (state:U10, round:U2, op:U7, src1:U64, src2:U64)
+type FpuResp = (state:U10, result:U64, icc:U3)
+fluid fpu(req:FpuReq) -> (resp:FpuResp) {
+  resp = (state=req.state, result=req.src1 + req.src2, icc=0)
+}
+// ---- begin 06d-fluid.md:377 ----
+mod cpu(issue_fpu:Bool, rd_state:U10, round:U2, op:U7, rs1:U64, rs2:U64,
+        other_stall:Bool, writeback_blocked:Bool) -> (stall:Bool@[0]) {
+  reg regfile:[1024]U64 = nil
+  fluid mut fpu_req:FpuReq = nil
+
+  if issue_fpu {
+    fpu_req = (state=rd_state, round=round, op=op, src1=rs1, src2=rs2)
+  }                                  // fpu_req.[valid] is issue_fpu
+
+  fluid (fpu_resp=resp) = fpu(fpu_req)
+
+  // The CPU must account for request retry when issuing or the operation could be lost
+  // (fpu_req.[retry] is independent of valid, so it may be true while idle).
+  stall = (issue_fpu and fpu_req.[retry]) or other_stall
+
+  fpu_resp.[retry] = writeback_blocked
+
+  if fpu_resp.[fire] {
+    regfile[fpu_resp.state] = fpu_resp.result
+  }
+}
+// ---- end 06d-fluid.md:377 ----

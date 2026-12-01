@@ -14,11 +14,11 @@
 #include <sstream>
 #include <thread>
 
-#include "option_text.hpp"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "acyclic.hpp"
 #include "diag.hpp"
+#include "file_utils.hpp"
 #include "graph_library_singleton.hpp"
 #include "hhds/tree_edit_distance.hpp"
 #include "json_util.hpp"
@@ -30,10 +30,12 @@
 #include "lnast.hpp"
 #include "lnast_ntype.hpp"
 #include "node_util.hpp"
+#include "option_text.hpp"
 #include "pass.hpp"
 #include "perf_tracing.hpp"
 #include "prp2lnast.hpp"
 #include "prp_import.hpp"
+#include "rapidjson/document.h"
 #include "specialize.hpp"
 #include "sweep.hpp"
 #include "upass_tolg.hpp"
@@ -101,7 +103,7 @@ void validate_emits(const Options& opts) {
   if (opts.command == "pass" && !is_pass_semdiff(opts)) {
     const std::string sub          = opts.files.empty() ? std::string{} : opts.files.front();
     const bool        graph_output = sub == "color" || sub == "partition" || find_mapper(sub) != nullptr || sub == "single_edge"
-                                     || sub == "liberty" || sub == "satopt" || sub == "opentimer";
+                                     || sub == "liberty" || sub == "satopt" || sub == "opentimer" || sub == "fflop";
     for (const char* k : {"ln", "pyrope", "lnast-dump", "isabelle", "lean", "sim", "lg", "verilog"}) {
       if (graph_output && (std::string_view{k} == "lg" || std::string_view{k} == "verilog")) {
         continue;
@@ -371,6 +373,55 @@ Ir_inputs gather_ir_inputs(const Options& opts, std::string_view cmd) {
   return ir;
 }
 
+// Several ln: inputs may carry the SAME unit: a dependency's emission
+// re-exports the imported generic templates it specialized (with their
+// identity specializations), so `fp_ex` compiled against ln:ln_stage_p2 and
+// ln:ln_fp_add64 sees `stage_p2.stage_p2` twice. A unit with the same name,
+// template-ness and manifest content hash as one already loaded is that unit,
+// not an ambiguous second provider: it is loaded once. Units that differ keep
+// both copies, so a real name clash still fails as `import-ambiguous`.
+class Ln_unit_dedup {
+public:
+  std::vector<std::shared_ptr<Lnast>> load(const std::string& dir) {
+    absl::flat_hash_map<std::string, std::string> hash_of;  // key(name, template) -> content hash
+    if (const auto text = livehd::file_utils::read_file(dir + "/manifest.json")) {
+      rapidjson::Document doc;
+      doc.Parse(text->c_str());
+      if (!doc.HasParseError() && doc.IsObject() && doc.HasMember("units") && doc["units"].IsArray()) {
+        for (const auto& u : doc["units"].GetArray()) {
+          if (!u.IsObject() || !u.HasMember("name") || !u["name"].IsString() || !u.HasMember("content_hash")
+              || !u["content_hash"].IsString()) {
+            continue;
+          }
+          std::string module = u["name"].GetString();
+          if (u.HasMember("module_name") && u["module_name"].IsString()) {
+            module = u["module_name"].GetString();
+          }
+          const bool tmpl            = u.HasMember("template") && u["template"].IsBool() && u["template"].GetBool();
+          hash_of[key(module, tmpl)] = u["content_hash"].GetString();
+        }
+      }
+    }
+    std::vector<std::shared_ptr<Lnast>> out;
+    for (auto& ln : load_ln_dir(dir)) {
+      const auto k  = key(ln->get_top_module_name(), ln->is_template());
+      const auto it = hash_of.find(k);
+      if (it != hash_of.end()) {
+        const auto [seen_it, fresh] = seen_.try_emplace(k, it->second);
+        if (!fresh && seen_it->second == it->second) {
+          continue;  // identical re-export of a unit already loaded
+        }
+      }
+      out.push_back(std::move(ln));
+    }
+    return out;
+  }
+
+private:
+  static std::string key(std::string_view module, bool tmpl) { return std::format("{}\x1f{}", module, tmpl ? 1 : 0); }
+  absl::flat_hash_map<std::string, std::string> seen_;
+};
+
 // Pyrope parse phase: load ln: import units (visible to upass/inliner), then
 // parse+validate the source files. Returns the number of imported units (the
 // source units are var.lnasts[n_imports..]).
@@ -379,10 +430,11 @@ size_t pyrope_parse(Options& opts, Result& res, Eprp_var& var, const std::vector
   check_inputs_exist(opts.files);
   res.inputs = opts.files;
 
-  size_t n_imports = 0;
+  size_t        n_imports = 0;
+  Ln_unit_dedup dedup;
   for (const auto& d : ln_import_dirs) {
     res.inputs.push_back(d);
-    for (auto& ln : load_ln_dir(d)) {
+    for (auto& ln : dedup.load(d)) {
       // A loaded import whose post-upass io_meta was restored is reused as-is:
       // pass.upass skips re-elaborating it (it already holds its final body),
       // resolving callers through the restored interface. Restricted to STATEFUL
@@ -808,11 +860,12 @@ std::vector<std::shared_ptr<Lnast>> ln_tool_units(Options& opts, Result& res, co
     throw Lhd_error{"usage", "cannot mix pyrope and verilog sources in one input set", "split into two ln: elaborations"};
   }
 
-  Eprp_var var;
-  size_t   n_imports = 0;
+  Eprp_var      var;
+  size_t        n_imports = 0;
+  Ln_unit_dedup dedup;
   for (const auto& d : in.ln_dirs) {
     res.inputs.push_back(d);
-    for (auto& ln : load_ln_dir(d)) {
+    for (auto& ln : dedup.load(d)) {
       var.add(ln);
       ++n_imports;
     }
@@ -1574,6 +1627,7 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
     // the dead spelling's helpers. Without `--top` (a library compile) every
     // unit still lowers.
     absl::flat_hash_set<const Lnast*> unlowered;
+    std::string                       valid_port_top;  // 3f-fluid VP: only what the top reaches decides the hidden valid ports
     if (!opts.top.empty() && opts.top != "-auto-top") {
       std::vector<std::string> names;
       for (const auto& ln : var.lnasts) {
@@ -1585,8 +1639,10 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
         for (const auto& ln : uPass_tolg::unreferenced_private_combs(var.lnasts, top)) {
           unlowered.insert(ln.get());
         }
+        valid_port_top = top;
       }
     }
+    uPass_tolg::set_valid_port_top(std::move(valid_port_top));
     // 2f-lg: reject two units pinned to the same artifact name (lg="…")
     // before any GraphIO is created.
     uPass_tolg::detect_lg_collisions(var.lnasts);
@@ -2357,9 +2413,10 @@ void compile_ir(Options& opts, Result& res, const Ir_inputs& ir) {
 
   if (!ir.ln_dirs.empty()) {
     setup_diag(opts, "compile.ln");
+    Ln_unit_dedup dedup;
     for (const auto& d : ir.ln_dirs) {
       res.inputs.push_back(d);
-      for (auto& ln : load_ln_dir(d)) {
+      for (auto& ln : dedup.load(d)) {
         var.add(ln);
       }
     }
@@ -2508,9 +2565,10 @@ void compile_link_ir(Options& opts, Result& res, const Ir_inputs& ir) {
   // Lower the ln: source units into the SAME library; their `import("lg:…")`
   // calls resolve to the absorbed graphs by name at tolg.
   Eprp_var          var;
+  Ln_unit_dedup     dedup;
   for (const auto& d : ir.ln_dirs) {
     res.inputs.push_back(d);
-    for (auto& ln : load_ln_dir(d)) {
+    for (auto& ln : dedup.load(d)) {
       var.add(ln);
     }
   }
@@ -2576,6 +2634,16 @@ void compile_sources(Options& opts, Result& res, const Ir_inputs& ir) {
       write_unused_inputs(opts, res, closure);
       return;
     }
+    const auto* sim_out = find_slot(opts.emit_dirs, "sim");
+    const bool  sim_artifact_only = sim_out != nullptr && opts.emit_dirs.size() == 1 && opts.emits.empty() && opts.dumps.empty()
+                                    && ir.ln_dirs.empty() && ir.lg_dirs.empty();
+    if (all_sources_clean && sim_artifact_only && compile_cache_restore_sim_artifact(opts, res, sim_out->path)) {
+      res.outputs.push_back(sim_out->path);
+      const auto closure = harvest_source_files(res, var.lnasts, std::move(captured_paths));
+      write_depfile(opts, res);
+      write_unused_inputs(opts, res, closure);
+      return;
+    }
     if (deferred && lnastfmt_enabled(opts)) {
       compile_cache_materialize_sources(res, var, sources);
       run_step("pass.lnastfmt", var, {}, opts, res);
@@ -2585,7 +2653,7 @@ void compile_sources(Options& opts, Result& res, const Ir_inputs& ir) {
     res.compile_cache_diag_mark = livehd::diag::sink().records().size();
     auto restore                = Graph_restore::miss;
     if (res.compile_cache.enabled && need_graphs && !emits_need_lnast(opts) && ir.ln_dirs.empty() && ir.lg_dirs.empty()) {
-      restore = compile_cache_restore_graphs(res, var, lib_path, deferred);
+      restore = compile_cache_restore_graphs(res, var, lib_path, deferred, opts.top);
     }
     const bool graph_cache_hit = restore == Graph_restore::complete;
     // Bare `lhd compile FILE.prp` (no emit) still lowers to LGraphs for max

@@ -29,10 +29,12 @@ inline bool is_pyrope_reserved_ident(std::string_view s) {
 }
 
 inline bool should_quote_pyrope_ident(std::string_view s) {
-  // The writer also quotes keyword-like and old type spellings.
+  // The writer also quotes keyword-like and old type spellings. `clock` and
+  // `reset` are ordinary names since the upper-case type rule (only the types
+  // `Clock`/`Reset` are reserved, and is_pyrope_reserved_ident already quotes
+  // those), so they are written bare; lhd pyrope style warns on the backticks.
   const auto lower = str_tools::ascii_fold(s);
-  return is_pyrope_reserved_ident(s) || is_pyrope_keyword(lower) || lower == "clock" || lower == "reset"
-         || !str_tools::renamed_type_spelling(lower).empty();
+  return is_pyrope_reserved_ident(s) || is_pyrope_keyword(lower) || !str_tools::renamed_type_spelling(lower).empty();
 }
 
 }  // namespace livehd

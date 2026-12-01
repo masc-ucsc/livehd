@@ -1,0 +1,56 @@
+/*
+:name: fluid_mut_payload_nil_reg
+:type: simulation
+*/
+// 3f-fluid cleanup round (item 10): the valid of a `fluid mut` request is the
+// path condition of its assignments (and its explicit `.[valid]` writes), not
+// its payload's. Before, the request's valid ANDed the valid of the value
+// assigned; a payload read from a `= nil` tuple register written only by field
+// paths (a raw pipeline register: a field write never sets the shared valid)
+// made that register an empty register whose valid never rose, so the request
+// was never valid and the callee never started. The payload's own valid is now
+// checked where the call takes the request (a run-time invalid read if the
+// request is valid and the payload is not; lhd/tests/sim_warn_undefined).
+fluid slowinc(req:U8) -> (resp:U9) {
+  reg op:U8 = nil
+  if op.[valid] {
+    resp = op + 1
+    op   = nil
+  } else {
+    op = req
+  }
+}
+
+pub mod fluid_mut_payload_nil_reg(have:Bool, d:U8) -> (sent:U8@[0], got:U8@[0], bad:U8@[0]) {
+  reg ex:(x:U8, y:Bool) = nil  // a raw pipeline register, written per field
+  reg ns:U8 = 0
+  reg ng:U8 = 0
+  reg nb:U8 = 0
+  reg k:U8  = 0
+  ex.x = d
+  ex.y = have
+  fluid mut a:U8 = nil
+  if ex.y { a = ex.x }
+  fluid s = slowinc(a)
+  if a.[valid] and not a.[retry] { wrap ns += 1 }
+  if s.[fire] {
+    wrap ng += 1
+    if s.resp == 0 { wrap nb += 1 }
+  }
+  sent = ns
+  got  = ng
+  bad  = nb
+}
+
+test fluid_mut_payload_nil_reg.flow {
+  mut dut = fluid_mut_payload_nil_reg
+  tick 40 {
+    dut.reset = clock < 2
+    dut.have  = clock#[0] == 1
+    dut.d     = clock
+    step
+  }
+  assert(dut.got > 5, "requests flow")
+  assert(dut.got + 1 >= dut.sent, "every request taken is answered")
+  assert(dut.bad == 0, "payloads")
+}

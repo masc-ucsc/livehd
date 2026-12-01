@@ -1,0 +1,83 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "hhds/graph.hpp"
+
+// The fluid flop (`Ntype_op::Fflop`, graph/cell.hpp): ONE cell is one
+// fflop.v (ware/fluid/fflop.v, USE_SELF_W2R1). Two entries, the main `q`
+// and the `shadowq`, a valid for each, all on the posedge:
+//
+//   c1 = qValid & stop                  (resend: the token out is retried)
+//   c2 = valid | shadowValid            (a token is pending)
+//   shadowValid' = !(reset|flush) & c1 & c2
+//   qValid'      = !(reset|flush) & (c1 | c2)
+//   shadowq'     = shadowValid ? shadowq : din
+//   q'           = c1 ? q : (shadowValid ? shadowq : din)
+//   dinRetry     = shadowValid | reset  (combinational in reset, as fflop.v)
+//
+// Sinks: valid (dinValid), clock_pin, din, flush (fflop.v's clear: empties
+// both entries, never retries the producer), stop (qRetry), reset_pin.
+// Drivers: q (pid 0), qValid (pid 1), dinRetry (pid 2). Latch-based and
+// negedge implementations of the retry-stage library (mascrtl
+// stage_flop_retry / stage_latch_retry) are legal implementations of the same
+// behaviour (owner ruling 2026-11-30) when the inputs change after the posedge.
+//
+// Producers: collapse_instances() turns an instance of a fluid-flop module
+// (the Verilog `fflop` of ware/fluid and its parameter specializations, the
+// Pyrope translation of it, and the generated `___fstage_*` lambda of a
+// Pyrope `fluid stage[1]`) into one cell. Consumers that do not model the
+// cell call expand(), which rebuilds the fflop.v decomposition above in plain
+// Flops named `<cell>.q`, `<cell>.shadowq`, `<cell>.shadowValid` and
+// `<cell>.priv_qValidla2` (fflop.v's register names).
+namespace livehd::fflop {
+
+inline constexpr hhds::Port_id q_pid        = 0;
+inline constexpr hhds::Port_id qvalid_pid   = 1;
+inline constexpr hhds::Port_id dinretry_pid = 2;
+
+// The ports of a module definition that is one fluid flop. A payload port may
+// be one bus or a tuple held in leaves (`din.a`, `din.b`, ...): `din`/`q`
+// list the leaves most-significant first (declaration order), so the cell's
+// bus is their Verilog-style concatenation.
+struct Def_ports {
+  hhds::Port_id                                   clk       = hhds::Port_invalid;
+  hhds::Port_id                                   reset     = hhds::Port_invalid;
+  hhds::Port_id                                   clear     = hhds::Port_invalid;
+  hhds::Port_id                                   din_valid = hhds::Port_invalid;
+  hhds::Port_id                                   q_retry   = hhds::Port_invalid;
+  hhds::Port_id                                   q_valid   = hhds::Port_invalid;
+  hhds::Port_id                                   din_retry = hhds::Port_invalid;
+  std::vector<std::pair<hhds::Port_id, uint32_t>> din;  // (port, bits), MSB leaf first
+  std::vector<std::pair<hhds::Port_id, uint32_t>> q;
+  uint32_t                                        bits = 0;
+};
+
+// The family a def name belongs to: "fflop" (Verilog `fflop`, `fflop_p<N>`,
+// with or without a `__k<hash>` specialization suffix), "fstage" (a Pyrope
+// `___fstage_*` lambda), "pfflop" (the `___fflop_*` mod of a fluid stage in a
+// `fluid f::[fflop=true]` body), or empty.
+[[nodiscard]] std::string def_family(std::string_view def_name);
+
+// The fluid-flop ports of `io` when its name is in a family above, its ports
+// are the fluid flop's and its body holds exactly the fluid flop's state
+// (four Flops, or two when the shadow was folded away; no other state, no
+// instance). `why` gets the reason of a refusal.
+[[nodiscard]] std::optional<Def_ports> fluid_flop_def(hhds::GraphIO& io, std::string* why = nullptr);
+
+// Replace every Sub instance in `g` whose def is a fluid flop by one Fflop
+// cell named like the instance. Returns how many were replaced.
+int collapse_instances(hhds::Graph& g);
+
+// Replace every Fflop cell of `g` by its fflop.v decomposition. Returns how
+// many cells were expanded.
+int expand(hhds::Graph& g);
+
+[[nodiscard]] bool has_fflop(hhds::Graph& g);
+
+}  // namespace livehd::fflop

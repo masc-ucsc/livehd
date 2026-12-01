@@ -1,0 +1,3 @@
+// A pub fluid unit with a tuple output for import_fluid_stage_untyped.prp.
+pub type P = (x:U8, y:U4)
+pub fluid f(i:P) -> (o:P) { o = i }

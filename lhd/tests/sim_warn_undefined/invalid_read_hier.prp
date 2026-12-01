@@ -1,0 +1,23 @@
+// 3f-fluid VP: the valid of `inner`'s output crosses the call port
+// (`data__valid`), so the invalid value is reported where it is committed, at
+// the top-level output `o = i.data`, not inside the instance. `go` drops on
+// cycle 2: `lhd sim` reports the invalid read once and fails the test.
+mod inner(go:Bool, x:U8) -> (data:U8@[0]) {
+  mut v:U8 = nil
+  if go { v = x }
+  data = v
+}
+
+pub mod invalid_read_hier(go:Bool, x:U8) -> (o:U8@[0]) {
+  const i = inner(go, x)
+  o = i.data
+}
+
+test invalid_read_hier.go_drops {
+  mut d = invalid_read_hier
+  tick 5 {
+    d.go = clock != 2
+    d.x  = 7
+    step
+  }
+}

@@ -335,6 +335,42 @@ std::optional<Dlop> uPass_attributes::derive_comptime(std::string_view base, std
   return *Dlop::create_integer(0);
 }
 
+// 3f-fluid A: `.[valid]` folds where it is static -- a known non-nil value is
+// valid, a comptime `nil` is not. A register's valid is runtime state (an empty
+// `reg x = nil` fills and drains), an explicit `x.[valid] = c` write makes it
+// path-dependent, and an inliner nil seed is a runtime placeholder: those stay
+// unfolded for tolg, as does any value not known here.
+std::optional<Dlop> uPass_attributes::derive_valid(std::string_view base) const {
+  if (!valid_written_.empty()) {
+    const auto plain = base.substr(0, base.find("___ssa_"));
+    if (valid_written_.contains(plain) || valid_written_.contains(Bundle::get_first_level(plain))) {
+      return std::nullopt;
+    }
+  }
+  if (lookup_attr_value(base, "valid")) {
+    return std::nullopt;
+  }
+  auto v = resolve_value(base);
+  if (!v && runner_st != nullptr) {
+    v = runner_st->comptime_scalar(base);  // `0sb?` is a valid value with unknown bits
+  }
+  if (!v) {
+    return std::nullopt;
+  }
+  if (runner_st != nullptr) {
+    if (const auto b = runner_st->get_bundle(base); b && b->get_mode() == upass::Mode::reg_kind) {
+      return std::nullopt;
+    }
+  }
+  if (v->is_nil()) {
+    if (runner_st != nullptr && runner_st->nil_seeded.contains(std::string(base))) {
+      return std::nullopt;
+    }
+    return *Dlop::create_bool(false);
+  }
+  return *Dlop::create_bool(true);
+}
+
 void uPass_attributes::evaluate_attr_get(std::string_view dst, std::string_view base_text, std::string_view base,
                                          std::string_view attr) {
   if (attr == "fields" && runner_st != nullptr) {
@@ -423,6 +459,8 @@ void uPass_attributes::evaluate_attr_get(std::string_view dst, std::string_view 
       } else {
         result = *Dlop::nil();
       }
+    } else if (attr == "valid") {
+      result = derive_valid(base);
     } else if (attr == "comptime") {
       result = derive_comptime(base, base_text);
     } else if (attr == "typename") {

@@ -1,0 +1,63 @@
+/*
+:name: stage_count_comptime_expr
+:type: simulation
+*/
+// A stage count may be any compile-time integer (06c-pipelining.md): a
+// `comptime const` derived from a generic (`tail = latency - 1`) and an
+// expression over a generic (`stage[latency - 1]`) are folded once the
+// generic is bound, like a bare generic `stage[latency]`. Both used to be
+// `invalid-stage-count`.
+mod delay<latency=4>(v:Bool, d:U8) -> (o:U8@[], e:U8@[], ov:Bool@[]) {
+  comptime const tail = latency - 1
+  mut r:U8 = nil
+  mut s:U8 = nil
+  if v {
+    stage[tail] t = d
+    r = t
+    stage[latency - 1] u = d ^ 1
+    s = u
+  }
+  o  = if r.[valid] { r } else { 0 }
+  e  = if s.[valid] { s } else { 0 }
+  ov = r.[valid]
+}
+
+pub mod stage_count_comptime_expr(v:Bool, d:U8) -> (o3:U8@[], e3:U8@[], v3:Bool@[], o1:U8@[], e1:U8@[]) {
+  const a = delay<latency=4>(v, d)
+  const b = delay<latency=2>(v, d)
+  o3 = a.o
+  e3 = a.e
+  v3 = a.ov
+  o1 = b.o
+  e1 = b.e
+}
+
+test stage_count_comptime_expr.run {
+  mut x = stage_count_comptime_expr
+  mut v1 = false
+  mut v2 = false
+  mut v3 = false
+  mut d1:U8 = 0
+  mut d2:U8 = 0
+  mut d3:U8 = 0
+  tick 10 {
+    const go = clock == 1 or clock == 4 or clock == 5
+    const d:U8 = 7 * clock
+    x.v = go
+    x.d = d
+    v3 = v2
+    v2 = v1
+    v1 = go
+    d3 = d2
+    d2 = d1
+    d1 = d
+    step
+    assert(x.v3 == v3, "latency 4: tail = 3 cycles")
+    const w3:U8 = if v3 { d3 } else { 0 }
+    const x3:U8 = if v3 { d3 ^ 1 } else { 0 }
+    assert(x.o3 == w3 and x.e3 == x3, "stage[tail] and stage[latency - 1] land 3 cycles later")
+    const w1:U8 = if v1 { d1 } else { 0 }
+    const x1:U8 = if v1 { d1 ^ 1 } else { 0 }
+    assert(x.o1 == w1 and x.e1 == x1, "latency 2: one cycle")
+  }
+}

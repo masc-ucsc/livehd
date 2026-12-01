@@ -1,0 +1,16 @@
+/*
+:name: slang_pkg_const_var
+:type: equiv
+:verilog_top: slang_pkg_const_var
+:pyrope_top: slang_pkg_const_var
+*/
+// Independent model of slang_pkg_const_var.sv: K = 2, M = 0xA, B = 9, MK = 1.
+pub comb slang_pkg_const_var(sel:U2, v:U4) -> (y:U1, r:U2, w:U3, z:U4, f:U4, b:U4, u:U2) {
+  b = v ^ 9
+  u = if sel == 1 { 1 } else { 2 }
+  y = if sel == 2 { 1 } else { 0 }
+  r = if sel == 2 { 3 } elif sel == 1 { 1 } else { 0 }
+  w = if sel == 2 { 5 } elif (v & 1) == 1 and sel <= 1 { 6 } else { 7 }
+  z = v ^ 0xA
+  f = v ^ 0xA
+}

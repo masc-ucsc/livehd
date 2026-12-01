@@ -1,0 +1,19 @@
+/*
+:name: fluid_call_from_comb
+:type: error
+:tolg: 1
+:error: only .mod. and .fluid. bodies may call a fluid lambda
+:help: comb has no handshake
+*/
+// 3f-fluid E: fluid call from a comb.
+fluid finc(a:U8) -> (r:U9) {
+  r = a + 1
+}
+
+comb wrap1(a:U8) -> (r:U9) {
+  r = finc(a)  // locate_error_here
+}
+
+pub mod fluid_call_from_comb(a:U8) -> (o:U9@[0]) {
+  o = wrap1(a)
+}

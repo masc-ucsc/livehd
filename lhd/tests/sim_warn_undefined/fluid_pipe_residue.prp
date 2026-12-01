@@ -1,0 +1,46 @@
+// 3f-fluid G (R7), the run-time residue of the pipe-in-fluid check: the
+// credit scheme of inou/prp/tests/sim/fluid_pipe_credit.prp with one credit too
+// many (3 tokens for a two-entry fluid stage). The compiler cannot prove the
+// loss (the arrival stage only waits on the fluid flop), so the check stays
+// in the simulation: when the consumer stalls, a token arrives at a full
+// fluid flop and is lost. `lhd sim` reports it once, as an invalid read at the
+// statement that reads the pipe result, and fails the test.
+pipe[3] inc3(a:U8) -> (c:U9) { c = a + 1 }
+
+fluid cpipe(a:U8) -> (r:U9) {
+  reg started:U2 = 0
+  reg done:U2    = 0
+  mut used:U2    = 0
+  wrap used = started - done
+  mut x:U8 = nil
+  if used != 3 {
+    x = a
+    wrap started += 1
+  }
+  stage[3] t = inc3(x)
+  fluid stage[1] q = t
+  {
+    r = q
+    wrap done += 1
+  }
+}
+
+pub mod fluid_pipe_residue(have:Bool, busy:Bool) -> (got:U16@[0]) {
+  reg ngot:U16 = 0
+  fluid mut a:U8 = nil
+  if have { a = 7 }
+  fluid s = cpipe(a)
+  s.[retry] = busy
+  if s.[fire] { wrap ngot += 1 }
+  got = ngot
+}
+
+test fluid_pipe_residue.consumer_stalls {
+  mut dut = fluid_pipe_residue
+  tick 16 {
+    dut.reset = clock < 2
+    dut.have  = clock >= 2
+    dut.busy  = clock >= 4
+    step
+  }
+}

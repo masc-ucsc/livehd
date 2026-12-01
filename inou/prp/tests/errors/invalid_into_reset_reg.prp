@@ -1,0 +1,20 @@
+/*
+:name: invalid_into_reset_reg
+:type: error
+:tolg: 1
+:error: invalid read: the value written into .slot. is never valid
+:help: validcheck=false
+*/
+// 3f-fluid C (R2, decision Q5): a register with a reset value can never be
+// empty, so writing `nil` into it is a compile error when it is provable: the
+// else-path write is invalid every time it takes effect. (An EMPTY register,
+// `reg slot:U8 = nil`, takes the same write legally: the bubble moves.)
+pub mod invalid_into_reset_reg(c:Bool, d:U8) -> (q:U8@[0]) {
+  reg slot:U8 = 0
+  q = slot
+  if c {
+    slot = d
+  } else {
+    slot = nil                  // locate_error_here
+  }
+}

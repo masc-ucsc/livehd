@@ -109,6 +109,17 @@ Focused checks:
 bazel test -c opt //pass/color:all //pass/liberty:liberty_dff_test
 ```
 
+## Divergence isolation (`isolate_divergence`)
+
+Enable with `--set pass.color.synth.isolate_divergence=true` (default `false`).
+In virtual-flattened designs containing near-duplicate modules (such as
+per-tile generator specializations that differ in a few registers or constant
+masks), `cones` hashes each initial data cone's constant-blind operator/port
+structure and separates repeated cones (`multiplicity >= 2`) from unique cones
+during `max_gate` overlap, forward and small-color merges. Divergent cones stay
+in isolated regions instead of reshaping neighboring shared regions, keeping
+shared region pre-bodies structurally identical across tiles for `region_cache`.
+
 ## Placement colors after synthesis
 
 `synth.place.fp.colors=true` with `synth.place.fp.color_source=placement`

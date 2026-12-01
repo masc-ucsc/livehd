@@ -21,6 +21,7 @@ cc_library(
     name = "graph",
     srcs = [
         "cell.cpp",
+        "fflop.cpp",
         "synth_groups.cpp",
         "latch_contract.cpp",
         "clock_gate.cpp",
@@ -38,6 +39,7 @@ cc_library(
         "attr_carry.hpp",
         "attrs.hpp",
         "cell.hpp",
+        "fflop.hpp",
         "shared_text.hpp",
         "synth_groups.hpp",
         "graph_library_singleton.hpp",

@@ -573,11 +573,9 @@ int32_t Cgen_verilog::decl_bits_of(const hhds::Pin_class& dpin) const {
     return bits;
   }
   // A graph-IO pin without a `bits` attr is declared with its GraphIO width
-  // (create_module_io). Structural wiring slices by bit, so it must see that same
-  // width instead of reading the port as 1 bit.
-  if (!structural_wiring_) {
-    return 0;
-  }
+  // (create_module_io). Every reader that sizes an operand by its declaration
+  // (structural wiring slices by bit, the concat lane code pads a lane to its
+  // window) must see that same width instead of reading the port as 1 bit.
   if (const auto it = io_decl_bits_.find(dpin.get_class_index()); it != io_decl_bits_.end()) {
     return it->second;
   }

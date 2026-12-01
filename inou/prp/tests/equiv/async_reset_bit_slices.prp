@@ -12,7 +12,7 @@
 // clock edge, a behaviour change LEC refutes. Slices are now accumulated per
 // reg and folded into the one `initial=` below once every bit is covered.
 pub mod async_reset_bit_slices::[timecheck=false](clk:Clock, rst_b:Reset, en:U1, d:U10) -> (q:U10@[]) {
-  reg q:U10:[initial=1, reset_pin=rst_b, async=true, negreset=true]
+  reg q:U10:[initial=1, reset_pin=rst_b, async=true, negreset=true] = nil
   if en != 0 {
     q = d
   }

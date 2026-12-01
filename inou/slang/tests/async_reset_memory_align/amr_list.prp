@@ -1,0 +1,9 @@
+// Hand-written Pyrope of amr_list.v: entry 0 of the descending memory is n[0].
+pub mod amr_list::[timecheck=false](clk:Clock, rst:U1, we:U1, wa:U2, wd:U4, ra:U2) -> (rd:U4@[], all:U16@[]) {
+  reg n:[4]U4:[ordering="old", reset_pin=rst, async=true] = (1, 2, 4, 8)
+  if we != 0 {
+    n[wa] = wd
+  }
+  rd = n[ra]
+  all = (n[3] << 12) | (n[2] << 8) | (n[1] << 4) | n[0]
+}

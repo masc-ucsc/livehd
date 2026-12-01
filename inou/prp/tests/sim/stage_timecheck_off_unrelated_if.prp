@@ -1,0 +1,99 @@
+/*
+:name: stage_timecheck_off_unrelated_if
+:type: simulation
+*/
+// 3f-fluid FM review: under `::[timecheck=false]` only the `if` that starts a
+// stage reads its condition with the token. Another `if` over the SAME
+// condition (`if go { zz = pb }`, `if go { h = pb }`) keeps the current `go`,
+// exactly as when the stage's `if` uses a different signal (`ns`).
+pipe[1] inc(a:U8) -> (b:U8) { wrap b = a + 1 }
+
+mod sh::[timecheck=false](go:Bool, a:U8, b:U8) -> (r:U8@[], z:U8@[], hold:U8@[]) {
+  stage[1] pb = b
+  reg h:U8 = 0
+  mut x:U8 = nil
+  if go {
+    stage[1] t = inc(a)
+    x = t
+  }
+  r = if x.[valid] { x } else { 0 }
+  mut zz:U8 = 0
+  if go { zz = pb }
+  z = zz
+  if go { h = pb }
+  hold = h
+}
+
+mod ns::[timecheck=false](go:Bool, go2:Bool, a:U8, b:U8) -> (r:U8@[], z:U8@[], hold:U8@[]) {
+  stage[1] pb = b
+  reg h:U8 = 0
+  mut x:U8 = nil
+  if go2 {
+    stage[1] t = inc(a)
+    x = t
+  }
+  r = if x.[valid] { x } else { 0 }
+  mut zz:U8 = 0
+  if go { zz = pb }
+  z = zz
+  if go { h = pb }
+  hold = h
+}
+
+pub mod stage_timecheck_off_unrelated_if(go:Bool, a:U8, b:U8)
+  -> (r_sh:U8@[], z_sh:U8@[], h_sh:U8@[], r_ns:U8@[], z_ns:U8@[], h_ns:U8@[]) {
+  reg sr1:U8 = 0
+  reg sz1:U8 = 0
+  reg sr2:U8 = 0
+  reg sz2:U8 = 0
+  const s = sh(go=go, a=a, b=b)
+  const n = ns(go=go, go2=go, a=a, b=b)
+  sr1  = s.r
+  sz1  = s.z
+  sr2  = n.r
+  sz2  = n.z
+  r_sh = sr1
+  z_sh = sz1
+  h_sh = s.hold
+  r_ns = sr2
+  z_ns = sz2
+  h_ns = n.hold
+}
+
+test stage_timecheck_off_unrelated_if.current_go {
+  mut dut = stage_timecheck_off_unrelated_if
+  mut rnd:U32 = 0x1234_5677
+  mut pgo = false
+  mut pa:U8 = 0
+  mut pb:U8 = 0
+  mut h:U8 = 0
+  tick 200 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    const go = rnd#[3] == 1 and clock >= 2
+    const a:U8 = rnd#[16..<24]
+    const b:U8 = rnd#[8..<16]
+    dut.go = go
+    dut.a  = a
+    dut.b  = b
+    step
+    // The edge sampled z = (go ? pb : 0) with this cycle's go and the stage of
+    // the previous b, and r = the product of the previous call.
+    if clock >= 4 {
+      mut wz:U8 = 0
+      if go { wz = pb }
+      mut wr:U8 = 0
+      if pgo { wrap wr = pa + 1 }
+      if go { h = pb }
+      assert(dut.z_sh == wz, "an unrelated if over the stage's condition reads the current go")
+      assert(dut.z_ns == wz, "as with a different condition signal")
+      assert(dut.r_sh == wr, "the stage's own if reads go with the token")
+      assert(dut.r_ns == wr, "the stage's own if reads go2 with the token")
+      assert(dut.h_sh == h, "a register written under an unrelated if loads under the current go")
+      assert(dut.h_ns == h, "as with a different condition signal")
+    }
+    pgo = go
+    pa  = a
+    pb  = b
+  }
+}

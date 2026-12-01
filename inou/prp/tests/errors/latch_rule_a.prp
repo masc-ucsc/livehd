@@ -17,7 +17,7 @@
 // precondition, so the fix is a better latch model (or an explicit refusal that
 // does not block the whole module), not a checker relaxation.
 pub mod latch_rule_a::[timecheck=false](d:U2) -> (q:U2@[]) {
-  reg state:U2:[latch=true]
+  reg state:U2:[latch=true, reset_pin=false] = 0sb?
   q = 0ub??
   if d != state {
     state = d

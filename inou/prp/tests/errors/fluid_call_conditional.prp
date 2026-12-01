@@ -1,0 +1,21 @@
+/*
+:name: fluid_call_conditional
+:type: error
+:tolg: 1
+:error: a fluid call must be unconditional
+:help: set the request's valid
+*/
+// 3f-fluid E: a fluid call under an if.
+fluid finc(a:U8) -> (r:U9) {
+  r = a + 1
+}
+
+pub mod fluid_call_conditional(go:Bool, x:U8) -> (o:U9@[0]) {
+  fluid mut a:U8 = nil
+  a = x
+  o = 0
+  if go {
+    fluid s = finc(a)  // locate_error_here
+    o = if s.[valid] { s } else { 0 }
+  }
+}

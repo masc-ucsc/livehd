@@ -1,0 +1,18 @@
+/*
+:name: fluid_pipe_latency_generic
+:type: error
+:tolg: 1
+:error: in a fluid body the stage count is the pipe's latency
+:help: stage\[2\]
+*/
+// 3f-fluid G + P: a generic-depth pipe called with its default bind inside a
+// fluid body has that latency, so a different stage count is
+// fluid-pipe-latency (it compiled, with no pipe registers).
+pipe[latency] mulp<latency=2>(a:U8, b:U8) -> (c:U16) { c = a * b }
+
+pub fluid fluid_pipe_latency_generic(a:U8, b:U8) -> (p:U16) {
+  reg acc:U16 = 0
+  p = acc
+  stage[3] r = mulp(a, b)  // locate_error_here
+  wrap acc = acc + r
+}

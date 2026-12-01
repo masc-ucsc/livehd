@@ -1,0 +1,36 @@
+/*
+:name: half_cycle_clock
+:type: simulation
+*/
+// A test that drives a DUT's Clock input with a Bool WAVEFORM (`h.clk = (clock
+// & 1) == 0`) instead of binding the tick's `clock`: each `step` is then ONE
+// clock event, the rising edge on a 0->1 change of the driven level and the
+// falling edge on 1->0. The inputs driven before a falling-edge step are the
+// high phase: what a negedge register (or a two-edge elastic stage such as the
+// mascrtl retry stages in lhdsuite fpu, which sample their retry on the
+// negedge) sees, and what an ordinary one-step-per-cycle test cannot drive.
+// Steps 0, 2, 4, .. are rising edges; 1, 3, 5, .. falling edges.
+mod half_cycle_clock::[timecheck=false](clk:Clock, d:U8) -> (qp:U8@[], qn:U8@[]) {
+  reg rp:U8:[clock_pin=clk] = 0
+  reg rn:U8:[clock_pin=clk, posclk=false] = 0
+  rp = d
+  rn = d
+  qp = rp
+  qn = rn
+}
+
+test half_cycle_clock.high_phase {
+  mut h = half_cycle_clock
+  tick 8 {
+    h.clk = (clock & 1) == 0         // the level this step turns into an edge
+    h.d   = clock + 10               // a new value every half cycle
+    step
+    if (clock & 1) == 0 {
+      assert(h.qp == clock + 10, "rising edge samples d")
+      if clock > 0 { assert(h.qn == clock + 9, "the negedge register holds across the rise") }
+    } else {
+      assert(h.qn == clock + 10, "falling edge samples the value driven in the high phase")
+      assert(h.qp == clock + 9, "the posedge register holds across the fall")
+    }
+  }
+}

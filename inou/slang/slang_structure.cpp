@@ -209,6 +209,14 @@ struct Write_collector : public slang::ast::ASTVisitor<Write_collector, slang::a
   // Left EMPTY by the other consumers, which keep the see-everything behavior.
   std::function<std::optional<bool>(const slang::ast::ConditionalStatement&)> decided;
 
+  std::vector<const slang::ast::ImmediateAssertionStatement*>* assertions = nullptr;
+  void handle(const slang::ast::ImmediateAssertionStatement& stmt) {
+    if (assertions && !stmt.isDeferred && stmt.assertionKind == slang::ast::AssertionKind::Assert) {
+      assertions->push_back(&stmt);
+    }
+    visitDefault(stmt);
+  }
+
   bool skip_loop_controls = false;
   void handle(const slang::ast::ForLoopStatement& s) {
     if (skip_loop_controls) {
@@ -2196,6 +2204,7 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
 
   body_ = body;
   eval_ctx_.emplace(body->asSymbol(), slang::ast::EvalFlags::CacheResults);
+  bind_const_variables(*body);
 
   builder_.lnast = std::make_shared<Lnast>(unit_name);
   builder_.lnast->set_lambda_kind("mod");
@@ -2449,8 +2458,11 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
       }
       if (member.kind == slang::ast::SymbolKind::ProceduralBlock
           && member.as<slang::ast::ProceduralBlockSymbol>().procedureKind == slang::ast::ProceduralBlockKind::Initial) {
-        if (!plusarg_blocks_.contains(&member.as<slang::ast::ProceduralBlockSymbol>())) {
-          collect_initial_values(member.as<slang::ast::ProceduralBlockSymbol>().getBody());
+        const auto& pbs = member.as<slang::ast::ProceduralBlockSymbol>();
+        if (!plusarg_blocks_.contains(&pbs)) {
+          initial_harvest_cur_ = &initial_harvest_[&pbs];
+          collect_initial_values(pbs.getBody());
+          initial_harvest_cur_ = nullptr;
         }
       }
     }
@@ -2853,12 +2865,17 @@ bool Slang_context::lower_module(const slang::ast::InstanceSymbol& symbol) {
 // program-order forwarding).
 // Walk an `initial` block body, recording constant scalar-register and
 // `mem[const]` assignments. Direct assignments and constant-bounded for loops
-// are captured; anything else is skipped and remains covered by the reader's
-// limited-initial-block warning.
+// are captured; anything else is skipped, and the first thing skipped is noted
+// (note_initial_dropped) for the block's `initial-ignored` warning.
 void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
   using slang::ast::ExpressionKind;
   using slang::ast::StatementKind;
+  const auto named = [](const slang::ast::Symbol* sym) {
+    return sym == nullptr ? std::string("a concatenation") : absl::StrCat("'", sym->name, "'");
+  };
   switch (stmt.kind) {
+    case StatementKind::Empty:
+    case StatementKind::VariableDeclaration: return;  // no effect of its own (a for header declares its counter so)
     case StatementKind::List:
       for (const auto* s : stmt.as<slang::ast::StatementList>().list) {
         collect_initial_values(*s);
@@ -2916,10 +2933,14 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
           mem_init_images_[&sym] = hlop::memory_image_command(name == "$readmemh" ? 16 : 2, text.str());
           reg_syms_.insert(&sym);
           readmem_calls_.insert(&e);
+        } else {
+          note_initial_dropped(e.sourceRange, absl::StrCat("a call to ", call.isSystemCall() ? name : call.getSubroutineName()));
         }
         return;
       }
-      if (e.kind != ExpressionKind::Assignment) {
+      // `x += 1` reads the power-on value it would define: not an initializer.
+      if (e.kind != ExpressionKind::Assignment || e.as<slang::ast::AssignmentExpression>().isCompound()) {
+        note_initial_dropped(e.sourceRange, "an expression that is not a plain assignment");
         return;
       }
       const auto& as  = e.as<slang::ast::AssignmentExpression>();
@@ -2935,15 +2956,21 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
           // harvest): do not turn `initial q = 'x` into a reset to `?`.
           if (auto cv = try_eval_const_net(as.right()); cv && cv->isInteger() && !cv->integer().hasUnknown()) {
             reg_init_vals_[sym] = const_text(cv->integer());
+          } else {
+            note_initial_dropped(e.sourceRange, absl::StrCat("a value for ", named(sym), " that is not a known constant"));
           }
+        } else {
+          note_initial_dropped(e.sourceRange, absl::StrCat("a whole write to ", named(sym), ", which is not a plain register"));
         }
         return;
       }
       if (lhs.kind != ExpressionKind::ElementSelect) {
+        note_initial_dropped(e.sourceRange, absl::StrCat("a write to part of ", named(lhs_base_symbol(lhs))));
         return;
       }
       const auto& es = lhs.as<slang::ast::ElementSelectExpression>();
       if (es.value().kind != ExpressionKind::NamedValue) {
+        note_initial_dropped(e.sourceRange, absl::StrCat("a write to part of ", named(lhs_base_symbol(lhs))));
         return;
       }
       const auto* sym = &es.value().as<slang::ast::NamedValueExpression>().symbol;
@@ -2974,11 +3001,18 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
       // (see the scalar harvest).
       if (idx && val && val->isInteger() && !val->integer().hasUnknown()) {
         mem_init_vals_[sym][*idx - lower] = val->integer();
+        if (initial_harvest_cur_ != nullptr) {
+          initial_harvest_cur_->element_targets.push_back(sym);
+        }
+      } else {
+        note_initial_dropped(e.sourceRange,
+                             absl::StrCat("an element write to ", named(sym), " whose index or value is not a known constant"));
       }
       return;
     }
     case StatementKind::ForLoop: {
       if (!eval_ctx_) {
+        note_initial_dropped(stmt.sourceRange, "a for loop");
         return;
       }
       const auto                                  saved_inits     = mem_init_vals_;
@@ -3059,10 +3093,11 @@ void Slang_context::collect_initial_values(const slang::ast::Statement& stmt) {
         // last walked iteration's value as its power-on/reset state.
         mem_init_vals_ = saved_inits;
         reg_init_vals_ = saved_reg_inits;
+        note_initial_dropped(stmt.sourceRange, "a for loop whose bounds or steps do not fold to constants");
       }
       return;
     }
-    default: return;
+    default: note_initial_dropped(stmt.sourceRange, absl::StrCat("a ", slang::ast::toString(stmt.kind), " statement")); return;
   }
 }
 
@@ -3268,7 +3303,7 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
     ln.add_child(aidx, Lnast_node::create_ref(name));
     ln.add_child(aidx, Lnast_node::create_const("initial"));
     ln.add_child(aidx, Lnast_node::create_const(packed_mem_contents(iit->second, mi.size, ei.bits)));
-    ln.add_child(didx, Lnast_node::create_const("nil"));
+    mem_decl_init_.insert_or_assign(&sym, ln.add_child(didx, Lnast_node::create_const("nil")));
   } else if (iit != mem_init_vals_.end() && !iit->second.empty()) {
     const auto& vals = iit->second;
     const bool  uniform
@@ -3287,7 +3322,7 @@ bool Slang_context::declare_unpacked(const slang::ast::ValueSymbol& sym, bool is
       }
     }
   } else if (is_reg) {
-    ln.add_child(didx, Lnast_node::create_const("nil"));  // no power-on contents
+    mem_decl_init_.insert_or_assign(&sym, ln.add_child(didx, Lnast_node::create_const("nil")));  // no power-on contents
   } else {
     // A COMBINATIONAL linearized array (a multi-dimensional one; the flat branch
     // above took every 1-D case) is aggregate storage with no power-on value, so
@@ -6439,17 +6474,40 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
         return stmt.kind == StatementKind::ExpressionStatement
                && readmem_calls_.contains(&stmt.as<slang::ast::ExpressionStatement>().expr);
       };
-      if (handled(pbs.getBody())) {
-        return;
-      }
       // Constant scalar-register and memory-element initialization was
       // harvested before declarations. Other initial-block behavior remains
-      // outside this synthesis reader.
-      emit_warning(
-          slang::SourceRange(pbs.location, pbs.location),
-          "initial-ignored",
-          "unsupported",
-          "only supported constant register/memory initialization is preserved; other initial-block statements are ignored");
+      // outside this synthesis reader: warn when the harvest dropped something,
+      // or when it kept element writes that no memory consumes (a struct-element
+      // memory, a packed array that stays a flat register, a bit of a vector),
+      // and name the first such thing. A block the harvest kept entirely is
+      // silent.
+      std::string        ignored;
+      slang::SourceRange where(pbs.location, pbs.location);
+      if (auto hit = initial_harvest_.find(&pbs); hit != initial_harvest_.end()) {
+        ignored = hit->second.ignored;
+        where   = ignored.empty() ? where : hit->second.where;
+        for (const auto* sym : hit->second.element_targets) {
+          const auto& ct   = sym->getType().getCanonicalType();
+          // declare_unpacked keeps the contents of a 1-D unpacked array unless
+          // its element is a struct; a flattened array PORT reports its own
+          // `mem-init-ignored`. A packed 2-D array keeps them as a memory only.
+          const bool  kept = ct.kind == SymbolKind::FixedSizeUnpackedArrayType
+                                 ? !ct.as<slang::ast::FixedSizeUnpackedArrayType>().elementType.getCanonicalType().isStruct()
+                                 : packed_mem_regs_.contains(sym);
+          if (ignored.empty() && !kept) {
+            ignored = absl::StrCat("the element writes to '", sym->name, "', which is not lowered as a memory");
+            where   = slang::SourceRange(sym->location, sym->location);
+          }
+        }
+      } else if (!handled(pbs.getBody())) {
+        ignored = "statements other than file preloads";  // a block the harvest did not walk
+      }
+      if (!ignored.empty()) {
+        emit_warning(where,
+                     "initial-ignored",
+                     "unsupported",
+                     absl::StrCat("only supported constant register/memory initialization is preserved; ignored: ", ignored));
+      }
       return;
     }
     case ProceduralBlockKind::Final     : return;
@@ -6864,7 +6922,7 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
     auto&     reset_stores = arm.stores;
     auto&     async_loads  = arm.loads;
     auto&     partials     = arm.partials;
-    bool      harvested    = harvest_reset_arm(cond_stmt.ifTrue, arm, /*allow_loads=*/true);
+    bool      harvested    = harvest_reset_arm(cond_stmt.ifTrue, arm, /*allow_loads=*/true, /*allow_mems=*/true);
     // A symbol that ALSO has a continuous-assign driver is only PARTLY a
     // register, so `full` (its whole declared width) is a denominator the reset
     // slices can never reach — queueing it would only guarantee a spurious
@@ -6888,6 +6946,26 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
           break;
         }
       }
+    }
+    // A REGISTER MEMORY the arm writes takes this asynchronous reset only when
+    // the memory lowering can state it exactly: one reset value per entry for
+    // EVERY entry (a memory reset reloads the whole array; an entry the arm
+    // skips would have to hold), this process the memory's only writer (the
+    // memory gates ALL its write ports with the reset, and another process's
+    // writes do not wait for it), the guard polarity equal to the edge (the
+    // memory has one active level), and the FIRST rung: a later rung's arm runs
+    // only while every earlier guard is inactive (`if (arst) .. else if (brst)
+    // <memory reset>` leaves the memory alone while arst is held), and one reset
+    // pin cannot say that. Anything else keeps the previous lowering below.
+    // Checked here, before the queueing below, for the reason given above.
+    for (const auto& [sym, entries] : arm.mems) {
+      if (!harvested) {
+        break;
+      }
+      const auto writers    = array_writer_count_.find(sym);
+      const bool one_writer = writers != array_writer_count_.end() && writers->second == 1;
+      const bool every      = static_cast<int64_t>(entries.size()) == mem_info_.at(sym).size;
+      harvested             = !peeled_any && every && one_writer && edge_pos == polarity;
     }
     if (harvested) {
       // A single process may cover the whole register, or generated sibling
@@ -6950,6 +7028,9 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       for (const auto& [sym, expr] : async_loads) {
         rung_syms.push_back(sym);
       }
+      for (const auto& [sym, entries] : arm.mems) {
+        rung_syms.push_back(sym);  // a memory has one reset pin too
+      }
       for (const auto* sym : rung_syms) {
         bool bit_overlap = false;
         for (const auto& [bsym, bit] : async_rung_bits) {
@@ -6981,6 +7062,9 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       auto ti    = tinfo(sym->getType());
       auto value = fit_wrap(lower_rvalue(*expr), ti.bits, ti.is_signed);
       emit_reg_reset_attrs(*sym, value, reset_ref_name, edge_pos, true);
+    }
+    for (const auto& [sym, entries] : arm.mems) {
+      emit_mem_async_reset(*sym, entries, reset_ref_name, edge_pos);
     }
 
     // Peeling the reset arm into per-register attributes must not discard the
@@ -7315,9 +7399,49 @@ slang::SVInt Slang_module_state::Reset_slices::assemble() const {
   return out;
 }
 
-bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_arm& out, bool allow_loads) {
+bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_arm& out, bool allow_loads, bool allow_mems) {
   using slang::ast::ExpressionKind;
   using slang::ast::StatementKind;
+  // REGISTER-MEMORY entries (`allow_mems`, the asynchronous rung only):
+  // `m[k] <= C` on a memory declare_unpacked lowered natively. The values are
+  // collected per entry (last write wins, as the updates apply in program
+  // order); whether they cover the whole memory is the caller's question. A
+  // write outside the declared range does nothing in Verilog and is skipped.
+  // An x/z value has no memory reset spelling and declines the arm.
+  int  loop_depth = 0;  // inside a harvested `for`: only memory entries may be written
+  auto mem_entry  = [&](const slang::ast::Expression& lhs, const slang::ast::ValueSymbol& sym, const slang::SVInt& value) -> bool {
+    const auto&                                mi = mem_info_.at(&sym);
+    std::vector<const slang::ast::Expression*> sels;
+    const auto*                                base = peel_unpacked_chain(lhs, sels);
+    if (base->kind != ExpressionKind::NamedValue || &base->as<slang::ast::NamedValueExpression>().symbol != &sym
+        || sels.size() != mi.rank() || lhs.type->getCanonicalType().isUnpackedArray() || value.hasUnknown()) {
+      return false;  // a sub-array, a part of an element, or an unknown value
+    }
+    // Row-major linear entry, exactly as build_unpacked_address folds it.
+    int64_t entry  = 0;
+    bool    inside = true;
+    for (size_t k = 0; k < sels.size(); ++k) {
+      const auto d  = mi.dims.empty() ? Mem_info::Dim{mi.lower, mi.size} : mi.dims[k];
+      const auto ci = try_eval_int(*sels[k]);
+      if (!ci) {
+        return false;
+      }
+      inside = inside && *ci >= d.lower && *ci - d.lower < d.width;
+      entry  = entry * d.width + (*ci - d.lower);
+    }
+    if (!inside) {
+      return true;
+    }
+    auto v = value.resize(static_cast<slang::bitwidth_t>(mi.elem_bits));
+    v.setSigned(false);  // unsigned spelling, as Reset_slices::assemble explains
+    auto it = std::find_if(out.mems.begin(), out.mems.end(), [&](const auto& m) { return m.first == &sym; });
+    if (it == out.mems.end()) {
+      out.mems.emplace_back(&sym, std::map<int64_t, slang::SVInt>{});
+      it = std::prev(out.mems.end());
+    }
+    it->second.insert_or_assign(entry, std::move(v));
+    return true;
+  };
   // PARTIAL (bit-range) reset writes: `if (!rst_b) begin q[9:1] <= 0; q[0] <= 1; end`
   // is one constant reset value spelled across several slices. Requiring a
   // whole-reg NamedValue write rejected it, and the whole always block then
@@ -7366,6 +7490,12 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
     const auto* sym = lhs_base_symbol(lhs);
     if (sym == nullptr || !reg_syms_.contains(sym)) {
       return false;
+    }
+    if (allow_mems && mem_decl_init_.contains(sym)) {
+      return mem_entry(lhs, *sym, value);
+    }
+    if (loop_depth > 0) {
+      return false;  // a harvested loop resets memory entries only
     }
     if (bit_regs_.contains(sym)) {
       Packed_lv lv;
@@ -7446,7 +7576,7 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
             return false;
           }
           if (as.isNonBlocking() && as.left().kind == ExpressionKind::NamedValue && !sym->getType().isUnpackedArray()
-              && !packed_mem_regs_.contains(sym)) {
+              && !packed_mem_regs_.contains(sym) && loop_depth == 0) {
             if (!allow_loads) {
               return false;  // a runtime SYNC reset value is ordinary data, not a reset
             }
@@ -7456,6 +7586,75 @@ bool Slang_context::harvest_reset_arm(const slang::ast::Statement& arm, Reset_ar
           return false;
         }
         return harvest_constant(as.left(), cv->integer());
+      }
+      case StatementKind::VariableDeclaration:
+        // A header-declared counter (`for (int i = 0; ...)`): slang wraps the
+        // loop in an implicit block that declares it first. The loop below
+        // binds it again from its initializer.
+        return allow_mems && elaboration_counters_.contains(&s.as<slang::ast::VariableDeclStatement>().symbol);
+      case StatementKind::ForLoop: {
+        // `for (k = 0; k < N; k = k + 1) m[k] <= C(k);` -- the usual spelling of
+        // a whole-memory reset. Walk it at elaboration time, as
+        // collect_initial_values does for an `initial` loop: each counter is an
+        // EvalContext local, so the selectors and values fold per iteration.
+        // Peeling the arm drops the loop, and with it the loop's own writes to
+        // its counters, so every counter must be an elaboration counter (no
+        // use outside the loops that bind it).
+        if (!allow_mems || !eval_ctx_) {
+          return false;
+        }
+        const auto&                                 loop = s.as<slang::ast::ForLoopStatement>();
+        std::vector<const slang::ast::ValueSymbol*> locals;
+        bool                                        ok = loop.stopExpr != nullptr && !loop.steps.empty();
+        for (const auto* lv : loop.loopVars) {
+          slang::ConstantValue init;
+          if (const auto* ie = lv->getInitializer()) {
+            if (auto cv = try_eval(*ie)) {
+              init = *cv;
+            }
+          }
+          if (!ok || init.bad() || !elaboration_counters_.contains(lv)) {
+            ok = false;
+            break;
+          }
+          eval_ctx_->createLocal(lv, init);
+          locals.push_back(lv);
+        }
+        if (ok && loop.loopVars.empty()) {
+          for (const auto* ie : loop.initializers) {
+            if (ie->kind != ExpressionKind::Assignment
+                || ie->as<slang::ast::AssignmentExpression>().left().kind != ExpressionKind::NamedValue) {
+              ok = false;
+              break;
+            }
+            const auto& assign = ie->as<slang::ast::AssignmentExpression>();
+            const auto& sym    = assign.left().as<slang::ast::NamedValueExpression>().symbol;
+            auto        cv     = try_eval(assign.right());
+            if (!cv || !elaboration_counters_.contains(&sym)) {
+              ok = false;
+              break;
+            }
+            eval_ctx_->createLocal(&sym, *cv);
+            locals.push_back(&sym);
+          }
+        }
+        ++loop_depth;
+        for (int iterations = 0; ok; ++iterations) {
+          auto stop = iterations < options_.unroll_limit ? try_eval(*loop.stopExpr) : std::nullopt;
+          if (!stop || !stop->isTrue()) {
+            ok = stop.has_value();  // false: over the unroll limit, or a stop test that does not fold
+            break;
+          }
+          ok = harvest(loop.body);
+          for (const auto* step : loop.steps) {
+            ok = ok && try_eval(*step).has_value();
+          }
+        }
+        --loop_depth;
+        for (const auto* lv : locals) {
+          eval_ctx_->deleteLocal(lv);
+        }
+        return ok;
       }
       default: return false;
     }
@@ -7621,6 +7820,72 @@ void Slang_context::emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std
     // active-high `if (rst_n)` into an active-low reset (LEC false PROVEN).
     emit_attr(target.name, "negreset", edge_pos ? "false" : "true", false);
   }
+}
+
+// An asynchronous reset rung that sets EVERY entry of a register memory to a
+// constant (the rung loop checked coverage, the single writer and the
+// polarity). The memory then carries the reset the way a Pyrope register
+// array spells it, `reg m:[N]T:[reset_pin=r, sync=false, negreset=…] = <reset
+// contents>`: tolg binds the cell's whole-array reset pin to `r` (async),
+// reloads the contents from the declaration initializer and gates every write
+// port while the reset is asserted. The declare was emitted before any process
+// lowered, so its `nil` initializer is rewritten in place.
+//
+// Power-on contents from an `initial` block follow the register rule
+// (emit_reg_reset_attrs): a memory has ONE initial value, so contents equal to
+// the reset contents are kept with the `reg-init-and-reset` warning, and
+// different contents are refused (tolg would refuse the pair as well).
+void Slang_context::emit_mem_async_reset(const slang::ast::ValueSymbol& sym, const std::map<int64_t, slang::SVInt>& entries,
+                                         std::string_view reset_ref, bool edge_pos) {
+  const auto&       mi    = mem_info_.at(&sym);
+  const std::string image = packed_mem_contents(entries, mi.size, mi.elem_bits);
+  if (auto iit = mem_init_vals_.find(&sym); iit != mem_init_vals_.end() && !iit->second.empty()) {
+    const std::string power_on = packed_mem_contents(iit->second, mi.size, mi.elem_bits);
+    if (power_on != image) {
+      emit_unsupported(slang::SourceRange(sym.location, sym.location),
+                       "reset-init-mismatch",
+                       std::string("memory '") + std::string(sym.name) + "' has the power-on contents " + power_on
+                           + " but is asynchronously reset to " + image
+                           + "; a memory has ONE initial value (its power-on contents ARE its reset contents), so the two "
+                             "must agree",
+                       "drop the initial block, or give it the reset contents");
+      return;
+    }
+    if (init_reset_warned_.insert(&sym).second) {
+      emit_warning(slang::SourceRange(sym.location, sym.location),
+                   "reg-init-and-reset",
+                   "unsupported",
+                   std::string("memory '") + std::string(sym.name)
+                       + "' has both initial-block contents and an asynchronous reset to the same contents; LiveHD keeps "
+                         "one power-on value (the reset contents)",
+                   "drop the initial block and rely on the reset");
+    }
+  }
+
+  auto&      ln      = *builder_.lnast;
+  const auto nid     = mem_decl_init_.at(&sym);
+  const auto first   = entries.begin()->second;
+  const bool uniform = std::all_of(entries.begin(), entries.end(), [&](const auto& kv) { return exactlyEqual(kv.second, first); });
+  set_pending_loc(sym.location);
+  if (uniform) {
+    ln.set_data(nid, Lnast_node::create_const(const_text(first)));
+  } else {
+    ln.set_data(nid, Lnast_ntype::create_tuple_add());
+    for (const auto& [entry, value] : entries) {  // entries 0..size-1, in order
+      ln.add_child(nid, Lnast_node::create_const(const_text(value)));
+    }
+  }
+  const auto name      = lname_of(sym);
+  auto       emit_attr = [&](std::string_view key, const Lnast_node& val) {
+    auto idx = builder_.add_child(Lnast_ntype::create_attr_set());
+    ln.add_child(idx, Lnast_node::create_ref(name));
+    ln.add_child(idx, Lnast_node::create_const(key));
+    ln.add_child(idx, val);
+  };
+  emit_attr("reset_pin", Lnast_node::create_ref(reset_ref));
+  emit_attr("sync", Lnast_node::create_const("false"));
+  emit_attr("negreset", Lnast_node::create_const(edge_pos ? "false" : "true"));
+  clear_pending_loc();
 }
 
 // Declare one flop per (signal, depth) for every `$past` in the body. Done
@@ -8019,6 +8284,10 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
 
   Write_collector wc;
   wc.skip_loop_controls = true;
+  std::vector<const slang::ast::ImmediateAssertionStatement*> assertions;
+  if (!options_.ignore_assertions) {
+    wc.assertions = &assertions;
+  }
   body.visit(wc);
 
   // Every symbol this process writes, either style. Built once: the bit-clock
@@ -8130,6 +8399,37 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
     blocking_values_.emplace(sym, value);
   }
 
+  // A design assert has continuous semantics in Pyrope. Sample the
+  // guarded SV failure on its actual edge, before nonblocking writes
+  // commit. A zero power-on value means no check has fired yet.
+  std::vector<std::pair<std::string, std::string>> sampled_asserts;
+  for (const auto* assertion : assertions) {
+    const auto failure = fresh_local("assert_failed");
+    const auto sampled = fresh_local("assert_sample");
+    builder_.create_declare_stmts(failure, "mut", "1", "0");
+    builder_.create_assign_stmts(failure, "0");
+    builder_.create_declare_stmts(sampled, "reg", "1", "0");
+    const auto attr = [&](std::string_view name, const Lnast_node& value) {
+      auto n = builder_.add_child(Lnast_ntype::create_attr_set());
+      builder_.add_child(n, Lnast_node::create_ref(sampled));
+      builder_.add_child(n, Lnast_node::create_const(name));
+      builder_.add_child(n, value);
+    };
+    attr("initial", Lnast_node::create_const("0"));
+    attr("reset_pin", Lnast_node::create_const("false"));
+    attr("clock_pin", Lnast_node::create_ref(clock_ref));
+    if (negedge) {
+      attr("posclk", Lnast_node::create_const("false"));
+    }
+    set_pending_loc(assertion->sourceRange);
+    const auto passed = booleanize(builder_.create_bit_not_stmts(sampled, 1));
+    const auto check = builder_.add_child(Lnast_ntype::create_cassert());
+    builder_.add_value_child_pub(check, passed);
+    clear_pending_loc();
+    edge_assert_fail_.emplace(assertion, failure);
+    sampled_asserts.emplace_back(sampled, failure);
+  }
+
   for (const auto* stmt : prologue) {
     lower_statement(*stmt);
   }
@@ -8152,6 +8452,10 @@ void Slang_context::lower_ff_process(const slang::ast::SignalEventControl& clock
       builder_.create_assign_stmts(reg_net_of(*sym), it->second);
     }
   }
+  for (const auto& [sample, failure] : sampled_asserts) {
+    builder_.create_assign_stmts(sample, failure);
+  }
+  edge_assert_fail_.clear();
   blocking_values_.clear();
   // Only bits actually written by THIS process get its clock. Sorting keeps
   // the emitted LNAST independent of hash iteration order.

@@ -1,0 +1,14 @@
+/*
+:name: reg_needs_init_tuple
+:type: error
+:error: register `a:U8` has no initializer
+:help: `reg a:U8:\[reset_pin=false\] = 0sb\?`
+*/
+// Owner ruling R-C review: a list lvalue names its first register by its own
+// text (it used to print `a:U8, b:U8)`).
+pub mod reg_needs_init_tuple(d:U8) -> (q:U8@[0]) {
+  reg (a:U8, b:U8)   // locate_error_here
+  a = d
+  b = d
+  q = a
+}

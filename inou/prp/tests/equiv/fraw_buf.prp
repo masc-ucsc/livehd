@@ -1,0 +1,26 @@
+/*
+:name: fraw_buf
+:type: equiv
+*/
+// 3f-fluid L (decision Q11): a raw fluid block. The ports are fluid (each gets
+// its minted `_valid`/`_retry` pair, exactly as for an inferred fluid), the
+// body follows the `mod` rules: nothing is inferred, the registers update
+// every cycle, and the body drives `a.[retry]` and `r.[valid]` itself. A
+// handshake write under an `if` keeps its path condition (the last write
+// wins, as for any mod value). A one-entry buffer at half throughput.
+pub fluid fraw_buf::[fluidcheck=false](a:U8) -> (r:U8) {
+  reg full:Bool = false
+  reg data:U8   = 0
+  a.[retry] = true             // held unless the buffer is empty
+  if not full {
+    a.[retry] = false
+    if a.[valid] {
+      data = a                 // guarded: the invalid-read check proves it
+      full = true
+    }
+  } elif not r.[retry] {
+    full = false
+  }
+  r         = data
+  r.[valid] = full
+}

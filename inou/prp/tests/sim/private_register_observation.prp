@@ -1,0 +1,24 @@
+/*
+:name: private_register_observation
+:type: simulation
+*/
+mod counter(din:U8) -> (q:U8@[0]) {
+  reg direct_read:U8 = 0
+  reg dotted_read:U8 = 0
+  reg string_read:U8 = 0
+  wrap direct_read += din
+  wrap dotted_read += din + 1
+  wrap string_read += din + 2
+  q = din
+}
+
+test private_register_observation {
+  mut dut = counter
+  mut dotted = regref(dut.dotted_read)
+  mut named = regref("dut/string_read")
+  dut.din = 3
+  step
+  assert(dut.direct_read == 3)
+  assert(dotted == 4)
+  assert(named == 5)
+}

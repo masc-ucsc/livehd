@@ -1,0 +1,29 @@
+/*
+:name: clear_generic_call
+:type: simulation
+*/
+// 3f-fluid D: a named `clear=` on a call to a GENERIC mod rides the
+// specialized clone's call (the runner used to drop the minted actuals of a
+// template call), so the clone mints `clear` and the binding lands.
+mod gen<W=4>(en:Bool) -> (q:Unsigned(bits=W)@[0]) {
+  reg c:Unsigned(bits=W) = 2
+  if en { wrap c += 1 }
+  q = c
+}
+
+pub mod clear_generic_call(kill:Bool, en:Bool) -> (g:U6@[0]) {
+  g = gen<W=6>(en=en, clear=kill)
+}
+
+test clear_generic_call.kill_restores {
+  mut d = clear_generic_call
+  mut want:U6 = 2
+  tick 8 {
+    d.reset = clock == 0
+    d.en    = clock != 3
+    d.kill  = clock == 4
+    if clock == 0 or d.kill { want = 2 } elif d.en { wrap want += 1 }
+    step
+    assert(d.g == want, "the generic callee is cleared through its minted clear")
+  }
+}

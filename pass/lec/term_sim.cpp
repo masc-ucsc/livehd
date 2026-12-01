@@ -847,6 +847,59 @@ cvc5::Term Term_sim::const_of(uint32_t id) const {
 
 cvc5::Term Term_sim::leaf_value(size_t leaf) const { return const_of(leaves_[leaf].node); }
 
+cvc5::Term substitute_all(cvc5::TermManager& tm, const cvc5::Term& root, const std::vector<cvc5::Term>& from,
+                          const std::vector<cvc5::Term>& to) {
+  absl::flat_hash_map<uint64_t, cvc5::Term> done;
+  done.reserve(from.size() * 2 + 64);
+  for (size_t i = 0; i < from.size() && i < to.size(); ++i) {
+    done.try_emplace(from[i].getId(), to[i]);  // the first entry wins, as in Term::substitute
+  }
+  std::vector<std::pair<cvc5::Term, bool>> stack;
+  stack.emplace_back(root, false);
+  std::vector<cvc5::Term> kids;
+  while (!stack.empty()) {
+    auto [t, expanded] = std::move(stack.back());
+    stack.pop_back();
+    const auto id = t.getId();
+    if (done.contains(id)) {
+      continue;
+    }
+    const size_t n = t.getNumChildren();
+    if (n == 0) {
+      done.emplace(id, t);
+      continue;
+    }
+    if (!expanded) {
+      stack.emplace_back(t, true);
+      for (size_t k = 0; k < n; ++k) {
+        auto c = t[k];
+        if (!done.contains(c.getId())) {
+          stack.emplace_back(std::move(c), false);
+        }
+      }
+      continue;
+    }
+    kids.clear();
+    bool changed = false;
+    for (size_t k = 0; k < n; ++k) {
+      const auto  c = t[k];
+      const auto& r = done.at(c.getId());
+      changed       = changed || r.getId() != c.getId();
+      kids.push_back(r);
+    }
+    if (!changed) {
+      done.emplace(id, t);
+    } else if (t.getKind() == cvc5::Kind::APPLY_UF) {
+      done.emplace(id, tm.mkTerm(cvc5::Kind::APPLY_UF, kids));
+    } else if (t.hasOp() && t.getOp().isIndexed()) {
+      done.emplace(id, tm.mkTerm(t.getOp(), kids));
+    } else {
+      done.emplace(id, tm.mkTerm(t.getKind(), kids));
+    }
+  }
+  return done.at(root.getId());
+}
+
 Term_sim::Substitution Term_sim::substitution() const {
   Substitution s;
   for (const auto& l : leaves_) {
@@ -865,7 +918,7 @@ Term_sim::Substitution Term_sim::substitution() const {
   // each inlined definition only refers to free memories.
   for (uint32_t id = 0; id < nodes_.size(); ++id) {
     if (nodes_[id].op == Op::Alias && nodes_[id].sort == kArray) {
-      auto inl = orig_[kids_[nodes_[id].c0]].substitute(s.from, s.to);
+      auto inl = substitute_all(tm_, orig_[kids_[nodes_[id].c0]], s.from, s.to);
       s.from.push_back(orig_[id]);
       s.to.push_back(inl);
     }

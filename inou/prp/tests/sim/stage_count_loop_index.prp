@@ -1,0 +1,45 @@
+/*
+:name: stage_count_loop_index
+:type: simulation
+*/
+// `stage[s]` with `s` the index of an unrolled `for`: every iteration takes
+// its own count. The runner folded the count IN PLACE on the first iteration,
+// so the re-walked body of the later ones read that constant (`stage[2]` on a
+// `p<latency=3>` call: "outside the callee's declared latency range [3, 3]").
+pipe[latency] p<latency=2>(a:U8) -> (r:U8) {
+  r = a
+}
+pub mod stage_count_loop_index(v:Bool, a:U8) -> (r2:U8@[], v2:Bool@[], r3:U8@[], v3:Bool@[], r4:U8@[], v4:Bool@[]) {
+  mut rs:[3]U8 = 0
+  mut vs:[3]Bool = false
+  for s in 2..=4 {
+    mut d:U8 = nil
+    if v {
+      stage[s] q = p<latency=s>(a)
+      d = q
+    }
+    vs[s-2] = d.[valid]
+    rs[s-2] = if d.[valid] { d } else { 0 }
+  }
+  r2 = rs[0]
+  v2 = vs[0]
+  r3 = rs[1]
+  v3 = vs[1]
+  r4 = rs[2]
+  v4 = vs[2]
+}
+test stage_count_loop_index.latency {
+  mut d = stage_count_loop_index
+  mut h = 0
+  tick 16 {
+    const start = clock == 2 or clock == 3 or clock == 7
+    d.v = start
+    d.a = 10 + clock
+    h = ((h << 1) | U1(start)) & 31
+    step
+    assert(d.v2 == (h#[1] == 1), "stage[2] lands 2 cycles later")
+    assert(d.v3 == (h#[2] == 1), "stage[3] lands 3 cycles later")
+    assert(d.v4 == (h#[3] == 1), "stage[4] lands 4 cycles later")
+    if d.v3 { assert(d.r3 == 10 + clock - 2, "stage[3] value") }
+  }
+}

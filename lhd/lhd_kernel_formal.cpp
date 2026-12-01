@@ -1188,13 +1188,18 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
   for (const auto& [mk, mv] : o.mem_match) {
     mem_pairs.push_back(mk + "=" + mv);
   }
+  std::vector<std::string> vo_pairs;
+  vo_pairs.reserve(o.valid_outputs.size());
+  for (const auto& [payload, valid] : o.valid_outputs) {
+    vo_pairs.push_back(payload + ":" + valid);
+  }
   // ignore_memory / trust / mem_match / ignore_assumes / unobserved_outputs change WHAT is claimed
   // (a boxed memory, an assumed-equal leaf, a memory pairing, dropped design
   // assumptions), so a verdict obtained under one setting must never replay
   // under another.
   return std::format(
       "{:016x}{:016x}:{:016x}{:016x}|e={};gx={};b={};dc={};ph={};rc={};r={};m=[{}];um=[{}];c=[{}];ac={};da={};a={};sv={};"
-      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}]",
+      "im=[{}];t=[{}];mm=[{}];ia={};profile={};portfolio={};uo=[{}];vq={};vo=[{}]",
       dref.h0,
       dref.h1,
       dimpl.h0,
@@ -1219,7 +1224,9 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
       o.ignore_assumes ? 1 : 0,
       o.profile,
       o.portfolio,
-      sorted_join(o.unobserved_outputs));  // a block proven with a port left out must not replay where it is read
+      sorted_join(o.unobserved_outputs),  // a block proven with a port left out must not replay where it is read
+      o.valid_qualified ? 1 : 0,
+      sorted_join(vo_pairs));  // a payload compared only under its valid is a weaker claim
 }
 
 // The detail of a verdict-cache hit. Names the matched digests (ref:impl,
@@ -1520,6 +1527,17 @@ static void lec_publish_state_reports(Result& res, const std::map<std::string, L
 // opt-in flag wiring them back up here, not a re-implementation. Every branch
 // below is guarded on > 0, so it is inert until then.
 static void disclose_lec_helpers(livehd::lec::Query_result& r, const livehd::lec::Lec_options& o) {
+  if (!o.valid_outputs.empty()) {
+    // An environment assumption (the consumer ignores a payload while its
+    // valid is low), so every verdict carries it.
+    std::string pairs;
+    for (const auto& [payload, valid] : o.valid_outputs) {
+      pairs += (pairs.empty() ? "" : ", ") + payload + ":" + valid;
+    }
+    r.detail += std::format("; {} output(s) compared only while their valid is set (formal.lec.valid_outputs={})",
+                            o.valid_outputs.size(),
+                            pairs);
+  }
   if (o.proven_helpers > 0) {
     r.detail += std::format("; using {} proven impl invariant(s)", o.proven_helpers);
   }
@@ -2837,6 +2855,9 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     livehd::lec::Lec_options o = base;
     o.design_assumes           = base.design_assumes && assume_cones.contains(name);
     o.unobserved_outputs       = unobserved;
+    if (name != top_key) {
+      o.valid_outputs.clear();  // formal.lec.valid_outputs names the TOP's ports only
+    }
     if (budget_on && name != top_key) {
       // Each def gets the elapsed wall allowance left when dispatched.
       // Parallel workers do not consume one another's time allowance.
@@ -5552,13 +5573,13 @@ void emit_lecfail_witness(Options& opts, Result& res, const livehd::lec::Query_r
   if (implicit_reset) {
     // A minted reset is a Reset like a declared one: drive it a Bool (`!= 0`),
     // exactly as the declared-Reset ports below, never a bare integer.
-    test_text += "    _lec_dut.`reset` = _drv_reset[`clock`] != 0\n";
+    test_text += "    _lec_dut.reset = _drv_reset[clock] != 0\n";
   }
   for (const auto& w : win) {
     if (clock_port.contains(w.flat)) {
       continue;  // a Clock is the sim clock, never poked
     }
-    test_text += std::format("    _lec_dut.{} = _drv_{}[`clock`]{}\n",
+    test_text += std::format("    _lec_dut.{} = _drv_{}[clock]{}\n",
                              lecfail_flat_ident(w.dotted, w.flat),
                              w.flat,
                              bool_port.contains(w.flat) || reset_port.contains(w.flat) ? " != 0" : "");
@@ -5775,6 +5796,9 @@ void lec_command(Options& opts, Result& res) {
   }
   load_side_graphs(opts, res, opts.ref_kind, opts.ref_path, "ref", ref_var);
   load_side_graphs(opts, res, opts.impl_kind, opts.impl_path, "impl", impl_var);
+  // A fluid flop cell is proved as its fflop.v decomposition (graph/fflop.hpp).
+  expand_fflop_cells(ref_var);
+  expand_fflop_cells(impl_var);
   opts.sets.resize(assume_sets);
   for (const auto* design : {&ref_var, &impl_var}) {
     for (const auto& graph : design->graphs) {
@@ -5957,6 +5981,47 @@ void lec_command(Options& opts, Result& res) {
       text = ss.str();
     }
     o.match = livehd::lec::parse_match_pairs(text);
+    // A pair of fluid flop cells (graph/fflop.hpp) names the four flops each
+    // cell is proved as (expand_fflop_cells ran at load): `a=b` that resolves
+    // to no state but whose a.q=b.q does becomes a.q=b.q, a.shadowq=b.shadowq,
+    // a.shadowValid=b.shadowValid and a.priv_qValidla2=b.priv_qValidla2.
+    // Each role takes the first spelling that resolves on that side: fflop.v's
+    // and the cell's (q, priv_qValidla2) or the Pyrope `___fflop_*` mod's (qr, qValid).
+    const auto resolves = [](hhds::Graph* g, const std::string& n) {
+      return livehd::lec::match_names_error(g, g, {{n, n}}).empty();
+    };
+    static const std::array<std::vector<std::string>, 4> kRoles{{
+        {".q", ".qr"}, {".shadowq"}, {".shadowValid"}, {".priv_qValidla2", ".qValid"}}};
+    std::vector<std::pair<std::string, std::string>> pairs;
+    for (const auto& [a, b] : o.match) {
+      if (resolves(ref_g.get(), a) || resolves(impl_g.get(), b)) {
+        pairs.emplace_back(a, b);
+        continue;
+      }
+      std::vector<std::pair<std::string, std::string>> cell;
+      for (const auto& spellings : kRoles) {
+        std::string ra, rb;
+        for (const auto& s : spellings) {
+          if (ra.empty() && resolves(ref_g.get(), a + s)) {
+            ra = a + s;
+          }
+          if (rb.empty() && resolves(impl_g.get(), b + s)) {
+            rb = b + s;
+          }
+        }
+        if (ra.empty() || rb.empty()) {
+          cell.clear();
+          break;
+        }
+        cell.emplace_back(ra, rb);
+      }
+      if (cell.empty()) {
+        pairs.emplace_back(a, b);  // reported unresolved below
+      } else {
+        pairs.insert(pairs.end(), cell.begin(), cell.end());
+      }
+    }
+    o.match = std::move(pairs);
   }
 
   if (!o.trust.empty()) {
@@ -7474,13 +7539,13 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
   // (explicit port via the input loop; implicit via the trace; NONE for a
   // reset-less design — `_dut.reset` would be an unknown field).
   if (implicit_reset) {
-    test_text += "    _dut.`reset` = _drv_reset[`clock`] != 0\n";  // a Bool, like a declared Reset
+    test_text += "    _dut.reset = _drv_reset[clock] != 0\n";  // a Bool, like a declared Reset
   }
   for (const auto& w : win) {
     if (lecfail_is_clock_type(w.decl)) {
       continue;  // a Clock is the sim clock, never poked
     }
-    test_text += std::format("    _dut.{} = _drv_{}[`clock`]{}\n",
+    test_text += std::format("    _dut.{} = _drv_{}[clock]{}\n",
                              lecfail_flat_ident(w.dotted, w.flat),
                              w.flat,
                              lecfail_is_bool_type(w.decl) || lecfail_is_reset_type(w.decl) ? " != 0" : "");
@@ -7538,7 +7603,7 @@ void emit_formalfail_witness(Options& opts, Result& res, const livehd::lec::Prop
       }
       chk = rebuilt;
     }
-    test_text += std::format("    if `clock` == {} {{\n      {}\n    }}\n", tr.diverge_cycle, chk);
+    test_text += std::format("    if clock == {} {{\n      {}\n    }}\n", tr.diverge_cycle, chk);
   }
   test_text += "    step\n  }\n}\n";
 
@@ -8192,6 +8257,7 @@ void formal_verify_command(Options& opts, Result& res) {
       opts.sets.emplace_back("compile.formal.assume_check", "false");
     }
     load_side_graphs(opts, res, kind, path, "impl", var);
+    expand_fflop_cells(var);  // a fluid flop cell is checked as its fflop.v decomposition
     opts.compile_formal_preflight = saved_preflight;
     opts.sets.resize(saved_sets);
   }

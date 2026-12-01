@@ -1,0 +1,45 @@
+/*
+:name: valid_port_output
+:type: simulation
+*/
+// 3f-fluid VP: the valid of an output crosses a non-inlined call port, and each
+// field of a multi-output call result carries its own output's valid. `slot1`
+// presents its empty register beside the register's own valid (a
+// valid-qualified bundle, boom4 `IssueSlot*`); the caller reads
+// `e.data.[valid]` and commits `e.data` only under it, so neither the
+// unguarded output of `slot1` nor the caller's guarded output needs a guard or
+// `validcheck=false`. `e.busy` is always valid (no port).
+mod slot1(go:Bool, x:U8, drop:Bool) -> (data:U8@[0], busy:Bool@[0], valid:Bool@[0]) {
+  reg t:U8 = nil
+  if go { t = x } elif drop { t = nil }
+  data  = t                       // no commit point here: the valid crosses
+  valid = t.[valid]
+  busy  = go
+}
+
+mod pass1(a:U8) -> (b:U8@[0]) {
+  b = a                           // the valid crosses in and out
+}
+
+pub mod valid_port_output(go:Bool, x:U8, drop:Bool) -> (o:U8@[0], ov:Bool@[0], p:U8@[0], b:Bool@[0]) {
+  const e = slot1(go, x, drop)
+  ov = e.data.[valid]
+  o  = if e.data.[valid] { e.data } else { 0 }
+  const q = pass1(e.data)
+  p  = if e.valid { q } else { 0 }   // proven only at run time: one check
+  b  = e.busy
+}
+
+test valid_port_output.run {
+  mut d = valid_port_output
+  tick 12 {
+    d.reset = clock == 0
+    d.go    = clock % 4 == 1
+    d.x     = clock
+    d.drop  = clock % 4 == 3
+    step
+    assert(d.ov == ((clock % 4 == 1) or (clock % 4 == 2)), "the output's valid crossed the port")
+    assert(d.ov implies (d.o % 4 == 1), "only a taken token is shown")
+    assert(d.p == d.o, "the valid crossed through pass1")
+  }
+}

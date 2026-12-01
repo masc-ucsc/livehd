@@ -8,7 +8,7 @@
 // shape `lhd sim` reads from the old driver (`PASS name` lines, `--result-json` array, exit code).
 //
 // Supported driver arguments: --list-tests, --test NAME (repeatable), --seed N, --init-zero,
-// --result-json PATH, --set KEY=VALUE (sim.unknown_zero, sim.warn_undefined: others ignored),
+// --result-json PATH, --set KEY=VALUE (sim.unknown_zero, sim.warn_undefined, sim.tune.profile=on: others ignored),
 // --no-checkpoint / --ckpt-dir DIR, --restart-cycle N, +param=VALUE.
 
 #include <sys/wait.h>
@@ -24,6 +24,7 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <limits>
 #include <map>
@@ -36,6 +37,7 @@
 #include <thread>
 #include <vector>
 
+#include "debug_env.hpp"
 #include "file_utils.hpp"
 #include "fnv1a.hpp"
 #include "hlop/readmem.hpp"
@@ -80,17 +82,53 @@ struct Field {
 
 struct Undef_site {
   std::string what, where;
-  size_t      word = 0;
+  size_t      word  = 0;
+  bool        fatal = false;  // 3f-fluid C: an invalid-read check fails the test (decision Q4)
 };
 
 struct Dut {
   std::string              sim_init;  // the simulation-only initialization program (core/sim_program.hpp), encoded; empty: none
   std::vector<Undef_site>  undefined;
+  int64_t                  undefined_any_word = -1;
   std::string              stem;
   size_t                   words = 0;
+  std::vector<std::string> kernel_names;
   std::vector<std::string> objects, clocks;
   std::vector<Field>       fields;
 };
+
+// Kernel objects in the order the step calls them (e2 before e10): the JIT places the objects in the order they are
+// loaded, so consecutive kernels then sit in consecutive code pages instead of a random permutation of them.
+bool natural_less(const std::string& a, const std::string& b) {
+  size_t i = 0, j = 0;
+  while (i < a.size() && j < b.size()) {
+    if (std::isdigit(static_cast<unsigned char>(a[i])) != 0 && std::isdigit(static_cast<unsigned char>(b[j])) != 0) {
+      size_t i2 = i, j2 = j;
+      while (i2 < a.size() && std::isdigit(static_cast<unsigned char>(a[i2])) != 0) {
+        ++i2;
+      }
+      while (j2 < b.size() && std::isdigit(static_cast<unsigned char>(b[j2])) != 0) {
+        ++j2;
+      }
+      const auto na = a.substr(i, i2 - i), nb = b.substr(j, j2 - j);
+      if (na.size() != nb.size()) {
+        return na.size() < nb.size();
+      }
+      if (na != nb) {
+        return na < nb;
+      }
+      i = i2;
+      j = j2;
+    } else {
+      if (a[i] != b[j]) {
+        return a[i] < b[j];
+      }
+      ++i;
+      ++j;
+    }
+  }
+  return a.size() - i < b.size() - j;
+}
 
 Dut load_dut(const std::string& simdir, const std::string& stem) {
   const auto          text = slurp(simdir + "/" + stem + ".dut.json");
@@ -99,6 +137,15 @@ Dut load_dut(const std::string& simdir, const std::string& stem) {
   Dut u;
   u.stem  = stem;
   u.words = d["words"].GetUint64();
+  for (const char* list : {"edge", "fall", "settle"}) {
+    for (const auto& e : d[list].GetArray()) {
+      u.kernel_names.emplace_back(e.GetString());
+    }
+  }
+  for (const char* one : {"commit", "fall_commit"}) {
+    const bool named = d.HasMember(one) && d[one].IsString() && d[one].GetStringLength() != 0;
+    u.kernel_names.emplace_back(named ? d[one].GetString() : std::string("<") + one + ">");
+  }
   for (const auto& o : d["objects"].GetArray()) {
     u.objects.emplace_back(o.GetString());
   }
@@ -108,8 +155,14 @@ Dut load_dut(const std::string& simdir, const std::string& stem) {
   if (d.HasMember("sim_init") && d["sim_init"].IsString()) {
     u.sim_init = d["sim_init"].GetString();
   }
+  if (d.HasMember("undefined_any_word") && d["undefined_any_word"].IsInt64()) {
+    u.undefined_any_word = d["undefined_any_word"].GetInt64();
+  }
   for (const auto& x : d["undefined"].GetArray()) {
-    u.undefined.push_back({x["what"].GetString(), x["where"].GetString(), x["word"].GetUint64()});
+    u.undefined.push_back({x["what"].GetString(),
+                           x["where"].GetString(),
+                           x["word"].GetUint64(),
+                           x.HasMember("fatal") && x["fatal"].IsBool() && x["fatal"].GetBool()});
   }
   for (const auto& f : d["fields"].GetArray()) {
     Field fld;
@@ -731,6 +784,11 @@ struct Rt_ctx : prp_tb::Rt {
   std::vector<const Dut*>                       inst_duts;  // per instance of the running test
   std::vector<size_t>                           inst_bases;
   std::set<std::pair<std::string, std::string>> reported;
+  // Per instance, per Dut::undefined site: 1 once the site's (what, where) is in `reported`, so a site that keeps
+  // firing costs one byte test instead of building and looking up a string pair every flagged cycle. Only grows with
+  // `reported`; restore_checkpoint replaces `reported` and clears it.
+  std::vector<std::vector<uint8_t>>             inst_seen;
+  size_t                                        undefined_errors = 0;  // fatal sites hit (3f-fluid C): each fails the test
 };
 
 long poll_period(const Ckpt_cfg& c) { return c.every > 0 ? c.every : 256; }
@@ -743,6 +801,9 @@ struct Checkpoint {
   std::filesystem::path    path;
   std::vector<std::string> pool;
   Fail_info                first;
+  // Invalid-read (fatal undefined) state: a hit before the checkpoint must survive a resume.
+  size_t                                          undefined_errors = 0;
+  std::vector<std::pair<std::string, std::string>> reported;
 };
 
 bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint64_t* state, int64_t cycle, int64_t stmt,
@@ -806,6 +867,17 @@ bool write_checkpoint_files(const Rt_ctx& rt, const std::string& dir, const uint
       }
       w.EndObject();
     }
+    w.Key("undefined_errors");
+    w.Uint64(rt.undefined_errors);
+    w.Key("undefined_reported");
+    w.StartArray();
+    for (const auto& [what, where] : rt.reported) {
+      w.StartArray();
+      w.String(what.data(), static_cast<rapidjson::SizeType>(what.size()));
+      w.String(where.data(), static_cast<rapidjson::SizeType>(where.size()));
+      w.EndArray();
+    }
+    w.EndArray();
     w.EndObject();
     std::ofstream f(tmp + "/meta.json");
     f << buf.GetString() << '\n';
@@ -869,7 +941,7 @@ std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle,
       }
       continue;
     }
-    Checkpoint ck{cycle, md["stmt"].GetInt64(), cycle, cycle, path, rt.pool, {}};
+    Checkpoint ck{cycle, md["stmt"].GetInt64(), cycle, cycle, path, rt.pool, {}, 0, {}};
     if (has("tick_index") && md["tick_index"].IsInt64() && has("period") && md["period"].IsInt64() && has("strings")
         && md["strings"].IsArray()) {
       ck.tick_index = md["tick_index"].GetInt64();
@@ -909,6 +981,20 @@ std::vector<Checkpoint> compatible_checkpoints(const Rt_ctx& rt, long max_cycle,
         }
       }
     }
+    if (has("undefined_errors")) {
+      if (!md["undefined_errors"].IsUint64()) {
+        continue;
+      }
+      ck.undefined_errors = md["undefined_errors"].GetUint64();
+    }
+    if (has("undefined_reported") && md["undefined_reported"].IsArray()) {
+      for (const auto& pr : md["undefined_reported"].GetArray()) {
+        if (pr.IsArray() && pr.Size() == 2 && pr[0].IsString() && pr[1].IsString()) {
+          ck.reported.emplace_back(std::string(pr[0].GetString(), pr[0].GetStringLength()),
+                                   std::string(pr[1].GetString(), pr[1].GetStringLength()));
+        }
+      }
+    }
     all.push_back(std::move(ck));
     if (strict_args) {
       break;
@@ -931,7 +1017,13 @@ bool restore_checkpoint(Rt_ctx& rt, const Checkpoint& ck, std::vector<uint64_t>&
   rt.tick_index  = ck.tick_index;
   rt.period      = ck.period;
   if (!rt.replaying) {
-    *rt.first = ck.first;
+    *rt.first          = ck.first;
+    rt.undefined_errors = ck.undefined_errors;
+    rt.reported.clear();
+    rt.reported.insert(ck.reported.begin(), ck.reported.end());
+    for (auto& seen : rt.inst_seen) {
+      std::fill(seen.begin(), seen.end(), uint8_t{0});
+    }
   }
   rt.pool = ck.pool;
   rt.interned.clear();
@@ -1343,17 +1435,61 @@ void undefined_cb(prp_tb::Rt* base, uint64_t* state, uint32_t inst) {
   auto*       rt  = static_cast<Rt_ctx*>(base);
   const auto& d   = *rt->inst_duts[inst];
   uint64_t*   st  = state + rt->inst_bases[inst];
-  for (const auto& u : d.undefined) {
+  if (d.undefined_any_word >= 0) {
+    st[d.undefined_any_word] = 0;
+  }
+  auto*       seen
+      = inst < rt->inst_seen.size() && rt->inst_seen[inst].size() == d.undefined.size() ? rt->inst_seen[inst].data() : nullptr;
+  for (size_t k = 0; k < d.undefined.size(); ++k) {
+    const auto& u = d.undefined[k];
     if (st[u.word] == 0) {
       continue;
     }
     st[u.word] = 0;
-    if (!rt->warn_undefined || !rt->reported.insert({u.what, u.where}).second) {
+    if (!rt->warn_undefined || (seen != nullptr && seen[k] != 0)) {
+      continue;
+    }
+    if (seen != nullptr) {
+      seen[k] = 1;  // its pair is in `reported` after the insert below, whether new or not
+    }
+    if (!rt->reported.insert({u.what, u.where}).second) {
       continue;
     }
     char when[40] = "";
     if (rt->cycle >= 0) {
       std::snprintf(when, sizeof when, " (cycle %lld)", static_cast<long long>(rt->cycle));
+    }
+    if (u.fatal && rt->replaying) {
+      continue;  // a trace replay re-runs a test that already reported
+    }
+    if (u.fatal) {
+      // 3f-fluid C (decision Q4): a value that may be invalid (`nil`) reached a
+      // commit point the compiler could not prove valid, and it was invalid.
+      std::fprintf(stderr,
+                   "lhd sim: error: %s at %s%s: the committed value is invalid (nil); later occurrences at this site are not "
+                   "reported (--set sim.warn_undefined=false silences)\n",
+                   u.what.c_str(),
+                   u.where.c_str(),
+                   when);
+      ++rt->undefined_errors;
+      if (!rt->first->has) {
+        rt->first->has   = true;
+        rt->first->cycle = rt->cycle;
+        rt->first->cond  = u.what;
+        rt->first->loc   = u.where;
+        // `where` is "file:line" (else module.value): the result JSON's
+        // prp_file/line point at the site like an assert's.
+        rt->first->file = u.where;
+        rt->first->line = 0;
+        if (const auto colon = u.where.rfind(':'); colon != std::string::npos && colon + 1 < u.where.size()
+                                                     && std::all_of(u.where.begin() + static_cast<std::ptrdiff_t>(colon) + 1,
+                                                                    u.where.end(),
+                                                                    [](unsigned char ch) { return std::isdigit(ch) != 0; })) {
+          rt->first->file = u.where.substr(0, colon);
+          rt->first->line = std::atoi(u.where.c_str() + colon + 1);
+        }
+      }
+      continue;
     }
     std::fprintf(stderr,
                  "lhd sim: warning: %s at %s%s: the value is undefined; later occurrences at this site are not reported "
@@ -1794,7 +1930,7 @@ int main(int argc, char** argv) {
   const std::string simdir = argv[1];
   std::vector<std::string> only;
   std::string              result_json;
-  bool                     list_tests = false, init_zero = false, unknown_zero = false, warn_undefined = true;
+  bool                     list_tests = false, init_zero = false, unknown_zero = false, warn_undefined = true, use_profile = false;
   uint64_t                 seed = 1;
   Ckpt_cfg                 ckpt;
   long                     restart_cycle = -1;
@@ -1822,6 +1958,8 @@ int main(int argc, char** argv) {
         unknown_zero = true;
       } else if (kv == "sim.warn_undefined=false") {
         warn_undefined = false;
+      } else if (kv == "sim.tune.profile=on") {
+        use_profile = true;
       } else if (kv == "sim.init_zero=true") {
         init_zero = true;
       }
@@ -1975,14 +2113,67 @@ int main(int argc, char** argv) {
   for (const auto& [stem, d] : duts) {
     if (hash_design) {
       design_hash = fnv1a64(slurp(simdir + "/" + stem + ".dut.json"), design_hash);
-    }
-    for (const auto& o : d.objects) {
-      if (hash_design) {
+      // Preserve the descriptor order in checkpoint IDs even when JIT placement uses a different order.
+      for (const auto& o : d.objects) {
         design_hash = fnv1a64(slurp(simdir + "/" + o), design_hash);
       }
+    }
+    auto load_order = d.objects;
+    std::ranges::stable_sort(load_order, natural_less);
+    for (const auto& o : load_order) {
       if (!objects.load(simdir + "/" + o, error)) {
         std::fprintf(stderr, "lhd sim: %s\n", error.c_str());
         return 1;
+      }
+    }
+    // The JIT places an object when its first symbol is looked up: look the kernels up in the order the step calls
+    // them, so that one cycle walks the code upward instead of jumping across the whole address space.
+    // When a profile from an earlier run (`eval_kernels.txt`) is present, place hot kernels first (in call order)
+    // and cold/never-called kernels last so hot code packs tightly into consecutive pages.
+    std::map<std::string, uint64_t> profile_calls;
+    // Only with --set sim.tune.profile=on (lhd passes it when a --workdir holds the profile).
+    if (const auto prof = use_profile ? livehd::file_utils::read_file(simdir + "/eval_kernels.txt") : std::nullopt; prof && !prof->empty()) {
+      std::istringstream pin(*prof);
+      std::string        pline;
+      while (std::getline(pin, pline)) {
+        std::istringstream ls(pline);
+        std::string        tname, iname, kname;
+        uint64_t           calls = 0;
+        if (ls >> tname >> iname >> kname >> calls) {
+          profile_calls[kname] += calls;
+        }
+      }
+    }
+    std::ofstream kernel_map;
+    if (livehd::debug::env<"LHD_SIM_KERNEL_MAP">() != nullptr) {
+      kernel_map.open(simdir + "/kernel_addrs.txt", std::ios::app);
+    }
+    const auto lookup_kernel = [&](const std::string& fname) {
+      std::string e2;
+      auto        fn = objects.lookup(fname, e2);
+      if (kernel_map.is_open()) {
+        kernel_map << std::hex << reinterpret_cast<uintptr_t>(fn) << std::dec << "\t" << fname << "\n";
+      }
+    };
+    if (profile_calls.empty()) {
+      for (const auto& fname : d.kernel_names) {
+        if (!fname.starts_with('<')) {
+          lookup_kernel(fname);
+        }
+      }
+    } else {
+      for (int tier = 0; tier < 3; ++tier) {
+        for (const auto& fname : d.kernel_names) {
+          if (fname.starts_with('<')) {
+            continue;
+          }
+          const auto     it = profile_calls.find(fname);
+          const uint64_t c  = it == profile_calls.end() ? 0 : it->second;
+          const int      kt = c >= 1000 ? 0 : (c > 0 ? 1 : 2);
+          if (kt == tier) {
+            lookup_kernel(fname);
+          }
+        }
       }
     }
   }
@@ -1993,6 +2184,7 @@ int main(int argc, char** argv) {
 
   std::string rj         = "[";
   bool        rj_first   = true;
+  std::string kernel_profile;
   long        fail_tests = 0;
   std::set<std::string> consumed;
   for (const auto& t : man["tests"].GetArray()) {
@@ -2097,6 +2289,7 @@ int main(int argc, char** argv) {
     }
 
     long      fails = -1;
+    long      invalid_reads = 0;  // 3f-fluid C: invalid-read checks hit (part of `fails`)
     Fail_info first;
     std::string eval_json;
     uint64_t  sim_cycles = 0;
@@ -2279,6 +2472,7 @@ int main(int argc, char** argv) {
           for (const auto& in : t["instances"].GetArray()) {
             rt.inst_duts.push_back(&duts.at(in["stem"].GetString()));
             rt.inst_bases.push_back(in["base"].GetUint64());
+            rt.inst_seen.emplace_back(rt.inst_duts.back()->undefined.size(), uint8_t{0});
           }
           rt.sites = &sites;
           rt.file  = man["file"].GetString();
@@ -2296,14 +2490,41 @@ int main(int argc, char** argv) {
             std::vector<uint64_t> resolved(args.size());
             rt.resolved_params = resolved.data();
             fails = run(&rt, state.data(), args.data());
+            if (fails >= 0 && rt.undefined_errors > 0) {
+              invalid_reads = static_cast<long>(rt.undefined_errors);
+              fails += invalid_reads;  // 3f-fluid C: an invalid read fails the test
+            }
             for (const auto& inst : t["instances"].GetArray()) {
               if (!inst.HasMember("eval_word")) {
                 continue;
               }
               const auto       word      = inst["eval_word"].GetUint64();
-              const auto       attempted = state.at(word);
-              const auto       executed  = state.at(word + 1);
               std::string_view instance  = inst["var"].GetString();
+              if (word > state.size() || state.size() - word < 2) {
+                fails = -1;
+                err   = "invalid aggregate profiling layout on instance '" + std::string(instance) + "'";
+                break;
+              }
+              const auto attempted = state[word];
+              const auto executed  = state[word + 1];
+              if (inst.HasMember("eval_kernel_count")) {
+                const auto& dut = duts.at(inst["stem"].GetString());
+                const auto count = inst["eval_kernel_count"].GetUint64();
+                if (count != dut.kernel_names.size() || count > (state.size() - word - 2) / 2) {
+                  fails = -1;
+                  err   = "invalid per-kernel profiling layout on instance '" + std::string(instance) + "'";
+                  break;
+                }
+                std::set<std::string_view> seen;
+                size_t slot = 0;
+                for (const auto& kernel : dut.kernel_names) {
+                  if (seen.insert(kernel).second) {
+                    kernel_profile += std::format("{}\t{}\t{}\t{}\t{}\n", name, instance, kernel,
+                                                  state[word + 2 + 2 * slot], state[word + 3 + 2 * slot]);
+                    ++slot;
+                  }
+                }
+              }
               const auto       skipped   = attempted - executed;
               std::print("sim eval {}.{} attempted={} executed={} skipped={}\n", name, instance, attempted, executed, skipped);
               if (!eval_json.empty()) {
@@ -2364,10 +2585,16 @@ int main(int argc, char** argv) {
       std::printf("FAIL %s (%s)\n", name.c_str(), err.c_str());
       ++fail_tests;
     } else if (fails > 0) {
+      // An invalid read (3f-fluid C) is counted apart from the failed asserts.
+      std::string what = std::format("{} assert(s) failed", fails - invalid_reads);
+      if (invalid_reads > 0) {
+        what = fails == invalid_reads ? std::format("{} invalid read(s)", invalid_reads)
+                                      : std::format("{}, {} invalid read(s)", what, invalid_reads);
+      }
       if (first.has) {
-        std::printf("FAIL %s (%ld assert(s) failed; first at %s clock=%ld)\n", name.c_str(), fails, first.loc.c_str(), static_cast<long>(first.cycle));
+        std::printf("FAIL %s (%s; first at %s clock=%ld)\n", name.c_str(), what.c_str(), first.loc.c_str(), static_cast<long>(first.cycle));
       } else {
-        std::printf("FAIL %s (%ld assert(s) failed)\n", name.c_str(), fails);
+        std::printf("FAIL %s (%s)\n", name.c_str(), what.c_str());
       }
       ++fail_tests;
     } else {
@@ -2383,6 +2610,9 @@ int main(int argc, char** argv) {
       } else if (fails > 0 && first.has) {
         rj += ",\"cycle\":" + std::to_string(first.cycle) + ",\"failing_assert\":\"" + escape(first.cond) + "\",\"prp_file\":\""
               + escape(first.file) + "\",\"line\":" + std::to_string(first.line);
+        if (invalid_reads > 0) {
+          rj += ",\"invalid_reads\":" + std::to_string(invalid_reads);
+        }
         if (!first.msg.empty()) {
           rj += ",\"msg\":\"" + escape(first.msg) + "\"";
         }
@@ -2393,6 +2623,9 @@ int main(int argc, char** argv) {
       rj += ",\"sim_cycles\":" + std::to_string(sim_cycles) + ",\"sim_ns\":" + std::to_string(sim_ns) + "}";
     }
     std::fflush(stdout);
+  }
+  if (!kernel_profile.empty()) {
+    std::ofstream(simdir + "/eval_kernels.txt") << kernel_profile;
   }
   for (const auto& [k, v] : plus) {
     if (!consumed.contains(k)) {

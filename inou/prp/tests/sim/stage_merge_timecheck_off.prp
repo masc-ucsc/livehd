@@ -1,0 +1,79 @@
+/*
+:name: stage_merge_timecheck_off
+:type: simulation
+*/
+// 3f-fluid FM (S1 finding): in a `::[timecheck=false]` mod a `stage[N]` call
+// result merged under its call condition is timed like in a checked mod: the
+// merge select and `x.[valid]` read the condition delayed with the token
+// (`go_v1`), since B's token chain is semantic, not a check. Before, the
+// unchecked unit read the CURRENT `go`, so `x` was `?` in the cycle the product
+// landed unless another call started in that cycle. The unchecked unit also
+// keeps a hand-pipelined register at cycle 0 (`hold`, state, not retimed) next
+// to the stage result.
+pipe[1] inc(a:U8) -> (b:U8) { wrap b = a + 1 }
+
+mod off::[timecheck=false](go:Bool, a:U8) -> (r:U8@[], hold:U8@[]) {
+  reg h:U8 = 0
+  mut x:U8 = nil
+  if go {
+    stage[1] t = inc(a)
+    x = t
+  }
+  r = if x.[valid] { x } else { 0 }
+  if go { h = a }                    // a hand-written register: cycle-0 state
+  hold = h
+}
+
+mod on(go:Bool, a:U8) -> (r:U8@[]) {
+  mut x:U8 = nil
+  if go {
+    stage[1] t = inc(a)
+    x = t
+  }
+  r = if x.[valid] { x } else { 0 }
+}
+
+// The products are sampled into registers at the clock edge, while the inputs
+// already carry the NEXT cycle's `go`: the product of the previous call must
+// not depend on it.
+pub mod stage_merge_timecheck_off(go:Bool, a:U8) -> (q_off:U8@[], q_on:U8@[], hold:U8@[]) {
+  reg s_off:U8 = 0
+  reg s_on:U8  = 0
+  const o = off(go, a)
+  s_off = o.r
+  s_on  = on(go, a)
+  hold  = o.hold
+  q_off = s_off
+  q_on  = s_on
+}
+
+test stage_merge_timecheck_off.retimed {
+  mut dut = stage_merge_timecheck_off
+  mut rnd:U32 = 0x5EED_0001
+  mut lasta:U8 = 0
+  mut pgo = false
+  mut pa:U8 = 0
+  tick 200 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    const go = rnd#[2] == 1 and clock >= 2
+    const a  = rnd#[8..<16]
+    dut.go = go
+    dut.a  = a
+    step
+    // The edge sampled the product of the PREVIOUS call with this cycle's `go`
+    // applied.
+    if clock >= 4 {
+      mut want:U8 = 0
+      if pgo { wrap want = pa + 1 }
+      assert(dut.q_off == want, "the unchecked unit reads the product under the delayed call condition")
+      assert(dut.q_on == want, "as the checked unit does")
+    }
+    if go { lasta = a }
+    if clock >= 3 {
+      assert(dut.hold == lasta, "a hand-written register is cycle-0 state")
+    }
+    pgo = go
+    pa  = a
+  }
+}

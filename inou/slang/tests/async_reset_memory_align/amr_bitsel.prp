@@ -1,0 +1,11 @@
+// Hand-written Pyrope of amr_bitsel.v: a reset pin names a signal, so the bit
+// of rst_v gets a wire.
+pub mod amr_bitsel::[timecheck=false](clk:Clock, rst_v:U2, we:U1, wa:U2, wd:U8, ra:U2) -> (rd:U8@[], all:U32@[]) {
+  wire rst_b:U1 = rst_v#[1]
+  reg m:[4]U8:[ordering="old", reset_pin=rst_b, async=true, negreset=true] = (7, 8, 9, 10)
+  if we != 0 {
+    m[wa] = wd
+  }
+  rd = m[ra]
+  all = (m[3] << 24) | (m[2] << 16) | (m[1] << 8) | m[0]
+}

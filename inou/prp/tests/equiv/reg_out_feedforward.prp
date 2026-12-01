@@ -9,6 +9,6 @@
 // the q pin is the output; the unconditional write makes it a stage
 // crossing, so sigma(q) = 1 matches the declared landing cycle. No initial =>
 // NO reset input is minted.
-pub mod addreg(a:U8, b:U8) -> (reg q:U9@[1]) {
+pub mod addreg(a:U8, b:U8) -> (reg q:U9@[1]:[reset_pin=false] = 0sb?) {
   q = a + b
 }

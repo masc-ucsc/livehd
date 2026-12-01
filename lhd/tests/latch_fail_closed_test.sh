@@ -82,7 +82,7 @@ expect_fail_with() { # <label> <code> <cmd...>
 cat > "$W/lverify.prp" <<'EOF'
 pub mod lhold_tb() -> (ok:Bool@[0]) {
   reg cyc:U3 = 0
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   const c  = cyc
   const lq = l
   const en = (c == 0) or (c == 4)
@@ -223,7 +223,7 @@ echo "ok: lec REFUTES an enable-polarity flip (the proof above is not vacuous)"
 # that the two misleading OLD failure modes never come back.
 cat > "$W/lsim.prp" <<'EOF'
 pub mod lhold8(en:Bool, d:U8) -> (q:U8@[0]) {
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   q = l
   if en {
     l = d
@@ -233,12 +233,12 @@ pub mod lhold8(en:Bool, d:U8) -> (q:U8@[0]) {
 test lhold8.opens_and_holds {
   mut acc = lhold8
   tick 3 {
-    acc.en = `clock` == 0
+    acc.en = clock == 0
     acc.d  = 5
     step
     // Observation-visibility rule: read q only at CLOSED ticks, after at least
     // one closing edge. c1 and c2 are both closed and must show the captured 5.
-    assert((`clock` >= 1) implies (acc.q == 5), "latch captured 5 and holds it")
+    assert((clock >= 1) implies (acc.q == 5), "latch captured 5 and holds it")
   }
 }
 EOF
@@ -262,10 +262,10 @@ pub mod gate8(clk:Clock, en:Bool, d:U8) -> (q:U8@[1]) {
 test gate8.holds_while_gated {
   mut acc = gate8
   tick 3 {
-    acc.en = `clock` == 0
-    acc.d  = if `clock` == 0 { 5 } else { 99 }
+    acc.en = clock == 0
+    acc.d  = if clock == 0 { 5 } else { 99 }
     step
-    assert((`clock` >= 1) implies (acc.q == 5), "en=0: no edge on the gated clock, flop HOLDS")
+    assert((clock >= 1) implies (acc.q == 5), "en=0: no edge on the gated clock, flop HOLDS")
   }
 }
 EOF
@@ -371,7 +371,7 @@ test plain8.one_cycle_delay {
   tick 3 {
     acc.d = 7
     step
-    assert((`clock` >= 1) implies (acc.q == 7), "a plain flop still delays by one cycle")
+    assert((clock >= 1) implies (acc.q == 7), "a plain flop still delays by one cycle")
   }
 }
 EOF

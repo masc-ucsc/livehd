@@ -83,6 +83,30 @@ inline const slang::ast::ValueSymbol* lhs_base_symbol(const slang::ast::Expressi
   }
 }
 
+// A static `const` VARIABLE declared in a package, a compilation unit or a
+// module body (`const T K = 2'b10;`). It is never written after its
+// initializer, so when that initializer folds (Slang_context::const_variable_value)
+// every read is that value. slang does not treat it as an elaboration
+// constant (tier-1 eval of a read fails), so the reader binds it itself.
+inline bool is_scope_const_variable(const slang::ast::Symbol& sym) {
+  if (sym.kind != slang::ast::SymbolKind::Variable
+      || !sym.as<slang::ast::VariableSymbol>().flags.has(slang::ast::VariableFlags::Const)) {
+    return false;
+  }
+  const auto* scope = sym.getParentScope();
+  if (scope == nullptr) {
+    return false;
+  }
+  const auto k = scope->asSymbol().kind;
+  return k == slang::ast::SymbolKind::Package || k == slang::ast::SymbolKind::CompilationUnit
+         || k == slang::ast::SymbolKind::InstanceBody;
+}
+// A package / compilation-unit `const` variable: no module drives it, so a
+// read the reader cannot fold has no other lowering (it would read as `?`).
+inline bool is_package_const_variable(const slang::ast::Symbol& sym) {
+  return is_scope_const_variable(sym) && sym.getParentScope()->asSymbol().kind != slang::ast::SymbolKind::InstanceBody;
+}
+
 // ── per-module lowering state ─────────────────────────────────────────────
 // Everything that describes ONE module body while it lowers: the Lnast under
 // construction, its symbol tables, and the role/shape classification of its
@@ -197,6 +221,9 @@ struct Slang_module_state {
   // ── per-process state ──────────────────────────────────────────────────────
   enum class Proc_kind : uint8_t { none, comb, seq };
   Proc_kind                                            proc_kind_ = Proc_kind::none;
+  // Immediate assertions in the current edge-triggered block accumulate
+  // failures here, under their original procedural guards.
+  absl::flat_hash_map<const slang::ast::ImmediateAssertionStatement*, std::string> edge_assert_fail_;
   // First assignment style seen for a var in the CURRENT process (true =
   // nonblocking). The mixing diagnostic points at the OFFENDING write's own
   // location, so the first write's location is not kept.
@@ -308,6 +335,18 @@ struct Slang_module_state {
   absl::flat_hash_map<const slang::ast::Symbol*, std::map<int64_t, slang::SVInt>> mem_init_vals_;
   // File preload commands retain externally writable state, including read-only RTL memories.
   absl::flat_hash_map<const slang::ast::Symbol*, std::string>                     mem_init_images_;
+  // What collect_initial_values could not keep from each `initial` block: the
+  // first thing it dropped (`ignored`, empty when it kept every statement) and
+  // where, plus the variables whose constant ELEMENT writes it recorded, which
+  // only a memory consumes (lower_process checks them once the memory
+  // classification is known). The `initial-ignored` warning names a real drop.
+  struct Initial_harvest {
+    std::string                                 ignored;
+    slang::SourceRange                          where;
+    std::vector<const slang::ast::ValueSymbol*> element_targets;
+  };
+  absl::flat_hash_map<const slang::ast::ProceduralBlockSymbol*, Initial_harvest>  initial_harvest_;
+  Initial_harvest*                                                                initial_harvest_cur_ = nullptr;
   absl::flat_hash_set<const slang::ast::ProceduralBlockSymbol*>                   plusarg_blocks_;
   absl::flat_hash_set<const slang::ast::ValueSymbol*>                             plusarg_vars_;
   absl::flat_hash_set<const slang::ast::Expression*>                              readmem_calls_;
@@ -350,6 +389,13 @@ struct Slang_module_state {
   // mem_init_vals_); declare_reg emits them as the array's tuple initializer
   // and the async-reset lowering then skips its scalar `initial` for these.
   absl::flat_hash_map<const slang::ast::Symbol*, std::vector<std::string>> array_reset_lanes_;
+  // The `nil` initializer leaf of each REGISTER memory declare_unpacked emits
+  // as a native Memory with no file preload. An asynchronous reset rung found
+  // later, while the process lowers, rewrites this leaf into the memory's
+  // reset contents (a scalar or a tuple literal: the declaration initializer
+  // IS a register array's reset value). Only memories listed here can take an
+  // asynchronous reset from the reader.
+  absl::flat_hash_map<const slang::ast::Symbol*, Lnast_nid>                mem_decl_init_;
 
   // ── scalar packed-struct vars as per-field BUNDLES ─────────────────────────
   // A scalar (non-array, non-reg, non-port) packed-struct variable lowers to one
@@ -694,6 +740,9 @@ private:
   // Constant register values collected from one reset arm. `stores` are
   // whole-register writes, `partials` accumulate constant SLICES of one
   // register, and `loads` are runtime values an ASYNC arm may drive.
+  // `mems` holds constant ENTRY writes to a register memory (mem_decl_init_),
+  // entry index -> unsigned element value; only an asynchronous rung collects
+  // them (`allow_mems`).
   struct Reset_arm {
     struct Bit_store {
       const slang::ast::ValueSymbol* sym;
@@ -701,12 +750,21 @@ private:
       std::string                    value;
     };
 
-    std::vector<std::pair<const slang::ast::ValueSymbol*, std::string>>                   stores;
-    std::vector<std::pair<const slang::ast::ValueSymbol*, const slang::ast::Expression*>> loads;
-    std::vector<std::pair<const slang::ast::ValueSymbol*, Reset_slices>>                  partials;
-    std::vector<Bit_store>                                                                bit_stores;
+    std::vector<std::pair<const slang::ast::ValueSymbol*, std::string>>                     stores;
+    std::vector<std::pair<const slang::ast::ValueSymbol*, const slang::ast::Expression*>>   loads;
+    std::vector<std::pair<const slang::ast::ValueSymbol*, Reset_slices>>                    partials;
+    std::vector<Bit_store>                                                                  bit_stores;
+    std::vector<std::pair<const slang::ast::ValueSymbol*, std::map<int64_t, slang::SVInt>>> mems;
   };
-  bool harvest_reset_arm(const slang::ast::Statement& arm, Reset_arm& out, bool allow_loads);
+  // `allow_mems` (the asynchronous rung only) also accepts constant writes to
+  // register-memory entries, spelled directly or through constant-bounded
+  // `for` loops whose counters nothing else observes.
+  bool harvest_reset_arm(const slang::ast::Statement& arm, Reset_arm& out, bool allow_loads, bool allow_mems = false);
+  // The asynchronous reset of a register memory whose rung reset every entry
+  // to a constant: its declaration initializer becomes the reset contents and
+  // it takes the rung's reset_pin, polarity and async flavour.
+  void emit_mem_async_reset(const slang::ast::ValueSymbol& sym, const std::map<int64_t, slang::SVInt>& entries,
+                            std::string_view reset_ref, bool edge_pos);
   // `async` picks the reset FLAVOUR: an edge-triggered rung (the default) emits
   // `sync=false`, a recognized synchronous `if (rst)` guard emits `sync=true`.
   void emit_reg_reset_attrs(const slang::ast::ValueSymbol& sym, std::string_view initial, std::string_view reset_ref, bool edge_pos,
@@ -759,7 +817,14 @@ private:
   const Mem_info::Field* find_tuple_field(const Mem_info& mi, std::string_view name) const;
   // Walk an `initial` block body collecting constant scalar-register writes
   // into reg_init_vals_ and constant memory-element writes into mem_init_vals_.
+  // What it drops goes to initial_harvest_cur_ (note_initial_dropped).
   void                   collect_initial_values(const slang::ast::Statement& stmt);
+  void                   note_initial_dropped(slang::SourceRange where, std::string what) {
+    if (initial_harvest_cur_ != nullptr && initial_harvest_cur_->ignored.empty()) {
+      initial_harvest_cur_->ignored = std::move(what);
+      initial_harvest_cur_->where   = where;
+    }
+  }
   // Emit the comp_type_array declare for an unpacked array (reg or mut).
   // Returns false (with a diagnostic) for shapes the reader cannot lower.
   bool                   declare_unpacked(const slang::ast::ValueSymbol& sym, bool is_reg);
@@ -912,6 +977,28 @@ private:
   struct Tinfo;  // fwd (defined below)
   std::string case_item_match(const std::string& sel, const Tinfo& si, const slang::ast::Expression& item,
                               slang::ast::CaseStatementCondition cond_kind);
+  // A case-arm condition that never holds (an x-bit casez item): a Bool
+  // (`0 == 1`, folded by constprop), since an arm condition is never an integer.
+  std::string case_never_match() { return mark_bool(builder_.create_eq_stmts("0", "1")); }
+  static bool has_wildcard_literal(const slang::ast::Expression& item, slang::ast::CaseStatementCondition cond_kind);
+  std::string case_item_match_wide(const std::string& sel, const Tinfo& si, const slang::SVInt& sv,
+                                   slang::ast::CaseStatementCondition cond_kind, const slang::ast::Expression& item);
+  // The value of a package / compilation-unit / module scope `const` VARIABLE
+  // (is_scope_const_variable) whose initializer folds to an integral constant
+  // (`package p; const T K = 2'b10;`), converted to the variable's type. An
+  // initializer reading other such constants (`const T B = {A, 2'b01};`)
+  // binds them first, recursively (memoized, cycle-guarded). nullopt for
+  // anything else (non-integral types such as unpacked tables, initializers
+  // that do not fold).
+  std::optional<slang::SVInt> const_variable_value(const slang::ast::Symbol& sym);
+  absl::flat_hash_map<const slang::ast::Symbol*, std::optional<slang::SVInt>> const_var_cache_;
+  absl::flat_hash_set<const slang::ast::Symbol*>                              const_var_visiting_;
+  // Binds, as eval_ctx_ locals for the whole module, every scope `const`
+  // variable the body reads (also inside the functions it calls) whose value
+  // folds, so tier-1 try_eval folds expressions that read them (a casez item
+  // `{2'b10, FP_ROUND_ZERO}`). A package/unit one that does not fold is an
+  // `package-const-not-folded` error (it would silently read as `?`).
+  void bind_const_variables(const slang::ast::InstanceBodySymbol& body);
   void        lower_for_loop(const slang::ast::ForLoopStatement& stmt);
   // When slang cannot yet prove the upper bound of a canonical increasing
   // C-style loop, preserve it as an LNAST range loop. uPass then sees the

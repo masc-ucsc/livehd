@@ -1,5 +1,6 @@
 /*
 :libs: test test_qn
+:usyn_set: pass.usyn.endpoint_work=2000000 pass.usyn.pair_work=2000000
 */
 pipe mul(a:U4, b:U4) -> (c:U8) { c = a * b }
 pipe add(a:U8, b:U8) -> (c:U9) { c = a + b }

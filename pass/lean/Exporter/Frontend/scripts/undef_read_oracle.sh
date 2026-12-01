@@ -40,7 +40,8 @@ command -v iverilog >/dev/null && command -v vvp >/dev/null || { echo "iverilog/
 rm -rf -- "$OUT"
 mkdir -p "$OUT"
 cd "$ROOT/formal/lean"
-LP=$(lake env printenv LEAN_PATH)
+source "$SCRIPT_DIR/oracle_lean.sh"   # LP: .olean-dev, then lake's path
+oracle_lean "$OUT" legacy d3
 EQ="$ROOT/inou/prp/tests/equiv"
 
 ct() { # <dcert> <stim> <out> <cert_trace options...>
@@ -214,21 +215,22 @@ for row in $ROWS; do
   LF=$(basename "$(ls "$L"/model/*_Lgraph.lean)"); top=${LF%_Lgraph.lean}
   cp "$L/model/$LF" "$L/lroot/$mod/"
   python3 -I "$ROOT/pass/lean/Legacy_Fast_Model_Simulator/scripts/make_legacy_sim.py" "$L/lroot/$mod/$LF" \
-    --cycles "$CYCLES" --stim --out "$L/lroot/$mod" --module-prefix "$mod" > "$L/gen.log" 2>&1 \
+    --trace --io "$IO" --out "$L/lroot/$mod" --module-prefix "$mod" > "$L/gen.log" 2>&1 \
     || { tail -3 "$L/gen.log"; echo "FAIL: $row make_legacy_sim"; exit 1; }
   (ulimit -s unlimited && LEAN_PATH="$LP:$L/olean" lean -R "$L/lroot" -o "$L/olean/$mod/${top}_Lgraph.olean" \
      "$L/lroot/$mod/$LF" > "$L/build.log" 2>&1) \
     || { grep -m5 error "$L/build.log"; echo "FAIL: $row legacy elaboration (bridge proofs)"; exit 1; }
   grep -q sorry "$L/build.log" && { echo "FAIL: $row sorry in the legacy model"; exit 1; }
   for t in zero ones; do
-    (ulimit -s unlimited && LEAN_PATH="$LP:$L/olean" lean --run "$L/lroot/$mod/${top}_LegacySim.lean" "$R/stim_$t.txt" \
-       > "$L/legacy_$t.txt" 2> "$L/legacy_$t.err") || { cat "$L/legacy_$t.err"; echo "FAIL: $row legacy run"; exit 1; }
+    (ulimit -s unlimited && LEAN_PATH="$LP:$L/olean" lean --run "$L/lroot/$mod/${top}_LegacyTrace.lean" \
+       "$D" "$CYCLES" "$R/stim_$t.txt" > "$L/legacy_$t.txt" 2> "$L/legacy_$t.err") \
+      || { cat "$L/legacy_$t.err"; echo "FAIL: $row legacy run"; exit 1; }
   done
   py compare "$R" "$L/legacy_zero.txt" "$L/legacy_ones.txt" "$row legacy (bridge proofs elaborated)"
   # FP: admitted, run, equal to IR under FP's schedule
   for t in zero ones; do
     (ulimit -s unlimited && LEAN_PATH="$LP" lean --tstack=1048576 --run Futamura_Projection_Scripts/dcert2_memroute.lean \
-       "$D" 20000 200 "$CYCLES" zero edges:all "stim:$R/stim_$t.txt" outputs > "$R/fp_$t.log" 2> "$R/fp_$t.err") \
+       "$D" 20000 200 "$CYCLES" init:reset edges:third "stim:$R/stim_$t.txt" outputs > "$R/fp_$t.log" 2> "$R/fp_$t.err") \
       || { tail -5 "$R/fp_$t.log"; cat "$R/fp_$t.err"; echo "FAIL: $row FP runner"; exit 1; }
     grep -q 'RESULT: MEMROUTE OK' "$R/fp_$t.log" || { grep RESULT "$R/fp_$t.log"; echo "FAIL: $row FP did not run the memory"; exit 1; }
     grep '^STEP' "$R/fp_$t.log" > "$R/fp_$t.txt"

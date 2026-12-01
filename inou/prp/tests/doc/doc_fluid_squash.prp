@@ -1,0 +1,15 @@
+/*
+:name: doc_fluid_squash
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:729 must elaborate.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+type Uop = (pc:U32, wrong_path:Bool)
+// ---- begin 06d-fluid.md:729 ----
+fluid squash(tok:Uop) -> (out:Uop) {
+  if !tok.wrong_path {
+    out = tok                // forwarded
+  }                          // else: tok was read, so it is consumed and dropped
+}
+// ---- end 06d-fluid.md:729 ----

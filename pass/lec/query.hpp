@@ -525,6 +525,29 @@ struct Lec_options {
   // synthesized netlist legally drops the logic behind an unread port (bedrock's
   // `.out_stages()  // unused`), so comparing it refuted equivalent blocks.
   std::vector<std::string> unobserved_outputs;
+  // Valid-qualified state (formal.lec.valid_qualified; the option defaults to true since 2026-12-01, this
+  // struct default stays false for internal callers that do not read the option). A fluid
+  // flop's payload is don't-care while its valid is clear (owner ruling
+  // 2026-11-30: fflop.v's payload while invalid is don't-care), so the
+  // single-step inductive arm relates each paired fluid-flop payload cut
+  // (fflop.v names after graph/fflop expand: <cell>.q / <cell>.shadowq, or the
+  // Pyrope ___fflop_* mod's <cell>.qr) only where its paired valid cut
+  // (<cell>.priv_qValidla2 / <cell>.shadowValid / <cell>.qValid) is set: the
+  // hypothesis is `v -> q_ref == q_impl` and the step compares the payload's
+  // next state only under the valid's next state. Valid bits stay exact. The
+  // relation is weaker than full equality, so it is initially true whenever
+  // full equality is, and the step still proves every output: SOUND for any
+  // choice of guarded cut (a wrong guess only costs the proof). BMC compares
+  // outputs, never state, so it is unaffected.
+  bool                                             valid_qualified = false;
+  // Valid-qualified TOP outputs (formal.lec.valid_outputs=payload:valid,...):
+  // each listed payload output is compared only in cycles where its valid
+  // output is non-zero (both sides encode it as `valid ? payload : 0`; the
+  // valid output itself is still compared exactly). This is an ASSUMPTION about
+  // the environment -- the consumer ignores the payload while valid is low --
+  // so it changes what is claimed, is disclosed in the verdict and keys the
+  // verdict cache. The hierarchical driver applies it to the top def only.
+  std::vector<std::pair<std::string, std::string>> valid_outputs;
   // Proven-module black-box collapse (`lhd lec --collapse <def>` / lec.collapse):
   // module-def names the driver has ALREADY proven equivalent in isolation, which
   // are FORCED to the sound black-box path even when they could be flattened (a

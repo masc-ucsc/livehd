@@ -1,0 +1,41 @@
+/*
+:name: fluid_multi_relay
+:type: simulation
+*/
+// 3f-fluid E: inside a fluid body a callee with several outputs is bound one
+// name per output (`fluid (o1, o2) = f(x)`, here renamed `(p1=o1, p2=o2)`);
+// each name is its own token, read (consumed) by its own statement.
+fluid one2two(inp:U8) -> (o1:U8, o2:U8) {
+  try {
+    o1 = inp
+  } else {
+    o2 = inp
+  }
+}
+
+pub fluid fluid_multi_relay(inp:U8) -> (y1:U8, y2:U8) {
+  fluid (p1=o1, p2=o2) = one2two(inp)
+  try { y1 = p1 }
+  try { y2 = p2 }
+}
+
+test fluid_multi_relay.route {
+  mut dut = fluid_multi_relay
+  tick 16 {
+    const v  = clock != 3
+    const r1 = clock#[0] == 1
+    const r2 = clock#[1] == 1
+    dut.inp       = clock + 7
+    dut.inp_valid = v
+    dut.y1_retry  = r1
+    dut.y2_retry  = r2
+    step
+    const f1 = dut.y1_valid and not r1
+    const f2 = dut.y2_valid and not r2
+    assert(f1 == (v and not r1), "y1 takes the token unless retried")
+    assert(f2 == (v and r1 and not r2), "y2 takes it when y1 pushes back")
+    assert(dut.inp_retry == (not v or (r1 and r2)), "held when both push back")
+    assert(f1 implies dut.y1 == clock + 7, "y1 payload")
+    assert(f2 implies dut.y2 == clock + 7, "y2 payload")
+  }
+}

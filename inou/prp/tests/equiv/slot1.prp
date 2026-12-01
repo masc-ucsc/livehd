@@ -1,0 +1,15 @@
+/*
+:name: slot1
+:type: equiv
+*/
+// 3f-fluid A (R5): a one-entry holding register with no hand-written valid
+// bit. `reg slot:U8 = nil` is an EMPTY register: its valid flop resets to 0
+// (the implicit `reset` is minted for it), the payload has no reset, a `nil`
+// write empties it and a valid write fills it.
+pub mod slot1(push:Bool, pop:Bool, d:U8) -> (q:U8@[0], full:Bool@[0]) {
+  reg slot:U8 = nil             // empty after reset (and after clear)
+  full = slot.[valid]
+  q    = if slot.[valid] { slot } else { 0 }
+  if pop  { slot = nil }        // empties it
+  if push { slot = d }          // a valid write fills it (wins over pop)
+}

@@ -201,6 +201,46 @@ sh_test(
     data = ["//lhd"],
 )
 
+# A parameterized type alias is expanded in the importer from the exporter's
+# source: an exporter-only edit must invalidate the importer's cached unit.
+sh_test(
+    name = "lhd_compile_cache_type_alias_test",
+    srcs = ["lhd_compile_cache_type_alias_test.sh"],
+    data = ["//lhd"],
+)
+
+# 3f-fluid D: a callee's minted `clear` depends on its caller's binders, so a
+# caller-side `clear=` edit must re-lower the unchanged cached callee.
+sh_test(
+    name = "lhd_compile_cache_clear_test",
+    srcs = ["lhd_compile_cache_clear_test.sh"],
+    data = ["//lhd"],
+)
+
+# 3f-fluid B/FIN: a callee's activation ABI (`__valid`, a pipe's stage valid
+# taps) depends on whether a caller calls it under an `if`, so an importer's
+# uncond <-> cond edit must re-lower the unchanged cached callee.
+sh_test(
+    name = "lhd_compile_cache_activation_test",
+    srcs = ["lhd_compile_cache_activation_test.sh"],
+    data = ["//lhd"],
+)
+
+# 3f-fluid VP: a hidden `<root>__valid` port depends on the callers' demand and
+# the callee's body, so an edit on either side must re-lower the other side.
+sh_test(
+    name = "lhd_compile_cache_valid_port_test",
+    srcs = ["lhd_compile_cache_valid_port_test.sh"],
+    data = ["//lhd"],
+)
+
+# 3f-fluid VP: a caller the --top never reaches does not change the top's ports.
+sh_test(
+    name = "valid_port_top_test",
+    srcs = ["valid_port_top_test.sh"],
+    data = ["//lhd"],
+)
+
 # A dirty caller can re-enter an unchanged mod whose generic GraphIO was
 # retired after constant specialization in the cached generation.
 sh_test(
@@ -245,6 +285,15 @@ sh_test(
     name = "lhd_sim_packed_child_input_test",
     size = "large",
     srcs = ["lhd_sim_packed_child_input_test.sh"],
+    data = ["//lhd"],
+)
+
+# `inst has "port"` in a test block is a compile-time constant: one testbench drives a Pyrope DUT with an extra
+# port, one without it, and a Verilog lg: library without it; the arm reading the port exists only where it does.
+sh_test(
+    name = "lhd_sim_has_port_test",
+    size = "large",
+    srcs = ["lhd_sim_has_port_test.sh"],
     data = ["//lhd"],
 )
 
@@ -749,6 +798,14 @@ test_suite(
 sh_test(
     name = "lhd_formal_reuse_test",
     srcs = ["lhd_formal_reuse_test.sh"],
+    data = ["//lhd"],
+    tags = ["no-sandbox"],
+)
+
+# Reuse soundness corners: Houdini early return, assume that breaks after the failure.
+sh_test(
+    name = "lhd_formal_reuse_sound_test",
+    srcs = ["lhd_formal_reuse_sound_test.sh"],
     data = ["//lhd"],
     tags = ["no-sandbox"],
 )
@@ -1792,6 +1849,7 @@ sh_test(
         "abc_icg_q.lib",
         "clock_gate_chain.prp",
         "clock_gate_share.v",
+        "clock_gate_tokens.prp",
     ],
 )
 
@@ -1850,6 +1908,17 @@ sh_test(
     name = "lhd_synth_signed_dead_test",
     size = "small",
     srcs = ["lhd_synth_signed_dead_test.sh"],
+    data = _FLOW_DATA + [
+        "abc_arst_q.lib",
+        "synth_signed_dead.v",
+    ],
+)
+
+# A gzipped Liberty through the whole synth flow (mapper and timing steps alike), with the same QoR as the plain file.
+sh_test(
+    name = "lhd_synth_liberty_gz_test",
+    size = "small",
+    srcs = ["lhd_synth_liberty_gz_test.sh"],
     data = _FLOW_DATA + [
         "abc_arst_q.lib",
         "synth_signed_dead.v",
@@ -2323,6 +2392,42 @@ sh_test(
     data = _FLOW_DATA + [
         "bw_mem.v",
         "bw_mix.v",
+    ],
+)
+
+# The fluid flop cell (graph/fflop.hpp): a Verilog pipeline of ware/fluid fflop
+# instances vs the Pyrope fluid stages of a `fflop=true` body pair 100% in
+# semdiff and are LEC PROVEN; `lhd pass fflop` is proved equal to its input and
+# emits through the expansion; a mutant fflop is refuted.
+sh_test(
+    name = "lhd_fflop_test",
+    srcs = ["lhd_fflop_test.sh"],
+    data = [
+        "fflop_pipe.prp",
+        "fflop_pipe.v",
+        "//lhd",
+        "//ware/fluid:fluid_rtl",
+    ],
+)
+
+# 3f-fluid subtask I: `lhd sim --set sim.fuzz.lambda`, the generated randomized harness for a fluid or pipe lambda
+# (random valid/retry, in-order scoreboard against a reference, located first mismatch, reproducible seed), and
+# `--set sim.fluid.jitter`, random legal holds in every fluid flop that expose latency assumptions.
+sh_test(
+    name = "lhd_sim_fluid_fuzz_test",
+    srcs = ["lhd_sim_fluid_fuzz_test.sh"],
+    data = [
+        "fluid_fuzz.prp",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "lhd_sim_fluid_jitter_test",
+    srcs = ["lhd_sim_fluid_jitter_test.sh"],
+    data = [
+        "fluid_fuzz.prp",
+        "//lhd",
     ],
 )
 
@@ -2802,6 +2907,9 @@ _SIM_WARN_CASES = [
     "div",
     "mem",
     "vmem",
+    "invalid",  # 3f-fluid C: residual invalid-read checks fail the test
+    "pipe",  # 3f-fluid G: a pipe token lost in a fluid body fails the test
+    "fluidreq",  # 3f-fluid cleanup round: a fluid request's payload, `and` order
 ]
 
 [

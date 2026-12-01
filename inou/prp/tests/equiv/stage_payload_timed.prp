@@ -1,0 +1,36 @@
+/*
+:name: stage_payload_timed
+:type: equiv
+:equiv_impl_grep: ^if \(go\) begin\n___pipe0_t <=
+:equiv_impl_grep: ^if \(go_v1\) begin\nt <=
+:equiv_impl_grep: ^if \(go\) begin\n___pipe0_w <=
+:equiv_impl_grep: ^if \(go_v1\) begin\nw <=
+:equiv_impl_grep: ^if \(c1\) begin\ny <=
+:equiv_impl_grep: ^always @\(posedge clock \) begin\n___pipe0_y <=
+*/
+// 3f-fluid H: how a stage payload is timed against its token. Each stage
+// loads only under the token valid at the cycle it loads:
+//  * t: the din reads an array input (`a[1]`, a clockless array view) and is
+//    timed through it (cycle 0), so both stages wait for `go`;
+//  * w: a constant din has no cycle of its own and lands with its path;
+//  * y: the path `c1` is computed at cycle 1, after the din (`b`, cycle 0):
+//    the first stage loads before its token is known (every cycle), the
+//    second loads under `c1`.
+// LEC compares outputs and statematch pairs names; the :equiv_impl_grep:
+// lines pin the enables in the emitted Verilog.
+pub mod stage_payload_timed(go:Bool, start:Bool, a:[2]U8, b:U8) -> (o:U9@[2], p:U8@[2], q:U8@[2]) {
+  o = 0
+  q = 0
+  if go {
+    stage[2] t = a[1] + 1
+    o = t
+    stage[2] w = 7
+    q = w
+  }
+  stage[1] c1 = start
+  p = 0
+  if c1 {
+    stage[2] y = b
+    p = y
+  }
+}

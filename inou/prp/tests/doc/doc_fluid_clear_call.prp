@@ -1,0 +1,26 @@
+/*
+:name: doc_fluid_clear_call
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:649 must elaborate.
+// The text between the two marker lines is the snippet, verbatim (indented into a body);
+// anything else only declares what it names.
+type DivReq  = (a:U32)
+type DivResp = (q:U32)
+fluid div(req:DivReq) -> (resp:DivResp) {
+  reg op:DivReq = nil
+  if op.[valid] {
+    resp = (q=op.a)
+    op = nil
+  } else {
+    op = req
+  }
+}
+mod flushing(kill:Bool, go:Bool, x:U32) -> (o:U32@[0]) {
+  fluid mut req:DivReq = nil
+  if go { req = (a=x) }
+// ---- begin 06d-fluid.md:649 ----
+  fluid resp = div(req, clear=kill)   // everything under div sees the clear
+// ---- end 06d-fluid.md:649 ----
+  o = if resp.[valid] { resp.resp.q } else { 0 }
+}

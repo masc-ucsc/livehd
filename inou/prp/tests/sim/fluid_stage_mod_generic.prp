@@ -1,0 +1,49 @@
+/*
+:name: fluid_stage_mod_generic
+:type: simulation
+*/
+// 3f-fluid FM: a fluid stage in a generic `mod` whose payload type names the
+// mod's generic (`fluid mut x:Unsigned(bits=W)`). Its generated fluid lambda
+// sits at file scope and takes the type as an explicit generic, specialized
+// per instance (W=8 and W=4 here). The scoreboard checks order and the
+// payload width under random valid and retry.
+mod gbuf<W>(have:Bool, busy:Bool, v:Unsigned(bits=W)) -> (h:Unsigned(bits=W)@[], hv:Bool@[], taken:Bool@[]) {
+  fluid mut x:Unsigned(bits=W) = nil
+  if have { x = v }
+  fluid stage[1] t = x
+  t.[retry] = busy
+  hv    = t.[valid]
+  h     = if t.[valid] { t } else { 0 }
+  taken = have and not x.[retry]
+}
+
+pub mod fluid_stage_mod_generic(have:Bool, busy:Bool) -> (errors:U8@[], got:U16@[]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg ngot:U16  = 0
+  const a = gbuf<8>(have, busy, v=send)
+  const b = gbuf<4>(have, busy, v=send#[0..<4])
+  if a.taken { wrap send += 1 }
+  if a.hv and not busy {
+    if a.h != expect or b.h != expect#[0..<4] or !b.hv { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  got    = ngot
+}
+
+test fluid_stage_mod_generic.scoreboard {
+  mut dut = fluid_stage_mod_generic
+  mut rnd:U32 = 0xC0FF_EE11
+  tick 400 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.have  = rnd#[3] == 1 or rnd#[4] == 1
+    dut.busy  = rnd#[9] == 1
+    step
+    assert(dut.errors == 0, "both widths keep every token, in order")
+  }
+  assert(dut.got > 100, "tokens flow")
+}

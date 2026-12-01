@@ -1,0 +1,17 @@
+/*
+:name: tuple_assign_extra_field
+:type: error
+:error: tuple assignment to `x` names unknown field `z`
+*/
+// fpu pyrope2 review: a call result copied into a typed tuple through an
+// untyped const is checked like the direct form (`x = g3(a=a)`): a field the
+// destination lacks is a shape error, not silently dropped.
+type P  = (x:U8, y:U8)
+type P3 = (x:U8, y:U8, z:U8)
+comb g3(a:U8) -> (r:P3) { r = (x=a, y=a, z=a) }
+pub mod tuple_assign_extra_field(a:U8, s:Bool) -> (o:U8@[0]) {
+  reg x:P = (x=0, y=0)
+  const t = g3(a=a)
+  if s { x = t }    // locate_error_here
+  wrap o = x.x + x.y
+}

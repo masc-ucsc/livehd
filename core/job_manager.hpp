@@ -15,6 +15,7 @@ struct Host_resources {
   unsigned cpus = 1;
   double   load = 0;
   uint64_t ram = 0, available = 0, rss = 0;
+  uint64_t budget = 0;  // this process's host-wide lhd.ram_max_mb allowance (cost::configured_budget_bytes), 0 = none
 };
 Host_resources host_resources();
 uint64_t process_rss(pid_t pid);

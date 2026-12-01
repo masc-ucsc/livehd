@@ -1,0 +1,46 @@
+/*
+:name: cond_stage_mem_write
+:type: simulation
+*/
+// 3f-fluid B (R1): a memory write at stage 2 under an if computed at stage 0.
+// Its write enable is the token valid at stage 2 (`start` two cycles ago,
+// retimed through a valid flop chain), ANDed with the current reset gate
+// (writes are suppressed while reset is high). The same-cycle read forwards
+// the stage-2 write.
+pub mod cond_stage_mem_write(start:Bool, a:U8) -> (q:U8@[2]) {
+  reg m:[4]U8 = 0
+  stage[2] rd = 1
+  if start {
+    stage[2] d  = a
+    stage[2] ad = 1
+    m[ad] = d
+  }
+  q = m[rd]
+}
+
+test cond_stage_mem_write.stage2_write {
+  mut d = cond_stage_mem_write
+  mut st1 = false
+  mut st2 = false
+  mut a1:U8 = 0
+  mut a2:U8 = 0
+  mut m1:U8 = 0
+  tick 14 {
+    const rst   = clock == 0
+    const start = clock == 1 or clock == 4 or clock == 5 or clock == 8 or clock == 11
+    const a:U8  = 10 + clock
+    d.reset = rst
+    d.start = start
+    d.a     = a
+    // The read forwards this cycle's write (program order): stage-2 token
+    // valid and payload of the token started two cycles ago.
+    const want:U8 = if st2 and !rst { a2 } else { m1 }
+    if rst { m1 = 0 } elif st2 { m1 = a2 }
+    st2 = if rst { false } else { st1 }
+    st1 = if rst { false } else { start }
+    a2  = a1
+    a1  = a
+    step
+    assert(d.q == want, "the stage-2 write lands under the stage-2 token valid")
+  }
+}

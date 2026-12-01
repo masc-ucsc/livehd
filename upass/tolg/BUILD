@@ -79,6 +79,15 @@ sh_test(
     data = ["//lhd"],
 )
 
+# A `clear=`/`clock=` argument of a fluid call is a side signal: its source
+# never joins the valid demand (3f-fluid cleanup round, item 9;
+# tests/fluid_side_arg_valid_test.sh).
+sh_test(
+    name = "fluid_side_arg_valid_test",
+    srcs = ["tests/fluid_side_arg_valid_test.sh"],
+    data = ["//lhd"],
+)
+
 # `reg q:[initial=5] = 9` names two values for a flop that holds one: the
 # attribute wins and the dropped declared value is a `reset-init-mismatch`
 # warning (tests/reg_initial_attr_warning_test.sh).

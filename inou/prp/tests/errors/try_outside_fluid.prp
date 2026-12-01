@@ -1,0 +1,16 @@
+/*
+:name: try_outside_fluid
+:type: error
+:error: is only valid inside a .fluid. lambda
+*/
+// 3f-fluid E: `try` scopes the abort of a fluid stage; in a `mod` nothing aborts,
+// so the block is an error (it used to be K's try-not-implemented).
+pub mod try_outside_fluid(inp:U8) -> (o1:U8@[0], o2:U8@[0]) {
+  o1 = 0
+  o2 = 0
+  try {  // locate_error_here
+    o1 = inp
+  } else {
+    o2 = inp
+  }
+}

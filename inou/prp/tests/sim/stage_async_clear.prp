@@ -1,0 +1,39 @@
+/*
+:name: stage_async_clear
+:type: simulation
+*/
+// 3f-fluid B (R1) with D (Q3): a clear is synchronous also on an
+// `async=true` register, and it is a reset, not a token: it lands in its own
+// cycle whether or not a token is in flight. The state register `n` loads
+// under the stage-1 token valid of `c` (c_v1), but its clear term stays
+// current, so a `flush` in a cycle after which `c` was low still restores
+// the reset value. (It used to be retimed with the path condition, so the clear
+// only landed when a token happened to be in flight.)
+pub mod stage_async_clear(flush:Clear, c:Bool, a:U8) -> (o:U8@[1]) {
+  reg n:U8:[async=true] = 5
+  stage[1] s = a
+  if c { wrap n += s }
+  o = n
+}
+
+test stage_async_clear.clear_without_token {
+  mut d = stage_async_clear
+  mut c1 = false
+  mut s1:U8 = 0
+  mut n:U8 = 5
+  tick 12 {
+    const rst  = clock == 0
+    const c    = clock == 2 or clock == 9
+    const fl   = clock == 6
+    const a:U8 = 1 + clock
+    d.reset = rst
+    d.flush = fl
+    d.c     = c
+    d.a     = a
+    if rst or fl { n = 5 } elif c1 { wrap n += s1 }
+    c1 = if rst or fl { false } else { c }
+    s1 = a
+    step
+    assert(d.o == n, "a clear restores the async register with no token in flight")
+  }
+}

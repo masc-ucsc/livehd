@@ -31,26 +31,8 @@ open Lean Elab Command Meta
 
 namespace Compiler
 
-deriving instance ToExpr for ValueType
-deriving instance ToExpr for SourceDesc
-deriving instance ToExpr for ResidualExpr
-deriving instance ToExpr for ResidualBinding
-deriving instance ToExpr for ResidualOutput
-deriving instance ToExpr for ResidualFlopUpdate
-deriving instance ToExpr for MemCommit
-deriving instance ToExpr for ResidualMemoryUpdate
-deriving instance ToExpr for ResidualProgram
-deriving instance ToExpr for ResidualOpt.Just
-deriving instance ToExpr for ResidualOpt.OptCert
-
-/-- Add `nm : ty := val` (a literal), compiled, so the model can read it, with its equation
-lemmas enabled, so `simp [nm]` can unfold it. -/
-def addLiteralDef (nm : Name) (ty val : Expr) : CommandElabM Unit :=
-  liftCoreM do
-    addAndCompile <| .defnDecl
-      { name := nm, levelParams := [], type := ty, value := val,
-        hints := ReducibilityHints.abbrev, safety := DefinitionSafety.safe }
-    enableRealizationsForConst nm
+-- the `ToExpr` instances of the residual program and the optimizer's certificate, and
+-- `addLiteralDef`, are `ReifyGen`'s (the Mathlib-free reifier, `reify_design_chunked … opt`)
 
 /-- `reify_design_opt <designCert> as <name>` -/
 syntax (name := reifyDesignOpt) "reify_design_opt " ident " as " ident : command

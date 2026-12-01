@@ -1,0 +1,16 @@
+/*
+:name: reset_bind_int
+:type: warning
+:warning: the .Reset. input .rst. of .unit. is bound to the integer .0.
+:help:    write .false.
+*/
+// 3f-fluid G cleanup (the Clock/Reset typing ruling of 2026-11-26): a `Reset`
+// input is Bool-like; the constant "no reset" is `false`, and an integer
+// (`0`, a `U1`) binds with a warning that it will be an error.
+mod unit(rst:Reset, d:U8) -> (reg q:U8@[1] = 0) {
+  q = d
+}
+
+pub mod reset_bind_int(d:U8) -> (q:U8@[1]) {
+  q = unit(rst=0, d=d)  // locate_warning_here
+}

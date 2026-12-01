@@ -1,0 +1,77 @@
+/*
+:name: loop_nested_comb_call
+:type: simulation
+*/
+// CL2 (d): `lhd sim` refused a loop whose body calls a `comb` that calls
+// another `comb` ("module call inside a compact-loop body (inline it
+// first)"), and a loop calling a stateless `mod` (the minion txfma Wallace
+// tree). Every loop unrolls semantically (docs 05b); the simulator splices the
+// calls into the loop body until none is left.
+comb is_x(c:U5) -> (r:Bool) {
+  r = c in (1, 3, 7)
+}
+comb is_rd(c:U5) -> (r:Bool) {
+  r = c == 2 or is_x(c)
+}
+mod csa(x0:U8, x1:U8, x2:U8) -> (c:U8@[0], s:U8@[0]) {
+  s = x0 ^ x1 ^ x2
+  c = (x0 & x1) | (x0 & x2) | (x1 & x2)
+}
+mod loop_nested_comb_call(x:U5, push:Bool, a:U8) -> (o:U8@[], sum:U16@[]) {
+  reg ages:[8]U5 = 0
+  mut m:U8 = 0
+  for i in 0..<8 {
+    m#[i] = U1(is_rd(c=ages[i]))
+  }
+  if push {
+    ages[x#[0..<3]] = x
+  }
+  o = m
+
+  mut acc:U16 = 0
+  for g in 0..<2 {
+    const r = csa(x0=a, x1=a ^ U8(g), x2=U8(g + 1))
+    wrap acc = acc + r.s + (U16(r.c) << 1)
+  }
+  sum = acc
+}
+
+test loop_nested_comb_call.golden {
+  mut dut  = loop_nested_comb_call
+  mut ga   = 0
+  tick 24 {
+    const x = (clock * 7 + 3) & 31
+    const a = (clock * 37 + 11) & 255
+    dut.x    = x
+    dut.push = true
+    dut.a    = a
+    const sh = 5 * (x & 7)
+    ga = ga - (ga & (31 << sh)) + (x << sh)
+    step
+    mut m = 0
+    const c0 = (ga >> 0) & 31
+    if c0 == 2 or c0 == 1 or c0 == 3 or c0 == 7 { m = m | 1 }
+    const c1 = (ga >> 5) & 31
+    if c1 == 2 or c1 == 1 or c1 == 3 or c1 == 7 { m = m | 2 }
+    const c2 = (ga >> 10) & 31
+    if c2 == 2 or c2 == 1 or c2 == 3 or c2 == 7 { m = m | 4 }
+    const c3 = (ga >> 15) & 31
+    if c3 == 2 or c3 == 1 or c3 == 3 or c3 == 7 { m = m | 8 }
+    const c4 = (ga >> 20) & 31
+    if c4 == 2 or c4 == 1 or c4 == 3 or c4 == 7 { m = m | 16 }
+    const c5 = (ga >> 25) & 31
+    if c5 == 2 or c5 == 1 or c5 == 3 or c5 == 7 { m = m | 32 }
+    const c6 = (ga >> 30) & 31
+    if c6 == 2 or c6 == 1 or c6 == 3 or c6 == 7 { m = m | 64 }
+    const c7 = (ga >> 35) & 31
+    if c7 == 2 or c7 == 1 or c7 == 3 or c7 == 7 { m = m | 128 }
+    assert(dut.o == m, "is_rd(is_x) per lane")
+    const s0 = a ^ a ^ 1
+    const k0 = (a & a) | (a & 1) | (a & 1)
+    const x1 = a ^ 1
+    const s1 = a ^ x1 ^ 2
+    const k1 = (a & x1) | (a & 2) | (x1 & 2)
+    const acc = s0 + (k0 << 1) + s1 + (k1 << 1)
+    assert(dut.sum == acc, "csa calls in a loop")
+  }
+}

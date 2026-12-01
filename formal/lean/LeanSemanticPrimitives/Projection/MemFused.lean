@@ -719,29 +719,26 @@ theorem projectMemFDesignAtW_correct {sf wf : Nat} {D : DesignCert} {R : Program
   exact specializeFour_correct_of hwMemAPF_entry hwMemAPF_erases
     (fun w => (memF_iffW hA hR0 w).trans (hiff w)) hproj v
 
-/-! ## 10. The checked simulator, specialized through the fused program -/
+/-! ## 10. The checked simulator, specialized through the fused program
 
-structure MemSimWFAtF (sf wf : Nat) (sim : MemSimulator) : Prop where
-  proj  : projectMemFDesignAt sf wf sim.design = .ok sim.prog
-  chk   : checkResidual sim.prog = some sim.bound
-  admit : admitsB sim.design = true
+The bundles are `MemProjection.MemSimWFBy` at the fused specializer, and the theorems are
+`MemSimWFBy.of_parts` and `runMemSimBy_correct` at it. -/
 
-structure MemSimWFAtWF (sf wf : Nat) (sim : MemSimulator) : Prop where
-  proj  : projectMemFDesignAt sf wf sim.design = .ok sim.prog
-  chk   : checkResidual sim.prog = some sim.bound
-  admit : admitsWB sim.design = true
+abbrev MemSimWFAtF (sf wf : Nat) (sim : MemSimulator) : Prop :=
+  MemSimWFBy projectMemFDesignAt admitsB sf wf sim
+
+abbrev MemSimWFAtWF (sf wf : Nat) (sim : MemSimulator) : Prop :=
+  MemSimWFBy projectMemFDesignAt admitsWB sf wf sim
 
 theorem mkMemSimOf_wfF {sf wf : Nat} {D : DesignCert} {R : Program}
     {sim : MemSimulator} (hproj : projectMemFDesignAt sf wf D = .ok R)
-    (h : mkMemSimOf D R = some sim) : MemSimWFAtF sf wf sim := by
-  obtain ⟨hd, hp, hchk, hadm⟩ := mkMemSimOf_parts h
-  exact ⟨by rw [hd, hp]; exact hproj, by rw [hp]; exact hchk, by rw [hd]; exact hadm⟩
+    (h : mkMemSimOf D R = some sim) : MemSimWFAtF sf wf sim :=
+  MemSimWFBy.of_parts hproj (mkMemSimOf_parts h)
 
 theorem mkMemSimOfW_wfF {sf wf : Nat} {D : DesignCert} {R : Program}
     {sim : MemSimulator} (hproj : projectMemFDesignAt sf wf D = .ok R)
-    (h : mkMemSimOfW D R = some sim) : MemSimWFAtWF sf wf sim := by
-  obtain ⟨hd, hp, hchk, hadm⟩ := mkMemSimOfW_parts h
-  exact ⟨by rw [hd, hp]; exact hproj, by rw [hp]; exact hchk, by rw [hd]; exact hadm⟩
+    (h : mkMemSimOfW D R = some sim) : MemSimWFAtWF sf wf sim :=
+  MemSimWFBy.of_parts hproj (mkMemSimOfW_parts h)
 
 theorem runMemSimF_correct {sf wf : Nat} {sim : MemSimulator} (hw : MemSimWFAtF sf wf sim)
     {i : RuntimeInput} {st : StateM} {e : ClockEdges}
@@ -749,16 +746,8 @@ theorem runMemSimF_correct {sf wf : Nat} {sim : MemSimulator} (hw : MemSimWFAtF 
     ∃ r : StateM.ResultM,
       runMemSim sim e i st = some r
       ∧ r.denote = Compiler.interpretDesign sim.design e i (StateM.denote st)
-      ∧ stateFullOKB sim.design r.nextState = true := by
-  obtain ⟨r, hden, hok, hiff⟩ := projectMemFDesignAt_correct hw.proj hw.admit hR
-  have hev : Eval sim.prog [] (.call sim.prog.entry
-      [.lit (encEdges e), .lit (encInput i), .lit (StateM.encStateM st)])
-      (StateM.encResultM r) := (hiff _).mpr rfl
-  have hfuel := checkResidual_complete hw.chk hev
-  refine ⟨r, ?_, hden, hok⟩
-  unfold runMemSim
-  rw [hfuel]
-  exact StateM.decResultM_encResultM r
+      ∧ stateFullOKB sim.design r.nextState = true :=
+  runMemSimBy_correct projectMemFDesignAt_correct hw hR
 
 theorem runMemSimWF_correct {sf wf : Nat} {sim : MemSimulator} (hw : MemSimWFAtWF sf wf sim)
     {i : RuntimeInput} {st : StateM} {e : ClockEdges}
@@ -766,16 +755,8 @@ theorem runMemSimWF_correct {sf wf : Nat} {sim : MemSimulator} (hw : MemSimWFAtW
     ∃ r : StateM.ResultM,
       runMemSim sim e i st = some r
       ∧ r.denote = Compiler.interpretDesign sim.design e i (StateM.denote st)
-      ∧ stateFullOKB sim.design r.nextState = true := by
-  obtain ⟨r, hden, hok, hiff⟩ := projectMemFDesignAtW_correct hw.proj hw.admit hR
-  have hev : Eval sim.prog [] (.call sim.prog.entry
-      [.lit (encEdges e), .lit (encInput i), .lit (StateM.encStateM st)])
-      (StateM.encResultM r) := (hiff _).mpr rfl
-  have hfuel := checkResidual_complete hw.chk hev
-  refine ⟨r, ?_, hden, hok⟩
-  unfold runMemSim
-  rw [hfuel]
-  exact StateM.decResultM_encResultM r
+      ∧ stateFullOKB sim.design r.nextState = true :=
+  runMemSimBy_correct projectMemFDesignAtW_correct hw hR
 
 #audit_axioms agree_sound
 #audit_axioms SEval_append

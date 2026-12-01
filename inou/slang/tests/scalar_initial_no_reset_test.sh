@@ -151,9 +151,9 @@ grep -q 'reg lo:U8:\[initial=42, reset_pin=rst_n, async=false, negreset=true\]' 
 # The guard must stay narrow: a reset is recognized by the SHARED reset-name
 # token test, and its value must be constant. Anything else is ordinary logic,
 # and reclassifying it would put a functional enable on the design's reset pin.
-grep -q 'reg en_q:U8$' "$SP" \
+grep -q 'reg en_q:U8:\[reset_pin=false\] = 0sb?$' "$SP" \
   || fail "an enable-guarded register was reclassified as reset-bearing: $(grep 'reg en_q' "$SP")"
-grep -q 'reg dyn:U8$' "$SP" \
+grep -q 'reg dyn:U8:\[reset_pin=false\] = 0sb?$' "$SP" \
   || fail "a runtime `if (rst) q <= e` value was treated as a reset value: $(grep 'reg dyn' "$SP")"
 
 # The Migen/LiteX spelling: one process, ordinary body, and an else-less reset

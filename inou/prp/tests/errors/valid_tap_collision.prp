@@ -1,0 +1,21 @@
+/*
+:name: valid_tap_collision
+:type: error
+:tolg: 1
+:error: clash with its input .__valid_v1.
+:help: rename .__valid_v1.
+*/
+// 3f-fluid finish round review: a conditionally called `pipe[N]` takes the
+// token valid of its inner stages on the hidden inputs `__valid_v1` ..
+// `__valid_v<N-1>`. A declared port with one of those names was taken over
+// silently (narrowed to 1 bit, used as a stage enable, and the caller stopped
+// driving the other taps); it is now a clean error.
+pipe[3] mul(a:U8, __valid_v1:U8) -> (c:U16) {  // locate_error_here
+  c = a * __valid_v1
+}
+
+pub mod valid_tap_collision(start:Bool, a:U8, b:U8) -> (o:U16@[3]) {
+  mut r:U16 = nil
+  if start { r = mul(a=a, __valid_v1=b) }
+  o = if r.[valid] { r } else { 0 }
+}

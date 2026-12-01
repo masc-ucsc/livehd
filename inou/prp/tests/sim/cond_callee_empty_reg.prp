@@ -1,0 +1,56 @@
+/*
+:name: cond_callee_empty_reg
+:type: simulation
+*/
+// 3f-fluid B (R1) with A (R5): an empty register in a multi-stage callee
+// reached by a conditional call. Its compiler-owned valid flop is state, homed
+// with its payload at stage 1 (not a stage register, although `.[valid]`
+// drives an output directly), and it loads only under the stage-1 token valid
+// like the payload: across a token gap the register keeps its value AND its
+// valid. The same body as the top unit or called unconditionally times the
+// same way.
+mod hold(d:U8) -> (o:U8@[1], v:Bool@[1]) {
+  stage[1] d1 = d
+  reg slot:U8 = nil
+  slot = d1
+  v = slot.[valid]
+  o = if slot.[valid] { slot } else { 0 }
+}
+
+pub mod cond_callee_empty_reg(start:Bool, d:U8) -> (o:U8@[1], v:Bool@[1]) {
+  o = 0
+  v = false
+  if start {
+    (o, v) = hold(d)
+  }
+}
+
+test cond_callee_empty_reg.holds_across_gap {
+  mut dut = cond_callee_empty_reg
+  mut v1    = false
+  mut full  = false
+  mut slot:U8 = 0
+  mut d1:U8 = 0
+  tick 14 {
+    const rst   = clock == 0
+    const start = clock == 2 or clock == 3 or clock == 8 or clock == 11
+    const d:U8  = 20 + clock
+    dut.reset = rst
+    dut.start = start
+    dut.d     = d
+    if rst {
+      full = false
+    } elif v1 {
+      full = true
+      slot = d1
+    }
+    v1 = if rst { false } else { start }
+    d1 = d
+    step
+    // The caller's merge reads the call only under the stage-1 token valid.
+    const want_v = v1 and full
+    const want_o:U8 = if v1 and full { slot } else { 0 }
+    assert(dut.v == want_v, "the valid of the empty register follows its payload")
+    assert(dut.o == want_o, "the empty register holds across a token gap")
+  }
+}

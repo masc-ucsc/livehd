@@ -74,6 +74,7 @@ int main(int argc, char** argv) {
     }
 #endif
     (void)livehd::cost::install_memory_backstop();
+    livehd::cost::start_memory_watchdog();
     return livehd::routing::worker(argc - 1, argv + 1);
   }
   if (argc >= 3 && std::string_view(argv[1]) == "synth" && std::string_view(argv[2]) == "chunk"
@@ -99,6 +100,7 @@ int main(int argc, char** argv) {
   if (argc >= 2 && (std::string_view(argv[1]) == "place-chunks" || std::string_view(argv[1]) == "--place-one-chunk")) {
     try {
       (void)livehd::cost::install_memory_backstop();
+      livehd::cost::start_memory_watchdog();
       if (std::string_view(argv[1]) == "--place-one-chunk" && argc == 5) {
         return livehd::placement::place_chunk_worker(argv[2], argv[3], argv[4]);
       }
@@ -196,6 +198,20 @@ int main(int argc, char** argv) {
   if (const uint64_t limit = livehd::cost::install_memory_backstop();
       limit != 0 && livehd::debug::env<"LHD_MEMORY_DEBUG">() != nullptr) {
     std::fprintf(stderr, "lhd: memory backstop armed (RLIMIT_AS = %llu MiB)\n", static_cast<unsigned long long>(limit >> 20));
+  }
+  // The budget is HOST-WIDE: every live lhd process of this user shares it. The
+  // watchdog measures the others' footprints, publishes this process's
+  // allowance to every sampled admission (configured_budget_bytes) and re-arms
+  // the soft RLIMIT_AS under the backstop above (pass/cost/host_mem.hpp).
+  livehd::cost::start_memory_watchdog();
+  if (livehd::debug::env<"LHD_MEMORY_DEBUG">() != nullptr) {
+    const auto note = livehd::cost::host_budget_note();
+    std::fprintf(stderr,
+                 "lhd: host-wide memory budget %llu MiB, this run's allowance %llu MiB%s%s\n",
+                 static_cast<unsigned long long>(livehd::cost::host_budget_bytes() >> 20),
+                 static_cast<unsigned long long>(livehd::cost::configured_budget_bytes() >> 20),
+                 note.empty() ? "" : ": ",
+                 note.c_str());
   }
 
   Trace_guard trace_guard;
@@ -311,9 +327,11 @@ int main(int argc, char** argv) {
     // (e.g. engine setup under a small lhd.ram_max_mb) is out of memory, not a
     // livehd bug: report it as TIMEOUT-memory like the pass entries do.
     if (livehd::cost::address_space_limit_bytes() != 0) {
+      const std::string shared = livehd::cost::host_budget_note();
       mark_failed(res,
                   lhd::Lhd_error{"unsupported",
-                                 "TIMEOUT-memory: out of memory at the memory backstop (lhd.ram_max_mb / RLIMIT_AS)",
+                                 "TIMEOUT-memory: out of memory at the memory backstop (lhd.ram_max_mb / RLIMIT_AS)"
+                                     + (shared.empty() ? std::string{} : "; " + shared),
                                  "run on a host with more memory or a larger --set lhd.ram_max_mb"});
     } else {
       mark_failed(res, lhd::classify_engine_failure(e.what()));

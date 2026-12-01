@@ -45,7 +45,10 @@
 #include "hhds/tree.hpp"
 #include "host_mem.hpp"
 #include "liberty_dff.hpp"
+#include "liberty_text.hpp"
 #include "job_manager.hpp"
+#include "lhd_compile_cache.hpp"
+#include "fflop.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "lhd_sim_options.hpp"
 #include "lnast.hpp"
@@ -613,6 +616,7 @@ static void crash_handler(int sig, siginfo_t* info, void* uctx) {
       crash_write(crash_step_);
       crash_write("\n");
     }
+    livehd::cost::write_host_budget_note(2);  // the host-wide budget: who else holds it (signal-safe)
     crash_write(
         "lhd: hint: run on a host with more memory or a larger --set lhd.ram_max_mb, lower it so admission "
         "refuses earlier, or color/decompose into smaller pieces\n");
@@ -732,6 +736,21 @@ void remap_library_state_failure(Lhd_error& e) {
 
 }  // namespace
 
+// Replace every Fflop cell of the graphs on `var` by its fflop.v
+// decomposition (graph/fflop.hpp). Each graph is scanned once per process: a
+// cell only appears through livehd::fflop::collapse_instances or an lg: input.
+void expand_fflop_cells(Eprp_var& var) {
+  static std::mutex                             mu;
+  static absl::flat_hash_set<const hhds::Graph*> scanned;
+  std::lock_guard                               lock(mu);
+  for (const auto& g : var.graphs) {
+    if (g && scanned.insert(g.get()).second && livehd::fflop::has_fflop(*g)) {
+      const int n = livehd::fflop::expand(*g);
+      livehd::diag::info("lhd", "fflop-expanded", "progress").msg("expanded {} fluid flop cell(s) in '{}'", n, g->get_name()).emit();
+    }
+  }
+}
+
 // Run one registered EPRP method synchronously, stdout captured to a log.
 void run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict& labels, Options& opts, Result& res) {
   // One perfetto slice per pipeline step (`--define profiling=1` builds; a
@@ -761,6 +780,9 @@ void run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict&
     // it in the hint) has to happen with fd 1 already restored, and the
     // redirect only lifts when this scope ends.
     try {
+      // A fluid flop cell (graph/fflop.hpp) reaches a pass only as its fflop.v
+      // decomposition: only semdiff models the cell itself.
+      expand_fflop_cells(var);
       // Reject unresolved compiled IR before codegen, mapping or proof. This
       // also covers lg: inputs and cache restores which skip bitwidth.
       if (mapper_of_method(method) || method == "pass.formal" || method == "pass.lec"
@@ -922,10 +944,9 @@ livehd::placement::late::Sdc_units liberty_sdc_units(const std::string& liberty_
   if (liberty_path.empty()) {
     return units;
   }
-  std::ifstream lib(liberty_path);
-  std::string   head(1 << 16, '\0');
-  lib.read(head.data(), static_cast<std::streamsize>(head.size()));
-  head.resize(static_cast<size_t>(lib.gcount()));
+  // The head of the first library (a .gz one decompressed, like every
+  // Liberty reader: the units are near the top).
+  const std::string head = livehd::liberty::read_liberty_file(liberty_path, 1 << 16).value_or("");
   static const std::regex unit_re(R"(time_unit\s*:\s*"?\s*([0-9.]+)\s*(fs|ps|ns|us)\s*"?)");
   if (std::smatch m; std::regex_search(head, m, unit_re)) {
     const double scale = std::strtod(m[1].str().c_str(), nullptr);
@@ -2134,7 +2155,10 @@ void write_unit_meta(std::ofstream& ofs, const Lnast& ln) {
   // template flag must survive independently of the tree, just as they do in
   // the compile cache; otherwise reload lowers an unspecialized body as hardware.
   ofs << ",\"template\":" << (ln.is_template() ? "true" : "false") << ",\"blackbox\":" << (ln.is_blackbox() ? "true" : "false")
-      << ",\"skip_timecheck\":" << (ln.get_skip_timecheck() ? "true" : "false") << ",\"lg_name\":\""
+      << ",\"skip_timecheck\":" << (ln.get_skip_timecheck() ? "true" : "false")
+      << ",\"skip_validcheck\":" << (ln.get_skip_validcheck() ? "true" : "false")
+      << ",\"fluid\":" << (ln.is_fluid() ? "true" : "false")
+      << ",\"skip_fluidcheck\":" << (ln.get_skip_fluidcheck() ? "true" : "false") << ",\"lg_name\":\""
       << json_escape_min(ln.get_lg_name()) << "\"";
   const auto write_strings = [&](std::string_view key, const std::vector<std::string>& values) {
     ofs << ",\"" << key << "\":[";
@@ -2596,6 +2620,15 @@ void restore_unit_meta(const rapidjson::Value& u, Lnast& ln) {
   }
   if (u.HasMember("skip_timecheck") && u["skip_timecheck"].IsBool()) {
     ln.set_skip_timecheck(u["skip_timecheck"].GetBool());
+  }
+  if (u.HasMember("skip_validcheck") && u["skip_validcheck"].IsBool()) {
+    ln.set_skip_validcheck(u["skip_validcheck"].GetBool());
+  }
+  if (u.HasMember("fluid") && u["fluid"].IsBool()) {
+    ln.set_fluid(u["fluid"].GetBool());  // 3f-fluid E
+  }
+  if (u.HasMember("skip_fluidcheck") && u["skip_fluidcheck"].IsBool()) {
+    ln.set_skip_fluidcheck(u["skip_fluidcheck"].GetBool());  // 3f-fluid L
   }
   if (u.HasMember("lg_name") && u["lg_name"].IsString()) {
     ln.set_lg_name(u["lg_name"].GetString());
@@ -3063,12 +3096,26 @@ std::vector<std::string> sim_into(Options& opts, Result& res, Eprp_var& var, con
       request.odir         = odir;
       request.incremental  = opts.incremental;
       request.dump_bitcode = opts.sim_dump_bitcode;
+      request.prune_dead   = !opts.sim_observe && !opts.sim_testbench_file.empty();
+      if (request.prune_dead) {
+        std::string err;
+        if (!prp_tb::discover_cells(opts.sim_testbench_file, request.observed_cells, err)) {
+          throw Lhd_error{"unsupported", err, ""};
+        }
+      }
       if (auto uz = labels.find("unknown_zero"); uz != labels.end()) {
         request.unknown_zero = str_tools::parse_bool(uz->second).value_or(false);
+      }
+      // sim.tune.dirty (the resolved tune vector): "true"/"false" when sim.tune.dirty itself is pinned (explicit or
+      // tune file), "auto" otherwise -- a pinned fence alone does not force the gating (sim_tune_codegen_labels)
+      if (auto d = labels.find("color_dirty"); d != labels.end() && d->second != "auto") {
+        request.dirty = str_tools::parse_bool(d->second).value_or(false) ? "on" : "off";
       }
       for (const auto& [k, v] : opts.sets) {
         if (k == "pass.lg2lnast.passes") {
           request.passes = v;
+        } else if (k == "sim.tune.region") {  // 3f-fluid TG2: token-region kernels (off | on | auto)
+          request.region = v;
         }
       }
       // the last source holds the test blocks; the modules it imports are the DUTs
@@ -3085,7 +3132,10 @@ std::vector<std::string> sim_into(Options& opts, Result& res, Eprp_var& var, con
       Phase_timer phase(res, "pass.lnast_sim");
       const auto  emitted = livehd::lnast_llvm::emit_sim(request);
       if (emitted.ok) {
-        res.recipe_steps.emplace_back(std::format("pass.lnast_sim words:{} instructions:{}", emitted.words, emitted.instructions));
+        res.recipe_steps.emplace_back(std::format("pass.lnast_sim words:{} instructions:{} invalid_checks:{}",
+                                                  emitted.words,
+                                                  emitted.instructions,
+                                                  emitted.invalid_checks));
         return emitted.stems;
       }
       declined = emitted.why;
@@ -3235,6 +3285,7 @@ void emit_sim_outputs(Options& opts, Result& res, Eprp_var& var) {
   }
   std::ranges::sort(manifest);
   write_manifest(dir, "sim", manifest);
+  compile_cache_store_sim_artifact(opts, res, dir);
   res.outputs.push_back(dir);
 }
 

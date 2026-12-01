@@ -1,0 +1,16 @@
+/*
+:name: fretry_obs_call
+:type: equiv
+*/
+// Owner ruling R-A (2026-11-29) at a call boundary: a fluid call result is a
+// token the body consumes, so testing `m.[valid]` is an observation too. The
+// retry the body answers into the call reads m's own valid as true, so after
+// inc is inlined a_retry is o_retry (before: !(a_valid && !o_retry)). This is
+// the result-queue shape: unit calls merged inline.
+fluid fretry_obs_call_inc(a:U8) -> (r:U9) {
+  r = a + 1
+}
+pub fluid fretry_obs_call(a:U8, b:U9) -> (o:U9) {
+  fluid m = fretry_obs_call_inc(a)
+  if m.[valid] { o = m } elif b.[valid] { o = b }
+}

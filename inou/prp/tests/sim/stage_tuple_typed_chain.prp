@@ -1,0 +1,93 @@
+/*
+:name: stage_tuple_typed_chain
+:type: simulation
+*/
+// A typed tuple stage (`stage[1] q:Req = (…)`) followed by another stage that
+// reads its fields lands at the SUM of the two counts, like the scalar chain.
+// The detupler used to split the typed tuple into plain registers and drop the
+// stage count, so the time checker saw the fields at cycle 0: the second stage
+// loaded under the call-cycle condition and its valid arrived one cycle before
+// its data (`stage[1] q:Req` then `stage[2] s = q.x` was a 2-cycle result).
+type Req = (x:U8, y:U8)
+
+pipe[2] add2(a:U8, b:U8) -> (r:U9) {
+  r = a + b
+}
+
+pub mod stage_tuple_typed_chain(v:Bool, a:U8) -> (tv:Bool@[], ts:U9@[], sv:Bool@[], ss:U9@[], cv:Bool@[], cs:U8@[]) {
+  mut t:U9 = nil
+  mut s:U9 = nil
+  mut c:U8 = nil
+  if v {
+    stage[1] q:Req = (x=a, y=3)
+    stage[2] r = add2(a=q.x, b=q.y)      // tuple stage, then a pipe call: 3 cycles
+    t = r
+    stage[1] qx = a
+    stage[1] qy:U8 = 3
+    stage[2] u = add2(a=qx, b=qy)        // the scalar reference chain
+    s = u
+    stage[2] w:Req = (x=a, y=a)
+    stage[1] k = w.x                     // tuple stage[2], then a plain stage: 3 cycles
+    c = k
+  }
+  tv = t.[valid]
+  ts = if t.[valid] { t } else { 0 }
+  sv = s.[valid]
+  ss = if s.[valid] { s } else { 0 }
+  cv = c.[valid]
+  cs = if c.[valid] { c } else { 0 }
+}
+
+// The landing cycle is a type check too: a 2-cycle result fails to compile.
+pub mod stage_tuple_typed_timed(a:U8) -> (r:U8@[3]) {
+  stage[1] q:Req = (x=a, y=1)
+  stage[2] s = q.x
+  r = s
+}
+
+test stage_tuple_typed_chain.latency {
+  mut d = stage_tuple_typed_chain
+  mut v1 = false
+  mut v2 = false
+  mut v3 = false
+  mut a1:U8 = 0
+  mut a2:U8 = 0
+  mut a3:U8 = 0
+  tick 14 {
+    const start = clock == 1 or clock == 2 or clock == 6 or clock == 8
+    const a:U8  = 10 + clock
+    d.v = start
+    d.a = a
+    v3 = v2
+    v2 = v1
+    v1 = start
+    a3 = a2
+    a2 = a1
+    a1 = a
+    step
+    assert(d.tv == v3, "tuple stage + pipe: valid 3 cycles after its start")
+    assert(d.sv == v3, "scalar chain: valid 3 cycles after its start")
+    assert(d.cv == v3, "tuple stage[2] + stage[1]: valid 3 cycles after its start")
+    const want:U9 = if v3 { a3 + 3 } else { 0 }
+    const wantc:U8 = if v3 { a3 } else { 0 }
+    assert(d.ts == want, "tuple stage + pipe: the sum of its start cycle")
+    assert(d.ss == want, "scalar chain: the sum of its start cycle")
+    assert(d.cs == wantc, "tuple stage[2] + stage[1]: the value of its start cycle")
+  }
+}
+
+test stage_tuple_typed_chain.timed {
+  mut d = stage_tuple_typed_timed
+  mut a1:U8 = 0
+  mut a2:U8 = 0
+  mut a3:U8 = 0
+  tick 8 {
+    const a:U8 = 40 + clock
+    d.a = a
+    a3 = a2
+    a2 = a1
+    a1 = a
+    step
+    if clock >= 3 { assert(d.r == a3, "stage[1] tuple then stage[2]: three cycles") }
+  }
+}

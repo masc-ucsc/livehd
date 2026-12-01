@@ -1,0 +1,46 @@
+/*
+:name: stage_if_loop
+:type: simulation
+*/
+// 3f-fluid B (R1): the token rule does not depend on how the condition is
+// indexed. A statement-level `if c[i]` inside a loop over array lanes reads
+// `c[i]` (a clockless array read) at the stage of the values it writes, so
+// lane i of `o` takes `a[i]` one cycle later only when `c[i]` was true
+// one cycle earlier, exactly like the constant-index form.
+pub mod stage_if_loop(c:[2]Bool, a:[2]U8) -> (o:[2]U8@[1]) {
+  for i in 0..<2 {
+    o[i] = 0
+    if c[i] {
+      stage[1] s = a[i]
+      o[i] = s
+    }
+  }
+}
+
+test stage_if_loop.lanes_follow_their_token {
+  mut d = stage_if_loop
+  mut c0 = false
+  mut c1 = false
+  mut a0:U8 = 0
+  mut a1:U8 = 0
+  tick 10 {
+    const x0 = clock == 2 or clock == 3 or clock == 7
+    const x1 = clock == 3 or clock == 5
+    const v0:U8 = 10 + clock
+    const v1:U8 = 40 + clock
+    // array ports are driven and read packed, lane 0 in the low bits
+    const cb:U2  = (if x1 { 2 } else { 0 }) + (if x0 { 1 } else { 0 })
+    const ab:U16 = v0 + (v1 << 8)
+    d.c = cb
+    d.a = ab
+    c0 = x0
+    c1 = x1
+    a0 = v0
+    a1 = v1
+    step
+    const w0:U8 = if c0 { a0 } else { 0 }
+    const w1:U8 = if c1 { a1 } else { 0 }
+    const wo:U16 = w0 + (w1 << 8)
+    assert(d.o == wo, "each lane takes its own stage-1 token valid")
+  }
+}

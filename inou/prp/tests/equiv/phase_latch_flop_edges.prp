@@ -10,8 +10,8 @@
 // latch + posedge flop reduces to `rise`, and its active-high latch + negedge
 // flop reduces to `fall`. The LEC scheduler must establish those equivalences.
 pub mod phase_latch_flop_edges::[timecheck=false](clk:Clock, d_lo:U3, d_hi:U3) -> (rise_o:U3@[], fall_o:U3@[]) {
-  reg rise:U3:[clock_pin=clk]
-  reg fall:U3:[clock_pin=clk, posclk=false]
+  reg rise:U3:[clock_pin=clk, reset_pin=false] = 0sb?
+  reg fall:U3:[clock_pin=clk, posclk=false, reset_pin=false] = 0sb?
 
   rise = d_lo
   fall = d_hi

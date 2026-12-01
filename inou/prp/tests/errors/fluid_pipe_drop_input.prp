@@ -1,0 +1,18 @@
+/*
+:name: fluid_pipe_drop_input
+:type: error
+:error: when .c. is not valid the stage waits and the token in .r. is lost
+:help: start an operation only when
+*/
+// 3f-fluid G (R7): the arrival stage joins the pipe result with the fluid
+// input `c`; it waits whenever `c` is missing, and the pipe result cannot
+// wait. `c` belongs to the arrival stage (it is read first there), the
+// output `p` is written in the first stage.
+pipe[2] add2(a:U8) -> (y:U8) { wrap y = a + 2 }
+
+pub fluid fluid_pipe_drop_input(a:U8, c:U8) -> (p:U8) {
+  reg acc:U8 = 0
+  p = acc
+  stage[2] r = add2(a)
+  wrap acc = r + c  // locate_error_here
+}

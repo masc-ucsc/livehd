@@ -1,0 +1,18 @@
+/*
+:name: cond_acc
+:type: equiv
+:verilog_top: cond_acc
+:pyrope_top: cond_acc
+*/
+// 3f-fluid B (R1), the task-page pair: a conditional call of a 2-cycle pipe
+// feeding an accumulator. The `if` around the call starts one token whose
+// valid is `start`; the token travels with the stage registers, so the
+// cycle-2 accumulate runs under `start` two cycles ago, and products already
+// in flight complete after `start` falls (the pipe is not clock-gated).
+pipe[2] mul(a:U8, b:U8) -> (c:U16) { c = a * b }
+pub mod cond_acc(start:Bool, a:U8, b:U8) -> (reg total:U32@[2] = 0) {
+  if start {
+    stage[2] r = mul(a, b)      // starts one token; its valid is `start`
+    wrap total = total + r      // a cycle-2 statement of that token
+  }
+}

@@ -52,7 +52,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 # ---- 1: active-low-enable ATTRIBUTE is refused, not silently miscompiled -----
 cat > "$W/attr.prp" <<'EOF'
 pub mod enlow(g:Bool, d:U8) -> (q:U8@[0]) {
-  reg l:U8:[latch=true, enable_high=false]
+  reg l:U8:[latch=true, enable_high=false, reset_pin=false] = 0sb?
   if g {
     l = d
   }
@@ -71,7 +71,7 @@ echo "ok: enable_high=false is REFUSED with a directed diagnostic"
 # port-matched opposite, so the positive check cannot pass vacuously.
 cat > "$W/ok.prp" <<'EOF'
 pub mod enlow(g:Bool, d:U8) -> (q:U8@[0]) {
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   if !g {
     l = d
   }
@@ -119,7 +119,7 @@ echo "ok: the same oracle REFUTES the flipped polarity (check 2 is not vacuous)"
 # tokens, so letting a real latch cross into ABC would be a silent mismodel.
 cat > "$W/abc.prp" <<'EOF'
 pub mod abclatch(en:Bool, a:U8, b:U8) -> (q:U8@[0]) {
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   if en {
     l = a & b
   }

@@ -1,0 +1,30 @@
+/*
+:name: valid_after_loop
+:type: simulation
+*/
+// 3f-fluid C: a loop whose carried `mut` may be invalid (`nil`) is not lifted
+// into a rolled body (a valid does not cross its ports), so the value's valid
+// after the loop is exact: `.[valid]` reads false when no iteration wrote it,
+// and the invalid-read check at the output still sees it (the output `o` is
+// read only under its valid here, so the design is clean).
+pub mod valid_after_loop(c:U4, a:U8) -> (vo:Bool@[0], o:U8@[0]) {
+  mut v:U8 = nil
+  for i in 0..<4 {
+    if c#[i] != 0 { v = a }
+  }
+  vo = v.[valid]
+  o = if v.[valid] { v } else { 0 }
+}
+
+test valid_after_loop.carried_valid {
+  mut dut = valid_after_loop
+  dut.c = 0
+  dut.a = 5
+  step
+  assert(dut.vo == false, "no iteration wrote v")
+  assert(dut.o == 0)
+  dut.c = 4
+  step
+  assert(dut.vo == true, "iteration 2 wrote v")
+  assert(dut.o == 5)
+}

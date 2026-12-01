@@ -1,0 +1,16 @@
+/*
+:name: fcall_arg_shape_typed
+:type: error
+:error: is a tuple with fields \(u, v\), but `kk` has fields \(x, y\)
+:help: pass a tuple with the parameter's fields
+*/
+// fpu pyrope2 review: the fcall-arg-shape diagnostic of a named tuple
+// argument reads the actual's fields from its typed split too (a typed
+// `reg`/`const` said "fields (none known)").
+type P = (x:U8, y:U8)
+type Q = (u:U8, v:U8)
+comb sum(p:Q) -> (s:U8) { wrap s = p.u + p.v }
+pub mod fcall_arg_shape_typed(a:U8) -> (o:U8@[0]) {
+  const kk:P = (x=a, y=a)
+  o = sum(p=kk)    // locate_error_here
+}

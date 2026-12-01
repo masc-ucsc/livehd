@@ -283,6 +283,74 @@ TEST(SpecializeBits, PerBindingModeKeepsTheDefinitionOfAPartlyConstantInput) {
   EXPECT_EQ(d.graphs.size(), 2u);
 }
 
+// 3f-fluid H: a callee whose `__valid` activation an instance ties to 1 starts a token every cycle. The valid chain
+// tolg built for the activation (a 1-bit flop delaying `__valid`, reset to "no token") is 1 from the first cycle, as
+// in a callee with no activation port, so in the copy the chain flop folds away with the payload enable it drove.
+TEST(SpecializeConstants, AnActivationTiedToOneDropsItsValidChain) {
+  for (const int max_versions : {1, 64}) {
+    SCOPED_TRACE(max_versions);
+    hhds::GraphLibrary library;
+    auto               child_io = library.create_io("child");
+    child_io->add_input("a", 1);
+    child_io->add_input("__valid", 2);
+    child_io->add_input("clock", 3);
+    child_io->add_output("y", 4);
+    child_io->set_bits("a", 8);
+    child_io->set_bits("y", 8);
+    child_io->set_bits("__valid", 1);
+    child_io->set_bits("clock", 1);
+    for (const auto name : {"a", "__valid", "clock", "y"}) {
+      child_io->set_unsign(name, true);
+    }
+    auto child = child_io->create_graph();
+    gu::set_ubits(child->get_input_pin("a"), 8);
+    auto chain = gu::create_typed_node(*child, Ntype_op::Flop);  // valid_v1 = __valid one cycle later
+    child->get_input_pin("__valid").connect_sink(gu::setup_sink_by_name(chain, "din"));
+    child->get_input_pin("clock").connect_sink(gu::setup_sink_by_name(chain, "clock_pin"));
+    gu::set_ubits(chain.create_driver_pin(0), 1);
+    auto payload = gu::create_typed_node(*child, Ntype_op::Flop);  // the stage-1 payload loads under valid_v1
+    child->get_input_pin("a").connect_sink(gu::setup_sink_by_name(payload, "din"));
+    child->get_input_pin("clock").connect_sink(gu::setup_sink_by_name(payload, "clock_pin"));
+    chain.create_driver_pin(0).connect_sink(gu::setup_sink_by_name(payload, "enable"));
+    gu::set_ubits(payload.create_driver_pin(0), 8);
+    payload.create_driver_pin(0).connect_sink(child->get_output_pin("y"));
+
+    auto parent_io = library.create_io("parent");
+    parent_io->add_input("a", 1);
+    parent_io->add_input("clock", 2);
+    parent_io->add_output("y", 3);
+    parent_io->set_bits("a", 8);
+    parent_io->set_bits("y", 8);
+    parent_io->set_bits("clock", 1);
+    for (const auto name : {"a", "clock", "y"}) {
+      parent_io->set_unsign(name, true);
+    }
+    auto parent = parent_io->create_graph();
+    auto call   = gu::create_typed_node(*parent, Ntype_op::Sub);
+    call.set_subnode(child_io);
+    parent->get_input_pin("a").connect_sink(call.create_sink_pin(1));
+    gu::create_const(*parent, *Dlop::create_integer(1)).connect_sink(call.create_sink_pin(2));
+    parent->get_input_pin("clock").connect_sink(call.create_sink_pin(3));
+    call.create_driver_pin(4).connect_sink(parent->get_output_pin("y"));
+    std::vector<std::shared_ptr<hhds::Graph>> graphs{child, parent};
+    livehd::specialize::specialize_constants(graphs, {.max_versions = max_versions});
+    const auto copy = call.get_subnode_graph();
+    ASSERT_TRUE(copy);
+    ASSERT_NE(copy.get(), child.get());
+    size_t flops = 0;
+    for (auto node : copy->body().nodes()) {
+      if (gu::type_op_of(node) != Ntype_op::Flop) {
+        continue;
+      }
+      ++flops;
+      const auto en = gu::get_driver_of_sink_name(node, "enable");
+      EXPECT_TRUE(en.is_invalid() || (en.is_const() && gu::const_of(en).is_known_true())) << "the payload loads every cycle";
+    }
+    EXPECT_EQ(flops, 1u) << "only the payload flop is left";
+    EXPECT_EQ(Bits_design::count(*child, Ntype_op::Flop), 2u) << "the original definition keeps its chain";
+  }
+}
+
 TEST(SpecializeBits, AStatefulDefinitionIsSkippedOrRefinedInPlace) {
   {
     Bits_design d(/*stateful=*/true);

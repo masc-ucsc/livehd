@@ -44,7 +44,7 @@ one_design() {
   [ "$(wc -l <"$d/ref.trace")" -eq "$CYCLES" ] || { fail "$design: reference trace has $(wc -l <"$d/ref.trace") lines, want $CYCLES"; return 1; }
   cmp -s "$d/new.trace" "$d/ref.trace" || { diff "$d/new.trace" "$d/ref.trace" | head -10 >&2; fail "$design: traces differ"; return 1; }
   case "${LHD_EXTERNAL_SIM:-}:$design" in
-    ?*:comb_reg|?*:reduce_shift|?*:setmask|?*:repeated_state)
+    ?*:comb_reg|?*:reduce_shift|?*:setmask|?*:repeated_state|?*:near_dup_tiles)
       python3 -I "$SRC/gen_tb.py" "$d/k/kernel.json" "$top" "$top" "$CYCLES" --iverilog >"$d/oracle.sv" &&
         iverilog -g2012 -s oracle -o "$d/oracle" "$SRC/$design.sv" "$d/oracle.sv" &&
         vvp "$d/oracle" >"$d/rtl.trace" &&
@@ -86,6 +86,23 @@ assert len({word for frame in frames for word in frame}) == 8, frames
 assert len({previous - accumulator for accumulator, previous in frames}) == 1, frames
 CHECK_LAYOUT
   fi
+  if [ "$design" = near_dup_tiles ]; then
+    LHD_SIM_LNAST_GATE=1 LHD_SIM_LNAST_CHUNK=4 "$LHD_ABS" pass lnast-llvm --top "$top" "lg:$d/lg" ${lg2lnast[@]+"${lg2lnast[@]}"} \
+      --emit-dir "sim:$d/kg4" -q >"$d/gg4.log" 2>&1 \
+      || { cat "$d/gg4.log" >&2; fail "$design: lnast-llvm (gated, chunk 4) failed"; return 1; }
+    "$RUN" "$d/kg4" "$CYCLES" >"$d/gated4.trace" || { fail "$design: gated run (chunk 4) failed"; return 1; }
+    cmp -s "$d/gated4.trace" "$d/ref.trace" \
+      || { diff "$d/gated4.trace" "$d/ref.trace" | head -10 >&2; fail "$design: gated traces differ (chunk 4)"; return 1; }
+    python3 -I - "$d/kg4/kernel.json" <<'CHECK_NEAR_DUP' || { fail "$design: expected shared kernel objects across near-duplicate tiles"; return 1; }
+import json
+import sys
+
+with open(sys.argv[1]) as f:
+    dut = json.load(f)
+total_kernels = len(dut["edge"]) + len(dut["settle"])
+assert len(dut["objects"]) * 2 <= total_kernels + 2, (len(dut["objects"]), total_kernels)
+CHECK_NEAR_DUP
+  fi
   if [ "$kind" = prp ]; then
     # Loops stay rolled, except an innermost loop of fewer than five trips. The same trace must come
     # out with every loop rolled, with every loop unrolled, and with lane access at an index-dependent
@@ -106,7 +123,7 @@ CHECK_LAYOUT
 # clock-phase cases (a negedge register against a posedge one; a hi/lo latch pair that is a ring).
 # inst_ring: instances that depend on each other in a ring, and one that reads its own output.
 SV="comb_reg reset_enable reduce_shift struct_port hier async_reset m3_memory m3_memory_array mem_reset mem_reload mem_update
-    mem_collide nary_ops mem_bytes setmask negedge_reg latch_pair inst_ring repeated_state"
+    mem_collide nary_ops mem_bytes setmask negedge_reg latch_pair inst_ring repeated_state near_dup_tiles"
 # Pyrope designs. Compact loops: a `for` with its body inline -- carries, finals, nested loops, a
 # memory read in place (also while this cycle's write to it is visible), strided domains, calls in the
 # body. loop_lanes: lanes of a wide value read and written at index-dependent positions. clock_gate: a register on `Clock(clock_pin=, enable=)` next to one on the free clock.

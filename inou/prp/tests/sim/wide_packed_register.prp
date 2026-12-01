@@ -1,0 +1,68 @@
+/*
+:name: wide_packed_register
+:type: simulation
+*/
+// A packed register used as an array: `r#[(i*W)..+W] = d` under an enable, read at other run-time lanes. The write
+// stores the one lane in place (the lane that straddles a 64-bit word included), never a copy of the whole register;
+// the lanes it does not name, the enable that is off, and a lane position past the end must keep the old value.
+pub mod wide_packed_register(i:U6, d:U32, we:Bool, j:U6, k:U6, m:U8, e:U5, wf:Bool, n:U8) -> (a:U32@[], b:U32@[], f:U5@[], g:U5@[]) {
+  reg v:Unsigned(bits=2048) = 0
+  if we { v#[(i*32)..+32] = d }
+  a = v#[(j*32)..+32]
+  b = v#[(k*32)..+32]
+  reg w:Unsigned(bits=1280) = 0
+  if wf { w#[(m*5)..+5] = e }
+  f = w#[(n*5)..+5]
+  g = w#[(m*5)..+5]
+}
+
+// the same thing as arrays: the reference
+pub mod wide_array_register(i:U6, d:U32, we:Bool, j:U6, k:U6, m:U8, e:U5, wf:Bool, n:U8) -> (a:U32@[], b:U32@[], f:U5@[], g:U5@[]) {
+  reg v:[64]U32 = 0
+  if we { v[i] = d }
+  a = v[j]
+  b = v[k]
+  reg w:[256]U5 = 0
+  if wf { w[m] = e }
+  f = w[n]
+  g = w[m]
+}
+
+test wide_packed_register.lanes {
+  mut dut = wide_packed_register
+  mut gold = wide_array_register
+  tick 600 {
+    const i:U6   = (clock * 7 + 3) % 64
+    const j:U6   = (clock * 11 + 5) % 64
+    const k:U6   = if (clock % 3) == 0 { i } else { (clock * 13 + 9) % 64 }
+    const m:U8   = (clock * 29 + 1) % 256
+    const n:U8   = if (clock % 4) == 0 { m } else { (clock * 17 + 3) % 256 }
+    const d:U32  = (clock * 2654435761 + 12345) & 0xffffffff
+    const e:U5   = (clock * 3 + 7) % 32
+    const we:Bool = (clock % 5) != 0
+    const wf:Bool = (clock % 3) != 1
+    dut.i  = i
+    dut.d  = d
+    dut.we = we
+    dut.j  = j
+    dut.k  = k
+    dut.m  = m
+    dut.e  = e
+    dut.wf = wf
+    dut.n  = n
+    gold.i  = i
+    gold.d  = d
+    gold.we = we
+    gold.j  = j
+    gold.k  = k
+    gold.m  = m
+    gold.e  = e
+    gold.wf = wf
+    gold.n  = n
+    step
+    assert(dut.a == gold.a, "32-bit lane read after a masked write")
+    assert(dut.b == gold.b, "the lane just written")
+    assert(dut.f == gold.f, "5-bit lane read")
+    assert(dut.g == gold.g, "5-bit lane just written, word-straddling included")
+  }
+}

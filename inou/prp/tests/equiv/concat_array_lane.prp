@@ -52,7 +52,7 @@
 // `rw`/`cw` exist only for those asserts; once proven they are dead and
 // swept, so the netlist that reaches the LEC is the pure packing one.
 pub mod top(inp:U8, p:U8, q:U8) -> (regw:U40@[0], combw:U24@[0]) {
-  reg stages:[4]U8:[ordering="old"]
+  reg stages:[4]U8:[ordering="old", reset_pin=false] = 0sb?
   stages[0] = inp
   stages[1] = stages[0]
   stages[2] = stages[1]

@@ -10,7 +10,7 @@ pub mod mem_blocking_write(clk:Clock, we:U1, we2:U1, wa:U2, wd:U2, wa2:U2, wd2:U
     -> (prior:U2@[], forwarded:U2@[], committed:U2@[0]) {
   reg prior:U2 = nil
   reg forwarded:U2 = nil
-  reg mem:[4]U2:[ordering="old"]
+  reg mem:[4]U2:[ordering="old", reset_pin=false] = 0sb?
   prior = mem[ra]
   forwarded = mem[ra]
   committed = mem[ra]

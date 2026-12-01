@@ -1,6 +1,6 @@
 pub mod wide_right_shift(clk:Clock, address:U64, delta:S96, count:U2)
     -> (page:U52@[], scaled:S48@[], sign:S1@[]) {
-  reg saved:U52
+  reg saved:U52:[reset_pin=false] = 0sb?
   saved = address >> 12
   page = saved
   scaled = delta >> (48+count)

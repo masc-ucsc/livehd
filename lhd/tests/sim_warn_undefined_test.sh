@@ -7,22 +7,34 @@
 # --set sim.warn_undefined=false prints none. The power-on evaluation (inputs
 # not yet driven) never warns.
 #
+# 3f-fluid C (decision Q4): an invalid-read check (a commit point tolg could
+# not prove valid) reports through the same path but is an ERROR that fails the
+# test; --set sim.warn_undefined=false silences it too, and the recipe label
+# counts the residual checks (`pass.lnast_sim ... invalid_checks:N`).
+#
 # Usage: sim_warn_undefined_test.sh [<case>]
-#   case: div | mem | vmem    (default: all three)
+#   case: div | mem | vmem | invalid | pipe | fluidreq    (default: all six)
+#
+# 3f-fluid G (R7): a pipe token that its fluid stage may leave unread is
+# checked the same way where the compiler cannot prove it (`pipe`).
+#
+# 3f-fluid cleanup round: the payload of a `fluid mut` request commits where
+# the fluid call takes it, while the request is valid, and `and` short-circuits
+# validity left to right (`fluidreq`).
 # Each bazel target (sim_warn_undefined_<case>, grouped by the sim_warn_undefined_test suite) runs one case.
 set -euo pipefail
 
 LHD="${LHD:-lhd/lhd}"
 [ -x "$LHD" ] || LHD="./bazel-bin/lhd/lhd"
 D=lhd/tests/sim_warn_undefined
-cases="${1:-div mem vmem}"
+cases="${1:-div mem vmem invalid pipe fluidreq}"
 W=$(mktemp -d "${TEST_TMPDIR:-/tmp}/simwarn.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 has_case() { [[ " $cases " == *" $1 "* ]]; }
 
 for c in $cases; do
-  case "$c" in div | mem | vmem) ;; *) fail "unknown case '$c' (div|mem|vmem)" ;; esac
+  case "$c" in div | mem | vmem | invalid | pipe | fluidreq) ;; *) fail "unknown case '$c' (div|mem|vmem|invalid|pipe|fluidreq)" ;; esac
 done
 
 if has_case div; then
@@ -60,6 +72,142 @@ be=sim
     [ "$(wc -l <"$W/v$be.warn")" -eq 2 ] || { cat "$W/v$be.warn"; fail "$be: expected 2 verilog memory warnings"; }
     grep -q 'memory write outside the array at .*warn_vmem.v:7 (cycle 2)' "$W/v$be.warn" || { cat "$W/v$be.warn"; fail "$be: verilog write site"; }
     grep -q 'memory read outside the array at .*warn_vmem.v:8 (cycle 3)' "$W/v$be.warn" || { cat "$W/v$be.warn"; fail "$be: verilog read site"; }
+  fi
+  if has_case invalid; then
+    # The residual check fires once (cycle 3 and 4 hit the same site), names the
+    # site, and fails the test.
+    if "$LHD" sim "$D/invalid_read.prp" --workdir "$W/i$be" >"$W/i$be.out" 2>"$W/i$be.err"; then
+      cat "$W/i$be.err"; fail "$be: invalid_read.prp must fail (an invalid read is a simulation error)"
+    fi
+    grep 'lhd sim: error:' "$W/i$be.err" >"$W/i$be.e" || true
+    [ "$(wc -l <"$W/i$be.e")" -eq 1 ] || { cat "$W/i$be.err"; fail "$be: expected 1 invalid-read error (one per site)"; }
+    grep -q 'invalid read (value written into .total.) at .*invalid_read.prp:8 (cycle 3)' "$W/i$be.e" ||
+      { cat "$W/i$be.e"; fail "$be: invalid-read site"; }
+    grep -q 'invalid_checks:1' "$W/i$be.out" || { cat "$W/i$be.out"; fail "$be: expected invalid_checks:1 in the recipe"; }
+    grep -q 'invalid_read.start_drops (fail)' "$W/i$be.out" || { cat "$W/i$be.out"; fail "$be: the test must be reported failing"; }
+    # The result JSON points at the site (file and line) and counts the invalid
+    # read apart from failed asserts.
+    grep -q '"prp_file":"[^"]*invalid_read.prp","line":8,"invalid_reads":1' "$W/i$be/sim/sim_tests.json" ||
+      { cat "$W/i$be/sim/sim_tests.json"; fail "$be: the result JSON must name the invalid-read site"; }
+    # 3f-fluid VP: an instantiated unit's output valid crosses the call port, so
+    # the invalid value is reported where the consumer commits it (the top-level
+    # output), not inside the instance (whose own check is top-only).
+    if "$LHD" sim "$D/invalid_read_hier.prp" --workdir "$W/h$be" >"$W/h$be.out" 2>"$W/h$be.err"; then
+      cat "$W/h$be.err"; fail "$be: invalid_read_hier.prp must fail (the consumer checks the internal output)"
+    fi
+    grep 'lhd sim: error:' "$W/h$be.err" >"$W/h$be.e" || true
+    [ "$(wc -l <"$W/h$be.e")" -eq 1 ] || { cat "$W/h$be.err"; fail "$be: expected 1 invalid-read error through the hierarchy"; }
+    grep -q 'invalid read (output .o.) at .*invalid_read_hier.prp:13 (cycle 2)' "$W/h$be.e" ||
+      { cat "$W/h$be.e"; fail "$be: invalid-read site at the consumer's output"; }
+    grep -q 'invalid_checks:1' "$W/h$be.out" || { cat "$W/h$be.out"; fail "$be: expected invalid_checks:1 (the instance's check is top-only)"; }
+    # A test that drives the unit directly still checks it (its top-only check).
+    if "$LHD" sim "$D/invalid_read_inner_top.prp" --workdir "$W/t$be" >"$W/t$be.out" 2>"$W/t$be.err"; then
+      cat "$W/t$be.err"; fail "$be: invalid_read_inner_top.prp must fail (the unit is the top of this test)"
+    fi
+    grep -q 'invalid read (output .data.) at .*invalid_read_inner_top.prp:8 (cycle 2)' "$W/t$be.err" ||
+      { cat "$W/t$be.err"; fail "$be: invalid-read site at the directly driven unit"; }
+    # A valid-qualified bundle needs no guard: its residual check never fires.
+    "$LHD" sim "$D/invalid_read_bundle.prp" --workdir "$W/b$be" >"$W/b$be.out" 2>"$W/b$be.err" ||
+      { cat "$W/b$be.err" "$W/b$be.out"; fail "$be: invalid_read_bundle.prp must pass"; }
+    ! grep -q 'lhd sim: error:' "$W/b$be.err" || { cat "$W/b$be.err"; fail "$be: the guarded bundle reported an invalid read"; }
+    # The loop keeps the carried value's valid (the loop is not rolled), so the
+    # write after it is still checked.
+    if "$LHD" sim "$D/invalid_read_loop.prp" --workdir "$W/l$be" >"$W/l$be.out" 2>"$W/l$be.err"; then
+      cat "$W/l$be.err"; fail "$be: invalid_read_loop.prp must fail (the loop must keep the valid)"
+    fi
+    grep -q 'invalid read (value written into .total.) at .*invalid_read_loop.prp:10 (cycle 3)' "$W/l$be.err" ||
+      { cat "$W/l$be.err"; fail "$be: invalid-read site after a loop"; }
+    grep -q 'invalid_checks:1' "$W/l$be.out" || { cat "$W/l$be.out"; fail "$be: expected invalid_checks:1 after a loop"; }
+    # 3f-fluid VP review: commit points the valid crossing a port must still
+    # reach. Each case fails at exactly one site.
+    expect_invalid() {  # <fixture> <grep pattern of the one error>
+      if "$LHD" sim "$D/$1.prp" --workdir "$W/x$1" >"$W/x$1.out" 2>"$W/x$1.err"; then
+        cat "$W/x$1.err"; fail "$be: $1.prp must fail"
+      fi
+      grep 'lhd sim: error:' "$W/x$1.err" >"$W/x$1.e" || true
+      [ "$(wc -l <"$W/x$1.e")" -eq 1 ] || { cat "$W/x$1.err"; fail "$be: expected 1 invalid-read error in $1"; }
+      grep -q "$2" "$W/x$1.e" || { cat "$W/x$1.e"; fail "$be: invalid-read site in $1"; }
+    }
+    # A nil crossing a comb's input and output port, committed into a register.
+    expect_invalid invalid_read_through_port 'invalid read (value written into .r.) at .*invalid_read_through_port.prp:10 (cycle 2)'
+    # A rolled loop body is a caller, and its carried value's valid rides beside
+    # it: the lane's nil crosses into the callee and back, and out of the loop.
+    expect_invalid invalid_read_loop_call 'invalid read (output .q.) at .*invalid_read_loop_call.prp:15 (cycle 3)'
+    # A value that may be invalid across a port enters a rolled loop body on a
+    # hidden valid and leaves it on the carried value's.
+    expect_invalid invalid_read_into_loop 'invalid read (value written into .r.) at .*invalid_read_into_loop.prp:16 (cycle 1)'
+    # A write into a memory with a reset value commits (not during its reset).
+    expect_invalid invalid_read_mem_write 'invalid read (value written into .mem.) at .*invalid_read_mem_write.prp:12 (cycle 1)'
+    "$LHD" sim "$D/invalid_read.prp" --set sim.warn_undefined=false --workdir "$W/i$be" >/dev/null 2>"$W/i$be.off.err" ||
+      { cat "$W/i$be.off.err"; fail "$be: sim.warn_undefined=false must silence the invalid-read error"; }
+    ! grep -q 'lhd sim: error:' "$W/i$be.off.err" || { cat "$W/i$be.off.err"; fail "$be: sim.warn_undefined=false still reports"; }
+    # Proven commit points (discarded garbage, the block form) and a
+    # `validcheck=false` lambda carry no residual check and pass.
+    "$LHD" sim "$D/invalid_read_clean.prp" --workdir "$W/c$be" >"$W/c$be.out" 2>"$W/c$be.err" ||
+      { cat "$W/c$be.err" "$W/c$be.out"; fail "$be: invalid_read_clean.prp must pass"; }
+    grep -q 'invalid_checks:0' "$W/c$be.out" || { cat "$W/c$be.out"; fail "$be: expected invalid_checks:0 in the recipe"; }
+    ! grep -q 'lhd sim: error:' "$W/c$be.err" || { cat "$W/c$be.err"; fail "$be: a proven design reported an invalid read"; }
+    # The opt-out survives the Pyrope writer (a write/recompile round trip): the
+    # emitted unit keeps `validcheck=false`, and recompiled under a test whose
+    # `start` drops on cycle 3 it still carries no check and passes.
+    "$LHD" compile "$D/invalid_read_optout.prp" --emit-dir "pyrope:$W/p/" --workdir "$W/p$be" >"$W/p$be.out" 2>&1 ||
+      { cat "$W/p$be.out"; fail "$be: emit pyrope"; }
+    grep -rqF 'optout::[validcheck=false]' "$W/p/" || { cat "$W/p/"*.prp; fail "$be: the writer dropped validcheck=false"; }
+    {
+      cat "$W/p/invalid_read_optout.prp"
+      printf '\ntest optout.start_drops {\n  mut dut = optout\n  tick 6 {\n    dut.reset = clock == 0\n'
+      printf '    dut.start = clock != 3\n    dut.a     = 2\n    step\n  }\n}\n'
+    } >"$W/optout_rt.prp"
+    "$LHD" sim "$W/optout_rt.prp" --workdir "$W/r$be" >"$W/r$be.out" 2>"$W/r$be.err" ||
+      { cat "$W/optout_rt.prp" "$W/r$be.err" "$W/r$be.out"; fail "$be: the recompiled opt-out must pass"; }
+    grep -q 'invalid_checks:0' "$W/r$be.out" || { cat "$W/r$be.out"; fail "$be: the recompiled opt-out carries a check"; }
+  fi
+  if has_case pipe; then
+    # A pipe token lost in a fluid body (one credit too many): one error at the
+    # statement that reads the result, the test fails; validcheck=false and
+    # sim.warn_undefined=false silence it like any invalid read.
+    if "$LHD" sim "$D/fluid_pipe_residue.prp" --workdir "$W/fp$be" >"$W/fp$be.out" 2>"$W/fp$be.err"; then
+      cat "$W/fp$be.err"; fail "$be: fluid_pipe_residue.prp must fail (a lost pipe token is a simulation error)"
+    fi
+    grep 'lhd sim: error:' "$W/fp$be.err" >"$W/fp$be.e" || true
+    [ "$(wc -l <"$W/fp$be.e")" -eq 1 ] || { cat "$W/fp$be.err"; fail "$be: expected 1 lost-token error (one per site)"; }
+    grep -q 'invalid read (pipe token .t. lost: its stage did not take it in the cycle it arrived) at .*fluid_pipe_residue.prp:21' "$W/fp$be.e" ||
+      { cat "$W/fp$be.e"; fail "$be: lost pipe token site"; }
+    grep -q 'invalid_checks:1' "$W/fp$be.out" || { cat "$W/fp$be.out"; fail "$be: expected invalid_checks:1 for the pipe token"; }
+    grep -q 'fluid_pipe_residue.consumer_stalls (fail)' "$W/fp$be.out" || { cat "$W/fp$be.out"; fail "$be: the test must be reported failing"; }
+    sed 's/^fluid cpipe(a:U8)/fluid cpipe::[validcheck=false](a:U8)/' "$D/fluid_pipe_residue.prp" >"$W/fp_optout.prp"
+    "$LHD" sim "$W/fp_optout.prp" --workdir "$W/fq$be" >"$W/fq$be.out" 2>"$W/fq$be.err" ||
+      { cat "$W/fq$be.err" "$W/fq$be.out"; fail "$be: validcheck=false must drop the lost-token check"; }
+    grep -q 'invalid_checks:0' "$W/fq$be.out" || { cat "$W/fq$be.out"; fail "$be: validcheck=false still carries a check"; }
+  fi
+  if has_case fluidreq; then
+    # A request valid while its payload is nil: one error at the call.
+    if "$LHD" sim "$D/fluid_req_payload.prp" --workdir "$W/fr$be" >"$W/fr$be.out" 2>"$W/fr$be.err"; then
+      cat "$W/fr$be.err"; fail "$be: fluid_req_payload.prp must fail (an invalid payload of a valid request)"
+    fi
+    grep 'lhd sim: error:' "$W/fr$be.err" >"$W/fr$be.e" || true
+    [ "$(wc -l <"$W/fr$be.e")" -eq 1 ] || { cat "$W/fr$be.err"; fail "$be: expected 1 invalid-payload error (one per site)"; }
+    grep -q 'invalid read (payload of the fluid request .a.) at .*fluid_req_payload.prp:14 (cycle 3)' "$W/fr$be.e" ||
+      { cat "$W/fr$be.e"; fail "$be: invalid-payload site"; }
+    grep -q 'fluid_req_payload.payload_drops (fail)' "$W/fr$be.out" || { cat "$W/fr$be.out"; fail "$be: the test must be reported failing"; }
+    # An unconditional `a = p` (and `fluid mut b = p`) makes the request valid
+    # and commits its payload at the call, whatever order the marker lands in.
+    if "$LHD" sim "$D/fluid_req_payload_uncond.prp" --workdir "$W/fu$be" >"$W/fu$be.out" 2>"$W/fu$be.err"; then
+      cat "$W/fu$be.err"; fail "$be: fluid_req_payload_uncond.prp must fail (an invalid payload of a valid request)"
+    fi
+    grep 'lhd sim: error:' "$W/fu$be.err" >"$W/fu$be.e" || true
+    [ "$(wc -l <"$W/fu$be.e")" -eq 2 ] || { cat "$W/fu$be.err"; fail "$be: expected 2 invalid-payload errors (one per call)"; }
+    grep -q 'invalid read (payload of the fluid request .a.) at .*fluid_req_payload_uncond.prp:16 (cycle 3)' "$W/fu$be.e" ||
+      { cat "$W/fu$be.e"; fail "$be: unconditional request site"; }
+    grep -q 'invalid read (payload of the fluid request .b.) at .*fluid_req_payload_uncond.prp:19 (cycle 3)' "$W/fu$be.e" ||
+      { cat "$W/fu$be.e"; fail "$be: declared request site"; }
+    # The guard operand of `and` comes first: the reversed order reads the
+    # payload of an absent response.
+    if "$LHD" sim "$D/and_order.prp" --workdir "$W/ao$be" >"$W/ao$be.out" 2>"$W/ao$be.err"; then
+      cat "$W/ao$be.err"; fail "$be: and_order.prp must fail (the payload is read before its guard)"
+    fi
+    grep -q 'invalid read (output .wrong.) at .*and_order.prp:16 (cycle 2)' "$W/ao$be.err" ||
+      { cat "$W/ao$be.err"; fail "$be: reversed-and site"; }
   fi
   echo "($cases) - success"
 }

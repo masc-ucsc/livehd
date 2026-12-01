@@ -1,0 +1,16 @@
+/*
+:name: import_fluid_stage_untyped
+:type: error
+:error: a result of the imported fluid `tb.f`, needs a declared type
+:help: declare it: `fluid stage\[N\] s:T = r`
+*/
+// fpu pyrope2 r2 (review): an untyped fluid stage of a call result takes the
+// output's declared type only for a fluid lambda of this file. For an
+// imported one that type is not known while the file lowers, and a tuple
+// payload failed late with "unresolved reference '%ws_0'".
+const tb = import("lib_fluid_tuple_out")
+pub fluid import_fluid_stage_untyped(i:tb.P) -> (o:tb.P) {
+  fluid (r=o) = tb.f(i=i)
+  fluid stage[1] s = r    // locate_error_here
+  o = s
+}

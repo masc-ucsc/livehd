@@ -1,0 +1,44 @@
+/*
+:name: generic_stage_latency
+:type: simulation
+*/
+// 3f-fluid P: a generic stage count and a generic pipe depth deliver their
+// value exactly that many cycles later, per specialization.
+pipe[n] dlyp<n=1>(a:U8) -> (y:U8) { y = a }
+
+mod dly<latency=2>(a:U8) -> (o:U8@[], p:U8@[]) {
+  stage[latency] t = a
+  stage[latency] u = dlyp<n=latency>(a)
+  o = t
+  p = u
+}
+
+pub mod generic_stage_latency(a:U8) -> (o:U8@[], p:U8@[], q:U8@[], s:U8@[]) {
+  const d2 = dly(a)
+  const d4 = dly<latency=4>(a)
+  o = d2.o
+  p = d2.p
+  q = d4.o
+  s = d4.p
+}
+
+test generic_stage_latency.cycles {
+  mut dut = generic_stage_latency
+  mut h0:U8 = 0
+  mut h1:U8 = 0
+  mut h2:U8 = 0
+  mut h3:U8 = 0
+  tick 20 {
+    const a:U8 = 10 + clock
+    dut.a = a
+    h3 = h2
+    h2 = h1
+    h1 = h0
+    h0 = a
+    step
+    if clock >= 4 {
+      assert(dut.o == h1 and dut.p == h1, "latency=2: the value of two cycles ago")
+      assert(dut.q == h3 and dut.s == h3, "latency=4: the value of four cycles ago")
+    }
+  }
+}

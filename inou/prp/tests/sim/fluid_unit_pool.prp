@@ -1,0 +1,102 @@
+/*
+:name: fluid_unit_pool
+:type: simulation
+*/
+// fpu pyrope2 r1, the S12 divider-pool shape: a fluid arbiter (a try chain:
+// a token goes to the first unit that does not retry it) feeds three slow
+// units (an empty register each), and a priority merge collects their
+// results. The arbiter is a dispatcher whose outputs meet again in the merge,
+// which used to be a false "combinational loop" (the outputs' valids read the
+// other outputs' retries, and the merge's retries read the other valids), so
+// fpu/pyrope2 had to write the pool as one lambda. The scoreboard checks that
+// every taken token comes back once with its payload, under back pressure.
+fluid arbiter(i:U8) -> (d0:U8, d1:U8, d2:U8) {
+  try {
+    d0 = i
+  } else {
+    try {
+      d1 = i
+    } else {
+      d2 = i
+    }
+  }
+}
+
+fluid unit(i:U8) -> (o:U8) {        // busy for four cycles per token
+  reg st:U8 = nil
+  reg cnt:U2 = 0
+  if st.[valid] {
+    if cnt == 3 {
+      wrap o = st + 1
+      st  = nil
+      cnt = 0
+    } else {
+      wrap cnt += 1
+    }
+  } else {
+    st = i
+  }
+}
+
+fluid merge3(q0:U8, q1:U8, q2:U8) -> (o:U8) {
+  if q0.[valid] {
+    o = q0
+  } elif q1.[valid] {
+    o = q1
+  } elif q2.[valid] {
+    o = q2
+  }
+}
+
+fluid pool(i:U8) -> (o:U8) {
+  fluid (a0=d0, a1=d1, a2=d2) = arbiter(i=i)
+  fluid (q0=o) = unit(i=a0)
+  fluid (q1=o) = unit(i=a1)
+  fluid (q2=o) = unit(i=a2)
+  fluid (m=o)  = merge3(q0=q0, q1=q1, q2=q2)
+  o = m
+}
+
+pub mod fluid_unit_pool(have:Bool, busy:Bool) -> (sent:U16@[0], got:U16@[0], sin:U32@[0], sout:U32@[0], hits:U16@[0]) {
+  reg send:U8  = 0
+  reg ns:U16   = 0
+  reg ng:U16   = 0
+  reg ssum:U32 = 0
+  reg gsum:U32 = 0
+  reg par:U16  = 0              // cycles with more than one unit busy
+  fluid mut req:U8 = nil
+  if have { req = send }
+  fluid (r=o) = pool(i=req)
+  r.[retry] = busy
+  if have and not req.[retry] {
+    wrap ssum += send + 1
+    wrap send += 1
+    wrap ns   += 1
+  }
+  if r.[fire] {
+    wrap ng   += 1
+    wrap gsum += r
+  }
+  if req.[retry] and have { wrap par += 1 }
+  sent = ns
+  got  = ng
+  sin  = ssum
+  sout = gsum
+  hits = par
+}
+
+test fluid_unit_pool.scoreboard {
+  mut dut = fluid_unit_pool
+  mut rnd:U32 = 0x2468_ace1
+  tick 600 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock == 0
+    dut.have  = clock < 520 and rnd#[3] == 1
+    dut.busy  = rnd#[11] == 1 and rnd#[13] == 1
+    step
+  }
+  assert(dut.sent > 80, "tokens were taken")
+  assert(dut.sent == dut.got, "every taken token came back once")
+  assert(dut.sin == dut.sout, "with its payload")
+  assert(dut.hits > 0, "the pool filled up (the arbiter retried)")
+}

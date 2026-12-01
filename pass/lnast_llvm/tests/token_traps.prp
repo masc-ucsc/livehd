@@ -1,0 +1,51 @@
+// 3f-fluid TG: token-region traps (todo/pyrope/3f-fluid.html). Registers with reset values that load
+// only under a rare enable (reset lands while their region is idle), a multi-bit enable (e != 0), the
+// update in the else arm (the register holds while the condition is one), a loop inside a region, an
+// issue-slot-like entry (fill-only payload next to fields updated every cycle) and a register read by
+// its own region (in place) next to one read after its writer (pending: never skipped).
+mod token_traps(e:U4, hold:Bool, fill:U3, x:U16, y:U16) -> (o1:U16@[0], o2:U16@[0], o3:U32@[0], o4:U32@[0], o5:U16@[0]) {
+  reg a1:U16 = 3
+  reg a2:U16 = 5
+  reg a3:U32 = 7
+  reg slot_valid:Bool = false
+  reg slot_x:U16 = 0
+  reg slot_y:U16 = 0
+  reg slot_age:U8 = 0
+  reg b1:U16 = 1
+  reg b2:U16 = 2
+  if e != 0 {
+    wrap a1 = a1 * (x | 1) + (y ^ 0x77)
+  }
+  if hold {
+  } else {
+    wrap a2 = (a2 ^ x) * 3 + (y >> 2)
+  }
+  if e == 9 {
+    mut s:U32 = a3
+    for i in 0..<8 {
+      wrap s = s + ((x >> i) & 0xff) * (y | i)
+    }
+    a3 = s
+  }
+  if fill == 3 and !slot_valid {
+    slot_valid = true
+    wrap slot_x = x * 5 + y
+    wrap slot_y = (y ^ x) * 7
+  } elif slot_valid and fill == 6 {
+    slot_valid = false
+  }
+  wrap slot_age = slot_age + 1
+  if x#[0..<3] == 1 {
+    wrap b1 = b1 * 3 + b2
+    wrap b2 = (b2 + b1) ^ y
+  }
+  o1 = a1
+  o2 = a2
+  o3 = a3
+  mut live:U16 = 0
+  if slot_valid {
+    live = slot_x ^ slot_y
+  }
+  o4 = live + slot_age
+  o5 = b1 ^ b2
+}

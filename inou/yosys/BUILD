@@ -54,14 +54,32 @@ filegroup(
     visibility = ["//visibility:public"],
 )
 
+config_setting(
+    name = "dbg_macos",
+    constraint_values = ["@platforms//os:macos"],
+    values = {"compilation_mode": "dbg"},
+)
+
 cc_binary(
     name = "yosys2",
     srcs = [],
+    additional_linker_inputs = select({
+        ":dbg_macos": ["yosys2_dbg_exports.txt"],
+        "//conditions:default": [],
+    }),
     copts = COPTS + ["-Wno-shadow"],
     features = ["-use_header_modules"],
+    # -rdynamic exports the Yosys API for user plugins. A -c dbg macOS build
+    # exports nothing instead (same as //lhd:lhd): dyld otherwise spends ~4 s
+    # coalescing the unoptimized binary's weak C++ exports at every start, which
+    # alone exhausted lgcheck's short shared equivalence budgets in debug tests.
+    # Yosys user plugins need an optimized build there.
     linkopts = [
         "-rdynamic",
-    ],
+    ] + select({
+        ":dbg_macos": ["-Wl,-exported_symbols_list,$(location yosys2_dbg_exports.txt)"],
+        "//conditions:default": [],
+    }),
     visibility = ["//visibility:public"],
     deps = [
         ":lgyosys",

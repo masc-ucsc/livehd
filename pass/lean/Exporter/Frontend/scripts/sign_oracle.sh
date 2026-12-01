@@ -63,7 +63,7 @@ NS=$(grep -cE 'LGraphOp.Op_S(LT|GT)' "$OUT/lean/sgn_Lgraph.lean" || true)
 [[ $NS -ge 3 ]] || { echo "FAIL: expected at least 3 signed comparisons (got $NS)"; exit 1; }
 echo "ok: emitted; $NS signed comparison nodes"
 
-# The cert_ult control: DCERT2 node lines are `<opcode> <arg> <width> ...`;
+# The cert_ult control: DCERT4 node lines are `<opcode> <arg> <width> ...`;
 # SLT 16 -> ULT 14, SGT 17 -> UGT 15 (CertIOCodec.opCode).
 sed -E 's/^16 0 /14 0 /; s/^17 0 /15 0 /' "$OUT/lean/sgn.dcert" > "$OUT/sgn_ult.dcert"
 NM=$(diff "$OUT/lean/sgn.dcert" "$OUT/sgn_ult.dcert" | grep -c '^>' || true)
@@ -103,7 +103,8 @@ with open(f'{out}/tb.v', 'w') as f:
     f.write('  $finish;\n end\nendmodule\n')
 PY
 
-LP=$(cd "$ROOT/formal/lean" && lake env printenv LEAN_PATH)
+source "$SCRIPT_DIR/oracle_lean.sh"   # LP: .olean-dev, then lake's path
+oracle_lean "$OUT"
 rtl() { # <source.sv> <out>
   iverilog -g2012 -o "$OUT/$2.vvp" "$1" "$OUT/tb.v" && vvp "$OUT/$2.vvp" | grep '^STEP' > "$OUT/$2.txt"
 }

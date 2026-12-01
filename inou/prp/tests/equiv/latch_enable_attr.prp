@@ -19,7 +19,7 @@
 //
 // The `_1` variant spells both guards as one `if` and must be the same design.
 pub mod gate(en:Bool, g:U1, d:U8) -> (q:U8@[0]) {
-  reg l:U8:[latch=true, enable=(g!=0)]
+  reg l:U8:[latch=true, enable=(g!=0), reset_pin=false] = 0sb?
   if en {
     l = d
   }

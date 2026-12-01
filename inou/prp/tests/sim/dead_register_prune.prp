@@ -1,0 +1,39 @@
+/*
+:name: dead_register_prune
+:type: simulation
+*/
+// Registers no output can see (here a counter and a register that copies it) are not simulated when nothing observes
+// internal state; the registers an output does depend on, through other registers, keep their exact behaviour.
+pub mod dead_register_prune(din:U8) -> (q:U8@[], r:U8@[]) {
+  reg a:U8     = 0
+  reg b:U8     = 0
+  reg dead1:U8 = 0
+  reg dead2:U8 = 0
+  wrap a     = a + din
+  b          = a
+  wrap dead1 = dead1 + din + 1
+  dead2      = dead1
+  q = b
+  r = a
+}
+
+test dead_register_prune.outputs {
+  mut dut = dead_register_prune
+  mut ea:U8 = 0
+  mut eb:U8 = 0
+  tick 40 {
+    dut.reset = clock == 0
+    dut.din   = (clock * 7 + 3)#[0..=7]
+    const oa = ea
+    if dut.reset {
+      ea = 0
+      eb = 0
+    } else {
+      ea = (oa + dut.din) & 0xff
+      eb = oa
+    }
+    step
+    assert(dut.r == ea, "live register behind an output")
+    assert(dut.q == eb, "register that copies a live register")
+  }
+}

@@ -238,6 +238,51 @@ TEST(LnastPrpWriter, BarePortNamesPassThrough) {
   EXPECT_NE(output.find("in"), std::string::npos) << output;
 }
 
+// 3f-fluid subtask K: the re-pinned parser reserves the type word `Clear` and
+// the keyword `try`, so a name spelled so (from Verilog, say) must be written
+// back backticked. The lowercase `clear` stays an ordinary, bare name.
+TEST(LnastPrpWriter, ClearAndTryNamesAreBackticked) {
+  auto ln = std::make_shared<Lnast>("clear_try_name_test");
+  ln->set_root(Lnast_ntype::create_top());
+  auto stmts = ln->add_child(ln->get_root(), Lnast_ntype::create_stmts());
+
+  auto a1 = ln->add_child(stmts, Lnast_ntype::create_store());
+  ln->add_child(a1, Lnast_node::create_ref("Clear"));
+  ln->add_child(a1, Lnast_node::create_ref("try"));
+  auto a2 = ln->add_child(stmts, Lnast_ntype::create_store());
+  ln->add_child(a2, Lnast_node::create_ref("clear"));
+  ln->add_child(a2, Lnast_node::create_ref("Clear"));
+
+  auto output = run_and_emit(ln, {"noop"});
+  EXPECT_NE(output.find("`Clear`"), std::string::npos) << output;
+  EXPECT_NE(output.find("`try`"), std::string::npos) << output;
+  EXPECT_EQ(output.find("`clear`"), std::string::npos) << output;
+}
+
+// `clock` and `reset` are ordinary names since the upper-case type rule (only the
+// types `Clock`/`Reset` are reserved): a translated Verilog port or wire with
+// either spelling is written bare, never with the old-style backticks.
+TEST(LnastPrpWriter, ClockAndResetNamesAreBare) {
+  auto ln = std::make_shared<Lnast>("clock_reset_name_test");
+  ln->set_root(Lnast_ntype::create_top());
+  auto stmts = ln->add_child(ln->get_root(), Lnast_ntype::create_stmts());
+
+  auto a1 = ln->add_child(stmts, Lnast_ntype::create_store());
+  ln->add_child(a1, Lnast_node::create_ref("reset"));
+  ln->add_child(a1, Lnast_node::create_ref("clock"));
+  auto a2 = ln->add_child(stmts, Lnast_ntype::create_store());
+  ln->add_child(a2, Lnast_node::create_ref("Reset"));
+  ln->add_child(a2, Lnast_node::create_ref("Clock"));
+
+  auto output = run_and_emit(ln, {"noop"});
+  EXPECT_EQ(output.find("`reset`"), std::string::npos) << output;
+  EXPECT_EQ(output.find("`clock`"), std::string::npos) << output;
+  EXPECT_NE(output.find("reset"), std::string::npos) << output;
+  // The type words stay reserved, so they are still backticked.
+  EXPECT_NE(output.find("`Reset`"), std::string::npos) << output;
+  EXPECT_NE(output.find("`Clock`"), std::string::npos) << output;
+}
+
 // ── Test 8: if/else with unknown condition — structure preserved ──────────────
 // if cond { out = then_v } else { out = else_v }
 // `cond`/`then_v`/`else_v` are undeclared — constprop can't fold the cond
@@ -692,4 +737,62 @@ TEST(LnastPrpWriter, GroupedTimecheckReattachesToStore) {
 
   const auto output = run_and_emit(ln, {"noop"});
   EXPECT_NE(output.find("out = src@[2]"), std::string::npos) << output;
+}
+
+// 3f-fluid A/C: a Pyrope `reg e:U8 = nil` is an EMPTY register (a valid bit
+// when `.[valid]` is read); the bare `reg e:U8` is the raw register. The writer
+// must keep `= nil` or a write/recompile round trip silently turns the empty
+// register into a raw one. A Verilog-origin unit's nil is the reader's "no
+// initializer" sentinel and keeps the bare form.
+static std::shared_ptr<Lnast> make_nil_reg_lnast(bool verilog_origin) {
+  auto ln = std::make_shared<Lnast>("nil_reg");
+  ln->set_verilog_origin(verilog_origin);
+  ln->set_root(Lnast_ntype::create_top());
+  auto stmts = ln->add_child(ln->get_root(), Lnast_ntype::create_stmts());
+  auto decl  = ln->add_child(stmts, Lnast_ntype::create_declare());
+  ln->add_child(decl, Lnast_node::create_ref("e"));
+  auto type = ln->add_child(decl, Lnast_ntype::create_prim_type_int());
+  ln->add_child(type, Lnast_node::create_const("255"));
+  ln->add_child(type, Lnast_node::create_const("0"));
+  ln->add_child(decl, Lnast_node::create_const("reg"));
+  ln->add_child(decl, Lnast_node::create_const("nil"));
+  auto store = ln->add_child(stmts, Lnast_ntype::create_store());
+  ln->add_child(store, Lnast_node::create_ref("e"));
+  ln->add_child(store, Lnast_node::create_ref("din"));
+  return ln;
+}
+
+// run_and_emit, keeping the unit flags the writer reads: the runner's staging
+// tree is a fresh Lnast, while pass.prp_writer hands the writer the unit (whose
+// body the staging replaces) with its origin and opt-out flags.
+static std::string run_and_emit_with_flags(const std::shared_ptr<Lnast>& ln) {
+  auto         lm = std::make_shared<upass::Lnast_manager>(ln);
+  uPass_runner runner(lm, {"noop"});
+  runner.run();
+  auto staging = runner.take_staging();
+  if (!staging) {
+    return "";
+  }
+  staging->set_verilog_origin(ln->is_verilog_origin());
+  staging->set_skip_validcheck(ln->get_skip_validcheck());
+  std::ostringstream oss;
+  Lnast_prp_writer   writer(oss, staging);
+  writer.write_all();
+  return oss.str();
+}
+
+TEST(LnastPrpWriter, EmptyRegisterKeepsNilInitializer) {
+  const auto output = run_and_emit_with_flags(make_nil_reg_lnast(false));
+  EXPECT_NE(output.find("reg e"), std::string::npos) << output;
+  EXPECT_NE(output.find("= nil"), std::string::npos) << "`reg e = nil` lost its initializer (bare = raw register):\n" << output;
+}
+
+// Owner ruling R-C (2026-11-29): a bare `reg e:T` is the error reg-needs-init,
+// so a Verilog-origin raw register (no reset) is written with the explicit raw
+// spelling, never bare and never `= nil` (an empty register).
+TEST(LnastPrpWriter, VerilogOriginNilRegisterIsRaw) {
+  const auto output = run_and_emit_with_flags(make_nil_reg_lnast(true));
+  EXPECT_NE(output.find("reg e"), std::string::npos) << output;
+  EXPECT_EQ(output.find("= nil"), std::string::npos) << "a Verilog-origin raw register is not an empty register:\n" << output;
+  EXPECT_NE(output.find("reset_pin=false] = 0sb?"), std::string::npos) << "a raw register is written explicitly:\n" << output;
 }

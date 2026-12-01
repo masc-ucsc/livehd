@@ -1,0 +1,62 @@
+/*
+:name: wide_lane_mask_xor
+:type: simulation
+*/
+// `(v & (MASK << p ^ C)) | (d << p)` is a lane write only when C is all ones across the value: here C is an 8-bit
+// 0xff zero-extended to 2048 bits, so the mask also flips the low byte of lane 0 (kept when p != 0, cleared when p
+// is 0): not a lane write.
+pub mod wide_lane_mask_xor(i:U6, d:U32, we:Bool, j:U6) -> (a:U32@[]) {
+  reg v:Unsigned(bits=2048) = 0
+  if we {
+    const p:Unsigned(bits=12) = i*32
+    const mk:Unsigned(bits=2048) = 0xFFFF_FFFF << p
+    const nm:Unsigned(bits=2048) = mk ^ 0xFF
+    const dd:Unsigned(bits=2048) = d << p
+    v = (v & nm) | dd
+  }
+  a = v#[(j*32)..+32]
+}
+
+pub mod wide_lane_mask_xor2(i:U6, d:U32, we:Bool, j:U6) -> (a:U32@[]) {
+  reg v:Unsigned(bits=2048) = 0
+  if we {
+    const p:Unsigned(bits=12) = i*32
+    mut t:Unsigned(bits=2048) = 0xFFFF_FFFF << p
+    t = t ^ 0xFF
+    const dd:Unsigned(bits=2048) = d << p
+    v = (v & t) | dd
+  }
+  a = v#[(j*32)..+32]
+}
+
+pub mod wide_lane_mask_gold(i:U6, d:U32, we:Bool) -> (a:U32@[]) {
+  reg l:U32 = 0
+  if we {
+    if i == 0 { l = (l & 0xFFFF_FF00) | d } else { l = l & 0xFF }
+  }
+  a = l
+}
+
+test wide_lane_mask_xor.t {
+  mut dut = wide_lane_mask_xor
+  mut g = wide_lane_mask_gold
+  mut h = wide_lane_mask_xor2
+  tick 60 {
+    const i:U6 = (clock * 7 + 3) % 64
+    const d:U32 = (clock * 2654435761 + 12345) & 0xffffffff
+    dut.i = i
+    dut.d = d
+    dut.we = true
+    dut.j = 0
+    h.i = i
+    h.d = d
+    h.we = true
+    h.j = 0
+    g.i = i
+    g.d = d
+    g.we = true
+    step
+    assert(dut.a == g.a, "wide_lane_mask_xor vs wide_lane_mask_gold")
+    assert(h.a == g.a, "wide_lane_mask_xor2 vs wide_lane_mask_gold")
+  }
+}

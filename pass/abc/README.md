@@ -125,7 +125,8 @@ limits. Unknown host memory also selects serial execution.
 There is no up-front design-size gate and no override: every design is
 attempted (setting the removed `allow_oversize` option is a usage error that
 names it). A region that will not fit under the measured process ceiling
-(`lhd.ram_max_mb`, auto = 80% of physical RAM) is refused with a `memory-oversize` error whose message starts
+(`lhd.ram_max_mb`, auto = 80% of physical RAM, host-wide: shared by every live
+lhd process of this user, so this run's ceiling is what the others leave) is refused with a `memory-oversize` error whose message starts
 `TIMEOUT-memory:` and names the limit, before any ABC command runs and without
 a partial netlist. The admission also compares the process ADDRESS SPACE with
 the RLIMIT_AS backstop (virtual memory runs above RSS: malloc arenas, thread

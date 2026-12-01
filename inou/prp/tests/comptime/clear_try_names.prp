@@ -1,0 +1,20 @@
+/*
+:name: clear_try_names
+:type: comptime
+:verifier_pass: 5
+:verifier_fail: 0
+*/
+// 3f-fluid subtask K: the re-pinned parser reserves the type word `Clear` and the
+// keyword `try`. Backticked, both are ordinary names; the lowercase `clear` stays
+// an ordinary name (also as a named argument), and so do `CLEAR` and `Try`.
+const `Clear` = 3
+const `try` = 4
+const CLEAR = 6
+const Try = 7
+comb pick(clear:U4, v:U4) -> (o:U5) { o = clear + v }
+cassert(`Clear` == 3)
+cassert(`try` == 4)
+cassert(CLEAR + Try == 13)
+cassert(pick(clear=1, v=2) == 3)
+const t = (const `Clear` = 1, const `try` = 2)
+cassert(t.`Clear` + t.`try` == 3)

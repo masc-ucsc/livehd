@@ -34,6 +34,7 @@
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Analysis/LoopInfo.h"
 #include "llvm/Analysis/PostDominators.h"
+#include "llvm/Analysis/TargetLibraryInfo.h"
 #include "llvm/Analysis/TargetTransformInfo.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/Bitcode/BitcodeReader.h"
@@ -537,7 +538,8 @@ unsigned select_load_addresses(llvm::Function& function) {
   for (auto& block : function) {
     std::vector<llvm::SelectInst*> selects;
     for (auto& inst : block) {
-      if (auto* select = llvm::dyn_cast<llvm::SelectInst>(&inst); select != nullptr && select->getCondition()->getType()->isIntegerTy(1)) {
+      if (auto* select = llvm::dyn_cast<llvm::SelectInst>(&inst);
+          select != nullptr && select->getCondition()->getType()->isIntegerTy(1)) {
         selects.push_back(select);
       }
     }
@@ -571,7 +573,8 @@ unsigned select_load_addresses(llvm::Function& function) {
       // Either object: keep only what holds for both (a range union).
       if (const auto* ra = a->getMetadata(llvm::LLVMContext::MD_range)) {
         if (const auto* rb = b->getMetadata(llvm::LLVMContext::MD_range)) {
-          load->setMetadata(llvm::LLVMContext::MD_range, llvm::MDNode::getMostGenericRange(const_cast<llvm::MDNode*>(ra), const_cast<llvm::MDNode*>(rb)));
+          load->setMetadata(llvm::LLVMContext::MD_range,
+                            llvm::MDNode::getMostGenericRange(const_cast<llvm::MDNode*>(ra), const_cast<llvm::MDNode*>(rb)));
         }
       }
       select->replaceAllUsesWith(load);
@@ -598,7 +601,7 @@ unsigned sink_into_use_blocks(llvm::Function& function) {
   // its body is loop-invariant there, and sinking it re-executes it every trip
   // (gemmini's Mesh: the 16-register `aCur` pack, about half of each trip).
   llvm::LoopInfo      loops(dom);
-  unsigned            moved = 0;
+  unsigned            moved        = 0;
   const auto          writes_scope = [](const llvm::Instruction& inst, const llvm::MDNode* scope) {
     if (!inst.mayWriteToMemory()) {
       return false;
@@ -643,7 +646,7 @@ unsigned sink_into_use_blocks(llvm::Function& function) {
             ok = !writes_scope(*rest, scope);
           }
           // Every block on a path from `block` to `target` (exclusive).
-          std::vector<llvm::BasicBlock*>           work(llvm::succ_begin(&block), llvm::succ_end(&block));
+          std::vector<llvm::BasicBlock*>              work(llvm::succ_begin(&block), llvm::succ_end(&block));
           std::unordered_set<const llvm::BasicBlock*> seen;
           while (ok && !work.empty()) {
             auto* bb = work.back();
@@ -697,7 +700,7 @@ unsigned sink_into_use_blocks(llvm::Function& function) {
 }
 
 unsigned conditionalize_selects(llvm::Function& function, unsigned min_cost) {
-  unsigned                       regions = 0;
+  unsigned regions = 0;
   if (livehd::debug::env<"LHD_SIM_LLVM_NO_ADDR_SELECT">() == nullptr) {
     select_load_addresses(function);
   }
@@ -737,7 +740,7 @@ unsigned conditionalize_selects(llvm::Function& function, unsigned min_cost) {
     std::unordered_map<const llvm::Instruction*, size_t> next_write;
     {
       std::unordered_map<const llvm::MDNode*, size_t> next_store_of_scope;
-      size_t next_barrier = std::numeric_limits<size_t>::max();
+      size_t                                          next_barrier = std::numeric_limits<size_t>::max();
       for (size_t k = order.size(); k-- > 0;) {
         auto* inst = order[k];
         if (llvm::isa<llvm::LoadInst>(inst)) {
@@ -850,10 +853,10 @@ unsigned conditionalize_selects(llvm::Function& function, unsigned min_cost) {
     });
     // 4. Make the first profitable group a region; its blocks are revisited.
     for (size_t g = 0; g < groups.size(); ++g) {
-      std::vector<llvm::Instruction*> then_arm, else_arm;
+      std::vector<llvm::Instruction*>              then_arm, else_arm;
       // A load may join the arm only if nothing writes its object before the
       // branch; whatever then feeds an instruction left outside stays too.
-      const size_t                                at = position[groups[g].selects.back()];
+      const size_t                                 at = position[groups[g].selects.back()];
       std::unordered_set<const llvm::Instruction*> in_arm;
       for (auto* inst : order) {
         const auto it = arm_of_group.find(inst);
@@ -1431,6 +1434,7 @@ public:
   // gives each object its own TBAA type, so it aliases no other one.
   std::vector<std::pair<llvm::Instruction*, std::pair<size_t, size_t>>>                           storage_accesses;
   std::vector<std::optional<Value>>                                                               deferred_casts;
+  std::vector<uint64_t>                                                                           bound_constants;
   // Every resize() still waiting for its first use: a native loop materializes them ahead of its header
   // so no cast first emitted inside a body is reused where the body does not dominate.
   std::vector<Value>                                                                              pending_resizes;
@@ -1440,10 +1444,10 @@ public:
     llvm::PHINode*              ordinal = nullptr;
     std::vector<llvm::PHINode*> phis;
     std::vector<Value>          values;  // the carry phis as Values
-    uint64_t                    count        = 0;
-    bool                        has_inner    = false;
+    uint64_t                    count     = 0;
+    bool                        has_inner = false;
   };
-  std::vector<Loop_frame>                                                                         loop_frames;
+  std::vector<Loop_frame> loop_frames;
 
   // The low bits of `v` known to be zero, for choosing an aligned lane access. A loop that is still
   // being emitted has phis holding only their entry value (the back edge is added by loop_end), so
@@ -1481,20 +1485,20 @@ public:
     }
     return llvm::computeKnownBits(v, module->getDataLayout()).countMinTrailingZeros();
   }
-  std::map<size_t, uint64_t>              speculations;   // input id -> inactive value (speculate_input)
-  std::map<size_t, llvm::WeakTrackingVH>  input_handles;  // materialized inputs (null once erased)
-  std::vector<std::pair<uint32_t, bool>>  input_types;
-  std::vector<Output>                     output_values;
-  std::string                             error;
-  std::string                             binding_digest;  // cache key available before rebuilding a bound module
-  std::string                             cache_path;
-  bool*                                   cache_reused = nullptr;
-  std::optional<bool>                     sealed_changed;
-  bool                                    scalar_abi   = false;
-  bool                                    state_abi    = false;
-  size_t                                  state_words  = 0;
-  uint64_t                                unroll_extra = 0;  // see kUnrolledExtra
-  std::vector<State_output>               state_outputs;
+  std::map<size_t, uint64_t>             speculations;   // input id -> inactive value (speculate_input)
+  std::map<size_t, llvm::WeakTrackingVH> input_handles;  // materialized inputs (null once erased)
+  std::vector<std::pair<uint32_t, bool>> input_types;
+  std::vector<Output>                    output_values;
+  std::string                            error;
+  std::string                            binding_digest;  // cache key available before rebuilding a bound module
+  std::string                            cache_path;
+  bool*                                  cache_reused = nullptr;
+  std::optional<bool>                    sealed_changed;
+  bool                                   scalar_abi   = false;
+  bool                                   state_abi    = false;
+  size_t                                 state_words  = 0;
+  uint64_t                               unroll_extra = 0;  // see kUnrolledExtra
+  std::vector<State_output>              state_outputs;
   struct Guarded_output {
     Value                   guard;
     bool                    when_zero = false;
@@ -1513,11 +1517,70 @@ public:
   // group. A compare and a select per store was a third more code on a register-heavy design, and
   // hundreds of selects in one block is the instruction scheduler's quadratic case (boom: 1.6 s of
   // LLVM became 4.0 s, 34k cycles/s became 23k).
+  // Per dirty-mask group, the change terms of every store in it. They are OR-reduced as a balanced tree
+  // (or_tree): a running `acc | diff` per store made a left-deep chain as long as the stores sharing a
+  // group (tens of thousands in mixed_soc), and the `icmp ne acc, 0` on it sent LLVM's
+  // AggressiveInstCombine (optimizeShiftInOrChain recurses once per chained Or) past the 8 MB stack.
   struct Changes {
-    std::map<std::vector<std::pair<size_t, uint64_t>>, llvm::Value*> groups;
+    std::map<std::vector<std::pair<size_t, uint64_t>>, std::vector<llvm::Value*>> groups;
   };
+  // OR of `terms` (non-empty) as a balanced pairwise tree: depth log2(n), not n.
+  llvm::Value* or_tree(std::vector<llvm::Value*> terms) {
+    while (terms.size() > 1) {
+      std::vector<llvm::Value*> next;
+      next.reserve((terms.size() + 1) / 2);
+      for (size_t i = 0; i + 1 < terms.size(); i += 2) {
+        next.push_back(builder.CreateOr(terms[i], terms[i + 1]));
+      }
+      if (terms.size() % 2 != 0) {
+        next.push_back(terms.back());
+      }
+      terms = std::move(next);
+    }
+    return terms.front();
+  }
   llvm::Value* spill_ptr(size_t word, int byte) {
     return builder.CreateConstInBoundsGEP1_64(builder.getInt8Ty(), inputs, word * sizeof(uint64_t) + static_cast<unsigned>(byte));
+  }
+  // A store made before the kernel ends (an immediate state store) into the `bits` bits of state from bit `bit` of
+  // word `word`: every kernel input that reads any of them is loaded first, right here. An input is loaded where it is
+  // first used, and a use can come later than the store although the op that reads it came first (a resize or a
+  // folded mux is a deferred cast, loaded when its own first user needs it); every later read then sees the value
+  // the input had before the store. Its memory no longer holds that value (input_clobbered).
+  std::vector<uint8_t>                              input_clobbered;
+  std::unordered_map<size_t, std::vector<uint32_t>> inputs_by_word;
+  bool                                              inputs_by_word_ready = false;
+  void                                              pin_state_inputs(size_t word, unsigned bit, uint64_t bits) {
+    if (!state_abi || bits == 0) {
+      return;
+    }
+    if (!inputs_by_word_ready) {
+      inputs_by_word_ready = true;
+      input_clobbered.assign(input_types.size(), 0);
+      for (size_t i = 0; i < input_types.size(); ++i) {
+        const size_t first = input_word_offsets[i];
+        for (size_t w = first; w < first + word_count(input_types[i].first + input_bits[i]); ++w) {
+          inputs_by_word[w].push_back(static_cast<uint32_t>(i));
+        }
+      }
+    }
+    const uint64_t begin = uint64_t{word} * 64 + bit;
+    const uint64_t end   = begin + bits;
+    for (uint64_t w = begin / 64; w < (end + 63) / 64; ++w) {
+      const auto it = inputs_by_word.find(static_cast<size_t>(w));
+      if (it == inputs_by_word.end()) {
+        continue;
+      }
+      for (const auto i : it->second) {
+        const uint64_t in_begin = uint64_t{input_word_offsets[i]} * 64 + input_bits[i];
+        if (in_begin < end && begin < in_begin + input_types[i].first) {
+          if (values[i] == nullptr) {
+            (void)get(Value{i, input_types[i].first, input_types[i].second});
+          }
+          input_clobbered[i] = 1;
+        }
+      }
+    }
   }
   // Records whether storing `value` will change the `width` bits of state at `word` (the bits past
   // them in the last word are not the value's: whoever wrote them may have sign-extended). Call for
@@ -1534,27 +1597,19 @@ public:
                                builder.getIntNTy(width));
     llvm::Value* diff = width <= 64 ? builder.CreateXor(old, value) : builder.CreateICmpNE(old, value);
     diff              = builder.CreateZExt(diff, builder.getInt64Ty());
-    auto [it, inserted]
-        = changes.groups.try_emplace(std::vector<std::pair<size_t, uint64_t>>(by_word.begin(), by_word.end()), diff);
-    if (!inserted) {
-      it->second = builder.CreateOr(it->second, diff);
-    }
+    changes.groups[std::vector<std::pair<size_t, uint64_t>>(by_word.begin(), by_word.end())].push_back(diff);
   }
   // Sets the dirty bits of every group that saw a change. Call after the stores.
   void mark_changes(const Changes& changes) {
-    std::map<size_t, llvm::Value*> bits;  // dirty word -> what to OR in
-    for (const auto& [masks, acc] : changes.groups) {
-      auto* different = builder.CreateICmpNE(acc, builder.getInt64(0));
+    std::map<size_t, std::vector<llvm::Value*>> bits;  // dirty word -> what to OR in
+    for (const auto& [masks, terms] : changes.groups) {
+      auto* different = builder.CreateICmpNE(or_tree(terms), builder.getInt64(0));
       for (const auto& [word, mask] : masks) {
-        auto* set           = builder.CreateSelect(different, builder.getInt64(mask), builder.getInt64(0));
-        auto [it, inserted] = bits.try_emplace(word, set);
-        if (!inserted) {
-          it->second = builder.CreateOr(it->second, set);
-        }
+        bits[word].push_back(builder.CreateSelect(different, builder.getInt64(mask), builder.getInt64(0)));
       }
     }
-    for (const auto& [word, set] : bits) {
-      or_state_word(word, set);
+    for (const auto& [word, sets] : bits) {
+      or_state_word(word, or_tree(sets));
     }
   }
   // OR the masks in while `different` (an i1) holds.
@@ -1752,11 +1807,11 @@ public:
   }
   // Direct storage (Cgen_llvm::Storage): tag word, then value words; native
   // storage is the value alone at its natural width.
-  static size_t storage_words(const Storage& s) { return word_count(s.canonical ? s.width + 1 : s.width); }
+  static size_t   storage_words(const Storage& s) { return word_count(s.canonical ? s.width + 1 : s.width); }
   static unsigned native_bits(const Storage& s) {
     return s.width <= 8 ? 8 : s.width <= 16 ? 16 : s.width <= 32 ? 32 : static_cast<unsigned>(64 * word_count(s.width));
   }
-  static size_t storage_bytes(const Storage& s) { return s.native ? native_bits(s) / 8 : 8 * (1 + storage_words(s)); }
+  static size_t   storage_bytes(const Storage& s) { return s.native ? native_bits(s) / 8 : 8 * (1 + storage_words(s)); }
   // The integer image a load or store moves.
   static unsigned image_bits(const Storage& s) { return s.native ? native_bits(s) : static_cast<unsigned>(storage_words(s) * 64); }
   static uint64_t image_align(const Storage& s) { return s.native ? std::min<uint64_t>(8, native_bits(s) / 8) : 8; }
@@ -1788,9 +1843,10 @@ public:
     // else sign): say so, so a 1-bit flag held in a byte needs no mask or test
     // beyond the byte itself.
     if (s.native && s.width < image_bits(s) && s.width < 64) {
-      const auto bits = image_bits(s);
-      llvm::APInt lo  = s.canonical ? llvm::APInt(bits, 0) : llvm::APInt::getSignedMinValue(s.width).sext(bits);
-      llvm::APInt hi  = s.canonical ? llvm::APInt::getOneBitSet(bits, s.width) : llvm::APInt::getSignedMaxValue(s.width).sext(bits) + 1;
+      const auto  bits = image_bits(s);
+      llvm::APInt lo   = s.canonical ? llvm::APInt(bits, 0) : llvm::APInt::getSignedMinValue(s.width).sext(bits);
+      llvm::APInt hi
+          = s.canonical ? llvm::APInt::getOneBitSet(bits, s.width) : llvm::APInt::getSignedMaxValue(s.width).sext(bits) + 1;
       llvm::MDBuilder md(context);
       image->setMetadata(llvm::LLVMContext::MD_range, md.createRange(lo, hi));
     }
@@ -2322,6 +2378,54 @@ Cgen_llvm::Value Cgen_llvm::constant_words(uint32_t width, const std::vector<uin
   return impl_->remember(llvm::ConstantInt::get(impl_->context, bits), width, unsign);
 }
 
+Cgen_llvm::Value Cgen_llvm::bind_constant(uint32_t width, uint64_t value, bool unsign) {
+  return bind_constant_words(width, {value}, unsign);
+}
+
+Cgen_llvm::Value Cgen_llvm::bind_constant_words(uint32_t width, const std::vector<uint64_t>& words, bool unsign) {
+  if (width == 0 || !impl_->error.empty() || width > llvm::IntegerType::MAX_INT_BITS || impl_->function == nullptr) {
+    return {};
+  }
+  llvm::APInt bits(width, llvm::ArrayRef<uint64_t>(words));
+  auto*       i64  = impl_->builder.getInt64Ty();
+  auto*       decl = llvm::cast<llvm::Function>(
+      impl_->module->getOrInsertFunction("__lhd_const_slot", llvm::FunctionType::get(i64, {i64}, false)).getCallee());
+  decl->setDoesNotAccessMemory();
+  decl->setDoesNotThrow();
+  decl->setWillReturn();
+
+  auto&             entry = impl_->function->getEntryBlock();
+  llvm::IRBuilder<> entry_at(impl_->context);
+  auto&             at = (impl_->builder.GetInsertBlock() == &entry && !entry.hasTerminator()) ? impl_->builder : entry_at;
+  if (&at == &entry_at) {
+    if (entry.hasTerminator()) {
+      at.SetInsertPoint(entry.getTerminator());
+    } else {
+      at.SetInsertPoint(&entry);
+    }
+  }
+
+  const size_t num_words = word_count(width);
+  llvm::Value* result    = nullptr;
+  auto*        wide_ty   = width > 64 ? at.getIntNTy(width) : nullptr;
+  for (size_t w = 0; w < num_words; ++w) {
+    const uint64_t limb = w < bits.getNumWords() ? bits.getRawData()[w] : 0;
+    const size_t   slot = impl_->bound_constants.size();
+    impl_->bound_constants.push_back(limb);
+    auto* word_val = at.CreateCall(decl, {at.getInt64(slot)});
+    if (width <= 64) {
+      result = width == 64 ? word_val : at.CreateTrunc(word_val, at.getIntNTy(width));
+    } else {
+      auto* ext = at.CreateZExt(word_val, wide_ty);
+      if (w != 0) {
+        ext = at.CreateShl(ext, llvm::ConstantInt::get(wide_ty, w * 64));
+      }
+      result = result == nullptr ? ext : at.CreateOr(result, ext);
+    }
+  }
+  return impl_->remember(result, width, unsign);
+}
+
 Cgen_llvm::Value Cgen_llvm::resize(Value value, uint32_t result_width, bool result_unsign) {
   if (value.width == 0 || result_width == 0 || value.id >= impl_->values.size()) {
     return {};
@@ -2449,8 +2553,8 @@ Cgen_llvm::Value Cgen_llvm::sign_extend_from(Value value, uint32_t sign_bit, uin
 // start at word `offset` of `base`; zero past its end.
 static llvm::Value* extract_lane(llvm::IRBuilder<>& builder, llvm::Module& module, llvm::Value* base, size_t offset,
                                  uint32_t source_width, llvm::Value* raw_count, uint32_t len, unsigned count_trailing_zeros) {
-  const size_t nwords     = word_count(source_width);
-  const auto   alignment  = std::min(6u, count_trailing_zeros);
+  const size_t nwords    = word_count(source_width);
+  const auto   alignment = std::min(6u, count_trailing_zeros);
   if constexpr (std::endian::native == std::endian::little) {
     if ((len == 8 || len == 16 || len == 32 || len == 64) && len <= (uint32_t{1} << alignment) && source_width % len == 0) {
       // An array-style lane can load its native integer directly. The word
@@ -2506,7 +2610,8 @@ Cgen_llvm::Value Cgen_llvm::dynamic_extract(Value source, Value count, uint32_t 
   size_t       offset = 0;
   if (impl_->inputs != nullptr && source.id < impl_->input_types.size() && impl_->input_types[source.id].first == source.width
       && (impl_->ensure_input_layout(), true) && !impl_->input_storage[source.id] && impl_->input_bits[source.id] == 0
-      && (impl_->input_fields.empty() || impl_->input_fields[source.id].alone)) {
+      && (impl_->input_fields.empty() || impl_->input_fields[source.id].alone)
+      && (impl_->input_clobbered.empty() || impl_->input_clobbered[source.id] == 0)) {  // (stored over: its loaded value)
     base   = impl_->inputs;  // a kernel input: its packed words are already in the input buffer
     offset = impl_->input_word_offsets[source.id];
   } else {
@@ -2551,12 +2656,23 @@ Cgen_llvm::Value Cgen_llvm::dynamic_insert(Value base, Value count, uint32_t len
   if (whole == nullptr || raw_count == nullptr || lane == nullptr) {
     return {};
   }
+  // A lane that sits at a multiple of its own (power-of-two) size is one store into a copy of the value, not the
+  // mask-and-shift arithmetic on the whole value (a variable shift of an 8192-bit value is a couple of thousand
+  // instructions; the copy is a hundred). The caller's value stays intact: it is an SSA value, not a carry.
+  if constexpr (std::endian::native == std::endian::little) {
+    if (base.width > 128 && raw_count->getType()->getIntegerBitWidth() <= 64 && result_width >= base.width) {
+      const auto buffer = lane_buffer_create(base);
+      if (lane_buffer_insert(buffer, count, len, value)) {
+        return lane_buffer_load(buffer, result_width, result_unsign);
+      }
+    }
+  }
   auto* next = insert_lane_value(b,
                                  cast_integer(b, whole, base.width, base.unsign),
                                  base.width,
                                  raw_count,
                                  len,
-                                 cast_integer(b, lane, len, true));
+                                 cast_integer(b, lane, len, value.unsign));
   return impl_->remember(cast_integer(b, next, result_width, true), result_width, result_unsign);
 }
 
@@ -2586,7 +2702,7 @@ Cgen_llvm::Value Cgen_llvm::lane_buffer_extract(size_t buffer, Value count, uint
   if (buffer >= impl_->lane_buffers.size() || raw_count == nullptr || len == 0 || len > 64 || result_width == 0) {
     return {};
   }
-  const auto& lb   = impl_->lane_buffers[buffer];
+  const auto& lb = impl_->lane_buffers[buffer];
   auto*       lane
       = extract_lane(impl_->builder, *impl_->module, lb.words, 0, lb.width, raw_count, len, impl_->known_trailing_zeros(raw_count));
   return impl_->remember(cast_integer(impl_->builder, lane, result_width, true), result_width, result_unsign);
@@ -2600,9 +2716,11 @@ bool Cgen_llvm::lane_buffer_insert(size_t buffer, Value count, uint32_t len, Val
     impl_->error = "lane insert operands";
     return false;
   }
-  const auto& lb         = impl_->lane_buffers[buffer];
-  auto*       lane       = cast_integer(b, raw_value, len, true);
-  const auto  alignment  = std::min(6u, impl_->known_trailing_zeros(raw_count));
+  const auto& lb        = impl_->lane_buffers[buffer];
+  // the lane bits as every other insert sees them (bitfield_insert): a narrower signed value fills the lane with
+  // its sign, not with zeros
+  auto*       lane      = cast_integer(b, raw_value, len, value.unsign);
+  const auto  alignment = std::min(6u, impl_->known_trailing_zeros(raw_count));
   if constexpr (std::endian::native == std::endian::little) {
     if ((len == 8 || len == 16 || len == 32 || len == 64) && len <= (uint32_t{1} << alignment) && lb.width % len == 0
         && raw_count->getType()->getIntegerBitWidth() <= 64) {
@@ -2620,6 +2738,52 @@ bool Cgen_llvm::lane_buffer_insert(size_t buffer, Value count, uint32_t len, Val
       b.SetInsertPoint(cont);
       return true;
     }
+  }
+  if (lb.width > 128 && raw_count->getType()->getIntegerBitWidth() <= 64) {
+    // Any other position: read-modify-write of the one or two words the lane touches. The generic arithmetic below
+    // is a pair of variable shifts of the whole value (a thousand-bit vector of 5-bit lanes written 256 times
+    // is a few hundred instructions a write).
+    const size_t nwords = word_count(lb.width);
+    auto*        i64    = b.getInt64Ty();
+    auto*        pos    = cast_integer(b, raw_count, 64, true);
+    auto*        valid  = b.CreateICmpULT(pos, b.getInt64(lb.width));
+    auto*        fn     = b.GetInsertBlock()->getParent();
+    auto*        write  = llvm::BasicBlock::Create(impl_->context, "lane.rmw", fn);
+    auto*        spill  = llvm::BasicBlock::Create(impl_->context, "lane.rmw.high", fn);
+    auto*        cont   = llvm::BasicBlock::Create(impl_->context, "lane.rmw.done", fn);
+    b.CreateCondBr(valid, write, cont);
+    b.SetInsertPoint(write);
+    auto*          word     = b.CreateLShr(pos, 6);
+    auto*          shift    = b.CreateAnd(pos, 63);
+    auto*          mask     = llvm::ConstantInt::get(i64, len == 64 ? ~uint64_t{0} : (uint64_t{1} << len) - 1);
+    auto*          lane64   = b.CreateZExt(lane, i64);
+    // Only the bits below the width are the value's: a lane that runs past the end leaves the padding of the last
+    // word as it is (zero), which every extract and compare of the value assumes.
+    const uint64_t tail     = lb.width % 64 == 0 ? ~uint64_t{0} : (uint64_t{1} << (lb.width % 64)) - 1;
+    const auto     in_value = [&](llvm::Value* at, llvm::Value* bits) -> llvm::Value* {
+      if (tail == ~uint64_t{0}) {
+        return bits;
+      }
+      return b.CreateAnd(bits,
+                         b.CreateSelect(b.CreateICmpEQ(at, b.getInt64(nwords - 1)), b.getInt64(tail), b.getInt64(~uint64_t{0})));
+    };
+    auto* lptr  = b.CreateInBoundsGEP(i64, lb.words, word);
+    auto* low   = b.CreateLoad(i64, lptr);
+    auto* lmask = in_value(word, b.CreateShl(mask, shift));
+    b.CreateStore(b.CreateOr(b.CreateAnd(low, b.CreateNot(lmask)), b.CreateAnd(b.CreateShl(lane64, shift), lmask)), lptr);
+    auto* crosses = b.CreateAnd(b.CreateICmpUGT(b.CreateAdd(shift, b.getInt64(len)), b.getInt64(64)),
+                                b.CreateICmpULT(b.CreateAdd(word, b.getInt64(1)), b.getInt64(nwords)));
+    b.CreateCondBr(crosses, spill, cont);
+    b.SetInsertPoint(spill);
+    auto* back  = b.CreateSub(b.getInt64(64), shift);  // 1..63 here: the lane starts inside the word
+    auto* next  = b.CreateAdd(word, b.getInt64(1));
+    auto* hptr  = b.CreateInBoundsGEP(i64, lb.words, next);
+    auto* high  = b.CreateLoad(i64, hptr);
+    auto* hmask = in_value(next, b.CreateLShr(mask, back));
+    b.CreateStore(b.CreateOr(b.CreateAnd(high, b.CreateNot(hmask)), b.CreateAnd(b.CreateLShr(lane64, back), hmask)), hptr);
+    b.CreateBr(cont);
+    b.SetInsertPoint(cont);
+    return true;
   }
   auto* whole = impl_->load_packed(lb.words, 0, lb.width, "lanes.value");
   impl_->store_packed(insert_lane_value(b, whole, lb.width, raw_count, len, lane), lb.words, 0, lb.width);
@@ -2647,11 +2811,11 @@ Cgen_llvm::Value Cgen_llvm::binary(Binary_op op, Value lhs, Value rhs, uint32_t 
     // in an LLVM loop instead; constant shifts retain their direct path.
     constexpr unsigned max_variable_shift_width = 4096;
     if (work_width > max_variable_shift_width && !llvm::isa<llvm::ConstantInt>(right)) {
-      auto&      b            = impl_->builder;
-      auto*      i64          = b.getInt64Ty();
-      const auto source_words = word_count(work_width);
-      const auto output_words = word_count(result_width);
-      left                    = cast_integer(b, left, work_width, lhs.unsign);
+      auto&      b             = impl_->builder;
+      auto*      i64           = b.getInt64Ty();
+      const auto source_words  = word_count(work_width);
+      const auto output_words  = word_count(result_width);
+      left                     = cast_integer(b, left, work_width, lhs.unsign);
       auto*        function    = b.GetInsertBlock()->getParent();
       auto*        output      = impl_->local_words(output_words, "shift.output");
       // Ordinary packed kernel inputs are read-only, disjoint buffers. Index
@@ -2685,9 +2849,9 @@ Cgen_llvm::Value Cgen_llvm::binary(Binary_op op, Value lhs, Value rhs, uint32_t 
       auto* index = b.CreatePHI(i64, 2, "shift.word");
       index->addIncoming(llvm::ConstantInt::get(i64, 0), entry);
       const auto load_word = [&](llvm::Value* position, llvm::Value* valid) {
-        valid               = b.CreateAnd(valid, b.CreateNot(oversized));
-        auto* safe_position = b.CreateSelect(valid, position, llvm::ConstantInt::get(i64, 0));
-        auto* ptr           = b.CreateInBoundsGEP(i64, source, safe_position);
+        valid                      = b.CreateAnd(valid, b.CreateNot(oversized));
+        auto*        safe_position = b.CreateSelect(valid, position, llvm::ConstantInt::get(i64, 0));
+        auto*        ptr           = b.CreateInBoundsGEP(i64, source, safe_position);
         llvm::Value* value         = b.CreateLoad(i64, ptr);
         // The ABI does not constrain padding in the last input word.
         if (input_words && work_width % 64 != 0 && op != Binary_op::shl) {
@@ -3038,16 +3202,16 @@ Cgen_llvm::Value Cgen_llvm::lut(Value table, Value address, uint32_t result_widt
 
 size_t Cgen_llvm::array_create(uint32_t bits, uint64_t size) {
   Impl::Array_local a;
-  a.bits       = std::max<uint32_t>(bits, 1);
-  a.store_bits = a.bits <= 8 ? 8 : a.bits <= 16 ? 16 : a.bits <= 32 ? 32 : static_cast<uint32_t>(word_count(a.bits) * 64);
-  a.size       = std::max<uint64_t>(size, 1);
+  a.bits           = std::max<uint32_t>(bits, 1);
+  a.store_bits     = a.bits <= 8 ? 8 : a.bits <= 16 ? 16 : a.bits <= 32 ? 32 : static_cast<uint32_t>(word_count(a.bits) * 64);
+  a.size           = std::max<uint64_t>(size, 1);
   // A small array of odd-width entries ([16]U1, [16]U5) lives as ONE packed
   // integer (its own value layout): seeding and the whole read are free, an
   // entry read is a shift, a write a masked merge, and SROA keeps the whole
   // array in registers. Byte-per-entry storage would unpack and repack it on
   // every read sequence.
-  const auto whole        = a.bits * a.size;
-  a.packed                = a.store_bits != a.bits && whole <= 128;
+  const auto whole = a.bits * a.size;
+  a.packed         = a.store_bits != a.bits && whole <= 128;
   auto&             entry = impl_->builder.GetInsertBlock()->getParent()->getEntryBlock();
   llvm::IRBuilder<> allocations(&entry, entry.getFirstInsertionPt());
   if (a.packed) {
@@ -3067,8 +3231,8 @@ size_t Cgen_llvm::array_create(uint32_t bits, uint64_t size) {
 }
 
 size_t Cgen_llvm::array_state_words(uint32_t bits, uint64_t size) {
-  bits                     = std::max<uint32_t>(bits, 1);
-  size                     = std::max<uint64_t>(size, 1);
+  bits                      = std::max<uint32_t>(bits, 1);
+  size                      = std::max<uint64_t>(size, 1);
   const uint32_t store_bits = bits <= 8 ? 8 : bits <= 16 ? 16 : bits <= 32 ? 32 : static_cast<uint32_t>(word_count(bits) * 64);
   const bool     packed     = store_bits != bits && uint64_t(bits) * size <= 128;
   const uint64_t total_bits = packed ? uint64_t(bits) * size : uint64_t(store_bits) * size;
@@ -3081,20 +3245,21 @@ size_t Cgen_llvm::array_create_in_state(uint32_t bits, uint64_t size, size_t wor
     return 0;
   }
   Impl::Array_local a;
-  a.bits       = std::max<uint32_t>(bits, 1);
-  a.store_bits = a.bits <= 8 ? 8 : a.bits <= 16 ? 16 : a.bits <= 32 ? 32 : static_cast<uint32_t>(word_count(a.bits) * 64);
-  a.size       = std::max<uint64_t>(size, 1);
-  const auto whole = a.bits * a.size;
-  a.packed         = a.store_bits != a.bits && whole <= 128;
-  a.in_state       = true;
-  a.ptr            = impl_->word_ptr(impl_->inputs, word);
+  a.bits              = std::max<uint32_t>(bits, 1);
+  a.store_bits        = a.bits <= 8 ? 8 : a.bits <= 16 ? 16 : a.bits <= 32 ? 32 : static_cast<uint32_t>(word_count(a.bits) * 64);
+  a.size              = std::max<uint64_t>(size, 1);
+  const auto whole    = a.bits * a.size;
+  a.packed            = a.store_bits != a.bits && whole <= 128;
+  a.in_state          = true;
+  a.ptr               = impl_->word_ptr(impl_->inputs, word);
   // The entry stride is store_bits / 8 bytes, as array_state_words lays the state out. An `iN` element
   // is NOT that wide past 64 bits: its alloc size rounds up to its ABI alignment (16 bytes for any
   // N > 64 on arm64), so `[2 x i320]` strides 48 bytes, not 40, and the second entry lands on the next
   // state words. Wide entries are therefore `[store_bits/64 x i64]` elements, still loaded and stored
   // as one iN (an `iN` load of the element's address reads exactly store_bits / 8 bytes).
-  llvm::Type* element = a.store_bits > 64 ? static_cast<llvm::Type*>(llvm::ArrayType::get(impl_->builder.getInt64Ty(), a.store_bits / 64))
-                                          : static_cast<llvm::Type*>(impl_->builder.getIntNTy(a.store_bits));
+  llvm::Type* element = a.store_bits > 64
+                            ? static_cast<llvm::Type*>(llvm::ArrayType::get(impl_->builder.getInt64Ty(), a.store_bits / 64))
+                            : static_cast<llvm::Type*>(impl_->builder.getIntNTy(a.store_bits));
   a.ty                = a.packed ? static_cast<llvm::Type*>(impl_->builder.getIntNTy(static_cast<uint32_t>(whole)))
                                  : static_cast<llvm::Type*>(llvm::ArrayType::get(element, a.size));
   impl_->arrays.push_back(a);
@@ -3224,7 +3389,8 @@ bool Cgen_llvm::array_load_words_if(size_t array, Value condition, const std::ve
     return false;
   }
   auto* values = llvm::ConstantDataArray::get(impl_->context, llvm::ArrayRef<uint64_t>(words));
-  auto* table  = new llvm::GlobalVariable(*impl_->module, values->getType(), true, llvm::GlobalValue::PrivateLinkage, values, "array.image");
+  auto* table
+      = new llvm::GlobalVariable(*impl_->module, values->getType(), true, llvm::GlobalValue::PrivateLinkage, values, "array.image");
   table->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
   table->setAlignment(llvm::Align(8));
   auto* active = b.CreateICmpNE(cond, llvm::ConstantInt::get(cond->getType(), 0));
@@ -3318,10 +3484,10 @@ bool Cgen_llvm::array_write(size_t array, Value enable, Value address, Value dat
     impl_->error = "array_write dirty masks need an array in the state";
     return false;
   }
-  auto&       b     = impl_->builder;
-  auto*       wen   = impl_->get(enable);
-  auto*       value = impl_->get(data);  // materialized before the branch: later uses must be dominated
-  auto*       index = cast_integer(b, impl_->get(address), 64, address.unsign);
+  auto& b     = impl_->builder;
+  auto* wen   = impl_->get(enable);
+  auto* value = impl_->get(data);  // materialized before the branch: later uses must be dominated
+  auto* index = cast_integer(b, impl_->get(address), 64, address.unsign);
   if (wen == nullptr || value == nullptr) {
     return false;
   }
@@ -3336,9 +3502,9 @@ bool Cgen_llvm::array_write(size_t array, Value enable, Value address, Value dat
                                       llvm::ConstantInt::get(ty, llvm::APInt::getLowBitsSet(whole, a.bits)),
                                       llvm::ConstantInt::get(ty, 0));
     auto* mask       = b.CreateShl(lane, shift);
-    auto* put = b.CreateShl(b.CreateAnd(cast_integer(b, cast_integer(b, value, a.bits, data.unsign), whole, true), lane), shift);
-    auto* old        = b.CreateAlignedLoad(ty, a.ptr, llvm::Align(8));
-    auto* merged     = b.CreateOr(b.CreateAnd(old, b.CreateNot(mask)), put);
+    auto* put    = b.CreateShl(b.CreateAnd(cast_integer(b, cast_integer(b, value, a.bits, data.unsign), whole, true), lane), shift);
+    auto* old    = b.CreateAlignedLoad(ty, a.ptr, llvm::Align(8));
+    auto* merged = b.CreateOr(b.CreateAnd(old, b.CreateNot(mask)), put);
     if (!dirty.empty()) {
       impl_->or_dirty_if(b.CreateICmpNE(old, merged), dirty);
     }
@@ -3369,8 +3535,7 @@ bool Cgen_llvm::array_write(size_t array, Value enable, Value address, Value dat
   // Branch-free: a disabled or out-of-range write stores the entry's own
   // value back at a clamped index, so the store needs no basic block of its
   // own and the body stays one straight-line block LLVM can schedule.
-  auto* ptr
-      = b.CreateInBoundsGEP(a.ty, a.ptr, {b.getInt64(0), b.CreateSelect(valid, index, b.getInt64(0))});
+  auto* ptr = b.CreateInBoundsGEP(a.ty, a.ptr, {b.getInt64(0), b.CreateSelect(valid, index, b.getInt64(0))});
   auto* old = b.CreateLoad(entry->getType(), ptr);
   b.CreateStore(b.CreateSelect(valid, entry, old), ptr);
   return true;
@@ -3380,18 +3545,17 @@ Cgen_llvm::Value Cgen_llvm::array_read(size_t array, Value address, uint32_t res
   if (array >= impl_->arrays.size() || address.width == 0 || result_width == 0) {
     return {};
   }
-  const auto& a     = impl_->arrays[array];
-  auto&       b     = impl_->builder;
-  auto*       valid = impl_->valid_address(address, a.size);
-  auto*       index = b.CreateSelect(valid, cast_integer(b, impl_->get(address), 64, address.unsign), b.getInt64(0));
+  const auto&  a     = impl_->arrays[array];
+  auto&        b     = impl_->builder;
+  auto*        valid = impl_->valid_address(address, a.size);
+  auto*        index = b.CreateSelect(valid, cast_integer(b, impl_->get(address), 64, address.unsign), b.getInt64(0));
   llvm::Value* value = nullptr;
   if (a.packed) {
     const auto whole = static_cast<uint32_t>(a.bits * a.size);
     auto*      all   = b.CreateAlignedLoad(b.getIntNTy(whole), a.ptr, llvm::Align(8));
     value            = b.CreateLShr(all, cast_integer(b, b.CreateMul(index, b.getInt64(a.bits)), whole, true));
   } else {
-    value = b.CreateLoad(b.getIntNTy(a.store_bits),
-                         b.CreateInBoundsGEP(a.ty, a.ptr, {b.getInt64(0), index}));
+    value = b.CreateLoad(b.getIntNTy(a.store_bits), b.CreateInBoundsGEP(a.ty, a.ptr, {b.getInt64(0), index}));
   }
   value = cast_integer(b, value, a.bits, true);
   value = b.CreateSelect(valid, value, llvm::ConstantInt::get(value->getType(), 0));  // out of range reads 0
@@ -3411,10 +3575,9 @@ Cgen_llvm::Value Cgen_llvm::array_read_all(size_t array, uint32_t result_width, 
   } else {
     value = llvm::ConstantInt::get(b.getIntNTy(whole), 0);
     for (uint64_t i = 0; i < a.size; ++i) {
-      llvm::Value* entry
-          = b.CreateLoad(b.getIntNTy(a.store_bits), b.CreateConstInBoundsGEP2_64(a.ty, a.ptr, 0, i));
-      entry = cast_integer(b, cast_integer(b, entry, a.bits, true), whole, true);
-      value = b.CreateOr(value, b.CreateShl(entry, llvm::ConstantInt::get(entry->getType(), i * a.bits)));
+      llvm::Value* entry = b.CreateLoad(b.getIntNTy(a.store_bits), b.CreateConstInBoundsGEP2_64(a.ty, a.ptr, 0, i));
+      entry              = cast_integer(b, cast_integer(b, entry, a.bits, true), whole, true);
+      value              = b.CreateOr(value, b.CreateShl(entry, llvm::ConstantInt::get(entry->getType(), i * a.bits)));
     }
   }
   return impl_->remember(cast_integer(b, value, result_width, result_unsign), result_width, result_unsign);
@@ -3437,8 +3600,8 @@ Cgen_llvm::Value Cgen_llvm::memory_read(std::string_view symbol, Value address, 
   if (it == impl_->memories.end() || address.width == 0 || result_width == 0) {
     return {};
   }
-  const auto& m     = it->second;
-  auto&       b     = impl_->builder;
+  const auto&  m     = it->second;
+  auto&        b     = impl_->builder;
   // A proven address is inside [0, size) by construction: no check, no
   // out-of-range report, and the select below folds away.
   llvm::Value* valid = m.address_proven ? static_cast<llvm::Value*>(b.getTrue()) : impl_->valid_address(address, m.size);
@@ -3605,7 +3768,7 @@ bool Cgen_llvm::memory_stage_write(std::string_view symbol, Value enable, Value 
   if (m.address_proven) {
     impl_->get(address);  // see memory_read: keep the lazy load at its original position
   }
-  auto*        enabled  = b.CreateICmpNE(mask, llvm::ConstantInt::get(mask_type, 0));
+  auto* enabled = b.CreateICmpNE(mask, llvm::ConstantInt::get(mask_type, 0));
   if (m.gated) {
     enabled = b.CreateAnd(enabled, b.CreateICmpNE(b.CreateLoad(b.getInt64Ty(), impl_->resource(m.gate)), b.getInt64(0)));
   }
@@ -3754,7 +3917,7 @@ bool Cgen_llvm::speculate_input(Value value, uint64_t inactive) {
 }
 
 bool Cgen_llvm::add_state_output(size_t word, size_t previous_word, Value value, const std::vector<Dirty_mask>& dirty,
-                                 std::string& error, int byte) {
+                                 std::string& error, int byte, bool immediate) {
   if (byte < -1
       || (byte >= 0
           && (value.width == 0 || value.width > 32 || byte > 7
@@ -3774,12 +3937,24 @@ bool Cgen_llvm::add_state_output(size_t word, size_t previous_word, Value value,
       return false;
     }
   }
+  if (immediate && dirty.empty()) {  // the store seal() would make, now
+    impl_->pin_state_inputs(word,
+                            byte >= 0 ? static_cast<unsigned>(byte) * 8 : 0,
+                            byte >= 0 ? std::bit_ceil(std::max(8u, value.width)) : uint64_t{64} * word_count(value.width));
+    if (byte >= 0) {
+      auto* type = impl_->builder.getIntNTy(std::bit_ceil(std::max(8u, value.width)));
+      impl_->builder.CreateStore(impl_->builder.CreateZExtOrBitCast(impl_->get(value), type), impl_->spill_ptr(word, byte));
+    } else {
+      impl_->store_packed(impl_->get(value), impl_->outputs, word, value.width);
+    }
+    return true;
+  }
   impl_->state_outputs.push_back({word, previous_word, byte, value, dirty});
   return true;
 }
 
 bool Cgen_llvm::add_state_output_if(Value guard, bool when_zero, size_t word, Value value, std::string& error,
-                                    const std::vector<Dirty_mask>& dirty) {
+                                    const std::vector<Dirty_mask>& dirty, bool immediate) {
   if (!impl_->state_abi || value.width == 0 || guard.width == 0 || word > impl_->state_words
       || word_count(value.width) > impl_->state_words - word || impl_->get(value) == nullptr || impl_->get(guard) == nullptr) {
     error = "invalid guarded LLVM state output";
@@ -3791,7 +3966,82 @@ bool Cgen_llvm::add_state_output_if(Value guard, bool when_zero, size_t word, Va
       return false;
     }
   }
+  if (immediate && dirty.empty()) {  // the branch seal() would make for this guard, now
+    impl_->pin_state_inputs(word, 0, uint64_t{64} * word_count(value.width));
+    auto&           b     = impl_->builder;
+    auto*           cond  = impl_->get(guard);
+    auto*           zero  = llvm::ConstantInt::get(cond->getType(), 0);
+    auto*           taken = when_zero ? b.CreateICmpEQ(cond, zero) : b.CreateICmpNE(cond, zero);
+    auto*           fn    = b.GetInsertBlock()->getParent();
+    auto*           then  = llvm::BasicBlock::Create(impl_->context, "state.update", fn);
+    auto*           cont  = llvm::BasicBlock::Create(impl_->context, "state.keep", fn);
+    // A guarded store is a register update: most are skipped most cycles. Marking the update unlikely moves it out of
+    // line, so the common path falls through instead of jumping over every one.
+    llvm::MDBuilder md_w(impl_->context);
+    b.CreateCondBr(taken,
+                   then,
+                   cont,
+                   livehd::debug::env<"LHD_SIM_LLVM_LIKELY_UPDATE">() != nullptr ? nullptr : md_w.createBranchWeights(1, 255));
+    b.SetInsertPoint(then);
+    impl_->store_packed(impl_->get(value), impl_->outputs, word, value.width);
+    b.CreateBr(cont);
+    b.SetInsertPoint(cont);
+    return true;
+  }
   impl_->guarded_outputs.push_back({guard, when_zero, word, value, dirty});
+  return true;
+}
+
+bool Cgen_llvm::add_state_lane_if(Value guard, bool when_zero, size_t word, uint32_t width, Value position, uint32_t len,
+                                  Value lane, std::string& error) {
+  if (!impl_->state_abi || width == 0 || len == 0 || len > 64 || word > impl_->state_words
+      || word_count(width) > impl_->state_words - word || impl_->get(position) == nullptr || impl_->get(lane) == nullptr
+      || (guard.width != 0 && impl_->get(guard) == nullptr)) {
+    error = "invalid LLVM state lane store";
+    return false;
+  }
+  // Stored in place, now. A wide register written at a constant position touches only the one or two words the
+  // lane covers (lane_buffer_insert's aligned store / read-modify-write): pin just those, not every word.
+  {
+    uint64_t pin_first = 0;
+    uint64_t pin_words = word_count(width);
+    if (width > 128) {
+      const auto* at = llvm::dyn_cast<llvm::ConstantInt>(impl_->get(position));
+      if (at != nullptr && at->getBitWidth() <= 64 && at->getZExtValue() < width) {
+        const uint64_t pos  = at->getZExtValue();
+        const uint64_t last = std::min<uint64_t>((pos + len - 1) / 64, pin_words - 1);
+        pin_first           = pos / 64;
+        pin_words           = last - pin_first + 1;
+      }
+    }
+    impl_->pin_state_inputs(word + static_cast<size_t>(pin_first), 0, uint64_t{64} * pin_words);
+  }
+  auto&             b    = impl_->builder;
+  llvm::BasicBlock* cont = nullptr;
+  if (guard.width != 0) {
+    auto* cond  = impl_->get(guard);
+    auto* zero  = llvm::ConstantInt::get(cond->getType(), 0);
+    auto* taken = when_zero ? b.CreateICmpEQ(cond, zero) : b.CreateICmpNE(cond, zero);
+    auto* fn    = b.GetInsertBlock()->getParent();
+    auto* then  = llvm::BasicBlock::Create(impl_->context, "state.lane", fn);
+    cont        = llvm::BasicBlock::Create(impl_->context, "state.keep", fn);
+    llvm::MDBuilder md_w(impl_->context);
+    b.CreateCondBr(taken,
+                   then,
+                   cont,
+                   livehd::debug::env<"LHD_SIM_LLVM_LIKELY_UPDATE">() != nullptr ? nullptr : md_w.createBranchWeights(1, 255));
+    b.SetInsertPoint(then);
+  }
+  // the register's words are a lane buffer for the duration of the store
+  impl_->lane_buffers.push_back({impl_->word_ptr(impl_->outputs, word), width});
+  if (!lane_buffer_insert(impl_->lane_buffers.size() - 1, position, len, lane)) {
+    error = impl_->error.empty() ? "lane store" : impl_->error;
+    return false;
+  }
+  if (cont != nullptr) {
+    b.CreateBr(cont);
+    b.SetInsertPoint(cont);
+  }
   return true;
 }
 
@@ -4002,15 +4252,24 @@ llvm::SelectInst* kernel_mask(llvm::Instruction& inst) {
   return nullptr;
 }
 
+llvm::CallInst* kernel_const_slot(llvm::Instruction& inst) {
+  auto* call = llvm::dyn_cast<llvm::CallInst>(&inst);
+  if (call && call->getCalledFunction() != nullptr && call->getCalledFunction()->getName() == "__lhd_const_slot"
+      && call->arg_size() == 1 && llvm::isa<llvm::ConstantInt>(call->getArgOperand(0))) {
+    return call;
+  }
+  return nullptr;
+}
+
 struct Binding_columns {
   std::vector<size_t> anchors, column;
 };
 
-// Addresses that shift together use one pointer. Masks with the same value
-// in each row use one scalar. Invariant columns stay constants in the body.
-Binding_columns binding_columns(const std::vector<Cgen_llvm::Kernel_binding>& rows, bool addresses) {
-  auto            member = addresses ? &Cgen_llvm::Kernel_binding::byte_offsets : &Cgen_llvm::Kernel_binding::masks;
-  const auto&     first  = rows.front().*member;
+// Addresses that shift together use one pointer. Masks and bound constants with
+// the same value in each row use one scalar. Invariant columns stay constants in the body.
+Binding_columns binding_columns(const std::vector<Cgen_llvm::Kernel_binding>& rows,
+                                std::vector<uint64_t> Cgen_llvm::Kernel_binding::* member, bool addresses) {
+  const auto&     first = rows.front().*member;
   Binding_columns plan;
   plan.column.assign(first.size(), first.size());
   std::map<std::vector<uint64_t>, size_t> groups;
@@ -4042,6 +4301,7 @@ bool Cgen_llvm::encode_kernel(std::string& bitcode, Kernel_binding& binding, std
   bitcode.clear();
   binding.byte_offsets.clear();
   binding.masks.clear();
+  binding.constants.clear();
   binding.name = fn.getName().str();
   fn.setName("__kernel");
   std::vector<std::pair<llvm::Use*, llvm::Value*>> originals;
@@ -4063,6 +4323,14 @@ bool Cgen_llvm::encode_kernel(std::string& bitcode, Kernel_binding& binding, std
       } else if (auto* mask = kernel_mask(inst)) {
         binding.masks.push_back(llvm::cast<llvm::ConstantInt>(mask->getTrueValue())->getZExtValue());
         replace(mask->getOperandUse(1), 1);
+      } else if (auto* cslot = kernel_const_slot(inst)) {
+        const size_t idx = llvm::cast<llvm::ConstantInt>(cslot->getArgOperand(0))->getZExtValue();
+        if (idx >= impl_->bound_constants.size()) {
+          error = "native kernel constant slot out of range";
+          return false;
+        }
+        binding.constants.push_back(impl_->bound_constants[idx]);
+        replace(cslot->getArgOperandUse(0), binding.constants.size() - 1);
       }
     }
   }
@@ -4089,13 +4357,14 @@ bool Cgen_llvm::write_kernel_group(std::string_view bitcode, const std::vector<K
       hash.update(llvm::ArrayRef<uint8_t>(reinterpret_cast<const uint8_t*>(&length), sizeof(length)));
       hash.update(bytes);
     };
-    field("native kernel group byte offsets");
+    field("native kernel group byte offsets+constants");
     field(llvm::sys::getDefaultTargetTriple());
     field(bitcode);
     for (const auto& instance : instances) {
       field(instance.name);
       field({reinterpret_cast<const char*>(instance.byte_offsets.data()), instance.byte_offsets.size() * sizeof(uint64_t)});
       field({reinterpret_cast<const char*>(instance.masks.data()), instance.masks.size() * sizeof(uint64_t)});
+      field({reinterpret_cast<const char*>(instance.constants.data()), instance.constants.size() * sizeof(uint64_t)});
     }
     key = kernel_digest(hash);
     if (!dump_bitcode && cached_kernel(path, cache_path, key, &instructions)) {
@@ -4119,22 +4388,24 @@ bool Cgen_llvm::write_kernel_group(std::string_view bitcode, const std::vector<K
   auto&       b     = impl.builder;
   const auto& first = instances.front();
   for (const auto& instance : instances) {
-    if (instance.byte_offsets.size() != first.byte_offsets.size() || instance.masks.size() != first.masks.size()) {
+    if (instance.byte_offsets.size() != first.byte_offsets.size() || instance.masks.size() != first.masks.size()
+        || instance.constants.size() != first.constants.size()) {
       error = "inconsistent native kernel binding";
       return false;
     }
   }
   auto* word = b.getInt64Ty();
 
-  const auto                addresses  = binding_columns(instances, true);
-  const auto                masks      = binding_columns(instances, false);
+  const auto                addresses  = binding_columns(instances, &Kernel_binding::byte_offsets, true);
+  const auto                masks      = binding_columns(instances, &Kernel_binding::masks, false);
+  const auto                constants  = binding_columns(instances, &Kernel_binding::constants, false);
   auto*                     entry_type = fn->getFunctionType();
-  const bool                table      = addresses.anchors.size() + masks.anchors.size() > 6;
-  std::vector<llvm::Value*> bases, mask_args;
+  const bool                table      = addresses.anchors.size() + masks.anchors.size() + constants.anchors.size() > 6;
+  std::vector<llvm::Value*> bases, mask_args, const_args;
   if (instances.size() > 1) {
     std::vector<llvm::Type*> params(2 + (table ? 1 : addresses.anchors.size()), b.getPtrTy());
     if (!table) {
-      params.insert(params.end(), masks.anchors.size(), word);
+      params.insert(params.end(), masks.anchors.size() + constants.anchors.size(), word);
     }
     auto* body = llvm::Function::Create(llvm::FunctionType::get(b.getVoidTy(), params, false),
                                         llvm::GlobalValue::ExternalLinkage,
@@ -4161,11 +4432,16 @@ bool Cgen_llvm::write_kernel_group(std::string_view bitcode, const std::vector<K
     for (size_t m = 0; m < masks.anchors.size(); ++m) {
       mask_args.push_back(argument(addresses.anchors.size() + m));
     }
+    for (size_t c = 0; c < constants.anchors.size(); ++c) {
+      const_args.push_back(argument(addresses.anchors.size() + masks.anchors.size() + c));
+    }
   } else {
     fn->setName(first.name);
   }
 
-  size_t next_mask = 0;
+  size_t                       next_mask  = 0;
+  size_t                       next_const = 0;
+  std::vector<llvm::CallInst*> const_calls;
   for (auto& block : *fn) {
     for (auto& inst : block) {
       if (auto* gep = kernel_address(inst, *fn)) {
@@ -4190,8 +4466,28 @@ bool Cgen_llvm::write_kernel_group(std::string_view bitcode, const std::vector<K
         const size_t col = masks.column[next_mask];
         select->setTrueValue(col < mask_args.size() ? mask_args[col] : b.getInt64(first.masks[next_mask]));
         ++next_mask;
+      } else if (auto* cslot = kernel_const_slot(inst)) {
+        if (next_const >= first.constants.size()) {
+          error = "native kernel constant has no binding";
+          return false;
+        }
+        const size_t col  = constants.column[next_const];
+        llvm::Value* repl = col < const_args.size() ? const_args[col] : b.getInt64(first.constants[next_const]);
+        cslot->replaceAllUsesWith(repl);
+        const_calls.push_back(cslot);
+        ++next_const;
       }
     }
+  }
+  for (auto* cslot : const_calls) {
+    cslot->eraseFromParent();
+  }
+  if (auto* decl = impl.module->getFunction("__lhd_const_slot")) {
+    if (!decl->use_empty()) {
+      error = "unresolved native kernel constant slot";
+      return false;
+    }
+    decl->eraseFromParent();
   }
   if (instances.size() > 1) {
     for (const auto& instance : instances) {
@@ -4206,6 +4502,9 @@ bool Cgen_llvm::write_kernel_group(std::string_view bitcode, const std::vector<K
         for (const auto i : masks.anchors) {
           offsets.push_back(instance.masks[i]);
         }
+        for (const auto i : constants.anchors) {
+          offsets.push_back(instance.constants[i]);
+        }
         auto* row = llvm::ConstantDataArray::get(impl.context, llvm::ArrayRef<uint64_t>(offsets));
         auto* global
             = new llvm::GlobalVariable(*impl.module, row->getType(), true, llvm::GlobalValue::PrivateLinkage, row, "layout");
@@ -4217,6 +4516,9 @@ bool Cgen_llvm::write_kernel_group(std::string_view bitcode, const std::vector<K
         }
         for (const auto i : masks.anchors) {
           args.push_back(b.getInt64(instance.masks[i]));
+        }
+        for (const auto i : constants.anchors) {
+          args.push_back(b.getInt64(instance.constants[i]));
         }
       }
       b.CreateCall(fn, args)->setTailCallKind(llvm::CallInst::TCK_Tail);
@@ -4354,14 +4656,18 @@ bool Cgen_llvm::seal(std::string& error, bool track_changed) {
         members[key].push_back(i);
       }
       for (const auto& key : guards) {
-        const auto& first = impl_->guarded_outputs[members[key].front()];
-        auto*       cond  = impl_->get(first.guard);
-        auto*       zero  = llvm::ConstantInt::get(cond->getType(), 0);
-        auto*       taken = first.when_zero ? b.CreateICmpEQ(cond, zero) : b.CreateICmpNE(cond, zero);
-        auto*       fn    = b.GetInsertBlock()->getParent();
-        auto*       then  = llvm::BasicBlock::Create(impl_->context, "state.update", fn);
-        auto*       cont  = llvm::BasicBlock::Create(impl_->context, "state.keep", fn);
-        b.CreateCondBr(taken, then, cont);
+        const auto&     first = impl_->guarded_outputs[members[key].front()];
+        auto*           cond  = impl_->get(first.guard);
+        auto*           zero  = llvm::ConstantInt::get(cond->getType(), 0);
+        auto*           taken = first.when_zero ? b.CreateICmpEQ(cond, zero) : b.CreateICmpNE(cond, zero);
+        auto*           fn    = b.GetInsertBlock()->getParent();
+        auto*           then  = llvm::BasicBlock::Create(impl_->context, "state.update", fn);
+        auto*           cont  = llvm::BasicBlock::Create(impl_->context, "state.keep", fn);
+        llvm::MDBuilder md_w(impl_->context);
+        b.CreateCondBr(taken,
+                       then,
+                       cont,
+                       livehd::debug::env<"LHD_SIM_LLVM_LIKELY_UPDATE">() != nullptr ? nullptr : md_w.createBranchWeights(1, 255));
         b.SetInsertPoint(then);
         Impl::Changes moved;  // compared here, under the guard: a register that is not enabled costs nothing
         for (const auto index : members[key]) {
@@ -4469,7 +4775,7 @@ bool Cgen_llvm::seal(std::string& error, bool track_changed) {
     // at that output: accumulating one value per such flag kept ~150 live
     // registers across picorv32's largest kernel. Shared targets (dirty
     // words) accumulate.
-    std::map<Effect_key, size_t>       effect_users;
+    std::map<Effect_key, size_t>                    effect_users;
     for (const auto& output : impl_->output_values) {
       for (const auto& effect : output.effects) {
         ++effect_users[{effect.resource, effect.offset, effect.flag}];
@@ -4709,13 +5015,13 @@ bool Cgen_llvm::loop_begin(uint64_t count, int64_t first, uint32_t index_width, 
   if (!impl_->loop_frames.empty()) {
     impl_->loop_frames.back().has_inner = true;
   }
-  auto* fn     = impl_->function;
-  auto* start  = b.GetInsertBlock();
+  auto*            fn    = impl_->function;
+  auto*            start = b.GetInsertBlock();
   Impl::Loop_frame f;
-  f.count      = count;
-  f.header     = llvm::BasicBlock::Create(impl_->context, "nloop", fn);
-  auto* bodyb  = llvm::BasicBlock::Create(impl_->context, "nloop.body", fn);
-  f.done       = llvm::BasicBlock::Create(impl_->context, "nloop.done", fn);
+  f.count     = count;
+  f.header    = llvm::BasicBlock::Create(impl_->context, "nloop", fn);
+  auto* bodyb = llvm::BasicBlock::Create(impl_->context, "nloop.body", fn);
+  f.done      = llvm::BasicBlock::Create(impl_->context, "nloop.done", fn);
   b.CreateBr(f.header);
   b.SetInsertPoint(f.header);
   f.ordinal = b.CreatePHI(b.getInt64Ty(), 2, "ordinal");
@@ -4740,7 +5046,7 @@ bool Cgen_llvm::loop_end(const std::vector<Value>& carry_next, std::vector<Value
     impl_->error = "native loop end without a begin";
     return false;
   }
-  auto  f = std::move(impl_->loop_frames.back());
+  auto f = std::move(impl_->loop_frames.back());
   impl_->loop_frames.pop_back();
   auto& b = impl_->builder;
   if (carry_next.size() != f.phis.size()) {
@@ -4768,10 +5074,10 @@ bool Cgen_llvm::loop_end(const std::vector<Value>& carry_next, std::vector<Value
     f.phis[i]->addIncoming(next[i], latch);
   }
   f.ordinal->addIncoming(b.CreateAdd(f.ordinal, b.getInt64(1)), latch);
-  auto*          br    = b.CreateBr(f.header);
-  const bool     small = f.count <= 4 && !f.has_inner;
-  auto&          ctx   = impl_->context;
-  llvm::Metadata* hint = llvm::MDString::get(ctx, small ? "llvm.loop.unroll.full" : "llvm.loop.unroll.disable");
+  auto*           br    = b.CreateBr(f.header);
+  const bool      small = f.count <= 4 && !f.has_inner;
+  auto&           ctx   = impl_->context;
+  llvm::Metadata* hint  = llvm::MDString::get(ctx, small ? "llvm.loop.unroll.full" : "llvm.loop.unroll.disable");
   llvm::MDNode*   props = llvm::MDNode::get(ctx, {hint});
   llvm::MDNode*   id    = llvm::MDNode::getDistinct(ctx, {nullptr, props});
   id->replaceOperandWith(0, id);
@@ -5020,8 +5326,8 @@ bool Cgen_llvm::inline_loop(const Inline_body& body, const Loop_layout& layout, 
 }
 
 bool Cgen_llvm::add_loop(std::string_view entry, const Loop_layout& layout, std::string& error, bool track_changed) {
-  const bool storage = std::ranges::any_of(impl_->input_storage, [](const auto& s) { return s.has_value(); })
-                       || std::ranges::any_of(impl_->output_values, [](const auto& o) { return o.dest.has_value(); });
+  const bool          storage = std::ranges::any_of(impl_->input_storage, [](const auto& s) { return s.has_value(); })
+                                || std::ranges::any_of(impl_->output_values, [](const auto& o) { return o.dest.has_value(); });
   // The body inputs a loop port feeds: every input of a stateless body; the
   // packed ones (not storage-bound) of a stateful one.
   std::vector<size_t> bound_inputs;
@@ -5071,10 +5377,10 @@ bool Cgen_llvm::add_loop(std::string_view entry, const Loop_layout& layout, std:
       return false;
     }
   }
-  auto& b              = impl_->builder;
-  auto& context        = impl_->context;
-  auto* ptr            = llvm::PointerType::getUnqual(context);
-  auto* i64            = b.getInt64Ty();
+  auto&                    b       = impl_->builder;
+  auto&                    context = impl_->context;
+  auto*                    ptr     = llvm::PointerType::getUnqual(context);
+  auto*                    i64     = b.getInt64Ty();
   std::vector<llvm::Type*> params{ptr, ptr, i64, i64, i64};
   if (layout.trip_tables) {
     params.push_back(ptr);
@@ -5334,11 +5640,47 @@ std::string Cgen_llvm::inline_bitcode(std::string& error, bool track_changed) {
   return {bytes.data(), bytes.size()};
 }
 
+// A native kernel is freestanding: write_object rejects every undefined symbol,
+// compiler libcalls included. LLVM's default library info for Darwin offers
+// memset_pattern{4,8,16}, which LoopIdiomRecognize forms from a store loop (a
+// repeated wide constant), so such a kernel failed with "requires external
+// symbol _memset_pattern16" (boom4 exe/sim/rob_rows). Mark them unavailable so
+// the loop stays a loop. Registered before the PassBuilder defaults, it wins.
+static void register_freestanding_library_info(llvm::FunctionAnalysisManager& function_analyses, const llvm::Triple& triple) {
+  llvm::TargetLibraryInfoImpl library(triple);
+  library.setUnavailable(llvm::LibFunc_memset_pattern4);
+  library.setUnavailable(llvm::LibFunc_memset_pattern8);
+  library.setUnavailable(llvm::LibFunc_memset_pattern16);
+  function_analyses.registerPass([library] { return llvm::TargetLibraryAnalysis(library); });
+}
+
 bool Cgen_llvm::write_module(std::string_view path, std::string& error, bool track_changed, bool native, bool dump_bitcode) {
   (void)llvm_debug_args();
   Llvm_pass_profile profile("kernel", path);
   if (!seal(error, track_changed)) {
     return false;
+  }
+  if (auto* decl = impl_->module->getFunction("__lhd_const_slot")) {
+    std::vector<llvm::CallInst*> calls;
+    for (auto& fn : *impl_->module) {
+      for (auto& block : fn) {
+        for (auto& inst : block) {
+          if (auto* cslot = kernel_const_slot(inst)) {
+            const size_t idx = llvm::cast<llvm::ConstantInt>(cslot->getArgOperand(0))->getZExtValue();
+            if (idx >= impl_->bound_constants.size()) {
+              error = "native kernel constant slot out of range";
+              return false;
+            }
+            cslot->replaceAllUsesWith(impl_->builder.getInt64(impl_->bound_constants[idx]));
+            calls.push_back(cslot);
+          }
+        }
+      }
+    }
+    for (auto* cslot : calls) {
+      cslot->eraseFromParent();
+    }
+    decl->eraseFromParent();
   }
   profile.mark("finalize-and-verify");
 
@@ -5400,6 +5742,7 @@ bool Cgen_llvm::write_module(std::string_view path, std::string& error, bool tra
   tuning.LoopUnrolling    = false;
   tuning.LoopInterleaving = false;
   llvm::PassBuilder pass_builder(machine.get(), tuning, std::nullopt, profile.callbacks());
+  register_freestanding_library_info(function_analyses, impl_->module->getTargetTriple());
   pass_builder.registerModuleAnalyses(module_analyses);
   pass_builder.registerCGSCCAnalyses(cgscc_analyses);
   pass_builder.registerFunctionAnalyses(function_analyses);
@@ -5571,11 +5914,12 @@ bool Cgen_llvm::write_module(std::string_view path, std::string& error, bool tra
     // 0.41 s vs 0.22 s per 20k cycles), so it is opt-in, not a size heuristic.
     {
       int level = 2;
-      if (const auto* forced = std::getenv("LHD_SIM_LLVM_EMIT_OPT")) {
+      if (const auto* forced = livehd::debug::env<"LHD_SIM_LLVM_EMIT_OPT">()) {
         level = std::atoi(forced);
       }
       if (level != 2) {
-        const auto cg = level <= 0 ? llvm::CodeGenOptLevel::None : (level == 1 ? llvm::CodeGenOptLevel::Less : llvm::CodeGenOptLevel::Aggressive);
+        const auto  cg = level <= 0 ? llvm::CodeGenOptLevel::None
+                                    : (level == 1 ? llvm::CodeGenOptLevel::Less : llvm::CodeGenOptLevel::Aggressive);
         std::string ignored;
         auto        lowered = livehd::sim::object_machine(*impl_->module, ignored, cg);
         if (lowered) {
@@ -5761,6 +6105,7 @@ bool Cgen_llvm::link_bitcode_object(std::string_view host_path, const std::vecto
   tuning.LoopUnrolling    = false;
   tuning.LoopInterleaving = false;
   llvm::PassBuilder pass_builder(machine.get(), tuning, std::nullopt, profile.callbacks());
+  register_freestanding_library_info(function_analyses, module->getTargetTriple());
   pass_builder.registerModuleAnalyses(module_analyses);
   pass_builder.registerCGSCCAnalyses(cgscc_analyses);
   pass_builder.registerFunctionAnalyses(function_analyses);
@@ -5785,7 +6130,7 @@ bool Cgen_llvm::link_bitcode_object(std::string_view host_path, const std::vecto
   llvm::SmallVector<char, 0> native_buffer;
   llvm::raw_svector_ostream  native(native_buffer);
   split_oversized_blocks(*module);
-  llvm::legacy::PassManager  emit;
+  llvm::legacy::PassManager emit;
   if (machine->addPassesToEmitFile(emit, native, nullptr, llvm::CodeGenFileType::ObjectFile)) {
     error = "LLVM target cannot emit linked simulator objects";
     return false;

@@ -1,0 +1,84 @@
+/*
+:name: array_two_carry_loop
+:type: simulation
+*/
+// CL2 (a): two arrays written in ONE rolled loop (so the loop returns two array
+// carries) and one of them written again at a runtime index afterwards. tolg
+// lowered the second carry as a tuple_get into the array name, which is no write
+// of its memory, and failed with "memory 'd' lowered 0 write sites but the
+// pre-scan counted 1". The carries now reach the arrays through a whole-array
+// store. The test checks every cycle against a golden model kept as packed
+// integers.
+mod array_two_carry_loop(err:U2, push:Bool, en:Bool, pe:U3, ok:U1, rs:U6) -> (o:U8@[], o2:U48@[]) {
+  reg q:[8]Bool = false
+  reg r:[8]U6 = 0
+  mut d:[8]Bool = q
+  mut e:[8]U6 = r
+  for j in 0..<8 {
+    mut x = q[j]
+    mut y = r[j]
+    if err#[0] == 1 {
+      x = false
+      y = 0
+    }
+    d[j] = x
+    e[j] = y
+  }
+  if push {
+    d[pe] = ok == 1
+    e[pe] = rs
+  }
+  if en {
+    for i in 0..<8 {
+      q[i] = d[i]
+      r[i] = e[i]
+    }
+  }
+  mut m:U8 = 0
+  for i in 0..<8 {
+    m#[i] = U1(q[i])
+  }
+  o  = m
+  o2 = r#[..]
+}
+
+test array_two_carry_loop.golden {
+  mut dut  = array_two_carry_loop
+  mut seed = 7
+  mut gq   = 0
+  mut gr   = 0
+  tick 200 {
+    seed = (seed * 1103515245 + 12345) & 0x7FFF_FFFF
+    const err  = (seed >> 3) & 3
+    const push = ((seed >> 5) & 1) == 1
+    const en   = ((seed >> 6) & 3) != 0
+    const pe   = (seed >> 8) & 7
+    const ok   = (seed >> 11) & 1
+    const rs   = (seed >> 12) & 63
+    dut.err  = err
+    dut.push = push
+    dut.en   = en
+    dut.pe   = pe
+    dut.ok   = ok
+    dut.rs   = rs
+    mut d = gq
+    mut e = gr
+    if (err & 1) == 1 {
+      d = 0
+      e = 0
+    }
+    if push {
+      const bit = 1 << pe
+      d = d - (d & bit) + (ok << pe)
+      const slot = 63 << (6 * pe)
+      e = e - (e & slot) + (rs << (6 * pe))
+    }
+    if en {
+      gq = d
+      gr = e
+    }
+    step
+    assert(dut.o == gq, "q lanes disagree with the golden model")
+    assert(dut.o2 == gr, "r lanes disagree with the golden model")
+  }
+}

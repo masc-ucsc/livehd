@@ -1,0 +1,10 @@
+/*
+:name: valid_write_undeclared
+:type: error
+:error: undeclared variable 'foo'
+*/
+// 3f-fluid A: `x.[valid] = c` writes a variable, so `x` must be declared.
+pub mod valid_write_undeclared(c:Bool) -> (w:Bool@[0]) {
+  foo.[valid] = c               // locate_error_here
+  w = c
+}

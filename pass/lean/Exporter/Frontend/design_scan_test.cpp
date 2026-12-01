@@ -932,6 +932,131 @@ TEST(DesignScan, UnprovenMemoryIsRefused) {
         << e.what();
   }
 }
+
+// THE EXPORTER'S MEMORY DEPTH (case C11 of the format test plan).
+//
+// A Memory cell's `size` is the memory's real depth, DCERT4's `MemoryDesc.depth`: its address
+// width is ceil_log2(size), so a size that is not a power of two leaves words in the 2^aw table
+// that the hardware does not have, and the Lean loader refuses any access that could reach them
+// (`Compiler.MemAddr`). memory_lowering copies the size into the certificate; until these tests,
+// only the self-tests that need a built lhd checked it. A RAM of `size` words, one write port and
+// one synchronous read port on one clock, 4-bit addresses.
+std::shared_ptr<hhds::Graph> build_depth_fixture(std::string_view lgdb, int64_t size) {
+  auto&    lib = livehd::Hhds_graph_library::instance(std::string(lgdb));
+  auto     io  = lib.create_io("depthfix");
+  uint32_t pid = 1;
+  for (const char* n : {"clk", "we", "re"}) {
+    io->add_input(n, pid++);
+    io->set_bits(n, 1);
+  }
+  for (const char* n : {"waddr", "raddr"}) {
+    io->add_input(n, pid++);
+    io->set_bits(n, 4);
+  }
+  io->add_input("wdata", pid++);
+  io->set_bits("wdata", 8);
+  io->add_output("rdata", 1);
+  io->set_bits("rdata", 8);
+  auto g   = io->create_graph();
+  auto ram = create_proven_memory(*g);
+  // the read port's data: pin (#write ports + read ordinal) = 1
+  set_bits(ram.create_driver_pin(1), 8);
+  const auto mstride = static_cast<uint32_t>(Ntype::Memory_port_stride);
+  auto       sink    = [&](std::string_view n, uint32_t port) {
+    return ram.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride);
+  };
+  auto cst = [&](std::string_view n, int64_t v, uint32_t port = 0) {
+    livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(sink(n, port));
+  };
+  cst("bits", 8);
+  cst("size", size);
+  cst("type", 1);  // synchronous read
+  cst("wensize", 1);
+  cst("fwd", 0);
+  cst("posclk", 1);
+  cst("rdport", 0, 0);  // port 0 writes
+  cst("rdport", 1, 1);  // port 1 reads
+  g->get_input_pin("waddr").connect_sink(sink("addr", 0));
+  g->get_input_pin("wdata").connect_sink(sink("din", 0));
+  g->get_input_pin("we").connect_sink(sink("enable", 0));
+  g->get_input_pin("raddr").connect_sink(sink("addr", 1));
+  g->get_input_pin("re").connect_sink(sink("enable", 1));
+  g->get_input_pin("clk").connect_sink(sink("clock_pin", 0));
+  g->get_input_pin("clk").connect_sink(sink("clock_pin", 1));
+  ram.create_driver_pin(1).connect_sink(g->get_output_pin("rdata"));
+  return g;
+}
+
+// The records of section `k` of a DCERT4 text (0 sources, 1 nodes, 2 outputs, 3 flops,
+// 4 memories, 5 clocks): each section is its count, then one record a line (no clock name here
+// holds a newline).
+std::vector<std::string> dcert_section(const std::string& text, size_t k) {
+  std::istringstream       in(text);
+  std::string              line;
+  std::vector<std::string> recs;
+  std::getline(in, line);  // the magic
+  for (size_t s = 0; s <= k; ++s) {
+    if (!std::getline(in, line)) {
+      ADD_FAILURE() << "the certificate ends before section " << s;
+      return {};
+    }
+    const auto n = std::stoul(line);
+    recs.clear();
+    for (size_t r = 0; r < n && std::getline(in, line); ++r) {
+      recs.push_back(line);
+    }
+  }
+  return recs;
+}
+
+TEST(DesignScanMemoryDepth, PartialTableCarriesItsDepth) {
+  auto       g      = build_depth_fixture("lgdb_depth_12", 12);
+  const auto design = scan_design(*g, {});
+  const auto cert   = build_certificate(design, {});
+  ASSERT_EQ(cert.memories.size(), 1u);
+  EXPECT_EQ(cert.memories[0].addr_w, 4u) << "12 words need a 4-bit address";
+  EXPECT_EQ(cert.memories[0].depth, 12u) << "the cell's size is the memory's depth";
+  const auto text = render_dcert(cert);
+  ASSERT_EQ(text.rfind("DCERT4\n", 0), 0u) << "the certificate is not DCERT4";
+  const auto mems = dcert_section(text, 4);
+  ASSERT_EQ(mems.size(), 1u);
+  EXPECT_TRUE(mems[0].starts_with("4 8 ")) << "aw 4, dw 8: " << mems[0];
+  EXPECT_TRUE(mems[0].ends_with(" 12")) << "the memory record's last field is its depth: " << mems[0];
+  std::ostringstream literal;
+  emit_design_cert(design, cert, literal);
+  EXPECT_NE(literal.str().find("depth := 12 }"), std::string::npos) << literal.str();
+}
+
+TEST(DesignScanMemoryDepth, WholeTableCarriesItsDepth) {
+  auto       g      = build_depth_fixture("lgdb_depth_16", 16);
+  const auto design = scan_design(*g, {});
+  const auto cert   = build_certificate(design, {});
+  ASSERT_EQ(cert.memories.size(), 1u);
+  EXPECT_EQ(cert.memories[0].addr_w, 4u);
+  EXPECT_EQ(cert.memories[0].depth, 16u);
+  const auto mems = dcert_section(render_dcert(cert), 4);
+  ASSERT_EQ(mems.size(), 1u);
+  EXPECT_TRUE(mems[0].ends_with(" 16")) << mems[0];
+  // the literal states a depth only for a partial table: `depth` defaults to 2 ^ aw
+  std::ostringstream literal;
+  emit_design_cert(design, cert, literal);
+  EXPECT_EQ(literal.str().find("depth :="), std::string::npos) << literal.str();
+}
+
+// Unset (0) is the whole 2^aw table, which a 64-bit address cannot name: the DCERT4 writer
+// refuses such a memory rather than writing a depth it would have to guess.
+TEST(DesignScanMemoryDepth, AnUnsetDepthIsTheWholeTableOrRefused) {
+  auto g    = build_depth_fixture("lgdb_depth_unset", 12);
+  auto cert = build_certificate(scan_design(*g, {}), {});
+  ASSERT_EQ(cert.memories.size(), 1u);
+  cert.memories[0].depth = 0;
+  const auto mems        = dcert_section(render_dcert(cert), 4);
+  ASSERT_EQ(mems.size(), 1u);
+  EXPECT_TRUE(mems[0].ends_with(" 16")) << "an unset depth is the whole table: " << mems[0];
+  cert.memories[0].addr_w = 64;
+  EXPECT_THROW(render_dcert(cert), std::invalid_argument);
+}
+
 // Three transparent wrappers may sit between a primary input and an
 // asynchronous reset pin: the emitter's arity-1 Or resize, a zero-based
 // Get_mask window covering the source, and a ONE-BIT Sext. The last is what
@@ -1538,14 +1663,14 @@ TEST(DesignScanClocks, OpaqueComputedClockIsRefused) {
 // own input. Four edge vectors cover the whole table -- neither fires, only A,
 // only B, both -- which is what distinguishes a real domain from an ordinal
 // that is carried but never consulted.
-// Scanner-produced DCERT2, written beside the Lean oracle so the two describe
+// Scanner-produced DCERT4, written beside the Lean oracle so the two describe
 // the SAME `CertificateIR`.
 //
 // WHY. Every production certificate the parity and runtime gates had was
 // single-domain: `clocks` of size one, every `FlopDesc.clock` and
 // `MemoryDesc.clock` zero. Those runs cannot distinguish "the ordinal was
 // carried" from "the field defaulted", so they do not cover the metadata
-// DCERT2 exists for. These two oracles are the only places on master where the
+// DCERT2 added (DCERT4 carries it). These two oracles are the only places on master where the
 // REAL scanner resolves more than one domain, so this is where a multi-domain
 // certificate comes from -- not from a hand-built fixture, which would prove
 // something about my typing rather than about the scanner.
@@ -1972,7 +2097,11 @@ std::shared_ptr<hhds::Graph> build_mem_fixture(std::string_view lgdb, bool read_
                                               // Number the read port 0 and the write port 1, so a
                                               // memory clock taken from the first port with a domain
                                               // (not the first WRITE port) is caught.
-                                              bool read_port_first = false) {
+                                              bool read_port_first = false,
+                                              // Clock the read port on THIS input instead (it
+                                              // overrides `read_port_clocked`): a memory whose two
+                                              // ports carry two different clocks of their own.
+                                              const char* read_port_clock = nullptr) {
   auto& lib = livehd::Hhds_graph_library::instance(std::string(lgdb));
   auto  io  = lib.create_io("memfix");
   uint32_t pid = 1;
@@ -2029,7 +2158,9 @@ std::shared_ptr<hhds::Graph> build_mem_fixture(std::string_view lgdb, bool read_
   const char* ram_clk = swap_mem_clock ? "clk_b" : "clk_a";
   const char* rom_clk = swap_mem_clock ? "clk_a" : "clk_b";
   g->get_input_pin(ram_clk).connect_sink(rsink("clock_pin", wport));
-  if (read_port_clocked) {
+  if (read_port_clock != nullptr) {
+    g->get_input_pin(read_port_clock).connect_sink(rsink("clock_pin", rport));
+  } else if (read_port_clocked) {
     g->get_input_pin(ram_clk).connect_sink(rsink("clock_pin", rport));
   }
   ram.create_driver_pin(1).connect_sink(g->get_output_pin("rdata"));
@@ -2057,12 +2188,9 @@ std::shared_ptr<hhds::Graph> build_mem_fixture(std::string_view lgdb, bool read_
 // A memory whose ports land on DIFFERENT domains keeps each port's domain; none
 // is merged into another.
 //
-// Here the write port is explicitly on `clk_a` while the synchronous read port
-// carries no clock pin, so it resolves to the implicit domain. The design-wide
-// join (R15.2) would fold an implicit element into a UNIQUE explicit domain --
-// but this design has two, `clk_a` and the ROM's `clk_b`, so the implicit
-// domain stays its own entry rather than a guess. Before decision #9 the memory
-// was refused, because one `MemoryDesc` carried one clock. Now the IMAGE
+// Here the write port is on `clk_a` and the synchronous read port on `clk_b`
+// (the ROM's clock), each by a clock pin of its own. Before decision #9 the
+// memory was refused, because one `MemoryDesc` carried one clock. Now the IMAGE
 // commits on the write port's domain and the read port's register on its own.
 // Both port orders are checked: with the read port numbered first, a memory
 // clock taken from the first port with a domain would be the READ clock.
@@ -2071,7 +2199,7 @@ TEST(DesignScanClocks, MixedDomainMemoryKeepsEachPortsDomain) {
     SCOPED_TRACE(read_first ? "read port 0, write port 1" : "write port 0, read port 1");
     auto g = build_mem_fixture(read_first ? "lgdb_clk_mem_mixed_rw" : "lgdb_clk_mem_mixed",
                                /*read_port_clocked=*/false, /*wensize=*/1, /*fwd=*/0,
-                               /*swap_mem_clock=*/false, read_first);
+                               /*swap_mem_clock=*/false, read_first, /*read_port_clock=*/"clk_b");
     DesignScan design;
     try {
       design = scan_design(*g, {});
@@ -2094,6 +2222,7 @@ TEST(DesignScanClocks, MixedDomainMemoryKeepsEachPortsDomain) {
     EXPECT_EQ(rp.port_id < wp.port_id, read_first);
     EXPECT_NE(wp.clock_ordinal, rp.clock_ordinal) << "the two ports were merged onto one domain";
     EXPECT_EQ(design.clocks.at(wp.clock_ordinal).name, "clk_a");
+    EXPECT_EQ(design.clocks.at(rp.clock_ordinal).name, "clk_b");
     EXPECT_EQ(ram->clock_ordinal, wp.clock_ordinal) << "the image must commit on the WRITE port's domain";
 
     const auto cert = build_certificate(design, {});
@@ -2105,6 +2234,217 @@ TEST(DesignScanClocks, MixedDomainMemoryKeepsEachPortsDomain) {
       read_reg = read_reg || f.clock == rp.clock_ordinal;
     }
     EXPECT_TRUE(read_reg) << "no register on the read port's domain";
+  }
+}
+
+// A memory port with NO clock pin of its own commits on the memory's clock --
+// the first port that carries one -- not on the implicit clock. That is how
+// cgen and pass/lec read the cell, and how tolg builds it: one clock, on port
+// 0's block, for every port.
+//
+// The fixture is the one above with the read port's clock pin left open, in a
+// design with TWO explicit clocks (the RAM's `clk_a`, the ROM's `clk_b`). The
+// design-wide join folds an implicit element into a unique explicit domain, so
+// with one clock this case came out right by accident; with two it does not
+// guess, and the read port used to become a third, implicit domain that no
+// input drives -- its register committing on a clock the RTL does not have.
+// Both port orders: with the read port first, the memory's clock is still the
+// first port that HAS one.
+TEST(DesignScanClocks, UnclockedMemoryPortTakesTheMemorysClock) {
+  for (const bool read_first : {false, true}) {
+    SCOPED_TRACE(read_first ? "read port 0, write port 1" : "write port 0, read port 1");
+    auto g = build_mem_fixture(read_first ? "lgdb_clk_mem_base_rw" : "lgdb_clk_mem_base",
+                               /*read_port_clocked=*/false, /*wensize=*/1, /*fwd=*/0,
+                               /*swap_mem_clock=*/false, read_first);
+    DesignScan design;
+    try {
+      design = scan_design(*g, {});
+    } catch (const std::exception& e) {
+      FAIL() << "refused: " << e.what();
+    }
+    ASSERT_EQ(design.clocks.size(), 2u) << "a port with no clock pin of its own made a domain of its own";
+    for (const auto& c : design.clocks) {
+      EXPECT_FALSE(c.implicit) << "an implicit domain in a design whose every element names its clock";
+    }
+    const Memory* ram = nullptr;
+    for (const auto& [id, m] : design.memories) {
+      if (!m.is_rom) {
+        ram = &m;
+      }
+    }
+    ASSERT_NE(ram, nullptr);
+    const auto& wp = ram->ports.at(ram->write_ports.at(0));
+    const auto& rp = ram->ports.at(ram->read_ports.at(0));
+    ASSERT_TRUE(wp.has_domain);
+    ASSERT_TRUE(rp.has_domain);
+    EXPECT_EQ(design.clocks.at(wp.clock_ordinal).name, "clk_a");
+    EXPECT_EQ(rp.clock_ordinal, wp.clock_ordinal) << "the read port did not take the memory's clock";
+    EXPECT_EQ(ram->clock_ordinal, wp.clock_ordinal);
+
+    const auto cert = build_certificate(design, {});
+    ASSERT_EQ(cert.memories.size(), 1u);
+    EXPECT_EQ(cert.memories[0].clock, wp.clock_ordinal);
+    EXPECT_TRUE(cert.memories[0].commits.empty());
+    for (const auto& f : cert.flops) {
+      EXPECT_LT(f.clock, cert.clocks.size());
+    }
+  }
+}
+
+// A memory with two per-entry write ports, in a design with two clocks: the
+// flop `q` on `clk_a`, the memory on `clk_b`. This is the shape tolg gives a
+// Pyrope reg array `reg pm:[4]U8:[clock_pin=clk_b]` written twice: the clock
+// on port 0's block only, the second write port with no clock pin. With
+// `whole_array`, port 0 carries only the clock and the writes are ports 1 and
+// 2 (the cell's `update`/`update_enable` are a bulk clear, `all` reads the
+// whole array); without it, port 0 is the first write and port 2 an
+// asynchronous read. `second_clock` gives the second write port a clock pin
+// of its own on that input: a memory really written on two domains.
+std::shared_ptr<hhds::Graph> build_two_write_fixture(std::string_view lgdb, bool whole_array,
+                                                     const char* second_clock = nullptr) {
+  auto&    lib = livehd::Hhds_graph_library::instance(std::string(lgdb));
+  auto     io  = lib.create_io("twowrite");
+  uint32_t pid = 1;
+  auto     in  = [&](const char* n, uint32_t bits) {
+    io->add_input(n, pid++);
+    io->set_bits(n, bits);
+  };
+  in("clk_a", 1);
+  in("clk_b", 1);
+  in("we0", 1);
+  in("we1", 1);
+  in("clr", 1);
+  in("a0", 2);
+  in("a1", 2);
+  in("d0", 8);
+  in("d1", 8);
+  in("ra", 2);
+  in("d", 8);
+  io->add_output("q", 1);
+  io->set_bits("q", 8);
+  io->add_output("rdata", 2);
+  io->set_bits("rdata", whole_array ? 32 : 8);
+  auto g = io->create_graph();
+
+  auto flop = create_typed_node(*g, Ntype_op::Flop);
+  set_bits(flop.create_driver_pin(0), 8);
+  g->get_input_pin("d").connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "din")));
+  g->get_input_pin("clk_a").connect_sink(flop.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin")));
+  flop.create_driver_pin(0).connect_sink(g->get_output_pin("q"));
+
+  auto       mem     = create_proven_memory(*g);
+  const auto mstride = static_cast<uint32_t>(Ntype::Memory_port_stride);
+  auto       msink   = [&](std::string_view n, uint32_t port = 0) {
+    return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + port * mstride);
+  };
+  auto mconst = [&](std::string_view n, int64_t v, uint32_t port = 0) {
+    livehd::graph_util::create_const(*g, *Dlop::create_integer(v)).connect_sink(msink(n, port));
+  };
+  mconst("bits", 8);
+  mconst("size", 4);
+  mconst("type", 0);
+  mconst("wensize", 1);
+  mconst("fwd", 0);
+  mconst("posclk", 1);
+  g->get_input_pin("clk_b").connect_sink(msink("clock_pin", 0));
+  const uint32_t w0 = whole_array ? 1 : 0;
+  const uint32_t w1 = w0 + 1;
+  mconst("rdport", 0, w0);
+  g->get_input_pin("a0").connect_sink(msink("addr", w0));
+  g->get_input_pin("d0").connect_sink(msink("din", w0));
+  g->get_input_pin("we0").connect_sink(msink("enable", w0));
+  mconst("rdport", 0, w1);
+  g->get_input_pin("a1").connect_sink(msink("addr", w1));
+  g->get_input_pin("d1").connect_sink(msink("din", w1));
+  g->get_input_pin("we1").connect_sink(msink("enable", w1));
+  if (second_clock != nullptr) {
+    g->get_input_pin(second_clock).connect_sink(msink("clock_pin", w1));
+  }
+  if (whole_array) {
+    livehd::graph_util::create_const(*g, *Dlop::create_integer(0)).connect_sink(msink("update"));
+    g->get_input_pin("clr").connect_sink(msink("update_enable"));
+    auto all = mem.create_driver_pin(Ntype::Memory_readall_pid);
+    set_bits(all, 32);
+    all.connect_sink(g->get_output_pin("rdata"));
+  } else {
+    mconst("rdport", 1, 2);
+    g->get_input_pin("ra").connect_sink(msink("addr", 2));
+    livehd::graph_util::create_const(*g, *Dlop::create_integer(1)).connect_sink(msink("enable", 2));
+    // the read's data output: pin (#write ports + read ordinal) = 2
+    set_bits(mem.create_driver_pin(2), 8);
+    mem.create_driver_pin(2).connect_sink(g->get_output_pin("rdata"));
+  }
+  return g;
+}
+
+// The report this regression comes from: a whole-array memory with two
+// per-entry write ports, in a module with two clocks, was refused as "ports
+// commit on more than one clock domain" although every port is on `clk_b` and
+// cgen clocks the cell on `clk_b`. And the plain memory of the same shape was
+// exported with a commit table for a third, implicit clock: its second write
+// committed only when a clock no input drives fired. Both now commit on
+// `clk_b` alone, with no commit table and no implicit domain.
+TEST(DesignScanClocks, SharedClockTwoWriteMemoryOnTwoClockDesign) {
+  for (const bool whole : {false, true}) {
+    SCOPED_TRACE(whole ? "whole-array cell" : "per-entry memory");
+    auto       g = build_two_write_fixture(whole ? "lgdb_clk_two_write_wa" : "lgdb_clk_two_write", whole);
+    DesignScan design;
+    try {
+      design = scan_design(*g, {});
+    } catch (const std::exception& e) {
+      FAIL() << "the scan refused: " << e.what();
+    }
+    ASSERT_EQ(design.clocks.size(), 2u);
+    for (const auto& c : design.clocks) {
+      EXPECT_FALSE(c.implicit) << "a write port with no clock pin made an implicit domain";
+    }
+    ASSERT_EQ(design.memories.size(), 1u);
+    const auto& m = design.memories.begin()->second;
+    EXPECT_EQ(m.whole_array, whole);
+    ASSERT_EQ(m.write_ports.size(), 2u);
+    EXPECT_EQ(design.clocks.at(m.clock_ordinal).name, "clk_b");
+    for (const auto& p : m.ports) {
+      if (p.has_domain) {
+        EXPECT_EQ(p.clock_ordinal, m.clock_ordinal) << "port " << p.port_id << " is not on the memory's clock";
+      }
+    }
+    CertificateIR cert;
+    try {
+      cert = build_certificate(design, {});
+    } catch (const std::exception& e) {
+      FAIL() << "the certificate was refused: " << e.what();
+    }
+    ASSERT_EQ(cert.memories.size(), 1u);
+    EXPECT_EQ(cert.memories[0].clock, m.clock_ordinal);
+    EXPECT_TRUE(cert.memories[0].commits.empty()) << "one clock needs no commit table";
+    ASSERT_EQ(cert.flops.size(), 1u);
+    EXPECT_NE(cert.flops[0].clock, cert.memories[0].clock) << "the flop is on clk_a";
+  }
+}
+
+// Controls: the same memory with its second write port on `clk_a` by a clock
+// pin of its own IS written on two domains. A whole-array cell still cannot
+// say that (one bulk update and one reset need one clock) and is refused; a
+// per-entry memory still gets its commit table, one entry per clock firing
+// alone.
+TEST(DesignScanClocks, TwoDomainTwoWriteMemoryStillRefusedOrTabled) {
+  {
+    auto       g      = build_two_write_fixture("lgdb_clk_two_write_wa_2d", /*whole_array=*/true, "clk_a");
+    const auto design = scan_design(*g, {});
+    try {
+      (void)build_certificate(design, {});
+      ADD_FAILURE() << "a whole-array cell written on two clocks was accepted";
+    } catch (const std::exception& e) {
+      EXPECT_NE(std::string(e.what()).find("more than one clock domain"), std::string::npos) << e.what();
+    }
+  }
+  {
+    auto       g      = build_two_write_fixture("lgdb_clk_two_write_2d", /*whole_array=*/false, "clk_a");
+    const auto design = scan_design(*g, {});
+    ASSERT_EQ(design.clocks.size(), 2u);
+    const auto cert = build_certificate(design, {});
+    ASSERT_EQ(cert.memories.size(), 1u);
+    EXPECT_EQ(cert.memories[0].commits.size(), 2u) << "two write domains: one entry per clock firing alone";
   }
 }
 
@@ -2834,7 +3174,7 @@ TEST(DesignIoMeta, StagingFailureAndFreshTargetsAndSuccess) {
 // The PRODUCTION TRIPLE.
 //
 // `verified_compiler` mode now publishes three artifacts -- the Lean literal,
-// the DCERT2 byte stream and the IO sidecar -- in one `publish_group`. The pair
+// the DCERT4 byte stream and the IO sidecar -- in one `publish_group`. The pair
 // controls above still cover `publish_pair`, which is the two-element case and
 // keeps its own contract; these run the same five failure shapes over three
 // artifacts, and over EVERY slot rather than only the first and last, because
@@ -2963,7 +3303,7 @@ TEST(DesignIoMeta, TripleSurvivesASerialiserThatThrowsMidStream) {
   auto p     = pub_with_existing_triple("triple_mid_stream");
   auto items = triple_items(p, kNew3);
   items[1].emit = [](std::ostream& o) {
-    o << "DCERT2\n0\n0\n";          // a plausible prefix, then a failure
+    o << "DCERT4\n0\n0\n";          // a plausible prefix, then a failure
     throw std::ios_base::failure("write failed");
   };
   EXPECT_THROW(publish_group(items), std::exception);

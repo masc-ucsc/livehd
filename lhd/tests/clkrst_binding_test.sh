@@ -113,8 +113,8 @@ mod child(d:U8, e:Bool) -> (q:U8@[0]) {
   q = x
 }
 pub mod mint_bind(c1:Clock, c2:Clock, rs:Reset, d:U8, e:Bool) -> (q1:U8@[0], q2:U8@[0]) {
-  const a = child(`clock`=c1, d=d, e=e)
-  const b = child(`clock`=c2, d=d, e=e)
+  const a = child(clock=c1, d=d, e=e)
+  const b = child(clock=c2, d=d, e=e)
   q1 = a.q
   q2 = b.q
 }

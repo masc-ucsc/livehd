@@ -7,7 +7,7 @@
 
 // Two arms do not cover a two-bit selector: retain the real hold path.
 pub mod latch_match_partial(sel:U2, a:U4, b:U4) -> (q:U4@[]) {
-  reg state:U4:[latch=true]
+  reg state:U4:[latch=true, reset_pin=false] = 0sb?
   match sel {
     == 0 { state = a }
     == 1 { state = b }

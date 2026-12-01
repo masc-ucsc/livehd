@@ -1,0 +1,10 @@
+/*
+:name: fluid_lambda_type_param_not_implemented
+:type: error
+:error: `fluid` lambdas are not implemented yet
+*/
+// 3f-fluid subtask K review: a `fluid` lambda type on a port used to compile
+// to a plain 1-bit input with 0 errors.
+pub mod fluid_lambda_type_param_not_implemented(f:fluid(a:U8) -> (b:U8), a:U8) -> (o:U8@[0]) {  // locate_error_here
+  o = a
+}

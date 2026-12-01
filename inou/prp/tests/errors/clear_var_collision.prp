@@ -1,0 +1,17 @@
+/*
+:name: clear_var_collision
+:type: error
+:tolg: 1
+:error: clashes with its variable `clear`
+*/
+// 3f-fluid D (R4): a body variable named `clear` would read the minted input
+// instead of itself, so it is a clean error too.
+mod cnt(en:Bool) -> (q:U8@[0]) {
+  reg r:U8 = 0
+  const clear = r == 9  // locate_error_here
+  if en and !clear { wrap r += 1 }
+  q = r
+}
+pub mod clear_var_collision(en:Bool, flush:Bool) -> (q:U8@[0]) {
+  q = cnt(en=en, clear=flush)
+}

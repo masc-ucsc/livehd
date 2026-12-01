@@ -1,0 +1,120 @@
+/*
+:name: early_store_order
+:type: simulation
+*/
+// A register is written in place, and its next value may be stored as soon as it is computed. Every reader of the
+// OLD value has to be done by then: a shift chain (each stage reads the stage before it), a swap, a sum that reads
+// an old stage, a guarded hold and a copy of that guarded register all keep the old-Q
+// semantics, in whatever order the kernel emits them.
+pub mod early_store_order(en:Bool, d:U8) -> (a:U8@[], b:U8@[], c:U8@[], s0:U8@[], s1:U8@[], acc:U16@[], h:U8@[], o:U8@[], x:U8@[], y:U8@[], u:U8@[], w:U8@[]) {
+  reg ra:U8   = 1
+  reg rb:U8   = 2
+  reg rc:U8   = 3
+  reg rs0:U8  = 5
+  reg rs1:U8  = 9
+  reg racc:U16 = 0
+  reg rh:U8   = 0
+  reg ro:U8   = 0
+  reg rx:U8   = 0
+  reg ry:U8   = 0
+  reg ru:U8   = 0
+  reg rw:U8   = 0
+  a  = ra
+  b  = rb
+  c  = rc
+  s0 = rs0
+  s1 = rs1
+  acc = racc
+  h  = rh
+  o  = ro
+  x  = rx
+  y  = ry
+  u  = ru
+  w  = rw
+  rc = rb
+  rb = ra
+  ra = d
+  rs0 = rs1
+  rs1 = rs0
+  wrap racc = racc + rb
+  if en {
+    wrap rh = rh + d
+  }
+  ro = rh
+  wrap rx = rx + d
+  ry = rx ^ 0x5a
+  ru = rw ^ 0x33
+  wrap rw = rw + d + 1
+}
+
+test early_store_order.old_values {
+  mut dut = early_store_order
+  mut ea:U8 = 1
+  mut eb:U8 = 2
+  mut ec:U8 = 3
+  mut es0:U8 = 5
+  mut es1:U8 = 9
+  mut eacc:U16 = 0
+  mut eh:U8 = 0
+  mut eo:U8 = 0
+  mut ex:U8 = 0
+  mut ey:U8 = 0
+  mut eu:U8 = 0
+  mut ew:U8 = 0
+  tick 64 {
+    dut.reset = clock == 0 or clock == 40
+    dut.en    = (clock & 3) != 1
+    dut.d     = (clock * 37 + 11)#[0..=7]
+    const oa   = ea
+    const ob   = eb
+    const oc   = ec
+    const os0  = es0
+    const os1  = es1
+    const oacc = eacc
+    const oh   = eh
+    const ox   = ex
+    const ow   = ew
+    if dut.reset {
+      ea = 1
+      eb = 2
+      ec = 3
+      es0 = 5
+      es1 = 9
+      eacc = 0
+      eh = 0
+      eo = 0
+      ex = 0
+      ey = 0
+      eu = 0
+      ew = 0
+    } else {
+      ec = ob
+      eb = oa
+      ea = dut.d
+      es0 = os1
+      es1 = os0
+      eacc = (oacc + ob) & 0xffff
+      if dut.en {
+        eh = (oh + dut.d) & 0xff
+      }
+      eo = oh
+      ex = (ox + dut.d) & 0xff
+      ey = ox ^ 0x5a
+      eu = ow ^ 0x33
+      ew = (ow + dut.d + 1) & 0xff
+    }
+    step
+    assert(dut.a == ea, "shift chain head")
+    assert(dut.b == eb, "shift chain middle reads the old head")
+    assert(dut.c == ec, "shift chain tail reads the old middle")
+    assert(dut.s0 == es0, "swap first")
+    assert(dut.s1 == es1, "swap second")
+    assert(dut.acc == eacc, "sum reads the old stage")
+    assert(dut.h == eh, "guarded hold")
+    assert(dut.o == eo, "copy of a register that is written under its enable")
+    assert(dut.x == ex, "register written before its reader in emission order")
+    assert(dut.y == ey, "reader of the old value after the register was computed")
+    assert(dut.u == eu, "reader of the old value, writer later")
+    assert(dut.w == ew, "register written after its reader")
+  }
+}

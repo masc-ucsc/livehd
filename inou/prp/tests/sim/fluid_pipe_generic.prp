@@ -1,0 +1,131 @@
+/*
+:name: fluid_pipe_generic
+:type: simulation
+*/
+// 3f-fluid G + P: a pipe whose depth is a generic, called from a fluid body
+// with its default bind (`inc3(a, clock=g)`, three cycles) and with an
+// explicit one (`inc3<n=2>`). The default bind was spliced as a comb, so
+// the result paired the current request with the valid of one three cycles
+// old. The fluid_pipe_gated scoreboard checks both.
+pipe[n] inc3<n=3>(a:U8) -> (c:U9) { c = a + 1 }
+
+fluid gpipe(clock:Clock, a:U8) -> (r:U9) {
+  const run = !r.[retry]
+  const g   = Clock(clock_pin=clock, enable=run)
+  stage[3] t = inc3(a, clock=g)  // a token is lost only if t's stage aborts while the pipe moves
+  r = t
+}
+
+pub mod fluid_pipe_generic(have:Bool, busy:Bool) -> (errors:U8@[0], sent:U16@[0], got:U16@[0]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg nsent:U16 = 0
+  reg ngot:U16  = 0
+
+  fluid mut a:U8 = nil
+  if have { a = send }
+  fluid s = gpipe(a)
+  s.[retry] = busy
+
+  if have and not a.[retry] {
+    wrap send  += 1
+    wrap nsent += 1
+  }
+  if s.[fire] {
+    if s != expect + 1 { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  sent   = nsent
+  got    = ngot
+}
+
+test fluid_pipe_generic.scoreboard {
+  mut dut = fluid_pipe_generic
+  mut rnd:U32 = 0x1234_5678
+  tick 600 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.have  = rnd#[3] == 1 or rnd#[4] == 1
+    dut.busy  = rnd#[9] == 1
+    step
+    assert(dut.errors == 0, "every taken request comes back once, in order")
+    assert(dut.sent >= dut.got and dut.sent - dut.got <= 3, "at most the pipe's three tokens in flight")
+  }
+  assert(dut.got > 150, "tokens flow under random valid and retry")
+}
+
+test fluid_pipe_generic.full_rate {
+  mut dut = fluid_pipe_generic
+  tick 102 {
+    dut.reset = clock < 2
+    dut.have  = true
+    dut.busy  = false
+    step
+  }
+  assert(dut.errors == 0, "in order")
+  assert(dut.got >= 96, "one token per cycle without back pressure")
+}
+
+
+fluid gpipe2(clock:Clock, a:U8) -> (r:U9) {
+  const run = !r.[retry]
+  const g   = Clock(clock_pin=clock, enable=run)
+  stage[2] t = inc3<n=2>(a, clock=g)  // a token is lost only if t's stage aborts while the pipe moves
+  r = t
+}
+
+pub mod fluid_pipe_generic2(have:Bool, busy:Bool) -> (errors:U8@[0], sent:U16@[0], got:U16@[0]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg nsent:U16 = 0
+  reg ngot:U16  = 0
+
+  fluid mut a:U8 = nil
+  if have { a = send }
+  fluid s = gpipe2(a)
+  s.[retry] = busy
+
+  if have and not a.[retry] {
+    wrap send  += 1
+    wrap nsent += 1
+  }
+  if s.[fire] {
+    if s != expect + 1 { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  sent   = nsent
+  got    = ngot
+}
+
+test fluid_pipe_generic.explicit_scoreboard {
+  mut dut = fluid_pipe_generic2
+  mut rnd:U32 = 0x1234_5678
+  tick 600 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.have  = rnd#[3] == 1 or rnd#[4] == 1
+    dut.busy  = rnd#[9] == 1
+    step
+    assert(dut.errors == 0, "every taken request comes back once, in order")
+    assert(dut.sent >= dut.got and dut.sent - dut.got <= 2, "at most the pipe's three tokens in flight")
+  }
+  assert(dut.got > 150, "tokens flow under random valid and retry")
+}
+
+test fluid_pipe_generic.explicit_full_rate {
+  mut dut = fluid_pipe_generic2
+  tick 102 {
+    dut.reset = clock < 2
+    dut.have  = true
+    dut.busy  = false
+    step
+  }
+  assert(dut.errors == 0, "in order")
+  assert(dut.got >= 96, "one token per cycle without back pressure")
+}

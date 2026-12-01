@@ -34,8 +34,9 @@ digest <16 hex>          fnv1a64 of every byte before this line
   strictly increasing. Every other address reads the default: the addresses at or past `depth`,
   and the negative ones. No step reads or writes those (`Projection/MemAddrSound`), so the
   default there has no effect on any run.
-- The design hash is taken over `renderCert D`, not over the file. A DCERT4 file and a DCERT3
-  file of the same design hash the same.
+- The design hash is taken over `renderCert D`, not over the file. A DCERT3 file converted by
+  `dcert_upgrade` is the same record, so a checkpoint taken against the DCERT3 file checks against
+  the DCERT4 one.
 - An `ext` section is opaque. Any tool that does not know its name copies it unchanged. A run
   loop can keep its host state there.
 
@@ -139,7 +140,8 @@ lhd_ckpt to-state  <cert> <ckpt> <out>             the same state as an lgraph-s
 lhd_ckpt import-lhd <cert> <ckpt dir> <out.ckpt> ...  an `lhd sim` checkpoint, imported (below)
 ```
 
-- `<cert>` is a DCERT4, DCERT3 or DCERT1 file.
+- `<cert>` is a DCERT4 file, admitted with `CertIO.readCertChecked` (every earlier version is
+  refused; `dcert_upgrade` converts a DCERT3 file).
 - Exit codes: 0 for OK or SAME; 1 for REFUSED or DIFFER; 2 for usage or I/O errors; 3 when
   the checkpoint does not parse.
 - `init reset` starts every flop at its declared reset value and every memory at its power-on
@@ -159,43 +161,46 @@ a Lean route continue from it:
 lhd_ckpt import-lhd <cert> <ckpt dir> <out.ckpt> [inst:<name>] [map:<file>] [fill] [emit-map] [sim:<dir>]
 ```
 
-It reads both layouts `lhd sim` has written:
-- The current one (LiveHD since 2026-11-21): `<workdir>/ckpt/<test>/c<N>/` with `state.bin` (the
-  DUT state, 64-bit little-endian words), `frame.bin` (the testbench's; not read) and `meta.json`
-  (`cycle`, `words`). Where each value lies comes from `<workdir>/sim/drv.tb.json` (each test's
-  instances: `var`, `stem`, and `base`, the instance's first word) and
-  `<workdir>/sim/<stem>.dut.json` (each field's `name`, `kind` (2 a flop, 3 a memory), `bits`,
-  `word` and `entries`). A value is `bits` bits from bit `(base + word) * 64`, low bits first.
-  Memory entry `e` lies `e * stride` bits further: the stride is the entry's storage width (8,
-  16, 32 bits or whole words), or `bits` for a memory of at most 128 bits whose width is not a
-  storage width (packed). `sim:<dir>` names the `sim` folder when the checkpoint was moved (the
-  folder above the checkpoint must keep the test's name).
-- The earlier one: `<workdir>/ckpt/<test>/ckp<N>/` with `regs.json` (registers by name), one
-  `<inst>.<memory>.hex` per memory (`$readmemh` words), and `meta.json` (the cycle).
+It reads `lhd sim`'s checkpoint folder (the layout LiveHD has written since 2026-11-21):
+`<workdir>/ckpt/<test>/c<N>/` with `state.bin` (the DUT state, 64-bit little-endian words),
+`frame.bin` (the testbench's; not read) and `meta.json` (`cycle`, `words`). Where each value lies
+comes from `<workdir>/sim/drv.tb.json` (each test's instances: `var`, `stem`, and `base`, the
+instance's first word) and `<workdir>/sim/<stem>.dut.json` (each field's `name`, `kind` (2 a flop,
+3 a memory), `bits`, `word` and `entries`). A value is `bits` bits from bit `(base + word) * 64`,
+low bits first. Memory entry `e` lies `e * stride` bits further: the stride is the entry's storage
+width (8, 16, 32 bits or whole words), or `bits` for a memory of at most 128 bits whose width is
+not a storage width (packed). `sim:<dir>` names the `sim` folder when the checkpoint was moved
+(the folder above the checkpoint must keep the test's name). The layout carries no version, so
+every key named here must be there, `words` matching `state.bin`'s size: a missing key is a layout
+this reader does not know, refused (exit 2) with the file and the key named and nothing written,
+never read as 0. The earlier layout (`ckp<N>/` with `regs.json` and one `.hex` file per memory),
+which `lhd sim` has not written since 2026-11-21, is refused the same way, with a message that
+names the current one.
 
 - Names come from the `_io.json` beside the certificate. Flop `n` is the key `<inst>.<n>`: the
-  field `n` of instance `<inst>` (earlier layout: the `regs.json` key). Memory `k` is
-  `<inst>.<i>` (the field; earlier layout: the file `<inst>.<i>.hex`), `i` being the sidecar's
+  field `n` of instance `<inst>`. Memory `k` is the field `<inst>.<i>`, `i` being the sidecar's
   `inst` for it (the cell's instance name), else its `name`. These are the names
   `lhd sim --list-signals` prints.
 - `<inst>` is the testbench's instance name (`var`). It is found when the test has one instance
-  (earlier layout: from the `<inst>.__in.*` keys) unless `inst:` gives it.
-- `map:<file>` overrides names, one line each: `flop <ordinal> <key>` or `mem <ordinal> <key>`
-  (earlier layout: a file name). `emit-map` prints the mapping used, in that format.
+  unless `inst:` gives it.
+- `map:<file>` overrides names, one line each: `flop <ordinal> <key>` or `mem <ordinal> <key>`.
+  `emit-map` prints the mapping used, in that format.
 - A flop or memory with no match is refused, by name. With `fill` it takes its power-on value,
-  and a note says so. Flop keys that no flop claims are listed in a note (earlier layout: inputs
-  `__in.*` and clock history `__clkprev*` aside). A field whose width is not the certificate's
-  is refused.
-- Values are hex (`0x...`) or decimal; a negative one is taken modulo `2 ^ width`. A memory word
-  at or past the memory's depth must be 0.
+  and a note says so. Flop keys that no flop claims are listed in a note. A field whose width is
+  not the certificate's is refused.
+- A memory word at or past the memory's depth must be 0.
 - The result is validated like any other checkpoint before it is written.
 
 `lhd sim`'s design hash is not the certificate's, so the match is by names and shapes. This
 version handles a flat design: registers of sub-instances need `map:` lines.
-`tests/lhd_ckpt_import_test.sh` runs a design under `lhd sim`, imports every checkpoint in both
-layouts (the earlier one written from the current one by a converter in the test) to
-byte-identical checkpoints, and checks that a Lean run from power-on reaches the first one and
-that a Lean run of 10 cycles from each reaches the next.
+`tests/lhd_ckpt_import_test.sh` runs a design under `lhd sim`, imports every checkpoint, and
+checks that a Lean run from power-on reaches the first one and that a Lean run of 10 cycles from
+each reaches the next.
+
+A state built outside `lhd sim` is written as an `lhdcert-ckpt v1` checkpoint directly: write the
+lines (the `design` line from `lhd_ckpt init` on the certificate), run `lhd_ckpt seal`, then
+`lhd_ckpt check`. `pass/lean/xpatch/transport.py` does this for a state it builds from another
+design's run.
 
 ## Running from a checkpoint
 
@@ -229,15 +234,24 @@ The TV and legacy routes are compiled per design, so each has its own driver, wi
 `cert_trace`'s arguments and lines (`HDLProof/Run/Trace.lean`, `traceRun`):
 
 - TV: `pass/lean/tools/scripts/make_tv_sim.py <cert> --out <dir> [--build <root>]` writes one
-  file, `<Name>TvSim.lean`: the certificate, its step reified by `reify_design_chunked`
-  (`Compiler/ReifyGen`, run while the file is compiled) and `traceMain`. The step has
-  `interpretDesign`'s type, so checkpoints are taken of its state as it is, and it compacts as
-  `cert_trace` does. Where `prove_reified_chunked` (`Compiler/ReifyProof`; `prove_reified` for
-  the plain reifier) proves the step equal to
-  `interpretDesign`, T4 and T5 make its resume exact; this driver does not run that proof.
+  file, `<Name>TvSim.lean`: the certificate, its step reified by `reify_design_chunked …
+  tables` (`Compiler/ReifyGen`, run while the file is compiled: `compileDesign`'s program, with
+  memories as vc's tables; `--optimizer on` reifies the program vc runs, after the proved
+  optimizer (`… opt tables`), `--mem fun` keeps memories as functions) and `traceMainTab` (`traceMain` with `--mem
+  fun`). With tables, a start or restored checkpoint is loaded into tables over each memory's depth
+  and a checkpoint is taken of the state the tables stand for (`ResidualFlat.absS`), so it writes
+  every other route's bytes; it compacts only on an explicit `compact:<K>`. With `--mem fun` the
+  step has `interpretDesign`'s type, checkpoints are taken of its state as it is, and it compacts
+  as `cert_trace` does. Where `prove_reified_chunked` (with the same `opt` and `tables` clauses;
+  `Compiler/ReifyProof`; `prove_reified` for the plain reifier) proves the step equal to
+  `interpretDesign` (with tables: read through the tables, from the state they stand for), T4 and
+  T5 make its resume exact; this driver does not run that proof.
 - Legacy: `make_legacy_sim.py <Top>_Lgraph.lean --trace [--io <cert _io.json>] [--build <root>]`
   writes `<Top>_LegacyTrace.lean`, the model then its driver, which takes the certificate as its
-  first argument. The model keeps its own record. A checkpoint converts it by the certificate's
+  first argument. It is the generator's one trace driver (its `--stim` driver was retired). With
+  `--module-prefix <P>` the file holds the driver only and imports `<P>.<Top>_Lgraph`, a model
+  compiled on its own: that is how a model with proof bridges (`emit_fast_bridge`, which imports
+  Mathlib) runs, interpreted (`--build` refuses it). The model keeps its own record. A checkpoint converts it by the certificate's
   names (`_io.json`): flop `<name>` is field `st_<name>`, memory `<name>` is field `st_<name>`,
   a function of the address; a memory restored from a checkpoint is a table of its words below
   its depth, built once, and its default past them. The generator refuses a name the record

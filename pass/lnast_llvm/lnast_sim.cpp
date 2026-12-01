@@ -13,6 +13,7 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/strings/str_split.h"
 #include "cpp_ident.hpp"
 #include "debug_env.hpp"
 #include "file_name.hpp"
@@ -378,14 +379,33 @@ Sim_emitted emit_sim(const Sim_request& request) {
     objects.incremental    = request.incremental;
     objects.dump_bitcode   = request.dump_bitcode;
     objects.unknown_zero   = request.unknown_zero;
+    objects.dirty          = request.dirty;
+    objects.region         = request.region;  // 3f-fluid TG2
+    objects.prune_dead     = request.prune_dead;
+    objects.observed_cells = request.observed_cells;
+    for (const auto& g : graphs) {
+      if (g->get_name() == root) {
+        if (const auto tie = g->get_input_node().attr(livehd::attrs::valid_port_inputs); tie.has() && !tie.get().empty()) {
+          objects.valid_tie_inputs = absl::StrSplit(tie.get(), '\n');
+        }
+        break;
+      }
+    }
     // sim.warn_undefined is a run-time switch (drv.bin --set sim.warn_undefined=false), so the sites
     // are always instrumented, as inou.cgen.sim does.
     objects.warn_undefined = true;
     const auto gen         = generate_sim(*top, lnasts, objects);
     lap("kernels (lnast_llvm)");
     if (!gen.ok) {
-      for (const auto& [name, why] : skipped) {  // usually the real reason: a callee that was not lowered
-        return fail(std::format("{} ({}: {})", gen.why, name, why));
+      // Usually the real reason is a callee that was not lowered: give the reason of the module the failure
+      // names ("call to unknown module 'm'"), not of whichever module was skipped first (CL2 d).
+      for (const auto& [name, why] : skipped) {
+        if (gen.why.find(std::format("'{}'", name)) != std::string::npos) {
+          return fail(std::format("{} ({}: {})", gen.why, name, why));
+        }
+      }
+      for (const auto& [name, why] : skipped) {
+        return fail(std::format("{} (also not lowered: {}: {})", gen.why, name, why));
       }
       return fail(gen.why);
     }
@@ -413,6 +433,14 @@ Sim_emitted emit_sim(const Sim_request& request) {
       d += std::format(",\"gate_word\":{},\"gate_bits\":{}", gen.gate_word, gen.gate_bits);
       d += ",\"edge\":" + str_list(gen.edge_functions) + ",\"fall\":" + str_list(gen.fall_functions)
            + ",\"settle\":" + str_list(gen.settle_functions);
+      if (!gen.edge_guards.empty()) {  // 3f-fluid TG: token-region kernels (lnast_llvm.hpp): word, shift, width, neg per edge kernel
+        d += ",\"edge_guards\":[";
+        for (size_t i = 0; i < gen.edge_guards.size(); ++i) {
+          const auto& g = gen.edge_guards[i];
+          d += std::format("{}{},{},{},{}", i ? "," : "", g.word, g.shift, g.width, g.neg ? 1 : 0);
+        }
+        d += "]";
+      }
       d += std::format(",\"commit\":\"{}\",\"fall_commit\":\"{}\"", esc(gen.commit_function), esc(gen.fall_commit_function));
       d += ",\"clocks\":" + str_list(gen.clocks);
       if (const auto it = init_programs.find(root); it != init_programs.end()) {
@@ -483,10 +511,21 @@ Sim_emitted emit_sim(const Sim_request& request) {
       for (const auto& r : gen.regs) {
         field_row(r, r.entries != 0 ? 3 : 2);
       }
-      d += "],\"undefined\":[";
+      d += "],";
+      if (gen.undefined_any_word >= 0) {
+        d += std::format("\"undefined_any_word\":{},", gen.undefined_any_word);
+      }
+      d += "\"undefined\":[";
       for (size_t i = 0; i < gen.undefined.size(); ++i) {
-        d += std::format("{}{{\"what\":\"{}\",\"where\":\"{}\",\"word\":{}}}", i ? "," : "", esc(gen.undefined[i].what),
-                         esc(gen.undefined[i].where), gen.undefined[i].word);
+        d += std::format("{}{{\"what\":\"{}\",\"where\":\"{}\",\"word\":{}{}}}",
+                         i ? "," : "",
+                         esc(gen.undefined[i].what),
+                         esc(gen.undefined[i].where),
+                         gen.undefined[i].word,
+                         gen.undefined[i].fatal ? ",\"fatal\":true" : "");
+        if (gen.undefined[i].fatal) {
+          ++result.invalid_checks;  // 3f-fluid C: a residual invalid-read check
+        }
       }
       d += "]}\n";
       if (!write_if_different(base + ".dut.json", d)) {

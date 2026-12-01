@@ -1,0 +1,12 @@
+/*
+:name: valid_read_int_assign
+:type: error
+:error: cannot assign boolean value to .o.
+*/
+// 3f-fluid G cleanup: a handshake read is a Bool, so it does not assign to an
+// integer (`U1`) variable; write `o = U1(x.[valid])`.
+pub mod valid_read_int_assign(a:U8, en:Bool) -> (o:U1@[0]) {
+  reg x:U8 = nil
+  if en { x = a }
+  o = x.[valid]  // locate_error_here
+}

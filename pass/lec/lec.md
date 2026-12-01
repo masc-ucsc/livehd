@@ -137,7 +137,17 @@ information.
   when the heuristic mislabels an input; the asserted level follows the flop's
   `negreset`, or an `_n`/`_ni` suffix for a name-detected input). The verdict
   detail line reports the resolved phase and warns `no primary reset input
-  found` when nothing was detected.
+  found` when nothing was detected. A name-detected input (and an explicit one
+  without `:lo`/`:hi`) takes the level its reset LOGIC states when every
+  top-level flop `reset_pin` and memory `reset` it reaches agrees on one
+  (`reset_input_polarity`: NOT and `== 0` invert, AND/OR, a reduce-OR, a bit
+  select and a mux's data arms keep the level; anything else, a mux select
+  included, leaves the name's level). `negedge rst_v[1]` and
+  `wire rst_n = scan ? 1 : rst_a` are therefore active low. By name both read
+  active high, so the prologue drove the reset's inactive level and the window
+  held it asserted (`equiv/lec/reset_polarity_structure*`). Structure never
+  adds a reset input: `scan` above stays free, so the prologue cannot force
+  that reset.
 - **auto — managed portfolio** (`formal.engine=auto`): sequential designs
   race `bmc:internal,bmc:lazy,ind:internal`, plus `bmc:intblast` when
   `formal.lec.int_blast` is enabled. Each arm encodes in its own forked process.
@@ -189,6 +199,50 @@ information.
   `tests/lec_observe_test.sh` (dead bits prove, live bits never prove under
   `ind` and refute under `auto`), `tests/observe_test.cpp`,
   `inou/prp/tests/equiv/obs_{dead,live}_bits*`.
+- **Valid-qualified fluid-flop state** (`formal.lec.valid_qualified`, default
+  true since 2026-12-01 (owner); `false` restores full payload equality only.
+  The weaker relation can also LOSE a proof (an output that reads a payload while
+  invalid, where full equality was inductive: `lhd/tests/lhd_fflop_test`), so a
+  qualified run that ends below an unbounded proof (and is not refuted) is
+  re-solved once with full equality and the better verdict is kept (detail
+  `full payload equality (the valid-qualified relation was not inductive)`);
+  single-step inductive miter). Fluid flops are recognized by name for now (the
+  `Fflop` cell of a `fflop`/`___fstage_*`/`___fflop_*` instance); recognizing
+  fflop.v-behaviour retry stages structurally (inline flops, latch pairs,
+  negedge) is the next step (todo 3f-fluid). A fluid flop's payload is don't-care
+  while its valid is clear (owner ruling 2026-11-30, `fflop.v`), so two
+  correct implementations may load different garbage there and full equality
+  of the payload cut is not inductive (lhdsuite fpu: Verilog `stage` dins are
+  built from other expressions than pyrope2's while `dinValid=0`). With the
+  option each paired payload cut (fflop.v's names after the Fflop expansion:
+  `<cell>.q` guarded by `<cell>.priv_qValidla2`, `<cell>.shadowq` by
+  `<cell>.shadowValid`; or a `___fflop_*` mod's `<cell>.qr` by
+  `<cell>.qValid`) whose 1-bit valid cut is paired too is related only under
+  that valid: the implementation's current payload is seeded
+  `v ? s : fresh` over the shared symbols, so the hypothesis is
+  `v -> q_ref == q_impl`, and the payload's next state is compared only where
+  a next valid (either side's, or an X reference valid) is set. Valid bits are
+  compared exactly. Soundness does not depend on the guess: the relation is
+  weaker than full equality (initially true whenever full equality is), it is
+  re-proven every step, and every output obligation is unchanged, so a payload
+  an output reads while invalid still makes the step fail (and BMC refutes it).
+  BMC compares outputs, never state, and is unaffected. The verdict detail says
+  `valid-qualified state: N fluid-flop payload cut(s) ...`. A windowed cut
+  qualifies (the guard wraps the window seed); a bit-blasted one does not, and
+  a qualified cut leaves the observability reduction. The phase-composed step
+  (latch/negedge designs) keeps full cuts.
+- **Valid-qualified outputs** (`formal.lec.valid_outputs=payload:valid,...`,
+  default empty). An ASSUMPTION about the environment: the consumer ignores a
+  payload output while its valid output is low. Each listed payload output is
+  encoded `valid != 0 ? payload : 0` on both sides in every engine (comb, ind,
+  BMC, phase), so it is compared only in valid cycles; the valid output keeps
+  its exact compare point, and an X reference valid keeps the payload compared.
+  The verdict discloses it (`N output(s) compared only while their valid is
+  set (formal.lec.valid_outputs=...)`), it is part of the verdict-cache key,
+  and the hierarchical driver applies it to the top def only. Without it a
+  Verilog that exposes a stage's `q` directly (fpu `norm_icc`) and a Pyrope
+  that zeroes the output while invalid differ observably, and that is a real
+  difference. Tests: `tests/lec_valid_qualified_test.sh`.
 - **Register-cone decomposition** (`formal.lec.cones`, default on): the classical
   compare-point method (van Eijk's register correspondence; "compare points" in
   Formality/Conformal). Cutting at name-matched registers already makes each
@@ -364,7 +418,16 @@ information.
   br_ram_flops_tile (16x32, EnableReset=0) refuted both cvc5 obligations at
   checked step 1 on a read of never-written entry 0 and now proves UNBOUNDED
   (ind, ~1 s). The same tie exists for a single packed size*bits flop (the
-  slang const-indexed unpacked array). Companion rule in `pass.liberty gensim`:
+  slang const-indexed unpacked array). When that flop is cgen's inline storage
+  of the memory (`__lhdmem_h<hex>_e_data`, whose name decodes to the memory's)
+  and has a reset pin, BMC starts it at its constant `initial`, the way the
+  reference memory starts at its initializer: a memory's initializer is its
+  reset value AND its power-on contents, and cgen writes both (an `initial`
+  block and the reset arm), but the read-back flop keeps one `initial` beside
+  its reset pin, which the flop rule reads as a reset value only. Before, with
+  a reset the prologue could not force (a derived one), the reference started
+  at its initializer against a free implementation and refuted
+  (`equiv/lec/mem_storage_poweron*`). Companion rule in `pass.liberty gensim`:
   a QN cell is modeled `Flop(Not(D))` so the model's state IS the pin the
   netlist observes -- `Not(Flop(D))` shared the complement and refuted every
   resetless register read before its first write on ASAP7 only. Regression:

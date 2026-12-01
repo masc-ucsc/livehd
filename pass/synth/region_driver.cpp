@@ -642,7 +642,10 @@ bool Region_driver::over_budget(std::string_view region, uint64_t rss_before, si
         : coordinator_ ? std::format("parallel process RAM ceiling {} MiB (half of physical RAM or lhd.ram_max_mb, whichever "
                                      "is smaller)",
                                      mib(total_ceiling))
-                       : std::format("process RAM ceiling {} MiB (lhd.ram_max_mb)", mib(total_ceiling));
+                       : std::format("process RAM ceiling {} MiB (lhd.ram_max_mb){}", mib(total_ceiling), [] {
+                           const auto note = cost::host_budget_note();  // the host-wide budget: who else holds it
+                           return note.empty() ? std::string{} : "; " + note;
+                         }());
   // Once earlier colors exist to blame, say so: their retained memory is the
   // cost, and the stock `pass.color.synth.max_gate=<smaller>` hint is then the
   // wrong advice.

@@ -1,0 +1,57 @@
+/*
+:name: invalid_check_two_loop_const
+:type: compile
+:expect_instances: u_loop_0=1 *=1
+*/
+// 3f-fluid C (boom4 ITLB): no `nil` in the source, but each inlined `entry`
+// call seeds its outputs with `nil`, so the unit runs the invalid-read
+// analysis. The output's valid holds on every path; the merges of its
+// check-only valid shadow used to keep one mux per branch whose arms were all
+// valid (the second loop's `const e` keeps them), more opaque leaves than the
+// prover's truth table takes, so a residual check was left on the output.
+// Equal-arm merges now fold and the prover skips an irrelevant mux select: no
+// marker (the one instance is the first loop, rolled).
+comb entry(data:U42) -> (ppn:U20, u:U1, ae_ptw:U1, ae_final:U1, pf:U1, gf:U1, sx:U1, px:U1) {
+  ppn = data#[22..+20]
+  u = data#[21]
+  ae_ptw = data#[19]
+  ae_final = data#[18]
+  pf = data#[16]
+  gf = data#[15]
+  sx = data#[13]
+  px = data#[7]
+}
+pub mod invalid_check_two_loop_const(io_ptw_ptbr_mode:U4, io_req_bits_vaddr:U40) -> (io_resp_paddr:U32@[]) {
+  comptime const vpnBits = 9*3
+  type VPN = Unsigned(bits=vpnBits)
+  comptime const rows = 32/4
+  comptime const laneBits = std.clog2(4)
+  comptime const totalRows = rows*1
+  reg rowTags:[8]VPN:[ordering="old"] = nil
+  reg sectorData:[32]U42:[ordering="old"] = nil
+  reg validSectors:U32 = nil
+  reg superData:[4]U42:[ordering="old"] = nil
+  reg superValid:U4 = nil
+  const vmEnabled:U1 = io_ptw_ptbr_mode#[3..<4]
+  const vpn = io_req_bits_vaddr#[12..+27]
+  const set = (vpn >> laneBits)%1
+  const requestedSector = vpn%4
+  mut sectorPPN:U20 = 0
+  for way in 0..<8 {
+    const row = way
+    const mask = validSectors#[(row*4)..+4]
+    const hit = mask != 0 and (rowTags[row%8] >> laneBits) == (vpn >> laneBits)
+    if hit {
+      if mask#[requestedSector] != 0 and vmEnabled != 0 {
+        const e = entry(sectorData[(row*4 + requestedSector)%32])
+        sectorPPN = sectorPPN | e.ppn
+      }
+    }
+  }
+  for i in 0..<4 {
+    if superValid#[i] != 0 {
+      const e = entry(superData[i])
+    }
+  }
+  io_resp_paddr = sectorPPN
+}

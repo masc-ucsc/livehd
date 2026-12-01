@@ -1,0 +1,47 @@
+/*
+:name: fluid_stage_signed
+:type: simulation
+*/
+// 3f-fluid F: an untyped fluid stage keeps its value's sign, as a pipe
+// `stage` does. `a - 200` is negative for a < 200; the two fluid flops (and
+// their shadows, filled while the consumer stalls) carry it signed, so the
+// S10 output reads the same negative value.
+fluid fneg(a:U8) -> (r:S10) {
+  fluid stage[2] t = a - 200
+  r = t
+}
+
+pub mod fluid_stage_signed(have:Bool, busy:Bool) -> (errors:U8@[0], got:U16@[0]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg ngot:U16  = 0
+  fluid mut a:U8 = nil
+  if have { a = send }
+  fluid s = fneg(a)
+  s.[retry] = busy
+  if have and not a.[retry] {
+    wrap send += 1
+  }
+  if s.[fire] {
+    if s != expect - 200 { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  got    = ngot
+}
+
+test fluid_stage_signed.neg {
+  mut dut = fluid_stage_signed
+  mut rnd:U32 = 0x1234_5678
+  tick 400 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.have  = rnd#[3] == 1 or rnd#[4] == 1
+    dut.busy  = rnd#[9] == 1
+    step
+    assert(dut.errors == 0, "every token keeps its sign and order")
+  }
+  assert(dut.got > 100, "flow")
+}

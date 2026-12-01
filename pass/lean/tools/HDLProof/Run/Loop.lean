@@ -20,6 +20,15 @@ I/O (traces, VCD, checkpoints, lockstep).
    peeks with the guess (outputs, no edge), peeks again with the final inputs when a request
    completed (the `mealy` check), and takes the one step from there. Each state is used once,
    so vc updates its environment in place.
+   A MOORE design (`ctx.moore`: `Compiler/Moore`'s `isMoore`, which the driver checks) has no
+   output that depends on an input in the same cycle, so the outputs on the guess are the
+   outputs on the final inputs: the cycle evaluates the outputs once and takes one step with the
+   final inputs, with no second evaluation and no `mealy` check. The driver gives an engine with
+   no peek of its own a Moore peek (`SelectedEngine.mooreEngine`: the outputs of the design's
+   output cone, not a whole step); an engine with no peek at all steps on the guess and, when a
+   request completed, once more on the final inputs (the next state), without the check.
+   `Run/Sound`'s `cycleStep_stepFinal`: the host's plan, on the outputs a cycle records, gives
+   the inputs it applied.
 6. Commit: the next state, and each completed write (memory, console, `exit`, a register). A
    write to a `rom` region stops with `rom-write`, a write to `exit` with `exit`, and a data
    access to a `watch` word with `watchpoint`, all after the edge.
@@ -45,11 +54,32 @@ structure Ctx where
   inW     : Array Nat
   /-- `stim` as tables (`StimTab.of`), when there is one: the same inputs, built once -/
   stimTab : Option StimTab := none
+  /-- one evaluation of the outputs per cycle (module header, step 5); the driver sets it only
+  for a design `Compiler.Moore.isMoore` accepts -/
+  moore   : Bool := false
+  /-- `edges` as a table (`EdgeTab.of`), when there is one: the same edges, built once -/
+  edgeTab : Option EdgeTab := none
 
-def Ctx.mk' (D : DesignCert) (bind : Bind) (stim : Option Stim) (edges : EdgeSpec) : Ctx :=
+/-- The context of a run that ends before cycle `lim`. -/
+def Ctx.mk' (D : DesignCert) (bind : Bind) (stim : Option Stim) (edges : EdgeSpec) (lim : Nat) :
+    Ctx :=
   { D, bind, stim, edges,
     inW := (Array.range (maxInput D)).map (inputWidth D),
-    stimTab := stim.map (StimTab.of D) }
+    stimTab := stim.map (StimTab.of D),
+    edgeTab := some (EdgeTab.of D edges lim) }
+
+/-- The clocks that fire on cycle `k`: from the table when there is one, else `edgesAt`. -/
+@[inline] def Ctx.edgesOn (ctx : Ctx) (k : Nat) : ClockEdges :=
+  match ctx.edgeTab with
+  | some t => t.at k
+  | none => edgesAt ctx.D ctx.edges k
+
+/-- A run's context gives `edgesAt`'s edges on every cycle. -/
+theorem Ctx.edgesOn_mk' (D : DesignCert) (bind : Bind) (stim : Option Stim) (edges : EdgeSpec)
+    (lim k : Nat) : (Ctx.mk' D bind stim edges lim).edgesOn k = edgesAt D edges k :=
+  EdgeTab.at_of D edges lim k
+
+#audit_axioms HDLProof.Run.Ctx.edgesOn_mk'
 
 /-- The engine's state (`E.view s` is the design's), the host, the cycle. -/
 structure LoopState (σ : Type) where
@@ -77,6 +107,9 @@ structure CycleOut (σ : Type) where
   events  : Array BusEvent := #[]
   status  : Option String := none
   applied : Bool := true
+  /-- the engine's peeks and steps in the cycle -/
+  peeks   : Nat := 0
+  steps   : Nat := 0
 
 @[inline] def outVal (outs : Array BV) (k : Nat) : Nat := (bv_uint (outs[k]?.getD (mk_bv 0 0))).toNat
 
@@ -184,7 +217,7 @@ def cycleStep {σ : Type} (ctx : Ctx) (E : Engine σ) (st : LoopState σ) :
     Except (String × LoopState σ) (CycleOut σ) :=
   match st with
   | ⟨q, host, k⟩ =>
-    let e := edgesAt ctx.D ctx.edges k
+    let e := ctx.edgesOn k
     let guess := ctx.guess k
     match E.peek? with
     | some pk =>
@@ -194,21 +227,33 @@ def cycleStep {σ : Type} (ctx : Ctx) (E : Engine σ) (st : LoopState σ) :
         match plan ctx host k guess og with
         | .stop why h =>
           .ok { next := ⟨q1, h, k⟩, tick := { edges := e, input := guess }, outs := og,
-                status := some why, applied := false }
+                status := some why, applied := false, peeks := 1 }
         | .go inputs h done events =>
-          match (if inputs == guess then .ok (og, q1) else pk e inputs q1) with
+          if ctx.moore then
+            -- a Moore design: the peek's outputs are the final inputs' too; one step
+            match E.step e inputs q1 with
+            | .error (err, q') => .error (err, ⟨q', host, k⟩)
+            | .ok (o', q3) =>
+              .ok { next := ⟨q3, (commit ctx h done).1, k + 1⟩,
+                    tick := { edges := e, input := inputs }, outs := o', events,
+                    status := (commit ctx h done).2, peeks := 1, steps := 1 }
+          else
+          -- compared once: the second peek and the count read it
+          let same := inputs == guess
+          match (if same then .ok (og, q1) else pk e inputs q1) with
           | .error (err, q') => .error (err, ⟨q', host, k⟩)
           | .ok (o, q2) =>
+            let peeks := if same then 1 else 2
             if o == og then
               match E.step e inputs q2 with
               | .error (err, q') => .error (err, ⟨q', host, k⟩)
               | .ok (o', q3) =>
                 .ok { next := ⟨q3, (commit ctx h done).1, k + 1⟩,
                       tick := { edges := e, input := inputs }, outs := o', events,
-                      status := (commit ctx h done).2 }
+                      status := (commit ctx h done).2, peeks, steps := 1 }
             else
               .ok { next := ⟨q2, h, k⟩, tick := { edges := e, input := inputs }, outs := og,
-                    status := some "mealy", applied := false }
+                    status := some "mealy", applied := false, peeks }
     | none =>
       match E.step e guess q with
       | .error (err, q') => .error (err, ⟨q', host, k⟩)
@@ -216,19 +261,22 @@ def cycleStep {σ : Type} (ctx : Ctx) (E : Engine σ) (st : LoopState σ) :
         match plan ctx host k guess og with
         | .stop why h =>
           .ok { next := ⟨q, h, k⟩, tick := { edges := e, input := guess }, outs := og,
-                status := some why, applied := false }
+                status := some why, applied := false, steps := 1 }
         | .go inputs h done events =>
           -- the guess's step when no request completed, else a step on the final inputs
-          match (if inputs == guess then .ok (og, qg) else E.step e inputs q) with
+          let same := inputs == guess
+          match (if same then .ok (og, qg) else E.step e inputs q) with
           | .error (err, q') => .error (err, ⟨q', host, k⟩)
           | .ok (o, q') =>
-            if o == og then
+            let steps := if same then 1 else 2
+            -- a Moore design's outputs are the guess's: no check
+            if ctx.moore || o == og then
               .ok { next := ⟨q', (commit ctx h done).1, k + 1⟩,
                     tick := { edges := e, input := inputs }, outs := o, events,
-                    status := (commit ctx h done).2 }
+                    status := (commit ctx h done).2, steps }
             else
               .ok { next := ⟨q, h, k⟩, tick := { edges := e, input := inputs }, outs := og,
-                    status := some "mealy", applied := false }
+                    status := some "mealy", applied := false, steps }
 
 end Run
 end HDLProof

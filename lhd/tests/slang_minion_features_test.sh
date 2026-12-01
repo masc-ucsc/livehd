@@ -484,7 +484,7 @@ echo "PASS: uncertain packed-field writes preserve definite siblings"
 # files.
 cat >"$W/clocked_child.prp" <<'EOF'
 pub mod clocked_child(clk:Clock, d_i:U1) -> (q_o:U1@[]) {
-  reg q:U1
+  reg q:U1:[reset_pin=false] = 0sb?
   q = d_i
   q_o = q
 }

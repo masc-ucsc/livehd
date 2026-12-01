@@ -6,8 +6,8 @@
 */
 // Native Slang must retain the two registers written in separate processes.
 pub mod blocking_ff_state::[timecheck=false](clk:Clock, d:U1) -> (q:U1@[]) {
-  reg sync_0:U1
-  reg sync_1:U1
+  reg sync_0:U1:[reset_pin=false] = 0sb?
+  reg sync_1:U1:[reset_pin=false] = 0sb?
   sync_0 = d
   sync_1 = sync_0
   q = sync_1

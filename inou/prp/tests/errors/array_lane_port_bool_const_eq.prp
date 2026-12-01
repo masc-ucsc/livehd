@@ -1,0 +1,11 @@
+/*
+:name: array_lane_port_bool_const_eq
+:type: error
+:error: same type \(q\.1:Bool vs
+*/
+// CL2 review: a constant-index lane of a `[N]Bool` input PORT is a Bool, so
+// comparing it with an integer is a type error (`q[1] == 1` compiled while the
+// runtime-index `q[i] == 1` was rejected).
+comb array_lane_port_bool_const_eq(q:[4]Bool) -> (o:Bool) {
+  o = q[1] == 1
+}

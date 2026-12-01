@@ -1,0 +1,16 @@
+/*
+:name: clear_bind_clock
+:type: error
+:tolg: 1
+:error: is a `Clock`: a Clock is never a clear
+*/
+// 3f-fluid D (R4): a Bool binds to a `Clear` input, a Clock never does. Here
+// the child's MINTED clear is bound by name.
+mod cnt(en:Bool) -> (q:U8@[0]) {
+  reg r:U8 = 0
+  if en { wrap r += 1 }
+  q = r
+}
+pub mod clear_bind_clock(clk:Clock, en:Bool) -> (q:U8@[0]) {
+  q = cnt(en=en, clear=clk)  // locate_error_here
+}

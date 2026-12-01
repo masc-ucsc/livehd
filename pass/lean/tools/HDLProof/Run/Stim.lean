@@ -1,10 +1,11 @@
 /-
 # Stimulus and edge files, as ticks
 
-The `stim v1` and `edges v1` formats that `cert_trace` reads (and the legacy driver, and
-`dcert2_memroute` for `stim v1`), as a library, so a driver can turn a file into the `Tick` list
-`Compiler.Direct.refTrace` takes. The readers and the per-cycle rules are `cert_trace`'s, copied
-unchanged (cert_trace keeps its own copy):
+The `stim v1` and `edges v1` formats, as a library, so a driver can turn a file into the `Tick`
+list `Compiler.Direct.refTrace` takes. These are the one reader of each and the one set of
+per-cycle rules for every trace driver: `cert_trace`, `cert_run`, the per-design TV and legacy
+`--trace` drivers (`Run/Trace`), and `dcert2_memroute` (its stimulus and its `edges:file:`). The
+formats and rules:
 
 * `stim v1`: `in <ordinal> <width> <value>` (every cycle) and `at <cycle> in <ordinal> <width>
   <value>` (that cycle wins); an unlisted input is 0 at its declared width.
@@ -14,8 +15,13 @@ unchanged (cert_trace keeps its own copy):
 
 Cycle numbers are absolute: the tick of cycle `k` is the same whether a run starts at 0 or
 resumes at a checkpoint before `k`.
+
+`inputAt` and `edgesAt` are the rules; a loop reads them through tables built once per run, so a
+cycle does not scan the stimulus or the schedule: `StimTab` (`tests/stim_tab_check.lean` checks
+it against `inputAt`) and `EdgeTab` (`EdgeTab.at_of`: its lookup is `edgesAt` on every cycle).
 -/
 import LeanSemanticPrimitives.Compiler.DirectTrace
+import LeanSemanticPrimitives.Projection.AxiomGate
 import Std.Data.HashMap
 
 namespace HDLProof
@@ -76,7 +82,7 @@ def inputAt (D : DesignCert) (st : Stim) (k : Nat) : RuntimeInput :=
 names it (its first `in` line, else 0 at its declared width), and the `at` lines grouped by
 cycle, in file order. `StimTab.inputAt` gives `inputAt`'s inputs (the same first-match rules)
 without scanning the stimulus and the design's sources on every cycle
-(`tests/stim_tab_check.lean` checks the two against each other). cert_trace keeps a copy. -/
+(`tests/stim_tab_check.lean` checks the two against each other). -/
 structure StimTab where
   base : RuntimeInput
   at_  : Std.HashMap Nat (Array (Nat × Nat × Int))
@@ -141,6 +147,138 @@ def edgesAt (D : DesignCert) (e : EdgeSpec) (k : Nat) : ClockEdges :=
     if k % 3 == 2 then Array.replicate D.clocks.size false
     else Array.replicate D.clocks.size true
   | .all => Array.replicate D.clocks.size true
+
+/-! ## The schedule as a table
+
+`edgesAt` on a file scans its rows on every cycle (`find?`), so a run of `n` cycles costs
+`n × rows`. `EdgeTab.of D e lim` builds the schedule once: a file's rows as an array indexed by
+cycle, for the cycles below `lim` (the run's end) and the largest cycle a row names; `EdgeTab.at`
+reads it. `EdgeTab.at_of`: on every cycle it is `edgesAt D e k`, so a loop that reads the table
+steps on the ticks of `edgesAt`. -/
+
+/-- The clocks a row of an `edges v1` file fires on its cycle (`edgesAt`'s value there): the
+row's bit for each of the design's clocks, and every clock the row has no bit for. -/
+def rowEdges (D : DesignCert) (bs : Array Bool) : ClockEdges :=
+  (Array.range D.clocks.size).map (fun c => bs.getD c true)
+
+/-- One more than the largest cycle a row names (0 without rows). -/
+def rowsTop (rows : List (Nat × Array Bool)) : Nat :=
+  rows.foldr (fun r m => max (r.1 + 1) m) 0
+
+/-- Cycles `0 .. n - 1` of a file's schedule: on each the first row naming it, else every clock.
+The rows are written last to first, so the first row naming a cycle is written last (the row
+`find?` takes); a row at or past `n` writes nothing (`setIfInBounds`: `set!` would report each
+such row as an out-of-bounds index on stderr). -/
+def fileTab (D : DesignCert) (rows : List (Nat × Array Bool)) (n : Nat) : Array ClockEdges :=
+  rows.foldr (fun r t => t.setIfInBounds r.1 (rowEdges D r.2))
+    (Array.replicate n (Array.replicate D.clocks.size true))
+
+/-- An edge schedule as a table, built once per run (`EdgeTab.of`; `EdgeTab.at` reads it). -/
+structure EdgeTab where
+  /-- every clock fires -/
+  fire  : ClockEdges
+  /-- `third`: no clock fires on cycles `k % 3 = 2` -/
+  quiet : Option ClockEdges := none
+  /-- a file's schedule on cycles `0 .. rows.size - 1` (`fileTab`) -/
+  rows  : Array ClockEdges := #[]
+  /-- every row of a file names a cycle below `top` (`rowsTop`) -/
+  top   : Nat := 0
+  /-- the schedule itself, for a cycle past `rows` that a row may name (one past the run's end) -/
+  past  : Nat → ClockEdges
+
+/-- `e` as a table for a run that ends before cycle `lim`: a file's rows by cycle, below `lim`. -/
+def EdgeTab.of (D : DesignCert) (e : EdgeSpec) (lim : Nat) : EdgeTab :=
+  let fire := Array.replicate D.clocks.size true
+  match e with
+  | .all => { fire, past := edgesAt D e }
+  | .third => { fire, quiet := some (Array.replicate D.clocks.size false), past := edgesAt D e }
+  | .file rows =>
+    let top := rowsTop rows
+    { fire, top, rows := fileTab D rows (min lim top), past := edgesAt D e }
+
+/-- The clocks that fire on cycle `k`: `edgesAt`'s (`EdgeTab.at_of`). -/
+@[inline] def EdgeTab.at (t : EdgeTab) (k : Nat) : ClockEdges :=
+  if h : k < t.rows.size then t.rows[k]
+  else if t.top ≤ k then
+    match t.quiet with
+    | some q => if k % 3 == 2 then q else t.fire
+    | none => t.fire
+  else t.past k
+
+theorem edgesAt_file_cons (D : DesignCert) (r : Nat × Array Bool) (rs : List (Nat × Array Bool))
+    (k : Nat) :
+    edgesAt D (.file (r :: rs)) k = if r.1 = k then rowEdges D r.2 else edgesAt D (.file rs) k := by
+  obtain ⟨c, bs⟩ := r
+  by_cases h : c = k
+  · subst h; simp [edgesAt, rowEdges]
+  · simp [edgesAt, h]
+
+theorem fileTab_size (D : DesignCert) (rows : List (Nat × Array Bool)) (n : Nat) :
+    (fileTab D rows n).size = n := by
+  induction rows with
+  | nil => simp [fileTab]
+  | cons r rs ih =>
+    simp only [fileTab, List.foldr_cons, Array.size_setIfInBounds] at ih ⊢
+    exact ih
+
+/-- Below `n`, the table holds `edgesAt`'s value of every cycle. -/
+theorem fileTab_getElem? (D : DesignCert) (rows : List (Nat × Array Bool)) {n k : Nat}
+    (hk : k < n) : (fileTab D rows n)[k]? = some (edgesAt D (.file rows) k) := by
+  induction rows with
+  | nil => simp [fileTab, edgesAt, hk]
+  | cons r rs ih =>
+    have hs := fileTab_size D rs n
+    simp only [fileTab, List.foldr_cons] at ih hs ⊢
+    rw [Array.getElem?_setIfInBounds, edgesAt_file_cons]
+    by_cases h : r.1 = k
+    · subst h; simp [hs, hk]
+    · simp [h, ih]
+
+theorem lt_rowsTop (rows : List (Nat × Array Bool)) : ∀ r ∈ rows, r.1 < rowsTop rows := by
+  induction rows with
+  | nil => simp
+  | cons r rs ih =>
+    intro x hx
+    simp only [rowsTop, List.foldr_cons] at ih ⊢
+    rcases List.mem_cons.mp hx with rfl | hx
+    · omega
+    · have := ih x hx; omega
+
+/-- A cycle no row can name fires every clock. -/
+theorem edgesAt_file_past (D : DesignCert) (rows : List (Nat × Array Bool)) {k : Nat}
+    (hk : rowsTop rows ≤ k) : edgesAt D (.file rows) k = Array.replicate D.clocks.size true := by
+  have : rows.find? (fun r => r.1 == k) = none := by
+    rw [List.find?_eq_none]
+    intro x hx h
+    have := lt_rowsTop rows x hx
+    simp at h; omega
+  simp [edgesAt, this]
+
+/-- **The table is the schedule**: for every schedule, run end and cycle, `EdgeTab.at` is
+`edgesAt`. -/
+theorem EdgeTab.at_of (D : DesignCert) (e : EdgeSpec) (lim k : Nat) :
+    (EdgeTab.of D e lim).at k = edgesAt D e k := by
+  cases e with
+  | all => simp [EdgeTab.of, EdgeTab.at, edgesAt]
+  | third => simp only [EdgeTab.of, EdgeTab.at, edgesAt]; simp
+  | file rows =>
+    have hrows : (EdgeTab.of D (.file rows) lim).rows = fileTab D rows (min lim (rowsTop rows)) :=
+      rfl
+    have htop : (EdgeTab.of D (.file rows) lim).top = rowsTop rows := rfl
+    unfold EdgeTab.at
+    split
+    · rename_i h
+      have h' : k < min lim (rowsTop rows) := by rwa [hrows, fileTab_size] at h
+      have := fileTab_getElem? D rows h'
+      rw [← hrows, Array.getElem?_eq_getElem h] at this
+      exact Option.some.inj this
+    · split
+      · rename_i h2
+        rw [htop] at h2
+        exact (edgesAt_file_past D rows h2).symm
+      · rfl
+
+#audit_axioms HDLProof.Run.EdgeTab.at_of
 
 /-- The ticks of cycles `start .. start + n - 1`. -/
 def ticks (D : DesignCert) (st : Stim) (e : EdgeSpec) (start n : Nat) : List Tick :=

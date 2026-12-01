@@ -141,7 +141,8 @@ struct MemoryPort {
   PinRef                addr, din, enable;
   std::optional<PinRef> clock;
   // Resolved domain of THIS port. A port that does not commit (an asynchronous
-  // read) carries no obligation and keeps `has_domain == false`.
+  // read) carries no obligation and keeps `has_domain == false`. A port with no
+  // clock pin of its own takes the memory's first port clock (scan_design).
   uint32_t              clock_ordinal = 0;
   bool                  has_domain    = false;
 };

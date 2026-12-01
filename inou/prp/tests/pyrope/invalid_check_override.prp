@@ -1,0 +1,35 @@
+/*
+:name: invalid_check_override
+:type: compile
+:expect_instances: *=0
+*/
+// 3f-fluid C (R2): a write into a register with a reset value is checked only
+// where it takes effect, and a later write in program order replaces an
+// earlier one (last write wins). Every value these registers commit is valid,
+// so no residual check (zero instances) and no compile-time `invalid-read`:
+//   total: the default-then-override idiom; `v` is invalid only when !start,
+//          and then the later `total = 0` replaces the first write.
+//   slot:  the conditional write of the invalid `w` never takes effect; the
+//          unconditional write after it always replaces it.
+//   cnt:   the second conditional write covers exactly the cycles `w` is
+//          invalid.
+pub mod invalid_check_override(start:Bool, c:Bool, a:U8, d:U8) -> (q:U8@[0], q2:U8@[1], q3:U8@[0]) {
+  reg total:U8 = 0
+  mut v:U8 = nil
+  if start { v = a }
+  total = v
+  if !start { total = 0 }
+  q = total
+
+  reg slot:U8 = 0
+  mut w:U8 = nil
+  if c { w = d }
+  if !c { slot = w }
+  slot = d
+  q2 = slot
+
+  reg cnt:U8 = 0
+  if !c { cnt = w }
+  if !c { cnt = 7 }
+  q3 = cnt
+}

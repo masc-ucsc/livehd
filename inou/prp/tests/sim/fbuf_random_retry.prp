@@ -1,0 +1,88 @@
+/*
+:name: fbuf_random_retry
+:type: simulation
+*/
+// 3f-fluid F (R6): a fluid stage under random valid and random retry. The mod
+// presents a counter as the request whenever `have` is set, advances it when
+// the request is taken (`not a.[retry]`), and checks every response that
+// fires against the next value it expects: no token is lost, none is
+// duplicated, and the order is kept. The fluid flop holds at most two tokens
+// (q and the shadow entry), so at most two are in flight, and its retry is
+// registered. A second test checks the throughput: with a request every cycle
+// and no back pressure one token moves per cycle.
+fluid fbuf(a:U8) -> (r:U8) {
+  fluid stage[1] t = a
+  r = t
+}
+
+pub mod fbuf_random_retry(have:Bool, busy:Bool) -> (errors:U8@[0], sent:U16@[0], got:U16@[0], held:Bool@[0]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg nsent:U16 = 0
+  reg ngot:U16  = 0
+
+  fluid mut a:U8 = nil
+  if have { a = send }         // a.[valid] is `have`
+  fluid s = fbuf(a)
+  s.[retry] = busy             // back pressure from the consumer
+
+  if have and not a.[retry] {  // taken: present the next request
+    wrap send  += 1
+    wrap nsent += 1
+  }
+  if s.[fire] {
+    if s != expect { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  sent   = nsent
+  got    = ngot
+  held   = a.[retry]
+}
+
+test fbuf_random_retry.scoreboard {
+  mut dut = fbuf_random_retry
+  mut rnd:U32 = 0x1234_5678
+  mut most:U16 = 0
+  tick 600 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.have  = rnd#[3] == 1 or rnd#[4] == 1
+    dut.busy  = rnd#[9] == 1
+    step
+    assert(dut.errors == 0, "every taken request comes back once, in order")
+    assert(dut.sent >= dut.got and dut.sent - dut.got <= 2, "a fluid flop holds at most two tokens")
+  }
+  assert(dut.got > 150, "tokens flow under random valid and retry")
+}
+
+test fbuf_random_retry.fill_and_drain {
+  mut dut = fbuf_random_retry
+  tick 12 {
+    dut.reset = clock < 2
+    dut.have  = clock >= 2
+    dut.busy  = clock >= 2 and clock < 8   // the consumer stalls: both entries fill
+    step
+    if clock >= 5 and clock < 8 {
+      assert(dut.sent == 2 and dut.got == 0, "two tokens held while the consumer retries")
+      assert(dut.held, "a full fluid flop retries its producer")
+    }
+  }
+  assert(dut.errors == 0, "the held tokens leave in order")
+  assert(dut.got >= 4, "the flop drains once the consumer accepts")
+}
+
+test fbuf_random_retry.full_rate {
+  mut dut = fbuf_random_retry
+  tick 102 {
+    dut.reset = clock < 2
+    dut.have  = true
+    dut.busy  = false
+    step
+  }
+  assert(dut.errors == 0, "in order")
+  assert(dut.got >= 98, "one token per cycle without back pressure")
+  assert(dut.sent - dut.got <= 1, "a token waits one cycle in the flop")
+}

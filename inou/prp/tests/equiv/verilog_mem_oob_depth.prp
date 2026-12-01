@@ -23,8 +23,8 @@
 // value (it spends its whole budget and ends inconclusive). lhd lec proves the
 // pair in well under a second, memory paired with memory.
 pub mod verilog_mem_oob_depth::[timecheck=false](clk:Clock, we:U1, waddr:U8, raddr:U8, din:U4) -> (dout:U4@[]) {
-  reg dout:U4
-  reg mem:[126]U4:[ordering="old"]
+  reg dout:U4:[reset_pin=false] = 0sb?
+  reg mem:[126]U4:[ordering="old", reset_pin=false] = 0sb?
 
   if we != 0 and waddr >= 5 and waddr <= 130 {
     mem[(waddr - 5)#[0..<7]] = din

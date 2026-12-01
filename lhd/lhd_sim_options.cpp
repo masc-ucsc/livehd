@@ -123,9 +123,11 @@ std::optional<std::pair<std::string, std::string>> renamed_sim_set(std::string_v
 std::vector<std::pair<std::string, std::string>> sim_tune_codegen_labels(const Options& opts, Result& res) {
   Tune_vector v;
   bool        partition_auto = false;
+  bool        dirty_pinned   = false;  // sim.tune.dirty itself is pinned (explicit or tune file), not only the fence
   if (opts.sim_tune.resolved) {
     v              = Tune_vector{opts.sim_tune.dirty, opts.sim_tune.fence, opts.sim_tune.live_words, opts.sim_tune.llvm};
     partition_auto = opts.sim_tune.partition_auto;
+    dirty_pinned   = !partition_auto;  // (the resolved vector keeps no per-knob source)
     // The session already read the file; the compile phase reset the inputs.
     for (const auto& path : opts.metadata_files) {
       add_input(res, path);
@@ -136,14 +138,17 @@ std::vector<std::pair<std::string, std::string>> sim_tune_codegen_labels(const O
     const auto r   = sim_tune::resolve(explicit_pins(opts), f ? f->pins : sim_tune::Pins{}, std::nullopt);
     v              = r.v;
     partition_auto = r.dirty == sim_tune::Source::dflt && r.fence == sim_tune::Source::dflt;
+    dirty_pinned   = r.dirty != sim_tune::Source::dflt;
   }
   // Unpinned dirty and fence: the generator decides from the design's
-  // dirty partition (inou.cgen.sim auto-dirty rule).
+  // dirty partition (inou.cgen.sim auto-dirty rule). The dirty gating itself
+  // (color_dirty: lnast_llvm's request.dirty) is forced on or off only when
+  // sim.tune.dirty is pinned: pinning just the fence leaves it to the generator.
   return {
-      {"color_dirty", partition_auto ? "auto" : (v.dirty ? "true" : "false")},
-      {"fence_ratio",              partition_auto ? "auto" : v.fence_str()},
-      { "live_words",         v.live_words_str()},
-      {    "backend",            v.backend_str()},
+      {"color_dirty", partition_auto || !dirty_pinned ? "auto" : (v.dirty ? "true" : "false")},
+      {"fence_ratio",                                 partition_auto ? "auto" : v.fence_str()},
+      { "live_words",                                                      v.live_words_str()},
+      {    "backend",                                                         v.backend_str()},
   };
 }
 

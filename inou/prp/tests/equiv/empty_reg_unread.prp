@@ -1,0 +1,14 @@
+/*
+:name: empty_reg_unread
+:type: equiv
+*/
+// 3f-fluid A (R5): the valid bit of an empty register is hardware only when
+// something reads it. `s` is declared `= nil` but its `.[valid]` is never
+// read, so it stays the plain no-reset register it always was: no valid flop
+// and no reset port. An input is always valid.
+pub mod empty_reg_unread(en:Bool, d:U8) -> (q:U8@[0], k:Bool@[0]) {
+  reg s:U8 = nil
+  if en { s = d }
+  q = s
+  k = d.[valid]
+}

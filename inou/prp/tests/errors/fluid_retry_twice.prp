@@ -1,0 +1,20 @@
+/*
+:name: fluid_retry_twice
+:type: error
+:tolg: 1
+:error: is bound twice
+:help: write it once
+*/
+// 3f-fluid E: the back pressure of a fluid call result is written once.
+fluid finc(a:U8) -> (r:U9) {
+  r = a + 1
+}
+
+pub mod fluid_retry_twice(v:Bool, d:U8, b1:Bool, b2:Bool) -> (o:U9@[0]) {
+  fluid mut a:U8 = nil
+  if v { a = d }
+  fluid s = finc(a)
+  s.[retry] = b1
+  s.[retry] = b2  // locate_error_here
+  o = s
+}

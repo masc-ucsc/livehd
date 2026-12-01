@@ -13,7 +13,7 @@ set -euo pipefail
 # two always blocks writing one entry at the same instant is a Verilog race.
 #
 # Checks:
-#   export   the certificate carries the commit table (Lean literal and DCERT3).
+#   export   the certificate carries the commit table (Lean literal and DCERT4).
 #   IR, VC   cert_trace equals iverilog on every step, under the random
 #            schedule and with both clocks every step.
 #   legacy   the legacy model, with its proof bridge (`_next_refines_fast`,
@@ -41,7 +41,8 @@ command -v iverilog >/dev/null && command -v vvp >/dev/null || { echo "iverilog/
 rm -rf -- "$OUT"
 mkdir -p "$OUT"
 STEPS=60
-LP=$(cd "$ROOT/formal/lean" && lake env printenv LEAN_PATH)
+source "$SCRIPT_DIR/oracle_lean.sh"   # LP: .olean-dev, then lake's path
+oracle_lean "$OUT" legacy d3
 
 cat > "$OUT/ram2c.v" <<'EOF'
 module ram2c(input clk_a, input clk_b,
@@ -198,7 +199,7 @@ LR="$L/lroot"; OL="$L/olean"
 mkdir -p "$LR/LegacyRam2c" "$OL/LegacyRam2c"
 cp "$L/model/ram2c_Lgraph.lean" "$LR/LegacyRam2c/"
 python3 -I "$ROOT/pass/lean/Legacy_Fast_Model_Simulator/scripts/make_legacy_sim.py" "$LR/LegacyRam2c/ram2c_Lgraph.lean" \
-  --cycles "$STEPS" --stim --out "$LR/LegacyRam2c" --module-prefix LegacyRam2c > "$L/gen.log" 2>&1 \
+  --trace --io "$OUT/vc/ram2c_io.json" --out "$LR/LegacyRam2c" --module-prefix LegacyRam2c > "$L/gen.log" 2>&1 \
   || { tail -3 "$L/gen.log"; echo "FAIL: make_legacy_sim"; exit 1; }
 (cd "$ROOT/formal/lean" && ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean -R "$LR" -o "$OL/LegacyRam2c/ram2c_Lgraph.olean" \
    "$LR/LegacyRam2c/ram2c_Lgraph.lean" > "$L/build.log" 2>&1) \
@@ -206,8 +207,9 @@ python3 -I "$ROOT/pass/lean/Legacy_Fast_Model_Simulator/scripts/make_legacy_sim.
 grep -q sorry "$L/build.log" && { echo "FAIL: sorry in the legacy model"; exit 1; }
 grep -q 'theorem ram2c_next_refines_fast' "$LR/LegacyRam2c/ram2c_Lgraph.lean" \
   || { echo "FAIL: the bridge theorem for the next state was not emitted"; exit 1; }
-(cd "$ROOT/formal/lean" && ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean --run "$LR/LegacyRam2c/ram2c_LegacySim.lean" \
-   "$OUT/stim.txt" "$OUT/edges.txt" > "$L/legacy.txt" 2> "$L/legacy.err") || { cat "$L/legacy.err"; echo "FAIL: legacy run"; exit 1; }
+(cd "$ROOT/formal/lean" && ulimit -s unlimited && LEAN_PATH="$LP:$OL" lean --run "$LR/LegacyRam2c/ram2c_LegacyTrace.lean" \
+   "$D" "$STEPS" "$OUT/stim.txt" edges:file:"$OUT/edges.txt" > "$L/legacy.txt" 2> "$L/legacy.err") \
+  || { cat "$L/legacy.err"; echo "FAIL: legacy run"; exit 1; }
 diff "$OUT/rtl_tb.txt" "$L/legacy.txt" > "$L/diff.txt" || { head -4 "$L/diff.txt"; echo "FAIL: legacy differs from the source"; exit 1; }
 echo "ok: the legacy model (bridge proofs elaborated) equals iverilog on all $STEPS steps under the random schedule"
 
@@ -221,7 +223,7 @@ with open(out, "w") as f:
         f.write(f"at {k} {int((k + 0) % 2 != 0)} {int((k + 1) % 3 != 0)}\n")
 PY
 (cd "$ROOT/formal/lean" && ulimit -s unlimited && LEAN_PATH="$LP" lean --tstack=1048576 --run \
-   Futamura_Projection_Scripts/dcert2_memroute.lean "$D" 20000 200 "$STEPS" zero edges:indep \
+   Futamura_Projection_Scripts/dcert2_memroute.lean "$D" 20000 200 "$STEPS" init:reset edges:indep \
    "stim:$OUT/stim.txt" outputs > "$OUT/fp.log" 2> "$OUT/fp.err") \
   || { tail -5 "$OUT/fp.log"; cat "$OUT/fp.err"; echo "FAIL: FP runner"; exit 1; }
 grep -q 'RESULT: MEMROUTE OK' "$OUT/fp.log" || { grep RESULT "$OUT/fp.log"; echo "FAIL: FP did not run the memory"; exit 1; }

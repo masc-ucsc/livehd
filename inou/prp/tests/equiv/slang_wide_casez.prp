@@ -1,0 +1,14 @@
+/*
+:name: slang_wide_casez
+:type: equiv
+:verilog_top: slang_wide_casez
+:pyrope_top: slang_wide_casez
+*/
+// Independent model of slang_wide_casez.sv: a 76-bit casez (fp_sqrt64.v) that
+// the reader used to reject.
+pub comb slang_wide_casez(e:U11, m:U64, s:U1) -> (y:U2) {
+  y = if e == 0 and m == 0 { 0 }
+      elif e == 0x7ff and m == 0x8000000000000000 and s == 0 { 1 }
+      elif e == 0x7ff { 2 }
+      else { 3 }
+}

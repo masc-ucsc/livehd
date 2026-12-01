@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -238,3 +239,226 @@ TEST(HostMem, ConfiguredRamMaxIsClampedToPhysical) {
   ASSERT_TRUE(WIFEXITED(status));
   EXPECT_EQ(42, WEXITSTATUS(status));
 }
+
+// ---------------------------------------------------------------------------
+// HOST-WIDE BUDGET (host_budget.cpp). The math is pure and tested with injected
+// probes; the live re-arm is tested in forked children (process-global rlimit).
+
+namespace {
+using livehd::cost::Host_usage;
+using livehd::cost::Lhd_role;
+using livehd::cost::Process_row;
+
+Host_usage usage_of(uint64_t others, uint64_t mine, uint64_t available = 0, uint64_t ram = 0) {
+  Host_usage u;
+  u.others    = others;
+  u.mine      = mine;
+  u.available = available;
+  u.ram       = ram;
+  u.ok        = true;
+  return u;
+}
+
+int wait_child(pid_t pid) {
+  int status = 0;
+  if (::waitpid(pid, &status, 0) != pid || !WIFEXITED(status)) {
+    return -1;
+  }
+  return WEXITSTATUS(status);
+}
+}  // namespace
+
+// Family = named lhd or a descendant of one; mine = self and its subtree (also
+// a non-lhd child such as yosys, and an lhd child of mine); an lhd ANCESTOR of
+// self is other. A ppid loop (pid reuse) must terminate.
+TEST(HostBudget, ClassifiesTheLhdFamily) {
+  const std::vector<Process_row> rows{
+      {  1,   0, false}, // launchd / init
+      {100,   1, false}, // a shell
+      {200, 100,  true}, // self (lhd)
+      {201, 200, false}, // yosys exec'd by self
+      {202, 200,  true}, // a forked prover of self
+      {300, 100,  true}, // another lhd
+      {301, 300, false}, // its yosys
+      {302, 300, false}, // its python wrapper ...
+      {303, 302,  true}, //   ... running an lhd worker
+      {400, 100, false}, // unrelated
+      {600, 601, false}, // ppid loop, not lhd
+      {601, 600, false},
+  };
+  const auto roles = livehd::cost::classify_lhd_processes(rows, 200);
+  const std::vector<Lhd_role> want{Lhd_role::none,
+                                   Lhd_role::none,
+                                   Lhd_role::mine,
+                                   Lhd_role::mine,
+                                   Lhd_role::mine,
+                                   Lhd_role::other,
+                                   Lhd_role::other,
+                                   Lhd_role::other,
+                                   Lhd_role::other,
+                                   Lhd_role::none,
+                                   Lhd_role::none,
+                                   Lhd_role::none};
+  EXPECT_EQ(want, roles);
+
+  // self exec'd by an lhd (a route worker): the parent is other, self is mine.
+  const std::vector<Process_row> nested{
+      {500, 1,  true},
+      {501, 500, true},
+  };
+  EXPECT_EQ((std::vector<Lhd_role>{Lhd_role::other, Lhd_role::mine}), livehd::cost::classify_lhd_processes(nested, 501));
+}
+
+TEST(HostBudget, AllowanceIsTheBudgetLessTheOthersWithAFloor) {
+  const uint64_t b = 1000 * kMiB;
+  EXPECT_EQ(b, livehd::cost::host_allowance(b, usage_of(0, 10 * kMiB)));
+  EXPECT_EQ(700 * kMiB, livehd::cost::host_allowance(b, usage_of(300 * kMiB, 10 * kMiB)));
+  // floor = min(512 MiB, budget / 4): a tiny run can still start
+  EXPECT_EQ(250 * kMiB, livehd::cost::host_floor_bytes(b));
+  EXPECT_EQ(250 * kMiB, livehd::cost::host_allowance(b, usage_of(990 * kMiB, 10 * kMiB)));
+  EXPECT_EQ(250 * kMiB, livehd::cost::host_allowance(b, usage_of(5000 * kMiB, 10 * kMiB)));
+  const uint64_t big = uint64_t{64} << 30;
+  EXPECT_EQ(512 * kMiB, livehd::cost::host_floor_bytes(big));
+  EXPECT_EQ(512 * kMiB, livehd::cost::host_allowance(big, usage_of(big, 0)));
+  // an unreadable process table falls back to the static budget; no budget stays no budget
+  Host_usage unread;
+  EXPECT_EQ(b, livehd::cost::host_allowance(b, unread));
+  EXPECT_EQ(0U, livehd::cost::host_allowance(0, usage_of(1, 1)));
+}
+
+// Host floor: whoever holds the rest of the machine, growth stops at the last
+// 10% of RAM (available - ram/10 is all the subtree may still add).
+TEST(HostBudget, HostFloorStopsGrowth) {
+  const uint64_t gib = uint64_t{1} << 30;
+  const uint64_t b   = 8 * gib;
+  // ram 10 GiB (reserve 1 GiB), 1.5 GiB available, mine 2 GiB: 2.5 GiB
+  EXPECT_EQ(2 * gib + gib / 2, livehd::cost::host_allowance(b, usage_of(0, 2 * gib, gib + gib / 2, 10 * gib)));
+  // under the reserve: no growth at all (allowance = what the subtree holds)
+  EXPECT_EQ(2 * gib, livehd::cost::host_allowance(b, usage_of(0, 2 * gib, gib / 2, 10 * gib)));
+  // plenty available: the budget arithmetic decides
+  EXPECT_EQ(b - gib, livehd::cost::host_allowance(b, usage_of(gib, 2 * gib, 9 * gib, 10 * gib)));
+}
+
+TEST(HostBudget, SoftLimitRaisesLowersAndNeverCreeps) {
+  const uint64_t vsz = 400 * kMiB, ceiling = 2000 * kMiB;
+  // room 400 MiB -> vsz + 500 MiB
+  EXPECT_EQ(vsz + 500 * kMiB, livehd::cost::next_soft_limit(vsz, 600 * kMiB, 200 * kMiB, 0, ceiling));
+  // others grew: room 80 MiB -> lowered to vsz + 100 MiB
+  EXPECT_EQ(vsz + 100 * kMiB, livehd::cost::next_soft_limit(vsz, 280 * kMiB, 200 * kMiB, vsz + 500 * kMiB, ceiling));
+  // others shrank: raised again, but never above the startup backstop
+  EXPECT_EQ(ceiling, livehd::cost::next_soft_limit(vsz, 4000 * kMiB, 200 * kMiB, vsz + 100 * kMiB, ceiling));
+  // over the allowance: the minimum headroom (64 MiB * 1.25) ...
+  EXPECT_EQ(vsz + 80 * kMiB, livehd::cost::next_soft_limit(vsz, 100 * kMiB, 300 * kMiB, vsz + 500 * kMiB, ceiling));
+  // ... but never more than the limit in force: no creeping 64 MiB per sample
+  EXPECT_EQ(vsz + 10 * kMiB, livehd::cost::next_soft_limit(vsz + 20 * kMiB, 100 * kMiB, 300 * kMiB, vsz + 10 * kMiB, ceiling));
+  // no backstop installed: unbounded by a ceiling
+  EXPECT_EQ(vsz + 500 * kMiB, livehd::cost::next_soft_limit(vsz, 600 * kMiB, 200 * kMiB, 0, 0));
+}
+
+TEST(HostBudget, ChildShareComesFromTheCurrentAllowance) {
+  EXPECT_EQ(0U, livehd::cost::child_share_bytes(1000 * kMiB, 1));
+  EXPECT_EQ(0U, livehd::cost::child_share_bytes(0, 4));
+  EXPECT_EQ(250 * kMiB, livehd::cost::child_share_bytes(1000 * kMiB, 4));
+
+  // End to end in a child: a 1 GiB budget with 512 MiB held by other lhd
+  // processes gives four racers 128 MiB each -- a 300 MiB allocation that the
+  // STATIC share (1 GiB / 4, +25% VA slack) would admit is refused. (Not 256 MiB:
+  // the parent's allocator may hold a freed 256 MiB block from an earlier test,
+  // which a forked child reuses without new address space.)
+  const pid_t pid = ::fork();
+  ASSERT_GE(pid, 0);
+  if (pid == 0) {
+    livehd::cost::set_ram_max_mb(1024);
+    (void)livehd::cost::apply_host_usage(usage_of(512 * kMiB, livehd::cost::process_footprint_bytes()));
+    if (livehd::cost::configured_budget_bytes() != 512 * kMiB) {
+      _exit(10);
+    }
+    if (livehd::cost::arm_child_share(4) == 0) {
+      _exit(11);
+    }
+    void* p = ::malloc(uint64_t{300} << 20);
+    keep_alive(p);  // an unobserved malloc may be elided and its null check folded to "succeeded"
+    if (p != nullptr) {
+      _exit(12);
+    }
+    _exit(42);
+  }
+  EXPECT_EQ(42, wait_child(pid)) << "10=allowance not published, 11=share not armed, 12=static share used";
+}
+
+// The re-arm: others grow -> the soft RLIMIT_AS drops and a large allocation
+// fails cleanly; others shrink -> it is raised back (within the backstop) and
+// the same allocation succeeds.
+TEST(HostBudget, ApplyLowersAndRaisesTheSoftLimit) {
+  const pid_t pid = ::fork();
+  ASSERT_GE(pid, 0);
+  if (pid == 0) {
+    livehd::cost::set_ram_max_mb(1024);
+    const uint64_t backstop = livehd::cost::install_memory_backstop();
+    if (backstop == 0) {
+      _exit(10);
+    }
+    const uint64_t mine = livehd::cost::process_footprint_bytes();
+    (void)livehd::cost::apply_host_usage(usage_of(800 * kMiB, mine));  // 224 MiB left
+    const uint64_t low = livehd::cost::address_space_limit_bytes();
+    if (low == 0 || low >= backstop) {
+      _exit(11);
+    }
+    void* refused = ::malloc(uint64_t{384} << 20);
+    keep_alive(refused);
+    if (refused != nullptr) {
+      _exit(12);
+    }
+    (void)livehd::cost::apply_host_usage(usage_of(0, mine));
+    const uint64_t high = livehd::cost::address_space_limit_bytes();
+    if (high <= low || high > backstop) {
+      _exit(13);
+    }
+    auto* p = static_cast<char*>(::malloc(uint64_t{384} << 20));
+    if (p == nullptr) {
+      _exit(14);
+    }
+    for (size_t i = 0; i < (size_t{384} << 20); i += 4096) {
+      p[i] = 1;
+    }
+    keep_alive(p);
+    _exit(42);
+  }
+  EXPECT_EQ(42, wait_child(pid)) << "10=no backstop, 11=not lowered, 12=lowered limit not enforced, 13=not raised, "
+                                    "14=raised limit still refuses";
+}
+
+TEST(HostBudget, NoteNamesTheOtherLhdProcesses) {
+  const pid_t pid = ::fork();
+  ASSERT_GE(pid, 0);
+  if (pid == 0) {
+    livehd::cost::set_ram_max_mb(1024);
+    (void)livehd::cost::apply_host_usage(usage_of(0, 10 * kMiB));
+    if (!livehd::cost::host_budget_note().empty()) {
+      _exit(10);  // nothing shared: no note
+    }
+    auto u     = usage_of(700 * kMiB, 10 * kMiB);
+    u.nothers  = 2;
+    u.peers[0] = {4242, 600 * kMiB};
+    u.peers[1] = {4343, 100 * kMiB};
+    (void)livehd::cost::apply_host_usage(u);
+    const auto note = livehd::cost::host_budget_note();
+    const bool ok   = note.find("pid 4242 600 MiB") != std::string::npos && note.find("pid 4343 100 MiB") != std::string::npos
+                    && note.find("host-wide") != std::string::npos && note.find("lhd.ram_max_mb") != std::string::npos
+                    && note.find("fewer lhd") != std::string::npos && note.find("left this run 324 MiB") != std::string::npos;
+    _exit(ok ? 42 : 11);
+  }
+  EXPECT_EQ(42, wait_child(pid));
+}
+
+// The live probe: it reads this process (mine >= own footprint) and the host.
+TEST(HostBudget, SampleReadsTheHost) {
+  const auto u = livehd::cost::sample_host_usage();
+  ASSERT_TRUE(u.ok) << "process table unreadable";
+  EXPECT_GT(u.mine, uint64_t{1} * kMiB);
+  EXPECT_EQ(u.ram, livehd::cost::physical_ram_bytes());
+  EXPECT_GT(u.available, 0U);
+  EXPECT_LE(u.available, u.ram + u.ram / 4);
+}
+
+

@@ -1,0 +1,50 @@
+// 3f-fluid TG: token-region kernels (todo/pyrope/3f-fluid.html). Four lanes, each a 3-stage pipe started
+// under its own token: the payload cone of a stage is exclusive to that stage's token valid, so it
+// becomes a region kernel the caller runs only while the token is there. Lane 0 starts 1 cycle in 4,
+// lane 1 1 in 8, lane 2 1 in 256 and lane 3 never in a short run (its kernels must not run at all).
+// Lane 4 calls a stateful mod conditionally (its clock is gated by the activation valid).
+pipe[3] heavy(a:U32, b:U32) -> (c:U32) {
+  const m1 = (a * b)#[0..<32]
+  const m2 = ((a + 3) * (b ^ 0x5a5a))#[0..<32]
+  const m3 = ((m1 ^ m2) * (a | 1))#[0..<32]
+  c = (m1 + m2 + m3)#[0..<32]
+}
+
+mod sq_acc(x:U16) -> (total:U32@[0]) {
+  reg t:U32 = 0
+  wrap t = t + x * x + (x ^ 0x33)
+  total = t
+}
+
+mod token_lanes(sel:U8, a:U32, b:U32) -> (o:U32@[3], q:U32@[0]) {
+  reg acc0:U32 = 0
+  reg acc1:U32 = 0
+  reg acc2:U32 = 0
+  reg acc3:U32 = 0
+  const s0 = sel#[0..<2] == 0
+  const s1 = sel#[2..<5] == 5
+  const s2 = sel == 0xa5
+  const s3 = sel == 0x5a and a == 0x1234_5678
+  if s0 {
+    stage[3] r0 = heavy(a=a ^ 1, b=b ^ 3)
+    wrap acc0 = acc0 + r0
+  }
+  if s1 {
+    stage[3] r1 = heavy(a=a ^ 2, b=b ^ 10)
+    wrap acc1 = acc1 + r1
+  }
+  if s2 {
+    stage[3] r2 = heavy(a=a ^ 3, b=b ^ 17)
+    wrap acc2 = acc2 + r2
+  }
+  if s3 {
+    stage[3] r3 = heavy(a=a ^ 4, b=b ^ 24)
+    wrap acc3 = acc3 + r3
+  }
+  o = acc0 ^ acc1 ^ acc2 ^ acc3
+  mut t4:U32 = 0
+  if sel#[5..<7] == 2 {
+    t4 = sq_acc(x=a#[0..<16])
+  }
+  q = t4
+}

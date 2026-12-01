@@ -73,6 +73,15 @@ sh_test(
     data = ["//lhd"],
 )
 
+# Reader oracle (lhdsuite fpu): package `const` variables read as their initializer,
+# a casez wider than 64 bits reads, a complete casez without default is not a latch.
+# Checked by `lhd sim` against known outputs (LEC cannot see a reader bug).
+sh_test(
+    name = "slang_const_var_casez_oracle",
+    srcs = ["tests/const_var_casez_oracle.sh"],
+    data = ["//lhd"],
+)
+
 # A DPI-C import call has no hardware body: outputs and return value read X (yosys-slang semantics).
 sh_test(
     name = "slang_dpi_call_x",
@@ -277,6 +286,7 @@ _SV_SOURCES = glob(
     exclude = [
         # These retain checks that a source/round-trip comparison cannot express.
         "tests/sv/scalar_initial_no_reset.v",
+        "tests/sv/async_reset_memory.v",
         "tests/sv/mem_struct_slice_write.v",
         "tests/sv/ignored_assertion_past.sv",
         "tests/sv/packed_array_loop_reg_sroa.v",
@@ -344,6 +354,48 @@ sh_test(
         "//inou/yosys:scripts",
         "//lhd",
     ],
+)
+
+# An asynchronous reset rung that resets every memory entry to a constant is
+# the memory's asynchronous reset, not a demoted synchronous one: Pyrope,
+# Verilog and certificate spellings, LEC, the forms that still demote, the
+# initial-contents rule, and an event-level leg under LHD_EXTERNAL_SIM=1.
+sh_test(
+    name = "slang_async_reset_memory",
+    srcs = ["tests/async_reset_memory_test.sh"],
+    data = [
+        "tests/sv/async_reset_memory.v",
+        "//lhd",
+        "//ware:cgen_memory_rtl",
+    ],
+    # The optional event-level leg finds iverilog/vvp on PATH.
+    env_inherit = ["PATH"],
+)
+
+# The reader's lowering of an asynchronous memory reset is the hand-written
+# Pyrope of the same memory. Per form (an input, active high, a bit select, a
+# derived reset, an element list, nested loops): the memory declaration, the
+# certificate's memory records, flops and outputs, and the LEC verdict of each
+# side against its own emitted Verilog agree.
+sh_test(
+    name = "slang_async_reset_memory_align",
+    srcs = ["tests/async_reset_memory_align_test.sh"],
+    data = glob(["tests/async_reset_memory_align/*"]) + [
+        "tests/async_reset_memory_align.py",
+        "//lhd",
+        "//ware:cgen_memory_rtl",
+    ],
+    # python3 for the declaration and certificate comparisons.
+    env_inherit = ["PATH"],
+    tags = ["cpu:4"],
+)
+
+# `initial-ignored` fires only for what the initial-block harvest dropped, and
+# names it: fully harvested blocks are silent.
+sh_test(
+    name = "slang_initial_ignored",
+    srcs = ["tests/initial_ignored_test.sh"],
+    data = ["//lhd"],
 )
 
 sh_test(

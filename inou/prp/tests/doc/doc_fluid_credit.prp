@@ -1,0 +1,29 @@
+/*
+:name: doc_fluid_credit
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:758 must elaborate.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+pipe[3] mul(a:U16, b:U16) -> (c:U32) { c = a * b }
+// ---- begin 06d-fluid.md:758 ----
+fluid credit(a:U16, b:U16) -> (p:U32) {
+  reg started:U2 = 0
+  reg done:U2    = 0
+  mut used:U2    = 0
+  wrap used = started - done
+  mut x:U16 = nil
+  mut y:U16 = nil
+  if used != 2 {                 // a fluid stage holds two tokens
+    x = a                        // a and b are consumed only when an operation starts
+    y = b
+    wrap started += 1
+  }
+  stage[3] r = mul(a=x, b=y)     // starts only for valid operands
+  fluid stage[1] q = r           // the stage that takes r only stores it
+  {
+    p = q
+    wrap done += 1               // counts when p is taken
+  }
+}
+// ---- end 06d-fluid.md:758 ----

@@ -1,0 +1,126 @@
+/*
+:name: fluid_try_tuple_reg
+:type: simulation
+*/
+// fpu pyrope2 r7 (review): a tuple-typed `reg` written inside a fluid `try`
+// (whole, field by field, nested). An aborted try restores the register from
+// its snapshot; that restore read `st.x = st.x` and was reported as a user
+// self-assignment. Each variant must behave exactly like the scalar-register
+// reference (acc_s) on the same token stream.
+type P = (x:U8, n:U8)
+type N = (p:(x:U8, y:U8), n:U8)
+
+fluid acc_t(i:U8) -> (o:P) {    // a tuple reg written inside try
+  reg st:P = (x=0, n=0)
+  try {
+    mut nx:U8 = 0
+    wrap nx = st.n + 1
+    st = (x=i, n=nx)
+    o = st
+  }
+}
+
+fluid acc_f(i:U8) -> (o:P) {    // field by field
+  reg st:P = (x=0, n=0)
+  try {
+    st.x = i
+    wrap st.n = st.n + 1
+    o = st
+  }
+}
+
+fluid acc_n(i:U8) -> (o:P) {    // a nested tuple reg
+  reg st:N = (p=(x=0, y=0), n=0)
+  try {
+    st = (p=(x=i, y=i), n=st.n)
+    wrap st.n = st.n + 1
+    o = (x=st.p.x, n=st.n)
+  }
+}
+
+fluid acc_s(i:U8) -> (o:P) {    // the scalar reference
+  reg sx:U8 = 0
+  reg sn:U8 = 0
+  try {
+    sx = i
+    wrap sn = sn + 1
+    o = (x=sx, n=sn)
+  }
+}
+
+pub mod fluid_try_tuple_reg(have:Bool, busy:Bool) -> (got_t:U16@[0], sum_t:U32@[0], got_f:U16@[0], sum_f:U32@[0], got_n:U16@[0], sum_n:U32@[0], got_s:U16@[0], sum_s:U32@[0]) {
+  reg s_t:U8 = 0
+  reg s_f:U8 = 0
+  reg s_n:U8 = 0
+  reg s_s:U8 = 0
+  reg g_t:U16 = 0
+  reg g_f:U16 = 0
+  reg g_n:U16 = 0
+  reg g_s:U16 = 0
+  reg u_t:U32 = 0
+  reg u_f:U32 = 0
+  reg u_n:U32 = 0
+  reg u_s:U32 = 0
+  fluid mut q_t:U8 = nil
+  fluid mut q_f:U8 = nil
+  fluid mut q_n:U8 = nil
+  fluid mut q_s:U8 = nil
+  if have {
+    q_t = s_t
+    q_f = s_f
+    q_n = s_n
+    q_s = s_s
+  }
+  fluid (r_t=o) = acc_t(i=q_t)
+  fluid (r_f=o) = acc_f(i=q_f)
+  fluid (r_n=o) = acc_n(i=q_n)
+  fluid (r_s=o) = acc_s(i=q_s)
+  r_t.[retry] = busy
+  r_f.[retry] = busy
+  r_n.[retry] = busy
+  r_s.[retry] = busy
+  if have and not q_t.[retry] { wrap s_t += 1 }
+  if have and not q_f.[retry] { wrap s_f += 1 }
+  if have and not q_n.[retry] { wrap s_n += 1 }
+  if have and not q_s.[retry] { wrap s_s += 1 }
+  if r_t.[fire] {
+    wrap g_t += 1
+    wrap u_t += r_t.x * 256 + r_t.n
+  }
+  if r_f.[fire] {
+    wrap g_f += 1
+    wrap u_f += r_f.x * 256 + r_f.n
+  }
+  if r_n.[fire] {
+    wrap g_n += 1
+    wrap u_n += r_n.x * 256 + r_n.n
+  }
+  if r_s.[fire] {
+    wrap g_s += 1
+    wrap u_s += r_s.x * 256 + r_s.n
+  }
+  got_t = g_t
+  got_f = g_f
+  got_n = g_n
+  got_s = g_s
+  sum_t = u_t
+  sum_f = u_f
+  sum_n = u_n
+  sum_s = u_s
+}
+
+test fluid_try_tuple_reg.same {
+  mut dut = fluid_try_tuple_reg
+  mut rnd:U32 = 0x1234_5678
+  tick 200 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock == 0
+    dut.have  = rnd#[3] == 1
+    dut.busy  = rnd#[9] == 1
+    step
+  }
+  assert(dut.got_s > 30, "flows")
+  assert(dut.got_t == dut.got_s and dut.sum_t == dut.sum_s, "tuple reg in try == scalar regs")
+  assert(dut.got_f == dut.got_s and dut.sum_f == dut.sum_s, "field-by-field tuple reg in try == scalar regs")
+  assert(dut.got_n == dut.got_s and dut.sum_n == dut.sum_s, "nested tuple reg in try == scalar regs")
+}

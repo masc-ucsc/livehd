@@ -1,0 +1,61 @@
+/*
+:name: wide_lane_chain
+:type: simulation
+*/
+// A wide vector written lane by lane at run-time positions, with every intermediate version read AFTER later writes (a
+// version read from the vector after it was overwritten must still be the version it was), and intermediate versions
+// captured by registers (published after later writes).
+pub mod wide_lane_chain(i1:U6, i2:U6, i3:U6, d1:U32, d2:U32, d3:U32, j:U6) -> (la:U32@[], lb:U32@[], lc:U32@[], ra:U32@[], rb:U32@[], rc:U32@[]) {
+  mut v:Unsigned(bits=2048) = 0
+  v#[(i1*32)..+32] = d1
+  const a = v
+  v#[(i2*32)..+32] = d2
+  const b = v
+  v#[(i3*32)..+32] = d3
+  reg ka:Unsigned(bits=2048) = 0
+  reg kb:Unsigned(bits=2048) = 0
+  reg kc:Unsigned(bits=2048) = 0
+  ka = a
+  kb = b
+  kc = v
+  lc = v#[(j*32)..+32]
+  lb = b#[(j*32)..+32]
+  la = a#[(j*32)..+32]
+  ra = ka#[(j*32)..+32]
+  rb = kb#[(j*32)..+32]
+  rc = kc#[(j*32)..+32]
+}
+
+test wide_lane_chain.versions {
+  mut dut = wide_lane_chain
+  tick 400 {
+    const i1:U6 = (clock * 7 + 3) % 64
+    const i2:U6 = if (clock % 4) == 0 { i1 } else { (clock * 11 + 5) % 64 }
+    const i3:U6 = if (clock % 5) == 0 { i2 } else { (clock * 13 + 9) % 64 }
+    mut j:U6 = (clock * 5 + 1) % 64
+    if (clock % 4) == 0 { j = i1 } elif (clock % 4) == 1 { j = i2 } elif (clock % 4) == 2 { j = i3 }
+    const d1:U32 = (clock * 2654435761 + 1) & 0xffffffff
+    const d2:U32 = (clock * 40503 + 7) & 0xffffffff
+    const d3:U32 = (clock * 69069 + 3) & 0xffffffff
+    dut.i1 = i1
+    dut.i2 = i2
+    dut.i3 = i3
+    dut.d1 = d1
+    dut.d2 = d2
+    dut.d3 = d3
+    dut.j  = j
+    step
+    mut wa:U32 = 0
+    if j == i1 { wa = d1 }
+    mut wb:U32 = wa
+    if j == i2 { wb = d2 }
+    mut wc:U32 = wb
+    if j == i3 { wc = d3 }
+    assert(dut.la == wa, "version after the first write")
+    assert(dut.lb == wb, "version after the second write, read after the third")
+    assert(dut.lc == wc, "last version")
+    assert(dut.ra == wa, "register holding the first version")
+    assert(dut.rb == wb, "register holding the second version")
+    assert(dut.rc == wc, "register holding the last version")
+  }
+}

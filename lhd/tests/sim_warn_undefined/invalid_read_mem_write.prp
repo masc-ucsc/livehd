@@ -1,0 +1,24 @@
+// 3f-fluid VP: a memory with a reset value cannot be empty, so a write that
+// takes effect is a commit point: the child's invalid output is caught where
+// the consumer writes it into the memory (not while the memory is reset).
+mod child(en:Bool, x:U8) -> (o:U8@[0]) {
+  mut v:U8 = nil
+  if en { v = x }
+  o = v
+}
+pub mod invalid_read_mem_write(en:Bool, x:U8, idx:U2) -> (q:U8@[0]) {
+  reg mem:[4]U8 = 0
+  const c = child(en, x)
+  mem[idx] = c.o
+  q = mem[0]
+}
+test invalid_read_mem_write.never_enabled {
+  mut dut = invalid_read_mem_write
+  tick 4 {
+    dut.reset = clock == 0
+    dut.en  = false
+    dut.x   = 3
+    dut.idx = 1
+    step
+  }
+}

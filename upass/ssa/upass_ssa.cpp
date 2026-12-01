@@ -18,6 +18,7 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/strings/str_split.h"
 #include "array_dim.hpp"
 #include "debug_env.hpp"
 #include "diag.hpp"
@@ -175,9 +176,11 @@ Type_info type_info_from(const std::shared_ptr<Lnast>& lnast, Lnast_nid type_nid
     return ti;
   }
   if (Lnast_ntype::is_prim_type_clock_or_reset(tty)) {
-    // `Clock`/`Reset`: a 1-bit Bool-shaped port that binds by type.
+    // `Clock`/`Reset`/`Clear`: a 1-bit Bool-shaped port that binds by type.
     ti.kind = Io_kind::boolean;
-    ti.sig  = Lnast_ntype::is_prim_type_clock(tty) ? Io_sig::clock : Io_sig::reset;
+    ti.sig  = Lnast_ntype::is_prim_type_clock(tty)   ? Io_sig::clock
+              : Lnast_ntype::is_prim_type_clear(tty) ? Io_sig::clear
+                                                     : Io_sig::reset;
     return ti;
   }
   if (Lnast_ntype::is_prim_type_string(tty)) {
@@ -488,6 +491,28 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     }
     return {smin, smax};
   };
+  // A generic pipe depth (`pipe[N] f<N=2>`) rides its output's stages node as
+  // `ref N` until the specializer substitutes the bound constant
+  // (prp2lnast). read_stages reads it as (0,0); keep the ref names so the
+  // rebuilt io below re-emits them. Without this a template body that SSA had
+  // to rewrite (any reassigned `mut`) lost its depth, and every
+  // specialization got latency 0 (`stage[2]` on its result was rejected).
+  std::pair<std::string, std::string>                                   stage_refs_ctx;
+  absl::flat_hash_map<std::string, std::pair<std::string, std::string>> deferred_stage_refs;  // leaf -> (min, max) text
+  auto                                                                  read_stage_refs = [&](Lnast_nid st_nid) {
+    auto c = lnast->get_first_child(st_nid);
+    if (c.is_invalid()) {
+      return;
+    }
+    auto c2 = lnast->get_sibling_next(c);
+    if (c2.is_invalid()) {
+      c2 = c;
+    }
+    if (!Lnast_ntype::is_ref(lnast->get_type(c)) && !Lnast_ntype::is_ref(lnast->get_type(c2))) {
+      return;
+    }
+    stage_refs_ctx = {std::string(lnast->get_name(c)), std::string(lnast->get_name(c2))};
+  };
 
   // ── Named port types (`req:Req_t`, `a:pk.Byte`, `p:Pair_t`) ──────────────
   // A named type resolves to the unit that declares it: its
@@ -740,6 +765,22 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     }
     return any;
   };
+  // The frontend evaluates an aggregate default once, in the parameter prologue.
+  // After flattening, each omitted port needs its own projection of that value.
+  absl::flat_hash_map<std::string, std::vector<std::string>> default_fields;
+  auto inherit_default = [&](const std::string& prefix, Lnast_nid slot, std::vector<Flat_field>& fields, size_t first) {
+    if (slot.is_invalid() || !Lnast_ntype::is_const(lnast->get_type(slot)) || lnast->get_name(slot) != "__default") {
+      return;
+    }
+    auto& paths = default_fields[Lnast_io_entry::default_value_name(prefix)];
+    for (size_t i = first; i < fields.size(); ++i) {
+      fields[i].has_default = true;
+      input_slots.insert_or_assign(fields[i].name, slot);
+      if (fields[i].name.size() > prefix.size() + 1) {  // a leaf that is the prefix itself has no field path
+        paths.push_back(fields[i].name.substr(prefix.size() + 1));
+      }
+    }
+  };
   flatten_assign = [&](Lnast_nid                assign_nid,
                        const std::string&       prefix,
                        bool                     collect_is_ref,
@@ -749,6 +790,24 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     if (!Lnast_ntype::is_store(lnast->get_type(assign_nid))) {
       return;
     }
+    // Every leaf this entry flattens to (directly, through a composite type or
+    // a named tuple type) inherits the deferred generic depth in force when it
+    // was pushed; the guard restores the enclosing one on every exit.
+    struct Stage_refs_scope {
+      std::pair<std::string, std::string>&                                   ctx;
+      absl::flat_hash_map<std::string, std::pair<std::string, std::string>>& map;
+      std::vector<Flat_field>&                                               leaves;
+      size_t                                                                 first;
+      std::pair<std::string, std::string>                                    saved;
+      ~Stage_refs_scope() {
+        if (!ctx.first.empty()) {
+          for (size_t i = first; i < leaves.size(); ++i) {
+            map.try_emplace(leaves[i].name, ctx);
+          }
+        }
+        ctx = std::move(saved);
+      }
+    } stage_refs_scope{stage_refs_ctx, deferred_stage_refs, out, out.size(), stage_refs_ctx};
     auto name_nid = lnast->get_first_child(assign_nid);
     if (name_nid.is_invalid() || !Lnast_ntype::is_ref(lnast->get_type(name_nid))) {
       return;
@@ -778,6 +837,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
     int32_t smax = inh_smax;
     if (!type_nid.is_invalid() && Lnast_ntype::is_stages(lnast->get_type(type_nid))) {
       std::tie(smin, smax) = read_stages(type_nid);
+      read_stage_refs(type_nid);
       // A type may still FOLLOW the stages child: trees are append-only, so
       // the generic specializer injects `-> (r:T@[N])`'s concrete type after
       // the re-emitted stages slot (store(r, nil, stages, prim_type_int)).
@@ -791,6 +851,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       auto st_nid = lnast->get_sibling_next(type_nid);
       if (!st_nid.is_invalid() && Lnast_ntype::is_stages(lnast->get_type(st_nid))) {
         std::tie(smin, smax) = read_stages(st_nid);
+        read_stage_refs(st_nid);
       }
     }
 
@@ -812,9 +873,11 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
                                                            .hint     = "declare the tuple as a named type and use `self:Name`"});
         throw std::runtime_error(msg);
       }
+      const auto first = out.size();
       for (auto inner : lnast->children(type_nid)) {
         flatten_assign(inner, full, collect_is_ref, out, smin, smax);
       }
+      inherit_default(full, rhs_nid, out, first);
       return;
     }
 
@@ -861,6 +924,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       std::string why;
       if (expand_named_type(lnast, type_name, full, !keep_whole, out, smin, smax, ti, 0, why) && ti.kind == Io_kind::none
           && out.size() != before) {
+        inherit_default(full, rhs_nid, out, before);
         return;  // the tuple's leaves replace the port
       }
       if (!why.empty()) {
@@ -996,7 +1060,9 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         // Specialization clones the structural IO tree, not its old io_meta.
         // Keep signal classes there so a Clock cannot become an untyped port.
         staging->add_child(a,
-                           f.sig == Io_sig::clock ? Lnast_ntype::create_prim_type_clock() : Lnast_ntype::create_prim_type_reset());
+                           f.sig == Io_sig::clock   ? Lnast_ntype::create_prim_type_clock()
+                           : f.sig == Io_sig::clear ? Lnast_ntype::create_prim_type_clear()
+                                                    : Lnast_ntype::create_prim_type_reset());
       } else if (f.kind == Io_kind::boolean) {
         staging->add_child(a, Lnast_ntype::create_prim_type_bool());
       } else if (const auto ait = array_type.find(f.name); ait != array_type.end()) {
@@ -1021,6 +1087,12 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
         auto ty = staging->add_child(a, Lnast_ntype::create_prim_type_int());
         staging->add_child(ty, leaf(f.bound_max_text));
         staging->add_child(ty, leaf(f.bound_min_text));
+      } else if (!f.type_name.empty() && std::ranges::find(lnast->get_generics(), f.type_name) != lnast->get_generics().end()) {
+        // A port typed by a type-valued generic (`din:T`) keeps its `ref T`:
+        // the specializer substitutes it, and a tuple binding expands it into
+        // the field leaves (a streamed `fluid` template lost it here, so
+        // `f<T=Pair>` made an untyped `din`, CL2 g).
+        staging->add_child(a, Lnast_node::create_ref(f.type_name));
       }
       // Re-emit the trailing stages(min,max) annotation so the
       // post-SSA io tree keeps the pipe contract visible (the LN pipe upass
@@ -1028,7 +1100,15 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       // A mod re-emits EVERY output's slot: `@[0]` (0,0) is a real check the
       // LG checker must see, and the `@[]` opt-out (-1) re-emits as `nil` so
       // tolg skips the pending record (1a-mem follow-up).
-      if (!is_input && (f.stages_min > 0 || lnast->get_lambda_kind() == "mod")) {
+      if (const auto dit = deferred_stage_refs.find(f.name); !is_input && dit != deferred_stage_refs.end()) {
+        auto leaf = [](const std::string& txt) {
+          const bool lit = txt.empty() || txt == "nil" || std::isdigit(static_cast<unsigned char>(txt.front())) != 0;
+          return lit ? Lnast_node::create_const(txt.empty() ? "nil" : txt) : Lnast_node::create_ref(txt);
+        };
+        auto st = staging->add_child(a, Lnast_ntype::create_stages());
+        staging->add_child(st, leaf(dit->second.first));
+        staging->add_child(st, leaf(dit->second.second));
+      } else if (!is_input && (f.stages_min > 0 || lnast->get_lambda_kind() == "mod")) {
         auto st = staging->add_child(a, Lnast_ntype::create_stages());
         staging->add_child(st, Lnast_node::create_const(f.stages_min < 0 ? "nil" : std::to_string(f.stages_min)));
         staging->add_child(st, Lnast_node::create_const(f.stages_max < 0 ? "nil" : std::to_string(f.stages_max)));
@@ -1492,7 +1572,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   // bundle; reg/wire names deliberately retain one stable identity; compiler
   // temporaries are already unique.  The scan is conservative across control
   // scopes: a false positive only selects the established rebuilding path.
-  bool                             requires_ssa_rebuild = has_stale_ssa || needs_tuple_port_rewrite;
+  bool                             requires_ssa_rebuild = has_stale_ssa || needs_tuple_port_rewrite || !default_fields.empty();
   bool                             use_stream_ssa       = false;
   absl::flat_hash_set<std::string> stream_ssa_names;
   absl::flat_hash_set<std::string> output_names;
@@ -1724,8 +1804,11 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       return true;
     }
     if (port_prefix.contains(path)) {
-      tget_alias.insert_or_assign(std::move(dst),
-                                  std::move(path));  // interior — defer to the deeper read
+      // Interior — defer to the deeper read. A WHOLE use of the sub-tuple
+      // (`const l = p.u`, `f(din=p.u)`) reads it by its port path, which the
+      // runner rebuilds from the ABI leaves (the temp itself has no driver).
+      rename_map.insert_or_assign(dst, path);
+      tget_alias.insert_or_assign(std::move(dst), std::move(path));
       return true;
     }
     return false;
@@ -1925,6 +2008,7 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
               return;
             }
             if (port_prefix.contains(path)) {
+              rename_map.insert_or_assign(dst, path);  // a whole use reads the port path (see the straight-line twin)
               tget_alias.insert_or_assign(std::move(dst),
                                           std::move(path));  // interior
               return;
@@ -2264,7 +2348,14 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
       // reg/memory — never in rename_map) the rename is a no-op and the base
       // name is kept exactly as before. tuple_get/tuple_concat dsts (fresh
       // temps) and attr_get/attr_set entities stay verbatim.
-      const bool rename_target = Lnast_ntype::is_store(type) || Lnast_ntype::is_tuple_add(type);
+      // `x.[valid] = c` (attr_set(x, 'valid', c)) changes the valid of the
+      // value x holds NOW: after `x = d` it is x___ssa_1's, not the stale
+      // declaration version's (3f-fluid cleanup round: the write vanished, and
+      // `x.[valid]` read the assignment's valid).
+      const auto key_sub       = lnast->get_sibling_next(lnast->get_first_child(child));
+      const bool valid_set     = Lnast_ntype::is_attr_set(type) && !key_sub.is_invalid()
+                                 && Lnast_ntype::is_const(lnast->get_type(key_sub)) && lnast->get_name(key_sub) == "valid";
+      const bool rename_target = Lnast_ntype::is_store(type) || Lnast_ntype::is_tuple_add(type) || valid_set;
       bool       first         = true;
       for (auto sub : lnast->children(child)) {
         if (first) {
@@ -2450,7 +2541,29 @@ void uPass_ssa::run(const std::shared_ptr<Lnast>& lnast, const std::vector<std::
   }
 
   for (auto child : lnast->children(stmts_nid)) {
-    process_child(child);
+    const auto dst = lnast->get_first_child(child);
+    const auto group = default_fields.empty() || dst.is_invalid() || !Lnast_ntype::is_store(lnast->get_type(child))
+                         ? default_fields.end()
+                         : default_fields.find(lnast->get_name(dst));
+    if (group == default_fields.end()) {
+      process_child(child);
+      continue;
+    }
+    const auto value = lnast->get_sibling_next(dst);
+    I(value.is_valid() && lnast->is_last_child(value));
+    const auto root_name = group->first;
+    for (const auto& path : group->second) {
+      const auto tmp = absl::StrCat("%ws_", whole_store_tmp++);
+      auto       get = staging->add_child(new_stmts, Lnast_ntype::create_tuple_get());
+      staging->add_child(get, Lnast_node::create_ref(tmp));
+      copy_with_rename(lnast, value, staging, get, rename_map);
+      for (const auto field : absl::StrSplit(path, '.')) {
+        staging->add_child(get, Lnast_node::create_const(field));
+      }
+      auto store = staging->add_child(new_stmts, Lnast_ntype::create_store());
+      staging->add_child(store, Lnast_node::create_ref(absl::StrCat(root_name, ".", path)));
+      staging->add_child(store, Lnast_node::create_ref(tmp));
+    }
   }
 
   // Final-version write-back for io outputs: a top-level reassignment was

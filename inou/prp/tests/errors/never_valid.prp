@@ -1,0 +1,14 @@
+/*
+:name: never_valid
+:type: error
+:error: nil used as an operand
+:help: nil
+*/
+// 3f-fluid C (R2), example 1 of the task page: `v` is never assigned, so the
+// value committed into the reset register `total` is provably invalid.
+// upass.constprop already rejects it as `nil-operand` (the comptime nil reaches
+// the `+`); this fixture locks that in ahead of tolg's `invalid-read`.
+pub mod never_valid(a:U8) -> (reg total:U16@[0] = 0) {
+  mut v:U8 = nil
+  wrap total = total + v        // locate_error_here: `v` is never assigned
+}

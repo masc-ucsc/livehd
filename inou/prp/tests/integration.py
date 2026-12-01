@@ -83,7 +83,7 @@ def synth_one(lhd, top, ref, meta, base, tech):
         run([lhd, 'synth', '-d', 'pass.abc', 'lg:' + str(base / 'source'), '--top', top,
              '--set', 'synth.liberty=' + str(lib), '--set', 'synth.timing=false',
              '--set', 'lhd.jobs=1', '--set', 'synth.mapper=' + tech,
-             *settings(meta.get('synth_set', '')),
+             *settings(meta.get('synth_set', '')), *settings(meta.get(tech + '_set', '')),
              '--emit-dir', 'lg:' + str(dest / 'mapped'), '--emit', 'verilog:' + str(dest / 'mapped.v'),
              '--emit', 'diagnostics:' + str(dest / 'diagnostics.jsonl'), '--workdir', dest / 'synth'])
         nonempty(dest / 'mapped.v')

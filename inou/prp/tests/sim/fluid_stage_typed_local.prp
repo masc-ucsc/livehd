@@ -1,0 +1,49 @@
+/*
+:name: fluid_stage_typed_local
+:type: simulation
+*/
+// 3f-fluid FM review: in a fluid body an untyped fluid stage of a typed local
+// (`const v:Beat = …`) takes the local's type, as one of an input port does,
+// so a tuple payload needs no second declaration on the stage. The scoreboard
+// checks every field of every token under random valid and retry.
+type Beat = (x:U8, y:U4)
+
+fluid fb(a:U8, b:U4) -> (r:Beat) {
+  const v:Beat = (x=a, y=b)
+  fluid stage[1] t = v
+  r = t
+}
+
+pub mod fluid_stage_typed_local(have:Bool, busy:Bool) -> (errors:U8@[0], got:U16@[0]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg ngot:U16  = 0
+  fluid mut a:U8 = nil
+  fluid mut b:U4 = nil
+  if have { a = send; b = send#[0..<4] }
+  fluid o = fb(a, b)
+  o.[retry] = busy
+  if have and not a.[retry] { wrap send += 1 }
+  if o.[fire] {
+    if o.r.x != expect or o.r.y != expect#[0..<4] { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  got    = ngot
+}
+
+test fluid_stage_typed_local.scoreboard {
+  mut dut = fluid_stage_typed_local
+  mut rnd:U32 = 0x0BAD_F00D
+  tick 400 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.have  = rnd#[3] == 1 or rnd#[5] == 1
+    dut.busy  = rnd#[8] == 1
+    step
+    assert(dut.errors == 0, "every field of every token comes back, in order")
+  }
+  assert(dut.got > 100, "tokens flow")
+}

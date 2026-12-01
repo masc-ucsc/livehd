@@ -103,8 +103,8 @@ module mini(input clock, input reset, output [7:0] o);
 endmodule
 EOF
 cat > "$WORK/mini_bug.prp" <<'EOF'
-pub mod mini(`clock`:Clock, `reset`:Reset) -> (o:U8@[]) {
-  reg cnt:U8:[reset_pin=`reset`] = 0
+pub mod mini(clock:Clock, reset:Reset) -> (o:U8@[]) {
+  reg cnt:U8:[reset_pin=reset] = 0
   o = cnt
   cnt = (cnt + 2)#[0..=7]
 }
@@ -118,16 +118,16 @@ EOF
 # with no fanout is ignored); one that drove logic would be REFUTED-interface
 # (exit 7, no counterexample, so no witness to replay).
 cat > "$WORK/simpl.prp" <<'EOF'
-pub mod dut(`clock`:Clock, `reset`:Reset, io:(valid:U1, bits:(x:U4, y:U3, only_impl:U2))) -> (o:U8@[]) {
-  reg cnt:U8:[reset_pin=`reset`] = 0
+pub mod dut(clock:Clock, reset:Reset, io:(valid:U1, bits:(x:U4, y:U3, only_impl:U2))) -> (o:U8@[]) {
+  reg cnt:U8:[reset_pin=reset] = 0
   o = cnt
   const pc:U4 = io.bits.x#+[..]
   if io.valid != 0 { cnt = (cnt + pc + io.bits.y)#[0..=7] }
 }
 EOF
 cat > "$WORK/sref.prp" <<'EOF'
-pub mod dut(`clock`:Clock, `reset`:Reset, io:(valid:U1, bits:(x:U4, y:U3))) -> (o:U8@[]) {
-  reg cnt:U8:[reset_pin=`reset`] = 0
+pub mod dut(clock:Clock, reset:Reset, io:(valid:U1, bits:(x:U4, y:U3))) -> (o:U8@[]) {
+  reg cnt:U8:[reset_pin=reset] = 0
   o = cnt
   const pc:U4 = io.bits.x#+[..]
   if io.valid != 0 { cnt = (cnt + pc + io.bits.y + 1)#[0..=7] }

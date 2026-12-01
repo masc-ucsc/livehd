@@ -702,7 +702,7 @@ int describe_command(const Options& opts) {
     return 0;
   }
   if (name == "pass") {
-    print_json_line(R"json({"schema_version":1,"name":"pass","description":"Run a single graph pass over lg: inputs. Subcommands: color <alg> (acyclic|synth|path|mincut|flat|reduce node coloring/rewrite), partition (region->module Sub split), single_edge (edge normalization: latches/negedge -> posedge flops, verification only), satopt (bounded proof-backed logic simplification, committed), abc (combinational ABC tech-map), usyn (native register-rooted synthesis with optional tmap), opentimer (OpenTimer STA on a tech-mapped module -> timing.json), formal (single-design property checks: proven obligations marked in place; `lhd describe \"pass formal\"`), liberty gensim <file.lib> (Liberty -> sim models), semdiff (structural diff/match of two lg: libraries via --ref/--impl; `lhd describe \"pass semdiff\"`), analyze (read-only structural diagnosis: comb loops, clock endpoints, coloring validity), lg2lnast (prototype graph -> ordinary front-end LNAST: --emit-dir ln:DIR or lnast-dump:DIR; combinational cells, flops, sub instances)","args":{"required":[{"name":"subcommand","type":"enum","values":["color","partition","single_edge","satopt","abc","usyn","opentimer","formal","liberty","semdiff","analyze","lg2lnast"]},{"name":"inputs","type":"lg:DIR","positional":true,"repeatable":true}],"optional":[{"name":"top","type":"string"},{"name":"emit-dir","type":"lg:DIR/"},{"name":"ref","type":"lg:DIR (semdiff)"},{"name":"impl","type":"lg:DIR (semdiff)"}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass color acyclic --top m lg:dir","lhd pass abc --top m lg:dir --emit-dir lg:net","lhd pass liberty gensim sky130.lib --emit-dir lg:models","lhd pass semdiff --ref lg:gold --impl lg:opt --top adder"]})json");
+    print_json_line(R"json({"schema_version":1,"name":"pass","description":"Run a single graph pass over lg: inputs. Subcommands: color <alg> (acyclic|synth|path|mincut|flat|reduce node coloring/rewrite), partition (region->module Sub split), single_edge (edge normalization: latches/negedge -> posedge flops, verification only), fflop (fluid-flop module instances -> one Fflop cell each), satopt (bounded proof-backed logic simplification, committed), abc (combinational ABC tech-map), usyn (native register-rooted synthesis with optional tmap), opentimer (OpenTimer STA on a tech-mapped module -> timing.json), formal (single-design property checks: proven obligations marked in place; `lhd describe \"pass formal\"`), liberty gensim <file.lib> (Liberty -> sim models), semdiff (structural diff/match of two lg: libraries via --ref/--impl; `lhd describe \"pass semdiff\"`), analyze (read-only structural diagnosis: comb loops, clock endpoints, coloring validity), lg2lnast (prototype graph -> ordinary front-end LNAST: --emit-dir ln:DIR or lnast-dump:DIR; combinational cells, flops, sub instances)","args":{"required":[{"name":"subcommand","type":"enum","values":["color","partition","single_edge","fflop","satopt","abc","usyn","opentimer","formal","liberty","semdiff","analyze","lg2lnast"]},{"name":"inputs","type":"lg:DIR","positional":true,"repeatable":true}],"optional":[{"name":"top","type":"string"},{"name":"emit-dir","type":"lg:DIR/"},{"name":"ref","type":"lg:DIR (semdiff)"},{"name":"impl","type":"lg:DIR (semdiff)"}]},"inputs":["lg"],"outputs":["lg"],"examples":["lhd pass color acyclic --top m lg:dir","lhd pass abc --top m lg:dir --emit-dir lg:net","lhd pass liberty gensim sky130.lib --emit-dir lg:models","lhd pass semdiff --ref lg:gold --impl lg:opt --top adder"]})json");
     return 0;
   }
   if (name == "pass usyn") {
@@ -1083,6 +1083,23 @@ int help_pass(const std::string& sub) {
         "  lhd pass partition --top m lg:dir --emit-dir lg:parts\n");
     return print_options_section({"pass.partition."});
   }
+  if (sub == "fflop") {
+    std::print(
+        "lhd pass fflop — fluid-flop module instances -> one Fflop cell each\n"
+        "\n"
+        "usage: lhd pass fflop [--top M] lg:DIR --emit-dir lg:OUT/\n"
+        "  Every instance of a fluid-flop module becomes ONE Fflop cell (graph/fflop.hpp,\n"
+        "  the behaviour of ware/fluid/fflop.v): the Verilog module fflop and its\n"
+        "  parameter specializations, its Pyrope translation, and the ___fstage_* lambda\n"
+        "  of a Pyrope fluid stage. A tuple payload is concatenated, first leaf most\n"
+        "  significant. Commands that do not model the cell (sim, synth, cgen, lec)\n"
+        "  expand it back to fflop.v's four flops; `lhd pass semdiff` pairs the cells\n"
+        "  (or collapses in memory with --set pass.semdiff.fflop=true).\n"
+        "\n"
+        "examples:\n"
+        "  lhd pass fflop --top fpu lg:v.lg --emit-dir lg:v_fflop.lg\n");
+    return 0;
+  }
   if (sub == "single_edge") {
     std::print(
         "lhd pass single_edge — edge normalization: latches + negedge state -> posedge flops\n"
@@ -1222,6 +1239,8 @@ int help_pass(const std::string& sub) {
         "  MEASURED process footprint against lhd.ram_max_mb (auto = 80% of physical RAM) —\n"
         "  never swap, because swapping an oversize run does not make it succeed, it makes\n"
         "  it take the machine down slowly. --set lhd.ram_max_mb=N pins it (CI, shared hosts).\n"
+        "  The ceiling is HOST-WIDE: every live lhd process of this user shares it, so this\n"
+        "  run gets what the others' measured footprints leave (a refusal names their pids).\n"
         "  It also refuses while the process ADDRESS SPACE nears the RLIMIT_AS memory\n"
         "  backstop (virtual memory runs above RSS, and ABC does not check its mallocs).\n"
         "  A refusal reads `TIMEOUT-memory: ...` (code memory-oversize); an allocation that\n"
@@ -1354,6 +1373,7 @@ int help_pass(const std::string& sub) {
       "                       cone extraction into shared pat_* defs (all in place)\n"
       "  partition            region -> module Sub split (-> new lg:)\n"
       "  single_edge          latches + negedge state -> posedge flops (verification only; -> new lg:)\n"
+      "  fflop                fluid-flop module instances -> one Fflop cell each (-> new lg:)\n"
       "  satopt               bounded proof-backed logic simplification (committed rewrites)\n"
       "  abc                  combinational ABC tech-map (-> new lg:)\n"
       "  opentimer            OpenTimer STA on a tech-mapped module (-> timing.json)\n"
@@ -1427,7 +1447,7 @@ constexpr std::string_view kJsonPassAnalyze
 
 constexpr std::
     string_view
-        kJsonSimCommand = R"json({"schema_version":1,"name":"sim","description":"Build and run a native simulation of a Pyrope design's `test` blocks (dynamic verify): the DUT lowers to typed LNAST and native LLVM state kernels, the `test` blocks lower to ONE LLVM testbench object, and the prebuilt runtime `lhd_simrt` runs it (no C++ is generated, nothing is host-compiled) — each test's asserts are checked by running, not formally. Positionals are the .prp source(s) — the LAST holds the `test` blocks — plus, as in `lhd compile`, any ln:DIR (pre-elaborated units) or lg:DIR (pre-compiled libraries) the testbench imports, so a design compiled once simulates without re-reading its sources. A lone non-path positional selects a single test; each `test name(params)` parameter becomes a +<name>=VALUE flag on the runtime","args":{"required":[{"name":"file","type":"path (.prp)","positional":true}],"optional":[{"name":"ir-inputs","type":"ln:DIR|lg:DIR","positional":true,"repeatable":true},{"name":"test","type":"string","positional":true},{"name":"+name[=value]","type":"simulation argument","repeatable":true},{"name":"arg","type":"key=value (legacy alias)","repeatable":true},{"name":"seed","type":"int"},{"name":"list-tests","type":"flag"},{"name":"setup-only","type":"flag"},{"name":"run-only","type":"flag"},{"name":"workdir","type":"path"},{"name":"result-json","type":"path"},{"name":"restart-cycle","type":"int"},{"name":"vcd-from","type":"int"},{"name":"vcd-to","type":"int"},{"name":"vcd-on-fail","type":"flag"},{"name":"vcd-fail-window","type":"int"},{"name":"list-signals","type":"flag"},{"name":"probe","type":"SIG,..."},{"name":"probe-from","type":"int"},{"name":"probe-to","type":"int"},{"name":"break-when","type":"SIG OP VALUE"},{"name":"query","type":"path|-|json"},{"name":"set","type":"sim.flag=value","repeatable":true}]},"inputs":["pyrope","ln","lg"],"outputs":["sim"],"examples":["lhd sim foo.prp","lhd sim foo.prp --list-tests","lhd sim foo.prp my_test +n=4","lhd sim dut.prp tb.prp","lhd sim ln:dut_lns/ tb.prp","lhd sim lg:dut_lgs/ tb.prp","lhd sim foo.prp --set sim.vcd=true","lhd sim foo.prp my_test --query q.json --result-json r.json"]})json";
+        kJsonSimCommand = R"json({"schema_version":1,"name":"sim","description":"Build and run a native simulation of a Pyrope design's `test` blocks (dynamic verify): the DUT lowers to typed LNAST and native LLVM state kernels, the `test` blocks lower to ONE LLVM testbench object, and the prebuilt runtime `lhd_simrt` runs it (no C++ is generated, nothing is host-compiled) — each test's asserts are checked by running, not formally. Positionals are the .prp source(s) — the LAST holds the `test` blocks — plus, as in `lhd compile`, any ln:DIR (pre-elaborated units) or lg:DIR (pre-compiled libraries) the testbench imports, so a design compiled once simulates without re-reading its sources. A lone non-path positional selects a single test; each `test name(params)` parameter becomes a +<name>=VALUE flag on the runtime","args":{"required":[{"name":"file","type":"path (.prp)","positional":true}],"optional":[{"name":"ir-inputs","type":"ln:DIR|lg:DIR","positional":true,"repeatable":true},{"name":"test","type":"string","positional":true},{"name":"+name[=value]","type":"simulation argument","repeatable":true},{"name":"arg","type":"key=value (legacy alias)","repeatable":true},{"name":"seed","type":"int"},{"name":"list-tests","type":"flag"},{"name":"setup-only","type":"flag"},{"name":"run-only","type":"flag"},{"name":"workdir","type":"path"},{"name":"result-json","type":"path"},{"name":"restart-cycle","type":"int"},{"name":"vcd-from","type":"int"},{"name":"vcd-to","type":"int"},{"name":"vcd-on-fail","type":"flag"},{"name":"vcd-fail-window","type":"int"},{"name":"list-signals","type":"flag"},{"name":"probe","type":"SIG,..."},{"name":"probe-from","type":"int"},{"name":"probe-to","type":"int"},{"name":"break-when","type":"SIG OP VALUE"},{"name":"query","type":"path|-|json"},{"name":"set","type":"sim.flag=value","repeatable":true}]},"inputs":["pyrope","ln","lg"],"outputs":["sim"],"examples":["lhd sim foo.prp","lhd sim foo.prp --list-tests","lhd sim foo.prp my_test +n=4","lhd sim dut.prp tb.prp","lhd sim ln:dut_lns/ tb.prp","lhd sim lg:dut_lgs/ tb.prp","lhd sim foo.prp --set sim.vcd=true","lhd sim foo.prp --set sim.fuzz.lambda=fpu --set sim.fluid.jitter=20 --seed 7","lhd sim foo.prp my_test --query q.json --result-json r.json"]})json";
 
 constexpr std::string_view kJsonList
     = R"json({"schema_version":1,"name":"list","description":"Enumerate the CLI vocabulary as one JSON line (options also honors --diag-fmt pretty). Patterns: steps | emit-kinds | error-classes | options [REGEX] | log-channels","args":{"required":[{"name":"pattern","type":"enum","values":["steps","emit-kinds","error-classes","options","log-channels"],"positional":true}],"optional":[{"name":"regex","type":"string (options name filter)","positional":true}]},"examples":["lhd list options 'cgen\\..*'","lhd list log-channels"]})json";
@@ -1921,6 +1941,8 @@ int help_command(const Options& opts) {
                "  lhd sim foo.prp my_test --seed 42             # reproducible randomized run\n"
                "  lhd sim foo.prp --result-json r.json           # envelope + per-test located-failure array\n"
                "  lhd sim foo.prp --set sim.vcd=true             # also dump a VCD per test\n"
+               "  lhd sim foo.prp --set sim.fuzz.lambda=fpu \\\n"
+               "      --set sim.fluid.jitter=20 --seed 7         # randomized harness for the fluid lambda fpu\n"
                "  lhd sim foo.prp my_test --result-json r.json \\\n"
                "      --query '{\"schema_version\":1,\"kind\":\"sim_query\",\"queries\":[\n"
                "        {\"id\":\"pc\",\"op\":\"value\",\"signal\":\"cpu.fetch.pc\",\"at\":{\"cycle\":42}},\n"

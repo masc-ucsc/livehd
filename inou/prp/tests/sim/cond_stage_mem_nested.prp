@@ -1,0 +1,54 @@
+/*
+:name: cond_stage_mem_nested
+:type: simulation
+*/
+// 3f-fluid B (R1): a memory write under nested ifs whose inner condition is a
+// stage-1 value and whose data lands at stage 2. The write enable reads both
+// path terms at stage 2 (start two cycles ago AND c1 one cycle ago); the reset
+// write gate tolg ANDs into it stays current. (It used to fail with a time
+// error at that gate.)
+pub mod cond_stage_mem_nested(start:Bool, b:U8, a:U8) -> (q:U8@[2]) {
+  reg m:[4]U8 = 0
+  stage[2] rd = 1
+  stage[1] c1 = b > 3
+  if start {
+    if c1 {
+      stage[2] d = a
+      stage[2] ad = 1
+      m[ad] = d
+    }
+  }
+  q = m[rd]
+}
+
+test cond_stage_mem_nested.write_under_both_terms {
+  mut dut = cond_stage_mem_nested
+  mut s1 = false
+  mut s2 = false
+  mut c1 = false
+  mut c2 = false
+  mut a1:U8 = 0
+  mut a2:U8 = 0
+  mut mem:U8 = 0
+  tick 14 {
+    const rst   = clock == 0
+    const start = clock == 2 or clock == 4 or clock == 7 or clock == 10
+    const b:U8  = if clock == 4 { 1 } else { 9 }
+    const a:U8  = 30 + clock
+    dut.reset = rst
+    dut.start = start
+    dut.b     = b
+    dut.a     = a
+    // The read forwards this cycle's write (as sim/cond_stage_mem_write).
+    const want:U8 = if s2 and c2 and !rst { a2 } else { mem }
+    if rst { mem = 0 } elif s2 and c2 { mem = a2 }
+    s2 = if rst { false } else { s1 }
+    c2 = c1
+    a2 = a1
+    s1 = if rst { false } else { start }
+    c1 = b > 3
+    a1 = a
+    step
+    assert(dut.q == want, "the write lands at stage 2 under both path terms")
+  }
+}

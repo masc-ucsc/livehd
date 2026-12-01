@@ -81,6 +81,7 @@
 #include "job_manager.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "liberty_dff.hpp"
+#include "liberty_text.hpp"
 #include "node_util.hpp"
 #include "pass.hpp"
 #include "pass/abc/abc_salt.hpp"
@@ -307,7 +308,7 @@ std::unique_ptr<stage::Stage_timer> make_stage_timer(const std::string& liberty,
   stage::Stage_timer_inputs inputs;
   std::string               first_liberty;
   for (const auto path : absl::StrSplit(liberty, absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
-    const auto contents = livehd::file_utils::read_file(std::string(path));
+    const auto contents = livehd::liberty::read_liberty_file(std::string(path));
     if (!contents) {
       throw Lhd_error{"io", "stage timing cannot read the Liberty", std::string(path)};
     }
@@ -342,7 +343,7 @@ std::unique_ptr<stage::Stage_timer> make_stage_timer(const std::string& liberty,
 std::string write_domino_liberty(const std::string& liberty, const std::string& bundle, double period_ps, const std::string& path) {
   std::string base_text;
   for (const auto file : absl::StrSplit(liberty, absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
-    const auto contents = livehd::file_utils::read_file(std::string(file));
+    const auto contents = livehd::liberty::read_liberty_file(std::string(file));
     if (!contents) {
       throw Lhd_error{"io", "the domino Liberty cannot read the cell Liberty", std::string(file)};
     }
@@ -3362,7 +3363,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         flat_top = g.get();
       }
     }
-    if (flat_top != nullptr && flat_top->grouped_hierarchy().instances().begin() != flat_top->grouped_hierarchy().instances().end()) {
+    // One view object: begin() and end() of two separate temporary views are not comparable.
+    bool hierarchical = false;
+    if (flat_top != nullptr) {
+      auto instances = flat_top->grouped_hierarchy().instances();
+      hierarchical   = instances.begin() != instances.end();
+    }
+    if (hierarchical) {
       const auto nodes = livehd::graph_util::flat_node_count(flat_top, [&](hhds::Gid gid) -> hhds::Graph* {
         const auto it = by_gid.find(gid);
         return it == by_gid.end() ? nullptr : it->second;
@@ -4138,7 +4145,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     std::string contents;
     for (const auto path : absl::StrSplit(liberty + "," + extra_libs(), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
-      auto text = livehd::file_utils::read_file(std::string(path));
+      auto text = livehd::liberty::read_liberty_file(std::string(path));
       if (!text) {
         throw Lhd_error{"io", "cannot read PCRS clock report Liberty", std::string(path)};
       }
@@ -4451,7 +4458,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       std::unique_ptr<livehd::timing::fast::Physical_ranker> fast_ranker;
       const auto                                             make_fast_ranker = [&]() {
         const auto read_text = [](std::string_view path) {
-          auto text = livehd::file_utils::read_file(std::string(path));
+          auto text = livehd::liberty::read_liberty_file(std::string(path));
           if (!text) {
             throw Lhd_error{"io", "synth.timing.engine=fast cannot read " + std::string(path), ""};
           }
@@ -6708,7 +6715,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     livehd::timing::fast::Report_inputs      in;
     in.physical_clock_tree = physical_clock_ready;
     for (const auto path : absl::StrSplit(liberty + "," + extra_libs(), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
-      auto text = livehd::file_utils::read_file(std::string(path));
+      auto text = livehd::liberty::read_liberty_file(std::string(path));
       if (!text) {
         throw Lhd_error{"io", "the timing report cannot read " + std::string(path), ""};
       }

@@ -1,0 +1,85 @@
+/*
+:name: fluid_switch_merge
+:type: simulation
+*/
+// fpu pyrope2 r1: a two-output fluid switch whose outputs meet again in a
+// priority merge (one branch through a slow unit with an empty register,
+// one direct) was a false "combinational loop": a.[valid] of the switch read
+// b.[retry] through the abort term of b's write, although a and b are written
+// in the two arms of one if (never in the same evaluation), and the merge
+// makes b.[retry] depend on a.[valid]. The scoreboard checks that every taken
+// token comes back once with its payload.
+fluid disp(i:U8) -> (a:U8, b:U8) {
+  if i#[0] == 1 { a = i } else { b = i }
+}
+
+fluid slow(i:U8) -> (o:U8) {        // one token at a time, two cycles each
+  reg st:U8 = nil
+  reg cnt:U1 = 0
+  if st.[valid] {
+    if cnt == 1 {
+      o   = st
+      st  = nil
+      cnt = 0
+    } else {
+      cnt = 1
+    }
+  } else {
+    st = i
+  }
+}
+
+fluid merge(a:U8, b:U8) -> (o:U8) {
+  if a.[valid] { o = a } elif b.[valid] { o = b }
+}
+
+fluid core(i:U8) -> (o:U8) {
+  fluid (a=a, b=b) = disp(i=i)
+  fluid (sa=o)     = slow(i=a)
+  fluid (x=o)      = merge(a=sa, b=b)
+  o = x
+}
+
+pub mod fluid_switch_merge(have:Bool, busy:Bool) -> (errors:U8@[0], sent:U16@[0], got:U16@[0], sin:U32@[0], sout:U32@[0]) {
+  reg send:U8  = 0
+  reg nerr:U8  = 0
+  reg ns:U16   = 0
+  reg ng:U16   = 0
+  reg ssum:U32 = 0
+  reg gsum:U32 = 0
+  fluid mut req:U8 = nil
+  if have { req = send }
+  fluid (r=o) = core(i=req)
+  r.[retry] = busy
+  if have and not req.[retry] {
+    wrap send += 1
+    wrap ns   += 1
+    wrap ssum += send
+  }
+  if r.[fire] {
+    wrap ng   += 1
+    wrap gsum += r
+  }
+  if r.[valid] and r.[retry] and busy == false { wrap nerr += 1 }
+  errors = nerr
+  sent   = ns
+  got    = ng
+  sin    = ssum
+  sout   = gsum
+}
+
+test fluid_switch_merge.scoreboard {
+  mut dut = fluid_switch_merge
+  mut rnd:U32 = 0x1357_9bdf
+  tick 400 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock == 0
+    dut.have  = clock < 340 and (rnd#[3] == 1 or rnd#[5] == 1)
+    dut.busy  = rnd#[11] == 1 and rnd#[13] == 1
+    step
+  }
+  assert(dut.errors == 0, "no stray retry")
+  assert(dut.sent > 100, "tokens were taken")
+  assert(dut.sent == dut.got, "every taken token came back")
+  assert(dut.sin == dut.sout, "with its payload")
+}

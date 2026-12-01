@@ -21,6 +21,10 @@ exports_files([
     "tests/pyrope/simple.prp",
     "tests/comptime/trivial_if.prp",
     "tests/sim/chained_clock_gates.prp",
+    "tests/sim/cond_acc_inflight.prp",  # 3f-fluid TG: //pass/lnast_llvm:token_region_test
+    "tests/sim/fbuf_random_retry.prp",
+    "tests/sim/fluid_pipe_gated.prp",
+    "tests/sim/stage_payload_enable.prp",
     "tests/sim/flop_feeds_transparent_high_latch.prp",
     "tests/sim/flop_sim_negedge_sole_clock.prp",
     "tests/sim/mem_color_direct.prp",
@@ -230,6 +234,16 @@ cc_test(
 # per-file glob below. To add a fixture to a group, list its stem here; run one by
 # hand with `tests/pyrope_test.py -i inou/prp/tests/errors/<stem>.prp`.
 _ERR_MERGED = {
+    # 3f-fluid CL2 review: array lane types, array don't-care inits, unsized generic binds.
+    "cl2-array-elem": [
+        "array_init_bool_partial_dontcare",
+        "array_init_unsigned_neg_dontcare",
+        "array_lane_port_bool_const_eq",
+        "array_lane_port_bool_rt_arith",
+        "array_lane_port_u1_const_cond",
+        "array_lane_reg_bool_const_arith",
+        "generic_unsized_bind_mod_port",
+    ],
     # Rows of the `mistakes[]` table in prp2lnast.cpp (not a Pyrope attribute name).
     "attribute-names": [
         "attribute_bit_singular",
@@ -283,6 +297,184 @@ _ERR_MERGED = {
         "keyword_as_identifier",
         "nil_as_name",
     ],
+    # 3f-fluid subtask A: one fixture per rejected `x.[valid] = c` target (tolg
+    # lower_valid_write, prp2lnast check_writes_in_scope).
+    # 3f-fluid subtask C: the compile-time invalid-read check (upass.tolg
+    # finalize_valid_checks): a commit point that is provably never valid.
+    "invalid-read": [
+        "invalid_into_reset_reg",
+        "invalid_into_reset_reg_path",
+        "invalid_output_never_valid",
+        # 3f-fluid VP: a provably invalid output stays the compile error with
+        # its valid crossing the port, also beside a dead caller.
+        "invalid_read_dead_caller",
+    ],
+    # Owner ruling R-C (prp2lnast report_reg_needs_init): a `reg` with no
+    # initializer, one fixture per shape of the hint's spellings.
+    "reg-needs-init": [
+        "reg_needs_init",
+        "reg_needs_init_attrs",
+        "reg_needs_init_clear",
+        "reg_needs_init_empty_attr",
+        "reg_needs_init_initial",
+        "reg_needs_init_output",
+        "reg_needs_init_tuple",
+    ],
+    "valid-write": [
+        "valid_write_const",
+        "valid_write_output",
+        "valid_write_raw_dontcare",
+        "valid_write_raw_reg",
+        "valid_write_reset_reg",
+        "valid_write_undeclared",
+    ],
+    # 3f-fluid subtask D: the binding rules of the `Clear` type -- a comb declares
+    # none, two leave no implicit clear, a Clock never binds one (minted or
+    # declared), and the minted `clear` input never clashes with a port or a
+    # variable of that name (upass.tolg setup_io_impl / check_clock_reset_bind /
+    # clear_sig, prp2lnast comb-clock-reset-input).
+    "clear-bind": [
+        "clear_ambiguous",
+        "clear_bind_clock",
+        "clear_bind_clock_declared",
+        "clear_comb_input",
+        "clear_mint_collision",
+        "clear_var_collision",
+    ],
+    # 3f-fluid subtask D: per-state `clear_pin=` rules -- a name (never an
+    # expression), the only constant is the opt-out `false`, state with no reset
+    # value (register or memory) has nothing to clear, and an async memory can
+    # not take the synchronous clear.
+    "clear-pin": [
+        "clear_async_memory",
+        "clear_pin_constant",
+        "clear_pin_constant_folded",
+        "clear_pin_expression",
+        "clear_pin_no_reset",
+        "clear_pin_no_reset_memory",
+    ],
+    # 3f-fluid E: Prp2lnast::process_try_statement, reached outside a fluid
+    # lambda as a plain statement, as the last item of a code block, and inside
+    # a comb's single if (desugar_fluid expands every try of a fluid body).
+    "try-outside-fluid": [
+        "try_block_value_outside_fluid",
+        "try_in_if_outside_fluid",
+        "try_outside_fluid",
+    ],
+    # 3f-fluid subtask K: Prp2lnast::reject_fluid for what still has no
+    # lowering: a fluid lambda TYPE and a `fluid stage` in a `pipe` or a
+    # `comb` (F lowers it inside a fluid body, FM in a mod or a raw block).
+    "fluid-not-implemented": [
+        "fluid_lambda_type_field_not_implemented",
+        "fluid_lambda_type_param_not_implemented",
+        "fluid_lambda_type_return_not_implemented",
+        "fluid_stage_not_implemented",
+        "fluid_type_alias_not_implemented",
+    ],
+    # 3f-fluid E: who may call a fluid (upass.tolg lower_func_call: comb and pipe
+    # may not) and the generated handshake port names (prp2lnast).
+    "fluid-calls": [
+        "fluid_anonymous",
+        "fluid_call_arg_named",
+        "fluid_call_arg_named_fluid",
+        "fluid_call_from_comb",
+        "fluid_call_from_pipe",
+        "fluid_call_unbound",
+        "fluid_call_unbound_mod",
+        "fluid_multi_output",
+        "fluid_pipe_call",
+        "fluid_port_collision",
+        "fluid_retry_twice",
+        "fluid_token_shared_mod",
+    ],
+    # 3f-fluid E: the other rules of a fluid body and of a fluid call
+    # (prp2lnast_fluid.cpp, upass.tolg).
+    "fluid-rules": [
+        "fluid_attr_not_fluid",
+        "fluid_call_arg",
+        "fluid_call_arg_plain",
+        "fluid_call_conditional",
+        "fluid_calls_mod",
+        "fluid_decl_not_call",
+        "fluid_handshake_field",
+        "fluid_handshake_self",
+        "fluid_handshake_write",
+        "fluid_input_write",
+        "fluid_mut_in_fluid",
+        "fluid_output_timing",
+        "fluid_plain_stage",
+        "fluid_port_modifier",
+        "fluid_token_shared",
+        "fluid_try_mem_read",
+        "fluid_try_output",
+        "fluid_try_reg",
+        "fluid_try_rewrite",
+        "fluid_valid_override_else",
+    ],
+    # 3f-fluid F: fluid stages (prp2lnast_fluid.cpp): a value crosses a stage
+    # only through a fluid stage, a token has one consumer stage, and a fluid
+    # stage is one top-level name with a literal depth.
+    "fluid-stage": [
+        "fluid_stage_attr",
+        "fluid_stage_conditional",
+        "fluid_stage_count",
+        "fluid_stage_cross",
+        "fluid_stage_cycle",
+        "fluid_stage_deep",
+        "fluid_stage_lvalue",
+        "fluid_stage_mod_arg",
+        "fluid_stage_mod_conditional",
+        "fluid_stage_mod_untyped",
+        "fluid_stage_mod_wider",
+        "fluid_stage_split",
+        "fluid_stage_tuple",
+        "fluid_stage_tuple_local",
+        "fluid_stage_value",
+        "fluid_stage_write",
+    ],
+    # 3f-fluid G (R7): a pipe inside a fluid body (prp2lnast_fluid.cpp
+    # pipe_stage/check_pipe_drop, upass.tolg check_fluid_pipe_calls): a token
+    # the arrival stage provably leaves unread, a held pipe result, and the
+    # stage count of a pipe call.
+    "fluid-pipe": [
+        "fluid_pipe_cast",
+        "fluid_pipe_clock_pin",
+        "fluid_pipe_comb",
+        "fluid_pipe_drop",
+        "fluid_pipe_drop_input",
+        "fluid_pipe_latency",
+        "fluid_pipe_latency_generic",
+        "fluid_pipe_retry",
+        "fluid_pipe_tuple_lvalue",
+        "fluid_pipe_unread",
+    ],
+    # 3f-fluid P: a generic pipe depth or stage count is held to the rules of a
+    # literal one (upass.runner maybe_specialize_template_call), and a pipe
+    # called with its default bind keeps its depth (timecheck).
+    "generic-depth": [
+        "pipe_depth_generic_mismatch",
+        "pipe_depth_generic_zero",
+        "stage_count_generic_zero",
+    ],
+    # 3f-fluid G cleanup: a handshake read is a Bool (docs 04-variables).
+    "handshake-bool": [
+        "valid_read_int_assign",
+        "valid_read_int_bind",
+        "valid_read_int_op",
+    ],
+    # 3f-fluid L: raw fluid blocks (`fluidcheck=false`, decision Q11): the
+    # attribute's own rules (prp2lnast), what a raw body may not do
+    # (prp2lnast_fluid.cpp), and the invalid-read check it keeps (upass.tolg).
+    "fluid-raw": [
+        "fluid_raw_handshake_field",
+        "fluid_raw_handshake_write",
+        "fluid_raw_input_write",
+        "fluid_raw_invalid_read",
+        "fluid_raw_retry_read_order",
+        "fluid_raw_try",
+        "fluidcheck_bad_value",
+        "fluidcheck_not_fluid",
+    ],
 }
 
 [
@@ -328,6 +520,24 @@ _ERR_MERGED = {
     )
     for group, names in _ERR_MERGED.items()
 ]
+
+# 3f-fluid "Done when": every example of the fluid chapter (docs 06d) and the
+# fluid parts of 06b/06c/04-variables/04b/07 elaborates, and an example marked
+# as an error gives its error. Each tests/doc/doc_fluid_*.prp holds one snippet
+# verbatim between marker lines, plus only the declarations it names; one
+# target runs them all (repeated `-i`). Keep a fixture in step with its snippet
+# when the docs change.
+sh_test(
+    name = "prp-doc-fluid",
+    srcs = ["tests/pyrope_test.py"],
+    args = [x for f in sorted(glob(["tests/doc/doc_fluid_*.prp"])) for x in ["-i", "$(location //inou/prp:%s)" % f]],
+    data = [
+        "//inou/prp:tests/lec.py",
+        "//inou/prp:tests/prplib.py",
+        "//inou/prp:tests/pyrope_test.py",
+        "//lhd",
+    ] + ["//inou/prp:%s" % f for f in glob(["tests/doc/doc_fluid_*.prp"])],
+)
 
 # Pyrope rejects a statically out-of-range array index in uPass. A dynamic
 # index cannot be decided until execution, so the emitted Verilog keeps a bounds
@@ -501,6 +711,23 @@ sh_test(
     srcs = ["tests/imports/lg_import_test.sh"],
     data = ["//lhd"],
     deps = ["//inou/yosys:scripts"],
+)
+
+# 3f-fluid finish round review: an lg: black-box pipe whose interface carries
+# the stage valid taps (`__valid_v1` ..) gets them driven by a conditional caller.
+sh_test(
+    name = "prp-import-lg-pipe-taps",
+    srcs = ["tests/imports/lg_import_pipe_taps_test.sh"],
+    data = ["//lhd"],
+)
+
+# Separate compilation against ln: closures (lhdsuite compile_pyrope_parallel):
+# a generic template re-exported by several ln: emissions loads once; two
+# different units with one name stay import-ambiguous.
+sh_test(
+    name = "prp-import-ln-shared-template",
+    srcs = ["tests/imports/ln_shared_template_test.sh"],
+    data = ["//lhd"],
 )
 
 # What a PLAIN `import("unit")` binds to when that same unit is ALSO supplied as
@@ -1327,7 +1554,26 @@ _STATEMATCH_COMB = [
 # semdiff pairs state by name AND width, so nothing can pair). Excluded
 # (2026-10-04) rather than left as permanent fixme placeholders; prp-equiv-* /
 # prp-v2prp2v-* carry the real claim.
+# (cond_acc left this list with subtask H: the pipe's payload stages are
+# per-stage flops with token enables, and its golden keeps the pipe instance.)
+# fbuf (3f-fluid F): the golden is the task page's fflop instance with fflop.v
+# copied verbatim (shadowq, priv_qValidla2, ... inside instance t); the Pyrope
+# fluid flop names its registers t_q, t_shadow, t_valid, t_shadow_valid.
+# fbuf_attrs has the same golden shape (fflop.v instance t, clocked by clk1).
+# fbuf_noretry pairs its fluid-flop registers by name.
+# fbuf_tuple, fraw_stage and fstage_mod (3f-fluid FM) have the same golden
+# shape; fraw_stage and fstage_mod also keep their fluid flop in a generated
+# `___fstage_…` instance (a fluid stage in a mod or a raw block is a call).
+# fpu_add_pipe and fpu_resq_merge (3f-fluid RUL, owner ruling R-A) are the MASC
+# FPU's hand-written stage chains with each `stage` as an fflop.v instance.
 _STATEMATCH_BY_DESIGN = [
+    "fbuf",
+    "fbuf_attrs",
+    "fbuf_tuple",
+    "fpu_add_pipe",
+    "fpu_resq_merge",
+    "fraw_stage",
+    "fstage_mod",
     "mem_fwd_selfwrite",
     "mem_pending_sync_init",
     "state_window_delay",
@@ -2145,7 +2391,11 @@ _SYNTH_MAPPERS = "abc,usyn"
 ) for src in _SYNTH_SOURCES if src.split("/")[-1] != "pipeline.prp"]
 
 # The pipeline fixture covers two libraries and two mappers. Each independent
-# pair retains both graph and emitted-Verilog equivalence obligations.
+# pair retains both graph and emitted-Verilog equivalence obligations. Its
+# `:usyn_set:` caps the per-endpoint/pair search work (2M, default 16M): USYN
+# exhausts its default caps on this small multiplier, ~30 s of a -c dbg run that
+# tripped the harness's 45 s per-command guard under load; every USYN phase
+# still runs (137 -> 138 test_qn cells).
 [sh_test(
     name = "prp-synth-pipeline-" + mapper + "-" + lib,
     srcs = ["tests/integration.py"],

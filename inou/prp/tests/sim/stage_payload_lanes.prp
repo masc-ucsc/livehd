@@ -1,0 +1,68 @@
+/*
+:name: stage_payload_lanes
+:type: simulation
+:set: compile.unroll=true
+*/
+// 3f-fluid H: `if go[i]` inside a loop over lanes (06b "The index form does
+// not matter"), with a stage whose din reads an array input lane (`a[i]`, a
+// clockless array view). The din is timed through the view, so each lane's
+// payload stages load only under that lane's token valid (they used to stay
+// one ungated depth-2 flop per lane). The lanes complete their tokens
+// independently, and lane 0's stage-2 register `t__li0` (the unrolled name)
+// holds on every edge with no lane-0 token at its stage.
+pub mod stage_payload_lanes(go:[2]Bool, a:[2]U8) -> (o:[2]U9@[2]) {
+  o = (0, 0)
+  for i in 0..<2 {
+    if go[i] {
+      stage[2] t = a[i] + 1
+      o[i] = t
+    }
+  }
+}
+
+test stage_payload_lanes.lanes_complete {
+  mut d = stage_payload_lanes
+  mut g01 = false
+  mut g02 = false
+  mut g11 = false
+  mut g12 = false
+  mut x01:U9 = 0
+  mut x02:U9 = 0
+  mut x11:U9 = 0
+  mut x12:U9 = 0
+  mut prev:U9 = 0
+  mut held = 0
+  tick 48 {
+    const go0 = (clock % 3) == 0
+    const go1 = (clock % 4) == 1 or clock == 30
+    const a0:U8 = 9 + clock
+    const a1:U8 = 200 - clock
+    mut gov = 0
+    if go0 { gov |= 1 }
+    if go1 { gov |= 2 }
+    d.go = gov                  // arrays are driven packed, lane 0 in the low bits
+    d.a  = a0 | (a1 << 8)
+    g02 = g01
+    g01 = go0
+    g12 = g11
+    g11 = go1
+    x02 = x01
+    x01 = a0 + 1
+    x12 = x11
+    x11 = a1 + 1
+    step
+    if clock >= 2 {
+      const w0:U9 = if g02 { x02 } else { 0 }
+      const w1:U9 = if g12 { x12 } else { 0 }
+      const ov = d.o              // packed: lane 0 in the low 9 bits
+      assert((ov & 511) == w0, "lane 0 lands under its own token")
+      assert((ov >> 9) == w1, "lane 1 lands under its own token")
+      if !g02 {
+        assert(d.t__li0 == prev, "lane 0's stage-2 payload holds without a token")
+        held += 1
+      }
+    }
+    prev = d.t__li0
+  }
+  assert(held > 20, "lane 0 had empty stages")
+}

@@ -1,0 +1,20 @@
+/*
+:name: fluid_token_shared_mod
+:type: error
+:tolg: 1
+:error: is handed to two fluid calls
+:help: a token has one consumer
+*/
+// 3f-fluid E: in a mod, one `fluid mut` handed to two fluid calls would be
+// consumed twice (each callee answers its own retry).
+fluid finc(a:U8) -> (r:U9) {
+  r = a + 1
+}
+
+pub mod fluid_token_shared_mod(have:Bool, x:U8) -> (o:U9@[0]) {
+  fluid mut a:U8 = nil
+  if have { a = x }
+  fluid s = finc(a)
+  fluid q = finc(a)  // locate_error_here
+  o = s ^ q
+}

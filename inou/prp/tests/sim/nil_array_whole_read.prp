@@ -1,0 +1,41 @@
+/*
+:name: nil_array_whole_read
+:type: simulation
+*/
+// CL2 (b): a `= nil` array whose every lane is written, then read whole
+// (`d#[..]`, or copied whole into a register array). Every lane is valid, so
+// the whole read is valid too: no invalid-read error at compile time and none
+// in simulation (the minion pyrope2 vpu_ctrl store_data shape).
+mod nil_array_whole_read(a:U64, en:Bool) -> (o:U64@[], oq:U64@[], oz:U16@[]) {
+  mut d:[2]U32 = nil
+  d[0] = a#[0..<32]
+  d[1] = a#[32..<64]
+  o = d#[..]
+
+  reg q:[2]U32 = 0
+  if en {
+    q = d
+  }
+  oq = q#[..]
+
+  mut zz:[2]U8 = 0
+  zz[1] = a#[0..<8]
+  oz = zz#[..]
+}
+
+test nil_array_whole_read.lanes {
+  mut dut  = nil_array_whole_read
+  mut last = 0
+  tick 6 {
+    const a = 0x1234_5678_9abc_def0 + clock * 0x0101_0101_0101_0101
+    dut.a  = a
+    dut.en = clock != 3
+    step
+    assert(dut.o == a, "whole read of a nil-initialized array")
+    if clock != 3 {
+      last = a
+    }
+    assert(dut.oq == last, "register array copied whole from it")
+    assert(dut.oz == ((a & 0xFF) << 8), "zero-initialized array with one lane written")
+  }
+}

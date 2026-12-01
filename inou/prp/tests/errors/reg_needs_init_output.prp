@@ -1,0 +1,11 @@
+/*
+:name: reg_needs_init_output
+:type: error
+:error: has no initializer
+:help: reg q:U9@\[1\]:\[reset_pin=false\] = 0sb\?
+*/
+// Owner ruling R-C (2026-11-29): an output register `-> (reg q:T)` states its
+// reset like a body `reg` (reg-needs-init).
+pub mod reg_needs_init_output(d:U9) -> (reg q:U9@[1]) {  // locate_error_here
+  q = d
+}

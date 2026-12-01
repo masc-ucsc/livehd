@@ -26,6 +26,7 @@
 #include "pass.hpp"
 #include "perf_tracing.hpp"  // TRACE_EVENT — no-op unless built with --define profiling=1
 #include "prp_builtins.hpp"
+#include "prp_import.hpp"
 #include "prpparse/lexer.hpp"
 #include "prpparse/parser.hpp"
 #include "prpparse/prp_diag.hpp"
@@ -62,6 +63,8 @@ static constexpr std::string_view call_inst_name_marker         = "__inst_name";
 // `::[timecheck=false]`. upass/func_extract stamps the extracted lambda (and
 // only it) as timing-check free; keep the spelling in sync there.
 static constexpr std::string_view lambda_timecheck_false_marker = "__timecheck_false";
+// Likewise for `::[validcheck=false]` (3f-fluid C: no invalid-read check).
+static constexpr std::string_view lambda_validcheck_false_marker = "__validcheck_false";
 
 namespace {
 std::string slurp_file(std::string_view filename) {
@@ -228,6 +231,8 @@ Prp2lnast::Prp2lnast(std::string_view filename, std::string_view module_name, st
   src_filename = std::string(filename);
   src_relpath  = livehd::srcloc::workspace_relative(filename);
   prp_file     = std::string(source);
+  reads_valid_text_ = -1;
+  next_synth_base_ = static_cast<uint32_t>(prp_file.size()) + 1;
 
   // Whole-file ingestion: the locator derives the content hash + line-offset
   // table (1-based line:col at diagnostic-emission time) and keeps the bytes
@@ -304,9 +309,7 @@ Prp2lnast::~Prp2lnast() = default;
 std::string_view Prp2lnast::get_text(const TSNode& node) const {
   auto start  = ts_node_start_byte(node);
   auto end    = ts_node_end_byte(node);
-  auto length = end - start;
-
-  I(end <= prp_file.size());
+  const std::string_view bytes = source_bytes(start, end);
   // `foo` and foo are the SAME identifier whenever the escaped text is plain
   // identifier characters (`foo[bar]` stays a distinct, escaped name). Every
   // name the front end reads from source -- builtin callee (`assume`), type-call
@@ -315,7 +318,7 @@ std::string_view Prp2lnast::get_text(const TSNode& node) const {
   // spelling comparison and lookup honor the rule. Only a node whose WHOLE
   // text is one escaped plain identifier changes (the inner text may not hold
   // a backtick, space or operator), so a larger node's text is untouched.
-  const auto txt = str_tools::canonical_escaped_ident(std::string_view(prp_file).substr(start, length));
+  const auto txt = str_tools::canonical_escaped_ident(bytes);
   // A backtick name reads the STRING escapes (docs 02-basics "Identifiers";
   // `` `d\\e` `` is the identifier `d\e`, a Verilog escaped id). Decode a whole
   // single backtick token once, keeping the quotes, so the LNAST name is the
@@ -337,13 +340,49 @@ std::string_view Prp2lnast::text_between(uint32_t start, uint32_t end) const {
   if (start > end) {
     return {};
   }
+  return source_bytes(start, end);
+}
+
+// The bytes [start, end) of the virtual source space: the file itself, or a
+// synthetic segment holding an expanded type alias (see Synth_segment).
+std::string_view Prp2lnast::source_bytes(uint32_t start, uint32_t end) const {
+  if (end > prp_file.size()) {
+    if (const auto* seg = synth_segment_of(start)) {
+      return seg->buf->view().substr(start - seg->base, end - start);
+    }
+  }
   I(end <= prp_file.size());
   return std::string_view(prp_file).substr(start, end - start);
 }
 
+const Prp2lnast::Synth_segment* Prp2lnast::synth_segment_of(uint32_t byte) const {
+  if (byte < prp_file.size()) {
+    return nullptr;
+  }
+  // Segments are appended with increasing bases: find the last one starting at
+  // or before `byte`.
+  auto it = std::upper_bound(synth_segments_.begin(), synth_segments_.end(), byte,
+                             [](uint32_t b, const Synth_segment& seg) { return b < seg.base; });
+  if (it == synth_segments_.begin()) {
+    return nullptr;
+  }
+  --it;
+  return byte < it->end ? &*it : nullptr;
+}
+
 livehd::diag::Span Prp2lnast::span_of_node(const TSNode& node) const {
   livehd::diag::Span span;
-  span.file       = src_filename;
+  span.file = src_filename;
+  if (const auto* seg = synth_segment_of(ts_node_start_byte(node))) {
+    // Inside an expanded type alias: point at the application that made it.
+    span.start_byte = seg->use_start;
+    span.end_byte   = seg->use_end;
+    span.start_line = prp_buf->line_of(seg->use_start);
+    span.start_col  = prp_buf->col_of(seg->use_start);
+    span.end_line   = prp_buf->line_of(seg->use_end);
+    span.end_col    = prp_buf->col_of(seg->use_end);
+    return span;
+  }
   span.start_byte = ts_node_start_byte(node);
   span.end_byte   = ts_node_end_byte(node);
   auto sp         = ts_node_start_point(node);
@@ -386,6 +425,15 @@ void Prp2lnast::report_error_at(uint32_t start_byte, uint32_t end_byte, uint32_t
   span.start_col  = start_col;
   span.end_line   = end_line;
   span.end_col    = end_col;
+  if (const auto* seg = synth_segment_of(start_byte)) {
+    // Inside an expanded type alias: point at the application that made it.
+    span.start_byte = seg->use_start;
+    span.end_byte   = seg->use_end;
+    span.start_line = prp_buf->line_of(seg->use_start);
+    span.start_col  = prp_buf->col_of(seg->use_start);
+    span.end_line   = prp_buf->line_of(seg->use_end);
+    span.end_col    = prp_buf->col_of(seg->use_end);
+  }
   stage_error(std::move(span), code, category, std::move(message), hint);
 }
 
@@ -414,7 +462,7 @@ bool Prp2lnast::expr_has_side_effects(TSNode n) const {
   // effects are not captured by the discarded top-level value.
   if (t == "function_call_expression" || t == "assignment" || t == "enum_assignment" || t == "attribute_set" || t == "lambda"
       || t == "if_expression" || t == "match_expression" || t == "scope_statement" || t == "while_statement" || t == "for_statement"
-      || t == "loop_statement") {
+      || t == "loop_statement" || t == "try_statement") {
     return true;
   }
   for (TSNode c : ts_node_named_children(n)) {
@@ -428,6 +476,10 @@ bool Prp2lnast::expr_has_side_effects(TSNode n) const {
 hhds::SourceId Prp2lnast::mint_src(const TSNode& node) const {
   if (ts_node_is_null(node) || src_relpath.empty()) {
     return hhds::SourceId_invalid;
+  }
+  if (const auto* seg = synth_segment_of(ts_node_start_byte(node))) {
+    // Inside an expanded type alias: the application that made it.
+    return lnast->source_locator().mint(src_relpath, seg->use_start, seg->use_end, prp_buf->line_of(seg->use_start));
   }
   const auto sp = ts_node_start_point(node);
   return lnast->source_locator().mint(src_relpath, ts_node_start_byte(node), ts_node_end_byte(node), sp.row + 1);
@@ -500,7 +552,7 @@ Scalar_kind declared_scalar_kind(TSNode ty) {
     return Scalar_kind::unknown;
   }
   std::string_view t(ts_node_type(ty));
-  if (t == "bool_type" || t == "reset_type") {
+  if (t == "bool_type" || t == "reset_type" || t == "clear_type") {  // a `Clear` is Bool-like too
     return Scalar_kind::boolean;
   }
   if (t == "clock_type") {
@@ -817,6 +869,18 @@ void Prp2lnast::check_writes_in_scope(const Lnast_nid& scope_stmts, std::vector<
         auto name = std::string(lnast->get_name(c0));
         check_shadowing(c, name);
         scope_stack[lvl].insert(name);
+      } else if (!c0.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(c0)) && !c1.is_invalid()
+                 && (lnast->get_name(c1) == "valid" || lnast->get_name(c1) == "retry")) {
+        // 3f-fluid A: `x.[valid] = c` (or `t.f.[valid] = c`) writes a variable,
+        // so it must be declared like the target of any other write.
+        const auto target = lnast->get_name(c0);
+        const auto name   = target.substr(0, target.find('.'));
+        if (!name.empty() && !prp_name_is_tmp(name) && !is_declared(name)) {
+          report_error(c,
+                       "assign-no-decl",
+                       "name",
+                       std::format("assignment to the valid of undeclared variable '{}' (declare it with `mut`/`reg` first)", name));
+        }
       }
     } else if (Lnast_ntype::is_store(ct)) {
       auto name = first_ref_name(c);
@@ -1032,6 +1096,15 @@ std::string prp_undefined_read_message(std::string_view name) {
 }
 constexpr std::string_view prp_undefined_read_hint
     = "declare it with `mut`/`const`/`reg` before use — a variable is visible from its declaration to the end of its scope";
+// The implicit `clock`/`reset` a module without a `Clock`/`Reset` input gets minted is not a
+// name the body can read: say how to name it.
+std::string_view prp_undefined_read_hint_for(std::string_view name) {
+  static constexpr std::string_view clock_hint
+      = "the implicit clock minted for a module with no `Clock` input cannot be named: declare `clock:Clock` as an input to name it";
+  static constexpr std::string_view reset_hint
+      = "the implicit reset minted for a module with no `Reset` input cannot be named: declare `reset:Reset` as an input to name it";
+  return name == "clock" ? clock_hint : name == "reset" ? reset_hint : prp_undefined_read_hint;
+}
 }  // namespace
 
 void Prp2lnast::check_undefined_reads() const {
@@ -1072,8 +1145,12 @@ void Prp2lnast::check_undefined_reads() const {
   }
 
   for (const auto& rs : read_sites_) {
+    // A type named in a lambda SIGNATURE (no stmts frame) is read before the body
+    // exists: a type the body declares is not in scope there, only the enclosing
+    // scopes' (streamed_scope_names_) and the lambda's own generics are.
+    const bool signature_type = rs.is_type && rs.scope.is_invalid();
     if (rs.name.empty() || rs.name == "self" || prp_name_is_tmp(rs.name) || prp_name_is_placeholder_arg(rs.name)
-        || hoisted.contains(rs.name) || streamed_function_names_.contains(rs.name)) {
+        || (hoisted.contains(rs.name) && !signature_type) || streamed_function_names_.contains(rs.name)) {
       continue;
     }
     if (read_is_visible(rs)) {
@@ -1208,7 +1285,7 @@ void Prp2lnast::check_undefined_reads() const {
                       "undefined-read",
                       "name",
                       prp_undefined_read_message(rs.name),
-                      prp_undefined_read_hint);
+                      prp_undefined_read_hint_for(rs.name));
     }
   }
 }
@@ -1792,6 +1869,11 @@ void Prp2lnast::check_wire_scope(const Lnast_nid& node) const {
         if (loop_wires.contains(wname)) {
           continue;
         }
+        // 3f-fluid F: the fluid desugar's `wire ___flrst:Bool` is the unit's
+        // reset, which upass.tolg drives (finalize_wires).
+        if (wname.starts_with("___flrst")) {
+          continue;
+        }
         const auto dit     = driver_count.find(wname);
         int        drivers = dit == driver_count.end() ? 0 : dit->second;
         // Discount the inline-tuple TYPE's shape-seed store (see
@@ -1939,11 +2021,17 @@ void Prp2lnast::lower_streamed_top_level(TSNode c, std::string_view& pending_ove
   process_statement(c);
   pending_overflow_kind = {};
   pending_overflow      = {};
-  prev_end              = ts_node_end_byte(c);
+  // A hoisted type-alias statement lives in a synthetic segment past the end of
+  // the file: it must not move the gap cursor, or the `wrap`/`sat` prefix of
+  // the statement that follows it is scanned in an empty gap and lost.
+  if (synth_segment_of(ts_node_start_byte(c)) == nullptr) {
+    prev_end = ts_node_end_byte(c);
+  }
 }
 
 void Prp2lnast::process_description() {
   builder.idx_stmts = lnast->add_child(lnast->get_root(), Lnast_ntype::create_stmts());
+  fluid_out_types_.clear();  // r2: per file (desugar_fluid)
   // 2f-stream: stream the file's top-level constructs. Each parse_next() yields
   // one construct and recycles the previous one's CST arena, so the whole parse
   // tree never exists at once. Nested scopes within a construct still lower via
@@ -1952,6 +2040,45 @@ void Prp2lnast::process_description() {
   std::string_view pending_overflow;
   uint32_t         prev_end = 0;  // start of buffer (matches lower_children_range's from==0)
   while (prpparse::Ast* c_ast = prp_parser->parse_next()) {
+    // A parametric type alias (`type Req<W> = …`) lowers to nothing: it is a
+    // template, expanded at each application (prp_type_alias.hpp).
+    if (c_ast->kind == prpparse::Kind::type_statement && prp_type_alias::template_from_statement(prp_file, c_ast)) {
+      register_type_template(c_ast, /*file_scope=*/true);
+      prev_end = c_ast->end_byte;
+      continue;
+    }
+    // Per-construct alias state is dropped when the construct ends, normally or
+    // by a diagnostic exception, so nothing leaks into a later construct.
+    struct Construct_state_guard {
+      Prp2lnast& p;
+      ~Construct_state_guard() {
+        p.pop_local_templates(0);
+        p.ast_import_bindings_.clear();
+        p.pending_hoists_.clear();
+        p.top_prelude_.clear();
+        p.type_alias_depth_ = 0;
+      }
+    } construct_state_guard{*this};
+    reject_unlowered_type_words(c_ast);  // 3f-fluid K: `fluid` signatures in any type position
+    construct_expansions_.clear();
+    expand_type_applications(c_ast);
+    for (const auto& h : pending_hoists_) {
+      if (h.list == nullptr) {
+        top_prelude_.push_back(h.stmt);
+        continue;
+      }
+      auto pos = std::find(h.list->kids.begin(), h.list->kids.end(), h.before);
+      h.list->kids.insert(pos, h.stmt);
+      h.stmt->parent = h.list;
+    }
+    pending_hoists_.clear();
+    desugar_fluid(c_ast);  // 3f-fluid E: `fluid` lambdas become ordinary bodies plus the handshake
+    prpparse::link_parents(c_ast);
+    for (prpparse::Ast* pre : top_prelude_) {
+      prpparse::link_parents(pre);
+      lower_streamed_top_level(TSNode{pre, prp_buf.get()}, pending_overflow, prev_end);
+    }
+    top_prelude_.clear();
     lower_streamed_top_level(TSNode{c_ast, prp_buf.get()}, pending_overflow, prev_end);
   }
   finalize_current_lnast();
@@ -1977,8 +2104,8 @@ void Prp2lnast::finalize_current_lnast() {
   check_wire_drivers();
 }
 
-void Prp2lnast::push_streamed_destination(std::string_view name, std::string_view kind, bool timecheck_off,
-                                          std::string_view lg_name) {
+void Prp2lnast::push_streamed_destination(std::string_view name, std::string_view kind, bool timecheck_off, bool validcheck_off,
+                                          std::string_view lg_name, bool fluid, bool fluidcheck_off) {
   destination_stack_.push_back(Destination_state{.lnast                  = std::move(lnast),
                                                  .builder                = std::move(builder),
                                                  .read_sites             = std::move(read_sites_),
@@ -1994,6 +2121,9 @@ void Prp2lnast::push_streamed_destination(std::string_view name, std::string_vie
   // `::[timecheck=false]` relaxes TIMING only; it never marks Pyrope as
   // Verilog-origin (user ruling 2026-09-28 (22)).
   lnast->set_skip_timecheck(timecheck_off);
+  lnast->set_skip_validcheck(validcheck_off);
+  lnast->set_fluid(fluid);  // 3f-fluid E: a desugared `fluid` lambda (lowers as a mod)
+  lnast->set_skip_fluidcheck(fluid && fluidcheck_off);  // 3f-fluid L: a raw fluid body
   if (!lg_name.empty()) {
     lnast->set_lg_name(lg_name);
   }
@@ -2134,11 +2264,42 @@ Lnast_nid prp_child_nid(const Lnast& src, const Lnast_nid& nid, int n) {
   }
   return Lnast_nid{};
 }
+// Sibling blocks may declare independent state with the same spelling. Both
+// simulation and graph lowering key registers by module-local identity.
+void rename_local_state(Lnast& ln, const Lnast_nid& nid, std::string_view from, std::string_view to) {
+  const auto type = ln.get_type(nid);
+  if (Lnast_ntype::is_ref(type)) {
+    if (ln.get_name(nid) == from) {
+      ln.set_name(nid, to);
+    }
+    return;
+  }
+  if (Lnast_ntype::is_func_def(type)) {
+    return;  // A nested lambda cannot capture a runtime register.
+  }
+  for (auto child : ln.children(nid)) {
+    // Named arguments and tuple literal keys keep the spelling of the formal
+    // or field. Likewise, a declaration's type may contain field labels.
+    if (Lnast_ntype::is_declare(type) && child == prp_child_nid(ln, nid, 1)) {
+      continue;
+    }
+    if (Lnast_ntype::is_store(type) && child == ln.get_first_child(nid)) {
+      const auto parent = ln.get_type(ln.get_parent(nid));
+      if (Lnast_ntype::is_tuple_add(parent) || Lnast_ntype::is_tuple_concat(parent) || Lnast_ntype::is_func_call(parent)) {
+        continue;
+      }
+    }
+    rename_local_state(ln, child, from, to);
+  }
+}
 }  // namespace
 
 void Prp2lnast::rewrite_decls_to_declare() {
   auto staging = std::make_shared<Lnast>(lnast->forest()->create_tree_temp("decl-merge"), lnast->get_top_module_name());
   absl::flat_hash_set<Lnast_nid> copied_shape_seeds;
+  absl::flat_hash_set<std::string> declared_names;
+  absl::flat_hash_set<std::string> state_names;
+  std::vector<std::pair<Lnast_nid, std::string>> sibling_state;
 
   // Recursive copy; at each `stmts` block, fold the declaration cluster
   // (attr_set(t,"type",K) [+ attr_set(t,"comptime")] [+ type_spec(t,TYPE)])
@@ -2194,6 +2355,10 @@ void Prp2lnast::rewrite_decls_to_declare() {
       // Cluster head: attr_set(t, "type", KIND).
       std::string target(prp_child_name(*lnast, k, 0));
       std::string kind(prp_child_name(*lnast, k, 2));
+      declared_names.insert(target);
+      if ((kind == "reg" || kind == "stage") && !state_names.insert(target).second) {
+        sibling_state.emplace_back(nn, target);
+      }
       bool        comptime  = false;
       Lnast_nid   type_node = {};
       size_t      j         = i + 1;
@@ -2262,6 +2427,14 @@ void Prp2lnast::rewrite_decls_to_declare() {
   staging->set_srcid(dst_root, lnast->get_srcid(src_root));
   for (auto c : lnast->children(src_root)) {
     copy_merge(c, dst_root);
+  }
+  unsigned suffix = 0;
+  for (const auto& [scope, name] : sibling_state) {
+    std::string fresh;
+    do {
+      fresh = std::format("{}__scope_{}", name, ++suffix);
+    } while (!declared_names.insert(fresh).second);
+    rename_local_state(*staging, scope, name, fresh);
   }
   lnast->replace_body(staging);  // adopts staging's name pool with the body
   decl_shape_seed_stores_ = std::move(copied_shape_seeds);
@@ -2388,6 +2561,11 @@ void Prp2lnast::walk_statement_block(TSNode parent) { lower_children_range(paren
 std::string_view Prp2lnast::scan_overflow_in_gap(uint32_t prev_end, uint32_t gap_end) const {
   using namespace std::string_view_literals;
   if (prev_end >= gap_end) {
+    return {};
+  }
+  // A statement the fluid desugar (or a type-alias expansion) synthesized lives in a
+  // segment past the end of the file: no source gap precedes it.
+  if (gap_end > prp_file.size()) {
     return {};
   }
   // The `wrap`/`sat` overflow keyword is an anonymous prefix the prpparse CST
@@ -2544,7 +2722,9 @@ void Prp2lnast::lower_children_range(TSNode parent, uint32_t from) {
     process_statement(c);
     pending_overflow_kind = {};
     pending_overflow      = {};
-    prev_end              = ts_node_end_byte(c);
+    if (synth_segment_of(ts_node_start_byte(c)) == nullptr) {  // a hoisted alias must not move the gap cursor
+      prev_end = ts_node_end_byte(c);
+    }
   }
 }
 
@@ -2574,6 +2754,7 @@ void Prp2lnast::process_statement(TSNode n) {
       {     "import_statement",      &Prp2lnast::process_import_statement},
       {       "test_statement",        &Prp2lnast::process_test_statement},
       {      "spawn_statement",       &Prp2lnast::process_spawn_statement},
+      {        "try_statement",         &Prp2lnast::process_try_statement},
       {       "impl_statement",        &Prp2lnast::process_impl_statement},
   };
   // Expression-as-statement node kinds (lowered for side effects).
@@ -3062,6 +3243,7 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
 
   // Decode storage class + comptime/pub modifiers from the decl's structured fields.
   auto [kind, has_comptime, has_pub] = decode_decl(decl_node);
+  reject_fluid_decl(decl_node);
 
   // A timed stage decl with no initializer (`stage[1] out@[4]`) is LEGAL (qa.md Q39 item 7,
   // docs 15-tbd.md "Other parser rules"): the value arrives from a later assignment.
@@ -3087,6 +3269,13 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
                  "move the register into a `pipe`/`mod` body, or pass the value through an output");
   }
 
+  // Owner ruling R-C (2026-11-29): a `reg` always states what reset does to
+  // it. A bare `reg x:T` (no initializer) used to be the raw register; it is
+  // now an error whose hint spells the three explicit forms.
+  if (kind == "reg") {
+    report_reg_needs_init(n, lvalue_node);
+  }
+
   // For each typed_identifier in the lvalue, emit: attr_set <ref> "type" kind
   auto emit_decl_attrs = [&](TSNode ti) {
     TSNode id = child_by_field(ti, "identifier");
@@ -3103,6 +3292,9 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
     // rewrite_decls_to_declare merges a CONTIGUOUS attr_set/type_spec run, so
     // nothing may be inserted once the cluster head below is emitted.
     prelower_type_bounds(child_by_field(ti, "type"));
+    if (kind == "stage") {
+      prelower_stage_count(ts_node_child_by_field_name(decl_node, "storage", 7));
+    }
     Lnast_node ref = identifier_to_node(id, /*for_lvalue=*/true);
     check_capture_shadow(ref.get_name(), id);
     auto& b      = note_binding(ref.get_name(), has_comptime ? Bind_kind::comptime : Bind_kind::runtime);
@@ -3134,8 +3326,9 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
         TSNode storage          = ts_node_child_by_field_name(decl_node, "storage", 7);
         auto [min_txt, max_txt] = parse_stage_slot(storage);
         auto st                 = lnast->add_child(idx, Lnast_ntype::create_stages());
-        lnast->add_child(st, Lnast_node::create_const(min_txt));
-        lnast->add_child(st, Lnast_node::create_const(max_txt));
+        // A generic count (3f-fluid P) is a ref the specialization folds.
+        lnast->add_child(st, stage_count_is_name(min_txt) ? Lnast_node::create_ref(min_txt) : Lnast_node::create_const(min_txt));
+        lnast->add_child(st, stage_count_is_name(max_txt) ? Lnast_node::create_ref(max_txt) : Lnast_node::create_const(max_txt));
       }
     }
     if (has_comptime) {
@@ -3166,6 +3359,89 @@ void Prp2lnast::process_declaration_statement(TSNode n) {
       emit_decl_attrs(c);
     }
   }
+}
+
+// Owner ruling R-C (2026-11-29): `reg-needs-init`. `decl` is the text
+// `x:T` / `x:T:[attrs]` / `x` of the register as written (no initializer).
+// The raw form carries `reset_pin=false` (replacing a named reset); with an
+// `initial=` it is `= nil` (initial= is then the power-on value), else
+// `= 0sb?` (an unknown power-on value).
+std::string Prp2lnast::reg_raw_spelling(std::string_view decl) {
+  std::string      d(trim(decl));
+  const char*      init = d.find("initial=") != std::string::npos ? " = nil" : " = 0sb?";
+  if (const auto rp = d.find("reset_pin="); rp != std::string::npos) {
+    auto end = d.find_first_of(",]", rp);
+    end      = end == std::string::npos ? d.size() : end;
+    return std::format("{}reset_pin=false{}{}", d.substr(0, rp), d.substr(end), init);
+  }
+  if (d.ends_with(":[]")) {
+    return std::format("{}reset_pin=false]{}", d.substr(0, d.size() - 1), init);
+  }
+  if (!d.empty() && d.back() == ']') {
+    if (const auto open = d.rfind(":["); open != std::string::npos) {
+      return std::format("{}, reset_pin=false]{}", d.substr(0, d.size() - 1), init);
+    }
+  }
+  return d.find(':') == std::string::npos ? std::format("{}::[reset_pin=false]{}", d, init)
+                                          : std::format("{}:[reset_pin=false]{}", d, init);
+}
+
+void Prp2lnast::report_reg_needs_init(TSNode at, TSNode decl) {
+  // `reg (a:T, b:T)`: name its first register by its own text.
+  if (std::string_view(ts_node_type(decl)) != "typed_identifier") {
+    std::vector<TSNode> todo{decl};
+    while (!todo.empty()) {
+      const TSNode c = todo.back();
+      todo.pop_back();
+      if (std::string_view(ts_node_type(c)) == "typed_identifier") {
+        decl = c;
+        break;
+      }
+      std::vector<TSNode> kids;
+      for (TSNode k : ts_node_named_children(c)) {
+        kids.push_back(k);
+      }
+      todo.insert(todo.end(), kids.rbegin(), kids.rend());
+    }
+  }
+  const std::string d(trim(get_raw_text(decl)));
+  // A clear restores the reset value, so a register with a (non-false)
+  // `clear_pin=` has no raw form; a ref `initial=` (an async load) is no
+  // power-on constant.
+  const auto cp      = d.find("clear_pin=");
+  const bool clears  = cp != std::string::npos && !std::string_view(d).substr(cp + 10).starts_with("false");
+  const bool initial = d.find("initial=") != std::string::npos;
+  const bool init_rf = d.find("initial=ref ") != std::string::npos;
+  std::string hint;
+  if (initial) {
+    hint = std::format("write `reg {} = nil` (`initial=` is its reset value)", d);
+    if (!clears && !init_rf) {
+      hint += std::format(", or `reg {}` (a raw register: no reset, `initial=` is its power-on value)", reg_raw_spelling(d));
+    }
+  } else {
+    hint = std::format("write `reg {} = nil` (an empty register: invalid after reset until written){} `reg {} = <value>` (its "
+                       "reset value)",
+                       d,
+                       clears ? ", or" : ",",
+                       d);
+    if (!clears) {
+      hint += std::format(", or `reg {}` (a raw register: no reset, unknown power-on value)", reg_raw_spelling(d));
+    }
+  }
+  report_error(at,
+               "reg-needs-init",
+               "type",
+               std::format("register `{}` has no initializer: a `reg` must say what reset does to it", d),
+               hint);
+}
+
+// True when the source spells `.[valid]` or uses `fluid` (whose handshake
+// observes a valid without spelling it); scanned once per file.
+bool Prp2lnast::reads_valid_text() {
+  if (reads_valid_text_ < 0) {
+    reads_valid_text_ = (prp_file.find(".[valid]") != std::string::npos || prp_file.find("fluid") != std::string::npos) ? 1 : 0;
+  }
+  return reads_valid_text_ == 1;
 }
 
 Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node& rvalue, TSNode decl_node, TSNode type_cast_node,
@@ -3521,6 +3797,9 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
     // declaration WITH an initializer takes (`reg d:unsigned(bits=N) = nil`).
     if (has_decl) {
       prelower_type_bounds(tc);
+      if (kind_sv == "stage") {
+        prelower_stage_count(ts_node_child_by_field_name(decl_node, "storage", 7));
+      }
     }
     Lnast_node ref = identifier_to_node(id, /*for_lvalue=*/true);
     Lnast_nid  reg_decl_head{};  // set for `reg` decls; the init value rides this cluster head
@@ -3548,8 +3827,9 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
         TSNode storage          = ts_node_child_by_field_name(decl_node, "storage", 7);
         auto [min_txt, max_txt] = parse_stage_slot(storage);
         auto st                 = lnast->add_child(idx, Lnast_ntype::create_stages());
-        lnast->add_child(st, Lnast_node::create_const(min_txt));
-        lnast->add_child(st, Lnast_node::create_const(max_txt));
+        // A generic count (3f-fluid P) is a ref the specialization folds.
+        lnast->add_child(st, stage_count_is_name(min_txt) ? Lnast_node::create_ref(min_txt) : Lnast_node::create_const(min_txt));
+        lnast->add_child(st, stage_count_is_name(max_txt) ? Lnast_node::create_ref(max_txt) : Lnast_node::create_const(max_txt));
       }
       // A `comb` may not declare a `reg` (06-functions.md: comb
       // logic is all at cycle 0 and holds no state; the `::[debug]` exception
@@ -3604,6 +3884,16 @@ Lnast_node Prp2lnast::process_lvalue_for_assign(TSNode lvalue, const Lnast_node&
       if (!ts_node_is_null(ty) && std::string_view(ts_node_type(ty)) == "expression_type") {
         for (TSNode child : ts_node_named_children(ty)) {
           if (std::string_view(ts_node_type(child)) == "tuple") {
+            // 3f-fluid A: the nil still clears the valid (docs 04-variables
+            // "Optional"): `mut t:(…) = nil` is `t.[valid] = false` over the
+            // defaults. Only a file that reads a valid says so, so no other
+            // design's LNAST changes.
+            if (kind_sv == "mut" && reads_valid_text()) {
+              auto vidx = builder.add_child(Lnast_ntype::create_attr_set());
+              lnast->add_child(vidx, ref);
+              lnast->add_child(vidx, Lnast_node::create_const("valid"));
+              lnast->add_child(vidx, Lnast_node::create_const("false"));
+            }
             return ref;
           }
         }
@@ -4092,12 +4382,69 @@ TSNode Prp2lnast::find_ref_param_call(TSNode n) const {
   return TSNode{};
 }
 
+bool Prp2lnast::lower_valid_write(TSNode lv, const Lnast_node& value) {
+  TSNode arg = child_by_field(lv, "argument");
+  if (ts_node_is_null(arg)) {
+    return false;
+  }
+  // Exactly one attribute, `valid`.
+  std::vector<TSNode> names;
+  for (uint32_t i = 0; i < ts_node_named_child_count(lv); ++i) {
+    TSNode al = ts_node_named_child(lv, i);
+    if (std::string_view(ts_node_type(al)) != "attribute_list") {
+      continue;
+    }
+    for (uint32_t j = 0; j < ts_node_child_count(al); ++j) {
+      const char* fname = ts_node_field_name_for_child(al, j);
+      if (fname != nullptr && std::string_view(fname) == "name") {
+        names.push_back(ts_node_child(al, j));
+      }
+    }
+  }
+  // `retry` (3f-fluid E): the back pressure of a fluid value, written the same
+  // way (`tok.[retry] = true` holds a token; tolg binds it to the handshake).
+  if (names.size() != 1 || (get_text(names.front()) != "valid" && get_text(names.front()) != "retry")) {
+    return false;
+  }
+  const std::string attr_name(get_text(names.front()));
+  // The target: a variable, or a field path of one (`t.f.[valid] = c`).
+  std::string      target;
+  std::string_view at(ts_node_type(arg));
+  if (at == "identifier") {
+    target = std::string(canonical_escaped_ident(trim(get_text(arg))));
+  } else if (at == "dot_expression") {
+    for (TSNode seg : ts_node_named_children(arg)) {
+      if (std::string_view(ts_node_type(seg)) != "identifier") {
+        target.clear();
+        break;
+      }
+      if (!target.empty()) {
+        target.push_back('.');
+      }
+      target.append(canonical_escaped_ident(trim(get_text(seg))));
+    }
+  }
+  if (target.empty()) {
+    report_error(arg,
+                 "valid-write-target",
+                 "syntax",
+                 std::format("`.[{}] = ...` needs a variable (or a field of one) on its left-hand side", attr_name),
+                 std::format("write `x.[{}] = cond` with `x` a declared variable", attr_name));
+  }
+  auto idx = builder.add_child(Lnast_ntype::create_attr_set());
+  lnast->add_child(idx, Lnast_node::create_ref(target));
+  lnast->add_child(idx, Lnast_node::create_const(attr_name));
+  lnast->add_child(idx, value);
+  return true;
+}
+
 void Prp2lnast::process_assignment(TSNode n) {
   TSNode decl = child_by_field(n, "decl");
   TSNode lv   = child_by_field(n, "lvalue");
   TSNode op   = child_by_field(n, "operator");
   TSNode rv   = child_by_field(n, "rvalue");
   TSNode tc   = child_by_field(n, "type");  // outer type_cast on complex lvalue
+  reject_fluid_decl(decl);
 
   // A `ref`-parameter method/comb (`comb set_x(ref self, …)`) mutates its
   // receiver, so its RESULT cannot be consumed in a right-hand-side expression
@@ -4256,6 +4603,15 @@ void Prp2lnast::process_assignment(TSNode n) {
     rvalue_node  = constant_text_to_node(text);
   } else {
     rvalue_node = expr_to_node(rv);
+  }
+
+  // 3f-fluid A: `x.[valid] = c` (docs 04-variables "Optional") is an explicit
+  // valid write, lowered to `attr_set(x, 'valid', c)`: the next valid of an
+  // empty register, the current valid of a `mut`. Other attribute lvalues keep
+  // the plain-name path (and its assign-no-decl error).
+  if (ts_node_is_null(decl) && op_kind == "assign" && !ts_node_is_null(lv) && std::string_view(ts_node_type(lv)) == "attribute_read"
+      && lower_valid_write(lv, rvalue_node)) {
+    return;
   }
 
   // Compound assignment: lower `a OP= b` to `OP tmp a b; assign a tmp`.
@@ -6253,6 +6609,35 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     std::tie(stages_min, stages_max) = parse_pipe_depth(func_type_node);
     kind                             = "pipe";
   }
+  // 3f-fluid E: a `fluid` lambda lowers as a `mod` whose body desugar_fluid
+  // already rewrote (the read/write flags and the handshake attributes); the
+  // tree carries the fluid flag, so tolg mints its valid/retry ports and wires
+  // its call sites. Only a named definition streams into its own unit.
+  bool is_fluid_kind = false;
+  if (kind.starts_with("fluid")) {
+    is_fluid_kind = true;
+    kind          = "mod";
+    // 3f-fluid finish round: `fluid[lat=1..=70, ordered=true] f(…)` (docs 06d
+    // "Relation to pipe") parses, but nothing checks those protocol
+    // attributes yet; reject them rather than drop them silently.
+    if (!ts_node_is_null(func_type_node)) {
+      if (TSNode cfg = child_by_field(func_type_node, "config"); !ts_node_is_null(cfg)) {
+        report_error(cfg,
+                     "fluid-config-not-implemented",
+                     "unsupported",
+                     std::format("the `fluid{}` protocol attributes are not implemented: nothing would check them",
+                                 trim(get_text(cfg))),
+                     "drop the bracket (`fluid f(…)`); a latency bound or an ordering promise is not checked yet");
+      }
+    }
+    if (!hoist_name.empty() || ts_node_is_null(name_node)) {
+      report_error(func_type_node,
+                   "fluid-anonymous",
+                   "unsupported",
+                   "a `fluid` lambda must be a named definition of its own (not a tuple field or an anonymous value)",
+                   "define it at the top level: `fluid f(a:U8) -> (r:U8) { … }`, and call it by name");
+    }
+  }
 
   // `::[lg="name"]` — explicit lgraph/module-name override (todo/pyrope/2f-lg).
   // The attribute rides the function_definition_decl's `pipe_config` slot
@@ -6264,7 +6649,9 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
   // misplaced `lg` on a non-lambda is rejected by reject_common_mistakes_attr_name.
   std::string lg_value;
   bool        has_lg        = false;
-  bool        timecheck_off = false;  // `::[timecheck=false]` (old spelling `::[hdl]`): timing checks off
+  bool        timecheck_off  = false;  // `::[timecheck=false]` (old spelling `::[hdl]`): timing checks off
+  bool        validcheck_off = false;  // `::[validcheck=false]` (3f-fluid C): no invalid-read check
+  bool        fluidcheck_off = false;  // `::[fluidcheck=false]` (3f-fluid L): a raw fluid body
   TSNode      lg_node{};
   if (!ts_node_is_null(fdef)) {
     // The `::[…]` prefix lands in the function_definition_decl's `pipe_config`
@@ -6294,6 +6681,22 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
         } else if (it == "identifier" || it == "ref_identifier") {
           key = trim(get_text(item));
         }
+        // A boolean lambda attribute: `false`/`0` switches the check off,
+        // `true`/`1` (or no value) keeps it, anything else is `<key>-bad-value`.
+        const auto check_off = [&](std::string_view what) {
+          const std::string_view val = ts_node_is_null(rv) ? std::string_view{} : trim(get_text(rv));
+          if (val == "false" || val == "0") {
+            return true;
+          }
+          if (!val.empty() && val != "true" && val != "1") {
+            report_error(item,
+                         std::format("{}-bad-value", key),
+                         "type",
+                         std::format("the `{}` attribute must be `false` (opt out of {}) or `true`", key, what),
+                         std::format("write `{}=false`", key));
+          }
+          return false;
+        };
         if (key == "timecheck") {
           // `timecheck=false` opts a lambda OUT of the Pyrope timing / comb-cycle
           // checks: a plain reg is an always_ff cycle-0 STATE element (not a
@@ -6304,20 +6707,45 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
           // prp_writer emits it on Pyrope regenerated from Verilog (which
           // routinely carries these firtool/handshake shapes). `timecheck=true`
           // (the default) keeps all checks.
-          const std::string_view val = ts_node_is_null(rv) ? std::string_view{} : trim(get_text(rv));
-          if (val == "false" || val == "0") {
-            timecheck_off = true;
-          } else if (!val.empty() && val != "true" && val != "1") {
-            report_error(item,
-                         "timecheck-bad-value",
-                         "type",
-                         "the `timecheck` attribute must be `false` (opt out of the timing/comb-loop checks) or `true`",
-                         "write `timecheck=false`");
-          }
+          timecheck_off = check_off("the timing/comb-loop checks") || timecheck_off;
           continue;
         }
         if (key == "hdl") {
           timecheck_off = true;  // DEPRECATED spelling of `timecheck=false` (same effect)
+          continue;
+        }
+        if (key == "validcheck") {
+          // `validcheck=false` (3f-fluid C, decision Q4) opts a lambda out of
+          // the invalid-read check: no compile-time `invalid-read` error and no
+          // simulation check at its commit points (a register with a reset
+          // value, an output, an assert). Hardware is the same either way.
+          validcheck_off = check_off("the invalid-read check") || validcheck_off;
+          continue;
+        }
+        if (key == "fluidcheck") {
+          // `fluidcheck=false` (3f-fluid L, decision Q11): a raw fluid block.
+          // The ports stay fluid; the body follows the `mod` rules (desugar_fluid
+          // infers nothing, it drives the handshake itself and may instantiate
+          // a `mod`). Only a `fluid` lambda has fluid rules to turn off, and
+          // only `true`/`false` spell them.
+          const std::string_view val = ts_node_is_null(rv) ? std::string_view{} : trim(get_text(rv));
+          if (!is_fluid_kind) {
+            report_error(item,
+                         "fluidcheck-not-fluid",
+                         "type",
+                         std::format("the `fluidcheck` attribute is only valid on a `fluid` lambda, not on a `{}`", kind),
+                         "drop it: only a `fluid` body has inferred handshakes to turn off (`fluid f::[fluidcheck=false](…)`)");
+          }
+          if (val == "false") {
+            fluidcheck_off = true;
+          } else if (val != "true") {
+            report_error(item,
+                         "fluidcheck-bad-value",
+                         "type",
+                         "the `fluidcheck` attribute must be `false` (a raw fluid body that drives its own handshake) or "
+                         "`true` (the default)",
+                         "write `fluidcheck=false`");
+          }
           continue;
         }
         if (key != "lg") {
@@ -6358,7 +6786,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
                    "anonymous lambdas cannot be exported");
     }
     // Normalize the fluid kind text ("fluid …" variants) to the bare kind.
-    std::string_view pub_kind = kind.size() >= 5 && kind.substr(0, 5) == "fluid" ? "fluid" : kind;
+    std::string_view pub_kind = kind;  // a fluid lambda already reads "mod" (3f-fluid E)
     lnast->add_pub(canonical_escaped_ident(trim(get_text(name_node))), pub_kind, mint_src(name_node), lg_value);
   }
   // The `lg` rename is pub-only: a non-pub (file-local) unit has no stable
@@ -6517,7 +6945,11 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
       // wrapper's fingerprint already covers the complete nested source text.
       // Comment/whitespace-insensitive on purpose: a comment edit inside a
       // body must stay a comment-only warm hit (see stable_source_fingerprint).
-      lnast->add_child(marker, Lnast_node::create_const(std::to_string(stable_source_fingerprint(get_text(n)))));
+      uint64_t fingerprint = stable_source_fingerprint(get_text(n));
+      for (const unsigned char ch : construct_expansions_) {  // FNV-1a: what its type aliases expanded to
+        fingerprint = (fingerprint ^ ch) * 1099511628211ULL;
+      }
+      lnast->add_child(marker, Lnast_node::create_const(std::to_string(fingerprint)));
       attach_loc(marker, n);
     }
 
@@ -6525,7 +6957,10 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     push_streamed_destination(streamed_name,
                               kind,
                               timecheck_off || lnast->get_skip_timecheck(),
-                              is_pub ? lg_value : std::string_view{});
+                              validcheck_off || lnast->get_skip_validcheck(),
+                              is_pub ? lg_value : std::string_view{},
+                              is_fluid_kind,
+                              fluidcheck_off);
     // The streamed destination has no enclosing func_def node from which the
     // source mapper can inherit the declaration span.  Seed its root so that
     // synthesized io/declaration nodes still map back to this function.
@@ -6544,6 +6979,9 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     // checks off for everything else in it.
     if (timecheck_off) {
       lnast->add_child(kind_idx, Lnast_node::create_const(lambda_timecheck_false_marker));
+    }
+    if (validcheck_off) {
+      lnast->add_child(kind_idx, Lnast_node::create_const(lambda_validcheck_false_marker));
     }
     signature_parent = fd_idx;
     // An anonymous lambda is a comptime value: `const f = comb(…){…}` binds a
@@ -6881,6 +7319,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     }
     flush();
   };
+  fluid_signature_ = is_fluid_kind;  // 3f-fluid E: emit_arg_assign's output-cycle rule
   if (!ts_node_is_null(fdef)) {
     TSNode inp = child_by_field(fdef, "input");
     if (!ts_node_is_null(inp)) {
@@ -6925,12 +7364,41 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
   // Stamp stages(min,max) as the TRAILING child of every OUTPUT io
   // store entry (after the optional type subtree; downstream identifies it by
   // ntype, never by position). Inputs never carry the annotation.
+  // 3f-fluid P: `pipe[N]` with N a generic of this lambda rides as `ref N`;
+  // the specialization folds it (copy_subtree_into substitutes the bound
+  // constant), so every clone has its own literal depth.
+  std::string depth_generic;
+  if (is_pipe && stages_min == kPipeDepthDeferred) {
+    const auto& gens = lnast->get_generics();
+    bool        is_g = std::find(gens.begin(), gens.end(), pipe_depth_name_) != gens.end();
+    if (!is_g && !gen_idx.is_invalid()) {
+      for (auto g = lnast->get_first_child(gen_idx); !g.is_invalid(); g = lnast->get_sibling_next(g)) {
+        is_g = is_g || lnast->get_name(g) == pipe_depth_name_;
+      }
+    }
+    if (!is_g) {
+      report_error(
+          pipe_depth_node_,
+          "invalid-pipe-depth",
+          "type",
+          std::format("pipe depth `{}` is neither a literal, a compile-time constant nor a generic of this pipe", pipe_depth_name_),
+          std::format("write `pipe[3]`, or declare the depth as a generic: `pipe[{}] f<{}=3>(…)`",
+                      pipe_depth_name_,
+                      pipe_depth_name_));
+    }
+    depth_generic = pipe_depth_name_;
+  }
   if (is_pipe) {
     for (auto c = lnast->get_first_child(out_idx); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
       if (!Lnast_ntype::is_store(lnast->get_type(c))) {
         continue;
       }
       auto st = lnast->add_child(c, Lnast_ntype::create_stages());
+      if (!depth_generic.empty()) {
+        lnast->add_child(st, Lnast_node::create_ref(depth_generic));
+        lnast->add_child(st, Lnast_node::create_ref(depth_generic));
+        continue;
+      }
       lnast->add_child(st, Lnast_node::create_const(std::to_string(stages_min)));
       lnast->add_child(st, Lnast_node::create_const(std::to_string(stages_max)));
     }
@@ -7042,6 +7510,9 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
     if (ts_node_is_null(or_id)) {
       continue;
     }
+    if (ts_node_is_null(or_def)) {
+      report_reg_needs_init(or_typed, or_typed);  // owner ruling R-C: `-> (reg q:T)` states its reset too
+    }
     auto or_ref = Lnast_node::create_ref(get_text(or_id));
     auto setix  = builder.add_child(Lnast_ntype::create_attr_set());
     lnast->add_child(setix, or_ref);
@@ -7118,7 +7589,7 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
           }
           std::string_view tt(ts_node_type(node));
           if (tt == "assignment" || tt == "declaration_statement" || tt == "control_statement" || tt == "while_statement"
-              || tt == "for_statement" || tt == "loop_statement") {
+              || tt == "for_statement" || tt == "loop_statement" || tt == "try_statement") {
             return true;
           }
           for (TSNode sc : ts_node_named_children(node)) {
@@ -7379,6 +7850,14 @@ std::pair<int64_t, int64_t> Prp2lnast::parse_pipe_depth(TSNode pipe_lambda_node)
     }
   }
 
+  // A single name that is no visible constant may be a generic of this
+  // lambda, whose generics are read after the kind (3f-fluid P): the caller
+  // decides once they are known.
+  if (!ts_node_is_null(index_n) && std::string_view(ts_node_type(index_n)) == "identifier") {
+    pipe_depth_name_ = std::string(canonical_escaped_ident(trim(get_text(index_n))));
+    pipe_depth_node_ = index_n;
+    return {kPipeDepthDeferred, kPipeDepthDeferred};
+  }
   report_error(depth,
                "invalid-pipe-depth",
                "type",
@@ -7466,11 +7945,84 @@ std::pair<std::string, std::string> Prp2lnast::parse_stage_slot(TSNode storage_n
     }
   }
 
+  // An expression over comptime values (`stage[latency - 1]`): folded here
+  // when it can be, else prelower_stage_count lowered it to a temp before the
+  // declaration and the runner folds that ref once the generics are bound.
+  if (const auto it = prelowered_stage_counts_.find(ts_node_start_byte(index_n)); it != prelowered_stage_counts_.end()) {
+    const std::string nm(it->second.get_name());
+    return {nm, nm};
+  }
+  if (std::string_view(ts_node_type(index_n)) != "identifier") {
+    if (const auto v = resolve_type_int_value(index_n); v && v->is_integer() && v->is_just_i64()) {
+      if (v->to_just_i64() < 1) {
+        report_error(index_n,
+                     "invalid-stage-count",
+                     "type",
+                     std::format("invalid stage count {}: a stage delivers its value at least one cycle later", v->to_just_i64()),
+                     "use `stage[1]`, or a plain assignment for a same-cycle value");
+      }
+      const auto txt = std::to_string(v->to_just_i64());
+      return {txt, txt};
+    }
+  }
+
+  // 3f-fluid P: a generic of the enclosing lambda (`stage[latency]`) rides as
+  // `ref latency`; the specialization folds it to the bound constant. So does a
+  // `comptime const` whose value is only known then (`tail = latency - 1`):
+  // the runner folds it at the declaration.
+  if (std::string_view(ts_node_type(index_n)) == "identifier") {
+    const auto nm = canonical_escaped_ident(trim(get_text(index_n)));
+    if (const auto hit = lookup_capture(nm); hit && (hit->kind == Bind_kind::generic || hit->kind == Bind_kind::comptime)) {
+      return {std::string(nm), std::string(nm)};
+    }
+  }
   report_error(index_n,
                "invalid-stage-count",
                "type",
-               "stage count must be a literal integer (or a compile-time constant) or a literal ascending closed range",
-               "write `stage[3]`, `stage[2..=5]`, or `stage[]` to let the toolchain pick");
+               "stage count must be a literal integer (or a compile-time constant), a generic of the lambda, or a literal "
+               "ascending closed range",
+               "write `stage[3]`, `stage[2..=5]`, `stage[N]` with `N` a generic, or `stage[]` to let the toolchain pick");
+}
+
+// `stage[E]` with E an expression this front end cannot fold (see hpp).
+void Prp2lnast::prelower_stage_count(TSNode storage_node) {
+  if (ts_node_is_null(storage_node)) {
+    return;
+  }
+  TSNode slot{};
+  for (TSNode c : ts_node_named_children(storage_node)) {
+    if (std::string_view(ts_node_type(c)) == "timing_slot") {
+      slot = c;
+      break;
+    }
+  }
+  TSNode index_n = ts_node_is_null(slot) ? TSNode{} : child_by_field(slot, "index");
+  if (ts_node_is_null(index_n)) {
+    return;
+  }
+  const std::string_view t(ts_node_type(index_n));
+  if (t == "identifier" || t == "constant" || resolve_cycle_value(index_n) || resolve_type_int_value(index_n)) {
+    return;
+  }
+  if (t == "expression_item" && ts_node_named_child_count(index_n) == 3) {
+    TSNode op = ts_node_named_child(index_n, 1);
+    if (std::string_view(ts_node_type(op)) == "binary_other_op") {
+      TSNode inner = ts_node_named_child(op, 0);
+      if (!ts_node_is_null(inner)) {
+        const std::string_view k(ts_node_type(inner));
+        if (k == "op_range_inclusive" || k == "op_range_exclusive") {
+          return;  // a range keeps the literal-range rules of parse_stage_slot
+        }
+      }
+    }
+  }
+  if (!is_comptime_expression(index_n)) {
+    return;  // a runtime value: parse_stage_slot reports invalid-stage-count
+  }
+  const Lnast_node n = expr_to_node(index_n);
+  if (n.is_ref()) {
+    prelowered_stage_counts_.insert_or_assign(ts_node_start_byte(index_n), n);
+  }
 }
 
 // `x@[N]` → inert timecheck statement (see hpp).
@@ -8033,6 +8585,20 @@ void Prp2lnast::process_enum_assignment(TSNode n) {
     return;
   }
   reject_std_declaration(name, "enum");
+  // `pub enum E = …`: exported like a `pub type` (file scope only) so an
+  // importer can name `pkg.E` as a port type and read `pkg.E.member`. A capture
+  // replay re-lowers the retained declaration inside a lambda body; the export
+  // was already recorded at the original declaration.
+  if (!replaying_capture_enum_ && !ts_node_is_null(child_by_field(n, "pub"))) {
+    if (!builder.at_top_stmts() || !lambda_kind_stack_.empty() || conditional_depth_ > 0) {
+      report_error(n,
+                   "pub-not-file-scope",
+                   "syntax",
+                   "`pub` is only valid on file-scope declarations",
+                   "move the enum to the file's top level");
+    }
+    lnast->add_pub(canonical_escaped_ident(trim(get_text(name))), "value", mint_src(name));
+  }
   capture_frames_.back().types.insert(std::string(canonical_escaped_ident(trim(get_text(name)))));
   if (!replaying_capture_enum_) {
     // parse_next recycles the current construct's CST arena.  A later lambda
@@ -8139,7 +8705,13 @@ void Prp2lnast::process_type_statement(TSNode n) {
   if (ts_node_is_null(name)) {
     return;
   }
+  if (!ts_node_is_null(child_by_field(n, "generic")) && !ts_node_is_null(child_by_field(n, "alias"))) {
+    return;  // a parametric alias is a template (register_type_template), not a declaration
+  }
   reject_std_declaration(name, "type");
+  if (TSNode ft = child_by_field(n, "func_type"); !ts_node_is_null(ft) && std::string_view(ts_node_type(ft)) == "fluid_lambda") {
+    reject_fluid(ft, /*lambda=*/true);  // `type F = fluid …`: a fluid signature has no lowering yet
+  }
   // `pub type X = …`: an exportable type alias — registered as a pub of kind
   // "type" so an importer's `x:pkg.X` can bind it (the alias's scalar range
   // rides pub_values as its `uN`/`sN` text — see harvest_pub_values).
@@ -8167,7 +8739,8 @@ void Prp2lnast::process_type_statement(TSNode n) {
       = !ts_node_is_null(alias)
         && (std::string_view(ts_node_type(alias)) == "uint_type" || std::string_view(ts_node_type(alias)) == "sint_type"
             || std::string_view(ts_node_type(alias)) == "bool_type" || std::string_view(ts_node_type(alias)) == "string_type"
-            || std::string_view(ts_node_type(alias)) == "clock_type" || std::string_view(ts_node_type(alias)) == "reset_type");
+            || std::string_view(ts_node_type(alias)) == "clock_type" || std::string_view(ts_node_type(alias)) == "reset_type"
+            || std::string_view(ts_node_type(alias)) == "clear_type");
 
   // An alias of another NAMED type (`type Loc_t = pk.Req_t`, `type A = B`)
   // keeps its target as a `ref` in the type slot, so a port typed `Loc_t`
@@ -8176,6 +8749,27 @@ void Prp2lnast::process_type_statement(TSNode n) {
                      && ts_node_named_child_count(alias) != 0;
   for (uint32_t i = 0; named_alias && i < ts_node_named_child_count(alias); ++i) {
     named_alias = std::string_view(ts_node_type(ts_node_named_child(alias, i))) == "identifier";
+  }
+  // r4 (fpu pyrope2): an alias of an IMPORTED named type (`type Q = ta.P`)
+  // carries `ref ta.P` too, the same spelling a `:ta.P` annotation emits
+  // (emit_type_expr); it used to get no layout at all (a scalar).
+  bool dotted_alias = false;
+  if (!named_alias && !ts_node_is_null(alias) && std::string_view(ts_node_type(alias)) == "expression_type") {
+    const auto text = trim(get_text(alias));
+    bool       ok   = !text.empty() && text.find('.') != std::string_view::npos;
+    bool       head = true;
+    for (const char ch : text) {
+      if (ch == '.') {
+        ok   = ok && !head;
+        head = true;
+        continue;
+      }
+      const bool alpha = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
+      const bool digit = ch >= '0' && ch <= '9';
+      ok               = ok && (alpha || (digit && !head));
+      head             = false;
+    }
+    dotted_alias = ok && !head;
   }
 
   // Alias bounds, including each leaf of a record, fold at specialization.
@@ -8196,6 +8790,8 @@ void Prp2lnast::process_type_statement(TSNode n) {
     // `:Nope_t` annotation), and not the removed `I<N>` spelling.
     check_type_name_spelling(alias);
     record_type_name_read(alias);
+    lnast->add_child(idx, Lnast_node::create_ref(trim(get_text(alias))));
+  } else if (dotted_alias) {
     lnast->add_child(idx, Lnast_node::create_ref(trim(get_text(alias))));
   } else {
     lnast->add_child(idx, Lnast_ntype::create_prim_type_none());
@@ -8235,6 +8831,395 @@ void Prp2lnast::process_type_statement(TSNode n) {
     auto sidx    = builder.add_child(Lnast_ntype::create_store());
     lnast->add_child(sidx, Lnast_node::create_ref(get_text(name)));
     lnast->add_child(sidx, rhs_val);
+  }
+}
+
+// ── Parametric type aliases ─────────────────────────────────────────────────
+
+// Register `type Name<generics> = T` as a template. A file-scope one outlives its
+// construct (and is a pub entry when `pub`); a local one dies with the construct
+// that declares it.
+void Prp2lnast::pop_local_templates(size_t mark) {
+  while (local_type_templates_.size() > mark) {
+    type_templates_.erase(local_type_templates_.back());
+    local_type_templates_.pop_back();
+  }
+}
+
+void Prp2lnast::register_type_template(const prpparse::Ast* st, bool file_scope) {
+  auto t = prp_type_alias::template_from_statement(prp_file, st);
+  if (!t) {
+    return;
+  }
+  const TSNode node{st, prp_buf.get()};
+  // Pyrope has no shadowing: a name already visible (file scope, or an enclosing
+  // body's local template) cannot be declared again. Sibling bodies may reuse a name,
+  // since a local template is dropped when its body ends.
+  if (type_templates_.contains(t->name)) {
+    report_error(node,
+                 "duplicate-type-alias",
+                 "name",
+                 std::format("type alias `{}` is already declared", t->name),
+                 "give the alias another name");
+  }
+  if (file_scope) {
+    if (t->is_pub) {
+      lnast->add_pub(canonical_escaped_ident(t->name), "type", mint_src(child_by_field(node, "name")));
+    }
+  } else {
+    if (t->is_pub) {
+      report_error(node,
+                   "pub-not-file-scope",
+                   "syntax",
+                   "`pub` is only valid on file-scope declarations",
+                   "move the type alias to the file's top level");
+    }
+    local_type_templates_.push_back(t->name);
+  }
+  const auto name = t->name;
+  type_templates_.emplace(name, std::move(*t));
+}
+
+// `const x = import("unit")` seen while walking a construct (a binding declared
+// inside a body is not in capture_import_bindings_ yet).
+void Prp2lnast::note_import_binding(const prpparse::Ast* assignment) {
+  const TSNode node{assignment, prp_buf.get()};
+  const TSNode lv = child_by_field(node, "lvalue");
+  const TSNode rv = child_by_field(node, "rvalue");
+  if (ts_node_is_null(lv) || ts_node_is_null(rv) || std::string_view(ts_node_type(rv)) != "function_call_expression") {
+    return;
+  }
+  const auto call = trim(get_text(rv));
+  if (!call.starts_with("import(")) {
+    return;
+  }
+  const auto q = call.find_first_of("\"'", 7);
+  if (q == std::string_view::npos) {
+    return;
+  }
+  const auto e = call.find(call[q], q + 1);
+  if (e == std::string_view::npos) {
+    return;
+  }
+  ast_import_bindings_[std::string(canonical_escaped_ident(trim(get_text(lv))))] = std::string(call.substr(q + 1, e - q - 1));
+}
+
+// The unit text an import binding names (`const types = import("RocketTypes")`
+// -> "RocketTypes"), or nullopt when `binding` is no import binding.
+std::optional<std::string> Prp2lnast::import_raw_of(std::string_view binding) const {
+  if (const auto it = ast_import_bindings_.find(std::string(binding)); it != ast_import_bindings_.end()) {
+    return it->second;
+  }
+  if (const auto it = capture_import_bindings_.find(std::string(binding)); it != capture_import_bindings_.end()) {
+    std::string raw = it->second;
+    if (raw.size() >= 2 && raw.front() == '\'' && raw.back() == '\'') {
+      raw = raw.substr(1, raw.size() - 2);
+    }
+    // Captures use the library-relative unit key. Resolve type source from
+    // the importing file using its original spelling, just as scan does.
+    for (const auto& [spelling, unit] : import_bindings_) {
+      if (unit == raw) {
+        return spelling;
+      }
+    }
+    return raw;
+  }
+  return std::nullopt;
+}
+
+// Find the template a (dotted) type name denotes: a template of this file, or one
+// of an imported unit (`types.Req` with `const types = import("RocketTypes")`, or a
+// bare `Req` bound by `const Req = import("RocketTypes.Req")`).
+std::optional<Prp2lnast::Template_ref> Prp2lnast::find_type_template(std::string_view name_text) const {
+  const auto dot    = name_text.rfind('.');
+  const auto prefix = dot == std::string_view::npos ? std::string_view{} : name_text.substr(0, dot);
+  const auto last   = dot == std::string_view::npos ? name_text : name_text.substr(dot + 1);
+  if (prefix.empty()) {
+    if (const auto it = type_templates_.find(std::string(last)); it != type_templates_.end()) {
+      return Template_ref{.tmpl = &it->second};
+    }
+  }
+  // An import binding names the unit (`prefix`) or one of its entries (the bare name).
+  const auto binding = prefix.empty() ? last : prefix;
+  const auto raw     = import_raw_of(binding);
+  if (!raw || raw->starts_with("lg:") || raw->starts_with("ln:")) {
+    return std::nullopt;
+  }
+  std::string entry(prefix.empty() ? std::string_view{} : last);
+  // Resolving an import touches the file system: do it once per import spelling.
+  auto resolved = import_path_cache_.find(*raw);
+  if (resolved == import_path_cache_.end()) {
+    Resolved_import found;
+    livehd::prp_import::Resolver resolver;
+    for (const auto& candidate : livehd::prp_import::candidates(*raw)) {
+      found.path = resolver.find(livehd::prp_import::dir_of(src_filename), candidate);
+      if (!found.path.empty()) {
+        found.candidate_size = candidate.size();
+        break;
+      }
+    }
+    if (found.path.empty()) {
+      return std::nullopt;  // not cached: the unit may become resolvable later
+    }
+    resolved = import_path_cache_.emplace(*raw, std::move(found)).first;
+  }
+  const std::string& path = resolved->second.path;
+  if (path.empty()) {
+    return std::nullopt;
+  }
+  if (prefix.empty()) {
+    if (resolved->second.candidate_size >= raw->size()) {
+      return std::nullopt;  // a whole-unit binding used as a bare type name
+    }
+    entry = raw->substr(resolved->second.candidate_size + 1);  // `import("unit.Entry")`
+  }
+  auto& slot = unit_templates_cache_[path];
+  if (!slot) {
+    std::ifstream ifs(path, std::ios::binary);
+    std::stringstream ss;
+    ss << ifs.rdbuf();
+    const std::string bytes = ss.str();
+    slot = std::make_shared<prp_type_alias::Unit_templates>(
+        prp_type_alias::might_have_templates(bytes) ? prp_type_alias::scan_unit(path, bytes) : prp_type_alias::Unit_templates{});
+  }
+  const auto it = slot->by_name.find(entry);
+  if (it == slot->by_name.end()) {
+    return std::nullopt;
+  }
+  Template_ref r;
+  r.tmpl       = &it->second;
+  r.qualifier  = prefix.empty() ? std::string{} : std::string(prefix);
+  r.unit_names = &slot->top_names;
+  r.keep       = slot;
+  r.unit       = *raw;
+  return r;
+}
+
+// Parse the expanded text as a type in a synthetic segment and return a fresh
+// copy of it (the same text is parsed once; every application gets its own
+// nodes, since the lowering links them to their parents).
+prpparse::Ast* Prp2lnast::parse_synth(const std::string& text, const prpparse::Ast* use, bool as_statement) {
+  size_t   idx;
+  uint32_t use_start = use->start_byte;
+  uint32_t use_end   = use->end_byte;
+  if (const auto* outer = synth_segment_of(use->start_byte)) {  // an application inside an expansion
+    use_start = outer->use_start;
+    use_end   = outer->use_end;
+  }
+  // A segment records the application that produced it (diagnostics and source
+  // ids point there), so two applications with identical text each get their own.
+  const std::string memo_key = absl::StrCat(as_statement ? "S" : "T", use_start, ":", use_end, ":", text);
+  if (const auto it = synth_memo_.find(memo_key); it != synth_memo_.end()) {
+    idx = it->second;
+  } else {
+    Synth_segment seg;
+    seg.base      = next_synth_base_;
+    seg.end       = seg.base + static_cast<uint32_t>(text.size());
+    seg.use_start = use_start;
+    seg.use_end   = use_end;
+    // The buffer holds just the text; the parsed nodes are shifted by `base`
+    // below, so their byte ranges live in the segment's own slot of the virtual
+    // source space without padding the buffer.
+    seg.buf    = std::make_unique<prpparse::Source_buffer>(src_relpath.empty() ? src_filename : src_relpath, std::string(text));
+    try {
+      seg.parser = std::make_unique<prpparse::Parser>(*seg.buf);
+      prpparse::Ast* top = nullptr;
+      if (as_statement) {
+        top      = seg.parser->parse_ast();
+        seg.root = (top == nullptr || top->kids.empty()) ? nullptr : top->kids.front();
+      } else {
+        top      = seg.parser->parse_type_snippet();
+        seg.root = top;
+      }
+      if (seg.root == nullptr) {
+        report_error(TSNode{use, prp_buf.get()},
+                     "type-alias-expansion",
+                     "type",
+                     "the expansion of this type alias is empty",
+                     "check the generic arguments; each one replaces its generic in the alias body as written");
+      }
+      std::function<void(prpparse::Ast*)> shift = [&](prpparse::Ast* a) {
+        a->start_byte += seg.base;
+        a->end_byte += seg.base;
+        for (auto* k : a->kids) {
+          shift(k);
+        }
+      };
+      if (top) {
+        shift(top);
+      }
+    } catch (const prpparse::Parse_error& pe) {
+      report_error(TSNode{use, prp_buf.get()},
+                   "type-alias-expansion",
+                   "type",
+                   std::format("the expansion of this type alias is not a type: {}", pe.diag.message),
+                   "check the generic arguments; each one replaces its generic in the alias body as written");
+    }
+    next_synth_base_ = seg.end + 1;
+    synth_segments_.push_back(std::move(seg));
+    idx = synth_segments_.size() - 1;
+    synth_memo_.emplace(memo_key, idx);
+  }
+  prpparse::Ast* copy = clone_prp_subtree(retained_arena_, synth_segments_[idx].root);
+  prpparse::link_parents(copy);
+  return copy;
+}
+
+prpparse::Ast* Prp2lnast::expand_type_application(prpparse::Ast* use, std::string_view name_text,
+                                                  const std::vector<prp_type_alias::Arg>& args, std::string* expanded_text) {
+  const TSNode use_node{use, prp_buf.get()};
+  const auto   ref = find_type_template(name_text);
+  if (!ref) {
+    report_error(use_node,
+                 "unknown-type-alias",
+                 "name",
+                 std::format("`{}` is not a parametric type alias", name_text),
+                 "declare it as `type Name<W=…> = …` in this file, or import the file that does and write `unit.Name<…>`");
+  }
+  if (!ref->unit.empty() && !ref->tmpl->is_pub) {
+    report_error(use_node,
+                 "type-alias-not-pub",
+                 "name",
+                 std::format("type alias `{}` of unit `{}` is not `pub`", ref->tmpl->name, ref->unit),
+                 std::format("declare it `pub type {}<…> = …` in that file", ref->tmpl->name));
+  }
+  static const std::set<std::string> no_names;
+  const auto exp = prp_type_alias::expand(*ref->tmpl, args, ref->qualifier, ref->unit_names != nullptr ? *ref->unit_names : no_names);
+  if (exp.text.empty()) {
+    report_error(use_node, exp.error_code, "type", exp.error_message, exp.error_hint);
+  }
+  if (++type_alias_depth_ > 32) {
+    report_error(use_node,
+                 "type-alias-recursion",
+                 "type",
+                 std::format("type alias `{}` expands without end", ref->tmpl->name),
+                 "a type alias may not use itself, directly or through another alias");
+  }
+  if (expanded_text != nullptr) {
+    *expanded_text = exp.text;
+  }
+  construct_expansions_ += exp.text;
+  construct_expansions_.push_back('\0');
+  prpparse::Ast* out = parse_synth_type(exp.text, use);
+  // Nested applications inside the expansion (`type A<W> = (x:B<W>)`).
+  prpparse::Ast holder;
+  holder.kids.push_back(out);
+  expand_type_applications(&holder);
+  --type_alias_depth_;
+  return holder.kids.front();
+}
+
+namespace {
+// `node` holds a call-site generic argument: `f<…>(…)` (a named bind `T=…` sits in an
+// arg_assignment, a positional one directly in the list).
+bool in_call_generic_position(const prpparse::Ast* node) {
+  if (node->kind == prpparse::Kind::arg_assignment) {
+    node = node->parent;
+  }
+  return node != nullptr && node->kind == prpparse::Kind::generic_type_list && node->parent != nullptr
+         && node->parent->kind == prpparse::Kind::function_call_expression;
+}
+}  // namespace
+
+prpparse::Ast* Prp2lnast::hoist_type_alias(prpparse::Ast* node, const prpparse::Ast* use, const std::string& expanded_text) {
+  const std::string name = std::format("__tya_{}", hoisted_alias_counter_++);
+  const auto        is_container = [](prpparse::Kind k) {
+    return k == prpparse::Kind::scope_statement || k == prpparse::Kind::description || k == prpparse::Kind::stmt_list;
+  };
+  prpparse::Ast* statement = node;
+  while (statement->parent != nullptr && !is_container(statement->parent->kind)) {
+    statement = statement->parent;
+  }
+  prpparse::Ast* stmt = parse_synth("type " + name + " = " + expanded_text, use, /*as_statement=*/true);
+  if (stmt == nullptr) {
+    report_error(TSNode{use, prp_buf.get()}, "type-alias-expansion", "type", "cannot hoist the type alias expansion", "");
+  }
+  pending_hoists_.push_back(Hoist{.list = statement->parent, .before = statement, .stmt = stmt});
+  return parse_synth_type(name, use);
+}
+
+// Replace every parametric alias application under `node` by its expansion, and
+// drop (registering them) the local `type T<…> = …` templates.
+void Prp2lnast::expand_type_applications(prpparse::Ast* node) {
+  // Local templates declared directly in this node's body end with it.
+  struct Scope_guard {
+    Prp2lnast& p;
+    size_t     mark;
+    ~Scope_guard() { p.pop_local_templates(mark); }
+  } scope_guard{*this, local_type_templates_.size()};
+  for (size_t i = 0; i < node->kids.size(); ++i) {
+    prpparse::Ast* k = node->kids[i];
+    if (k->kind == prpparse::Kind::type_statement && prp_type_alias::template_from_statement(prp_file, k)) {
+      register_type_template(k, /*file_scope=*/false);
+      node->kids.erase(node->kids.begin() + static_cast<std::ptrdiff_t>(i));
+      --i;
+      continue;
+    }
+    if (k->kind == prpparse::Kind::assignment) {
+      note_import_binding(k);
+    }
+    if (k->kind == prpparse::Kind::generic_type) {
+      std::string_view name_text;
+      std::vector<prp_type_alias::Arg> args;
+      for (const prpparse::Ast* c : k->kids) {
+        if (c->field == prpparse::Field::f_name) {
+          name_text = trim(source_bytes(c->start_byte, c->end_byte));
+        } else if (c->field == prpparse::Field::f_generic) {
+          for (const prpparse::Ast* a : c->kids) {
+            if (a->kind == prpparse::Kind::comment) {
+              continue;
+            }
+            prp_type_alias::Arg arg;
+            if (a->kind == prpparse::Kind::arg_assignment) {
+              for (const prpparse::Ast* p : a->kids) {
+                if (p->field == prpparse::Field::f_lvalue) {
+                  arg.name = std::string(trim(source_bytes(p->start_byte, p->end_byte)));
+                } else if (p->field == prpparse::Field::f_rvalue) {
+                  arg.text = std::string(trim(source_bytes(p->start_byte, p->end_byte)));
+                }
+              }
+            } else {
+              arg.text = std::string(trim(source_bytes(a->start_byte, a->end_byte)));
+            }
+            args.push_back(std::move(arg));
+          }
+        }
+      }
+      std::string    expanded;
+      prpparse::Ast* repl = expand_type_application(k, name_text, args, &expanded);
+      if (in_call_generic_position(node) && repl->kind == prpparse::Kind::expression_type
+          && repl->kids.size() == 1 && repl->kids.front()->kind != prpparse::Kind::identifier) {
+        repl = hoist_type_alias(node, k, expanded);
+      }
+      repl->field         = k->field;
+      repl->parent        = node;
+      node->kids[i]       = repl;
+      continue;
+    }
+    if (k->kind == prpparse::Kind::expression_type && !k->kids.empty()) {
+      // A bare name (`r:Req`, `r:types.Req`) of a template whose generics all
+      // have defaults is the application with no arguments.
+      bool plain = true;
+      for (const prpparse::Ast* c : k->kids) {
+        plain = plain && c->kind == prpparse::Kind::identifier;
+      }
+      if (plain) {
+        const auto name_text = trim(source_bytes(k->start_byte, k->end_byte));
+        if (const auto ref = find_type_template(name_text)) {
+          std::string    expanded;
+          prpparse::Ast* repl = expand_type_application(k, name_text, {}, &expanded);
+          if (in_call_generic_position(node) && repl->kind == prpparse::Kind::expression_type
+              && repl->kids.size() == 1 && repl->kids.front()->kind != prpparse::Kind::identifier) {
+            repl = hoist_type_alias(node, k, expanded);
+          }
+          repl->field         = k->field;
+          repl->parent        = node;
+          node->kids[i]       = repl;
+          continue;
+        }
+      }
+    }
+    expand_type_applications(k);
   }
 }
 
@@ -8487,6 +9472,88 @@ void Prp2lnast::process_spawn_statement(TSNode n) {
                "`if not <cond> { continue }`, and check an invariant with an `if`-block inside the loop");
 }
 
+// 3f-fluid subtask K: the not-implemented rejects for the syntax the re-pinned
+// parser accepts before LiveHD lowers it (todo/pyrope/3f-fluid.html). Each is a
+// clean `unsupported` error, never a silent drop: `try` lowers with the fluid
+// handshake (subtask E; `Clear` with clear/clear_pin landed with subtask D), `fluid`
+// lambdas and declarations with E and F. Those subtasks replace these calls.
+void Prp2lnast::process_try_statement(TSNode n) {
+  // `try { … } [else { … }]` (try_statement: code, else_code) is the abort
+  // scope of a fluid stage (3f-fluid E): desugar_fluid expands every `try` of a
+  // `fluid` body before it lowers, so one that reaches here sits in a comb,
+  // pipe, mod or test, where nothing can abort.
+  report_error(n,
+               "try-outside-fluid",
+               "type",
+               "`try` is only valid inside a `fluid` lambda (it scopes the abort of a fluid stage, and nothing else aborts)",
+               "write the statements without `try`, or make the lambda `fluid`");
+}
+
+void Prp2lnast::reject_fluid(TSNode anchor, bool lambda) const {
+  if (lambda) {
+    report_error(anchor,
+                 "fluid-not-implemented",
+                 "unsupported",
+                 "`fluid` lambdas are not implemented yet (no valid/retry handshake is generated)",
+                 "write a `mod` with explicit valid and retry (or ready) ports for now");
+  } else {
+    report_error(anchor,
+                 "fluid-not-implemented",
+                 "unsupported",
+                 "this `fluid` declaration is not implemented: fluid storage is `fluid stage[N]` inside a `mod` or a "
+                 "`fluid` lambda (a `comb` or a `pipe` holds no fluid storage, and there is no `fluid reg` or `fluid wire`)",
+                 "write `fluid stage[N] t = x` in a `mod` or a `fluid` lambda, or drop the `fluid` prefix (`stage[1] t = a`) "
+                 "and handle back pressure explicitly");
+  }
+}
+
+void Prp2lnast::reject_unlowered_type_words(const prpparse::Ast* root) const {
+  // A `fluid` lambda signature can sit in any type
+  // position: a port, a lambda return, a tuple field, an array base, an enum
+  // annotation, or a body-less lambda type (`f:fluid(a:U8) -> (b:U8)`). Most of
+  // those never reach emit_type_expr (lambda-type signatures and enum
+  // annotations are not lowered as types), so a per-site check silently
+  // accepted them. Walk the whole construct once before lowering it instead.
+  if (root == nullptr) {
+    return;
+  }
+  std::vector<const prpparse::Ast*> stack{root};
+  while (!stack.empty()) {
+    const prpparse::Ast* a = stack.back();
+    stack.pop_back();
+    if (a->kind == prpparse::Kind::fluid_lambda) {
+      reject_fluid(TSNode{a, prp_buf.get()}, /*lambda=*/true);
+    }
+    // 3f-fluid E: a fluid lambda DEFINITION (a lambda with a body) lowers; a
+    // fluid lambda TYPE (a port, a field, an alias, a return) still has none.
+    const bool definition
+        = a->kind == prpparse::Kind::lambda && std::any_of(a->kids.begin(), a->kids.end(), [](const prpparse::Ast* k) {
+            return k->field == prpparse::Field::f_code;
+          });
+    for (auto it = a->kids.rbegin(); it != a->kids.rend(); ++it) {
+      if (definition && (*it)->field == prpparse::Field::f_func_type) {
+        continue;
+      }
+      stack.push_back(*it);  // reversed: the first offending node in source order wins
+    }
+  }
+}
+
+void Prp2lnast::reject_fluid_decl(TSNode decl) const {
+  // `fluid stage[1] t = a` / `fluid mut x = …` (the var_or_let_or_reg `fluid`
+  // field): decode_decl reads only the storage word, so the prefix used to be
+  // dropped and the plain register or variable built. desugar_fluid lowers a
+  // `fluid stage` inside a fluid body (subtask F), in a mod or a raw fluid block
+  // (subtask FM) and a `fluid mut` of a mod; what reaches here (a `fluid
+  // stage` in a `comb` or a `pipe`, `fluid reg`) is rejected.
+  if (ts_node_is_null(decl)) {
+    return;
+  }
+  if (TSNode fl = child_by_field(decl, "fluid"); !ts_node_is_null(fl)) {
+    reject_fluid(fl, /*lambda=*/false);
+  }
+}
+
 void Prp2lnast::process_impl_statement(TSNode n) {
   // Simplified: emit as a placeholder assert to preserve node count.
   auto idx = builder.add_child(Lnast_ntype::create_cassert());
@@ -8692,6 +9759,8 @@ Lnast_node Prp2lnast::expr_to_node(TSNode n) {
         "test_statement",
         // still parsed by the pinned grammar; its dispatch is the `spawn-removed` error
         "spawn_statement",
+        // dispatches to the `try-outside-fluid` error (desugar_fluid expands every try of a fluid body)
+        "try_statement",
         "impl_statement",
         "scope_statement",
     };
@@ -9657,7 +10726,7 @@ std::optional<Dlop> Prp2lnast::resolve_type_int_value(TSNode n) const {
 
 bool Prp2lnast::is_prim_type_token(std::string_view txt) {
   // A bare built-in type word (`U8`, `S4`, `Unsigned`, `Signed`, `Bool`,
-  // `String`, `Clock`, `Reset`). A backticked `` `U8` `` keeps its backticks
+  // `String`, `Clock`, `Reset`, `Clear`). A backticked `` `U8` `` keeps its backticks
   // through get_text, so it is a plain name here.
   return str_tools::is_pyrope_type_word(txt);
 }
@@ -9753,11 +10822,27 @@ TSNode Prp2lnast::tuple_type_inner(TSNode type_cast_node) const {
 void Prp2lnast::emit_tuple_type_field_specs(std::string_view path, TSNode tuple_node) {
   size_t anon_pos = 0;  // `_:T` entries are stamped by position (`path.0`, `path.1`)
   for (TSNode item : ts_node_named_children(tuple_node)) {
-    if (std::string_view(ts_node_type(item)) != "typed_field") {
+    TSNode                 fid;
+    TSNode                 ftc;
+    const std::string_view itype{ts_node_type(item)};
+    // `typed_identifier`: `(const state:U10, …)`, the declaration keyword is
+    // its own sibling item.
+    if (itype == "typed_field" || itype == "typed_identifier") {
+      fid = child_by_field(item, "identifier");
+      ftc = child_by_field(item, "type");
+    } else if (itype == "assignment") {
+      // 3f-fluid finish round: a typed field with a default (`state:U10 = nil`,
+      // `const state: U10 = nil`, docs 06d `FpuReq`) has a width like the bare
+      // `state:U10`: stamp it too, or a port of the type has no width.
+      TSNode lv = child_by_field(item, "lvalue");
+      if (ts_node_is_null(lv) || std::string_view(ts_node_type(lv)) != "typed_identifier") {
+        continue;
+      }
+      fid = child_by_field(lv, "identifier");
+      ftc = child_by_field(lv, "type");
+    } else {
       continue;
     }
-    TSNode fid = child_by_field(item, "identifier");
-    TSNode ftc = child_by_field(item, "type");
     if (ts_node_is_null(fid) || ts_node_is_null(ftc)) {
       continue;
     }
@@ -10158,6 +11243,8 @@ void Prp2lnast::emit_type_expr(const Lnast_nid& parent, TSNode type_node) {
     lnast->add_child(parent, Lnast_ntype::create_prim_type_clock());
   } else if (t == "reset_type") {
     lnast->add_child(parent, Lnast_ntype::create_prim_type_reset());
+  } else if (t == "clear_type") {
+    lnast->add_child(parent, Lnast_ntype::create_prim_type_clear());
   } else if (t == "array_type") {
     auto   idx  = lnast->add_child(parent, Lnast_ntype::create_comp_type_array());
     TSNode base = child_by_field(type_node, "base");
@@ -10209,6 +11296,10 @@ void Prp2lnast::emit_bare_type_word(const Lnast_nid& parent, std::string_view wo
   }
   if (word == "Reset") {
     lnast->add_child(parent, Lnast_ntype::create_prim_type_reset());
+    return;
+  }
+  if (word == "Clear") {
+    lnast->add_child(parent, Lnast_ntype::create_prim_type_clear());  // never the unsized-integer fallthrough
     return;
   }
   // `U<N>` / `S<N>` / `Unsigned` / `Signed` (the emit_type_expr rule without a
@@ -10284,18 +11375,14 @@ void Prp2lnast::reject_common_mistakes_attr_name(TSNode node, std::string_view n
   // `clock`/`reset` signal-classification attributes (`clk::[clock]`) are
   // gone: a clock or reset is declared with the `Clock`/`Reset` TYPE (docs 04b
   // "Synthesis attribute list"), and a register picks one with `*_pin`.
-  if (name == "clock" || name == "reset") {
-    report_error(node,
-                 "attr-name-mistake",
-                 "syntax",
-                 std::format("there is no `{}` attribute: a {} is declared by its type (`:{}`), not by an attribute",
-                             name,
-                             name,
-                             name == "clock" ? "Clock" : "Reset"),
-                 std::format("declare the input `:{}`; to pick a register's {} use `{}_pin=<wire>`",
-                             name == "clock" ? "Clock" : "Reset",
-                             name,
-                             name));
+  if (name == "clock" || name == "reset" || name == "clear") {
+    const std::string_view type_word = name == "clock" ? "Clock" : (name == "reset" ? "Reset" : "Clear");
+    report_error(
+        node,
+        "attr-name-mistake",
+        "syntax",
+        std::format("there is no `{}` attribute: a {} is declared by its type (`:{}`), not by an attribute", name, name, type_word),
+        std::format("declare the input `:{}`; to pick a register's {} use `{}_pin=<wire>`", type_word, name, name));
   }
   if (is_known(name)) {
     // The INVERSE rule, for the pin family: each of these NAMES A SIGNAL, so a
@@ -10303,7 +11390,7 @@ void Prp2lnast::reject_common_mistakes_attr_name(TSNode node, std::string_view n
     // text `true` and the mistake only surfaces much later, as tolg's
     // "reg 'r' names enable 'true' but 'top' has no such input/wire" — a
     // message about a signal the user never wrote.
-    if (!has_value && (name == "enable" || name == "clock_pin" || name == "reset_pin")) {
+    if (!has_value && (name == "enable" || name == "clock_pin" || name == "reset_pin" || name == "clear_pin")) {
       report_error(
           node,
           "attr-needs-value",
@@ -10465,7 +11552,7 @@ Lnast_node Prp2lnast::comptime_default_node(TSNode def, TSNode param) {
     if (!lookup_capture(name) && !name_in_inflight_scope(name) && !streamed_scope_names_.contains(name)
         && !streamed_function_names_.contains(name) && !hoisted.contains(name) && !str_tools::is_pyrope_type_word(name)
         && name != "self" && name != prp_builtins::std_namespace) {
-      report_error(c, "undefined-read", "name", prp_undefined_read_message(name), prp_undefined_read_hint);
+      report_error(c, "undefined-read", "name", prp_undefined_read_message(name), prp_undefined_read_hint_for(name));
     }
   }
   check_default_reads_no_input(def, param);
@@ -10524,15 +11611,16 @@ void Prp2lnast::emit_arg_assign(const Lnast_nid& tuple_parent, TSNode typed_iden
     if (!ts_node_is_null(ty) && lambda_kind == "comb" && !is_io_output) {
       // A comb holds no state (docs 04b "Implicit clock and reset"): a `Clock`
       // or `Reset` input is a compile error, and nothing is auto-wired into it.
-      if (const std::string_view tk(ts_node_type(ty)); tk == "clock_type" || tk == "reset_type") {
-        const bool clk = tk == "clock_type";
+      if (const std::string_view tk(ts_node_type(ty)); tk == "clock_type" || tk == "reset_type" || tk == "clear_type") {
+        const bool             clk  = tk == "clock_type";
+        const std::string_view word = clk ? "Clock" : (tk == "reset_type" ? "Reset" : "Clear");
         report_error(type_cast,
                      "comb-clock-reset-input",
                      "type",
                      std::format("`comb` input `{}` is a `{}`: a comb holds no state and can not declare a {} input",
                                  trim(get_text(id)),
-                                 clk ? "Clock" : "Reset",
-                                 clk ? "Clock" : "Reset"),
+                                 word,
+                                 word),
                      clk ? "make it a `mod` (a clocked module), or pass the value as data (`:Bool`)"
                          : "make it a `mod`, or pass the value as data (`:Bool`)");
       }
@@ -10650,8 +11738,17 @@ void Prp2lnast::emit_arg_assign(const Lnast_nid& tuple_parent, TSNode typed_iden
     // (an untyped *actual* into such a port is the call-site error instead).
     // The deleted check was `(is_mod || is_pipe) && !has_type && arg_name !=
     // "self"` → "lambda-needs-types".
+    if (is_mod && is_io_output && fluid_signature_ && !ts_node_is_null(timing)) {
+      // 3f-fluid E (docs 06d): a fluid output is latency-insensitive; retry can
+      // delay any token, so it has no landing cycle (it lowers as `@[]`).
+      report_error(timing,
+                   "fluid-output-timing",
+                   "type",
+                   std::format("fluid output '{}' declares a landing cycle: a fluid value is latency-insensitive", arg_name),
+                   "drop the `@[...]`; express latency bounds as fluid attributes when needed");
+    }
     if (is_mod && is_io_output) {
-      if (ts_node_is_null(timing)) {
+      if (ts_node_is_null(timing) && !fluid_signature_) {
         report_error(
             id,
             "mod-output-needs-cycle",
@@ -10884,7 +11981,7 @@ void Prp2lnast::check_attribute_value(TSNode item, std::string_view key, TSNode 
     }
     return TSNode{};
   };
-  if ((key == "clock_pin" || key == "reset_pin") && !ts_node_is_null(rv)) {
+  if ((key == "clock_pin" || key == "reset_pin" || key == "clear_pin") && !ts_node_is_null(rv)) {
     if (const auto r = find_ref(rv); !ts_node_is_null(r)) {
       report_error(r,
                    "pin-attr-ref",
@@ -10911,21 +12008,37 @@ void Prp2lnast::check_attribute_value(TSNode item, std::string_view key, TSNode 
         }
         return node;
       };
+      const std::string_view rv_type(ts_node_type(rv));
+      if (key == "clear_pin" && (rv_type == "constant" || rv_type == "bool_literal" || rv_type == "integer_literal")) {
+        // 3f-fluid D: a clear pin names a signal; the only constant is the
+        // opt-out `false` (`0`). `clear_pin=true` would clear every cycle.
+        const auto txt = trim(get_text(rv));
+        if (txt != "false" && txt != "0") {
+          report_error(rv,
+                       "pin-attr-constant",
+                       "syntax",
+                       std::format("`clear_pin={}`: a clear pin names a `Clear`, `U1` or `Bool` signal", txt),
+                       "name the clear signal, or write `clear_pin=false` to opt out of the clear");
+        }
+      }
       if (const auto e = find_expr(rv); !ts_node_is_null(e)) {
         const bool clock = key == "clock_pin";
-        report_error(rv,
-                     "pin-attr-expression",
-                     "syntax",
-                     std::format("`{}` must name a {} signal, not an expression: `{}`",
-                                 key,
-                                 clock ? "`Clock`" : "`Reset`, `U1` or `Bool`",
-                                 trim(get_text(rv))),
-                     clock ? std::string("name a `Clock` input, a child's `Clock` output, or a gated clock "
-                                         "(`const gclk = Clock(clock_pin=clk, enable=en)`, then `clock_pin=gclk`)")
-                           : std::format("give the reset a name first (`const soft_rst = {}`) and write "
-                                         "`reset_pin=soft_rst`; for an active-low reset name the input and set "
-                                         "`negreset=true`",
-                                         trim(get_text(rv))));
+        report_error(
+            rv,
+            "pin-attr-expression",
+            "syntax",
+            std::format("`{}` must name a {} signal, not an expression: `{}`",
+                        key,
+                        clock ? "`Clock`" : (key == "clear_pin" ? "`Clear`, `U1` or `Bool`" : "`Reset`, `U1` or `Bool`"),
+                        trim(get_text(rv))),
+            clock ? std::string("name a `Clock` input, a child's `Clock` output, or a gated clock "
+                                "(`const gclk = Clock(clock_pin=clk, enable=en)`, then `clock_pin=gclk`)")
+            : key == "clear_pin"
+                ? std::format("give the clear a name first (`const flush = {}`) and write `clear_pin=flush`", trim(get_text(rv)))
+                : std::format("give the reset a name first (`const soft_rst = {}`) and write "
+                              "`reset_pin=soft_rst`; for an active-low reset name the input and set "
+                              "`negreset=true`",
+                              trim(get_text(rv))));
       }
     }
   }
@@ -12847,6 +13960,16 @@ Lnast_node Prp2lnast::function_call_expr_to_node(TSNode n) {
 
   // `import("unit")` is a comptime builtin with its own canonical
   // lowering (validated string-literal argument; const-form callee).
+  if (!has_receiver && func_ref.is_ref() && func_ref.get_name() == "Clear") {
+    // `Clear(x)`: a type word, reported before the undefined-call fallback
+    // (the Clock/Reset twin lives in check_undefined_reads, which a type word
+    // read never reaches here).
+    report_error(n,
+                 "no-clock-reset-cast",
+                 "type",
+                 "`Clear(...)` is not a cast: a Clear is Bool-like, a `Bool` expression binds to it without a cast",
+                 "pass the `Bool` expression itself (`clear=flush or kill`)");
+  }
   if (!has_receiver && func_ref.is_ref() && func_ref.get_name() == "import") {
     auto ref = builder.mint_tmp_ref();
     lower_import_call(n, arg, ref);
@@ -13520,7 +14643,7 @@ Lnast_node Prp2lnast::tuple_to_node(TSNode n, bool /*is_square*/, bool field_typ
         if (!ts_node_is_null(ty)) {
           std::string_view tt(ts_node_type(ty));
           if (tt == "uint_type" || tt == "sint_type" || tt == "bool_type" || tt == "string_type" || tt == "clock_type"
-              || tt == "reset_type") {
+              || tt == "reset_type" || tt == "clear_type") {
             auto ts_idx = builder.add_child(Lnast_ntype::create_type_spec());
             lnast->add_child(ts_idx, tg_ref);
             emit_type_expr(ts_idx, ty);

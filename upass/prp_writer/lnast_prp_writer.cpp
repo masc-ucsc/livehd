@@ -1232,8 +1232,16 @@ void Lnast_prp_writer::write_module() {
   // `file.entity` (Verilog flattens to the entity at emission), so re-emitting
   // an inert `lg=` would only mislead. A re-compiled `fun3` is named
   // `<file>.fun3` exactly as the original was.
-  if (!is_pipe && lnast->is_timecheck_off()) {
-    print("::[timecheck=false]");
+  // `validcheck=false` (3f-fluid C) round-trips the source's own opt-out of
+  // the invalid-read check. A Verilog-origin unit has no check either, but
+  // its re-emitted Pyrope is not marked here (decision Q4 leaves marking the
+  // direct-translation trees to their owners).
+  {
+    const bool tc = !is_pipe && lnast->is_timecheck_off();
+    const bool vc = lnast->get_skip_validcheck();
+    if (tc || vc) {
+      print(tc && vc ? "::[timecheck=false, validcheck=false]" : tc ? "::[timecheck=false]" : "::[validcheck=false]");
+    }
   }
   plan_clock_reset_ports(lnast->get_sibling_next(io_nid), is_mod);
   emit_module_header(io_nid, is_mod && !is_pipe);
@@ -3081,7 +3089,7 @@ void Lnast_prp_writer::emit_port_group(Lnast_nid tup_nid, bool is_output, bool i
         for (const auto& entry : entries) {
           if (entry.name == lnast->get_name(name_nid) && entry.kind == Io_kind::boolean) {
             const auto sig = effective_sig(entry);
-            print(sig == Io_sig::clock ? ":Clock" : sig == Io_sig::reset ? ":Reset" : ":Bool");
+            print(sig == Io_sig::clock ? ":Clock" : sig == Io_sig::reset ? ":Reset" : sig == Io_sig::clear ? ":Clear" : ":Bool");
             break;
           }
         }
@@ -3659,6 +3667,7 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
     if (stmts.is_invalid()) {
       continue;
     }
+    absl::flat_hash_map<std::string, Lnast*> instances;
     for (const auto& n : u->depth_preorder(stmts)) {
       const auto t   = u->get_type(n);
       const auto dst = u->get_first_child(n);
@@ -3678,6 +3687,7 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
           continue;
         }
         auto* child = cit->second;
+        instances.emplace(std::string(u->get_name(dst)), child);
         if (child->io_meta().outputs.size() == 1) {
           connections.push_back({u, std::string(u->get_name(dst)), child, child->io_meta().outputs.front().name});
         }
@@ -3691,6 +3701,23 @@ Lnast_prp_writer::Clock_port_plan Lnast_prp_writer::clock_data_ports(const std::
             connections.push_back({u, std::string(u->get_name(v)), child, std::string(u->get_name(f))});
           }
         }
+      }
+    }
+    // A multi-output call returns a tuple. Propagate demand on each extracted
+    // field into the corresponding child port, independent of statement order.
+    for (const auto& n : u->depth_preorder(stmts)) {
+      if (u->get_type(n) != Lnast_ntype::Lnast_ntype_tuple_get) {
+        continue;
+      }
+      const auto dst      = u->get_first_child(n);
+      const auto instance = u->get_sibling_next(dst);
+      const auto field    = u->get_sibling_next(instance);
+      if (field.is_invalid() || !u->is_last_child(field) || !Lnast_ntype::is_const(u->get_type(field))) {
+        continue;
+      }
+      const auto it = instances.find(std::string(u->get_name(instance)));
+      if (it != instances.end() && it->second->io_meta().find(u->get_name(field)) != nullptr) {
+        connections.push_back({u, std::string(u->get_name(dst)), it->second, std::string(u->get_name(field))});
       }
     }
   }
@@ -3940,6 +3967,23 @@ void Lnast_prp_writer::plan_clock_reset_ports(Lnast_nid stmts_nid, bool is_mod) 
   for (const auto& n : nets) {
     clock_copy_nets_.insert(strip_prefix(n));
   }
+  // Clock nets that are a plain copy of a port (`assign clock = clk_i`).
+  absl::flat_hash_set<std::string> port_alias;
+  {
+    std::function<void(Lnast_nid)> find_alias = [&](Lnast_nid n) {
+      if (Lnast_ntype::is_store(lnast->get_type(n)) && is_clock_copy(*lnast, n, nets)) {
+        const auto tgt = lnast->get_first_child(n);
+        const auto val = lnast->get_sibling_next(tgt);
+        if (port_names.contains(lnast->get_name(val))) {
+          port_alias.insert(std::string(lnast->get_name(tgt)));
+        }
+      }
+      for (auto c = lnast->get_first_child(n); !c.is_invalid(); c = lnast->get_sibling_next(c)) {
+        find_alias(c);
+      }
+    };
+    find_alias(stmts_nid);
+  }
   const bool                                     verilog = lnast->is_verilog_origin();
   absl::flat_hash_map<int64_t, std::string_view> gate_and;  // a gate's `bit_and` -> its clock
   absl::flat_hash_set<std::string_view>          gated;     // Clock inputs a gate uses
@@ -4025,21 +4069,21 @@ void Lnast_prp_writer::plan_clock_reset_ports(Lnast_nid stmts_nid, bool is_mod) 
       clock_reset_port_type_[e.name] = "Clock";
     }
   }
-  for (const auto sig : {Io_sig::clock, Io_sig::reset}) {
+  for (const auto sig : {Io_sig::clock, Io_sig::reset, Io_sig::clear}) {
     std::vector<const Lnast_io_entry*> of;
     for (const auto* e : ports) {
       if (effective_sig(*e) == sig) {
         of.push_back(e);
       }
     }
-    const std::string_view        word = sig == Io_sig::clock ? "Clock" : "Reset";
-    const std::string_view        pin  = sig == Io_sig::clock ? "clock_pin" : "reset_pin";
+    const std::string_view        word = sig == Io_sig::clock ? "Clock" : sig == Io_sig::clear ? "Clear" : "Reset";
+    const std::string_view        pin  = sig == Io_sig::clock ? "clock_pin" : sig == Io_sig::clear ? "clear_pin" : "reset_pin";
     // The registers that name no `pin` of their own (a memory's per-store
     // clock included): the implicit clock/reset binds them.
     std::vector<std::string_view> unpinned;
     for (const auto& [reg, has_init] : regs) {
-      if (sig == Io_sig::reset && !has_init) {
-        continue;  // only an initialized register needs a reset
+      if (sig != Io_sig::clock && !has_init) {
+        continue;  // only an initialized register needs a reset (or a clear)
       }
       if (const auto it = pins.find(reg);
           it != pins.end() && (it->second.contains(pin) || (sig == Io_sig::clock && it->second.contains("__store_clock_pin")))) {
@@ -4063,7 +4107,16 @@ void Lnast_prp_writer::plan_clock_reset_ports(Lnast_nid stmts_nid, bool is_mod) 
         // Several printed Clocks leave the Pyrope unit no implicit clock, while
         // imported Verilog binds its unnamed registers to the conventional
         // clk/clock (a port typed Clock by its use is always named): name it.
-        if (!verilog || sig != Io_sig::clock || of.size() < 2 || !upass::io_port::verilog_clock_name(e->name)) {
+        // The module introduces a clock of its own (a gate, a `wire x:Clock`): the
+        // input is no longer THE implicit clock (docs 04b counts Clock variables),
+        // so every register that names no pin spells `clock_pin=<input>`.
+        // A net that only mirrors a port (`assign clock = clk_i`) is the port
+        // itself, not a second Clock variable.
+        const bool local_net = std::any_of(nets.begin(), nets.end(), [&](const auto& n) {
+          return !port_names.contains(n) && !port_alias.contains(n);
+        });
+        const bool introduces_clock = sig == Io_sig::clock && of.size() == 1 && (local_net || !clock_gate_store_.empty());
+        if (!introduces_clock && (!verilog || sig != Io_sig::clock || of.size() < 2 || !upass::io_port::verilog_clock_name(e->name))) {
           continue;
         }
       } else {
@@ -4861,11 +4914,16 @@ void Lnast_prp_writer::write_declare() {
     }
   }
 
-  // A `const 'nil'` value is the slang reader's "no reset / no initializer"
-  // sentinel — emit a bare declaration (`reg r:u8`) so tolg gives the flop no
-  // reset pin (sync reset is carried by the body mux instead).  `= nil` is not
-  // a reparsable initializer for an integer reg.
+  // A `const 'nil'` value has two meanings. From a Verilog-origin unit (the
+  // slang reader, lg2lnast) it is the "no reset / no initializer" sentinel:
+  // emit a bare declaration (`reg r:u8`, the raw register) so tolg gives the
+  // flop no reset pin (sync reset is carried by the body mux instead). From
+  // Pyrope it is the source's `reg x:T = nil`, an EMPTY register (3f-fluid
+  // A: a valid bit when `.[valid]` is read), which the bare form would turn
+  // into a raw one on recompile: keep `= nil` there.
   const bool nil_value = has_value && current_ntype() == Lnast_ntype::Lnast_ntype_const && current_text() == "nil";
+  const bool nil_empty_reg = nil_value && !lnast->is_verilog_origin() && (kw == "reg" || kw.starts_with("reg "))
+                             && kw.find("latch") == std::string::npos;
 
   // The Pyrope grammar has no `latch` declaration keyword: spell a latch as
   // `reg x:T:[latch=true]` — prp2lnast converts it back to a mode-"latch"
@@ -4903,10 +4961,25 @@ void Lnast_prp_writer::write_declare() {
     print(":");
     print(type_suffix);
   }
+  // Owner ruling R-C (2026-11-29): a register with no initializer (a value-less
+  // declare, or a Verilog-origin unit's `nil` "no reset" sentinel) is the raw
+  // register, and a bare `reg x:T` is now the error reg-needs-init: spell it
+  // `reg x:T:[reset_pin=false] = 0sb?`. One that names a reset pin but no
+  // value resets to 0 (tolg: a nil initial value is 0), so it is written `= 0`.
+  const bool is_reg_kw   = kw == "reg" || kw.starts_with("reg ");
+  const bool raw_reg     = is_reg_kw && (!has_value || (nil_value && !nil_empty_reg));
+  auto       it          = folded_attrs_.find(std::string(lhs));
+  const bool has_rp      = it != folded_attrs_.end() && it->second.find("reset_pin=") != std::string::npos;
+  const bool rp_named    = has_rp && it->second.find("reset_pin=false") == std::string::npos;
+  // `initial=` beside `reset_pin=false` is a power-on value (tolg): `= nil`
+  // keeps it the only value (`= 0sb?` would be a second, contradicting one).
+  const bool has_initial = it != folded_attrs_.end() && it->second.find("initial=") != std::string::npos;
+  if (raw_reg && !has_rp) {
+    extra_attr = extra_attr.empty() ? std::string{"reset_pin=false"} : extra_attr + ", reset_pin=false";
+  }
   // Fold any collected reg/memory attributes onto the declaration.  With a type
   // the suffix is `:[…]` (single colon after the type); without one it is the
   // `::[…]` prefix form.
-  auto it = folded_attrs_.find(std::string(lhs));
   if (it != folded_attrs_.end() || !extra_attr.empty()) {
     print(type_suffix.empty() ? "::[" : ":[");
     if (it != folded_attrs_.end()) {
@@ -4920,6 +4993,10 @@ void Lnast_prp_writer::write_declare() {
   }
   if (wire_as_const || (kw == "wire" && !has_value)) {
     print(" = nil");  // a forward declaration: the body store is its one bind
+  } else if (raw_reg) {
+    print(has_initial ? " = nil" : rp_named ? " = 0" : " = 0sb?");  // see raw_reg: never the bare (error) form
+  } else if (nil_empty_reg) {
+    print(" = nil");  // an empty register (see nil_value): not the bare raw form
   } else if (has_value && !nil_value) {
     print(" = ");
     if (current_ntype() == Lnast_ntype::Lnast_ntype_tuple_add) {
@@ -5677,6 +5754,7 @@ std::string Lnast_prp_writer::render_type_at(Lnast_nid type_nid) {
     case N::Lnast_ntype_prim_type_string: return "String";
     case N::Lnast_ntype_prim_type_clock : return "Clock";
     case N::Lnast_ntype_prim_type_reset : return "Reset";
+    case N::Lnast_ntype_prim_type_clear : return "Clear";
     case N::Lnast_ntype_prim_type_int   : {
       // prim_type_int( [max], [min] ) — both children optional (absent ⇒ unbounded).
       auto c_max = lnast->get_child(type_nid);

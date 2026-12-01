@@ -227,27 +227,27 @@ struct Color_opts {
   // 0 is INERT, the same contract min_ge/max_ge carry: RAW cones, no walk budget
   // and no merge at all. The shipped policy (30000) lives on the pass.color
   // label so a direct caller or unit test still gets what it asked for.
-  uint64_t max_gate           = 0;
+  uint64_t max_gate        = 0;
   // Soft lower bound in the same predicted-AIG unit. Unlike a node-count
   // floor, this also catches a few wide operators. Zero preserves the old policy.
-  uint64_t min_gate           = 0;
-  bool     boundary_wiring    = false;  // copy constant bit wiring into consuming regions
+  uint64_t min_gate        = 0;
+  bool     boundary_wiring = false;  // copy constant bit wiring into consuming regions
   // cones mode: every cone walks to the register boundary and every pair of
   // overlapping cones merges, whatever max_gate says, so each combinational
   // path lies inside one color (flop-to-flop colors, the synth/domino mapper's
   // contract). max_gate then only bounds the forward merge across registers.
-  bool     flop_to_flop       = false;
+  bool     flop_to_flop    = false;
   // cones mode: max_gate is a SOFT bound. A cone is never cut where a walk's
   // budget ran out, two colors that feed each other are one color, and so are
   // two colors whose boundary sits mid-way on a deep path -- each whatever the
   // union weighs. The size cap then only chooses among the cuts that are left.
-  bool     convex             = false;
+  bool     convex          = false;
   // What "mid-way on a deep path" means, in percent of the def's deepest
   // register-to-register path (predicted levels): the path through the cut is
   // at least deep_path long and each side of the cut at least deep_side.
   // deep_path 0 leaves depth out of it.
-  uint32_t deep_path          = 60;
-  uint32_t deep_side          = 10;
+  uint32_t deep_path       = 60;
+  uint32_t deep_side       = 10;
   // convex: the cuts the depth rule could NOT decide. A cut on a path at least
   // half of deep_path long, with both sides deep, is neither clearly free nor
   // clearly costly; up to join_trials of them (deepest first, one per color)
@@ -259,17 +259,20 @@ struct Color_opts {
     int      color_a = 0, color_b = 0;  // the colors written for them
     uint32_t depth = 0;                 // path through the cut, percent of the deepest path
   };
-  uint32_t                                   join_trials     = 0;
+  uint32_t                                   join_trials = 0;
   std::vector<std::pair<uint32_t, uint32_t>> join;
-  std::vector<Join_candidate>*               join_candidates = nullptr;
+  std::vector<Join_candidate>*               join_candidates    = nullptr;
   // Raw callers keep the base coloring; the CLI enables shared mux/enable groups.
-  bool     ctrl_cones         = false;
+  bool                                       ctrl_cones         = false;
   // Opt-in memory-seeded cones, grown one best-overlap merge per memory/round.
-  bool     memory_color_first = false;
+  bool                                       memory_color_first = false;
+  // Opt-in structural-signature cut isolation: keep unique/divergent cones out
+  // of repeated shared cone groups so near-duplicate blocks hit region_cache.
+  bool                                       isolate_divergence = false;
   // Select/enable logic remains control; optionally let mux data paths merge.
-  bool     mux_in_data        = false;
+  bool                                       mux_in_data        = false;
   // Keep large adders/multipliers/dividers at color boundaries unless disabled.
-  bool     stop_arith         = true;
+  bool                                       stop_arith         = true;
   // The same policy, spelled per operation family, because the three families
   // behave nothing alike under ABC and a design tuning one rarely wants the
   // others moved. `stop_arith` covers Sum/Mult/Div, `stop_cmp` the wide
@@ -277,17 +280,17 @@ struct Color_opts {
   // RUNTIME shifters (SHL/SRA with a non-constant amount -- a barrel). All
   // three are independent of `ctrl_cones`: turning control grouping off must
   // never introduce a boundary that having it on did not have.
-  bool     stop_cmp           = true;
-  bool     stop_shift         = true;
+  bool                                       stop_cmp           = true;
+  bool                                       stop_shift         = true;
   // A nonzero bound further limits control merging; otherwise use max_gate.
-  uint64_t ctrl_max_gate      = 0;
-  uint64_t ctrl_min_gate      = 0;
+  uint64_t                                   ctrl_max_gate      = 0;
+  uint64_t                                   ctrl_min_gate      = 0;
   // cones mode: no emitted color below this many nodes. A smaller control group
   // is left to the data walks; a smaller data color is folded into the data
   // color it overlaps most, even past max_gate (a soft target). 0, the raw API
   // default, keeps every color; the pass.color CLI label `min_color_nodes`
   // defaults to 12.
-  uint32_t min_nodes          = 0;
+  uint32_t                                   min_nodes          = 0;
 
   // cones mode's PHASE-2 forward merge across the register: "", "pair" or
   // "all". Empty (the raw API default, INERT like max_gate) leaves the backward

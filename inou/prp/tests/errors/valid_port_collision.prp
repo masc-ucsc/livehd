@@ -1,0 +1,19 @@
+/*
+:name: valid_port_collision
+:type: error
+:tolg: 1
+:error: crosses the call boundary on the hidden port .a__valid.
+:help: where the hidden valid ports go
+*/
+// 3f-fluid VP: the valid of input `a` crosses the call port on the hidden
+// input `a__valid` (the caller passes a value that may be invalid and the
+// output it reaches is committed by the caller), which clashes with the
+// declared input of that name.
+mod pass1(a:U8, a__valid:Bool) -> (b:U8@[0]) {   // locate_error_here
+  b = if a__valid { a } else { 0 }
+}
+pub mod valid_port_collision(go:Bool, x:U8) -> (o:U8@[0]) {
+  mut w:U8 = nil
+  if go { w = x }
+  o = pass1(w, go)
+}

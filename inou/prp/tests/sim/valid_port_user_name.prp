@@ -1,0 +1,22 @@
+/*
+:name: valid_port_user_name
+:type: simulation
+*/
+// 3f-fluid VP: a declared port spelled like a hidden valid port is data: the
+// simulator ties only the hidden ports tolg mints (it names them), so the value
+// a test drives on `foo__valid` arrives.
+pub mod valid_port_user_name(foo:U8, foo__valid:Bool) -> (o:Bool@[0], d:U8@[0]) {
+  o = foo__valid
+  d = foo
+}
+
+test valid_port_user_name.run {
+  mut dut = valid_port_user_name
+  tick 4 {
+    dut.foo        = 3
+    dut.foo__valid = clock == 2
+    step
+    assert(dut.o == (clock == 2), "the declared input keeps the driven value")
+    assert(dut.d == 3)
+  }
+}

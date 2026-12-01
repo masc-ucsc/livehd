@@ -829,6 +829,12 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
   ofs << j << "\n";
 }
 
+// The host-wide budget's note (who else holds it), as a "; ..." suffix.
+std::string shared_budget_suffix() {
+  const auto note = livehd::cost::host_budget_note();
+  return note.empty() ? std::string{} : "; " + note;
+}
+
 // An allocation failed under the process memory backstop (lhd_main arms
 // RLIMIT_AS at this budget, so a runaway allocation fails instead of taking
 // the host down). By the time this runs the failing frame has unwound and the
@@ -840,8 +846,9 @@ void emit_qor(const std::vector<livehd::abc::Region_qor>& qor, std::string_view 
            livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_memory),
            budget == 0 ? std::string{"the host's memory (no process memory budget could be computed)"}
                        : std::format("the process RAM ceiling of {} MiB (lhd.ram_max_mb, auto = 80% of physical RAM; "
-                                     "also the RLIMIT_AS backstop)",
-                                     budget >> 20))
+                                     "also the RLIMIT_AS backstop){}",
+                                     budget >> 20,
+                                     shared_budget_suffix()))
       .hint(
           "color into smaller regions and map those (`lhd pass color synth --top <top> lg:... --stats` sizes them first), "
           "or synthesize on a host with more memory")

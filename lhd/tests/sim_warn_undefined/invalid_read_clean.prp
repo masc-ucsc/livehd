@@ -1,0 +1,41 @@
+// 3f-fluid C (R2): designs whose commit points are proven valid carry no
+// residual check (invalid_checks:0) and simulate cleanly: the page's
+// `discarded` example (garbage computed, never committed), the block form, and
+// a lambda that opts out with `::[validcheck=false]` (no check even though its
+// invalid read happens on cycle 3).
+pub mod discarded(start:Bool, a:U8) -> (o:U9@[0]) {
+  mut v:U8 = nil
+  if start { v = a }
+  const s = v + 1
+  o = if v.[valid] { s } else { 0 }
+}
+
+pub mod block(start:Bool, a:U8) -> (reg total:U16@[0] = 0) {
+  mut v:U8 = nil
+  if start { v = a }
+  if start { wrap total = total + v }
+}
+
+pub mod optout::[validcheck=false](start:Bool, a:U8) -> (reg total:U16@[0] = 0) {
+  mut v:U8 = nil
+  if start { v = a }
+  wrap total = total + v
+}
+
+test invalid_read_clean.all {
+  mut d = discarded
+  mut b = block
+  mut x = optout
+  tick 6 {
+    b.reset = clock == 0
+    x.reset = clock == 0
+    d.start = clock != 3
+    b.start = clock != 3
+    x.start = clock != 3
+    d.a     = 2
+    b.a     = 2
+    x.a     = 2
+    step
+    assert(d.o == (if clock == 3 { 0 } else { 3 }), "discarded output")
+  }
+}

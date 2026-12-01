@@ -1,0 +1,16 @@
+/*
+:name: fluid_stage_mod_wider
+:type: error
+:error: may not fit its declared range \[0, 255\]
+*/
+// 3f-fluid FM review: a typed fluid stage in a `mod` never narrows the value it
+// stores: a U16 `fluid mut` into a U8 stage is a bitwidth-overflow at the
+// stage, as in a fluid body (and as `mut t:U8 = a16`).
+pub mod fluid_stage_mod_wider(have:Bool, busy:Bool, d:U16) -> (o:U8@[0], v:Bool@[0]) {
+  fluid mut a:U16 = nil
+  if have { a = d }
+  fluid stage[1] t:U8 = a   // locate_error_here
+  t.[retry] = busy
+  o = if t.[valid] { t } else { 0 }
+  v = t.[valid]
+}

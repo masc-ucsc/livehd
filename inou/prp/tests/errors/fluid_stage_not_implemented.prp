@@ -1,0 +1,13 @@
+/*
+:name: fluid_stage_not_implemented
+:type: error
+:error: fluid storage is .fluid stage\[N\]. inside a .mod. or a .fluid. lambda
+*/
+// 3f-fluid subtask K, F, FM: `fluid stage[1] t = a` used to drop the `fluid`
+// prefix and build a plain stage register. Subtask F lowers it inside a
+// `fluid` body and FM in a `mod` or a raw fluid block; a `pipe` (or a
+// `comb`) holds no fluid storage, so it is still rejected there.
+pub pipe[1] fluid_stage_not_implemented(a:U8) -> (o:U8) {
+  fluid stage[1] t = a  // locate_error_here
+  o = t
+}

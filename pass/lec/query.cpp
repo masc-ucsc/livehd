@@ -64,6 +64,121 @@ namespace {
 // and an attempt that outgrows memory is caught and reported (TIMEOUT-memory)
 // -- see out_of_memory_detail and child_death_cause.
 
+// The level at which a top input asserts the resets it reaches, read from the
+// reset logic itself: bit 0 set = it asserts a reset when HIGH, bit 1 set = when
+// LOW. The walk starts at every top-level Flop `reset_pin` (asserted high, or
+// low under `negreset`) and Memory `reset` (always asserted high: tolg puts a
+// NOT in front of an active-low one) and goes back through the operators whose
+// effect on the asserted level does not depend on the other operands: NOT and
+// an equality with zero invert it; AND, OR, a reduce-OR, a bit select
+// (Get_mask, a constant SRA, Sext) and a mux's data arms keep it. A reset whose
+// logic holds anything else (a mux select, XOR, a compare, state, an
+// instance, or more than kResetConeBudget cells) says nothing about any input.
+//
+// Only used to correct the name heuristic below. Without it a bit-selected or
+// derived reset gets the polarity its NAME suggests: `negedge rst_v[1]` and
+// `wire rst_n = scan ? 1 : rst_a` both read as active-high (`rst_v`, `rst_a`),
+// so the prologue drove the reset's INACTIVE level and the checked window held
+// it asserted, where every write is blocked.
+static absl::flat_hash_map<std::string, uint8_t> reset_input_polarity(std::initializer_list<hhds::Graph*> designs) {
+  constexpr int                             kResetConeBudget = 64;
+  absl::flat_hash_map<std::string, uint8_t> pol;
+  for (auto* g : designs) {
+    for (auto node : g->body().nodes(hhds::Node_order::forward)) {
+      const auto op = gu::type_op_of(node);
+      if (op != Ntype_op::Flop && op != Ntype_op::Memory) {
+        continue;
+      }
+      const auto rst = gu::get_driver_of_sink_name(node, op == Ntype_op::Memory ? "reset" : "reset_pin");
+      if (rst.is_invalid() || rst.is_const()) {
+        continue;
+      }
+      bool low = false;
+      if (op == Ntype_op::Flop) {
+        if (auto neg = gu::get_driver_of_sink_name(node, "negreset"); !neg.is_invalid()) {
+          if (!neg.is_const()) {
+            continue;
+          }
+          low = !neg.is_known_false();
+        }
+      }
+      absl::flat_hash_map<std::string, uint8_t>     found;
+      std::vector<std::pair<hhds::Pin_class, bool>> todo{
+          {rst, low}
+      };
+      bool ok     = true;
+      int  budget = kResetConeBudget;
+      while (ok && !todo.empty()) {
+        const auto [pin, inv] = todo.back();
+        todo.pop_back();
+        if (pin.is_const()) {
+          continue;
+        }
+        if (--budget < 0) {
+          ok = false;
+          break;
+        }
+        if (gu::is_graph_input_pin(pin)) {
+          found[std::string(gu::pin_name_of(pin))] |= inv ? uint8_t{2} : uint8_t{1};
+          continue;
+        }
+        const auto drv      = pin.get_master_node();
+        const auto operands = gu::inp_sink_drivers(drv);
+        switch (gu::type_op_of(drv)) {
+          case Ntype_op::Not:
+          case Ntype_op::And:
+          case Ntype_op::Or:
+          case Ntype_op::Ror:
+            for (const auto& o : operands) {
+              todo.emplace_back(o.driver, gu::type_op_of(drv) == Ntype_op::Not ? !inv : inv);
+            }
+            break;
+          case Ntype_op::Get_mask:
+          case Ntype_op::Sext:
+          case Ntype_op::SRA:
+            // The value is operand 0; the bit positions must be constants.
+            for (const auto& o : operands) {
+              if (o.get_port_id() == 0) {
+                todo.emplace_back(o.driver, inv);
+              } else if (!o.driver.is_const()) {
+                ok = false;
+              }
+            }
+            break;
+          case Ntype_op::EQ:
+            if (operands.size() == 2 && operands[0].driver.is_const() != operands[1].driver.is_const()) {
+              const auto& k = operands[0].driver.is_const() ? operands[0] : operands[1];
+              const auto& v = operands[0].driver.is_const() ? operands[1] : operands[0];
+              if (k.driver.is_known_false()) {
+                todo.emplace_back(v.driver, !inv);
+                break;
+              }
+            }
+            ok = false;
+            break;
+          case Ntype_op::Mux:
+            for (const auto& o : operands) {
+              if (o.get_port_id() != 0) {
+                todo.emplace_back(o.driver, inv);
+              } else if (!o.driver.is_const()) {
+                ok = false;  // the select picks which arm: its polarity is not fixed
+              }
+            }
+            break;
+          default: ok = false; break;
+        }
+      }
+      if (!ok) {
+        continue;
+      }
+      for (const auto& [name, bits] : found) {
+        pol[name] |= bits;
+      }
+    }
+  }
+  return pol;
+}
+
 // Explicit reset inputs override structural detection on every design. Only a
 // reset driven by the selected graph's own input can be controlled by the harness.
 static Io_name_map<bool> detect_resets(const Lec_options& opts, const auto& ins, std::initializer_list<hhds::Graph*> designs) {
@@ -71,6 +186,17 @@ static Io_name_map<bool> detect_resets(const Lec_options& opts, const auto& ins,
   if (opts.phase != "just_reset" && opts.phase != "after_reset") {
     return reset_negset;
   }
+  // A polarity guessed from a name gives way to the one the reset logic states
+  // (reset_input_polarity), when every reset the input reaches agrees on it.
+  std::optional<absl::flat_hash_map<std::string, uint8_t>> structural;
+  auto                                                     correct_by_structure = [&](std::string_view name, bool& low) {
+    if (!structural) {
+      structural = reset_input_polarity(designs);
+    }
+    if (auto it = structural->find(name); it != structural->end() && (it->second == 1 || it->second == 2)) {
+      low = it->second == 2;
+    }
+  };
   if (!opts.reset.empty()) {
     std::vector<std::string> tokens;
     str_tools::append_csv_names(tokens, opts.reset);
@@ -80,6 +206,7 @@ static Io_name_map<bool> detect_resets(const Lec_options& opts, const auto& ins,
       bool       low   = false;
       if (colon == std::string::npos) {
         (void)str_tools::reset_name_polarity(name, low);
+        correct_by_structure(name, low);
       } else {
         const auto polarity = tok.substr(colon + 1);
         low                 = polarity == "lo" || polarity == "low" || polarity == "n" || polarity == "0";
@@ -113,6 +240,7 @@ static Io_name_map<bool> detect_resets(const Lec_options& opts, const auto& ins,
   for (const auto& [name, info] : ins) {
     bool low = false;
     if (!reset_negset.contains(name) && str_tools::reset_name_polarity(name, low)) {
+      correct_by_structure(name, low);
       reset_negset[name] = low;
     }
   }
@@ -229,9 +357,11 @@ std::string cvc5_undecided_detail(const cvc5::Result& r, int timeout_s) {
 // An in-process std::bad_alloc caught at a query entry point (the encoder or a
 // solver outgrew the memory backstop). Classifies TIMEOUT-memory.
 std::string out_of_memory_detail(std::string_view where, std::string_view what) {
-  return std::format("out of memory in {} ({}): the memory backstop (RLIMIT_AS) denied an allocation; the run is TIMEOUT-memory",
+  const auto shared = livehd::cost::host_budget_note();  // the budget is host-wide: name who else holds it
+  return std::format("out of memory in {} ({}): the memory backstop (RLIMIT_AS) denied an allocation{}; the run is TIMEOUT-memory",
                      where,
-                     what);
+                     what,
+                     shared.empty() ? std::string{} : " (" + shared + ")");
 }
 
 // Join a (sorted) token list, capping the count so a 1000-flop bank doesn't bury
@@ -5439,6 +5569,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       denc.set_collapse_defs(collapse_ptr);
       denc.set_ignore_memory(&opts.ignore_memory);
       denc.set_unobserved_outputs(&opts.unobserved_outputs);
+      denc.set_valid_outputs(&opts.valid_outputs);
       denc.set_state_boxes(state_boxes_ptr);
       denc.set_comb_boxes(comb_boxes_ptr);
       denc.set_force_multi_clock(force_multi_clock);
@@ -5543,6 +5674,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     enc.set_collapse_defs(collapse_ptr);
     enc.set_ignore_memory(&opts.ignore_memory);
     enc.set_unobserved_outputs(&opts.unobserved_outputs);
+    enc.set_valid_outputs(&opts.valid_outputs);
     enc.set_state_boxes(state_boxes_ptr);
     enc.set_comb_boxes(comb_boxes_ptr);
     enc.set_force_multi_clock(force_multi_clock);
@@ -5755,6 +5887,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // a reset pin. See `adopt_flops` below.
     absl::flat_hash_set<std::string>  ref_uninit_flops;
     absl::flat_hash_set<std::string>  impl_reset_pin_flops;
+    // The constant `initial` of each implementation flop that HAS a reset pin
+    // (first wins, like `init`). Not a power-on value by itself (see
+    // power_init); the memory power-on rule below reads it for the flop that
+    // holds a memory's storage.
+    Io_name_map<Val>                  impl_reset_flop_init;
     {
       Io_name_map<int>                 fw;
       Io_name_map<bool>                fsgn;  // sign of the NARROWEST decl (the value semantics of the shared init)
@@ -5843,6 +5980,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           if (nop == Ntype_op::Flop && !has_reset_pin && !power_init[side_ix].count(key)) {
             if (auto iv = flop_initial(tm, node, w, opts.gold_x != "zero")) {
               power_init[side_ix][key] = *iv;
+            }
+          }
+          if (nop == Ntype_op::Flop && has_reset_pin && side_ix == 1 && !impl_reset_flop_init.contains(key)) {
+            if (auto iv = flop_initial(tm, node, w, opts.gold_x != "zero")) {
+              impl_reset_flop_init[key] = *iv;
             }
           }
           if (nop == Ntype_op::Flop && has_reset_pin) {
@@ -6223,6 +6365,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     Io_name_map<cvc5::Term> impl_mem = ref_mem;
     Io_name_map<Mem_x_state> ref_mem_x;
     std::set<std::string>    bridged_mem_keys;
+    // Reference memory key -> the implementation flop that try_bridge tied it
+    // to, when that flop is cgen's inline storage OF THIS memory (its name
+    // decodes to the memory's name): `reg [N-1:0][W-1:0] __lhdmem_h<hex>_e_data`
+    // reads back as one flat flop.
+    Io_name_map<std::string> ref_mem_storage_flop;
 
     // ── Memory <-> single-wide-flop init bridge ───────────────────────────────
     // A behavioral memory (one SMT array) on one design can appear on the OTHER
@@ -6298,7 +6445,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       auto try_bridge = [&](const Io_name_map<Mem_cut>& mem_side,
                             const Io_name_map<Mem_cut>& other_mem_side,
                             const Io_name_map<int>&     mem_side_flops,
-                            const Io_name_map<int>&     other_side_flops) {
+                            const Io_name_map<int>&     other_side_flops,
+                            Io_name_map<std::string>*   storage_flop) {
         for (const auto& [mkey, mc] : mem_side) {
           const Mem_sig& sig = mc.sig;
           if (other_mem_side.count(mkey)) {
@@ -6337,10 +6485,14 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           ref_mem[mkey]  = arr;
           impl_mem[mkey] = arr;
           bridged_mem_keys.insert(mkey);
+          if (storage_flop != nullptr && !mc.name.empty()
+              && decode_cgen_memory_correspondence(cand) == memory_correspondence_name(mc.name)) {
+            (*storage_flop)[mkey] = cand;
+          }
         }
       };
-      try_bridge(ref_mem_keys, impl_mem_keys, ref_flop_w, impl_flop_w);  // ref memory <-> impl wide flop
-      try_bridge(impl_mem_keys, ref_mem_keys, impl_flop_w, ref_flop_w);  // impl memory <-> ref wide flop
+      try_bridge(ref_mem_keys, impl_mem_keys, ref_flop_w, impl_flop_w, &ref_mem_storage_flop);  // ref memory <-> impl wide flop
+      try_bridge(impl_mem_keys, ref_mem_keys, impl_flop_w, ref_flop_w, nullptr);                // impl memory <-> ref wide flop
 
       // ── Memory <-> storage-flop bank init bridge ────────────────────────
       // The pass.abc memory=true shape (find_mem_entry_bank): the other design
@@ -6538,6 +6690,21 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       } else if (ri != ref_mem_init.end() && rs != ref_mem.end() && rg != ref_mem_sig.end()) {
         // The implementation's array stays the free (shared) one: see above.
         rs->second = apply_memory_init(rs->second, rg->second, ri->second);
+        // ...unless the implementation holds this memory as cgen's inline
+        // storage flop. A memory's initializer is its reset value AND its
+        // power-on contents, and cgen spells both (`initial` block + reset
+        // arm), but the re-read flop keeps them as one `initial` beside its
+        // reset pin, which the flop rule above reads as a reset value only.
+        // That flop gets the memory rule: its `initial` is its power-on
+        // contents, so the two sides start from their own stated contents
+        // (equal or not) rather than initialized against free.
+        if (auto sf = ref_mem_storage_flop.find(key); sf != ref_mem_storage_flop.end()) {
+          auto fi = impl_reset_flop_init.find(sf->second);
+          auto fs = impl_state.find(sf->second);
+          if (fi != impl_reset_flop_init.end() && fs != impl_state.end() && fi->second.width == fs->second.width) {
+            fs->second = fi->second;
+          }
+        }
       } else if (ii != impl_mem_init.end() && is != impl_mem.end() && ig != impl_mem_sig.end()) {
         // Do not apply the tie to ROMs: their contents can arrive through a
         // different encoding channel, and a one-sided ROM init must remain
@@ -8768,6 +8935,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     penc.set_collapse_defs(collapse_ptr);
     penc.set_ignore_memory(&opts.ignore_memory);
     penc.set_unobserved_outputs(&opts.unobserved_outputs);
+    penc.set_valid_outputs(&opts.valid_outputs);
     penc.set_state_boxes(state_boxes_ptr);
     penc.set_comb_boxes(comb_boxes_ptr);
     penc.set_force_multi_clock(force_multi_clock);
@@ -9278,6 +9446,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   enc.set_collapse_defs(collapse_ptr);
   enc.set_ignore_memory(&opts.ignore_memory);
   enc.set_unobserved_outputs(&opts.unobserved_outputs);
+  enc.set_valid_outputs(&opts.valid_outputs);
   enc.set_state_boxes(state_boxes_ptr);
   enc.set_comb_boxes(comb_boxes_ptr);
   enc.set_force_multi_clock(force_multi_clock);
@@ -9316,6 +9485,80 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     ind_shared[0]  = &window_side_shared[0];
     ind_shared[1]  = &window_side_shared[1];
     res.detail    += window_note();
+  }
+  // ── Valid-qualified fluid-flop payloads (formal.lec.valid_qualified) ─────
+  // A fluid flop (graph/fflop.hpp, expanded to fflop.v's four flops) holds a
+  // payload that is don't-care while its valid is clear, and two correct
+  // implementations legitimately load different garbage there. Full equality
+  // of such a payload cut is then not inductive. Relate it only under its
+  // (exactly paired, 1-bit) valid cut instead: the implementation's current
+  // payload is seeded `v ? s : fresh` over the shared symbols, so the
+  // hypothesis is `v -> q_ref == q_impl`, and the step compares the payload's
+  // next state only where the reference's next valid is set (the valid's own
+  // next state is compared exactly). Soundness does not depend on the guess:
+  // the relation is weaker than full equality (initially true whenever full
+  // equality is), it is re-proven every step, and every output obligation is
+  // unchanged, so a payload an output reads while invalid still refutes the
+  // step. Only this single-step arm qualifies; the phase-composed step above
+  // keeps full cuts.
+  absl::flat_hash_map<std::string, std::string> vq_valid_of;     // payload cut key -> its valid cut key
+  absl::flat_hash_set<std::string>              vq_guards;       // the valid cut keys used as guards
+  std::vector<cvc5::Term>                       vq_guard_terms;  // their shared current-state symbols (case-split below)
+  Io_name_map<Val>                              vq_side_shared;
+  if (opts.valid_qualified && opts.assumptions == nullptr) {
+    // (payload suffix, valid suffix) in the canonical ('.' -> '_') key: fflop.v
+    // names (the Fflop expansion) and the Pyrope ___fflop_* mod's main entry.
+    static constexpr std::pair<std::string_view, std::string_view> kRoles[] = {
+        {      "_q", "_priv_qValidla2"},
+        {"_shadowq",    "_shadowValid"},
+        {     "_qr",         "_qValid"}
+    };
+    for (const auto& [key, w] : ind_side[0]) {
+      // A windowed key qualifies too: the guard wraps whichever seed the
+      // implementation gets (the wide symbol or its window).
+      if (!ind_side[1].contains(key) || ind_bitblast.contains(key)) {
+        continue;
+      }
+      std::string vkey;
+      for (const auto& [ps, vs] : kRoles) {
+        if (key.size() > ps.size() && std::string_view(key).ends_with(ps)) {
+          std::string cand = key.substr(0, key.size() - ps.size()) + std::string(vs);
+          if (ind_side[0].contains(cand) && ind_side[1].contains(cand)) {
+            vkey = std::move(cand);
+            break;
+          }
+        }
+      }
+      if (vkey.empty() || ind_side[0].at(vkey) != 1 || ind_side[1].at(vkey) != 1 || ind_bitblast.contains(vkey)) {
+        continue;
+      }
+      const auto sit = ind_shared[1]->find(key);
+      const auto vit = ind_shared[1]->find(vkey);
+      if (sit == ind_shared[1]->end() || vit == ind_shared[1]->end() || sit->second.term.isNull() || vit->second.term.isNull()
+          || vit->second.width != 1 || !sit->second.x_mask.isNull()) {
+        continue;
+      }
+      vq_valid_of.emplace(key, vkey);
+    }
+    if (!vq_valid_of.empty()) {
+      vq_side_shared = *ind_shared[1];
+      std::vector<std::string> names;
+      for (const auto& [key, vkey] : vq_valid_of) {
+        const Val& s        = ind_shared[1]->at(key);
+        const Val& v        = ind_shared[1]->at(vkey);
+        cvc5::Term on       = tm.mkTerm(cvc5::Kind::EQUAL, {v.term, tm.mkBitVector(1, 1)});
+        cvc5::Term fr       = tm.mkConst(tm.mkBitVectorSort(static_cast<uint32_t>(s.width)), std::string("\x01vq:") + key + ":i");
+        vq_side_shared[key] = Val{tm.mkTerm(cvc5::Kind::ITE, {on, s.term, fr}), s.width, s.is_signed};
+        if (vq_guards.insert(vkey).second && v.term.getKind() == cvc5::Kind::CONSTANT) {
+          vq_guard_terms.push_back(v.term);
+        }
+        names.push_back(display_name(key));
+      }
+      ind_shared[1] = &vq_side_shared;
+      std::sort(names.begin(), names.end());
+      res.detail += "; valid-qualified state: " + std::to_string(vq_valid_of.size())
+                    + " fluid-flop payload cut(s) related only where their valid is set {" + join_capped(names) + "}";
+    }
   }
   Encoded re = enc.encode(ref, ind_shared[0], "", &shared_mems);
   enc.set_x_dontcare(false);
@@ -9704,7 +9947,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     const std::string          nxt_pfx("\x01nxt:");
     for (const auto& [key, w] : ind_side[0]) {
       if (!ind_side[1].contains(key) || ind_bitblast.contains(key) || ind_tied_state.contains("nxt:" + display_name(key))
-          || merge_partners.contains(key)) {
+          || merge_partners.contains(key) || vq_guards.contains(key) || vq_valid_of.contains(key)) {
         continue;
       }
       const auto sit = shared.find(key);
@@ -10016,6 +10259,26 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
     }
     cvc5::Term diff = tm.mkTerm(cvc5::Kind::DISTINCT, {rfit, ifit});
+    // A valid-qualified payload cut (see above) differs only where a next
+    // valid is set (either side's, so a reference X valid the implementation
+    // resolves to 1 still compares); the valid is compared exactly on its own.
+    if (!vq_valid_of.empty() && name.starts_with("\x01nxt:")) {
+      if (auto vq = vq_valid_of.find(std::string_view(name).substr(5)); vq != vq_valid_of.end()) {
+        const std::string vnk = std::string("\x01nxt:") + vq->second;
+        auto              rvn = re.outputs.find(vnk);
+        auto              ivn = ie.outputs.find(vnk);
+        if (rvn != re.outputs.end() && ivn != ie.outputs.end()) {
+          const cvc5::Term one = tm.mkBitVector(1, 1);
+          cvc5::Term       von = tm.mkTerm(cvc5::Kind::OR,
+                                           {tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, rvn->second, 1), one}),
+                                            tm.mkTerm(cvc5::Kind::EQUAL, {fit_to(tm, ivn->second, 1), one})});
+          if (cvc5::Term u = fit_x_mask_to(tm, rvn->second, 1); !u.isNull()) {
+            von = tm.mkTerm(cvc5::Kind::OR, {von, tm.mkTerm(cvc5::Kind::EQUAL, {u, one})});
+          }
+          diff = tm.mkTerm(cvc5::Kind::AND, {von, diff});
+        }
+      }
+    }
     bad             = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
     ind_diffs.push_back({display_name(name), diff});
   }
@@ -10047,6 +10310,84 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     bad             = bad.isNull() ? diff : tm.mkTerm(cvc5::Kind::OR, {bad, diff});
     ind_diffs.push_back({display_name(b->base), diff});
   }
+  // ── Valid case split (formal.lec.valid_qualified) ─────────────────────────
+  // A qualified payload is read through `v ? s : fresh` on the implementation
+  // side only, so a datapath cone downstream of it is no longer the same term
+  // on both sides (a mux sits at its leaves), and proving two multiplier
+  // networks equal UNDER a free `v` is a hard SAT problem even when the two
+  // sides compute the very same products. Split each obligation on the guard
+  // valids in its support: it is UNSAT iff every cofactor is (each guard is a
+  // free symbol), and in a cofactor the muxes fold away, so a cone both sides
+  // compute alike hash-conses to one term and simplifies to `false`. Only
+  // obligations with at most kVqSplit guards in their support are split
+  // (2^kVqSplit cofactors); the others stay whole.
+  if (!vq_guard_terms.empty() && !ind_diffs.empty()) {
+    constexpr size_t                                kVqSplit = 6;
+    const absl::flat_hash_set<cvc5::Term>           guard_set(vq_guard_terms.begin(), vq_guard_terms.end());
+    std::vector<std::pair<std::string, cvc5::Term>> split;
+    int                                             n_split = 0, n_cof = 0, n_folded = 0;
+    for (const auto& [dn, dt] : ind_diffs) {
+      std::vector<cvc5::Term>         support;
+      absl::flat_hash_set<cvc5::Term> seen;
+      std::vector<cvc5::Term>         st{dt};
+      while (!st.empty() && support.size() <= kVqSplit) {
+        auto t = st.back();
+        st.pop_back();
+        if (!seen.insert(t).second) {
+          continue;
+        }
+        if (t.getKind() == cvc5::Kind::CONSTANT) {
+          if (guard_set.contains(t)) {
+            support.push_back(t);
+          }
+          continue;
+        }
+        for (size_t i = 0; i < t.getNumChildren(); ++i) {
+          st.push_back(t[i]);
+        }
+      }
+      if (support.empty() || support.size() > kVqSplit) {
+        split.emplace_back(dn, dt);
+        continue;
+      }
+      ++n_split;
+      const cvc5::Term zero = tm.mkBitVector(1, 0);
+      const cvc5::Term one  = tm.mkBitVector(1, 1);
+      bool             kept = false;
+      for (uint32_t m = 0; m < (1u << support.size()); ++m) {
+        std::vector<cvc5::Term> vals;
+        vals.reserve(support.size());
+        for (size_t i = 0; i < support.size(); ++i) {
+          vals.push_back(((m >> i) & 1u) != 0 ? one : zero);
+        }
+        const cvc5::Term cof = solver.simplify(dt.substitute(support, vals));
+        ++n_cof;
+        if (cof.isBooleanValue() && !cof.getBooleanValue()) {
+          ++n_folded;
+          continue;  // both sides are the same term in this case
+        }
+        std::string label = dn + "@v";
+        for (size_t i = 0; i < support.size(); ++i) {
+          label += ((m >> i) & 1u) != 0 ? '1' : '0';
+        }
+        split.emplace_back(std::move(label), cof);
+        kept = true;
+      }
+      if (!kept) {
+        split.emplace_back(dn, tm.mkFalse());  // every case folded: still one (trivial) compare point
+      }
+    }
+    if (n_split > 0) {
+      ind_diffs = std::move(split);
+      bad       = cvc5::Term{};
+      for (const auto& [dn, dt] : ind_diffs) {
+        bad = bad.isNull() ? dt : tm.mkTerm(cvc5::Kind::OR, {bad, dt});
+      }
+      res.detail
+          += std::format("; valid case split: {} obligation(s) into {} cofactor(s), {} folded to equal", n_split, n_cof, n_folded);
+    }
+  }
+
   // Memory next-state contents: corresponding memories must hold equal contents
   // after the step (DISTINCT over array sort). A memory present on only one side
   // is an unmatched cut — unless it was paired with a flop bank above.
@@ -11980,6 +12321,22 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       solver.push();
       solver.assertFormula(dt);
       cvc5::Result dr = solve_check();
+      if (dr.isSat() && livehd::debug::env<"LHD_LEC_DECOMP_LOG">() != nullptr) {
+        // The two compared values of a differing cut (a valid-qualified cut
+        // wraps its DISTINCT in an AND with the guard).
+        cvc5::Term d = dt;
+        if (d.getKind() == cvc5::Kind::AND && d.getNumChildren() == 2) {
+          d = d[1];
+        }
+        if (d.getKind() == cvc5::Kind::DISTINCT && d.getNumChildren() == 2) {
+          std::fprintf(stderr,
+                       "[LEC_CUT] %s ref=%s\n[LEC_CUT] %s imp=%s\n",
+                       dn.c_str(),
+                       solver.getValue(d[0]).toString().c_str(),
+                       dn.c_str(),
+                       solver.getValue(d[1]).toString().c_str());
+        }
+      }
       solver.pop();
       const auto cut_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - cut_t0).count();
       if (dr.isUnsat()) {
@@ -12945,7 +13302,43 @@ Query_result prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options&
         return result;
       }
     }
-    return prove_equal_unchecked(ref, impl, opts, sub_lib);
+    Query_result first = prove_equal_unchecked(ref, impl, opts, sub_lib);
+    // formal.lec.valid_qualified (default on) relates a fluid-flop payload only
+    // under its valid. That relation is weaker than full equality, so it proves
+    // designs whose empty flops hold different garbage, but it loses a proof where
+    // an output reads a payload while invalid and full equality was inductive
+    // (lhd/tests/lhd_fflop_test: Verilog fflop.v vs the Pyrope fluid stages).
+    // When the qualification was applied and the result is not an unbounded proof
+    // (and not a refutation: BMC never qualifies state), re-solve once with full
+    // equality and keep the better verdict, so the option only adds proofs.
+    const bool qualified = opts.valid_qualified && first.detail.find("valid-qualified state:") != std::string::npos;
+    const bool full      = first.verdict == Verdict::Proven && !first.bounded;
+    const bool expired   = opts._deadline != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= opts._deadline;
+    if (qualified && !full && first.verdict != Verdict::Refuted && !first.unsupported && !first.nothing_compared && !expired
+        && !is_sampled(opts.effort)) {
+      Lec_options strict     = opts;
+      strict.valid_qualified = false;
+      Query_result second    = prove_equal_unchecked(ref, impl, strict, sub_lib);
+      const auto   rank      = [](const Query_result& r) {
+        if (r.verdict == Verdict::Refuted) {
+          return 3;
+        }
+        if (r.verdict == Verdict::Proven) {
+          return r.bounded ? 1 : 2;
+        }
+        return 0;
+      };
+      if (rank(second) > rank(first)) {
+        second.detail = "full payload equality (the valid-qualified relation was not inductive): " + second.detail;
+        second.cvc5 += first.cvc5;
+        second.solve_ms += first.solve_ms;
+        return second;
+      }
+      first.detail += "; full payload equality was not better";
+      first.cvc5 += second.cvc5;
+      first.solve_ms += second.solve_ms;
+    }
+    return first;
   } catch (const std::bad_alloc& e) {
     // The encoder or a solver outgrew the memory backstop: TIMEOUT-memory.
     Query_result result;

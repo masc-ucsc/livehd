@@ -53,7 +53,7 @@ ck "testbench has a test block" 'grep -q "^test simfail_dut" "$W1/simfail_dut.pr
 ck "testbench exposes impl out" 'grep -q "impl_value" "$W1/simfail_dut.prp"'
 ck "testbench exposes ref out"  'grep -q "ref_value" "$W1/simfail_dut.prp"'
 ck "testbench drives the seq"   'grep -q "const _drv_en = \[" "$W1/simfail_dut.prp"'
-ck "testbench drives reset"     'grep -Fq "_lec_dut.\`reset\`" "$W1/simfail_dut.prp"'
+ck "testbench drives reset"     'grep -Fq "_lec_dut.reset" "$W1/simfail_dut.prp"'
 
 # ---- F7: source-mapped root cut + machine-readable simfail_dut.json ------------
 # The first diverging STATE cut (the flop the diverging output inherits) is named
@@ -184,7 +184,7 @@ ck "import: testbench sim-valid" '[ -f "$SP/sim/drv.tb.o" ]'
 # drives it with a comparison, and casts at the binding of a side that declares
 # the same port as an integer.
 ck "import: bool port stays bool"  'grep -q "__simfail_dut_pair(en:Bool)" "$WP/simfail_dut.prp"'
-ck "import: bool port driven"      'grep -q "_lec_dut.en = _drv_en\[\`clock\`\] != 0" "$WP/simfail_dut.prp"'
+ck "import: bool port driven"      'grep -q "_lec_dut.en = _drv_en\[clock\] != 0" "$WP/simfail_dut.prp"'
 sed 's/en:Bool/en:U1/; s/if en {/if en != 0 {/' "$WORK/pref.prp" > "$WORK/pkref.prp"
 WK="$WORK/wk"
 $LHD lec --set formal.effort=proof --impl "$WORK/pimpl.prp" --ref "$WORK/pkref.prp" --workdir "$WK" --set formal.simfail_run=false >/dev/null 2>&1
@@ -198,7 +198,7 @@ WKR="$WORK/wkr"
 $LHD lec --set formal.effort=proof --impl "$WORK/pkref.prp" --ref "$WORK/pimpl.prp" --workdir "$WKR" --set formal.simfail_run=false >/dev/null 2>&1
 ck "kinds: u1 wrapper port"        'grep -q "__simfail_dut_pair(en:U1)" "$WKR/simfail_dut.prp"'
 ck "kinds: bool side gets a cast"  'grep -q "refmod(en = Bool(en))" "$WKR/simfail_dut.prp"'
-ck "kinds: u1 port driven as int"  'grep -Eq "_lec_dut.en = _drv_en\[\`clock\`\]$" "$WKR/simfail_dut.prp"'
+ck "kinds: u1 port driven as int"  'grep -Eq "_lec_dut.en = _drv_en\[clock\]$" "$WKR/simfail_dut.prp"'
 SKR="$WORK/skr"
 $LHD sim "$WORK/pkref.prp" "$WORK/pimpl.prp" "$WKR/simfail_dut.prp" --setup-only --set sim.vcd=true --workdir "$SKR" >/dev/null 2>&1
 ck "kinds: reverse testbench sim-valid" '[ -f "$SKR/sim/drv.tb.o" ]'
@@ -242,15 +242,15 @@ ck "comb: testbench sim-valid"  '[ -f "$SQ/sim/drv.tb.o" ]'
 # ("interface note: ... (no fanout: ignored)"), while one that drives logic is a
 # REFUTED-interface (exit 7, no counterexample and so no witness to replay). ----
 cat > "$WORK/simpl.prp" <<'EOF'
-pub mod dut(`clock`:Clock, `reset`:Reset, io:(valid:U1, bits:(x:U4, y:U3, only_impl:U2))) -> (o:U8@[]) {
-  reg cnt:U8:[reset_pin=`reset`] = 0
+pub mod dut(clock:Clock, reset:Reset, io:(valid:U1, bits:(x:U4, y:U3, only_impl:U2))) -> (o:U8@[]) {
+  reg cnt:U8:[reset_pin=reset] = 0
   o = cnt
   if io.valid != 0 { cnt = (cnt + io.bits.x + io.bits.y)#[0..=7] }
 }
 EOF
 cat > "$WORK/sref.prp" <<'EOF'
-pub mod dut(`clock`:Clock, `reset`:Reset, io:(valid:U1, bits:(x:U4, y:U3))) -> (o:U8@[]) {
-  reg cnt:U8:[reset_pin=`reset`] = 0
+pub mod dut(clock:Clock, reset:Reset, io:(valid:U1, bits:(x:U4, y:U3))) -> (o:U8@[]) {
+  reg cnt:U8:[reset_pin=reset] = 0
   o = cnt
   if io.valid != 0 { cnt = (cnt + io.bits.x + io.bits.y + 1)#[0..=7] }
 }
@@ -262,7 +262,7 @@ ck "struct: leaves are flat ports" 'grep -q "io__bits__x:U4" "$WS/simfail_dut.pr
 ck "struct: actuals are per-leaf"  'grep -q "io.bits.x = io__bits__x" "$WS/simfail_dut.prp"'
 ck "struct: impl-only leaf on impl" 'grep -q "implmod(.*io.bits.only_impl = io__bits__only_impl" "$WS/simfail_dut.prp"'
 ck "struct: impl-only leaf NOT on ref" '! grep -q "refmod(.*only_impl" "$WS/simfail_dut.prp"'
-ck "struct: drives each leaf"      'grep -q "_lec_dut.io__bits__y = _drv_io__bits__y\[\`clock\`\]" "$WS/simfail_dut.prp"'
+ck "struct: drives each leaf"      'grep -q "_lec_dut.io__bits__y = _drv_io__bits__y\[clock\]" "$WS/simfail_dut.prp"'
 SS="$WORK/ss"
 $LHD sim "$WORK/simpl.prp" "$WORK/sref.prp" "$WS/simfail_dut.prp" --setup-only --set sim.vcd=true --workdir "$SS" >/dev/null 2>&1
 ck "struct: testbench sim-valid"   '[ -f "$SS/sim/drv.tb.o" ]'

@@ -1,0 +1,23 @@
+/*
+:name: cond_call_late_valid
+:type: error
+:tolg: 1
+:error: mixes values at different cycles .*path condition of the call lands after its arguments
+*/
+// 3f-fluid B (R1): a call's path condition may be computed EARLIER than its
+// arguments (the token pass delays it to them) but never later: `c` lands at
+// cycle 2 while the argument `a` is a cycle-0 value, so the activation and
+// the data belong to different tokens.
+mod cnt(x:U8) -> (o:U8@[0]) {
+  reg n:U8 = 0
+  wrap n = n + x
+  o = n
+}
+
+pub mod cond_call_late_valid(a:U8, b:U8) -> (o:U8@[2]) {
+  stage[2] c = b > 3
+  o = 0
+  if c {
+    o = cnt(a)
+  }
+}

@@ -1,0 +1,17 @@
+/*
+:name: generic_pipe_depth
+:type: compile
+*/
+// 3f-fluid P: the depth of a `pipe` may be one of its generics
+// (`pipe[latency] f<latency=3>(…)`): the template keeps `stages(ref latency)`
+// and each specialization folds its own literal depth, so two binds are two
+// pipes of different latency (lhdsuite boom4 PipelinedMultiplier). The default
+// bind and an explicit one land where their `stage[N]` says.
+pipe[latency] mulp<latency=2>(a:U8, b:U8) -> (c:U16) { c = a * b }
+
+pub mod generic_pipe_depth(a:U8, b:U8) -> (o3:U16@[3], o2:U16@[2]) {
+  stage[3] r3 = mulp<latency=3>(a, b)
+  stage[2] r2 = mulp(a, b)            // the default, latency=2
+  o3 = r3
+  o2 = r2
+}

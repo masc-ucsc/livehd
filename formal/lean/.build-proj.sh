@@ -34,16 +34,44 @@ ROOTS=(
   # the routes as engines (a route's step on a state of its own kind) and their soundness
   LeanSemanticPrimitives.Compiler.Engine
   LeanSemanticPrimitives.Compiler.VcEngine
-  # the direct simulator's small examples
+  # the Moore check (no output reads an input in the same step) and the output cone's peeks
+  LeanSemanticPrimitives.Compiler.Moore
+  # the certificate semantics stated as plain rules: every operator at every width as core
+  # BitVec's operation (OpSpec), and the clock, reset, enable and memory rules (StateSpec),
+  # each theorem with its axiom-gate line
+  LeanSemanticPrimitives.Translation.OpSpec
+  LeanSemanticPrimitives.Compiler.StateSpec
+  # the direct simulator (lgraph-sim's library) and its examples; DirectTests' 104 #guards run
+  # while it builds (the accepted examples step and agree with interpretDesign; each malformed
+  # certificate is refused for its stated reason; the async-reset and memory rules give the
+  # contract's values), so a change that breaks them fails the build. Nothing else built them:
+  # lake builds them only with lgraph-sim (`lake build LgraphSim`), which nothing runs.
   LeanSemanticPrimitives.Compiler.DirectSim
+  LeanSemanticPrimitives.Compiler.DirectTests
+  # the certificate format: the DCERT4 codec's and admission's #guards (CertIOChecks), and the
+  # format theorems, each with its axiom-gate line in its own module: checkpoints save and
+  # restore (CkptSound), no admitted address reaches past a memory's depth (MemAddrSound), a
+  # resumed run is exact (CkptResume) and a checkpoint denotes its state (CkptStateM). Named
+  # here so they are built, and their gates run, whatever else imports them.
+  LeanSemanticPrimitives.Compiler.CertIOChecks
+  LeanSemanticPrimitives.Compiler.CkptSound
+  LeanSemanticPrimitives.Projection.MemAddrSound
+  LeanSemanticPrimitives.Projection.CkptResume
+  LeanSemanticPrimitives.Projection.CkptStateM
   # translation validation's reifier (a meta-program; the per-design TV drivers use it)
   LeanSemanticPrimitives.Compiler.ReifyGen
   # the legacy models' fast operators (the per-design legacy drivers import it; interpreted runs
-  # read it from .olean-dev)
+  # read it from .olean-dev) and the axiom gate of their @[csimp] theorems
   LeanSemanticPrimitives.Translation.LegacyFast
-  # fp: the memory route's variants, residual IO and the drivers' shared runner support
+  LeanSemanticPrimitives.Translation.LegacyFastAudit
+  # fp: the memory route's variants, residual IO, the drivers' shared runner support and the
+  # scalar route's total variant (hwAPVarT, which the generation drivers specialize)
   LeanSemanticPrimitives.Projection.MemVariantSim
   LeanSemanticPrimitives.Projection.ResidualIO
+  LeanSemanticPrimitives.Projection.RunnerSupport
+  LeanSemanticPrimitives.Projection.RewriteTotal
+  # the prototypes (Projection/Proto), built so that the probes importing them keep compiling; no
+  # library module and no driver imports them
   LeanSemanticPrimitives.Projection.Proto.RunnerSupport
   LeanSemanticPrimitives.Projection.Proto.PartialEvaluatorFast
   LeanSemanticPrimitives.Projection.Proto.PartialEvaluatorSummary
@@ -124,4 +152,23 @@ done
 for m in "${TOOL_MODULES[@]}"; do
   build_one "$m" "$TOOLS" "$TOOLS/$m.lean" "$OUT/$m.olean"
 done
+# The sources this .olean-dev was built from, one `sha256sum` line each (paths from the repository
+# root), so a test can check that it runs on a build of the current sources
+# (pass/lean/tools/tests/check_fresh.sh). A full build writes the list; a build of named modules
+# updates their lines; a failed build removes it, since nothing then vouches for the .olean files.
+SRCS="$OUT/SOURCES.sha256"
+built=()
+for m in "${MODULES[@]}"; do built+=("formal/lean/LeanSemanticPrimitives/$m.lean"); done
+for m in "${TOOL_MODULES[@]}"; do built+=("pass/lean/tools/$m.lean"); done
+if [ $rc -ne 0 ]; then
+  rm -f "$SRCS"
+elif [ ${#built[@]} -gt 0 ]; then
+  new=$(cd ../.. && sha256sum "${built[@]}") || { rm -f "$SRCS"; exit 1; }
+  if [ $# -eq 0 ]; then
+    echo "$new" > "$SRCS"
+  elif [ -f "$SRCS" ]; then
+    { awk 'NR == FNR { skip[$0] = 1; next } !(substr($0, 67) in skip)' <(printf '%s\n' "${built[@]}") "$SRCS"
+      echo "$new"; } > "$SRCS.tmp" && mv -f "$SRCS.tmp" "$SRCS"
+  fi
+fi
 exit $rc

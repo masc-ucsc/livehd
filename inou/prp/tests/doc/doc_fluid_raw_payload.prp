@@ -1,0 +1,19 @@
+/*
+:name: doc_fluid_raw_payload
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:448 must elaborate.
+// The text between the two marker lines is the snippet, verbatim (indented into a body);
+// anything else only declares what it names.
+fluid slowinc(a:U8) -> (r:U9) { r = a + 1 }
+mod payload(d:U8, have:Bool) -> (o:U9@[0]) {
+// ---- begin 06d-fluid.md:448 ----
+  reg ex:(x:U8, y:Bool) = nil   // written per field: its shared valid never rises
+  ex.x = d
+  ex.y = have
+  fluid mut a:U8 = nil
+  if ex.y { a = ex.x }          // valid = ex.y; the payload is only checked
+  fluid s = slowinc(a)
+// ---- end 06d-fluid.md:448 ----
+  o = if s.[valid] { s } else { 0 }
+}

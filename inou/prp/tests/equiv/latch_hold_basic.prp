@@ -25,7 +25,7 @@
 //   * width inflation: a u8 latch declares `reg [8:0] l` (general signed
 //     magnitude+1 cgen convention, flops too — cosmetic today).
 pub mod lhold8(en:Bool, d:U8) -> (q:U8@[0]) {
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   if en {
     l = d
   }

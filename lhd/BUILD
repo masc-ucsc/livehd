@@ -87,6 +87,7 @@ genrule(
         "//pass/synth:synth_srcs",
         "//graph",
         "//inou/prp:inou_prp",
+        "@prpparse",  # the parser archive: inou_prp's archive does not contain prpparse's objects, so a parser-only re-pin must change the salt too
         "//inou/slang:inou_slang",
         "//lnast",
         "//pass/bitfuzz:pass_bitfuzz",
@@ -237,6 +238,8 @@ cc_library(
         "lhd_meta.cpp",
         "lhd_options.cpp",
         "lhd_result.cpp",
+        "lhd_sim_fuzz.cpp",
+        "lhd_sim_fuzz.hpp",
         "lhd_sim_options.cpp",
         "lhd_sim_options.hpp",
     ],
@@ -274,6 +277,7 @@ cc_library(
         "//pass/color:pass_color",
         "//pass/common:pass",
         "//pass/liberty:liberty_dff",
+        "//pass/liberty:liberty_text",  # a gzipped Liberty for every reader (read_liberty_file)
         "//pass/specialize",
         "//pass/sweep",
         "//pass/opentimer:pass_opentimer",
@@ -350,6 +354,7 @@ cc_binary(
     }),
     visibility = ["//visibility:public"],
     deps = [
+        "//core:debug_env",
         "//core:file_utils",
         "//core:serialization_hdrs",
         "//core:sim_program",

@@ -1,0 +1,14 @@
+/*
+:name: reg_needs_init_clear
+:type: error
+:error: has no initializer
+:help: `reg s:U8:\[clear_pin=c\] = <value>` \(its reset value\)$
+*/
+// Owner ruling R-C review: a clear restores the reset value, so a register
+// naming `clear_pin=` gets no raw spelling in the hint (it would fail
+// clear-pin-no-reset).
+pub mod reg_needs_init_clear(c:Clear, d:U8) -> (q:U8@[0]) {
+  reg s:U8:[clear_pin=c]   // locate_error_here
+  s = d
+  q = s
+}

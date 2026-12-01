@@ -26,7 +26,7 @@
 // a BOTH-SIDES normalization (never a one-sided abstraction). Nobody proves ICGs
 // in industry practice; they normalize them away.
 pub mod icg(clk:Bool, en:Bool) -> (gclk:Bool@[0]) {
-  reg enl:Bool:[latch=true]
+  reg enl:Bool:[latch=true, reset_pin=false] = 0sb?
   if !clk {
     enl = en
   }

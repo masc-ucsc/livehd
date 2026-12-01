@@ -357,14 +357,16 @@ constexpr std::string_view Ntype::get_sink_name_slow(Ntype_op op, hhds::Port_id 
         default: return "invalid";
       }
       break;
-    case Ntype_op::Fflop:  // Fluid-flop
+    case Ntype_op::Fflop:  // Fluid flop: ONE fflop.v (graph/fflop.hpp)
+      // Drivers: q (pid 0), qValid (pid 1), dinRetry (pid 2). The names that
+      // start with a..f sit at pid = letter - 'a' (get_sink_pid's fast path).
       switch (pid) {
-        case 0 : return "valid";
-        case 1 : return "initial";  // reset value
-        case 2 : return "clock_pin";
-        case 3 : return "din";
-        case 5 : return "stop";  // stop from next cycle
-        case 7 : return "reset_pin";
+        case 0 : return "valid";      // dinValid
+        case 2 : return "clock_pin";  // posedge clock
+        case 3 : return "din";        // payload in
+        case 5 : return "flush";      // fflop.v clear: empties both entries, never retries
+        case 6 : return "stop";       // qRetry: the token out is retried
+        case 7 : return "reset_pin";  // synchronous reset (also retries the producer)
         default: return "invalid";
       }
       break;

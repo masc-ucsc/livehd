@@ -210,7 +210,7 @@ private:
   // the rule is not uniform over the operands, so it cannot reuse require_all.
   void require_concat(Bundle& dst, upass::Src_span src);
   // How an operand reads in a message: `<const>`, or the field a temp read.
-  std::string_view operand_label(const upass::Operand& o) const;
+  std::string      operand_label(const upass::Operand& o) const;
   // Format "name:kind, …" for an op's operands (spanless ops localize by name).
   std::string      name_operands(upass::Src_span src) const;
 

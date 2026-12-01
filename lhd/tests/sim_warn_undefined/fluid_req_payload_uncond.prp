@@ -1,0 +1,30 @@
+// 3f-fluid cleanup round (item 10): an unconditional assignment makes a
+// `fluid mut` request valid whatever statement order the desugar leaves its
+// marker in (the `fluid mut` set is collected before lowering). Both requests
+// are valid every cycle while their payload `p` is nil on cycle 3: one
+// invalid read at each call.
+fluid finc(req:U8) -> (resp:U9) {
+  resp = req + 1
+}
+
+pub mod fluid_req_payload_uncond(ok:Bool, d:U8) -> (got:U9@[0], got2:U9@[0], v:Bool@[0]) {
+  mut p:U8 = nil
+  if ok { p = d }
+  fluid mut a:U8 = nil
+  v = true
+  a = p
+  fluid s = finc(a)
+  got = if s.[valid] { s } else { 0 }
+  fluid mut b:U8 = p
+  fluid s2 = finc(b)
+  got2 = if s2.[valid] { s2 } else { 0 }
+}
+
+test fluid_req_payload_uncond.payload_drops {
+  mut dut = fluid_req_payload_uncond
+  tick 6 {
+    dut.ok = clock != 3
+    dut.d  = 2
+    step
+  }
+}

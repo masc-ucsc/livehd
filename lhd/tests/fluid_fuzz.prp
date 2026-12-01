@@ -1,0 +1,56 @@
+// 3f-fluid subtask I: fixtures of lhd_sim_fluid_fuzz_test.sh (lhd sim --set sim.fuzz.lambda / sim.fluid.jitter).
+
+type Pair = (a:U8, b:S8, f:Bool)
+
+// A correct two-stage fluid pipeline: a join of x and y, a fluid flop on each side of the add.
+fluid fpipe(x:Pair, y:U8) -> (r:Pair) {
+  fluid stage[1] t = x
+  mut s:U8 = 0
+  wrap s = t.a + y
+  fluid stage[1] u:Pair = (a = s, b = t.b, f = not t.f)
+  r = u
+}
+
+// Its combinational reference: the same function with no stage.
+comb fpipe_ref(x:Pair, y:U8) -> (r:Pair) {
+  mut s:U8 = 0
+  wrap s = x.a + y
+  r = (a = s, b = x.b, f = not x.f)
+}
+
+// A fixed-latency pipe and its comb reference.
+pipe[2] pmul(a:U8, b:U8) -> (c:U16) { c = a * b }
+comb cmul(a:U8, b:U8) -> (c:U16) { c = a * b }
+
+// A hidden latency assumption: the fluid flop t holds the token, and a plain
+// register computes a side value from the same input, assuming t delivers it
+// exactly one cycle later. Right at full rate with no back pressure (fflop.v
+// takes one cycle), wrong as soon as the token waits.
+mod lat_assume(a:U8, a_valid:Bool, r_retry:Bool) -> (r:U8@[0], r_valid:Bool@[0], a_retry:Bool@[0]) {
+  fluid mut x:U8 = nil
+  if a_valid { x = a }
+  fluid stage[1] t = x
+  t.[retry] = r_retry
+  reg side:U8 = 0
+  wrap side = a * 3
+  mut o:U8 = 0
+  if t.[valid] { wrap o = t + side }
+  r       = o
+  r_valid = t.[valid]
+  a_retry = x.[retry]
+}
+
+comb lat_ref(a:U8) -> (r:U8) { wrap r = a * 4 }
+
+// A buggy stage: it ignores r_retry, so a held token is overwritten by the next one.
+mod drop_retry(a:U8, a_valid:Bool, r_retry:Bool) -> (r:U8@[1], r_valid:Bool@[1], a_retry:Bool@[0]) {
+  reg q:U8 = 0
+  reg v:Bool = false
+  q       = a
+  v       = a_valid
+  r       = q
+  r_valid = v
+  a_retry = false
+}
+
+comb id8(a:U8) -> (r:U8) { r = a }

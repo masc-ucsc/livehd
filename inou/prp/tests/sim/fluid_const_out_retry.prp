@@ -1,0 +1,44 @@
+/*
+:name: fluid_const_out_retry
+:type: simulation
+*/
+// 3f-fluid L (review fix): `r.[retry]` is a fact of the fluid output r, not of
+// the value assigned to it: `r = 0` followed by `a.[retry] = r.[retry]` reads
+// the consumer's retry (before the fix constant propagation read `0.[retry]`
+// and the compile failed with fluid-attr-not-fluid). Raw and inferred.
+pub fluid fluid_const_out_retry_raw::[fluidcheck=false](a:U8) -> (r:U8) {
+  r         = 0
+  r.[valid] = a.[valid]
+  a.[retry] = r.[retry]
+}
+
+pub fluid fluid_const_out_retry(a:U8) -> (r:U8) {
+  r         = 0
+  a.[retry] = r.[retry]
+}
+
+test fluid_const_out_retry.raw {
+  mut dut = fluid_const_out_retry_raw
+  tick 8 {
+    dut.a       = clock
+    dut.a_valid = clock#[0] == 1
+    dut.r_retry = clock#[1] == 1
+    step
+    assert(dut.a_retry == (clock#[1] == 1), "the input's retry is the output's")
+    assert(dut.r_valid == (clock#[0] == 1), "valid")
+    assert(dut.r_valid implies dut.r == 0, "payload")
+  }
+}
+
+test fluid_const_out_retry.inferred {
+  mut dut = fluid_const_out_retry
+  tick 8 {
+    dut.a       = clock
+    dut.a_valid = clock#[0] == 1
+    dut.r_retry = clock#[1] == 1
+    step
+    assert(dut.a_retry == (clock#[1] == 1), "the override reads the output's retry")
+    assert(dut.r_valid, "the stage reads no input, so its output is always valid")
+    assert(dut.r == 0, "payload")
+  }
+}

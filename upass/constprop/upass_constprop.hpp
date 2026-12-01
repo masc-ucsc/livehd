@@ -98,6 +98,9 @@ public:
   // error. Only fires when `base`'s bundle shape is resolved (non-empty,
   // non-scalar) — a runtime index or an unresolved/partial base is skipped.
   void check_tuple_access(const std::string& base, const std::string& seg, bool is_index);
+  // Record `dst` as one entry read of the 1-D array `src` (any index), so
+  // decl_facts::lookup_operand gives it the element's declared type.
+  void note_array_entry_read(const std::string& dst, const std::string& src);
 
   // Inner-dimension bounds for all-index dotted paths (`b[2][10]` on
   // b:[4][8]u8); named segments stay legal nil-probes, scalar-leaf zero
@@ -810,7 +813,7 @@ protected:
   struct Does_operand {
     // `clock`/`reset`: the `Clock`/`Reset` types (distinct basic types, docs
     // 07-typesystem: `Clock does Bool` is false).
-    enum class Kind : uint8_t { integer, boolean, string, tuple, nil, unknown, clock, reset };
+    enum class Kind : uint8_t { integer, boolean, string, tuple, nil, unknown, clock, reset, clear };
     Kind                          kind    = Kind::unknown;
     bool                          max_inf = false;  // envelope max is +∞
     bool                          min_inf = false;  // envelope min is −∞

@@ -1,0 +1,16 @@
+/*
+:name: fbuf
+:type: equiv
+*/
+// 3f-fluid F (R6), the task-page pair: `fluid stage[1] t = a` stores the token
+// in a fluid flop between two stages of the body. Writing `t` is an output of
+// stage 0 (`a` is consumed when the flop takes it), reading `t` is an input of
+// stage 1 (`r` is written from it). The flop is the 2-entry fflop of the fluid
+// repository (decision Q6): the retry it gives back is registered, so no
+// combinational path runs from `r_retry` to `a_retry`. The stage is one
+// Fflop cell: exactly fflop.v, both payload entries loaded every cycle they are
+// free (owner ruling 2026-11-30: an absent token's payload is don't-care).
+pub fluid fbuf(a:U8) -> (r:U8) {
+  fluid stage[1] t = a          // a retry-aware register: the 2-entry fluid flop
+  r = t
+}

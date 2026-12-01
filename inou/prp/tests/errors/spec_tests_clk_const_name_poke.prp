@@ -1,0 +1,25 @@
+/*
+:name: spec_tests_clk_const_name_poke
+:type: error
+:error: (Clock|clock).*constant
+*/
+// docs 05b "Explicit clock waveform": a test may drive a `Clock` input with a
+// Bool waveform, but "a constant stays an error". A name bound to a constant
+// (`const lo = false`) is a constant too: it never edges, so the register
+// would silently never clock (3f-fluid FB review).
+
+mod spec_ccn_reg(clk:Clock, d:U8) -> (q:U8@[]) {
+  reg r:U8:[clock_pin=clk] = 0
+  r = d
+  q = r
+}
+
+test spec_ccn.const_name_clk {
+  mut h = spec_ccn_reg
+  const lo = false
+  tick 4 {
+    h.clk = lo           // locate_error_here
+    h.d   = clock + 1
+    step
+  }
+}

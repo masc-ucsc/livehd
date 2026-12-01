@@ -695,7 +695,7 @@ OUT="$W/blockfail.out"
 "$LHD" formal verify "$W/hier.prp" "$W/hier_bad.verify.prp" --top duo \
    --workdir "$WD2" --set formal.simfail_run=false >"$OUT" 2>&1
 [ -s "$WD2/simfail_duo_sum.prp" ] || fail "block refutation must write simfail_duo_sum.prp: $(cat "$OUT")"
-grep -q 'if `clock` == ' "$WD2/simfail_duo_sum.prp" || fail "embedded check must target the violating cycle: $(cat "$WD2/simfail_duo_sum.prp")"
+grep -q 'if clock == ' "$WD2/simfail_duo_sum.prp" || fail "embedded check must target the violating cycle: $(cat "$WD2/simfail_duo_sum.prp")"
 grep -q 'assert(_dut.s != 2, "both leaves advanced")' "$WD2/simfail_duo_sum.prp" || fail "the failing block assertion must be embedded over _dut paths: $(cat "$WD2/simfail_duo_sum.prp")"
 
 # ---------------------------------------------------------------------------
@@ -1200,8 +1200,8 @@ if [ "$part" = all ] || [ "$part" = struct ]; then
 #     but replay must still import the original design directly: the absence
 #     of formalfail_prp below checks that route independently of writer support.
 cat >"$W/stp.prp" <<'EOF'
-pub mod stp(`clock`:Clock, `reset`:Reset, io:(valid:U1, bits:(x:U4, y:U3))) -> (o:U8@[]) {
-  reg cnt:U8:[reset_pin=`reset`] = 0
+pub mod stp(clock:Clock, reset:Reset, io:(valid:U1, bits:(x:U4, y:U3))) -> (o:U8@[]) {
+  reg cnt:U8:[reset_pin=reset] = 0
   o = cnt
   const pc:U4 = io.bits.x#+[..]
   if io.valid != 0 { cnt = (cnt + pc + io.bits.y)#[0..=7] }
@@ -1225,7 +1225,7 @@ grep -q 'mod __simfail_dut_wrap(' "$WD3/simfail_stp_bound.prp" \
   || fail "a struct port needs the flattening wrapper: $(cat "$WD3/simfail_stp_bound.prp")"
 grep -q 'io.bits.x = io__bits__x' "$WD3/simfail_stp_bound.prp" \
   || fail "the wrapper must bind the struct port per LEAF: $(cat "$WD3/simfail_stp_bound.prp")"
-grep -q '_dut.io__bits__x = _drv_io__bits__x\[`clock`\]' "$WD3/simfail_stp_bound.prp" \
+grep -q '_dut.io__bits__x = _drv_io__bits__x\[clock\]' "$WD3/simfail_stp_bound.prp" \
   || fail "the test must poke the flat leaf ports: $(cat "$WD3/simfail_stp_bound.prp")"
 grep -q 'assert(_dut.o != 3' "$WD3/simfail_stp_bound.prp" \
   || fail "the embedded check must read the output the WRAPPER re-exposes, not through the instance: $(cat "$WD3/simfail_stp_bound.prp")"

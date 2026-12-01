@@ -1,0 +1,10 @@
+// Hand-written Pyrope of amr_high.v: active-high reset, one reset value for
+// every entry.
+pub mod amr_high::[timecheck=false](clk:Clock, rst:U1, we:U1, wa:U2, wd:U8, ra:U2) -> (rd:U8@[], all:U32@[]) {
+  reg m:[4]U8:[ordering="old", reset_pin=rst, async=true] = 0x5a
+  if we != 0 {
+    m[wa] = wd
+  }
+  rd = m[ra]
+  all = (m[3] << 24) | (m[2] << 16) | (m[1] << 8) | m[0]
+}

@@ -1,0 +1,82 @@
+/*
+:name: cond_callee_mem
+:type: simulation
+*/
+// 3f-fluid B (R1): a memory is state like a register. In a multi-stage callee
+// reached by a conditional call (no whole-callee clock gate), every memory
+// write also takes the __valid of the token at the write port's cycle, so a
+// cycle with no call writes nothing. `wr` writes `m[a1] = d1` at stage 1;
+// `acc2` bumps `m[0]` at stage 0 next to a plain register and a child
+// counter, which hold too.
+mod wr(addr:U2, d:U8) -> (o:U8@[1]) {
+  reg m:[4]U8 = 0
+  stage[1] a1 = addr
+  stage[1] d1 = d
+  m[a1] = d1
+  o = m[1]
+}
+
+mod ctr() -> (o:U8@[0]) {
+  reg c:U8 = 0
+  wrap c = c + 1
+  o = c
+}
+
+mod acc2(x:U8) -> (o:U16@[1], k:U8@[0], n:U8@[0], mm:U8@[0]) {
+  reg sum:U16 = 0
+  reg cnt:U8 = 0
+  reg m:[4]U8 = 0
+  stage[1] y = x
+  wrap sum = sum + y
+  wrap cnt = cnt + 1
+  wrap const mv:U8 = m[0] + 1
+  m[0] = mv
+  o = sum
+  k = ctr()
+  n = cnt
+  mm = m[0]
+}
+
+pub mod cond_callee_mem(start:Bool, addr:U2, d:U8, go:Bool) -> (o:U8@[1], k:U8@[0], n:U8@[0], mm:U8@[0]) {
+  o = 0
+  if start {
+    o = wr(addr, d)
+  }
+  k = 0
+  n = 0
+  mm = 0
+  if go {
+    const r = acc2(d)
+    k = r.k
+    n = r.n
+    mm = r.mm
+  }
+}
+
+test cond_callee_mem.no_call_no_write {
+  mut d = cond_callee_mem
+  mut k2:U8 = 0
+  mut n2:U8 = 0
+  mut m2:U8 = 0
+  tick 12 {
+    d.reset = clock == 0
+    d.start = clock == 7
+    d.go    = clock == 2 or clock == 9
+    d.addr  = if clock < 6 { 1 } else { 2 }
+    d.d     = 7 + clock
+    step
+    if clock == 7 or clock == 8 {
+      assert(d.o == 0, "m[1] is written only by a call")
+    }
+    if clock == 2 {
+      k2 = d.k
+      n2 = d.n
+      m2 = d.mm
+    }
+    if clock == 9 {
+      assert(d.k == k2 + 1, "the child counter holds while not called")
+      assert(d.n == n2 + 1, "the plain register holds while not called")
+      assert(d.mm == m2 + 1, "the memory holds while not called")
+    }
+  }
+}

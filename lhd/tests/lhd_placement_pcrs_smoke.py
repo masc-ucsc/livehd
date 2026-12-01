@@ -283,7 +283,7 @@ hard_groups = sum(1 for n in hard_sizes if n >= 2)
 terminal_anchors = [json.loads(line) for line in (anchored_dir / 'final/pcrs_clock_clusters.jsonl').read_text().splitlines()]
 assert terminal_anchors[0]['iteration'] == 0 and hard_groups > 0
 assert all(sample['installed_leaves'] and sample['cohesion_groups'] == hard_groups for sample in terminal_anchors), terminal_anchors
-reset_names = re.findall(r'^\s*- (\S*__pcrs_rstf\S*) ', components('round_anchors'), re.M)
+reset_names = re.findall(r'^\s*- ((?!__place_rebuffer_)\S*__pcrs_rstf\S*) ', components('round_anchors'), re.M)  # rebuffer cells are not clock leaves
 expected = {p for p in clock_pins if '__pcrs_rstf' not in p} | {name + ':CLK' for name in reset_names}
 assert len(anchored_pins) == len(expected) and set(anchored_pins) == expected
 

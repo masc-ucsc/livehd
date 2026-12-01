@@ -11,7 +11,7 @@ fresh chain of `k` let-bound `tl`s. The residual is therefore quadratic in the
 slot count. B11 (750 slots) gives 214k terms, 69k of them `tl`. B01 (40k
 slots) did not finish specializing in 5 h.
 
-The scalar route removed exactly this binding (`Proto/RewriteTotal`, the
+The scalar route removed exactly this binding (`RewriteTotal`, the
 TOTAL variant `hwAPVarT`) and proved the rewritten interpreter adequate. This
 module does the same for the memory entry:
 
@@ -30,7 +30,7 @@ module does the same for the memory entry:
 
 Nothing in the memory route's adequacy chain is reproved or edited.
 -/
-import LeanSemanticPrimitives.Projection.Proto.RewriteTotal
+import LeanSemanticPrimitives.Projection.RewriteTotal
 import LeanSemanticPrimitives.Projection.MemProjection
 import LeanSemanticPrimitives.Projection.HardwareMemWriteAdmit
 import LeanSemanticPrimitives.Projection.AxiomGate

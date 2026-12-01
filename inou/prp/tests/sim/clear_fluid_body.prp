@@ -1,0 +1,189 @@
+/*
+:name: clear_fluid_body
+:type: simulation
+*/
+// Owner ruling R-B (2026-11-29): a clear does not abort an inferred fluid
+// body. While a clear that reaches the body's state is high, the body still
+// takes, presents and commits as in any cycle, and the state takes the clear:
+// a token the clear empties out of a register is dropped, as fflop.v drops one
+// (this reverts the cleanup round's item 13, which aborted every stage under
+// the clear). Each harness below sends the tokens 0, 1, 2, 3 through one fluid
+// unit. A unit that holds no token across a cycle (a combinational pass beside
+// a cleared counter, a token handed to a child, a child whose state ignores the
+// clear) returns every token exactly once and in order: a clear never retries,
+// so nothing is delivered twice. A unit that stores the token in a register
+// bound to the clear (`slow_named`) drops the token it takes in the clear cycle.
+
+fluid fid(req:U8) -> (resp:U8) {
+  resp = req
+}
+
+// A combinational pass-through next to a counter the clear resets.
+fluid cnt_pass(req:U8) -> (resp:U8) {
+  reg n:U8 = 0
+  wrap n += 1
+  resp = req
+}
+
+// The token handed to a child fluid call, beside the same counter.
+fluid child_pass(req:U8) -> (resp:U8) {
+  reg n:U8 = 0
+  wrap n += 1
+  fluid r = fid(req)
+  resp = r
+}
+
+// An empty register bound to a named clear (`clear_pin=c`).
+fluid slow_named(req:U8, c:Clear) -> (resp:U8) {
+  reg op:U8:[clear_pin=c] = nil
+  if op.[valid] {
+    resp = op
+    op   = nil
+  } else {
+    op = req
+  }
+}
+
+// The token handed to a child whose state ignores the clear: the child keeps
+// it (its retry is the parent's), the parent's own counter is cleared.
+fluid keep(req:U8) -> (resp:U8) {
+  reg q:U8:[clear_pin=false] = nil
+  if q.[valid] {
+    resp = q
+    q    = nil
+  } else {
+    q = req
+  }
+}
+fluid outer(x:U8) -> (o:U8) {
+  reg n:U8 = 0
+  wrap n += 1
+  fluid r = keep(req=x)
+  o = r
+}
+
+pub mod h_cnt(go:Bool, kill:Bool) -> (sent:U8@[], got:U8@[], bad:Bool@[]) {
+  reg ns:U8 = 0
+  reg ng:U8 = 0
+  reg err:Bool = false
+  fluid mut a:U8 = nil
+  if go and ns < 4 { a = ns }
+  fluid s = cnt_pass(a, clear=kill)
+  if go and ns < 4 and not a.[retry] { wrap ns += 1 }
+  if s.[valid] {
+    if s != ng { err = true }
+    wrap ng += 1
+  }
+  sent = ns
+  got  = ng
+  bad  = err
+}
+
+pub mod h_child(go:Bool, kill:Bool) -> (sent:U8@[], got:U8@[], bad:Bool@[]) {
+  reg ns:U8 = 0
+  reg ng:U8 = 0
+  reg err:Bool = false
+  fluid mut a:U8 = nil
+  if go and ns < 4 { a = ns }
+  fluid s = child_pass(a, clear=kill)
+  if go and ns < 4 and not a.[retry] { wrap ns += 1 }
+  if s.[valid] {
+    if s != ng { err = true }
+    wrap ng += 1
+  }
+  sent = ns
+  got  = ng
+  bad  = err
+}
+
+pub mod h_named(go:Bool, kill:Bool) -> (sent:U8@[], got:U8@[], first:U8@[], bad:Bool@[]) {
+  reg ns:U8 = 0
+  reg ng:U8 = 0
+  reg fst:U8 = 255
+  reg last:U8 = 0
+  reg err:Bool = false
+  fluid mut a:U8 = nil
+  if go and ns < 4 { a = ns }
+  fluid s = slow_named(req=a, c=kill)
+  if go and ns < 4 and not a.[retry] { wrap ns += 1 }
+  if s.[valid] {
+    if ng == 0 { fst = s } elif s <= last { err = true }   // in order, never twice
+    last = s
+    wrap ng += 1
+  }
+  sent  = ns
+  got   = ng
+  first = fst
+  bad   = err
+}
+
+pub mod h_keep(go:Bool, kill:Bool) -> (sent:U8@[], got:U8@[], bad:Bool@[]) {
+  reg ns:U8 = 0
+  reg ng:U8 = 0
+  reg err:Bool = false
+  fluid mut a:U8 = nil
+  if go and ns < 4 { a = ns }
+  fluid s = outer(x=a, clear=kill)
+  if go and ns < 4 and not a.[retry] { wrap ns += 1 }
+  if s.[valid] {
+    if s != ng { err = true }
+    wrap ng += 1
+  }
+  sent = ns
+  got  = ng
+  bad  = err
+}
+
+// Clears while tokens flow: neither unit holds a token across a cycle, so
+// every token comes back once (a clear never retries, so never twice).
+test clear_fluid_body.cnt {
+  mut dut = h_cnt
+  tick 16 {
+    dut.reset = clock < 2
+    dut.go    = clock >= 3
+    dut.kill  = clock == 3 or clock == 5 or clock == 6
+    step
+  }
+  assert(dut.sent == 4, "every token sent")
+  assert(dut.got == 4 and not dut.bad, "every token answered once, in order")
+}
+
+test clear_fluid_body.child {
+  mut dut = h_child
+  tick 16 {
+    dut.reset = clock < 2
+    dut.go    = clock >= 3
+    dut.kill  = clock == 3 or clock == 5 or clock == 6
+    step
+  }
+  assert(dut.sent == 4, "every token sent")
+  assert(dut.got == 4 and not dut.bad, "every token answered once, in order")
+}
+
+// The clear arrives with the first token, while the register is empty: the
+// token is taken (no retry) and dropped with the cleared register; the other
+// three are answered, once each and in order.
+test clear_fluid_body.named {
+  mut dut = h_named
+  tick 20 {
+    dut.reset = clock < 2
+    dut.go    = clock >= 3
+    dut.kill  = clock == 3
+    step
+  }
+  assert(dut.sent == 4, "every token sent (the clear never retries)")
+  assert(dut.got == 3 and dut.first == 1 and not dut.bad, "token 0 dropped by the clear, 1..3 answered once, in order")
+}
+
+// The child keeps the token through the clear (its state ignores it).
+test clear_fluid_body.keep {
+  mut dut = h_keep
+  tick 20 {
+    dut.reset = clock < 2
+    dut.go    = clock >= 3
+    dut.kill  = clock == 3 or clock == 6
+    step
+  }
+  assert(dut.sent == 4, "every token sent")
+  assert(dut.got == 4 and not dut.bad, "every token answered once, in order")
+}

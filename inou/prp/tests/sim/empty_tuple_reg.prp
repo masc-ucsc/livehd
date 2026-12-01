@@ -1,0 +1,42 @@
+/*
+:name: empty_tuple_reg
+:type: simulation
+*/
+// 3f-fluid A (R5, decision Q7): an empty tuple register shares ONE valid across
+// its fields. A whole-tuple write fills it, `t = nil` empties it, a field write
+// changes only that field (the valid stays as it is), and a whole copy from
+// another empty tuple register copies its valid too.
+// The outputs `a`/`b` deliberately show the payload of an EMPTY register (a
+// field write while it is empty), which the 3f-fluid C invalid-read check
+// reports at an output: `validcheck=false` keeps this a test of A alone.
+pub mod empty_tuple_reg::[validcheck=false](push:Bool, pop:Bool, upd:Bool, d:U8, e:U4) -> (full:Bool@[0], a:U8@[0], b:U4@[0], cp:Bool@[0]) {
+  reg t:(a:U8, b:U4) = nil
+  full = t.[valid]
+  a    = t.a
+  b    = t.b
+  if pop  { t = nil }
+  if upd  { t.b = e }           // a field write: the shared valid stays
+  if push { t = (a=d, b=e) }    // a whole-tuple write fills it
+
+  reg u:(a:U8, b:U4) = nil
+  u  = t                        // u's valid follows t's, one cycle later (state, @[0] like u)
+  cp = u.[valid]
+}
+
+test empty_tuple_reg.shared_valid {
+  mut dut = empty_tuple_reg
+  tick 7 {
+    dut.reset = clock == 0
+    dut.push  = clock == 2
+    dut.pop   = clock == 4
+    dut.upd   = clock == 1 or clock == 3
+    dut.d     = clock + 10
+    dut.e     = clock
+    step
+    assert(dut.full == (clock == 2 or clock == 3), "one shared valid")
+    assert((clock == 1) implies (dut.b == 1), "a field write still writes the field")
+    assert((clock == 2) implies (dut.a == 12 and dut.b == 2), "whole write")
+    assert((clock == 3) implies (dut.a == 12 and dut.b == 3), "field update keeps the token")
+    assert(dut.cp == (clock == 3 or clock == 4), "a whole copy copies the valid")
+  }
+}

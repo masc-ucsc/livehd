@@ -1,0 +1,107 @@
+// The handshake LiveHD generates for fstage_mod.prp (todo/pyrope/3f-fluid.html,
+// subtask FM): one fflop between the mod's fluid mut and its consumer. The mod
+// declares no `Clear`, so the flop's clear is tied off.
+module fstage_mod(input clock, input reset,
+                  input have, input [7:0] a, input busy,
+                  output [7:0] r, output rv, output held);
+  wire [7:0] q;
+  fflop #(.Size(8)) t (.clk(clock), .reset(reset), .clear(1'b0),
+    .din(a), .dinValid(have), .dinRetry(held),
+    .q(q),   .qValid(rv),     .qRetry(busy));
+  assign r = rv ? q : 8'd0;
+endmodule
+
+// fflop: the fluid flop, ../fluid/examples/rtl/fflop.v (USE_SELF_W2R1, the
+// Flop based W2R1 variation), copied verbatim minus the license banner and the
+// latch-based alternative (exactly: it is LiveHD's Fflop cell, graph/fflop.hpp).
+module fflop
+  #(parameter Size=1)
+    (input                     clk
+     ,input                    reset
+     ,input                    clear
+
+     ,input  logic [Size-1:0]  din
+     ,input  logic             dinValid
+     ,output logic             dinRetry
+
+     ,output logic [Size-1:0]  q
+     ,input  logic             qRetry
+     ,output logic             qValid
+     );
+
+  logic [Size-1:0] shadowq;
+  logic c1;
+  logic c2;
+  logic shadowValid;
+
+  logic          priv_qValid;
+  always_comb begin
+    qValid = priv_qValid;
+  end
+
+  logic          priv_dinRetry;
+  always_comb begin
+    dinRetry = priv_dinRetry;
+  end
+
+  // Inputs private signals
+  logic          priv_qRetry;
+  always_comb begin
+    priv_qRetry = qRetry;
+  end
+  logic          priv_dinValid;
+  always_comb begin
+    priv_dinValid = dinValid;
+  end
+
+  always_comb begin
+    c1 = (priv_qValid & priv_qRetry); // resend (even with failure, we can have a resend)
+    c2 = priv_dinValid | shadowValid; // pending
+  end
+
+  always @(posedge clk) begin
+    if (reset || clear) begin
+      shadowValid <= 'b0;
+    end else begin
+      shadowValid <= (c1 & c2);
+    end
+  end
+
+  logic s_enable;
+  always_comb begin
+    s_enable = !shadowValid;
+  end
+
+  always@ (posedge clk) begin
+    if (s_enable) begin
+      shadowq <= din;
+    end
+  end
+
+  always @(posedge clk) begin
+    if (c1) begin
+      q <= q;
+    end else if (s_enable) begin
+      q <= din;
+    end else begin
+      q <= shadowq;
+    end
+  end
+
+  logic priv_qValidla2;
+  always @(posedge clk) begin
+    if (reset || clear) begin
+      priv_qValidla2 <='b0;
+    end else begin
+      priv_qValidla2 <= (c1 | c2);
+    end
+  end
+
+  always_comb begin
+    priv_qValid = priv_qValidla2;
+  end
+
+  always_comb begin
+   priv_dinRetry = shadowValid | reset;
+  end
+endmodule

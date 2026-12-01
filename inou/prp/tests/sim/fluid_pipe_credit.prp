@@ -1,0 +1,72 @@
+/*
+:name: fluid_pipe_credit
+:type: simulation
+*/
+// 3f-fluid G (R7), the second explicit fix of docs 06d "pipe inside a fluid
+// path": an operation starts only when its result is sure to be accepted. The
+// result is stored in a fluid stage (two entries), and `started - done`
+// counts the tokens in the pipe and in the fluid flop; a new operation starts
+// only while it is below 2. `started` is written in the start stage and
+// `done` in the output stage, so each counts exactly the commits of its own
+// stage (isolation). An operand that is `nil` starts no operation, and the
+// request is read (consumed) only when one starts.
+pipe[3] inc3(a:U8) -> (c:U9) { c = a + 1 }
+
+fluid cpipe(a:U8) -> (r:U9) {
+  reg started:U2 = 0
+  reg done:U2    = 0
+  mut used:U2    = 0
+  wrap used = started - done
+  mut x:U8 = nil
+  if used != 2 {
+    x = a                     // a is consumed only when an operation starts
+    wrap started += 1
+  }
+  stage[3] t = inc3(x)        // starts only for a valid x
+  fluid stage[1] q = t        // the arrival stage only stores t: the space was reserved
+  {
+    r = q
+    wrap done += 1            // counts only when r is taken
+  }
+}
+
+pub mod fluid_pipe_credit(have:Bool, busy:Bool) -> (errors:U8@[0], sent:U16@[0], got:U16@[0]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg nsent:U16 = 0
+  reg ngot:U16  = 0
+
+  fluid mut a:U8 = nil
+  if have { a = send }
+  fluid s = cpipe(a)
+  s.[retry] = busy
+
+  if have and not a.[retry] {
+    wrap send  += 1
+    wrap nsent += 1
+  }
+  if s.[fire] {
+    if s != expect + 1 { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  sent   = nsent
+  got    = ngot
+}
+
+test fluid_pipe_credit.scoreboard {
+  mut dut = fluid_pipe_credit
+  mut rnd:U32 = 0x1234_5678
+  tick 600 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock < 2
+    dut.have  = rnd#[3] == 1 or rnd#[4] == 1
+    dut.busy  = rnd#[9] == 1
+    step
+    assert(dut.errors == 0, "every taken request comes back once, in order")
+    assert(dut.sent >= dut.got and dut.sent - dut.got <= 2, "at most 2 tokens in flight")
+  }
+  assert(dut.got > 100, "tokens flow under random valid and retry")
+}

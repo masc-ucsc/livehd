@@ -1,0 +1,38 @@
+/*
+:name: internal_output_unguarded
+:type: simulation
+*/
+// 3f-fluid finish round (review), then VP: an internal mod output that presents
+// a payload beside its own valid (a valid-qualified bundle, boom4 `IssueSlot*`).
+// The `0sb?` guard written here is no longer needed (the valid crosses the
+// call port and `top` commits the payload only under `e.valid`:
+// sim/valid_port_output runs the unguarded form); this test keeps the guarded
+// idiom working. `live and t.f != 0` with `live` false is valid (the cleanup
+// round's short-circuit valid of `and`), so `busy` needs no guard.
+mod entry(clk:Clock, rst:Reset, go:U1, x:U8, drop:U1) -> (data:U8@[], busy:U1@[], valid:U1@[]) {
+  reg t:(a:U8, f:U1) = nil
+  const live = t.[valid]
+  if go != 0 { t = (a=x, f=x#[0..+1]) } elif drop != 0 { t = nil }
+  data = if live { t.a } else { 0sb? }
+  busy = U1(live and t.f != 0)
+  valid = U1(live)
+}
+
+pub mod top(clk:Clock, rst:Reset, go:U1, x:U8, drop:U1) -> (o:U8@[], b:U1@[]) {
+  const e = entry(clk, rst, go, x, drop)
+  o = if e.valid != 0 { e.data } else { 0 }
+  b = e.busy
+}
+
+test top.run {
+  mut d = top
+  tick 20 {
+    d.rst = clock < 2
+    d.go = U1(clock % 4 == 1)
+    d.x = clock
+    d.drop = U1(clock % 4 == 3)
+    step
+    // only a token taken when `go` holds (x = clock, 1 mod 4) is ever shown
+    assert(d.o == 0 or d.o % 4 == 1)
+  }
+}

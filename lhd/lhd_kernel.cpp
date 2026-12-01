@@ -194,9 +194,11 @@ std::vector<Set_option> list_set_options() {
   out.push_back(Set_option{"lhd.ram_max_mb",
                            "lhd",
                            "auto",
-                           "hard RAM ceiling of the whole process tree in MiB, checked against the MEASURED footprint (never a "
-                           "prediction) and armed as the RLIMIT_AS backstop: work over it stops with a clean TIMEOUT-memory "
-                           "instead of driving the machine into swap. auto = 80% of physical (or cgroup) RAM"});
+                           "hard RAM ceiling in MiB, HOST-WIDE: shared by every live lhd process of this user (and their "
+                           "children), checked against the MEASURED footprints (never a prediction) and armed as the RLIMIT_AS "
+                           "backstop, re-armed as other lhd processes grow or shrink: work over it stops with a clean "
+                           "TIMEOUT-memory naming the other lhd pids instead of driving the machine into swap. auto = 80% of "
+                           "physical (or cgroup) RAM"});
   out.push_back(Set_option{"lhd.ram_budget_mb",
                            "lhd",
                            "8192",

@@ -433,6 +433,9 @@ struct Result {
   std::vector<std::pair<std::string, std::string>> compile_cache_unit_keys;
   std::vector<std::pair<std::string, uint64_t>>    compile_cache_unit_interfaces;  // source interface hash per unit
   std::vector<std::string>                         compile_cache_clean_units;
+  // 3f-fluid VP: each source unit and the source units it imports (a re-lowered
+  // unit may call any of them: lhd_compile_cache valid-port bounds).
+  std::vector<std::pair<std::string, std::vector<std::string>>> compile_cache_imports;
   std::vector<std::string>                         compile_cache_restored_graphs;
   // Clean final graph bodies to overlay after a diagnostic-carrying partial
   // restore is refused and the complete pipeline runs live.
@@ -572,8 +575,9 @@ struct Sim_set_option {
   // `--set` parser checks it), the run (a drv.bin argument), or both.
   enum class Stage { lhd, codegen, run, both };
   // The sim_profile.md §3 trial-cost class of a TUNABLE knob (none = not one):
-  // R = a drv.bin argument, H = a host rebuild, G = regenerated C++.
-  enum class Tune { none, perf_r, perf_h, perf_g };
+  // R = a drv.bin argument, H = a host rebuild, G = regenerated C++. manual: a
+  // speed knob the tuner never moves (no tv1 key), set by hand only.
+  enum class Tune { none, perf_r, perf_h, perf_g, manual };
   std::string_view name;           // flag under sim.*, e.g. "checkpoint_min_secs" or "tune.dirty"
   std::string_view default_value;  // shown by `lhd list options`
   Kind             kind;
@@ -635,6 +639,34 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
      "or remainder by zero, a memory write or read outside its array -- naming the source location and cycle. One "
      "line per site (a soft limit, not a count); the simulated value is unchanged (X for a division, a dropped write, "
      "a 0 read). Usually a design bug, hence on by default", Sim_set_option::Stage::run},
+    // ---- sim.fuzz.* / sim.fluid.*: the randomized fluid harness and the fluid-flop jitter (3f-fluid subtask I,
+    // lhd_sim_fuzz.hpp). Off by default; one seed for both, lhd.seed (--seed).
+    {"fuzz.lambda",
+     "", Sim_set_option::Kind::path,
+     "NAME — instead of the file's tests, run a generated randomized harness on the fluid or pipe lambda NAME (a mod "
+     "with x/x_valid/x_retry ports too): random valid on its inputs, random retry on its outputs, and every output "
+     "token checked in order against a reference (sim.fuzz.golden); the first mismatch is reported with its output, "
+     "token index and cycle. The harness is written to <workdir>/fuzz/fuzz_NAME.prp. Seed: --seed"},
+    {"fuzz.golden",
+     "", Sim_set_option::Kind::path,
+     "NAME — the reference of sim.fuzz.lambda: a comb with the same ports (output token j == the comb of input token j), "
+     "or a lambda with the same fluid ports (same token streams). Empty: a second instance of sim.fuzz.lambda at "
+     "another timing. A pipe[N] lambda needs a comb golden"},
+    {"fuzz.tokens",
+     "200", Sim_set_option::Kind::count,
+     "tokens the harness sends on every input of sim.fuzz.lambda"},
+    {"fuzz.valid",
+     "50", Sim_set_option::Kind::count,
+     "1..100: percent chance per cycle that an idle input of the harness presents its next token"},
+    {"fuzz.retry",
+     "30", Sim_set_option::Kind::count,
+     "0..99: percent chance per cycle that the harness retries an output (none while it drains)"},
+    {"fluid.jitter",
+     "0", Sim_set_option::Kind::count,
+     "0..99: percent chance per cycle that each fluid flop (a typed fluid stage lowered to its ___fflop mod, the "
+     "default) withholds its token for that cycle: valid low to the consumer, the flop resends inside. Legal fluid "
+     "behaviour that only adds latency, so a latency-insensitive design still passes and one that assumes a latency "
+     "fails. Simulation only; seed: --seed", Sim_set_option::Stage::codegen},
     {"checkpoint",
      "true", Sim_set_option::Kind::boolean,
      "periodic editable state checkpoints of the DUT + testbench (default on; --restart-cycle needs them)", Sim_set_option::Stage::run},
@@ -655,7 +687,7 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
     // below enforces it), plus the tuner's own controls.
     {"tune.profile",
      "auto", Sim_set_option::Kind::tune_mode,
-     "legacy profile selection (auto|on|off); the native runtime does not collect generated-driver profiles", Sim_set_option::Stage::both},
+     "kernel-profile guided JIT layout (auto|on|off): only `on` with --workdir collects eval_kernels.txt on the first run and uses it on later runs; auto/off ignore it", Sim_set_option::Stage::both},
     {"tune.dirty",
      "auto", Sim_set_option::Kind::tri,
      "legacy generated-driver color activation option (auto|on|off); native kernels schedule activity from the design", Sim_set_option::Stage::codegen,
@@ -676,6 +708,15 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
      "llvm|auto selects the native simulator; the removed slop backend reports unsupported", Sim_set_option::Stage::codegen,
      Sim_set_option::Tune::perf_g,
      "be"},
+    {"tune.region",
+     "auto", Sim_set_option::Kind::tune_mode,
+     "off|on|auto — token-region kernels: a register that loads only under a runtime guard (a stage payload under its "
+     "token valid, a clock-gate activation) holds while the guard is off, so the ops only it needs become kernels the "
+     "simulator calls only while the guard holds, with no change check. on: every region of at least 32 words (gated) "
+     "or 64 (ungated); auto: only regions a static cost model expects to pay (none in a small ungated design), and a "
+     "design too large for activity gating is gated when its regions cover a large share of it. Speed only: the "
+     "simulated values never change (LHD_SIM_LNAST_REGION, a debug override, wins)", Sim_set_option::Stage::codegen,
+     Sim_set_option::Tune::manual},
     {"tune.export",
      "", Sim_set_option::Kind::path,
      "legacy generated-driver tuning export path; the native runtime does not produce tuning decisions"},
@@ -688,7 +729,8 @@ inline constexpr Sim_set_option kSimSetOptions[] = {
 };
 
 // Only speed knobs live under sim.tune.*: every entry there is either a tunable
-// knob (a trial-cost class and a tv1 key) or one of the tuner's controls, and
+// knob (a trial-cost class and a tv1 key), a manual speed knob (Tune::manual:
+// no tv1 key, the tuner never moves it) or one of the tuner's controls, and
 // every tunable knob lives there. A semantic, observability or plumbing knob
 // placed under `tune` fails the BUILD, not a test.
 consteval bool sim_tune_registry_ok() {
@@ -696,8 +738,9 @@ consteval bool sim_tune_registry_ok() {
     const bool in_tune = s.name.starts_with("tune.");
     const bool control
         = s.name == "tune.profile" || s.name == "tune.export" || s.name == "tune.profile_dir" || s.name == "tune.profile_stride";
-    const bool knob = s.tune != Sim_set_option::Tune::none;
-    if (in_tune != (control || knob) || (control && knob) || knob == s.tv_key.empty()) {
+    const bool knob   = s.tune != Sim_set_option::Tune::none;
+    const bool manual = s.tune == Sim_set_option::Tune::manual;  // a speed knob outside the tune vector
+    if (in_tune != (control || knob) || (control && knob) || (knob && !manual) == s.tv_key.empty()) {
       return false;
     }
     if (knob && s.stage != Sim_set_option::Stage::codegen && s.tune == Sim_set_option::Tune::perf_g) {
@@ -706,7 +749,7 @@ consteval bool sim_tune_registry_ok() {
   }
   return true;
 }
-static_assert(sim_tune_registry_ok(), "sim.tune.* holds only speed knobs (with a tv1 key) plus the tuner controls");
+static_assert(sim_tune_registry_ok(), "sim.tune.* holds only speed knobs (a tv1 key unless manual) plus the tuner controls");
 
 // The `synth.*` command-namespace options (consumed by synth_command -- the
 // one-shot compile -> pass.color reduce -> pass.color synth -> pass.abc ->
@@ -3072,7 +3115,7 @@ inline constexpr Synth_set_rename kSynthSetRenames[] = {
 // the unknown-subcommand hints, the general help and the machine records --
 // so the lists can never disagree again.
 inline constexpr std::string_view kPassSubcommands
-    = "color <alg> | partition | single_edge | satopt | abc | usyn | opentimer | formal | liberty gensim | semdiff | analyze | lg2lnast | lnast-llvm";
+    = "color <alg> | partition | single_edge | fflop | satopt | abc | usyn | opentimer | formal | liberty gensim | semdiff | analyze | lg2lnast | lnast-llvm";
 
 // One --set/--config option in the `pass.flag` vocabulary: an EPRP label of
 // the method that consumes it. Enumerated from the live registry, so

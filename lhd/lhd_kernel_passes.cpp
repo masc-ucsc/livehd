@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <sstream>
 #include <functional>
 #include <iterator>
 
@@ -13,6 +14,7 @@
 #include "color_common.hpp"
 #include "graph_library_singleton.hpp"
 #include "diag.hpp"
+#include "fflop.hpp"
 #include "core/hash_util.hpp"
 #include "file_utils.hpp"
 #include "synth_policy.hpp"
@@ -23,6 +25,7 @@
 #include "pass.hpp"
 #include "proof_prep.hpp"
 #include "rapidjson/document.h"
+#include "query.hpp"
 #include "semdiff.hpp"
 #include "str_tools.hpp"
 
@@ -85,9 +88,47 @@ void semdiff_command(Options& opts, Result& res) {
   // top pair.
   const bool stats = opts.stats;
   const bool hier  = truthy("hier", "1");
+  // --set pass.semdiff.fflop=true: every instance of a fluid-flop module (the
+  // Verilog fflop of ware/fluid, its translation, a Pyrope fluid stage's
+  // generated lambda) becomes one Fflop cell on both sides first, so the two
+  // designs pair fluid flop to fluid flop (graph/fflop.hpp; in memory only).
+  if (truthy("fflop", "false")) {
+    if (truthy("save", stats ? "0" : "1")) {
+      throw Lhd_error{"usage",
+                      "pass semdiff: fflop=true collapses fluid flops in the loaded libraries, which a saving run would write back",
+                      "pass --set pass.semdiff.save=0 (the --stats default), or use `lhd pass fflop` to write a collapsed copy"};
+    }
+    int collapsed = 0;
+    for (auto* side : {&ref_var, &impl_var}) {
+      for (const auto& g : side->graphs) {
+        if (g) {
+          collapsed += livehd::fflop::collapse_instances(*g);
+        }
+      }
+    }
+    if (!opts.quiet) {
+      std::print("semdiff: collapsed {} fluid flop instance(s) into Fflop cells\n", collapsed);
+    }
+  }
 
   livehd::semdiff::Semdiff_options o;
   o.matching_names     = truthy("matching_names", stats ? "true" : "false");
+  // --set pass.semdiff.match=ref=impl,... or @FILE: explicit state pairs (the
+  // formal.lec.match spelling), tier-1 anchors like a name match.
+  if (auto spec = label("match", ""); !spec.empty()) {
+    std::string text = spec;
+    if (spec.front() == '@') {
+      const std::string path = spec.substr(1);
+      if (!fs::is_regular_file(path)) {
+        throw Lhd_error{"missing_file", std::format("pass.semdiff.match file not found: {}", path), ""};
+      }
+      std::ifstream     f(path);
+      std::stringstream ss;
+      ss << f.rdbuf();
+      text = ss.str();
+    }
+    o.seed_pairs = livehd::lec::parse_match_pairs(text);
+  }
   o.state_pairing      = truthy("state_pairing", stats ? "true" : "false");
   o.project_state_bits = stats;
   o.dump_state         = truthy("dump_state", "false");
@@ -714,6 +755,7 @@ void load_lg_into_var(const std::string& lib_path, Eprp_var& var) {
       var.add(g);
     }
   }
+  expand_fflop_cells(var);  // only semdiff models the Fflop cell itself
 }
 
 // Stamp labels["top"] with --top resolved once against the loaded library, so
@@ -1361,6 +1403,80 @@ void pass_command(Options& opts, Result& res) {
         livehd::Hhds_graph_library::save(lg_out->path);
       }
       res.outputs.push_back(lg_out->path);
+    }
+  } else if (sub == "fflop") {
+    // Fluid flops (graph/fflop.hpp): every instance of a fluid-flop module --
+    // the Verilog `fflop` of ware/fluid and its specializations, its Pyrope
+    // translation, the generated `___fstage_*` lambda of a Pyrope fluid stage
+    // -- becomes ONE Fflop cell, written to a new lg: library. The input is
+    // loaded raw (not through load_lg_into_var, which expands Fflop cells).
+    if (!graph_out) {
+      throw Lhd_error{"usage", "pass fflop needs --emit-dir lg:OUT/ (or a verilog: output)", ""};
+    }
+    if (fs::weakly_canonical(graph_out->path) == fs::weakly_canonical(lg_in)) {
+      throw Lhd_error{"usage", "fflop --emit-dir lg: must differ from the input lg:", ""};
+    }
+    auto&                                    srclib = livehd::Hhds_graph_library::instance(lg_in);
+    std::vector<std::shared_ptr<hhds::Graph>> graphs;
+    for (const hhds::Gid id : srclib.all_gids()) {
+      if (auto g = srclib.get_graph(id)) {
+        graphs.push_back(g);
+      }
+    }
+    if (graphs.empty()) {
+      throw Lhd_error{"config", std::format("lg: input {} holds no graphs", lg_in), ""};
+    }
+    int collapsed = 0;
+    {
+      Phase_timer phase(res, "pass.fflop");
+      for (const auto& g : graphs) {
+        collapsed += livehd::fflop::collapse_instances(*g);
+      }
+    }
+    std::error_code ec;
+    fs::remove_all(graph_out->path, ec);
+    ensure_dir(graph_out->path);
+    auto& outlib = livehd::Hhds_graph_library::instance(graph_out->path);
+    // Copy the design closure: from --top when given, else every graph that
+    // is still instantiated or is a root. Fluid-flop defs no longer
+    // instantiated anywhere are left behind.
+    std::vector<std::string> roots;
+    if (!opts.top.empty()) {
+      std::vector<std::string> names;
+      for (const auto& g : graphs) {
+        names.emplace_back(g->get_name());
+      }
+      roots.push_back(resolve_top_name(names, opts.top, "pass.fflop"));
+    } else {
+      absl::flat_hash_set<std::string> used;
+      for (const auto& g : graphs) {
+        for (auto n : g->body().nodes()) {
+          if (livehd::graph_util::type_op_of(n) == Ntype_op::Sub) {
+            if (auto io = n.get_subnode_io()) {
+              used.emplace(io->get_name());
+            }
+          }
+        }
+      }
+      for (const auto& g : graphs) {
+        if (!used.contains(g->get_name())) {
+          roots.emplace_back(g->get_name());
+        }
+      }
+    }
+    for (const auto& r : roots) {
+      if (!r.empty() && !livehd::copy_with_callees(outlib, srclib, r)) {
+        throw Lhd_error{"internal", std::format("pass fflop: could not copy module '{}' into {}", r, graph_out->path), ""};
+      }
+    }
+    {
+      Phase_timer phase(res, "lg.save");
+      livehd::Hhds_graph_library::save(graph_out->path);
+    }
+    res.outputs.push_back(graph_out->path);
+    res.recipe_steps.emplace_back(std::format("pass.fflop collapsed:{}", collapsed));
+    if (!opts.quiet) {
+      std::print("fflop: collapsed {} fluid flop instance(s) into Fflop cells\n", collapsed);
     }
   } else if (sub == "lg2lnast") {
     // Prototype graph -> LNAST lowering (pass/lg2lnast/README.md). The output is

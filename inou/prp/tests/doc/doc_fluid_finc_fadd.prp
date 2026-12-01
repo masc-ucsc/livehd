@@ -1,0 +1,16 @@
+/*
+:name: doc_fluid_finc_fadd
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:161 must elaborate.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+// ---- begin 06d-fluid.md:161 ----
+fluid finc(a:U8) -> (r:U9) {
+  r = a + 1          // r.[valid] = a.[valid];  a.[retry] = r.[retry]
+}
+
+fluid fadd(a:U8, b:U8) -> (s:U9) {
+  s = a + b          // waits for both; an input that arrived early is held
+}
+// ---- end 06d-fluid.md:161 ----

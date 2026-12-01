@@ -1,0 +1,70 @@
+/*
+:name: fluid_try_compose
+:type: simulation
+*/
+// 3f-fluid E (Semantic cleanups): an output's valid never depends on its own
+// retry, also through a try's else arm. The docs' try/else block (one2two)
+// feeding the docs' finc used to close o1_valid -> finc.a_retry -> o1_retry ->
+// o1_valid (o1's valid read its own retry through the abort that enables the
+// else arm). The scoreboard checks that every taken token leaves through
+// exactly one output, in the same cycle, with its payload.
+fluid one2two(inp:U8) -> (o1:U8, o2:U8) {
+  try {
+    o1 = inp
+  } else {
+    o2 = inp                   // taken when inp is valid but o1 is retried
+  }
+}
+
+fluid finc(a:U8) -> (r:U8) {
+  wrap r = a + 1
+}
+
+pub mod fluid_try_compose(have:Bool, r2:Bool, down:Bool) -> (errors:U8@[0], n1:U16@[0], n2:U16@[0]) {
+  reg send:U8 = 0
+  reg nerr:U8 = 0
+  reg c1:U16  = 0
+  reg c2:U16  = 0
+
+  fluid mut a:U8 = nil
+  if have { a = send }
+  fluid (o1, o2) = one2two(a)
+  o2.[retry] = r2
+  fluid z = finc(o1)
+  z.[retry] = down
+
+  mut inc1:U8 = 0
+  wrap inc1 = send + 1
+  const taken = have and not a.[retry]
+  if taken != (z.[fire] or o2.[fire]) { wrap nerr += 1 }
+  if z.[fire] and o2.[fire] { wrap nerr += 1 }
+  if z.[fire] != (have and not down) { wrap nerr += 1 }      // o1 always offered: finc decides
+  if o2.[fire] != (have and down and not r2) { wrap nerr += 1 }
+  if z.[fire] {
+    if z != inc1 { wrap nerr += 1 }
+    wrap c1 += 1
+  }
+  if o2.[fire] {
+    if o2 != send { wrap nerr += 1 }
+    wrap c2 += 1
+  }
+  if taken { wrap send += 1 }
+  errors = nerr
+  n1     = c1
+  n2     = c2
+}
+
+test fluid_try_compose.scoreboard {
+  mut dut = fluid_try_compose
+  mut rnd:U32 = 0x0bad_cafe
+  tick 300 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock == 0
+    dut.have  = rnd#[3] == 1 or rnd#[5] == 1
+    dut.r2    = rnd#[9] == 1
+    dut.down  = rnd#[12] == 1
+    step
+  }
+  assert(dut.errors == 0, "every taken token leaves once, through one output, with its payload")
+  assert(dut.n1 > 40 and dut.n2 > 15, "tokens flow through both outputs")
+}

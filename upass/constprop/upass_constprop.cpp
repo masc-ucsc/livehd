@@ -535,6 +535,32 @@ void uPass_constprop::check_unsigned_positive_overflow(std::string_view lhs, con
   });
 }
 
+namespace {
+// Don't-care exemptions of the array element-store check, matching the scalar
+// declaration rule (prp2lnast literal_scalar_kind: only `0sb?` and `0ub?` are
+// typeless). A position past every stored word reads the sign extension.
+constexpr int kSignBitPos = 1 << 24;
+
+// `0sb?` (every bit '?') or `0ub?` (0 or 1): a single unknown bit, which a
+// Bool takes. A partly known value such as `0ub1?` (2 or 3) is an integer.
+bool is_single_unknown_bit(const Dlop& v) {
+  if (!v.is_integer() || !v.unknown_bit_test(0)) {
+    return false;
+  }
+  const bool sign_q = v.unknown_bit_test(kSignBitPos);
+  if (!sign_q && v.is_negative()) {
+    return false;
+  }
+  for (int p = 1; p < 128; ++p) {
+    const bool q = v.unknown_bit_test(p);
+    if (sign_q ? !q : (q || v.bit_test(p))) {
+      return false;  // `0sb?` needs every bit '?'; `0ub?` every bit above 0 a known 0
+    }
+  }
+  return true;
+}
+}  // namespace
+
 void uPass_constprop::check_field_store_kind(std::string_view field_key, const Dlop& value) {
   // Value kind (string vs integer); skip nil/invalid/unknown values.
   if (value.is_invalid() || value.is_nil()) {
@@ -570,7 +596,7 @@ void uPass_constprop::check_field_store_kind(std::string_view field_key, const D
           });
           return;
         }
-        if (elem_kind == upass::Kind::boolean && value.is_integer() && !v_bool) {
+        if (elem_kind == upass::Kind::boolean && value.is_integer() && !v_bool && !is_single_unknown_bit(value)) {
           livehd::diag::sink().emit(livehd::diag::Diagnostic{
               .severity = livehd::diag::Severity::error,
               .code     = "assign-type-mismatch",
@@ -584,7 +610,11 @@ void uPass_constprop::check_field_store_kind(std::string_view field_key, const D
           });
           return;
         }
-        if (elem_kind == upass::Kind::integer && value.is_integer() && !v_bool && value.is_negative()) {
+        // A value whose sign bit is '?' (the don't-care `0sb?`) is not a
+        // negative value: it fits an unsigned element (CL2 c). A known sign
+        // bit of 1 (`0sb1?`, -2 or -1) is negative whatever its low bits.
+        if (elem_kind == upass::Kind::integer && value.is_integer() && !v_bool && !value.unknown_bit_test(kSignBitPos)
+            && value.is_negative()) {
           if (const auto& mn = rb->get_attr("__elem_min"); !mn.is_invalid() && !mn.is_negative()) {
             livehd::diag::sink().emit(livehd::diag::Diagnostic{
                 .severity = livehd::diag::Severity::error,
@@ -2886,8 +2916,8 @@ std::optional<uPass_constprop::Does_operand> uPass_constprop::decode_prim_type_t
     op.kind = Does_operand::Kind::string;
     return op;
   }
-  if (name == "Clock" || name == "Reset") {
-    op.kind = name == "Clock" ? Does_operand::Kind::clock : Does_operand::Kind::reset;
+  if (name == "Clock" || name == "Reset" || name == "Clear") {
+    op.kind = name == "Clock" ? Does_operand::Kind::clock : name == "Clear" ? Does_operand::Kind::clear : Does_operand::Kind::reset;
     return op;
   }
   const bool is_u = (name == "Unsigned");
@@ -2998,9 +3028,11 @@ std::optional<uPass_constprop::Does_operand> uPass_constprop::resolve_does_opera
       return t;
     }
   }
-  // A `Clock`/`Reset` input is its own basic type, not a Bool.
+  // A `Clock`/`Reset`/`Clear` input is its own basic type, not a Bool.
   if (const auto* pe = lm->get_lnast()->io_meta().find(name); pe != nullptr && pe->sig != Io_sig::none) {
-    op.kind = pe->sig == Io_sig::clock ? Does_operand::Kind::clock : Does_operand::Kind::reset;
+    op.kind = pe->sig == Io_sig::clock   ? Does_operand::Kind::clock
+              : pe->sig == Io_sig::clear ? Does_operand::Kind::clear
+                                         : Does_operand::Kind::reset;
     return op;
   }
   if (bundle_is_tuple) {
@@ -3123,8 +3155,9 @@ std::optional<bool> uPass_constprop::scalar_does(const Does_operand& a, const Do
   if (a.kind != b.kind) {
     return false;
   }
-  if (a.kind == Kind::string || a.kind == Kind::boolean || a.kind == Kind::clock || a.kind == Kind::reset) {
-    return true;  // same basic type of boolean/string/Clock/Reset → true
+  if (a.kind == Kind::string || a.kind == Kind::boolean || a.kind == Kind::clock || a.kind == Kind::reset
+      || a.kind == Kind::clear) {
+    return true;  // same basic type of boolean/string/Clock/Reset/Clear → true
   }
   // Both integer: envelope superset `a.max>=b.max and a.min<=b.min`, with
   // ±∞ flags short-circuiting the finite Dlop compares.
@@ -3321,10 +3354,15 @@ void uPass_constprop::fold_has(const std::string& dst) {
     return;
   }
   std::shared_ptr<Bundle const> b;
+  std::string                   lhs;
   if (is_type(Lnast_ntype::Lnast_ntype_ref)) {
-    b = st().get_bundle(current_text());
+    lhs = std::string(current_text());
+    b   = st().get_bundle(lhs);
   }
-  if (!b) {
+  // A kept call (`const r = sub(a=1)`, a Sub instance): its fields are exactly the callee's declared outputs, which
+  // the handle's bundle does not hold (it would answer a false `r has "o"`).
+  const auto outs = lhs.empty() ? st().sub_output_names.end() : st().sub_output_names.find(lhs);
+  if (!b && outs == st().sub_output_names.end()) {
     return;
   }
   if (!move_to_sibling()) {
@@ -3337,6 +3375,21 @@ void uPass_constprop::fold_has(const std::string& dst) {
     key_val = st().get_trivial(current_text());
   }
   if (key_val.is_invalid()) {
+    return;
+  }
+  if (outs != st().sub_output_names.end()) {
+    if (!key_val.is_string()) {
+      return;  // an instance's fields are named: leave a positional key to the usual error
+    }
+    const std::string s       = strip_pyrope_quotes(key_val.to_pyrope());
+    const auto        unquote = [](std::string_view name) {
+      return name.size() >= 2 && name.front() == '`' && name.back() == '`' ? name.substr(1, name.size() - 2) : name;
+    };
+    const bool found = std::ranges::any_of(outs->second, [&](const std::string& o) {
+      const auto on = unquote(o);
+      return on == s || (on.size() > s.size() && on.starts_with(s) && on[s.size()] == '.');
+    });
+    store_trivial(dst, Dlop::create_bool(found));
     return;
   }
 
@@ -4937,6 +4990,12 @@ void uPass_constprop::process_tuple_get() {
       // Runtime index: must be a known constant to fold statically.
       const auto idx = st().get_trivial(current_text());
       if (idx.is_invalid() || idx.is_nil() || idx.has_unknowns()) {
+        // A runtime entry read of a 1-D array keeps the element's declared
+        // type (a `[N]Bool` entry is a Bool, a `[N]U1` entry a U1), as a
+        // constant index does (CL2 f: `U1(q[i])` had no typed operand).
+        if (!first_captured && is_last_child()) {
+          note_array_entry_read(dst, src);
+        }
         move_to_parent();
         return;  // can't fold unknown index — leave runtime accesses unchecked
       }
@@ -4959,6 +5018,13 @@ void uPass_constprop::process_tuple_get() {
   } while (!is_last_child() && move_to_sibling());
 
   move_to_parent();
+
+  // A constant-index lane of a 1-D array has the element's type exactly as a
+  // runtime index does (a register or port lane holds no folded value whose
+  // facts could carry it).
+  if (first_captured && first_is_index && key.size() == src.size() + 1 + first_seg.size()) {
+    note_array_entry_read(dst, src);
+  }
 
   // Bundle-access check: the (comptime-known) top-level key must be a valid
   // index/field of `src`'s bundle; an all-index nested path (`b[2][10]`)
@@ -5092,9 +5158,17 @@ void uPass_constprop::process_tuple_get() {
       }
       Bundle::Entry fe = sb->get_entry(bundle_path::of_string(fpath));
       if (first_is_index && fe.decl_max.is_invalid() && !sb->get_attr("__elem_max").is_invalid()) {
-        fe.kind     = upass::Kind::integer;
-        fe.decl_max = sb->get_attr("__elem_max");
-        fe.decl_min = sb->get_attr("__elem_min");
+        // A `[N]Bool` lane reads as a Bool (its [0,1] envelope is only the
+        // array marker), never as a 1-bit integer (CL2 f).
+        if (upass::decl_facts::array_elem_is_bool(*sb)) {
+          if (fe.kind == upass::Kind::unknown) {
+            fe.kind = upass::Kind::boolean;
+          }
+        } else {
+          fe.kind     = upass::Kind::integer;
+          fe.decl_max = sb->get_attr("__elem_max");
+          fe.decl_min = sb->get_attr("__elem_min");
+        }
       }
       const bool facts = fe.kind != upass::Kind::unknown || fe.mode != upass::Mode::unknown || !fe.decl_max.is_invalid()
                          || !fe.decl_min.is_invalid() || fe.comptime;
@@ -5227,6 +5301,20 @@ void uPass_constprop::process_tuple_get() {
     // the source's trivial value so the named-field reader and the bare
     // scalar reader converge on the same answer.
     store_trivial(dst, st().get_trivial(src));
+  }
+}
+
+void uPass_constprop::note_array_entry_read(const std::string& dst, const std::string& src) {
+  const auto sb = st().get_bundle(src);
+  if (sb && !sb->get_attr("__elem_max").is_invalid()) {
+    if (upass::decl_facts::is_1d_array_bundle(*sb)) {
+      st().tget_array_elem.insert_or_assign(dst, src);
+    }
+    return;
+  }
+  const auto* ln = lm->get_lnast() ? lm->get_lnast().get() : nullptr;
+  if (ln != nullptr && upass::decl_facts::is_1d_scalar_array_port(ln->io_meta().find(src))) {
+    st().tget_array_elem.insert_or_assign(dst, src);  // an array port (also a rolled loop body's array)
   }
 }
 

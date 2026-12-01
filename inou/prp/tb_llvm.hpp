@@ -30,12 +30,15 @@ namespace prp_tb {
 // Resolve the modules instantiated by test blocks against the compiled definitions.
 bool discover_duts(const std::string& file, const std::vector<std::string>& modules, std::vector<std::string>& used, std::string& err);
 
+// Collect candidate testbench observation paths relative to the DUT.
+bool discover_cells(const std::string& file, std::vector<std::string>& cells, std::string& err);
+
 // Parse `file`, lower every `test` matching `test_sel` (empty = all) against the `<stem>.dut.json`
 // files in `simdir`, and write the object + manifest. Returns 0 and fills `tests`, or non-zero with `err`.
 // `also_trace`: write `drv.tb.trace.o` as well, the same tests with a per-step trace hook and a stop flag (the observation
 // replay tool runs it; the simulation object itself carries no tracing code).
 int generate(const std::string& file, const std::string& simdir, const std::string& test_sel,
              std::vector<prp_sim::Test_info>& tests, std::string& err, bool also_trace, bool dump_bitcode, bool eval_counts,
-             std::optional<uint64_t> cache_salt);
+             bool profile_use, std::optional<uint64_t> cache_salt);
 
 }  // namespace prp_tb

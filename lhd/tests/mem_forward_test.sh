@@ -40,7 +40,7 @@ fail() { echo "FAIL: $*"; exit 1; }
 
 cat > "$W/rf.prp" <<'EOF'
 pub mod rf(rst:Bool, a:U4, wsel:U1, rsel:U1, we:Bool) -> (z:U4@[0]) {
-  reg t:[2]U4
+  reg t:[2]U4 = 0sb?
   if rst {
     t[0] = 0
     t[1] = 0

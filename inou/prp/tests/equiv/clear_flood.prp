@@ -1,0 +1,33 @@
+/*
+:name: clear_flood
+:type: equiv
+:pyrope_top: clear_flood
+:verilog_top: clear_flood
+*/
+// 3f-fluid D (R4, decision Q2): the clear floods DOWN from a declared `Clear`
+// input through calls that leave it to the caller. `mid` holds no state but
+// reaches `leaf`, so both mint `clear` and are auto-wired from `clr`; `incr`
+// has no state and gets no port; an explicit `clear=` at a call overrides the
+// caller's clear for that subtree (sim/clear_generic_call covers a generic,
+// specialized callee).
+mod leaf(en:Bool) -> (q:U4@[0]) {
+  reg c:U4 = 1
+  if en { wrap c += 1 }
+  q = c
+}
+mod mid(en:Bool) -> (q:U4@[0]) {
+  q = leaf(en=en)
+}
+mod incr(a:U4) -> (q:U5@[0]) {
+  q = a + 1
+}
+mod own(en:Bool) -> (q:U6@[0]) {
+  reg c:U6 = 2
+  if en { wrap c += 1 }
+  q = c
+}
+pub mod clear_flood(clr:Clear, kill:Bool, en:Bool) -> (a:U4@[0], b:U5@[0], g:U6@[0]) {
+  a = mid(en=en)
+  b = incr(a=a)
+  g = own(en=en, clear=kill)
+}

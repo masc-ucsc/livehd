@@ -2,6 +2,7 @@
 
 #include "cgen_llvm.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <filesystem>
@@ -9,6 +10,7 @@
 #include <functional>
 #include <string>
 #include <system_error>
+#include <unordered_map>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -266,7 +268,7 @@ TEST(CgenLlvm, SelectsOnOneConditionShareOneBranch) {
   for (const auto& block : *(*module)->getFunction("fused_regions")) {
     for (const auto& instruction : block) {
       branches += llvm::isa<llvm::CondBrInst>(instruction);
-      selects  +=llvm::isa<llvm::SelectInst>(instruction) && instruction.getType()->isIntegerTy(64);
+      selects  += llvm::isa<llvm::SelectInst>(instruction) && instruction.getType()->isIntegerTy(64);
     }
   }
   EXPECT_EQ(branches, 2u);  // one per condition level, shared by both outputs
@@ -1751,7 +1753,9 @@ TEST(CgenLlvm, SharedKernelBindsPackedSpillsAtDifferentBytes) {
   std::string                            shape, error;
   for (unsigned n = 0; n < 2; ++n) {
     Cgen_llvm kernel("copy_lane" + std::to_string(n), Cgen_llvm::State_layout{4, {{n, 7, false, input_bits[n]}}});
-    const std::vector<Cgen_llvm::Dirty_mask> dirty{{3, uint64_t{1} << n}};
+    const std::vector<Cgen_llvm::Dirty_mask> dirty{
+        {3, uint64_t{1} << n}
+    };
     ASSERT_TRUE(kernel.add_state_output(2, 2, kernel.input(0), dirty, error, output_bytes[n])) << error;
     std::string code;
     ASSERT_TRUE(kernel.encode_kernel(code, instances[n], error)) << error;
@@ -2725,7 +2729,7 @@ TEST(CgenLlvm, NestedEmbeddedLoopsUnrollOnlyTheInner) {
       }
       return expected;
     });
-    EXPECT_EQ(shape.full, 0u) << outer;  // the inner loops always unroll
+    EXPECT_EQ(shape.full, 0u) << outer;      // the inner loops always unroll
     EXPECT_EQ(shape.disabled, 1u) << outer;  // the outer loop never unrolls
   }
 }
@@ -2773,4 +2777,144 @@ TEST(CgenLlvm, HotmuxOverlapAndMuxSelectorPastTheArmsNeverTrap) {
   }
   std::filesystem::remove(path);
   std::filesystem::remove(object);
+}
+
+TEST(CgenLlvm, SharedKernelBindsDifferingConstantsAndFoldsInvariantOnes) {
+  const auto                             path = std::filesystem::temp_directory_path() / "livehd-shared-bound-consts.o";
+  std::vector<Cgen_llvm::Kernel_binding> instances(4);
+  std::string                            shape, error;
+  for (size_t n = 0; n < instances.size(); ++n) {
+    const size_t base = 16 * n;
+    Cgen_llvm    kernel("tile_const" + std::to_string(n),
+                        Cgen_llvm::State_layout{
+                            128,
+                            {{base, 32, true}, {base + 1, 96, true}}
+    });
+    // n == 0 uses 0 on purpose: an ordinary ConstantInt(0) would fold `x + 0` away
+    // in instance 0 while keeping `add` in instances 1..3.
+    const auto   x         = kernel.input(0);
+    const auto   tile_id   = kernel.bind_constant(32, n == 0 ? 0 : 0x100u * n, true);
+    const auto   invariant = kernel.bind_constant(32, 0x5a5a5a5au, true);
+    const auto   sum       = kernel.binary(Cgen_llvm::Binary_op::add, x, tile_id, 32, true);
+    const auto   mixed     = kernel.binary(Cgen_llvm::Binary_op::bit_xor, sum, invariant, 32, true);
+
+    // Also bind a multi-word (>64-bit) constant after a loop splits the entry block.
+    Cgen_llvm::Value              idx;
+    std::vector<Cgen_llvm::Value> phis, finals;
+    ASSERT_TRUE(kernel.loop_begin(2, 0, 4, {mixed}, idx, phis));
+    const auto loop_bias = kernel.bind_constant(32, 7 + n, true);
+    const auto step      = kernel.binary(Cgen_llvm::Binary_op::add, phis[0], loop_bias, 32, true);
+    ASSERT_TRUE(kernel.loop_end({step}, finals));
+
+    const auto wide_in   = kernel.input(1);
+    const auto wide_mask = kernel.bind_constant_words(96, {0x1111111111111111ull + n, 0x22222222ull + 3 * n}, true);
+    const auto wide_out  = kernel.binary(Cgen_llvm::Binary_op::bit_xor, wide_in, wide_mask, 96, true);
+
+    const std::vector<Cgen_llvm::Dirty_mask> dirty{
+        {127, uint64_t{1} << n}
+    };
+    ASSERT_TRUE(kernel.add_state_output(base + 4, base + 4, finals[0], dirty, error)) << error;
+    ASSERT_TRUE(kernel.add_state_output(base + 6, base + 6, wide_out, dirty, error)) << error;
+
+    std::string code;
+    ASSERT_TRUE(kernel.encode_kernel(code, instances[n], error)) << error;
+    if (n == 0) {
+      shape = std::move(code);
+    } else {
+      ASSERT_EQ(code, shape);
+    }
+  }
+
+  size_t count = 0;
+  ASSERT_TRUE(Cgen_llvm::write_kernel_group(shape, instances, path.string(), {}, false, count, error)) << error;
+  EXPECT_GT(count, 0u);
+
+  livehd::sim::Native_objects objects;
+  ASSERT_TRUE(objects.load(path.string(), error)) << error;
+  std::vector<uint64_t> state(128, 0);
+  for (size_t n = 0; n < instances.size(); ++n) {
+    const size_t base = 16 * n;
+    state[base]       = 0x12345600ull + n;
+    state[base + 1]   = 0xabcdef0123456789ull;
+    state[base + 2]   = 0x0000fedcba98ull;
+  }
+  for (size_t n = 0; n < instances.size(); ++n) {
+    const auto fn = objects.lookup(instances[n].name, error);
+    ASSERT_NE(fn, nullptr) << error;
+    fn(state.data(), nullptr);
+    const size_t   base     = 16 * n;
+    const uint32_t id_c     = n == 0 ? 0u : static_cast<uint32_t>(0x100u * n);
+    const uint32_t init_val = (static_cast<uint32_t>(state[base]) + id_c) ^ 0x5a5a5a5au;
+    const uint32_t exp32    = init_val + 2u * static_cast<uint32_t>(7 + n);
+    EXPECT_EQ(state[base + 4], exp32) << n;
+    EXPECT_EQ(state[base + 6], state[base + 1] ^ (0x1111111111111111ull + n)) << n;
+    EXPECT_EQ(state[base + 7], (state[base + 2] ^ (0x22222222ull + 3 * n)) & 0xffffffffull) << n;
+    EXPECT_NE(state[127] & (uint64_t{1} << n), 0ull) << n;
+  }
+  std::filesystem::remove(path);
+}
+
+// mixed_soc (2026-11-29): `lhd sim --setup-only` overflowed the 8 MB stack in LLVM's AggressiveInstCombine
+// (optimizeShiftInOrChain recurses once per Or of a one-use chain feeding `icmp ne X, 0`). The chain was the
+// per-dirty-group change accumulator: one `acc | diff` per state store, left-deep, as long as the stores sharing a
+// group. It is a balanced tree now: its depth must stay logarithmic, and the dirty bit must still be set.
+TEST(CgenLlvm, StateChangeAccumulatorIsABalancedOrTree) {
+  if constexpr (std::endian::native != std::endian::little) {
+    return;
+  }
+  constexpr size_t n = 300;  // stores sharing one dirty group (the old chain: 299 deep; the tree: 9)
+  Cgen_llvm        kernel("change_tree", Cgen_llvm::State_layout{n + 1, {}});
+  std::string      error;
+
+  const auto dirty = std::vector<Cgen_llvm::Dirty_mask>(1, Cgen_llvm::Dirty_mask{.word = n, .mask = 1});
+  for (size_t i = 0; i < n; ++i) {
+    ASSERT_TRUE(kernel.add_state_output(i, i, kernel.constant(16, i + 1), dirty, error)) << error;
+  }
+  const auto bc = std::filesystem::temp_directory_path() / "livehd-change-tree.bc";
+  ASSERT_TRUE(kernel.write_bitcode(bc.string(), error)) << error;
+  auto buffer = llvm::MemoryBuffer::getFile(bc.string());
+  ASSERT_TRUE(buffer);
+  llvm::LLVMContext context;
+  auto              module = llvm::parseBitcodeFile((*buffer)->getMemBufferRef(), context);
+  ASSERT_TRUE(module);
+  const auto* function = (*module)->getFunction("change_tree");
+  ASSERT_NE(function, nullptr);
+  // Longest path of Or instructions (operand to user) anywhere in the function.
+  std::unordered_map<const llvm::Value*, size_t> depth;
+  size_t                                         deepest = 0;
+  for (const auto& block : *function) {
+    for (const auto& inst : block) {
+      if (inst.getOpcode() != llvm::Instruction::Or) {
+        continue;
+      }
+      size_t d = 1;
+      for (const auto& op : inst.operands()) {
+        if (const auto it = depth.find(op.get()); it != depth.end()) {
+          d = std::max(d, it->second + 1);
+        }
+      }
+      depth[&inst] = d;
+      deepest      = std::max(deepest, d);
+    }
+  }
+  EXPECT_LE(deepest, 2 * static_cast<size_t>(std::bit_width(n)) + 4);
+  std::filesystem::remove(bc);
+
+  const auto obj = std::filesystem::temp_directory_path() / "livehd-change-tree.o";
+  ASSERT_TRUE(kernel.write_object(obj.string(), error)) << error;
+  livehd::sim::Native_objects objects;
+  ASSERT_TRUE(objects.load(obj.string(), error)) << error;
+  auto fn = objects.lookup("change_tree", error);
+  ASSERT_NE(fn, nullptr) << error;
+  std::vector<uint64_t> state(n + 1, 0);
+  for (size_t i = 0; i < n; ++i) {
+    state[i] = i + 1;  // every store is a no-op: no change, no dirty bit
+  }
+  fn(state.data(), nullptr);
+  EXPECT_EQ(state[n], 0u);
+  state[n / 2] = 0;  // one store changes its word
+  fn(state.data(), nullptr);
+  EXPECT_EQ(state[n / 2], n / 2 + 1);
+  EXPECT_EQ(state[n], 1u);
+  std::filesystem::remove(obj);
 }

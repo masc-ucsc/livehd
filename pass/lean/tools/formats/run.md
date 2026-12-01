@@ -13,7 +13,7 @@ cert_run <cert> [bind:<file>] [stim:<file>] [edges:all|edges:third|edges:file:<p
          [max:<cycles>] [stop:<output>=<value>]
          [trace:<dir>] [vcd:<file>] [lockstep:<route>]
          [ckpt-at:<cycle>:<file>] [ckpt-out:<file>] [compact:<cycles>]
-         [inc:off|inc:scan] [mem:fun] [share:off] [loop:full] [ir:raw]
+         [inc:off|inc:scan] [mem:fun] [share:off] [loop:full] [ir:raw] [moore:off]
 ```
 
 ## Options
@@ -37,6 +37,24 @@ cert_run <cert> [bind:<file>] [stim:<file>] [edges:all|edges:third|edges:file:<p
   once, only the outputs decoded); `loop:full` runs its earlier step, which converts the whole state
   to the residual's and back every cycle.
   Every combination gives the same trace (`tests/engine_check.lean`).
+- A run with a bus checks once whether the design is MOORE (`Compiler/Moore`'s `isMoore`: no
+  output reads an input through nodes in the same cycle; an asynchronous-reset flop counts as
+  reading its reset input) and says so on its second line: `moore: yes (the outputs are
+  evaluated once per cycle)`, `moore: yes (no mealy check; ...)` (below), `moore: no (output
+  <name> reads an input in the same cycle)`, or `moore: off (moore:off)`. On a Moore design the
+  outputs on the guess are the outputs on the final inputs (`isMoore_sound`), so each cycle
+  evaluates the outputs once and steps once with the final inputs, with no second peek, no second
+  step and no `mealy` check. `vc` peeks with its own engine. `ir`, `ir:raw`, `ref` and `fp` (both
+  engines) peek with the outputs of the design's output cone alone (`Moore.coneOutputs`: the
+  slots the outputs read through nodes, evaluated as `interpretDesign` evaluates them; a design
+  whose outputs are registers has a cone of no nodes), when the cone has at most 1/32 of the nodes
+  (`ConePlan.cheap`); `ir`'s, `ir:raw`'s and the encoded `fp`'s peeks run their step's runtime
+  check first, so a refusal comes where it came before (`fp loop:full`'s does not: its check
+  converts the whole state, which the peek saves; a refusal comes from its step). With a larger
+  cone, and on `vc inc:off`, which has no peek (a cone peek would have to be proved against the
+  program it runs), the route steps on the guess and once more on the final inputs when a request
+  completed, without the check (`moore: yes (no mealy check; ...)`). `moore:off` runs a Moore
+  design as a Mealy one.
 - `route:fp` runs the Futamura projection's residual, the route `dcert2_memroute` runs (the
   fused memory interpreter, plain writes admitted, the step with its list tails shared,
   `Projection/ShareTails`; `opt:off` runs the residual as specialized). The residual is
@@ -88,12 +106,19 @@ cert_run <cert> [bind:<file>] [stim:<file>] [edges:all|edges:third|edges:file:<p
   already; its compaction rebuilds the tables from the restored checkpoint and keeps its slot
   environment (`Engine.reload`). cert_trace does the same, except that on its default `route:vc`
   step it skips automatic compaction.
+- The start state, the start checkpoint, the `ckpt-at` cycles, the checkpoint bytes and the
+  automatic compaction are `HDLProof/Run/Kit`'s, which cert_trace uses too. The design hash
+  (`Ckpt.designHash`, which renders the whole certificate: 3.9 s and about 800 MB on SoomRV's
+  SoC) is computed only when a checkpoint is read or written; a compaction's checkpoint carries
+  hash 0, which `Ckpt.restore` ignores.
 
 ## Output
 
 The summary lines are `status`, `cycles` (the cycle the run stopped at), `applied` (the cycles
-whose edge was committed), then `exit_code`, `console`, one `word <name> <hex>` per register,
-the bus statistics, `wall_ms` and `cycles_per_s`. The last line is `RESULT: <status>`.
+whose edge was committed), `evaluations peeks <p> steps <s>` (the engine's peeks and steps: on a
+Moore design with a peek, `p` is the cycles run and `s` the applied cycles), then `exit_code`,
+`console`, one `word <name> <hex>` per register, the bus statistics, `wall_ms` and
+`cycles_per_s`. The last line is `RESULT: <status>`.
 
 Statuses: `exit`, `stop-output`, `limit`, `breakpoint`, `watchpoint`, `protocol`, `mealy`,
 `bus-error`, `rom-write`, `lockstep`, `refused`. `bind.md` says which stop before the cycle's
@@ -125,6 +150,11 @@ the design steps. `HDLProof/Run/Sound.lean` proves:
   `EngineSelector` builds are sound (`Engine.SoundWith`: every step and peek); for `vc` against its
   program's `denoteResidual`, which `compileDesign_correct` and `compileOpt_correct` make
   `interpretDesign` (`CompileOpt`'s `*_interp`).
+- `cycleStep_stepFinal` (`_sound`, `_agree` for `fp`): in an applied cycle the recorded outputs
+  are `interpretDesign`'s on the guess, and the host's plan on them gives the inputs the cycle
+  applied and the host state it committed. On a Mealy design the `mealy` check gives this; on a
+  Moore design, which takes no second evaluation, `isMoore_sound` does. The Moore loop's engines
+  are sound (`EngineSelector_ir_moore_sound`, `_ref_`, `_vc_`, `EngineSelector_fp_moore_agree`).
 - `compacted_outputs`: a run cut into segments, with its state replaced by the restored
   checkpoint of itself after each one (`compact:`), prints the outputs of the run that is not
   cut. It chains `resume_exact` (`Projection/CkptResume.lean`) over the segments.
@@ -137,5 +167,7 @@ loop: `cert_trace <cert> <cycles> inputs.stim` prints the run's `steps.trace` on
 
 - One bus protocol, valid/ready with a single outstanding request per bus. AXI or other
   pipelined buses need a host of their own.
-- Outputs must not depend on `ready` or `rdata` in the same cycle (Moore at the bus).
+- Outputs must not depend on `ready` or `rdata` in the same cycle (Moore at the bus). A design
+  whose outputs depend on another input (a reset) in the same cycle runs, as a Mealy design: the
+  check is structural, not per bus.
 - A design's own memories can be loaded, but the host cannot reach into them during the run.

@@ -1,0 +1,14 @@
+/*
+:name: fluid_plain_stage
+:type: error
+:error: a plain .stage\[N\]. inside a .fluid. lambda calls a .pipe.
+:help: fluid stage
+*/
+// 3f-fluid G: a plain `stage[N]` in a fluid body is the way to call a `pipe`
+// (`stage[N] r = p(…)`); over a computed value its registers could not hold a
+// token the next stage retries, so that is an error, never a silent token
+// loss: a computed token is stored in a `fluid stage[N]`.
+pub fluid fluid_plain_stage(a:U8) -> (r:U8) {
+  stage[1] t = a  // locate_error_here
+  r = t
+}

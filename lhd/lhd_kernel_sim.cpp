@@ -32,8 +32,10 @@
 #include "graph_library_singleton.hpp"
 #include "job_manager.hpp"
 #include "lhd_kernel_internal.hpp"
+#include "lhd_sim_fuzz.hpp"
 #include "compile_salt.hpp"
 #include "pass.hpp"
+#include "prp2lnast.hpp"
 #include "prp_sim.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -106,6 +108,7 @@ struct Llvm_tb_cfg {
   bool        vcd_on = false;
   std::string vcd_dir;
   bool        unknown_zero = false;  // an explicit compile.unknown_zero=true: every `?` bit is 0 (DUT and testbench)
+  bool        profile_use  = false;  // sim.tune.profile=on with a --workdir: the kernel profile in the sim dir guides the JIT layout
 };
 
 namespace {
@@ -193,6 +196,9 @@ void run_llvm_testbench(Options& opts, Result& res, const std::string& file, con
   }
   if (!warn_undefined.empty()) {
     run_config += " --set sim.warn_undefined=" + warn_undefined;
+  }
+  if (cfg.profile_use) {
+    run_config += " --set sim.tune.profile=on";
   }
   if (!cfg.ckpt_dir.empty()) {
     run_config += " --ckpt-dir " + shell_quote(cfg.ckpt_dir);
@@ -537,22 +543,56 @@ void sim_command(Options& opts, Result& res) {
   // --set sim.vcd=true / --vcd-from / --vcd-on-fail: the VCD is not the simulator's business. The setup also writes a
   // trace object (`drv.tb.trace.o`) and, after the run, lhd replays it from the nearest checkpoint (`lhd_simrt
   // --vcd-out`), one `<workdir>/<test>.vcd` per test.
-  bool eval_counts  = false;
-  bool compile_only = false;
-  bool vcd_on       = false;
+  bool        eval_counts  = false;
+  bool        compile_only = false;
+  bool        vcd_on       = false;
+  std::string tune_profile = "auto";
   for (const auto& [k, v] : opts.sets) {
     if (k == "sim.compile_only") {
       compile_only = str_tools::parse_bool(v).value_or(false);
     } else if (k == "sim.eval_counts") {
       eval_counts = str_tools::parse_bool(v).value_or(false);
+    } else if (k == "sim.tune.profile") {
+      tune_profile = v;
     } else if (k == "sim.dump_bitcode") {
       opts.sim_dump_bitcode = str_tools::parse_bool(v).value_or(false);
     } else if (k == "sim.vcd") {
       vcd_on = !(v == "false" || v == "0" || v == "off" || v.empty());
     }
   }
+  // Incremental PGO: sim.tune.profile=on applies only when there is a place to keep the profile (--workdir; a temp
+  // sim dir is discarded). Then the first run with no kernel profile in simdir collects eval_kernels.txt, and later
+  // runs consume it (hot-first JIT layout and branch weights). Otherwise (off/auto, or no --workdir) the profile is
+  // neither collected nor consumed, even if a stale eval_kernels.txt sits in the workdir.
+  const bool profile_use = !opts.workdir.empty() && (tune_profile == "on" || tune_profile == "true" || tune_profile == "1");
+  bool       profile_collect = false;
+  if (!run_only && !eval_counts && profile_use) {
+    std::error_code pec;
+    if (!fs::exists(fs::path(simdir) / "eval_kernels.txt", pec)) {
+      eval_counts     = true;
+      profile_collect = true;
+    }
+  }
   if (run_only && opts.sim_dump_bitcode) {
     throw Lhd_error{"usage", "sim.dump_bitcode requires simulator setup", "use --setup-only to write LLVM bitcode"};
+  }
+  // 3f-fluid subtask I (lhd_sim_fuzz.hpp): --set sim.fluid.jitter gives every fflop-lowered fluid stage a random hold
+  // (the front end generates it; the compile cache keys on it), and --set sim.fuzz.lambda replaces the file's tests by
+  // a generated randomized harness: a stub now (its instances get kernels), the full harness after the compile.
+  const auto fuzz = sim_fuzz::parse(opts);
+  if (!run_only) {
+    Prp2lnast::set_sim_fluid_jitter({fuzz.jitter, fuzz.seed});
+  }
+  if (!fuzz.lambda.empty()) {
+    if (!test_sel.empty()) {
+      throw Lhd_error{"usage",
+                      std::format("--set sim.fuzz.lambda runs only its generated harness; drop the test selector '{}'", test_sel),
+                      ""};
+    }
+    file = sim_fuzz::harness_path(simroot, fuzz);
+    if (!run_only) {
+      sim_fuzz::write_stub(file, fuzz);
+    }
   }
   if (run_only && eval_counts) {
     const auto manifest = livehd::file_utils::read_file(simdir + "/" + std::string(prp_tb::kManifest));
@@ -683,6 +723,15 @@ void sim_command(Options& opts, Result& res) {
     if (res.status != "pass") {
       return;
     }
+    if (!fuzz.lambda.empty()) {
+      try {
+        sim_fuzz::write_harness(file, simdir, fuzz, sources);
+      } catch (const Lhd_error& e) {
+        setup_outcome->thrown_cls = e.cls;
+        setup_outcome->thrown_msg = e.msg;
+        throw;
+      }
+    }
     std::string err;
     int         gen_rc = 0;
     {
@@ -695,6 +744,7 @@ void sim_command(Options& opts, Result& res) {
                                 opts.sim_observe,
                                 opts.sim_dump_bitcode,
                                 eval_counts,
+                                profile_use,
                                 opts.incremental ? std::optional{livehd::kCompileSrcSalt} : std::nullopt);
     }
     if (gen_rc != 0) {
@@ -746,7 +796,17 @@ void sim_command(Options& opts, Result& res) {
   cfg.vcd_on            = vcd_on;
   cfg.vcd_dir           = vcd_dir;
   cfg.unknown_zero      = unknown_zero;
+  cfg.profile_use       = profile_use;
   run_llvm_testbench(opts, res, file, simdir, simroot, test_sel, init_zero, warn_undefined, pretty, cfg);
+  if (profile_collect) {
+    // The runtime writes eval_kernels.txt only when some kernel was profiled. Leave an empty marker otherwise, so the
+    // next run does not collect again (the readers ignore an empty profile).
+    std::error_code pec;
+    const auto      prof = fs::path(simdir) / "eval_kernels.txt";
+    if (!fs::exists(prof, pec)) {
+      std::ofstream{prof};
+    }
+  }
 }
 
 // ---- check ------------------------------------------------------------------

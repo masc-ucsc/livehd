@@ -155,6 +155,23 @@ void Pass_lec::setup() {
                        "unbounded inductive proof (self-certifying) accepts them; a proof persists the pairs as "
                        "entity-keyed pair hints under --workdir. false disables (renamed state stays unmatched)",
                        "true");
+  m.add_label_optional("valid_qualified",
+                       "valid-qualified fluid-flop state (default true, owner 2026-12-01): a fluid flop's payload is don't-care while "
+                       "its valid is clear, so the inductive step relates each paired payload cut (fflop.v's <cell>.q / "
+                       "<cell>.shadowq after the Fflop expansion, or a ___fflop_* mod's <cell>.qr) only where its paired "
+                       "valid (<cell>.priv_qValidla2 / <cell>.shadowValid / <cell>.qValid) is set; valid bits stay "
+                       "exact and every output is still compared. Sound for any guarded cut (the relation is weaker "
+                       "than full equality and re-proven each step); BMC is unaffected. A qualified run that ends below an unbounded "
+                       "proof is re-solved once with full payload equality and the better verdict is kept, so the option only adds "
+                       "proofs. false: full payload equality only",
+                       "true");
+  m.add_label_optional("valid_outputs",
+                       "valid-qualified TOP outputs: comma-separated payload:valid output pairs. Each payload output is "
+                       "compared only in cycles where its valid output is non-zero (both sides read it as valid ? payload "
+                       ": 0); the valid output is still compared exactly. An environment ASSUMPTION (the consumer "
+                       "ignores the payload while valid is low): disclosed on every verdict and part of the verdict "
+                       "cache key; the hierarchical driver applies it to the top def only",
+                       "");
   m.add_label_optional("partitions",
                        "input-space case-split: max parallel cube-workers for a purely COMBINATIONAL miter "
                        "(default 4; <2 disables). Each worker sweeps a disjoint slice of the auto-picked control "

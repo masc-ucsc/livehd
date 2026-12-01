@@ -1,0 +1,74 @@
+/*
+:name: fluid_try_tuple
+:type: simulation
+*/
+// fpu pyrope2 r3 and r7, tuples written inside a fluid `try`:
+//   * r3: a tuple literal (`o = (a=i, b=…)`) inside a try: its `a=` items were
+//     collected as writes of variables `a` and `b`, to be restored when the
+//     try aborts ("assignment to undeclared variable 'a'");
+//   * r7: a typed tuple `mut x:P = nil` written inside a try: restoring it
+//     from its snapshot was "whole-tuple operation on `x` cannot be
+//     scalarized" (a whole copy from a value with no split of its own).
+// The scoreboard checks both outputs' fields under random valid and retry.
+type P = (a:U8, b:U8)
+
+fluid lit(i:U8) -> (o:P) {
+  try {
+    o = (a=i, b=i ^ 0x55)
+  }
+}
+
+fluid held(i:U8) -> (o:P) {
+  mut x:P = nil
+  try {
+    if i#[0] == 1 {
+      x = (a=i, b=i ^ 0xFF)
+    } else {
+      x = (a=i, b=i)
+    }
+    o = x
+  }
+}
+
+pub mod fluid_try_tuple(have:Bool, busy:Bool) -> (errors:U8@[0], got:U16@[0]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg ngot:U16  = 0
+  fluid mut r1:U8 = nil
+  fluid mut r2:U8 = nil
+  if have {
+    r1 = send
+    r2 = send
+  }
+  fluid (q1=o) = lit(i=r1)
+  fluid (q2=o) = held(i=r2)
+  q1.[retry] = busy
+  q2.[retry] = busy
+  if have and not r1.[retry] { wrap send += 1 }
+  if (have and not r1.[retry]) != (have and not r2.[retry]) { wrap nerr += 1 }
+  if q1.[fire] != q2.[fire] { wrap nerr += 1 }
+  if q1.[fire] {
+    if q1.a != expect or q1.b != (expect ^ 0x55) { wrap nerr += 1 }
+    const hb:U8 = if expect#[0] == 1 { expect ^ 0xFF } else { expect }
+    if q2.a != expect or q2.b != hb { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  got    = ngot
+}
+
+test fluid_try_tuple.scoreboard {
+  mut dut = fluid_try_tuple
+  mut rnd:U32 = 0x5a5a_1234
+  tick 300 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock == 0
+    dut.have  = rnd#[3] == 1 or rnd#[5] == 1
+    dut.busy  = rnd#[11] == 1
+    step
+  }
+  assert(dut.errors == 0, "both tuples, every field")
+  assert(dut.got > 60, "tokens flow")
+}

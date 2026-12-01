@@ -1,0 +1,32 @@
+/*
+:name: test_tuple_input_poke
+:type: simulation
+*/
+// A test drives a tuple-typed input whole: `d.t = (e1=1, e0=0)` pokes each
+// flattened leaf port (`t.e1`, `t.e0`), by name or by position, a nested
+// tuple included. It used to fail with "unsupported expression form in test"
+// (and a named entry was taken for a test local).
+mod sel(t:(e1:U1, e0:U1), n:(lo:U4, hi:(a:U2, b:U2))) -> (o1:U1@[], o0:U1@[], lo:U4@[], ha:U2@[], hb:U2@[]) {
+  o1 = t.e1
+  o0 = t.e0
+  lo = n.lo
+  ha = n.hi.a
+  hb = n.hi.b
+}
+
+test sel.run {
+  mut d = sel
+  tick 4 {
+    const c:U2 = clock & 3
+    d.t = (e1=c#[1], e0=c#[0])
+    d.n = (lo=5, hi=(b=c, a=2))
+    step
+    assert(d.o1 == c#[1] and d.o0 == c#[0], "named entries drive their own leaves")
+    assert(d.lo == 5 and d.ha == 2 and d.hb == c, "a nested tuple drives its leaves")
+  }
+  tick 1 {
+    d.t = (0, 1)
+    step
+    assert(d.o1 == 0 and d.o0 == 1, "positional entries follow the port order")
+  }
+}

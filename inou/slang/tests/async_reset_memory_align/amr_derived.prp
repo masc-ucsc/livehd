@@ -1,0 +1,10 @@
+// Hand-written Pyrope of amr_derived.v: the reset pin is the derived wire.
+pub mod amr_derived::[timecheck=false](clk:Clock, rst_a:U1, scan:U1, we:U1, wa:U2, wd:U8, ra:U2) -> (rd:U8@[], all:U32@[]) {
+  wire rst_n:U1 = if scan != 0 { 1 } else { rst_a }
+  reg m:[4]U8:[ordering="old", reset_pin=rst_n, async=true, negreset=true] = 0x5a
+  if we != 0 {
+    m[wa] = wd
+  }
+  rd = m[ra]
+  all = (m[3] << 24) | (m[2] << 16) | (m[1] << 8) | m[0]
+}

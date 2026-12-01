@@ -31,7 +31,7 @@ pub mod mem_ordering_none(clk:Clock, a1:U2, we:U1, a2:U2, d2:U2, a4:U2) -> (o1:U
   // (restored by a one-entry-per-cycle sweep), and this pair is about
   // same-cycle ORDERING only — the golden below declares the array with no
   // power-on contents and no reset, exactly like this.
-  reg mem:[4]U2:[ordering="none"]
+  reg mem:[4]U2:[ordering="none", reset_pin=false] = 0sb?
   o1 = mem[a1]
   if we != 0 {
     mem[a2] = d2

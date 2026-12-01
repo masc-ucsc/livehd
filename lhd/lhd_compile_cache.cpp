@@ -36,6 +36,7 @@
 
 #include "attrs.hpp"
 #include "compile_salt.hpp"
+#include "debug_env.hpp"
 #include "diag.hpp"
 #include "eprp.hpp"
 #include "file_utils.hpp"
@@ -45,11 +46,13 @@
 #include "node_util.hpp"
 #include "prp2lnast.hpp"
 #include "prp_import.hpp"
+#include "prp_type_alias.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
 #include "semdiff.hpp"
 #include "upass_runner.hpp"
+#include "upass_tolg.hpp"
 #include "woothash.hpp"
 #include "worker_pool.hpp"  // livehd::run_workers (big-stack workers)
 
@@ -501,6 +504,7 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
   }
   livehd::prp_import::Resolver resolver;
   std::vector<Source_unit> out;
+  std::set<std::string> had_templates;  // units whose PRIOR snapshot declared type templates
   while (!pending.empty()) {
     std::map<std::string, std::string> next;
     for (const auto& path : pending) {
@@ -518,8 +522,17 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
           if (comparison == File_compare::equal) {
             unit.exact_snapshot_match = true;
             unit.imports              = old->second.imports;
-          } else if (comparison == File_compare::unavailable) {
-            unit.snapshot_unavailable = true;
+          } else {
+            if (comparison == File_compare::unavailable) {
+              unit.snapshot_unavailable = true;
+            }
+            // An edit that deletes or renames the last template leaves bytes that
+            // no longer look templated, yet importers expanded the old text.
+            std::error_code old_ec;
+            const auto  old_snapshot = scope + "/pyrope/" + old->second.snapshot_file;
+            if (fs::is_regular_file(old_snapshot, old_ec) && !old_ec && prp_type_alias::might_have_templates(slurp(old_snapshot))) {
+              had_templates.insert(unit.name);
+            }
           }
         }
       }
@@ -582,6 +595,39 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
     pending.clear();
     for (auto& [name, path] : next) {
       pending.push_back(std::move(path));
+    }
+  }
+  // A parameterized type alias is expanded in the IMPORTER, from the exporter's
+  // source text (prp_type_alias.hpp), so an importer's cached LNAST is stale
+  // whenever such an exporter changed, directly or through another importer
+  // that re-exports its aliases: lower every dependent again.
+  {
+    std::map<std::string, Source_unit*> by_name;
+    for (auto& unit : out) {
+      by_name.emplace(unit.name, &unit);
+    }
+    std::set<std::string>    dirty;
+    std::vector<std::string> work;
+    for (const auto& unit : out) {
+      if (!unit.exact_snapshot_match && (had_templates.contains(unit.name) || prp_type_alias::might_have_templates(unit.bytes)) && dirty.insert(unit.name).second) {
+        work.push_back(unit.name);
+      }
+    }
+    while (!work.empty()) {
+      const auto cur = std::move(work.back());
+      work.pop_back();
+      const auto it = importers.find(cur);
+      if (it == importers.end()) {
+        continue;
+      }
+      for (const auto& importer : it->second) {
+        if (const auto u = by_name.find(importer); u != by_name.end()) {
+          u->second->exact_snapshot_match = false;
+        }
+        if (dirty.insert(importer).second) {
+          work.push_back(importer);
+        }
+      }
     }
   }
   // Keep snapshot numbering independent of visitation order.
@@ -657,6 +703,61 @@ uint64_t source_interface_hash(const Lnast& ln) { return semantic_hash(ln); }
 
 bool interface_identical(const Lnast& a, const Lnast& b) { return semantic_identical(a, b); }
 
+// 3f-fluid D (R4, decision Q2): a `clear` input is minted on a callee only
+// where a clear binder reaches it, so a mod's interface depends on its CALLERS
+// (the flood runs downward, unlike the minted clock/reset). A caller-side edit
+// that adds, removes or re-routes a binder must therefore re-lower the callees
+// below it even though their own sources are unchanged. This is the part of a
+// unit that can move that flood: every call (callee spelling, whether it binds
+// `clear=` by name) and every `Clear` type use, over the unit and its streamed
+// lambdas, as a sorted list. Conservative: any call-list change counts.
+// The activation flood (`__valid`, the per-stage valid taps of a pipe) runs
+// downward the same way from a call under a runtime `if`/`match` arm
+// (upass_tolg collect_guarded_callee_names), so each call also records whether
+// it sits in such an arm: an unconditional call made conditional re-lowers
+// the callee too.
+void clear_flood_shape_walk(const Lnast& ln, const Lnast_nid& nid, std::vector<std::string>& out, bool guarded) {
+  const auto type = ln.get_type(nid);
+  if (Lnast_ntype::is_prim_type_clear(type)) {
+    out.emplace_back("Clear");
+  }
+  if (Lnast_ntype::is_func_call(type)) {
+    const auto c0 = ln.get_first_child(nid);
+    const auto c1 = c0.is_invalid() ? c0 : ln.get_sibling_next(c0);
+    if (!c1.is_invalid()) {
+      bool binds = false;
+      for (auto a = ln.get_sibling_next(c1); !a.is_invalid(); a = ln.get_sibling_next(a)) {
+        if (Lnast_ntype::is_store(ln.get_type(a))) {
+          if (const auto key = ln.get_first_child(a); !key.is_invalid() && ln.get_name(key) == "clear") {
+            binds = true;
+          }
+        }
+      }
+      out.emplace_back(std::format("call:{}:{}:{}", ln.get_name(c1), binds ? 1 : 0, guarded ? 1 : 0));
+    }
+  }
+  // Child 0 of an if is the first condition (the surrounding context); every
+  // later child is an arm or a later condition, hence conditionally reached.
+  const bool branches = Lnast_ntype::is_if(type) || Lnast_ntype::is_unique_if(type);
+  size_t     ordinal  = 0;
+  for (const auto& c : ln.children(nid)) {
+    clear_flood_shape_walk(ln, c, out, guarded || (branches && ordinal != 0));
+    ++ordinal;
+  }
+}
+
+std::vector<std::string> clear_flood_shape(const Lnast& ln) {
+  std::vector<std::string> out;
+  clear_flood_shape_walk(ln, ln.get_root(), out, false);
+  for (const auto& streamed : ln.streamed_lambdas()) {
+    if (streamed) {
+      clear_flood_shape_walk(*streamed, streamed->get_root(), out, false);
+    }
+  }
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
 std::string closure_key(const std::vector<Source_unit>& units) {
   std::string bytes;
   for (const auto& unit : units) {
@@ -692,7 +793,8 @@ struct Unit_match {
 // An interface edit crosses the scanner's reverse import edges. A body-only
 // edit crosses the edges legalize actually inlined.
 std::vector<std::string> clean_units(const std::vector<Source_unit>& units, const std::map<std::string, Unit_match>& match,
-                                     size_t reference_units, const Dependents& imports, const Dependents& inlined) {
+                                     size_t reference_units, const Dependents& imports, const Dependents& inlined,
+                                     const std::set<std::string>& clear_roots = {}) {
   if (reference_units != units.size() || match.size() != units.size()) {
     // The current edges cannot describe an exporter that left the closure.
     return {};
@@ -723,6 +825,23 @@ std::vector<std::string> clean_units(const std::vector<Source_unit>& units, cons
     }
   }
   propagate(dirty, inlined);
+  // 3f-fluid D: a unit whose clear-flood shape changed dirties everything it
+  // (transitively) imports: their minted `clear` inputs may appear or vanish.
+  if (!clear_roots.empty()) {
+    Dependents imported;  // importer -> the units it imports
+    for (const auto& [callee, callers] : imports) {
+      for (const auto& caller : callers) {
+        imported[caller].insert(callee);
+      }
+    }
+    std::set<std::string> down(clear_roots.begin(), clear_roots.end());
+    propagate(down, imported);
+    // Their interfaces may move, so every other importer of them re-binds too
+    // (a restored instance would keep the old port list).
+    std::set<std::string> up(down.begin(), down.end());
+    propagate(up, imports);
+    dirty.insert(up.begin(), up.end());
+  }
   std::vector<std::string> clean;
   for (const auto& unit : units) {
     if (!dirty.contains(unit.name)) {
@@ -821,6 +940,11 @@ std::string context_descriptor(const Options& opts) {
                                   opts.compile_formal_preflight);
   // Keep opt-in optimized graphs separate from unoptimized source compiles.
   text += std::format("|satopt={}", satopt_during_compile(opts));
+  // lhd sim --set sim.fluid.jitter: the generated fflop mods carry the random hold (Prp2lnast::Sim_fluid_jitter, set
+  // by sim_command), so the front end's output differs from a run without it.
+  if (const auto jitter = Prp2lnast::sim_fluid_jitter(); jitter.percent > 0) {
+    text += std::format("|sim_fluid_jitter={}:{}", jitter.percent, jitter.seed);
+  }
   // Seed identity: scope_name alone is a stem/--top, so two different designs
   // in one workdir would otherwise alias one scope and inherit each other's
   // prior_units — which ghost pruning may then delete from a shared lg: dir.
@@ -1779,7 +1903,7 @@ std::string lnast_unit_dir(std::string_view snapshot_file) {
 
 std::string lowered_lnast_dir(size_t index) { return std::format("unit_{:08}", index); }
 
-constexpr std::string_view kCompactLnastMagic{"lhd.cln9"};
+constexpr std::string_view kCompactLnastMagic{"lhd.cln12"};  // cln12: 3f-fluid L fluidcheck flag (cln11: E fluid flag)
 
 // The header pairs the magic with the stored body's semantic hash. The defer
 // hit path compares it against the inventory row, so a snapshot that was
@@ -1834,6 +1958,15 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
   if (ln->is_package_unit()) {
     meta_flags |= 8;
   }
+  if (ln->get_skip_validcheck()) {
+    meta_flags |= 16;  // 3f-fluid C: `::[validcheck=false]`
+  }
+  if (ln->is_fluid()) {
+    meta_flags |= 32;  // 3f-fluid E: a `fluid` lambda (minted handshake ports)
+  }
+  if (ln->get_skip_fluidcheck()) {
+    meta_flags |= 64;  // 3f-fluid L: `::[fluidcheck=false]` (a raw fluid body)
+  }
   write_pod<uint8_t>(os, meta_flags);
   write_string(os, ln->get_lambda_kind());
   write_string(os, ln->get_simulation_init());
@@ -1851,6 +1984,10 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
   if (const auto declares_reset_reg = ln->tolg_declares_reset_reg(); declares_reset_reg.has_value()) {
     tolg_flags |= 4;
     tolg_flags |= *declares_reset_reg ? 8 : 0;
+  }
+  if (const auto declares_clearable = ln->tolg_declares_clearable(); declares_clearable.has_value()) {
+    tolg_flags |= 16;
+    tolg_flags |= *declares_clearable ? 32 : 0;
   }
   write_pod<uint8_t>(os, tolg_flags);
   uint8_t tolg_abi_flags = 0;
@@ -1870,6 +2007,22 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
     tolg_abi_flags |= 64;
   }
   write_pod<uint8_t>(os, tolg_abi_flags);
+  // 3f-fluid D: the registry-derived Clear facts (a restored stub cannot
+  // rediscover the clearable state of its descendants, nor its minted clear).
+  uint8_t tolg_clear_flags = 0;
+  if (const auto clear_down = ln->tolg_clear_down(); clear_down.has_value()) {
+    tolg_clear_flags |= 1;
+    tolg_clear_flags |= *clear_down ? 2 : 0;
+  }
+  if (const auto needs_clear = ln->tolg_needs_clear(); needs_clear.has_value()) {
+    tolg_clear_flags |= 4;
+    tolg_clear_flags |= *needs_clear ? 8 : 0;
+  }
+  write_pod<uint8_t>(os, tolg_clear_flags);
+  // 3f-fluid VP: the local valid-port facts (a restored stub cannot rescan its
+  // body); "\x00" marks an absent value.
+  write_string(os, ln->tolg_valid_summary().has_value() ? *ln->tolg_valid_summary() : std::string(1, '\0'));
+  write_string(os, ln->tolg_valid_ports().has_value() ? *ln->tolg_valid_ports() : std::string(1, '\0'));
   auto write_strings = [&](const std::vector<std::string>& strings) {
     write_pod<uint32_t>(os, static_cast<uint32_t>(strings.size()));
     for (const auto& text : strings) {
@@ -2040,19 +2193,22 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
   auto ln = std::make_shared<Lnast>(name);
 
   const auto meta_flags = read_pod<uint8_t>(is);
-  if ((meta_flags & ~uint8_t{15}) != 0) {
+  if ((meta_flags & ~uint8_t{127}) != 0) {
     throw Lhd_error{"config", "compact compile-cache LNAST has invalid metadata flags", "the unit will be rebuilt cold"};
   }
   ln->set_template((meta_flags & 1) != 0);
   ln->set_verilog_origin((meta_flags & 2) != 0);
   ln->set_skip_timecheck((meta_flags & 4) != 0);
   ln->set_package_unit((meta_flags & 8) != 0);
+  ln->set_skip_validcheck((meta_flags & 16) != 0);
+  ln->set_fluid((meta_flags & 32) != 0);
+  ln->set_skip_fluidcheck((meta_flags & 64) != 0);
   ln->set_lambda_kind(read_string(is));
   const auto simulation_init = read_string(is);
   ln->set_lg_name(read_string(is));
   const auto tolg_flags = read_pod<uint8_t>(is);
-  if ((tolg_flags & ~uint8_t{15}) != 0 || ((tolg_flags & 2) != 0 && (tolg_flags & 1) == 0)
-      || ((tolg_flags & 8) != 0 && (tolg_flags & 4) == 0)) {
+  if ((tolg_flags & ~uint8_t{63}) != 0 || ((tolg_flags & 2) != 0 && (tolg_flags & 1) == 0)
+      || ((tolg_flags & 8) != 0 && (tolg_flags & 4) == 0) || ((tolg_flags & 32) != 0 && (tolg_flags & 16) == 0)) {
     throw Lhd_error{"config", "compact compile-cache LNAST has invalid tolg flags", "the unit will be rebuilt cold"};
   }
   if ((tolg_flags & 1) != 0) {
@@ -2060,6 +2216,9 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
   }
   if ((tolg_flags & 4) != 0) {
     ln->set_tolg_declares_reset_reg((tolg_flags & 8) != 0);
+  }
+  if ((tolg_flags & 16) != 0) {
+    ln->set_tolg_declares_clearable((tolg_flags & 32) != 0);
   }
   const auto tolg_abi_flags = read_pod<uint8_t>(is);
   if ((tolg_abi_flags & ~uint8_t{127}) != 0 || ((tolg_abi_flags & 2) != 0 && (tolg_abi_flags & 1) == 0)
@@ -2076,6 +2235,23 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
     ln->set_tolg_activation_capable((tolg_abi_flags & 32) != 0);
   }
   ln->set_blackbox((tolg_abi_flags & 64) != 0);
+  const auto tolg_clear_flags = read_pod<uint8_t>(is);
+  if ((tolg_clear_flags & ~uint8_t{15}) != 0 || ((tolg_clear_flags & 2) != 0 && (tolg_clear_flags & 1) == 0)
+      || ((tolg_clear_flags & 8) != 0 && (tolg_clear_flags & 4) == 0)) {
+    throw Lhd_error{"config", "compact compile-cache LNAST has invalid clear flags", "the unit will be rebuilt cold"};
+  }
+  if ((tolg_clear_flags & 1) != 0) {
+    ln->set_tolg_clear_down((tolg_clear_flags & 2) != 0);
+  }
+  if ((tolg_clear_flags & 4) != 0) {
+    ln->set_tolg_needs_clear((tolg_clear_flags & 8) != 0);
+  }
+  if (auto valid_summary = read_string(is); valid_summary != std::string_view("\0", 1)) {
+    ln->set_tolg_valid_summary(std::move(valid_summary));
+  }
+  if (auto valid_ports = read_string(is); valid_ports != std::string_view("\0", 1)) {
+    ln->set_tolg_valid_ports(std::move(valid_ports));
+  }
   auto read_strings = [&]() {
     const auto count = read_pod<uint32_t>(is);
     if (count > (1U << 20)) {
@@ -2692,6 +2868,39 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
       }
     }
   }
+  // 3f-fluid D: an edited unit whose clear-flood shape moved (clear_flood_shape)
+  // re-lowers what it imports. Decoding the prior tree is paid only for edited
+  // units, never on the all-clean path.
+  std::set<std::string> clear_roots;
+  if (prior.compatible) {
+    for (const auto& unit : units) {
+      if (unit.exact_prior_match || !unit.lnast) {
+        continue;
+      }
+      const auto row = prior.units.find(unit.name);
+      if (row == prior.units.end()) {
+        continue;
+      }
+      const auto old = load_prior_unit(unit.name, row->second);
+      if (!old || clear_flood_shape(*old) != clear_flood_shape(*unit.lnast)) {
+        clear_roots.insert(unit.name);
+      }
+    }
+  }
+  // 3f-fluid VP: the hidden valid ports are bounded at restore time
+  // (compile_cache_restore_graphs), which needs what each unit may call.
+  {
+    std::map<std::string, std::vector<std::string>> imported;
+    for (const auto& unit : units) {
+      imported[unit.name];
+    }
+    for (const auto& [target, importers] : imports) {
+      for (const auto& importer : importers) {
+        imported[importer].push_back(target);
+      }
+    }
+    res.compile_cache_imports.assign(imported.begin(), imported.end());
+  }
   if (prior.compatible) {
     std::map<std::string, Unit_match> manifest_match;
     for (const auto& unit : units) {
@@ -2699,7 +2908,8 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
         manifest_match.emplace(unit.name, Unit_match{.body = unit.exact_prior_match, .interface = unit.exact_interface_match});
       }
     }
-    res.compile_cache_clean_units = clean_units(units, manifest_match, prior.units.size(), imports, inlined_dependents);
+    res.compile_cache_clean_units
+        = clean_units(units, manifest_match, prior.units.size(), imports, inlined_dependents, clear_roots);
   } else {
     res.compile_cache_clean_units.clear();
   }
@@ -2720,7 +2930,8 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
                                             .interface = it->second.interface_hash == unit.interface_hash});
       }
     }
-    const auto generation_clean = clean_units(units, generation_match, inventory->units.size(), imports, inlined_dependents);
+    const auto generation_clean
+        = clean_units(units, generation_match, inventory->units.size(), imports, inlined_dependents, clear_roots);
     const std::set<std::string> keep(generation_clean.begin(), generation_clean.end());
     std::erase_if(res.compile_cache_clean_units, [&keep](const std::string& unit) { return !keep.contains(unit); });
   }
@@ -2914,8 +3125,199 @@ bool compile_cache_restore_lg_artifact(Options& opts, Result& res, const std::st
   return true;
 }
 
+namespace {
+
+std::string sim_artifact_key(const Options& opts, const Result& res) {
+  std::string raw;
+  raw += "v1|";
+  raw += res.compile_cache_closure_key;
+  raw += "|top=";
+  raw += opts.top;
+  raw += "|obs=";
+  raw += opts.sim_observe ? "1" : "0";
+  raw += "|bc=";
+  raw += opts.sim_dump_bitcode ? "1" : "0";
+  raw += "|tb=";
+  raw += opts.sim_testbench_file;
+  auto sets = opts.sets;
+  std::ranges::sort(sets);
+  for (const auto& [k, v] : sets) {
+    // Skip runtime/testbench-only options that do not affect DUT kernel objects or dut.json.
+    if (k == "sim.eval_counts" || k == "sim.vcd" || k == "sim.vcd_fake_delay" || k == "sim.init_zero"
+        || k == "sim.warn_undefined" || k == "lhd.jobs" || k.starts_with("sim.checkpoint")
+        || k.starts_with("sim.tune.profile")) {
+      continue;
+    }
+    raw += '|';
+    raw += k;
+    raw += '=';
+    raw += v;
+  }
+  const auto add_env = [&](std::string_view name, const char* val) {
+    if (val != nullptr) {
+      raw += '|';
+      raw += name;
+      raw += '=';
+      raw += val;
+    }
+  };
+  add_env("LHD_SIM_LNAST_CHUNK", livehd::debug::env<"LHD_SIM_LNAST_CHUNK">());
+  add_env("LHD_SIM_LNAST_REGION", livehd::debug::env<"LHD_SIM_LNAST_REGION">());
+  add_env("LHD_SIM_LNAST_GATE", livehd::debug::env<"LHD_SIM_LNAST_GATE">());
+  add_env("LHD_SIM_LNAST_NO_GUARD", livehd::debug::env<"LHD_SIM_LNAST_NO_GUARD">());
+  add_env("LHD_SIM_LNAST_NO_LANES", livehd::debug::env<"LHD_SIM_LNAST_NO_LANES">());
+  add_env("LHD_SIM_LNAST_NO_VN", livehd::debug::env<"LHD_SIM_LNAST_NO_VN">());
+  add_env("LHD_SIM_LNAST_KEEP_DEAD", livehd::debug::env<"LHD_SIM_LNAST_KEEP_DEAD">());
+  add_env("LHD_SIM_LNAST_NO_DEDUP_CUT", livehd::debug::env<"LHD_SIM_LNAST_NO_DEDUP_CUT">());
+  add_env("LHD_SIM_LNAST_NO_CONST_BIND", livehd::debug::env<"LHD_SIM_LNAST_NO_CONST_BIND">());
+  // Every other codegen knob the DUT objects depend on (the lnast_llvm tape/kernel cutter and the cgen LLVM
+  // shaping passes), so a developer A/B run under a changed LHD_SIM_* never restores the other configuration's objects.
+  add_env("LHD_SIM_LNAST_GATE_WORDS", livehd::debug::env<"LHD_SIM_LNAST_GATE_WORDS">());
+  add_env("LHD_SIM_LNAST_LATE_PUBLISH", livehd::debug::env<"LHD_SIM_LNAST_LATE_PUBLISH">());
+  add_env("LHD_SIM_LNAST_NO_CHAIN", livehd::debug::env<"LHD_SIM_LNAST_NO_CHAIN">());
+  add_env("LHD_SIM_LNAST_NO_LANE_STORE", livehd::debug::env<"LHD_SIM_LNAST_NO_LANE_STORE">());
+  add_env("LHD_SIM_LNAST_NO_PEEL", livehd::debug::env<"LHD_SIM_LNAST_NO_PEEL">());
+  add_env("LHD_SIM_LNAST_NO_UNROLL", livehd::debug::env<"LHD_SIM_LNAST_NO_UNROLL">());
+  add_env("LHD_SIM_LNAST_ORDER", livehd::debug::env<"LHD_SIM_LNAST_ORDER">());
+  add_env("LHD_SIM_LNAST_REGION_COST", livehd::debug::env<"LHD_SIM_LNAST_REGION_COST">());
+  add_env("LHD_SIM_LNAST_REGION_MIN", livehd::debug::env<"LHD_SIM_LNAST_REGION_MIN">());
+  add_env("LHD_SIM_LNAST_REGION_NAMES", livehd::debug::env<"LHD_SIM_LNAST_REGION_NAMES">());
+  add_env("LHD_SIM_LNAST_UNROLL", livehd::debug::env<"LHD_SIM_LNAST_UNROLL">());
+  add_env("LHD_SIM_LLVM_ARGS", livehd::debug::env<"LHD_SIM_LLVM_ARGS">());
+  add_env("LHD_SIM_LLVM_BRANCH_CROSS", livehd::debug::env<"LHD_SIM_LLVM_BRANCH_CROSS">());
+  add_env("LHD_SIM_LLVM_BRANCH_MIN", livehd::debug::env<"LHD_SIM_LLVM_BRANCH_MIN">());
+  add_env("LHD_SIM_LLVM_EMIT_OPT", livehd::debug::env<"LHD_SIM_LLVM_EMIT_OPT">());
+  add_env("LHD_SIM_LLVM_LIKELY_UPDATE", livehd::debug::env<"LHD_SIM_LLVM_LIKELY_UPDATE">());
+  add_env("LHD_SIM_LLVM_NO_ADDR_SELECT", livehd::debug::env<"LHD_SIM_LLVM_NO_ADDR_SELECT">());
+  add_env("LHD_SIM_LLVM_NO_ARM_LOADS", livehd::debug::env<"LHD_SIM_LLVM_NO_ARM_LOADS">());
+  add_env("LHD_SIM_LLVM_NO_ARRAY_CARRY", livehd::debug::env<"LHD_SIM_LLVM_NO_ARRAY_CARRY">());
+  add_env("LHD_SIM_LLVM_NO_BRANCH", livehd::debug::env<"LHD_SIM_LLVM_NO_BRANCH">());
+  add_env("LHD_SIM_LLVM_NO_RESET_SPLIT", livehd::debug::env<"LHD_SIM_LLVM_NO_RESET_SPLIT">());
+  add_env("LHD_SIM_LLVM_NO_SCOPE_SINK", livehd::debug::env<"LHD_SIM_LLVM_NO_SCOPE_SINK">());
+  add_env("LHD_SIM_LLVM_NO_SINK", livehd::debug::env<"LHD_SIM_LLVM_NO_SINK">());
+  add_env("LHD_SIM_LLVM_REMAT_DIST", livehd::debug::env<"LHD_SIM_LLVM_REMAT_DIST">());
+  add_env("LHD_SIM_LLVM_RESET_CALLS", livehd::debug::env<"LHD_SIM_LLVM_RESET_CALLS">());
+  add_env("LHD_SIM_LLVM_SHRINK", livehd::debug::env<"LHD_SIM_LLVM_SHRINK">());
+  add_env("LHD_SIM_LLVM_WORD_ABI", livehd::debug::env<"LHD_SIM_LLVM_WORD_ABI">());
+  return std::format("{:016x}", hash_bytes(raw));
+}
+
+}  // namespace
+
+bool compile_cache_restore_sim_artifact(Options& opts, Result& res, const std::string& simdir) {
+  if (!opts.incremental || res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty()
+      || res.compile_cache_clean_units.size() != res.compile_cache_unit_keys.size() || res.compile_cache_unit_keys.empty()) {
+    return false;
+  }
+  if (livehd::debug::env<"LHD_SIM_LNAST_TIME">() != nullptr) {
+    return false;
+  }
+  Phase_timer phase(res, "compile.cache.sim_artifact");
+  auto        expected = read_graph_inventory(res);
+  if (!expected || expected->closure_key != res.compile_cache_closure_key) {
+    return false;
+  }
+  const fs::path cache_file = fs::path(simdir) / ".sim_dut_cache.txt";
+  const auto     text       = livehd::file_utils::read_file(cache_file.string());
+  if (!text) {
+    return false;
+  }
+  std::istringstream in(*text);
+  std::string        stored_key;
+  std::string        recipe_step;
+  if (!std::getline(in, stored_key) || !std::getline(in, recipe_step)) {
+    return false;
+  }
+  if (stored_key != sim_artifact_key(opts, res)) {
+    return false;
+  }
+  size_t          checked = 0;
+  std::string     line;
+  std::error_code ec;
+  while (std::getline(in, line)) {
+    if (line.empty()) {
+      continue;
+    }
+    const auto tab = line.find('\t');
+    if (tab == std::string::npos) {
+      return false;
+    }
+    const std::string name     = line.substr(0, tab);
+    const uint64_t    exp_size = std::strtoull(line.c_str() + tab + 1, nullptr, 10);
+    const fs::path    p        = fs::path(simdir) / name;
+    ec.clear();
+    const auto sz = fs::file_size(p, ec);
+    if (ec || sz != exp_size) {
+      return false;
+    }
+    ++checked;
+  }
+  if (checked == 0 || !fs::exists(fs::path(simdir) / "manifest.json", ec) || ec) {
+    return false;
+  }
+  res.compile_cache.hits += std::count_if(expected->rows.begin(), expected->rows.end(), [](const Graph_row& row) {
+    return row.has_body && row.design;
+  });
+  replay_pipeline_diags(*expected);
+  if (!recipe_step.empty()) {
+    res.recipe_steps.push_back(recipe_step);
+  }
+  return true;
+}
+
+void compile_cache_store_sim_artifact(const Options& opts, const Result& res, const std::string& simdir) {
+  if (!opts.incremental || res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty()) {
+    return;
+  }
+  std::string recipe_step;
+  for (auto it = res.recipe_steps.rbegin(); it != res.recipe_steps.rend(); ++it) {
+    if (it->starts_with("pass.lnast_sim ")) {
+      recipe_step = *it;
+      break;
+    }
+  }
+  std::vector<std::pair<std::string, uint64_t>> files;
+  std::error_code                               ec;
+  for (const auto& entry : fs::directory_iterator(simdir, ec)) {
+    if (ec || !entry.is_regular_file(ec)) {
+      continue;
+    }
+    const auto name = entry.path().filename().string();
+    if (name.ends_with(".dut.json") || name.ends_with(".llvm.o")
+        || (opts.sim_dump_bitcode && name.ends_with(".bc"))) {
+      ec.clear();
+      const auto sz = entry.file_size(ec);
+      if (!ec) {
+        files.emplace_back(name, sz);
+      }
+    }
+  }
+  if (files.empty()) {
+    return;
+  }
+  std::ranges::sort(files);
+  std::string out = sim_artifact_key(opts, res) + "\n" + recipe_step + "\n";
+  for (const auto& [name, sz] : files) {
+    out += std::format("{}\t{}\n", name, sz);
+  }
+  const fs::path dst = fs::path(simdir) / ".sim_dut_cache.txt";
+  const fs::path tmp = fs::path(simdir) / std::format(".sim_dut_cache.{}.tmp", static_cast<long>(::getpid()));
+  std::ofstream  ofs(tmp, std::ios::binary | std::ios::trunc);
+  if (!ofs) {
+    return;
+  }
+  ofs.write(out.data(), static_cast<std::streamsize>(out.size()));
+  ofs.close();
+  if (ofs) {
+    fs::rename(tmp, dst, ec);
+  }
+  if (ec) {
+    fs::remove(tmp, ec);
+  }
+}
+
 Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std::string& lib_path,
-                                           const std::vector<Compile_source>* deferred) {
+                                           const std::vector<Compile_source>* deferred, std::string_view top) {
   if (res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty()) {
     return Graph_restore::miss;
   }
@@ -3055,6 +3457,140 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
     // that name's second occurrence: on a Verilog-derived design full of
     // defaulted parameters (minion: 61 such pairs) no one-module edit could
     // ever reuse a graph.
+    // 3f-fluid VP: the owners that must run live for the hidden valid ports
+    // (see the loop below). `cached` holds the restored trees; every other
+    // entry is re-lowered: its prior metadata stands for it with its body
+    // unknown (havoc), and one placeholder per live owner stands for the units
+    // it may add, calling anything it imports.
+    std::string vp_top;
+    bool        vp_top_lost = false;  // a named top the prior generation did not hold
+    if (!top.empty() && top != "-auto-top") {
+      vp_top      = resolve_top_name(expected->lnast_order, top, /*diag_pass=*/"");
+      vp_top_lost = vp_top.empty();
+    }
+    absl::flat_hash_map<std::string, std::vector<std::string>> imports_of(res.compile_cache_imports.begin(),
+                                                                        res.compile_cache_imports.end());
+    // The prior metadata tree of each re-lowered entry, loaded once for every
+    // round of the loop below (nullptr: none on disk).
+    std::vector<std::shared_ptr<Lnast>> vp_prior(expected->lnast_order.size());
+    std::vector<uint8_t>                vp_prior_tried(expected->lnast_order.size(), 0);
+    const auto valid_port_live_owners = [&](const std::vector<std::shared_ptr<Lnast>>& restored,
+                                            const std::set<std::string>&                live_owners) {
+      std::vector<uPass_tolg::Valid_port_bound> bound;
+      std::vector<std::string>                  owner_at;
+      std::set<std::string>                     live;  // the owners re-lowered now
+      for (size_t i = 0; i < expected->lnast_order.size(); ++i) {
+        const auto& name  = expected->lnast_order[i];
+        auto        owner = owner_of(name, res);
+        if (restored[i]) {
+          bound.push_back(uPass_tolg::Valid_port_bound{.ln = restored[i]});
+        } else {
+          if (!vp_prior_tried[i]) {
+            vp_prior_tried[i] = 1;
+            try {
+              vp_prior[i] = load_compact_lnast(res.compile_cache_scope + "/lg/lowered_ln/" + lowered_lnast_dir(i), name);
+            } catch (...) {
+              vp_prior[i] = nullptr;
+            }
+          }
+          std::shared_ptr<Lnast> old = vp_prior[i];
+          if (!old) {
+            return std::vector<std::string>{};  // no prior metadata: the stale-instance check stays the guard
+          }
+          bound.push_back(uPass_tolg::Valid_port_bound{.ln = std::move(old), .havoc = true});
+          live.insert(owner);
+        }
+        owner_at.push_back(std::move(owner));
+      }
+      for (const auto& o : live_owners) {
+        live.insert(o);
+      }
+      for (const auto& unit : res.compile_cache_unit_keys) {
+        if (!clean.contains(unit.first)) {
+          live.insert(unit.first);
+        }
+      }
+      if (live.empty()) {
+        return std::vector<std::string>{};
+      }
+      if (vp_top_lost) {
+        return std::vector<std::string>(owner_at.begin(), owner_at.end());  // nothing to bound against
+      }
+      // Whether an owner's new body may mint a nil: its current trees (when the
+      // compile holds them) or its prior facts; an owner none of whose trees
+      // is here counts as minting one. One pass over the trees and one over the
+      // units (not one of each per owner).
+      std::map<std::string, std::pair<bool, bool>> owner_nil;  // live owner -> (seen, nil)
+      for (const auto& o : live) {
+        owner_nil.emplace(o, std::pair<bool, bool>{false, false});
+      }
+      for (const auto& ln : var.lnasts) {
+        if (!ln) {
+          continue;
+        }
+        const auto it = owner_nil.find(owner_of(ln->get_top_module_name(), res));
+        if (it == owner_nil.end()) {
+          continue;
+        }
+        it->second.first  = true;
+        it->second.second = it->second.second || uPass_tolg::may_mint_nil(*ln);
+      }
+      for (size_t i = 0; i < bound.size(); ++i) {
+        const auto it = owner_nil.find(owner_at[i]);
+        if (it != owner_nil.end() && !it->second.second
+            && bound[i].ln->tolg_valid_summary().value_or(std::string{}).find("\tN") != std::string::npos) {
+          it->second.second = true;
+        }
+      }
+      std::map<std::string, bool> may_nil;
+      for (const auto& [o, seen_nil] : owner_nil) {
+        may_nil[o] = seen_nil.second || !seen_nil.first;
+      }
+      const size_t                  real = bound.size();
+      std::map<std::string, size_t> placeholder_at;
+      for (const auto& o : live) {
+        placeholder_at.emplace(o, real + placeholder_at.size());
+      }
+      std::map<std::string, std::vector<size_t>> units_of_owner;  // owner -> its unit indices, ascending
+      for (size_t i = 0; i < real; ++i) {
+        units_of_owner[owner_at[i]].push_back(i);
+      }
+      for (const auto& o : live) {
+        std::set<std::string> reach{o};
+        if (const auto it = imports_of.find(o); it != imports_of.end()) {
+          reach.insert(it->second.begin(), it->second.end());
+        }
+        bool nil = may_nil[o];
+        for (const auto& r : reach) {
+          if (const auto it = may_nil.find(r); it != may_nil.end()) {
+            nil = nil || it->second;  // an inlined edit carries its nil along
+          }
+        }
+        uPass_tolg::Valid_port_bound placeholder{.havoc = true, .havoc_nil = nil};
+        for (const auto& r : reach) {
+          if (const auto it = units_of_owner.find(r); it != units_of_owner.end()) {
+            placeholder.may_call.insert(placeholder.may_call.end(), it->second.begin(), it->second.end());
+          }
+        }
+        std::ranges::sort(placeholder.may_call);  // unit order
+        if (const auto it = units_of_owner.find(o); it != units_of_owner.end()) {
+          for (const auto i : it->second) {
+            if (bound[i].havoc) {
+              bound[i].havoc_nil = nil;
+              bound[i].may_call.push_back(placeholder_at.at(o));  // what it may add is reached through it
+            }
+          }
+        }
+        bound.push_back(std::move(placeholder));
+      }
+      std::vector<std::string> out;
+      for (const auto i : uPass_tolg::valid_port_unstable(bound, vp_top)) {
+        if (i < real && !bound[i].havoc) {
+          out.push_back(owner_at[i]);
+        }
+      }
+      return out;
+    };
     std::vector<std::shared_ptr<Lnast>> cached(expected->lnast_order.size());
     // Graph names of runner-minted trees no kept call site mints any more.
     std::set<std::string>               unminted;
@@ -3160,6 +3696,16 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
               return stored.owner == owner;
             })) {
           stale_records.insert(owner);
+        }
+      }
+      // 3f-fluid VP: a restored body was built with the hidden valid ports (and
+      // the output commit placement) its generation solved, and they depend on
+      // the units around it. Bound them with every live unit's new body unknown
+      // (uPass_tolg::valid_port_unstable); a restored unit whose ports may move,
+      // and every restored caller binding them, runs live too.
+      for (auto& owner : valid_port_live_owners(cached, run_live)) {
+        if (clean.contains(owner) && !run_live.contains(owner)) {
+          stale_records.insert(std::move(owner));
         }
       }
       if (stale_records.empty()) {

@@ -22,8 +22,8 @@
 // the raw `waddr - 2`, the memory kept its low address bits, and `mem[10] <= x`
 // overwrote mem[2].
 pub mod verilog_mem_oob_write::[timecheck=false](clk:Clock, we:U1, waddr:U4, raddr:U4, din:U8) -> (dout:U8@[]) {
-  reg dout:U8
-  reg mem:[8]U8:[ordering="old"]
+  reg dout:U8:[reset_pin=false] = 0sb?
+  reg mem:[8]U8:[ordering="old", reset_pin=false] = 0sb?
 
   if we != 0 and waddr >= 2 and waddr <= 9 {
     mem[(waddr - 2)#[0..<3]] = din

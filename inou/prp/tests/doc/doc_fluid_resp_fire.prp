@@ -1,0 +1,21 @@
+/*
+:name: doc_fluid_resp_fire
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:844 must elaborate.
+// The text between the two marker lines is the snippet, verbatim (indented into a body);
+// anything else only declares what it names.
+type FpuReq  = (op:U7, src1:U64)
+type FpuResp = (result:U64)
+fluid fpu(req:FpuReq) -> (resp:FpuResp) { resp = (result=req.src1) }
+mod writeback(resp:FpuResp) -> (r:U64@[0]) { r = resp.result }
+mod issue(go:Bool, x:U64) -> () {
+  fluid mut req:FpuReq = nil
+  if go { req = (op=0, src1=x) }
+// ---- begin 06d-fluid.md:844 ----
+  fluid resp = fpu(req)
+  if resp.[fire] {
+    writeback(resp)
+  }
+// ---- end 06d-fluid.md:844 ----
+}

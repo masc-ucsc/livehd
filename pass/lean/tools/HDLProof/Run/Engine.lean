@@ -4,7 +4,7 @@
 `EngineSelector D knobs` is the one place that turns a design and a choice of route into a
 simulator that can be stepped:
 
-    D      : DesignCert                        the design certificate (`CertIO.admitAny` on a `.dcert`)
+    D      : DesignCert                        the design certificate (`CertLoadAny.admitFile` on a `.dcert`)
     knobs  : Knobs                             the route and its modes (defaults: the fastest proved)
     result : Except SelectError SelectedEngine
 
@@ -59,7 +59,8 @@ before maps onto a knob, and every combination they could run is still built:
 | `share:off` | `fpShare := false`                          | cert_run, dcert2_memroute         |
 | `loop:full` | `fpLoopFull := true` (convert every step)   | cert_run, dcert2_memroute         |
 | `ir:raw`    | `irStaged := false` (`directStepRaw`)       | cert_run (the judge's step)       |
-| `compact:K` | `compact := some K` (`0`: off)              | cert_run, cert_trace              |
+| `compact:K` | `compact := some K` (`0`: off)              | cert_run, cert_trace, TV, legacy  |
+| `moore:off` | `moore := false` (a closed loop's Mealy check on every design) | cert_run (closed loop only) |
 
 The engines and what proves them:
 - ir: `irEngine` (staged) or `irRawEngine`, after `checkDesign`; `irEngine_sound`.
@@ -73,9 +74,21 @@ The engines and what proves them:
 - fp: `fpEncEngine` (`Run/FpEngine`): the residual's state kept encoded between steps, the policy's
   size half checked once per sizes, only the outputs decoded; `fpEncEngine_agree`: its outputs are
   `interpretDesign`'s and its state agrees below every memory's depth (a step is exact; a load goes
-  through a checkpoint). OLDER, SLOWER with `loop:full`: `mkStepper`'s step (`fpStep`), which
+  through a checkpoint). OLDER, SLOWER with `loop:full`: the runtime-state step (`fpStep`), which
   converts the whole state to the residual's and back every step; `fpStep_agree`. Both with shared
   tails unless `fpShare := false`.
+
+`SelectedEngine.mooreEngine b p` is the engine a closed loop runs on a Moore design (`Run/Loop`,
+`Compiler/Moore`): the engine, with `moorePeek` as its peek when it has none of its own, so each
+cycle evaluates the outputs once and steps once. vc's engines peek with their own environment
+(`inc:off`'s full step has no peek and gets none: a peek on the design's output cone would have to
+be proved against the program it runs). ir, ir:raw, ref and both fp engines peek with the outputs
+of the design's output cone (`Moore.coneOutputs` on the cone's plan `p`, `Moore.conePlan D`: the
+cone's sources and nodes only, as `interpretDesign` evaluates them), after their step's runtime
+check (`irMoorePeek`, `fpEncMoorePeek`; `refMoorePeek` and `fpFullMoorePeek` check nothing). The
+driver computes the plan, so a driver that never peeks pays nothing.
+`EngineSelector_ir_moore_sound`, `EngineSelector_ref_moore_sound`, `EngineSelector_vc_moore_sound`
+and `EngineSelector_fp_moore_agree`: the Moore engines are sound as the engines are.
 Mathlib-free.
 -/
 import HDLProof.Run.FpEngine
@@ -116,6 +129,10 @@ structure Knobs where
   fpLoopFull : Bool := false
   /-- `none`: automatic (the driver's policy); `some 0`: off; `some K`: every `K` cycles. -/
   compact  : Option Nat := none
+  /-- a closed loop on a Moore design evaluates the outputs once per cycle (`Compiler/Moore`,
+  `Run/Loop`); `false` (`moore:off`): it checks the outputs again with the final inputs, as for
+  any design -/
+  moore    : Bool := true
 deriving Inhabited, Repr
 
 /-- Apply one option to the knobs: `none` when the option is not a knob (the driver's own),
@@ -139,6 +156,7 @@ def Knobs.apply? (k : Knobs) (opt : String) : Option (Except String Knobs) :=
     | "share:off" => some (.ok { k with fpShare := false })
     | "ir:raw" => some (.ok { k with irStaged := false })
     | "loop:full" => some (.ok { k with fpLoopFull := true })
+    | "moore:off" => some (.ok { k with moore := false })
     | _ => none
 
 /-- Apply options in order; the ones that are not knobs come back, in order, for the driver. -/
@@ -158,9 +176,20 @@ structure SelectedEngine where
   /-- whether automatic compaction helps: `false` when the engine keeps its memories as tables
   (vc's default engine), which grow no chains of functions -/
   autoCompact : Bool := true
+  /-- for an engine with no peek: a peek that evaluates the outputs alone, on the design's output
+  cone given its plan (a Moore closed loop's, `mooreEngine`) -/
+  moorePeek : Option (Moore.ConePlan → ClockEdges → RuntimeInput → σ →
+    Except (String × σ) (Array BV × σ)) := none
+
+/-- The engine a closed loop runs on a Moore design (`Run/Loop`): the engine, with `moorePeek` on
+the output cone's plan `p` as its peek when it has none of its own. -/
+def SelectedEngine.mooreEngine (b : SelectedEngine) (p : Moore.ConePlan) : Engine b.σ :=
+  match b.engine.peek?, b.moorePeek with
+  | none, some pk => b.engine.withPeek (pk p)
+  | _, _ => b.engine
 
 /-- Why `EngineSelector` could not prepare the route for the design: the refusal itself (`detail`:
-a check's rendering, the compiler's error) and the message drivers print (`mkStepper`'s wording). -/
+a check's rendering, the compiler's error) and the message drivers print. -/
 structure SelectError where
   route   : Route
   detail  : String
@@ -174,10 +203,10 @@ the full step). -/
 def vcEngineOf (D : DesignCert) (k : Knobs) (R : ResidualProgram) : SelectedEngine :=
   if k.vcInc != .off && ResidualInc.wellOrdered R then
     match k.vcInc, k.vcMem with
-    | .scan, _ => ⟨_, vcScanEngine R, #[], true⟩
-    | _, .func => ⟨_, vcEvFunEngine R (ResidualInc.fanout R), #[], true⟩
-    | _, .table => ⟨_, vcEngine R (ResidualInc.fanout R) (vcDepth D), #[], false⟩
-  else ⟨_, vcFullEngine R, #[], true⟩
+    | .scan, _ => ⟨_, vcScanEngine R, #[], true, none⟩
+    | _, .func => ⟨_, vcEvFunEngine R (ResidualInc.fanout R), #[], true, none⟩
+    | _, .table => ⟨_, vcEngine R (ResidualInc.fanout R) (vcDepth D), #[], false, none⟩
+  else ⟨_, vcFullEngine R, #[], true, none⟩
 
 /-- vc's notes, worded as `cert_trace opt:stats` prints them. -/
 def vcNotes (k : Knobs) (R0 R : ResidualProgram) (accepted : Bool) : Array String :=
@@ -200,8 +229,9 @@ def EngineSelector (D : DesignCert) (k : Knobs) : Except SelectError SelectedEng
     match Direct.checkDesign D with
     | .error e =>
       .error ⟨.ir, e.render, s!"ir: the direct simulator refuses the certificate: {e.render}"⟩
-    | .ok _ => .ok ⟨_, if k.irStaged then irEngine D else irRawEngine D, #[], true⟩
-  | .ref => .ok ⟨_, refEngine D, #[], true⟩
+    | .ok _ =>
+      .ok ⟨_, if k.irStaged then irEngine D else irRawEngine D, #[], true, some (irMoorePeek D)⟩
+  | .ref => .ok ⟨_, refEngine D, #[], true, some (refMoorePeek D)⟩
   | .vc =>
     match compileDesign D with
     | .error e => .error ⟨.vc, s!"{repr e}", s!"vc: compileDesign refused: {repr e}"⟩
@@ -222,8 +252,10 @@ def EngineSelector (D : DesignCert) (k : Knobs) : Except SelectError SelectedEng
           .error ⟨.fp, m, m⟩
         | some sim =>
           let sh := if k.fpShare then Projection.ShareTails.shareSim sim else none
-          if k.fpLoopFull then .ok ⟨_, Engine.ofStep "fp" (fpStep D ⟨sim, sh⟩), #[], true⟩
-          else .ok ⟨_, fpEncEngine D sim sh, #[], true⟩
+          if k.fpLoopFull then
+            .ok ⟨_, Engine.ofStep "fp" (fpStep D ⟨sim, sh⟩), #[], true, some (fpFullMoorePeek D)⟩
+          else .ok ⟨_, fpEncEngine D sim sh, #[], true,
+            some fun p => fpEncMoorePeek D p (Thunk.mk fun _ => fpEncSizes D)⟩
 
 /-- Run `cont` on the engine `knobs` name for `D`; the build's refusal otherwise. -/
 def withSelectedEngine {α : Type} (D : DesignCert) (k : Knobs)
@@ -345,10 +377,105 @@ theorem EngineSelector_runCycles_fp {ctx : Ctx} {k : Knobs} {b : SelectedEngine}
   obtain ⟨hinv, hfit', hag0⟩ := hag.load s0 hfit
   exact runCycles_agree hag hsem haddr hroot n _ s0 ts os st' why hinv hfit' hag0 hrun
 
+/-! ## The engines of a Moore closed loop -/
+
+theorem EngineSelector_ir_moore_sound {D : DesignCert} {k : Knobs} {b : SelectedEngine}
+    (hr : k.route = .ir) (h : EngineSelector D k = .ok b) :
+    (b.mooreEngine (Moore.conePlan D)).Sound (interpretDesign D) := by
+  unfold EngineSelector at h
+  rw [hr] at h
+  dsimp only at h
+  split at h
+  · cases h
+  · rename_i u hd
+    cases u
+    cases h
+    cases k.irStaged
+    · exact irRawEngine_moore_sound hd
+    · exact irEngine_moore_sound hd
+
+theorem EngineSelector_ref_moore_sound {D : DesignCert} {k : Knobs} {b : SelectedEngine}
+    (hr : k.route = .ref) (h : EngineSelector D k = .ok b) :
+    (b.mooreEngine (Moore.conePlan D)).Sound (interpretDesign D) := by
+  unfold EngineSelector at h
+  rw [hr] at h
+  cases h
+  exact refEngine_moore_sound D
+
+theorem SelectedEngine.mooreEngine_eq (b : SelectedEngine) (h : b.moorePeek = none)
+    (p : Moore.ConePlan) : b.mooreEngine p = b.engine := by
+  unfold SelectedEngine.mooreEngine
+  rw [h]
+  cases b.engine.peek? <;> rfl
+
+/-- vc's engines have peeks of their own (but `inc:off`'s full step, whose Moore peek would have to
+be proved against the program it runs, not the design): none has a Moore peek. -/
+theorem vcEngineOf_moorePeek (D : DesignCert) (k : Knobs) (R : ResidualProgram) :
+    (vcEngineOf D k R).moorePeek = none := by
+  unfold vcEngineOf
+  generalize (k.vcInc != .off && ResidualInc.wellOrdered R) = c
+  cases k with
+  | mk route vcOpt vcInc vcMem irStaged fpShare fpLoopFull compact moore =>
+    cases c <;> cases vcInc <;> cases vcMem <;> rfl
+
+/-- A Moore loop on vc runs the engine `EngineSelector_vc_sound` is about. -/
+theorem EngineSelector_vc_moore_sound {D : DesignCert} {k : Knobs} {b : SelectedEngine}
+    (hr : k.route = .vc) (h : EngineSelector D k = .ok b) (p : Moore.ConePlan) :
+    ∃ R0, compileDesign D = .ok R0 ∧
+      (b.mooreEngine p).Sound (denoteResidual (if k.vcOpt then ResidualOpt.optimize R0 else R0)) := by
+  have hb := EngineSelector_vc_sound hr h
+  have hpk : b.moorePeek = none := by
+    unfold EngineSelector at h
+    rw [hr] at h
+    dsimp only at h
+    split at h
+    · cases h
+    · cases h
+      exact vcEngineOf_moorePeek D k _
+  rw [SelectedEngine.mooreEngine_eq b hpk p]
+  exact hb
+
+theorem EngineSelector_fp_moore_agree {D : DesignCert} {k : Knobs} {b : SelectedEngine}
+    (hr : k.route = .fp) (h : EngineSelector D k = .ok b) :
+    fpChecks D = none ∧ ∃ Inv : b.σ → Prop, EngineAgree D (b.mooreEngine (Moore.conePlan D)) Inv := by
+  unfold EngineSelector at h
+  rw [hr] at h
+  dsimp only at h
+  cases hc : fpChecks D with
+  | some e => simp [hc] at h
+  | none =>
+    obtain ⟨hsem, haddr, hdepth, hroot, hword⟩ := fpChecks_none hc
+    cases hres : fpResidual D with
+    | error e => simp [hc, hres] at h
+    | ok R =>
+      obtain ⟨sf, wf, hproj⟩ := fpResidual_ok hres
+      cases hs : Projection.HwMem.mkMemSimOfW D R with
+      | none => simp [hc, hres, hs] at h
+      | some sim =>
+        simp only [hc, hres, hs] at h
+        have hsh : (if k.fpShare then Projection.ShareTails.shareSim sim else none)
+              = Projection.ShareTails.shareSim sim ∨
+            (if k.fpShare then Projection.ShareTails.shareSim sim else none) = none := by
+          cases k.fpShare <;> simp
+        refine ⟨rfl, ?_⟩
+        cases hlf : k.fpLoopFull
+        · simp only [hlf, Bool.false_eq_true, ite_false, Except.ok.injEq] at h
+          subst h
+          exact ⟨_, fpEncEngine_moore_agree hsem hdepth hroot hword hproj hs hsh⟩
+        · simp only [hlf, ite_true, Except.ok.injEq] at h
+          subst h
+          exact ⟨_, fpFull_moore_agree (fpStep_agree hsem haddr hdepth hroot hword hproj hs hsh)⟩
+
 end Run
 end HDLProof
 
 #audit_axioms HDLProof.Run.EngineSelector_ir_sound
 #audit_axioms HDLProof.Run.EngineSelector_vc_sound
+-- the ref route: ckpt_reach route:ref and cert_run route:ref rest on it
+#audit_axioms HDLProof.Run.EngineSelector_ref_sound
 #audit_axioms HDLProof.Run.EngineSelector_fp_agree
 #audit_axioms HDLProof.Run.EngineSelector_runCycles_fp
+#audit_axioms HDLProof.Run.EngineSelector_ir_moore_sound
+#audit_axioms HDLProof.Run.EngineSelector_ref_moore_sound
+#audit_axioms HDLProof.Run.EngineSelector_vc_moore_sound
+#audit_axioms HDLProof.Run.EngineSelector_fp_moore_agree

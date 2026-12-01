@@ -36,7 +36,7 @@ trap 'rm -rf "$W"' EXIT
 fail() { echo "FAIL: $*"; exit 1; }
 
 cat > "$W/mw.prp" <<'EOF'
-pub mod mw(`reset`:Reset, we0:Bool, we1:Bool, a:U2, b:U2, x:U8, y:U8, k:U4, bv:U1, ra:U2)
+pub mod mw(reset:Reset, we0:Bool, we1:Bool, a:U2, b:U2, x:U8, y:U8, k:U4, bv:U1, ra:U2)
   -> (qp:U16@[0], qo:U16@[0], qr:U16@[0], qs:U16@[0]) {
   reg P:[4]U16 = nil
   reg O:[4]U16:[ordering="old"] = nil
@@ -121,7 +121,7 @@ echo "ok: LEC-equivalent to the per-bit merging golden"
 
 # 3. The mutant (the old last-lane-only bug) must refute.
 cat > "$W/ms.prp" <<'EOF'
-pub mod ms(`reset`:Reset, we0:Bool, we1:Bool, a:U2, b:U2, x:U8, y:U8, ra:U2) -> (qs:U16@[0]) {
+pub mod ms(reset:Reset, we0:Bool, we1:Bool, a:U2, b:U2, x:U8, y:U8, ra:U2) -> (qs:U16@[0]) {
   reg S:[4]U16 = 0
   if we0 { S[a]#[0..<8] = x }
   if we1 { S[b]#[8..<16] = y }

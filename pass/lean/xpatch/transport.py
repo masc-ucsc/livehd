@@ -5,27 +5,36 @@ Reads only:
   * A's states: one lhdcert-ckpt v1 file per cycle, <states>/<j>.ckpt for j = 0..N (written by
     cert_trace's ckpt-at on A's certificate; pass/lean/tools/formats/ckpt.md), with flops and the
     memory named through A's _io.json;
-  * the testbench's inputs (the stim v1 file cert_trace reads; input ordinals named by A's _io.json).
+  * the testbench's inputs (the stim v1 file cert_trace reads; input ordinals named by A's _io.json);
+  * B's interface: the names, ordinals and widths of its flops and memories in B's _io.json, and
+    the design hash of B's certificate (given on the command line; run.sh takes it from the
+    `design` line of `lhd_ckpt init` on B's certificate).
 Runs the monitor over cycles 0..N-1 (h_{j+1} = mon(h_j, s_j, i_j), from A's state s_j and input
-i_j only) and writes, for each requested N, B's state R(s_N, h_N) as a folder in the layout
-`lhd_ckpt import-lhd` reads (regs.json `<inst>.<flop>`, `<inst>.arr.hex` $readmemh words,
-meta.json `cycle`), to be imported against B's certificate.
+i_j only) and writes, for each requested N, B's state R(s_N, h_N) as an lhdcert-ckpt v1 checkpoint
+of B without its digest line: B's flops by ordinal, its memory's words below the depth that are not
+0 (the default), `exts 0`. `lhd_ckpt seal` adds the digest and `lhd_ckpt check` validates the
+result against B's certificate (ckpt.md: write the lines, seal, check).
+
+The match is by name and strict: every flop and memory of B must get a value from R, and every
+value R gives must name a flop or memory of B, at B's width and depth; otherwise the script exits
+1 (REFUSED) and writes no checkpoint. Nothing is taken from B's power-on state.
 
 The monitor and R are the ones in gen.py's product designs, restated over integers. The monitor
 m_flg is set when a write stores 0xFF and never cleared, so after cycle j it holds B's flg.
   product        R: B's flg = m_flg; acc, cnt and arr as A's.
   product_wrong  the same R, with a monitor whose flag a write of any other value clears (the
                  control).
-Nothing here evaluates B's step or reads any file of B. A's own step, restated, is checked
-against A's next saved state at every cycle (the inputs are read right).
+Nothing here evaluates B's step or reads B's state. A's own step, restated, is checked against
+A's next saved state at every cycle (the inputs are read right).
 
-usage: transport.py <product|product_wrong> <A states dir> <A _io.json> <stim> <N,N,...> <out dir>
-Writes <out dir>/ckp<N>/ and <out dir>/transport.json (counters, the monitor at every cycle).
+usage: transport.py <product|product_wrong> <A states dir> <A _io.json> <stim> <N,N,...>
+                    <B _io.json> <B design hash> <out dir>
+Writes <out dir>/unsealed/<N>.ckpt and <out dir>/transport.json (counters, the monitor at every
+cycle).
 """
-import json, os, sys
+import json, os, re, sys
 
 W = 256     # U8
-INST = 't'  # the folder's instance prefix (import-lhd inst:t)
 
 def read_ckpt_v1(path):
     """lhdcert-ckpt v1 (Compiler/Ckpt.lean's render): flops and memories by ordinal."""
@@ -62,6 +71,46 @@ def io_names(io_path):
     ins = {p['ordinal']: p['name'] for p in io.get('inputs', [])}
     mems = {m['ordinal']: (m.get('inst') or m['name']) for m in io.get('memories', [])}
     return flops, ins, mems
+
+def refuse(msg):
+    print(f'REFUSED: {msg}')
+    sys.exit(1)
+
+def b_ckpt_body(b_io, design, cycle, fl, mems):
+    """B's state as the lines of an lhdcert-ckpt v1 checkpoint (Compiler/Ckpt.lean's renderBody),
+    without the digest line. `fl` and `mems` are R's values by name: a flop's integer, a memory's
+    words from address 0. A memory is named by its cell's instance name (`inst` in the _io.json),
+    else its `name`, as lhd_ckpt import-lhd names it. Refuses (exit 1) a flop or memory of B that
+    R gives no value for, a value of R that names nothing of B, and a value that does not fit."""
+    io = json.load(open(b_io))
+    bf = sorted(io.get('flops', []), key=lambda f: f['ordinal'])
+    bm = sorted(io.get('memories', []), key=lambda m: m['ordinal'])
+    if [f['ordinal'] for f in bf] != list(range(len(bf))) or [m['ordinal'] for m in bm] != list(range(len(bm))):
+        refuse(f'{b_io}: flop or memory ordinals are not 0, 1, 2, ...')
+    lines = ['lhdcert-ckpt v1', f'design {design}', f'cycle {cycle}', f'flops {len(bf)}']
+    for f in bf:
+        k, nm, w = f['ordinal'], f['name'], f['width']
+        if nm not in fl:
+            refuse(f"B's flop {k} ({nm}): the relation gives no value (nothing is filled in)")
+        if not 0 <= fl[nm] < 1 << w:
+            refuse(f"B's flop {k} ({nm}): value {fl[nm]:#x} does not fit in {w} bits")
+        lines.append(f'{w} {fl[nm]:x}')
+    lines.append(f'mems {len(bm)}')
+    for m in bm:
+        k, nm = m['ordinal'], m.get('inst') or m['name']
+        if nm not in mems:
+            refuse(f"B's memory {k} ({nm}): the relation gives no value (nothing is filled in)")
+        ws = mems[nm]
+        if len(ws) != m['depth'] or not all(0 <= v < 1 << m['dw'] for v in ws):
+            refuse(f"B's memory {k} ({nm}): {len(ws)} words, B's memory has {m['depth']} words of {m['dw']} bits")
+        nz = [(a, v) for a, v in enumerate(ws) if v != 0]
+        lines.append(f"mem {m['aw']} {m['dw']} {m['depth']} 0 {len(nz)}")
+        lines += [f'{a:x} {v:x}' for a, v in nz]
+    lines.append('exts 0')
+    extra = sorted(set(fl) - {f['name'] for f in bf}) + sorted(set(mems) - {m.get('inst') or m['name'] for m in bm})
+    if extra:
+        refuse(f'the relation gives {extra}, which B has no flop or memory for')
+    return ''.join(l + '\n' for l in lines)
 
 def read_stim(path, ins_by_ord, ncycles):
     """stim v1: `in <ord> <w> <v>` every cycle, `at <c> in <ord> <w> <v>` that cycle wins;
@@ -101,10 +150,12 @@ RELATIONS = {'product': (mon, R), 'product_wrong': (mon_wrong, R)}
 H0 = {'m_flg': 0}
 
 def main():
-    if len(sys.argv) != 7:
+    if len(sys.argv) != 9:
         raise SystemExit(__doc__)
-    rel, states, a_io, stim, ns, out = sys.argv[1:]
+    rel, states, a_io, stim, ns, b_io, design, out = sys.argv[1:]
     mfun, rfun = RELATIONS[rel]
+    if not re.fullmatch(r'[0-9a-f]{16}', design):
+        raise SystemExit(f'B design hash {design!r}: expected 16 lower-case hex digits')
     at = sorted(int(x) for x in ns.split(','))
     nmax = at[-1]
     flops, ins, mems = io_names(a_io)
@@ -124,7 +175,7 @@ def main():
 
     h, prev = dict(H0), state_at(0)
     trace = [{'cycle': 0, 'h': dict(h)}]
-    written = []
+    bodies, written = {}, []
     for j in range(nmax):
         i = inputs[j]
         h = mfun(h, prev, i)                       # h_{j+1} = mon(h_j, s_j, i_j)
@@ -140,27 +191,26 @@ def main():
         if j + 1 in at:
             fl, arr = rfun(cur, h)
             counters['R_evaluations'] += 1
-            od = os.path.join(out, f'ckp{j + 1}')
-            os.makedirs(od, exist_ok=True)
-            with open(os.path.join(od, 'regs.json'), 'w') as f:
-                json.dump({f'{INST}.{nm}': hex(v) for nm, v in fl.items()}, f, indent=1, sort_keys=True)
-            with open(os.path.join(od, f'{INST}.arr.hex'), 'w') as f:
-                f.write(''.join(f'{w:02x}\n' for w in arr))
-            with open(os.path.join(od, 'meta.json'), 'w') as f:
-                json.dump({'cycle': str(j + 1)}, f)   # import-lhd reads string values only
-            written.append({'cycle': j + 1, 'dir': od, 'A_state': {k: cur[k] for k in ('acc', 'cnt')},
+            # B's state by B's names; a refusal exits here, before any checkpoint is written
+            bodies[j + 1] = b_ckpt_body(b_io, design, j + 1, fl, {'arr': arr})
+            written.append({'cycle': j + 1, 'file': os.path.join(out, 'unsealed', f'{j + 1}.ckpt'),
+                            'A_state': {k: cur[k] for k in ('acc', 'cnt')},
                             'A_arr': cur['arr'], 'h': dict(h), 'B_flops': fl, 'B_arr': arr})
         prev = cur
-    rep = {'relation': rel, 'points': at, 'counters': counters, 'written': written, 'monitor_trace': trace}
-    os.makedirs(out, exist_ok=True)
-    with open(os.path.join(out, 'transport.json'), 'w') as f:
-        json.dump(rep, f, indent=1)
     if counters['monitor_steps'] == 0 or counters['R_evaluations'] != len(at):
         raise SystemExit(f'FAIL: vacuous transport {counters}')
+    os.makedirs(os.path.join(out, 'unsealed'), exist_ok=True)
+    for w in written:
+        with open(w['file'], 'w') as f:
+            f.write(bodies[w['cycle']])
+    rep = {'relation': rel, 'points': at, 'counters': counters, 'written': written, 'monitor_trace': trace}
+    with open(os.path.join(out, 'transport.json'), 'w') as f:
+        json.dump(rep, f, indent=1)
     print(f"transport {rel}: points {at}; counters {json.dumps(counters, sort_keys=True)}")
     print(f"transport {rel}: m_flg at cycles {at}: {[w['h']['m_flg'] for w in written]}")
     for w in written:
         print(f"  cycle {w['cycle']}: A {w['A_state']} m_flg {w['h']['m_flg']} -> B {w['B_flops']}")
+    print(f"transport {rel}: wrote {len(written)} checkpoints of B (design {design}, unsealed) in {out}/unsealed")
 
 if __name__ == '__main__':
     main()

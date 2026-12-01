@@ -1,0 +1,13 @@
+/*
+:name: fluid_try_output
+:type: error
+:error: is written inside a .try. and also before it
+:help: write it once per stage
+*/
+// 3f-fluid E: an output written before a try and inside it.
+pub fluid fluid_try_output(a:U8, b:U8) -> (r:U8) {
+  r = a
+  try {
+    r = b  // locate_error_here
+  }
+}

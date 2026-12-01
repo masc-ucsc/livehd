@@ -354,6 +354,17 @@ struct simulation_init_t {
 };
 inline constexpr simulation_init_t simulation_init{};
 
+// 3f-fluid VP: newline-separated, sorted names of the hidden `<entry>__valid`
+// INPUTS tolg minted on this module (the valid that crosses a call port),
+// stored on the module input node. A simulation whose top is this module ties
+// them to 1 (its testbench drives valid values); a declared port is never one,
+// whatever its spelling.
+struct valid_port_inputs_t {
+  using value_type = std::string;
+  using storage    = hhds::flat_storage;
+};
+inline constexpr valid_port_inputs_t valid_port_inputs{};
+
 // Newline-separated, sorted names of callee definitions whose bodies
 // pass.legalize dissolved into this graph while repairing a false hierarchy
 // loop.  The compile cache reads the attribute back from the serialized graph
@@ -377,6 +388,18 @@ struct comb_reach_t {
   using storage    = hhds::flat_storage;
 };
 inline constexpr comb_reach_t comb_reach{};
+
+// On a definition's input node (3f-fluid B, R1): set when some value of the
+// body lands after cycle 0 (a stage register, a pipe output, a call with a
+// latency). Such a body follows its tokens -- in-flight tokens complete and
+// every state register loads only under its token's valid -- so a conditional
+// caller does not gate its clocks (latch_contract::gate_activation_clocks).
+// Recorded by lnast.tolg when it finishes the body; persists with it.
+struct stage_tokens_t {
+  using value_type = uint8_t;
+  using storage    = hhds::flat_storage;
+};
+inline constexpr stage_tokens_t stage_tokens{};
 
 // Per-node / per-pin structural-correspondence id (pass/semdiff, task
 // 2f-semdiff). Two corresponding nodes across a ref/impl pair share one id; a
@@ -560,7 +583,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, preroute_exclude, node, always)           \
   APPLY(X, preroute_net_exclude, driver_pin, always) \
   APPLY(X, sta, node, analysis)                      \
-  APPLY(X, synth_policy, node, policy)         \
+  APPLY(X, synth_policy, node, policy)               \
   APPLY(X, ctrl_members, node, analysis)             \
   APPLY(X, ctrl_stats, node, analysis)               \
   APPLY(X, synth_region, node, analysis)             \
@@ -578,6 +601,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, simulation_init, node, always)            \
   APPLY(X, legalize_inlined, node, always)           \
   APPLY(X, comb_reach, node, analysis)               \
+  APPLY(X, stage_tokens, node, always)               \
   APPLY(X, match, driver_pin, matches)               \
   APPLY(X, proven, node, always)                     \
   APPLY(X, runtime_check, node, always)              \
@@ -587,7 +611,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, specialization_origin, node, always)      \
   APPLY(X, memory_module, node, always)              \
   APPLY(X, memory_async_reset, node, always)         \
-  APPLY(X, aggregate_origin, node, origin) \
+  APPLY(X, aggregate_origin, node, origin)           \
   APPLY(X, aggregate_source_index, node, always)     \
   APPLY(X, aggregate_lane_ordinal, node, always)     \
   APPLY(X, aggregate_bit_offset, node, always)       \
@@ -596,7 +620,8 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, place, node, placement)                   \
   APPLY(X, lut, node, always)                        \
   APPLY(X, time_range, any_pin, always)              \
-  APPLY(X, pending_time, any_pin, always)
+  APPLY(X, pending_time, any_pin, always)            \
+  APPLY(X, valid_port_inputs, node, always)
 
 // Keep the tag-only view for registration and for callers enumerating tags.
 #define LIVEHD_ATTR_TAG_ONLY(X, tag, role, group) X(tag)

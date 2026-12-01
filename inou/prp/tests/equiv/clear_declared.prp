@@ -1,0 +1,31 @@
+/*
+:name: clear_declared
+:type: equiv
+*/
+// 3f-fluid D (R3/R4): a declared `clr:Clear` input (any name) is the unit's
+// clear, and the body may read it like `reset`. A register with a reset value
+// takes `reset | clr`; `clear_pin=false` keeps one on reset only; an empty
+// register (`= nil` whose `.[valid]` is read) becomes empty again; a register
+// with no reset value is untouched. Decision Q3: on an `async=true` register
+// the clear stays SYNCHRONOUS (async reset, or a clocked load of the reset
+// value on clear).
+pub mod clear_declared(clr:Clear, en:Bool, d:U8) -> (q:U8@[0], a:U8@[0], v:Bool@[0], s:U8@[0], raw:U8@[0], f:Bool@[0]) {
+  reg r:U8 = 3
+  reg ar:U8:[async=true] = 5
+  reg e:U8 = nil
+  reg k:U8:[clear_pin=false] = 1
+  reg w:U8:[reset_pin=false] = nil
+  if en {
+    r  = d
+    ar = d
+    e  = d
+    k  = d
+    w  = d
+  }
+  q   = r
+  a   = ar
+  v   = e.[valid]
+  s   = k
+  raw = w
+  f   = clr
+}

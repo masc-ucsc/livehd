@@ -13,7 +13,7 @@
 // the round trip PROVES. (`ordering="old"` governs only what a same-cycle
 // READ observes — here nothing, since the reader emits committed-state reads.)
 pub mod mem_wr_seq_same::[timecheck=false](clk:Clock, waddr:U2, wd1:U2, wd2:U2, raddr:U2) -> (rdata:U2@[]) {
-  reg mem:[4]U2:[ordering="old"]
+  reg mem:[4]U2:[ordering="old", reset_pin=false] = 0sb?
   rdata = 0ub??
   mem[waddr] = wd1
   mem[waddr] = wd2

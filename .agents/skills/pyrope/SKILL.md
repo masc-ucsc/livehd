@@ -25,10 +25,17 @@ simulation, proof and placement workflows, see the [LiveHD skill](../livehd/SKIL
 * Never weaken a check, change a reference, or alter the reference setup to get
   a pass. `refuted` is a bug to find; `unknown`/timeout is inconclusive and
   needs simulation behind it.
-* Use an explicit initializer to communicate intent (`reg q:U8 = nil` has no reset);
+* Use an explicit initializer to communicate intent (`reg q:U8 = nil` is an empty
+  register: no payload reset, `q.[valid]` false until written, `q = nil` empties it);
   narrowing assignments need `wrap`/`sat`; `Bool` and integers never mix; type
-  words are capitalized (`U8`, `S4`, `Bool`, `Clock`, `Reset`); clocks and
-  resets bind by TYPE, not by name.
+  words are capitalized (`U8`, `S4`, `Bool`, `Clock`, `Reset`, `Clear`); clocks and
+  resets bind by TYPE, not by name. A flush is a `Clear` (`clr:Clear`, or
+  `child(clear=flush)`): it acts as a reset on the registers and memories below
+  it (`clear_pin=false` opts one out). `fluid` lambdas lower (every data port
+  gets `<port>_valid`/`<port>_retry`; `try` only inside a `fluid`), and so
+  does `fluid stage[N] t = e` inside a `fluid` body (a 2-entry fluid flop
+  between two stages; a later stage reads a value of an earlier one only
+  through a fluid stage). Not in a `mod`, and not holding a tuple.
 * `match` is parallel and exclusive, not priority (use `if/elif` for
   priority). `@[N]` checks a cycle, `stage[N]` inserts flops. Outputs are named
   and assigned; `return X` does not exist.

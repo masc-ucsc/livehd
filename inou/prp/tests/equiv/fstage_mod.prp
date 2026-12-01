@@ -1,0 +1,19 @@
+/*
+:name: fstage_mod
+:type: equiv
+*/
+// 3f-fluid FM: `fluid stage[1] t = x` inside a `mod` (docs 06d "Storage is
+// explicit"). The mod drives the handshake: the stage stores the fluid mut
+// `x` (valid = its path condition `have`), `x.[retry]` reads the stage's
+// registered retry, `t.[valid]` says a token is held and `t.[retry] = busy`
+// holds it. The golden is the fflop of the fluid repository wired by hand
+// (decision Q6: the same fflop.v decomposition as a fluid body's stage).
+pub mod fstage_mod(have:Bool, a:U8, busy:Bool) -> (r:U8@[], rv:Bool@[], held:Bool@[]) {
+  fluid mut x:U8 = nil
+  if have { x = a }            // x.[valid] is `have`
+  fluid stage[1] t = x         // one fluid flop
+  t.[retry] = busy             // back pressure from the consumer
+  rv   = t.[valid]
+  r    = if t.[valid] { t } else { 0 }
+  held = x.[retry]             // the stage's dinRetry: shadow full or reset
+}

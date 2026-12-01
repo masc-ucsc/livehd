@@ -223,7 +223,11 @@ class PrpRunner:
         # the front-end must emit a warning diagnostic. The pipeline mirrors the
         # upass smoke-test (constprop only, verifier off, no tolg) — the warning
         # is produced during prp->lnast lowering, so the front-end stage alone is
-        # enough; run_warning() adds the --emit diagnostics: slot itself.
+        # enough; run_warning() adds the --emit diagnostics: slot itself. A
+        # warning tolg emits (`:stage: lgraph` in the header, e.g.
+        # fluid-join-exclusive) needs the LNAST->LGraph lowering too.
+        if test.params.get('stage', '').strip() == 'lgraph':
+            return self.lhd_lgraph(test, mode)
         return self.lhd_upass(test, mode)
 
     def lhd_lgraph(self, test, mode):
@@ -456,6 +460,16 @@ class PrpRunner:
             print('{} - warning - FAILED: :help: /{}/ did not match emitted hint(s):'.format(name, hpat))
             print('  emitted: {}'.format(hints))
             return 1
+
+        # Optional `:count: N`: exactly N warnings match :warning: (pins that
+        # the other look-alike shapes of the fixture are NOT warned).
+        cnt = test.params.get('count')
+        if cnt is not None:
+            hits = [w for w in warnings if wpat is None or self._pattern_matches(wpat, w.get('message', ''))]
+            if len(hits) != int(cnt.strip()):
+                print('{} - warning - FAILED: :count: {} but {} matching warning(s): {}'.format(
+                    name, cnt.strip(), len(hits), ' || '.join(w.get('message', '') for w in hits)))
+                return 1
 
         # Optional line check: a comment containing `locate_warning_here` marks
         # the line where the warning is expected (marker, not a hard-coded line
@@ -747,6 +761,22 @@ class PrpRunner:
                     print('{} - equiv - FAILED: the lec output {} :{}: {}'.format(
                         name, 'never matched' if want else 'matched', tag, pat))
                     print(ltxt)
+                    return 1
+
+        # `:equiv_impl_grep:` / `:equiv_impl_grep_not:` (repeatable) pin a shape of
+        # the Verilog LiveHD emits for the Pyrope side (impl.v; Python re,
+        # MULTILINE): what the output-only LEC and the by-name state pairing
+        # cannot see, such as a register's enable (3f-fluid H). The plain leg
+        # only: -bitfuzz reshapes the wires the patterns name.
+        impl_txt = None
+        for tag, want in () if self.equiv_sets else (('equiv_impl_grep', True), ('equiv_impl_grep_not', False)):
+            for pat in (p for p in test.multi.get(tag, []) if p.strip()):
+                if impl_txt is None:
+                    with open(impl if os.path.isabs(impl) else os.path.join(tmp_dir, impl), errors='replace') as f:
+                        impl_txt = f.read()
+                if bool(re.search(pat, impl_txt, re.MULTILINE)) != want:
+                    print('{} - equiv - FAILED: the emitted Pyrope Verilog {} :{}: {} ({})'.format(
+                        name, 'never matched' if want else 'matched', tag, pat, impl))
                     return 1
 
         # The SECOND, independent opinion on the same pair (`:yosys_lec: false`

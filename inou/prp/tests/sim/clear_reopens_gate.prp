@@ -1,0 +1,64 @@
+/*
+:name: clear_reopens_gate
+:type: simulation
+*/
+// 3f-fluid D: a conditional call gates its callee's clock, and the gate
+// reopens on a clear exactly as on reset (2026-11-25 ruling), so a clear lands
+// while the call is absent. `lane` takes `clear=` explicitly; `alane` gets the
+// top's declared `flush:Clear` by auto-wiring and holds an `async=true`
+// register, whose clear stays synchronous (decision Q3) and must reopen the
+// gate too. `k` opts out with `clear_pin=false` (one clock domain holding
+// reset and reset|clear state): it is not cleared, but like non-reset state
+// during a reset (the same ruling) it sees the reopened edge.
+mod lane() -> (q:U8@[0], k:U8@[0]) {
+  reg count:U8 = 10
+  reg keep:U8:[clear_pin=false] = 50
+  wrap count += 1
+  wrap keep += 1
+  q = count
+  k = keep
+}
+
+mod alane() -> (q:U8@[0]) {
+  reg count:U8:[async=true] = 30
+  wrap count += 1
+  q = count
+}
+
+pub mod clear_reopens_gate(flush:Clear, kill:Bool, en:Bool) -> (q:U8@[0], k:U8@[0], aq:U8@[0]) {
+  q  = 0
+  k  = 0
+  aq = 0
+  if en {
+    const u = lane(clear=kill)
+    q  = u.q
+    k  = u.k
+    aq = alane()
+  }
+}
+
+test clear_reopens_gate.clear_while_absent {
+  mut d = clear_reopens_gate
+  mut want_q:U8 = 10
+  mut want_k:U8 = 50
+  mut want_a:U8 = 30
+  tick 12 {
+    const active = clock == 1 or clock == 2 or clock == 5 or clock >= 9
+    const rst    = clock == 0
+    const kill   = clock == 3 or clock == 6
+    const flush  = clock == 4 or clock == 7
+    d.reset = rst
+    d.en    = active
+    d.kill  = kill
+    d.flush = flush
+    if rst or kill { want_q = 10 } elif active { wrap want_q += 1 }
+    if rst { want_k = 50 } elif active or kill { wrap want_k += 1 }
+    if rst or flush { want_a = 30 } elif active { wrap want_a += 1 }
+    step
+    if active {
+      assert(d.q == want_q, "an explicit clear= lands while the call is absent")
+      assert(d.k == want_k, "clear_pin=false state is not cleared")
+      assert(d.aq == want_a, "the auto-wired Clear reaches an async register synchronously")
+    }
+  }
+}

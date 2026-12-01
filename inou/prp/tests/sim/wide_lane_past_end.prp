@@ -1,0 +1,44 @@
+/*
+:name: wide_lane_past_end
+:type: simulation
+*/
+// Lane writes on wide registers at run-time positions that run past the end of the value: in the last word (1002 and
+// 1278 bits) and across into a last word the value barely reaches (1282 bits). Only the bits inside the value are
+// written; a read there sees zeros past the end (the padding of the last word must stay clear).
+pub mod wide_lane_past_end(q:U8, p:U11, d:U5, k:U8, m:U11) -> (o2:U5@[], o3:U5@[], o4:U5@[], t3:U8@[], t4:U8@[]) {
+  reg r2:Unsigned(bits=1002) = 0
+  reg r3:Unsigned(bits=1278) = 0
+  reg r4:Unsigned(bits=1282) = 0
+  r2#[(q*5)..+5] = d
+  r3#[p..+5] = d
+  r4#[p..+5] = d
+  o2 = r2#[(k*5)..+5]
+  o3 = r3#[m..+5]
+  o4 = r4#[m..+5]
+  t3 = (r3 >> 1270)#[0..<8]
+  t4 = (r4 >> 1278)#[0..<8]
+}
+
+test wide_lane_past_end.t {
+  mut dut = wide_lane_past_end
+  tick 60 {
+    const d:U5 = (clock * 7 + 31) % 32
+    const p:U11 = if (clock % 2) == 0 { 1276 } else { 1278 }
+    dut.q = 200
+    dut.d = d
+    dut.k = 200
+    dut.p = p
+    dut.m = p
+    step
+    assert(dut.o2 == (d & 3), "1002 bits: a lane past the end keeps only the bits inside the value")
+    if p == 1276 {
+      assert(dut.o3 == (d & 3), "1278 bits: two bits inside the value")
+      assert(dut.t3 == ((d & 3) << 6), "1278 bits: nothing past the end")
+      assert(dut.o4 == d, "1282 bits: the whole lane fits")
+    } else {
+      assert(dut.o3 == 0, "1278 bits: a lane starting at the end writes nothing")
+      assert(dut.o4 == (d & 15), "1282 bits: four bits inside the value, across the last word")
+      assert(dut.t4 == (d & 15), "1282 bits: nothing past the end")
+    }
+  }
+}

@@ -1,0 +1,73 @@
+/*
+:name: tuple_copy_valid
+:type: simulation
+*/
+// 3f-fluid G cleanup: the valid of a tuple copied out of an empty tuple
+// register, field by field (`tok.a = row.a`) or whole (`tok = row`), is the
+// register's valid (decision Q7: a tuple's valid is its fields'). Both read a
+// constant 1 before: the demand of `tok.[valid]` did not reach the fields, so
+// `row` built no valid flop, and the whole copy read a versioned root. A copy
+// in the declaration (`const t = row`, `const t:Row = row`, `mut t = row`)
+// keeps it too: the runner builds the untyped copy as a tuple of the fields,
+// whose valid is theirs, and the field writes of a typed `const` are live
+// while its `.[valid]` is read.
+type Row = (a:U4, b:U4)
+pub mod fieldcopy(clock:Clock, reset:Reset, v:U1, a:U4, b:U4) -> (ov:U1@[]) {
+  mut tok:Row = (a=a, b=b)
+  reg row:Row = nil
+  row = (a=a, b=b)
+  if v == 0 { row = nil }
+  tok.a = row.a
+  tok.b = row.b
+  ov = if tok.[valid] { 1 } else { 0 }
+}
+
+pub mod wholecopy(clock:Clock, reset:Reset, v:U1, a:U4, b:U4) -> (ov:U1@[]) {
+  mut tok:Row = (a=a, b=b)
+  reg row:Row = nil
+  row = (a=a, b=b)
+  if v == 0 { row = nil }
+  tok = row
+  ov = if tok.[valid] { 1 } else { 0 }
+}
+
+pub mod declcopy(clock:Clock, reset:Reset, v:U1, a:U4, b:U4) -> (o1:U1@[], o2:U1@[], o3:U1@[]) {
+  reg row:Row = nil
+  row = (a=a, b=b)
+  if v == 0 { row = nil }
+  const t1     = row
+  const t2:Row = row
+  mut t3       = row
+  o1 = if t1.[valid] { 1 } else { 0 }
+  o2 = if t2.[valid] { 1 } else { 0 }
+  o3 = if t3.[valid] { 1 } else { 0 }
+}
+
+test tuple_copy_valid.one_stage {
+  mut f = fieldcopy
+  mut w = wholecopy
+  mut d = declcopy
+  mut v1 = false
+  tick 12 {
+    const v = clock == 3 or clock == 4 or clock == 8
+    f.reset = clock == 0
+    w.reset = clock == 0
+    d.reset = clock == 0
+    d.v = if v { 1 } else { 0 }
+    d.a = 3
+    d.b = 4
+    f.v = if v { 1 } else { 0 }
+    w.v = if v { 1 } else { 0 }
+    f.a = 3
+    f.b = 4
+    w.a = 3
+    w.b = 4
+    v1 = v and clock != 0
+    step
+    assert(f.ov == (if v1 { 1 } else { 0 }), "a field-by-field copy keeps the register's valid")
+    assert(w.ov == (if v1 { 1 } else { 0 }), "a whole copy keeps the register's valid")
+    assert(d.o1 == (if v1 { 1 } else { 0 }), "const t = row keeps the register's valid")
+    assert(d.o2 == (if v1 { 1 } else { 0 }), "const t:Row = row keeps the register's valid")
+    assert(d.o3 == (if v1 { 1 } else { 0 }), "mut t = row keeps the register's valid")
+  }
+}

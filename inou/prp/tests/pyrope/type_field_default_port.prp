@@ -1,0 +1,21 @@
+/*
+:name: type_field_default_port
+:type: compile
+*/
+// 3f-fluid finish round (docs 06d `FpuReq`): a tuple type whose fields carry
+// a default (`f:T = v`, `const f: T = nil`, `mut f:T = v`) or a declaration
+// keyword (`const f:T`) gives a port the same width as the bare `f:T`. The
+// front end stamped the field types of the bare form only, so a port of such
+// a type had "no width".
+type Req = (
+  const state: U10 = nil,
+  const round: U2  = nil,
+)
+type Cfg = (mut on:Bool = false, level:U3 = 2)
+type Bare = (const a:U4, const b:U4)
+
+pub mod type_field_default_port(r:Req, c:Cfg, b:Bare) -> (o:U10@[0], l:U3@[0], s:U5@[0]) {
+  o = r.state
+  l = if c.on { c.level } else { 0 }
+  s = b.a + b.b
+}

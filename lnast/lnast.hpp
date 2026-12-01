@@ -174,7 +174,9 @@ enum class Io_kind : uint8_t { none, integer, boolean, string };
 // that only drives clock pins), so every width/kind path treats it as a `Bool`
 // port and only the binding rules (implicit clock/reset, call-site auto-wire)
 // read `sig`.
-enum class Io_sig : uint8_t { none, clock, reset };
+// `Clear` (3f-fluid D) is Bool-like and binds by type like a Reset; appended so
+// the persisted values (compile cache, ln: manifest) keep their meaning.
+enum class Io_sig : uint8_t { none, clock, reset, clear };
 
 struct Lnast_io_entry {
   std::string                           name           = {};  // field name, no $ / % prefix
@@ -255,6 +257,7 @@ struct Lnast_io_entry {
   Io_sig               sig = Io_sig::none;
   [[nodiscard]] bool   is_clock() const noexcept { return sig == Io_sig::clock; }
   [[nodiscard]] bool   is_reset() const noexcept { return sig == Io_sig::reset; }
+  [[nodiscard]] bool   is_clear() const noexcept { return sig == Io_sig::clear; }
 };
 struct Lnast_tree_io {
   std::vector<Lnast_io_entry> inputs;
@@ -335,7 +338,25 @@ private:
     std::optional<bool>                     needs_clock;
     std::optional<bool>                     needs_reset;
     std::optional<bool>                     activation_capable;
+    // 3f-fluid D (Clear): the leaf scan (state a clear restores), the
+    // transitive need (this unit or a mod/pipe it reaches holds such state),
+    // and the registry result (a `clear` input is minted here).
+    std::optional<bool>                     declares_clearable;
+    std::optional<bool>                     clear_down;
+    std::optional<bool>                     needs_clear;
     std::optional<std::vector<std::string>> callee_names;
+    // The callee names of the calls that bind `clear=` by name, and of those
+    // that do not (one entry per call), filled with callee_names.
+    std::optional<std::vector<std::string>> clear_bound_callees;
+    std::optional<std::vector<std::string>> clear_omitted_callees;
+    // 3f-fluid VP: the unit's local valid-port facts (upass_tolg
+    // valid_port_facts, text form), set by the registry pass and persisted by
+    // the compile cache: a restored metadata-only tree cannot rescan its body.
+    std::optional<std::string>              valid_summary;
+    // 3f-fluid VP: the unit's solved hidden valid ports (valid_ports_text), set
+    // by the registry pass and persisted with the lowered metadata: a restored
+    // body was built with them, and the compile cache compares them.
+    std::optional<std::string>              valid_ports;
   };
   mutable Tolg_scan_cache tolg_scan_cache_;
 
@@ -418,6 +439,25 @@ private:
   // or a tree inou.slang produced: the TIMING checks are off (see
   // is_timecheck_off). Persisted by the compile cache and the ln: manifest.
   bool                                             skip_timecheck_ = false;
+  // `::[validcheck=false]` on this lambda (3f-fluid C, decision Q4): no
+  // invalid-read check (compile time or simulation) at its commit points. A
+  // Verilog-origin unit never gets the check either (see is_validcheck_off).
+  // Persisted by the compile cache and the ln: manifest.
+  bool                                             skip_validcheck_ = false;
+  // 3f-fluid E: this unit is a `fluid` lambda. prp2lnast desugars its body into
+  // ordinary statements plus the handshake attributes (`x.[valid]`,
+  // `x.[retry]`); it lowers like a `mod` (lambda kind "mod") whose GraphIO
+  // tolg extends with one `<port>_valid`/`<port>_retry` pair per top-level data
+  // port (never in io_meta, so call arity and result shape are unchanged).
+  // Persisted by the compile cache and the ln: manifest.
+  bool                                             fluid_           = false;
+  // 3f-fluid L (decision Q11): `::[fluidcheck=false]` on a fluid lambda, a raw
+  // fluid block. Its ports stay fluid (tolg mints the handshake as for any
+  // fluid unit) but its body follows the `mod` rules: prp2lnast infers
+  // nothing, tolg lets it instantiate a `mod` or a `pipe`, and the
+  // invalid-read check applies as in a `mod`. Persisted by the compile cache
+  // and the ln: manifest.
+  bool                                             skip_fluidcheck_ = false;
   // DCE mark-only mode: dead statement class-indices for the CURRENT body
   // (see is_dce_dead above). In-memory only — lg-only flows drop the LNAST
   // after tolg, and any body swap invalidates the ids.
@@ -770,6 +810,16 @@ public:
   void                set_tolg_needs_clock(bool value) const noexcept { tolg_scan_cache_.needs_clock = value; }
   void                set_tolg_needs_reset(bool value) const noexcept { tolg_scan_cache_.needs_reset = value; }
   void                set_tolg_activation_capable(bool value) const noexcept { tolg_scan_cache_.activation_capable = value; }
+  std::optional<bool> tolg_declares_clearable() const noexcept { return tolg_scan_cache_.declares_clearable; }
+  std::optional<bool> tolg_clear_down() const noexcept { return tolg_scan_cache_.clear_down; }
+  std::optional<bool> tolg_needs_clear() const noexcept { return tolg_scan_cache_.needs_clear; }
+  void                set_tolg_declares_clearable(bool value) const noexcept { tolg_scan_cache_.declares_clearable = value; }
+  void                set_tolg_clear_down(bool value) const noexcept { tolg_scan_cache_.clear_down = value; }
+  void                set_tolg_needs_clear(bool value) const noexcept { tolg_scan_cache_.needs_clear = value; }
+  const std::optional<std::string>& tolg_valid_summary() const noexcept { return tolg_scan_cache_.valid_summary; }
+  void set_tolg_valid_summary(std::string value) const { tolg_scan_cache_.valid_summary = std::move(value); }
+  const std::optional<std::string>& tolg_valid_ports() const noexcept { return tolg_scan_cache_.valid_ports; }
+  void set_tolg_valid_ports(std::string value) const { tolg_scan_cache_.valid_ports = std::move(value); }
 
   // ── deferred template (stamped by func_extract; cleared on a
   //     specialized clone). True ⇒ no LGraph at definition time. ───────────
@@ -803,6 +853,21 @@ public:
   // ── `::[timecheck=false]` (also stamped by inou.slang); see is_timecheck_off
   bool get_skip_timecheck() const noexcept { return skip_timecheck_; }
   void set_skip_timecheck(bool t) noexcept { skip_timecheck_ = t; }
+  // ── `::[validcheck=false]` (3f-fluid C): the invalid-read check is off.
+  // is_validcheck_off() also holds for every Verilog-origin unit.
+  bool get_skip_validcheck() const noexcept { return skip_validcheck_; }
+  void set_skip_validcheck(bool t) noexcept { skip_validcheck_ = t; }
+  // A fluid unit's payloads are don't-care wherever its handshake valid is
+  // false, so the invalid-read check never applies to it (3f-fluid E); a raw
+  // fluid body (`fluidcheck=false`, 3f-fluid L) is checked as a `mod` is.
+  bool is_validcheck_off() const noexcept { return verilog_origin_ || skip_validcheck_ || (fluid_ && !skip_fluidcheck_); }
+  // ── 3f-fluid E: a `fluid` lambda (see fluid_)
+  bool is_fluid() const noexcept { return fluid_; }
+  void set_fluid(bool f) noexcept { fluid_ = f; }
+  // ── 3f-fluid L: `::[fluidcheck=false]`, a raw fluid body (see skip_fluidcheck_)
+  bool get_skip_fluidcheck() const noexcept { return skip_fluidcheck_; }
+  void set_skip_fluidcheck(bool t) noexcept { skip_fluidcheck_ = t; }
+  bool is_raw_fluid() const noexcept { return fluid_ && skip_fluidcheck_; }
 
   // ── external (blackbox) modules instantiated by this unit ─────────────────
   // Stamped by inou.slang for slang UninstantiatedDef instances

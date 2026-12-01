@@ -1,0 +1,64 @@
+/*
+:name: stage_multi_output_tuple_copy
+:type: simulation
+*/
+// A multi-output pipe/mod call result (an alias of it, or a `stage[N]` over
+// it) assigned WHOLE to a typed tuple: each field reads the call output of
+// the same name. It used to be `unsupported-whole-tuple` ("whole-tuple
+// operation on `t` cannot be scalarized"): the instance result has no bundle
+// shape, only its output ports. The staged copy under a condition is valid 3
+// cycles after its start (the token of the call).
+pipe[3] two(a:U8, b:U8) -> (s:U9, x:U8) {
+  s = a + b
+  x = a ^ b
+}
+mod pair(a:U8, b:U8) -> (s:U9@[0], x:U8@[0]) {
+  s = a + b
+  x = a ^ b
+}
+
+pub mod stage_multi_output_tuple_copy(v:Bool, a:U8, b:U8) -> (tv:Bool@[], ts:U9@[], tx:U8@[], us:U9@[0], ux:U8@[0]) {
+  mut t:(s:U9, x:U8) = nil
+  if v {
+    stage[3] p = two(a, b)
+    t = p
+  }
+  tv = t.[valid]
+  ts = if t.[valid] { t.s } else { 0 }
+  tx = if t.[valid] { t.x } else { 0 }
+  const r = pair(a, b)
+  const u:(s:U9, x:U8) = r
+  us = u.s
+  ux = u.x
+}
+
+test stage_multi_output_tuple_copy.copy {
+  mut d = stage_multi_output_tuple_copy
+  mut v1 = false
+  mut v2 = false
+  mut v3 = false
+  mut a1:U8 = 0
+  mut a2:U8 = 0
+  mut a3:U8 = 0
+  tick 10 {
+    const start = clock == 1 or clock == 4 or clock == 5
+    const a:U8  = 3 + clock
+    d.v = start
+    d.a = a
+    d.b = 9
+    v3 = v2
+    v2 = v1
+    v1 = start
+    a3 = a2
+    a2 = a1
+    a1 = a
+    step
+    assert(d.tv == v3, "the staged copy is valid 3 cycles after its start")
+    const ws:U9 = if v3 { a3 + 9 } else { 0 }
+    const wx:U8 = if v3 { a3 ^ 9 } else { 0 }
+    assert(d.ts == ws and d.tx == wx, "each field is its output of the start cycle")
+    const ns:U9 = a + 9
+    const nx:U8 = a ^ 9
+    assert(d.us == ns and d.ux == nx, "the comb mod copy reads each output")
+  }
+}

@@ -1,0 +1,44 @@
+/*
+:name: generic_pipe_mut_reassign
+:type: simulation
+*/
+// A pipe whose depth is a generic keeps that depth when its body reassigns a
+// `mut` (typed, from an if-expression, or untyped). upass.ssa rebuilt the
+// template's io for the rewritten body and re-emitted the output's
+// `stages` node only for a literal depth, so the generic `ref latency` was
+// dropped, every specialization had latency 0 and `stage[2]` on its result
+// was rejected ("outside the callee's declared latency range [0, 0]").
+pipe[latency] packp<latency=2>(a:U8, b:Bool) -> (r:U16) {
+  mut x:U8 = 0
+  x = if b { a } else { 3 }
+  r = x + a
+}
+
+pipe[N] incp<N=3>(a:U8) -> (r:U8) {
+  mut y = a
+  y = y ^ 0x5
+  r = y
+}
+
+pub mod generic_pipe_mut_reassign(a:U8, b:Bool) -> (p:U16@[2], q:U8@[3]) {
+  stage[2] s = packp<latency=2>(a, b)
+  p = s
+  q = incp(a)
+}
+
+test generic_pipe_mut_reassign.latency {
+  mut d = generic_pipe_mut_reassign
+  tick 16 {
+    d.a = clock + 10
+    d.b = clock % 3 == 0
+    step
+    if clock >= 4 {  // after the step clock is the next cycle (generic_pipe_default's convention)
+      const c2 = clock - 1
+      const a2:U8 = c2 + 10
+      const x:U8 = if c2 % 3 == 0 { a2 } else { 3 }
+      assert(d.p == x + a2, "the two-cycle generic pipe with a reassigned typed mut")
+      const a3:U8 = clock - 2 + 10
+      assert(d.q == a3 ^ 0x5, "the default bind of a three-cycle generic pipe with a reassigned untyped mut")
+    }
+  }
+}

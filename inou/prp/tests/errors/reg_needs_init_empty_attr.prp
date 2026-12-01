@@ -1,0 +1,13 @@
+/*
+:name: reg_needs_init_empty_attr
+:type: error
+:error: has no initializer
+:help: `reg s:U8:\[reset_pin=false\] = 0sb\?`
+*/
+// Owner ruling R-C review: an empty attribute block `:[]` gets
+// `:[reset_pin=false]` (it used to give `:[, reset_pin=false]`).
+pub mod reg_needs_init_empty_attr(d:U8) -> (q:U8@[0]) {
+  reg s:U8:[]   // locate_error_here
+  s = d
+  q = s
+}

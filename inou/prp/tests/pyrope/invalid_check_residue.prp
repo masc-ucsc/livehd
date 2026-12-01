@@ -1,0 +1,16 @@
+/*
+:name: invalid_check_residue
+:type: compile
+:expect_instances: *=2
+*/
+// 3f-fluid C (R2), example 2 of the task page: `v` is valid only when `start`
+// holds, and both commits (the write into the reset register `total` and the
+// output `o`) happen every cycle, so neither is provable: each keeps one
+// residual run-time check (an `lgundef` marker, no hardware; the simulation
+// error is pinned by lhd/tests/sim_warn_undefined_test.sh).
+pub mod invalid_check_residue(start:Bool, a:U8) -> (reg total:U16@[0] = 0, o:U8@[0]) {
+  mut v:U8 = nil
+  if start { v = a }
+  wrap total = total + v        // reported on a cycle where start is false
+  o = v
+}

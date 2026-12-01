@@ -1,0 +1,18 @@
+/*
+:name: doc_fluid_empty_reg_slot
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/04-variables.md:1427 must elaborate.
+// The text between the two marker lines is the snippet, verbatim (indented into a body);
+// anything else only declares what it names.
+mod slots(pop:Bool, push:Bool, d:U8) -> (full_o:Bool@[0], q:U8@[0]) {
+// ---- begin 04-variables.md:1427 ----
+  reg slot:U8 = nil              // empty after reset (and after clear)
+
+  const full = slot.[valid]
+  if pop  { slot = nil }         // empties it
+  if push { slot = d }           // a valid write fills it
+// ---- end 04-variables.md:1427 ----
+  full_o = full
+  q = if full { slot } else { 0 }
+}

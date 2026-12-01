@@ -1,0 +1,15 @@
+/*
+:name: fraw_stage
+:type: equiv
+*/
+// 3f-fluid FM: a `fluid stage` inside a raw fluid block (`fluidcheck=false`)
+// follows the mod rules: it stores the fluid input `a` whole (`a.[retry]` is
+// the stage's retry, read live since the body never writes it), and the body
+// drives the output handshake itself from `t`. The result is the same fluid
+// flop as fbuf's inferred body (equiv/fbuf.v).
+pub fluid fraw_stage::[fluidcheck=false](a:U8) -> (r:U8) {
+  fluid stage[1] t = a
+  r         = t
+  r.[valid] = t.[valid]
+  t.[retry] = r.[retry]
+}

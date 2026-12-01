@@ -11,15 +11,20 @@ arguments and prints `cert_trace`'s lines, so the traces compare line for line:
 
 * `STEP <k> <out0> <out1> ...`: each output's unsigned value, before the edge.
 * The stimulus (`stim v1`), the edge schedule and the start states are `cert_trace`'s
-  (`Run/Stim`: `StimTab`, `edgesAt`; `Direct.resetState`, `Direct.zeroState`).
+  (`Run/Stim`: `StimTab`, `EdgeTab`, built once per run: `edgesAt`'s edges on every cycle,
+  `EdgeTab.at_of`; `Direct.resetState`, `Direct.zeroState`).
 * Checkpoints are `lhdcert-ckpt v1` (`Compiler/Ckpt`, `formats/ckpt.md`) with absolute cycle
   numbers: `ckpt-in:` starts at the checkpoint's cycle; `ckpt-at:` and `ckpt-out:` write the
   bytes every other route writes for the same state.
-* Compaction is `cert_trace`'s: every 256 cycles on a run longer than that of a design with
-  memories, when the certificate meets `compacted_outputs`' hypotheses (`compactBlocker`);
-  `compact:<K>` sets the period, `compact:0` turns it off. It changes no output when the step
+* Compaction is `cert_trace`'s (`Run/Kit`'s `autoCompact`): every 256 cycles on a run longer than
+  that of a design with memories, when the certificate meets `compacted_outputs`' hypotheses
+  (`compactBlocker`); `compact:<K>` sets the period, `compact:0` turns it off. A compaction's
+  checkpoint carries design hash 0 (`restore` ignores it), so a run computes the design hash only
+  when it reads or writes a checkpoint (`Run/Kit`). It changes no output when the step
   is `interpretDesign` (`Run/Sound`, `compacted_outputs`), which a reified step is by its
-  per-design theorem (`ReifyProof`: `prove_reified_chunked` for the chunked step).
+  per-design theorem (`ReifyProof`: `prove_reified_chunked` for the chunked step, `… opt` for
+  the chunked step of the optimized program). `traceMainTab` is the trace main of a step that
+  keeps memories as vc's tables (`… tables`): no automatic compaction.
 
 `traceRun` is the loop for any state type (`TraceSim`): the legacy model keeps its own record
 and is converted only where a checkpoint is taken or read
@@ -30,6 +35,7 @@ to the next as the argument of a recursive function (`traceLoop`), so each step 
 reference to it and an engine that keeps state (vc's tables and environment) updates it in place.
 -/
 import HDLProof.Run.Engine
+import HDLProof.Run.Kit
 import HDLProof.Run.Stim
 import LeanSemanticPrimitives.Compiler.Ckpt
 import LeanSemanticPrimitives.Compiler.DirectTrace
@@ -39,16 +45,6 @@ namespace HDLProof
 namespace Run
 
 open Compiler
-
-/-- `cert_trace`'s period of automatic compaction. -/
-def traceAutoCompactK : Nat := 256
-
-/-- Why `compacted_outputs` does not cover this certificate, or `none` (`cert_trace`'s check). -/
-def traceCompactBlocker (D : DesignCert) : Option String :=
-  match Compiler.Direct.checkDesign D with
-  | .error e => some s!"checkDesign: {e.render}"
-  | .ok _ => (MemAddr.addrError D).orElse fun _ =>
-      (Ckpt.imgRootError D).orElse fun _ => Ckpt.wordError D
 
 /-- A route compiled for one design, as `traceRun` drives it: its own state `σ`, and how a
 checkpoint is taken of it and put back into it. -/
@@ -62,7 +58,8 @@ structure TraceSim (σ : Type) where
   /-- a checkpoint `Ckpt.validate` accepted, as this route's state -/
   restore : Ckpt.Ckpt → σ
   /-- replace the state by its restored checkpoint (design hash, cycle), when the route keeps
-  memories as chains of functions; `none` turns compaction off -/
+  memories as chains of functions; `none` turns compaction off. `traceLoop` passes design hash
+  0: the checkpoint never leaves memory, and `restore` ignores it. -/
   compact : Option (Nat → Nat → σ → σ) := none
   /-- whether automatic compaction applies; `false` for a route that keeps its memories as
   tables (vc's default engine), where only an explicit `compact:<K>` compacts -/
@@ -75,29 +72,32 @@ structure TraceSim (σ : Type) where
 /-- `traceRun`'s cycles `k .. stop - 1` from state `s`: the state goes from one cycle to the next as
 this function's argument (module header). The final state and the number of compactions, or
 `none` after a refused step, which is reported. -/
-partial def traceLoop {σ : Type} (D : DesignCert) (sim : TraceSim σ) (edges : EdgeSpec) (tab : StimTab)
-    (saveAt : Nat → σ → IO Unit) (start stop compactK hash : Nat) (k : Nat) (s : σ)
+partial def traceLoop {σ : Type} (D : DesignCert) (sim : TraceSim σ) (edges : EdgeTab) (tab : StimTab)
+    (saveAt : Nat → σ → IO Unit) (start stop compactK : Nat) (k : Nat) (s : σ)
     (compactions : Nat) : IO (Option (σ × Nat)) := do
   if k ≥ stop then return some (s, compactions)
   saveAt k s
   let (s, compactions) :=
     if compactK > 0 && k > start && (k - start) % compactK == 0 then
       match sim.compact with
-      | some f => (f hash k s, compactions + 1)
+      | some f => (f 0 k s, compactions + 1)
       | none => (s, compactions)
     else (s, compactions)
-  match sim.step (edgesAt D edges k) (tab.inputAt k) s with
+  match sim.step (edges.at k) (tab.inputAt k) s with
   | .error e =>
     (← IO.getStdout).flush
     IO.eprintln s!"step {k}: refused: {e}"
     return none
   | .ok (outs, s') =>
     IO.println s!"STEP {k} {" ".intercalate (outs.toList.map (fun o => toString (bv_uint o)))}"
-    traceLoop D sim edges tab saveAt start stop compactK hash (k + 1) s' compactions
+    traceLoop D sim edges tab saveAt start stop compactK (k + 1) s' compactions
 
-/-- `cert_trace`'s loop, for a route compiled for `D` (named `route` in messages). -/
-def traceRun {σ : Type} (route : String) (D : DesignCert) (sim : TraceSim σ) (args : List String) :
-    IO UInt32 := do
+/-- `cert_trace`'s loop, for a route compiled for `D` (named `route` in messages). The compaction
+period is `knobs.compact` (`none`: automatic, `some 0`: off, `some K`: every `K` cycles); a
+`compact:<K>` argument sets it, read by `Knobs.apply?`. The other knobs are the caller's
+(`EngineSelector` reads them). -/
+def traceRun {σ : Type} (route : String) (D : DesignCert) (sim : TraceSim σ) (args : List String)
+    (knobs : Knobs := {}) : IO UInt32 := do
   match args with
   | cyc :: stimPath :: rest =>
     let some cycles := cyc.toNat? | IO.eprintln s!"cycles {repr cyc} is not a number"; return 2
@@ -106,8 +106,10 @@ def traceRun {σ : Type} (route : String) (D : DesignCert) (sim : TraceSim σ) (
     let mut ckptIn : Option String := none
     let mut ckptAt : Array (Nat × String) := #[]
     let mut ckptOut : Option String := none
-    let mut compactK : Nat := 0
-    let mut compactAuto := true
+    let mut knobs := knobs
+    if knobs.compact.getD 0 > 0 && sim.compact.isNone then
+      IO.eprintln s!"compact: route {route} has no compaction"
+      return 2
     let mut sched := false
     for opt in rest do
       if opt.startsWith "edges:file:" then
@@ -117,13 +119,14 @@ def traceRun {σ : Type} (route : String) (D : DesignCert) (sim : TraceSim σ) (
       else if opt.startsWith "ckpt-out:" then
         ckptOut := some (opt.replace "ckpt-out:" "")
       else if opt.startsWith "compact:" then
-        match (opt.replace "compact:" "").toNat? with
-        | some k =>
-          if k > 0 && sim.compact.isNone then
+        match knobs.apply? opt with
+        | some (.ok k) =>
+          if k.compact.getD 0 > 0 && sim.compact.isNone then
             IO.eprintln s!"compact: route {route} has no compaction"
             return 2
-          compactK := k; compactAuto := false
-        | none => do IO.eprintln s!"compact: {repr opt} is not a number of cycles"; return 2
+          knobs := k
+        | some (.error e) => do IO.eprintln e; return 2
+        | none => do IO.eprintln s!"unknown option {opt}"; return 2
       else if opt.startsWith "ckpt-at:" then
         match (opt.replace "ckpt-at:" "").splitOn ":" with
         | k :: p@(_ :: _) =>
@@ -145,37 +148,38 @@ def traceRun {σ : Type} (route : String) (D : DesignCert) (sim : TraceSim σ) (
       | .ok e => pure e
       | .error e => do IO.eprintln s!"edges: {e}"; return 2
     let tab := StimTab.of D st
-    if compactAuto && sim.compact.isSome && cycles > traceAutoCompactK && D.memories.size > 0 then
-      match traceCompactBlocker D with
-      | none => compactK := traceAutoCompactK
-      | some why => IO.eprintln s!"automatic compaction off: {why}"
+    let compactAuto := knobs.compact.isNone
+    let mut compactK : Nat := knobs.compact.getD 0
+    if compactAuto && sim.compact.isSome then
+      match autoCompact D cycles with
+      | some (.ok k) => compactK := k
+      | some (.error why) => IO.eprintln s!"automatic compaction off: {why}"
+      | none => pure ()
     let mut s := sim.init zeroInit
-    let hash := if ckptIn.isSome || ckptOut.isSome || !ckptAt.isEmpty then Ckpt.designHash D else 0
+    let hash := designHashLazy D
     let mut start := 0
     if let some p := ckptIn then
-      match Ckpt.parse (← IO.FS.readBinFile p) with
-      | .error e => do IO.eprintln s!"{p}: {e}"; return 2
+      match ← readCkpt D hash p with
+      | .error (.parse m) => do IO.eprintln m; return 2
+      | .error (.invalid m) => do IO.eprintln m; return 1
       | .ok c =>
-        if let some e := Ckpt.validate D hash c then
-          IO.eprintln s!"{p}: {e}"; return 1
         unless c.exts.isEmpty do
           IO.eprintln s!"note: {p}: {c.exts.size} ext sections not read"
         s := sim.restore c
         start := c.cycle
-    for (k, p) in ckptAt do
-      unless start ≤ k && k ≤ start + cycles do
-        IO.eprintln s!"ckpt-at:{k}:{p}: cycle {k} is outside this run ({start} .. {start + cycles})"
-        return 2
+    if let some m := ckptAtOutside ckptAt start cycles then
+      IO.eprintln m
+      return 2
     let saveAt (k : Nat) (st : σ) : IO Unit := do
       for (j, p) in ckptAt do
-        if j == k then IO.FS.writeBinFile p (Ckpt.render (Ckpt.save D hash k #[] (sim.view st)))
+        if j == k then writeCkpt D hash p k #[] (sim.view st)
       if k == start + cycles then
-        if let some p := ckptOut then IO.FS.writeBinFile p (Ckpt.render (Ckpt.save D hash k #[] (sim.view st)))
+        if let some p := ckptOut then writeCkpt D hash p k #[] (sim.view st)
     if let some rc ← sim.atStart cycles start (saveAt start s) then return rc
     -- automatic compaction does not apply to a route that keeps its memories as tables
     if compactAuto && !sim.autoCompact then compactK := 0
-    let some (sEnd, compactions) ← traceLoop D sim edges tab saveAt start (start + cycles) compactK hash
-        start s 0
+    let some (sEnd, compactions) ← traceLoop D sim (EdgeTab.of D edges (start + cycles)) tab saveAt
+        start (start + cycles) compactK start s 0
       | return 1
     saveAt (start + cycles) sEnd
     if compactK > 0 then
@@ -194,11 +198,32 @@ def traceMain (route : String) (D : DesignCert)
     (step : ClockEdges → RuntimeInput → RuntimeState → RuntimeResult) (args : List String) :
     IO UInt32 :=
   traceRun route D
-    { init := fun z => if z then Direct.zeroState D else Direct.resetState D
+    { init := startState D
       step := fun e i s => let r := step e i s; .ok (r.outputs, r.nextState)
       view := id
       restore := Ckpt.restore
       compact := some fun hash k s => Ckpt.restore (Ckpt.save D hash k #[] s) } args
+
+/-- The trace main of a route compiled for `D` whose step keeps memories as vc's tables
+(`ResidualFlat.RuntimeStateF`), as translation validation's reified step with `tables` does
+(`ReifyGen`, `ReifyTab`): the start and a restored checkpoint are loaded into tables over each
+memory's depth (`ResidualFlat.ofState`, vc's load), and a checkpoint is taken of the state the
+tables stand for (`ResidualFlat.absS`; `absS_ofState`: a load stands for the state loaded). A
+write updates its table instead of adding a function in front of the image, so the run needs no
+automatic compaction (vc's tables do not take it either); an explicit `compact:<K>` reloads the
+restored checkpoint, as on every route. -/
+def traceMainTab (route : String) (D : DesignCert)
+    (step : ClockEdges → RuntimeInput → ResidualFlat.RuntimeStateF →
+      Array BV × ResidualFlat.RuntimeStateF) (args : List String) : IO UInt32 :=
+  let depth := vcDepth D
+  traceRun route D
+    { init := fun z => ResidualFlat.ofState depth (startState D z)
+      step := fun e i s => .ok (step e i s)
+      view := ResidualFlat.absS
+      restore := fun c => ResidualFlat.ofState depth (Ckpt.restore c)
+      compact := some fun hash k s =>
+        ResidualFlat.ofState depth (Ckpt.restore (Ckpt.save D hash k #[] (ResidualFlat.absS s)))
+      autoCompact := false } args
 
 /-- The trace main's view of a route's engine (`Compiler/Engine`): the start is the engine's
 load of the power-on or all-zero state, a checkpoint is loaded from its restored state, compaction
@@ -206,7 +231,7 @@ reloads the restored checkpoint of the state the engine stands for (an engine ke
 valid: vc its slot environment), and a refused step drops the state the engine hands back. -/
 def TraceSim.ofEngine {σ : Type} (D : DesignCert) (E : Engine σ) (autoCompact : Bool := true)
     (atStart : Nat → Nat → IO Unit → IO (Option UInt32) := fun _ _ _ => pure none) : TraceSim σ :=
-  { init := fun z => E.load (if z then Direct.zeroState D else Direct.resetState D)
+  { init := fun z => E.load (startState D z)
     step := fun e i q => match E.step e i q with
       | .ok r => .ok r
       | .error (err, _) => .error err

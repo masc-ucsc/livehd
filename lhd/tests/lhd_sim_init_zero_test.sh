@@ -25,10 +25,10 @@ cat > "$W/init_zero.prp" <<'EOF'
 mod initial_state(idx:U2, data:U9, we:Bool, rst:Reset)
     -> (plain_flop_o:U8@[0], init_flop_o:U8@[0], reset_flop_o:U8@[0],
         plain_mem_o:U8@[0], init_mem_o:U8@[0]) {
-  reg plain_flop:U8
+  reg plain_flop:U8:[reset_pin=false] = 0sb?
   reg init_flop:U8 = 9
   reg reset_flop:U8:[reset_pin=rst] = 7
-  reg plain_mem:[4]U8:[ordering="old"]
+  reg plain_mem:[4]U8:[ordering="old", reset_pin=false] = 0sb?
   reg init_mem:[4]U8:[ordering="old"] = 3
 
   plain_flop_o = plain_flop
@@ -46,7 +46,7 @@ mod initial_state(idx:U2, data:U9, we:Bool, rst:Reset)
 }
 
 mod reset_only_state(rst:Reset, data:U65, we:Bool) -> (value:U64@[0]) {
-  reg state:U64:[reset_pin=rst]
+  reg state:U64:[reset_pin=rst] = 0
   value = state
   if we {
     wrap state = data
@@ -94,8 +94,10 @@ test reset_only_state.runtime_reset {
   assert(value == 0, "a reset without an explicit value retains its zero reset value")
 }
 
-// This test is intentionally expected to fail under sim.init_zero: reset-only
-// state remains unknown until reset is actually asserted.
+// Owner ruling R-C (2026-11-29): a register states its value (`= 0` here), and
+// a flop's one value is both its reset and its power-on value, so the state is
+// 0 before the reset too. (The bare `reg state:U64:[reset_pin=rst]` -- reset to
+// 0 with an unknown power-on value -- is now the error reg-needs-init.)
 test reset_only_state.power_on_not_forced {
   mut acc = reset_only_state
   mut value = nil
@@ -106,7 +108,7 @@ test reset_only_state.power_on_not_forced {
     step
     value = acc.value
   }
-  assert(value == 0, "reset-only state stayed unknown before reset")
+  assert(value == 0, "the reset value is also the power-on value")
 }
 EOF
 
@@ -125,16 +127,14 @@ EOF
   +check_plain=1 -q >/dev/null 2>&1 \
   || fail "sim.init_zero did not selectively initialize plain flop/memory state"
 
-# A reset-only flop is not an init-zero candidate. It stays unknown before its
-# reset is asserted, then takes the existing default reset value (zero).
+# A flop with a reset value is not an init-zero candidate: it starts at that
+# value and returns to it on reset.
 "$LHD" sim "$W/init_zero.prp" reset_only_state.runtime_reset --run-only --workdir "$W/run" \
   --set sim.init_zero=true -q >/dev/null 2>&1 \
   || fail "sim.init_zero changed the runtime reset value"
 "$LHD" sim "$W/init_zero.prp" reset_only_state.power_on_not_forced --run-only --workdir "$W/run" \
-  --set sim.init_zero=true -q > "$W/reset-only.json" 2>&1 \
-  && fail "sim.init_zero incorrectly initialized reset-only state"
-grep -q 'reset-only state stayed unknown before reset' "$W/reset-only.json" \
-  || fail "reset-only negative discriminator failed for an unexpected reason: $(cat "$W/reset-only.json")"
+  -q > "$W/reset-only.json" 2>&1 \
+  || fail "a flop's reset value is not its power-on value: $(cat "$W/reset-only.json")"
 
 # The option participates in the canonical sim.* registry and boolean grammar.
 "$LHD" list options sim | grep -q '"name":"sim.init_zero","method":"sim","default":"false"' \

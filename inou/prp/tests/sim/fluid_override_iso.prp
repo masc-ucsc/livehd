@@ -1,0 +1,41 @@
+/*
+:name: fluid_override_iso
+:type: simulation
+*/
+// 3f-fluid E (Semantic cleanups): the handshake overrides hold under isolation.
+// `o.[valid] = c` replaces the inferred valid only while the stage commits
+// (it read `a`, so it waits for it; it used to fire on a stale payload with no
+// token), and `b.[retry] = false` consumes only when the stage commits (it
+// used to consume b while p was retried, dropping the token).
+pub fluid fluid_override_iso(a:U8, b:U8) -> (o:U8, p:U8) {
+  o = a
+  o.[valid] = a != 0           // drop zero tokens
+  p = b
+  b.[retry] = false            // always take b ... when the stage completes
+}
+
+test fluid_override_iso.route {
+  mut dut = fluid_override_iso
+  tick 32 {
+    const va = clock#[0] == 1 or clock#[3] == 1
+    const vb = clock#[1] == 1 or clock#[4] == 1
+    const ro = clock#[2] == 1
+    const rp = clock#[3] == 1 and clock#[1] == 0
+    dut.a        = clock#[0..=2]
+    dut.b        = clock
+    dut.a_valid  = va
+    dut.b_valid  = vb
+    dut.o_retry  = ro
+    dut.p_retry  = rp
+    step
+    const commit = va and vb and not ro and not rp
+    assert(dut.o_valid == (va and vb and not rp and dut.a != 0), "o: overridden valid, never without its stage")
+    // Q9 (subtask M): an input's retry leaves out its own valid, so each one
+    // is `not commit` with its own valid taken as true (both were `not commit`
+    // before M; the same whenever that input is valid).
+    assert(dut.b_retry == not (va and not ro and not rp), "b consumed only when the stage completes")
+    assert(dut.a_retry == not (vb and not ro and not rp), "a consumed when the stage completes")
+    assert((vb and not dut.b_retry) == commit, "b moves exactly when the stage commits")
+    assert(dut.p_valid == (va and vb and not ro), "p presented when the stage could complete")
+  }
+}

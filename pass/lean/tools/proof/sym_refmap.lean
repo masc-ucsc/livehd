@@ -20,7 +20,8 @@ observed words), `asm` (the environment's protocol) and three lines the other mo
 and `period <P> [<k>]` (random runs only: a P-slot certificate's inputs change only at steps n
 with n % P = k, default k = 1 when P > 1, the real clock's input timing; default P = 1).
 Inputs: a `trace:` TSV (`cycle` then one column per implementation input, as `sym_verify` writes
-for a counterexample; `#` lines skipped; a missing input reads 0), or `random:` runs (1-bit
+for a counterexample; `#` lines skipped; a missing input reads 0; a column that names no input is
+refused, exit 2), or `random:` runs (1-bit
 inputs fair coins; wider inputs drawn from 4 values per input, 0 always one of them, so addresses
 repeat and configuration words often take their default; a line
 `drive <input> <v0> <n> <v1>` fixes an input of random runs to v0 before step n and v1 from step
@@ -68,11 +69,14 @@ Warnings when the file is read: an observed word whose payload and guard are rea
 cycles, and an `xfer` that reads an output at a cycle the slot never observes it at.
 
 The simulator route (`sim:`), each with its theorem relating it to `interpretDesign`:
-`fp` the projection's specialized residual (`runMemSim`, `runMemSim_correct`), `ir`
-the post-lowering IR stepped directly (`directStepRaw` after one `checkDesign`,
-`directStepRaw_correct`), `vc` the verified compiler's straight-line program (`sim:tv` is the
-old name and is still accepted)
-(`compileDesign` once, `denoteResidual` every step, `compileDesign_correct`; the default). `ir`
+`fp` the projection's specialized residual, the one the proofs' fp step uses
+(`Kit.SymRoute.fpResidual`; `runMemSim`, `runMemSim_correct`); `ir` and `vc`
+are the engines `HDLProof/Run/Engine`'s `EngineSelector` builds with `inc:off`, whose state is
+the runtime state itself, since the search steps from many states: `ir` the post-lowering IR
+stepped directly (the staged step after one `checkDesign`, `EngineSelector_ir_sound`), `vc` the
+verified compiler's straight-line program after its optimizer (`compileDesign` once,
+`denoteResidual` of the optimized program every step, `EngineSelector_vc_sound` and
+`compileOpt_correct`; the default; `sim:tv` is the old name and is still accepted). `ir`
 and `vc` need a memory-free certificate; without `sim:` a certificate with memories uses `fp`. With `ir` or `vc` every run is also cross-checked against `fp` on its
 first `check:` steps (default 4; outputs and next state), and a NO MATCH (of the search, or of a
 positive control) is re-run on `fp` alone before it is reported: two proved routes must agree,
@@ -119,9 +123,17 @@ spec's state after the cycle's events, and the map's state at `n+1`, plus the sl
 and the nonzero inputs. Untrusted diagnostics: no verdict uses it.
 -/
 import HDLProof.Check.RefMapCompose
+import HDLProof.Check.RefMapRef
 import HDLProof.Kit.Driver
+import HDLProof.Kit.ConjRun
+-- the .refmap file: ports, Booleans, words, chan and slot lines, the judge's contract
+import HDLProof.Kit.RefMapFile
 import HDLProof.Kit.Judge
 import HDLProof.Kit.SymRoute
+-- leanStr: the string literals of the theorem files
+import HDLProof.Kit.LeanText
+-- the judge's ir and vc routes: EngineSelector's engines whose state is the runtime state
+import HDLProof.Run.Engine
 import LeanSemanticPrimitives.Compiler.DirectSemantics
 import LeanSemanticPrimitives.Compiler.CompileDesignDefs
 -- the vc judge runs `denoteResidual`'s fast spelling (`@[csimp]`, equal by proof)
@@ -130,163 +142,9 @@ import LeanSemanticPrimitives.Compiler.ResidualFast
 open Compiler Projection HDLProof HDLProof.Sym HDLProof.Kit HDLProof.Check HDLProof.Driver
 open Projection.MemProjection Projection.HwMem Std.Tactic.BVDecide
 
-/-! ## The file -/
-
-structure RMLine where
-  key  : String
-  args : List String
-
-def parseRM (text : String) : List RMLine := Id.run do
-  let mut out := []
-  for raw in text.splitOn "\n" do
-    let line := ((raw.splitOn "#").headD "").replace "\t" " " |>.trimAscii |>.toString
-    if line.isEmpty then continue
-    match (line.splitOn " ").filter (fun w => !w.isEmpty) with
-    | [] => continue
-    | k :: as => out := out ++ [{ key := k, args := as }]
-  return out
-
-/-- A name → ordinal index of a sidecar kind. -/
-def nameIdx (ports : Array (String × Nat)) : Std.HashMap String Nat := Id.run do
-  let mut m := {}
-  for ((n, _), k) in ports.toList.zipIdx do
-    unless n.isEmpty do m := m.insert n k
-  return m
-
-structure Names where
-  ins   : Std.HashMap String Nat
-  outs  : Std.HashMap String Nat
-  outW  : Array (String × Nat)
-  inW   : Array (String × Nat)
-  flops : Std.HashMap String Nat
-  flopN : Array (String × Nat)
-
-def loadNames (cert : String) : IO Names := do
-  let i ← ioPorts cert "inputs"
-  let o ← ioPorts cert "outputs"
-  let f ← ioPorts cert "flops"
-  return { ins := nameIdx i, outs := nameIdx o, outW := o, inW := i, flops := nameIdx f, flopN := f }
-
-/-! ## Port words, Booleans and observed words -/
-
-def parsePort (N : Names) (tok : String) : Except String PortW := do
-  if let some r := tok.dropPrefix? "out:" then
-    let r := r.toString
-    let (nm, nxt) := match r.dropSuffix? "@next" with
-      | some b => (b.toString, true)
-      | none => (r, false)
-    match N.outs[nm]? with
-    | some o => pure (.out o nxt)
-    | none => throw s!"no implementation output {repr nm}"
-  else if let some r := tok.dropPrefix? "in:" then
-    match N.ins[r.toString]? with
-    | some k => pure (.inp k)
-    | none => throw s!"no implementation input {repr r.toString}"
-  else throw s!"a port is out:<name>[@next] or in:<name>, got {repr tok}"
-
-def portWidth (N : Names) : PortW → Nat
-  | .out o _ => (N.outW.getD o ("", 0)).2
-  | .inp k => (N.inW.getD k ("", 0)).2
-
-mutual
-/-- A Boolean over ports: `!`, `&`, `|`, parentheses; atoms `<port>`, `<port>==<n>`, `1`, `0`. -/
-partial def bitExpr (N : Names) (cs : Array Char) (i : Nat) : Except String (BitE × Nat) := do
-  let (a, i) ← bitTerm N cs i
-  let mut acc := a
-  let mut j := i
-  while j < cs.size && cs[j]! == '|' do
-    let (b, k) ← bitTerm N cs (j + 1)
-    acc := .or acc b
-    j := k
-  pure (acc, j)
-
-partial def bitTerm (N : Names) (cs : Array Char) (i : Nat) : Except String (BitE × Nat) := do
-  let (a, i) ← bitFactor N cs i
-  let mut acc := a
-  let mut j := i
-  while j < cs.size && cs[j]! == '&' do
-    let (b, k) ← bitFactor N cs (j + 1)
-    acc := .and acc b
-    j := k
-  pure (acc, j)
-
-partial def bitFactor (N : Names) (cs : Array Char) (i : Nat) : Except String (BitE × Nat) := do
-  if i < cs.size && cs[i]! == '!' then
-    let (a, j) ← bitFactor N cs (i + 1)
-    pure (.not a, j)
-  else if i < cs.size && cs[i]! == '(' then
-    let (a, j) ← bitExpr N cs (i + 1)
-    unless j < cs.size && cs[j]! == ')' do throw "missing ')'"
-    pure (a, j + 1)
-  else
-    let mut j := i
-    while j < cs.size && !"&|()!".contains cs[j]! do j := j + 1
-    let atom := String.ofList (cs.extract i j).toList
-    if atom == "1" then pure (.tt, j)
-    else if atom == "0" then pure (.ff, j)
-    else match atom.splitOn "==" with
-      | [p] => pure (.nz (← parsePort N p), j)
-      | [p, v] =>
-          let some n := v.toNat? | throw s!"bad constant in {repr atom}"
-          pure (.eqc (← parsePort N p) n, j)
-      | _ => throw s!"cannot read {repr atom}"
-end
-
-def parseBitE (N : Names) (s : String) : Except String BitE := do
-  let cs := s.toList.toArray
-  let (e, j) ← (bitExpr N cs 0).mapError (s!"{repr s}: " ++ ·)
-  unless j == cs.size do throw s!"trailing text in {repr s}"
-  pure e
-
-/-- An observed word: `<port>`, `<port>[lo:len]`, optionally `?<port>.<bit>`. -/
-def parseObsW (N : Names) (tok : String) : Except String ObsW := do
-  let (body, guardTxt) := match tok.splitOn "?" with
-    | [b, g] => (b, some g)
-    | _ => (tok, none)
-  let (pTxt, slice) := match body.splitOn "[" with
-    | [p, r] => (p, some (r.dropEnd 1).toString)
-    | _ => (body, none)
-  let port ← parsePort N pTxt
-  let (lo, len) ← match slice with
-    | none => pure (0, portWidth N port)
-    | some sl => match sl.splitOn ":" with
-      | [a, b] => match a.toNat?, b.toNat? with
-        | some x, some y => pure (x, y)
-        | _, _ => throw s!"bad slice in {repr tok}"
-      | _ => throw s!"a slice is [lo:len], got {repr tok}"
-  let guard ← match guardTxt with
-    | none => pure none
-    | some g => match g.splitOn "." with
-      | [p, b] => match b.toNat? with
-        | some k => pure (some (← parsePort N p, k))
-        | none => throw s!"bad guard bit in {repr tok}"
-      | _ => throw s!"a guard is <port>.<bit>, got {repr tok}"
-  pure { port, lo, len, guard }
-
-/-! ## Building the spec -/
-
-def argOf (args : List String) (k : String) : Option String :=
-  args.findSome? fun t => (t.dropPrefix? (k ++ ":")).map (·.toString)
-
-def listArg (args : List String) (k : String) : List String :=
-  match argOf args k with
-  | some s => (s.splitOn ",").filter (!·.isEmpty)
-  | none => []
-
-def specProp (NS : Names) (tok : String) : Except String PropSpec := do
-  let (nz, nm) := if tok.startsWith "!" then (false, (tok.drop 1).toString) else (true, tok)
-  match NS.outs[nm]? with
-  | some o => pure { out := o, nz }
-  | none => throw s!"no spec output {repr nm}"
-
-def implProp (NI : Names) (tok : String) : Except String PropSpec := do
-  let (nz, nm) := if tok.startsWith "!" then (false, (tok.drop 1).toString) else (true, tok)
-  match NI.outs[nm]? with
-  | some o => pure { out := o, nz }
-  | none => throw s!"no implementation output {repr nm}"
-
-/-- The implementation's invariant from a conj spec file (the `sym_verify conj:` format). -/
-def buildInv (implCert : String) (NI : Names) (path : Option String) (asmOut : Option PropSpec)
+/-- The implementation's invariant from a conj spec file (the `sym_verify conj:` format, read by
+`Kit.ConjRun.buildConj`, as `sym_verify` reads it). -/
+def buildInv (NI : Names) (path : Option String) (asmOut : Option PropSpec)
     (asmIn : List (Nat × Int)) (fuel : Nat) (inW : List Nat) (L : Shape) :
     IO (Except String (ConjTSpec × Array String)) := do
   let base : ConjTSpec := { conjs := [], asmOut, asmIn, fuel, inW, L }
@@ -294,61 +152,9 @@ def buildInv (implCert : String) (NI : Names) (path : Option String) (asmOut : O
   let lines ← match parseSpec (← IO.FS.readFile p) with
     | .ok l => pure l
     | .error e => return .error s!"{p}: {e}"
-  let mut conjs : Array ConjK := #[]
-  let mut cname : Array String := #[]
-  let mut groups : Std.HashMap String (List Nat) := {}
-  for l in lines do
-    let mut ks : List ConjK := []
-    match l.kind with
-    | ["eq", a, b] =>
-        let some ba := resolveReg NI.flops a | return .error s!"{l.name}: no register {repr a}"
-        let some bb := resolveReg NI.flops b | return .error s!"{l.name}: no register {repr b}"
-        unless ba.length == bb.length do return .error s!"{l.name}: {a} and {b} differ in width"
-        ks := (ba.zip bb).map fun (f, g) => .eq f g
-    | ["eqif", c, a, b] =>
-        let cas ← match parseCase NI.flops L.fws c with
-          | .ok x => pure x
-          | .error e => return .error s!"{l.name}: {e}"
-        let some ba := resolveReg NI.flops a | return .error s!"{l.name}: no register {repr a}"
-        let some bb := resolveReg NI.flops b | return .error s!"{l.name}: no register {repr b}"
-        unless ba.length == bb.length do return .error s!"{l.name}: {a} and {b} differ in width"
-        ks := (ba.zip bb).map fun (f, g) => .eqIf cas f g
-    | ["oneof", cs] =>
-        let mut cases : List Case := []
-        for c in (cs.splitOn ";").filter (fun w => !w.isEmpty) do
-          match parseCase NI.flops L.fws c with
-          | .ok x => cases := cases ++ [x]
-          | .error e => return .error s!"{l.name}: {e}"
-        ks := [.oneOf cases]
-    | [tok] =>
-        match implProp NI tok with
-        | .ok p => ks := [.out p]
-        | .error e => return .error s!"{l.name}: {e}"
-    | k => return .error s!"{l.name}: cannot read {k}"
-    let start := conjs.size
-    for (k, i) in ks.zipIdx do
-      conjs := conjs.push k
-      cname := cname.push (if ks.length == 1 then l.name else s!"{l.name}[{i}]")
-    groups := groups.insert l.name ((List.range ks.length).map (start + ·))
-  let n := conjs.size
-  let mut hyps : Array (Option (List Nat)) := Array.replicate n none
-  let mut split : Array (Option Nat) := Array.replicate n none
-  for l in lines do
-    let some mine := groups[l.name]? | continue
-    if let some hs := l.hyps then
-      let mut idx : List Nat := []
-      for h in hs do
-        let some g := groups[h]? | return .error s!"{l.name}: no conjunct named {repr h}"
-        idx := idx ++ g
-      for t in mine do hyps := hyps.set! t (some idx)
-    if let some sname := l.split then
-      match groups[sname]? with
-      | some [s] =>
-          match conjs[s]? with
-          | some (.oneOf _) => for t in mine do split := split.set! t (some s)
-          | _ => return .error s!"{l.name}: split {sname} is not a oneof"
-      | _ => return .error s!"{l.name}: split {sname} is not a oneof"
-  return .ok ({ base with conjs := conjs.toList, hyps := hyps.toList, split := split.toList }, cname)
+  match ← buildConj lines NI.flops L.fws (fun tok => pure (implProp NI tok)) with
+  | .error e => return .error e
+  | .ok C => return .ok ({ base with conjs := C.conjs.toList, hyps := C.hyps.toList, split := C.split.toList }, C.names)
 
 structure Built where
   sp       : RefMapSpec
@@ -383,7 +189,7 @@ def buildRM (lines : List RMLine) (implCert specCert : String) (invPath : Option
     | _ => return .error "in <input>=<value>"
   let LI := shapeOf DI
   let inWI := inputWidths DI (inputCount DI)
-  let inv ← match ← buildInv implCert NI invPath asmOut asmIn fuelI inWI LI with
+  let inv ← match ← buildInv NI invPath asmOut asmIn fuelI inWI LI with
     | .ok x => pure x
     | .error e => return .error e
   let (invSp, conjName) := inv
@@ -425,63 +231,20 @@ def buildRM (lines : List RMLine) (implCert specCert : String) (invPath : Option
           let some z := v.toInt? | return .error s!"init {sf}: bad value {repr v}"
           init := init.set! k (.cnst z)
     | _ => return .error "init <spec-register> <int>|out0:<implementation-output>|free"
-  -- channels
+  -- channels and slots (`Kit.RefMapFile`: the parser the judge uses too)
   let mut chans : Array ChanS := #[]
   let mut chanName : Array String := #[]
   for a in get "chan" do
-    match a with
-    | nm :: rest =>
-        let some al := argOf rest "allow" | return .error s!"chan {nm}: no allow:"
-        let allow ← match specProp NS al with | .ok p => pure p | .error e => return .error e
-        let mut sel : List (Nat × Int) := []
-        for s in listArg rest "sel" do
-          match s.splitOn "=" with
-          | [i, v] =>
-              let some k := NS.ins[i]? | return .error s!"chan {nm}: no spec input {repr i}"
-              let some z := v.toInt? | return .error s!"chan {nm}: bad value {repr v}"
-              sel := sel ++ [(k, z)]
-          | _ => return .error s!"chan {nm}: sel:<input>=<value>,..."
-        let mut respIn : List Nat := []
-        for i in listArg rest "resp" do
-          let some k := NS.ins[i]? | return .error s!"chan {nm}: no spec input {repr i}"
-          respIn := respIn ++ [k]
-        let mut obsOut : List Nat := []
-        for o in listArg rest "obs" do
-          let some k := NS.outs[o]? | return .error s!"chan {nm}: no spec output {repr o}"
-          obsOut := obsOut ++ [k]
-        let rank ← match argOf rest "rank" with
-          | none => pure none
-          | some r => match r.splitOn "/" with
-            | [ro, so] =>
-                let some a := NI.outs[ro]? | return .error s!"chan {nm}: no implementation output {repr ro}"
-                let some b := NI.outs[so]? | return .error s!"chan {nm}: no implementation output {repr so}"
-                pure (some (a, b))
-            | _ => return .error s!"chan {nm}: rank:<rank-output>/<selector-output>"
-        chans := chans.push { sel, respIn, allow, obsOut, rank }
-        chanName := chanName.push nm
-    | _ => return .error "chan <name> allow:<out> ..."
+    match parseChan NS (some NI) a with
+    | .ok (nm, c) => chans := chans.push c; chanName := chanName.push nm
+    | .error e => return .error e
   let chanIdx := nameIdx (chanName.map (·, 0))
-  -- slots and requirements
   let mut slots : Array SlotS := #[]
   let mut slotName : Array String := #[]
   for a in get "slot" do
-    match a with
-    | cn :: kindTxt :: rest =>
-        let some c := chanIdx[cn]? | return .error s!"slot: no channel {repr cn}"
-        let kind ← match parseBitE NI kindTxt with | .ok k => pure k | .error e => return .error s!"slot {cn}: {e}"
-        let mut resp : List PortW := []
-        for p in listArg rest "resp" do
-          match parsePort NI p with
-          | .ok w => resp := resp ++ [w]
-          | .error e => return .error s!"slot {cn}: {e}"
-        let mut obs : List ObsW := []
-        for w in listArg rest "obs" do
-          match parseObsW NI w with
-          | .ok x => obs := obs ++ [x]
-          | .error e => return .error s!"slot {cn}: {e}"
-        slots := slots.push { chan := c, kind, resp, obs }
-        slotName := slotName.push s!"{cn}#{slots.size - 1}"
-    | _ => return .error "slot <chan> <kind> [resp:..] [obs:..]"
+    match parseSlot NI chanIdx none a with
+    | .ok sl => slots := slots.push sl; slotName := slotName.push s!"{a.headD ""}#{slots.size - 1}"
+    | .error e => return .error e
   let mut reqs : List ReqS := []
   for a in get "req" do
     match a with
@@ -552,87 +315,7 @@ def symRouteOf (sim : String) (D : DesignCert) (sf wf : Nat) : IO (Except String
   | .ok rt => return .ok (rt.S, rt.fuel + 16, rt.name)
   | .error e => return .error e
 
-def specialize (D : DesignCert) (sf wf : Nat) : IO (Except String (Program × Nat)) := do
-  let res ← IO.lazyPure (fun _ => MemFused.projectMemFDesignAt sf wf D)
-  match res with
-  | .error e => return .error s!"specialization failed: {repr e}"
-  | .ok R => match Hw.checkResidual R with
-    | some b => return .ok (R, b + 16)
-    | none => return .error "checkResidual rejected the residual"
-
-/-- The invariant's proofs, as `sym_verify conj:` builds them. -/
-def proveInv (D : DesignCert) (R : Stepper) (sp : ConjTSpec) (s0 : StateM) (cname : Array String)
-    (solver : String) (work : System.FilePath) (jobs : Nat) (cache : Bool) :
-    IO (Except String (ByteArray × List (List ByteArray) × List String × Nat)) := do
-  unless sideOKC D sp.plain s0 do return .error "invariant side conditions"
-  let rb := baseRunC D R sp.plain s0
-  let (sB, stB) ← match rb with
-    | .ok ([s], st) => pure (s, st)
-    | .ok _ => return .error "invariant base run shape"
-    | .error e => return .error s!"invariant base run: {e}"
-  unless scopedB stB do return .error "invariant base definitions not scoped"
-  let some φB := baseOblT sp s0 stB sB | return .error "an invariant conjunct could not be read"
-  let (aB, _, _, ncB) ← solve solver work "inv_base" φB (cache := cache)
-  let pfB ← match aB with
-    | .unsat p => pure p
-    | .sat _ => return .error "COUNTEREXAMPLE (invariant base): some conjunct fails from the initial state"
-    | .failed w => return .error s!"SOLVER FAILED (invariant base): {w}"
-  let allC := sp.allCases
-  let mut runList : List (Case × Except String (List StepO × SymSt)) := []
-  for c in allC do runList := runList ++ [(c, stepRunT D R sp c)]
-  let n := sp.conjs.length
-  let mut items : Array (Nat × Nat × Case) := #[]
-  for t in List.range n do
-    for (c, m) in (sp.casesOf t).zipIdx do items := items.push (t, m, c)
-  let mut pfs : Array (Array ByteArray) :=
-    (List.range n).toArray.map fun t => Array.replicate (sp.casesOf t).length ByteArray.empty
-  let mut failing : List String := []
-  let mut total := ncB
-  for batch in chunksOf (List.range items.size) jobs do
-    let mut tasks := #[]
-    for j in batch do
-      let (t, m, c) := items[j]!
-      tasks := tasks.push (← IO.asTask (prio := .dedicated) (do
-        let some (.ok ([a, b], st)) := findRun runList c | return (j, SatAnswer.failed "no run", 0)
-        unless scopedB st do return (j, SatAnswer.failed "definitions not scoped", 0)
-        let some φ := stepOblT sp c st a b t | return (j, SatAnswer.failed "unreadable", 0)
-        let (ans, _, _, nc) ← solve solver work s!"inv_{t}_{m}" φ (cache := cache)
-        return (j, ans, nc)))
-    for task in tasks do
-      match ← IO.wait task with
-      | .error e => return .error s!"task: {e}"
-      | .ok (j, ans, nc) =>
-        let (t, m, _) := items[j]!
-        total := total + nc
-        match ans with
-        | .unsat p => pfs := pfs.modify t (·.set! m p)
-        | .sat _ => failing := failing ++ [cname.getD t s!"conj{t}"]
-        | .failed w => return .error s!"SOLVER FAILED (invariant): {w}"
-  return .ok (pfB, pfs.toList.map (·.toList), failing, total)
-
 /-! ## Theorem files -/
-
-def leanStr (s : String) : String :=
-  "\"" ++ (s.toList.map fun c =>
-    if c == '"' then "\\\"" else if c == '\\' then "\\\\" else if c == '\n' then "\\n" else c.toString).foldl (· ++ ·) "" ++ "\""
-
-def hexDigit (n : Nat) : Char := "0123456789abcdef".toList.getD n '0'
-
-/-- A proof as a hex string the file decodes (`hexBytes`): an array literal of its bytes
-exceeds the elaborator's recursion depth for all but the smallest proofs. -/
-def leanBytes (b : ByteArray) : String :=
-  "hexBytes \"" ++ String.ofList (b.toList.flatMap fun x => [hexDigit (x.toNat / 16), hexDigit (x.toNat % 16)]) ++ "\""
-
-def hexBytesDef : String := "/-- A byte string from its hex digits. -/
-def hexBytes (s : String) : ByteArray := Id.run do
-  let cs := s.toList.toArray
-  let hv (c : Char) : UInt8 := if c.isDigit then (c.toNat - 48).toUInt8 else (c.toNat - 87).toUInt8
-  let mut out := ByteArray.empty
-  for i in [0:cs.size / 2] do
-    out := out.push (hv cs[2 * i]! * 16 + hv cs[2 * i + 1]!)
-  return out
-
-"
 
 def leanBytesL (bs : List ByteArray) : String := "[" ++ ", ".intercalate (bs.map leanBytes) ++ "]"
 
@@ -675,7 +358,10 @@ def proofsHash (work : System.FilePath) (pfs : List ByteArray) : IO String := do
 def certDef (tag path : String) (dir : System.FilePath) : IO String := do
   return s!"def cert{tag} : String := include_str {leanStr (← relPath dir path)}
 
-def D{tag} : DesignCert := certOf cert{tag}
+def D{tag} : DesignCert := CertIO.certOf cert{tag}
+
+/-- The text admits: `D{tag}` is the certificate it describes, not the empty design. -/
+theorem cert{tag}_reads : CertIO.certReads cert{tag} = true := by native_decide
 "
 
 /-- A theorem file for a verdict. `f2`: the proofs are in the file and `verdict` is their
@@ -772,7 +458,9 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
   let some specCert := pathOf "spec" | IO.eprintln "no spec <certificate>"; return 2
   let implCert := (pathOf "impl").getD ""
   if !facts && implCert.isEmpty then IO.eprintln "no impl <certificate>"; return 2
-  let (_, DS) ← Projection.CertLoadAny.loadAny specCert
+  let DS ← Projection.CertLoadAny.admitFile specCert
+  -- a theorem file embeds each certificate and decodes it with `CertIO.certOf`, the admission
+  -- `admitFile` just passed (`readCertChecked`), so its `certReads` theorem holds
   say s!"spec {specCert}: flops {DS.flops.size} outputs {DS.outputs.size} memories {DS.memories.size}"
   unless HwMem.admitsWB DS do say "  RESULT: REFUSED (the memory route does not admit the spec)"; return 4
   let t0 ← IO.monoMsNow
@@ -787,7 +475,7 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
     | .error e => do say s!"  RESULT: REFUSED (spec: {e})"; return 4
   say s!"  spec route sim:{simS}{simWhy gS fpOnly}: {nameS}"
   let (DI, RI, fuelI) ← if facts then pure (DS, RS, fuelS) else do
-    let (_, DI) ← Projection.CertLoadAny.loadAny implCert
+    let DI ← Projection.CertLoadAny.admitFile implCert
     say s!"impl {implCert}: flops {DI.flops.size} outputs {DI.outputs.size} memories {DI.memories.size}"
     unless HwMem.admitsWB DI do say "  RESULT: REFUSED (the memory route does not admit the implementation)"; return 4
     let (RI, fuelI, nameI) ← match ← symRouteOf simI DI sf wf with
@@ -855,13 +543,24 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
 {sp.reqs.length} requirement(s), {sp.groups.length} commutation group(s), reset {sp.R0}"
   unless sideRM DS sp do say "  RESULT: REFUSED (map side conditions: spec shape, alpha/init per register, groups)"; return 4
   let t2 ← IO.monoMsNow
-  let (pfIB, pfIS) ← match ← proveInv DI RI sp.inv s0 B.conjName solver work jobs cache with
-    | .ok (pB, pS, [], nc) => do
+  let runJobs := max 1 (((opt "runs").bind (·.toNat?)).getD jobs)
+  -- the invariant: Kit.ConjRun's loop, as `sym_verify conj:` runs it; a conjunct that is not
+  -- preserved gets its counterexample report, `<work>/cti_inv_<conjunct>.txt`
+  let invJob : ConjJob :=
+    { D := DI, S := RI, sp := sp.inv, s0, names := B.conjName, flopNames := B.implNames.flopN.map (·.1)
+    , inNames := (← ioNames implCert "inputs"), solver, work, jobs, runJobs, cache, filePre := "inv"
+    , ctiPre := "inv_", verbose := false }
+  let (pfIB, pfIS) ← match ← proveConj invJob with
+    | .proved pB pS _ _ _ nc => do
         say s!"  invariant: {sp.inv.conjs.length} conjunct(s) PROVED ({nc} clauses)"
         pure (pB, pS)
-    | .ok (_, _, failing, _) => do
-        say s!"  RESULT: NOT INDUCTIVE (invariant): {failing}"; return 1
-    | .error e => do say s!"  RESULT: {e}"; return 1
+    | .notInductive failing => do say s!"  RESULT: NOT INDUCTIVE (invariant): {failing}"; return 1
+    | .refused why => do say s!"  RESULT: REFUSED (invariant: {why})"; return 4
+    | .baseCex => do
+        say "  RESULT: COUNTEREXAMPLE (invariant base): some conjunct fails from the initial state"; return 1
+    | .solverBase w => do say s!"  RESULT: SOLVER FAILED (invariant base): {w}"; return 5
+    | .solverStep _ w => do say s!"  RESULT: SOLVER FAILED (invariant): {w}"; return 5
+    | .solverTask e => do say s!"  RESULT: SOLVER FAILED (invariant task): {e}"; return 5
   let t3 ← IO.monoMsNow
   -- the base
   let rb := baseRunRM DI RI sp s0
@@ -878,7 +577,6 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
     | .error e => do say s!"  RESULT: REFUSED (base run: {e})"; return 4
   -- one run per case
   let cases := casesRM sp
-  let runJobs := max 1 (((opt "runs").bind (·.toNat?)).getD jobs)
   let mut runs : List (Case × Except String RunRM) := []
   for batch in chunksOf (List.range cases.length) runJobs do
     let mut tcs := #[]
@@ -987,63 +685,13 @@ the map refines the spec with stuttering from the first refined cycle on"
 
 /-! ## The judge: one concrete run, every stuttering alignment -/
 
-/-- The judge's contract from a `.refmap`: the one channel, the one slot, `xfer`, `maxstall`.
-`NI` names the implementation's ports. A control (`ctrl`) runs D0 as the implementation: its
-slot fires always (a stall choice reads D1's own observers, and the verdict does not depend on
-it), and it reads no `asm` (its inputs are drawn on D1, which holds the environment monitor). -/
-def buildJudge (lines : List RMLine) (NI NS : Names) (DS : DesignCert) (ctrl : Bool := false) :
-    Except String (Judge.JSpec × Option PropSpec) := do
-  let get (k : String) : List (List String) := (lines.filter (·.key == k)).map (·.args)
-  let chanLines := get "chan"
-  let slotLines := get "slot"
-  unless chanLines.length == 1 && slotLines.length == 1 do
-    throw s!"judge: exactly one chan and one slot (got {chanLines.length} and {slotLines.length})"
-  let chan ← match chanLines.head! with
-    | nm :: rest => do
-        let some al := argOf rest "allow" | throw s!"chan {nm}: no allow:"
-        let allow ← specProp NS al
-        let mut sel : List (Nat × Int) := []
-        for x in listArg rest "sel" do
-          match x.splitOn "=" with
-          | [i, v] =>
-              let some k := NS.ins[i]? | throw s!"chan {nm}: no spec input {repr i}"
-              let some z := v.toInt? | throw s!"chan {nm}: bad value {repr v}"
-              sel := sel ++ [(k, z)]
-          | _ => throw s!"chan {nm}: sel:<input>=<value>,..."
-        let mut respIn : List Nat := []
-        for i in listArg rest "resp" do
-          let some k := NS.ins[i]? | throw s!"chan {nm}: no spec input {repr i}"
-          respIn := respIn ++ [k]
-        let mut obsOut : List Nat := []
-        for o in listArg rest "obs" do
-          let some k := NS.outs[o]? | throw s!"chan {nm}: no spec output {repr o}"
-          obsOut := obsOut ++ [k]
-        pure ({ sel, respIn, allow, obsOut } : ChanS)
-    | _ => throw "chan <name> allow:<out> ..."
-  let (slot, obsTxt) ← match slotLines.head! with
-    | _ :: kindTxt :: rest => do
-        let kind ← if ctrl then pure BitE.tt else parseBitE NI kindTxt
-        let mut resp : List PortW := []
-        for x in listArg rest "resp" do resp := resp ++ [← parsePort NI x]
-        let mut obs : List ObsW := []
-        for w in listArg rest "obs" do obs := obs ++ [← parseObsW NI w]
-        pure (({ chan := 0, kind, resp, obs } : SlotS), listArg rest "obs")
-    | _ => throw "slot <chan> <kind> [resp:..] [obs:..]"
-  let xferTxt := (get "xfer").map (" ".intercalate ·)
-  let mut xfer : List BitE := []
-  for x in xferTxt do xfer := xfer ++ [← parseBitE NI x]
-  let natLine (k : String) (d : Nat) : Except String Nat :=
-    match (get k).head? with
-    | none => pure d
-    | some [v] => match v.toNat? with | some n => pure n | none => throw s!"{k}: bad value {repr v}"
-    | some _ => throw s!"{k} <n>"
-  let maxStall ← natLine "maxstall" 0
-  let asm ← if ctrl then pure none else match (get "asm").head? with
-    | some [tok] => pure (some (← implProp NI tok))
-    | none => pure none
-    | some _ => throw "asm <implementation-output>"
-  pure ({ chan, slot, xfer, maxStall, specInW := inputWidths DS (inputCount DS)
-        , obsName := obsTxt.toArray, xferName := xferTxt.toArray }, asm)
+/-- The judge's step (on fp's state, `Judge.Sim`) on a memory-free design from an engine whose
+state is the runtime state it stands for: the step from the state's runtime form; the memories
+stay empty; a refused step gives none. -/
+def judgeSimOf {σ : Type} (D : DesignCert) (E : Engine σ) : Judge.Sim := fun i st =>
+  match E.step (edgesAll D) i (E.load (StateM.denote st)) with
+  | .ok (o, q') => some { nextState := { flops := (E.view q').flops, mems := #[] }, outputs := o }
+  | .error _ => none
 
 /-- The outputs a Boolean reads, with their cycle (`true`: n+1). -/
 def bitOuts : BitE → List (Nat × Bool)
@@ -1081,6 +729,9 @@ def readTrace (path : String) (NI : Names) (inW : List Nat) : IO (Except String 
   let rows := ((← IO.FS.readFile path).splitOn "\n").filter fun l => !l.isEmpty && !l.startsWith "#"
   let some hdr := rows.head? | return .error s!"{path}: empty"
   let cols := (hdr.splitOn "\t").drop 1
+  -- every column names an implementation input: a misspelled one would read as all-zero input
+  if let some nm := cols.find? fun nm => (NI.ins[nm]?).isNone then
+    return .error s!"{path}: column {repr nm}: no implementation input {repr nm}"
   let idx := cols.map fun nm => NI.ins[nm]?
   let mut out : Array RuntimeInput := #[]
   for r in rows.drop 1 do
@@ -1813,18 +1464,19 @@ def judgeMain (path : String) (rest : List String) : IO UInt32 := do
       if p.startsWith "/" then p else (dir / p).toString
   let some specCert := pathOf "spec" | IO.eprintln "no spec <certificate>"; return 2
   let some implCert := pathOf "impl" | IO.eprintln "no impl <certificate>"; return 2
-  let (_, DS) ← Projection.CertLoadAny.loadAny specCert
-  let (_, DI) ← Projection.CertLoadAny.loadAny implCert
+  let DS ← Projection.CertLoadAny.admitFile specCert
+  let DI ← Projection.CertLoadAny.admitFile implCert
   say s!"judge {path}"
   say s!"  spec {specCert}: flops {DS.flops.size} outputs {DS.outputs.size} memories {DS.memories.size}"
   say s!"  impl {implCert}: flops {DI.flops.size} outputs {DI.outputs.size} memories {DI.memories.size}"
   unless HwMem.admitsWB DS && HwMem.admitsWB DI do
     say "  RESULT: REFUSED (the memory route does not admit a certificate)"; return 4
   let t0 ← IO.monoMsNow
-  let (RS, _) ← match ← specialize DS sf wf with
-    | .ok x => pure x | .error e => do say s!"  RESULT: REFUSED (spec: {e})"; return 4
-  let (RI, _) ← match ← specialize DI sf wf with
-    | .ok x => pure x | .error e => do say s!"  RESULT: REFUSED (implementation: {e})"; return 4
+  -- fp's residual of each design, as the proofs' symbolic step builds it (Kit.SymRoute)
+  let RS ← match ← IO.lazyPure (fun _ => fpResidual sf wf DS) with
+    | .ok R => pure R | .error e => do say s!"  RESULT: REFUSED (spec: {e})"; return 4
+  let RI ← match ← IO.lazyPure (fun _ => fpResidual sf wf DI) with
+    | .ok R => pure R | .error e => do say s!"  RESULT: REFUSED (implementation: {e})"; return 4
   let some simS := mkMemSimOfW DS RS | say "  RESULT: REFUSED (no simulator for the spec)"; return 4
   let some simI := mkMemSimOfW DI RI | say "  RESULT: REFUSED (no simulator for the implementation)"; return 4
   let t1 ← IO.monoMsNow
@@ -1835,10 +1487,7 @@ def judgeMain (path : String) (rest : List String) : IO UInt32 := do
     | .ok x => pure x | .error e => do IO.eprintln s!"{path}: {e}"; return 2
   let asmTxt := match (lines.find? (·.key == "asm")).bind (·.args.head?) with
     | some a => s!"asm {a}" | none => "asm"
-  let (period, phase) : Nat × Nat := match (lines.find? (·.key == "period")).map (·.args) with
-    | some [p] => let P := p.toNat?.getD 1; (P, if P > 1 then 1 else 0)
-    | some [p, k] => (p.toNat?.getD 1, k.toNat?.getD 0)
-    | _ => (1, 0)
+  let (period, phase) := judgePeriod lines
   let K := ((opt "classify").bind (·.toNat?)).getD 2
   let H := ((opt "horizon").bind (·.toNat?)).getD 20
   let tries := ((opt "tries").bind (·.toNat?)).getD 64
@@ -1856,22 +1505,18 @@ def judgeMain (path : String) (rest : List String) : IO UInt32 := do
   if (opt "sim").isNone then
     say s!"  route sim:{route} ({if memFree then "the default" else "a certificate has memories: the concrete ir and vc steps are memory-free"})"
   let check := ((opt "check").bind (·.toNat?)).getD 4
-  let ofRT (r : RuntimeResult) : StateM.ResultM := { nextState := { flops := r.nextState.flops, mems := #[] }, outputs := r.outputs }
   let mkRoute (D : DesignCert) (fp : Judge.Sim) : IO (Option Judge.Sim) := do
     if route == "fp" then return some fp
     unless D.memories.size == 0 do say s!"  route {route} needs a memory-free certificate"; return none
-    if route == "ir" then
-      match Compiler.Direct.checkDesign D with
-      | .error _ => say "  route ir: checkDesign refused the certificate"; return none
-      | .ok _ => return some fun i st =>
-          match Compiler.Direct.checkRuntime D (edgesAll D) i (StateM.denote st) with
-          | .ok _ => some (ofRT (Compiler.Direct.directStepRaw D (edgesAll D) i (StateM.denote st)))
-          | .error _ => none
-    if route == "vc" then
-      match compileDesign D with
-      | .error e => say s!"  route vc: compileDesign refused the certificate: {repr e}"; return none
-      | .ok R => return some fun i st => some (ofRT (denoteResidual R (edgesAll D) i (StateM.denote st)))
-    say s!"  sim:{route} is not one of fp | ir | vc"; return none
+    let some r := (if route == "ir" then some Run.Route.ir else if route == "vc" then some Run.Route.vc else none)
+      | say s!"  sim:{route} is not one of fp | ir | vc"; return none
+    -- the search steps from many states, so an engine whose state is the runtime state (`inc:off`)
+    match Run.EngineSelector D { route := r, vcInc := .off } with
+    | .error e =>
+      if r == .ir then say "  route ir: checkDesign refused the certificate"
+      else say s!"  route vc: compileDesign refused the certificate: {e.detail}"
+      return none
+    | .ok b => return some (judgeSimOf D b.engine)
   let tr0 ← IO.monoMsNow
   let some stepS ← mkRoute DS fpS | return 2
   let some stepI ← mkRoute DI fpI | return 2

@@ -1,0 +1,56 @@
+/*
+:name: fluid_stage_call_tuple
+:type: simulation
+*/
+// fpu pyrope2 r2: a fluid stage storing a tuple-typed fluid call result.
+//   * typed (`fluid stage[1] t:P = u`): the stage's din copy of the call
+//     result was "whole-tuple operation on `___ffd0` cannot be scalarized";
+//   * untyped (`fluid stage[1] s = r`): its fluid flops had no type, so the
+//     tuple read back as "unresolved reference '%ws_0'". An untyped fluid stage
+//     of a call result of a fluid lambda of the same file now takes that
+//     output's declared type.
+// The scoreboard checks order and both fields under random valid and retry.
+type P = (x:U8, y:U4)
+
+fluid pass(i:P) -> (o:P) { o = i }
+
+fluid twice(i:P) -> (o:P) {
+  fluid (r=o) = pass(i=i)
+  fluid stage[1] s = r
+  fluid (u=o) = pass(i=s)
+  fluid stage[1] t:P = u
+  o = t
+}
+
+pub mod fluid_stage_call_tuple(have:Bool, busy:Bool) -> (errors:U8@[0], got:U16@[0]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg ngot:U16  = 0
+  fluid mut req:P = nil
+  if have { req = (x=send, y=send#[2..<6]) }
+  fluid (r=o) = twice(i=req)
+  r.[retry] = busy
+  if have and not req.[retry] { wrap send += 1 }
+  if r.[fire] {
+    if r.x != expect or r.y != expect#[2..<6] { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  got    = ngot
+}
+
+test fluid_stage_call_tuple.scoreboard {
+  mut dut = fluid_stage_call_tuple
+  mut rnd:U32 = 0x0f1e_2d3c
+  tick 300 {
+    wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
+    dut.reset = clock == 0
+    dut.have  = rnd#[3] == 1 or rnd#[5] == 1
+    dut.busy  = rnd#[11] == 1
+    step
+  }
+  assert(dut.errors == 0, "in order, both fields")
+  assert(dut.got > 60, "tokens flow")
+}

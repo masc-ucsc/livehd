@@ -1,0 +1,18 @@
+/*
+:name: empty_reg_loop
+:type: equiv
+*/
+// 3f-fluid A (R5, decision Q8): an empty register declared inside a loop body
+// gets its own valid per instance (`slot__li<i>_valid`, beside the unrolled
+// payload `slot__li<i>`).
+pub mod empty_reg_loop(push:[2]Bool, pop:[2]Bool, d:U8) -> (full:[2]Bool@[0], q:U8@[0]) {
+  mut x:U8 = 0
+  for i in 0..<2 {
+    reg slot:U8 = nil
+    full[i] = slot.[valid]
+    x = x ^ slot
+    if pop[i]  { slot = nil }
+    if push[i] { slot = d }
+  }
+  q = x
+}

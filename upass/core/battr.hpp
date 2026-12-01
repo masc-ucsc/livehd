@@ -103,8 +103,14 @@ inline bool is_builtin_attr_name(std::string_view name) {
          // vocabulary is complete.
          "latch",
          "reset_pin",
+         // 3f-fluid D: the register's clear (`false` opts out, a name binds another Clear/Bool).
+         "clear_pin",
          "valid",
          "stop",
+         // 3f-fluid E: the back pressure of a fluid value and `valid and !retry`
+         // (runtime handshake reads/writes tolg binds to the fluid ports).
+         "retry",
+         "fire",
          "lat",
          "num",
          "addr",

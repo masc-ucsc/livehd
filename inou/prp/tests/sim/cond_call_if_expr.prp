@@ -1,0 +1,57 @@
+/*
+:name: cond_call_if_expr
+:type: simulation
+*/
+// 3f-fluid H (decision Q1): an if/match EXPRESSION whose arm calls a pipe is
+// that call's path glue, exactly like the statement form. The select of
+// `o = if start { mix(a, b) } else { 0 }` reads the token valid of the stage
+// the result lands at (`start` two cycles ago), so the three outputs below
+// agree. (The select used to stay at cycle 0, reading the payload of a token
+// that was never started once the payload stages load only for a token.)
+pipe[2] mix(a:U8, b:U8) -> (c:U9) { c = a + b }
+
+pub mod cond_call_if_expr(start:Bool, sel:U2, a:U8, b:U8) -> (o:U9@[2], m:U9@[2], s:U9@[2]) {
+  o = if start { mix(a, b) } else { 0 }
+  m = match sel {
+    == 1 { mix(a, b) }
+    else { 0 }
+  }
+  if start { s = mix(a, b) } else { s = 0 }
+}
+
+test cond_call_if_expr.lands_with_its_token {
+  mut d = cond_call_if_expr
+  mut s1 = false
+  mut s2 = false
+  mut m1 = false
+  mut m2 = false
+  mut x1:U9 = 0
+  mut x2:U9 = 0
+  mut hits = 0
+  tick 48 {
+    const start = (clock % 3) == 0 or clock == 20 or clock == 21
+    const sel:U2 = clock % 4
+    const a:U8 = 9 + clock
+    const b:U8 = 100
+    d.start = start
+    d.sel = sel
+    d.a = a
+    d.b = b
+    x2 = x1
+    x1 = a + b
+    s2 = s1
+    s1 = start
+    m2 = m1
+    m1 = sel == 1
+    step
+    if clock >= 2 {
+      const want_o:U9 = if s2 { x2 } else { 0 }
+      const want_m:U9 = if m2 { x2 } else { 0 }
+      assert(d.o == want_o, "if-expression: the result of start two cycles ago")
+      assert(d.s == want_o, "statement form: the same")
+      assert(d.m == want_m, "match-expression: the result of sel == 1 two cycles ago")
+      if s2 { hits += 1 }
+    }
+  }
+  assert(hits > 10, "tokens landed")
+}

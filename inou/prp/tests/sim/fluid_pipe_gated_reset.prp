@@ -1,0 +1,54 @@
+/*
+:name: fluid_pipe_gated_reset
+:type: simulation
+*/
+// 3f-fluid G (R7): the valid bits of a pipe stalled by a gated Clock run on
+// the ungated Clock and move only when the pipe advances, so a reset asserted
+// while the pipe is stalled (its result retried) empties them: no token that
+// was in flight before the reset comes out after it.
+pipe[3] inc3(a:U8) -> (c:U9) { c = a + 1 }
+
+fluid gpipe(clock:Clock, a:U8) -> (r:U9) {
+  const run = !r.[retry]
+  const g   = Clock(clock_pin=clock, enable=run)
+  stage[3] t = inc3(a, clock=g)  // a token is lost only if t's stage aborts while the pipe moves
+  r = t
+}
+
+pub mod fluid_pipe_gated_reset(have:Bool, busy:Bool) -> (errors:U8@[0], sent:U16@[0], got:U16@[0]) {
+  reg send:U8   = 0
+  reg expect:U8 = 0
+  reg nerr:U8   = 0
+  reg nsent:U16 = 0
+  reg ngot:U16  = 0
+
+  fluid mut a:U8 = nil
+  if have { a = send }
+  fluid s = gpipe(a)
+  s.[retry] = busy
+
+  if have and not a.[retry] {
+    wrap send  += 1
+    wrap nsent += 1
+  }
+  if s.[fire] {
+    if s != expect + 1 { wrap nerr += 1 }
+    wrap expect += 1
+    wrap ngot   += 1
+  }
+  errors = nerr
+  sent   = nsent
+  got    = ngot
+}
+
+test fluid_pipe_gated_reset.midreset {
+  mut dut = fluid_pipe_gated_reset
+  tick 30 {
+    dut.reset = clock < 2 or (clock >= 12 and clock < 16)
+    dut.have  = clock < 12
+    dut.busy  = clock >= 11 and clock < 16
+    step
+    assert(dut.errors == 0, "no stale token after reset")
+    assert(dut.got <= dut.sent, "no phantom tokens")
+  }
+}

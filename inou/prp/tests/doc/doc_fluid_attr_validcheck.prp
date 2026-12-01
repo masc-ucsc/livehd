@@ -1,0 +1,14 @@
+/*
+:name: doc_fluid_attr_validcheck
+:type: compile
+*/
+// 3f-fluid "Done when": the example at docs/docs/pyrope/04b-attributes.md:782 must elaborate.
+// The text between the two marker lines is the snippet, verbatim;
+// anything else only declares what it names.
+// ---- begin 04b-attributes.md:782 ----
+pub mod imported::[validcheck=false](start:Bool, a:U8) -> (reg total:U16@[0] = 0) {
+  mut v:U8 = nil
+  if start { v = a }
+  wrap total = total + v        // not checked: `v` may be invalid when !start
+}
+// ---- end 04b-attributes.md:782 ----

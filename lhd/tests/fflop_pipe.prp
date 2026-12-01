@@ -1,0 +1,8 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// Each fluid stage is one fluid flop (the default: an instance of the generated
+// fflop.v mod, an Fflop cell after `lhd pass fflop`). Twin of fflop_pipe.v.
+pub fluid fflop_pipe(a:U8) -> (r:U8) {
+  fluid stage[1] t1_s:U8 = (a + 1)#[0..<8]
+  fluid stage[1] t2_s:U8 = t1_s
+  r = t2_s
+}

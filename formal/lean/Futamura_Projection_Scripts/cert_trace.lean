@@ -18,8 +18,8 @@ checkpoints and compaction for every route. `route:ref` runs `interpretDesign` i
 `route:fp` the Futamura projection's residual on its encoded state (`Run/FpEngine`; `share:off`
 without shared tails, `loop:full` its earlier step); `ir:raw` the unstaged direct step.
 
-`stim v1` is the dcert2_memroute format, restricted to what an RTL testbench
-can replay: `in <ordinal> <width> <value>` (every cycle) and
+`stim v1` is the stimulus format every driver reads (dcert2_memroute too), what an
+RTL testbench can replay: `in <ordinal> <width> <value>` (every cycle) and
 `at <cycle> in <ordinal> <width> <value>` (that cycle wins). Unlisted inputs
 are 0 at their declared width. The initial state puts every flop at its reset
 value and every memory word at 0 (`init:zero` starts the flops at 0 instead). Edges: `all` fires every declared clock on every step; `third` is
@@ -28,7 +28,8 @@ the quiet steps are where an ASYNCHRONOUS reset and a synchronous one differ.
 `file:<path>` reads an `edges v1` schedule, so independent clock domains can be
 driven independently: one line per listed step, `at <cycle> <b0> <b1> ...`,
 `b<k>` = 1 when clock ordinal k fires; a step not listed fires every clock.
-The legacy driver (make_legacy_sim.py --stim) reads the same file.
+The legacy driver (make_legacy_sim.py --trace) reads the same files, with the same readers
+(HDLProof/Run/Stim).
 
 Output: one line per step, `STEP <k> <out0> <out1> ...`, each output as its
 unsigned value (`bv_uint`). Runs the SPEC, not a residual: the FP drivers
@@ -132,7 +133,7 @@ def main (args : List String) : IO UInt32 := do
         | some (.ok k) => knobs := k
         | some (.error _) => do IO.eprintln s!"unknown option {opt}"; return 2
         | none => traceOpts := traceOpts.push opt
-    let (_, D) ← Projection.CertLoadAny.loadAny cert
+    let D ← Projection.CertLoadAny.admitFile cert
     let targs := cyc :: stimPath :: traceOpts.toList
     match EngineSelector D knobs with
     | .ok sel =>
@@ -141,7 +142,7 @@ def main (args : List String) : IO UInt32 := do
         if optStats then
           for n in sel.notes do IO.eprintln n
         return none
-      traceRun knobs.route.name D (TraceSim.ofEngine D sel.engine sel.autoCompact atStart) targs
+      traceRun knobs.route.name D (TraceSim.ofEngine D sel.engine sel.autoCompact atStart) targs knobs
     | .error e =>
       -- the route refuses the design: ir reports it at the first cycle (a run of 0 cycles still
       -- writes the checkpoints due at its start), vc and the others at once
@@ -159,7 +160,7 @@ def main (args : List String) : IO UInt32 := do
         | _ =>
           IO.eprintln e.message
           return some 1
-      traceRun knobs.route.name D (TraceSim.ofEngine D (refEngine D) true atStart) targs
+      traceRun knobs.route.name D (TraceSim.ofEngine D (refEngine D) true atStart) targs knobs
   | _ =>
     IO.eprintln usage
     return 2

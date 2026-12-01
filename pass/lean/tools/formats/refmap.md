@@ -85,6 +85,19 @@ reads 0 unless that bit is set.
 alignment of the spec match the implementation?) and `scripts/mk_product.py` (the product model
 for a bounded search) read them, with `impl`, `spec`, the one `chan`, the one `slot` and `asm`.
 They need no `alpha`, `init`, `group` or `inv`.
+Both read the `chan` and `slot` lines with the grammar above, the judge with the parser `refmap`
+uses (`HDLProof/Kit/RefMapFile.lean`); `mk_product.py --dump` prints how the product reads a file
+and `tests/refmap_contract_dump.lean` how the judge does, and `tests/judge_selftest.sh` checks that
+the two agree on its contracts.
+
+Both give the chan's `sel:` and `allow:` one meaning. An event of D0 (a step of the judge's
+alignment, a firing slot of the product) takes the spec input vector of the refinement (`specIn`):
+each `resp:` input its response word, each `sel:` input its constant cut to the input's width (a
+`resp:` input keeps its word; the first `sel:` of an input counts), every other input 0. The event
+must be allowed: the `allow:` output, read on D0 with those inputs, is nonzero (zero for
+`allow:!<out>`). The judge drops a candidate whose step is not allowed (`D0 does not allow the
+event`); the product wires the constants to D0's inputs and makes `ok` fail in a step where the
+slot fires and D0 does not allow it.
 
 | directive | meaning |
 |---|---|
@@ -146,15 +159,18 @@ slot b !out:ph_o resp:in:x obs:out:rb_o
 
 ## Results
 
-| result | meaning |
-|---|---|
-| `REFINEMENT PROVED` | `runRefMapOf` accepted the proofs: `runRefMapOf_sound` gives `RefMapFacts` on every run |
-| `SPEC FACTS PROVED` | `runSpecFactsOf` accepted the proofs: `runSpecFactsOf_sound` gives `SpecFactsOK` |
-| `NOT INDUCTIVE (invariant)` | an invariant conjunct is not preserved; fix `inv` (see `sym_verify conj:`) |
-| `NOT A REFINEMENT (step): [targets]` | the named targets have a counterexample from an invariant state |
-| `COUNTEREXAMPLE (base)` | `active` or `init` fails at `reset` |
-| `SPEC FACTS FAIL: [targets]` | the spec is not Moore, or two channels do not commute |
-| `REFUSED` | a side condition or the specialization failed |
+| result | exit | meaning |
+|---|---|---|
+| `REFINEMENT PROVED` | 0 | `runRefMapOf` accepted the proofs: `runRefMapOf_sound` gives `RefMapFacts` on every run |
+| `SPEC FACTS PROVED` | 0 | `runSpecFactsOf` accepted the proofs: `runSpecFactsOf_sound` gives `SpecFactsOK` |
+| `NOT INDUCTIVE (invariant)` | 1 | an invariant conjunct is not preserved; fix `inv` (see `sym_verify conj:`) |
+| `COUNTEREXAMPLE (invariant base)` | 1 | an invariant conjunct fails from the initial state |
+| `NOT A REFINEMENT (step): [targets]` | 1 | the named targets have a counterexample from an invariant state |
+| `COUNTEREXAMPLE (base)` | 1 | `active` or `init` fails at `reset` |
+| `SPEC FACTS FAIL: [targets]` | 1 | the spec is not Moore, or two channels do not commute |
+| `REFUSED (...)` | 4 | a side condition or the specialization failed (the invariant's too) |
+| `SOLVER FAILED (...)` | 5 | the solver gave no answer, in any phase (the invariant's too) |
+| `CHECK REJECTED` | 6 | the verified checker did not accept the solver's proofs |
 
 A step counterexample is written to `<work>/cti_<target>.txt`. It lists the slots that fired,
 the nonzero inputs of both cycles, the spec registers on which the spec after the cycle

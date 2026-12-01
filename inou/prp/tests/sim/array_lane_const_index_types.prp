@@ -1,0 +1,34 @@
+/*
+:name: array_lane_const_index_types
+:type: simulation
+*/
+// CL2 review: a constant-index lane has the element's type for every kind of
+// array (register, input port, `mut`), as a runtime-index lane does. `U1(b[2])`
+// on a port and `U1(q[2])` on a register failed in tolg ("built-in cast has no
+// scalar operand"); an S8 register lane keeps its signed range.
+mod array_lane_const_index_types(b:[4]Bool, w:U2, v:Bool, s:S8) -> (pb:Bool@[], pu:U1@[], rb:Bool@[], ru:U1@[], rs:S9@[]) {
+  reg q:[4]Bool = false
+  reg t:[4]S8 = 0
+  q[w] = v
+  t[w] = s
+  pb = b[2]
+  pu = U1(b[2])
+  rb = q[1]
+  ru = U1(q[2])
+  rs = t[3] + 1
+}
+test array_lane_const_index_types.v {
+  mut dut = array_lane_const_index_types
+  dut.b = 0ub0100
+  dut.w = 2
+  dut.v = true
+  dut.s = -5
+  step
+  assert(dut.pb)
+  assert(dut.pu == 1)
+  assert(dut.ru == 1)
+  assert(!dut.rb)
+  dut.w = 3
+  step
+  assert(dut.rs == -4)
+}

@@ -1,0 +1,24 @@
+/*
+:name: stage_untyped_signed
+:type: simulation
+*/
+// Semantic cleanup F: a `stage` without a type delays its value unchanged,
+// sign included. `a - 200` is negative for a < 200; the stage register keeps
+// it signed, so the S10 output reads the negative value (it read back
+// zero-extended, 312 for -200, before).
+pub mod stage_untyped_signed(a:U8) -> (r:S10@[1]) {
+  stage[1] t = a - 200
+  r = t
+}
+
+test stage_untyped_signed.neg {
+  mut dut = stage_untyped_signed
+  tick 30 {
+    const v:U8 = (clock * 37 + 11)#[0..<8]
+    dut.a = v
+    step
+    if clock > 3 {
+      assert(dut.r == v - 200, "the stage keeps a negative value")
+    }
+  }
+}

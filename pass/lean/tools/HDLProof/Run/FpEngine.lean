@@ -26,6 +26,7 @@ Mathlib-free.
 -/
 import HDLProof.Run.Sound
 import LeanSemanticPrimitives.Projection.MemRunFast
+import LeanSemanticPrimitives.Compiler.Moore
 
 namespace HDLProof
 namespace Run
@@ -67,6 +68,12 @@ def fpEncCore (sim : MemSimulator) (sh : Option (Program × Nat)) (e : ClockEdge
       | none => .error ("fp: the residual gave no value", q)
       | some os => .ok (os, { sv := sp, ok := true })
 
+/-- The runtime state the encoded engine's state stands for (the engine's `view`). -/
+def fpEncView (q : FpEncState) : RuntimeState :=
+  match StateM.decStateM q.sv with
+  | some st => st.denote
+  | none => { flops := #[], mems := #[] }
+
 /-- The `fp` engine on the residual's own state (module header). -/
 def fpEncEngine (D : DesignCert) (sim : MemSimulator) (sh : Option (Program × Nat)) :
     Engine FpEncState :=
@@ -83,10 +90,7 @@ def fpEncEngine (D : DesignCert) (sim : MemSimulator) (sh : Option (Program × N
     step := fun e i q =>
       if fpEncPass D inN inOK eN eOK fbOK e i q then fpEncCore sim sh e i q
       else .error ("fp: the runtime policy refuses the state, the input or the edge vector", q)
-    view := fun q =>
-      match StateM.decStateM q.sv with
-      | some st => st.denote
-      | none => { flops := #[], mems := #[] } }
+    view := fpEncView }
 
 /-- The flop-bound check only asks that each source's flop index be below `n`. -/
 theorem flopBoundOKB_mono {D : DesignCert} {n m : Nat} (h : flopBoundOKB D n = true) (hle : n ≤ m) :
@@ -113,7 +117,8 @@ def FpEncInv (D : DesignCert) (q : FpEncState) : Prop :=
 theorem fpEnc_view {D : DesignCert} {sim : MemSimulator} {sh : Option (Program × Nat)}
     {q : FpEncState} {st : StateM} (h : q.sv = StateM.encStateM st) :
     (fpEncEngine D sim sh).view q = st.denote := by
-  show (match StateM.decStateM q.sv with | some st => st.denote | none => _) = _
+  show fpEncView q = _
+  unfold fpEncView
   rw [h, StateM.decStateM_encStateM]
 
 /-- The state a load builds stands for the restored checkpoint of the state given. -/
@@ -233,7 +238,85 @@ theorem fpEncEngine_agree {D : DesignCert} {R : Program} {sf wf : Nat} {sim : Me
             exact ⟨mems_size_step e, wordsFit_step hsem hroot hword hfit.2 e⟩
   · cases hs'
 
+/-! ## Moore peeks
+
+`fp` has no evaluation of the outputs alone. For a Moore design in a closed loop (`Run/Loop`), its
+peek is the evaluation of the design's output cone (`Compiler/Moore`'s `coneOutputs`) on the
+runtime state the engine's state stands for: one decode of the state and the cone, not a residual
+step. -/
+
+/-- A peek that hands its state back and gives `interpretDesign`'s outputs keeps an engine in
+agreement. -/
+theorem EngineAgree.withPeek {σ : Type} {D : DesignCert} {E : Engine σ} {Inv : σ → Prop}
+    {pk : ClockEdges → RuntimeInput → σ → Except (String × σ) (Array BV × σ)}
+    (h : EngineAgree D E Inv)
+    (hpk : ∀ q, Inv q → Fits D (E.view q) → ∀ e i o q', pk e i q = .ok (o, q') →
+      q' = q ∧ o = (interpretDesign D e i (E.view q)).outputs) :
+    EngineAgree D (E.withPeek pk) Inv where
+  load := h.load
+  reload := h.reload
+  step := h.step
+  peek pk' hp q hq hfit e i o q' hs := by
+    simp only [Engine.withPeek, Option.some.injEq] at hp
+    subst hp
+    obtain ⟨rfl, ho⟩ := hpk q hq hfit e i o q' hs
+    exact ⟨hq, ho, rfl⟩
+
+/-- The sizes the encoded engine's policy check is computed for once (`fpEncEngine`'s): the input
+count, and whether the inputs, the edges and the flop bound pass at those sizes. -/
+def fpEncSizes (D : DesignCert) : Nat × Bool × Bool × Bool :=
+  (maxInput D, inputOKB D (maxInput D), edgesOKB D (Array.replicate D.clocks.size true),
+    flopBoundOKB D D.flops.size)
+
+/-- The encoded engine's Moore peek: its step's policy check (`fpEncPass`, on the sizes computed on
+the first peek), then the output cone's outputs (`p`: the cone's plan) on the state it stands
+for. -/
+def fpEncMoorePeek (D : DesignCert) (p : Moore.ConePlan) (sz : Thunk (Nat × Bool × Bool × Bool)) :
+    ClockEdges → RuntimeInput → FpEncState → Except (String × FpEncState) (Array BV × FpEncState) :=
+  fun e i q =>
+    let (inN, inOK, eOK, fbOK) := sz.get
+    if fpEncPass D inN inOK D.clocks.size eOK fbOK e i q then
+      .ok (Moore.coneOutputs D p i (fpEncView q), q)
+    else .error ("fp: the runtime policy refuses the state, the input or the edge vector", q)
+
+/-- `loop:full`'s Moore peek: the output cone's outputs. It checks nothing: that step's policy
+check converts the whole state, which is what the peek saves; a refusal comes from the step. -/
+def fpFullMoorePeek (D : DesignCert) (p : Moore.ConePlan) :=
+  moorePeekOf (fun _ _ _ => none) D p
+
+theorem fpEncMoorePeek_ok {D : DesignCert} {sz : Thunk (Nat × Bool × Bool × Bool)}
+    {e : ClockEdges} {i : RuntimeInput} {q q' : FpEncState} {o : Array BV}
+    (h : fpEncMoorePeek D (Moore.conePlan D) sz e i q = .ok (o, q')) :
+    q' = q ∧ o = (interpretDesign D e i (fpEncView q)).outputs := by
+  unfold fpEncMoorePeek at h
+  dsimp only at h
+  split at h
+  · simp only [Except.ok.injEq, Prod.mk.injEq] at h
+    rw [← Moore.coneOutputs_eq D e i _]
+    exact ⟨h.2.symm, h.1.symm⟩
+  · cases h
+
+/-- The `fp` engines with their Moore peeks agree with `interpretDesign`, as without them. -/
+theorem fpEncEngine_moore_agree {D : DesignCert} {R : Program} {sf wf : Nat} {sim : MemSimulator}
+    {sh : Option (Program × Nat)}
+    (hsem : Direct.DesignSemWF D) (hdepth : MemAddr.depthError D = none)
+    (hroot : Ckpt.imgRootError D = none) (hword : Ckpt.wordError D = none)
+    (hproj : MemFused.projectMemFDesignAt sf wf D = .ok R) (hsim : mkMemSimOfW D R = some sim)
+    (hsh : sh = ShareTails.shareSim sim ∨ sh = none) :
+    EngineAgree D ((fpEncEngine D sim sh).withPeek
+      (fpEncMoorePeek D (Moore.conePlan D) (Thunk.mk fun _ => fpEncSizes D))) (FpEncInv D) :=
+  (fpEncEngine_agree hsem hdepth hroot hword hproj hsim hsh).withPeek
+    fun _ _ _ _ _ _ _ hs => fpEncMoorePeek_ok hs
+
+theorem fpFull_moore_agree {D : DesignCert} {step : ClockEdges → RuntimeInput → RuntimeState →
+    Except String RuntimeResult} {name : String} (h : StepAgree D step) :
+    EngineAgree D ((Engine.ofStep name step).withPeek (fpFullMoorePeek D (Moore.conePlan D)))
+      (fun _ => True) :=
+  (ofStep_engineAgree h).withPeek fun _ _ _ _ _ _ _ hs => moorePeekOf_ok hs
+
 end Run
 end HDLProof
 
 #audit_axioms HDLProof.Run.fpEncEngine_agree
+#audit_axioms HDLProof.Run.fpEncEngine_moore_agree
+#audit_axioms HDLProof.Run.fpFull_moore_agree

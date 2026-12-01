@@ -1,0 +1,12 @@
+/*
+:name: fluid_attr_not_fluid
+:type: error
+:tolg: 1
+:error: is not a fluid value
+:help: bind the call with
+*/
+// 3f-fluid E: a retry read of a value that is not fluid.
+pub mod fluid_attr_not_fluid(a:U8) -> (r:Bool@[0]) {
+  mut t:U8 = a
+  r = t.[retry]  // locate_error_here
+}

@@ -12,7 +12,7 @@
 // re-read. The arm's statements belong at THIS level, unconditionally.
 pub mod case_default_only::[timecheck=false](clk:Clock, a:U2) -> (o:U4@[]) {
   mut r = 0
-  reg o:U4
+  reg o:U4:[reset_pin=false] = 0sb?
   r = 0
   o = r
 }

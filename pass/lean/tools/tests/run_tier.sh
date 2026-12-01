@@ -1,0 +1,340 @@
+#!/usr/bin/env bash
+# run_tier.sh quick|full|long: the Lean tools' tests, by tier, in one run.
+#
+#   quick  every commit (about 30 min): .build-proj.sh (every module, DirectTests' guards, the DCERT4
+#          codec's and admission's guards (CertIOChecks), the axiom gate, the format theorems' gate
+#          lines), a check that .olean-dev is a build of these sources (check_fresh.sh), the axiom
+#          gate's own controls, the Lean-only checks (image_check: program images; engine_examples: every engine
+#          on lgraph-sim's in-Lean examples, each example's run covered, and the ir route's refusal
+#          of the malformed ones; engine_example: formats/engine.md's worked example on every route
+#          and mode, its known trace and checkpoint, and the document's listing of it), the
+#          certificate format (dcert_version_check: the codec on every version; cert_admit_selftest.sh:
+#          every driver admits DCERT4 and refuses the rest, on certificates built from the committed
+#          fixtures/ram12.dcert; dcert_delta_controls.sh: the one Python certificate reader and its
+#          refusals), the drivers that need no lhd (quick_selftest.sh: dcert2_memroute's self-test and
+#          fixtures, lgraph-sim's command line), the operator corpus on every engine against ref
+#          (opcorpus_test.sh, interpreted), sym_observe_test, reach_selftest and judge_selftest.
+#   full   nightly (about 4 h): quick, then the sym, refmap, run, ckpt and lhd_ckpt_import
+#          self-tests, xpatch, the certificates lhd writes (lhd_dcert_test.sh: DCERT4, admitted,
+#          and byte for byte the Lean literal's, dcert_parity.py), the lake side (CompileOpt,
+#          LgraphSim, and the Mathlib-side format theorems under the axiom gate, CertIOAudit), the
+#          census traces, the Verilog designs against Verilator on every route (vref_test.sh, with
+#          TV and legacy), the legacy route on three signature benchmarks against route:ir
+#          (legacy_sig_test.sh: every Verilog operator, Pyrope's whole-array and two-clock
+#          memories, and VX_core from the census rows), the operator corpus natively on every
+#          route and TV (opcorpus_test.sh),
+#          the exporter's memory depth (design_scan_test's DesignScanMemoryDepth unit tests), the
+#          real scanner's multi-domain certificates in Lean (scanner_dcert_test.sh), and the
+#          exporter's oracles (pass/lean/Exporter/Frontend/scripts/*_oracle.sh: small designs
+#          exported by lhd, every Lean route on their certificates against iverilog on the source,
+#          and the value gates on the real scanner's certificates), all 21 in one test (about 30
+#          min).
+#   long   weekly (about 20 to 26 h, most of it L3: about 12 probes reach the 90 min timeout): L1 to L5 only, in long_tier.sh (its header
+#          says what each runs, fails on and writes, and its environment): L1 census_speed
+#          (cert_trace and cert_run, ir and vc, on the census speed rows: $OUT/speed.tsv), L2
+#          fp_census (route:fp of cert_trace and dcert2_memroute against route:ir: $OUT/fp.tsv), L3
+#          sym_survey (sym_survey.py on a certificate list: $OUT/survey.tsv), L4 cert_corpus (every
+#          certificate admitted, traced, and the DCERT3 conversions' round trip: $OUT/corpus.tsv),
+#          L5 cold_build (quick, on a .build-proj.sh into an empty .olean-dev in a new tree, and every
+#          native from an empty ROOT). Its tables are compared with last week's (PREV_LONG): a
+#          trace or an admission fails the run, a number more than 10% off is reported in the note.
+#
+# One line per test, then a summary:
+#   PASS <test> (<seconds> s)
+#   FAIL <test> (<what failed>; log <file>)
+#   SKIP <test> (<why>)
+# The exit code is 0 only when every test passed. A SKIP is counted as a failure under STRICT=1,
+# which a CI sets, so nothing passes by not running. ROUTES must be unset (a tier runs every
+# route), and the sym and refmap self-tests must say they ran fp, ir and vc. Each self-test checks
+# that the build it runs on is a build of the current sources (check_fresh.sh), so BUILD=0 on a
+# stale .olean-dev fails.
+#
+# Environment:
+#   OUT          results folder (default generated/run_tier/<tier>)
+#   LHD          an lhd that writes `memories` into _io.json (default bazel-bin/lhd/lhd)
+#   BUILD=0      reuse formal/lean/.olean-dev instead of rebuilding it
+#   STRICT=1     a SKIP fails the run
+#   CENSUS_ROWS  folder of census rows (<family>/rows/<design>/{lean/*.dcert,stim.txt}) and
+#   STAGE0       folder of their reference traces (out_<design>_<route>_32.txt), for the census
+#                traces (full); without them the test is a SKIP. legacy_sig reads VX_core's row
+#                (vortex/rows/VX_core/{s2,stim.txt}); without it legacy_sig is a SKIP
+#   NATROOT      build-opt.sh ROOT for the native cert_trace and per-design simulators of the census
+#                traces, vref_test, legacy_sig and opcorpus_test (default $OUT/natroot)
+#   verilator on PATH for vref_test and legacy_sig (full); without it each is a SKIP
+#   DESIGN_SCAN_TEST  the //pass/lean:design_scan_test binary (default
+#                bazel-bin/pass/lean/design_scan_test): the exporter's memory depth, the scanner's
+#                certificates and the exporter oracles' value gates run it (full); iverilog and vvp
+#                on PATH and LHD for the exporter oracles; without any of them the test is a SKIP
+set -uo pipefail
+TIER="${1:-}"
+[[ "$TIER" == quick || "$TIER" == full || "$TIER" == long ]] || { echo "usage: run_tier.sh quick|full|long" >&2; exit 2; }
+# a tier runs every route: ROUTES (which the sym and refmap self-tests read) would drop some
+[[ -z "${ROUTES:-}" ]] || { echo "run_tier: ROUTES is set ($ROUTES); a tier runs every route, unset it" >&2; exit 2; }
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+L="$ROOT/formal/lean"
+OUT="${OUT:-$ROOT/generated/run_tier/$TIER}"
+LHD="${LHD:-$ROOT/bazel-bin/lhd/lhd}"
+DESIGN_SCAN_TEST="${DESIGN_SCAN_TEST:-$ROOT/bazel-bin/pass/lean/design_scan_test}"
+STRICT="${STRICT:-0}"
+NATROOT="${NATROOT:-$OUT/natroot}"
+mkdir -p "$OUT"
+SUMMARY="$OUT/summary.tsv"
+printf 'test\tresult\tseconds\tnote\n' > "$SUMMARY"
+npass=0; nfail=0; nskip=0
+
+record() { # <test> <PASS|FAIL|SKIP> <seconds> <note>
+  printf '%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" >> "$SUMMARY"
+  case "$2" in
+    PASS) npass=$((npass + 1)); echo "PASS $1 ($3 s)" ;;
+    FAIL) nfail=$((nfail + 1)); echo "FAIL $1 ($4)" ;;
+    SKIP) nskip=$((nskip + 1)); echo "SKIP $1 ($4)" ;;
+  esac
+}
+
+# run_test <name> <ok-pattern or -> <command...>: PASS when the command exits 0 and, unless the
+# pattern is `-`, its log has a line matching the pattern
+run_test() {
+  local name=$1 pat=$2; shift 2
+  local log="$OUT/$name.log" t0=$SECONDS rc
+  "$@" > "$log" 2>&1; rc=$?
+  local dt=$((SECONDS - t0))
+  if [[ $rc -ne 0 ]]; then
+    record "$name" FAIL "$dt" "exit $rc: $(grep -m1 -E 'FAIL|error|Error' "$log" | cut -c1-120); log $log"
+  elif [[ "$pat" != - ]] && ! grep -qE "$pat" "$log"; then
+    record "$name" FAIL "$dt" "no line matching '$pat'; log $log"
+  else
+    record "$name" PASS "$dt" ""
+  fi
+}
+
+lean_check() { # <check>: a tests/<check>.lean that prints PASS ...
+  (cd "$L" && LEAN_PATH="$PWD/.olean-dev" lean --run "$SCRIPT_DIR/$1.lean" "${@:2}")
+}
+
+finish() { # the summary line; the exit status of the run
+  echo "summary: $npass passed, $nfail failed, $nskip skipped (results $SUMMARY)"
+  [[ $nfail -eq 0 && ( "$STRICT" != 1 || $nskip -eq 0 ) ]]
+}
+
+echo "run_tier $TIER at $(cd "$ROOT" && git rev-parse --short HEAD) ($(cd "$ROOT" && git status --porcelain | grep -vc '^??') files changed)"
+
+# ---- long: L1 to L5 only (long_tier.sh, sourced: it reports each item through record)
+if [[ "$TIER" == long ]]; then
+  . "$SCRIPT_DIR/long_tier.sh"
+  finish; exit $?
+fi
+
+# ---- quick
+if [[ "${BUILD:-1}" != 0 ]]; then
+  build_proj() { (cd "$L" && bash .build-proj.sh) && ! grep -q ' FAIL ' "$OUT/build_proj.log"; }
+  run_test build_proj - build_proj
+else
+  record build_proj SKIP 0 "BUILD=0: formal/lean/.olean-dev reused"
+fi
+# every test below runs on formal/lean/.olean-dev: it must be a build of these sources
+run_test fresh_build - bash "$SCRIPT_DIR/check_fresh.sh" "$ROOT"
+run_test axiom_gate_controls '^axiom_gate_controls: PASS' bash "$ROOT/pass/lean/specialization/tests/axiom_gate_controls.sh"
+for c in native_symbolic fp_symbolic mem_addr_check getmask_fast_check wide_fast_check legacy_fast_check \
+         residual_opt_check residual_inc_check stim_tab_check ckpt_check image_check; do
+  run_test "$c" '^PASS' lean_check "$c"
+done
+run_test engine_examples '^PASS engine: [1-9][0-9]* runs$' lean_check engine_check 64 --examples
+# formats/engine.md's worked example (tests/engine_example.lean) on fixtures/ram12.dcert, on every
+# route and mode: each prints the known trace and writes the known checkpoint; and the listing in
+# engine.md is the file between its listing markers
+engine_example() {
+  local d="$OUT/out_engine_example" ex="$SCRIPT_DIR/engine_example.lean" doc="$SCRIPT_DIR/../formats/engine.md"
+  local bad=0 n=0 opts tag
+  mkdir -p "$d"
+  if ! diff <(sed -n '/^-- engine.md listing: begin$/,/^-- engine.md listing: end$/p' "$ex" | sed '1d;$d') \
+       <(sed -n '/^<!-- engine_example.lean listing: begin -->$/,/^<!-- engine_example.lean listing: end -->$/p' "$doc" \
+         | sed '1,2d' | sed '$d' | sed '$d') > "$d/listing.diff"; then
+    echo "FAIL: engine.md's listing is not tests/engine_example.lean (diff in $d/listing.diff)"; bad=1
+  fi
+  cat > "$d/want.txt" <<'EOF'
+OUTPUTS bad_rd ok_rd ok_w0 rd_o
+STEP 0 1 1 1 0
+STEP 1 1 1 1 17
+STEP 2 1 1 1 34
+STEP 3 0 1 1 254
+STEP 4 1 1 1 0
+STEP 5 1 1 1 254
+STEP 6 1 1 1 0
+STEP 7 1 1 1 90
+CKPT cycle 8
+STEP 8 1 1 1 17
+STEP 9 0 1 1 254
+EOF
+  cat > "$d/want.ckpt" <<'EOF'
+lhdcert-ckpt v1
+design f2c2fbae336c4010
+cycle 8
+flops 0
+mems 1
+mem 4 8 12 0 5
+0 fe
+1 11
+2 22
+3 5a
+b fe
+exts 0
+digest 0b4fab79fd67776c
+EOF
+  for opts in "" "mem:fun" "inc:scan" "inc:off" "opt:off" "route:ir" "route:ir ir:raw" "route:ref" \
+              "route:fp" "route:fp share:off" "route:fp loop:full"; do
+    tag=${opts:-default}; tag=${tag//[: ]/_}; n=$((n + 1))
+    # shellcheck disable=SC2086
+    if ! lean_check engine_example "$SCRIPT_DIR/fixtures/ram12.dcert" 8 "$d/$tag.ckpt" $opts \
+         > "$d/$tag.out" 2> "$d/$tag.err"; then
+      echo "FAIL: [$opts] exited non-zero: $(head -1 "$d/$tag.err")"; bad=1
+    elif ! cmp -s "$d/$tag.out" "$d/want.txt"; then
+      echo "FAIL: [$opts] trace differs:"; diff "$d/want.txt" "$d/$tag.out" | head -5; bad=1
+    elif ! cmp -s "$d/$tag.ckpt" "$d/want.ckpt"; then
+      echo "FAIL: [$opts] checkpoint differs:"; diff "$d/want.ckpt" "$d/$tag.ckpt" | head -5; bad=1
+    else
+      echo "same [$opts] ($(head -1 "$d/$tag.err"))"
+    fi
+  done
+  [[ $bad -eq 0 ]] && echo "PASS engine_example: $n routes and modes, the listing"
+}
+run_test engine_example '^PASS engine_example' engine_example
+run_test quick_selftest '^PASS quick_selftest' env OUT="$OUT/out_quick" bash "$SCRIPT_DIR/quick_selftest.sh"
+run_test dcert_version_check '^PASS dcert_version_check' lean_check dcert_version_check "$SCRIPT_DIR/fixtures/ram12.dcert"
+run_test cert_admit_selftest '^PASS cert_admit_selftest' env OUT="$OUT/out_cert_admit" bash "$SCRIPT_DIR/cert_admit_selftest.sh"
+run_test dcert_delta_controls '^PASS: dcert_delta_controls' bash \
+  "$ROOT/pass/lean/Lgraph_IR_Semantics_Simulator/tests/d4/dcert_delta_controls.sh" "$SCRIPT_DIR/fixtures/ram12.dcert" \
+  "$OUT/out_dcert_delta"
+run_test opcorpus '^PASS opcorpus_test' env OUT="$OUT/out_opcorpus" bash "$SCRIPT_DIR/opcorpus_test.sh"
+run_test sym_observe_test '^PASS sym_observe_test' env OUT="$OUT/out_observe" bash "$SCRIPT_DIR/sym_observe_test.sh"
+if [[ -x "$LHD" ]]; then
+  run_test reach_selftest '^PASS reach_selftest' env LHD="$LHD" OUT="$OUT/out_reach" bash "$SCRIPT_DIR/reach_selftest.sh"
+  run_test judge_selftest 'judge self-test: all passed' env LHD="$LHD" OUT="$OUT/out_judge" bash "$SCRIPT_DIR/judge_selftest.sh"
+else
+  record reach_selftest SKIP 0 "no lhd at $LHD"
+  record judge_selftest SKIP 0 "no lhd at $LHD"
+fi
+
+# ---- full
+if [[ "$TIER" == full ]]; then
+  if [[ -x "$LHD" ]]; then
+    # each names the routes it ran: all three, or the test did less than it claims
+    run_test sym_selftest '^PASS: sym_selftest \(routes: fp ir vc\)$' env LHD="$LHD" OUT="$OUT/out_sym" \
+      bash "$SCRIPT_DIR/sym_selftest.sh"
+    run_test refmap_selftest '^PASS: refmap_selftest \(routes: fp ir vc\)$' env LHD="$LHD" OUT="$OUT/out_refmap" \
+      bash "$SCRIPT_DIR/refmap_selftest.sh"
+    run_test run_selftest '^PASS run_selftest' env LHD="$LHD" OUT="$OUT/out_run" bash "$SCRIPT_DIR/run_selftest.sh"
+    run_test ckpt_selftest '^PASS ckpt_selftest' env LHD="$LHD" OUT="$OUT/out_ckpt" bash "$SCRIPT_DIR/ckpt_selftest.sh"
+    run_test lhd_ckpt_import_test '^PASS lhd_ckpt_import_test' env LHD="$LHD" OUT="$OUT/out_import" \
+      bash "$SCRIPT_DIR/lhd_ckpt_import_test.sh"
+    run_test lhd_dcert '^PASS lhd_dcert_test' env LHD="$LHD" OUT="$OUT/out_lhd_dcert" bash "$SCRIPT_DIR/lhd_dcert_test.sh"
+    if command -v cadical > /dev/null; then
+      run_test xpatch - env LHD="$LHD" OUT="$OUT/out_xpatch" bash "$ROOT/pass/lean/xpatch/run.sh"
+    else
+      record xpatch SKIP 0 "cadical is not on PATH"
+    fi
+  else
+    for t in sym_selftest refmap_selftest run_selftest ckpt_selftest lhd_ckpt_import_test lhd_dcert xpatch; do
+      record "$t" SKIP 0 "no lhd at $LHD"
+    done
+  fi
+  # the Mathlib side: the verified compiler's optimizer, lgraph-sim, and the certificate format's
+  # theorems (the round trip, injectivity), whose #audit_axioms lines fail the build on a sorry or
+  # a native axiom (CertIOAudit)
+  run_test lake - bash -c "cd '$L' && lake build LeanSemanticPrimitives.Compiler.CompileOpt LgraphSim \
+    LeanSemanticPrimitives.Compiler.CertIOAudit"
+  if [[ -n "${CENSUS_ROWS:-}" && -n "${STAGE0:-}" ]]; then
+    census_traces() {
+      local nr="$NATROOT" bad=0 n=0
+      (cd "$L" && OPT=-O2 ROOT="$nr" bash Futamura_Projection_Scripts/build-opt.sh \
+        Futamura_Projection_Scripts/cert_trace.lean) || return 1
+      for d in "$CENSUS_ROWS"/*/rows/*; do
+        local r; r=$(basename "$d")
+        local cert; cert=$(ls "$d"/lean/*.dcert)
+        for rt in ir vc; do
+          [[ -f "$STAGE0/out_${r}_${rt}_32.txt" ]] || continue
+          n=$((n + 1))
+          bash -c "ulimit -s unlimited; '$nr/nat/cert_trace' '$cert' 32 '$d/stim.txt' edges:third route:$rt" \
+            > "$OUT/census_${r}_$rt.txt" 2>&1
+          if cmp -s <(grep '^STEP' "$OUT/census_${r}_$rt.txt") <(grep '^STEP' "$STAGE0/out_${r}_${rt}_32.txt"); then
+            echo "same $r $rt"
+          else echo "DIFFERS $r $rt"; bad=$((bad + 1)); fi
+        done
+      done
+      echo "census traces: $n compared, $bad differ"
+      [[ $n -gt 0 && $bad -eq 0 ]]
+    }
+    run_test census_traces 'census traces: [1-9][0-9]* compared, 0 differ' census_traces
+  else
+    record census_traces SKIP 0 "CENSUS_ROWS and STAGE0 are not set"
+  fi
+  run_test opcorpus_native '^PASS opcorpus_test' env OUT="$OUT/out_opcorpus_native" NATROOT="$NATROOT" NATIVE=1 \
+    PERDESIGN=1 ENGINE_CHECK=0 bash "$SCRIPT_DIR/opcorpus_test.sh"
+  if ! command -v verilator > /dev/null; then
+    record vref_test SKIP 0 "verilator is not on PATH"
+  elif [[ ! -x "$LHD" ]]; then
+    record vref_test SKIP 0 "no lhd at $LHD"
+  else
+    run_test vref_test '^PASS vref_test' env LHD="$LHD" OUT="$OUT/out_vref" NATROOT="$NATROOT" PERDESIGN=1 \
+      bash "$SCRIPT_DIR/vref_test.sh"
+  fi
+  # the legacy route on its three signature benchmarks; the script's last line says PASS, FAIL,
+  # or SKIP when something it needs (the census row, verilator) is missing. The note of a PASS
+  # is VX_core's build and run times (seconds)
+  if [[ ! -x "$LHD" ]]; then
+    record legacy_sig SKIP 0 "no lhd at $LHD"
+  else
+    t0=$SECONDS
+    env LHD="$LHD" OUT="$OUT/out_legacy_sig" NATROOT="$NATROOT" CENSUS_ROWS="${CENSUS_ROWS:-}" \
+      bash "$SCRIPT_DIR/legacy_sig_test.sh" > "$OUT/legacy_sig.log" 2>&1
+    rc=$?; last=$(tail -1 "$OUT/legacy_sig.log")
+    if [[ $rc -eq 0 && "$last" == "PASS legacy_sig_test:"* ]]; then
+      record legacy_sig PASS $((SECONDS - t0)) "$(grep -m1 '^time VX_core ' "$OUT/legacy_sig.log" | cut -c6-)"
+    elif [[ $rc -eq 0 && "$last" == "SKIP legacy_sig_test:"* ]]; then
+      record legacy_sig SKIP $((SECONDS - t0)) "${last#SKIP legacy_sig_test: }; log $OUT/legacy_sig.log"
+    else
+      record legacy_sig FAIL $((SECONDS - t0)) "exit $rc: $(grep -m1 '^FAIL' "$OUT/legacy_sig.log" | cut -c1-120); log $OUT/legacy_sig.log"
+    fi
+  fi
+  # the exporter's C++ unit tests of the memory depth, and the real scanner's multi-domain
+  # certificates in Lean: both run design_scan_test
+  if [[ ! -x "$DESIGN_SCAN_TEST" ]]; then
+    for t in exporter_depth scanner_dcert; do
+      record "$t" SKIP 0 "no design_scan_test at $DESIGN_SCAN_TEST (bazel build //pass/lean:design_scan_test)"
+    done
+  else
+    # every test the filter names passed, at least one ran, none skipped
+    exporter_depth() {
+      mkdir -p "$OUT/out_depth" && (cd "$OUT/out_depth" && "$DESIGN_SCAN_TEST" --gtest_filter='DesignScanMemoryDepth.*') \
+        && ! grep -q '^\[  SKIPPED \]' "$OUT/exporter_depth.log"
+    }
+    run_test exporter_depth '^\[  PASSED  \] [1-9][0-9]* tests?\.' exporter_depth
+    run_test scanner_dcert '^PASS scanner_dcert_test' env DESIGN_SCAN_TEST="$DESIGN_SCAN_TEST" OUT="$OUT/out_scanner_dcert" \
+      bash "$SCRIPT_DIR/scanner_dcert_test.sh"
+  fi
+  # the exporter's oracles, one at a time (each builds what it loads; see oracle_lean.sh there): a
+  # script passes when it exits 0 with its `PASS:` line; the note names every one that did not
+  if ! command -v iverilog > /dev/null || ! command -v vvp > /dev/null; then
+    record exporter_oracles SKIP 0 "iverilog/vvp are not on PATH"
+  elif [[ ! -x "$LHD" ]]; then
+    record exporter_oracles SKIP 0 "no lhd at $LHD"
+  elif [[ ! -x "$DESIGN_SCAN_TEST" ]]; then
+    record exporter_oracles SKIP 0 "no design_scan_test at $DESIGN_SCAN_TEST (bazel build //pass/lean:design_scan_test)"
+  else
+    od="$OUT/out_oracles"; mkdir -p "$od"; : > "$OUT/exporter_oracles.log"
+    t0=$SECONDS; bad=(); k=0
+    for s in "$ROOT"/pass/lean/Exporter/Frontend/scripts/*_oracle.sh; do
+      o=$(basename "$s" .sh); k=$((k + 1)); t1=$SECONDS
+      if env LHD="$LHD" TEST_BIN="$DESIGN_SCAN_TEST" OUT="$od/$o" bash "$s" > "$od/$o.log" 2>&1 \
+           && grep -q 'PASS: ' "$od/$o.log"; then r=PASS; else r=FAIL; bad+=("$o"); fi
+      echo "$r $o ($((SECONDS - t1)) s; log $od/$o.log)" >> "$OUT/exporter_oracles.log"
+    done
+    if [[ $k -gt 0 && ${#bad[@]} -eq 0 ]]; then
+      record exporter_oracles PASS $((SECONDS - t0)) "$k scripts"
+    else
+      record exporter_oracles FAIL $((SECONDS - t0)) "${#bad[@]} of $k failed: ${bad[*]}; log $OUT/exporter_oracles.log"
+    fi
+  fi
+fi
+
+finish

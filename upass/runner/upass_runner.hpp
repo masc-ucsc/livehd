@@ -84,6 +84,7 @@ struct uPass_detuple_registry {
   using Layout = std::vector<Field>;
 
   absl::flat_hash_map<std::string, Layout>                                        named_types;
+  absl::flat_hash_map<std::string, std::string>                                   aliases;  // `type Q = P`: key(Q) -> key(P)
   absl::flat_hash_map<std::string, absl::flat_hash_map<std::string, std::string>> file_imports;
 };
 
@@ -364,6 +365,8 @@ protected:
   void bake_integer_bound(std::string_view var, Dlop& out);
   void borrow_scalar_alias(const std::string& alias, Dlop& max, Dlop& min, upass::Kind& kind);
   void bake_decl_pre_step(bool is_declare);
+  // Fold a `stages(ref X, …)` stage count of a declare to its constant.
+  void fold_stage_count_refs(const Lnast_nid& decl_nid);
 
   // Drain the dotted-bake stash (Symbol_table::pending_decl_facts):
   // apply declared facts to fields that just received their first value.
@@ -456,7 +459,7 @@ protected:
   // has field identity but deliberately no field ORDER.
   [[nodiscard]] bool                         named_bundle_without_bit_order(std::string_view name) const;
   void                                       check_concat_dest(std::string_view dest_name, std::string_view value_name);
-  [[nodiscard]] uint32_t                     concat_lane_declared_bits(std::string_view lane_name) const;
+  [[nodiscard]] uint32_t concat_lane_declared_bits(std::string_view lane_name, std::string_view raw_name = {}) const;
   [[nodiscard]] std::vector<std::string>     resolve_concat_widths(std::string& dst_name);
   // `x:u48 = 0sb?` -> the `0ub` + 48 `?` literal the wildcard stands for at this
   // destination, or "" to leave the store as written. See the definition.
@@ -466,6 +469,11 @@ protected:
   // construction, which is what makes `concat(concat(a,b), c)` legal.
   absl::flat_hash_map<std::string, uint32_t> concat_result_bits_;
   absl::flat_hash_set<Lnast_nid>             concat_checked_;  // report each concat once, not per runner iteration
+  // `stage[N]` counts folded in place inside an unrolled loop body: the
+  // original name, so the next iteration's re-walk folds its own value (the
+  // loop index of `for s in 2..=4 { stage[s] … }`) instead of reading the
+  // first iteration's constant.
+  absl::flat_hash_map<Lnast_nid, std::string> stage_count_refs_;
   absl::flat_hash_set<Lnast_nid>             bitsel_checked_;  // report each `#[..]` once, not per runner iteration
   absl::flat_hash_set<Lnast_nid>             concat_dest_checked_;
 
@@ -783,6 +791,9 @@ protected:
     std::optional<std::string>     init_ref;
     std::optional<std::string>     shape_tmp;
     uPass_detuple_registry::Layout fields;
+    bool                           init_nil{false};  // `reg t:T = nil`: an empty tuple register (3f-fluid A)
+    bool                           mut_nil{false};   // `mut t:T = nil`: every field starts invalid (3f-fluid A)
+    std::optional<std::pair<std::string, std::string>> stages;  // `stage[N] t:T = …`: (min, max) for every leaf
   };
   struct Detuple_split {
     uPass_detuple_registry::Layout fields;
@@ -792,6 +803,9 @@ protected:
     // The first whole-tuple store is the CONSTRUCTION (its unnamed values bind
     // like call arguments); later whole-tuple stores are plain assignments.
     bool                           whole_bound{false};
+    // `reg t:T = nil` (3f-fluid A): its leaves are empty registers sharing one
+    // valid, so a whole-tuple write also writes `t.[valid]`.
+    bool                           init_nil{false};
   };
   struct Detuple_index_alias {
     std::string memory;
@@ -835,12 +849,20 @@ protected:
 
   bool        try_detuple_declare();
   bool        try_detuple_store();
+  bool        try_detuple_store_impl();
+  // 3f-fluid A: does the unit being lowered read a `.[valid]` anywhere? The
+  // detupler's valid markers (empty tuple registers, `mut t:T = nil`) are
+  // emitted only then, so a design that never reads a valid is unchanged.
+  bool        unit_reads_valid();
+  void        detuple_emit_mut_nil_valid(std::string_view var, const uPass_detuple_registry::Layout& fields);
+  absl::flat_hash_map<const Lnast*, bool> reads_valid_cache_;
   bool        try_detuple_tuple_add();
   bool        try_detuple_tuple_get();
   bool        try_detuple_typespec();
   std::string detuple_text(const Lnast_nid& nid) const;
   std::string detuple_split_name(std::string_view var) const;
   std::string detuple_registry_key(std::string_view type_name) const;
+  std::string                             detuple_resolve_alias(std::string key) const;
   void        detuple_emit_field_attributes(const Detuple_pending_decl& pending);
   void        detuple_commit_pending_split(const Detuple_pending_decl& pending);
   bool        detuple_finalize_pending_decl();
@@ -870,8 +892,12 @@ protected:
   bool detuple_bind_unnamed_values(std::string_view var, std::string_view type_name, const Detuple_tuple_value& value,
                                    const uPass_detuple_registry::Layout& fields, std::vector<std::optional<Lnast_node>>& out);
   std::optional<uPass_detuple_registry::Scalar_type> detuple_scalar_type(std::string_view name) const;
+  // `stages` (min, max): the declaration is a `stage[N]` register; every
+  // leaf keeps the stage count (a typed tuple stage splits into one stage
+  // register per field, each timed like a scalar `stage[N]`).
   void detuple_emit_declare(std::string_view name, const uPass_detuple_registry::Scalar_type& type, std::string_view mode,
-                            const Lnast_node* init = nullptr, const Lnast_node* dimension = nullptr);
+                            const Lnast_node* init = nullptr, const Lnast_node* dimension = nullptr,
+                            const std::pair<std::string, std::string>* stages = nullptr);
   void detuple_emit_store(std::string_view name, const std::vector<Lnast_node>& operands);
   bool detuple_validate_scalar_store(std::string_view name, const uPass_detuple_registry::Scalar_type& type,
                                      const Lnast_node& value);
@@ -883,6 +909,7 @@ protected:
   // before a dotted access chain. Record only the structural alias and delay
   // materialization until a scalar leaf is selected.
   bool                                    try_stream_tuple_port_alias_store();
+  bool                                    try_stream_tuple_port_copy_store();
   // Cursor on a just-dispatched 2-child store. A runtime tuple VALUE bound to
   // a variable that can be rewritten under control flow gets one scalar leaf
   // per runtime field, so its field reads merge per leaf (see definition).
@@ -1126,6 +1153,9 @@ protected:
   void        check_call_arg_kind(const Lnast_io_entry& e, const absl::flat_hash_map<std::string, Generic_bind>& gbinds,
                                   const Lnast_node& actual, std::string_view callee, const livehd::diag::Span& call_span) const;
   // The kind rule itself: `got` bound to an input declared `want`.
+  [[nodiscard]] bool actual_is_signal(const Lnast_node& actual) const;
+  void               warn_reset_clear_int(Io_sig sig, std::string_view port, const Lnast_node& actual, std::string_view callee,
+                                          const livehd::diag::Span& call_span) const;
   static void check_bind_kind(const Lnast_io_entry& e, Io_kind want, upass::Kind got, std::string_view callee,
                               const livehd::diag::Span& call_span);
   // Whether a Sub-instance call may omit input `e`: lnast.tolg drives it from
@@ -1244,8 +1274,9 @@ protected:
                                       std::size_t nbind, bool has_vararg, const std::vector<Lnast_node>& vararg_pos,
                                       const std::vector<std::pair<std::string, Lnast_node>>& vararg_named,
                                       const std::string& dst_name, const std::string& callee_name,
-                                      const livehd::diag::Span&                             call_span,
-                                      const absl::flat_hash_map<std::string, Generic_bind>& gbinds);
+                                      const livehd::diag::Span&                              call_span,
+                                      const absl::flat_hash_map<std::string, Generic_bind>&  gbinds,
+                                      const std::vector<std::pair<std::string, Lnast_node>>& minted_actuals = {});
   // Deep-copy `tmpl` verbatim into a fresh (TreeIO-backed) Lnast named
   // `mangled`, then inject a concrete prim_type_int / named-type child into
   // each untyped fixed input port per `inject`. Clears the template flag and
@@ -1297,6 +1328,9 @@ protected:
   // re-cloning the same signature within one tree; cross-tree dedup is by name
   // in pass_upass's queue drain).
   absl::flat_hash_set<std::string> specialized_emitted_;
+  // Per generic template: its `stages(ref G, ...)` refs (generic name, in an io depth), found by one walk
+  // (maybe_specialize_template_call). The weak_ptr rejects a freed tree whose address was reused.
+  absl::flat_hash_map<const Lnast*, std::pair<std::weak_ptr<Lnast>, std::vector<std::pair<std::string, bool>>>> generic_stage_refs_;
   // Set only while emit_named_instance_call RE-WALKS the call it just emitted
   // for an IDENTITY specialization. That call names the template's own module
   // name (the clone kept it), so without this the re-walk would resolve the
@@ -1498,6 +1532,7 @@ protected:
   // builds dst's bundle — used to splat a multi-output callee's returns so
   // the caller's destructuring tuple_gets fold.
   void emit_inline_tuple(const std::string& dst, const std::vector<std::pair<std::string, Lnast_node>>& fields);
+  void emit_nested_tuple(const std::string& dst, const std::vector<std::pair<std::string, std::string>>& leaves);
 
   // Emits `lhs : uN/sN` (a type_spec) the same way, so the attributes pass
   // records the inlined param/output's declared width — that's what lets
@@ -1750,6 +1785,12 @@ protected:
   // Frame-scoped and saved/restored around each body walk, like
   // func_param_bindings_.
   absl::flat_hash_map<std::string, std::string> generic_cast_binds_;
+  // 3f-fluid G cleanup: the results of handshake reads (`x.[valid]`,
+  // `.[retry]`, `.[fire]`): Bools, so a scalar cast converts them.
+  absl::flat_hash_set<std::string>              handshake_bool_;
+  // Tuple registers declared `reset_pin=false` (raw): never empty, so a whole
+  // write marks no valid (try_detuple_store).
+  absl::flat_hash_set<std::string>              detuple_raw_regs_;
   // Phase D recursion fuel. Per-callee depth is capped at kInlineMaxDepth
   // (active frames of the same callee); inline_budget_ is a per-run total
   // splice cap so a non-terminating / exponential unroll bails instead of
@@ -1928,6 +1969,13 @@ protected:
     absl::flat_hash_set<std::string>          regs;       // declared `reg`
     absl::flat_hash_set<std::string>          arrays;     // declared with an array type (also via a `type` alias)
     absl::flat_hash_set<std::string>          comptimes;  // declared `comptime` (never a carry of a rolled body)
+    // 3f-fluid C: the names whose valid may be false -- a `= nil` store or an
+    // explicit `x.[valid] = …` write, closed forward through every statement
+    // that reads one (flow-insensitive, so conservative). A valid does not cross
+    // a lifted loop body's ports, so such a name never becomes one (the loop
+    // stays unrolled and the valid, its `.[valid]` reads and the invalid-read
+    // check stay exact).
+    absl::flat_hash_set<std::string>          maybe_invalid;
     // Straight-line def-use (name -> every name its writes read), per scope:
     // the definition's own statements, and the body of each enclosing loop.
     absl::flat_hash_map<Lnast_nid, Name_deps> deps;

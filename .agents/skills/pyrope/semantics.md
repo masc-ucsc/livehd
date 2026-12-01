@@ -17,7 +17,10 @@ is the final judge. Check each edit with `lhd` using the [CLI reference](../live
 * Use an explicit initializer to show the intended value:
     - a concrete value (`0`, `false`, `""`, `(x=1)`) — the normal case
     - `nil` — invalid / "no value yet"; *reading* it is an error; the default
-      for tuples; `reg x = nil` declares a register with **no reset**;
+      for tuples; `reg x = nil` declares an *empty* register: its payload has
+      **no reset**, its `.[valid]` is false after reset, a value fills it and
+      `x = nil` empties it (the valid bit is hardware only when `.[valid]` is
+      read; `reg x:[reset_pin=false] = nil` stays raw and always valid);
       `const x = nil` / `wire x = nil` forward-declare an as-yet-unbound net
       (see Wire below)
     - `0sb?` / `0ub?` / `0ub10??01` — unknown bits (Verilog `x`); a valid
@@ -30,12 +33,13 @@ is the final judge. Check each edit with `lhd` using the [CLI reference](../live
   `_0`, `_1`, … are reserved, not bindable. Backtick-escape any string —
   including keywords — as an identifier: `` `while` ``. **Reserved-word
   matching is CASE-SENSITIVE**: only the exact spelling is reserved, so `if`
-  needs backticks but `IF`/`If` are ordinary names, and `Clock`/`Reset` (type
-  words) need backticks as names while `clock`/`reset` do NOT (the minted
-  `clock:Clock`, a tick's `clock`, `acc.reset = clock < 2` are all bare).
+  needs backticks but `IF`/`If` are ordinary names, and `Clock`/`Reset`/`Clear`
+  (type words) need backticks as names while `clock`/`reset`/`clear` do NOT (the
+  minted `clock:Clock`, a tick's `clock`, `acc.reset = clock < 2`, a
+  `clear=` named argument are all bare). `try` is a keyword (`` `try` `` as a name).
 * Built-in type names are **capitalized and reserved**: `U<N>`, `S<N>` (any
   digit string: `U1`, `U8`, `S4`, `U1333`), `Unsigned`, `Signed`, `Bool`,
-  `String`, `Clock`, `Reset`. They cannot name a variable, port, parameter,
+  `String`, `Clock`, `Reset`, `Clear`. They cannot name a variable, port, parameter,
   lambda or field (`const U4 = 3`, `x.U33`, `f(Clock=1)` are errors); a
   backticked one is a plain name (`` `U4` ``), never the type. The OLD
   lowercase spellings — `u`/`s`/`i` + digits (`u8`, `s4`, `i32`), `bool`,
@@ -61,6 +65,17 @@ is the final judge. Check each edit with `lhd` using the [CLI reference](../live
   (`type Row = Unsigned(bits=N)`) and generic arguments. A type word can head
   a suffix chain: `U8.[max] == 255`, `U8(x)#[0]`; a type has no fields
   (`U8.x` is an error).
+* A bundle type whose widths depend on a generic is ONE parameterized alias:
+  `pub type Req<W=32> = (addr:Unsigned(bits=W), valid:Bool)`, used as
+  `r:Req<16>`, `Req<W=8>`, `Req<(W*2)>`, a bare `Req` (all generics default),
+  `pkg.Req<W>` after `const pkg = import("file")`. It is expanded where written
+  (structural: `Req<32> equals (addr:U32, valid:Bool)`), so it goes in ports,
+  locals, `reg`, tuple fields, `[N]Req<W>`, generic arguments and other aliases.
+  The `<` touches the name; `a:Req<W>=0` and `Queue<T=Req<W>>` parse. Errors:
+  `type-alias-arity`, `unknown-generic-name`, `missing-generic-argument`,
+  runtime argument (`type-bound-not-comptime`). An alias imported from a file
+  reads that file's other names through the binding, so they must be `pub`;
+  it needs the exporter's `.prp` source (not an `ln:`/`lg:` unit).
 * Read a declaration's width/range with attributes: `x.[bits]`, `x.[max]`,
   `x.[min]` (a typed value reports its declared type; works on inputs and
   outputs: `for i in 0..<gray.[bits]`). An untyped `const` alias of a typed
@@ -106,7 +121,7 @@ is the final judge. Check each edit with `lhd` using the [CLI reference](../live
 | `pipe[N]` | Fixed latency `N > 0`: every output lands exactly N cycles after its inputs; **never** a comb input→output path. A feedback `reg` is state (adds no latency); an unconditionally-written feedforward `reg` is a pipeline stage counted in N. A conditional write ⇒ state register. |
 | `pipe[A..=B]` / bare `pipe` | Latency range / fully flexible; the **caller** picks via `stage[N]`. `pipe` calls are only legal inside `mod`. |
 | `mod` | No constraints (Mealy, Moore, orchestrator). **Every output declares its landing cycle at the interface**: `-> (x:U8@[2], y:U8@[0])`. `@[0]` = comb feedthrough (legal in `mod`, forbidden in `pipe`); `@[]` = unconstrained opt-out; omitting `@[...]` is a compile error. |
-| `fluid` | Transactional valid/retry handshakes. (TBD: parses only, no lowering.) |
+| `fluid` | Transactional valid/retry handshakes inferred from the body (Liam rules); each data port `p` gets `p_valid`/`p_retry` ports. `fluid stage[N] t = e` (top level of a fluid body) stores a token between two stages: each value belongs to the latest fluid stage its statement reads, a later stage reads an earlier value only through a fluid stage (`fluid-stage-cross`), a token has one consumer stage (`fluid-stage-split`), a variable is not written from the fluid stage that reads it (`fluid-stage-cycle`); `clock_pin`/`reset_pin`/`clear_pin`/`async` on the declaration go to its fluid flops (others: `fluid-stage-attr`), depth 1..1024. |
 
 ```pyrope
 comb add(a:U8, b:U8) -> (r:U9) { r = a + b }
@@ -236,7 +251,8 @@ mut arr = [1, 2, 3]                    // [] = array: all entries same type
   `cassert(x does T)`; convert with constructor calls: `U8(x)`, `Signed(s)`,
   `String(n)`. Type-shape operands write the bare type (`x does U8`). A tuple
   of types is a value like any tuple: `(a=U8, b=S20)`.
-* Enums: `enum State = (Idle, Run, Done)` — one-hot encoding by default; any
+* Enums: `enum State = (Idle, Run, Done)` (`pub enum` at file scope exports it:
+  `pkg.State` is the port type, `pkg.State.Idle` the value) — one-hot encoding by default; any
   explicit value (or an integer type) switches to sequential. **Always compare
   against names** (`st == State.Idle`), never raw integers. Casts:
   `String(E.a)`, `E("a")`, `E.a#[..]` for the bits; `Signed(E.a)` and
@@ -361,13 +377,31 @@ const old = past[2](counter)  // pipelined: inserts 2 flops, shifts landing cycl
   `Clock` is a clock and one typed `Reset` is a reset, whatever the name
   (`core_clk:Clock`, `rst_n:Reset`); an input named `clk`/`clock`/`rst`/`reset`
   typed `Bool`/`U1` is plain DATA. Implicit clock = the module's single
-  `Clock` input; implicit reset = its single `Reset` input. Two or more
-  `Clock` (`Reset`) inputs leave no implicit one: every register, memory and
-  stage names it (`clock_pin=clk_a`, `reset_pin=r2`), and relying on it is a
-  compile error (`clock-ambiguous`). With none, a `clock:Clock` /
-  `reset:Reset` input is minted (a non-`Clock` input already named `clock`, or
-  non-`Reset` named `reset`, is then a compile error) and every caller wires
-  its own implicit clock/reset to it.
+  `Clock` VARIABLE: its `Clock` inputs (a tuple-port field included) PLUS every
+  clock the body introduces (`Clock(clock_pin=…, enable=…)`, a local `wire x:Clock`,
+  a child's `Clock` output; variables are counted, not nets, and an
+  `if en { child(...) }` conditional call counts nothing). Implicit reset = its
+  single `Reset` input. Two or more `Clock` (`Reset`) variables leave no implicit
+  one: every register, memory and stage names it (`clock_pin=clk_a`,
+  `reset_pin=r2`), every child `Clock` input is bound by name, and relying on
+  it is a compile error (`clock-ambiguous`). So a module that gates a clock
+  writes `clock_pin=clk` on its ungated registers too; to keep registers
+  implicit, put the gated logic in a child with one `Clock` input (a `stage[N]`
+  cannot be pinned: use a `reg` there). With none, a
+  `clock:Clock` / `reset:Reset` input is minted (a non-`Clock` input already
+  named `clock`, or non-`Reset` named `reset`, is then a compile error; the
+  body cannot name the minted `clock`, declare it as an input to read it) and
+  every caller wires its own implicit clock/reset to it.
+* **`Clear` (a flush) binds by type like `Reset`.** The single `Clear` input
+  (`clr:Clear`, any name) is the implicit clear: every register/memory with a
+  reset value resets on `reset or clr`, an empty register (`= nil`, valid read)
+  empties, `clear_pin=false` opts one out, `clear_pin=other` names another, and
+  the clear is synchronous even on `async=true` registers (an `async=true`
+  memory cannot take one). `child(clear=flush)` binds a child's MINTED
+  `clear:Clear`; an unbound child Clear is wired from the caller's. The clear
+  floods DOWN from its binders only: a module no clear reaches keeps its port
+  list. A `comb` cannot declare a `Clear`; two `Clear` inputs leave no
+  implicit clear (`clear-ambiguous`); a Clock never binds to a Clear.
 * A `Clock` is not data: no arithmetic, no `if clk`, no `U1(clk)`/`Bool(clk)`
   (`clock-as-data`); it only drives clock pins or another `Clock` port. Its
   numeric view (a cycle counter) is readable only in debug contexts (`test`
@@ -430,6 +464,22 @@ const old = past[2](counter)  // pipelined: inserts 2 flops, shifts landing cycl
   wire-ring/comb-loop check); plain regs become cycle-0 state and an undriven
   `wire` reads `x`. The Verilog importer and the Pyrope writer set it;
   hand-written code uses it only as an escape hatch.
+* Invalid reads (3f-fluid C): a value that may be `nil` must not be COMMITTED
+  (written into a `reg` with a reset value, driven on an output, or read by
+  an `assert`) unless the path proves it valid (`if start { v = a }` then
+  `if start { total = total + v }` or `if v.[valid] { … }`). Provably invalid
+  is the compile error `invalid-read`; otherwise `lhd sim` reports
+  `lhd sim: error: invalid read …` and fails the test. Computing garbage and
+  discarding it is fine. `nil` is not a don't-care: use `0sb?`
+  (`o = if rd { m[i] } else { 0sb? }`). `::[validcheck=false]` on a lambda
+  opts out (combine: `::[timecheck=false, validcheck=false]`).
+  The valid crosses `comb`/`mod` call ports (a hidden `<entry>__valid` port
+  per port entry, minted only where needed; avoid naming a port `x__valid`):
+  an output is a commit point only at the top, an instance's output is checked
+  by its consumer, so a valid-qualified bundle needs no `0sb?` guard. A
+  `pipe` port carries no valid: a value handed to one commits there; a write
+  into a memory with a reset value commits too. An empty
+  register's valid is hardware only where its own lambda reads it.
 * Multi-cycle reset code: assign a lambda **by name** (no parens):
   `reg arr:[1024]Tag = my_reset_mod`.
 
@@ -668,7 +718,8 @@ formal cnt.bounded {
 ## Files, visibility, instantiation
 
 * A file's top scope is setup code, run once. Only `pub` top-scope lambdas,
-  types, and constants can be imported: `const lib = import("file")` /
+  types (`pub type`, parameterized aliases too), enums (`pub enum`) and constants
+  can be imported: `const lib = import("file")` /
   `import("file.pub_name")` / `import("proj/file")`. No glob patterns.
   `pub mut`, `pub reg` and `pub wire` are compile errors; the SYNTHESIZABLE
   cross-hierarchy register attach (`regref` by string path, zero-or-many
@@ -829,7 +880,17 @@ Valid spec Pyrope that LiveHD does not lower yet (the `pyrope/15-tbd/` doc
 chapter is the authoritative list).
 Do not generate these unless explicitly asked:
 
-* `fluid` lambdas / valid-retry handshakes (parses only).
+* `fluid` lambda types (`f:fluid(a:U8) -> (b:U8)`) and fluid storage in a
+  `mod` (`fluid stage[1] t = a` outside a fluid body): `fluid-not-implemented`;
+  a fluid stage holding a tuple (`fluid-stage-tuple`); a plain `stage[N]` or a
+  `fluid mut` inside a `fluid` body (`fluid-plain-stage`,
+  `fluid-mut-in-fluid`), and a direct `pipe` call inside a `fluid` body
+  (`fluid-pipe-call`). `fluid` lambdas themselves lower (3f-fluid E), as
+  does `fluid stage[N]` inside a fluid body (3f-fluid F), and
+  `try { … } else { … }` is valid only inside one (`try-outside-fluid`).
+  Bind every fluid call result with `fluid` (`fluid r = f(x)`, one name per
+  output for several outputs: `fluid (o1, o2) = f(x)`); `const r = f(x)` or an
+  inline call is `fluid-call-unbound`.
 * The verification **temporal library** — `past(x, n)`, `rose(x [, w])`,
   `fell`, `stable`, `changed`, `eventually(x, w)`, `always(x, w)`. Cycle
   arguments are **positional** (there is no `f[N](x)` bracket form in this

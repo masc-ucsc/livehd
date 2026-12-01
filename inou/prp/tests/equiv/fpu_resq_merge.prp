@@ -1,0 +1,22 @@
+/*
+:name: fpu_resq_merge
+:type: equiv
+*/
+// Owner ruling R-A (2026-11-29), cross-checked against hand-written fluid RTL:
+// the result queue of the MASC FPU (mascrtl code/fpu/rtl/fp_result_queue.v), a
+// priority merge of four unit results into one fflop stage (`s_res_q`). Each
+// arm TESTS an input's valid (`if add.[valid]`); the test is an observation,
+// never a consumption, so an input's retry never depends on its own valid
+// (decision Q9): mult_retry = add_valid || res_retry. The hand-written RTL has
+// res_retry_mult = res_retry | (add_ready & mult_ready), the same whenever
+// mult is valid (the golden keeps the Q9 form; see fpu_resq_merge.v). The
+// stage register is a fluid stage: no hand-written stage module.
+fluid merge4(add:U8, mult:U8, sqrt:U8, div:U8) -> (x:U8) {
+  if add.[valid] { x = add } elif mult.[valid] { x = mult } elif sqrt.[valid] { x = sqrt } elif div.[valid] { x = div }
+}
+
+pub fluid fpu_resq_merge(add:U8, mult:U8, sqrt:U8, div:U8) -> (ex:U8) {
+  fluid m = merge4(add, mult, sqrt, div)
+  fluid stage[1] q = m          // s_res_q
+  ex = q
+}

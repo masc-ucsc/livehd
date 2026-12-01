@@ -1,0 +1,20 @@
+/*
+:name: invalid_internal_output_never_valid
+:type: error
+:tolg: 1
+:error: invalid read: the output .data. is never valid
+:help: validcheck=false
+*/
+// 3f-fluid finish round review, then VP: an output of an instantiated unit is a
+// run-time commit point only at the top (its valid crosses the call port to the
+// consumer), but an output that is invalid whenever it is presented stays the
+// compile error in every context.
+mod entry(x:U8) -> (data:U8@[0]) {
+  mut v:U8 = nil
+  data = v                      // locate_error_here
+}
+
+pub mod invalid_internal_output_never_valid(x:U8) -> (o:U8@[0]) {
+  const e = entry(x)
+  o = e.data
+}

@@ -78,11 +78,13 @@ MODULES=(
   Projection/HardwareMemWriteAdmit
   Projection/ResidualIO
   Projection/Proto/PartialEvaluatorFast
+  Projection/RewriteTotal
   Projection/Proto/InterpreterVariant
   Projection/Proto/VariantTransport
   Projection/Proto/RewriteTotal
   Projection/Proto/VariantAdequacy
   Projection/Proto/VariantExec
+  Projection/RunnerSupport
   Projection/Proto/RunnerSupport
 )
 

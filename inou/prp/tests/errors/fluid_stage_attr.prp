@@ -1,0 +1,12 @@
+/*
+:name: fluid_stage_attr
+:type: error
+:error: .bogus_attr. is not an attribute of a .fluid stage.
+:help: drop the attribute
+*/
+// 3f-fluid F: a fluid stage passes only clock_pin, reset_pin, clear_pin and
+// async to its fluid flops; any other attribute is an error, not dropped.
+pub fluid fluid_stage_attr(a:U8) -> (r:U8) {
+  fluid stage[1] t:U8:[bogus_attr=3] = a  // locate_error_here
+  r = t
+}

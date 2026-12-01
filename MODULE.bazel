@@ -27,7 +27,7 @@ bazel_dep(name = "apple_support", version = "2.12.0", repo_name = "build_bazel_a
 # LLVM 23's Bazel overlay uses @llvm//platforms/config libc settings.
 bazel_dep(name = "llvm", version = "0.8.27")
 bazel_dep(name = "zlib-ng", version = "2.3.3.bcr.2", repo_name = "llvm_zlib")
-bazel_dep(name = "zstd", version = "1.5.7.bcr.3", repo_name = "llvm_zstd")
+bazel_dep(name = "zstd", version = "1.6.0", repo_name = "llvm_zstd")
 
 # LLVM is linked into lhd for the default direct simulator backend. LLVM's
 # official source archive carries its Bazel overlay under utils/bazel; expose
@@ -44,6 +44,7 @@ http_archive(
         "//packages:llvm23-scheduler-dead-defs.patch",
         "//packages:llvm23-bt-narrow-count.patch",
         "//packages:llvm23-known-bits-shifts.patch",
+        "//packages:llvm23-odd-count-xor.patch",
     ],
     sha256 = "819ecf7351f1a66f76b2d701d8942faaf5faeb324cb90c9d5b090de142434bb2",
     strip_prefix = "llvm-project-23.1.4.src",
@@ -230,9 +231,9 @@ http_archive(
 http_archive(
     name = "prpparse",
     build_file = "//packages:prpparse.BUILD",
-    integrity = "sha256-m+9iLe3HanfzQoLIk1Ja92ro5ZyMrtfb8vBwxCOM3CI=",
-    strip_prefix = "tree-sitter-pyrope-26f5df978d9139257ea84a3c8df67d2d80c8a34d/prpparse",
-    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/26f5df978d9139257ea84a3c8df67d2d80c8a34d.zip"],
+    integrity = "sha256-RzqUN0OTVB8f8HtK0TeBZJNQADGXnNRQv39359ODYc4=",
+    strip_prefix = "tree-sitter-pyrope-d24e832a838c0e6b8d606771ea296ef22fd59884/prpparse",
+    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/d24e832a838c0e6b8d606771ea296ef22fd59884.zip"],
 )
 
 # Local co-development swap (replace the archive above):
@@ -272,9 +273,9 @@ http_archive(
 http_archive(
     name = "tree_sitter_pyrope",
     build_file = "//packages:prpfmt.BUILD",
-    integrity = "sha256-m+9iLe3HanfzQoLIk1Ja92ro5ZyMrtfb8vBwxCOM3CI=",
-    strip_prefix = "tree-sitter-pyrope-26f5df978d9139257ea84a3c8df67d2d80c8a34d",
-    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/26f5df978d9139257ea84a3c8df67d2d80c8a34d.zip"],
+    integrity = "sha256-RzqUN0OTVB8f8HtK0TeBZJNQADGXnNRQv39359ODYc4=",
+    strip_prefix = "tree-sitter-pyrope-d24e832a838c0e6b8d606771ea296ef22fd59884",
+    urls = ["https://github.com/masc-ucsc/tree-sitter-pyrope/archive/d24e832a838c0e6b8d606771ea296ef22fd59884.zip"],
 )
 
 # Local co-development swap (replace the archive above):

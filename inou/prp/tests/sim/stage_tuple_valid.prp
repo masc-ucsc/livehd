@@ -1,0 +1,42 @@
+/*
+:name: stage_tuple_valid
+:type: simulation
+*/
+// 3f-fluid B (R1, Q7): a staged tuple is one token. Its `.[valid]` is the
+// token valid at the stage's cycle (start one cycle ago), shared by its fields,
+// exactly like a scalar stage value's. (No reset: the valid flops start at 0.)
+pub mod stage_tuple_valid(start:Bool, a:U8, b:U8) -> (v:Bool@[1], w:Bool@[1], o:U8@[1]) {
+  v = false
+  w = false
+  o = 0
+  if start {
+    stage[1] s = (x=a, y=b)
+    stage[1] t = a
+    v = s.[valid]
+    w = t.[valid]
+    o = s.x + s.y
+  }
+}
+
+test stage_tuple_valid.tuple_token {
+  mut d = stage_tuple_valid
+  mut s1 = false
+  mut a1:U8 = 0
+  mut b1:U8 = 0
+  tick 10 {
+    const start = clock == 2 or clock == 5 or clock == 6
+    const a:U8  = 3 + clock
+    const b:U8  = 7
+    d.start = start
+    d.a     = a
+    d.b     = b
+    s1 = start
+    a1 = a
+    b1 = b
+    step
+    assert(d.v == s1, "a staged tuple carries its token valid")
+    assert(d.w == s1, "the same valid as a scalar stage value")
+    const want:U8 = if s1 { a1 + b1 } else { 0 }
+    assert(d.o == want, "the fields land with it")
+  }
+}

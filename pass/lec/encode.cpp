@@ -5992,6 +5992,34 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     out.outputs[d.name] = ov;
   }
 
+  // Valid-qualified outputs (formal.lec.valid_outputs): the payload reads as 0
+  // while its valid is clear, on every side, so only valid cycles compare it.
+  // The valid output keeps its own exact compare point. An unknown (X) valid
+  // bit leaves the payload's own X plane in force (never widened), so the
+  // qualification can only drop a compare where the valid is KNOWN low.
+  if (valid_outputs_ != nullptr && sub_depth_ == 0) {
+    for (const auto& [payload, valid] : *valid_outputs_) {
+      auto pit = out.outputs.find(payload);
+      auto vit = out.outputs.find(valid);
+      if (pit == out.outputs.end() || vit == out.outputs.end() || payload == valid) {
+        continue;
+      }
+      const Val& vv = vit->second;
+      Term       on = tm_.mkTerm(Kind::DISTINCT, {vv.term, bv_const(tm_, vv.width, 0)});
+      if (!vv.x_mask.isNull()) {
+        // valid may be X: qualify only where it is known low.
+        Term known_low
+            = tm_.mkTerm(Kind::EQUAL, {tm_.mkTerm(Kind::BITVECTOR_OR, {vv.term, vv.x_mask}), bv_const(tm_, vv.width, 0)});
+        on = tm_.mkTerm(Kind::NOT, {known_low});
+      }
+      Val& pv = pit->second;
+      pv.term = tm_.mkTerm(Kind::ITE, {on, pv.term, bv_const(tm_, pv.width, 0)});
+      if (!pv.x_mask.isNull()) {
+        pv.x_mask = tm_.mkTerm(Kind::ITE, {on, pv.x_mask, bv_const(tm_, pv.width, 0)});
+      }
+    }
+  }
+
   return out;
 }
 

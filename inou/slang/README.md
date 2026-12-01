@@ -84,6 +84,31 @@ Two limitations of that header are real and currently unchecked:
   sees what the module drives (the external value of a genuinely bidirectional pad is not
   modeled). A Lattice `TRELLIS_IO` (`assign B = T ? 1'bz : I; assign O = B;`) becomes an
   output `B` carrying `I`, and the bus it drives is an output of the parent.
+- **A complete `case`/`casez`/`casex` without `default`.** When the constant items cover
+  every 2-state selector value the missing default is unreachable, so an `always @(*)` that
+  assigns in every arm is combinational (the arms get a don't-care else), not a latch.
+  Coverage is a cube-cover (tautology) check over the items, any selector width: a plain
+  `case` item is a point, `casez` z bits and `casex` x/z bits are wildcards, a `casez` item
+  with an x bit covers nothing, a plain item with x/z bits keeps the case incomplete
+  (`case_is_exhaustive`, shared by the latch analysis). The mascrtl FPU's leading-one
+  encoders (`fp_lead0.v`, 30- and 34-bit `casez`) were latches before.
+- **`const` variables.** `package p; const T K = 2'b10; endpackage` is a variable
+  to slang, not an elaboration constant, and nothing drives it inside a module. A package,
+  compilation-unit or module scope `const` variable whose integral initializer folds (literals,
+  parameters, other such constants, recursively: `const T B = {K, 2'b01};`) reads as that
+  value, both in tier-1 folds (case items such as `{2'b10, FP_ROUND_ZERO}`, function
+  arguments; `bind_const_variables` binds the ones a module reads as EvalContext locals once
+  per module) and in structural reads. A package/unit one that does not fold (an unpacked
+  table, a constant function that reads another const, which slang's evaluator refuses) is the
+  error `package-const-not-folded`. Before, every read was `?`: a silent miscompile that LEC
+  of the Verilog against Pyrope regenerated from it cannot see (both come through the reader);
+  `tests/const_var_casez_oracle.sh` checks known outputs with `lhd sim` instead.
+- **`casez`/`casex` items.** An item with x bits (casez) never matches: its arm condition is
+  a Bool false and `casez-x-item` warns. An item whose wildcard bits are not a constant
+  expression (`{1'b?, sig}`) is the error `casez-nonconst-wildcard` (a plain `==` would
+  compare against `?`).
+- **Wildcard case items wider than 64 bits** lower like narrow ones (a masked compare with
+  wide literals); they used to be refused as `wide-wildcard-case`.
 
 ## Passing raw slang driver args (`-- ...`)
 

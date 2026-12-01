@@ -1,6 +1,7 @@
 //  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
 #pragma once
+#include <cstdint>
 #include <deque>
 #include <functional>
 #include <map>
@@ -23,6 +24,7 @@
 #include "lnast_ntype.hpp"
 #include "prp_ast_facade.hpp"
 #include "prp_string.hpp"
+#include "prp_type_alias.hpp"
 
 namespace prpparse {
 class Parser;
@@ -50,6 +52,13 @@ protected:
   std::map<std::string, std::string>       import_bindings_;
   [[nodiscard]] std::string                canonical_import_unit(std::string_view spelling) const;
   std::string                              prp_file;
+  // 3f-fluid A: does the source read a valid (`.[valid]` spelled, or any fluid
+  // handshake)? -1 = not scanned yet; computed once per file, reset with prp_file.
+  int                                      reads_valid_text_ = -1;
+  [[nodiscard]] bool                       reads_valid_text();
+  // Owner ruling R-C (2026-11-29): a `reg` with no initializer (reg-needs-init).
+  [[nodiscard]] static std::string         reg_raw_spelling(std::string_view decl);
+  [[noreturn]] void                        report_reg_needs_init(TSNode at, TSNode decl);
   std::string                              src_filename;  // source path, for diagnostic spans
   std::string                              src_relpath;   // workspace-relative form for SourceId minting
   // Own the buffer + parser so the arena-allocated Ast (and the source bytes the
@@ -365,7 +374,8 @@ protected:
   // a slice holds pointers to the entries while it adds more.
   absl::node_hash_map<Lnast_nid, Prp_stmt_rw> capture_rw_;
 
-  void push_streamed_destination(std::string_view name, std::string_view kind, bool timecheck_off, std::string_view lg_name);
+  void push_streamed_destination(std::string_view name, std::string_view kind, bool timecheck_off, bool validcheck_off,
+                                 std::string_view lg_name, bool fluid = false, bool fluidcheck_off = false);
   std::shared_ptr<Lnast> pop_streamed_destination();
   void                   finalize_current_lnast();
   // True iff `rs.name` is visible at the recorded site (see Read_site).
@@ -590,6 +600,24 @@ protected:
   void     process_test_statement(TSNode n);
   unsigned simulation_test_depth_ = 0;
   void     process_spawn_statement(TSNode n);
+  // 3f-fluid subtask K: clean `unsupported` rejects for parsed-but-unlowered
+  // syntax (`try`, `fluid` lambdas and declarations; `Clear` lowers since D).
+  void     process_try_statement(TSNode n);
+  void     reject_fluid(TSNode anchor, bool lambda) const;
+  void     reject_fluid_decl(TSNode decl) const;
+  bool     lower_valid_write(TSNode lv, const Lnast_node& value);
+  void     reject_unlowered_type_words(const prpparse::Ast* root) const;
+  // 3f-fluid E (prp2lnast_fluid.cpp): desugar every `fluid` lambda of a
+  // construct into an ordinary body plus the handshake attributes, and drop the
+  // `fluid` prefix of a fluid binding in the other bodies.
+  friend class Fluid_desugar;
+  bool     fluid_signature_ = false;  // the lambda whose signature lowers is a `fluid`
+  void     desugar_fluid(prpparse::Ast* root);
+  // r2 (fpu pyrope2): the declared output types of the non-generic fluid
+  // lambdas lowered so far in this file (name -> (output, `:T`) in port
+  // order), filled construct by construct by desugar_fluid.
+  using Fluid_out_types = absl::flat_hash_map<std::string, std::vector<std::pair<std::string, std::string>>>;
+  Fluid_out_types fluid_out_types_;
   void     process_impl_statement(TSNode n);
 
   // Expressions: returns an Lnast_node (ref or const) naming the result
@@ -720,6 +748,13 @@ protected:
   // stage[A..<B] -> ascending literal range; bare `stage` / `stage[]` ->
   // ("nil","nil") (toolchain picks). Anything else is a compile error.
   std::pair<std::string, std::string> parse_stage_slot(TSNode storage_node);
+  // `stage[latency - 1]`: a stage count written as a compile-time expression
+  // this front end cannot fold (over a generic) is lowered to statements AT
+  // THE CURRENT STATEMENT POSITION (before the declaration's cluster head, as
+  // prelower_type_bounds) and parse_stage_slot returns the resulting ref,
+  // which the runner folds once the generics are bound.
+  void                                prelower_stage_count(TSNode storage_node);
+  absl::flat_hash_map<uint32_t, Lnast_node> prelowered_stage_counts_;
 
   // Emit `timecheck(ref name, const N, const N)` recording an
   // `x@[N]` cycle check (flop-free, inert — consumed by the future pipe/mod
@@ -733,6 +768,19 @@ protected:
   // (A,B-1); bare pipe -> (1,0) (max 0 = unconstrained). pipe[0], zero-min
   // ranges, descending ranges and non-literal depths are compile errors.
   std::pair<int64_t, int64_t> parse_pipe_depth(TSNode pipe_lambda_node);
+  // 3f-fluid P: `pipe[N]` whose N is one name that is not a visible constant
+  // returns kPipeDepthDeferred and leaves the name here; once the lambda's
+  // generics are known, a generic N rides LNAST as `stages(ref N, ref N)`
+  // and is folded when the template is specialized (any other name is
+  // invalid-pipe-depth).
+  static constexpr int64_t    kPipeDepthDeferred = -2;
+  std::string                 pipe_depth_name_;
+  TSNode                      pipe_depth_node_{};
+  // A stage-count text of parse_stage_slot that names a generic (not a
+  // number, not "nil"): its stages child is a ref the specialization folds.
+  [[nodiscard]] static bool   stage_count_is_name(std::string_view txt) {
+    return !txt.empty() && txt != "nil" && !(txt.front() >= '0' && txt.front() <= '9') && txt.front() != '-';
+  }
 
   // 2f-type_bound — max/min for an integer type bound this front end cannot
   // fold to a constant, most importantly a GENERIC width:
@@ -1066,6 +1114,80 @@ protected:
   // tuple rvalues that an `enum(...)` spread might reference.
   prpparse::Ast_arena                      retained_arena_;
 
+  // ── Parametric type aliases (see prp_type_alias.hpp) ─────────────────────────
+  // `type Req<W=32> = (…)` registers a template (nothing is lowered for it); each
+  // application `Req<16>` / `pkg.Req<W>` / bare `Req` is replaced, before its
+  // construct is lowered, by the alias body with the generics substituted. The
+  // expanded text is parsed in a padded SYNTHETIC segment of the virtual source
+  // space: its bytes sit past the end of `prp_file`, in a range of their own, so
+  // byte-keyed maps never collide and get_text() can read them. A diagnostic
+  // inside one is reported at the application that produced it.
+  struct Synth_segment {
+    uint32_t                                 base = 0;
+    uint32_t                                 end  = 0;
+    uint32_t                                 use_start = 0;
+    uint32_t                                 use_end   = 0;
+    std::unique_ptr<prpparse::Source_buffer> buf;
+    std::unique_ptr<prpparse::Parser>        parser;
+    prpparse::Ast*                           root = nullptr;
+  };
+  std::deque<Synth_segment>                                              synth_segments_;
+  absl::flat_hash_map<std::string, size_t>                               synth_memo_;
+  uint32_t                                                               next_synth_base_ = 0;
+  std::map<std::string, prp_type_alias::Template>                        type_templates_;        // this file: file scope + live local ones
+  // Names of the local `type T<..>` templates, innermost last: each is dropped when the
+  // body that declares it ends (Pyrope has no shadowing, so nothing is restored).
+  std::vector<std::string>                                               local_type_templates_;
+  void                               pop_local_templates(size_t mark);
+  std::map<std::string, std::string>                                     ast_import_bindings_;   // `const x = import("u")` inside the construct
+  struct Resolved_import {
+    std::string path;                       // empty: not found
+    size_t      candidate_size{0};          // the candidate spelling that resolved
+  };
+  mutable std::map<std::string, Resolved_import> import_path_cache_;  // by import spelling
+  mutable std::map<std::string, std::shared_ptr<prp_type_alias::Unit_templates>> unit_templates_cache_;  // by resolved source path
+  int                                                                    type_alias_depth_ = 0;
+  // The expansions applied inside the construct being lowered. A streamed lambda's
+  // wrapper marker carries only a fingerprint of its SOURCE text, so the expansion
+  // text joins it: an exporter edit that changes what an application expands to
+  // must change the importer's semantic hash too (the compile cache keys on it).
+  std::string                                                            construct_expansions_;
+
+  [[nodiscard]] const Synth_segment* synth_segment_of(uint32_t byte) const;
+  [[nodiscard]] std::string_view     source_bytes(uint32_t start, uint32_t end) const;
+  void                               register_type_template(const prpparse::Ast* statement, bool file_scope);
+  void                               expand_type_applications(prpparse::Ast* node);
+  [[nodiscard]] prpparse::Ast*       expand_type_application(prpparse::Ast* use, std::string_view name_text,
+                                                             const std::vector<prp_type_alias::Arg>& args, std::string* expanded_text = nullptr);
+  // Parse expanded text (a type, or a whole statement) in a synthetic segment and
+  // return a fresh copy of the root node.
+  [[nodiscard]] prpparse::Ast*       parse_synth(const std::string& text, const prpparse::Ast* use, bool as_statement);
+  [[nodiscard]] prpparse::Ast*       parse_synth_type(const std::string& text, const prpparse::Ast* use) { return parse_synth(text, use, false); }
+  // A type alias application in a call-site generic argument (`f<T=Req<W>>(…)`)
+  // that expands to a tuple type: a generic argument takes a type NAME, so the
+  // expansion becomes a hidden local `type __tya_N = …` declared right before the
+  // statement that holds the call, and the argument names it.
+  struct Hoist {
+    prpparse::Ast* list   = nullptr;  // the statement list that gets the alias (null: the top-level construct itself)
+    prpparse::Ast* before = nullptr;  // the statement the alias precedes
+    prpparse::Ast* stmt   = nullptr;
+  };
+  std::vector<Hoist>                 pending_hoists_;
+  std::vector<prpparse::Ast*>        top_prelude_;  // hoisted aliases of the top-level construct, lowered before it
+  absl::flat_hash_set<std::string>   fluid_stage_lambdas_;  // 3f-fluid FM: the `___fstage_…` lambdas generated so far
+  int                                hoisted_alias_counter_ = 0;
+  [[nodiscard]] prpparse::Ast*       hoist_type_alias(prpparse::Ast* node, const prpparse::Ast* use, const std::string& expanded_text);
+  void                               note_import_binding(const prpparse::Ast* assignment);
+  struct Template_ref {
+    const prp_type_alias::Template*                 tmpl = nullptr;
+    std::string                                     qualifier;
+    const std::set<std::string>*                    unit_names = nullptr;
+    std::shared_ptr<prp_type_alias::Unit_templates> keep;
+    std::string                                     unit;  // the declaring unit's name, for messages
+  };
+  [[nodiscard]] std::optional<Template_ref> find_type_template(std::string_view name_text) const;
+  [[nodiscard]] std::optional<std::string>  import_raw_of(std::string_view binding) const;
+
   // Functions (comb/mod/pipe) declared with a `ref` parameter (e.g. `ref self`).
   // Such a call mutates the caller, so using its RESULT in a right-hand-side
   // expression (`mut a3 = a1.set_x(...)`) is illegal — only the in-place
@@ -1208,6 +1330,20 @@ public:
             std::map<std::string, std::string> import_bindings = {});
 
   ~Prp2lnast();
+
+  // `lhd sim --set sim.fluid.jitter=P` (3f-fluid subtask I): every fluid stage
+  // lowered to an fflop.v mod (`___fflop_*`, the default lowering) gets a
+  // simulation-only random hold: with probability P% a cycle the flop withholds
+  // its token (qValid low to the consumer, resend inside), a legal extra
+  // latency. 0 (the default) generates the exact fflop.v mod. Set once per
+  // process before any conversion (lhd sim does, and keys its compile cache on
+  // it); never set by synthesis, lec or compile.
+  struct Sim_fluid_jitter {
+    uint32_t percent = 0;  // 0..99
+    uint64_t seed    = 0;  // lhd.seed: one seed per run, each mod salts it with its own name
+  };
+  static void                    set_sim_fluid_jitter(Sim_fluid_jitter j);
+  [[nodiscard]] static Sim_fluid_jitter sim_fluid_jitter();
 
   std::shared_ptr<Lnast> get_lnast() { return std::move(lnast); }
   void                   dump_tree_sitter() const;

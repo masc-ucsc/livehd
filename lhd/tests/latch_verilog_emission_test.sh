@@ -78,7 +78,7 @@ echo "ok: yosys-importer latch round-trip LEC-proves against its source"
 # path, where a double negation would otherwise hide.
 cat > "$W/high.prp" <<'EOF'
 pub mod high(en:Bool, d:U8) -> (q:U8@[0]) {
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   if en {
     l = d
   }
@@ -88,7 +88,7 @@ EOF
 
 cat > "$W/low.prp" <<'EOF'
 pub mod low(g:Bool, d:U8) -> (q:U8@[0]) {
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   if !g {
     l = d
   }
@@ -143,7 +143,7 @@ done
 # accidental), and cprop removes the state cell after folding the enable.
 cat > "$W/transparent.prp" <<'EOF'
 pub mod transparent(sel:Bool, d:U8) -> (q:U8@[0]) {
-  reg l:U8:[latch=true]
+  reg l:U8:[latch=true, reset_pin=false] = 0sb?
   l = if sel { d } else { 0 }
   q = l
 }

@@ -1,0 +1,52 @@
+/*
+:name: fluid_join_exclusive
+:type: warning
+:stage: lgraph
+:warning: never valid together
+:help: read them in a merge
+:count: 1
+*/
+// fpu pyrope2 r8: a stage that reads two exclusive outputs of one fluid
+// switch (written in different arms, never valid together) is a join that
+// never fires: a silent deadlock. Only `top` is warned (:count: 1). Not
+// warned: a merge (an elif chain, or separate `if x.[valid]` reads, each
+// waits only for its own token), and a join where one side goes through a
+// relay that holds a token (a one-input fluid unit with a fluid stage): the
+// held token meets a later token of the other output, so that join fires
+// (sim/fluid_join_relay.prp runs it).
+fluid disp(i:U8) -> (a:U8, b:U8) {
+  if i#[0] == 1 { a = i } else { b = i }
+}
+
+fluid fbuf(i:U8) -> (o:U8) {
+  fluid stage[1] t:U8 = i
+  o = t
+}
+
+fluid merged(i:U8) -> (o:U8) {
+  fluid (a=a, b=b) = disp(i=i)
+  if a.[valid] { o = a } elif b.[valid] { o = b }
+}
+
+fluid merged2(i:U8) -> (o:U8) {
+  fluid (a=a, b=b) = disp(i=i)
+  if a.[valid] { o = a }
+  if b.[valid] { o = b }
+}
+
+fluid relayed(i:U8) -> (o:U8) {
+  fluid (a=a, b=b) = disp(i=i)
+  fluid (q=o) = fbuf(i=b)
+  wrap o = a + q
+}
+
+pub fluid top(i:U8, j:U8, k:U8, l:U8) -> (o:U8, m:U8, n:U8, r:U8) {
+  fluid (a=a, b=b) = disp(i=i)
+  wrap o = a + b    // locate_warning_here
+  fluid (x=o) = merged(i=j)
+  m = x
+  fluid (y=o) = merged2(i=k)
+  n = y
+  fluid (z=o) = relayed(i=l)
+  r = z
+}

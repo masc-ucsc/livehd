@@ -1,0 +1,12 @@
+/*
+:name: concat_ifexpr_width
+:type: error
+:error: is declared 32 bits but the concat assigned to it is 16 bits
+*/
+// A concat reaching a typed destination through an if-expression arm still
+// states the destination's layout: its width must match the declared one
+// exactly (tests/sim/concat_ifexpr_typed_const is the legal spelling).
+pub mod concat_ifexpr_width(a:U8, b:Bool) -> (p:U32@[0]) {
+  const x:U32 = if b { (a, a)#[..] } else { 0 }
+  p = x
+}

@@ -1,0 +1,17 @@
+/*
+:name: fpu_add_pipe
+:type: equiv
+*/
+// Owner ruling R-A (2026-11-29), cross-checked against hand-written fluid RTL:
+// the straight pipeline of the MASC FPU adder (mascrtl code/fpu/rtl/fp_add64.v:
+// add_p_s, add_p1_s and add_p2_s, three retry stages with the phase logic
+// between them). Each stage is a fluid stage, so no stage module is written by
+// hand; the handshake between them is the plain fflop chain (dinValid = the
+// previous qValid, the previous qRetry = dinRetry). Operands packed in one
+// token (fp_add64 takes all its fields under one enable_add).
+pub fluid fpu_add_pipe(a:U16) -> (r:U10) {
+  fluid stage[1] p1:U16 = a                        // add_p_s: the operands
+  fluid stage[1] p2:U9  = p1#[0..<8] + p1#[8..<16] // add_p1_s, after the phase 1 logic
+  fluid stage[1] p3:U10 = p2 + 1                   // add_p2_s, after the phase 2 logic
+  r = p3
+}
