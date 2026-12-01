@@ -469,6 +469,11 @@ protected:
   // construction, which is what makes `concat(concat(a,b), c)` legal.
   absl::flat_hash_map<std::string, uint32_t> concat_result_bits_;
   absl::flat_hash_set<Lnast_nid>             concat_checked_;  // report each concat once, not per runner iteration
+  // `stage[N]` counts folded in place inside an unrolled loop body: the
+  // original name, so the next iteration's re-walk folds its own value (the
+  // loop index of `for s in 2..=4 { stage[s] … }`) instead of reading the
+  // first iteration's constant.
+  absl::flat_hash_map<Lnast_nid, std::string> stage_count_refs_;
   absl::flat_hash_set<Lnast_nid>             bitsel_checked_;  // report each `#[..]` once, not per runner iteration
   absl::flat_hash_set<Lnast_nid>             concat_dest_checked_;
 
@@ -788,6 +793,7 @@ protected:
     uPass_detuple_registry::Layout fields;
     bool                           init_nil{false};  // `reg t:T = nil`: an empty tuple register (3f-fluid A)
     bool                           mut_nil{false};   // `mut t:T = nil`: every field starts invalid (3f-fluid A)
+    std::optional<std::pair<std::string, std::string>> stages;  // `stage[N] t:T = …`: (min, max) for every leaf
   };
   struct Detuple_split {
     uPass_detuple_registry::Layout fields;
@@ -886,8 +892,12 @@ protected:
   bool detuple_bind_unnamed_values(std::string_view var, std::string_view type_name, const Detuple_tuple_value& value,
                                    const uPass_detuple_registry::Layout& fields, std::vector<std::optional<Lnast_node>>& out);
   std::optional<uPass_detuple_registry::Scalar_type> detuple_scalar_type(std::string_view name) const;
+  // `stages` (min, max): the declaration is a `stage[N]` register; every
+  // leaf keeps the stage count (a typed tuple stage splits into one stage
+  // register per field, each timed like a scalar `stage[N]`).
   void detuple_emit_declare(std::string_view name, const uPass_detuple_registry::Scalar_type& type, std::string_view mode,
-                            const Lnast_node* init = nullptr, const Lnast_node* dimension = nullptr);
+                            const Lnast_node* init = nullptr, const Lnast_node* dimension = nullptr,
+                            const std::pair<std::string, std::string>* stages = nullptr);
   void detuple_emit_store(std::string_view name, const std::vector<Lnast_node>& operands);
   bool detuple_validate_scalar_store(std::string_view name, const uPass_detuple_registry::Scalar_type& type,
                                      const Lnast_node& value);

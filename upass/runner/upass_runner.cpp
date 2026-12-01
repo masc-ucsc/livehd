@@ -1980,9 +1980,17 @@ uint32_t uPass_runner::concat_lane_declared_bits(std::string_view lane_name, std
 // empty for a pure COMPILER TEMP (`___3`, `%4`), which has no user identity at
 // all -- the "a concat's destination must be declared" rule is a statement
 // about SOURCE, so it cannot be asked of a temp the compiler minted itself.
+static std::string_view ssa_version_base(std::string_view name);
+
 std::string_view uPass_runner::concat_logical_name(std::string_view name) {
   if (const auto p = name.find("___ssa_"); p != std::string_view::npos) {
     name = name.substr(0, p);
+  }
+  // A version upass.ssa DEMOTED when the body was re-SSA'd (`x__w1`, a
+  // generic lambda's `mut x:T = 0` rewritten by an if-expression): the type
+  // was declared on `x`.
+  if (const auto base = ssa_version_base(name); !base.empty()) {
+    name = base;
   }
   if (name.empty() || name.starts_with("___") || name.front() == '%') {
     return {};
@@ -19880,7 +19888,8 @@ void uPass_detuple_registry::Scalar_type::emit(Lnast& ln, Lnast_nid parent) cons
 }
 
 void uPass_runner::detuple_emit_declare(std::string_view name, const uPass_detuple_registry::Scalar_type& type,
-                                        std::string_view mode, const Lnast_node* init, const Lnast_node* dimension) {
+                                        std::string_view mode, const Lnast_node* init, const Lnast_node* dimension,
+                                        const std::pair<std::string, std::string>* stages) {
   if (!scratch_forest_) {
     scratch_forest_ = hhds::Forest::create();
   }
@@ -19901,6 +19910,11 @@ void uPass_runner::detuple_emit_declare(std::string_view name, const uPass_detup
   ln->add_child(root, Lnast_node::create_const(mode));
   if (init != nullptr && !init->is_invalid()) {
     ln->add_child(root, *init);
+  }
+  if (stages != nullptr) {
+    const auto st = ln->add_child(root, Lnast_ntype::create_stages());
+    ln->add_child(st, Lnast_node::create_const(stages->first));
+    ln->add_child(st, Lnast_node::create_const(stages->second));
   }
   flush_deferred_emits();
   lm->push_source(ln, "", 0);
@@ -20045,6 +20059,29 @@ bool uPass_runner::try_detuple_declare() {
   }
   const std::string var{detuple_text(name)};
   const std::string mode_text{detuple_text(mode)};
+  // `stage[N] t:T = v`: the trailing stages node (after the optional
+  // initializer) rides to every leaf declare, so each field is a stage
+  // register timed like a scalar `stage[N]` (it used to become a plain reg:
+  // cycle-0 state for the time checker and the token valids).
+  std::optional<std::pair<std::string, std::string>> stages;
+  {
+    bool first = true;
+    for (auto c = init; !c.is_invalid(); c = ln->get_sibling_next(c), first = false) {
+      if (!Lnast_ntype::is_stages(ln->get_type(c))) {
+        continue;
+      }
+      const auto mn = ln->get_first_child(c);
+      if (!mn.is_invalid()) {
+        const auto mx = ln->get_sibling_next(mn);
+        stages.emplace(std::string(ln->get_name(mn)), std::string(ln->get_name(mx.is_invalid() ? mn : mx)));
+      }
+      if (first) {
+        init = Lnast_nid{};  // no initializer: the stages node sat in its slot
+      }
+      break;
+    }
+  }
+  const auto* stages_ptr = stages ? &*stages : nullptr;
 
   // r4 (fpu pyrope2): `type Q = P` / `type Q = pkg.P` names the layout of P:
   // publish it under Q too, so `reg r:Q`, `fluid stage[1] t:Q` and a
@@ -20146,7 +20183,8 @@ bool uPass_runner::try_detuple_declare() {
                                field.type,
                                mode_text,
                                field_init ? &*field_init : nullptr,
-                               is_array ? &split.dimension : nullptr);
+                               is_array ? &split.dimension : nullptr,
+                               stages_ptr);
         }
         if (nil_fill && (mode_text == "mut" || mode_text.starts_with("mut "))) {
           detuple_emit_mut_nil_valid(var, split.fields);
@@ -20195,7 +20233,7 @@ bool uPass_runner::try_detuple_declare() {
       detuple_predecl_fields_.erase(fields);
       detuple_splits_.insert_or_assign(var, split);
       for (const auto& field : split.fields) {
-        detuple_emit_declare(var + "." + field.name, field.type, mode_text);
+        detuple_emit_declare(var + "." + field.name, field.type, mode_text, nullptr, nullptr, stages_ptr);
       }
       if ((mode_text == "mut" || mode_text.starts_with("mut ")) && !init.is_invalid()) {
         detuple_emit_mut_nil_valid(var, split.fields);
@@ -20205,9 +20243,10 @@ bool uPass_runner::try_detuple_declare() {
   }
   detuple_flush_pending_decl();
   Detuple_pending_decl pending;
-  pending.nid  = node;
-  pending.name = var;
-  pending.mode = mode_text;
+  pending.nid    = node;
+  pending.name   = var;
+  pending.mode   = mode_text;
+  pending.stages = stages;
   if (!init.is_invalid() && Lnast_ntype::is_ref(ln->get_type(init))) {
     pending.init_ref = std::string(detuple_text(init));
   }
@@ -20775,7 +20814,9 @@ void uPass_runner::detuple_commit_pending_split(const Detuple_pending_decl& pend
     detuple_emit_declare(leaf,
                          field.type,
                          pending.mode,
-                         is_reg && init ? &*init : (is_reg && pending.init_nil ? &nil_init : nullptr));
+                         is_reg && init ? &*init : (is_reg && pending.init_nil ? &nil_init : nullptr),
+                         nullptr,
+                         pending.stages ? &*pending.stages : nullptr);
     // A mut tuple's initializer is an ordinary scalar assignment, not a
     // register reset. Running it through the shared pass dispatch creates
     // the field entry and attaches the declared type/range facts before
@@ -22598,11 +22639,15 @@ void uPass_runner::fold_stage_count_refs(const Lnast_nid& decl_nid) {
       continue;
     }
     for (auto s = ln->get_first_child(c); !s.is_invalid(); s = ln->get_sibling_next(s)) {
-      if (!Lnast_ntype::is_ref(ln->get_type(s))) {
+      std::string name;
+      if (Lnast_ntype::is_ref(ln->get_type(s))) {
+        name = std::string(ln->get_name(s));
+      } else if (const auto it = stage_count_refs_.find(s); it != stage_count_refs_.end()) {
+        name = it->second;  // folded by an earlier iteration of the enclosing unroll
+      } else {
         continue;
       }
-      const std::string name{ln->get_name(s)};
-      const auto        v = fold_frame_ref(name);
+      const auto v = fold_frame_ref(name);
       if (!v) {
         if (!(ln->is_template() && !lm->in_inline_frame()) && !symbol_table_.import_pending) {
           livehd::diag::sink().emit(livehd::diag::Diagnostic{
@@ -22630,6 +22675,9 @@ void uPass_runner::fold_stage_count_refs(const Lnast_nid& decl_nid) {
             .hint     = "use a count of at least 1, or a plain assignment for a same-cycle value",
         });
         continue;
+      }
+      if (loop_depth_ > 0) {
+        stage_count_refs_.try_emplace(s, name);
       }
       ln->set_name(s, std::to_string(v->to_just_i64()));
       ln->set_type(s, Lnast_ntype::create_const());

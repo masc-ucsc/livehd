@@ -1,0 +1,41 @@
+/*
+:name: concat_generic_ifexpr
+:type: simulation
+*/
+// In a GENERIC lambda (time-checked), a typed `mut x:U8 = 0` rewritten by an
+// if-expression is a concat lane of its declared width. The re-SSA of the
+// generic body names that version `x__w1`, and the concat width lookup only
+// stripped the `___ssa_` spelling, so the lane read as undeclared
+// ("concat lane `x__w1` has no declared bit width"). A non-generic lambda and a
+// `timecheck=false` one never hit it.
+comb packc<K=1>(a:U8, b:Bool) -> (r:U16) {
+  mut x:U8 = 0
+  x = if b { a } else { K }
+  r = (x, a)#[..]
+}
+
+mod packm<K=1>(a:U8, b:Bool) -> (m:U16@[0]) {
+  mut x:U8 = 0
+  x = if b { a } else { K }
+  m = (a, x)#[..]
+}
+
+pub mod concat_generic_ifexpr(a:U8, b:Bool) -> (c:U16@[0], m:U16@[0]) {
+  c = packc<K=7>(a, b)
+  m = packm<K=5>(a, b)
+}
+
+test concat_generic_ifexpr.values {
+  mut d = concat_generic_ifexpr
+  tick 12 {
+    const a:U8 = 0x40 + clock
+    const b = clock % 3 == 0
+    d.a = a
+    d.b = b
+    step
+    const lo:U16 = if b { a } else { 7 }
+    assert(d.c == lo + a * 256, "generic comb: x in the low byte, a in the high byte")
+    const hi:U16 = if b { a } else { 5 }
+    assert(d.m == a + hi * 256, "generic mod: a in the low byte, x in the high byte")
+  }
+}
