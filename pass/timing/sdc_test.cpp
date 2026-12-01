@@ -331,6 +331,15 @@ set_false_path -from [get_ports nothere]
   EXPECT_TRUE(listed(c.unsupported, "nothere")) << all(c.unsupported);
 }
 
+TEST(Sdc, AnUnmatchedQueryCountsOnlyForACommandWithEffect) {
+  Ports      ports;
+  // set_ideal_network is accepted without effect, so a net it names that synthesis removed loses nothing.
+  const auto ideal = ports.read("create_clock -name c -period 5 [get_ports clk]\nset_ideal_network -no_propagate [get_nets gone_rstn]\n");
+  EXPECT_TRUE(ideal.unsupported.empty()) << all(ideal.unsupported);
+  const auto cut = ports.read("create_clock -name c -period 5 [get_ports clk]\nset_false_path -from [get_ports gone_port]\n");
+  EXPECT_TRUE(listed(cut.unsupported, "gone_port")) << all(cut.unsupported);
+}
+
 TEST(Sdc, MinAndMaxOnlyDelays) {
   Ports      ports;
   const auto c = ports.read(R"(

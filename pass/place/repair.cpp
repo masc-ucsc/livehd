@@ -23,6 +23,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "attrs.hpp"
+#include "core/debug_env.hpp"
 #include "growth_budget.hpp"
 #include "handoff_rows.hpp"
 #include "node_util.hpp"
@@ -116,8 +117,17 @@ Special_pins scan_special_pins(const liberty::Cell_library& library, bool protec
       special[c.name].insert({c.reset0_pin, c.reset1_pin});
     }
   }
+  // A clock gate's enable and test inputs are data: the timer checks them like a flop's D (the "gated clock" group).
+  // Seeding protection at them froze the whole enable cone and, through the unary-branch rule below, every buffer
+  // hanging off it: Sky130 NVDLA a kept minimum-size synthesis buffers (clkbuf_1/buf_1, 16 loads, 200-360 fF over
+  // 0.6-1.1 mm) on its 50 worst ideal-clock paths, which neither sizing nor the buffer forest could touch.
+  // LHD_PROTECT_ICG_ENABLE=1 restores the old seeds, for A/B runs.
+  const bool protect_enable = livehd::debug::env<"LHD_PROTECT_ICG_ENABLE">() != nullptr;
   for (const auto& c : library.icgs) {
-    special[c.name] = {c.clk_pin, c.en_pin, c.test_pin};
+    special[c.name] = {c.clk_pin};
+    if (protect_enable) {
+      special[c.name].insert({c.en_pin, c.test_pin});
+    }
   }
   for (const auto& cell : library.memories) {
     for (const auto& pin : cell.pins) {
@@ -587,13 +597,57 @@ std::vector<Edit> edits(hhds::Graph& graph, const Inventory& cells, const Timing
         };
         return cost(a) < cost(b);
       });
+      // A setup-violating driver takes the smallest cell that covers its slack deficit, not the fastest one: the
+      // fastest is the largest drive (Sky130 sha3: 162 buffers went to clkbuf_16), and the growth allowance it spends
+      // is then gone before the minimum-size drivers of long nets are reached. When no cell covers the deficit, the
+      // pick is the best gain per added area among the cells that give at least half the largest gain.
+      // synth.place.resize.pick=cover (the default; user 2026-11-29): Sky130 sha3 left 16 more nets unrouted, a
+      // routing problem to solve on its own.
+      const double deficit = -pin->slack.value_or(0) * timing.time_unit_ps;
+      if (options.resize_pick == "cover" && deficit > 0 && !ladder.empty()) {
+        const double now     = drive_cost(*current, load);
+        const auto   legal   = [&](const Buffer* c) { return !(c->max_capacitance_ff && load > *c->max_capacitance_ff); };
+        double       best    = 0;
+        for (const auto* c : ladder) {
+          if (legal(c)) {
+            best = std::max(best, now - candidate_cost(c));
+          }
+        }
+        const Buffer* pick = nullptr;
+        for (const auto* c : ladder) {  // smallest area that covers the deficit
+          if (legal(c) && now - candidate_cost(c) >= deficit && (!pick || std::tie(c->area, c->name) < std::tie(pick->area, pick->name))) {
+            pick = c;
+          }
+        }
+        if (!pick && best > 1e-6) {
+          double pick_ratio = -1;
+          for (const auto* c : ladder) {
+            const double gain = now - candidate_cost(c);
+            if (!legal(c) || gain < .5 * best) {
+              continue;
+            }
+            const double ratio = gain / std::max(c->area - current->area, 1e-9);
+            if (ratio > pick_ratio + 1e-12 || (std::abs(ratio - pick_ratio) <= 1e-12 && c->area < pick->area)) {
+              pick       = c;
+              pick_ratio = ratio;
+            }
+          }
+        }
+        if (pick) {
+          std::stable_partition(ladder.begin(), ladder.end(), [&](const Buffer* c) { return c == pick; });
+        }
+      }
     }
     for (const auto* c : ladder) {
       result.push_back({is_buffer ? "resize" : "gate_resize",
                         std::string(n.get_name()),
                         c->name,
                         0,
-                        drive_cost(*current, load) - candidate_cost(c)});
+                        drive_cost(*current, load) - candidate_cost(c),
+                        {},
+                        {},
+                        1,
+                        pin != nullptr ? drive_stress(*current, *pin, timing.time_unit_ps) : 0.0});
     }
     if (is_buffer) {
       // Existing excluded masters still need characterization and may be
@@ -1224,13 +1278,18 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
   if (timing.has_pins() && edit.kind != "virtual_fixed") {
     drive_cells.clear();
     std::vector<Buffer_drive> drives;
-    const auto                model = [&](const Buffer& cell) {
+    // A tree built for routability (reason "wide") also keeps the mapper's fanout per buffer: without a Liberty
+    // max_fanout a strong buffer otherwise took 198 of a port's 718 loads (sky130 sha3).
+    // A split before the global route (reason "split", synth.place.repair_electrical.split_fanout) keeps it too.
+    const size_t              fanout_cap = edit.reason == "wide" || edit.reason == "split" ? std::max<size_t>(2, edit.fanout)
+                                                                                           : std::max<size_t>(2, locations.size());
+    const auto                model      = [&](const Buffer& cell) {
       return Buffer_drive{
           cell.input_capacitance_ff.empty() ? 0 : cell.input_capacitance_ff.front(),
           cell.max_capacitance_ff.value_or(std::numeric_limits<double>::infinity()) * .9,
           wire_limit(cell, r, c) * tech.dbu,
-          cell.max_fanout ? static_cast<unsigned>(std::clamp(*cell.max_fanout, 1.0, double(std::max<size_t>(2, locations.size()))))
-                          : static_cast<unsigned>(std::max<size_t>(2, locations.size())),
+          cell.max_fanout ? static_cast<unsigned>(std::clamp(*cell.max_fanout, 1.0, double(fanout_cap)))
+                          : static_cast<unsigned>(fanout_cap),
           cell.intrinsic_ps,
           cell.resistance_ohm,
           options.growth_budget ? master_area(cell.name) : cell.area};
@@ -1293,6 +1352,9 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
             = drive.max_fanout
                   ? static_cast<unsigned>(std::clamp(*drive.max_fanout, 1.0, double(std::max<size_t>(2, locations.size()))))
                   : static_cast<unsigned>(std::max<size_t>(2, locations.size()));
+        if (edit.reason == "split") {  // a register drives no more sinks of a split net than a buffer does
+          root_model.max_fanout = std::min<unsigned>(root_model.max_fanout, static_cast<unsigned>(fanout_cap));
+        }
         root_model.max_distance_dbu = wire_limit(estimate, r, c) * tech.dbu;
       } else {
         root_model.max_cap_ff     = std::numeric_limits<double>::infinity();
@@ -1317,7 +1379,7 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
         removed_area += master_area(std::string(cell.get_subnode_io()->get_name()));
       }
       // Only a net that breaks an electrical limit plans against the electrical allowance.
-      const double extra     = edit.stress > 1 ? budget.extra() : 0.0;
+      const double extra     = edit.stress > 1 || edit.reason == "split" ? budget.extra() : 0.0;
       const auto   max_cells = static_cast<uint64_t>(std::floor(budget.baseline.charged_cells() * (1 + budget.fraction + extra) + 1e-9));
       limits.cells = max_cells + removed.size() >= now.charged_cells() ? max_cells + removed.size() - now.charged_cells() : 0;
       limits.area  = std::max(0.0,
@@ -2260,14 +2322,44 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
   for (const auto& net : result.placed.parasitics->nets) {
     const auto tree = options.virtual_buffer_trees->find(net.driver);
     if (tree == options.virtual_buffer_trees->end()) {
+      // Not a recorded tree, but wider than routing can take as one net: a buffer kept at a partition boundary or a
+      // port that fans out to hundreds of sinks (sky130 sha3: 26 such nets of 114-718 pins, 20 unrouted). Clock nets
+      // belong to the clock tree.
+      const auto route_fanout = static_cast<int64_t>(options.virtual_buffer_route_fanout);
+      if (route_fanout <= 0 || fallback == nullptr) {
+        continue;
+      }
+      const auto wide_loads = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
+      if (wide_loads <= route_fanout) {
+        continue;
+      }
+      bool clocked = false;
+      for (const auto& node : net.nodes) {
+        if (!node.pin.empty()) {
+          if (const auto* pin = score.find_label(node.pin); pin && pin->clock) {
+            clocked = true;
+            break;
+          }
+        }
+      }
+      const auto colon = net.driver.rfind(':');
+      const auto owner = colon == std::string::npos ? "__port_" + net.driver : net.driver.substr(0, colon);
+      if (clocked || protected_names.contains(owner) || protected_names.contains("@port:" + net.driver)) {
+        continue;
+      }
+      ++st.unrecorded;
+      selected.push_back({"virtual", owner, fallback->name, fanout, 0, net.driver, "wide", 1});
       continue;
     }
     ++st.roots;
     const auto loads = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
-    if (loads <= static_cast<int64_t>(fanout) || !overloaded(net)) {
+    const bool wide = options.virtual_buffer_route_fanout > 0 && loads > static_cast<int64_t>(options.virtual_buffer_route_fanout);
+    const bool heavy = overloaded(net);
+    if (loads <= static_cast<int64_t>(fanout) || (!wide && !heavy)) {
       ++st.skipped;  // within the mapper's fanout (GP-time repair or a narrow tree), or electrically fine direct
       continue;
     }
+    st.wide += !heavy;
     const auto colon = net.driver.rfind(':');
     const auto owner = colon == std::string::npos ? "__port_" + net.driver : net.driver.substr(0, colon);
     if (protected_names.contains(owner) || protected_names.contains("@port:" + net.driver)) {
@@ -2281,7 +2373,7 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
       ++st.failed;
       continue;
     }
-    selected.push_back({"virtual", owner, master->name, fanout, 0, net.driver, "virtual", 1});
+    selected.push_back({"virtual", owner, master->name, fanout, 0, net.driver, heavy ? "virtual" : "wide", 1});
   }
   std::sort(selected.begin(), selected.end(), [](const Edit& a, const Edit& b) { return a.driver < b.driver; });
   if (selected.empty()) {
@@ -2395,7 +2487,7 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
   result.libraries.push_back(std::move(owner));
   refresh_repair_weights(result.placed, options, next);
   std::ofstream(directory + "/report.json") << std::format(
-      "{{\"roots\":{},\"expanded\":{},\"fixed\":{},\"buffers\":{},\"skipped\":{},\"failed\":{},\"buffer_disp_mean_um\":{:.3f},"
+      "{{\"roots\":{},\"expanded\":{},\"fixed\":{},\"buffers\":{},\"skipped\":{},\"failed\":{},\"wide\":{},\"unrecorded\":{},\"buffer_disp_mean_um\":{:.3f},"
       "\"buffer_disp_max_um\":{:.3f},\"moved_cells\":{},\"moved_mean_um\":{:.3f},\"moved_max_um\":{:.3f},\"wns_before\":{},"
       "\"wns_after\":{}}}\n",
       st.roots,
@@ -2404,6 +2496,8 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
       st.buffers,
       st.skipped,
       st.failed,
+      st.wide,
+      st.unrecorded,
       st.buffer_mean_um,
       st.buffer_max_um,
       st.moved_cells,
@@ -2858,7 +2952,9 @@ Repair_result finalize_placement(const Result& initial, const Options& requested
   // Coordinate-only legalization retains the previous GP continuation state.
   result.placed.gp_density_weight = initial.gp_density_weight;
   result.libraries.push_back(std::move(library));
-  check_placed_legality(result.placed, options);
+  if (!requested.route_handoff) {  // the router owns the sites: cells may overlap and sit off them until it has run
+    check_placed_legality(result.placed, options);
+  }
   const auto& before_rc         = initial.parasitics;
   const auto& after_rc          = result.placed.parasitics;
   const bool  same_timing_state = before_rc && after_rc && before_rc->nets == after_rc->nets && before_rc->cells == after_rc->cells
@@ -3074,14 +3170,69 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
   // proposal per driver is applied transactionally, then legalized and timed
   // once for the batch. Rejected batches are bisected; the STA budget bounds
   // evaluations, not which two instance names happen to appear first.
-  if (needs_repair() && trial_available() && score.has_pins() && scope != Repair_scope::recovery) {
-    const auto sweep = [&](bool trees) {
+  const bool split_nets  = scope == Repair_scope::forest && options.repair_split_fanout > 0;
+  const bool fanout_nets = scope == Repair_scope::forest && options.repair_fanout_limit > 0;
+  if ((needs_repair() || split_nets || fanout_nets) && trial_available() && score.has_pins() && scope != Repair_scope::recovery) {
+    // `electrical`: the design-rule pass (max transition, max capacitance, max fanout) that runs before timing repair,
+    // as OpenROAD's repair_design does. Only drivers that break a limit are touched; sizing takes the smallest drive
+    // that meets the limits and trees follow only where sizing could not; the electrical growth allowance is open
+    // whatever the setup slack; a batch is kept when it lowers the electrical excess without adding violations or
+    // costing more than 1% of the clock period of setup WNS.
+    // split: the clustered splits of wide signal nets before the final global route (trees, electrical allowance);
+    // kept when they add no electrical violation or excess and cost at most 1% of the period of setup WNS.
+    // One tree edit per signal net with more sinks than synth.place.repair_electrical.split_fanout: its drive planner
+    // keeps at most that many sinks per buffer and per root (Steiner clusters), on the smallest usable buffer.
+    // limit/cluster: synth.place.repair_electrical.split_fanout (both) or .fanout_limit and its .cluster.
+    const auto split_edits = [&](unsigned limit, unsigned cluster) {
+      std::vector<Edit> out;
+      const Buffer*     smallest = nullptr;
+      for (const auto& [name, cell] : cells) {
+        if (identity(cell) && !matches_dont_use(name, options) && (!smallest || cell.area < smallest->area)) {
+          smallest = &cell;
+        }
+      }
+      if (!smallest || !result.placed.parasitics) {
+        return out;
+      }
+      std::unordered_set<std::string> named;
+      for (auto n : result.placed.graph->body().nodes()) {
+        if (!n.get_name().empty()) {
+          named.emplace(n.get_name());
+        }
+      }
+      for (const auto& net : result.placed.parasitics->nets) {
+        const auto sinks = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
+        if (sinks <= static_cast<int64_t>(limit)) {
+          continue;
+        }
+        const auto* pin     = score.find_label(net.driver);
+        bool        clocked = pin != nullptr && pin->clock;
+        for (const auto& node : net.nodes) {
+          if (!clocked && !node.pin.empty()) {
+            const auto* p = score.find_label(node.pin);
+            clocked       = p != nullptr && p->clock;
+          }
+        }
+        const auto colon = net.driver.rfind(':');
+        const auto owner = colon == std::string::npos ? "__port_" + net.driver : net.driver.substr(0, colon);
+        if (clocked || protected_names.contains(owner) || protected_names.contains("@port:" + net.driver)
+            || (colon != std::string::npos && !named.contains(owner))) {
+          continue;
+        }
+        out.push_back({"tree", owner, smallest->name, cluster, 0, net.driver, "split", 1, 0});
+      }
+      return out;
+    };
+    // forced (with split): the fanout limit; the batch is kept whatever the setup or electrical estimate.
+    const auto sweep = [&](bool trees, bool electrical = false, bool split = false, bool forced = false) {
       if (!trial_available()) {
         return;
       }
-      const auto phase_limit = std::min(sweep_budget, attempt + 12);
+      const auto phase_limit = std::min(sweep_budget, attempt + (electrical ? 4 : 12));
       const auto candidates
-          = edits(*result.placed.graph, cells, score, protected_names, result.placed, options, tech, nullptr, true);
+          = split ? (forced ? split_edits(options.repair_fanout_limit, options.repair_fanout_cluster)
+                            : split_edits(options.repair_split_fanout, options.repair_split_fanout))
+                  : edits(*result.placed.graph, cells, score, protected_names, result.placed, options, tech, nullptr, true);
       // The electrical allowance (Growth_budget::electrical_fraction) is open only while a tree sweep carries a net
       // that breaks an electrical limit AND setup is met: it is a cleanup after timing closure. Opened while setup
       // still fails, it let electrical trees spend the room the timing repair loop needed (minimax: +65 -> -216 ps);
@@ -3099,8 +3250,10 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
           }
         }
       } electrical_scope(options.growth_budget.get(),
-                         trees && score.wns && *score.wns >= 0
-                             && std::any_of(candidates.begin(), candidates.end(), [](const Edit& e) { return e.stress > 1; }));
+                         electrical
+                             || (trees && score.wns && *score.wns >= 0
+                                 && std::any_of(candidates.begin(), candidates.end(), [](const Edit& e) { return e.stress > 1; })));
+      const auto breaks_limit = [](const Edit& e) { return e.stress > 1 || e.reason.find("max_fanout") != std::string::npos; };
 
       Node_index index;
       for (auto n : result.placed.graph->body().nodes()) {
@@ -3110,6 +3263,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
       }
       std::vector<Edit>     selected;
       std::set<std::string> selected_names;
+      std::unordered_map<std::string, std::vector<size_t>> sizing_of;  // electrical sizing: a driver's ladder entries
       for (const auto& edit : candidates) {
         const bool tree = edit.kind == "tree" || edit.kind == "rebuild";
         if (tree != trees || (!tree && edit.kind != "resize" && edit.kind != "gate_resize")) {
@@ -3122,7 +3276,54 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
           continue;
         }
         const auto key = edit.driver.empty() ? edit.node : edit.driver;
-        if (selected_names.contains(key)) {
+        if (selected_names.contains(key) || (electrical && !split && !breaks_limit(edit))) {
+          continue;
+        }
+        if (!trees && electrical) {
+          // The smallest drive whose estimated load and slew meet the limits; else the strongest of the ladder.
+          auto        node = index.at(edit.node);
+          const auto* from = combinational(node, cells);
+          const auto  pin  = score.find_label(physical_label(output(node, *from)));
+          if (pin == nullptr || !pin->load_ff) {
+            continue;
+          }
+          const auto predicted = [&](const Buffer& to) {
+            double stress = 0;
+            if (to.max_capacitance_ff && *to.max_capacitance_ff > 0) {
+              stress = std::max(stress, *pin->load_ff / *to.max_capacitance_ff);
+            }
+            if (to.max_transition_ps && *to.max_transition_ps > 0 && pin->slew && from->resistance_ohm > 0) {
+              stress = std::max(stress, *pin->slew * score.time_unit_ps * to.resistance_ohm / from->resistance_ohm / *to.max_transition_ps);
+            }
+            return stress;
+          };
+          if (sizing_of.empty()) {
+            for (size_t i = 0; i < candidates.size(); ++i) {
+              if (candidates[i].kind == "resize" || candidates[i].kind == "gate_resize") {
+                sizing_of[candidates[i].node].push_back(i);
+              }
+            }
+          }
+          const Buffer* best = nullptr;
+          for (const auto i : sizing_of[edit.node]) {
+            const auto& other = candidates[i];
+            const auto& to = cells.at(other.master);
+            if (std::abs(tech.macros.at(to.name).height - tech.macros.at(from->name).height) > 1e-6 || to.area < from->area) {
+              continue;
+            }
+            const bool meets = predicted(to) <= 1, best_meets = best && predicted(*best) <= 1;
+            if (!best || (meets && !best_meets) || (meets && best_meets && std::tie(to.area, to.name) < std::tie(best->area, best->name))
+                || (!meets && !best_meets && predicted(to) < predicted(*best))) {
+              best = &to;
+            }
+          }
+          if (best == nullptr || best->name == from->name) {
+            continue;
+          }
+          auto pick   = edit;
+          pick.master = best->name;
+          selected.push_back(pick);
+          selected_names.insert(key);
           continue;
         }
         if (!trees) {
@@ -3315,13 +3516,62 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
               w.Key("hold_wns");  // so that a refusal for hold shows how much hold slack the trial cost
               w.Double(*next.hold_wns);
             }
-            kept = retain(score, next);
+            std::vector<std::string_view> refused;
+            if (forced) {
+              if (!std::isfinite(next.delay)) {
+                refused.emplace_back("max_delay");
+              }
+            } else if (electrical) {
+              const double period = score.clock_period > 0 ? score.clock_period : 0;
+              if (split ? next.electrical_excess > score.electrical_excess + 1e-6
+                        : !(next.electrical_excess + 1e-6 < score.electrical_excess)) {
+                refused.emplace_back("electrical_excess");
+              }
+              if (next.violations > score.violations) {
+                refused.emplace_back("electrical_violations");
+              }
+              if (score.wns && (!next.wns || *next.wns < *score.wns - .01 * period - 1e-6)) {
+                refused.emplace_back("setup_wns");
+              }
+              if (!std::isfinite(next.delay)) {
+                refused.emplace_back("max_delay");
+              }
+            } else {
+              refused = retention_failures(score, next);
+            }
+            kept = refused.empty();
+            w.Key("design_rules");
+            w.Bool(electrical);
+            if (forced) {
+              w.Key("fanout_limit");
+              w.Uint64(options.repair_fanout_limit);
+            }
+            w.Key("electrical_excess");
+            w.Double(next.electrical_excess);
+            w.Key("violations");
+            w.Uint64(next.violations);
             w.Key("rejection_reasons");
             w.StartArray();
-            for (const auto reason : retention_failures(score, next)) {
+            for (const auto reason : refused) {
               w.String(reason.data(), reason.size());
             }
             w.EndArray();
+            if (livehd::debug::env<"LHD_REPAIR_TRACE">() != nullptr) {  // debug: the trial's worst path, before and after
+              w.Key("trace_path");
+              w.StartArray();
+              for (const auto& label : next.path) {
+                const auto* a = next.find_label(label);
+                const auto* b = score.find_label(label);
+                w.StartArray();
+                w.String(label.c_str());
+                w.Double(a && a->arrival ? *a->arrival * next.time_unit_ps : -1);
+                w.Double(a && a->slew ? *a->slew * next.time_unit_ps : -1);
+                w.Double(b && b->arrival ? *b->arrival * score.time_unit_ps : -1);
+                w.Double(b && b->slew ? *b->slew * score.time_unit_ps : -1);
+                w.EndArray();
+              }
+              w.EndArray();
+            }
             if (!kept && !trees) {
               const auto bad = regressed_nodes(score, next, *placed.parasitics);
               for (const auto i : batch) {
@@ -3397,13 +3647,38 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
       };
       // Breadth first: a pathological subset must not spend the whole timing
       // budget before a disjoint half of the design gets an evaluation.
-      for (size_t cursor = 0; cursor < pending.size() && attempt < phase_limit && needs_repair() && trial_available(); ++cursor) {
+      for (size_t cursor = 0; cursor < pending.size() && attempt < phase_limit && (split || needs_repair()) && trial_available(); ++cursor) {
         // Own the indices while run() appends retries to pending.
         const auto batch = std::move(pending[cursor]);
         run(batch);
       }
     };
     bool sizing_done = scope == Repair_scope::design_after_sizing;
+    // Design rules first (synth.place.resize.design_rules, opt-in).
+    if (options.resize_design_rules && (scope == Repair_scope::sizing || scope == Repair_scope::design || scope == Repair_scope::design_after_sizing)
+        && (score.violations > 0 || score.electrical_excess > 1e-6)) {
+      sweep(false, true);
+      if (score.violations > 0 || score.electrical_excess > 1e-6) {
+        sweep(true, true);
+      }
+    }
+    // The electrical cleanup before the final global route (0.5, opt-in): design-rule sizing (resize.pick ladder,
+    // smallest drive within the limits), then clustered splits of wide nets, then design-rule trees.
+    if (scope == Repair_scope::forest) {
+      const auto electrical_left = [&] { return score.violations > 0 || score.electrical_excess > 1e-6; };
+      if (fanout_nets) {
+        sweep(true, true, true, true);
+      }
+      if (options.repair_electrical_sizing && electrical_left()) {
+        sweep(false, true);
+      }
+      if (split_nets) {
+        sweep(true, true, true);
+      }
+      if (options.repair_electrical_sizing && electrical_left()) {
+        sweep(true, true);
+      }
+    }
     if (!design) {
       sweep(false);
       sizing_done = true;

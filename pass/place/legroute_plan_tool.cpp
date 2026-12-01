@@ -1,0 +1,164 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// legroute_plan_tool DEF SHARE LEF...: the placement planner's global route (legroute.global) on a placed DEF, for
+// comparing its capacity model against another router's result on the same placement.
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "legroute.hpp"
+
+int main(int argc, char** argv) {
+  if (argc < 4) {
+    std::fprintf(stderr, "usage: legroute_plan_tool DEF CAPACITY_SHARE LEF...\n");
+    return 2;
+  }
+  namespace ph = livehd::physical;
+  std::vector<std::string> lefs(argv + 3, argv + argc);
+  const auto               tech = ph::read_lef(lefs);
+  auto                     fp   = ph::read_def(argv[1]);
+  if (std::getenv("GAPS")) {
+    std::vector<ph::Rect> gaps;
+    (void)ph::rectangular_placement_frame(fp, tech, &gaps);
+    std::printf("routing gaps %zu\n", gaps.size());
+    double area = 0;
+    for (const auto& r : gaps) area += (r.xh - r.xl) * (r.yh - r.yl);
+    std::printf("gap area %.4g of die %.4g\n", area, (fp.die.xh - fp.die.xl) * (fp.die.yh - fp.die.yl));
+    std::sort(gaps.begin(), gaps.end(), [](const auto& a, const auto& b) { return (a.xh - a.xl) > (b.xh - b.xl); });
+    for (size_t i = 0; i < gaps.size() && i < 12; ++i) {
+      std::printf("gap %.0f %.0f %.0f %.0f (w %.1f um h %.1f um)\n", gaps[i].xl, gaps[i].yl, gaps[i].xh, gaps[i].yh,
+                  (gaps[i].xh - gaps[i].xl) / fp.dbu, (gaps[i].yh - gaps[i].yl) / fp.dbu);
+    }
+    size_t n = 0;
+    for (const auto& c : fp.components) {
+      const auto m = tech.macros.find(c.macro.str());
+      if (m != tech.macros.end() && ph::hard_macro(m->second) && n++ < 6)
+        std::printf("macro %s %s status %d at %.0f %.0f\n", c.name.str().c_str(), c.macro.str().c_str(), int(c.place.status), double(c.place.x), double(c.place.y));
+    }
+  }
+  livehd::placement::Legroute_options lopt;
+  lopt.capacity_share = std::stod(argv[2]);
+  lopt.global_pattern = true;
+  if (const char* v = std::getenv("PIN_CHARGE")) lopt.pin_charge = std::atof(v);           // pin-aware capacity (default 1, 0 off)
+  if (const char* v = std::getenv("CELL_METAL")) lopt.cell_metal_charge = std::atof(v);    // standard-cell metal charge (default 0: off)
+  if (const char* v = std::getenv("HARD_PIN_LIMIT")) lopt.hard_pin_limit = std::atof(v);
+  if (const char* v = std::getenv("DENSITY_LIMIT")) lopt.cell_density_limit = std::atof(v);   // per-gcell limits (0 off)
+  if (const char* v = std::getenv("INTERNAL_PIN_LIMIT")) lopt.internal_pin_limit = std::atof(v);
+  if (const char* v = std::getenv("EXTERNAL_PIN_LIMIT")) lopt.external_pin_limit = std::atof(v);   // hard pins per gcell (default 12, -1 auto, 0 off)
+  if (const char* v = std::getenv("TILE_ROWS")) lopt.tile_rows = unsigned(std::atoi(v));    // gcell size (defaults 2 x 2)
+  if (const char* v = std::getenv("TILE_FLOPS")) lopt.tile_flops = unsigned(std::atoi(v));
+  lopt.clock_charge   = std::getenv("NO_CLOCK") == nullptr;
+  lopt.exclusions_block_routing = std::getenv("EXCL") != nullptr;
+  lopt.route_escape   = argc > 0 && std::getenv("NO_ESCAPE") == nullptr;  // the flow routes on the escape layer too
+  lopt.sync_route_stack = std::getenv("SYNC_STACK") != nullptr;   // place.legroute.sync_route_stack
+  lopt.keep_unfit_top   = std::getenv("UPPER_WIDE") != nullptr;   // with it: route.upper_wide_pads keeps met5
+  lopt.layered          = std::getenv("LAYERED") != nullptr;      // place.legroute.layered (2.1)
+  if (const char* v = std::getenv("LOW_HOPS")) lopt.layered_low_hops = unsigned(std::atoi(v));
+  if (const char* v = std::getenv("VIA_PITCHES")) lopt.layered_via_pitches = std::atof(v);
+  if (const char* v = std::getenv("ESCAPE_SHARE")) lopt.layered_escape_share = std::atof(v);
+  lopt.quadrant_guard   = std::getenv("QUAD") != nullptr;         // place.legroute.quadrant_guard
+  if (const char* path = std::getenv("FEEDBACK")) {  // the router's gcell report: FEEDBACK_K tracks cut per failed net
+    const int     k = std::getenv("FEEDBACK_K") ? std::atoi(std::getenv("FEEDBACK_K")) : 1;
+    std::ifstream in(path);
+    std::string   line;
+    size_t        cut = 0;
+    while (std::getline(in, line)) {
+      if (line.empty() || line[0] == '#' || line.rfind("col", 0) == 0) continue;
+      std::istringstream ls(line);
+      int                col = 0, row = 0, gcell = 0, count = 0;
+      std::string        kind;
+      if (ls >> col >> row >> gcell >> kind >> count && gcell >= 0 && kind != "no_site" && kind != "unattempted") {
+        lopt.gcell_cuts.emplace_back(gcell, k * count);
+        cut += size_t(k * count);
+      }
+    }
+    std::printf("feedback %zu gcells, %zu tracks cut\n", lopt.gcell_cuts.size(), cut);
+  }
+  // panel track assignment (3p-pnrflow stage 2): PANEL=1 assigns this route's trees, PANEL_TREES=hints file assigns
+  // that route's trees (same grid); PANEL_RAW=1 raw track capacity, PANEL_INCL=1 runs occupy their end gcells,
+  // PANEL_LOW_HOPS=n, PANEL_TSV=path per-panel table
+  livehd::gcell::Hints given;
+  lopt.panel_assign    = std::getenv("PANEL") != nullptr || std::getenv("PANEL_TREES") != nullptr;
+  lopt.panel_raw       = std::getenv("PANEL_RAW") != nullptr;
+  lopt.panel_inclusive = std::getenv("PANEL_INCL") != nullptr;
+  if (const char* v = std::getenv("PANEL_LOW_HOPS")) {
+    lopt.panel_low_hops = unsigned(std::atoi(v));
+  }
+  if (const char* v = std::getenv("PANEL_TSV")) {
+    lopt.panel_report = v;
+  }
+  if (const char* v = std::getenv("PANEL_TREES")) {
+    std::ifstream in(v);
+    given            = livehd::gcell::read_hints(in);
+    lopt.panel_trees = &given;
+  }
+  livehd::placement::Legroute_congestion cg;
+  livehd::gcell::Hints                   hints;  // env HINTS=path: the gcell hints file for `lhd route --set route.gcell_hints=path`
+  const auto plan     = livehd::placement::legroute_plan(tech, fp, livehd::timing::Feedback{}, lopt, {}, ph::detect_tech_profile(tech), 100000, &cg, nullptr,
+                                                         std::getenv("HINTS") || lopt.panel_assign ? &hints : nullptr);
+  if (plan.panel.ran) {
+    const auto& p = plan.panel;
+    std::printf("panel runs %zu unassigned %zu long_runs %zu long_unassigned %zu run_um %.0f unassigned_um %.0f panels %zu panels_short %zu "
+                "crossings %zu supply %zu border_excess %zu borders_over %zu H %zu/%zu/%zu V %zu/%zu/%zu long %zu/%zu/%zu seconds %.3f worst_panel_us %.0f\n",
+                p.runs, p.unassigned, p.long_runs, p.long_unassigned, p.run_um, p.unassigned_um, p.panels, p.panels_short, p.crossings, p.supply,
+                p.border_excess, p.borders_over, p.crossings_h, p.supply_h, p.excess_h, p.crossings_v, p.supply_v, p.excess_v, p.long_crossings,
+                p.long_supply, p.long_excess, p.seconds,
+                p.worst_panel_us);
+    for (const auto& l : p.layers) {
+      std::printf("panel_layer %s %s runs %zu um %.0f crossings %zu supply %zu\n", l.name.c_str(), l.horizontal ? "H" : "V", l.runs, l.um, l.crossings,
+                  l.supply);
+    }
+  }
+  for (int h : {1, 0}) {
+    const auto& dem = h ? cg.demand_h : cg.demand_v;
+    const auto& lim = h ? cg.limit_h : cg.limit_v;
+    double sd = 0, sl = 0; size_t n = 0, over = 0; std::vector<double> util;
+    for (size_t i = 0; i < dem.size() && i < lim.size(); ++i) {
+      if (lim[i] <= 0 && dem[i] == 0) continue;
+      sd += double(dem[i]); sl += double(lim[i]); ++n; over += dem[i] > size_t(std::max(0, lim[i]));
+      util.push_back(lim[i] > 0 ? double(dem[i]) / lim[i] : 9);
+    }
+    std::sort(util.begin(), util.end());
+    auto q = [&](double f) { return util.empty() ? 0.0 : util[size_t(f * (util.size() - 1))]; };
+    std::printf("%s edges %zu mean demand %.2f mean limit %.2f over %zu util p50 %.2f p90 %.2f p99 %.2f max %.2f\n", h ? "H" : "V", n,
+                n ? sd / n : 0, n ? sl / n : 0, over, q(.5), q(.9), q(.99), q(1));
+  }
+  std::printf("%s\n", livehd::placement::legroute_plan_json(plan).c_str());
+  if (std::getenv("FAILS")) {
+    for (size_t i = 0; i < plan.failures.size() && i < 400; ++i) std::printf("FAIL %s\n", plan.failures[i].net_name.c_str());
+  }
+  if (const char* path = std::getenv("HINTS")) {
+    std::ofstream f(path);
+    livehd::gcell::write_hints(hints, f);
+    std::printf("hints %zu nets %zu cells -> %s\n", hints.nets.size(), hints.cells.size(), path);
+  }
+  if (const char* dump = std::getenv("DUMP")) {  // cols rows, then limit_h and limit_v per tile (grid order)
+    FILE* f = std::fopen(dump, "w");
+    std::fprintf(f, "%d %d %lld %lld %lld %lld\n", plan.cols, plan.rows, (long long)cg.bounds.xl, (long long)cg.bounds.yl,
+                 (long long)plan.tile_width_dbu, (long long)plan.tile_height_dbu);
+    for (int v : cg.limit_h) std::fprintf(f, "%d ", v);
+    std::fprintf(f, "\n");
+    for (int v : cg.limit_v) std::fprintf(f, "%d ", v);
+    std::fprintf(f, "\n");
+    for (auto v : cg.demand_h) std::fprintf(f, "%zu ", v);  // x-major, like the limits
+    std::fprintf(f, "\n");
+    for (auto v : cg.demand_v) std::fprintf(f, "%zu ", v);
+    std::fprintf(f, "\n");
+    for (double v : cg.pin_utilization) std::fprintf(f, "%.4g ", v);
+    std::fprintf(f, "\n");
+    for (double v : cg.layer_ratio) std::fprintf(f, "%.4g ", v);  // layered: worst layer use over limit per tile (x-major)
+    std::fprintf(f, "\n");
+    for (double v : cg.hard_pin_use) std::fprintf(f, "%.4g ", v);  // the gcell limits: hard pins, density, pins (x-major)
+    std::fprintf(f, "\n");
+    std::fclose(f);
+  }
+  std::printf("maze (no pattern fit) %zu of %zu nets that cross a gcell edge, %zu gcells with a tenth or more of such edges\n", plan.maze_nets, plan.crossing_nets,
+              plan.maze_gcells);
+  std::printf("signals %zu unrouted %zu disconnected %zu overflow edges %zu tracks %zu (H %zu V %zu) tiles %dx%d tile %lldx%lld dbu\n",
+              plan.signals, plan.unrouted, plan.topology_disconnected, plan.overflow_edges, plan.overflow_tracks, plan.overflow_tracks_h,
+              plan.overflow_tracks_v, plan.cols, plan.rows, (long long)plan.tile_width_dbu, (long long)plan.tile_height_dbu);
+  return 0;
+}

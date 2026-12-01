@@ -133,10 +133,13 @@ TEST(RoutedRc, ViaLandingMayTouchAdjacentWidthSection) {
   const auto rc = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
   EXPECT_NEAR(resistance(rc), 15.99, 1e-12);
   EXPECT_NEAR(capacitance(rc), 3.03, 1e-12);
-  // Removing the centerline connection must still fail even though the
-  // geometry reaches the via through its physical landing pad.
+  // A wire that stops short of the via centre but inside its landing pad is connected through the pad's metal: the
+  // via joins the nearest centerline point with the pad's own resistance (0.005 um of M2) instead of failing.
   f.net.wires[0].paths[2].steps = {Route_point{100, 100, 0}, Route_point{1095, 100, 0}};
-  EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model()), std::invalid_argument);
+  const auto short_end          = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model());
+  EXPECT_NO_THROW(physical::validate_rc_tree(short_end));
+  EXPECT_NEAR(resistance(short_end), 14 + .995 * 2 + .005 * 2, 1e-9);
+  EXPECT_NEAR(capacitance(short_end), .995 * 3, 1e-9);
 }
 TEST(RoutedRc, UnsupportedPatchDoesNotSilentlyLoseElectricalImpact) {
   Fixture f;
@@ -178,11 +181,18 @@ TEST(RoutedRc, MissingCharacterizationAndMisboundPinsReject) {
   access[0].x = 1100;
   EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", access, model()), std::invalid_argument);
 }
-TEST(RoutedRc, LoopDoesNotBecomeAnOptimisticSpanningTree) {
+TEST(RoutedRc, LoopBecomesItsMinimumResistanceTreeWithAllItsCapacitance) {
   Fixture f;
   f.net.wires[0].paths.push_back(
       {"M2", {}, {}, {Route_point{100, 100, 0}, Route_point{100, 200, 0}, Route_point{1100, 200, 0}, Route_point{1100, 100, 0}}});
-  EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model()), std::invalid_argument);
+  // Elmore delay never falls when a resistor opens, so the spanning tree is pessimistic: one of the two parallel
+  // 1 um branches (2 ohm each) is dropped, every femtofarad of the 2.2 um of metal stays.
+  size_t     dropped = 0;
+  const auto rc      = routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model(), nullptr, &dropped);
+  EXPECT_EQ(dropped, 1U);
+  EXPECT_NO_THROW(physical::validate_rc_tree(rc));
+  EXPECT_NEAR(capacitance(rc), 2.2 * 3, 1e-9);
+  EXPECT_NEAR(resistance(rc), 14 + .1 * 2 + 1 * 2 + .1 * 2, 1e-9);
 }
 TEST(RoutedRc, NonCenterlineContactIsNotSilentlyOmitted) {
   Fixture f;

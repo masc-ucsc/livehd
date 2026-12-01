@@ -34,7 +34,9 @@ sh_binary(
             [] if case == "mesh_2x2" else ["--set", "synth.place.legroute=false"]
         ),
         data = [":fixtures", "generate.py", "render.py", "//lhd:lhd"],
-        tags = ["placement"],
+        # the small mesh keeps the default selections; the larger cases (a whole flow each, 17 to 23 s) run under
+        # --config=all or --test_tag_filters=pnr-full
+        tags = ["placement"] + ([] if case == "mesh_2x2" else ["pnr-full"]),
     )
     for case in ["mesh_2x2", "mesh_4x4", "ring_32", "hierarchy_4x4", "mesh_6x6"]
 ]

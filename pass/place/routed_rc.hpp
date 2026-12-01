@@ -19,8 +19,14 @@ struct Route_rc_pin {
 // characterized effective ground capacitance, not coupling extraction. Via
 // capacitance is not modeled. A cut-layer override wins over LEF via resistance.
 // Missing characterization, multi-cut/generated vias, non-centerline contacts,
-// opens and resistor loops fail explicitly; no spanning-tree approximation.
+// and opens fail explicitly. A metal loop is reduced to its minimum-resistance spanning tree (the parallel path's
+// conductance is dropped, capacitance kept); `loops_broken` counts the edges dropped.
 physical::Rc_net routed_rc(const physical::Technology&, const physical::Floorplan&, const physical::Net&, const std::string& driver,
                            const std::vector<Route_rc_pin>&, const Route_technology_rc&,
-                           const physical::Route_components* = nullptr);
+                           const physical::Route_components* = nullptr, size_t* loops_broken = nullptr);
+// Pin landings read back from the routed wires, for a net the router reported no landing for (a jog or stub between the
+// pin and its via): per connection, a via landing or a centerline point strictly inside one of the pin's shapes on that
+// layer. A connection with no such point throws; DEF PIN terminals are endpoints like cell pins.
+std::vector<Route_rc_pin> derive_route_pins(const physical::Technology&, const physical::Floorplan&, const physical::Net&,
+                                            const physical::Route_components* = nullptr);
 }  // namespace livehd::placement

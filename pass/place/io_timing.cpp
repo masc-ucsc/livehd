@@ -134,14 +134,26 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
       masters[std::string(node.get_name())] = std::string(io->get_name());
     }
   }
-  std::set<std::string> protected_pins;
+  std::set<std::string> protected_pins, clock_net_pins;
   for (const auto& net : placed.parasitics->nets) {
-    bool protected_net = false;
+    bool protected_net = false, clock_net = false;
     for (const auto& node : net.nodes) {
       const auto pin   = timing.find_label(node.pin);
       const auto colon = node.pin.rfind(':');
       if (pin != nullptr && pin->clock) {
         protected_net = true;
+        clock_net     = true;
+      }
+      // A net into the native clock tree is a clock net even where the timer labels the buffer input as data: on
+      // Sky130HD NVDLA partition_a a gated clock feeding the tree was taken for data, its region was resynthesized
+      // and a clkbuf_1 came to drive 4,353 clock sinks (clock latency median 5.6 ns against 3.3 ns without).
+      if (colon != std::string::npos) {
+        const std::string instance = node.pin.substr(0, colon);
+        const auto        dot      = instance.rfind('.');
+        if (std::string_view(instance).substr(dot == std::string::npos ? 0 : dot + 1).starts_with("__pcrs_clk")) {
+          protected_net = true;
+          clock_net     = true;
+        }
       }
       if (colon != std::string::npos) {
         const auto master = masters.find(node.pin.substr(0, colon));
@@ -149,12 +161,16 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
         if (control != controls.end() && control->second.contains(node.pin.substr(colon + 1))) {
           protected_net = true;
         }
+
       }
     }
     if (protected_net) {
       for (const auto& node : net.nodes) {
         if (!node.pin.empty()) {
           protected_pins.insert(node.pin);
+          if (clock_net) {
+            clock_net_pins.insert(node.pin);
+          }
         }
       }
     }
@@ -163,6 +179,7 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
     auto& env           = result[module];
     env.wire            = store_->wire(module);
     const auto bindings = mapper_.bindings(*graph);
+    std::set<std::string> clock_outputs, data_outputs;
     for (const auto& binding : bindings) {
       const auto names = occurrences.find({module, binding.instance});
       if (names == occurrences.end()) {
@@ -171,6 +188,9 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
       for (const auto& [name, occurrence] : names->second) {
         const auto key = name + ":" + binding.pin;
         const auto pin = timing.find_label(key);
+        if (!binding.input) {  // which of the region's outputs are on a clock net
+          (clock_net_pins.contains(key) ? clock_outputs : data_outputs).insert(binding.port);
+        }
         if (protected_pins.contains(key) || pin == nullptr || pin->clock) {
           continue;
         }
@@ -190,6 +210,11 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
         record(*occurrence);
       }
     }
+    // Clock network: every output the region has is on a clock net (a clock gate, a clock buffer or mux). A region
+    // with data outputs as well keeps its feedback; the remap protects the clock cells it can see.
+    env.drives_clock = !clock_outputs.empty() && std::ranges::none_of(data_outputs, [&](const auto& port) {
+      return !clock_outputs.contains(port);
+    });
     // Fresh measurements replace the previous stage's connectivity histogram.
     env.wire                   = {};
     env.wire.capacitance_ff_um = (rc.horizontal_c + rc.vertical_c) / 2;
@@ -306,6 +331,9 @@ bool Io_timing_flow::check(const std::string& stage, const std::map<std::string,
     }
     const auto environment  = row->second.placed;
     const auto used         = row->second.used;
+    if (environment.drives_clock) {
+      continue;  // clock network (a discrete clock gate): placement feedback does not remap it
+    }
     auto       decision     = mapper_(*graph, environment, used, store_->period_ps, percent_, automatic && !automatic_used_);
     fired                  |= decision.fired;
     accepted               |= decision.accepted;

@@ -176,16 +176,44 @@ void append_grid(const physical::Technology& tech, const physical::Floorplan& fp
 }
 }  // namespace
 
-void apply_default_routing_tracks(const physical::Technology& tech, physical::Floorplan& fp) {
+void apply_default_routing_tracks(const physical::Technology& tech, physical::Floorplan& fp, bool lef_grid) {
   if (!fp.tracks.empty()) {
     return;
   }
   const auto* profile = physical::detect_tech_profile(tech, physical::Tech_policy::power_grid);
-  if (!profile || profile->routing_grids.empty()) {
+  if (fp.dbu <= 0 || fp.dbu != tech.dbu || fp.die.xh <= fp.die.xl || fp.die.yh <= fp.die.yl) {
+    if (!profile || profile->routing_grids.empty()) {
+      return;
+    }
+    throw std::invalid_argument("routing tracks require a finite die with matching technology DBU");
+  }
+  if ((!profile || profile->routing_grids.empty()) && !lef_grid) {
     return;
   }
-  if (fp.dbu <= 0 || fp.dbu != tech.dbu || fp.die.xh <= fp.die.xl || fp.die.yh <= fp.die.yl) {
-    throw std::invalid_argument("routing tracks require a finite die with matching technology DBU");
+  if (!profile || profile->routing_grids.empty()) {
+    // No registered platform: the grid is what the technology LEF states, as OpenROAD's make_tracks does without a
+    // tracks file. Each routing layer gets a lattice on both axes at its PITCH from its OFFSET (half a pitch when the
+    // LEF has none). A layer whose pitch is not a whole number of database units is left out.
+    std::vector<physical::Track> tracks;
+    for (const auto& name : tech.routing_layers) {
+      const auto found = tech.layers.find(name);
+      if (found == tech.layers.end()) {
+        continue;
+      }
+      const auto& layer = found->second;
+      if (layer.pitch_x <= 0 || layer.pitch_y <= 0 || layer.width <= 0) {
+        continue;
+      }
+      const auto whole = [&](double um) { return std::abs(um * fp.dbu - std::llround(um * fp.dbu)) < 1e-7; };
+      const double ox = layer.has_offset ? layer.offset_x : layer.pitch_x / 2, oy = layer.has_offset ? layer.offset_y : layer.pitch_y / 2;
+      if (!whole(layer.pitch_x) || !whole(layer.pitch_y) || !whole(ox) || !whole(oy)) {
+        continue;
+      }
+      append_grid(tech, fp, name, std::llround(ox * fp.dbu), std::llround(layer.pitch_x * fp.dbu), std::llround(oy * fp.dbu),
+                  std::llround(layer.pitch_y * fp.dbu), tracks);
+    }
+    fp.tracks = std::move(tracks);
+    return;
   }
   const auto dbu = [&](double um) {
     const auto n = std::llround(um * fp.dbu);

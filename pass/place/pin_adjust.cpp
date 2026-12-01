@@ -2,6 +2,7 @@
 #include "pin_adjust.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <map>
@@ -52,9 +53,71 @@ std::vector<int> ordered_pin_slots(size_t lanes, size_t slots, const std::functi
   }
   return chosen;
 }
+Pin_blockers pin_blockers(const dp::Design& d, std::pair<double, double> capacity) {
+  Pin_blockers blockers;
+  const size_t n = d.node_x.size();
+  if (d.node_macro.size() != n || d.node_y.size() != n || d.node_size_x.size() != n || d.node_size_y.size() != n) {
+    return blockers;
+  }
+  const auto share = [](const std::vector<double>& blocked, size_t i, double total) {
+    if (total <= 0) {
+      return 1.0;
+    }
+    return i < blocked.size() ? std::clamp(blocked[i] / total, 0.0, 1.0) : 0.0;
+  };
+  for (size_t i = 0; i < n; ++i) {
+    if (!d.node_macro[i] || d.placement_mask(i) != dp::PlacementMask::none || d.node_size_x[i] <= 0 || d.node_size_y[i] <= 0) {
+      continue;
+    }
+    const double h = share(d.node_blocked_capacity_h, i, capacity.first);
+    const double v = share(d.node_blocked_capacity_v, i, capacity.second);
+    if (h > 0 || v > 0) {
+      blockers.boxes.push_back({d.node_x[i], d.node_y[i], d.node_x[i] + d.node_size_x[i], d.node_y[i] + d.node_size_y[i], h, v});
+    }
+  }
+  return blockers;
+}
+double pin_detour(const Pin_blockers& blockers, const physical::Rect& die, double px, double py, double xl, double yl, double xh,
+                  double yh) {
+  if (blockers.boxes.empty() || !(xl <= xh) || !(yl <= yh)) {
+    return 0;
+  }
+  // Work in the pin edge's frame: u runs inward from the edge, s along it.
+  const std::array<double, 4> gap{std::abs(px - die.xl), std::abs(die.xh - px), std::abs(py - die.yl), std::abs(die.yh - py)};
+  const int                   edge  = int(std::min_element(gap.begin(), gap.end()) - gap.begin());
+  // [u_lo, u_hi, s_lo, s_hi] of a world box.
+  const auto                  local = [&](double bxl, double byl, double bxh, double byh) -> std::array<double, 4> {
+    switch (edge) {
+      case 0 : return {bxl - die.xl, bxh - die.xl, byl, byh};
+      case 1 : return {die.xh - bxh, die.xh - bxl, byl, byh};
+      case 2 : return {byl - die.yl, byh - die.yl, bxl, bxh};
+      default: return {die.yh - byh, die.yh - byl, bxl, bxh};
+    }
+  };
+  const auto   pin    = local(px, py, px, py);
+  const auto   target = local(xl, yl, xh, yh);
+  const double pu = pin[0], ps = pin[2];
+  const double tu = std::max(target[0], pu), ts = std::clamp(ps, target[2], target[3]);
+  double       worst = 0;
+  for (const auto& b : blockers.boxes) {
+    const double across = edge < 2 ? b.across_h : b.across_v;
+    if (across <= 0) {
+      continue;
+    }
+    const auto m = local(b.xl, b.yl, b.xh, b.yh);
+    // The straight approach along s = ps meets the macro before the target depth.
+    if (!(m[2] < ps && ps < m[3]) || !(m[0] < tu && m[1] > pu)) {
+      continue;
+    }
+    const double direct = std::abs(ps - ts);
+    const double around = std::min(std::abs(m[3] - ps) + std::abs(m[3] - ts), std::abs(ps - m[2]) + std::abs(m[2] - ts)) - direct;
+    worst               = std::max(worst, across * around);
+  }
+  return worst;
+}
 Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const std::vector<std::string>& buses,
                                 const std::vector<int>& bits, double pitch, double step_fraction, double improvement,
-                                bool initialize) {
+                                bool initialize, std::optional<std::pair<double, double>> track_capacity) {
   const size_t count = fp.terminals.size();
   if (buses.size() != count || bits.size() != count || count > d.node_x.size() || !std::isfinite(pitch) || pitch <= 0
       || !std::isfinite(step_fraction) || step_fraction <= 0 || step_fraction > .5 || !std::isfinite(improvement) || improvement < 0
@@ -169,10 +232,14 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
       }
     }
   }
-  const auto cost = [&](int pin, Point p) {
+  // Hard macros at their current positions (they may still be moving in a mixed-size GP).
+  const auto blockers = track_capacity ? pin_blockers(d, *track_capacity) : Pin_blockers{};
+  const auto cost     = [&](int pin, Point p) {
     double value = 0;
     for (const auto& b : bounds[pin]) {
-      value += b.weight * (std::max(b.xh, p.first) - std::min(b.xl, p.first) + std::max(b.yh, p.second) - std::min(b.yl, p.second));
+      value += b.weight
+               * (std::max(b.xh, p.first) - std::min(b.xl, p.first) + std::max(b.yh, p.second) - std::min(b.yl, p.second)
+                  + pin_detour(blockers, die, p.first, p.second, b.xl, b.yl, b.xh, b.yh));
     }
     return value;
   };
@@ -191,8 +258,35 @@ Pin_adjust_stats adjust_fp_pins(dp::Design& d, physical::Floorplan& fp, const st
         yl             = std::min(yl, y);
         yh             = std::max(yh, y);
       }
-      if (std::isfinite(xl)) {
-        value += d.net_weights[net] * (xh - xl + yh - yl);
+      if (!std::isfinite(xl)) {
+        continue;
+      }
+      value += d.net_weights[net] * (xh - xl + yh - yl);
+      if (blockers.boxes.empty()) {
+        continue;
+      }
+      // Each IO pin of the net detours around the macros between it and the rest of the net.
+      for (int k = d.flat_net2pin_start[net]; k < d.flat_net2pin_start[net + 1]; ++k) {
+        const int t = d.pin2node[d.flat_net2pin[k]];
+        if (size_t(t) < first) {
+          continue;
+        }
+        double ol = INFINITY, ob = INFINITY, orr = -INFINITY, ot = -INFINITY;
+        for (int q = d.flat_net2pin_start[net]; q < d.flat_net2pin_start[net + 1]; ++q) {
+          const int p = d.flat_net2pin[q], n = d.pin2node[p];
+          if (n == t) {
+            continue;
+          }
+          const double x = (size_t(n) >= first ? xy[n - first].first : d.node_x[n]) + d.pin_offset_x[p];
+          const double y = (size_t(n) >= first ? xy[n - first].second : d.node_y[n]) + d.pin_offset_y[p];
+          ol             = std::min(ol, x);
+          orr            = std::max(orr, x);
+          ob             = std::min(ob, y);
+          ot             = std::max(ot, y);
+        }
+        if (std::isfinite(ol)) {
+          value += d.net_weights[net] * pin_detour(blockers, die, xy[t - first].first, xy[t - first].second, ol, ob, orr, ot);
+        }
       }
     }
     return value;

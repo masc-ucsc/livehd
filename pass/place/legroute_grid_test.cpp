@@ -14,7 +14,7 @@ TEST(LegrouteGrid, PowerOnlyProfileUsesTheLefSignalStack) {
   f.cell("dff", 0, 0);
   auto d = lr::build_design(f.tech, f.fp, f.timing, {}, nullptr);
   const auto reference = lr::build_grid(d, {});
-  d.profile = &physical::tech_profile("sky130hd");
+  d.profile = &physical::tech_profile("nangate45");  // a power grid and no routing policy
   const auto actual = lr::build_grid(d, {});
   EXPECT_EQ(actual.escape_layer, reference.escape_layer);
   ASSERT_EQ(actual.layers.size(), reference.layers.size());
@@ -57,6 +57,7 @@ TEST(LegrouteGrid, RouteEscapeCountsTheEscapeLayerAndEveryInterleavedTrackPatter
   Fixture f;
   f.cell("dff", 0, 0);
   Legroute_options opt;
+  opt.tile_rows = 2;  // the grid tests check 2-row tile geometry
   opt.route_escape = true;
   const auto d     = lr::build_design(f.tech, f.fp, f.timing, opt, nullptr);
   const auto g     = lr::build_grid(d, {});
@@ -111,6 +112,7 @@ TEST(LegrouteGrid, TileGridCapacityStripesAndMacros) {
   for (unsigned reserved : {0u, 1u}) {
     SCOPED_TRACE(reserved);
     Legroute_options opt;
+    opt.tile_rows       = 2;  // this test checks the 2-row tile geometry
     opt.reserved_tracks = reserved;
     const auto d        = lr::build_design(f.tech, f.fp, f.timing, opt, nullptr);
     const auto g        = lr::build_grid(d, {});
@@ -170,6 +172,7 @@ TEST(LegrouteGrid, PhysicalPowerTracksAreDeduplicatedAgainstEachOtherAndTheReser
   for (unsigned reserved : {0u, 1u}) {
     SCOPED_TRACE(reserved);
     Legroute_options options;
+    options.tile_rows = 2;  // the grid tests check 2-row tile geometry
     options.reserved_tracks = reserved;
     const auto design       = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
     auto       grid         = lr::build_grid(design, resources);
@@ -211,6 +214,7 @@ TEST(LegrouteGrid, PlaceableSitesSubtractFixedObjectsButNotMovableCells) {
   f.cell("inv", 750, 0);
   f.cell("dff", 1200, 250);
   Legroute_options options;
+  options.tile_rows = 2;  // the grid tests check 2-row tile geometry
   const auto       d = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
   const auto       g = lr::build_grid(d, {});
   ASSERT_EQ(g.placeable_sites.size(), g.size());
@@ -266,6 +270,7 @@ TEST(LegrouteGrid, FixedMacroPinsUseTheirTransformedAccessAndRotatedFootprint) {
         {  hard, "R"}
     });
     Legroute_options options;
+    options.tile_rows = 2;  // the grid tests check 2-row tile geometry
     options.clock_charge = false;
     const auto d         = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
     const auto g         = lr::build_grid(d, {});
@@ -317,6 +322,7 @@ TEST(LegrouteGrid, MacroBoundaryAccessCannotCrossAnExternalObstruction) {
   const auto hard                    = f.cell("ram", 4000, 1500);
   f.fp.components[hard].place.status = ph::Status::FIXED;
   Legroute_options options;
+  options.tile_rows = 2;  // the grid tests check 2-row tile geometry
   const auto       d = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
   Legroute_power   power;
   power.obstacles.push_back({
@@ -355,6 +361,7 @@ TEST(LegrouteGrid, CriticalityFollowsTheSlackWindowAndSkipsClockPowerAndResetNet
       -.5,
       "CLOCK");
   Legroute_options options;
+  options.tile_rows = 2;  // the grid tests check 2-row tile geometry
   const auto       d = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
   ASSERT_EQ(d.nets.size(), 3u);
   EXPECT_TRUE(d.nets[0].routed);

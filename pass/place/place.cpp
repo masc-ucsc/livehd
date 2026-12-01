@@ -589,6 +589,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   if (!o.tracks_file.empty()) {
     h = hash_text(file_text(o.tracks_file), h);
   }
+  if (o.requested_utilization > o.utilization) {
+    h = hash_text(std::format("requested_utilization:{}", o.requested_utilization), h);
+  }
   h = hash_text(std::format("{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
                             o.utilization,
                             o.aspect,
@@ -741,6 +744,15 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
                               o.clock_leaf_fanout,
                               o.clock_leaf_radius_um),
                   h);
+    if (o.clock_hold_batch) {  // absent at the default, so existing identities stay valid
+      h = hash_text(std::format("clock-hold-batch:{}", o.clock_hold_target_ps), h);
+    }
+    if (o.clock_hold_area_frac > 0 || o.clock_hold_max_cells > 0) {  // absent at the default
+      h = hash_text(std::format("clock-hold-cap:{}:{}", o.clock_hold_area_frac, o.clock_hold_max_cells), h);
+    }
+    if (o.clock_reset_follow_sinks) {  // absent at the default
+      h = hash_text("clock-reset-follow-sinks-v1", h);
+    }
     if (o.clock_max_slew_ps > 0) {  // absent at the default, so existing identities stay valid
       h = hash_text(std::format("clock-max-slew:{}", o.clock_max_slew_ps), h);
     }
@@ -981,6 +993,13 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   }
   h = hash_text(std::format("final-timing-start:{}", o.final_timing_start), h);
   h = hash_text("final-timing-schedule:" + o.final_timing_schedule, h);
+  {
+    std::string milestones;
+    for (double m : o.timing_milestones) {
+      milestones += std::format("{},", m);
+    }
+    h = hash_text("timing-milestones:" + milestones, h);
+  }
   if (o.final_independent_timing) {
     h = hash_text("final-independent-timing:true", h);
   }
@@ -1025,7 +1044,16 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   }
   if (o.legroute) {
     const auto& l = o.legroute_options;
-    h             = hash_text(std::format("legroute-v16:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+    h             = hash_text(std::format("legroute-v21:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+                                          l.cell_density_limit,
+                                          l.internal_pin_limit,
+                                          l.external_pin_limit,
+                                          l.hard_pin_limit,
+                                          l.maze_gate_share,
+                                          l.pin_charge,
+                                          l.pin_stub,
+                                          l.tile_rows,
+                                          l.tile_flops,
                                           legroute_capacity_share(o),
                                           l.route_escape,
                                           l.reserved_tracks,
@@ -1038,6 +1066,17 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
                                           l.global_astar_weight,
                                           o.allow_increase_area),
                               h);
+    if (l.cell_metal_charge > 0) {  // keyed only when set: the default keeps the key it had
+      h = hash_text(std::format("legroute-cell-metal:{}", l.cell_metal_charge), h);
+    }
+    if (l.layered || l.quadrant_guard) {  // keyed only when set (3p-pnrflow 2.1)
+      h = hash_text(std::format("legroute-layered:{}:{}:{}:{}:{}:{}", l.layered, l.layered_low_hops, l.layered_via_pitches,
+                                l.keep_unfit_top, l.quadrant_guard, l.layered_escape_share),
+                    h);
+    }
+    if (l.hard_cell_pad > 0 || l.hard_pin_pad_near > 0) {  // keyed only when set
+      h = hash_text(std::format("legroute-hard-pad:{}:{}:{}", l.hard_cell_pad, l.hard_pin_pad_near, l.hard_pin_pad_near_sites), h);
+    }
     const auto& p = o.legroute_plan;
     h             = hash_text(std::format("legroute-plan:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
                                           p.rounds,
@@ -1052,6 +1091,11 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
                                           p.route_interval,
                                           p.route_net_pops),
                               h);
+    if (p.inflate == "tile") {
+      h = hash_text(std::format("legroute-plan-tile:{}:{}:{}:{}:{}:{}:{}", p.tile_min_congestion, p.tile_exponent, p.tile_max_ratio,
+                                p.tile_budget, p.tile_budget_parts, p.tile_patience, p.tile_rounds),
+                    h);
+    }
   }
   if (o.virtual_fillers && o.macro_fill_cell_space) {
     h = hash_text("macro-cell-space-fillers-v1", h);
@@ -1083,6 +1127,10 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
                               o.local_density_jitter,
                               o.local_density_target),
                   h);
+    h = hash_text(std::format("local-spread-reach:{}", o.local_density_reach), h);
+  }
+  if (o.cell_repulsion_weight > 0) {
+    h = hash_text(std::format("cell-repulsion:{}:{}:{}", o.cell_repulsion_weight, o.cell_repulsion_reach, o.cell_repulsion_start), h);
   }
   if (o.macro_cell_density_weight > 0) {
     h = hash_text(std::format("macro-cell-density-long-range:{}:{}", o.macro_cell_density_weight, o.macro_cell_density_reach), h);
@@ -1158,6 +1206,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   }
   if (o.io_spread) {
     h = hash_text("io:spread-on-routing-tracks", h);
+  }
+  if (o.io_macro_detour) {
+    h = hash_text("io:macro-detour", h);
   }
   if (o.fp_place && o.fp_pin_adjust) {
     h = hash_text(std::format("fp-pins:{}:{}:{}", o.fp_pin_interval, o.fp_pin_step, o.fp_pin_improvement), h);
@@ -1424,7 +1475,8 @@ public:
       } else {
         name = std::format("{}[{}]", name, b);
         if (!macro.pins.contains(name)) {
-          throw std::runtime_error("LEF output pin not found: " + std::string(io->get_name()) + "/" + name);
+          throw std::runtime_error("LEF output pin not found: " + std::string(io->get_name()) + "/" + name + " (instance "
+                                   + std::string(n.get_name()) + ")");
         }
         out = {std::string(n.get_name()), name, -1};
       }
@@ -1631,7 +1683,9 @@ struct View {
   std::vector<std::pair<int, int>>              discrete_gate_pairs;
   dp::Design                                    design;
   bool                                          hierarchy_snap         = false;
+  bool                                          wished_rows            = false;  // route handoff: a position outside the rows is brought to the nearest row
   bool                                          native_orientations    = false;
+  bool                                          clock_tree_nets        = false;  // options.clock_tree_nets
   bool                                          align_macros           = false;
   bool                                          global_macro_alignment = false;
   bool                                          centroids              = false;
@@ -2730,8 +2784,18 @@ void make_arrays(View& v, const ph::Technology& tech) {
     // rail tree's nets (reset_tree.hpp) keep theirs: the tree bounds each of
     // them to its fanout, and without them its buffers would sit wherever the
     // density pushes them. They stay out of repair and criticality.
-    const bool tree = is_tree_buffer(driver.instance)
-                      || std::any_of(sinks.begin(), sinks.end(), [](const auto& s) { return is_tree_buffer(s.instance); });
+    // The same holds for the nets of an installed PCRS clock tree, in the rounds after it is built: a clock buffer with
+    // no edge drifts with the density alone (Sky130 liteeth: 253 buffers moved 122 mm in total, up to 2.8 mm, by the
+    // global-route rounds after the final tree).
+    const auto clock_buffer = [&](const Endpoint& e) {
+      if (!v.clock_tree_nets || e.instance == "PIN") {
+        return false;
+      }
+      const auto it = v.cell.find(e.instance);
+      return it != v.cell.end() && v.cells[it->second].node.attr(attrs::pcrs_clock_buffer).has();
+    };
+    const bool tree = is_tree_buffer(driver.instance) || clock_buffer(driver)
+                      || std::any_of(sinks.begin(), sinks.end(), [&](const auto& s) { return is_tree_buffer(s.instance) || clock_buffer(s); });
     d.net_mask.push_back((tree || !v.ignored.ignored[v.drivers.size() - 1]) && !sinks.empty());
     rc_layout_hash = hash_util::combine64(rc_layout_hash, v.pins.size());
   }
@@ -3492,6 +3556,21 @@ bool apply_row_orientation(Ann_place& place, const ph::Macro& master, Orientatio
 bool apply_row_orientation(Cell& c, const ph::Technology& tech, Orientation row) {
   return apply_row_orientation(c.place, tech.macros.at(c.macro), row);
 }
+// Nothing legalizes a wished position, so a solver result may lie beyond the first or last row (a buffer of a port at the die
+// edge). The router owns the sites; here the cell only has to be on a row.
+void wished_row(const View& v, Ann_place& place, double row_height) {
+  if (!v.wished_rows || v.fp.rows.empty() || row_height <= 0) {
+    return;
+  }
+  // Only a position outside the rows moves: every other wish stays where global placement put it.
+  const int64_t y0 = v.fp.rows.front().y, y1 = v.fp.rows.back().y;
+  const auto    row = std::llround(double(place.y - y0) / row_height);
+  if (row < 0) {
+    place.y = y0;
+  } else if (row >= static_cast<long long>(v.fp.rows.size())) {
+    place.y = y1;
+  }
+}
 Ann_place Geometry_view::pose(size_t index) const {
   const auto& cell   = view.cells[index];
   auto        result = cell.place;
@@ -3506,9 +3585,10 @@ Ann_place Geometry_view::pose(size_t index) const {
   }
   const auto& master = legal_technology->macros.at(cell.macro);
   if (master.klass.starts_with("CORE")) {
+    wished_row(view, result, design.layout.row_height);
     const auto row = static_cast<size_t>(std::llround((result.y - view.fp.rows.front().y) / design.layout.row_height));
     if (row >= view.fp.rows.size()) {
-      throw std::runtime_error("placed cell outside rows");
+      throw std::runtime_error("placed cell outside rows: " + cell.name + " y " + std::to_string(result.y));
     }
     if (!apply_row_orientation(result, master, view.fp.rows[row].orientation)) {
       throw std::runtime_error("cell cannot use flipped row: " + cell.name);
@@ -3562,9 +3642,10 @@ void capture(View& v, const ph::Technology& tech, bool full) {
       c.place.y     = std::max<int64_t>(std::llround(l.yl), std::min<int64_t>(c.place.y, std::llround(l.yh) - c.place.height));
     }
     if (full && tech.macros.at(c.macro).klass.starts_with("CORE")) {
+      wished_row(v, c.place, v.design.layout.row_height);
       const auto row = static_cast<size_t>(std::llround((c.place.y - v.fp.rows.front().y) / v.design.layout.row_height));
       if (row >= v.fp.rows.size()) {
-        throw std::runtime_error("placed cell outside rows");
+        throw std::runtime_error("placed cell outside rows: " + c.name + " y " + std::to_string(c.place.y));
       }
       if (!apply_row_orientation(c, tech, v.fp.rows[row].orientation)) {
         throw std::runtime_error("cell cannot use flipped row: " + c.name);
@@ -3580,7 +3661,8 @@ void capture(View& v, const ph::Technology& tech, bool full) {
 // Search free row intervals, using actual oriented pin locations. Functional
 // cells and fixed objects keep their final sites. The transaction falls back to
 // the already legal frame if fragmented free space cannot fit every tie.
-void localize_tie_sites(View& v, const ph::Technology& tech, const liberty::Cell_library& library, bool preserve_imported_ties) {
+void localize_tie_sites(View& v, const ph::Technology& tech, const liberty::Cell_library& library, bool preserve_imported_ties,
+                        bool wished = false) {
   std::set<std::string> masters;
   for (const auto& model : library.constants) {
     masters.insert(model.name);
@@ -3599,10 +3681,13 @@ void localize_tie_sites(View& v, const ph::Technology& tech, const liberty::Cell
   std::map<size_t, std::vector<std::string>> outputs;
   for (const auto& [driver, sinks] : v.nets) {
     const auto label = driver.label();
-    if (v.ignored.pins.contains(label)) {
+    const bool tie   = driver.instance != "PIN" && masters.contains(v.cells[v.cell.at(driver.instance)].macro);
+    // Clock nets belong to the clock tree, except a tie on a clock pin: the tree has no domain for a constant, so the
+    // tie is placed here like any other (Sky130HD NVDLA partition_a: 544 of 550 ties drive flop clock pins).
+    if (v.ignored.pins.contains(label) && !tie) {
       continue;
     }
-    if (driver.instance != "PIN" && masters.contains(v.cells[v.cell.at(driver.instance)].macro)) {
+    if (tie) {
       if (shared_sources.contains(driver.instance)) {
         continue;
       }
@@ -3617,7 +3702,50 @@ void localize_tie_sites(View& v, const ph::Technology& tech, const liberty::Cell
       }
     }
   }
+  if (std::getenv("LHD_TIE_DEBUG")) {
+    size_t constant_drivers = 0, locked = 0;
+    for (const auto& [driver, sinks] : v.nets) {
+      if (driver.instance != "PIN" && masters.contains(v.cells[v.cell.at(driver.instance)].macro)) {
+        ++constant_drivers;
+        const auto& cell = v.cells[v.cell.at(driver.instance)];
+        locked += cell.locked || cell.place.status == Status::FIXED || cell.place.status == Status::LOCKED;
+      }
+    }
+    std::fprintf(stderr, "tie localize: %zu constant masters, %zu constant drivers (%zu locked or fixed), %zu targets, wished %d\n",
+                 masters.size(), constant_drivers, locked, targets.size(), int(wished));
+  }
   if (targets.empty()) {
+    return;
+  }
+  if (wished) {
+    // Wished positions (route handoff): a tie cell goes where its one load is, on the nearest row, without a free
+    // site; the router gives it one. Left where it was seeded it can sit millimetres from its load (Sky130HD NVDLA
+    // partition_a: tie cells at the die corner feeding clock repeaters 1.2 to 2.4 mm away, the last five unrouted nets).
+    const auto& first = v.fp.rows.front();
+    const auto  rh    = std::llround(tech.sites.at(first.site).height * tech.dbu);
+    for (const auto& [index, sinks] : targets) {
+      auto&  cell = v.cells[index];
+      double x = 0, y = 0;
+      for (const auto& sink : sinks) {
+        if (sink.instance == "PIN") {
+          const auto& terminal  = v.fp.terminals[v.terminal.at(sink.pin)];
+          x                    += terminal.x;
+          y                    += terminal.y;
+        } else {
+          const auto& user     = v.cells[v.cell.at(sink.instance)];
+          const auto [dx, dy]  = placement_pin_offset(tech.macros.at(user.macro), sink.pin, user.place.orientation, tech.dbu);
+          x                   += user.place.x + dx;
+          y                   += user.place.y + dy;
+        }
+      }
+      x /= double(sinks.size());
+      y /= double(sinks.size());
+      const int64_t xmax = std::max<int64_t>(first.x, first.x + first.count * first.step - cell.place.width);
+      cell.place.x       = std::clamp<int64_t>(std::llround(x - double(cell.place.width) / 2), first.x, xmax);
+      const int64_t top  = (v.fp.rows.back().y - first.y) / std::max<int64_t>(1, rh);
+      cell.place.y       = first.y + std::clamp<int64_t>(std::llround((y - double(first.y) - double(rh) / 2) / double(rh)), 0, top) * rh;
+    }
+    make_arrays(v, tech);
     return;
   }
   using Interval = std::pair<int64_t, int64_t>;
@@ -3925,6 +4053,134 @@ double io_spread_dbu(const ph::Floorplan& fp, double dbu) {
   const double perimeter = 2 * ((fp.die.xh - fp.die.xl) + (fp.die.yh - fp.die.yl));
   return std::min(Io_spread_policy::max_pitch_um * dbu, Io_spread_policy::share * perimeter / double(movable));
 }
+// synth.place.io.bus_order: every bus (two or more distinct bits of one name) takes legal slots in bit order along the
+// perimeter, so its pins never cross on their way in and a wide bus wraps around a corner onto the next edge instead
+// of interleaving with others. Largest bus first; each runs the ordered prefix-min program over the free slots in
+// circular perimeter order, both bit directions, starting at the perimeter origin and at the free slot nearest its
+// first bit. The cost is the plain assignment's: distance to the logic plus the macro detour. The free slots a bus
+// skips inside its own span are closed to later pins while every remaining pin still fits, which keeps a bus
+// contiguous. Assigned terminals and used slots leave movable and slots; scalar pins and a bus without room take the
+// plain assignment afterwards.
+void assign_io_buses(View& v, std::vector<std::pair<double, double>>& slots, std::vector<size_t>& movable,
+                     const std::vector<std::pair<double, double>>& centers, const Pin_blockers& blockers,
+                     const std::function<void(ph::Terminal&, const std::pair<double, double>&)>& install) {
+  const auto&  die = v.fp.die;
+  const double w = die.xh - die.xl, h = die.yh - die.yl;
+  const auto   along = [&](const std::pair<double, double>& s) {
+    const auto [x, y] = s;
+    if (x == die.xl) {
+      return y - die.yl;
+    }
+    if (y == die.yh) {
+      return h + x - die.xl;
+    }
+    if (x == die.xh) {
+      return h + w + die.yh - y;
+    }
+    return 2 * h + w + die.xh - x;
+  };
+  std::vector<size_t> ring(slots.size());
+  std::iota(ring.begin(), ring.end(), size_t{0});
+  std::ranges::stable_sort(ring, {}, [&](size_t j) { return along(slots[j]); });
+  const auto cost = [&](size_t terminal, size_t j) {
+    const auto [cx, cy] = centers[terminal];
+    const auto [sx, sy] = slots[j];
+    return std::abs(cx - sx) + std::abs(cy - sy) + pin_detour(blockers, die, sx, sy, cx, cy, cx, cy);
+  };
+  std::map<std::string, std::vector<size_t>> groups;
+  for (const auto t : movable) {
+    groups[v.io_buses[t]].push_back(t);
+  }
+  std::vector<std::vector<size_t>> buses;
+  for (auto& [name, group] : groups) {
+    std::ranges::sort(group, {}, [&](size_t t) { return v.io_bits[t]; });
+    const bool distinct = std::ranges::adjacent_find(group, {}, [&](size_t t) { return v.io_bits[t]; }) == group.end();
+    if (group.size() > 1 && distinct) {
+      buses.push_back(std::move(group));
+    }
+  }
+  std::ranges::stable_sort(buses, std::greater<>{}, [](const auto& g) { return g.size(); });
+  std::vector<char> used(slots.size()), placed(v.fp.terminals.size());
+  size_t            free_slots = slots.size(), pending = movable.size();
+  for (const auto& group : buses) {
+    std::vector<size_t> avail;
+    for (const auto j : ring) {
+      if (!used[j]) {
+        avail.push_back(j);
+      }
+    }
+    const size_t count = avail.size();
+    if (count < group.size()) {
+      continue;
+    }
+    double              best = std::numeric_limits<double>::infinity();
+    std::vector<size_t> sequence, chosen;
+    size_t              span = 0;
+    for (const bool reverse : {false, true}) {
+      auto order = group;
+      if (reverse) {
+        std::ranges::reverse(order);
+      }
+      size_t nearest = 0;
+      for (size_t k = 1; k < count; ++k) {
+        if (cost(order.front(), avail[k]) < cost(order.front(), avail[nearest])) {
+          nearest = k;
+        }
+      }
+      for (const size_t start : {size_t{0}, nearest}) {
+        const auto pick = ordered_pin_slots(order.size(), count, [&](size_t k, size_t slot) {
+          return cost(order[k], avail[(start + slot) % count]);
+        });
+        if (pick.empty()) {
+          continue;
+        }
+        double value = 0;
+        for (size_t k = 0; k < order.size(); ++k) {
+          value += cost(order[k], avail[(start + pick[k]) % count]);
+        }
+        if (value < best) {
+          best     = value;
+          sequence = order;
+          chosen.clear();
+          for (size_t k = 0; k < order.size(); ++k) {
+            chosen.push_back(avail[(start + pick[k]) % count]);
+          }
+          span = pick.back() - pick.front() + 1;  // free slots from its first to its last bit, both included
+        }
+      }
+    }
+    if (chosen.empty()) {
+      continue;
+    }
+    for (size_t k = 0; k < sequence.size(); ++k) {
+      install(v.fp.terminals[sequence[k]], slots[chosen[k]]);
+      used[chosen[k]]     = 1;
+      placed[sequence[k]] = 1;
+    }
+    free_slots        -= sequence.size();
+    pending           -= sequence.size();
+    const size_t gaps  = span - sequence.size();
+    if (gaps && free_slots - gaps >= pending) {
+      // close the skipped free slots inside the span (in ring order from the first bit's slot to the last's)
+      const auto first = std::ranges::find(avail, chosen.front()) - avail.begin();
+      for (size_t k = 0; k < span; ++k) {
+        const auto j = avail[(first + k) % count];
+        if (!used[j]) {
+          used[j] = 1;
+          --free_slots;
+        }
+      }
+    }
+  }
+  std::erase_if(movable, [&](size_t t) { return placed[t]; });
+  std::vector<std::pair<double, double>> remaining;
+  for (size_t j = 0; j < slots.size(); ++j) {
+    if (!used[j]) {
+      remaining.push_back(slots[j]);
+    }
+  }
+  slots = std::move(remaining);
+}
 // Rectangular Hungarian assignment; cost is Manhattan distance to each net's
 // current cell-pin centroid. Already fixed terminals reserve their slots. Slots
 // lie on the DIEAREA boundary, which an imported floorplan may set outside the core.
@@ -4133,7 +4389,21 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
       centers[terminal] = {x / count, y / count};
     }
   }
+  // Detour around the hard macros between a slot and the pin's logic (zero without macros or with the option off).
+  const auto          blockers = options.io_macro_detour ? pin_blockers(v.design, lef_track_capacity(tech)) : Pin_blockers{};
+  if (options.io_bus_order) {
+    assign_io_buses(v, slots, movable, centers, blockers, install_slot);
+  }
   const size_t        n = movable.size(), m = slots.size();
+  // Only slots in some macro's shadow along their edge can pay a detour; the rest skip the evaluation.
+  std::vector<bool>   shadowed(m);
+  for (size_t j = 0; j < m && !blockers.boxes.empty(); ++j) {
+    const auto [x, y] = slots[j];
+    const bool side   = std::min(std::abs(x - v.fp.die.xl), std::abs(v.fp.die.xh - x))
+                      <= std::min(std::abs(y - v.fp.die.yl), std::abs(v.fp.die.yh - y));
+    shadowed[j]
+        = std::ranges::any_of(blockers.boxes, [&](const auto& b) { return side ? b.yl < y && y < b.yh : b.xl < x && x < b.xh; });
+  }
   std::vector<double> u(n + 1), w(m + 1);
   std::vector<size_t> p(m + 1), way(m + 1);
   for (size_t i = 1; i <= n; ++i) {
@@ -4148,7 +4418,9 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
       for (size_t j = 1; j <= m; ++j) {
         if (!used[j]) {
           auto [cx, cy] = centers[movable[i0 - 1]];
-          double cur    = std::abs(cx - slots[j - 1].first) + std::abs(cy - slots[j - 1].second) - u[i0] - w[j];
+          double cur
+              = std::abs(cx - slots[j - 1].first) + std::abs(cy - slots[j - 1].second) - u[i0] - w[j]
+                + (shadowed[j - 1] ? pin_detour(blockers, v.fp.die, slots[j - 1].first, slots[j - 1].second, cx, cy, cx, cy) : 0);
           if (cur < minv[j]) {
             minv[j] = cur;
             way[j]  = j0;
@@ -4998,6 +5270,90 @@ size_t sync_rail_twins(View& v, const ph::Technology& tech, const Options& optio
 // Nearest-whitespace ECO legalization of the dirty single-row CORE cells
 // around every other cell. Multi-row obstacles keep multirow_padding_sites
 // free on both sides, as the two-row ECO (multirow_eco.hpp) keeps them.
+// Wished positions of the cells an optimization step added or moved. Nothing legalizes them, so a step that seeds
+// many cells at one spot (the buffers of one net, the repairs of one cone) leaves a pile several times denser than
+// the rows hold, and the router would have to carry it out. A pile is spread here the way global placement would
+// have: a cell in a bin that is over the target density takes the nearest position of a bin with room.
+void spread_wished_edits(View& v, const ph::Technology& tech, const std::vector<std::string>& changed, double density) {
+  if (changed.empty() || v.fp.rows.empty() || density <= 0) {
+    return;
+  }
+  const auto&   first = v.fp.rows.front();
+  const int64_t rh    = std::llround(tech.sites.at(first.site).height * tech.dbu);
+  const int64_t bin   = std::max<int64_t>(8 * rh, 1);
+  const int64_t x0 = first.x, y0 = first.y;
+  const int64_t nx = std::max<int64_t>(1, (first.count * first.step + bin - 1) / bin);
+  const int64_t ny = std::max<int64_t>(1, (v.fp.rows.back().y + rh - y0 + bin - 1) / bin);
+  const auto    at = [&](int64_t x, int64_t y) {
+    return std::pair{std::clamp<int64_t>((x - x0) / bin, 0, nx - 1), std::clamp<int64_t>((y - y0) / bin, 0, ny - 1)};
+  };
+  std::vector<double> fill(size_t(nx * ny), 0.0), cap(size_t(nx * ny), 0.0);
+  for (const auto& r : v.fp.rows) {
+    const int64_t by = std::clamp<int64_t>((r.y - y0) / bin, 0, ny - 1);
+    for (int64_t b = 0; b < nx; ++b) {
+      const int64_t lo = std::max<int64_t>(r.x, x0 + b * bin), hi = std::min<int64_t>(r.x + r.count * r.step, x0 + (b + 1) * bin);
+      cap[size_t(by * nx + b)] += double(std::max<int64_t>(0, hi - lo)) * double(rh);
+    }
+  }
+  const std::set<std::string> edited(changed.begin(), changed.end());
+  std::vector<size_t>         move;
+  for (size_t i = 0; i < v.cells.size(); ++i) {
+    const auto& c = v.cells[i];
+    if (!c.place.is_valid() || !tech.macros.at(c.macro).klass.starts_with("CORE")) {
+      continue;
+    }
+    const auto [bx, by] = at(c.place.x + c.place.width / 2, c.place.y + c.place.height / 2);
+    fill[size_t(by * nx + bx)] += double(c.place.width) * double(c.place.height);
+    if (edited.contains(c.name) && !c.locked && c.place.status != Status::FIXED && c.place.status != Status::LOCKED) {
+      move.push_back(i);
+    }
+  }
+  size_t moved = 0;
+  // An edit seeded outside the rows (a buffer for a port at the die edge) is brought to the nearest row first.
+  for (size_t i : move) {
+    auto&         c    = v.cells[i];
+    const int64_t xmax = std::max<int64_t>(x0, x0 + first.count * first.step - c.place.width), ymax = v.fp.rows.back().y;
+    c.place.x          = std::clamp<int64_t>(c.place.x, x0, xmax);
+    c.place.y          = std::clamp<int64_t>(c.place.y, y0, ymax);
+  }
+  for (size_t i : move) {
+    auto&      c     = v.cells[i];
+    const auto area  = double(c.place.width) * double(c.place.height);
+    const auto [bx, by] = at(c.place.x + c.place.width / 2, c.place.y + c.place.height / 2);
+    if (fill[size_t(by * nx + bx)] <= cap[size_t(by * nx + bx)] * density) {
+      continue;
+    }
+    int64_t pick_x = -1, pick_y = -1;
+    for (int64_t ring = 1; ring < std::max(nx, ny) && pick_x < 0; ++ring) {
+      double best = std::numeric_limits<double>::infinity();
+      for (int64_t dy = -ring; dy <= ring; ++dy) {
+        for (int64_t dx = -ring; dx <= ring; ++dx) {
+          if (std::max(std::abs(dx), std::abs(dy)) != ring || bx + dx < 0 || bx + dx >= nx || by + dy < 0 || by + dy >= ny) {
+            continue;
+          }
+          const size_t k = size_t((by + dy) * nx + bx + dx);
+          if (cap[k] > 0 && fill[k] + area <= cap[k] * density && fill[k] / cap[k] < best) {
+            best   = fill[k] / cap[k];
+            pick_x = bx + dx;
+            pick_y = by + dy;
+          }
+        }
+      }
+    }
+    if (pick_x < 0) {
+      continue;
+    }
+    fill[size_t(by * nx + bx)] -= area;
+    fill[size_t(pick_y * nx + pick_x)] += area;
+    const int64_t xmax = std::max<int64_t>(x0, x0 + first.count * first.step - c.place.width), ymax = v.fp.rows.back().y;
+    c.place.x = std::clamp<int64_t>(std::clamp<int64_t>(c.place.x, x0 + pick_x * bin, x0 + (pick_x + 1) * bin - c.place.width), x0, xmax);
+    c.place.y = std::clamp<int64_t>(std::clamp<int64_t>(c.place.y, y0 + pick_y * bin, y0 + (pick_y + 1) * bin - c.place.height), y0, ymax);
+    ++moved;
+  }
+  if (moved) {
+    std::fprintf(stderr, "wished edits: %zu of %zu spread out of bins above density %.2f\n", moved, move.size(), density);
+  }
+}
 bool legalize_edits(View& v, const ph::Technology& tech, const ph::Floorplan& reference, const std::vector<std::string>& forced,
                     Eco_stats& stats, const std::vector<std::string>& trace_cells, double connectivity_weight,
                     unsigned multirow_padding_sites = 0) {
@@ -8228,7 +8584,18 @@ Options final_cell_options(const Options& options) {
   }
   return resolved;
 }
+bool wished_positions(const Options& options) {
+  return (options.route_handoff || options.wished) && options.full && options.optimization_pending
+         && options.completed_stage == Placement_stage::final
+         && !options.timing_seed && !options.retain_placement && !options.analyze_colors_only && !options.fp_place;
+}
 void check_placed_legality(const Result& result, const Options& options) {
+  if (options.route_handoff) {
+    return;  // the router owns the sites: until it has run the placement is not legal (todo/livehd/3p-pnrflow.html)
+  }
+  if (options.wished && !result.cells_legal) {
+    return;  // wished positions between steps: the one legalization is the final solve's
+  }
   auto tech = options.technology().lef;
   if (result.graph) {
     memory_proxies(*result.graph, tech, options.liberty);
@@ -8364,6 +8731,100 @@ static double checkpoint_movement(const dp::Design& physical, const std::vector<
 // Movement/budget gate shared by the FP and macro GP timing checkpoints. One
 // budgeted update stays reserved for the final coordinates; rapid early motion
 // is coalesced so the whole solve, not just its start, is timed.
+// Movable standard cells whose centre lies inside a fixed hard macro (cells added after global placement, or left by
+// it) move to the nearest point just outside that macro. A pin there is unreachable: the macro takes the tiles' routing
+// capacity on its layers (Sky130HD liteeth: 152 cells over the SRAMs, 314 nets the global route could not connect;
+// ASAP7 liteeth: 429, mostly clock buffers). Returns the cells moved.
+static size_t evict_from_macros(dp::Design& d, double target_density) {
+  std::vector<size_t> blocks;
+  for (size_t i = size_t(d.num_movable); i < d.node_x.size(); ++i) {
+    if (i < d.node_macro.size() && d.node_macro[i] && d.node_size_x[i] > 0 && d.node_size_y[i] > 0) {
+      blocks.push_back(i);
+    }
+  }
+  if (blocks.empty()) {
+    return 0;
+  }
+  const auto& l = d.layout;
+  // A bin grid of the cells' area, so an evicted cell walks out past the bins already at the target density instead
+  // of piling on the macro edge (Sky130HD liteeth: bins over 1.0 went from 2 to 13 when cells only stepped out).
+  double row_h = 0;
+  for (int i = 0; i < d.num_movable; ++i) {
+    if (d.node_macro.empty() || !d.node_macro[size_t(i)]) {
+      row_h = std::max(row_h, d.node_size_y[i]);
+    }
+  }
+  const double bin = std::max(1.0, 4 * row_h);
+  const int    bx  = std::max(1, int(std::ceil((l.xh - l.xl) / bin))), by = std::max(1, int(std::ceil((l.yh - l.yl) / bin)));
+  std::vector<double> used(size_t(bx) * by, 0), room(size_t(bx) * by, bin * bin);
+  const auto key = [&](double x, double y) {
+    return size_t(std::clamp(int((y - l.yl) / bin), 0, by - 1)) * bx + size_t(std::clamp(int((x - l.xl) / bin), 0, bx - 1));
+  };
+  for (size_t b : blocks) {  // the macro area is no room
+    for (double y = d.node_y[b] + bin / 2; y < d.node_y[b] + d.node_size_y[b]; y += bin) {
+      for (double x = d.node_x[b] + bin / 2; x < d.node_x[b] + d.node_size_x[b]; x += bin) {
+        room[key(x, y)] = 0;
+      }
+    }
+  }
+  const auto inside = [&](double cx, double cy) {
+    return std::ranges::find_if(blocks, [&](size_t b) {
+      return cx > d.node_x[b] && cx < d.node_x[b] + d.node_size_x[b] && cy > d.node_y[b] && cy < d.node_y[b] + d.node_size_y[b];
+    });
+  };
+  for (int i = 0; i < d.num_movable; ++i) {
+    if ((d.node_macro.empty() || !d.node_macro[size_t(i)]) && inside(d.node_x[i] + d.node_size_x[i] / 2, d.node_y[i] + d.node_size_y[i] / 2) == blocks.end()) {
+      used[key(d.node_x[i] + d.node_size_x[i] / 2, d.node_y[i] + d.node_size_y[i] / 2)] += d.node_size_x[i] * d.node_size_y[i];
+    }
+  }
+  size_t moved = 0;
+  for (int i = 0; i < d.num_movable; ++i) {
+    if (!d.node_macro.empty() && d.node_macro[size_t(i)]) {
+      continue;
+    }
+    const double w = d.node_size_x[i], h = d.node_size_y[i], a = w * h;
+    const auto   hit = inside(d.node_x[i] + w / 2, d.node_y[i] + h / 2);
+    if (hit == blocks.end()) {
+      continue;
+    }
+    const size_t b  = *hit;
+    const double bl = d.node_x[b], br = bl + d.node_size_x[b], bb = d.node_y[b], bt = bb + d.node_size_y[b];
+    double best_cost = INFINITY, best_x = d.node_x[i], best_y = d.node_y[i];
+    // the four ways out, each walked a bin at a time until a bin outside every macro has room below the target
+    const double dirs[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+    for (const auto& dir : dirs) {
+      double x = dir[0] < 0 ? bl - w : dir[0] > 0 ? br : d.node_x[i];
+      double y = dir[1] < 0 ? bb - h : dir[1] > 0 ? bt : d.node_y[i];
+      for (int step = 0; step < 64; ++step, x += dir[0] * bin, y += dir[1] * bin) {
+        if (x < l.xl || y < l.yl || x + w > l.xh || y + h > l.yh) {
+          break;
+        }
+        const double cx = x + w / 2, cy = y + h / 2;
+        if (inside(cx, cy) != blocks.end()) {
+          continue;
+        }
+        const size_t k = key(cx, cy);
+        if (used[k] + a <= target_density * room[k]) {
+          const double cost = std::abs(x - d.node_x[i]) + std::abs(y - d.node_y[i]);
+          if (cost < best_cost) {
+            best_cost = cost;
+            best_x    = x;
+            best_y    = y;
+          }
+          break;
+        }
+      }
+    }
+    if (best_cost == INFINITY) {
+      continue;  // no room within reach: global placement has to move it
+    }
+    d.node_x[i] = best_x;
+    d.node_y[i] = best_y;
+    used[key(best_x + w / 2, best_y + h / 2)] += a;
+    ++moved;
+  }
+  return moved;
+}
 static bool defer_timing_checkpoint(const Options& options, unsigned done, bool final, int iteration, int max_iterations,
                                     double movement) {
   if (options.fp_timing_movement <= 0 || !done || final) {
@@ -8754,6 +9215,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     v.anchor_technology = options.technology_cache;
   }
   v.cohesion_pull            = options.cohesion;
+  v.clock_tree_nets          = options.clock_tree_nets;
   weight_roles.reset_is_data = pcrs_active(options);
   v.prects                = weight_roles;
   v.native_orientations   = macro_active;
@@ -8775,6 +9237,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   v.centroid_min_copies    = options.fp_min_copies;
   v.centroid_min_macros    = options.fp_min_macros;
   v.hierarchy_snap         = options.macro_snap;
+  v.wished_rows            = options.route_handoff || options.wished;
   v.align_macros           = options.macro_align_weight > 0 || options.macro_snap;
   v.global_macro_alignment = options.macro_align_global && options.macro_align_weight > 0;
   v.weights                = options.net_weights;
@@ -9257,7 +9720,17 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     if (options.die.empty() && options.core.empty()) {
       // A large halo can consume the complete minimum-width frame. Reserve
       // density capacity for padded macros as well as the real standard cells.
-      const double core_area = std::max(area / options.utilization, occupancy_area / options.density);
+      // The density is the standard cells' spread target (ORFS PLACE_DENSITY): it divides their area only, while the
+      // padded macros take their own area. Dividing the macros too made ASAP7 liteeth's core 1.73x ORFS's at the same
+      // utilization (five SRAMs over a 0.3 density).
+      // A push-back to a lower utilization (the legalizer could not close the core) grows the padded macros' share by
+      // the same ratio: two haloed macros that fit by area but not side by side otherwise never get a larger core.
+      const double std_area     = std::max(0.0, area - macro_area);
+      const double macro_growth = std::max(
+          1.0,
+          (options.requested_utilization > 0 ? options.requested_utilization : options.utilization) / options.utilization);
+      const double core_area
+          = std::max(area / options.utilization, (occupancy_area - std_area) * macro_growth + std_area / options.density);
       columns                = std::max<int64_t>(std::ceil(std::sqrt(core_area * options.aspect) / sw), (max_width + sw - 1) / sw);
       rows = std::max<int64_t>({2, static_cast<int64_t>(std::ceil(core_area / (columns * sw * rh))), (max_height + rh - 1) / rh});
       // Keep the same usable core area inside a die margin (ORFS CORE_MARGIN, default 1 um): the edge rails
@@ -9398,7 +9871,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     if (free_area > 0) {
       const double held = std::min(1., (area - macro_area) / free_area);
       if (options.density < 1.15 * held) {
-        const double raised = std::min(held + .25 * (1 - held), std::nextafter(1.0, 0.0));
+        // Just above what the frame holds: a routability restart that lowered the target (sky130 sha3: 0.372 in a
+        // frame holding 0.333) must not come back at held + a quarter of the rest (0.50), denser than it asked for.
+        const double raised = std::min({1.15 * held, held + .25 * (1 - held), std::nextafter(1.0, 0.0)});
         livehd::diag::outcome("pass.place", "place-density", "progress")
             .msg("synth.place.density={:.3f} is too low for a fixed frame holding {:.3f}; using {:.3f}", options.density, held, raised)
             .emit();
@@ -9418,8 +9893,13 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     for (const auto& c : previous->components) {
       old.emplace(c.name, &c);
     }
+    std::vector<size_t> fresh;  // cells the previous placement does not have (pass.pcrs may rename a whole tree)
     for (auto& c : v.cells) {
-      if (const auto it = old.find(c.name); it != old.end()) {
+      const auto it = old.find(c.name);
+      if (it == old.end() && c.place.status == Status::UNPLACED && !options.changed_cells.empty()) {
+        fresh.push_back(size_t(&c - v.cells.data()));
+      }
+      if (it != old.end()) {
         const auto source_orientation = c.place.orientation;
         c.place.x                     = it->second->place.x;
         c.place.y                     = it->second->place.y;
@@ -9439,7 +9919,98 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         } else {
           c.place.status = Status::PLACED;
         }
-      } else if (c.place.status == Status::UNPLACED && !options.changed_cells.empty()) {
+      }
+    }
+    // A new cell starts in the middle of the placed cells it shares nets with (each net counts once, by the middle of
+    // its placed pins), so a renamed tree of a hundred flops does not start on one point. Two rounds let a new cell
+    // follow a new neighbour; a cell with no placed neighbour takes the first changed cell's place.
+    if (!fresh.empty()) {
+      std::unordered_map<std::string_view, size_t> index_of;
+      index_of.reserve(v.cells.size());
+      for (size_t i = 0; i < v.cells.size(); ++i) {
+        index_of.emplace(v.cells[i].name.view(), i);
+      }
+      std::unordered_map<size_t, size_t> slot;
+      for (size_t k = 0; k < fresh.size(); ++k) {
+        slot.emplace(fresh[k], k);
+      }
+      std::vector<std::vector<size_t>> fresh_nets(fresh.size());  // per new cell: its nets, as cell lists
+      std::vector<std::vector<size_t>> net_cells;
+      constexpr size_t                 max_degree = 64;  // a broadcast net says little about where one load goes
+      for (const auto& [driver, sinks] : v.nets) {
+        if (sinks.size() + 1 > max_degree) {
+          continue;
+        }
+        std::vector<size_t> cells;
+        std::vector<size_t> mine;
+        if (const auto it = index_of.find(driver.instance.view()); it != index_of.end()) {
+          cells.push_back(it->second);
+        }
+        for (const auto& s : sinks) {
+          if (const auto it = index_of.find(s.instance.view()); it != index_of.end()) {
+            cells.push_back(it->second);
+          }
+        }
+        for (const auto ci : cells) {
+          if (const auto it = slot.find(ci); it != slot.end()) {
+            mine.push_back(it->second);
+          }
+        }
+        if (mine.empty()) {
+          continue;
+        }
+        net_cells.push_back(std::move(cells));
+        for (const auto k : mine) {
+          fresh_nets[k].push_back(net_cells.size() - 1);
+        }
+      }
+      std::vector<char> placed(fresh.size(), 0);
+      for (int round = 0; round < 2; ++round) {
+        std::vector<std::pair<int64_t, int64_t>> at(fresh.size());
+        std::vector<char>                        found(fresh.size(), 0);
+        for (size_t k = 0; k < fresh.size(); ++k) {
+          double sx = 0, sy = 0;
+          int    nets_used = 0;
+          for (const auto ni : fresh_nets[k]) {
+            double nx = 0, ny = 0;
+            int    pins = 0;
+            for (const auto ci : net_cells[ni]) {
+              if (ci == fresh[k] || v.cells[ci].place.status == Status::UNPLACED) {
+                continue;
+              }
+              const auto& p  = v.cells[ci].place;
+              nx            += double(p.x) + double(p.width) / 2;
+              ny            += double(p.y) + double(p.height) / 2;
+              ++pins;
+            }
+            if (pins > 0) {
+              sx += nx / pins;
+              sy += ny / pins;
+              ++nets_used;
+            }
+          }
+          if (nets_used > 0) {
+            auto& c  = v.cells[fresh[k]];
+            at[k]    = {int64_t(std::llround(sx / nets_used - double(c.place.width) / 2)),
+                        int64_t(std::llround(sy / nets_used - double(c.place.height) / 2))};
+            found[k] = 1;
+          }
+        }
+        for (size_t k = 0; k < fresh.size(); ++k) {  // a round reads only what the round before placed
+          if (found[k]) {
+            auto& c        = v.cells[fresh[k]];
+            c.place.x      = at[k].first;
+            c.place.y      = at[k].second;
+            c.place.status = Status::PLACED;
+            placed[k]      = 1;
+          }
+        }
+      }
+      for (size_t k = 0; k < fresh.size(); ++k) {
+        if (placed[k]) {
+          continue;
+        }
+        auto& c = v.cells[fresh[k]];
         for (const auto& name : options.changed_cells) {
           if (const auto anchor = old.find(name); anchor != old.end()) {
             c.place.x      = anchor->second->place.x;
@@ -9562,7 +10133,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   if (!options.tracks_file.empty()) {
     apply_routing_tracks(tech, v.fp, file_text(options.tracks_file));
   } else {
-    apply_default_routing_tracks(tech, v.fp);
+    apply_default_routing_tracks(tech, v.fp, options.route_handoff);
   }
   align_memory_proxy_pins(tech, v.fp);
   // Pin alignment determines the generated LEF contents. Use those exact
@@ -10010,7 +10581,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       prototype.num_threads               = options.threads;
       prototype.target_density            = options.density;
       prototype.add_fillers               = false;
-      prototype.legalize = prototype.detailed_place = false;
+      prototype.legalize = prototype.detailed_place = prototype.macro_only_legalize = false;
       dp::place(v.design, prototype);
       capture(v, tech, false);
       std::vector<Status> statuses;
@@ -10358,17 +10929,53 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           ++new_cells;
         }
       }
-      for (auto& terminal : v.fp.terminals) {
+      // A resynthesis restart can resize the generated die: old edge coordinates may now be interior. A pin that was
+      // on an old die edge moves to the same edge of the new die at the same relative position, so the restart keeps
+      // the assignment the first solve made (the fresh perimeter seeds put every input left, every output right).
+      const auto& old_die = options.restart_seed->die;
+      const auto  project = [&](const ph::Terminal& old) -> std::optional<std::pair<int64_t, int64_t>> {
+        if (v.fp.die == old_die) {
+          return std::pair{old.x, old.y};
+        }
+        const auto& die = v.fp.die;
+        if (old_die.empty() || die.empty()) {
+          return std::nullopt;
+        }
+        const double ow = old_die.xh - old_die.xl, oh = old_die.yh - old_die.yl;
+        const double sx = (old.x - old_die.xl) / ow, sy = (old.y - old_die.yl) / oh;
+        const auto   x = [&](double f) { return std::llround(die.xl + std::clamp(f, 0.0, 1.0) * (die.xh - die.xl)); };
+        const auto   y = [&](double f) { return std::llround(die.yl + std::clamp(f, 0.0, 1.0) * (die.yh - die.yl)); };
+        if (old.x == old_die.xl || old.x == old_die.xh) {
+          return std::pair{int64_t(old.x == old_die.xl ? die.xl : die.xh), y(sy)};
+        }
+        if (old.y == old_die.yl || old.y == old_die.yh) {
+          return std::pair{x(sx), int64_t(old.y == old_die.yl ? die.yl : die.yh)};
+        }
+        return std::nullopt;  // an inset or interior pin keeps the fresh seed
+      };
+      std::vector<std::optional<std::pair<int64_t, int64_t>>> projected(v.fp.terminals.size());
+      for (size_t i = 0; i < v.fp.terminals.size(); ++i) {
+        const auto& terminal = v.fp.terminals[i];
         for (const auto& old : options.restart_seed->terminals) {
-          // A resynthesis restart can resize the generated die. Keep the fresh
-          // perimeter seeds in that case; old edge coordinates may now be interior.
-          if (v.fp.die == options.restart_seed->die && terminal.name == old.name && terminal.status != Status::FIXED
-              && terminal.status != Status::LOCKED) {
-            terminal.x = old.x;
-            terminal.y = old.y;
-            ++reused_ios;
+          if (terminal.name == old.name && terminal.status != Status::FIXED && terminal.status != Status::LOCKED) {
+            projected[i] = project(old);
             break;
           }
+        }
+      }
+      // Two pins projected onto one point would stack: then the fresh seeds stay for all of them.
+      std::set<std::pair<int64_t, int64_t>> taken;
+      for (size_t i = 0; i < v.fp.terminals.size(); ++i) {
+        if (projected[i] && !taken.insert(*projected[i]).second) {
+          std::ranges::fill(projected, std::nullopt);
+          break;
+        }
+      }
+      for (size_t i = 0; i < v.fp.terminals.size(); ++i) {
+        if (projected[i]) {
+          v.fp.terminals[i].x = projected[i]->first;
+          v.fp.terminals[i].y = projected[i]->second;
+          ++reused_ios;
         }
       }
     }
@@ -10494,6 +11101,14 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   control.bins_x = control.bins_y    = options.bins;
   control.num_threads                = options.threads;
   control.dynamic_bins               = options.dynamic_bins;
+  if (options.auto_bins && !options.dynamic_bins && v.fp.rows.size() >= 2 && options.bins > 0) {
+    // grid.density_mode=auto: the fixed grid unless its bin is taller than 8 rows, where clumps of small cells hide
+    // inside one bin (Sky130HD liteeth: 64 bins on a 3.1 mm die are 48 um; GP met its overflow goal while 20 um windows
+    // held up to 5.8 times their area). Then the grid is sized from the movable area, as in dynamic mode.
+    const double row  = double(std::abs(v.fp.rows[1].y - v.fp.rows[0].y));
+    const double side = std::max(double(v.fp.die.xh - v.fp.die.xl), double(v.fp.die.yh - v.fp.die.yl));
+    control.dynamic_bins = row > 0 && side / options.bins > 8 * row;
+  }
   control.bin_max                    = options.bin_max;
   control.auxiliary_bins             = auxiliary_route_bins(options);
   control.local_density_weight       = options.local_density_weight;
@@ -10501,6 +11116,27 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   control.timing_spread_weight       = options.timing_spread_weight;
   control.local_density_bins         = options.local_density_bins;
   control.local_density_range        = options.local_density_range;
+  control.cell_repulsion_weight      = options.cell_repulsion_weight;
+  control.cell_repulsion_reach       = options.cell_repulsion_reach;
+  control.cell_repulsion_start       = options.cell_repulsion_start;
+  if (options.local_density_reach > 0 && options.local_density_weight > 0 && v.design.num_movable > 0) {
+    // A reach of about one or two cells, whatever the technology: the local grid pitch is the die over
+    // local_density_bins, so a range in pitches is a different number of cells on every die.
+    double side = 0;
+    int    count = 0;
+    for (int i = 0; i < v.design.num_movable; ++i) {
+      if (i < int(v.design.node_macro.size()) && v.design.node_macro[i]) {
+        continue;
+      }
+      side += std::sqrt(v.design.node_size_x[i] * v.design.node_size_y[i]);
+      ++count;
+    }
+    const auto&  l     = v.design.layout;
+    const double pitch = std::max(l.xh - l.xl, 1e-9) / std::max(1, options.local_density_bins);
+    if (count > 0) {
+      control.local_density_range = std::clamp(options.local_density_reach * side / count / pitch, .5, 32.);
+    }
+  }
   control.local_density_jitter       = options.local_density_jitter;
   control.macro_cell_density_reach   = options.macro_cell_density_reach;
   control.macro_cell_density_weight  = std::any_of(v.design.node_macro.begin(),
@@ -10964,6 +11600,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     unsigned             selected = 0, rounds_run = 0;
     size_t               moved_cells = 0;
     Legroute_plan_report report;
+    unsigned             gate_resumes    = 0;  // the gate's GP resumes, their time and the gate's (2.2)
+    double               gate_gp_seconds = 0, gate_seconds = 0;
+    std::string          gate_stop, gate_cut;
   };
   std::optional<Plan_outcome>                                 plan_outcome;
   std::optional<Multirow_report>                              multirow_report;
@@ -10997,7 +11636,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                                         io_pitch,
                                         macro ? options.macro_pin_step : options.fp_pin_step,
                                         macro ? options.macro_pin_improvement : options.fp_pin_improvement,
-                                        initialize);
+                                        initialize,
+                                        options.io_macro_detour ? std::optional{lef_track_capacity(tech)} : std::nullopt);
     auto&      history = macro ? macro_pin_history : fp_pin_history;
     const auto stage   = macro ? "macro" : "fp";
     const bool first   = history.empty();
@@ -11176,6 +11816,28 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       }
       make_arrays(v, tech);
       metrics.legal = true;
+    } else if ((options.route_handoff || options.wished) && options.legalize_cells) {
+      // Wished positions: the base is not legal, so the edit keeps its seed and the cells it did not touch stay where
+      // they are. Nothing legalizes here; the router does.
+      if (options.wished_spread_new_only) {  // synth.place.wished_spread_new_only: a kept cell is not part of the pile
+        std::unordered_map<std::string_view, std::string_view> before;
+        for (const auto& c : previous->components) {
+          before.emplace(c.name.view(), c.macro.view());
+        }
+        std::unordered_map<std::string_view, std::string_view> master;
+        for (const auto& c : v.cells) {
+          master.emplace(c.name.view(), c.macro.view());
+        }
+        std::erase_if(changed, [&](const std::string& name) {
+          const auto old = before.find(name), now = master.find(name);
+          return old != before.end() && now != master.end() && old->second == now->second;
+        });
+      }
+      spread_wished_edits(v, tech, changed, options.density);
+      // A tie cell an edit added has no position of its own yet (seeded at the origin): it goes to its load.
+      localize_tie_sites(v, tech, options.technology().cells, options.preserve_imported_ties, true);
+      make_arrays(v, tech);
+      metrics.legal = false;
     } else if (options.legalize_cells
                && legalize_edits(v, tech, *previous, changed, eco, options.eco_trace_cells, options.eco_connectivity_weight)) {
       metrics.legal = true;
@@ -11234,10 +11896,14 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       }
       make_arrays(v, tech);
     }
-    control.legalize            = options.full && !terminal_active;
-    control.macro_only_legalize = defer_macro_cells;
+    control.legalize = options.full && !terminal_active;
+    // Wished positions (todo/livehd/3p-pnrflow.html): with the router to own the sites, a placement that optimization
+    // follows keeps its cells where global placement wished them. Macros are still legalized (the existing macro-only
+    // mode, which keeps the before-legalization hooks), cells are not.
+    const bool wished           = wished_positions(options);
+    control.macro_only_legalize = defer_macro_cells || wished;
     control.detailed_place
-        = options.full && !terminal_active && !defer_macro_cells && (!movable_macros || options.macro_detailed_place);
+        = options.full && !terminal_active && !defer_macro_cells && !wished && (!movable_macros || options.macro_detailed_place);
     if (options.snapshots || v.centroids) {
       control.observer_interval = options.iterations + 1;
       control.observer          = [&](const dp::Design& snapshot, dp::PlacementStage stage, int iteration) {
@@ -11263,9 +11929,10 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                 // solver. Export the same legal orientation without mutating it.
                 auto observed  = cell;
                 observed.place = place;
-                const auto row = static_cast<size_t>(std::llround((place.y - v.fp.rows.front().y) / snapshot.layout.row_height));
+                wished_row(v, observed.place, snapshot.layout.row_height);
+                const auto row = static_cast<size_t>(std::llround((observed.place.y - v.fp.rows.front().y) / snapshot.layout.row_height));
                 if (row >= v.fp.rows.size()) {
-                  throw std::runtime_error("placed cell outside rows");
+                  throw std::runtime_error("placed cell outside rows: " + cell.name + " y " + std::to_string(place.y));
                 }
                 if (!apply_row_orientation(observed, tech, v.fp.rows[row].orientation)) {
                   throw std::runtime_error("cell cannot use flipped row: " + cell.name);
@@ -11361,7 +12028,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       if (options.macro_align_global) {
         fp_control.macro_align_weight = 0;
       }
-      fp_control.legalize = fp_control.detailed_place = false;
+      fp_control.legalize = fp_control.detailed_place = fp_control.macro_only_legalize = false;
       fp_control.macro_only_legalize                  = false;
       fp_control.centroid_weight                      = options.fp_attraction;
       fp_control.centroid_align_weight                = options.fp_align_weight;
@@ -11445,7 +12112,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         fp_control.checkpoint_after_density = options.fp_timing_after_density;
         if (options.gp_rank && !options.fp_resize) {
           fp_control.checkpoint_after_density       = false;
-          fp_control.checkpoint_overflow_milestones = {.2, .1};
+          fp_control.checkpoint_overflow_milestones = options.timing_milestones;
         }
         fp_control.checkpoint_observer = [&](const dp::GpCheckpointSample& sample) { fp_checkpoint_forced = sample.forced; };
         fp_control.checkpoint          = [&](const dp::Design& physical, int iteration) {
@@ -11694,7 +12361,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       // not run a full ranking update at every sample on large macro designs.
       if ((final_timing || options.gp_rank) && !options.native_gp_timing) {
         control.checkpoint_after_density       = false;
-        control.checkpoint_overflow_milestones = {.2, .1};
+        control.checkpoint_overflow_milestones = options.timing_milestones;
       }
       control.checkpoint_observer = [&](const dp::GpCheckpointSample& sample) {
         macro_checkpoint_forced   = sample.forced;
@@ -13587,7 +14254,35 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     bool                 measured_plan_pass    = false;
     bool                 plan_recovery_started = false;
     const bool           coarse_feedback       = options.legroute_plan.route_model == "coarse";
-    const unsigned       feedback_rounds       = options.legroute_plan.rounds;
+    // plan.inflate=tile: OpenROAD's routability loop (gpl routeBase.cpp): congested tiles inflate their cells,
+    // accumulating, round after round until the route fits (see Legroute_plan in place.hpp)
+    const bool           tile_inflate          = options.legroute_plan.inflate == "tile";
+    // plan.gate_jumps (todo/livehd/3p-pnrflow.html, 2.2): the whole inflation map in a few bracketed resumes
+    const bool                   gate_jumps            = tile_inflate && options.legroute_plan.gate_jumps > 0;
+    const unsigned               feedback_rounds       = gate_jumps     ? options.legroute_plan.gate_jumps
+                                                         : tile_inflate ? options.legroute_plan.tile_rounds
+                                                                        : options.legroute_plan.rounds;
+    std::vector<double>          tile_ratio;       // accumulated area ratio per movable cell
+    double                       tile_added  = 0;  // accumulated inflation area
+    size_t                       tile_best   = std::numeric_limits<size_t>::max();
+    unsigned                     tile_misses = 0;
+    // The gate's state: the base pose every jump starts from (bracket: round 0; remap: the best round), its map and
+    // the inflation already in it, the bracket of scales, and what the gate cost (both loops report it).
+    std::optional<Plan_snapshot> gate_base;
+    Legroute_congestion          gate_base_map;
+    std::vector<double>          gate_base_ratio;
+    size_t                       gate_best_residual = 0, gate_first_residual = 0, gate_first_overflow = 0;
+    unsigned                     gate_base_round = 0;
+    double                       gate_scale = 1, gate_lo = 0, gate_hi = 0;
+    unsigned                     gate_resumes    = 0;
+    double                       gate_gp_seconds = 0;
+    std::string                  gate_stop;
+    std::string                  gate_cut_reason;          // non-empty: the cut check bounds the overflow
+    Legroute_cut_check           gate_cut;                 // the last measured round's
+    std::string                  gate_trace;               // JSON array items: one per measured round
+    bool                         gate_area_bound  = false;  // the last jump asked for more than the free placeable area
+    bool                         gate_density_now = false, gate_tried_other = false;  // gate_recover=auto
+    size_t                       gate_other_residual = 0;
     // true: the round needs no further recovery slice (the route fits, the candidate was rejected, the budget is
     // spent, or this is a measure-only round)
     const auto run_plan_round = [&](dp::Design& design,
@@ -13608,6 +14303,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         macro_checkpoint_forced = true;
         const auto update       = control.checkpoint(design, control.max_iterations);
         design.net_weights      = update.net_weights;
+      }
+      if (const size_t evicted = evict_from_macros(design, control.target_density)) {
+        std::fprintf(stderr, "legroute plan %u: %zu cells moved out of macro bodies before the route\n", round, evicted);
       }
       auto frame = sat_frame(design, false);
       if (options.handoff_taps) {
@@ -13654,7 +14352,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         std::filesystem::create_directories(round_dir);
         write_legroute_input(frame, power, round_dir);
       }
-      const auto plan = legroute_plan(tech, frame, final_gp_timing, lopt, power, profile, options.legroute_plan.net_pops);
+      Legroute_congestion tile_map;
+      const auto plan = legroute_plan(tech, frame, final_gp_timing, lopt, power, profile, options.legroute_plan.net_pops,
+                                      tile_inflate ? &tile_map : nullptr);
       // Where the route does not fit: the cells of the nets under pressure, and the neighbourhood of the hot tiles.
       const auto&         fill = plan.component_pressure;
       std::vector<size_t> affected_components;
@@ -13670,7 +14370,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         // A small absolute patch may still cover most of a small design.
         // Treat it as localized only when a quarter of the movable cells
         // bounds the affected neighborhood.
-        local_scope = nearby_cells > 0 && nearby_cells <= size_t(design.num_movable) / 4;
+        local_scope = !tile_inflate && nearby_cells > 0 && nearby_cells <= size_t(design.num_movable) / 4;
         std::fprintf(stderr,
                      "legroute plan %u: %zu hot tiles, %zu nearby cells, %s feedback\n",
                      round,
@@ -13700,18 +14400,90 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                    plan.overflow_tracks_v,
                    plan.search_pops,
                    plan.seconds);
+      // Of the nets that cross a gcell edge, the ones whose tree no straight, L or Z route could make. They end
+      // unrouted 9 to 26 times as often as the rest (Sky130 sha3, liteeth), and a placement that routes has few.
+      std::fprintf(stderr, "legroute plan %u: %zu of %zu crossing nets needed the maze, in %zu gcells\n", round, plan.maze_nets,
+                   plan.crossing_nets, plan.maze_gcells);
+      // The cut check (2.2), on the tile map of this route: reported by both loops, acted on by plan.gate_jumps.
+      gate_cut                  = {};
+      gate_cut_reason           = {};
+      std::string gate_cut_json = "null";
+      if (tile_inflate && tile_map.cols > 0 && tile_map.rows > 0) {
+        const double                    tw = double(tile_map.bounds.xh - tile_map.bounds.xl) / tile_map.cols;
+        const double                    th = double(tile_map.bounds.yh - tile_map.bounds.yl) / tile_map.rows;
+        std::vector<std::array<int, 4>> boxes;
+        boxes.reserve(design.flat_net2pin_start.empty() ? 0 : design.flat_net2pin_start.size() - 1);
+        for (size_t n = 0; n + 1 < design.flat_net2pin_start.size(); ++n) {
+          std::array<int, 4> box{tile_map.cols, tile_map.rows, -1, -1};
+          for (int k = design.flat_net2pin_start[n]; k < design.flat_net2pin_start[n + 1]; ++k) {
+            const int    pin  = design.flat_net2pin[size_t(k)];
+            const int    node = design.pin2node[size_t(pin)];
+            const double x    = design.node_x[size_t(node)] + design.pin_offset_x[size_t(pin)];
+            const double y    = design.node_y[size_t(node)] + design.pin_offset_y[size_t(pin)];
+            const int    tx   = std::clamp(int((x - tile_map.bounds.xl) / tw), 0, tile_map.cols - 1);
+            const int    ty   = std::clamp(int((y - tile_map.bounds.yl) / th), 0, tile_map.rows - 1);
+            box = {std::min(box[0], tx), std::min(box[1], ty), std::max(box[2], tx), std::max(box[3], ty)};
+          }
+          if (box[2] > box[0] || box[3] > box[1]) {
+            boxes.push_back(box);
+          }
+        }
+        gate_cut = legroute_cut_check(tile_map, boxes);
+        if (plan_residual && gate_cut.cut_ratio >= 1) {
+          gate_cut_reason = std::format("cut-bound: {} nets cross the {} boundary at {} {} over {} tracks",
+                                        gate_cut.cut_nets,
+                                        gate_cut.cut_vertical ? "column" : "row",
+                                        gate_cut.cut_vertical ? "column" : "row",
+                                        gate_cut.cut_index,
+                                        gate_cut.cut_tracks);
+        } else if (plan_residual && std::max(gate_cut.span_ratio_h, gate_cut.span_ratio_v) >= 1) {
+          gate_cut_reason = std::format("global: the net spans need {:.3f} H / {:.3f} V of the grid's tracks",
+                                        gate_cut.span_ratio_h,
+                                        gate_cut.span_ratio_v);
+        }
+        std::fprintf(stderr,
+                     "legroute gate %u: cut check: worst %s boundary %d, %zu nets over %zu tracks (%.3f); net spans over "
+                                        "capacity H %.3f V %.3f; routed demand H %.3f V %.3f; %.1f%% of the gcells at or over 1%s%s\n",
+                     round,
+                     gate_cut.cut_vertical ? "column" : "row",
+                     gate_cut.cut_index,
+                     gate_cut.cut_nets,
+                     gate_cut.cut_tracks,
+                     gate_cut.cut_ratio,
+                     gate_cut.span_ratio_h,
+                     gate_cut.span_ratio_v,
+                     gate_cut.demand_ratio_h,
+                     gate_cut.demand_ratio_v,
+                     100 * gate_cut.hot_share,
+                     gate_cut_reason.empty() ? "" : "; ",
+                     gate_cut_reason.c_str());
+        gate_cut_json = std::format(
+            R"({{"cut_ratio":{},"cut_vertical":{},"cut_index":{},"cut_nets":{},"cut_tracks":{},"span_ratio_h":{},"span_ratio_v":{},"demand_ratio_h":{},"demand_ratio_v":{},"hot_share":{},"bound":"{}"}})",
+            gate_cut.cut_ratio,
+            gate_cut.cut_vertical,
+            gate_cut.cut_index,
+            gate_cut.cut_nets,
+            gate_cut.cut_tracks,
+            gate_cut.span_ratio_h,
+            gate_cut.span_ratio_v,
+            gate_cut.demand_ratio_h,
+            gate_cut.demand_ratio_v,
+            gate_cut.hot_share,
+            gate_cut_reason);
+      }
       if (!round_dir.empty()) {
         write_legroute_plan_failures(plan, round_dir + "/plan_failures.tsv");
         std::ofstream report(round_dir + "/plan.json");
         // the round's own fields, then the route's (legroute_plan_json) in the same object
         report << std::format(
-            R"({{"backend":"native","global_astar_weight":{},"global_pattern":{},"capacity_share":{},"measure_only":{},"nearby_cells":{},"local_scope":{},)",
+            R"({{"backend":"native","global_astar_weight":{},"global_pattern":{},"capacity_share":{},"measure_only":{},"nearby_cells":{},"local_scope":{},"gate_cut":{},)",
             options.legroute_options.global_astar_weight,
             options.legroute_options.global_pattern,
             legroute_capacity_share(options),
             measure_only,
             nearby_cells,
-            local_scope)
+            local_scope,
+            gate_cut_json)
                << legroute_plan_json(plan).substr(1) << '\n';
         if (!report) {
           throw std::runtime_error("cannot write legroute plan report");
@@ -13748,13 +14520,159 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                      decision.reason.c_str(),
                      decision.worst_data_slack_ps ? std::format("{:.3f}", *decision.worst_data_slack_ps).c_str() : "unavailable");
         measured_plan_pass = plan_residual == 0;
-        if (!plan_selection->recovery_stop_reason(feedback_rounds, measured_plan_pass).empty()) {
+        if (round == 0) {
+          gate_first_residual = plan_residual;
+          gate_first_overflow = plan.overflow_tracks;
+        }
+        if (gate_jumps) {
+          // Bracket, do not creep (2.2): the jump that made this pose is judged against the best round so far (in
+          // remap, its base); under 0.5% gain (or a timing rejection) is an overshoot.
+          const auto&  lp = options.legroute_plan;
+          const double gain = round > 0 && gate_best_residual > 0 ? 1 - double(plan_residual) / double(gate_best_residual) : 0;
+          const bool   better = round > 0 && gain >= .005 && !decision.reason.starts_with("timing");
+          if (round == 0 || better) {
+            gate_best_residual = plan_residual;
+          }
+          const double made  = round > 0 ? gate_scale : 0;  // the scale of the jump that made this pose
+          // A worse round is an overshoot only when the jump moved the hot spots: more gcells over 1 that were not
+          // over 1 on the base map than base hot gcells still over 1. Otherwise it under-cleared: the cells did not
+          // spread enough (a GP slice also tightens a legal base pose: Asap7 minimax 310 -> 595 at any scale).
+          size_t       still = 0, fresh = 0;
+          if (round > 0 && gate_base_map.cols == tile_map.cols && gate_base_map.rows == tile_map.rows) {
+            const auto use = [](const Legroute_congestion& m, size_t k) {
+              return std::max({k < m.horizontal.size() ? m.horizontal[k] : 0.0,
+                               k < m.vertical.size() ? m.vertical[k] : 0.0,
+                               k < m.hard_pin_use.size() ? m.hard_pin_use[k] : 0.0});
+            };
+            for (size_t k = 0; k < size_t(tile_map.cols) * size_t(tile_map.rows); ++k) {
+              if (use(tile_map, k) > 1) {
+                ++(use(gate_base_map, k) > 1 ? still : fresh);
+              }
+            }
+          }
+          const bool overshoot = round > 0 && !better && (fresh > still || decision.reason.starts_with("timing"));
+          bool       rebase    = round == 0;
+          // gate_recover=auto: the jump that overshot is first retried at the same scale with the other recovery
+          // (density renormalized or not: Sky130 liteeth spreads over its empty die without it, NVDLA a clumps with
+          // it); only when both overshot does the scale change, and the better of the two modes stays.
+          bool       toggled   = false;
+          if (round > 0 && lp.gate_recover == "auto") {
+            if (overshoot && !gate_tried_other) {
+              gate_other_residual = plan_residual;
+              gate_density_now    = !gate_density_now;
+              gate_tried_other = toggled = true;
+            } else {
+              if (overshoot && gate_other_residual < plan_residual) {
+                gate_density_now = !gate_density_now;
+              }
+              gate_tried_other = false;
+            }
+          }
+          if (round > 0 && !toggled) {
+            if (lp.gate_mode == "remap") {
+              rebase = !overshoot;  // a better or an under-clearing round is the next base, as in the stepping loop
+              if (overshoot) {
+                gate_scale /= 2;
+              }
+            } else {
+              (overshoot ? gate_hi : gate_lo) = gate_scale;
+              gate_scale                      = gate_hi > 0 ? (gate_lo + gate_hi) / 2 : gate_scale * 1.5;
+            }
+          }
+          gate_trace += std::format(
+              R"({}{{"round":{},"base_round":{},"scale":{},"residual":{},"overflow_tracks":{},"gain":{},"hot_still":{},"hot_fresh":{},"overshoot":{}}})",
+              gate_trace.empty() ? "" : ",",
+              round,
+              gate_base_round,
+              made,
+              plan_residual,
+              plan.overflow_tracks,
+              gain,
+              still,
+              fresh,
+              overshoot);
+          if (rebase) {
+            gate_base       = *measured_plan;
+            gate_base_map   = tile_map;
+            gate_base_round = round;
+            gate_base_ratio = round == 0 || tile_ratio.empty() ? std::vector<double>(size_t(design.num_movable), 1.0) : tile_ratio;
+          }
+          std::string stop;
+          if (measured_plan_pass) {
+            stop = "the route fits";
+          } else if (gate_resumes >= lp.gate_jumps) {
+            stop = "jump limit";
+          } else if (lp.gate_cut_stop == "at_once" && !gate_cut_reason.empty()) {
+            stop = gate_cut_reason;
+          } else if (lp.gate_cut_stop != "off" && round > 0 && !toggled && gain < .05
+                     && (!gate_cut_reason.empty() || gate_cut.hot_share > .5)) {
+            // stall: the jump gained under 5% while the overflow is bound (a cut, the net spans) or global
+            stop = std::format("{}: a jump gained {:.1f}% with {:.1f}% of the gcells at or over 1",
+                               gate_cut_reason.empty() ? std::string{"global"} : gate_cut_reason,
+                               100 * gain,
+                               100 * gate_cut.hot_share);
+          } else if (lp.gate_cut_stop != "off" && lp.gate_mode != "remap" && !overshoot && gate_area_bound && gate_hi == 0) {
+            // bracket only: a larger scale from the same base adds no area; remap measures and inflates the new pose
+            stop = "area-bound: the inflation asked for exceeds the free placeable area";
+          } else if (lp.gate_mode != "remap" && gate_hi > 0 && gate_hi - gate_lo < .125) {
+            stop = "bracket converged";
+          } else if (lp.gate_mode == "remap" && gate_scale < .125) {
+            stop = "scale exhausted";
+          }
+          std::fprintf(stderr,
+                       "legroute gate %u: residual %zu (%zu overflow tracks), jump scale %.3f gained %.1f%%, %zu base hot gcells "
+                                          "still over 1, %zu new (%s)%s%s\n",
+                       round,
+                       plan_residual,
+                       plan.overflow_tracks,
+                       made,
+                       100 * gain,
+                       still,
+                       fresh,
+                       round == 0  ? "base"
+                                          : overshoot ? "overshoot"
+                                          : better    ? "better"
+                                                      : "under-cleared",
+                       stop.empty() ? "" : "; stops: ",
+                       stop.c_str());
+          if (!stop.empty()) {
+            gate_stop = stop;
+            return true;
+          }
+        } else if (tile_inflate) {
+          // OpenROAD keeps inflating through rounds that are worse than the best one, and stops after tile_patience
+          // rounds without a 0.5% gain; the best measured round is installed at the end either way.
+          if (double(plan_residual) < double(tile_best) * .995) {
+            tile_best   = plan_residual;
+            tile_misses = 0;
+          } else {
+            ++tile_misses;
+          }
+          if (measured_plan_pass || round >= feedback_rounds || tile_misses >= options.legroute_plan.tile_patience) {
+            gate_stop = measured_plan_pass ? "the route fits" : round >= feedback_rounds ? "round limit" : "no progress";
+            std::fprintf(stderr, "legroute plan %u: tile loop stops (%s)\n", round, gate_stop.c_str());
+            return true;
+          }
+        } else if (!plan_selection->recovery_stop_reason(feedback_rounds, measured_plan_pass).empty()) {
           return true;  // restore the measured incumbent without another GP slice
         }
       }
       // Do not spend another GP slice on a candidate already worse than the incumbent.
-      if (measure_only || !plan_residual || plan_residual > incumbent_limit) {
+      if (measure_only || !plan_residual || (!tile_inflate && plan_residual > incumbent_limit)) {
         return true;
+      }
+      if (gate_jumps && gate_base && round != gate_base_round) {
+        // the jump starts from its base pose (bracket: round 0; remap: the best round), not from this measured one
+        design          = gate_base->design;
+        final_gp_timing = gate_base->timing;
+        detail::install_handoff_io(design, v.fp.terminals, v.terminal_begin, gate_base->signal_pins);
+        if (live_session && gate_base->optimizer) {
+          live_session->restore(*gate_base->optimizer);
+        }
+        if (gate_base_round == 0 && options.legroute_plan.gate_recover == "full") {
+          plan_recovery_started = false;  // the resume from round 0 starts the recovery GP again, as the first one did
+        }
+        tile_map = gate_base_map;
       }
       const bool local_bounds = local_scope && options.legroute_plan.local_tiles > 0;
       const auto weight       = node_weight_criticality(design);  // max net weight, at least 1
@@ -13772,8 +14690,139 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       for (int i = 0; i < design.num_movable; ++i) {
         movable_area += design.node_size_x[i] * design.node_size_y[i];
       }
+      if (gate_jumps) {
+        // One jump (2.2): a gcell's cells grow by clamp(r^alpha, 1, max) of its worst ratio r on the base map, times
+        // the scale, on top of the inflation already in the base pose. The 10% most critical cells keep their size
+        // unless they are the cause: half or more of their gcell's cell area is critical.
+        const auto&         lp = options.legroute_plan;
+        const double        tw = double(tile_map.bounds.xh - tile_map.bounds.xl) / std::max(1, tile_map.cols);
+        const double        th = double(tile_map.bounds.yh - tile_map.bounds.yl) / std::max(1, tile_map.rows);
+        std::vector<size_t> tile_of(size_t(design.num_movable), SIZE_MAX);
+        std::vector<double> tile_area(tile_map.cols > 0 && tile_map.rows > 0 ? size_t(tile_map.cols) * size_t(tile_map.rows) : 0,
+                                      0);
+        std::vector<double> tile_critical(tile_area.size(), 0);
+        for (int i = 0; i < design.num_movable && !tile_area.empty(); ++i) {
+          if (!design.node_macro.empty() && design.node_macro[size_t(i)]) {
+            continue;
+          }
+          const double cx = design.node_x[i] + design.node_size_x[i] / 2, cy = design.node_y[i] + design.node_size_y[i] / 2;
+          const int    tx         = std::clamp(int((cx - tile_map.bounds.xl) / tw), 0, tile_map.cols - 1);
+          const int    ty         = std::clamp(int((cy - tile_map.bounds.yl) / th), 0, tile_map.rows - 1);
+          const size_t t          = size_t(tx) * size_t(tile_map.rows) + size_t(ty);
+          tile_of[size_t(i)]      = t;
+          const double cell_area  = design.node_size_x[i] * design.node_size_y[i];
+          tile_area[t]           += cell_area;
+          tile_critical[t]       += weight[size_t(i)] >= guard ? cell_area : 0;
+        }
+        if (gate_base_ratio.size() != size_t(design.num_movable)) {
+          gate_base_ratio.assign(size_t(design.num_movable), 1.0);
+        }
+        tile_ratio.assign(size_t(design.num_movable), 1.0);
+        std::set<size_t> hot_tiles;
+        size_t           hot = 0, kept = 0, cause = 0;
+        for (int i = 0; i < design.num_movable; ++i) {
+          const size_t t      = tile_of[size_t(i)];
+          double       target = 1;
+          if (t != SIZE_MAX) {
+            const double r = std::max({t < tile_map.horizontal.size() ? tile_map.horizontal[t] : 0.0,
+                                       t < tile_map.vertical.size() ? tile_map.vertical[t] : 0.0,
+                                       t < tile_map.hard_pin_use.size() ? tile_map.hard_pin_use[t] : 0.0});
+            if (r > 1) {
+              target = std::clamp(std::pow(r, lp.gate_alpha), 1.0, lp.gate_max_ratio);
+              if (weight[size_t(i)] >= guard) {
+                if (2 * tile_critical[t] < tile_area[t]) {
+                  ++kept;
+                  target = 1;
+                } else {
+                  ++cause;
+                }
+              }
+            }
+          }
+          if (target > 1) {
+            ++hot;
+            hot_tiles.insert(t);
+          }
+          tile_ratio[size_t(i)]  = gate_base_ratio[size_t(i)] * (1 + (target - 1) * gate_scale);
+          grow[size_t(i)]        = design.node_size_x[i] * (tile_ratio[size_t(i)] - 1);
+          added                 += grow[size_t(i)] * design.node_size_y[i];
+        }
+        std::fprintf(stderr,
+                     "legroute gate %u: jump %u at scale %.3f from round %u: %zu cells in %zu gcells over 1 (%zu critical kept, "
+                                        "%zu critical in gcells they crowd), inflation %.4g (%.1f%% of the movable area)\n",
+                     round,
+                     gate_resumes + 1,
+                     gate_scale,
+                     gate_base_round,
+                     hot,
+                     hot_tiles.size(),
+                     kept,
+                     cause,
+                     added,
+                     movable_area > 0 ? 100 * added / movable_area : 0.0);
+        if (hot == 0) {
+          gate_stop = "no gcell over 1";
+          std::fprintf(stderr, "legroute gate %u: stops (%s)\n", round, gate_stop.c_str());
+          return true;
+        }
+      } else if (tile_inflate) {
+        // the cells whose centre is in a congested tile grow by min((c / min)^e, max), the round's share of the
+        // budget scaling every tile's growth down when it is exceeded (OpenROAD scaleInflationToBudget)
+        const auto&         lp = options.legroute_plan;
+        if (tile_ratio.empty()) {
+          tile_ratio.assign(size_t(design.num_movable), 1.0);
+        }
+        std::vector<double> step(size_t(design.num_movable), 1.0);
+        double              step_area = 0;
+        const double        tw = double(tile_map.bounds.xh - tile_map.bounds.xl) / std::max(1, tile_map.cols);
+        const double        th = double(tile_map.bounds.yh - tile_map.bounds.yl) / std::max(1, tile_map.rows);
+        size_t              hot = 0, tile_guarded = 0;
+        for (int i = 0; i < design.num_movable && tile_map.cols > 0 && tile_map.rows > 0; ++i) {
+          if (!design.node_macro.empty() && design.node_macro[size_t(i)]) {
+            continue;
+          }
+          const double cx = design.node_x[i] + design.node_size_x[i] / 2, cy = design.node_y[i] + design.node_size_y[i] / 2;
+          const int    tx = std::clamp(int((cx - tile_map.bounds.xl) / tw), 0, tile_map.cols - 1);
+          const int    ty = std::clamp(int((cy - tile_map.bounds.yl) / th), 0, tile_map.rows - 1);
+          const size_t t  = size_t(tx) * size_t(tile_map.rows) + size_t(ty);
+          // the worse of the tile's H use, V use and hard pins against their limit: a tile over its hard-pin limit
+          // spreads like a tile over its tracks
+          const double c  = std::max({t < tile_map.horizontal.size() ? tile_map.horizontal[t] : 0.0,
+                                      t < tile_map.vertical.size() ? tile_map.vertical[t] : 0.0,
+                                      t < tile_map.hard_pin_use.size() ? tile_map.hard_pin_use[t] : 0.0});
+          if (c < lp.tile_min_congestion) {
+            continue;
+          }
+          // the most timing-critical cells (top 10% by timing weight) keep their size, as in the pressure mode: the
+          // loop without it cost Sky130 liteeth 5.5 ns
+          if (weight[size_t(i)] >= guard) {
+            ++tile_guarded;
+            continue;
+          }
+          const double r = std::min(std::pow(c / lp.tile_min_congestion, lp.tile_exponent), lp.tile_max_ratio);
+          step[size_t(i)] = r;
+          step_area      += (r - 1) * tile_ratio[size_t(i)] * design.node_size_x[i] * design.node_size_y[i];
+          ++hot;
+        }
+        const double budget = lp.tile_budget * movable_area;
+        const double share  = std::min(budget / std::max(1u, lp.tile_budget_parts), std::max(0.0, budget - tile_added));
+        const double scale  = step_area > share ? (step_area > 0 ? share / step_area : 0) : 1;
+        for (int i = 0; i < design.num_movable; ++i) {
+          tile_ratio[size_t(i)] *= 1 + (step[size_t(i)] - 1) * scale;
+          grow[size_t(i)]        = design.node_size_x[i] * (tile_ratio[size_t(i)] - 1);
+          added                 += grow[size_t(i)] * design.node_size_y[i];
+        }
+        tile_added += step_area * scale;
+        std::fprintf(stderr, "legroute plan %u: tile inflation: %zu cells in congested tiles (%zu timing-critical kept), step area %.4g (scale %.3f), total %.4g of budget %.4g\n",
+                     round, hot, tile_guarded, step_area * scale, scale, tile_added, budget);
+        if (hot == 0 || share <= 0) {
+          gate_stop = hot == 0 ? "no congested tile" : "budget spent";
+          std::fprintf(stderr, "legroute plan %u: tile loop stops (%s)\n", round, gate_stop.c_str());
+          return true;
+        }
+      }
       for (const size_t i : affected_components) {
-        if (i >= size_t(design.num_movable)) {
+        if (tile_inflate || i >= size_t(design.num_movable)) {
           continue;
         }
         // actual route maps replace whole-tree width inflation; a distant endpoint of a congested net does not
@@ -13789,6 +14838,52 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         grow[i]            = design.node_size_x[i] * (ratio - 1);
         added             += grow[i] * design.node_size_y[i];
       }
+      // Room for hard-pin cells (0.5, opt-in): a cell with 3+ hard input pins widens by hard_cell_pad sites, one with
+      // 1-2 in a gcell at hard_pin_pad_near of the hard-pin limit by hard_pin_pad_near_sites. It scales with the
+      // inflation below when the core is short, and alone does not make a round worth a GP slice.
+      std::vector<double> padded;
+      if (const auto& lo = options.legroute_options;
+          (lo.hard_cell_pad > 0 || lo.hard_pin_pad_near > 0) && size_t(design.num_movable) <= v.cells.size()) {
+        const auto rule = legroute_hard_pin_rule(tech, profile, lo.route_escape);
+        padded.assign(size_t(design.num_movable), 0);
+        std::map<std::string, unsigned> hard_of;
+        const double tw = tile_map.cols > 0 ? double(tile_map.bounds.xh - tile_map.bounds.xl) / tile_map.cols : 0;
+        const double th = tile_map.rows > 0 ? double(tile_map.bounds.yh - tile_map.bounds.yl) / tile_map.rows : 0;
+        size_t       n3 = 0, n12 = 0;
+        for (int i = 0; i < design.num_movable; ++i) {
+          if (!design.node_macro.empty() && design.node_macro[size_t(i)]) {
+            continue;
+          }
+          const auto& name = v.cells[size_t(i)].macro;
+          auto        it   = hard_of.find(name);
+          if (it == hard_of.end()) {
+            const auto m = tech.macros.find(name);
+            it           = hard_of.emplace(name, m == tech.macros.end() ? 0u : hard_input_pins(m->second, rule)).first;
+          }
+          double sites = 0;
+          if (it->second >= 3) {
+            sites  = lo.hard_cell_pad;
+            n3    += sites > 0;
+          } else if (it->second > 0 && lo.hard_pin_pad_near > 0 && tw > 0 && th > 0 && !tile_map.hard_pin_ratio.empty()) {
+            const double cx = design.node_x[i] + design.node_size_x[i] / 2, cy = design.node_y[i] + design.node_size_y[i] / 2;
+            const int    tx = std::clamp(int((cx - tile_map.bounds.xl) / tw), 0, tile_map.cols - 1);
+            const int    ty = std::clamp(int((cy - tile_map.bounds.yl) / th), 0, tile_map.rows - 1);
+            const size_t t  = size_t(tx) * size_t(tile_map.rows) + size_t(ty);
+            if (t < tile_map.hard_pin_ratio.size() && tile_map.hard_pin_ratio[t] >= lo.hard_pin_pad_near) {
+              sites = lo.hard_pin_pad_near_sites;
+              ++n12;
+            }
+          }
+          padded[size_t(i)]  = sites * design.layout.site_width;
+          grow[size_t(i)]   += padded[size_t(i)];
+          added             += padded[size_t(i)] * design.node_size_y[i];
+        }
+        std::fprintf(stderr,
+                     "legroute plan %u: hard-pin padding on %zu cells with 3+ hard pins and %zu with 1-2 near the limit\n",
+                     round,
+                     n3,
+                     n12);
+      }
       // the widened cells must fit the core: the GP target density rises up to 0.90 of the free core area (fixed
       // nodes clipped to the core), beyond that the inflation scales down
       const auto& l          = design.layout;
@@ -13800,12 +14895,16 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       }
       const double free_area = std::max(0.0, (l.xh - l.xl) * (l.yh - l.yl) - fixed_area);
       const double wanted    = added;
+      gate_area_bound        = movable_area + wanted > .90 * free_area;
       // A repair tries only the inflation that fits, then remeasures. An
       // oversized virtual proposal alone is not a physical capacity proof.
       if (movable_area + added > .90 * free_area) {
         const double scale = added > 0 ? std::max(0.0, .90 * free_area - movable_area) / added : 0;
         for (auto& g : grow) {
           g *= scale;
+        }
+        for (auto& p : padded) {
+          p *= scale;
         }
         added *= scale;
       }
@@ -13822,7 +14921,14 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                    added,
                    control.target_density,
                    density);
-      if (!coarse_feedback && std::ranges::none_of(grow, [](double g) { return g > 0; })) {
+      bool inflating = std::ranges::any_of(grow, [](double g) { return g > 0; });
+      if (!padded.empty()) {
+        inflating = false;
+        for (size_t i = 0; i < padded.size(); ++i) {
+          inflating |= grow[i] - padded[i] > 1e-9;
+        }
+      }
+      if (!coarse_feedback && !inflating) {
         // Nothing to widen: the residual is unresolved nets (a search budget, no measured overflow) or overflow
         // whose cells are all timing-protected. A GP slice without inflation has no routing objective, only
         // reshuffles the converged placement (measured: more residual, never less) and costs a full GP budget.
@@ -13910,7 +15016,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       } else {
         ctl.density_weight_seed.reset();
       }
-      ctl.legalize = ctl.detailed_place = false;
+      ctl.legalize = ctl.detailed_place = ctl.macro_only_legalize = false;
       ctl.before_legalize               = {};
       ctl.after_macro_legalize          = {};
       ctl.progress_observer             = {};
@@ -14042,17 +15148,24 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         };
       }
       dp::GpState state;
-      const auto  placed = live_session
-                               ? live_session->advance(design,
-                                                       ctl,
-                                                       session_identities(),
-                                                       "plan_rebalance",
-                                                       minimum_steps,
-                                                       {},
-                                                       false,
-                                                       (global_recovery || coarse_feedback) && !plan_recovery_started)
-                               : dp::place(design, ctl, ctl.checkpoint ? nullptr : &state);
+      const auto  gp_start = std::chrono::steady_clock::now();
+      const auto  placed
+          = live_session ? live_session->advance(design,
+                                                 ctl,
+                                                 session_identities(),
+                                                 "plan_rebalance",
+                                                 minimum_steps,
+                                                                        {},
+                                                 false,
+                                                 (global_recovery || coarse_feedback) && !plan_recovery_started
+                                                     && (!gate_jumps || options.legroute_plan.gate_recover == "full"),
+                                                 gate_jumps
+                                                     && (options.legroute_plan.gate_recover == "density"
+                                                         || (options.legroute_plan.gate_recover == "auto" && gate_density_now)))
+                                                : dp::place(design, ctl, ctl.checkpoint ? nullptr : &state);
       const unsigned iterations  = unsigned(placed.iterations);
+      gate_gp_seconds           += std::chrono::duration<double>(std::chrono::steady_clock::now() - gp_start).count();
+      ++gate_resumes;
       plan_recovery_started     |= global_recovery || coarse_feedback;
       if (iterations < minimum_steps) {
         throw std::runtime_error("planning GP stopped before its requested minimum iteration count");
@@ -14129,11 +15242,15 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       unsigned                     attempts_run         = 0;
       std::string                  stop_reason;
       std::optional<Plan_snapshot> best_plan;
+      const auto                   gate_start = std::chrono::steady_clock::now();
       for (unsigned round = 0; round <= feedback_rounds; ++round) {
         const bool done = run_plan_round(design, round, round == feedback_rounds, best);
         ++attempts_run;
         stop_reason = plan_selection->recovery_stop_reason(feedback_rounds, measured_plan_pass);
         if (!plan_selection->last().accepted) {
+          if (tile_inflate && !done) {
+            continue;  // a worse round: the tile loop inflates further from it; the incumbent stays the best
+          }
           break;
         }
         best                 = plan_residual;
@@ -14151,6 +15268,39 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       if (!best_plan) {
         throw std::logic_error("legroute plan did not retain its initial measured pose");
       }
+      gate_base.reset();
+      const double gate_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - gate_start).count();
+      const auto   gate_name    = gate_jumps     ? "jumps-" + options.legroute_plan.gate_mode
+                                  : tile_inflate ? std::string{"tile"}
+                                                 : std::string{"pressure"};
+      // (2.2, item 4) what the gate cost and where it ended, comparable between the loops
+      std::fprintf(stderr,
+                   "legroute gate: %s loop, %u GP resumes, GP %.1f s of %.1f s, overflow tracks %zu -> %zu (residual %zu -> "
+                   "%zu), stop: %s%s%s\n",
+                   gate_name.c_str(),
+                   gate_resumes,
+                   gate_gp_seconds,
+                   gate_seconds,
+                   gate_first_overflow,
+                   selected_report.overflow_tracks,
+                   gate_first_residual,
+                   best,
+                   gate_stop.empty() ? stop_reason.c_str() : gate_stop.c_str(),
+                   gate_cut_reason.empty() ? "" : "; cut check: ",
+                   gate_cut_reason.c_str());
+      const auto gate_json = std::format(
+          R"({{"loop":"{}","resumes":{},"gp_seconds":{},"seconds":{},"first_residual":{},"final_residual":{},"first_overflow_tracks":{},"final_overflow_tracks":{},"stop":"{}","cut_bound":"{}","trace":[{}]}})",
+          gate_name,
+          gate_resumes,
+          gate_gp_seconds,
+          gate_seconds,
+          gate_first_residual,
+          best,
+          gate_first_overflow,
+          selected_report.overflow_tracks,
+          gate_stop.empty() ? stop_reason : gate_stop,
+          gate_cut_reason,
+          gate_trace);
       design          = best_plan->design;
       final_gp_timing = best_plan->timing;
       detail::install_handoff_io(design, v.fp.terminals, v.terminal_begin, best_plan->signal_pins);
@@ -14171,12 +15321,27 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                    moved,
                    displacement);
       const bool overflow_left = best != 0;
-      const bool may_grow      = options.allow_increase_area && options.generated_core
+      // A larger core gives tracks to nets that overflow or ran out of search. A few nets the plan cannot connect
+      // (a pin behind a macro or a blockage) stay disconnected on any core, and a handful of overflowing edges
+      // (liteeth: 2 of some 100,000) cost far less than the restarted placement does. Growth needs nets that ran out of
+      // search, overflow on at least 0.2% of the plan's edges, or more than a tenth of the nets disconnected (edges with
+      // no capacity at all).
+      const size_t plan_edges  = 2 * size_t(std::max(1, selected_report.cols)) * size_t(std::max(1, selected_report.rows));
+      const bool   area_helps  = selected_report.search_limited > 0 || selected_report.overflow_edges * 500 > plan_edges
+                              || selected_report.topology_disconnected * 10 > selected_report.signals;
+      // With hard macros a larger core means a new macro plan, and the cells are placed again around macros that moved:
+      // on liteeth (ASAP7 and Sky130HD) the restarted placement had 30 times the overflow of the one it replaced. Until
+      // that restart keeps the better of the two, a macro design continues with the placement it has.
+      const bool has_macros    = std::any_of(v.cells.begin(), v.cells.end(), [&](const auto& c) {
+        const auto m = tech.macros.find(c.macro);
+        return m != tech.macros.end() && ph::hard_macro(m->second);
+      });
+      const bool may_grow      = area_helps && !has_macros && options.allow_increase_area && options.generated_core
                             && options.legroute_area_restarts_used < options.legroute_area_restarts;
       if (!options.output_dir.empty()) {
         std::ofstream report(options.output_dir + "/legroute_plan_selection.json");
         report << std::format(
-            R"({{"selected_round":{},"rounds_run":{},"stop_reason":"{}","routing_residual":{},"unresolved_and_overflow":{},"moved_cells":{},"displacement_dbu":{},"overflow_left":{},"outcome":"{}","local_scope":{},)",
+            R"({{"selected_round":{},"rounds_run":{},"stop_reason":"{}","routing_residual":{},"unresolved_and_overflow":{},"moved_cells":{},"displacement_dbu":{},"overflow_left":{},"outcome":"{}","local_scope":{},"gate":{},)",
             selected,
             attempts_run,
             stop_reason,
@@ -14186,13 +15351,15 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
             displacement,
             overflow_left,
             !overflow_left ? "fits" : may_grow ? "area_restart" : "continued_with_overflow",
-            selected_local_scope)
+            selected_local_scope,
+            gate_json)
                << legroute_plan_json(selected_report).substr(1) << '\n';
         if (!report) {
           throw std::runtime_error("cannot write legroute plan selection");
         }
       }
-      plan_outcome = Plan_outcome{selected, attempts_run, moved, selected_report};
+      plan_outcome = Plan_outcome{selected, attempts_run, moved, selected_report, gate_resumes, gate_gp_seconds, gate_seconds,
+                                  gate_stop.empty() ? stop_reason : gate_stop, gate_cut_reason};
       if (!overflow_left) {
         return;
       }
@@ -14213,7 +15380,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         std::fprintf(stderr,
                      "legroute plan: %s; %s, so placement continues to the terminal legalizer with that round\n",
                      why.c_str(),
-                     options.allow_increase_area && options.generated_core
+                     !area_helps ? "too little for a larger core to pay"
+                     : has_macros ? "a larger core would place the macros again"
+                     : options.allow_increase_area && options.generated_core
                          ? std::format("legroute.area_restarts ({}) is used up", options.legroute_area_restarts).c_str()
                          : "the core is fixed");
         return;
@@ -14241,7 +15410,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         });
       }
       auto gp     = control;
-      gp.legalize = gp.detailed_place = false;
+      gp.legalize = gp.detailed_place = gp.macro_only_legalize = false;
       const bool resume               = options.placement_area_resume && live_session->live() && !terminal_active;
       if (options.gui && !resume) {
         // The interactive session's GP is the native owner's (snapshot, fork and optimizer continuation); the plan
@@ -14257,9 +15426,76 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         // iterate under an external continuation): on vortex it ran to the 1500-step cap at 0.285 density overflow,
         // where the plain solve settles at 0.097 in 460 steps, and the plan then routed (and spread) that unconverged
         // placement for two hours at -2.7 ns.
-        auto solved = gui_native_place(v.design, gp, options, [&] {
-          return standalone_hints && placement_hints && !placement_hints->has_pull_hints();
-        });
+        // Room for hard-pin cells (0.5, opt-in legroute.hard_cell_pad): during this solve a standard cell with 3+ hard
+        // input pins carries a halo of ceil(pad / 2) sites per side in density (the solver pads and unpads it), when
+        // the padded movable area still fits the target density. The halo is gone before the session is seeded.
+        std::vector<double> saved_halo;
+        if (const auto pad = options.legroute_options.hard_cell_pad;
+            pad > 0 && v.design.node_halo_x.size() == v.design.node_x.size() && size_t(v.design.num_movable) <= v.cells.size()) {
+          const auto   rule    = legroute_hard_pin_rule(tech, ph::detect_tech_profile(tech), options.legroute_options.route_escape);
+          const double side    = std::ceil(double(pad) / 2) * v.design.layout.site_width;
+          const auto&  l       = v.design.layout;
+          double       movable = 0, extra = 0, fixed = 0;
+          std::map<std::string, unsigned> hard_of;
+          std::vector<int>                hard;
+          for (int i = 0; i < v.design.num_movable; ++i) {
+            movable += v.design.node_size_x[i] * v.design.node_size_y[i];
+            if (!v.design.node_inflatable.empty() && !v.design.node_inflatable[size_t(i)]) {
+              continue;
+            }
+            const auto& name = v.cells[size_t(i)].macro;
+            auto        it   = hard_of.find(name);
+            if (it == hard_of.end()) {
+              const auto m = tech.macros.find(name);
+              it           = hard_of.emplace(name, m == tech.macros.end() ? 0u : hard_input_pins(m->second, rule)).first;
+            }
+            if (it->second >= 3 && v.design.node_halo_x[size_t(i)] == 0) {
+              hard.push_back(i);
+              extra += 2 * side * v.design.node_size_y[i];
+            }
+          }
+          for (size_t i = size_t(v.design.num_movable); i < v.design.node_x.size(); ++i) {
+            const double w  = std::min(v.design.node_x[i] + v.design.node_size_x[i], l.xh) - std::max(v.design.node_x[i], l.xl);
+            const double h  = std::min(v.design.node_y[i] + v.design.node_size_y[i], l.yh) - std::max(v.design.node_y[i], l.yl);
+            fixed          += std::max(0.0, w) * std::max(0.0, h);
+          }
+          const double free_area = std::max(0.0, (l.xh - l.xl) * (l.yh - l.yl) - fixed);
+          const bool   fits      = !hard.empty() && movable + extra <= gp.target_density * free_area;
+          std::fprintf(stderr,
+                       "global placement: hard-pin padding %s on %zu cells (%.0f DBU per side; movable %.4g + %.4g of %.4g at "
+                       "density %.3f)\n",
+                       fits ? "applied" : "skipped",
+                       hard.size(),
+                       side,
+                       movable,
+                       extra,
+                       free_area,
+                       gp.target_density);
+          if (fits) {
+            saved_halo = v.design.node_halo_x;
+            for (const int i : hard) {
+              v.design.node_halo_x[size_t(i)] = side;
+            }
+          }
+        }
+        struct Halo_restore {
+          dp::Design&          design;
+          std::vector<double>& saved;
+          ~Halo_restore() {
+            if (!saved.empty()) {
+              design.node_halo_x = std::move(saved);
+              saved.clear();
+            }
+          }
+        };
+        std::optional<dp::Result> padded_solve;
+        {
+          Halo_restore restore{v.design, saved_halo};
+          padded_solve = gui_native_place(v.design, gp, options, [&] {
+            return standalone_hints && placement_hints && !placement_hints->has_pull_hints();
+          });
+        }
+        auto solved               = std::move(*padded_solve);
         // A cold optimizer is created by its first step: one step from the converged pose, no hooks.
         auto seed                 = gp;
         seed.max_iterations       = seed.schedule_iterations = 1;
@@ -14291,7 +15527,10 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         const auto seeded = options.placement_macro_replan ? 0 : live_session->seed_movable(v.design, session_identities());
         remap_recovery    = !options.placement_macro_replan && seeded * 10 < size_t(v.design.num_movable) * 7;
         minimum           = std::max(50u, options.legroute_plan.min_iterations);
-        gp.max_iterations = gp.schedule_iterations = int(std::max(minimum, options.legroute_plan.iterations));
+        // The core grew: a feedback round's 100 steps leave the added room nearly empty (sky130 sha3 ended at overflow
+        // 0.36). 400 held steps spread it (0.20) and keep the wirelength (route-first left 874 unrouted); a full
+        // unheld GP converged to 0.1 but at +13% HPWL and left 1,853.
+        gp.max_iterations = gp.schedule_iterations = int(std::max({minimum, options.legroute_plan.iterations, 400u}));
         gp.min_iterations                          = int(minimum);
         verify_physical_gp_input(v.design);
         if (!options.output_dir.empty()) {
@@ -14316,7 +15555,10 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         }
         if (session_checkpoint) {
           gp.checkpoint               = session_checkpoint;
-          gp.checkpoint_interval      = int(options.legroute_plan.timing_interval ? options.legroute_plan.timing_interval : 5u);
+          // A few refreshes over the slice (4 by default), not one every 5 steps: each is a full ranking STA, and a
+          // 400-step resume refreshed the weights 80 times.
+          gp.checkpoint_interval = int(options.legroute_plan.timing_interval ? options.legroute_plan.timing_interval
+                                                                             : unsigned(std::max(5, gp.max_iterations / 4)));
           gp.checkpoint_start         = 0;
           gp.checkpoint_final         = true;
           // A warm recovery slice needs periodic ranking even if the original
@@ -14717,9 +15959,20 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           return terminal_legalize(tech, frame, final_gp_timing, relaxed);
         }
       };
-      if (options.legroute) {
-        // After the plan rounds the regular terminal legalizer legalizes. A generated core that may grow restarts
-        // at a lower utilization when the cells do not fit; a fixed core reports the failure.
+      if (options.route_handoff) {
+        // The router gives the cells their sites (todo/livehd/3p-pnrflow.html): the wished positions go out as they are,
+        // except tie cells, which go beside their one load (a tie left where it was seeded can be millimetres away).
+        for (size_t i = 0; i < v.cells.size() && i < frame.components.size(); ++i) {
+          v.cells[i].place = frame.components[i].place;  // the frame is the solved placement; the view follows it
+        }
+        localize_tie_sites(v, tech, options.technology().cells, options.preserve_imported_ties, true);
+        for (size_t i = 0; i < v.cells.size() && i < frame.components.size(); ++i) {
+          frame.components[i].place = v.cells[i].place;
+        }
+      } else {
+        // The terminal legalizer legalizes (after the plan rounds with legroute). A generated core that may grow
+        // restarts at a lower utilization when the cells do not fit (legalize_fixed_frame keeps its padding then);
+        // a fixed core reports the failure.
         try {
           terminal_report = legalize_fixed_frame();
         } catch (const Terminal_legalize_unfit& e) {
@@ -14727,18 +15980,20 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
             throw;
           }
           const double utilization = options.utilization * options.area_step;
-          std::fprintf(stderr, "legroute: %s; placement restarts at utilization %.3f\n", e.what(), utilization);
+          std::fprintf(stderr,
+                       "%s%s; placement restarts at utilization %.3f\n",
+                       options.legroute ? "legroute: " : "",
+                       e.what(),
+                       utilization);
           throw Placement_area_restart(utilization, std::min(options.density, utilization + .05));
         }
-      } else {
-        terminal_report = legalize_fixed_frame();
       }
       if (multirow_report) {
         release_multirow_anchors(frame, *multirow_report);
         adopt_rail_twins(v, frame);
       }
       std::optional<std::vector<ph::Component>> before_spread;
-      if (options.tile_spread) {
+      if (options.tile_spread && !options.route_handoff) {
         // Abutting cells leave the detailed router no room for pin access: share each routing tile's whitespace.
         // Keep-outs the terminal legalizer honored: macro bodies with their halo and hard placement exclusions.
         std::vector<Spread_rect> keep_out;
@@ -14771,7 +16026,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                      double(spread.tile_w) / tech.dbu);
       }
       sat_install(v.design, frame);
-      metrics.legal = native_legal(v, tech, v.design);
+      metrics.legal = options.route_handoff ? false : native_legal(v, tech, v.design);
       if (!metrics.legal && before_spread) {
         // A keep-out the spread does not model: keep the legalizer's pose rather than fail the run.
         std::string reason;
@@ -14783,7 +16038,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       }
       metrics.hpwl  = dp::hpwl(v.design);
       metrics.alignment.cell_legalization_seconds = terminal_report ? terminal_report->seconds : 0;
-      if (!metrics.legal) {
+      if (!metrics.legal && !options.route_handoff) {
         throw std::runtime_error("terminal legalization failed independent native geometry validation");
       }
       if (live_session) {
@@ -14818,7 +16073,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         control.observer(v.design, dp::PlacementStage::legalization, metrics.iterations);
       }
     }
-    if (final_timing && options.legalize_timing_strength > 0 && !options.satlegalize && !terminal_active) {
+    if (final_timing && options.legalize_timing_strength > 0 && !options.satlegalize && !terminal_active && !options.route_handoff
+        && !options.wished) {
       for (unsigned attempt = 0; attempt < options.legalize_timing_corrections; ++attempt) {
         const auto before         = v.design;
         const auto before_metrics = metrics;
@@ -15037,7 +16293,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   if (options.full && !options.timing_seed && !options.retain_placement && !options.analyze_colors_only && !terminal_active) {
     align_macro_geometry(v, tech, v.design, false, true);
     if (!defer_macro_cells) {
-      localize_tie_sites(v, tech, options.technology().cells, options.preserve_imported_ties);
+      localize_tie_sites(v, tech, options.technology().cells, options.preserve_imported_ties, wished_positions(options));
     }
     metrics.legal = native_legal(v, tech, v.design);
     metrics.hpwl  = dp::hpwl(v.design);
@@ -15856,7 +17112,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     v.fp.rows = handoff_rows;
   }
   if (options.full && !options.timing_seed && !options.retain_placement) {
-    if (defer_macro_cells) {
+    if (defer_macro_cells || options.route_handoff || (options.wished && !terminal_active)) {
+      // The cells have no sites yet (the router gives them, or the final solve's legalization): macros and fixed
+      // cells are the legal part.
       check_fixed_and_macro_legality(tech, v.fp, options);
     } else {
       check_legality(tech, v.fp, options);
@@ -16566,6 +17824,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     result.gp_density_weight = metrics.density_weight;
   }
   result.boundary_refined   = boundary_pins.has_value();
+  result.cells_legal        = metrics.legal;
   result.unknown_const_tied = resolver.unknown_tied();
   result.qor                = std::format(
       R"({{"schema_version":1,"kind":"placement","mode":"{}","legal":{},"gp_converged":{},"gp_overflow":{},"hpwl_um":{},"initial_hpwl_um":{},"cells":{},"nets":{},"estimated_macros":{},"virtual_fillers":{},"density_constraint":"soft","timing_model":"{}","timing_approximate":{},"rc_identity":"{}","incremental":{{"enabled":{},"hit":{},"reused_blocks":{},"changed_blocks":{}}}}})",
@@ -16640,6 +17899,11 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       plan_json.AddMember("rounds_run", plan_outcome->rounds_run, allocator);
       plan_json.AddMember("moved_cells", uint64_t(plan_outcome->moved_cells), allocator);
       plan_json.AddMember("overflow_left", route.residual() != 0, allocator);
+      plan_json.AddMember("gate_resumes", plan_outcome->gate_resumes, allocator);
+      plan_json.AddMember("gate_gp_seconds", plan_outcome->gate_gp_seconds, allocator);
+      plan_json.AddMember("gate_seconds", plan_outcome->gate_seconds, allocator);
+      plan_json.AddMember("gate_stop", rapidjson::Value(plan_outcome->gate_stop.c_str(), allocator), allocator);
+      plan_json.AddMember("gate_cut", rapidjson::Value(plan_outcome->gate_cut.c_str(), allocator), allocator);
       json.AddMember("legroute", plan_json, allocator);
     }
     json.AddMember("macro_gp_timing_for_resynthesis", bool(result.macro_gp_timing), allocator);
@@ -17947,4 +19211,27 @@ int gui::serve_frozen_owner(int fd, int parent, uint64_t native_identity) {
   return 0;
 }
 
+
+gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report,
+                                physical::Floorplan* spilled, const std::vector<double>* comp_slack_ps) {
+  const auto& tech  = options.technology().lef;
+  auto        frame = placed;
+  auto        lopt  = options.legroute_options;
+  lopt.capacity_share = legroute_capacity_share(options);
+  lopt.spill          = options.legroute_plan.spill;
+  lopt.spill_crit     = options.legroute_plan.spill_crit;
+  if (lopt.spill && comp_slack_ps) {
+    lopt.spill_slack_ps = *comp_slack_ps;
+  }
+  gcell::Hints hints;
+  auto plan = legroute_plan(tech, frame, timing::Feedback{}, lopt, {}, physical::detect_tech_profile(tech), options.legroute_plan.net_pops,
+                            nullptr, nullptr, &hints);
+  if (report) {
+    *report = std::move(plan);
+  }
+  if (spilled && lopt.spill) {
+    *spilled = std::move(frame);
+  }
+  return hints;
+}
 }  // namespace livehd::placement

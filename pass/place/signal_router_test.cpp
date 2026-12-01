@@ -1115,6 +1115,20 @@ TEST(SignalRouter, MultiPinSteinerMazeDetoursAndPublishesOnlyCompleteNet) {
   const auto rc = routed_rc(f.tech, f.fp, routed, "u0:A", pins, model);
   EXPECT_NO_THROW(physical::validate_rc_tree(rc));
   EXPECT_NEAR(rc.wire_length_um, result.geometry->wire_length_um, 1e-9);
+  // Landings read back from the wires alone (the flow's path for nets the router reports none for) give the same metal.
+  const auto derived = derive_route_pins(f.tech, f.fp, routed);
+  ASSERT_EQ(derived.size(), 3U);
+  const auto again = routed_rc(f.tech, f.fp, routed, "u0:A", derived, model);
+  EXPECT_NO_THROW(physical::validate_rc_tree(again));
+  EXPECT_NEAR(again.wire_length_um, rc.wire_length_um, 1e-9);
+  double c_router = 0, c_derived = 0;
+  for (const auto& n : rc.nodes) {
+    c_router += n.capacitance_ff;
+  }
+  for (const auto& n : again.nodes) {
+    c_derived += n.capacitance_ff;
+  }
+  EXPECT_NEAR(c_derived, c_router, 1e-9);
   limits.patterns = 1;
   EXPECT_FALSE(router.propose_maze(f.net, limits).geometry);
   occupancy.insert({

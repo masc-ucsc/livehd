@@ -273,6 +273,7 @@ public:
       report(name.empty() ? message : name + " (" + message + ")");
       sdc_.commands.push_back({interp_.line(), {}, name, message});
     });
+    flush_unmatched();
   }
 
 private:
@@ -280,6 +281,15 @@ private:
     std::string name;
     bool        input = true;
   };
+
+  // A query that matches nothing is reported once the command that takes its result is known: a command accepted
+  // without effect (set_ideal_network on a net synthesis removed) loses nothing, as in OpenSTA, which only warns.
+  void flush_unmatched() {
+    for (const auto& text : unmatched_) {
+      report(text);
+    }
+    unmatched_.clear();
+  }
 
   void report(const std::string& what) {
     // An object handle prints as its name.
@@ -476,7 +486,7 @@ private:
           if (design_.keep_unmatched() && !o.flag("-regexp") && !wild(pattern) && (kind == Kind::port || kind == Kind::pin || kind == Kind::clock)) {
             names.push_back(unescaped(pattern));
           } else {
-            report(std::string(word_of(kind)) + " pattern '" + pattern + "' names no " + word_of(kind) + " of the design");
+            unmatched_.push_back(std::string(word_of(kind)) + " pattern '" + pattern + "' names no " + word_of(kind) + " of the design");
           }
         }
         for (const auto& name : names) {
@@ -1176,6 +1186,11 @@ private:
       return false;
     }
     if (!query_command) {
+      if (ignored.contains(name)) {
+        unmatched_.clear();
+      } else {
+        flush_unmatched();
+      }
       record(w);
     }
     result.clear();
@@ -1278,6 +1293,7 @@ private:
   std::unordered_map<std::string, size_t>              port_index_;
   std::unordered_map<std::string, std::vector<size_t>> bus_;
   std::set<std::string>                                reported_, min_only_slew_;
+  std::vector<std::string>                             unmatched_;  // queries that matched nothing, until their command
 };
 
 }  // namespace

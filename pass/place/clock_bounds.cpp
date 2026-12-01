@@ -173,6 +173,29 @@ std::vector<double> solve_leaf_arrivals(const std::vector<double>& budgets, cons
   return result;
 }
 
+std::vector<double> window_leaf_delays(const std::vector<double>& budgets, const std::vector<Leaf_slack_edge>& edges) {
+  if (budgets.empty() || budgets[0] != 0) {
+    throw std::invalid_argument("missing fixed clock vertex");
+  }
+  std::vector<double> need(budgets.size(), 0), cap(budgets);
+  for (const auto& e : edges) {
+    if (e.from >= budgets.size() || e.to >= budgets.size() || !std::isfinite(e.slack_ps) || !std::isfinite(e.margin_ps)) {
+      throw std::invalid_argument("invalid leaf timing edge");
+    }
+    if (e.from == e.to) {
+      continue;
+    }
+    const double gap = e.margin_ps - e.slack_ps;
+    need[e.to]       = std::max(need[e.to], gap);
+    cap[e.from]      = std::min(cap[e.from], std::max(0., -gap));
+  }
+  std::vector<double> delay(budgets.size(), 0);
+  for (size_t i = 1; i < budgets.size(); ++i) {
+    delay[i] = std::clamp(need[i], 0., std::max(0., cap[i]));
+  }
+  return delay;
+}
+
 std::map<uint64_t, unsigned> sibling_hold_drives(const Schedule_leaf& target, const std::map<Pin_label, Schedule_leaf>& captures,
                                                  const Endpoint_hold& before, const Endpoint_hold& after, double hold_margin_ps) {
   std::map<uint64_t, unsigned> drives;

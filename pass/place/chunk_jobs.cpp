@@ -1103,6 +1103,7 @@ int place_chunk_worker(const fs::path& input, const fs::path& output, const std:
       o.target_density = job.density;
       o.legalize       = true;
       o.detailed_place = stage != "macro" && job.detailed;
+      o.macro_only_legalize = false;  // a chunk is legalized locally, whatever the final handoff does
       // Fixed cut terminals and projected obstacles stay outside the movable prefix.
       auto result      = dp::place(d, o);
       report.AddMember("iterations", result.iterations, a).AddMember("overflow", result.overflow, a);

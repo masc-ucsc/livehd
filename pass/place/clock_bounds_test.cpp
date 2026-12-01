@@ -131,5 +131,24 @@ TEST(ClockBounds, RequiresTheSameEndpointsClockWaveformsAndDomains) {
   other.at("A:CK").arrivals.pop_back();
   EXPECT_FALSE(check_clock_bounds({}, {}, base, other, .05, 0).same_coverage);
 }
+TEST(ClockBounds, WindowsDelayOnlyAsFarAsFailingEdgesNeedAndPassingEdgesAllow) {
+  // Leaf 1 launches a hold path into leaf 2 that fails by 300 ps, and a setup path into leaf 3 with 200 ps to spare.
+  // Leaf 2 captures a setup path from leaf 3 that fails by 50 ps. Leaf 4 launches a failing hold path but captures a
+  // passing hold path with only 20 ps of slack. Leaf 5 has nothing to fix.
+  const std::vector<Leaf_slack_edge> edges{
+      {2, 1, -300, 0},  // hold: from capture 2 to launch 1
+      {1, 3,  200, 0},  // setup: launch 1, capture 3
+      {3, 2,  -50, 0},  // setup: launch 3, capture 2
+      {5, 4, -100, 0},  // hold: capture 5, launch 4
+      {4, 5,   20, 0},  // hold: capture 4, launch 5
+  };
+  const auto x = window_leaf_delays({0, 1000, 1000, 1000, 1000, 1000}, edges);
+  EXPECT_DOUBLE_EQ(x[1], 200);  // needs 300, its setup path into leaf 3 allows 200
+  EXPECT_DOUBLE_EQ(x[2], 0);    // needs 50 as a setup capture, but it captures the failing hold path: it may not move later
+  EXPECT_DOUBLE_EQ(x[3], 0);    // the failing setup edge it launches forbids a later arrival
+  EXPECT_DOUBLE_EQ(x[4], 20);
+  EXPECT_DOUBLE_EQ(x[5], 0);
+  EXPECT_DOUBLE_EQ(window_leaf_delays({0, 150, 1000, 1000, 1000, 1000}, edges)[1], 150);  // and its budget
+}
 }  // namespace
 }  // namespace livehd::placement

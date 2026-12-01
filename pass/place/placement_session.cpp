@@ -13,7 +13,7 @@ namespace dp = DreamPlace::native;
 dp::Result Placement_session::advance(dp::Design& design, const dp::Options& options, const std::vector<std::string>& identities,
                                       std::string phase, unsigned minimum_steps,
                                       const std::function<std::vector<std::string>()>& updated_identities, bool macro_replan,
-                                      bool recover) {
+                                      bool recover, bool renormalize) {
   if (identities.size() != design.node_x.size()
       || std::unordered_set<std::string>(identities.begin(), identities.end()).size() != identities.size()) {
     throw std::invalid_argument("placement session requires unique physical node identities");
@@ -26,8 +26,8 @@ dp::Result Placement_session::advance(dp::Design& design, const dp::Options& opt
   if (warm) {
     binding.allow_fixed_macro_move = macro_replan;
     const auto& old                = current.physical.layout;
-    binding.renormalize_density
-        = recover || design.layout.xh - design.layout.xl > old.xh - old.xl || design.layout.yh - design.layout.yl > old.yh - old.yl;
+    binding.renormalize_density    = recover || renormalize || design.layout.xh - design.layout.xl > old.xh - old.xl
+                                  || design.layout.yh - design.layout.yl > old.yh - old.yl;
     binding.restart_wirelength      = recover;
     binding.reset_routing_inflation = recover;
     std::unordered_map<std::string, int> previous;
@@ -138,7 +138,7 @@ void Placement_session::synchronize(dp::Design& design, const dp::Options& optio
   }
   auto controls           = options;
   controls.max_iterations = controls.min_slice_iterations = 0;
-  controls.legalize = controls.detailed_place = false;
+  controls.legalize = controls.detailed_place = controls.macro_only_legalize = false;
   controls.before_legalize                    = {};
   controls.after_macro_legalize               = {};
   controls.observer                           = {};

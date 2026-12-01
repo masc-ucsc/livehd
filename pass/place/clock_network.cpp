@@ -44,6 +44,95 @@ using Node            = hhds::Node_class;
 using Pin             = hhds::Pin_class;
 using Clock_instances = std::map<std::string, const physical::Component*, std::less<>>;
 
+// A reset-pipeline flop minted by pass.pcrs (its instance leaf starts with __pcrs_rstf; see pcrs::instance_leaf).
+bool is_reset_stage(std::string_view instance) {
+  const auto dot = instance.rfind('.');
+  return (dot == std::string_view::npos ? instance : instance.substr(dot + 1)).starts_with("__pcrs_rstf");
+}
+
+// synth.place.pcrs.reset_follow_sinks: for each reset-pipeline flop among the clock loads, the clock pins of the flops its
+// Q reaches through at most four combinational cells (a clock-gate cell ends the walk; another reset-pipeline flop counts
+// only when nothing else is reached).
+Reset_follow reset_follow_sinks(const physical::Floorplan& fp, const Technology& tech, const liberty::timing::Library& timing,
+                                const Clock_instances& instances, const std::vector<std::pair<uint64_t, Pin_label>>& stages) {
+  Reset_follow out;
+  if (stages.empty()) {
+    return out;
+  }
+  std::map<std::string, std::string, std::less<>> clock_pin;  // flop master -> its clock pin
+  for (const auto* family : {&tech.cells.dffs, &tech.cells.async_dffs}) {
+    for (const auto& flop : *family) {
+      clock_pin.emplace(flop.name, flop.clk_pin);
+    }
+  }
+  std::unordered_map<std::string_view, std::vector<std::pair<std::string_view, size_t>>> pins_of;  // instance -> (pin, net)
+  for (size_t i = 0; i < fp.nets.size(); ++i) {
+    for (const auto& c : fp.nets[i].connections) {
+      if (c.instance != "PIN") {
+        pins_of[c.instance.view()].emplace_back(c.pin.view(), i);
+      }
+    }
+  }
+  const auto output = [&](const physical::Component& cell, std::string_view pin) {
+    const auto macro = tech.lef.macros.find(cell.macro.str());
+    if (macro == tech.lef.macros.end()) {
+      return false;
+    }
+    const auto it = macro->second.pins.find(std::string(pin));
+    return it != macro->second.pins.end() && it->second.direction == "OUTPUT";
+  };
+  for (const auto& [member, clock] : stages) {
+    Reset_follow_pin                                   pin{member, clock, {}};
+    std::vector<Pin_label>                             staged;
+    std::set<std::string_view>                         seen{clock.instance().view()};
+    std::vector<std::pair<std::string_view, unsigned>> frontier{
+        {clock.instance().view(), 0}
+    };
+    while (!frontier.empty() && seen.size() < 4096) {
+      const auto [name, level] = frontier.back();
+      frontier.pop_back();
+      const auto cell = instances.find(name);
+      const auto pins = pins_of.find(name);
+      if (cell == instances.end() || pins == pins_of.end()) {
+        continue;
+      }
+      for (const auto& [from, net] : pins->second) {
+        if (!output(*cell->second, from)) {
+          continue;
+        }
+        for (const auto& c : fp.nets[net].connections) {
+          if (c.instance == "PIN" || !seen.insert(c.instance.view()).second) {
+            continue;
+          }
+          const auto load = instances.find(c.instance.view());
+          if (load == instances.end()) {
+            continue;
+          }
+          const auto& master = load->second->macro;
+          if (const auto flop = clock_pin.find(master.str()); flop != clock_pin.end()) {
+            if (c.pin.view() != flop->second) {
+              (is_reset_stage(c.instance) ? staged : pin.sinks).emplace_back(c.instance, Name(flop->second));
+            }
+            continue;
+          }
+          const auto lib = timing.cells.find(master.str());
+          if (lib == timing.cells.end() || lib->second.clock_gate || level + 1 > 4) {
+            continue;
+          }
+          frontier.emplace_back(c.instance.view(), level + 1);
+        }
+      }
+    }
+    if (pin.sinks.empty()) {
+      pin.sinks = std::move(staged);
+    }
+    if (!pin.sinks.empty()) {
+      out.push_back(std::move(pin));
+    }
+  }
+  return out;
+}
+
 struct Pending_clock_report {
   std::filesystem::path path;
   explicit Pending_clock_report(const std::filesystem::path& target) {
@@ -355,8 +444,60 @@ Ann_place clock_pose(const pcrs::Clock_branch& branch, const physical::Macro& m,
   return pose;
 }
 
+// The closest free legal site to the planned pose of a source root buffer (Clock_tree::source_root). Rows lose
+// macros (with the halo), fixed cells and hard blockages; movable cells are not legal yet and may overlap it. The
+// buffer stays movable: a new fixed node cannot join a continued global placement (DREAMPlace GP rebind inserts only
+// movable cells and zero-area terminals). Built once per floorplan; nullopt without a usable row.
+class Source_root_sites {
+public:
+  Source_root_sites(const physical::Floorplan& f, const physical::Technology& t, std::pair<int64_t, int64_t> h)
+      : fp(f), tech(t), halo(h) {}
+  std::optional<Ann_place> claim(const physical::Macro& m, const Ann_place& planned) {
+    if (!built) {
+      built = true;
+      try {
+        rows = row_gaps(tech, fp, "PCRS source root");
+        for (const auto& c : fp.components) {
+          const auto role = frame_role(tech, c);
+          if (role == Frame_role::obstacle) {
+            reserve_gaps(rows, obstacle_rect(tech, c, halo.first, halo.second));
+          } else if (role == Frame_role::fixed_logic) {
+            reserve_gaps(rows, padded_rect(tech, c, 0));
+          }
+        }
+        for (const auto& blockage : fp.blockages) {
+          if (!blockage.soft) {
+            for (const auto& rect : blockage.rectangles) {
+              reserve_gaps(rows, rect);
+            }
+          }
+        }
+      } catch (const std::invalid_argument&) {
+        rows.clear();
+      }
+    }
+    if (rows.empty()) {
+      return std::nullopt;
+    }
+    auto pose = closest_free_site(fp, rows, m, planned.x, planned.y);
+    if (!pose) {
+      return std::nullopt;
+    }
+    reserve_gaps(rows, physical::placed_rect(m, *pose, fp.dbu, {0, 0, m.width, m.height}));
+    return pose;
+  }
+
+private:
+  const physical::Floorplan&  fp;
+  const physical::Technology& tech;
+  std::pair<int64_t, int64_t> halo;
+  std::vector<Row_gaps>       rows;
+  bool                        built = false;
+};
+
 void place_clock_branches(physical::Floorplan& fp, const physical::Technology& tech, const std::vector<Clock_distribution>& plans,
-                          const std::vector<pcrs::Clock_driver>& drivers) {
+                          const std::vector<pcrs::Clock_driver>& drivers, std::pair<int64_t, int64_t> halo = {0, 0}) {
+  Source_root_sites                                       source_roots(fp, tech, halo);
   std::map<std::string, physical::Terminal*, std::less<>> terminals;
   for (auto& t : fp.terminals) {
     terminals.emplace(t.name, &t);
@@ -389,7 +530,12 @@ void place_clock_branches(physical::Floorplan& fp, const physical::Technology& t
       const auto& branch = d.tree.branches[i];
       const auto& name   = names[i];
       const auto& driver = drivers[branch.driver];
-      fp.components.push_back({name, driver.master, clock_pose(branch, tech.macros.at(driver.master), fp.dbu)});
+      const auto& master = tech.macros.at(driver.master);
+      auto        pose   = clock_pose(branch, master, fp.dbu);
+      if (d.tree.source_root == i) {
+        pose = source_roots.claim(master, pose).value_or(pose);
+      }
+      fp.components.push_back({name, driver.master, pose});
       const std::string base = name + "_" + driver.output;
       physical::Net     branch_net{base, {{name, driver.output}}, {}, "CLOCK"};
       for (unsigned suffix = 1; !net_names.insert(branch_net.name.view()).second; ++suffix) {
@@ -716,6 +862,9 @@ Clock_planning_model clock_planning_model(const Options& options, const liberty:
   limits.balance        = options.clock_balance;
   limits.target_slew_ps = options.clock_max_slew_ps;
   limits.trunk_drive_steps = options.clock_trunk_drive_steps;
+  limits.source_buffer     = options.clock_source_buffer;
+  limits.source_root_um    = options.clock_source_root_um;
+  limits.pad_limit_ps      = options.clock_pad_limit_ps;
   limits.split_scheduled_leaves
       = (options.clock_balance || options.clock_split_scheduled_leaves) && !options.clock_leaf_schedule.empty();
   limits.leaf_rc                = per_um(leaf_rc);
@@ -795,6 +944,11 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   const auto& options          = centroid_options ? *centroid_options : base_options;
   Clock_driver_pins driver_pins;
   const auto&       tech = options.technology();
+  std::set<std::string> constant_masters;  // tie cells: a clock net they drive is a constant, not a clock domain
+  for (const auto& model : tech.cells.constants) {
+    constant_masters.insert(model.name);
+  }
+  size_t constant_domains = 0, retained_demoted = 0;
   // Round up the largest per-design 99th percentile of pre-route optimism on near-hold paths (minimax, litedram, LiteEth).
   const double      hold_margin_ps
       = options.clock_skew_hold_margin_ps.value_or(tech.lef.macros.contains("BUFx2_ASAP7_75t_R") ? 29. : 0.);
@@ -849,6 +1003,94 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   for (const auto& c : fp.components) {
     instances.emplace(c.name, &c);
   }
+  size_t upsized_sources = 0;  // plain buffers at the root of a large gated subtree, given the strongest drive
+  // Before any plan holds a pin: a plain buffer driving a clock net of 64 or more sinks is a gated subtree's source, which
+  // the tree cannot size. Logic optimization upstream sized it for a data load (Sky130HD NVDLA partition_a: two clkbuf_1
+  // from IO resynthesis drove 4,353 and 4,097 sinks, clock latency 5.6 ns median). It takes the strongest buffer with the
+  // same pins.
+  if (options.clock_source_upsize) {
+    for (size_t ni = 0; ni < fp.nets.size(); ++ni) {
+      const auto& net = fp.nets[ni];
+      if (ni >= roles.clock_nets.size() || !roles.clock_nets[ni] || net.connections.size() < 65) {
+        continue;
+      }
+      for (const auto& conn : net.connections) {
+        if (conn.instance == "PIN" || !instances.contains(conn.instance.str())) {
+          continue;
+        }
+        const auto  name = conn.instance.str();
+        const auto& now  = *instances.at(name);
+        const auto  cur  = std::ranges::find_if(drivers, [&](const auto& dr) { return dr.master == now.macro; });
+        if (cur == drivers.end() || conn.pin.str() != cur->output) {
+          continue;
+        }
+        const pcrs::Clock_driver* best = &*cur;
+        for (const auto& dr : drivers) {
+          if (dr.input == best->input && dr.output == best->output && dr.resistance_ohm > 0 && dr.resistance_ohm < best->resistance_ohm) {
+            best = &dr;
+          }
+        }
+        const auto node = nodes.find(name);
+        if (best->master == cur->master || node == nodes.end()) {
+          break;
+        }
+        auto  n       = node->second;
+        auto* library = graph.get_io()->get_library();
+        auto  io      = library->find_io(best->master);
+        if (!io) {
+          io = library->create_io(best->master);
+          io->add_input(best->input, 0);
+          io->set_bits(best->input, 1);
+          io->add_output(best->output, 0);
+          io->set_bits(best->output, 1);
+        }
+        const auto in_pin  = n.get_sink_pin(cur->input);
+        const auto feeders = in_pin.get_driver_pins();
+        const auto outs    = n.out_pins_snapshot();
+        if (feeders.size() != 1 || outs.size() != 1) {
+          break;
+        }
+        const auto                       old_roles = gu::signal_roles_of(outs.front());
+        std::vector<std::pair<Pin, Pin>> edges;  // (old driver, sink)
+        for (const auto& e : outs.front().out_edges()) {
+          edges.emplace_back(outs.front(), e.sink);
+        }
+        for (auto& [o, t] : edges) {
+          t.del_sink(o);
+        }
+        for (auto p : n.inp_pins_snapshot()) {  // the old cell's pins go: their port ids need not exist in the new one
+          gu::drop_drivers(p);
+          p.del_pin();
+        }
+        for (auto o : outs) {
+          o.del_pin();
+        }
+        n.set_subnode(io);
+        n.create_sink_pin(best->input).connect_driver(feeders.front());
+        auto out = n.create_driver_pin(best->output);
+        gu::set_bits(out, 1);
+        gu::add_signal_roles(out, old_roles);
+        for (auto& [o, t] : edges) {
+          t.connect_driver(out);
+        }
+        for (auto& c : fp.components) {
+          if (c.name == name) {
+            const auto& m  = tech.lef.macros.at(best->master);
+            c.macro        = best->master;
+            c.place.width  = std::llround(m.width * fp.dbu);
+            c.place.height = std::llround(m.height * fp.dbu);
+            for (const auto& pin : {best->input, best->output}) {
+              const auto [ox, oy] = placement_pin_offset(m, pin, c.place.orientation, fp.dbu);
+              placed.pin_locations[physical::connection_label(name, pin)] = {double(c.place.x) + ox, double(c.place.y) + oy};
+            }
+            break;
+          }
+        }
+        ++upsized_sources;
+        break;
+      }
+    }
+  }
   const auto phases       = place_private_phases(placed, tech.lef, gates, instances);
   const auto pin_position = [&](const std::string& label) -> Point {
     if (const auto it = phases.pins.find(label); it != phases.pins.end()) {
@@ -881,6 +1123,12 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       }
     }
     limits.skew_bound_ps = std::isfinite(period) ? options.clock_skew_period_fraction * period / 2 : 0.;
+    // The padding balancing may add to one arm is bounded by the same share of the period that useful skew may move a sink:
+    // padding every early arm to the slowest gated branch made every IO path pay that branch's insertion (Sky130HD NVDLA
+    // partition_a: chains of eight delay cells, 3.8 ns of a 7.61 ns period).
+    if (options.clock_pad_limit_ps < -1.5) {
+      limits.pad_limit_ps = std::isfinite(period) ? options.clock_skew_period_fraction * period : -1.;
+    }
   }
   std::map<std::string, double> port_slews;
   for (const auto& t : sdc.transitions) {
@@ -892,6 +1140,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   }
 
   std::vector<Clock_distribution> plans;
+  std::unordered_set<uint64_t>    reset_stage_pins;  // synth.place.pcrs.reset_follow_sinks: graph pins of reset-pipeline flops
   const auto&             accepted_plan = placed.accepted_chunk_plan ? placed.accepted_chunk_plan : options.accepted_chunk_plan;
   const Clock_chunk_homes chunk_homes(accepted_plan);
   std::set<std::string>   buffers;
@@ -901,6 +1150,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     }
     const auto&        net = fp.nets[i];
     Clock_distribution d;
+    std::vector<Pin>   direct_pins;  // the graph pin of each retained sink, in the order of d.direct
     const auto         retained                   = gates.direct_sinks.find(i);
     d.net_index                                   = i;
     d.net                                         = net.name;
@@ -973,6 +1223,9 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       pcrs::Clock_sink load{Pin_label(c.instance, c.pin), pos.first / fp.dbu, pos.second / fp.dbu, cap, macro, max_slew};
       load.graph_pin    = sink.get_class_index().value;
       load.insertion_ps = insertion;
+      if (options.clock_reset_follow_sinks && is_reset_stage(c.instance)) {
+        reset_stage_pins.insert(load.graph_pin);
+      }
       if (const auto target = unmatched_targets.find(label); target != unmatched_targets.end()) {
         load.insertion_ps = target->second.first.value_or(insertion);
         load.wanted_ps    = target->second.second;
@@ -984,6 +1237,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
           || (group != gates.leaf_group.end() && cross_chunk_forks.contains(group->second))) {
         d.direct.push_back(c);
         d.source_model.direct.push_back(std::move(load));
+        direct_pins.push_back(sink);
         continue;
       }
       if (group != gates.leaf_group.end()) {
@@ -998,6 +1252,14 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       d.sinks.push_back(c);
       d.pins.push_back(sink);
     }
+    if ((!d.loads.empty() || !d.direct.empty()) && d.source_connection && d.source_connection->instance != "PIN"
+        && constant_masters.contains(instances.at(d.source_connection->instance.str())->macro)) {
+      // A clock pin tied to a constant (an unused or test register) has no edge to distribute: no tree, no buffer.
+      // The tie cell drives its load directly and is placed beside it (Sky130HD NVDLA partition_a: 544 such domains,
+      // each with a buffer and a clock-priority net to a tie cell that could sit millimetres away).
+      ++constant_domains;
+      continue;
+    }
     if (!d.loads.empty() || !d.direct.empty()) {
       if (!d.source_connection) {
         throw std::runtime_error("missing physical clock source on " + d.net);
@@ -1005,6 +1267,23 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       const auto& conn  = *d.source_connection;
       const auto  label = physical::connection_label(conn);
       const auto  pos   = pin_position(label);
+      // A retained pin stays on the existing source so that it sees the same edge as the gate it pairs with. When
+      // placement put it farther than the source can drive (Sky130HD NVDLA partition_a: 1.1 mm, no legal repeater
+      // chain), it joins the tree as an ordinary sink: buffered, and timed like every other sink.
+      for (size_t k = d.source_model.direct.size(); k-- > 0;) {
+        const auto& load = d.source_model.direct[k];
+        const double far = std::abs(load.x_um - pos.first / fp.dbu) + std::abs(load.y_um - pos.second / fp.dbu);
+        if (far <= options.clock_retained_reach_um || options.clock_retained_reach_um <= 0) {
+          continue;
+        }
+        d.loads.push_back(load);
+        d.sinks.push_back(d.direct[k]);
+        d.pins.push_back(direct_pins[k]);
+        d.source_model.direct.erase(d.source_model.direct.begin() + long(k));
+        d.direct.erase(d.direct.begin() + long(k));
+        direct_pins.erase(direct_pins.begin() + long(k));
+        ++retained_demoted;
+      }
       if (conn.instance != "PIN") {
         const bool macro = physical::hard_macro(tech.lef.macros.at(instances.at(conn.instance.str())->macro));
         d.source_chunk   = chunk_homes.home(conn, nodes, instances, macro, pos);
@@ -1064,6 +1343,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   Clock_schedule schedule;
   schedule.balance            = options.clock_balance;
   schedule.balance_unverified = options.clock_balance_unverified;
+  schedule.windows            = options.clock_windows;
   for (const auto& [name, steps] : options.clock_leaf_schedule) {
     const auto pin = pin_ids.find(name);
     if (pin == pin_ids.end()) {
@@ -1085,6 +1365,18 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   // The build that is kept may leave an infeasible domain without a tree (its sinks stay on the original net, and the report
   // says why); a trial that would be accepted on a tree it cannot build still fails, so the search counts it as infeasible.
   bool tolerate_infeasible = false;
+  // The enable storage of a discrete gate (latch or opposite-edge flop) is timed against the gate's own clock pin by the
+  // gating check, not against the flops below the gate. Balancing gives its arm the gate arm's downstream insertion, so it
+  // is not padded up to the gated subtree (Sky130HD NVDLA partition_a: eight delay cells, 3.9 ns, in front of an enable
+  // flop, and a -711 ps gating check).
+  std::map<Pin_label, Pin_label> enable_arms;  // storage-side fork pin -> gate-side fork pin
+  if (options.clock_enable_with_gate) {
+    for (const auto& gate : gates.gates) {
+      if (gate.latch_fork_pin != gate.clock_fork_pin) {
+        enable_arms.emplace(Pin_label(gate.latch_fork_pin), Pin_label(gate.clock_fork_pin));
+      }
+    }
+  }
   const auto plan = [&](const auto& requested) {
     auto unmatched_schedule = requested.drive_steps;
     auto remaining          = limits;
@@ -1145,11 +1437,36 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       };
       std::ranges::for_each(d.loads, propagate);
       std::ranges::for_each(d.source_model.direct, propagate);
+      if (requested.balance && !enable_arms.empty()) {
+        std::map<Pin_label, pcrs::Clock_sink*> by_name;
+        for (auto* pins : {&d.loads, &d.source_model.direct}) {
+          for (auto& pin : *pins) {
+            by_name.emplace(pin.name, &pin);
+          }
+        }
+        for (auto& [name, pin] : by_name) {
+          const auto arm = enable_arms.find(name);
+          if (arm == enable_arms.end()) {
+            continue;
+          }
+          const auto gate = by_name.find(arm->second);
+          if (gate == by_name.end() || gate->second->tail_hi_ps() <= pin->tail_hi_ps()) {
+            continue;
+          }
+          const double own       = pin->insertion_ps - pin->wanted_ps;
+          pin->downstream_ps     = gate->second->tail_hi_ps() - own;
+          pin->downstream_min_ps = gate->second->tail_lo_ps() - own;
+          if (*pin->downstream_min_ps >= pin->downstream_ps) {
+            pin->downstream_min_ps.reset();
+          }
+        }
+      }
       d.names.clear();
       for (auto& sink : d.loads) {
         const auto delay   = requested.delay_ps.find(sink.graph_pin);
         sink.leaf_delay_ps = delay == requested.delay_ps.end() ? 0 : delay->second;
         sink.separate_leaf = requested.separate.contains(sink.graph_pin);
+        sink.leaf_class    = requested.split_reset && reset_stage_pins.contains(sink.graph_pin) ? Name("reset_follow") : Name();
         sink.drive_steps.reset();
         if (const auto it = unmatched_schedule.find(sink.graph_pin); it != unmatched_schedule.end()) {
           sink.drive_steps = it->second;
@@ -1716,6 +2033,10 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       return choices;
     };
   }
+  std::pair<int64_t, int64_t> root_halo{0, 0};  // the macro halo a source root buffer keeps out of
+  if (options.clock_source_root_um > 0 && !fp.rows.empty()) {
+    root_halo = placement_cell_halo(options, tech.lef.sites.at(fp.rows.front().site), fp.dbu);
+  }
   std::optional<Clock_schedule_result> useful_skew;
   if (((timer && options.clock_balance) || options.clock_skew_rounds || options.clock_hold_area_um2 > 0
        || !gate_search.candidates.empty() || !gate_search.leaves.empty() || gate_search.leaf_candidates
@@ -1727,10 +2048,11 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     const auto build = [&](const Clock_schedule& requested) {
       plan(requested);
       Clock_trial_layout trial{fp, {}};
+      trial.score_half_cycle = options.clock_score_half_cycle;
       for (const auto& [index, pose] : phases.poses) {
         trial.floorplan.components.at(index).place = pose;
       }
-      place_clock_branches(trial.floorplan, tech.lef, plans, drivers);
+      place_clock_branches(trial.floorplan, tech.lef, plans, drivers, root_halo);
       retire_gates(trial.floorplan);
       for (const auto& copy : gate_search.copies) {
         apply_clock_clone(trial.floorplan, copy);
@@ -1780,6 +2102,19 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     if (hold_repair.area_um2 > 0) {
       hold_repair.pin_access    = placed.hold_pin_access ? placed.hold_pin_access.get() : options.satlegalize_options.routing.get();
       hold_repair.padding_sites = options.terminal_legalize_options.padding_sites;
+      hold_repair.batch         = options.clock_hold_batch;
+      hold_repair.target_ps     = options.clock_hold_target_ps;
+      hold_repair.max_cells     = options.clock_hold_max_cells;
+      if (options.clock_hold_area_frac > 0) {  // synth.place.pcrs.hold_area_frac: a share of the placed cell area
+        double cell_um2 = 0;
+        for (const auto& c : fp.components) {
+          if (const auto m = tech.lef.macros.find(c.macro.str());
+              m != tech.lef.macros.end() && m->second.klass.starts_with("CORE")) {
+            cell_um2 += m->second.width * m->second.height;
+          }
+        }
+        hold_repair.area_um2 = std::min(hold_repair.area_um2, options.clock_hold_area_frac * cell_um2);
+      }
       if (!fp.rows.empty()) {
         const auto& site                                         = tech.lef.sites.at(fp.rows.front().site);
         std::tie(hold_repair.halo_x_dbu, hold_repair.halo_y_dbu) = placement_cell_halo(options, site, fp.dbu);
@@ -1789,6 +2124,21 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
           hold_repair.drivers.push_back(&driver);
         }
       }
+    }
+    Reset_follow reset_follow;
+    if (options.clock_reset_follow_sinks) {
+      std::vector<std::pair<uint64_t, Pin_label>> stages;
+      for (const auto& d : plans) {
+        if (d.merged_into) {
+          continue;
+        }
+        for (const auto& load : d.loads) {
+          if (reset_stage_pins.contains(load.graph_pin)) {
+            stages.emplace_back(load.graph_pin, load.name);
+          }
+        }
+      }
+      reset_follow = reset_follow_sinks(fp, tech, timing, instances, stages);
     }
     useful_skew = choose_clock_schedule(schedule,
                                         options.clock_skew_rounds,
@@ -1801,7 +2151,8 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
                                         build,
                                         resolve_sdc,
                                         &gate_search,
-                                        options.clock_incremental_trials);
+                                        options.clock_incremental_trials,
+                                        &reset_follow);
     if (options.clock_hold_area_um2 > 0 && options.mutation_policy().no_buffer_edits) {
       useful_skew->delay_stop   = "buffer_edits_disabled";
       useful_skew->after_delays = useful_skew->selected;
@@ -1819,7 +2170,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   for (const auto& [label, pos] : phases.pins) {
     placed.pin_locations[label] = pos;
   }
-  place_clock_branches(fp, tech.lef, plans, drivers);
+  place_clock_branches(fp, tech.lef, plans, drivers, root_halo);
   const auto path = std::filesystem::path(options.output_dir) / "pcrs_clock.json";
   Pending_clock_report pending(path);
   std::ofstream        file(pending.path);
@@ -1892,6 +2243,28 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     writer.Uint64(stages_reused);
     writer.Key("trunk_fits");
     writer.Uint64(stages_fitted);
+    if (!useful_skew->window_decision.empty()) {
+      writer.Key("window_decision");
+      writer.String(useful_skew->window_decision.c_str());
+      writer.Key("window_leaves");
+      writer.Uint64(useful_skew->window_leaves);
+      writer.Key("window_requested_leaves");
+      writer.Uint64(useful_skew->window_requested);
+      writer.Key("window_edges");
+      writer.Uint64(useful_skew->window_edges);
+      writer.Key("window_max_ps");
+      writer.Double(useful_skew->window_max_ps);
+      if (useful_skew->window_score) {
+        writer.Key("window_setup_ps");
+        writer.Double(useful_skew->window_score->setup);
+        writer.Key("window_hold_ps");
+        writer.Double(useful_skew->window_score->hold);
+      }
+    }
+    if (useful_skew->half_cycle_endpoints) {
+      writer.Key("half_cycle_endpoints");
+      writer.Uint64(useful_skew->half_cycle_endpoints);
+    }
     if (!useful_skew->unsupported_checks.empty()) {
       writer.Key("unsupported_checks");
       writer.StartArray();
@@ -1917,6 +2290,34 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
           writer.Null();
         }
       }
+    }
+    if (!useful_skew->reset_follow_decision.empty()) {  // synth.place.pcrs.reset_follow_sinks
+      writer.Key("reset_follow");
+      writer.StartObject();
+      writer.Key("decision");
+      writer.String(useful_skew->reset_follow_decision.c_str());
+      writer.Key("flops");
+      writer.Uint64(useful_skew->reset_follow_pins);
+      writer.Key("delayed");
+      writer.Uint64(useful_skew->reset_follow_delayed);
+      writer.Key("max_delay_ps");
+      writer.Double(useful_skew->reset_follow_max_ps);
+      if (const auto& score = useful_skew->reset_follow_score) {
+        for (const auto& [key, value] : {
+                 std::pair{    "setup_ps",     score->setup},
+                 std::pair{     "hold_ps",      score->hold},
+                 std::pair{"setup_tns_ps", score->setup_tns},
+                 std::pair{ "hold_tns_ps",  score->hold_tns}
+        }) {
+          writer.Key(key);
+          if (std::isfinite(value)) {
+            writer.Double(value);
+          } else {
+            writer.Null();
+          }
+        }
+      }
+      writer.EndObject();
     }
     writer.Key("journal_trials");
     writer.Uint(useful_skew->journal_trials);
@@ -1964,6 +2365,10 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       writer.StartObject();
       writer.Key("budget_um2");
       writer.Double(options.clock_hold_area_um2);
+      if (options.clock_hold_batch) {
+        writer.Key("batch_target_ps");
+        writer.Double(options.clock_hold_target_ps);
+      }
       writer.Key("added_area_um2");
       writer.Double(useful_skew->added_area_um2);
       writer.Key("added_hpwl_um");
@@ -2468,8 +2873,14 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     for (const auto& branch : d.tree.branches) {
       const auto& name   = d.names.at(inputs.size());
       const auto& driver = drivers.at(branch.driver);
-      const auto  planned = clock_pose(branch, tech.lef.macros.at(driver.master), fp.dbu);
-      auto        node    = buffer_node(name, driver.master, driver.input, driver.output, planned);
+      auto        planned = clock_pose(branch, tech.lef.macros.at(driver.master), fp.dbu);
+      if (d.tree.source_root == inputs.size()) {  // place_clock_branches gave it a legal site
+        const auto it = std::ranges::find_if(fp.components, [&](const auto& c) { return c.name.view() == name; });
+        if (it != fp.components.end()) {
+          planned = it->place;
+        }
+      }
+      auto node = buffer_node(name, driver.master, driver.input, driver.output, planned);
       node.attr(attrs::pcrs_clock_buffer).set({});
       inputs.push_back(node.create_sink_pin(driver.input));
       auto output = node.create_driver_pin(driver.output);
@@ -2574,6 +2985,10 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       }
       writer.EndArray();
     }
+    if (d.tree.source_root) {
+      writer.Key("source_root");
+      writer.String(names.at(*d.tree.source_root).c_str());
+    }
     writer.EndObject();
   }
   if (!gate_search.active.empty()) {
@@ -2663,17 +3078,44 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     writer.EndObject();
   }
   if (useful_skew) {
-    for (const auto& edit : useful_skew->delays) {
+    // A batched edit (synth.place.pcrs.hold_batch) whose sinks do not share one driver in the graph is left out, with
+    // the rest of its chain, instead of stopping the flow; the floorplan stays in step with the graph.
+    std::set<std::string> skipped_nets;
+    for (const auto& planned : useful_skew->delays) {
       std::vector<Pin> sinks;
       Pin              source;
-      for (const auto& conn : edit.sinks) {
+      bool             mismatch = options.clock_hold_batch && skipped_nets.contains(planned.source_net);
+      for (const auto& conn : planned.sinks) {
+        if (mismatch) {
+          break;
+        }
+        if (options.clock_hold_batch && conn.instance != "PIN" && !nodes.contains(conn.instance.str())) {
+          mismatch = true;  // a sink behind a chain cell that was itself left out
+          break;
+        }
         const auto sink
             = conn.instance == "PIN" ? graph.get_output_pin(conn.pin) : nodes.at(conn.instance.str()).get_sink_pin(conn.pin);
         if (sink.is_invalid() || sink.get_driver_pins().size() != 1 || (!source.is_invalid() && source != sink.get_driver_pin())) {
-          throw std::runtime_error("hold repair needs the same single driver on " + edit.source_net);
+          if (options.clock_hold_batch) {
+            mismatch = true;
+            break;
+          }
+          throw std::runtime_error("hold repair needs the same single driver on " + planned.source_net);
         }
         source = sink.get_driver_pin();
         sinks.push_back(sink);
+      }
+      if (mismatch) {
+        skipped_nets.insert(planned.new_net);
+        continue;
+      }
+      auto edit = planned;
+      if (edit.net_index >= fp.nets.size() || fp.nets[edit.net_index].name != edit.source_net) {
+        const auto it = std::ranges::find(fp.nets, Name(edit.source_net), &physical::Net::name);
+        if (it == fp.nets.end()) {
+          throw std::runtime_error("hold repair source net vanished: " + edit.source_net);
+        }
+        edit.net_index = static_cast<size_t>(it - fp.nets.begin());
       }
       if (source.is_invalid() || nodes.contains(edit.cell.name.str())) {
         throw std::runtime_error("invalid hold buffer " + edit.cell.name);

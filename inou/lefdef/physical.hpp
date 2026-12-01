@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <iosfwd>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -400,6 +401,8 @@ Technology                       read_lef(const std::vector<std::string>& paths)
 Floorplan                        read_def(const std::string& path);
 Floorplan                        read_def_snapshot(const std::string& path);
 void                             write_def(const Floorplan& floorplan, const std::string& path);
+// The same text on a stream: a stage that hands the frame on in memory still serializes it once, for the DEF it delivers.
+void                             write_def(const Floorplan& floorplan, std::ostream& out);
 std::string                      orientation_name(Orientation orientation);
 Orientation                      parse_orientation(const std::string& name);
 std::pair<double, double>        orient_point(double x, double y, double width, double height, Orientation orientation);

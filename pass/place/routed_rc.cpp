@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <tuple>
@@ -29,9 +30,39 @@ ph::Rect metal(const Segment& s) {
   return s.horizontal ? ph::Rect{double(s.lo), s.cross - s.width / 2, double(s.hi), s.cross + s.width / 2}
                       : ph::Rect{s.cross - s.width / 2, double(s.lo), s.cross + s.width / 2, double(s.hi)};
 }
+// The placed metal of one endpoint on `layer`, in DBU: a cell pin's shapes or a DEF PIN's terminal shapes.
+std::vector<ph::Rect> endpoint_rects(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Route_components& cells,
+                                     const ph::Connection& endpoint, const std::string& layer) {
+  std::vector<ph::Rect> out;
+  if (endpoint.instance == "PIN") {
+    for (const auto& t : fp.terminals) {
+      if (t.name == endpoint.pin.str()) {
+        for (const auto& s : t.shapes) {
+          if (s.layer == layer) {
+            out.push_back(ph::orient_rect(s.rect, 0, 0, t.orientation).translated(t.x, t.y));
+          }
+        }
+      }
+    }
+    return out;
+  }
+  const auto found = cells.find(endpoint.instance);
+  if (found == cells.end()) {
+    throw std::invalid_argument("routed RC endpoint is not a placed cell");
+  }
+  const auto& c = *found->second;
+  const auto& m = tech.macros.at(c.macro);
+  for (const auto& s : m.pins.at(endpoint.pin).shapes) {
+    if (s.layer == layer) {
+      out.push_back(ph::placed_rect(m, c.place, fp.dbu, s.rect));
+    }
+  }
+  return out;
+}
 }  // namespace
 ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Net& net, const std::string& driver,
-                     const std::vector<Route_rc_pin>& pins, const Route_technology_rc& rc, const ph::Route_components* components) {
+                     const std::vector<Route_rc_pin>& pins, const Route_technology_rc& rc, const ph::Route_components* components,
+                     size_t* loops_broken) {
   std::optional<ph::Route_components> local;
   if (!components) {
     local.emplace(fp);
@@ -47,10 +78,9 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
   if (pins.size() != net.connections.size()) {
     throw std::invalid_argument("routed RC missing pin bindings");
   }
-  const auto&                                  cells = *components;
   std::map<std::string, const ph::Connection*> endpoints;
   for (const auto& p : net.connections) {
-    if (!endpoints.emplace(p.instance + ":" + p.pin, &p).second) {
+    if (!endpoints.emplace(ph::connection_label(p), &p).second) {
       throw std::invalid_argument("duplicate routed endpoint");
     }
   }
@@ -60,15 +90,9 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
     if (e == endpoints.end() || !labels.insert(p.pin).second) {
       throw std::invalid_argument("invalid routed RC pin label");
     }
-    const auto& c        = *cells.find(e->second->instance)->second;
-    const auto& m        = tech.macros.at(c.macro);
-    bool        contains = false;
-    for (const auto& s : m.pins.at(e->second->pin).shapes) {
-      if (s.layer != p.layer) {
-        continue;
-      }
-      const auto r  = ph::placed_rect(m, c.place, fp.dbu, s.rect);
-      contains     |= p.x > r.xl && p.x < r.xh && p.y > r.yl && p.y < r.yh;
+    bool contains = false;
+    for (const auto& r : endpoint_rects(tech, fp, *components, *e->second, p.layer)) {
+      contains |= p.x > r.xl && p.x < r.xh && p.y > r.yl && p.y < r.yh;
     }
     if (!contains) {
       throw std::invalid_argument("routed RC access is outside its physical pin");
@@ -267,6 +291,11 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
       }
     }
   }
+  struct Pad_contact {
+    Point  via, wire;
+    double length_um;
+  };
+  std::vector<Pad_contact> pad_contacts;
   for (const auto& v : vias) {
     for (const auto& pad : v.pads) {
       for (const auto& s : merged) {
@@ -298,7 +327,16 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
             }
           }
           if (!reaches) {
-            throw std::invalid_argument("non-centerline via-to-wire contact in routed RC");
+            // The pad overlaps a wire whose centerline misses the via origin (a jog beside the via). The metal is
+            // continuous: join the via to the nearest point of that centerline through the pad's own metal.
+            const auto along = std::clamp(s.horizontal ? std::get<1>(origin) : std::get<2>(origin), s.lo, s.hi);
+            const auto proj  = at(s, along);
+            const auto dist  = std::abs((s.horizontal ? std::get<2>(origin) : std::get<1>(origin)) - s.cross)
+                              + std::abs(along - (s.horizontal ? std::get<1>(origin) : std::get<2>(origin)));
+            points.emplace(proj, 0);
+            if (std::none_of(pad_contacts.begin(), pad_contacts.end(), [&](const auto& c) { return c.via == origin && c.wire == proj; })) {
+              pad_contacts.push_back({origin, proj, double(dist) / fp.dbu});
+            }
           }
         }
       }
@@ -342,6 +380,16 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
   for (const auto& v : vias) {
     out.edges.push_back({points.at(v.a), points.at(v.b), v.resistance});
   }
+  for (const auto& c : pad_contacts) {
+    const auto& layer = std::get<0>(c.via);
+    const auto  found = rc.layers.find(layer);
+    if (found == rc.layers.end()) {
+      throw std::invalid_argument("missing routed layer RC: " + layer);
+    }
+    if (c.via != c.wire) {
+      out.edges.push_back({points.at(c.via), points.at(c.wire), c.length_um * found->second.r});
+    }
+  }
   for (const auto& p : pins) {
     const auto id = points.at(Point{p.layer, p.x, p.y});
     if (out.nodes[id].pin.empty()) {
@@ -362,7 +410,135 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
       throw std::invalid_argument("routed capacitance overflow");
     }
   }
+  // Metal loops (a jog joined to its via both along the centerline and through the pad, or two branches of the
+  // route that meet again) are parallel resistors. The timer needs a tree: keep the minimum-resistance spanning
+  // tree (Kruskal, lowest resistance first) and drop the edge of highest resistance on each loop. Capacitance is on
+  // the nodes and is kept in full; only a parallel path's conductance is lost (pessimistic). Opens still fail.
+  if (out.edges.size() + 1 > out.nodes.size()) {
+    std::vector<size_t> order(out.edges.size());
+    std::iota(order.begin(), order.end(), 0);
+    std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return out.edges[a].resistance_ohm < out.edges[b].resistance_ohm; });
+    std::vector<size_t> parent(out.nodes.size());
+    std::iota(parent.begin(), parent.end(), 0);
+    const auto root = [&](size_t n) {
+      while (parent[n] != n) {
+        parent[n] = parent[parent[n]];
+        n         = parent[n];
+      }
+      return n;
+    };
+    std::vector<char> keep(out.edges.size(), 0);
+    size_t            dropped = 0;
+    for (const auto i : order) {
+      const auto a = root(out.edges[i].from), b = root(out.edges[i].to);
+      if (a == b) {
+        ++dropped;
+        continue;
+      }
+      parent[b] = a;
+      keep[i]   = 1;
+    }
+    std::vector<ph::Rc_edge> tree;
+    for (size_t i = 0; i < out.edges.size(); ++i) {
+      if (keep[i]) {
+        tree.push_back(out.edges[i]);
+      }
+    }
+    out.edges = std::move(tree);
+    if (loops_broken) {
+      *loops_broken += dropped;
+    }
+  }
   ph::validate_rc_tree(out);
+  return out;
+}
+std::vector<Route_rc_pin> derive_route_pins(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Net& net,
+                                            const ph::Route_components* components) {
+  std::optional<ph::Route_components> local;
+  if (!components) {
+    local.emplace(fp);
+    components = &*local;
+  }
+  // Centerline segments and via landings of the routed wires, per layer, in DBU.
+  struct Line {
+    std::string layer;
+    int64_t     x0, y0, x1, y1;
+  };
+  std::vector<Line> lines;
+  std::vector<Point> landings;
+  for (const auto& wire : net.wires) {
+    for (const auto& path : wire.paths) {
+      std::optional<ph::Route_point> previous;
+      auto                           layer = path.layer;
+      for (const auto& step : path.steps) {
+        if (const auto* p = std::get_if<ph::Route_point>(&step)) {
+          if (previous) {
+            lines.push_back({layer, previous->x, previous->y, p->x, p->y});
+          }
+          previous = *p;
+          landings.emplace_back(layer, p->x, p->y);
+        } else if (const auto* v = std::get_if<ph::Route_via>(&step); v && previous) {
+          std::set<std::string> metals;
+          for (const auto& shape : ph::via_geometry(tech, fp, *v)) {
+            if (tech.layers.contains(shape.layer)) {
+              metals.insert(shape.layer);
+            }
+          }
+          landings.emplace_back(layer, previous->x, previous->y);
+          if (metals.size() == 2 && metals.erase(layer)) {
+            layer = *metals.begin();
+            landings.emplace_back(layer, previous->x, previous->y);
+          }
+        }
+      }
+    }
+  }
+  std::vector<Route_rc_pin> out;
+  for (const auto& c : net.connections) {
+    std::optional<Route_rc_pin> found;
+    const auto label = ph::connection_label(c);
+    std::set<std::string> layers;
+    for (const auto& l : lines) {
+      layers.insert(l.layer);
+    }
+    for (const auto& [layer, x, y] : landings) {
+      layers.insert(layer);
+    }
+    for (const auto& layer : layers) {
+      for (const auto& r : endpoint_rects(tech, fp, *components, c, layer)) {
+        const auto inside = [&](int64_t x, int64_t y) { return x > r.xl && x < r.xh && y > r.yl && y < r.yh; };
+        for (const auto& [l, x, y] : landings) {
+          if (!found && l == layer && inside(x, y)) {
+            found = Route_rc_pin{label, layer, x, y};
+          }
+        }
+        for (const auto& s : lines) {
+          if (found || s.layer != layer) {
+            continue;
+          }
+          // A point of the centerline strictly inside the pin rectangle (a jog or stub crosses the pin).
+          const bool h      = s.y0 == s.y1;
+          const auto lo     = h ? std::min(s.x0, s.x1) : std::min(s.y0, s.y1);
+          const auto hi     = h ? std::max(s.x0, s.x1) : std::max(s.y0, s.y1);
+          const auto rlo    = static_cast<int64_t>(std::floor(h ? r.xl : r.yl)) + 1;
+          const auto rhi    = static_cast<int64_t>(std::ceil(h ? r.xh : r.yh)) - 1;
+          const auto from   = std::max(lo, rlo), to = std::min(hi, rhi);
+          if (from > to) {
+            continue;
+          }
+          const auto along = (from + to) / 2;
+          const auto x = h ? along : s.x0, y = h ? s.y0 : along;
+          if (inside(x, y)) {
+            found = Route_rc_pin{label, layer, x, y};
+          }
+        }
+      }
+    }
+    if (!found) {
+      throw std::invalid_argument("no routed metal lands inside the pin");
+    }
+    out.push_back(*found);
+  }
   return out;
 }
 }  // namespace livehd::placement

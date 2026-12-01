@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "physical.hpp"
 
+#include <sstream>
 #include <algorithm>
 #include <array>
 #include <climits>
@@ -1110,7 +1111,7 @@ Floorplan read_def_impl(const std::string& path, bool snapshot) {
 }  // namespace
 Floorplan read_def(const std::string& path) { return read_def_impl(path, false); }
 Floorplan read_def_snapshot(const std::string& path) { return read_def_impl(path, true); }
-void      write_def(const Floorplan& fp, const std::string& path) {
+void      write_def(const Floorplan& fp, std::ostream& out) {
   if (!fp.snapshot_blockages.empty()) {
     throw std::runtime_error("placement DEF writer cannot discard snapshot blockages");
   }
@@ -1136,10 +1137,6 @@ void      write_def(const Floorplan& fp, const std::string& path) {
         throw std::runtime_error("invalid DEF nondefault width");
       }
     }
-  }
-  std::ofstream out(path);
-  if (!out) {
-    throw std::runtime_error("cannot write DEF: " + path);
   }
   const auto corners = [](const Rect& r) {
     return std::format("( {} {} ) ( {} {} )", std::llround(r.xl), std::llround(r.yl), std::llround(r.xh), std::llround(r.yh));
@@ -1288,6 +1285,16 @@ void      write_def(const Floorplan& fp, const std::string& path) {
     out << "END BLOCKAGES\n";
   }
   out << "END DESIGN\n";
+}
+void write_def(const Floorplan& fp, const std::string& path) {
+  // Serialize first: a frame the writer rejects must not open (and truncate) the output.
+  std::ostringstream text;
+  write_def(fp, text);
+  std::ofstream out(path);
+  if (!out) {
+    throw std::runtime_error("cannot write DEF: " + path);
+  }
+  out << text.view();
   out.close();
   if (!out) {
     throw std::runtime_error("failed writing DEF: " + path);

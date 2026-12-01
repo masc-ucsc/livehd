@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include "steiner_topology.hpp"
+
 #include "legroute.hpp"
 
 namespace livehd::placement::lr {
@@ -37,7 +39,8 @@ struct Net {
 struct Design {
   const physical::Technology&         tech;
   physical::Floorplan&                fp;
-  const Legroute_options&             opt;
+  // A copy, not a reference: callers pass temporaries (build_design(..., {}, ...)), which a reference would outlive.
+  Legroute_options                    opt;
   const physical::Tech_profile*       profile = nullptr;
   std::vector<const physical::Macro*> macro;    // per component
   std::vector<int>                    movable;  // component ids of movable cells (one row, or two rows: a tile's height)
@@ -120,10 +123,41 @@ struct Global_net {
   int              net  = -1;
   double           crit = 0;   // order: highest first, then the short nets
   std::vector<int> endpoints;  // distinct tiles, the driver's first
+  // Every pin, the driver's first: its access position (DEF DBU) and tile. With them the tree's topology is made on the
+  // pins themselves, the one tree both routers follow (the detailed router gets it in the gcell hints). Empty: the
+  // topology is made on the endpoint tiles.
+  std::vector<std::pair<int64_t, int64_t>> pin_xy;
+  std::vector<int>                         pin_tile;
+};
+// The per-layer model of a layered global route (Legroute_options::layered): per routed layer and tile, the tracks
+// across the tile left for signal nets (after power, macros, clock, pin stubs, cell metal); the share of a track a
+// via takes on each layer it passes or lands on; and the layer that only short runs may use (-1: none).
+struct Layer_model {
+  std::vector<std::vector<int>> cap;         // per layer, per tile
+  std::vector<char>             horizontal;  // per layer
+  std::vector<double>           via_pass;    // per layer: track share a via through it takes in its tile
+  // per layer: the extra track share of a via pad on it that blocks the next track (Sky130 met4 under the via to met5):
+  // the pad of the via going up from it, and of the via coming down onto it; 0 where the pads fit
+  std::vector<double>           via_up_pad, via_down_pad;
+  int                           short_layer = -1;
+  unsigned                      short_hops  = 2;
+};
+// The layered capacity of the grid (2.1): g.cap less the clock charge, the pin stubs, cell metal and the gcell cuts
+// per layer, and the escape-layer rule. hard_pins/hard_limit (may be empty / 0) throttle the escape layer.
+Layer_model layered_capacity(const Design&, const Grid&, const Clock_charge&, unsigned rib, const std::vector<uint32_t>& hard_pins,
+                             double hard_limit);
+struct Via_span {
+  int    tile = 0;
+  int8_t lo = 0, hi = 0;  // the stack's lowest and highest layer (-1: the pin layer below the routed stack)
 };
 struct Global_tree {
   bool                             routed = false;
   std::vector<std::pair<int, int>> edges;  // adjacent tile pairs, lower tile first
+  std::vector<int8_t>              layer;  // layered route: per edge, its layer (index into the grid's layers)
+  std::vector<Via_span>            vias;   // layered route: the via stacks of the tree
+  Steiner_topology                 steiner;  // on Global_net::pin_xy, when a pattern route followed it (empty: a maze tree)
+  bool                             maze = false;      // the tree came from the maze
+  bool                             no_pattern = false;  // ... because no straight, L or Z route of its topology fit (not: a wide net)
   bool                             search_limited        = false;
   bool                             topology_disconnected = false;  // exact only in the current coarse capacity graph
   size_t                           last_attempt_pops = 0, search_pops = 0, search_attempts = 0;
@@ -141,12 +175,26 @@ struct Global_routes {
   size_t                   pattern_attempts = 0, pattern_completed = 0, pattern_fallbacks = 0;
   size_t                   pattern_work = 0, pattern_work_limited = 0;
   double                   seconds = 0;
+  // layered route only: per 2D edge (keyed like use_h/use_v), the routed edges plus the tracks over their limit on any
+  // layer (what the congestion maps read in place of the plain demand), the layers' overflow and edge counts, the vias
+  bool                     layered = false;
+  std::vector<int>         layered_demand_h, layered_demand_v;
+  std::vector<int>         layered_limit_h, layered_limit_v;
+  std::vector<size_t>      layer_overflow_tracks, layer_edges;
+  size_t                   layer_vias = 0;
+  std::vector<double>      layer_tile_ratio;  // per tile: the worst use over limit of any layer at its edges
 };
 // cap_h[t], cap_v[t]: the tile's tracks per direction; margin_tiles: the search box around a net's endpoints; rounds:
 // negotiation rounds (rip-up and reroute of the nets on edges over their share; 0: a full edge is closed, one pass)
 Global_routes       global_route(const Grid&, const std::vector<int>& cap_h, const std::vector<int>& cap_v, double share,
                                  const std::vector<Global_net>&, unsigned margin_tiles, unsigned rounds, size_t net_pops = 0,
-                                 double astar_weight = 1, bool pattern_seed = false);
+                                 double astar_weight = 1, bool pattern_seed = false, const Layer_model* layers = nullptr);
+// Panel track assignment (Legroute_options::panel_assign, legroute_panel.cpp): cap is per layer and tile the tracks the
+// runs may take (at most the tracks free of the grid's obstacles); trees are per net its tile edges (null: none). runs,
+// when given, gets per net its packed runs (Panel_run::layer indexes the grid's layers).
+void panel_assign(const Design&, const Grid&, const std::vector<std::vector<int>>& cap,
+                  const std::vector<const std::vector<std::pair<int, int>>*>& trees, Legroute_plan_report::Panel& out,
+                  std::vector<std::vector<gcell::Hints::Net::Panel_run>>* runs);
 Legroute_congestion route_congestion(const Design&, const Grid&, const Global_routes&, const std::vector<Global_net>&,
                                      const std::vector<int>& cap_h, const std::vector<int>& cap_v);
 }  // namespace livehd::placement::lr

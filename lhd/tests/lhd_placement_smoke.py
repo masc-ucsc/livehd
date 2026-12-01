@@ -267,7 +267,7 @@ for value in ['-1', '1,-2', 'nan', '28', '1,28']:
     run('bad_cell_halo_' + value.replace(',', '_'), ['--set', 'synth.place=true',
         '--set', 'synth.place.cell_halo=' + value], False)
 # 3g-partitions: the new partition options reject bad values and conflicts.
-for name, settings in [('bad_density_mode', ['synth.place.grid.density_mode=auto']),
+for name, settings in [('bad_density_mode', ['synth.place.grid.density_mode=unknown']),
                        ('bad_grid_route', ['synth.place.grid.route=1']),
                        ('bad_legalize_bin_grid', ['synth.place.legalize.bin.grid=0']),
                        ('bad_sat_bin_grid', ['synth.place.satlegalize.bin.grid=size'])]:

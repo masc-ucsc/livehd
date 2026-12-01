@@ -232,8 +232,10 @@ TEST(DiscreteClockGate, PhaseForkStaysOnOneElectricalLeafEvenAcrossTheSpatialCut
     EXPECT_EQ(leaves, 1u);
     std::ranges::reverse(sinks);
   }
+  // The leaf radius bounds grouping, not the one leaf a fork must share (Sky130HD NVDLA partition_a with a radius of
+  // 300 um failed the final clock build on a fork wider than that).
   limits.radius_um = 1;
-  EXPECT_THROW(plan_clock_tree(sinks, {buf}, limits), Clock_infeasible);
+  EXPECT_NO_THROW(plan_clock_tree(sinks, {buf}, limits));
 }
 TEST(DiscreteClockGate, RelocatingOnePhasePinPreservesUnrelatedLeafRegions) {
   std::vector<Clock_sink> sinks;

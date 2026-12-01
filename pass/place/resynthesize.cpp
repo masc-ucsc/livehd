@@ -362,6 +362,7 @@ void splice(hhds::Graph& graph, const Cone& cone, const synth::Cone_mapping& map
     n.del_node();
   }
 }
+std::vector<std::pair<double, double>> seed_positions(const Cone& cone, const synth::Cone_mapping& mapping);
 }  // namespace
 Repair_result resynthesize_cones(Result initial, const Options& requested, const Evaluate& evaluate,
                                  const synth::Cone_provider& provider, std::optional<Timing_feedback> prior_timing,
@@ -499,7 +500,12 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
       w.String("exhaustive_equivalent");
       w.Key("assignments");
       w.Uint(assignments);
-      splice(*graph, cone, *mapping, attempts);
+      // Wished positions: the new cells start where what they connect to is, not stacked at the centre of the cone.
+      std::vector<std::pair<double, double>> wished;
+      if (options.route_handoff || options.wished) {
+        wished = seed_positions(cone, *mapping);
+      }
+      splice(*graph, cone, *mapping, attempts, "__place_resynth", wished.empty() ? nullptr : &wished);
       auto trial = options;
       trial.cache_dir.clear();
       trial.legalize_cells = true;

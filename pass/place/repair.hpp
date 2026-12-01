@@ -61,7 +61,7 @@ struct Repair_result {
 // timer that misjudges a wide net (no slew limit seen) cannot leave it unbuffered. Later repair may resize or
 // rebuild these trees on timing like any other.
 struct Virtual_expansion {
-  unsigned roots = 0, expanded = 0, fixed = 0, buffers = 0, skipped = 0, failed = 0;  // fixed: the timer-independent tree
+  unsigned roots = 0, expanded = 0, fixed = 0, buffers = 0, skipped = 0, failed = 0, wide = 0, unrecorded = 0;  // fixed: the timer-independent tree
   unsigned placed_buffers = 0, moved_cells = 0;    // legalized new buffers; existing cells legalization moved
   double   buffer_mean_um = 0, buffer_max_um = 0;  // new buffer: planned position to legal site
   double   moved_mean_um = 0, moved_max_um = 0;    // existing cells that moved, by how much

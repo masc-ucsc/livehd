@@ -156,8 +156,14 @@ assert str(root / 'grown_report/domino_sizing.json') in grown['outputs'] and str
 assert [(t['move'], t['outcome']) for t in report['trials']] == [('up', 'accepted')], report['trials']
 assert report['counts']['up_accepted'] == 1 and report['after']['delay_ps'] < report['before']['delay_ps'], report
 eco = place['multirow_eco']
-assert eco['cells'] == 1 and eco['in_place'] + eco['shifted'] == 1 and eco['grown_sites'] > 0, eco
-assert eco['displaced'] == eco['displaced_cells'] and (eco['shifted'] or eco['displaced'] == 1), eco
+# One outcome: grown in place into free sites, grown in place displacing the
+# single-row cell its wider footprint covers (with the default cell repulsion
+# the row pair has no free gap within shift_sites), or shifted along its row
+# pair. Never re-anchored by the packer.
+assert eco['cells'] == 1 and eco['in_place'] + eco['displaced'] + eco['shifted'] == 1 and eco['grown_sites'] > 0, eco
+assert eco['re_anchored'] == 0 and eco['displaced_cells'] == eco['displaced'], eco
+assert not eco['displaced'] or eco['max_displacement_um'] == 0, eco  # a displacing pose is the cell's own x
+grown_in_place = eco['in_place'] or eco['displaced']
 assert place['legal'] and place['multirow']['cells'] == 1, place
 assert place['stage_timing']['period_ps'] == report['after']['delay_ps'], (place['stage_timing'], report['after'])
 assert report['clock']['delta_ff'] > 0, report['clock']  # the dfxtp_2 variant's CK load
@@ -178,7 +184,7 @@ v0, v1 = sorted((n for n in variants if n.endswith('_t' + template)), key=lambda
 assert variants[v1]['register'] == 'sky130_fd_sc_hd__dfxtp_2' and variants[v1]['width_dbu'] > variants[v0]['width_dbu']
 assert variants[v0]['rail_twin'] in variants and variants[variants[v0]['rail_twin']]['register'] == variants[v0]['register']
 assert before.components[q1].macro == v0 and after.components[q1].macro == v1, (before.components[q1], after.components[q1])
-if eco['in_place']:
+if grown_in_place:
     assert after.components[q1][1:4] == before.components[q1][1:4]  # grown in place, same rows and orientation
 else:  # shifted along its row pair
     assert after.components[q1][2:4] == before.components[q1][2:4], (before.components[q1], after.components[q1])

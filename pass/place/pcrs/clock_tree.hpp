@@ -42,6 +42,9 @@ struct Clock_sink {
   // Earliest arrival through the gate and its own sink subtree, when it differs from downstream_ps (the latest).
   // The subtree below a gate has its own spread: the tree above sees the interval, not one number.
   std::optional<double> downstream_min_ps{};
+  // Sinks of different classes never share a leaf (synth.place.pcrs.reset_follow_sinks: the reset-pipeline flops). Empty:
+  // the ordinary class.
+  Name                  leaf_class{};
   [[nodiscard]] bool valid_downstream() const {
     return std::isfinite(downstream_ps)
            && (!downstream_min_ps || (std::isfinite(*downstream_min_ps) && *downstream_min_ps <= downstream_ps));
@@ -104,6 +107,14 @@ struct Clock_limits {
   // Arrival differences below this between sibling subtrees are left alone when balancing: padding a gap the
   // clock period tolerates costs buffers for no timing gain. Zero pads to the resolution of the smallest stage.
   double   skew_bound_ps          = 0;
+  // Put a buffer beside a weak existing source when the source then reaches the root sooner (it drives one input, the
+  // buffer drives the wire), and, with trunk_drive_steps, choose a repeater chain of a given depth by its delay.
+  bool     source_buffer          = false;
+  // Most delay that balancing adds to one arm, ps. Negative: pad each early arm up to the latest one.
+  double   pad_limit_ps           = -1;
+  // A source (port or driving cell) farther than this from its single root (Manhattan, um) drives a new root buffer
+  // beside it instead, and repeaters carry the trunk from there to the old root. 0: off (the source drives the wire).
+  double   source_root_um         = 0;
 };
 
 struct Clock_branch {
@@ -148,6 +159,8 @@ struct Clock_tree {
   double              max_leaf_skew_ps = 0, target_skew_ps = 0;
   size_t              balance_buffers  = 0;
   size_t              schedule_buffers = 0;
+  // The root buffer planted beside the source by Clock_limits::source_root_um (index in branches).
+  std::optional<size_t> source_root{};
 };
 
 // A session belongs to one immutable technology/driver library. Source changes

@@ -106,6 +106,9 @@ struct Tech_profile {
   double                     tap_distance = 0;  // microns, OpenROAD tapcell -distance
   double                     tap_row_halo = 0;  // microns, row-cut halo around macros
   std::string                hold_buffer;       // default Liberty HOLD_BUF cell
+  // Gate limits per gcell (connected pins per placeable site), set so that about 5% of the gcells of the technology's
+  // benchmark placements reach them (pass/place legroute; 0: no limit). Internal: the net stays in the gcell.
+  double                     gcell_internal_pins = 0, gcell_external_pins = 0;
   Pg_strategy                pg;
   // Which policies the profile defines. A profile may state only part of the
   // process policy (a power-grid strategy without a supported routing policy).

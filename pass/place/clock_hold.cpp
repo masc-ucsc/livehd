@@ -274,6 +274,363 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const p
     }
   }
 }
+double hold_setup_floor(const Endpoint_hold& setup, double target_ps) {
+  double wns = std::numeric_limits<double>::infinity();
+  for (const auto& [pin, slack] : setup) {
+    wns = std::min<double>(wns, slack);
+  }
+  return std::isfinite(wns) ? std::max(target_ps, wns) : target_ps;
+}
+
+double hold_driver_delay_ps(const pcrs::Clock_driver& driver, double load_ff) {
+  if (driver.arcs.empty()) {
+    return driver.intrinsic_ps + .001 * driver.resistance_ohm * load_ff;
+  }
+  double delay = std::numeric_limits<double>::infinity();
+  for (const auto& arc : driver.arcs) {
+    delay = std::min(delay, arc.delay.lookup({driver.reference_slew_ps, load_ff}));
+  }
+  return delay;
+}
+
+std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, const physical::Technology& tech,
+                                               const Hold_repair_options& options, const Endpoint_hold& hold,
+                                               const Endpoint_hold& setup, double remaining_area,
+                                               const std::set<Pin_label>& blocked, const Endpoint_hold* pin_setup) {
+  constexpr unsigned max_depth = 3, max_cone = 64, max_chain = 4, max_net_sinks = 16;
+  struct Want {
+    double need, budget, hold;
+  };
+  std::map<Pin_label, Want> want;
+  const double              floor = hold_setup_floor(setup, options.target_ps);
+  for (const auto& [pin, h] : hold) {
+    if (h >= options.target_ps || blocked.contains(pin)) {
+      continue;
+    }
+    // budget: the endpoint's own setup slack above the floor (a chain right in front of it); a shared chain upstream
+    // is bounded by the slack of the pins it delays instead.
+    const auto s = setup.find(pin);
+    want.emplace(pin, Want{options.target_ps - h, s == setup.end() ? 0. : s->second - floor, h});
+  }
+  // Setup slack of the paths through a pin: the per-pin slack when timed, else an endpoint's own slack.
+  const auto through = [&](const Pin_label& pin) -> std::optional<double> {
+    if (pin_setup) {
+      if (const auto it = pin_setup->find(pin); it != pin_setup->end()) {
+        return it->second;
+      }
+    }
+    if (const auto it = setup.find(pin); it != setup.end()) {
+      return it->second;
+    }
+    return {};
+  };
+  if (want.empty() || options.drivers.empty()) {
+    return {};
+  }
+  std::map<std::string_view, const physical::Component*> cells;
+  for (const auto& c : fp.components) {
+    cells.emplace(c.name.view(), &c);
+  }
+  std::set<Name> outputs;
+  for (const auto& t : fp.terminals) {
+    if (t.direction == "OUTPUT") {
+      outputs.emplace(t.name);
+    }
+  }
+  const auto macro_of = [&](const physical::Connection& c) -> const physical::Macro* {
+    const auto it = cells.find(c.instance.view());
+    if (it == cells.end()) {
+      return nullptr;
+    }
+    const auto m = tech.macros.find(it->second->macro);
+    return m == tech.macros.end() ? nullptr : &m->second;
+  };
+  const auto direction = [&](const physical::Connection& c) -> std::string {
+    if (c.instance == "PIN") {
+      return outputs.contains(c.pin) ? "INPUT" : "OUTPUT";  // a design output port is a load of its net
+    }
+    const auto* m = macro_of(c);
+    if (!m) {
+      return {};
+    }
+    const auto p = m->pins.find(c.pin);
+    return p == m->pins.end() ? std::string{} : std::string(p->second.direction);
+  };
+  const auto input_cap = [&](const physical::Connection& c) {
+    if (c.instance == "PIN") {
+      return 0.;
+    }
+    const auto it = cells.find(c.instance.view());
+    if (it == cells.end()) {
+      return 0.;
+    }
+    const auto cell = options.timing.cells.find(it->second->macro);
+    if (cell == options.timing.cells.end()) {
+      return 0.;
+    }
+    const auto pin = cell->second.pins.find(c.pin);
+    if (pin == cell->second.pins.end()) {
+      return 0.;
+    }
+    return std::max(pin->second.capacitance_ff[0].value_or(0), pin->second.capacitance_ff[1].value_or(0));
+  };
+  // The net each cell output drives, to follow a cone forward.
+  std::map<Pin_label, size_t> net_of_output;
+  for (size_t i = 0; i < fp.nets.size(); ++i) {
+    for (const auto& c : fp.nets[i].connections) {
+      if (c.instance != "PIN" && direction(c) == "OUTPUT") {
+        net_of_output.emplace(Pin_label(c.instance, c.pin), i);
+      }
+    }
+  }
+  // A cell the cone may pass: one output and no input that is a timing endpoint (flops, latches and clock gates have one).
+  const auto pass_through = [&](const physical::Connection& c) -> std::optional<size_t> {
+    const auto* m = macro_of(c);
+    if (!m) {
+      return {};
+    }
+    std::optional<Name> output;
+    for (const auto& [name, pin] : m->pins) {
+      if (pin.direction == "OUTPUT") {
+        if (output) {
+          return {};
+        }
+        output = name;
+      } else if (pin.direction == "INPUT" && hold.contains(Pin_label(c.instance, name))) {
+        return {};
+      }
+    }
+    if (!output) {
+      return {};
+    }
+    const auto net = net_of_output.find(Pin_label(c.instance, *output));
+    if (net == net_of_output.end()) {
+      return {};
+    }
+    return net->second;
+  };
+  // Every endpoint behind `net` within max_depth cell levels, or nothing when the cone reaches anything else.
+  const auto cone = [&](size_t net) {
+    std::vector<Pin_label>                   found;
+    std::vector<std::pair<size_t, unsigned>> stack{
+        {net, 0}
+    };
+    std::set<size_t> seen{net};
+    while (!stack.empty()) {
+      const auto [n, depth] = stack.back();
+      stack.pop_back();
+      if (!editable(fp.nets[n])) {
+        return std::vector<Pin_label>{};
+      }
+      for (const auto& c : fp.nets[n].connections) {
+        if (direction(c) != "INPUT") {
+          continue;
+        }
+        const Pin_label label(c.instance, c.pin);
+        if (hold.contains(label)) {
+          if (!want.contains(label)) {
+            return std::vector<Pin_label>{};
+          }
+          found.push_back(label);
+          if (found.size() > max_cone) {
+            return std::vector<Pin_label>{};
+          }
+          continue;
+        }
+        const auto next = c.instance == "PIN" || depth + 1 > max_depth ? std::nullopt : pass_through(c);
+        if (!next) {
+          return std::vector<Pin_label>{};
+        }
+        if (seen.insert(*next).second) {
+          stack.push_back({*next, depth + 1});
+        }
+      }
+    }
+    std::ranges::sort(found);
+    found.erase(std::unique(found.begin(), found.end()), found.end());
+    return found;
+  };
+  // Drivers by estimated delay; the chain uses the slowest cells that do not overshoot.
+  std::vector<const pcrs::Clock_driver*> drivers;
+  for (const auto* d : options.drivers) {
+    const auto m = tech.macros.find(d->master);
+    if (m != tech.macros.end() && m->second.width * m->second.height > 0) {
+      drivers.push_back(d);
+    }
+  }
+  if (drivers.empty()) {
+    return {};
+  }
+  const auto area_of = [&](const pcrs::Clock_driver* d) {
+    const auto& m = tech.macros.at(d->master);
+    return m.width * m.height;
+  };
+  // Cells in series, source side first: each stage drives the next one's input, the last drives `load_ff`.
+  const auto chain_for = [&](double need, double budget, double load_ff, size_t fanout) {
+    std::vector<const pcrs::Clock_driver*> chain;
+    double                                 total = 0;
+    while (chain.size() < max_chain && total < need) {
+      const double              left       = need - total;
+      const pcrs::Clock_driver* best       = nullptr;
+      double                    best_delay = 0;
+      for (const auto* d : drivers) {
+        // The stage being chosen ends up driving the sinks (insert_hold_chain puts later cells next to them).
+        if ((d->max_load_ff > 0 && load_ff > d->max_load_ff) || (d->max_fanout && fanout > d->max_fanout)) {
+          continue;
+        }
+        const double delay = hold_driver_delay_ps(*d, load_ff);
+        if (!std::isfinite(delay) || delay <= 0 || total + delay > budget) {
+          continue;
+        }
+        // The most delay per area within what is left (small cells: little area and input load on the source net);
+        // else the fastest one when it overshoots by less than half its delay.
+        const bool fits      = delay <= left;
+        const bool best_fits = best && best_delay <= left;
+        if (!best || (fits && (!best_fits || delay / area_of(d) > best_delay / area_of(best)))
+            || (!fits && !best_fits && delay < best_delay)) {
+          best       = d;
+          best_delay = delay;
+        }
+      }
+      if (!best || (best_delay > left && best_delay - left > .5 * best_delay)) {
+        break;
+      }
+      chain.push_back(best);
+      total += best_delay;
+    }
+    return std::pair{chain, total};
+  };
+  struct Candidate {
+    Hold_batch_target target;
+    size_t            covered;
+  };
+  std::vector<Candidate> candidates;
+  for (size_t i = 0; i < fp.nets.size(); ++i) {
+    const auto& net = fp.nets[i];
+    if (!editable(net) || net.connections.size() > max_net_sinks + 1) {
+      continue;
+    }
+    // (a) the failing endpoints on this net, moved behind one chain.
+    Hold_batch_target direct{i, {}, {}, {}, 0, 0, 0};
+    double            need = std::numeric_limits<double>::infinity(), budget = need, cap = 0;
+    for (const auto& c : net.connections) {
+      const Pin_label label(c.instance, c.pin);
+      const auto      it = want.find(label);
+      if (it == want.end() || it->second.budget <= 1 || direction(c) != "INPUT") {
+        continue;
+      }
+      direct.sinks.push_back(c);
+      direct.endpoints.push_back(label);
+      need               = std::min(need, std::min(it->second.need, it->second.budget));
+      budget             = std::min(budget, it->second.budget);
+      direct.worst_hold  = std::min(direct.worst_hold, it->second.hold);
+      cap               += input_cap(c);
+    }
+    if (!direct.sinks.empty()) {
+      auto [chain, delay] = chain_for(need, budget, cap, direct.sinks.size());
+      if (!chain.empty()) {
+        direct.chain    = std::move(chain);
+        direct.delay_ps = delay;
+        candidates.push_back({std::move(direct), 0});
+        candidates.back().covered = candidates.back().target.endpoints.size();
+      }
+    }
+    // (b) a net whose whole fanout ends at failing endpoints: one chain at its driver serves all of them.
+    bool has_driver = false, all_endpoints = true;
+    for (const auto& c : net.connections) {
+      const auto dir  = direction(c);
+      has_driver     |= dir == "OUTPUT";
+      all_endpoints  &= dir != "INPUT" || hold.contains(Pin_label(c.instance, c.pin));
+    }
+    if (!has_driver || all_endpoints) {
+      continue;  // (a) already covers a net of endpoints
+    }
+    auto behind = cone(i);
+    if (behind.size() < 2) {
+      continue;
+    }
+    Hold_batch_target shared{i, {}, {}, {}, 0, 0, 0};
+    need = budget = std::numeric_limits<double>::infinity();
+    cap           = 0;
+    for (const auto& label : behind) {
+      const auto& w     = want.at(label);
+      need              = std::min(need, w.need);
+      shared.worst_hold = std::min(shared.worst_hold, w.hold);
+    }
+    bool timed = true;
+    for (const auto& c : net.connections) {
+      if (direction(c) == "INPUT") {
+        shared.sinks.push_back(c);
+        cap              += input_cap(c);
+        const auto slack  = through(Pin_label(c.instance, c.pin));
+        timed            &= slack.has_value();
+        budget            = std::min(budget, slack.value_or(0.) - floor);
+      }
+    }
+    need = std::min(need, budget);
+    if (!timed || need <= 1) {
+      continue;
+    }
+    auto [chain, delay] = chain_for(need, budget, cap, shared.sinks.size());
+    if (chain.empty()) {
+      continue;
+    }
+    shared.chain     = std::move(chain);
+    shared.delay_ps  = delay;
+    shared.endpoints = std::move(behind);
+    const auto n     = shared.endpoints.size();
+    candidates.push_back({std::move(shared), n});
+  }
+  // Shared targets first (most endpoints per chain), then worst hold; each endpoint is served once per round.
+  std::ranges::sort(candidates, [](const Candidate& a, const Candidate& b) {
+    return std::tuple{-double(a.covered) / a.target.chain.size(), a.target.worst_hold, a.target.net}
+           < std::tuple{-double(b.covered) / b.target.chain.size(), b.target.worst_hold, b.target.net};
+  });
+  std::set<Pin_label>            served;
+  std::set<size_t>               nets;
+  std::vector<Hold_batch_target> out;
+  for (auto& c : candidates) {
+    auto& t = c.target;
+    if (nets.contains(t.net) || std::ranges::any_of(t.endpoints, [&](const auto& e) { return served.contains(e); })) {
+      continue;
+    }
+    t.area = 0;
+    for (const auto* d : t.chain) {
+      t.area += area_of(d);
+    }
+    if (t.area > remaining_area + 1e-12) {
+      continue;
+    }
+    remaining_area -= t.area;
+    served.insert(t.endpoints.begin(), t.endpoints.end());
+    nets.insert(t.net);
+    out.push_back(std::move(t));
+  }
+  std::ranges::sort(out, {}, [](const Hold_batch_target& t) { return std::pair{t.worst_hold, t.net}; });
+  return out;
+}
+
+std::vector<Hold_delay> insert_hold_chain(physical::Floorplan& fp, const physical::Technology& tech,
+                                          const Hold_batch_target& target, std::vector<Row_gaps>& rows, unsigned padding_sites) {
+  // plan_hold_delay moves the pins it finds failing in this map: mark exactly the target's sinks.
+  Endpoint_hold moved;
+  for (const auto& c : target.sinks) {
+    moved.emplace(Pin_label(c.instance, c.pin), -1.f);
+  }
+  std::vector<Hold_delay> edits;
+  size_t                  net = target.net;
+  for (const auto* driver : target.chain) {
+    auto edit = plan_hold_delay(fp, tech, *driver, moved, net, &rows, padding_sites);
+    if (!edit) {
+      break;
+    }
+    insert_hold_delay(fp, *edit);
+    reserve_gaps(rows, padded_rect(tech, edit->cell, padding_sites));
+    net = fp.nets.size() - 1;  // the next cell goes between this one and the sinks
+    edits.push_back(std::move(*edit));
+  }
+  return edits;
+}
 void insert_hold_delay(physical::Floorplan& fp, const Hold_delay& edit) {
   auto& source = fp.nets.at(edit.net_index);
   if (source.name != edit.source_net) {

@@ -153,7 +153,15 @@ Key invariants the lowering maintains:
   reset conditionals also preserve these attributes when several independent
   nonblocking conditionals share one clocked block. Their original guards stay
   in the data logic; blocks with overlapping destinations or blocking writes
-  retain ordinary procedural lowering. A constant scalar declaration
+  retain ordinary procedural lowering. Any other clocked block may hold an
+  else-less constant reset conditional that no later statement of the block
+  overrides (the Migen/LiteX `...; if (sys_rst) begin q <= 0; ... end`): last
+  write wins, so its registers get the same attributes, again with the body kept
+  as written. The guard must be a reset-named 1-bit signal the block does not
+  write, the arm nonblocking constant stores only, and a disagreeing declaration
+  initializer declines the attributes rather than raising `reset-init-mismatch`.
+  The attribute is what gives the reset its control role in synthesis and
+  placement (the reset pass builds and pipelines its tree). A constant scalar declaration
   initializer or simple `initial q = CONST` on a register without such a reset
   becomes the implicit-module-reset value and emits `initial-without-reset`,
   because formal equivalence can differ from reset-less hardware. A register

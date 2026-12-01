@@ -24,7 +24,11 @@ def _under(path, prefix):
 def _tags(name, tags):
     # A scalability contract test (several input sizes, tens of seconds) runs
     # only under --config=all: no domain tag and never in the smoke sample.
-    if "scalability" in tags:
+    # `pnr-full` marks a slow, generic place-and-route check (a whole flow on a
+    # generated design, ten seconds or more): the same treatment, so it runs under
+    # --config=all or --test_tag_filters=pnr-full, not in the frontend, backend or
+    # smoke selections (its important siblings stay there).
+    if "scalability" in tags or "pnr-full" in tags:
         return sorted({tag: True for tag in tags}.keys())
     package = native.package_name()
     label = "//" + package + ":" + name

@@ -99,4 +99,41 @@ TEST(LegrouteCongestion, WideDestinationClampsIndicesBeforeIntegerConversion) {
   EXPECT_EQ(remote.vertical, (std::vector<double>{0}));
   EXPECT_THROW(resample_legroute_congestion(maps, {-1e308, 0, 1e308, 1}, 1, 1), std::invalid_argument);
 }
+
+TEST(LegrouteCongestion, CutCheckBoundsBisectionsAndWholeGrid) {
+  // 3 columns x 2 rows (x-major); 2 horizontal tracks per edge, 4 vertical
+  Legroute_congestion map;
+  map.cols = 3;
+  map.rows = 2;
+  map.limit_h.assign(6, 2);
+  map.limit_v.assign(6, 4);
+  for (int y = 0; y < 2; ++y) {  // the last column has no edge to its right, the top row none above it
+    map.limit_h[size_t(2) * 2 + size_t(y)] = 0;
+  }
+  for (int x = 0; x < 3; ++x) {
+    map.limit_v[size_t(x) * 2 + 1] = 0;
+  }
+  map.demand_h.assign(6, 0);
+  map.demand_v.assign(6, 0);
+  map.demand_h[0] = 3;  // (0,0) -> (1,0)
+  map.horizontal  = {1.5, 0, 1.5, 0, 0, 0};
+  map.vertical.assign(6, 0);
+  // five nets cross the boundary between columns 0 and 1 (4 tracks), one spans all three columns
+  std::vector<std::array<int, 4>> boxes(5, std::array<int, 4>{0, 0, 1, 0});
+  boxes.push_back({0, 0, 2, 1});
+  const auto c = legroute_cut_check(map, boxes);
+  EXPECT_TRUE(c.cut_vertical);
+  EXPECT_EQ(c.cut_index, 0);
+  EXPECT_EQ(c.cut_nets, 6u);
+  EXPECT_EQ(c.cut_tracks, 4u);
+  EXPECT_DOUBLE_EQ(c.cut_ratio, 1.5);
+  EXPECT_DOUBLE_EQ(c.demand_ratio_h, 3. / 8);
+  EXPECT_DOUBLE_EQ(c.span_ratio_h, 7. / 8);  // spans 5 x 1 + 2
+  EXPECT_DOUBLE_EQ(c.span_ratio_v, 1. / 12);
+  EXPECT_DOUBLE_EQ(c.hot_share, 2. / 6);
+  // a resampled map has no edge demand: nothing is claimed
+  Legroute_congestion resampled;
+  resampled.cols = resampled.rows = 2;
+  EXPECT_EQ(legroute_cut_check(resampled, boxes).cut_index, -1);
+}
 }  // namespace livehd::placement

@@ -25,6 +25,10 @@ struct Clock_schedule {
   // clock inverter). The planner already leaves gaps the period tolerates alone and pads only the early band.
   bool                         balance_unverified                       = false;
   unsigned                     port_source_stages                       = 0;
+  // When timing rejects the balanced tree, pad leaves only as far as their paths' setup and hold windows need.
+  bool                         windows                                  = false;
+  // synth.place.pcrs.reset_follow_sinks: reset-pipeline flops take their own leaves (Clock_sink::leaf_class).
+  bool                         split_reset                              = false;
   auto                         operator<=>(const Clock_schedule&) const = default;
 };
 struct Clock_trial_layout {
@@ -35,6 +39,8 @@ struct Clock_trial_layout {
   bool                               sdc_supported = true;
   std::map<std::string, Wire_rc>     branch_rc{};
   bool                               port_source_pair = false;
+  // Score the design without the endpoints an inverted clock branch reaches, instead of refusing it (half_cycle_endpoints).
+  bool                               score_half_cycle = false;
 };
 struct Clock_score {
   double setup = std::numeric_limits<double>::infinity(), hold = std::numeric_limits<double>::infinity();
@@ -102,6 +108,14 @@ struct Clock_schedule_trial {
   bool                                 joint = false;
   std::optional<Clock_bound_violation> bound;
 };
+// synth.place.pcrs.reset_follow_sinks: one reset-pipeline flop's clock pin (`member` is its graph pin, as in
+// Clock_schedule::delay_ps) and the clock pins of the flops its Q reaches.
+struct Reset_follow_pin {
+  uint64_t               member = 0;
+  Pin_label              clock;
+  std::vector<Pin_label> sinks;
+};
+using Reset_follow = std::vector<Reset_follow_pin>;
 struct Clock_schedule_result {
   Clock_schedule                       schedule;
   std::optional<Clock_score>           baseline, selected;
@@ -113,7 +127,16 @@ struct Clock_schedule_result {
   std::string                           delay_stop, skew_stop, balance_decision;
   std::vector<Clock_source_drive_trial> source_drive_trials;
   std::vector<std::string>              unsupported_checks;
+  size_t                                half_cycle_endpoints = 0;  // endpoints left out of every score
+  std::string                           window_decision;            // arrival windows (Clock_schedule::windows)
+  std::optional<Clock_score>            window_score;
+  size_t                                window_leaves = 0, window_requested = 0, window_edges = 0;
+  double                                window_max_ps = 0;
   std::optional<Clock_score>            unbalanced_score, balanced_score;
+  std::string                           reset_follow_decision;  // empty: not requested (Reset_follow)
+  std::optional<Clock_score>            reset_follow_score;
+  size_t                                reset_follow_pins = 0, reset_follow_delayed = 0;
+  double                                reset_follow_max_ps = 0;
   std::optional<Clock_bound_violation> balance_bound;
   std::optional<Clock_score>           after_delays;
   double                               selected_max_shift_ps = 0;
@@ -126,5 +149,6 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule&, unsigned roun
                                             std::unique_ptr<timing::fast::Physical_ranker>,
                                             const std::function<Clock_trial_layout(const Clock_schedule&)>& build,
                                             const std::function<void(Clock_trial_layout&)>&                 resolve_sdc,
-                                            Clock_gate_search* gates = nullptr, bool incremental = true);
+                                            Clock_gate_search* gates = nullptr, bool incremental = true,
+                                            const Reset_follow* reset_follow = nullptr);
 }  // namespace livehd::placement

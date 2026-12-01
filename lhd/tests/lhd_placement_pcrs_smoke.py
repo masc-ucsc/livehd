@@ -322,9 +322,12 @@ centroid_hints.write_text(json.dumps([{'class': 'livehd.placement.hints', 'schem
                                        'templates': [{'module': 'dut', 'hints': [{
                                            'id': 'early-flops', 'kind': 'centroid', 'members': [p.rsplit(':', 1)[0] for p in early_pins],
                                            'strength': 0, 'clock': {'arrival_ps': -400}}]}]}]))
-run('early_file', ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.balance=true',
-                  '--set', f'synth.place.pcrs.arrival_targets={early_targets}'])
-run('early_centroid', ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.balance=true', str(centroid_hints)])
+# Use the library slew limit for this topology comparison. The 400 ps limit fixes the same
+# branch partition for both arrival targets on this fixture.
+early_opts = ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.balance=true',
+              '--set', 'synth.place.pcrs.max_slew_ps=0']
+run('early_file', early_opts + ['--set', f'synth.place.pcrs.arrival_targets={early_targets}'])
+run('early_centroid', early_opts + [str(centroid_hints)])
 
 
 def shape(name):
@@ -332,7 +335,7 @@ def shape(name):
     return [(n['source_pin'], [(b['master'], b['leaf'], sorted(b['children'])) for b in n['branches']]) for n in tree['networks']]
 
 
-run('early_base', ['--set', 'synth.place.pcrs.clock=true', '--set', 'synth.place.pcrs.balance=true'])
+run('early_base', early_opts)
 assert shape('early_centroid') == shape('early_file'), 'a centroid arrival must build the tree an arrival target builds'
 assert shape('early_file') != shape('early_base'), 'the early arrival must change the tree'
 

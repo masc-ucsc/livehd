@@ -133,15 +133,25 @@ Route_connectivity check_connectivity(const Technology& tech, const Floorplan& f
         throw std::runtime_error("empty endpoint pin");
       }
       const auto pin_node = graph.add();
+      bool       metal    = false;
       for (const auto& s : shapes) {
+        // A cut inside a pin (ASAP7 XOR/XNOR/ICG: a V1 joining the pin's M1 and M2 parts) is internal to the cell:
+        // the pin is one node already, so the cut adds nothing a route can land on.
+        if (tech.cut_layers.contains(s.layer) && !s.rect.empty()) {
+          continue;
+        }
         if (!tech.layers.contains(s.layer) || s.rect.empty()) {
           throw std::runtime_error("unsupported endpoint pin shape");
         }
+        metal = true;
         const auto r = snapped_dbu(transform(s.rect), 1e-6);
         if (!r) {
           throw std::runtime_error("fractional endpoint geometry");
         }
         graph.merge(pin_node, append({s.layer, *r}));
+      }
+      if (!metal) {
+        throw std::runtime_error("endpoint pin has no metal shape");
       }
     };
     for (const auto& endpoint : net.connections) {

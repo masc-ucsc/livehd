@@ -93,12 +93,19 @@ std::optional<Pg_via_array> build(Candidate c, const ph::Technology& tech, int64
   }
   std::array<int64_t, 2> count{};
   for (int axis = 0; axis < 2; ++axis) {
-    auto available = std::min(req.lower_size[axis] - 2 * c.enc[axis], req.upper_size[axis] - 2 * c.enc[axis + 2]);
+    const auto own = std::min(req.lower_size[axis] - 2 * c.enc[axis], req.upper_size[axis] - 2 * c.enc[axis + 2]);
+    auto       available = own;
     if (req.lower_fixed || req.upper_fixed) {
       // At a pin contact, keep both via enclosures inside the crossing window.
       // This also avoids an overhanging upper pad at the end of a fixed pin.
       available
           = std::min(available, std::min(req.lower_size[axis], req.upper_size[axis]) - 2 * std::max(c.enc[axis], c.enc[axis + 2]));
+      // A pin narrower than the other metal's pad admits no cut that way (sky130 fakeram: met4 pins 1.2 um wide
+      // under a met5 pad of 1.42 um). Each pad then only has to stay inside its own metal: the wider pad overhangs
+      // the pin on the strap it belongs to.
+      if (available < c.size[axis]) {
+        available = own;
+      }
     }
     if (available < c.size[axis]) {
       return {};

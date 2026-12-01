@@ -71,6 +71,10 @@ void env_json(Writer& w, const Io_environment& env) {
   times(w, env.required);
   w.Key("wire");
   wire_json(w, env.wire);
+  if (env.drives_clock) {
+    w.Key("drives_clock");
+    w.Bool(true);
+  }
   w.EndObject();
 }
 std::map<std::string, double> read_times(const rapidjson::Value& object) {
@@ -117,6 +121,7 @@ Io_environment read_env(const rapidjson::Value& v) {
   if (v.HasMember("wire")) {
     result.wire = read_wire(v["wire"]);
   }
+  result.drives_clock = v.HasMember("drives_clock") && v["drives_clock"].IsBool() && v["drives_clock"].GetBool();
   return result;
 }
 rapidjson::Document read_json(const std::string& path) {

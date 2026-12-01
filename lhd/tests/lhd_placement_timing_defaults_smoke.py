@@ -157,8 +157,19 @@ ram = run('fp_macro', ['--set', 'synth.place=true',
 assert ram['qor']['place']['legal'], ram
 fp = json.loads((root/'fp_macro/synth/place/macro/fp_place.json').read_text())
 assert fp['timing_interval'] == 50, fp
-# This short, coarse-grid FP never reaches the first ranking milestone.
-assert fp['fp_overflow'] > .2 and fp['timing_checkpoints'] == 0, fp
+# This short, coarse-grid FP never spreads to overflow 0.2. Its interval samples
+# rank only when the overflow has crossed a milestone not yet used
+# (synth.place.timing_milestones, default 0.5,0.3,0.2,0.1), each milestone once:
+# here the iteration-50 sample (overflow about 0.23) consumes 0.5 and 0.3 in one
+# ranking, and the later samples never reach 0.2.
+milestones = [.5, .3, .2, .1]
+schedule = fp['timing_density_schedule']
+assert fp['fp_overflow'] > .2 and schedule and min(s['overflow'] for s in schedule) > .2, fp
+for sample in schedule:
+    crossed = [m for m in milestones if sample['overflow'] <= m]
+    assert sample['invoked'] == bool(crossed) and not sample['forced'], (sample, schedule)
+    milestones = [m for m in milestones if m not in crossed]
+assert fp['timing_checkpoints'] == sum(s['invoked'] for s in schedule), fp
 # Each FP checkpoint ranks once; detailed repair follows placement.
 assert fp['timing_sta_calls'] == fp['timing_checkpoints'], fp
 assert fp['timing_resized_cells'] == 0, fp
@@ -186,9 +197,10 @@ assert fp['fp_routing_history'], fp
 assert not fp['fp_timing_observed'], fp
 assert 'fp_continuation_deadline' in fp and 'fp_timing_satisfied_at_last_checkpoint' in fp, fp
 assert not fp['timing_after_density'] and fp['timing_density_schedule'], fp
-assert all(not p['invoked'] and p['overflow'] > .2 for p in fp['timing_density_schedule']), fp
+# Its samples stay above 0.2 and rank only on a fresh milestone (checked above).
+assert all(p['overflow'] > .2 for p in fp['timing_density_schedule']), fp
 # A coarse grid makes this two-gate fixture density-feasible so it exercises
-# ranking, complementing the skipped case above.
+# ranking after density, complementing the milestone-gated case above.
 gated_result = run('fp_gated', ['--set', 'synth.place=true', '--set', 'synth.place.halo=0',
                  '--set', 'synth.place.fp=true', '--set', 'synth.place.fp.colors=true', '--set', 'synth.place.fp.minimum=0',
                  '--set', 'synth.place.fp.iterations=120', '--set', 'synth.place.utilization=0.1',

@@ -36,6 +36,11 @@ struct Leaf_slack_edge {
   double slack_ps, margin_ps;
 };
 std::vector<double> solve_leaf_arrivals(const std::vector<double>& budgets, const std::vector<Leaf_slack_edge>& edges);
+// Arrival windows in one pass: each leaf is delayed by what its failing edges need (hold as the launch, setup as the
+// capture), capped by the slack its other edges leave with their partner held still (setup as the launch, hold as the
+// capture) and by its budget. Partners only ever move later, which only adds slack to those caps, so a delay never
+// breaks an edge that passed. A need beyond the cap is met in part.
+std::vector<double> window_leaf_delays(const std::vector<double>& budgets, const std::vector<Leaf_slack_edge>& edges);
 struct Clock_bound_violation {
   std::string pin;
   double      reference_ps, trial_ps, limit_ps, excess_ps;

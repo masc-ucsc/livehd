@@ -60,7 +60,7 @@ std::vector<Lef_view> bundle_views(const fs::path& dir) {
       usage("expected a LEF filename in lefs.json");
     }
     const fs::path rel(entry.GetString());
-    if (rel.empty() || rel.is_absolute() || std::find(rel.begin(), rel.end(), "..") != rel.end() || rel.extension() != ".lef") {
+    if (rel.empty() || rel.is_absolute() || std::find(rel.begin(), rel.end(), "..") != rel.end() || (rel.extension() != ".lef" && rel.extension() != ".tlef")) {
       usage("invalid LEF name in lefs.json: " + rel.string());
     }
     views.push_back({dir / rel, rel});

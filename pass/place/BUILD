@@ -519,6 +519,7 @@ filegroup(
         "sat_solver.cpp",
         "sat_solver.hpp",
         "legroute.hpp",
+        "gcell_hints.hpp",
         "legroute_clock.cpp",
         "legroute_global.cpp",
         "fast_route_pattern.cpp",
@@ -526,6 +527,7 @@ filegroup(
         "legroute_grid.cpp",
         "legroute_internal.hpp",
         "legroute_plan.cpp",
+        "legroute_panel.cpp",
         "legroute_congestion.cpp",
         "resynthesize.cpp",
         "wirelength_resynth.cpp",
@@ -871,8 +873,10 @@ cc_library(
         "steiner_repair.cpp",
         "routing_tracks.cpp",
         "timing_place.cpp",
+        "post_route_size.cpp",
     ],
     hdrs = [
+        "post_route_size.hpp",
         "area_fit.hpp",
         "cell_jump.hpp",
         "placement_session.hpp",
@@ -938,6 +942,7 @@ cc_library(
         ":handoff_pins",
         ":preroute_design",
         ":power_grid",
+        ":routed_rc",
         ":rc_cache",
         ":prects_networks",
         ":satlegalize",
@@ -1188,6 +1193,7 @@ cc_library(
     srcs = ["sat_solver.cpp"],
     hdrs = ["sat_solver.hpp"],
     copts = COPTS,
+    visibility = ["//pass/place:__subpackages__", "//pass/route:__pkg__"],
     deps = ["@cvc5//:sat_solver"],
 )
 cc_library(
@@ -1215,6 +1221,13 @@ cc_library(
 )
 # legroute: the routability step at the end of placement; today its minimal core (todo/livehd/2r-route.html)
 cc_library(
+    name = "gcell_hints",
+    hdrs = ["gcell_hints.hpp"],
+    copts = COPTS,
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
     name = "legroute",
     srcs = [
         "legroute_clock.cpp",
@@ -1222,17 +1235,20 @@ cc_library(
         "legroute_global.cpp",
         "legroute_grid.cpp",
         "legroute_internal.hpp",
+        "legroute_panel.cpp",
         "legroute_plan.cpp",
     ],
     hdrs = ["legroute.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
     deps = [
+        ":gcell_hints",
         ":fast_route_pattern",
         ":row_occupancy",
         ":steiner_topology",
         "//core",
         "//inou/lefdef:inou_lefdef",
+        "//pass/route:route_tech",
     ],
 )
 cc_library(
@@ -1255,6 +1271,12 @@ cc_test(
     copts = COPTS,
     deps = [":legroute_test_frame", "@googletest//:gtest_main"],
 )
+cc_binary(
+    name = "legroute_plan_tool",
+    srcs = ["legroute_plan_tool.cpp"],
+    copts = COPTS,
+    deps = [":legroute"],
+)
 cc_test(
     name = "legroute_plan_test",
     size = "small",
@@ -1266,6 +1288,13 @@ cc_test(
     name = "legroute_congestion_test",
     size = "small",
     srcs = ["legroute_congestion_test.cpp", "legroute_internal.hpp"],
+    copts = COPTS,
+    deps = [":legroute", "@googletest//:gtest_main"],
+)
+cc_test(
+    name = "legroute_panel_test",
+    size = "small",
+    srcs = ["legroute_panel_test.cpp", "legroute_internal.hpp"],
     copts = COPTS,
     deps = [":legroute", "@googletest//:gtest_main"],
 )

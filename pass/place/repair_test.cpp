@@ -3384,6 +3384,42 @@ TEST_F(Buffer_repair, HealthyCharacterizedStateOutputDoesNotRequestAFanoutTree) 
   report.Parse(stressed.report.c_str());
   EXPECT_FALSE(report["trials"].Empty()) << stressed.report;
 }
+TEST_F(Buffer_repair, FanoutLimitSplitsAWidePortNetWhateverTheSetupEstimate) {
+  // An input port driving 12 gates: healthy timing, yet the fanout limit (6 sinks) splits the port net into
+  // clusters of at most 3, and keeps the split although every trial estimates a much worse setup WNS.
+  for (unsigned i = 0; i < 12; ++i) {
+    const auto port = i ? "y" + std::to_string(i) : "y";
+    if (i) {
+      graph->get_io()->add_output(port, i);
+      graph->get_io()->set_bits(port, 1);
+    }
+    graph->get_output_pin(port).connect_driver(
+        gate("sky130_fd_sc_hd__inv_1", "sink" + std::to_string(i), graph->get_input_pin("a")));
+  }
+  auto       initial  = place(*graph, flat, options);
+  const auto evaluate = [&](const Result& trial) {
+    auto score = timing(trial);
+    score.wns  = count(trial, "__place_rebuffer") ? -1e6 : 100.0;
+    score.for_each_pin([&](const auto& name, const auto&) {
+      auto& pin   = score.at_pin(name);
+      pin.slack   = 1;
+      pin.slew    = .001;
+      pin.load_ff = .01;
+    });
+    return score;
+  };
+  const auto off = repair_buffers(initial, options, evaluate, Repair_scope::forest);
+  EXPECT_EQ(count(off.placed, "__place_rebuffer"), 0) << off.report;
+  options.repair_fanout_limit   = 6;
+  options.repair_fanout_cluster = 3;
+  const auto on                 = repair_buffers(initial, options, evaluate, Repair_scope::forest);
+  EXPECT_GT(count(on.placed, "__place_rebuffer"), 0) << on.report;
+  for (const auto& net : on.placed.parasitics->nets) {
+    const auto sinks = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
+    EXPECT_LE(sinks, 6) << net.driver;
+  }
+  equivalent(on.placed);
+}
 TEST_F(Buffer_repair, HealthyPositiveSlackGateDoesNotGetAnArtificialFanoutFourTree) {
   auto root = gate("sky130_fd_sc_hd__inv_1", "driver", graph->get_input_pin("a"));
   for (unsigned i = 0; i < 6; ++i) {

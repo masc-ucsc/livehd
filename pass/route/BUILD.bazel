@@ -3,23 +3,50 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 
 genrule(
     name = "worker_identity",
+    visibility = ["//lhd:__pkg__"],
     srcs = ["route.cpp", "route.hpp", "route_tech.cpp", "route_tech.hpp", "//inou/lefdef:inou_lefdef", "//:MODULE.bazel"],
     outs = ["route_identity.hpp"],
     cmd = """h=$$(cat $(SRCS) | (shasum -a 256 2>/dev/null || sha256sum) | cut -d' ' -f1)
 printf '#pragma once\n#define LHD_ROUTE_ID "%s"\n' "$$h" > $@""",
 )
 
+# The router's reading of the technology LEF, shared with the global router (pass/place legroute) so that both
+# route on one layer stack.
+cc_library(
+    name = "route_tech",
+    srcs = ["route_tech.cpp"],
+    hdrs = ["route_tech.hpp"],
+    visibility = ["//lhd:__pkg__", "//pass/place:__pkg__"],
+    deps = ["//inou/lefdef:inou_lefdef"],
+)
+
 cc_library(
     name = "route",
-    srcs = ["route.cpp", "route_identity.hpp", "route_tech.cpp"],
-    hdrs = ["route.hpp", "route_tech.hpp"],
+    srcs = ["route.cpp", "route_identity.hpp"],
+    hdrs = ["route.hpp"],
     visibility = ["//lhd:__pkg__"],
-    deps = ["//inou/lefdef:inou_lefdef"],
+    deps = [":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:sat_solver", "//pass/place:steiner_topology", "//pass/place:gcell_hints"],
+)
+
+# route.cpp as a textual header: route_test compiles the router's internals with it (no second copy is linked).
+cc_library(
+    name = "route_internal",
+    testonly = True,
+    hdrs = ["route.hpp", "route_identity.hpp"],
+    textual_hdrs = ["route.cpp"],
+    deps = [":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:sat_solver", "//pass/place:steiner_topology", "//pass/place:gcell_hints"],
+)
+
+cc_test(
+    name = "route_test",
+    srcs = ["route_test.cpp"],
+    data = ["//inou/lefdef:test_data"],
+    deps = [":route_internal", "@googletest//:gtest_main"],
 )
 
 cc_test(
     name = "route_tech_test",
     srcs = ["route_tech_test.cpp"],
     data = ["//inou/lefdef:test_data"],
-    deps = [":route", "@googletest//:gtest_main"],
+    deps = [":route_tech", "@googletest//:gtest_main"],
 )

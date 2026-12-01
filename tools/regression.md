@@ -18,6 +18,16 @@ passes in-process, and fails when a pass grows faster than linear
 (`//lhd/tests:scalability_test`). Aggregate new linear passes into it rather
 than adding tests.
 
+Tests tagged `pnr-full` get the same treatment: slow, generic place-and-route
+checks that run a whole flow on a generated design (ten seconds or more) and are
+not the important ones of their group (the colour resynthesis and cone checks, the
+GUI explore and centroid checks, the instance, attribute and SRAM synthesis
+smokes, the usyn placement variant, the chunks and gate smokes, and the larger
+regularity cases). They run under `--config=all`, or alone with
+`bazel test -c opt --test_tag_filters=pnr-full //...`; the frontend and backend
+selections and the smoke sample skip them. Tag a test this way when it is generic and
+slow; keep the one that guards a feature's contract in the normal selections.
+
 `python3 scripts/regression.py -- -c opt` selects groups from staged, unstaged
 and untracked changes. CI uses `--base REV --head HEAD`. Deleted paths and both
 sides of renames count. Shared/unknown paths, missing history and an empty change

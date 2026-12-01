@@ -37,6 +37,10 @@ Tech_profile asap7() {
   p.tap_distance        = 25;
   p.tap_row_halo        = 2;
   p.hold_buffer         = "BUFx2_ASAP7_75t_R";
+  // p95 over the 4 x 2 gcells of sha3, liteeth, NVDLA partition_a (2026-11-30): internal 0.156 / 0.043 / 0.139,
+  // external 0.294 / 0.077 / 0.245; the middle value of each
+  p.gcell_internal_pins = 0.14;
+  p.gcell_external_pins = 0.25;
   auto& pg              = p.pg;
   pg.name               = "pg_asap7";
   pg.reference_revision = "fb65d5b487d2afd443fc1892330f622c776a57ac";
@@ -106,6 +110,17 @@ Tech_profile sky130hd() {
   p.tap_master    = "sky130_fd_sc_hd__tapvpwrvgnd_1";
   p.tap_distance  = 14;
   p.hold_buffer   = "sky130_fd_sc_hd__buf_1";
+  // p95 over the 4 x 2 gcells of sha3, liteeth, NVDLA partition_a (2026-11-30): internal 0.103 / 0.101 / 0.060,
+  // external 0.235 / 0.196 / 0.155; the middle value of each
+  p.gcell_internal_pins = 0.10;
+  p.gcell_external_pins = 0.20;
+  // Pins on li1, escape on met1 through mcon, branches on met2. met5 is listed: the detailed router leaves it out (and
+  // the global router with it, place.legroute.sync_route_stack) unless route.upper_wide_pads lets the 1.18 um met4
+  // pad of the via to met5 claim the next track. The same stack derive_tech_stack read from the LEF without a policy.
+  p.route.access        = {"li1", "met1", "mcon"};
+  p.route.branch_layer  = "met2";
+  p.route.branch_cut    = "via";
+  p.route.signal_layers = {"met1", "met2", "met3", "met4", "met5"};
   p.routing_grids = {{"li1", .23, .46, .17, .34}, {"met1", .17, .34, .17, .34}, {"met2", .23, .46, .23, .46},
                      {"met3", .34, .68, .34, .68}, {"met4", .46, .92, .46, .92}, {"met5", 1.7, 3.4, 1.7, 3.4}};
   auto& pg              = p.pg;

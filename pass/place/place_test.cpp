@@ -297,9 +297,16 @@ TEST(Placement, LegrouteKeepsItsBestRoundOnAFixedCoreAndReportsTheRemainingOverf
           << terminal.name;
     }
   }
-  // With the router's full capacity the same placement fits: nothing is left to report.
-  options.legroute_options.capacity_share = 1;
-  options.output_dir                      = std::string(std::getenv("TEST_TMPDIR")) + "/legroute_fixed_fits";
+  // With the router's full capacity the same placement fits: nothing is left to report. Its few cells fill their
+  // gcells (density 1.0, over the 0.9 default limit), so the per-gcell density and pin limits are off here: this case
+  // is about the routing fit. (Above they stay at their defaults: with plan.inflate=tile those full gcells are the
+  // congested tiles of the feedback slice, since an unroutable net loads no tile.)
+  const auto density_limits                   = options.legroute_options;
+  options.legroute_options.capacity_share     = 1;
+  options.legroute_options.cell_density_limit = 0;
+  options.legroute_options.internal_pin_limit = 0;
+  options.legroute_options.external_pin_limit = 0;
+  options.output_dir                          = std::string(std::getenv("TEST_TMPDIR")) + "/legroute_fixed_fits";
   hhds::GraphLibrary fits_library;
   const auto         fits = place(*graph, fits_library, options);
   EXPECT_NO_THROW(check_legality(options.technology().lef, fits.floorplan));
@@ -314,6 +321,9 @@ TEST(Placement, LegrouteKeepsItsBestRoundOnAFixedCoreAndReportsTheRemainingOverf
   fit_qor.Parse(fits.qor.c_str());
   ASSERT_FALSE(fit_qor.HasParseError());
   EXPECT_FALSE(fit_qor["legroute"]["overflow_left"].GetBool());
+  options.legroute_options.cell_density_limit = density_limits.cell_density_limit;
+  options.legroute_options.internal_pin_limit = density_limits.internal_pin_limit;
+  options.legroute_options.external_pin_limit = density_limits.external_pin_limit;
   // A generated core (no die, core or floorplan) that may grow restarts instead; with growth off it continues.
   options.core.clear();
   options.die.clear();
@@ -487,12 +497,17 @@ TEST(Placement, LegroutePlanMeasuresTheRawPoseAndTheTerminalLegalizerLegalizesIt
   options.bins                           = 4;
   options.optimization_pending           = false;
   options.restart_seed                   = seed;
-  options.legroute                       = true;
-  options.allow_increase_area            = false;
-  options.legroute_options.clock_charge  = false;
-  options.snapshots                      = true;
-  options.output_dir = std::string(std::getenv("TEST_TMPDIR")) + "/legroute_raw_pose";
-  const auto tech    = physical::read_lef(options.lefs);
+  options.legroute                            = true;
+  options.allow_increase_area                 = false;
+  options.legroute_options.clock_charge       = false;
+  // the four stacked cells fill one gcell (density 1.0, over the 0.9 default): the per-gcell density and pin limits
+  // are off so that round 0 is judged by its routing alone and the terminal legalizer does the spreading
+  options.legroute_options.cell_density_limit = 0;
+  options.legroute_options.internal_pin_limit = 0;
+  options.legroute_options.external_pin_limit = 0;
+  options.snapshots                           = true;
+  options.output_dir                          = std::string(std::getenv("TEST_TMPDIR")) + "/legroute_raw_pose";
+  const auto tech                             = physical::read_lef(options.lefs);
 
   // An optimization-pending stage legalizes natively, with or without legroute: nothing is deferred.
   options.placement_session                  = std::make_shared<Placement_session>();
@@ -3641,8 +3656,8 @@ static std::shared_ptr<hhds::Graph> tie_graph(hhds::GraphLibrary& source, bool c
   return graph;
 }
 TEST(Placement, AFixedFrameFullerThanTheTargetDensityRaisesTheTarget) {
-  // Half full against a 0.1 target: no placement reaches it. The target becomes what the frame holds plus a quarter
-  // of the room left, and density is never traded for area.
+  // Half full against a 0.1 target: no placement reaches it. The target becomes just above what the frame holds
+  // (1.15 x, at most held plus a quarter of the room left), and density is never traded for area.
   hhds::GraphLibrary source, placed;
   auto               graph = tie_graph(source, false);
   auto               o     = plain_options();
@@ -3657,7 +3672,7 @@ TEST(Placement, AFixedFrameFullerThanTheTargetDensityRaisesTheTarget) {
   rapidjson::Document qor;
   qor.Parse(result.qor.c_str());
   ASSERT_FALSE(qor.HasParseError());
-  EXPECT_DOUBLE_EQ(qor["gp_target_density"].GetDouble(), .625);
+  EXPECT_DOUBLE_EQ(qor["gp_target_density"].GetDouble(), 1.15 * .5);
   EXPECT_EQ(result.floorplan.die.xh, 5520);
   // A sparse frame keeps its target, however low.
   o.core = o.die     = {0, 0, 55.2, 27.2};
@@ -4939,6 +4954,76 @@ END LIBRARY
     }
   }
   EXPECT_THROW(check_legality(tech, hard), std::runtime_error);
+}
+
+// synth.place.wished_spread_new_only: on wished positions an edit's pile is spread out of an over-full bin. Listed cells of
+// the previous placement with an unchanged master (a buffer tree's driver) move only with the option off.
+TEST(Placement, WishedSpreadNewOnlyKeepsExistingCells) {
+  const auto root = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "wished_spread_new_only";
+  std::filesystem::create_directories(root);
+  hhds::GraphLibrary source;
+  auto               io = source.create_io("wished_pile");
+  io->add_input("a", 0);
+  io->add_output("y", 0);
+  io->set_bits("a", 1);
+  io->set_bits("y", 1);
+  auto graph = io->create_graph();
+  auto buf   = source.create_io("sky130_fd_sc_hd__buf_1");
+  buf->add_input("A", 0);
+  buf->add_output("X", 0);
+  physical::Floorplan frame;
+  frame.design = "wished_pile";
+  frame.dbu    = 1000;
+  frame.die    = {0, 0, 92000, 65280};
+  for (int row = 0; row < 24; ++row) {
+    frame.rows.push_back({"row" + std::to_string(row),
+                          "unithd",
+                          0,
+                          row * 2720,
+                          200,
+                          460,
+                          row % 2 ? physical::Orientation::FS : physical::Orientation::N});
+  }
+  std::vector<std::string> names;
+  auto                     driver = graph->get_input_pin("a");
+  gu::set_bits(driver, 1);
+  for (int i = 0; i < 160; ++i) {  // 160 buffers on one spot: one 8-row bin holds about 120 at density .8
+    auto b = gu::create_typed_node(*graph, Ntype_op::Sub);
+    b.set_subnode(buf);
+    names.push_back("b" + std::to_string(i));
+    b.set_name(names.back());
+    b.create_sink_pin("A").connect_driver(driver);
+    driver = b.create_driver_pin("X");
+    gu::set_bits(driver, 1);
+    Ann_place seed(4600, 2720, 1840, 2720);
+    seed.status = physical::Status::PLACED;
+    b.attr(attrs::place).set(seed);
+    frame.components.push_back({names.back(), "sky130_fd_sc_hd__buf_1", seed});
+  }
+  graph->get_output_pin("y").connect_driver(driver);
+  const auto run = [&](bool new_only) {
+    auto o                   = plain_options();
+    o.lefs                   = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+    o.output_dir             = (root / (new_only ? "new_only" : "all")).string();
+    o.iterations             = 0;
+    o.bins                   = 2;
+    o.previous               = std::make_shared<physical::Floorplan>(frame);
+    o.legalize_cells         = true;
+    o.wished                 = true;
+    o.wished_spread_new_only = new_only;
+    o.changed_cells          = names;
+    hhds::GraphLibrary placed;
+    const auto         result = place(*graph, placed, o);
+    size_t             moved  = 0;
+    for (const auto& c : result.floorplan.components) {
+      if (c.name.view().starts_with("b") && (c.place.x != 4600 || c.place.y != 2720)) {
+        ++moved;
+      }
+    }
+    return moved;
+  };
+  EXPECT_GT(run(false), 0U);  // today's spread moves part of the pile
+  EXPECT_EQ(run(true), 0U);   // none of these cells is new
 }
 
 TEST(Placement, MultiCellEcoGapSearchMatchesExhaustiveSites) {
@@ -6873,7 +6958,9 @@ TEST(Placement, WarmAreaRecoveryRanksPeriodicallyAfterDensityMilestonesAreConsum
   const auto resumed             = place(*graph, resumed_library, options);
   const auto after               = options.placement_session->snapshot();
   EXPECT_GE(rankings, 10u);
-  EXPECT_EQ(options.placement_session->spent_iterations() - spent, 50u);
+  // the grown core gets at least the plan budget and at most 400 steps (it stops at the overflow goal)
+  EXPECT_GE(options.placement_session->spent_iterations() - spent, 50u);
+  EXPECT_LE(options.placement_session->spent_iterations() - spent, 400u);
   EXPECT_EQ(options.placement_session->cold_starts(), 1u);
   EXPECT_EQ(after.identities, before.identities);
   EXPECT_GT(after.physical.layout.xh, before.physical.layout.xh);

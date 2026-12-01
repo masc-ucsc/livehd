@@ -161,7 +161,7 @@ public:
     } else {
       std::ranges::sort(ordinary, [&](const Load& a, const Load& b) { return sinks[a.id].name < sinks[b.id].name; });
       // A hard macro has its own insertion delay and arrival target. Never share its leaf driver with a flop.
-      using Home = std::pair<std::string_view, double>;
+      using Home = std::tuple<std::string_view, double, std::string_view>;  // chunk, band, leaf class
       std::map<Home, std::vector<Load>>                    flop_groups;
       // The band starts at the earliest effective arrival in it. Comparing
       // against that start bounds the full spread even for a chain of near ties.
@@ -208,7 +208,7 @@ public:
           std::vector<Load> singleton{load};
           partition(singleton, 0, 1, true, top);
         } else {
-          flop_groups[{sink.chunk, band}].push_back(load);
+          flop_groups[{sink.chunk, band, sink.leaf_class}].push_back(load);
         }
       }
       first_leaf = top.size();
@@ -362,6 +362,25 @@ public:
         }
       }
 
+      // A far source drives a root buffer beside it; repeaters carry the trunk from there to the old root (Sky130HD
+      // liteeth: two clock ports 2.8 and 4.3 mm from their roots, whose single trunk wires did not route).
+      if (limits.source_root_um > 0 && top.size() == 1 && source->direct.empty()) {
+        const auto& head = tree.branches.at(top.front().id);
+        if (std::abs(head.x_um - source->x_um) + std::abs(head.y_um - source->y_um) > limits.source_root_um) {
+          const size_t base_branches = tree.branches.size(), base_intervals = intervals.size();
+          const size_t base_repeaters = tree.wire_repeaters;
+          const auto   original       = top.front();
+          try {
+            top.front()      = bridge(top, source->x_um, source->y_um);
+            tree.source_root = top.front().id;
+          } catch (const Clock_infeasible&) {
+            tree.branches.resize(base_branches);
+            intervals.resize(base_intervals);
+            tree.wire_repeaters = base_repeaters;
+            top.front()         = original;
+          }
+        }
+      }
       const auto source_fit = [&] { return fit_at(top, source->x_um, source->y_um, false, {}, &source->driver); };
       auto       trunk      = source_fit();
       if (!trunk && top.empty()) {
@@ -369,11 +388,14 @@ public:
                                + source->direct.front().name);
       }
       if (!trunk) {
-        const auto original_count = tree.wire_repeaters;
-        top.front()               = bridge(top, source->x_um, source->y_um, &source->driver);
-        tree.source_repeaters     = tree.wire_repeaters - original_count;
-        const auto& head          = tree.branches.at(top.front().id);
-        const auto& next          = tree.branches.at(head.children.front());
+        const auto   original       = top.front();
+        const auto   original_stage = tree.branches.at(original.id);
+        const size_t base_branches = tree.branches.size(), base_intervals = intervals.size();
+        const size_t base_repeaters = tree.wire_repeaters;
+        top.front()                 = bridge(top, source->x_um, source->y_um, &source->driver);
+        tree.source_repeaters       = tree.wire_repeaters - base_repeaters;
+        const auto& head            = tree.branches.at(top.front().id);
+        const auto& next            = tree.branches.at(head.children.front());
         tree.source_pair_available
             = source->direct.empty() && !next.leaf && (tree.source_repeaters > 1 || next.children.size() > 1);
         if (tree.source_pair_available && (limits.balance || limits.source_drive_stages)) {
@@ -382,6 +404,73 @@ public:
         trunk = source_fit();
         if (!trunk) {
           throw Clock_infeasible("unrealizable PCRS source wire to " + sinks[top.front().first].name);
+        }
+        if (limits.source_buffer && top.size() == 1) {
+          // The chain above reaches as far from the source as the source's own slew limit allows: a weak gate or a small
+          // buffer then charges the longest wire of the domain. Compare it with a chain that starts at a buffer beside
+          // the source, from the source pin to the input of the original root, and keep the faster one.
+          const auto chain_delay = [&](size_t id) {
+            double sum = 0;
+            for (size_t hops = 0; id != original.id; ++hops) {
+              if (hops > tree.branches.size()) {
+                throw std::logic_error("PCRS source chain does not reach its root");
+              }
+              sum += tree.branches.at(id).delay_ps;
+              id   = tree.branches.at(id).children.front();
+            }
+            return sum;
+          };
+          const double              from_source = trunk->delay_ps + chain_delay(top.front().id);
+          std::vector<Clock_branch> kept(tree.branches.begin() + base_branches, tree.branches.end());
+          std::vector<Interval>     kept_intervals(intervals.begin() + base_intervals, intervals.end());
+          const auto                kept_top       = top.front();
+          const auto                kept_original  = tree.branches.at(original.id);
+          const auto                kept_repeaters = tree.wire_repeaters;
+          const auto                kept_trunk     = trunk;
+          const auto                restore        = [&](std::vector<Clock_branch> branches, std::vector<Interval> ranges) {
+            tree.branches.resize(base_branches);
+            intervals.resize(base_intervals);
+            tree.branches.insert(tree.branches.end(), branches.begin(), branches.end());
+            intervals.insert(intervals.end(), ranges.begin(), ranges.end());
+          };
+          restore({}, {});
+          tree.branches.at(original.id) = original_stage;  // the pair sizing above may have resized it
+          tree.wire_repeaters           = base_repeaters;
+          top.front()                   = original;
+          bool buffered                 = false;
+          try {
+            top.front()     = bridge(top, source->x_um, source->y_um);
+            const auto near = source_fit();
+            buffered        = near && near->delay_ps + chain_delay(top.front().id) + 1 < from_source;
+            if (buffered) {
+              trunk                      = near;
+              tree.source_pair_available = false;
+            }
+          } catch (const Clock_infeasible&) {
+          }
+          if (!buffered) {
+            restore(std::move(kept), std::move(kept_intervals));
+            tree.branches.at(original.id) = kept_original;
+            tree.wire_repeaters           = kept_repeaters;
+            top.front()                   = kept_top;
+            trunk                         = kept_trunk;
+          }
+          tree.source_repeaters = tree.wire_repeaters - base_repeaters;
+        }
+      } else if (limits.source_buffer && top.size() == 1
+                 && tree.wire_repeaters + tree.balance_buffers + tree.schedule_buffers < limits.repeater_sites) {
+        // A weak existing driver (a discrete gate, an integrated gate, a small buffer from logic synthesis) on the wire to
+        // the root is the slowest stage of its domain, and every sink below it pays that delay and its slew. When a buffer
+        // beside the source is faster, the source drives that one input and the buffer drives the wire. An ideal port has
+        // no drive resistance and keeps its wire.
+        if (auto near = fit_shared_root(top, source->x_um, source->y_um, *source); near && near->delay_ps + 1 < trunk->delay_ps) {
+          top.front() = store_branch(top, std::move(near->branch), tree.branches.size());
+          ++tree.wire_repeaters;
+          tree.source_repeaters = 1;
+          trunk                 = source_fit();
+          if (!trunk) {
+            throw std::logic_error("PCRS source buffer lost its fitted source stage");
+          }
         }
       }
       tree.source_cell_delay_ps = trunk->cell_delay_ps;
@@ -765,7 +854,8 @@ private:
     };
     // A long downstream gate path can take several stages to match. Each accepted
     // stage reduces the error and consumes a site from the common placement budget.
-    std::vector<bool> used(loads.size());
+    std::vector<bool>   used(loads.size());
+    std::vector<double> padded(loads.size());  // delay added to each arm so far
     while (tree.wire_repeaters + tree.balance_buffers + tree.schedule_buffers < limits.repeater_sites
            && before.spread() > std::max(1e-6, limits.skew_bound_ps)) {
       struct Choice {
@@ -792,7 +882,8 @@ private:
       auto       members = std::span(&loads[side], 1);
       for (size_t d = 0; d < drivers.size(); ++d) {
         auto stub = fit_at(members, child.x, child.y, false, d);
-        if (!stub || stub->delay_ps <= 0 || stub->delay_ps >= 2 * before.spread()) {
+        if (!stub || stub->delay_ps <= 0 || stub->delay_ps >= 2 * before.spread()
+            || (limits.pad_limit_ps >= 0 && padded[side] + stub->delay_ps > limits.pad_limit_ps)) {
           continue;
         }
         auto tail             = intervals[child.id];
@@ -817,9 +908,10 @@ private:
       if (!best) {
         continue;
       }
-      loads[side] = store_branch(members, std::move(best->stub), tree.branches.size());
-      parent      = std::move(best->parent);
-      before      = best->range;
+      padded[side] += best->stub.delay_ps;
+      loads[side]   = store_branch(members, std::move(best->stub), tree.branches.size());
+      parent        = std::move(best->parent);
+      before        = best->range;
       ++tree.balance_buffers;
       std::fill(used.begin(), used.end(), false);
     }
@@ -947,7 +1039,11 @@ private:
         sink_limit = std::min(sink_limit, p.max_slew);
       }
     }
-    if (leaf && limits.radius_um && radius > limits.radius_um) {
+    // The radius bounds what grouping may choose: one discrete gate fork, which must share a leaf, is never refused by it.
+    if (leaf && limits.radius_um && radius > limits.radius_um
+        && (sinks[loads.front().id].coupled_group.empty() || std::ranges::any_of(loads, [&](const Load& p) {
+              return sinks[p.id].coupled_group != sinks[loads.front().id].coupled_group;
+            }))) {
       return {};
     }
     // The stages PCRS inserts honour the clock transition target. The existing source keeps its library limit: its
@@ -1354,7 +1450,9 @@ private:
         continue;
       }
       chain.area = children.size() * chain.depth * driver.area_um2 + (source ? 0 : drivers[root->driver].area_um2);
-      if (source && limits.minimize_source_latency) {
+      // The repeaters are trunk stages: with faster trunk drivers asked for, a chain of the same depth is chosen by its delay at
+      // the wire lengths it will see, not by area (Sky130HD: a buf_1 at the slew limit took 330 ps per 300 um).
+      if ((source && limits.minimize_source_latency) || (limits.trunk_drive_steps && limits.source_buffer)) {
         // These repeaters are common to every planned sink. Compare drivers at
         // the wire lengths they will actually see, including their load on the
         // existing port/gate. A limit-of-reach delay is not the placed delay.

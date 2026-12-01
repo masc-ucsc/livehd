@@ -389,7 +389,11 @@ TEST(LegrouteGlobal, GuidedPathsMatchIndependentWeightedShortestPaths) {
     queue.emplace(0, 0);
     const auto cost = [&](int a, int b) {
       const int capacity = std::min(cap[size_t(a)], cap[size_t(b)]);
-      return capacity ? 1 + 2.0 / capacity : INFINITY;
+      // global_route's edge cost on an empty edge: the step's length (the shorter tile side is 1) plus the logistic
+      // of the fill the net would leave
+      const double unit = double(std::max<int64_t>(1, std::min(g.tile_w, g.tile_h)));
+      const double step = double(std::max<int64_t>(1, g.row(a) == g.row(b) ? g.tile_w : g.tile_h)) / unit;
+      return capacity ? step + 8.0 / (1.0 + std::exp(-10.0 * (1.0 / capacity - 1.0))) : INFINITY;
     };
     while (!queue.empty()) {
       const auto [d, t] = queue.top();
@@ -536,5 +540,93 @@ TEST(LegrouteGlobal, PerNetWorkCountsAllAttemptsAndKeepsLastAttemptSeparate) {
   EXPECT_EQ(limited.trees[0].search_attempts, 1u);
   EXPECT_TRUE(limited.trees[0].search_limited);
   EXPECT_TRUE(limited.trees[0].edges.empty());
+}
+
+namespace {
+// three layers on one grid: 0 horizontal (the short-run layer), 1 vertical, 2 horizontal; every tile `tracks` tracks
+Layer_model three_layers(const Grid& g, int tracks) {
+  Layer_model m;
+  m.cap.assign(3, std::vector<int>(g.size(), tracks));
+  m.horizontal = {1, 0, 1};
+  m.via_pass.assign(3, 0);
+  m.via_up_pad.assign(3, 0);
+  m.via_down_pad.assign(3, 0);
+  m.short_layer = 0;
+  m.short_hops  = 2;
+  return m;
+}
+}  // namespace
+
+TEST(LegrouteGlobal, LayeredRouteLetsALongRunSpillOntoTheShortRunLayerAtAPrice) {
+  // a run of three gcells is no short run: it stays on layer 2 while that has room, and only the second net, which would
+  // overflow it, takes the short-run layer at its price (a hard ban made it overflow layer 2 although layer 0 was empty:
+  // Sky130 Minimax, 2,214 false overflow tracks)
+  const auto       g = grid(4, 1);
+  const auto       m = three_layers(g, 1);
+  std::vector<int> cap(g.size(), 0);  // the H/V capacities are the layers' sums in a layered route
+  Global_net       net;
+  net.endpoints   = {0, 3};
+  const auto flat = global_route(g, std::vector<int>(g.size(), 2), cap, 1, {net, net}, 0, 0);
+  EXPECT_EQ(flat.overflow_tracks, 0u);
+  const auto one = global_route(g, cap, cap, 1, {net}, 0, 0, 0, 1, false, &m);
+  ASSERT_EQ(one.unrouted, 0u);
+  EXPECT_TRUE(std::ranges::all_of(one.trees[0].layer, [](int8_t l) { return l == 2; }));
+  const auto r = global_route(g, cap, cap, 1, {net, net}, 0, 0, 0, 1, false, &m);
+  ASSERT_TRUE(r.layered);
+  ASSERT_EQ(r.unrouted, 0u);
+  for (const auto& tree : r.trees) {
+    ASSERT_EQ(tree.layer.size(), tree.edges.size());
+  }
+  EXPECT_TRUE(std::ranges::all_of(r.trees[0].layer, [](int8_t l) { return l == 2; }));
+  EXPECT_TRUE(std::ranges::all_of(r.trees[1].layer, [](int8_t l) { return l == 0; }));
+  ASSERT_EQ(r.layer_edges.size(), 3u);
+  EXPECT_EQ(r.layer_edges[0], 3u);
+  EXPECT_EQ(r.layer_edges[2], 3u);
+  EXPECT_EQ(r.overflow_tracks, 0u);
+  EXPECT_EQ(r.overflow_edges, 0u);
+}
+
+TEST(LegrouteGlobal, LayeredRouteSpillsAShortHopOntoTheShortRunLayer) {
+  // one edge: the first net takes layer 2, the second spills onto layer 0 (a short run), nothing overflows
+  const auto       g = grid(2, 1);
+  const auto       m = three_layers(g, 1);
+  std::vector<int> cap(g.size(), 0);
+  Global_net       net;
+  net.endpoints = {0, 1};
+  const auto r  = global_route(g, cap, cap, 1, {net, net}, 0, 0, 0, 1, false, &m);
+  ASSERT_EQ(r.unrouted, 0u);
+  EXPECT_EQ(r.trees[0].layer, std::vector<int8_t>{2});
+  EXPECT_EQ(r.trees[1].layer, std::vector<int8_t>{0});
+  EXPECT_EQ(r.overflow_tracks, 0u);
+}
+
+TEST(LegrouteGlobal, LayeredViasTakeTheLayersTheyPassAndRipUpReturnsThem) {
+  // an L tree: a horizontal run on layer 2 meets a vertical run on layer 1 at the corner; the pins sit below layer 0,
+  // so the pin stacks pass layers 0 and 1 (layer 2's) and layer 0 (layer 1's)
+  const auto g = grid(2, 2);
+  auto       m = three_layers(g, 4);
+  m.via_pass   = {.25, .25, .25};
+  std::vector<int> cap(g.size(), 0);
+  Global_net       net;
+  net.endpoints = {0, 3};
+  const auto r  = global_route(g, cap, cap, 1, {net}, 0, 0, 0, 1, false, &m);
+  ASSERT_EQ(r.unrouted, 0u);
+  ASSERT_EQ(r.trees[0].edges.size(), 2u);
+  EXPECT_FALSE(r.trees[0].vias.empty());
+  EXPECT_GT(r.layer_vias, 0u);
+  // negotiation rips and reroutes: two nets on a one-track grid with a detour, every reservation comes back
+  const auto g3 = grid(3, 2);
+  auto       m3 = three_layers(g3, 1);
+  m3.short_layer = -1;
+  Global_net two;
+  two.endpoints  = {0, 2};
+  const auto rr  = global_route(g3, std::vector<int>(g3.size(), 0), std::vector<int>(g3.size(), 0), 1, {two, two, two}, 1, 16, 0, 1,
+                                false, &m3);
+  EXPECT_EQ(rr.unrouted, 0u);
+  size_t edges = 0;
+  for (const auto& tree : rr.trees) {
+    edges += tree.edges.size();
+  }
+  EXPECT_EQ(rr.layer_edges[0] + rr.layer_edges[1] + rr.layer_edges[2], edges);
 }
 }  // namespace livehd::placement::lr

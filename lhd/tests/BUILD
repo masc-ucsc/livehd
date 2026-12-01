@@ -61,6 +61,7 @@ sh_test(
         "//lhd",
         "//pass/usyn:measure_synth",
     ],
+    tags = ["pnr-full"],
 )
 
 sh_test(
@@ -1466,6 +1467,7 @@ sh_test(
         "//inou/prp:abc_tests",
         "//inou/prp:hier_tests",
     ],
+    tags = ["pnr-full"],
 )
 
 # `pass.color reduce`: repeated combinational cones become ONE shared def
@@ -2843,6 +2845,7 @@ sh_test(
         "//inou/prp:abc_tests",
         "//lhd",
     ],
+    tags = ["pnr-full"],
 )
 
 # A nested color is a submodule of its parent color (pass/partition/nest_regions.hpp):
@@ -2876,6 +2879,17 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_route_stage_smoke",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_route_stage_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "lhd_color_resynth_smoke",
     size = "small",
     timeout = "moderate",
@@ -2884,6 +2898,7 @@ sh_test(
         "//inou/lefdef:test_data",
         "//lhd",
     ],
+    tags = ["pnr-full"],
 )
 
 sh_test(
@@ -2928,6 +2943,7 @@ sh_test(
     timeout = "short",
     srcs = ["lhd_gui_explore_smoke.py"],
     data = ["//inou/lefdef:test_data", "//lhd:lhd_gui_fixture"],
+    tags = ["pnr-full"],
 )
 
 sh_test(
@@ -3085,6 +3101,7 @@ sh_test(
         "//inou/lefdef:test_data",
         "//lhd",
     ],
+    tags = ["pnr-full"],
 )
 
 # 2i-interact: lhd synth --gui pause/pin/finish over HTTP, the action trace and its batch replay.
@@ -3222,6 +3239,7 @@ sh_test(
         "//inou/lefdef:test_data",
         "//lhd",
     ],
+    tags = ["pnr-full"],
 )
 
 # USYN keeps a memory one native block (also under the domino profile, as a
@@ -3337,6 +3355,7 @@ sh_test(
         "//lhd",
     ],
     env = {"MAPPER": "usyn"},
+    tags = ["pnr-full"],
 )
 
 sh_test(
@@ -3403,6 +3422,7 @@ sh_test(
         "//inou/lefdef:test_data",
         "//lhd",
     ],
+    tags = ["pnr-full"],
 )
 
 sh_test(
@@ -3444,6 +3464,7 @@ sh_test(
     size = "small",
     srcs = ["lhd_placement_chunks_smoke.py"],
     data = ["//inou/lefdef:test_data", "//lhd", "//tools:synth_chunk_implementations"],
+    tags = ["pnr-full"],
 )
 
 sh_test(

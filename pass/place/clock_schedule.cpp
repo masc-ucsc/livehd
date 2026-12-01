@@ -30,7 +30,9 @@ struct Measurement {
   Endpoint_hold                                    setup_pins;
   Sink_arrivals                                    arrivals;
   std::map<Pin_label, std::pair<unsigned, double>> electrical;
+  Endpoint_hold                                    pin_setup;  // every timed pin's setup slack (hold_batch only)
   std::vector<std::string>                         unsupported_checks;
+  size_t                                           half_cycle_endpoints = 0;  // left out of the score (half_cycle_endpoints())
   bool constraints_supported() const { return unsupported_checks.empty(); }
   size_t                                           slew, cap, fanout;
 };
@@ -61,8 +63,68 @@ public:
     return value;
   }
 };
+// The fast timer times every sequential pin on the rising edge of its domain. A pin reached through an odd number of
+// inversions (an opposite-edge flop, a negative latch, the enable storage of a discrete gate) is launched and captured half
+// a period off, so its own checks and every check its outputs reach are wrong by up to half a period. Those endpoints are
+// left out of the comparison, and the rest of the design is scored as usual. Returns one flag per pin.
+std::vector<char> half_cycle_endpoints(const timing::fast::Engine& engine, const timing::fast::Netlist& netlist) {
+  std::vector<char>     marked(netlist.pins(), 0);
+  std::vector<uint32_t> work;
+  const auto&           types = netlist.types();
+  for (const auto pin : netlist.order()) {
+    if (!engine.propagated_clock_sink(pin)) {
+      continue;
+    }
+    bool inverted = false;
+    for (size_t corner = 0; corner < engine.corners() && !inverted; ++corner) {
+      for (const bool early : {true, false}) {
+        inverted = inverted || engine.clock_edge(pin, corner, 0, early).inverted;
+      }
+    }
+    if (!inverted) {
+      continue;
+    }
+    const auto cell = netlist.cell_of(pin);
+    for (const auto& arc : types.arcs(netlist.type_of(cell))) {
+      if (arc.from != netlist.local_of(pin)) {
+        continue;
+      }
+      const auto to = netlist.pin(cell, arc.to);
+      if (!marked[to]) {
+        marked[to] = 1;  // a captured data pin, or a launched output whose cone follows
+        work.push_back(to);
+      }
+    }
+  }
+  while (!work.empty()) {
+    const auto pin = work.back();
+    work.pop_back();
+    if (netlist.is_driver(pin)) {
+      for (const auto sink : netlist.sinks_of(netlist.net_of(pin))) {
+        if (!marked[sink]) {
+          marked[sink] = 1;
+          work.push_back(sink);
+        }
+      }
+      continue;
+    }
+    const auto cell = netlist.cell_of(pin);
+    for (const auto& arc : types.arcs(netlist.type_of(cell))) {
+      if (arc.from != netlist.local_of(pin) || arc.kind != timing::fast::Arc_kind::combinational) {
+        continue;
+      }
+      const auto to = netlist.pin(cell, arc.to);
+      if (!marked[to]) {
+        marked[to] = 1;
+        work.push_back(to);
+      }
+    }
+  }
+  return marked;
+}
+
 Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layout& layout, Clock_pin_binding& binding,
-                    bool electrical_detail, bool schedule_paths, double hold_margin) {
+                    bool electrical_detail, bool schedule_paths, double hold_margin, bool pin_slacks = false) {
   const auto& engine  = *timer.engine();
   const auto& bound   = *timer.bound();
   const auto& netlist = *bound.netlist;
@@ -71,7 +133,13 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
   const auto  label = [&](uint32_t pin) { return binding.get(bound, pin); };
   uint32_t    worst = timing::fast::no_index, worst_hold = timing::fast::no_index;
 
+  const auto half_cycle = engine.report().unsupported_clock_phase && layout.score_half_cycle ? half_cycle_endpoints(engine, netlist)
+                                                                                             : std::vector<char>{};
   for (const auto pin : engine.endpoint_pins()) {
+    if (!half_cycle.empty() && half_cycle[pin]) {
+      ++result.half_cycle_endpoints;
+      continue;
+    }
     const auto   name  = label(pin);
     const double setup = engine.endpoint_setup_slack(pin), hold = engine.hold_slack(pin);
     if (std::isfinite(setup)) {
@@ -98,6 +166,13 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
       result.electrical.emplace(label(violation.pin), std::pair{violation.count, violation.excess});
     }
   }
+  if (pin_slacks) {
+    for (auto pin : netlist.order()) {
+      if (const double slack = engine.slack(pin); std::isfinite(slack) && !engine.clock_network(pin)) {
+        result.pin_setup.emplace(label(pin), slack);
+      }
+    }
+  }
   for (auto pin : netlist.order()) {
     if (!engine.propagated_clock_sink(pin)) {
       continue;
@@ -120,7 +195,7 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
   if (!layout.sdc_supported) {
     result.unsupported_checks.emplace_back("unresolved_trial_sdc");
   }
-  if (engine.report().unsupported_clock_phase) {
+  if (engine.report().unsupported_clock_phase && half_cycle.empty()) {
     result.unsupported_checks.emplace_back("unsupported_clock_phase");
   }
   if (netlist.has_unchecked_clock_gate()) {
@@ -398,7 +473,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
                                             std::unique_ptr<timing::fast::Physical_ranker>                  ranker,
                                             const std::function<Clock_trial_layout(const Clock_schedule&)>& build,
                                             const std::function<void(Clock_trial_layout&)>& resolve_sdc, Clock_gate_search* gates,
-                                            bool incremental) {
+                                            bool incremental, const Reset_follow* reset_follow) {
   // Keep the previous graph alive through the next bind. The ranker caches the
   // graph address and epoch, and a fresh library can reuse both.
   std::unique_ptr<hhds::GraphLibrary> library;
@@ -415,7 +490,8 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
                           pin_binding,
                           hold_repair.area_um2 > 0 || (gates && gates->clone_candidates),
                           rank_paths,
-                          hold_margin_ps);
+                          hold_margin_ps,
+                          hold_repair.batch && hold_repair.area_um2 > 0);
     if (gates) {
       restore_gate_checks(result, gates->active);
     }
@@ -499,15 +575,84 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
   auto current           = evaluate(nominal, rounds > 0);
   out.schedule           = nominal;
   out.unsupported_checks = current.unsupported_checks;
+  out.half_cycle_endpoints = current.half_cycle_endpoints;
   auto original_arrivals = std::move(current.arrivals);
+  // synth.place.pcrs.reset_follow_sinks: each reset-pipeline flop's leaf is delayed to the earliest clock arrival of the
+  // flops its Q reaches. Kept when hold improves without a setup regression; its pins then take the delayed arrival as
+  // their reference, so the period-fraction bound of later trials does not undo it.
+  auto balance_request     = initial;
+  if (reset_follow && !reset_follow->empty() && current.constraints_supported()) {
+    out.reset_follow_pins = reset_follow->size();
+    const auto late       = [](const Sink_waveform& w) {
+      double a = -std::numeric_limits<double>::infinity();
+      for (const float v : w.arrivals) {
+        a = std::max<double>(a, v);
+      }
+      return a;
+    };
+    auto followed        = nominal;
+    followed.split_reset = true;
+    for (const auto& pin : *reset_follow) {
+      const auto own = original_arrivals.find(pin.clock);
+      if (own == original_arrivals.end()) {
+        continue;
+      }
+      double earliest = std::numeric_limits<double>::infinity();
+      for (const auto& sink : pin.sinks) {
+        if (const auto it = original_arrivals.find(sink); it != original_arrivals.end()) {
+          earliest = std::min(earliest, late(it->second));
+        }
+      }
+      const double delay = earliest - late(own->second);
+      if (std::isfinite(delay) && delay > slack_epsilon_ps) {
+        followed.delay_ps[pin.member] = std::max(followed.delay_ps[pin.member], delay);
+        ++out.reset_follow_delayed;
+        out.reset_follow_max_ps = std::max(out.reset_follow_max_ps, delay);
+      }
+    }
+    if (followed.delay_ps == nominal.delay_ps) {
+      out.reset_follow_decision = "no_delay_needed";
+    } else {
+      try {
+        auto        trial      = evaluate(followed, rounds > 0);
+        const auto& before     = current.score;
+        const auto& after      = trial.score;
+        out.reset_follow_score = after;
+        if (!trial.constraints_supported()) {
+          out.reset_follow_decision = "unsupported_constraints";
+        } else if (after.setup + slack_epsilon_ps < std::min(0., before.setup)
+                   || after.setup_tns + slack_epsilon_ps < before.setup_tns) {
+          out.reset_follow_decision = "setup_regression";
+        } else if (after.hold <= before.hold + slack_epsilon_ps && after.hold_tns <= before.hold_tns + slack_epsilon_ps) {
+          out.reset_follow_decision = "no_hold_gain";
+        } else {
+          out.reset_follow_decision = "accepted";
+          for (const auto& pin : *reset_follow) {
+            if (const auto it = trial.arrivals.find(pin.clock); it != trial.arrivals.end()) {
+              original_arrivals[pin.clock] = it->second;
+            }
+          }
+          for (const auto& [member, delay] : followed.delay_ps) {
+            balance_request.delay_ps[member] = delay;
+          }
+          balance_request.split_reset = true;
+          nominal      = followed;
+          out.schedule = followed;
+          current      = std::move(trial);
+        }
+      } catch (const pcrs::Clock_infeasible&) {
+        out.reset_follow_decision = "infeasible_clock_tree";
+      }
+    }
+  }
   if (initial.balance) {
     out.unbalanced_score = current.score;
     if (!current.constraints_supported()) {
       out.balance_decision = "unsupported_constraints";
       if (initial.balance_unverified) {
         try {
-          (void)build(initial);
-          out.schedule         = initial;
+          (void)build(balance_request);
+          out.schedule         = balance_request;
           out.balance_decision = "accepted_unverified";
         } catch (const pcrs::Clock_infeasible&) {
           (void)build(nominal);
@@ -557,7 +702,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
           decision = "infeasible_clock_tree";
         }
       };
-      try_balance(initial, out.balanced_score, out.balance_decision, out.balance_bound);
+      try_balance(balance_request, out.balanced_score, out.balance_decision, out.balance_bound);
       if (!out.schedule.balance && current.port_source_pair && (current.score.setup < 0 || current.score.hold < 0)) {
         for (unsigned stages : {2u, 1u}) {
           auto source_only               = nominal;
@@ -570,6 +715,70 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
         }
       }
       if (!out.schedule.balance && !out.schedule.port_source_stages) {
+        (void)build(out.schedule);
+      }
+      // Arrival windows. Timing kept the unpadded tree; pad only where a path needs it. Every endpoint's worst path
+      // is a difference constraint between its launch and capture leaves (a port is the fixed vertex), and the least
+      // leaf delays that bring every failing check to its floor without breaking a passing one come from one solve.
+      // A leaf may take at most the spread of the unpadded arrivals: never more than balancing would have added.
+      if (initial.windows && !out.schedule.balance && (current.score.hold < 0 || current.score.setup < 0)) {
+        if (!current.ranked_paths) {
+          auto selected = build(out.schedule);
+          current       = time_layout(selected, true);
+        }
+        double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+        for (const auto& [pin, waveform] : original_arrivals) {
+          for (const float a : waveform.arrivals) {
+            lo = std::min<double>(lo, a);
+            hi = std::max<double>(hi, a);
+          }
+        }
+        const double spread = hi > lo ? hi - lo : 0.;
+        std::vector<double> budgets(current.leaf_pins.size(), spread);
+        budgets[0]        = 0;
+        const auto wanted = window_leaf_delays(budgets, current.slack_edges);
+        out.window_leaves = 0;
+        out.window_edges  = current.slack_edges.size();
+        for (size_t i = 1; i < wanted.size(); ++i) {
+          out.window_requested += wanted[i] > slack_epsilon_ps;
+          out.window_max_ps = std::max(out.window_max_ps, wanted[i]);
+        }
+        for (const double scale : {1., .5}) {
+          auto windowed = out.schedule;
+          for (size_t i = 1; i < wanted.size(); ++i) {
+            if (wanted[i] * scale > slack_epsilon_ps) {
+              windowed.delay_ps[current.leaf_pins[i]] += wanted[i] * scale;
+            }
+          }
+          if (windowed == out.schedule) {
+            out.window_decision = "no_delay_needed";
+            break;
+          }
+          try {
+            auto        trial  = evaluate(windowed, false);
+            const auto& before = current.score;
+            const auto& after  = trial.score;
+            out.window_score   = after;
+            if (!trial.constraints_supported()) {
+              out.window_decision = "unsupported_constraints";
+              break;
+            }
+            if (after.setup + slack_epsilon_ps < std::min(0., before.setup) || after.setup_tns + slack_epsilon_ps < before.setup_tns
+                || after.hold_tns <= before.hold_tns + slack_epsilon_ps || after.hold + slack_epsilon_ps < before.hold) {
+              out.window_decision = "timing_regression";
+              continue;
+            }
+            out.window_decision = scale == 1. ? "accepted" : "accepted_half";
+            for (size_t i = 1; i < wanted.size(); ++i) {
+              out.window_leaves += wanted[i] * scale > slack_epsilon_ps;
+            }
+            current      = std::move(trial);
+            out.schedule = std::move(windowed);
+            break;
+          } catch (const pcrs::Clock_infeasible&) {
+            out.window_decision = "infeasible_clock_tree";
+          }
+        }
         (void)build(out.schedule);
       }
     }
@@ -1060,7 +1269,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     out.delay_stop = hold_repair.drivers.empty() ? "no_eligible_buffer" : "unsupported_constraints";
     return out;
   }
-  if (current.score.hold >= 0) {
+  if (current.score.hold >= (hold_repair.batch ? hold_repair.target_ps : 0.)) {
     out.delay_stop = "hold_met";
     return out;
   }
@@ -1069,6 +1278,114 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
       = unoccupied_rows(tech, layout.floorplan, hold_repair.padding_sites, hold_repair.halo_x_dbu, hold_repair.halo_y_dbu);
   if (hold_repair.pin_access) {
     reserve_hold_pin_access(free_rows, *hold_repair.pin_access);
+  }
+  if (hold_repair.batch) {
+    // synth.place.pcrs.hold_batch: a few rounds, each one timing of every planned chain together. A chain whose
+    // endpoints lose setup (below min(before, 0)) or gain an electrical violation is dropped and the round retimed.
+    std::set<Pin_label> blocked;
+    out.delay_stop = "rounds";
+    for (unsigned round = 0; round < 4 && current.score.hold < hold_repair.target_ps; ++round) {
+      auto targets  = plan_hold_batch(layout.floorplan,
+                                     tech,
+                                     hold_repair,
+                                     current.hold_pins,
+                                     current.setup_pins,
+                                     hold_repair.area_um2 - out.added_area_um2,
+                                     blocked,
+                                     &current.pin_setup);
+      bool accepted = false;
+      for (unsigned attempt = 0; attempt < 3 && !targets.empty(); ++attempt) {
+        auto                                   candidate      = layout;
+        auto                                   candidate_rows = free_rows;
+        std::vector<Hold_delay>                edits;
+        std::vector<std::pair<size_t, size_t>> spans;  // edits of each target
+        double                                 added = 0;
+        for (const auto& target : targets) {
+          const auto first = edits.size();
+          if (hold_repair.max_cells && out.delays.size() + edits.size() + target.chain.size() > hold_repair.max_cells) {
+            spans.emplace_back(first, first);  // synth.place.pcrs.hold_max_cells
+            continue;
+          }
+          for (auto& edit : insert_hold_chain(candidate.floorplan, tech, target, candidate_rows, hold_repair.padding_sites)) {
+            added += edit.area_um2;
+            edits.push_back(std::move(edit));
+          }
+          spans.emplace_back(first, edits.size());
+        }
+        if (edits.empty()) {
+          out.delay_stop = "no_eligible_net_or_site";
+          break;
+        }
+        auto trial = time_layout(candidate);
+        ++out.delay_trials;
+        ++out.delay_batch_trials;
+        if (!trial.constraints_supported() || trial.internal_sdc != current.internal_sdc
+            || !std::ranges::equal(current.setup_pins | std::views::keys, trial.setup_pins | std::views::keys)) {
+          out.delay_stop = "timing_bounds";
+          break;
+        }
+        std::set<Name> worse_instances;
+        for (const auto& [pin, violation] : trial.electrical) {
+          const auto it = current.electrical.find(pin);
+          if (it == current.electrical.end() || violation.first > it->second.first || violation.second > it->second.second + 1e-5) {
+            worse_instances.insert(pin.instance());
+          }
+        }
+        std::vector<size_t> bad;
+        const double        floor = hold_setup_floor(current.setup_pins, hold_repair.target_ps);
+        for (size_t i = 0; i < targets.size(); ++i) {
+          const auto& target = targets[i];
+          bool        lost   = std::ranges::any_of(target.endpoints, [&](const auto& e) {
+            const auto before = current.setup_pins.find(e);
+            const auto after  = trial.setup_pins.find(e);
+            return before == current.setup_pins.end() || after == trial.setup_pins.end()
+                   || after->second < std::min<double>(before->second, floor) - eps;
+          });
+          for (size_t k = spans[i].first; k < spans[i].second && !lost; ++k) {
+            lost = worse_instances.contains(edits[k].cell.name);
+          }
+          for (const auto& sink : target.sinks) {
+            lost = lost || (sink.instance != "PIN" && worse_instances.contains(sink.instance));
+          }
+          if (lost) {
+            bad.push_back(i);
+          }
+        }
+        if (!bad.empty()) {
+          for (auto it = bad.rbegin(); it != bad.rend(); ++it) {
+            blocked.insert(targets[*it].endpoints.begin(), targets[*it].endpoints.end());
+            targets.erase(targets.begin() + *it);
+          }
+          out.delay_stop = "setup_or_electrical_regression";
+          continue;
+        }
+        if (trial.score.hold_tns <= current.score.hold_tns + eps && trial.score.hold <= current.score.hold + eps) {
+          out.delay_stop = "no_hold_gain";
+          break;
+        }
+        free_rows           = std::move(candidate_rows);
+        out.added_area_um2 += added;
+        ++out.delay_batches;
+        for (auto& edit : edits) {
+          out.delays.push_back(std::move(edit));
+        }
+        current          = std::move(trial);
+        layout           = std::move(candidate);
+        out.after_delays = current.score;
+        accepted         = true;
+        break;
+      }
+      if (!accepted) {
+        if (targets.empty() && out.delay_stop == "rounds") {
+          out.delay_stop = "no_eligible_endpoint";
+        }
+        break;
+      }
+    }
+    if (current.score.hold >= hold_repair.target_ps) {
+      out.delay_stop = "hold_met";
+    }
+    return out;
   }
   const auto try_delays = [&](std::span<const Hold_candidate> choices, bool batch) {
     auto                    candidate      = layout;
@@ -1079,6 +1396,9 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
     for (const auto& choice : choices) {
       if (nets.contains(choice.net) || out.added_area_um2 + added_area + choice.area > hold_repair.area_um2 + 1e-12) {
         continue;
+      }
+      if (hold_repair.max_cells && out.delays.size() + edits.size() >= hold_repair.max_cells) {
+        break;  // synth.place.pcrs.hold_max_cells
       }
       auto edit = plan_hold_delay(candidate.floorplan,
                                   tech,

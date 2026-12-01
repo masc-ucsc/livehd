@@ -7064,10 +7064,23 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       }
       break;
     }
-    const auto recognize_sync = [&](const slang::ast::Statement* candidate, bool retain_body) {
+    // `block_writes` set: `candidate` is an else-less conditional of the process body (the Migen/LiteX
+    // spelling `...body...; if (rst) begin q <= C; ... end; ...unreset regs...`) and `later_writes` holds every
+    // register written by the statements after it. Last write wins, so while the guard holds each register of
+    // the arm that no later statement writes takes its constant whatever the body wrote: a synchronous reset.
+    // The body is retained as written, and the reset attribute only adds the control role. Narrower than the
+    // else form: the guard signal must not be written by the process (`block_writes` holds every write), no
+    // register of the arm may be written after it, the arm must use nonblocking stores only, and a
+    // declaration initializer that disagrees with the reset value declines the peel instead of failing.
+    const auto recognize_sync = [&](const slang::ast::Statement*                               candidate,
+                                    bool                                                       retain_body,
+                                    const absl::flat_hash_set<const slang::ast::ValueSymbol*>* block_writes = nullptr,
+                                    const absl::flat_hash_set<const slang::ast::ValueSymbol*>* later_writes = nullptr) {
+      const bool                              trailing = block_writes != nullptr;
       const slang::ast::ConditionalStatement* cs
           = candidate->kind == StatementKind::Conditional ? &candidate->as<slang::ast::ConditionalStatement>() : nullptr;
-      if (cs != nullptr && cs->conditions.size() == 1 && cs->conditions[0].pattern == nullptr && cs->ifFalse != nullptr) {
+      if (cs != nullptr && cs->conditions.size() == 1 && cs->conditions[0].pattern == nullptr
+          && (trailing ? cs->ifFalse == nullptr : cs->ifFalse != nullptr)) {
         // Normalize to (signal, active-high polarity), as the async rung does.
         const slang::ast::Expression* cond     = cs->conditions[0].expr;
         bool                          polarity = true;
@@ -7127,6 +7140,26 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
               ok = false;  // already reset, partly a register, or native memory
               break;
             }
+            if (trailing && later_writes->contains(sym)) {
+              ok = false;  // a later statement overrides the reset value
+              break;
+            }
+            if (trailing) {
+              if (const auto init = reg_init_vals_.find(sym); init != reg_init_vals_.end()) {
+                const auto decl_val  = Dlop::from_pyrope(init->second);
+                const auto reset_val = Dlop::from_pyrope(value);
+                if (!decl_val || !reset_val || decl_val->is_invalid() || reset_val->is_invalid()
+                    || !decl_val->eq_op(*reset_val)->is_known_true()) {
+                  ok = false;  // the else-less form is only recognised, never a new reset-init-mismatch error
+                  break;
+                }
+              }
+            }
+          }
+          if (ok && trailing) {
+            Write_collector arm_writes;
+            cs->ifTrue.visit(arm_writes);
+            ok = arm_writes.blocking.empty() && !block_writes->contains(rst_sym);
           }
           if (ok && !arm.stores.empty()) {
             if (!input_syms_.contains(rst_sym) && !declared_.contains(rst_sym)) {
@@ -7184,6 +7217,25 @@ void Slang_context::lower_process(const slang::ast::ProceduralBlockSymbol& pbs) 
       if (independent) {
         for (const auto* sub : cand->as<slang::ast::StatementList>().list) {
           recognize_sync(sub, /*retain_body=*/true);
+        }
+      } else {
+        // Not independent conditionals: the body may still hold an else-less reset conditional that no later
+        // statement overrides. Walk backwards so each candidate knows what the statements after it write.
+        Write_collector all_writes;
+        cand->visit(all_writes);
+        absl::flat_hash_set<const slang::ast::ValueSymbol*> block_writes = std::move(all_writes.blocking);
+        block_writes.insert(all_writes.nonblocking.begin(), all_writes.nonblocking.end());
+        absl::flat_hash_set<const slang::ast::ValueSymbol*> later_writes;
+        const auto&                                         list = cand->as<slang::ast::StatementList>().list;
+        for (auto it = list.rbegin(); it != list.rend(); ++it) {
+          const auto* sub = *it;
+          if (sub->kind == StatementKind::Conditional) {
+            recognize_sync(sub, /*retain_body=*/true, &block_writes, &later_writes);
+          }
+          Write_collector writes;
+          sub->visit(writes);
+          later_writes.insert(writes.blocking.begin(), writes.blocking.end());
+          later_writes.insert(writes.nonblocking.begin(), writes.nonblocking.end());
         }
       }
     } else {

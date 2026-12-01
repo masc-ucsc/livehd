@@ -744,7 +744,9 @@ source.write_text(source.read_text().replace('wire [4:0] mid0,mid1;', 'wire [4:0
  'test_sram ram3(.CLK(clk),.WE(we),.A(a),.D(mid2),.Q(mid3));\n'
  'test_sram ram4(.CLK(clk),.WE(we),.A(a),.D(mid3),.Q(mid4));\n'
  'test_sram ram5(.CLK(clk),.WE(we),.A(a),.D(mid4),.Q(q));'))
-lef.write_text(re.sub(r'\bSIZE [0-9.]+ BY [0-9.]+', 'SIZE 160 BY 160', lef.read_text()))
+# 72x72 SRAMs keep each six-SRAM bank above the 3K equivalent-cell floorplan threshold (about 3.9K) on a core a
+# fifth the area of 160x160 SRAMs, so the default legroute gate (cell density counter included) stays cheap.
+lef.write_text(re.sub(r'\bSIZE [0-9.]+ BY [0-9.]+', 'SIZE 72 BY 72', lef.read_text()))
 # Remove the earlier explicit experimental/legacy choices to exercise defaults.
 clean=[];i=0
 while i<len(base):

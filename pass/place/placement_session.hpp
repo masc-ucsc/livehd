@@ -40,7 +40,7 @@ public:
   DreamPlace::native::Result advance(DreamPlace::native::Design&, const DreamPlace::native::Options&,
                                      const std::vector<std::string>& identities, std::string phase, unsigned minimum_steps = 0,
                                      const std::function<std::vector<std::string>()>& updated_identities = {},
-                                     bool macro_replan = false, bool recover = false);
+                                     bool macro_replan = false, bool recover = false, bool renormalize = false);
   void     synchronize(DreamPlace::native::Design&, const DreamPlace::native::Options&, const std::vector<std::string>& identities,
                        std::string phase);
   size_t   seed_movable(DreamPlace::native::Design&, const std::vector<std::string>& identities) const;

@@ -286,6 +286,13 @@ trees beyond `Buffer_limits` (cells/area of the growth allowance left). It only 
 accept it with fresh STA. `LHD_STEINER_TRACE=<n>` explains every rejected candidate on nets of at least n loads, and
 `LHD_STEINER_DUMP=<file>` records the inputs of a failed plan for `//pass/place:steiner_replay_test`.
 
+**Protected cells.** Sizing, buffer trees and buffer cleanup leave the clock and control networks alone
+(`protected_buffers` in `repair.cpp`): the cells upstream of a flop/latch clock pin (and reset pin without PCRS), a
+memory clock pin and a clock gate's clock pin, plus every buffer/inverter branch hanging off a protected cell. A clock
+gate's enable and test pins are data (timed in the "gated clock" group) and do not seed protection: as seeds they froze
+the enable cone and its buffers (Sky130 NVDLA a: minimum-size buffers on 0.6-1.1 mm, 16-load nets on every worst
+path). `LHD_PROTECT_ICG_ENABLE=1` restores the old seeds for A/B runs.
+
 **Repair loop** (`synth.place.repair.iterations`, default 3; 0 = a single pass). After the first sizing and buffering
 pass the placement those edits were computed for is stale, so the flow re-places warm with the timing weights of the
 repaired result (a new buffer is a timed net: its slack rank pulls it to its loads), then sizes and buffers again. An
@@ -2957,6 +2964,8 @@ lhd synth chunk explore interfaces --workdir W --nets NET0 NET1 --spread --bus-o
 The transfer query ranks whole colors by their change in shared nets, then by their change in cuts across all homes on the inter-color graph. Preview a transfer to measure the full physical floorplan. Compare the color-center routing overlay with the boundary-contact overlay, which includes the actual taps and the local logic density. Both are wiring estimates. Independent routing results appear alongside estimated HPWL and WNS after validation.
 
 Set `synth.place.io.spread=true` to reserve extra track spacing and corner clearance for automatic package pins and chunk IOs. The chunk producer snaps its exterior seeds to legal slots in perimeter order, preserving the order of each bus. Imported and fixed package pins retain their locations. A boundary trial can enable or disable the same spacing policy independently. At a stepped interface, both owners receive the same coordinate and preferred layer. The allocator relaxes spacing as slots fill. `--bus-order` orders named logical bits along the connected segments, choosing the direction with the smaller pin-span cost. The result reports ordered groups, groups with anchored or ambiguous bits, and signals that could not obtain a slot. Test complete named buses as a unit when comparing a subset.
+
+Automatic package pins also pay for the hard macros in their way (`synth.place.io.macro_detour`, default true). For each net, the pin cost is the HPWL plus the extra length a route from the pin slot to the rest of the net needs to go around the worst single macro between them (`pin_detour` in `pin_adjust.hpp`). This is zero when the straight approach is free or when an L along the edge already passes the macro's end. The extra length is scaled by the share of the routing tracks the macro's LEF obstructions block in the crossing direction. The macro-stage pin adjustment (`adjust_fp_pins`, initial assignment and in-GP updates) and the Hungarian assignment (`assign_io`) both use this cost, so pins move off edge stretches that a macro shadows. Macros are read at their current positions. A resynthesis restart that resized the die maps each pin from an old die edge onto the same edge of the new die at the same relative position, instead of resetting it to the default inputs-left/outputs-right seeds.
 
 **Follow active design** in a multi-project GUI tracks current workers, fork branches and independent validation across the registered workdirs. Choosing a project pauses following for that browser tab. The `activity` socket command returns the same cross-project feed. The accepted placement and each completed experiment remain available for inspection.
 

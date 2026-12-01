@@ -1,7 +1,10 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "pass/route/route_tech.hpp"
 
+#include <tuple>
+
 #include "gtest/gtest.h"
+#include "inou/lefdef/tech_profile.hpp"
 
 using livehd::physical::Lef_via;
 using livehd::physical::Technology;
@@ -107,7 +110,7 @@ TEST(RouteTech, Asap7LimitsMatchTheCalibratedTable) {
   EXPECT_EQ(stack.cuts[0].lower_pad, (livehd::physical::Rect{-9, -11, 9, 11}));  // the landing on the M1 pin
 }
 
-// Sky130 has no profile with a routing policy: the stack is the LEF's, pins on li1 and wires on met1 to met5.
+// The trimmed Sky130 LEF does not detect the profile (no tap cell): the stack is the LEF's, pins on li1, wires on met1 to met5.
 TEST(RouteTech, Sky130StackComesFromTheLef) {
   const auto tech  = livehd::physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
   const auto stack = derive_tech_stack(tech, 1000, [](const std::string&, bool) { return true; });
@@ -140,4 +143,43 @@ TEST(RouteTech, Sky130StackComesFromTheLef) {
   const auto three = derive_tech_stack(tech, 1000, [](const std::string& layer, bool) { return layer != "met4"; });
   EXPECT_EQ(three.layers.size(), 3u);
   EXPECT_TRUE(three.unused.empty());
+}
+// The sky130hd profile's routing policy states the stack the LEF gave without it: the same layers, cuts, rules and
+// dropped top layer, with and without route.upper_wide_pads, and with a layer missing its tracks.
+TEST(RouteTech, Sky130ProfileStackEqualsTheLefStack) {
+  const auto lef      = livehd::physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
+  auto       profiled = lef;
+  profiled.macros["sky130_fd_sc_hd__tapvpwrvgnd_1"];  // what detects the profile in the full library
+  ASSERT_EQ(livehd::physical::detect_tech_profile(lef), nullptr);
+  const auto* profile = livehd::physical::detect_tech_profile(profiled);
+  ASSERT_NE(profile, nullptr);
+  EXPECT_EQ(profile->name, "sky130hd");
+  for (bool keep : {false, true}) {
+    for (const char* missing : {"", "met4", "met5"}) {
+      SCOPED_TRACE(std::string(keep ? "keep " : "drop ") + missing);
+      const auto tracks = [&](const std::string& layer, bool) { return layer != missing; };
+      const auto a      = derive_tech_stack(lef, 1000, tracks, keep);
+      const auto b      = derive_tech_stack(profiled, 1000, tracks, keep);
+      EXPECT_EQ(a.pin_layer, b.pin_layer);
+      EXPECT_EQ(a.grid, b.grid);
+      EXPECT_EQ(a.unused, b.unused);
+      ASSERT_EQ(a.layers.size(), b.layers.size());
+      for (size_t i = 0; i < a.layers.size(); ++i) {
+        const auto &x = a.layers[i], &y = b.layers[i];
+        EXPECT_EQ(x.name, y.name);
+        EXPECT_EQ(std::tie(x.horiz, x.w, x.pitch, x.spacing, x.e2e, x.cs, x.minlen, x.ext, x.wide, x.bump),
+                  std::tie(y.horiz, y.w, y.pitch, y.spacing, y.e2e, y.cs, y.minlen, y.ext, y.wide, y.bump))
+            << x.name;
+        EXPECT_EQ(x.width_spacing, y.width_spacing) << x.name;
+      }
+      ASSERT_EQ(a.cuts.size(), b.cuts.size());
+      for (size_t k = 0; k < a.cuts.size(); ++k) {
+        EXPECT_EQ(a.cuts[k].via, b.cuts[k].via);
+        EXPECT_EQ(a.cuts[k].space, b.cuts[k].space);
+      }
+    }
+  }
+  // Without the wide-pad option met5 is left out; with it, met1 to met5 are routed.
+  EXPECT_EQ(derive_tech_stack(profiled, 1000, [](const std::string&, bool) { return true; }).layers.size(), 4u);
+  EXPECT_EQ(derive_tech_stack(profiled, 1000, [](const std::string&, bool) { return true; }, true).layers.size(), 5u);
 }

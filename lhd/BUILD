@@ -169,6 +169,7 @@ genrule(
         "//pass/place",
         "//pass/place:preroute_host",
         "//pass/place:preroute_srcs",
+        "//pass/route:worker_identity",
         "//inou/lefdef:physical_srcs",
         "//pass/opentimer:pass_opentimer",
         # The mapper emits the placed netlist and the domino bundle placement reads.

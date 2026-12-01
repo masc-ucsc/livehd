@@ -593,6 +593,91 @@ TEST(PcrsClock, BalancesEffectiveMacroArrivalUnderPhysicalSiteBudget) {
   EXPECT_DOUBLE_EQ(plan_clock_tree(sinks, buffers, limits).target_skew_ps, 0);
 }
 
+TEST(PcrsClock, BalancePaddingStopsAtThePerArmLimit) {
+  std::vector<Clock_sink> sinks{
+      {"early", 0, 0, 1, true},
+      {"macro", 0, 0, 1, true}
+  };
+  sinks[1].insertion_ps = 20;
+  const std::vector<Clock_driver> buffers{
+      {"buf", "A", "Y", 1, 10, 1, 0, 0, 0, 20}
+  };
+  Clock_limits limits;
+  limits.balance      = true;
+  limits.pad_limit_ps = 10;  // one 20 ps stage is more than the arm may take
+  const auto bounded  = plan_clock_tree(sinks, buffers, limits);
+  EXPECT_EQ(bounded.balance_buffers, 0u);
+  EXPECT_DOUBLE_EQ(bounded.target_skew_ps, 20);
+  limits.pad_limit_ps = 20;
+  const auto padded   = plan_clock_tree(sinks, buffers, limits);
+  EXPECT_EQ(padded.balance_buffers, 1u);
+  EXPECT_DOUBLE_EQ(padded.target_skew_ps, 0);
+}
+
+TEST(PcrsClock, WeakSourceGetsABufferBesideItOnlyWhenTheRootIsReachedSooner) {
+  std::vector<Clock_sink> sinks;
+  for (int i = 0; i < 4; ++i) {
+    sinks.push_back({std::format("ff{}", i), 100, double(i), 1});
+  }
+  const std::vector<Clock_driver> buffers{
+      {"buf", "A", "Y", 1, 1000, 1, 100, 0, 0, 10}
+  };
+  Clock_limits limits{4, 0.1, 0.5};
+  limits.source_buffer = true;
+  const auto latest = [](const Clock_tree& tree) { return tree.source_cell_delay_ps + *std::ranges::max_element(tree.arrival_ps); };
+  // A gate of 20 kOhm charging a 100 um wire is the slowest stage: a buffer beside it drives the wire instead.
+  Clock_source weak{0, 0, {}};
+  weak.driver.resistance_ohm = 20000;
+  const auto buffered        = plan_clock_tree(sinks, buffers, limits, weak);
+  EXPECT_EQ(buffered.source_repeaters, 1u);
+  EXPECT_LT(buffered.source_wire_um, 1);
+  limits.source_buffer = false;
+  const auto direct    = plan_clock_tree(sinks, buffers, limits, weak);
+  EXPECT_EQ(direct.source_repeaters, 0u);
+  EXPECT_NEAR(direct.source_wire_um, 100, 5);
+  EXPECT_LT(latest(buffered), latest(direct) - 100);
+  // A strong source and an ideal port keep driving the wire themselves.
+  limits.source_buffer = true;
+  for (const double ohm : {10., 0.}) {
+    Clock_source strong{0, 0, {}};
+    strong.driver.resistance_ohm = ohm;
+    const auto tree              = plan_clock_tree(sinks, buffers, limits, strong);
+    EXPECT_EQ(tree.source_repeaters, 0u) << ohm;
+    EXPECT_NEAR(tree.source_wire_um, 100, 5) << ohm;
+  }
+}
+
+TEST(PcrsClock, FarSourceDrivesARootBufferBesideIt) {
+  std::vector<Clock_sink> sinks;
+  for (int i = 0; i < 4; ++i) {
+    sinks.push_back({std::format("ff{}", i), 100, double(i), 1});
+  }
+  const std::vector<Clock_driver> buffers{
+      {"buf", "A", "Y", 1, 1000, 1, 100, 0, 0, 10}
+  };
+  Clock_limits limits{4, 0.1, 0.5};
+  Clock_source port{0, 0, {}};  // an ideal port about 100 um from its root
+  const auto   off = plan_clock_tree(sinks, buffers, limits, port);
+  EXPECT_FALSE(off.source_root);
+  EXPECT_NEAR(off.source_wire_um, 100, 5);
+  limits.source_root_um = 200;  // farther than the root: unchanged
+  const auto near       = plan_clock_tree(sinks, buffers, limits, port);
+  EXPECT_FALSE(near.source_root);
+  EXPECT_EQ(near.branches.size(), off.branches.size());
+  limits.source_root_um = 50;
+  const auto on         = plan_clock_tree(sinks, buffers, limits, port);
+  ASSERT_TRUE(on.source_root);
+  ASSERT_EQ(on.roots, std::vector<size_t>{*on.source_root});
+  const auto& root = on.branches.at(*on.source_root);
+  EXPECT_FALSE(root.leaf);
+  EXPECT_NEAR(root.x_um + root.y_um, 0, 1e-9);  // beside the port
+  EXPECT_LT(on.source_wire_um, 1);
+  EXPECT_GT(on.branches.size(), off.branches.size());
+  for (size_t i = 0; i < sinks.size(); ++i) {
+    EXPECT_TRUE(std::isfinite(on.arrival_ps.at(i)));
+  }
+}
+
 TEST(PcrsClock, NearbyArrivalTargetsShareElectricallyLegalLeavesWithinEachChunk) {
   const std::vector<Clock_driver> drivers{
       {"buf", "A", "Y", 1, 100, 1, 0, 0, 0, 20}
@@ -1081,6 +1166,62 @@ TEST(PcrsClock, PlannersRunAtTheSameTimeAndGiveTheirSequentialResults) {
       EXPECT_EQ(parallel[seed].branches[i].driver, expected[seed].branches[i].driver) << seed << ":" << i;
     }
   }
+}
+
+// synth.place.pcrs.reset_follow_sinks: a leaf class keeps its sinks out of the ordinary leaves even when they interleave.
+TEST(PcrsClock, LeafClassesNeverShareALeaf) {
+  std::vector<Clock_sink> pins;
+  for (int i = 0; i < 24; ++i) {
+    pins.push_back({std::to_string(i), double(i), 0., 1.0});
+    if (i % 3 == 0) {
+      pins.back().leaf_class = "reset_follow";
+    }
+  }
+  const std::vector<Clock_driver> drivers{
+      {"buf", "A", "Y", 1, 40, 1, 90}
+  };
+  const Clock_limits limits{8, .02, 5};
+  const auto         tree = plan_clock_tree(pins, drivers, limits);
+  size_t             seen = 0;
+  for (const auto& branch : tree.branches) {
+    if (!branch.leaf) {
+      continue;
+    }
+    std::set<std::string> classes;
+    for (auto child : branch.children) {
+      classes.insert(pins[child].leaf_class.str());
+      ++seen;
+    }
+    EXPECT_EQ(classes.size(), 1u);
+  }
+  EXPECT_EQ(seen, pins.size());
+}
+
+// A leaf radius never refuses the one leaf a discrete gate fork must share.
+TEST(PcrsClock, LeafRadiusKeepsAWideGateForkTogether) {
+  std::vector<Clock_sink> pins{
+      {"fork_a",   0., 0., 1.},
+      {"fork_b", 400., 0., 1.},
+      {     "c",   1., 0., 1.},
+      {     "d", 401., 0., 1.}
+  };
+  pins[0].coupled_group = "gate";
+  pins[1].coupled_group = "gate";
+  const std::vector<Clock_driver> drivers{
+      {"buf", "A", "Y", 1, 40, 1, 90}
+  };
+  Clock_limits limits{8, .002, .5, 50};
+  const auto   tree     = plan_clock_tree(pins, drivers, limits);
+  bool         together = false;
+  for (const auto& branch : tree.branches) {
+    if (branch.leaf) {
+      const bool a = std::ranges::find(branch.children, 0u) != branch.children.end();
+      const bool b = std::ranges::find(branch.children, 1u) != branch.children.end();
+      EXPECT_EQ(a, b);
+      together = together || (a && b);
+    }
+  }
+  EXPECT_TRUE(together);
 }
 }  // namespace
 }  // namespace livehd::pcrs

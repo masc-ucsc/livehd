@@ -60,7 +60,7 @@ struct Up {
 }  // namespace
 
 Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
-                             const std::function<bool(const std::string&, bool)>& has_tracks) {
+                             const std::function<bool(const std::string&, bool)>& has_tracks, bool keep_unfit_top) {
   Tech_stack out;
   out.grid = int(ph::manufacturing_grid_dbu(tech, dbu).value_or(1));
   const Up   up{dbu, out.grid};
@@ -80,6 +80,14 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
   if (profile != nullptr) {
     out.pin_layer = profile->route.access.pin;
     names         = profile->route.signal_layers;
+    // As without a profile: the stack ends below the first listed layer the frame has no tracks for, once two remain.
+    for (size_t i = 2; i < names.size(); ++i) {
+      const auto layer = tech.layers.find(names[i]);
+      if (layer != tech.layers.end() && !has_tracks(names[i], layer->second.direction == "HORIZONTAL")) {
+        names.resize(i);
+        break;
+      }
+    }
   } else {
     out.pin_layer = tech.routing_layers.front();
     for (size_t i = 1; i < tech.routing_layers.size(); ++i) {
@@ -306,7 +314,8 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
   // topmost via does not (sky130: the via to met5 has a 1.18 um pad on met4, whose tracks are 0.92 um apart), the
   // model cannot place that via, and the top layer is left unused.
   const auto fits = [&](const Tech_layer& ly) { return ly.pitch <= 0 || ly.pitch - ly.w - ly.bump >= ly.spacing; };
-  while (out.layers.size() > 2 && (!fits(out.layers.back()) || !fits(out.layers[out.layers.size() - 2]))) {
+  // keep_unfit_top keeps such a layer: the router then lets the pad claim the next track where a via sits.
+  while (!keep_unfit_top && out.layers.size() > 2 && (!fits(out.layers.back()) || !fits(out.layers[out.layers.size() - 2]))) {
     out.unused.push_back(out.layers.back().name);
     out.layers.pop_back();
     out.cuts.pop_back();

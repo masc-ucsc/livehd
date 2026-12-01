@@ -49,5 +49,5 @@ struct Tech_stack {
 // that states a routing policy, and otherwise every routing layer above the lowest one that has tracks. Throws
 // std::runtime_error naming what is missing when the LEF cannot be served by the model.
 Tech_stack derive_tech_stack(const physical::Technology& tech, int64_t dbu,
-                             const std::function<bool(const std::string&, bool)>& has_tracks);
+                             const std::function<bool(const std::string&, bool)>& has_tracks, bool keep_unfit_top = false);
 }  // namespace livehd::routing

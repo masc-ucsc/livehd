@@ -121,6 +121,8 @@ tool runs plain shortest-first routing with no repair.
 | `--space-frac X`, `--space-min-len N`, `--space-min-layer L` | the worst fraction X of the nets by slack whose pins span at least N nm keep the tracks next to their wires empty where still free, from layer index L up (0 is M2; default 5000 nm, M3) |
 | `--verify-report F` | `--verify` plus one line per finding: kind, layer, nets and rectangle |
 | `--time-limit S` | stop routing new nets after S CPU-seconds; what is left stays unrouted |
+| `--stop-frac X` | stop routing new nets once the fraction X of them has wires; the rest stays unrouted (for experiments that hand the last nets to another router) |
+| `--m2-cost C`, `--m3-cost C` | relative wire cost of the two layers pins escape through (1.6 and 1.1). When neither is given and the stack has four routed layers or fewer they are 1.2 and 1.0 (stat `layer_costs_by_stack`) |
 | `--only F` | route the nets listed in F alone and leave the rest unwired; for debugging one net on an empty chip |
 | `--tile-move` | a cell that cannot be served in place moves to the cheapest free site of a nearby 32-track tile |
 | `--anchor-frac X` | nets among the worst fraction X by slack fix their cells once routed |

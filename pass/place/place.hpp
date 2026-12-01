@@ -236,6 +236,12 @@ struct Options {
   bool chunk_pack_scopes = false;
   std::string                                               chunk_route_layers;
   bool                                                      io_spread = false;
+  // Automatic IO pins pay the detour around hard macros between the pin and its net (pin_adjust.hpp pin_detour), so a
+  // pin does not sit in the edge stretch a macro shadows. synth.place.io.macro_detour.
+  bool                                                      io_macro_detour = true;
+  // Automatic IO pins of one bus take legal slots in bit order and contiguous along the perimeter, over all four
+  // edges (place.cpp assign_io_buses). synth.place.io.bus_order.
+  bool                                                      io_bus_order = false;
   unsigned                                                  chunk_shape_rank = 0;
   double                                                    chunk_area_weight = 0;
   int                                                       chunk_target       = 0;
@@ -277,6 +283,10 @@ struct Options {
   int                               macro_timing_interval       = 50;
   int                               final_timing_start          = 200;      // GP warm-up before placement STA
   std::string                       final_timing_schedule       = "fixed";  // fixed | late (4x, 2x, 1x cadence)
+  // GP overflow at which the net weights are refreshed from new placement RC, each once per GP stage, descending: the
+  // first comes a few iterations in, while the cells still spread; with the seed and the final sample a run refreshes
+  // its weights 3 to 6 times (user, 2026-11-29).
+  std::vector<double>               timing_milestones           = {.5, .3, .2, .1};
   // Opt-in fresh timing displacement protection, bounded to 100x.
   double                            legalize_timing_strength    = 0;
   double                            legalize_timing_threshold   = 0;
@@ -314,6 +324,36 @@ struct Options {
     unsigned    min_iterations = 0, timing_interval = 0;  // recovery: at least 50 steps; timing provider defaults to 5-step refresh
     double      max_inflate        = 1.5;
     double      max_degradation_ps = -1;  // estimated data-pin slack versus first candidate; -1 disables
+    // inflate = "tile": OpenROAD's routability loop (gpl routeBase): every movable cell whose centre is in a tile of
+    // congestion c >= tile_min_congestion (the worse of the tile's H and V use) grows by min((c / min)^tile_exponent,
+    // tile_max_ratio), accumulating over rounds, within tile_budget of the movable area (a 1 / tile_budget_parts share
+    // per round); rounds go on until the route fits, tile_patience rounds gain less than 0.5%, the budget is spent or
+    // tile_rounds is reached, and the best round is kept. "pressure": the cells of the nets under pressure (default).
+    std::string inflate             = "tile";  // Sky130 sha3 656 -> 459, liteeth 175 -> 120 unrouted against pressure (2026-11-29)
+    double      tile_min_congestion = .95, tile_exponent = 2, tile_max_ratio = 3, tile_budget = .90;
+    unsigned    tile_budget_parts   = 18, tile_patience = 5, tile_rounds = 30;
+    // The gate in jumps (todo/livehd/3p-pnrflow.html, 2.2), with inflate = "tile": gate_jumps > 0 replaces the
+    // stepping loop. Round 0's route gives every gcell its worst ratio r (edge use, hard pins, pin and cell density
+    // over their limits); its cells grow by clamp(r^gate_alpha, 1, gate_max_ratio) times a scale, in one GP resume.
+    // gate_mode "bracket": every resume starts from round 0's pose with that map; scale 1 first, then 1.5 while
+    // the overflow falls without clearing, the midpoint once a scale made it worse. "remap": a better round becomes
+    // the base, measured again and multiplied in; a worse one halves the scale. At most gate_jumps resumes; with
+    // gate_cut_stop "stall" the loop stops when a jump gains under 5% while the cut check bounds the overflow (a
+    // bisection or the net spans over their tracks) or more than half of the gcells are over 1; "at_once" stops on
+    // the bound alone, at any round; "off" runs every jump. 0 jumps: the stepping loop.
+    unsigned    gate_jumps = 0;
+    std::string gate_mode  = "bracket";
+    double      gate_alpha = 2, gate_max_ratio = 3;
+    std::string gate_cut_stop = "stall";
+    // gate_recover "full": a jump from round 0 restarts the recovery GP (wirelength and density renormalized, as the
+    // stepping loop's first slice does); "density": every jump renormalizes the density weight only (the wirelength
+    // keeps its converged state); "off" continues the converged optimizer from the base pose; "auto" starts off and
+    // retries a jump that overshot with the other of off / density before it changes the scale.
+    std::string gate_recover  = "off";
+    // Tier A spill (3p-pnrflow 2.4) on the route that makes the router's gcell hints (global_route_hints), after the
+    // gate: Legroute_options::spill / spill_crit. Off: the hints route the placement as it is.
+    bool        spill      = false;
+    double      spill_crit = 0.5;
   } legroute_plan;
   // Runtime owner shared across final-cell placement/refinement/finalization.
   // Not serialized or hashed: it is state of this execution, not configuration.
@@ -327,6 +367,22 @@ struct Options {
   // synth.place.resize.engine: "new" = path-based sizing/buffering on the
   // incremental what-if timer (resize_engine.hpp); "legacy" = batch sweeps.
   std::string              resize_engine  = "legacy";
+  // synth.place.resize.pick: "fastest" (the lowest-delay cell) or "cover" (the smallest cell covering the slack deficit).
+  std::string              resize_pick    = "cover";
+  bool                     resize_design_rules = false;  // synth.place.resize.design_rules: the design-rule pass before timing repair
+  // The electrical cleanup before the final global route (todo/livehd/3p-pnrflow.html, 0.5), all opt-in:
+  // synth.place.repair_electrical.any_wns runs it with setup failing too; .sizing adds the design-rule sizing and
+  // design-rule tree sweeps (max transition / capacitance / fanout, electrical allowance) to it; .split_fanout splits
+  // every signal net with more sinks than this into real buffers on sink clusters (0: off).
+  bool                     repair_electrical_any_wns = false;
+  bool                     repair_electrical_sizing  = false;
+  unsigned                 repair_split_fanout       = 0;
+  // synth.place.repair_electrical.fanout_limit (0: off): before anything else in the electrical cleanup, every signal
+  // net with more sinks than this (port-driven ones included) is split into buffers on Steiner clusters of at most
+  // repair_fanout_cluster sinks, under the electrical allowance, and kept whatever the setup estimate: the placement
+  // timer sees a port as an ideal driver and misses the far sinks' slew of a long unbuffered wide net.
+  unsigned                 repair_fanout_limit       = 0;
+  unsigned                 repair_fanout_cluster     = 32;
   bool                     resize_vt_swap = false;  // allow same-footprint swaps across Liberty files (multi-VT)
   std::vector<std::string> resize_dont_use;         // glob patterns never chosen as a new master
   // What-if handle of the timer behind fp_evaluate/evaluate (required by engine=new).
@@ -372,10 +428,51 @@ struct Options {
   unsigned color_resynth_max_cells      = 20000;  // replaceable cells of one color occurrence; 0: no limit
   // Terminal legalization reports cells that do not fit a fixed core before it gives up its padding.
   bool     terminal_unfit_keeps_padding = false;
+  // synth.route: the router owns the final cell sites (todo/livehd/3p-pnrflow.html). The final solve keeps the wished
+  // positions: no terminal legalization, no tile spread, and the placement it returns is not legal.
+  bool     route_handoff = false;
+  // Optimization on wished positions (stages 2 and 3 of the same plan): global placement, sizing, buffering and the
+  // resynthesis steps keep the positions global placement wished for, with no legalization between them, and the
+  // final solve legalizes once, to deliver the placed DEF. route_handoff implies it and leaves that one
+  // legalization to the router.
+  bool     wished = false;
+  // synth.place.wished_spread_new_only: on wished positions, the spread of an edit's pile (spread_wished_edits) moves only
+  // the cells the edit added, not a cell of the previous placement that it lists as changed with its master unchanged (a
+  // buffer tree's driver flop): spreading those moved Sky130 sha3 flops 200 to 350 um away from their D-pin driver.
+  bool     wished_spread_new_only = false;
   bool     clock_tree             = false;
+  // A retained clock sink (one that must see its gate's edge on the existing source) farther than this from the source
+  // joins the tree as an ordinary sink; 0 keeps every retained sink on the source.
+  double   clock_retained_reach_um = 0;
   // Pull (inverse microns, the unit of a centroid's strength) of the generated centroid around each clock leaf group; zero forms none.
   double   clock_leaf_pull        = 0;
   double   clock_hold_area_um2    = 0;
+  // synth.place.pcrs.hold_batch: with clock_hold_area_um2 > 0, repair hold in a few timed rounds of delay chains (one
+  // timing per round) in front of failing endpoints or on a net that feeds only failing endpoints, instead of one timing
+  // per clock-buffer insertion. clock_hold_target_ps (synth.place.pcrs.hold_target_ps): the hold slack the batch aims
+  // for, also kept as setup headroom at every repaired endpoint.
+  bool     clock_hold_batch     = false;
+  double   clock_hold_target_ps = 0;
+  // synth.place.pcrs.hold_area_frac / hold_max_cells: with clock_hold_area_um2 > 0, also cap the hold buffers at this
+  // fraction of the placed standard-cell area and at this many cells (0: no cap, the absolute budget alone).
+  double   clock_hold_area_frac = 0;
+  unsigned clock_hold_max_cells = 0;
+  // synth.place.pcrs.reset_follow_sinks: a reset-pipeline flop (pass.pcrs __pcrs_rstf) gets its own clock leaves, delayed
+  // to the earliest clock arrival of the flops its Q reaches, kept when timing improves; those pins are exempt from
+  // clock_skew_period_fraction. false: they are ordinary sinks of their clock net.
+  bool     clock_reset_follow_sinks = false;
+  bool     clock_source_upsize = true;  // the strongest buffer for a plain-buffer source of a large gated subtree
+  bool     clock_source_buffer = true;  // a buffer beside a weak existing source when it drives the root wire faster
+  // A clock source (port or driving cell) farther than this from its tree's root (um) drives a new root buffer, placed on
+  // the closest free legal site to the source, and repeaters carry the trunk to the old root. 0: off.
+  // synth.place.pcrs.source_root_um.
+  double   clock_source_root_um = 0;
+  bool     clock_tree_nets     = true;  // the nets of an installed clock tree keep their placement edges
+  bool     clock_enable_with_gate = true;
+  bool     clock_score_half_cycle = false;
+  bool     clock_windows          = false;  // pad leaves only as far as their setup/hold windows need (Clock_schedule::windows)  // score clock trials without the endpoints an inverted clock branch reaches  // a discrete gate's enable storage is balanced with the gate's clock pin
+  // Most balance padding per arm, ps. -2 (auto): clock_skew_period_fraction of the shortest clock period; -1: no limit.
+  double   clock_pad_limit_ps  = -1;
   unsigned clock_leaf_drive_steps = 0, clock_skew_rounds = 0, clock_gate_merge_trials = 0, clock_gate_leaf_trials = 0,
            clock_gate_clone_trials = 0, clock_gate_raise_trials = 0;
   bool                                             clock_source_fork        = false;
@@ -407,6 +504,8 @@ struct Options {
   [[nodiscard]] bool has_physical_clock_tree() const { return clock_net_drivers && !clock_net_drivers->empty(); }
   bool                                                         virtual_buffers       = true;
   unsigned                                                     virtual_buffer_fanout = 16;  // synth.max_fanout
+  // loads above which a recorded tree is realized whatever its driver can carry (routability); 0: drive limits only
+  unsigned                                                     virtual_buffer_route_fanout = 0;
   std::shared_ptr<const std::map<std::string, Virtual_buffer>> virtual_buffer_trees;
   Evaluate                                        fp_evaluate;
   // Optional lightweight path ranking for placement weights. Detailed timing
@@ -471,6 +570,10 @@ struct Options {
   unsigned                                 legroute_area_restarts      = 1;
   unsigned                                 legroute_area_restarts_used = 0;  // runtime: growths already taken (driver)
   double                                   area_step      = .92;  // the utilization factor per push-back step
+  // The utilization of the first attempt (0: utilization). A push-back below it grows the padded macros' share of a
+  // generated core by the same ratio: that share is not divided by the density, so without it a core whose padded
+  // macros fit by area but not by shape never grows however low the utilization goes.
+  double                                   requested_utilization       = 0;
   // place.utilization=0: the driver bisects the utilization; placement never retries in place, every failure goes
   // back to the driver as a failed point
   bool                                     area_search    = false;
@@ -535,6 +638,7 @@ struct Options {
   bool                       cell_stage = false;  // internal explicit final/placed context; never inferred from an ECO frame
   bool                       scale_macro_density       = true;
   bool                       dynamic_bins              = false;
+  bool                       auto_bins                 = false;  // grid.density_mode=auto (see place.cpp)
   bool                       macro_fill_cell_space     = false;  // complement of cell-density target
   double                     macro_filler_fraction     = 0;      // macro GP only; physical macro dimensions
   bool                       virtual_fillers           = true;
@@ -545,6 +649,15 @@ struct Options {
   int                        route_bins    = 0;  // grid.route: 0 inherits the configured density count (also in dynamic mode)
   int                        legalize_bins = 0;  // legalize.bin.grid: 0 uses the routing grid
   double                     local_density_weight = 0, local_density_range = 4, local_density_jitter = .01;
+  // Reach of the local (short-range) spreading in average movable cell sides; > 0 replaces local_density_range,
+  // which is in local-grid pitches and so scales with the die, not with the technology's cells.
+  double                     local_density_reach  = 1.5;
+  // Pairwise short-range cell repulsion in GP (DREAMPlace cell_repulsion_*): weight relative to the ordinary force,
+  // reach in multiples of the summed cell radii, first global step. Weight 0: off.
+  // weight 1.5 (tried 2026-11-30 for denser-looking Sky130 cells) cut pre-legal overlap by a third but left more nets
+  // unrouted: Sky130 sha3 186 against 130, liteeth 94 against 55, same binary
+  double                     cell_repulsion_weight = 1, cell_repulsion_reach = 1.5;
+  int                        cell_repulsion_start  = 100;
   double                     local_density_target      = -1;  // -1 inherits the global density target
   double                     macro_cell_density_weight = 0;   // standard-cell pressure on macros during macro GP only
   double                     macro_cell_density_reach  = 2;   // screening length / largest physical SRAM side
@@ -650,6 +763,9 @@ struct Result {
   std::shared_ptr<physical::Parasitics>            parasitics;
   std::optional<double>                            gp_density_weight;
   bool                                             boundary_refined = false;  // the region boundary refinement ran
+  // The cells are on sites and do not overlap. False for a wished placement (Options::wished, route_handoff) until
+  // its one legalization has run.
+  bool                                             cells_legal = false;
   std::string                                      qor;
   std::string                                      fp_auto;  // fp=auto decision (JSON); empty otherwise
   physical::Floorplan                              floorplan;
@@ -668,6 +784,13 @@ struct Steiner_tree {
 Steiner_tree steiner_tree(const std::vector<Point>& points);
 // flat_library must outlive the returned graph. Source graphs are read-only.
 Result       place(hhds::Graph& source, hhds::GraphLibrary& flat_library, const Options& options);
+// The global route (legroute.global) of a placed frame as the gcell hints the detailed router is bound to
+// (todo/livehd/3p-pnrflow.html, B4): same grid and capacity model as the plan rounds. The frame is not changed.
+// With options.legroute_plan.spill (3p-pnrflow 2.4, tier A): the route spills the cells of gcells over a limit first
+// (Legroute_options::spill; comp_slack_ps: per component of `placed`, its worst pin slack in ps, NaN: none), and
+// `spilled`, when given, receives the frame with the moved wishes (the hints' gcells are theirs).
+gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report = nullptr,
+                                physical::Floorplan* spilled = nullptr, const std::vector<double>* comp_slack_ps = nullptr);
 // A host owning a temporary input may retire it after the final independent
 // copy. The callback runs once, before that stage's placement work, and only
 // with distinct source/destination libraries. It may destroy source's library.
@@ -677,6 +800,8 @@ Result       place(hhds::Graph& source, hhds::GraphLibrary& flat_library, const 
 Options      final_cell_options(const Options& options);
 // Regenerate native memory geometry as well as external LEFs for placed-API checks.
 void         check_placed_legality(const Result& result, const Options& options);
+// With route_handoff and optimization pending, cells keep the positions global placement wished for.
+bool         wished_positions(const Options& options);
 // Independent physical check against the LEF/DEF model, after DBU rounding.
 // channel_x/y (microns, rounded up to the manufacturing grid) is the minimum clear spacing between non-CORE bodies.
 std::pair<int64_t,int64_t> placement_cell_halo(const Options&,const physical::Site&,int64_t dbu);

@@ -20,13 +20,13 @@ public:
   // A dependency known only after construction (a generated input such as the
   // domino LEF the mapper writes); add it before restore and publish.
   void                  add_dependency(std::string path) { dependencies_.push_back(std::move(path)); }
-  bool                  restore(const std::filesystem::path& net, const std::filesystem::path& place);
+  bool                  restore(const std::filesystem::path& net, const std::filesystem::path& place, const std::filesystem::path& route = {});
   // A changed design cannot replay the repaired generation, but matching
   // technology/options may reuse its verified DEF as movable coordinate hints.
   // No graph, constraints, timing, or placement certification is restored.
   // Optionally return the verified native clock report from the same generation.
   std::filesystem::path placement_hint(std::filesystem::path* clock_report = nullptr) const;
-  void                  publish(const std::filesystem::path& net, const std::filesystem::path& place);
+  void                  publish(const std::filesystem::path& net, const std::filesystem::path& place, const std::filesystem::path& route = {});
   const std::string&    reason() const { return reason_; }
 
 private:

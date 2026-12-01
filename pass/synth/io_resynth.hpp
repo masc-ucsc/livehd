@@ -21,6 +21,10 @@ struct Wire_load {
 struct Io_environment {
   std::map<std::string, double> inputs, required;
   Wire_load                     wire;
+  // Every output of the region is on a net with a clock pin (a discrete clock gate, a clock buffer or mux). Such a
+  // region is clock network: a remap may buffer the gated clock, and the buffer is then placed like logic, far from
+  // the gate's latch (Sky130HD NVDLA partition_a: 1.2 mm, and no clock tree could be built). It is not resynthesized.
+  bool                          drives_clock = false;
 };
 // A physical pin in the region's definition; bus port bits use name[bit].
 struct Io_binding {

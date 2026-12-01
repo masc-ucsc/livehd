@@ -99,7 +99,7 @@ void field(A& a, Options& o) {
       terminal_interval, terminal_update, movable_interval, movable_update, interact_interval, interact_centroids,                 \
       interact_optimizer_identity, interact, checkpoint_interval, checkpoint_overflow_milestones, checkpoint_start,                \
       checkpoint_final, checkpoint_after_density, checkpoint_observer, checkpoint, min_slice_iterations, max_iterations, bins_x,   \
-      bins_y, automatic_bins, exact_macro_density, dynamic_bins, bin_max, auxiliary_bins, local_density_weight,                    \
+      bins_y, automatic_bins, exact_macro_density, dynamic_bins, bin_max, auxiliary_bins, cell_repulsion_weight, cell_repulsion_reach, cell_repulsion_start, local_density_weight,                    \
       local_density_range, local_density_jitter, local_density_target, local_density_bins, timing_spread_weight,                   \
       macro_cell_density_weight, macro_cell_density_reach, macro_density_pull_weight, macro_density_pull_range,                    \
       exact_cell_density, adaptive_density, improved_routability, scale_macro_density, routability_macro_weight,                   \

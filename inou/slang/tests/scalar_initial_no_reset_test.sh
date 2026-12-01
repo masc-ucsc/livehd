@@ -156,4 +156,70 @@ grep -q 'reg en_q:U8$' "$SP" \
 grep -q 'reg dyn:U8$' "$SP" \
   || fail "a runtime `if (rst) q <= e` value was treated as a reset value: $(grep 'reg dyn' "$SP")"
 
+# The Migen/LiteX spelling: one process, ordinary body, and an else-less reset
+# conditional (last, or followed only by writes to other registers). Last write wins, so it is a synchronous
+# reset of the registers it assigns that no later statement writes; the body is
+# kept as written.
+cat >"$W/trailing_reset.v" <<'SV'
+module trailing_reset(input clk, sys_reset, en, input [7:0] d,
+                      output [7:0] q, p, m, w, o, u, v);
+  reg int_rst = 1'd1;
+  wire sys_rst;
+  assign sys_rst = int_rst;
+  always @(posedge clk) int_rst <= sys_reset;
+  reg [7:0] r = 8'd0;                          // recognized: initializer agrees
+  reg [7:0] s;                                 // recognized: no initializer
+  reg [7:0] mm = 8'd5;                         // declined: initializer disagrees
+  always @(posedge clk) begin
+    if (en) r <= d;
+    s <= r + d;
+    if (sys_rst) begin r <= 8'd0; s <= 8'h3C; end
+  end
+  always @(posedge clk) begin
+    mm <= d;
+    if (sys_rst) mm <= 8'd0;
+  end
+  reg [7:0] ww;                                // NOT a reset: not the last statement
+  always @(posedge clk) begin
+    if (sys_rst) ww <= 8'd0;
+    ww <= d;
+  end
+  reg [7:0] oo;                                // NOT a reset: not a reset name
+  always @(posedge clk) begin
+    oo <= d;
+    if (en) oo <= 8'd0;
+  end
+  reg [7:0] uu, vv;                            // uu recognized: only an unrelated write follows
+  always @(posedge clk) begin
+    if (en) uu <= d;
+    if (sys_rst) uu <= 8'd7;
+    vv <= uu;                                  // vv: unreset, written after the reset arm
+  end
+  assign q = r; assign p = s; assign m = mm; assign w = ww; assign o = oo; assign u = uu; assign v = vv;
+endmodule
+SV
+"$LHD" compile "$W/trailing_reset.v" --reader slang --top trailing_reset \
+  --emit-dir pyrope:"$W/trail_prp" --emit verilog:"$W/trail.v" --workdir "$W/trail-work" >"$W/trail.log" 2>&1 \
+  || { sed -n '1,40p' "$W/trail.log" >&2; fail "the trailing-reset fixture did not compile"; }
+TP="$W/trail_prp/trailing_reset.prp"
+grep -Eq 'reg r:U8:\[initial=0, reset_pin=sys_rst[_a-z0-9]*, async=false\]' "$TP" \
+  || fail "a trailing else-less reset conditional was not recognized: $(grep 'reg r:' "$TP")"
+grep -Eq 'reg s:U8:\[initial=60, reset_pin=sys_rst[_a-z0-9]*, async=false\]' "$TP" \
+  || fail "the second register of the trailing reset arm was not recognized: $(grep 'reg s:' "$TP")"
+grep -Eq 'reg uu:U8:\[initial=7, reset_pin=sys_rst[_a-z0-9]*, async=false\]' "$TP" \
+  || fail "a reset conditional followed only by unrelated writes was not recognized: $(grep 'reg uu:' "$TP")"
+grep -q 'reset_pin=sys_rst' <(grep 'reg vv:' "$TP") \
+  && fail "a register written after the reset arm got the reset"
+grep -q 'reset_pin=sys_rst' <(grep 'reg mm:' "$TP") \
+  && fail "a trailing reset whose value contradicts the initializer was recognized"
+grep -q 'reset-init-mismatch' "$W/trail.log" \
+  && fail "the else-less trailing form turned an initializer clash into an error"
+grep -q 'reset_pin=sys_rst' <(grep 'reg ww:' "$TP") \
+  && fail "a reset conditional followed by another write was recognized as a reset"
+grep -q 'reset_pin=en' <(grep 'reg oo:' "$TP") \
+  && fail "an enable-guarded trailing conditional was recognized as a reset"
+"$LHD" lec --impl verilog:"$W/trail.v" --ref verilog:"$W/trailing_reset.v" --top trailing_reset \
+  --workdir "$W/trail-lec" >"$W/trail-lec.log" 2>&1 \
+  || { tail -5 "$W/trail-lec.log" >&2; fail "the trailing-reset netlist is not equivalent to its source"; }
+
 echo "PASS: scalar power-on values preserve resetless behavior through both outputs"

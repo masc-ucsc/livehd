@@ -270,6 +270,16 @@ class RouteTest(unittest.TestCase):
         self.assertEqual((stats["nets_routed"], stats["pin_access_retries"]), (1, 1))
         self.assertEqual({k: v for k, v in stats.items() if k.startswith("verify_") and v}, {})
 
+        # The blocked net exhausts its retry allowance before the longer net gets its first turn.
+        pins = [f"- p{i} + NET later + DIRECTION INOUT + LAYER M2 ( -20 -9 ) ( 20 9 ) + FIXED ( {x} 54 ) N ;"
+                for i, x in enumerate((90, 666))]
+        frame = frame.replace("PINS 0 ;", "PINS 2 ;\n" + "\n".join(pins))
+        frame = frame.replace("NETS 1 ;", "NETS 2 ;\n- later ( PIN p0 ) ( PIN p1 ) ;")
+        stats = self.run_router(frame, "--recovery-only", "--final-passes", "1", "--repair-retries", "0.01", "--report", "nets.tsv")
+        self.assertEqual(stats["repair_retries"], 0)
+        self.assertEqual(stats["nets_stopped_by_repair_budget"], 1)
+        self.assertRegex((self.root / "nets.tsv").read_text(), r"(?m)^later\t2\t\d+\trouted\t")
+
     def test_mirrored_cell_settles_on_a_compatible_row(self):
         (self.root / "cells.lef").write_text(CELLS.replace("SYMMETRY X ;", "SYMMETRY Y ;"))
         frame = self.frame(["- hold BUF + FIXED ( 0 270 ) N ;", "- move BUF + PLACED ( 0 270 ) FN ;"], sites=1)

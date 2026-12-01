@@ -654,7 +654,7 @@ void Boundary_pins::refine(dp::Design& physical, const dp::Options& base, Placem
   control.post_density_factor    = 0;
   control.wirelength_gamma_start = control.wirelength_gamma_end;
   control.max_step               = std::min(control.max_step, .05);
-  control.legalize = control.detailed_place = false;
+  control.legalize = control.detailed_place = control.macro_only_legalize = false;
   control.before_legalize                   = {};
   control.after_macro_legalize              = {};
   control.progress_observer                 = {};

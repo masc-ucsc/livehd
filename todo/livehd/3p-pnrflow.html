@@ -10,105 +10,627 @@
 <nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
 <main>
 <h1><strong class="item-id">3p-pnrflow</strong> One place and route flow, one legalization</h1>
-<p><span class="status">Plan of 2026-11-26. Nothing is built. Today placement and routing are two commands joined
-by a DEF on disk, three legalizers run, and the router never sees the positions global placement wished for.</span></p>
+<p><span class="status">Roadmap of 2026-11-30. Stage 0 built, measured and verified (all ten runs; backend regression 993 of 993), uncommitted. Stage 1: 2.1, 2.2 and 2.3 built and measured: all three stay off (see <a href="#progress">Progress</a>); 2.4 to 2.6 not started; stage 2 not started. Open: Sky130 sha3 (202 nets, capacity), hold (reset pipeline), commit.</span> It reworks how the flow routes and converges, so
+that it can deal with the unrouted nets, following the staged plan of <code>pnrpath.md</code> (repository root): first
+seven concrete fixes on the current flow, measured and committed (stage 0); then a new route architecture without the
+long recovery tail (stage 1); a backup architecture only if stage 1 is not enough (stage 2). It is a change to the
+routing part, not a restart: where <code>pnrpath.md</code> is specific it is followed; where it is silent the flow
+of the earlier roadmap stands (sizing, PCRS and the rest), and the work those parts still need is in
+<a href="#flow">The rest of the flow</a>. The item numbers of the 2026-11-29 roadmap (B1 to B9, E1 to E14) are
+retired. What that roadmap built and learned is in <a href="#closed">Closed</a>; the experiments that did not work, with their numbers, are in
+<code>/lscratch/renau/domplace_runs/pnr/pnr_dump.md</code>; the page as it was before this rewrite is archived at
+<code>/lscratch/renau/domplace_runs/pnr/3p-pnrflow-before-pnrpath-2026-11-30.html</code>.</p>
 
-<p>The goals, in order: a clean, consistent LiveHD flow; then efficiency and room to explore options. The flow as
-it is today is on <a href="../../docs/placer.html">the place and route page</a>; the router's own list is
-<a href="3r-routefirst.html">3r-routefirst</a>.</p>
+<h2 id="goal">Goal</h2>
+<p>A fast, self-contained place and route in <code>lhd synth --set synth.route=true</code> that routes the 4 and 5 layer
+technologies (Sky130HD) as reliably as it routes ASAP7 today: no open net, extracted frequency at OpenROAD's level or
+above, and a 10 to 50 times shorter run, without the 1,500 s and more of maze and rip-up recovery that Sky130 needs now
+and that still leaves nets open.</p>
+<p><strong>Ranking</strong>, in this order: (1) unrouted nets, target 0 on every run; (2) DRC markers, from OpenROAD's
+<code>drt::check_drc</code> and the router's own verify; (3) extracted frequency, OpenSTA with RCX and propagated
+clocks, setup and hold; (4) CPU and wall time.</p>
 
-<h2 id="rules">The rules</h2>
-<ol>
-<li><strong>Routing is a stage of <code>lhd synth</code>.</strong> It is enabled by an option and needs placement:
-routing with placement off is a usage error.</li>
-<li><strong>Route-first is the only mode when routing is on.</strong> Placement hands the router wished positions and
-which cells may move. The router gives cells their sites while it routes, and may move them well beyond the nearest
-site.</li>
-<li><strong>Handoffs are in memory</strong>, as synthesis to placement is today. A stage can be saved and restarted
-from the work directory, but a file is not the interface between two LiveHD stages.</li>
-<li><strong>Nothing legalizes unless it is explicitly called.</strong> Two things call it: the router, and writing a
-placed DEF. Global placement, the optimization steps and legroute work on wished positions, which may overlap. A
-legalization ahead of the router moves cells off their wished positions, which is what route-first exists to avoid.</li>
-<li><strong>One DEF at the end, always legal</strong>: routed when routing is on, placed when it is off. A placement
-with overlapping cells is never a deliverable, only a debug snapshot.</li>
-<li><strong>The clock tree comes before routing.</strong> Enabling routing turns the native clock tree on, with the
-power grid and taps; setting it off with routing on is a usage error. A frame read from an OpenROAD post-CTS result
-keeps the tree it has.</li>
-<li><strong>The standalone <code>lhd route</code> stays for a legal DEF from another tool.</strong> Cells start on
-their sites, <code>FIXED</code> cells and macros stay, and options decide whether <code>PLACED</code> cells may move.
-It refuses a DEF with overlapping cells.</li>
-<li><strong>Clock tree and routing stay together in one run</strong>, because they will have to iterate: build the
-tree, route quickly, improve the tree from what the route measured, route again.</li>
-</ol>
-
-<h2 id="today">What happens today</h2>
+<h2 id="rules">Rules</h2>
 <ul>
-<li><strong>Three legalizers.</strong> Native legalization and detailed placement right after final global placement,
-because sizing, buffering and the resynthesis steps time legal positions and place each edit with a legal local
-move. Terminal legalization and tile spread at the end. The router's own, when <code>route.prelegal</code> is on.</li>
-<li><strong>The route-first runs so far did not start from wished positions.</strong> They read legroute's round DEF.
-Round 0 is the placement the optimization steps left, already legalized; on one ASAP7 Eyeriss run it was the
-selected round and 99.5% of its cells were on sites. Only a later round, which resumes global placement, has
-continuous positions again.</li>
-<li><strong>The handoff is a file.</strong> <code>lhd route</code> reads the DEF and LEFs again and writes its result
-by patching wires into the text of the input DEF. Route-first therefore needs a DEF with overlapping cells, written
-only with <code>synth.place.snapshots=true</code> and picked by hand.</li>
-<li><strong>No clock tree by default.</strong> <code>synth.place.pcrs.clock=false</code> leaves the clock as one net
-with every flop on it.</li>
+<li><strong>No legalization before route-first.</strong> Cells take their sites while their nets are routed. One DEF at
+the end, always legal.</li>
+<li><strong>The gcell binds.</strong> A cell belongs to one gcell, the one its centre is in, and so do all its pins.
+The global route's gcells bind the route-first step: a cell is sited in its gcell, a net stays in the gcells of its
+global route.</li>
+<li><strong>One Steiner tree.</strong> The global and the detailed router route the same tree, made on the real pin
+positions.</li>
+<li><strong>The gate comes first.</strong> No detailed routing starts, not even of the critical nets, until the global
+route has a plan that fits every gcell: tracks, hard pins (22 per 4 by 2 gcell), cell density (0.9), internal and
+external pin density (per technology, about 5% of the gcells at the limit), macro and IO pin access. A passing gate
+does not guarantee a route; a failing one guarantees failure.</li>
+<li><strong>The base stays on.</strong> Cell repulsion (weight 1) and legalize while routing are the base of every run.
+When they make a result worse, the cause is fixed.</li>
+<li><strong>Density.</strong> Route at the given density. Lowering it is the last resort.</li>
+<li><strong>Budgets, not timeouts.</strong> Every limit is a deterministic count.</li>
+<li><strong>Pattern penalties</strong> start at zero and are added only for a pattern measured to cause failures.</li>
+<li><strong>Defaults are a contract.</strong> Every option change is measured via <code>--set</code> first; no
+<code>lhd</code> default flips without explicit user approval.</li>
+<li><strong>A reset is never on the worst path</strong> (false path or pipelined). If it is, that is a bug.</li>
+<li><strong>Measuring.</strong> Two options are compared only inside one binary. A router result on Sky130 sha3 or
+liteeth moves by 20 to 40 nets between builds, and DRC by about 50 markers. A modest rise in unrouted nets on a design
+that already fails does not veto a clear timing gain; a net lost on a complete design does.</li>
+<li><strong>Flow.</strong> Routing is a stage of <code>lhd synth</code> and needs placement. Handoffs are in memory.
+OpenROAD is a referee only (DRC, extraction, timing). No RTL, SDC or library file is edited.</li>
 </ul>
+
+<h2 id="state">Where the flow is, 2026-11-30</h2>
+<p>Frequency is OpenSTA on the routed DEF with extracted wires and propagated clocks. OpenROAD is routed where marked,
+otherwise after its CTS with estimated wires (optimistic). Our times are one thread, synthesis to routed DEF. Runs
+<code>f209</code>, <code>f210jr2</code>, <code>f211rw1</code> under <code>/lscratch/renau/domplace_runs/pnr/runs/</code>;
+Ternip and Minimax from <code>routeideas.md</code> (a review run on the tree of 11-28, four jobs).</p>
 <table>
-<thead><tr><th>DEF of the Eyeriss run (582,144 components)</th><th>Cells off the site grid</th><th>Cells overlapping in their row</th></tr></thead>
+<thead><tr><th>Run</th><th>Unrouted</th><th>DRC markers</th><th>Frequency</th><th>OpenROAD</th><th>Wall</th></tr></thead>
 <tbody>
-<tr><td><code>legroute_plan0/input.def</code></td><td>3,331</td><td>2,725</td></tr>
-<tr><td><code>legroute_plan1/input.def</code></td><td>292,115</td><td>14,083 (same-row check only: an undercount)</td></tr>
-<tr><td><code>out.def</code></td><td>1,040 (not identified)</td><td>0</td></tr>
+<tr><td>ASAP7 sha3</td><td>0</td><td>131</td><td>1,721 MHz</td><td>1,182 (routed)</td><td>143 s</td></tr>
+<tr><td>ASAP7 liteeth</td><td>0</td><td>103</td><td>1,006 MHz</td><td>1,166 (routed)</td><td>584 s</td></tr>
+<tr><td>ASAP7 NVDLA a</td><td>0</td><td>365</td><td>941 MHz</td><td>947 (after CTS)</td><td>429 s</td></tr>
+<tr><td>ASAP7 Ternip</td><td>0</td><td>67</td><td>1,375 MHz</td><td>1,189 (routed, its own netlist)</td><td>138 s</td></tr>
+<tr><td>ASAP7 Minimax</td><td>0</td><td>102</td><td>1,148 MHz</td><td>1,102 (routed, its own netlist)</td><td>125 s</td></tr>
+<tr><td>Sky130HD NVDLA a</td><td>0</td><td>20</td><td>119 MHz</td><td>139 (after CTS)</td><td>585 s</td></tr>
+<tr><td>Sky130HD sha3</td><td><strong>130</strong></td><td>8</td><td>92 MHz</td><td>113 (after CTS)</td><td>2,852 s</td></tr>
+<tr><td>Sky130HD liteeth</td><td><strong>55</strong></td><td>5</td><td>85 MHz</td><td>112 (after CTS)</td><td>4,302 s</td></tr>
+<tr><td>Sky130HD Minimax</td><td><strong>213</strong></td><td>5</td><td>not timed</td><td>122 (routed)</td><td>332 s</td></tr>
+<tr><td>Sky130HD Ternip</td><td colspan="2"><strong>stops before routing</strong> (1,169 IO pins on two edges)</td><td>&mdash;</td><td>130 (routed)</td><td>83 s</td></tr>
+</tbody>
+</table>
+<ul>
+<li><strong>What fails on Sky130.</strong> The final global route is still over capacity (sha3: about 1,700 tracks).
+The failing pins are one-track input pins of pin-dense cells in pin-dense gcells (263 of 275). 130 of sha3's 210
+leftovers have a cheapest route that crosses more than 12 routed nets (median 35): capacity, not a local pocket.
+Routed wire is 1.35 times the nets' boxes against OpenROAD's 1.13, and long runs stay on met1.</li>
+<li><strong>Where the frequency gap is.</strong> ASAP7: data paths are as fast as OpenROAD's or faster; the gap is clock
+latency and skew. Sky130: minimum-size drivers on 0.3 to 1.5 mm or 16 loads, slews beyond the library tables, and the
+clock tree.</li>
+<li><strong>The tree is uncommitted</strong> (about 90 files). Defaults changed on 11-30 whose comparisons were stopped
+before any Sky130 sha3 or liteeth half finished (nothing is running now): the 4 by 2 gcell (<code>f212</code> /
+<code>f212g22</code>), the per-gcell density and pin limits (<code>f214</code> / <code>f214off</code>: ASAP7 and Sky130
+NVDLA a all routed, ASAP7 slack better, ASAP7 wall about twice), the hard-pin limit of 22, and post-route sizing
+switched on without user approval with an unmeasured rip-kept repair step (<code>frq19p</code> /
+<code>frq19c</code>).</li>
+</ul>
+
+<h2 id="progress">Progress, 2026-11-30 evening</h2>
+<p>Stage 0 was built by five agents and measured with one binary (<code>s0_all2</code>): a control (<code>t0</code>) and six
+option sets over the ten runs (70 full flows, <code>s0_run.sh</code> / <code>s0_table.py</code> in
+<code>/lscratch/renau/domplace_runs/pnr</code>). Every fix is an option; the user authorized switching the stage 0
+options to their best measured value, so these are now on by default: electrical repair with sizing, the clock root buffer,
+<code>upper_wide_pads</code> with via factor 2.5, <code>access_ripped</code>, and the recovery cap after the retry pass with the stop of the
+plain pass (confirmation of the whole set: tag <code>g0</code>); and, from the long-net budget work of 12-01, a search that does not
+reopen expanded states, follows the global-route guide, spends 10 times the budget on a connection that ended on its budget and
+searches a tube of 2 gcells around the guide first in the repair passes (confirmation: tag <code>k0</code>). Nothing is committed. A review of the numbers the same evening found a
+cost-rule bug that had made <code>upper_wide_pads</code> look bad on sha3; the corrected rule is in the 0.1 row.</p>
+<table>
+<thead><tr><th>Step</th><th>Built (option)</th><th>Measured (same binary)</th><th>Default</th></tr></thead>
+<tbody>
+<tr><td>0.0</td><td>post_size back to false; <code>summary.jsonl</code> repaired; <code>pnr.py --dry-run</code>, fixed ASAP7 Ternip die; <code>s0_metrics.py</code>, <code>s0_run.sh</code>, <code>s0_table.py</code></td><td>control on ten runs (Ternip, Minimax added)</td><td>done</td></tr>
+<tr><td>0.1</td><td>wide-pad spacing check fixed in the router (also sees fixed and power metal, wire-end extension, notches); complete Sky130HD route policy; <code>place.legroute.sync_route_stack</code>; <code>synth.route.upper_wide_pads</code> passed through</td><td>the spacing fix is a correctness fix (Minimax with <code>upper_wide_pads</code>: 127 native findings and 142 markers down to 0 and 2). Sync: sha3 +55, liteeth &minus;16 unrouted. <code>upper_wide_pads</code>, first measurement: sha3 260 to 367 unrouted (+60% wall), liteeth 70 to 43, Ternip 11 to 2, Minimax DRC 8 to 3, NVDLA a DRC 21 to 11. Cause of the sha3 loss, found in review: with five layers the router skipped its four-layer cost rule (<code>L.size() &lt;= 4</code>) and used the ASAP7 costs (met1 1.6, met2 1.1), pushing 59 mm of short wire off met1 onto met3 (71% used) while met5 was the cheapest layer. Fixed (the stack rule counts the layers without a wide pad; options <code>route.wide_via_cost</code>, <code>route.wide_layer_cost</code>). Re-measured on one binary (<code>w0</code>, <code>wu</code>, <code>wv</code>): sha3 199 / 220 / <strong>181</strong> unrouted, 115 / 132 / 122 MHz; liteeth 51 / 20 / <strong>24</strong>; Ternip 4 / 2 / <strong>2</strong>; Minimax and NVDLA a unchanged (DRC &le; 21)</td><td>fix on; <strong><code>upper_wide_pads</code> on with <code>wide_via_cost</code> 2.5</strong> (<code>wv</code>); sync off</td></tr>
+<tr><td>0.2</td><td><code>route.span_*</code> (detailed router), <code>place.legroute.cell_metal_charge</code></td><td><strong>worse</strong>: sha3 141 to 312, liteeth 58 to 139 unrouted; wire over box rises (1.355 to 1.43); long-net lowest-layer share only 25% to 22% on sha3. Cell metal: sha3 141 to 176, GR overflow +1,000 tracks</td><td>off; the plan item is dropped as written (objection: met3 and met4 are 71% and 72% used on sha3 already; wire over box is not caused by lowest-layer use)</td></tr>
+<tr><td>0.3</td><td><code>route.reserve_m2_exit</code>, Minimax pocket unit test (<code>pass/route/route_test.cpp</code>)</td><td>never better: sha3 +25, liteeth +4, Ternip +3. The pocket is a pin-access problem (the neighbour pin A3 lands at the centre of its li1 bar), not an exit reservation</td><td>off</td></tr>
+<tr><td>0.4</td><td><code>route.gcell_margin_fallback</code>, <code>route.joint_access_m2</code> (margin 0 already existed)</td><td>margin 0 cuts the cell-centre out-of-tree share from 17&ndash;28% to 2&ndash;7% (40% was 21&ndash;28% on 4 by 2 gcells), keeps every complete design at 0, but sha3 141 to 149 (173 with the fallback); the penalty fires on 6% of pin evaluations and changes nothing</td><td>off</td></tr>
+<tr><td>0.5</td><td><code>place.hard_pin_pad</code> (+ <code>.near</code>), <code>place.repair_electrical.any_wns</code> / <code>.sizing</code> / <code>.split_fanout</code></td><td>electrical repair with sizing: sha3 260 to 199 unrouted, 84 to 115 MHz, routed slew violators 4,649 to 3,295; identical on every other design. Splits at 12 sinks lose 111 nets on ASAP7 sha3 (veto). Padding: noise. Hold on sha3 falls from +539 to &minus;1,252 ps</td><td><strong>on</strong> (<code>any_wns</code>, <code>sizing</code>); padding and split off</td></tr>
+<tr><td>0.6</td><td><code>place.io.bus_order</code>, <code>place.pcrs.source_root_um</code></td><td>Ternip no longer stops at legalization (an older build did; it reaches the router with pins on all four edges). Root buffer at 500 um: liteeth 70 to 51 unrouted and 6 to 2 markers, Ternip 11 to 4, sha3 and ASAP7 unchanged, NVDLA a 114 to 107 MHz. Bus order: mixed, off</td><td><strong>on</strong> (<code>source_root_um</code> 500); bus order off</td></tr>
+<tr><td>0.7</td><td><code>route.recover_hopeless_cross</code>, <code>route.post_atomic_left</code>, <code>route.recover_expansion_ratio</code></td><td>the 2x cap loses 64 liteeth nets (the retry pass alone spends 3x pass 0); 4x keeps sha3 and Ternip and costs 14 liteeth nets for 4x less CPU (matrix: liteeth 18 to 32 unrouted, wall 3,979 to 2,189 s). Hopeless marking saves under 2% CPU</td><td>off (unrouted ranks first)</td></tr>
+</tbody>
+</table>
+<p><strong>Not in the plan, found on the way:</strong> two tests failed because of the per-gcell density limit of 11-30 on
+tiny fixtures (<code>place_test</code> fixtures corrected) and one generated core that does not fit failed instead of
+restarting at a larger area when legroute was off (<code>place.cpp</code> now restarts both ways). All the placement,
+route, options and route-stage tests pass. The leftover debug print in <code>route.cpp</code> is removed.</p>
+<p><strong>Review of the stage 0 work (same evening).</strong> Checked against the code and the run data, then fixed or handed
+to an agent: (1) the <code>upper_wide_pads</code> cost rule above (fixed, on); (2) the Sky130 li1 pin-access pocket: the extra
+landings (left end, centre, right end) are made only after a pin has failed, so the neighbour pin lands at its centre first
+(<strong>done</strong>: <code>route.access_ripped</code> on, <code>route.access_ends</code> off; replaces 0.3. The cause is two-fold: the extra
+landings come only after a pin failed, and the search knows a landing only by its met1 stop, so an end landing on the same stop as
+the centre was never used. Sky130 sha3 199 to 180 unrouted, Ternip 4 to 2, liteeth +1, ASAP7 identical. <code>access_ends</code>: sha3
+186, liteeth 65 but Sky130 DRC up, off. The leftovers on Ternip are met1 pockets with 15 blockers each, not li1 pad conflicts);
+(3) per-pass recovery data on sha3 (pass 1 gains 106 nets, pass 2 19, pass 3 loses 88 and is discarded) (<strong>done</strong>: the cap
+is measured after pass 1 at 2 times, and the plain pass after the transactions ends at 40 nets below its start; unrouted equal to
+the uncapped run on all ten runs, expansions &minus;17% sha3, &minus;32% liteeth, &minus;62% Ternip; all three on by default; a stop at
+the first regression loses 8 liteeth nets because the pass dips 17 before gaining 8; a stop inside recover_atomic is not
+supported by the data); (4) hold: <strong>the sizing hypothesis is refuted</strong>: sha3 hold goes from +539 to &minus;1,252 ps because
+electrical repair makes the reset reach the worst setup path, so PCRS builds a reset pipeline of depth 1 (97 flops); those flops are
+clocked from the ungated trunk (arrival 907 ps) while their sinks sit behind ICGs (arrival 2,948 ps behind a leaf of 1,127 um) and
+the balancer's 5% shift bound rejects the fix. Hold buffers in PCRS (<code>pcrs.hold_batch</code>, built, off) fix Sky130 Minimax and ASAP7
+Ternip but lose 11 nets and 29 MHz on sha3 and 10 to 16 nets on Ternip, because the placement-stage timer reads hold up to 0.85 ns too
+optimistic. The real fix is skew first (reset-pipeline flops get their sinks' arrival, leaf span bound) and repair after the
+route; not built; (5) bugs in the 2.1 work in
+progress, fixed in source: a hard ban of long runs from the short layer (now a cost), clock tracks taken from the lowest
+layers (now from the top), the quadrant guard overwriting the hard-pin count (now a separate count, only past half the
+limit), ASAP7 M2 given a share of its capacity by <code>place.legroute.layered_escape_share</code> (0 keeps the plan's zero), and a
+final legalization that failed on a node larger than the core instead of restarting a growable core (now restarts: Sky130
+Minimax with the 6 by 3 gcell and the guard routes, 0 unrouted, 119 MHz).</p>
+<p><strong>Against OpenROAD</strong> (all defaults of 12-01, tag <code>fin</code>, binary <code>s0_final</code>, one thread; OpenSTA with extraction; OpenROAD is
+routed where marked, otherwise after CTS with estimated wires, which is optimistic):</p>
+<table>
+<thead><tr><th>Run</th><th>Unrouted</th><th>DRC</th><th>Frequency</th><th>OpenROAD</th><th>Wall</th><th>OpenROAD time</th></tr></thead>
+<tbody>
+<tr><td>ASAP7 sha3</td><td>0</td><td>100</td><td><strong>1,684 MHz</strong></td><td>1,182 (routed)</td><td>235 s</td><td>414 s</td></tr>
+<tr><td>ASAP7 liteeth</td><td>0</td><td>49</td><td>981 MHz</td><td><strong>1,166</strong> (routed)</td><td>687 s</td><td>1,918 s</td></tr>
+<tr><td>ASAP7 NVDLA a</td><td>0</td><td>217</td><td>940 MHz</td><td>947 (after CTS)</td><td>1,194 s</td><td>&mdash;</td></tr>
+<tr><td>ASAP7 Ternip</td><td>0</td><td>55</td><td><strong>1,361 MHz</strong></td><td>1,189 (routed)</td><td>288 s</td><td>&mdash;</td></tr>
+<tr><td>ASAP7 Minimax</td><td>0</td><td>109</td><td>1,041 MHz</td><td><strong>1,102</strong> (routed)</td><td>267 s</td><td>&mdash;</td></tr>
+<tr><td>Sky130HD sha3</td><td><strong>202</strong></td><td>5</td><td><strong>115 MHz</strong></td><td>113 (after CTS)</td><td>3,202 s</td><td>&mdash;</td></tr>
+<tr><td>Sky130HD liteeth</td><td>0</td><td>6</td><td>78 MHz</td><td><strong>112</strong> (after CTS)</td><td>822 s</td><td>&mdash;</td></tr>
+<tr><td>Sky130HD NVDLA a</td><td>0</td><td>18</td><td>107 MHz</td><td><strong>139</strong> (after CTS)</td><td>612 s</td><td>&mdash;</td></tr>
+<tr><td>Sky130HD Ternip</td><td><strong>3</strong></td><td>9</td><td><strong>141 MHz</strong></td><td>130 (routed)</td><td>330 s</td><td>&mdash;</td></tr>
+<tr><td>Sky130HD Minimax</td><td>0</td><td>8</td><td>110 MHz</td><td><strong>122</strong> (routed)</td><td>151 s</td><td>&mdash;</td></tr>
+</tbody>
+</table>
+<p>Sky130 liteeth went from 70 to 0 unrouted and from 5,300 s to 822 s since this morning's control (the best single change: the search no
+longer re-expands 63% of its states); sha3 from 260 to 202. Hold is negative on 7 of 10 runs (the reset pipeline; <code>place.pcrs.reset_follow_sinks</code> fixes it
+but is off until sha3's setup is stable). Sky130 sha3 remains the open case: 202 nets, mostly capacity (85% of the nets left after pass 1 cross more than 12
+routed nets). The Sky130 pass-0 CPU is still 25 to 575 s against the plan's 20 to 45 s targets. Tests: the backend group passes
+989 of 993; four <code>lhd</code> placement smoke tests that assert the old defaults are being repaired.</p>
+<p><strong>Stage 1 status.</strong> 2.1 (per-layer global router, layer bands, gcell size with a clump guard) is built, all off, and
+measured: it loses nets on Sky130 (sha3 199 to 256&ndash;388, liteeth 51 to 54&ndash;69, Ternip 4 to 7&ndash;10) and 13&ndash;26% of the frequency
+of ASAP7 sha3, so it stays off. It predicts liteeth's failures better (AUC 0.79 to 0.86) and sha3's not at all (0.51 both: nearly
+every gcell is over). Larger gcells with the guard are worse on Sky130 (sha3 346&ndash;369). Its objections: the 1 to 2 gcell limit on met1
+makes the 4 by 2 model infeasible on designs that route (Sky130 NVDLA a 4,151 overflow tracks against 16 without it), the zero M2
+capacity on ASAP7 gives 1,671 false overflow tracks on sha3, and following the router's stack drops met5 (35% of the horizontal
+capacity). Source fixes made after that measurement (the long-run ban became a cost, the clock tracks are taken from the top, the
+quadrant guard keeps the true hard-pin count and has a half-limit rule for density, an ASAP7 M2 share option, a restart for a node
+larger than the core) were re-measured on all ten runs (tags <code>q0</code>, <code>q1</code>, <code>q2</code>) and do not change the verdict: layered gives Sky130 sha3 302 unrouted against 181 (hold +413 against &minus;1,282 ps, setup 117 against 122 MHz), liteeth 32 against 24, Ternip 7 against 2, and ASAP7 sha3 876 MHz against 1,694 (1,163 with the escape share), with more DRC on ASAP7 liteeth (104 against 56). It stays off. 2.2 (gate with jump inflation and cut detection) is built, off, and measured on the final binary: it never
+passes the gate in 4 resumes where the stepping loop does not, and loses nets and frequency on Sky130 (sha3 181 to 201 unrouted and
+122 to 101 MHz, liteeth 24 to 39 and 82 to 65, Ternip 2 to 7), so the 18-step loop stays. It does cut the gate time on sha3
+(53 s against 227 s) and on NVDLA a (119 against 417 s). Its objections: halving on overshoot assumes the residual depends on the
+scale, but a placement slice from the legal round-0 pose doubles the pin and density residual at any scale (ASAP7 Minimax 310 to
+595 at 1, 0.5, 0.25 and 0.125); stopping at once when cut-bound costs sha3 340 nets (538 against 199), because one spreading round
+brings its cut ratio from 1.16 to 0.97 (replaced by a stop on stall); the old figure of 2,000 overflow tracks on sha3 is now
+3,600; and the final overflow does not rank placements within 20% of each other, so unrouted nets from the full flow, not
+overflow, are the acceptance metric. The cut-check false abort on liteeth reported in review came from an early build (liteeth is at
+0.08 to 0.65 of its cut capacity at round 0; only sha3 is bound). The cut check and the gate trace stay as diagnostics
+(<code>gate_cut</code> in <code>plan.json</code>, the <code>gate</code> object in <code>qor.json</code>). <strong>Sizing of 2.6 from the recovery data:</strong> on sha3 about 85% of the nets
+left after pass 1 are capacity (the cheapest route crosses more than 12 routed nets, median 33) and only about 31 of 218 have a
+local fix; on liteeth 69 of 80 are long nets that run out of search budget even with every other net removed; only Ternip's
+leftovers (12 of 23) fit pin swap, patch and cell spill. So 2.6 as written reaches 10 to 15% of sha3's residual: the rest belongs to
+the gate (2.1, 2.2) and to a per-net budget or buffering for the long nets. <strong>2.3 (wave 1) is built and off</strong> (<code>route.crit_slice_frac</code>, bound to the global-route corridors, on top of <code>synth.route.clock_stage</code>, which ran on all ten with no failure on the current defaults). Same binary, slice 0 / 0.05 / 0.15 against the defaults: Sky130 sha3 194 / 169 / 183 unrouted but 111 MHz becomes 80 (clock stage alone), 97, 114; Ternip 3 becomes 2 / 15 / 7; Sky130 NVDLA a keeps 0 except at 0.15 (1: a veto); ASAP7 sha3 1,694 becomes 1,880 (clock stage alone), 1,675, 1,678. It does not raise frequency where the plan expects it: the pre-route slack picks nets that are not the routed critical path (every net of ASAP7 sha3's 5% slice has +299 to +342 ps), fixing 5 to 15% of the cells before the second final solve costs placement quality, and the Sky130 critical path is set by recovery detours and clock latency, which wave 1 does not touch. One finding outside it: with the clock stage a 2-pin net of 116 um was routed with 2.1 mm of wire by the recovery (0 such nets in the default flow) and decided sha3's frequency; the router has no detour bound. <strong>Long-net search budget (12-01, built, on by default).</strong> Sky130 liteeth's 23 leftovers were not capacity: the A* search
+re-expanded 63% of its states (sha3 49%): with a 1.9 M budget and weights 1.47 to 2.88 a net reached only 50k to 76k distinct states,
+about 30 expansions per state. The global-route guide of the 20 hinted leftovers (2-pin flop-to-gate nets of 520 to 1,050 um) crosses
+the SRAM in a row far from the pins, and the bound search floods the dead end at the macro wall. Every one of the 23 routes with 10 times the
+budget (<code>route.budget=3M</code>: 0 unrouted, 2,157 s). Built: <code>route.search_closed</code> (no reopening), <code>route.guide_heur</code> (heuristic along
+the guide's gcells), <code>route.budget_retry_mult</code> (10), <code>route.leftover_tube</code> (2), also <code>long_hweight</code>, <code>long_span_um</code>, <code>search_eps</code>.
+Same binary, full flows (control / closed + guide + 10 / + tube 2 / closed + guide + 3): Sky130 liteeth 23 / 0 / 0 / 0 unrouted and 3,078 /
+865 / 834 / 818 s of wall, 82 / 78 / 78 / 78 MHz; sha3 194 / 206 / 202 / 204 and 111 / 94 / 115 / 94 MHz; Ternip 3 / 5 / 3 / 5; the complete designs
+stay at 0; ASAP7 DRC total 636 / 568 / 562 / 567 (sha3 175 to about 100). Sky130 unrouted total 220 / 211 / 205 / 209, so the variant with the tube
+is the default. Weighted-only search (<code>long_hweight</code>) and long nets first are clearly worse. <strong>High-fanout port net</strong> (12-01, built, <code>place.repair_electrical.fanout_limit</code> 200 on by default): Sky130 sha3's frequency was unstable
+between near-identical runs because the second placement pass could leave the 717-sink input net <code>io_aindex[0]</code> unbuffered (15 mm of route,
+13 ns on one cell). The placement timer treats an input port as an ideal driver and sees &minus;411 ps where OpenSTA sees &minus;6,137 ps, so the gate that
+decides to buffer cannot see why; the net was buffered only when a repair batch that carried it happened to be accepted. Now every signal net over 200 sinks,
+port-driven ones included, is split into buffers on Steiner clusters of 32 first, whatever the estimate. Ten runs, with and without: identical except ASAP7 NVDLA a
+(DRC 269 to 225); a limit of 128 loses nets (Ternip 3 to 15). With <code>reset_follow_sinks</code> on, sha3 setup rises from 62 to 87 MHz (not back to 111)
+and hold stays +44 ps: that option stays off until the remaining reg-to-reg paths (undersized xor2 on long nets) are fixed. <strong>Hold, skew first</strong> (<code>place.pcrs.reset_follow_sinks</code>, built, off): the reset-pipeline flops get their own clock leaves, delayed until their clock matches the earliest clock of the flops their Q reaches (a clock gate stops the walk); the placement timer keeps the change only when hold improves and setup does not get worse. Clocking them from the ICG output was rejected (the reset would arrive a variable number of enabled cycles late; on sha3 the enable is fed from the reset). Sky130 sha3 hold &minus;1,333 to &minus;218 ps (1,532 violating endpoints to 1), Minimax &minus;82 to +180, Ternip violators 529 to 243, ASAP7 sha3 &minus;175 to &minus;154, liteeth &minus;411 to &minus;340; no net lost on a complete design. It stays off because Sky130 sha3 setup fell from 111 to 62 MHz and ASAP7 sha3 from 1,694 to 1,593: not through the reset paths but through the second placement pass, where electrical repair left the 718-sink input net <code>io_aindex[0]</code> unbuffered (15 mm of route, 13 ns on one cell); an agent is fixing that and re-measuring the option. A leaf radius (150 or 300 um) loses nets and hold and stays 0; <code>pcrs.hold_area_frac</code> and <code>hold_max_cells</code> caps were added for the hold-buffer mode (still off). <code>pcrs.score_half_cycle</code> looks good on NVDLA a alone (Sky130 107 to 120 MHz, ASAP7 939 to 1,097) and needs a ten-run matrix. 2.4 to 2.6 are not started. Stage 0 is not
+committed (the DREAMPlace push and pin bump wait for your word).</p>
+
+<h2 id="stage0">Stage 0: seven fixes on the current flow, then commit</h2>
+<p>One measurable step at a time, each compared in one binary via <code>--set</code> (defaults change only with user
+approval), then the whole benchmark table and a commit. "In the code" is what a reading of the tree on 11-30 confirmed;
+"Measured before" is what earlier runs already say about the same change.</p>
+
+<h3 id="s00">0.0 Starting point and harness</h3>
+<ul>
+<li>Restore <code>route.post_size</code> to <code>false</code> (the last user-approved default; it was flipped on 11-30
+without approval and its repair step has not been measured).</li>
+<li>Repair the corrupted line in <code>/lscratch/renau/domplace_runs/pnr/runs/summary.jsonl</code> left by the disk-full
+stop.</li>
+<li>Run the tree again on all ten runs as the 0.0 control every fix is compared with.</li>
+<li>Add Ternip and Minimax (both technologies) to <code>pnr.py</code>; both are in HighTide.</li>
+<li>The harness reports, per run: routed wire over box (<code>wl_over_bbox</code>), wire share per layer, pass-0 CPU,
+recovery CPU, hold, and the share of nets with a pin outside their global-route tree in the routed DEF (40% today).</li>
+</ul>
+
+<h3 id="s01">0.1 One layer stack for both routers, and met5 on Sky130</h3>
+<ul>
+<li><strong>Problem.</strong> The detailed router drops met5 on Sky130 (the via to met5 has a 1.18 um pad on met4, whose
+tracks are 0.92 um apart) and routes on met1 to met4. The global router counts met5 in its horizontal capacity: tracks
+the detailed router never uses. With <code>upper_wide_pads</code> the router did use met5 on Minimax and produced 55
+wide-spacing findings.</li>
+<li><strong>In the code: confirmed.</strong> The flow never passes <code>upper_wide_pads</code>
+(<code>lhd_kernel_synth.cpp</code>); <code>legroute_grid.cpp</code> takes up to six layers above the pin layer (met1 to
+met5 included); <code>pad_clear_of_wires</code> and <code>wire_clear_of_pads</code> (<code>route.cpp</code>) test the
+plain spacing, not the wide-metal spacing of the pad; the first skips every track under the pad, not only the via's own;
+the second skips fixed metal (<code>net &lt; 0</code>). Sky130's <code>Tech_profile</code> has no route policy.</li>
+<li><strong>Do.</strong> (1) Both checks use <code>wide_spacing</code> for the pad's width, see fixed and power metal,
+and skip only the via's centre track. (2) A complete <code>Route_policy</code> for Sky130HD in
+<code>tech_profile.cpp</code> (<code>access = {"li1", "met1", "mcon"}</code>, <code>branch_layer = "met2"</code>,
+<code>branch_cut = "via"</code>, <code>signal_layers = {"met1", "met2", "met3", "met4", "met5"}</code>, checked by
+<code>tech_profile_test</code>). (3) Test <code>upper_wide_pads</code> once Minimax and Ternip are clean (propose
+making it default on approval), and charge the track a wide via blocks in the global capacity. Whenever a top layer is
+dropped, the global router drops it too.</li>
+<li><strong>Kept if.</strong> 0 wide-spacing findings on Sky130 Minimax; unrouted no worse on the ten runs.</li>
+</ul>
+
+<h3 id="s02">0.2 Promote long wires off the pin layers (without starving met3)</h3>
+<ul>
+<li><strong>Problem.</strong> With four routed layers the router prices met1 at 1.2 and met2 at 1.0 everywhere, so long
+wires stay on them: a 1.43 mm net with 1.1 mm on met1, total wire 1.35 times the box, and long transit wires fencing in
+one-track pins. At the same time, Sky130's met3 (0.68 um pitch) and met5 (3.40 um pitch, shared with power straps) cannot
+hold all horizontal wire on a dense die: on sha3 raw met3 + met5 supply is 781 mm against 938 mm of horizontal wire today
+(about 790 mm at 1.13 times the box), and met3 already saturates at 71% used (liteeth has 16,895 mm for 707 mm; NVDLA a
+2,865 mm for 1,151 mm). Short horizontal hops must still use free met1 so met3 and met5 stay open for long trunks.</li>
+<li><strong>In the code: confirmed</strong> (<code>route.cpp</code>, the <code>L.size() &lt;= 4</code> branch; its
+comment already notes that pushing short nets up fills the only layers long nets have, and our global router agreed with
+OpenROAD's on OpenROAD's sha3 placement only once met1 was counted).</li>
+<li><strong>Do.</strong> (1) Span-based layer pricing: branches spanning three gcells or more (or over ~30 to 50 um) pay
+3 times or more on met1 and higher on met2 outside one or two row heights of their source and target pins, pushing long
+runs to met3 and above while leaving short 1 to 2 gcell hops able to use free met1 in gcells that are not hard-pin
+crowded (the A* bound stays valid with a minimum cost of 1). (2) The global router keeps met1's residual crossing
+capacity on Sky130, deducting <code>CORE</code> standard-cell metal (<code>legroute_grid.cpp</code>), pin stubs and wide
+<code>M1_LI</code> / <code>M1M2</code> via-pad blockage in addition to the power rails it already subtracts.</li>
+<li><strong>Kept if.</strong> Wire over box below 1.18 (from 1.35); long-net met1 wire (&gt; 2 gcells) under 5%, with
+overall met1 share set per design from what met3 and met5 can hold below ~70% use; unrouted no worse.</li>
+</ul>
+
+<h3 id="s03">0.3 Reserve a way up to met2, not only the met1 pad</h3>
+<ul>
+<li><strong>Problem.</strong> On Sky130 a reserved pin holds its met1 landing pad only. A met2 wire may pass over the
+pad and close every via from met1 to met2. Minimax <code>_4087_/A2</code>: the search reached 8 met1 states and no met2
+state; OpenROAD connects the same pin with a 0.125 um met1 jog to a via.</li>
+<li><strong>In the code: confirmed</strong> (<code>esc_pad_only = L[0].bump &gt; 0</code>).</li>
+<li><strong>Measured before.</strong> Minimax is sealed right at the met1-to-met2 ceiling, which this fix opens directly.
+On sha3, 186 of 210 failing cells already hold a met1 reservation and 120 failing pins still have more than 3 free
+landings: there the corridor beyond the pin is walled off by transit wires on met1 and met2, so 0.2 and 0.3 work
+together.</li>
+<li><strong>Do.</strong> (1) The Minimax pocket as a unit regression: the jog and its via must pass the enclosure and
+cut rules. (2) For one-track li1 input pins, <code>reserve_cell</code> and <code>pin_guard</code> hold at least one
+complete li1, met1, met2 exit (straight, or one track to either side).</li>
+<li><strong>Kept if.</strong> Minimax's net routes with no new marker and no cell moved; pocket-, root- and
+source-blocked failures fall on Sky130 sha3, liteeth and Minimax.</li>
+</ul>
+
+<h3 id="s04">0.4 A cell stays in its own gcell</h3>
+<ul>
+<li><strong>Problem.</strong> <code>route.gcell_cell_margin</code> is 1: on a 4 by 2 gcell a cell may be sited anywhere
+in a 3 by 3 block of gcells (12 rows by 6 flops). 40% of the nets end with a pin outside their global-route tree, and
+neighbouring gcells take load the gate never saw.</li>
+<li><strong>Measured before</strong> (2 by 2 gcells): margin 0 took Sky130 sha3 from 137 to 108 unrouted, route only,
+and cost 2 to 4 times the CPU on the complete designs. The fallback below and the taller gcell are new.</li>
+<li><strong>Do.</strong> (1) Test margin 0 with a fallback that widens to 1 only for a cell whose own gcell has no legal
+site (propose 0 as the default once measured). (2) A small <code>joint_access</code> penalty for a site that leaves a
+one-track input pin with fewer than two usable met2 exits (a measured pattern, so the rule on penalties allows it).</li>
+<li><strong>Kept if.</strong> Nets with a pin outside their tree fall from 40% to under 3%; unrouted no worse; CPU on
+the complete designs within 20%.</li>
+</ul>
+
+<h3 id="s05">0.5 Room for hard-pin cells; electrical repair before the global route</h3>
+<ul>
+<li><strong>Problem.</strong> <code>a222oi_1</code>, <code>o221ai_1</code>, <code>o211ai_1</code>, <code>nand4_1</code>
+carry 0.86 to 1.0 connected pins per site and are 4 to 80 times over-represented in the failures. More than 1,100
+drivers on Sky130 sha3 are outside the library's slew and load tables, because sizing may use only 1.5% of the cell
+area (growth 0.05, sizing share 0.3).</li>
+<li><strong>In the code: confirmed.</strong> An electrical cleanup sweep already exists
+(<code>pass.place.repair_electrical</code>, with a 30% <code>place.growth.electrical</code> allowance in
+<code>lhd_kernel_synth.cpp</code>), but it is gated on <code>*wns &gt;= 0</code>, so it never runs on Sky130 liteeth or
+NVDLA a where WNS is negative, and it runs <code>repair_buffers</code> only, not driver sizing.</li>
+<li><strong>Measured before.</strong> Hard cells (three or more one-track inputs) are 2.5% of sha3's cells, and 151 of
+199 failing pins are on cells with one or two hard pins inside crowded gcells, so padding only 3+ hard-pin cells reaches
+about a quarter of the failures. The design-rule repair at placement exists (<code>place.resize.design_rules</code>,
+off): it cut the violations at placement by two thirds, routing detours brought most of them back, and sha3 gained 38 to
+72 unrouted nets. Buffering wide nets before the global route (<code>virtual_buffers.route_fanout</code>) left sha3 with
+810 unrouted against 587. Both were measured before binding and before 0.2.</li>
+<li><strong>Do.</strong> (1) One or two sites of padding on cells with three or more one-track inputs (and test
+pin-density padding on 1 to 2 hard-pin gates inside gcells near <code>hard_pin_limit</code>), in the density count of
+global placement and of the gate, where utilization allows. (2) Allow electrical max-slew / max-load repair
+(<code>resize.pick=cover</code> plus clustered buffer splits on nets of more than 10 to 12 sinks) even when
+<code>wns &lt; 0</code>, before the final global route, so it routes short subtrees. Measured again after 0.2, which
+removes the detours that recreated the violations. The split is done as the plan says: real buffers on sink clusters,
+before the final global route.</li>
+<li><strong>Kept if.</strong> Unrouted falls on Sky130 sha3 and liteeth; routed slew and load violations fall; timing
+no worse.</li>
+</ul>
+
+<h3 id="s06">0.6 IO buses on four edges; clock root buffers near their port</h3>
+<ul>
+<li><strong>Problem.</strong> Sky130 Ternip stops at final legalization: 777 signal pins on the left edge and 392 on
+the right, where HighTide's floorplan uses all four (58, 353, 520, 238). Sky130 liteeth's two clock roots are 2.8 and
+4.3 mm from their ports and fail to route.</li>
+<li><strong>Do.</strong> (1) Spread wide buses over the four edges within the legal track capacity of the IO layers
+after power and macro keep-outs, keeping bit order. (2) PCRS places a root buffer on a legal site near its clock port
+before the long trunk.</li>
+<li><strong>Kept if.</strong> Sky130 Ternip routes; liteeth's clock roots route; the other runs unchanged.</li>
+</ul>
+
+<h3 id="s07">0.7 Recovery gives up early on hopeless nets</h3>
+<ul>
+<li><strong>Problem.</strong> On Sky130 sha3 the recovery spends more than 1,200 s on nets whose cheapest route crosses
+a median of 35 routed nets, trying and rolling back.</li>
+<li><strong>In the code: confirmed.</strong> Calling <code>crossing_victims</code> upfront on every failed net would
+run a chip-wide relaxed A* search even on locally blocked pins; the real 1,200+ s sink is twofold: (1)
+<code>no-path</code> / <code>budget</code> nets with <code>crossing_victims &gt; recover_victims</code> (8) are not
+marked hopeless, so they repeat across passes, and <code>hopeless_repeats</code> is 0 (3 lost nets before transactions);
+(2) once <code>recover_atomic</code> finishes (<code>route.cpp</code>), <code>atomic_pass</code> flips to
+<code>false</code> and the remaining <code>final_passes</code> fall back into the old non-atomic rip-up queue, churning
+wide rip-ups and losing hundreds of nets only for <code>keep_best</code> to discard the whole pass and restore its
+<code>Router</code> copy.</li>
+<li><strong>Do.</strong> On <code>no-path</code> / <code>budget</code> failures, mark a net with more crossed nets than
+<code>recover_victims</code> hopeless across passes; test <code>hopeless_repeats</code> at 6 to 8; skip the
+post-<code>atomic</code> non-atomic rip-up queue when more than 20 nets remain unrouted; cap total recovery search
+expansions at twice pass 0's expansions (a deterministic count, per the budget rule).</li>
+<li><strong>Kept if.</strong> No net lost on any run; recovery expansions (and CPU) at most twice pass 0.</li>
+</ul>
+
+<h3 id="s0c">Then</h3>
+<p>The whole <a href="#scorecard">scorecard</a> on the ten runs, against the 0.0 control and OpenROAD. Sync
+<a href="../../docs/placer.html">the place and route page</a>, remove the leftover debug print in
+<code>route.cpp</code>, push DREAMPlace, bump its pin in <code>MODULE.bazel</code>, commit (when the user says so).</p>
+
+<h2 id="stage1">Stage 1: gate first, critical slice first, elastic route, surgical repair</h2>
+<p>Cells are still not legalized before routing: routed wires decide the sites inside each gcell. What changes: no
+routing before the gate passes, a measured critical slice (tested at clocks only, 5% and 15%) is routed and frozen on
+an empty chip, the rest is routed in one constructive pass in which settled cells may still shift, and what is left is
+repaired locally, in the netlist too. Bounded transactional recovery stays as a temporary last step while 2.5 and 2.6
+are brought up (route-first alone leaves 47 nets on ASAP7 sha3 and 127 on ASAP7 liteeth today); removing it with 0
+open nets on the complete designs is the exit test of stage 1.</p>
+<ol>
+<li>Global placement; sizing and buffering for timing, slew and load, and fanout (0.5); PCRS: reset tree, stage
+balancing, clock tree, hold repair.</li>
+<li><strong>Gate</strong> (2.1, 2.2): a per-layer global route on one grid proves a plan that fits; inflation in 2 to
+4 jumps.</li>
+<li><strong>Wave 1</strong> (2.3): clocks and a measured critical slice (0%, 5% or 15%) are routed, their cells sited,
+all frozen.</li>
+<li><strong>Global route of the rest</strong> (2.4), with the frozen metal and sites subtracted; overfull gcells spill
+cells in three tiers.</li>
+<li><strong>Wave 2</strong> (2.5): one constructive pass on the rest, bound to the corridors and layer bands, settled
+cells elastic.</li>
+<li><strong>Repair</strong> (2.6): one or two passes over the failing gcells: pin swap, patch reroute with cell spill,
+gate split or a local buffer, each netlist edit locally LEC-checked. Bounded transactional recovery runs behind 2.6
+only until 2.5 + 2.6 close the complete designs on their own, then leaves the flow.</li>
+<li><strong>After the route</strong>: timing on the routed RC; sizing in place where the new cell fits the footprint,
+with only the touched nets rerouted; PCRS refinement and hold repair on the real wires.</li>
+</ol>
+<p>Steps 1 and 7 are not changed by this plan; their open work is in <a href="#flow">The rest of the flow</a>.</p>
+
+<h3 id="s21">2.1 A per-layer global router on one grid</h3>
+<ul>
+<li><strong>Per-layer capacity.</strong> Replace the summed horizontal and vertical capacity
+(<code>legroute_plan.cpp</code>) with a capacity per routed layer, and assign layers per Steiner tree with a fast
+dynamic program. On stacks with five or more layers above the escape layer (ASAP7: M3 to M7 above M2), the lowest
+routed layer gets zero crossing capacity. On 4 and 5 layer stacks where upper horizontal tracks alone cannot carry a
+dense design (Sky130 sha3: 781 mm raw met3 + met5 supply for ~790 mm horizontal demand), met1 keeps its discounted
+residual crossing capacity—after rails, <code>CORE</code> cell metal, local nets, pin stubs and wide via pads are
+subtracted, and throttled in hard-pin-dense gcells. In the DP, long horizontal trunks take met3 and met5 first, and
+short 1 to 2 gcell hops spill onto residual met1 where met3 is full. A layer change costs about 1.5 track pitches; wide
+pads on met4 and met5 block the next track.</li>
+<li><strong>Layer bands in the hints.</strong> Each tree edge in <code>gcell_hints.hpp</code> carries its assigned band
+(intra-gcell / short-hop met1–met2, or trunk met3 and above). The detailed router follows it.</li>
+<li><strong>Gcell size as an experiment.</strong> 4 by 2 stays the default. Try 6 by 3 and 6 by 4 only together with a
+guard inside the gcell: the worst of its four quadrants counts beside its mean (density, hard pins), and cells bunched
+in one corner of a half-empty gcell are spread. Measured before without a guard: 4 by 4 hid clumps and Sky130 sha3 went
+from 207 to 294 unrouted.</li>
+</ul>
+
+<h3 id="s22">2.2 Gate: inflation in jumps, and early detection of a cut that cannot fit</h3>
+<ul>
+<li><strong>Today.</strong> 18 steps of 5% of the movable area, because larger steps oscillated; on Sky130 sha3 the loop
+ends at about 2,000 overflow tracks after three rounds without progress.</li>
+<li><strong>Direct estimate.</strong> After one global route each gcell has a worst ratio: edge demand over capacity,
+hard pins, pin densities and cell density over their limits. The inflation of its cells is that ratio to a power,
+clamped. The 10% most critical cells keep their size unless they are the cause.</li>
+<li><strong>Bracket, do not creep.</strong> Apply the full map in one placement resume. If it overshoots (oscillation,
+timing), halve; if it under-clears, go to 1.5. Converge in 2 or 3 resumes.</li>
+<li><strong>Cut check.</strong> Compare free placeable area with the inflation asked for, and the track supply across
+macro channels and die bisections with the nets that cross. When the overflow is global or bound by a cut, stop
+inflating at once: first spend positive slack on shorter wire (resynthesis of wide cones), then one area restart sized
+from the excess demand. This replaces the open choice of how many area steps to take.</li>
+<li><strong>Kept if.</strong> The gate passes or reports the cut, in at most 4 resumes; placement time lower than
+today; final overflow zero where it passes.</li>
+</ul>
+
+<h3 id="s23">2.3 Wave 1: clocks and a measured critical slice, then freeze</h3>
+<ul>
+<li><strong>Who.</strong> All PCRS clock nets, with flops and clock buffers snapped and fixed as the clock stage does
+today, plus a parameterized worst-slack signal slice (<code>route.crit_slice_frac</code>, swept at <code>0</code> for
+clocks only, <code>0.05</code> and <code>0.15</code>: routing hard nets first and the clock stage alone both hurt
+Sky130 earlier, and pre-route slack estimates on Sky130 can differ from routed RC).</li>
+<li><strong>How.</strong> Bound to the passing corridors and layer bands of 2.1 / 2.2 on the nearly empty grid, their
+combinational cells take the best aligned site in their gcell (margin 0). It follows the same span rule as 0.2 and 2.1:
+branches of three gcells or more promote to met3 and above, while short 1 to 2 gcell hops may use free met1 / met2 so
+scarce met3 tracks on sha3 are not exhausted early. The room reserved for cells still to come, the pin guard and the
+hard-pin checks stay active, so a critical cell cannot take all the exits of a dense gcell.</li>
+<li><strong>Freeze.</strong> Sited cells become fixed, their wires fixed obstacles, their nets leave the global
+router's list.</li>
+<li><strong>Measured before.</strong> The clock stage alone (opt-in today) ran on all six; Sky130 liteeth went from 47
+to 81 unrouted and NVDLA a from 0 to 1. Those causes (0.6 root buffers, pockets on combinational cells) are stage 0
+work.</li>
+</ul>
+
+<h3 id="s24">2.4 Global route of the rest, with spill in three tiers</h3>
+<ul>
+<li>One per-layer global route of the remaining nets with the exact wave-1 sites and wire segments subtracted.</li>
+<li><strong>Tier A, milliseconds.</strong> A gcell over a limit moves its floating, non-critical cells (hard-pin cells
+with slack first) to under-full neighbours in its ring, by a small min-cost flow or greedily; only the moved cells'
+trees are routed again.</li>
+<li><strong>Tier B, seconds.</strong> If a cell would move more than 1.5 to 2 gcells, or several full gcells cluster: a
+short global-placement resume with the wave-1 cells fixed and a direct inflation jump on the region.</li>
+<li><strong>Tier C, rare.</strong> If the frozen critical path itself chokes a channel: unfreeze the wave-1 cells and
+nets in that channel (or across the region if global) and re-inflate in one jump, then re-run wave 1.</li>
+</ul>
+
+<h3 id="s25">2.5 Wave 2: elastic route and legalize</h3>
+<ul>
+<li>One constructive pass (at most one cheap retry without rip-up for cut spacing), bound to the corridors and layer
+bands of 2.4, margin 0. Target for this pass: 15 to 35 s. While 2.5 and 2.6 are brought up, bounded transactional
+recovery (capped by 0.7's deterministic expansion limit) stays behind them so the complete designs (where route-first
+alone leaves 47 nets on ASAP7 sha3 and 127 on ASAP7 liteeth today) never lose a net; dropping transactional recovery is
+the stage-1 exit test once 2.6 closes them on its own.</li>
+<li><strong>Settled cells stay elastic</strong> inside their gcell when a later net reaches them, by three moves:
+slide along the row (or one row) by lengthening or trimming the end segment of its routed pin wires; add a one-bend
+stub from the wire end to the shifted pin; rip and reconnect only that cell's own non-critical connections inside its
+corridor. Never a foreign net.</li>
+<li><strong>When to move.</strong> A cost J per site: for the cell's routed nets and the new one, wire length weighted
+by layer plus vias, plus a penalty for each hard pin of the cell and its row neighbours left without a met2 exit.
+If the new net already routes at the current site, move only when J falls by more than a threshold and no net turns
+critical (so a 1D stretch along a shared track wins, while moving a cell with two orthogonal pins adds L-jogs/vias and
+raises J, stopping wasteful moves automatically). If the new net fails there (source-, pocket-blocked, no path), move
+when every net of the cell then connects and every unrouted hard pin around keeps at least one exit.</li>
+<li><strong>Kept if.</strong> With a passing gate, leftovers entering repair / recovery fall against today's route-first
+(ASAP7 sha3 &lt; 47, liteeth &lt; 127, Sky130 lower too), no complete design loses a net, and pass-0 CPU stays within
+the target.</li>
+</ul>
+
+<h3 id="s26">2.6 Surgical repair in memory, of the region and of the netlist</h3>
+<ul>
+<li>One or two passes over the failing gcells of <code>gcell_fail.tsv</code> (expected: under 2 to 4% of the gcells,
+under 5% of the die).</li>
+<li><strong>Pin swap first</strong> (no move, no extra metal): groups of equivalent inputs per master from the Liberty
+functions. When the failing pin and an equivalent pin on the same cell can exchange nets so that both connect, swap
+them in the floorplan, the in-memory <code>placed.graph</code> (and <code>net.graphs</code>) and the parasitics.
+Measured before: 635 pairs on Sky130; swap alone routes 10 of 210 on sha3 and 2 of 45 on liteeth.</li>
+<li><strong>Patch.</strong> The failed gcell and its eight neighbours: release only the non-critical nets that touch
+it; widen the failed cell's footprint by one or two sites; spill one or two cells to the least loaded neighbour; cut
+the capacity of an edge where wave 2 found no path or ran out of budget; reroute the affected global trees; run the
+wave-2 router on the patch alone.</li>
+<li><strong>Netlist edits for gcells that still starve.</strong> Split a 5 or 6 pin AOI / OAI cell into two smaller
+library gates, the new one placed in an under-full neighbour; or put one buffer near the sink cluster of a failing net
+of 10 pins or more and route the two subnets.</li>
+<li><strong>Local equivalence check.</strong> Every netlist edit (pin swap, gate split, buffer insertion) is checked by
+local combinational-cone LEC before it is committed to <code>placed.graph</code>.</li>
+<li><strong>Verify the patch</strong> against all the metal that stayed (the whole-design verify after a subset route
+exists since 11-30).</li>
+<li><strong>Exit test of stage 1:</strong> with 2.5 and 2.6 active, switching transactional recovery off leaves 0 open
+nets on every complete design and wins on the ranking across the ten runs; transactional recovery then leaves the
+<code>lhd synth</code> flow (staying available in standalone <code>lhd route</code>). The window SAT and the non-atomic
+rip-up queue stay out throughout.</li>
+</ul>
+
+<h3 id="s1c">Then</h3>
+<p>Build order: 2.1 with 2.2; 2.3 with 2.4; 2.5; 2.6. Each is compared with the stage 0 commit and with OpenROAD on
+the scorecard. Kept and committed if it wins on the ranking.</p>
+
+<h2 id="stage2">Stage 2, backup only: track assignment at gcell borders, gcells routed in parallel</h2>
+<p>Built only if stage 1 does not reach 0 open nets, clean DRC, competitive frequency and a short run on Sky130 sha3,
+liteeth and Minimax.</p>
+<ul>
+<li><strong>Panel track assignment.</strong> Sweep the rows and columns of gcells (met2 to met5, plus residual met1 for
+short 1 to 2 gcell hops where met3 is full) and give every crossing Steiner segment a track interval by one-dimensional
+interval packing. Where a trunk crosses a gcell border it gets a fixed terminal: layer, track, position.</li>
+<li><strong>Gcells in parallel.</strong> Colour the gcells in a 2 by 2 pattern so gcells of one colour share no border.
+Each gcell is solved alone on its worker: its 10 to 25 floating cells settle under the trunk tracks already assigned
+and connect by short escapes inside the gcell.</li>
+<li><strong>Measured before.</strong> A crude per-gcell router with fixed, evenly spaced exits failed in 91 to 97% of
+the gcells; with assigned tracks the exits are no longer arbitrary, which is the difference to test.</li>
+</ul>
+
+<h2 id="scorecard">Scorecard</h2>
+<p>Tracked for the 0.0 control, the stage 0 commit, stage 1 and OpenROAD. Overall met1 share is reported per design
+against what met3 + met5 can hold below ~70% use (sha3 needs residual met1 for short hops; the hard target is long-net
+met1, over 2 gcells, below 5%). Empty cells have no target yet.</p>
+<table>
+<thead><tr><th>Run</th><th>Unrouted</th><th>DRC markers</th><th>Wire / box</th><th>Long-net met1</th><th>Setup, MHz</th><th>Hold</th><th>Pass-0 CPU</th><th>Repair CPU</th></tr></thead>
+<tbody>
+<tr><td>Sky130HD sha3</td><td>0 (130 to 635)</td><td></td><td>&lt; 1.18</td><td>&lt; 5%</td><td>&ge; OpenROAD</td><td>&ge; 0</td><td>&lt; 40 s</td><td>&lt; 15 s</td></tr>
+<tr><td>Sky130HD liteeth</td><td>0 (40 to 144)</td><td></td><td>&lt; 1.18</td><td>&lt; 5%</td><td>&ge; OpenROAD</td><td>&ge; 0</td><td>&lt; 30 s</td><td>&lt; 10 s</td></tr>
+<tr><td>Sky130HD NVDLA a</td><td>0</td><td></td><td>&lt; 1.18</td><td>&lt; 5%</td><td>&ge; OpenROAD</td><td>&ge; 0</td><td>&lt; 45 s</td><td>&lt; 10 s</td></tr>
+<tr><td>Sky130HD Ternip</td><td>0 (IO failure)</td><td>&le; 2</td><td></td><td></td><td>about 130 MHz</td><td>&ge; 0</td><td>&lt; 20 s</td><td>&lt; 5 s</td></tr>
+<tr><td>Sky130HD Minimax</td><td>0 (1 to 213)</td><td>0</td><td></td><td></td><td>about 122 MHz</td><td>&ge; 0</td><td>&lt; 25 s</td><td>&lt; 10 s</td></tr>
+<tr><td>ASAP7 sha3</td><td>0</td><td></td><td></td><td></td><td>&ge; 1,850 MHz</td><td>&ge; 0</td><td>&le; 50 s</td><td>0</td></tr>
+<tr><td>ASAP7 liteeth</td><td>0</td><td></td><td></td><td></td><td>&ge; 830 MHz</td><td>&ge; 0</td><td>&le; 55 s</td><td>0</td></tr>
+<tr><td>ASAP7 NVDLA a</td><td>0</td><td></td><td></td><td></td><td>&ge; 860 MHz</td><td>&ge; 0</td><td>&le; 120 s</td><td>0</td></tr>
+<tr><td>ASAP7 Ternip, Minimax</td><td>0</td><td>&lt; 30</td><td></td><td></td><td>&ge; OpenROAD</td><td>&ge; 0</td><td>&le; 35 s</td><td>0</td></tr>
 </tbody>
 </table>
 
-<h2 id="stages">Stages</h2>
-<ol>
-<li><strong>The router as a stage, in memory.</strong>
-  <ul>
-  <li>An entry point that takes the floorplan and technology the placer already holds, and returns the routed
-  floorplan and its statistics. Today the router is file based.</li>
-  <li>It is a session, not one call: route a set of nets, release nets, report what it measured per net (length,
-  layers, vias), finish. The clock loop of rule 8 needs exactly this, and the resident router of
-  <code>lhd route chunk</code> already has release and retry.</li>
-  <li>A <code>synth.route</code> option in the driver, with the placement and clock rules. It starts from whatever
-  positions placement has at that point, so it can be measured against the two-command flow before anything else
-  changes.</li>
-  <li>Done when: the same placement routes to the same result through the stage and through the command, on the
-  router tests and on two HighTide designs.</li>
-  </ul></li>
-<li><strong>Optimization on wished positions.</strong>
-  <ul>
-  <li>Audit first: every place where sizing, buffering, wirelength, cone and color resynthesis assume a legal
-  placement (the legal local move of each edit, the legality checks, the trials that place and then time).</li>
-  <li>Remove native legalization after final global placement. An edit gets a wished position, such as the mean of
-  what it connects to. Density is absorbed by global placement; the repair loop already re-places after each round.</li>
-  <li>One step at a time, each compared on HighTide against today's flow: final timing, cells, and routed result.</li>
-  <li>Done when: no step legalizes, and the routed results are no worse than with native legalization on the
-  designs that route today.</li>
-  </ul></li>
-<li><strong>Placement-only path.</strong> Terminal legalization becomes the step that writes a placed DEF and runs
-only then. A run that asks for no DEF reports timing on wished positions and no legality.</li>
-<li><strong>The clock loop.</strong> Build the tree, route the clock nets quickly, feed the routed lengths and RC
-back into the tree, route again. The measured limits of the current tree are in
-<a href="2p-pcrs-review.html">2p-pcrs-review</a>.</li>
-<li><strong>Defaults and the page.</strong> Switch the defaults once stages 1 to 3 hold on the HighTide ASAP7 and
-Sky130HD designs, and rewrite stage 5 of the place and route page as part of one flow.</li>
-</ol>
-
-<h2 id="open">Open</h2>
+<h2 id="flow">The rest of the flow</h2>
+<p>Parts of the flow this plan does not change, and that are still needed. Each keeps its open work; the scorecard
+measures them too (frequency, hold).</p>
+<h3 id="f-size">Sizing and buffering</h3>
 <ul>
-<li>How an imported frame is recognized as post-CTS, so that the native tree is not built for it.</li>
-<li>Legroute's role once the router is in the same run: it stays the routability estimate that feeds back into
-global placement, but its rounds and the router's first pass measure related things.</li>
-<li>How far the router may move a cell by default, and which <code>route.*</code> options expose it (the nearest
-site rule, spreading out of dense tiles, room around pin-dense cells, the displacement caps).</li>
-<li>What the final timing is measured on after routing: the router's positions with the placement wire estimate,
-until LiveHD has its own extraction.</li>
+<li><strong>Before the route.</strong> Timing repair picks the smallest cell that covers the deficit
+(<code>resize.pick=cover</code>, on). Sizing is refused by the growth budget on 800 to 1,700 drivers per Sky130 design
+(5% of the cell area, 30% of it for sizing); a larger budget alone lost nets. The repair of max slew and max load
+(<code>place.resize.design_rules</code>, off) is fix 0.5.</li>
+<li><strong>After the route</strong> (<code>synth.route.post_size</code>): drivers over the slew or load limit, or
+near the worst setup slack, get a larger cell of the same function that fits in place; only their nets are rerouted;
+the whole design is verified; a resize whose nets do not reroute clean goes back. Measured: no net lost on six runs,
+DRC equal or one better, Sky130 NVDLA a &minus;1.13 to &minus;0.98 ns, the others unchanged; on Sky130 sha3 and liteeth
+no round survives, because restored wires collide with the new wires of kept cells. Open: the repair step that rips
+those new wires was stopped in <code>frq19p</code> / <code>frq19c</code> before Sky130 finished and remains unmeasured;
+downsizing for power; the default goes back to <code>false</code> in 0.0 (the last user-approved value) until measured
+and approved. It uses the same patch reroute and verify as 2.6.</li>
+<li><strong>Output ports</strong> get a default load (<code>synth.io_load</code> auto) that the SDC does not set: the
+flow timer and OpenSTA differ by it.</li>
 </ul>
+<h3 id="f-pcrs">PCRS</h3>
+<ul>
+<li><strong>Clock tree.</strong> On: source buffers by delay, the enable latch with its gate, tree nets kept in
+placement. Open: 2.2 to 2.7 ns of padding left on the flops of Sky130 NVDLA a (a pad bound takes setup from &minus;2.39
+to &minus;1.24 ns and DRC from 17 to 44); scoring a tree with half-cycle endpoints (<code>pcrs.score_half_cycle</code>,
+off: Sky130 NVDLA a setup &minus;0.81 to &minus;0.39 ns, DRC 22 to 51); ICG latency 76 to 152 ps from OpenSTA's; root
+buffers near their port (fix 0.6).</li>
+<li><strong>Clock stage.</strong> Flops, clock gates and clock buffers snapped and fixed, the clock routed first and
+fixed (<code>synth.route.clock_stage</code>, opt-in). It becomes part of wave 1 (2.3).</li>
+<li><strong>Hold repair.</strong> Nothing is repaired today (<code>pcrs.hold_area_um2</code> 0; hold is &minus;0.15 to
+&minus;4.3 ns). In PCRS once the clock is built: skew first, then delay buffers in front of the failing pins where the
+path has setup slack, within an area budget, before the final global route; again after the route on the real
+wires.</li>
+<li><strong>Stage balancing</strong>, before the flops are fixed: useful skew as an arrival window per leaf group
+(built, off: it needs a fast-timer hold that agrees with OpenSTA, and a solve over flop pairs); retiming of one or two
+cells across an unbalanced flop; flop replication. A netlist change is followed by a short placement resume and the
+gate.</li>
+<li><strong>Refinement after the route.</strong> With timing on the routed RC, PCRS may adjust clock arrivals, resize
+or move clock buffers, move a flop and the cells next to it; only the touched nets are rerouted. One iteration.</li>
+<li><strong>Reset.</strong> Recognized and pipelined; a reset on the worst path is a bug. Open: the build with the
+reset fix took Sky130 liteeth from 47 to 182 unrouted in one comparison.</li>
+</ul>
+<h3 id="f-other">Other</h3>
+<ul>
+<li><strong>Router DRC depends on net order</strong>: met1 spacing on rebuffered nets of 34 to 65 loads that route
+later. They must route clean wherever they are in the order.</li>
+<li><strong>Overlap before legalization</strong> is 12 to 21% of deep row overlaps and should be very small (user,
+11-30). Repulsion 1.5 cut it by a third and cost 40 to 55 nets; sizing and buffers recreate it after global placement.
+The spreader inside a gcell (2.1) and the hard-cell padding (0.5) act on it.</li>
+<li><strong>ASAP7 liteeth's placement</strong>: IO nets 18.4 mm against OpenROAD's 2.5 mm, logic boxes 171 against 110
+mm.</li>
+</ul>
+
+<h2 id="closed">Closed</h2>
+<p>Built by the 11-29 roadmap and in the tree (uncommitted). Numbers and the options that were tried and dropped are in
+<code>pnr_dump.md</code>.</p>
+<ul>
+<li><strong>Gcell hints bound into route-first</strong> (<code>synth.route.gcell_bind</code>, on): grid, gcell per
+cell, gcells and tree per net. Same binary, off and on: Sky130 sha3 337 and 196 unrouted, liteeth 55 and 40. Every net
+must be bound; the search window is the guide path, not the pin box.</li>
+<li><strong>One Steiner tree for both routers</strong>, on real pin positions; 92% of the multi-pin routes on ASAP7
+sha3 use it.</li>
+<li><strong>Global router.</strong> A step costs its length (trees up to 7.8% shorter); a logistic edge cost (13% less
+overflow on Sky130 sha3); pin-aware capacity (<code>legroute.pin_charge</code> 1); maze nets counted apart from
+pattern nets (they end unrouted 9 to 26 times as often); a hard-pin limit per gcell (22 at 4 by 2); cell-density and
+internal / external pin limits per gcell; gcell 4 rows by 2 flops; one gcell per cell.</li>
+<li><strong>The gate loop</strong>: tile inflation by default, small steps, the critical tenth protected. 2.2 replaces
+its stepping.</li>
+<li><strong>IO pins</strong> avoid edge stretches a macro shadows (<code>io.macro_detour</code>): Sky130 liteeth 109 to
+44 unrouted.</li>
+<li><strong>Steiner routing in the detailed router</strong>, edge by edge from the driver.</li>
+<li><strong>Recovery as transactions</strong> (<code>route.atomic</code>): no pass loses a net; Sky130 sha3 173 to 130.
+Kept behind 2.5 and 2.6 during stage 1 bring-up; removing it once 2.6 closes the complete designs alone is the stage-1
+exit test.</li>
+<li><strong>Reset</strong> recognized and pipelined (ASAP7 liteeth &minus;667 to &minus;194 ps); clock-gate enables no
+longer frozen (Sky130 liteeth 61 to 96 MHz); clock tree source buffers, enable arms and tree nets kept in placement
+(Sky130 sha3 setup &minus;5.15 to +0.98 ns); the flow timer reads routed wires on every net; sizing picks the smallest
+cell that covers (<code>resize.pick=cover</code>).</li>
+<li><strong>Clock stage</strong> (<code>synth.route.clock_stage</code>, opt-in) runs on all six; it becomes wave 1.</li>
+<li><strong>What predicts a failure.</strong> Hard pins per gcell and the maze flag per net. No per-gcell formula,
+direction count or crude local router does better.</li>
+<li><strong>Stage 0 (11-30), built and in the tree, uncommitted.</strong> Harness (<code>s0_run.sh</code>, <code>s0_metrics.py</code>,
+<code>s0_table.py</code>, <code>pnr.py --dry-run</code>); router wide-pad spacing fix and the Sky130HD route policy; the
+five-layer cost rule and <code>upper_wide_pads</code> on with via factor 2.5; electrical repair on every WNS with sizing; clock root buffer
+at 500 um; <code>access_ripped</code> (li1 landings for the ripped neighbours); the recovery cap after the retry pass at 2 times and the stop
+of the plain pass after the transactions at 40 nets (CPU tail &minus;17 to &minus;62% in expansions, unrouted unchanged); options built and left off with their measurements in the progress table (span pricing, cell metal charge, m2-exit
+reservation, margin fallback, joint access, hard-pin padding, fanout split, bus order, expansion cap, post-atomic stop, hopeless
+marking, sync of the route stack); two test fixes and one restart path for a core that does not fit; the debug print removed; and a
+bug of the atomic recovery found by <code>tools/routefirst/rf_route_test</code>: the repair budget was skipped for every repair pass while
+<code>route.atomic</code> was on (the default), including the retry pass, so retries were unbudgeted in every run since the atomic feature; the retry pass is held
+to the budget again (same binary, ten runs, with and without: identical unrouted, DRC and frequency). The test passes.</li>
+<li><strong>Papers</strong> (verdicts of 11-29): capacity reduction where pins are (ASP-DAC 2024) and local usage (DAC
+2025) went into the pin charge; via demand and layer assignment go into 2.1; CRP's bounded cell moves into 2.4 tier A;
+track-assignment feedback (DAC 2024) into stage 2; arrival windows (TCAD 2019) and in-place swaps (TVLSI 2024) stay
+with the PCRS items.</li>
+</ul>
+
 </main>
 <footer>LiveHD TODO</footer>
 </body>

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 
 #include "gtest/gtest.h"
@@ -151,6 +152,61 @@ TEST(PinAdjust, WholeBusReversalAndCornerMovement) {
   EXPECT_LT(stats.after, stats.before);
   EXPECT_GE(stats.reversals, 1);
   f.check();
+}
+
+TEST(PinAdjust, DetourAroundTheMacroBetweenPinAndLogic) {
+  // A macro 5..40 x 20..80 stands next to the left edge of a 100x100 die.
+  Pin_blockers         blockers{{{5, 20, 40, 80, 1, 1}}};
+  const physical::Rect die{0, 0, 100, 100};
+  EXPECT_DOUBLE_EQ(pin_detour(blockers, die, 0, 50, 70, 45, 80, 55), 60);   // around either end and back
+  EXPECT_DOUBLE_EQ(pin_detour(blockers, die, 0, 70, 70, 45, 80, 55), 20);   // the nearer end
+  EXPECT_DOUBLE_EQ(pin_detour(blockers, die, 0, 90, 70, 45, 80, 55), 0);    // outside the shadow
+  EXPECT_DOUBLE_EQ(pin_detour(blockers, die, 0, 50, 70, 85, 80, 95), 0);    // the L along the edge passes the macro
+  EXPECT_DOUBLE_EQ(pin_detour(blockers, die, 0, 50, 2, 45, 3, 55), 0);      // logic between the edge and the macro
+  EXPECT_DOUBLE_EQ(pin_detour(blockers, die, 50, 100, 20, 45, 30, 55), 0);  // the top edge: the box ends before the macro
+  EXPECT_DOUBLE_EQ(pin_detour(blockers, die, 20, 100, 20, 5, 20, 10), 30);  // a top pin crossing the macro vertically
+  blockers.boxes[0].across_h = .5;                                          // a macro that leaves half the horizontal tracks open
+  EXPECT_DOUBLE_EQ(pin_detour(blockers, die, 0, 50, 70, 45, 80, 55), 30);
+  EXPECT_DOUBLE_EQ(pin_detour({}, die, 0, 50, 70, 45, 80, 55), 0);
+}
+
+TEST(PinAdjust, PinLeavesTheEdgeStretchAMacroShadows) {
+  // Nodes: one cell at (45, 50), a fixed hard macro 5..40 x 20..80, one IO pin seeded on the left edge.
+  const auto place = [](std::optional<std::pair<double, double>> capacity) {
+    dp::Design          d;
+    physical::Floorplan fp;
+    fp.die                    = {0, 0, 100, 100};
+    d.layout                  = {0, 0, 100, 100, 1, 1};
+    d.num_movable             = 1;
+    d.node_x                  = {45, 5, 0};
+    d.node_y                  = {50, 20, 50};
+    d.node_size_x             = {1, 35, 0};
+    d.node_size_y             = {1, 60, 0};
+    d.node_macro              = {0, 1, 0};
+    d.node_blocked_capacity_h = {0, 1, 0};
+    d.node_blocked_capacity_v = {0, 1, 0};
+    d.pin2node                = {0, 2};
+    d.pin_offset_x = d.pin_offset_y = {0, 0};
+    d.flat_net2pin                  = {0, 1};
+    d.flat_net2pin_start            = {0, 2};
+    d.net_mask                      = {1};
+    d.net_weights                   = {1};
+    d.build_maps();
+    physical::Terminal t;
+    t.name   = "in";
+    t.status = physical::Status::PLACED;
+    t.x      = 0;
+    t.y      = 50;
+    fp.terminals.push_back(t);
+    adjust_fp_pins(d, fp, {"in"}, {0}, 5, .5, 0, true, capacity);
+    return std::pair{fp.terminals[0].x, fp.terminals[0].y};
+  };
+  const auto blind = place(std::nullopt);
+  EXPECT_EQ(blind.first, 0);  // nearest edge by HPWL alone, behind the macro
+  EXPECT_GT(blind.second, 20);
+  EXPECT_LT(blind.second, 80);
+  const auto aware = place(std::pair{1., 1.});
+  EXPECT_FALSE(aware.first == 0 && aware.second > 20 && aware.second < 80);
 }
 
 TEST(PinAdjust, RejectsInvalidMetadataAndLeavesFixedInteriorPins) {

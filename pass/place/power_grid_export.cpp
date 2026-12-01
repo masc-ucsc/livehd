@@ -312,9 +312,14 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
           if (found == cache.end()) {
             try {
               found = cache.emplace(key, make_pg_via(tech, out.dbu, req)).first;
-            } catch (const Pg_via_no_fit&) {
+            } catch (const Pg_via_no_fit& e) {
               if (!tolerant) {
                 throw;
+              }
+              if (std::getenv("LHD_PG_DEBUG")) {
+                std::fprintf(stderr, "pg no fit %s-%s lower %lld x %lld upper %lld x %lld fixed %d: %s\n", req.lower.c_str(), req.upper.c_str(),
+                             (long long)req.lower_size[0], (long long)req.lower_size[1], (long long)req.upper_size[0], (long long)req.upper_size[1],
+                             int(req.lower_fixed), e.what());
               }
               no_fit.insert(key);
               break;
@@ -394,7 +399,15 @@ static ph::Floorplan make_grid(const ph::Technology& tech, const ph::Floorplan& 
       }
       const auto [it, added] = roots.emplace(plan.metal[i].net, connected.find(i));
       if (!added && it->second != connected.find(i)) {
-        throw std::invalid_argument("disconnected power-grid metal");
+        const auto& m = plan.metal[i];
+        throw std::invalid_argument(std::format("disconnected power-grid metal: {} {}{} ({:.0f} {:.0f}) ({:.0f} {:.0f})",
+                                                m.net,
+                                                m.layer,
+                                                m.followpin ? " rail" : "",
+                                                m.rect.xl,
+                                                m.rect.yl,
+                                                m.rect.xh,
+                                                m.rect.yh));
       }
     }
     if (roots.size() != 2) {

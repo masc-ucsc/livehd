@@ -242,7 +242,8 @@ TEST_F(ClockGateMerge, BalancesThroughABufferAndADiscreteGate) {
 
   auto run = build(std::move(fp), 10, 0);
   ASSERT_EQ(run.report["discrete_clock_gates"].Size(), 1u);
-  opts.clock_balance = true;
+  opts.clock_balance                   = true;
+  opts.clock_pad_limit_ps              = -1;  // the balancing mechanism itself: pad each early arm up to the latest one
   opts.clock_arrival_targets["r0:CLK"] = {1000, 0};
   build_clock_handoff(run.placed, opts, {}, "create_clock -period 10 [get_ports io_aclk]", nullptr);
   rapidjson::Document report;

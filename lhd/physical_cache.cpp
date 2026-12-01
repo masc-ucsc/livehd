@@ -40,6 +40,7 @@ std::string physical_file_digest(const fs::path& path) {
 namespace {
 using Inventory = std::map<std::string, std::string>;
 constexpr std::array kPlaceArtifacts{"out.def",
+                                     "route_timing.tsv",
                                      "metadata.json",
                                      "macro/metadata.json",
                                      "qor.json",
@@ -123,7 +124,7 @@ Physical_cache::Physical_cache(fs::path directory, fs::path compiled, std::strin
     , descriptor_(std::move(descriptor))
     , dependencies_(std::move(dependencies)) {}
 
-bool Physical_cache::restore(const fs::path& net, const fs::path& place) {
+bool Physical_cache::restore(const fs::path& net, const fs::path& place, const fs::path& route) {
   reason_ = "no completed generation";
   try {
     std::ifstream input(directory_ / "manifest.json");
@@ -151,7 +152,8 @@ bool Physical_cache::restore(const fs::path& net, const fs::path& place) {
     reason_              = "damaged physical generation";
     const auto artifacts = directory_ / "artifacts";
     if (!matches(manifest["artifacts"], inventory(artifacts)) || !fs::is_regular_file(artifacts / "net/library.txt")
-        || !fs::is_regular_file(artifacts / "place/out.def") || !fs::is_regular_file(artifacts / "place/qor.json")) {
+        || !fs::is_regular_file(artifacts / "place/out.def") || !fs::is_regular_file(artifacts / "place/qor.json")
+        || (!route.empty() && !fs::is_regular_file(artifacts / "route/routed.def"))) {
       return false;
     }
     // Validate the complete generation before replacing any destination file.
@@ -165,6 +167,14 @@ bool Physical_cache::restore(const fs::path& net, const fs::path& place) {
     fs::remove_all(net);
     copy_tree(artifacts / "net", net);
     copy_tree(artifacts / "place", place);
+    if (!route.empty()) {
+      for (const auto* optional : {"worst_path.txt", "worst_path_timing.tsv", "rc_fallback.tsv"}) {
+        if (!fs::exists(artifacts / "route" / optional)) {
+          fs::remove(route / optional);
+        }
+      }
+      copy_tree(artifacts / "route", route);
+    }
     reason_ = "completed repaired state restored";
     return true;
   } catch (const std::exception& error) {
@@ -212,7 +222,7 @@ fs::path Physical_cache::placement_hint(fs::path* clock_report) const {
   }
 }
 
-void Physical_cache::publish(const fs::path& net, const fs::path& place) {
+void Physical_cache::publish(const fs::path& net, const fs::path& place, const fs::path& route) {
   if (directory_.has_parent_path()) {
     fs::create_directories(directory_.parent_path());
   }
@@ -230,6 +240,17 @@ void Physical_cache::publish(const fs::path& net, const fs::path& place) {
   const auto& pending = staging.path;
   fs::create_directories(pending / "artifacts/place");
   copy_tree(net, pending / "artifacts/net");
+  if (!route.empty()) {
+    fs::create_directories(pending / "artifacts/route");
+    for (const auto* file :
+         {"routed.def", "feedback.tsv", "findings.tsv", "stats.json", "worst_path.txt", "worst_path_timing.tsv", "rc_fallback.tsv"}) {
+      const std::string_view name(file);
+      if ((name == "worst_path.txt" || name == "worst_path_timing.tsv" || name == "rc_fallback.tsv") && !fs::is_regular_file(route / file)) {
+        continue;
+      }
+      fs::copy_file(route / file, pending / "artifacts/route" / file);
+    }
+  }
   for (const auto* name : kPlaceArtifacts) {
     if (fs::is_regular_file(place / name)) {
       fs::create_directories((pending / "artifacts/place" / name).parent_path());
