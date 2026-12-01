@@ -97,14 +97,17 @@ reject_proven() {  # $1=label $2=line
   fi
 }
 VQ="--set formal.lec.valid_qualified=true"
+NOVQ="--set formal.lec.valid_qualified=false"
 
 # ---- 1. absent-token payload only ---------------------------------------------
 expect "absent-token payload: PROVEN-full with valid_qualified" "$(run impl $VQ)" \
   " PROVEN-full " "valid-qualified state: 4 fluid-flop payload cut"
 expect "absent-token payload: PROVEN-full with valid_qualified under ind" "$(run impl $VQ --set formal.engine=ind)" \
   " PROVEN-full "
-expect "absent-token payload: only bounded without the option" "$(run impl)" " PROVEN-bounded\([0-9]+\) "
-reject_proven "absent-token payload: ind without the option" "$(run impl --set formal.engine=ind)"
+expect "absent-token payload: only bounded without the option" "$(run impl $NOVQ)" " PROVEN-bounded\([0-9]+\) "
+reject_proven "absent-token payload: ind without the option" "$(run impl $NOVQ --set formal.engine=ind)"
+expect "absent-token payload: PROVEN-full by default (valid_qualified on)" "$(run impl)" \
+  " PROVEN-full " "valid-qualified state: 4 fluid-flop payload cut"
 
 # ---- 2. a real bug --------------------------------------------------------------
 expect "datapath bug with valid_qualified" "$(run bug $VQ)" " REFUTED-cex "

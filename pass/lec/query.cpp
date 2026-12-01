@@ -13302,7 +13302,43 @@ Query_result prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options&
         return result;
       }
     }
-    return prove_equal_unchecked(ref, impl, opts, sub_lib);
+    Query_result first = prove_equal_unchecked(ref, impl, opts, sub_lib);
+    // formal.lec.valid_qualified (default on) relates a fluid-flop payload only
+    // under its valid. That relation is weaker than full equality, so it proves
+    // designs whose empty flops hold different garbage, but it loses a proof where
+    // an output reads a payload while invalid and full equality was inductive
+    // (lhd/tests/lhd_fflop_test: Verilog fflop.v vs the Pyrope fluid stages).
+    // When the qualification was applied and the result is not an unbounded proof
+    // (and not a refutation: BMC never qualifies state), re-solve once with full
+    // equality and keep the better verdict, so the option only adds proofs.
+    const bool qualified = opts.valid_qualified && first.detail.find("valid-qualified state:") != std::string::npos;
+    const bool full      = first.verdict == Verdict::Proven && !first.bounded;
+    const bool expired   = opts._deadline != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= opts._deadline;
+    if (qualified && !full && first.verdict != Verdict::Refuted && !first.unsupported && !first.nothing_compared && !expired
+        && !is_sampled(opts.effort)) {
+      Lec_options strict     = opts;
+      strict.valid_qualified = false;
+      Query_result second    = prove_equal_unchecked(ref, impl, strict, sub_lib);
+      const auto   rank      = [](const Query_result& r) {
+        if (r.verdict == Verdict::Refuted) {
+          return 3;
+        }
+        if (r.verdict == Verdict::Proven) {
+          return r.bounded ? 1 : 2;
+        }
+        return 0;
+      };
+      if (rank(second) > rank(first)) {
+        second.detail = "full payload equality (the valid-qualified relation was not inductive): " + second.detail;
+        second.cvc5 += first.cvc5;
+        second.solve_ms += first.solve_ms;
+        return second;
+      }
+      first.detail += "; full payload equality was not better";
+      first.cvc5 += second.cvc5;
+      first.solve_ms += second.solve_ms;
+    }
+    return first;
   } catch (const std::bad_alloc& e) {
     // The encoder or a solver outgrew the memory backstop: TIMEOUT-memory.
     Query_result result;

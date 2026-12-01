@@ -60,7 +60,7 @@ inline void parse_comparison_options(Lec_options& o, const auto& label, const au
   o.profile     = label("profile", "internal");
   str_tools::append_csv_names(o.collapse, label("collapse", ""));
   str_tools::append_csv_names(o.trust, label("trust", ""));
-  o.valid_qualified = boolean(label("valid_qualified", "false"));
+  o.valid_qualified = boolean(label("valid_qualified", "true"));
   o.valid_outputs   = parse_valid_outputs(label("valid_outputs", ""));
 }
 

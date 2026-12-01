@@ -200,7 +200,16 @@ information.
   `ind` and refute under `auto`), `tests/observe_test.cpp`,
   `inou/prp/tests/equiv/obs_{dead,live}_bits*`.
 - **Valid-qualified fluid-flop state** (`formal.lec.valid_qualified`, default
-  false; single-step inductive miter). A fluid flop's payload is don't-care
+  true since 2026-12-01 (owner); `false` restores full payload equality only.
+  The weaker relation can also LOSE a proof (an output that reads a payload while
+  invalid, where full equality was inductive: `lhd/tests/lhd_fflop_test`), so a
+  qualified run that ends below an unbounded proof (and is not refuted) is
+  re-solved once with full equality and the better verdict is kept (detail
+  `full payload equality (the valid-qualified relation was not inductive)`);
+  single-step inductive miter). Fluid flops are recognized by name for now (the
+  `Fflop` cell of a `fflop`/`___fstage_*`/`___fflop_*` instance); recognizing
+  fflop.v-behaviour retry stages structurally (inline flops, latch pairs,
+  negedge) is the next step (todo 3f-fluid). A fluid flop's payload is don't-care
   while its valid is clear (owner ruling 2026-11-30, `fflop.v`), so two
   correct implementations may load different garbage there and full equality
   of the payload cut is not inductive (lhdsuite fpu: Verilog `stage` dins are

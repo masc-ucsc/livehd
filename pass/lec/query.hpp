@@ -525,7 +525,8 @@ struct Lec_options {
   // synthesized netlist legally drops the logic behind an unread port (bedrock's
   // `.out_stages()  // unused`), so comparing it refuted equivalent blocks.
   std::vector<std::string> unobserved_outputs;
-  // Valid-qualified state (formal.lec.valid_qualified, default false). A fluid
+  // Valid-qualified state (formal.lec.valid_qualified; the option defaults to true since 2026-12-01, this
+  // struct default stays false for internal callers that do not read the option). A fluid
   // flop's payload is don't-care while its valid is clear (owner ruling
   // 2026-11-30: fflop.v's payload while invalid is don't-care), so the
   // single-step inductive arm relates each paired fluid-flop payload cut
