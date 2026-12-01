@@ -158,7 +158,8 @@ void read_process_table(std::vector<Process_row>& rows, bool& ok) {
     return test_root != 0 ? ppid == test_root && pid != test_root : std::strcmp(comm, "lhd") == 0;
   };
 #if defined(__APPLE__)
-  static std::vector<int> pids;  // touched only under apply_mutex()
+  // Leaked like apply_mutex(): the detached watchdog may sample during exit, after static destructors ran.
+  static auto&            pids = *new std::vector<int>;  // touched only under apply_mutex()
   const uid_t             uid = ::getuid();
   for (int attempt = 0; attempt < 3; ++attempt) {
     pids.resize(std::max<size_t>(pids.size(), 4096));
@@ -203,7 +204,7 @@ void read_process_table(std::vector<Process_row>& rows, bool& ok) {
     if (::fstatat(::dirfd(dir), e->d_name, &st, 0) != 0 || st.st_uid != uid) {
       continue;
     }
-    char path[64], buf[512];
+    char path[300], buf[512];  // d_name is up to 255 bytes: gcc rejects a smaller buffer under -Werror
     std::snprintf(path, sizeof(path), "/proc/%s/stat", e->d_name);
     if (read_small(path, buf, sizeof(buf)) <= 0) {
       continue;
@@ -334,7 +335,10 @@ uint64_t child_share_bytes(uint64_t allowance, int nsiblings) {
 
 Host_usage sample_host_usage() {
   Host_usage                      usage;
-  static std::vector<Process_row> rows;  // touched only under apply_mutex() (callers hold it) or single-threaded tests
+  // Leaked like apply_mutex(): the detached watchdog samples every kInterval and may run during exit. A
+  // destructible static was freed by the exit-time destructors while the sampler still cleared and refilled
+  // it, corrupting the heap ("free(): chunks in smallbin corrupted" after a successful lhd run).
+  static auto& rows                  = *new std::vector<Process_row>;  // touched only under apply_mutex() or single-threaded tests
   bool                            ok = false;
   read_process_table(rows, ok);
   usage.ram       = physical_ram_bytes();

@@ -2315,7 +2315,7 @@ struct Router {
         break;
       }
       const int x = xl + i % W, y = yl + i / W;
-      for (const auto [dx, dy] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+      for (const auto& [dx, dy] : {std::pair{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
         const int nx = x + dx, ny = y + dy;
         if (nx < xl || nx > xh || ny < yl || ny > yh) {
           continue;

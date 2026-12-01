@@ -10,7 +10,7 @@
 <nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
 <main>
 <h1><strong class="item-id">3p-pnrflow</strong> One place and route flow, one legalization</h1>
-<p><span class="status">Roadmap of 2026-11-30. Stage 0 built, measured and verified (all ten runs; backend regression 993 of 993), uncommitted. Stage 1: 2.1, 2.2 and 2.3 built and measured: all three stay off (see <a href="#progress">Progress</a>); 2.4 to 2.6 not started; stage 2 not started. Open: Sky130 sha3 (202 nets, capacity), hold (reset pipeline), commit.</span> It reworks how the flow routes and converges, so
+<p><span class="status">Roadmap of 2026-11-30. 2026-12-01: stage 0 built, measured and committed; stage 1 steps 2.1 to 2.3 built, measured and failed (off); 2.4 to 2.6 and the rest of stage 2 not finished; merged with upstream, all tests pass. See the <a href="#review">review summary</a>.</span> It reworks how the flow routes and converges, so
 that it can deal with the unrouted nets, following the staged plan of <code>pnrpath.md</code> (repository root): first
 seven concrete fixes on the current flow, measured and committed (stage 0); then a new route architecture without the
 long recovery tail (stage 1); a backup architecture only if stage 1 is not enough (stage 2). It is a change to the
@@ -94,6 +94,79 @@ switched on without user approval with an unmeasured rip-kept repair step (<code
 <code>frq19c</code>).</li>
 </ul>
 
+<h2 id="review">Review summary, 2026-12-01 (for the plan review)</h2>
+<p>State: Stage 0 built, measured and committed; stage 1 steps 2.1, 2.2 and 2.3 built and measured (all three failed their keep
+test and stay off); 2.4 to 2.6 and the second half of stage 2 not finished (agents were stopped to commit; see below). The work is merged with
+upstream (145 commits) and builds under gcc 14 with -Werror; <code>bazel test -c opt --config=all //...</code> passes 4,415 of 4,415. DREAMPlace is
+pinned at <code>f4f5a59</code> (cell repulsion). Every number below is from one binary per comparison; the details, per step, are in
+<a href="#progress">Progress</a>.</p>
+
+<h3 id="rv-kept">Implemented and kept (on by default)</h3>
+<table>
+<thead><tr><th>What</th><th>Effect (same binary, before the merge)</th></tr></thead>
+<tbody>
+<tr><td>Router wide-pad spacing fix (pad width rule, fixed/power metal, wire-end extension, notches) and the complete Sky130HD route policy</td><td>correctness; Minimax with met5: 127 native findings and 142 OpenROAD markers down to 0 and 2</td></tr>
+<tr><td><code>upper_wide_pads</code> on, with the layer-cost rule counting the narrow layers and <code>wide_via_cost</code> 2.5</td><td>sha3 199 to 181 unrouted, liteeth 51 to 24, Ternip 4 to 2, Minimax and NVDLA a equal (a bug in the cost rule had made it look bad on sha3: found in review)</td></tr>
+<tr><td>Electrical repair on every WNS, with sizing (<code>repair_electrical.any_wns</code>, <code>.sizing</code>)</td><td>Sky130 sha3 260 to 199 unrouted, 84 to 115 MHz; identical on the other designs</td></tr>
+<tr><td>Clock root buffer near its port (<code>pcrs.source_root_um</code> 500)</td><td>liteeth 70 to 51 unrouted, DRC 6 to 2; Ternip 11 to 4</td></tr>
+<tr><td><code>route.access_ripped</code> (li1 landings at both bar ends for the ripped neighbours)</td><td>sha3 199 to 180, Ternip 4 to 2, liteeth +1; complete designs identical</td></tr>
+<tr><td>Recovery cap: 2 times the expansions of passes 0 and 1, applied after the retry pass; stop of the plain pass after the transactions at 40 nets below its start</td><td>unrouted identical on all ten; expansions &minus;17% sha3, &minus;32% liteeth, &minus;62% Ternip</td></tr>
+<tr><td>Search without reopening, guide heuristic, 10 times the budget after a budget stop, 2-gcell tube in the repair passes</td><td>liteeth 23 to 0 unrouted and 3,078 to 834 s; the control re-expanded 63% of its states</td></tr>
+<tr><td><code>repair_electrical.fanout_limit</code> 200</td><td>buffers a port net the second placement pass could leave bare (sha3 <code>io_aindex[0]</code>, 717 sinks, 13 ns on one cell); no change on the control except ASAP7 NVDLA a DRC 269 to 225</td></tr>
+<tr><td>Bug fixes: retry pass held to the repair budget again (<code>rf_route_test</code>); dangling options reference in the grid design; a node larger than the core restarts a growable core; core sizing of padded macros on retry; the upstream host memory budget's exit race (heap corruption at exit); gcc-only warnings of the merge fixed in the code</td><td>tests: 4,415 of 4,415</td></tr>
+<tr><td>Harness (<code>s0_run.sh</code>, <code>s0_table.py</code>, <code>s0_metrics.py</code>: wire over box, layer shares, long-net share, CPU split, OpenSTA setup and hold, out-of-tree share) and the <code>pnr-full</code> test tag (14 slow generic P&amp;R tests run under <code>--config=all</code> only)</td><td>every number on this page</td></tr>
+</tbody>
+</table>
+
+<h3 id="rv-failed">Implemented, measured, failed (built, off by default)</h3>
+<table>
+<thead><tr><th>Plan item</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>0.2 span-based layer promotion (<code>route.span_*</code>)</td><td>worse: sha3 141 to 312 unrouted, liteeth 58 to 139; wire over box 1.355 to 1.43. met3 and met4 are already 71% and 72% used on sha3; wire over box is not caused by lowest-layer use</td></tr>
+<tr><td>0.2 cell metal in the global capacity (<code>cell_metal_charge</code>)</td><td>sha3 141 to 176, overflow +1,000 tracks</td></tr>
+<tr><td>0.3 met2-exit reservation (<code>route.reserve_m2_exit</code>)</td><td>never better (sha3 +25, liteeth +4); the Minimax pocket is a pin-access problem, replaced by <code>access_ripped</code>; <code>access_ends</code> trades unrouted for DRC (NVDLA a 20 to 35)</td></tr>
+<tr><td>0.4 margin 0 with fallback, <code>joint_access_m2</code></td><td>out-of-tree share 26% to 3&ndash;7% but sha3 141 to 149&ndash;173; the penalty fires on 6% of evaluations and changes nothing</td></tr>
+<tr><td>0.5 hard-pin padding, fanout split at 12 sinks</td><td>padding is noise; split 12 loses 111 nets on ASAP7 sha3 (veto), 32 is neutral</td></tr>
+<tr><td>0.6 IO bus order</td><td>mixed: sha3 260 to 217, Ternip 11 to 15; Sky130 Ternip no longer stops at legalization without it</td></tr>
+<tr><td>0.7 recovery cap measured against pass 0 alone; hopeless marking; dry stop in the transactions</td><td>2 times pass 0 loses 64 liteeth nets (the retry pass alone spends 3 times pass 0); hopeless marking saves under 2% CPU; the dry stop loses nets</td></tr>
+<tr><td>2.1 per-layer global router, layer bands, 6 by 3 and 6 by 4 gcells with the quadrant guard</td><td>loses nets on Sky130 (sha3 199 to 256&ndash;388, liteeth 51 to 54&ndash;69, Ternip 4 to 7&ndash;10) and 13&ndash;26% of ASAP7 sha3's frequency, also after the source fixes (302 and 876 MHz); predicts liteeth's failures better (AUC 0.79 to 0.86), sha3's not at all (0.51)</td></tr>
+<tr><td>2.2 jump gate, cut check</td><td>never passes in 4 resumes where the stepping loop does not; sha3 181 to 201, liteeth 24 to 39; gate time lower on sha3 and NVDLA a. The cut check and the gate trace stay as diagnostics</td></tr>
+<tr><td>2.3 wave 1: clock stage plus a critical slice (<code>route.crit_slice_frac</code>)</td><td>no frequency gain; 0.15 loses a net on NVDLA a (veto); the clock stage alone costs Sky130 sha3 111 to 80 MHz (one 2-pin net detoured 18 times)</td></tr>
+<tr><td>Hold: <code>pcrs.hold_batch</code> (buffers), <code>leaf_radius_um</code>, <code>reset_follow_sinks</code></td><td>buffers lose nets and frequency; radius loses nets; reset-follow fixes hold (sha3 &minus;1,333 to &minus;218 ps) but costs sha3 setup (111 to 62&ndash;87 MHz), so it stays off. Root cause of the negative hold: the reset pipeline flops are clocked from the ungated trunk while their sinks sit behind ICGs</td></tr>
+<tr><td>Post-route sizing (<code>route.post_size</code>)</td><td>off (not measured further)</td></tr>
+</tbody>
+</table>
+
+<h3 id="rv-notbuilt">Not built, or stopped before a result</h3>
+<ul>
+<li><strong>2.4 tiered spill and 2.5 elastic route and legalize, 2.6 surgical repair</strong> (pin swap with a local equivalence check, patch, netlist edits): started by agents in the last round and stopped when you asked for the commit; their partial code is in the tree behind default-off options and was not measured. The recovery data size 2.6: on sha3 about 85% of the nets left after pass 1 are capacity (the cheapest route crosses more than 12 routed nets) and only about 31 of 218 have a local fix; on liteeth 69 of 80 were long nets that ran out of search budget (since fixed by the search work); Ternip fits (12 of 23).</li>
+<li><strong>Stage 2</strong>: a prototype of the panel track assignment (<code>pass/place/legroute_panel.cpp</code> with a test) is committed, unmeasured; parallel per-gcell siting not started.</li>
+<li><strong>Hold repair after the route</strong> on extracted RC and the skew-first fix that does not lose setup; a bound on router detours; a route-aware leaf RC in PCRS; the Sky130 pass-0 CPU targets.</li>
+</ul>
+
+<h3 id="rv-contra">Where the measurements disagree with the plan (<code>pnrpath.md</code>)</h3>
+<ul>
+<li>Span promotion to met3 and above (0.2, 2.1): sha3 has no room on met3 and met4; it made things worse. The 1 to 2 gcell limit on met1 in the layered model makes the 4 by 2 model infeasible on designs that route (Sky130 NVDLA a 4,151 overflow tracks against 16 without the limit); zero M2 crossing capacity on ASAP7 gives 1,671 false overflow tracks on sha3, which routes with 0 opens.</li>
+<li>Halving the inflation on overshoot and a gate in 2 to 4 jumps (2.2): a placement slice from the legal pose doubles the pin and density residual at any scale; stopping at once when cut-bound costs sha3 340 nets (the cut ratio falls from 1.16 to 0.97 after one spreading round); the final overflow does not rank placements within 20% of each other: unrouted nets from the full flow, not overflow, should be the acceptance metric.</li>
+<li>Wave 1 for frequency (2.3): the pre-route slack picks nets that are not the routed critical path; fixing 5 to 15% of the cells before the second final solve costs placement quality; Sky130's critical path is set by recovery detours and clock latency.</li>
+<li>A 2 times cap on recovery expansions (0.7): it must be measured after the retry pass, which alone spends 3 times pass 0.</li>
+<li>Local repair (2.6) as the way to 0 on sha3: most of its leftovers are capacity, not local.</li>
+<li>The 40% of nets with a pin outside their global-route tree: 21&ndash;28% on 4 by 2 gcells.</li>
+</ul>
+
+<h3 id="rv-merge">After the merge with upstream</h3>
+<p>ASAP7 is bit-identical on all five designs. Sky130 moved (table above): Ternip 3 to 11 unrouted but 141 to 151 MHz, sha3 202 to 196 unrouted but 115 to 84 MHz, NVDLA a 107 to 102, hold worse on every Sky130 design. The cause is not isolated: the 145 upstream commits change the synthesis or lowering that makes the Sky130 netlists; the reset recognition of ours was cleared (9 test failures first blamed on it were a flaky heap corruption at exit in upstream's new host memory budget code, now fixed).</p>
+
+<h3 id="rv-open">Open for the review</h3>
+<ol>
+<li>Which target next: Sky130 sha3's capacity (196 nets), hold on all ten runs, the Sky130 pass-0 CPU, or the post-merge Sky130 shift.</li>
+<li>Whether to restart 2.4 to 2.6 and stage 2 as written, given that 2.6 reaches 10 to 15% of sha3's leftovers, or to replace them (a detour bound, hold repair after the route, a capacity-aware gate).</li>
+<li><code>reset_follow_sinks</code> default (hold fixed, setup lost on sha3).</li>
+<li>Whether to isolate the post-merge Sky130 shift by synthesis A/B.</li>
+<li>The remaining slow tests (<code>lhd_synth_test_usyn</code> is generated by a macro and not tagged; colour, GUI) and the cost of the density gate on sparse dies (the macro smoke now uses a smaller SRAM).</li>
+<li>Keep <code>pnrpath.md</code> in the repository (committed with this work, as the plan the page follows).</li>
+</ol>
+
 <h2 id="progress">Progress, 2026-11-30 evening</h2>
 <p>Stage 0 was built by five agents and measured with one binary (<code>s0_all2</code>): a control (<code>t0</code>) and six
 option sets over the ten runs (70 full flows, <code>s0_run.sh</code> / <code>s0_table.py</code> in
@@ -144,28 +217,27 @@ layers (now from the top), the quadrant guard overwriting the hard-pin count (no
 limit), ASAP7 M2 given a share of its capacity by <code>place.legroute.layered_escape_share</code> (0 keeps the plan's zero), and a
 final legalization that failed on a node larger than the core instead of restarting a growable core (now restarts: Sky130
 Minimax with the 6 by 3 gcell and the guard routes, 0 unrouted, 119 MHz).</p>
-<p><strong>Against OpenROAD</strong> (all defaults of 12-01, tag <code>fin</code>, binary <code>s0_final</code>, one thread; OpenSTA with extraction; OpenROAD is
-routed where marked, otherwise after CTS with estimated wires, which is optimistic):</p>
+<p><strong>Against OpenROAD</strong>, on the merged tree of 12-01 (<code>fin5</code>, binary <code>s0_fin5</code>, one thread; OpenSTA with extraction;
+OpenROAD is routed where marked, otherwise after CTS with estimated wires, which is optimistic). The same ten runs before the merge with upstream (<code>fin2</code>) are in
+the last column: ASAP7 did not move, Sky130 did (see the next section).</p>
 <table>
-<thead><tr><th>Run</th><th>Unrouted</th><th>DRC</th><th>Frequency</th><th>OpenROAD</th><th>Wall</th><th>OpenROAD time</th></tr></thead>
+<thead><tr><th>Run</th><th>Unrouted</th><th>DRC</th><th>Frequency</th><th>OpenROAD</th><th>Wall</th><th>OpenROAD time</th><th>Before the merge</th></tr></thead>
 <tbody>
-<tr><td>ASAP7 sha3</td><td>0</td><td>100</td><td><strong>1,684 MHz</strong></td><td>1,182 (routed)</td><td>235 s</td><td>414 s</td></tr>
-<tr><td>ASAP7 liteeth</td><td>0</td><td>49</td><td>981 MHz</td><td><strong>1,166</strong> (routed)</td><td>687 s</td><td>1,918 s</td></tr>
-<tr><td>ASAP7 NVDLA a</td><td>0</td><td>217</td><td>940 MHz</td><td>947 (after CTS)</td><td>1,194 s</td><td>&mdash;</td></tr>
-<tr><td>ASAP7 Ternip</td><td>0</td><td>55</td><td><strong>1,361 MHz</strong></td><td>1,189 (routed)</td><td>288 s</td><td>&mdash;</td></tr>
-<tr><td>ASAP7 Minimax</td><td>0</td><td>109</td><td>1,041 MHz</td><td><strong>1,102</strong> (routed)</td><td>267 s</td><td>&mdash;</td></tr>
-<tr><td>Sky130HD sha3</td><td><strong>202</strong></td><td>5</td><td><strong>115 MHz</strong></td><td>113 (after CTS)</td><td>3,202 s</td><td>&mdash;</td></tr>
-<tr><td>Sky130HD liteeth</td><td>0</td><td>6</td><td>78 MHz</td><td><strong>112</strong> (after CTS)</td><td>822 s</td><td>&mdash;</td></tr>
-<tr><td>Sky130HD NVDLA a</td><td>0</td><td>18</td><td>107 MHz</td><td><strong>139</strong> (after CTS)</td><td>612 s</td><td>&mdash;</td></tr>
-<tr><td>Sky130HD Ternip</td><td><strong>3</strong></td><td>9</td><td><strong>141 MHz</strong></td><td>130 (routed)</td><td>330 s</td><td>&mdash;</td></tr>
-<tr><td>Sky130HD Minimax</td><td>0</td><td>8</td><td>110 MHz</td><td><strong>122</strong> (routed)</td><td>151 s</td><td>&mdash;</td></tr>
+<tr><td>ASAP7 sha3</td><td>0</td><td>100</td><td><strong>1,684 MHz</strong></td><td>1,182 (routed)</td><td>222 s</td><td>414 s</td><td>same</td></tr>
+<tr><td>ASAP7 liteeth</td><td>0</td><td>49</td><td>981 MHz</td><td><strong>1,166</strong> (routed)</td><td>680 s</td><td>1,918 s</td><td>same</td></tr>
+<tr><td>ASAP7 NVDLA a</td><td>0</td><td>217</td><td>940 MHz</td><td>947 (after CTS)</td><td>1,178 s</td><td>&mdash;</td><td>same</td></tr>
+<tr><td>ASAP7 Ternip</td><td>0</td><td>55</td><td><strong>1,361 MHz</strong></td><td>1,189 (routed)</td><td>286 s</td><td>&mdash;</td><td>same</td></tr>
+<tr><td>ASAP7 Minimax</td><td>0</td><td>109</td><td>1,041 MHz</td><td><strong>1,102</strong> (routed)</td><td>265 s</td><td>&mdash;</td><td>same</td></tr>
+<tr><td>Sky130HD sha3</td><td><strong>196</strong></td><td>11</td><td>84 MHz</td><td><strong>113</strong> (after CTS)</td><td>3,221 s</td><td>&mdash;</td><td>202 unrouted, 115 MHz, hold &minus;1,225</td></tr>
+<tr><td>Sky130HD liteeth</td><td>0</td><td>6</td><td>82 MHz</td><td><strong>112</strong> (after CTS)</td><td>894 s</td><td>&mdash;</td><td>0, 78 MHz, hold &minus;1,055</td></tr>
+<tr><td>Sky130HD NVDLA a</td><td>0</td><td>15</td><td>102 MHz</td><td><strong>139</strong> (after CTS)</td><td>688 s</td><td>&mdash;</td><td>0, 107 MHz, hold &minus;2,708</td></tr>
+<tr><td>Sky130HD Ternip</td><td><strong>11</strong></td><td>7</td><td><strong>151 MHz</strong></td><td>130 (routed)</td><td>393 s</td><td>&mdash;</td><td>3 unrouted, 141 MHz, hold &minus;444</td></tr>
+<tr><td>Sky130HD Minimax</td><td>0</td><td>10</td><td>109 MHz</td><td><strong>122</strong> (routed)</td><td>178 s</td><td>&mdash;</td><td>0, 110 MHz, hold &minus;68</td></tr>
 </tbody>
 </table>
-<p>Sky130 liteeth went from 70 to 0 unrouted and from 5,300 s to 822 s since this morning's control (the best single change: the search no
-longer re-expands 63% of its states); sha3 from 260 to 202. Hold is negative on 7 of 10 runs (the reset pipeline; <code>place.pcrs.reset_follow_sinks</code> fixes it
-but is off until sha3's setup is stable). Sky130 sha3 remains the open case: 202 nets, mostly capacity (85% of the nets left after pass 1 cross more than 12
-routed nets). The Sky130 pass-0 CPU is still 25 to 575 s against the plan's 20 to 45 s targets. Tests: the backend group passes
-989 of 993; four <code>lhd</code> placement smoke tests that assert the old defaults are being repaired.</p>
+<p>Hold after the merge (ps): ASAP7 sha3 &minus;175, liteeth &minus;403, NVDLA a &minus;143, Ternip &minus;46, Minimax &minus;17; Sky130 sha3 &minus;1,471, liteeth &minus;1,630,
+NVDLA a &minus;3,041, Ternip &minus;823, Minimax &minus;36. Negative on all ten. Since the morning's control (before any change today): Sky130 liteeth 70 to 0 unrouted and
+5,300 to about 900 s; sha3 260 to 196; Ternip 11 to 11 (3 before the merge). Sky130 pass-0 CPU is 10 to 610 s against the plan's 20 to 45 s targets.</p>
 <p><strong>Stage 1 status.</strong> 2.1 (per-layer global router, layer bands, gcell size with a clump guard) is built, all off, and
 measured: it loses nets on Sky130 (sha3 199 to 256&ndash;388, liteeth 51 to 54&ndash;69, Ternip 4 to 7&ndash;10) and 13&ndash;26% of the frequency
 of ASAP7 sha3, so it stays off. It predicts liteeth's failures better (AUC 0.79 to 0.86) and sha3's not at all (0.51 both: nearly

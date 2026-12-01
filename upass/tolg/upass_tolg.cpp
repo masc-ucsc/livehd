@@ -1827,12 +1827,12 @@ private:
     if (env.get(id) != nullptr) {
       erased.push_back(id);
     }
-    env.for_each_field(id, [&](int f) { erased.push_back(f); });
-    for (const int f : erased) {
+    env.for_each_field(id, [&](int fid) { erased.push_back(fid); });
+    for (const int fid : erased) {
       if (log != nullptr) {
-        log->emplace_back(f, *env.get(f));
+        log->emplace_back(fid, *env.get(fid));
       }
-      env.erase(f);
+      env.erase(fid);
     }
   };
   // An endpoint narrowed to a field suffix, memoized by (endpoint, suffix).
@@ -1909,7 +1909,7 @@ private:
     return {};  // an array (decision Q8)
   };
   const auto subs_of = [&](std::string_view n, Set& s) {
-    env.for_each_field(env.find_id(n), [&](int f) { uni(s, *env.get(f)); });
+    env.for_each_field(env.find_id(n), [&](int fid) { uni(s, *env.get(fid)); });
   };
   const auto read = [&](std::string_view raw_name) -> Set {
     const std::string n = canon(raw_name);
@@ -1982,7 +1982,7 @@ private:
     auto        l    = lookup(from);
     std::vector<std::pair<std::string, Set>> subs;
     const auto  collect = [&](const std::string& n) {
-      env.for_each_field(env.find_id(n), [&](int f) { subs.emplace_back(std::string(env.name(f).substr(n.size())), *env.get(f)); });
+      env.for_each_field(env.find_id(n), [&](int fid) { subs.emplace_back(std::string(env.name(fid).substr(n.size())), *env.get(fid)); });
     };
     collect(from);
     if (!l && subs.empty()) {
@@ -2206,15 +2206,15 @@ private:
           // sets exponentially: 5 stages of a 40-field tuple, 2.6M endpoints).
           if (fit != tmp_field_eps.end() && !fit->second.empty()) {
             std::vector<int> fields;
-            env.for_each_field(env.find_id(dst), [&](int f) { fields.push_back(f); });
+            env.for_each_field(env.find_id(dst), [&](int fid) { fields.push_back(fid); });
             erase_tree(dst);
             if (fields.empty()) {
               uni(s, fit->second);
             }
-            for (const int f : fields) {
-              Set v = s.empty() ? Set{} : refine(s, env.name(f).substr(dst.size() + 1));
+            for (const int fid : fields) {
+              Set v = s.empty() ? Set{} : refine(s, env.name(fid).substr(dst.size() + 1));
               uni(v, fit->second);
-              put_id(f, std::move(v));
+              put_id(fid, std::move(v));
             }
             put(dst, std::move(s));
             return;
@@ -2302,7 +2302,7 @@ private:
       for (const auto& [k, src] : copies) {
         const std::string s = canon(src);
         std::vector<std::pair<std::string, Set>> subs;
-        env.for_each_field(env.find_id(s), [&](int f) { subs.emplace_back(std::string(env.name(f).substr(s.size())), *env.get(f)); });
+        env.for_each_field(env.find_id(s), [&](int fid) { subs.emplace_back(std::string(env.name(fid).substr(s.size())), *env.get(fid)); });
         std::optional<Set> l = special(root_of(s)) ? std::optional<Set>{read(s)} : lookup(s);
         if (!l && subs.empty()) {
           l = read(s);
@@ -7350,7 +7350,7 @@ private:
   // invalid whenever it does.
   [[nodiscard]] Valid_proof prove_valid(const Pin& path, const Pin& vld) {
     namespace gu                = livehd::graph_util;
-    constexpr size_t kMaxLeaves = 12;
+    static constexpr size_t kMaxLeaves = 12;  // static: a nested lambda below uses it as a template argument without a capture
     constexpr size_t kWords     = (size_t{1} << kMaxLeaves) / 64;
     constexpr size_t kMaxNodes  = 4096;
     using Bits                  = std::array<uint64_t, kWords>;
