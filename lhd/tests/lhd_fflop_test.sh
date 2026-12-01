@@ -151,13 +151,42 @@ cmp -s "$W/fluid_retry_stage.v" "$W/fluid_retry_bug.v" && fail "the retry-stage 
   || fail "pass fflop of the retry-stage mutant failed: $(cat "$W/pfrb.log")"
 grep -q "collapsed 0 fluid flop instance" "$W/pfrb.log" || fail "the retry-stage mutant was collapsed: $(cat "$W/pfrb.log")"
 
-# 6d. The latch build of the same stage is not checked yet: refused, with why.
+# 6d. The latch build of the same stage (latch pairs for shadowValid and
+#     qValid, a low-transparent q_enable latch read by the negedge q) is a fluid
+#     flop too: collapsed, and the pipe proves against the fflop pipe.
 grep -v '^.define FLOP_RETRY_USE_FLOPS' "$W/fluid_retry_stage.v" >"$W/fluid_latch_stage.v"
+grep -q "always_latch" "$W/fluid_latch_stage.v" || fail "the latch build has no latch"
 "$LHD" compile "$RC" "$W/fluid_latch_stage.v" "$W/rpipe_rs.v" --top fflop_pipe --emit-dir lg:"$W/rl.lg" --workdir "$W/wrl" -q 2>/dev/null \
   || fail "compile of the latch retry stage failed"
 "$LHD" pass fflop --top fflop_pipe lg:"$W/rl.lg" --emit-dir lg:"$W/rlc.lg" >"$W/pfrl.log" 2>&1 \
   || fail "pass fflop of the latch retry stage failed: $(cat "$W/pfrl.log")"
-grep -q "collapsed 0 fluid flop instance" "$W/pfrl.log" || fail "the latch retry stage was collapsed: $(cat "$W/pfrl.log")"
-grep -q "a latch body" "$W/pfrl.log" || fail "the latch stage refused without the latch reason: $(cat "$W/pfrl.log")"
+grep -q "collapsed 2 fluid flop instance" "$W/pfrl.log" || fail "the latch retry stages were not collapsed: $(cat "$W/pfrl.log")"
+"$LHD" lec --ref lg:"$W/rf.lg" --impl lg:"$W/rl.lg" --top fflop_pipe --set formal.effort=proof \
+  --set formal.lec.valid_outputs=r:r_valid --workdir "$W/lwl" --result-json "$W/lecl.json" -q >"$W/lecl.log" 2>&1 \
+  || fail "lec of the latch retry-stage pipe refused: $(cat "$W/lecl.log")"
+grep -q '"proven-full"' "$W/lecl.json" || fail "latch retry-stage pipe != fflop pipe: $(cat "$W/lecl.json")"
+
+# 6e. The same mutant in the latch build is refused.
+sed -e 's/q_enable <= !c1;/q_enable <= 1;/' "$W/fluid_latch_stage.v" >"$W/fluid_latch_bug.v"
+cmp -s "$W/fluid_latch_stage.v" "$W/fluid_latch_bug.v" && fail "the latch mutant edit did not apply"
+"$LHD" compile "$RC" "$W/fluid_latch_bug.v" "$W/rpipe_rs.v" --top fflop_pipe --emit-dir lg:"$W/rlb.lg" --workdir "$W/wrlb" -q 2>/dev/null \
+  || fail "compile of the latch mutant failed"
+"$LHD" pass fflop --top fflop_pipe lg:"$W/rlb.lg" --emit-dir lg:"$W/rlbc.lg" >"$W/pfrlb.log" 2>&1 \
+  || fail "pass fflop of the latch mutant failed: $(cat "$W/pfrlb.log")"
+grep -q "collapsed 0 fluid flop instance" "$W/pfrlb.log" || fail "the latch mutant was collapsed: $(cat "$W/pfrlb.log")"
+
+# 7. Post-synthesis: the retry-stage pipe synthesized to library cells keeps
+#    each stage as an instance of DFF/INV cells (the negedge q is a DFF behind
+#    an inverter). lhd lec flattens that body from the --lib cell models, checks
+#    it against fflop.v like the RTL stage, and the netlist proves against the
+#    fflop.v RTL pipe.
+LIB=inou/prp/tests/abc/test.lib
+"$LHD" synth "$RC" "$W/fluid_retry_stage.v" "$W/rpipe_rs.v" --top fflop_pipe --emit-dir lg:"$W/net" \
+  --set synth.liberty="$LIB" --workdir "$W/ws" -q 2>"$W/syn.err" || fail "synth of the retry-stage pipe failed: $(cat "$W/syn.err")"
+"$LHD" pass liberty gensim "$LIB" --emit-dir lg:"$W/models" --workdir "$W/wm" -q 2>/dev/null || fail "liberty gensim failed"
+"$LHD" lec --ref lg:"$W/rf.lg" --impl lg:"$W/net" --lib lg:"$W/models" --top fflop_pipe --set formal.effort=proof \
+  --set formal.lec.valid_outputs=r:r_valid --workdir "$W/lwnet" --result-json "$W/lecnet.json" -q >"$W/lecnet.log" 2>&1 \
+  || fail "lec of the retry-stage netlist refused: $(cat "$W/lecnet.log")"
+grep -q '"proven-full"' "$W/lecnet.json" || fail "retry-stage netlist != fflop pipe: $(cat "$W/lecnet.json")"
 
 echo "PASS: lhd_fflop_test"

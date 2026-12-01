@@ -5811,6 +5811,16 @@ void lec_command(Options& opts, Result& res) {
   // real implementation (a negedge stage, or a mapped-cell netlist body the
   // check cannot see into): both keep what they are instead.
   if (formal_boolean(label("fflop", "true"))) {
+    // A netlist stage kept as an instance is a body of library cells: its
+    // check flattens them from the --lib models.
+    auto fflop_models = load_sub_lib(opts, "lec", "the cell-model library, e.g. --lib lg:models");
+    livehd::fflop::set_cell_resolver([&fflop_models](hhds::Gid gid) -> hhds::Graph* {
+      auto it = fflop_models.graphs.find(gid);
+      return it == fflop_models.graphs.end() ? nullptr : it->second;
+    });
+    struct Clear_resolver {
+      ~Clear_resolver() { livehd::fflop::set_cell_resolver({}); }
+    } clear_resolver;
     std::set<std::string> keys[2];
     int                   si = 0;
     for (auto* side : {&ref_var, &impl_var}) {

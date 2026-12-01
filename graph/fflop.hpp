@@ -86,6 +86,12 @@ struct Def_ports {
 // name is accepted; only meaningful when a behaviour check decides afterwards.
 [[nodiscard]] std::optional<Def_ports> fluid_flop_def(hhds::GraphIO& io, std::string* why = nullptr, bool allow_latch = false);
 
+// Bodies for instances whose def has none (a netlist's library cells): lhd lec
+// sets this from its --lib cell models (gids are name-hash stable, so an
+// instance's subnode gid is its model's) around the collapse; an empty function
+// clears it. Used when a candidate is flattened for its behaviour check.
+void set_cell_resolver(std::function<hhds::Graph*(hhds::Gid)> resolver);
+
 // A behaviour check: true when the def behaves as fflop.v (pass/lec/fflop_verify
 // proves it against reference_graph). `why` gets the reason of a refusal.
 using Verifier = std::function<bool(hhds::GraphIO&, const Def_ports&, std::string*)>;

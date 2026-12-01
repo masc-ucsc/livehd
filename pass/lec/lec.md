@@ -226,9 +226,17 @@ information.
   output and retimes the candidate's negedge flops to posedge (a flop whose
   controls read only posedge state becomes its expression; any other holds the
   value of the next fall, its controls reading each posedge register's next
-  value), so the ordinary engines prove it. Latch builds (`stage_latch_retry`,
-  `stage_flop_retry` without `FLOP_RETRY_USE_FLOPS`) stay instances, with the
-  reason. In `lhd lec` an instance is collapsed only when its key (graph
+  value), so the ordinary engines prove it. Latch builds (`stage_flop_retry`
+  without `FLOP_RETRY_USE_FLOPS`) are lowered first: a high-transparent latch fed
+  only by a low-transparent one is one posedge flop, and a lone low-transparent
+  latch read only by negedge flops is a posedge flop with the same D (any other
+  latch is refused, with the reason). Edges come from
+  `latch_contract::commit_class_of`, so a flop behind an inverted clock counts as
+  negedge. A def whose body holds instances (a netlist stage of library cells)
+  is checked on a flattened copy: nested modules from its own library, cells
+  from the `lhd lec --lib` models (each cell's flop named after the instance, so
+  `q[3]` regroups into `q`); a synthesized retry-stage pipe proves against the
+  fflop.v RTL pipe. In `lhd lec` an instance is collapsed only when its key (graph
   entity / cell name) is a verified fluid flop on BOTH sides (info
   `fflop-one-sided` lists the others): a fluid flop collapsed on one side would
   compare fflop.v's timing against the other side's real implementation (a

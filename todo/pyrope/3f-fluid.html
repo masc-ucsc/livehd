@@ -155,12 +155,10 @@ equivalent to fflop.v (pass/lec/fflop_verify); the negedge <code>stage_flop_retr
 input it samples at the fall comes from a posedge flop or a fluid flop (owner 2026-12-01), with registered I/O and its
 negedge flops retimed; <code>lhd lec</code> collapses an instance only when both sides verify it. Post-synthesis: a
 flattened Pyrope fluid netlist keeps <code>t1_s.q[i]</code>/<code>.shadowq[i]</code>/<code>.shadowValid</code>/<code>.priv_qValidla2</code>
-and proves against the RTL in 0.1 s; a hierarchical netlist proves against its own RTL. Left: (1) the latch build of
-<code>stage_latch_retry</code>/<code>stage_flop_retry</code> (latch windows need the same retiming per phase); (2) a netlist
-whose stage body is mapped cells (state inside <code>DFFx1</code> instances, negedge as an inverted clock) is not
-verifiable, so a netlist of a negedge stage against an fflop.v RTL is refuted on the half-cycle output timing;
-(3) grouping flattened flops of a netlist that kept no instance (names <code>&lt;inst&gt;.q</code> etc.) back into a fluid
-flop. Scope (owner answer (a)): only stages with fflop.v's behaviour; one-entry buffers with a combinational ready
+and proves against the RTL in 0.1 s; a hierarchical netlist proves against its own RTL. Since then (latch build, netlist bodies): the latch build is lowered (latch pairs and q_enable become posedge
+flops) and proven, and a netlist stage of library cells is flattened from the <code>--lib</code> models and proven (a
+synthesized retry-stage pipe proves against the fflop.v pipe). Left: grouping the flops of a netlist that kept no
+stage instance (only names <code>&lt;inst&gt;.q</code> etc. survive) back into a fluid flop. Scope (owner answer (a)): only stages with fflop.v's behaviour; one-entry buffers with a combinational ready
 (Chisel <code>Queue(1, pipe=true)</code>, <code>ElasticReg</code>) are not fluid flops.</li>
 </ul>
 <h3>Documented, not implemented yet</h3>

@@ -2405,6 +2405,7 @@ sh_test(
     data = [
         "fflop_pipe.prp",
         "fflop_pipe.v",
+        "//inou/prp:abc_tests",
         "//lhd",
         "//ware/fluid:fluid_rtl",
     ],

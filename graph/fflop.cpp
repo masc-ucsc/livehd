@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <functional>
+#include <cstdio>
 #include <format>
 #include <string>
 #include <string_view>
@@ -15,7 +16,9 @@
 #include "diag.hpp"
 #include "hhds/attrs/name.hpp"
 #include "attr_carry.hpp"
+#include "debug_env.hpp"
 #include "hlop/dlop.hpp"
+#include "latch_contract.hpp"
 #include "inline_sub.hpp"
 #include "node_util.hpp"
 
@@ -153,6 +156,16 @@ std::string def_family(std::string_view def_name) {
   return {};
 }
 
+namespace {
+std::shared_ptr<hhds::Graph> flat_body(hhds::GraphIO& io);
+std::function<hhds::Graph*(hhds::Gid)>& cell_resolver() {
+  static std::function<hhds::Graph*(hhds::Gid)> r;
+  return r;
+}
+}  // namespace
+
+void set_cell_resolver(std::function<hhds::Graph*(hhds::Gid)> resolver) { cell_resolver() = std::move(resolver); }
+
 std::optional<Def_ports> fluid_flop_def(hhds::GraphIO& io, std::string* why, bool allow_latch) {
   const auto refuse = [&](std::string r) -> std::optional<Def_ports> {
     if (why != nullptr) {
@@ -210,15 +223,40 @@ std::optional<Def_ports> fluid_flop_def(hhds::GraphIO& io, std::string* why, boo
   if (!body) {
     return refuse("no body");
   }
-  int flops = 0;
+  int  flops = 0;
+  bool subs  = false;
   for (auto n : body->body().nodes()) {
     const auto op = gu::type_op_of(n);
     if (op == Ntype_op::Flop) {
       ++flops;
     } else if (op == Ntype_op::Latch && allow_latch) {
       ++flops;  // a latch-based retry stage: the behaviour check decides
+    } else if (op == Ntype_op::Sub && allow_latch) {
+      subs = true;  // a netlist body of library cells: counted flattened below
     } else if (op == Ntype_op::Latch || op == Ntype_op::Memory || op == Ntype_op::Fflop || op == Ntype_op::Sub) {
       return refuse(std::format("the body holds a {}", Ntype::get_name(op)));
+    }
+  }
+  if (subs) {
+    auto flat = flat_body(io);
+    if (!flat) {
+      return refuse("the body's instances cannot be flattened");
+    }
+    flops = 0;
+    for (auto n : flat->body().nodes()) {
+      const auto op = gu::type_op_of(n);
+      if (op == Ntype_op::Flop || op == Ntype_op::Latch) {
+        ++flops;
+      } else if (op == Ntype_op::Memory || op == Ntype_op::Fflop || op == Ntype_op::Sub) {
+        std::string what{Ntype::get_name(op)};
+        if (op == Ntype_op::Sub) {
+          what += std::format(" (gid {})", n.get_subnode_gid());
+          if (auto sio = n.get_subnode_io()) {
+            what += std::format(" {}", sio->get_name());
+          }
+        }
+        return refuse(std::format("the flattened body holds a {}", what));
+      }
     }
   }
   if (flops < 2) {
@@ -301,12 +339,65 @@ Cell_outs make_cell(hhds::Graph& g, const Def_ports& d, const std::function<hhds
 // collapse_instances, plain (`verify` null: the name families, flop bodies) or
 // checked (also "fluid" in the def or instance name, latch bodies, and the def
 // must pass `verify`).
+// A flattened scratch copy of `io`'s body (candidate_graph without registers:
+// the def's ports as graph inputs/outputs, every instance with a body inlined),
+// so the analyses below see through library cells and nested modules (a netlist
+// stage of DFF cells with an inverter on the clock). Memoized per def for one
+// collapse call (flat_body_reset); null when it cannot be built.
+absl::flat_hash_map<hhds::Gid, std::shared_ptr<hhds::Graph>>& flat_memo() {
+  static absl::flat_hash_map<hhds::Gid, std::shared_ptr<hhds::Graph>> m;
+  return m;
+}
+void flat_body_reset() { flat_memo().clear(); }
+std::shared_ptr<hhds::Graph> flat_body(hhds::GraphIO& io) {
+  static hhds::GraphLibrary scratch;
+  auto [it, fresh] = flat_memo().try_emplace(io.get_gid());
+  if (fresh) {
+    if (auto body = io.get_graph()) {
+      it->second = candidate_graph(scratch, io, Def_ports{}, body.get());
+    } else if (cell_resolver()) {
+      if (auto* cell_body = cell_resolver()(io.get_gid())) {
+        it->second = candidate_graph(scratch, io, Def_ports{}, cell_body);  // a library cell: its --lib model
+      }
+    }
+  }
+  return it->second;
+}
+
+// The edge a flop or latch commits on: 1 the rise (a posedge flop, a
+// low-transparent latch), 0 the fall (a negedge flop, an inverted-clock flop, a
+// high-transparent latch), -1 a data-gated or unresolved one. `clk`, when
+// valid, must be the root.
+int commit_edge(const hhds::Node_class& n, const hhds::Pin_class& clk = {}) {
+  const auto cc = livehd::latch_contract::commit_class_of(n);
+  if (!cc || cc->implicit_clock || cc->role != livehd::latch_contract::Net_role::Clock) {
+    if (cc && cc->implicit_clock && gu::type_op_of(n) == Ntype_op::Flop) {
+      return 1;  // a flop on the module's implicit clock
+    }
+    return -1;
+  }
+  if (!clk.is_invalid() && cc->net.get_class_index() != clk.get_class_index()) {
+    return -1;
+  }
+  return cc->rising ? 1 : 0;
+}
+
+// A high-transparent latch fed straight by a low-transparent latch: the pair is
+// a master-slave posedge flop (its output changes right after the rise).
+bool latch_pair_slave(const hhds::Node_class& n) {
+  if (gu::type_op_of(n) != Ntype_op::Latch || commit_edge(n) != 0) {
+    return false;
+  }
+  const auto d = gu::get_driver_of_sink_name(n, "din");
+  return !d.is_invalid() && gu::type_op_of(d.get_master_node()) == Ntype_op::Latch && commit_edge(d.get_master_node()) == 1;
+}
+
 // The inputs of `io`'s body whose value reaches a negedge flop or a latch
 // combinationally (through no posedge flop): the inputs a latch / negedge stage
 // samples away from the posedge.
 absl::flat_hash_set<hhds::Port_id> phase_read_inputs(hhds::GraphIO& io) {
   absl::flat_hash_set<hhds::Port_id> out;
-  auto                               body = io.get_graph();
+  auto                               body = flat_body(io);
   if (!body) {
     return out;
   }
@@ -328,10 +419,14 @@ absl::flat_hash_set<hhds::Port_id> phase_read_inputs(hhds::GraphIO& io) {
       auto       n  = s.get_master_node();
       const auto op = gu::type_op_of(n);
       if (op == Ntype_op::Flop) {
-        hit = s.get_port_id() != clock_pid && gu::get_driver_of_sink_name(n, "posclk").is_known_false();
+        hit = s.get_port_id() != clock_pid && commit_edge(n) != 1;
         continue;
       }
-      if (op == Ntype_op::Latch || op == Ntype_op::Sub || op == Ntype_op::Memory) {
+      if (op == Ntype_op::Latch) {
+        hit = commit_edge(n) != 1;  // a low-transparent latch samples at the rise, like a posedge flop
+        continue;
+      }
+      if (op == Ntype_op::Sub || op == Ntype_op::Memory) {
         hit = true;
         continue;
       }
@@ -354,6 +449,34 @@ absl::flat_hash_set<hhds::Port_id> phase_read_inputs(hhds::GraphIO& io) {
 // pins, or an instance output whose driver inside the instance's body is such a
 // pin (a body input continues at the instance's driver of that port). A graph
 // input, a negedge flop, a latch or a memory is not.
+// A flop inside instance bodies (`stack`, innermost last) commits on the rise of
+// its clock root; that root is a body input, so follow it out through each
+// instance: the net it reaches must be a graph input of the top (the clock), not
+// an inverter or other logic.
+bool clock_uninverted(const hhds::Node_class& n, const std::vector<hhds::Node_class>& stack) {
+  if (stack.empty()) {
+    return true;
+  }
+  const auto cc = livehd::latch_contract::commit_class_of(n);
+  if (!cc || cc->implicit_clock || !gu::is_graph_input_pin(cc->net)) {
+    return false;
+  }
+  auto pid = cc->net.get_port_id();
+  for (size_t k = stack.size(); k-- > 0;) {
+    hhds::Pin_class drv;
+    for (auto s : stack[k].inp_sorted_pins()) {
+      if (s.get_port_id() == pid) {
+        drv = s.get_driver_pin();
+      }
+    }
+    if (drv.is_invalid() || !gu::is_graph_input_pin(drv)) {
+      return false;
+    }
+    pid = drv.get_port_id();
+  }
+  return true;
+}
+
 struct Stable_walk {
   absl::flat_hash_set<hhds::Class_index>       reset_pins;  // top-level reset nets
   absl::flat_hash_map<hhds::Class_index, bool> memo;        // top-level pins only
@@ -392,12 +515,14 @@ struct Stable_walk {
       auto       n  = p.get_master_node();
       const auto op = gu::type_op_of(n);
       if (op == Ntype_op::Flop) {
-        ok = !gu::get_driver_of_sink_name(n, "posclk").is_known_false();
+        ok = commit_edge(n) == 1 && clock_uninverted(n, stack);
+      } else if (op == Ntype_op::Latch) {
+        ok = latch_pair_slave(n) && stack.empty();
       } else if (op == Ntype_op::Fflop) {
         ok = true;
       } else if (op == Ntype_op::Sub) {
         auto io   = n.get_subnode_io();
-        auto body = io ? io->get_graph() : nullptr;
+        auto body = io ? flat_body(*io) : nullptr;
         if (body && stack.size() < 4) {
           for (const auto& decl : io->get_output_pin_decls()) {
             if (decl.port_id == p.get_port_id()) {
@@ -407,7 +532,7 @@ struct Stable_walk {
             }
           }
         }
-      } else if (op != Ntype_op::Latch && op != Ntype_op::Memory) {
+      } else if (op != Ntype_op::Memory) {
         ok = true;
         for (auto sink : n.inp_sorted_pins()) {
           for (const auto& drv : sink.get_driver_pins()) {
@@ -447,6 +572,7 @@ bool posedge_sourced(const hhds::Node_class& inst, const Def_ports& d, Stable_wa
 
 int collapse_impl(hhds::Graph& g, const Verifier* verify, const std::function<bool(const std::string&)>* keep = nullptr,
                   bool warn = true) {
+  flat_body_reset();
   absl::flat_hash_map<hhds::Gid, std::optional<Def_ports>> cache;
   absl::flat_hash_map<hhds::Gid, Def_ports>                fresh_ports;  // ports of every candidate def, verified or not
   absl::flat_hash_map<hhds::Gid, std::pair<std::string, std::string>> refused;   // def -> (name, why)
@@ -473,6 +599,9 @@ int collapse_impl(hhds::Graph& g, const Verifier* verify, const std::function<bo
       std::string why;
       it->second         = fluid_flop_def(*io, &why, verify != nullptr);
       const bool ports   = it->second.has_value();
+      if (!ports && livehd::debug::env<"LHD_FFLOP_VERIFY_LOG">() != nullptr) {
+        std::fprintf(stderr, "fflop candidate %s: %s\n", std::string(io->get_name()).c_str(), why.c_str());
+      }
       if (ports) {
         fresh_ports.emplace(io->get_gid(), *it->second);
       }
@@ -541,15 +670,7 @@ int collapse_impl(hhds::Graph& g, const Verifier* verify, const std::function<bo
       auto        io   = inst.get_subnode_io();
       const auto  who  = gu::has_name(inst) ? std::string{gu::node_name_of(inst)} : std::string{io->get_name()};
       std::string why2;
-      bool        latch = false;
-      if (auto body = io->get_graph()) {
-        for (auto bn : body->body().nodes()) {
-          latch = latch || gu::type_op_of(bn) == Ntype_op::Latch;
-        }
-      }
-      if (latch) {
-        why2 = "a latch body: only a negedge-flop retry stage is checked against fflop.v so far";
-      } else if (!posedge_sourced(inst, d, walk)) {
+      if (!posedge_sourced(inst, d, walk)) {
         why2 = "a latch or negedge retry stage with an input sampled away from the posedge that does not come from a posedge flop or a fluid flop";
       } else if ((*verify)(*io, d, &why2)) {
         todo.emplace_back(inst, d);
@@ -627,7 +748,7 @@ int collapse_instances(hhds::Graph& g, const Verifier& verify, const std::functi
 }
 
 bool has_phase_state(hhds::GraphIO& io) {
-  auto body = io.get_graph();
+  auto body = flat_body(io);
   if (!body) {
     return false;
   }
@@ -636,7 +757,7 @@ bool has_phase_state(hhds::GraphIO& io) {
     if (op == Ntype_op::Latch) {
       return true;
     }
-    if (op == Ntype_op::Flop && gu::get_driver_of_sink_name(n, "posclk").is_known_false()) {
+    if (op == Ntype_op::Flop && commit_edge(n) == 0) {
       return true;
     }
   }
@@ -730,23 +851,161 @@ std::shared_ptr<hhds::Graph> shell_graph(
 // reading N: a posedge reader at edge t+1 and an output sampled there see the
 // value of the fall before it, which is what N now holds. A latch body, or any
 // asynchronous reset, is refused (`why` set; the graph is then unusable).
-bool retime_negedge_to_posedge(hhds::Graph& g, std::string* why) {
+// Rebind state element `n` to a plain posedge flop on `clk`: no window
+// enable (a latch's `enable` is its window, a Flop's would be a data enable),
+// no polarity, the clock straight from `clk`.
+void make_posedge_flop(const hhds::Node_class& n, const hhds::Pin_class& clk, bool was_latch) {
+  const auto posclk_pid = Ntype::get_sink_pid(Ntype_op::Flop, "posclk");
+  const auto clock_pid  = Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin");
+  const auto enable_pid = Ntype::get_sink_pid(Ntype_op::Flop, "enable");
+  for (auto sink : n.inp_pins_snapshot()) {
+    const auto pid = sink.get_port_id();
+    if (pid == posclk_pid || pid == clock_pid || (was_latch && pid == enable_pid)) {
+      sink.del_sink();
+    }
+  }
+  if (was_latch) {
+    gu::set_type_op(n, Ntype_op::Flop);
+  }
+  clk.connect_sink(gu::setup_sink_by_name(n, "clock_pin"));
+}
+
+bool retime_negedge_to_posedge(hhds::Graph& g, const hhds::Pin_class& clk, std::string* why) {
+  // Latches first. A high-transparent latch fed only by a low-transparent one
+  // is a master-slave posedge flop: the pair becomes one flop whose D is the
+  // master's open value. A lone low-transparent latch read only by negedge
+  // flops holds, whenever they sample, its D from the end of the low phase:
+  // a posedge flop. Anything else (a data-gated latch, an unpaired
+  // high-transparent one, a low one a posedge reader sees open) is refused.
+  {
+    std::vector<hhds::Node_class> highs, lows;
+    for (auto n : g.body().nodes()) {
+      if (gu::type_op_of(n) != Ntype_op::Latch) {
+        continue;
+      }
+      if (gu::get_driver_of_sink_name(n, "async").is_known_true()) {
+        *why = std::format("latch `{}` has an asynchronous reset", gu::debug_name(n));
+        return false;
+      }
+      const int e = commit_edge(n, clk);
+      if (e < 0) {
+        *why = std::format("latch `{}` is not windowed by the stage clock", gu::debug_name(n));
+        return false;
+      }
+      (e == 1 ? lows : highs).push_back(n);
+    }
+    absl::flat_hash_set<hhds::Class_index> low_set, paired;
+    for (const auto& l : lows) {
+      low_set.insert(l.get_class_index());
+    }
+    const auto open_value = [&](const hhds::Node_class& l) {
+      hhds::Pin_class v = gu::get_driver_of_sink_name(l, "din");
+      if (const auto rst = gu::get_driver_of_sink_name(l, "reset_pin"); !rst.is_invalid() && !v.is_invalid()) {
+        auto rv = gu::get_driver_of_sink_name(l, "initial");
+        if (rv.is_invalid()) {
+          rv = make_const(g, 0);
+        }
+        auto m = gu::create_typed_node(g, Ntype_op::Mux);
+        rst.connect_sink(gu::setup_sink_pid(m, 0));
+        const auto negr = gu::get_driver_of_sink_name(l, "negreset");
+        const bool low  = negr.is_const() && !negr.is_known_false();
+        (low ? rv : v).connect_sink(gu::setup_sink_pid(m, 1));
+        (low ? v : rv).connect_sink(gu::setup_sink_pid(m, 2));
+        auto o = m.create_driver_pin(0);
+        gu::set_bits(o, gu::bits_of(l.get_driver_pin(0)));
+        v = o;
+      }
+      return v;
+    };
+    for (const auto& h : highs) {
+      const auto d  = gu::get_driver_of_sink_name(h, "din");
+      const bool ok = !d.is_invalid() && low_set.contains(d.get_master_node().get_class_index());
+      int        readers = 0;
+      if (ok) {
+        for (const auto& e : d.out_edges()) {
+          (void)e;
+          ++readers;
+        }
+      }
+      if (!ok || readers != 1) {
+        *why = std::format("high-transparent latch `{}` is not the slave of a master latch it alone reads", gu::debug_name(h));
+        return false;
+      }
+      const auto master = d.get_master_node();
+      const auto v      = open_value(master);
+      for (auto sink : h.inp_pins_snapshot()) {
+        if (sink.get_port_id() == Ntype::get_sink_pid(Ntype_op::Flop, "din")) {
+          sink.del_sink();
+        }
+      }
+      make_posedge_flop(h, clk, true);
+      v.connect_sink(gu::setup_sink_by_name(h, "din"));
+      paired.insert(master.get_class_index());
+    }
+    const auto clock_pid = Ntype::get_sink_pid(Ntype_op::Flop, "clock_pin");
+    for (const auto& l : lows) {
+      if (paired.contains(l.get_class_index())) {
+        continue;
+      }
+      // Every reader, through logic, must be a negedge flop's data pin.
+      std::vector<hhds::Pin_class>           work;
+      absl::flat_hash_set<hhds::Class_index> seen;
+      bool                                   ok = true;
+      for (const auto& e : l.get_driver_pin(0).out_edges()) {
+        work.push_back(e.sink);
+      }
+      while (!work.empty() && ok) {
+        auto s = work.back();
+        work.pop_back();
+        if (gu::is_graph_output_pin(s)) {
+          ok = false;
+          break;
+        }
+        auto       n  = s.get_master_node();
+        const auto op = gu::type_op_of(n);
+        if (op == Ntype_op::Flop) {
+          ok = s.get_port_id() != clock_pid && commit_edge(n, clk) == 0;
+          continue;
+        }
+        if (op == Ntype_op::Latch || op == Ntype_op::Sub || op == Ntype_op::Memory || op == Ntype_op::Fflop) {
+          ok = false;
+          break;
+        }
+        if (!seen.insert(n.get_class_index()).second) {
+          continue;
+        }
+        for (const auto& e : n.out_edges()) {
+          work.push_back(e.sink);
+        }
+      }
+      if (!ok) {
+        *why = std::format("low-transparent latch `{}` is read while open (not only by negedge flops)", gu::debug_name(l));
+        return false;
+      }
+      make_posedge_flop(l, clk, true);
+    }
+    for (auto n : g.body().nodes()) {
+      if (gu::type_op_of(n) == Ntype_op::Latch && paired.contains(n.get_class_index())) {
+        n.del_node();  // a master whose slave now reads its open value directly
+      }
+    }
+  }
   std::vector<hhds::Node_class>                           neg;
   absl::flat_hash_map<hhds::Class_index, hhds::Node_class> pos_of_q;  // posedge flop Q pin -> flop
   for (auto n : g.body().nodes()) {
-    const auto op = gu::type_op_of(n);
-    if (op == Ntype_op::Latch) {
-      *why = "a latch body: only a negedge-flop retry stage is checked against fflop.v so far";
-      return false;
-    }
-    if (op != Ntype_op::Flop) {
+    if (gu::type_op_of(n) != Ntype_op::Flop) {
       continue;
     }
     if (gu::get_driver_of_sink_name(n, "async").is_known_true()) {
       *why = std::format("flop `{}` has an asynchronous reset", gu::debug_name(n));
       return false;
     }
-    if (gu::get_driver_of_sink_name(n, "posclk").is_known_false()) {
+    const int e = commit_edge(n, clk);
+    if (e < 0) {
+      *why = std::format("flop `{}` is not clocked by the stage clock", gu::debug_name(n));
+      return false;
+    }
+    if (e == 0) {
       neg.push_back(n);
     } else {
       pos_of_q.emplace(n.get_driver_pin(0).get_class_index(), n);
@@ -933,7 +1192,6 @@ bool retime_negedge_to_posedge(hhds::Graph& g, std::string* why) {
       swaps.push_back({n, pin, rebuild(drv)});
     }
   }
-  const auto posclk_pid = Ntype::get_sink_pid(Ntype_op::Flop, "posclk");
   for (const auto& s : swaps) {
     const auto pid = Ntype::get_sink_pid(Ntype_op::Flop, s.pin);
     for (auto sink : s.n.inp_pins_snapshot()) {
@@ -944,11 +1202,7 @@ bool retime_negedge_to_posedge(hhds::Graph& g, std::string* why) {
     s.drv.connect_sink(gu::setup_sink_by_name(s.n, s.pin));
   }
   for (const auto& n : kept) {
-    for (auto sink : n.inp_pins_snapshot()) {
-      if (sink.get_port_id() == posclk_pid) {
-        sink.del_sink();  // posclk unset: a posedge flop
-      }
-    }
+    make_posedge_flop(n, clk, false);  // no polarity, no inverted clock
   }
   // Pure flops: every remaining reader moves to the expression; the flop is
   // left without readers (unobservable, skipped by the encoder).
@@ -967,6 +1221,11 @@ bool retime_negedge_to_posedge(hhds::Graph& g, std::string* why) {
       it->second.connect_sink(s);
     }
   }
+  for (const auto& n : neg) {
+    if (pure_value.contains(n.get_driver_pin(0).get_class_index())) {
+      n.del_node();  // read by nothing now; its clock may be one the encoder cannot model (an inverter cell)
+    }
+  }
   return true;
 }
 
@@ -982,6 +1241,35 @@ std::shared_ptr<hhds::Graph> reference_graph(hhds::GraphLibrary& lib, hhds::Grap
 
 std::shared_ptr<hhds::Graph> candidate_graph(hhds::GraphLibrary& lib, hhds::GraphIO& model, const Def_ports& d,
                                              hhds::Graph* def, std::string* why) {
+  // A body that holds instances (a netlist of library cells, a nested module)
+  // is flattened in its OWN library first: an instance cloned into another
+  // library loses its def. The flat copy (no instances left) is then the def.
+  std::shared_ptr<hhds::Graph> own;
+  hhds::GraphLibrary*          dlib = model.get_library();
+  if (dlib != nullptr && dlib != &lib) {
+    bool has_sub = false;
+    for (auto n : def->body().nodes()) {
+      has_sub = has_sub || gu::type_op_of(n) == Ntype_op::Sub;
+    }
+    if (has_sub) {
+      own = candidate_graph(*dlib, model, Def_ports{}, def, why);
+      if (!own) {
+        return nullptr;
+      }
+      def = own.get();
+    }
+  }
+  struct Drop_own {
+    hhds::GraphLibrary*           dlib;
+    std::shared_ptr<hhds::Graph>* own;
+    ~Drop_own() {
+      if (*own) {
+        if (auto oio = (*own)->get_io()) {
+          dlib->delete_graph(oio->get_gid());  // a temporary in the design's library
+        }
+      }
+    }
+  } drop_own{dlib, &own};
   // A port-only stand-in for the candidate def in `lib`: the instance points at
   // it, and the inline splices `def`'s own body in its place.
   static std::atomic<uint64_t> seq{0};
@@ -1020,15 +1308,79 @@ std::shared_ptr<hhds::Graph> candidate_graph(hhds::GraphLibrary& lib, hhds::Grap
     }
     return outs;
   });
-  if (!gu::inline_sub_instance(g.get(), inst, "graph.fflop", def)) {
+  // The own-library flattening pass (dlib == &lib) splices without the
+  // instance prefix: the outer pass adds `u.` once.
+  const bool spliced = gu::inline_sub_instance(g.get(), inst, "graph.fflop", def, false, dlib != &lib);
+  lib.delete_graph(stand->get_gid());  // only the spliced instance referenced it
+  if (!spliced) {
     if (why != nullptr) {
       *why = "its body cannot be inlined for the check";
     }
     return nullptr;
   }
+  // Flatten every instance with a body (a netlist's library cells, a nested
+  // module): the checks below read flops, latches and clock inversions.
+  for (int round = 0; round < 64; ++round) {
+    // The copy lives in `lib`, so a cloned instance's def is looked up by gid:
+    // in the design def's own library (a nested module), else as a cell model.
+    std::vector<std::pair<hhds::Node_class, hhds::Graph*>> subs;
+    std::vector<bool>                                      cells;
+    for (auto n : g->body().nodes()) {
+      if (gu::type_op_of(n) != Ntype_op::Sub) {
+        continue;  // a state-holding cell (subnode_loop) is inlined too: its flop is what the check reads
+      }
+      const auto   sgid = n.get_subnode_gid();
+      hhds::Graph* body = nullptr;
+      if (auto sio = n.get_subnode_io(); sio && sio->get_graph()) {
+        body = sio->get_graph().get();
+      } else if (dlib != nullptr) {
+        if (auto dio = dlib->find_io(sgid); dio && dio->get_graph()) {
+          body = dio->get_graph().get();
+        }
+      }
+      bool cell = false;
+      if (body == nullptr && cell_resolver()) {
+        body = cell_resolver()(sgid);
+        cell = body != nullptr;
+      }
+      if (body != nullptr) {
+        subs.emplace_back(n, body);
+        cells.push_back(cell);
+      }
+    }
+    if (subs.empty()) {
+      break;
+    }
+    for (size_t k = 0; k < subs.size(); ++k) {
+      const auto& [s, body] = subs[k];
+      // A library cell's one state element takes the instance's name (a DFF
+      // cell named `q[3]` holds bit 3 of q), as lec's own --lib splice does, so
+      // the bits regroup into the register they came from.
+      const bool ok = cells[k] ? gu::inline_sub_instance(g.get(), s, "graph.fflop", body, true, true, false, std::string{})
+                               : gu::inline_sub_instance(g.get(), s, "graph.fflop", body);
+      if (!ok) {
+        if (why != nullptr) {
+          *why = "a sub-instance of its body cannot be inlined for the check";
+        }
+        return nullptr;
+      }
+    }
+  }
   if (d.registered_io) {
-    std::string w;
-    if (!retime_negedge_to_posedge(*g, &w)) {
+    std::string     w;
+    hhds::Pin_class clk;
+    for (const auto& p : model.get_input_pin_decls()) {
+      if (p.port_id == d.clk) {
+        clk = g->get_input_pin(p.name);
+      }
+    }
+    if (clk.is_invalid()) {
+      if (why != nullptr) {
+        *why = "no clock port";
+      }
+      return nullptr;
+    }
+    if (!retime_negedge_to_posedge(*g, clk, &w)) {
       if (why != nullptr) {
         *why = std::move(w);
       }
