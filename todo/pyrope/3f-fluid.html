@@ -2189,7 +2189,7 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
   output as a don't-care; it now writes <code>0sb?</code> (otherwise <code>//bench:rocket_sim_pyrope2</code> and
   mixed_soc fail with an invalid-read error).</li>
   </ul></li>
-<li><strong>S11 — Measurements.</strong>
+<li><strong>S11 — Measurements.</strong> (2026-12-01: the mixed_soc simulation part is measured, see S11 under landed; the synthesis part is open.)
   <ul>
   <li>Simulation: <code>mixed_soc/scripts/bench_chisel.sh</code>, run time and <code>sim.eval_counts</code>
   skips, before and after each edit.</li>
@@ -2250,6 +2250,22 @@ fluid resp = div(req, clear=kill_div)</code></pre></li>
 </ul>
 <h3>Subtasks — landed</h3>
 <ul class="subtasks">
+<li><strong>S11 — mixed_soc measurement of the conversions (2026-12-01).</strong> <code>python3 mixed_soc/scripts/run_sim.py pyrope</code> (36,000 cycles,
+ pinned checksum <code>sum=6893873800832869613</code> in every run), one lhd for all runs (livehd e9f356bb9, the lhdsuite pin), <code>lhd_simrt</code>
+ run time, best of 3 to 5. Trees: lhdsuite <code>c0cc1d0</code> (2026-11-27, before S1–S9) and HEAD <code>7651732</code>; the old trees' bare
+ <code>reg x:T</code> lines (an error since the 2026-11-29 ruling) get <code>= nil</code>, their meaning when they were written.
+ <ul>
+ <li>Whole tree: 6.33–6.49 s before, 6.59–6.85 s after. The difference is not the conversions: <code>37fa572</code> changed
+ <code>TileProfiles.selected</code> to the Chipyard MixedRocketBoomV4Config population (12 Rockets plus small/medium/giga/large BOOMs). HEAD with the
+ old <code>TileProfiles.prp</code> runs in 5.63–5.66 s, 12% faster than <code>c0cc1d0</code> on the same harts.</li>
+ <li>Attribution (HEAD with the old harts, one subtree swapped back to <code>c0cc1d0</code>): <code>boom4</code> 6.44–6.46 s (all of the gain);
+ <code>rocket</code> 5.69–5.76 s (about 1.5%, S1/S2/S3); <code>gemmini</code> and <code>chipyard</code> unchanged. <code>boom4</code> at <code>37fa572</code> (the
+ commit before the first boom4 fluid commit, <code>117296c</code>) runs in 6.27–6.33 s, so the boom4 fluid commits (S6, S7/S5, S5r FP pipes, S8
+ TLBuffer/BoomFrontend stages, FPExeUnit empty registers; <code>823ba48</code>'s explicit initializers are in the same range) take mixed_soc from
+ 6.30 s to 5.64 s (10.5%).</li>
+ <li>With the current harts: swapping <code>boom4</code>, <code>rocket</code>, <code>gemmini</code> or <code>chipyard</code> back changes 6.67 s by at most 1–2% (boom4 back: 6.73–6.77 s; the others 6.52–6.68 s), close to the run-to-run spread. Not measured
+ here: synthesis (gated flop bits, ICG count, area, period) of the whole SoC.</li>
+ </ul></li>
 <li><strong>S5r/S8/S9b — more fluid conversions (2026-12-01).</strong> lhdsuite 6b7b326 (livehd ca8ff3b93 + 026cf469c for the compiler fixes they needed):
   S5 IntToFP and FPToFP as <code>pipe[latency]</code> with comb bodies called under the request valid (IntToFPUnit, FPU; EnabledPipe.prp deleted;
   FPExeUnit on empty registers in 60ded9c); S8 BoomFrontend's ElasticReg correction queue and rocket/pyrope2 TLBuffer's two Queues as fluid stages
