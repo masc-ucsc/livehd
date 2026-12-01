@@ -153,13 +153,13 @@ http_archive(
     name = "fmt",
     build_file = "//packages:fmt.BUILD",
     sha256 = "8bc0dfbeccc1ba96dc9c0f9bf0bbc95f3c7a35308122618638c5755f389e5e72",
-    strip_prefix = "fmt-12.2.0",  # matches slang v12.1
+    strip_prefix = "fmt-12.2.0",  # matches slang v12.2
     urls = [
         "https://github.com/fmtlib/fmt/archive/refs/tags/12.2.0.zip",
     ],
 )
 
-# Slang 12.1 FetchContent dependency, supplied offline to CMake.
+# Slang 12.2 FetchContent dependency, supplied offline to CMake.
 http_archive(
     name = "slang_regex",
     build_file_content = """
@@ -171,7 +171,7 @@ filegroup(name = "cmake_root", srcs = ["CMakeLists.txt"], visibility = ["//visib
     urls = ["https://github.com/MikePopoloski/regex/archive/refs/tags/boost-1.91.0.zip"],
 )
 
-# Slang 12.1 FetchContent dependency, supplied offline to CMake.
+# Slang 12.2 FetchContent dependency, supplied offline to CMake.
 http_archive(
     name = "slang_toml",
     build_file_content = """
@@ -187,10 +187,10 @@ http_archive(
     name = "slang",
     build_file = "//packages:slang.BUILD",
     patches = ["//packages:slang.patch"],
-    sha256 = "2bc04d208cfe626aa2722549a03a65d9450ca91d1ceae2a86f4b024c0a257b92",
-    strip_prefix = "slang-12.1",
+    sha256 = "aa10aa818ce8b43a77c48b2d82ff7672acdc98a2e8d1b6ad718506015574714e",
+    strip_prefix = "slang-12.2",
     urls = [
-        "https://github.com/MikePopoloski/slang/archive/refs/tags/v12.1.zip",
+        "https://github.com/MikePopoloski/slang/archive/refs/tags/v12.2.zip",
     ],
 )
 
