@@ -948,7 +948,8 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   for (const auto& model : tech.cells.constants) {
     constant_masters.insert(model.name);
   }
-  size_t constant_domains = 0, retained_demoted = 0;
+  // Counted for diagnosis; no report reads them yet (clang -Werror,-Wunused-but-set-variable).
+  [[maybe_unused]] size_t constant_domains = 0, retained_demoted = 0;
   // Round up the largest per-design 99th percentile of pre-route optimism on near-hold paths (minimax, litedram, LiteEth).
   const double      hold_margin_ps
       = options.clock_skew_hold_margin_ps.value_or(tech.lef.macros.contains("BUFx2_ASAP7_75t_R") ? 29. : 0.);
@@ -1003,7 +1004,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   for (const auto& c : fp.components) {
     instances.emplace(c.name, &c);
   }
-  size_t upsized_sources = 0;  // plain buffers at the root of a large gated subtree, given the strongest drive
+  [[maybe_unused]] size_t upsized_sources = 0;  // plain buffers at the root of a large gated subtree, given the strongest drive
   // Before any plan holds a pin: a plain buffer driving a clock net of 64 or more sinks is a gated subtree's source, which
   // the tree cannot size. Logic optimization upstream sized it for a data load (Sky130HD NVDLA partition_a: two clkbuf_1
   // from IO resynthesis drove 4,353 and 4,097 sinks, clock latency 5.6 ns median). It takes the strongest buffer with the
