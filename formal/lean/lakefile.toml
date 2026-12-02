@@ -44,6 +44,31 @@ srcDir = "../../pass/ISA/RISCV/RTL_Derived_ILA_Simulator"
 name = "LIFTTxn"
 srcDir = "../../pass/ISA/Transaction_Level_Simulator"
 
+# LIFT route 1's reference: Sail RISC-V's RV32IMC model as Lean
+# (pass/ISA/RISCV/Sail_Refined_Simulator/Sail/README.md). `LeanRV32IMC` is the generated model,
+# vendored; `Sail` is lean-sail, the runtime it imports, which `Sail/intake/fetch_runtime.sh`
+# fetches into Sail/runtime (not vendored: run it once first). Built by name, never by default:
+# `lake build LIFTRVSail.SailAudit lift_oracle` (about 160 s and 2 GB per process for the model).
+[[lean_lib]]
+name = "Sail"
+srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator/Sail/runtime"
+leanOptions.weak.linter.style.nameCheck = false
+
+[[lean_lib]]
+name = "LeanRV32IMC"
+srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator/Sail/model"
+leanOptions.weak.linter.style.nameCheck = false
+moreLeanArgs = ["--tstack=400000"]
+moreLeancArgs = ["-fbracket-depth=500"]
+
+# The Sail model as a test oracle (LIFTRVSail/Oracle/Main.lean): `lift_oracle <elf>` or
+# `lift_oracle selftest`.
+[[lean_exe]]
+name = "lift_oracle"
+srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
+root = "LIFTRVSail.Oracle.Main"
+moreLeancArgs = ["-O3", "-DNDEBUG"]
+
 # Generated per-design simulator launchers (pass/lean/Lgraph_IR_Semantics_Simulator/scripts/make_sim_launcher.py).
 # Not in `defaultTargets`: a real design's certificate literal is megabytes of
 # array elements, and nothing else needs it elaborated.

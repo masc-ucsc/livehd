@@ -1,0 +1,10 @@
+--- a/LeanRV32IMC.lean
++++ b/LeanRV32IMC.lean
+@@ -186,5 +186,6 @@
+ 
+ open LeanRV32IMC.Functions
+ 
+-def main (_ : List String) : IO UInt32 := do
++-- LIFT M0: renamed from `main` so that a driver importing the model can define its own `main`
++def sail_io_main (_ : List String) : IO UInt32 := do
+   main_of_sail_main ⟨default, (), default, default, default, default⟩ (sail_model_init >=> sail_main)

@@ -1,0 +1,17 @@
+--- a/Sail/Sail.lean
++++ b/Sail/Sail.lean
+@@ -537,12 +537,12 @@
+   pure s
+ 
+ @[simp_sail]
+-def readRegRef (reg_ref : @RegisterRef Register RegisterType α) : PreSailM RegisterType c ue α := do
++def readRegRef (reg_ref : @RegisterRef Register RegisterType α) : PreSailM RegisterType c ue α :=
+   match reg_ref with | .Reg r => readReg r
+ 
+ @[simp_sail]
+ def writeRegRef (reg_ref : @RegisterRef Register RegisterType α) (a : α) :
+-  PreSailM RegisterType c ue Unit := do
++  PreSailM RegisterType c ue Unit :=
+   match reg_ref with | .Reg r => writeReg r a
+ 
+ @[simp_sail]

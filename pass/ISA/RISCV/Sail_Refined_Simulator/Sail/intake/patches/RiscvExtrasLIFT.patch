@@ -1,0 +1,42 @@
+--- a/handwritten_support/RiscvExtrasExecutable.lean
++++ b/RiscvExtrasLIFT.lean
+@@ -6,10 +6,12 @@
+ --   SPDX-License-Identifier: BSD-2-Clause
+ -- =======================================================================================
+ 
+-import THE_MODULE_NAME.Sail.Sail
++import Sail
+ import THE_MODULE_NAME.Defs
+ 
++open PreSail
+ open Sail
++open ConcurrencyInterfaceV1
+ 
+ def print_bits (_ : String) (_ : BitVec n) : Unit := ()
+ def print_string (_ : String) (_ : String) : Unit := ()
+@@ -26,13 +28,13 @@
+ 
+ variable {Register : Type} {RegisterType : Register → Type} [DecidableEq Register] [Hashable Register]
+ 
+-def plat_term_write {α} : α → SailM Unit := λ _ => panic "TODO"
++def plat_term_write {α} : α → SailM Unit := λ _ => pure ()
+ def plat_term_read : Unit → SailM String := λ _ => panic "TODO"
+ 
+ -- Reservations
+-def load_reservation : Arch.pa → SailM Unit := λ _ => panic "TODO"
+-def match_reservation : Arch.pa → Bool := λ _ => panic "TODO"
+-def cancel_reservation : Unit → SailM Unit := λ _ => panic "TODO"
++def load_reservation : Arch.pa → SailM Unit := λ _ => pure ()   -- LIFT: no A extension
++def match_reservation : Arch.pa → Bool := λ _ => false
++def cancel_reservation : Unit → SailM Unit := λ _ => pure ()   -- called by reset and traps
+ def valid_reservation : Unit → Bool := λ _ => false
+ 
+ def get_16_random_bits : Unit → SailM (BitVec 16) := λ _ => panic "TODO"
+@@ -111,6 +113,6 @@
+ 
+ -- Termination of extensionEnabled
+ instance : SizeOf extension where
+-  sizeOf := extension.toCtorIdx
++  sizeOf := extension.ctorIdx
+ 
+ macro_rules | `(tactic| decreasing_trivial) => `(tactic| decide)

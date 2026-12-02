@@ -1,0 +1,11 @@
+--- a/LeanRV32IMC/RvfiDii.lean
++++ b/LeanRV32IMC/RvfiDii.lean
+@@ -5,6 +5,8 @@
+ set_option maxRecDepth 1_000_000
+ set_option linter.unusedVariables false
+ set_option match.ignoreUnusedAlts true
++-- LIFT M0: the v4.36 `do` elaborator is exponential in print_rvfi_exec (19 `(pure (f (← r)))` statements)
++set_option backward.do.legacy true
+ 
+ open Sail
+ open ConcurrencyInterfaceV1

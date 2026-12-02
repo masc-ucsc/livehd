@@ -9,7 +9,9 @@ like Spike, not cycle by cycle, like Verilator. Unlike Spike, its meaning is pro
 So LIFT's event list equals the RTL's with the stutter cycles removed. The goal is to be faster
 than Verilator, and as fast as Spike.
 
-Status: scaffolding. Each Lean folder holds its first module and its axiom gate. The routes come next.
+Status: each Lean folder holds its first module and its axiom gate. Route 1's reference is in
+place: Sail's RISC-V model as executable Lean, with a test oracle (milestone M1,
+`RISCV/Sail_Refined_Simulator/Sail`). The proofs come next.
 
 ## Layout: one folder per ISA, a generator, and the shared parts
 
@@ -77,8 +79,9 @@ folders under `RISCV/`: a reified spec certificate, block translation, RV64, a t
 
 ## Build and tests
 
-- **Prefixes.** Every Lean prefix of the repository and its source root are listed in
-  `formal/lean/Futamura_Projection_Scripts/source_roots.tsv`. `lean_modules.py`, `.build-proj.sh`,
+- **Prefixes.** Every Lean prefix `.build-proj.sh` can build, and its source root, is listed in
+  `formal/lean/Futamura_Projection_Scripts/source_roots.tsv`. The Sail model (`LeanRV32IMC`) and
+  its runtime (`Sail`) are lake libraries only. `lean_modules.py`, `.build-proj.sh`,
   `build-opt.sh` and `pass/lean/tools/tests/csimp_gate_check.sh` read it. A new route is one line
   there, plus a `[[lean_lib]]` in `formal/lean/lakefile.toml` for the lake side.
 - **`.build-proj.sh`** builds each prefix's `Audit` module and what it imports, with their gate
@@ -86,11 +89,16 @@ folders under `RISCV/`: a reified spec certificate, block translation, RV64, a t
 - **`build-opt.sh`** builds natives. `NO_DEFAULT_ROOTS=1` links a LIFT driver with only its own
   import closure.
 - **The quick tier** (`pass/lean/tools/tests/run_tier.sh quick`) covers LIFT's modules through the
-  build, the axiom and csimp gates, and `no_name_gate.sh`.
+  build, the axiom and csimp gates, `no_name_gate.sh`, and the Sail model's text and licences.
+- **The full tier** builds the Sail model with lake under its axiom gate. It runs the oracle's
+  self-test and the oracle on riscv-tests (`RISCV_TESTS`), and regenerates the model byte for byte
+  (`SAIL_ROOT`, `SAIL_RISCV`).
 
 ## Rules
 
 - **No firmware or OS image lives in this repository.** Test programs are assembled in Lean at test
   time, or come in through environment variables (`RISCV_TESTS`, `SPIKE`, `SAIL_SIM`).
+- **Third-party code:** the generated Sail model is vendored with its BSD-2-Clause licence. lean-sail
+  has no licence file, so it is fetched at a pinned commit and patched at build time.
 - **Downstream simulator repositories port from LiveHD.** LiveHD never names them
   (`no_name_gate.sh`).

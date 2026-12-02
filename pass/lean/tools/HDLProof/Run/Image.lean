@@ -7,6 +7,7 @@ size in memory; the bytes past the file's are zero) and an entry address.
 * ELF: 32- or 64-bit, little- or big-endian, any machine. The `PT_LOAD` segments are kept,
   placed at their physical address (`p_paddr`) or, with `vaddr`, at their virtual one. Each
   rejection names its rule. A dynamic or interpreted executable is refused.
+* ELF symbols (`elfSymbol?`): the value of a named symbol, e.g. an HTIF `tohost` address.
 * `.bin`: the raw bytes at a given address.
 * `.hex`: `$readmemh` words: hex numbers separated by white space, `@<hex>` moves to a word
   address, `//` and `/* */` comments are skipped. Each word is `wordBytes` bytes, little-endian,
@@ -89,6 +90,46 @@ def parseElf (b : ByteArray) (vaddr : Bool := false) : Except String Image := do
       if a.addr < c.addr + c.memsz && c.addr < a.addr + a.memsz then
         return ← rej s!"segments {i} and {j} overlap"
   return { segments := segs, entry }
+
+/-- The value of the ELF symbol `name` (the first `SHT_SYMTAB` entry with that name), e.g. the
+address of an HTIF `tohost` word. `none` when the file has no symbol table, or no such symbol.
+Both classes and byte orders, as `parseElf`; a section or entry past the file's end is no symbol.
+It reads only the section headers, so it adds nothing to what `parseElf` accepts or refuses. -/
+def elfSymbol? (b : ByteArray) (name : String) : Option Nat := Id.run do
+  if b.size < 16 || b.get! 0 != 0x7f || b.get! 1 != 0x45 || b.get! 2 != 0x4c || b.get! 3 != 0x46 then
+    return none
+  let cls := b.get! 4
+  unless cls == 1 || cls == 2 do return none
+  let be := b.get! 5 == 2
+  let f (o n : Nat) : Nat := if be then fieldBE b o n else fieldLE b o n
+  let is64 := cls == 2
+  if b.size < (if is64 then 64 else 52) then return none
+  let shoff := if is64 then f 40 8 else f 32 4
+  let shentsize := if is64 then f 58 2 else f 46 2
+  let shnum := if is64 then f 60 2 else f 48 2
+  unless shentsize == (if is64 then 64 else 40) do return none
+  if shoff + shnum * shentsize > b.size then return none
+  -- (type, offset, size, link) of section `k`
+  let sec (k : Nat) : Nat × Nat × Nat × Nat :=
+    let o := shoff + k * shentsize
+    if is64 then (f (o + 4) 4, f (o + 24) 8, f (o + 32) 8, f (o + 40) 4)
+    else (f (o + 4) 4, f (o + 16) 4, f (o + 20) 4, f (o + 24) 4)
+  let esz := if is64 then 24 else 16
+  let target := name.toUTF8
+  for k in [0:shnum] do
+    let (ty, off, size, link) := sec k
+    unless ty == 2 && link < shnum do continue
+    let (_, stroff, strsize, _) := sec link
+    if off + size > b.size || stroff + strsize > b.size then continue
+    for j in [0:size / esz] do
+      let e := off + j * esz
+      let nm := f e 4
+      -- the name: the bytes at the string table's offset `nm`, then a 0
+      if nm + target.size ≥ strsize then continue
+      let s := stroff + nm
+      if b.extract s (s + target.size) == target && b.get! (s + target.size) == 0 then
+        return some (if is64 then f (e + 8) 8 else f (e + 4) 4)
+  return none
 
 /-! ## Raw binary and `$readmemh` words -/
 

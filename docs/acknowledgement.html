@@ -169,11 +169,13 @@ studied for ideas, without using their code, are under <a href="#tools-inspirati
 <li><a href="https://github.com/louiskenzo/dye">dye</a> — colors for Graphviz output; <a href="https://github.com/WojciechMula/toys">Wojciech Muła's linux-perf-events</a> — perf counters; sfc64 from PractRand — <code>core/lrand.hpp</code>.</li>
 <li><a href="https://github.com/google/skywater-pdk">SkyWater SKY130</a> cells, <a href="https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts">OpenROAD-flow-scripts</a> platform files and the TAU 2015 timing-contest fixtures — hermetic test data. The native SKY130HD power-grid profile follows the ORFS SKY130HD PDN, tapcell and track scripts.</li>
 <li><a href="https://www.contributor-covenant.org">Contributor Covenant</a> — the code of conduct.</li>
+<li><a href="https://github.com/riscv/sail-riscv">Sail RISC-V</a> (the RISC-V formal specification), with <a href="https://github.com/rems-project/sail">Sail</a>'s Lean backend — the RV32IMC model, generated as Lean and vendored in <code>pass/ISA/RISCV/Sail_Refined_Simulator/Sail/model</code> (BSD-2-Clause, <code>LICENCE.sail-riscv</code>), with the executable extras adapted from Sail RISC-V's <code>RiscvExtrasExecutable.lean</code>; LIFT's route 1 is proved against it. <a href="https://github.com/rems-project/lean-sail">lean-sail</a>, the Lean runtime the model imports, is fetched at a pinned commit and patched at build time (<code>Sail/intake/fetch_runtime.sh</code>), not vendored.</li>
 </ul>
 
 <h3 id="tools-external">External tools in our flows</h3>
 <ul class="tools">
 <li><a href="https://github.com/steveicarus/iverilog">Icarus Verilog</a> and <a href="https://github.com/verilator/verilator">Verilator</a> — reference simulators for checks, fuzzing and speed baselines.</li>
+<li><a href="https://github.com/riscv-software-src/riscv-isa-sim">Spike</a>, Sail RISC-V's C emulator and <a href="https://github.com/riscv-software-src/riscv-tests">riscv-tests</a> — references and test programs for LIFT's ISA simulators (<code>pass/ISA</code>); <a href="https://github.com/Z3Prover/z3">Z3</a> for Sail's constraint solving when the model is regenerated.</li>
 <li><a href="https://github.com/YosysHQ/yosys">yosys-smtbmc</a> with <a href="https://github.com/Z3Prover/z3">Z3</a> — bounded equivalence of generated Verilog.</li>
 <li><a href="https://github.com/The-OpenROAD-Project/OpenROAD">OpenROAD</a> and <a href="https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts">OpenROAD-flow-scripts</a> — DRC on routed DEF, the routing handoff, assembled chunk legality and global-route timing checks, power-grid checks and the reference flow.</li>
 <li>The interactive macro-placement experiments draw on <a href="https://github.com/fenggev56/PlaceReasoner-Beta">PlaceReasoner-Beta</a> and use external tasks from <a href="https://huggingface.co/datasets/fenggev566/PlaceReasoner-Bench">PlaceReasoner-Bench</a>.</li>
@@ -684,7 +686,7 @@ LiveHD exchanges site-aligned strips and gives both workers complementary row ex
 <li>Z. Manna, A. Pnueli. <em>Completing the Temporal Picture.</em> TCS 83, 1991.<span class="use">Helpful transitions in <code>HDLProof/Theory/Progress.lean</code>.</span></li>
 <li>G. Kahn. <em>The Semantics of a Simple Language for Parallel Programming.</em> IFIP Congress 1974.<span class="use">Kahn determinism in <code>HDLProof/Theory/Channels.lean</code>.</span></li>
 <li>A. Mazurkiewicz. <em>Trace Theory.</em> Advances in Petri Nets, 1987.<span class="use">The diamond lemma in <code>HDLProof/Theory/Channels.lean</code>.</span></li>
-<li>A. Armstrong et al. <em>ISA Semantics for ARMv8-A, RISC-V, and CHERI-MIPS.</em> POPL 2019. <a href="https://doi.org/10.1145/3290384">doi</a><span class="use">Sail, a planned refinement target (<code>formal/translation_correctness</code>).</span></li>
+<li>A. Armstrong et al. <em>ISA Semantics for ARMv8-A, RISC-V, and CHERI-MIPS.</em> POPL 2019. <a href="https://doi.org/10.1145/3290384">doi</a><span class="use">Sail, a planned refinement target (<code>formal/translation_correctness</code>), and the reference LIFT's route 1 is proved against (<code>pass/ISA/RISCV/Sail_Refined_Simulator</code>).</span></li>
 </ul>
 
 <h4>Testing and fuzzing</h4>

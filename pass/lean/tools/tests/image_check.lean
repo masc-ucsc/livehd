@@ -9,6 +9,9 @@ toolchain): one `PT_LOAD` segment of 8 file bytes (and 4 more in memory, zero) a
 0x1000, `p_vaddr` 0x80001000, entry 0x1004, in each of ELFCLASS32/ELFCLASS64 and
 little/big-endian. Each must give that one segment at 0x1000 (0x80001000 with `vaddr`). The
 refusals: a `PT_INTERP` header, class byte 3, data byte 3, `ET_DYN`, a truncated file, bad magic.
+Symbols (`elfSymbol?`): an executable with a string table and a symbol table (`tohost` =
+0x80001000, `begin` = 0x80000000), in each class and byte order: both are found, a prefix of a
+name (`tohos`) and an absent name are not, and a file without section headers has no symbols.
 `.hex`: `@10 /* c */ 11 // x` then `22` is words 16 and 17. Placement: 4 bytes at base + 4 into
 a 32-bit memory is word 1, little-endian; bytes below the base or past the depth are refused.
 
@@ -49,6 +52,37 @@ def mkElf (is64 be : Bool) (ptype : Nat := 1) (cls : Option Nat := none) (data :
     else
       f 4 ptype ++ f 4 off ++ f 4 0x80001000 ++ f 4 0x1000 ++ f 4 8 ++ f 4 12 ++ f 4 5 ++ f 4 4
   ⟨(ehdr ++ phdr ++ [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]).toArray⟩
+
+/-- An executable with no program header and three sections: null, `.symtab` (linked to 2) and
+`.strtab`. The symbols: the null entry, `tohost` = 0x80001000, `begin` = 0x80000000. Layout: the
+header, the string table, the symbol table, the section headers. -/
+def mkElfSym (is64 be : Bool) : ByteArray :=
+  let f := field be
+  let ehsize := if is64 then 64 else 52
+  let strtab : List UInt8 := [0] ++ "tohost".toUTF8.toList ++ [0] ++ "begin".toUTF8.toList ++ [0]
+  let stroff := ehsize
+  let esz := if is64 then 24 else 16
+  let sym (nm v : Nat) : List UInt8 :=
+    if is64 then f 4 nm ++ [0x10, 0] ++ f 2 1 ++ f 8 v ++ f 8 0
+    else f 4 nm ++ f 4 v ++ f 4 0 ++ [0x10, 0] ++ f 2 1
+  let symtab := sym 0 0 ++ sym 1 0x80001000 ++ sym 8 0x80000000
+  let symoff := stroff + strtab.length
+  let shoff := symoff + 3 * esz
+  let shsize := if is64 then 64 else 40
+  let shdr (ty off size link : Nat) : List UInt8 :=
+    if is64 then f 4 0 ++ f 4 ty ++ f 8 0 ++ f 8 0 ++ f 8 off ++ f 8 size ++ f 4 link ++ f 4 0 ++ f 8 0 ++ f 8 esz
+    else f 4 0 ++ f 4 ty ++ f 4 0 ++ f 4 0 ++ f 4 off ++ f 4 size ++ f 4 link ++ f 4 0 ++ f 4 0 ++ f 4 esz
+  let ident : List UInt8 := [0x7f, 0x45, 0x4c, 0x46, if is64 then 2 else 1, if be then 2 else 1, 1, 0] ++
+    List.replicate 8 0
+  let ehdr :=
+    if is64 then
+      ident ++ f 2 2 ++ f 2 243 ++ f 4 1 ++ f 8 0x80000000 ++ f 8 0 ++ f 8 shoff ++ f 4 0 ++
+        f 2 ehsize ++ f 2 56 ++ f 2 0 ++ f 2 shsize ++ f 2 3 ++ f 2 0
+    else
+      ident ++ f 2 2 ++ f 2 243 ++ f 4 1 ++ f 4 0x80000000 ++ f 4 0 ++ f 4 shoff ++ f 4 0 ++
+        f 2 ehsize ++ f 2 32 ++ f 2 0 ++ f 2 shsize ++ f 2 3 ++ f 2 0
+  let shdrs := shdr 0 0 0 0 ++ shdr 2 symoff (3 * esz) 2 ++ shdr 3 stroff strtab.length 0
+  ⟨(ehdr ++ strtab ++ symtab ++ shdrs).toArray⟩
 
 /-- The one segment, as (address, file bytes, size in memory), and the entry; or the refusal. -/
 def summary (r : Except String Image) : String :=
@@ -102,7 +136,19 @@ def main : IO UInt32 := do
     ((toWords img 0x100 32 4).toOption == some #[(1, 0x12345678)]) fails
   fails := expect "toWords: a byte below the base is refused" ((toWords img 0x108 32 4).toOption.isNone) fails
   fails := expect "toWords: a byte past the depth is refused" ((toWords img 0x100 32 1).toOption.isNone) fails
-  -- 5. the self-check: a wrong expectation must fail this file's comparison
+  -- 5. symbols: both classes, both byte orders; a prefix and an absent name are no symbol
+  for is64 in [false, true] do
+    for be in [false, true] do
+      let nm := s!"symbols ELF{if is64 then 64 else 32} {if be then "big" else "little"}-endian"
+      let b := mkElfSym is64 be
+      n := n + 4
+      fails := expect s!"{nm}: tohost = 0x80001000 ({elfSymbol? b "tohost"})" (elfSymbol? b "tohost" == some 0x80001000) fails
+      fails := expect s!"{nm}: begin = 0x80000000 ({elfSymbol? b "begin"})" (elfSymbol? b "begin" == some 0x80000000) fails
+      fails := expect s!"{nm}: the prefix tohos is no symbol" (elfSymbol? b "tohos" == none) fails
+      fails := expect s!"{nm}: an absent name is no symbol" (elfSymbol? b "missing" == none) fails
+  n := n + 1
+  fails := expect "symbols: a file without section headers has none" (elfSymbol? (mkElf false false) "tohost" == none) fails
+  -- 6. the self-check: a wrong expectation must fail this file's comparison
   n := n + 1
   let selfCheck := expect "self-check" (summary (parseElf (mkElf false false)) == segAt 0x2000) #[]
   fails := expect "self-check: a wrong expectation is reported as a failure" (selfCheck.size == 1) fails

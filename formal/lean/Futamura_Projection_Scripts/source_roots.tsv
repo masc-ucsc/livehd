@@ -2,6 +2,8 @@
 # One line per prefix: <prefix><TAB><root>. A module `P.A.B` is the file <root>/P/A/B.lean.
 # Read by lean_modules.py, .build-proj.sh, build-opt.sh and pass/lean/tools/tests/csimp_gate_check.sh,
 # so a new prefix is this one line (plus a `[[lean_lib]]` in lakefile.toml for the lake side).
+# Not listed: the prefixes only lake builds, `LeanRV32IMC` (Sail's generated RISC-V model) and `Sail`
+# (its runtime), in pass/ISA/RISCV/Sail_Refined_Simulator/Sail; their lake libraries name their roots.
 LeanSemanticPrimitives	formal/lean
 HDLProof	pass/lean/tools
 LIFT	pass/ISA/Shared
