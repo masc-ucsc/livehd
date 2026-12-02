@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # run_tier.sh quick|full|long: the Lean tools' tests, by tier, in one run.
 #
-#   quick  every commit (about 30 min): .build-proj.sh (every module, DirectTests' guards, the DCERT4
+#   quick  every commit (about 30 min): .build-proj.sh (every module, those of LIFT under pass/ISA
+#          included, DirectTests' guards, the DCERT4
 #          codec's and admission's guards (CertIOChecks), the axiom gate, the format theorems' gate
 #          lines, the @[csimp] theorems' gate lines; a module whose build says `declaration uses
 #          sorry` fails), a check that .olean-dev is a build of these sources (check_fresh.sh), the
 #          axiom gate's own controls and the build's sorry check's (axiom_gate_controls.sh), every
 #          @[csimp] theorem gated (csimp_gate_check.sh: Lean reads each @[csimp] theorem of the
 #          built library and fails when one has no #audit_axioms line in a built module, after its
-#          negative control, a fixture whose ungated theorems it must report), the Lean-only checks
+#          negative control, a fixture whose ungated theorems it must report), no file names a
+#          downstream simulator repository (no_name_gate.sh, after its control), the Lean-only checks
 #          (image_check: program images; engine_examples: every engine
 #          on lgraph-sim's in-Lean examples, each example's run covered, and the ir route's refusal
 #          of the malformed ones; engine_example: formats/engine.md's worked example on every route
@@ -143,6 +145,7 @@ fi
 run_test fresh_build - bash "$SCRIPT_DIR/check_fresh.sh" "$ROOT"
 run_test axiom_gate_controls '^axiom_gate_controls: PASS' bash "$ROOT/pass/lean/specialization/tests/axiom_gate_controls.sh"
 run_test csimp_gate '^PASS csimp_gate: ' bash "$SCRIPT_DIR/csimp_gate_check.sh" "$OUT/csimp_gate"
+run_test no_name_gate '^PASS no_name_gate: ' bash "$SCRIPT_DIR/no_name_gate.sh" "$OUT/no_name_gate"
 for c in native_symbolic fp_symbolic mem_addr_check getmask_fast_check wide_fast_check legacy_fast_check \
          residual_opt_check residual_inc_check stim_tab_check ckpt_check image_check; do
   run_test "$c" '^PASS' lean_check "$c"

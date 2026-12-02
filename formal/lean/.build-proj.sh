@@ -25,8 +25,15 @@ export LEAN_NUM_THREADS=4
 # indirectly, is built, and a new module needs adding here only when no root imports it. The
 # list fails the build when an imported file is missing or anything imports Mathlib.
 # Mathlib-free modules only (see the header). The tools (pass/lean/tools, HDLProof) are a second
-# source root, compiled into the same olean dir after the semantic core, which they import.
+# source root, compiled into the same olean dir after the semantic core, which they import. Every
+# further prefix (LIFT, the ISA simulators under pass/ISA) has its source root in
+# Futamura_Projection_Scripts/source_roots.tsv and is compiled after the tools, which it may import.
 TOOLS="$(cd ../../pass/lean/tools && pwd)"
+declare -A SRCROOT=()
+while IFS=$'\t' read -r p r; do
+  [[ -z "$p" || "$p" == \#* ]] && continue
+  SRCROOT[$p]="$r"
+done < Futamura_Projection_Scripts/source_roots.tsv
 ROOTS=(
   # vc: the verified compiler, its proved optimizer and its incremental, event-driven, memory
   # table and chunk-skipping steps (the chain below ResidualWork)
@@ -108,30 +115,44 @@ ROOTS=(
   HDLProof.Run.Trace
   # the tools' audit: fails the build on a non-standard axiom
   HDLProof.Check.Audit
+  # LIFT, the ISA simulators (pass/ISA, one folder per ISA): each prefix's axiom gate, which imports its modules
+  LIFT.Audit
+  LIFTRV.Audit
+  LIFTRVSail.Audit
+  LIFTRVIla.Audit
+  LIFTTxn.Audit
 )
 # The proof tools (pass/lean/tools/proof), the simulation drivers (pass/lean/tools/sim) and the
 # tools' tests run interpreted against .olean-dev: their imports are roots.
 ROOT_FILES=(../../pass/lean/tools/proof/*.lean ../../pass/lean/tools/sim/*.lean Futamura_Projection_Scripts/cert_trace.lean
   Futamura_Projection_Scripts/dcert2_memroute.lean ../../pass/lean/tools/tests/*.lean)
+# the ISA simulators' drivers and tests, when a route has any
+shopt -s nullglob
+ROOT_FILES+=(../../pass/ISA/*/sim/*.lean ../../pass/ISA/*/tests/*.lean
+  ../../pass/ISA/*/*/sim/*.lean ../../pass/ISA/*/*/tests/*.lean)
+shopt -u nullglob
 GEN=$(python3 Futamura_Projection_Scripts/lean_modules.py "${ROOTS[@]}" "${ROOT_FILES[@]}") \
   || { echo "the module list could not be made (above)" >&2; exit 1; }
-MODULES=(); TOOL_MODULES=()
+MODULES=(); TOOL_MODULES=(); MORE_MODULES=()
 while IFS= read -r m; do
   case "$m" in
     LeanSemanticPrimitives/*) MODULES+=("${m#LeanSemanticPrimitives/}") ;;
     HDLProof/*) TOOL_MODULES+=("$m") ;;
+    *) MORE_MODULES+=("$m") ;;
   esac
 done <<< "$GEN"
 
 # A bare name on the command line means a Projection module; a path is taken
 # as given, so `./.build-proj.sh Compiler/DesignSemantics` also works, and a
-# tools module is named by its HDLProof path (`HDLProof/Sym/ConjT`).
+# tools module is named by its HDLProof path (`HDLProof/Sym/ConjT`), a module of a further prefix by
+# its path under its source root (`LIFT/Arch`).
 if [ $# -gt 0 ]; then
-  MODULES=(); TOOL_MODULES=()
+  MODULES=(); TOOL_MODULES=(); MORE_MODULES=()
   for a in "$@"; do
     if   [ -f "LeanSemanticPrimitives/$a.lean" ];            then MODULES+=("$a")
     elif [ -f "LeanSemanticPrimitives/Projection/$a.lean" ]; then MODULES+=("Projection/$a")
     elif [ -f "$TOOLS/$a.lean" ];                            then TOOL_MODULES+=("$a")
+    elif [ -n "${SRCROOT[${a%%/*}]:-}" ] && [ -f "../../${SRCROOT[${a%%/*}]}/$a.lean" ]; then MORE_MODULES+=("$a")
     else echo "  no such module: $a" >&2; exit 2
     fi
   done
@@ -168,6 +189,10 @@ done
 for m in "${TOOL_MODULES[@]}"; do
   build_one "$m" "$TOOLS" "$TOOLS/$m.lean" "$OUT/$m.olean"
 done
+for m in "${MORE_MODULES[@]}"; do
+  r="$(cd "../../${SRCROOT[${m%%/*}]}" && pwd)"
+  build_one "$m" "$r" "$r/$m.lean" "$OUT/$m.olean"
+done
 # The sources this .olean-dev was built from, one `sha256sum` line each (paths from the repository
 # root), so a test can check that it runs on a build of the current sources
 # (pass/lean/tools/tests/check_fresh.sh). A full build writes the list; a build of named modules
@@ -176,6 +201,7 @@ SRCS="$OUT/SOURCES.sha256"
 built=()
 for m in "${MODULES[@]}"; do built+=("formal/lean/LeanSemanticPrimitives/$m.lean"); done
 for m in "${TOOL_MODULES[@]}"; do built+=("pass/lean/tools/$m.lean"); done
+for m in "${MORE_MODULES[@]}"; do built+=("${SRCROOT[${m%%/*}]}/$m.lean"); done
 if [ $rc -ne 0 ]; then
   rm -f "$SRCS"
 elif [ ${#built[@]} -gt 0 ]; then

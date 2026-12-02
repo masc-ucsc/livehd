@@ -25,6 +25,9 @@ brew install elan
 
 ## Code layout
 
+The ISA-level simulators (LIFT: fast, proved RISC-V simulators, one folder per route) live in
+`pass/ISA/` (`pass/ISA/README.md`); this folder holds the RTL simulators and their exporter.
+
 The exporter is split by who uses each part.
 
 * `Exporter/Frontend/` is the front half. Every route uses it, including

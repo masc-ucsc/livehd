@@ -19,6 +19,31 @@ name = "LeanSemanticPrimitives"
 name = "HDLProof"
 srcDir = "../../pass/lean/tools"
 
+# LIFT, the ISA simulators (pass/ISA/README.md): the ISA-independent modules (`LIFT`), and per ISA
+# its shared modules and one library per route (RISC-V: `LIFTRV`, `LIFTRVSail`, `LIFTRVIla`), and the
+# designs other than CPUs (`LIFTTxn`). Their Mathlib-free modules are built by `.build-proj.sh`; lake
+# builds them by name, for the Mathlib-side proofs that import them. No root files; not in `defaultTargets`. The prefixes and
+# their source roots are also listed in Futamura_Projection_Scripts/source_roots.tsv.
+[[lean_lib]]
+name = "LIFT"
+srcDir = "../../pass/ISA/Shared"
+
+[[lean_lib]]
+name = "LIFTRV"
+srcDir = "../../pass/ISA/RISCV/Shared"
+
+[[lean_lib]]
+name = "LIFTRVSail"
+srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
+
+[[lean_lib]]
+name = "LIFTRVIla"
+srcDir = "../../pass/ISA/RISCV/RTL_Derived_ILA_Simulator"
+
+[[lean_lib]]
+name = "LIFTTxn"
+srcDir = "../../pass/ISA/Transaction_Level_Simulator"
+
 # Generated per-design simulator launchers (pass/lean/Lgraph_IR_Semantics_Simulator/scripts/make_sim_launcher.py).
 # Not in `defaultTargets`: a real design's certificate literal is megabytes of
 # array elements, and nothing else needs it elaborated.

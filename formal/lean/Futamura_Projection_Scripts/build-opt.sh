@@ -11,7 +11,10 @@
 # EXTRA_MODULES="Compiler/ReifyGen" builds further LeanSemanticPrimitives modules after the
 # list below and links them into THIS invocation's probes only (a per-design TV driver,
 # pass/lean/tools/scripts/make_tv_sim.py: ReifyGen imports Lean, whose front end such a
-# binary then carries). Unset, nothing changes.
+# binary then carries). A path whose first component is a prefix of source_roots.tsv
+# (EXTRA_MODULES="LIFT/Arch") names a module of that prefix. Unset, nothing changes.
+# NO_DEFAULT_ROOTS=1 leaves the list below out: the probes then link only their own import closure
+# (and EXTRA_MODULES), e.g. a LIFT simulator that needs none of the RTL routes. Unset, nothing changes.
 #
 # Incremental: a module is rebuilt only when its object is missing or older than
 # its source, its .olean or its .c (an interrupted build), or when a module it
@@ -40,6 +43,12 @@ export LEAN_PATH="$OUT"
 # nothing imports it. The list fails the build when an imported file is missing or anything
 # imports Mathlib.
 TOOLS="$(cd ../../pass/lean/tools && pwd)"
+# every further prefix (LIFT, the ISA simulators under pass/ISA) and its source root
+declare -A SRCROOT=()
+while IFS=$'\t' read -r p r; do
+  [[ -z "$p" || "$p" == \#* ]] && continue
+  SRCROOT[$p]="$r"
+done < Futamura_Projection_Scripts/source_roots.tsv
 ROOTS=(
   # vc (the chain below ResidualWork) and the fp memory route's variants and runner support
   # (Projection.RunnerSupport; the probes' Proto.RunnerSupport comes with a probe that imports it)
@@ -75,14 +84,19 @@ ROOTS=(
 # EXTRA_MODULES (paths under LeanSemanticPrimitives/) are roots of this invocation only, so they
 # and whatever they import are built and linked into these probes
 EXTRA_ROOTS=()
-for m in ${EXTRA_MODULES:-}; do EXTRA_ROOTS+=("LeanSemanticPrimitives.${m//\//.}"); done
+for m in ${EXTRA_MODULES:-}; do
+  if [ -n "${SRCROOT[${m%%/*}]:-}" ]; then EXTRA_ROOTS+=("${m//\//.}")
+  else EXTRA_ROOTS+=("LeanSemanticPrimitives.${m//\//.}"); fi
+done
+[ "${NO_DEFAULT_ROOTS:-0}" = 1 ] && ROOTS=()
 GEN=$(python3 Futamura_Projection_Scripts/lean_modules.py "${ROOTS[@]}" "${EXTRA_ROOTS[@]}" "$@") \
   || { echo "the module list could not be made (above)" >&2; exit 1; }
-MODULES=(); TOOL_MODULES=()
+MODULES=(); TOOL_MODULES=(); MORE_MODULES=()
 while IFS= read -r m; do
   case "$m" in
     LeanSemanticPrimitives/*) MODULES+=("${m#LeanSemanticPrimitives/}") ;;
     HDLProof/*) TOOL_MODULES+=("$m") ;;
+    *) MORE_MODULES+=("$m") ;;
   esac
 done <<< "$GEN"
 JOBS=${JOBS:-4}
@@ -134,6 +148,10 @@ done
 for m in "${TOOL_MODULES[@]}"; do
   module "$TOOLS/$m.lean" "$OUT/$m.olean" "${m//\//_}" -R "$TOOLS"
 done
+for m in "${MORE_MODULES[@]}"; do
+  r="$(cd "../../${SRCROOT[${m%%/*}]}" && pwd)"
+  module "$r/$m.lean" "$OUT/$m.olean" "${m//\//_}" -R "$r"
+done
 wait
 [ -z "$(ls -A "$FAILS")" ] || { echo "C compile failed: $(ls "$FAILS" | tr '\n' ' ')" >&2; exit 1; }
 echo "modules: $REBUILT rebuilt, $KEPT up to date ($((SECONDS - T0)) s)"
@@ -171,6 +189,7 @@ echo "$WANT" > "$STAMP"
 srcs=()
 for m in "${MODULES[@]}"; do srcs+=("formal/lean/LeanSemanticPrimitives/$m.lean"); done
 for m in "${TOOL_MODULES[@]}"; do srcs+=("pass/lean/tools/$m.lean"); done
+for m in "${MORE_MODULES[@]}"; do srcs+=("${SRCROOT[${m%%/*}]}/$m.lean"); done
 for PROBE in "$@"; do
   pb=$(basename "$PROBE" .lean)
   rel=$(realpath --relative-to=../.. "$PROBE")

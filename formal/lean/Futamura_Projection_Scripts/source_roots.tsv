@@ -1,0 +1,11 @@
+# Every Lean module prefix of this repository and its source root, from the repository root.
+# One line per prefix: <prefix><TAB><root>. A module `P.A.B` is the file <root>/P/A/B.lean.
+# Read by lean_modules.py, .build-proj.sh, build-opt.sh and pass/lean/tools/tests/csimp_gate_check.sh,
+# so a new prefix is this one line (plus a `[[lean_lib]]` in lakefile.toml for the lake side).
+LeanSemanticPrimitives	formal/lean
+HDLProof	pass/lean/tools
+LIFT	pass/ISA/Shared
+LIFTRV	pass/ISA/RISCV/Shared
+LIFTRVSail	pass/ISA/RISCV/Sail_Refined_Simulator
+LIFTRVIla	pass/ISA/RISCV/RTL_Derived_ILA_Simulator
+LIFTTxn	pass/ISA/Transaction_Level_Simulator

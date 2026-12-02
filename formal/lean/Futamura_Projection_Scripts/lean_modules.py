@@ -4,9 +4,10 @@
     lean_modules.py ROOT...
 
 A ROOT is a module name (LeanSemanticPrimitives.Compiler.ResidualWork, HDLProof.Run.Sound) or a
-.lean file (a driver or probe: its imports are roots, the file itself is not listed). Modules
-under LeanSemanticPrimitives are found in formal/lean, modules under HDLProof in
-pass/lean/tools; Init, Std and Lean are the toolchain's and are skipped.
+.lean file (a driver or probe: its imports are roots, the file itself is not listed). A module's
+prefix names its source root in source_roots.tsv (next to this script): LeanSemanticPrimitives in
+formal/lean, HDLProof in pass/lean/tools, the LIFT prefixes under pass/ISA; Init, Std and Lean are
+the toolchain's and are skipped.
 
 Prints one module per line, as its path without `.lean` (LeanSemanticPrimitives/Compiler/X,
 HDLProof/Run/Y), every module after the modules it imports. Exits 1, naming the importer, when
@@ -25,8 +26,22 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LEAN = os.path.dirname(HERE)  # formal/lean
-TOOLS = os.path.normpath(os.path.join(LEAN, '..', '..', 'pass', 'lean', 'tools'))
-LOCAL = {'LeanSemanticPrimitives': LEAN, 'HDLProof': TOOLS}
+REPO = os.path.normpath(os.path.join(LEAN, '..', '..'))
+
+
+def source_roots():
+    """prefix -> absolute source root, from source_roots.tsv"""
+    roots = {}
+    with open(os.path.join(HERE, 'source_roots.tsv')) as fh:
+        for line in fh:
+            if not line.strip() or line.startswith('#'):
+                continue
+            prefix, root = line.rstrip('\n').split('\t')
+            roots[prefix] = os.path.join(REPO, root)
+    return roots
+
+
+LOCAL = source_roots()
 TOOLCHAIN = {'Init', 'Std', 'Lean', 'Lake'}
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # csimp_gate_check.sh [DIR]: every @[csimp] theorem of the library (the modules .build-proj.sh
-# built into formal/lean/.olean-dev, under LeanSemanticPrimitives and HDLProof) has an
+# built into formal/lean/.olean-dev, under every prefix of formal/lean/Futamura_Projection_Scripts/source_roots.tsv) has an
 # #audit_axioms line in a built module (csimp_gate_check.lean: Lean reads the theorems from its
 # csimp extension and resolves the gate lines as the gate does). First the negative control:
 # fixtures/csimp_gate/CsimpGateControl.lean, built into DIR, must FAIL the check with exactly its
@@ -38,8 +38,14 @@ got_local=$(grep -c '^LOCAL CsimpGateControl.lean:' "$D/control.log")
 echo "control: the fixture's 4 ungated @[csimp] theorems and its local csimp reported, its 3 gated ones not"
 
 # the library
-(cd "$L" && LEAN_PATH="$L/.olean-dev" lean --run "$HERE/csimp_gate_check.lean" \
-  "$L=LeanSemanticPrimitives" "$R/pass/lean/tools=HDLProof") > "$D/library.log" 2>&1
+# every source root of the repository (formal/lean/Futamura_Projection_Scripts/source_roots.tsv)
+pairs=()
+while IFS=$'\t' read -r p r; do
+  [[ -z "$p" || "$p" == \#* ]] && continue
+  pairs+=("$R/$r=$p")
+done < "$L/Futamura_Projection_Scripts/source_roots.tsv"
+(cd "$L" && LEAN_PATH="$L/.olean-dev" lean --run "$HERE/csimp_gate_check.lean" "${pairs[@]}") \
+  > "$D/library.log" 2>&1
 rc=$?
 grep -vE '^gated ' "$D/library.log"
 echo "(the gate line of each theorem: $D/library.log)"
