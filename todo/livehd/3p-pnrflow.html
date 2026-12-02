@@ -200,10 +200,14 @@ finished placement and CTS in 2,500 s of one bazel build). This is the start of 
 <tr><td>LiveHD</td><td>0</td><td>40</td><td>975 MHz</td><td>&minus;39 ps</td><td>250 s</td><td>about 250 s</td><td>69 mm</td><td>51,809 um</td><td>1.33</td><td>19,836</td><td>4,725 um2</td></tr>
 <tr><td rowspan="2">p</td><td>OpenROAD</td><td>0</td><td>370</td><td><strong>689 MHz</strong></td><td><strong>+7.5 ps</strong></td><td>612 + 1,171 s</td><td>18,370 s</td><td>484 mm</td><td>347,218 um</td><td>1.39</td><td>113,041</td><td>59,571 um2</td></tr>
 <tr><td>LiveHD</td><td>0</td><td>789</td><td>503 MHz</td><td>&minus;666 ps</td><td>9,220 s</td><td>about 9,220 s</td><td>1,631 mm</td><td>1,381,115 um</td><td>1.18</td><td>108,582</td><td>68,946 um2</td></tr>
+<tr><td rowspan="2">o</td><td>OpenROAD</td><td>0</td><td>1,054</td><td>518.5 MHz</td><td>&minus;23.7 ps</td><td>about 2,500 s (with c and p) + 3,706 s</td><td>26,881 s (route)</td><td>&mdash;</td><td>&mdash;</td><td>&mdash;</td><td>&mdash;</td><td>&mdash;</td></tr>
+<tr><td>LiveHD</td><td colspan="12">fails after 8,948 s: final clock tree build failed: no legal common clock leaf for a discrete gate fork (AND2x2 clock gate)</td></tr>
 </tbody>
 </table>
 <p>Partition o: LiveHD fails after 8,948 s with "final clock tree build failed: no legal common clock leaf for discrete gate fork"
-(an AND2x2 clock gate; with <code>pcrs.leaf_radius_um</code> at its default 0); OpenROAD's route was still running. Partition c: LiveHD was stopped by the harness's 3 hour
+(an AND2x2 clock gate; with <code>pcrs.leaf_radius_um</code> at its default 0); OpenROAD routed it (its hold is slightly negative here, &minus;23.7 ps, the only one of the four). Wire and HPWL
+of o and the c row are not in yet. A note on the DRC column: OpenROAD's own detailed router ends each of the four routes with 0 violations (DRT-0199); the markers in the table are
+the independent check of the harness (OpenROAD <code>check_drc</code> on two gcell grids, reported where both agree), run on both flows' DEFs the same way. So the target of rank 2 is a count under that check, not 0 of the router's own. Partition c: LiveHD was stopped by the harness's 3 hour
 default while still in the gate (round 10 of its loop, about 770 s per round, 12% more area per round); rerun with a longer limit, OpenROAD's route still running. OpenROAD wall is
 its flow to CTS plus its route, on 8 threads (CPU is the sum over threads).</p>
 <p><strong>What this changes in the plan</strong> (proposals of the session that ran it; none applied without the owner):</p>
@@ -217,7 +221,7 @@ and c runs past three hours. LiveHD is about even on wall with OpenROAD on a and
 the rank 4 row of the goal should state the wall and the CPU separately.</li>
 <li><strong>Hold has a reference now.</strong> OpenROAD's hold is +7.5 to +24 ps on all three, because its flow repairs hold on the routed parasitics (HighTide's partition configuration says so);
 LiveHD's is &minus;39 to &minus;666 ps. This supports F2 (b) (repair after the route, through E) as the model, and A7 can take these three runs as its reference.</li>
-<li><strong>DRC: the reference is not clean either.</strong> The same check gives OpenROAD 307, 55 and 370 markers (LiveHD 217, 40 and 789). The scorecard target for rank 2 should be
+<li><strong>DRC: the reference is not clean either, under the independent check.</strong> The same check gives OpenROAD 307, 55, 370 and 1,054 markers on a, m, p and o (LiveHD 217, 40 and 789 on a, m and p), although OpenROAD's own router ends at 0 violations. The scorecard target for rank 2 should be
 the reference's count under the census of A6, not 0 as the goal says today; the rank 2 row of the goal needs the same.</li>
 <li><strong>A robustness item is missing.</strong> LiveHD fails on partition o (the clock leaf above), so a design of the benchmark set does not complete; a fix of that failure and the
 four NVDLA partitions (c, m, o, p) in the benchmark set (14 runs) belong in A or C before the scorecard counts completeness.</li>
