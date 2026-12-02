@@ -2477,7 +2477,7 @@ struct Vp_unit {
     u.in_entries.emplace_back(valid_port_data_entry(e) ? std::string(io_canon_name(e.name)) : std::string{});
   }
   std::string prefix;
-  bool        lone = ln.get_lambda_kind() == "comb";
+  bool        lone = true;  // any callee kind: its lone tuple output is the call's value (owner ruling 2026-12-02)
   for (const auto& e : ln.io_meta().outputs) {
     if (!valid_port_data_entry(e)) {
       continue;
@@ -19232,9 +19232,8 @@ private:
   }
   // The lone-tuple-output prefix of a comb callee's outputs (Sub_result::unwrap).
   [[nodiscard]] static std::string comb_unwrap_prefix(std::string_view kind, const std::vector<Lnast_io_entry>& outputs) {
-    if (kind != "comb") {
-      return {};
-    }
+    // Every callee kind (owner ruling 2026-12-02: a call bound to one name is its value).
+    (void)kind;
     std::string prefix;
     for (const auto& oe : outputs) {
       const auto n   = canon_io_name(oe.name);

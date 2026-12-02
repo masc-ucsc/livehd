@@ -16,7 +16,8 @@
 #  (2) upass.tolg: a dot-form read of a multi-output instance result
 #      (`r.rsp.sum` — a flat all-const tuple_get index chain) joins the
 #      indices with '.' and matches the Sub's dotted output name (FULL path
-#      only; `r.sum` stays an error when the output is `rsp.sum`).
+#      only; since the owner ruling of 2026-12-02 `r.sum` also reads `rsp.sum`,
+#      the call's value, when `rsp` is the one output).
 #  (3) inou.cgen: instance connections escape dotted port names
 #      (`.\req.a (sig)`) like the port declarations already did — the raw
 #      `.req.a(sig)` was illegal Verilog.
@@ -112,10 +113,11 @@ EOF
 lec_proven dot_read "$W/dot_read.prp"
 echo "PASS: dot-form multi-output instance read (r.rsp.sum) compiles and is cvc5-PROVEN"
 
-# A PARTIAL leaf name must stay an error (full-path match only): the output is
-# `rsp.sum`, so `r.sum` names no output. Ruling 24 reports it at the read
-# (upass.constprop "unknown field `sum` on instance `r`"), before tolg would.
-cat >"$W/dot_bad.prp" <<'EOF'
+# A call bound to one name is its VALUE (owner ruling 2026-12-02, replacing
+# ruling 24 for this case): the one output is the tuple `rsp`, so `r.sum` reads
+# `rsp.sum` (the instance spelling `r.rsp.sum` above keeps working) and proves
+# equal to it. A name that is no field of the value stays an error.
+cat >"$W/dot_val.prp" <<'EOF'
 pub mod leafm(req:(a:U4, b:U8)) -> (rsp:(sum:U9, lo:U4)@[0]) {
   rsp.sum = req.a + req.b
   rsp.lo  = req.a
@@ -127,11 +129,15 @@ pub mod parent(x:U4, y:U8) -> (out:U9@[0], out2:U4@[0]) {
   out2 = r.lo
 }
 EOF
+"$LHD" compile "$W/dot_val.prp" --top parent --workdir "$W/wcval" -q >"$W/val.json" 2>&1 \
+  || fail "r.sum (the call's value) did not compile: $(cat "$W/val.json")"
+lec_proven dot_val "$W/dot_val.prp"
+sed -e 's/out  = r.sum/out  = r.foo/' "$W/dot_val.prp" >"$W/dot_bad.prp"
 if "$LHD" compile "$W/dot_bad.prp" --top parent --workdir "$W/wcbad" -q >"$W/bad.json" 2>&1; then
-  fail "partial output name r.sum unexpectedly compiled (must be a full-path no-output error)"
+  fail "r.foo (no such field) unexpectedly compiled"
 fi
-grep -Eq 'unknown field `(sum|lo)` on instance `r`' "$W/bad.json" || fail "r.sum failed for the wrong reason: $(cat "$W/bad.json")"
-echo "PASS: partial output name (r.sum for rsp.sum) is still rejected"
+grep -Eq 'unknown field `foo` on instance `r`' "$W/bad.json" || fail "r.foo failed for the wrong reason: $(cat "$W/bad.json")"
+echo "PASS: r.sum reads the call's value (rsp.sum) and is cvc5-PROVEN; r.foo is rejected"
 
 # ── (e) tuple-literal actual with LOCAL-computed field values ─────────────────
 # The field values are locals/temps (bit-selects of an input), not input-port

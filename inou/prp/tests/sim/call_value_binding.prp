@@ -1,0 +1,32 @@
+/*
+:name: call_value_binding
+:type: simulation
+*/
+// Owner ruling 2026-12-02: a call bound to one name is its VALUE for every
+// callee kind, as for a comb. A mod whose one output is a tuple: `p.v` reads the
+// output's field and `p` passes whole; the instance spelling `p.r.v` keeps working.
+type Pair = (v:U8, flags:U2)
+
+mod mk(a:U8) -> (r:Pair@[1]) {
+  reg x:Pair = nil
+  x = (v=a, flags=2)
+  r = x
+}
+
+comb use(x:Pair) -> (o:U8) { wrap o = x.v + x.flags }
+
+mod top(a:U8) -> (v:U8@[1], w:U8@[1], old:U8@[1]) {
+  const p = mk(a)
+  v = p.v
+  w = use(x=p)
+  old = p.r.v
+}
+
+test top.value {
+  mut d = top
+  d.a = 7
+  step
+  assert(d.v == 7, "p.v reads the output's field")
+  assert(d.w == 9, "p passes whole as the tuple value")
+  assert(d.old == 7, "the instance spelling p.r.v still works")
+}
