@@ -185,6 +185,44 @@ markers that two gcell grids of the checker both report).</li>
 port); for flop to flop the clock arrival of both flops. OpenROAD's hold on its finished run is the reference (A3 a).</li>
 </ul>
 
+<h3 id="pl-nvdla">ASAP7 NVDLA: finished OpenROAD references, and what they change (2026-12-01)</h3>
+<p>Run on 2026-12-01 while this plan was being updated: the five ASAP7 NVDLA partitions (HighTide), LiveHD with the default flow
+(binary of tag <code>fin5</code>, one thread, tag <code>nv1</code>) and OpenROAD from its own CTS result to the end (global route, detailed route, signal layers M2 to M7,
+clock M4 to M7, 8 threads; <code>or_nv/or_route.sh</code> in the P&amp;R run directory), both timed with the same OpenSTA extraction (propagated clocks) and the same
+two-grid DRC check. Partitions c, o and p had no OpenROAD result past floorplan or placement: HighTide's flow was run for them first (c and o
+finished placement and CTS in 2,500 s of one bazel build). This is the start of A3 (a) and A7 for three designs.</p>
+<table>
+<thead><tr><th>Partition</th><th>Flow</th><th>Unrouted</th><th>DRC</th><th>Setup</th><th>Hold</th><th>Wall</th><th>CPU</th><th>Wire</th><th>HPWL after placement</th><th>Wire / HPWL</th><th>Cells</th><th>Die</th></tr></thead>
+<tbody>
+<tr><td rowspan="2">a</td><td>OpenROAD</td><td>0</td><td>307</td><td><strong>979 MHz</strong></td><td><strong>+9 ps</strong></td><td>570 + 789 s</td><td>23,969 s</td><td>204 mm</td><td>128,452 um</td><td>1.59</td><td>65,076</td><td>14,023 um2</td></tr>
+<tr><td>LiveHD</td><td>0</td><td>217</td><td>940 MHz</td><td>&minus;143 ps</td><td>1,178 s</td><td>about 1,178 s</td><td>305 mm</td><td>179,845 um</td><td>1.69</td><td>61,524</td><td>13,718 um2</td></tr>
+<tr><td rowspan="2">m</td><td>OpenROAD</td><td>0</td><td>55</td><td><strong>1,032 MHz</strong></td><td><strong>+24 ps</strong></td><td>258 + 141 s</td><td>13,315 s</td><td>46 mm</td><td>38,228 um</td><td>1.20</td><td>20,640</td><td>4,255 um2</td></tr>
+<tr><td>LiveHD</td><td>0</td><td>40</td><td>975 MHz</td><td>&minus;39 ps</td><td>250 s</td><td>about 250 s</td><td>69 mm</td><td>51,809 um</td><td>1.33</td><td>19,836</td><td>4,725 um2</td></tr>
+<tr><td rowspan="2">p</td><td>OpenROAD</td><td>0</td><td>370</td><td><strong>689 MHz</strong></td><td><strong>+7.5 ps</strong></td><td>612 + 1,171 s</td><td>18,370 s</td><td>484 mm</td><td>347,218 um</td><td>1.39</td><td>113,041</td><td>59,571 um2</td></tr>
+<tr><td>LiveHD</td><td>0</td><td>789</td><td>503 MHz</td><td>&minus;666 ps</td><td>9,220 s</td><td>about 9,220 s</td><td>1,631 mm</td><td>1,381,115 um</td><td>1.18</td><td>108,582</td><td>68,946 um2</td></tr>
+</tbody>
+</table>
+<p>Partition o: LiveHD fails after 8,948 s with "final clock tree build failed: no legal common clock leaf for discrete gate fork"
+(an AND2x2 clock gate; with <code>pcrs.leaf_radius_um</code> at its default 0); OpenROAD's route was still running. Partition c: LiveHD was stopped by the harness's 3 hour
+default while still in the gate (round 10 of its loop, about 770 s per round, 12% more area per round); rerun with a longer limit, OpenROAD's route still running. OpenROAD wall is
+its flow to CTS plus its route, on 8 threads (CPU is the sum over threads).</p>
+<p><strong>What this changes in the plan</strong> (proposals of the session that ran it; none applied without the owner):</p>
+<ol>
+<li><strong>The wire gap on NVDLA is the placement, not the routing.</strong> LiveHD's wire is 1.5, 1.5 and 3.4 times OpenROAD's, and its HPWL after
+placement is 1.40, 1.36 and 3.98 times; the routed wire over the HPWL is equal or lower than OpenROAD's (1.18 to 1.69 against 1.20 to 1.59). B1 to B4 act on the tree, the
+detour and the guide, and cannot close a gap of 4 times in the boxes. B should start with a placement step: the A3 ledger of HPWL by stage on partition p (after global placement,
+sizing and buffering, clock tree, each gate round: the gate adds about 12% area per round), and what inflates it. The ledger is needed first, as A3 already says.</li>
+<li><strong>Time has a measured failure on large designs and should not wait for G.</strong> Partition p takes 9,220 s against OpenROAD's 1,783 s of wall (OpenROAD on 8 threads, 18,370 s of CPU),
+and c runs past three hours. LiveHD is about even on wall with OpenROAD on a and m and uses 20 to 55 times less CPU. G1 (the gate's rounds) and a wall ledger by stage belong beside A;
+the rank 4 row of the goal should state the wall and the CPU separately.</li>
+<li><strong>Hold has a reference now.</strong> OpenROAD's hold is +7.5 to +24 ps on all three, because its flow repairs hold on the routed parasitics (HighTide's partition configuration says so);
+LiveHD's is &minus;39 to &minus;666 ps. This supports F2 (b) (repair after the route, through E) as the model, and A7 can take these three runs as its reference.</li>
+<li><strong>DRC: the reference is not clean either.</strong> The same check gives OpenROAD 307, 55 and 370 markers (LiveHD 217, 40 and 789). The scorecard target for rank 2 should be
+the reference's count under the census of A6, not 0 as the goal says today; the rank 2 row of the goal needs the same.</li>
+<li><strong>A robustness item is missing.</strong> LiveHD fails on partition o (the clock leaf above), so a design of the benchmark set does not complete; a fix of that failure and the
+four NVDLA partitions (c, m, o, p) in the benchmark set (14 runs) belong in A or C before the scorecard counts completeness.</li>
+</ol>
+
 <h3 id="pl-b">B. Sky130 sha3: less wire</h3>
 <p>The order comes from A2 and A3. Candidates the code shows today:</p>
 <ul>
