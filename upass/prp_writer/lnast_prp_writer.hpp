@@ -81,6 +81,11 @@ public:
   // to these are sink-instance statements, not value-producing assignments.
   // Owned by the pass; must outlive write_all().
   void set_sink_modules(const std::unordered_set<std::string>* m) { sink_modules_ = m; }
+  // Tail module name -> W for every emitted module whose outputs are the leaves
+  // of ONE tuple output W. A call bound to one name is its value (owner ruling
+  // 2026-12-02), so an instance read of `W.f` prints as `inst.f`; the instance
+  // spelling `inst.W.f` is a compile error. Owned by the pass.
+  void set_lone_tuple_outputs(const std::unordered_map<std::string, std::string>* m) { lone_tuple_outputs_ = m; }
   // Clock connectivity and ports to promote or print as data, computed over
   // all emitted units. This overlay preserves io_meta: emitting source must
   // not change the IR consumed by other passes. Physical clock connections
@@ -709,6 +714,7 @@ private:
   // Module-instance results (`mut inst = Mod(args)`), stripped names: their output
   // ports may print with dot notation `inst.port` (instead of `inst["port"]`).
   absl::flat_hash_set<std::string>               instance_results_;
+  const std::unordered_map<std::string, std::string>* lone_tuple_outputs_ = nullptr;
   // Instance-output extraction temps (`_t = inst["port"]`) selected to be inlined
   // as `inst.port` at every use; their hoisted `wire`/`mut` declaration is dropped.
   absl::flat_hash_set<std::string>               instance_output_inlined_;

@@ -8765,6 +8765,21 @@ std::string Lnast_prp_writer::render_tuple_get_rhs(Lnast_nid c0) {
         field = field.substr(1, field.size() - 2);
       }
       const bool dot_base = instance_results_.count(bn) != 0u || is_imported_package_name(bn) || is_bundle_field(bn + "." + field);
+      // An instance whose callee's one output W is a tuple: the instance IS that
+      // tuple, so `W.f` prints as `f` (owner ruling 2026-12-02).
+      if (dot_base && lone_tuple_outputs_ != nullptr && instance_results_.count(bn) != 0u) {
+        if (const auto fit = fold_info_.find(std::string(lnast->get_name(base))); fit != fold_info_.end()) {
+          const auto dn = fit->second.def_node;
+          const auto c1 = dn.is_invalid() ? dn : lnast->get_sibling_next(lnast->get_child(dn));
+          if (!c1.is_invalid() && Lnast_ntype::is_ref(lnast->get_type(c1))) {
+            std::string cn(lnast->get_name(c1));
+            cn = cn.substr(cn.rfind('.') == std::string::npos ? 0 : cn.rfind('.') + 1);
+            if (const auto w = lone_tuple_outputs_->find(cn); w != lone_tuple_outputs_->end() && field.starts_with(w->second + ".")) {
+              field = field.substr(w->second.size() + 1);
+            }
+          }
+        }
+      }
       if (dot_base) {
         if (auto field_path = quote_field_path(field)) {
           return bn + "." + *field_path;  // postfix dot access (binds tight, never wrapped)

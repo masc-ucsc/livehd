@@ -26,7 +26,7 @@ pub mod fluid_stage_typed_local(have:Bool, busy:Bool) -> (errors:U8@[0], got:U16
   o.[retry] = busy
   if have and not a.[retry] { wrap send += 1 }
   if o.[fire] {
-    if o.r.x != expect or o.r.y != expect#[0..<4] { wrap nerr += 1 }
+    if o.x != expect or o.y != expect#[0..<4] { wrap nerr += 1 }
     wrap expect += 1
     wrap ngot   += 1
   }

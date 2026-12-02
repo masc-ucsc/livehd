@@ -19,6 +19,6 @@ mod pick<N=4>(req:(addr:Unsigned(bits=N), wr:Bool)) -> (r:(v:Unsigned(bits=N), h
 
 pub mod generic_width_tuple_field(a:U8, w:Bool) -> (y:U8@[0], h:Bool@[0]) {
   const i = pick<N=8>(req=(addr=a, wr=w))
-  y = i.r.v
-  h = i.r.hit
+  y = i.v
+  h = i.hit
 }

@@ -4,7 +4,8 @@
 */
 // Owner ruling 2026-12-02: a call bound to one name is its VALUE for every
 // callee kind, as for a comb. A mod whose one output is a tuple: `p.v` reads the
-// output's field and `p` passes whole; the instance spelling `p.r.v` keeps working.
+// output's field and `p` passes whole (the instance spelling `p.r.v` is an error,
+// errors/call_value_field.prp).
 type Pair = (v:U8, flags:U2)
 
 mod mk(a:U8) -> (r:Pair@[1]) {
@@ -15,11 +16,20 @@ mod mk(a:U8) -> (r:Pair@[1]) {
 
 comb use(x:Pair) -> (o:U8) { wrap o = x.v + x.flags }
 
-mod top(a:U8) -> (v:U8@[1], w:U8@[1], old:U8@[1]) {
+// A type-generic one output (lhdsuite boom4 FetchTargetQueue `snapshot<Word>`):
+// the output's type is only known per call, and the value form still reads it.
+mod hold<Word>(value:Word) -> (data:Word@[1]) {
+  reg x:Word = nil
+  x = value
+  data = x
+}
+
+mod top(a:U8) -> (v:U8@[1], w:U8@[1], g:U2@[1]) {
   const p = mk(a)
   v = p.v
   w = use(x=p)
-  old = p.r.v
+  const h = hold<Word=Pair>(value=(v=a, flags=1))
+  g = h.flags
 }
 
 test top.value {
@@ -28,5 +38,5 @@ test top.value {
   step
   assert(d.v == 7, "p.v reads the output's field")
   assert(d.w == 9, "p passes whole as the tuple value")
-  assert(d.old == 7, "the instance spelling p.r.v still works")
+  assert(d.g == 1, "h.flags reads a type-generic output's field")
 }

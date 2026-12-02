@@ -23,8 +23,8 @@ pub mod valid_port_tuple_field(go:Bool, x:U8) -> (q:U8@[0], qb:Bool@[0], r:U8@[0
   q  = c.o
   qb = c.bv
   const p = prod(go, x)
-  r  = p.t.a
-  rb = p.t.b.[valid]
+  r  = p.a
+  rb = p.b.[valid]
 }
 
 test valid_port_tuple_field.run {

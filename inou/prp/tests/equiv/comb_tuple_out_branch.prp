@@ -57,6 +57,6 @@ pub mod top(x:U4, s:Bool) -> (sa:U4@[], sb:Bool@[], da:U4@[], db:Bool@[], fa:U4@
   fa = t2.a
   fb = t2.b
   const t3 = msel2(x=x, s=s)
-  ma = t3.r.a
-  mb = t3.r.b
+  ma = t3.a
+  mb = t3.b
 }

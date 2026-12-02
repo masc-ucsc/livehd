@@ -16,5 +16,5 @@ mod caller(go:Bool, op:U7, x:U64) -> (o:U64@[0]) {
 // ---- begin 06d-fluid.md:398 ----
   const fpu_resp = fpu(fpu_req)  // ERROR: fluid call result must be fluid
 // ---- end 06d-fluid.md:398 ----
-  o = fpu_resp.resp.result
+  o = fpu_resp.result
 }

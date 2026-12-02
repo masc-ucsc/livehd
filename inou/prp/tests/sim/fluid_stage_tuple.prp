@@ -39,7 +39,7 @@ pub mod fluid_stage_tuple(have:Bool, busy:Bool) -> (errors:U8@[0], got:U16@[0], 
     wrap nsent += 1
   }
   if s1.[fire] {
-    if s1.r.x != expect or s1.r.y != expect#[0..<4] { wrap nerr += 1 }
+    if s1.x != expect or s1.y != expect#[0..<4] { wrap nerr += 1 }
     wrap expect += 1
     wrap ngot   += 1
   }
@@ -59,7 +59,7 @@ pub mod fluid_stage_tuple(have:Bool, busy:Bool) -> (errors:U8@[0], got:U16@[0], 
   s2.[retry] = busy
   if have and not a.[retry] { wrap send2 += 1 }
   if s2.[fire] {
-    if s2.r.x != expect2 or s2.r.y != expect2#[0..<4] { wrap nerr2 += 1 }
+    if s2.x != expect2 or s2.y != expect2#[0..<4] { wrap nerr2 += 1 }
     wrap expect2 += 1
     wrap ngot2   += 1
   }

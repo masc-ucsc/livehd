@@ -1,0 +1,21 @@
+/*
+:name: call_value_field
+:type: error
+:error: is the value of its call: the tuple its one output .r. returns, which has no field .r.
+:help: drop .\.r.
+*/
+// Owner ruling 2026-12-02: a call bound to one name is its value. When the one
+// output `r` is a tuple, `p` IS that tuple, so the instance spelling `p.r.v` is
+// an error (no alias).
+type Pair = (v:U8, flags:U2)
+
+mod mk(a:U8) -> (r:Pair@[1]) {
+  reg x:Pair = nil
+  x = (v=a, flags=2)
+  r = x
+}
+
+pub mod call_value_field(a:U8) -> (v:U8@[1]) {
+  const p = mk(a)
+  v = p.r.v  // locate_error_here
+}

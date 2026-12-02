@@ -33,11 +33,11 @@ pub comb top(a:U8, s:U2) -> (o:U8) {
   mut res:U8 = 0
   match s {
     == 0 {
-      res = u_rom.data_o.mask       // read reachable ONLY from inside this arm
+      res = u_rom.mask       // read reachable ONLY from inside this arm
     }
     == 1 {
       if a#[0] != 0 {
-        res = u_rom.data_o.exc      // ... and from a nested block
+        res = u_rom.exc      // ... and from a nested block
       } else {
         res = u_dec.bit_o
       }
