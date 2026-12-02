@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TODO 2g-guiclean — GUI cleanup, unified agent API, JSON constraints and local chunking</title>
+<link rel="stylesheet" href="../todo.css">
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
+<main>
+<h1><strong class="item-id">2g-guiclean</strong> GUI cleanup, unified agent API, JSON constraints and local chunking</h1>
+<p><span class="status">Proposal &amp; backlog (2026-12-02)</span>
+Consolidates the GUI and agent-socket redesign around four core objectives, documents the diagnosed macro-phase green-box misalignment bug, and migrates all remaining open items from <code>gui-work</code> (<code>W1</code>–<code>W24</code>) and the GUI/socket items from <a href="2p-placereason.html">2p-placereason</a>. Builds on the class-tagged metadata transport in <a href="json-metadata.html">json-metadata</a>.</p>
+
+<h2 id="objectives">Objectives</h2>
+<ol>
+  <li><strong>Human-facing GUI is read-feedback + annotations.</strong> Humans use the browser to watch what the agent is doing (pan, zoom, select, toggle layers, scrub history, compare A vs B) and to ask questions or leave feedback for the agent — <em>not</em> to run commands, edit flags, or mutate placement directly.</li>
+  <li><strong>Live A vs B experimentation for agents.</strong> The agent socket provides a fast, isolated branch/trial loop ("should I do A or B?"): fork from the current state, evaluate candidates against a matched control, and decide whether to apply or discard.</li>
+  <li><strong>Standard, consistent JSON serialization.</strong> All discovered constraints, suggestions, and experiment outcomes serialize in one consistent, crash-safe JSON format to support incremental learning across sessions and clean recovery from machine failures.</li>
+  <li><strong>On-demand local chunking around area changes.</strong> When an agent tests a local change (e.g., moving an SRAM nearby), it can cut out a local region around the change, continue experimenting inside that chunk with the same API as a full design, and stitch the winner back into main.</li>
+</ol>
+
+<h2 id="bugs">1. Immediate Visualization, Sandbox &amp; Robustness Bugs</h2>
+<ul class="subtasks">
+  <li><strong class="item-id">GC1</strong> <strong>Macro-phase misaligned green blocks (visualization bug).</strong>
+    During the <code>macro</code> phase (e.g., <code>lhd synth Rocket.prp --set synth.memory=macro --set synth.place=true --gui</code>), translucent green/teal boxes appear misaligned with the moving orange macros.
+    <ul>
+      <li><em>Root cause:</em> <code>plan_color_chunks</code> (<code>pass/place/place.cpp:11039</code>) writes static macro seeds into <code>chunk_plan</code> as <code>footprint_dbu</code> (<code>pass/place/fp_chunks.cpp:1778</code>). <code>gui_scene()</code> (<code>pass/place/place.cpp:6250</code>) copies that static <code>chunk_plan</code> unchanged onto every subsequent phase (<code>macro</code>, <code>final</code>, <code>legalize</code>, <code>edit</code>). In the browser (<code>pass/place/gui/gui_page.cpp:684-694</code>), <code>drawChunks()</code> runs on every phase whenever <code>#chunkLines</code> is checked (default: <code>checked</code> at line 156), painting chunk 0's stale <code>footprint_dbu</code> boxes in green/teal (<code>hue = 164</code>) while live orange macros move during GP.</li>
+      <li><em>Secondary issues:</em> Headless screenshots (<code>pass/place/gui/gui_render.cpp:390-420</code>) do not draw <code>footprint_dbu</code>, so browser and PNG disagree; there is no legend for these boxes; and actual live macro halos/exclusions (<code>D.halo</code>, <code>D.exclusions</code>) are not rendered around live <code>(X[i], Y[i])</code>.</li>
+      <li><em>Fix:</em> Restrict <code>chunk_plan</code> <code>footprint_dbu</code> drawing to <code>D.phase === 'fp'</code>, add a dedicated optional <em>Macro halos &amp; exclusions</em> layer computed from live macro coordinates + <code>D.halo</code> + <code>D.exclusions</code>, expose the usable-shape mask (disjoint tile unions / unassigned sites) alongside full macro footprints, and keep browser rendering aligned with <code>gui_render.cpp</code>.</li>
+    </ul>
+  </li>
+  <li><strong class="item-id">GC2</strong> <strong>Sandbox-hostile agent socket path.</strong>
+    <code>pass/place/gui/gui_server.cpp</code> creates <code>lhd-gui-&lt;pid&gt;.sock</code> in <code>$TMPDIR</code> (<code>/var/folders/...</code> on macOS) rather than inside <code>--workdir</code>. Sandboxed agents that have workspace + <code>/tmp</code> access hit <code>PermissionError</code> connecting to <code>/var/folders/...</code>.
+    <em>Fix:</em> Place the socket inside <code>&lt;workdir&gt;/synth/place/agent.sock</code> by default (falling back to <code>/tmp</code> only if the path exceeds Unix <code>sun_path</code> limits).</li>
+  <li><strong class="item-id">GC3</strong> <strong>Scale, lifecycle &amp; silent-stall bugs</strong> (migrated from <code>gui-work</code> <code>W14</code>–<code>W19</code>):
+    <ul>
+      <li><code>W15</code>: Report progress and poll cooperatively between chunks and inside <code>refine_chunk_seeds</code> so <code>pause</code>/<code>stage</code> work (currently silent for 40+ min on <code>mixed_soc</code>); revisit default of <code>chunk.seed_detail</code> for large designs.</li>
+      <li><code>W16</code>: Stop embedding the full 15 MB <code>chunk_plan</code> in <code>/design</code> and re-parsing it on every <code>chunk_*</code> query; serve paged/parsed chunks.</li>
+      <li><code>W18</code>: Detect GUI controller death in the flow process so a 50+ GB flow does not keep running headless as an orphan.</li>
+      <li><code>W19</code>: Reject or warn when guidance targets a <code>design</code> name that matches nothing in the active plan.</li>
+      <li><code>W14</code>: Validate query parameters on <code>/node</code> and <code>/screenshot.png</code> (reject non-numeric indices and negative dimensions).</li>
+    </ul>
+  </li>
+</ul>
+
+<h2 id="human-gui">2. Track A — Human Read-Feedback GUI Redesign</h2>
+<p>Today <code>pass/place/gui/gui_page.cpp</code> (153 KB) exposes ~15 flow-mutating forms (full <code>synth.place.*</code> option modal + Rerun, Core Area drag/resize, Align/Matrix, raw JSON intent editor, T0–T4 submission form, score weight editor, implementation freeze checkboxes, and full chunk split/transfer/fuse/reshape editors), and dragging a fixed macro silently triggers a full flow restart.</p>
+<ul class="subtasks">
+  <li><strong class="item-id">GA1</strong> <strong>Read-only viewer by default.</strong>
+    Keep navigation (pan, zoom, fit, timeline scrub), inspection (click/shift-click/box-select, hover details, object/channel/clock inspectors), layer toggles (comb, regs, macros, live halos/exclusions, pins, IO, density, congestion, displacement, clock tree, chunks), and visual diffing. Remove or gate behind an explicit <code>--gui-interactive</code> flag all command-execution, flag-editing, and floorplan-mutation panels.</li>
+  <li><strong class="item-id">GA2</strong> <strong>No accidental canvas mutations.</strong>
+    Default canvas drag pans (or box-selects with Shift); never pin, move, resize core edges, or restart the flow from accidental mouse drags in read-only mode.</li>
+  <li><strong class="item-id">GA3</strong> <strong>Human → Agent feedback &amp; question channel.</strong>
+    Let the human select cells/macros or draw a region box and submit a short note/question (e.g., <em>"why is rf.words placed here?"</em> or <em>"keep these 4 banks adjacent"</em>). Persist each item with timestamp, frame, selection/box, and status (<code>open</code>/<code>acked</code>/<code>resolved</code>). Expose <code>feedback</code> on the agent socket so the agent reads human notes and posts short replies or status updates back into the GUI.</li>
+  <li><strong class="item-id">GA4</strong> <strong>Agent activity &amp; A vs B comparison view.</strong>
+    Add a live feed of agent trials (current hypothesis, active scope/chunk, branch status, WNS/TNS/HPWL/overflow deltas vs control, accepted/rejected badge). Clicking any trial overlays or flickers candidate vs reference positions, macro displacement vectors, and congestion deltas on the main canvas.</li>
+  <li><strong class="item-id">GA5</strong> <strong>Metric &amp; clock-view clarity</strong> (migrated from <code>gui-work</code> <code>W7</code>, <code>W20</code>, <code>W22</code>):
+    Always display <code>wns_kind</code> (estimate vs full STA) and measured frame next to slack numbers; label whether clock arrivals/slews come from planner estimates (<code>pcrs_clock.json</code>) or the timing engine; add clock info to hover tips and click-on-leaf inspection.</li>
+</ul>
+
+<h2 id="agent-api">3. Track B — Unified Agent Experimentation API (A vs B Trials)</h2>
+<p>Today whole-design <code>lhd synth --gui</code> (<code>pass/place/gui/gui_agent.cpp</code>, ~45 commands) and chunk mode (<code>lhd/chunk_live.py</code>: <code>trial</code>, <code>keep</code>, <code>view</code>, <code>compare</code>, <code>overview</code>, <code>history</code>) expose two incompatible command vocabularies. Placed macros (<code>Kind::fixed</code>) cannot be moved in <code>whatif</code> or <code>explore</code> T2, forcing destructive full-flow restarts via <code>macro_move</code>.</p>
+<ul class="subtasks">
+  <li><strong class="item-id">GB1</strong> <strong>Consolidate into one minimal Trial/Branch API</strong> shared by whole-design, chunked, and local-cutout sessions:
+    <table>
+      <thead><tr><th>Group</th><th>Commands</th><th>Role</th></tr></thead>
+      <tbody>
+        <tr><td>Observe</td><td><code>hello</code>, <code>state</code>, <code>inspect</code> (nodes, macros, geometry, critical, maps, clock), <code>feedback</code></td><td>Read placement, metrics, legality, human selection &amp; notes</td></tr>
+        <tr><td>Experiment</td><td><code>trial</code> (branches A, B, … + optional matched control, declarative constraint patch, optional <code>scope</code>, optional <code>wait_ms</code>), <code>trials</code>, <code>compare</code></td><td>Fork isolated candidates from one checkpoint and measure matched deltas</td></tr>
+        <tr><td>Decide</td><td><code>apply</code> (commit winning branch to main &amp; persist constraints), <code>discard</code>, <code>undo</code></td><td>Atomic, reversible state transitions with stale-baseline protection</td></tr>
+        <tr><td>Communicate</td><td><code>highlight</code>, <code>annotate</code>, <code>screenshot</code></td><td>Show agent findings and answer human questions in the GUI</td></tr>
+      </tbody>
+    </table>
+  </li>
+  <li><strong class="item-id">GB2</strong> <strong>Isolated A vs B forks for placed macros without restarting main</strong> (migrated from <code>gui-work</code> <code>W1</code>, <code>W3</code>):
+    Support moving <code>Kind::fixed</code> macros (both memory proxies and flow-placed LEF macros) inside an isolated <code>trial</code> fork backed by a warm worker or post-macro-gate snapshot, instead of mutating <code>main</code> and paying a 76 s+ full-flow cold restart. Until replaced, make <code>macro_move</code> return an explicit error rather than silently no-oping on flow-placed LEF macros.</li>
+  <li><strong class="item-id">GB3</strong> <strong>Remove polling ceremony &amp; standardize ergonomics</strong> (migrated from <code>gui-work</code> <code>W4</code>, <code>W5</code>, <code>W6</code>, <code>W8</code>, <code>W9</code>, <code>W10</code>, <code>W11</code>):
+    <ul>
+      <li>Add blocking <code>wait_ms</code> to <code>trial</code>, <code>apply</code>, and <code>evaluate</code> so agents do not hand-code <code>sequence</code> / <code>evaluation_seq</code> / <code>epoch</code> poll loops; preserve progress/status across restarts and clean stale <code>gui_agent.json</code> PIDs (<code>W8</code>).</li>
+      <li>Standardize coordinate units across all commands (one canonical unit or explicit <code>_um</code>/<code>_dbu</code> field names everywhere).</li>
+      <li>Resolve unique instance suffixes in every command that takes a node name (<code>W5</code>); auto-snap pinned macro poses to the nearest legal routing-track lattice origin and report the snapped pose (<code>W4</code>).</li>
+      <li>Return partial results, per-candidate legality verdicts, and HPWL/congestion deltas from fast batch screens (<code>W6</code>); tighten fractional/out-of-core/duplicate-node move validation (<code>W9</code>); add <code>brief=true</code> for compact replies (<code>W10</code>); report true match counts in <code>find</code> and avoid sorting 4M cells in <code>geometry</code> (<code>W11</code>).</li>
+      <li>Advertise unsupported feature/gate combinations explicitly in <code>hello</code> (migrated from <code>2p-placereason</code> #3).</li>
+    </ul>
+  </li>
+  <li><strong class="item-id">GB4</strong> <strong>Cell-aware fast screening &amp; post-CTS clock gate</strong> (migrated from <code>gui-work</code> <code>W2</code>, <code>W21</code>, <code>W23</code>):
+    Improve <code>macro_scan</code>'s objective with free row area, channel capacity, RUDY congestion delta, IO attraction, and joint/swap moves (net HPWL alone regressed liteeth +22% HPWL / 15× TNS). Add a post-clock-tree gate so leaf-drive / arrival-target trials do not require a full placement restart, and merge (rather than overwrite) CLI <code>arrival_targets</code>.</li>
+</ul>
+
+<h2 id="serialization">4. Track C — Standard JSON Serialization (Constraints &amp; Crash Recovery)</h2>
+<p>Today agent-discovered constraints and learnings are scattered across 8+ formats (<code>livehd.placement.state</code>, <code>livehd.placement.hints</code> v1/v2, <code>chunk_plan</code>, <code>chunk_guidance</code>, <code>chunk_feedback</code>, <code>timing_weights</code>, imperative <code>gui_trace.jsonl</code>, in-memory <code>clock_edit</code> decisions, <code>export what=flags</code>, and <code>chunk_live.py</code> history). A crash loses unexported explorations, flags, and staged clock edits.</p>
+<ul class="subtasks">
+  <li><strong class="item-id">GS1</strong> <strong>One canonical, auto-persisted Constraints Bundle</strong> (extending <code>core/metadata</code> from <a href="json-metadata.html">json-metadata</a>):
+    Maintain a single versioned class-tagged JSON file (e.g., <code>&lt;workdir&gt;/synth/place/constraints.json</code>) atomically updated on every <code>apply</code> (and accepted directly as a positional input to a clean <code>lhd synth</code> run). Use the exact same declarative schema for <code>trial</code> patches and saved collaterals:
+<pre><code>[
+  {
+    "class": "livehd.placement.constraints",
+    "schema_version": 1,
+    "design": "Rocket",
+    "dbu_per_um": 1000,
+    "macros":    [ /* {name, mode: "fixed"|"seed", frame: "die"|"chunk", chunk?, x_um, y_um, orient, halo_um?} */ ],
+    "relations": [ /* portable alignment, spacing, pin-facing, group rules */ ],
+    "centroids": [ /* pull groups, layouts, optional clock overrides */ ],
+    "clock":     { /* leaf_schedule, arrival_targets, pcrs options */ },
+    "chunks":    { /* topology, geometry, interface_copies, density */ },
+    "options":   { /* explicit synth.place.* overrides */ }
+  }
+]</code></pre>
+    Preserve unknown records in the bundle so synthesis/simulation tuning records round-trip untouched.</li>
+  <li><strong class="item-id">GS2</strong> <strong>Append-only, crash-safe Experiment Journal (<code>experiments.jsonl</code>).</strong>
+    Every <code>trial</code> appends one self-contained JSON line to <code>&lt;workdir&gt;/synth/place/experiments.jsonl</code>:
+    <code>{id, parent_id, timestamp, hypothesis, scope, patch, metrics, delta_vs_control, verdict, human_feedback_id}</code>.
+    On relaunch after a crash or machine failure, <code>lhd synth --workdir W --gui</code> reloads <code>constraints.json</code> to restore the last accepted state and exposes <code>experiments.jsonl</code> via <code>trials</code>/<code>history</code> so the agent does not repeat dead ends.</li>
+  <li><strong class="item-id">GS3</strong> <strong>Chunk-relative &amp; robust constraint binding</strong> (migrated from <code>gui-work</code> <code>W23</code> &amp; <code>2p-placereason</code> #3):
+    Make the flow-side binder consume chunk-relative coordinates (<code>frame: "chunk"</code>) from the saved constraints bundle so moving a chunk carries its macro poses and hints with it instead of leaving them behind in die coordinates. Preserve source bindings through inlining, banking, and remapping, and diagnose missing members explicitly.</li>
+</ul>
+
+<h2 id="local-chunking">5. Track D — On-Demand Local Chunking Around Area Changes</h2>
+<p><code>Session::fork_unlocked</code> (<code>pass/place/gui/gui_session.cpp:1609-1751</code>) and <code>gui_fork_build</code> (<code>pass/place/place.cpp:7657</code>) already extract a box of cells into a standalone sub-design with fixed boundary pins, but three gaps prevent using it for fast local A vs B experimentation:</p>
+<ul class="subtasks">
+  <li><strong class="item-id">GL1</strong> <strong>Allow fixed macros / SRAMs &amp; macro buses inside a local chunk.</strong>
+    Remove the <code>Kind::fixed</code> exclusion in <code>Session::fork_unlocked</code> (<code>gui_session.cpp:1633,1641</code>) so an agent can cut out a region containing one or more placed SRAMs/macros (including macro buses), unlock them inside the local chunk, and test alternative poses/orientations locally without touching the rest of the chip.</li>
+  <li><strong class="item-id">GL2</strong> <strong>Automatic neighborhood scoping &amp; boundary timing.</strong>
+    Accept <code>scope: {around: ["rf.words", ...], margin_um: 30}</code> (or <code>cone_hops</code> / explicit <code>box_um</code>) to automatically expand the cutout around the edited objects, freeze exterior nets as boundary pins, and stamp parent STA arrival/required times (<code>set_input_delay</code> / <code>set_output_delay</code>) onto those boundary pins so local timing deltas track whole-design slack. Report when exterior load changes make a local timing delta incomparable and let the agent expand the scope (migrated from <code>2p-placereason</code> item 3).</li>
+  <li><strong class="item-id">GL3</strong> <strong>Continue inside the chunk like a full design, then stitch back.</strong>
+    Run the exact same <code>trial</code> / <code>compare</code> / <code>evaluate</code> / <code>apply</code> loop inside the local chunk (including nested trials, removing the <code>target != "main"</code> block at <code>gui_session.cpp:4352</code>), with the main GUI zooming/highlighting the active chunk on the full die. When promoted via <code>apply</code>, stitch the winning macro and cell positions back into <code>main</code>, run local legalization + boundary-net timing verification, and record both local and stitched deltas in <code>experiments.jsonl</code>.</li>
+  <li><strong class="item-id">GL4</strong> <strong>Incremental chunk startup &amp; reuse</strong> (migrated from <code>gui-work</code> <code>W20</code>–<code>W24</code> &amp; <code>2p-placereason</code> chunk flow / #1–#2):
+    Avoid full-design flat STA before chunk planning (<code>W20</code>); expose per-chunk <code>macro_plan</code> on the live FP socket with cancellation and stale-measurement rejection after newer edits (<code>W21</code>, <code>2p-placereason</code> #1); extend <code>seed_cache</code> beyond FP seeds with contact-change validation (<code>W22</code>); support macros that float between chunks until final placement, keep chunk-local macro seeds independent of die slot, and add <code>porous</code> cross-boundary cell migration (<code>W24</code>); support physical overlay comparison of repeated chunk implementations exposing row/rail/macro incompatibilities while keeping proxy HPWL, placed-pin HPWL, timing, and routed metrics distinct (<code>2p-placereason</code> #2).</li>
+</ul>
+
+<h2 id="migration">6. Migration Map (from <code>gui-work.html</code> &amp; <code>2p-placereason.html</code>)</h2>
+<table>
+  <thead><tr><th>Original item</th><th>Migrated to</th><th>Summary</th></tr></thead>
+  <tbody>
+    <tr><td><code>gui-work</code> <code>W1</code>, <code>W3</code></td><td><code>GB2</code></td><td>Warm/snapshot A vs B forks for placed macros without full-flow restart or silent no-ops</td></tr>
+    <tr><td><code>gui-work</code> <code>W2</code></td><td><code>GB4</code></td><td>Cell- and congestion-aware <code>macro_scan</code> objective</td></tr>
+    <tr><td><code>gui-work</code> <code>W4</code>, <code>W5</code>, <code>W6</code>, <code>W8</code>, <code>W9</code>, <code>W10</code>, <code>W11</code></td><td><code>GB3</code></td><td>Track snapping, suffix resolution, partial batch results, restart status, strict validation, brief mode, fast counts</td></tr>
+    <tr><td><code>gui-work</code> <code>W7</code>, <code>W20</code> (clock), <code>W22</code> (clock)</td><td><code>GA5</code></td><td><code>wns_kind</code>/frame labeling, clock timing provenance, hover/leaf inspection</td></tr>
+    <tr><td><code>gui-work</code> <code>W21</code> (clock), <code>W23</code> (clock)</td><td><code>GB4</code></td><td>Post-CTS clock gate without full restart; merge CLI <code>arrival_targets</code></td></tr>
+    <tr><td><code>gui-work</code> <code>W12</code>, <code>W13</code></td><td><a href="#acceptance">Acceptance</a></td><td>Parallel socket fuzzing/stress and multi-design HighTide coverage</td></tr>
+    <tr><td><code>gui-work</code> <code>W14</code>, <code>W15</code>, <code>W16</code>, <code>W18</code>, <code>W19</code></td><td><code>GC3</code></td><td>Query validation, cooperative chunk progress/cancel, paged <code>chunk_plan</code>, orphan-flow cleanup, design-mismatch check</td></tr>
+    <tr><td><code>gui-work</code> <code>W20</code>–<code>W22</code>, <code>W24</code> (incremental)</td><td><code>GL4</code></td><td>Per-chunk STA/macro_plan, seed-cache scope, die-independent chunk macro seeds, <code>porous</code> boundaries</td></tr>
+    <tr><td><code>gui-work</code> <code>W23</code> (incremental)</td><td><code>GS3</code></td><td>Flow-side chunk-relative constraint binding</td></tr>
+    <tr><td><code>2p-placereason</code> Remaining #1–#4 &amp; chunk flow</td><td><code>GB1</code>, <code>GS3</code>, <code>GL1</code>–<code>GL4</code>, <a href="#acceptance">Acceptance</a></td><td>In-gate home measurement, repeated-implementation overlay, floating macros, source-binding preservation, macro-bus forks, <code>hello</code> capabilities, and macOS/Linux validation</td></tr>
+  </tbody>
+</table>
+
+<h2 id="acceptance">7. Acceptance &amp; Verification</h2>
+<ol>
+  <li><strong>Rocket visual check (<code>GC1</code>, <code>GA1</code>–<code>GA4</code>):</strong> Run <code>lhd synth Rocket.prp --set synth.memory=macro --set synth.place=true --gui</code>. Verify zero misaligned green blocks during <code>macro</code> GP, live macro halos align with moving macros, browser matches <code>screenshot</code> PNG, canvas drag cannot accidentally restart the flow, and a human note submitted on a selection appears in the agent socket's <code>feedback</code> queue.</li>
+  <li><strong>Local-chunk SRAM A vs B (<code>GB1</code>–<code>GB2</code>, <code>GL1</code>–<code>GL3</code>):</strong> At the <code>final</code>/<code>edit</code> gate on Rocket, open a local chunk around one SRAM (<code>scope: {around: ["rf.words"], margin_um: 30}</code>), run candidates A, B and matched control without restarting <code>main</code>, compare local HPWL + boundary-timed WNS, apply the winner back to <code>main</code>, and verify legal stitched coordinates.</li>
+  <li><strong>Crash recovery &amp; clean replay (<code>GS1</code>–<code>GS2</code>):</strong> Kill <code>lhd</code> mid-session after applying two trials and rejecting one; relaunch with <code>--workdir W --gui</code> and verify <code>constraints.json</code> restores the accepted state and <code>experiments.jsonl</code> preserves all three trial records; run a clean headless <code>lhd synth ... constraints.json</code> and verify identical placement.</li>
+  <li><strong>Socket stress, breadth &amp; cross-platform validation (<code>GC2</code>, <code>W12</code>, <code>W13</code>, <code>2p-placereason</code> #4):</strong> Verify agent socket connects from inside a workspace sandbox, passes parallel/fuzz tests, records failed routes and unconstrained timing explicitly, checks GUI responsiveness, cancellation, peak memory, and snapshot/replay fallback on both macOS and Linux, and runs cleanly on Rocket plus held-out HighTide designs with hundreds of macros (starting from <code>tools/placereason_score.py</code> and <code>lhd/tests/lhd_gui_explore_smoke.py</code>).</li>
+</ol>
+</main>
+<footer>LiveHD TODO — 2g-guiclean</footer>
+</body>
+</html>

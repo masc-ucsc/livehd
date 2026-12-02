@@ -3,145 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TODO 2p-placereason — Interactive placement reasoning and portable intent</title>
+<title>TODO 2p-placereason — Repeated-family placement &amp; per-occurrence specialization</title>
 <link rel="stylesheet" href="../todo.css">
 </head>
 <body>
 <nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
 <main>
-<h1><strong class="item-id">2p-placereason</strong> Agent and browser placement exploration</h1>
-<p>The <a href="../../pass/place/PLACEREASON.md">GUI and socket guide</a> is the reference for
-inspection, private explorations, portable intent, exact macro replay and downstream validation.
-The <a href="../../pass/place/README.md#color-and-macro-chunk-floorplan">chunk guide</a> covers
-home edits and local worker measurements. Keep scheduling and physical correctness work in
-<a href="2f-scalability.html">2f-scalability</a>.</p>
+<h1><strong class="item-id">2p-placereason</strong> Repeated-family placement &amp; per-occurrence specialization</h1>
+<p>GUI, agent-socket, live A/B exploration, local chunking, and chunk-first interactive flow items were migrated to <a href="2g-guiclean.html">2g-guiclean</a>. Scheduling and physical correctness remain in <a href="2f-scalability.html">2f-scalability</a>. The <a href="../../pass/place/PLACEREASON.md">GUI and socket guide</a> and <a href="../../pass/place/README.md#color-and-macro-chunk-floorplan">chunk guide</a> document the landed flow.</p>
 
-<h2 id="chunk-flow">Target flow for large designs: chunk-first, agent-driven</h2>
-<p>Principle: <code>synth --gui</code> must not synthesize and time the whole design flat before the agent sees a floorplan.
-That works only when the chunk memory budget is set to the machine's memory (the whole design is then one chunk).
-Today it is flat: on the real mixed_soc, ABC, a full-design STA and the flat physical view come first, and the fp gate arrives after
-about 30 minutes and 51 GB (9 minutes when the abc cache is warm).</p>
+<h2>Remaining placement-subset work</h2>
 <ol>
-  <li><strong>Compile and color.</strong> Colors (synthesis partitions) and the color graph, with no mapping of the whole design.</li>
-  <li><strong>fp_plan</strong> on the color graph: chunks, the macros as independent objects, boundary contacts. <em>Today:</em> the planner
-  and the GUI/agent edits (move, split, fuse, density, interface copies) exist; they run after full synthesis.</li>
-  <li><strong>The agent works the plan.</strong> It may trigger <strong>macro_plan for one chunk</strong>, not the whole design. That
-  synthesizes only that chunk's regions (incremental: the abc cache, so unchanged regions are not mapped again) and skips costly steps:
-  no timing feedback and no resynthesis, unless it reuses a previous run that already had resynthesis incorporated.
-  <em>Today:</em> <code>lhd synth chunk init --budget 1GiB</code> saves the source recipe and runs fp_plan. <code>update</code> replays synthesis and tracks changed packets, membership and shared IO. After accepting fp_plan, <code>lhd synth chunk macro</code> and <code>final</code> run selected exported homes from the CLI or chunk GUI.
-  The live FP agent socket still lacks an in-gate worker for previews.</li>
-  <li><strong>Chunks and most macros decided.</strong> Macros that float between chunks are left for the final stage.
-  <em>Today:</em> not seen as an option.</li>
-  <li><strong>Chunk IOs decided</strong> (one fixed contact per crossing net). <em>Today:</em> fp_plan supplies initial contacts. The chunk GUI and <code>move-io</code> can accept a macro measurement and invalidate incident homes.</li>
-  <li><strong>Final placement per chunk.</strong> Cells do not leave their chunk. <em>Today:</em> matches (no cross-chunk migration).
-  <strong>Wanted:</strong> a <code>porous</code> flag that lets cells cross chunk edges, with the chunk IOs moving and adjusting as cells move.</li>
-</ol>
-<h3>Rules for the agent</h3>
-<ul>
-  <li><strong>Incremental.</strong> A chunk is synthesized once per content; moving or reshaping a chunk replaces it instead of re-synthesizing or re-placing it.
-  A stored local placement is keyed by chunk content and kept relative to the chunk (<code>synth.place.chunk.seed_cache</code>, in progress).</li>
-  <li><strong>Relative coordinates.</strong> Macro alignment and pins are relative to themselves or to their chunk. Absolute coordinates are chunk-absolute;
-  die-absolute is the rare case. <em>Today:</em> <code>frame:"chunk"</code> for <code>move</code> and <code>macro_scan</code> and per-macro chunk coordinates exist.
-  Pins and saved hints are still die DBU.</li>
-</ul>
-
-<h2 id="hierarchy-shapes">Repeated colors, memory footprints and chunk shapes</h2>
-<p>The November 23 ASAP7 Eyeriss trial compared a 1,500 MiB worker-budget partition against four complete
-ClusterGroups plus top-level glue. The tuned three-worker layout cut 2,949 of 286,203 pre-PCRS nets. Keeping
-the four occurrences intact cut 2,363. Both five-worker live updates reused all 79 mapped regions. Each
-ClusterGroup contains 235 non-macro color occurrences. Of these, 163 match by template-key multiplicity across
-all four copies. Two pairs each match on all 235.</p>
-<p>The table compares the same legalized 278,910-component netlist, including 1,040 SRAMs and 4,151 clock
-buffers. Four equal quadrants surround the glue in each layout. The cross trials used five independent
-OpenROAD workers with explicit placement rows, followed by per-component containment checks and whole-design
-placement validation. HPWL uses the pin centers of 290,354 nets after PCRS. OpenSTA uses propagated clocks
-and placement-estimated RC. Detailed routing and extraction determine the frequency ranking.</p>
-<table>
-<thead><tr><th>Glue and worker geometry</th><th>Pin HPWL (m)</th><th>Setup slack (ns)</th><th>Hold slack (ns)</th></tr></thead>
-<tbody>
-<tr><td>84.024 µm vertical strip</td><td>5.997</td><td>−13.738</td><td>−1.374</td></tr>
-<tr><td>42.768 × 42.660 µm cross arms</td><td>7.351</td><td>−136.023</td><td>−8.348</td></tr>
-<tr><td>62.640 × 22.140 µm cross arms</td><td>6.023</td><td>−13.935</td><td>−1.474</td></tr>
-<tr><td>Same wider spine, 10.8 µm outer routing reserves</td><td>5.983</td><td>−15.269</td><td>−1.463</td></tr>
-</tbody></table>
-<p>The narrow vertical arm could not fit the eight 53.569 µm-wide glue SRAMs in their retained orientation.
-That seed moved them to the horizontal arm. The wider spine kept them near their prior locations.
-The smaller quadrant workers released 31,388 µm² for the top level.</p>
-<ol>
-<li><strong>Nominate families before synthesis.</strong> Extend the existing repeated-flop and memory detector
-with elaborated sibling scopes, canonical color multiplicities and estimated cut connectivity. Use
-width, depth and port configuration from native memory nodes and the actual LEF when a macro is bound.
-Record uncertainty for provisional footprints and revisit the affected homes when binding resolves.</li>
-<li><strong>Represent the usable shape separately from its maximum envelope.</strong> Offer equal dimensions for a
-replica family, a connected union of grid-aligned rectangles for glue, and explicit unassigned sites.
-Use a common mask for legal rows, macro halos, boundary contacts, local routing, and wire and via validation
-during assembly. Expose the mask and the full macro footprints in the GUI and worker protocol.</li>
-<li><strong>Specialize a mapped color per occurrence when timing warrants it.</strong> Preserve its logical
-identity and the common mapped body. Measure arrival, slew, load, and required time per occurrence and corner.
-Evaluate an equivalent variant on the affected timing cones, then bind it to the occurrences that benefit.
-Test re-sharing across cores when their targets converge and reject stale worker results after a boundary edit.</li>
-</ol>
-
-<h2>November 23 implementation and macro trials</h2>
-<p>The opt-in repeated-scope planner found four Eyeriss siblings with 493 members each and 29 glue
-members from the saved occurrence inventories. The same native check grouped two BlackParrot slices
-and 16 NVDLA banks. CNN and CoralNPU stayed in single homes with the downstream budget disabled.</p>
-<p>Physical geometry edits can assign disjoint connected tile unions and reserve the remaining sites.
-Workers consume the exclusion rectangles, boundary segments and unchanged placement handoffs.
-The floorplan and chunk views show the physical SRAM footprint. A GUI or socket trial can exchange
-two equal-footprint SRAMs in one live worker. IO timing reports expose each measured region occurrence
-alongside the shared worst-case mapping environment. Each occurrence reports the number and mean length
-of its driven wires by fanout. A buffer with only a color ID contributes to the shared measurement.</p>
-<p>Exchanging 20 SRAM assignments inside one Eyeriss cluster reduced whole-chip pin HPWL from
-5.996970 to 5.991720 m. A fresh full global route used 7.254824 m versus 7.261395 m, both at zero
-overflow. Setup changed from −10.6493 to −10.6443 ns and hold from −0.4795 to −0.4883 ns.
-The SRAM worker connected all 69,938 nets and retained exact wire geometry for all 69,086 frozen
-nets. Its independent geometry check found 241 markers, down from 683 in the original worker.</p>
-<p>The full-chip routed path to SRAM bank 6 also crosses the neighboring ClusterGroup 1_0.
-Moving six standard cells within that group improved global-route setup slack to −10.1403 ns and
-the clock estimate to 79.11 MHz, compared with 76.05 MHz for the original central strip. Hold
-was −0.4884 ns. Global overflow stayed zero, with 7.257384 m of wire and 5.994042 m of pin HPWL.
-A larger five-cell move dropped the clock estimate to 72.28 MHz. All four trials kept the same
-four equal worker boundaries, central glue, and PCRS clock tree.</p>
-<p>Detailed routing assembled the five workers into a single Eyeriss design. With the same
-ASAP7 libraries, 2.5 ns clock and detailed-router iteration limit of eight, both assemblies
-connected all signal nets. OpenRCX extraction and propagated-clock STA measured the following.</p>
-<table><thead><tr><th>Whole-chip measurement</th><th>Original central strip</th><th>20 SRAMs and six gates moved</th></tr></thead><tbody>
-<tr><td>Clock (MHz)</td><td>82.46</td><td>83.02</td></tr>
-<tr><td>Setup slack (ns)</td><td>−9.6268</td><td>−9.5458</td></tr>
-<tr><td>Hold slack (ns)</td><td>−0.2842</td><td>−0.1868</td></tr>
-<tr><td>Detailed wire (m)</td><td>6.659601</td><td>6.655608</td></tr>
-<tr><td>Router markers</td><td>780</td><td>796</td></tr>
-<tr><td>Independent markers</td><td>4,329</td><td>4,396</td></tr>
-</tbody></table>
-<p>The refined assembly retained the exact layer, via and coordinate sequence of all 287,334 fixed
-worker nets and routed the remaining 3,020 at the top. The two placements use different detailed
-wires in the edited workers. DRC markers and negative slack remain. The central glue worker
-passed both geometry checks and its saved detailed-router checkpoint replayed successfully.
-Equivalence-checked private color variants remain open.</p>
-
-<h2>Remaining work</h2>
-<ol>
-<li><strong>Measure a home while the FP gate stays open.</strong> Submit a placement worker for
-one immutable accepted or previewed home, cancel it, and compare the result with its parent frame.
-The current gate previews interfaces and crossing-wirelength cost; actual local placement runs
-after acceptance or from an exported packet. Reuse the existing job limits and report queue time,
-scope, peak RSS, legalization and what changed. A newer edit must never inherit the old measurement.</li>
-<li><strong>Compare repeated implementations physically.</strong> Overlay the placed source and target and expose
-any row, rail or macro incompatibility found by the stitcher. The FP inspector already lists
-the matching source signals and the target contacts kept local. Compare independent placement, a shared implementation and a split using
-the same frame. Keep proxy HPWL, placed-pin HPWL, timing and routed results distinct.</li>
-<li><strong>Make local repair and transfer trustworthy.</strong> Report when a frozen exterior or
-changed load makes a timing delta incomparable, and let the agent explicitly expand the scope.
-Preserve source bindings through inlining, banking and remapping; diagnose missing members.
-Extend region forks to macro buses and relative hints to contracted magnets or H2D only when
-their implementations can honor them. Advertise unsupported combinations in <code>hello</code>.</li>
-<li><strong>Finish internal validation.</strong> Compare held-out designs and aspect ratios under
-the same search time, seeds and downstream recipe. Record failed routes and unconstrained timing
-as such. Profile paged reads on a large plan: replies are small, but the controller still parses
-the complete plan per query. Check GUI responsiveness, cancellation, peak memory and snapshot/replay fallback on
-macOS as well as Linux. The <a href="../../tools/placereason_score.py">scorer</a> and
-<a href="../../lhd/tests/lhd_gui_explore_smoke.py">exploration regression</a> are the starting points.</li>
+  <li><strong>Nominate repeated families before synthesis.</strong> Extend the existing repeated-flop and memory detector with elaborated sibling scopes, canonical color multiplicities, and estimated cut connectivity. Use width, depth, and port configuration from native memory nodes and the actual LEF when a macro is bound. Record uncertainty for provisional footprints and revisit affected homes when binding resolves.</li>
+  <li><strong>Equivalence-checked per-occurrence color specialization.</strong> Preserve a repeated color's logical identity and common mapped body, measure arrival, slew, load, and required time per occurrence and corner, evaluate an equivalence-checked private variant on affected timing cones, and bind it only to occurrences that benefit. Re-share across cores when targets converge and reject stale worker results after a boundary edit.</li>
 </ol>
 </main>
 <footer>LiveHD TODO — 2p-placereason</footer>
