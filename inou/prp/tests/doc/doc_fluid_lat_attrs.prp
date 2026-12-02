@@ -1,16 +1,16 @@
 /*
 :name: doc_fluid_lat_attrs
-:type: error
-:tolg: 1
-:error: protocol attributes are not implemented
+:type: compile
 */
-// 3f-fluid "Done when": the example at docs/docs/pyrope/06d-fluid.md:906 must give its error.
+// 3f-fluid: the example at docs/docs/pyrope/06d-fluid.md must compile. The
+// protocol attributes are accepted and ignored with a TBD warning (owner ruling
+// 2026-12-02; tests/warnings/fluid_config_tbd.prp checks the warning).
 // The text between the two marker lines is the snippet, verbatim;
 // anything else only declares what it names.
 type FpuReq  = (op:U7, src1:U64)
 type FpuResp = (result:U64)
 // ---- begin 06d-fluid.md:906 ----
 fluid[lat=1..=70, ordered=true] fpu(req:FpuReq) -> (resp:FpuResp) {
-  // ...
+  resp = (result=req.src1)  // the operation itself
 }
 // ---- end 06d-fluid.md:906 ----

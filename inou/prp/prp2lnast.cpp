@@ -6617,17 +6617,19 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
   if (kind.starts_with("fluid")) {
     is_fluid_kind = true;
     kind          = "mod";
-    // 3f-fluid finish round: `fluid[lat=1..=70, ordered=true] f(…)` (docs 06d
-    // "Relation to pipe") parses, but nothing checks those protocol
-    // attributes yet; reject them rather than drop them silently.
+    // `fluid[lat=1..=70, ordered=true] f(…)` (docs 06d "Relation to pipe"):
+    // accepted and ignored with a TBD warning (owner ruling 2026-12-02). `lat`
+    // is how many pipeline stages the block may use from beginning to end, so a
+    // fluid repipeline pass may restage it; `ordered` keeps the token order
+    // through such a transformation. No such pass exists yet.
     if (!ts_node_is_null(func_type_node)) {
       if (TSNode cfg = child_by_field(func_type_node, "config"); !ts_node_is_null(cfg)) {
-        report_error(cfg,
-                     "fluid-config-not-implemented",
-                     "unsupported",
-                     std::format("the `fluid{}` protocol attributes are not implemented: nothing would check them",
-                                 trim(get_text(cfg))),
-                     "drop the bracket (`fluid f(…)`); a latency bound or an ordering promise is not checked yet");
+        report_warning(cfg,
+                       "fluid-config-tbd",
+                       "unsupported",
+                       std::format("the `fluid{}` protocol attributes are accepted but not used yet (TBD)", trim(get_text(cfg))),
+                       "`lat` bounds the pipeline stages and `ordered` keeps token order for a fluid repipeline pass, "
+                       "which LiveHD does not have yet");
       }
     }
     if (!hoist_name.empty() || ts_node_is_null(name_node)) {

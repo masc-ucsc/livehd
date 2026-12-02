@@ -1,0 +1,13 @@
+/*
+:name: fluid_config_tbd
+:type: warning
+:warning: protocol attributes are accepted but not used yet
+:help: fluid repipeline pass
+:count: 1
+*/
+// Owner ruling 2026-12-02: `fluid[lat=…, ordered=…]` is accepted and ignored,
+// with a TBD warning. `lat` bounds the pipeline stages a fluid repipeline pass
+// may use, `ordered` keeps token order through it; that pass does not exist yet.
+fluid[lat=1..=4, ordered=true] inc(a:U8) -> (r:U8) {
+  wrap r = a + 1
+}

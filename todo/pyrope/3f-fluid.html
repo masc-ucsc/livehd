@@ -177,7 +177,7 @@ rest is general LLVM-sim code quality, not fluid gating.</p>
 <li>A fluid stage storing an untyped tuple-valued call result in a <code>mod</code></li>
 <li>The invalid-read check outside <code>fluid</code>: the FORMAL half, and the commit points not checked yet</li>
 <li>Hidden valid ports on units read from Verilog and on <code>fluid</code> units</li>
-<li><code>fluid[lat=…, ordered=…]</code> protocol attributes on a fluid lambda</li>
+<li><code>fluid[lat=…, ordered=…]</code>: accepted and ignored with a TBD warning (owner 2026-12-02); <code>lat</code> bounds the pipeline stages and <code>ordered</code> keeps token order for a fluid repipeline pass that does not exist yet</li>
 <li>A single name bound to a call whose one output is a tuple (<code>fluid p = fmul(a, b)</code> with <code>-&gt; (r:FpOut)</code>)</li>
 <li>A clear on the per-stage tokens of a <code>pipe</code>; <code>clear_pin=false</code> opt-out on memories</li>
 <li>The <code>mod</code> form of <code>fluid stage[N] t = a</code> outside the supported cases (subtask F implements the
