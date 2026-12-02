@@ -28,7 +28,7 @@ RISC-V is LIFT's first ISA. This folder holds its shared modules and one folder 
 |---|---|---|
 | starts from | Sail's RISC-V model (the ISA) | a core's certificate (the RTL) |
 | proof of the simulator | kernel proofs: Fast = Arch = Sail, per instruction | SAT per instruction class (F1 axioms), then a kernel proof of the fast code |
-| link to the RTL | the `pico` profile is proved against the ISA spec S, which PicoRV32's RTL refines | direct: the classes are checked on the RTL |
+| link to the RTL | one generic theorem for every design that passes a refinement check; PicoRV32 through the ISA spec S, other cores through their RVFI commit port | direct: the classes are checked on the RTL |
 | covers | the ISA as Sail defines it | exactly what the RTL implements, custom instructions included |
 | trusts | the Sail → Lean translation | the RTL → certificate front end |
 | timing | none | exact cycle counts per class |
@@ -39,6 +39,21 @@ Route 1 is the main route. Route 2 is built second, and the two are compared on 
 
 ## The link to the RTL
 
+The theorem "LIFT's events equal the RTL's, stalls removed" is proved once, for every design. Only
+one fact is per design: that its RTL refines the spec. A design with a bug fails that check, so the
+theorem takes it as a hypothesis. Two kinds of spec plug into it:
+
+| instance | spec | per core | gives |
+|---|---|---|---|
+| A: bus level | the ISA spec S of PicoRV32 | the refinement check against S | equal bus traffic, prefetches included |
+| B: commit level | LIFT's `Arch`, one commit record per instruction; one spec per profile | an observation map from the core's RVFI port, and the refinement check | equal instruction streams; no new spec for a new core |
+
+RVFI (the RISC-V Formal Interface) is a port that reports each retired instruction: pc, instruction
+word, register write, memory access, trap. PicoRV32 has it (behind `RISCV_FORMAL`). Ibex,
+CV32E40P and CVA6 also provide it. A core whose ISA differs from every LIFT profile (PicoRV32 halts
+on traps) gets a profile that matches it.
+
+About instance A:
 - The bridge is the ISA spec S of PicoRV32 (see "Words used here" in `../README.md`).
 - S is a certificate of about 1,400 nodes and 41 flip-flops. One step is one event: a bus request,
   or the commit of one instruction.

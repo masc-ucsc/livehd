@@ -46,14 +46,36 @@ import the Sail model).
 
 ## The link to the RTL (milestone M3)
 
+**M3a, the generic theorem**, proved once for every spec, profile and design:
+```lean
+theorem LIFT.fast_rtl_streams (Sp : EventSpec) (P : Profile) (hP : (Fast.exec P img).Refines Sp)
+    (D : DesignCert) (α : ObsMap D Sp) (hD : RefinesR D α Sp) (hE : EnvObeys D α (env img)) :
+    ∀ n m c, PrefixAgree (chanOf c (Fast.events P img n)) (implStreamR D α c m)
+```
+- `hP` links LIFT to the spec. It is proved once per spec or profile.
+- `hD` is the only per-design fact. It comes from a refinement check (SAT or IC3, verified LRAT),
+  whose verdict is an F1 axiom outside LiveHD.
+- `hE` is the memory hypothesis: loads read the last store to their address.
+- The proof is a generic composition lemma, `refmap_compose_exec` (`HDLProof/Check/RefMapExec.lean`).
+- A toy core in LiveHD's fixtures tests it. A mutated toy core must fail its check.
+
+**M3c, instance B, the commit level, for any core with an RVFI port:**
+- The spec is `CommitSpec P`: `Arch` emitting one commit record per instruction. There is one per
+  profile, not per core.
+- Its certificate `C_P` is proved equal to `Arch`'s commit step once per profile.
+- Per core: an observation map from the RVFI signals to a commit record, and one check.
+- First PicoRV32 (cross-checked with instance A), then a second in-order core.
+
+**M3b, instance A, the bus level, PicoRV32 through the ISA spec S:**
+
 | step | what |
 |---|---|
 | R1-L0 | the RTL refinement's F1 axioms re-issued on DCERT4 certificates (outside LiveHD) |
 | R1-L1 | translation validation of S: `S.F.correct : S.F e i st = interpretDesign S.DS e i st` |
 | R1-L2 | `SL`, a readable Lean model of S, proved to refine S |
 | R1-L3 | the `pico` profile proved to refine `SL`: `Pico.exec_refines` |
-| R1-L4 | a generic composition lemma, `refmap_compose_exec` (`HDLProof/Check/RefMapExec.lean`) |
-| R1-L5 | `Pico.fast_rtl_streams`: LIFT's events = the RTL's, stalls removed; the F1 verdicts are hypotheses |
+| R1-L4 | the generic composition lemma of M3a |
+| R1-L5 | `Pico.fast_rtl_streams`: M3a's theorem at the spec S and the `pico` profile, still quantified over the design |
 
 ## Speed steps (each proved against `Arch` before it is used)
 
@@ -74,7 +96,9 @@ M0's probe of the O1 shape already ran 145 to 206 MIPS (Spike: 239 to 324).
 | M0 | probes: Sail on Lean 4.36, proof cost, interpreter speed | done |
 | M1 | the Sail intake and the oracle | done |
 | M2 | RV32I proved: `Arch`, `Fast`, `decode32_sail`, `fast_eq_sail_on ClassI`; riscv-tests against Spike and Sail; ≥ 5 MIPS | next |
-| M3 | PicoRV32: R1-L0 to R1-L5 | |
+| M3a | the generic RTL theorem and its composition lemma; the toy fixture core | |
+| M3b | instance A: PicoRV32 through S, R1-L0 to R1-L5 | |
+| M3c | instance B: `CommitSpec`, its certificate, PicoRV32 through RVFI, a second core | |
 | M4 | RV32IMC: M, Zicsr, Zicntr, Zifencei, C, MRET, WFI, interrupts; the unconditional theorem | |
 | M5 | speed O2 and O3 | |
 | M6 | checkpoints, the paged-memory default, format documents | |
@@ -105,4 +129,5 @@ lake build LIFTRVSail.SailAudit lift_oracle
 - Proved in the kernel: everything from `Fast` up to Sail's Lean model.
 - Tested, not proved: Sail's translation of the RISC-V spec into Lean. The oracle's runs against
   Spike and Sail's C emulator test it.
-- For the RTL link: the F1 verdicts of the refinement, and the RTL → certificate front end.
+- For the RTL link: each design's refinement verdict (an F1 axiom), the memory hypothesis, and the
+  RTL → certificate front end.
