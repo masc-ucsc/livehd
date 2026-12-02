@@ -2399,6 +2399,16 @@ sh_test(
 # instances vs the Pyrope fluid stages of a `fflop=true` body pair 100% in
 # semdiff and are LEC PROVEN; `lhd pass fflop` is proved equal to its input and
 # emits through the expansion; a mutant fflop is refuted.
+# Owner ruling 2026-12-02: `fluid p = f(…)` with a comb f is `fluid stage[1] p = f(…)`.
+sh_test(
+    name = "lhd_fluid_comb_bind_test",
+    srcs = ["lhd_fluid_comb_bind_test.sh"],
+    data = [
+        "fluid_comb_bind.prp",
+        "//lhd",
+    ],
+)
+
 sh_test(
     name = "lhd_fflop_test",
     srcs = ["lhd_fflop_test.sh"],

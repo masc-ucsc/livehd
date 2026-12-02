@@ -1,0 +1,13 @@
+// Owner ruling 2026-12-02: `fluid p = f(…)` assigns f's value and makes sure
+// `p` is the output of a fluid flop. A comb f gets one fluid-flop stage, so
+// this file must compile exactly like `fluid stage[1] p = inc(a)`.
+comb inc(a:U8) -> (r:U8) { wrap r = a + 1 }
+fluid sink(x:U8) -> (r:U8) {
+  fluid stage[1] t = x
+  r = t
+}
+fluid top(a:U8) -> (r:U8) {
+  fluid p = inc(a)
+  fluid s = sink(p)
+  r = s
+}

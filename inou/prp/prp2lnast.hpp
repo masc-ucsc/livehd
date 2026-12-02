@@ -618,6 +618,9 @@ protected:
   // order), filled construct by construct by desugar_fluid.
   using Fluid_out_types = absl::flat_hash_map<std::string, std::vector<std::pair<std::string, std::string>>>;
   Fluid_out_types fluid_out_types_;
+  // The file's top-level comb lambdas (desugar_fluid): `fluid p = f(…)` with a
+  // comb f is `fluid stage[1] p = f(…)` (owner ruling 2026-12-02).
+  absl::flat_hash_set<std::string> file_comb_names_;
   void     process_impl_statement(TSNode n);
 
   // Expressions: returns an Lnast_node (ref or const) naming the result

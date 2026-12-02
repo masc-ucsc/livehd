@@ -2032,6 +2032,7 @@ void Prp2lnast::lower_streamed_top_level(TSNode c, std::string_view& pending_ove
 void Prp2lnast::process_description() {
   builder.idx_stmts = lnast->add_child(lnast->get_root(), Lnast_ntype::create_stmts());
   fluid_out_types_.clear();  // r2: per file (desugar_fluid)
+  file_comb_names_.clear();
   // 2f-stream: stream the file's top-level constructs. Each parse_next() yields
   // one construct and recycles the previous one's CST arena, so the whole parse
   // tree never exists at once. Nested scopes within a construct still lower via

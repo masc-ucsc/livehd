@@ -203,6 +203,56 @@ public:
     }
   }
 
+  // Owner ruling 2026-12-02: `fluid p = f(…)` assigns f's value, as `const`
+  // does, and makes sure `p` is the output of a fluid flop: a fluid f already
+  // ends in one, a comb f gets one stage, exactly `fluid stage[1] p = f(…)`.
+  // The file's top-level comb lambdas, by name (a callee this file does not
+  // define is resolved by tolg, which rejects a comb it could not convert).
+  void index_comb_names(Ast* root, absl::flat_hash_set<std::string>& out) const {
+    std::vector<std::pair<Ast*, bool>> scan{{root, false}};  // (node, inside a lambda)
+    while (!scan.empty()) {
+      auto [a, nested] = scan.back();
+      scan.pop_back();
+      if (a->kind == K::lambda) {
+        const Ast* ft = kid(a, F::f_func_type);
+        const Ast* nm = kid(a, F::f_name);
+        if (!nested && ft != nullptr && nm != nullptr && raw(ft).starts_with("comb")) {
+          out.insert(name_of(nm));
+        }
+        nested = true;
+      }
+      for (auto* k : a->kids) {
+        scan.emplace_back(k, nested);
+      }
+    }
+  }
+
+  // Rewrite each `fluid p = f(…)` whose callee is one of `combs` into
+  // `fluid stage[1] p = f(…)`, in place, before any fluid body or mod is lowered.
+  void comb_binds_to_stage(Ast* n, const absl::flat_hash_set<std::string>& combs) {
+    if (n == nullptr || combs.empty()) {
+      return;
+    }
+    for (auto& k : n->kids) {
+      if (is_fluid_decl_stmt(k)) {
+        const Ast* st = kid(kid(k, F::f_decl), F::f_storage);
+        const Ast* lv = kid(k, F::f_lvalue);
+        const Ast* rv = kid(k, F::f_rvalue);
+        const Ast* fn = rv != nullptr && rv->kind == K::function_call_expression ? kid(rv, F::f_function) : nullptr;
+        if (st == nullptr && lv != nullptr && fn != nullptr && fn->kind == K::identifier && combs.contains(name_of(fn))) {
+          if (Ast* s = p_.parse_synth(std::format("fluid stage[1] {} = {}", raw(lv), raw(rv)), k, /*as_statement=*/true);
+              s != nullptr) {
+            s->field  = k->field;
+            s->parent = n;
+            k         = s;
+            continue;
+          }
+        }
+      }
+      comb_binds_to_stage(k, combs);
+    }
+  }
+
   // ── non-fluid bodies: `fluid mut x = nil` and `fluid p = f(args)` in a mod ──
   void strip_nonfluid(Ast* n) {
     if (n == nullptr) {
@@ -4203,6 +4253,8 @@ void Prp2lnast::desugar_fluid(prpparse::Ast* root) {
     return;
   }
   Fluid_desugar d(*this);
+  d.index_comb_names(root, file_comb_names_);
+  d.comb_binds_to_stage(root, file_comb_names_);
   d.strip_nonfluid(root);
   // r2: the declared output types of the file's non-generic fluid lambdas
   // (this construct's added to the earlier ones).
