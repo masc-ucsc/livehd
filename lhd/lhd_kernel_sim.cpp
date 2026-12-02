@@ -36,6 +36,7 @@
 #include "compile_salt.hpp"
 #include "pass.hpp"
 #include "prp2lnast.hpp"
+#include "upass_tolg.hpp"
 #include "prp_sim.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -582,6 +583,7 @@ void sim_command(Options& opts, Result& res) {
   const auto fuzz = sim_fuzz::parse(opts);
   if (!run_only) {
     Prp2lnast::set_sim_fluid_jitter({fuzz.jitter, fuzz.seed});
+    uPass_tolg::set_sim_protocol_checks(true);  // 06d "Protocol checks": stateful sim-only checks
   }
   if (!fuzz.lambda.empty()) {
     if (!test_sel.empty()) {

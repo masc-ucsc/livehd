@@ -56,6 +56,13 @@ struct uPass_tolg {
   // run() without this call first inherits the previous pass's pending set.
   static void detect_lg_collisions(const Registry& registry);
 
+  // `lhd sim` only: emit the simulation checks that need state of their own (06d
+  // "Protocol checks": a fluid token held under `valid and retry` keeps its
+  // payload). Off for every hardware compile, so the checks never add a flop
+  // to synthesis, LEC or the emitted Verilog; the compile cache keys on it.
+  static void               set_sim_protocol_checks(bool on);
+  [[nodiscard]] static bool sim_protocol_checks();
+
   // register_io refuses (`stale-instance`) an interface change that would
   // silently rewire a module it does not rebuild: one the library already
   // holds, that no unit of `registry` owns (`unit` or `unit.<x>`), and whose

@@ -51,6 +51,9 @@
 #include "split_selfref.hpp"
 #include "synth_policy.hpp"
 
+// uPass_tolg::set_sim_protocol_checks (lhd sim only; see upass_tolg.hpp).
+static bool g_sim_protocol_checks = false;
+
 namespace {
 
 using livehd::graph_util::create_const;
@@ -13954,6 +13957,7 @@ private:
                         "bind it to a `fluid mut` under the condition that makes it valid");
         }
         sub.create_sink_pin(r + "_valid").connect_driver(valid.is_invalid() ? en_const(true) : nonzero1(valid));
+        fluid_req_sites_.push_back(Fluid_req_site{.sub = sub, .root = r, .nid = nid});  // emit_fluid_stable_checks
       }
       fluid_calls_.push_back(Fluid_call{.nid       = nid,
                                         .callee    = std::string(callee_name),
@@ -19088,6 +19092,14 @@ private:
   bool                                                                                  vld_local_commit_ = true;
   std::vector<Mem_store_check>                                                          mem_store_checks_;  // collect_mem_store_checks
   std::vector<std::pair<hhds::Node_class, std::string>>      tap_subs_;
+  // 06d "Protocol checks": the fluid requests this unit presents to a fluid callee
+  // (emit_fluid_stable_checks).
+  struct Fluid_req_site {
+    hhds::Node_class sub;
+    std::string      root;
+    Lnast_nid        nid;
+  };
+  std::vector<Fluid_req_site> fluid_req_sites_;
   // 3f-fluid R3: a call-site `clear=` of a callee with no clearable state, by
   // the tap instance and by the result-valid placeholder (token_valid): the
   // token chain built for them also empties on it (token_delay `extra_clear`).
@@ -19739,6 +19751,139 @@ public:
     tap_subs_.clear();
     tap_clear_.clear();
     token_uniform_ = nullptr;
+  }
+
+  // 06d "Protocol checks": a payload presented under `valid and retry` must be
+  // stable across cycles. A `mod` or a raw fluid block (fluidcheck=false) builds
+  // its requests by hand, so each request it presents to a fluid callee, and
+  // each fluid output of a raw block, gets a simulation check: a token held
+  // (valid and retry) in one cycle and still presented in the next carries the
+  // same payload. An inferred fluid body holds its tokens by construction (its fluid
+  // flops), and `validcheck=false` opts out as for every invalid-read check.
+  // Check-only: the delays feed nothing but the marker. A reset or a clear
+  // empties the hold (token_delay), so a request may drop under them.
+  void emit_fluid_stable_checks() {
+    auto sites = std::move(fluid_req_sites_);
+    fluid_req_sites_.clear();
+    if (!g_sim_protocol_checks || lib_ == nullptr || lnast_->get_skip_validcheck()
+        || (lnast_->is_fluid() && !lnast_->get_skip_fluidcheck())) {
+      return;
+    }
+    // Only on a clock the unit already has: a check never adds a port.
+    std::string clk_name;
+    int         nclk = 0;
+    for (const auto& e : lnast_->io_meta().inputs) {
+      if (is_clock_candidate(e)) {
+        ++nclk;
+        clk_name = std::string(canon_io_name(e.name));
+      }
+    }
+    Pin clk;
+    if (nclk == 1 && g_->get_io()->has_input(clk_name)) {
+      clk = g_->get_input_pin(clk_name);
+    } else if (nclk == 0 && clock_pin_valid_) {
+      clk = clock_pin_;  // the minted implicit clock, already used by the body
+    }
+    if (clk.is_invalid()) {
+      return;
+    }
+    cur_srcid_    = hhds::SourceId_invalid;
+    cur_color_    = 0;
+    const auto check = [&](const Lnast_nid& at, std::string_view what, const Pin& valid, const Pin& retry,
+                           const std::vector<Pin>& payload) {
+      if (valid.is_invalid() || retry.is_invalid() || (retry.is_const() && livehd::graph_util::const_of(retry).is_known_zero())
+          || (valid.is_const() && livehd::graph_util::const_of(valid).is_known_zero())) {
+        return;
+      }
+      // The payload rule only: a request withdrawn while retried is the
+      // ignored-retry rule (06d, not checked yet), so a dropped valid passes.
+      const Pin hold = nonzero1(token_delay(and2(nonzero1(valid), nonzero1(retry)), 1, clk));
+      Pin       same;
+      // A first, conservative scope: only a payload this unit presents from its
+      // own state (every driver a register's q, or a constant). A payload taken
+      // from an input is the environment's to hold: the check would point at
+      // the wrong producer (a raw block forwarding its input token, a mod that
+      // presents a testbench-driven input).
+      for (const auto& p : payload) {
+        if (!p.is_invalid() && !p.is_const() && !livehd::graph_util::is_type_flop(p.get_master_node())) {
+          return;
+        }
+      }
+      for (const auto& p : payload) {
+        if (p.is_invalid() || p.is_const()) {
+          continue;
+        }
+        auto eq = make_node(Ntype_op::EQ);
+        livehd::graph_util::setup_sink_pid(eq, 0).connect_driver(p);
+        livehd::graph_util::setup_sink_pid(eq, 0).connect_driver(token_delay(p, 1, clk));
+        auto e = eq.create_driver_pin(0);
+        set_ubits(e, 1);
+        same = and2(same, e);
+      }
+      if (same.is_invalid()) {
+        return;  // no payload to compare
+      }
+      mint_undefined_marker(at,
+                            or2(or2(not1(hold), not1(nonzero1(valid))), same),
+                            std::format("{} (fluid token `{}` changed while retried: a payload presented under "
+                                        "`valid and retry` must stay until it is taken)",
+                                        livehd::graph_util::lgundef_invalid_read,
+                                        what));
+    };
+    for (const auto& s : sites) {
+      auto gio = s.sub.get_subnode_io();
+      if (gio == nullptr || !gio->has_output(s.root + "_retry")) {
+        continue;
+      }
+      auto           sub = s.sub;
+      Pin            valid;
+      std::vector<Pin> payload;
+      for (const auto& d : gio->get_input_pin_decls()) {
+        const std::string_view nm = d.name;
+        const bool is_valid = nm == s.root + "_valid";
+        if (!is_valid && nm != s.root && !(nm.starts_with(s.root) && nm.size() > s.root.size() && nm[s.root.size()] == '.')) {
+          continue;
+        }
+        for (const auto& drv : sub.create_sink_pin(std::string(nm)).get_driver_pins()) {
+          if (is_valid) {
+            valid = drv;
+          } else {
+            payload.push_back(drv);
+          }
+        }
+      }
+      check(s.nid, s.root, valid, sub.create_driver_pin(s.root + "_retry"), payload);
+    }
+    if (lnast_->is_fluid()) {  // a raw block's own outputs
+      const auto roots = fluid_roots(*lnast_);
+      for (const auto& r : roots.out) {
+        auto vsink = g_->get_output_pin(r + "_valid");
+        if (vsink.is_invalid() || !g_->get_io()->has_input(r + "_retry")) {
+          continue;
+        }
+        std::vector<Pin> payload;
+        for (const auto& e : lnast_->io_meta().outputs) {
+          std::string_view nm = e.name;
+          if (nm.size() >= 2 && nm.front() == '`' && nm.back() == '`') {
+            nm = nm.substr(1, nm.size() - 2);
+          }
+          if (nm.substr(0, nm.find('.')) != r) {
+            continue;
+          }
+          if (auto sink = g_->get_output_pin(canon_io_name(e.name)); !sink.is_invalid()) {
+            for (const auto& drv : sink.get_driver_pins()) {
+              payload.push_back(drv);
+            }
+          }
+        }
+        Pin valid;
+        for (const auto& drv : vsink.get_driver_pins()) {
+          valid = drv;
+        }
+        const auto anchor = out_store_nid_.find(r);
+        check(anchor != out_store_nid_.end() ? anchor->second : lnast_->get_root(), r, valid, g_->get_input_pin(r + "_retry"), payload);
+      }
+    }
   }
 
   // 3f-fluid H: stage flop `s.flop` (depth N, din landing `s.delta` cycles
@@ -24413,6 +24558,7 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
       }
     }
     builder.drive_valid_taps(&tap_uniform);  // 3f-fluid finish round (16): after the activation is retimed
+    builder.emit_fluid_stable_checks();      // 06d "Protocol checks": a held token stays (check-only)
   }
   // If duplicate names replaced a body, keep the provenance of the surviving definition.
   lowering_pass().units.insert_or_assign(std::string(lnast->get_graph_name()), lnast.get());
@@ -24431,3 +24577,6 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
 
   return g_shared;
 }
+
+void uPass_tolg::set_sim_protocol_checks(bool on) { g_sim_protocol_checks = on; }
+bool uPass_tolg::sim_protocol_checks() { return g_sim_protocol_checks; }

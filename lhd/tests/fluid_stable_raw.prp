@@ -1,0 +1,29 @@
+// 06d "Protocol checks": a raw fluid block (fluidcheck=false) drives its own
+// output handshake. It counts every cycle and ignores `r.[retry]`, so its
+// retried token changes before the consumer takes it (lhd_fluid_stable_test).
+fluid counter::[fluidcheck=false](go:U8) -> (r:U8) {
+  reg n:U8 = 0
+  wrap n = n + 1
+  r         = n
+  r.[valid] = true
+  go.[retry] = false
+}
+
+pub mod fluid_stable_raw(d:U8, stall:Bool) -> (got:Bool@[0], r:U8@[0]) {
+  fluid mut a:U8 = nil
+  a = d
+  fluid s = counter(a)
+  s.[retry] = stall
+  got = s.[fire]
+  r   = if s.[fire] { s } else { 0 }
+}
+
+test fluid_stable_raw.run {
+  mut dut = fluid_stable_raw
+  tick 20 {
+    dut.reset = clock == 0
+    dut.d     = clock
+    dut.stall = clock >= 3 and clock <= 9
+    step
+  }
+}

@@ -1,0 +1,33 @@
+// 06d "Protocol checks": a mod builds its fluid request by hand. This one
+// keeps the request in a register and replaces it only once it was taken, so
+// a payload presented under `valid and retry` stays (lhd_fluid_stable_test).
+fluid slow(req:U8) -> (resp:U8) {
+  fluid stage[1] t = req
+  resp = t
+}
+
+// `stall` holds the consumer: the fluid flop fills and retries the request.
+pub mod fluid_stable_good(d:U8, stall:Bool) -> (got:Bool@[0], r:U8@[0]) {
+  reg q:U8 = 0
+  reg have:Bool = false
+  fluid mut a:U8 = nil
+  if have { a = q }
+  fluid s = slow(a)
+  if not have or not a.[retry] {   // the slot is free, or its request was taken
+    q    = d
+    have = true
+  }
+  s.[retry] = stall
+  got = s.[fire]
+  r   = if s.[fire] { s } else { 0 }
+}
+
+test fluid_stable_good.run {
+  mut dut = fluid_stable_good
+  tick 20 {
+    dut.reset = clock == 0
+    dut.d     = clock
+    dut.stall = clock >= 3 and clock <= 9
+    step
+  }
+}

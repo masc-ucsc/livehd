@@ -977,6 +977,11 @@ std::string context_descriptor(const Options& opts) {
   if (const auto jitter = Prp2lnast::sim_fluid_jitter(); jitter.percent > 0) {
     text += std::format("|sim_fluid_jitter={}:{}", jitter.percent, jitter.seed);
   }
+  // lhd sim: the stateful protocol checks (uPass_tolg::set_sim_protocol_checks)
+  // are in its graphs only.
+  if (uPass_tolg::sim_protocol_checks()) {
+    text += "|sim_protocol_checks=1";
+  }
   // Seed identity: scope_name alone is a stem/--top, so two different designs
   // in one workdir would otherwise alias one scope and inherit each other's
   // prior_units — which ghost pruning may then delete from a shared lg: dir.

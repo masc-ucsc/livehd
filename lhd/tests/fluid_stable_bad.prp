@@ -1,0 +1,29 @@
+// 06d "Protocol checks": this mod presents its counter as the request and
+// advances it every cycle, retried or not, so a retried token changes before
+// it is taken: `lhd sim` fails it (lhd_fluid_stable_test).
+fluid slow(req:U8) -> (resp:U8) {
+  fluid stage[1] t = req
+  resp = t
+}
+
+// `stall` holds the consumer: the fluid flop fills and retries the request.
+pub mod fluid_stable_bad(d:U8, stall:Bool) -> (got:Bool@[0], r:U8@[0]) {
+  reg q:U8 = 0
+  fluid mut a:U8 = nil
+  a = q
+  fluid s = slow(a)
+  wrap q = q + d#[0..<1] + 1         // advances whether or not `a` was taken
+  s.[retry] = stall
+  got = s.[fire]
+  r   = if s.[fire] { s } else { 0 }
+}
+
+test fluid_stable_bad.run {
+  mut dut = fluid_stable_bad
+  tick 20 {
+    dut.reset = clock == 0
+    dut.d     = clock
+    dut.stall = clock >= 3 and clock <= 9
+    step
+  }
+}

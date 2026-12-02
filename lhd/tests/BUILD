@@ -2409,6 +2409,18 @@ sh_test(
     ],
 )
 
+# 06d "Protocol checks": a token held under `valid and retry` keeps its payload (lhd sim).
+sh_test(
+    name = "lhd_fluid_stable_test",
+    srcs = ["lhd_fluid_stable_test.sh"],
+    data = [
+        "fluid_stable_bad.prp",
+        "fluid_stable_good.prp",
+        "fluid_stable_raw.prp",
+        "//lhd",
+    ],
+)
+
 sh_test(
     name = "lhd_fflop_test",
     srcs = ["lhd_fflop_test.sh"],
