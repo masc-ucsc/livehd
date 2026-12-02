@@ -66,7 +66,7 @@ OpenROAD is a referee only (DRC, extraction, timing). No RTL, SDC or library fil
 <p><span class="status">Adopted by the owner on 2026-12-01 (question 1), with elastic removed; the failed experiments are to be
 deleted (question 2); a die short of tracks stops before the detailed route (question 3); the <code>pnr-full</code> tag stays (question 4); the five changes from the <a href="#pl-nvdla">NVDLA references</a> are folded in
 (question 9); gate split into hard feasibility vs. soft local hints, and A6 audits the <code>drt::check_drc</code> referee before moving the rank 2 DRC target off 0 (owner, 2026-12-01). hold is repaired with buffers as OpenROAD does, port paths included, unless the SDC states the clock delay of the IO (question 5).
-the harness stays outside the repositories (question 6). <code>pnrpath.md</code> stays outside the repository (question 7). <a href="#pl-q">Question</a> 8 is open; <a href="#pl-i">I</a>
+the harness stays outside the repositories (question 6). <code>pnrpath.md</code> stays outside the repository (question 7). <a href="#pl-f5">F5</a> (the bounded detailed reroute around critical nets) is a task of the plan, kept or discarded by the owner on its measured QoR and overhead (owner, 2026-12-01). <a href="#pl-q">Question</a> 8 is open; <a href="#pl-i">I</a>
 is a design, not adopted.</span> A to H below is the plan. Stage 1 steps 2.4 to 2.6 and stage 2 as written are
 retired, and no default changes without the owner's approval. It was written from this page, <code>pnrpath.md</code> and the code at commit <code>ece2fa4f6</code>, on a host
 without the run directories: the run numbers are the page's; the code facts were read in the tree (functions and files are named,
@@ -320,7 +320,8 @@ touched region; keep or undo exactly (the transactions of <code>recover_atomic</
 router of the agent loop (status, release, retry, finish) is the start. It serves post-route sizing (in place of eight
 whole-design calls and the restore by hand), hold repair (F2), DRC repair (D2) and the clock refinement (F4). <strong>Kept
 if</strong> post-route sizing survives on Sky130 sha3 and liteeth with no new finding, and a round costs seconds, not a router setup
-per call.</p>
+per call. For <a href="#pl-f5">F5</a>, E must support branch edits with fixed boundary connections, an explicit set of editable
+nets and an undo record proportional to the geometry changed.</p>
 
 <h3 id="pl-f">F. Timing</h3>
 <ul>
@@ -343,6 +344,82 @@ cells added are reported by group (port to flop, flop to flop, flop to port) bes
 question of the <code>route.post_size</code> default.</li>
 <li><strong>F4 Clock from routed wires.</strong> One iteration through E: arrivals from the routed clock nets, PCRS adjusts or moves
 buffers, the touched nets are rerouted. The ASAP7 gap is clock latency and skew (page).</li>
+</ul>
+
+<h4 id="pl-f5">F5. Bounded detailed reroute around critical nets</h4>
+<p><span class="status">A task of the plan, not a proposal (owner, 2026-12-01): it is built and measured. The owner keeps it or
+discards it after seeing the results, on QoR and on overhead; no keep test decides in the owner's place.</span> It is an option,
+off by default like every new one. It needs C's baseline, D1 to verify an edit, E to undo it and F1 to name the critical nets, and
+it runs after F2 to F4, on their result: F3 and F4 change which nets are critical (the measured gap is there: clock latency and
+skew on ASAP7, drivers and slews on Sky130) and F2 adds cells and reroutes nets. The larger global-route design in
+<a href="#pl-i">I</a> is a separate decision. Written on 2026-12-01 as a search of its own in a 2&times;2-gcell window (the
+detailed-route dynamic program), and revised the same day after a review against the code; the last item lists what changed.</p>
+<ul>
+<li><strong>Measured first: what exists, and what there is to gain.</strong> <code>route.space_frac</code> is in the router, off,
+and no run on this page measured it: after a net of the worst-slack share routes, its long wires (8 pitches or more,
+<code>keep_space</code> in <code>route.cpp</code>) keep the track on each side empty where it still is, as an obstacle for the nets
+routed later; its slacks are the estimate before the route. That is the forward order of this task. Swept at 0, 0.05 and 0.15 with
+C's matrix, on the 14 runs with seeds: frequency, hold, unrouted, DRC, wire. And three columns in A4's join, for the 100 worst
+endpoints of each run: the share of the path delay that is wire, the share of those nets' extracted capacitance that is coupling,
+and routed length over tree length. Both say how much F5 can gain before it is built; they go to the owner with the results and
+do not gate the task.</li>
+<li><strong>One number: slack on routed RC with the neighbours in it.</strong> The referee sees a neighbour as capacitance and
+nothing else: OpenSTA grounds the coupling capacitance of the extraction (factor 1) and computes no crosstalk delay.
+<code>routed_rc</code> already assigns effective ground capacitance per layer. Fit the isolated-wire capacitance per length and
+the incremental capacitance per length of parallel overlap together from finished extractions, so existing loading is counted
+once. Measure overlap on the immediately adjacent track on either side of the same layer. On held-out extracted routes, report how
+often the model correctly ranks two edits to the same trunk with different overlaps. Keep overlaps with the track intervals and
+update both nets on commit and rip-up, including a neighbour outside the writable region.</li>
+<li><strong>Search with the cost on both nets.</strong> Use the router's budgeted weighted A*. For each extension, charge its
+wire and via delay using the moving net's criticality. For each new overlap, also charge the added load on each of the two nets
+using that net's own criticality. Given two otherwise equal tracks, a noncritical wire should prefer the one beside another
+noncritical wire over the one beside a critical trunk. Use these local costs during search. Once a candidate is connected,
+verify its geometry and halo (D1) and update endpoint slack through all edited nets and their affected neighbours, including
+unmoved wires. Break timing ties on scarce tracks and landings left free, then wire and vias.</li>
+<li><strong>Judge each repair by its purpose.</strong> E supplies the same incremental timing check to each caller. F5 accepts
+a setup edit when worst affected setup slack improves, every connected net stays connected, and no new DRC finding appears.
+An endpoint above the agreed hold guardband can spend margin down to it. An endpoint already below the guardband must hold or
+improve its slack. F2 can improve hold using available setup margin, F3 judges the slew or load violation it set out to fix,
+and D2 can remove a real DRC finding while preserving timing closure.</li>
+<li><strong>Bound the undo record and search work.</strong> Before rip-up, name the editable branch and up to two neighbouring
+nets. Today's <code>txn_net</code> saves a route by net and <code>txn_end</code> can enqueue more blockers. E must journal only
+changed wire intervals, vias, landings, site reservations and overlap deltas for this operation. Geometry outside the writable
+region stays fixed. Reject an edit that would rip up an unlisted blocker and undo exactly. Cap A* expansions per edit.</li>
+<li><strong>Two units of edit.</strong> (a) Local: a writable window of 2&times;2 gcells, every crossing of its border fixed at its
+track and layer. Preserve which boundary terminals and pins are connected. Read a halo for spacing checks and adjacent tracks.
+The edit can change the last hop, the pin landing, the vias
+and a local detour (B3 bounds detours before F5). (b) Trunk: a straight run of two gcells or more of a critical net, or the run of
+a neighbour beside it, moves to a free track of its panel over its whole length. Reconnect both ends and every interior branch
+attachment in bounded local windows as in (a). Commit the move only when all attachments verify. A window
+with fixed crossings cannot change the parallel length of a run that crosses it, so for adjacency the unit is the run. A run with
+no free track is not searched further: its border and layer are returned for guide replanning and reported.</li>
+<li><strong>Which nets, and how many.</strong> In each timing group, F1 selects paths within a margin of that group's worst
+routed setup slack, including when every path passes. Among them, take nets whose wire delay including coupling exceeds a set
+share of stage delay, worst paths first. Zero slack remains the timing closure threshold. The set is frozen for a batch; between
+batches the timer runs again and the neighbours of the newly critical nets are scanned. Budgets are counts: edits per batch and
+batches per run.</li>
+<li><strong>Either routing order, through E.</strong> The reverse order (a critical net that routed after its neighbours) is this
+task. Every later edit through E (hold cells, DRC reroutes, sizing) uses the same neighbour-aware timing check, so a wire added
+beside a critical trunk is charged for the overlap it adds. Pass 0 gets no new cost (the rule on pattern penalties): the forward
+order there is <code>route.space_frac</code>, as measured in the first item.</li>
+<li><strong>Cell moves are a second switch,</strong> built after the wire-only version is measured: at most two cells per edit,
+each inside its gcell (rule 2), each with all its nets rerouted in the same transaction. The limit is then by cell: a cell with
+three nets already uses the one branch and the two neighbours.</li>
+<li><strong>Results for the owner.</strong> Every variant starts from the same routed state of one binary (E's session: one route,
+then F5), on the 14 runs with A1's seeds: off; wire and vias only; with the coupling in the ranking; with trunk moves; with cell
+moves. QoR: extracted setup frequency and hold by OpenSTA, unrouted, real DRC, wire and vias, as mean, lowest and highest over the
+seeds beside A1's spread. Report wall and CPU of F5 alone and as a share of the route, edits tried, kept and undone, peak undo
+bytes and A* expansions per edit (local and trunk separately), and the lines and options it adds.
+<strong>The owner decides</strong> from that table: keep it (the default is then a separate question),
+or discard it, with its code and options deleted as in H1 and the measurement left here. A gain inside the spread or a large
+overhead are the expected reasons to discard.</li>
+<li><strong>Changed from the first draft</strong> (review of 2026-12-01). The search of its own (three decisions ahead, four
+continuations, eight candidates per depth, compared at depths 1, 3 and 5) is deferred. The existing weighted A* can try a
+single-net edit within a deterministic budget. Revisit bounded joint DP only if repeated cases show that each single-wire move
+is rejected but moving the pair together improves timing under the same acceptance checks. Two signals (delay estimate, adjacent
+parallel length) became one slack. The trunk unit was added. It runs after F2 to F4, not alongside. The comparison on a smaller
+core is dropped (a sweep of the core area is another experiment, and the rule is to route at the given density). The keep test
+became the owner's decision.</li>
 </ul>
 
 <h3 id="pl-g">G. Time</h3>
@@ -474,6 +551,9 @@ once A1 gives the spread. H1 now (approved), before the new code of B and D land
 stop of B5 early too: it shortens every iteration on Sky130 sha3.</li>
 <li>B0 as soon as the HPWL by stage of A3 and A9 are in; then B1, B2 and the matrix of C when A2, A3 and A5 are in.</li>
 <li>E; then F2, F3, D2 and F4 on it.</li>
+<li>Then <a href="#pl-f5">F5, the bounded detailed reroute around critical nets</a>, on the result of F2 to F4: a task (owner,
+2026-12-01), kept or discarded by the owner on its results. Its two measurements come earlier: the <code>route.space_frac</code>
+sweep with the matrix of C, and the wire and coupling columns with A4.</li>
 <li>G2 and G3 as A8 directs.</li>
 </ol>
 <p>Scorecard changes: 14 runs; the DRC target stays 0 on real rules once A6 audits and fixes the <code>drt::check_drc</code> referee mismatch; wall and CPU apart; a run that fails
