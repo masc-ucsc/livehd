@@ -28,4 +28,14 @@ grep -q "p_shadow_valid" "$W/bind.v" || fail "\`fluid p = inc(a)\` has no fluid 
 diff <(sed 's/bind//g' "$W/bind.v") <(sed 's/explicit//g' "$W/explicit.v") >"$W/diff.txt" \
   || fail "the comb binding differs from fluid stage[1]: $(head -20 "$W/diff.txt")"
 
+# A comb defined in another file is not converted yet: the binding is an error
+# (fluid-bind-not-fluid), never a silent p without a fluid flop.
+printf 'pub comb inc(a:U8) -> (r:U8) { wrap r = a + 1 }\n' >"$W/lib.prp"
+sed -e 's/^comb inc.*$/const inc = import("lib.inc")/' "$SRC" >"$W/imp.prp"
+grep -q 'import("lib.inc")' "$W/imp.prp" || fail "the import edit did not apply"
+if "$LHD" compile "$W/lib.prp" "$W/imp.prp" --top top --emit verilog:"$W/imp.v" --workdir "$W/wi" >"$W/imp.log" 2>&1; then
+  fail "an imported comb bound with fluid compiled without a fluid flop"
+fi
+grep -q "fluid-bind-not-fluid" "$W/imp.log" || fail "the imported comb gave no fluid-bind-not-fluid: $(tail -5 "$W/imp.log")"
+
 echo "PASS: lhd_fluid_comb_bind_test"

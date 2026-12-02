@@ -169,7 +169,9 @@ cycle and take about 94% of the time (157, 117, 81, 75, 56 and 42 ms of 587 ms),
 skipped (0 to about 9,800 evaluations of 100k) and are tiny. A busy out-of-order core has little idle to skip. The one
 idle block was the FP pipeline (56 ms, every cycle): lhdsuite 627fe1e clocks it only from the first FP input on (exact: the
 pipeline is empty until then), BOOM sim.run 600-610 -&gt; 561-576 ms with the same checksum; mixed_soc is within noise. The
-rest is general LLVM-sim code quality, not fluid gating.</p>
+rest is general LLVM-sim code quality, not fluid gating. Rocket pyrope2 is flat (31-33 ms per 100k cycles, c0cc1d0 vs
+HEAD); minion pyrope2 retires the same program (retired=41321) in 415-436 ms before the S9b token gates (60ded9c) and
+407-412 ms at HEAD, within noise.</p>
 <h3>Documented, not implemented yet</h3>
 <p>Each is a row of docs <code>15-tbd.md</code> and a TBD mark where it is described.</p>
 <ul>

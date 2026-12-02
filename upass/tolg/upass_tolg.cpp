@@ -5990,7 +5990,23 @@ private:
       v      = v.substr(0, std::min(v.find('.'), v.find("___ssa_")));
       fluid_marked_.insert(std::string(v));
       if (Lnast_ntype::is_ref(lnast_->get_type(rhs))) {
-        mark_fluid_bound(lnast_->get_name(rhs));
+        const auto bound_name = lnast_->get_name(rhs);
+        // In a fluid body a `fluid p = f(…)` must end in a fluid flop (owner ruling
+        // 2026-12-02): the desugar turned a same-file comb f into `fluid stage[1]`;
+        // a call result that is no fluid call's is a comb it could not see (an
+        // imported one), which would give p no fluid flop.
+        if (lnast_->is_fluid() && fluid_result_of(bound_name) == nullptr
+            && !fluid_res_under_.contains(fluid_plain(bound_name))) {
+          error_hint_at(nid,
+                        {"fluid-bind-not-fluid", "type"},
+                        std::format("`fluid {} = …` binds the result of a call that is not a fluid lambda: it would not "
+                                    "end in a fluid flop",
+                                    fluid_plain(bound_name)),
+                        std::format("write `fluid stage[1] {} = …` (a comb callee defined in another file is not "
+                                    "converted automatically yet)",
+                                    fluid_plain(bound_name)));
+        }
+        mark_fluid_bound(bound_name);
       }
       return;
     }
