@@ -7688,8 +7688,16 @@ void Prp2lnast::process_lambda_statement_named(TSNode n, std::string_view hoist_
           open_array      |= dim.is_invalid() || lnast->get_name(dim) == "[]";
           lvl              = elem;
         }
+        // An unsized integer (`a:Unsigned`, `a:Int`: no upper bound) has no port
+        // width either: each call specializes it from its actual, as an untyped
+        // input does (a 1-bit port truncated every actual).
+        bool unsized_int = false;
+        if (!type_n.is_invalid() && Lnast_ntype::is_prim_type_int(lnast->get_type(type_n))) {
+          const auto mx = lnast->get_first_child(type_n);
+          unsized_int   = !mx.is_invalid() && Lnast_ntype::is_const(lnast->get_type(mx)) && lnast->get_name(mx) == "nil";
+        }
         if (!name_n.is_invalid() && lnast->get_name(name_n) != "self"
-            && (type_n.is_invalid() || open_array
+            && (type_n.is_invalid() || open_array || unsized_int
                 || (Lnast_ntype::is_const(lnast->get_type(def_n)) && lnast->get_name(def_n) == "..."))) {
           lnast->set_template(true);
           break;

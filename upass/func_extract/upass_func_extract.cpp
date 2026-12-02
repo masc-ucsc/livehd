@@ -196,6 +196,14 @@ struct Lambda_extractor {
         dst->set_template(true);
         return;
       }
+      // An unsized integer input (`a:Unsigned`, `a:Int`) specializes per call too.
+      if (Lnast_ntype::is_prim_type_int(dst->get_type(type_n))) {
+        const auto mx = dst->get_first_child(type_n);
+        if (!mx.is_invalid() && Lnast_ntype::is_const(dst->get_type(mx)) && dst->get_name(mx) == "nil") {
+          dst->set_template(true);
+          return;
+        }
+      }
       for (auto lvl = type_n; !lvl.is_invalid() && Lnast_ntype::is_comp_type_array(dst->get_type(lvl));) {
         const auto elem = dst->get_first_child(lvl);
         const auto dim  = elem.is_invalid() ? elem : dst->get_sibling_next(elem);

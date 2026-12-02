@@ -11668,7 +11668,20 @@ std::shared_ptr<Lnast> uPass_runner::clone_template_specialized(const std::share
         return false;
       }
       if (!Lnast_ntype::is_ref(clone->get_type(mx)) && !Lnast_ntype::is_ref(clone->get_type(mn))) {
-        return false;
+        // An unsized integer port (`a:Unsigned` = (nil, 0), `a:Int` = (nil, nil))
+        // takes the actual's bounds in place; a declared lower bound stays (an
+        // `Unsigned` port keeps 0, so a signed actual still fails the range check).
+        const auto is_nil = [&](const Lnast_nid& n) {
+          return Lnast_ntype::is_const(clone->get_type(n)) && clone->get_name(n) == "nil";
+        };
+        if (!is_nil(mx) || !p.max) {
+          return false;
+        }
+        clone->set_name(mx, std::string(p.max->to_pyrope()));
+        if (is_nil(mn) && p.min) {
+          clone->set_name(mn, std::string(p.min->to_pyrope()));
+        }
+        return true;
       }
       clone->set_type(mx, Lnast_ntype::create_const());
       clone->set_name(mx, p.max ? std::string(p.max->to_pyrope()) : std::string("nil"));

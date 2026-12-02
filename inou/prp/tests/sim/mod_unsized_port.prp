@@ -1,0 +1,29 @@
+/*
+:name: mod_unsized_port
+:type: simulation
+*/
+// An unsized integer input of a mod (`a:Unsigned`) takes the width of the
+// actual at each call, as an untyped input does and as a comb's does once it is
+// inlined. It used to lower to a 1-bit port that truncated every actual.
+mod acc(a:Unsigned) -> (r:U16@[0]) {
+  reg total:U16 = 0
+  wrap total = total + a
+  r = total
+}
+
+mod top(v:U12, w:U4) -> (r:U16@[0], q:U16@[0]) {
+  const s = acc(a=v)
+  const t = acc(a=w)
+  r = s.r
+  q = t.r
+}
+
+test top.width {
+  mut d = top
+  d.v = 0x123
+  d.w = 0xA
+  step
+  step
+  assert(d.r == 0x246, "the unsized port keeps the actual's 12 bits")
+  assert(d.q == 0x14, "a second call specializes it to 4 bits")
+}

@@ -180,7 +180,6 @@ rest is general LLVM-sim code quality, not fluid gating.</p>
 <li><code>fluid[lat=…, ordered=…]</code> protocol attributes on a fluid lambda</li>
 <li>A single name bound to a call whose one output is a tuple (<code>fluid p = fmul(a, b)</code> with <code>-&gt; (r:FpOut)</code>)</li>
 <li>A clear on the per-stage tokens of a <code>pipe</code>; <code>clear_pin=false</code> opt-out on memories</li>
-<li>A <code>mod</code> input port of an unsized integer type that is not a generic (<code>mod m(a:Unsigned)</code>)</li>
 <li>The <code>mod</code> form of <code>fluid stage[N] t = a</code> outside the supported cases (subtask F implements the
 spelling inside a <code>fluid</code> body; FM a stage in a <code>mod</code> or a raw block).</li>
 <li><code>pipe</code> calls from a <code>fluid</code> body through <code>stage[N]</code> (Q10, under R7): LiveHD accepts a
