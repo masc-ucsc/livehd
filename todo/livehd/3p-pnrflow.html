@@ -10,7 +10,7 @@
 <nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
 <main>
 <h1><strong class="item-id">3p-pnrflow</strong> One place and route flow, one legalization</h1>
-<p><span class="status">Roadmap of 2026-11-30. 2026-12-01: stage 0 built, measured and committed; stage 1 steps 2.1 to 2.3 built, measured and failed (off); 2.4 to 2.6 and the rest of stage 2 not finished; merged with upstream, all tests pass. See the <a href="#review">review summary</a>.</span> It reworks how the flow routes and converges, so
+<p><span class="status">Roadmap of 2026-11-30. 2026-12-01: stage 0 built, measured and committed; stage 1 steps 2.1 to 2.3 built, measured and failed (off); 2.4 to 2.6 and the rest of stage 2 not finished; merged with upstream, all tests pass. See the <a href="#review">review summary</a>. Plan review of 2026-12-01: the <a href="#plan">updated plan</a> (A to H) is adopted by the owner; stage 1 steps 2.4 to 2.6 and stage 2 as written are retired.</span> It reworks how the flow routes and converges, so
 that it can deal with the unrouted nets, following the staged plan of <code>pnrpath.md</code> (repository root): first
 seven concrete fixes on the current flow, measured and committed (stage 0); then a new route architecture without the
 long recovery tail (stage 1); a backup architecture only if stage 1 is not enough (stage 2). It is a change to the
@@ -57,6 +57,290 @@ that already fails does not veto a clear timing gain; a net lost on a complete d
 <li><strong>Flow.</strong> Routing is a stage of <code>lhd synth</code> and needs placement. Handoffs are in memory.
 OpenROAD is a referee only (DRC, extraction, timing). No RTL, SDC or library file is edited.</li>
 </ul>
+
+<h2 id="plan">Updated plan, 2026-12-01 (plan review)</h2>
+<p><span class="status">Adopted by the owner on 2026-12-01 (question 1), with elastic removed; the failed experiments are to be
+deleted (question 2); a die short of tracks stops before the detailed route (question 3). <a href="#pl-q">Questions</a> 4 to 8 are
+open: an item that waits for one says so.</span> A to H below is the plan. Stage 1 steps 2.4 to 2.6 and stage 2 as written are
+retired, and no default changes without the owner's approval. It was written from this page, <code>pnrpath.md</code> and the code at commit <code>ece2fa4f6</code>, on a host
+without the run directories: the run numbers are the page's; the code facts were read in the tree (functions and files are named,
+line numbers move).</p>
+
+<h3 id="pl-goal">Against the goal</h3>
+<table>
+<thead><tr><th>Rank</th><th>Target</th><th>Ten runs of 12-01 (<code>fin5</code>)</th><th>Steps so far</th></tr></thead>
+<tbody>
+<tr><td>1. Unrouted</td><td>0 on every run</td><td>8 of 10 at 0. Sky130 sha3 196 (tracks), Sky130 Ternip 11 (local pockets; 3 before the merge)</td><td>all of stage 0 and stage 1</td></tr>
+<tr><td>2. DRC</td><td>0</td><td>no run is clean: 49 to 217 markers on ASAP7, 6 to 15 on Sky130</td><td>the wide-pad spacing fix (0.1); none for the rest</td></tr>
+<tr><td>3. Setup</td><td>OpenROAD's or above</td><td>above on 3 of 10 (ASAP7 sha3 and Ternip, Sky130 Ternip). Sky130 sha3, liteeth and NVDLA a are at 73 to 74% of an OpenROAD number taken after CTS</td><td>electrical repair, wave 1 (failed)</td></tr>
+<tr><td>3. Hold</td><td>0 or above</td><td>negative on all ten: &minus;17 to &minus;403 ps on ASAP7, &minus;36 to &minus;3,041 ps on Sky130. Nothing repairs hold</td><td>three options, off</td></tr>
+<tr><td>4. Time</td><td>10 to 50 times shorter than OpenROAD</td><td>1.9 and 2.8 times shorter on the two runs with an OpenROAD time (ASAP7 sha3, liteeth). Sky130 sha3 3,221 s. ASAP7 walls 1.2 to 2.7 times those of the 11-30 table</td><td>recovery cap, search budget</td></tr>
+</tbody>
+</table>
+
+<h3 id="pl-find">What the review concludes</h3>
+<ol>
+<li><strong>Stage 1 as written has no measured support left.</strong> 2.1, 2.2 and 2.3 failed their keep tests. 2.4 and 2.5 build on
+the gate of 2.1 and 2.2 and on the freeze of 2.3. The recovery data say 2.6 reaches 10 to 15% of sha3's leftovers. Stage 2 answers
+track fragmentation between gcells, which no measurement shows. Both are retired (owner, 2026-12-01; <a href="#pl-retire">Retired</a>).</li>
+<li><strong>Sky130 sha3 is short of tracks for the wire the flow asks for, and no step measured or reduced that wire.</strong> Every
+step so far changed the capacity model or the search. What points at the wire itself:
+<ul>
+<li>routed wire is 1.35 times the nets' boxes, OpenROAD's 1.13 (page);</li>
+<li>the boxes are larger too: a comment in <code>lhd_kernel_synth.cpp</code> (buffer cleanup) records HPWL of 1.06, 1.31, 1.13 and 1.24
+times OpenROAD's on minimax, litedram, sha3 and liteeth (2.5, 1.9, 1.4 and 1.5 before that fix); ASAP7 liteeth has logic boxes of 171
+against 110 mm and IO nets of 18.4 against 2.5 mm (page);</li>
+<li>on 11-15 OpenROAD could not global-route LiveHD's placement of Sky130 liteeth (<a href="2r-route.html">2r-route</a>, step B);</li>
+<li>both routers build one Prim-Dijkstra tree with alpha fixed at 0.3 for every net, with or without slack
+(<code>timing_steiner_topology</code> in <code>steiner_topology.cpp</code>, called by <code>legroute_global.cpp</code> and
+<code>route.cpp</code>);</li>
+<li>no pass bounds a detour: the third search window of a connection is the whole die, the gcell fence ends with pass 0, and a
+repair is kept when it routes more nets, whatever their length (<code>route.cpp</code>: <code>route_net</code>,
+<code>hint_binding</code>, <code>txn_end</code>). The page has a 116 um net routed with 2.1 mm;</li>
+<li>the gate answers a full gcell by growing its cells, which adds wire. Spreading pays on sha3 (538 unrouted when the gate stops
+at once, 199 with its rounds), but which cause pays (tracks, hard pins, density, pins) is not known, and the round is chosen by a
+residual that, as the page says, does not rank placements.</li>
+</ul></li>
+<li><strong>Verdicts were taken inside the noise.</strong> The measuring rule gives 20 to 40 nets between builds on Sky130 sha3 and
+liteeth. One binary removes the build, not the sensitivity: any change reorders the route. Steps were kept or dropped on single
+runs that differ by less: <code>access_ripped</code> (sha3 199 to 180), the tube (Sky130 total 211 against 205), margin 0 (141 to
+149), the met2 exit (+25), the jump gate on sha3 (181 to 201). Nothing can measure the spread: the router has no seed and
+DREAMPlace's (<code>seed = 1000</code>) is not an option.</li>
+<li><strong>The reference is incomplete.</strong> For Sky130 sha3, liteeth and NVDLA a the OpenROAD column is after CTS: the page
+cannot say that the die routes at all, with either netlist, nor what wire, DRC, hold and time a finished reference has. Hold has no
+reference on any run, and OpenROAD's time is recorded on two.</li>
+<li><strong>The flow's timer disagrees with the referee, and the timing steps failed for it.</strong> The page: a port net at
+&minus;411 ps against &minus;6,137 ps, hold up to 0.85 ns optimistic, ICG latency off by 76 to 152 ps, a critical slice whose nets
+all have +299 ps or more. In the code: an input port without a transition has slew 0, and <code>ramp_through_pole</code>
+(<code>pass/timing/engine.cpp</code>) then returns slew 0 at every sink of its net, whatever the wire (the likely cause of the port
+net); hold is computed on one corner, the setup one; sizing, buffering and electrical repair time an ideal clock
+(<code>pcrs.initial</code> is false); the acceptance of electrical repair and of post-route sizing has no hold term;
+<code>routed_rc</code> has no coupling. No script in the repository compares the flow's slacks with OpenSTA's.</li>
+<li><strong>Nothing can change the design after the route.</strong> Hold, the 3,295 slew violators left on Sky130 sha3, clock
+arrivals on real wires and the last DRC findings all need the same step: change a few cells, reroute their nets, verify, keep or
+undo. The router does this inside its recovery (transactions), but the flow can only call it for a whole design: every post-route
+step builds a new router from the frame and writes and verifies the whole DEF (<code>route_frame</code>). Post-route sizing makes up to
+eight such calls and puts wires back by hand, which is where it fails on Sky130 sha3 and liteeth.</li>
+<li><strong>DRC is rank 2 and has no step.</strong> The router and its verify model end-to-end, facing ends, minimum length, cut
+spacing inside one cut layer, wide pads and shorts. Minimum step, via enclosure, minimum width, off-grid shapes and cut spacing
+between cut layers were not found in <code>route.cpp</code>, and the verify's wide-spacing test uses the wire width, not the width
+table (to confirm against the census, A6). The router cannot repair a finding its verify does not see.</li>
+<li><strong>The gate does not do what its rule says.</strong> The rule: no detailed routing until the plan fits. The code
+(<code>run_plan_rounds</code> in <code>place.cpp</code>, <code>Legroute_plan_report::residual</code>): the plan passes when a sum of
+eight terms in different units is zero (unrouted nets, overflow tracks, overflow edges, maze excess, hard pins over the limit, three
+counts of gcells); the pin limits are the 95th percentile of sha3, liteeth and NVDLA a themselves (<code>tech_profile.cpp</code>), so
+those designs start with about 5% of their gcells over; when the plan does not pass, the best round is routed anyway; a larger core
+is tried only for a generated core without macros, once, at 0.92 of the utilization. Sha3 never passes and is then routed for 3,000 s. On the
+designs that route, the loop may run 30 rounds: the per-gcell limits about doubled the ASAP7 wall (page, <code>f214</code>).</li>
+<li><strong>The tree grew faster than the results.</strong> The stage commit added 17,800 lines and 125 options;
+<code>route.cpp</code> is 11,500 lines. About 40 of those options failed their keep test and are still in the code, off; 13 more
+belong to features no run measured (elastic, patch, pin swap, spill, panel), complete code paths without a test. 14 slow tests left
+the backend selection (<code>pnr-full</code>), where <code>AGENTS.md</code> asks to shrink a slow test, not to exclude it. The harness
+behind every number here is in no repository. Page and code disagree: the window SAT is on in the flow
+(<code>route.sat_repair</code> 12); the gate's patience is 5 rounds, not 3; the gate object is written to
+<code>legroute_plan_selection.json</code>, not <code>qor.json</code>; <code>place.legroute.sync_route_stack</code> would now drop met5
+from the global router while the router uses it; <code>docs/placer.html</code> has <code>plan.iterations</code> 100 (400),
+<code>plan.rounds</code> 2 (<code>tile_rounds</code> 30) and a file handoff (in memory).</li>
+</ol>
+
+<h3 id="pl-a">A. Measure first</h3>
+<p>No new feature. Runs on the present binary, except the seed of A1. The harness gains the tables.</p>
+<ul>
+<li><strong>A1 Noise.</strong> One seed option that reaches DREAMPlace's seed, and a salt for ties in the router's net order. Five
+seeds on each Sky130 run and three on each ASAP7 run of the default flow: mean, lowest and highest of unrouted, DRC, setup and hold.
+From then on a step on a failing design is kept when its mean over the seeds moves by more than twice the spread, or when a
+deterministic count moves (wire, overflow, expansions); a design is complete when it has 0 unrouted on every seed. The stage 0
+defaults kept on a difference inside the spread (<code>access_ripped</code>, <code>wide_via_cost</code> 2.5, the tube) are judged again
+the same way.</li>
+<li><strong>A2 What the finished runs already say.</strong> The run directories hold dozens of Sky130 sha3 flows between 130 and 635
+unrouted. One row per run: unrouted against HPWL (<code>qor.json</code>), routed wire and wire per layer (<code>stats.json</code>),
+overflow, <code>demand_ratio_h/v</code>, <code>cut_ratio</code> and <code>hot_share</code> (<code>plan.json</code>,
+<code>gate_cut</code>), the gate rounds and the HPWL before and after each (<code>feedback.json</code>). Which column explains
+unrouted across the runs? No new run.</li>
+<li><strong>A3 Wire ledger and a routed reference.</strong> Sky130 sha3 first, then the other nine.
+<ul>
+<li>Ledger, per stage: HPWL after global placement, after sizing and buffering, after the clock tree, after each gate round, on the
+routed sites; the length of the trees as built and of the shortest trees on the same pins; the global-route length; the routed
+length by the pass that routed the net (pass 0, retry, transactions, rip-up queue); routed over guide length per net; tracks per
+layer and direction after blockages, and their use. Most fields are already in <code>qor.json</code>, <code>plan.json</code>,
+<code>feedback.json</code> and <code>stats.json</code>.</li>
+<li>Reference, on the same die: (a) OpenROAD to the end (global and detailed route) on its own netlist: violations, wire, setup,
+hold, time; (b) OpenROAD's global and detailed route of our final sites with our netlist: if it routes, our router is the gap, if
+not, the placement or the netlist; (c) OpenROAD's backend on our netlist, which separates the netlist from the placement. Die area,
+cell area, cells, pins and nets of both netlists go in the same table: one utilization on a smaller netlist is a smaller die.</li>
+<li>Result: of the wire we route beyond the reference, the share of the netlist, of each placement step, of the tree, of the global
+route, of pass 0 and of the recovery.</li>
+</ul></li>
+<li><strong>A4 Timer against the referee.</strong> A script that joins <code>endpoint_slacks</code> of <code>timing.json</code> (routed
+RC) with OpenSTA's endpoints on the same routed DEF, setup and hold, and the same for the estimate before the route against the
+routed result: the difference by endpoint, and how many of the 100 worst endpoints the two share. In the repository with the
+harness.</li>
+<li><strong>A5 The Sky130 shift after the merge.</strong> The mapped netlist of the run before the merge into the merged binary, and
+the reverse, on Sky130 sha3 and Ternip: four runs. If the result follows the netlist, compare the two netlists (cells, pins, drive
+strengths, buffers); if the binary, bisect the placement.</li>
+<li><strong>A6 DRC census.</strong> Every <code>check_drc</code> marker of the ten runs: rule, layer, nets, the pass that routed
+them, and whether the native verify reports the same place. State how markers are counted (the review of 3r-routefirst kept the
+markers that two gcell grids of the checker both report).</li>
+<li><strong>A7 Hold census.</strong> From OpenSTA: failing endpoints and worst slack by group (port to flop, flop to flop, flop to
+port); for flop to flop the clock arrival of both flops. OpenROAD's hold on its finished run is the reference (A3 a).</li>
+</ul>
+
+<h3 id="pl-b">B. Sky130 sha3: less wire</h3>
+<p>The order comes from A2 and A3. Candidates the code shows today:</p>
+<ul>
+<li><strong>B1 Tree by slack.</strong> <code>timing_steiner_topology</code> takes the net's slack: the shortest tree for a net with
+slack, alpha 0.3 or more for the worst share, the share swept (alpha 0 on every net halved Fmax on ASAP7 sha3, 11-24). A3 gives the
+possible gain before it is built: tree length against the shortest tree. <strong>Kept if</strong> wire and overflow fall on Sky130
+sha3, unrouted falls by more than the spread, and no complete design loses a net or frequency on any seed.</li>
+<li><strong>B2 Spread for the cause that pays.</strong> With the limits that exist as options, measure each cause of the gate's
+growth alone on Sky130 sha3 and liteeth (tracks, hard pins, cell density, pin densities): which one buys the 538 to 199. Then grow
+cells only for those, and choose the round by the column A2 found. <strong>Kept if</strong> as B1, with less HPWL after the gate.</li>
+<li><strong>B3 A bound on detours.</strong> A connection may be at most a multiple of its guide length, tighter for a net with
+little slack; a longer path is a failure like the others, and a transaction is judged with it. <strong>Kept if</strong> routed wire
+falls, unrouted is not worse by more than the spread, the largest routed over guide ratio is the bound, and no Sky130 critical path
+is a detour.</li>
+<li><strong>B4 The route the gate judged is the one the router gets.</strong> The guide is a second global route after the gate,
+without slacks and without the macro halo (<code>global_route_hints</code> calls <code>legroute_plan</code> with an empty
+<code>timing::Feedback</code>): critical nets have no priority in it, and its overflow is not the gate's. Give it the slacks and the
+halo and report both residuals. <strong>Kept if</strong> no worse on unrouted and DRC, frequency up.</li>
+<li><strong>B5 When the die is short of tracks.</strong> Owner, 2026-12-01 (question 3): for now the flow stops before the
+detailed route and reports, so that a design that cannot route costs a placement, not a route, and is debugged and fixed faster;
+later, one restart with a core sized from the shortage (the last resort of the density rule), also with macros. To build now: the
+test, the stop and the report. The test today is <code>area_helps</code> in <code>run_plan_rounds</code> (nets that ran out of
+search, overflow on more than 0.2% of the edges, or a tenth of the nets disconnected); it becomes the ledger's test once A2 and A3
+give it. The report says where the plan is short, by direction and by cut, and the core area that would fit, which is the size the
+later restart uses. Before the stop is switched on, the eight complete runs must not trip it. The review's addition, not ruled: an
+explicit option that routes anyway, for the router measurements on a short design (B3, C).</li>
+</ul>
+
+<h3 id="pl-c">C. What is built and unmeasured, and Sky130 Ternip</h3>
+<p>After A5 says where Ternip's 3 to 11 came from. <code>route.pin_swap</code>, <code>route.patch</code>,
+<code>place.legroute.plan.spill</code> and the panel tracks (<code>place.legroute.panel</code> with <code>route.panel_cost</code>) are
+complete code paths that no run measured: one matrix on the ten runs with seeds, each alone. Kept, with a test each, if Ternip
+reaches 0 on every seed or sha3 gains more than the spread, and nothing is lost; otherwise deleted with stage 1. Elastic (2.5,
+<code>route.elastic</code>) is not in the matrix: the owner removed it from the plan on 2026-12-01, as not needed for the routing
+issues the flow has.</p>
+
+<h3 id="pl-d">D. DRC to zero</h3>
+<ul>
+<li><strong>D1 The verify sees what the referee sees.</strong> For each rule class of A6 that the native verify misses, add it to the
+verify first. Target: every <code>check_drc</code> marker is also a native finding.</li>
+<li><strong>D2 Then the router.</strong> A rule in the search where a class is frequent; one last pass that rips the nets of each
+finding and routes them again as transactions (E).</li>
+<li><strong>D3 Net order.</strong> The met1 spacing findings on rebuffered nets of 34 to 65 loads must not depend on when the net
+routes.</li>
+<li><strong>Kept if</strong> markers fall on all ten runs and no net is lost.</li>
+</ul>
+
+<h3 id="pl-e">E. One engine after the route</h3>
+<p>The router becomes a session the flow keeps: open once; rip nets; resize, insert or move a cell; route named nets; verify the
+touched region; keep or undo exactly (the transactions of <code>recover_atomic</code>); write the DEF once at the end. The resident
+router of the agent loop (status, release, retry, finish) is the start. It serves post-route sizing (in place of eight
+whole-design calls and the restore by hand), hold repair (F2), DRC repair (D2) and the clock refinement (F4). <strong>Kept
+if</strong> post-route sizing survives on Sky130 sha3 and liteeth with no new finding, and a round costs seconds, not a router setup
+per call.</p>
+
+<h3 id="pl-f">F. Timing</h3>
+<ul>
+<li><strong>F1 Timer first.</strong> Fix what A4 shows before any timing step is measured again. From the code: the slew of a port
+net (a step through the wire's pole has a slew), hold on its own corner, coupling in <code>routed_rc</code> if A4 asks for it.
+<strong>Kept if</strong> the 100 worst endpoints of the flow and of OpenSTA agree (targets set from the first A4 table).</li>
+<li><strong>F2 Hold.</strong> (a) Skew first: <code>reset_follow_sinks</code> measured again on the ten runs with seeds after F1; it
+stays off until setup holds. (b) Repair after the route, on routed RC, through E: delay cells in front of failing endpoints with
+setup slack, at the port for port-launched paths (question 5); room for them is held back in the gate's density
+(<a href="2r-route.html">2r-route</a>, C1). (c) A hold term in the acceptance of electrical repair and of post-route sizing.
+<strong>Kept if</strong> hold is 0 or above by OpenSTA on all ten, setup is not lower by more than the spread, no net is lost.</li>
+<li><strong>F3 Slew and load after the route</strong> (3,295 violators on Sky130 sha3): post-route sizing through E; only then the
+question of the <code>route.post_size</code> default.</li>
+<li><strong>F4 Clock from routed wires.</strong> One iteration through E: arrivals from the routed clock nets, PCRS adjusts or moves
+buffers, the touched nets are rerouted. The ASAP7 gap is clock latency and skew (page).</li>
+</ul>
+
+<h3 id="pl-g">G. Time, after ranks 1 to 3 move</h3>
+<ul>
+<li><strong>G1 Gate cost.</strong> Sweep <code>place.legroute.plan.tile_rounds</code> (0, 2, 4, 8, 30) on the eight complete runs:
+the fewest rounds that keep unrouted, DRC and frequency on every seed. The pass test becomes one unit, built from what A2 shows
+predicts unrouted nets; a limit that predicts nothing leaves the pass test.</li>
+<li><strong>G2 Recovery and targets.</strong> Sky130 sha3's 3,000 s are its missing tracks: measured again after B. The pass-0 and
+repair CPU targets of the scorecard were estimates of <code>pnrpath.md</code> (Sky130 pass 0 is 10 to 610 s today); they are set
+again from measured runs.</li>
+</ul>
+
+<h3 id="pl-h">H. Keep the tree small</h3>
+<ul>
+<li><strong>H1</strong> Delete the code and options of what failed its keep test, elastic included (the rows marked delete in
+<a href="#pl-retire">Retired</a>): approved by the owner on 2026-12-01 (question 2), not done yet. A feature that showed no gain
+beyond the spread does not earn its code; its measurement stays here, its code in the git history. Check: the default flow gives
+the same result on the ten runs before and after (the deleted code is off), and the tests pass.</li>
+<li><strong>H2 Tests.</strong> The 14 <code>pnr-full</code> tests return to the backend selection, shrunk under 30 s
+(<code>AGENTS.md</code>), or the owner approves the tag (question 4). Each kept router feature gets a unit test.</li>
+<li><strong>H3</strong> The harness (<code>s0_run.sh</code>, <code>s0_table.py</code>, <code>s0_metrics.py</code>, <code>pnr.py</code>)
+and <code>pnr_dump.md</code> move into a repository (question 6).</li>
+<li><strong>H4</strong> Page and code agree again: <code>docs/placer.html</code>, this page (the places listed in conclusion 9),
+<code>todo/index.html</code>.</li>
+<li><strong>H5</strong> <code>pnrpath.md</code> is superseded by this section (question 7).</li>
+</ul>
+
+<h3 id="pl-order">Order</h3>
+<ol>
+<li>A1 to A7 now, in parallel (runs and scripts). B3, B4, D1 and F1 can be built beside them: they need no result of A to start,
+and are measured once A1 gives the spread. H1 now (approved), before the new code of B and D lands on top of what it removes. The
+stop of B5 early too: it shortens every iteration on Sky130 sha3.</li>
+<li>B1, B2 and C when A2, A3 and A5 are in.</li>
+<li>E; then F2, F3, D2 and F4 on it.</li>
+<li>G.</li>
+</ol>
+<p>Scorecard changes proposed: one more column, the seeds on which the run is complete; a run stopped at the gate is shown as
+stopped, with its shortage, and counts as not complete; wire against the routed reference of A3
+(target set from the ledger) instead of wire over box below 1.18 and long-net met1 below 5% (0.2 showed the lowest layer is not the
+cause); hold by group; CPU targets from G2.</p>
+
+<h3 id="pl-retire">Retired</h3>
+<table>
+<thead><tr><th>Item</th><th>Options</th><th>Proposal</th></tr></thead>
+<tbody>
+<tr><td>2.1 per-layer global router, layer bands, larger gcells with the guard</td><td><code>place.legroute.layered*</code>, <code>quadrant_guard</code>, <code>route.gcell_bands</code>, <code>gcell_band_cost</code></td><td>delete (measured twice, worse on ranks 1 and 3)</td></tr>
+<tr><td>2.2 jump gate</td><td><code>place.legroute.plan.gate_*</code></td><td>delete the jumps; the cut check and the gate trace stay as reports and feed the ledger</td></tr>
+<tr><td>2.3 wave 1</td><td><code>route.crit_slice_frac</code>, <code>crit_slice_bind</code></td><td>delete; <code>route.clock_stage</code> stays opt-in</td></tr>
+<tr><td>2.4 tiered spill</td><td><code>place.legroute.plan.spill</code>, <code>spill_crit</code></td><td>tier A measured once in C, else deleted; tiers B and C dropped (not built)</td></tr>
+<tr><td>2.5 elastic route and legalize</td><td><code>route.elastic</code>, <code>route.elastic_moves</code></td><td>out of the plan (owner, 2026-12-01: not needed for the routing issues the flow has); not measured; delete (H1)</td></tr>
+<tr><td>2.6 pin swap and patch</td><td><code>route.pin_swap</code>, <code>route.patch</code></td><td>measured once in C, kept with tests only if they pass; the netlist edits of 2.6 (gate split, buffer) dropped (not built)</td></tr>
+<tr><td>Stage 2</td><td><code>place.legroute.panel*</code>, <code>route.panel_*</code>, <code>legroute_panel.cpp</code></td><td>the prototype measured once in C, else deleted; parallel gcells dropped (not started)</td></tr>
+<tr><td>Stage 0 options that failed</td><td><code>route.span_*</code>, <code>place.legroute.cell_metal_charge</code>, <code>route.reserve_m2_exit</code>, <code>route.access_ends</code>, <code>route.gcell_margin_fallback</code>, <code>route.joint_access_m2</code>, <code>place.hard_pin_pad*</code>, <code>place.repair_electrical.split_fanout</code>, <code>place.io.bus_order</code>, <code>route.recover_hopeless_cross</code>, <code>route.post_atomic_left</code>, <code>route.recover_atomic_dry</code>, <code>route.long_hweight</code>, <code>route.long_span_um</code>, <code>place.legroute.sync_route_stack</code></td><td>delete</td></tr>
+<tr><td>Hold before the route</td><td><code>place.pcrs.hold_batch</code>, <code>hold_area_frac</code>, <code>hold_max_cells</code>, the leaf radius</td><td>stay off; deleted when the repair after the route (F2) works</td></tr>
+</tbody>
+</table>
+
+<h3 id="pl-open">The six open items of the review summary</h3>
+<table>
+<thead><tr><th>Open item</th><th>Recommendation</th></tr></thead>
+<tbody>
+<tr><td>1. Which target next</td><td>A first; then Sky130 sha3 through its wire (B), with D1 and F1 beside it; hold after E</td></tr>
+<tr><td>2. Restart 2.4 to 2.6 and stage 2 as written</td><td>no: retired (owner, 2026-12-01). What is built is measured once (C), elastic excepted; B, E and F2 replace them</td></tr>
+<tr><td>3. <code>reset_follow_sinks</code> default</td><td>stays off; measured again in F2 after the timer fixes</td></tr>
+<tr><td>4. Synthesis A/B for the Sky130 shift</td><td>yes: A5, four runs</td></tr>
+<tr><td>5. Slow tests; cost of the density gate</td><td>H2; G1</td></tr>
+<tr><td>6. <code>pnrpath.md</code> in the repository</td><td>superseded by this section (question 7)</td></tr>
+</tbody>
+</table>
+
+<h3 id="pl-q">Questions for the owner</h3>
+<p>Asked one at a time; each answer is recorded here with its date.</p>
+<ol>
+<li>Adopt A to H as the plan, and retire stage 1 steps 2.4 to 2.6 and stage 2 as written? <strong>Owner, 2026-12-01: yes, with
+elastic removed from the plan (not needed for the routing issues the flow has).</strong></li>
+<li>Delete now the code and options of the experiments that failed (<a href="#pl-retire">Retired</a>), elastic included, or keep
+them off? <strong>Owner, 2026-12-01: delete them.</strong></li>
+<li>When the plan cannot fit the given die after B1 to B3: one restart with a core sized from the ledger (also with macros), a stop
+that reports the area needed, or route anyway as today? The gate rule says no route; the code routes. <strong>Owner, 2026-12-01: the
+restart in the future; for now the stop, to iterate, debug and fix faster.</strong></li>
+<li>The 14 <code>pnr-full</code> tests: shrink them back into the backend selection, or approve the tag?</li>
+<li>Hold on paths launched by a port: repair with delay cells at the ports (what OpenROAD's repair does), or report them apart from
+flop to flop and repair only those?</li>
+<li>Which repository holds the harness and <code>pnr_dump.md</code>?</li>
+<li><code>pnrpath.md</code>: remove it from the repository root (git keeps it), or keep it as history?</li>
+<li>Who runs A: the session on the host with the run directories; may the review session read them?</li>
+</ol>
 
 <h2 id="state">Where the flow is, 2026-11-30</h2>
 <p>Frequency is OpenSTA on the routed DEF with extracted wires and propagated clocks. OpenROAD is routed where marked,
@@ -158,6 +442,7 @@ pinned at <code>f4f5a59</code> (cell repulsion). Every number below is from one 
 <p>ASAP7 is bit-identical on all five designs. Sky130 moved (table above): Ternip 3 to 11 unrouted but 141 to 151 MHz, sha3 202 to 196 unrouted but 115 to 84 MHz, NVDLA a 107 to 102, hold worse on every Sky130 design. The cause is not isolated: the 145 upstream commits change the synthesis or lowering that makes the Sky130 netlists; the reset recognition of ours was cleared (9 test failures first blamed on it were a flaky heap corruption at exit in upstream's new host memory budget code, now fixed).</p>
 
 <h3 id="rv-open">Open for the review</h3>
+<p>The review's recommendation on each of the six is in <a href="#pl-open">Updated plan</a>.</p>
 <ol>
 <li>Which target next: Sky130 sha3's capacity (196 nets), hold on all ten runs, the Sky130 pass-0 CPU, or the post-merge Sky130 shift.</li>
 <li>Whether to restart 2.4 to 2.6 and stage 2 as written, given that 2.6 reaches 10 to 15% of sha3's leftovers, or to replace them (a detour bound, hold repair after the route, a capacity-aware gate).</li>
@@ -431,6 +716,9 @@ expansions at twice pass 0's expansions (a deterministic count, per the budget r
 <code>route.cpp</code>, push DREAMPlace, bump its pin in <code>MODULE.bazel</code>, commit (when the user says so).</p>
 
 <h2 id="stage1">Stage 1: gate first, critical slice first, elastic route, surgical repair</h2>
+<p><span class="status">Retired on 2026-12-01 (owner). 2.1 to 2.3 failed their keep tests; 2.4 to 2.6 are not continued (see
+<a href="#pl-retire">Retired</a>). The text below is the record of what was planned; the plan is <a href="#plan">Updated
+plan</a>.</span></p>
 <p>Cells are still not legalized before routing: routed wires decide the sites inside each gcell. What changes: no
 routing before the gate passes, a measured critical slice (tested at clocks only, 5% and 15%) is routed and frozen on
 an empty chip, the rest is routed in one constructive pass in which settled cells may still shift, and what is left is
@@ -574,6 +862,8 @@ rip-up queue stay out throughout.</li>
 the scorecard. Kept and committed if it wins on the ranking.</p>
 
 <h2 id="stage2">Stage 2, backup only: track assignment at gcell borders, gcells routed in parallel</h2>
+<p><span class="status">Retired on 2026-12-01 (owner). The panel prototype is measured once in C of the <a href="#plan">Updated
+plan</a>, then kept or deleted; the parallel gcells are dropped. The text below is the record of what was planned.</span></p>
 <p>Built only if stage 1 does not reach 0 open nets, clean DRC, competitive frequency and a short run on Sky130 sha3,
 liteeth and Minimax.</p>
 <ul>
