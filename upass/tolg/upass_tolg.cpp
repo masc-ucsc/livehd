@@ -13512,6 +13512,9 @@ private:
     const std::string_view                          callee_bare = std::string_view(callee_full).substr(callee_full.rfind('.') + 1);
     std::size_t                                     pos         = 0;
     absl::flat_hash_set<std::string>                bound_ports;
+    // 3f-fluid R3: a `clear=` bound to a callee with no clearable state still
+    // drops the call's tokens: its result valids and inner stage valids clear on it.
+    Pin call_clear;
     std::vector<std::pair<Pin, Pin>>                deferred_clocks;  // (Sub sink, ungated parent clock)
     std::vector<Pin>                                active_resets;    // normalized active-high callee resets
     // A callee reset as bound (wire, callee port): its polarity costs a walk of
@@ -13622,6 +13625,9 @@ private:
           }
           if (!v.pin.is_const()) {
             check_clock_reset_bind(nid, cio, pname, v.pin, callee.get(), callee_bare);  // still never a Clock
+          }
+          if (!(v.pin.is_const() && livehd::graph_util::const_of(v.pin).is_known_zero())) {
+            call_clear = nonzero1(v.pin);
           }
           continue;
         }
@@ -14122,6 +14128,9 @@ private:
           }
         }
         tap_subs_.emplace_back(sub, std::move(clk));
+        if (!call_clear.is_invalid()) {
+          tap_clear_.insert_or_assign(sub.get_debug_nid(), call_clear);
+        }
       }
     }
     if (!call_guard.is_invalid() && !deferred_clocks.empty()) {
@@ -14183,7 +14192,7 @@ private:
       if (kind != "comb" && !call_guard.is_invalid() && vld_demand_.demanded(canon_io_name(dst_name))) {
         for (const auto& oe2 : cio.outputs) {
           const std::string output_name{canon_io_name(oe2.name)};
-          tok_valid.emplace(output_name, token_valid(call_guard, sub.create_driver_pin(output_name)));
+          tok_valid.emplace(output_name, token_valid(call_guard, sub.create_driver_pin(output_name), call_clear));
         }
       }
       note_sub_view_write(dst_name);
@@ -14246,7 +14255,7 @@ private:
       // Only where a `.[valid]` read reaches it: a check-only name (the
       // invalid-read check) keeps reading a call's token as valid.
       if (kind != "comb" && !call_guard.is_invalid() && vld_demand_.demanded(vname)) {
-        v = token_valid(call_guard, out_dpin);
+        v = token_valid(call_guard, out_dpin, call_clear);
       }
       if (const auto it = out_valids.find(output_name); it != out_valids.end() && vld_demand_.tracked(vname)) {
         v = and2(v, it->second);
@@ -19061,7 +19070,7 @@ private:
   absl::flat_hash_map<uint64_t, Pin>                                                    vread_targets_;
   // 3f-fluid H: each stage flop -> the token valid of the value it carries.
   absl::flat_hash_map<uint64_t, Pin>                                                    stage_flop_path_;
-  absl::flat_hash_map<std::tuple<uint64_t, uint64_t, int64_t, uint64_t, uint64_t>, Pin> token_delay_memo_;
+  absl::flat_hash_map<std::tuple<uint64_t, uint64_t, int64_t, uint64_t, uint64_t, uint64_t>, Pin> token_delay_memo_;
   // drive_valid_taps of an UNCONDITIONAL call (constant activation): the tap is a
   // real reset-to-0 flop chain fed by the constant, not the constant itself, so
   // the callee's stage enables stay closed while the pipeline fills.
@@ -19079,6 +19088,11 @@ private:
   bool                                                                                  vld_local_commit_ = true;
   std::vector<Mem_store_check>                                                          mem_store_checks_;  // collect_mem_store_checks
   std::vector<std::pair<hhds::Node_class, std::string>>      tap_subs_;
+  // 3f-fluid R3: a call-site `clear=` of a callee with no clearable state, by
+  // the tap instance and by the result-valid placeholder (token_valid): the
+  // token chain built for them also empties on it (token_delay `extra_clear`).
+  absl::flat_hash_map<uint64_t, Pin> tap_clear_;
+  absl::flat_hash_map<uint64_t, Pin> vread_clear_;
   absl::flat_hash_set<std::string>                                                      token_names_;
   const absl::flat_hash_set<uint64_t>*                                                  token_uniform_ = nullptr;
   [[nodiscard]] static uint64_t key_nid(const Pin& p) { return p.get_master_node().get_debug_nid(); }
@@ -19601,7 +19615,11 @@ public:
     cur_color_     = 0;
     token_uniform_ = &t.uniform;
     for (const auto& r : t.retimes) {
-      const Pin q = token_delay(r.driver, r.delta, token_clock(r.clock_hint), r.reset_owner);
+      Pin extra;
+      if (const auto it = vread_clear_.find(r.sink.get_master_node().get_debug_nid()); it != vread_clear_.end()) {
+        extra = it->second;
+      }
+      const Pin q = token_delay(r.driver, r.delta, token_clock(r.clock_hint), r.reset_owner, extra);
       if (q == r.driver) {
         continue;
       }
@@ -19697,6 +19715,10 @@ public:
       if (act.is_invalid()) {
         act = create_const(*g_, *Dlop::create_integer(1));
       }
+      Pin extra;
+      if (const auto it = tap_clear_.find(sub.get_debug_nid()); it != tap_clear_.end()) {
+        extra = it->second;
+      }
       Glue_scope glue(*this);
       for (int32_t k = 1; gio->has_input(std::format("__valid_v{}", k)); ++k) {
         auto sink = sub.create_sink_pin(std::format("__valid_v{}", k));
@@ -19710,11 +19732,12 @@ public:
           continue;
         }
         token_delay_through_const_ = act.is_const();
-        sink.connect_driver(nonzero1(token_delay(act, k, token_clock(clk), {})));
+        sink.connect_driver(nonzero1(token_delay(act, k, token_clock(clk), {}, extra)));
         token_delay_through_const_ = false;
       }
     }
     tap_subs_.clear();
+    tap_clear_.clear();
     token_uniform_ = nullptr;
   }
 
@@ -19859,8 +19882,10 @@ private:
   // The valid of a stage value or call result: `def_valid` (the path condition
   // where it was defined) at the cycle of `target` (the value). A placeholder
   // the time checker times like `target` and the token pass retimes.
-  [[nodiscard]] Pin token_valid(const Pin& def_valid, const Pin& target) {
-    if (def_valid.is_invalid() || target.is_invalid() || def_valid.is_const()) {
+  // `clear` (a call's `clear=` on a callee with no clearable state): the
+  // token's chain also empties on it (vread_clear_).
+  [[nodiscard]] Pin token_valid(const Pin& def_valid, const Pin& target, const Pin& clear = {}) {
+    if (def_valid.is_invalid() || target.is_invalid() || (def_valid.is_const() && clear.is_invalid())) {
       return def_valid;
     }
     auto buf = make_node(Ntype_op::Or);  // single-input Or = pure passthrough
@@ -19868,6 +19893,9 @@ private:
     auto out = buf.create_driver_pin(0);
     set_ubits(out, 1);
     vread_targets_.insert_or_assign(buf.get_debug_nid(), target);
+    if (!clear.is_invalid()) {
+      vread_clear_.insert_or_assign(buf.get_debug_nid(), clear);
+    }
     return out;
   }
 
@@ -19933,8 +19961,9 @@ private:
   // emptied by the unit's clear; a unit without a reset gets power-on 0. In a
   // unit with no implicit reset (two `Reset` inputs) a chain feeding a state
   // register takes that register's own reset (`reset_owner`).
-  [[nodiscard]] Pin token_delay(const Pin& drv, int64_t delta, const Pin& clk, const hhds::Node_class& reset_owner = {}) {
-    if (delta <= 0 || drv.is_invalid() || (drv.is_const() && !token_delay_through_const_)) {
+  [[nodiscard]] Pin token_delay(const Pin& drv, int64_t delta, const Pin& clk, const hhds::Node_class& reset_owner = {},
+                                const Pin& extra_clear = {}) {
+    if (delta <= 0 || drv.is_invalid() || (drv.is_const() && !token_delay_through_const_ && extra_clear.is_invalid())) {
       return drv;
     }
     hhds::Node_class owner;
@@ -19945,8 +19974,8 @@ private:
     // 3f-fluid finish round (16): in a pipe that takes its inner token valids
     // from the caller, the activation delayed by k <= N-1 cycles is the
     // caller's chain tap `__valid_v<k>` (one chain per token, not two).
-    if (valid_taps_ > 0 && owner.is_invalid() && !valid_name_.empty() && implicit_clock_ok() && clk == clock_pin()
-        && drv == valid_pin()) {
+    if (valid_taps_ > 0 && owner.is_invalid() && extra_clear.is_invalid() && !valid_name_.empty() && implicit_clock_ok()
+        && clk == clock_pin() && drv == valid_pin()) {
       const int64_t k   = std::min<int64_t>(delta, valid_taps_);
       auto          tap = g_->get_input_pin(std::format("__valid_v{}", k));
       if (!tap.is_invalid()) {
@@ -19960,13 +19989,14 @@ private:
                                 static_cast<uint64_t>(drv.get_port_id()),
                                 delta,
                                 pin_key(clk),
-                                owner.is_invalid() ? uint64_t{0} : owner.get_debug_nid()};
+                                owner.is_invalid() ? uint64_t{0} : owner.get_debug_nid(),
+                                pin_key(extra_clear)};
     if (const auto it = token_delay_memo_.find(key); it != token_delay_memo_.end()) {
       return it->second;
     }
     const auto mw  = std::max<int32_t>(1, pin_mw_of(drv));
     const bool sgn = pin_can_be_negative(drv);
-    if (token_uniform_ != nullptr && token_clonable(drv)) {
+    if (token_uniform_ != nullptr && token_clonable(drv) && extra_clear.is_invalid()) {
       // A glue cell over inputs of its own cycle: the same cell over the
       // delayed inputs (constants stay).
       const auto src  = drv.get_master_node();
@@ -19986,10 +20016,13 @@ private:
       token_delay_memo_.emplace(key, q);
       return q;
     }
-    const Pin prev  = token_delay(drv, delta - 1, clk, owner);
+    const Pin prev  = token_delay(drv, delta - 1, clk, owner, extra_clear);
     auto      flop  = make_node(Ntype_op::Flop);
     Pin       din   = prev;
-    const Pin clr   = token_clear();
+    Pin       clr   = token_clear();
+    if (!extra_clear.is_invalid()) {
+      clr = clr.is_invalid() ? extra_clear : or2(nonzero1(clr), extra_clear);
+    }
     bool      async = reset_async_default_;
     bool      reset = !reset_name_.empty();
     if (!clk.is_invalid()) {

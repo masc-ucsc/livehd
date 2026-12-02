@@ -1,0 +1,52 @@
+/*
+:name: clear_call_pipe_tokens
+:type: simulation
+*/
+// 3f-fluid R3: `clear=` at a call clears everything under the callee, its
+// tokens included. `mul` holds no clearable state (a comb-body pipe), so the
+// clear has no input to bind, yet the tokens of this call (its result valid,
+// and the stage valids `mul` takes from the caller's chain) are dropped: a
+// token in flight in the clear cycle and one started in it never land. A stage
+// value of the same `if` keeps its own token: the clear is the call's only.
+pipe[2] mul(a:U8, b:U8) -> (c:U16) { c = a * b }
+pub mod clear_call_pipe_tokens(start:Bool, a:U8, b:U8, kill:Bool) -> (o:U16@[2], v:Bool@[2], w:Bool@[2]) {
+  mut x:U16 = nil
+  w = false
+  if start {
+    x = mul(a, b, clear=kill)
+    stage[2] s = a
+    w = s.[valid]
+  }
+  v = x.[valid]
+  o = if x.[valid] { x } else { 0 }
+}
+
+test clear_call_pipe_tokens.drops {
+  mut d = clear_call_pipe_tokens
+  mut c1 = false   // the call's chain: loads 0 in a clear cycle
+  mut c2 = false
+  mut s1 = false   // the stage value's chain: no clear
+  mut s2 = false
+  mut p1:U16 = 0
+  mut p2:U16 = 0
+  tick 16 {
+    const start = clock == 2 or clock == 3 or clock == 8 or clock == 11 or clock == 12
+    const kill  = clock == 3 or clock == 12
+    const a:U8  = 2 + (clock & 7)
+    d.start = start
+    d.a     = a
+    d.b     = 3
+    d.kill  = kill
+    c2 = c1 and !kill
+    c1 = start and !kill
+    s2 = s1
+    s1 = start
+    p2 = p1
+    p1 = a * 3
+    step
+    assert(d.v == c2, "the call's token is dropped by a clear while in flight or started in the clear cycle")
+    assert(d.w == s2, "a stage value of the same if keeps its token")
+    const want:U16 = if c2 { p2 } else { 0 }
+    assert(d.o == want, "a token that survives carries its product")
+  }
+}
