@@ -1,14 +1,83 @@
 # LIFT, RISC-V route 1: Sail's model refined into a fast interpreter (prefix `LIFTRVSail`)
 
-The main route. Three layers:
-1. Sail's Lean RISC-V model (RV32IMC module subset, vendored with its recorded patches) is the
-   reference.
-2. `Arch`, a total model over `BitVec`, is proved equal to it, instruction by instruction, decoder
-   included.
-3. `Fast`, the interpreter over machine words, is proved equal to `Arch`.
+The main route. It turns the official RISC-V spec into a fast simulator, and proves each step of
+the way.
 
-A `pico` profile emits the events of Run 3's ISA spec for PicoRV32 and is proved against that spec,
-which links LIFT to the RTL.
+## The three layers
+
+| layer | what | form | state |
+|---|---|---|---|
+| Sail | Sail RISC-V's RV32IMC model, translated to Lean by Sail | executable Lean; hash-map state in a monad; about 58k instructions/s | done (M1, `Sail/`) |
+| `Arch` | the same ISA as a plain model, written for proofs | total functions over `BitVec`; one `match` decoder | M2 |
+| `Fast` | the simulator | machine words; registers in an `Array UInt32`; memory in `ByteArray` pages; the state passed as arguments of a tail-recursive loop | M2 |
+
+Why not run Sail's model directly: its state is hash maps, its decoder tries 68 patterns in a row,
+and every step goes through a monad. A probe of `Fast`'s shape ran about 2,500 to 3,500 times faster.
+
+## The theorems
+
+All kernel-only, with gate lines in `LIFTRVSail/Audit.lean` (or `SailAudit.lean` for those that
+import the Sail model).
+
+- **`Fast` refines `Arch`** (a data refinement, through `Fast.view`):
+  ```lean
+  theorem Fast.step_view (h : Fast.Inv P m) :
+    Fast.Inv P (Fast.step P i m) ∧ Fast.view (Fast.step P i m) = Arch.step P i (Fast.view m)
+  theorem Fast.runN_view : Fast.Inv P m → Fast.view (Fast.runN P s n m) = Arch.runN P s n (Fast.view m)
+  ```
+- **`Arch` equals Sail**, through `toSail` (Arch's state written into Sail's maps; every RAM byte
+  present):
+  ```lean
+  theorem decode32_sail : encdec_backwards w (toSail a ρ ξ) = .ok (Instr.toSail (Arch.decode32 (en a) w)) _
+  theorem exec_<INSN> (hwf) : execute (<INSN> …) (toSail a ρ ξ) = .ok RETIRE_SUCCESS (toSail (Arch.exec… a) ρ ξ)
+  theorem fast_eq_sail : ∀ n ξ, ∃ ξ', sailRunN n (toSail (Fast.view m) ρ ξ)
+                                    = .ok () (toSail (Fast.view (Fast.runN P sailTime n m)) ρ ξ')
+  ```
+  - The decoder lemma covers all 2^32 words. It splits Sail's chain of decode attempts into one lemma
+    per alternative, then splits on the opcode and funct fields.
+  - There is one lemma per instruction, about 60 in all. Each follows a template: M0's `exec_ADD`,
+    with the register lemmas it shares, took 195 lines, 34 s to elaborate and under 2 s in the kernel.
+  - Sail's top-level `loop` is a `while`, which the kernel cannot unfold. The proofs use
+    `sailRunN`, a copy with fuel, and a test compares it with the compiled `loop`.
+  - While the proofs grow, the result is stated per class of instructions (`fast_eq_sail_on C`),
+    and `lift_run stats` reports the share of executed instructions that are in proved classes.
+- **Time:** interrupts are taken only between instructions. The counters and the interrupt lines are
+  inputs from a schedule, and `fast_eq_sail_sched` holds for every schedule.
+
+## The link to the RTL (milestone M3)
+
+| step | what |
+|---|---|
+| R1-L0 | the RTL refinement's F1 axioms re-issued on DCERT4 certificates (outside LiveHD) |
+| R1-L1 | translation validation of S: `S.F.correct : S.F e i st = interpretDesign S.DS e i st` |
+| R1-L2 | `SL`, a readable Lean model of S, proved to refine S |
+| R1-L3 | the `pico` profile proved to refine `SL`: `Pico.exec_refines` |
+| R1-L4 | a generic composition lemma, `refmap_compose_exec` (`HDLProof/Check/RefMapExec.lean`) |
+| R1-L5 | `Pico.fast_rtl_streams`: LIFT's events = the RTL's, stalls removed; the F1 verdicts are hypotheses |
+
+## Speed steps (each proved against `Arch` before it is used)
+
+| step | what | proof | target |
+|---|---|---|---|
+| O0 | plain fetch, decode, execute; flat RAM | `Fast.step_view` | — |
+| O1 | the state as loop arguments, unboxed words, profile folding | same | T0: ≥ 5 MIPS (M2) |
+| O2 | a decode cache keyed by pc, cleared by stores, FENCE.I and `misa` writes | `DCacheSound` | — |
+| O3 | basic blocks, chained | `BlockSound` (`execBlock = step^[len]`) | T1: ≥ 30 MIPS (M5) |
+| O4 | superinstructions, if needed | one fusion lemma each | T2: Spike's speed |
+
+M0's probe of the O1 shape already ran 145 to 206 MIPS (Spike: 239 to 324).
+
+## Milestones
+
+| id | content | state |
+|---|---|---|
+| M0 | probes: Sail on Lean 4.36, proof cost, interpreter speed | done |
+| M1 | the Sail intake and the oracle | done |
+| M2 | RV32I proved: `Arch`, `Fast`, `decode32_sail`, `fast_eq_sail_on ClassI`; riscv-tests against Spike and Sail; ≥ 5 MIPS | next |
+| M3 | PicoRV32: R1-L0 to R1-L5 | |
+| M4 | RV32IMC: M, Zicsr, Zicntr, Zifencei, C, MRET, WFI, interrupts; the unconditional theorem | |
+| M5 | speed O2 and O3 | |
+| M6 | checkpoints, the paged-memory default, format documents | |
 
 ## What is here
 
@@ -21,5 +90,19 @@ which links LIFT to the RTL.
 | `LIFTRVSail/Oracle/` | `lift_oracle`: the Sail model as a test oracle on an ELF, and its self-test (`Asm.lean`: RV32I encoders for programs assembled at test time; `Regs.lean`: generated by `Sail/intake/gen_regs.py`) | lake |
 | `tests/` | `sail_oracle_test.sh` (full tier: build, gate, self-test); `oracle_riscv_tests.sh` with `oracle_riscv_tests.tsv` (full tier, `RISCV_TESTS`: 63 riscv-tests, expected verdict, steps, minstret) | — |
 
-Status: milestone M1 (the Sail intake) done. Next: RV32I proved, `Arch` and `Fast` against the
-Sail model (M2). See `../README.md` and `../../README.md`.
+## Run the oracle
+
+```
+bash Sail/intake/fetch_runtime.sh                     # once: lean-sail, the runtime
+cd ../../../../formal/lean
+lake build LIFTRVSail.SailAudit lift_oracle
+.lake/build/bin/lift_oracle selftest
+.lake/build/bin/lift_oracle $RISCV_TESTS/rv32ui-p-add  # prints PASS, steps, minstret, speed
+```
+
+## Trust base of this route
+
+- Proved in the kernel: everything from `Fast` up to Sail's Lean model.
+- Tested, not proved: Sail's translation of the RISC-V spec into Lean. The oracle's runs against
+  Spike and Sail's C emulator test it.
+- For the RTL link: the F1 verdicts of the refinement, and the RTL → certificate front end.

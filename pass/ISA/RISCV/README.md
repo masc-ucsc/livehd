@@ -1,10 +1,55 @@
 # LIFT's RISC-V simulators
 
-| folder | prefix | what |
-|---|---|---|
-| `Shared/` | `LIFTRV` | the RV32 architectural state (`LIFTRV.Arch`); later what both routes share |
-| `Sail_Refined_Simulator/` | `LIFTRVSail` | route 1: Sail's model refined into a fast interpreter, proved |
-| `RTL_Derived_ILA_Simulator/` | `LIFTRVIla` | route 2: an instruction-level abstraction derived from a core's RTL |
+RISC-V is LIFT's first ISA. This folder holds its shared modules and one folder per route.
 
-The link to RTL: Run 3's ISA spec for PicoRV32 (a certificate; PicoRV32's RTL is proved to refine it
-with stuttering), re-exported as DCERT4, is the bridge for both routes. See `../README.md`.
+## What is covered
+
+| profile | ISA | privilege | traps | reference |
+|---|---|---|---|---|
+| `rv32imc` | RV32I + M + C + Zicsr + Zicntr + Zifencei | M-mode only | the privileged spec (mepc, mcause, mtval, mtvec) | Sail RISC-V |
+| `rv32i` | the same model with M and C off at reset | M-mode only | as `rv32imc` | Sail RISC-V |
+| `pico` | PicoRV32's RV32I | none (no CSRs) | commit with a trap flag, then halt | the ISA spec S |
+
+- Misaligned loads and stores trap in every profile, as on Spike and PicoRV32.
+- RV64, the S and U modes and virtual memory come later, in a route of their own.
+- The profiles are defined in `Sail_Refined_Simulator/LIFTRVSail/Profile.lean`.
+
+## Folders
+
+| folder | prefix | what | state |
+|---|---|---|---|
+| `Shared/` | `LIFTRV` | what both routes share: the RV32 architectural state (`LIFTRV.Arch`) | state type and its register lemmas |
+| `Sail_Refined_Simulator/` | `LIFTRVSail` | route 1: Sail's model, refined into a fast interpreter, proved | Sail model and oracle done (M1); proofs next (M2) |
+| `RTL_Derived_ILA_Simulator/` | `LIFTRVIla` | route 2: an instruction-level abstraction derived from a core's RTL | expression language only |
+
+## The two routes
+
+| | route 1: Sail refined | route 2: derived from the RTL |
+|---|---|---|
+| starts from | Sail's RISC-V model (the ISA) | a core's certificate (the RTL) |
+| proof of the simulator | kernel proofs: Fast = Arch = Sail, per instruction | SAT per instruction class (F1 axioms), then a kernel proof of the fast code |
+| link to the RTL | the `pico` profile is proved against the ISA spec S, which PicoRV32's RTL refines | direct: the classes are checked on the RTL |
+| covers | the ISA as Sail defines it | exactly what the RTL implements, custom instructions included |
+| trusts | the Sail → Lean translation | the RTL → certificate front end |
+| timing | none | exact cycle counts per class |
+| main risk | proof size (decoder, about 60 instruction lemmas) | SAT cost of long unrolls; the boundary invariant |
+
+Route 1 is the main route. Route 2 is built second, and the two are compared on the same programs
+(`deviations.tsv` and a report, at A-M9).
+
+## The link to the RTL
+
+- The bridge is the ISA spec S of PicoRV32 (see "Words used here" in `../README.md`).
+- S is a certificate of about 1,400 nodes and 41 flip-flops. One step is one event: a bus request,
+  or the commit of one instruction.
+- A refinement proof made outside LiveHD shows that four PicoRV32 configurations refine S with
+  stuttering. Its SAT verdicts are F1 axioms there.
+- Before LIFT composes with them, those axioms must be re-issued on DCERT4 certificates (plan step
+  R1-L0). The old ones name DCERT2 text, which today's LiveHD reads as the empty design.
+
+## Test programs and external references
+
+- No firmware lives here (`../README.md`, Rules).
+- Unit programs are assembled in Lean at test time (`Sail_Refined_Simulator/LIFTRVSail/Oracle/Asm.lean`).
+- riscv-tests come in through `RISCV_TESTS` (their `build/isa` folder).
+- Spike and Sail's C emulator are references for differential runs (`SPIKE`, `SAIL_SIM`).

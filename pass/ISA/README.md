@@ -1,17 +1,54 @@
 # LIFT: LiveHD's fast, proved ISA simulators
 
-LIFT (Lean ISA simulator, Fast and Trusted) simulates a RISC-V program at the level of the ISA,
-like Spike, not cycle by cycle, like Verilator. Unlike Spike, its meaning is proved:
-- route 1 is proved equal to Sail's official RISC-V model, instruction by instruction;
-- its PicoRV32 profile is proved against an ISA spec that PicoRV32's RTL is proved to refine with
-  stuttering.
+LIFT stands for Lean ISA simulator, Fast and Trusted.
 
-So LIFT's event list equals the RTL's with the stutter cycles removed. The goal is to be faster
-than Verilator, and as fast as Spike.
+**What it does.** It runs a program at the level of the ISA, one instruction per step. Spike works
+this way. Verilator works cycle by cycle instead.
 
-Status: each Lean folder holds its first module and its axiom gate. Route 1's reference is in
-place: Sail's RISC-V model as executable Lean, with a test oracle (milestone M1,
-`RISCV/Sail_Refined_Simulator/Sail`). The proofs come next.
+**Why it can be trusted.** Spike is trusted because it is tested against other simulators. LIFT
+comes with proofs:
+- its RISC-V simulator is proved equal to Sail's official RISC-V model, instruction by instruction;
+- its PicoRV32 profile is proved against an ISA spec, and PicoRV32's RTL is proved to refine that
+  spec.
+
+Together these give: LIFT's list of events equals the RTL's, with the RTL's stall cycles removed.
+
+**The speed goal.** Faster than Verilator, and as fast as Spike.
+
+## How the pieces fit (RISC-V)
+
+```
+                    Sail RISC-V (the official spec), as executable Lean        [Sail/model]
+                          ▲  proved equal, per instruction (kernel)
+   route 1:         Arch  (a clean model over BitVec)                          [LIFTRVSail Arch]
+                          ▲  proved equal (kernel)
+                    Fast  (the simulator: machine words, a tail-recursive loop) [LIFTRVSail Fast]
+                          │  pico profile, proved against
+                          ▼
+                    ISA spec S of PicoRV32 (a certificate)
+                          ▲  refined with stuttering (SAT verdict, checked by LiveHD's verified LRAT checker)
+                    PicoRV32 RTL
+
+   route 2:         RTL of a core ──symbolic run, per instruction class──▶ ILA ──▶ fast code
+                    (each class proved equal to the RTL by SAT, the fast code proved equal to the ILA)
+```
+
+Route 1 starts from the ISA and is proved down to the RTL. Route 2 starts from the RTL and needs no
+ISA spec. The two are compared on speed, proof effort and fidelity.
+
+## Status (2026-12-02)
+
+| milestone | what | state |
+|---|---|---|
+| M0 | feasibility probes (Sail on Lean 4.36, proof cost, interpreter speed) | done; all go (`Design consequences` below) |
+| scaffolding | the folders, prefixes, axiom gates, build and test plumbing | done |
+| M1 | Sail's RV32IMC model as executable Lean, with a test oracle | done (`RISCV/Sail_Refined_Simulator/Sail`) |
+| M2 | RV32I proved: `Arch`, `Fast`, the decoder, every RV32I instruction | next |
+| M3 | PicoRV32: the `pico` profile proved against the ISA spec S | after M2 |
+| M4 | RV32IMC with CSRs, interrupts, compressed instructions | after M3 |
+| M5 | speed: decode cache and basic blocks, each proved | after M4 |
+| route 2 A-M0..A-M9 | the ILA route on PicoRV32 | expression language only |
+| transactions | specs for designs other than CPUs | spec shape only |
 
 ## Layout: one folder per ISA, a generator, and the shared parts
 
@@ -33,11 +70,34 @@ pass/ISA/
                                                     transaction (caches, MMUs, crypto cores, FPUs)
 ```
 
-A further ISA gets its own folder beside `RISCV/` (for example `ARM/`), with its own shared modules
-and route folders. Route 2 is per ISA because it derives a model of a core that implements one.
-`Generator/` is for what works across ISAs: the first ISA (RISC-V) is built by hand and from
-templates, and what proves mechanical is generalized there. Later RISC-V routes get their own
-folders under `RISCV/`: a reified spec certificate, block translation, RV64, a timed model.
+Each folder has a README that says what it holds, how it works, what is proved and what comes
+next.
+
+## Words used here
+
+- **ISA simulator:** runs a program one instruction at a time. It has no clock cycles, caches or
+  pipeline.
+- **Route:** one way to build a proved simulator. It has its own folder and its own Lean prefix.
+- **Reference model:** the spec a route is proved against. For route 1 it is Sail's RISC-V model.
+- **`Arch`:** a plain model of the ISA over `BitVec`, written for proofs.
+- **`Fast`:** the simulator itself. It runs on machine words, and its state is passed as loop
+  arguments.
+- **Profile:** what one run of `Fast` implements, for example `rv32imc`, `rv32i` or `pico`
+  (`RISCV/Sail_Refined_Simulator/LIFTRVSail/Profile.lean`).
+- **Certificate (DCERT4):** a design's netlist as LiveHD exports it for its Lean simulators and
+  proofs (`pass/lean`).
+- **ISA spec S:** a certificate written in Verilog that defines PicoRV32's RV32I one event at a
+  time: a bus request, or the commit of one instruction. A refinement proof made outside LiveHD
+  ("Run 3") shows that PicoRV32's RTL refines S.
+- **Refinement with stuttering:** the RTL's events equal the spec's events, once the cycles in which
+  the RTL makes no progress (stalls) are removed.
+- **ILA (instruction-level abstraction):** for each class of instruction, the change it makes to the
+  architectural state, read from the RTL.
+- **Transaction-level spec:** for a design that is not a CPU, a spec whose step is one request and
+  its response.
+- **F1 axiom:** a fact about an RTL design that a SAT solver proved. The solver's proof (LRAT) is
+  checked by LiveHD's verified checker, and Lean takes the result as a named axiom.
+- **Kernel-only:** a theorem checked by Lean's kernel alone, with no native code in the proof.
 
 ## Proof policy and trust base
 
@@ -79,6 +139,14 @@ folders under `RISCV/`: a reified spec certificate, block translation, RV64, a t
 
 ## Build and tests
 
+```
+cd formal/lean
+bash .build-proj.sh                      # every LIFT prefix's Audit module, with its gate lines
+bash ../../pass/ISA/RISCV/Sail_Refined_Simulator/Sail/intake/fetch_runtime.sh   # once
+lake build LIFTRVSail.SailAudit lift_oracle                                      # the Sail model
+bash ../../pass/lean/tools/tests/run_tier.sh quick                               # the quick tier
+```
+
 - **Prefixes.** Every Lean prefix `.build-proj.sh` can build, and its source root, is listed in
   `formal/lean/Futamura_Projection_Scripts/source_roots.tsv`. The Sail model (`LeanRV32IMC`) and
   its runtime (`Sail`) are lake libraries only. `lean_modules.py`, `.build-proj.sh`,
@@ -93,6 +161,18 @@ folders under `RISCV/`: a reified spec certificate, block translation, RV64, a t
 - **The full tier** builds the Sail model with lake under its axiom gate. It runs the oracle's
   self-test and the oracle on riscv-tests (`RISCV_TESTS`), and regenerates the model byte for byte
   (`SAIL_ROOT`, `SAIL_RISCV`).
+
+## Adding an ISA or a route
+
+- **A new ISA:** a folder beside `RISCV/` (for example `ARM/`).
+  - It gets a `Shared/` folder for its architectural state and one folder per route.
+  - Each Lean folder gets a prefix: a line in `source_roots.tsv`, a `[[lean_lib]]` in the
+    lakefile, an `Audit.lean` with its gate lines, and a README.
+  - Add its `Audit` module to `.build-proj.sh`'s roots.
+- **A new route for an existing ISA:** a folder under that ISA, with the same four parts.
+- **A reference model from outside** (like Sail's): vendor it only with a licence that allows it,
+  record its intake (sources, commands, patches, checks), and credit it in
+  `docs/acknowledgement.html`.
 
 ## Rules
 
