@@ -264,6 +264,30 @@ void Pass_prp_writer::work(Eprp_var& var) {
   for (const auto& ln : var.lnasts) {
     emitted_modules.emplace(std::string(ln->get_top_module_name()));
   }
+  // Tail module name -> W when its outputs are the leaves of one tuple output W
+  // (a call bound to one name is that tuple: `inst.f`, never `inst.W.f`).
+  std::unordered_map<std::string, std::string> lone_tuple_outputs;
+  for (const auto& ln : var.lnasts) {
+    std::string wrapper;
+    bool        lone = !ln->io_meta().outputs.empty();
+    for (const auto& oe : ln->io_meta().outputs) {
+      std::string_view n = oe.name;
+      if (n.size() >= 2 && n.front() == '`') {
+        lone = false;  // a quoted dotted name is one flat port
+        break;
+      }
+      const auto dot = n.find('.');
+      if (dot == std::string_view::npos || dot == 0 || (!wrapper.empty() && n.substr(0, dot) != wrapper)) {
+        lone = false;
+        break;
+      }
+      wrapper = std::string(n.substr(0, dot));
+    }
+    if (lone && !wrapper.empty()) {
+      std::string tn(ln->get_top_module_name());
+      lone_tuple_outputs.emplace(tn.substr(tn.rfind('.') == std::string::npos ? 0 : tn.rfind('.') + 1), wrapper);
+    }
+  }
 
   // Every emitted module name, keyed by the last `.`-component (the spelling a
   // call site uses).  A func_call to one of these is a real submodule
@@ -439,6 +463,7 @@ void Pass_prp_writer::work(Eprp_var& var) {
         w->set_unemitted_modules(&unemitted_modules);
         w->set_instantiated_modules(&instantiated_modules);
         w->set_sink_modules(&sink_modules);
+        w->set_lone_tuple_outputs(&lone_tuple_outputs);
         w->set_clock_data_ports(&clock_data_ports);
         w->set_header_sink(&header);
         w->collect_header();

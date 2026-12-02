@@ -96,10 +96,13 @@ lec_proven comb_pos "$W/comb_pos.prp"
 echo "PASS: comb callee kept as a Sub takes named and positional tuple actuals (cvc5-PROVEN)"
 
 # ── (c) dot-form multi-output read r.rsp.sum ─────────────────────────────────
+# (leafm has a second output, so `r` is the instance and `r.rsp.sum` names
+# an output leaf; with `rsp` alone `r` would be the tuple, see dot_val below.)
 cat >"$W/dot_read.prp" <<'EOF'
-pub mod leafm(req:(a:U4, b:U8)) -> (rsp:(sum:U9, lo:U4)@[0]) {
+pub mod leafm(req:(a:U4, b:U8)) -> (rsp:(sum:U9, lo:U4)@[0], extra:U1@[0]) {
   rsp.sum = req.a + req.b
   rsp.lo  = req.a
+  extra   = 0
 }
 pub mod parent(x:U4, y:U8) -> (out:U9@[0], out2:U4@[0]) {
   const mytup = (const a = x, const b = y)

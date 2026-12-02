@@ -22,5 +22,5 @@ mod flushing(kill:Bool, go:Bool, x:U32) -> (o:U32@[0]) {
 // ---- begin 06d-fluid.md:649 ----
   fluid resp = div(req, clear=kill)   // everything under div sees the clear
 // ---- end 06d-fluid.md:649 ----
-  o = if resp.[valid] { resp.resp.q } else { 0 }
+  o = if resp.[valid] { resp.q } else { 0 }
 }

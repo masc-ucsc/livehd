@@ -76,8 +76,8 @@ pub mod fluid_raw_div_ip(have:Bool, busy:Bool) -> (errors:U8@[0], sent:U16@[0], 
     wrap nsent += 1
   }
   if s.[fire] {
-    if s.resp.tag != ngot#[0..=7]           { wrap nerr += 1 }
-    if s.resp.q   != s.resp.tag#[0..=3]     { wrap nerr += 1 }
+    if s.tag != ngot#[0..=7]           { wrap nerr += 1 }
+    if s.q   != s.tag#[0..=3]     { wrap nerr += 1 }
     wrap ngot += 1
   }
   errors = nerr

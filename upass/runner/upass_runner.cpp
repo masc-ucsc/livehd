@@ -5990,7 +5990,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
     for (const auto& o : on->second) {
       const auto dot = o.find('.');
       if (dot == std::string::npos) {
-        continue;  // an unwrapped leaf alias (`v` beside `r.v`)
+        continue;
       }
       const auto top = o.substr(0, dot);
       if (!wrapper.empty() && wrapper != top) {
@@ -6000,6 +6000,13 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
     }
     if (wrapper.empty()) {
       return false;
+    }
+    // An undotted entry must be the unwrapped alias of `wrapper.<entry>`; a real
+    // scalar output beside the tuple means several outputs (no one value).
+    for (const auto& o : on->second) {
+      if (o.find('.') == std::string::npos && std::ranges::find(on->second, wrapper + "." + o) == on->second.end()) {
+        return false;
+      }
     }
     // Bind each parameter leaf to the instance output leaf it names.
     const auto                                      pre = std::string(prefix) + ".";
@@ -17470,6 +17477,14 @@ bool uPass_runner::maybe_specialize_template_call(const std::shared_ptr<Lnast>& 
       pd.decl_min    = field.type.min;
       const auto port = output.name + "." + field.name;
       symbol_table_.sub_output_names[dst_name].push_back(port);
+      // The one output bound to a tuple type IS the call's value (owner ruling
+      // 2026-12-02): `h.field` reads `out.field`, as for a non-generic tuple output.
+      if (io.outputs.size() == 1) {
+        auto& names = symbol_table_.sub_output_names[dst_name];
+        if (std::ranges::find(names, field.name) == names.end()) {
+          names.push_back(field.name);
+        }
+      }
       const auto key = dst_name + "." + port;
       symbol_table_.pending_decl_facts.insert_or_assign(key, pd);
       symbol_table_.pending_keys_by_root[dst_name].push_back(key);

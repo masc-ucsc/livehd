@@ -44,6 +44,6 @@ pub mod top(x:U4) -> (wa:U4@[], wb:Bool@[], fa:U4@[], fb:Bool@[], ta:U4@[], tb:B
   ta = t.a
   tb = t.b
   const m = mwhole(x=x)
-  ma = m.r.a
-  mb = m.r.b
+  ma = m.a
+  mb = m.b
 }

@@ -5062,6 +5062,66 @@ void uPass_constprop::process_tuple_get() {
       return name.size() >= 2 && name.front() == '`' && name.back() == '`' ? name.substr(1, name.size() - 2) : name;
     };
     const auto fseg = unquote(first_seg);
+    // A call bound to one name is its value (owner ruling 2026-12-02): when the
+    // one output W is a tuple, `p` IS that tuple, so the instance spelling `p.W`
+    // is an error (owner 2026-12-02: no alias) unless W is also a field of it.
+    if (const auto on = st().sub_output_names.find(src); on != st().sub_output_names.end()) {
+      std::string wrapper;
+      bool        one       = true;
+      bool        unwrapped = false;
+      for (const auto& o : on->second) {
+        const auto uo  = unquote(o);
+        const auto dot = uo.find('.');
+        if (dot == std::string_view::npos) {
+          continue;
+        }
+        const auto top = std::string(uo.substr(0, dot));
+        if (!wrapper.empty() && wrapper != top) {
+          one = false;
+        }
+        wrapper = top;
+      }
+      // An undotted entry is the runner's unwrapped alias of `W.<entry>` only when
+      // that leaf exists; otherwise it is a real output (several outputs).
+      for (const auto& o : on->second) {
+        const auto uo = unquote(o);
+        if (uo.find('.') != std::string_view::npos) {
+          continue;
+        }
+        const bool alias = !wrapper.empty() && std::any_of(on->second.begin(), on->second.end(), [&](const std::string& o2) {
+          const auto u2 = unquote(o2);
+          return u2.size() > wrapper.size() + 1 && u2.starts_with(wrapper + ".") && u2.substr(wrapper.size() + 1) == uo;
+        });
+        if (alias) {
+          unwrapped = true;
+        } else {
+          one = false;
+        }
+      }
+      const bool wrapper_is_field = std::any_of(on->second.begin(), on->second.end(), [&](const std::string& o) {
+        return unquote(o) == wrapper;
+      });
+      if (one && unwrapped && !wrapper.empty() && fseg == wrapper && !wrapper_is_field) {
+        const std::string& shown = src_raw.empty() ? src : src_raw;
+        livehd::diag::sink().emit(livehd::diag::Diagnostic{
+            .severity = livehd::diag::Severity::error,
+            .code     = "call-value-field",
+            .category = "type",
+            .pass     = "upass.constprop",
+            .message  = std::format("`{}` is the value of its call: the tuple its one output `{}` returns, which has no field `{}`",
+                                   shown,
+                                   wrapper,
+                                   wrapper),
+            .span     = lm->current_span(),
+            .hint     = std::format("drop `.{}`: read `{}.<field>` (a call bound to one name is its value, 06-functions "
+                                    "\"Binding return values\")",
+                                    wrapper,
+                                    shown),
+        });
+        // No nil result: a speculative pass may roll the diagnostic back, and a
+        // nil left behind would surface as an unrelated error (negative shift).
+      }
+    }
     if (const auto on = st().sub_output_names.find(src);
         on != st().sub_output_names.end() && std::none_of(on->second.begin(), on->second.end(), [&](const std::string& o) {
           return unquote(o) == fseg || dotted_prefix(fseg, o) || dotted_prefix(o, fseg);
