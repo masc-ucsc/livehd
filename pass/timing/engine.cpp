@@ -24,9 +24,15 @@ namespace {
 // delay `tau`. Delay is the sink's middle-threshold crossing less the ramp's own, slew the sink's lower->upper span.
 // A long heavily loaded net then reports the multi-ns slew OpenSTA reports at its far sinks; a short wire leaves
 // the driver slew unchanged (delay = tau when tau is under 0.1% of the slew, as OpenSTA does).
-std::pair<float, float> ramp_through_pole(float slew, float tau, const Cell_types::Slew_measure& m) {
+// `step`: a driver slew of 0 is a step through the pole (Options::step_slew), not a zero slew at the sink.
+std::pair<float, float> ramp_through_pole(float slew, float tau, const Cell_types::Slew_measure& m, bool step = false) {
   if (!(tau > 0)) {
     return {0.f, slew};
+  }
+  if (step && !(slew > 0) && m.upper < 1 && m.middle < 1 && m.lower < m.upper) {
+    const double out   = tau * std::log((1.0 - m.lower) / (1.0 - m.upper)) / m.derate;
+    const double delay = tau * std::log(1.0 / (1.0 - m.middle));
+    return {static_cast<float>(delay), static_cast<float>(out)};
   }
   if (!(slew > 0) || tau < slew * 1e-3f) {
     return {tau, slew};
@@ -810,7 +816,7 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
             if (in.arrival == missing) {
               continue;
             }
-            const auto [delay, slew] = ramp_through_pole(in.slew, wire_delay(p, k), types_.slew_measure(k));
+            const auto [delay, slew] = ramp_through_pole(in.slew, wire_delay(p, k), types_.slew_measure(k), options_.step_slew);
             at(p, k, t)
                 = {in.arrival + delay * constraints_.clock_derates.net[!early], slew, parent(driver, t), !generated && in.inverted};
           }
@@ -1200,7 +1206,7 @@ void Engine::plan_virtual_trees() {
             continue;
           }
           const float out  = std::max(0.f, types_.lookup(slew_table, Query{10.f, load, 0.f, 0.f}));
-          const float far  = ramp_through_pole(out, far_wire, types_.slew_measure(k)).second;
+          const float far  = ramp_through_pole(out, far_wire, types_.slew_measure(k), options_.step_slew).second;
           over             = out > tran_lim || far > tran_lim;
         }
         break;  // the first timed arc stands for the drive
@@ -1259,7 +1265,7 @@ std::pair<float, float> Engine::virtual_sink(uint32_t net, uint32_t sink, size_t
   const auto& m     = types_.slew_measure(k);
   float       delay = 0;
   for (size_t j = 1; j <= levels; ++j) {
-    const auto [dw, sw] = ramp_through_pole(slew, stage_tau(j - 1), m);
+    const auto [dw, sw] = ramp_through_pole(slew, stage_tau(j - 1), m, options_.step_slew);
     delay += dw;
     slew                 = sw;
     const Query q{slew, virt_stage_load_[(static_cast<size_t>(net) * C + k) * stride + j], 0.f, 0.f};
@@ -1268,7 +1274,7 @@ std::pair<float, float> Engine::virtual_sink(uint32_t net, uint32_t sink, size_t
     delay += dt == no_index ? 0.f : types_.lookup(dt, q);
     slew = st == no_index ? slew : std::max(0.f, types_.lookup(st, q));
   }
-  const auto [dw, sw] = ramp_through_pole(slew, stage_tau(levels), m);
+  const auto [dw, sw] = ramp_through_pole(slew, stage_tau(levels), m, options_.step_slew);
   return {delay + dw, sw};
 }
 
@@ -1409,7 +1415,8 @@ void Engine::recompute_arrival(uint32_t p) {
       const float  wd = wire_delay(p, k);
       for (unsigned t = 0; t < 2; ++t) {
         const auto from = index(driver, s, t), to = index(p, s, t);
-        const auto [d, sl] = virt ? virtual_sink(net, p, k, t, slew_[from]) : ramp_through_pole(slew_[from], wd, types_.slew_measure(k));
+        const auto [d, sl] = virt ? virtual_sink(net, p, k, t, slew_[from])
+                                  : ramp_through_pole(slew_[from], wd, types_.slew_measure(k), options_.step_slew);
         store(arrival_, to, arrival_[from] + d);
         store(slew_, to, sl);
         store(depth_, to, depth_[from]);
@@ -1835,8 +1842,9 @@ void Engine::forward_early(bool trace_origins) {
       const float wd     = wire_delay(p, h);
       for (size_t g = 0; g < G; ++g) {
         for (unsigned t = 0; t < 2; ++t) {
-          const auto [d, sl]          = virtual_net(net) ? virtual_sink(net, p, h, t, early_slew_[at(driver, g, t)])
-                                                             : ramp_through_pole(early_slew_[at(driver, g, t)], wd, types_.slew_measure(h));
+          const auto [d, sl]
+              = virtual_net(net) ? virtual_sink(net, p, h, t, early_slew_[at(driver, g, t)])
+                                 : ramp_through_pole(early_slew_[at(driver, g, t)], wd, types_.slew_measure(h), options_.step_slew);
           early_arrival_[at(p, g, t)] = early_arrival_[at(driver, g, t)] + d;
           early_slew_[at(p, g, t)]    = sl;
           if (!hold_launch_.empty()) {

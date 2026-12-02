@@ -288,6 +288,9 @@ struct Result {
   // more than once in a pipeline (the array is ordered; the consumer sums).
   // Never part of run_id — a wall-clock value in a content hash breaks caching.
   std::vector<std::pair<std::string, double>> phase_ms;
+  // Process CPU (CLOCK_PROCESS_CPUTIME_ID, all threads) of a phase_ms row, milliseconds, keyed by the row's index:
+  // the result's "phases" member prints it as "cpu_ms" beside "ms". Rows appended without a Phase_timer have none.
+  std::vector<std::pair<size_t, double>> phase_cpu_ms;
 
   // Synthesis CLI envelope observation, including handled failures. The wall
   // interval starts at main entry and ends just before final result emission;
@@ -899,6 +902,23 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::integer,
      "with legroute and allow_increase_area on a generated core: core growths the plan's leftover routing overflow "
      "may ask for; after that the best measured round goes to the terminal legalizer with its overflow reported"},
+    {"place.legroute.stop_short",
+     "false",
+     Synth_set_option::Kind::boolean,
+     "with legroute (3p-pnrflow B5): a plan short of tracks (short_edges, short_demand) takes no core growth and the flow "
+     "stops before the detailed route with place/short_of_tracks.json (where the plan is short, by direction and by cut, "
+     "and the core area that would fit) unless synth.route.short_route_anyway; false: the test is only reported"},
+    {"place.legroute.short_demand",
+     "0.85",
+     Synth_set_option::Kind::file,
+     "with legroute: the plan is short of tracks when in both directions the routed demand over capacity (whole grid, "
+     "the selected plan round) is at least this and short_edges of the direction's gcell edges overflow (or a tenth of "
+     "the nets has no route)"},
+    {"place.legroute.short_edges",
+     "0.05",
+     Synth_set_option::Kind::file,
+     "with legroute: the share of a direction's gcell edges over their limit from which the plan is short of tracks "
+     "(with short_demand)"},
     {"place.area_step",
      "0.92",
      Synth_set_option::Kind::file,
@@ -1610,6 +1630,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "0.01",
      Synth_set_option::Kind::file,
      "positive initial density-force multiplier before native gradient normalization"},
+    {"place.gp_seed",
+     "1000",
+     Synth_set_option::Kind::integer,
+     "random seed of the native global placement (filler particles, local-density jitter); 1000 is DREAMPlace's own "
+     "default and keeps today's placement (3p-pnrflow A1: seed spread)"},
     {"place.min_iterations", "40", Synth_set_option::Kind::integer, "minimum GP iterations before convergence checks"},
     {"place.region.max_cells",
      "10000",
@@ -1742,6 +1767,26 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.legroute.plan.tile_budget_parts", "18", Synth_set_option::Kind::integer, "with plan.inflate=tile: a round inflates at most tile_budget / this of the movable area (small steps converge, large ones oscillate)"},
     {"place.legroute.plan.tile_patience", "5", Synth_set_option::Kind::integer, "with plan.inflate=tile: rounds without a 0.5% gain before the loop stops"},
     {"place.legroute.plan.tile_rounds", "30", Synth_set_option::Kind::integer, "with plan.inflate=tile: most feedback rounds"},
+    {"place.legroute.plan.accept_hpwl",
+     "0",
+     Synth_set_option::Kind::file,
+     "with plan.inflate=tile: a round whose HPWL is over this times the best HPWL measured so far is rejected, and the "
+     "loop stops, unless its residual fell by at least the same share (for example 1.03); 0: off"},
+    {"place.legroute.plan.local_rounds",
+     "0",
+     Synth_set_option::Kind::integer,
+     "with legroute.local_soft and plan.inflate=tile: once the route fits, at most this many more rounds spread the "
+     "gcells over a local limit (best with plan.accept_hpwl); 0: the loop stops when the route fits"},
+    {"place.legroute.plan.accept_hpwl_fits",
+     "false",
+     Synth_set_option::Kind::boolean,
+     "with plan.accept_hpwl: the HPWL test applies only once a round fits (residual 0); rounds that still clear a "
+     "residual are judged by the residual alone"},
+    {"place.legroute.plan.tile_cell_max",
+     "0",
+     Synth_set_option::Kind::file,
+     "with plan.inflate=tile: largest accumulated area ratio of one cell over all rounds (the per-round growth compounds; "
+     "without a cap a cell can grow wider than the core and final legalization retries the area); 0: no cap"},
     {"place.legroute.plan.gate_jumps",
      "0",
      Synth_set_option::Kind::integer,
@@ -1800,6 +1845,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with legroute: leave out of the global capacity the top layers the detailed router leaves out (Sky130HD met5, whose "
      "via puts a 1.18 um pad on met4 tracks 0.92 um apart, without route.upper_wide_pads); false counts every layer of "
      "the stack"},
+    {"place.legroute.local_soft",
+     "false",
+     Synth_set_option::Kind::file,
+     "with legroute: the per-gcell limits (hard pins, cell density, internal and external pins) are reported and steer "
+     "the loop's spreading but leave the residual that decides whether the plan passes; only unrouted nets and track "
+     "overflow (and maze_gate_share) count; keep_hard_pins: the same but the hard pins still count; false: they count"},
     {"place.legroute.cell_density_limit",
      "0.9",
      Synth_set_option::Kind::file,
@@ -2152,6 +2203,14 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "true",
      Synth_set_option::Kind::boolean,
      "rebalance charges with RUDY inflation; false reproduces the earlier R4 charge model"},
+    {"place.routability_fixed_charge_level",
+     "true",
+     Synth_set_option::Kind::boolean,
+     "with charge compensation, fixed macros keep at least the free core's charge level so they do not pull cells in"},
+    {"place.runaway_plateau_samples",
+     "0",
+     Synth_set_option::Kind::integer,
+     "GP: stop a density plateau (overflow not 1% lower for N 20-iteration samples, weight 8x) at the least-overflow sample; 0 off"},
     {"place.routability_macro_weight",
      "1",
      Synth_set_option::Kind::file,
@@ -2319,6 +2378,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "tech LEF's average wire RC per um times a fanout-length predictor, the Liberty default_wire_load table or, without "
      "one, that table scaled by the placement-row height). opentimer = OpenTimer, for debugging and validation; compare "
      "runs both for the placement ranking and logs the agreement"},
+    {"timing.step_slew",
+     "false",
+     Synth_set_option::Kind::boolean,
+     "fast engine: a driver with no slew (an input port without set_input_transition, an ideal clock source) reaches each "
+     "sink as a step through the sink's wire pole (slew tau*ln((1-lower)/(1-upper)), delay tau*ln(2) at a 50% threshold), "
+     "as OpenSTA reads it; false keeps slew 0 and delay tau at every sink of such a net"},
     {"place.timing_profile",
      "false",
      Synth_set_option::Kind::boolean,
@@ -2457,17 +2522,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with route: the clock stage. After the final solve the router sites only the clocked cells (flops, clock gates, "
      "clock buffers) and routes only the clock nets; those cells and wires are fixed, the final solve and its global "
      "route run again around them, and the signal route moves combinational cells only"},
-    {"route.crit_slice_frac",
-     "0",
-     Synth_set_option::Kind::file,
-     "with route.clock_stage: wave 1 (todo/livehd/3p-pnrflow.html, 2.3). This fraction of the data nets with a slack in "
-     "the final placement, worst first, is routed with the clock on the nearly empty grid; the cells on the routed ones "
-     "are fixed with the clocked cells and their wires kept, and the signal route works around them. 0: the clock alone"},
-    {"route.crit_slice_bind",
-     "true",
-     Synth_set_option::Kind::boolean,
-     "with route.crit_slice_frac above 0 and route.gcell_bind: wave 1 is bound to the global route of its frame, a cell "
-     "sited in its own gcell (cell margin 0)"},
     {"route.gcell_bind",
      "true",
      Synth_set_option::Kind::boolean,
@@ -2484,53 +2538,13 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "1",
      Synth_set_option::Kind::file,
      "with route.gcell_bind: gcells a cell's site may leave its gcell by"},
-    {"route.gcell_margin_fallback",
-     "false",
-     Synth_set_option::Kind::boolean,
-     "with route.gcell_bind and route.gcell_cell_margin 0: a cell whose own gcell has no legal site tries again one gcell "
-     "wider instead of failing its net"},
     {"route.upper_wide_pads",
      "true",
      Synth_set_option::Kind::boolean,
      "with route: use the upper layer whose via pad claims the next track below (Sky130 met5; no effect where no layer has "
-     "such a pad). On since 2026-11-30, with route.wide_via_cost 2.5 and the layer costs of the narrow stack (same-binary "
+     "such a pad). On since 2026-11-30 with the layer costs of the narrow stack (a via cost of 2.5 above met4 was part of it until 2026-12-02: dropped by the seed rule and removed; same-binary "
      "matrix on five Sky130 designs: sha3 199 -> 181 unrouted, liteeth 51 -> 24, Ternip 4 -> 2, Minimax and NVDLA a equal, "
      "sha3 115 -> 122 MHz). The global router counts met5 either way (place.legroute.sync_route_stack)"},
-    {"route.reserve_m2_exit",
-     "false",
-     Synth_set_option::Kind::boolean,
-     "with route: a reserved one-track input pin on Sky130 keeps a full li1, met1, met2 exit, not only its met1 pad"},
-    {"route.access_ends",
-     "false",
-     Synth_set_option::Kind::boolean,
-     "with route: the pins of a cell with two or more pins on shared first-layer tracks get the covered landings at the "
-     "left end, centre and right end of their pin bars from the start (Sky130 li1), so the cell's joint escape can leave "
-     "each neighbour its way up; false adds them only after the pin itself failed"},
-    {"route.access_ripped",
-     "true",
-     Synth_set_option::Kind::boolean,
-     "with route: a pocket or access repair gives the pins of the failed pin's cell whose nets it rips the landings at "
-     "both ends of their pin bars, so a neighbour can slide to the far end. On since 2026-11-30 (same binary: Sky130 sha3 "
-     "199 -> 180 unrouted, Ternip 4 -> 2, liteeth +1, ASAP7 and complete designs identical, DRC equal or better)"},
-    {"route.recover_hopeless_cross",
-     "false",
-     Synth_set_option::Kind::boolean,
-     "with route: a net whose cheapest route crosses more nets than route.recover_victims is hopeless for the rest of the run"},
-    {"route.post_atomic_left",
-     "0",
-     Synth_set_option::Kind::file,
-     "with route: the repair passes end, instead of falling back to the non-atomic rip-up queue, when more nets than this "
-     "are open after the transactions; 0: off"},
-    {"route.wide_via_cost",
-     "2.5",
-     Synth_set_option::Kind::file,
-     "with route.upper_wide_pads: cost factor of the via above the wide-pad layer (Sky130 via4: its met4 pad blocks the "
-     "track beside it); 1 or less: none"},
-    {"route.wide_layer_cost",
-     "0",
-     Synth_set_option::Kind::file,
-     "with route.upper_wide_pads: wire cost of the layer above the wide-pad one (Sky130 met5; 0: the thick-layer cost, 1.0, "
-     "the cheapest layer)"},
     {"route.recover_expansion_ratio",
      "2",
      Synth_set_option::Kind::file,
@@ -2547,29 +2561,38 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with route: a repair pass of plain rip-up chains ends, with the passes, as soon as it has this many routed nets fewer "
      "than at its start, checked between chains (route.keep_best keeps the better state); 0: off. 40 since 2026-11-30 (same "
      "binary with the cap above: unrouted equal on all ten runs, route expansions -17% sha3, -32% liteeth, -62% Ternip)"},
-    {"route.recover_atomic_dry",
+    {"route.recover_total",
      "0",
      Synth_set_option::Kind::file,
-     "with route: the recovery transactions end after this many in a row gained no net (deterministic); 0: off"},
-    {"route.search_eps",
+     "with route (3p-pnrflow router gap): search all recovery transactions may spend, in net budgets per net left; 0 keeps "
+     "the router's 0.5"},
+    {"route.recover_expand",
      "0",
      Synth_set_option::Kind::file,
-     "with route: a search state's new arrival replaces the kept one only when it is cheaper by more than this many cost "
-     "units (float sums in another order re-expand whole regions); 0: any cheaper arrival"},
+     "with route: search expansions all recovery repairs of one failed net may spend, in per-call budgets; 0 keeps the "
+     "router's 8"},
+    {"route.recover_calls",
+     "0",
+     Synth_set_option::Kind::file,
+     "with route: route calls all recovery repairs of one failed net may make in a pass; 0 keeps the router's 512"},
+    {"route.recover_victims",
+     "0",
+     Synth_set_option::Kind::file,
+     "with route: most nets one crossing repair of the recovery may rip; 0 keeps the router's 8"},
+    {"route.txn_calls",
+     "0",
+     Synth_set_option::Kind::file,
+     "with route: route calls one recovery transaction (its whole rip-up chain) may make; 0 keeps the router's 64"},
+    {"route.recover_shift_first",
+     "0",
+     Synth_set_option::Kind::file,
+     "with route (3p-pnrflow router gap): 1: a recovery transaction pass first tries only the cell shift on every net of "
+     "its queue, then the other steps on the nets still open; 0: off (each net gets all its steps in turn)"},
     {"route.budget_retry_mult",
      "10",
      Synth_set_option::Kind::file,
      "with route: a connection whose search ended on its budget gets this many times the budget on its next attempts "
      "(deterministic); 0 or 1: off. 10 since 2026-12-01 (every Sky130 liteeth leftover routes with 10 times the budget)"},
-    {"route.long_hweight",
-     "0",
-     Synth_set_option::Kind::file,
-     "with route: the heuristic weight from the first attempt of a connection at least route.long_span_um long (a weighted "
-     "search, not an A* bound); 0: off"},
-    {"route.long_span_um",
-     "0",
-     Synth_set_option::Kind::file,
-     "with route.long_hweight: the connection length in um from which it applies; 0: the router's 200"},
     {"route.guide_heur",
      "true",
      Synth_set_option::Kind::boolean,
@@ -2587,20 +2610,28 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "with route.gcell_bind: in the repair passes a net with gcell hints first searches inside its gcells widened by this "
      "many (guided with route.guide_heur), then in the unbound windows; 0: off"},
-    {"route.pin_swap",
-     "0",
+    {"route.detour_max",
+     "3",
      Synth_set_option::Kind::file,
-     "with route (3p-pnrflow 2.6): a leftover net's failed input pin trades nets with an equivalent input of its cell "
-     "(pairs proven by the Liberty function, truth tables over every input), as a transaction kept only when more nets "
-     "route; the swaps go to the netlist, floorplan and RC. 1: one pass after the repair passes; 2: also first in each "
-     "recovery-2 repair; 0: off"},
-    {"route.patch",
-     "0",
+     "with route (3p-pnrflow B3): a connection's path may be at most this many times the larger of its guide way and "
+     "the distance between its ends, plus one gcell; a longer path is a failure of the connection like the others "
+     "(every pass and transaction is judged with it); 0: off. 3 since 2026-12-02 (owner): Sky130 sha3 over three placements 84/76/53 to "
+     "115/95/108 MHz with unrouted, DRC and wire inside the spread (largest connection detour 74 times, now 3.0); 2 costs sha3 12 nets"},
+    {"route.detour_slack_ps",
+     "1",
      Synth_set_option::Kind::file,
-     "with route (3p-pnrflow 2.6): after the repair passes (and route.pin_swap), at most this many local patch "
-     "transactions per leftover net: a row neighbour one or two sites away, the failed cell two rows or farther, a "
-     "non-critical neighbour cell spilled to the least used nearby tile, the local nets of the pin's tile ripped and "
-     "routed again, up to 12 crossed nets ripped; each kept only when more nets route; 0: off"},
+     "with route.detour_max: a net whose pre-route slack is below this many ps gets half the excess "
+     "(1 + (detour_max - 1) / 2); 0: no tighter bound"},
+    {"route.short_route_anyway",
+     "auto",
+     Synth_set_option::Kind::file,
+     "with synth.place.legroute.stop_short (3p-pnrflow B5): true routes a plan that is short of tracks anyway (the "
+     "report is still written), false stops before the detailed route; auto: true while stop_short is off"},
+    {"route.seed",
+     "0",
+     Synth_set_option::Kind::integer,
+     "with route (3p-pnrflow A1): salt of the router's main net order among nets whose order key ties; 0 keeps their "
+     "input order (today's result), any other value a hashed order of the net index and the seed"},
     {"route.elastic",
      "0",
      Synth_set_option::Kind::file,
@@ -2612,58 +2643,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "4",
      Synth_set_option::Kind::file,
      "with route.elastic: free sites tried per failed net, nearest first"},
-    {"route.span_um",
-     "0",
-     Synth_set_option::Kind::file,
-     "with route: span layer pricing. A connection whose ends are this many um apart pays route.span_m1 times on the "
-     "first routed layer and route.span_m2 times on the second, except within route.span_near rows of its ends; 0: off"},
-    {"route.span_gcells",
-     "0",
-     Synth_set_option::Kind::file,
-     "with route.gcell_bind: the span layer pricing threshold in gcells (dx / gcell width + dy / gcell height); 0: off"},
-    {"route.span_m1",
-     "3",
-     Synth_set_option::Kind::file,
-     "with route.span_um or route.span_gcells: wire cost factor on the first routed layer (at least 1)"},
-    {"route.span_m2",
-     "4",
-     Synth_set_option::Kind::file,
-     "with route.span_um or route.span_gcells: wire cost factor on the second routed layer (at least 1)"},
-    {"route.span_near",
-     "2",
-     Synth_set_option::Kind::file,
-     "with route.span_um or route.span_gcells: rows around either end of a connection where the factors do not apply"},
-    {"route.joint_access_m2",
-     "0",
-     Synth_set_option::Kind::file,
-     "with route: legalize while routing pays this many sites per met2 exit missing below two for each one-track input "
-     "pin of the cell at a trial site; 0: off"},
-    {"route.gcell_bands",
-     "false",
-     Synth_set_option::Kind::boolean,
-     "with route.gcell_bind and place.legroute.layered: a bound net prefers the layer band the global router gave each "
-     "edge of its tree (the two lowest routed layers for short hops, the others for trunks): a wire step on a layer of "
-     "the other band in a gcell where the tree has an edge of that direction costs route.gcell_band_cost times, except "
-     "within route.span_near rows of the connection's ends. A cost, never a fence"},
-    {"route.gcell_band_cost",
-     "1.5",
-     Synth_set_option::Kind::file,
-     "with route.gcell_bands: the wire cost factor of a step outside the band (at least 1)"},
-    {"route.panel_cost",
-     "1",
-     Synth_set_option::Kind::file,
-     "with route.gcell_bind and place.legroute.panel: a bound net's wire step in a gcell of one of its packed runs of at least "
-     "route.panel_min_gcells gcells, in the run's direction, off the run's layer and track by more than route.panel_slack "
-     "tracks, costs this factor times, except within route.span_near rows of the connection's ends. A cost, never a fence; "
-     "1: off"},
-    {"route.panel_min_gcells",
-     "3",
-     Synth_set_option::Kind::integer,
-     "with route.panel_cost: the shortest run (gcells) whose track is preferred"},
-    {"route.panel_slack",
-     "0",
-     Synth_set_option::Kind::integer,
-     "with route.panel_cost: tracks on either side of the assigned one that cost nothing extra"},
     {"route.ladder",
      "2",
      Synth_set_option::Kind::file,

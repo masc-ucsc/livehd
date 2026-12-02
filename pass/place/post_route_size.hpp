@@ -50,14 +50,4 @@ struct Post_route_size_result {
 Post_route_size_result post_route_size(Result& placed, const Options& options, const Evaluate& evaluate, physical::Floorplan routed,
                                        const std::vector<Verify_record>& baseline, const Timing_feedback& before,
                                        const Post_route_size_io& io);
-// Pin swap (todo/livehd/3p-pnrflow.html 2.6, synth.route.pin_swap). The input pairs (master, pin, pin) of every
-// combinational cell of the inventory whose function does not change when the two inputs trade values: the Liberty
-// function is evaluated with the two inputs exchanged and the truth tables compared, over every input assignment.
-std::vector<std::array<std::string, 3>> equivalent_input_pairs(const Options& options);
-// Apply router pin swaps (instance, pin_a, pin_b) in order to the placed netlist (graph edges), its floorplan
-// connections and its RC labels. Each swap is checked again before it is committed: the instance's master must have
-// the two inputs equivalent by the truth-table check above (the cone of a swap is that one cell, every other cell
-// keeps its inputs, so this is an exact local equivalence check), and both pins must be scalar with one driver.
-// Throws on a swap that does not check (the routed DEF and the netlist would disagree). Returns the swaps applied.
-size_t apply_pin_swaps(Result& placed, const Options& options, const std::vector<std::array<std::string, 3>>& swaps);
 }  // namespace livehd::placement

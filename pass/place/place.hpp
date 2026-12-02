@@ -332,6 +332,18 @@ struct Options {
     std::string inflate             = "tile";  // Sky130 sha3 656 -> 459, liteeth 175 -> 120 unrouted against pressure (2026-11-29)
     double      tile_min_congestion = .95, tile_exponent = 2, tile_max_ratio = 3, tile_budget = .90;
     unsigned    tile_budget_parts   = 18, tile_patience = 5, tile_rounds = 30;
+    // HPWL in the acceptance of a round (3p-pnrflow I-a), tile loop: accept_hpwl > 0 rejects a round whose HPWL is
+    // over accept_hpwl times the best HPWL measured so far unless its residual fell by at least the same share, and
+    // stops the loop (the best measured round stays). 0: off. tile_cell_max > 0 caps a cell's accumulated tile
+    // inflation ratio (cells otherwise grow by up to tile_max_ratio per round, compounding until one is wider than the
+    // core and final legalization asks for an area retry: NVDLA p). 0: no cap.
+    double      accept_hpwl = 0, tile_cell_max = 0;
+    // With Legroute_options::local_soft: once the route fits, up to local_rounds more rounds spread the gcells over a
+    // local limit (bounded local spreading; best with accept_hpwl). 0: the loop stops when the route fits.
+    unsigned    local_rounds = 0;
+    // accept_hpwl_fits: the HPWL test applies only once a round fits (residual 0); rounds that clear a residual are
+    // judged by the residual alone (Sky130 sha3: the test stopped growth that was clearing track overflow)
+    bool        accept_hpwl_fits = false;
     // The gate in jumps (todo/livehd/3p-pnrflow.html, 2.2), with inflate = "tile": gate_jumps > 0 replaces the
     // stepping loop. Round 0's route gives every gcell its worst ratio r (edge use, hard pins, pin and cell density
     // over their limits); its cells grow by clamp(r^gate_alpha, 1, gate_max_ratio) times a scale, in one GP resume.
@@ -569,6 +581,12 @@ struct Options {
   // overflow reported) to the terminal legalizer, as on a fixed core
   unsigned                                 legroute_area_restarts      = 1;
   unsigned                                 legroute_area_restarts_used = 0;  // runtime: growths already taken (driver)
+  // The plan is short of tracks (3p-pnrflow B5): in both directions the selected round overflows on at least
+  // legroute_short_edges of the direction's gcell edges and its routed demand over capacity (whole grid) is at least
+  // legroute_short_demand, or a tenth of the nets has no route. Always measured and reported (legroute_plan_selection.json, qor
+  // legroute.short); with legroute_stop_short a short plan takes no core growth, and the flow stops before the detailed route.
+  bool                                     legroute_stop_short         = false;
+  double                                   legroute_short_demand = 0.85, legroute_short_edges = 0.05;
   double                                   area_step      = .92;  // the utilization factor per push-back step
   // The utilization of the first attempt (0: utilization). A push-back below it grows the padded macros' share of a
   // generated core by the same ratio: that share is not divided by the density, so without it a core whose padded
@@ -592,6 +610,8 @@ struct Options {
   // up to whole sites/rows. -1 (auto) is ORFS's default 1 um. The native power grid always gets at least one site/row.
   double                                   core_margin = -1;
   double                                   stop_overflow = .1, initial_density_weight = .01;
+  // synth.place.gp_seed: the native GP's random seed (fillers, local-density jitter); 1000 is DREAMPlace's own default.
+  uint32_t                                 seed = 1000;
   // -1 resolves to ten placement-row heights; nonnegative values are explicit microns per side.
   double                                   halo_x = -1, halo_y = -1;
   // Unset preserves the macro halo for cells. Applied only after the macro frame is fixed.
@@ -674,6 +694,8 @@ struct Options {
   double                     route_layer_adjustment = .25;
   bool                       tile_spread        = true;  // share routing-tile whitespace after cell legalization (tile_spread.hpp)
   bool                       routability_charge_compensation = true;
+  bool                       routability_fixed_charge_level  = true;   // fixed bodies at >= the free core's charge level
+  int                        runaway_plateau_samples         = 0;      // GP plateau stop (dp::Options); 0 off
   double                     routability_macro_weight = 1, routability_macro_range = 2;  // direct channel pressure; range in bins
   double                     macro_overlap_weight = 50, macro_jitter = .01;
   double                     macro_align_weight = 25, macro_align_sigma = .25, macro_align_overlap_boost = 0;

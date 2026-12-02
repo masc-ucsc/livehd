@@ -513,6 +513,39 @@ TEST(FastEngine, WireModelAddsLoadAndDelay) {
   EXPECT_NEAR(engine.arrival(b.port_pin(out), 0, 0) - wired.ar, 2000.f * std::log(1 / (1 - m.middle)), 0.05f * 2000.f);
 }
 
+TEST(FastEngine, StepSlewGivesAnInputPortNetThePoleSlew) {
+  // An input port without a transition drives with slew 0. By default every sink of its net sees slew 0 and the
+  // Elmore delay; with step_slew the sink sees a step through its pole (OpenSTA's limit of the ramp response).
+  Bench b({1.0});
+  const auto in = b.netlist->add_input_port("in"), clk = b.netlist->add_input_port("clk"), out = b.netlist->add_output_port("out");
+  (void)clk;
+  const auto i1 = b.cell("INV");
+  b.netlist->connect(b.port_pin(in), b.pin(i1, "A"));
+  b.netlist->connect(b.pin(i1, "Y"), b.port_pin(out));
+  b.netlist->finalize();
+  auto constraints = single_clock(1000);
+  constraints.outputs.push_back({"out", "", 0, 4});
+  fast::Wire_model wire;
+  wire.net_cap_ff.assign(b.netlist->nets(), 0.f);
+  wire.sink_delay_ps.assign(b.netlist->pins(), 0.f);
+  wire.sink_delay_ps[b.pin(i1, "A")] = 40.f;
+  const auto& m = b.netlist->types().slew_measure(0);
+  fast::Engine plain(*b.netlist, constraints);
+  plain.set_wire(wire);
+  plain.evaluate();
+  EXPECT_EQ(plain.slew(b.pin(i1, "A"), 0, 0), 0.f);
+  EXPECT_NEAR(plain.arrival(b.pin(i1, "A"), 0, 0), 40.f, 1e-3);
+  fast::Options options;
+  options.step_slew = true;
+  fast::Engine step(*b.netlist, constraints, options);
+  step.set_wire(wire);
+  step.evaluate();
+  EXPECT_NEAR(step.slew(b.pin(i1, "A"), 0, 0), 40.f * std::log((1 - m.lower) / (1 - m.upper)) / m.derate, 1e-2);
+  EXPECT_NEAR(step.arrival(b.pin(i1, "A"), 0, 0), 40.f * std::log(1 / (1 - m.middle)), 1e-2);
+  // the slower input slew reaches the inverter's output
+  EXPECT_GT(step.slew(b.port_pin(out), 0, 0), plain.slew(b.port_pin(out), 0, 0));
+}
+
 TEST(FastEngine, DepthMarginShrinksWithTheLogicDepth) {
   Bench b({1.0});
   const auto clk = b.netlist->add_input_port("clk");

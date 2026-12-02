@@ -325,6 +325,8 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
   auto                 d = lr::build_design(tech, fp, timing, options, profile);
   auto                 g = lr::build_grid(d, power);
   Legroute_plan_report out;
+  out.local_soft           = options.local_soft;
+  out.local_soft_keep_hard = options.local_soft_keep_hard;
   if (congestion) {
     *congestion = {};
   }
@@ -1080,9 +1082,10 @@ std::string legroute_plan_json(const Legroute_plan_report& r) {
       << ",\"overflow_tracks\":" << r.overflow_tracks << ",\"overflow\":{\"basis\":\""
       << (r.layered ? "layered_route_per_layer" : "2d_router_demand_per_direction") << '"'
       << ",\"horizontal\":{\"edges\":" << r.overflow_edges_h << ",\"tracks\":" << r.overflow_tracks_h
-      << "},\"vertical\":{\"edges\":" << r.overflow_edges_v << ",\"tracks\":" << r.overflow_tracks_v << "}},\"residual\":"
-      << r.residual() << ",\"grid\":{\"cols\":" << r.cols << ",\"rows\":" << r.rows << ",\"tile_width_dbu\":" << r.tile_width_dbu
-      << ",\"tile_height_dbu\":" << r.tile_height_dbu << "},\"layers\":[";
+      << "},\"vertical\":{\"edges\":" << r.overflow_edges_v << ",\"tracks\":" << r.overflow_tracks_v
+      << "}},\"residual\":" << r.residual() << ",\"routing_residual\":" << r.routing_residual()
+      << ",\"local_soft\":" << (r.local_soft ? "true" : "false") << ",\"grid\":{\"cols\":" << r.cols << ",\"rows\":" << r.rows
+      << ",\"tile_width_dbu\":" << r.tile_width_dbu << ",\"tile_height_dbu\":" << r.tile_height_dbu << "},\"layers\":[";
   for (size_t i = 0; i < r.layers.size(); ++i) {
     const auto& layer = r.layers[i];
     out << (i ? "," : "") << "{\"name\":\"" << json_util::escape(layer.name) << "\",\"direction\":\""

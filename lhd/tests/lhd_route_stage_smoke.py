@@ -72,23 +72,16 @@ assert 'pass.place.restore' in warm['recipe'], warm['recipe']
 assert delivered == (root / 'routed_def/out.def').read_text() == Path(route['routed_def']).read_text()
 assert warm['qor']['place']['route'] == route
 
-# The opt-in pricing and siting rules of 3p-pnrflow 0.2 / 0.4 (span layer pricing, cell metal in the global capacity,
-# margin 0 with its fallback, the met2-exit site penalty) still route the design completely and cleanly.
-opts = run('opts', ['--set', 'synth.route=true', '--set', 'synth.route.span_um=10', '--set', 'synth.route.span_gcells=3',
-                    '--set', 'synth.place.legroute.cell_metal_charge=1', '--set', 'synth.route.gcell_cell_margin=0',
-                    '--set', 'synth.route.gcell_margin_fallback=true', '--set', 'synth.route.joint_access_m2=1'], emit=False)
+# The opt-in cell metal in the global capacity (3p-pnrflow 0.2) still routes the design completely and cleanly.
+opts = run('opts', ['--set', 'synth.route=true', '--set', 'synth.place.legroute.cell_metal_charge=1'], emit=False)
 opts_route = opts['qor']['place']['route']
 assert opts_route['complete'] and opts_route['unrouted'] == 0 and opts_route['findings'] == 0, opts_route
 
-# Wave 1 (3p-pnrflow 2.3): the clock stage with a critical slice routes completely, and the slice is kept with the clock.
-# A slice without the clock stage is a usage error.
-wave = run('wave1', ['--set', 'synth.route=true', '--set', 'synth.route.clock_stage=true', '--set', 'synth.route.crit_slice_frac=0.15'],
-           emit=False)
-wave_route = wave['qor']['place']['route']
-assert wave_route['complete'] and wave_route['unrouted'] == 0 and wave_route['findings'] == 0, wave_route
-assert 'pass.route.crit_slice.nets=' in str(wave['recipe']), wave['recipe']
-bad = run('slice_alone', ['--set', 'synth.route=true', '--set', 'synth.route.crit_slice_frac=0.05'], success=False, emit=False)
-assert bad['error']['class'] == 'usage' and 'clock stage' in bad['error']['message'], bad
+# The clock stage (opt-in) routes the clock first, then the rest, completely.
+clock = run('clock_stage', ['--set', 'synth.route=true', '--set', 'synth.route.clock_stage=true'], emit=False)
+clock_route = clock['qor']['place']['route']
+assert clock_route['complete'] and clock_route['unrouted'] == 0 and clock_route['findings'] == 0, clock_route
+assert 'pass.route.clock.cells=' in str(clock['recipe']), clock['recipe']
 
 # One legalization without routing (synth.place.wished): wished positions through the optimization steps, and a legal
 # placed DEF at the end. Every placed cell is on a row and on the site grid.

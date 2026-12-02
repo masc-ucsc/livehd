@@ -915,7 +915,15 @@ void write_result(const Options& opts, const Result& res) {
   if (!res.phase_ms.empty()) {
     w.Key("phases");
     w.StartArray();
-    for (const auto& [name, ms] : res.phase_ms) {
+    // process CPU per row ("cpu_ms"), where the row's Phase_timer measured it
+    std::vector<double> cpu(res.phase_ms.size(), -1);
+    for (const auto& [row, cpu_ms] : res.phase_cpu_ms) {
+      if (row < cpu.size()) {
+        cpu[row] = cpu_ms;
+      }
+    }
+    for (size_t row = 0; row < res.phase_ms.size(); ++row) {
+      const auto& [name, ms] = res.phase_ms[row];
       w.StartObject();
       w.Key("name");
       w.String(name.c_str());
@@ -924,6 +932,11 @@ void write_result(const Options& opts, const Result& res) {
       // steady_clock noise (41234.512000000002) into a schema that says ms.
       const auto ms_txt = std::format("{:.3f}", ms);
       w.RawValue(ms_txt.data(), ms_txt.size(), rapidjson::kNumberType);
+      if (cpu[row] >= 0) {
+        w.Key("cpu_ms");
+        const auto cpu_txt = std::format("{:.3f}", cpu[row]);
+        w.RawValue(cpu_txt.data(), cpu_txt.size(), rapidjson::kNumberType);
+      }
       w.EndObject();
     }
     w.EndArray();

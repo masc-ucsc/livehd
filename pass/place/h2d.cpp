@@ -233,6 +233,7 @@ Macro_run place_macros(dp::Design& d, const std::vector<mp::NodeInfo>& info, con
   auto         seed      = mp::seed(d, info, hierarchy.hierarchy, p, requested);
   seed.design            = hierarchy.design;
   dp::Options cells;
+  cells.seed             = o.seed;
   cells.route            = resolve_route_policy(o, o.macro_route);
   cells.route_initialize = initialize_route_tables;
   cells.max_iterations = o.iterations;

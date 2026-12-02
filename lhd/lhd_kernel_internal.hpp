@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -338,6 +339,38 @@ inline constexpr std::string_view kSynthMapperLabels[] = {
     "drop_init",       "port_bypass", "boundary_buffer", "boundary_drive",   "boundary_rounds",     "max_fanout",
     "reg_margin",      "region_opts", "area_relax",      "boundary",         "derived_clock",       "flatten",
 };
+// Router experiments that failed their keep test and were removed with their code (todo/livehd/3p-pnrflow.html,
+// Retired and H1, 2026-12-02): --set refuses each synth.<name> with retired_set_hint.
+inline constexpr std::string_view kRetiredRouteOptions[] = {
+    "route.pin_swap",
+    "route.patch",
+    "route.span_um",
+    "route.span_gcells",
+    "route.span_m1",
+    "route.span_m2",
+    "route.span_near",
+    "route.reserve_m2_exit",
+    "route.access_ends",
+    "route.access_ripped",
+    "route.gcell_margin_fallback",
+    "route.joint_access_m2",
+    "route.recover_hopeless_cross",
+    "route.post_atomic_left",
+    "route.recover_atomic_dry",
+    "route.long_hweight",
+    "route.long_span_um",
+    "route.search_eps",
+    "route.gcell_bands",
+    "route.gcell_band_cost",
+    "route.crit_slice_frac",
+    "route.crit_slice_bind",
+    "route.guide_gate",
+    "route.wide_layer_cost",
+    "route.wide_via_cost",
+    "route.panel_cost",
+    "route.panel_min_gcells",
+    "route.panel_slack",
+};
 inline std::string_view retired_set_hint(std::string_view method, std::string_view flag) {
   if ((method == "pass.abc" && flag == "threads") || (method == "synth" && flag == "place.threads")) {
     return "use --set lhd.jobs=<N> (0 = the available CPUs): the one concurrency knob for ABC, placement, USYN, formal "
@@ -407,6 +440,10 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
       && (flag.starts_with("place.fp.warpspace") || flag.starts_with("place.macro.warpspace")
           || flag.starts_with("place.legalize.warpspace"))) {
     return "warpspace (density warp of FP centroids, macro pulls and terminal cell targets) was removed; drop the setting";
+  }
+  if (method == "synth" && std::ranges::find(kRetiredRouteOptions, flag) != std::end(kRetiredRouteOptions)) {
+    return "this router experiment failed its keep test and was removed (todo/livehd/3p-pnrflow.html, Retired); drop "
+           "the setting";
   }
   if (method == "synth" && flag == "place.mesh_variants") {
     return "this option had no effect (the legroute regional mesh retry was removed); drop the setting";
@@ -520,7 +557,8 @@ namespace phase_mem = livehd::debug::phase_mem;
 
 class Phase_timer {
 public:
-  Phase_timer(Result& res, std::string_view name) : res_(res), name_(name), t0_(std::chrono::steady_clock::now()) {
+  Phase_timer(Result& res, std::string_view name)
+      : res_(res), name_(name), t0_(std::chrono::steady_clock::now()), cpu0_ms_(process_cpu_ms()) {
     if (phase_mem::on()) {
       phase_mem::sample_peak();
       phase_mem::reset_high_water();
@@ -572,16 +610,28 @@ public:
                    mem.live,
                    mem.free);
     }
+    const double cpu_ms = process_cpu_ms() - cpu0_ms_;
     try {
       res_.phase_ms.emplace_back(std::move(name_), dt.count());
+      res_.phase_cpu_ms.emplace_back(res_.phase_ms.size() - 1, cpu_ms);
     } catch (...) {  // NOLINT(bugprone-empty-catch) — see above: dropping the row is the fix
     }
+  }
+
+  // CPU of the whole process (every thread) so far, milliseconds; 0 when the clock cannot be read.
+  static double process_cpu_ms() noexcept {
+    timespec ts{};
+    if (::clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) != 0) {
+      return 0;
+    }
+    return double(ts.tv_sec) * 1e3 + double(ts.tv_nsec) * 1e-6;
   }
 
 private:
   Result&                               res_;
   std::string                           name_;
   std::chrono::steady_clock::time_point t0_;
+  double                                cpu0_ms_  = 0;  // process CPU when the phase started
   bool                                  done_     = false;
   uint64_t                              start_kb_ = 0;  // LHD_PHASE_MEM: resident memory when the phase started
   uint64_t                              peak_kb_  = 0;

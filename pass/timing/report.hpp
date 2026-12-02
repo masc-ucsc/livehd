@@ -35,6 +35,7 @@ struct Report_inputs {
   double                     wire_cap_ff_um = 0, wire_res_ohm_um = 0, wire_slope_um = 0;
   std::map<unsigned, double> wire_length_um;
   std::string parasitic_model = "placement_flute";
+  bool        step_slew       = false;  // Options::step_slew (synth.timing.step_slew)
 };
 std::string report_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs,
                         const std::shared_ptr<const physical::Parasitics>& placed = nullptr);

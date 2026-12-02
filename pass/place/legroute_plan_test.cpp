@@ -521,6 +521,30 @@ TEST(LegroutePlan, QuadrantGuardCountsACornerClump) {
   EXPECT_GT(guarded.density_gcells, mean.density_gcells);
 }
 
+TEST(LegroutePlan, LocalSoftKeepsGcellTermsOutOfTheResidual) {
+  // a dense clump over the cell density limit: counted by default, reported but out of the residual with local_soft
+  Fixture f(200, 16);
+  f.cell("dff", 0, 3500);
+  for (int i = 0; i < 8; ++i) {
+    const auto a = f.cell("inv", 20 * i, 0), b = f.cell("inv", 20 * i, 0);
+    f.net({
+        {a, "Y"},
+        {b, "A"}
+    });
+  }
+  Legroute_options opt;
+  opt.clock_charge       = false;
+  opt.cell_density_limit = 0.05;
+  const auto hard        = legroute_plan(f.tech, f.fp, f.timing, opt);
+  opt.local_soft         = true;
+  const auto soft        = legroute_plan(f.tech, f.fp, f.timing, opt);
+  ASSERT_GT(hard.density_gcells, 0u);
+  EXPECT_EQ(soft.density_gcells, hard.density_gcells);
+  EXPECT_EQ(hard.residual(), hard.routing_residual() + hard.local_residual());
+  EXPECT_EQ(soft.residual(), soft.routing_residual());
+  EXPECT_LT(soft.residual(), hard.residual());
+}
+
 TEST(LegroutePlan, SpillIsOptInAndMovesNonCriticalCellsToANeighbourGcell) {
   // sixteen cells on one spot: their gcell is over the density limit; the spill (2.4 tier A) moves some of them into
   // neighbour gcells that stay within the limits, and none when every cell is critical

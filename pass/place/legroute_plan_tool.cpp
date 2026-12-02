@@ -2,14 +2,18 @@
 // legroute_plan_tool DEF SHARE LEF...: the placement planner's global route (legroute.global) on a placed DEF, for
 // comparing its capacity model against another router's result on the same placement.
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "legroute.hpp"
+#include "steiner_topology.hpp"
 
 int main(int argc, char** argv) {
   if (argc < 4) {
@@ -20,6 +24,132 @@ int main(int argc, char** argv) {
   std::vector<std::string> lefs(argv + 3, argv + argc);
   const auto               tech = ph::read_lef(lefs);
   auto                     fp   = ph::read_def(argv[1]);
+  if (const char* path = std::getenv("TREE_LEDGER")) {
+    // The wire ledger's trees (3p-pnrflow A3), TREE_LEDGER=gcell.hints: per signal net of the DEF, a TSV row on stdout
+    // with its HPWL, the tree the global route followed (from the hints; empty for a maze tree), the Prim-Dijkstra tree
+    // (alpha 0.3, driver first) and FLUTE's shortest tree on the same pins, and the global route's length (edges times
+    // the gcell side), all in DBU. Pins are LEF pin shape 0 centres; nothing is routed.
+    livehd::gcell::Hints hints;  // TREE_LEDGER=none: no hints, the global-route columns stay -1
+    if (std::string_view(path) != "none") {
+      std::ifstream in(path);
+      hints = livehd::gcell::read_hints(in);
+    }
+    livehd::placement::initialize_flute_tables();
+    std::unordered_map<std::string_view, const ph::Component*> comps;
+    std::unordered_map<std::string_view, const ph::Terminal*>  terms;
+    for (const auto& c : fp.components) {
+      comps.emplace(std::string_view(c.name), &c);
+    }
+    for (const auto& t : fp.terminals) {
+      terms.emplace(std::string_view(t.name), &t);
+    }
+    const auto length = [](const livehd::placement::Steiner_topology& st) {
+      int64_t sum = 0;
+      for (const auto& [a, b] : st.edges) {
+        sum += std::llabs(st.locations[a].first - st.locations[b].first)
+               + std::llabs(st.locations[a].second - st.locations[b].second);
+      }
+      return sum;
+    };
+    std::printf("net\tpins\tclock\thpwl\tbuilt_tree\tpd_tree\tflute_tree\tgr_len\tgr_kind\tno_pattern\n");
+    for (const auto& net : fp.nets) {
+      if (net.connections.size() < 2 || (!net.use.empty() && net.use != "SIGNAL" && net.use != "CLOCK")) {
+        continue;
+      }
+      std::vector<livehd::placement::Steiner_location> pins;
+      size_t                                           driver = 0;
+      bool                                             clock  = net.use == "CLOCK";
+      for (const auto& conn : net.connections) {
+        if (std::string_view(conn.instance) == "PIN") {
+          const auto t = terms.find(std::string_view(conn.pin));
+          if (t == terms.end()) {
+            continue;
+          }
+          if (t->second->direction == "INPUT") {
+            driver = pins.size();
+          }
+          pins.emplace_back(t->second->x, t->second->y);
+          continue;
+        }
+        const auto c = comps.find(std::string_view(conn.instance));
+        if (c == comps.end()) {
+          continue;
+        }
+        double     x = double(c->second->place.x), y = double(c->second->place.y);
+        const auto m = tech.macros.find(c->second->macro.str());
+        if (m != tech.macros.end()) {
+          const auto p = m->second.pins.find(conn.pin.str());
+          if (p != m->second.pins.end() && !p->second.shapes.empty()) {
+            const auto [ox, oy]  = ph::oriented_center(m->second, p->second.shapes.front().rect, c->second->place.orientation);
+            x                   += ox * double(fp.dbu);
+            y                   += oy * double(fp.dbu);
+            clock                = clock || p->second.use == "CLOCK";
+            if (p->second.direction == "OUTPUT") {
+              driver = pins.size();
+            }
+          }
+        }
+        pins.emplace_back(int64_t(std::llround(x)), int64_t(std::llround(y)));
+      }
+      if (pins.size() < 2) {
+        continue;
+      }
+      int64_t xl = INT64_MAX, yl = INT64_MAX, xh = INT64_MIN, yh = INT64_MIN;
+      for (const auto& [x, y] : pins) {
+        xl = std::min(xl, x);
+        xh = std::max(xh, x);
+        yl = std::min(yl, y);
+        yh = std::max(yh, y);
+      }
+      // relative coordinates keep the topology's integer range (as legroute does with the grid origin)
+      std::vector<livehd::placement::Steiner_location> rel = pins;
+      for (auto& [x, y] : rel) {
+        x -= xl;
+        y -= yl;
+      }
+      int64_t pd = -1, flute = -1;
+      try {
+        pd = length(livehd::placement::timing_steiner_topology(rel, driver));
+      } catch (const std::exception&) {
+      }
+      try {
+        flute = length(livehd::placement::steiner_topology(rel));
+      } catch (const std::exception&) {
+      }
+      int64_t built = -1, gr = -1;
+      int     kind = -1, no_pattern = 0;
+      if (const auto h = hints.nets.find(std::string(net.name)); h != hints.nets.end()) {
+        const auto& hn = h->second;
+        kind           = hn.kind;
+        no_pattern     = hn.no_pattern;
+        if (!hn.tree_edges.empty()) {
+          built = 0;
+          for (size_t e = 0; e + 1 < hn.tree_edges.size(); e += 2) {
+            const size_t a = size_t(hn.tree_edges[e]) * 2, b = size_t(hn.tree_edges[e + 1]) * 2;
+            if (a + 1 < hn.tree_xy.size() && b + 1 < hn.tree_xy.size()) {
+              built += std::llabs(hn.tree_xy[a] - hn.tree_xy[b]) + std::llabs(hn.tree_xy[a + 1] - hn.tree_xy[b + 1]);
+            }
+          }
+        }
+        gr = 0;
+        for (size_t e = 0; e + 1 < hn.edges.size(); e += 2) {
+          gr += std::abs(hn.edges[e] - hn.edges[e + 1]) == 1 ? hints.tile_w : hints.tile_h;
+        }
+      }
+      std::printf("%s\t%zu\t%d\t%lld\t%lld\t%lld\t%lld\t%lld\t%d\t%d\n",
+                  net.name.str().c_str(),
+                  pins.size(),
+                  int(clock),
+                  (long long)(xh - xl + yh - yl),
+                  (long long)built,
+                  (long long)pd,
+                  (long long)flute,
+                  (long long)gr,
+                  kind,
+                  no_pattern);
+    }
+    return 0;
+  }
   if (std::getenv("GAPS")) {
     std::vector<ph::Rect> gaps;
     (void)ph::rectangular_placement_frame(fp, tech, &gaps);
@@ -48,6 +178,7 @@ int main(int argc, char** argv) {
   if (const char* v = std::getenv("DENSITY_LIMIT")) lopt.cell_density_limit = std::atof(v);   // per-gcell limits (0 off)
   if (const char* v = std::getenv("INTERNAL_PIN_LIMIT")) lopt.internal_pin_limit = std::atof(v);
   if (const char* v = std::getenv("EXTERNAL_PIN_LIMIT")) lopt.external_pin_limit = std::atof(v);   // hard pins per gcell (default 12, -1 auto, 0 off)
+  lopt.local_soft = std::getenv("LOCAL_SOFT") != nullptr;  // place.legroute.local_soft: per-gcell terms out of the residual
   if (const char* v = std::getenv("TILE_ROWS")) lopt.tile_rows = unsigned(std::atoi(v));    // gcell size (defaults 2 x 2)
   if (const char* v = std::getenv("TILE_FLOPS")) lopt.tile_flops = unsigned(std::atoi(v));
   lopt.clock_charge   = std::getenv("NO_CLOCK") == nullptr;
