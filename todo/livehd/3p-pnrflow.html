@@ -11,7 +11,7 @@
 <main>
 <h1><strong class="item-id">3p-pnrflow</strong> One place and route flow, one legalization</h1>
 <p><span class="status">Roadmap of 2026-11-30. 2026-12-01: stage 0 built, measured and committed; stage 1 steps 2.1 to 2.3 built, measured and failed (off); 2.4 to 2.6 and the rest of stage 2 not finished; merged with upstream, all tests pass. See the <a href="#review">review summary</a>. Plan review of 2026-12-01: the <a href="#plan">updated plan</a> (A to H) is adopted by the owner; stage 1 steps 2.4 to 2.6 and stage 2 as written are retired.</span> It reworks how the flow routes and converges, so
-that it can deal with the unrouted nets, following the staged plan of <code>pnrpath.md</code> (repository root): first
+that it can deal with the unrouted nets, following the staged plan of <code>pnrpath.md</code> (a development note, kept outside the repository since 2026-12-01): first
 seven concrete fixes on the current flow, measured and committed (stage 0); then a new route architecture without the
 long recovery tail (stage 1); a backup architecture only if stage 1 is not enough (stage 2). It is a change to the
 routing part, not a restart: where <code>pnrpath.md</code> is specific it is followed; where it is silent the flow
@@ -65,7 +65,9 @@ OpenROAD is a referee only (DRC, extraction, timing). No RTL, SDC or library fil
 <h2 id="plan">Updated plan, 2026-12-01 (plan review)</h2>
 <p><span class="status">Adopted by the owner on 2026-12-01 (question 1), with elastic removed; the failed experiments are to be
 deleted (question 2); a die short of tracks stops before the detailed route (question 3); the <code>pnr-full</code> tag stays (question 4); the five changes from the <a href="#pl-nvdla">NVDLA references</a> are folded in
-(question 9); gate split into hard feasibility vs. soft local hints, and A6 audits the <code>drt::check_drc</code> referee before moving the rank 2 DRC target off 0 (owner, 2026-12-01). <a href="#pl-q">Questions</a> 5 to 8 are open; <a href="#pl-i">I</a> is a design, not adopted.</span> A to H below is the plan. Stage 1 steps 2.4 to 2.6 and stage 2 as written are
+(question 9); gate split into hard feasibility vs. soft local hints, and A6 audits the <code>drt::check_drc</code> referee before moving the rank 2 DRC target off 0 (owner, 2026-12-01). hold is repaired with buffers as OpenROAD does, port paths included, unless the SDC states the clock delay of the IO (question 5).
+the harness stays outside the repositories (question 6). <code>pnrpath.md</code> stays outside the repository (question 7). <a href="#pl-q">Question</a> 8 is open; <a href="#pl-i">I</a>
+is a design, not adopted.</span> A to H below is the plan. Stage 1 steps 2.4 to 2.6 and stage 2 as written are
 retired, and no default changes without the owner's approval. It was written from this page, <code>pnrpath.md</code> and the code at commit <code>ece2fa4f6</code>, on a host
 without the run directories: the run numbers are the page's; the code facts were read in the tree (functions and files are named,
 line numbers move).</p>
@@ -140,7 +142,7 @@ designs that route, the loop may run 30 rounds: the per-gcell limits about doubl
 <code>route.cpp</code> is 11,500 lines. About 40 of those options failed their keep test and are still in the code, off; 13 more
 belong to features no run measured (elastic, patch, pin swap, spill, panel), complete code paths without a test. 14 slow tests left
 the backend selection (<code>pnr-full</code>), where <code>AGENTS.md</code> asks to shrink a slow test, not to exclude it. The harness
-behind every number here is in no repository. Page and code disagree: the window SAT is on in the flow
+behind every number here is in no repository (by intent: question 6). Page and code disagree: the window SAT is on in the flow
 (<code>route.sat_repair</code> 12); the gate's patience is 5 rounds, not 3; the gate object is written to
 <code>legroute_plan_selection.json</code>, not <code>qor.json</code>; <code>place.legroute.sync_route_stack</code> would now drop met5
 from the global router while the router uses it; <code>docs/placer.html</code> has <code>plan.iterations</code> 100 (400),
@@ -178,8 +180,7 @@ route, of pass 0 and of the recovery.</li>
 </ul></li>
 <li><strong>A4 Timer against the referee.</strong> A script that joins <code>endpoint_slacks</code> of <code>timing.json</code> (routed
 RC) with OpenSTA's endpoints on the same routed DEF, setup and hold, and the same for the estimate before the route against the
-routed result: the difference by endpoint, and how many of the 100 worst endpoints the two share. In the repository with the
-harness.</li>
+routed result: the difference by endpoint, and how many of the 100 worst endpoints the two share. It stays with the harness.</li>
 <li><strong>A5 The Sky130 shift after the merge.</strong> The mapped netlist of the run before the merge into the merged binary, and
 the reverse, on Sky130 sha3 and Ternip: four runs. If the result follows the netlist, compare the two netlists (cells, pins, drive
 strengths, buffers); if the binary, bisect the placement.</li>
@@ -324,13 +325,20 @@ per call.</p>
 <h3 id="pl-f">F. Timing</h3>
 <ul>
 <li><strong>F1 Timer first.</strong> Fix what A4 shows before any timing step is measured again. From the code: the slew of a port
-net (a step through the wire's pole has a slew), hold on its own corner, coupling in <code>routed_rc</code> if A4 asks for it.
-<strong>Kept if</strong> the 100 worst endpoints of the flow and of OpenSTA agree (targets set from the first A4 table).</li>
+net (a step through the wire's pole has a slew), hold on its own corner, coupling in <code>routed_rc</code> if A4 asks for it. The
+SDC reader takes what states the clock delay of the IO, as OpenSTA does (question 5): <code>-reference_pin</code> on
+<code>set_input_delay</code> and <code>set_output_delay</code> (refused today), and <code>set_clock_latency</code> on a clock (taken
+only on a flop's clock pin today), which a virtual clock keeps after the tree is built; a test with each form gives OpenSTA's
+slacks. <strong>Kept if</strong> the 100 worst endpoints of the flow and of OpenSTA agree (targets set from the first A4 table).</li>
 <li><strong>F2 Hold.</strong> (a) Skew first: <code>reset_follow_sinks</code> measured again on the ten runs with seeds after F1; it
 stays off until setup holds. (b) Repair after the route, on routed RC, through E, which is what the reference does (OpenROAD ends at +7.5 to +24 ps on NVDLA a,
-m and p): delay cells in front of failing endpoints with setup slack, at the port for port-launched paths (question 5); room for them is held back in the gate's density
+m and p): delay cells in front of failing endpoints with setup slack, on every path group, at the port for port-launched paths
+(owner, 2026-12-01, question 5: as OpenROAD's repair does, with the SDC read as it is written). A path the SDC makes pass needs no
+cell: an input delay that covers the clock's delay, a virtual clock with its latency, or a reference pin (F1 lets the reader take
+the last two). The flow assumes no clock delay the SDC does not state. Room for the cells is held back in the gate's density
 (<a href="2r-route.html">2r-route</a>, C1). (c) A hold term in the acceptance of electrical repair and of post-route sizing.
-<strong>Kept if</strong> hold is 0 or above by OpenSTA on every run, setup is not lower by more than the spread, no net is lost.</li>
+<strong>Kept if</strong> hold is 0 or above by OpenSTA on every run, setup is not lower by more than the spread, no net is lost; the
+cells added are reported by group (port to flop, flop to flop, flop to port) beside OpenROAD's count on the same design.</li>
 <li><strong>F3 Slew and load after the route</strong> (3,295 violators on Sky130 sha3): post-route sizing through E; only then the
 question of the <code>route.post_size</code> default.</li>
 <li><strong>F4 Clock from routed wires.</strong> One iteration through E: arrivals from the routed clock nets, PCRS adjusts or moves
@@ -361,10 +369,13 @@ the same result on the ten runs before and after (the deleted code is off), and 
 <li><strong>H2 Tests.</strong> The <code>pnr-full</code> tag stays (owner, 2026-12-01: fine for now, it can be changed later).
 Each kept router feature gets a unit test.</li>
 <li><strong>H3</strong> The harness (<code>s0_run.sh</code>, <code>s0_table.py</code>, <code>s0_metrics.py</code>, <code>pnr.py</code>)
-and <code>pnr_dump.md</code> move into a repository (question 6).</li>
+and <code>pnr_dump.md</code> stay outside the repositories (owner, 2026-12-01, question 6: they are not part of the repository or
+of its tests, only of the development, which uses HighTide today to show progress).</li>
 <li><strong>H4</strong> Page and code agree again: <code>docs/placer.html</code>, this page (the places listed in conclusion 9),
 <code>todo/index.html</code>.</li>
-<li><strong>H5</strong> <code>pnrpath.md</code> is superseded by this section (question 7).</li>
+<li><strong>H5</strong> <code>pnrpath.md</code> is superseded by this section and leaves the repository (owner, 2026-12-01, question
+7: it stays outside, as a development note). It is no longer tracked; its last tracked text is in the git history
+(<code>git show ceba0851f:pnrpath.md</code>).</li>
 </ul>
 
 <h3 id="pl-i">I. Design asked by the owner: the route after the clock and the critical cells, with dynamic programming</h3>
@@ -496,7 +507,7 @@ cause); hold by group; CPU targets from G2.</p>
 <tr><td>3. <code>reset_follow_sinks</code> default</td><td>stays off; measured again in F2 after the timer fixes</td></tr>
 <tr><td>4. Synthesis A/B for the Sky130 shift</td><td>yes: A5, four runs</td></tr>
 <tr><td>5. Slow tests; cost of the density gate</td><td>the <code>pnr-full</code> tag stays for now (owner, 2026-12-01); G1</td></tr>
-<tr><td>6. <code>pnrpath.md</code> in the repository</td><td>superseded by this section (question 7)</td></tr>
+<tr><td>6. <code>pnrpath.md</code> in the repository</td><td>superseded by this section; kept outside the repository (owner, 2026-12-01)</td></tr>
 </tbody>
 </table>
 
@@ -513,9 +524,31 @@ restart in the future; for now the stop, to iterate, debug and fix faster.</stro
 <li>The 14 <code>pnr-full</code> tests: shrink them back into the backend selection, or approve the tag? <strong>Owner, 2026-12-01:
 the tag is fine; it can be changed later.</strong></li>
 <li>Hold on paths launched by a port: repair with delay cells at the ports (what OpenROAD's repair does), or report them apart from
-flop to flop and repair only those?</li>
-<li>Which repository holds the harness and <code>pnr_dump.md</code>?</li>
-<li><code>pnrpath.md</code>: remove it from the repository root (git keeps it), or keep it as history?</li>
+flop to flop and repair only those? Read in the sources on 2026-12-01 (OpenSTA <code>c821ad1a</code>, OpenROAD <code>7b26270</code>,
+ORFS <code>3f8ab4eb</code>), before the owner's answer:
+<ul>
+<li>OpenSTA: the launch of an input delay is the clock edge plus the source latency; the network latency is added only when the
+clock is not propagated (<code>Search::inputDelayClkArrival</code>; the same for the required time of an output delay,
+<code>PathEndOutputDelay::tgtClkDelay</code>). With a propagated clock a port launches at its input delay while a flop captures
+after the insertion delay: a hold violation on every short port path, and the same amount taken from setup at the outputs.
+<code>-reference_pin</code> uses the propagated arrival at that pin instead, and a virtual clock keeps its
+<code>set_clock_latency</code>: the two ways an SDC says that the outside sees the same clock delay.</li>
+<li>OpenROAD does not correct it: nothing in OpenSTA, in its clock tree synthesis or resizer, or in the ORFS scripts moves the IO
+delays by the insertion delay. It reports the violations, and <code>repair_timing</code> repairs every path group with buffers, port
+to flop included (up to 20% of the instances; <code>-path_group reg2reg</code> restricts it). Its +7.5 to +24 ps contain that
+repair.</li>
+<li>HighTide's constraint files are the template: sha3 has <code>set_input_delay 10</code> (10 ps) and NVDLA 20% of the period,
+against the real clock; no virtual clock and no reference pin.</li>
+<li>LiveHD's timer follows the same convention (a port launch gets no clock latency), so it agrees with the referee. Its SDC
+reader refuses <code>-reference_pin</code> and takes <code>set_clock_latency</code> only on a flop's clock pin, so neither SDC way
+can be read today.</li>
+</ul>
+<strong>Owner, 2026-12-01: repair the violations with buffers as OpenROAD does, port paths included, unless the SDC states the
+input's delay so that nothing needs a fix.</strong></li>
+<li>Which repository holds the harness and <code>pnr_dump.md</code>? <strong>Owner, 2026-12-01: none. They are not part of the
+repository or of its tests, only of the development, which uses HighTide today to evaluate and show progress.</strong></li>
+<li><code>pnrpath.md</code>: remove it from the repository root (git keeps it), or keep it as history? <strong>Owner, 2026-12-01:
+neither; it stays outside the repository.</strong></li>
 <li>Who runs A: the session on the host with the run directories; may the review session read them?</li>
 <li>Fold into the plan the five changes proposed from the NVDLA references, the check of the gate on OpenROAD's placements and the
 two runs of the gate's rounds? <strong>Owner, 2026-12-01: yes.</strong></li>
