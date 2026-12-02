@@ -1393,7 +1393,7 @@ livehd::placement::Options placement_options(const Options& opts) {
                     "degree 2..1000, accuracy 1..10, and an rsmt/auto/probe stage required"};
   }
   out.routability_charge_compensation = truthy(synth_set(opts, "place.routability_charge_compensation", "true"));
-  out.routability_fixed_charge_level  = truthy(synth_set(opts, "place.routability_fixed_charge_level", "false"));
+  out.routability_fixed_charge_level  = truthy(synth_set(opts, "place.routability_fixed_charge_level", "true"));
   out.runaway_plateau_samples         = std::stoi(synth_set(opts, "place.runaway_plateau_samples", "0"));
   out.routability_macro_weight        = number("place.routability_macro_weight", "1");
   out.routability_macro_range         = number("place.routability_macro_range", "2");

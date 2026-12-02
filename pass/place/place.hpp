@@ -694,7 +694,7 @@ struct Options {
   double                     route_layer_adjustment = .25;
   bool                       tile_spread        = true;  // share routing-tile whitespace after cell legalization (tile_spread.hpp)
   bool                       routability_charge_compensation = true;
-  bool                       routability_fixed_charge_level  = false;  // fixed bodies at >= the free core's charge level
+  bool                       routability_fixed_charge_level  = true;   // fixed bodies at >= the free core's charge level
   int                        runaway_plateau_samples         = 0;      // GP plateau stop (dp::Options); 0 off
   double                     routability_macro_weight = 1, routability_macro_range = 2;  // direct channel pressure; range in bins
   double                     macro_overlap_weight = 50, macro_jitter = .01;

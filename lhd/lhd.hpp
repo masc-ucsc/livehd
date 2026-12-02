@@ -2204,7 +2204,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::boolean,
      "rebalance charges with RUDY inflation; false reproduces the earlier R4 charge model"},
     {"place.routability_fixed_charge_level",
-     "false",
+     "true",
      Synth_set_option::Kind::boolean,
      "with charge compensation, fixed macros keep at least the free core's charge level so they do not pull cells in"},
     {"place.runaway_plateau_samples",
