@@ -161,6 +161,13 @@ synthesized retry-stage pipe proves against the fflop.v pipe). Left: grouping th
 stage instance (only names <code>&lt;inst&gt;.q</code> etc. survive) back into a fluid flop. Scope (owner answer (a)): only stages with fflop.v's behaviour; one-entry buffers with a combinational ready
 (Chisel <code>Queue(1, pipe=true)</code>, <code>ElasticReg</code>) are not fluid flops.</li>
 </ul>
+<p><strong>Measured 2026-12-01 (lhd d1425ee16).</strong> mixed_soc, 36k cycles, same harts: pre-fluid tree c0cc1d0
+6.30-6.42 s, lhdsuite HEAD 5.24-5.37 s (-17%, same checksum). BOOM alone (100k cycles) does not get faster: sim.run
+600-640 ms with <code>sim.tune.region=auto</code>, 612-618 ms with <code>off</code>, 599-603 ms with
+<code>sim.tune.profile=on</code>. The kernel profile (<code>eval_kernels.txt</code>) explains it: six kernels run on every
+cycle and take about 94% of the time (157, 117, 81, 75, 56 and 42 ms of 587 ms), while the token-gated kernels are already
+skipped (0 to about 9,800 evaluations of 100k) and are tiny. A busy out-of-order core has nothing idle to skip; the
+lever for it is general LLVM-sim code quality, not fluid gating.</p>
 <h3>Documented, not implemented yet</h3>
 <p>Each is a row of docs <code>15-tbd.md</code> and a TBD mark where it is described.</p>
 <ul>
