@@ -166,8 +166,10 @@ stage instance (only names <code>&lt;inst&gt;.q</code> etc. survive) back into a
 600-640 ms with <code>sim.tune.region=auto</code>, 612-618 ms with <code>off</code>, 599-603 ms with
 <code>sim.tune.profile=on</code>. The kernel profile (<code>eval_kernels.txt</code>) explains it: six kernels run on every
 cycle and take about 94% of the time (157, 117, 81, 75, 56 and 42 ms of 587 ms), while the token-gated kernels are already
-skipped (0 to about 9,800 evaluations of 100k) and are tiny. A busy out-of-order core has nothing idle to skip; the
-lever for it is general LLVM-sim code quality, not fluid gating.</p>
+skipped (0 to about 9,800 evaluations of 100k) and are tiny. A busy out-of-order core has little idle to skip. The one
+idle block was the FP pipeline (56 ms, every cycle): lhdsuite 627fe1e clocks it only from the first FP input on (exact: the
+pipeline is empty until then), BOOM sim.run 600-610 -&gt; 561-576 ms with the same checksum; mixed_soc is within noise. The
+rest is general LLVM-sim code quality, not fluid gating.</p>
 <h3>Documented, not implemented yet</h3>
 <p>Each is a row of docs <code>15-tbd.md</code> and a TBD mark where it is described.</p>
 <ul>
