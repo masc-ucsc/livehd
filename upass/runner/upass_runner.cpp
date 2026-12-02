@@ -5872,7 +5872,7 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
   // `<prefix>.<field>` — a comptime field as a const, a runtime field as a ref to
   // its tuple_slot_ref wire. All-or-nothing: binds nothing and returns false
   // unless EVERY field maps onto an unset leaf param. Flat (one-level) tuples only.
-  auto expand_tuple_actual = [&](std::string_view tup, std::string_view prefix) -> bool {
+  auto expand_tuple_actual_raw = [&](std::string_view tup, std::string_view prefix) -> bool {
     // A typed local keeps its values in the declared leaf storage, even
     // for a forward wire whose driver appears later in the containing module.
     const std::string root = detuple_split_name(tup);
@@ -5972,6 +5972,63 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
     }
     if (out_tuple_expanded != nullptr) {
       *out_tuple_expanded = true;  // a Sub-bound callee must re-emit dotted NAMED actuals
+    }
+    return true;
+  };
+  // A call bound to one name is its value (owner ruling 2026-12-02): when the
+  // handle's outputs are the leaves of one tuple output E, the actual `p` is
+  // that tuple, so it expands as `p.E` (the instance spelling).
+  auto expand_tuple_actual = [&](std::string_view tup, std::string_view prefix) -> bool {
+    if (expand_tuple_actual_raw(tup, prefix)) {
+      return true;
+    }
+    const auto on = symbol_table_.sub_output_names.find(std::string(tup));
+    if (on == symbol_table_.sub_output_names.end()) {
+      return false;
+    }
+    std::string wrapper;
+    for (const auto& o : on->second) {
+      const auto dot = o.find('.');
+      if (dot == std::string::npos) {
+        continue;  // an unwrapped leaf alias (`v` beside `r.v`)
+      }
+      const auto top = o.substr(0, dot);
+      if (!wrapper.empty() && wrapper != top) {
+        return false;  // several tuple outputs: the instance has no one value
+      }
+      wrapper = top;
+    }
+    if (wrapper.empty()) {
+      return false;
+    }
+    // Bind each parameter leaf to the instance output leaf it names.
+    const auto                                      pre = std::string(prefix) + ".";
+    std::vector<std::pair<std::size_t, std::string>> binds;
+    for (std::size_t i = 0; i < nbind; ++i) {
+      const auto pn = std::string(canonical_port_name(io.inputs[i].name));
+      if (!pn.starts_with(pre)) {
+        continue;
+      }
+      const auto leaf = wrapper + "." + pn.substr(pre.size());
+      if (param_set[i] || std::ranges::find(on->second, leaf) == on->second.end()) {
+        return false;
+      }
+      binds.emplace_back(i, leaf);
+    }
+    if (binds.empty()) {
+      return false;
+    }
+    // Read each leaf into a temp (`%t = p.r.v`), as a field read of the instance does.
+    static uint64_t value_bind_seq = 0;
+    const auto      seq            = value_bind_seq++;
+    for (const auto& [i, leaf] : binds) {
+      const auto tmp = std::format("%{}__vbind{}_{}", tup, seq, i);
+      emit_inline_tuple_pick(tmp, std::string(tup), leaf);
+      param_val[i] = Lnast_node::create_ref(tmp);
+      param_set[i] = true;
+    }
+    if (out_tuple_expanded != nullptr) {
+      *out_tuple_expanded = true;
     }
     return true;
   };
@@ -6145,7 +6202,22 @@ bool uPass_runner::bind_call_actuals(const Lnast_tree_io& io, const std::vector<
       return false;
     }
     const auto want_top = tops_of(want);
-    const auto have_top = full ? tops_of(have) : have;
+    auto       have_top = full ? tops_of(have) : have;
+    // A call bound to one name whose lone tuple output wraps the parameter's
+    // fields (`p` has `r` beside `r`'s own `v`, `flags`): the value is that
+    // tuple (owner ruling 2026-12-02), so the wrapper name is not a field of it.
+    if (!same_set(want_top, have_top) && have_top.size() == want_top.size() + 1
+        && std::ranges::all_of(want_top, [&](const auto& w) { return std::ranges::find(have_top, w) != have_top.end(); })) {
+      const auto extra = *std::ranges::find_if(have_top, [&](const auto& h) { return std::ranges::find(want_top, h) == want_top.end(); });
+      if (const auto on = symbol_table_.sub_output_names.find(src); on != symbol_table_.sub_output_names.end()
+          && std::ranges::all_of(want_top, [&](const auto& w) {
+               return std::ranges::any_of(on->second, [&](const std::string& o) {
+                 return o == extra + "." + w || o.starts_with(extra + "." + w + ".");
+               });
+             })) {
+        std::erase(have_top, extra);
+      }
+    }
     if (!same_set(want_top, have_top)) {
       // A value that is not a typed tuple and whose first field is none of
       // the parameter's: likely a call bound to one name (the instance).
@@ -6631,8 +6703,11 @@ void uPass_runner::stash_sub_instance_port_facts(std::string_view handle, const 
   // that tuple (06-functions "Binding return values", no `t.r` level), so a
   // kept instance answers `t.a` for its output `r.a` as well. The prefix of
   // that lone tuple output, when every (unquoted) output leaf shares it.
+  // Owner ruling 2026-12-02: a call bound to one name is its VALUE for every
+  // callee kind (`const p = m(a)`, `fluid p = f(a)`), not only a comb: the
+  // instance spelling `t.r.a` keeps working beside `t.a`.
   std::string unwrap;
-  if (callee->get_lambda_kind() == "comb") {
+  {
     for (const auto& oe : outs) {
       const auto dot = oe.name.find('.');
       if (dot == std::string::npos || dot == 0 || oe.name.front() == '`'
