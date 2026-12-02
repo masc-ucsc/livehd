@@ -65,6 +65,7 @@
 #include <algorithm>
 #include <optional>
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <format>
 #include <map>
@@ -206,8 +207,9 @@ public:
   // Owner ruling 2026-12-02: `fluid p = f(…)` assigns f's value, as `const`
   // does, and makes sure `p` is the output of a fluid flop: a fluid f already
   // ends in one, a comb f gets one stage, exactly `fluid stage[1] p = f(…)`.
-  // The file's top-level comb lambdas, by name (a callee this file does not
-  // define is resolved by tolg, which rejects a comb it could not convert).
+  // The file's top-level comb lambdas, by name. A callee bound to an import is a
+  // comb when the imported unit defines it as one (Prp2lnast::is_imported_comb);
+  // tolg rejects any other non-fluid callee (fluid-bind-not-fluid).
   void index_comb_names(Ast* root, absl::flat_hash_set<std::string>& out) const {
     std::vector<std::pair<Ast*, bool>> scan{{root, false}};  // (node, inside a lambda)
     while (!scan.empty()) {
@@ -227,10 +229,18 @@ public:
     }
   }
 
+  // `lib.inc`: identifiers joined by dots, nothing else (no call, index or slice).
+  [[nodiscard]] static bool dotted_name(std::string_view s) {
+    if (s.find('.') == std::string_view::npos || s.front() == '.' || s.back() == '.') {
+      return false;
+    }
+    return std::ranges::all_of(s, [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_' || c == '.'; });
+  }
+
   // Rewrite each `fluid p = f(…)` whose callee is one of `combs` into
   // `fluid stage[1] p = f(…)`, in place, before any fluid body or mod is lowered.
   void comb_binds_to_stage(Ast* n, const absl::flat_hash_set<std::string>& combs) {
-    if (n == nullptr || combs.empty()) {
+    if (n == nullptr) {
       return;
     }
     for (auto& k : n->kids) {
@@ -239,7 +249,19 @@ public:
         const Ast* lv = kid(k, F::f_lvalue);
         const Ast* rv = kid(k, F::f_rvalue);
         const Ast* fn = rv != nullptr && rv->kind == K::function_call_expression ? kid(rv, F::f_function) : nullptr;
-        if (st == nullptr && lv != nullptr && fn != nullptr && fn->kind == K::identifier && combs.contains(name_of(fn))) {
+        const bool local_comb = fn != nullptr && fn->kind == K::identifier && combs.contains(name_of(fn));
+        const bool imported_comb
+            = fn != nullptr && !local_comb
+              && ((fn->kind == K::identifier && p_.is_imported_comb(name_of(fn)))
+                  || (fn->kind != K::identifier && dotted_name(raw(fn)) && p_.is_imported_comb(raw(fn))));
+        if (st == nullptr && lv != nullptr && (local_comb || imported_comb)) {
+          if (imported_comb) {
+            // The conversion depends on the exporter: join it to the streamed
+            // lambda's cache fingerprint, so the importer's cached tree changes
+            // when the imported f becomes (or stops being) a comb.
+            p_.construct_expansions_ += std::format("fluid-comb-stage:{}", raw(fn));
+            p_.construct_expansions_.push_back('\0');
+          }
           if (Ast* s = p_.parse_synth(std::format("fluid stage[1] {} = {}", raw(lv), raw(rv)), k, /*as_statement=*/true);
               s != nullptr) {
             s->field  = k->field;

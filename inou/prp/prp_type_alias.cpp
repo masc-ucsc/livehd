@@ -226,6 +226,32 @@ Unit_templates scan_unit(std::string_view path, std::string_view source) {
   return out;
 }
 
+std::set<std::string> scan_unit_combs(std::string_view path, std::string_view source) {
+  std::set<std::string> out;
+  try {
+    prpparse::Source_buffer buf{std::string(path), std::string(source)};
+    prpparse::Parser        parser(buf);
+    Ast*                    root = parser.parse_ast();
+    if (root == nullptr) {
+      return out;
+    }
+    const std::string_view src = buf.view();
+    for (const Ast* st : root->kids) {
+      if (st->kind != Kind::lambda) {
+        continue;
+      }
+      const Ast* ft = kid_with_field(st, Field::f_func_type);
+      const Ast* nm = kid_with_field(st, Field::f_name);
+      if (ft != nullptr && nm != nullptr && text_of(src, ft).starts_with("comb")) {
+        out.emplace(text_of(src, nm));
+      }
+    }
+  } catch (...) {
+    return {};
+  }
+  return out;
+}
+
 Expansion expand(const Template& t, const std::vector<Arg>& args, std::string_view qualifier, const std::set<std::string>& unit_names) {
   Expansion r;
   const auto fail = [&](std::string code, std::string msg, std::string hint) {

@@ -1190,6 +1190,11 @@ protected:
   };
   [[nodiscard]] std::optional<Template_ref> find_type_template(std::string_view name_text) const;
   [[nodiscard]] std::optional<std::string>  import_raw_of(std::string_view binding) const;
+  // 3f-fluid (owner ruling 2026-12-02): whether `name_text` (`inc` bound by
+  // `const inc = import("lib.inc")`, or `lib.inc` with `const lib = import("lib")`)
+  // names a top-level `comb` of the imported unit, read from its source.
+  [[nodiscard]] bool                        is_imported_comb(std::string_view name_text) const;
+  mutable std::map<std::string, std::set<std::string>> unit_combs_cache_;  // by resolved source path
 
   // Functions (comb/mod/pipe) declared with a `ref` parameter (e.g. `ref self`).
   // Such a call mutates the caller, so using its RESULT in a right-hand-side

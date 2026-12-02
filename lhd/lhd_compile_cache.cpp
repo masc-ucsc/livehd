@@ -505,6 +505,7 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
   livehd::prp_import::Resolver resolver;
   std::vector<Source_unit> out;
   std::set<std::string> had_templates;  // units whose PRIOR snapshot declared type templates
+  std::set<std::string> had_combs;      // units whose PRIOR snapshot declared a comb (3f-fluid importer conversion)
   while (!pending.empty()) {
     std::map<std::string, std::string> next;
     for (const auto& path : pending) {
@@ -530,8 +531,14 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
             // no longer look templated, yet importers expanded the old text.
             std::error_code old_ec;
             const auto  old_snapshot = scope + "/pyrope/" + old->second.snapshot_file;
-            if (fs::is_regular_file(old_snapshot, old_ec) && !old_ec && prp_type_alias::might_have_templates(slurp(old_snapshot))) {
-              had_templates.insert(unit.name);
+            if (fs::is_regular_file(old_snapshot, old_ec) && !old_ec) {
+              const auto old_bytes = slurp(old_snapshot);
+              if (prp_type_alias::might_have_templates(old_bytes)) {
+                had_templates.insert(unit.name);
+              }
+              if (old_bytes.find("comb") != std::string::npos) {
+                had_combs.insert(unit.name);
+              }
             }
           }
         }
@@ -626,6 +633,31 @@ std::vector<Source_unit> capture_closure(const std::vector<std::string>& seeds, 
         }
         if (dirty.insert(importer).second) {
           work.push_back(importer);
+        }
+      }
+    }
+  }
+  // `fluid p = f(…)` with an imported comb f becomes `fluid stage[1] p = f(…)` in
+  // the IMPORTER, from the exporter's source (Prp2lnast::is_imported_comb): an
+  // importer that uses `fluid` is stale when an exporter that declares (or
+  // declared) a comb changed, since f may have become or stopped being a comb.
+  {
+    std::map<std::string, Source_unit*> by_name;
+    for (auto& unit : out) {
+      by_name.emplace(unit.name, &unit);
+    }
+    for (const auto& unit : out) {
+      if (unit.exact_snapshot_match
+          || (!had_combs.contains(unit.name) && unit.bytes.find("comb") == std::string::npos)) {
+        continue;
+      }
+      const auto it = importers.find(unit.name);
+      if (it == importers.end()) {
+        continue;
+      }
+      for (const auto& importer : it->second) {
+        if (const auto u = by_name.find(importer); u != by_name.end() && u->second->bytes.find("fluid") != std::string::npos) {
+          u->second->exact_snapshot_match = false;
         }
       }
     }

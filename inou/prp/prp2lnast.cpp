@@ -9006,6 +9006,51 @@ std::optional<Prp2lnast::Template_ref> Prp2lnast::find_type_template(std::string
   return r;
 }
 
+bool Prp2lnast::is_imported_comb(std::string_view name_text) const {
+  const auto dot     = name_text.rfind('.');
+  const auto prefix  = dot == std::string_view::npos ? std::string_view{} : name_text.substr(0, dot);
+  const auto last    = dot == std::string_view::npos ? name_text : name_text.substr(dot + 1);
+  const auto binding = prefix.empty() ? last : prefix;
+  const auto raw     = import_raw_of(binding);
+  if (!raw || raw->starts_with("lg:") || raw->starts_with("ln:")) {
+    return false;
+  }
+  auto resolved = import_path_cache_.find(*raw);
+  if (resolved == import_path_cache_.end()) {
+    Resolved_import             found;
+    livehd::prp_import::Resolver resolver;
+    for (const auto& candidate : livehd::prp_import::candidates(*raw)) {
+      found.path = resolver.find(livehd::prp_import::dir_of(src_filename), candidate);
+      if (!found.path.empty()) {
+        found.candidate_size = candidate.size();
+        break;
+      }
+    }
+    if (found.path.empty()) {
+      return false;
+    }
+    resolved = import_path_cache_.emplace(*raw, std::move(found)).first;
+  }
+  const std::string& path = resolved->second.path;
+  if (path.empty()) {
+    return false;
+  }
+  std::string entry(last);
+  if (prefix.empty()) {
+    if (resolved->second.candidate_size >= raw->size()) {
+      return false;  // a whole-unit binding called as a lambda
+    }
+    entry = raw->substr(resolved->second.candidate_size + 1);  // `import("unit.entry")`
+  }
+  auto it = unit_combs_cache_.find(path);
+  if (it == unit_combs_cache_.end()) {
+    std::ifstream     ifs(path, std::ios::binary);
+    std::stringstream ss;
+    ss << ifs.rdbuf();
+    it = unit_combs_cache_.emplace(path, prp_type_alias::scan_unit_combs(path, ss.str())).first;
+  }  return it->second.contains(entry);
+}
+
 // Parse the expanded text as a type in a synthetic segment and return a fresh
 // copy of it (the same text is parsed once; every application gets its own
 // nodes, since the lowering links them to their parents).
