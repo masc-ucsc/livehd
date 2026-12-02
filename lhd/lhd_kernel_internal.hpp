@@ -370,6 +370,38 @@ inline constexpr std::string_view kRetiredRouteOptions[] = {
     "route.panel_cost",
     "route.panel_min_gcells",
     "route.panel_slack",
+    "route.recover_shift_first",
+    "route.short_route_anyway",  // B5, 2026-12-02: one flag, synth.place.legroute.continue_on_failure
+};
+// Placement-side experiments that failed their keep test and were removed with their code (todo/livehd/3p-pnrflow.html,
+// Retired and H1, 2026-12-02): --set refuses each synth.<name> with retired_set_hint.
+inline constexpr std::string_view kRetiredPlaceOptions[] = {
+    "timing.step_slew",
+    "place.repair_electrical.split_fanout",
+    "place.hard_pin_pad",
+    "place.hard_pin_pad.near",
+    "place.hard_pin_pad.near_sites",
+    "place.legroute.quadrant_guard",
+    "place.legroute.plan.spill",
+    "place.legroute.plan.spill_crit",
+    "place.legroute.layered",
+    "place.legroute.layered_low_hops",
+    "place.legroute.layered_via_pitches",
+    "place.legroute.layered_escape_share",
+    "place.legroute.panel",
+    "place.legroute.panel_low_hops",
+    "place.legroute.panel_raw",
+    "place.legroute.panel_inclusive",
+    "place.legroute.cell_metal_charge",
+    "place.legroute.sync_route_stack",
+    "place.legroute.plan.gate_jumps",
+    "place.legroute.plan.gate_mode",
+    "place.legroute.plan.gate_alpha",
+    "place.legroute.plan.gate_max_ratio",
+    "place.legroute.plan.gate_cut_stop",
+    "place.legroute.plan.gate_recover",
+    "place.io.bus_order",
+    "place.legroute.stop_short",  // B5, 2026-12-02: the stop is the default; synth.place.legroute.continue_on_failure
 };
 inline std::string_view retired_set_hint(std::string_view method, std::string_view flag) {
   if ((method == "pass.abc" && flag == "threads") || (method == "synth" && flag == "place.threads")) {
@@ -441,8 +473,17 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
           || flag.starts_with("place.legalize.warpspace"))) {
     return "warpspace (density warp of FP centroids, macro pulls and terminal cell targets) was removed; drop the setting";
   }
+  if (method == "synth" && (flag == "place.legroute.stop_short" || flag == "route.short_route_anyway")) {
+    return "the flow now stops by default when the global router fails (todo/livehd/3p-pnrflow.html B5: overflow, "
+           "unconnected nets or a gcell over a real capacity, not only a plan short of tracks); "
+           "--set synth.place.legroute.continue_on_failure=true routes it anyway (debugging, not the default)";
+  }
   if (method == "synth" && std::ranges::find(kRetiredRouteOptions, flag) != std::end(kRetiredRouteOptions)) {
     return "this router experiment failed its keep test and was removed (todo/livehd/3p-pnrflow.html, Retired); drop "
+           "the setting";
+  }
+  if (method == "synth" && std::ranges::find(kRetiredPlaceOptions, flag) != std::end(kRetiredPlaceOptions)) {
+    return "this placement experiment failed its keep test and was removed (todo/livehd/3p-pnrflow.html, Retired); drop "
            "the setting";
   }
   if (method == "synth" && flag == "place.mesh_variants") {

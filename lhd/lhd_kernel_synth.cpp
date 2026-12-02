@@ -830,23 +830,8 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.legroute                             = truthy(synth_set(opts, "place.legroute", "true"));
   out.legroute_options.capacity_share      = auto_number("place.legroute.capacity_share");  // -1: the placer derives it
   out.legroute_options.route_escape        = truthy(synth_set(opts, "place.legroute.route_escape", "true"));
-  out.legroute_options.sync_route_stack    = truthy(synth_set(opts, "place.legroute.sync_route_stack", "false"));
   out.legroute_options.global_margin       = integer("place.legroute.global_margin", "8");
   out.legroute_options.pin_charge          = std::max(0.0, number("place.legroute.pin_charge", "1"));
-  out.legroute_options.cell_metal_charge   = std::max(0.0, number("place.legroute.cell_metal_charge", "0"));
-  // per-layer global route and the clump guard (3p-pnrflow 2.1): opt-in; the layered stack keeps Sky130 met5 only
-  // where the detailed router uses it (route.upper_wide_pads)
-  out.legroute_options.layered             = truthy(synth_set(opts, "place.legroute.layered", "false"));
-  out.legroute_options.layered_low_hops    = std::max(1u, static_cast<unsigned>(integer("place.legroute.layered_low_hops", "2")));
-  out.legroute_options.layered_via_pitches = std::max(0.0, number("place.legroute.layered_via_pitches", "1.5"));
-  out.legroute_options.layered_escape_share = std::clamp(number("place.legroute.layered_escape_share", "0"), 0.0, 1.0);
-  out.legroute_options.quadrant_guard      = truthy(synth_set(opts, "place.legroute.quadrant_guard", "false"));
-  // panel track assignment into the route guide's hints (3p-pnrflow stage 2): opt-in, no effect on placement
-  out.legroute_options.panel_assign         = truthy(synth_set(opts, "place.legroute.panel", "false"));
-  out.legroute_options.panel_low_hops       = std::max(1u, static_cast<unsigned>(integer("place.legroute.panel_low_hops", "2")));
-  out.legroute_options.panel_raw            = truthy(synth_set(opts, "place.legroute.panel_raw", "false"));
-  out.legroute_options.panel_inclusive      = truthy(synth_set(opts, "place.legroute.panel_inclusive", "false"));
-  out.legroute_options.keep_unfit_top      = out.legroute_options.layered && truthy(synth_set(opts, "route.upper_wide_pads", "true"));
   out.legroute_options.cell_density_limit  = std::max(0.0, number("place.legroute.cell_density_limit", "0.9"));
   if (const auto soft = synth_set(opts, "place.legroute.local_soft", "false"); soft == "keep_hard_pins") {
     out.legroute_options.local_soft = out.legroute_options.local_soft_keep_hard = true;
@@ -866,17 +851,6 @@ livehd::placement::Options placement_options(const Options& opts) {
   } else {
     out.legroute_options.hard_pin_limit = std::max(0.0, number("place.legroute.hard_pin_limit", "11"));
   }
-  {
-    // room for hard-pin cells (todo/livehd/3p-pnrflow.html, 0.5): opt-in
-    const auto pad = integer("place.hard_pin_pad", "0"), near_sites = integer("place.hard_pin_pad.near_sites", "1");
-    const auto near = number("place.hard_pin_pad.near", "0");
-    if (pad < 0 || pad > 8 || near_sites < 0 || near_sites > 8 || !std::isfinite(near) || near < 0) {
-      throw Lhd_error{"usage", "synth.place.hard_pin_pad and .near_sites expect 0..8 sites, .near a fraction >= 0", ""};
-    }
-    out.legroute_options.hard_cell_pad           = static_cast<unsigned>(pad);
-    out.legroute_options.hard_pin_pad_near       = near;
-    out.legroute_options.hard_pin_pad_near_sites = static_cast<unsigned>(near_sites);
-  }
   if (const auto share = synth_set(opts, "place.legroute.maze_gate_share", "off"); share != "off") {
     out.legroute_options.maze_gate_share = std::max(0.0, number("place.legroute.maze_gate_share", "off"));
   }
@@ -885,6 +859,19 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.legroute_options.global_rounds       = static_cast<unsigned>(integer("place.legroute.global_rounds", "16"));
   out.legroute_options.global_pattern      = truthy(synth_set(opts, "place.legroute.global_pattern", "true"));
   out.legroute_options.global_astar_weight = number("place.legroute.global_astar_weight", "1");
+  out.legroute_options.global_rip_window   = static_cast<unsigned>(std::min(2, integer("place.legroute.global_rip_window", "0")));
+  if (const auto model = synth_set(opts, "place.legroute.capacity_model", "legacy"); model == "real") {
+    out.legroute_options.pg_partial_tracks  = true;
+    out.legroute_options.share_from_profile = out.legroute_options.capacity_share <= 0;  // an explicit share wins
+  } else if (model != "legacy") {
+    throw Lhd_error{"usage", "place.legroute.capacity_model must be legacy or real", ""};
+  }
+  if (const auto v = synth_set(opts, "place.legroute.real_share", "auto"); v != "auto") {
+    out.legroute_options.real_share = number("place.legroute.real_share", "auto");
+    if (!(out.legroute_options.real_share > 0 && out.legroute_options.real_share <= 1)) {
+      throw Lhd_error{"usage", "place.legroute.real_share must be auto or in (0, 1]", ""};
+    }
+  }
   if (out.legroute) {
     out.placement_session = std::make_shared<livehd::placement::Placement_session>();
   }
@@ -914,34 +901,14 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.legroute_plan.tile_budget_parts   = std::max(1u, static_cast<unsigned>(integer("place.legroute.plan.tile_budget_parts", "18")));
   out.legroute_plan.tile_rounds         = static_cast<unsigned>(integer("place.legroute.plan.tile_rounds", "30"));
   out.legroute_plan.accept_hpwl         = number("place.legroute.plan.accept_hpwl", "0");
-  out.legroute_plan.tile_cell_max       = number("place.legroute.plan.tile_cell_max", "0");
+  out.legroute_plan.tile_cell_max       = number("place.legroute.plan.tile_cell_max", "16");
   out.legroute_plan.local_rounds        = static_cast<unsigned>(integer("place.legroute.plan.local_rounds", "0"));
   out.legroute_plan.accept_hpwl_fits    = truthy(synth_set(opts, "place.legroute.plan.accept_hpwl_fits", "false"));
+  out.legroute_plan.local_select        = truthy(synth_set(opts, "place.legroute.plan.local_select", "false"));
   if (!std::isfinite(out.legroute_plan.accept_hpwl) || out.legroute_plan.accept_hpwl < 0
       || (out.legroute_plan.accept_hpwl > 0 && out.legroute_plan.accept_hpwl < 1) || !std::isfinite(out.legroute_plan.tile_cell_max)
       || out.legroute_plan.tile_cell_max < 0 || (out.legroute_plan.tile_cell_max > 0 && out.legroute_plan.tile_cell_max < 1)) {
     throw Lhd_error{"usage", "legroute.plan.accept_hpwl and tile_cell_max expect 0 (off) or a ratio >= 1", ""};
-  }
-  out.legroute_plan.gate_jumps          = static_cast<unsigned>(integer("place.legroute.plan.gate_jumps", "0"));
-  out.legroute_plan.gate_mode           = synth_set(opts, "place.legroute.plan.gate_mode", "bracket");
-  out.legroute_plan.gate_alpha          = number("place.legroute.plan.gate_alpha", "2");
-  out.legroute_plan.gate_max_ratio      = number("place.legroute.plan.gate_max_ratio", "3");
-  out.legroute_plan.gate_cut_stop       = synth_set(opts, "place.legroute.plan.gate_cut_stop", "stall");
-  out.legroute_plan.spill               = truthy(synth_set(opts, "place.legroute.plan.spill", "false"));
-  out.legroute_plan.spill_crit          = number("place.legroute.plan.spill_crit", "0.5");
-  if (out.legroute_plan.gate_cut_stop != "stall" && out.legroute_plan.gate_cut_stop != "at_once"
-      && out.legroute_plan.gate_cut_stop != "off") {
-    throw Lhd_error{"usage", "legroute.plan.gate_cut_stop must be stall, at_once or off", ""};
-  }
-  out.legroute_plan.gate_recover = synth_set(opts, "place.legroute.plan.gate_recover", "off");
-  if (out.legroute_plan.gate_recover != "off" && out.legroute_plan.gate_recover != "full"
-      && out.legroute_plan.gate_recover != "density" && out.legroute_plan.gate_recover != "auto") {
-    throw Lhd_error{"usage", "legroute.plan.gate_recover must be off, full, density or auto", ""};
-  }
-  if ((out.legroute_plan.gate_mode != "bracket" && out.legroute_plan.gate_mode != "remap")
-      || !std::isfinite(out.legroute_plan.gate_alpha) || out.legroute_plan.gate_alpha <= 0
-      || !std::isfinite(out.legroute_plan.gate_max_ratio) || out.legroute_plan.gate_max_ratio < 1) {
-    throw Lhd_error{"usage", "legroute.plan.gate_mode must be bracket or remap, gate_alpha > 0 and gate_max_ratio >= 1", ""};
   }
   if (synth_set(opts, "place.legroute.plan.max_degradation_ps", "off") == "off") {
     out.legroute_plan.max_degradation_ps = -1;
@@ -1036,7 +1003,7 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.allow_increase_area = truthy(synth_set(opts, "place.allow_increase_area", "true"));
   out.area_restarts       = integer("place.area_restarts", "12");
   out.legroute_area_restarts = integer("place.legroute.area_restarts", "1");
-  out.legroute_stop_short    = truthy(synth_set(opts, "place.legroute.stop_short", "false"));
+  out.legroute_continue_on_failure = truthy(synth_set(opts, "place.legroute.continue_on_failure", "false"));
   out.legroute_short_demand  = number("place.legroute.short_demand", "0.85");
   out.legroute_short_edges   = number("place.legroute.short_edges", "0.05");
   if (!(out.legroute_short_demand > 0) || !(out.legroute_short_edges > 0) || !std::isfinite(out.legroute_short_demand)
@@ -1554,8 +1521,7 @@ livehd::placement::Options placement_options(const Options& opts) {
     throw Lhd_error{"usage", "place.chunk.shape_rank must be nonnegative", ""};
   }
   out.io_spread = truthy(synth_set(opts, "place.io.spread", "false"));
-  out.io_macro_detour = truthy(synth_set(opts, "place.io.macro_detour", "true"));
-  out.io_bus_order    = truthy(synth_set(opts, "place.io.bus_order", "false"));
+  out.io_macro_detour   = truthy(synth_set(opts, "place.io.macro_detour", "true"));
   out.chunk_area_weight = std::stod(synth_set(opts, "place.chunk.area_weight", "0"));
   if (!(out.chunk_area_weight >= 0 && out.chunk_area_weight <= 1)) {
     throw Lhd_error{"usage", "place.chunk.area_weight must be between 0 and 1", ""};
@@ -1627,11 +1593,6 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.repair_electrical_any_wns = truthy(synth_set(opts, "place.repair_electrical.any_wns", "true"));
   out.repair_electrical_sizing  = truthy(synth_set(opts, "place.repair_electrical.sizing", "true"));
   {
-    const auto split = integer("place.repair_electrical.split_fanout", "0");
-    if (split < 0 || split == 1) {
-      throw Lhd_error{"usage", "synth.place.repair_electrical.split_fanout expects 0 (off) or a sink count of at least 2", ""};
-    }
-    out.repair_split_fanout = static_cast<unsigned>(split);
     const auto limit        = integer("place.repair_electrical.fanout_limit", "200");
     const auto cluster      = integer("place.repair_electrical.fanout_limit.cluster", "32");
     if (limit < 0 || cluster < 2) {
@@ -2628,6 +2589,16 @@ bool density_failure(const std::exception& e, const livehd::placement::Options& 
          && (dynamic_cast<const livehd::placement::Macro_placement_no_space*>(&e)
              || std::string_view(e.what()).find("legalization failed") != std::string_view::npos
              || std::string_view(e.what()).find("does not fit core") != std::string_view::npos);
+}
+// The cause of a density_failure for its log line: a node larger than the core is not a dense core, but the legroute
+// widening holds every cell within half the core width (and plan.tile_cell_max caps its ratio), so it is the node's
+// own size (a macro with its halo, a cell wider than a small core) and the larger core is the remedy.
+std::string density_cause(const std::exception& e) {
+  if (std::string_view(e.what()).find("does not fit core") != std::string_view::npos) {
+    return " (a movable node, at its own size, is wider or taller than the core; legroute widening stays within half the "
+           "core width)";
+  }
+  return {};
 }
 void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd::placement::Placement_session>& placement_session,
                         bool placement_area_resume, unsigned legroute_area_restarts_used) {
@@ -4392,6 +4363,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   int64_t                             tie_count = -1, tie_far_count = -1;  // tie cells, and those far from their load
   const std::string                   place_qor_path = root + "/place/qor.json";
   const fs::path                      route_dir = run_route ? fs::path(root) / "route" : fs::path{};
+  std::optional<Lhd_error>            unroutable_stop;  // the global router failed (B5): raised once the outputs are written
   const std::string                   clock_sdc_path       = root + "/place/pcrs_clock.sdc";
   bool                                physical_clock_ready = false;
   fs::path                            previous_clock_report;
@@ -4688,8 +4660,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         // The same no-SDC defaults as the synthesis report: ideal clocks on the clock ports, every output loaded.
         ranker_options.default_constraints = true;
         ranker_options.propagate_clocks    = physical_clock_ready;
-        ranker_options.output_load_ff      = static_cast<float>(std::max(0.0, std::strtod(resolve_io_load(opts, liberty).c_str(), nullptr)));
-        ranker_options.engine.step_slew = truthy(synth_set(opts, "timing.step_slew", "false"));
+        ranker_options.output_load_ff
+            = static_cast<float>(std::max(0.0, std::strtod(resolve_io_load(opts, liberty).c_str(), nullptr)));
         try {
           return std::make_unique<livehd::timing::fast::Physical_ranker>(std::move(ranker_options));
         } catch (const std::invalid_argument& error) {
@@ -5302,7 +5274,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             if (place_options.area_search) {
               throw livehd::placement::Placement_area_restart(utilization, utilization + .05);
             }
-            std::fprintf(stderr, "lhd synth: %s; placement runs again at utilization %.3f\n", e.what(), utilization);
+            std::fprintf(stderr,
+                         "lhd synth: %s%s; placement runs again at utilization %.3f\n",
+                         e.what(),
+                         density_cause(e).c_str(),
+                         utilization);
             placement_input                     = prepare_input();
             retry_library                       = std::make_unique<hhds::GraphLibrary>();
             generation                          = retry_library.get();
@@ -5733,7 +5709,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               && design_repaired.timing && !design_repaired.timing->ranking_only && design_repaired.timing->wns
               && (*design_repaired.timing->wns >= 0 || place_options.repair_electrical_any_wns)
               && (design_repaired.timing->violations > 0 || design_repaired.timing->electrical_excess > 1e-6
-                  || place_options.repair_split_fanout > 0 || place_options.repair_fanout_limit > 0)
+                  || place_options.repair_fanout_limit > 0)
               && !place_options.mutation_policy().no_buffer_edits) {
             Phase_timer phase(res, "pass.place.repair_electrical");
             auto        cleanup = livehd::placement::repair_buffers(std::move(placed),
@@ -5784,7 +5760,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             // Timing and boundary refinements can exhaust row space after the
             // initial placement. Give them the same automatic growth policy.
             const double utilization = place_options.utilization * place_options.area_step;
-            std::fprintf(stderr, "lhd synth: %s; placement optimization requests utilization %.3f\n", e.what(), utilization);
+            std::fprintf(stderr,
+                         "lhd synth: %s%s; placement optimization requests utilization %.3f\n",
+                         e.what(),
+                         density_cause(e).c_str(),
+                         utilization);
             throw livehd::placement::Placement_area_restart(utilization, std::min(place_options.density, utilization + .05));
           }
           throw Lhd_error{"unsupported", std::string("placement optimization failed: ") + e.what(), "see " + phase_log};
@@ -5853,7 +5833,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           } catch (const std::exception& e) {
             if (density_failure(e, place_options)) {  // a node the inflation made larger than the core: a generated core grows
               const double utilization = place_options.utilization * place_options.area_step;
-              std::fprintf(stderr, "lhd synth: final legalization: %s; placement restarts at utilization %.3f\n", e.what(), utilization);
+              std::fprintf(stderr,
+                           "lhd synth: final legalization: %s%s; placement restarts at utilization %.3f\n",
+                           e.what(),
+                           density_cause(e).c_str(),
+                           utilization);
               throw livehd::placement::Placement_area_restart(utilization, std::min(place_options.density, utilization + .05));
             }
             throw Lhd_error{"unsupported",
@@ -6310,45 +6294,91 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         res.recipe_steps.emplace_back("pass.place.preroute");
         res.outputs.push_back(root + "/place/preroute.json");
       }
-      // A plan short of tracks (3p-pnrflow B5, synth.place.legroute.stop_short): the flow stops before the detailed
-      // route, with the plan's shortage in qor route.short and route/short_of_tracks.json, unless
-      // synth.route.short_route_anyway (auto: true while stop_short is off).
+      // The global router failed (3p-pnrflow B5, legroute_failure: after the gate's rounds and core growths the plan
+      // still has overflow, unconnected nets or a gcell over a real capacity): the flow stops before the detailed route
+      // (no pass, no retry, no recovery), with qor route.stopped = "unroutable", route/unroutable.json, and the lhd
+      // error class unroutable once the placement's outputs are written. synth.place.legroute.continue_on_failure=true
+      // routes it anyway (debugging, not the default).
       bool route_stopped_short = false;
       if (run_route) {
-        const auto anyway = synth_set(opts, "route.short_route_anyway", "auto");
-        if (anyway != "auto" && anyway != "true" && anyway != "false") {
-          throw Lhd_error{"usage", "synth.route.short_route_anyway must be auto, true or false", ""};
-        }
-        const bool          route_anyway = anyway == "auto" ? !place_options.legroute_stop_short : anyway == "true";
         rapidjson::Document q;
         q.Parse(placed.qor.c_str());
-        if (place_options.legroute_stop_short && !route_anyway && !q.HasParseError() && q.IsObject() && q.HasMember("legroute")
-            && q["legroute"].IsObject() && q["legroute"].HasMember("short") && q["legroute"]["short"].IsObject()
-            && q["legroute"]["short"].HasMember("short") && q["legroute"]["short"]["short"].IsBool()
-            && q["legroute"]["short"]["short"].GetBool()) {
-          route_stopped_short                          = true;
-          auto&                                      a = q.GetAllocator();
-          rapidjson::Value                           r(rapidjson::kObjectType);
-          rapidjson::Value                           shortage(q["legroute"]["short"], a);
-          rapidjson::StringBuffer                    short_text;
-          rapidjson::Writer<rapidjson::StringBuffer> short_writer(short_text);
-          shortage.Accept(short_writer);
-          fs::create_directories(route_dir);
-          std::ofstream(route_dir / "short_of_tracks.json") << short_text.GetString() << '\n';
-          r.AddMember("stopped", "short_of_tracks", a);
-          r.AddMember("complete", false, a);
-          r.AddMember("short", shortage, a);
-          q.AddMember("route", r, a);
-          rapidjson::StringBuffer                    buffer;
-          rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
-          q.Accept(writer);
-          placed.qor = buffer.GetString();
-          std::fprintf(
-              stderr,
-              "lhd synth: the plan is short of tracks: stopped before the detailed route (synth.place.legroute.stop_short); "
-              "see %s; synth.route.short_route_anyway=true routes it anyway\n",
-              (route_dir / "short_of_tracks.json").c_str());
-          res.outputs.push_back((route_dir / "short_of_tracks.json").string());
+        if (!q.HasParseError() && q.IsObject() && q.HasMember("legroute") && q["legroute"].IsObject()
+            && q["legroute"].HasMember("failure") && q["legroute"]["failure"].IsObject()
+            && q["legroute"]["failure"].HasMember("failed") && q["legroute"]["failure"]["failed"].IsBool()
+            && q["legroute"]["failure"]["failed"].GetBool()) {
+          const auto& failure = q["legroute"]["failure"];
+          std::string reasons, worst;
+          if (failure.HasMember("reasons") && failure["reasons"].IsArray()) {
+            for (const auto& reason : failure["reasons"].GetArray()) {
+              reasons += (reasons.empty() ? "" : ", ") + std::string(reason.IsString() ? reason.GetString() : "?");
+            }
+          }
+          if (failure.HasMember("worst_gcells") && failure["worst_gcells"].IsArray()) {
+            unsigned shown = 0;
+            for (const auto& g : failure["worst_gcells"].GetArray()) {
+              if (shown++ == 3 || !g.IsObject() || !g.HasMember("term") || !g["term"].IsString()) {
+                break;
+              }
+              worst += std::format("{}{} {:.2f} of capacity at gcell ({},{}) ({:.1f}, {:.1f} um)",
+                                   worst.empty() ? "" : "; ",
+                                   g["term"].GetString(),
+                                   g["value"].GetDouble(),
+                                   g["col"].GetInt(),
+                                   g["row"].GetInt(),
+                                   g["x_um"].GetDouble(),
+                                   g["y_um"].GetDouble());
+            }
+          }
+          const auto count = [&](const char* key) {
+            return failure.HasMember(key) && failure[key].IsUint64() ? failure[key].GetUint64() : uint64_t{0};
+          };
+          auto gate_report = fs::path(place_options.output_dir) / "final" / "legroute_plan_selection.json";
+          if (!fs::is_regular_file(gate_report)) {
+            gate_report = fs::path(place_options.output_dir) / "legroute_plan_selection.json";
+          }
+          const auto why = std::format(
+              "the global router failed ({}): {} overflow tracks, {} nets not connected, gcells over a real capacity: "
+              "density {}, pins {}, hard pins {}{}{}; gate report {}",
+              reasons,
+              count("overflow_tracks"),
+              count("unrouted"),
+              count("density_full_gcells"),
+              count("pin_full_gcells"),
+              count("hard_pin_full_gcells"),
+              worst.empty() ? "" : "; worst gcells: ",
+              worst,
+              gate_report.string());
+          if (place_options.legroute_continue_on_failure) {
+            std::fprintf(stderr,
+                         "lhd synth: %s; synth.place.legroute.continue_on_failure: routing it anyway (debugging)\n",
+                         why.c_str());
+          } else {
+            route_stopped_short                          = true;
+            auto&                                      a = q.GetAllocator();
+            rapidjson::Value                           r(rapidjson::kObjectType);
+            rapidjson::Value                           copy(failure, a);
+            rapidjson::StringBuffer                    failure_text;
+            rapidjson::Writer<rapidjson::StringBuffer> failure_writer(failure_text);
+            copy.Accept(failure_writer);
+            fs::create_directories(route_dir);
+            std::ofstream(route_dir / "unroutable.json") << failure_text.GetString() << '\n';
+            r.AddMember("stopped", "unroutable", a);
+            r.AddMember("complete", false, a);
+            r.AddMember("failure", copy, a);
+            q.AddMember("route", r, a);
+            rapidjson::StringBuffer                    buffer;
+            rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+            q.Accept(writer);
+            placed.qor = buffer.GetString();
+            std::fprintf(stderr, "lhd synth: %s: stopped before the detailed route\n", why.c_str());
+            res.outputs.push_back((route_dir / "unroutable.json").string());
+            unroutable_stop
+                = Lhd_error{"unroutable",
+                            why + "; stopped before the detailed route (the placement DEF and the gate report are written)",
+                            "synth.place.legroute.continue_on_failure=true routes it anyway (try to see what happens: "
+                            "debugging, not the default)"};
+          }
         }
       }
       if (run_route && !route_stopped_short) {
@@ -6405,37 +6435,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         if (truthy(synth_set(opts, "route.gcell_bind", "true"))) {
           // The guide: the global route of the frame the router gets, as gcell hints. Route-first is bound to them.
           livehd::placement::Legroute_plan_report global;
-          // tier A spill (3p-pnrflow 2.4, place.legroute.plan.spill): the cells it moves go to the router at their new wish
-          livehd::physical::Floorplan spilled;
-          std::vector<double>         comp_slack;
-          if (place_options.legroute_plan.spill) {
-            std::unordered_map<std::string_view, size_t> comp_index;
-            for (size_t c = 0; c < placed.floorplan.components.size(); ++c) {
-              comp_index.emplace(placed.floorplan.components[c].name.str(), c);
-            }
-            comp_slack.assign(placed.floorplan.components.size(), std::numeric_limits<double>::quiet_NaN());
-            for (const auto& ps : route_pin_slack) {
-              const auto colon = ps.pin.rfind(':');
-              if (colon == std::string::npos || !std::isfinite(ps.slack_ps)) {
-                continue;
-              }
-              if (const auto f = comp_index.find(std::string_view(ps.pin).substr(0, colon)); f != comp_index.end()) {
-                auto& v = comp_slack[f->second];
-                v       = std::isnan(v) ? ps.slack_ps : std::min(v, ps.slack_ps);
-              }
-            }
-          }
-          auto hints = std::make_shared<livehd::gcell::Hints>(
-              livehd::placement::global_route_hints(placed.floorplan,
-                                                    place_options,
-                                                    &global,
-                                                    place_options.legroute_plan.spill ? &spilled : nullptr,
-                                                    &comp_slack));
-          if (place_options.legroute_plan.spill && global.spill_ran) {
-            std::fprintf(stderr, "lhd synth: route guide spill: %zu gcells over a limit, %zu after; %zu cells moved\n", global.spill_over_before,
-                         global.spill_over_after, global.spill_moved);
-            request.floorplan = std::make_shared<const livehd::physical::Floorplan>(std::move(spilled));
-          }
+          auto                                    hints = std::make_shared<livehd::gcell::Hints>(
+              livehd::placement::global_route_hints(placed.floorplan, place_options, &global));
           {
             std::ofstream out(route_dir / "gcell.hints");
             livehd::gcell::write_hints(*hints, out);
@@ -6524,8 +6525,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                                    "recover_expand",
                                    "recover_calls",
                                    "recover_victims",
-                                   "txn_calls",
-                                   "recover_shift_first"}) {
+                                   "txn_calls"}) {
           if (const auto v = synth_set(opts, std::string("route.") + number, route_number_default(number)); v != "0") {
             std::string a = std::string("--") + number;
             std::replace(a.begin(), a.end(), '_', '-');
@@ -6902,7 +6902,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     Phase_timer                              phase(res, "pass.timing");
     livehd::timing::fast::Report_inputs      in;
     in.physical_clock_tree = physical_clock_ready;
-    in.step_slew           = truthy(synth_set(opts, "timing.step_slew", "false"));
     for (const auto path : absl::StrSplit(liberty + "," + extra_libs(), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
       auto text = livehd::liberty::read_liberty_file(std::string(path));
       if (!text) {
@@ -6961,9 +6960,6 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         h          = livehd::hash_util::fnv1a64(in.sdc_text, h);
         if (in.physical_clock_tree) {
           h = livehd::hash_util::fnv1a64("pcrs-propagated-v2", h);
-        }
-        if (in.step_slew) {
-          h = livehd::hash_util::fnv1a64("step-slew", h);
         }
         h = livehd::hash_util::fnv1a64(std::format("{}|{}|{}|{}|{}|{}|{}|{}", top, in.io_load_ff, in.time_unit_ps,
                                                    in.wire_cap_ff_um, in.wire_res_ohm_um, in.wire_slope_um,
@@ -7273,6 +7269,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // The mapped netlist as Verilog: --emit verilog:FILE / --emit-dir verilog:DIR
   // (cgen over the cell-instantiating netlist, as `lhd compile lg:net` would).
   emit_verilog_outputs(opts, res, net);
+  if (unroutable_stop) {
+    // after every output of the placement is written, and before the physical cache keeps it (3p-pnrflow B5)
+    throw *unroutable_stop;
+  }
   if (physical_cache && !restored_library) {
     Phase_timer phase(res, "pass.place.save");
     try {

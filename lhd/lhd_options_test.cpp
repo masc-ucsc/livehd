@@ -680,12 +680,8 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {           "synth.place.growth.electrical",    "0.3"},
            {  "synth.place.repair_electrical.any_wns",   "true"},
            {   "synth.place.repair_electrical.sizing",   "true"},
-           {"synth.place.repair_electrical.split_fanout", "0"},
            {"synth.place.repair_electrical.fanout_limit", "200"},
            {"synth.place.repair_electrical.fanout_limit.cluster", "32"},
-           {                "synth.place.hard_pin_pad",      "0"},
-           {           "synth.place.hard_pin_pad.near",      "0"},
-           {     "synth.place.hard_pin_pad.near_sites",      "1"},
            {         "synth.place.repair.iterations",    "3"},
            {            "synth.place.domino_rail_fanout",     "32"},
            {                        "synth.place.resize",   "true"},
@@ -754,7 +750,7 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {                        "synth.place.legroute",   "true"},
       {            "synth.place.legroute.plan.rounds",      "2"},
       {          "synth.place.legroute.area_restarts",      "1"},
-      {             "synth.place.legroute.stop_short",  "false"},
+      {    "synth.place.legroute.continue_on_failure",  "false"},
       {           "synth.place.legroute.short_demand",   "0.85"},
       {            "synth.place.legroute.short_edges",   "0.05"},
       {        "synth.place.legroute.plan.iterations",    "400"},
@@ -769,7 +765,6 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {       "synth.place.legroute.plan.max_inflate",    "1.5"},
       {         "synth.place.legroute.capacity_share",   "auto"},
       {           "synth.place.legroute.route_escape",   "true"},
-      {       "synth.place.legroute.sync_route_stack",  "false"},
       {             "synth.place.legroute.local_soft",  "false"},
       {     "synth.place.legroute.cell_density_limit",    "0.9"},
       {     "synth.place.legroute.internal_pin_limit",   "auto"},
@@ -777,22 +772,15 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {         "synth.place.legroute.hard_pin_limit",     "11"},
       {        "synth.place.legroute.maze_gate_share",    "off"},
       {             "synth.place.legroute.pin_charge",      "1"},
-      {      "synth.place.legroute.cell_metal_charge",      "0"},
-      {                "synth.place.legroute.layered",  "false"},
-      {       "synth.place.legroute.layered_low_hops",      "2"},
-      {    "synth.place.legroute.layered_via_pitches",    "1.5"},
-      {   "synth.place.legroute.layered_escape_share",      "0"},
-      {         "synth.place.legroute.quadrant_guard",  "false"},
-      {                  "synth.place.legroute.panel",  "false"},
-      {         "synth.place.legroute.panel_low_hops",      "2"},
-      {              "synth.place.legroute.panel_raw",  "false"},
-      {        "synth.place.legroute.panel_inclusive",  "false"},
       {              "synth.place.legroute.tile_rows",      "4"},
       {             "synth.place.legroute.tile_flops",      "2"},
       {          "synth.place.legroute.global_margin",      "8"},
       {          "synth.place.legroute.global_rounds",     "16"},
       {         "synth.place.legroute.global_pattern",   "true"},
       {    "synth.place.legroute.global_astar_weight",      "1"},
+      {      "synth.place.legroute.global_rip_window",      "0"},
+      {         "synth.place.legroute.capacity_model", "legacy"},
+      {             "synth.place.legroute.real_share",   "auto"},
       {           "synth.place.legroute.plan.inflate",     "tile"},
       {"synth.place.legroute.plan.tile_min_congestion",   "0.95"},
       {     "synth.place.legroute.plan.tile_exponent",      "2"},
@@ -802,17 +790,10 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {     "synth.place.legroute.plan.tile_patience",      "5"},
       {       "synth.place.legroute.plan.tile_rounds",     "30"},
       {       "synth.place.legroute.plan.accept_hpwl",      "0"},
-      {     "synth.place.legroute.plan.tile_cell_max",      "0"},
+      {     "synth.place.legroute.plan.tile_cell_max",     "16"},
       {      "synth.place.legroute.plan.local_rounds",      "0"},
       {  "synth.place.legroute.plan.accept_hpwl_fits",  "false"},
-      {        "synth.place.legroute.plan.gate_jumps",      "0"},
-      {         "synth.place.legroute.plan.gate_mode", "bracket"},
-      {        "synth.place.legroute.plan.gate_alpha",      "2"},
-      {    "synth.place.legroute.plan.gate_max_ratio",      "3"},
-      {     "synth.place.legroute.plan.gate_cut_stop",  "stall"},
-      {      "synth.place.legroute.plan.gate_recover",    "off"},
-      {             "synth.place.legroute.plan.spill",  "false"},
-      {        "synth.place.legroute.plan.spill_crit",    "0.5"},
+      {      "synth.place.legroute.plan.local_select",  "false"},
   };
   size_t count = 0;
   for (const auto& option : listed) {
@@ -983,7 +964,37 @@ TEST(LhdOptions, RetiredRouteExperimentsAreRefused) {
     EXPECT_FALSE(std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == "synth." + std::string(name); }));
     EXPECT_FALSE(lhd::retired_set_hint("synth", name).empty());
   }
+  // recover_shift_first (phase 4, 2026-12-02): Sky130 liteeth seed 1 went from 1 to 8 unrouted (the shift sweep spent
+  // the transaction budget before the move step); sha3 -7.7 mean over three seeds was within 2 std
+  EXPECT_FALSE(lhd::retired_set_hint("synth", "route.recover_shift_first").empty());
   EXPECT_TRUE(lhd::retired_set_hint("synth", "route.seed").empty());
+}
+
+// The placement experiments removed by todo/livehd/3p-pnrflow.html H1 are refused with a hint, and none is listed.
+TEST(LhdOptions, RetiredPlaceExperimentsAreRefused) {
+  const auto listed = lhd::list_set_options();
+  for (const auto name : lhd::kRetiredPlaceOptions) {
+    SCOPED_TRACE(std::string(name));
+    EXPECT_FALSE(std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == "synth." + std::string(name); }));
+    EXPECT_NE(lhd::retired_set_hint("synth", name).find("3p-pnrflow.html"), std::string_view::npos);
+  }
+  EXPECT_TRUE(lhd::retired_set_hint("synth", "place.legroute.pin_charge").empty());
+}
+
+// 3p-pnrflow B5 (owner, 2026-12-02): when the global router fails the flow stops; ONE flag, false by default, routes
+// anyway for debugging, and the two flags it replaces are refused with a hint naming it.
+TEST(LhdOptions, GlobalRouteFailureStopsByDefault) {
+  const auto listed = lhd::list_set_options();
+  const auto flag
+      = std::ranges::find_if(listed, [](const auto& o) { return o.name == "synth.place.legroute.continue_on_failure"; });
+  ASSERT_NE(flag, listed.end());
+  EXPECT_EQ(flag->default_value, "false");
+  for (const auto old : {"place.legroute.stop_short", "route.short_route_anyway"}) {
+    SCOPED_TRACE(old);
+    EXPECT_FALSE(std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == "synth." + std::string(old); }));
+    EXPECT_NE(lhd::retired_set_hint("synth", old).find("synth.place.legroute.continue_on_failure"), std::string_view::npos);
+  }
+  EXPECT_EQ(lhd::exit_code_for("unroutable"), 13);
 }
 
 TEST(LhdOptions, PositionalMetadataIsNotSourceAndMergesByClass) {

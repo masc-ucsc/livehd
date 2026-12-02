@@ -41,6 +41,7 @@ Tech_profile asap7() {
   // external 0.294 / 0.077 / 0.245; the middle value of each
   p.gcell_internal_pins = 0.14;
   p.gcell_external_pins = 0.25;
+  p.route_layer_adjustment = 0.25;  // flow/platforms/asap7/fastroute.tcl
   auto& pg              = p.pg;
   pg.name               = "pg_asap7";
   pg.reference_revision = "fb65d5b487d2afd443fc1892330f622c776a57ac";
@@ -114,6 +115,7 @@ Tech_profile sky130hd() {
   // external 0.235 / 0.196 / 0.155; the middle value of each
   p.gcell_internal_pins = 0.10;
   p.gcell_external_pins = 0.20;
+  p.route_layer_adjustment = 0.2;  // flow/platforms/sky130hd/fastroute.tcl
   // Pins on li1, escape on met1 through mcon, branches on met2. met5 is listed: the detailed router leaves it out (and
   // the global router with it, place.legroute.sync_route_stack) unless route.upper_wide_pads lets the 1.18 um met4
   // pad of the via to met5 claim the next track. The same stack derive_tech_stack read from the LEF without a policy.

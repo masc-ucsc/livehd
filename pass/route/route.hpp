@@ -90,10 +90,6 @@ struct Settings {
   int         recover_calls  = 512;  // route calls all the repairs of one failed net may make in a pass
   double      recover_expand = 8;    // and search expansions: this many times the per-call budget (0: no limit)
   double      recover_total  = 0.5;  // all the transactions: this many net budgets (recover_expand) per net left (0: no limit)
-  // recover_shift_first (3p-pnrflow router gap): 1: a transaction pass first tries only the cell shift (the step that
-  // gains most per expansion) on every net of its queue, and the nets still open then get the other steps (0: each net
-  // gets all its steps in turn, so the total budget can end before the long nets are tried at all).
-  int         recover_shift_first = 0;
   // recover_expansion_ratio (todo/livehd/3p-pnrflow.html, 0.7): all repair passes together may expand this many times
   // the search states pass 0 expanded, a deterministic count (0: no limit).
   double      recover_expansion_ratio       = 0;

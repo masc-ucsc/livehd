@@ -197,7 +197,6 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
   options.default_constraints = true;
   options.propagate_clocks    = inputs.physical_clock_tree;
   options.output_load_ff      = inputs.io_load_ff;
-  options.engine.step_slew    = inputs.step_slew;
   Physical_ranker ranker(std::move(options));
   // The placement's timing cuts (pins the placed flow does not time through) apply to its report too.
   const auto feedback = ranker.evaluate(graph, placed, placed->timing_cuts);

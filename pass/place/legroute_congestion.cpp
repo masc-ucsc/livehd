@@ -40,31 +40,11 @@ Legroute_congestion route_congestion(const Design& d, const Grid& g, const Globa
       out.limit_v[k] = int(std::floor(out.admission_share * std::min(cap_v[t], cap_v[t + g.cols])));
     }
   }
-  // a layered route (2.1): the limits are the layers' sums and the demand counts every layer's excess (a layer over its
-  // limit is over although its direction's sum has room)
-  const bool layered = routes.layered && routes.layered_demand_h.size() == g.size() && routes.layered_limit_h.size() == g.size();
-  if (layered) {
-    if (routes.layer_tile_ratio.size() == g.size()) {
-      out.layer_ratio.assign(g.size(), 0);
-      for (int t = 0; size_t(t) < g.size(); ++t) {
-        out.layer_ratio[index(t)] = routes.layer_tile_ratio[size_t(t)];
-      }
-    }
-    for (int t = 0; size_t(t) < g.size(); ++t) {
-      const auto k   = index(t);
-      out.limit_h[k] = routes.layered_limit_h[size_t(t)];
-      out.limit_v[k] = routes.layered_limit_v[size_t(t)];
-      out.demand_h[k] = size_t(routes.layered_demand_h[size_t(t)]);
-      out.demand_v[k] = size_t(routes.layered_demand_v[size_t(t)]);
-    }
-  }
   for (size_t n = 0; n < nets.size(); ++n) {
     const auto& request = nets[n];
     const auto& tree    = routes.trees.at(n);
     for (const auto& [a, b] : tree.edges) {
-      if (!layered) {
-        ++(g.row(a) == g.row(b) ? out.demand_h : out.demand_v)[index(std::min(a, b))];
-      }
+      ++(g.row(a) == g.row(b) ? out.demand_h : out.demand_v)[index(std::min(a, b))];
     }
     // Pin/via access is not modeled by this aggregate H/V route. Its separate
     // pin_utilization channel is explicitly zero; final routing checks access.

@@ -1280,7 +1280,7 @@ std::optional<Buffer_tree> apply(hhds::Graph& graph, const Inventory& cells, con
     std::vector<Buffer_drive> drives;
     // A tree built for routability (reason "wide") also keeps the mapper's fanout per buffer: without a Liberty
     // max_fanout a strong buffer otherwise took 198 of a port's 718 loads (sky130 sha3).
-    // A split before the global route (reason "split", synth.place.repair_electrical.split_fanout) keeps it too.
+    // A split before the global route (reason "split", synth.place.repair_electrical.fanout_limit) keeps it too.
     const size_t              fanout_cap = edit.reason == "wide" || edit.reason == "split" ? std::max<size_t>(2, edit.fanout)
                                                                                            : std::max<size_t>(2, locations.size());
     const auto                model      = [&](const Buffer& cell) {
@@ -3170,19 +3170,16 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
   // proposal per driver is applied transactionally, then legalized and timed
   // once for the batch. Rejected batches are bisected; the STA budget bounds
   // evaluations, not which two instance names happen to appear first.
-  const bool split_nets  = scope == Repair_scope::forest && options.repair_split_fanout > 0;
   const bool fanout_nets = scope == Repair_scope::forest && options.repair_fanout_limit > 0;
-  if ((needs_repair() || split_nets || fanout_nets) && trial_available() && score.has_pins() && scope != Repair_scope::recovery) {
+  if ((needs_repair() || fanout_nets) && trial_available() && score.has_pins() && scope != Repair_scope::recovery) {
     // `electrical`: the design-rule pass (max transition, max capacitance, max fanout) that runs before timing repair,
     // as OpenROAD's repair_design does. Only drivers that break a limit are touched; sizing takes the smallest drive
     // that meets the limits and trees follow only where sizing could not; the electrical growth allowance is open
     // whatever the setup slack; a batch is kept when it lowers the electrical excess without adding violations or
     // costing more than 1% of the clock period of setup WNS.
-    // split: the clustered splits of wide signal nets before the final global route (trees, electrical allowance);
-    // kept when they add no electrical violation or excess and cost at most 1% of the period of setup WNS.
-    // One tree edit per signal net with more sinks than synth.place.repair_electrical.split_fanout: its drive planner
-    // keeps at most that many sinks per buffer and per root (Steiner clusters), on the smallest usable buffer.
-    // limit/cluster: synth.place.repair_electrical.split_fanout (both) or .fanout_limit and its .cluster.
+    // split: the clustered splits of wide signal nets before the final global route (trees, electrical allowance).
+    // One tree edit per signal net with more sinks than synth.place.repair_electrical.fanout_limit: its drive planner
+    // keeps at most .fanout_limit.cluster sinks per buffer and per root (Steiner clusters), on the smallest usable buffer.
     const auto split_edits = [&](unsigned limit, unsigned cluster) {
       std::vector<Edit> out;
       const Buffer*     smallest = nullptr;
@@ -3230,8 +3227,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
       }
       const auto phase_limit = std::min(sweep_budget, attempt + (electrical ? 4 : 12));
       const auto candidates
-          = split ? (forced ? split_edits(options.repair_fanout_limit, options.repair_fanout_cluster)
-                            : split_edits(options.repair_split_fanout, options.repair_split_fanout))
+          = split ? split_edits(options.repair_fanout_limit, options.repair_fanout_cluster)
                   : edits(*result.placed.graph, cells, score, protected_names, result.placed, options, tech, nullptr, true);
       // The electrical allowance (Growth_budget::electrical_fraction) is open only while a tree sweep carries a net
       // that breaks an electrical limit AND setup is met: it is a cleanup after timing closure. Opened while setup
@@ -3523,8 +3519,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
               }
             } else if (electrical) {
               const double period = score.clock_period > 0 ? score.clock_period : 0;
-              if (split ? next.electrical_excess > score.electrical_excess + 1e-6
-                        : !(next.electrical_excess + 1e-6 < score.electrical_excess)) {
+              if (!(next.electrical_excess + 1e-6 < score.electrical_excess)) {
                 refused.emplace_back("electrical_excess");
               }
               if (next.violations > score.violations) {
@@ -3662,8 +3657,8 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
         sweep(true, true);
       }
     }
-    // The electrical cleanup before the final global route (0.5, opt-in): design-rule sizing (resize.pick ladder,
-    // smallest drive within the limits), then clustered splits of wide nets, then design-rule trees.
+    // The electrical cleanup before the final global route (0.5): the fanout-limit splits of wide nets, design-rule
+    // sizing (resize.pick ladder, smallest drive within the limits), then design-rule trees.
     if (scope == Repair_scope::forest) {
       const auto electrical_left = [&] { return score.violations > 0 || score.electrical_excess > 1e-6; };
       if (fanout_nets) {
@@ -3671,9 +3666,6 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
       }
       if (options.repair_electrical_sizing && electrical_left()) {
         sweep(false, true);
-      }
-      if (split_nets) {
-        sweep(true, true, true);
       }
       if (options.repair_electrical_sizing && electrical_left()) {
         sweep(true, true);

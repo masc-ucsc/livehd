@@ -42,30 +42,11 @@ struct Hints {
     std::vector<int64_t> tree_xy;     // per vertex: x, y (DEF DBU)
     std::vector<int>     tree_edges;  // 2 vertex indices per edge
     std::vector<Pin>     tree_pins;
-    // A layered global route (todo/livehd/3p-pnrflow.html 2.1): per edge of `edges`, the index into Hints::layers of
-    // the layer the global router assigned it (-1: none). Empty without a layered route. The band is what the detailed
-    // router may prefer (route.gcell_bands): the two lowest layers carry short hops and local wiring, the rest trunks.
-    std::vector<int8_t> edge_layers;
-    // Panel track assignment (todo/livehd/3p-pnrflow.html, stage 2; place.legroute.panel): each straight run of the
-    // tree across gcell borders, one per row (horizontal) or column (vertical) and maximal, got one track of one layer
-    // for its whole length by interval packing in its panel. layer: index into Hints::panel_layers; band: the gcell row
-    // (horizontal) or column; lo..hi: the gcells along the band it spans (it crosses the borders between them);
-    // coord: the track's coordinate (DEF DBU, y for a horizontal layer); over: no free track fit, the run shares one.
-    struct Panel_run {
-      int8_t  layer      = -1;
-      bool    horizontal = true;
-      bool    over       = false;
-      int     band = 0, lo = 0, hi = 0;
-      int64_t coord = 0;
-    };
-    std::vector<Panel_run> panel;
     uint8_t          kind     = routed;
     bool             no_pattern = false;  // no straight, L or Z route of its tree fit: the maze made the tree
     float            pressure = 1;  // above 1: the tree crosses an edge over its limit
     uint32_t         pins     = 0;
   };
-  std::vector<std::string>             layers;  // the global router's layers, bottom-up (a layered route only)
-  std::vector<std::string>             panel_layers;  // the layers of Net::panel, bottom-up (a panel assignment only)
   std::unordered_map<std::string, Net> nets;   // by net name
   std::unordered_map<std::string, int> cells;  // component name -> gcell of its centre
   bool empty() const { return cols <= 0 || rows <= 0 || tile_w <= 0 || tile_h <= 0; }
@@ -81,13 +62,6 @@ inline void write_hints(const Hints& h, std::ostream& out) {
     out << (v == &h.util_h ? "util_h" : v == &h.util_v ? "util_v" : "maze_share");
     for (float u : *v) {
       out << ' ' << u;
-    }
-    out << '\n';
-  }
-  if (!h.layers.empty()) {  // written only for a layered route: other hints files stay as they were
-    out << "layers";
-    for (const auto& l : h.layers) {
-      out << ' ' << l;
     }
     out << '\n';
   }
@@ -112,34 +86,10 @@ inline void write_hints(const Hints& h, std::ostream& out) {
     for (const auto& p : n.tree_pins) {
       out << ' ' << p.comp << ' ' << p.name << ' ' << p.vertex;
     }
-    if (!n.edge_layers.empty()) {
-      out << ' ' << n.edge_layers.size();
-      for (const auto l : n.edge_layers) {
-        out << ' ' << int(l);
-      }
-    }
     out << '\n';
   }
   for (const auto& [name, g] : h.cells) {
     out << "cell " << name << ' ' << g << '\n';
-  }
-  if (!h.panel_layers.empty()) {  // a panel assignment only: other hints files stay as they were
-    out << "panel_layers";
-    for (const auto& l : h.panel_layers) {
-      out << ' ' << l;
-    }
-    out << '\n';
-    for (const auto& [name, n] : h.nets) {
-      if (n.panel.empty()) {
-        continue;
-      }
-      out << "panel " << name << ' ' << n.panel.size();
-      for (const auto& r : n.panel) {
-        out << ' ' << int(r.layer) << ' ' << int(r.horizontal) << ' ' << int(r.over) << ' ' << r.band << ' ' << r.lo << ' ' << r.hi
-            << ' ' << r.coord;
-      }
-      out << '\n';
-    }
   }
 }
 
@@ -191,16 +141,6 @@ inline Hints read_hints(std::istream& in) {
           for (auto& p : n.tree_pins) {
             ls >> p.comp >> p.name >> p.vertex;
           }
-          if (size_t nl = 0; ls >> nl) {  // the layers of a layered route
-            n.edge_layers.resize(nl);
-            for (auto& l : n.edge_layers) {
-              int v = -1;
-              ls >> v;
-              l = int8_t(v);
-            }
-          } else {
-            ls.clear();
-          }
         } else {
           ls.clear();  // a file without the Steiner trees
         }
@@ -208,29 +148,6 @@ inline Hints read_hints(std::istream& in) {
         ls.clear();  // a file without the tree edges
       }
       h.nets.emplace(std::move(name), std::move(n));
-    } else if (key == "layers") {
-      for (std::string l; ls >> l;) {
-        h.layers.push_back(std::move(l));
-      }
-    } else if (key == "panel_layers") {
-      for (std::string l; ls >> l;) {
-        h.panel_layers.push_back(std::move(l));
-      }
-    } else if (key == "panel") {  // written after the net lines
-      std::string name;
-      size_t      count = 0;
-      ls >> name >> count;
-      std::vector<Hints::Net::Panel_run> runs(count);
-      for (auto& r : runs) {
-        int layer = -1, horizontal = 1, over = 0;
-        ls >> layer >> horizontal >> over >> r.band >> r.lo >> r.hi >> r.coord;
-        r.layer      = int8_t(layer);
-        r.horizontal = horizontal != 0;
-        r.over       = over != 0;
-      }
-      if (const auto it = h.nets.find(name); it != h.nets.end()) {
-        it->second.panel = std::move(runs);
-      }
     } else if (key == "cell") {
       std::string name;
       int         g = 0;

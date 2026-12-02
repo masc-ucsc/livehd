@@ -238,10 +238,7 @@ struct Options {
   bool                                                      io_spread = false;
   // Automatic IO pins pay the detour around hard macros between the pin and its net (pin_adjust.hpp pin_detour), so a
   // pin does not sit in the edge stretch a macro shadows. synth.place.io.macro_detour.
-  bool                                                      io_macro_detour = true;
-  // Automatic IO pins of one bus take legal slots in bit order and contiguous along the perimeter, over all four
-  // edges (place.cpp assign_io_buses). synth.place.io.bus_order.
-  bool                                                      io_bus_order = false;
+  bool                                                      io_macro_detour    = true;
   unsigned                                                  chunk_shape_rank = 0;
   double                                                    chunk_area_weight = 0;
   int                                                       chunk_target       = 0;
@@ -335,37 +332,20 @@ struct Options {
     // HPWL in the acceptance of a round (3p-pnrflow I-a), tile loop: accept_hpwl > 0 rejects a round whose HPWL is
     // over accept_hpwl times the best HPWL measured so far unless its residual fell by at least the same share, and
     // stops the loop (the best measured round stays). 0: off. tile_cell_max > 0 caps a cell's accumulated tile
-    // inflation ratio (cells otherwise grow by up to tile_max_ratio per round, compounding until one is wider than the
-    // core and final legalization asks for an area retry: NVDLA p). 0: no cap.
-    double      accept_hpwl = 0, tile_cell_max = 0;
+    // inflation ratio (cells otherwise grow by up to tile_max_ratio per round, compounding: NVDLA p x410, two area
+    // retries, HPWL 1.18M vs 0.77M at 16). 16 (3p-pnrflow p4c, 2026-12-02): bit-identical on the ten designs at the
+    // default seed; binds on some Sky130 seeds within noise. 0: no cap. Either way a widened cell stays within half
+    // the core width (hard feasibility, place.cpp).
+    double      accept_hpwl = 0, tile_cell_max = 16;
     // With Legroute_options::local_soft: once the route fits, up to local_rounds more rounds spread the gcells over a
     // local limit (bounded local spreading; best with accept_hpwl). 0: the loop stops when the route fits.
     unsigned    local_rounds = 0;
     // accept_hpwl_fits: the HPWL test applies only once a round fits (residual 0); rounds that clear a residual are
     // judged by the residual alone (Sky130 sha3: the test stopped growth that was clearing track overflow)
     bool        accept_hpwl_fits = false;
-    // The gate in jumps (todo/livehd/3p-pnrflow.html, 2.2), with inflate = "tile": gate_jumps > 0 replaces the
-    // stepping loop. Round 0's route gives every gcell its worst ratio r (edge use, hard pins, pin and cell density
-    // over their limits); its cells grow by clamp(r^gate_alpha, 1, gate_max_ratio) times a scale, in one GP resume.
-    // gate_mode "bracket": every resume starts from round 0's pose with that map; scale 1 first, then 1.5 while
-    // the overflow falls without clearing, the midpoint once a scale made it worse. "remap": a better round becomes
-    // the base, measured again and multiplied in; a worse one halves the scale. At most gate_jumps resumes; with
-    // gate_cut_stop "stall" the loop stops when a jump gains under 5% while the cut check bounds the overflow (a
-    // bisection or the net spans over their tracks) or more than half of the gcells are over 1; "at_once" stops on
-    // the bound alone, at any round; "off" runs every jump. 0 jumps: the stepping loop.
-    unsigned    gate_jumps = 0;
-    std::string gate_mode  = "bracket";
-    double      gate_alpha = 2, gate_max_ratio = 3;
-    std::string gate_cut_stop = "stall";
-    // gate_recover "full": a jump from round 0 restarts the recovery GP (wirelength and density renormalized, as the
-    // stepping loop's first slice does); "density": every jump renormalizes the density weight only (the wirelength
-    // keeps its converged state); "off" continues the converged optimizer from the base pose; "auto" starts off and
-    // retries a jump that overshot with the other of off / density before it changes the scale.
-    std::string gate_recover  = "off";
-    // Tier A spill (3p-pnrflow 2.4) on the route that makes the router's gcell hints (global_route_hints), after the
-    // gate: Legroute_options::spill / spill_crit. Off: the hints route the placement as it is.
-    bool        spill      = false;
-    double      spill_crit = 0.5;
+    // local_select: with Legroute_options::local_soft, the rounds are still ranked (selection, accept_hpwl, patience)
+    // by the full residual, per-gcell terms included; local_soft then only decides when the loop may stop
+    bool        local_select     = false;
   } legroute_plan;
   // Runtime owner shared across final-cell placement/refinement/finalization.
   // Not serialized or hashed: it is state of this execution, not configuration.
@@ -384,11 +364,9 @@ struct Options {
   bool                     resize_design_rules = false;  // synth.place.resize.design_rules: the design-rule pass before timing repair
   // The electrical cleanup before the final global route (todo/livehd/3p-pnrflow.html, 0.5), all opt-in:
   // synth.place.repair_electrical.any_wns runs it with setup failing too; .sizing adds the design-rule sizing and
-  // design-rule tree sweeps (max transition / capacitance / fanout, electrical allowance) to it; .split_fanout splits
-  // every signal net with more sinks than this into real buffers on sink clusters (0: off).
+  // design-rule tree sweeps (max transition / capacitance / fanout, electrical allowance) to it.
   bool                     repair_electrical_any_wns = false;
   bool                     repair_electrical_sizing  = false;
-  unsigned                 repair_split_fanout       = 0;
   // synth.place.repair_electrical.fanout_limit (0: off): before anything else in the electrical cleanup, every signal
   // net with more sinks than this (port-driven ones included) is split into buffers on Steiner clusters of at most
   // repair_fanout_cluster sinks, under the electrical allowance, and kept whatever the setup estimate: the placement
@@ -584,8 +562,12 @@ struct Options {
   // The plan is short of tracks (3p-pnrflow B5): in both directions the selected round overflows on at least
   // legroute_short_edges of the direction's gcell edges and its routed demand over capacity (whole grid) is at least
   // legroute_short_demand, or a tenth of the nets has no route. Always measured and reported (legroute_plan_selection.json, qor
-  // legroute.short); with legroute_stop_short a short plan takes no core growth, and the flow stops before the detailed route.
-  bool                                     legroute_stop_short         = false;
+  // legroute.short); a report only.
+  // When the global router fails (legroute_failure, B5: after the bounded rounds and the core growths, overflow,
+  // unconnected nets or a gcell over a real capacity) the flow stops before the detailed route (lhd error class
+  // unroutable). legroute_continue_on_failure (synth.place.legroute.continue_on_failure): route it anyway, to see what
+  // happens (debugging, not the default). Placement itself always finishes and writes its DEF and the gate report.
+  bool                                     legroute_continue_on_failure = false;
   double                                   legroute_short_demand = 0.85, legroute_short_edges = 0.05;
   double                                   area_step      = .92;  // the utilization factor per push-back step
   // The utilization of the first attempt (0: utilization). A push-back below it grows the padded macros' share of a
@@ -808,11 +790,7 @@ Steiner_tree steiner_tree(const std::vector<Point>& points);
 Result       place(hhds::Graph& source, hhds::GraphLibrary& flat_library, const Options& options);
 // The global route (legroute.global) of a placed frame as the gcell hints the detailed router is bound to
 // (todo/livehd/3p-pnrflow.html, B4): same grid and capacity model as the plan rounds. The frame is not changed.
-// With options.legroute_plan.spill (3p-pnrflow 2.4, tier A): the route spills the cells of gcells over a limit first
-// (Legroute_options::spill; comp_slack_ps: per component of `placed`, its worst pin slack in ps, NaN: none), and
-// `spilled`, when given, receives the frame with the moved wishes (the hints' gcells are theirs).
-gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report = nullptr,
-                                physical::Floorplan* spilled = nullptr, const std::vector<double>* comp_slack_ps = nullptr);
+gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report = nullptr);
 // A host owning a temporary input may retire it after the final independent
 // copy. The callback runs once, before that stage's placement work, and only
 // with distinct source/destination libraries. It may destroy source's library.

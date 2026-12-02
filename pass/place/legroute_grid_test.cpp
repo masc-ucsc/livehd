@@ -196,6 +196,47 @@ TEST(LegrouteGrid, PhysicalPowerTracksAreDeduplicatedAgainstEachOtherAndTheReser
   }
 }
 
+TEST(LegrouteGrid, PartialPowerTracksTakeTracksByTheLengthTheyCover) {
+  // pg_partial_tracks (p5g): a power shape a quarter of the gcell long (a via landing) takes no whole track; one across
+  // the gcell takes its track either way
+  Fixture f(64, 8);
+  f.cell("dff", 0, 0);
+  for (const bool partial : {false, true}) {
+    SCOPED_TRACE(partial);
+    Legroute_options options;
+    options.tile_rows         = 2;
+    options.pg_partial_tracks = partial;
+    const auto design         = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
+    const auto base           = lr::build_grid(design, {});
+    const auto layer          = size_t(std::ranges::find(base.layers, "M4", &lr::Layer::name) - base.layers.begin());
+    ASSERT_LT(layer, base.layers.size());
+    const int  tile = base.tile(1, 2);
+    const auto x0   = double(base.x0 + base.tile_w);
+    ASSERT_GT(double(base.tile_w) / 4, 20.0);
+    Legroute_power landing;
+    landing.obstacles.push_back({
+        "M4",
+        {x0 + base.tile_w * .1, 1115, x0 + base.tile_w * .35, 1135}
+    });
+    EXPECT_EQ(lr::build_grid(design, landing).cap[layer][tile], base.cap[layer][tile] - (partial ? 0 : 1));
+    Legroute_power stripe;
+    stripe.obstacles.push_back({
+        "M4",
+        {0, 1115, 3200, 1135}
+    });
+    EXPECT_EQ(lr::build_grid(design, stripe).cap[layer][tile], base.cap[layer][tile] - 1);
+    // four quarter landings on one track add up to the whole track
+    Legroute_power four;
+    for (int k = 0; k < 4; ++k) {
+      four.obstacles.push_back({
+          "M4",
+          {x0 + base.tile_w * .25 * k, 1115, x0 + base.tile_w * .25 * (k + 1), 1135}
+      });
+    }
+    EXPECT_EQ(lr::build_grid(design, four).cap[layer][tile], base.cap[layer][tile] - 1);
+  }
+}
+
 TEST(LegrouteGrid, PlaceableSitesSubtractFixedObjectsButNotMovableCells) {
   Fixture f(40, 2);
   auto&   macro                             = f.tech.macros["block"];
@@ -327,7 +368,7 @@ TEST(LegrouteGrid, MacroBoundaryAccessCannotCrossAnExternalObstruction) {
   Legroute_power   power;
   power.obstacles.push_back({
       "M4",
-      {3800, 1600, 3900, 1650}
+      {3800, 1450, 3900, 1800}  // the pin's M4 track and two on each side (pitch 50)
   });
   const auto    g = lr::build_grid(d, power);
   const lr::Pin pin{int(hard), -1, &macro.pins.at("L"), "L"};
@@ -335,6 +376,16 @@ TEST(LegrouteGrid, MacroBoundaryAccessCannotCrossAnExternalObstruction) {
   EXPECT_DOUBLE_EQ(access.x, 4050);
   EXPECT_DOUBLE_EQ(access.y, 1625);  // retain the blocked pin, do not jump the obstruction
   EXPECT_EQ(access.tile, g.tile_of(4050, 1625));
+  // an obstacle on the pin's own track only (a power via landing) is one the detailed router jogs around: the pin
+  // escapes past the macro edge (Sky130HD liteeth: every fifth SRAM pin stayed inside the macro, its net disconnected)
+  Legroute_power landing;
+  landing.obstacles.push_back({
+      "M4",
+      {3800, 1600, 3900, 1650}
+  });
+  const auto jog = lr::physical_pin_access(d, lr::build_grid(d, landing), pin);
+  EXPECT_LT(jog.x, 4000);
+  EXPECT_DOUBLE_EQ(jog.y, 1625);
 }
 
 TEST(LegrouteGrid, CriticalityFollowsTheSlackWindowAndSkipsClockPowerAndResetNets) {

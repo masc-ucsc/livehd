@@ -173,7 +173,6 @@ int main(int argc, char** argv) {
   lopt.capacity_share = std::stod(argv[2]);
   lopt.global_pattern = true;
   if (const char* v = std::getenv("PIN_CHARGE")) lopt.pin_charge = std::atof(v);           // pin-aware capacity (default 1, 0 off)
-  if (const char* v = std::getenv("CELL_METAL")) lopt.cell_metal_charge = std::atof(v);    // standard-cell metal charge (default 0: off)
   if (const char* v = std::getenv("HARD_PIN_LIMIT")) lopt.hard_pin_limit = std::atof(v);
   if (const char* v = std::getenv("DENSITY_LIMIT")) lopt.cell_density_limit = std::atof(v);   // per-gcell limits (0 off)
   if (const char* v = std::getenv("INTERNAL_PIN_LIMIT")) lopt.internal_pin_limit = std::atof(v);
@@ -183,14 +182,13 @@ int main(int argc, char** argv) {
   if (const char* v = std::getenv("TILE_FLOPS")) lopt.tile_flops = unsigned(std::atoi(v));
   lopt.clock_charge   = std::getenv("NO_CLOCK") == nullptr;
   lopt.exclusions_block_routing = std::getenv("EXCL") != nullptr;
-  lopt.route_escape   = argc > 0 && std::getenv("NO_ESCAPE") == nullptr;  // the flow routes on the escape layer too
-  lopt.sync_route_stack = std::getenv("SYNC_STACK") != nullptr;   // place.legroute.sync_route_stack
-  lopt.keep_unfit_top   = std::getenv("UPPER_WIDE") != nullptr;   // with it: route.upper_wide_pads keeps met5
-  lopt.layered          = std::getenv("LAYERED") != nullptr;      // place.legroute.layered (2.1)
-  if (const char* v = std::getenv("LOW_HOPS")) lopt.layered_low_hops = unsigned(std::atoi(v));
-  if (const char* v = std::getenv("VIA_PITCHES")) lopt.layered_via_pitches = std::atof(v);
-  if (const char* v = std::getenv("ESCAPE_SHARE")) lopt.layered_escape_share = std::atof(v);
-  lopt.quadrant_guard   = std::getenv("QUAD") != nullptr;         // place.legroute.quadrant_guard
+  lopt.route_escape             = argc > 0 && std::getenv("NO_ESCAPE") == nullptr;  // the flow routes on the escape layer too
+  // place.legroute.capacity_model=real (p5g): PG shapes take tracks by length, the routed share from the profile
+  // (CAPACITY_SHARE argument ignored then); REAL_SHARE: the real capacity check's share (default: the profile's)
+  lopt.pg_partial_tracks  = std::getenv("MODEL_REAL") != nullptr || std::getenv("PG_PARTIAL") != nullptr;
+  lopt.share_from_profile = std::getenv("MODEL_REAL") != nullptr || std::getenv("SHARE_PROFILE") != nullptr;
+  if (const char* v = std::getenv("REAL_SHARE")) lopt.real_share = std::atof(v);
+  if (const char* v = std::getenv("RIP_WINDOW")) lopt.global_rip_window = unsigned(std::atoi(v));  // place.legroute.global_rip_window
   if (const char* path = std::getenv("FEEDBACK")) {  // the router's gcell report: FEEDBACK_K tracks cut per failed net
     const int     k = std::getenv("FEEDBACK_K") ? std::atoi(std::getenv("FEEDBACK_K")) : 1;
     std::ifstream in(path);
@@ -208,41 +206,18 @@ int main(int argc, char** argv) {
     }
     std::printf("feedback %zu gcells, %zu tracks cut\n", lopt.gcell_cuts.size(), cut);
   }
-  // panel track assignment (3p-pnrflow stage 2): PANEL=1 assigns this route's trees, PANEL_TREES=hints file assigns
-  // that route's trees (same grid); PANEL_RAW=1 raw track capacity, PANEL_INCL=1 runs occupy their end gcells,
-  // PANEL_LOW_HOPS=n, PANEL_TSV=path per-panel table
-  livehd::gcell::Hints given;
-  lopt.panel_assign    = std::getenv("PANEL") != nullptr || std::getenv("PANEL_TREES") != nullptr;
-  lopt.panel_raw       = std::getenv("PANEL_RAW") != nullptr;
-  lopt.panel_inclusive = std::getenv("PANEL_INCL") != nullptr;
-  if (const char* v = std::getenv("PANEL_LOW_HOPS")) {
-    lopt.panel_low_hops = unsigned(std::atoi(v));
-  }
-  if (const char* v = std::getenv("PANEL_TSV")) {
-    lopt.panel_report = v;
-  }
-  if (const char* v = std::getenv("PANEL_TREES")) {
-    std::ifstream in(v);
-    given            = livehd::gcell::read_hints(in);
-    lopt.panel_trees = &given;
-  }
   livehd::placement::Legroute_congestion cg;
   livehd::gcell::Hints                   hints;  // env HINTS=path: the gcell hints file for `lhd route --set route.gcell_hints=path`
-  const auto plan     = livehd::placement::legroute_plan(tech, fp, livehd::timing::Feedback{}, lopt, {}, ph::detect_tech_profile(tech), 100000, &cg, nullptr,
-                                                         std::getenv("HINTS") || lopt.panel_assign ? &hints : nullptr);
-  if (plan.panel.ran) {
-    const auto& p = plan.panel;
-    std::printf("panel runs %zu unassigned %zu long_runs %zu long_unassigned %zu run_um %.0f unassigned_um %.0f panels %zu panels_short %zu "
-                "crossings %zu supply %zu border_excess %zu borders_over %zu H %zu/%zu/%zu V %zu/%zu/%zu long %zu/%zu/%zu seconds %.3f worst_panel_us %.0f\n",
-                p.runs, p.unassigned, p.long_runs, p.long_unassigned, p.run_um, p.unassigned_um, p.panels, p.panels_short, p.crossings, p.supply,
-                p.border_excess, p.borders_over, p.crossings_h, p.supply_h, p.excess_h, p.crossings_v, p.supply_v, p.excess_v, p.long_crossings,
-                p.long_supply, p.long_excess, p.seconds,
-                p.worst_panel_us);
-    for (const auto& l : p.layers) {
-      std::printf("panel_layer %s %s runs %zu um %.0f crossings %zu supply %zu\n", l.name.c_str(), l.horizontal ? "H" : "V", l.runs, l.um, l.crossings,
-                  l.supply);
-    }
-  }
+  const auto                             plan = livehd::placement::legroute_plan(tech,
+                                                     fp,
+                                                     livehd::timing::Feedback{},
+                                                     lopt,
+                                                                                 {},
+                                                     ph::detect_tech_profile(tech),
+                                                     100000,
+                                                     &cg,
+                                                     nullptr,
+                                                     std::getenv("HINTS") ? &hints : nullptr);
   for (int h : {1, 0}) {
     const auto& dem = h ? cg.demand_h : cg.demand_v;
     const auto& lim = h ? cg.limit_h : cg.limit_v;
@@ -258,6 +233,10 @@ int main(int argc, char** argv) {
                 n ? sd / n : 0, n ? sl / n : 0, over, q(.5), q(.9), q(.99), q(1));
   }
   std::printf("%s\n", livehd::placement::legroute_plan_json(plan).c_str());
+  {  // the B5 stop rule on this placement, as the flow would judge it with no core growth left
+    const auto failure = livehd::placement::legroute_failure(plan, false);
+    std::printf("failure %s\n%s\n", failure.json().c_str(), failure.line().c_str());
+  }
   if (std::getenv("FAILS")) {
     for (size_t i = 0; i < plan.failures.size() && i < 400; ++i) std::printf("FAIL %s\n", plan.failures[i].net_name.c_str());
   }
@@ -280,8 +259,7 @@ int main(int argc, char** argv) {
     std::fprintf(f, "\n");
     for (double v : cg.pin_utilization) std::fprintf(f, "%.4g ", v);
     std::fprintf(f, "\n");
-    for (double v : cg.layer_ratio) std::fprintf(f, "%.4g ", v);  // layered: worst layer use over limit per tile (x-major)
-    std::fprintf(f, "\n");
+    std::fprintf(f, "\n");  // the layered route's line (retired): empty, so the readers keep their line numbers
     for (double v : cg.hard_pin_use) std::fprintf(f, "%.4g ", v);  // the gcell limits: hard pins, density, pins (x-major)
     std::fprintf(f, "\n");
     std::fclose(f);

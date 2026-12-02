@@ -1070,16 +1070,10 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
                                           l.global_astar_weight,
                                           o.allow_increase_area),
                               h);
-    if (l.cell_metal_charge > 0) {  // keyed only when set: the default keeps the key it had
-      h = hash_text(std::format("legroute-cell-metal:{}", l.cell_metal_charge), h);
-    }
-    if (l.layered || l.quadrant_guard) {  // keyed only when set (3p-pnrflow 2.1)
-      h = hash_text(std::format("legroute-layered:{}:{}:{}:{}:{}:{}", l.layered, l.layered_low_hops, l.layered_via_pitches,
-                                l.keep_unfit_top, l.quadrant_guard, l.layered_escape_share),
-                    h);
-    }
-    if (l.hard_cell_pad > 0 || l.hard_pin_pad_near > 0) {  // keyed only when set
-      h = hash_text(std::format("legroute-hard-pad:{}:{}:{}", l.hard_cell_pad, l.hard_pin_pad_near, l.hard_pin_pad_near_sites), h);
+    if (l.pg_partial_tracks || l.share_from_profile || l.global_rip_window || l.real_share > 0) {  // p5g capacity model
+      h = hash_text(
+          std::format("legroute-p5g:{}:{}:{}:{}", l.pg_partial_tracks, l.share_from_profile, l.global_rip_window, l.real_share),
+          h);
     }
     const auto& p = o.legroute_plan;
     h             = hash_text(std::format("legroute-plan:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
@@ -4063,134 +4057,6 @@ double io_spread_dbu(const ph::Floorplan& fp, double dbu) {
   const double perimeter = 2 * ((fp.die.xh - fp.die.xl) + (fp.die.yh - fp.die.yl));
   return std::min(Io_spread_policy::max_pitch_um * dbu, Io_spread_policy::share * perimeter / double(movable));
 }
-// synth.place.io.bus_order: every bus (two or more distinct bits of one name) takes legal slots in bit order along the
-// perimeter, so its pins never cross on their way in and a wide bus wraps around a corner onto the next edge instead
-// of interleaving with others. Largest bus first; each runs the ordered prefix-min program over the free slots in
-// circular perimeter order, both bit directions, starting at the perimeter origin and at the free slot nearest its
-// first bit. The cost is the plain assignment's: distance to the logic plus the macro detour. The free slots a bus
-// skips inside its own span are closed to later pins while every remaining pin still fits, which keeps a bus
-// contiguous. Assigned terminals and used slots leave movable and slots; scalar pins and a bus without room take the
-// plain assignment afterwards.
-void assign_io_buses(View& v, std::vector<std::pair<double, double>>& slots, std::vector<size_t>& movable,
-                     const std::vector<std::pair<double, double>>& centers, const Pin_blockers& blockers,
-                     const std::function<void(ph::Terminal&, const std::pair<double, double>&)>& install) {
-  const auto&  die = v.fp.die;
-  const double w = die.xh - die.xl, h = die.yh - die.yl;
-  const auto   along = [&](const std::pair<double, double>& s) {
-    const auto [x, y] = s;
-    if (x == die.xl) {
-      return y - die.yl;
-    }
-    if (y == die.yh) {
-      return h + x - die.xl;
-    }
-    if (x == die.xh) {
-      return h + w + die.yh - y;
-    }
-    return 2 * h + w + die.xh - x;
-  };
-  std::vector<size_t> ring(slots.size());
-  std::iota(ring.begin(), ring.end(), size_t{0});
-  std::ranges::stable_sort(ring, {}, [&](size_t j) { return along(slots[j]); });
-  const auto cost = [&](size_t terminal, size_t j) {
-    const auto [cx, cy] = centers[terminal];
-    const auto [sx, sy] = slots[j];
-    return std::abs(cx - sx) + std::abs(cy - sy) + pin_detour(blockers, die, sx, sy, cx, cy, cx, cy);
-  };
-  std::map<std::string, std::vector<size_t>> groups;
-  for (const auto t : movable) {
-    groups[v.io_buses[t]].push_back(t);
-  }
-  std::vector<std::vector<size_t>> buses;
-  for (auto& [name, group] : groups) {
-    std::ranges::sort(group, {}, [&](size_t t) { return v.io_bits[t]; });
-    const bool distinct = std::ranges::adjacent_find(group, {}, [&](size_t t) { return v.io_bits[t]; }) == group.end();
-    if (group.size() > 1 && distinct) {
-      buses.push_back(std::move(group));
-    }
-  }
-  std::ranges::stable_sort(buses, std::greater<>{}, [](const auto& g) { return g.size(); });
-  std::vector<char> used(slots.size()), placed(v.fp.terminals.size());
-  size_t            free_slots = slots.size(), pending = movable.size();
-  for (const auto& group : buses) {
-    std::vector<size_t> avail;
-    for (const auto j : ring) {
-      if (!used[j]) {
-        avail.push_back(j);
-      }
-    }
-    const size_t count = avail.size();
-    if (count < group.size()) {
-      continue;
-    }
-    double              best = std::numeric_limits<double>::infinity();
-    std::vector<size_t> sequence, chosen;
-    size_t              span = 0;
-    for (const bool reverse : {false, true}) {
-      auto order = group;
-      if (reverse) {
-        std::ranges::reverse(order);
-      }
-      size_t nearest = 0;
-      for (size_t k = 1; k < count; ++k) {
-        if (cost(order.front(), avail[k]) < cost(order.front(), avail[nearest])) {
-          nearest = k;
-        }
-      }
-      for (const size_t start : {size_t{0}, nearest}) {
-        const auto pick = ordered_pin_slots(order.size(), count, [&](size_t k, size_t slot) {
-          return cost(order[k], avail[(start + slot) % count]);
-        });
-        if (pick.empty()) {
-          continue;
-        }
-        double value = 0;
-        for (size_t k = 0; k < order.size(); ++k) {
-          value += cost(order[k], avail[(start + pick[k]) % count]);
-        }
-        if (value < best) {
-          best     = value;
-          sequence = order;
-          chosen.clear();
-          for (size_t k = 0; k < order.size(); ++k) {
-            chosen.push_back(avail[(start + pick[k]) % count]);
-          }
-          span = pick.back() - pick.front() + 1;  // free slots from its first to its last bit, both included
-        }
-      }
-    }
-    if (chosen.empty()) {
-      continue;
-    }
-    for (size_t k = 0; k < sequence.size(); ++k) {
-      install(v.fp.terminals[sequence[k]], slots[chosen[k]]);
-      used[chosen[k]]     = 1;
-      placed[sequence[k]] = 1;
-    }
-    free_slots        -= sequence.size();
-    pending           -= sequence.size();
-    const size_t gaps  = span - sequence.size();
-    if (gaps && free_slots - gaps >= pending) {
-      // close the skipped free slots inside the span (in ring order from the first bit's slot to the last's)
-      const auto first = std::ranges::find(avail, chosen.front()) - avail.begin();
-      for (size_t k = 0; k < span; ++k) {
-        const auto j = avail[(first + k) % count];
-        if (!used[j]) {
-          used[j] = 1;
-          --free_slots;
-        }
-      }
-    }
-  }
-  std::erase_if(movable, [&](size_t t) { return placed[t]; });
-  std::vector<std::pair<double, double>> remaining;
-  for (size_t j = 0; j < slots.size(); ++j) {
-    if (!used[j]) {
-      remaining.push_back(slots[j]);
-    }
-  }
-  slots = std::move(remaining);
-}
 // Rectangular Hungarian assignment; cost is Manhattan distance to each net's
 // current cell-pin centroid. Already fixed terminals reserve their slots. Slots
 // lie on the DIEAREA boundary, which an imported floorplan may set outside the core.
@@ -4401,9 +4267,6 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
   }
   // Detour around the hard macros between a slot and the pin's logic (zero without macros or with the option off).
   const auto          blockers = options.io_macro_detour ? pin_blockers(v.design, lef_track_capacity(tech)) : Pin_blockers{};
-  if (options.io_bus_order) {
-    assign_io_buses(v, slots, movable, centers, blockers, install_slot);
-  }
   const size_t        n = movable.size(), m = slots.size();
   // Only slots in some macro's shadow along their edge can pay a detour; the rest skip the evaluation.
   std::vector<bool>   shadowed(m);
@@ -11624,6 +11487,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     double               gate_gp_seconds = 0, gate_seconds = 0;
     std::string          gate_stop, gate_cut;
     std::string          short_json;  // the short-of-tracks test and report (B5), one JSON object
+    std::string          failure_json;  // legroute_failure (B5): did the global router fail, and why
   };
   std::optional<Plan_outcome>                                 plan_outcome;
   std::optional<Multirow_report>                              multirow_report;
@@ -14278,11 +14142,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     // plan.inflate=tile: OpenROAD's routability loop (gpl routeBase.cpp): congested tiles inflate their cells,
     // accumulating, round after round until the route fits (see Legroute_plan in place.hpp)
     const bool           tile_inflate          = options.legroute_plan.inflate == "tile";
-    // plan.gate_jumps (todo/livehd/3p-pnrflow.html, 2.2): the whole inflation map in a few bracketed resumes
-    const bool                   gate_jumps            = tile_inflate && options.legroute_plan.gate_jumps > 0;
-    const unsigned               feedback_rounds       = gate_jumps     ? options.legroute_plan.gate_jumps
-                                                         : tile_inflate ? options.legroute_plan.tile_rounds
-                                                                        : options.legroute_plan.rounds;
+    const unsigned               feedback_rounds = tile_inflate ? options.legroute_plan.tile_rounds : options.legroute_plan.rounds;
     std::vector<double>          tile_ratio;       // accumulated area ratio per movable cell
     double                       tile_added  = 0;  // accumulated inflation area
     size_t                       tile_best   = std::numeric_limits<size_t>::max();
@@ -14290,14 +14150,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     // plan.accept_hpwl: the best HPWL and residual of the rounds not rejected so far
     double                       accept_best_hpwl     = 0;
     size_t                       accept_best_residual = 0;
-    // The gate's state: the base pose every jump starts from (bracket: round 0; remap: the best round), its map and
-    // the inflation already in it, the bracket of scales, and what the gate cost (both loops report it).
-    std::optional<Plan_snapshot> gate_base;
-    Legroute_congestion          gate_base_map;
-    std::vector<double>          gate_base_ratio;
-    size_t                       gate_best_residual = 0, gate_first_residual = 0, gate_first_overflow = 0;
-    unsigned                     gate_base_round = 0;
-    double                       gate_scale = 1, gate_lo = 0, gate_hi = 0;
+    size_t                       accept_best_select   = 0;  // the same with plan.local_select (per-gcell terms included)
+    // What the gate cost (both loops report it).
+    size_t                       gate_first_residual = 0, gate_first_overflow = 0;
     unsigned                     gate_resumes    = 0;
     double                       gate_gp_seconds = 0;
     // (A8) where the gate's time goes: its global routes, the timing refreshes inside its GP resumes, and the
@@ -14321,10 +14176,6 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       bool               measured = false;  // a tile map was routed (the tile loop): the demand ratios are known
     };
     Short_where                  gate_where;
-    std::string                  gate_trace;               // JSON array items: one per measured round
-    bool                         gate_area_bound  = false;  // the last jump asked for more than the free placeable area
-    bool                         gate_density_now = false, gate_tried_other = false;  // gate_recover=auto
-    size_t                       gate_other_residual = 0;
     // true: the round needs no further recovery slice (the route fits, the candidate was rejected, the budget is
     // spent, or this is a measure-only round)
     const auto run_plan_round = [&](dp::Design& design,
@@ -14429,8 +14280,13 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       plan_residual = plan.residual();
       // local_soft + local_rounds (I-a): the route fits but gcells are over a local limit: up to local_rounds more
       // rounds spread them (bounded; with plan.accept_hpwl a round that inflates the boxes is rejected and stops them)
-      const bool local_more = tile_inflate && !gate_jumps && options.legroute_options.local_soft && plan_residual == 0
+      const bool local_more = tile_inflate && options.legroute_options.local_soft && plan_residual == 0
                               && plan.local_residual() > 0 && round < options.legroute_plan.local_rounds;
+      // plan.local_select (with local_soft): the rounds are still ranked (selection, plan.accept_hpwl, patience) by the
+      // full residual, the per-gcell terms included; local_soft then only decides when the loop may stop. Without it a
+      // compact round with gcells over the local limits wins (Asap7 minimax: routed WNS -146 ps against -113 estimated)
+      const bool   local_select = options.legroute_options.local_soft && options.legroute_plan.local_select;
+      const size_t select_residual = local_select ? plan.routing_residual() + plan.local_residual() : plan_residual;
       std::fprintf(stderr,
                    "legroute plan %u: %zu signals (%zu timed), %zu unresolved (%zu search-limited, %zu topology-disconnected), "
                    "%zu overflow edges / %zu tracks (H %zu, V %zu), %zu pops, %.3f s\n",
@@ -14451,7 +14307,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       // unrouted 9 to 26 times as often as the rest (Sky130 sha3, liteeth), and a placement that routes has few.
       std::fprintf(stderr, "legroute plan %u: %zu of %zu crossing nets needed the maze, in %zu gcells\n", round, plan.maze_nets,
                    plan.crossing_nets, plan.maze_gcells);
-      // The cut check (2.2), on the tile map of this route: reported by both loops, acted on by plan.gate_jumps.
+      // The cut check (2.2), on the tile map of this route: a report (the gate log, the ledger).
       gate_cut                  = {};
       gate_cut_reason           = {};
       std::string gate_cut_json = "null";
@@ -14574,34 +14430,43 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         };
         bool accepted    = false;
         bool hpwl_reject = false;
-        if (tile_inflate && !gate_jumps && options.legroute_plan.accept_hpwl > 0) {
+        if (tile_inflate && options.legroute_plan.accept_hpwl > 0) {
           // HPWL in the acceptance (I-a): a round that inflates the boxes more than it clears the residual is rejected
           const double round_hpwl = dp::hpwl(design);
           double       rise = 0, fall = 0;
           if (round > 0 && accept_best_hpwl > 0 && round_hpwl > options.legroute_plan.accept_hpwl * accept_best_hpwl
               && (!options.legroute_plan.accept_hpwl_fits || accept_best_residual == 0)) {
             rise        = round_hpwl / accept_best_hpwl - 1;
-            fall        = accept_best_residual > 0 ? 1 - double(plan_residual) / double(accept_best_residual) : 0;
+            fall        = accept_best_select > 0 ? 1 - double(select_residual) / double(accept_best_select) : 0;
             hpwl_reject = fall < rise;
           }
-          if (!hpwl_reject) {
+          if (!hpwl_reject && local_select) {
+            // plan.local_select: a round is judged against the last round the test kept, HPWL and residual of the same
+            // pose (the round-0 re-GP shrinks the HPWL but raises the per-gcell terms: the minima of different rounds
+            // would reject every later round that spreads it)
+            accept_best_hpwl     = round_hpwl;
+            accept_best_residual = round == 0 ? plan_residual : std::min(accept_best_residual, plan_residual);
+            accept_best_select   = select_residual;
+          } else if (!hpwl_reject) {
             accept_best_hpwl     = round == 0 ? round_hpwl : std::min(accept_best_hpwl, round_hpwl);
             accept_best_residual = round == 0 ? plan_residual : std::min(accept_best_residual, plan_residual);
+            accept_best_select   = round == 0 ? select_residual : std::min(accept_best_select, select_residual);
           }
           std::fprintf(stderr,
-                       "legroute plan %u: HPWL %.6g (best %.6g, +%.1f%%), residual %zu (best %zu, -%.1f%%)%s\n",
+                       "legroute plan %u: HPWL %.6g (best %.6g, +%.1f%%), residual %zu (best %zu, -%.1f%%)%s%s\n",
                        round,
                        round_hpwl,
                        accept_best_hpwl,
                        accept_best_hpwl > 0 ? 100 * (round_hpwl / accept_best_hpwl - 1) : 0.0,
-                       plan_residual,
-                       accept_best_residual,
+                       select_residual,
+                       accept_best_select,
                        100 * fall,
+                       select_residual != plan_residual ? " (plan.local_select: per-gcell terms included)" : "",
                        hpwl_reject ? ": rejected by plan.accept_hpwl" : "");
         }
         try {
           accepted = plan_selection->consider(round,
-                                              hpwl_reject ? std::numeric_limits<size_t>::max() : plan_residual,
+                                              hpwl_reject ? std::numeric_limits<size_t>::max() : select_residual,
                                               measured_plan->timing);
         } catch (...) {
           report_selection();
@@ -14620,126 +14485,11 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           gate_first_residual = plan_residual;
           gate_first_overflow = plan.overflow_tracks;
         }
-        if (gate_jumps) {
-          // Bracket, do not creep (2.2): the jump that made this pose is judged against the best round so far (in
-          // remap, its base); under 0.5% gain (or a timing rejection) is an overshoot.
-          const auto&  lp = options.legroute_plan;
-          const double gain = round > 0 && gate_best_residual > 0 ? 1 - double(plan_residual) / double(gate_best_residual) : 0;
-          const bool   better = round > 0 && gain >= .005 && !decision.reason.starts_with("timing");
-          if (round == 0 || better) {
-            gate_best_residual = plan_residual;
-          }
-          const double made  = round > 0 ? gate_scale : 0;  // the scale of the jump that made this pose
-          // A worse round is an overshoot only when the jump moved the hot spots: more gcells over 1 that were not
-          // over 1 on the base map than base hot gcells still over 1. Otherwise it under-cleared: the cells did not
-          // spread enough (a GP slice also tightens a legal base pose: Asap7 minimax 310 -> 595 at any scale).
-          size_t       still = 0, fresh = 0;
-          if (round > 0 && gate_base_map.cols == tile_map.cols && gate_base_map.rows == tile_map.rows) {
-            const auto use = [](const Legroute_congestion& m, size_t k) {
-              return std::max({k < m.horizontal.size() ? m.horizontal[k] : 0.0,
-                               k < m.vertical.size() ? m.vertical[k] : 0.0,
-                               k < m.hard_pin_use.size() ? m.hard_pin_use[k] : 0.0});
-            };
-            for (size_t k = 0; k < size_t(tile_map.cols) * size_t(tile_map.rows); ++k) {
-              if (use(tile_map, k) > 1) {
-                ++(use(gate_base_map, k) > 1 ? still : fresh);
-              }
-            }
-          }
-          const bool overshoot = round > 0 && !better && (fresh > still || decision.reason.starts_with("timing"));
-          bool       rebase    = round == 0;
-          // gate_recover=auto: the jump that overshot is first retried at the same scale with the other recovery
-          // (density renormalized or not: Sky130 liteeth spreads over its empty die without it, NVDLA a clumps with
-          // it); only when both overshot does the scale change, and the better of the two modes stays.
-          bool       toggled   = false;
-          if (round > 0 && lp.gate_recover == "auto") {
-            if (overshoot && !gate_tried_other) {
-              gate_other_residual = plan_residual;
-              gate_density_now    = !gate_density_now;
-              gate_tried_other = toggled = true;
-            } else {
-              if (overshoot && gate_other_residual < plan_residual) {
-                gate_density_now = !gate_density_now;
-              }
-              gate_tried_other = false;
-            }
-          }
-          if (round > 0 && !toggled) {
-            if (lp.gate_mode == "remap") {
-              rebase = !overshoot;  // a better or an under-clearing round is the next base, as in the stepping loop
-              if (overshoot) {
-                gate_scale /= 2;
-              }
-            } else {
-              (overshoot ? gate_hi : gate_lo) = gate_scale;
-              gate_scale                      = gate_hi > 0 ? (gate_lo + gate_hi) / 2 : gate_scale * 1.5;
-            }
-          }
-          gate_trace += std::format(
-              R"({}{{"round":{},"base_round":{},"scale":{},"residual":{},"overflow_tracks":{},"gain":{},"hot_still":{},"hot_fresh":{},"overshoot":{}}})",
-              gate_trace.empty() ? "" : ",",
-              round,
-              gate_base_round,
-              made,
-              plan_residual,
-              plan.overflow_tracks,
-              gain,
-              still,
-              fresh,
-              overshoot);
-          if (rebase) {
-            gate_base       = *measured_plan;
-            gate_base_map   = tile_map;
-            gate_base_round = round;
-            gate_base_ratio = round == 0 || tile_ratio.empty() ? std::vector<double>(size_t(design.num_movable), 1.0) : tile_ratio;
-          }
-          std::string stop;
-          if (measured_plan_pass) {
-            stop = "the route fits";
-          } else if (gate_resumes >= lp.gate_jumps) {
-            stop = "jump limit";
-          } else if (lp.gate_cut_stop == "at_once" && !gate_cut_reason.empty()) {
-            stop = gate_cut_reason;
-          } else if (lp.gate_cut_stop != "off" && round > 0 && !toggled && gain < .05
-                     && (!gate_cut_reason.empty() || gate_cut.hot_share > .5)) {
-            // stall: the jump gained under 5% while the overflow is bound (a cut, the net spans) or global
-            stop = std::format("{}: a jump gained {:.1f}% with {:.1f}% of the gcells at or over 1",
-                               gate_cut_reason.empty() ? std::string{"global"} : gate_cut_reason,
-                               100 * gain,
-                               100 * gate_cut.hot_share);
-          } else if (lp.gate_cut_stop != "off" && lp.gate_mode != "remap" && !overshoot && gate_area_bound && gate_hi == 0) {
-            // bracket only: a larger scale from the same base adds no area; remap measures and inflates the new pose
-            stop = "area-bound: the inflation asked for exceeds the free placeable area";
-          } else if (lp.gate_mode != "remap" && gate_hi > 0 && gate_hi - gate_lo < .125) {
-            stop = "bracket converged";
-          } else if (lp.gate_mode == "remap" && gate_scale < .125) {
-            stop = "scale exhausted";
-          }
-          std::fprintf(stderr,
-                       "legroute gate %u: residual %zu (%zu overflow tracks), jump scale %.3f gained %.1f%%, %zu base hot gcells "
-                                          "still over 1, %zu new (%s)%s%s\n",
-                       round,
-                       plan_residual,
-                       plan.overflow_tracks,
-                       made,
-                       100 * gain,
-                       still,
-                       fresh,
-                       round == 0  ? "base"
-                                          : overshoot ? "overshoot"
-                                          : better    ? "better"
-                                                      : "under-cleared",
-                       stop.empty() ? "" : "; stops: ",
-                       stop.c_str());
-          if (!stop.empty()) {
-            gate_stop = stop;
-            return true;
-          }
-        } else if (tile_inflate) {
+        if (tile_inflate) {
           // OpenROAD keeps inflating through rounds that are worse than the best one, and stops after tile_patience
           // rounds without a 0.5% gain; the best measured round is installed at the end either way.
-          if (double(plan_residual) < double(tile_best) * .995) {
-            tile_best   = plan_residual;
+          if (double(select_residual) < double(tile_best) * .995) {
+            tile_best   = select_residual;
             tile_misses = 0;
           } else {
             ++tile_misses;
@@ -14763,19 +14513,6 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       if (measure_only || (!plan_residual && !local_more) || (!tile_inflate && plan_residual > incumbent_limit)) {
         return true;
       }
-      if (gate_jumps && gate_base && round != gate_base_round) {
-        // the jump starts from its base pose (bracket: round 0; remap: the best round), not from this measured one
-        design          = gate_base->design;
-        final_gp_timing = gate_base->timing;
-        detail::install_handoff_io(design, v.fp.terminals, v.terminal_begin, gate_base->signal_pins);
-        if (live_session && gate_base->optimizer) {
-          live_session->restore(*gate_base->optimizer);
-        }
-        if (gate_base_round == 0 && options.legroute_plan.gate_recover == "full") {
-          plan_recovery_started = false;  // the resume from round 0 starts the recovery GP again, as the first one did
-        }
-        tile_map = gate_base_map;
-      }
       const bool local_bounds = local_scope && options.legroute_plan.local_tiles > 0;
       const auto weight       = node_weight_criticality(design);  // max net weight, at least 1
       double     guard        = INFINITY;
@@ -14792,82 +14529,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       for (int i = 0; i < design.num_movable; ++i) {
         movable_area += design.node_size_x[i] * design.node_size_y[i];
       }
-      if (gate_jumps) {
-        // One jump (2.2): a gcell's cells grow by clamp(r^alpha, 1, max) of its worst ratio r on the base map, times
-        // the scale, on top of the inflation already in the base pose. The 10% most critical cells keep their size
-        // unless they are the cause: half or more of their gcell's cell area is critical.
-        const auto&         lp = options.legroute_plan;
-        const double        tw = double(tile_map.bounds.xh - tile_map.bounds.xl) / std::max(1, tile_map.cols);
-        const double        th = double(tile_map.bounds.yh - tile_map.bounds.yl) / std::max(1, tile_map.rows);
-        std::vector<size_t> tile_of(size_t(design.num_movable), SIZE_MAX);
-        std::vector<double> tile_area(tile_map.cols > 0 && tile_map.rows > 0 ? size_t(tile_map.cols) * size_t(tile_map.rows) : 0,
-                                      0);
-        std::vector<double> tile_critical(tile_area.size(), 0);
-        for (int i = 0; i < design.num_movable && !tile_area.empty(); ++i) {
-          if (!design.node_macro.empty() && design.node_macro[size_t(i)]) {
-            continue;
-          }
-          const double cx = design.node_x[i] + design.node_size_x[i] / 2, cy = design.node_y[i] + design.node_size_y[i] / 2;
-          const int    tx         = std::clamp(int((cx - tile_map.bounds.xl) / tw), 0, tile_map.cols - 1);
-          const int    ty         = std::clamp(int((cy - tile_map.bounds.yl) / th), 0, tile_map.rows - 1);
-          const size_t t          = size_t(tx) * size_t(tile_map.rows) + size_t(ty);
-          tile_of[size_t(i)]      = t;
-          const double cell_area  = design.node_size_x[i] * design.node_size_y[i];
-          tile_area[t]           += cell_area;
-          tile_critical[t]       += weight[size_t(i)] >= guard ? cell_area : 0;
-        }
-        if (gate_base_ratio.size() != size_t(design.num_movable)) {
-          gate_base_ratio.assign(size_t(design.num_movable), 1.0);
-        }
-        tile_ratio.assign(size_t(design.num_movable), 1.0);
-        std::set<size_t> hot_tiles;
-        size_t           hot = 0, kept = 0, cause = 0;
-        for (int i = 0; i < design.num_movable; ++i) {
-          const size_t t      = tile_of[size_t(i)];
-          double       target = 1;
-          if (t != SIZE_MAX) {
-            const double r = std::max({t < tile_map.horizontal.size() ? tile_map.horizontal[t] : 0.0,
-                                       t < tile_map.vertical.size() ? tile_map.vertical[t] : 0.0,
-                                       t < tile_map.hard_pin_use.size() ? tile_map.hard_pin_use[t] : 0.0});
-            if (r > 1) {
-              target = std::clamp(std::pow(r, lp.gate_alpha), 1.0, lp.gate_max_ratio);
-              if (weight[size_t(i)] >= guard) {
-                if (2 * tile_critical[t] < tile_area[t]) {
-                  ++kept;
-                  target = 1;
-                } else {
-                  ++cause;
-                }
-              }
-            }
-          }
-          if (target > 1) {
-            ++hot;
-            hot_tiles.insert(t);
-          }
-          tile_ratio[size_t(i)]  = gate_base_ratio[size_t(i)] * (1 + (target - 1) * gate_scale);
-          grow[size_t(i)]        = design.node_size_x[i] * (tile_ratio[size_t(i)] - 1);
-          added                 += grow[size_t(i)] * design.node_size_y[i];
-        }
-        std::fprintf(stderr,
-                     "legroute gate %u: jump %u at scale %.3f from round %u: %zu cells in %zu gcells over 1 (%zu critical kept, "
-                                        "%zu critical in gcells they crowd), inflation %.4g (%.1f%% of the movable area)\n",
-                     round,
-                     gate_resumes + 1,
-                     gate_scale,
-                     gate_base_round,
-                     hot,
-                     hot_tiles.size(),
-                     kept,
-                     cause,
-                     added,
-                     movable_area > 0 ? 100 * added / movable_area : 0.0);
-        if (hot == 0) {
-          gate_stop = "no gcell over 1";
-          std::fprintf(stderr, "legroute gate %u: stops (%s)\n", round, gate_stop.c_str());
-          return true;
-        }
-      } else if (tile_inflate) {
+      if (tile_inflate) {
         // the cells whose centre is in a congested tile grow by min((c / min)^e, max), the round's share of the
         // budget scaling every tile's growth down when it is exceeded (OpenROAD scaleInflationToBudget)
         const auto&         lp = options.legroute_plan;
@@ -14878,7 +14540,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         double              step_area = 0;
         const double        tw = double(tile_map.bounds.xh - tile_map.bounds.xl) / std::max(1, tile_map.cols);
         const double        th = double(tile_map.bounds.yh - tile_map.bounds.yl) / std::max(1, tile_map.rows);
-        size_t              hot = 0, tile_guarded = 0;
+        size_t              hot = 0, tile_guarded = 0, tile_capped = 0;
         for (int i = 0; i < design.num_movable && tile_map.cols > 0 && tile_map.rows > 0; ++i) {
           if (!design.node_macro.empty() && design.node_macro[size_t(i)]) {
             continue;
@@ -14902,8 +14564,10 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
             continue;
           }
           double r = std::min(std::pow(c / lp.tile_min_congestion, lp.tile_exponent), lp.tile_max_ratio);
-          if (lp.tile_cell_max > 0) {  // the accumulated ratio stays within tile_cell_max
-            r = std::min(r, lp.tile_cell_max / tile_ratio[size_t(i)]);
+          if (lp.tile_cell_max > 0
+              && r > lp.tile_cell_max / tile_ratio[size_t(i)]) {  // the accumulated ratio stays within tile_cell_max
+            r = lp.tile_cell_max / tile_ratio[size_t(i)];
+            ++tile_capped;
             if (r <= 1 + 1e-9) {
               continue;
             }
@@ -14920,11 +14584,25 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           grow[size_t(i)]        = design.node_size_x[i] * (tile_ratio[size_t(i)] - 1);
           added                 += grow[size_t(i)] * design.node_size_y[i];
         }
-        tile_added += step_area * scale;
-        std::fprintf(stderr, "legroute plan %u: tile inflation: %zu cells in congested tiles (%zu timing-critical kept), step area %.4g (scale %.3f), total %.4g of budget %.4g\n",
-                     round, hot, tile_guarded, step_area * scale, scale, tile_added, budget);
+        tile_added                  += step_area * scale;
+        // the largest accumulated ratio after this round: with tile_cell_max, the cap binds only when it is reached
+        // (tile_capped counts the cells it held this round; 0 in every round = the cap was a no-op)
+        const double tile_ratio_max  = tile_ratio.empty() ? 1.0 : *std::ranges::max_element(tile_ratio);
+        std::fprintf(stderr,
+                     "legroute plan %u: tile inflation: %zu cells in congested tiles (%zu timing-critical kept), step area %.4g "
+                                            "(scale %.3f), total %.4g of budget %.4g; largest accumulated cell ratio %.3f, %zu held by tile_cell_max %g\n",
+                     round,
+                     hot,
+                     tile_guarded,
+                     step_area * scale,
+                     scale,
+                     tile_added,
+                     budget,
+                     tile_ratio_max,
+                     tile_capped,
+                     lp.tile_cell_max);
         if (hot == 0 || share <= 0) {
-          gate_stop = hot == 0 ? "no congested tile" : "budget spent";
+          gate_stop = hot == 0 ? (tile_capped ? "every congested cell at tile_cell_max" : "no congested tile") : "budget spent";
           std::fprintf(stderr, "legroute plan %u: tile loop stops (%s)\n", round, gate_stop.c_str());
           return true;
         }
@@ -14946,52 +14624,6 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         grow[i]            = design.node_size_x[i] * (ratio - 1);
         added             += grow[i] * design.node_size_y[i];
       }
-      // Room for hard-pin cells (0.5, opt-in): a cell with 3+ hard input pins widens by hard_cell_pad sites, one with
-      // 1-2 in a gcell at hard_pin_pad_near of the hard-pin limit by hard_pin_pad_near_sites. It scales with the
-      // inflation below when the core is short, and alone does not make a round worth a GP slice.
-      std::vector<double> padded;
-      if (const auto& lo = options.legroute_options;
-          (lo.hard_cell_pad > 0 || lo.hard_pin_pad_near > 0) && size_t(design.num_movable) <= v.cells.size()) {
-        const auto rule = legroute_hard_pin_rule(tech, profile, lo.route_escape);
-        padded.assign(size_t(design.num_movable), 0);
-        std::map<std::string, unsigned> hard_of;
-        const double tw = tile_map.cols > 0 ? double(tile_map.bounds.xh - tile_map.bounds.xl) / tile_map.cols : 0;
-        const double th = tile_map.rows > 0 ? double(tile_map.bounds.yh - tile_map.bounds.yl) / tile_map.rows : 0;
-        size_t       n3 = 0, n12 = 0;
-        for (int i = 0; i < design.num_movable; ++i) {
-          if (!design.node_macro.empty() && design.node_macro[size_t(i)]) {
-            continue;
-          }
-          const auto& name = v.cells[size_t(i)].macro;
-          auto        it   = hard_of.find(name);
-          if (it == hard_of.end()) {
-            const auto m = tech.macros.find(name);
-            it           = hard_of.emplace(name, m == tech.macros.end() ? 0u : hard_input_pins(m->second, rule)).first;
-          }
-          double sites = 0;
-          if (it->second >= 3) {
-            sites  = lo.hard_cell_pad;
-            n3    += sites > 0;
-          } else if (it->second > 0 && lo.hard_pin_pad_near > 0 && tw > 0 && th > 0 && !tile_map.hard_pin_ratio.empty()) {
-            const double cx = design.node_x[i] + design.node_size_x[i] / 2, cy = design.node_y[i] + design.node_size_y[i] / 2;
-            const int    tx = std::clamp(int((cx - tile_map.bounds.xl) / tw), 0, tile_map.cols - 1);
-            const int    ty = std::clamp(int((cy - tile_map.bounds.yl) / th), 0, tile_map.rows - 1);
-            const size_t t  = size_t(tx) * size_t(tile_map.rows) + size_t(ty);
-            if (t < tile_map.hard_pin_ratio.size() && tile_map.hard_pin_ratio[t] >= lo.hard_pin_pad_near) {
-              sites = lo.hard_pin_pad_near_sites;
-              ++n12;
-            }
-          }
-          padded[size_t(i)]  = sites * design.layout.site_width;
-          grow[size_t(i)]   += padded[size_t(i)];
-          added             += padded[size_t(i)] * design.node_size_y[i];
-        }
-        std::fprintf(stderr,
-                     "legroute plan %u: hard-pin padding on %zu cells with 3+ hard pins and %zu with 1-2 near the limit\n",
-                     round,
-                     n3,
-                     n12);
-      }
       // the widened cells must fit the core: the GP target density rises up to 0.90 of the free core area (fixed
       // nodes clipped to the core), beyond that the inflation scales down
       const auto& l          = design.layout;
@@ -15003,7 +14635,6 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       }
       const double free_area = std::max(0.0, (l.xh - l.xl) * (l.yh - l.yl) - fixed_area);
       const double wanted    = added;
-      gate_area_bound        = movable_area + wanted > .90 * free_area;
       // A repair tries only the inflation that fits, then remeasures. An
       // oversized virtual proposal alone is not a physical capacity proof.
       if (movable_area + added > .90 * free_area) {
@@ -15011,10 +14642,25 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         for (auto& g : grow) {
           g *= scale;
         }
-        for (auto& p : padded) {
-          p *= scale;
-        }
         added *= scale;
+      }
+      {
+        // Hard feasibility (3p-pnrflow I-a): a widened cell stays within half the core width. GP rejects a movable
+        // node wider than the core ('movable node does not fit core'), which the synth driver read as a core too dense
+        // and answered with an area retry of the whole flow (NVDLA p: a cell widened x410, 1.10 of the core width).
+        const double half_core = .5 * (l.xh - l.xl);
+        size_t       held      = 0;
+        for (int i = 0; i < design.num_movable; ++i) {
+          if (grow[size_t(i)] > 0 && design.node_size_x[i] + grow[size_t(i)] > half_core) {
+            const double kept  = std::max(0.0, half_core - design.node_size_x[i]);
+            added             -= (grow[size_t(i)] - kept) * design.node_size_y[i];
+            grow[size_t(i)]    = kept;
+            ++held;
+          }
+        }
+        if (held) {
+          std::fprintf(stderr, "legroute plan %u: %zu widened cells held at half the core width (%.4g)\n", round, held, half_core);
+        }
       }
       const double density
           = free_area > 0 ? std::max(control.target_density, (movable_area + added) / free_area) : control.target_density;
@@ -15030,12 +14676,6 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                    control.target_density,
                    density);
       bool inflating = std::ranges::any_of(grow, [](double g) { return g > 0; });
-      if (!padded.empty()) {
-        inflating = false;
-        for (size_t i = 0; i < padded.size(); ++i) {
-          inflating |= grow[i] - padded[i] > 1e-9;
-        }
-      }
       if (!coarse_feedback && !inflating) {
         // Nothing to widen: the residual is unresolved nets (a search budget, no measured overflow) or overflow
         // whose cells are all timing-protected. A GP slice without inflation has no routing objective, only
@@ -15284,11 +14924,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                                                  minimum_steps,
                                                                         {},
                                                  false,
-                                                 (global_recovery || coarse_feedback) && !plan_recovery_started
-                                                     && (!gate_jumps || options.legroute_plan.gate_recover == "full"),
-                                                 gate_jumps
-                                                     && (options.legroute_plan.gate_recover == "density"
-                                                         || (options.legroute_plan.gate_recover == "auto" && gate_density_now)))
+                                                 (global_recovery || coarse_feedback) && !plan_recovery_started,
+                                                 false)
                                                 : dp::place(design, ctl, ctl.checkpoint ? nullptr : &state);
       const unsigned iterations = unsigned(placed.iterations);
       const double   round_gp_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - gp_start).count();
@@ -15412,12 +15049,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       if (!best_plan) {
         throw std::logic_error("legroute plan did not retain its initial measured pose");
       }
-      gate_base.reset();
       const double gate_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - gate_start).count();
       const double gate_cpu     = process_cpu_s() - gate_cpu0;
-      const auto   gate_name    = gate_jumps     ? "jumps-" + options.legroute_plan.gate_mode
-                                  : tile_inflate ? std::string{"tile"}
-                                                 : std::string{"pressure"};
+      const auto   gate_name    = tile_inflate ? std::string{"tile"} : std::string{"pressure"};
       // (2.2, item 4) what the gate cost and where it ended, comparable between the loops
       std::fprintf(stderr,
                    "legroute gate: %s loop, %u GP resumes, GP %.1f s of %.1f s, overflow tracks %zu -> %zu (residual %zu -> "
@@ -15444,7 +15078,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                    gate_timing_seconds,
                    std::max(0.0, gate_seconds - gate_route_seconds - gate_gp_seconds));
       const auto gate_json = std::format(
-          R"({{"loop":"{}","resumes":{},"gp_seconds":{},"seconds":{},"cpu_seconds":{},"gp_cpu_seconds":{},"route_seconds":{},"timing_seconds":{},"first_residual":{},"final_residual":{},"first_overflow_tracks":{},"final_overflow_tracks":{},"stop":"{}","cut_bound":"{}","trace":[{}]}})",
+          R"({{"loop":"{}","resumes":{},"gp_seconds":{},"seconds":{},"cpu_seconds":{},"gp_cpu_seconds":{},"route_seconds":{},"timing_seconds":{},"first_residual":{},"final_residual":{},"first_overflow_tracks":{},"final_overflow_tracks":{},"stop":"{}","cut_bound":"{}","trace":[]}})",
           gate_name,
           gate_resumes,
           gate_gp_seconds,
@@ -15458,8 +15092,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           gate_first_overflow,
           selected_report.overflow_tracks,
           gate_stop.empty() ? stop_reason : gate_stop,
-          gate_cut_reason,
-          gate_trace);
+          gate_cut_reason);
       design          = best_plan->design;
       final_gp_timing = best_plan->timing;
       detail::install_handoff_io(design, v.fp.terminals, v.terminal_begin, best_plan->signal_pins);
@@ -15511,11 +15144,23 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       const double edges_h = shortage.edges_h, edges_v = shortage.edges_v, demand_h = shortage.demand_h,
                    demand_v = shortage.demand_v;
       const double grid_um2 = shortage.grid_um2, fit_um2 = shortage.fit_um2;
-      const auto   box_json   = [](const std::array<int, 4>& b) { return std::format("[{},{},{},{}]", b[0], b[1], b[2], b[3]); };
-      const auto   short_json = std::format(
+      const bool   may_grow = area_helps && !has_macros && options.allow_increase_area && options.generated_core
+                            && options.legroute_area_restarts_used < options.legroute_area_restarts;
+      // B5: the one definition of "the global router fails" (legroute_failure); growth is the last resort, so a plan
+      // that restarts on a larger core has not failed yet
+      const auto failure       = legroute_failure(selected_report, overflow_left && may_grow);
+      const bool failure_stops = failure.failed && !options.legroute_continue_on_failure;
+      std::fprintf(stderr,
+                   "legroute gate: %s%s\n",
+                   failure.line().c_str(),
+                   !failure.failed                        ? ""
+                   : options.legroute_continue_on_failure ? "; synth.place.legroute.continue_on_failure: the flow routes it anyway"
+                                                          : "; the flow stops before the detailed route");
+      const auto box_json   = [](const std::array<int, 4>& b) { return std::format("[{},{},{},{}]", b[0], b[1], b[2], b[3]); };
+      const auto short_json = std::format(
           R"({{"short":{},"stop":{},"short_h":{},"short_v":{},"short_nets":{},"overflow_edges_share_h":{},"overflow_edges_share_v":{},"demand_ratio_h":{},"demand_ratio_v":{},"demand_measured":{},"span_ratio_h":{},"span_ratio_v":{},"cut_ratio":{},"cut_vertical":{},"cut_index":{},"cut_nets":{},"cut_tracks":{},"hot_share":{},"overflow_tracks_h":{},"overflow_tracks_v":{},"overflow_box_h":{},"overflow_box_v":{},"unrouted":{},"signals":{},"threshold_edges":{},"threshold_demand":{},"grid_um2":{},"fit_um2":{},"fit_ratio":{}}})",
           plan_short,
-          plan_short && options.legroute_stop_short,
+          failure_stops,
           short_h,
           short_v,
           short_nets,
@@ -15559,16 +15204,11 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                    fit_um2,
                    fit_um2 / std::max(1e-9, grid_um2),
                    grid_um2,
-                   plan_short && options.legroute_stop_short
-                       ? "; synth.place.legroute.stop_short: no core growth, the flow stops before the detailed route"
-                       : "");
+                   "");
       if (!options.output_dir.empty() && plan_short) {
         std::ofstream report(options.output_dir + "/short_of_tracks.json");
         report << short_json << '\n';
       }
-      const bool may_grow = area_helps && !has_macros && options.allow_increase_area && options.generated_core
-                            && options.legroute_area_restarts_used < options.legroute_area_restarts
-                            && !(plan_short && options.legroute_stop_short);
       if (!options.output_dir.empty()) {
         std::ofstream report(options.output_dir + "/legroute_plan_selection.json");
         report << std::format(
@@ -15584,7 +15224,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
             !overflow_left ? "fits" : may_grow ? "area_restart" : "continued_with_overflow",
             selected_local_scope,
             gate_json)
-               << "\"short\":" << short_json << ',' << legroute_plan_json(selected_report).substr(1) << '\n';
+               << "\"short\":" << short_json << ",\"failure\":" << failure.json() << ',' << legroute_plan_json(selected_report).substr(1)
+               << '\n';
         if (!report) {
           throw std::runtime_error("cannot write legroute plan selection");
         }
@@ -15598,7 +15239,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                                   gate_seconds,
                                   gate_stop.empty() ? stop_reason : gate_stop,
                                   gate_cut_reason,
-                                  short_json};
+                                  short_json,
+                                  failure.json()};
       if (!overflow_left) {
         return;
       }
@@ -15620,8 +15262,6 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                      "legroute plan: %s; %s, so placement continues to the terminal legalizer with that round\n",
                      why.c_str(),
                      !area_helps ? "too little for a larger core to pay"
-                     : plan_short && options.legroute_stop_short
-                         ? "the plan is short of tracks and synth.place.legroute.stop_short holds the core"
                      : has_macros ? "a larger core would place the macros again"
                      : options.allow_increase_area && options.generated_core
                          ? std::format("legroute.area_restarts ({}) is used up", options.legroute_area_restarts).c_str()
@@ -15667,76 +15307,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         // iterate under an external continuation): on vortex it ran to the 1500-step cap at 0.285 density overflow,
         // where the plain solve settles at 0.097 in 460 steps, and the plan then routed (and spread) that unconverged
         // placement for two hours at -2.7 ns.
-        // Room for hard-pin cells (0.5, opt-in legroute.hard_cell_pad): during this solve a standard cell with 3+ hard
-        // input pins carries a halo of ceil(pad / 2) sites per side in density (the solver pads and unpads it), when
-        // the padded movable area still fits the target density. The halo is gone before the session is seeded.
-        std::vector<double> saved_halo;
-        if (const auto pad = options.legroute_options.hard_cell_pad;
-            pad > 0 && v.design.node_halo_x.size() == v.design.node_x.size() && size_t(v.design.num_movable) <= v.cells.size()) {
-          const auto   rule    = legroute_hard_pin_rule(tech, ph::detect_tech_profile(tech), options.legroute_options.route_escape);
-          const double side    = std::ceil(double(pad) / 2) * v.design.layout.site_width;
-          const auto&  l       = v.design.layout;
-          double       movable = 0, extra = 0, fixed = 0;
-          std::map<std::string, unsigned> hard_of;
-          std::vector<int>                hard;
-          for (int i = 0; i < v.design.num_movable; ++i) {
-            movable += v.design.node_size_x[i] * v.design.node_size_y[i];
-            if (!v.design.node_inflatable.empty() && !v.design.node_inflatable[size_t(i)]) {
-              continue;
-            }
-            const auto& name = v.cells[size_t(i)].macro;
-            auto        it   = hard_of.find(name);
-            if (it == hard_of.end()) {
-              const auto m = tech.macros.find(name);
-              it           = hard_of.emplace(name, m == tech.macros.end() ? 0u : hard_input_pins(m->second, rule)).first;
-            }
-            if (it->second >= 3 && v.design.node_halo_x[size_t(i)] == 0) {
-              hard.push_back(i);
-              extra += 2 * side * v.design.node_size_y[i];
-            }
-          }
-          for (size_t i = size_t(v.design.num_movable); i < v.design.node_x.size(); ++i) {
-            const double w  = std::min(v.design.node_x[i] + v.design.node_size_x[i], l.xh) - std::max(v.design.node_x[i], l.xl);
-            const double h  = std::min(v.design.node_y[i] + v.design.node_size_y[i], l.yh) - std::max(v.design.node_y[i], l.yl);
-            fixed          += std::max(0.0, w) * std::max(0.0, h);
-          }
-          const double free_area = std::max(0.0, (l.xh - l.xl) * (l.yh - l.yl) - fixed);
-          const bool   fits      = !hard.empty() && movable + extra <= gp.target_density * free_area;
-          std::fprintf(stderr,
-                       "global placement: hard-pin padding %s on %zu cells (%.0f DBU per side; movable %.4g + %.4g of %.4g at "
-                       "density %.3f)\n",
-                       fits ? "applied" : "skipped",
-                       hard.size(),
-                       side,
-                       movable,
-                       extra,
-                       free_area,
-                       gp.target_density);
-          if (fits) {
-            saved_halo = v.design.node_halo_x;
-            for (const int i : hard) {
-              v.design.node_halo_x[size_t(i)] = side;
-            }
-          }
-        }
-        struct Halo_restore {
-          dp::Design&          design;
-          std::vector<double>& saved;
-          ~Halo_restore() {
-            if (!saved.empty()) {
-              design.node_halo_x = std::move(saved);
-              saved.clear();
-            }
-          }
-        };
-        std::optional<dp::Result> padded_solve;
-        {
-          Halo_restore restore{v.design, saved_halo};
-          padded_solve = gui_native_place(v.design, gp, options, [&] {
-            return standalone_hints && placement_hints && !placement_hints->has_pull_hints();
-          });
-        }
-        auto solved               = std::move(*padded_solve);
+        auto solved = gui_native_place(v.design, gp, options, [&] {
+          return standalone_hints && placement_hints && !placement_hints->has_pull_hints();
+        });
         // A cold optimizer is created by its first step: one step from the converged pose, no hooks.
         auto seed                 = gp;
         seed.max_iterations       = seed.schedule_iterations = 1;
@@ -18152,6 +17725,13 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           plan_json.AddMember("short", rapidjson::Value(short_doc, allocator), allocator);
         }
       }
+      if (!plan_outcome->failure_json.empty()) {
+        rapidjson::Document failure_doc(&allocator);
+        failure_doc.Parse(plan_outcome->failure_json.c_str());
+        if (!failure_doc.HasParseError()) {
+          plan_json.AddMember("failure", rapidjson::Value(failure_doc, allocator), allocator);
+        }
+      }
       json.AddMember("legroute", plan_json, allocator);
     }
     json.AddMember("macro_gp_timing_for_resynthesis", bool(result.macro_gp_timing), allocator);
@@ -19460,25 +19040,16 @@ int gui::serve_frozen_owner(int fd, int parent, uint64_t native_identity) {
 }
 
 
-gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report,
-                                physical::Floorplan* spilled, const std::vector<double>* comp_slack_ps) {
+gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report) {
   const auto& tech  = options.technology().lef;
   auto        frame = placed;
   auto        lopt  = options.legroute_options;
   lopt.capacity_share = legroute_capacity_share(options);
-  lopt.spill          = options.legroute_plan.spill;
-  lopt.spill_crit     = options.legroute_plan.spill_crit;
-  if (lopt.spill && comp_slack_ps) {
-    lopt.spill_slack_ps = *comp_slack_ps;
-  }
   gcell::Hints hints;
   auto plan = legroute_plan(tech, frame, timing::Feedback{}, lopt, {}, physical::detect_tech_profile(tech),
                             options.legroute_plan.net_pops, nullptr, nullptr, &hints);
   if (report) {
     *report = std::move(plan);
-  }
-  if (spilled && lopt.spill) {
-    *spilled = std::move(frame);
   }
   return hints;
 }

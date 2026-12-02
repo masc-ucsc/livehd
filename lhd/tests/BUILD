@@ -3009,6 +3009,17 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_route_unroutable_smoke",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_route_unroutable_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "lhd_color_resynth_smoke",
     size = "small",
     timeout = "moderate",

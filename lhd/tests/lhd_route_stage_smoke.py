@@ -72,11 +72,6 @@ assert 'pass.place.restore' in warm['recipe'], warm['recipe']
 assert delivered == (root / 'routed_def/out.def').read_text() == Path(route['routed_def']).read_text()
 assert warm['qor']['place']['route'] == route
 
-# The opt-in cell metal in the global capacity (3p-pnrflow 0.2) still routes the design completely and cleanly.
-opts = run('opts', ['--set', 'synth.route=true', '--set', 'synth.place.legroute.cell_metal_charge=1'], emit=False)
-opts_route = opts['qor']['place']['route']
-assert opts_route['complete'] and opts_route['unrouted'] == 0 and opts_route['findings'] == 0, opts_route
-
 # The clock stage (opt-in) routes the clock first, then the rest, completely.
 clock = run('clock_stage', ['--set', 'synth.route=true', '--set', 'synth.route.clock_stage=true'], emit=False)
 clock_route = clock['qor']['place']['route']

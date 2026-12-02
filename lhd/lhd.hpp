@@ -902,12 +902,15 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::integer,
      "with legroute and allow_increase_area on a generated core: core growths the plan's leftover routing overflow "
      "may ask for; after that the best measured round goes to the terminal legalizer with its overflow reported"},
-    {"place.legroute.stop_short",
+    {"place.legroute.continue_on_failure",
      "false",
      Synth_set_option::Kind::boolean,
-     "with legroute (3p-pnrflow B5): a plan short of tracks (short_edges, short_demand) takes no core growth and the flow "
-     "stops before the detailed route with place/short_of_tracks.json (where the plan is short, by direction and by cut, "
-     "and the core area that would fit) unless synth.route.short_route_anyway; false: the test is only reported"},
+     "with legroute and route (3p-pnrflow B5): when the global router fails (after the gate's rounds and core growths "
+     "the plan still has overflow, nets it did not connect, or a gcell over a real capacity: route use, cell density, "
+     "pins, hard pins) the flow stops before the detailed route with error class unroutable (exit 13), naming "
+     "place/legroute_plan_selection.json and the worst gcells; the placement DEF and the gate report are still written. "
+     "true: try to see what happens, for debugging, not the default: route the placement anyway (the report is still "
+     "written)"},
     {"place.legroute.short_demand",
      "0.85",
      Synth_set_option::Kind::file,
@@ -1026,7 +1029,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.chunk.route_layers", "", Synth_set_option::Kind::file, "inclusive LEF routing range for chunk track estimates and IO slots, e.g. M2:M7"},
     {"place.io.spread", "false", Synth_set_option::Kind::boolean, "try wider track spacing and corner margins on automatic top-level pins and chunk IO contracts"},
     {"place.io.macro_detour", "true", Synth_set_option::Kind::boolean, "automatic top-level pins pay the detour around hard macros between the pin and its logic, so pins avoid edge stretches a macro shadows"},
-    {"place.io.bus_order", "false", Synth_set_option::Kind::boolean, "automatic top-level pins of one bus take legal slots in bit order, contiguous along the perimeter (a wide bus wraps onto the next edge), largest bus first; scalar pins then take the remaining slots"},
     {"place.chunk.area_weight", "0", Synth_set_option::Kind::file, "weight of physical area versus worker memory in target-home partitioning, from 0 to 1"},
     {"place.chunk.shape_rank", "0", Synth_set_option::Kind::integer, "choose a distinct feasible frame by its coarse wirelength rank"},
     {"place.chunk.target",
@@ -1782,48 +1784,17 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::boolean,
      "with plan.accept_hpwl: the HPWL test applies only once a round fits (residual 0); rounds that still clear a "
      "residual are judged by the residual alone"},
-    {"place.legroute.plan.tile_cell_max",
-     "0",
-     Synth_set_option::Kind::file,
-     "with plan.inflate=tile: largest accumulated area ratio of one cell over all rounds (the per-round growth compounds; "
-     "without a cap a cell can grow wider than the core and final legalization retries the area); 0: no cap"},
-    {"place.legroute.plan.gate_jumps",
-     "0",
-     Synth_set_option::Kind::integer,
-     "with plan.inflate=tile: at most this many GP resumes, each applying the whole inflation map of the measured gcell "
-     "ratios (bracketed scale) instead of the tile_budget_parts steps; 0 keeps the stepping loop"},
-    {"place.legroute.plan.gate_mode",
-     "bracket",
-     Synth_set_option::Kind::file,
-     "with plan.gate_jumps: bracket (every resume from the first measured pose and map; scale 1, 1.5 while it "
-     "under-clears, midpoint after an overshoot) or remap (a better round becomes the base and its map multiplies in; a "
-     "worse one halves the scale)"},
-    {"place.legroute.plan.gate_alpha", "2", Synth_set_option::Kind::file, "with plan.gate_jumps: a gcell's cells grow by its worst ratio to this power"},
-    {"place.legroute.plan.gate_max_ratio", "3", Synth_set_option::Kind::file, "with plan.gate_jumps: largest area ratio of one gcell's cells"},
-    {"place.legroute.plan.gate_cut_stop",
-     "stall",
-     Synth_set_option::Kind::file,
-     "with plan.gate_jumps: stall (stop when a jump gains under 5% while the cut check bounds the overflow, nets across a "
-     "die bisection or net spans over the grid's tracks, or more than half of the gcells are over 1), at_once (stop on "
-     "the bound alone, also before the first jump) or off"},
-    {"place.legroute.plan.gate_recover",
-     "off",
-     Synth_set_option::Kind::file,
-     "with plan.gate_jumps: full (a jump from the first measured pose restarts the recovery GP, wirelength and density "
-     "renormalized, like the stepping loop's first slice), density (every jump renormalizes the density weight only), "
-     "off (the converged optimizer continues) or auto (off; a jump that overshoots is retried once with density)"},
-    {"place.legroute.plan.spill",
+    {"place.legroute.plan.local_select",
      "false",
      Synth_set_option::Kind::boolean,
-     "with synth.route and legroute: tier A spill (3p-pnrflow 2.4) on the global route that makes the router's gcell "
-     "hints, after the gate: a gcell over its hard-pin, cell-density or pin-density limit moves its floating, non-critical "
-     "standard cells (no clocked cell) to the neighbour gcells that stay within every limit with them, the least wire "
-     "growth first; the router gets the moved wishes"},
-    {"place.legroute.plan.spill_crit",
-     "0.5",
+     "with legroute.local_soft: the rounds are still ranked (best round, plan.accept_hpwl, tile_patience) by the full "
+     "residual, the per-gcell limits included; local_soft then only decides when the loop may stop"},
+    {"place.legroute.plan.tile_cell_max",
+     "16",
      Synth_set_option::Kind::file,
-     "with plan.spill: the highest criticality (1 at the worst pin slack, 0 at 200 ps above it: legroute's crit window) of a cell "
-     "that may move"},
+     "with plan.inflate=tile: largest accumulated area ratio of one cell over all rounds (the "
+     "per-round growth compounds: NVDLA p reached x410 and its rounds inflated HPWL; every widened cell also stays "
+     "within half the core width); 0: no cap"},
     {"place.legroute.plan.max_inflate",
      "1.5",
      Synth_set_option::Kind::file,
@@ -1839,12 +1810,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::boolean,
      "with legroute: route on the pin-escape layer as well (ASAP7 M2, FastRoute's MIN_ROUTING_LAYER), its tracks less "
      "the power rails counting toward capacity; false keeps it out of the plan's routing stack"},
-    {"place.legroute.sync_route_stack",
-     "false",
-     Synth_set_option::Kind::boolean,
-     "with legroute: leave out of the global capacity the top layers the detailed router leaves out (Sky130HD met5, whose "
-     "via puts a 1.18 um pad on met4 tracks 0.92 um apart, without route.upper_wide_pads); false counts every layer of "
-     "the stack"},
     {"place.legroute.local_soft",
      "false",
      Synth_set_option::Kind::file,
@@ -1874,21 +1839,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "loop spreads that gcell (Sky130 sha3: a limit of 8 left 334 unrouted nets against 182 without one). Given per area "
      "of a gcell 2 rows by 2 flops and scaled to the gcell size (22 at the default 4 x 2). auto: half the lowest routed "
      "layer's tracks across the gcell; 0: no limit"},
-    {"place.hard_pin_pad",
-     "0",
-     Synth_set_option::Kind::integer,
-     "with legroute: extra sites a standard cell with three or more hard input pins (no taller than 1.2 tracks of the "
-     "lowest routed layer) takes in the gate's cell density and in the plan rounds' widening; global placement pads it "
-     "by ceil(n/2) sites per side when the padded area fits the target density. 0: no padding"},
-    {"place.hard_pin_pad.near",
-     "0",
-     Synth_set_option::Kind::file,
-     "with legroute: a cell with one or two hard pins in a gcell holding at least this fraction of the hard-pin limit "
-     "takes place.hard_pin_pad.near_sites extra sites in the gate's cell density and the plan rounds' widening; 0: off"},
-    {"place.hard_pin_pad.near_sites",
-     "1",
-     Synth_set_option::Kind::integer,
-     "with legroute and place.hard_pin_pad.near: the extra sites of such a cell"},
     {"place.legroute.maze_gate_share",
      "off",
      Synth_set_option::Kind::file,
@@ -1899,61 +1849,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "with legroute: pin-aware capacity. Each connected standard-cell pin takes a landing with a short stub on the two "
      "lowest routed layers of its gcell (sized from the layers' pitches); this scales it, 0 makes pins free"},
-    {"place.legroute.cell_metal_charge",
-     "0",
-     Synth_set_option::Kind::file,
-     "with legroute: standard-cell metal in the global capacity. The obstructions and signal-pin shapes of the cells on "
-     "a routed layer (Sky130HD flops: met1 runs inside the cell) take the tracks they cover over their length, as a "
-     "share of a track across their gcell, times this factor; 0: cell metal is free (the power rails are taken anyway)"},
-    {"place.legroute.layered",
-     "false",
-     Synth_set_option::Kind::boolean,
-     "with legroute: per-layer global route (3p-pnrflow 2.1). A capacity per routed layer on the one grid instead of the "
-     "H/V sums, and a layer per straight run of each tree by a dynamic program (edge use and vias). The escape layer has "
-     "no crossing capacity under five or more layers above it (ASAP7 M2); on smaller stacks (Sky130 met1) it keeps what "
-     "rails, cell metal, local nets and pin stubs leave, less where hard pins crowd, for short runs only. The stack "
-     "follows the detailed router's (Sky130 met5 only with route.upper_wide_pads). The hints carry each tree edge's layer"},
-    {"place.legroute.layered_low_hops",
-     "2",
-     Synth_set_option::Kind::integer,
-     "with place.legroute.layered: the longest straight run (gcells) the escape layer may carry on a 4 or 5 layer stack"},
-    {"place.legroute.layered_via_pitches",
-     "1.5",
-     Synth_set_option::Kind::file,
-     "with place.legroute.layered: track pitches of each layer a via passes that it takes (a via pad that blocks the next "
-     "track, Sky130 met4 under met5, takes that track over the pad as well)"},
-    {"place.legroute.layered_escape_share",
-     "0",
-     Synth_set_option::Kind::file,
-     "with place.legroute.layered on a stack of five or more layers above the escape layer (ASAP7 M2): the share (0 to 1) of "
-     "its residual capacity kept for runs of layered_low_hops gcells or fewer; 0: pin escape only (no crossing capacity)"},
-    {"place.legroute.quadrant_guard",
-     "false",
-     Synth_set_option::Kind::boolean,
-     "with legroute: sub-gcell clump guard (3p-pnrflow 2.1, for gcells larger than 4 x 2): a gcell's cell density and hard "
-     "pins count the worst of its four quadrants against a quarter of the gcell beside the mean, so a corner clump in a "
-     "half-empty gcell is over its limit and the placement loop spreads it"},
-    {"place.legroute.panel",
-     "false",
-     Synth_set_option::Kind::boolean,
-     "with route.gcell_bind: panel track assignment (3p-pnrflow stage 2) on the route guide's global route: every straight "
-     "run of a tree across gcell borders gets one track of one layer of its direction by left-edge interval packing per "
-     "gcell row (horizontal layers) or column (vertical layers), written into the gcell hints for route.panel_cost; the "
-     "escape layer (Sky130 met1) takes only runs of at most place.legroute.panel_low_hops gcells. Logs the runs it cannot "
-     "pack and the per-border crossings against the free tracks. No effect on placement"},
-    {"place.legroute.panel_low_hops",
-     "2",
-     Synth_set_option::Kind::integer,
-     "with place.legroute.panel: the longest run (gcells) the escape layer may take"},
-    {"place.legroute.panel_raw",
-     "false",
-     Synth_set_option::Kind::boolean,
-     "with place.legroute.panel: capacity is every track free of power and macro metal, not the residual of the layered model "
-     "(clock, pin stubs, local nets, cell metal)"},
-    {"place.legroute.panel_inclusive",
-     "false",
-     Synth_set_option::Kind::boolean,
-     "with place.legroute.panel: a run also occupies its two end gcells on its track (stricter packing)"},
     {"place.legroute.tile_rows",
      "4",
      Synth_set_option::Kind::integer,
@@ -1981,6 +1876,23 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "with legroute: A* heuristic weight of the global router (finite, >=1); 1 preserves shortest-path ordering, >1 "
      "favors faster goal-directed search without relaxing capacity or connectivity checks; large-fanout nets use Dijkstra"},
+    {"place.legroute.global_rip_window",
+     "0",
+     Synth_set_option::Kind::integer,
+     "with legroute: the search window (0, 1, 2) a net ripped up in a negotiation round starts from; 0 = the first "
+     "(margin plus an eighth of the span), 1 = 4x margin plus a quarter, so a detour around a macro can beat an "
+     "overflowing straight path (Sky130 liteeth, OpenROAD's placement: 1,079 overflow tracks with 0, none with 1)"},
+    {"place.legroute.capacity_model",
+     "legacy",
+     Synth_set_option::Kind::file,
+     "with legroute: legacy | real. real: power-grid shapes shorter than a gcell (via landings) take tracks in "
+     "proportion to the length they cover, and with capacity_share=auto the routed share is 1 - the technology "
+     "profile's ORFS layer adjustment (sky130hd 0.80, asap7 0.75) instead of the asap7 0.75 fallback"},
+    {"place.legroute.real_share",
+     "auto",
+     Synth_set_option::Kind::file,
+     "with legroute: the edge share of the REAL capacity check (the gate report's route_full_gcells; over it an edge "
+     "cannot be routed); auto = 1 - the profile's ORFS layer adjustment (sky130hd 0.80, asap7 0.75), else capacity_share"},
     {"place.post_density_factor",
      "4",
      Synth_set_option::Kind::file,
@@ -2378,12 +2290,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "tech LEF's average wire RC per um times a fanout-length predictor, the Liberty default_wire_load table or, without "
      "one, that table scaled by the placement-row height). opentimer = OpenTimer, for debugging and validation; compare "
      "runs both for the placement ranking and logs the agreement"},
-    {"timing.step_slew",
-     "false",
-     Synth_set_option::Kind::boolean,
-     "fast engine: a driver with no slew (an input port without set_input_transition, an ideal clock source) reaches each "
-     "sink as a step through the sink's wire pole (slew tau*ln((1-lower)/(1-upper)), delay tau*ln(2) at a 50% threshold), "
-     "as OpenSTA reads it; false keeps slew 0 and delay tau at every sink of such a net"},
     {"place.timing_profile",
      "false",
      Synth_set_option::Kind::boolean,
@@ -2544,7 +2450,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with route: use the upper layer whose via pad claims the next track below (Sky130 met5; no effect where no layer has "
      "such a pad). On since 2026-11-30 with the layer costs of the narrow stack (a via cost of 2.5 above met4 was part of it until 2026-12-02: dropped by the seed rule and removed; same-binary "
      "matrix on five Sky130 designs: sha3 199 -> 181 unrouted, liteeth 51 -> 24, Ternip 4 -> 2, Minimax and NVDLA a equal, "
-     "sha3 115 -> 122 MHz). The global router counts met5 either way (place.legroute.sync_route_stack)"},
+     "sha3 115 -> 122 MHz). The global router counts met5 either way"},
     {"route.recover_expansion_ratio",
      "2",
      Synth_set_option::Kind::file,
@@ -2583,11 +2489,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "0",
      Synth_set_option::Kind::file,
      "with route: route calls one recovery transaction (its whole rip-up chain) may make; 0 keeps the router's 64"},
-    {"route.recover_shift_first",
-     "0",
-     Synth_set_option::Kind::file,
-     "with route (3p-pnrflow router gap): 1: a recovery transaction pass first tries only the cell shift on every net of "
-     "its queue, then the other steps on the nets still open; 0: off (each net gets all its steps in turn)"},
     {"route.budget_retry_mult",
      "10",
      Synth_set_option::Kind::file,
@@ -2622,11 +2523,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "with route.detour_max: a net whose pre-route slack is below this many ps gets half the excess "
      "(1 + (detour_max - 1) / 2); 0: no tighter bound"},
-    {"route.short_route_anyway",
-     "auto",
-     Synth_set_option::Kind::file,
-     "with synth.place.legroute.stop_short (3p-pnrflow B5): true routes a plan that is short of tracks anyway (the "
-     "report is still written), false stops before the detailed route; auto: true while stop_short is off"},
     {"route.seed",
      "0",
      Synth_set_option::Kind::integer,
@@ -2755,13 +2651,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::boolean,
      "legacy resize: the electrical cleanup first sizes the drivers that break max transition, max capacitance or max "
      "fanout (smallest drive within the limits), then buffers the ones left, before its timing tree sweep"},
-    {"place.repair_electrical.split_fanout",
-     "0",
-     Synth_set_option::Kind::integer,
-     "legacy resize: the electrical cleanup splits every signal net with more sinks than this into real buffers on sink "
-     "clusters (Steiner clusters of at most this many sinks per buffer, growth.electrical allowance), so the global route "
-     "sees short subtrees; kept when it adds no electrical violation and costs at most 1% of the period of setup WNS. "
-     "0: off"},
     {"place.repair_electrical.fanout_limit",
      "200",
      Synth_set_option::Kind::integer,

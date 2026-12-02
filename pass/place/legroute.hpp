@@ -32,13 +32,7 @@ struct Legroute_options {
   // route on Sky130 end on pin-dense cells in pin-dense gcells; with the charge the global router keeps through routes
   // out of those gcells and the placement loop spreads them.
   double   pin_charge = 1;
-  unsigned pin_stub   = 3;
-  // Standard-cell metal on the routed layers (todo/livehd/3p-pnrflow.html, 0.2): the obstructions and signal-pin shapes
-  // of CORE cells on a layer of the stack (Sky130HD flops: met1 runs of 4 to 6 um inside the cell) take the tracks
-  // they cover over their length plus a pitch, as a share of a track across the gcell, times this factor. The power
-  // rails are taken already; the via pads of Sky130HD (L1M1_PR 0.23 um, M1M2_PR 0.26 um across a 0.34 um met1 pitch)
-  // leave the next track free, and their own track is in the pin stub above. 0: cell metal is free, as before.
-  double   cell_metal_charge = 0;
+  unsigned pin_stub           = 3;
   // The second counter of the gate: the nets whose tree no straight, L or Z route could make (the maze made it) count
   // against the placement beyond this share of the nets that cross a gcell edge. Negative: not counted. The runs that
   // route completely have 0 to 0.07% such nets, the two that do not have 2.2 and 2.3%.
@@ -51,14 +45,7 @@ struct Legroute_options {
   // the gcell; 0: no limit. Given per area of a gcell 2 rows tall and 2 flops wide, and scaled to the gcell in use
   // (22 for 4 x 2): measured again on 4-row gcells, Sky130 sha3's failure rate jumps at 24 (20.6% of the gcells with
   // 20 to 23 hold a failure, 71% with 24 to 31), liteeth's at 32; 22 per 4-row gcell by user decision (2026-11-30).
-  double   hard_pin_limit = 11;
-  // Room for hard-pin cells (todo/livehd/3p-pnrflow.html, 0.5): a standard cell with three or more hard input pins
-  // (hard_input_pins) counts this many extra sites in the gate's cell density, in global placement and in the plan
-  // rounds' widening. The variant: a cell with one or two hard pins in a gcell holding at least hard_pin_pad_near of
-  // the hard-pin limit counts hard_pin_pad_near_sites extra sites (gate and plan rounds). 0: no padding (default).
-  unsigned hard_cell_pad = 0;
-  double   hard_pin_pad_near = 0;
-  unsigned hard_pin_pad_near_sites = 1;
+  double   hard_pin_limit     = 11;
   // Per-gcell limits of the gate (user 2026-11-30): cell area over the gcell's placeable area, and the pins of the
   // gcell per placeable site, split into internal pins (their net has every pin in this gcell) and external pins
   // (their net leaves it). Over a limit counts against the placement, and the placement loop spreads that gcell.
@@ -92,62 +79,43 @@ struct Legroute_options {
   // Opt-in weighted A*: 1 preserves shortest-path ordering; >1 favors the goal over path cost. Large-fanout nets
   // retain Dijkstra. This changes no capacity or connectivity check.
   double   global_astar_weight = 1;
+  // The search window of a net ripped up in a negotiation round (p5g): 0 starts at the first window (the margin plus an
+  // eighth of the net's span), 1 at the second (4x margin plus a quarter), 2 at the third. With 0 an overflowing path
+  // inside the first window always wins over a longer detour (Sky130HD liteeth, OpenROAD's placement: 105 nets kept a
+  // one-track met5 lane over a 476 um SRAM, 1,079 overflow tracks, where OpenROAD detours with none).
+  unsigned global_rip_window   = 0;
   int64_t  macro_halo_x_dbu = 0, macro_halo_y_dbu = 0;
   // Route on the pin-escape layer too (a profile's access.escape, e.g. ASAP7 M2), as FastRoute does from
   // MIN_ROUTING_LAYER: its tracks less the power rails count toward capacity. false keeps it out of the stack
   // (the place.area=auto oracle's calibration).
-  bool     route_escape     = false;
-  // One layer stack for both routers: leave out the top layers the detailed router leaves out (pass/route
-  // derive_tech_stack: Sky130 met5, whose via puts a 1.18 um pad on met4 tracks 0.92 um apart), unless keep_unfit_top
-  // (route.upper_wide_pads) lets the router use them. false counts every listed layer.
-  bool     sync_route_stack = false;
-  bool     keep_unfit_top   = false;
-  // Per-layer global route (todo/livehd/3p-pnrflow.html 2.1): a capacity per routed layer on the one grid instead of
-  // the H/V sums, and after each tree a layer per straight run of it (a tree dynamic program over the runs: edge use,
-  // vias). The lowest routed layer, when it is the escape layer: no crossing capacity under five or more layers above it
-  // (ASAP7 M2), else what is left after rails, cell metal, local nets and pin stubs, throttled by the gcell's hard pins,
-  // and only for runs of at most layered_low_hops gcells (Sky130 met1). A via takes layered_via_pitches pitches of each
-  // layer it passes; a via pad wider than the track spacing allows (Sky130 met4 under met5) takes the next track too.
-  // The layered stack follows the detailed router's (as sync_route_stack, keep_unfit_top from route.upper_wide_pads).
-  // false: the H/V model as before.
-  bool     layered            = false;
-  unsigned layered_low_hops   = 2;
-  // Under five or more layers above the escape layer (ASAP7 M2) the lowest routed layer keeps this share of its residual
-  // for runs of layered_low_hops gcells or fewer; 0: none (pin escape only).
-  double   layered_escape_share = 0;
-  double   layered_via_pitches = 1.5;
-  // Sub-gcell clump guard (2.1): a gcell's cell density and hard pins count the worst of its four quadrants beside its
-  // mean (a quadrant at the limit's share of a quarter gcell), so a clump in one corner of a half-empty gcell is over.
-  bool     quadrant_guard     = false;
-  // Panel track assignment (todo/livehd/3p-pnrflow.html, stage 2): after the global route that makes the gcell hints,
-  // every straight run of a tree across gcell borders gets one track of one layer of its direction for its whole
-  // length, by left-edge interval packing per panel (a gcell row for the horizontal layers, a column for the vertical
-  // ones). The escape layer (Sky130 met1) takes only runs of at most panel_low_hops gcells. Capacity: the tracks free
-  // of power and macro metal, and per gcell the residual of the layered model (clock, pin stubs, local nets, cell
-  // metal) unless panel_raw. A run occupies the borders it crosses and the gcells between them (panel_inclusive: its
-  // two end gcells too). A run no free track fits shares the track it overlaps least (marked over). Written into the
-  // hints (Net::panel) for the detailed router (route.panel_cost). false: no assignment, hints as before.
-  bool                panel_assign         = false;
-  unsigned            panel_low_hops       = 2;
-  bool                panel_raw            = false;
-  bool                panel_inclusive      = false;
-  std::string         panel_report;                        // a TSV per panel and layer (measurement); empty: none
-  const gcell::Hints* panel_trees              = nullptr;  // measurement: assign the trees of these hints instead of this route's
+  bool     route_escape             = false;
   // Hard placement exclusions (placement blockages, row notches beside macros) also take routing capacity on every layer.
   // They are placement-only: routing crosses them, and a notch strip beside a macro closed the tiles its pins reach
   // from (Sky130HD liteeth: 466 nets disconnected). Macro bodies keep their own per-layer blocking. false: placement only.
   bool     exclusions_block_routing = false;
-  // Tier A spill (todo/livehd/3p-pnrflow.html 2.4), only on the route that makes the router's gcell hints
-  // (global_route_hints; never in the gate rounds): before the global route, a gcell over its hard-pin, cell-density or
-  // pin-density limit moves its floating, non-critical standard cells (no clocked cell, criticality at most spill_crit;
-  // the cells that carry most of the excess first) to the 8 neighbour gcells that stay within every limit with them,
-  // each to the neighbour where its nets' half perimeters, weighted by 1 + 4 x the net's criticality, grow least. The
-  // global route then routes the moved positions. spill_slack_ps: per floorplan component, its worst pin slack (ps;
-  // NaN or missing: none, criticality 0); criticality as for nets (1 at the worst slack, 0 at crit_window_ps above).
-  bool                spill      = false;
-  double              spill_crit = 0.5;
-  std::vector<double> spill_slack_ps;
+  // Power-grid shapes shorter than the gcell along a layer's tracks (via-stack landings, fill) take each track they
+  // cover in proportion to the length they cover (todo/livehd/3p-pnrflow.html, p5g). false: a landing takes its whole
+  // tracks across the gcell (Sky130: 1.6 um met3 landings under every met4 stripe left met3 72% of its tracks).
+  bool     pg_partial_tracks        = false;
+  // The edge share of the REAL capacity check (p5g; Legroute_plan_report::route_*): an edge over it cannot be routed.
+  // Nothing here steers the route. 0: 1 - the profile's ORFS global-routing layer adjustment (the derate OpenROAD's own
+  // global router admits before its detailed route: asap7 0.75, sky130hd 0.80), else capacity_share.
+  double   real_share               = 0;
+  // The routed share (capacity_share) from the technology profile: 1 - its ORFS global-routing layer adjustment, as
+  // OpenROAD routes the platform (Sky130HD 0.80 instead of the asap7 0.75 that capacity_share=auto falls back to when no
+  // ORFS fastroute.tcl is given). place.legroute.capacity_model=real with capacity_share=auto.
+  bool     share_from_profile       = false;
 };
+// The options legroute_plan routes with: share_from_profile applied.
+Legroute_options resolved_legroute_options(const Legroute_options&, const physical::Tech_profile*);
+// The options of the REAL capacity verdict route (p5g): capacity_model=real (pg_partial_tracks, share_from_profile
+// unless the share is explicit), global_rip_window >= 1, and the routed share equal to the real share. The gate's
+// rounds keep steering with the comfort options; one plan with these options on the selected placement decides
+// whether the global route fails (OpenROAD's 12 routable placements: residual 0; a stricter comfort route is what
+// helps our detailed router: Sky130 sha3 with the real model as the steering route lost 319 nets vs 214).
+Legroute_options real_capacity_options(const Legroute_options&);
+// The real capacity share of an edge (Legroute_options::real_share resolved against the technology profile).
+double legroute_real_share(const Legroute_options&, const physical::Tech_profile*);
 void validate_legroute_options(const Legroute_options&);
 
 // Metal that exists later but not yet in the floorplan (DBU): the planned power grid. Its shapes (rails, stripes and
@@ -197,34 +165,7 @@ struct Legroute_plan_report {
     size_t      capacity_tracks = 0;
   };
   std::vector<Layer> layers;
-  // With Legroute_options::layered: the tracks over their limit per routed layer after layer assignment (same order as
-  // layers), the vias the assignment made, and the share of tree edges on the escape layer. overflow_tracks then sums
-  // the layers and overflow_edges counts the gcell edges with any layer over.
-  bool                layered = false;
-  std::vector<size_t> layer_overflow_tracks;
-  size_t              layer_vias = 0;
-  std::vector<size_t> layer_edges;  // tree edges per layer
   size_t             search_pops = 0, search_limited = 0;
-  // Panel track assignment (Legroute_options::panel_assign): runs packed and not, their length, and per border the
-  // crossings against the free tracks of all layers of the direction (the panels' density lower bound: what no
-  // assignment can avoid), per direction and per layer.
-  struct Panel {
-    bool   ran    = false;
-    size_t panels = 0, panels_short = 0;                                  // panels with any run left unpacked
-    size_t runs = 0, unassigned = 0, long_runs = 0, long_unassigned = 0;  // long: more than panel_low_hops gcells
-    double run_um = 0, unassigned_um = 0;
-    size_t crossings = 0, supply = 0, border_excess = 0, borders_over = 0;  // summed over the borders
-    size_t crossings_h = 0, supply_h = 0, excess_h = 0, crossings_v = 0, supply_v = 0, excess_v = 0;
-    size_t long_crossings = 0, long_supply = 0, long_excess = 0;  // the long runs against the layers they may take
-    struct Layer {
-      std::string name;
-      bool        horizontal = true;
-      size_t      runs = 0, crossings = 0, supply = 0;  // runs and border crossings assigned, free track-borders
-      double      um = 0;
-    };
-    std::vector<Layer> layers;
-    double             seconds = 0, worst_panel_us = 0;
-  } panel;
   size_t             pattern_attempts = 0, pattern_completed = 0, pattern_fallbacks = 0;
   // Of the nets that cross a gcell edge: how many ended as maze trees because no straight, L or Z route of their tree
   // fit (wide nets, which always use the maze, are not counted), and how many gcells have a tenth or more of their
@@ -240,15 +181,31 @@ struct Legroute_plan_report {
   size_t             maze_excess = 0;
   // Hard pins over Legroute_options::hard_pin_limit, summed over the gcells, and how many gcells are over.
   size_t             hard_pin_excess = 0, hard_pin_gcells = 0;
-  // Legroute_options::spill: the gcells over a limit before and after it, and the cells it moved
-  bool               spill_ran = false;
-  size_t             spill_over_before = 0, spill_over_after = 0, spill_moved = 0;
   double             hard_pin_limit  = 0;
   // Gcells over the cell density, internal pin and external pin limits; each counts once in the residual.
   size_t             density_gcells = 0, internal_pin_gcells = 0, external_pin_gcells = 0;
   // Legroute_options::local_soft: the per-gcell terms are reported but not in the residual
   bool               local_soft = false, local_soft_keep_hard = false;
-  size_t             routing_residual() const { return unrouted + overflow_tracks + overflow_edges + maze_excess; }
+  // The per-gcell terms at their REAL capacity (todo/livehd/3p-pnrflow.html B5, owner rule 2026-12-02): 1.0 is a gcell
+  // that cannot hold what is in it, unlike the comfort limits above (about the 95th percentile of routable placements),
+  // which only steer the rounds. Cell density: the cell area that overlaps the 5 x 5 gcells around the gcell (each cell
+  // split over the gcells it covers; the terminal legalizer's reach from a global placement) over their placeable area. Pins: the gcell's connected cell pins per placeable site (one pin per site
+  // column of a row). Hard pins: over the via landings of the lowest routed layer in the gcell (legroute_plan.cpp, the
+  // capacity model's). Route: the routed demand of the gcell's edges over their admitted capacity. Peaks are the worst
+  // gcell's ratio; *_full_gcells count those over 1.0. Reported only: nothing here changes the residual or the rounds.
+  struct Gcell_over {
+    std::string term;  // "route_h", "route_v", "density", "pins", "hard_pins"
+    int         col = 0, row = 0;
+    double      x_um = 0, y_um = 0;  // the gcell's centre
+    double      value = 0;           // the ratio to the real capacity
+  };
+  size_t                  density_full_gcells = 0, pin_full_gcells = 0, hard_pin_full_gcells = 0, route_full_gcells = 0;
+  double                  density_peak = 0, pin_peak = 0, hard_pin_peak = 0, route_peak = 0;
+  // reported only, beside the 5 x 5 measure that is the real capacity: one gcell alone, and 3 x 3 gcells
+  double                  density_gcell_peak = 0, density_near_peak = 0;
+  size_t                  density_gcell_full = 0, density_near_full = 0;
+  std::vector<Gcell_over> full_gcells;             // the worst over 1.0, worst first, a few per term
+  size_t                  routing_residual() const { return unrouted + overflow_tracks + overflow_edges + maze_excess; }
   size_t             local_residual() const { return hard_pin_excess + density_gcells + internal_pin_gcells + external_pin_gcells; }
   size_t             residual() const {
     return routing_residual() + (!local_soft ? local_residual() : local_soft_keep_hard ? hard_pin_excess : 0);
@@ -275,8 +232,6 @@ struct Legroute_congestion {
   // Present only on the original tile grid, not on resampled maps.
   std::vector<size_t> demand_h, demand_v;
   std::vector<int>    limit_h, limit_v;
-  // A layered route (Legroute_options::layered): per tile, the worst use over limit of any layer at its edges (x-major)
-  std::vector<double> layer_ratio;
   size_t              signals = 0, unrouted = 0, search_limited = 0;
 };
 Legroute_congestion resample_legroute_congestion(const Legroute_congestion&, const physical::Rect&, int cols, int rows);
@@ -319,6 +274,29 @@ void                 write_legroute_plan_failures(const Legroute_plan_report&, c
 // the per-layer capacity.
 std::string          legroute_plan_json(const Legroute_plan_report&);
 
+// "The global router fails" (todo/livehd/3p-pnrflow.html B5, owner rules 2026-12-02), defined here and nowhere else:
+// after the gate's bounded rounds, with no core growth left (growth_pending: the plan asked for a larger core it may
+// still get, so nothing has failed yet), the selected plan still has global-route overflow (tracks > 0), nets the
+// global route did not connect (search-limited or topology-disconnected), or a gcell over 100% of a REAL capacity
+// (Legroute_plan_report::density_full_gcells, pin_full_gcells, hard_pin_full_gcells). The comfort limits below 100%
+// (density_gcells, internal/external_pin_gcells, hard_pin_gcells) only drive extra rounds and are never a reason.
+// Macro and IO pin access is in the nets: a pin the global route cannot reach leaves its net disconnected.
+struct Legroute_failure {
+  bool                                          failed         = false;
+  bool                                          growth_pending = false;
+  std::vector<std::string>                      reasons;  // "global_route_overflow", "unrouted_nets", "gcell_density_full", ...
+  size_t                                        overflow_tracks = 0, overflow_edges = 0, unrouted = 0, search_limited = 0;
+  size_t                                        topology_disconnected = 0;
+  size_t                                        density_full_gcells = 0, pin_full_gcells = 0, hard_pin_full_gcells = 0;
+  size_t                                        route_full_gcells = 0;
+  double                                        density_peak = 0, pin_peak = 0, hard_pin_peak = 0, route_peak = 0;
+  std::vector<Legroute_plan_report::Gcell_over> worst;         // at most 8, worst first
+  std::string                                   json() const;  // one JSON object, no trailing newline
+  std::string                                   line() const;  // the one log line ("global route failed: ..." or "passes")
+  std::string worst_text(size_t n = 3) const;                  // "route_h 1.42 at gcell (3,7) (12.1, 40.3 um); ..."
+};
+Legroute_failure legroute_failure(const Legroute_plan_report&, bool growth_pending);
+
 // Macro tile snap: the origin of a macro (with its halo) rounded to the tile grid of the design's widest flop
 // (2 x flop width, 2 rows), relative to the core origin. Used by macro planning and macro legalization.
 struct Legroute_tile {
@@ -326,16 +304,6 @@ struct Legroute_tile {
   bool    valid() const { return w > 0 && h > 0; }
 };
 Legroute_tile               legroute_tile(const physical::Technology&, const physical::Floorplan&);
-// The hard-pin rule of the grid: a pin whose extent across the tracks of the lowest routed layer (the layer the grid
-// starts its stack with, after the profile, route_escape and the LEF stack; its LEF pitch) is at most 1.2 pitches.
-struct Hard_pin_rule {
-  bool   horizontal    = true;  // that layer's direction: a horizontal layer's tracks are crossed along y
-  double max_extent_um = 0;     // 0: no rule (no such layer)
-};
-Hard_pin_rule legroute_hard_pin_rule(const physical::Technology&, const physical::Tech_profile*, bool route_escape);
-// The input pins of a master (no clock, no output, power or ground) that the rule calls hard: their shapes span at
-// most max_extent_um across the tracks. 0 for a master that is not CORE.
-unsigned      hard_input_pins(const physical::Macro&, const Hard_pin_rule&);
 // Snapped lower-left of a w x h macro body (DBU) whose halo-expanded frame starts on a tile corner, nearest to
 // (x, y), kept inside [lo, hi] when possible.
 std::pair<int64_t, int64_t> snap_to_tiles(const Legroute_tile&, int64_t x, int64_t y, int64_t halo_x, int64_t halo_y);

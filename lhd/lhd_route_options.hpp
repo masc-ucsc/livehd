@@ -121,7 +121,6 @@ inline constexpr Route_setting route_settings[] = {
     {   "recover_expand",                              flat_route,  Route_value::number,                "Recovery 2: search expansions all repairs of one failed net may spend, in per-call budgets."},
     {    "recover_calls",                              flat_route, Route_value::integer,                "Recovery 2: route calls all repairs of one failed net may make in a pass."},
     {        "txn_calls",                              flat_route, Route_value::integer,                "Recovery 2: route calls one transaction (a whole rip-up chain) may make."},
-    {"recover_shift_first",                            flat_route, Route_value::integer,                "Recovery 2: 1: every net of a pass gets the cell shift before any net gets the other steps (0: off)."},
     {    "recover_moves",                              flat_route, Route_value::integer,                "Recovery 2: free sites tried for a failed pin's cell."},
     {  "recover_victims",                              flat_route, Route_value::integer,                "Recovery 2: most nets one negotiated repair may rip."},
     {"recover_expansion_ratio",                        flat_route,  Route_value::number,                "Recovery: search expansions all repair passes may spend, in multiples of pass 0's (0: no limit)."},

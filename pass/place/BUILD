@@ -527,7 +527,7 @@ filegroup(
         "legroute_grid.cpp",
         "legroute_internal.hpp",
         "legroute_plan.cpp",
-        "legroute_panel.cpp",
+        "legroute_failure.cpp",
         "legroute_congestion.cpp",
         "resynthesize.cpp",
         "wirelength_resynth.cpp",
@@ -1234,8 +1234,8 @@ cc_library(
         "legroute_congestion.cpp",
         "legroute_global.cpp",
         "legroute_grid.cpp",
+        "legroute_failure.cpp",
         "legroute_internal.hpp",
-        "legroute_panel.cpp",
         "legroute_plan.cpp",
     ],
     hdrs = ["legroute.hpp"],
@@ -1285,16 +1285,16 @@ cc_test(
     deps = [":legroute_test_frame", "@googletest//:gtest_main", "@rapidjson"],
 )
 cc_test(
+    name = "legroute_failure_test",
+    size = "small",
+    srcs = ["legroute_failure_test.cpp"],
+    copts = COPTS,
+    deps = [":legroute", "@googletest//:gtest_main", "@rapidjson"],
+)
+cc_test(
     name = "legroute_congestion_test",
     size = "small",
     srcs = ["legroute_congestion_test.cpp", "legroute_internal.hpp"],
-    copts = COPTS,
-    deps = [":legroute", "@googletest//:gtest_main"],
-)
-cc_test(
-    name = "legroute_panel_test",
-    size = "small",
-    srcs = ["legroute_panel_test.cpp", "legroute_internal.hpp"],
     copts = COPTS,
     deps = [":legroute", "@googletest//:gtest_main"],
 )

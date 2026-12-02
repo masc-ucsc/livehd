@@ -7769,7 +7769,6 @@ struct Router {
           // Recovery 2 as transactions: the short nets first (their repairs are local and cheap; the long ones mostly
           // fail for capacity), all of them within one budget of search (opt.recover_total).
           std::stable_sort(queue.begin(), queue.end(), [&](int a, int b) { return nets[a].bbox_hp < nets[b].bbox_hp; });
-          recover_swept.assign(opt.recover_shift_first > 0 ? nets.size() : 0, 0);  // opt.recover_shift_first: per pass
           if (atomic_e0 < 0) {
             atomic_e0     = expansions;
             atomic_budget = opt.recover_total > 0 ? int64_t(opt.recover_total * opt.recover_expand * double(opt.max_expand) * double(queue.size()))
@@ -8027,21 +8026,7 @@ struct Router {
           continue;
         }
         if (pass > 0 && atomic_pass) {  // recovery 2: repairs as transactions, none loses a net
-          // opt.recover_shift_first: the first visit of a net in this pass tries the shift only; a net still open goes
-          // to the back of the queue, after every other net's shift, for the other steps
-          if (opt.recover_shift_first > 0 && recover_swept.size() != nets.size()) {
-            recover_swept.assign(nets.size(), 0);
-          }
-          const bool first_sweep = opt.recover_shift_first > 0 && !recover_swept[ni];
-          recover_stage          = opt.recover_shift_first > 0 ? (first_sweep ? 1 : 2) : 0;
           recover_atomic(ni);
-          recover_stage = 0;
-          if (first_sweep && !net.routed) {
-            recover_swept[ni] = 1;
-            recover_seen[ni]  = -1;  // the other steps are new: not a repeat of this attempt
-            queue.push_back(ni);
-            ++stat["recover_shift_first_deferred"];
-          }
           continue;
         }
         if (pass > 0 && opt.sat_repair > 0 && sat_this_pass && net.fail_why != "time" && sat_window_repair(ni, net.pins[pin])) {
@@ -8303,13 +8288,9 @@ struct Router {
         cells.push_back(net.pins[p].comp);
       }
     }
-    // 1. slide the cell along its row where its pins have the most access (shift, chain, tile move); opt.recover_shift_first:
-    // the first sweep (recover_stage 1) stops here, the second (2) starts after it
-    if (recover_stage != 2 && opt.shift > 0 && attempt("shift", [&] { return shift_repair(ni, net.pins[pin]); })) {
+    // 1. slide the cell along its row where its pins have the most access (shift, chain, tile move)
+    if (opt.shift > 0 && attempt("shift", [&] { return shift_repair(ni, net.pins[pin]); })) {
       return true;
-    }
-    if (recover_stage == 1) {
-      return false;
     }
     // 2. the nearest free sites of each cell, along the row and one row up or down, each tried on its own
     for (int c : cells) {
@@ -8786,8 +8767,6 @@ struct Router {
   // gives the same answer.
   std::vector<std::array<int, 4>> kept_boxes;
   std::vector<int>                recover_seen;  // per net: kept_boxes.size() at its last repair attempt (-1: never)
-  std::vector<char>               recover_swept;  // opt.recover_shift_first: per net, its shift-only visit of this pass is done
-  int                             recover_stage = 0;  // opt.recover_shift_first: 0 all steps, 1 shift only, 2 all but the shift
   std::array<int, 4>              net_box(int n) const {
     std::array<int, 4> b{INT32_MAX, INT32_MAX, INT32_MIN, INT32_MIN};
     for (const auto& p : nets[n].pins) {
@@ -10231,8 +10210,6 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       opt.recover_expand = std::stod(next());
     } else if (a == "--recover-total") {
       opt.recover_total = std::stod(next());
-    } else if (a == "--recover-shift-first") {
-      opt.recover_shift_first = std::stoi(next());
     } else if (a == "--diagnose") {
       opt.diagnose = next();
     } else if (a == "--sat-left") {

@@ -109,6 +109,9 @@ struct Tech_profile {
   // Gate limits per gcell (connected pins per placeable site), set so that about 5% of the gcells of the technology's
   // benchmark placements reach them (pass/place legroute; 0: no limit). Internal: the net stays in the gcell.
   double                     gcell_internal_pins = 0, gcell_external_pins = 0;
+  // The ORFS platform fastroute.tcl set_global_routing_layer_adjustment: the share of every layer's tracks OpenROAD's
+  // global router holds back (0: unknown). legroute's real capacity check admits 1 minus it.
+  double                     route_layer_adjustment = 0;
   Pg_strategy                pg;
   // Which policies the profile defines. A profile may state only part of the
   // process policy (a power-grid strategy without a supported routing policy).
