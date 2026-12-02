@@ -109,6 +109,25 @@ Legroute_congestion route_congestion(const Design& d, const Grid& g, const Globa
 }
 }  // namespace lr
 
+Legroute_shortage legroute_shortage(const Legroute_plan_report& plan, const Legroute_cut_check* cut, double short_demand,
+                                    double short_edges, int64_t dbu) {
+  Legroute_shortage out;
+  const double      edges = double(std::max(1, plan.cols)) * double(std::max(1, plan.rows));
+  out.edges_h             = double(plan.overflow_edges_h) / edges;
+  out.edges_v             = double(plan.overflow_edges_v) / edges;
+  out.demand_h            = cut ? cut->demand_ratio_h : 1.0;
+  out.demand_v            = cut ? cut->demand_ratio_v : 1.0;
+  out.short_h             = out.edges_h >= short_edges && out.demand_h >= short_demand;
+  out.short_v             = out.edges_v >= short_edges && out.demand_v >= short_demand;
+  out.short_nets          = plan.unrouted * 10 > plan.signals;
+  out.plan_short          = (out.short_h && out.short_v) || out.short_nets;
+  const double d          = double(std::max<int64_t>(1, dbu));
+  out.grid_um2      = double(plan.cols) * double(plan.tile_width_dbu) * double(plan.rows) * double(plan.tile_height_dbu) / (d * d);
+  const double grow = cut ? std::max({1.0, out.demand_h / short_demand, out.demand_v / short_demand, cut->cut_ratio}) : 1.0;
+  out.fit_um2       = out.plan_short ? out.grid_um2 * grow * grow : out.grid_um2;
+  return out;
+}
+
 Legroute_cut_check legroute_cut_check(const Legroute_congestion& map, const std::vector<std::array<int, 4>>& net_boxes) {
   Legroute_cut_check out;
   const int          cols = map.cols, rows = map.rows;

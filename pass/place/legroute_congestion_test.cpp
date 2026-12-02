@@ -136,4 +136,34 @@ TEST(LegrouteCongestion, CutCheckBoundsBisectionsAndWholeGrid) {
   resampled.cols = resampled.rows = 2;
   EXPECT_EQ(legroute_cut_check(resampled, boxes).cut_index, -1);
 }
+
+// B5: short of tracks only when both directions are short (or a tenth of the nets has no route); the core that would
+// fit grows with the square of the worst ratio over the threshold.
+TEST(LegrouteCongestion, ShortOfTracksNeedsBothDirections) {
+  Legroute_plan_report plan;
+  plan.cols = plan.rows = 10;
+  plan.tile_width_dbu = plan.tile_height_dbu = 1000;  // 1 um gcells at 1000 DBU per um: a 100 um2 grid
+  plan.signals                               = 100;
+  plan.overflow_edges_h                      = 40;
+  plan.overflow_edges_v                      = 30;
+  Legroute_cut_check cut;
+  cut.demand_ratio_h = 0.93;
+  cut.demand_ratio_v = 0.47;  // ASAP7 sha3's case: H short, V not
+  cut.cut_ratio      = 0.9;
+  auto s             = legroute_shortage(plan, &cut, 0.85, 0.05, 1000);
+  EXPECT_TRUE(s.short_h);
+  EXPECT_FALSE(s.short_v);
+  EXPECT_FALSE(s.plan_short);
+  EXPECT_DOUBLE_EQ(s.grid_um2, 100);
+  EXPECT_DOUBLE_EQ(s.fit_um2, 100);
+  cut.demand_ratio_v = 1.02;  // Sky130 sha3's case: both
+  s                  = legroute_shortage(plan, &cut, 0.85, 0.05, 1000);
+  EXPECT_TRUE(s.plan_short);
+  EXPECT_NEAR(s.fit_um2, 100 * (1.02 / 0.85) * (1.02 / 0.85), 1e-9);
+  plan.overflow_edges_v = 4;  // 4% of the V edges: a pocket, not the grid
+  EXPECT_FALSE(legroute_shortage(plan, &cut, 0.85, 0.05, 1000).plan_short);
+  plan.unrouted = 11;  // a tenth of the nets has no route
+  EXPECT_TRUE(legroute_shortage(plan, &cut, 0.85, 0.05, 1000).short_nets);
+  EXPECT_TRUE(legroute_shortage(plan, nullptr, 0.85, 0.05, 1000).plan_short);
+}
 }  // namespace livehd::placement

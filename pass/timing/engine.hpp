@@ -140,6 +140,10 @@ struct Options {
   bool               true_slack_in_rank = false;
   // Random variation (R14): at an endpoint the arrival grows by margin[corner] / sqrt(logic depth) of itself.
   std::vector<float> depth_margin;
+  // A driver with no slew (an input port without set_input_transition, an ideal clock source) reaches each sink as a
+  // step through the sink's wire pole: slew tau * ln((1 - lower) / (1 - upper)), delay tau * ln(1 / (1 - middle)), the
+  // limit of the ramp response OpenSTA reads. false: slew 0 and delay tau at every sink (synth.timing.step_slew).
+  bool               step_slew = false;
 };
 
 struct Clock_report {

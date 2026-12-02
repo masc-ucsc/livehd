@@ -91,7 +91,7 @@ void input(A& a, T& v) {
 }  // namespace gp_wire_detail
 template <class A>
 void field(A& a, Options& o) {
-#define LIVEHD_GP_INPUTS                                                                                                           \
+#define LIVEHD_GP_INPUTS(...)                                                                                                      \
   magnet, macro_merge_check, magnet_runtime, macro_motion_observer, macro_step_observer, iteration_offset, gp_search,              \
       trial_tuning, trial_timing, trial_observer, macro_transparency, vanished_memory, vanished_memory_initial_scale,              \
       vanished_memory_growth_iterations, vanished_memory_start, vanished_memory_local_floor, macro_pull_interval,                  \
@@ -103,7 +103,7 @@ void field(A& a, Options& o) {
       local_density_range, local_density_jitter, local_density_target, local_density_bins, timing_spread_weight,                   \
       macro_cell_density_weight, macro_cell_density_reach, macro_density_pull_weight, macro_density_pull_range,                    \
       exact_cell_density, adaptive_density, improved_routability, scale_macro_density, routability_macro_weight,                   \
-      routability_macro_range, routability_charge_compensation, progress_observer, wirelength_gamma_end, wirelength_gamma_start,   \
+      routability_macro_range, routability_charge_compensation, __VA_ARGS__ progress_observer, wirelength_gamma_end, wirelength_gamma_start,   \
       fixed_macro_overlap_weight, macro_overlap_weight, macro_jitter, macro_align_weight, macro_align_sigma,                       \
       macro_align_overlap_boost, macro_align_start, macro_align_full, macro_align_nearest, macro_snap, macro_align_global,         \
       macro_snap_regular, macro_snap_options, macro_snap_tolerance, macro_snap_weight, centroid_weight,                            \
@@ -118,9 +118,17 @@ void field(A& a, Options& o) {
       legalize,                                                                                                                    \
       macro_only_legalize, detailed_place, detailed_iterations, before_legalize, after_macro_legalize, observer,                   \
       observer_interval, checkpoint_rollback
-  auto& [LIVEHD_GP_INPUTS] = o;
-  auto apply               = [&](auto&... inputs) { (gp_wire_detail::input(a, inputs), ...); };
-  apply(LIVEHD_GP_INPUTS);
+  auto apply = [&](auto&... inputs) { (gp_wire_detail::input(a, inputs), ...); };
+  // Until the DREAMPlace pin carries the two plateau options, bind either layout.
+  [&](auto& options) {
+    if constexpr (requires { options.runaway_plateau_samples; }) {
+      auto& [LIVEHD_GP_INPUTS(routability_fixed_charge_level, runaway_plateau_samples, )] = options;
+      apply(LIVEHD_GP_INPUTS(routability_fixed_charge_level, runaway_plateau_samples, ));
+    } else {
+      auto& [LIVEHD_GP_INPUTS()] = options;
+      apply(LIVEHD_GP_INPUTS());
+    }
+  }(o);
 #undef LIVEHD_GP_INPUTS
 }
 }  // namespace DreamPlace::native

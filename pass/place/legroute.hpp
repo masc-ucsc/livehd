@@ -66,6 +66,11 @@ struct Legroute_options {
   // set so that about 5% of the gcells of its benchmark placements reach them).
   double   cell_density_limit = 0.9;
   double   internal_pin_limit = -1, external_pin_limit = -1;
+  // Soft local limits (todo/livehd/3p-pnrflow.html, "the gate comes first", G1, I-a): the per-gcell terms above (hard
+  // pins, cell density, internal and external pins) stay measured and reported and still steer the loop's spreading,
+  // but leave the residual that decides whether the plan passes (Legroute_plan_report::residual). false: they count.
+  // local_soft_keep_hard: the hard pins still count (Sky130: the gcells with many hard pins hold the unrouted nets).
+  bool     local_soft = false, local_soft_keep_hard = false;
   // Tracks per routing layer and tile kept out of the capacity. 0 for planning; the place.area=auto oracle keeps
   // the value it was calibrated with (area_fit.cpp).
   unsigned reserved_tracks     = 0;
@@ -241,9 +246,12 @@ struct Legroute_plan_report {
   double             hard_pin_limit  = 0;
   // Gcells over the cell density, internal pin and external pin limits; each counts once in the residual.
   size_t             density_gcells = 0, internal_pin_gcells = 0, external_pin_gcells = 0;
+  // Legroute_options::local_soft: the per-gcell terms are reported but not in the residual
+  bool               local_soft = false, local_soft_keep_hard = false;
+  size_t             routing_residual() const { return unrouted + overflow_tracks + overflow_edges + maze_excess; }
+  size_t             local_residual() const { return hard_pin_excess + density_gcells + internal_pin_gcells + external_pin_gcells; }
   size_t             residual() const {
-    return unrouted + overflow_tracks + overflow_edges + maze_excess + hard_pin_excess + density_gcells + internal_pin_gcells
-           + external_pin_gcells;
+    return routing_residual() + (!local_soft ? local_residual() : local_soft_keep_hard ? hard_pin_excess : 0);
   }
 };
 // Coarse edge utilization projected onto incident tiles. X-major (x*rows+y),
@@ -287,6 +295,18 @@ struct Legroute_cut_check {
   double hot_share = 0;  // share of gcells at or over 1 on H, V or the gcell limits (hard_pin_use)
 };
 Legroute_cut_check   legroute_cut_check(const Legroute_congestion&, const std::vector<std::array<int, 4>>& net_boxes);
+// Is the plan short of tracks (todo/livehd/3p-pnrflow.html, B5)? In both directions, overflow on at least short_edges
+// of the direction's gcell edges and a routed demand over capacity (whole grid) of at least short_demand, or a tenth of
+// the nets without a route. Without a cut check (cut == nullptr: no tile map) the demand ratios count as 1. fit_um2:
+// the grid's area grown until the worst demand ratio reaches short_demand and the worst cut fits (both fall with the
+// square root of the area at the same netlist); the grid's area when the plan is not short.
+struct Legroute_shortage {
+  bool   short_h = false, short_v = false, short_nets = false, plan_short = false;
+  double edges_h = 0, edges_v = 0, demand_h = 0, demand_v = 0;
+  double grid_um2 = 0, fit_um2 = 0;
+};
+Legroute_shortage    legroute_shortage(const Legroute_plan_report&, const Legroute_cut_check* cut, double short_demand,
+                                       double short_edges, int64_t dbu);
 // net_pops: queue pops per net routing attempt, across window growth (0: unbounded). Exhaustion is an unresolved
 // search, never proof that capacity or area is insufficient. Throws std::invalid_argument on unsupported frames
 // (no rows, one row site, a routing stack without both directions). The floorplan is not modified.

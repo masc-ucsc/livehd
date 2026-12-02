@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -893,6 +894,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   if (o.stop_overflow != .1 || o.initial_density_weight != .01) {
     h = hash_text(std::format("density-controls:{}:{}", o.stop_overflow, o.initial_density_weight), h);
   }
+  if (o.seed != 1000) {
+    h = hash_text(std::format("gp-seed:{}", o.seed), h);
+  }
   if (o.fp_timing_max_updates != 10) {
     h = hash_text(std::format("fp-timing-budget:{}", o.fp_timing_max_updates), h);
   }
@@ -1279,6 +1283,12 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   }
   if (o.routability && !o.routability_charge_compensation) {
     h = hash_text("inflation-only-charge", h);
+  }
+  if (o.routability && o.routability_charge_compensation && o.routability_fixed_charge_level) {
+    h = hash_text("fixed-charge-level", h);
+  }
+  if (o.runaway_plateau_samples > 0) {
+    h = hash_text(std::format("runaway-plateau:{}", o.runaway_plateau_samples), h);
   }
   if (o.routability) {
     h = hash_text("opaque-macro-routing-v1", h);
@@ -7236,6 +7246,7 @@ gui::Legalizer gui_legalizer(const View& view, const ph::Technology& tech, const
     make_arrays(local, tech);
     dp::Options control;
     control.num_threads          = options.threads;
+    control.seed                 = options.seed;
     control.target_density       = options.density;
     control.max_iterations       = req.iterations;
     control.min_slice_iterations = 0;
@@ -8022,6 +8033,7 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
         }
       }
       dp::Options control;
+      control.seed           = options.seed;
       control.max_iterations = std::min(options.iterations, 60);
       control.bins_x = control.bins_y = std::min(options.bins, 16);
       control.num_threads             = options.threads;
@@ -10576,6 +10588,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           return t.status != Status::FIXED && !imported_pos.contains(t.name) && !seeded_ios.contains(t.name);
         })) {
       dp::Options prototype;
+      prototype.seed           = options.seed;
       prototype.max_iterations = options.iterations;
       prototype.bins_x = prototype.bins_y = options.bins;
       prototype.num_threads               = options.threads;
@@ -11077,6 +11090,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     return options.metadata;
   };
   dp::Options control;
+  control.seed            = options.seed;
   control.max_iterations  = options.iterations;
   control.centroid_weight = v.centroids ? .25 : 0;
   // Fail early only where the final track check will run; timing seeds and
@@ -11229,6 +11243,12 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   }
 
   control.routability_charge_compensation = options.routability_charge_compensation;
+  [&](auto& c) {  // until the DREAMPlace pin carries these options
+    if constexpr (requires { c.runaway_plateau_samples; }) {
+      c.routability_fixed_charge_level = options.routability_fixed_charge_level;
+      c.runaway_plateau_samples        = options.runaway_plateau_samples;
+    }
+  }(control);
   control.routability_macro_weight        = options.routability_macro_weight;
   control.routability_macro_range         = options.routability_macro_range;
   const bool route_capacity_required
@@ -11603,6 +11623,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     unsigned             gate_resumes    = 0;  // the gate's GP resumes, their time and the gate's (2.2)
     double               gate_gp_seconds = 0, gate_seconds = 0;
     std::string          gate_stop, gate_cut;
+    std::string          short_json;  // the short-of-tracks test and report (B5), one JSON object
   };
   std::optional<Plan_outcome>                                 plan_outcome;
   std::optional<Multirow_report>                              multirow_report;
@@ -14266,6 +14287,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     double                       tile_added  = 0;  // accumulated inflation area
     size_t                       tile_best   = std::numeric_limits<size_t>::max();
     unsigned                     tile_misses = 0;
+    // plan.accept_hpwl: the best HPWL and residual of the rounds not rejected so far
+    double                       accept_best_hpwl     = 0;
+    size_t                       accept_best_residual = 0;
     // The gate's state: the base pose every jump starts from (bracket: round 0; remap: the best round), its map and
     // the inflation already in it, the bracket of scales, and what the gate cost (both loops report it).
     std::optional<Plan_snapshot> gate_base;
@@ -14276,9 +14300,27 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     double                       gate_scale = 1, gate_lo = 0, gate_hi = 0;
     unsigned                     gate_resumes    = 0;
     double                       gate_gp_seconds = 0;
+    // (A8) where the gate's time goes: its global routes, the timing refreshes inside its GP resumes, and the
+    // process CPU (all threads) of the gate and of its GP resumes
+    double                       gate_route_seconds = 0, gate_timing_seconds = 0, gate_gp_cpu_seconds = 0;
+    const auto                   process_cpu_s = [] {
+      timespec ts{};
+      if (::clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) != 0) {
+        return 0.0;
+      }
+      return double(ts.tv_sec) + double(ts.tv_nsec) * 1e-9;
+    };
     std::string                  gate_stop;
     std::string                  gate_cut_reason;          // non-empty: the cut check bounds the overflow
     Legroute_cut_check           gate_cut;                 // the last measured round's
+    // Where the last measured round overflows (B5): per direction the box of the gcells with an edge over its limit
+    // (col_lo, row_lo, col_hi, row_hi; -1: none) and the tracks over; with the cut check, the short-of-tracks report.
+    struct Short_where {
+      std::array<int, 4> box_h{-1, -1, -1, -1}, box_v{-1, -1, -1, -1};
+      size_t             excess_h = 0, excess_v = 0;
+      bool               measured = false;  // a tile map was routed (the tile loop): the demand ratios are known
+    };
+    Short_where                  gate_where;
     std::string                  gate_trace;               // JSON array items: one per measured round
     bool                         gate_area_bound  = false;  // the last jump asked for more than the free placeable area
     bool                         gate_density_now = false, gate_tried_other = false;  // gate_recover=auto
@@ -14385,6 +14427,10 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         }
       }
       plan_residual = plan.residual();
+      // local_soft + local_rounds (I-a): the route fits but gcells are over a local limit: up to local_rounds more
+      // rounds spread them (bounded; with plan.accept_hpwl a round that inflates the boxes is rejected and stops them)
+      const bool local_more = tile_inflate && !gate_jumps && options.legroute_options.local_soft && plan_residual == 0
+                              && plan.local_residual() > 0 && round < options.legroute_plan.local_rounds;
       std::fprintf(stderr,
                    "legroute plan %u: %zu signals (%zu timed), %zu unresolved (%zu search-limited, %zu topology-disconnected), "
                    "%zu overflow edges / %zu tracks (H %zu, V %zu), %zu pops, %.3f s\n",
@@ -14400,6 +14446,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                    plan.overflow_tracks_v,
                    plan.search_pops,
                    plan.seconds);
+      gate_route_seconds += plan.seconds;
       // Of the nets that cross a gcell edge, the ones whose tree no straight, L or Z route could make. They end
       // unrouted 9 to 26 times as often as the rest (Sky130 sha3, liteeth), and a placement that routes has few.
       std::fprintf(stderr, "legroute plan %u: %zu of %zu crossing nets needed the maze, in %zu gcells\n", round, plan.maze_nets,
@@ -14429,6 +14476,27 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           }
         }
         gate_cut = legroute_cut_check(tile_map, boxes);
+        gate_where          = {};
+        gate_where.measured = true;
+        for (int x = 0; x < tile_map.cols; ++x) {
+          for (int y = 0; y < tile_map.rows; ++y) {
+            const size_t t = size_t(x) * size_t(tile_map.rows) + size_t(y);
+            for (int dir = 0; dir < 2; ++dir) {
+              const auto& demand = dir == 0 ? tile_map.demand_h : tile_map.demand_v;
+              const auto& limit  = dir == 0 ? tile_map.limit_h : tile_map.limit_v;
+              if (t >= demand.size() || t >= limit.size() || int64_t(demand[t]) <= int64_t(limit[t])) {
+                continue;
+              }
+              auto& box = dir == 0 ? gate_where.box_h : gate_where.box_v;
+              if (box[0] < 0) {
+                box = {x, y, x, y};
+              } else {
+                box = {std::min(box[0], x), std::min(box[1], y), std::max(box[2], x), std::max(box[3], y)};
+              }
+              (dir == 0 ? gate_where.excess_h : gate_where.excess_v) += size_t(int64_t(demand[t]) - std::max<int64_t>(0, limit[t]));
+            }
+          }
+        }
         if (plan_residual && gate_cut.cut_ratio >= 1) {
           gate_cut_reason = std::format("cut-bound: {} nets cross the {} boundary at {} {} over {} tracks",
                                         gate_cut.cut_nets,
@@ -14504,9 +14572,37 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
             }
           }
         };
-        bool accepted = false;
+        bool accepted    = false;
+        bool hpwl_reject = false;
+        if (tile_inflate && !gate_jumps && options.legroute_plan.accept_hpwl > 0) {
+          // HPWL in the acceptance (I-a): a round that inflates the boxes more than it clears the residual is rejected
+          const double round_hpwl = dp::hpwl(design);
+          double       rise = 0, fall = 0;
+          if (round > 0 && accept_best_hpwl > 0 && round_hpwl > options.legroute_plan.accept_hpwl * accept_best_hpwl
+              && (!options.legroute_plan.accept_hpwl_fits || accept_best_residual == 0)) {
+            rise        = round_hpwl / accept_best_hpwl - 1;
+            fall        = accept_best_residual > 0 ? 1 - double(plan_residual) / double(accept_best_residual) : 0;
+            hpwl_reject = fall < rise;
+          }
+          if (!hpwl_reject) {
+            accept_best_hpwl     = round == 0 ? round_hpwl : std::min(accept_best_hpwl, round_hpwl);
+            accept_best_residual = round == 0 ? plan_residual : std::min(accept_best_residual, plan_residual);
+          }
+          std::fprintf(stderr,
+                       "legroute plan %u: HPWL %.6g (best %.6g, +%.1f%%), residual %zu (best %zu, -%.1f%%)%s\n",
+                       round,
+                       round_hpwl,
+                       accept_best_hpwl,
+                       accept_best_hpwl > 0 ? 100 * (round_hpwl / accept_best_hpwl - 1) : 0.0,
+                       plan_residual,
+                       accept_best_residual,
+                       100 * fall,
+                       hpwl_reject ? ": rejected by plan.accept_hpwl" : "");
+        }
         try {
-          accepted = plan_selection->consider(round, plan_residual, measured_plan->timing);
+          accepted = plan_selection->consider(round,
+                                              hpwl_reject ? std::numeric_limits<size_t>::max() : plan_residual,
+                                              measured_plan->timing);
         } catch (...) {
           report_selection();
           throw;
@@ -14648,7 +14744,13 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           } else {
             ++tile_misses;
           }
-          if (measured_plan_pass || round >= feedback_rounds || tile_misses >= options.legroute_plan.tile_patience) {
+          if (hpwl_reject) {
+            gate_stop = "hpwl: the round raised the HPWL more than it cleared the residual";
+            std::fprintf(stderr, "legroute plan %u: tile loop stops (%s)\n", round, gate_stop.c_str());
+            return true;
+          }
+          if ((measured_plan_pass && !local_more) || round >= feedback_rounds
+              || tile_misses >= options.legroute_plan.tile_patience) {
             gate_stop = measured_plan_pass ? "the route fits" : round >= feedback_rounds ? "round limit" : "no progress";
             std::fprintf(stderr, "legroute plan %u: tile loop stops (%s)\n", round, gate_stop.c_str());
             return true;
@@ -14658,7 +14760,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         }
       }
       // Do not spend another GP slice on a candidate already worse than the incumbent.
-      if (measure_only || !plan_residual || (!tile_inflate && plan_residual > incumbent_limit)) {
+      if (measure_only || (!plan_residual && !local_more) || (!tile_inflate && plan_residual > incumbent_limit)) {
         return true;
       }
       if (gate_jumps && gate_base && round != gate_base_round) {
@@ -14799,9 +14901,15 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
             ++tile_guarded;
             continue;
           }
-          const double r = std::min(std::pow(c / lp.tile_min_congestion, lp.tile_exponent), lp.tile_max_ratio);
-          step[size_t(i)] = r;
-          step_area      += (r - 1) * tile_ratio[size_t(i)] * design.node_size_x[i] * design.node_size_y[i];
+          double r = std::min(std::pow(c / lp.tile_min_congestion, lp.tile_exponent), lp.tile_max_ratio);
+          if (lp.tile_cell_max > 0) {  // the accumulated ratio stays within tile_cell_max
+            r = std::min(r, lp.tile_cell_max / tile_ratio[size_t(i)]);
+            if (r <= 1 + 1e-9) {
+              continue;
+            }
+          }
+          step[size_t(i)]  = r;
+          step_area       += (r - 1) * tile_ratio[size_t(i)] * design.node_size_x[i] * design.node_size_y[i];
           ++hot;
         }
         const double budget = lp.tile_budget * movable_area;
@@ -14942,6 +15050,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       size_t         inflated           = 0;
       size_t         local_moved        = 0;
       unsigned       timing_checkpoints = 0;
+      double         timing_seconds     = 0;  // (A8) the timing refreshes of this round's GP resume
       if (local_bounds) {
         if (design.node_boxes.empty()) {
           design.node_boxes.assign(design.node_x.size(), {l.xl, l.yl, l.xh, l.yh});
@@ -14998,6 +15107,21 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         return actual;
       };
       widen(1);
+      {  // (A8) the widest widened cell against its own width and the core: the cell repulsion's grid follows it
+        double widest = 0, widest_ratio = 1;
+        for (int i = 0; i < design.num_movable; ++i) {
+          if (grow[size_t(i)] > 0) {
+            widest       = std::max(widest, design.node_size_x[i]);
+            widest_ratio = std::max(widest_ratio, design.node_size_x[i] / std::max(design.node_size_x[i] - grow[size_t(i)], 1e-9));
+          }
+        }
+        std::fprintf(stderr,
+                     "legroute plan %u: widest widened cell %.4g (x%.1f of its width, %.3f of the core width)\n",
+                     round,
+                     widest,
+                     widest_ratio,
+                     widest / std::max(design.layout.xh - design.layout.xl, 1e-9));
+      }
       auto ctl = control;
       if (const double dw = metrics.density_weight > 0 ? metrics.density_weight
                             : gp_density_weight > 0    ? gp_density_weight
@@ -15045,9 +15169,11 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         ctl.checkpoint = [&](const dp::Design& snapshot, int iteration) {
           // Inflation is optimization geometry. STA sees the real cell sizes
           // and pin offsets at the corresponding physical lower-left origins.
-          auto actual             = to_physical(snapshot);
+          const auto timing_start = std::chrono::steady_clock::now();
+          auto       actual       = to_physical(snapshot);
           macro_checkpoint_forced = true;
           auto update             = control.checkpoint(actual, iteration);
+          timing_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - timing_start).count();
           if (update.replacement || !update.node_size_x.empty() || !update.node_size_y.empty() || !update.pin_offset_x.empty()
               || !update.pin_offset_y.empty()) {
             throw std::runtime_error("planning timing feedback cannot resize or replace the inflated optimization topology");
@@ -15149,6 +15275,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       }
       dp::GpState state;
       const auto  gp_start = std::chrono::steady_clock::now();
+      const auto  gp_cpu0  = process_cpu_s();
       const auto  placed
           = live_session ? live_session->advance(design,
                                                  ctl,
@@ -15163,8 +15290,12 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                                                      && (options.legroute_plan.gate_recover == "density"
                                                          || (options.legroute_plan.gate_recover == "auto" && gate_density_now)))
                                                 : dp::place(design, ctl, ctl.checkpoint ? nullptr : &state);
-      const unsigned iterations  = unsigned(placed.iterations);
-      gate_gp_seconds           += std::chrono::duration<double>(std::chrono::steady_clock::now() - gp_start).count();
+      const unsigned iterations = unsigned(placed.iterations);
+      const double   round_gp_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - gp_start).count();
+      const double   round_gp_cpu  = process_cpu_s() - gp_cpu0;
+      gate_gp_seconds             += round_gp_seconds;
+      gate_gp_cpu_seconds         += round_gp_cpu;
+      gate_timing_seconds         += timing_seconds;
       ++gate_resumes;
       plan_recovery_started     |= global_recovery || coarse_feedback;
       if (iterations < minimum_steps) {
@@ -15198,14 +15329,22 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       const double hpwl_after = dp::hpwl(design);
       const double seconds    = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
       std::fprintf(stderr,
-                   "legroute plan feedback %u: %zu cells inflated (+%.1f%% area), GP %u iterations, HPWL %.4g -> %.4g, %.1f s\n",
+                   "legroute plan feedback %u: %zu cells inflated (+%.1f%% area), GP %u iterations, HPWL %.4g -> %.4g, %.1f s "
+                                          "(route %.1f s, GP resume %.1f s of which timing %.1f s in %u refreshes and cell repulsion "
+                                          "%.1f s, GP CPU %.1f s)\n",
                    round,
                    inflated,
                    movable_area > 0 ? 100 * added / movable_area : 0.0,
                    iterations,
                    hpwl_before,
                    hpwl_after,
-                   seconds);
+                   seconds,
+                   measured_report.seconds,
+                   round_gp_seconds,
+                   timing_seconds,
+                   timing_checkpoints,
+                   placed.cell_repulsion_seconds,
+                   round_gp_cpu);
       if (!round_dir.empty()) {
         std::ofstream report(round_dir + "/feedback.json");
         report << std::format(
@@ -15239,10 +15378,13 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       unsigned                     selected = 0;
       Legroute_plan_report         selected_report;
       bool                         selected_local_scope = false;
+      Legroute_cut_check           selected_cut;
+      Short_where                  selected_where;
       unsigned                     attempts_run         = 0;
       std::string                  stop_reason;
       std::optional<Plan_snapshot> best_plan;
       const auto                   gate_start = std::chrono::steady_clock::now();
+      const double                 gate_cpu0  = process_cpu_s();
       for (unsigned round = 0; round <= feedback_rounds; ++round) {
         const bool done = run_plan_round(design, round, round == feedback_rounds, best);
         ++attempts_run;
@@ -15258,6 +15400,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         best_plan            = std::move(measured_plan);
         selected_report      = measured_report;
         selected_local_scope = measured_local_scope;
+        selected_cut         = gate_cut;
+        selected_where       = gate_where;
         if (done) {
           if (stop_reason.empty()) {
             stop_reason = "no_actionable_recovery";
@@ -15270,6 +15414,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       }
       gate_base.reset();
       const double gate_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - gate_start).count();
+      const double gate_cpu     = process_cpu_s() - gate_cpu0;
       const auto   gate_name    = gate_jumps     ? "jumps-" + options.legroute_plan.gate_mode
                                   : tile_inflate ? std::string{"tile"}
                                                  : std::string{"pressure"};
@@ -15288,12 +15433,26 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                    gate_stop.empty() ? stop_reason.c_str() : gate_stop.c_str(),
                    gate_cut_reason.empty() ? "" : "; cut check: ",
                    gate_cut_reason.c_str());
+      std::fprintf(stderr,
+                   "legroute gate: time %.1f s (CPU %.1f s): global routes %.1f s, GP resumes %.1f s (CPU %.1f s) of which "
+                   "timing refreshes %.1f s, the rest (growth, checks, measures) %.1f s\n",
+                   gate_seconds,
+                   gate_cpu,
+                   gate_route_seconds,
+                   gate_gp_seconds,
+                   gate_gp_cpu_seconds,
+                   gate_timing_seconds,
+                   std::max(0.0, gate_seconds - gate_route_seconds - gate_gp_seconds));
       const auto gate_json = std::format(
-          R"({{"loop":"{}","resumes":{},"gp_seconds":{},"seconds":{},"first_residual":{},"final_residual":{},"first_overflow_tracks":{},"final_overflow_tracks":{},"stop":"{}","cut_bound":"{}","trace":[{}]}})",
+          R"({{"loop":"{}","resumes":{},"gp_seconds":{},"seconds":{},"cpu_seconds":{},"gp_cpu_seconds":{},"route_seconds":{},"timing_seconds":{},"first_residual":{},"final_residual":{},"first_overflow_tracks":{},"final_overflow_tracks":{},"stop":"{}","cut_bound":"{}","trace":[{}]}})",
           gate_name,
           gate_resumes,
           gate_gp_seconds,
           gate_seconds,
+          gate_cpu,
+          gate_gp_cpu_seconds,
+          gate_route_seconds,
+          gate_timing_seconds,
           gate_first_residual,
           best,
           gate_first_overflow,
@@ -15336,8 +15495,80 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         const auto m = tech.macros.find(c.macro);
         return m != tech.macros.end() && ph::hard_macro(m->second);
       });
-      const bool may_grow      = area_helps && !has_macros && options.allow_increase_area && options.generated_core
-                            && options.legroute_area_restarts_used < options.legroute_area_restarts;
+      // Short of tracks (3p-pnrflow B5): in both directions, overflow on at least short_edges of the direction's gcell
+      // edges and a routed demand over capacity of at least short_demand (the whole grid is short, not a pocket), or a
+      // tenth of the nets without a route. One direction is not enough: ASAP7 sha3 placements with H at 0.86 to 0.91 and
+      // 43 to 47% of the H edges over (V 0.47) routed every net; every Sky130 sha3 run (134 to 538 unrouted) has both
+      // directions at 0.90 or more. The core that would fit: the grid's area grown until the worst demand ratio reaches
+      // short_demand and the worst cut fits (both fall with the square root of the area at the same netlist).
+      const auto   shortage      = legroute_shortage(selected_report,
+                                              selected_where.measured ? &selected_cut : nullptr,
+                                              options.legroute_short_demand,
+                                              options.legroute_short_edges,
+                                              tech.dbu);
+      const bool   short_h = shortage.short_h, short_v = shortage.short_v, short_nets = shortage.short_nets;
+      const bool   plan_short = shortage.plan_short;
+      const double edges_h = shortage.edges_h, edges_v = shortage.edges_v, demand_h = shortage.demand_h,
+                   demand_v = shortage.demand_v;
+      const double grid_um2 = shortage.grid_um2, fit_um2 = shortage.fit_um2;
+      const auto   box_json   = [](const std::array<int, 4>& b) { return std::format("[{},{},{},{}]", b[0], b[1], b[2], b[3]); };
+      const auto   short_json = std::format(
+          R"({{"short":{},"stop":{},"short_h":{},"short_v":{},"short_nets":{},"overflow_edges_share_h":{},"overflow_edges_share_v":{},"demand_ratio_h":{},"demand_ratio_v":{},"demand_measured":{},"span_ratio_h":{},"span_ratio_v":{},"cut_ratio":{},"cut_vertical":{},"cut_index":{},"cut_nets":{},"cut_tracks":{},"hot_share":{},"overflow_tracks_h":{},"overflow_tracks_v":{},"overflow_box_h":{},"overflow_box_v":{},"unrouted":{},"signals":{},"threshold_edges":{},"threshold_demand":{},"grid_um2":{},"fit_um2":{},"fit_ratio":{}}})",
+          plan_short,
+          plan_short && options.legroute_stop_short,
+          short_h,
+          short_v,
+          short_nets,
+          edges_h,
+          edges_v,
+          demand_h,
+          demand_v,
+          selected_where.measured,
+          selected_cut.span_ratio_h,
+          selected_cut.span_ratio_v,
+          selected_cut.cut_ratio,
+          selected_cut.cut_vertical,
+          selected_cut.cut_index,
+          selected_cut.cut_nets,
+          selected_cut.cut_tracks,
+          selected_cut.hot_share,
+          selected_report.overflow_tracks_h,
+          selected_report.overflow_tracks_v,
+          box_json(selected_where.box_h),
+          box_json(selected_where.box_v),
+          selected_report.unrouted,
+          selected_report.signals,
+          options.legroute_short_edges,
+          options.legroute_short_demand,
+          grid_um2,
+          fit_um2,
+          fit_um2 / std::max(1e-9, grid_um2));
+      std::fprintf(stderr,
+                   "legroute plan: short of tracks: %s (overflow on %.2f%% H / %.2f%% V of the edges, routed demand H %.3f V %.3f, "
+                   "worst %s cut %.3f, %zu of %zu nets without a route); the core that would fit: %.0f um2 (%.2f times the grid's "
+                   "%.0f um2)%s\n",
+                   plan_short ? "yes" : "no",
+                   100 * edges_h,
+                   100 * edges_v,
+                   demand_h,
+                   demand_v,
+                   selected_cut.cut_vertical ? "column" : "row",
+                   selected_cut.cut_ratio,
+                   selected_report.unrouted,
+                   selected_report.signals,
+                   fit_um2,
+                   fit_um2 / std::max(1e-9, grid_um2),
+                   grid_um2,
+                   plan_short && options.legroute_stop_short
+                       ? "; synth.place.legroute.stop_short: no core growth, the flow stops before the detailed route"
+                       : "");
+      if (!options.output_dir.empty() && plan_short) {
+        std::ofstream report(options.output_dir + "/short_of_tracks.json");
+        report << short_json << '\n';
+      }
+      const bool may_grow = area_helps && !has_macros && options.allow_increase_area && options.generated_core
+                            && options.legroute_area_restarts_used < options.legroute_area_restarts
+                            && !(plan_short && options.legroute_stop_short);
       if (!options.output_dir.empty()) {
         std::ofstream report(options.output_dir + "/legroute_plan_selection.json");
         report << std::format(
@@ -15353,13 +15584,21 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
             !overflow_left ? "fits" : may_grow ? "area_restart" : "continued_with_overflow",
             selected_local_scope,
             gate_json)
-               << legroute_plan_json(selected_report).substr(1) << '\n';
+               << "\"short\":" << short_json << ',' << legroute_plan_json(selected_report).substr(1) << '\n';
         if (!report) {
           throw std::runtime_error("cannot write legroute plan selection");
         }
       }
-      plan_outcome = Plan_outcome{selected, attempts_run, moved, selected_report, gate_resumes, gate_gp_seconds, gate_seconds,
-                                  gate_stop.empty() ? stop_reason : gate_stop, gate_cut_reason};
+      plan_outcome = Plan_outcome{selected,
+                                  attempts_run,
+                                  moved,
+                                  selected_report,
+                                  gate_resumes,
+                                  gate_gp_seconds,
+                                  gate_seconds,
+                                  gate_stop.empty() ? stop_reason : gate_stop,
+                                  gate_cut_reason,
+                                  short_json};
       if (!overflow_left) {
         return;
       }
@@ -15381,6 +15620,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                      "legroute plan: %s; %s, so placement continues to the terminal legalizer with that round\n",
                      why.c_str(),
                      !area_helps ? "too little for a larger core to pay"
+                     : plan_short && options.legroute_stop_short
+                         ? "the plan is short of tracks and synth.place.legroute.stop_short holds the core"
                      : has_macros ? "a larger core would place the macros again"
                      : options.allow_increase_area && options.generated_core
                          ? std::format("legroute.area_restarts ({}) is used up", options.legroute_area_restarts).c_str()
@@ -17904,6 +18145,13 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       plan_json.AddMember("gate_seconds", plan_outcome->gate_seconds, allocator);
       plan_json.AddMember("gate_stop", rapidjson::Value(plan_outcome->gate_stop.c_str(), allocator), allocator);
       plan_json.AddMember("gate_cut", rapidjson::Value(plan_outcome->gate_cut.c_str(), allocator), allocator);
+      if (!plan_outcome->short_json.empty()) {
+        rapidjson::Document short_doc(&allocator);
+        short_doc.Parse(plan_outcome->short_json.c_str());
+        if (!short_doc.HasParseError()) {
+          plan_json.AddMember("short", rapidjson::Value(short_doc, allocator), allocator);
+        }
+      }
       json.AddMember("legroute", plan_json, allocator);
     }
     json.AddMember("macro_gp_timing_for_resynthesis", bool(result.macro_gp_timing), allocator);
@@ -19224,8 +19472,8 @@ gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options
     lopt.spill_slack_ps = *comp_slack_ps;
   }
   gcell::Hints hints;
-  auto plan = legroute_plan(tech, frame, timing::Feedback{}, lopt, {}, physical::detect_tech_profile(tech), options.legroute_plan.net_pops,
-                            nullptr, nullptr, &hints);
+  auto plan = legroute_plan(tech, frame, timing::Feedback{}, lopt, {}, physical::detect_tech_profile(tech),
+                            options.legroute_plan.net_pops, nullptr, nullptr, &hints);
   if (report) {
     *report = std::move(plan);
   }

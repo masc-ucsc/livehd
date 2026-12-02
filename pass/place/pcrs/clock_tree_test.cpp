@@ -1223,5 +1223,49 @@ TEST(PcrsClock, LeafRadiusKeepsAWideGateForkTogether) {
   }
   EXPECT_TRUE(together);
 }
+
+// NVDLA partition_o: 45 latches and the AND gate they enable hang on one synthesis buffer, a 50-pin fork across the die.
+// No leaf may drive more pins than the fanout knob, so the fork has no common leaf; it is cut by position instead of
+// failing the build, and its pieces never share a leaf with an unrelated flop.
+TEST(PcrsClock, AForkLargerThanALeafIsCutByPositionNotRefused) {
+  std::vector<Clock_sink> pins;
+  for (int i = 0; i < 18; ++i) {
+    pins.push_back({std::format("fork_{}", i), 20. * (i % 6), 20. * (i / 6), 1.});
+    pins.back().coupled_group = "gate";
+  }
+  pins.push_back({"small_a", 50., 50., 1.});
+  pins.push_back({"small_b", 52., 50., 1.});
+  pins.back().coupled_group           = "pair";
+  pins[pins.size() - 2].coupled_group = "pair";
+  for (int i = 0; i < 6; ++i) {
+    pins.push_back({std::format("flop_{}", i), 10. + 15. * i, 70., 1.});
+  }
+  const std::vector<Clock_driver> drivers{
+      {"buf", "A", "Y", 1, 40, 1, 90}
+  };
+  const Clock_limits limits{4, .002, .5};
+  Clock_tree         tree;
+  ASSERT_NO_THROW(tree = plan_clock_tree(pins, drivers, limits));
+  std::vector<int> seen(pins.size(), 0);
+  size_t           fork_leaves = 0;
+  for (const auto& branch : tree.branches) {
+    if (!branch.leaf) {
+      continue;
+    }
+    EXPECT_LE(branch.children.size(), limits.fanout);
+    std::set<std::string> forks;
+    for (auto child : branch.children) {
+      ++seen.at(child);
+      forks.insert(pins[child].coupled_group.str());
+    }
+    EXPECT_EQ(forks.size(), 1u) << "a leaf mixes a fork with other pins";
+    fork_leaves  += forks.contains("gate");
+    const bool a  = std::ranges::find(branch.children, 18u) != branch.children.end();
+    const bool b  = std::ranges::find(branch.children, 19u) != branch.children.end();
+    EXPECT_EQ(a, b) << "a fork within the fanout still shares one leaf";
+  }
+  EXPECT_TRUE(std::ranges::all_of(seen, [](int count) { return count == 1; }));
+  EXPECT_GE(fork_leaves, 5u);  // 18 pins at 4 per leaf
+}
 }  // namespace
 }  // namespace livehd::pcrs

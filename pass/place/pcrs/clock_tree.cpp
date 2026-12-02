@@ -130,6 +130,7 @@ public:
         b.xh               = std::max(b.xh, s.x_um);
         b.yl               = std::min(b.yl, s.y_um);
         b.yh               = std::max(b.yh, s.y_um);
+        ++group_sizes[s.coupled_group];
       }
       ordinary.push_back({i, i, s.x_um, s.y_um, s.cap_ff, s.max_slew_ps});
     }
@@ -509,6 +510,7 @@ private:
   Clock_tree                                 tree;
   Clock_plan_cache*                          cache;
   std::map<Pin_label, Bounds>                groups;
+  std::map<Pin_label, size_t>                group_sizes;  // pins in each discrete gate fork
   std::map<std::string, double, std::less<>> leaf_wire_skew_ps;
   struct Interval {
     double lo = std::numeric_limits<double>::infinity(), hi = -std::numeric_limits<double>::infinity();
@@ -1608,7 +1610,13 @@ private:
       const size_t g = (n + limits.fanout - 1) / limits.fanout;
       mid            = lo + n * (g / 2) / g;
     }
-    if (leaf && !groups.empty()) {
+    // A discrete gate fork with more pins than a leaf may drive has no common leaf at any site (NVDLA partition_o: 45
+    // latches and their gate on one synthesis buffer, 50 pins across the die). Its pins are cut by position like
+    // flops, each piece on its own leaf, and the balanced tree above bounds the skew between them.
+    const auto& fork          = sinks[group.front().id].coupled_group;
+    const bool  oversize_fork = leaf && !fork.empty() && group_sizes.contains(fork) && group_sizes.at(fork) > limits.fanout
+                               && std::ranges::all_of(group, [&](const Load& p) { return sinks[p.id].coupled_group == fork; });
+    if (leaf && !groups.empty() && !oversize_fork) {
       const auto key = [&](const Load& p) {
         const auto& sink = sinks[p.id];
         double      x = p.x, y = p.y;

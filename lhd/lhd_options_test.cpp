@@ -754,6 +754,9 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {                        "synth.place.legroute",   "true"},
       {            "synth.place.legroute.plan.rounds",      "2"},
       {          "synth.place.legroute.area_restarts",      "1"},
+      {             "synth.place.legroute.stop_short",  "false"},
+      {           "synth.place.legroute.short_demand",   "0.85"},
+      {            "synth.place.legroute.short_edges",   "0.05"},
       {        "synth.place.legroute.plan.iterations",    "400"},
       {    "synth.place.legroute.plan.min_iterations",      "0"},
       {   "synth.place.legroute.plan.timing_interval",      "0"},
@@ -767,6 +770,7 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {         "synth.place.legroute.capacity_share",   "auto"},
       {           "synth.place.legroute.route_escape",   "true"},
       {       "synth.place.legroute.sync_route_stack",  "false"},
+      {             "synth.place.legroute.local_soft",  "false"},
       {     "synth.place.legroute.cell_density_limit",    "0.9"},
       {     "synth.place.legroute.internal_pin_limit",   "auto"},
       {     "synth.place.legroute.external_pin_limit",   "auto"},
@@ -797,6 +801,10 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       { "synth.place.legroute.plan.tile_budget_parts",     "18"},
       {     "synth.place.legroute.plan.tile_patience",      "5"},
       {       "synth.place.legroute.plan.tile_rounds",     "30"},
+      {       "synth.place.legroute.plan.accept_hpwl",      "0"},
+      {     "synth.place.legroute.plan.tile_cell_max",      "0"},
+      {      "synth.place.legroute.plan.local_rounds",      "0"},
+      {  "synth.place.legroute.plan.accept_hpwl_fits",  "false"},
       {        "synth.place.legroute.plan.gate_jumps",      "0"},
       {         "synth.place.legroute.plan.gate_mode", "bracket"},
       {        "synth.place.legroute.plan.gate_alpha",      "2"},
@@ -965,6 +973,17 @@ TEST(LhdOptions, RetiredPartitionSpellingsAreRefused) {
     EXPECT_EQ(lhd::retired_set_hint("synth", r.old_name), r.hint);
   }
   EXPECT_FALSE(lhd::retired_set_hint("synth", "place.mesh_variants").empty());
+}
+
+// The router experiments removed by todo/livehd/3p-pnrflow.html H1 are refused with a hint, and none is listed.
+TEST(LhdOptions, RetiredRouteExperimentsAreRefused) {
+  const auto listed = lhd::list_set_options();
+  for (const auto name : lhd::kRetiredRouteOptions) {
+    SCOPED_TRACE(std::string(name));
+    EXPECT_FALSE(std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == "synth." + std::string(name); }));
+    EXPECT_FALSE(lhd::retired_set_hint("synth", name).empty());
+  }
+  EXPECT_TRUE(lhd::retired_set_hint("synth", "route.seed").empty());
 }
 
 TEST(LhdOptions, PositionalMetadataIsNotSourceAndMergesByClass) {
