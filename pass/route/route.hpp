@@ -276,6 +276,9 @@ struct Watchdog_error : std::runtime_error {
 };
 
 Settings parse_settings(const std::vector<std::string>& args);
+// Diagnose a reduced fanout group on a private frame. Returns search work and failed
+// terminals only. No routed geometry from the probe can reach the delivered layout.
+int64_t probe_route_pins(const Frame&, const Settings&, std::vector<Blocked_pin>&);
 // When requested, return the written DEF parsed with the placement reader for downstream timing/repair.
 Outcome  route_frame(const Frame& frame, const Settings& settings, physical::Floorplan* routed = nullptr);
 

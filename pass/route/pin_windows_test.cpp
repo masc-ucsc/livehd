@@ -14,6 +14,27 @@ namespace ph = livehd::physical;
 namespace rt = livehd::routing;
 namespace fs = std::filesystem;
 
+void write_rows_and_tracks(std::ostream& out) {
+  out << "VERSION 5.8 ;\nDIVIDERCHAR \"/\" ;\nBUSBITCHARS \"[]\" ;\nDESIGN window ;\n"
+      << "UNITS DISTANCE MICRONS 1000 ;\nDIEAREA ( 0 0 ) ( 30360 10880 ) ;\n";
+  for (int r = 0; r < 4; ++r) {
+    out << "ROW row" << r << " unithd 0 " << 2720 * r << (r % 2 ? " FS" : " N") << " DO 66 BY 1 STEP 460 0 ;\n";
+  }
+  for (auto [layer, offset, pitch] : {
+           std::tuple{ "li1",  230,  460},
+           {"met1",  170,  340},
+           {"met2",  230,  460},
+           {"met3",  340,  680},
+           {"met4",  460,  920},
+           {"met5", 1700, 3400}
+  }) {
+    for (char axis : {'X', 'Y'}) {
+      out << "TRACKS " << axis << ' ' << offset << " DO " << ((axis == 'X' ? 30360 : 10880) - offset) / pitch + 1 << " STEP "
+          << pitch << " LAYER " << layer << " ;\n";
+    }
+  }
+}
+
 TEST(PinWindows, AClosedWindowPreservesSitesAndFixedWires) {
   const auto dir = fs::path(std::getenv("TEST_TMPDIR"));
   rt::Frame  frame;
@@ -22,24 +43,7 @@ TEST(PinWindows, AClosedWindowPreservesSitesAndFixedWires) {
   frame.lefs       = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
   {
     std::ofstream out(frame.input_def);
-    out << "VERSION 5.8 ;\nDIVIDERCHAR \"/\" ;\nBUSBITCHARS \"[]\" ;\nDESIGN window ;\n"
-        << "UNITS DISTANCE MICRONS 1000 ;\nDIEAREA ( 0 0 ) ( 30360 10880 ) ;\n";
-    for (int r = 0; r < 4; ++r) {
-      out << "ROW row" << r << " unithd 0 " << 2720 * r << (r % 2 ? " FS" : " N") << " DO 66 BY 1 STEP 460 0 ;\n";
-    }
-    for (auto [layer, offset, pitch] : {
-             std::tuple{ "li1",  230,  460},
-             {"met1",  170,  340},
-             {"met2",  230,  460},
-             {"met3",  340,  680},
-             {"met4",  460,  920},
-             {"met5", 1700, 3400}
-    }) {
-      for (char axis : {'X', 'Y'}) {
-        out << "TRACKS " << axis << ' ' << offset << " DO " << ((axis == 'X' ? 30360 : 10880) - offset) / pitch + 1 << " STEP "
-            << pitch << " LAYER " << layer << " ;\n";
-      }
-    }
+    write_rows_and_tracks(out);
     out << "COMPONENTS 4 ;\n- a sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"
         << "- b sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\n"
         << "- c sky130_fd_sc_hd__inv_1 + PLACED ( 4600 8160 ) FS ;\n"
@@ -81,4 +85,42 @@ TEST(PinWindows, AClosedWindowPreservesSitesAndFixedWires) {
   EXPECT_FALSE(after.nets[0].wires.empty());
   EXPECT_TRUE(after.nets[1].wires == before.nets[1].wires);
 }
+TEST(PinWindows, APartialProbeCannotReplaceTheCompleteNet) {
+  const auto dir = fs::path(std::getenv("TEST_TMPDIR"));
+  rt::Frame  frame;
+  frame.output_def = (dir / "broadcast.def").string();
+  frame.lefs       = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+  {
+    std::ofstream out(frame.output_def);
+    write_rows_and_tracks(out);
+    out << "COMPONENTS 11 ;\n";
+    for (int i = 0; i < 11; ++i) {
+      out << "- c" << i << " sky130_fd_sc_hd__inv_1 + PLACED ( " << 2300 * i << " 2720 ) FS ;\n";
+    }
+    out << "END COMPONENTS\nNETS 1 ;\n- bus ( c0 Y )";
+    for (int i = 1; i < 11; ++i) {
+      out << " ( c" << i << " A )";
+    }
+    out << " ;\nEND NETS\nEND DESIGN\n";
+  }
+  frame.floorplan = std::make_shared<const ph::Floorplan>(ph::read_def(frame.output_def));
+  rt::Settings settings;
+  settings.verify     = true;
+  settings.work_limit = 1;
+  rt::Outcome outcome;
+  outcome.stats                                 = R"({"expansions":0})";
+  outcome.findings["verify_nets_without_wires"] = 1;
+  outcome.blocked_pins                          = {
+      {"bus", "c1", "c1/A", 2300, 2720}
+  };
+  const auto tech = ph::read_lef(frame.lefs);
+  rt::repair_pin_windows(frame, settings, tech, 2, outcome, 1);
+  std::ifstream     report(dir / "post_window.json");
+  const std::string summary{std::istreambuf_iterator<char>(report), {}};
+  EXPECT_NE(summary.find("\"probes\":1"), std::string::npos);
+  EXPECT_NE(summary.find("\"trials\":0"), std::string::npos);
+  EXPECT_EQ(ph::read_def(frame.output_def).nets, frame.floorplan->nets);
+  EXPECT_EQ(outcome.blocked_pins.size(), 1u);
+}
+
 }  // namespace

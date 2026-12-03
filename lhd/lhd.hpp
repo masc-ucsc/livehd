@@ -2651,6 +2651,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "on a routing retry, visit the Steiner branch of the last trapped sink before its siblings"},
     {"route.retry_branch_history", "0", Synth_set_option::Kind::integer,
      "visit branches to this many recently trapped sinks first on a routing retry"},
+    {"route.pin_window_probes", "0", Synth_set_option::Kind::integer,
+     "maximum diagnostic eight-sink searches for post-route pin windows (0 disables)"},
     {"route.pin_window_trials", "0", Synth_set_option::Kind::integer,
      "maximum fixed-placement reroutes around blocked pin sites after detailed routing (0 disables)"},
     {"route.pocket_rip", "0", Synth_set_option::Kind::integer,

@@ -11194,6 +11194,25 @@ Settings parse_settings(const std::vector<std::string>& args) {
   return settings;
 }
 
+static void collect_blocked_pin(const Router& router, const Net& net, std::vector<Blocked_pin>& sites) {
+  if (net.selected && !net.routed && net.fail_pin >= 0 && size_t(net.fail_pin) < net.pins.size()) {
+    const auto& pin = net.pins[net.fail_pin];
+    sites.push_back({net.name, pin.comp < 0 ? std::string{} : router.fp.components[pin.comp].name.str(), pin.name, pin.cx, pin.cy});
+  }
+}
+
+int64_t probe_route_pins(const Frame& frame, const Settings& settings, std::vector<Blocked_pin>& sites) {
+  Router router;
+  router.opt       = settings;
+  router.pin_slack = frame.pin_slack;
+  router.setup(frame.lefs, frame.input_def, frame.floorplan.get());
+  router.run();
+  for (const auto& net : router.nets) {
+    collect_blocked_pin(router, net, sites);
+  }
+  return router.expansions;
+}
+
 static Outcome outcome(const Router& router, std::string stats) {
   Outcome result{std::move(stats), {}, {}, router.verify_found, {}};
   for (const auto& [name, value] : router.stat) {
@@ -11203,11 +11222,7 @@ static Outcome outcome(const Router& router, std::string stats) {
   }
   for (size_t ni = 0; ni < router.nets.size() && ni < router.fp.nets.size(); ++ni) {
     const auto& net = router.nets[ni];
-    if (net.selected && !net.routed && net.fail_pin >= 0 && size_t(net.fail_pin) < net.pins.size()) {
-      const auto& pin = net.pins[net.fail_pin];
-      result.blocked_pins.push_back(
-          {net.name, pin.comp < 0 ? std::string{} : router.fp.components[pin.comp].name.str(), pin.name, pin.cx, pin.cy});
-    }
+    collect_blocked_pin(router, net, result.blocked_pins);
     if (net.skip || !net.routed || net.pins.size() < 2) {
       continue;
     }
