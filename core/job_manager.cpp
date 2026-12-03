@@ -150,6 +150,11 @@ Host_resources host_resources() {
   Host_resources h;
   h.cpus = affinity_cpus();
   getloadavg(&h.load, 1);
+  if (std::getenv("TEST_SRCDIR")) {
+    // A test must not depend on what else the machine is running: the host load average would keep a job queued for as
+    // long as the rest of the test suite saturates the machine (a fork waited past its watchdog in a full run).
+    h.load = 0;
+  }
 #ifdef __linux__
   h.ram = static_cast<uint64_t>(sysconf(_SC_PHYS_PAGES)) * static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
   for (const char* file : {"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"}) {
