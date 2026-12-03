@@ -12,10 +12,13 @@
 <h1><strong class="item-id">3p-pnrflow</strong> One place and route flow, one legalization</h1>
 <section id="dec03-checkpoint">
 <h2>December 3 implementation checkpoint</h2>
-<p>The merged tree passed <code>bazel test --config=all -c opt //...</code> with the
-fixed-placement repair enabled in its regression fixture. All 4,435 tests passed (4,104 executed
-and 331 cached). The full debug build passed.</p>
+<p>The merged tree passed <code>bazel test --config=all -c opt //...</code> after the routed DEF writer change. All 4,435 tests passed (4,105 executed
+and 330 cached). After pulling upstream <code>e9e207e3e</code>, all 4,435 results were reused by
+Bazel and the full debug build passed.</p>
 <ul>
+<li><strong>Done in the routed DEF writer.</strong> On a 349 MB ASAP7 partition O repair replay,
+peak process memory fell from 5.34 to 4.86 GiB (8.9%). The old and new writers delivered identical
+DEFs in 51.9 and 52.0 s for the full replay. See the <a href="#dec03-def-writer">paired output checks</a>.</li>
 <li><strong>Done on four ASAP7 designs.</strong> SHA3, Ternip and NVDLA A and M each beat OpenROAD's
 extracted operating frequency on both placement seeds, by 7&ndash;26%. All eight placements were legal,
 with positive hold slack, zero opens and zero corrected DRC findings. Seed 1000 ran from RTL through
@@ -641,6 +644,21 @@ Two of the three failures were blocked at the source and one at a pin pocket. De
 expanded 6.87 versus 3.60 billion states and used 9,490 versus 3,181 CPU seconds. RTL-to-route
 elapsed time was 13,483 versus 7,088 s. Both DEFs had zero corrected DRC findings. The active
 flow applies the seed only at initial placement.</p>
+<p>On partition O, the 250 &micro;m electrical wire-split trial with fanout clusters of eight
+routed 235,358 nets and left six open. The native checker reported only those six opens.
+The independent checker found zero real or ambiguous markers after three grids. Detailed search
+took 3,404 CPU seconds and 3.75 billion expansions. RTL through routing took 7,731 s elapsed
+and 7,583 s CPU. The initial-only quadratic placement above left eight opens; the best measured
+partition O placement still has three.</p>
+<p id="dec03-def-writer">The detailed router now validates the input DEF and records its pose and wire
+edits before opening the destination. It writes the unchanged byte ranges and replacements directly
+to the file. This removes a full output buffer and a copy of the input text. The 349,302,538-byte
+ASAP7 partition O replay delivered identical output with 197,743 expansions before and after.
+Peak RSS was 5.34 / 4.86 GiB, wall time 51.9 / 52.0 s, and CPU time 51.9 / 52.0 s.
+The corresponding Sky130HD Ternip repair replay also delivered identical output, with 11,124,172
+expansions and 13.7 s elapsed in each run. A paired full ASAP7 Ternip synthesis and route
+delivered byte-identical, fully connected DEFs in 182.3 / 182.0 s elapsed and 185.2 / 185.5 s CPU.
+Both matched the previously extracted 1,373.2 MHz layout.</p>
 <p>For Sky130HD Ternip, <code>synth.route.retry_failed_branch=true</code> routes the path to a trapped
 pin ahead of its siblings on the next attempt. On the same binary it reduced opens from 26 to 21 and
 from 5 to 2 on placement seeds 1000 and 1001. Routing CPU was 159.5 / 162.7 s and 100.6 / 88.6 s,

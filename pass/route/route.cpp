@@ -10351,7 +10351,7 @@ struct Router {
       std::ifstream f(in);
       ss << f.rdbuf();
     }
-    const std::string        src = ss.str();
+    const std::string        src = std::move(ss).str();
     // per-net wires from the tracks
     std::vector<std::string> wires(nets.size());
     for (auto& n : nets) {
@@ -10498,7 +10498,7 @@ struct Router {
     // and insert wires before their record terminator.
     enum class Section { other, components, nets };
     Section section = Section::other;
-    size_t  cursor = 0, copied = 0, component = 0, net = 0;
+    size_t  cursor = 0, component = 0, net = 0;
     auto    next = [&]() -> std::string_view {
       while (cursor < src.size()) {
         if (src[cursor] == '#') {
@@ -10536,12 +10536,15 @@ struct Router {
       }
       return std::string_view(src).substr(first, cursor - first);
     };
-    std::ostringstream result;
-    const auto         replace = [&](std::string_view field, const std::string& value) {
-      const size_t offset = field.data() - src.data();
-      result.write(src.data() + copied, offset - copied);
-      result << value;
-      copied = offset + field.size();
+    // Validate the complete input before opening the destination, including when both paths match.
+    // Fixed records stay in src. Routed wire strings move into the edits and are written only once.
+    struct Edit {
+      size_t      offset, length;
+      std::string value;
+    };
+    std::vector<Edit> edits;
+    const auto        replace = [&](std::string_view field, std::string value) {
+      edits.push_back({static_cast<size_t>(field.data() - src.data()), field.size(), std::move(value)});
     };
     bool grid_needed = fp.gcell_grid.empty();
     for (auto token = next(); !token.empty(); token = next()) {
@@ -10591,9 +10594,10 @@ struct Router {
           stat["cells_repositioned"] += moved;
           ++component;
         } else {
-          const auto& wire = wires.at(net++);
+          auto& wire = wires.at(net++);
           if (!wire.empty()) {
-            replace(token, wire + " ;");
+            wire += " ;";
+            replace(token, std::move(wire));
           }
         }
       }
@@ -10601,10 +10605,15 @@ struct Router {
     if (net != nets.size() || component != fp.components.size() - gap_width.size()) {
       throw std::runtime_error("DEF output record count differs from parsed floorplan");
     }
-    result << std::string_view(src).substr(copied);
     std::ofstream out_file(out);
     out_file.exceptions(std::ios::failbit | std::ios::badbit);
-    out_file << result.view();
+    size_t copied = 0;
+    for (const auto& edit : edits) {
+      out_file.write(src.data() + copied, edit.offset - copied);
+      out_file << edit.value;
+      copied = edit.offset + edit.length;
+    }
+    out_file << std::string_view(src).substr(copied);
     out_file.close();
   }
 };
