@@ -14,9 +14,12 @@ proofs; a route's fast form (machine words, arrays) is related to it by a `view`
 
 namespace LIFTRV
 
-/-- The machine-mode CSRs LIFT models (RV32, M-mode). Counters and the timer are 64 bits wide. -/
+/-- The machine-mode CSRs LIFT models (RV32, M-mode). Counters and the timer are 64 bits wide.
+`mstatus` is 64 bits as in Sail's RV32 model: the architectural `mstatus` is its low half and
+`mstatush` its high half. `tselect` is the trigger-select CSR (no triggers exist; Sail reads it back
+complemented). -/
 structure Csr where
-  mstatus       : BitVec 32 := 0
+  mstatus       : BitVec 64 := 0
   misa          : BitVec 32 := 0
   mie           : BitVec 32 := 0
   mip           : BitVec 32 := 0
@@ -30,6 +33,7 @@ structure Csr where
   minstret      : BitVec 64 := 0
   mtime         : BitVec 64 := 0
   mtimecmp      : BitVec 64 := 0
+  tselect       : BitVec 32 := 0
 deriving Repr, DecidableEq
 
 /-- The privilege modes of RISC-V. -/

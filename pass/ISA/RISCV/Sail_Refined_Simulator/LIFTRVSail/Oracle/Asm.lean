@@ -39,6 +39,55 @@ def bne (rs1 rs2 : Nat) (off : Int) : UInt32 := bType off rs2 rs1 1
 def lui (rd imm20 : Nat) : UInt32 := uType imm20 rd 0x37
 def jal (rd : Nat) (off : Int) : UInt32 := jType off rd
 
+-- More encoders (LIFT M2.1: the lockstep's self-tests and random programs, `Programs.lean`)
+def slti (rd rs1 : Nat) (imm : Int) : UInt32 := iType imm rs1 2 rd 0x13
+def sltiu (rd rs1 : Nat) (imm : Int) : UInt32 := iType imm rs1 3 rd 0x13
+def xori (rd rs1 : Nat) (imm : Int) : UInt32 := iType imm rs1 4 rd 0x13
+def ori (rd rs1 : Nat) (imm : Int) : UInt32 := iType imm rs1 6 rd 0x13
+def andi (rd rs1 : Nat) (imm : Int) : UInt32 := iType imm rs1 7 rd 0x13
+def slli (rd rs1 sh : Nat) : UInt32 := iType (sh % 32) rs1 1 rd 0x13
+def srli (rd rs1 sh : Nat) : UInt32 := iType (sh % 32) rs1 5 rd 0x13
+def srai (rd rs1 sh : Nat) : UInt32 := iType (0x400 + sh % 32) rs1 5 rd 0x13
+def sll (rd rs1 rs2 : Nat) : UInt32 := rType 0 rs2 rs1 1 rd 0x33
+def slt (rd rs1 rs2 : Nat) : UInt32 := rType 0 rs2 rs1 2 rd 0x33
+def sltu (rd rs1 rs2 : Nat) : UInt32 := rType 0 rs2 rs1 3 rd 0x33
+def xor_ (rd rs1 rs2 : Nat) : UInt32 := rType 0 rs2 rs1 4 rd 0x33
+def srl (rd rs1 rs2 : Nat) : UInt32 := rType 0 rs2 rs1 5 rd 0x33
+def sra (rd rs1 rs2 : Nat) : UInt32 := rType 0x20 rs2 rs1 5 rd 0x33
+def or_ (rd rs1 rs2 : Nat) : UInt32 := rType 0 rs2 rs1 6 rd 0x33
+def and_ (rd rs1 rs2 : Nat) : UInt32 := rType 0 rs2 rs1 7 rd 0x33
+-- M: funct7 = 1, funct3 = MUL MULH MULHSU MULHU DIV DIVU REM REMU
+def mOp (f3 rd rs1 rs2 : Nat) : UInt32 := rType 1 rs2 rs1 f3 rd 0x33
+def lb (rd rs1 : Nat) (imm : Int) : UInt32 := iType imm rs1 0 rd 0x03
+def lh (rd rs1 : Nat) (imm : Int) : UInt32 := iType imm rs1 1 rd 0x03
+def lbu (rd rs1 : Nat) (imm : Int) : UInt32 := iType imm rs1 4 rd 0x03
+def lhu (rd rs1 : Nat) (imm : Int) : UInt32 := iType imm rs1 5 rd 0x03
+def sb (rs2 rs1 : Nat) (imm : Int) : UInt32 := sType imm rs2 rs1 0 0x23
+def sh (rs2 rs1 : Nat) (imm : Int) : UInt32 := sType imm rs2 rs1 1 0x23
+def blt (rs1 rs2 : Nat) (off : Int) : UInt32 := bType off rs2 rs1 4
+def bge (rs1 rs2 : Nat) (off : Int) : UInt32 := bType off rs2 rs1 5
+def bltu (rs1 rs2 : Nat) (off : Int) : UInt32 := bType off rs2 rs1 6
+def bgeu (rs1 rs2 : Nat) (off : Int) : UInt32 := bType off rs2 rs1 7
+def auipc (rd imm20 : Nat) : UInt32 := uType imm20 rd 0x17
+def jalr (rd rs1 : Nat) (imm : Int) : UInt32 := iType imm rs1 0 rd 0x67
+-- Zicsr: funct3 1 2 3 = CSRRW CSRRS CSRRC, 5 6 7 = their immediate forms (uimm in the rs1 field)
+def csrOp (f3 rd src csr : Nat) : UInt32 := .ofNat ((csr % 4096) <<< 20 ||| (src % 32) <<< 15 ||| f3 <<< 12 ||| rd <<< 7 ||| 0x73)
+def csrrw (rd csr rs1 : Nat) : UInt32 := csrOp 1 rd rs1 csr
+def csrrs (rd csr rs1 : Nat) : UInt32 := csrOp 2 rd rs1 csr
+def csrrc (rd csr rs1 : Nat) : UInt32 := csrOp 3 rd rs1 csr
+def csrrwi (rd csr uimm : Nat) : UInt32 := csrOp 5 rd uimm csr
+def csrrsi (rd csr uimm : Nat) : UInt32 := csrOp 6 rd uimm csr
+def csrrci (rd csr uimm : Nat) : UInt32 := csrOp 7 rd uimm csr
+def ecall : UInt32 := 0x00000073
+def ebreak : UInt32 := 0x00100073
+def mret : UInt32 := 0x30200073
+def wfi : UInt32 := 0x10500073
+def fence : UInt32 := 0x0FF0000F
+def fence_i : UInt32 := 0x0000100F
+-- the upper 20 bits and the low 12 bits of a 32-bit constant, for `lui rd hi; addi rd rd lo`
+def hi20 (v : Nat) : Nat := ((v + 0x800) >>> 12) % 2 ^ 20
+def lo12 (v : Nat) : Int := (Int.ofNat (v % 4096) + 2048) % 4096 - 2048
+
 /-- The words as little-endian bytes. -/
 def toBytes (ws : List UInt32) : ByteArray :=
   ⟨(ws.flatMap fun (w : UInt32) => [w.toUInt8, (w >>> 8).toUInt8, (w >>> 16).toUInt8, (w >>> 24).toUInt8]).toArray⟩

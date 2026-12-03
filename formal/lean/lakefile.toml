@@ -69,6 +69,14 @@ srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
 root = "LIFTRVSail.Oracle.Main"
 moreLeancArgs = ["-O3", "-DNDEBUG"]
 
+# LIFT route 1's `Arch` model against the Sail model, step by step (LIFTRVSail/Oracle/Lockstep.lean):
+# `lift_lockstep <elf>`, `lift_lockstep selftest`, `lift_lockstep random`, `lift_lockstep decode`.
+[[lean_exe]]
+name = "lift_lockstep"
+srcDir = "../../pass/ISA/RISCV/Sail_Refined_Simulator"
+root = "LIFTRVSail.Oracle.Lockstep"
+moreLeancArgs = ["-O3", "-DNDEBUG"]
+
 # Generated per-design simulator launchers (pass/lean/Lgraph_IR_Semantics_Simulator/scripts/make_sim_launcher.py).
 # Not in `defaultTargets`: a real design's certificate literal is megabytes of
 # array elements, and nothing else needs it elaborated.

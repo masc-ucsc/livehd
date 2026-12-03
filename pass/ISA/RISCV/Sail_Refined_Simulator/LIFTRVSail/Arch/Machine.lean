@@ -1,0 +1,152 @@
+/- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
+/-
+# LIFT route 1, `Arch`: the machine, the configuration, the registers and the reset
+
+`Machine` is the state `Arch` steps: the shared RV32 state (`LIFTRV.State`: pc, x, CSRs,
+privilege), the Sail registers that the step itself uses (`nextPC`, `minstret_increment`), the HTIF
+device and the memory (`LIFT.Mem`).
+
+## Sail registers that are constants here
+
+Sail's model has 166 registers. In this configuration (`Sail/intake/configs/rv32imc_lift.json`)
+most of them never change after `init_model`, because no instruction can reach a write to them:
+the CSR is not accessible (`is_CSR_accessible` is false: S, U, F, V, PMP, Smcntrpmf, Zkr, Zicfilp
+are off), or the register belongs to an unselected extension. `Arch` uses their values as constants:
+
+| Sail register | value | why it never changes |
+|---|---|---|
+| `medeleg`, `mideleg` | 0 | CSRs need S |
+| `mcounteren`, `scounteren` | 0 | CSRs need U and S |
+| `menvcfg`, `senvcfg`, `mseccfg` | 0 (`legalize_*` of 0 at init) | CSRs need U, S, Zkr or Zicfilp |
+| `mcyclecfg`, `minstretcfg` | 0 | CSRs need Smcntrpmf |
+| `satp` | 0 | CSR needs S |
+| `elp` | 0 (`NO_LP_EXPECTED`) | written only by Zicfilp |
+| `mvendorid`, `marchid`, `mimpid`, `mhartid`, `mconfigptr` | 0 | read-only CSRs |
+| `hart_state` | `HART_ACTIVE` | WFI is a nop (`wait_is_nop WAIT_WFI`); no other wait exists |
+| `plat_ram_*`, `plat_rom_*`, `plat_clint_*` | the configuration's map | set once by `sail_model_init` |
+
+The lockstep harness (`Oracle/Lockstep.lean`) checks these values on Sail's side after every step.
+-/
+import LIFT.Mem
+import LIFTRV.Arch
+import LIFTRVSail.Arch.Types
+
+namespace LIFTRVSail.Arch
+
+open LIFTRV
+
+/-! ## The configuration's constants (`rv32imc_lift.json`) -/
+
+/-- RAM: `platform.ram`, base 0x80000000, size 2 GiB. -/
+def plat_ram_base : Nat := 0x80000000
+def plat_ram_size : Nat := 0x80000000
+/-- ROM: `platform.rom`, base 0x1000, size 4 KiB. -/
+def plat_rom_base : Nat := 0x1000
+def plat_rom_size : Nat := 0x1000
+/-- CLINT: `platform.clint`, base 0x2000000, size 0xC0000. -/
+def plat_clint_base : BitVec 34 := 0x2000000#34
+def plat_clint_size : Nat := 0xC0000
+/-- `platform.instructions_per_tick`: the driver calls `tick_clock` every 2 retired steps. -/
+def plat_insns_per_tick : Nat := 2
+/-- `memory.misaligned.supported = false`: misaligned loads and stores trap. -/
+def plat_enable_misaligned_access : Bool := false
+/-- Sail's `htif_tohost_size`: the HTIF window is 8 bytes. -/
+def htif_tohost_size : Nat := 8
+/-- `base.writable_hpm_counters` (Sail's `sys_writable_hpm_counters`). -/
+def sys_writable_hpm_counters : BitVec 32 := 0xFFFFFFFF#32
+/-- `base.writable_misa`. -/
+def sys_enable_writable_misa : Bool := true
+
+/-! ## The machine -/
+
+/-- The HTIF device: Sail's registers `htif_tohost_base`, `htif_tohost`, `htif_done`,
+`htif_exit_code`, `htif_cmd_write` and `htif_payload_writes`. -/
+structure Htif where
+  tohost_base    : Option (BitVec 34) := none
+  tohost         : BitVec 64 := 0
+  done           : Bool := false
+  exit_code      : BitVec 64 := 0
+  cmd_write      : BitVec 1 := 0
+  payload_writes : BitVec 4 := 0
+  deriving Repr, DecidableEq
+
+/-- The state of `Arch`. `toState.pc` is Sail's `PC`, `toState.priv` its `cur_privilege`. -/
+structure Machine extends LIFTRV.State where
+  /-- Sail's `nextPC`: where `tick_pc` moves `PC` at the end of a step -/
+  nextPC             : BitVec 32
+  /-- Sail's `minstret_increment`: set at the start of each step, cleared by a write to minstret -/
+  minstret_increment : Bool
+  htif               : Htif
+  /-- physical memory, by byte address (Sail's memory map; every byte present) -/
+  mem                : LIFT.Mem
+
+/-- A register index as a `Fin 32`. -/
+def regFin (r : regidx) : Fin 32 := ⟨r.toNat, r.isLt⟩
+
+/-- Sail's `rX_bits`: register `r`, with `x0` reading 0. -/
+def rX_bits (m : Machine) (r : regidx) : BitVec 32 := m.toState.readX (regFin r)
+
+/-- Sail's `wX_bits`: write register `r`; a write to `x0` changes nothing. -/
+def wX_bits (m : Machine) (r : regidx) (v : BitVec 32) : Machine :=
+  { m with toState := m.toState.writeX (regFin r) v }
+
+/-- Replace the CSRs. -/
+def Machine.setCsr (m : Machine) (c : Csr) : Machine := { m with csr := c }
+
+/-- Sail's `set_next_pc`. -/
+def set_next_pc (m : Machine) (pc : BitVec 32) : Machine := { m with nextPC := pc }
+
+/-- Sail's `tick_pc`: `PC` takes `nextPC`. -/
+def tick_pc (m : Machine) : Machine := { m with pc := m.nextPC }
+
+/-! ## Privilege levels (Sail's `privLevel_to_bits`, `privLevel_bits_forwards`) -/
+
+/-- Sail's `privLevel_to_bits`. -/
+def privLevel_to_bits : Priv → BitVec 2
+  | .user => 0b00#2
+  | .supervisor => 0b01#2
+  | .machine => 0b11#2
+
+/-- Sail's `privLevel_bits_forwards (b, 0)`. `0b10` is an internal error in Sail; it cannot occur
+here (`mstatus.MPP` only ever holds 0b00 or 0b11), and `Arch` maps it to `machine`. -/
+def privLevel_of_bits (b : BitVec 2) : Priv :=
+  if b = 0b00#2 then .user else if b = 0b01#2 then .supervisor else .machine
+
+/-! ## Reset (Sail's `sail_model_init`, `init_model`, `init_boot_requirements`) -/
+
+/-- Sail's `reset_misa`, on the value `sail_model_init` left in `misa`. -/
+def reset_misa (misa : BitVec 32) : BitVec 32 :=
+  let misa := _update_Misa_A misa 0#1        -- hartSupports Ext_A = false
+  let misa := _update_Misa_C misa 1#1        -- hartSupports Ext_C = true
+  let misa := _update_Misa_B misa 0#1        -- hartSupports Ext_B = false
+  let misa := _update_Misa_M misa 1#1        -- hartSupports Ext_M = true
+  let misa := _update_Misa_U misa 0#1        -- hartSupports Ext_U = false
+  let misa := _update_Misa_S misa 0#1        -- hartSupports Ext_S = false
+  let misa := _update_Misa_V misa 0#1        -- hartSupports Ext_V = false
+  let misa := _update_Misa_E misa 0#1        -- base_E_enabled = false
+  let misa := _update_Misa_I misa (~~~(_get_Misa_E misa))
+  let misa := _update_Misa_F misa 0#1        -- hartSupports Ext_F = false
+  _update_Misa_D misa 0#1
+
+/-- The state after the oracle's start sequence (`Oracle/Main.lean`, the C emulator's
+`init_sail`): every register at its default (zero), then `sail_model_init`,
+`set_pc_reset_address entry`, `enable_htif tohost` (when the program has a `tohost`), `init_model`
+(`init_platform`, then `reset`: `reset_sys`) and `init_boot_requirements`. The memory is given. -/
+def init (entry : BitVec 32) (tohost : Option (BitVec 64)) (mem : LIFT.Mem) : Machine :=
+  -- sail_model_init: misa.MXL := RV32 (0b01), mstatus := 0
+  let misa : BitVec 32 := _update_Misa_MXL 0#32 0b01#2
+  let mstatus : BitVec 64 := 0#64
+  -- reset_sys: cur_privilege := Machine, mstatus.MIE := 0, mstatus.MPRV := 0, reset_misa,
+  -- PC := nextPC := pc_reset_address, mcause := 0
+  let mstatus := updateSubrange mstatus 3 3 0#1
+  let mstatus := updateSubrange mstatus 17 17 0#1
+  let misa := reset_misa misa
+  let s : LIFTRV.State :=
+    { pc := entry, x := fun _ => 0#32, csr := { mstatus := mstatus, misa := misa, mcause := 0#32 },
+      priv := .machine }
+  -- init_boot_requirements: x10 := mhartid (0), x11 := 4096
+  let s := (s.writeX 10 0#32).writeX 11 (BitVec.ofNat 32 4096)
+  { toState := s, nextPC := entry, minstret_increment := false,
+    htif := { tohost_base := tohost.map (fun a => a.truncate 34) }, mem := mem }
+
+end LIFTRVSail.Arch

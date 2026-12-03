@@ -12,8 +12,9 @@ What both RISC-V routes use. Nothing here depends on one route.
 `LIFTRV.State` has four parts:
 - `pc`: the program counter, `BitVec 32`;
 - `x`: the 32 integer registers, `Fin 32 → BitVec 32`;
-- `csr`: the machine-mode CSRs (`mstatus`, `misa`, `mie`, `mip`, `mtvec`, `mscratch`, `mepc`,
-  `mcause`, `mtval`, `mcountinhibit`; the 64-bit `mcycle`, `minstret`, `mtime`, `mtimecmp`);
+- `csr`: the machine-mode CSRs (`misa`, `mie`, `mip`, `mtvec`, `mscratch`, `mepc`, `mcause`,
+  `mtval`, `mcountinhibit`, `tselect`; the 64-bit `mstatus`, whose high half is `mstatush`, as in
+  Sail's RV32 model; the 64-bit `mcycle`, `minstret`, `mtime`, `mtimecmp`);
 - `priv`: the privilege mode (`user`, `supervisor`, `machine`).
 
 Register `x0` reads 0 and ignores writes:

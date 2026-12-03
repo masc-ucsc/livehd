@@ -38,7 +38,10 @@
 #          LIFT's Sail reference (lift_sail_oracle: lean-sail fetched, the Sail model, its axiom gate
 #          lines and lift_oracle built by lake, the oracle's self-test; lift_sail_riscv_tests: the
 #          oracle on riscv-tests against tests/oracle_riscv_tests.tsv; lift_sail_regen: the model
-#          regenerated from Sail RISC-V byte for byte), the
+#          regenerated from Sail RISC-V byte for byte), LIFT's Arch model against the Sail model step
+#          by step (lift_lockstep: lift_lockstep built by lake, the harness's control, the self-tests,
+#          100 random programs and the decoder sweep; lift_lockstep_riscv_tests: riscv-tests, each the
+#          same to its end or up to its first compressed instruction), the
 #          exporter's oracles (pass/lean/Exporter/Frontend/scripts/*_oracle.sh: small designs
 #          exported by lhd, every Lean route on their certificates against iverilog on the source,
 #          and the value gates on the real scanner's certificates), all 21 in one test (about 30
@@ -75,7 +78,8 @@
 #   NATROOT      build-opt.sh ROOT for the native cert_trace and per-design simulators of the census
 #                traces, vref_test, legacy_sig and opcorpus_test (default $OUT/natroot)
 #   verilator on PATH for vref_test and legacy_sig (full); without it each is a SKIP
-#   RISCV_TESTS  riscv-tests' build/isa, for lift_sail_riscv_tests (full); without it a SKIP
+#   RISCV_TESTS  riscv-tests' build/isa, for lift_sail_riscv_tests and lift_lockstep_riscv_tests (full);
+#                without it each is a SKIP
 #   SAIL_ROOT, SAIL_RISCV, z3 on PATH  the Sail toolchain (Sail/intake/generate.sh), for
 #                lift_sail_regen (full); without them a SKIP. lift_sail_oracle fetches lean-sail
 #                (network on the first run, or LEAN_SAIL_URL)
@@ -275,6 +279,15 @@ if [[ "$TIER" == full ]]; then
     run_test lift_sail_riscv_tests '^PASS oracle_riscv_tests: ' bash "$SR/tests/oracle_riscv_tests.sh" "$OUT/out_lift_rvt"
   else
     record lift_sail_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
+  fi
+  # LIFT route 1's Arch model against the Sail model, step by step: the harness's control, the
+  # self-tests, random programs and the decoder sweep; then riscv-tests
+  run_test lift_lockstep '^PASS lift_lockstep: ' bash "$SR/tests/lockstep_test.sh" "$OUT/out_lift_lockstep"
+  if [[ -n "${RISCV_TESTS:-}" && -d "${RISCV_TESTS:-}" ]]; then
+    run_test lift_lockstep_riscv_tests '^PASS lockstep_riscv_tests: ' bash "$SR/tests/lockstep_riscv_tests.sh" \
+      "$OUT/out_lift_lockstep_rvt"
+  else
+    record lift_lockstep_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
   fi
   if [[ -n "${SAIL_ROOT:-}" && -n "${SAIL_RISCV:-}" ]]; then
     run_test lift_sail_regen '^PASS check_intake: .*byte for byte' env STRICT=1 \
