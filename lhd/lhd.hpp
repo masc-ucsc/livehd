@@ -2501,6 +2501,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"route.hold_max_chain", "16", Synth_set_option::Kind::integer, "with route.hold_repair: delay cells per chain at most"},
     {"route.hold_min_share", "2", Synth_set_option::Kind::integer, "with route.hold_repair: failing endpoints a shared chain at their start net must serve"},
     {"route.hold_max_cells", "0", Synth_set_option::Kind::integer, "with route.hold_repair: delay cells per round at most (0: no cap)"},
+    {"route.hold_protect_fanout", "0", Synth_set_option::Kind::integer,
+     "with route.hold_repair: preserve existing routed signal nets with at least this many loads (0 disables)"},
     {"route.hold_route_attempts", "3", Synth_set_option::Kind::integer,
      "maximum localized route attempts per hold-repair round, dropping the fixes implicated by each new finding"},
     {"route.hold_keep_wns",

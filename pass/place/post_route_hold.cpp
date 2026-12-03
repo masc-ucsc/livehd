@@ -118,7 +118,7 @@ std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, co
   for (;;) {
     size_t best = nets.size();
     for (size_t s = 0; s < nets.size(); ++s) {
-      if (!start_tried[s] && uncovered[s] >= std::max(1u, options.min_share)
+      if (!start_tried[s] && !nets[s].fixed_wires && uncovered[s] >= std::max(1u, options.min_share)
           && (best == nets.size() || uncovered[s] > uncovered[best])) {
         best = s;
       }
@@ -156,7 +156,7 @@ std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, co
   // At the endpoint: the uncovered failing sinks of each net behind one chain.
   std::map<size_t, std::vector<size_t>> by_net;
   for (size_t e = 0; e < ends.size(); ++e) {
-    if (!covered[e] && ends[e].net < nets.size() && !net_used[ends[e].net]) {
+    if (!covered[e] && ends[e].net < nets.size() && !net_used[ends[e].net] && !nets[ends[e].net].fixed_wires) {
       by_net[ends[e].net].push_back(e);
     }
   }
@@ -407,13 +407,20 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       return p != m->second.pins.end() && p->second.direction == "OUTPUT";
     };
     std::unordered_map<std::string, size_t> sink_net, driver_net;  // label -> floorplan net
+    std::set<std::string> kept_metal;
     for (size_t i = 0; i < routed.nets.size(); ++i) {
       const auto& net = routed.nets[i];
       if (net.use == "CLOCK" || net.use == "POWER" || net.use == "GROUND" || net.connections.size() < 2) {
         continue;
       }
+      size_t loads = 0;
       for (const auto& c : net.connections) {
-        (is_driver(components_before, c) ? driver_net : sink_net).emplace(ph::connection_label(c), i);
+        const bool drives_net = is_driver(components_before, c);
+        (drives_net ? driver_net : sink_net).emplace(ph::connection_label(c), i);
+        loads += !drives_net;
+      }
+      if (io.protect_fanout && loads >= io.protect_fanout && !net.wires.empty()) {
+        kept_metal.insert(net.name.str());
       }
     }
     std::vector<std::string> failing;
@@ -429,6 +436,9 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
                           ps(score, score.hold_wns.value_or(0)),
                           hold_tns(score),
                           ps(score, score.wns.value_or(0)));
+    if (io.protect_fanout) {
+      report += std::format(R"(,"protected_broadcasts":{})", kept_metal.size());
+    }
     if (failing.empty()) {
       report += R"(,"stop":"hold met"})";
       break;
@@ -442,6 +452,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         return it->second;
       }
       Hold_net hn{routed.nets[fp_net].name.str(), {}, {}};
+      hn.fixed_wires = kept_metal.contains(hn.name);
       for (const auto& c : routed.nets[fp_net].connections) {
         if (is_driver(components_before, c)) {
           continue;
@@ -580,7 +591,6 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     for (const auto& f : fixes) {
       fix_net_names.insert(pnets[f.net].name);
     }
-    std::set<std::string> kept_metal;
     for (const auto& net : routed.nets) {
       if (net.use == "CLOCK" && !net.wires.empty()) {
         kept_metal.insert(net.name.str());

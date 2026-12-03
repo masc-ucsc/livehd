@@ -28,6 +28,7 @@ struct Hold_net {
   std::string              name;
   std::vector<std::string> sinks;          // pin labels ("inst:pin", bare port name)
   std::vector<double>      sink_setup_ps;  // setup slack at each sink (infinity: unconstrained)
+  bool                     fixed_wires = false;
 };
 struct Hold_end {
   std::string         label;
@@ -79,6 +80,7 @@ struct Post_route_hold_io {
   // never becomes more critical than the worst path and the clock period the design reaches does not change.
   bool                keep_wns           = true;
   unsigned            route_attempts     = 3;       // bounded local routes per timing round while findings eliminate fixes
+  size_t              protect_fanout     = 0;       // preserve routed signals with at least this many loads (0: off)
   double              setup_tolerance_ps = 1;       // setup WNS a round may lose to the reroute of its neighbours
   double              max_area_frac      = 0.05;    // delay cells add at most this share of the cell area (0: no cap)
   std::string         buffer             = "auto";  // delay cell master; auto: the smallest-area buffer the Liberty offers

@@ -80,6 +80,13 @@ Setup was +1.209 ns and hold was &minus;0.460 ns. See the
 126.4 and 127.5 MHz versus 123.3 MHz, with +88 and +155 ps extracted hold. Both completed with
 zero opens and zero corrected two-grid findings. RTL through routing took 84.5 and 80.2 s
 (85.1 and 80.7 CPU seconds), versus OpenROAD&rsquo;s 264.9 s. Both completed on the initial route.</li>
+<li><strong>Done in post-route hold repair.</strong> Synthesis can preserve broadcast wiring
+while placing delay cells. On Sky130HD Ternip seed 1000, protecting nets with eight or more loads
+let 364 delay cells survive. Extracted worst hold improved from &minus;491 to &minus;352 ps
+with zero opens and zero corrected DRC findings. With shared repairs and a 16-load threshold,
+hold improved from &minus;488 to &minus;393 ps and runtime fell from 346.3 to 329.2 s. OpenROAD
+took 594.2 s and met hold at +333 ps. The option defaults to zero.
+See the <a href="#dec03-ternip-clock-hold">control, repair budgets and clock measurements</a>.</li>
 <li><strong>Done on the saved ASAP7 partition O placement.</strong> Releasing wires within
 one site of all terminals closed the final three open nets in a single native reroute.
 It took 140.0 s elapsed and retained all cell poses and original connections. Eight-sink
@@ -722,7 +729,9 @@ measured &minus;1.258 ns setup and &minus;1.650 ns hold at 2 ns. The three DRC g
 reported 1,364 / 2,131 / 1,960 raw markers and zero real or ambiguous findings.
 With the ordinary synthesis branch-order settings, the same 638-net selection also closed
 all three opens in one trial. The Bazel-built router used 145.82 million expansions,
-217.1 s elapsed and 199.0 s CPU. A repeat delivered a byte-identical DEF.
+217.1 s elapsed and 199.0 s CPU. A repeat delivered a byte-identical DEF. The three independent
+DRC grids on this route reported 1,364 / 2,131 / 1,961 raw markers. Of 58 common markers,
+zero remained real or ambiguous after checking their geometry.
 Starting with a two-site radius selected 943 nets and left one open. On Sky130HD Ternip
 seed 1000, widening all-terminal windows to two and four sites retained both opens after
 239.7 s; probing short groups of sinks works better on its two large broadcasts.</p>
@@ -894,6 +903,57 @@ in both trials.</p>
 through CTS gives 594.2 s elapsed and 7,445.9 s CPU from RTL through routing. A propagated-clock
 OpenSTA sweep on the extracted route reached 130.7 MHz, with +333 ps hold at the nominal 8.43 ns
 period. The independent two-grid checker found zero real or ambiguous markers.</p>
+<p id="dec03-ternip-clock-hold">On Ternip seed 1000, the fresh LiveHD run completed from RTL in
+428.9 s elapsed and 420.5 s CPU. It had zero opens, zero corrected two-grid findings and extracted
+setup slack of +1.478 ns at 8.43 ns. OpenSTA found 947 endpoints failing hold, with worst slack
+&minus;491 ps and total negative slack of &minus;184.9 ns. Reset-pipeline flops launched 661 of
+the reported paths. The worst launch and capture clocks arrived at 791 and 2,026 ps.</p>
+<p>Post-route hold repair can reserve existing broadcast wires with
+<code>synth.route.hold_protect_fanout</code>. The threshold counts loads. It defaults to zero.
+On this placement a threshold of 64 preserved 23 routed signals. With the default buffer,
+the last of three repair attempts reopened eight nets without protection and five with it.
+Both repairs rolled back. Protection increased RTL-to-route time from 428.9 to 549.4 s elapsed
+and from 420.5 to 541.0 s CPU.</p>
+<p>With a characterized 230 ps delay cell and a 64-cell round limit, the unprotected and
+protected runs retained 44 and 45 cells. OpenSTA counted 587 and 572 failing endpoints
+with total negative hold slack of &minus;105.1 and &minus;103.0 ns. Worst hold was
+&minus;488 and &minus;492 ps. Both routes had zero opens and zero corrected two-grid findings.
+The hold stage took 52.5 and 44.8 s elapsed (52.8 and 45.0 s CPU). The full runs took
+346.3 and 382.6 s elapsed, or 350.5 and 374.0 s CPU. In a separate endpoint-only trial
+with 128 cells and three attempts, hold-stage CPU fell from 42.9 to 28.5 s. Both trials
+rolled back after reopening one net and delivered the original route.</p>
+<p>With the same 128-cell endpoint-only limit and up to eight routing attempts per round,
+both variants accepted all three rounds and stayed connected with zero corrected two-grid
+findings. Preserving the 23 broadcasts reduced the number of route calls from 12 to 10
+and retained 248 cells versus 189. Hold-stage CPU fell from 131.3 to 112.7 s. RTL through
+route took 425.2 s elapsed and 429.3 s CPU without protection, and 409.3 s elapsed and
+413.2 s CPU with it. Extracted failing endpoints fell from 865 to 842 and total negative
+hold slack improved from &minus;156.4 to &minus;147.5 ns. Worst hold worsened from
+&minus;462 to &minus;502 ps and worst setup fell from +1.479 to +1.469 ns.</p>
+<p>Lower thresholds protected more wires during the three-attempt repairs. With shared
+chains and a 64-cell round limit, protecting the 316 nets with at least 16 loads kept
+192 cells across three rounds. Compared with the unprotected 64-cell run, hold-stage CPU
+fell from 52.8 to 30.4 s and full-flow time from 346.3 to 329.2 s elapsed (350.5 to
+332.6 s CPU). Worst hold improved from &minus;488 to &minus;393 ps, while failing
+endpoints increased from 587 to 654. Extracted setup was +1.479 ns.</p>
+<p>For endpoint-only chains with a 128-cell limit, protecting the 673 nets with at least
+eight loads kept 364 cells in three rounds. The unprotected trial rolled back all fixes.
+Extracted hold improved from &minus;491 to &minus;352 ps, failing endpoints fell from 947
+to 773, and negative hold slack improved from &minus;184.9 to &minus;127.4 ns in total.
+Setup fell from +1.478 to +1.473 ns. RTL through route took 394.2 and 393.3 s elapsed
+(387.8 and 396.8 s CPU) without and with protection. Both lower-threshold routes were
+connected with zero corrected two-grid findings. Comparing wire records with DEF coordinate
+wildcards expanded confirmed that all 673, 316 and 23 protected nets retained their original
+wires in the 8-, 16- and 64-load runs respectively. Disabling reset pipelining in a separate
+run left 16 opens after 936.5 s.</p>
+<p>A diagnostic on that saved DEF removed two single-load clock buffers and rerouted two clock
+nets. Extracted worst hold improved to &minus;448 ps. Downsizing eight launch-clock drivers and
+then six more after re-extraction improved it to &minus;319 and &minus;289 ps. Resizing a capture
+driver and shifting it three sites brought hold to &minus;278 ps with 666 failing endpoints and
+&minus;77.1 ns total negative hold slack. Setup stayed at +1.478 ns. OpenROAD accepted the final
+placement and the two DRC grids reported 0 / 4 raw markers with zero common findings. Choosing
+20 launch drivers in the first batch instead worsened hold to &minus;612 ps. These clock edits
+used timing from the routed DEF and are outside the automatic RTL flow.</p>
 <p>On the saved partition C placement, a five-pin discrete gate fork spans 532.5 by 467.6 &micro;m.
 With <code>synth.place.pcrs.compact_gate_forks=true</code>, the clock planner can move an outlying movable
 cell toward the other pins and recheck the common leaf against the same Liberty limits. It moved one cell

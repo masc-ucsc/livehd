@@ -9540,6 +9540,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               io.plan.max_chain       = static_cast<unsigned>(std::max(1., number("hold_max_chain", "16")));
               io.plan.min_share       = static_cast<unsigned>(std::max(1., number("hold_min_share", "2")));
               io.plan.max_cells       = static_cast<size_t>(std::max(0., number("hold_max_cells", "0")));
+              io.protect_fanout       = static_cast<size_t>(std::max(0., number("hold_protect_fanout", "0")));
               io.buffer               = synth_set(opts, "route.hold_buffer", "auto");
               io.route_attempts       = static_cast<unsigned>(std::clamp(number("hold_route_attempts", "3"), 1., double(UINT_MAX)));
               io.keep_wns             = truthy(synth_set(opts, "route.hold_keep_wns", "true"));

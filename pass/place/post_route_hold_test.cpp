@@ -100,6 +100,21 @@ TEST(PostRouteHold, SharedChainAtThePortServesEveryEndpointBehindIt) {
   EXPECT_EQ(fixes[1].chain, (std::vector<size_t>{0, 0}));  // need 12 ps
 }
 
+TEST(PostRouteHold, ProtectedWiresAllowRepairsOnOtherNetsAlongThePath) {
+  const std::vector<Hold_net> nets{
+      {"fixed", {"a", "b", "c"}, {100, 100, 100}, true}, {"start", {"gate"}, {100}}, {"local", {"d"}, {100}}};
+  const std::vector<Hold_end> ends{
+      {"a", 0, -8, 100, {1}}, {"b", 0, -8, 100, {1}}, {"c", 0, -8, 100, {0}}, {"d", 2, -8, 100, {0}}};
+  const auto fixes = plan_post_route_hold(nets, ends, kCells, {});
+  ASSERT_EQ(fixes.size(), 2u);
+  EXPECT_TRUE(fixes[0].shared);
+  EXPECT_EQ(fixes[0].net, 1u);
+  EXPECT_EQ(fixes[0].endpoints, (std::vector<std::string>{"a", "b"}));
+  EXPECT_FALSE(fixes[1].shared);
+  EXPECT_EQ(fixes[1].net, 2u);
+  EXPECT_EQ(fixes[1].sinks, (std::vector<std::string>{"d"}));
+}
+
 TEST(PostRouteHold, WithoutStartsEachFailingSinkIsRepairedOnItsNet) {
   // No start information: the three failing sinks of net 0 share one chain at the endpoint side, g:A is not delayed.
   const std::vector<Hold_end> ends{
