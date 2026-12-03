@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <filesystem>
 #include <format>
@@ -13,6 +14,8 @@
 #include "growth_budget.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
+#include "pass/synth/arith.hpp"
+#include "pass/synth/lnet_ops.hpp"
 #include "placement_technology.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -286,7 +289,8 @@ unsigned prove(const Cone& cone, const synth::Cone_mapping& mapping, const Cells
 // `seeds`, when given, holds one position per mapped cell; otherwise every new cell starts at the centre of the
 // cells it replaces.
 void splice(hhds::Graph& graph, const Cone& cone, const synth::Cone_mapping& mapping, unsigned attempt,
-            std::string_view prefix = "__place_resynth", const std::vector<std::pair<double, double>>* seeds = nullptr) {
+            std::string_view prefix = "__place_resynth", const std::vector<std::pair<double, double>>* seeds = nullptr,
+            std::set<std::string>* inserted = nullptr) {
   const auto root       = cone.owner;
   const auto place_attr = root.attr(attrs::place);
   Ann_place  seed       = place_attr.has() ? place_attr.get() : Ann_place{};
@@ -322,6 +326,9 @@ void splice(hhds::Graph& graph, const Cone& cone, const synth::Cone_mapping& map
       name = std::format("{}_{}_{}", prefix, attempt, serial++);
     } while (!names.insert(name).second);
     n.set_name(name);
+    if (inserted) {
+      inserted->insert(name);
+    }
     if (seeds != nullptr) {
       const auto at = static_cast<size_t>(&c - net.cells.data());
       seed.x        = static_cast<decltype(seed.x)>(std::llround((*seeds)[at].first));
@@ -689,10 +696,12 @@ std::vector<Block_view> block_views(hhds::Graph& graph, const Cells& cells, cons
 // timer did not time (a constant-like or unconstrained input) is an early input or an unconstrained output
 // instead of a refusal.
 Cone extract_block(hhds::Graph& graph, uint32_t block, const Cells& cells, const Timing_feedback& timing,
-                   const std::set<std::string>& protected_names, double budget_ps, double headroom_ps) {
+                   const std::set<std::string>& protected_names, double budget_ps, double headroom_ps, uint64_t source_id) {
   std::map<std::string, Node> selected;
   for (auto n : graph.body().nodes()) {
-    if (gu::Placement_block::id_of(n) == block && replaceable(n, cells, protected_names)) {
+    const auto source = n.attr(hhds::attrs::srcid);
+    if (gu::Placement_block::id_of(n) == block && replaceable(n, cells, protected_names)
+        && (!source_id || (source.has() && source.get() == source_id))) {
       selected.emplace(std::string(n.get_name()), n);
     }
   }
@@ -977,6 +986,27 @@ std::vector<std::pair<double, double>> seed_positions(const Cone& cone, const sy
 }
 // A cheap refutation before the proof: random input vectors through both networks. Returns the first output that
 // differs, or nothing.
+std::vector<bool> simulate(const synth::Lnet& net, const std::vector<bool>& in) {
+  std::vector<bool> value(net.size());
+  for (synth::Lid id = 0; id < net.size(); ++id) {
+    if (net.kind(id) == synth::Lnet::Kind::source) {
+      value[id] = in[net.source_index(id)];
+    } else if (net.kind(id) == synth::Lnet::Kind::constant) {
+      value[id] = net.eval(id, 0);
+    } else {
+      unsigned p = 0;
+      for (unsigned i = 0; i < net.fanin_count(id); ++i) {
+        p |= unsigned(value[net.fanin(id, i)]) << i;
+      }
+      value[id] = net.eval(id, p);
+    }
+  }
+  std::vector<bool> outputs;
+  for (const auto& output : net.outputs()) {
+    outputs.push_back(value[output.node]);
+  }
+  return outputs;
+}
 std::optional<size_t> simulation_difference(const synth::Lnet& a, const synth::Lnet& b, unsigned vectors) {
   uint64_t   state = 0x9e3779b97f4a7c15ULL;
   const auto next  = [&] {
@@ -985,37 +1015,200 @@ std::optional<size_t> simulation_difference(const synth::Lnet& a, const synth::L
     state ^= state << 17;
     return state;
   };
-  const auto run = [](const synth::Lnet& net, const std::vector<bool>& in) {
-    std::vector<bool> value(net.size());
-    for (synth::Lid id = 0; id < net.size(); ++id) {
-      if (net.kind(id) == synth::Lnet::Kind::source) {
-        value[id] = in[net.source_index(id)];
-      } else if (net.kind(id) == synth::Lnet::Kind::constant) {
-        value[id] = net.eval(id, 0);
-      } else {
-        unsigned p = 0;
-        for (unsigned i = 0; i < net.fanin_count(id); ++i) {
-          p |= unsigned(value[net.fanin(id, i)]) << i;
-        }
-        value[id] = net.eval(id, p);
-      }
-    }
-    return value;
-  };
   for (unsigned v = 0; v < vectors; ++v) {
     std::vector<bool> in(a.inputs().size());
     for (size_t i = 0; i < in.size(); ++i) {
       in[i] = (next() >> 17) & 1;
     }
-    const auto va = run(a, in), vb = run(b, in);
+    const auto va = simulate(a, in), vb = simulate(b, in);
     for (size_t o = 0; o < a.outputs().size(); ++o) {
-      if (va[a.outputs()[o].node] != vb[b.outputs()[o].node]) {
+      if (va[o] != vb[o]) {
         return o;
       }
     }
   }
   return {};
 }
+
+// Recover the order of a closed scalar add/add-sub cut. Simulations only propose a bit binding.
+// The caller proves the mapped replacement for every assignment of the actual physical cut.
+synth::Lnet adder_variant(const synth::Lnet& original, synth::arith::Adder_kind kind) {
+  const size_t width       = original.outputs().size();
+  const size_t input_count = original.inputs().size();
+  const auto   reject      = [&] {
+    return std::runtime_error(
+        std::format("the selected operation has no closed adder cut ({} inputs, {} outputs)", input_count, width));
+  };
+  if (width < 2 || width > 128 || (input_count != 2 * width && input_count != 2 * width + 1)) {
+    throw reject();
+  }
+  std::vector<bool> stimulus(input_count);
+  const auto        single_output = [&](const std::vector<bool>& output) {
+    size_t pin = width;
+    for (size_t i = 0; i < width; ++i) {
+      if (output[i]) {
+        if (pin != width) {
+          throw reject();
+        }
+        pin = i;
+      }
+    }
+    return pin;
+  };
+  if (single_output(simulate(original, stimulus)) != width) {
+    throw reject();
+  }
+  std::vector<std::vector<size_t>> pairs(width);
+  size_t                           mode = input_count;
+  for (size_t input = 0; input < input_count; ++input) {
+    stimulus[input] = true;
+    const auto pin  = single_output(simulate(original, stimulus));
+    stimulus[input] = false;
+    if (pin == width) {
+      if (mode != input_count || input_count != 2 * width + 1) {
+        throw reject();
+      }
+      mode = input;
+    } else {
+      pairs[pin].push_back(input);
+    }
+  }
+  std::vector<size_t> next(width);
+  std::vector<bool>   successor(width);
+  size_t              carry = input_count, carry_pin = width;
+  for (size_t pin = 0; pin < width; ++pin) {
+    auto& pair = pairs[pin];
+    if (pair.size() == 3 && mode == input_count && carry == input_count) {
+      carry     = pair.back();
+      carry_pin = pin;
+      pair.pop_back();
+    }
+    if (pair.size() != 2) {
+      throw reject();
+    }
+    stimulus[pair[0]] = stimulus[pair[1]] = true;
+    next[pin]                             = single_output(simulate(original, stimulus));
+    stimulus[pair[0]] = stimulus[pair[1]] = false;
+    if (next[pin] != width) {
+      if (successor[next[pin]]) {
+        throw reject();
+      }
+      successor[next[pin]] = true;
+    }
+  }
+  synth::Lnet             variant;
+  std::vector<synth::Lid> inputs;
+  for (const auto& input : original.inputs()) {
+    inputs.push_back(variant.add_input(input.name));
+  }
+  synth::Lnet_ops                                    ops(variant);
+  std::vector<size_t>                                order;
+  std::vector<synth::arith::Sum_operand<synth::Lid>> terms(2);
+  const bool                                         subtract = mode < input_count;
+  size_t                                             pin      = size_t(std::ranges::find(successor, false) - successor.begin());
+  if (carry < input_count && carry_pin != pin) {
+    throw reject();
+  }
+  for (; pin != width && order.size() < width; pin = next[pin]) {
+    const auto& pair = pairs[pin];
+    size_t      lhs = pair[0], rhs = pair[1];
+    if (subtract && next[pin] != width) {
+      stimulus[mode] = stimulus[lhs] = true;
+      const bool negative            = simulate(original, stimulus)[next[pin]];
+      stimulus[mode] = stimulus[lhs] = false;
+      if (negative) {
+        std::swap(lhs, rhs);
+      }
+    }
+    terms[0].bits.push_back(inputs[lhs]);
+    terms[1].bits.push_back(subtract ? ops.xor_(inputs[rhs], inputs[mode]) : inputs[rhs]);
+    order.push_back(pin);
+  }
+  if (pin != width || order.size() != width) {
+    throw reject();
+  }
+  if (subtract || carry < input_count) {
+    terms.emplace_back();
+    terms.back().bits.push_back(inputs[subtract ? mode : carry]);
+  }
+  const auto              bits = synth::arith::build_sum(kind, 4, ops, terms, int(width));
+  std::vector<synth::Lid> output(width);
+  for (size_t bit = 0; bit < width; ++bit) {
+    output[order[bit]] = bits[bit];
+  }
+  for (size_t i = 0; i < width; ++i) {
+    variant.add_output(output[i], original.outputs()[i].name);
+  }
+  if (simulation_difference(original, variant, 256)) {
+    throw reject();
+  }
+  return variant;
+}
+void verify_color_placement(const physical::Floorplan& before, const physical::Floorplan& after,
+                            const std::set<std::string>& removed, const std::set<std::string>& inserted) {
+  if (before.dbu != after.dbu || before.die != after.die || before.rows != after.rows || before.tracks != after.tracks
+      || before.blockages != after.blockages || before.terminals.size() != after.terminals.size()) {
+    throw std::runtime_error("the ECO changed the floorplan");
+  }
+  std::map<std::string_view, const physical::Terminal*> ports;
+  for (const auto& p : after.terminals) {
+    ports.emplace(p.name, &p);
+  }
+  for (auto p : before.terminals) {
+    const auto found = ports.find(p.name);
+    if (found == ports.end()) {
+      throw std::runtime_error("the ECO changed an IO terminal: " + p.name);
+    }
+    p.status = found->second->status;  // ECO input marks imported positions fixed.
+    p.net    = found->second->net;     // The cut proof covers any renamed signal driver.
+    if (p != *found->second) {
+      throw std::runtime_error("the ECO moved an IO terminal: " + p.name);
+    }
+  }
+  std::map<std::string_view, const physical::Component*> exterior;
+  for (const auto& cell : after.components) {
+    exterior.emplace(cell.name.view(), &cell);
+  }
+  for (const auto& cell : before.components) {
+    if (removed.contains(std::string(cell.name.view()))) {
+      continue;
+    }
+    const auto found = exterior.find(cell.name.view());
+    if (found == exterior.end() || found->second->macro != cell.macro || found->second->place.x != cell.place.x
+        || found->second->place.y != cell.place.y || found->second->place.orientation != cell.place.orientation
+        || found->second->place.status != cell.place.status) {
+      throw std::runtime_error("the ECO changed an exterior instance: " + std::string(cell.name.view()));
+    }
+    exterior.erase(found);
+  }
+  for (const auto& [name, cell] : exterior) {
+    if (!inserted.contains(std::string(name))) {
+      throw std::runtime_error("the ECO introduced an unexpected instance: " + std::string(cell->name.view()));
+    }
+  }
+  const auto exterior_connections = [](const auto& nets, const auto& cut) {
+    using Connection_key = std::pair<std::string_view, std::string_view>;
+    std::vector<std::vector<Connection_key>> groups;
+    for (const auto& net : nets) {
+      std::vector<Connection_key> group;
+      for (const auto& pin : net.connections) {
+        if (!cut.contains(std::string(pin.instance.view()))) {
+          group.emplace_back(pin.instance.view(), pin.pin.view());
+        }
+      }
+      if (!group.empty()) {
+        std::ranges::sort(group);
+        groups.push_back(std::move(group));
+      }
+    }
+    std::ranges::sort(groups);
+    return groups;
+  };
+  if (exterior_connections(before.nets, removed) != exterior_connections(after.nets, inserted)) {
+    throw std::runtime_error("the ECO changed connectivity outside the selected adder");
+  }
+}
+
 bool no_timing_loss(const Timing_feedback& before, const Timing_feedback& after) {
   const double eps = 1e-6 * std::max(1.0, std::abs(before.delay));
   if (before.wns && after.wns) {
@@ -1039,6 +1232,11 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
   if (!options.full || providers.empty()) {
     throw std::invalid_argument("color re-synthesis requires full placement and a provider");
   }
+  const bool preview = request.goal == Color_request::Goal::preview;
+  const auto adder   = synth::arith::parse_adder_kind(request.adder);
+  if (preview && (!initial.cells_legal || request.occurrence.empty() || !adder)) {
+    throw std::invalid_argument("adder preview requires a legal placement, a color occurrence and an adder architecture");
+  }
   const auto    prior_qor = initial.qor;
   Repair_result result;
   result.placed                      = std::move(initial);
@@ -1053,7 +1251,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
   w.Key("model");
   w.String("proved_color_resynthesis");
   w.Key("goal");
-  w.String(timing_goal ? "timing" : request.goal == Color_request::Goal::area ? "area" : "area_any");
+  w.String(preview ? "preview" : timing_goal ? "timing" : request.goal == Color_request::Goal::area ? "area" : "area_any");
   w.Key("before_delay");
   w.Double(score.delay);
   const auto protect = [&](hhds::Graph& graph) {
@@ -1071,6 +1269,9 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
   std::vector<Candidate> candidates;
   unsigned               skipped_size = 0, skipped_history = 0, skipped_done = 0;
   for (auto& b : block_views(*result.placed.graph, cells, score, protect(*result.placed.graph))) {
+    if (preview && b.name != request.occurrence) {
+      continue;
+    }
     if (request.done.contains(b.name)) {
       ++skipped_done;
       continue;
@@ -1080,7 +1281,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
       continue;
     }
     if (!timing_goal) {
-      candidates.push_back({std::move(b), "does not fit"});
+      candidates.push_back({std::move(b), preview ? "explicit occurrence" : "does not fit"});
       continue;
     }
     // Smallest-area bodies get timing once they fail. A body that was mapped with timing and missed its target has
@@ -1147,25 +1348,26 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
       w.Double(candidate.view.cone_area);
       bool kept = false;
       try {
-        hhds::GraphLibrary draft;
-        auto               graph = copy_with_callees(draft, *result.placed.graph);
-        if (!graph) {
-          throw std::runtime_error("cannot clone color trial");
-        }
-        // The id of a block is the same in the clone: the table is copied with the graph.
-        uint32_t block = 0;
-        for (auto n : graph->body().nodes()) {
-          if (gu::Placement_block::has(n) && gu::Placement_block::text(n) == candidate.view.name) {
-            block = gu::Placement_block::id_of(n);
-            break;
-          }
-        }
+        const auto start = std::chrono::steady_clock::now();
+        const auto seconds
+            = [](auto from) { return std::chrono::duration<double>(std::chrono::steady_clock::now() - from).count(); };
+        auto&        source = *result.placed.graph;
         // Faster for a timing call; for an area call the same delay with less area.
         const double budget = std::max(1.0, score.delay * score.time_unit_ps * (timing_goal ? 0.99 : 1.0));
         // A timing call asks for a tenth of the period more than the placement needs today, as the stage-boundary
         // resynthesis does: the new body still has to be placed, buffered and sized.
         const double period = candidate.view.period_ps > 0 ? candidate.view.period_ps : score.delay * score.time_unit_ps;
-        auto         cone   = extract_block(*graph, block, cells, score, protect(*graph), budget, timing_goal ? 0.1 * period : 0.0);
+        const auto   cut    = [&](hhds::Graph& graph) {
+          return extract_block(graph,
+                               candidate.view.id,
+                               cells,
+                               score,
+                               protect(graph),
+                               budget,
+                               timing_goal ? 0.1 * period : 0.0,
+                               preview ? request.source_id : 0);
+        };
+        auto                  cone        = cut(source);
         double       before_area = 0;
         std::set<std::string> removed;
         for (auto n : cone.nodes) {
@@ -1211,7 +1413,13 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
             }
           }
         }
-        const auto mapping = provider(cone.logic, cone.boundary, options.liberty);
+        const auto alternate = preview ? std::optional(adder_variant(cone.logic, *adder)) : std::nullopt;
+        w.Key("cut_seconds");
+        w.Double(seconds(start));
+        const auto map_start = std::chrono::steady_clock::now();
+        const auto mapping   = provider(alternate ? *alternate : cone.logic, cone.boundary, options.liberty);
+        w.Key("map_seconds");
+        w.Double(seconds(map_start));
         if (!mapping) {
           throw std::runtime_error("color mapper unavailable, refused or timed out");
         }
@@ -1220,25 +1428,51 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
         w.Uint64(mapping->netlist.cells.size());
         w.Key("area_after");
         w.Double(after_area);
-        if (!timing_goal && after_area >= before_area) {
+        if (!preview && !timing_goal && after_area >= before_area) {
           throw std::runtime_error("no area gain");
         }
         if (const auto differs = simulation_difference(cone.logic, after_logic, 256)) {
           throw std::runtime_error("color equivalence REFUTED by simulation at output " + std::to_string(*differs));
         }
+        const auto proof_start = std::chrono::steady_clock::now();
         const auto proved = synth::prove_equivalent(request.prover, cone.logic, after_logic);
+        w.Key("proof_seconds");
+        w.Double(seconds(proof_start));
         if (!proved || !*proved) {
           throw std::runtime_error(proved ? "color equivalence unproven; retained original" : "no equivalence prover");
         }
         w.Key("proof");
         w.String("sat_equivalent");
+        const auto         place_start = std::chrono::steady_clock::now();
+        hhds::GraphLibrary draft;
+        auto               graph = copy_with_callees(draft, source);
+        if (!graph) {
+          throw std::runtime_error("cannot clone color trial");
+        }
+        // Rebind the proved boundary on the private, exact clone before mutating anything.
+        // The placement-block table and the instance names used to order the cut are copied.
+        cone                        = cut(*graph);
         const auto seeds = seed_positions(cone, *mapping);
-        splice(*graph, cone, *mapping, request.serial + attempts, "__place_color", &seeds);
+        std::set<std::string> inserted;
+        splice(*graph, cone, *mapping, request.serial + attempts, "__place_color", &seeds, preview ? &inserted : nullptr);
         auto trial = options;
         trial.cache_dir.clear();
         trial.legalize_cells = true;
         trial.net_weights    = result.placed.net_weights;
         trial.previous       = std::make_shared<physical::Floorplan>(result.placed.floorplan);
+        if (preview) {
+          trial.freeze_eco_exterior = true;
+          trial.gui.reset();
+          trial.fp_place = trial.fp_auto = trial.fp_chunks = false;
+          trial.macro_mode                                 = "none";
+          trial.wished = trial.route_handoff = trial.optimization_pending = false;
+          trial.legroute = trial.satlegalize = trial.preroute.enabled = false;
+          trial.native_gp_timing.reset();
+          trial.native_gp_buffering.reset();
+          trial.placement_session.reset();
+          trial.handoff_taps = false;
+          trial.iterations   = std::min(trial.iterations, 24);
+        }
         if (options.optimization_multirow_eco) {
           trial.multirow_eco = options.optimization_multirow_eco;
         }
@@ -1256,8 +1490,19 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
         auto owner = std::make_unique<hhds::GraphLibrary>();
         require_growth_budget(*graph, trial);
         auto placed              = place(*graph, *owner, trial);
+        if (preview) {
+          if (!placed.cells_legal) {
+            throw std::runtime_error("the adder trial did not produce legal placement");
+          }
+          verify_color_placement(*trial.previous, placed.floorplan, removed, inserted);
+        }
+        w.Key("place_seconds");
+        w.Double(seconds(place_start));
         placed.gp_density_weight = result.placed.gp_density_weight;
+        const auto timing_start  = std::chrono::steady_clock::now();
         const auto next          = evaluate(placed);
+        w.Key("sta_seconds");
+        w.Double(seconds(timing_start));
         w.Key("delay");
         w.Double(next.delay);
         kept = request.goal == Color_request::Goal::timing ? timing_improves(score, next)
@@ -1294,7 +1539,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
   if (accepted != 0) {
     physical::write_def(result.placed.floorplan, options.output_dir + "/out.def");
   }
-  const char* key = timing_goal ? "color_resynth" : "color_resynth_area";
+  const char* key = preview ? "adder_trial" : timing_goal ? "color_resynth" : "color_resynth_area";
   detail::publish_engine_qor(result.placed, prior_qor, {}, {}, key, result.report, options.output_dir);
   std::ofstream(options.output_dir + "/" + key + ".json") << result.report << '\n';
   // The area call can run several times in one final legalization; every call keeps its line.

@@ -80,6 +80,7 @@
 #include "domino_bundle.hpp"
 #include "export_file.hpp"
 #include "file_utils.hpp"
+#include "flow_steps.hpp"
 #include "graph_library_singleton.hpp"
 #include "inou/lefdef/mapped_graph.hpp"
 #include "inou/lefdef/route_store.hpp"
@@ -100,18 +101,18 @@
 #include "pass/place/chunk_refine.hpp"
 #include "pass/place/custom_sizing.hpp"
 #include "pass/place/growth_budget.hpp"
-#include "pass/place/placed_checkpoint.hpp"
 #include "pass/place/gui/gui_session.hpp"
 #include "pass/place/io_timing.hpp"
 #include "pass/place/macro_tracks.hpp"
 #include "pass/place/pcrs/clock_census.hpp"
 #include "pass/place/place.hpp"
+#include "pass/place/placed_checkpoint.hpp"
 #include "pass/place/placement_hints.hpp"
 #include "pass/place/placement_technology.hpp"
-#include "pass/place/preroute_host.hpp"
-#include "pass/place/repair.hpp"
 #include "pass/place/post_route_hold.hpp"
 #include "pass/place/post_route_size.hpp"
+#include "pass/place/preroute_host.hpp"
+#include "pass/place/repair.hpp"
 #include "pass/place/resize_engine.hpp"
 #include "pass/place/routed_rc.hpp"
 #include "pass/place/steiner_topology.hpp"
@@ -123,7 +124,6 @@
 #include "pass/semdiff/semdiff.hpp"
 #include "pass/synth/sram_macro.hpp"
 #include "pass/timing/physical_rank.hpp"
-#include "flow_steps.hpp"
 #include "physical_cache.hpp"
 #include "physical_salt.hpp"
 #include "rapidjson/document.h"
@@ -550,7 +550,7 @@ std::string write_domino_liberty(const std::string& liberty, const std::string& 
   return path;
 }
 // Bumped whenever the fast report's content changes for the same inputs: stale sta_cache records then miss.
-constexpr std::string_view kFastReportSalt = "fast-report-4";
+constexpr std::string_view kFastReportSalt = "fast-report-6";
 
 // synth.wire_rc: auto (derive from the tech LEF), `R,C` in ohm/um and fF/um (`0` = no wire), or a technology RC file
 // (literal set_wire_rc / set_layer_rc data, as OpenROAD's setRC.tcl).
@@ -2357,13 +2357,14 @@ std::string resolve_liberty(const Options& opts) {
 }
 
 namespace {
-void publish_routed_gui(const livehd::placement::Options& options, const livehd::physical::Floorplan& routed,
-                        const std::vector<std::string>& route_lefs) {
+livehd::placement::gui::Adder_view physical_gui_view(const livehd::physical::Floorplan&   routed,
+                                                     const livehd::physical::Technology&  tech,
+                                                     const livehd::placement::gui::Scene* previous, std::string phase) {
   namespace gui       = livehd::placement::gui;
-  const auto previous = options.gui->scene();
-  const auto tech     = livehd::physical::read_lef(route_lefs);
-  auto       scene    = std::make_shared<gui::Scene>();
-  scene->phase        = "routed";
+  gui::Adder_view view;
+  auto*           scene = &view.scene;
+  scene->phase          = std::move(phase);
+  const bool adder      = previous && scene->phase.starts_with("adder ");
   scene->design       = routed.design;
   scene->dbu_per_um   = routed.dbu;
   scene->frame_die    = {routed.die.xl, routed.die.yl, routed.die.xh, routed.die.yh};
@@ -2374,7 +2375,8 @@ void publish_routed_gui(const livehd::placement::Options& options, const livehd:
     scene->exclusions = previous->exclusions;
   }
   scene->nodes.reserve(routed.components.size() + routed.terminals.size());
-  std::vector<double> x, y;
+  auto& x = view.x;
+  auto& y = view.y;
   x.reserve(scene->nodes.capacity());
   y.reserve(scene->nodes.capacity());
   for (const auto& component : routed.components) {
@@ -2388,6 +2390,14 @@ void publish_routed_gui(const livehd::placement::Options& options, const livehd:
     node.orient        = livehd::physical::orientation_name(component.place.orientation);
     node.w             = master.width * routed.dbu;
     node.h             = master.height * routed.dbu;
+    if (adder) {
+      if (const auto index = previous->node_index(node.name); index >= 0) {
+        const auto& original = previous->nodes[index];
+        node.seq             = original.seq;
+        node.group           = original.group;
+        node.signal_pins     = original.signal_pins;
+      }
+    }
     if (livehd::physical::swaps_axes(component.place.orientation)) {
       std::swap(node.w, node.h);
     }
@@ -2404,9 +2414,209 @@ void publish_routed_gui(const livehd::placement::Options& options, const livehd:
     y.push_back(terminal.y);
   }
   scene->build_index();
-  options.gui->begin_phase(scene, x.data(), y.data(), x.size(), false);
+  if (adder) {
+    scene->clock_nets            = previous->clock_nets;
+    scene->clock_schedule        = previous->clock_schedule;
+    scene->clock_arrival_targets = previous->clock_arrival_targets;
+    scene->clock_report          = previous->clock_report;
+    const auto index             = [&](int prior) { return prior < 0 ? -1 : scene->node_index(previous->nodes[prior].name); };
+    for (auto& clock : scene->clock_nets) {
+      clock.driver = index(clock.driver);
+      std::ranges::transform(clock.sinks, clock.sinks.begin(), index);
+    }
+  }
+  return view;
+}
+
+void publish_routed_gui(const livehd::placement::Options& options, const livehd::physical::Floorplan& routed,
+                        const std::vector<std::string>& route_lefs) {
+  auto view = physical_gui_view(routed, livehd::physical::read_lef(route_lefs), options.gui->scene().get(), "routed");
+  options.gui->begin_phase(std::make_shared<const livehd::placement::gui::Scene>(std::move(view.scene)),
+                           view.x.data(),
+                           view.y.data(),
+                           view.x.size(),
+                           false);
   options.gui->set_result({});
 }
+
+using Adder_sources = std::set<std::pair<std::string, uint32_t>>;
+using Adder_scopes  = std::map<std::pair<std::string, uint64_t>, std::string>;
+
+Adder_scopes find_adder_scopes(hhds::Graph& placed, const Adder_sources& sources) {
+  Adder_scopes                    scopes;
+  std::map<uint64_t, std::string> labels;
+  for (auto node : placed.body().nodes()) {
+    const auto source = node.attr(hhds::attrs::srcid);
+    if (!source.has() || !source.get()) {
+      continue;
+    }
+    auto [label, added] = labels.try_emplace(source.get());
+    if (added) {
+      const auto span = placed.source_locator().resolve_spans(static_cast<hhds::SourceId>(source.get())).primary;
+      if (span.start_line && sources.contains({span.file, *span.start_line})) {
+        label->second = std::format("{}:{}", fs::path(span.file).filename().string(), *span.start_line);
+      }
+    }
+    if (!label->second.empty()) {
+      const auto block = livehd::graph_util::Placement_block::text(node);
+      if (!block.empty()) {
+        scopes.try_emplace({std::string(block), source.get()}, label->second);
+      }
+    }
+  }
+  return scopes;
+}
+
+using Native_ranker = livehd::timing::fast::Physical_ranker;
+livehd::placement::gui::Adder_view make_adder_view(const livehd::placement::Result&          placed,
+                                                   const livehd::placement::Timing_feedback& timing,
+                                                   const livehd::placement::Options& options, Native_ranker& ranker,
+                                                   const livehd::placement::gui::Scene* scene, const char* phase) {
+  auto view  = physical_gui_view(placed.floorplan, options.technology().lef, scene, phase);
+  view.model = "placement_rc";
+  if (timing.wns) {
+    view.stats.has_timing = true;
+    view.stats.wns_ps     = *timing.wns * timing.time_unit_ps;
+    view.stats.tns_ps     = timing.tns ? *timing.tns * timing.time_unit_ps : std::nan("");
+    view.endpoints        = livehd::timing::fast::setup_summary_json(*ranker.engine(), *ranker.bound());
+  }
+  rapidjson::Document report;
+  report.Parse(placed.qor.c_str());
+  if (report.IsObject() && report.HasMember("hpwl_um") && report["hpwl_um"].IsNumber()) {
+    view.stats.hpwl_um = report["hpwl_um"].GetDouble();
+  }
+  return view;
+}
+
+struct Adder_trials {
+  using Trial = livehd::placement::gui::Adder_trial;
+  livehd::placement::Options                           options;
+  std::unique_ptr<Native_ranker>                       ranker;
+  std::shared_ptr<const livehd::placement::gui::Scene> initial_scene;
+  std::vector<std::pair<std::string, uint64_t>>        scopes;
+  std::unique_ptr<hhds::GraphLibrary>                  baseline_owner;
+  livehd::placement::Result                            baseline;
+  std::optional<livehd::placement::Repair_result>      candidate;
+  std::optional<livehd::placement::Timing_feedback>    baseline_timing;
+  std::optional<livehd::placement::gui::Adder_view>    baseline_view;
+  std::string                                          net_directory, net_top, candidate_path;
+  bool                                                 propagated_clock = false;
+
+  livehd::placement::Timing_feedback evaluate(const livehd::placement::Result& placed) {
+    const auto controls = propagated_clock
+                              ? livehd::placement::Prects_networks{}
+                              : livehd::placement::prects_networks(options.technology().lef, placed.floorplan, placed.prects);
+    return livehd::placement::prects_data_timing(ranker->evaluate(placed.graph, placed.parasitics, controls.timing_cuts), controls);
+  }
+
+  Trial run(std::string_view action, const std::string& scope, const std::string& adder) {
+    if (action == "adder_discard") {
+      candidate.reset();
+      return {};
+    }
+    if (action == "adder_apply") {
+      auto& accepted = candidate->placed;
+      accepted.graph->get_io()->get_library()->save(candidate_path + "/net");
+      auto committed = std::format(R"({{"def":{},"net":{},"stage":"placement"}})",
+                                   livehd::synth_attr::quote(candidate_path + "/out.def"),
+                                   livehd::synth_attr::quote(candidate_path + "/net"));
+      if (const auto error = livehd::file_utils::write_file_atomic(options.output_dir + "/accepted_adder.json", committed)) {
+        throw std::runtime_error("could not record accepted adder: " + error.message());
+      }
+      baseline       = std::move(accepted);
+      baseline_owner = std::move(candidate->libraries.back());
+      baseline_timing.reset();
+      baseline_view.reset();
+      candidate.reset();
+      Trial reply;
+      reply.artifact = candidate_path;
+      return reply;
+    }
+    size_t index                  = 0;
+    const auto [end, parse_error] = std::from_chars(scope.data(), scope.data() + scope.size(), index);
+    if (parse_error != std::errc{} || end != scope.data() + scope.size() || index >= scopes.size()) {
+      throw std::runtime_error("Unknown adder occurrence");
+    }
+    if (!baseline.graph) {
+      baseline_owner = std::make_unique<hhds::GraphLibrary>();
+      baseline_owner->load(net_directory);
+      const auto io  = baseline_owner->find_io(net_top);
+      baseline.graph = io ? io->get_graph() : nullptr;
+      if (!baseline.graph) {
+        throw std::runtime_error("The accepted mapped netlist is unavailable");
+      }
+    }
+    const auto start = std::chrono::steady_clock::now();
+    if (!baseline_timing) {
+      baseline_timing = evaluate(baseline);
+      baseline_view   = make_adder_view(baseline, *baseline_timing, options, *ranker, initial_scene.get(), "adder A");
+    }
+    auto       settings  = options;
+    const auto stamp     = std::chrono::steady_clock::now().time_since_epoch().count();
+    settings.output_dir += "/adder_trials/" + std::to_string(stamp);
+    fs::create_directories(settings.output_dir);
+    livehd::placement::Color_request request;
+    request.goal       = livehd::placement::Color_request::Goal::preview;
+    request.occurrence = scopes[index].first;
+    request.source_id  = scopes[index].second;
+    request.adder      = adder;
+    request.max_colors = 1;
+    request.serial     = static_cast<unsigned>(stamp);
+    const std::vector<std::pair<std::string, livehd::synth::Cone_provider>> providers{
+        {"abc.color", [](const auto& logic, const auto& boundary, const auto& library) {
+           return livehd::synth::map_cone("abc.color", logic, boundary, library);
+         }}
+    };
+    auto result = livehd::placement::resynthesize_colors(
+        baseline,
+        settings,
+        [this](const auto& state) { return evaluate(state); },
+        providers,
+        request,
+        baseline_timing);
+    rapidjson::Document report;
+    report.Parse(result.report.c_str());
+    const auto* trial
+        = report.IsObject() && report.HasMember("trials") && !report["trials"].Empty() ? &report["trials"][0] : nullptr;
+    if (result.colors.empty() || !result.timing) {
+      throw std::runtime_error(trial && trial->HasMember("reason") && (*trial)["reason"].IsString()
+                                   ? (*trial)["reason"].GetString()
+                                   : "No replaceable color cells were found for this operation");
+    }
+    Trial reply;
+    reply.a           = *baseline_view;
+    reply.b           = make_adder_view(result.placed, *result.timing, options, *ranker, initial_scene.get(), "adder B");
+    const auto metric = [](const auto& view) {
+      rapidjson::Document evidence;
+      evidence.Parse(view.endpoints.c_str());
+      const auto number    = [](double v) { return std::isfinite(v) ? std::to_string(v) : std::string("null"); };
+      const auto frequency = evidence.IsObject() && evidence.HasMember("frequency_mhz") && evidence["frequency_mhz"].IsNumber()
+                                 ? number(evidence["frequency_mhz"].GetDouble())
+                                 : "null";
+      return std::format(R"({{"wns_ps":{},"tns_ps":{},"hpwl_um":{},"frequency_mhz":{}}})",
+                         number(view.stats.has_timing ? view.stats.wns_ps : std::nan("")),
+                         number(view.stats.has_timing ? view.stats.tns_ps : std::nan("")),
+                         number(view.stats.hpwl_um < 0 ? std::nan("") : view.stats.hpwl_um),
+                         frequency);
+    };
+    const auto seconds = [&](const char* field) {
+      return trial && trial->HasMember(field) && (*trial)[field].IsNumber() ? (*trial)[field].GetDouble() : 0.0;
+    };
+    reply.comparison
+        = std::format(R"({{"a":{},"b":{},"wall_s":{},"stages":{{"Cut":{},"Mapping":{},"Proof":{},"Placement":{},"STA":{}}}}})",
+                      metric(reply.a),
+                      metric(reply.b),
+                      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(),
+                      seconds("cut_seconds"),
+                      seconds("map_seconds"),
+                      seconds("proof_seconds"),
+                      seconds("place_seconds"),
+                      seconds("sta_seconds"));
+    candidate_path = settings.output_dir;
+    candidate      = std::move(result);
+    return reply;
+  }
+};
 
 void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd::placement::Placement_session>& placement_session,
                         bool placement_area_resume, unsigned legroute_area_restarts_used = 0);
@@ -4209,9 +4419,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     int                                              uncaught;
     std::string&                                     video_out;
     std::string                                      workdir;
+    std::string                                      adder_scopes;
+    livehd::placement::gui::Adder_provider           adder_provider;
     ~Gui_finish() {
       if (session && std::uncaught_exceptions() == uncaught) {
-        session->wait_finish();
+        session->wait_finish(std::move(adder_scopes), std::move(adder_provider));
         // Nothing is left to serve: stop the server so that the answer to `finish` is written to its end before
         // the process exits (a handler thread cut off at exit leaves the page with half an answer).
         session->stop_serving();
@@ -4232,7 +4444,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
       }
     }
-  } gui_finish{gui_session, std::uncaught_exceptions(), gui_video_out, opts.workdir};
+  } gui_finish{gui_session, std::uncaught_exceptions(), gui_video_out, opts.workdir, {}, {}};
+  Adder_sources adder_sources;
   place_options.capture_exploration_end = opts.gui_worker_tier == "T2-end";
   place_options.gui_post_cts = opts.gui_worker_tier.empty() && truthy(synth_set(opts, "place.gui.post_cts", "false"));
   place_options.resynth_capture = synth_set(opts, "place.resynth.capture", "");
@@ -4862,6 +5075,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           if (!span.is_null()) {
             groups
                 += ",\"file\":" + livehd::synth_attr::quote(span.file) + ",\"line\":" + std::to_string(span.start_line.value_or(0));
+            if (gui_session && span.start_line && livehd::graph_util::type_op_of(node) == Ntype_op::Sum) {
+              adder_sources.emplace(span.file, *span.start_line);
+            }
           }
         }
         if (auto a = node.attr(livehd::attrs::synth_policy); a.has()) {
@@ -9729,6 +9945,46 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       place_qor = placed.qor;
       placed.graph->get_io()->get_library()->save(net_dir);
+      if (gui_session && !opts.workdir.empty() && opts.gui_worker_tier.empty() && placed.cells_legal && fast_ranker
+          && !place_options.mutation_policy().no_resynthesis && livehd::synth::has_cone_provider("abc.color")) {
+        const auto scopes = find_adder_scopes(*placed.graph, adder_sources);
+        if (!scopes.empty()) {
+          auto trials     = std::make_shared<Adder_trials>();
+          trials->options = place_options;
+          trials->options.gui.reset();
+          trials->options.gui_rank     = {};
+          trials->options.gui_evaluate = {};
+          trials->options.gui_journal.reset();
+          trials->options.pg = "off";
+          trials->options.repair_trials.reset();
+          trials->options.growth_budget.reset();
+          trials->options.output_dir = root + "/place";
+          trials->ranker             = std::move(fast_ranker);
+          trials->propagated_clock   = physical_clock_ready;
+          trials->initial_scene      = gui_session->scene();
+          trials->net_directory      = net_dir;
+          trials->net_top            = placed.graph->get_name();
+          trials->baseline           = placed;
+          trials->baseline.graph.reset();
+          trials->baseline.publish_exploration = {};
+          trials->baseline.fp_library.reset();
+          std::string catalog = "[";
+          for (const auto& [scope, source] : scopes) {
+            if (!trials->scopes.empty()) {
+              catalog += ',';
+            }
+            catalog += std::format(R"({{"id":"{}","occurrence":{},"source":{}}})",
+                                   trials->scopes.size(),
+                                   livehd::synth_attr::quote(scope.first),
+                                   livehd::synth_attr::quote(source));
+            trials->scopes.push_back(scope);
+          }
+          gui_finish.adder_scopes   = catalog + "]";
+          gui_finish.adder_provider = [trials = std::move(trials)](auto action, const auto& scope, const auto& choice) {
+            return trials->run(action, scope, choice);
+          };
+        }
+      }
     }
     for (const auto& path : place_options.lefs) {
       res.inputs.push_back(path);
@@ -10215,6 +10471,19 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       if (timing.HasMember("time_unit")) {
         placement.AddMember("time_unit", rapidjson::Value(timing["time_unit"], allocator), allocator);
+      }
+      if (gui_session && design.IsObject() && design.HasMember("setup_summary") && design["setup_summary"].IsObject()
+          && design.HasMember("wns") && design["wns"].IsNumber() && design.HasMember("time_unit_ps")
+          && design["time_unit_ps"].IsNumber()) {
+        rapidjson::StringBuffer                    endpoint_buffer;
+        rapidjson::Writer<rapidjson::StringBuffer> endpoint_writer(endpoint_buffer);
+        design["setup_summary"].Accept(endpoint_writer);
+        const auto   unit = design["time_unit_ps"].GetDouble();
+        const double tns  = design.HasMember("tns") && design["tns"].IsNumber() ? design["tns"].GetDouble() * unit : std::nan("");
+        gui_session->set_final_timing(design["wns"].GetDouble() * unit,
+                                      tns,
+                                      endpoint_buffer.GetString(),
+                                      routed_def.empty() ? "placement_rc" : "routed_rc");
       }
     }
     rapidjson::StringBuffer                    buffer;

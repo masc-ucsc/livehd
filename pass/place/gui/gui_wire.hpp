@@ -107,6 +107,14 @@ void field(A& a, Scene& v) {
   }
 }
 template <class A>
+void field(A& a, Adder_view& v) {
+  fields(a, v.scene, v.stats, v.x, v.y, v.endpoints, v.model);
+}
+template <class A>
+void field(A& a, Adder_trial& v) {
+  fields(a, v.a, v.b, v.comparison, v.artifact);
+}
+template <class A>
 void field(A& a, Stage_switch& v) {
   fields(a, v.name, v.on, v.available);
 }

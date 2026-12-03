@@ -23,6 +23,14 @@ py_binary(
 )
 
 py_test(
+    name = "configure_toolchain_test",
+    srcs = ["configure_toolchain.py", "configure_toolchain_test.py"],
+    data = ["bazel"],
+    legacy_create_init = 0,
+    timeout = "short",
+)
+
+py_test(
     name = "placereason_score_test",
     srcs = ["placereason_score_test.py", "placereason_score.py"],
     legacy_create_init = 0,

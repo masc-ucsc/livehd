@@ -906,8 +906,16 @@ std::string endpoint_evidence(const Scene& scene, const Frame& frame, timing::Wh
   };
   Group                        total;
   std::map<std::string, Group> clocks, families;
-  bool                         available = timer.visit_setup_paths(
+  std::string                  worst_endpoint;
+  std::vector<std::string>     worst_path;
+  double                       worst_slack = std::numeric_limits<double>::infinity();
+  bool                         available   = timer.visit_setup_paths(
       [&](const std::string& end, double slack, const std::string& clock, const std::vector<std::string>& pins) {
+        if (slack < worst_slack) {
+          worst_endpoint = end;
+          worst_slack    = slack;
+          worst_path     = pins;
+        }
         int  previous = -1;
         bool macro = false, channel = false, complete = !pins.empty();
         for (const auto& pin : pins) {
@@ -994,6 +1002,24 @@ std::string endpoint_evidence(const Scene& scene, const Frame& frame, timing::Wh
   };
   writer.StartObject();
   auto analysis = timer.setup_analysis();
+  if (!worst_endpoint.empty() && std::isfinite(worst_slack)) {
+    writer.Key("worst_setup");
+    writer.StartObject();
+    writer.Key("endpoint");
+    writer.String(worst_endpoint.c_str());
+    writer.Key("slack_ps");
+    writer.Double(worst_slack);
+    writer.Key("path");
+    writer.StartArray();
+    for (const auto& pin : worst_path) {
+      writer.StartObject();
+      writer.Key("pin");
+      writer.String(pin.c_str());
+      writer.EndObject();
+    }
+    writer.EndArray();
+    writer.EndObject();
+  }
   writer.Key("engine");
   writer.String(analysis.engine.c_str());
   writer.Key("setup_corners");

@@ -7,6 +7,8 @@ description: Use the LiveHD CLI for synthesis, simulation, equivalence, timing a
 
 Use `lhd help <command>` for the current build’s accepted arguments. For incremental builds, proof verdicts and critical-path queries, see the [CLI reference](lhd.md): result contract, sim/formal/lec/synth/STA workflows and triage.
 
+When the user shares a running GUI, use its agent socket as the primary workspace for the experiment. Put highlights, candidate measurements and the applied result in the shared session so the user can follow and undo changes. Use GUI A/B trials for placement edits and for adder changes with a provable physical cut. A broader rebuild requires an explicit choice. [Live GUI workflow](agent_socket.md#testing-changes-in-the-shared-viewer)
+
 ## Plan and place by chunk
 
 Use `lhd synth chunk init` with the design's synthesis recipe and worker memory budget to create the initial `fp_plan`. Add `--gui` to pause there. Humans and agents can preview, apply and undo member transfers, splits, joins and shape changes in the same session. Use `chunk_edit` at the live floorplan gate for these edits. [GUI and agent socket](agent_socket.md)

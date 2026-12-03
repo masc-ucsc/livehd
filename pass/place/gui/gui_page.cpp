@@ -45,7 +45,6 @@ label{display:flex;gap:6px;align-items:center;margin:2px 0} .na{opacity:.45}
 input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparent;border:1px solid var(--line);border-radius:4px;padding:2px 4px}
 [hidden]{display:none!important}
 .viewer .flow-control{display:none!important}
-#feedbackImage img{max-width:80vw;max-height:75vh}
 .mut{color:var(--mut)} .st-paused,.st-gate{color:var(--macro)} .st-running{color:var(--io)} .st-finished{color:var(--mut)}
 </style></head><body class="viewer">
 <canvas id="cv"></canvas>
@@ -66,8 +65,11 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 <h4>Stats</h4>
 <div class="row"><span>HPWL (um)</span><span id="s_hpwl">-</span></div>
 <div class="row"><span>Placement density overflow</span><span id="s_ovf">-</span></div>
-<div class="row"><span>Fmax (MHz)</span><span id="s_freq">-</span></div>
+<div class="row"><span>Fmax (MHz)</span><button id="s_freq" type="button" aria-controls="frequencyDetails" aria-expanded="false">–</button></div>
+<div id="frequencyDetails" class="mut" hidden></div>
 <div id="clockCoverage" class="mut"></div>
+<details id="setupPath" hidden><summary>Worst setup path</summary><div id="setupPathEnds"></div><ol id="setupPathPins"></ol>
+<button type="button" id="paintSetupPath">Highlight path</button></details>
 <details id="frameTimingGroups" hidden><summary>Placement setup timing by clock and path family</summary><div></div></details>
 <details id="sdcCoverage" hidden><summary id="sdcCount"></summary><ul id="sdcIssues"></ul></details>
 <div class="row"><span>WNS (ps)</span><span id="s_wns">-</span></div>
@@ -90,10 +92,6 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 <button id="freeze">Freeze implementation</button>
 <div id="slowwork" class="mut"></div></details>
 <h4>Stop before stage</h4><div id="stages" class="mut">-</div>
-<details id="feedbackPanel"><summary>Questions and feedback</summary>
-<form id="feedbackForm"><label>Note about this view <textarea id="feedbackText" required maxlength="4000" rows="3" style="width:100%"></textarea></label>
-<button>Send to agent</button></form><output id="feedbackStatus" aria-live="polite"></output><div id="feedbackNotes"></div></details>
-<dialog id="feedbackImage"><form method="dialog"><button>Close saved view</button></form><img alt="Placement at annotation time"></dialog>
 <h4>Explorations</h4>
 <div id="explist" aria-live="polite"></div>
 <fieldset id="xeval"><legend>Evaluate this frame</legend>
@@ -238,9 +236,21 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 </details>
 <button id="chunkSave">Save design metadata</button><output id="chunkStatus" aria-live="polite"></output>
 </details>
-<div class="flow-control"><h4>Options <span id="f_n" class="mut"></span></h4>
-<button id="o_open" style="width:100%">synth.place options&hellip;</button>
-<div class="mut" style="font-size:11px;margin-top:3px">Every <code>lhd list options synth.place</code> entry, editable; rerun from the start or from the selected checkpoint.</div>
+<div><h4>Options <span id="f_n" class="mut"></span></h4>
+<details id="adderOptions" hidden><summary>Adder A/B</summary>
+<div class="flow-control">
+<label>Operation <select id="adderScope" style="max-width:100%"></select></label>
+<label>Architecture <select id="adderKind"><option value="prefix">Parallel prefix</option><option value="rca">Ripple carry</option><option value="brent">Brent–Kung</option><option value="cla">Carry lookahead</option><option value="cska">Carry skip</option></select></label>
+<div class="mut">Run adder remapping, local placement and setup timing.</div>
+<div class="mut">Reuse floorplan, macros, I/O, clock tree and exterior cells. Routing stays pending for B.</div>
+<button id="adderPreview">Preview A/B</button>
+</div>
+<div class="row flow-control"><span><button id="adderA">Show A</button> <button id="adderB">Show B</button></span>
+<span><button id="adderApply">Apply B</button> <button id="adderDiscard">Discard</button></span></div>
+<div id="adderStats"></div>
+<output id="adderStatus" aria-live="polite" class="mut"></output>
+</details>
+<div class="flow-control"><button id="o_open" style="width:100%">Flow options and replay&hellip;</button></div>
 </div>
 <h4>Help</h4>
 <div class="mut">? for help</div>
@@ -261,7 +271,7 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 </table><div class="mut" style="margin-top:8px">click anywhere or press ? / Esc to close</div></div></div>
 <div id="opts"><div class="oh"><b>synth.place options</b><span id="o_n" class="mut"></span><input type="text" id="o_q" placeholder="filter by name or help"><label><input type="checkbox" id="o_chg">edited only</label><button id="o_close">Close</button></div>
 <div id="o_list" class="mut">-</div>
-<div class="of"><span id="o_info" class="mut" style="flex:1"></span><button id="o_reset">Reset edits</button><button id="o_cp" disabled>Rerun from checkpoint</button><button id="o_start" class="primary">Rerun from start</button></div></div>
+<div class="of"><span id="o_info" class="mut" style="flex:1"></span><button id="o_reset">Reset edits</button><button id="o_cp" disabled>Replay to checkpoint</button><button id="o_start" class="primary">Run full flow</button></div></div>
 <div id="tip" class="tip"></div>
 <script>
 "use strict";
@@ -1705,18 +1715,43 @@ function frameTimingBreakdown(){
  if(key!==details.dataset.frame){fillTimingBreakdown(details.lastElementChild,e);details.dataset.frame=key}
 }
 $('frameTimingGroups').ontoggle=()=>{if(S)frameTimingBreakdown()};
-function ui(){areaInfo();forkList();loadClock();$('s_phase').textContent=S.phase||'-';const st=$('s_state');st.textContent=S.state+(S.gate?' before '+S.gate:'');st.className='st-'+S.state;
+const setupEvidence=()=>rev===null?S?.summary?.timing?.endpoints:null;
+$('s_freq').onclick=()=>{
+ const details=$('frequencyDetails'),e=setupEvidence();
+ if(!e&&!S.finished&&rev===null)cmd({cmd:'evaluate',expect:{frame:S.frame}});
+ details.hidden=!details.hidden;
+ $('s_freq').setAttribute('aria-expanded',String(!details.hidden));
+};
+$('paintSetupPath').onclick=async()=>{
+ const path=setupEvidence()?.worst_setup?.path||[];
+ if(!path.length)return;
+ const names=[...new Set(path.map(({pin})=>pin.includes(':')?pin.slice(0,pin.lastIndexOf(':')):pin))];
+ try{await xcommand({cmd:'highlight_names',target:exploration||'main',names,label:'Worst setup path',color:'#ff4d4d'})}
+ catch(e){$('msg').textContent=e.message}
+};
+function ui(){areaInfo();forkList();loadClock();renderAdder();$('s_phase').textContent=S.phase||'-';const st=$('s_state');st.textContent=S.state+(S.gate?' before '+S.gate:'');st.className='st-'+S.state;
  const progress=$('flowProgress'),note=S.note||'';if(progress.textContent!==note)progress.textContent=note;
  pinInfo();frameTimingBreakdown();geometryWarning();
  const routed=S.summary?.timing.model==='final_downstream_sta';
  $('s_iter').textContent=S.iter;$('s_pend').textContent=S.pending;$('s_hpwl').textContent=S.hpwl==null?'-':fmt(S.hpwl,1);$('s_ovf').textContent=S.overflow==null||S.overflow<0?'-':fmt(S.overflow,4);
- {const e=S.summary?.timing.endpoints,f=$('s_freq'),periods=Object.entries((routed?e?.clock_periods_ns:e?.clock_periods_ps)||{});
+ {const e=setupEvidence(),f=$('s_freq'),periods=Object.entries(e?.clock_periods_ps||e?.clock_periods_ns||{});
   f.textContent=fmt(e?.frequency_mhz,0);f.style.color='';
   const reasons={multiple_clocks:'Multiple clock domains have no single reported frequency.',unresolved_clock:'Capture clock unresolved.',
    unverified_period_dependence:'The timer cannot verify full-cycle coverage.',nonpositive_period:'The derived period is nonpositive.',
-   no_constrained_endpoints:'No constrained setup endpoints.'};
+   unbound_capture_clock:'Capture clock unresolved.',no_constrained_endpoints:'No constrained setup endpoints.'};
   f.title=e?.frequency_mhz!=null?'From the period and worst setup slack of the measured endpoints.':routed?'No frequency derived from the routed setup report.':reasons[e?.frequency_status]||'Requires full timing on this frame.';
-  $('clockCoverage').textContent=e?[e.engine,...(e.setup_corners||[]),...periods.map(([clock,period])=>clock+' '+fmt(period,2)+(routed?' ns':' ps')),e.frequency_mhz==null?f.title:''].filter(Boolean).join(' · '):'';
+  const periodLabel=periods.map(([clock,period])=>clock+' '+fmt(period,2)+(e?.clock_periods_ps?' ps':' ns'));
+  $('clockCoverage').textContent=e?[e.engine,...(e.setup_corners||[]),...periodLabel,e.frequency_mhz==null?f.title:''].filter(Boolean).join(' · '):'';
+  const path=e?.worst_setup, pathKey=[S.epoch,S.summary?.timing.frame,S.evaluation_seq].join(':');
+  $('frequencyDetails').textContent=e?.frequency_mhz!=null?[...periodLabel,'setup slack '+fmt(path?.slack_ps??e?.total?.wns_ps,1)+' ps','fixed I/O delays'].join(' · '):f.title;
+  $('setupPath').hidden=!path;
+  if(path&&$('setupPathPins').dataset.frame!==pathKey){
+   $('setupPathPins').dataset.frame=pathKey;
+   const pins=path.path||[];
+   $('setupPathEnds').textContent=[pins[0]?.pin,path.endpoint].filter(Boolean).join(' → ')+' · '+fmt(path.slack_ps,1)+' ps';
+   $('setupPathPins').replaceChildren(...pins.map(point=>{const row=document.createElement('li');row.textContent=point.pin;return row}));
+   $('paintSetupPath').hidden=!pins.length;
+  }
   const issues=e?.constraint_issues||[],list=$('sdcIssues');
   $('sdcCoverage').hidden=!issues.length;
   if(list.dataset.hash!==(e?.constraint_issues_hash||'')){
@@ -1725,7 +1760,7 @@ function ui(){areaInfo();forkList();loadClock();$('s_phase').textContent=S.phase
    $('sdcCount').textContent=issues.length+' SDC '+(issues.length===1?'issue':'issues');
   }
  }
- const sources={ranking:'Ranking estimate',placement_rc:'Placement STA (estimated RC)',final_downstream_sta:'Routed STA'};
+ const sources={ranking:'Ranking estimate',placement_rc:'Placement STA (estimated RC)',routed_rc:'Post-route STA',final_downstream_sta:'Routed STA'};
  for(const key of ['wns','tns']){
   const record=S.summary?.metrics?.[key];
   const current=rev===null&&record&&record.validity!=='stale';
@@ -1805,9 +1840,50 @@ function togglePlay(){if(playT){stopPlay();return}if(!TL||TL.e.length<2)return;$
 async function review(i){const dd=await readDesign('cp='+i);if(!dd.n){return}D=dd;names=D.names;const buf=await(await api('/frame?cp='+i)).arrayBuffer();X=null;if(applyFrame(buf,false)){rev=i;haveFrame=-1;sel.clear();selUi();fit();$('msg').textContent='reviewing checkpoint '+CP[i].label+' #'+CP[i].nth+' (read-only)';cpKey='';if(TL){const k=TL.e.findIndex(e=>e[1]===i);tlIdx=k>=0?k:null}renderCp();renderScrub()}}
 function live(){stopPlay();mkKey='';hlV=-1;rev=null;tlIdx=null;shownScene=null;sceneId=-1;frameId=-1;haveFrame=-1;X=null;selCp=-1;cpKey='';$('msg').textContent='';renderCp();renderScrub()}
 function optVal(f){return f.name in flagEdits?flagEdits[f.name]:f.value}
+let adderCatalog='',adderComparison='';
+function renderAdder(){
+ const state=rev===null?S.adder_trial:null, box=$('adderOptions');
+ box.hidden=!state;if(!state)return;
+ if(state.comparison&&!interactive)box.open=true;
+ const catalog=JSON.stringify(state.scopes),select=$('adderScope');
+ if(catalog!==adderCatalog){
+  select.replaceChildren(...state.scopes.map(s=>new Option(s.source+' · '+s.occurrence,s.id)));adderCatalog=catalog;
+ }
+ const busy=state.status==='running',active=!!state.comparison;
+ $('adderPreview').disabled=busy||active||!select.value;
+ select.disabled=busy||active;$('adderKind').disabled=busy||active;
+ for(const id of ['adderA','adderB','adderApply','adderDiscard'])$(id).disabled=!active;
+ $('adderA').disabled||=state.status==='A';$('adderB').disabled||=state.status==='B';
+ const text=state.error||(busy?'Proving and placing the selected adder…':active?'Viewing '+state.status:state.status==='applied'?'Candidate applied. Routing pending.':'');
+ $('adderStatus').textContent=text;
+ const comparison=JSON.stringify(state.comparison);
+ if(adderComparison===comparison)return;
+ adderComparison=comparison;
+ const metrics=$('adderStats');metrics.replaceChildren();
+ if(active){
+  const table=document.createElement('table');
+  for(const values of [['','A','B'],['Fmax (MHz)','frequency_mhz',0],['WNS (ps)','wns_ps',1],['TNS (ps)','tns_ps',1],['HPWL (µm)','hpwl_um',2]]){
+   const row=table.insertRow();
+   for(const item of typeof values[2]==='number'?[values[0],...['a','b'].map(v=>fmt(state.comparison[v][values[1]],values[2]))]:values){
+    row.insertCell().textContent=item;
+   }
+  }
+  metrics.append(table,document.createTextNode('Placement RC · '+fmt(state.comparison.wall_s,2)+' s'));
+  const stages=document.createElement('details'),heading=document.createElement('summary');
+  heading.textContent='Trial time breakdown';stages.append(heading);
+  for(const [name,seconds] of Object.entries(state.comparison.stages||{})){
+   const row=document.createElement('div');row.textContent=name+' '+fmt(seconds*1000,1)+' ms';stages.append(row);
+  }
+  metrics.append(stages);
+ }
+}
+$('adderPreview').onclick=()=>cmd({cmd:'adder_preview',scope:$('adderScope').value,adder:$('adderKind').value,expect:{frame:S.frame}});
+for(const [id,action] of Object.entries({adderA:'a',adderB:'b',adderApply:'apply',adderDiscard:'discard'})){
+ $(id).onclick=()=>cmd({cmd:'adder_'+action,expect:{frame:S.frame}});
+}
 function optCounts(){const n=Object.keys(flagEdits).length;$('f_n').textContent=n?'('+n+' edited)':'';$('o_n').textContent=flagDefs?'('+flagDefs.length+' options'+(n?', '+n+' edited':'')+')':'';
- $('o_cp').disabled=selCp<0||!CP[selCp];$('o_cp').textContent=selCp>=0&&CP[selCp]?'Rerun from '+CP[selCp].label+(CP[selCp].nth>1?' #'+CP[selCp].nth:''):'Rerun from checkpoint';
- $('o_info').textContent=selCp>=0&&CP[selCp]?'checkpoint selected on the timeline: '+CP[selCp].label+' #'+CP[selCp].nth:'select a checkpoint on the timeline to rerun from it'}
+ $('o_cp').disabled=selCp<0||!CP[selCp];$('o_cp').textContent=selCp>=0&&CP[selCp]?'Replay to '+CP[selCp].label+(CP[selCp].nth>1?' #'+CP[selCp].nth:''):'Replay to checkpoint';
+ $('o_info').textContent=selCp>=0&&CP[selCp]?'Replay rebuilds the flow up to '+CP[selCp].label+' #'+CP[selCp].nth+' and reapplies recorded edits.':'Select a timeline checkpoint to replay its edits. A full run starts with the edited options.'}
 function optRow(f,short){const row=document.createElement('div');row.className='orow'+(f.name in flagEdits?' chg':'');
  const nm=document.createElement('div');const code=document.createElement('code');code.textContent=short+(f.value!==f.default?' *':'');code.title=f.name+(f.ro?' (read only)':'');nm.appendChild(code);row.appendChild(nm);
  const cell=document.createElement('div'),h=document.createElement('div');h.className='h';h.textContent=f.help+' (default '+(f.default===''?'empty':f.default)+')';
@@ -1840,42 +1916,6 @@ async function readDesign(query=''){
  if(design.has_chunk_plan)Object.assign(design,await(await api('/chunk-plan?'+query)).json());
  return design;
 }
-async function listFeedback(){
- try{
-  const reply=await xcommand({cmd:'feedback'});
-  $('feedbackNotes').replaceChildren(...reply.notes.map(note=>{
-   const row=document.createElement('p'),title=document.createElement('div'),viewButton=document.createElement('button');
-   title.textContent=note.status+' · '+note.text;row.append(title);
-   for(const reply of note.replies||[]){const line=document.createElement('div');line.textContent=reply.text;row.append(line)}
-   viewButton.textContent='Open saved view';viewButton.onclick=async()=>{
-    try{
-     const {note:saved}=await xcommand({cmd:'feedback',op:'get',id:note.id});
-     if(saved.image){$('feedbackImage').querySelector('img').src=saved.image;$('feedbackImage').showModal()}
-    }catch(e){$('feedbackStatus').textContent=e.message}
-   };
-   row.append(viewButton);return row;
-  }));
- }catch(e){$('feedbackStatus').textContent=e.message}
-}
-$('feedbackPanel').ontoggle=()=>{if($('feedbackPanel').open)listFeedback()};
-$('feedbackForm').onsubmit=async e=>{
- e.preventDefault();
- if(!D||!X)return;
- const text=$('feedbackText'),button=e.currentTarget.querySelector('button');button.disabled=true;
- try{
-  const capturedNames=names;
-  const viewInfo={epoch:S.epoch,scene:D.scene,phase:D.phase,frame:haveFrame>0?haveFrame:frameId,branch:exploration||'main',checkpoint:rev,timeline:tlIdx,
-    viewport_dbu:[wx(0),wy(cv.clientHeight),wx(cv.clientWidth),wy(0)],selection_box_dbu:selectionBox};
-  const query=rev===-2?'&tl='+tlIdx:rev!==null?'&cp='+rev:'';
-  draw();const thumb=document.createElement('canvas');thumb.width=Math.min(cv.width,600);thumb.height=Math.round(cv.height*thumb.width/cv.width);
-  thumb.getContext('2d').drawImage(cv,0,0,thumb.width,thumb.height);
-  const image=thumb.toDataURL('image/jpeg',.62);
-  viewInfo.names=(await Promise.all([...sel].slice(0,100).map(async i=>capturedNames[i]||(await(await api('/node?i='+i+query)).json()).name))).filter(Boolean);
-  await xcommand({cmd:'feedback',op:'submit',text:text.value,view:viewInfo,image});
-  text.value='';$('feedbackStatus').textContent='Sent to the agent';await listFeedback();
- }catch(err){$('feedbackStatus').textContent=err.message}finally{button.disabled=false}
-};
-setInterval(()=>{if($('feedbackPanel').open)listFeedback()},4000);
 (async()=>{try{interactive=(await(await api('/viewer')).json()).interactive===true;
  document.body.classList.toggle('viewer',!interactive)}catch(e){}sync()})();
 </script></body></html>)HTML";

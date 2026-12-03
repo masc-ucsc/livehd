@@ -139,6 +139,9 @@ try:
     assert abs(moved['x'] - target2[0]) < 4000 and abs(moved['y'] - target2[1]) < 4000, (moved, target2)
     assert post({'cmd': 'continue'})['ok']
     s = wait(lambda s: s['finished'])
+    setup = s['summary']['timing']['endpoints']
+    assert setup['frequency_mhz'] > 0 and setup['worst_setup']['path'], setup
+    assert b'Questions and feedback' not in get('/', raw=True)
     # ECO edits can rebuild the scene and renumber cells. The physical names
     # are the pin identities across scenes.
     assert get(f'/query?name={name}')['pinned'], s
@@ -181,3 +184,48 @@ subprocess.run(base + ['--workdir', str(clip), '--set', f'synth.place.gui.replay
 frames = sorted((root / 'clip.mp4.frames').glob('frame_*.png'))
 assert len(frames) > 10, len(frames)
 assert (clip / 'synth/place/out.def').read_text() == interactive
+
+# A candidate cut has a separate source line and an exterior logic output.
+adder = root / 'adder.v'
+adder.write_text('module dut(input [15:0] a,b, output [15:0] y, output x);\n'
+                 'assign y = a + b;\nassign x = ^a;\nendmodule\n')
+work = root / 'adder'
+with (root / 'adder.log').open('w') as log:
+    proc = subprocess.Popen([base[0], 'synth', str(adder), *base[3:], '--workdir', str(work), '--gui-interactive',
+                             '--gui-no-open', '--set', 'synth.adder=rca', '--set', 'synth.place.io_resynth=0',
+                             '--set', 'synth.place.resize=false', '--set', 'synth.place.wl_resynth=false'],
+                            stdout=subprocess.DEVNULL, stderr=log)
+try:
+    for _ in range(400):
+        m = re.search(r'http://127\S+', (root / 'adder.log').read_text())
+        if m:
+            host, token = m.group(0).split('/?t=')
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError((root / 'adder.log').read_text())
+    wait(lambda s: s['state'] == 'gate' and s['gate'] == 'edit')
+    assert post({'cmd': 'continue'})['ok']
+    s = wait(lambda s: s['finished'])
+    scope = next(x['id'] for x in s['adder_trial']['scopes'] if x['source'] == 'adder.v:2')
+    original_frame = get('/frame', raw=True)
+    assert post({'cmd': 'adder_preview', 'scope': scope, 'adder': 'prefix', 'expect': {'frame': s['frame']}})['ok']
+    s = wait(lambda s: s['adder_trial']['status'] == 'B' or s['adder_trial']['error'])
+    trial = s['adder_trial']
+    assert trial['status'] == 'B' and trial['comparison']['b']['frequency_mhz'] > 0, trial
+    assert post({'cmd': 'adder_a'})['ok']
+    wait(lambda s: s['adder_trial']['status'] == 'A')
+    assert post({'cmd': 'adder_discard'})['ok']
+    wait(lambda s: not s['adder_trial']['status'])
+    assert get('/frame', raw=True)[16:] == original_frame[16:]  # positions and centroids, after the new frame ID
+    assert post({'cmd': 'adder_preview', 'scope': scope, 'adder': 'prefix'})['ok']
+    wait(lambda s: s['adder_trial']['status'] == 'B')
+    assert post({'cmd': 'adder_apply'})['ok']
+    wait(lambda s: s['adder_trial']['status'] == 'applied')
+    handoff = json.loads((work / 'synth/place/accepted_adder.json').read_text())
+    assert handoff['stage'] == 'placement' and Path(handoff['def']).is_file() and Path(handoff['net']).is_dir(), handoff
+    assert post({'cmd': 'finish'})['ok']
+    assert proc.wait(timeout=60) == 0
+finally:
+    if proc.poll() is None:
+        proc.kill()

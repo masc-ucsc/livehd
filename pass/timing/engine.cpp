@@ -149,6 +149,20 @@ std::span<const Combo> combos_of(const Arc& arc) {
 bool timed_arc(const Arc& arc) { return arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch_rise; }
 }  // namespace
 
+std::optional<float> Constraints::single_full_cycle_period() const {
+  if (clocks.size() != 1 || has_absolute_setup || !unsupported.empty()) {
+    return {};
+  }
+  const auto period = clocks.front().period_ps;
+  if (!std::isfinite(period) || period <= 0
+      || !std::ranges::all_of(setup_relation_ps,
+                              [period](float edge) { return edge == period || edge == std::numeric_limits<float>::infinity(); })
+      || std::ranges::any_of(endpoint_relations, [](const auto& edge) { return std::isfinite(edge.setup_ps); })) {
+    return {};
+  }
+  return period;
+}
+
 Engine::Engine(Netlist& netlist, Constraints constraints, Options options)
     : netlist_(netlist), types_(netlist.types()), constraints_(std::move(constraints)), options_(std::move(options)) {
   corners_ = types_.corners();

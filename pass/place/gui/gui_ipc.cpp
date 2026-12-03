@@ -155,6 +155,11 @@ struct Controller {
       int    iter;
       unpack(data, wns, tns, iter);
       s.set_timing(wns, tns, iter);
+    } else if (op == "final_timing") {
+      double      wns, tns;
+      std::string endpoints, model;
+      unpack(data, wns, tns, endpoints, model);
+      s.set_final_timing(wns, tns, std::move(endpoints), std::move(model));
     } else if (op == "pins" || op == "legalization_pins") {
       return pack(s.all_pins(op == "legalization_pins"));
     } else if (op == "anchors") {
@@ -181,7 +186,14 @@ struct Controller {
     } else if (op == "result") {
       s.set_result(read<std::vector<std::tuple<std::string, double, double>>>(data));
     } else if (op == "finish") {
-      s.wait_finish();
+      std::string scopes;
+      bool        enabled;
+      unpack(data, scopes, enabled);
+      s.wait_finish(std::move(scopes),
+                    enabled ? Adder_provider([&](std::string_view action, const std::string& scope, const std::string& adder) {
+                      return read<Adder_trial>(callback("adder_trial", pack(std::string(action), scope, adder)));
+                    })
+                            : Adder_provider{});
     } else if (op == "fail") {
       std::string title, detail;
       unpack(data, title, detail);
@@ -274,7 +286,8 @@ Controller_link::~Controller_link() {
 
 std::string Controller_link::call(const std::string& operation, std::string payload, const Map_provider* maps,
                                   const Timing_provider* timing, const Session::Fork_builder* builder, const Legalizer* legalizer,
-                                  const Intent_provider* intent, const Orientation_provider* orientation) const {
+                                  const Intent_provider* intent, const Orientation_provider* orientation,
+                                  const Adder_provider* adder_provider) const {
   send_message(socket_, operation, payload);
   for (;;) {
     auto [op, data] = receive_message(socket_);
@@ -313,6 +326,10 @@ std::string Controller_link::call(const std::string& operation, std::string payl
         result = pack((*legalizer)(read<Legalize_request>(data)));
       } else if (op == "restart") {
         result = config_.restart(read<Restart_request>(data));
+      } else if (op == "adder_trial" && adder_provider && *adder_provider) {
+        std::string action, scope, adder;
+        unpack(data, action, scope, adder);
+        result = pack((*adder_provider)(action, scope, adder));
       } else if (op == "build_fork" && builder) {
         Fork_request req;
         auto         frame = std::make_shared<Frame>();

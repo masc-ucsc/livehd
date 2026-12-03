@@ -278,7 +278,7 @@ bool viewer_request(std::string_view route, const std::string& body) {
     if (route != "/cmd") {
       cmd = d.HasMember("command") ? command(d["command"], "cmd") : std::string_view{};
     }
-    return cmd == "select" || cmd == "map" || cmd == "regions";
+    return cmd == "select" || cmd == "map" || cmd == "regions" || cmd == "evaluate";
   }
   if (cmd == "feedback") {
     const auto op = command(d, "op");
@@ -288,7 +288,7 @@ bool viewer_request(std::string_view route, const std::string& body) {
     return command(d, "what") != "connected" || !d.HasMember("add_to_selection");
   }
   return cmd == "hello" || cmd == "summary" || cmd == "explorations" || cmd == "compare" || cmd == "geometry" || cmd == "clock"
-         || cmd == "maps" || cmd == "selection" || cmd == "describe" || cmd == "find";
+         || cmd == "maps" || cmd == "selection" || cmd == "describe" || cmd == "find" || cmd == "highlight_names";
 }
 
 int query_integer(std::string_view value, int minimum, int maximum) {

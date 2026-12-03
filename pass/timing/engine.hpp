@@ -109,6 +109,7 @@ struct Constraints {
   Clock_derates                            clock_derates;
   std::map<uint32_t, std::array<float, 4>> sink_latencies;              // NaN for an unspecified edge/analysis.
   bool                      has_absolute_setup = false;  // A set_max_delay stays fixed when a clock period changes.
+  [[nodiscard]] std::optional<float>       single_full_cycle_period() const;
 };
 // Interconnect, from the wire trees of step D. Empty vectors are zero.
 struct Wire_model {

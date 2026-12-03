@@ -101,7 +101,117 @@ Wire_model star_wire(const Netlist& netlist, const Report_inputs& inputs) {
   }
   return wire;
 }
+std::string pin_label(const Bound_graph& bound, uint32_t pin) {
+  const auto& netlist = *bound.netlist;
+  const auto  cell    = netlist.cell_of(pin);
+  if (bound.cell_node[cell].is_invalid()) {
+    for (const auto& port : netlist.ports()) {
+      if (port.cell == cell) {
+        return port.name;
+      }
+    }
+    return "?";
+  }
+  return std::format("{}:{}", bound.name(cell), netlist.pin_type(pin).name);
+}
+
+void write_setup_path(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound,
+                      uint32_t endpoint, double unit_div) {
+  const auto& netlist = *bound.netlist;
+  const auto& types   = netlist.types();
+  w.StartArray();
+  float previous = 0;
+  for (const auto& point : engine.worst_path(endpoint)) {
+    w.StartObject();
+    w.Key("pin");
+    w.String(pin_label(bound, point.pin).c_str());
+    w.Key("at");
+    w.Double(point.arrival_ps / unit_div);
+    w.Key("delay");
+    w.Double((point.arrival_ps - previous) / unit_div);
+    w.Key("dir");
+    w.String(point.transition == 0 ? "rise" : "fall");
+    if (const auto cell = netlist.cell_of(point.pin); !bound.cell_node[cell].is_invalid()) {
+      w.Key("cell");
+      w.String(types.type(netlist.type_of(cell)).name.c_str());
+    }
+    w.EndObject();
+    previous = point.arrival_ps;
+  }
+  w.EndArray();
+}
+
+// Setup evidence for the GUI. Walk all checks for coverage, then trace only the worst path.
+void write_setup_summary(rapidjson::Writer<rapidjson::StringBuffer>& w, const Engine& engine, const Bound_graph& bound,
+                         double unit_div) {
+  const auto& constraints     = engine.constraints();
+  const auto  period          = constraints.single_full_cycle_period();
+  uint32_t    worst_endpoint  = no_index;
+  float       worst_slack     = std::numeric_limits<float>::infinity();
+  bool        unbound_capture = false;
+  for (const auto pin : engine.endpoint_pins()) {
+    const auto setup = engine.endpoint_setup_slack(pin);
+    if (!std::isfinite(setup)) {
+      continue;
+    }
+    if (setup < worst_slack) {
+      worst_endpoint = pin;
+      worst_slack    = setup;
+    }
+    if (period && !unbound_capture) {
+      unbound_capture = engine.endpoint_clock(pin) != constraints.clocks.front().name;
+    }
+  }
+  const double minimum_period = period ? double(*period) - worst_slack : 0;
+  w.StartObject();
+  w.Key("engine");
+  w.String("fast");
+  w.Key("clock_periods_ps");
+  w.StartObject();
+  for (const auto& clock : constraints.clocks) {
+    w.Key(clock.name.c_str());
+    w.Double(clock.period_ps);
+  }
+  w.EndObject();
+  w.Key("frequency_mhz");
+  if (period && worst_endpoint != no_index && !unbound_capture && minimum_period > 0) {
+    w.Double(1e6 / minimum_period);
+  } else {
+    w.Null();
+  }
+  w.Key("frequency_status");
+  w.String(worst_endpoint == no_index      ? "no_constrained_endpoints"
+           : constraints.clocks.size() > 1 ? "multiple_clocks"
+           : !period                       ? "unverified_period_dependence"
+           : unbound_capture               ? "unbound_capture_clock"
+           : minimum_period <= 0           ? "nonpositive_period"
+                                           : "available");
+  if (worst_endpoint != no_index) {
+    w.Key("worst_setup");
+    w.StartObject();
+    w.Key("endpoint");
+    w.String(pin_label(bound, worst_endpoint).c_str());
+    w.Key("slack_ps");
+    w.Double(worst_slack);
+    w.Key("path");
+    if (engine.endpoint_path_covers_worst(worst_endpoint)) {
+      write_setup_path(w, engine, bound, worst_endpoint, unit_div);
+    } else {
+      w.Null();
+    }
+    w.EndObject();
+  }
+  w.EndObject();
+}
+
 }  // namespace
+
+std::string setup_summary_json(const Engine& engine, const Bound_graph& bound) {
+  rapidjson::StringBuffer                    buffer;
+  rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+  write_setup_summary(writer, engine, bound, 1.0);
+  return buffer.GetString();
+}
 
 std::string report_json(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs,
                         const std::shared_ptr<const physical::Parasitics>& placed) {
@@ -206,18 +316,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
   const double    unit_div  = inputs.time_unit_ps == 1e6 || inputs.time_unit_ps == 1e3 ? inputs.time_unit_ps : 1.0;
   const auto      unit_name = unit_div == 1e6 ? "us" : unit_div == 1e3 ? "ns" : "ps";
 
-  const auto label = [&](uint32_t pin) -> std::string {
-    const auto cell = netlist.cell_of(pin);
-    if (bound.cell_node[cell].is_invalid()) {
-      for (const auto& port : netlist.ports()) {
-        if (port.cell == cell) {
-          return port.name;
-        }
-      }
-      return "?";
-    }
-    return std::format("{}:{}", bound.name(cell), netlist.pin_type(pin).name);
-  };
+  const auto label  = [&](uint32_t pin) { return pin_label(bound, pin); };
   const auto src_of = [&](uint32_t pin) -> std::string {
     const auto cell = netlist.cell_of(pin);
     if (bound.cell_node[cell].is_invalid()) {
@@ -319,7 +418,9 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
   w.Key("timing_cells_complete");
   w.Bool(unsupported.empty() && engine.report().unsupported.empty());
   const auto delay_of = [&](float ps) { return static_cast<double>(ps) / unit_div; };
-  if (std::ranges::any_of(engine.constraints().clocks, [](const Clock& clock) { return clock.propagated; })) {
+  const auto& constraints = engine.constraints();
+  const bool  propagated  = std::ranges::any_of(constraints.clocks, [](const Clock& clock) { return clock.propagated; });
+  if (propagated) {
     const auto& derates = engine.constraints().clock_derates;
     w.Key("clock_delay_derates");
     w.StartObject();
@@ -367,10 +468,13 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
       }
     }
     w.EndArray();
+  }
+  if (propagated) {
     w.Key("endpoint_slacks");
     w.StartArray();
     for (const auto pin : engine.endpoint_pins()) {
-      const auto setup = engine.endpoint_setup_slack(pin), hold = engine.hold_slack(pin);
+      const auto setup = engine.endpoint_setup_slack(pin);
+      const auto hold  = engine.hold_slack(pin);
       if (!std::isfinite(setup) && !std::isfinite(hold)) {
         continue;
       }
@@ -389,6 +493,10 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     }
     w.EndArray();
   }
+  if (placed || propagated) {
+    w.Key("setup_summary");
+    write_setup_summary(w, engine, bound, unit_div);
+  }
   w.Key("max_delay");
   w.Double(ends.empty() ? 0.0 : delay_of(ends.front().first));
   if (timed.wns) {
@@ -405,26 +513,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     w.Key("critical_src");
     w.String(src_of(ends.front().second).c_str());
     w.Key("path");
-    w.StartArray();
-    float previous = 0;
-    for (const auto& point : engine.worst_path(ends.front().second)) {
-      w.StartObject();
-      w.Key("pin");
-      w.String(label(point.pin).c_str());
-      w.Key("at");
-      w.Double(delay_of(point.arrival_ps));
-      w.Key("delay");
-      w.Double(delay_of(point.arrival_ps - previous));
-      w.Key("dir");
-      w.String(point.transition == 0 ? "rise" : "fall");
-      if (const auto cell = netlist.cell_of(point.pin); !bound.cell_node[cell].is_invalid()) {
-        w.Key("cell");
-        w.String(types.type(netlist.type_of(cell)).name.c_str());
-      }
-      w.EndObject();
-      previous = point.arrival_ps;
-    }
-    w.EndArray();
+    write_setup_path(w, engine, bound, ends.front().second, unit_div);
   }
   w.Key("endpoints");
   w.StartArray();

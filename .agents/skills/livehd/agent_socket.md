@@ -199,6 +199,37 @@ makes the agent's floorplan reproducible. [SKILL.md](SKILL.md) covers how to
 compare candidates fairly (same gate, seed, scope and estimator; fidelity
 labels).
 
+## Testing changes in the shared viewer
+
+When the user supplies an active viewer or socket, connect to that run first.
+Use `state` to record the epoch, phase and baseline metrics. Paint the objects
+you are investigating so they are visible to the user. Keep the experiment in
+that viewer unless the user asks for a separate run.
+
+- For placement changes, use the in-session trial commands. Use `compare`
+  against the baseline at the same gate and apply or discard the trial in
+  the viewer. For clock changes, use `clock_edit` and its rebuild workflow.
+- For options listed in the viewer's Options panel, submit a `restart` with
+  the changes in `set`. Use the checkpoint index when the placement actions
+  can be replayed on the new frame.
+- For an adder, read `state.adder_trial.scopes` for the source line and exact
+  placement occurrence. Start `adder_preview` with the scope ID as a string,
+  the architecture, and the accepted frame number. The same action is
+  available under **Options → Adder A/B** in an interactive browser.
+
+  ```sh
+  tools/lhd_gui.py --workdir W '{"cmd":"adder_preview","scope":"2","adder":"prefix","expect":{"frame":490}}'
+  tools/lhd_gui.py --workdir W command_status sequence=SEQ
+  tools/lhd_gui.py --workdir W state
+  ```
+
+  Review the measured A/B placement timing. Use `adder_a` and `adder_b` to
+  switch the shared canvas, then `adder_apply` or `adder_discard`. Apply
+  records the accepted DEF and graph at `synth/place/accepted_adder.json`.
+  Timing uses placement RC and routing is pending. Shared logic or insufficient
+  placement room can prevent a scoped trial. Report that refusal to the user.
+  Restart the broader flow only on explicit request.
+
 ## Moving macros: what each command can do
 
 | Situation | Command | Cost |

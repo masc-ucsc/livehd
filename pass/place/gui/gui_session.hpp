@@ -185,6 +185,17 @@ struct Frame {
   std::vector<double> x, y;        // DBU, solver node order of the scene it belongs to
   std::vector<float> cx, cy, cr;  // centroid groups (scene order)
 };
+struct Adder_view {
+  Scene               scene;
+  Stats               stats;
+  std::vector<double> x, y;
+  std::string         endpoints = "null", model;
+};
+struct Adder_trial {
+  Adder_view  a, b;
+  std::string comparison = "null", artifact;
+};
+using Adder_provider = std::function<Adder_trial(std::string_view action, const std::string& scope, const std::string& adder)>;
 // A congestion-style map over the die: v[x * by + y], utilization (1 = full), `peak` its maximum.
 struct Grid {
   int                bx = 0, by = 0;
@@ -476,6 +487,7 @@ public:
              const Timing_provider* timing = nullptr);
   // Read-only timing from the flow's own checkpoints (no extra STA call): shown with the iteration it came from.
   void set_timing(double wns_ps, double tns_ps, int iteration);
+  void        set_final_timing(double wns_ps, double tns_ps, std::string endpoints, std::string model);
   // Shortest configured SDC period in ps, including before the first GUI timing evaluation.
   void set_clock_period_ps(double period_ps);
   // The placement the flow ended with, by node name: becomes the last published frame.
@@ -484,7 +496,7 @@ public:
   // (from the start, with edited flags) still works. Returns when the user exits.
   void fail(const std::string& title, const std::string& detail);
   // The flow is done: keep serving until `finish` (or a shutdown).
-  void wait_finish();
+  void        wait_finish(std::string adder_scopes = {}, Adder_provider adder_provider = {});
   bool exit_requested() const { return exit_.load(); }
   // Every surviving pin of the current scene (a new place() call starts with none held).
   Edits all_pins(bool legalizing = false) const;
@@ -777,6 +789,7 @@ private:
   std::chrono::steady_clock::time_point last_flow_ = std::chrono::steady_clock::now();  // the flow's last publish
   bool                           has_timing_ = false, timing_est_ = false;
   double                         period_ps_ = 0;
+  std::string                                 final_timing_model_;
   double                         wns_ps_ = 0, tns_ps_ = 0;
   int                            timing_iter_ = 0;
   std::uint64_t                  version_ = 0, frame_id_ = 0, scene_version_ = 0;
@@ -791,6 +804,14 @@ private:
   bool                           at_edit_ = false, edit_decided_ = false, edit_left_ = false;  // left: later passes do not block again
   std::string                    note_, error_;
   Fork_builder                   fork_builder_;
+  Adder_provider                  adder_provider_;
+  std::string                     adder_scopes_ = "[]", adder_error_;
+  std::optional<Adder_trial>      adder_trial_;
+  std::optional<Adder_view>       adder_original_;
+  std::string                     adder_original_routing_, adder_status_;
+  void                            show_adder_view_locked(const Adder_view&);
+  void                            adder_command_unlocked(const Command&, std::unique_lock<std::mutex>&);
+  void                            set_final_timing_locked(double, double, std::string, std::string);
   Mutation_policy                 initial_policy_;
   Legalizer                       legalizer_;
   Intent_provider                 intent_provider_;

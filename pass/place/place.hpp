@@ -539,6 +539,7 @@ struct Options {
   // In-process ECO reference; independent of persistent-cache admission.
   std::shared_ptr<const physical::Floorplan>                 previous;
   std::vector<std::string>                                   changed_cells;
+  bool                                                       freeze_eco_exterior = false;
   // Two-row CORE cells (pass/domplace provisional domino masters) are anchored
   // before terminal legalization (multirow.hpp). With a convention, a master
   // with a template starts only where each local row lands on a row of its

@@ -162,3 +162,7 @@ build:msan --cxxopt -g
 build:msan --cxxopt -fno-omit-frame-pointer
 build:msan --linkopt -fsanitize=memory
 build:msan --action_env=MSAN_OPTIONS=halt_on_error=1:print_stats=1
+
+# Per-machine compiler selection, written by tools/configure_toolchain.py (which
+# tools/bazel runs on first use). Keep this last so that its settings win.
+try-import %workspace%/.bazelrc.toolchain

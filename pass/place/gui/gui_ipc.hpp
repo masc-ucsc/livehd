@@ -24,9 +24,9 @@ public:
   std::shared_ptr<const Scene> scene;
   std::string                  url, token;
   int                          port = 0;
-  std::string                  call(const std::string& operation, std::string payload = {}, const Map_provider* = nullptr,
-                                    const Timing_provider* = nullptr, const Session::Fork_builder* = nullptr, const Legalizer* = nullptr,
-                                    const Intent_provider* = nullptr, const Orientation_provider* = nullptr) const;
+  std::string call(const std::string& operation, std::string payload = {}, const Map_provider* = nullptr,
+                   const Timing_provider* = nullptr, const Session::Fork_builder* = nullptr, const Legalizer* = nullptr,
+                   const Intent_provider* = nullptr, const Orientation_provider* = nullptr, const Adder_provider* = nullptr) const;
 
 private:
   const Config& config_;

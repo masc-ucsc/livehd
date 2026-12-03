@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#
+# Bazelisk (and Bazel's launcher script) run this instead of Bazel itself, with
+# the real binary in $BAZEL_REAL. Bazel reads its rc files before any rule runs,
+# so the compiler has to be selected here, before the first invocation.
+
+rc="$(dirname "$0")/../.bazelrc.toolchain"
+cc=""
+if [[ -f "$rc" ]]; then
+  cc="$(sed -n 's/^# livehd-toolchain-cc: //p' "$rc")"
+fi
+
+if [[ ! -f "$rc" || ( -n "$cc" && ! -x "$cc" ) ]]; then
+  # stderr only: callers parse Bazel's stdout. Bazel runs even on failure: with
+  # its own compiler detection, or with the stale file the script complained about.
+  python3 "$(dirname "$0")/configure_toolchain.py" --ensure >&2 ||
+    echo "tools/bazel: compiler selection failed (see above), running Bazel anyway" >&2
+fi
+
+exec "${BAZEL_REAL:?run this through bazelisk or the bazel launcher}" "$@"

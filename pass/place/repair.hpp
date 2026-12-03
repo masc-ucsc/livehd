@@ -135,13 +135,16 @@ Repair_result resynthesize_cones(Result initial, const Options& options, const E
 // blocks). A timing call takes the failing ones, worst slack first; an area call takes the ones with the most cone
 // area first and keeps a smaller body only without timing loss (area_any: whatever the timing).
 struct Color_request {
-  enum class Goal { timing, area, area_any };
+  enum class Goal { timing, area, area_any, preview };
   Goal                  goal       = Goal::timing;
   double                trigger    = 0.05;   // of the clock period: how far past its met target a color must be to be called again
   unsigned              max_cells  = 20000;  // replaceable cells of one occurrence; 0: no limit
   unsigned              max_colors = 4;
   unsigned              serial     = 0;  // offset of the trial numbers, so that two calls do not share names
   std::string           prover     = "abc";
+  std::string                  occurrence;  // one exact placement block for an explicit preview
+  uint64_t                     source_id = 0;
+  std::string                  adder;
   // Occurrences this goal already took in this run.
   std::set<std::string> done;
   // What is known about the body a synthesis region id was mapped with: 0 no timing, 1 met its target, 2 missed it.

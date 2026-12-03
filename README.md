@@ -131,6 +131,43 @@ LiveHD ships a **Pyrope language server (LSP)** so editors and coding agents get
 live compile diagnostics (syntax, name, type, bit-width) on `.prp` files. See
 the [Language server](#language-server) section below for setup and usage.
 
+## Choosing the C++ compiler
+
+LiveHD needs a C++23 compiler (GCC 16+ or Clang 20+ recommended) and
+[Bazelisk](https://github.com/bazelbuild/bazelisk).
+
+**On a machine with an old system gcc**, there is no need to replace it:
+
+1. Install a newer gcc or clang anywhere (a package such as `clang-20`, or your
+   own prefix such as `/opt/gcc-16`) and make sure its `bin` directory is on
+   `PATH`.
+2. [Install Bazelisk](https://github.com/bazelbuild/bazelisk#installation) and
+   use it as your `bazel` command.
+3. Build as usual.
+
+The first `bazel` command in a checkout picks the newest compiler on `PATH` that
+passes a `-std=c++23` check (macOS prefers clang; `$CC`, when set, wins). It
+looks for `gcc` and `clang`, with or without a version suffix, and records the
+choice in `.bazelrc.toolchain`, a per-machine file that is not tracked. "Newest"
+compares version numbers, even between gcc and clang (clang 18 beats gcc 16), so
+name the compiler yourself if the wrong one is picked. To inspect or change it:
+
+```bash
+tools/configure_toolchain.py --list           # what is on PATH, and whether it works
+tools/configure_toolchain.py gcc-16           # a name on PATH
+tools/configure_toolchain.py /opt/gcc-16      # an install prefix, bin directory or compiler
+tools/configure_toolchain.py                  # back to the automatic choice
+```
+
+Run it again after installing a newer compiler or changing `PATH`: the file
+fixes both, so `CC=... bazel build` no longer overrides them. A C++ library
+outside the system directories is linked with an rpath to it. The check runs
+without `LD_LIBRARY_PATH`, as Bazel's build actions do. The automatic selection
+is done by `tools/bazel`, which Bazelisk runs; it needs `python3`.
+
+On macOS the Command Line Tools clang (`/usr/bin/clang`) is the tested compiler;
+selecting another one switches Bazel from the Apple toolchain to the generic one.
+
 ## Language server
 
 The server runs as `lhd pyrope lsp` over stdio (JSON-RPC). It is Pyrope-only

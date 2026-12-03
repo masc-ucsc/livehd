@@ -10,6 +10,11 @@
 
 namespace livehd::timing::fast {
 
+class Engine;
+struct Bound_graph;
+// Summarizes an evaluated engine and traces only the worst setup path. Times are in ps.
+std::string setup_summary_json(const Engine&, const Bound_graph&);
+
 // The synthesis timing report (`lhd synth`'s timing.json) from the fast engine (the same Physical_ranker placement
 // ranks with): the mapped design `top` of `library`, flattened in memory when it is hierarchical (a scratch def,
 // removed again), timed on one Liberty corner with the placed parasitics when given, else with the synthesis wire

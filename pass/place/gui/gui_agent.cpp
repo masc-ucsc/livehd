@@ -4462,8 +4462,10 @@ std::string Session::agent_call(const std::string& json, int timeout_ms) {
       std::this_thread::sleep_for(std::chrono::milliseconds(25));
     }
   }
-  if (cmd == "repair_scope" || cmd == "intent_apply" || cmd == "intent_preview" || cmd == "batch" || cmd == "relax" || cmd == "legalize" || cmd == "policy"
-      || cmd == "evaluate" || cmd == "move" || cmd == "macro_move" || cmd == "pin" || cmd == "unpin") {
+  if (cmd == "repair_scope" || cmd == "intent_apply" || cmd == "intent_preview" || cmd == "batch" || cmd == "relax"
+      || cmd == "legalize" || cmd == "policy" || cmd == "evaluate" || cmd == "move" || cmd == "macro_move" || cmd == "pin"
+      || cmd == "unpin" || cmd == "adder_preview" || cmd == "adder_a" || cmd == "adder_b" || cmd == "adder_apply"
+      || cmd == "adder_discard") {
     return submit_reply(json);
   }
   if (cmd == "help") {
@@ -4475,6 +4477,7 @@ std::string Session::agent_call(const std::string& json, int timeout_ms) {
 "trials":["screen","trial","trials","compare","apply","discard","undo"],
 "inspect":["find","members","cone","describe","selection","critical","geometry","maps","clusters","signature","leverage","evidence"],
 "clock":["clock","clock_edit"],
+"adder":["adder_preview","adder_a","adder_b","adder_apply","adder_discard"],
 "centroids":["centroids","centroid_edit"],
 "paint":["highlight","highlight_names","select","clear_highlight","highlights"],
 "edit":["move","batch","pin","unpin","relax","legalize","evaluate","command_status","cmd"],
@@ -4484,6 +4487,9 @@ std::string Session::agent_call(const std::string& json, int timeout_ms) {
 "commands":{
 "trial":"{trial?,tier?,branches,scope?,budget?,wait_ms?,hypothesis?,expect?,maps?,capture?,replay_reference?} -> matched branches with an empty control. Each branch has one of moves:[{name,x_dbu,y_dbu}], mesh:{members,columns,origin_dbu,gap_dbu?}, copy:{source,target,offset_dbu} or clock:{option:value}. T2 scope.clock_branch freezes every cell outside the branch. T3 capture names the flop whose data cone to resynthesize. For clock or cone trials replay_reference=true requires identical worker starting poses and permits a separate reference from the live poses",
 "screen":"same branch format as trial; uses T0 geometry",
+"adder_preview":"{scope,adder,expect?} -> placed adder A/B trial. Use state.adder_trial.scopes for the scope ID (string).",
+"adder_a,adder_b":"{expect?} -> show the measured reference or candidate in the GUI",
+"adder_apply,adder_discard":"{expect?} -> accept the placed candidate or restore the reference",
 "trials":"{trial?,tier?,wait_ms?} -> live or archived trial IDs and branch receipts",
 "history":"{trial?,tier?} -> durable trial events for this workdir",
 "apply":"{trial,branch,tier:T2,wait_ms?} -> replay legal movable coordinates on the unchanged main frame",
@@ -4664,8 +4670,9 @@ std::string Session::agent_call(const std::string& json, int timeout_ms) {
       }
     }
     return std::format(
-        R"({{"ok":true,"frame":{},"scope":"full_design","model":"placement_rc","electrical_violations":{},"repair_advice":{},"worst_path":[{}],"endpoints":{}}})",
+        R"({{"ok":true,"frame":{},"scope":"full_design","model":"{}","electrical_violations":{},"repair_advice":{},"worst_path":[{}],"endpoints":{}}})",
         evaluated_frame_,
+        final_timing_model_.empty() ? "placement_rc" : final_timing_model_,
         valid && electrical_violations_ >= 0 ? std::to_string(electrical_violations_) : "null",
         repair_advice_locked(),
         path,

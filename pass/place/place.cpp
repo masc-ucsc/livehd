@@ -8088,6 +8088,7 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
                        const std::map<std::string, std::pair<double, double>>* held = nullptr, bool strict_window = false) {
   std::map<std::string, const ph::Component*> old;
   std::set<std::string>                       current, dirty(forced.begin(), forced.end());
+  const bool                                  frozen_exterior = options.freeze_eco_exterior;
   for (const auto& c : reference.components) {
     old.emplace(c.name, &c);
   }
@@ -8101,6 +8102,9 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
   for (const auto& c : v.cells) {
     current.insert(c.name);
     if (eco_dirty(old, c)) {
+      if (frozen_exterior && old.contains(c.name) && !dirty.contains(c.name)) {
+        throw std::runtime_error("ECO changes an exterior cell: " + std::string(c.name));
+      }
       dirty.insert(c.name);
     }
     if (dirty.contains(c.name)) {
@@ -8109,6 +8113,9 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
   }
   for (const auto& [name, c] : old) {
     if (!current.contains(name) || dirty.contains(name)) {
+      if (frozen_exterior && !dirty.contains(name)) {
+        throw std::runtime_error("ECO removes an exterior cell: " + name);
+      }
       include(c->place);
     }
   }
@@ -8118,6 +8125,9 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
     metrics.legal = dp::is_legal(v.design);
     if (metrics.legal) {
       return metrics;
+    }
+    if (frozen_exterior) {
+      throw std::runtime_error("the ECO reference is not legal");
     }
     // A changed halo can invalidate an otherwise unchanged explicit reference.
     // Re-place its movable cells rather than accepting the stale geometry.
@@ -8160,6 +8170,7 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
       // The ECO interact hook holds their targets during GP, then legalizes them.
       const bool exact_anchor
           = held && held->contains(c.name) && (!dirty.contains(c.name) || !tech.macros.at(c.macro).klass.starts_with("CORE"));
+      c.locked |= frozen_exterior && !dirty.contains(c.name);
       c.locked |= strict_window ? (!contained || exact_anchor) : !intersects;
     }
     try {
@@ -8264,7 +8275,8 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
         // Changed blocks may need whitespace (or a new proxy's footprint) held by
         // cache-locked cells. Retry the whole core once with those unlocked;
         // FIXED/LOCKED status still pins real obstacles.
-        if (!stats.released_locks && std::any_of(original.begin(), original.end(), [](const Cell& c) { return c.locked; })) {
+        if (!frozen_exterior && !stats.released_locks
+            && std::any_of(original.begin(), original.end(), [](const Cell& c) { return c.locked; })) {
           stats.released_locks = true;
           for (auto& c : original) {
             c.locked = false;
@@ -10901,6 +10913,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     if (std::any_of(v.fp.terminals.begin(), v.fp.terminals.end(), [&](const auto& t) {
           return t.status != Status::FIXED && !imported_pos.contains(t.name) && !seeded_ios.contains(t.name);
         })) {
+      if (options.freeze_eco_exterior) {
+        throw std::runtime_error("the ECO would need to place new IO");
+      }
       dp::Options prototype;
       prototype.seed           = options.seed;
       prototype.max_iterations = options.iterations;
@@ -12090,7 +12105,12 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         }
       }
     }
-    if (multirow_cells && options.multirow_eco) {
+    if (options.freeze_eco_exterior) {
+      if (multirow_cells || options.route_handoff || options.wished) {
+        throw std::runtime_error("scoped ECO requires legal single-row placement");
+      }
+      metrics = local_place(v, tech, options, *previous, changed, eco);
+    } else if (multirow_cells && options.multirow_eco) {
       // The two-row ECO (multirow_eco.hpp) poses the edited two-row cells
       // first; locked, with their padding, they are obstacles while
       // nearest-whitespace legalization re-places the other edited cells and
@@ -12192,6 +12212,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         cache = {0, hashes.size(), false};  // reused blocks were movable, as below
       }
     }
+  } else if (options.freeze_eco_exterior) {
+    throw std::runtime_error("the ECO requires an accepted placement with fixed IO and valid macro tracks");
   } else if (!cache.hit && multirow_cells && options.multirow_eco) {
     throw std::invalid_argument("the two-row ECO requires the full-placement ECO branch (fixed IO, valid macro tracks)");
   } else if (!cache.hit) {

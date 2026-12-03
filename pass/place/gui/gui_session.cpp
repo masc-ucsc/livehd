@@ -651,6 +651,42 @@ void Session::set_timing(double wns_ps, double tns_ps, int iteration) {
   set_timing_locked(wns_ps, tns_ps, iteration);
 }
 
+void Session::set_final_timing(double wns_ps, double tns_ps, std::string endpoints, std::string model) {
+  if (controller_) {
+    controller_->call("final_timing", wire::pack(wns_ps, tns_ps, endpoints, model));
+    return;
+  }
+  std::lock_guard lk(m_);
+  set_final_timing_locked(wns_ps, tns_ps, std::move(endpoints), std::move(model));
+}
+
+void Session::set_final_timing_locked(double wns_ps, double tns_ps, std::string endpoints, std::string model) {
+  if (!frame_) {
+    return;
+  }
+  set_timing_locked(wns_ps, tns_ps, iteration_);
+  evaluated_frame_       = frame_->id;
+  endpoint_report_       = std::move(endpoints);
+  final_timing_model_    = std::move(model);
+  hold_wns_ps_           = std::numeric_limits<double>::quiet_NaN();
+  electrical_violations_ = -1;
+  worst_path_.clear();
+  rapidjson::Document report;
+  report.Parse(endpoint_report_.c_str());
+  if (report.IsObject() && report.HasMember("worst_setup") && report["worst_setup"].IsObject()) {
+    const auto& worst = report["worst_setup"];
+    if (worst.HasMember("path") && worst["path"].IsArray()) {
+      for (const auto& point : worst["path"].GetArray()) {
+        if (point.IsString()) {
+          worst_path_.emplace_back(point.GetString());
+        } else if (point.IsObject() && point.HasMember("pin") && point["pin"].IsString()) {
+          worst_path_.emplace_back(point["pin"].GetString());
+        }
+      }
+    }
+  }
+}
+
 // Answer everyone waiting at this gate from one full baseline build. Timing
 // samples belong to their requests and never alter main's last measurement.
 void Session::service_inline(std::unique_lock<std::mutex>& lock, const Timing_provider* provider) {
@@ -867,6 +903,7 @@ void Session::service_timing(std::unique_lock<std::mutex>& lk, const Timing_prov
 }
 
 void Session::set_timing_locked(double wns_ps, double tns_ps, int iteration) {
+  final_timing_model_.clear();
   evaluated_frame_        = 0;  // A solver sample has no GUI frame identity. A frame callback sets its exact id.
   timing_est_  = false;
   has_timing_  = true;
@@ -2134,8 +2171,11 @@ void Session::drain_locked(Edits& edits, std::unique_lock<std::mutex>& lk) {
     auto c = std::move(queue_.front());
     queue_.pop_front();
     std::string status = "processed", reason;
-    const auto execute = [&] {
-      if (auto why = check_expectation_locked(c); !why.empty()) {
+    const auto  execute = [&] {
+      if (adder_trial_ && !c.cmd.starts_with("adder_") && c.cmd != "evaluate" && c.cmd != "timing" && c.cmd != "finish") {
+        status = "rejected";
+        reason = "apply or discard the adder preview first";
+      } else if (auto why = check_expectation_locked(c); !why.empty()) {
         status = "stale";
         reason = why;
       } else if (auto invalid = resolve_move_locked(c); !invalid.empty()) {
@@ -2154,6 +2194,12 @@ void Session::drain_locked(Edits& edits, std::unique_lock<std::mutex>& lk) {
         if (!ok) {
           reason = intent_status_;
         }
+        return;
+      }
+      if (c.cmd.starts_with("adder_")) {
+        adder_command_unlocked(c, lk);
+        reason = adder_error_;
+        status = reason.empty() ? "applied" : "rejected";
         return;
       }
       if (c.cmd == "batch") {
@@ -2807,9 +2853,86 @@ std::shared_ptr<Session>& active_slot() {
 void set_active_session(std::shared_ptr<Session> s) { active_slot() = std::move(s); }
 std::shared_ptr<Session> active_session() { return active_slot(); }
 
-void Session::wait_finish() {
+void Session::show_adder_view_locked(const Adder_view& view) {
+  scene_ = std::make_shared<const Scene>(view.scene);
+  ++scene_version_;
+  design_hash_ = physical_scene_identity(*scene_);
+  stage_name_  = scene_->phase;
+  map_.reset();
+  measured_maps_.clear();
+  ++map_version_;
+  routed_summary_.clear();
+  has_timing_      = false;
+  evaluated_frame_ = 0;
+  publish_locked(view.x.data(), view.y.data(), view.x.size(), view.stats, "finished");
+  if (view.stats.has_timing) {
+    set_final_timing_locked(view.stats.wns_ps, view.stats.tns_ps, view.endpoints, view.model);
+  }
+}
+
+void Session::adder_command_unlocked(const Command& c, std::unique_lock<std::mutex>& lk) {
+  adder_error_.clear();
+  if (c.cmd == "adder_preview" && adder_trial_) {
+    adder_error_ = "Apply or discard the current trial first";
+  } else if (c.cmd != "adder_preview" && !adder_trial_) {
+    adder_error_ = "No adder preview is ready";
+  } else if (c.cmd == "adder_a" || c.cmd == "adder_b") {
+    show_adder_view_locked(c.cmd == "adder_a" ? adder_trial_->a : adder_trial_->b);
+    adder_status_ = c.cmd == "adder_a" ? "A" : "B";
+  } else {
+    const bool preview = c.cmd == "adder_preview";
+    adder_status_      = preview ? "running" : adder_status_;
+    bump_locked();
+    lk.unlock();
+    Adder_trial result;
+    std::string error;
+    try {
+      result = adder_provider_(c.cmd, c.name, c.file);
+    } catch (const std::exception& e) {
+      error = e.what();
+    }
+    lk.lock();
+    if (!error.empty()) {
+      adder_error_ = std::move(error);
+      if (preview) {
+        adder_status_.clear();
+      }
+    } else if (preview) {
+      auto stats              = stats_;
+      stats.has_timing        = evaluated_frame_ == frame_->id && has_timing_ && !timing_est_;
+      adder_original_         = Adder_view{*scene_, std::move(stats), frame_->x, frame_->y, endpoint_report_, final_timing_model_};
+      adder_original_routing_ = routed_summary_;
+      adder_trial_            = std::move(result);
+      show_adder_view_locked(adder_trial_->b);
+      adder_status_ = "B";
+    } else {
+      if (c.cmd == "adder_apply") {
+        show_adder_view_locked(adder_trial_->b);
+        adder_status_ = "applied";
+        note_         = "Accepted placed candidate: " + result.artifact;
+      } else {
+        show_adder_view_locked(*adder_original_);
+        routed_summary_ = std::move(adder_original_routing_);
+        adder_status_.clear();
+      }
+      adder_trial_.reset();
+      adder_original_.reset();
+    }
+  }
+  bump_locked();
+}
+
+void Session::wait_finish(std::string adder_scopes, Adder_provider adder_provider) {
   if (controller_) {
-    controller_->call("finish", {});
+    controller_->call("finish",
+                      wire::pack(adder_scopes, bool(adder_provider)),
+                      nullptr,
+                      nullptr,
+                      nullptr,
+                      nullptr,
+                      nullptr,
+                      nullptr,
+                      &adder_provider);
     return;
   }
   {
@@ -2826,8 +2949,14 @@ void Session::wait_finish() {
   }
   std::unique_lock lk(m_);
   finished_ = true;
+  adder_scopes_   = adder_scopes.empty() ? "[]" : std::move(adder_scopes);
+  adder_provider_ = std::move(adder_provider);
   Edits discard;
+  const bool carry_timing = frame_ && evaluated_frame_ == frame_->id;
   publish_locked(nullptr, nullptr, 0, stats_, "finished");
+  if (carry_timing) {
+    evaluated_frame_ = frame_->id;
+  }
   checkpoint_locked("finished");
   while (!finishing_ && !exit_.load()) {
     cv_.wait_for(lk, std::chrono::milliseconds(200), [&] {
@@ -2835,6 +2964,7 @@ void Session::wait_finish() {
     });
     drain_locked(discard, lk);
   }
+  adder_provider_ = {};
 }
 
 Edits Session::all_pins(bool legalizing) const {
@@ -3478,7 +3608,7 @@ std::string Session::summary_locked() const {
   }
   m.geometry        = !frame ? "unavailable" : geometry_conflicts_.empty() ? "clear" : "illegal";
   m.timing_estimate = timing_est_;
-  m.timing_model    = timing_est_ ? "ranking" : "placement_rc";
+  m.timing_model    = !final_timing_model_.empty() ? final_timing_model_ : timing_est_ ? "ranking" : "placement_rc";
   m.timing_frame    = evaluated_frame_;
   m.advice          = repair_advice_locked();
   if (frame && evaluated_frame_ == frame && has_timing_) {
@@ -3617,6 +3747,13 @@ std::string Session::state_json() const {
                      esc(intent_status_),
                      bool(intent_provider_) && state_name_ == "gate");
   out += R"(,"summary":)" + summary_locked() + R"(,"exploration_limits":)" + exploration_limits_locked();
+  if (adder_provider_) {
+    out += std::format(R"(,"adder_trial":{{"scopes":{},"status":"{}","error":"{}","comparison":{}}})",
+                       adder_scopes_,
+                       esc(adder_status_),
+                       esc(adder_error_),
+                       adder_trial_ ? adder_trial_->comparison : "null");
+  }
   out += std::format(R"(,"worker_selection":{{"configured":"{}","snapshot_available":{},"snapshot_ready":{},"setup_s":{},"reason":"{}"}})",
                      esc(cfg_.explore_worker),
                      cfg_.snapshot_available,
@@ -3920,10 +4057,11 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
     return why;
   }
   static const std::set<std::string> known{
-      "intent_apply", "intent_preview", "batch",      "relax",    "place_positions",  "legalize",   "policy",   "pin",
-      "evaluate",     "restart",        "map",        "centroid", "centroid_release", "run",        "continue", "pause",
-      "stage",        "move",           "macro_move", "unpin",    "finish",           "screenshot", "timing",   "area",
-      "fork",         "regions",        "run_until", "repair_scope"};
+      "intent_apply", "intent_preview", "batch",      "relax",        "place_positions",  "legalize",   "policy",   "pin",
+      "evaluate",     "restart",        "map",        "centroid",     "centroid_release", "run",        "continue", "pause",
+      "stage",        "move",           "macro_move", "unpin",        "finish",           "screenshot", "timing",   "area",
+      "fork",         "regions",        "run_until",  "repair_scope", "adder_preview",    "adder_a",    "adder_b",  "adder_apply",
+      "adder_discard"};
   if (c.cmd == "run_until") {
     if (cfg_.target == "main" || !d.HasMember("gate") || !d["gate"].IsString()) {
       return "run_until requires a scratch evaluator and a gate";
@@ -3932,6 +4070,13 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
   }
   if (!known.contains(c.cmd)) {
     return "unknown command: " + c.cmd;
+  }
+  if (c.cmd == "adder_preview") {
+    if (!d.HasMember("scope") || !d["scope"].IsString() || !d.HasMember("adder") || !d["adder"].IsString()) {
+      return "adder preview needs an exact scope and architecture";
+    }
+    c.name = d["scope"].GetString();
+    c.file = d["adder"].GetString();
   }
   if (c.cmd == "intent_apply" || c.cmd == "intent_preview") {
     if (d.HasMember("records_json")) {
@@ -4505,6 +4650,15 @@ std::string Session::submit(const std::string& json, uint64_t* sequence) {
     }
     if (!foreground_id_.empty()) {
       return "discard the foreground exploration before changing main";
+    }
+    if (c.cmd.starts_with("adder_") && (!finished_ || !frame_ || !adder_provider_)) {
+      return "adder trials require an accepted legal placement with native timing";
+    }
+    if (c.cmd == "adder_preview" && cfg_.policy.no_resynthesis) {
+      return "resynthesis is frozen by the current session policy";
+    }
+    if (adder_trial_ && !c.cmd.starts_with("adder_") && c.cmd != "evaluate" && c.cmd != "timing" && c.cmd != "finish") {
+      return "apply or discard the adder preview first";
     }
     if ((c.cmd == "intent_apply" || c.cmd == "intent_preview") && (!intent_provider_ || state_name_ != "gate")) {
       return "intent edits require a native FP or macro placement gate";

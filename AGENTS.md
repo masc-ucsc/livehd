@@ -10,6 +10,9 @@
 ## Build & Test
 
 - **Build**: `bazel build -c dbg //...`
+- **Compiler**: `tools/bazel` writes the per-machine `.bazelrc.toolchain` on first
+  use; change or inspect it with `tools/configure_toolchain.py [--list|compiler]`
+  (README, "Choosing the C++ compiler").
 - **Test**: `bazel test //...`
 - **Parallel regression**: Use Bazel's normal CPU/memory scheduling across all
   available CPUs. Keep jobs/test concurrency automatic (or use

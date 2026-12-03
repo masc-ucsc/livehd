@@ -211,3 +211,7 @@ windsurf.mcp.json
 /.windsurf.mcp.json.*.replaced
 /windsurf.mcp.json.bak*
 *.DS_Store
+
+# Per-machine compiler selection (tools/configure_toolchain.py)
+/.bazelrc.toolchain
+/.bazelrc.toolchain.*

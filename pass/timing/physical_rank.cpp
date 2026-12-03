@@ -1134,12 +1134,7 @@ public:
     for (const auto& clock : constraints.clocks) {
       out.periods_ps.emplace(clock.name, clock.period_ps);
     }
-    if (constraints.clocks.size() == 1 && !constraints.has_absolute_setup && constraints.unsupported.empty()) {
-      const float period = constraints.clocks.front().period_ps;
-      out.full_cycle = std::ranges::all_of(constraints.setup_relation_ps, [period](float edge) {
-        return edge == period || edge == std::numeric_limits<float>::infinity();
-      }) && std::ranges::none_of(constraints.endpoint_relations, [](const auto& edge) { return std::isfinite(edge.setup_ps); });
-    }
+    out.full_cycle = constraints.single_full_cycle_period().has_value();
     return out;
   }
   bool visit_setup_paths(const Setup_visitor& visit) override {
