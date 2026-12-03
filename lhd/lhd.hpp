@@ -2657,6 +2657,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "maximum diagnostic eight-sink searches for post-route pin windows (0 disables)"},
     {"route.pin_window_terminals", "0", Synth_set_option::Kind::integer,
      "try a fixed-placement window around every terminal when the open nets have at most this many connections (0 disables)"},
+    {"route.pin_window_batch_terminals", "0", Synth_set_option::Kind::integer,
+     "select batches of open nets up to this many terminals for fixed-placement repair, smallest nets first; "
+     "preserve every previously connected net (requires pin_window_trials, 0 uses ordinary windows)"},
     {"route.pin_window_handoff_terminals", "0", Synth_set_option::Kind::integer,
      "skip plain rip-up after stalled atomic repair when every open net has a failed pin and their combined connections fit this limit (requires verified pin-window trials, 0 disables)"},
     {"route.pin_window_trials", "0", Synth_set_option::Kind::integer,

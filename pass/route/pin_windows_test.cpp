@@ -93,6 +93,46 @@ TEST_P(PinWindowTerminalLimit, AClosedWindowPreservesSitesAndFixedWires) {
 }
 INSTANTIATE_TEST_SUITE_P(DisabledBelowAndAtLimit, PinWindowTerminalLimit, ::testing::Values(0, 1, 2));
 
+TEST(PinWindows, AVerifiedPartialBatchRetainsTheOtherOpen) {
+  const auto dir = fs::path(std::getenv("TEST_TMPDIR")) / "batch";
+  fs::create_directories(dir);
+  rt::Frame frame;
+  frame.output_def = (dir / "routed.def").string();
+  frame.lefs       = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+  {
+    std::ofstream out(frame.output_def);
+    write_rows_and_tracks(out);
+    out << "COMPONENTS 4 ;\n- a sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"
+        << "- b sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\n"
+        << "- c sky130_fd_sc_hd__inv_1 + PLACED ( 4600 8160 ) FS ;\n"
+        << "- d sky130_fd_sc_hd__inv_1 + PLACED ( 20240 8160 ) FS ;\nEND COMPONENTS\n"
+        << "NETS 2 ;\n- first ( a Y ) ( b A ) ;\n- second ( d Y ) ( c A ) ;\nEND NETS\nEND DESIGN\n";
+  }
+  frame.floorplan = std::make_shared<const ph::Floorplan>(ph::read_def(frame.output_def));
+  const auto tech = ph::read_lef(frame.lefs);
+  rt::Settings settings;
+  settings.verify = true;
+  rt::Outcome outcome;
+  outcome.stats = R"({"expansions":0})";
+  outcome.findings["verify_nets_without_wires"] = 2;
+  outcome.blocked_pins = {{"second", "c", "c/A", 4600, 8160}, {"first", "b", "b/A", 20240, 2720}};
+  rt::repair_pin_windows(frame, settings, tech, 1, outcome, 0, 0, 2);
+  ASSERT_EQ(outcome.blocked_pins.size(), 1u);
+  EXPECT_EQ(outcome.blocked_pins.front().net, "second");
+  EXPECT_EQ(outcome.blocked_pins.front().pin, "c/A");
+  EXPECT_EQ(outcome.findings.at("verify_nets_without_wires"), 1);
+  const auto partial = ph::read_def(frame.output_def);
+  ASSERT_FALSE(partial.nets[0].wires.empty());
+  EXPECT_TRUE(partial.nets[1].wires.empty());
+  rt::repair_pin_windows(frame, settings, tech, 1, outcome, 0, 0, 2);
+  EXPECT_TRUE(outcome.blocked_pins.empty());
+  EXPECT_TRUE(outcome.findings.empty());
+  const auto closed = ph::read_def(frame.output_def);
+  EXPECT_EQ(closed.components, frame.floorplan->components);
+  EXPECT_EQ(closed.nets[0].wires, partial.nets[0].wires);
+  EXPECT_FALSE(closed.nets[1].wires.empty());
+}
+
 TEST(PinWindows, APartialProbeCannotReplaceTheCompleteNet) {
   const auto dir = fs::path(std::getenv("TEST_TMPDIR"));
   rt::Frame  frame;

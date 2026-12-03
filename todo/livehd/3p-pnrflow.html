@@ -20,13 +20,30 @@ The failure-scorecard checkpoint repeated the regression in 300.0 s, with 4,105 
 <p id="dec03-failure-summary"><strong>Six of the 14 design/platform pairs have demonstrated
 two-seed closure above OpenROAD's extracted operating frequency.</strong> These are ASAP7
 SHA3, Ternip, Minimax and NVDLA A and M, and Sky130HD Minimax. ASAP7 Minimax needed one
-conditional sizing retry. Six other pairs have completed routes with timing violations. These
-are ASAP7 NVDLA C, O and P and LiteEth, and Sky130HD LiteEth and NVDLA A. Sky130HD
+conditional sizing retry. Seven other pairs have completed routes with timing violations. These
+are ASAP7 NVDLA C, O and P and LiteEth, and Sky130HD Ternip, LiteEth and NVDLA A. Sky130HD
 NVDLA A's clock-tuned run had zero opens with &minus;139 ps setup and &minus;897 ps hold.
-The remaining two pairs have open nets on measured automatic runs. Sky130HD SHA3 has
-143 opens. Sky130HD Ternip seed 1001 has two opens, while seed 1000 routes completely
-and misses hold. This tally counts each platform/design once across the recorded configurations.</p>
+Sky130HD SHA3 is the remaining pair with open nets. Both measured Ternip seeds now
+route completely and miss hold. This tally counts each platform/design once across the recorded configurations.</p>
 <ul>
+<li><strong>Done in fixed-placement routing.</strong> With
+<code>synth.route.pin_window_batch_terminals=8</code> and five trials, a saved Sky130HD SHA3
+route went from 143 open nets to 137 in 139.4 CPU seconds (155.9 s elapsed).
+The repair changed 45 wire lists and preserved all 24,422 cell placements and all 18,259 net
+terminal lists. No previously connected net reopened. Two candidate reroutes that disconnected
+neighbors were discarded. Independent geometry checks found the same two met2 markers at
+the same coordinates before and after repair: one minimum-hole and one spacing violation.
+The optimized regression passed all 4,435 tests in 256.9 s (4,105 executed, 330 cached).
+The full debug build passed in 141.0 s.</li>
+<li><strong>Done on both Sky130HD Ternip routing seeds.</strong> Starting from RTL, seed 1000 closed
+in 352.1 s and seed 1001 in 775.4 s. Independent geometry checks found zero real or ambiguous
+markers on both (0 / 4 and 1 / 0 raw). At 8.43 ns, extracted setup was +1,479 and +1,188 ps,
+and hold was &minus;393 and &minus;460 ps. OpenROAD took 594.2 s and met hold at +333 ps.
+The two LiveHD runs used different repair budgets. Seed 1000 closed two opens in one
+window trial and kept 192 hold-repair cells. Seed 1001 closed six opens in four trials
+after 122 diagnostic probes. Its hold repair discarded a batch that left nine nets open.
+Both clock trees resolved the automatic padding limit to 421.5 ps and inserted zero balancing buffers.
+Repeating seed 1001 on the same binary with padding disabled produced a byte-identical routed DEF.</li>
 <li><strong>Done in clock balancing.</strong> Synthesis now applies the documented
 <code>synth.place.pcrs.pad_limit_ps=auto</code> setting and records the effective limit
 in <code>pcrs_clock.json</code>. On a saved ASAP7 partition C placement with a 1,500 ps clock,
@@ -126,9 +143,9 @@ one site of all terminals closed the final three open nets in a single native re
 It took 140.0 s elapsed and retained all cell poses and original connections. Eight-sink
 probes alone left two opens in 464.9 s. See the <a href="#dec03-o-local">partition O measurements</a>.</li>
 <li><strong>Still open.</strong> Partition O has completed from RTL with zero native findings and still needs timing closure. Partition P has a <a href="#dec03-p-operating">563.6 MHz
-extracted setup limit and &minus;318 ps hold</a>, versus 702.4 MHz and +4.2 ps on OpenROAD. On fresh Sky130HD Ternip placements, the new repair closed
-seed 1000 but missed extracted hold. Eight full trials on seed 1001 left two opens. Sky130HD SHA3
-has 143 opens in the last measured run. LiteEth's best measured hold slack is
+extracted setup limit and &minus;318 ps hold</a>, versus 702.4 MHz and +4.2 ps on OpenROAD.
+Sky130HD Ternip missed extracted hold on both closed placements. Sky130HD SHA3
+had 143 opens before the batched repair experiments. Sky130HD LiteEth's best measured hold slack is
 &minus;685 ps. The end-to-end
 10&ndash;50&times; speed target remains open.</li>
 </ul>

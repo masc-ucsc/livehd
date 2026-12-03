@@ -9214,16 +9214,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             const int trials = std::stoi(synth_set(opts, "route.pin_window_trials", "0"));
             const int probes = std::stoi(synth_set(opts, "route.pin_window_probes", "0"));
             const int terminals = std::stoi(synth_set(opts, "route.pin_window_terminals", "0"));
+            const int batch = std::stoi(synth_set(opts, "route.pin_window_batch_terminals", "0"));
             const int handoff = std::stoi(synth_set(opts, "route.pin_window_handoff_terminals", "0"));
-            if (trials < 0 || probes < 0 || terminals < 0 || handoff < 0) {
-              throw std::invalid_argument("pin-window trial, probe, terminal and handoff limits must be nonnegative");
+            if (batch < 0 || trials < 0 || probes < 0 || terminals < 0 || handoff < 0) {
+              throw std::invalid_argument("pin-window trial, probe, terminal, batch and handoff limits must be nonnegative");
             }
             if (trials > 0 && settings.verify) {
               settings.post_atomic_terminals = handoff;
             }
             result = livehd::routing::route_frame(request, settings);
             if (trials > 0) {
-              livehd::routing::repair_pin_windows(request, settings, place_options.technology().lef, trials, result, probes, terminals);
+              livehd::routing::repair_pin_windows(request, settings, place_options.technology().lef, trials, result,
+                                                  probes, terminals, batch);
               if (fs::is_regular_file(route_dir / "post_window.json")) {
                 res.outputs.push_back((route_dir / "post_window.json").string());
               }
