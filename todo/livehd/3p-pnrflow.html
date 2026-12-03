@@ -12,10 +12,13 @@
 <h1><strong class="item-id">3p-pnrflow</strong> One place and route flow, one legalization</h1>
 <section id="dec03-checkpoint">
 <h2>December 3 implementation checkpoint</h2>
-<p>The merged tree passed <code>bazel test --config=all -c opt //...</code> after the routed DEF writer change. All 4,435 tests passed (4,105 executed
-and 330 cached). After pulling upstream <code>e9e207e3e</code>, all 4,435 results were reused by
-Bazel and the full debug build passed.</p>
+<p>The metal-spacing verifier change passed <code>bazel test --config=all -c opt //...</code>.
+All 4,435 tests passed (4,105 executed and 330 cached). The full debug build also passed.</p>
 <ul>
+<li><strong>Done in the native geometry checker.</strong> On a fixed Sky130HD Ternip repair,
+verification CPU time fell from 3.49 to 2.15 s (38%). On a 349 MB ASAP7 partition O repair it
+went from 29.70 to 28.72 s. The two replays delivered byte-identical DEFs and findings before
+and after. See the <a href="#dec03-geometry-check">checker and full-flow measurements</a>.</li>
 <li><strong>Done in the routed DEF writer.</strong> On a 349 MB ASAP7 partition O repair replay,
 peak process memory fell from 5.34 to 4.86 GiB (8.9%). The old and new writers delivered identical
 DEFs in 51.9 and 52.0 s for the full replay. See the <a href="#dec03-def-writer">paired output checks</a>.</li>
@@ -47,7 +50,11 @@ the real-capacity gate and routed all 290,608 nets with zero native findings in 
 and 1,603 elapsed seconds of detailed search. On the restarted route, independent extraction
 before hold repair measured &minus;13.13 ns setup and &minus;2.77 ns hold. Three accepted hold rounds
 added 21,538 cells and reduced failing endpoints in the native timer from 37,724 to 31,320.
-Final extracted setup and hold were &minus;13.12 and &minus;2.77 ns.</li>
+Final extracted setup and hold were &minus;13.12 and &minus;2.77 ns.
+A subsequent run from RTL with 1,500 &micro;m wire splitting and fanout clusters of eight
+connected all 296,056 nets on the initial route in 1,355 CPU seconds with zero native findings.
+After three hold-repair rounds, independent extraction measured &minus;2.37 ns setup
+and &minus;2.53 ns hold. RTL through hold repair took 7,765 s elapsed and 7,595 s CPU.</li>
 <li><strong>Done in synthesis.</strong> After detailed routing, fixed-placement repair can reconnect
 nets around blocked pins before timing extraction and hold repair. On the saved Sky130HD Ternip
 seed-1001 route it closed both opens in 49.6 s and four trials. The independently checked route
@@ -644,12 +651,34 @@ Two of the three failures were blocked at the source and one at a pin pocket. De
 expanded 6.87 versus 3.60 billion states and used 9,490 versus 3,181 CPU seconds. RTL-to-route
 elapsed time was 13,483 versus 7,088 s. Both DEFs had zero corrected DRC findings. The active
 flow applies the seed only at initial placement.</p>
+<p>On partition C, the full RTL run with a 1,500 &micro;m electrical wire-split threshold and
+fanout clusters of eight passed the global gate at zero overflow. Detailed search used 2.898
+billion expansions and 1,371 s elapsed for 296,056 nets. The native verifier found zero opens,
+spacing violations, overlaps or off-site cells. Three accepted hold rounds inserted 18,820 cells
+and retained connectivity. OpenRCX and propagated-clock OpenSTA on the delivered DEF measured
+&minus;2.368 ns setup, &minus;2.533 ns hold and &minus;4.886 &micro;s total negative setup slack.
+The worst setup path starts at the register driving <code>csc2csb_resp_pd[10]</code>.
+Its launch clock arrives at 3,303 ps, including 759 ps on the last wire from a 23-sink clock
+buffer. The worst hold path starts at <code>accu2sc_credit_size[2]</code> with a 601 ps data
+arrival and 3,135 ps required time. Both setup and hold remain open.</p>
 <p>On partition O, the 250 &micro;m electrical wire-split trial with fanout clusters of eight
 routed 235,358 nets and left six open. The native checker reported only those six opens.
 The independent checker found zero real or ambiguous markers after three grids. Detailed search
 took 3,404 CPU seconds and 3.75 billion expansions. RTL through routing took 7,731 s elapsed
 and 7,583 s CPU. The initial-only quadratic placement above left eight opens; the best measured
 partition O placement still has three.</p>
+<p id="dec03-geometry-check">The native verifier indexes each metal rectangle in the bins its
+coordinates span. A spacing query grows its search by the largest rule on the layer,
+then rules out distant pairs before looking up macro-pin exemptions or formatting diagnostics.
+The pad-spacing regression includes a violation across a bin boundary. On matched Sky130HD
+Ternip and ASAP7 partition O repair replays, respectively, full-command elapsed time was
+13.93 / 12.86 s and 53.02 / 52.17 s before / after. Process CPU was 13.93 / 12.87 s
+and 53.04 / 52.21 s. DEF, findings and routing feedback matched byte for byte on both.
+A paired ASAP7 Ternip run from RTL delivered identical DEFs with zero opens and zero native
+findings. It took 234.4 / 232.2 s elapsed and 225.1 / 221.0 s CPU while the full regression
+was also running. Sky130HD Minimax took 82.97 / 82.63 s elapsed and 83.48 / 83.14 s CPU
+from RTL. Its verifier used 1.47 / 1.02 s CPU, and its routed DEF was byte-identical with
+zero opens and zero native findings.</p>
 <p id="dec03-def-writer">The detailed router now validates the input DEF and records its pose and wire
 edits before opening the destination. It writes the unchanged byte ranges and replacements directly
 to the file. This removes a full output buffer and a copy of the input text. The 349,302,538-byte
@@ -686,6 +715,11 @@ In a separate trial inside synthesis, 15 transactions released 430 neighboring r
 and still left both seed-1001 nets open. Search grew from 125.9 to 139.8 million expansions.
 That trial was retired. On the saved seed-1000 output, ten fixed-layout window trials retained a best result
 with five of the original ten opens remaining.</p>
+<p>An experimental Sky130HD Ternip window repair seeded the routing tree with its parent&rsquo;s
+blocked-pin reports. In eight attempts on the two fresh placements, the result stayed at two
+and three opens, while search grew from 59.4 to 86.6 million and from 310.5 to 509.7 million
+expansions. On the earlier ten-open placement it reached three opens versus six for the
+existing repair. The experiment was kept out of the flow.</p>
 <p id="dec03-pin-windows"><code>synth.route.pin_window_trials</code> bounds a native repair after
 detailed routing and before extraction and hold repair. Each trial releases the failed nets and
 nearby routes. Synthesis replaces the delivered route only when the full DEF verifies with fewer opens,

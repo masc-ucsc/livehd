@@ -10043,8 +10043,9 @@ struct Router {
       const int64_t                                       cell = std::max<int64_t>(8 * int64_t(ly.pitch), 2 * reach);
       std::unordered_map<uint64_t, std::vector<uint32_t>> bins;
       const auto                                          cells_of = [&](const Metal& a, int64_t grow, const auto& visit) {
-        for (int64_t bx = (a.xl - grow) / cell - 1; bx <= (a.xh + grow) / cell; ++bx) {
-          for (int64_t by = (a.yl - grow) / cell - 1; by <= (a.yh + grow) / cell; ++by) {
+        // Both sides use the same monotone coordinate mapping, including at negative die coordinates.
+        for (int64_t bx = (a.xl - grow) / cell; bx <= (a.xh + grow) / cell; ++bx) {
+          for (int64_t by = (a.yl - grow) / cell; by <= (a.yh + grow) / cell; ++by) {
             visit(bkey(int(bx), int(by)));
           }
         }
@@ -10098,21 +10099,30 @@ struct Router {
           if ((a.kind == 2 && b.kind != 3) || (a.kind == 0 && b.kind == 3 && b.net > 0) || (a.kind == 0 && b.kind == 0 && j < i)) {
             return;  // input metal against input metal; a pad beside a wire on a track; a pair of pads seen once
           }
+          const int64_t dx       = std::max<int64_t>({0, b.xl - a.xh, a.xl - b.xh});
+          const int64_t dy       = std::max<int64_t>({0, b.yl - a.yh, a.yl - b.yh});
+          const bool    touching = dx == 0 && dy == 0;
+          if (!touching) {
+            if (dx >= reach || dy >= reach) {
+              return;
+            }
+            const int64_t wider = std::max(width(a), width(b));
+            int64_t       need  = ly.spacing;
+            for (const auto& [from, space] : ly.width_spacing) {
+              if (from > 0 && wider >= from) {
+                need = std::max<int64_t>(need, space);
+              }
+            }
+            if (dx * dx + dy * dy >= need * need) {
+              return;
+            }
+          }
           if ((b.net < 0 && continues_pin(a)) || (a.net < 0 && continues_pin(b))) {
             return;
           }
-          const int64_t dx    = std::max<int64_t>({0, b.xl - a.xh, a.xl - b.xh}),
-                        dy    = std::max<int64_t>({0, b.yl - a.yh, a.yl - b.yh});
-          const int64_t wider = std::max(width(a), width(b));
-          int64_t       need  = ly.spacing;
-          for (const auto& [from, space] : ly.width_spacing) {
-            if (from > 0 && wider >= from) {
-              need = std::max<int64_t>(need, space);
-            }
-          }
           const auto names
               = (a.net < 0 && b.net > 0) ? net_name(b.net) + " " + net_name(a.net) : net_name(a.net) + " " + net_name(b.net);
-          if (touches(a, b)) {
+          if (touching) {
             ++metal_short;
             note("metal-short",
                  ly.name,
@@ -10121,7 +10131,7 @@ struct Router {
                  int(std::max(a.yl, b.yl)),
                  int(std::min(a.xh, b.xh)),
                  int(std::min(a.yh, b.yh)));
-          } else if (dx * dx + dy * dy < need * need) {
+          } else {
             ++metal_space;
             note("metal-spacing",
                  ly.name,

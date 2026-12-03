@@ -387,12 +387,12 @@ TEST(RouteVerify, ReturnsTheWrittenLayoutForPostRouteTiming) {
 
 TEST(RouteVerify, PadBesideAnotherNetsPadOnTheNextTrack) {
   const std::string none = "COMPONENTS 0 ;\nEND COMPONENTS\n";
-  // met1 tracks at 170 + 340 k: 1190 and 1530 are neighbours
+  // The two adjacent met1 tracks straddle the 2720 DBU verification bin boundary.
   const std::string bad
-      = "NETS 2 ;\n- a + ROUTED met1 ( 6210 1190 ) M1M2_PR ;\n- b + ROUTED met1 ( 6210 1530 ) L1M1_PR ;\nEND NETS\n";
+      = "NETS 2 ;\n- a + ROUTED met1 ( 6210 2550 ) M1M2_PR ;\n- b + ROUTED met1 ( 6210 2890 ) L1M1_PR ;\nEND NETS\n";
   const std::string good
-      = "NETS 2 ;\n- a + ROUTED met1 ( 6210 1190 ) M1M2_PR ;\n- b + ROUTED met1 ( 6210 1870 ) L1M1_PR ;\nEND NETS\n";
-  const std::string same = "NETS 1 ;\n- a + ROUTED met1 ( 6210 1190 ) M1M2_PR\n  NEW met1 ( 6210 1530 ) L1M1_PR ;\nEND NETS\n";
+      = "NETS 2 ;\n- a + ROUTED met1 ( 6210 2550 ) M1M2_PR ;\n- b + ROUTED met1 ( 6210 3230 ) L1M1_PR ;\nEND NETS\n";
+  const std::string same = "NETS 1 ;\n- a + ROUTED met1 ( 6210 2550 ) M1M2_PR\n  NEW met1 ( 6210 2890 ) L1M1_PR ;\nEND NETS\n";
   {
     Router     r;
     const auto def = write("pads_bad.def", frame(none, bad));
