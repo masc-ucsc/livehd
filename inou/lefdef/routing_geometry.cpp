@@ -103,8 +103,9 @@ std::vector<Shape> via_geometry(const Technology& tech, const Floorplan& fp, con
   return shapes;
 }
 
-void visit_route_geometry(const Technology& tech, const Floorplan& fp, const Net& net,
-                          const std::function<void(const Shape&)>& visit, bool special, const Route_width_rules* trial_rules) {
+void visit_route_pieces(const Technology& tech, const Floorplan& fp, const Net& net, const std::function<void(const Shape&)>& visit,
+                        const std::function<void(std::span<const Shape>, const Route_point&)>& visit_via, bool special,
+                        const Route_width_rules* trial_rules) {
   if (trial_rules) {
     for (const auto& [name, widths] : *trial_rules) {
       const auto installed = fp.nondefault_rules.find(name);
@@ -213,9 +214,7 @@ void visit_route_geometry(const Technology& tech, const Floorplan& fp, const Net
           if (bounds.xl < INT32_MIN || bounds.yl < INT32_MIN || bounds.xh > INT32_MAX || bounds.yh > INT32_MAX) {
             throw std::runtime_error("routing geometry cannot be represented in integer DEF DBU");
           }
-          for (const auto& shape : it->second.shapes) {
-            visit({shape.layer, shape.rect.translated(previous->x, previous->y)});
-          }
+          visit_via(it->second.shapes, *previous);
           const auto& metals = it->second.metals;
           if (metals.size() != 2 || !metals.contains(layer)) {
             throw std::runtime_error("via does not connect current route layer");
@@ -225,6 +224,15 @@ void visit_route_geometry(const Technology& tech, const Floorplan& fp, const Net
       }
     }
   }
+}
+void visit_route_geometry(const Technology& tech, const Floorplan& fp, const Net& net,
+                          const std::function<void(const Shape&)>& visit, bool special, const Route_width_rules* trial_rules) {
+  const auto via = [&](std::span<const Shape> shapes, const Route_point& at) {
+    for (const auto& shape : shapes) {
+      visit({shape.layer, shape.rect.translated(at.x, at.y)});
+    }
+  };
+  visit_route_pieces(tech, fp, net, visit, via, special, trial_rules);
 }
 std::vector<Shape> route_geometry(const Technology& tech, const Floorplan& fp, const Net& net, bool special,
                                   const Route_width_rules* trial_rules) {

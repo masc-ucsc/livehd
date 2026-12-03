@@ -54,59 +54,34 @@ Route_connectivity check_connectivity(const Technology& tech, const Floorplan& f
       }
       return node;
     };
-    for (const auto& wire : net.wires) {
-      for (const auto& path : wire.paths) {
-        // Validate full path first, including unsupported geometry/empty paths.
-        Net whole;
-        whole.name = net.name;
-        whole.wires.push_back({wire.type, {path}});
-        (void)route_geometry(tech, fp, whole, false, trial_rules);
-        std::optional<Route_point> previous;
-        auto                       layer = path.layer;
-        for (const auto& step : path.steps) {
-          const auto* point = std::get_if<Route_point>(&step);
-          if (!previous) {
-            previous = *point;
-            continue;
-          }
-          Net piece;
-          piece.name = net.name;
-          piece.wires.push_back({wire.type, {path.with_steps(layer, {*previous, step})}});
-          const auto          shapes = route_geometry(tech, fp, piece, false, trial_rules);
-          std::vector<size_t> piece_nodes;
-          for (const auto& s : shapes) {
-            piece_nodes.push_back(append(s));
-          }
-          if (std::holds_alternative<Route_via>(step)) {
-            std::set<std::string> metals;
-            bool                  has_cut = false;
-            for (size_t i = 0; i < shapes.size(); ++i) {
-              if (tech.layers.contains(shapes[i].layer)) {
-                metals.insert(shapes[i].layer);
-                continue;
-              }
-              has_cut = true;
-              std::set<std::string> reached;
-              for (size_t j = 0; j < shapes.size(); ++j) {
-                if (tech.layers.contains(shapes[j].layer) && shapes[i].rect.overlaps(shapes[j].rect)) {
-                  reached.insert(shapes[j].layer);
-                  graph.merge(piece_nodes[i], piece_nodes[j]);
-                }
-              }
-              if (reached.size() != 2) {
-                throw std::runtime_error("cut does not contact both via landings");
-              }
-            }
-            if (!has_cut || metals.size() != 2 || !metals.erase(layer)) {
-              throw std::runtime_error("invalid via stack");
-            }
-            layer = *metals.begin();
-          } else if (point) {
-            previous = *point;
+    const auto connect_via = [&](std::span<const Shape> shapes, const Route_point& at) {
+      // append allocates one graph node per shape, in the decoder's order.
+      const size_t first = graph.size();
+      for (const auto& s : shapes) {
+        append({s.layer, s.rect.translated(at.x, at.y)});
+      }
+      bool has_cut = false;
+      for (size_t i = 0; i < shapes.size(); ++i) {
+        if (tech.layers.contains(shapes[i].layer)) {
+          continue;
+        }
+        has_cut = true;
+        std::set<std::string> reached;
+        for (size_t j = 0; j < shapes.size(); ++j) {
+          if (tech.layers.contains(shapes[j].layer) && shapes[i].rect.overlaps(shapes[j].rect)) {
+            reached.insert(shapes[j].layer);
+            graph.merge(first + i, first + j);
           }
         }
+        if (reached.size() != 2) {
+          throw std::runtime_error("cut does not contact both via landings");
+        }
       }
-    }
+      if (!has_cut) {
+        throw std::runtime_error("invalid via stack");
+      }
+    };
+    visit_route_pieces(tech, fp, net, append, connect_via, false, trial_rules);
     for (const auto& shape : fixed_metal) {
       if (!tech.layers.contains(shape.layer) || shape.rect.empty()) {
         throw std::runtime_error("unsupported fixed conductor shape");
@@ -190,12 +165,10 @@ Route_connectivity check_connectivity(const Technology& tech, const Floorplan& f
     if (!graph.size()) {
       throw std::runtime_error("route has no metal");
     }
-    std::set<size_t> roots;
     for (size_t i = 0; i < graph.size(); ++i) {
-      roots.insert(graph.find(i));
+      out.components += graph.find(i) == i;
     }
-    out.components = roots.size();
-    out.connected  = roots.size() == 1;
+    out.connected = out.components == 1;
     if (!out.connected) {
       out.reason = "disconnected route or endpoint";
     }

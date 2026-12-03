@@ -14,6 +14,11 @@ bool rect_union_covers(const Rect& query, std::span<const Rect> rectangles);
 // Via coordinates are local to the via origin, including DEF ORIGIN/OFFSET and
 // the path orientation; callers translate them to the path's current point.
 std::vector<Shape> via_geometry(const Technology& tech, const Floorplan& fp, const Route_via& via);
+// Visit wires and patches in placed DBU, and each via as a group of oriented local
+// shapes plus its placement point. The spans are valid only during the callback.
+void visit_route_pieces(const Technology&, const Floorplan&, const Net&, const std::function<void(const Shape&)>& metal,
+                        const std::function<void(std::span<const Shape>, const Route_point&)>& via,
+                        bool special = false, const Route_width_rules* trial_rules = nullptr);
 // Trial rules supplement installed rules without modifying the frame. A conflicting
 // definition is rejected, even if the route does not reference it.
 // Stream in the same order as route_geometry without retaining a whole net's

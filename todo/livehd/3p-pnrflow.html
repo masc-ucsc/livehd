@@ -12,9 +12,14 @@
 <h1><strong class="item-id">3p-pnrflow</strong> One place and route flow, one legalization</h1>
 <section id="dec03-checkpoint">
 <h2>December 3 implementation checkpoint</h2>
-<p>The metal-spacing verifier change passed <code>bazel test --config=all -c opt //...</code>.
-All 4,435 tests passed (4,105 executed and 330 cached). The full debug build also passed.</p>
+<p>The connectivity verifier change passed <code>bazel test --config=all -c opt //...</code>.
+All 4,435 tests passed (4,195 executed and 240 cached). The full debug build also passed.</p>
 <ul>
+<li><strong>Done in the connectivity verifier.</strong> Each net&rsquo;s DEF paths are decoded once.
+On the 349 MB partition O repair, verification used 24.73 versus 29.08 CPU seconds and the whole
+command took 47.84 versus 53.23 s elapsed. Reversing run order also saved time. The delivered
+DEF, findings and failed-pin feedback matched in both technologies. See the
+<a href="#dec03-connectivity">paired connectivity measurements</a>.</li>
 <li><strong>Done in the native geometry checker.</strong> On a fixed Sky130HD Ternip repair,
 verification CPU time fell from 3.49 to 2.15 s (38%). On a 349 MB ASAP7 partition O repair it
 went from 29.70 to 28.72 s. The two replays delivered byte-identical DEFs and findings before
@@ -60,6 +65,10 @@ nets around blocked pins before timing extraction and hold repair. On the saved 
 seed-1001 route it closed both opens in 49.6 s and four trials. The independently checked route
 had zero corrected DRC findings and +1.05 ns setup slack. Hold still missed by 365 ps.
 See the <a href="#dec03-pin-windows">paired measurements and OpenROAD reference</a>.</li>
+<li><strong>Sky130HD Ternip seed 1001 diagnostic closure.</strong> The fresh six-open placement
+closed with 13 cell orientations changed and all sites retained. Both checkers passed.
+Setup was +1.209 ns and hold was &minus;0.460 ns. See the
+<a href="#dec03-ternip-diagnostic">full-net closure measurements</a>.</li>
 <li><strong>Done on Sky130HD Minimax.</strong> Both placements on the merged tree beat OpenROAD:
 126.4 and 127.5 MHz versus 123.3 MHz, with +88 and +155 ps extracted hold. Both completed with
 zero opens and zero corrected two-grid findings. RTL through routing took 84.5 and 80.2 s
@@ -661,12 +670,35 @@ The worst setup path starts at the register driving <code>csc2csb_resp_pd[10]</c
 Its launch clock arrives at 3,303 ps, including 759 ps on the last wire from a 23-sink clock
 buffer. The worst hold path starts at <code>accu2sc_credit_size[2]</code> with a 601 ps data
 arrival and 3,135 ps required time. Both setup and hold remain open.</p>
+<p>In a fixed-site partition C clock experiment, four BUFx16f repeaters shared the 23 sinks
+of the worst setup branch. Relative to rerouting the original branch alone, propagated
+OpenRCX/OpenSTA setup improved from &minus;2,367.0 to &minus;2,277.9 ps. The worst output
+changed to <code>sc2mac_wt_b_data4[7]</code>. Hold was &minus;2,533.1 ps in both runs.
+All 441,369 existing components kept their poses, every unselected net kept its wiring,
+and both routes had zero native findings. A second experiment selected eight clock nets
+with wire delays over 200 ps on the worst setup and hold paths and added 29 repeaters.
+Compared with rerouting those same eight nets alone, worst setup improved from &minus;2.367
+to &minus;1.730 ns and worst hold from &minus;2.533 to &minus;1.991 ns. Total negative setup
+slack worsened from &minus;4.886 to &minus;6.494 &micro;s. Both completed with zero native
+findings. All existing poses and all unselected wires matched. The unchanged and modified
+clock nets cost 34.4 and 35.9 CPU seconds of detailed search.</p>
 <p>On partition O, the 250 &micro;m electrical wire-split trial with fanout clusters of eight
 routed 235,358 nets and left six open. The native checker reported only those six opens.
 The independent checker found zero real or ambiguous markers after three grids. Detailed search
 took 3,404 CPU seconds and 3.75 billion expansions. RTL through routing took 7,731 s elapsed
 and 7,583 s CPU. The initial-only quadratic placement above left eight opens; the best measured
 partition O placement still has three.</p>
+<p id="dec03-connectivity">The connectivity checker now consumes each wire and each placed
+via directly from the DEF geometry decoder. Every cut must still overlap landings on both
+sides of its own via. A regression checks two placements of the same via in one path and
+detects the open when the second via is removed. Two before/after partition O replays used
+29.08 / 24.73 and 29.04 / 26.06 s of verifier CPU. Full replay elapsed was 53.23 / 47.84
+and 55.59 / 51.31 s, with process CPU of 53.25 / 47.87 and 55.61 / 51.29 s. On Sky130HD
+Ternip, verifier CPU fell from 2.12 to 1.92 s and from 2.23 to 2.02 s. Full replay elapsed
+was 13.54 / 13.55 and 13.67 / 14.01 s. Both technologies produced byte-identical DEFs,
+findings and routing feedback. An ASAP7 Ternip run from RTL also delivered identical DEFs
+at zero opens and zero native findings. With the full regression running concurrently,
+elapsed was 217.81 / 219.46 s and process CPU was 214.04 / 214.18 s.</p>
 <p id="dec03-geometry-check">The native verifier indexes each metal rectangle in the bins its
 coordinates span. A spacing query grows its search by the largest rule on the layer,
 then rules out distant pairs before looking up macro-pin exemptions or formatting diagnostics.
@@ -720,6 +752,19 @@ blocked-pin reports. In eight attempts on the two fresh placements, the result s
 and three opens, while search grew from 59.4 to 86.6 million and from 310.5 to 509.7 million
 expansions. On the earlier ten-open placement it reached three opens versus six for the
 existing repair. The experiment was kept out of the flow.</p>
+<p id="dec03-ternip-diagnostic">A diagnostic on the fresh Sky130HD Ternip seed 1001 reduced the six original opens
+to three with fixed-placement windows. Mirroring 13 cells at their existing sites in a window
+around previously trapped pins reduced three opens to two. Rerouting around the remaining
+traps left one 129-pin net open. Sixteen diagnostic probes each tested eight sinks of this
+net to identify obstructed terminals (82.7 CPU seconds total). With all 129 pins restored,
+releasing 73 nets within one placement site of the reported terminals closed the route in
+15.0 CPU seconds of detailed search. All 18,943 original nets retained their connections
+and all 21,588 cells retained their sites. The native verifier found zero opens or other
+findings. Standalone OpenROAD reported one and zero raw markers on the two grids, with zero
+real or ambiguous findings. Propagated-clock OpenRCX/OpenSTA measured +1.209 ns setup and
+&minus;0.460 ns hold at 8.43 ns. The worst hold path launches at 770 ps clock insertion
+and captures at 1,907 ps. This diagnostic sequence ran outside synthesis. The production
+repair still leaves three opens on this placement.</p>
 <p id="dec03-pin-windows"><code>synth.route.pin_window_trials</code> bounds a native repair after
 detailed routing and before extraction and hold repair. Each trial releases the failed nets and
 nearby routes. Synthesis replaces the delivered route only when the full DEF verifies with fewer opens,
@@ -774,7 +819,9 @@ global verdict now clears the prior <code>unroutable.json</code> when detailed r
 <p>Detailed routing from the fresh, three-cell-spread placement finished with 290,608 routed nets,
 zero opens, and zero native geometry or placement findings. It expanded 3.18 billion states in
 1,639 routing CPU seconds. The whole command took 1,837 s elapsed, including setup, writing the DEF
-and native verification. Propagated-clock RCX timing gave &minus;15.642 ns worst setup slack,
+and native verification. Independent checks at 540, 620 and 700 DBU produced 1,491, 2,073
+and 1,740 raw markers respectively. The third grid resolved all 30 common candidates, leaving
+zero real or ambiguous findings. Propagated-clock RCX timing gave &minus;15.642 ns worst setup slack,
 &minus;8.830 &micro;s total negative setup slack and &minus;2.778 ns hold. The earlier
 <code>big5</code> placement had a different netlist and used 3,007 routing CPU seconds.</p>
 <p>On partition P, <code>synth.place.pcrs.time_inverted_capture=true</code> uses the primary clock waveform

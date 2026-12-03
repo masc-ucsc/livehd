@@ -43,6 +43,20 @@ struct Fixture {
   }
 };
 }  // namespace
+TEST(RoutingConnectivity, TwoPlacementsOfOneViaInTheSamePath) {
+  Fixture f;
+  auto&   paths = f.net.wires.front().paths;
+  paths.resize(1);
+  auto& steps = paths.front().steps;
+  steps.emplace_back(Route_point{1100, 100, 0});
+  steps.emplace_back(Route_via{"via"});
+  EXPECT_TRUE(check_route_connectivity(f.tech, f.fp, f.net).connected);
+  steps.pop_back();
+  const auto open = check_route_connectivity(f.tech, f.fp, f.net);
+  EXPECT_FALSE(open.connected);
+  EXPECT_EQ(open.components, 2U);
+}
+
 TEST(RoutingConnectivity, FullTraceAndBrokenWireOrVia) {
   Fixture f;
   EXPECT_TRUE(check_route_connectivity(f.tech, f.fp, f.net).connected);
