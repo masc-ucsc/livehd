@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "pass/route/pin_windows.hpp"
+#include "pass/route/window_choices.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -35,12 +36,58 @@ void write_rows_and_tracks(std::ostream& out) {
   }
 }
 
+TEST(PinWindows, JointChoiceDiscardsIncompatibleWiresAndRestoresAccess) {
+  const auto dir = fs::path(std::getenv("TEST_TMPDIR")) / "joint";
+  fs::create_directories(dir);
+  rt::Frame frame;
+  frame.lefs       = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+  frame.input_def  = (dir / "input.def").string();
+  frame.output_def = (dir / "complete.def").string();
+  {
+    std::ofstream out(frame.input_def);
+    write_rows_and_tracks(out);
+    out << "COMPONENTS 4 ;\n- a sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"
+        << "- b sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\n"
+        << "- c sky130_fd_sc_hd__inv_1 + PLACED ( 4600 8160 ) FS ;\n"
+        << "- d sky130_fd_sc_hd__inv_1 + PLACED ( 20240 8160 ) FS ;\nEND COMPONENTS\n"
+        << "NETS 2 ;\n- lower ( a Y ) ( b A ) ;\n- upper ( c Y ) ( d A ) ;\nEND NETS\nEND DESIGN\n";
+  }
+  rt::Settings settings;
+  settings.verify   = true;
+  const auto routed = rt::route_frame(frame, settings);
+  ASSERT_TRUE(routed.findings.empty());
+  ASSERT_EQ(routed.access.size(), 2u);
+  const auto complete = ph::read_def(frame.output_def);
+  auto       base     = complete;
+  base.nets[0].wires.clear();
+  auto wrong          = complete;
+  wrong.nets[0].wires = {complete.nets[1].wires.front()};
+  wrong.nets[0].wires.front().paths.resize(1);
+  rt::Window_choices choices;
+  rt::collect_window_choices(choices, base, wrong, {"lower"}, {});
+  rt::collect_window_choices(choices, base, complete, {"lower"}, routed.access);
+  const std::vector<rt::Blocked_pin> opens{
+      {"lower", "b", "b/A", 20240, 2720}
+  };
+  frame.output_def   = (dir / "candidate.def").string();
+  const auto limited = rt::combine_window_choices(choices, base, frame, settings, opens, 1);
+  EXPECT_EQ(limited.checks, 1);
+  EXPECT_TRUE(limited.changed.empty());
+  const auto closed = rt::combine_window_choices(choices, base, frame, settings, opens, 4);
+  EXPECT_GT(closed.checks, 1);
+  EXPECT_EQ(closed.changed, (std::set<std::string>{"lower"}));
+  EXPECT_TRUE(closed.checked.findings.empty());
+  ASSERT_EQ(closed.checked.access.size(), 1u);
+  EXPECT_EQ(closed.checked.access.front().net, "lower");
+  EXPECT_EQ(ph::read_def(frame.output_def).nets, complete.nets);
+}
+
 class PinWindowTerminalLimit : public ::testing::TestWithParam<int> {};
 
 TEST_P(PinWindowTerminalLimit, AClosedWindowPreservesSitesAndFixedWires) {
   const auto dir = fs::path(std::getenv("TEST_TMPDIR")) / std::to_string(GetParam());
   fs::create_directories(dir);
-  rt::Frame  frame;
+  rt::Frame frame;
   frame.input_def  = (dir / "frame.def").string();
   frame.output_def = (dir / "routed.def").string();
   frame.lefs       = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};

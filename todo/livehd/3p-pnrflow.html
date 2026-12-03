@@ -34,6 +34,64 @@ routing, extracted setup and hold, and a frequency comparison with OpenROAD.
 The end-to-end 10&ndash;50&times; speed target remains open. ASAP7 SHA3, Ternip and
 NVDLA A and M ran 2.25&ndash;2.79&times; faster than OpenROAD on seed 1000.</p>
 <ul>
+<li id="dec03-joint-retry"><strong>Done in fixed-placement joint retry.</strong>
+<code>synth.route.pin_window_joint_checks</code> lets the router combine whole-net wire
+alternatives from verified pin-window trials. Its default is zero. The dynamic program
+first minimizes disconnected nets. For equal connectivity it favors connecting clocks
+and nets with nonpositive pin setup slack and preserving already-routed critical nets.
+It then minimizes the number of edited nets and route paths. A whole-layout check
+supplies incompatible wire choices for the next attempt. Only a verified reduction
+in opens with every previously connected net preserved can replace the current route.
+The check limit and 50,000 candidate transitions per check bound the extra work.</li>
+<li>The regression checks rejection of incompatible metal, preservation of an existing
+neighbor's wire, and transfer of pin-access data for the accepted route. After merging
+upstream, all 4,436 optimized Bazel tests passed in 394.1 s (4,204 executed and 232
+cached). The full debug build passed in 429.3 s. Both used GCC 14.2. On a fully
+routed Sky130HD Ternip seed, joint retry off and on produced byte-identical routed
+DEFs from RTL, with zero opens and zero geometry markers.</li>
+<li><strong>Sky130HD SHA3.</strong> From the same independently checked 122-open layout,
+sequential endpoint retries reached 121 opens. Combining saved candidates covering
+434 nets reached 120. The native solver tried 48,688 candidate transitions across six
+whole-layout checks in 23.9 s, excluding candidate generation and loading. It connected
+<code>net_16377</code> and <code>net_16896</code>, changed nine wire lists, and preserved
+all 24,422 cell poses and 18,259 net terminal lists. Two independent DRC grids returned
+6 and 14 raw markers, with zero confirmed or ambiguous findings. Candidate generation
+still limits the integrated flow: eight ordinary pin-window trials on this layout
+left 122 opens with joint retry both off and on. Both did 914,162,351 routing
+expansions. Elapsed repair time rose from 822.9 to 835.5 s. From RTL, the ordinary
+24-terminal batch used 5,369.2 s versus 2,287.9 s with retries disabled, and both
+finished with 126 opens and four confirmed geometry findings. The next routing task is
+to generate compatible alternatives for the nets each blocked-pin retry displaces.</li>
+<li><strong>Sky130HD SHA3 pin-access experiment.</strong> Starting from the 120-open
+result, mirroring one O211AI cell horizontally at its existing site connected
+<code>io_message_in[35]</code> and kept all prior connections, leaving 119 opens.
+Five wire lists changed and all 18,259 terminal lists were preserved. Two independent
+geometry grids reported 6 and 14 raw markers, with zero confirmed or ambiguous findings.
+The native joint retry currently keeps the cell orientation fixed.</li>
+<li><strong>ASAP7 LiteEth clock-routing experiment.</strong> In a trial binary, the
+detailed router halved the M6/M7 wire cost on clock nets with pin-box half-perimeter
+of at least 100 &micro;m. With a 50 ps hold target and capture-side repair, fresh RTL
+runs on seeds 1000 and 1001 had extracted setup/hold of +96.7/+6.8 and +152.8/+9.9 ps
+at the 1,022 ps reference period. RTL through routing took 667.1 and 611.0 s elapsed.
+At a common 854 ps period, setup/hold were &minus;37.7/&minus;17.7 ps on seed 1000
+and +18.4/+4.1 ps on seed 1001. Sweeping the period with both checks required gave
+1,060.0 and 1,196.7 MHz, respectively, versus OpenROAD's 1,170.5 MHz setup limit.
+The three-grid geometry checks on the fresh seed-1001 layout and the matching
+seed-1000 replay each found zero confirmed and zero ambiguous markers.
+The two-seed frequency target remains open. This experiment tests clock metal costs.
+The joint wire selector above uses pin slack for priority and still needs a routed
+delay model to rank setup and hold alternatives.</li>
+<li><strong>Clock sites on the saved LiteEth seed-1000 layout.</strong> At 854 ps,
+moving the first of two successive trunk buffers alone left &minus;25.0 ps setup and
++3.3 ps hold. Moving only the second left &minus;5.8 ps setup and +6.7 ps hold.
+Moving both and rerouting the same three clock nets gave +1.3 ps setup and +2.0 ps
+hold, zero opens and zero native findings. The sweep passed at 852.831 ps
+(1,172.6 MHz) and failed at 852.082 ps. The two moves preserved all 31,360 net
+terminal lists. The three independent geometry grids reported 86, 157 and 124 raw
+markers, with zero confirmed or ambiguous findings. A search seeded by the two
+largest launch-clock wire delays also found a pair with +1.0 ps setup and +2.0 ps
+hold at 854 ps in 16 site combinations. Selecting and validating clock sites
+inside the normal synthesis flow is still pending.</li>
 <li><strong>Done in post-route hold repair.</strong> With
 <code>synth.route.hold_capture_after_shared=true</code>, once a shared launch-side delay
 is accepted, later rounds address the remaining deficit at each affected endpoint.
@@ -174,8 +232,8 @@ all 293,708 nets with zero native findings in 1,212 CPU seconds. RTL through hol
 7,006 s elapsed and 6,899 s CPU. Changing only the splitting threshold to 180 &micro;m on the
 uncapped clock instead gave &minus;2.69 ns setup and &minus;2.56 ns hold in 7,205 s elapsed.
 Three geometry grids on the 180 &micro;m variant resolved all 45 common candidates with
-zero confirmed or ambiguous findings. On the 100 ps clock variant two grids found no
-confirmed markers and 33 candidates requiring a third grid.</li>
+zero confirmed or ambiguous findings. On the 100 ps clock variant a third grid resolved
+all 33 common candidates with zero confirmed or ambiguous findings.</li>
 <li><strong>Done in synthesis.</strong> After detailed routing, fixed-placement repair can reconnect
 nets around blocked pins before timing extraction and hold repair. On the saved Sky130HD Ternip
 seed-1001 route it closed both opens in 49.6 s and four trials. The independently checked route
@@ -217,6 +275,8 @@ found four persistent met2 violations on the two die-edge port nets, one minimum
 and one spacing finding per net. Rerouting just those two nets cleared all four, with
 zero confirmed or ambiguous findings on two grids. Exactly two wire lists changed,
 all 24,422 cell poses and 18,259 terminal lists matched, and 122 nets remained open.
+The <a href="#dec03-joint-retry">joint retry</a> has since reduced that count to 120
+on the saved layout.
 Sky130HD LiteEth's best measured hold slack is
 &minus;685 ps. The end-to-end
 10&ndash;50&times; speed target remains open.</li>
@@ -1532,6 +1592,12 @@ of its tests, only of the development, which uses HighTide today to show progres
 </ul>
 
 <h3 id="pl-i">I. Design asked by the owner: the route after the clock and the critical cells, with dynamic programming</h3>
+<p><strong>December 3 implementation.</strong> A bounded
+<a href="#dec03-joint-retry">dynamic program for detailed-route retries</a> combines
+wire choices at fixed sites. It has closed two additional Sky130HD SHA3 nets on a saved
+layout. Joint selection of global paths and layers, pin-access patterns and row sites
+remains open. The LiteEth two-buffer experiment above gives the clock-site work a
+specific timing case for testing.</p>
 <p><span class="status">Proposal, not adopted. Asked on 2026-12-01: how the global route changes if it is combined with dynamic
 programming once PCRS and the top X% critical cells are routed, for the gcell step and for the detailed route. Revised the same day
 after the <a href="#pl-nvdla">NVDLA references</a>: two parts, each with its condition.</span> The principle: a decision is taken at

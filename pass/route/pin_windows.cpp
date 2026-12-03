@@ -20,6 +20,7 @@
 #include "inou/lefdef/physical.hpp"
 #include "inou/lefdef/routing_connectivity.hpp"
 #include "pass/route/route_tech.hpp"
+#include "pass/route/window_choices.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -292,7 +293,7 @@ int64_t expansions(const std::string& stats) {
 }  // namespace
 
 void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Technology& tech, int trials, Outcome& result,
-                        int probe_limit, int terminal_limit, int batch_terminals) {
+                        int probe_limit, int terminal_limit, int batch_terminals, int joint_checks) {
   if (trials <= 0 || !base.verify || !frame.floorplan || result.blocked_pins.empty() || !only_opens(result)) {
     return;
   }
@@ -351,6 +352,7 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
   int                                        probes     = 0;
   int64_t                                    probe_work = 0;
   std::set<Signature>                        seen{signature(result.blocked_pins)};
+  Window_choices                             choices;
   Sites                                      history;
   size_t                                     best     = 0;
   int64_t                                    spent    = 0;
@@ -506,6 +508,10 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
         fixed_unchanged    = root.nets[i].name == after.name && root.nets[i].connections == after.connections
                           && (selected.contains(before.name.str()) || before.wires == after.wires);
       }
+      if (joint_checks > 0 && fixed_unchanged
+          && std::ranges::all_of(patch.verify_findings, [](const auto& f) { return f.kind == "no-wires"; })) {
+        collect_window_choices(choices, root, routed, selected, patch.access);
+      }
       w.StartObject();
       bool reopened = false;
       if (mode == Window::batch) {
@@ -604,6 +610,40 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
   }
 
   w.EndArray();
+  if (!choices.empty() && !layouts[best].blocked.empty()) {
+    auto current = best ? ph::read_def(layouts[best].file.string()) : root;
+    if (best) {
+      std::set<std::string> changed;
+      for (size_t i = best; i; i = layouts[i].parent) {
+        changed.insert(layouts[i].changed.begin(), layouts[i].changed.end());
+      }
+      collect_window_choices(choices, current, root, changed, result.access);
+    }
+    Frame joint;
+    joint.output_def = (scratch.path / "joint.def").string();
+    joint.lefs       = frame.lefs;
+    joint.pin_slack  = frame.pin_slack;
+    Settings verify  = base;
+    if (!base.verify_report.empty()) {
+      verify.verify_report = joint.output_def + ".tsv";
+    }
+    auto mixed = combine_window_choices(choices, std::move(current), joint, verify, layouts[best].blocked, joint_checks);
+    w.Key("joint_checks");
+    w.Int(mixed.checks);
+    w.Key("joint_states");
+    w.Uint64(mixed.states);
+    if (!mixed.changed.empty()) {
+      auto& patch = mixed.checked;
+      layouts.push_back({joint.output_def,
+                         best,
+                         std::move(mixed.changed),
+                         std::move(patch.blocked_pins),
+                         std::move(patch.access),
+                         std::move(patch.findings),
+                         std::move(patch.verify_findings)});
+      best = layouts.size() - 1;
+    }
+  }
   w.Key("final_open");
   w.Uint64(layouts[best].blocked.size());
   w.Key("trials");
