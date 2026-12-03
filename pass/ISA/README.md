@@ -45,7 +45,7 @@ ISA spec. The two are compared on speed, proof effort and fidelity.
 | M0 | feasibility probes (Sail on Lean 4.36, proof cost, interpreter speed) | done; all go (`Design consequences` below) |
 | scaffolding | the folders, prefixes, axiom gates, build and test plumbing | done |
 | M1 | Sail's RV32IMC model as executable Lean, with a test oracle | done (`RISCV/Sail_Refined_Simulator/Sail`) |
-| M2 | RV32I proved: `Arch`, `Fast`, the decoder, every RV32I instruction | M2.1 done: `Arch` runs, in lockstep with Sail; `Fast` next |
+| M2 | RV32I proved: `Arch`, `Fast`, the decoder, every RV32I instruction | M2.1 done: `Arch` runs, in lockstep with Sail. M2.2 done: `Fast` (`lift_run`) runs, in lockstep with `Arch`, 35 to 50 MIPS |
 | M3a | the RTL link, generic: one theorem for every design that passes its refinement check | after M2 |
 | M3b | instance A: PicoRV32 at the bus level, through the ISA spec S | after M3a |
 | M3c | instance B: any core with an RVFI commit port, at the commit level | after M3a |
@@ -161,10 +161,12 @@ bash ../../pass/lean/tools/tests/run_tier.sh quick                              
 - **`build-opt.sh`** builds natives. `NO_DEFAULT_ROOTS=1` links a LIFT driver with only its own
   import closure.
 - **The quick tier** (`pass/lean/tools/tests/run_tier.sh quick`) covers LIFT's modules through the
-  build, the axiom and csimp gates, `no_name_gate.sh`, and the Sail model's text and licences.
+  build, the axiom and csimp gates, `no_name_gate.sh`, the Sail model's text and licences, and the
+  simulator `Fast` against `Arch`, step by step (with a mutant of `Fast` that must be caught).
 - **The full tier** builds the Sail model with lake under its axiom gate. It runs the oracle's
   self-test and the oracle on riscv-tests (`RISCV_TESTS`), and regenerates the model byte for byte
-  (`SAIL_ROOT`, `SAIL_RISCV`).
+  (`SAIL_ROOT`, `SAIL_RISCV`). It runs `lift_run` on riscv-tests, and compares its commit log with
+  Spike's and sail_riscv_sim's (`SPIKE`, `SAIL_SIM`).
 
 ## Adding an ISA or a route
 

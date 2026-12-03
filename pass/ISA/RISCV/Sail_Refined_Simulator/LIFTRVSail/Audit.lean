@@ -5,12 +5,14 @@
 Every theorem of the route gets an `#audit_axioms` line here (only `propext`, `Classical.choice`,
 `Quot.sound`). A root of `.build-proj.sh`; nothing imports it.
 
-It also imports `Arch` (`LIFTRVSail/Arch/*.lean`), so `.build-proj.sh` builds it, and gates its
-entry points: the step, the driver step with the clock, the decoder and the reset state rest on no
+It also imports `Arch` (`LIFTRVSail/Arch/*.lean`) and the simulator `Fast` (`LIFTRVSail/Fast/*.lean`),
+so `.build-proj.sh` builds them, and gates their entry points: `Arch`'s step, its driver step with
+the clock, its decoder and its reset state, and `Fast`'s step, run loop and start state rest on no
 axiom outside the three (no `sorry`, no native evaluation).
 -/
 import LIFTRVSail.Profile
 import LIFTRVSail.Arch.Step
+import LIFTRVSail.Fast.Step
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFTRVSail.rv32i_eq
@@ -19,3 +21,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Arch.tick_clock
 #audit_axioms LIFTRVSail.Arch.ext_decode
 #audit_axioms LIFTRVSail.Arch.init
+#audit_axioms LIFTRVSail.Fast.step
+#audit_axioms LIFTRVSail.Fast.runN
+#audit_axioms LIFTRVSail.Fast.loop
+#audit_axioms LIFTRVSail.Fast.init

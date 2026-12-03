@@ -1,0 +1,141 @@
+/- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
+/-
+# LIFT route 1, `Fast`: the state, its view as `Arch`'s state, and the way back
+
+`Fast`'s state holds the same information as `Arch`'s (`Arch.Machine`, plus the driver's count of
+steps since the last clock tick), in machine words:
+
+- `pc`, and the registers in an `Array UInt32` of 33 entries: entries 0..31 are x0..x31, with
+  entry 0 always 0, so a read needs no test for x0; entry 32 keeps `Arch`'s stored `x 0`, which
+  `Arch` never reads (its `readX` gives 0 for x0), so that the conversion back from `Arch` loses
+  nothing;
+- memory in pages (`Fast/Mem.lean`);
+- the fields the fast path changes: `minstret`, `mcycle`, `mtime`, `mip`, Sail's
+  `minstret_increment` (`minc`) and the driver's tick count (`cnt`: one step since the last tick);
+- everything else in `K`, a record the fast path reads but never changes: the other CSRs, the
+  privilege, the HTIF device, and the bounds of the HTIF window (`hlo`, `hhi`, computed from
+  `tohost`).
+
+Sail's `nextPC` is not kept: after every step it equals `pc` (`tick_pc`).
+
+`view` gives `Arch`'s state; `ofArch` goes back. The slow path (`Fast/Step.lean`) is `ofArch` of
+`Arch`'s own step on the `view`.
+-/
+import LIFTRVSail.Fast.Mem
+import LIFTRVSail.Arch.Step
+
+namespace LIFTRVSail.Fast
+
+open LIFTRV
+
+/-- What the fast path never changes. -/
+structure K where
+  mstatus       : UInt64
+  misa          : UInt32
+  mie           : UInt32
+  mtvec         : UInt32
+  mscratch      : UInt32
+  mepc          : UInt32
+  mcause        : UInt32
+  mtval         : UInt32
+  mcountinhibit : UInt32
+  mtimecmp      : UInt64
+  tselect       : UInt32
+  priv          : Priv
+  htif          : Arch.Htif
+  /-- an access `[a, a + 4)` with `a + 4 < hlo` or `a ≥ hhi` is outside the HTIF window -/
+  hlo           : UInt64
+  hhi           : UInt64
+
+/-- The state of `Fast`, as a record (the run loop takes its fields as arguments). -/
+structure M where
+  pc       : UInt32
+  x        : Array UInt32
+  pages    : Pages
+  minstret : UInt64
+  mcycle   : UInt64
+  mtime    : UInt64
+  mip      : UInt32
+  /-- Sail's `minstret_increment` -/
+  minc     : Bool
+  /-- the driver's count of steps since the last tick: true for one -/
+  cnt      : Bool
+  k        : K
+
+/-! ## Registers -/
+
+/-- Register `r` (0..31); entry 0 is always 0. -/
+@[inline] def rget (x : Array UInt32) (r : UInt32) : UInt32 :=
+  let i := r.toUSize
+  if h : i < x.usize then x.uget i (ar_lt h) else 0
+
+/-- Write register `r` (0..31); a write to x0 changes nothing. -/
+@[inline] def rset (x : Array UInt32) (r v : UInt32) : Array UInt32 :=
+  if r == 0 then x else
+  let i := r.toUSize
+  if h : i < x.usize then x.uset i v (ar_lt h) else x
+
+/-- `Arch`'s registers: x1..x31 from entries 1..31, and its stored `x 0` from entry 32. -/
+def viewX (x : Array UInt32) : Fin 32 → BitVec 32 :=
+  fun i => if i.val = 0 then (x[32]?.getD 0).toBitVec else (x[i.val]?.getD 0).toBitVec
+
+/-- The registers from `Arch`'s: entry 0 is 0, entry 32 is `Arch`'s stored `x 0`. -/
+def xOfArch (f : Fin 32 → BitVec 32) : Array UInt32 :=
+  Array.ofFn (n := 33) fun i =>
+    if h : i.val = 32 then ⟨f 0⟩ else if i.val = 0 then 0 else ⟨f ⟨i.val, by omega⟩⟩
+
+/-! ## The HTIF window -/
+
+/-- The bounds `(hlo, hhi)` of the HTIF window: `[tohost, tohost + 8)`, as Sail's
+`within_htif_writable` computes it (`tohost + 8` on 34 bits). Without HTIF, `(0, 0)`: every
+access is outside. -/
+def hBounds : Option (BitVec 34) → UInt64 × UInt64
+  | none => (0, 0)
+  | some b => (b.toNat.toUInt64, (b + 8#34).toNat.toUInt64)
+
+/-- The access `[a, a + 4)` (or a narrower one at `a`) is outside the HTIF window. -/
+@[inline] def hOK (k : K) (a : UInt32) : Bool :=
+  a.toUInt64 + 4 < k.hlo || a.toUInt64 ≥ k.hhi
+
+/-! ## The view as `Arch`'s state -/
+
+/-- The CSRs as `Arch` keeps them. -/
+def viewCsr (m : M) : Csr :=
+  { mstatus := m.k.mstatus.toBitVec, misa := m.k.misa.toBitVec, mie := m.k.mie.toBitVec,
+    mip := m.mip.toBitVec, mtvec := m.k.mtvec.toBitVec, mscratch := m.k.mscratch.toBitVec,
+    mepc := m.k.mepc.toBitVec, mcause := m.k.mcause.toBitVec, mtval := m.k.mtval.toBitVec,
+    mcountinhibit := m.k.mcountinhibit.toBitVec, mcycle := m.mcycle.toBitVec,
+    minstret := m.minstret.toBitVec, mtime := m.mtime.toBitVec, mtimecmp := m.k.mtimecmp.toBitVec,
+    tselect := m.k.tselect.toBitVec }
+
+/-- `Arch`'s state, and the driver's count of steps since the last tick. -/
+def view (m : M) : Arch.Machine × Nat :=
+  ({ pc := m.pc.toBitVec, x := viewX m.x, csr := viewCsr m, priv := m.k.priv,
+     nextPC := m.pc.toBitVec, minstret_increment := m.minc, htif := m.k.htif,
+     mem := viewMem m.pages },
+   if m.cnt then 1 else 0)
+
+/-- `K` from `Arch`'s state. -/
+def kOfArch (a : Arch.Machine) : K :=
+  { mstatus := ⟨a.csr.mstatus⟩, misa := ⟨a.csr.misa⟩, mie := ⟨a.csr.mie⟩, mtvec := ⟨a.csr.mtvec⟩,
+    mscratch := ⟨a.csr.mscratch⟩, mepc := ⟨a.csr.mepc⟩, mcause := ⟨a.csr.mcause⟩,
+    mtval := ⟨a.csr.mtval⟩, mcountinhibit := ⟨a.csr.mcountinhibit⟩, mtimecmp := ⟨a.csr.mtimecmp⟩,
+    tselect := ⟨a.csr.tselect⟩, priv := a.priv, htif := a.htif,
+    hlo := (hBounds a.htif.tohost_base).1, hhi := (hBounds a.htif.tohost_base).2 }
+
+/-- The state from `Arch`'s state, with the given pages (the caller brings the pages up to date:
+`Arch`'s memory is a function and cannot be read back whole). -/
+def ofArch (pages : Pages) (a : Arch.Machine) (n : Nat) : M :=
+  { pc := ⟨a.pc⟩, x := xOfArch a.x, pages := pages, minstret := ⟨a.csr.minstret⟩,
+    mcycle := ⟨a.csr.mcycle⟩, mtime := ⟨a.csr.mtime⟩, mip := ⟨a.csr.mip⟩,
+    minc := a.minstret_increment, cnt := n == 1, k := kOfArch a }
+
+/-! ## The start -/
+
+/-- The start state: `Arch.init entry tohost (viewMem pages)` (the reset of Sail's
+`init_sail` sequence), with x10 = mhartid = 0 and x11 = 4096 (`init_boot_requirements`). -/
+def init (entry : UInt32) (tohost : Option UInt64) (pages : Pages) : M :=
+  let a := Arch.init entry.toBitVec (tohost.map (·.toBitVec)) (viewMem pages)
+  ofArch pages a 0
+
+end LIFTRVSail.Fast

@@ -1,0 +1,71 @@
+# LIFT commit log (`lift_run <elf> log:commits:<file>`)
+
+The commit log has one line per retired instruction, in the syntax of Spike's `--log-commits`, so
+that a log of LIFT, of Spike and of Sail's C emulator can be compared line by line
+(`tests/commit_diff.py`).
+
+## A line
+
+```
+core   0: <priv> 0x<pc> (0x<insn>)[ x<rd> 0x<value>][ c<number>_<name> 0x<value>]...[ mem 0x<addr>[ 0x<value>]]
+```
+
+- `core   0: ` is fixed (one hart).
+- `<priv>` is the privilege the instruction ran in: 3 for Machine, 0 for User.
+- `<pc>` has 8 hex digits. `<insn>` has 8 hex digits, or 4 for a compressed instruction.
+- ` x<rd> 0x<value>`: the register the instruction writes, unless it is x0, with its new value (8
+  digits). The register name is padded to 3 characters (`x5  0x…`, `x11 0x…`), as Spike pads it.
+- ` c<number>_<name> 0x<value>`: a CSR the instruction writes, by its number in decimal and its name:
+  - a CSR instruction that writes its CSR (CSRRW, or CSRRS/CSRRC with a source other than x0 or 0),
+    with the value Sail's `write_CSR` returns, which is the value stored (as Sail's trace prints it;
+    for `tselect` this is the value written, not its complement, which a read gives);
+  - MRET: `c768_mstatus` and `c784_mstatush`, as they read after it.
+- ` mem 0x<addr>`: the address of a load.
+- ` mem 0x<addr> 0x<value>`: the address and value of a store; the value has 2 hex digits per byte
+  stored (2, 4 or 8).
+- Hex digits are lower case.
+
+## What has no line
+
+- A step that takes an interrupt.
+- An instruction that traps (an illegal instruction, ECALL, EBREAK, a misaligned or faulting
+  access). Its trap writes `mepc`, `mcause`, `mtval` and `mstatus`; these writes are not logged, as
+  in Spike.
+- A compressed instruction other than the all-zero one, which `Arch` and `Fast` do not model yet
+  (milestone M4): `lift_run` stops there.
+
+## Example (rv32ui-p-add)
+
+```
+core   0: 3 0x80000000 (0x0500006f)
+core   0: 3 0x80000050 (0x00000093) x1  0x00000000
+core   0: 3 0x800000dc (0x30529073) c773_mtvec 0x800000e4
+core   0: 3 0x80000188 (0x30200073) c768_mstatus 0x00001880 c784_mstatush 0x00000000
+core   0: 3 0x80000040 (0xfc3f2223) mem 0x80001000 0x00000001
+```
+
+## Comparing with Spike and Sail (`tests/commit_diff.py`, `tests/fast_diff_test.sh`)
+
+- **Spike** runs as `spike --isa=rv32imc_zicsr_zifencei_zicntr --priv=m --pmpregions=0 --triggers=0
+  --log-commits <elf>`: Machine mode only, no PMP entries and no debug triggers, as in the
+  configuration (`Sail/intake/configs/rv32imc_lift.json`). Its log is on stderr.
+- **sail_riscv_sim** runs as `sail_riscv_sim --config Sail/intake/configs/rv32imc_lift.json
+  --trace-instr --trace-reg --trace-mem --trace-platform --trace-output <file> <elf>`.
+  `commit_diff.py` turns its trace into commits: each `[n] [M]: <pc> (<insn>)` line starts one;
+  `xN <- v`, `CSR name (0xNNN) <- v`, `mem[W,a] <- v` and `mem[R,a] -> v` give its items; an
+  instruction followed by `trapping from` did not retire and is dropped.
+- The commits are compared one by one: privilege, pc, instruction word, and the set of items.
+
+Known differences with Spike, each counted by `commit_diff.py` and not reported as a failure:
+
+| class | why |
+|---|---|
+| `spike_bootrom` | Spike starts in its boot ROM at 0x1000: 5 instructions, then a jump to the ELF's entry |
+| `spike_htif_tail` | Spike's HTIF answers `tohost` later, so the program repeats its exit loop |
+| `spike_tcontrol` | Spike's MRET writes the debug CSR `tcontrol`, which this configuration does not have (none with `--triggers=0`) |
+| `spike_tselect` | after a write, `tselect` reads back complemented in Sail and LIFT (no such trigger), as written in Spike; `rv32mi-p-breakpoint` then takes another path on Spike, so the comparison ends at that read |
+| `counter` | counter CSRs (cycle, time, instret, and their machine and high-half forms): Spike counts cycles as instructions and runs its own timer, Sail and LIFT tick `mcycle` and `mtime` every second instruction; the values read, and the values computed from them, are not compared |
+| `id_csr` | machine information CSRs: 0 in the configuration, Spike's `marchid` is 5 |
+| `lift_stops_at_C` | LIFT stops at a compressed instruction; the others' logs are compared up to it (also with Sail) |
+
+With Sail's C emulator, no class other than `lift_stops_at_C` applies: the logs are the same.

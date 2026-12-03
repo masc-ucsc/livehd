@@ -11,7 +11,11 @@
 #          built library and fails when one has no #audit_axioms line in a built module, after its
 #          negative control, a fixture whose ungated theorems it must report), no file names a
 #          downstream simulator repository (no_name_gate.sh, after its control), the vendored Sail
-#          model's text and licences (lift_sail_intake: check_intake.sh --text-only), the Lean-only checks
+#          model's text and licences (lift_sail_intake: check_intake.sh --text-only), LIFT's simulator
+#          Fast against its model Arch step by step, with no Sail (lift_fast_lockstep:
+#          fast_lockstep_test.sh: lift_run and fast_lockstep built natively, the harness's control,
+#          the self-tests, 100 random programs, and a mutant with SLT and SLTU swapped that must be
+#          caught), the Lean-only checks
 #          (image_check: program images; engine_examples: every engine
 #          on lgraph-sim's in-Lean examples, each example's run covered, and the ir route's refusal
 #          of the malformed ones; engine_example: formats/engine.md's worked example on every route
@@ -41,7 +45,11 @@
 #          regenerated from Sail RISC-V byte for byte), LIFT's Arch model against the Sail model step
 #          by step (lift_lockstep: lift_lockstep built by lake, the harness's control, the self-tests,
 #          100 random programs and the decoder sweep; lift_lockstep_riscv_tests: riscv-tests, each the
-#          same to its end or up to its first compressed instruction), the
+#          same to its end or up to its first compressed instruction), LIFT's simulator on riscv-tests
+#          (lift_fast_riscv_tests: lift_run gives the table's verdict, steps and minstret, and Fast
+#          and Arch are the same at every step; lift_fast_diff: lift_run's commit log against Spike's
+#          and sail_riscv_sim's on rv32ui, rv32um and rv32mi, each difference in an explained
+#          class), the
 #          exporter's oracles (pass/lean/Exporter/Frontend/scripts/*_oracle.sh: small designs
 #          exported by lhd, every Lean route on their certificates against iverilog on the source,
 #          and the value gates on the real scanner's certificates), all 21 in one test (about 30
@@ -78,8 +86,10 @@
 #   NATROOT      build-opt.sh ROOT for the native cert_trace and per-design simulators of the census
 #                traces, vref_test, legacy_sig and opcorpus_test (default $OUT/natroot)
 #   verilator on PATH for vref_test and legacy_sig (full); without it each is a SKIP
-#   RISCV_TESTS  riscv-tests' build/isa, for lift_sail_riscv_tests and lift_lockstep_riscv_tests (full);
-#                without it each is a SKIP
+#   RISCV_TESTS  riscv-tests' build/isa, for lift_sail_riscv_tests, lift_lockstep_riscv_tests,
+#                lift_fast_riscv_tests and lift_fast_diff (full); without it each is a SKIP
+#   SPIKE, SAIL_SIM  the spike and sail_riscv_sim binaries, for lift_fast_diff (full); without them a
+#                SKIP
 #   SAIL_ROOT, SAIL_RISCV, z3 on PATH  the Sail toolchain (Sail/intake/generate.sh), for
 #                lift_sail_regen (full); without them a SKIP. lift_sail_oracle fetches lean-sail
 #                (network on the first run, or LEAN_SAIL_URL)
@@ -162,6 +172,11 @@ run_test no_name_gate '^PASS no_name_gate: ' bash "$SCRIPT_DIR/no_name_gate.sh" 
 # LIFT route 1's reference, Sail's Lean RV32IMC model (vendored): its text and licences
 SR="$ROOT/pass/ISA/RISCV/Sail_Refined_Simulator"
 run_test lift_sail_intake '^PASS check_intake: ' bash "$SR/Sail/intake/check_intake.sh" "$OUT/lift_sail_intake" --text-only
+# LIFT route 1's simulator Fast against its model Arch, step by step (no Sail): lift_run and
+# fast_lockstep built natively, the control, the self-tests, random programs, the SLT/SLTU mutant
+LIFT_NATROOT="$OUT/natroot_lift"
+run_test lift_fast_lockstep '^PASS fast_lockstep: ' env NATROOT="$LIFT_NATROOT" \
+  bash "$SR/tests/fast_lockstep_test.sh" "$OUT/out_lift_fast"
 for c in native_symbolic fp_symbolic mem_addr_check getmask_fast_check wide_fast_check legacy_fast_check \
          residual_opt_check residual_inc_check stim_tab_check ckpt_check image_check; do
   run_test "$c" '^PASS' lean_check "$c"
@@ -288,6 +303,21 @@ if [[ "$TIER" == full ]]; then
       "$OUT/out_lift_lockstep_rvt"
   else
     record lift_lockstep_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
+  fi
+  # LIFT's simulator (lift_run, Fast) on riscv-tests: the table's verdicts, steps and minstret, and
+  # Fast and Arch the same at every step; then its commit log against Spike's and Sail's
+  if [[ -n "${RISCV_TESTS:-}" && -d "${RISCV_TESTS:-}" ]]; then
+    run_test lift_fast_riscv_tests '^PASS fast_riscv_tests: ' env NATROOT="$LIFT_NATROOT" \
+      bash "$SR/tests/fast_riscv_tests.sh" "$OUT/out_lift_fast_rvt"
+    if [[ -n "${SPIKE:-}" && -x "${SPIKE:-}" && -n "${SAIL_SIM:-}" && -x "${SAIL_SIM:-}" ]]; then
+      run_test lift_fast_diff '^PASS fast_diff_test: ' env NATROOT="$LIFT_NATROOT" \
+        bash "$SR/tests/fast_diff_test.sh" "$OUT/out_lift_fast_diff"
+    else
+      record lift_fast_diff SKIP 0 "SPIKE and SAIL_SIM (spike, sail_riscv_sim) are not set"
+    fi
+  else
+    record lift_fast_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
+    record lift_fast_diff SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
   fi
   if [[ -n "${SAIL_ROOT:-}" && -n "${SAIL_RISCV:-}" ]]; then
     run_test lift_sail_regen '^PASS check_intake: .*byte for byte' env STRICT=1 \
