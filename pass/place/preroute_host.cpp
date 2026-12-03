@@ -11,12 +11,12 @@
 #include <tuple>
 
 #include "attrs.hpp"
+#include "graph_library_singleton.hpp"
 #include "core/hash_util.hpp"
 #include "dreamplace/native/placement.hpp"
 #include "inou/lefdef/route_store.hpp"
 #include "memory_proxy.hpp"
 #include "pass/liberty/liberty_dff.hpp"
-#include "pass/partition/flatten.hpp"
 #include "placement_technology.hpp"
 #include "prects_networks.hpp"
 #include "preroute.hpp"
@@ -426,14 +426,7 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   // before applying endpoint locks, so failed emission cannot alter the input.
   if (candidate.graph == placed.graph) {
     auto library = std::make_shared<hhds::GraphLibrary>();
-    auto graph   = partition::flatten_hierarchy(candidate.graph.get(),
-                                                library.get(),
-                                                candidate.graph->get_name(),
-                                                nullptr,
-                                                false,
-                                                {},
-                                                {},
-                                                true);
+    auto graph   = copy_with_callees(*library, *candidate.graph);
     if (!graph) {
       throw std::runtime_error("cannot clone pre-route handoff graph");
     }

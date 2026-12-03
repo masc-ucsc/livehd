@@ -34,9 +34,10 @@ namespace livehd::placement::gui {
 namespace {
 constexpr std::array<std::string_view, 2> hint_class{"livehd.placement.hints","livehd.placement.chunk_guidance"};
 // These inputs may change the graph, the legal sites, or the initial macro poses.
-constexpr std::array<std::string_view, 6> synthesis_placement_classes{
+constexpr std::array<std::string_view, 7> synthesis_placement_classes{
     "livehd.physical.power_grid",
-    "livehd.synth.tuning", "livehd.physical.row_access", "livehd.placement.hints", "livehd.placement.state","livehd.placement.chunk_guidance"};
+    "livehd.synth.tuning", "livehd.physical.row_access", "livehd.placement.hints", "livehd.placement.state",
+    "livehd.placement.constraints", "livehd.placement.chunk_guidance"};
 
 // Workers may have a different thread allowance and RSS model. Those observations
 // are not placement, but a different partition, pose, or pin location is.
@@ -166,7 +167,18 @@ int Scene::node_index(const std::string& name) const {
     return it->second;
   }
   if (!name.starts_with('#')) {
-    return -1;
+    int match = -1;
+    for (size_t i = 0; !name.empty() && i < nodes.size(); ++i) {
+      const auto& full = nodes[i].name;
+      if (full.size() <= name.size() || !full.ends_with(name) || full[full.size() - name.size() - 1] != '.') {
+        continue;
+      }
+      if (match >= 0) {
+        return -1;
+      }
+      match = int(i);
+    }
+    return match;
   }
   unsigned i;
   const auto* end = name.data() + name.size();
@@ -1011,6 +1023,7 @@ void Session::begin_phase(std::shared_ptr<const Scene> scene, const double* x, c
   design_hash_ = physical_scene_identity(*scene_);
   stage_name_ = scene_->phase;
   pending_moves_.clear();
+  pending_exact_.clear();
   ++scene_version_;
   dirty_pins_.clear();
   dirty_cpins_.clear();
@@ -1049,6 +1062,10 @@ Edits Session::take_edits_locked() {
     }
   }
   pending_moves_.clear();
+  for (const auto& [name, pose] : pending_exact_) {
+    out.exact_positions.push_back({scene_->index.at(name), pose.x, pose.y});
+  }
+  pending_exact_.clear();
   for (auto it = dirty_pins_.begin(); it != dirty_pins_.end();) {
     const auto found = movable_index(*it);
     if (!found) {
@@ -1169,6 +1186,9 @@ void Session::trace_locked(const Command& c) {
   }
   if (c.cmd == "move" || c.cmd == "place_positions" || c.cmd == "unpin" || c.cmd == "pin" || c.cmd == "macro_move") {
     line += c.move_fields_json();
+    if (c.trial_exact) {
+      line += R"(,"trial_exact":true)";
+    }
     if (!c.relationship.empty()) {
       line += R"(,"relationship":)" + c.relationship;
     }
@@ -1484,14 +1504,15 @@ void Session::begin_terminal_repair(Mutation_policy requested) {
   }
   bump_locked();
 }
-void Session::set_repair_trials(unsigned n, const std::vector<std::string>& changed) {
+void Session::set_repair_trials(unsigned n, const std::vector<std::string>& changed, const std::string& resynthesis) {
   if (controller_) {
-    controller_->call("repair_trials", wire::pack(n, changed));
+    controller_->call("repair_trials", wire::pack(n, changed, resynthesis));
     return;
   }
   std::lock_guard lk(m_);
   cfg_.repair_trials = n;
   scoped_resize_changes_ = changed;
+  resynthesis_report_ = resynthesis;
 }
 void Session::set_legalizer(Legalizer legalizer) {
   std::lock_guard lock(m_);
@@ -1625,12 +1646,19 @@ void Session::fork_unlocked(const Command& c, std::unique_lock<std::mutex>& lk) 
   req.scene = scene;
   req.frame = frame;
   const auto center = [&](size_t i) { return std::pair{frame->x[i] + scene->nodes[i].w / 2, frame->y[i] + scene->nodes[i].h / 2}; };
-  const auto takes  = [&](size_t i) { return scene->nodes[i].kind == Kind::cell || scene->nodes[i].kind == Kind::macro || scene->nodes[i].kind == Kind::fixed; };
+  const auto takes = [&](size_t i) {
+    const auto& node = scene->nodes[i];
+    return !node.exclusion && (node.kind == Kind::cell || node.kind == Kind::macro || node.kind == Kind::fixed);
+  };
   if (c.has_box) {
     req.box = {c.box.xl * dbu, c.box.yl * dbu, c.box.xh * dbu, c.box.yh * dbu};
     for (size_t i = 0; i < scene->nodes.size(); ++i) {
       const auto [cx, cy] = center(i);
-      if (takes(i) && scene->nodes[i].kind != Kind::fixed && cx >= req.box.xl && cx < req.box.xh && cy >= req.box.yl && cy < req.box.yh) {
+      const auto& node = scene->nodes[i];
+      const bool macro_inside = node.kind != Kind::fixed
+                             || (frame->x[i] >= req.box.xl && frame->y[i] >= req.box.yl
+                                 && frame->x[i] + node.w <= req.box.xh && frame->y[i] + node.h <= req.box.yh);
+      if (takes(i) && macro_inside && cx >= req.box.xl && cx < req.box.xh && cy >= req.box.yl && cy < req.box.yh) {
         req.cells.push_back(scene->nodes[i].name);
       }
     }
@@ -1638,7 +1666,7 @@ void Session::fork_unlocked(const Command& c, std::unique_lock<std::mutex>& lk) 
     Box hull{1e300, 1e300, -1e300, -1e300};
     for (const auto& name : c.nodes) {
       const auto f = scene->index.find(name);
-      if (f == scene->index.end() || !takes(size_t(f->second)) || scene->nodes[size_t(f->second)].kind == Kind::fixed) {
+      if (f == scene->index.end() || !takes(size_t(f->second))) {
         note_ = "fork: " + name + " is not a placeable cell";
         return;
       }
@@ -1972,12 +2000,16 @@ void Session::apply_locked(const Command& c, Edits&) {
           continue;
         }
         const auto& node = scene_->nodes[size_t(found->second)];
-        if (!node.movable && (c.cmd != "proposal_move" || node.kind != Kind::fixed)) {
+        if (!node.movable && ((!c.trial_exact && c.cmd != "proposal_move") || node.kind != Kind::fixed)) {
           continue;
         }
         if (size_t(found->second) < next->x.size()) {
           next->x[size_t(found->second)] = c.x[i];
           next->y[size_t(found->second)] = c.y[i];
+        }
+        if (c.trial_exact) {
+          pending_exact_[node.name] = {found->second, c.x[i], c.y[i]};
+          continue;
         }
         if (!node.movable) {
           continue;
@@ -2160,8 +2192,8 @@ void Session::drain_locked(Edits& edits, std::unique_lock<std::mutex>& lk) {
     };
     execute();
     completed_sequence_ = c.sequence;
-    std::string result = std::format(R"({{"ok":true,"sequence":{},"status":"{}","frame":{},"reason":"{}")",
-                                     c.sequence, status, frame_ ? frame_->id : 0, esc(reason));
+    std::string result = std::format(R"({{"ok":true,"sequence":{},"status":"{}","frame":{},"baseline":"{}","reason":"{}")",
+                                     c.sequence, status, frame_ ? frame_->id : 0, baseline_identity_locked(), esc(reason));
     if (status == "applied" && (c.cmd == "move" || c.cmd == "place_positions" || c.cmd == "batch")) {
       std::string resolved;
       std::set<std::string> reported;
@@ -2194,12 +2226,22 @@ void Session::drain_locked(Edits& edits, std::unique_lock<std::mutex>& lk) {
       result += R"(,"units":"dbu","resolved":[)" + resolved + "]";
     }
     result += "}";
+    if (!c.trial_id.empty()) {
+      const auto data = std::format(R"({{"branch":"{}","base_revision":"{}","receipt":{}}})",
+                                    esc(c.trial_branch), esc(c.expected_baseline.value_or("")), result);
+      const auto event = c.trial_branch.empty() ? "undo" : "apply";
+      if (auto error = record_trial_event(event, c.trial_id, c.trial_tier, data); !error.empty()) {
+        note_ = std::move(error);
+        bump_locked();
+      }
+    }
     command_result_bytes_ += result.size();
     command_results_.emplace(c.sequence, std::move(result));
     while (command_results_.size() > 1 && (command_results_.size() > 128 || command_result_bytes_ > (2u << 20))) {
       command_result_bytes_ -= command_results_.begin()->second.size();
       command_results_.erase(command_results_.begin());
     }
+    updates_.notify_all();
   }
 }
 
@@ -2512,21 +2554,22 @@ std::map<std::string, std::array<std::int64_t, 3>> Session::placement_override()
   return placement_;
 }
 
-void Session::record_edits(const std::vector<std::pair<std::string, std::pair<double, double>>>& edits) {
+void Session::record_edits(const Named_edits& edits, bool exact) {
   if (controller_) {
-    controller_->call("record_edits", wire::pack(edits));
+    controller_->call("record_edits", wire::pack(edits, exact));
     return;
   }
   std::lock_guard lk(m_);
-  edits_log_.insert(edits_log_.end(), edits.begin(), edits.end());
+  auto& log = exact ? exact_edits_log_ : edits_log_;
+  log.insert(log.end(), edits.begin(), edits.end());
 }
 
-std::vector<std::pair<std::string, std::pair<double, double>>> Session::recorded_edits() const {
+Session::Named_edits Session::recorded_edits(bool exact) const {
   if (controller_) {
-    return wire::read<decltype(recorded_edits())>(controller_->call("recorded_edits"));
+    return wire::read<Named_edits>(controller_->call("recorded_edits", wire::pack(exact)));
   }
   std::lock_guard lk(m_);
-  return edits_log_;
+  return exact ? exact_edits_log_ : edits_log_;
 }
 
 bool Session::edit_left() const {
@@ -2583,7 +2626,7 @@ Session::Edit_result Session::edit_wait(const double* x, const double* y, size_t
   if (replaying()) {
     replay_locked(0, discard, lk);
     out.edits = take_edits_locked();
-    out.again  = !out.edits.moves.empty() || !out.edits.pins.empty();
+    out.again  = !out.edits.moves.empty() || !out.edits.pins.empty() || !out.edits.exact_positions.empty();
     edit_left_ = !out.again;
     return out;
   }
@@ -2614,7 +2657,10 @@ Session::Edit_result Session::edit_wait(const double* x, const double* y, size_t
   state_name_ = "running";
   if (edit_decided_ && !finishing_) {
     out.edits = take_edits_locked();
-    out.again = !out.edits.moves.empty() || !out.edits.pins.empty();
+    out.again = !out.edits.moves.empty() || !out.edits.pins.empty() || !out.edits.exact_positions.empty();
+  } else if (!pending_exact_.empty() && finishing_) {
+    out.edits.exact_positions = take_edits_locked().exact_positions;
+    out.again = true;
   }
   edit_left_ = !out.again;
   note_.clear();
@@ -2650,7 +2696,8 @@ Edits Session::gate(const std::string& stage, const double* x, const double* y, 
   drain_locked(discard, lk);
   replay_locked(0, discard, lk);
   const auto blocked
-      = [&] { return stage == "repair_result" || (!finishing_ && (paused_ || (!switch_on_locked(stage) && !gate_released_))); };
+      = [&] { return stage == "repair_result"
+                    || (!finishing_ && (paused_ || ((stage == "post_cts" || !switch_on_locked(stage)) && !gate_released_))); };
   gate_name_         = stage;
   legalize_available_ = bool(legalizer_);
   publish_locked(x, y, n, st, "running");
@@ -2862,11 +2909,15 @@ std::uint64_t Session::wait_version(std::uint64_t since, int timeout_ms) const {
   return version_;
 }
 
-std::string Session::design_json(int cp, int tl) const {
+std::string Session::design_json(int cp, int tl, bool plan_only) const {
   std::lock_guard lk(m_);
   std::string     out;
   const auto      sc = tl >= 0 ? (size_t(tl) < timeline_.size() ? timeline_[size_t(tl)].scene : nullptr)
                        : cp >= 0 ? (size_t(cp) < checkpoints_.size() ? checkpoints_[size_t(cp)].scene : nullptr) : scene_;
+  if (plan_only) {
+    return R"({"chunk_plan":)" + (!sc || sc->chunk_plan.empty() ? std::string("null") : sc->chunk_plan) + R"(,"chunk_results":)"
+           + (!sc || sc->chunk_results.empty() ? std::string("null") : sc->chunk_results) + "}";
+  }
   if (!sc) {
     return R"({"scene":0,"n":0})";
   }
@@ -2922,7 +2973,7 @@ std::string Session::design_json(int cp, int tl) const {
     }
     out += "]";
   }
-  out += R"(],"chunk_plan":)" + (s.chunk_plan.empty() ? std::string("null") : s.chunk_plan) + R"(,"chunk_results":)" + (s.chunk_results.empty()?std::string("null"):s.chunk_results) + R"(,"exclusions":[)";
+  out += R"(],"has_chunk_plan":)" + std::string(s.chunk_plan.empty() ? "false" : "true") + R"(,"exclusions":[)";
   for (size_t i = 0; i < s.exclusions.size(); ++i) {
     const auto& b  = s.exclusions[i];
     out           += std::format("{}[{},{},{},{}]", i ? "," : "", b.xl, b.yl, b.xh, b.yh);
@@ -2950,12 +3001,15 @@ std::string Session::design_json(int cp, int tl) const {
   return out;
 }
 
-std::string Session::node_json(int index) const {
+std::string Session::node_json(int index, int cp, int tl) const {
   std::lock_guard lk(m_);
-  if (!scene_ || index < 0 || size_t(index) >= scene_->nodes.size()) {
+  const auto      sc = tl >= 0   ? (size_t(tl) < timeline_.size() ? timeline_[size_t(tl)].scene : nullptr)
+                       : cp >= 0 ? (size_t(cp) < checkpoints_.size() ? checkpoints_[size_t(cp)].scene : nullptr)
+                                 : scene_;
+  if (!sc || index < 0 || size_t(index) >= sc->nodes.size()) {
     return "{}";
   }
-  const auto& n = scene_->nodes[size_t(index)];
+  const auto& n = sc->nodes[size_t(index)];
   return std::format(R"({{"i":{},"name":"{}","kind":{},"movable":{},"w":{},"h":{},"pinned":{}}})",
                      index,
                      esc(n.name),
@@ -3179,7 +3233,7 @@ std::unique_ptr<Session> Session::read_result_snapshot(std::string_view bytes, s
   return doc;
 }
 
-Edits Session::prepare_frozen(const std::string& id, const std::string& patch, const std::string& score) {
+Edits Session::prepare_frozen(const std::string& id, const std::string& patch, const std::string& score, bool fixed_translation) {
   cfg_.target            = id;
   cfg_.batch_worker      = true;
   cfg_.timing_call_limit = 1;
@@ -3204,18 +3258,23 @@ Edits Session::prepare_frozen(const std::string& id, const std::string& patch, c
     if (auto why = parse_command(buffer.GetString(), c); !why.empty()) {
       throw std::runtime_error(why);
     }
-    if (auto why = resolve_move_locked(c); !why.empty()) {
+    if (auto why = resolve_move_locked(c, nullptr, false, fixed_translation); !why.empty()) {
       throw std::runtime_error(why);
     }
     if (c.cmd != "move" && c.cmd != "unpin" && c.cmd != "pin") {
       throw std::runtime_error("unsupported snapshot command");
     }
+    bool moves_fixed = false;
     for (const auto& name : c.nodes) {
-      const auto it = scene_->index.find(name);
-      if (it == scene_->index.end() || !scene_->nodes[it->second].movable
-          || (c.cmd == "pin" && geometry_conflicts_.contains(name))) {
+      const auto& node = scene_->nodes.at(scene_->index.at(name));
+      const bool proposed = fixed_translation && c.cmd == "move" && c.orientations.empty() && node.kind == Kind::fixed && !node.exclusion;
+      if ((!node.movable && !proposed) || (c.cmd == "pin" && geometry_conflicts_.contains(name))) {
         throw std::runtime_error("invalid snapshot node: " + name);
       }
+      moves_fixed |= proposed;
+    }
+    if (moves_fixed) {
+      c.cmd = "proposal_move";
     }
     apply_locked(c, edits);
   };
@@ -3233,7 +3292,7 @@ Edits Session::prepare_frozen(const std::string& id, const std::string& patch, c
 std::string Session::run_frozen_timing(const std::string& id, const std::string& patch, const std::string& score,
                                        const Map_provider& maps, const Timing_provider& timing, const std::string& relax,
                                        const Legalizer& legalize) {
-  prepare_frozen(id, patch, score);
+  prepare_frozen(id, patch, score, true);
   std::unique_lock lock(m_);
   if (!relax.empty()) {
     Command command;
@@ -3266,11 +3325,19 @@ std::string Session::finish_native_gp(const std::vector<double>& x, const std::v
   return finish_frozen(lock, maps, timing);
 }
 std::string Session::finish_frozen(std::unique_lock<std::mutex>& lock, const Map_provider& maps, const Timing_provider& timing) {
-  regions_wanted_ = regions_dirty_ = true;
-  all_maps_wanted_                 = true;
-  wanted_map_                      = cfg_.score_estimator;
-  map_dirty_                       = true;
-  service_map(lock, &maps, true);
+  if (maps) {
+    regions_wanted_ = regions_dirty_ = true;
+    all_maps_wanted_                 = true;
+    wanted_map_                      = cfg_.score_estimator;
+    map_dirty_                       = true;
+    service_map(lock, &maps, true);
+  } else {
+    map_.reset();
+    map_frame_ = 0;
+    regions_.reset();
+    regions_frame_ = 0;
+    measured_maps_.clear();
+  }
   full_timing_wanted_ = timing_wanted_ = true;
   service_timing(lock, &timing, false);
   if (!has_timing_ || !frame_ || evaluated_frame_ != frame_->id) {
@@ -3344,8 +3411,31 @@ std::string measurement_summary(const Summary_metrics& m, const Score_components
                          half,
                          validity(it != losses.end(), metric == "overflow_bin_share" || metric == "routing_overflow"));
   }
+  const auto metric = [&](const std::optional<double>& current,
+                          const std::optional<double>& previous,
+                          std::string_view             unit,
+                          std::string_view             model,
+                          uint64_t                     measured_frame,
+                          bool                         estimate) {
+    return std::format(R"({{"value":{},"previous":{},"unit":"{}","estimator":"{}","scope":"{}","frame":{},"validity":"{}"}})",
+                       value(current),
+                       value(previous),
+                       unit,
+                       model,
+                       esc(m.scope),
+                       measured_frame,
+                       finite(previous) ? "stale" : validity(finite(current), estimate));
+  };
+  const auto records = std::format(R"({{"wns":{},"tns":{},"hpwl":{},"routing_over_capacity_share":{},"cell_area":{},"core_area":{}}})",
+                                   metric(m.wns, m.previous_wns, "ps", m.timing_model, m.timing_frame, m.timing_estimate),
+                                   metric(m.tns, m.previous_tns, "ps", m.timing_model, m.timing_frame, m.timing_estimate),
+                                   metric(m.hpwl, {}, "um", "pin_hpwl", m.frame, false),
+                                   metric(m.over_share, {}, "ratio", estimator, m.routing_frame, true),
+                                   metric(m.cell_area, {}, "um2", "component_bodies", m.frame, false),
+                                   metric(m.core_area, {}, "um2", "core_bounds", m.frame, false));
   return std::format(
-      R"({{"geometry_status":"{}","timing":{{"wns_ps":{},"tns_ps":{},"hold_wns_ps":{},"electrical_violations":{},"repair_advice":{},"model":"{}","frame":{},"endpoints":{}}},"routing":{{"estimator":"{}","overflow_bin_share":{},"overflow":{},"peak":{},"frame":{}}},"quality":{{"score":{},"status":"{}","estimator":"{}","components":[{}]}},"validity":{{"wns_ps":"{}","tns_ps":"{}","hold_wns_ps":"{}","electrical_violations":"{}","overflow_bin_share":"{}","overflow":"{}","peak":"{}","score":"{}"}}}})",
+      R"({{"metrics":{},"geometry_status":"{}","timing":{{"wns_ps":{},"tns_ps":{},"hold_wns_ps":{},"electrical_violations":{},"repair_advice":{},"model":"{}","frame":{},"endpoints":{}}},"routing":{{"estimator":"{}","overflow_bin_share":{},"overflow":{},"peak":{},"frame":{}}},"quality":{{"score":{},"status":"{}","estimator":"{}","components":[{}]}},"validity":{{"wns_ps":"{}","tns_ps":"{}","hold_wns_ps":"{}","electrical_violations":"{}","overflow_bin_share":"{}","overflow":"{}","peak":"{}","score":"{}"}}}})",
+      records,
       m.geometry,
       value(m.wns),
       value(m.tns),
@@ -3382,6 +3472,10 @@ std::string Session::summary_locked() const {
   }
   const auto      frame = frame_ ? frame_->id : 0;
   Summary_metrics m;
+  m.frame = frame;
+  if (cfg_.target.starts_with("fork_")) {
+    m.scope = "region";
+  }
   m.geometry        = !frame ? "unavailable" : geometry_conflicts_.empty() ? "clear" : "illegal";
   m.timing_estimate = timing_est_;
   m.timing_model    = timing_est_ ? "ranking" : "placement_rc";
@@ -3398,6 +3492,10 @@ std::string Session::summary_locked() const {
       m.endpoints = endpoint_report_;
     }
   }
+  if (has_timing_ && evaluated_frame_ && evaluated_frame_ != frame) {
+    m.previous_wns = wns_ps_;
+    m.previous_tns = tns_ps_;
+  }
   if (const auto map = measured_maps_.find(cfg_.score_estimator);
       frame && measured_maps_frame_ == frame && map != measured_maps_.end() && !map->second.v.empty()) {
     const auto& grid = map->second;
@@ -3408,6 +3506,16 @@ std::string Session::summary_locked() const {
   }
   if (frame && stats_.hpwl_um >= 0) {
     m.hpwl = stats_.hpwl_um;
+  }
+  if (frame && scene_ && scene_->dbu_per_um > 0) {
+    const double scale = scene_->dbu_per_um * scene_->dbu_per_um;
+    if (scene_->phase != "fp" && scene_->cell_area > 0) {
+      m.cell_area = scene_->cell_area / scale;
+    }
+    const auto& bounds = scene_->die;
+    if (bounds.xh > bounds.xl && bounds.yh > bounds.yl) {
+      m.core_area = (bounds.xh - bounds.xl) * (bounds.yh - bounds.yl) / scale;
+    }
   }
   return measurement_summary(m, cfg_.score, cfg_.score_estimator);
 }
@@ -3492,6 +3600,9 @@ std::string Session::state_json() const {
     out += std::format(R"({}"{}")", i ? "," : "", esc(scoped_resize_changes_[i]));
   }
   out += "]";
+  if (!resynthesis_report_.empty()) {
+    out += ",\"resynthesis_report\":" + resynthesis_report_;
+  }
   out += std::format(R"(,"baseline_identity":"{}","input_identity":"{}","source_identity":"{}")",
                      baseline_identity_locked(),
                      cfg_.input_identity,
@@ -3976,6 +4087,13 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
     if (!strings("nodes", c.nodes) || c.nodes.empty()) {
       return "move needs nodes[]";
     }
+    if (d.HasMember("strict_pose")) {
+      if (!d["strict_pose"].IsBool()) {
+        return "strict_pose must be boolean";
+      }
+      c.strict_pose = d["strict_pose"].GetBool();
+    }
+    c.trial_exact = d.HasMember("trial_exact") && d["trial_exact"] == true && c.cmd == "place_positions";
     if (d.HasMember("orientation")) {
       if (c.cmd != "move" && c.cmd != "macro_move") {
         return "orientation requires a movable macro";
@@ -4154,13 +4272,15 @@ std::string Session::parse_command(const std::string& json, Command& c) const {
 
 // Bind browser indices to stable names before a command can cross a queue or phase boundary.
 std::string Session::bind_nodes_locked(Command& c) const {
+  std::set<std::string_view> seen;
   for (auto& name : c.nodes) {
-    if (name.starts_with('#')) {
-      const auto i = scene_ ? scene_->node_index(name) : -1;
-      if (i < 0) {
-        return "unknown node " + name;
-      }
-      name = scene_->nodes[i].name;
+    const auto i = scene_ ? scene_->node_index(name) : -1;
+    if (i < 0) {
+      return "unknown or ambiguous node " + name;
+    }
+    name = scene_->nodes[i].name;
+    if (!seen.insert(name).second) {
+      return "duplicate instance " + name;
     }
   }
   if (c.reference.starts_with('#')) {
@@ -4180,7 +4300,7 @@ std::string Session::bind_nodes_locked(Command& c) const {
 
 // Resolve a relationship once against one immutable frame. The trace carries
 // the resolved DBU coordinates so batch replay does not depend on GUI polling.
-std::string Session::resolve_move_locked(Command& c, const Frame* basis, bool captured_orientation) const {
+std::string Session::resolve_move_locked(Command& c, const Frame* basis, bool captured_orientation, bool fixed_translation) const {
   if (c.cmd == "batch") {
     if (!frame_ || !scene_) {
       return "no placement available";
@@ -4240,11 +4360,16 @@ std::string Session::resolve_move_locked(Command& c, const Frame* basis, bool ca
       return "unknown node " + c.nodes[k];
     }
     const size_t i = it->second;
-    if (c.cmd == "move" && !scene_->nodes[i].movable && scene_->nodes[i].kind == Kind::fixed && state_name_ != "done") {
+    const auto& object = scene_->nodes[i];
+    const bool proposed = fixed_translation && c.cmd == "move" && c.orientations.empty() && object.kind == Kind::fixed && !object.exclusion;
+    if (c.cmd == "macro_move" && (object.kind != Kind::fixed || object.exclusion || !object.master.starts_with("__livehd_memory_"))) {
+      return "macro_move restart only supports placed memory proxies: " + object.name;
+    }
+    if (c.cmd == "move" && !proposed && !object.movable && object.kind == Kind::fixed && state_name_ != "done") {
       // The solver cannot move a placed macro: `move` used to skip it and still answer "applied" with its old pose.
       return c.nodes[k] + " is a placed macro at this gate and move cannot move it: use macro_move (it re-runs the flow to the latest gate with the macro there)";
     }
-    if ((c.relative || !c.align.empty()) && !scene_->nodes[i].movable && state_name_ != "done") {
+    if ((c.relative || !c.align.empty()) && !proposed && !object.movable && state_name_ != "done") {
       return "a relative or aligned move needs a movable node and " + c.nodes[k]
              + " is fixed at this gate (a placed macro): give it absolute x and y, or move it at the fp or macro gate";
     }
@@ -4308,6 +4433,24 @@ std::string Session::resolve_move_locked(Command& c, const Frame* basis, bool ca
     if (!std::isfinite(c.x[k]) || !std::isfinite(c.y[k]) || std::abs(c.x[k]) > INT32_MAX || std::abs(c.y[k]) > INT32_MAX) {
       return "move exceeds the design coordinate range";
     }
+    if (c.strict_pose) {
+      const auto& die = scene_->die;
+      const auto in_bounds = [&] {
+        return c.x[k] >= die.xl && c.y[k] >= die.yl && c.x[k] + object.w <= die.xh && c.y[k] + object.h <= die.yh;
+      };
+      if (!in_bounds() || std::round(c.x[k]) != c.x[k] || std::round(c.y[k]) != c.y[k]) {
+        return "pose must use integer DBU body coordinates inside the core: " + object.name;
+      }
+      if ((object.kind == Kind::macro || object.kind == Kind::fixed) && !object.exclusion) {
+        const auto& orient = c.orientations.empty() ? object.orient : c.orientations[k];
+        const auto pose = track_nearest(*scene_, i, orient, c.x[k], c.y[k]);
+        c.x[k] = pose[0];
+        c.y[k] = pose[1];
+        if (!in_bounds()) {
+          return "nearest track-aligned pose leaves the core: " + object.name;
+        }
+      }
+    }
   }
   c.relative = false;
   c.in_chunk = false;
@@ -4344,8 +4487,16 @@ std::string Session::submit(const std::string& json, uint64_t* sequence) {
   if (auto err = parse_command(json, c); !err.empty()) {
     return err;
   }
+  if (c.trial_exact) {
+    return "exact poses require a measured trial";
+  }
   {
     std::lock_guard lk(m_);
+    if (gate_name_ == "post_cts" && (c.cmd == "move" || c.cmd == "batch" || c.cmd == "pin" || c.cmd == "unpin"
+        || c.cmd == "legalize" || c.cmd == "relax" || c.cmd == "centroid" || c.cmd == "centroid_release"
+        || c.cmd == "intent_apply" || c.cmd == "macro_move")) {
+      return "post_cts geometry edits require an isolated trial";
+    }
     if (c.cmd == "repair_scope" && (!cfg_.scoped_repair_worker || !frame_ || (state_name_ != "gate" && state_name_ != "paused"))) {
       return "scoped repair requires its private evaluator at the submitted gate";
     }

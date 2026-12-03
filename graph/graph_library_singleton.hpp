@@ -1,6 +1,7 @@
 //  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -60,5 +61,7 @@ public:
 // reader of the saved library. False when `src` has no module `name` or a
 // copy fails.
 [[nodiscard]] bool copy_with_callees(hhds::GraphLibrary& dst, hhds::GraphLibrary& src, std::string_view name);
+// Return the copied body in a separate library for a private edit or trial.
+[[nodiscard]] std::shared_ptr<hhds::Graph> copy_with_callees(hhds::GraphLibrary& dst, const hhds::Graph& src);
 
 }  // namespace livehd

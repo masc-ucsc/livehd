@@ -43,7 +43,8 @@ void field(A& a, Node& v) {
          v.external_name,
          v.signal_pins,
          v.allowed_orientations,
-         v.group);
+         v.group,
+         v.source_file);
 }
 template <class A>
 void field(A& a, Macro_tracks& v) {
@@ -99,7 +100,8 @@ void physical_scene_fields(A& a, Scene& v) {
 template <class A>
 void field(A& a, Scene& v) {
   physical_scene_fields(a, v);
-  fields(a, v.chunk_plan, v.chunk_results, v.track_lattices, v.floorplan_nets, v.clock_nets, v.clock_schedule, v.clock_report);
+  fields(a, v.chunk_plan, v.chunk_results, v.chunk_members, v.track_lattices, v.floorplan_nets, v.clock_nets, v.clock_schedule, v.clock_arrival_targets,
+         v.clock_report, v.fanin_offsets, v.fanin_nodes);
   if constexpr (std::is_same_v<A, Decoder>) {
     v.build_index();
   }
@@ -142,7 +144,7 @@ void field(A& a, Repair_scope& v) {
 }
 template <class A>
 void field(A& a, Edits& v) {
-  fields(a, v.moves, v.pins, v.releases, v.centroids, v.release_centroids, v.repair);
+  fields(a, v.moves, v.pins, v.exact_positions, v.releases, v.centroids, v.release_centroids, v.repair);
 }
 template <class A>
 void field(A& a, Legalize_request& v) {
@@ -214,7 +216,10 @@ void field(A& a, Config& v) {
          v.history_mb,
          v.timing_budget,
          v.trace_path,
+         v.experiment_path,
          v.token,
+         v.interactive,
+         v.feedback_dir,
          v.start_paused,
          v.shot_dir,
          v.video_dir,

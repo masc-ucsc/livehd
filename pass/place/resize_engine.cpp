@@ -22,8 +22,8 @@
 #include "attrs.hpp"
 #include "debug_env.hpp"
 #include "growth_budget.hpp"
+#include "graph_library_singleton.hpp"
 #include "node_util.hpp"
-#include "pass/partition/flatten.hpp"
 #include "placement_technology.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -2265,7 +2265,7 @@ void detail::publish_engine_qor(Result& placed, const std::string& prior_qor, st
 Resize_trial run_resize_trial(const Result& state, const Options& options, const std::vector<Resize_edit>& edits,
                               const Evaluate& evaluate, const std::string& output_dir, const std::string& floorplan) {
   hhds::GraphLibrary draft;
-  auto graph = partition::flatten_hierarchy(state.graph.get(), &draft, state.graph->get_name(), nullptr, false, {}, {}, true);
+  auto graph = copy_with_callees(draft, *state.graph);
   if (!graph) {
     throw std::runtime_error("cannot clone the placed netlist for resize");
   }
@@ -2600,8 +2600,7 @@ Floorplan_resize resize_floorplan_engine(Result& state, const Options& options, 
     result.proposed        += resized;
     result.repair_proposed += buffers;
     auto library            = std::make_shared<hhds::GraphLibrary>();
-    auto graph
-        = partition::flatten_hierarchy(state.graph.get(), library.get(), state.graph->get_name(), nullptr, false, {}, {}, true);
+    auto graph             = copy_with_callees(*library, *state.graph);
     if (!graph) {
       throw std::runtime_error("cannot clone the floorplan netlist for resize");
     }

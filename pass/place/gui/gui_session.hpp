@@ -31,7 +31,7 @@
 
 namespace livehd::placement::gui {
 
-std::string default_agent_socket();
+std::string default_agent_socket(const std::string& workdir = {});
 
 enum class Kind : std::uint8_t { cell = 0, macro = 1, fixed = 2, blockage = 3, io = 4 };
 
@@ -54,6 +54,7 @@ struct Node {
   std::vector<std::string> allowed_orientations;
   std::string              group;          // logical placement block of a macro
   std::string              external_name;  // exact component spelling in the imported DEF
+  std::string              source_file;    // declaration provenance, when preserved by synthesis
 };
 struct Box {
   double xl = 0, yl = 0, xh = 0, yh = 0;
@@ -100,12 +101,14 @@ struct Scene {
   // schedule the tree was built with (sink pin -> absolute drive step): the base an agent's clock edits extend.
   std::vector<Clock_net>     clock_nets;
   std::map<std::string, int> clock_schedule;
+  std::map<std::string, std::pair<std::optional<double>, double>> clock_arrival_targets;
   std::string                clock_report;  // path of the handoff the estimates were read from; empty: topology only
   // Macro master -> its track lattice per orientation. A master that is absent has no track constraint. Serialized
   // with the scene (the flow and the session may be different processes), so it is data, not a callback.
   std::map<std::string, std::vector<Macro_tracks>> track_lattices;
   std::string                                  design;
   std::string                                  chunk_plan, chunk_results;  // fp_plan record, DBU boundaries and scoped targets
+  std::map<std::string, std::vector<int>>        chunk_members;  // accepted home IDs to bound physical instances
   std::map<std::vector<int>, unsigned>          floorplan_nets;
   std::string                                  phase;  // "fp", "macro", "final", ...
   Box                                          die;    // the placement area (the core: the rows' hull), DBU
@@ -118,6 +121,8 @@ struct Scene {
   static constexpr double                      kMacroFillLimit = 0.70;  // the largest share of a core the macro footprints may take (first-fit packing)
   double                                       dbu_per_um = 1;
   std::vector<Node>                            nodes;  // solver node order
+  // Compressed fanin by instance index. Clock, reset and undirected nets are excluded.
+  std::vector<int>                             fanin_offsets, fanin_nodes;
   std::vector<Box>                             regions;
   std::vector<Box> exclusions;  // physical routing and placement exclusions, before occupancy subtraction
   double           dead_pitch = 1, dead_narrow_x = 0, dead_narrow_y = 0, dead_min_area = 0, dead_pocket_fraction = .25;
@@ -166,11 +171,11 @@ struct Repair_scope {
 };
 struct Edits {
   std::optional<Repair_scope> repair;
-  std::vector<Edit_pin>      moves, pins;
+  std::vector<Edit_pin>      moves, pins, exact_positions;
   std::vector<int>           releases;
   std::vector<Edit_centroid> centroids;  // targets to apply (all that are still held when a release happens)
   bool                       release_centroids = false;
-  bool empty() const { return !repair && moves.empty() && pins.empty() && releases.empty() && centroids.empty() && !release_centroids; }
+  bool empty() const { return !repair && moves.empty() && pins.empty() && exact_positions.empty() && releases.empty() && centroids.empty() && !release_centroids; }
 };
 struct Frame {
   std::uint64_t      id = 0;
@@ -254,6 +259,9 @@ struct Restart_request {
   int                                listen_port = 0;
   std::string                        token;
   bool                               recipe_variant = false;
+  bool                               clock_variant = false;
+  std::string                        expected_placement;  // variant must start from these exact physical poses
+  bool                               replay_reference = false;
   std::string                        trace_source;  // session-private trace when a drag is still in progress
   std::optional<std::string>         captured_trace; // private foreground segment at submission
   std::map<std::string, std::string> set;            // flag overrides, full names (synth.place.iterations -> 60)
@@ -287,8 +295,11 @@ using Score_components = std::map<std::string, std::pair<double, double>>;  // l
 struct Summary_metrics {
   std::string           geometry, timing_model, endpoints = "null", advice = "null";
   bool                  timing_estimate = false;
-  uint64_t              timing_frame = 0, routing_frame = 0;
+  uint64_t              timing_frame = 0, routing_frame = 0, frame = 0;
+  std::string           scope = "design";
+  std::optional<double> previous_wns, previous_tns;
   std::optional<double> wns, tns, hold, over_share, overflow, peak, hpwl;
+  std::optional<double> cell_area, core_area;
   std::optional<int>    electrical;
 };
 std::string measurement_summary(const Summary_metrics&, const Score_components&, const std::string& estimator);
@@ -328,12 +339,15 @@ struct Config {
   int           explore_timeout = 600, explore_open = 12, explore_jobs = 2, explore_queue = 8;
   int         port         = 0;  // 0: any free port
   bool        open_browser = true;
+  bool          interactive  = false;
+  std::string   feedback_dir;
   int         poll         = 10;  // GP iterations between polls
   int         min_iters    = 20;  // extra iterations when run follows a finished GP
   int         history_every = 50;   // GP iterations between timeline snapshots (gates and checkpoints always record)
   int         history_mb    = 256;  // memory for the timeline's per-poll snapshots (16-bit positions); older ones are thinned
   int         timing_budget = 10;  // percent of wall time the page may spend on timing refreshes (0: only on request)
   std::string trace_path;         // JSONL action trace, empty: none
+  std::string experiment_path;    // durable trial evidence for a named main workdir
   std::string token;              // random when empty
   bool        start_paused = true;
   std::string shot_dir;     // where the `screenshot` command writes (file names are reduced to their basename)
@@ -382,7 +396,7 @@ public:
   std::string                     result_snapshot() const;
   std::string                     capture_baseline() const;
   static std::unique_ptr<Session> read_result_snapshot(std::string_view, std::string routed_summary = {});
-  Edits prepare_frozen(const std::string& id,const std::string& patch,const std::string& score);
+  Edits prepare_frozen(const std::string& id, const std::string& patch, const std::string& score, bool fixed_translation = false);
   std::string finish_native_gp(const std::vector<double>& x,const std::vector<double>& y,const Stats&,const Map_provider&,const Timing_provider&);
   std::string finish_frozen(std::unique_lock<std::mutex>&,const Map_provider&,const Timing_provider&);
   std::string run_frozen_timing(const std::string& id, const std::string& patch, const std::string& score, const Map_provider&,
@@ -405,7 +419,7 @@ public:
   using Fork_builder = std::function<Fork_files(const Fork_request&)>;
   void               solver_timing_call(bool full);
   std::string        evaluation_work_json() const;
-  void               set_repair_trials(unsigned, const std::vector<std::string>& changed = {});
+  void               set_repair_trials(unsigned, const std::vector<std::string>& changed = {}, const std::string& resynthesis = {});
   void               begin_terminal_repair(Mutation_policy);
   void               set_legalizer(Legalizer);
   void               set_orientation_provider(Orientation_provider);
@@ -451,8 +465,9 @@ public:
   // requested orientation as an Ann_place::Orientation value (0 = N; macro_move accepts N, S, FN and FS).
   std::map<std::string, std::array<double, 4>> macro_moves() const;
   // What the user changed in edit mode (name, drop position), in order; later final passes re-apply it.
-  void record_edits(const std::vector<std::pair<std::string, std::pair<double, double>>>&);
-  std::vector<std::pair<std::string, std::pair<double, double>>> recorded_edits() const;
+  using Named_edits = std::vector<std::pair<std::string, std::pair<double, double>>>;
+  void record_edits(const Named_edits&, bool exact = false);
+  Named_edits recorded_edits(bool exact = false) const;
   bool edit_left() const;
   // A short message for the page (e.g. an edit the legalizer could not honor); empty clears it.
   void set_note(const std::string&);
@@ -480,7 +495,7 @@ public:
   // ---- server thread ---------------------------------------------------------------------
   // JSON documents / binary for the endpoints.
   // cp >= 0: the scene/frame recorded at that checkpoint (read-only review).
-  std::string design_json(int cp = -1, int tl = -1) const;
+  std::string   design_json(int cp = -1, int tl = -1, bool plan_only = false) const;
   // The timeline: one snapshot per published frame (per GP poll, gate, ...) so the page can scrub back and forth.
   // JSON {"v":version,"phases":[...],"e":[[iteration, checkpoint index or -1, scene id, phase index], ...]}.
   std::string timeline_json() const;
@@ -496,7 +511,7 @@ public:
   std::string   submit(const std::string& json, uint64_t* sequence = nullptr);
   std::string   submit_reply(const std::string& json, bool* accepted = nullptr);
   std::string   read_document(const std::string& route) const;
-  std::string node_json(int index) const;
+  std::string   node_json(int index, int cp = -1, int tl = -1) const;
   // Agent query: one node by name, or the nodes inside a box (DBU) with their positions in the current frame.
   std::string query_json(const std::string& name, const Box* box, int limit) const;
   // PNG of the current frame (server-side rasterizer), `layers` as in parse_layers.
@@ -511,6 +526,7 @@ private:
     std::optional<std::string>         expected_baseline, expected_target;
     std::optional<bool>                no_resynthesis, no_sizing, no_buffer_edits;
     bool                               relative = false, halo_edges = false, scoped = false, bound_only = false, full_reference = false;
+    bool                               strict_pose = false, trial_exact = false;
     int                                iterations = 0;
     std::vector<std::string>           scope_nodes;
     std::vector<std::string>           orientations;
@@ -520,6 +536,7 @@ private:
     bool                               in_chunk = false;
     std::string                        chunk;
     std::string                cmd;
+    std::string                trial_id, trial_tier, trial_branch;
     std::vector<std::string>   nodes;
     std::vector<double>        x, y;
     std::string                name, file, layers;
@@ -546,7 +563,7 @@ private:
   std::string                                  snapshot_reason_locked() const;
   bool                                         queue_full_locked() const;
   std::string                                  bind_nodes_locked(Command&) const;
-  std::string                                  resolve_move_locked(Command&, const Frame* basis = nullptr, bool captured_orientation = false) const;
+  std::string                                  resolve_move_locked(Command&, const Frame* basis = nullptr, bool captured_orientation = false, bool fixed_translation = false) const;
   static std::string                           parse_expectation(const rapidjson::Value&, Command&);
   std::string                                  check_expectation_locked(const Command&) const;
   std::string    parse_command(const std::string& json, Command&) const;
@@ -586,8 +603,31 @@ private:
   bool           switch_on_locked(const std::string& stage) const;
   void           bump_locked();
 
+  std::weak_ptr<const Scene>                 chunk_query_scene_;
+  std::shared_ptr<const rapidjson::Document> chunk_query_plan_;
+  bool                                       chunk_query_preview_  = false;
+  uint64_t                                   chunk_query_sequence_ = 0;
   std::shared_ptr<Controller_link> controller_;
   bool discard_exploration(const std::string& id);
+  struct Trial_group {
+    std::string baseline, target, hypothesis;
+    uint64_t frame = 0;
+    double checkpoint_hpwl = -1;
+    bool replay_reference = false;
+    std::vector<std::string> selection;
+    uint64_t applied = 0, undone = 0;
+    Command inverse;
+    // A screening and an evaluation can share one experiment without sharing solver results.
+    std::map<std::string, std::map<std::string, std::string>> stages;
+  };
+  uint64_t next_trial_ = 1;
+  std::map<std::string, Trial_group> trial_groups_;
+  std::mutex trial_completion_mutex_;
+  std::set<std::pair<std::string, std::string>> completed_trial_stages_;
+  std::string trial_call(const rapidjson::Value& request, std::string_view command);
+  std::string record_trial_event(std::string_view event, const std::string& trial, const std::string& tier,
+                                 std::string_view payload) const;
+  std::string archived_trials(const std::string& trial, const std::string& tier, bool events) const;
   struct Geometry_result {
     std::shared_ptr<Session> document;
     std::string              summary;
@@ -597,6 +637,7 @@ private:
   };
   std::map<std::string, Geometry_result> geometry_results_;
   struct Background {
+    Box window;
     std::string                           id, label, client, tier, baseline, state = "queued", reason;
     uint64_t                              frame = 0;
     size_t                                baseline_nodes = 0;
@@ -613,9 +654,12 @@ private:
     std::shared_ptr<Session>              validation_document;
     double                                placement_seconds = 0;
     std::string                           placement_time_source;
-    bool                                  waiting_for_memory = false;
+    bool                                  waiting_for_memory = false, completion_seen = false;
+    bool                                  waiting_for_admission = false;
+    bool                                  measure_maps = true;
     std::shared_ptr<Replay_worker>        worker;
     std::chrono::steady_clock::time_point submitted, admitted, finished;
+    mutable std::string                   terminal_row;  // guarded by the session lock
     std::string                           status() const;
   };
   std::map<std::string, Background>        background_;
@@ -634,6 +678,7 @@ private:
   std::deque<std::pair<std::string, std::string>> closed_workers_;  // ID, detailed row in close order
   std::set<std::string> closing_workers_;
   std::map<std::string, std::string>       closed_summaries_;
+  std::map<std::string, std::pair<std::string, std::string>> exploration_notes_;
   size_t                                   closed_bytes_ = 0, history_evicted_ = 0;
   uint64_t                                 next_worker_ = 1, design_hash_ = 0;
   std::string                              placement_identity_locked() const;
@@ -753,7 +798,7 @@ private:
   std::string                     intent_report_   = "{}", intent_status_;
   uint64_t                        intent_revision_ = 0, intent_report_frame_ = 0, intent_report_sequence_ = 0;
   void                            intent_unlocked(const Command&, std::unique_lock<std::mutex>&);
-  std::map<std::string, Edit_pin> pending_moves_;
+  std::map<std::string, Edit_pin> pending_moves_, pending_exact_;
   std::vector<Edit_pin>           legalized_moves_;
   double                          hold_wns_ps_           = std::numeric_limits<double>::quiet_NaN();
   int                             electrical_violations_ = -1;
@@ -775,6 +820,7 @@ private:
     std::size_t cells = 0, inputs = 0, outputs = 0;
   };
   std::vector<std::string>         scoped_resize_changes_;
+  std::string                      resynthesis_report_;
   std::optional<Repair_scope>      pending_repair_;
   std::vector<Forked>            forks_;
   std::string                                                    scratch_root_locked();
@@ -783,7 +829,7 @@ private:
   uint64_t                                                       next_region_   = 1;
   bool                           failed_ = false;
   std::map<std::string, std::array<std::int64_t, 3>> placement_;
-  std::vector<std::pair<std::string, std::pair<double, double>>> edits_log_;
+  Named_edits edits_log_, exact_edits_log_;
   int                            gp_extend_ = 0;
   std::string                    stage_name_, gate_name_, state_name_ = "starting";
   int                            iteration_ = 0;

@@ -3,6 +3,7 @@
 
 #include <memory>
 #include <string>
+#include <thread>
 
 #include "gui_session.hpp"
 #include "job_manager.hpp"
@@ -30,6 +31,7 @@ public:
 private:
   const Config& config_;
   int           socket_ = -1, pid_ = -1;
+  std::jthread  watchdog_;
 };
 
 // Private entry point of the same executable, before engine initialization.

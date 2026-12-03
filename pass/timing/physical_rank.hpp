@@ -151,6 +151,7 @@ private:
   void     prepare(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc,
                    const std::set<std::string>& cuts);
   void     bind(const std::shared_ptr<hhds::Graph>& graph);
+  uint64_t binding_epoch(const hhds::Graph& graph) const;
   void     build_engine(const std::set<std::string>& cuts, const physical::Parasitics& rc);
   bool     mapping_valid(const physical::Parasitics& rc) const;
   void     remap(const physical::Parasitics& rc);

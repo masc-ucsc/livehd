@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdio>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -134,8 +135,9 @@ struct Controller {
     } else if (op == "repair_trials") {
       unsigned trials;
       std::vector<std::string> changed;
-      unpack(data, trials, changed);
-      s.set_repair_trials(trials, changed);
+      std::string resynthesis;
+      unpack(data, trials, changed, resynthesis);
+      s.set_repair_trials(trials, changed, resynthesis);
     } else if (op == "selected_names") {
       return pack(s.selected_names());
     } else if (op == "get_intent") {
@@ -164,9 +166,12 @@ struct Controller {
     } else if (op == "set_placement") {
       s.set_placement(read<decltype(s.placement_override())>(data));
     } else if (op == "recorded_edits") {
-      return pack(s.recorded_edits());
+      return pack(s.recorded_edits(read<bool>(data)));
     } else if (op == "record_edits") {
-      s.record_edits(read<decltype(s.recorded_edits())>(data));
+      Session::Named_edits edits;
+      bool exact = false;
+      unpack(data, edits, exact);
+      s.record_edits(edits, exact);
     } else if (op == "edit_left") {
       return pack(s.edit_left());
     } else if (op == "submit") {
@@ -232,6 +237,16 @@ Controller_link::Controller_link(const Config& cfg) : config_(cfg) {
   socket_ = pair[0];
   try {
     unpack(call("start", pack(cfg)), url, token, port);
+    watchdog_ = std::jthread([fd = socket_](std::stop_token stop) {
+      pollfd channel{fd, 0, 0};
+      while (!stop.stop_requested()) {
+        if (::poll(&channel, 1, 200) > 0 && (channel.revents & (POLLHUP | POLLERR)) && !stop.stop_requested()) {
+          constexpr char message[] = "LiveHD placement stopped because the GUI controller exited.\n";
+          (void)::write(STDERR_FILENO, message, sizeof(message) - 1);
+          ::_exit(1);
+        }
+      }
+    });
   } catch (...) {
     ::close(socket_);
     while (::waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {
@@ -240,6 +255,8 @@ Controller_link::Controller_link(const Config& cfg) : config_(cfg) {
   }
 }
 Controller_link::~Controller_link() {
+  watchdog_.request_stop();
+  watchdog_.join();
   ::close(socket_);
   while (::waitpid(pid_, nullptr, 0) < 0 && errno == EINTR) {
   }
@@ -316,7 +333,11 @@ int serve_controller(int fd, int admission_fd, Job_manager::Probe probe) {
       if (probe) {
         Job_manager::global().exchange_probe(std::move(probe));
       }
-      clean_exploration_roots(std::filesystem::path(cfg.agent_socket).parent_path());
+      const auto parent = std::filesystem::path(cfg.agent_socket).parent_path();
+      clean_exploration_roots(parent);
+      if (parent != "/tmp") {
+        clean_exploration_roots("/tmp");
+      }
     }
     Controller controller{fd};
     cfg.restart = [&](const Restart_request& r) {

@@ -386,6 +386,10 @@ def verify_wns(work, trial, branch, engine, timing_setup=None, keep=False):
         values[name], logs[name] = slack, result["log"]
     improves = values["candidate"] > max(values["checkpoint"], values["control"])
     retained = bool(keep and improves)
+    message = (
+        f"Independent placement-RC WNS {values['candidate']:.3f} ps, "
+        f"control {values['control']:.3f} ps, checkpoint {values['checkpoint']:.3f} ps"
+    )
     if retained:
         publish_trial(
             work,
@@ -396,12 +400,10 @@ def verify_wns(work, trial, branch, engine, timing_setup=None, keep=False):
             record["epoch"],
             record["engine"],
             frames["candidate"],
+            finding=message,
         )
-    message = (
-        f"Independent placement-RC WNS {values['candidate']:.3f} ps, "
-        f"control {values['control']:.3f} ps, checkpoint {values['checkpoint']:.3f} ps"
-    )
-    journal.decide(trial, branch, "kept" if retained else "finding", message)
+    else:
+        journal.decide(trial, branch, "finding", message)
     return {
         "trial": trial,
         "branch": branch,

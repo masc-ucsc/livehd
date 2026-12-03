@@ -284,9 +284,10 @@ std::string physical_descriptor(const Options& opts, const livehd::placement::Op
   w.StartArray();
   w.Uint64(kPhysicalSrcSalt);
   w.String(top.c_str());
-  const std::array<std::string_view, 6> metadata_classes{"livehd.physical.power_grid",
+  const std::array<std::string_view, 7> metadata_classes{"livehd.physical.power_grid",
                                                          "livehd.placement.hints",
                                                          "livehd.placement.state",
+                                                         "livehd.placement.constraints",
                                                          "livehd.placement.chunk_guidance",
                                                          "livehd.placement.chunk_plan",
                                                          placement_timing_weights_class};
@@ -2758,7 +2759,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     if (!pure_replay) {  // a local agent (an assistant, a script) talks to the page's session through this Unix socket
       gc.controller_executable = opts.invocation_argv.at(0);
-      gc.agent_socket          = opts.gui_worker_socket.empty() ? livehd::placement::gui::default_agent_socket() : opts.gui_worker_socket;
+      if (opts.gui_worker_socket.empty() && !opts.workdir.empty()) {
+        std::filesystem::create_directories(std::filesystem::path(opts.workdir) / "synth/place");
+      }
+      gc.agent_socket
+          = opts.gui_worker_socket.empty() ? livehd::placement::gui::default_agent_socket(opts.workdir) : opts.gui_worker_socket;
       gc.target                = opts.gui_worker_id.empty() ? "main" : opts.gui_worker_id;
       gc.batch_worker = opts.gui_worker_tier.starts_with("T");
       gc.timing_call_limit = opts.gui_timing_call_limit;
@@ -2924,6 +2929,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     gc.port         = opts.gui_port;
     gc.open_browser = !opts.gui_no_open;
+    gc.interactive  = opts.gui_interactive;
+    if (gc.target == "main" && !opts.workdir.empty()) {
+      gc.feedback_dir = opts.workdir + "/synth/place/feedback";
+      if (!pure_replay) {
+        gc.experiment_path = opts.workdir + "/synth/place/experiments.jsonl";
+      }
+    }
     gc.poll         = std::max(1, std::min(20, std::atoi(synth_set(opts, "place.gui.poll", "10").c_str())));
     gc.min_iters    = std::max(1, std::atoi(synth_set(opts, "place.gui.min_iters", "20").c_str()));
     gc.start_paused = truthy(synth_set(opts, "place.gui.pause", "false"));  // default: run untouched, the page just watches
@@ -2938,6 +2950,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // (a child process with its own page, port and token, free to run with other flags) and hand back its page.
     if (!opts.workdir.empty() && opts.gui_worker_id.empty()) {
       gc.region_args = {gc.controller_executable, "synth"};
+      if (opts.gui_interactive) {
+        gc.region_args.emplace_back("--gui-interactive");
+      }
       for (const auto& [key, value] : opts.sets) {
         const auto                         bare = key.starts_with("synth.") ? key.substr(6) : key;
         static const std::set<std::string> region_owned{"input_mapped_def",
@@ -3101,8 +3116,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         std::fprintf(stderr, "lhd synth --gui agent socket (local, mode 0600): %s   (tools/lhd_gui.py --workdir W help)\n", gui_session->agent_socket().c_str());
         if (!opts.workdir.empty()) {  // where an agent finds it
           std::filesystem::create_directories(std::filesystem::path(opts.workdir) / "synth/place");
-          std::ofstream(std::filesystem::path(opts.workdir) / "synth/place/gui_agent.json")
-              << std::format(R"({{"socket":"{}","pid":{}}})", gui_session->agent_socket(), int(::getpid())) << "\n";
+          rapidjson::StringBuffer buffer;
+          rapidjson::Writer<rapidjson::StringBuffer> pointer(buffer);
+          pointer.StartObject();
+          pointer.Key("socket");
+          pointer.String(gui_session->agent_socket().c_str());
+          pointer.Key("pid");
+          pointer.Int(int(::getpid()));
+          pointer.EndObject();
+          const auto path = std::filesystem::path(opts.workdir) / "synth/place/gui_agent.json";
+          if (const auto ec = livehd::file_utils::write_file_atomic(path, buffer.GetString()); ec) {
+            throw Lhd_error{"io", "cannot publish GUI agent socket: " + ec.message(), path.string()};
+          }
         }
       }
       if (gc.open_browser) {
@@ -3115,20 +3140,34 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     std::shared_ptr<livehd::placement::gui::Session> session;
     int                                              uncaught;
     std::string&                                     video_out;
+    std::string                                      workdir;
     ~Gui_finish() {
       if (session && std::uncaught_exceptions() == uncaught) {
         session->wait_finish();
         // Nothing is left to serve: stop the server so that the answer to `finish` is written to its end before
         // the process exits (a handler thread cut off at exit leaves the page with half an answer).
         session->stop_serving();
+        if (!workdir.empty()) {
+          const auto path = std::filesystem::path(workdir) / "synth/place/gui_agent.json";
+          if (const auto record = livehd::file_utils::read_file(path); record) {
+            rapidjson::Document pointer;
+            pointer.Parse(record->c_str());
+            if (pointer.IsObject() && pointer.HasMember("socket") && pointer["socket"] == session->agent_socket().c_str()) {
+              std::error_code ignored;
+              std::filesystem::remove(path, ignored);
+            }
+          }
+        }
         if (session->replaying() && !video_out.empty() && session->video_frames() > 0
             && !livehd::placement::gui::make_video(session->config().video_dir, video_out)) {
           std::fprintf(stderr, "synth.place.gui.video: ffmpeg not found; the frames are in %s\n", session->config().video_dir.c_str());
         }
       }
     }
-  } gui_finish{gui_session, std::uncaught_exceptions(), gui_video_out};
+  } gui_finish{gui_session, std::uncaught_exceptions(), gui_video_out, opts.workdir};
   place_options.capture_exploration_end = opts.gui_worker_tier == "T2-end";
+  place_options.gui_post_cts = opts.gui_worker_tier.empty() && truthy(synth_set(opts, "place.gui.post_cts", "false"));
+  place_options.resynth_capture = synth_set(opts, "place.resynth.capture", "");
   if (opts.gui_worker_tier == "T3") {
     place_options.repair_trials = std::make_shared<livehd::placement::Options::Repair_trials>(
         livehd::placement::Options::Repair_trials{opts.gui_repair_limit, 0, false});
@@ -5496,7 +5535,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         res.recipe_steps.emplace_back(std::format("{}.buffers={}", stage, tree.buffers.size()));
       };
-      if (!macro_plan_only && (terminal_resize || run_timing_place || terminal_resynth)) {
+      if (!macro_plan_only && (terminal_resize || run_timing_place || terminal_resynth || experimental_repair)) {
         // Every round/trial below re-runs placement (and resynth a fresh ABC frame
         // per cone): keep their output off the protocol stdout, as for pass.place.
         phase_step = "pass.place.optimize";
@@ -5564,7 +5603,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           if (experimental_repair) {
             const auto& mode = opts.gui_repair_mode;
-            if (!terminal_resize && !terminal_resynth) {
+            if (!terminal_resize && !terminal_resynth && mode != "control") {
               throw std::runtime_error("invalid terminal repair policy");
             }
             place_options.repair_trials->started = true;
@@ -6244,8 +6283,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           throw Lhd_error{"unsupported", "no current final placement document for exploration", ""};
         }
         if (experimental_repair) {
-          gui_session->set_repair_trials(place_options.repair_trials->used);
+          gui_session->set_repair_trials(place_options.repair_trials->used, {}, resynthesized.report);
         }
+        placed.publish_exploration(placed, place_options);
+      } else if (place_options.gui_post_cts && place_options.has_physical_clock_tree() && placed.publish_exploration) {
         placed.publish_exploration(placed, place_options);
       }
       net.graphs = {placed.graph};

@@ -53,15 +53,16 @@ struct Design {
 };
 
 // The RC snapshot of the nets the placer sees; `wire` scales the wire of the inverter's input net.
-std::shared_ptr<const ph::Parasitics> rc(double cap_ff, double res_ohm) {
+std::shared_ptr<const ph::Parasitics> rc(double cap_ff, double res_ohm, std::string_view prefix = {}) {
   auto p = std::make_shared<ph::Parasitics>();
+  const auto name = [&](std::string_view pin) { return std::format("{}{}", prefix, pin); };
   ph::Rc_net n1;
-  n1.driver = "ua:Q";
-  n1.nodes  = {{"ua:Q", 0}, {"inv:A", cap_ff}};
+  n1.driver = name("ua:Q");
+  n1.nodes  = {{name("ua:Q"), 0}, {name("inv:A"), cap_ff}};
   n1.edges  = {{0, 1, res_ohm}};
   ph::Rc_net n2;
-  n2.driver = "inv:Y";
-  n2.nodes  = {{"inv:Y", 0}, {"ub:D", 0}};
+  n2.driver = name("inv:Y");
+  n2.nodes  = {{name("inv:Y"), 0}, {name("ub:D"), 0}};
   n2.edges  = {{0, 1, 0}};
   p->nets   = {n1, n2};
   return p;
@@ -105,6 +106,42 @@ TEST(PhysicalRank, WireDelayLowersTheSlackOfTheEndpointItFeeds) {
   EXPECT_TRUE(std::is_sorted(labels.begin(), labels.end()));
   EXPECT_EQ(wire.ranking->layout->net_offsets.size(), 3u);
   EXPECT_EQ(wire.ranking->layout->net_pins.size(), 4u);
+}
+
+TEST(PhysicalRank, HierarchicalWireLabelsAndChildEdits) {
+  Design     design;
+  const auto wrapper = design.library.create_io("wrapper");
+  wrapper->add_input("clk", 1);
+  wrapper->add_input("d", 2);
+  wrapper->add_output("q", 3);
+  const auto graph = wrapper->create_graph();
+  auto       stage = gu::create_typed_node(*graph, Ntype_op::Sub);
+  stage.set_subnode(design.graph->get_io());
+  stage.set_name("stage");
+  graph->get_input_pin("clk").connect_sink(stage.create_sink_pin("clk"));
+  graph->get_input_pin("d").connect_sink(stage.create_sink_pin("d"));
+  stage.create_driver_pin("q").connect_sink(graph->get_output_pin("q"));
+
+  fast::Physical_ranker ranker(options());
+  const auto wire = rc(5, 2000, "stage.");
+  const auto before = ranker.rank(graph, wire, {});
+  ASSERT_TRUE(before.ranking);
+  const auto* pin = before.ranking->find("stage.ub:D");
+  ASSERT_TRUE(pin && std::isfinite(pin->slack));
+  EXPECT_EQ(ranker.statistics().unresolved_labels, 0u);
+  const auto again = ranker.rank(graph, wire, {});
+  EXPECT_DOUBLE_EQ(again.ranking->find("stage.ub:D")->slack, pin->slack);
+  EXPECT_EQ(ranker.statistics().binds, 1u);
+
+  for (auto node : design.graph->body().nodes()) {
+    if (node.get_name() == "ub") {
+      gu::drop_drivers(node.get_sink_pin("D"));
+    }
+  }
+  const auto after = ranker.rank(graph, wire, {});
+  EXPECT_EQ(ranker.statistics().binds, 2u);
+  ASSERT_TRUE(after.ranking->find("stage.ub:D"));
+  EXPECT_FALSE(std::isfinite(after.ranking->find("stage.ub:D")->slack));
 }
 
 TEST(PhysicalRank, StructuralChangeRebindsAndCutsRemoveTheStart) {

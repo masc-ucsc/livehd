@@ -93,10 +93,12 @@ struct Ictx {
   bool                                                         preroute_excluded = false;
   std::shared_ptr<const livehd::partition::Flat_instance_path> instance;
 
-  absl::flat_hash_map<hhds::Node_class, hhds::Node_class> node_map;   // src node -> flat node (cloned nodes only)
-  absl::flat_hash_map<hhds::Node_class, Ictx*>            child_ctx;  // src design-Sub node -> child context
-  absl::flat_hash_map<hhds::Pin_class, hhds::Pin_class>   pin_cache;  // src driver pin -> flat driver pin
-  absl::flat_hash_set<hhds::Pin_class>                    resolving;  // cycle guard for resolve_driver
+  // The context owns the source identity and all clones live in the same graph.
+  // Store graph-local indices so each entry need not carry graph and hierarchy handles.
+  absl::flat_hash_map<hhds::Class_index, hhds::Class_index> node_map;   // src node -> flat node (cloned nodes only)
+  absl::flat_hash_map<hhds::Class_index, hhds::Class_index> pin_cache;  // src driver pin -> flat driver pin
+  absl::flat_hash_map<hhds::Node_class, Ictx*>              child_ctx;  // src design-Sub node -> child context
+  absl::flat_hash_set<hhds::Pin_class>                      resolving;  // cycle guard for resolve_driver
 
   // Parent-side driver of each connected input port of `inst`, built ONCE on
   // the first hop-up (empty and unused for the top context).
@@ -116,20 +118,6 @@ struct Ictx {
   absl::flat_hash_map<std::string, Port_shape> in_name2shape;
   absl::flat_hash_map<std::string, Port_shape> out_name2shape;
 };
-
-// The physical scope of an instance flattened with physical_names. A named
-// instance keeps its name. An anonymous one (a pass.partition region wrapper)
-// still needs a unique scope -- region-local cell names collide across separately
-// mapped regions -- but it is not source hierarchy: spell it as a reserved
-// transparent component (`__flat___sub_<nid>`), so logical_hier_name drops it and
-// a flattened netlist's register, memory and domino-cell names stay exactly the
-// source state names that pass.lec pairs by name.
-std::string physical_instance_prefix(const hhds::Node_class& n) {
-  if (gu::has_name(n)) {
-    return gu::default_instance_name(n) + ".";
-  }
-  return std::string{gu::transparent_instance_prefix} + gu::default_instance_name(n) + ".";
-}
 
 class Flattener {
 public:
@@ -385,7 +373,7 @@ void Flattener::create_nodes(Ictx* ctx) {
     if (failed_) {
       return;
     }
-    if (n.is_invalid() || gu::is_builtin_node(n) || ctx->node_map.contains(n)) {
+    if (n.is_invalid() || gu::is_builtin_node(n) || ctx->node_map.contains(n.get_class_index())) {
       continue;
     }
     auto op = gu::type_op_of(n);
@@ -428,7 +416,7 @@ void Flattener::create_nodes(Ictx* ctx) {
         failed_ = true;
         return;
       }
-      const auto prefix = physical_names_ ? physical_instance_prefix(n) : gu::logical_instance_prefix(n);
+      const auto prefix = physical_names_ ? gu::physical_instance_prefix(n) : gu::logical_instance_prefix(n);
       auto*      child  = make_ctx(n.get_subnode_graph().get(), ctx, n, ctx->prefix + prefix);
       ctx->child_ctx[n] = child;
       create_nodes(child);
@@ -478,7 +466,7 @@ void Flattener::create_nodes(Ictx* ctx) {
         return;
       }
     }
-    ctx->node_map[n] = neo;
+    ctx->node_map[n.get_class_index()] = neo.get_class_index();
     if (origin_ != nullptr) {
       origin_->emplace(neo,
                        livehd::partition::Flat_origin{.def_gid = ctx->src->get_gid(), .src_node = n, .instance = ctx->instance});
@@ -496,8 +484,9 @@ void Flattener::create_nodes(Ictx* ctx) {
 // port) — the caller leaves the sink unconnected, exactly like the original.
 hhds::Pin_class Flattener::resolve_driver(Ictx* ctx, const hhds::Pin_class& d) {
   admit("flatten-resolve_driver");
-  if (auto it = ctx->pin_cache.find(d); it != ctx->pin_cache.end()) {
-    return it->second;
+  const auto key = d.get_class_index();
+  if (auto it = ctx->pin_cache.find(key); it != ctx->pin_cache.end()) {
+    return flat_->get_pin(it->second);
   }
   if (!ctx->resolving.insert(d).second) {
     livehd::diag::err("pass.partition", "flatten-cycle", "unsupported")
@@ -552,8 +541,8 @@ hhds::Pin_class Flattener::resolve_driver(Ictx* ctx, const hhds::Pin_class& d) {
         res = resolve_output_of(cctx, oit->second);
       }
     }
-  } else if (auto it = ctx->node_map.find(dn); it != ctx->node_map.end()) {
-    res = it->second.create_driver_pin(d.get_port_id());
+  } else if (auto it = ctx->node_map.find(dn.get_class_index()); it != ctx->node_map.end()) {
+    res = flat_->get_node(it->second).create_driver_pin(d.get_port_id());
     carry_driver_attrs(ctx, d, res);
   }
   // else: unexpected builtin driver — stay invalid (mirrors Partitioner's skip).
@@ -565,7 +554,7 @@ hhds::Pin_class Flattener::resolve_driver(Ictx* ctx, const hhds::Pin_class& d) {
     }
     gu::carry_signal_roles(d, res);
     gu::carry_preroute_exclusion(d, res);
-    ctx->pin_cache[d] = res;
+    ctx->pin_cache[key] = res.get_class_index();
   }
   return res;
 }
@@ -603,11 +592,11 @@ void Flattener::wire_edges(Ictx* ctx) {
     if (failed_) {
       return;
     }
-    auto it = ctx->node_map.find(n);
+    auto it = ctx->node_map.find(n.get_class_index());
     if (it == ctx->node_map.end()) {
       continue;  // design Subs, consts, builtins: not cloned
     }
-    auto                                                                neo = it->second;
+    auto                                                                neo = flat_->get_node(it->second);
     // Keep sink creation consecutive and ordered: resolving a driver can
     // create pins on another node and invalidate HHDS's ordered append cursor.
     // Interleaving that work makes wide sinks repeatedly scan their pin list.
@@ -670,12 +659,12 @@ void Flattener::wire_top_outputs(Ictx* top_ctx) {
 // asserts on a pin that was never created).
 void Flattener::complete_bbox_outputs(Ictx* ctx) {
   admit("flatten-complete_bbox_outputs");
-  for (auto& [orig, neo] : ctx->node_map) {
+  for (const auto& [orig, neo] : ctx->node_map) {
     admit("flatten-complete_bbox_outputs-step");
-    if (gu::type_op_of(orig) != Ntype_op::Sub) {
+    if (gu::type_op_of(ctx->src->get_node(orig)) != Ntype_op::Sub) {
       continue;
     }
-    gu::complete_sub_output_pins(neo, [&] { admit("flatten-complete_bbox_outputs-step"); });
+    gu::complete_sub_output_pins(flat_->get_node(neo), [&] { admit("flatten-complete_bbox_outputs-step"); });
   }
 }
 
@@ -738,6 +727,7 @@ std::shared_ptr<hhds::Graph> Flattener::run(std::string_view flat_name) {
   if (failed_) {
     return nullptr;
   }
+  arena_.clear();
   if (physical_names_) {
     drop_unneeded_transparent_scopes();
   }

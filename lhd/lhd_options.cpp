@@ -638,6 +638,8 @@ Options parse_args(int argc, char** argv) {
       }
     } else if (a == "--gui") {
       opts.gui = true;
+    } else if (a == "--gui-interactive") {
+      opts.gui = opts.gui_interactive = true;
     } else if (a == "--gui-no-open") {
       opts.gui = opts.gui_no_open = true;
     } else if (a == "--gui-port") {

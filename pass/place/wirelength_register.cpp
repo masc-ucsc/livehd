@@ -5,8 +5,8 @@
 #include <stdexcept>
 
 #include "attrs.hpp"
+#include "graph_library_singleton.hpp"
 #include "node_util.hpp"
-#include "pass/partition/flatten.hpp"
 #include "register_replica.hpp"
 namespace livehd::placement {
 bool wire_register_has_reset(hhds::Node_class node, const liberty::Dff_cell& cell) {
@@ -38,7 +38,7 @@ std::shared_ptr<hhds::Graph> wire_register_proof_view(hhds::Graph& graph, hhds::
   if (!has_wire_register_replicas(graph)) {
     return {};
   }
-  auto proof = partition::flatten_hierarchy(&graph, &owner, graph.get_name(), nullptr, false, {}, {}, true);
+  auto proof = copy_with_callees(owner, graph);
   if (!proof) {
     throw std::runtime_error("cannot open placed register proof view");
   }

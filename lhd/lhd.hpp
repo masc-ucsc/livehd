@@ -175,6 +175,7 @@ struct Options {
   // 2i-interact: `lhd synth --gui` serves the live placement on 127.0.0.1 (never part of the run id).
   bool        gui         = false;
   int         gui_port    = 0;      // 0: any free port
+  bool          gui_interactive = false;
   bool        gui_no_open = false;  // print the URL, do not start a browser
   // Resume after a restart from a checkpoint (set by the page's "replay from here"; hidden flags): replay gui_replay's
   // actions up to gui_replay_seq without blocking, then become interactive at the checkpoint gui_resume ("label:nth").
@@ -953,6 +954,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "global-placement target density, at least utilization; 0: utilization + 0.05"},
     {"place.snapshots", "false", Synth_set_option::Kind::boolean, "save physical GP coordinates before legalization"},
     {"place.gui.pause", "false", Synth_set_option::Kind::boolean, "--gui: stop at the first gate (before the first global placement) until Run is pressed; the default runs on its own and the page shows the placer moving"},
+    {"place.gui.post_cts", "false", Synth_set_option::Kind::boolean,
+     "--gui: pause at the legalized native clock tree for inspection and isolated placement trials"},
     {"place.gui.poll", "10", Synth_set_option::Kind::integer, "--gui: GP iterations between polls of the interactive session (1..20)"},
     {"place.gui.replay", "", Synth_set_option::Kind::file, "replay a --gui action trace (JSONL) in batch: the recorded moves and unpins are applied at the same phase and GP iteration, with no browser"},
     {"place.gui.video", "", Synth_set_option::Kind::file, "replay only: write one PNG per frame to <path>.frames/ (or <path> when it is a directory) and an .mp4 with ffmpeg when <path> ends in .mp4 and ffmpeg is on the PATH"},
@@ -2362,6 +2365,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "true",
      Synth_set_option::Kind::boolean,
      "try proved critical-cone resynthesis with local placement and timing acceptance in full timed placement"},
+    {"place.resynth.capture", "", Synth_set_option::Kind::file,
+     "limit cone resynthesis to the combinational driver of this physical flip-flop's data input (exact instance name)"},
     {"route",
      "false",
      Synth_set_option::Kind::boolean,

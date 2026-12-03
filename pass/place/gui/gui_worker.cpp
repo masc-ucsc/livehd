@@ -161,7 +161,12 @@ const rapidjson::Value* routed_endpoints(const rapidjson::Value& receipt) {
   }
   return &e;
 }
-std::string default_agent_socket() {
+std::string default_agent_socket(const std::string& workdir) {
+  const auto name = std::format("lhd-gui-{}.sock", getpid());
+  if (!workdir.empty()) {
+    const auto path = fs::absolute(fs::path(workdir) / "synth/place" / name);
+    return path.native().size() < sizeof(sockaddr_un::sun_path) ? path.string() : (fs::path("/tmp") / name).string();
+  }
   auto parent = fs::temp_directory_path();
   // The controller's PID is not known yet. Leave room for its private worker
   // socket too: a valid main socket alone does not guarantee exploration works.
@@ -203,7 +208,11 @@ std::string Session::scratch_root_locked() {
   if (!region_root_.empty()) {
     return region_root_;
   }
-  auto pattern = scratch_pattern(fs::path(cfg_.agent_socket).parent_path(), getpid()).string();
+  auto parent = fs::path(cfg_.agent_socket).parent_path();
+  if (worker_socket(scratch_pattern(parent, getpid()) / worker_pattern).native().size() >= sizeof(sockaddr_un::sun_path)) {
+    parent = "/tmp";
+  }
+  auto pattern = scratch_pattern(parent, getpid()).string();
   if (!mkdtemp(pattern.data())) {
     throw std::system_error(errno, std::generic_category(), "create private placement directory");
   }
@@ -346,9 +355,9 @@ Snapshot_owner::~Snapshot_owner() {
   }
 }
 pid_t Snapshot_owner::launch(const fs::path& dir, const std::string& id, const std::string& patch, const std::string& score,
-                             const std::string& relax) {
+                             const std::string& relax, bool measure_maps) {
   std::lock_guard lock(mutex_);
-  send_message(socket_, "fork", wire::pack(dir.string(), id, patch, score, relax));
+  send_message(socket_, "fork", wire::pack(dir.string(), id, patch, score, relax, measure_maps));
   auto [status, reason] = receive_message(socket_);
   if (status != "started") {
     throw std::runtime_error(reason);
@@ -375,7 +384,7 @@ void Snapshot_owner::release(pid_t pid, double& cpu_s, uint64_t& rss) {
 }
 
 Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::string id, const std::string& identity,
-                             std::string patch, Job_slot slot, std::shared_ptr<Snapshot_owner> owner, std::string relax)
+                             std::string patch, Job_slot slot, std::shared_ptr<Snapshot_owner> owner, std::string relax, bool measure_maps)
     : id_(std::move(id))
     , tier_(relax.empty() ? "T1" : "T2")
     , replayed_baseline_(identity)
@@ -395,7 +404,7 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
     }
     const auto score
         = std::format(R"({{"cmd":"score_config","estimator":{},"components":[{}]}})", json_string(cfg.score_estimator), terms);
-    pid_ = owner_->launch(dir_, id_, patch, score, relax);
+    pid_ = owner_->launch(dir_, id_, patch, score, relax, measure_maps);
     slot_.adopt(pid_);
     slot_.detach();
     startup_s_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - start_).count();
@@ -743,6 +752,9 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
     monitor_ = std::jthread([this,
                              identity,
                              variant = base.recipe_variant,
+                             clock_variant = base.clock_variant,
+                             placement = base.expected_placement,
+                             replay_reference = base.replay_reference,
                              source  = cfg.source_identity,
                              build   = session_build(cfg.hello),
                              score_config,
@@ -825,13 +837,22 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
                     replayed_baseline_ = d["baseline_identity"].GetString();
                     replay_work_       = serialize(d["replay_work"]);
                     work_              = serialize(d["work"]);
-                    if ((!variant && identity != replayed_baseline_)
+                    const std::string_view replayed_pose
+                        = d.HasMember("placement_identity") ? d["placement_identity"].GetString() : "";
+                    if (!placement.empty() && (replayed_pose.empty() || (!replay_reference && placement != replayed_pose))) {
+                      status = "stale";
+                      reason = std::format("physical placement before the variant differs from the submitted checkpoint (expected {}, replayed {})",
+                                           placement, replayed_pose.empty() ? "unavailable" : replayed_pose);
+                    } else if ((!variant && identity != replayed_baseline_)
                         || (variant && (!d.HasMember("source_identity") || source != d["source_identity"].GetString()))) {
                       status = "stale";
                       reason = std::format("replayed baseline {} differs from requested {}",
                                            d["baseline_identity"].GetString(),
                                            identity);
                     } else {
+                      if (!placement.empty()) {
+                        replayed_baseline_ = replay_reference ? std::string(replayed_pose) : identity;
+                      }
                       topology = d["topology"].GetString();
                       masters  = d["masters"].GetString();
                       status_  = "configuring";
@@ -950,13 +971,14 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
                 } else if (approved && requested && d["evaluation_seq"].GetUint64() > evaluation
                            && d["map_v"].GetUint64() > map_version && d["map_frame"].GetUint64() == d["frame"].GetUint64()
                            && d["frame"].GetUint64() == d["evaluation_frame"].GetUint64() && !d["timing_est"].GetBool()) {
-                  if (tier_ != "T3" && (topology != d["topology"].GetString() || masters != d["masters"].GetString())) {
+                  if (tier_ != "T3" && !clock_variant && (topology != d["topology"].GetString() || masters != d["masters"].GetString())) {
                     status = "failed";
                     reason = "implementation changed during frozen timing";
                   } else {
                     // Publish only a complete document. The directory is private,
                     // and readers cannot discover it through the job until done.
                     const auto    signature = agent(R"({"cmd":"signature"})");
+                    const auto    clock = clock_variant ? agent(R"({"cmd":"clock","what":"summary","limit":8})") : std::string{};
                     const auto    bytes     = request("GET", "/result.snapshot", {});
                     std::ofstream file(dir_ / "result.tmp", std::ios::binary);
                     file.write(bytes.data(), bytes.size());
@@ -985,12 +1007,20 @@ Replay_worker::Replay_worker(const Config& cfg, const fs::path& root, std::strin
                     result_ += std::string{",\"summary\":"} + buf.GetString() + "}";
                     result_.pop_back();
                     result_ += std::string{",\"signature\":"} + signature + "}";
+                    if (!clock.empty()) {
+                      result_.pop_back();
+                      result_ += ",\"clock\":" + clock + "}";
+                    }
                     if (tier_ == "T3") {
                       result_.pop_back();
                       result_ += std::format(R"(,"baseline_topology":{},"baseline_masters":{},"repair_trials":{}}})",
                                              json_string(topology),
                                              json_string(masters),
                                              d["repair_trials"].GetUint());
+                      if (d.HasMember("resynthesis_report") && d["resynthesis_report"].IsObject()) {
+                        result_.pop_back();
+                        result_ += ",\"resynthesis_report\":" + serialize(d["resynthesis_report"]) + "}";
+                      }
                     }
                     status = "done";
                   }

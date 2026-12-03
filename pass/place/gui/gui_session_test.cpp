@@ -66,7 +66,7 @@ std::shared_ptr<Scene> scene() {
 }  // namespace
 
 TEST(GuiSession, ServesPageStateAndRejectsMissingToken) {
-  Session s(Config{.open_browser = false});
+  Session     s(Config{.open_browser = false, .interactive = true});
   std::string err;
   ASSERT_TRUE(s.start(&err)) << err;
   const int port = port_of(s.url());
@@ -203,7 +203,7 @@ TEST(GuiSession, StopServingAnswersWhatIsInFlightAndStartServesAgainOnTheSamePor
   // A restart stops the server before it re-executes the process: a command sent just before gets its whole
   // answer, nothing is taken after, and the same port serves again (the process after the exec, or this one when
   // the exec fails).
-  Session s(Config{.open_browser = false});
+  Session s(Config{.open_browser = false, .interactive = true});
   ASSERT_TRUE(s.start());
   const int  port = port_of(s.url());
   const auto t    = "t=" + s.token();
@@ -256,7 +256,7 @@ TEST(GuiSession, QuantizedFramesCoverTheDieInFourBytesPerNode) {
 }
 
 TEST(GuiSession, HashIndexNamesResolveToNodeNames) {
-  Session s(Config{.open_browser = false, .start_paused = false});
+  Session s(Config{.open_browser = false, .interactive = true, .start_paused = false});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
   const auto t   = "t=" + s.token();
@@ -367,6 +367,42 @@ TEST(GuiSession, ClearingPlacementIntentPreservesOtherDesignMetadata) {
   EXPECT_STREQ(result["records"][2]["class"].GetString(), "livehd.placement.state");
 }
 
+TEST(GuiSession, MacroMeshUsesExactHierarchyAndRequestedSlots) {
+  auto s = scene();
+  s->nodes[0].name = "core0.mem0";
+  s->nodes[0].kind = Kind::macro;
+  s->nodes[0].source_file = "design/Bank.prp";
+  s->nodes[1].name = "core0.mem1";
+  s->nodes[1].kind = Kind::macro;
+  s->nodes[1].source_file = "design/Bank.prp";
+  s->nodes[2].name = "core01.mem0";
+  s->nodes[2].kind = Kind::macro;
+  s->nodes[2].source_file = "design/Bank.prp";
+  s->chunk_members["west"] = {0, 1, 2};
+  s->build_index();
+  const double x[] = {100, 200, 400, 900}, y[] = {100, 200, 400, 900};
+  Session session(Config{.open_browser = false, .start_paused = true});
+  session.begin_phase(s, x, y, 4);
+  std::jthread flow([&] { session.gate("macro", x, y, 4, {}); });
+  for (int i = 0; i < 100 && session.state_json().find("\"state\":\"gate\"") == std::string::npos; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  rapidjson::Document selection, screened;
+  selection.Parse(session.agent_call(R"({"cmd":"inspect","what":"members","kind":"macros","hierarchy":"core0",
+                                         "chunk":"west","source_file":"Bank.prp","highlight":true})").c_str());
+  screened.Parse(session.agent_call(R"({"cmd":"screen","branches":{"banks":{"mesh":{"columns":2,"origin_dbu":[300,600],
+                                        "gap_dbu":[20,0],"members":{"kind":"macros","chunk":"west","hierarchy":"core0"}}}}})").c_str());
+  session.submit(R"({"cmd":"finish"})");
+  ASSERT_TRUE(selection.IsObject() && selection["ok"] == true);
+  EXPECT_EQ(selection["count"].GetUint(), 2u);
+  ASSERT_TRUE(screened.IsObject() && screened["ok"] == true);
+  const auto& branch = screened["branches"]["banks"];
+  ASSERT_EQ(branch["patch"].Size(), 2u);
+  EXPECT_EQ(branch["patch"][0]["x"][0].GetInt(), 300);
+  EXPECT_EQ(branch["patch"][1]["x"][0].GetInt(), 320 + std::llround(s->nodes[0].w));
+  EXPECT_EQ(branch["patch"][1]["y"][0].GetInt(), 600);
+}
+
 TEST(GuiSession, QueuedRelationshipsBindNamesAndResolveInOrder) {
   const auto trace = std::filesystem::temp_directory_path() / ("gui_relationships_" + std::to_string(getpid()) + ".jsonl");
   Session s(Config{.open_browser = false, .trace_path = trace.string(), .start_paused = false});
@@ -449,7 +485,7 @@ TEST(GuiSession, AgentQueryAndScreenshot) {
 }
 
 TEST(GuiSession, StartsPausedAndRunReleasesGate) {
-  Session s(Config{.open_browser = false});
+  Session s(Config{.open_browser = false, .interactive = true});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
   const auto t   = "t=" + s.token();
@@ -533,7 +569,7 @@ TEST(GuiSession, SamePoseAndIterationCannotReuseAnotherOptimizerState) {
 
 TEST(GuiSession, MovePinsByNameApplyAtPollAndTraceKeepsOnlyFinalMoves) {
   const auto trace = std::filesystem::temp_directory_path() / ("gui_trace_" + std::to_string(::getpid()) + ".jsonl");
-  Session    s(Config{.open_browser = false, .trace_path = trace.string(), .start_paused = false});
+  Session    s(Config{.open_browser = false, .interactive = true, .trace_path = trace.string(), .start_paused = false});
   ASSERT_TRUE(s.start());
   const int    port = port_of(s.url());
   const auto   t    = "t=" + s.token();
@@ -638,7 +674,7 @@ TEST(GuiSession, DragAcrossPinnedMacrosPreservesTheirAnchorsAndRestoresEnforceme
 }
 
 TEST(GuiSession, AMacroPinnedInTheMacroPhaseIsNotSentToThePhaseWhereItIsFixed) {
-  Session s(Config{.open_browser = false, .start_paused = false});
+  Session s(Config{.open_browser = false, .interactive = true, .start_paused = false});
   ASSERT_TRUE(s.start());
   const int    port = port_of(s.url());
   const auto   t    = "t=" + s.token();
@@ -662,7 +698,7 @@ TEST(GuiSession, AMacroPinnedInTheMacroPhaseIsNotSentToThePhaseWhereItIsFixed) {
 }
 
 TEST(GuiSession, StageSwitchOffBlocksAndTogglingOnReleases) {
-  Session s(Config{.open_browser = false, .start_paused = false});
+  Session s(Config{.open_browser = false, .interactive = true, .start_paused = false});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
   const auto t   = "t=" + s.token();
@@ -684,7 +720,7 @@ TEST(GuiSession, StageSwitchOffBlocksAndTogglingOnReleases) {
 }
 
 TEST(GuiSession, FinishUnblocksEverything) {
-  Session s(Config{.open_browser = false});
+  Session s(Config{.open_browser = false, .interactive = true});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
   const auto t   = "t=" + s.token();
@@ -700,7 +736,7 @@ TEST(GuiSession, FinishUnblocksEverything) {
 }
 
 TEST(GuiSession, RunAtGpEndExtendsThenPausesAgainAndContinueMovesOn) {
-  Session s(Config{.open_browser = false, .min_iters = 20, .start_paused = false});
+  Session s(Config{.open_browser = false, .interactive = true, .min_iters = 20, .start_paused = false});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
   const auto t   = "t=" + s.token();
@@ -851,7 +887,7 @@ TEST(GuiSession, CheckpointsAreRecordedAndReviewable) {
 TEST(GuiSession, RestartCommandPassesTheCheckpointAndTheEditedFlagsToTheHost) {
   Restart_request got;
   int             calls = 0;
-  Config          cfg{.open_browser = false, .start_paused = false};
+  Config          cfg{.open_browser = false, .interactive = true, .start_paused = false};
   cfg.restart = [&](const Restart_request& r) {
     got = r;
     ++calls;
@@ -887,7 +923,12 @@ TEST(GuiSession, ResumeReplaysTheTraceThenBecomesInteractiveAtTheCheckpoint) {
     f << R"({"seq":1,"phase":"final","iter":5,"cmd":"move","nodes":["c1"],"x":[500],"y":[600]})" << "\n";
     f << R"({"seq":2,"phase":"final","iter":9,"cmd":"move","nodes":["c0"],"x":[7],"y":[8]})" << "\n";  // after the checkpoint
   }
-  Session s(Config{.open_browser = false, .replay_path = trace.string(), .resume_label = "gp_end", .resume_nth = 1, .replay_limit_seq = 1});
+  Session s(Config{.open_browser     = false,
+                   .interactive      = true,
+                   .replay_path      = trace.string(),
+                   .resume_label     = "gp_end",
+                   .resume_nth       = 1,
+                   .replay_limit_seq = 1});
   ASSERT_TRUE(s.start());
   const int port = port_of(s.url());
   const auto t   = "t=" + s.token();
@@ -1149,6 +1190,7 @@ TEST(GuiAgent, MacroMoveCarriesAMirrorToTheRestartedPlacer) {
   auto sc              = scene();
   sc->nodes[2].movable = false;
   sc->nodes[2].kind    = Kind::fixed;  // a memory proxy the packer placed
+  sc->nodes[2].master = "__livehd_memory_fixture";
   Session s(Config{.open_browser = false, .start_paused = false});
   const double x[4] = {1, 2, 500, 0}, y[4] = {5, 6, 200, 0};
   s.begin_phase(sc, x, y, 4);
@@ -1186,7 +1228,7 @@ TEST(GuiSession, MoveTakesOneNumberForEveryNodeOrOnePerNode) {
 
 TEST(GuiSession, RestartRefusesFlagsAndCheckpointsThatWouldKillOrEraseTheSession) {
   int    calls = 0;
-  Config cfg{.open_browser = false, .start_paused = false};
+  Config cfg{.open_browser = false, .interactive = true, .start_paused = false};
   cfg.restart = [&](const Restart_request&) {
     ++calls;
     return std::string{};
@@ -1689,6 +1731,29 @@ TEST(GuiAgent, CriticalCellsAreAnsweredByTheFlowThreadAndPainted) {
   EXPECT_NE(idle.agent_call(R"({"cmd":"critical"})", 300).find("timed out"), std::string::npos);
 }
 
+TEST(GuiAgent, FeedbackSurvivesSessionRestart) {
+  const auto  dir = std::filesystem::path(std::getenv("TEST_TMPDIR")) / "placement-feedback";
+  std::string id;
+  {
+    Session             first(Config{.open_browser = false, .feedback_dir = dir.string()});
+    rapidjson::Document receipt;
+    receipt.Parse(
+        first.agent_call(R"({"cmd":"feedback","op":"submit","text":"Why here?","view":{"frame":17,"names":["ram"]}})").c_str());
+    ASSERT_TRUE(receipt.IsObject() && receipt.HasMember("id"));
+    id = receipt["id"].GetString();
+  }
+  Session reopened(Config{.open_browser = false, .feedback_dir = dir.string()});
+  auto    post = [&](std::string_view op, std::string_view extra) {
+    return reopened.agent_call(std::format(R"({{"cmd":"feedback","op":"{}","id":"{}"{}}})", op, id, extra));
+  };
+  EXPECT_NE(post("reply", R"(,"text":"Keeps the bus short","status":"resolved")").find(R"("ok":true)"), std::string::npos);
+  const auto note = post("get", "");
+  EXPECT_NE(note.find(R"("frame":17)"), std::string::npos);
+  EXPECT_NE(note.find(R"("status":"resolved")"), std::string::npos);
+  EXPECT_NE(note.find("Keeps the bus short"), std::string::npos);
+  std::filesystem::remove_all(dir);
+}
+
 TEST(GuiAgent, UnixSocketNeedsNoTokenAndIsOwnerOnly) {
   const std::string path = "/tmp/lhd-gui-test-" + std::to_string(::getpid()) + ".sock";
   Session           s(Config{.open_browser = false, .start_paused = false, .agent_socket = path});
@@ -1714,7 +1779,15 @@ TEST(GuiAgent, UnixSocketNeedsNoTokenAndIsOwnerOnly) {
   ::close(fd);
   EXPECT_NE(reply.find("200 OK"), std::string::npos) << reply;
   EXPECT_NE(body_of(reply).find("\"count\":2"), std::string::npos);
-  // the TCP side still refuses without the token, even for the same route
+  const auto t    = "?t=" + s.token();
+  const int  port = port_of(s.url());
+  EXPECT_NE(http(port, "POST", "/cmd" + t, R"({"cmd":"restart"})").find("403 Forbidden"), std::string::npos);
+  EXPECT_NE(http(port, "POST", "/agent" + t, R"({"cmd":"cmd","command":{"cmd":"finish"}})").find("403 Forbidden"),
+            std::string::npos);
+  EXPECT_NE(http(port, "POST", "/cmd" + t, R"({"cmd":"select","names":["#1"]})").find("200 OK"), std::string::npos);
+  EXPECT_NE(http(port, "GET", "/node" + t + "&i=xyz").find("400 Bad Request"), std::string::npos);
+  EXPECT_NE(http(port, "GET", "/screenshot.png" + t + "&w=-1").find("400 Bad Request"), std::string::npos);
+  // The TCP side still requires the token.
   EXPECT_NE(http(port_of(s.url()), "POST", "/agent", body).find("403"), std::string::npos);
 }
 
@@ -1735,7 +1808,7 @@ struct Area_host {
 
 TEST(GuiSession, AreaMovesOneEdgeAndRestartsAtTheLatestCheckpointWithTheNewFrame) {
   Area_host host;
-  Config    cfg{.open_browser = false, .start_paused = false};
+  Config    cfg{.open_browser = false, .interactive = true, .start_paused = false};
   cfg.restart = [&](const Restart_request& r) {
     host.got = r;
     ++host.calls;
@@ -1778,7 +1851,7 @@ TEST(GuiSession, AreaMovesOneEdgeAndRestartsAtTheLatestCheckpointWithTheNewFrame
 
 TEST(GuiSession, AreaRefusesAFrameTheDesignCannotUseAndNeverRestarts) {
   Area_host host;
-  Config    cfg{.open_browser = false, .start_paused = false};
+  Config    cfg{.open_browser = false, .interactive = true, .start_paused = false};
   cfg.restart = [&](const Restart_request& r) {
     host.got = r;
     ++host.calls;
@@ -1849,7 +1922,7 @@ TEST(GuiSession, ForkTakesTheCellsInsideTheBoxHandsThemToThePlacerAndLaunchesThe
   Fork_request   built;
   Fork_files     got;
   int            builds = 0, launches = 0;
-  Config         cfg{.open_browser = false, .start_paused = false};
+  Config         cfg{.open_browser = false, .interactive = true, .start_paused = false};
   cfg.fork_dir = dir.string();
   cfg.fork     = [&](const Fork_files& f, const Fork_request&) {
     got = f;
@@ -1920,7 +1993,7 @@ TEST(GuiSession, ForkTakesTheCellsInsideTheBoxHandsThemToThePlacerAndLaunchesThe
 TEST(GuiSession, ForkFailuresBecomeANoteAndNeverAForkEntry) {
   const auto dir = std::filesystem::temp_directory_path() / ("gui_fork_fail_" + std::to_string(::getpid()));
   int        launches = 0;
-  Config     cfg{.open_browser = false, .start_paused = false};
+  Config     cfg{.open_browser = false, .interactive = true, .start_paused = false};
   cfg.fork_dir = dir.string();
   cfg.fork     = [&](const Fork_files&, const Fork_request&) {
     ++launches;

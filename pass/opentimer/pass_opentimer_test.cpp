@@ -38,6 +38,7 @@ public:
   using Pass_opentimer::build_circuit;
   using Pass_opentimer::cache_key;
   using Pass_opentimer::compute_timing;
+  using Pass_opentimer::setup_hier;
   using Pass_opentimer::timer;
 };
 class SdcClock : public ::testing::Test {
@@ -58,6 +59,104 @@ protected:
     return path;
   }
 };
+TEST_F(SdcClock, HierarchicalPortCastsRetainLoadsAndOccurrenceArrivals) {
+  const auto liberty = directory + "/buffers.lib";
+  std::ofstream(liberty) << R"lib(library(buffers) {
+    time_unit : "1ps"; capacitive_load_unit(1,ff);
+    cell(BUF) {
+      area : 1;
+      pin(A) { direction : input; capacitance : 1; }
+      pin(Y) { direction : output; function : "A";
+        timing() { related_pin : "A"; timing_sense : positive_unate;
+          cell_rise(scalar) { values("10"); } cell_fall(scalar) { values("10"); }
+          rise_transition(scalar) { values("1"); } fall_transition(scalar) { values("1"); }
+        }
+      }
+    }
+  })lib";
+  var.dict["files"] = liberty;
+  var.set_stage_labels(var.dict);
+  namespace gu = livehd::graph_util;
+  hhds::GraphLibrary lib;
+  const auto         buf = lib.create_io("BUF");
+  buf->add_input("A", 1);
+  buf->add_output("Y", 2);
+  const auto child_io = lib.create_io("stage");
+  child_io->add_input("a", 1);
+  child_io->set_bits("a", 4);
+  child_io->set_unsign("a", false);
+  child_io->add_output("y", 2);
+  child_io->set_bits("y", 1);
+  child_io->set_unsign("y", true);
+  const auto child = child_io->create_graph();
+  const auto high  = gu::create_get_mask(*child, child->get_input_pin("a"), 3).create_driver_pin(0);
+  gu::set_ubits(high, 1);
+  auto gate = gu::create_typed_node(*child, Ntype_op::Sub);
+  gate.set_subnode(buf);
+  gate.set_name("u");
+  high.connect_sink(gate.create_sink_pin("A"));
+  const auto result = gate.create_driver_pin("Y");
+  gu::set_ubits(result, 1);
+  result.connect_sink(child->get_output_pin("y"));
+
+  const auto top_io = lib.create_io("top");
+  top_io->add_input("left", 1);
+  top_io->add_input("right", 2);
+  top_io->add_output("left_y", 3);
+  top_io->add_output("right_y", 4);
+  for (const auto* port : {"left", "right", "left_y", "right_y"}) {
+    top_io->set_bits(port, 1);
+    top_io->set_unsign(port, true);
+  }
+  const auto top = top_io->create_graph();
+  for (const auto* name : {"left", "right"}) {
+    const auto out      = std::format("{}_y", name);
+    auto       instance = gu::create_typed_node(*top, Ntype_op::Sub);
+    instance.set_subnode(child_io);
+    instance.set_name(name);
+    top->get_input_pin(name).connect_sink(instance.create_sink_pin("a"));
+    const auto driver = instance.create_driver_pin("y");
+    gu::set_ubits(driver, 1);
+    driver.connect_sink(top->get_output_pin(out));
+  }
+
+  hhds::GraphLibrary flat_lib;
+  const auto         flat = livehd::partition::flatten_hierarchy(top.get(), &flat_lib, "flat");
+  ASSERT_NE(flat, nullptr);
+  Circuit_probe control(var);
+  control.setup_hier(flat);
+  control.build_circuit(flat);
+  var.dict["hier"] = "stitch";
+  var.set_stage_labels(var.dict);
+  Circuit_probe hier(var);
+  hier.setup_hier(top);
+  hier.build_circuit(top);
+  for (auto* probe : {&control, &hier}) {
+    probe->timer.set_at("left", ot::MAX, ot::RISE, 20);
+    probe->timer.set_at("right", ot::MAX, ot::RISE, 70);
+  }
+  control.compute_timing(flat);
+  hier.compute_timing(top);
+  for (const auto* name : {"left", "right", "left_y", "right_y"}) {
+    const auto* net = hier.timer.pins().at(name).net();
+    ASSERT_NE(net, nullptr);
+    EXPECT_EQ(net->num_pins(), 2u) << name;
+    EXPECT_EQ(hier.timer.pins().at(name).at(ot::MAX, ot::RISE), control.timer.pins().at(name).at(ot::MAX, ot::RISE));
+  }
+  EXPECT_FALSE(result.attr(livehd::attrs::pin_delay).has());
+  std::map<std::string, float> delays;
+  for (const auto& node : top->occurrences().nodes()) {
+    if (node.get_name() != "u") {
+      continue;
+    }
+    const auto delay = node.get_driver_pin("Y").attr(livehd::attrs::hier_pin_delay);
+    ASSERT_TRUE(delay.has());
+    delays.emplace(node.get_hier_name(), delay.get());
+  }
+  ASSERT_EQ(delays.size(), 2u);
+  EXPECT_FLOAT_EQ(delays.at("right.u") - delays.at("left.u"), 50.f);
+}
+
 TEST_F(SdcClock, ImportedOpenInputsAreAllowedButLostConnectionsStillFail) {
   const auto path = directory + "/macro.lib";
   std::ofstream(path) << R"lib(library(macros) {

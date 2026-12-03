@@ -211,6 +211,8 @@ TEST(GuiClock, EditsStageExistingInputsAndApplyExtendsTheBuiltSchedule) {
   EXPECT_FALSE(edit(R"({"cmd":"clock_edit","op":"option","key":"clock","value":false})"));  // not a tree knob
   EXPECT_FALSE(edit(R"({"cmd":"clock_edit","op":"option","key":"leaf_fanout","value":"1 --set x=y"})"));
 
+  s.clock_arrival_targets["fa1:CLK"] = {12., 7.};
+  s.clock_arrival_targets["fb1:CLK"] = {15., 3.};
   const auto restart = clock_restart(s, edits, "/w/place");
   EXPECT_EQ(restart.set.at("synth.place.pcrs.balance"), "true");
   EXPECT_EQ(restart.set.at("synth.place.pcrs.leaf_schedule"), "/w/place/gui_clock_leaf_schedule.json");
@@ -222,6 +224,9 @@ TEST(GuiClock, EditsStageExistingInputsAndApplyExtendsTheBuiltSchedule) {
   EXPECT_EQ(schedule["fb0:CLK"].GetUint(), 1u);  // the schedule the tree was built with stays
   targets.Parse(restart.files[1].second.c_str());
   EXPECT_DOUBLE_EQ(targets["fb1:CLK"]["wanted_ps"].GetDouble(), -8);
+  EXPECT_DOUBLE_EQ(targets["fa1:CLK"]["wanted_ps"].GetDouble(), 7);
+  EXPECT_DOUBLE_EQ(targets["fa1:CLK"]["insertion_ps"].GetDouble(), 12);
+  EXPECT_DOUBLE_EQ(targets["fb1:CLK"]["insertion_ps"].GetDouble(), 15);
 
   // Rescheduling a leaf the built schedule already names replaces that entry, whichever pin stood for it.
   EXPECT_TRUE(edit(R"({"cmd":"clock_edit","op":"drive","pins":["fb1"],"step":3})"));

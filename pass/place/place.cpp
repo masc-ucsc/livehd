@@ -52,6 +52,7 @@
 #include "forces/legalization.hpp"
 #include "fp_chunks.hpp"
 #include "fp_repetition_graph.hpp"
+#include "graph_library_singleton.hpp"
 #include "growth_budget.hpp"
 #include "core/file_utils.hpp"
 #include "gui/gui_clock.hpp"
@@ -5802,6 +5803,17 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
         .plan({l.xl, l.yl, l.xh, l.yh}, l.site_width, l.row_height, options.chunk_memory_bytes, options.density, b, design, sizing);
   };
   auto input        = options.gui ? std::make_shared<const metadata::Bundle>(options.gui->intent()) : options.metadata;
+  if (input && input->select(chunk_guidance_class, design).empty()) {
+    for (const auto& guidance : input->records().GetArray()) {
+      if (guidance.HasMember("class") && guidance["class"].IsString()
+          && guidance["class"].GetString() == std::string_view(chunk_guidance_class) && guidance.HasMember("design")
+          && guidance["design"].IsString()) {
+        livehd::diag::warn("pass.place", "chunk-guidance-design", "unused")
+            .msg("ignoring chunk guidance for '{}' while planning '{}'", guidance["design"].GetString(), design)
+            .emit();
+      }
+    }
+  }
   auto plan         = solve(input.get());
   // On replay, measurements can update the next fresh plan. Applying a GUI
   // edit to this plan must still address the homes the user is looking at.
@@ -5810,6 +5822,7 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
   // A small automatic run needs a home assignment but no extra stop or placement work.
   const bool passthrough
       = plan.chunks.size() == 1 && !options.explicit_chunk_gate && (!input || input->select(chunk_guidance_class, design).empty());
+  std::vector<double> coarse_x, coarse_y;
   if (auto session = options.gui; session && !passthrough) {
     // Measured results belong to the accepted geometry. Never present an old
     // measurement as feedback on a drag, split, or changed boundary assignment.
@@ -5859,7 +5872,6 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
     }
     scene->floorplan_nets = model.shared_nets();
     scene->chunk_plan = display(record);
-    std::vector<double> x, y;
     for (size_t i = 0; i < model.objects.size(); ++i) {
       const auto& o = model.objects[i];
       const auto& b = plan.seeds[i];
@@ -5870,12 +5882,12 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
       node.h            = o.macro ? o.height : std::min(o.area / (plan.density[i] * node.w), b[3] - b[1]);
       node.movable      = false;
       scene->cell_area += o.area;
-      x.push_back(o.macro && o.fixed ? (*o.fixed)[0] : (b[0] + b[2] - node.w) / 2);
-      y.push_back(o.macro && o.fixed ? (*o.fixed)[1] : (b[1] + b[3] - node.h) / 2);
+      coarse_x.push_back(o.macro && o.fixed ? (*o.fixed)[0] : (b[0] + b[2] - node.w) / 2);
+      coarse_y.push_back(o.macro && o.fixed ? (*o.fixed)[1] : (b[1] + b[3] - node.h) / 2);
       scene->nodes.push_back(std::move(node));
     }
     scene->build_index();
-    session->begin_phase(scene, x.data(), y.data(), x.size());
+    session->begin_phase(scene, coarse_x.data(), coarse_y.data(), coarse_x.size());
     session->set_intent_provider([&](const std::string& json, const gui::Frame&, bool apply) {
       metadata::Bundle trial(json);
       auto             next    = solve(&trial);
@@ -5888,7 +5900,7 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
       return preview;
     });
     try {
-      session->gate("fp", x.data(), y.data(), x.size(), {});
+      session->gate("fp", coarse_x.data(), coarse_y.data(), coarse_x.size(), {});
     } catch (...) {
       session->set_intent_provider({});
       throw;
@@ -6072,8 +6084,29 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
       }
     }
     Chunk_seed_store seeds(options.chunk_seed_dir, Chunk_seed_store::parse_mode(options.chunk_seed_cache));
-    const auto       detail = refine_chunk_seeds(d, model, plan, owner, local_names, options.iterations, options.threads, options.chunk_seed_detail, {},
-                                                 std::nullopt, seeds.enabled() ? &seeds : nullptr);
+    std::function<void(std::string_view, int)> progress;
+    if (options.gui && !passthrough) {
+      progress = [&](std::string_view id, int iteration) {
+        options.gui->set_note(std::format("Refining chunk {} seeds (iteration {})", id, iteration));
+        gui::Stats stats;
+        options.gui->poll(iteration, coarse_x.data(), coarse_y.data(), coarse_x.size(), stats);
+      };
+    }
+    const auto detail = refine_chunk_seeds(d,
+                                           model,
+                                           plan,
+                                           owner,
+                                           local_names,
+                                           options.iterations,
+                                           options.threads,
+                                           options.chunk_seed_detail,
+                                           {},
+                                           std::nullopt,
+                                           seeds.enabled() ? &seeds : nullptr,
+                                           progress);
+    if (progress) {
+      options.gui->set_note("");
+    }
     for (int i = 0; i < d.num_movable && static_cast<size_t>(i) < owner.size(); ++i) {
       v.cells[i].place.x = std::llround(d.node_x[i]);
       v.cells[i].place.y = std::llround(d.node_y[i]);
@@ -6110,7 +6143,9 @@ std::shared_ptr<const gui::Scene> gui_scene(const View& v, const ph::Technology&
   auto        scene = std::make_shared<gui::Scene>();
   const auto& d     = v.design;
   scene->phase      = phase;
+  scene->clock_arrival_targets = options.clock_arrival_targets;
   if (v.chunk_plan) scene->chunk_plan = *v.chunk_plan;
+  const Clock_chunk_homes chunk_homes(v.chunk_plan);
   scene->chunk_results = v.chunk_results;
   const auto limits           = dead_space_limits(v, tech, d, options.macro_dead_space.value_or(Dead_space_options{}));
   scene->dead_pitch           = limits.pitch;
@@ -6210,6 +6245,16 @@ std::shared_ptr<const gui::Scene> gui_scene(const View& v, const ph::Technology&
       n.kind    = macro ? (n.movable ? gui::Kind::macro : gui::Kind::fixed) : gui::Kind::cell;
       if (macro) {
         n.group            = v.cells[i].block;
+        const auto& cell_node = v.cells[i].node;
+        if (!cell_node.is_invalid()) {
+          const auto sid = cell_node.attr(hhds::attrs::srcid);
+          if (sid.has() && sid.get()) {
+            const auto span = cell_node.get_graph()->source_locator().resolve_spans(static_cast<hhds::SourceId>(sid.get())).primary;
+            if (!span.is_null()) {
+              n.source_file = span.file;
+            }
+          }
+        }
         const auto& master = tech.macros.at(n.master);
         if (!ph::swaps_axes(v.cells[i].place.orientation) && (d.node_orientation_fixed.empty() || !d.node_orientation_fixed[i])) {
           n.allowed_orientations = {"N"};
@@ -6258,6 +6303,16 @@ std::shared_ptr<const gui::Scene> gui_scene(const View& v, const ph::Technology&
       n.kind      = gui::Kind::blockage;
       n.exclusion = d.placement_mask(i) == dp::PlacementMask::hard;
     }
+    if (!chunk_homes.members.empty() && i < v.cells.size() && n.kind != gui::Kind::blockage) {
+      const auto& cell = v.cells[i];
+      const bool macro = n.kind != gui::Kind::cell;
+      const auto key = macro ? cell.name.view()
+                             : gu::Color_group::has(cell.node) ? std::string_view(gu::Color_group::text(cell.node))
+                                                               : cell.block.view();
+      if (const auto chunk = chunk_homes.member(macro, key); !chunk.empty()) {
+        scene->chunk_members[std::string(chunk)].push_back(int(i));
+      }
+    }
     scene->nodes.push_back(std::move(n));
   }
   if (!d.centroid_groups.empty()) {  // FP candidates / frozen macro-stage targets, by group name
@@ -6287,6 +6342,36 @@ std::shared_ptr<const gui::Scene> gui_scene(const View& v, const ph::Technology&
     }
     scene->groups["rec:" + id] = nodes;
     scene->centroids.push_back({"rec:" + id, cx, cy, spread, true});
+  }
+  if (!d.flat_node2pin_start.empty() && !d.flat_net2pin_start.empty()) {
+    std::vector<int> drivers(d.flat_net2pin_start.size() - 1, -1);
+    for (size_t net = 0; net < drivers.size(); ++net) {
+      const int begin = d.flat_net2pin_start[net];
+      if (begin == d.flat_net2pin_start[net + 1] || (net < v.ignored.ignored.size() && v.ignored.ignored[net])) {
+        continue;
+      }
+      const int pin = d.flat_net2pin[begin];
+      if (!v.undirected_edges.contains(v.pins[pin])) {
+        drivers[net] = pin;
+      }
+    }
+    for (size_t node = 0; node < scene->nodes.size(); ++node) {
+      const size_t start = scene->fanin_nodes.size();
+      scene->fanin_offsets.push_back(int(start));
+      if (node + 1 >= d.flat_node2pin_start.size()) {
+        continue;
+      }
+      for (int j = d.flat_node2pin_start[node]; j < d.flat_node2pin_start[node + 1]; ++j) {
+        const int pin = d.flat_node2pin[j], net = d.pin2net[pin], source = drivers[net];
+        if (source >= 0 && source != pin && d.pin2node[source] != int(node)) {
+          scene->fanin_nodes.push_back(d.pin2node[source]);
+        }
+      }
+      auto first = scene->fanin_nodes.begin() + start;
+      std::sort(first, scene->fanin_nodes.end());
+      scene->fanin_nodes.erase(std::unique(first, scene->fanin_nodes.end()), scene->fanin_nodes.end());
+    }
+    scene->fanin_offsets.push_back(int(scene->fanin_nodes.size()));
   }
   scene->build_index();
   if (options.has_physical_clock_tree()) {
@@ -6975,6 +7060,27 @@ gui::Legalize_result scoped_relax(const dp::Design& base, const gui::Legalize_re
   local.num_movable      = middle - order.begin();
   auto                 x = req.x, y = req.y;
   gui::Legalize_result result;
+  if (req.bounded_window && req.scoped && !req.full_reference) {
+    // Give legalization only sites in the requested window. Keep the parent
+    // lattice origin when rounding the bounds, and retain every exterior node.
+    auto& layout = local.layout;
+    const auto align_up = [](double edge, double origin, double pitch) {
+      return origin + std::ceil((edge - origin) / pitch) * pitch;
+    };
+    const auto align_down = [](double edge, double origin, double pitch) {
+      return origin + std::floor((edge - origin) / pitch) * pitch;
+    };
+    layout.xh = std::min(layout.xh, align_down(req.window.xh, layout.xl, layout.site_width));
+    layout.yh = std::min(layout.yh, align_down(req.window.yh, layout.yl, layout.row_height));
+    layout.xl = std::max(layout.xl, align_up(req.window.xl, layout.xl, layout.site_width));
+    layout.yl = std::max(layout.yl, align_up(req.window.yl, layout.yl, layout.row_height));
+    for (auto i = order.begin(); i != middle; ++i) {
+      if (base.node_size_x[*i] > layout.xh - layout.xl || base.node_size_y[*i] > layout.yh - layout.yl) {
+        result.error = "active cell does not fit the placement sites in the movement window";
+        return result;
+      }
+    }
+  }
   if (req.scoped && !req.full_reference && req.iterations) {
     result.iterations = relax_scoped_cells(base, req, active, x, y);
   }
@@ -7283,8 +7389,7 @@ void gui_scoped_repair(const gui::Edits& edits, const View& baseline, const dp::
   // ordering and frozen exterior. Only pin offsets and timing loads of resized gates change.
   Result state;
   state.fp_library = std::make_shared<hhds::GraphLibrary>();
-  state.graph = partition::flatten_hierarchy(source.graph.get(), state.fp_library.get(), source.graph->get_name(),
-                                             nullptr, false, {}, {}, true);
+  state.graph = copy_with_callees(*state.fp_library, *source.graph);
   if (!state.graph) {
     throw std::runtime_error("could not clone the scoped repair graph");
   }
@@ -7434,49 +7539,62 @@ void gui_attach(dp::Options& control, const Options& options, View& v, const ph:
   const ph::Technology*      tp = &tech;
   const Options*             op = &options;
   const Result*              rp = &result;
-  control.interact          = [session, pending, dbu, env, vp, tp, op, rp, previous = 0](const dp::InteractView& view) mutable {
-    gui::Stats st;
-    // A warm start can use a nonzero iteration offset. Its first poll follows one step.
-    st.optimizer_identity        = view.optimizer_identity;
-    st.native_gp                 = gui::native_gp_available();
-    st.native_gp_reason          = local_gp_reason;
-    st.gp_steps = view.first ? 1 : std::max(0, view.iteration - previous);
-    previous = view.iteration;
-    st.hpwl_um = gui_hpwl_um(*view.design, view.x, view.y, dbu);
-    const gui::Map_provider maps = [&](const std::string& k, const gui::Frame& f) {
-      return gui_map(k, *view.design, f.x.data(), f.y.data(), f.x.size(), *env);
-    };
-    const auto timing = gui_timing_provider(vp, tp, op, rp, view.design, view.x, view.y, size_t(view.count), env.get());
-    if (view.centroids) {
-      for (const auto& c : *view.centroids) {
-        st.centroids.push_back({c.x, c.y, c.radius});
-      }
-    }
-    if (view.finishing) {
-      st.iteration = view.iteration;
-      auto end     = session->gp_end(view.x, view.y, size_t(view.count), st, &maps, &timing);
-      gui_scoped_repair(end.edits, *vp, *view.design, *tp, *op, *rp, *env);
-      auto update  = gui_update(end.edits);
-      update.extend = end.extend;
-      return update;
-    }
-    auto edits = session->poll(view.iteration, view.x, view.y, size_t(view.count), st, &maps, &timing);
-    gui_scoped_repair(edits, *vp, *view.design, *tp, *op, *rp, *env);
-    if (view.first) {
-      // A new place() call (the GP, then any retry or burst) holds nothing yet: re-send every pin of this phase.
-      auto all = session->all_pins();
-      for (const auto& p : edits.pins) {
-        std::erase_if(all.pins, [&](const auto& q) { return q.node == p.node; });
-      }
-      edits.pins.insert(edits.pins.end(), all.pins.begin(), all.pins.end());
-      for (const auto& c : edits.centroids) {
-        std::erase_if(all.centroids, [&](const auto& q) { return q.group == c.group; });
-      }
-      edits.centroids.insert(edits.centroids.end(), all.centroids.begin(), all.centroids.end());
-    }
-    pending->pins.clear();
-    return gui_update(edits);
-  };
+  control.interact
+      = [session, pending, dbu, env, vp, tp, op, rp, previous = 0, x = std::vector<double>{}, y = std::vector<double>{}](
+            const dp::InteractView& view) mutable {
+          gui::Stats st;
+          // A warm start can use a nonzero iteration offset. Its first poll follows one step.
+          st.optimizer_identity = view.optimizer_identity;
+          st.native_gp          = gui::native_gp_available();
+          st.native_gp_reason   = local_gp_reason;
+          st.gp_steps           = view.first ? 1 : std::max(0, view.iteration - previous);
+          previous              = view.iteration;
+          const auto movable    = size_t(view.design->num_movable);
+          // The native GP frame uses padded origins for fixed macros. The reference
+          // design retains their physical body origins across the solve.
+          x.assign(view.x, view.x + view.count);
+          y.assign(view.y, view.y + view.count);
+          for (size_t i = movable; i < x.size() && i < view.design->node_macro.size(); ++i) {
+            if (view.design->node_macro[i]) {
+              x[i] = view.design->node_x[i];
+              y[i] = view.design->node_y[i];
+            }
+          }
+          st.hpwl_um                   = gui_hpwl_um(*view.design, x.data(), y.data(), dbu);
+          const gui::Map_provider maps = [&](const std::string& k, const gui::Frame& f) {
+            return gui_map(k, *view.design, f.x.data(), f.y.data(), f.x.size(), *env);
+          };
+          const auto timing = gui_timing_provider(vp, tp, op, rp, view.design, x.data(), y.data(), x.size(), env.get());
+          if (view.centroids) {
+            for (const auto& c : *view.centroids) {
+              st.centroids.push_back({c.x, c.y, c.radius});
+            }
+          }
+          if (view.finishing) {
+            st.iteration = view.iteration;
+            auto end     = session->gp_end(x.data(), y.data(), x.size(), st, &maps, &timing);
+            gui_scoped_repair(end.edits, *vp, *view.design, *tp, *op, *rp, *env);
+            auto update   = gui_update(end.edits);
+            update.extend = end.extend;
+            return update;
+          }
+          auto edits = session->poll(view.iteration, x.data(), y.data(), x.size(), st, &maps, &timing);
+          gui_scoped_repair(edits, *vp, *view.design, *tp, *op, *rp, *env);
+          if (view.first) {
+            // A new place() call (the GP, then any retry or burst) holds nothing yet: re-send every pin of this phase.
+            auto all = session->all_pins();
+            for (const auto& p : edits.pins) {
+              std::erase_if(all.pins, [&](const auto& q) { return q.node == p.node; });
+            }
+            edits.pins.insert(edits.pins.end(), all.pins.begin(), all.pins.end());
+            for (const auto& c : edits.centroids) {
+              std::erase_if(all.centroids, [&](const auto& q) { return q.group == c.group; });
+            }
+            edits.centroids.insert(edits.centroids.end(), all.centroids.begin(), all.centroids.end());
+          }
+          pending->pins.clear();
+          return gui_update(edits);
+        };
   const auto prior = control.before_legalize;
   const bool macro_only = control.macro_only_legalize;
   control.before_legalize = [prior, session, macro_only, dbu, env, vp, tp, op, rp](dp::Design& physical) {
@@ -7527,6 +7645,11 @@ gui::Fork_files gui_fork_build(const View& v, const ph::Technology& tech, const 
   const auto& frame = *req.frame;
   std::set<std::string> region(req.cells.begin(), req.cells.end());
   std::map<std::string, const Cell*> mine;
+  struct Port_bit {
+    std::string port;
+    int bit, width;
+  };
+  std::map<Endpoint, Port_bit> input_bits, output_bits;
   for (const auto& name : req.cells) {
     const auto it = v.cell.find(name);
     if (it == v.cell.end()) {
@@ -7537,13 +7660,16 @@ gui::Fork_files gui_fork_build(const View& v, const ph::Technology& tech, const 
     if (!io) {
       return fail("cell " + name + " has no master declaration");
     }
-    for (const auto* decls : {&io->get_input_pin_decls(), &io->get_output_pin_decls()}) {
-      for (const auto& d : *decls) {
-        if (d.bits > 1) {
-          return fail(std::format("{} ({}) has bus pins ({}); forks take regions of single-bit cells", name, c.macro, d.name));
+    const auto describe = [&](const auto& ports, auto& bits) {
+      for (const auto& port : ports) {
+        const int width = std::max(1, int(port.bits));
+        for (int bit = 0; bit < width; ++bit) {
+          bits.emplace(Endpoint{name, bit_name(port.name, width, bit)}, Port_bit{port.name, bit, width});
         }
       }
-    }
+    };
+    describe(io->get_input_pin_decls(), input_bits);
+    describe(io->get_output_pin_decls(), output_bits);
     mine.emplace(name, &c);
   }
   // Where an endpoint is in the parent (center of a cell, the pin of a terminal), from the live frame.
@@ -7640,10 +7766,7 @@ gui::Fork_files gui_fork_build(const View& v, const ph::Technology& tech, const 
   std::vector<Net_use> uses;
   size_t cut_in = 0, cut_out = 0;
   for (const auto& [driver, sinks] : v.nets) {
-    if (driver.constant >= 0) {
-      continue;
-    }
-    const bool driver_in = driver.instance != "PIN" && region.contains(driver.instance);
+    const bool driver_in = driver.constant < 0 && driver.instance != "PIN" && region.contains(driver.instance);
     Net_use    use;
     use.driver = driver;
     std::vector<std::pair<double, double>> far_sinks;
@@ -7677,10 +7800,12 @@ gui::Fork_files gui_fork_build(const View& v, const ph::Technology& tech, const 
       if (use.inside.empty()) {
         continue;
       }
-      const auto name = driver.instance == "PIN" ? driver.pin.str() : std::format("cut_in_{}", cut_in++);
-      const auto at   = position(driver);
-      add_port(name, true, at ? std::vector{*at} : std::vector<std::pair<double, double>>{});
-      use.in_port = name;
+      if (driver.constant < 0) {
+        const auto name = driver.instance == "PIN" ? driver.pin.str() : std::format("cut_in_{}", cut_in++);
+        const auto at = position(driver);
+        add_port(name, true, at ? std::vector{*at} : std::vector<std::pair<double, double>>{});
+        use.in_port = name;
+      }
     }
     uses.push_back(std::move(use));
   }
@@ -7699,11 +7824,11 @@ gui::Fork_files gui_fork_build(const View& v, const ph::Technology& tech, const 
     auto       dst = library.create_io(c->macro);
     for (const auto& d : src->get_input_pin_decls()) {
       dst->add_input(d.name, d.port_id);
-      dst->set_bits(d.name, 1);
+      dst->set_bits(d.name, std::max(1, int(d.bits)));
     }
     for (const auto& d : src->get_output_pin_decls()) {
       dst->add_output(d.name, d.port_id);
-      dst->set_bits(d.name, 1);
+      dst->set_bits(d.name, std::max(1, int(d.bits)));
     }
     masters.emplace(c->macro, dst);
   }
@@ -7724,25 +7849,64 @@ gui::Fork_files gui_fork_build(const View& v, const ph::Technology& tech, const 
     nodes.emplace(name, node);
   }
   std::map<std::pair<std::string, std::string>, Pin> driver_pins;
+  std::map<std::pair<std::string, std::string>, std::vector<Pin>> sink_pins;
   for (const auto& use : uses) {
     Pin d;
-    if (use.in_port.empty()) {
-      auto& slot = driver_pins[{use.driver.instance, use.driver.pin}];
-      if (slot.is_invalid()) {
-        slot = nodes.at(use.driver.instance).create_driver_pin(use.driver.pin);
-        gu::set_bits(slot, 1);
+    if (use.driver.constant >= 0) {
+      d = gu::create_const(*graph, *Dlop::create_integer(use.driver.constant));
+    } else if (use.in_port.empty()) {
+      const auto found = output_bits.find(use.driver);
+      if (found == output_bits.end()) {
+        return fail("cannot bind region driver " + use.driver.label());
       }
-      d = slot;
+      const auto& bit = found->second;
+      auto& slot = driver_pins[{use.driver.instance, bit.port}];
+      if (slot.is_invalid()) {
+        slot = nodes.at(use.driver.instance).create_driver_pin(bit.port);
+        gu::set_bits(slot, bit.width);
+        gu::set_unsign(slot);
+      }
+      d = bit.width == 1 ? slot : one_bit_of(*graph, slot, bit.bit);
     } else {
       d = graph->get_input_pin(use.in_port);
       gu::set_bits(d, 1);
     }
     for (const auto& s : use.inside) {
-      nodes.at(s.instance).create_sink_pin(s.pin).connect_driver(d);
+      const auto found = input_bits.find(s);
+      if (found == input_bits.end()) {
+        return fail("cannot bind region sink " + s.label());
+      }
+      const auto& bit = found->second;
+      auto& bits = sink_pins[{s.instance, bit.port}];
+      bits.resize(bit.width);
+      if (!bits[bit.bit].is_invalid()) {
+        return fail("multiple drivers for region sink " + s.label());
+      }
+      bits[bit.bit] = d;
     }
     for (const auto& name : use.out_ports) {
       graph->get_output_pin(name).connect_driver(d);
     }
+  }
+  for (const auto& [sink, bits] : sink_pins) {
+    auto target = nodes.at(sink.first).create_sink_pin(sink.second);
+    if (bits.size() == 1) {
+      target.connect_driver(bits.front());
+      continue;
+    }
+    if (std::ranges::any_of(bits, [](const auto& bit) { return bit.is_invalid(); })) {
+      return fail("region is missing drivers for bus " + sink.first + "/" + sink.second);
+    }
+    auto concat = gu::create_typed_node(*graph, Ntype_op::Concat);
+    const auto one = gu::create_const(*graph, *Dlop::create_integer(1));
+    for (int lane = 0; lane < int(bits.size()); ++lane) {
+      concat.create_sink_pin(2 * lane).connect_driver(bits[bits.size() - 1 - lane]);
+      concat.create_sink_pin(2 * lane + 1).connect_driver(one);
+    }
+    auto bus = concat.create_driver_pin(0);
+    gu::set_bits(bus, bits.size());
+    gu::set_unsign(bus);
+    target.connect_driver(bus);
   }
   std::filesystem::create_directories(req.dir);
   out.net_dir = req.dir + "/net";
@@ -7758,6 +7922,28 @@ gui::Fork_files gui_fork_build(const View& v, const ph::Technology& tech, const 
   fp.die    = {out.core.xl, out.core.yl, out.core.xh, out.core.yh};
   fp.rows   = rows;
   fp.tracks = v.fp.tracks;
+  ph::Placement_blockage exterior;
+  const auto freeze = [&](double xl, double yl, double xh, double yh) {
+    const ph::Rect clipped{std::max(xl, out.core.xl), std::max(yl, out.core.yl),
+                           std::min(xh, out.core.xh), std::min(yh, out.core.yh)};
+    if (clipped.xl < clipped.xh && clipped.yl < clipped.yh) {
+      exterior.rectangles.push_back(clipped);
+    }
+  };
+  for (const auto& box : scene.exclusions) {
+    freeze(box.xl, box.yl, box.xh, box.yh);
+  }
+  for (size_t i = 0; i < scene.nodes.size(); ++i) {
+    const auto& node = scene.nodes[i];
+    if (!node.movable && !node.exclusion && node.kind != gui::Kind::io && !region.contains(node.name)) {
+      const bool macro = node.kind == gui::Kind::macro || node.kind == gui::Kind::fixed;
+      const auto hx = macro ? scene.halo_x : 0, hy = macro ? scene.halo_y : 0;
+      freeze(frame.x[i] - hx, frame.y[i] - hy, frame.x[i] + node.w + hx, frame.y[i] + node.h + hy);
+    }
+  }
+  if (!exterior.rectangles.empty()) {
+    fp.blockages.push_back(std::move(exterior));
+  }
   for (const auto& p : ports) {
     auto t        = v.fp.terminals.front();
     t.name        = p.name;
@@ -7988,6 +8174,92 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
 // A move that crosses a region requests an explicit relaxation scope. The flow runs several final passes (restarts, region
 // experiments); the user edits once, and every later pass re-applies the recorded edits without blocking.
 using Named_edits = std::vector<std::pair<std::string, std::pair<double, double>>>;
+void gui_apply_exact_edits(View& view, const ph::Technology& tech, const Options& options, const Named_edits& edits) {
+  auto original = view.cells;
+  try {
+    for (const auto& [name, position] : edits) {
+      const auto it = view.cell.find(name);
+      if (it == view.cell.end()) {
+        throw std::runtime_error("accepted placement instance is missing: " + name);
+      }
+      auto& cell = view.cells[it->second];
+      if (options.fixed_macro_poses && std::ranges::any_of(*options.fixed_macro_poses, [&](const auto& pose) {
+            return pose.name == name && (cell.place.x != std::llround(position.first) || cell.place.y != std::llround(position.second));
+          })) {
+        throw std::runtime_error("accepted placement conflicts with saved fixed constraints for " + name);
+      }
+      cell.place.x = std::llround(position.first);
+      cell.place.y = std::llround(position.second);
+      if (tech.macros.at(cell.macro).klass.starts_with("CORE")) {
+        const auto row = std::ranges::find_if(view.fp.rows, [&](const auto& site) {
+          return cell.place.y == site.y && cell.place.x >= site.x
+                 && cell.place.x + cell.place.width <= site.x + site.step * site.count;
+        });
+        if (row == view.fp.rows.end() || !apply_row_orientation(cell, tech, row->orientation)) {
+          throw std::runtime_error("accepted placement cannot use the selected row for " + name);
+        }
+      }
+    }
+    auto floorplan = view.fp;
+    floorplan.components.clear();
+    for (const auto& cell : view.cells) {
+      floorplan.components.push_back({cell.name, cell.macro, cell.place});
+    }
+    check_legality(tech, floorplan, options);
+    make_arrays(view, tech);
+    const auto& journal = options.gui->config().experiment_path;
+    if (!journal.empty()) {
+      const auto file = fs::path(journal).parent_path() / "constraints.json";
+      auto bundle = fs::is_regular_file(file) ? metadata::Bundle::read(file.string())
+                                             : metadata::Bundle(options.metadata ? options.metadata->json() : "[]");
+      const auto design = std::string(view.fp.design);
+      const auto existing = bundle.select("livehd.placement.constraints", design);
+      if (existing.size() > 1) {
+        throw std::runtime_error("multiple placement constraints records for " + design);
+      }
+      rapidjson::Document record(rapidjson::kObjectType);
+      auto& alloc = record.GetAllocator();
+      if (existing.empty()) {
+        record.AddMember("class", "livehd.placement.constraints", alloc).AddMember("id", "accepted", alloc)
+            .AddMember("design", rapidjson::Value(design.c_str(), alloc), alloc).AddMember("schema_version", 1, alloc)
+            .AddMember("dbu_per_um", tech.dbu, alloc).AddMember("macros", rapidjson::Value(rapidjson::kArrayType), alloc);
+      } else {
+        record.CopyFrom(*existing.front(), alloc);
+        if (!record.HasMember("macros") || !record["macros"].IsArray()) {
+          throw std::runtime_error("invalid macros in saved placement constraints");
+        }
+      }
+      auto& macros = record["macros"];
+      for (const auto& [name, position] : edits) {
+        const auto& cell = view.cells.at(view.cell.at(name));
+        if (!ph::hard_macro(tech.macros.at(cell.macro))) {
+          continue;
+        }
+        for (auto it = macros.Begin(); it != macros.End();) {
+          if (it->IsObject() && it->HasMember("name") && (*it)["name"] == name.c_str()) {
+            it = macros.Erase(it);
+          } else {
+            ++it;
+          }
+        }
+        rapidjson::Value pose(rapidjson::kObjectType);
+        const auto orientation = ph::orientation_name(cell.place.orientation);
+        pose.AddMember("name", rapidjson::Value(name.c_str(), alloc), alloc)
+            .AddMember("master", rapidjson::Value(cell.macro.c_str(), alloc), alloc).AddMember("mode", "fixed", alloc)
+            .AddMember("frame", "die", alloc).AddMember("orient", rapidjson::Value(orientation.c_str(), alloc), alloc)
+            .AddMember("x_um", double(cell.place.x) / tech.dbu, alloc).AddMember("y_um", double(cell.place.y) / tech.dbu, alloc);
+        macros.PushBack(pose, alloc);
+      }
+      bundle.replace(record);
+      bundle.write(file.string());
+    }
+  } catch (...) {
+    view.cells = std::move(original);
+    make_arrays(view, tech);
+    throw;
+  }
+}
+
 bool gui_apply_edits(View& v, const ph::Technology& tech, const Options& options, const Named_edits& edits,
                      const std::function<std::vector<int>()>& macros, const std::function<std::vector<Region_io>()>& ios) {
   auto session = options.gui;
@@ -8064,6 +8336,13 @@ void gui_edit_mode(View& v, const ph::Technology& tech, const Options& options, 
     return;
   }
   if (session->edit_left()) {  // a later pass: the user already edited; reproduce the edits on this pass's placement
+    for (const auto& [name, position] : session->recorded_edits(true)) {
+      const auto found = v.cell.find(name);
+      if (found == v.cell.end() || v.cells[found->second].place.x != std::llround(position.first)
+          || v.cells[found->second].place.y != std::llround(position.second)) {
+        throw std::runtime_error("later placement lost the accepted fixed macro pose for " + name);
+      }
+    }
     if (const auto recorded = session->recorded_edits(); !recorded.empty()) {
       gui_apply_edits(v, tech, options, recorded, macros, ios);
     }
@@ -8086,6 +8365,17 @@ void gui_edit_mode(View& v, const ph::Technology& tech, const Options& options, 
     gui_scoped_repair(waited.edits, v, d, tech, options, result, env);
     if (!waited.again) {
       return;
+    }
+    Named_edits exact;
+    for (const auto& pose : waited.edits.exact_positions) {
+      exact.push_back({v.cells.at(pose.node).name, {pose.x, pose.y}});
+    }
+    if (!exact.empty()) {
+      gui_apply_exact_edits(v, tech, options, exact);
+      // The accepted cells seed downstream optimizations. Replaying their old
+      // positions after a netlist change could collide with new repair cells.
+      std::erase_if(exact, [&](const auto& edit) { return !ph::hard_macro(tech.macros.at(v.cells.at(v.cell.at(edit.first)).macro)); });
+      session->record_edits(exact, true);
     }
     Named_edits edits;
     for (const auto& pin : waited.edits.moves.empty() ? waited.edits.pins : waited.edits.moves) {
@@ -18190,6 +18480,31 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     }
   }
   result.prects = v.prects;
+  if (options.gui_post_cts && options.has_physical_clock_tree() && options.gui && final_handoff && !options.optimization_pending) {
+    auto clock_view = std::make_shared<View>(v);
+    prepare_rows(tech, clock_view->fp);
+    clock_view->fp.components.clear();
+    make_arrays(*clock_view, tech);
+    auto scene = gui_scene(*clock_view, tech, "post_cts", options);
+    auto clock_env = gui_map_environment(*clock_view, tech, options, control);
+    result.publish_exploration = [clock_view = std::move(clock_view), scene = std::move(scene), clock_env = std::move(clock_env)]
+                                 (const Result& accepted, const Options& settings) {
+      const auto& tech = settings.technology().lef;
+      const auto& design = clock_view->design;
+      auto session = settings.gui;
+      session->begin_phase(scene, design.node_x.data(), design.node_y.data(), design.node_x.size(), false);
+      session->set_legalizer(gui_legalizer(*clock_view, tech, settings));
+      gui::Stats stats;
+      stats.hpwl_um = gui_hpwl_um(design, design.node_x.data(), design.node_y.data(), tech.dbu);
+      const gui::Map_provider maps = [&](const std::string& k, const gui::Frame& f) {
+        return gui_map(k, design, f.x.data(), f.y.data(), f.x.size(), *clock_env);
+      };
+      const auto timing = gui_timing_provider(clock_view.get(), &tech, &settings, &accepted, &design,
+                                              design.node_x.data(), design.node_y.data(), design.node_x.size(), clock_env.get());
+      session->gate("post_cts", design.node_x.data(), design.node_y.data(), design.node_x.size(), stats, &maps, &timing);
+      session->set_legalizer({});
+    };
+  }
   if ((options.capture_exploration_end || (options.repair_trials && options.repair_trials->started)) && options.gui && final_handoff
       && !options.optimization_pending) {
     // Capture at the terminal physical handoff. A speculative repair's capture
@@ -18885,7 +19200,8 @@ int gui::serve_frozen_owner(int fd, int parent, uint64_t native_identity) {
       auto [op, data] = receive_message(fd);
       if (op == "fork") {
         std::string dir, id, patch, score, relax;
-        wire::unpack(data, dir, id, patch, score, relax);
+        bool measure_maps = true;
+        wire::unpack(data, dir, id, patch, score, relax, measure_maps);
         if (!single_owner_thread()) {
           throw std::runtime_error("snapshot owner lost its single-thread invariant");
         }
@@ -18905,9 +19221,12 @@ int gui::serve_frozen_owner(int fd, int parent, uint64_t native_identity) {
           process_group::watch_parent(owner_pid);
 #endif
           try {
-            const Map_provider maps = [frozen](const std::string& k, const Frame& f) {
-              return gui_map(k, frozen->design, f.x.data(), f.y.data(), f.x.size(), frozen->env);
-            };
+            Map_provider maps;
+            if (measure_maps) {
+              maps = [frozen](const std::string& k, const Frame& f) {
+                return gui_map(k, frozen->design, f.x.data(), f.y.data(), f.x.size(), frozen->env);
+              };
+            }
             const Timing_provider evaluate = [frozen, timer, scene, wire_rc, clock_wire, dbu](Timing_query& q) {
               const auto&   design   = frozen->design;
               const auto&   labels   = frozen->labels;

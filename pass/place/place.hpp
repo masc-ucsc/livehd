@@ -148,6 +148,8 @@ struct Options {
     bool     started = false;
   };
   bool capture_exploration_end = false;
+  bool gui_post_cts = false;
+  std::string resynth_capture;
   std::shared_ptr<Repair_trials> repair_trials;  // shared by copies of a bounded experimental repair
   bool trial_available() const { return !repair_trials || !repair_trials->started || repair_trials->used < repair_trials->limit; }
   bool take_repair_trial() const {

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Edit one repeated core at the live FP gate and replay the saved plan without the GUI."""
+from contextlib import nullcontext
 import json
 import os
 import re
@@ -9,11 +10,28 @@ from types import SimpleNamespace
 import time
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 # A folded seam travels in both axes. The same net/slot assignment goes to both
 # workers, even at a corner with tracks on multiple layers.
 sys.path.insert(0, str(Path("lhd").resolve()))
 from chunk_interfaces import proposal
+
+
+def check_interactive_floorplan_launch():
+    from chunk_flow import FloorplanWindow
+
+    command = ["lhd/lhd", "synth", "--gui-interactive"]
+    with patch("chunk_flow.subprocess.Popen") as launch, patch("chunk_flow.monitor", return_value=nullcontext({})):
+        producer = launch.return_value.__enter__.return_value
+        producer.stderr = []
+        producer.wait.return_value = 0
+        for reader_args in ([], ["--", "--gui-no-open"]):
+            assert FloorplanWindow.run(SimpleNamespace(), command + reader_args, 0) == (0, {})
+            assert launch.call_args.args[0] == command + ["--gui-no-open"] + reader_args
+
+
+check_interactive_floorplan_launch()
 
 
 def check_folded_bus():
@@ -153,7 +171,7 @@ for setting in ('synth.flat_sweep=false', f'synth.liberty={lib}/sky130hd.lib', f
 
 log = root / 'gui.log'
 with log.open('w') as output:
-    proc = subprocess.Popen(args + [str(keep), '--workdir', str(root/'gui'), '--gui', '--gui-no-open',
+    proc = subprocess.Popen(args + [str(keep), '--workdir', str(root/'gui'), '--gui-interactive', '--gui-no-open',
                                     '--set','synth.place.gui.pause=true'], stdout=output, stderr=output)
 try:
     def wait(fn):
@@ -174,7 +192,7 @@ try:
         with urllib.request.urlopen(req,timeout=5) as response:
             return json.load(response)
     wait(lambda: api('/state')['state']=='gate')
-    initial=api('/design')['chunk_plan']
+    initial=api('/chunk-plan')['chunk_plan']
     def screenshot(layer):
         with urllib.request.urlopen(host+'/screenshot.png?t='+token+'&w=160&h=120&layers='+layer,timeout=5) as response:
             return response.read()
@@ -220,7 +238,7 @@ try:
     assert copy_interface('FS',True)['status']=='applied'
     assert api('/agent',{'cmd':'export','what':'chunks','chunk':dst})['chunks'][0]['interface_copy']['orientation']=='FS'
     assert copy_interface('clear',True)['status']=='applied'
-    assert 'interface_copy' not in api('/design')['chunk_plan']['chunks'][1]
+    assert 'interface_copy' not in api('/chunk-plan')['chunk_plan']['chunks'][1]
     target={'class':'livehd.placement.chunk_guidance','design':'top','id':'test',
             'targets':[{'kind':'color','selector':color['id'],'density':0.3}]}
     cmd=api('/agent',{'cmd':'intent_apply','records':[target]})
@@ -252,7 +270,7 @@ try:
         assert reply['bindings']['communication']['pin_hpwl_dbu'] >= 0
         return reply['bindings']
     preview = policy('shared', preview=True)
-    assert api('/design')['chunk_plan'] == updated
+    assert api('/chunk-plan')['chunk_plan'] == updated
     assert len({c['implementation'] for c in preview['chunks']}) == 1
     def relationship(view):
         result=api('/agent',dict(cmd='export',what='chunk_peers',chunk=source,view=view,limit=1))
@@ -282,7 +300,7 @@ try:
            dict(move=left['id'],to_dbu=[b[0]+step,b[1]],max_overlap=.1)]
     target['geometry'] = ops
     trial = policy('shared',target['implementations'][0]['groups'],preview=True)
-    assert api('/design')['chunk_plan'] == before_move
+    assert api('/chunk-plan')['chunk_plan'] == before_move
     updated = policy('shared',target['implementations'][0]['groups'])
     assert trial == updated
     assert updated['geometry']['shared_dbu2']>0 and updated['geometry']['independent_cycles']==0
@@ -422,7 +440,7 @@ assert rows(root/'whole-home/metadata.json','chunk_feedback')[0]['status']=='pla
 # A reopened FP gate labels only measurements for the exact accepted plan.
 log = root/'measure-gui.log'
 with log.open('w') as output:
-    proc = subprocess.Popen(args+[str(index),'--workdir',str(root/'measure-gui'),'--gui','--gui-no-open',
+    proc = subprocess.Popen(args+[str(index),'--workdir',str(root/'measure-gui'),'--gui-interactive','--gui-no-open',
                                   '--set','synth.place.gui.pause=true','--set','synth.place.chunk.run=export',
                                   '--set','synth.place.chunk.require_fit=false'], stdout=output,stderr=output)
 try:
@@ -433,7 +451,7 @@ try:
     reopened=json.loads(saved['records_json'])
     assert 'local_placement' not in next(r for r in reopened if r['class'].endswith('chunk_plan'))
     assert len([r for r in reopened if r['class'].endswith('chunk_feedback')])==len(reports)
-    measured=api('/design')['chunk_plan']
+    measured=api('/chunk-plan')['chunk_plan']
     assert {r['id'] for r in measured.get('local_placement',[])}==set(reports),measured.keys()
     r=api('/agent',{'cmd':'intent_preview','records':[{'class':'livehd.placement.chunk_guidance','id':'probe','design':'top',
         'targets':[{'kind':'chunk','selector':jobs[0]['id'],'density':0.376}]}]})
@@ -490,7 +508,7 @@ assert 'changed since dispatch' in chunk('collect',bundles[2],*source,ok=False)
 
 # The live socket/HTTP API returns a durable trial immediately. Its finished
 # candidate remains selectable and exposes the corresponding physical routing map.
-with subprocess.Popen(['lhd/lhd','synth','chunk','gui',*map(str,source),'--workers','2','--no-open',
+with subprocess.Popen(['lhd/lhd','synth','chunk','gui',*map(str,source),'--workers','2','--no-open','--gui-interactive',
                        '--compare-workdir',str(root/'measure-gui')],
                       stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True) as server:
     try:

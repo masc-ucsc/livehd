@@ -9,10 +9,10 @@
 #include <stdexcept>
 
 #include "attrs.hpp"
+#include "graph_library_singleton.hpp"
 #include "growth_budget.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
-#include "pass/partition/flatten.hpp"
 #include "placement_technology.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -385,6 +385,46 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
   const auto              cells      = detail::inventory(options, technology.lef);
   const auto              controls   = detail::scan_special_pins(technology.cells, /*protect_reset=*/true);
   auto                    score = prior_timing && !prior_timing->ranking_only ? std::move(*prior_timing) : evaluate(result.placed);
+  std::optional<std::string> capture_root;
+  if (!options.resynth_capture.empty()) {
+    for (const auto node : result.placed.graph->body().nodes()) {
+      if (node.get_name() != options.resynth_capture) {
+        continue;
+      }
+      const auto io = node.get_subnode_io();
+      if (!io) {
+        break;
+      }
+      const auto capture = [&](const auto& flops) {
+        for (const auto& flop : flops) {
+          if (flop.name != io->get_name()) {
+            continue;
+          }
+          const auto pin = node.get_sink_pin(flop.d_pin);
+          if (pin.is_invalid()) {
+            return;
+          }
+          const auto source = pin.get_driver_pin();
+          if (source.is_invalid()) {
+            return;
+          }
+          const auto driver = source.get_master_node();
+          if (cell(driver, cells)) {
+            capture_root = driver.get_name();
+          }
+          return;
+        }
+      };
+      capture(technology.cells.dffs);
+      if (!capture_root) {
+        capture(technology.cells.async_dffs);
+      }
+      break;
+    }
+    if (!capture_root) {
+      throw std::invalid_argument("capture instance has no mapped combinational data driver: " + options.resynth_capture);
+    }
+  }
   rapidjson::StringBuffer trace;
   rapidjson::Writer<rapidjson::StringBuffer> w(trace);
   w.StartObject();
@@ -400,8 +440,11 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
     if (admit_trial && !admit_trial()) {
       break;
     }
-    std::string root;
-    for (auto it = score.path.rbegin(); it != score.path.rend(); ++it) {
+    if (capture_root && attempts != 0) {
+      break;
+    }
+    std::string root = capture_root.value_or("");
+    for (auto it = score.path.rbegin(); !capture_root && it != score.path.rend(); ++it) {
       const auto colon = it->rfind(':');
       if (colon == std::string::npos) {
         continue;
@@ -432,14 +475,7 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
     bool kept = false;
     try {
       hhds::GraphLibrary draft;
-      auto               graph = partition::flatten_hierarchy(result.placed.graph.get(),
-                                                              &draft,
-                                                              result.placed.graph->get_name(),
-                                                              nullptr,
-                                                              false,
-                                                              {},
-                                                              {},
-                                                              true);
+      auto               graph = copy_with_callees(draft, *result.placed.graph);
       if (!graph) {
         throw std::runtime_error("cannot clone cone trial");
       }
@@ -532,6 +568,18 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
       const auto next   = evaluate(placed);
       w.Key("delay");
       w.Double(next.delay);
+      w.Key("before_wns_ps");
+      if (score.wns && std::isfinite(*score.wns)) {
+        w.Double(*score.wns * score.time_unit_ps);
+      } else {
+        w.Null();
+      }
+      w.Key("wns_ps");
+      if (next.wns && std::isfinite(*next.wns)) {
+        w.Double(*next.wns * next.time_unit_ps);
+      } else {
+        w.Null();
+      }
       w.Key("area");
       w.Double(next.area);
       kept = timing_improves(score, next);
@@ -1100,14 +1148,7 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
       bool kept = false;
       try {
         hhds::GraphLibrary draft;
-        auto               graph = partition::flatten_hierarchy(result.placed.graph.get(),
-                                                  &draft,
-                                                  result.placed.graph->get_name(),
-                                                  nullptr,
-                                                  false,
-                                                                {},
-                                                                {},
-                                                  true);
+        auto               graph = copy_with_callees(draft, *result.placed.graph);
         if (!graph) {
           throw std::runtime_error("cannot clone color trial");
         }

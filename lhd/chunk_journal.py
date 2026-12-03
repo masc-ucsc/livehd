@@ -30,6 +30,8 @@ class Journal:
 
             db.execute('CREATE TABLE IF NOT EXISTS clock (id INTEGER PRIMARY KEY, epoch INTEGER)')
             db.execute('INSERT OR IGNORE INTO clock VALUES(1,0)')
+            db.execute('CREATE TABLE IF NOT EXISTS publication (id INTEGER PRIMARY KEY, state TEXT NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS requests (id TEXT PRIMARY KEY, operation TEXT, receipt TEXT)')
 
     def epoch(self, advance=False):
         with self.connection() as db:
@@ -55,6 +57,48 @@ class Journal:
         with self.connection() as db:
             entry = db.execute('SELECT before,trial,branch FROM undo WHERE after=?', (after,)).fetchone()
         return (after, json.loads(entry[0]), entry[1], entry[2]) if entry else None
+
+    @staticmethod
+    def pending(root):
+        path = root / 'experiments.sqlite3'
+        if not path.is_file():
+            return None
+        with contextlib.closing(sqlite3.connect(path, timeout=10)) as db:
+            # An older workspace may have a journal that predates publications.
+            exists = db.execute("SELECT 1 FROM sqlite_master WHERE name='publication' AND type='table'").fetchone()
+            row = db.execute('SELECT state FROM publication WHERE id=1').fetchone() if exists else None
+        return json.loads(row[0]) if row else None
+
+    def finish_publication(self):
+        with self.connection() as db:
+            db.execute('DELETE FROM publication WHERE id=1')
+
+    def receipt(self, request_id, operation):
+        if request_id is None:
+            return None
+        with self.connection() as db:
+            row = db.execute('SELECT operation,receipt FROM requests WHERE id=?', (request_id,)).fetchone()
+        if row is None:
+            return None
+        if json.loads(row[0]) != operation:
+            raise ValueError('request_id was already used for a different placement decision')
+        return json.loads(row[1])
+
+    def publish(self, state, constraints, receipt, trial, branch, action, finding, *,
+                previous=None, request_id=None, operation=None):
+        """Commit the accepted state, undo reference and decision before updating the file mirror."""
+        after = receipt['revision']
+        with self.connection() as db:
+            pending = {'state': state, 'constraints': constraints}
+            db.execute('INSERT INTO publication VALUES(1,?)', (json.dumps(pending, allow_nan=False),))
+            db.execute('INSERT OR IGNORE INTO accepted VALUES(?,?)', (after, json.dumps(state)))
+            if previous is not None:
+                db.execute('INSERT OR REPLACE INTO undo VALUES(?,?,?,?)', (after, json.dumps(previous), trial, branch))
+            db.execute('UPDATE clock SET epoch=epoch+1 WHERE id=1')
+            if trial is not None:
+                db.execute('INSERT INTO decisions VALUES(NULL,?,?,?,?,?)', (trial, branch, action, finding, time.time()))
+            if request_id is not None:
+                db.execute('INSERT INTO requests VALUES(?,?,?)', (request_id, json.dumps(operation), json.dumps(receipt)))
 
     def saved_main(self, rev, required=True):
         with self.connection() as db:

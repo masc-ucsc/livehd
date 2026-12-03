@@ -20,7 +20,7 @@ tech = Path('inou/lefdef/tests/data')
 sdc=root/'chip.sdc'
 sdc.write_text('create_clock -name virtual_clock -period 1\nset_input_delay 0.1 -clock virtual_clock [all_inputs]\nset_output_delay 0.1 -clock virtual_clock [all_outputs]\n')
 work = root/'W'
-argv = ['lhd/lhd_gui_fixture', 'synth', str(dut), '--top', 'chip', '--workdir', str(work), '--gui', '--gui-no-open',
+argv = ['lhd/lhd_gui_fixture', 'synth', str(dut), '--top', 'chip', '--workdir', str(work), '--gui-interactive', '--gui-no-open',
         '--set', f'synth.sdc={sdc}', '--set', f'synth.liberty={tech}/sky130hd.lib', '--set', f'synth.lef={tech}/sky130hd.tlef,{tech}/sky130hd.lef',
         '--set', 'synth.place=true', '--set', 'synth.timing=true','--set','synth.place.resize=false', '--set', 'synth.place.timing_driven=false',
         '--set', 'synth.place.explore.history_mb=1', '--set', 'synth.place.gui.pause=true','--set','synth.place.iterations=20','--set','synth.place.grid.density=8']
@@ -32,6 +32,24 @@ session_limited = '--session-memory-limit' in sys.argv
 disk_limited = '--disk-limit' in sys.argv
 unavailable = '--unavailable-timing' in sys.argv
 check_bundle = '--joined-metadata' in sys.argv
+agent_workflows = '--agent-workflows' in sys.argv
+if agent_workflows:
+    dut.write_text('''module tile(input clk, input [7:0] d, output reg [7:0] q);
+  always @(posedge clk) q <= (q ^ d) + {q[6:0], q[7]};
+endmodule
+module chip(input clk, input [15:0] d, output [15:0] q);
+  tile u0(clk, d[7:0], q[7:0]);
+  tile u1(clk, d[15:8], q[15:8]);
+endmodule
+''')
+    sdc.write_text('create_clock -name clk -period 5 [get_ports clk]\n'
+                   'set_input_delay -clock clk 0 [get_ports d*]\n'
+                   'set_output_delay -clock clk 0 [all_outputs]\n')
+    argv += ['--set', 'synth.timing.engine=fast', '--set', 'synth.place.pcrs.clock=true',
+             '--set', 'synth.place.pcrs.leaf_fanout=4', '--set', 'synth.place.gui.post_cts=true',
+             '--set', 'synth.place.legroute=false', '--set', 'synth.place.resynth=false',
+             '--set', 'synth.place.wl_resynth=false', '--set', 'synth.place.virtual_buffers=false',
+             '--set', 'synth.place.explore.jobs=1']
 if check_bundle:
     hints = {'class':'livehd.placement.hints','design':'chip','id':'layout','schema_version':2,'templates':[]}
     other = {'class':'annotation','design':'chip','id':'note','cookie':2**64-1}
@@ -104,6 +122,89 @@ with temp as long_temp, log.open('w') as output:
         def call(cmd,**kwargs):
             req=urllib.request.Request(base+'/agent?t='+token,data=json.dumps({'cmd':cmd,**kwargs}).encode())
             return json.loads(urllib.request.urlopen(req,timeout=30).read())
+        if agent_workflows:
+            wait(lambda: call('state')['state'] == 'gate')
+            assert call('cmd',command={'cmd':'run'})['ok']
+            def gate(label):
+                s = call('state')
+                if s['state'] == 'gate' and s['gate'] == label:
+                    return s
+                if s['state'] == 'gate':
+                    assert call('cmd',command={'cmd':'continue'})['ok']
+                return None
+            edit = wait(lambda: gate('edit'))
+            flops = call('inspect', what='members', hierarchy='u0', kind='flops')['names']
+            assert len(flops) == 8, flops
+            assert call('inspect', what='members', hierarchy='u')['names'] == []
+            cone = call('inspect', what='cone', name=flops[0], highlight=True, limit=256)
+            assert cone['ok'] and cone['frame'] == edit['frame'] and cone['names'][0] == flops[0], cone
+            assert any(n.startswith('u0.') for n in cone['names'][1:]) and not any(n.startswith('u1.') for n in cone['names']), cone
+            assert cone['highlight_id'] >= 0
+            assert call('inspect', what='cone', name=flops[0], limit=1)['truncated']
+            assert not call('trial', tier='T1', branches={'alias': {'copy': {'source':'u0','target':'u','offset_dbu':[0,0]}}})['ok']
+            copy = call('trial', tier='T1', branches={'reuse': {'copy': {'source':'u0','target':'u1','offset_dbu':[0,0]}}},
+                        maps=False, wait_ms=10000)
+            assert copy['branches']['reuse']['state']=='done', copy
+            copied = copy['branches']['reuse']['patch'][0]['nodes']
+            assert set(copied) == set(call('inspect', what='members', hierarchy='u1', limit=4096)['names']), copied
+            assert call('discard', trial=copy['trial'])['closed']==2
+            local = call('trial', tier='T2', branches={'local':{'moves':[]}}, scope={'hierarchy':'u0','kind':'flops'},
+                         maps=False, budget={'iterations':1, 'active_cells':8}, wait_ms=10000)
+            assert all(b['state']=='done' and b['active_cells']==len(flops) for b in local['branches'].values()), local
+            assert call('discard', trial=local['trial'])['closed']==2
+            selected = call('trial',tier='T3',capture=flops[0],branches={'cone':{'moves':[]}},wait_ms=20000)
+            assert selected['ok'] and all(b['state']=='done' for b in selected['branches'].values()), selected
+            compared = call('compare',trial=selected['trial'],branch='cone')
+            assert compared['ok'], compared
+            assert 'frequency_mhz' in compared['delta'], compared
+            old_frequency = selected['branches']['control']['result']['summary']['timing']['endpoints']['frequency_mhz']
+            new_frequency = selected['branches']['cone']['result']['summary']['timing']['endpoints']['frequency_mhz']
+            if compared['timing_coverage'] == 'matched' and old_frequency is not None and new_frequency is not None:
+                assert abs(compared['delta']['frequency_mhz']-(new_frequency-old_frequency)) < 1e-9, compared
+            else:
+                assert compared['delta']['frequency_mhz'] is None, compared
+            assert selected['branches']['cone']['result']['repair_trials'] == 1, selected
+            assert selected['branches']['cone']['result']['resynthesis_report']['attempts'] == 1, selected
+            assert selected['branches']['control']['result']['repair_trials'] == 0, selected
+            assert call('discard',trial=selected['trial'])['closed']==2
+            clock_trial = call('trial',tier='T2',branches={'fanout':{'clock':{'leaf_fanout':8}}},wait_ms=20000)
+            assert clock_trial['ok'] and all(b['state']=='done' for b in clock_trial['branches'].values()), clock_trial
+            assert call('compare',trial=clock_trial['trial'],branch='fanout')['ok'], clock_trial
+            assert all(b['result']['clock']['ok'] for b in clock_trial['branches'].values()), clock_trial
+            assert call('discard',trial=clock_trial['trial'])['closed']==2
+            clock_trial = call('trial', tier='T2', branches={'fanout':{'clock':{'leaf_fanout':8}}},
+                               wait_ms=20000, replay_reference=True)
+            compared = call('compare', trial=clock_trial['trial'], branch='fanout')
+            assert compared['ok'] and compared['replayed_baseline'] == edit['placement_identity'], (clock_trial, compared)
+            assert 'replayed-reference' in call('apply', trial=clock_trial['trial'], branch='fanout')['error']
+            assert call('discard', trial=clock_trial['trial'])['closed']==2
+            assert call('cmd',command={'cmd':'continue'})['ok']
+            cts = wait(lambda: gate('post_cts'))
+            nets = call('clock',what='nets',sort='fanout')
+            assert nets['ok'] and nets['nets'], nets
+            branch = call('clock',what='branch',branch='clk',highlight=True)
+            assert branch['ok'] and branch['count']==16, branch
+            assert not call('move',nodes=[flops[0]],dx=0,dy=0)['ok']
+            leaf = next(row for row in nets['nets'] if 0 < row['endpoints'] < 16)
+            leaf_flops = call('clock',what='branch',branch=leaf['net'])['names']
+            other = next(name for name in branch['names'] if name not in leaf_flops)
+            other_pose = call('describe', name=other)['node']
+            dbu = json.loads(urllib.request.urlopen(f'{base}/design?t={token}', timeout=10).read())['dbu']
+            outside = {'name':other,'x_dbu':round(other_pose['x_um']*dbu),'y_dbu':round(other_pose['y_um']*dbu)}
+            rejected = call('trial',tier='T2',branches={'outside':{'moves':[outside]}},
+                            scope={'clock_branch':leaf['net'],'halo_dbu':100000},budget={'iterations':1},wait_ms=10000)
+            assert 'frozen exterior' in rejected['branches']['outside']['error'], rejected
+            assert call('discard',trial=rejected['trial'])['closed']==1
+            relaxed = call('trial',tier='T2',branches={'flops':{'moves':[]}},scope={'clock_branch':leaf['net']},
+                           maps=False,budget={'iterations':1,'active_cells':16},wait_ms=20000)
+            assert relaxed['ok'] and all(b['state']=='done' and b['active_cells']==len(leaf_flops)
+                                         for b in relaxed['branches'].values()), relaxed
+            assert not call('apply',trial=relaxed['trial'],branch='flops')['ok']
+            assert call('state')['placement_identity']==cts['placement_identity']
+            assert call('discard',trial=relaxed['trial'])['closed']==2
+            assert call('cmd',command={'cmd':'finish'})['ok']
+            assert main.wait(timeout=30)==0, log.read_text()[-5000:]
+            sys.exit(0)
         if native:
             def paused():
                 s = call('state')
@@ -296,7 +397,44 @@ with temp as long_temp, log.open('w') as output:
             sys.exit(0)
         if snapshot:
             assert call('hello')['capabilities']['snapshot']
+            before = call('state')
+            branches = {'stay': {'moves': []}, 'outside': {'moves': [{'name': 'absent', 'x_dbu': 0, 'y_dbu': 0}]}}
+            scan = call('screen', branches=branches, hypothesis='Compare an unchanged geometry branch')
+            assert scan['branches']['control']['state'] == scan['branches']['stay']['state'] == 'done', scan
+            assert scan['branches']['outside']['ok'] is False, scan
+            events = work/'synth/place/experiments.jsonl'
+            bytes_before = events.stat().st_size
+            for _ in range(8):
+                assert call('trials', trial=scan['trial'], tier='T0')['branches'] == scan['branches']
+            assert events.stat().st_size == bytes_before
+            assert call('compare', trial=scan['trial'], branch='stay', tier='T0')['ok']
+            trial = call('trial', trial=scan['trial'], tier='T1', branches={'stay': {'moves': []}}, wait_ms=20000)
+            assert trial['trial'] == scan['trial'] and trial['tiers'] == ['T0', 'T1'], trial
+            assert all(r['state'] == 'done' for r in trial['branches'].values()), trial
+            delta = call('compare', trial=trial['trial'], branch='stay')['delta']
+            assert all(delta[key] == 0 for key in ('hpwl_um', 'cell_area_um2', 'core_area_um2')), delta
+            full_timing = trial['branches']['stay']['result']['summary']['timing']
+            assert call('state')['placement_identity'] == before['placement_identity']
+            assert call('discard', trial=trial['trial'], tier='T0')['closed'] == 3
+            assert call('discard', trial=trial['trial'], tier='T1')['closed'] == 2
+            timing_only = call('trial', tier='T1', branches={'stay': {'moves': []}}, maps=False, wait_ms=20000)
+            measured = timing_only['branches']['stay']
+            assert measured['state'] == 'done' and measured['maps'] is False, measured
+            assert measured['result']['summary']['timing'] == full_timing
+            assert measured['result']['summary']['routing']['overflow'] is None
+            assert call('state', target=measured['id'])['map_frame'] == 0
+            for _ in range(3):
+                assert call('trials', trial=timing_only['trial'])['branches']['stay'] == measured
+            observed = [event for event in call('history', trial=timing_only['trial'])['events']
+                        if event['event'] == 'observed' and
+                        all(row['state'] == 'done' for row in event['payload']['branches'].values())]
+            assert len(observed) == 1, observed
+            assert call('discard', trial=timing_only['trial'])['closed'] == 2
             cell = call('find', scope='cells', regex='.', limit=1)['names'][0]
+            preview = call('trial', tier='T2', branches={'stay': {'moves': []}},
+                           scope={'around': [cell], 'margin_um': 0.1}, preview=True)
+            assert preview['ok'] and preview['baseline'] == before['baseline_identity'], preview
+            assert preview['active_objects'] >= 1 and len(preview['scope']['box']) == 4, preview
             for patch in ([], [{'cmd':'move','nodes':[cell],'dx':[750],'dy':[250]}]):
                 measured = {}
                 for kind in ('snapshot','replay'):
@@ -343,8 +481,43 @@ with temp as long_temp, log.open('w') as output:
             assert all(before[k]==after[k] for k in ('frame','trace_seq','evaluation_frame','evaluation_seq','placement_identity'))
             assert call('hello')['capabilities']['snapshot_ready']
             assert trace.read_bytes()==actions
+            candidate = call('trial', tier='T2', branches={'refine': {'moves': []}},
+                             budget={'iterations': 2}, wait_ms=20000)
+            assert candidate['branches']['refine']['state'] == 'done', candidate
+            ident = candidate['trial']
+            target = candidate['branches']['refine']['id']
+            measured = call('state', target=target)['placement_identity']
+            applied = call('apply', trial=ident, branch='refine', wait_ms=10000)
+            assert applied['ok'], applied
+            assert call('state')['placement_identity'] == measured, (applied, measured)
+            if measured != before['placement_identity']:
+                assert applied['status'] == 'applied', applied
+                undone = call('undo', trial=ident, wait_ms=10000)
+                assert undone['ok'] and undone['status'] == 'applied', undone
+                assert call('state')['placement_identity'] == before['placement_identity']
+                assert not call('apply', trial=ident, branch='refine')['ok']
+            else:
+                assert applied['status'] in ('unchanged', 'applied'), applied
+            assert call('discard', trial=ident)['closed'] == 2
             assert call('cmd',command={'cmd':'finish'})['ok']
             assert main.wait(timeout=30)==0, log.read_text()[-3000:]
+            assert not (work/'synth/place/gui_agent.json').exists()
+            events = work/'synth/place/experiments.jsonl'
+            with events.open('a') as interrupted:
+                interrupted.write('{"partial":')
+            restart_log = root/'snapshot-restart.log'
+            with restart_log.open('w') as restart_output:
+                main = subprocess.Popen(argv, stdout=restart_output, stderr=subprocess.STDOUT, env=env)
+                restart_page = wait(lambda: re.search(r'lhd synth --gui: (http://127\S+)', restart_log.read_text()))[1]
+                base, token = restart_page.split('/?t=')
+                wait(lambda: call('state')['state'] == 'gate')
+                archive = call('trials', trial=scan['trial'], tier='T1')
+                assert archive['archived'] and archive['branches']['stay']['state'] == 'done', archive
+                assert {'submitted', 'observed', 'compared'} <= {
+                    row['event'] for row in call('history', trial=scan['trial'])['events']}
+                assert call('screen', branches={'stay': {'moves': []}})['ok']
+                assert all(json.loads(line) for line in events.read_text().splitlines())
+                assert call('cmd', command={'cmd':'finish'})['ok'] and main.wait(timeout=30)==0
             sys.exit(0)
         stale=call('explore_begin', expect={'frame':before['frame']+1})
         assert not stale['ok'] and 'stale' in stale['error'], stale

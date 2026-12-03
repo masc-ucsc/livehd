@@ -167,7 +167,7 @@ bool Chunk_seed_store::save() {
 Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, const Chunk_plan& plan, std::span<const int> owners,
                                       std::span<const std::string> names, int iterations, int threads, bool detailed,
                                       const std::function<void(size_t, Chunk_job&)>& export_job, std::optional<size_t> only,
-                                      Chunk_seed_store* store) {
+                                      Chunk_seed_store* store, const std::function<void(std::string_view, int)>& progress) {
   Chunk_refine_stats stats;
   if (!export_job && (plan.chunks.size() < 2 || iterations <= 0)) {
     return stats;
@@ -290,6 +290,9 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       continue;
     }
     const auto& c = plan.chunks[j];
+    if (progress) {
+      progress(c.id, 0);
+    }
     const auto  b = c.worker_box();
     excluded[j].insert(excluded[j].end(), c.exclusions.begin(), c.exclusions.end());
     const double w = b[2] - b[0], h = b[3] - b[1];
@@ -477,6 +480,13 @@ Chunk_refine_stats refine_chunk_seeds(dp::Design& d, const Chunk_model& model, c
       opts.bins_x = opts.bins_y = 8;
       opts.legalize             = true;
       opts.detailed_place       = detailed;
+      if (progress) {
+        opts.interact_interval = 4;
+        opts.interact          = [&](const dp::InteractView& view) {
+          progress(c.id, view.iteration);
+          return dp::InteractUpdate{};
+        };
+      }
       // Some trial rectangles cannot be legalized in isolation (e.g. irregular rows). Their soft FP seeds remain valid.
       try {
         if (!dp::place(local, opts).legal) {

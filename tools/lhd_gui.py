@@ -80,6 +80,9 @@ def parse_value(text):
 
 
 def request(path, payload, timeout=30):
+    wait = payload.get('wait_ms')
+    if type(wait) is int and 0 <= wait <= 60000:
+        timeout = max(timeout, wait / 1000 + 5)
     conn = Unix_connection(path, timeout)
     conn.request('POST', '/agent', body=json.dumps(payload), headers={'Content-Type': 'application/json'})
     reply = conn.getresponse().read()
@@ -129,7 +132,7 @@ def local_command(args):
     if args.command == 'edit' and 'edit' not in pairs:
         options = {k:pairs.pop(k) for k in ('home','stage','names','iterations','hypothesis','scope') if k in pairs}
         return call(dict(cmd='edit', edit=pairs, **options))
-    if args.command == 'trial' and 'candidates' not in pairs:
+    if args.command == 'trial' and 'candidates' not in pairs and 'branches' not in pairs:
         options = {k:pairs.pop(k) for k in ('home','stage','names','iterations','metric','scope','hypothesis','keep_if','wait') if k in pairs}
         return call(dict(cmd='trial', candidates=pairs, **options))
     if args.command == 'help':

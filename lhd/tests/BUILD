@@ -3089,6 +3089,16 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_gui_agent_workflows_smoke",
+    args = ["--agent-workflows"],
+    size = "small",
+    timeout = "short",
+    srcs = ["lhd_gui_explore_smoke.py"],
+    data = ["//inou/lefdef:test_data", "//lhd:lhd_gui_fixture"],
+    tags = ["pnr-full"],
+)
+
+sh_test(
     name = "lhd_gui_joined_metadata_smoke",
     args = ["--joined-metadata"],
     size = "small",

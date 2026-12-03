@@ -64,10 +64,23 @@ def remember_contact(state, net, xy):
         del history[:-4]
 
 
-def atomic_json(path, value):
+def atomic_json(path, value, *, sync=False):
     with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as out:
-        json.dump(value, out, allow_nan=False)
-    os.replace(out.name, path)
+        scratch = Path(out.name)
+        try:
+            json.dump(value, out, allow_nan=False)
+            out.flush()
+            if sync:
+                os.fsync(out.fileno())
+            os.replace(scratch, path)
+            if sync:
+                folder = os.open(path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(folder)
+                finally:
+                    os.close(folder)
+        finally:
+            scratch.unlink(missing_ok=True)
 
 
 def place_dir(workdir=None):
@@ -117,6 +130,8 @@ class Workspace:
         self.path = self.root / 'state.json'
 
     def read_state(self):
+        if (pending := Journal.pending(self.root)) is not None:
+            return pending['state']
         return json.loads(self.path.read_text()) if self.path.exists() else {'results': {}, 'contacts': {}}
 
     @staticmethod
@@ -136,8 +151,49 @@ class Workspace:
                 return self.read_state()
             return self.recover(self.read_state())
 
-    def save(self, state):
-        atomic_json(self.path, state)
+    def save(self, state, *, sync=False):
+        atomic_json(self.path, state, sync=sync)
+
+    def constraints(self, state):
+        """Serialize persistent placement intent in chunk-relative coordinates."""
+        path = self.manifest.parent / 'constraints.json'
+        bundle = json.loads(path.read_text()) if path.is_file() else []
+        dbu = self.index['dbu_per_um']
+        macros, origins = [], {}
+        for home, holds in sorted(state.get('holds', {}).items()):
+            fixed = {name for name, axes in holds.items() if all(value is not None for value in axes)}
+            if not fixed:
+                continue
+            # Use the macro handoff when final placement has made the macro immutable.
+            stages = self.rows(state, [home])[0]
+            stage = next((stages[k] for k in ('macro', 'final') if stages[k].get('positions')), None)
+            if stage is None:
+                raise ValueError(f'cannot serialize macro holds for {home} without a placement')
+            image = json.loads(Path(stage['positions']).read_text())[0]
+            xl, yl = self.chunks[home]['box_dbu'][:2]
+            origins[home] = [xl, yl]
+            orientations = image.get('macro_orientations', {})
+            for i, _, _ in image['macro_sizes_dbu']:
+                name, x, y = image['nodes'][i]
+                if name in fixed:
+                    macros.append(dict(name=name, mode='fixed', frame='chunk', chunk=home,
+                                       x_um=(x-xl)/dbu, y_um=(y-yl)/dbu, orient=orientations.get(name, 'N')))
+        record = dict(schema_version=1, id='accepted', design=self.design, dbu_per_um=dbu, macros=macros,
+                      chunks={'origins_dbu': origins, 'holds': state.get('holds', {}),
+                              'contacts': state.get('contacts', {}), 'centroids': state.get('centroids', {})})
+        record['class'] = PREFIX + 'constraints'
+        return [r for r in bundle if (r.get('class'), r.get('design'), r.get('id'))
+                != (record['class'], self.design, record['id'])] + [record]
+
+    def finish_publication(self, journal, pending):
+        self.save(pending['state'], sync=True)
+        atomic_json(self.manifest.parent / 'constraints.json', pending['constraints'], sync=True)
+        journal.finish_publication()
+
+    def recover_publication(self):
+        if Journal.pending(self.root) is not None:
+            with self.writer():
+                pass
 
     @contextlib.contextmanager
     def writer(self):
@@ -146,6 +202,8 @@ class Workspace:
             if project.exists() and json.loads(project.read_text())['manifest'] != self.manifest.name:
                 raise ValueError('the project has been updated; reload the active floorplan')
             fcntl.flock(lock, fcntl.LOCK_EX)
+            if (pending := Journal.pending(self.root)) is not None:
+                self.finish_publication(Journal(self.root), pending)
             yield self.recover(self.read_state()), (project_fd, lock.fileno())
 
     def select(self, ids, neighbors=False):
@@ -547,7 +605,55 @@ class Workspace:
         return self.rows(state, selected)
 
 
-def serve(work, page, no_open, viewer=None, workers=None, compare_dirs=()):
+def placement_feedback(directory, request):
+    op = request.get('op', 'list')
+    if op == 'list':
+        limit, offset = request.get('limit', 25), request.get('offset', 0)
+        if type(limit) is not int or type(offset) is not int or not 1 <= limit <= 100 or offset < 0:
+            raise ValueError('invalid feedback page')
+        paths = sorted(directory.glob('*.json'), reverse=True)
+        notes = []
+        for path in paths[offset:offset + limit]:
+            note = json.loads(path.read_text())
+            note.pop('image', None)
+            notes.append(note)
+        return {'ok': True, 'notes': notes, 'total': len(paths)}
+    timestamp = time.time_ns() // 1000
+    text = request.get('text')
+    if op in ('submit', 'reply') and (not isinstance(text, str) or not text.strip() or len(text.encode()) > 4096):
+        raise ValueError('feedback needs short text')
+    if op == 'submit':
+        view, image = request.get('view'), request.get('image', '')
+        if not isinstance(view, dict) or not isinstance(image, str) or (
+            image and (not image.startswith('data:image/jpeg;base64,') or len(image) > 60_000)
+        ):
+            raise ValueError('feedback needs a view and optionally a JPEG preview')
+        ident = str(timestamp)
+        directory.mkdir(parents=True, exist_ok=True)
+        note = dict(id=ident, timestamp_us=timestamp, text=text, view=view, image=image, status='open')
+    elif op in ('get', 'reply'):
+        ident = request.get('id', '')
+        if not isinstance(ident, str) or not re.fullmatch('[0-9]{1,20}', ident):
+            raise ValueError('invalid feedback id')
+        note = json.loads((directory / (ident + '.json')).read_text())
+        if op == 'get':
+            return {'ok': True, 'note': note}
+        status = request.get('status', 'acked')
+        if status not in ('acked', 'resolved'):
+            raise ValueError('reply status must be acked or resolved')
+        note.setdefault('replies', []).append(dict(timestamp_us=timestamp, text=text))
+        note['status'] = status
+    else:
+        raise ValueError('feedback op must be list, submit, get or reply')
+    atomic_json(directory / (ident + '.json'), note)
+    return {'ok': True, 'id': ident}
+
+
+def serve(work, page, no_open, viewer=None, workers=None, compare_dirs=(), interactive=False):
+    observer_commands = {
+        'activity', 'projects', 'viewer', 'feedback', 'watch', 'list', 'show', 'preview', 'routing', 'floorplan',
+        'focus', 'select', 'scene', 'metrics', 'overview', 'history', 'next', 'replay', 'view', 'compare',
+    }
     token = secrets.token_urlsafe(32)
     primary = LivePlacement(work, workers)
     directories = list(dict.fromkeys([work.manifest.parent, *(place_dir(p) for p in compare_dirs)]))
@@ -619,6 +725,16 @@ def serve(work, page, no_open, viewer=None, workers=None, compare_dirs=()):
                 project = str(req.get('project', '0'))
                 if project not in projects:
                     raise ValueError('unknown project')
+                if not local and not interactive and (
+                    req['cmd'] not in observer_commands
+                    or req['cmd'] == 'feedback' and req.get('op', 'list') not in ('list', 'get', 'submit')
+                ):
+                    self.reply(json.dumps({'ok': False, 'error': 'placement commands require the local agent socket or --gui-interactive'}).encode(),
+                               'application/json', 403)
+                    return
+                if req['cmd'] == 'viewer':
+                    self.reply(json.dumps({'interactive': interactive}).encode(), 'application/json')
+                    return
                 if req['cmd'] == 'activity':
                     self.reply(json.dumps({'events': activity()}).encode(), 'application/json')
                     return
@@ -644,7 +760,10 @@ def serve(work, page, no_open, viewer=None, workers=None, compare_dirs=()):
                 if cmd != 'list' and req.get('generation', self.generation) != self.generation:
                     raise ValueError('floorplan changed; refresh the selection')
                 undo = []
-                if cmd == 'list':
+                if cmd == 'feedback':
+                    with live.lock:
+                        answer = placement_feedback(active.manifest.parent / 'chunk-feedback', req)
+                elif cmd == 'list':
                     answer = active.display_rows(active.rows(active.state(), active.chunks))
                 elif cmd == 'show':
                     answer = active.display_rows([active.show(active.state(), req['id'])])[0]
@@ -827,8 +946,9 @@ def serve(work, page, no_open, viewer=None, workers=None, compare_dirs=()):
 
     with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as http:
         url = f'http://127.0.0.1:{http.server_port}/#{token}'
-        with tempfile.TemporaryDirectory(prefix='lhd-live-') as directory:
-            sock = str(Path(directory) / 'agent.sock')
+        with tempfile.TemporaryDirectory(prefix='lhd-live-', dir='/tmp') as directory:
+            preferred = str(work.manifest.parent.resolve() / f'lhd-chunk-{os.getpid()}.sock')
+            sock = preferred if len(os.fsencode(preferred)) < 104 else str(Path(directory) / 'agent.sock')
             with ThreadingUnixStreamServer(sock, Handler) as server:
                 os.chmod(sock, 0o600)
                 pointer = work.manifest.parent / 'chunk_agent.json'
@@ -845,6 +965,8 @@ def serve(work, page, no_open, viewer=None, workers=None, compare_dirs=()):
                     server.shutdown()
                     if pointer.exists() and json.loads(pointer.read_text()).get('socket') == sock:
                         pointer.unlink()
+                    if sock == preferred:
+                        Path(sock).unlink(missing_ok=True)
 
 
 def interfaces(work):
@@ -951,7 +1073,7 @@ def export_args(argv, managed):
     args = list(argv)
     index = args.index('--') if '--' in args else len(args)
     flags = ['--set', 'synth.place=true', '--set', 'synth.place.fp=chunks', '--set', 'synth.place.chunk.run=export']
-    if '--gui' in args[:index] and not any(a.startswith('synth.place.gui.pause=') for a in args[:index]):
+    if any(a in ('--gui', '--gui-interactive', '--gui-no-open') for a in args[:index]) and not any(a.startswith('synth.place.gui.pause=') for a in args[:index]):
         flags += ['--set', 'synth.place.gui.pause=true']
     if managed:
         flags += ['--set', 'synth.place.chunk.pack_scopes=true']
@@ -1003,8 +1125,9 @@ finally{setTimeout(follow,500);}}follow();</script></html>"""
     def run(self, command, budget, **kwargs):
         # Relay native diagnostics and discover its authenticated browser URL.
         command = list(command)
-        if '--gui-no-open' not in command:
-            command.insert(command.index('--gui')+1, '--gui-no-open')
+        reader = command.index('--') if '--' in command else len(command)
+        if '--gui-no-open' not in command[:reader]:
+            command.insert(reader, '--gui-no-open')
         with subprocess.Popen(command, stderr=subprocess.PIPE, **kwargs) as proc, monitor(proc,budget) as usage:
             for line in proc.stderr:
                 sys.stderr.buffer.write(line)
@@ -1027,10 +1150,10 @@ def setup_project(exe, page, argv, updating):
     opts, args = parser.parse_known_args(argv[:index])
     if opts.workers is not None and opts.workers < 1:
         raise ValueError('--workers must be positive')
-    if updating and (any(a not in ('--gui', '--gui-no-open') for a in args) or argv[index:]):
+    if updating and (any(a not in ('--gui', '--gui-no-open', '--gui-interactive') for a in args) or argv[index:]):
         raise ValueError('update accepts --workdir DIR, --budget SIZE, --gui and --gui-no-open')
-    gui_args = [a for a in args if a in ('--gui', '--gui-no-open')]
-    if updating and '--gui-no-open' in gui_args and '--gui' not in gui_args:
+    gui_args = [a for a in args if a in ('--gui', '--gui-no-open', '--gui-interactive')]
+    if updating and '--gui-no-open' in gui_args and not any(a in gui_args for a in ('--gui', '--gui-interactive')):
         raise ValueError('--gui-no-open requires --gui')
     if updating:
         directory = place_dir(opts.workdir)
@@ -1053,7 +1176,7 @@ def setup_project(exe, page, argv, updating):
                     saved = json.loads((source / PROJECT).read_text())
                     previous = saved['args']
                     sep = previous.index('--') if '--' in previous else len(previous)
-                    native = [a for a in previous[:sep] if a not in ('--gui', '--gui-no-open')]
+                    native = [a for a in previous[:sep] if a not in ('--gui', '--gui-no-open', '--gui-interactive')]
                     overrides = {args[i + 1].partition('=')[0] for i, arg in enumerate(args[:-1]) if arg == '--set'}
                     native = without_settings(native, overrides)
                     reader = previous[sep + 1:] + argv[index + 1:]
@@ -1106,9 +1229,9 @@ def setup_project(exe, page, argv, updating):
             native = without_settings(native, {'lhd.ram_budget_mb'})
             native += ['--set', f"lhd.ram_budget_mb={project['budget_mib']}"]
         if updating:
-            native = [a for a in native if a not in ('--gui', '--gui-no-open')]
+            native = [a for a in native if a not in ('--gui', '--gui-no-open', '--gui-interactive')]
             native += gui_args
-            if '--gui' in gui_args and not any(a.startswith('synth.place.gui.pause=') for a in native):
+            if any(a in gui_args for a in ('--gui', '--gui-interactive')) and not any(a.startswith('synth.place.gui.pause=') for a in native):
                 native += ['--set', 'synth.place.gui.pause=true']
             if opts.guidance is not None:
                 native.append(str(opts.guidance.resolve(strict=True)))
@@ -1118,7 +1241,7 @@ def setup_project(exe, page, argv, updating):
         log = directory / 'chunk-build.log'
         # The native synth driver reuses its normal compile and mapping caches.
         # Publish the snapshot only after the export and state reconciliation both succeed.
-        viewer = FloorplanWindow('--gui-no-open' in native) if '--gui' in native else None
+        viewer = FloorplanWindow('--gui-no-open' in native) if any(a in ('--gui', '--gui-interactive', '--gui-no-open') for a in native) else None
         with log.open('w') as out:
             command = [exe, 'synth', *args]
             invocation = dict(cwd=project['cwd'], stdout=out, pass_fds=(lock_fd,))
@@ -1143,7 +1266,7 @@ def setup_project(exe, page, argv, updating):
             shutil.copyfile(seed_def,work.root/'seed.def')
         if not snapshot.exists():
             os.link(work.manifest, snapshot)
-        replace_guidance = '--gui' in native or (updating and opts.guidance is not None)
+        replace_guidance = viewer is not None or (updating and opts.guidance is not None)
         if replace_guidance and work.guidance:
             # Replay the accepted editing intent. A full saved plan would pin the
             # old source revision and prevent the planner from adapting to an ECO.
@@ -1156,8 +1279,9 @@ def setup_project(exe, page, argv, updating):
         project.update(manifest=snapshot.name, engine=engine)
         atomic_json(path, project)
         print(json.dumps(dict(workdir=str(directory.parent.parent), chunks=len(work.jobs), **summary), indent=2))
-    if '--gui' in native:
-        serve(Workspace(snapshot, exe), Path(page), '--gui-no-open' in native, viewer, workers=project.get('workers'))
+    if viewer is not None:
+        serve(Workspace(snapshot, exe), Path(page), '--gui-no-open' in native, viewer, workers=project.get('workers'),
+              interactive='--gui-interactive' in native)
 
 
 def main(exe, page, argv):
@@ -1166,7 +1290,7 @@ def main(exe, page, argv):
         return setup_project(exe, page, argv[1:], argv[0] == 'update')
     if argv[:1] == ['plan'] and argv[1:] not in (['--help'], ['-h']):
         command = [exe, 'synth', *export_args(argv[1:], False)]
-        if '--gui' not in argv:
+        if not any(a in ('--gui', '--gui-interactive', '--gui-no-open') for a in native_args):
             os.execv(exe, command)
         viewer = FloorplanWindow('--gui-no-open' in argv)
         rc, _ = viewer.run(command, 0, start_new_session=True)
@@ -1176,7 +1300,7 @@ def main(exe, page, argv):
         opts = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
         opts.add_argument('--workdir', type=Path, required=True)
         workdir = opts.parse_known_args(argv[1:])[0].workdir
-        return serve(Workspace(workdir / 'synth/place/chunks.json', exe), Path(page), '--gui-no-open' in argv, viewer)
+        return serve(Workspace(workdir / 'synth/place/chunks.json', exe), Path(page), '--gui-no-open' in argv, viewer, interactive='--gui-interactive' in argv)
     parser = argparse.ArgumentParser(prog='lhd synth chunk')
     cmds = parser.add_subparsers(dest='cmd', required=True)
     clocks = cmds.add_parser('clocks', help='inspect the chunk entries in a saved PCRS clock tree')
@@ -1195,18 +1319,19 @@ def main(exe, page, argv):
     for sub in (init, update):
         sub.add_argument('--producer-budget',metavar='SIZE',help='separate process-tree limit for source mapping and export')
         sub.add_argument('--workers',type=int,help='concurrent GUI placement workers for this project')
-        sub.add_argument('--gui', action='store_true', help='pause in the interactive floorplan editor')
+        sub.add_argument('--gui', action='store_true', help='pause at the floorplan and open the viewer')
         sub.add_argument('--gui-no-open', action='store_true', help='print GUI access details without opening a browser')
+        sub.add_argument('--gui-interactive', action='store_true', help='enable browser placement controls')
     update.add_argument('--budget', metavar='SIZE', help='resize the floorplan using a new worker budget')
     update.add_argument('--guidance', metavar='JSON', help='replace previous floorplan edits, using [] to clear them')
     update.add_argument('--workdir', metavar='DIR', help='project to update (default: current project)')
     cmds.add_parser('plan', usage='%(prog)s SOURCES --workdir DIR [synth options]',
                     help='export fp_plan with the usual synth inputs',
                     description='Supply the synthesis sources and technology. Set --set lhd.ram_budget_mb=N to size the chunks. '
-                                'Use --gui to edit the initial plan and continue into chunk placement.')
+                                'Use --gui to open the floorplan viewer before chunk placement.')
     for cmd, help_text in [('list', 'list chunks and their stage status'), ('show', 'inspect a chunk and its IO contacts'),
                            ('macro', 'place macros and save the fixed frame'), ('final', 'place cells in the accepted macro frame'),
-                           ('shapes','list screened frames in coarse wirelength order'), ('resources','report producer and worker memory and concurrent solves'), ('validate','stitch and check a final DEF using OpenROAD'), ('restore-best','restore the best complete comparable archived placement'), ('verify-wns','compare independent WNS on an archived trial, control and checkpoint'), ('explore','test a placement hypothesis against a matched control'), ('interfaces','preview or apply a shared IO slot contract'), ('routing','get directional floorplan and worker routing estimates'), ('move-io', 'move a contact and invalidate all homes on its net'), ('assemble','verify final placements and emit the assembled position manifest'), ('next','rank the next chunk to optimize'), ('score','score the assembled coordinates'), ('gui', 'open chunk placement controls')]:
+                           ('shapes','list screened frames in coarse wirelength order'), ('resources','report producer and worker memory and concurrent solves'), ('validate','stitch and check a final DEF using OpenROAD'), ('restore-best','restore the best complete comparable archived placement'), ('verify-wns','compare independent WNS on an archived trial, control and checkpoint'), ('explore','test a placement hypothesis against a matched control'), ('interfaces','preview or apply a shared IO slot contract'), ('routing','get directional floorplan and worker routing estimates'), ('move-io', 'move a contact and invalidate all homes on its net'), ('assemble','verify final placements and emit the assembled position manifest'), ('next','rank the next chunk to optimize'), ('score','score the assembled coordinates'), ('gui', 'open the chunk placement viewer')]:
         sub = cmds.add_parser(cmd, help=help_text)
         target = sub.add_mutually_exclusive_group()
         target.add_argument('--manifest', type=Path, help='exported chunk manifest')
@@ -1297,6 +1422,7 @@ def main(exe, page, argv):
             sub.add_argument('--workers',type=int,help='maximum concurrent placement workers including trials')
             sub.add_argument('--compare-workdir', action='append', type=Path, default=[], help='add a design or floorplan alternative to this viewer (repeatable)')
             sub.add_argument('--no-open', action='store_true')
+            sub.add_argument('--gui-interactive', action='store_true', help='enable browser placement controls')
     for cmd in ("dispatch", "collect", "worker"):
         sub = cmds.add_parser(
             cmd,
@@ -1436,7 +1562,7 @@ def main(exe, page, argv):
         project = work.manifest.parent / PROJECT
         if workers is None and project.is_file():
             workers = json.loads(project.read_text()).get('workers')
-        return serve(work, Path(page), args.no_open, workers=workers, compare_dirs=args.compare_workdir)
+        return serve(work, Path(page), args.no_open, workers=workers, compare_dirs=args.compare_workdir, interactive=args.gui_interactive)
     if args.cmd in ('assemble', 'score', 'next'):
         state = work.state()
         if args.cmd == 'assemble':

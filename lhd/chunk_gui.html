@@ -9,7 +9,9 @@ button,input,select{font:inherit}button{background:#16524c;color:white;border:0;
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.4rem;border-bottom:1px solid #dbe2dc}pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:14rem;overflow:auto}
 .tools{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin:.8rem 0}input[type=number]{width:8rem}#message{min-height:1.5rem}#tablebox{max-height:22rem;overflow:auto}
 @media(max-width:780px){main{padding:.8rem}.grid{grid-template-columns:minmax(0,1fr);grid-template-areas:"floor" "local" "stages"}}
-#placement{height:50vh;min-height:300px}</style><main>
+#placement{height:50vh;min-height:300px}
+.viewer .flow-control {display:none!important} #feedbackImage img {max-width:80vw;max-height:75vh}
+</style><main class="viewer">
 <h1>Chunk placement</h1>
 <div class="tools" id="projectChoice" hidden><label>Project <select id="project"></select></label><label><input type="checkbox" id="followProjects" checked> Follow active design</label><output id="activity" aria-live="polite"></output></div>
 <section aria-label="Overall placement metrics"><table><thead><tr><th>Assembled design</th><th>Pin HPWL (µm)</th><th>Estimated WNS (ps)</th><th>Chunk stages</th></tr></thead><tbody id="scores"></tbody></table><div id="validation"></div></section>
@@ -18,13 +20,17 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:.4rem;bo
 <div class="tools"><button id="macro">Run macro</button><button id="final">Run final</button><button id="placeDesign">Place design by chunk</button><label><input type="checkbox" id="neighbors"> Include neighbors</label></div>
 <div id="message" role="status"></div></section>
 <section class="local"><h2>Selected chunk</h2><div class="tools"><select id="inspect" aria-label="Inspect chunk"></select><select id="view" aria-label="Placement stage"><option>macro</option><option>final</option></select><select id="branch" aria-label="Trial branch"><option value="">Main</option></select><button id="swap" disabled>Trial macro swap</button><button id="keep" disabled>Keep branch</button><button id="undo">Undo</button><label><input type="checkbox" id="density"> Cell density</label>
-<label><input type="checkbox" id="overlay"> GP displacement</label><label><input type="checkbox" id="follow" checked> Follow active chunk and trial</label><button id="fit">Fit</button></div><canvas id="placement" aria-label="Selected chunk placement"></canvas><p id="caption"></p><pre id="feedback"></pre>
+<label><input type="checkbox" id="overlay"> GP displacement</label><label><input type="checkbox" id="controlOverlay"> Compare with control</label><label><input type="checkbox" id="follow" checked> Follow active chunk and trial</label><button id="fit">Fit</button></div><canvas id="placement" aria-label="Selected chunk placement"></canvas><p id="caption"></p><pre id="feedback"></pre>
 <details><summary>Boundary contacts</summary><div class="tools"><select id="ports" aria-label="Contact net"></select>
 <label>X (DBU) <input type="number" id="x"></label><label>Y (DBU) <input type="number" id="y"></label>
 <button id="move">Move IO</button><button id="accept">Use macro feedback</button></div>
 <div class="tools"><label><input type="checkbox" id="ioOrder"> Order bus bits</label>
 <select id="ioSpread" aria-label="IO spacing"><option value="">Project IO spacing</option><option value="yes">Spread tracks</option><option value="no">Nominal tracks</option></select>
 <button id="ioScreen">Check boundary slots</button><button id="ioTrial">Test with local placement</button></div><output id="ioResult"></output></details></section></div>
+<section><h2>Questions and feedback</h2>
+<form id="feedbackForm"><label>Note about this view <textarea id="feedbackText" required maxlength="4000" rows="3"></textarea></label>
+<button>Send to agent</button></form><output id="feedbackStatus" aria-live="polite"></output><div id="feedbackNotes"></div>
+<dialog id="feedbackImage"><form method="dialog"><button>Close saved view</button></form><img alt="Placement at annotation time"></dialog></section>
 <section><h2>Experiments</h2><div class="tools"><input type="search" id="query" aria-label="Search experiments" placeholder="Search findings or objects"><button id="more">Older</button><button id="latest">Latest</button></div><div id="records"></div></section>
 <section><h2>Next chunk</h2><select id="priority" aria-label="Search objective"><option value="hpwl">HPWL</option><option value="wns">WNS</option><option value="density">Density overflow</option></select><div id="next"></div></section></main>
 <script>
@@ -33,6 +39,11 @@ const canvas = document.querySelector('canvas');
 const selected = new Set();
 const [token, project='0'] = location.hash.slice(1).split('~');
 let generation;
+const flowControls='macro final placeDesign neighbors swap keep undo x y move accept ioOrder ioSpread ioScreen ioTrial';
+for(const id of flowControls.split(' ')){
+  const control=$(id);
+  (control.closest('label')||control).classList.add('flow-control');
+}
 const followKey='follow-projects:'+token;
 $('followProjects').checked=sessionStorage.getItem(followKey)!=='off';
 $('followProjects').onchange=()=>sessionStorage.setItem(followKey,$('followProjects').checked?'on':'off');
@@ -61,7 +72,7 @@ async function followProjects(){
 let rows = [], boxes = [], detail = null, preview = null, busy = false, inspection = 0;
 
 let tiles={}, historyPage=0, latestTrial=null, mapRevision='', zoom=1, center=null, cameraHome='';
-let liveScene = null, hitBoxes = [], observed = '', watchBusy = false;
+let liveScene = null, referenceScene = null, hitBoxes = [], observed = '', watchBusy = false;
 async function api(cmd, fields = {}) {
   const response = await fetch('/chunk', {
     method: 'POST',
@@ -224,6 +235,17 @@ function drawPlacement() {
       ctx.fillRect(px(xl+(i%n)*w),py(yl+(1+Math.floor(i/n))*h),w*unit,h*unit);
     });
   }
+  if($('controlOverlay').checked&&scene&&referenceScene?.home===scene.home&&
+     referenceScene.bins===scene.bins&&referenceScene.cell_density&&scene.cell_density){
+    const n=scene.bins,w=(xh-xl)/n,h=(yh-yl)/n;
+    scene.cell_density.forEach((value,i)=>{
+      const base=referenceScene.cell_density[i];
+      if(value==null||base==null)return;
+      const delta=value-base;
+      ctx.fillStyle=(delta>0?'rgba(211,90,38,':'rgba(40,127,155,')+Math.min(.7,Math.abs(delta))+')';
+      ctx.fillRect(px(xl+(i%n)*w),py(yl+(1+Math.floor(i/n))*h),w*unit,h*unit);
+    });
+  }
   const nodes = scene ? Object.entries(scene.nodes) : (preview?.boxes_dbu || []).map(b => [null, b]);
   const hue=chunkHue(detail.id),marked = new Set(scene?.selected || []);
   hitBoxes = [];
@@ -231,8 +253,9 @@ function drawPlacement() {
     const rect = [px(x), py(y+h), Math.max(1,w*unit), Math.max(1,h*unit)];
     if(macro)drawMacro(ctx,rect,hue);
     else {ctx.fillStyle=$('density').checked ? '#54917e44' : '#54917e';ctx.fillRect(...rect);}
-    const previous=scene?.gp_nodes?.[name];
-    if($('overlay').checked && previous && (previous[0]!==x || previous[1]!==y)){
+    const compared=$('controlOverlay').checked && referenceScene?.home===scene?.home;
+    const previous=compared?referenceScene?.nodes?.[name]:$('overlay').checked?scene?.gp_nodes?.[name]:null;
+    if(previous && (previous[0]!==x || previous[1]!==y)){
       ctx.strokeStyle='#ce6d25';ctx.lineWidth=1;
       ctx.beginPath();ctx.moveTo(px(previous[0]+w/2),py(previous[1]+h/2));ctx.lineTo(px(x+w/2),py(y+h/2));ctx.stroke();
     }
@@ -269,7 +292,13 @@ async function inspect() {
 
   if (image || $('branch').value) {
     const snapshot = await api('scene', {home:id,stage,overlay:$('overlay').checked});
+    let reference=null;
+    if($('controlOverlay').checked&&snapshot.view&&snapshot.view[1]!=='control'){
+      try{reference=await api('scene',{home:id,stage,branch_view:[snapshot.view[0],'control']})}
+      catch(e){$('message').textContent='Matched control unavailable'}
+    }
     if (inspection !== request) return;
+    referenceScene = reference;
     liveScene = snapshot;
     const pair=(snapshot.selected||[]).map(n=>snapshot.nodes[n]);
     $('swap').disabled = stage!=='macro'||!!snapshot.view||pair.length!==2||!pair.every(b=>b?.[4])||
@@ -277,7 +306,9 @@ async function inspect() {
     if (snapshot.home === id) detail.ports = snapshot.ports;
   } else liveScene = null;
   $('feedback').textContent = liveScene?.view ? '' : 'Macro: ' + metrics(d.macro) + '\nFinal: ' + metrics(d.final);
-  const timing = liveScene?.estimated_wns_ps == null ? 'WNS unavailable' : 'Estimated WNS ' + liveScene.estimated_wns_ps.toFixed(2) + ' ps · ' + liveScene.timed_nets+' timed nets';
+  const slack=liveScene?.metric_records?.wns;
+  const timing=slack?.value==null?'WNS unavailable':'Boundary RC estimate '+fmt(slack.value)+' ps · '+liveScene.timed_nets+' timed nets';
+  $('caption').title=slack?'Measured on chunk '+slack.scope+' · frame '+slack.frame+' · '+slack.validity:'';
   const occupancy = liveScene?.cell_density;
   const pct=v=>(100*v).toFixed(1)+'%';
   const density = occupancy ? ' · target '+pct(liveScene.target_density)+' · peak '+pct(liveScene.peak_density)+' · overflow '+pct(liveScene.overflow_fraction) : '';
@@ -370,7 +401,7 @@ $('ports').onchange = () => {contact();api('focus',{home:detail.id,net:Number($(
 $('inspect').onchange = async () => {try {await api('focus',{home:$('inspect').value});await inspect();} catch(e){error(e);}};
 $('view').onchange = async () => {try {await api('focus',{home:$('inspect').value,stage:$('view').value});await inspect();} catch(e){error(e);}};
 $('density').onchange = drawPlacement;
-$('overlay').onchange = ()=>inspect().catch(error);
+$('overlay').onchange = $('controlOverlay').onchange = ()=>inspect().catch(error);
 $('placeDesign').onclick=()=>action('place-design',{});
 $('fit').onclick=()=>{zoom=1;center=null;drawPlacement();};
 $('placement').onwheel=e=>{
@@ -381,11 +412,30 @@ $('placement').onwheel=e=>{
   center=zoom===1?null:[x-(e.offsetX-$('placement').clientWidth/2)/unit,y+(e.offsetY-$('placement').clientHeight/2)/unit];
   drawPlacement();
 };
+let placementPan=null,lastPan=false;
+$('placement').onpointerdown=e=>{
+  const camera=$('placement').camera;
+  if(e.button!==0||!camera)return;
+  const {unit,xl,yh,left,top}=camera;
+  lastPan=false;
+  placementPan={x:e.clientX,y:e.clientY,unit,center:[xl+($('placement').clientWidth/2-left)/unit,
+                                                   yh-($('placement').clientHeight/2-top)/unit]};
+  $('placement').setPointerCapture(e.pointerId);
+};
+$('placement').onpointermove=e=>{
+  if(!placementPan)return;
+  const {x,y,unit,center:base}=placementPan,dx=e.clientX-x,dy=e.clientY-y;
+  if(Math.hypot(dx,dy)<3&&!lastPan)return;
+  lastPan=true;center=[base[0]-dx/unit,base[1]+dy/unit];drawPlacement();
+};
+$('placement').onpointerup=$('placement').onpointercancel=()=>{placementPan=null};
 $('placement').onclick = async ev => {
+  if(lastPan)return;
   const hit = hitBoxes.findLast(({rect:[x,y,w,h]}) => ev.offsetX>=x && ev.offsetX<=x+w && ev.offsetY>=y && ev.offsetY<=y+h);
-  if (!hit || !liveScene || liveScene.view) return;
+  if (!hit || !liveScene) return;
   const names = new Set(ev.shiftKey ? liveScene.selected : []);
   if (names.has(hit.name)) names.delete(hit.name); else names.add(hit.name);
+  if(liveScene.view){liveScene.selected=[...names];drawPlacement();return}
   try { await api('select',{home:detail.id,stage:$('view').value,names:[...names]}); await inspect(); } catch(e) { error(e); }
 };
 $('swap').onclick=async()=>{
@@ -540,6 +590,41 @@ async function watch(){
 setInterval(watch,700);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(!$('projectChoice').hidden)followProjects();watch();}});
 window.onresize = () => { draw(); drawPlacement(); };
+async function listFeedback(){
+  try{
+    const reply=await api('feedback');
+    $('feedbackNotes').replaceChildren(...reply.notes.map(note=>{
+      const row=document.createElement('div'), text=document.createElement('p'), button=document.createElement('button');
+      text.textContent=note.status+' · '+note.text;
+      row.append(text);
+      for(const reply of note.replies||[]){const line=document.createElement('p');line.textContent=reply.text;row.append(line)}
+      button.textContent='Open saved view';
+      button.onclick=async()=>{
+        try{
+          const {note:saved}=await api('feedback',{op:'get',id:note.id});
+          if(saved.image){$('feedbackImage').querySelector('img').src=saved.image;$('feedbackImage').showModal()}
+        }catch(e){$('feedbackStatus').textContent=e.message}
+      };
+      row.append(button);return row;
+    }));
+  }catch(e){$('feedbackStatus').textContent=e.message}
+}
+$('feedbackForm').onsubmit=async event=>{
+  event.preventDefault();
+  const text=$('feedbackText'),button=event.currentTarget.querySelector('button');
+  const source=liveScene?$('placement'):canvas,thumb=document.createElement('canvas');
+  thumb.width=Math.min(source.width,420);thumb.height=Math.round(source.height*thumb.width/source.width);
+  thumb.getContext('2d').drawImage(source,0,0,thumb.width,thumb.height);
+  const view={project,generation,home:detail?.id,trial:liveScene?.view?.[0],branch:liveScene?.view?.[1]||'main',
+    frame:liveScene?.frame,revision:liveScene?.revision,version:liveScene?.version,names:liveScene?.selected||[],viewport:{center,zoom}};
+  button.disabled=true;
+  try{
+    await api('feedback',{op:'submit',view,text:text.value,image:thumb.toDataURL('image/jpeg',.55)});
+    text.value='';$('feedbackStatus').textContent='Sent to the agent';await listFeedback();
+  }catch(e){$('feedbackStatus').textContent=e.message}finally{button.disabled=false}
+};
+api('viewer').then(mode=>document.querySelector("main").classList.toggle('viewer',!mode.interactive)).catch(error);
+listFeedback();setInterval(listFeedback,4000);
 api('projects').then(({projects})=>{
   if(projects.length<2)return;
   $('projectChoice').hidden=false;

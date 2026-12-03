@@ -10,7 +10,7 @@
 // corner) instead of the clock and delay options, and what the reader made of it is printed first.
 //
 // DIR is the lg: library of a mapped netlist (`lhd synth --emit-dir lg:DIR`). The hierarchy under NAME is
-// flattened in memory. A corner is one or more Liberty files, concatenated (a `.gz` goes through zcat).
+// read in place. A corner is one or more Liberty files, concatenated (a `.gz` goes through zcat).
 // With --opentimer-json (the timing.json of `lhd pass opentimer`) the worst slack, the total negative slack
 // and the longest arrival of OpenTimer are printed next to the engine's, as a diagnostic.
 #include <sys/resource.h>
@@ -30,8 +30,6 @@
 #include "bind_graph.hpp"
 #include "engine.hpp"
 #include "graph_library_singleton.hpp"
-#include "node_util.hpp"
-#include "pass/partition/flatten.hpp"
 #include "rapidjson/document.h"
 
 namespace fast = livehd::timing::fast;
@@ -149,24 +147,8 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "no module %s in %s\n", top.c_str(), lg.c_str());
     return 2;
   }
-  std::shared_ptr<hhds::Graph> graph        = io->get_graph(), flat;
-  bool                         hierarchical = false;
-  for (auto node : graph->body().nodes(hhds::Node_order::forward)) {
-    if (livehd::graph_util::is_type_sub(node) && node.get_subnode_graph() != nullptr) {
-      hierarchical = true;
-      break;
-    }
-  }
-  if (hierarchical) {
-    flat = livehd::partition::flatten_hierarchy(graph.get(), &library, top + "__fast_flat");
-    if (!flat) {
-      std::fprintf(stderr, "flattening failed\n");
-      return 2;
-    }
-    graph = flat;
-  }
-  const double t_flat    = now();
-  auto         bound     = fast::bind_graph(*graph, types);
+  const double t_load    = now();
+  const auto   bound     = fast::bind_hier(*io->get_graph(), types);
   const double t_bind    = now();
   const double rss_bound = rss_mb();
 
@@ -246,10 +228,10 @@ int main(int argc, char** argv) {
               bound.unresolved_sinks,
               bound.unmapped_nodes);
   std::printf(
-      "time: liberty %.2f s, flatten %.2f s, bind %.2f s, engine build %.2f s, rank %.3f s, evaluate %.3f s (repeat %.3f s)\n",
+      "time: liberty %.2f s, load top %.2f s, bind hierarchy %.2f s, engine build %.2f s, rank %.3f s, evaluate %.3f s (repeat %.3f s)\n",
       t_lib - t_start,
-      t_flat - t_lib,
-      t_bind - t_flat,
+      t_load - t_lib,
+      t_bind - t_load,
       t_engine - t_bind,
       t_rank - t_engine,
       t_eval - t_rank,
@@ -304,7 +286,7 @@ int main(int argc, char** argv) {
                   if (bound.cell_node[cell].is_invalid()) {
                     return bound.netlist->ports().empty() ? std::string("?") : std::string("a port");
                   }
-                  return std::string(bound.cell_node[cell].get_name()) + ":" + bound.netlist->pin_type(pin).name;
+                  return std::string(bound.name(cell)) + ":" + bound.netlist->pin_type(pin).name;
                 }()
                     .c_str());
   }
@@ -339,7 +321,7 @@ int main(int argc, char** argv) {
       std::map<std::string, uint32_t> cell_by_name;
       for (uint32_t c = 0; c < bound.netlist->cells(); ++c) {
         if (!bound.cell_node[c].is_invalid()) {
-          cell_by_name.emplace(std::string(bound.cell_node[c].get_name()), c);
+          cell_by_name.emplace(std::string(bound.name(c)), c);
         }
       }
       if (d.HasMember("endpoints") && d["endpoints"].IsArray()) {

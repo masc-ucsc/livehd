@@ -43,8 +43,11 @@ label{display:flex;gap:6px;align-items:center;margin:2px 0} .na{opacity:.45}
 .tip{position:absolute;pointer-events:none;background:var(--pan);border:1px solid var(--line);border-radius:6px;padding:3px 7px;font-size:12px;display:none;max-width:320px;word-break:break-all}
 #al{display:grid;grid-template-columns:repeat(3,1fr);gap:4px} #al button{padding:3px 2px;font-size:12px}
 input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparent;border:1px solid var(--line);border-radius:4px;padding:2px 4px}
+[hidden]{display:none!important}
+.viewer .flow-control{display:none!important}
+#feedbackImage img{max-width:80vw;max-height:75vh}
 .mut{color:var(--mut)} .st-paused,.st-gate{color:var(--macro)} .st-running{color:var(--io)} .st-finished{color:var(--mut)}
-</style></head><body>
+</style></head><body class="viewer">
 <canvas id="cv"></canvas>
 <div id="bar"><button id="run" class="primary">Run</button><button id="cont" style="display:none">Continue</button><button id="fit">Fit</button><button id="zin" title="zoom in (z or +)">+</button><button id="zout" title="zoom out (Z or -)">&minus;</button><button id="shot">Screenshot</button><button id="live" style="display:none">Live</button><button id="rp" disabled title="Re-run the flow with the recorded actions up to the selected checkpoint, using the flags edited in the panel">Replay from here</button><button id="otog" title="synth.place options: edit and rerun">Options</button><button id="ptog">Panel</button><strong id="viewName" hidden></strong><span id="msg" class="mut"></span></div>
 <div id="tl"></div>
@@ -59,6 +62,7 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 <div class="row"><span>state</span><span id="s_state">-</span></div>
 <div class="row"><span>iteration</span><span id="s_iter">-</span></div>
 <div class="row"><span>pending edits</span><span id="s_pend">0</span></div>
+<div id="flowProgress" role="status" class="mut"></div>
 <h4>Stats</h4>
 <div class="row"><span>HPWL (um)</span><span id="s_hpwl">-</span></div>
 <div class="row"><span>Placement density overflow</span><span id="s_ovf">-</span></div>
@@ -77,7 +81,7 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 <table><thead><tr><th>Loss</th><th>Weight</th><th>Half-score loss</th></tr></thead><tbody id="scoreTerms"></tbody></table>
 <button id="scoreApply">Apply score</button> <button id="scoreDisable">Disable score</button>
 </fieldset><output id="scoreStatus" aria-live="polite"></output></details>
-<div class="row"><span>timing from iter</span><span id="s_titer">-</span></div>
+<div class="row"><span>Timing source</span><span id="s_titer">-</span></div>
 <div class="row"><span></span><span><button id="tim" style="padding:0 8px;font-size:12px">Refresh timing</button> <button id="evaluate">Full timing</button> <button id="legalize">Legalize</button></span></div>
 <details><summary>Implementation controls</summary>
 <label><input type="checkbox" id="no_resynthesis">No resynthesis</label>
@@ -86,6 +90,10 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 <button id="freeze">Freeze implementation</button>
 <div id="slowwork" class="mut"></div></details>
 <h4>Stop before stage</h4><div id="stages" class="mut">-</div>
+<details id="feedbackPanel"><summary>Questions and feedback</summary>
+<form id="feedbackForm"><label>Note about this view <textarea id="feedbackText" required maxlength="4000" rows="3" style="width:100%"></textarea></label>
+<button>Send to agent</button></form><output id="feedbackStatus" aria-live="polite"></output><div id="feedbackNotes"></div></details>
+<dialog id="feedbackImage"><form method="dialog"><button>Close saved view</button></form><img alt="Placement at annotation time"></dialog>
 <h4>Explorations</h4>
 <div id="explist" aria-live="polite"></div>
 <fieldset id="xeval"><legend>Evaluate this frame</legend>
@@ -97,6 +105,7 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 <button id="xsubmit">Evaluate candidate</button> <output id="xstatus" aria-live="polite"></output>
 </fieldset>
 <div class="row"><label>Reference <select id="xref"></select></label><label>Candidate <select id="xcandidate"></select></label><button id="xcompare">Compare</button></div>
+<label id="xoverlayLabel" hidden><input type="checkbox" id="xoverlay" checked> Overlay comparison on layout</label>
 <output id="xdiff" class="mut"></output>
 <strong id="xgeometry" style="color:var(--bad)" hidden></strong>
 <div id="xtimingdiff" hidden></div>
@@ -105,11 +114,12 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 <button id="xbegin">Begin exploration</button> <button id="xclose" hidden>Discard</button>
 <div class="row"><label>Export <select id="exportKind"><option value="macros">Design metadata + exact macro coordinates</option><option value="relationships">Relative moves</option><option value="flags">Changed flags</option><option value="intent">Placement intent</option></select></label>
 <button id="exportData">Download JSON</button></div>
-<h4>Fork region</h4>
+<div class="flow-control"><h4>Fork region</h4>
 <div class="mut" style="font-size:12px">Take the cells of a region as a design of its own, in a new page: boundary pins fixed where the nets crossed, cells starting where they are. Change the options there and compare.</div>
 <div class="row" style="margin-top:4px"><span></span><span><button id="f_sel" title="the box around the selected nodes">Fork selection</button> <button id="f_view" title="what is on screen">Fork view</button></span></div>
+</div>
 <div id="f_list" style="font-size:12px"></div>
-<h4>Core area</h4>
+<div class="flow-control"><h4>Core area</h4>
 <div class="row"><span>core (um)</span><span id="a_size">-</span></div>
 <div class="row"><span>new core</span><span id="a_new">-</span></div>
 <div class="row"><span>cells fill</span><span id="a_fill">-</span></div>
@@ -119,6 +129,7 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 <div class="row"><span></span><span><button id="a_shr" title="move the selected edge inward by the step (preview)">Shrink</button> <button id="a_grow" title="move the selected edge outward by the step (preview)">Grow</button></span></div>
 <div class="row"><span></span><span><button id="a_apply" class="primary" title="re-place the design in the previewed area (restarts at the latest checkpoint)">Apply</button> <button id="a_cancel" title="drop the preview (Esc)">Cancel</button></span></div>
 <div id="a_warn" style="font-size:12px;color:var(--bad)"></div>
+</div>
 <details id="stripInspector"><summary>Macro channels</summary>
 <button id="stripRead">Measure channels</button>
 <output id="stripStatus" aria-live="polite" style="display:block"></output>
@@ -129,6 +140,9 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 <label><input type="checkbox" id="l_comb" checked>comb</label>
 <label><input type="checkbox" id="l_regs" checked><span style="color:var(--seq)">regs</span></label>
 <label><input type="checkbox" id="l_macros" checked>macros</label>
+<label><input type="checkbox" id="l_halos"> <span style="color:#60c878">Live macro halos</span></label>
+<label><input type="checkbox" id="l_exclusions"> <span style="color:#e585ae">Physical exclusions</span></label>
+<label><input type="checkbox" id="l_usable"> <span style="color:#a2c6df">Usable home regions</span></label>
 <label><input type="checkbox" id="l_pins">macro signal pins</label>
 <label><input type="checkbox" id="l_io" checked>IO</label>
 <label><input type="checkbox" id="l_reg">regions <span class="mut" style="font-size:11px">(cuts and boundary pins)</span></label><div id="reg_note" class="mut" style="font-size:11px;margin-left:20px"></div>
@@ -139,6 +153,7 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 <label>clock tree <select id="l_clk" title="the native clock tree (synth.place.pcrs.clock=true), once the flow has built it"><option value="off">off</option><option value="level">stage depth</option><option value="arrival">sink arrival</option><option value="slew">leaf slew</option><option value="skew">local skew map</option></select></label><div id="s_clk" class="mut" style="font-size:11px"></div>
 <h4>Highlights</h4><div id="hls" class="mut" style="font-size:12px">none (an assistant can paint cells here)</div>
 <h4>Selection (<span id="s_sel">0</span>)</h4>
+
 <details><summary>Align selected objects</summary><div id="al">
 <button data-a="left">Left</button><button data-a="hcenter">H center</button><button data-a="right">Right</button>
 <button data-a="top">Top</button><button data-a="vcenter">V center</button><button data-a="bottom">Bottom</button>
@@ -153,7 +168,7 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 <output id="ilegend" class="mut" aria-live="polite"></output>
 <pre id="ibind" style="white-space:pre-wrap;max-height:12em;overflow:auto"></pre></details>
 <details id="chunks" hidden><summary>Floorplan chunks</summary>
-<label><input type="checkbox" id="chunkLines" checked> Show boundaries and macro footprints</label>
+<label><input type="checkbox" id="chunkLines" checked> Chunk boundaries and floorplan seed footprints</label>
 <label>Target <select id="chunkSelect" style="max-width:100%"></select></label>
 <fieldset id="peerLegend" style="min-width:0"><legend>Chunk relationships</legend>
 <label><input type="checkbox" id="peerOverlay" checked> Highlight peers on the floorplan</label>
@@ -223,9 +238,10 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 </details>
 <button id="chunkSave">Save design metadata</button><output id="chunkStatus" aria-live="polite"></output>
 </details>
-<h4>Options <span id="f_n" class="mut"></span></h4>
+<div class="flow-control"><h4>Options <span id="f_n" class="mut"></span></h4>
 <button id="o_open" style="width:100%">synth.place options&hellip;</button>
 <div class="mut" style="font-size:11px;margin-top:3px">Every <code>lhd list options synth.place</code> entry, editable; rerun from the start or from the selected checkpoint.</div>
+</div>
 <h4>Help</h4>
 <div class="mut">? for help</div>
 </div>
@@ -251,6 +267,21 @@ input[type=number]{width:44px;font:inherit;color:var(--fg);background:transparen
 "use strict";
 const T=new URLSearchParams(location.search).get('t')||'';
 const $=id=>document.getElementById(id);
+let interactive=false;
+function setupViewer(){
+ const ids='run cont otog rp scoreSettings tim evaluate legalize freeze stages xeval xbegin xclose f_sel f_view a_edges a_step a_shr a_grow a_apply a_cancel cen_rel o_open opts iread ipreview iapply irecords chunkApply chunkClear chunkDensity implEditor implPreview implApply chunkSave copyPreview copyApply copyClear'.split(' ');
+ for(const id of ids)$(id)?.classList.add('flow-control');
+ $('al').closest('details').classList.add('flow-control');
+ $('chunkDensity').closest('label').classList.add('flow-control');
+ $('freeze').closest('details').classList.add('flow-control');
+ const headings=new Set(['Stop before stage','Options','Core area']);
+ document.querySelectorAll('#panel h4').forEach(h=>{if(headings.has(h.firstChild.textContent.trim()))h.classList.add('flow-control')});
+ for(const summary of document.querySelectorAll('#chunks summary')){
+   if(/move a physical|physical homes/i.test(summary.textContent))summary.parentNode.classList.add('flow-control');
+ }
+ document.querySelectorAll('#help tr').forEach(tr=>{if(/move and pin|run \/ pause|unpin|Align buttons|drag empty/i.test(tr.textContent))tr.classList.add('flow-control')});
+}
+setupViewer();
 const cv=$('cv'),ctx=cv.getContext('2d');
 let D=null,X=null,Y=null,PX=null,PY=null,S={},names={},pinned=new Set(),sel=new Set();
 let view={s:1,ox:0,oy:0},dpr=1,dirty=true,frameId=-1,sceneId=-1,ver=0,drag=null,hover=-1,grid=null;
@@ -329,6 +360,9 @@ async function explorations(){
  const visible=new Set(r.unchanged);
  for(const x of r.explorations){const row=document.createElement('div');row.textContent=x.id+' '+x.state+(x.reason?' · '+x.reason:'');
  if(x.label)row.append(' · '+x.label);
+ if(x.annotation)row.append(' · '+x.annotation);
+ if(x.active_cells)row.append(' · '+x.active_cells.toLocaleString()+' active cells');
+ if(x.gate)row.append(' · '+x.gate);
  if(x.queue_s!=null)row.append(' · queue '+x.queue_s.toFixed(2)+' s');
  if(x.startup_s!=null)row.append(' · '+(x.worker==='replay'?'replay ':'start ')+x.startup_s.toFixed(2)+' s');
  if(x.run_s!=null)row.append(' · run '+x.run_s.toFixed(2)+' s');
@@ -365,7 +399,7 @@ if(x.result?.validation){const q=x.result.validation.row, t=x.result.validation.
 if(x.page_url){const a=document.createElement('a');a.href=x.page_url;a.textContent='Region page';row.append(' ',a)}
  if(x.closed){const b=document.createElement('button');b.textContent='Save record';b.onclick=()=>downloadExport(x.id,'record');row.append(' ',b)}
  if(x.tier!=='region'&&!x.closed&&(x.state==='ready'||x.state==='done')&&x.id!==exploration){const b=document.createElement('button');b.textContent='View';b.onclick=()=>gotoExploration(x.id);row.append(' ',b)}
- if(!x.closed && x.id!==exploration && x.mode!=='foreground'){
+ if(interactive && !x.closed && x.id!==exploration && x.mode!=='foreground'){
    const button=document.createElement('button');
    button.textContent=['queued','starting','configuring','running'].includes(x.state)?'Cancel':'Discard';
    button.setAttribute('aria-label',button.textContent+' '+x.id);button.onclick=()=>discardCandidate(x.id,button);
@@ -379,6 +413,13 @@ if(x.page_url){const a=document.createElement('a');a.href=x.page_url;a.textConte
    measured:!!(x.result?.summary||x.result?.validation),row,cache});
  visible.add(x.id)}
  for(const [id,entry] of ledgerRows)if(!visible.has(id)){entry.row.remove();ledgerRows.delete(id)}
+ for(const [id,entry] of ledgerRows){
+   const note=r.decisions?.[id];
+   if(!note)continue;
+   let badge=entry.row.querySelector('.agent-decision');
+   if(!badge){badge=document.createElement('p');badge.className='agent-decision';entry.row.append(badge)}
+   badge.textContent='Agent '+note.verdict+' · '+note.text;
+ }
  const entries=Array.from(ledgerRows.values());
  if(openingForeground){
    const row=ledgerRows.get(openingForeground);
@@ -495,8 +536,31 @@ function showTimingDeltas(delta,fmt){
  }
  panel.hidden=!panel.childElementCount;
 }
+let placementComparison=null;
+$('xoverlay').onchange=()=>{dirty=true};
+function drawPlacementComparison(){
+ if(!$('xoverlay').checked||!placementComparison||rev!==null)return;
+ const {core,a,b,scale,moves}=placementComparison;
+ if(D.die.join()!==core.join())return;
+ const [l,bottom,r,t]=core;ctx.save();
+ if(a&&b&&a.bx===b.bx&&a.by===b.by&&scale){
+   const w=(r-l)/a.bx,h=(t-bottom)/a.by;
+   ctx.clip(floorplanPath(sx,sy),'evenodd');
+   for(let x=0;x<a.bx;x++)for(let y=0;y<a.by;y++){
+    const k=x*a.by+y,diff=b.v[k]-a.v[k];ctx.fillStyle=diff>0?'#e96042':'#459eda';ctx.globalAlpha=.65*Math.abs(diff)/scale;
+    ctx.fillRect(sx(l+x*w),sy(bottom+(y+1)*h),w*view.s,h*view.s);
+   }
+ }
+ ctx.globalAlpha=1;ctx.strokeStyle='#ffea84';ctx.fillStyle='#ffea84';ctx.lineWidth=2;
+ for(const [from,to] of moves){
+   ctx.beginPath();ctx.moveTo(sx(from.x),sy(from.y));ctx.lineTo(sx(to.x),sy(to.y));ctx.stroke();
+   ctx.fillRect(sx(to.x)-2,sy(to.y)-2,4,4);
+ }
+ ctx.restore();
+}
 async function comparePlacement(){
  const epoch=++comparisonEpoch,left=$('xref').value,right=$('xcandidate').value;
+ placementComparison=null;$('xoverlayLabel').hidden=true;dirty=true;
  $('xplot').hidden=true;$('xtimingdiff').hidden=true;$('xgeometry').hidden=true;
  try{
   const result=await xcommand({cmd:'compare',reference:left,candidate:right});
@@ -552,12 +616,14 @@ async function comparePlacement(){
   }
   g.globalAlpha=1;g.strokeStyle='#272727';g.fillStyle='#272727';
   const ref=new Map(pa.macros.map(m=>[m.name,m]));let moved=0,reoriented=0;
+  const moves=[];
   for(const m of pb.macros){const old=ref.get(m.name);if(!old)continue;
    if(old.x!==m.x||old.y!==m.y){
-    moved++;g.beginPath();g.moveTo(px(old.x),py(old.y));g.lineTo(px(m.x),py(m.y));g.stroke();g.beginPath();g.arc(px(m.x),py(m.y),2.5,0,2*Math.PI);g.fill();
+    moves.push([old,m]);moved++;g.beginPath();g.moveTo(px(old.x),py(old.y));g.lineTo(px(m.x),py(m.y));g.stroke();g.beginPath();g.arc(px(m.x),py(m.y),2.5,0,2*Math.PI);g.fill();
    }
    if(old.orient!==m.orient){reoriented++;g.strokeRect(px(m.x)-4,py(m.y)-4,8,8)}
   }
+  placementComparison={core:pa.core_dbu,a,b,scale,moves};$('xoverlayLabel').hidden=false;dirty=true;
   $('xlegend').textContent=(available?'Red increases, blue decreases. Peak |Δ| '+fmt(scale,'')+'.':'Map unavailable.')+
     ' '+moved+' displaced (dots), '+reoriented+' reoriented (squares).';
  }catch(e){if(epoch===comparisonEpoch)$('xdiff').textContent=e.message}
@@ -671,7 +737,7 @@ function drawChunks(){
  const plan=trial||(rev===null&&chunkPlan?chunkPlan:D.chunk_plan);
  const [kind,key]=JSON.parse($('chunkSelect').value||'["",""]');
  const focus=kind==='chunk'?key:geomFocus,relations=peerLegend(plan,focus),overlay=$('peerOverlay').checked;
- const boundaries=$('chunkLines').checked;if(!boundaries&&!overlay)return;
+ const boundaries=$('chunkLines').checked;if(!boundaries&&!overlay&&!$('l_usable').checked)return;
  ctx.save();
  const selected=new Set(Array.from($('implCopies').selectedOptions,o=>o.value));
  function outline(x,y,w,h,inset,color,thick,dash){
@@ -681,7 +747,7 @@ function drawChunks(){
    const x=sx(b[0]),y=sy(b[3]),w=(b[2]-b[0])*view.s,h=(b[3]-b[1])*view.s;
    const r=overlay&&relations.rows.get(c.id),active=c.id===focus;
    if(r?.nets){ctx.fillStyle='rgba(83,99,117,.29)';ctx.fillRect(x,y,w,h)}
-   if(boundaries){
+   if(boundaries&&D.phase==='fp'){
      const hue=(i*137.508+164)%360;
      ctx.save();ctx.setLineDash([]);ctx.lineWidth=1;
      ctx.fillStyle='hsla('+hue+',52%,45%,0.52)';ctx.strokeStyle='hsl('+hue+',55%,33%)';
@@ -691,6 +757,10 @@ function drawChunks(){
        ctx.fillRect(...rect);ctx.strokeRect(...rect);
      }
      ctx.restore();
+   }
+   if($('l_usable').checked){
+     ctx.strokeStyle='#a2c6df';ctx.lineWidth=1;ctx.setLineDash([2,3]);
+     for(const [l,b,r,t] of c.region_dbu||[c.box_dbu])ctx.strokeRect(sx(l),sy(t),(r-l)*view.s,(t-b)*view.s);
    }
    if(c.perimeter_dbu&&(boundaries||active)){
      ctx.setLineDash([]);ctx.strokeStyle=active?'#d27713':css('--acc');ctx.lineWidth=active?3:1.5;
@@ -1367,7 +1437,7 @@ function draw(){dirty=false;const W=cv.clientWidth,H=cv.clientHeight;ctx.setTran
  const[xl,yl,xh,yh]=D.die,outline=floorplanPath(sx,sy);
  ctx.fillStyle=css('--die');ctx.fill(outline,'evenodd');ctx.strokeStyle=css('--line');ctx.stroke(outline);
  ctx.strokeStyle=css('--line');ctx.strokeRect(sx(xl),sy(yh),(xh-xl)*view.s,(yh-yl)*view.s);
- {const e=aEdge;ctx.save();ctx.strokeStyle=css('--acc');ctx.lineWidth=4;ctx.beginPath();if(e==='left'){ctx.moveTo(sx(xl),sy(yl));ctx.lineTo(sx(xl),sy(yh))}else if(e==='right'){ctx.moveTo(sx(xh),sy(yl));ctx.lineTo(sx(xh),sy(yh))}else if(e==='bottom'){ctx.moveTo(sx(xl),sy(yl));ctx.lineTo(sx(xh),sy(yl))}else{ctx.moveTo(sx(xl),sy(yh));ctx.lineTo(sx(xh),sy(yh))}ctx.stroke();ctx.restore()}
+ if(interactive){const e=aEdge;ctx.save();ctx.strokeStyle=css('--acc');ctx.lineWidth=4;ctx.beginPath();if(e==='left'){ctx.moveTo(sx(xl),sy(yl));ctx.lineTo(sx(xl),sy(yh))}else if(e==='right'){ctx.moveTo(sx(xh),sy(yl));ctx.lineTo(sx(xh),sy(yh))}else if(e==='bottom'){ctx.moveTo(sx(xl),sy(yl));ctx.lineTo(sx(xh),sy(yl))}else{ctx.moveTo(sx(xl),sy(yh));ctx.lineTo(sx(xh),sy(yh))}ctx.stroke();ctx.restore()}
  if($('l_reg').checked){ctx.save();
   if(D.regions.length){ctx.strokeStyle=css('--reg');ctx.setLineDash([4,3]);for(const[a,b,c,d]of D.regions)ctx.strokeRect(sx(a),sy(d),(c-a)*view.s,(d-b)*view.s);ctx.setLineDash([])}
   if(R&&R.rects.length>1){ctx.strokeStyle=css('--macro');ctx.lineWidth=1.5;ctx.setLineDash([8,4]);for(const[a,b,c,d]of R.rects)ctx.strokeRect(sx(a),sy(d),(c-a)*view.s,(d-b)*view.s);ctx.setLineDash([]);
@@ -1388,6 +1458,14 @@ function draw(){dirty=false;const W=cv.clientWidth,H=cv.clientHeight;ctx.setTran
   ctx.globalAlpha=k===3?.25:.35;ctx.fillStyle=k===3?css('--reg'):mv?css('--macro'):css('--macrof');ctx.fillRect(sx(X[i]),sy(Y[i])-h,w,h);ctx.globalAlpha=1;
   ctx.strokeStyle=mv?css('--macro'):css('--macrof');ctx.lineWidth=1;ctx.strokeRect(sx(X[i]),sy(Y[i])-h,w,h);
   if(k!==3&&w>46&&h>14){ctx.fillStyle=css('--fg');ctx.font='11px system-ui';ctx.fillText(nm(i),sx(X[i])+4,sy(Y[i])-h+13,w-8)}}
+ if($('l_halos').checked&&D.phase!=='fp'){
+  ctx.strokeStyle='#60c878';ctx.setLineDash([5,3]);const [hx,hy]=D.halo;
+  for(let i=0;i<n;i++)if(kd(i)===1||kd(i)===2)ctx.strokeRect(sx(X[i]-hx),sy(Y[i]+D.h[i]+hy),(D.w[i]+2*hx)*view.s,(D.h[i]+2*hy)*view.s);
+  ctx.setLineDash([]);
+ }
+ if($('l_exclusions').checked){
+  ctx.strokeStyle='#e585ae';for(const [l,b,r,t] of D.exclusions||[])ctx.strokeRect(sx(l),sy(t),(r-l)*view.s,(t-b)*view.s);
+ }
  if($('l_pins').checked){ctx.fillStyle=css('--io');for(const [i,ox,oy] of D.macro_pins)ctx.fillRect(sx(X[i]+ox)-1,sy(Y[i]+oy)-1,3,3)}
  drawSelectedStrip();
  if($('l_io').checked){ctx.fillStyle=css('--io');for(let i=0;i<n;i++){if(kd(i)!==4)continue;ctx.fillRect(sx(X[i])-2.5,sy(Y[i])-2.5,5,5)}}
@@ -1398,7 +1476,7 @@ function draw(){dirty=false;const W=cv.clientWidth,H=cv.clientHeight;ctx.setTran
   else{ctx.globalAlpha=.45;ctx.fillRect(x,y-hh,w,hh);ctx.globalAlpha=1;ctx.lineWidth=2;ctx.strokeRect(x,y-hh,w,hh)}}}}
  ctx.lineWidth=1.5;ctx.strokeStyle=css('--pin');for(const i of pinned){if(i>=n)continue;const w=Math.max(6,D.w[i]*view.s),h=Math.max(6,D.h[i]*view.s);ctx.strokeRect(sx(X[i])-1,sy(Y[i])-h-1,w+2,h+2)}
  ctx.strokeStyle=css('--sel');ctx.lineWidth=2;for(const i of sel){if(i>=n)continue;const w=Math.max(8,D.w[i]*view.s),h=Math.max(8,D.h[i]*view.s);ctx.strokeRect(sx(X[i])-2,sy(Y[i])-h-2,w+4,h+4)}
- drawClock();drawChunks();drawHomePreview();geometryOverlay();drawIntentOverlay();
+ drawClock();drawChunks();drawPlacementComparison();drawHomePreview();geometryOverlay();drawIntentOverlay();
  if(drag&&drag.box){ctx.strokeStyle=css('--acc');ctx.setLineDash([5,3]);ctx.strokeRect(drag.bx0,drag.by0,drag.bx1-drag.bx0,drag.by1-drag.by0);ctx.setLineDash([])}areaOverlay()}
 // The native clock tree: driver-to-load fans by stage depth, endpoints by an estimate, or the local skew grid.
 let CK=null,CKM=null,ckKey='',ckScene='',ckBusy=false;
@@ -1406,7 +1484,8 @@ const ckPal=['#ffd60a','#ff8c1e','#f05078','#aa6eff','#5aaaff'],ckHeat=t=>'rgb('
 async function loadClock(){const mode=$('l_clk').value,note=$('s_clk');if(mode==='off'){note.textContent='';return}
  if(!S.clock||!S.clock.nets){CK=CKM=null;ckKey=ckScene='';note.textContent='no clock tree in this phase yet';dirty=true;return}
  const sc=S.epoch+'|'+S.scene,key=sc+'|'+mode+'|'+(mode==='skew'?S.frame:'')+'|'+S.clock.staged;if(key===ckKey||ckBusy)return;ckBusy=true;
- try{if(!CK||ckScene!==sc){CK=await xcommand({cmd:'clock',what:'view'});ckScene=sc}
+ try{if(!CK||ckScene!==sc){CK=await xcommand({cmd:'clock',what:'view'});ckScene=sc;clockLeaves.clear();
+   for(const net of CK.nets)net.s.forEach((sink,j)=>{if(net.e[j])clockLeaves.set(sink,[net.a[j],net.sl])})}
   CKM=mode==='skew'?await xcommand({cmd:'clock',what:'map',metric:'skew'}):null;ckKey=key;
   const a=CK.arrival,f=v=>v==null?'-':v.toFixed(1);
   note.textContent=CK.nets.length+' nets, '+CK.levels+' stages'+(a.known?'; insertion '+f(a.min_ps)+' to '+f(a.max_ps)+' ps, skew '+f(a.skew_ps)+' ps (estimates)':'; no estimates')+(CKM&&CKM.max!=null?'; worst local skew '+f(CKM.max)+' ps':'')+(S.clock.staged?'; '+S.clock.staged+' staged edits':'')}
@@ -1425,6 +1504,13 @@ function drawClock(){const mode=$('l_clk').value;if(mode==='off'||!CK||!X||rev!=
    if(t===null)continue;ctx.fillStyle=ckHeat(t);ctx.fillRect(cx(s)-q/2,cy(s)-q/2,q,q)}}
  for(const k of CK.nets){if(k.d<0||k.d>=n)continue;ctx.fillStyle=ckPal[Math.min(k.l,ckPal.length-1)];ctx.fillRect(cx(k.d)-3,cy(k.d)-3,6,6)}
  ctx.restore()}
+const clockLeaves=new Map();
+function clockLeafInfo(i){
+ const leaf=clockLeaves.get(i);
+ if(!leaf||rev!==null||$('l_clk').value==='off')return '';
+ const [arrival,slew]=leaf;
+ return ' · PCRS estimates'+(arrival==null?'':' · arrival '+fmt(arrival,1)+' ps')+(slew==null?'':' · stage slew '+fmt(slew,1)+' ps');
+}
 $('l_clk').onchange=()=>{dirty=true;loadClock()};
 function loop(){if(dirty)draw();requestAnimationFrame(loop)}requestAnimationFrame(loop);
 cv.addEventListener('wheel',e=>{e.preventDefault();const f=Math.exp(-e.deltaY*.0015),x=e.offsetX,y=e.offsetY,ox=wx(x),oy=wy(y);view.s*=f;view.ox=x-ox*view.s;view.oy=y+oy*view.s;dirty=true},{passive:false});
@@ -1434,7 +1520,13 @@ function selMove(dx,dy,final){const ns=[],xs=[],ys=[],fn=[],fx=[],fy=[];for(cons
 // final position restarts the flow with the macro there (the placer starts it at that spot).
 function sendMove(m){if(m.nodes.length)cmd({cmd:'move',nodes:m.nodes,x:m.x,y:m.y,final:m.final});if(m.final&&m.fixed.nodes.length)cmd({cmd:'macro_move',nodes:m.fixed.nodes,x:m.fixed.x,y:m.fixed.y,final:true})}
 function hitCen(px,py){if(!D||!$('l_cen').checked||!D.centroids.length)return -1;for(let i=D.centroids.length-1;i>=0;i--){const c=C&&C.x.length>i?{x:C.x[i],y:C.y[i]}:D.centroids[i];if(Math.hypot(sx(c.x)-px,sy(c.y)-py)<=10)return i}return -1}
-cv.addEventListener('mousedown',e=>{if(!D||e.button!==0)return;if(beginGeometry(e))return;if(e.altKey&&D.phase==='fp'){drag={pan:true,px:e.offsetX,py:e.offsetY,ox:view.ox,oy:view.oy};return}if(rev!==null){drag={pan:true,px:e.offsetX,py:e.offsetY,ox:view.ox,oy:view.oy};return}{const eg=e.shiftKey||resultView()?null:hitEdge(e.offsetX,e.offsetY);if(eg){aEdge=eg;aStepSet=false;if(!aPend){aPend=D.die.slice();aBase=D.die.join()}drag={edge:eg};areaInfo();dirty=true;return}}const ci=hitCen(e.offsetX,e.offsetY);
+cv.addEventListener('mousedown',e=>{if(!D||!X||e.button!==0)return;
+ if(!interactive){
+   if(e.shiftKey)drag={box:true,bx0:e.offsetX,by0:e.offsetY,bx1:e.offsetX,by1:e.offsetY};
+   else drag={pan:true,click:true,px:e.offsetX,py:e.offsetY,ox:view.ox,oy:view.oy};
+   dirty=true;return;
+ }
+ if(beginGeometry(e))return;if(e.altKey&&D.phase==='fp'){drag={pan:true,px:e.offsetX,py:e.offsetY,ox:view.ox,oy:view.oy};return}if(rev!==null){drag={pan:true,px:e.offsetX,py:e.offsetY,ox:view.ox,oy:view.oy};return}{const eg=e.shiftKey||resultView()?null:hitEdge(e.offsetX,e.offsetY);if(eg){aEdge=eg;aStepSet=false;if(!aPend){aPend=D.die.slice();aBase=D.die.join()}drag={edge:eg};areaInfo();dirty=true;return}}const ci=hitCen(e.offsetX,e.offsetY);
  if(ci>=0&&(!D.centroids[ci].name.startsWith('rec:')||D.centroids[ci].name.startsWith('rec:gui-centroids::')||D.centroids[ci].name.startsWith('rec:pcrs:'))&&!e.shiftKey&&!resultView()){if(!C||C.x.length<=ci)C={x:Float32Array.from(D.centroids,c=>c.x),y:Float32Array.from(D.centroids,c=>c.y),r:Float32Array.from(D.centroids,c=>c.r)};drag={cen:ci,px:e.offsetX,py:e.offsetY,x0:C.x[ci],y0:C.y[ci],t:0,moved:false};dirty=true;return}
  const i=hit(e.offsetX,e.offsetY);
  if(i>=0){if(e.shiftKey){sel.has(i)?sel.delete(i):sel.add(i);selUi();dirty=true;return}
@@ -1454,7 +1546,7 @@ let mx=-1,my=-1;
 function zoomBy(f){const inside=mx>=0&&my>=0&&mx<=cv.clientWidth&&my<=cv.clientHeight;zoomAt(f,inside?mx:cv.clientWidth/2,inside?my:cv.clientHeight/2)}
 function zoomAt(f,x,y){const ox=wx(x),oy=wy(y);view.s*=f;view.ox=x-ox*view.s;view.oy=y+oy*view.s;dirty=true}
 window.addEventListener('mousemove',e=>{const r=cv.getBoundingClientRect(),px=e.clientX-r.left,py=e.clientY-r.top;mx=px;my=py;
- if(!drag&&D){const eg=resultView()||rev!==null?null:hitEdge(px,py);cv.style.cursor=eg?(eg==='left'||eg==='right'?'ew-resize':'ns-resize'):''}else if(drag&&drag.edge){cv.style.cursor=drag.edge==='left'||drag.edge==='right'?'ew-resize':'ns-resize'}
+ if(!drag&&D){const eg=!interactive||resultView()||rev!==null?null:hitEdge(px,py);cv.style.cursor=eg?(eg==='left'||eg==='right'?'ew-resize':'ns-resize'):''}else if(drag&&drag.edge){cv.style.cursor=drag.edge==='left'||drag.edge==='right'?'ew-resize':'ns-resize'}
  if(!drag){if(!D||!X)return;const i=hit(px,py);if(i!==hover){hover=i;const t=$('tip');if(i<0)t.style.display='none';else{showTip(i);t.style.display='block';if(names[i]===undefined&&rev===null)fetchName(i)}}
   if(hover>=0){const t=$('tip');t.style.left=px+14+'px';t.style.top=py+14+'px'}return}
  if(drag.chunk){geometryMotion(drag,wx(px),wy(py));return}
@@ -1470,8 +1562,14 @@ window.addEventListener('mouseup',e=>{if(!drag)return;const r=cv.getBoundingClie
      if(!(cap>=0&&cap<=.25)){$('geometryInfo').textContent='Overlap must be from 0 to 25%.';return}
      geometryEdit({move:g.chunk.id,to_dbu:[g.chunk.box_dbu[0]+g.dx,g.chunk.box_dbu[1]+g.dy],max_overlap:cap},g.chunk.id,g,'geometry',!$('reviewDrop').checked)}
    return}
+ if(drag.click&&Math.hypot(px-drag.px,py-drag.py)<3){
+   const i=hit(px,py);sel.clear();selectionBox=null;if(i>=0)sel.add(i);selUi();
+ }
  if(drag.box){const x0=Math.min(drag.bx0,drag.bx1),x1=Math.max(drag.bx0,drag.bx1),y0=Math.min(drag.by0,drag.by1),y1=Math.max(drag.by0,drag.by1);
-  for(let i=0;i<X.length;i++){const k=kd(i);if(k===4||k===3)continue;const cx=sx(X[i]+D.w[i]/2),cy=sy(Y[i]+D.h[i]/2);if(cx>=x0&&cx<=x1&&cy>=y0&&cy<=y1)sel.add(i)}selUi()}
+  selectionBox=[wx(x0),wy(y1),wx(x1),wy(y0)];
+  const boxSelection=interactive||Math.hypot(x1-x0,y1-y0)>=3;
+  if(!boxSelection){const i=hit(px,py);if(i>=0)sel.has(i)?sel.delete(i):sel.add(i)}
+  for(let i=0;boxSelection&&i<X.length;i++){const k=kd(i);if(k===4||k===3)continue;const cx=sx(X[i]+D.w[i]/2),cy=sy(Y[i]+D.h[i]/2);if(cx>=x0&&cx<=x1&&cy>=y0&&cy<=y1)sel.add(i)}selUi()}
  else if(drag.cen!==undefined&&drag.moved){
    const name=D.centroids[drag.cen].name,x=C.x[drag.cen],y=C.y[drag.cen];
    if(name.startsWith('rec:')){
@@ -1560,8 +1658,8 @@ $('cont').onclick=()=>cmd({cmd:'continue'});
 $('run').onclick=()=>cmd({cmd:S.finished?'finish':S.paused||S.state==='gate'||S.state==='ready'||S.state==='starting'?'run':'pause'});
 $('help').onclick=()=>$('help').classList.remove('on');$('fit').onclick=fit;$('zin').onclick=()=>zoomBy(1.25);$('zout').onclick=()=>zoomBy(1/1.25);$('ptog').onclick=()=>{const p=$('panel');p.style.display=p.style.display==='none'?'':'none'};
 $('shot').onclick=()=>{draw();cv.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='placement_'+(S.phase||'x')+'_'+(S.iter||0)+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)})};
-for(const id of['l_comb','l_regs','l_macros','l_pins','l_io','l_reg','l_cen','l_disp','l_dens'])$(id).onchange=()=>{dirty=true};$('l_reg').addEventListener('change',()=>{if(resultView()){dirty=true;return}cmd({cmd:'regions',on:$('l_reg').checked});if(!$('l_reg').checked){R=null;regV=-1;$('reg_note').textContent=''}else $('reg_note').textContent='computing...'});
-window.addEventListener('keydown',e=>{if(['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;if(e.key==='?'){e.preventDefault();$('help').classList.toggle('on');return}if(e.key==='Escape'&&$('help').classList.contains('on')){$('help').classList.remove('on');return}if(e.key==='Escape'&&aPend){areaCancel();return}if(e.key===' '){e.preventDefault();$('run').click()}else if(e.key==='u'){align('unpin')}else if(e.key==='f'){fit()}else if(e.key==='ArrowLeft'){e.preventDefault();stepTl(-1)}else if(e.key==='ArrowRight'){e.preventDefault();stepTl(1)}else if(e.code==='KeyZ'||e.key==='z'||e.key==='Z'||e.key==='+'||e.key==='='||e.key==='-'||e.key==='_'){const out=e.key==='Z'||(e.code==='KeyZ'&&e.shiftKey)||e.key==='-'||e.key==='_';zoomBy(out?1/1.25:1.25)}else if(e.key==='Escape'){if($('opts').className==='on'){$('opts').className=''}else{sel.clear();selUi();dirty=true}}});
+for(const id of['l_comb','l_regs','l_macros','l_pins','l_io','l_reg','l_cen','l_disp','l_dens','l_halos','l_exclusions','l_usable'])$(id).onchange=()=>{dirty=true};$('l_reg').addEventListener('change',()=>{if(resultView()){dirty=true;return}cmd({cmd:'regions',on:$('l_reg').checked});if(!$('l_reg').checked){R=null;regV=-1;$('reg_note').textContent=''}else $('reg_note').textContent='computing...'});
+window.addEventListener('keydown',e=>{if(['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;if(e.key==='?'){e.preventDefault();$('help').classList.toggle('on');return}if(e.key==='Escape'&&$('help').classList.contains('on')){$('help').classList.remove('on');return}if(e.key==='Escape'&&aPend){areaCancel();return}if(interactive&&e.key===' '){e.preventDefault();$('run').click()}else if(interactive&&e.key==='u'){align('unpin')}else if(e.key==='f'){fit()}else if(e.key==='ArrowLeft'){e.preventDefault();stepTl(-1)}else if(e.key==='ArrowRight'){e.preventDefault();stepTl(1)}else if(e.code==='KeyZ'||e.key==='z'||e.key==='Z'||e.key==='+'||e.key==='='||e.key==='-'||e.key==='_'){const out=e.key==='Z'||(e.code==='KeyZ'&&e.shiftKey)||e.key==='-'||e.key==='_';zoomBy(out?1/1.25:1.25)}else if(e.key==='Escape'){if($('opts').className==='on'){$('opts').className=''}else{sel.clear();selUi();dirty=true}}});
 function fmt(v,d){return v==null?'-':(+v).toFixed(d)}
 let pinView='', priorSuspended=new Set(), restoredPins=[];
 function pinInfo(){
@@ -1608,6 +1706,7 @@ function frameTimingBreakdown(){
 }
 $('frameTimingGroups').ontoggle=()=>{if(S)frameTimingBreakdown()};
 function ui(){areaInfo();forkList();loadClock();$('s_phase').textContent=S.phase||'-';const st=$('s_state');st.textContent=S.state+(S.gate?' before '+S.gate:'');st.className='st-'+S.state;
+ const progress=$('flowProgress'),note=S.note||'';if(progress.textContent!==note)progress.textContent=note;
  pinInfo();frameTimingBreakdown();geometryWarning();
  const routed=S.summary?.timing.model==='final_downstream_sta';
  $('s_iter').textContent=S.iter;$('s_pend').textContent=S.pending;$('s_hpwl').textContent=S.hpwl==null?'-':fmt(S.hpwl,1);$('s_ovf').textContent=S.overflow==null||S.overflow<0?'-':fmt(S.overflow,4);
@@ -1626,7 +1725,18 @@ function ui(){areaInfo();forkList();loadClock();$('s_phase').textContent=S.phase
    $('sdcCount').textContent=issues.length+' SDC '+(issues.length===1?'issue':'issues');
   }
  }
- $('s_wns').textContent=routed?fmt(S.summary.timing.wns_ps,1):S.has_timing?(S.timing_est?'~':'')+fmt(S.wns,1):'-';$('s_tns').textContent=routed?fmt(S.summary.timing.tns_ps,1):S.has_timing?fmt(S.tns,1):'-';$('s_titer').textContent=routed?'Final downstream STA':S.has_timing?S.timing_iter:'-';
+ const sources={ranking:'Ranking estimate',placement_rc:'Placement STA (estimated RC)',final_downstream_sta:'Routed STA'};
+ for(const key of ['wns','tns']){
+  const record=S.summary?.metrics?.[key];
+  const current=rev===null&&record&&record.validity!=='stale';
+  const value=current?record.value:null;
+  $('s_'+key).textContent=value==null?'Unavailable':fmt(value,1);
+  $('s_'+key).title=record?(sources[record.estimator]||record.estimator)+' · frame '+record.frame+' · '+record.validity:'';
+ }
+ const slack=S.summary?.metrics?.wns;
+ $('s_titer').textContent=rev!==null?'Historical view':slack?.frame
+  ?(sources[slack.estimator]||slack.estimator)+' · frame '+slack.frame+(slack.validity==='stale'&&slack.previous!=null?' · previous WNS '+fmt(slack.previous,1)+' ps':'')
+  :'Unavailable';
  const measured=S.summary?.timing,advice=$('repairAdvice');advice.hidden=!measured?.repair_advice?.recommended;advice.textContent=advice.hidden?'':repairAdviceText(measured);
  if(S.summary){const r=S.summary.routing,q=S.summary.quality;$('routing_share').textContent=r.overflow_bin_share==null?'–':(100*r.overflow_bin_share).toFixed(1)+'% ('+r.estimator+')';$('quality').textContent=q.score==null?q.status.replace('_',' '):q.score.toFixed(2)}
  candidateControls();
@@ -1663,7 +1773,7 @@ function applyFrame(buf,q16){const dv=new DataView(buf),mg=String.fromCharCode(d
  buildGrid();densFrame=-2;haveFrame=Number(dv.getBigUint64(8,true));
  if(buf.byteLength>=off+4){const m=dv.getUint32(off,true);if(m>0&&buf.byteLength>=off+4+m*12&&!(drag&&drag.cen!==undefined&&drag.moved)){C={x:new Float32Array(buf,off+4,m).slice(),y:new Float32Array(buf,off+4+m*4,m).slice(),r:new Float32Array(buf,off+4+m*8,m).slice()}}}
  return true}
-function showTip(i){const t=$('tip');if(hover!==i)return;t.textContent=(names[i]??('cell #'+i))+(isSeq(i)?' (register)':'')+(pinned.has(i)?' (pinned)':'')}
+function showTip(i){const t=$('tip');if(hover!==i)return;t.textContent=(names[i]??('cell #'+i))+(isSeq(i)?' (register)':'')+(pinned.has(i)?' (pinned)':'')+clockLeafInfo(i)}
 async function fetchName(i){try{const r=await(await api('/node?i='+i)).json();if(r.name&&D&&rev===null){names[i]=r.name;showTip(i)}}catch(e){}}
 function sendRestart(){if(selCp<0&&CP.length===0&&S.state!=='failed')return;const set={};for(const[k,v]of Object.entries(flagEdits))set[k]=v;cmd({cmd:'restart',checkpoint:selCp,set});$('msg').textContent='restarting...'}
 function renderCp(){const key=JSON.stringify(CP.map(c=>[c.label,c.nth,c.snap]))+'|'+selCp+'|'+rev;if(key===cpKey)return;cpKey=key;const tl=$('tl');tl.innerHTML='';
@@ -1682,7 +1792,7 @@ let tlCache=new Map(),tlBytes=0,tlPre=false,scrubbing=false;
 const tlKey=e=>e[2]+':'+(TL.phases[e[3]]||'')+':'+e[0]+':'+e[1];
 async function tlFrame(k){const e=TL.e[k],key=tlKey(e);let b=tlCache.get(key);if(b){tlCache.delete(key);tlCache.set(key,b);return b}
  b=await(await api('/frame?tl='+k+'&q=16')).arrayBuffer();tlCache.set(key,b);tlBytes+=b.byteLength;while(tlBytes>400e6&&tlCache.size>2){const old=tlCache.keys().next().value;tlBytes-=tlCache.get(old).byteLength;tlCache.delete(old)}return b}
-async function tlDesign(k){const e=TL.e[k];let dd=designCache[e[2]];if(!dd){dd=await(await api('/design?tl='+k)).json();designCache[e[2]]=dd}return dd}
+async function tlDesign(k){const e=TL.e[k];let dd=designCache[e[2]];if(!dd){dd=await readDesign('tl='+k);designCache[e[2]]=dd}return dd}
 async function prefetchTl(){if(tlPre||!TL)return;tlPre=true;try{for(let r=1;r<=TL.e.length&&TL;r++){for(const k of[(tlIdx??TL.e.length-1)+r,(tlIdx??TL.e.length-1)-r]){if(k<0||k>=TL.e.length-1)continue;if(rev!==-2&&tlIdx===null&&r>12)continue;await tlDesign(k);await tlFrame(k);await new Promise(r=>setTimeout(r,5))}if(tlBytes>300e6)break}}catch(e){}tlPre=false}
 async function scrubTo(i){if(!TL||!TL.e.length)return;const n=TL.e.length;i=Math.max(0,Math.min(n-1,i));if(i>=n-1){live();return}
  tlWant=i;if(tlBusy)return;tlBusy=true;
@@ -1692,7 +1802,7 @@ async function scrubTo(i){if(!TL||!TL.e.length)return;const n=TL.e.length;i=Math
 function stopPlay(){if(playT){clearInterval(playT);playT=null;$('sb_play').innerHTML='&#9654;'}}
 function stepTl(d){stopPlay();if(!TL)return;const n=TL.e.length;scrubTo((tlIdx===null?n-1:tlIdx)+d)}
 function togglePlay(){if(playT){stopPlay();return}if(!TL||TL.e.length<2)return;$('sb_play').innerHTML='&#10074;&#10074;';if(tlIdx===null)tlIdx=0;playT=setInterval(()=>{const n=TL.e.length;if(tlIdx>=n-2){stopPlay();live();return}scrubTo(tlIdx+1)},120)}
-async function review(i){const dd=await(await api('/design?cp='+i)).json();if(!dd.n){return}D=dd;names=D.names;const buf=await(await api('/frame?cp='+i)).arrayBuffer();X=null;if(applyFrame(buf,false)){rev=i;haveFrame=-1;sel.clear();selUi();fit();$('msg').textContent='reviewing checkpoint '+CP[i].label+' #'+CP[i].nth+' (read-only)';cpKey='';if(TL){const k=TL.e.findIndex(e=>e[1]===i);tlIdx=k>=0?k:null}renderCp();renderScrub()}}
+async function review(i){const dd=await readDesign('cp='+i);if(!dd.n){return}D=dd;names=D.names;const buf=await(await api('/frame?cp='+i)).arrayBuffer();X=null;if(applyFrame(buf,false)){rev=i;haveFrame=-1;sel.clear();selUi();fit();$('msg').textContent='reviewing checkpoint '+CP[i].label+' #'+CP[i].nth+' (read-only)';cpKey='';if(TL){const k=TL.e.findIndex(e=>e[1]===i);tlIdx=k>=0?k:null}renderCp();renderScrub()}}
 function live(){stopPlay();mkKey='';hlV=-1;rev=null;tlIdx=null;shownScene=null;sceneId=-1;frameId=-1;haveFrame=-1;X=null;selCp=-1;cpKey='';$('msg').textContent='';renderCp();renderScrub()}
 function optVal(f){return f.name in flagEdits?flagEdits[f.name]:f.value}
 function optCounts(){const n=Object.keys(flagEdits).length;$('f_n').textContent=n?'('+n+' edited)':'';$('o_n').textContent=flagDefs?'('+flagDefs.length+' options'+(n?', '+n+' edited':'')+')':'';
@@ -1715,8 +1825,8 @@ function openOptions(){$('opts').className='on';renderOptions()}
 function rerun(cp){const set={};for(const[k,v]of Object.entries(flagEdits))set[k]=v;cmd({cmd:'restart',checkpoint:cp,set});$('opts').className='';$('msg').textContent='restarting...'}
 async function sync(){for(;;){try{
  const r=await api('/state?since='+ver);S=await r.json();ver=S.v;if(S.hpwl<0)S.hpwl=null;
- if(S.epoch!==epoch){epoch=S.epoch;stripEpoch++;stripReport=null;$('faceSelector').hidden=true;$('faceMacro').replaceChildren();showMacroFaces();$('stripSelect').hidden=true;$('stripStatus').textContent='';selectStrip();D=null;X=null;Y=null;sceneId=-1;frameId=-1;haveFrame=-1;rev=null;selCp=-1;cpKey='';flagEdits={};flagDefs=null;TL=null;tlIdx=null;designCache={};tlCache=new Map();tlBytes=0;mkKey='';shownScene=null;try{xcap=(await xcommand({cmd:'hello',target:'main'})).capabilities;flagDefs=await(await api('/options')).json();renderOptions()}catch(e){}}
- if(rev===null&&S.scene!==sceneId){sceneId=S.scene;hlV=-1;if(S.scene>0){const prev=D;D=await(await api('/design')).json();showChunks(D.chunk_plan);names=D.names;PX=null;
+ if(S.epoch!==epoch){epoch=S.epoch;stripEpoch++;stripReport=null;$('faceSelector').hidden=true;$('faceMacro').replaceChildren();showMacroFaces();$('stripSelect').hidden=true;$('stripStatus').textContent='';selectStrip();D=null;X=null;Y=null;sceneId=-1;frameId=-1;haveFrame=-1;rev=null;selCp=-1;cpKey='';flagEdits={};flagDefs=null;TL=null;tlIdx=null;designCache={};tlCache=new Map();tlBytes=0;mkKey='';shownScene=null;try{if(interactive){xcap=(await xcommand({cmd:'hello',target:'main'})).capabilities;flagDefs=await(await api('/options')).json();renderOptions()}}catch(e){}}
+ if(rev===null&&S.scene!==sceneId){sceneId=S.scene;hlV=-1;if(S.scene>0){const prev=D;D=await readDesign();showChunks(D.chunk_plan);names=D.names;PX=null;
    // A chunk edit replaces the scene in the same phase and die: keep the user's zoom and selection.
    if(!(prev&&prev.phase===D.phase&&String(prev.die)===String(D.die)&&prev.names?.length===D.names?.length)){sel.clear();selUi();fit()}}}
  if(rev===null&&S.frame!==frameId&&D&&D.n){frameId=S.frame;const q16=D.n>50000,buf=await(await api('/frame?'+(q16?'q=16&':'')+(haveFrame>0&&X?'since='+haveFrame:''))).arrayBuffer();if(!applyFrame(buf,q16))haveFrame=-1}
@@ -1724,7 +1834,50 @@ async function sync(){for(;;){try{
  if(S.map&&S.map_v!==mapV){mapV=S.map_v;const mb=await(await api('/map')).arrayBuffer(),h=new DataView(mb);if(mb.byteLength>=24&&h.getUint32(4,true)>0){const bx=h.getUint32(4,true),by=h.getUint32(8,true);M={bx,by,peak:h.getFloat32(12,true),ovf:h.getFloat32(16,true),v:new Float32Array(mb.slice(24))};$('s_map').textContent='peak '+M.peak.toFixed(2)+' ovf '+M.ovf.toFixed(3)}else{M=null;$('s_map').textContent=S.map_note||'no data'}dirty=true}else if(!S.map&&M&&!(exploration&&S.state==='done')){M=null;mapV=S.map_v;$('s_map').textContent='';dirty=true}
  if(S.hl_v!==undefined&&S.hl_v!==hlV&&rev===null)await loadHighlights();if(S.sel_v!==undefined&&S.sel_v!==selV){if(selExpect>0){selExpect--;selV=S.sel_v}else if(D&&rev===null){selV=S.sel_v;await loadSelection()}else selV=S.sel_v}
  CP=S.cps||[];if(S.tl_n>0&&(!TL||TL.e.length!==S.tl_n)){if(!TL||performance.now()-tlLast>500)await loadTimeline();else if(!tlTimer)tlTimer=setTimeout(async()=>{tlTimer=null;try{await loadTimeline()}catch(e){}},600)}else if(TL)renderScrub();renderCp();{const e=$('err'),f=S.state==='failed';e.style.display=f?'':'none';if(f){e.textContent=S.error;$('rp').disabled=false;$('rp').textContent='Restart (edited flags)';$('run').disabled=true}else if($('rp').textContent!=='Replay from here'){$('rp').textContent='Replay from here'}}ui();if(exploration&&S.state==='done')return}catch(e){console.error(e);window.__lastError=String(e&&e.stack||e);ver=0;$('msg').textContent='disconnected';await new Promise(r=>setTimeout(r,1000))}}}
-sync();
+let selectionBox=null;
+async function readDesign(query=''){
+ const design=await(await api('/design?'+query)).json();
+ if(design.has_chunk_plan)Object.assign(design,await(await api('/chunk-plan?'+query)).json());
+ return design;
+}
+async function listFeedback(){
+ try{
+  const reply=await xcommand({cmd:'feedback'});
+  $('feedbackNotes').replaceChildren(...reply.notes.map(note=>{
+   const row=document.createElement('p'),title=document.createElement('div'),viewButton=document.createElement('button');
+   title.textContent=note.status+' · '+note.text;row.append(title);
+   for(const reply of note.replies||[]){const line=document.createElement('div');line.textContent=reply.text;row.append(line)}
+   viewButton.textContent='Open saved view';viewButton.onclick=async()=>{
+    try{
+     const {note:saved}=await xcommand({cmd:'feedback',op:'get',id:note.id});
+     if(saved.image){$('feedbackImage').querySelector('img').src=saved.image;$('feedbackImage').showModal()}
+    }catch(e){$('feedbackStatus').textContent=e.message}
+   };
+   row.append(viewButton);return row;
+  }));
+ }catch(e){$('feedbackStatus').textContent=e.message}
+}
+$('feedbackPanel').ontoggle=()=>{if($('feedbackPanel').open)listFeedback()};
+$('feedbackForm').onsubmit=async e=>{
+ e.preventDefault();
+ if(!D||!X)return;
+ const text=$('feedbackText'),button=e.currentTarget.querySelector('button');button.disabled=true;
+ try{
+  const capturedNames=names;
+  const viewInfo={epoch:S.epoch,scene:D.scene,phase:D.phase,frame:haveFrame>0?haveFrame:frameId,branch:exploration||'main',checkpoint:rev,timeline:tlIdx,
+    viewport_dbu:[wx(0),wy(cv.clientHeight),wx(cv.clientWidth),wy(0)],selection_box_dbu:selectionBox};
+  const query=rev===-2?'&tl='+tlIdx:rev!==null?'&cp='+rev:'';
+  draw();const thumb=document.createElement('canvas');thumb.width=Math.min(cv.width,600);thumb.height=Math.round(cv.height*thumb.width/cv.width);
+  thumb.getContext('2d').drawImage(cv,0,0,thumb.width,thumb.height);
+  const image=thumb.toDataURL('image/jpeg',.62);
+  viewInfo.names=(await Promise.all([...sel].slice(0,100).map(async i=>capturedNames[i]||(await(await api('/node?i='+i+query)).json()).name))).filter(Boolean);
+  await xcommand({cmd:'feedback',op:'submit',text:text.value,view:viewInfo,image});
+  text.value='';$('feedbackStatus').textContent='Sent to the agent';await listFeedback();
+ }catch(err){$('feedbackStatus').textContent=err.message}finally{button.disabled=false}
+};
+setInterval(()=>{if($('feedbackPanel').open)listFeedback()},4000);
+(async()=>{try{interactive=(await(await api('/viewer')).json()).interactive===true;
+ document.body.classList.toggle('viewer',!interactive)}catch(e){}sync()})();
 </script></body></html>)HTML";
   return page;
 }

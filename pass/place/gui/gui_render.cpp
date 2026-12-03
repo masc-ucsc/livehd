@@ -265,6 +265,12 @@ Render_options parse_layers(const std::string& csv, Render_options o) {
       o.regions = on;
     } else if (item == "centroids") {
       o.centroids = on;
+    } else if (item == "halos") {
+      o.halos = on;
+    } else if (item == "exclusions") {
+      o.exclusions = on;
+    } else if (item == "usable") {
+      o.usable = on;
     } else if (item == "pin_sides") {
       o.pin_sides = on;
     } else if (item == "congestion") {
@@ -350,6 +356,23 @@ std::string render_png(const Scene& scene, const Frame& frame, const std::set<in
       c.outline(x0, y0, x1, y1, col);
     }
   }
+  if (opt.halos && scene.phase != "fp") {
+    for (size_t i = 0; i < n; ++i) {
+      const auto& nd = scene.nodes[i];
+      if (nd.kind == Kind::macro || nd.kind == Kind::fixed) {
+        c.outline(sx(frame.x[i] - scene.halo_x),
+                  sy(frame.y[i] + nd.h + scene.halo_y),
+                  sx(frame.x[i] + nd.w + scene.halo_x),
+                  sy(frame.y[i] - scene.halo_y),
+                  {96, 200, 120});
+      }
+    }
+  }
+  if (opt.exclusions) {
+    for (const auto& box : scene.exclusions) {
+      c.outline(sx(box.xl), sy(box.yh), sx(box.xh), sy(box.yl), {229, 133, 174});
+    }
+  }
   if (opt.pin_sides) {
     for (size_t i = 0; i < n; ++i) {
       for (const auto& pin : scene.nodes[i].signal_pins) {
@@ -387,7 +410,7 @@ std::string render_png(const Scene& scene, const Frame& frame, const std::set<in
       c.outline(x0, y0, x1, y1, kPin);
     }
   }
-  if (opt.chunks && !scene.chunk_plan.empty()) {
+  if ((opt.chunks || opt.usable) && !scene.chunk_plan.empty()) {
     rapidjson::Document plan;
     plan.Parse(scene.chunk_plan.c_str());
     if (plan.IsObject() && plan.HasMember("chunks") && plan["chunks"].IsArray()) {
@@ -395,6 +418,35 @@ std::string render_png(const Scene& scene, const Frame& frame, const std::set<in
       for (const auto& part : plan["chunks"].GetArray()) {
         if (!part.IsObject() || !part.HasMember("box_dbu")) {
           continue;
+        }
+        const auto box = [&](const rapidjson::Value& b, Rgb color, bool solid) {
+          if (!b.IsArray() || b.Size() != 4 || !std::ranges::all_of(b.GetArray(), [](const auto& v) { return v.IsNumber(); })) {
+            return;
+          }
+          const int x0 = sx(b[0].GetDouble()), y0 = sy(b[3].GetDouble()), x1 = sx(b[2].GetDouble()), y1 = sy(b[1].GetDouble());
+          if (solid) {
+            c.fill(x0, y0, x1, y1, color, 0.52);
+          }
+          c.outline(x0, y0, x1, y1, color);
+        };
+        if (opt.usable) {
+          if (part.HasMember("region_dbu") && part["region_dbu"].IsArray()) {
+            for (const auto& tile : part["region_dbu"].GetArray()) {
+              box(tile, {162, 198, 223}, false);
+            }
+          } else {
+            box(part["box_dbu"], {162, 198, 223}, false);
+          }
+        }
+        if (!opt.chunks) {
+          continue;
+        }
+        if (scene.phase == "fp" && part.HasMember("members") && part["members"].IsArray()) {
+          for (const auto& member : part["members"].GetArray()) {
+            if (member.HasMember("footprint_dbu")) {
+              box(member["footprint_dbu"], {55, 174, 143}, true);
+            }
+          }
         }
         if (part.HasMember("perimeter_dbu")) {
           for (const auto& segment : part["perimeter_dbu"].GetArray()) {

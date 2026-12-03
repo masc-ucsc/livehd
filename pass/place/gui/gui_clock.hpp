@@ -2,6 +2,7 @@
 #pragma once
 
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +30,9 @@ struct Clock_tree {
   std::vector<int> load_of;  // scene node -> the first clock net it is a load of; -1: none
 };
 Clock_tree clock_tree(const Scene& scene);
+// Resolve a net index, exact net name or driver instance to its downstream standard-cell clock sinks.
+// Returns nullopt for an unknown or ambiguous branch.
+std::optional<std::vector<int>> clock_branch_flops(const Scene& scene, const rapidjson::Value& branch);
 
 // The agent's `clock` command. request.what selects the report:
 //   summary (default)  per clock root: endpoints, buffers, depth range, wire, estimated insertion and skew; the worst leaves

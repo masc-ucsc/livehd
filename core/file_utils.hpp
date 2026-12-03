@@ -33,7 +33,8 @@ namespace livehd::file_utils {
 
 // Append complete records under a caller-held lock, optionally discarding
 // the unterminated tail left by an interrupted writer.
-[[nodiscard]] std::error_code append_file(const std::string& path, std::string_view bytes, bool repair_partial_line = false);
+[[nodiscard]] std::error_code append_file(const std::string& path, std::string_view bytes, bool repair_partial_line = false,
+                                         bool sync = false);
 
 // Publish a complete file with a same-directory rename. The caller owns
 // parent directory creation and any lock needed for read-modify-write.

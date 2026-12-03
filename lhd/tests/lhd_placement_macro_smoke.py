@@ -145,7 +145,7 @@ def check_chunk_stages():
     box = info[src]['box_dbu']
     prior = next(p['xy_dbu'] for p in info[src]['ports'] if p['net_index'] == net)
     xy = [box[2] if prior[0] == box[0] else box[0], (box[1] + box[3]) / 2]
-    proc = subprocess.Popen([exe, 'synth', 'chunk', 'gui', '--no-open'], cwd=directory, stdout=subprocess.PIPE, text=True)
+    proc = subprocess.Popen([exe, 'synth', 'chunk', 'gui', '--no-open', '--gui-interactive'], cwd=directory, stdout=subprocess.PIPE, text=True)
     try:
         url, token = proc.stdout.readline().strip().split('#')
         with urllib.request.urlopen(url, timeout=5) as page:
@@ -192,6 +192,10 @@ def check_chunk_stages():
         branch = action(cmd='scene')
         assert branch['nodes'][memory] == ref['nodes'][memory] and branch['view'][1]=='held'
         action(cmd='keep', **choice)
+        bundle_path = Path(directory) / 'constraints.json'
+        [constraints] = [r for r in json.loads(bundle_path.read_text()) if r['class'] == 'livehd.placement.constraints']
+        [held_macro] = [m for m in constraints['macros'] if m['name'] == memory]
+        assert held_macro['frame'] == 'chunk' and held_macro['chunk'] == ram_home, held_macro
         assert cmd('score')['hpwl_um']==trial['candidates']['held']['assembled']['hpwl_um']
         assert all(row['final']['positions']==before[row['id']] for row in cmd('list') if row['id']!=ram_home)
         accepted = action(cmd='scene',overlay=True)
@@ -241,7 +245,7 @@ def check_chunk_stages():
         proc.wait(timeout=5)
 
     # Reopen the saved experiment and compare two final-stage forks with a single worker.
-    proc = subprocess.Popen([exe,'synth','chunk','gui','--no-open','--workers','1'],cwd=directory,
+    proc = subprocess.Popen([exe,'synth','chunk','gui','--no-open','--gui-interactive','--workers','1'],cwd=directory,
                             stdout=subprocess.PIPE,text=True)
     try:
         url,token=proc.stdout.readline().strip().split('#')
@@ -264,6 +268,35 @@ def check_chunk_stages():
         assert assembly['metrics']['hpwl_um']==measured['hpwl_um']
         assert all(r['owned']>=0 for r in assembly['chunks'])
         assert action(cmd='undo')['revision']==trial_final['checkpoint']
+        unified = action(cmd='trial', home=home, stage='final', branches={'stay': {'moves': []}},
+                         budget={'iterations': 0}, wait_ms=15000)
+        assert unified['tier'] == 'T2' and unified['branches']['stay']['status'] == 'done', unified
+        decision = action(cmd='compare', trial=unified['trial'], branch='stay', wait_ms=15000)
+        assert decision['delta']['hpwl_um'] == 0, decision
+        apply_request = dict(cmd='apply', trial=unified['trial'], branch='stay', request_id='test-apply')
+        # Interrupt publication after SQLite commits by blocking the constraints mirror.
+        bundle = directory / 'constraints.json'
+        previous_bundle = bundle.read_bytes()
+        bundle.unlink()
+        bundle.mkdir()
+        try:
+            action(**apply_request)
+            raise AssertionError('expected interrupted mirror publication')
+        except urllib.error.HTTPError as error:
+            assert error.code >= 400
+        finally:
+            bundle.rmdir()
+            bundle.write_bytes(previous_bundle)
+        kept = action(**apply_request)
+        assert kept['kept'] == 'stay'
+        [entry] = action(cmd='history', query=unified['trial'])['experiments']
+        assert sum(d['action'] == 'kept' for d in entry['decisions']) == 1, entry
+        assert action(**apply_request) == kept
+        undo_request = dict(cmd='undo', trial=unified['trial'], request_id='test-undo')
+        undone = action(**undo_request)
+        assert undone['revision'] == unified['baseline']
+        assert action(**undo_request) == undone
+        assert action(**apply_request) == kept
         prior = action(cmd='overview')['accepted']
         recalled = cmd('restore-best', '--objective', 'hpwl')
         assert recalled['metrics']['hpwl_um'] <= prior['hpwl_um']
@@ -385,7 +418,7 @@ def check_chunk_stages():
             assert (after['scene'] > before['scene']) if committed else (after['scene'] == before['scene'])
             if committed:
                 live = agent(cmd='export', what='chunks')['chunks']
-                published = request('/design')['chunk_plan']['chunks']
+                published = request('/chunk-plan')['chunk_plan']['chunks']
                 assert [(c['id'], c['box_dbu'], len(c['members'])) for c in published] == [
                     (c['id'], c['box_dbu'], c['members']) for c in live]
             if accepted:
@@ -438,6 +471,22 @@ def check_chunk_stages():
         wait_for(lambda: json.loads((place/'chunk-project.json').read_text()).get('guidance'))
         wait_for(lambda: '/#' in window_target())
         sock = json.loads((place/'chunk_agent.json').read_text())['socket']
+        url, token = window_target().split('#')
+        def observer(**request):
+            req = urllib.request.Request(url + 'chunk', data=json.dumps(request).encode(),
+                                         headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+            with urllib.request.urlopen(req, timeout=5) as reply:
+                return json.load(reply)
+
+        assert observer(cmd='viewer') == {'interactive': False}
+        try:
+            observer(cmd='keep')
+            raise AssertionError('viewer was able to keep a branch')
+        except urllib.error.HTTPError as error:
+            assert error.code == 403
+        note = observer(cmd='feedback', op='submit', text='Why this home?', view={'frame': 'fp'})
+        agent(cmd='feedback', op='reply', id=note['id'], text='Keeps the group together', status='resolved')
+        assert observer(cmd='feedback', op='get', id=note['id'])['note']['status'] == 'resolved'
         carried = agent(cmd='selection')
         member, = carried['floorplan_members']
         assert member['name'] == selected[0]['id'] and carried['names'] == [member['physical_name']]
@@ -521,6 +570,48 @@ floorplan=root/'mirrored.def';floorplan.write_text(def_text)
 run('fixed_mirror',['--set','synth.place.macro=none','--set','lhd.incremental=false','--set',f'synth.place.floorplan={floorplan}','--set','synth.place.snapshots=true'])
 frame=json.loads((root/'W/synth/place/gp.json').read_text())
 assert next(n for n in frame['nodes'] if n[0]==ram_name)[3]==4,frame['stage']
+
+# A standalone cutout rebuilds the hard SRAM bus pins from their physical bit nets.
+def check_macro_fork():
+ import time
+ import urllib.request
+ argv=base.copy()
+ argv[argv.index('--workdir')+1]=str(root/'macro-fork')
+ argv[argv.index('synth.place.macro=h2d')]='synth.place.macro=none'
+ argv+=['--set',f'synth.place.floorplan={floorplan}','--set','synth.place.gui.pause=true','--gui-no-open','--gui-interactive']
+ log=root/'macro-fork.log'
+ with log.open('w') as output:
+  parent=subprocess.Popen(argv,stdout=output,stderr=subprocess.STDOUT)
+  def wait(check):
+   for _ in range(200):
+    if result:=check():
+     return result
+    assert parent.poll() is None,log.read_text()[-1800:]
+    time.sleep(.025)
+   raise AssertionError(log.read_text()[-1800:])
+  def call(page,cmd,**data):
+   host, token=page.split('/?t=')
+   post=urllib.request.Request(host+'/agent?t='+token,data=json.dumps(dict(cmd=cmd,**data)).encode())
+   return json.loads(urllib.request.urlopen(post,timeout=15).read())
+  try:
+   page=wait(lambda:re.search(r'lhd synth --gui: (http://127\S+)',log.read_text()))[1]
+   wait(lambda:call(page,'state')['state']=='gate')
+   geo=call(page,'geometry',brief=True)
+   core=[p/geo['dbu_per_um'] for p in geo['core_dbu']]
+   assert call(page,'cmd',command={'cmd':'fork','box':core})['ok']
+   fork=wait(lambda:call(page,'state')['forks'])[0]
+   wait(lambda:call(fork['url'],'state')['state']=='gate')
+   macros=call(fork['url'],'export',what='macros')['macros']
+   assert len(macros)==4,macros
+   assert call(fork['url'],'cmd',command={'cmd':'finish'})['ok']
+   assert call(page,'cmd',command={'cmd':'finish'})['ok']
+   assert parent.wait(timeout=15)==0,log.read_text()[-1800:]
+  finally:
+   if parent.poll() is None:
+    parent.terminate()
+    parent.wait(timeout=5)
+
+check_macro_fork()
 # A fresh placement accepts one complete design metadata array. Swap two identical macros to make the
 # requested placement distinct from the solver's original answer; check every pose in the delivered DEF.
 def macro_poses(text):
@@ -568,6 +659,18 @@ check_run(cmd,root/'replayed')  # the placement-cache merge has the same contrac
 joined=cmd[:-2]+[str(dest/'metadata.json')]
 joined[joined.index('--workdir')+1]=str(root/'single_file')
 single_dest=check_run(joined,root/'single_file')
+# The canonical macro records use the same binder, including saved chunk-relative origins.
+constraints_file = root/'portable-constraints.json'
+origin = [100, 200]
+constraints_file.write_text(json.dumps([sim, foreign, other, {
+ 'class':'livehd.placement.constraints', 'id':'accepted', 'schema_version':1, 'design':'top', 'dbu_per_um':dbu,
+ 'chunks':{'origins_dbu':{'home':origin}},
+ 'macros':[dict(name=n, master='test_sram', mode='fixed', frame='chunk', chunk='home',
+                x_um=(x-origin[0])/dbu, y_um=(y-origin[1])/dbu, orient=o) for n,(x,y,o) in wanted.items()],
+}]))
+portable=joined[:-1]+[str(constraints_file)]
+portable[portable.index('--workdir')+1]=str(root/'portable')
+check_run(portable,root/'portable')
 # Changing metadata outside placement keeps the same physical cache key, but output follows this invocation.
 collateral.write_text(json.dumps([sim,other]))
 without_review=replay(cmd)

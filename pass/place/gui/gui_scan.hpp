@@ -18,4 +18,11 @@ namespace livehd::placement::gui {
 // candidate downhill in shrinking steps (at most 600 legality checks). `orientation_editable` says whether the gate the
 // session is at accepts an orientation change; when it does not, other orientations are dropped and reported.
 std::string macro_scan(const Scene&, const Frame&, const rapidjson::Value& request, bool orientation_editable, const Chunk_frame* chunks = nullptr);
+
+struct Macro_screen_delta {
+  size_t covered_pins = 0;
+  double hpwl_um = 0, rudy_peak = 0;
+};
+Macro_screen_delta macro_screen_delta(const Scene&, const Frame& accepted, const Frame& candidate,
+                                      const std::set<std::string>& edited);
 }  // namespace livehd::placement::gui

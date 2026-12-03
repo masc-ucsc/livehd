@@ -7,8 +7,8 @@
 
 #include "attrs.hpp"
 #include "memory_proxy.hpp"
+#include "graph_library_singleton.hpp"
 #include "node_util.hpp"
-#include "pass/partition/flatten.hpp"
 #include "placement_technology.hpp"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -1165,7 +1165,7 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
     trial_wns.reset();
     ++attempts;
     hhds::GraphLibrary draft;
-    auto graph = partition::flatten_hierarchy(initial.graph.get(), &draft, initial.graph->get_name(), nullptr, false, {}, {}, true);
+    auto graph = copy_with_callees(draft, *initial.graph);
     if (!graph) {
       throw std::runtime_error("cannot clone placed graph for wirelength resynthesis");
     }

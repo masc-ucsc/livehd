@@ -31,7 +31,7 @@ std::string error(const std::string& why) {
 struct Candidate {
   double      x = 0, y = 0;
   std::string orient;
-  double      wl = 0;
+  double      wl = 0, occupied = 0, score = 0;
 };
 
 bool mirrors_x(const std::string& s) { return s == "FN" || s == "S"; }
@@ -40,13 +40,70 @@ bool mirrors_y(const std::string& s) { return s == "FS" || s == "S"; }
 bool finite_number(const rapidjson::Value& v) { return v.IsNumber() && std::isfinite(v.GetDouble()); }
 }  // namespace
 
+Macro_screen_delta macro_screen_delta(const Scene& scene, const Frame& accepted, const Frame& candidate,
+                                      const std::set<std::string>& edited) {
+  Macro_screen_delta result;
+  constexpr int bins = 16;
+  const auto& core = scene.die;
+  const double dx = (core.xh - core.xl) / bins, dy = (core.yh - core.yl) / bins;
+  if (dx <= 0 || dy <= 0 || scene.dbu_per_um <= 0) {
+    return result;
+  }
+  std::array<double, bins * bins> before{}, after{};
+  auto span = [&](const Frame& frame, size_t index, const Macro_pin& pin, auto& grid) {
+    const double x = frame.x[index] + pin.x, y = frame.y[index] + pin.y;
+    Box box{x, y, x, y};
+    for (int peer : pin.logic) {
+      if (peer < 0 || size_t(peer) >= scene.nodes.size() || size_t(peer) >= frame.x.size() || size_t(peer) >= frame.y.size()) {
+        continue;
+      }
+      const auto& node = scene.nodes[peer];
+      const double px = frame.x[peer] + node.w / 2, py = frame.y[peer] + node.h / 2;
+      box.xl = std::min(box.xl, px);
+      box.xh = std::max(box.xh, px);
+      box.yl = std::min(box.yl, py);
+      box.yh = std::max(box.yh, py);
+    }
+    const double length = box.xh - box.xl + box.yh - box.yl;
+    // Spread line demand over a one-DBU strip when the net has zero area.
+    box.xh = std::max(box.xh, box.xl + 1);
+    box.yh = std::max(box.yh, box.yl + 1);
+    const double demand = length / ((box.xh - box.xl) * (box.yh - box.yl) * (dx + dy));
+    const auto bin = [](double c, double origin, double step) {
+      return int(std::clamp((c - origin) / step, 0., double(bins - 1)));
+    };
+    for (int i = bin(box.xl, core.xl, dx); i <= bin(box.xh, core.xl, dx); ++i) {
+      const double wx = std::max(0., std::min(box.xh, core.xl + (i + 1) * dx) - std::max(box.xl, core.xl + i * dx));
+      for (int j = bin(box.yl, core.yl, dy); j <= bin(box.yh, core.yl, dy); ++j) {
+        const double wy = std::max(0., std::min(box.yh, core.yl + (j + 1) * dy) - std::max(box.yl, core.yl + j * dy));
+        grid[i * bins + j] += demand * wx * wy;
+      }
+    }
+    return length;
+  };
+  for (const auto& name : edited) {
+    const size_t index = scene.index.at(name);
+    if (index >= accepted.x.size() || index >= candidate.x.size() || index >= accepted.y.size() || index >= candidate.y.size()) {
+      continue;
+    }
+    for (const auto& pin : scene.nodes[index].signal_pins) {
+      if (!pin.logic.empty()) {
+        ++result.covered_pins;
+        result.hpwl_um += (span(candidate, index, pin, after) - span(accepted, index, pin, before)) / scene.dbu_per_um;
+      }
+    }
+  }
+  result.rudy_peak = *std::ranges::max_element(after) - *std::ranges::max_element(before);
+  return result;
+}
+
 std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::Value& request, bool orientation_editable, const Chunk_frame* chunks) {
   const auto string_of = [&](const char* key) { return request.HasMember(key) && request[key].IsString() ? std::string(request[key].GetString(), request[key].GetStringLength()) : std::string{}; };
   auto       name      = string_of("node");
   if (name.empty()) {
     return error("macro_scan needs node (a macro name or #index)");
   }
-  const int index = name[0] == '#' ? scene.node_index(name) : (scene.index.contains(name) ? scene.index.at(name) : -1);
+  const int index = scene.node_index(name);
   if (index < 0 || size_t(index) >= scene.nodes.size() || size_t(index) >= frame.x.size()) {
     return error("no such node in the current phase: " + name);
   }
@@ -213,6 +270,50 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
     return total;
   };
 
+  double cell_weight = 0;
+  if (request.HasMember("cell_overlap_weight")) {
+    const auto& value = request["cell_overlap_weight"];
+    if (!finite_number(value) || value.GetDouble() < 0 || value.GetDouble() > 1e6) {
+      return error("cell_overlap_weight must be in [0,1000000]");
+    }
+    cell_weight = value.GetDouble();
+  }
+  constexpr int bins = 32;
+  const auto& core = scene.die;
+  const auto bin = [](double position, double lo, double hi) {
+    return int(std::clamp((position - lo) / std::max(1., hi - lo) * bins, 0., double(bins - 1)));
+  };
+  std::vector<std::vector<size_t>> cells;
+  double widest = 0, tallest = 0;
+  if (cell_weight > 0) {
+    cells.resize(bins * bins);
+    for (size_t i = 0; i < scene.nodes.size(); ++i) {
+      const auto& node = scene.nodes[i];
+      if (node.kind == Kind::cell && !node.exclusion) {
+        cells[bin(frame.x[i], core.xl, core.xh) * bins + bin(frame.y[i], core.yl, core.yh)].push_back(i);
+        widest = std::max(widest, node.w);
+        tallest = std::max(tallest, node.h);
+      }
+    }
+  }
+  const auto score_pose = [&](double x, double y, const std::string& orient) {
+    const Box body{x - scene.halo_x, y - scene.halo_y, x + macro.w + scene.halo_x, y + macro.h + scene.halo_y};
+    double occupied = 0;
+    if (!cells.empty()) {
+      for (int bx = bin(body.xl - widest, core.xl, core.xh); bx <= bin(body.xh, core.xl, core.xh); ++bx) {
+        for (int by = bin(body.yl - tallest, core.yl, core.yh); by <= bin(body.yh, core.yl, core.yh); ++by) {
+          for (const auto i : cells[bx * bins + by]) {
+            const auto& node = scene.nodes[i];
+            occupied += std::max(0., std::min(body.xh, frame.x[i] + node.w) - std::max(body.xl, frame.x[i]))
+                      * std::max(0., std::min(body.yh, frame.y[i] + node.h) - std::max(body.yl, frame.y[i]));
+          }
+        }
+      }
+    }
+    const double wl = wirelength(x, y, orient);
+    return Candidate{x, y, orient, wl, occupied, wl + cell_weight * occupied / std::max({1., macro.w, macro.h})};
+  };
+
   // Legality at DEF precision is the checker the page uses (outline, halo, channel, exclusions, other macros), plus the
   // routing-track access the flow demands of a macro held where it is put. The poses offered are on the tracks.
   // The checker looks only at macros and exclusions, so it runs on a scene reduced to them: over every node of a
@@ -306,10 +407,10 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
         ++illegal;
         continue;
       }
-      kept.push_back({x, y, orient, wirelength(x, y, orient)});
+      kept.push_back(score_pose(x, y, orient));
     }
   }
-  std::ranges::stable_sort(kept, [](const Candidate& a, const Candidate& b) { return std::tie(a.wl, a.y, a.x) < std::tie(b.wl, b.y, b.x); });
+  std::ranges::stable_sort(kept, [](const Candidate& a, const Candidate& b) { return std::tie(a.score, a.y, a.x) < std::tie(b.score, b.y, b.x); });
 
   // Walk the best candidate downhill: eight neighbours at a step that halves when none is better, down to a row.
   bool refine = true;
@@ -339,14 +440,14 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
             if (!legal(x, y, at.orient)) {
               continue;
             }
-            const double wl = wirelength(x, y, at.orient);
-            if (wl < better.wl) {
-              better = {x, y, at.orient, wl};
+            const auto candidate = score_pose(x, y, at.orient);
+            if (candidate.score < better.score) {
+              better = candidate;
             }
           }
         }
       }
-      if (better.wl < at.wl) {
+      if (better.score < at.score) {
         at = better;
       } else {
         step /= 2;
@@ -368,6 +469,19 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
   w.Bool(true);
   text("model", "sum over the macro's connected pins of the net half-perimeter: the pin joined with the box of the logic cells on its net, those cells staying where they are now. No timing, no congestion, no re-placement, other macros' pins and top ports not counted: verify the best few with whatif or explore");
   text("units", "dbu");
+  if (cell_weight > 0) {
+    w.Key("cell_overlap_weight");
+    w.Double(cell_weight);
+    text("score_model", "pin HPWL plus weighted standard-cell overlap with macro body and halo, divided by macro width or height");
+  }
+  const auto write_score = [&](const Candidate& c) {
+    if (cell_weight > 0) {
+      w.Key("overlapping_cell_area_dbu2");
+      w.Double(c.occupied);
+      w.Key("score_dbu");
+      w.Double(c.score);
+    }
+  };
   w.Key("dbu_per_um");
   w.Double(scene.dbu_per_um);
   text("node", macro.name);
@@ -441,6 +555,7 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
     text("orientation", refined->orient);
     w.Key("hpwl_dbu");
     w.Double(refined->wl);
+    write_score(*refined);
     w.Key("delta_dbu");
     w.Double(refined->wl - here_wl);
     w.Key("delta_pct");
@@ -462,6 +577,7 @@ std::string macro_scan(const Scene& scene, const Frame& frame, const rapidjson::
     text("orientation", c.orient);
     w.Key("hpwl_dbu");
     w.Double(c.wl);
+    write_score(c);
     w.Key("delta_dbu");
     w.Double(c.wl - here_wl);
     w.Key("delta_pct");

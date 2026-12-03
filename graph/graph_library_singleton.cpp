@@ -112,17 +112,15 @@ size_t Hhds_graph_library::registered_instances() {
 }
 
 bool copy_with_callees(hhds::GraphLibrary& dst, hhds::GraphLibrary& src, std::string_view name) {
-  if (!src.find_io(name)) {
+  const auto root = src.find_io(name);
+  if (!root) {
     return false;
   }
-  std::vector<std::string>        pending{std::string(name)};
-  absl::flat_hash_set<std::string> seen;
+  std::vector<std::string>      pending{std::string(name)};
+  absl::flat_hash_set<hhds::Gid> scheduled{root->get_gid()};
   while (!pending.empty()) {
     const auto module = std::move(pending.back());
     pending.pop_back();
-    if (!seen.insert(module).second) {
-      continue;
-    }
     const auto io = src.find_io(module);
     if (!io) {
       continue;  // a callee src itself lacks: nothing to copy
@@ -151,12 +149,25 @@ bool copy_with_callees(hhds::GraphLibrary& dst, hhds::GraphLibrary& src, std::st
       continue;
     }
     for (const auto n : body->body().nodes()) {
-      if (const auto sio = n.get_subnode_io(); sio) {  // a Sub instance
+      if (const auto sio = n.get_subnode_io(); sio && scheduled.insert(sio->get_gid()).second) {
         pending.emplace_back(sio->get_name());
       }
     }
   }
   return true;
+}
+
+std::shared_ptr<hhds::Graph> copy_with_callees(hhds::GraphLibrary& dst, const hhds::Graph& src) {
+  const auto io   = src.get_io();
+  auto* source   = io ? io->get_library() : nullptr;
+  if (source == nullptr || source == &dst) {
+    return {};
+  }
+  const auto name = src.get_name();
+  if (!copy_with_callees(dst, *source, name)) {
+    return {};
+  }
+  return dst.find_io(name)->get_graph();
 }
 
 }  // namespace livehd

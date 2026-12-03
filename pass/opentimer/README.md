@@ -30,9 +30,9 @@ lhd pass opentimer --top 'm__c0' lg:net cells.lib --workdir W
   report keeps the real top name) and timed as one module, so the critical
   path spans modules. With `--set pass.opentimer.hier=false` a Sub that is not
   a Liberty cell is instead a hard error, never silent garbage — one
-  tech-mapped module per run. (`hier=stitch` keeps the legacy name-stitched
-  hier walk for debugging; its multi-bit module-boundary buses are not
-  stitched.)
+  tech-mapped module per run. `hier=stitch` reads connectivity through HHDS
+  occurrences. Its bit-slice tracker applies the width and sign of each port
+  along a feed-through, and arrival annotations are keyed by occurrence.
 - Options: `--set pass.opentimer.critical=true` (persist critical-path
   annotations). The report is `<workdir>/timing.json`; `--emit-dir report:DIR`
   keeps a copy without `--workdir` (the path is not an option).

@@ -42,9 +42,8 @@ void Pass_opentimer::setup() {
                         "whole-design timing across the instance hierarchy (true|false|stitch, default true): true "
                         "structurally flattens the design (hierarchy inlined into a scratch def, node names keep the "
                         "dotted instance path) and times it as one module, so the critical path can span modules; "
-                        "false times one tech-mapped module per run and rejects non-Liberty Subs; stitch is the "
-                        "legacy name-stitched hier walk kept for debugging (module-boundary buses are not stitched "
-                        "there)",
+                        "false times one tech-mapped module per run and rejects non-Liberty Subs; stitch uses the HHDS "
+                        "occurrence walk to time the hierarchy in place",
                         "true");
   m1.add_label_optional("qor",
                         "write the timing JSON (max delay, critical pin, endpoint arrivals, source-attributed) to this file "

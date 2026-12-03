@@ -73,7 +73,17 @@ directly. Add `--gui-no-open` alongside `--gui` to work over the agent socket wi
 
 Start with `lhd synth chunk init --gui --workers 1 --workdir W` and the design's synthesis arguments. The browser follows the accepted floorplan into its chunk workers. To reopen the search, run `lhd synth chunk gui --workdir W`. The worker limit also applies to concurrent trial branches. Packet export currently loads the connected design once.
 
-From the same socket used by the GUI, try:
+The browser is a viewer by default. Pan, zoom, select and compare trials there. Add
+`--gui-interactive` to enable manual placement controls. Use the local agent socket
+to drive the flow. Under a named workdir the socket is normally in `synth/place`, with
+a short-path fallback for long workdirs.
+
+A viewer note saves its selection, viewport and a placement image. The agent can list
+notes with `tools/lhd_gui.py --workdir W feedback`, and answer with
+`feedback op=reply id=ID text="..." status=resolved`. Whole-design agents can show a
+decision on an exploration with `exploration_note id=ID verdict=rejected text="..."`.
+
+From the agent socket, try:
 
 ```sh
 python3 tools/lhd_gui.py --workdir W macro 'ids=["Rocket.middle"]'
@@ -155,6 +165,85 @@ stay available for inspection. Use `view trial=ID branch=right` to follow a runn
 `compare trial=ID wait=true` to wait, `keep trial=ID branch=right` to accept and `discard trial=ID`
 to release the alternatives. Undo restores the accepted checkpoint, including coordinated contacts.
 Intervening main edits invalidate acceptance of older trials.
+
+Chunk and whole-design sessions both accept named `branches` with exact body origins in die DBU.
+Chunk trials take a `home` and run T2. Each chunk move names a macro in that home.
+
+```sh
+gui trial home=CSR tier=T2 'budget={"iterations":20}' \
+    'branches={"east":{"moves":[{"name":"ram0","x_dbu":24000,"y_dbu":18000}]}}' wait_ms=30000
+gui compare trial=ID branch=east
+gui apply trial=ID branch=east
+```
+
+At a whole-design gate, use `screen` with the same `branches` object to check geometry, then pass its
+`trial` ID and the branches to a T1 or T2 `trial`. A T2 trial can take `scope={"box":[xmin,ymin,xmax,ymax]}`
+with a box in DBU enclosing both macro poses. The local kernel legalizes on the parent site grid within
+the box and retains exterior cells as obstacles. `trials trial=ID` returns branch status and `compare`
+uses the implicit control unless a reference is specified. Use the same `tier` on `compare` or `discard`
+to select an earlier stage. Whole-design apply requires a legal T2 result from the current checkpoint.
+The final edit gate also accepts exact translated poses of fixed macros. On leaving the gate the flow
+checks the promoted placement and writes its fixed poses in `synth/place/constraints.json`.
+Use `scope={"around":["ram0"],"margin_um":18}` with `preview=true` to inspect an automatic neighborhood
+before submitting. Compare legality and timing coverage alongside HPWL before choosing a branch.
+When ranking by placement timing or HPWL, use `maps=false` on a frozen T1 or bounded T2 trial.
+The worker still measures timing and HPWL. The reply leaves routing metrics unavailable until a
+trial requests the density and routing maps.
+Whole-design summaries report component-body area and core bounding-box area in µm²
+when available. Matching placement trials expose both deltas in `compare`. A pose-only
+trial can change wirelength and congestion while leaving both area measurements fixed.
+Use `inspect what=members hierarchy=tile0 kind=macros highlight=true` to paint the
+macros in one physical hierarchy. Add `source_file=Bank.prp` to match retained declaration
+provenance, or add `chunk=HOME` to intersect the hierarchy with an accepted chunk.
+The same selector works in `scope` for a frozen T2 trial. The chunk plan supplies ownership
+and hierarchy refines membership within it. For example, `scope={"chunk":"HOME","hierarchy":"tile0"}`
+keeps the rest of the chunk and every other chunk frozen.
+`inspect what=cone name=tile0.q[0] highlight=true` walks bounded data fanin
+and reports the prior flops, macros and IO at its boundary. `critical n=20` paints the
+current worst-slack cells.
+
+The same hierarchy selector can supply centroid members. For example,
+`centroid_edit op=create id=banks members='{"hierarchy":"tile0","kind":"macros"}' position='[60,80]' layout='{"kind":"array","columns":3}' apply=false`
+previews a three-column memory alignment. Use `op=set` with the centroid ID and a new
+`position` to retarget an authored centroid. The position uses micrometres.
+A separate `screen` branch can use
+`mesh: {"members":["tile0.ram0","tile0.ram1"],"columns":2,"origin_dbu":[1000,2000],"gap_dbu":[300,300]}`
+for an exact macro grid. Each column and row sizes to its largest body. Advance clear
+placements to T1 or T2 for timing and legal-placement feedback.
+
+A T1 or T2 branch can use `copy: {"source":"tile0","target":"tile1","offset_dbu":[5400,0]}` in
+place of `moves`. The socket requires corresponding physical instances, masters, macro orientations
+and internal fanin. Standard cells keep their target orientations until legalization. It tests the translated coordinates against the target's actual outside
+connections and geometry. This is a placement trial for two separate instances. Synthesis
+definition reuse follows the normal mapper rules.
+
+At the pre-CTS edit gate, `trial tier=T2 branches='{"wider":{"clock":{"leaf_fanout":12}}}'`
+replays the same physical checkpoint and rebuilds CTS for the candidate and the unchanged
+control. The receipts include clock summaries. Rebuilds use a spawned flow.
+If a clock or capture trial reports a stale live reference, opt in to
+`replay_reference=true` to compare at a separate replayed checkpoint. Both
+workers still need identical starting placements and the same source and build.
+`compare` reports their shared identity as `replayed_baseline`. These trials
+can inform the agent's choice of recipe.
+With native CTS, opt in to `synth.place.gui.post_cts=true` and leave the earlier edit gate
+with `continue` to pause at the legalized clock tree. Use `clock what=nets` to find a branch
+and `clock what=branch branch=DRIVER highlight=true` to paint its downstream flops.
+`trial tier=T2` with `scope={"clock_branch":"DRIVER"}` only moves the movable flops served
+by that branch. The post-CTS gate keeps those edits in the trial. Clock topology and drive
+changes accepted for the live flow use `clock_edit` and rebuild the tree.
+
+At the pre-CTS edit gate, `trial tier=T3 capture=tile0.q[0] branches='{"cone":{"moves":[]}}'`
+requests proved resynthesis of the named flop's mapped data cone. The unchanged control
+replays the same checkpoint and measures the same terminal stage. Compare setup WNS, TNS
+and matched endpoint coverage before keeping a change. `compare` also returns the
+estimated frequency delta when both branches have comparable single-clock setup measurements.
+The receipt includes the attempted
+cone, proof or failure reason, and its timing even if the repair rejects the new mapping.
+This trial uses a spawned replay.
+For a single-macro search, `macro_scan cell_overlap_weight=VALUE` adds a penalty for standard-cell
+area under the candidate body and halo. Inspect the wirelength and overlap components in the result.
+Whole-design `history` reads durable trial events. In a chunk session, supply distinct `request_id`
+values on `apply` and `undo` to recover their original receipts after a lost reply.
 
 With an SDC and synthesis timing enabled, export ranks the seed placement once with the configured
 timer. Each timed home carries the constrained nets' seed slacks. Worker frames estimate the change

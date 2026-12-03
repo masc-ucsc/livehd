@@ -107,7 +107,7 @@ std::error_code discard_partial_line(int fd) {
 }
 }  // namespace
 
-std::error_code livehd::file_utils::append_file(const std::string& path, std::string_view bytes, bool repair_partial_line) {
+std::error_code livehd::file_utils::append_file(const std::string& path, std::string_view bytes, bool repair_partial_line, bool sync) {
   const int mode = repair_partial_line ? O_RDWR : O_WRONLY;
   const int fd   = ::open(path.c_str(), mode | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
   if (fd < 0) {
@@ -116,6 +116,9 @@ std::error_code livehd::file_utils::append_file(const std::string& path, std::st
   auto error = repair_partial_line ? discard_partial_line(fd) : std::error_code{};
   if (!error) {
     error = write_all(fd, bytes);
+  }
+  if (!error && sync && ::fsync(fd) != 0) {
+    error = {errno, std::generic_category()};
   }
   if (::close(fd) != 0 && !error) {
     error = {errno, std::generic_category()};

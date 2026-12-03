@@ -25,7 +25,7 @@ public:
   ~Snapshot_owner();
   bool carries_gp() const { return native_; }
   pid_t launch(const std::filesystem::path&, const std::string& id, const std::string& patch, const std::string& score,
-               const std::string& relax);
+               const std::string& relax, bool measure_maps);
   void  release(pid_t pid, double& cpu_s, uint64_t& rss);
   bool  finished(pid_t pid);
 
@@ -38,7 +38,7 @@ private:
 class Replay_worker {
 public:
   Replay_worker(const Config&, const std::filesystem::path&, std::string id, const std::string& identity, std::string patch,
-                Job_slot, std::shared_ptr<Snapshot_owner>, std::string relax);
+                Job_slot, std::shared_ptr<Snapshot_owner>, std::string relax, bool measure_maps);
   Replay_worker(const Config&, const std::filesystem::path& root, std::string id, const Restart_request&,
                 const std::string& identity, Job_slot slot = {}, std::string tier = {}, std::string patch = {},
                 std::string relax = {}, std::string repair_mode = {}, unsigned repair_limit = 0, std::string until = {});
@@ -58,9 +58,9 @@ public:
   bool           terminal() const;
   uint64_t       unallocated_memory(uint64_t reservation) const;
   void           cancel();
+  std::shared_ptr<Session> saved_result() const;
 
 private:
-  std::shared_ptr<Session>              saved_result() const;
   mutable std::weak_ptr<Session>        document_;
   std::string                           request(std::string_view method, std::string_view path, std::string_view body) const;
   std::filesystem::path                 dir_;

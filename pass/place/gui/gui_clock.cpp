@@ -236,6 +236,49 @@ Clock_tree clock_tree(const Scene& scene) {
   return tree;
 }
 
+std::optional<std::vector<int>> clock_branch_flops(const Scene& scene, const rapidjson::Value& branch) {
+  int root = -1;
+  if (branch.IsInt() && branch.GetInt() >= 0 && size_t(branch.GetInt()) < scene.clock_nets.size()) {
+    root = branch.GetInt();
+  } else if (branch.IsString() && branch.GetStringLength()) {
+    const std::string name(branch.GetString(), branch.GetStringLength());
+    const int driver = scene.node_index(name);
+    for (size_t i = 0; i < scene.clock_nets.size(); ++i) {
+      const auto& net = scene.clock_nets[i];
+      if (net.name == name || (driver >= 0 && net.driver == driver)) {
+        if (root >= 0) {
+          return std::nullopt;
+        }
+        root = int(i);
+      }
+    }
+  }
+  if (root < 0) {
+    return std::nullopt;
+  }
+  const auto tree = clock_tree(scene);
+  std::vector<int> flops;
+  for (size_t i = 0; i < scene.clock_nets.size(); ++i) {
+    for (int net = int(i); net >= 0 && tree.level[net] >= tree.level[root]; net = tree.parent[net]) {
+      if (net == root) {
+        for (const int sink : scene.clock_nets[i].sinks) {
+          if (sink >= 0 && size_t(sink) < scene.nodes.size() && endpoint(tree, sink)
+              && scene.nodes[sink].seq && scene.nodes[sink].kind == Kind::cell) {
+            flops.push_back(sink);
+          }
+        }
+        break;
+      }
+      if (tree.parent[net] >= 0 && tree.level[tree.parent[net]] >= tree.level[net]) {
+        break;  // malformed topology
+      }
+    }
+  }
+  std::ranges::sort(flops);
+  flops.erase(std::unique(flops.begin(), flops.end()), flops.end());
+  return flops;
+}
+
 size_t annotate_clock(Scene& scene, std::string_view handoff_json, const std::string& path) {
   rapidjson::Document doc;
   if (doc.Parse(handoff_json.data(), handoff_json.size()).HasParseError() || !doc.IsObject() || !doc.HasMember("networks")
@@ -1257,11 +1300,20 @@ Clock_restart clock_restart(const Scene& scene, const Clock_edits& edits, const 
     rapidjson::StringBuffer buf;
     Writer                  w(buf);
     w.StartObject();
+    auto targets = scene.clock_arrival_targets;
     for (const auto& [pin, ps] : edits.wanted_ps) {
+      targets[pin].second = ps;
+    }
+    for (const auto& [pin, target] : targets) {
+      const auto& [insertion, wanted] = target;
       w.Key(pin.c_str());
       w.StartObject();
+      if (insertion) {
+        w.Key("insertion_ps");
+        w.Double(*insertion);
+      }
       w.Key("wanted_ps");
-      w.Double(ps);
+      w.Double(wanted);
       w.EndObject();
     }
     w.EndObject();

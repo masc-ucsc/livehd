@@ -26,6 +26,7 @@
 #include "core/debug_env.hpp"
 #include "growth_budget.hpp"
 #include "handoff_rows.hpp"
+#include "graph_library_singleton.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
 #include "pass/partition/flatten.hpp"
@@ -1792,14 +1793,7 @@ std::optional<Repeater_graph> Repeater_proposer::propose(const Result& state, co
   }
   Repeater_graph proposal;
   proposal.library = std::make_shared<hhds::GraphLibrary>();
-  proposal.graph   = partition::flatten_hierarchy(state.graph.get(),
-                                                  proposal.library.get(),
-                                                  state.graph->get_name(),
-                                                  nullptr,
-                                                  false,
-                                                  {},
-                                                  {},
-                                                  true);
+  proposal.graph   = copy_with_callees(*proposal.library, *state.graph);
   if (!proposal.graph) {
     throw std::runtime_error("cannot clone pre-route repeater trial");
   }
@@ -2380,14 +2374,7 @@ Repair_result expand_virtual_buffers(Result initial, const Options& options, con
     return result;
   }
   hhds::GraphLibrary draft;
-  auto               graph = partition::flatten_hierarchy(result.placed.graph.get(),
-                                            &draft,
-                                            result.placed.graph->get_name(),
-                                            nullptr,
-                                            false,
-                                                          {},
-                                                          {},
-                                            true);
+  auto               graph = copy_with_callees(draft, *result.placed.graph);
   if (!graph) {
     throw std::runtime_error("cannot clone the placement for virtual buffer expansion");
   }
@@ -2726,8 +2713,7 @@ Floorplan_resize repair_floorplan(Result& state, const Options& options, const T
     std::vector<std::pair<std::string, std::string>> failures;
     try {
       auto library = std::make_shared<hhds::GraphLibrary>();
-      auto graph
-          = partition::flatten_hierarchy(state.graph.get(), library.get(), state.graph->get_name(), nullptr, false, {}, {}, true);
+      auto graph   = copy_with_callees(*library, *state.graph);
       if (!graph) {
         throw std::runtime_error("cannot clone FP electrical sweep");
       }
@@ -2819,8 +2805,7 @@ Floorplan_resize repair_floorplan(Result& state, const Options& options, const T
       bool keep = false;
       try {
         auto library = std::make_shared<hhds::GraphLibrary>();
-        auto graph
-            = partition::flatten_hierarchy(state.graph.get(), library.get(), state.graph->get_name(), nullptr, false, {}, {}, true);
+        auto graph   = copy_with_callees(*library, *state.graph);
         if (!graph) {
           throw std::runtime_error("cannot clone FP repair trial");
         }
@@ -3420,14 +3405,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
         std::map<std::string, size_t>                    applied_by_reason;
         try {
           hhds::GraphLibrary draft;
-          auto               graph = partition::flatten_hierarchy(result.placed.graph.get(),
-                                                                  &draft,
-                                                                  result.placed.graph->get_name(),
-                                                                  nullptr,
-                                                                  false,
-                                                                  {},
-                                                                  {},
-                                                                  true);
+          auto               graph = copy_with_callees(draft, *result.placed.graph);
           if (!graph) {
             throw std::runtime_error("cannot clone electrical sweep");
           }
@@ -3749,14 +3727,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
       bool kept = false;
       try {
         hhds::GraphLibrary draft;
-        auto               graph = partition::flatten_hierarchy(result.placed.graph.get(),
-                                                                &draft,
-                                                                result.placed.graph->get_name(),
-                                                                nullptr,
-                                                                false,
-                                                                {},
-                                                                {},
-                                                                true);
+        auto               graph = copy_with_callees(draft, *result.placed.graph);
         if (!graph) {
           throw std::runtime_error("cannot clone buffer trial");
         }

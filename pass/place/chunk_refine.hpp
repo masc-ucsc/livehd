@@ -67,6 +67,6 @@ Chunk_refine_stats refine_chunk_seeds(DreamPlace::native::Design&, const Chunk_m
                                       std::span<const int> owners, std::span<const std::string> local_names, int iterations,
                                       int threads, bool detailed = true,
                                       const std::function<void(size_t, Chunk_job&)>& export_job = {},
-                                      std::optional<size_t>                          only       = {},
-                                      Chunk_seed_store*                              store      = nullptr);
+                                      std::optional<size_t> only = {}, Chunk_seed_store* store = nullptr,
+                                      const std::function<void(std::string_view, int)>& progress = {});
 }  // namespace livehd::placement

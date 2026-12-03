@@ -630,6 +630,16 @@ inline constexpr std::string_view transparent_instance_prefix = "__flat___";
   return name.empty() ? name : name + ".";
 }
 
+// Keep generated wrapper sites distinct when two physical instances have the same logical name.
+[[nodiscard]] inline std::string physical_instance_prefix(const hhds::Node_class& instance) {
+  auto name = default_instance_name(instance);
+  if (!has_name(instance)) {
+    name.insert(0, transparent_instance_prefix);
+  }
+  name += '.';
+  return name;
+}
+
 // LiveHD's `debug_name` (cell+nid+name) — used in error messages.
 [[nodiscard]] inline std::string debug_name(const hhds::Node_class& node) {
   auto n    = node_name_of(node);

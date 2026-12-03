@@ -217,9 +217,14 @@ void Physical_ranker::bind(const std::shared_ptr<hhds::Graph>& graph) {
   const auto start = Steady::now();
   engine_.reset();
   mapping_bound_ = false;
-  bound_         = std::make_unique<Bound_graph>(bind_graph(*graph, types_));
+  const auto nodes        = graph->body().nodes();
+  const bool hierarchical = std::ranges::any_of(nodes, [](const auto& node) {
+    const auto io = node.get_subnode_io();
+    return io && io->has_graph();
+  });
+  bound_         = std::make_unique<Bound_graph>(hierarchical ? bind_hier(*graph, types_) : bind_graph(*graph, types_));
   bound_graph_   = graph.get();
-  bound_epoch_   = graph->body_epoch();
+  bound_epoch_   = binding_epoch(*graph);
   names_.reset();
   port_index_.clear();
   const auto& netlist = *bound_->netlist;
@@ -238,6 +243,13 @@ void Physical_ranker::bind(const std::shared_ptr<hhds::Graph>& graph) {
   }
   ++stats_.binds;
   stats_.bind_seconds += since(start);
+}
+
+uint64_t Physical_ranker::binding_epoch(const hhds::Graph& graph) const {
+  // A child body or a previously opaque declaration can change independently of the top body.
+  const auto  io      = graph.get_io();
+  const auto* library = io ? io->get_library() : nullptr;
+  return library ? library->mutation_epoch() : graph.body_epoch();
 }
 
 uint32_t Physical_ranker::resolve_label(const Pin_label& label) const {
@@ -590,7 +602,7 @@ livehd::timing::Feedback Physical_ranker::rank_trees(const std::shared_ptr<hhds:
   added_cells_.clear();
   added_names_.clear();
   rc_.reset();
-  if (!bound_ || bound_graph_ != graph.get() || bound_epoch_ != graph->body_epoch()) {
+  if (!bound_ || bound_graph_ != graph.get() || bound_epoch_ != binding_epoch(*graph)) {
     bind(graph);
   }
   if (!mapping_bound_ || mapping_.source != trees.topology.get()) {
@@ -620,7 +632,7 @@ void Physical_ranker::prepare(const std::shared_ptr<hhds::Graph>& graph, const s
   added_cells_.clear();
   added_names_.clear();
   rc_ = rc;
-  if (!bound_ || bound_graph_ != graph.get() || bound_epoch_ != graph->body_epoch()) {
+  if (!bound_ || bound_graph_ != graph.get() || bound_epoch_ != binding_epoch(*graph)) {
     bind(graph);
   }
   if (!mapping_valid(*rc)) {
@@ -847,7 +859,7 @@ public:
       const auto t = net.type_of(c);
       types.push_back(t);
       if (t != Cell_types::input_port_type && t != Cell_types::output_port_type) {
-        names[c] = o_.bound_->cell_node[c].get_name();
+        names[c] = o_.bound_->name(c);
       }
     }
     for (const auto& port : net.ports()) {
@@ -1189,7 +1201,7 @@ private:
     } else if (!o_.frozen_names_.empty()) {
       name = o_.frozen_names_[cell];
     } else {
-      name = std::string(o_.bound_->cell_node[cell].get_name());
+      name = std::string(o_.bound_->name(cell));
     }
     return name + ":" + netlist.pin_type(pin).name;
   }
@@ -1384,8 +1396,10 @@ livehd::timing::Feedback Physical_ranker::evaluate_frozen(const std::vector<phys
       install_net(wire, net, pins, root, driver, solved);
     }
     engine_->set_wire(std::move(wire));
+    engine_->evaluate();
   }
-  engine_->evaluate();
+  // The frozen owner evaluates the baseline before it forks. A control with
+  // no changed RC can extract feedback from that timing state directly.
   return detailed_feedback();
 }
 

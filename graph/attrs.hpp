@@ -95,6 +95,13 @@ struct pin_delay_t {
 };
 inline constexpr pin_delay_t pin_delay{};
 
+// Arrivals depend on the instance's input timing and output load.
+struct hier_pin_delay_t {
+  using value_type = float;
+  using storage    = hhds::hier_storage;
+};
+inline constexpr hier_pin_delay_t hier_pin_delay{};
+
 // Per-pin "is signed" marker (present = signed, absent = unsigned). A
 // PRESENCE-ONLY attribute: hhds::flag stores one bit per pin and there is no
 // value to read back. Callers should use graph_util::set_sign/set_unsign
@@ -576,6 +583,7 @@ enum class Rebuild_group { always, names, colors, placement, analysis, policy, o
   APPLY(X, pin_offset, any_pin, always)              \
   APPLY(X, pin_name, edge, names)                    \
   APPLY(X, pin_delay, driver_pin, always)            \
+  APPLY(X, hier_pin_delay, driver_pin, skip_raw)     \
   APPLY(X, signal_roles, driver_pin, always)         \
   APPLY(X, pin_signed, driver_pin, always)           \
   APPLY(X, color, node, colors)                      \

@@ -17,11 +17,11 @@
 
 #include "clock_model.hpp"
 #include "clock_schedule.hpp"
+#include "graph_library_singleton.hpp"
 #include "core/file_utils.hpp"
 #include "core/hash_util.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/timing_model.hpp"
-#include "pass/partition/flatten.hpp"
 #include "pass/place/pcrs/clock_gate.hpp"
 #include "pass/place/pcrs/clock_tree.hpp"
 #include "pass/timing/physical_rank.hpp"
@@ -765,9 +765,6 @@ Clock_chunk_homes::Clock_chunk_homes(const std::shared_ptr<const std::string>& p
   if (!doc.IsObject() || !doc.HasMember("chunks") || !doc["chunks"].IsArray()) {
     throw std::runtime_error("invalid accepted chunk plan at clock synthesis");
   }
-  if (doc["chunks"].Size() < 2) {
-    return;
-  }
   for (const auto& row : doc["chunks"].GetArray()) {
     std::string home = row["id"].GetString();
     for (const auto& member : row["members"].GetArray()) {
@@ -788,16 +785,20 @@ Clock_chunk_homes::Clock_chunk_homes(const std::shared_ptr<const std::string>& p
   }
 }
 
-std::string Clock_chunk_homes::locate(bool macro, std::string_view key, Point pos) const {
-  if (regions.empty()) {
-    return {};
-  }
+std::string_view Clock_chunk_homes::member(bool macro, std::string_view key) const {
   auto owner = members.find({macro, std::string(key)});
   if (owner == members.end()) {
     owner = members.find({macro, gu::logical_hier_name(std::string(key), true)});
   }
-  if (owner != members.end()) {
-    return owner->second;
+  return owner != members.end() ? std::string_view(owner->second) : std::string_view{};
+}
+
+std::string Clock_chunk_homes::locate(bool macro, std::string_view key, Point pos) const {
+  if (regions.size() < 2) {
+    return {};
+  }
+  if (const auto owner = member(macro, key); !owner.empty()) {
+    return std::string(owner);
   }
   double           best = std::numeric_limits<double>::infinity();
   std::string_view result;
@@ -816,7 +817,7 @@ std::string Clock_chunk_homes::locate(bool macro, std::string_view key, Point po
 
 std::string Clock_chunk_homes::home(const physical::Connection& pin, const std::map<std::string, Node, std::less<>>& nodes,
                                     const Clock_instances& instances, bool macro, Point pos) const {
-  if (regions.empty()) {
+  if (regions.size() < 2) {
     return {};
   }
   std::string key;
@@ -1176,9 +1177,30 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       }
     }
     for (const auto& c : connections) {
-      const bool source = c.instance == "PIN"
-                              ? terminals.at(c.pin.str())->direction == "INPUT"
-                              : tech.lef.macros.at(instances.at(c.instance.str())->macro).pins.at(c.pin).direction == "OUTPUT";
+      bool source;
+      if (c.instance == "PIN") {
+        const auto port = terminals.find(c.pin.str());
+        if (port == terminals.end()) {
+          throw std::runtime_error("clock net " + d.net + " refers to missing port " + c.pin.str());
+        }
+        source = port->second->direction == "INPUT";
+      } else {
+        const auto instance = instances.find(c.instance.str());
+        if (instance == instances.end()) {
+          throw std::runtime_error("clock net " + d.net + " refers to missing instance " + c.instance.str());
+        }
+        const auto macro = tech.lef.macros.find(instance->second->macro);
+        if (macro == tech.lef.macros.end()) {
+          throw std::runtime_error("clock connection " + physical::connection_label(c) + " needs a LEF for master "
+                                   + instance->second->macro.str() + " and a characterized clock pin in Liberty");
+        }
+        const auto pin = macro->second.pins.find(c.pin);
+        if (pin == macro->second.pins.end()) {
+          throw std::runtime_error("clock connection " + physical::connection_label(c) + " has no LEF pin on master "
+                                   + instance->second->macro.str());
+        }
+        source = pin->second.direction == "OUTPUT";
+      }
       if (source) {
         if (d.source_connection && *d.source_connection != c) {
           throw std::runtime_error("multiple physical clock drivers on " + d.net);
@@ -3259,14 +3281,7 @@ Clock_handoff build_clock_handoff(Result& placed, const Options& options, const 
   // replacement has passed the same planning and timing checks as an initial tree.
   Result work     = placed;
   work.fp_library = std::make_shared<hhds::GraphLibrary>();
-  work.graph      = partition::flatten_hierarchy(placed.graph.get(),
-                                            work.fp_library.get(),
-                                            placed.graph->get_name(),
-                                            nullptr,
-                                            false,
-                                                 {},
-                                                 {},
-                                            true);
+  work.graph      = copy_with_callees(*work.fp_library, *placed.graph);
   if (!work.graph) {
     throw std::runtime_error("could not clone native clock tree for rebuilding");
   }

@@ -141,15 +141,10 @@ def restore_best(work, objective):
             "archived physical placement no longer matches its recorded score"
         )
     publish_trial(
-        work, journal, trial, branch, revision(checkpoint), epoch, engine, after
+        work, journal, trial, branch, revision(checkpoint), epoch, engine, after,
+        action='restored', finding=f'Restored the best complete archived placement by {objective}',
     )
     journal.snapshot(revision(after), measured, after)
-    journal.decide(
-        trial,
-        branch,
-        "restored",
-        f"Restored the best complete archived placement by {objective}",
-    )
     return {
         "restored": True,
         "trial": trial,
@@ -343,6 +338,7 @@ def explore(
     ] or score < objective_cost(start_score, objective)
     receipt["winner"] = label
     receipt["kept"] = False
+    finding = f"Best {objective} candidate {label} compared with the matched control. Assembled changes {best['delta_assembled']}"
     if keep and improves_control and improves_parent:
         after = json.loads(Path(best["state_path"]).read_text())
         publish_trial(
@@ -354,14 +350,11 @@ def explore(
             receipt["epoch"],
             receipt["engine"],
             after,
+            finding=finding,
         )
         receipt["kept"] = True
-    journal.decide(
-        receipt["id"],
-        label,
-        "kept" if receipt["kept"] else "finding",
-        f"Best {objective} candidate {label} compared with the matched control. Assembled changes {best['delta_assembled']}",
-    )
+    else:
+        journal.decide(receipt['id'], label, 'finding', finding)
     receipt["finished"] = time.time()
     journal.save(receipt)
     return receipt

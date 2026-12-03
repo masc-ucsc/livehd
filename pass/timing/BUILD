@@ -114,7 +114,6 @@ cc_binary(
         ":bind_graph",
         ":fast_timing",
         "//graph",
-        "//pass/partition:flatten",
         "@rapidjson",
     ],
 )
@@ -142,7 +141,6 @@ cc_library(
         "//graph",
         "//inou/lefdef:inou_lefdef",
         "@abseil-cpp//absl/container:flat_hash_map",
-        "//pass/partition:flatten",
         "@hhds//hhds:graph",
         "@rapidjson",
     ],

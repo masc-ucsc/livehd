@@ -73,6 +73,18 @@ def revision(state):
     return hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()
 
 
+def placement_metrics(scope, frame, hpwl, wns, overflow=None):
+    def record(value, unit, estimator, validity):
+        return dict(value=value, previous=None, unit=unit, estimator=estimator, scope=scope,
+                    frame=frame, validity=validity if value is not None else 'unavailable')
+
+    return {
+        'hpwl': record(hpwl, 'um', 'pin_hpwl', 'meaningful'),
+        'wns': record(wns, 'ps', 'boundary_rc_estimate', 'approximate'),
+        'density_overflow': record(overflow, 'ratio', 'cell_density', 'meaningful'),
+    }
+
+
 @lru_cache(maxsize=128)
 def archived_revision(state_path):
     return revision(json.loads(Path(state_path).read_text()))
@@ -105,14 +117,21 @@ def engine_identity(path):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
 
 
-def publish_trial(work, journal, trial, branch, checkpoint, epoch, engine, after):
+def publish_trial(work, journal, trial, branch, checkpoint, epoch, engine, after, *,
+                  action='kept', finding='Promoted measured placement', request_id=None):
     """Conditionally publish a frozen branch and preserve the prior main for undo."""
+    operation = ['apply', trial, branch]
     with work.writer() as (current, _):
+        if cached := journal.receipt(request_id, operation):
+            return cached
         if revision(current) != checkpoint or journal.epoch() != epoch or engine_identity(work.exe) != tuple(engine):
             raise ValueError('main changed since the fork; keep refused')
-        journal.checkpoint(revision(after), current, trial, branch)
-        journal.epoch(advance=True)
-        work.save(after)
+        receipt = dict(ok=True, trial=trial, kept=branch, baseline=checkpoint, revision=revision(after))
+        constraints = work.constraints(after)
+        journal.publish(after, constraints, receipt, trial, branch, action, finding, previous=current,
+                        request_id=request_id, operation=operation)
+        work.finish_publication(journal, {'state': after, 'constraints': constraints})
+        return receipt
 
 
 class WorkerAdmission:
@@ -153,6 +172,7 @@ class LivePlacement:
     def bind(self, work):
         with self.lock:
             self.work = work
+            work.recover_publication()
             results = work.state()['results']
             self.home = next(
                 (k for k in work.jobs if results.get(k, {}).get('macro', {}).get('status') == 'done'),
@@ -249,9 +269,17 @@ class LivePlacement:
             'dy',
             'fix',
             'release',
+            'poses',
         }:
             raise ValueError('unknown edit field')
-        if edit and not selection:
+        if 'poses' in edit:
+            if not isinstance(edit['poses'], dict) or any(
+                not isinstance(xy, list) or len(xy) != 2 or any(type(value) is not int for value in xy)
+                for xy in edit['poses'].values()
+            ):
+                raise ValueError('poses must bind names to pairs of integer DBU body coordinates')
+            selection = list(edit['poses'])
+        if edit and not selection and 'poses' not in edit:
             raise ValueError('select objects before editing')
         if any(n not in geometry for n in selection):
             raise ValueError('selection is no longer in this placement')
@@ -334,7 +362,9 @@ class LivePlacement:
         for name in order:
             locked = holds.setdefault(name, [None, None])
             for k, a in enumerate('xy'):
-                if a in edit:
+                if 'poses' in edit:
+                    xy[name][k] = edit['poses'][name][k]
+                elif a in edit:
                     xy[name][k] = finite(edit[a])
                 xy[name][k] += finite(edit.get('d' + a, 0))
                 if a in edit.get('release', ''):
@@ -343,6 +373,12 @@ class LivePlacement:
                     locked[k] = xy[name][k]
                 elif locked[k] is not None and xy[name][k] != locked[k]:
                     raise ValueError(f'{name} has a fixed {a} coordinate; release it or set a new fix')
+            if 'poses' in edit and (
+                any(size is None for size in geometry[name][2:4])
+                or xy[name][0] < x0 or xy[name][1] < y0
+                or xy[name][0] + geometry[name][2] > x1 or xy[name][1] + geometry[name][3] > y1
+            ):
+                raise ValueError(f'{name} lies outside home {home}')
             poses[name] = xy[name]
         holds_copy = {n: p for n, p in holds.items() if any(v is not None for v in p)}
         rows = []
@@ -456,7 +492,9 @@ class LivePlacement:
         if not self.accepted_cache or self.accepted_cache[0] != rev:
             self.accepted_cache = (rev, Exterior(work, state).measure())
             self.journal.snapshot(rev, self.accepted_cache[1], state)
-        return dict(self.accepted_cache[1], revision=rev)
+        score = self.accepted_cache[1]
+        return dict(score, revision=rev, metric_records=placement_metrics(
+            'assembled', rev, score['hpwl_um'], score['estimated_wns_ps']))
 
     def receipt(self, trial):
         info = self.info(trial)
@@ -539,7 +577,12 @@ class LivePlacement:
                         set(r['assembled']['refresh']) | r['state'].get('timing_refresh', {}).keys()
                     )
                 assembled = r['assembled']
+                measured_frame = revision(r['state'])
                 result[label].update(
+                    metric_records=placement_metrics(trial['home'], measured_frame,
+                                                     r['hpwl_dbu'] / trial['dbu'], wns, stage.get('overflow_fraction')),
+                    assembled_metric_records=placement_metrics('assembled', measured_frame,
+                                                               assembled['hpwl_um'], assembled['estimated_wns_ps']),
                     assembled=assembled,
                     frozen_homes=r['frozen_homes'],
                     per_home_iterations={h: v['iterations'] for h, v in r['measured'].items()},
@@ -652,7 +695,8 @@ class LivePlacement:
             phase == 'final'
             and state['results'][home].get('macro', {}).get('status') == 'done'
             and any(geometry[n][4] for n in selection)
-            and any(set(edit) - {'density', 'io'} for edit in edits.values())
+            and any(set(edit) - {'density', 'io'} and (not edit.get('poses') or any(geometry[n][4] for n in edit['poses']))
+                    for edit in edits.values())
         ):
             raise ValueError('use the macro stage to move a memory fixed by its handoff')
         hypothesis = req.get('hypothesis', '')
@@ -715,6 +759,7 @@ class LivePlacement:
             'base_score': base_score,
             'seed_scores': seed_scores,
             'scope': scope,
+            'dbu': work.index['dbu_per_um'],
             'started': time.time(),
             'edits': edits,
             'steps': steps,
@@ -840,21 +885,105 @@ class LivePlacement:
             'selected_frame': info['candidates'][label].get('frame_kind', 'legal') if self.view else None,
         }
 
-    def promote(self, work, ident, label, home, stage, checkpoint, epoch, engine, after, finding):
-        publish_trial(work, self.journal, ident, label, checkpoint, epoch, engine, after)
+    def promote(self, work, ident, label, home, stage, checkpoint, epoch, engine, after, finding, request_id=None):
+        receipt = publish_trial(work, self.journal, ident, label, checkpoint, epoch, engine, after,
+                                finding=finding, request_id=request_id)
         self.home, self.stage, self.view = home, stage, None
         self.accepted(work, after)
-        self.journal.decide(ident, label, 'kept', finding)
         self.update()
+        return receipt
+
+    def trial_request(self, req):
+        branches = req['branches']
+        if not isinstance(branches, dict) or not branches or len(branches) >= 16:
+            raise ValueError('supply named candidate branches and leave capacity for their control')
+        candidates, selection = {}, set()
+        for name, branch in branches.items():
+            if not name or name in ('control', 'main', 'best') or not isinstance(branch, dict) or set(branch) != {'moves'}:
+                raise ValueError('each named candidate needs a moves array; control is generated automatically')
+            moves = branch['moves']
+            if not isinstance(moves, list):
+                raise ValueError('moves must be an array')
+            poses = {}
+            for move in moves:
+                if (not isinstance(move, dict) or set(move) != {'name', 'x_dbu', 'y_dbu'}
+                    or not isinstance(move['name'], str) or not move['name'] or move['name'] in poses
+                    or any(type(move[axis]) is not int for axis in ('x_dbu', 'y_dbu'))):
+                    raise ValueError('moves need unique names and integer x_dbu and y_dbu body coordinates')
+                poses[move['name']] = [move['x_dbu'], move['y_dbu']]
+            selection.update(poses)
+            candidates[name] = {'poses': poses}
+        budget = req.get('budget', {})
+        if not isinstance(budget, dict) or set(budget) - {'iterations'}:
+            raise ValueError('chunk evaluation budget supports iterations')
+        tier = req.get('tier', 'T2')
+        if tier != 'T2':
+            raise ValueError('chunk workers currently provide T2 placement evaluation')
+        return dict(req, names=sorted(selection), candidates=candidates, iterations=budget.get('iterations', 100))
+
+    @staticmethod
+    def trial_reply(info, req):
+        reply = dict(ok=True, trial=info['id'], tier='T2', baseline=info['checkpoint'], branches=info['candidates'], **info)
+        if req.get('cmd') == 'compare' and 'branch' in req:
+            name, reference = req['branch'], req.get('reference', 'control')
+            if name not in info['candidates'] or reference not in info['candidates']:
+                raise ValueError('unknown branch or reference')
+            left, right = (info['candidates'][k] for k in (reference, name))
+            delta = {}
+            if left['status'] == right['status'] == 'done':
+                for key in ('hpwl_um', 'estimated_wns_ps'):
+                    a, b = left['assembled'].get(key), right['assembled'].get(key)
+                    delta[key] = b - a if a is not None and b is not None else None
+            checkpoint = {}
+            if right['status'] == 'done':
+                for key in ('hpwl_um', 'estimated_wns_ps'):
+                    base, value = info['baseline_assembled'].get(key), right['assembled'].get(key)
+                    checkpoint[key] = value - base if base is not None and value is not None else None
+            reply.update(branch=name, reference=reference, reference_branch=reference,
+                         delta=delta, delta_checkpoint=checkpoint)
+        return reply
 
     def command(self, work, cmd, req):
+        request_id = req.get('request_id')
+        if 'request_id' in req and (cmd not in ('apply', 'undo') or not isinstance(request_id, str)
+                                    or not 1 <= len(request_id) <= 128):
+            raise ValueError('apply and undo accept a request_id of 1 to 128 characters')
+        operation = ['apply', req.get('trial'), req.get('branch')] if cmd == 'apply' else ['undo', req.get('trial')]
+        wait_ms = req.get('wait_ms', 0)
+        if type(wait_ms) is not int or not 0 <= wait_ms <= 60000:
+            raise ValueError('wait_ms must be an integer in [0,60000]')
+        unified = cmd == 'apply' or cmd == 'trials' or 'branches' in req or (cmd == 'compare' and 'branch' in req)
+        if cmd == 'trial' and 'branches' in req:
+            req = self.trial_request(req)
+        elif cmd == 'apply':
+            if not req.get('branch') or req['branch'] in ('control', 'best', 'main'):
+                raise ValueError('apply requires an explicit candidate branch')
+            cmd = 'keep'
+        elif cmd == 'state':
+            cmd = 'watch'
+        elif cmd == 'trials' and req.get('trial'):
+            cmd = 'compare'
+        elif cmd == 'inspect':
+            inspect = req.get('what', 'nodes')
+            mapping = {'nodes': 'find', 'macros': 'find', 'metrics': 'metrics', 'geometry': 'scene', 'selection': 'selection'}
+            if inspect not in mapping:
+                raise ValueError('chunk inspect supports nodes, macros, metrics, geometry and selection')
+            if inspect == 'macros':
+                req = dict(req, kind='macro')
+            cmd = mapping[inspect]
         with self.lock:
             if work is not self.work:
                 raise ValueError('floorplan changed')
+            if cached := self.journal.receipt(request_id, operation):
+                work.recover_publication()
+                return cached
             state = work.state()
             home = req.get('home', self.home)
             if home not in work.chunks:
                 raise ValueError('unknown home')
+            if cmd == 'trials':
+                return {'ok': True, 'trials': [row['id'] for row in self.journal.search(
+                    req.get('query', ''), req.get('limit', 25), req.get('offset', 0))]}
             if cmd == 'overview':
                 return self.overview(work, state, req.get('objective', self.objective))
             if cmd in ('floorplan', 'routing'):
@@ -921,7 +1050,9 @@ class LivePlacement:
                     state = self.journal.saved_main(req['revision'])
                 return self.assemble(work, state)
             if cmd == 'hello':
-                return {'ok': True, 'mode': 'chunk', 'design': work.design, 'revision': revision(state)}
+                return {'ok': True, 'mode': 'chunk', 'design': work.design, 'revision': revision(state),
+                        'trial_api': 1, 'capabilities': {'trial_tiers': ['T2'], 'home': home,
+                                                        'stages': ['macro', 'final']}}
             if cmd == 'export':
                 what, ident = req.get('what'), req.get('chunk', home)
                 if what == 'chunks':
@@ -964,6 +1095,7 @@ class LivePlacement:
                         'next': 'objective=hpwl|wns|density',
                         'history': 'query=TEXT limit=N offset=N',
                         'finding': 'trial=ID branch=NAME text=OBSERVATION',
+                        'feedback': 'op=list|get|submit|reply; reply takes id=ID text=TEXT status=acked|resolved',
                         'replay': 'trial=ID branch=NAME restores an archived view',
                         'view': 'trial=ID branch=NAME, or branch=main',
                         'keep': 'trial=ID branch=NAME|best',
@@ -978,6 +1110,7 @@ class LivePlacement:
                         'next',
                         'history',
                         'finding',
+                        'feedback',
                         'replay',
                         'focus',
                         'list',
@@ -1106,9 +1239,15 @@ class LivePlacement:
                     raise ValueError('unknown stage')
                 if req.get('revision'):
                     state = self.journal.saved_main(req['revision'])
+                view = self.view
+                if 'branch_view' in req:
+                    requested = req['branch_view']
+                    if not isinstance(requested, list) or len(requested) != 2 or not all(isinstance(v, str) for v in requested):
+                        raise ValueError('branch_view must be [trial, branch]')
+                    view = requested
                 row = None
-                if self.view and not req.get('revision'):
-                    t, label = self.view
+                if view and not req.get('revision'):
+                    t, label = view
                     stage = 'macro'
                     if t not in self.trials:
                         record = self.journal.get(t)
@@ -1159,12 +1298,18 @@ class LivePlacement:
                         'overflow_fraction',
                     )
                 }
+                measured = hashlib.sha256(
+                    json.dumps([str(row['preview']), revision(state), row.get('iterations'), view], sort_keys=True).encode()
+                ).hexdigest()
+                metrics = placement_metrics(home, measured, row['hpwl_dbu'] / work.index['dbu_per_um'],
+                                            row.get('estimated_wns_ps'), density['overflow_fraction'])
                 if cmd == 'metrics':
                     bins = image.get('occupancy', [])
                     return dict(
                         ok=True,
                         home=home,
-                        view=self.view,
+                        view=view,
+                        frame=measured, metric_records=metrics,
                         iterations=row.get('iterations'),
                         hpwl_um=row['hpwl_dbu'] / work.index['dbu_per_um'],
                         estimated_wns_ps=row.get('estimated_wns_ps'),
@@ -1179,7 +1324,7 @@ class LivePlacement:
                     full = self.geometry(work, state, home, row, full=True)
                     nodes.update((n, full[n]) for n in self.selected if n in full)
                 ports = work.show(state, home)['ports']
-                if self.view and 'report' in row:
+                if view and 'report' in row:
                     feedback = json.loads(Path(row['report']).read_text())[0]
                     contacts = {p['net_index']: p['contact_dbu'] for p in feedback.get('boundary', [])}
                     ports = [dict(p, xy_dbu=contacts.get(p['net_index'], p['xy_dbu'])) for p in ports]
@@ -1188,6 +1333,7 @@ class LivePlacement:
                     home=home,
                     box=work.chunks[home]['box_dbu'],
                     nodes=nodes,
+                    frame=measured, metric_records=metrics,
                     iterations=row.get('iterations'),
                     estimated_wns_ps=row.get('estimated_wns_ps'),
                     timed_nets=row.get('timed_nets', 0),
@@ -1200,11 +1346,11 @@ class LivePlacement:
                     occupancy=image.get('occupancy'),
                     bins=image.get('bins'),
                     selected=self.selected if self.home == home else [],
-                    view=None if req.get('revision') else self.view,
+                    view=None if req.get('revision') else view,
                     hpwl_dbu=row['hpwl_dbu'],
                     dbu_per_um=work.index['dbu_per_um'],
-                    revision=(trial['rev'] if self.view and self.view[0] in self.trials else record['checkpoint'])
-                    if self.view and not req.get('revision')
+                    revision=(trial['rev'] if view and view[0] in self.trials else record['checkpoint'])
+                    if view and not req.get('revision')
                     else revision(state),
                     version=self.version,
                 )
@@ -1260,18 +1406,27 @@ class LivePlacement:
                 }
             if cmd == 'undo':
                 with work.writer() as (current, _):
+                    if cached := self.journal.receipt(request_id, operation):
+                        return cached
                     parent = self.journal.parent(revision(current))
                     if parent is None:
                         raise ValueError('no accepted edit to undo at this revision')
                     _, previous, ident, label = parent
-                    work.save(previous)
-                    if ident:
-                        self.journal.decide(ident, label, 'undone', 'Restored parent placement')
-                    self.journal.epoch(advance=True)
+                    if 'trial' in req and req['trial'] != ident:
+                        raise ValueError('undo requires the trial that produced the current placement')
+                    receipt = {'ok': True, 'baseline': revision(current), 'revision': revision(previous)}
+                    constraints = work.constraints(previous)
+                    self.journal.publish(previous, constraints, receipt, ident, label, 'undone', 'Restored parent placement',
+                                         request_id=request_id, operation=operation)
+                    work.finish_publication(self.journal, {'state': previous, 'constraints': constraints})
                 self.view = None
                 self.update()
-                return {'ok': True, 'revision': revision(previous)}
+                return receipt
             if cmd in ('trial', 'edit'):
+                if unified and ('keep_if' in req or 'trial' in req):
+                    raise ValueError('submit a fresh trial and apply its chosen branch explicitly')
+                if 'expect' in req and req['expect'] != {'baseline': revision(state)}:
+                    raise ValueError('stale placement revision')
                 if 'keep_if' in req and (cmd != 'trial' or req['keep_if'] not in ('checkpoint', 'control')):
                     raise ValueError('keep_if must name checkpoint or control on a trial')
                 trial = self.start(work, state, home, req, cmd == 'edit')
@@ -1282,14 +1437,14 @@ class LivePlacement:
             elif cmd in ('keep', 'compare') and req['trial'] not in self.trials:
                 record = self.journal.get(req['trial'])
                 if cmd == 'compare':
-                    return dict(ok=True, **record)
+                    return self.trial_reply(record, req) if unified else dict(ok=True, **record)
                 label = req.get('branch')
                 if label not in record['candidates']:
                     raise ValueError('name the archived candidate to keep')
                 row = record['candidates'][label]
                 if row['status'] != 'done' or 'state_path' not in row:
                     raise ValueError('archived branch has no promotable checkpoint')
-                self.promote(
+                receipt = self.promote(
                     work,
                     record['id'],
                     label,
@@ -1300,15 +1455,19 @@ class LivePlacement:
                     record['engine'],
                     json.loads(Path(row['state_path']).read_text()),
                     req.get('finding', 'Promoted archived placement'),
+                    request_id,
                 )
-                return dict(ok=True, kept=label, **record)
+                if request_id is not None:
+                    return receipt
+                result = dict(record, kept=label)
+                return self.trial_reply(result, req) if unified else dict(ok=True, **result)
             elif cmd in ('compare', 'keep', 'discard', 'view'):
                 trial = self.trials[req['trial']]
             else:
                 raise ValueError('unknown live placement command')
             jobs = trial['jobs']
-        if cmd == 'edit' or req.get('wait') or req.get('keep_if'):
-            concurrent.futures.wait(jobs.values())
+        if cmd == 'edit' or req.get('wait') or req.get('keep_if') or wait_ms:
+            concurrent.futures.wait(jobs.values(), timeout=wait_ms / 1000 if wait_ms else None)
         with self.lock:
             if work is not self.work or self.trials.get(trial['id']) is not trial:
                 raise ValueError('trial is no longer active')
@@ -1371,7 +1530,7 @@ class LivePlacement:
                 if cmd == 'view':
                     self.view = (trial['id'], label)
                 else:
-                    self.promote(
+                    receipt = self.promote(
                         work,
                         trial['id'],
                         label,
@@ -1382,9 +1541,12 @@ class LivePlacement:
                         trial['engine'],
                         future.result()['state'],
                         req.get('finding', 'Promoted measured placement'),
+                        request_id,
                     )
+                    if request_id is not None:
+                        return receipt
                     info['kept'] = label
                     if cmd == 'edit':
                         del self.trials[trial['id']]
                 self.update()
-            return dict(ok=True, **info)
+            return self.trial_reply(info, req) if unified else dict(ok=True, **info)

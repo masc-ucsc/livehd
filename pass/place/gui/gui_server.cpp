@@ -6,6 +6,7 @@
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <poll.h>
+#include <rapidjson/document.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -16,11 +17,13 @@
 #include <cerrno>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <string_view>
 #include <system_error>
 #include <thread>
@@ -236,6 +239,47 @@ void respond(int fd, int code, std::string_view type, std::string_view body) {
   send_all(fd, body);
 }
 
+// A browser can change its presentation and submit notes. The local agent
+// socket owns placement and flow mutations.
+bool viewer_request(std::string_view route, const std::string& body) {
+  rapidjson::Document d;
+  d.Parse(body.data(), body.size());
+  if (!d.IsObject()) {
+    return false;
+  }
+  auto command = [](const rapidjson::Value& object, const char* key) -> std::string_view {
+    if (!object.IsObject() || !object.HasMember(key) || !object[key].IsString()) {
+      return {};
+    }
+    return {object[key].GetString(), object[key].GetStringLength()};
+  };
+  auto cmd = command(d, "cmd");
+  if (route == "/cmd" || cmd == "cmd") {
+    if (route != "/cmd") {
+      cmd = d.HasMember("command") ? command(d["command"], "cmd") : std::string_view{};
+    }
+    return cmd == "select" || cmd == "map" || cmd == "regions";
+  }
+  if (cmd == "feedback") {
+    const auto op = command(d, "op");
+    return op.empty() || op == "list" || op == "submit" || op == "get";
+  }
+  if (cmd == "export") {
+    return command(d, "what") != "connected" || !d.HasMember("add_to_selection");
+  }
+  return cmd == "hello" || cmd == "summary" || cmd == "explorations" || cmd == "compare" || cmd == "geometry" || cmd == "clock"
+         || cmd == "maps" || cmd == "selection" || cmd == "describe" || cmd == "find";
+}
+
+int query_integer(std::string_view value, int minimum, int maximum) {
+  int n                   = 0;
+  const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), n);
+  if (error != std::errc{} || end != value.data() + value.size() || n < minimum || n > maximum) {
+    throw std::invalid_argument("invalid integer query parameter");
+  }
+  return n;
+}
+
 void handle(Session& s, const std::string& token, int fd, std::atomic<bool>& stop, bool trusted) {
   const auto req = read_request(fd, stop);
   if (!req.ok) {
@@ -244,6 +288,13 @@ void handle(Session& s, const std::string& token, int fd, std::atomic<bool>& sto
   }
   if (!trusted && query_value(req.query, "t") != token) {  // the Unix socket is protected by its file permissions instead
     respond(fd, 403, "text/plain", "forbidden");
+    return;
+  }
+  if (!trusted && !s.config().interactive && req.method == "POST" && !viewer_request(req.path, req.body)) {
+    respond(fd,
+            403,
+            "application/json",
+            R"({"ok":false,"error":"placement commands require the local agent socket or --gui-interactive"})");
     return;
   }
   size_t target_pos = 0;
@@ -263,6 +314,8 @@ void handle(Session& s, const std::string& token, int fd, std::atomic<bool>& sto
               : (req.path == "/frame" || req.path == "/map") ? "application/octet-stream"
                                                              : "application/json",
               body);
+    } catch (const std::invalid_argument& e) {
+      respond(fd, 400, "text/plain", e.what());
     } catch (const std::exception& e) {
       respond(fd, 404, "text/plain", e.what());
     }
@@ -296,6 +349,8 @@ void handle(Session& s, const std::string& token, int fd, std::atomic<bool>& sto
               : (req.path == "/frame" || req.path == "/map") ? "application/octet-stream"
                                                              : "application/json",
               body);
+    } catch (const std::invalid_argument& e) {
+      respond(fd, 400, "text/plain", e.what());
     } catch (const std::exception& e) {
       respond(fd, 404, "text/plain", e.what());
     }
@@ -315,9 +370,14 @@ std::string Session::read_document(const std::string& route) const {
   const auto at    = route.find('?');
   const auto path  = route.substr(0, at);
   const auto query = at == route.npos ? std::string{} : route.substr(at + 1);
-  if (path == "/design") {
+  if (path == "/viewer") {
+    return cfg_.interactive ? R"({"interactive":true})" : R"({"interactive":false})";
+  }
+  if (path == "/design" || path == "/chunk-plan") {
     const auto cp = query_value(query, "cp"), tl = query_value(query, "tl");
-    return this->design_json(cp.empty() ? -1 : std::atoi(cp.c_str()), tl.empty() ? -1 : std::atoi(tl.c_str()));
+    return this->design_json(cp.empty() ? -1 : std::atoi(cp.c_str()),
+                             tl.empty() ? -1 : std::atoi(tl.c_str()),
+                             path == "/chunk-plan");
   } else if (path == "/state") {
     return this->state_json();
   } else if (path == "/frame") {
@@ -327,18 +387,30 @@ std::string Session::read_document(const std::string& route) const {
                               query_value(query, "cp").empty() ? -1 : std::atoi(query_value(query, "cp").c_str()),
                               query_value(query, "tl").empty() ? -1 : std::atoi(query_value(query, "tl").c_str()));
   } else if (path == "/screenshot.png") {
+    const auto w = query_value(query, "w"), h = query_value(query, "h");
+    const int  width  = w.empty() ? 0 : query_integer(w, 1, 4096);
+    const int  height = h.empty() ? 0 : query_integer(h, 1, 4096);
     Box        view;
     const Box* pv = nullptr;
     const auto x0 = query_value(query, "x0"), y0 = query_value(query, "y0"), x1 = query_value(query, "x1"),
                y1 = query_value(query, "y1");
-    if (!x0.empty() && !y0.empty() && !x1.empty() && !y1.empty()) {
-      view = {std::atof(x0.c_str()), std::atof(y0.c_str()), std::atof(x1.c_str()), std::atof(y1.c_str())};
-      pv   = &view;
+    if (!x0.empty() || !y0.empty() || !x1.empty() || !y1.empty()) {
+      const auto coordinate = [](std::string_view text) {
+        double value = 0;
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+        if (error != std::errc{} || end != text.data() + text.size() || !std::isfinite(value)) {
+          throw std::invalid_argument("invalid screenshot coordinate");
+        }
+        return value;
+      };
+      view = {coordinate(x0), coordinate(y0), coordinate(x1), coordinate(y1)};
+      if (view.xl >= view.xh || view.yl >= view.yh || !std::isfinite(view.xh - view.xl)
+          || !std::isfinite(view.yh - view.yl)) {
+        throw std::invalid_argument("invalid screenshot bounds");
+      }
+      pv = &view;
     }
-    const auto png = this->screenshot_png(std::atoi(query_value(query, "w").c_str()),
-                                          std::atoi(query_value(query, "h").c_str()),
-                                          query_value(query, "layers"),
-                                          pv);
+    const auto png = this->screenshot_png(width, height, query_value(query, "layers"), pv);
     if (png.empty()) {
       throw std::runtime_error("no frame yet");
     } else {
@@ -368,7 +440,9 @@ std::string Session::read_document(const std::string& route) const {
   } else if (path == "/options") {
     return this->options_json();
   } else if (path == "/node") {
-    return this->node_json(std::atoi(query_value(query, "i").c_str()));
+    const auto cp = query_value(query, "cp"), tl = query_value(query, "tl");
+    const auto index = [](std::string_view v) { return query_integer(v, 0, std::numeric_limits<int>::max()); };
+    return this->node_json(index(query_value(query, "i")), cp.empty() ? -1 : index(cp), tl.empty() ? -1 : index(tl));
   }
   throw std::runtime_error("unknown placement document");
 }

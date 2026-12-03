@@ -14,7 +14,6 @@
 #include "attrs.hpp"
 #include "hhds/attrs/srcid.hpp"
 #include "node_util.hpp"
-#include "pass/partition/flatten.hpp"
 #include "pass/liberty/timing_model.hpp"
 #include "physical_rank.hpp"
 #include "rapidjson/stringbuffer.h"
@@ -164,32 +163,7 @@ namespace {
 // The placed design: the placer's RC is named by pin labels, which the Physical_ranker maps to the bound netlist.
 std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top, const Report_inputs& inputs,
                                const std::shared_ptr<const physical::Parasitics>& placed) {
-  std::shared_ptr<hhds::Graph> graph        = library.find_io(top)->get_graph();
-  bool                         hierarchical = false;
-  for (auto node : graph->body().nodes()) {
-    if (livehd::graph_util::is_type_sub(node) && node.get_subnode_graph() != nullptr) {
-      hierarchical = true;
-      break;
-    }
-  }
-  livehd::partition::Flat_origin_map origin;
-  std::shared_ptr<hhds::Graph>       flat;
-  if (hierarchical) {
-    flat = livehd::partition::flatten_hierarchy(graph.get(), &library, std::string(top) + "__timing_report", &origin);
-    if (!flat) {
-      throw std::runtime_error(std::format("timing report: cannot flatten {}", top));
-    }
-    graph = flat;
-  }
-  struct Scratch {
-    std::shared_ptr<hhds::Graph> g;
-    ~Scratch() {
-      if (g) {
-        g->get_io()->clear();  // the flat copy is a scratch def, never saved
-      }
-    }
-  } scratch{flat};
-
+  const auto graph = library.find_io(top)->get_graph();
   Physical_ranker::Options options;
   options.liberty_texts.push_back(inputs.liberty_text);
   options.corner_names.push_back(inputs.corner_name);
@@ -213,9 +187,8 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
     if (node.is_invalid()) {
       return false;
     }
-    const auto it = origin.find(node);
-    def           = it == origin.end() ? graph->get_io().get() : library.find_io(it->second.def_gid).get();
-    color         = it == origin.end() ? 0 : it->second.color();
+    def   = node.get_graph()->get_io().get();
+    color = bound->hierarchical() ? bound->cell_color[cell] : 0;
     return def != nullptr;
   };
   return write_report(library, top, inputs, placed, timed);

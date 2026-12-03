@@ -13,7 +13,6 @@
 #include "growth_budget.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/liberty_dff.hpp"
-#include "pass/partition/flatten.hpp"
 #include "pass/synth/region_cache.hpp"
 #include "pass/synth/region_qor.hpp"
 #include "placement_technology.hpp"
@@ -73,18 +72,6 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
                                                                             options_.rc_pessimism,
                                                                             options_.technology().cells.contents);
   const auto                    controls = detail::scan_special_pins(options_.technology().cells, /*protect_reset=*/true);
-  hhds::GraphLibrary            flat_library;
-  partition::Flat_origin_map    origins;
-  std::unordered_set<hhds::Gid> preserved;
-  for (const auto& graph : source_->definitions().graphs()) {
-    if (tech.macros.contains(std::string(graph->get_name()))) {
-      preserved.insert(graph->get_gid());
-    }
-  }
-  auto flat = partition::flatten_hierarchy(source_.get(), &flat_library, source_->get_name(), &origins, false, preserved, {}, true);
-  if (!flat) {
-    throw std::runtime_error("cannot map physical timing back to color ports");
-  }
   // Instance paths are used only for matching the measured physical pins. The
   // persisted key is the stable region module + port bit, never a flat net name.
   occurrence_environments_.clear();
@@ -99,20 +86,69 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
   };
   std::map<std::string, Driver_owner> owners;
   std::map<std::string, std::string>  masters;
-  for (const auto& [node, origin] : origins) {
-    const auto module = std::string(origin.src_node.get_graph()->get_name());
-    const auto name   = std::string(node.get_name());
+  std::set<std::string_view, std::less<>> placed_names;
+  for (auto node : placed.graph->body().nodes()) {
+    if (const auto io = node.get_subnode_io()) {
+      placed_names.emplace(node.get_name());
+      masters.emplace(node.get_name(), io->get_name());
+    } else if (graph_util::type_op_of(node) == Ntype_op::Memory) {
+      placed_names.emplace(node.get_name());
+    }
+  }
+  auto policy = [&](const hhds::Instance_site& site) {
+    return tech.macros.contains(std::string(site.target_io().get_name())) ? hhds::Instance_action::opaque
+                                                                        : hhds::Instance_action::descend;
+  };
+  const auto hierarchy = source_->grouped_hierarchy(hhds::Hierarchy_policy{policy});
+  auto* const source_library = source_->get_io()->get_library();
+  struct Source_cell {
+    hhds::Node_class node;
+    std::string      prefix;
+    bool             exact;
+    bool             ambiguous = false;
+  };
+  std::map<std::string, Source_cell, std::less<>> sources;
+  for (const auto& occurrence : hierarchy.nodes()) {
+    const auto node = occurrence.base_node();
+    if ((!node.get_subnode_io() && graph_util::type_op_of(node) != Ntype_op::Memory) || node.get_name().empty()) {
+      continue;
+    }
+    auto steps = occurrence.path().steps();
+    if (!steps.empty() && steps.back().subnode == node.get_definition_index()) {
+      steps = steps.first(steps.size() - 1);  // the leaf instance's name is appended below
+    }
+    std::string prefix;
+    for (const auto& step : steps) {
+      prefix += graph_util::physical_instance_prefix(source_library->get_node(step.subnode));
+    }
+    auto name = prefix + std::string(node.get_name());
+    const bool exact = placed_names.contains(name);
+    if (!exact) {
+      name = graph_util::logical_hier_name(name, true);
+      if (!placed_names.contains(name)) {
+        continue;
+      }
+    }
+    auto [it, inserted] = sources.try_emplace(std::move(name), node, std::move(prefix), exact);
+    if (!inserted && exact && !it->second.exact) {
+      it->second = {node, std::move(prefix), true};
+    } else if (!inserted && it->second.exact == exact) {
+      it->second.ambiguous = true;
+    }
+  }
+  for (const auto& [name, match] : sources) {
+    if (match.ambiguous) {
+      continue;
+    }
+    const auto module = std::string(match.node.get_graph()->get_name());
     if (modules.contains(module)) {
-      auto path = origin.occurrence_prefix();
+      std::string_view path = match.prefix;
       if (path.ends_with('.')) {
         path.remove_suffix(1);
       }
       auto& env = occurrence_environments_[{module, std::string(path)}];
-      occurrences[{module, std::string(origin.src_node.get_name())}].push_back({name, &env});
+      occurrences[{module, std::string(match.node.get_name())}].push_back({name, &env});
       owners[name] = {module, &env};
-    }
-    if (auto io = node.get_subnode_io()) {
-      masters[name] = std::string(io->get_name());
     }
   }
   // Resizing preserves identities; new repair buffers carry their region ID.
@@ -129,9 +165,6 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
       if (owner.module != module) {
         owner = {module, nullptr};  // A region ID alone cannot identify a physical occurrence.
       }
-    }
-    if (auto io = node.get_subnode_io()) {
-      masters[std::string(node.get_name())] = std::string(io->get_name());
     }
   }
   std::set<std::string> protected_pins, clock_net_pins;
