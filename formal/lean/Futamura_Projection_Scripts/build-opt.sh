@@ -8,6 +8,11 @@
 #    the simulation drivers: ../../pass/lean/tools/sim/cert_run.lean lhd_ckpt.lean)
 # OPT may carry several flags, e.g. OPT="-O2 -g -fno-omit-frame-pointer"
 # for a profiling build that keeps -O2 but can be unwound.
+# Every leanc call (each module's C, the probe's C, the link) adds -DNDEBUG, as Lake's release build
+# does: lean.h's assert() checks (an object's tag or bound at every constructor field and array
+# access) are compiled out, and its always-inline helpers are forced inline. Same traces, faster on
+# every census route (Lean_speed_history.tsv step 33). ASSERTS=1 keeps the checks, for a build that
+# stops at the first broken object invariant.
 # EXTRA_MODULES="Compiler/ReifyGen" builds further LeanSemanticPrimitives modules after the
 # list below and links them into THIS invocation's probes only (a per-design TV driver,
 # pass/lean/tools/scripts/make_tv_sim.py: ReifyGen imports Lean, whose front end such a
@@ -21,13 +26,15 @@
 # imports (`lean --deps`) has a newer .olean than its own. Modules go in
 # dependency order, so a rebuilt module rebuilds every module that imports it,
 # directly or not. A probe is recompiled by the same rule and relinked when an
-# object is newer than its binary. A different toolchain or OPT (the stamp
+# object is newer than its binary. A different toolchain, OPT or ASSERTS (the stamp
 # file $ROOT/build-opt.stamp) or FORCE=1 rebuilds everything. The C compiles
 # (leanc) run in the background, JOBS at once (default 4), and so do the
 # probes; `lean` builds one module at a time.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 OPT=${OPT:--O2}
+# the flags of every leanc call: OPT, plus -DNDEBUG unless ASSERTS=1
+NATFLAGS="$OPT"; [ "${ASSERTS:-0}" = 1 ] || NATFLAGS="$OPT -DNDEBUG"
 ROOT=${ROOT:?set ROOT to an absolute, project-local build directory}
 OUT="$ROOT/olean"; NAT="$ROOT/nat"
 mkdir -p "$OUT/LeanSemanticPrimitives/Projection/Proto" \
@@ -101,7 +108,7 @@ while IFS= read -r m; do
 done <<< "$GEN"
 JOBS=${JOBS:-4}
 STAMP="$ROOT/build-opt.stamp"
-WANT="$(lean --version) | leanc $OPT"
+WANT="$(lean --version) | leanc $NATFLAGS"
 FULL=0
 if [ "${FORCE:-0}" = 1 ] || [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$WANT" ]; then
   FULL=1; rm -f "$STAMP"
@@ -126,7 +133,7 @@ slot() { while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done; }
 # cc <name>: compile $NAT/<name>.c in the background (the object appears only when complete)
 cc() {
   slot
-  { leanc $OPT -c -o "$NAT/$1.o.tmp" "$NAT/$1.c" && mv -f "$NAT/$1.o.tmp" "$NAT/$1.o"; } \
+  { leanc $NATFLAGS -c -o "$NAT/$1.o.tmp" "$NAT/$1.c" && mv -f "$NAT/$1.o.tmp" "$NAT/$1.o"; } \
     || { echo "leanc failed: $1" >&2; touch "$FAILS/$1"; } &
 }
 OBJS=(); REBUILT=0; KEPT=0
@@ -166,14 +173,14 @@ for PROBE in "$@"; do
   (
     if stale "$PROBE" "$NAT/$pb.olean" "$NAT/$pb.c" "$NAT/$pb.o"; then
       lean -R "$root" -o "$NAT/$pb.olean" -c "$NAT/$pb.c" "$PROBE" || exit 1
-      leanc $OPT -c -o "$NAT/$pb.o.tmp" "$NAT/$pb.c" && mv -f "$NAT/$pb.o.tmp" "$NAT/$pb.o" || exit 1
+      leanc $NATFLAGS -c -o "$NAT/$pb.o.tmp" "$NAT/$pb.c" && mv -f "$NAT/$pb.o.tmp" "$NAT/$pb.o" || exit 1
     fi
     link=0
     [ -f "$NAT/$pb" ] || link=1
     for o in "$NAT/$pb.o" "${OBJS[@]}"; do [ "$o" -nt "$NAT/$pb" ] && { link=1; break; }; done
     if [ "$link" = 1 ]; then
-      leanc $OPT -o "$NAT/$pb.tmp" "$NAT/$pb.o" "${OBJS[@]}" && mv -f "$NAT/$pb.tmp" "$NAT/$pb" || exit 1
-      echo "built $NAT/$pb at $OPT"
+      leanc $NATFLAGS -o "$NAT/$pb.tmp" "$NAT/$pb.o" "${OBJS[@]}" && mv -f "$NAT/$pb.tmp" "$NAT/$pb" || exit 1
+      echo "built $NAT/$pb at $NATFLAGS"
     else
       echo "up to date: $NAT/$pb"
     fi

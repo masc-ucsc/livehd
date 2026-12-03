@@ -38,7 +38,9 @@ cd formal/lean
 bash .build-proj.sh                       # simulator + tools, into .olean-dev, with the axiom gate
 bash .build-proj.sh HDLProof/Sym/ConjT    # one tools module
 # native proof tools and simulation drivers, into a project-local root (incremental: only modules whose source or imports
-# changed are rebuilt; FORCE=1 rebuilds all; JOBS=<n> parallel C compiles, default 4):
+# changed are rebuilt; FORCE=1 rebuilds all; JOBS=<n> parallel C compiles, default 4; every C compile
+# adds -DNDEBUG, which drops lean.h's assertions (census step 33: same traces, 1.04x to 1.48x faster);
+# ASSERTS=1 keeps them):
 OPT=-O2 ROOT=$PWD/../../generated/sym/nat_root bash Futamura_Projection_Scripts/build-opt.sh \
     ../../pass/lean/tools/proof/sym_verify.lean ../../pass/lean/tools/proof/sym_refmap.lean \
     ../../pass/lean/tools/proof/sym_probe.lean ../../pass/lean/tools/proof/ckpt_reach.lean \
