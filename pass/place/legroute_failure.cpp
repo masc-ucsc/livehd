@@ -152,8 +152,8 @@ std::string Legroute_failure::line() const {
     why += (why.empty() ? "" : ", ") + reason;
   }
   return std::format(
-      "global route FAILED: {} ({} overflow tracks on {} edges, {} nets not connected ({} search-limited, {} "
-      "topology-disconnected), gcells over a real capacity: density {}, pins {}, hard pins {}); {}{}{}{}{}",
+      "global route FAILED: {} ({} overflow tracks on {} edges, {} nets not connected, {} maze attempts reached the search limit, {} "
+      "topology-disconnected nets, gcells over a real capacity: density {}, pins {}, hard pins {}); {}{}{}{}{}",
       why,
       overflow_tracks,
       overflow_edges,

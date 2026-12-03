@@ -238,6 +238,29 @@ TEST(LegrouteGlobal, SparseBroadcastFitsPatternInsideMazeBudget) {
   check_tree(g, seeded.trees.front(), net.endpoints);
 }
 
+TEST(LegrouteGlobal, CompactBroadcastCanFinishAfterMazeExhaustsItsBudget) {
+  const auto       g = grid(160, 96);
+  std::vector<int> cap(g.size(), 1);
+  Global_net       net;
+  for (int x = 0; x < 32; ++x) {
+    net.endpoints.push_back(g.tile(x, 20));
+  }
+  net.endpoints.push_back(g.tile(120, 60));
+  constexpr size_t budget = 5000;  // the endpoint box covers 121 by 41 tiles
+  const auto maze = global_route(g, cap, cap, 1, {net}, 32, 0, budget);
+  ASSERT_EQ(maze.unrouted, 1u);
+  const auto routed = global_route(g, cap, cap, 1, {net}, 32, 0, budget, 1, true);
+  EXPECT_EQ(routed.search_pops, maze.search_pops);
+  EXPECT_EQ(routed.search_limited, maze.search_limited);
+  EXPECT_EQ(routed.pattern_attempts, 1u);
+  EXPECT_EQ(routed.pattern_completed, 1u);
+  EXPECT_LE(routed.pattern_work, budget);
+  EXPECT_EQ(routed.unrouted, 0u);
+  EXPECT_EQ(routed.overflow_tracks, 0u);
+  EXPECT_FALSE(routed.trees[0].search_limited);
+  check_tree(g, routed.trees[0], net.endpoints);
+}
+
 TEST(LegrouteGlobal, PatternTreesAreAcyclicAndPrunedForArbitraryTerminalTopologies) {
   auto g   = grid(8, 8);
   g.tile_w = 800;

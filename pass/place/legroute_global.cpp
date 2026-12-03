@@ -402,8 +402,9 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     const size_t pins = net.pin_xy.empty() ? net.endpoints.size() : net.pin_xy.size();
     // Leave very large broadcasts to the incremental maze. The topology builder's pairwise pin work
     // must also fit the pattern budget before extending the small-net policy.
-    const bool sparse_broadcast = net_pops && box_tiles > net_pops && pins <= pattern_budget / pins;
-    if (pattern_seed && (net.endpoints.size() <= 32 || sparse_broadcast)) {
+    const bool pattern_fits = pins <= pattern_budget / pins;
+    const bool sparse_broadcast = net_pops && box_tiles > net_pops && pattern_fits;
+    const auto try_pattern = [&] {
       ++out.pattern_attempts;
       const auto cost = [&](int a, int b) {
         // Pattern candidates respect hard remaining capacity, even during a
@@ -424,6 +425,11 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       ++out.pattern_fallbacks;
       tree.no_pattern = true;
       out.pattern_work_limited += seed.status == Pattern_route_status::work_limit;
+      return false;
+    };
+    const bool pattern_first = pattern_seed && (net.endpoints.size() <= 32 || sparse_broadcast);
+    if (pattern_first && try_pattern()) {
+      return true;
     }
     ++mark;
     for (int t : net.endpoints) {
@@ -568,6 +574,11 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
     tree.last_attempt_pops  = out.search_pops - initial_pops;
     tree.search_pops       += tree.last_attempt_pops;
     if (left) {
+      // Even a tree whose bounding box fits the maze budget can exhaust it on detours or
+      // repeated frontier updates. No partial path has been charged to the capacity grid.
+      if (limited && pattern_seed && !pattern_first && pattern_fits && try_pattern()) {
+        return true;
+      }
       tree.search_limited = limited;
       return false;
     }

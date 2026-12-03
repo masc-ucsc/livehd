@@ -14784,7 +14784,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       const bool   local_select = options.legroute_options.local_soft && options.legroute_plan.local_select;
       const size_t select_residual = local_select ? plan.routing_residual() + plan.local_residual() : plan_residual;
       std::fprintf(stderr,
-                   "legroute plan %u: %zu signals (%zu timed), %zu unresolved (%zu search-limited, %zu topology-disconnected), "
+                   "legroute plan %u: %zu signals (%zu timed), %zu unresolved, %zu maze attempts reached the search limit, %zu topology-disconnected nets, "
                    "%zu overflow edges / %zu tracks (H %zu, V %zu), %zu pops, %.3f s\n",
                    round,
                    plan.signals,
@@ -15794,7 +15794,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       }
       const auto why
           = std::format("the best measured round ({}) still has {} overflow tracks on {} edges (horizontal {}, vertical {}) and {} "
-                        "unresolved nets ({} search-limited, {} topology-disconnected)",
+                        "unresolved nets, {} maze attempts reached the search limit, {} topology-disconnected nets",
                         selected,
                         selected_report.overflow_tracks,
                         selected_report.overflow_edges,
