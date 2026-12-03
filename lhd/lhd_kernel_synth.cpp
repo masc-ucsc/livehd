@@ -9211,12 +9211,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             const auto settings = livehd::routing::parse_settings(args);
             const int trials = std::stoi(synth_set(opts, "route.pin_window_trials", "0"));
             const int probes = std::stoi(synth_set(opts, "route.pin_window_probes", "0"));
-            if (trials < 0 || probes < 0) {
-              throw std::invalid_argument("synth.route.pin_window_trials and pin_window_probes must be nonnegative");
+            const int terminals = std::stoi(synth_set(opts, "route.pin_window_terminals", "0"));
+            if (trials < 0 || probes < 0 || terminals < 0) {
+              throw std::invalid_argument("synth.route.pin_window_trials, pin_window_probes and pin_window_terminals must be nonnegative");
             }
             result = livehd::routing::route_frame(request, settings);
             if (trials > 0) {
-              livehd::routing::repair_pin_windows(request, settings, place_options.technology().lef, trials, result, probes);
+              livehd::routing::repair_pin_windows(request, settings, place_options.technology().lef, trials, result, probes, terminals);
               if (fs::is_regular_file(route_dir / "post_window.json")) {
                 res.outputs.push_back((route_dir / "post_window.json").string());
               }

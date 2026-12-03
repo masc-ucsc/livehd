@@ -7,6 +7,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <ctime>
 #include <deque>
@@ -17,6 +18,7 @@
 #include <system_error>
 
 #include "inou/lefdef/physical.hpp"
+#include "inou/lefdef/routing_connectivity.hpp"
 #include "pass/route/route_tech.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -67,6 +69,7 @@ struct Layout {
   std::vector<Verify_finding>    details;
 };
 
+// The sites are ordered by x so a segment only visits nearby terminals.
 bool crosses_window(const ph::Route_path& path, const Sites& sites, int64_t radius) {
   const ph::Route_point* previous = nullptr;
   for (const auto& step : path.steps) {
@@ -74,9 +77,13 @@ bool crosses_window(const ph::Route_path& path, const Sites& sites, int64_t radi
       if (!previous) {
         previous = point;
       }
-      for (const auto& site : sites) {
-        if (site.x >= std::min(previous->x, point->x) - radius && site.x <= std::max(previous->x, point->x) + radius
-            && site.y >= std::min(previous->y, point->y) - radius && site.y <= std::max(previous->y, point->y) + radius) {
+      const auto right  = std::max(previous->x, point->x) + radius;
+      const auto bottom = std::min(previous->y, point->y) - radius;
+      const auto top    = std::max(previous->y, point->y) + radius;
+      for (auto it = std::ranges::lower_bound(sites, std::min(previous->x, point->x) - radius, {}, &Blocked_pin::x);
+           it != sites.end() && it->x <= right;
+           ++it) {
+        if (it->y >= bottom && it->y <= top) {
           return true;
         }
       }
@@ -86,9 +93,10 @@ bool crosses_window(const ph::Route_path& path, const Sites& sites, int64_t radi
   return false;
 }
 
-std::set<std::string> release_window(ph::Floorplan& fp, const Sites& sites, const std::set<std::string>& fixed,
+std::set<std::string> release_window(ph::Floorplan& fp, Sites sites, const std::set<std::string>& fixed,
                                      const std::set<std::string>& layers, int64_t radius, size_t neighbor_pin_limit) {
   std::set<std::string> selected, instances;
+  std::ranges::sort(sites, {}, &Blocked_pin::x);
   for (const auto& site : sites) {
     selected.insert(site.net);
     if (!site.instance.empty()) {
@@ -118,7 +126,58 @@ std::set<std::string> release_window(ph::Floorplan& fp, const Sites& sites, cons
   return selected;
 }
 
-enum class Window { local, history, groups };
+enum class Window { local, history, groups, terminals };
+
+// Expand a small set of open nets to their placed endpoints. Bound the total
+// work before building a component index or visiting any pin shapes.
+Sites terminal_sites(const ph::Floorplan& fp, const ph::Technology& tech, const Sites& blocked, size_t limit) {
+  std::set<std::string> open;
+  for (const auto& p : blocked) {
+    open.insert(p.net);
+  }
+  std::vector<const ph::Net*> nets;
+  for (const auto& n : fp.nets) {
+    if (open.contains(n.name.str())) {
+      if (n.connections.size() > limit) {
+        return {};
+      }
+      limit -= n.connections.size();
+      nets.push_back(&n);
+    }
+  }
+  ph::Route_components cells(fp);
+  Sites                sites = blocked;
+  for (const auto* net : nets) {
+    for (const auto& c : net->connections) {
+      if (c.instance == "PIN") {
+        auto t = std::ranges::find(fp.terminals, c.pin.str(), &ph::Terminal::name);
+        if (t == fp.terminals.end() || t->status == ph::Status::UNPLACED) {
+          return {};
+        }
+        sites.push_back({net->name.str(), {}, t->name, int(t->x), int(t->y)});
+      } else if (auto it = cells.find(c.instance.str()); it != cells.end()) {
+        const auto& cell = *it->second;
+        const auto  m    = tech.macros.find(cell.macro.str());
+        if (m == tech.macros.end() || cell.place.status == ph::Status::UNPLACED) {
+          return {};
+        }
+        const auto pin = m->second.pins.find(c.pin.str());
+        if (pin == m->second.pins.end() || pin->second.shapes.empty()) {
+          return {};
+        }
+        const auto box = ph::placed_rect(m->second, cell.place, fp.dbu, pin->second.shapes.front().rect);
+        sites.push_back({net->name.str(),
+                         c.instance.str(),
+                         c.pin.str(),
+                         int(std::lround((box.xl + box.xh) / 2)),
+                         int(std::lround((box.yl + box.yh) / 2))});
+      } else {
+        return {};
+      }
+    }
+  }
+  return sites;
+}
 
 void write_selection(const fs::path& list, const std::set<std::string>& names) {
   std::ofstream out(list);
@@ -184,7 +243,7 @@ int64_t expansions(const std::string& stats) {
 }  // namespace
 
 void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Technology& tech, int trials, Outcome& result,
-                        int probe_limit) {
+                        int probe_limit, int terminal_limit) {
   if (trials <= 0 || !base.verify || !frame.floorplan || result.blocked_pins.empty() || !only_opens(result)) {
     return;
   }
@@ -232,6 +291,9 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
   };
   if (probe_limit > 0) {
     queue.emplace_front(0, Window::groups);
+  }
+  if (terminal_limit > 0) {
+    queue.emplace_front(0, Window::terminals);
   }
   int                                        probes     = 0;
   int64_t                                    probe_work = 0;
@@ -287,7 +349,16 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
     std::array<std::pair<int, size_t>, 2> windows{
         {{3, 0}, {7, 0}}
     };
-    if (mode == Window::groups) {
+    if (mode == Window::terminals) {
+      sites = terminal_sites(root, tech, sites, size_t(terminal_limit));
+      if (sites.empty()) {
+        continue;
+      }
+      // Try the nearest wires first, widening by one placement site on failure.
+      windows = {
+          {{1, 0}, {2, 0}}
+      };
+    } else if (mode == Window::groups) {
       const auto before  = spent;
       auto       extra   = probe_groups(parent_frame(),
                                 frame,
@@ -329,7 +400,7 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
         }
       }
       auto fp       = parent_frame();
-      auto selected = release_window(fp, trial_sites, fixed, layers, width * pitch, neighbor_limit);
+      auto selected = release_window(fp, std::move(trial_sites), fixed, layers, width * pitch, neighbor_limit);
       ++attempts;
       const auto stem = scratch.path / std::to_string(attempts);
       const auto list = stem.string() + ".nets";
@@ -349,7 +420,7 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       const auto    work    = expansions(patch.stats);
       spent                += work;
       bool fixed_unchanged  = routed.components == root.components && routed.nets.size() == root.nets.size()
-                           && routed.nets.size() == trial.floorplan->nets.size();
+                             && routed.nets.size() == trial.floorplan->nets.size();
       for (size_t i = 0; fixed_unchanged && i < routed.nets.size(); ++i) {
         const auto& before = trial.floorplan->nets[i];
         const auto& after  = routed.nets[i];
@@ -357,6 +428,10 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
                           && (selected.contains(before.name.str()) || before.wires == after.wires);
       }
       w.StartObject();
+      if (mode == Window::terminals) {
+        w.Key("terminal_window_sites");
+        w.Int(width);
+      }
       if (mode == Window::groups) {
         w.Key("group_window_sites");
         w.Int(width);
@@ -397,7 +472,10 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       queue.emplace_back(index, Window::history);
       if (remaining < layouts[best].blocked.size()) {
         best = index;
-        if (remaining && probes < probe_limit) {
+        if (remaining && mode == Window::terminals) {
+          queue.emplace_front(best, Window::terminals);
+          break;
+        } else if (remaining && probes < probe_limit) {
           queue.emplace_front(best, Window::groups);
           if (mode == Window::groups) {
             break;

@@ -35,8 +35,11 @@ void write_rows_and_tracks(std::ostream& out) {
   }
 }
 
-TEST(PinWindows, AClosedWindowPreservesSitesAndFixedWires) {
-  const auto dir = fs::path(std::getenv("TEST_TMPDIR"));
+class PinWindowTerminalLimit : public ::testing::TestWithParam<int> {};
+
+TEST_P(PinWindowTerminalLimit, AClosedWindowPreservesSitesAndFixedWires) {
+  const auto dir = fs::path(std::getenv("TEST_TMPDIR")) / std::to_string(GetParam());
+  fs::create_directories(dir);
   rt::Frame  frame;
   frame.input_def  = (dir / "frame.def").string();
   frame.output_def = (dir / "routed.def").string();
@@ -76,7 +79,10 @@ TEST(PinWindows, AClosedWindowPreservesSitesAndFixedWires) {
   EXPECT_FALSE(fs::exists(dir / "post_window.json"));
   settings.work_limit    = 0;
   settings.verify_report = (dir / "findings.tsv").string();
-  rt::repair_pin_windows(frame, settings, tech, 1, outcome);
+  rt::repair_pin_windows(frame, settings, tech, 1, outcome, 0, GetParam());
+  std::ifstream     report(dir / "post_window.json");
+  const std::string summary{std::istreambuf_iterator<char>(report), {}};
+  EXPECT_EQ(summary.find("\"terminal_window_sites\":1") != std::string::npos, GetParam() >= 2);
   EXPECT_TRUE(fs::is_regular_file(settings.verify_report));
   EXPECT_TRUE(outcome.blocked_pins.empty());
   EXPECT_TRUE(outcome.findings.empty());
@@ -85,6 +91,8 @@ TEST(PinWindows, AClosedWindowPreservesSitesAndFixedWires) {
   EXPECT_FALSE(after.nets[0].wires.empty());
   EXPECT_TRUE(after.nets[1].wires == before.nets[1].wires);
 }
+INSTANTIATE_TEST_SUITE_P(DisabledBelowAndAtLimit, PinWindowTerminalLimit, ::testing::Values(0, 1, 2));
+
 TEST(PinWindows, APartialProbeCannotReplaceTheCompleteNet) {
   const auto dir = fs::path(std::getenv("TEST_TMPDIR"));
   rt::Frame  frame;

@@ -12,14 +12,15 @@
 <h1><strong class="item-id">3p-pnrflow</strong> One place and route flow, one legalization</h1>
 <section id="dec03-checkpoint">
 <h2>December 3 implementation checkpoint</h2>
-<p>The pin-window probe change passed <code>bazel test --config=all -c opt //...</code>.
+<p>The all-terminal window change passed <code>bazel test --config=all -c opt //...</code>.
 All 4,435 tests passed (4,104 executed and 331 cached).
-The full debug build passed in 147.7 s.</p>
+The full debug build passed in 143.6 s.</p>
 <ul>
 <li><strong>Done in native pin-window repair.</strong> On the fresh Sky130HD Ternip seed-1000
 placement, probing eight sinks at a time located enough blocked pins to close both open nets.
-The fixed-placement replay took 51.4 s in two full reroutes. The previous eight reroutes took
-82.5 s and left both nets open. Independent extraction still showed &minus;491 ps hold.
+With the original routing-layer policy, the repair took 22.6 s and one full reroute.
+The previous eight reroutes took 82.5 s and left both nets open. RTL through hold repair
+took 426.9 s versus OpenROAD&rsquo;s 594.2 s. Extracted hold was &minus;491 ps versus +333 ps.
 See the <a href="#dec03-pin-groups">two-seed comparison</a>.</li>
 <li><strong>Done in the connectivity verifier.</strong> Each net&rsquo;s DEF paths are decoded once.
 On the 349 MB partition O repair, verification used 24.73 versus 29.08 CPU seconds and the whole
@@ -79,9 +80,10 @@ Setup was +1.209 ns and hold was &minus;0.460 ns. See the
 126.4 and 127.5 MHz versus 123.3 MHz, with +88 and +155 ps extracted hold. Both completed with
 zero opens and zero corrected two-grid findings. RTL through routing took 84.5 and 80.2 s
 (85.1 and 80.7 CPU seconds), versus OpenROAD&rsquo;s 264.9 s. Both completed on the initial route.</li>
-<li><strong>ASAP7 partition O.</strong> On the saved three-open placement, fixed-placement probes
-reduced the count to two. A separate local reroute connected all 231,512 nets. OpenROAD
-accepted its placement. See the <a href="#dec03-o-local">partition O experiments</a>.</li>
+<li><strong>Done on the saved ASAP7 partition O placement.</strong> Releasing wires within
+one site of all terminals closed the final three open nets in a single native reroute.
+It took 140.0 s elapsed and retained all cell poses and original connections. Eight-sink
+probes alone left two opens in 464.9 s. See the <a href="#dec03-o-local">partition O measurements</a>.</li>
 <li><strong>Still open.</strong> Partition O needs end-to-end closure. Partition P routes cleanly at a nominal
 611 MHz with &minus;318 ps hold. On fresh Sky130HD Ternip placements, the new repair closed
 seed 1000 but missed extracted hold. Eight full trials on seed 1001 left two opens. Sky130HD SHA3
@@ -707,6 +709,45 @@ OpenROAD <code>check_placement</code>. A separate trial released 673 nets around
 of the three open nets. It closed all three in one reroute with 150.39 million search
 expansions (109.6 s of detailed-search CPU), moving seven cells. OpenROAD accepted this
 placement as well. These repairs started from a saved DEF.</p>
+<p>The native <code>synth.route.pin_window_terminals</code> option limits the combined
+connection count of the open nets. When they fit, the first trial releases wires within one
+placement site of their physical pin locations, along with nets attached to those cells.
+The usual full-trial and expansion limits still apply. The option defaults to zero.
+On the saved partition O route the three open nets had 79 terminals. A limit of 80 selected
+638 complete nets and closed all three with zero native findings on the first trial,
+using 136.29 million expansions, 140.0 s elapsed and 139.7 s CPU. Cells kept their sites,
+orientations and masters. All original connections and the 230,874 unselected wire lists
+matched after parsing both DEFs. OpenROAD accepted the placement. Independent extraction
+measured &minus;1.258 ns setup and &minus;1.650 ns hold at 2 ns. The three DRC grids
+reported 1,364 / 2,131 / 1,960 raw markers and zero real or ambiguous findings.
+With the ordinary synthesis branch-order settings, the same 638-net selection also closed
+all three opens in one trial. The Bazel-built router used 145.82 million expansions,
+217.1 s elapsed and 199.0 s CPU. A repeat delivered a byte-identical DEF.
+Starting with a two-site radius selected 943 nets and left one open. On Sky130HD Ternip
+seed 1000, widening all-terminal windows to two and four sites retained both opens after
+239.7 s; probing short groups of sinks works better on its two large broadcasts.</p>
+<p>With recovery moves disabled, the 673-net selection still closed all three opens in
+128.47 million expansions and 80.7 s of detailed-search CPU. The original placement,
+orientations, net connections and unselected wires all matched. OpenROAD accepted the
+placement. The three independent DRC grids reported 1,377 / 2,135 / 1,977 raw markers,
+with zero corrected findings. At a 2 ns clock, extracted setup / hold were &minus;1.258 / &minus;1.650 ns.
+On its own routed layout, OpenROAD measured +0.071 / &minus;0.024 ns with the same SDC and
+propagated clocks. OpenROAD spent 3,706 s routing after CTS and 5,788 s from RTL through
+routing including 13 archived stages. LiveHD spent 13,483 s on the original run from RTL
+before local repair. Of its 9,490 detailed-search CPU seconds, 8,300 were spent in its
+last recovery pass.</p>
+<p>On that closed partition O layout, the worst setup path ran from a register to an output.
+The worst hold path ran from an input to a register. Both used a clock arm with a 409 ps
+wire delay. A diagnostic added eight repeaters on two clock nets shared by the worst paths.
+Compared with rerouting the same two original nets, setup improved from &minus;1.258 to
+&minus;1.062 ns and hold from &minus;1.650 to &minus;1.598 ns. Total negative setup slack
+worsened from &minus;162.2 to &minus;181.9 ns. Both routes had zero native findings.</p>
+<p>Pruning 44 single-load clock buffers on the shared critical arm and reconnecting seven
+clock nets gave &minus;1.060 ns setup and &minus;1.521 ns hold. Pruning 309 such buffers
+across the design and adding the eight repeaters gave &minus;1.176 ns setup and
+&minus;1.247 ns hold. Total negative setup slack worsened to &minus;205.9 and
+&minus;301.2 ns, respectively. These are extracted results from diagnostic edits to the
+closed DEF. Timing closure from RTL remains open.</p>
 <p id="dec03-connectivity">The connectivity checker now consumes each wire and each placed
 via directly from the DEF geometry decoder. Every cut must still overlap landings on both
 sides of its own via. A regression checks two placements of the same via in one path and
@@ -812,6 +853,13 @@ repair took 503.4 s elapsed and 492.4 s CPU, versus 354.4 / 357.9 s with the two
 left in place. OpenROAD took 594.2 s from RTL through routing and met hold at +333 ps.
 The flows ran on the same host. The optimized regression was also running during the
 new LiveHD measurement.</p>
+<p>On the committed router, carrying the original routing-layer policy through the repair
+closed seed 1000 in its first 124-net reroute. The 24 probes and full reroute took 22.6 s,
+22.7 CPU seconds and 8.39 million expansions. RTL through hold repair took 426.9 s elapsed
+and 416.9 s CPU. Independent checks found zero corrected DRC violations and measured
++1.478 ns setup and &minus;0.491 ns hold. Seed 1001, with a cap of two full reroutes,
+went from six to two opens in 447.8 s elapsed and 443.1 s CPU from RTL. It also had zero
+corrected DRC findings. Both runs used the same executable.</p>
 <p>On seed 1001 the first full reroute of 250 nets closed four of six opens. The next seven
 trials failed to reduce the remaining two. The full run took 728.9 s elapsed and 709.0 s CPU
 and had zero corrected two-grid findings (1 / 0 raw). The previous eight-trial run took

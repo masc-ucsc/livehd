@@ -2653,6 +2653,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "visit branches to this many recently trapped sinks first on a routing retry"},
     {"route.pin_window_probes", "0", Synth_set_option::Kind::integer,
      "maximum diagnostic eight-sink searches for post-route pin windows (0 disables)"},
+    {"route.pin_window_terminals", "0", Synth_set_option::Kind::integer,
+     "try a fixed-placement window around every terminal when the open nets have at most this many connections (0 disables)"},
     {"route.pin_window_trials", "0", Synth_set_option::Kind::integer,
      "maximum fixed-placement reroutes around blocked pin sites after detailed routing (0 disables)"},
     {"route.pocket_rip", "0", Synth_set_option::Kind::integer,
