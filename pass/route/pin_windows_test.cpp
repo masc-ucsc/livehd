@@ -80,6 +80,21 @@ TEST(PinWindows, JointChoiceDiscardsIncompatibleWiresAndRestoresAccess) {
   ASSERT_EQ(closed.checked.access.size(), 1u);
   EXPECT_EQ(closed.checked.access.front().net, "lower");
   EXPECT_EQ(ph::read_def(frame.output_def).nets, complete.nets);
+
+  rt::Frame inspect;
+  inspect.input_def = frame.output_def;
+  inspect.lefs      = frame.lefs;
+  auto verify = rt::fixed_route_verifier(inspect, settings);
+  EXPECT_TRUE(verify().findings.empty());
+  ph::write_def(wrong, inspect.input_def);
+  const auto invalid = verify();
+  EXPECT_FALSE(invalid.verify_findings.empty());
+  EXPECT_EQ(invalid.stats, rt::verify_frame(inspect, settings).stats);
+  ph::write_def(complete, inspect.input_def);
+  const auto repaired = verify();
+  EXPECT_TRUE(repaired.findings.empty());
+  EXPECT_TRUE(repaired.verify_findings.empty());
+  EXPECT_EQ(repaired.stats, rt::verify_frame(inspect, settings).stats);
 }
 
 class PinWindowTerminalLimit : public ::testing::TestWithParam<int> {};

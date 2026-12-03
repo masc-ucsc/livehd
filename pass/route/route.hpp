@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -296,6 +297,10 @@ std::map<std::string, int64_t> legalize_frame(const Frame& frame, const Settings
 
 // Read back existing wires and physical rules without starting a routing search.
 Outcome verify_frame(const Frame& frame, const Settings& settings);
+
+// Recheck successive wire choices written to one DEF with the same technology,
+// tracks, rows and placement. Each call reads all geometry from the file.
+std::function<Outcome()> fixed_route_verifier(const Frame& frame, const Settings& settings);
 
 // Private process entry used by lhd's independently scheduled native workers.
 int worker(int argc, char** argv);

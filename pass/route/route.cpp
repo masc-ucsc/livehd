@@ -11331,18 +11331,28 @@ std::map<std::string, int64_t> legalize_frame(const Frame& frame, const Settings
   return router.stat;
 }
 
-Outcome verify_frame(const Frame& frame, const Settings& settings) {
-  Router router;
-  router.opt = settings;
-  router.setup(frame.lefs, frame.input_def);
-  router.verify(frame.input_def);
-  std::ostringstream counts;
-  for (const auto& [key, value] : router.stat) {
-    if (key.starts_with("verify_")) {
-      counts << key << ' ' << value << '\n';
+std::function<Outcome()> fixed_route_verifier(const Frame& frame, const Settings& settings) {
+  // The candidate file is first written after the search has chosen its wires.
+  return [router = std::shared_ptr<Router>{}, lefs = frame.lefs, def = frame.input_def, settings]() mutable {
+    if (!router) {
+      auto fresh = std::make_shared<Router>();
+      fresh->opt = settings;
+      fresh->setup(lefs, def);
+      router = std::move(fresh);
     }
-  }
-  return outcome(router, counts.str());
+    router->verify(def);
+    std::ostringstream counts;
+    for (const auto& [key, value] : router->stat) {
+      if (key.starts_with("verify_")) {
+        counts << key << ' ' << value << '\n';
+      }
+    }
+    return outcome(*router, counts.str());
+  };
+}
+
+Outcome verify_frame(const Frame& frame, const Settings& settings) {
+  return fixed_route_verifier(frame, settings)();
 }
 
 int worker(int argc, char** argv) try {

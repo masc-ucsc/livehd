@@ -85,7 +85,11 @@ including clocks identified by a pin path. When a trial disconnects a neighbor, 
 with that wire fixed. The joint solver can keep compatible whole-net wires across these
 trials. The option defaults to zero and uses the existing trial and expansion limits.
 The optimized regression passed all 4,436 tests (4,104 executed, 332 cached) in
-232.8 s. The full debug build passed in 131.5 s.</li>
+232.8 s. The full debug build passed in 131.5 s. The joint verifier now reuses the
+loaded placement and technology across candidate wire sets while rereading candidate
+geometry. Regression checks that repeated verification matches fresh verification.
+All 4,436 tests pass (4,103 executed, 333 cached). The full debug
+build passes in 128.1 s.
 <li><strong>Sky130HD SHA3, endpoint repair on saved detailed-route outputs.</strong>
 With groups of four and up to 24 joint checks, the 126-open output from RTL reached
 123 opens sequentially and 121 after joint selection. The repair took 486.6 s

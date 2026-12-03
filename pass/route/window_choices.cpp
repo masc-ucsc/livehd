@@ -195,6 +195,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
   Frame inspect;
   inspect.input_def = frame.output_def;
   inspect.lefs      = frame.lefs;
+  auto verify = fixed_route_verifier(inspect, settings);
   for (int k = 0; k < check_limit; ++k) {
     size_t     states    = 0;
     const auto selected  = assign(domains, options, states);
@@ -223,7 +224,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
     for (size_t j = 0; j < edits.size(); ++j) {
       fp.nets[indices[edits[j]]].wires = std::move(originals[j]);
     }
-    auto checked = verify_frame(inspect, settings);
+    auto checked = verify();
     ++result.checks;
     bool                  learned = false, clean = true;
     std::set<std::string> remaining;
