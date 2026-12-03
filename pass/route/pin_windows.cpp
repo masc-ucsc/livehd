@@ -388,6 +388,8 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
   opt.upper_wide_pads      = base.upper_wide_pads;
   opt.timing               = base.timing;
   opt.clock_nets           = base.clock_nets;
+  opt.clock_trunk_discount  = base.clock_trunk_discount;
+  opt.hi_cost              = base.hi_cost;
   opt.verify               = true;
   opt.watchdog_s           = base.watchdog_s;
   opt.budget_retry_mult    = base.budget_retry_mult;

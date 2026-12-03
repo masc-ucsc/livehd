@@ -5045,6 +5045,13 @@ struct Router {
     }
     return false;
   }
+  double upper_layer_cost(const Net& net) const {
+    if (L.size() >= 6 && net.clock && net.bbox_hp >= 100LL * fp.dbu) {
+      return opt.hi_cost * (1.0 - opt.clock_trunk_discount);
+    }
+    return opt.hi_cost;
+  }
+
   bool search(int ni, const std::vector<Cand>& src, const Window& w, const Window& goal, std::vector<int64_t>& path) {
     node.clear();
     search_src = &src;
@@ -5065,6 +5072,8 @@ struct Router {
       src_yl = std::min(src_yl, c.y);
       src_yh = std::max(src_yh, c.y);
     }
+    const double upper_cost = upper_layer_cost(nets[ni]);
+    const double min_cost   = std::min(opt.hmin, upper_cost);
     const bool use_cell_cost = opt.cell_cost > 0 && !cell_unrouted.empty();
     // A long net pays no guard: its detours around pins cost more than the pins it would fence in.
     const bool guard_on = opt.pin_guard > 0 && (opt.pin_guard_span <= 0 || double(nets[ni].bbox_hp) <= opt.pin_guard_span * fp.dbu);
@@ -5092,7 +5101,7 @@ struct Router {
       if (guide_on) {  // opt.guide_heur: the way along the bound net's gcells
         dist = std::max(dist, double(guide_dist[size_t(hint_tile(x, y))]));
       }
-      return float((dist * opt.hmin + min_vias * opt.via_cost) * opt.hweight);
+      return float((dist * min_cost + min_vias * opt.via_cost) * opt.hweight);
     };
     // A state is queued twice: first for its moves along the track, then, one via cost later, for its vias. A via
     // from it could not be taken from the queue before that, so the order is the same, and a long straight run
@@ -5227,7 +5236,7 @@ struct Router {
           if (ly.wide_pad && !wire_clear_of_pads(l, t, std::min(a, a2) - ly.ext, std::max(a, a2) + ly.ext, ni)) {
             continue;
           }
-          float step = float(std::abs(a2 - a) * ly.cost);
+          float step = float(std::abs(a2 - a) * (l >= 4 ? upper_cost : ly.cost));
           if (relax_all && opt.neg_cross > 0 && crossed_owner(l, t, a2, ni) >= 0) {
             float h = 0;
             if (const auto it = neg_history.find(sid(l, t, s2)); it != neg_history.end()) {
@@ -10873,6 +10882,8 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       opt.spread_rounds = std::stoi(next());
     } else if (a == "--pin-tile") {
       opt.pin_tile = std::stoi(next());
+    } else if (a == "--clock-trunk-discount") {
+      opt.clock_trunk_discount = std::stod(next());
     } else if (a == "--hi-cost") {
       opt.hi_cost = std::stod(next());
     } else if (a == "--via-cost") {
@@ -10975,7 +10986,7 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
 }
 
 void run(Router& r, const livehd::routing::Frame& frame, const std::string& report, bool agent, std::ostream& summary, ph::Floorplan* routed_frame) {
-  for (double fraction : {r.opt.anchor_frac, r.opt.crit_frac, r.opt.space_frac, r.opt.long_frac, r.opt.pd_alpha}) {
+  for (double fraction : {r.opt.anchor_frac, r.opt.crit_frac, r.opt.space_frac, r.opt.long_frac, r.opt.pd_alpha, r.opt.clock_trunk_discount}) {
     if (!(fraction >= 0 && fraction <= 1)) {
       throw std::runtime_error("routing fractions and pd-alpha must be between 0 and 1");
     }

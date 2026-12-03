@@ -2649,6 +2649,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "with route.gcell_bind: in the repair passes a net with gcell hints first searches inside its gcells widened by this "
      "many (guided with route.guide_heur), then in the unbound windows; 0: off"},
+    {"route.clock_trunk_discount", "0", Synth_set_option::Kind::file,
+     "fraction off upper-layer wire cost for clock nets with pin-box half-perimeter of at least 100 um on stacks of six or more routed layers (0 to 1)"},
     {"route.port_access_retry", "false", Synth_set_option::Kind::boolean,
      "retry nearby terminals with distinct via approaches before widening the search"},
     {"route.retry_failed_branch", "false", Synth_set_option::Kind::boolean,

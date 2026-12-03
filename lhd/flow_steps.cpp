@@ -66,6 +66,7 @@ constexpr Prefix_rule kRules[] = {
     {                  "synth.route.watchdog_s",  true,                   "compile", Option_class::nonsemantic},
     // placement reads synth.route itself (route handoff, wished positions) and the clock stage option
     {                             "synth.route",  true,                   "compile",    Option_class::semantic},
+    {        "synth.route.clock_trunk_discount",  true, "pass.place.final_legalize",    Option_class::semantic},
     {                 "synth.route.clock_stage",  true, "pass.place.final_legalize",    Option_class::semantic},
     {                       "synth.route.hold_", false,    "pass.route.hold_repair",    Option_class::semantic},
     {                   "synth.route.post_size", false,      "pass.route.post_size",    Option_class::semantic},

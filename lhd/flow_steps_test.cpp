@@ -49,6 +49,7 @@ TEST(Flow_steps, OptionReaders) {
   EXPECT_EQ(option_reader("synth.route").first_reader, "compile");
   EXPECT_EQ(option_reader("synth.route.seed").first_reader, "pass.route");
   EXPECT_EQ(option_reader("synth.route.hold_repair").first_reader, "pass.route.hold_repair");
+  EXPECT_EQ(option_reader("synth.route.clock_trunk_discount").first_reader, "pass.place.final_legalize");
   EXPECT_EQ(option_reader("synth.route.clock_stage").first_reader, "pass.place.final_legalize");
   EXPECT_EQ(option_reader("synth.place.gp_seed").first_reader, "pass.place.io_resynth");
   EXPECT_EQ(option_reader("synth.liberty").first_reader, "compile");  // unlisted: the first step

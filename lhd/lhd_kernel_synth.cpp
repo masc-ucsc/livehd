@@ -692,6 +692,12 @@ double placement_number(const Options& opts, std::string_view key, std::string_v
   return value;
 }
 
+livehd::routing::Settings synth_route_settings(const Options& opts, const std::vector<std::string>& args) {
+  auto settings = livehd::routing::parse_settings(args);
+  settings.clock_trunk_discount = placement_number(opts, "route.clock_trunk_discount", "0");
+  return settings;
+}
+
 void set_placement_timing_weights(const Options& opts, livehd::placement::Options& out) {
   const rapidjson::Value* record = nullptr;
   if (out.metadata) {
@@ -8620,7 +8626,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
           livehd::routing::Outcome cres;
           try {
-            cres = livehd::routing::route_frame(creq, livehd::routing::parse_settings(cargs));
+            cres = livehd::routing::route_frame(creq, synth_route_settings(opts, cargs));
           } catch (const std::exception& e) {
             throw Lhd_error{"unsupported", std::string("clock stage routing failed: ") + e.what(), "see " + route_dir.string()};
           }
@@ -9308,7 +9314,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           livehd::physical::Floorplan    legal;
           std::map<std::string, int64_t> legal_stats;
           try {
-            legal_stats = livehd::routing::legalize_frame(request, livehd::routing::parse_settings(args), legal);
+            legal_stats = livehd::routing::legalize_frame(request, synth_route_settings(opts, args), legal);
           } catch (const std::invalid_argument& e) {
             throw Lhd_error{"usage", e.what(), "see lhd describe route"};
           } catch (const std::runtime_error& e) {
@@ -9426,7 +9432,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           // A prior run in this workdir may have stopped at either global routing verdict.
           fs::remove(route_dir / "unroutable.json");
           try {
-            auto settings = livehd::routing::parse_settings(args);
+            auto settings = synth_route_settings(opts, args);
             const int trials = std::stoi(synth_set(opts, "route.pin_window_trials", "0"));
             const int probes = std::stoi(synth_set(opts, "route.pin_window_probes", "0"));
             const int terminals = std::stoi(synth_set(opts, "route.pin_window_terminals", "0"));
@@ -9487,7 +9493,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         std::string       route_watchdog_fired;
         const auto watched_route = [&](const livehd::routing::Frame& f, const std::vector<std::string>& rargs, livehd::physical::Floorplan& routed) {
           try {
-            return livehd::routing::route_frame(f, livehd::routing::parse_settings(rargs), &routed);
+            return livehd::routing::route_frame(f, synth_route_settings(opts, rargs), &routed);
           } catch (const livehd::routing::Watchdog_error& e) {
             route_watchdog_fired = e.what();
             throw;

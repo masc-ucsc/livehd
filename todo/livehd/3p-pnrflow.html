@@ -34,6 +34,28 @@ routing, extracted setup and hold, and a frequency comparison with OpenROAD.
 The end-to-end 10&ndash;50&times; speed target remains open. ASAP7 SHA3, Ternip and
 NVDLA A and M ran 2.25&ndash;2.79&times; faster than OpenROAD on seed 1000.</p>
 <ul>
+<li id="dec03-clock-trunk"><strong>Done in timing-aware detailed routing.</strong>
+<code>synth.route.clock_trunk_discount</code> and <code>route.clock_trunk_discount</code>
+set the fractional reduction in upper-layer wire cost for clocks with a pin-box
+half-perimeter of at least 100 &micro;m on stacks with six or more routed layers.
+On ASAP7 the affected layers are M6 and M7. The search uses the discounted cost in
+its distance lower bound. The default discount is zero. Synthesis carries the setting
+through the clock stage, main route and post-route repairs. The full optimized Bazel
+regression passed all 4,436 tests (4,107 executed, 329 cached) in 223.5 s, and the
+full debug build passed in 136.3 s.</li>
+<li><strong>Fresh RTL runs with the integrated discount.</strong> On ASAP7 LiteEth,
+a 50% discount reproduced both trial-binary routed DEFs byte for byte.
+Seeds 1000 and 1001 took 635.6 and 590.1 s with zero open nets. At the 1,022 ps
+period, extracted setup/hold were +96.7/+6.8 and +152.8/+9.9 ps, respectively.
+With the same 50 ps hold target, area budget and repair rounds, seed 1000 on the
+undiscounted parent build had +17.8/+8.0 ps in 622.3 s. The discount bought 78.9 ps
+of setup at a cost of 1.1 ps of hold and 13.3 s on that run. On Sky130HD Ternip,
+the enabled run completed in 411.5 s and matched the clean control DEF byte for byte.</li>
+<li>On saved ASAP7 NVDLA layouts, rerouting the same slow clock nets at zero and 50%
+discount gave extracted setup/hold of &minus;1.258/&minus;1.650 ns and
+&minus;0.904/&minus;1.433 ns on partition O (two nets). On partition C (eight nets),
+setup/hold changed from &minus;2.367/&minus;2.533 ns to &minus;1.782/&minus;2.142 ns.
+Each native route was fully connected. Both designs still miss timing.</li>
 <li id="dec03-joint-retry"><strong>Done in fixed-placement joint retry.</strong>
 <code>synth.route.pin_window_joint_checks</code> lets the router combine whole-net wire
 alternatives from verified pin-window trials. Its default is zero. The dynamic program
@@ -67,7 +89,10 @@ result, mirroring one O211AI cell horizontally at its existing site connected
 <code>io_message_in[35]</code> and kept all prior connections, leaving 119 opens.
 Five wire lists changed and all 18,259 terminal lists were preserved. Two independent
 geometry grids reported 6 and 14 raw markers, with zero confirmed or ambiguous findings.
-The native joint retry currently keeps the cell orientation fixed.</li>
+On the saved output of the 126-open run from RTL, three compatible mirrors connected
+three more nets, leaving 123. The three edits changed 13 wires and retained the four
+pre-existing port geometry findings. The native joint retry currently keeps the cell
+orientation fixed.</li>
 <li><strong>ASAP7 LiteEth clock-routing experiment.</strong> In a trial binary, the
 detailed router halved the M6/M7 wire cost on clock nets with pin-box half-perimeter
 of at least 100 &micro;m. With a 50 ps hold target and capture-side repair, fresh RTL
@@ -90,7 +115,9 @@ hold, zero opens and zero native findings. The sweep passed at 852.831 ps
 terminal lists. The three independent geometry grids reported 86, 157 and 124 raw
 markers, with zero confirmed or ambiguous findings. A search seeded by the two
 largest launch-clock wire delays also found a pair with +1.0 ps setup and +2.0 ps
-hold at 854 ps in 16 site combinations. Selecting and validating clock sites
+hold at 854 ps in 16 site combinations. That generated pair reached 1,171.5 MHz
+(853.5795 ps passing, 852.831 ps failing), with zero confirmed or ambiguous geometry
+findings on three independent grids. Selecting and validating clock sites
 inside the normal synthesis flow is still pending.</li>
 <li><strong>Done in post-route hold repair.</strong> With
 <code>synth.route.hold_capture_after_shared=true</code>, once a shared launch-side delay

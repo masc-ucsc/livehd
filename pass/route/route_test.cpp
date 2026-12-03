@@ -88,6 +88,27 @@ Router mux_router() {
   return r;
 }
 
+TEST(RouteCost, ClockTrunkDiscountFollowsNetSpanAndLayerStack) {
+  Router r;
+  r.fp.dbu = 2000;
+  r.L.resize(6);
+  Net net;
+  net.clock   = true;
+  net.bbox_hp = 200000;
+  r.opt = livehd::routing::parse_settings({"--hi-cost", "0.8"});
+  EXPECT_DOUBLE_EQ(r.upper_layer_cost(net), 0.8);
+  r.opt = livehd::routing::parse_settings({"--hi-cost", "0.8", "--clock-trunk-discount", "0.5"});
+  EXPECT_DOUBLE_EQ(r.upper_layer_cost(net), 0.4);
+  --net.bbox_hp;
+  EXPECT_DOUBLE_EQ(r.upper_layer_cost(net), 0.8);
+  ++net.bbox_hp;
+  net.clock = false;
+  EXPECT_DOUBLE_EQ(r.upper_layer_cost(net), 0.8);
+  net.clock = true;
+  r.L.resize(5);
+  EXPECT_DOUBLE_EQ(r.upper_layer_cost(net), 0.8);
+}
+
 TEST(RouteRules, EarlyWindowNeedsRoomForEveryOpenConnectionAndAKnownTrapOnEachNet) {
   auto r = mux_router();
   const std::vector<int> order{net_index(r, "a2"), net_index(r, "s0")};

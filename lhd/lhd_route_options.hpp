@@ -66,6 +66,7 @@ inline constexpr Route_setting route_settings[] = {
     {          "m2_cost",                              flat_route,  Route_value::number,                                                           "Relative M2 wire cost."},
     {          "m3_cost",                              flat_route,  Route_value::number,                                                           "Relative M3 wire cost."},
     {          "hweight",                              flat_route,  Route_value::number,                                                  "A-star search heuristic weight."},
+    { "clock_trunk_discount", flat_route, Route_value::number, "Fraction off the upper-layer cost for clock nets spanning at least 100 um on stacks of six or more routed layers."},
     {          "hi_cost",                              flat_route,  Route_value::number,                                                    "Relative M6 and M7 wire cost."},
     {         "via_cost",                              flat_route,  Route_value::number,                                                        "Cost of a via transition."},
     {    "pin_footprint",

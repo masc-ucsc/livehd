@@ -22,6 +22,7 @@ struct Settings {
   bool        agent   = false;
   std::string order   = "short";
   double      m2_cost = 1.6, m3_cost = 1.1, via_cost = 40, hi_cost = 1.0, hmin = 1.0, hweight = 1.0, pd_alpha = 0.0;
+  double      clock_trunk_discount = 0;  // fraction off upper-layer cost for clock nets spanning at least 100 um
   int         pd_min_pins = 4;
   int         margin      = 720;
   int64_t     max_expand  = 4000000;
