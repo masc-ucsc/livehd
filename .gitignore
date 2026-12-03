@@ -210,3 +210,4 @@ windsurf.mcp.json
 /.windsurf.mcp.json.*.bak
 /.windsurf.mcp.json.*.replaced
 /windsurf.mcp.json.bak*
+*.DS_Store
