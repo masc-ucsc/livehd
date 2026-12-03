@@ -3,6 +3,57 @@
 The main route. It turns the official RISC-V spec into a fast simulator, and proves each step of
 the way.
 
+## What is proved, and what is not
+
+Kept current: any commit that adds, widens or narrows a theorem, or removes an assumption, updates
+this section in the same commit. Status on 2026-12-03 (milestone M2).
+
+| claim | status | where |
+|---|---|---|
+| `Fast` equals `Arch` at every step, for every instruction `Fast` runs (its fast path and its slow path), over any number of steps, and from the start state | **proved** (M2.3), assuming the loaded pages are well formed (`PagesOK`, below) | `LIFTRVSail/Proof/ArchFast.lean`: `step_view`, `runN_view`, `loop_eq_runN`, `run_init` |
+| `Arch`'s decoder equals Sail's on every 32-bit instruction word | **proved** (M2.4) | `Bridge/Decode.lean`: `ext_decode_eq` |
+| `Arch` equals Sail's model on runs made of ClassI steps (below) | **proved** (M2.4), from a related state (`Rel`) with every RAM byte present | `Bridge/Run.lean`: `arch_eq_sail_on_classI` |
+| `Fast` equals Sail's model on runs made of ClassI steps | **proved** (M2: the two above composed) | `Bridge/FastSail.lean`: `fast_eq_sail_on_classI` |
+| `Arch` equals Sail on every other step: M instructions, CSR instructions, `ecall`, `ebreak`, `mret`, `wfi`, `fence.i`, every trap, interrupts, HTIF/CLINT/ROM accesses | **tested, not proved** (lockstep against Sail at every step: self-tests, 100 random programs, 63 riscv-tests). Proofs: M4 | `tests/lockstep_test.sh`, `tests/lockstep_riscv_tests.sh` |
+| Compressed (C) instructions | **not run**: `Arch` and `Fast` stop at the first one (M4) | — |
+| The start: `Arch.init` and Sail's start sequence give related states | **tested, not proved** (the lockstep compares them at step 0) | — |
+| The loader builds well-formed pages | **tested, not proved** (the lockstep compares `Fast`'s memory with `Arch`'s) | `Fast/Mem.lean`: `pagesOf` |
+| Sail's real `loop` (a `while`) equals its fuel copy `sailRunN` | **tested, not proved**: the kernel cannot unfold a `while` (63 riscv-tests, same verdict and `minstret`) | `Bridge/Loop.lean`, `tests/sail_loop_test.sh` |
+| `lift_run` itself: reading the ELF, finding `tohost`, stopping, printing | **tested, not proved** | `sim/lift_run.lean` |
+| The compiled program does what the Lean definitions say (Lean's compiler, `clang`, the C runtime's arrays and `ByteArray`) | **trusted**; running the native binary in the tests checks it | — |
+| Sail's Lean model means what the RISC-V spec means | **trusted**; tested against Spike and Sail's C emulator (commit logs) | `tests/fast_diff_test.sh`, `tests/oracle_riscv_tests.sh` |
+| LIFT's events equal an RTL core's | **not yet** (M3) | — |
+
+**ClassI**, the class the proofs to Sail cover today. A step of `Arch` is a ClassI step
+(`Bridge/Step.lean`, `StepI`) when all of these hold:
+- no interrupt is pending;
+- the instruction is fetched from RAM, is 32 bits wide (not compressed), and the fetch does not fault;
+- the instruction is one of the base integer ones: LUI, AUIPC, JAL, JALR, the six branches (BEQ,
+  BNE, BLT, BGE, BLTU, BGEU), the loads LB, LH, LW, LBU, LHU, the stores SB, SH, SW, the immediate
+  operations ADDI, SLTI, SLTIU, XORI, ORI, ANDI, the shifts SLLI, SRLI, SRAI, the register
+  operations ADD, SUB, SLL, SLT, SLTU, XOR, SRL, SRA, OR, AND, and FENCE (`Bridge/Exec.lean`,
+  `classI`);
+- a load or store is aligned and goes to RAM, not to HTIF, the CLINT or the ROM;
+- the instruction retires, so it does not trap.
+
+`fast_eq_sail_on_classI` says nothing about a run with any other step. For example, riscv-tests'
+start-up code (CSR writes, `mret`) is outside it. The M0 speed workloads are inside it, except
+their final stores to `tohost`.
+
+**Words used above.**
+- *Pages:* `Fast`'s memory, 2^20 pages of 4 KiB, each a `ByteArray`. A page never written is empty
+  and reads as 0.
+- *Well-formed pages* (`PagesOK`): every page is empty or exactly 4,096 bytes long. The proofs read
+  byte `k` of a page assuming that length.
+- *The loader* (`pagesOf`): the function `lift_run` uses to write the ELF's segments into the pages,
+  one byte at a time.
+- *`Rel`:* `Arch`'s state and Sail's state agree: x1..x31, the pc, the CSRs `Arch` models, Sail's
+  constant registers at this configuration's values, and every RAM byte (present in Sail's map and
+  equal). Its invariants hold: not Supervisor mode, MPP is 00 or 11, MPRV is 0, the `mtvec` mode is
+  0 or 1, the pc is even.
+- *Every RAM byte present:* Sail's memory is a map that faults on a byte never written. The theorems
+  need every RAM byte in the map, which is why the oracle writes zeros into RAM before loading.
+
 ## The three layers
 
 | layer | what | form | state |
@@ -106,6 +157,8 @@ it unchanged, and every theorem below keeps it.
 | `try_step_eq`, `arch_try_step` | on a ClassI step (`StepI`: no pending interrupt, a 32-bit fetch from RAM outside the devices, a ClassI instruction, `MemSide`, no trap), Sail's `try_step` and `Arch.try_step` keep `Rel` (interrupt check, fetch, decoder, execute, `tick_pc`, `minstret`) | `Step`, `StepBase` |
 | `Rel.tick_clock`, `loopBody_eq` | the driver's `tick_clock` every two steps; one iteration of Sail's loop | `StepBase`, `Run` |
 | `arch_eq_sail_on_classI` | if each of `Arch`'s first `n` driver steps from `(a, i)` is ClassI (`ClassIRun`), `Rel a s` and HTIF has not ended: `archRunN n (a, i) = some (a', i')`, `sailRunN n (i, k) s = .ok (i', k) s'`, `Rel a' s'`, `Frame s s'` | `Run` |
+| `archRunN_agree` | on such a run, M2.3's `Fast.archRunN` (which stops early at HTIF's end or an unmodelled step) runs all `n` steps and ends where `archRunN` ends | `FastSail` |
+| **`fast_eq_sail_on_classI`** (milestone M2) | for a `Fast` state `m` with its invariant, `Rel (view m).1 s`, HTIF running and `ClassIRun n (view m)`: `sailRunN n ((view m).2, k) s = .ok ((view (runN n m).1).2, k) s'`, `Rel (view (runN n m).1).1 s'`, `Frame s s'`, and `Fast` ran all `n` steps | `FastSail` |
 
 The decoder lemma covers all 2^30 words with low bits 0b11 (not only ClassI): it splits on the 32
 opcodes and then on the fields each opcode's patterns compare, and evaluates both decoders on each
@@ -146,6 +199,7 @@ about 2 s of import each; the whole bridge builds in 85 s wall, 186 s of CPU):
 | `Step` | 213 | 5.9 | `StepI`, `try_step_eq` |
 | `Loop` | 64 | 3.1 | `loopBody`, `sailRunN` |
 | `Run` | 129 | 3.5 | `archRunN`, `ClassIRun`, `arch_eq_sail_on_classI` |
+| `FastSail` | 71 | 3.3 | `archRunN_agree`, `fast_eq_sail_on_classI`: M2.3 composed with M2.4 |
 | `Audit` | 47 | 2.9 | the gate (31 lines) |
 
 A control: `Arch` with SLT and SLTU swapped (a scratch copy) fails `exec_RTYPE` on both, so the
@@ -208,7 +262,7 @@ step makes (interrupts, the HTIF window, the clock tick).
 |---|---|---|
 | M0 | probes: Sail on Lean 4.36, proof cost, interpreter speed | done |
 | M1 | the Sail intake and the oracle | done |
-| M2 | RV32I proved: `Arch`, `Fast`, `decode32_sail`, `fast_eq_sail_on ClassI`; riscv-tests against Spike and Sail; ≥ 5 MIPS | M2.1 done: `Arch` runs, in lockstep with Sail (`lift_lockstep`). M2.2 done: `Fast` and `lift_run` run what `Arch` runs, in lockstep with it; riscv-tests' commit logs equal Spike's and Sail's up to explained differences; 40 to 55 MIPS on M0's workloads. M2.3 done: `Fast` refines `Arch`, every step, kernel-only (`Fast.step_view`, `Fast.runN_view`). M2.4 done: `Arch` = Sail on ClassI (`LIFTRVSail/Bridge`, `arch_eq_sail_on_classI`). Next: the composition `fast_eq_sail_on ClassI` |
+| M2 | RV32I proved: `Arch`, `Fast`, `decode32_sail`, `fast_eq_sail_on ClassI`; riscv-tests against Spike and Sail; ≥ 5 MIPS | M2.1 done: `Arch` runs, in lockstep with Sail (`lift_lockstep`). M2.2 done: `Fast` and `lift_run` run what `Arch` runs, in lockstep with it; riscv-tests' commit logs equal Spike's and Sail's up to explained differences; 40 to 55 MIPS on M0's workloads. M2.3 done: `Fast` refines `Arch`, every step, kernel-only (`Fast.step_view`, `Fast.runN_view`). M2.4 done: `Arch` = Sail on ClassI (`LIFTRVSail/Bridge`, `arch_eq_sail_on_classI`). **M2 done:** `fast_eq_sail_on_classI` (`LIFTRVSail/Bridge/FastSail.lean`), M2.3 composed with M2.4, standard axioms only |
 | M3a | the generic RTL theorem and its composition lemma; the toy fixture core | |
 | M3b | instance A: PicoRV32 through S, R1-L0 to R1-L5 | |
 | M3c | instance B: `CommitSpec`, its certificate, PicoRV32 through RVFI, a second core | |
@@ -300,9 +354,10 @@ $X prog.elf log:commits:prog.log                   # the commit log (formats/com
 
 ## Trust base of this route
 
-- Proved in the kernel: everything from `Fast` up to Sail's Lean model. Today (M2.4): `Arch` equals
-  Sail's model on ClassI steps (`arch_eq_sail_on_classI`); the Lean kernel checks it, with
-  `propext`, `Classical.choice` and `Quot.sound` only (`LIFTRVSail/Bridge/Audit.lean`).
+- Proved in the kernel, with `propext`, `Classical.choice` and `Quot.sound` only: `Fast` equals
+  `Arch` at every step (M2.3); `Arch` equals Sail's model on ClassI steps (M2.4); so `Fast` equals
+  Sail's model on ClassI runs (M2, `fast_eq_sail_on_classI`). Not everything from `Fast` to Sail is
+  proved yet: see "What is proved, and what is not" above.
 - `sailRunN`, the fuel copy of Sail's `loop`, is a textual copy of the `while` body
   (`Bridge/Loop.lean`): the kernel cannot unfold the `while`, so that copy is tested, not proved:
   `tests/sail_loop_test.sh` runs `lift_oracle loop:fuel` and `loop:sail` on the 63 riscv-tests

@@ -7,6 +7,7 @@ fails the build on any axiom beyond `propext`, `Classical.choice` and `Quot.soun
 (`Projection/AxiomGate`): no proof gap and no native evaluation.
 -/
 import LIFTRVSail.Bridge.Run
+import LIFTRVSail.Bridge.FastSail
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the relation and its register writes
@@ -45,3 +46,6 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Bridge.arch_try_step
 #audit_axioms LIFTRVSail.Bridge.loopBody_eq
 #audit_axioms LIFTRVSail.Bridge.arch_eq_sail_on_classI
+-- milestone M2: Fast equals Sail's model on ClassI (M2.3 composed with M2.4)
+#audit_axioms LIFTRVSail.Bridge.archRunN_agree
+#audit_axioms LIFTRVSail.Bridge.fast_eq_sail_on_classI

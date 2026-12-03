@@ -45,7 +45,7 @@ ISA spec. The two are compared on speed, proof effort and fidelity.
 | M0 | feasibility probes (Sail on Lean 4.36, proof cost, interpreter speed) | done; all go (`Design consequences` below) |
 | scaffolding | the folders, prefixes, axiom gates, build and test plumbing | done |
 | M1 | Sail's RV32IMC model as executable Lean, with a test oracle | done (`RISCV/Sail_Refined_Simulator/Sail`) |
-| M2 | RV32I proved: `Arch`, `Fast`, the decoder, every RV32I instruction | M2.1 done: `Arch` runs, in lockstep with Sail. M2.2 done: `Fast` (`lift_run`) runs, in lockstep with `Arch`, 40 to 55 MIPS. M2.3 done: `Fast` refines `Arch`, kernel-only. M2.4 done: `Arch` = Sail on the base integer class, and the decoder on every 32-bit word (`Sail_Refined_Simulator/LIFTRVSail/Bridge`). Next: their composition, `fast_eq_sail_on ClassI` |
+| M2 | RV32I proved: `Arch`, `Fast`, the decoder, every RV32I instruction | M2.1 done: `Arch` runs, in lockstep with Sail. M2.2 done: `Fast` (`lift_run`) runs, in lockstep with `Arch`, 40 to 55 MIPS. M2.3 done: `Fast` refines `Arch`, kernel-only. M2.4 done: `Arch` = Sail on the base integer class, and the decoder on every 32-bit word (`Sail_Refined_Simulator/LIFTRVSail/Bridge`). **Done:** their composition, `fast_eq_sail_on_classI` (`Bridge/FastSail.lean`): `n` steps of `Fast` and `n` iterations of Sail's loop end in related states when `Arch`'s run is ClassI |
 | M3a | the RTL link, generic: one theorem for every design that passes its refinement check | after M2 |
 | M3b | instance A: PicoRV32 at the bus level, through the ISA spec S | after M3a |
 | M3c | instance B: any core with an RVFI commit port, at the commit level | after M3a |
@@ -53,6 +53,10 @@ ISA spec. The two are compared on speed, proof effort and fidelity.
 | M5 | speed: decode cache and basic blocks, each proved | after M4 |
 | route 2 A-M0..A-M9 | the ILA route on PicoRV32 | expression language only |
 | transactions | specs for designs other than CPUs | spec shape only |
+
+What exactly is proved today, under which assumptions, and what is only tested or trusted:
+`RISCV/Sail_Refined_Simulator/README.md`, section "What is proved, and what is not". Each commit that
+changes a theorem updates that section.
 
 ## Layout: one folder per ISA, a generator, and the shared parts
 
