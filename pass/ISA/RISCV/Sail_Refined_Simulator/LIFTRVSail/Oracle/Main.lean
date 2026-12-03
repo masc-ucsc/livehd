@@ -1,7 +1,7 @@
 /-
 # lift_oracle: run a RISC-V program on Sail's own Lean model (the reference of route 1)
 
-    lift_oracle <elf> [max:N] [fill:KiB] [loop:sail]
+    lift_oracle <elf> [max:N] [fill:KiB] [loop:sail|loop:fuel]
     lift_oracle selftest
 
 The model is Sail RISC-V's RV32IMC configuration compiled as Lean (`LeanRV32IMC`, from
@@ -12,8 +12,9 @@ The start mirrors the C emulator's `init_sail`: the configuration registers (`sa
 `set_pc_reset_address <entry>`, `enable_htif <tohost>` (the ELF symbol `tohost`), `init_model`,
 `init_boot_requirements`. The step loop mirrors its loop: `try_step <n> true`, counting retired
 steps, and `tick_clock` every `plat_insns_per_tick` retired instructions. `loop:sail` runs Sail's
-own `loop` instead. It stops when HTIF signals done, on a model error, or after `max` steps
-(default 10^7).
+own `loop` instead; `loop:fuel` runs `sailRunN max`, the bridge's copy of that loop with fuel
+(`LIFTRVSail/Bridge/Loop.lean`), which `tests/sail_loop_test.sh` compares with `loop:sail`. It
+stops when HTIF signals done, on a model error, or after `max` steps (default 10^7).
 
 Sail's memory reads fail on a byte never written, so the first `fill` KiB of RAM (default 64) at
 0x80000000 start as zero, then the ELF's segments are written.
@@ -29,6 +30,7 @@ import LeanRV32IMC
 import HDLProof.Run.Image
 import LIFTRVSail.Oracle.Regs
 import LIFTRVSail.Oracle.Asm
+import LIFTRVSail.Bridge.Loop
 
 open PreSail Sail LeanRV32IMC.Functions
 
@@ -67,8 +69,8 @@ structure Result where
   secs     : Float
 
 /-- Run `img` (HTIF at `tohost`, when given) for at most `maxSteps` steps. -/
-def run (img : HDLProof.Run.Image) (tohost : Option Nat) (maxSteps fillKiB : Nat) (sailLoop : Bool) :
-    IO Result := do
+def run (img : HDLProof.Run.Image) (tohost : Option Nat) (maxSteps fillKiB : Nat) (sailLoop : Bool)
+    (fuelLoop : Bool := false) : IO Result := do
   let s0 : St := { regs := initRegs, choiceState := (), mem := initMem img fillKiB,
                    tags := (), cycleCount := 0, sailOutput := #[] }
   let init : SailM Unit := do
@@ -86,6 +88,10 @@ def run (img : HDLProof.Run.Image) (tohost : Option Nat) (maxSteps fillKiB : Nat
   let mut err : Option String := none
   if sailLoop then
     let (r, s) := runM (loop ()) st
+    st := s
+    if let .error e := r then err := some e
+  else if fuelLoop then
+    let (r, s) := runM (LIFTRVSail.Bridge.sailRunN maxSteps (0, 0)) st
     st := s
     if let .error e := r then err := some e
   else
@@ -135,7 +141,7 @@ def selftest : IO UInt32 := do
   for b in bad do IO.println s!"FAIL lift_oracle_selftest: {b}"
   return 1
 
-def usage : String := "usage: lift_oracle <elf> [max:N] [fill:KiB] [loop:sail] | lift_oracle selftest"
+def usage : String := "usage: lift_oracle <elf> [max:N] [fill:KiB] [loop:sail|loop:fuel] | lift_oracle selftest"
 
 def main (args : List String) : IO UInt32 := do
   match args with
@@ -144,6 +150,7 @@ def main (args : List String) : IO UInt32 := do
     let mut maxSteps := 10000000
     let mut fillKiB := 64
     let mut sailLoop := false
+    let mut fuelLoop := false
     for o in opts do
       match o.splitOn ":" with
       | ["max", n] => match n.toNat? with
@@ -153,12 +160,13 @@ def main (args : List String) : IO UInt32 := do
         | some v => fillKiB := v
         | none => IO.eprintln usage; return 2
       | ["loop", "sail"] => sailLoop := true
+      | ["loop", "fuel"] => fuelLoop := true
       | _ => IO.eprintln s!"unknown option {o}\n{usage}"; return 2
     let b ← IO.FS.readBinFile path
     let img ← match HDLProof.Run.parseElf b with
       | .ok i => pure i
       | .error e => IO.eprintln s!"{path}: {e}"; return 2
-    let r ← run img (HDLProof.Run.elfSymbol? b "tohost") maxSteps fillKiB sailLoop
+    let r ← run img (HDLProof.Run.elfSymbol? b "tohost") maxSteps fillKiB sailLoop fuelLoop
     let rate := if r.secs > 0 then r.minstret.toFloat / r.secs else 0
     IO.println s!"{(path.splitOn "/").getLast!} {r.verdict} steps={r.steps} minstret={r.minstret} time_s={r.secs} instr_per_s={rate.round}"
     return (if r.verdict == "PASS" then 0 else 1)

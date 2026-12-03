@@ -28,7 +28,7 @@ bash pass/ISA/RISCV/Sail_Refined_Simulator/Sail/intake/fetch_runtime.sh   # once
 cd formal/lean
 lake build LIFTRVSail.SailAudit lift_oracle    # about 160 s, under 2.1 GB per process
 .lake/build/bin/lift_oracle selftest
-.lake/build/bin/lift_oracle <rv32 elf> [max:N] [fill:KiB] [loop:sail]
+.lake/build/bin/lift_oracle <rv32 elf> [max:N] [fill:KiB] [loop:sail|loop:fuel]
 ```
 
 `.build-proj.sh` does not build the model; only lake does. The tiers:

@@ -15,7 +15,8 @@
 #          Fast against its model Arch step by step, with no Sail (lift_fast_lockstep:
 #          fast_lockstep_test.sh: lift_run and fast_lockstep built natively, the harness's control,
 #          the self-tests, 100 random programs, and a mutant with SLT and SLTU swapped that must be
-#          caught), the Lean-only checks
+#          caught), the bridge's generated register lemmas and its text (lift_bridge_gen: bridge_test.sh
+#          --text-only), the Lean-only checks
 #          (image_check: program images; engine_examples: every engine
 #          on lgraph-sim's in-Lean examples, each example's run covered, and the ir route's refusal
 #          of the malformed ones; engine_example: formats/engine.md's worked example on every route
@@ -41,7 +42,8 @@
 #          real scanner's multi-domain certificates in Lean (scanner_dcert_test.sh), and the
 #          LIFT's Sail reference (lift_sail_oracle: lean-sail fetched, the Sail model, its axiom gate
 #          lines and lift_oracle built by lake, the oracle's self-test; lift_sail_riscv_tests: the
-#          oracle on riscv-tests against tests/oracle_riscv_tests.tsv; lift_sail_regen: the model
+#          oracle on riscv-tests against tests/oracle_riscv_tests.tsv; lift_sail_loop: the bridge's
+#          sailRunN against Sail's compiled loop on the same programs; lift_sail_regen: the model
 #          regenerated from Sail RISC-V byte for byte), LIFT's Arch model against the Sail model step
 #          by step (lift_lockstep: lift_lockstep built by lake, the harness's control, the self-tests,
 #          100 random programs and the decoder sweep; lift_lockstep_riscv_tests: riscv-tests, each the
@@ -49,7 +51,8 @@
 #          (lift_fast_riscv_tests: lift_run gives the table's verdict, steps and minstret, and Fast
 #          and Arch are the same at every step; lift_fast_diff: lift_run's commit log against Spike's
 #          and sail_riscv_sim's on rv32ui, rv32um and rv32mi, each difference in an explained
-#          class), the
+#          class), LIFT's bridge, Arch equal to the Sail model on ClassI (lift_bridge: lake builds
+#          LIFTRVSail.Bridge.Audit, every gate line with only the standard axioms), the
 #          exporter's oracles (pass/lean/Exporter/Frontend/scripts/*_oracle.sh: small designs
 #          exported by lhd, every Lean route on their certificates against iverilog on the source,
 #          and the value gates on the real scanner's certificates), all 21 in one test (about 30
@@ -177,6 +180,8 @@ run_test lift_sail_intake '^PASS check_intake: ' bash "$SR/Sail/intake/check_int
 LIFT_NATROOT="$OUT/natroot_lift"
 run_test lift_fast_lockstep '^PASS fast_lockstep: ' env NATROOT="$LIFT_NATROOT" \
   bash "$SR/tests/fast_lockstep_test.sh" "$OUT/out_lift_fast"
+# LIFT route 1's bridge (Arch = Sail on ClassI): its generated register lemmas and its text
+run_test lift_bridge_gen '^PASS bridge_test: ' bash "$SR/tests/bridge_test.sh" "$OUT/lift_bridge_gen" --text-only
 for c in native_symbolic fp_symbolic mem_addr_check getmask_fast_check wide_fast_check legacy_fast_check \
          residual_opt_check residual_inc_check stim_tab_check ckpt_check image_check; do
   run_test "$c" '^PASS' lean_check "$c"
@@ -292,8 +297,11 @@ if [[ "$TIER" == full ]]; then
   run_test lift_sail_oracle '^PASS lift_oracle_selftest' bash "$SR/tests/sail_oracle_test.sh"
   if [[ -n "${RISCV_TESTS:-}" && -d "${RISCV_TESTS:-}" ]]; then
     run_test lift_sail_riscv_tests '^PASS oracle_riscv_tests: ' bash "$SR/tests/oracle_riscv_tests.sh" "$OUT/out_lift_rvt"
+    # the bridge's sailRunN (Sail's loop with fuel) against the compiled loop, on the same programs
+    run_test lift_sail_loop '^PASS sail_loop_test: ' bash "$SR/tests/sail_loop_test.sh" "$OUT/out_lift_loop"
   else
     record lift_sail_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
+    record lift_sail_loop SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
   fi
   # LIFT route 1's Arch model against the Sail model, step by step: the harness's control, the
   # self-tests, random programs and the decoder sweep; then riscv-tests
@@ -319,6 +327,9 @@ if [[ "$TIER" == full ]]; then
     record lift_fast_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
     record lift_fast_diff SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
   fi
+  # LIFT route 1's bridge: Arch equal to the Sail model on ClassI, kernel-only, under its axiom gate
+  run_test lift_bridge '^PASS bridge_test: .*gate lines with only propext' bash "$SR/tests/bridge_test.sh" \
+    "$OUT/out_lift_bridge"
   if [[ -n "${SAIL_ROOT:-}" && -n "${SAIL_RISCV:-}" ]]; then
     run_test lift_sail_regen '^PASS check_intake: .*byte for byte' env STRICT=1 \
       bash "$SR/Sail/intake/check_intake.sh" "$OUT/out_lift_regen"

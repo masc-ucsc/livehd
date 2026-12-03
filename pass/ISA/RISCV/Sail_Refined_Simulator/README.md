@@ -8,7 +8,7 @@ the way.
 | layer | what | form | state |
 |---|---|---|---|
 | Sail | Sail RISC-V's RV32IMC model, translated to Lean by Sail | executable Lean; hash-map state in a monad; about 58k instructions/s | done (M1, `Sail/`) |
-| `Arch` | the same ISA as a plain model, written for proofs | total functions over `BitVec`, one per Sail function; one `match` decoder | runs, the same as Sail at every step (M2.1, `LIFTRVSail/Arch`); proved equal in M2.4 |
+| `Arch` | the same ISA as a plain model, written for proofs | total functions over `BitVec`, one per Sail function; one `match` decoder | runs, the same as Sail at every step (M2.1, `LIFTRVSail/Arch`); proved equal to Sail on ClassI, the base integer class (M2.4, `LIFTRVSail/Bridge`) |
 | `Fast` | the simulator | machine words; registers in an `Array UInt32`; memory in `ByteArray` pages; the state passed as arguments of a tail-recursive loop; a fast path for the base-integer and M instructions that do not trap, `Arch`'s own step for the rest | runs, the same as `Arch` at every step (M2.2, `LIFTRVSail/Fast`, `lift_run`); proved equal in M2.3 |
 
 Why not run Sail's model directly: its state is hash maps, its decoder tries 68 patterns in a row,
@@ -49,8 +49,8 @@ import the Sail model).
       `MulDiv`), and the end of the step (`minstret`, the clock tick) is `Arch`'s (`Proof/Fin.lean`).
   - Bit-level facts are proved with `simp`, `omega` and `decide` on small domains (one bit position
     at a time), with no `bv_decide` and no native evaluation.
-- **`Arch` equals Sail**, through `toSail` (Arch's state written into Sail's maps; every RAM byte
-  present):
+- **`Arch` equals Sail**, through a relation `Rel` between `Arch`'s machine and Sail's state (every
+  RAM byte present; see "The bridge" below for what M2.4 proved). The plan's functional form was:
   ```lean
   theorem decode32_sail : encdec_backwards w (toSail a ρ ξ) = .ok (Instr.toSail (Arch.decode32 (en a) w)) _
   theorem exec_<INSN> (hwf) : execute (<INSN> …) (toSail a ρ ξ) = .ok RETIRE_SUCCESS (toSail (Arch.exec… a) ρ ξ)
@@ -67,6 +67,89 @@ import the Sail model).
     and `lift_run stats` reports the share of executed instructions that are in proved classes.
 - **Time:** interrupts are taken only between instructions. The counters and the interrupt lines are
   inputs from a schedule, and `fast_eq_sail_sched` holds for every schedule.
+
+## The bridge (M2.4): `Arch` equals Sail on ClassI
+
+`LIFTRVSail/Bridge`, built by lake (`lake build LIFTRVSail.Bridge.Audit`), kernel-only: no `sorry`,
+no native evaluation, no `bv_decide`. The gate lines (`Audit.lean`) name only `propext`,
+`Classical.choice` and `Quot.sound`.
+
+**ClassI** is the base integer class: LUI, AUIPC, JAL, JALR, the six branches, LB/LH/LW/LBU/LHU,
+SB/SH/SW, the immediate and register operations with the shifts, and FENCE.
+
+**The relation** `Rel a s` (`Rel.lean`) between `Arch`'s machine `a` and Sail's state `s`:
+- x1..x31 are in Sail's map with `a`'s values (`xget`, the generated `Gen/Xregs.lean`);
+- every other register `Arch` models (`expect`) is in Sail's map with `a`'s value: the pc,
+  `nextPC`, the privilege, the CSRs `Arch` models, `minstret_increment`, the HTIF state; and the
+  registers `Arch` takes as constants (`medeleg`, `mideleg`, the counter enables, the envcfgs,
+  `mseccfg`, `satp`, the Smcntrpmf configs, `elp`, the machine information CSRs, `hart_state`,
+  the platform's memory map) hold the constant;
+- every RAM byte, [0x80000000, 0x100000000), is in Sail's memory map with `a`'s byte;
+- `Arch`'s invariants (`Inv`): the privilege is not Supervisor, `mstatus.MPP` is 0b00 or 0b11,
+  `mstatus.MPRV` is 0, `mtvec`'s mode is 0 or 1, the pc is even.
+
+Every other Sail register, and every byte outside RAM, is a frame: `Frame s s'` says a step left
+it unchanged, and every theorem below keeps it.
+
+**The theorems:**
+
+| theorem | statement | module |
+|---|---|---|
+| `Rel.rX_bits`, `wX_bits_eq`, `Rel.wX` | Sail's `rX_bits` is `Arch`'s; `wX_bits` writes `setX`, and `Rel` holds with `Arch.wX_bits` | `Rel`, `Instr`, `Gen/Xregs` |
+| `Rel.readReg`, `Rel.setNextPC`, `Rel.tickPC`, `Rel.setMinstret`, ... | register reads under `Rel`; each register write of a step keeps `Rel` | `Rel` |
+| `readBytes_eq`, `writeBytes_eq`, `sailWrite_get`, `arch_writeBytes` | lean-sail's byte reads and writes are `Arch`'s | `Mem` |
+| `Rel.within_phys_mem`, `Rel.within_clint`, `Rel.within_htif_*`, `Rel.within_mmio_*` | Sail's memory-map tests (on `Int`) are `Arch`'s (on `Nat`) | `Mem` |
+| `Rel.mem_read`, `Rel.mem_write_value`, `Rel.vmem_read`, `Rel.vmem_write` | an aligned access of 1, 2 or 4 bytes to RAM, outside the CLINT and HTIF, reads and writes `Arch`'s bytes (the misaligned-split loop runs once) | `Mem` |
+| `to_bits_truncate_eq` | Sail's `to_bits_truncate` is `BitVec.ofInt` | `Norm` |
+| `ext_decode_eq` | for every word `w` with `w[1:0] = 0b11`: `ext_decode w s = .ok (Instr.toSail (Arch.ext_decode a w)) s` | `Decode*` |
+| `exec_classI` | for a ClassI instruction `i` with its side condition (`ExecSide`: a jump target is even; a load or store is `MemOK`): `execute (Instr.toSail i) s = .ok (resToSail (Arch.execute a i).1) s'` with `Rel (Arch.execute a i).2 s'` and `Frame s s'` | `Exec*` |
+| `try_step_eq`, `arch_try_step` | on a ClassI step (`StepI`: no pending interrupt, a 32-bit fetch from RAM outside the devices, a ClassI instruction, `MemSide`, no trap), Sail's `try_step` and `Arch.try_step` keep `Rel` (interrupt check, fetch, decoder, execute, `tick_pc`, `minstret`) | `Step`, `StepBase` |
+| `Rel.tick_clock`, `loopBody_eq` | the driver's `tick_clock` every two steps; one iteration of Sail's loop | `StepBase`, `Run` |
+| `arch_eq_sail_on_classI` | if each of `Arch`'s first `n` driver steps from `(a, i)` is ClassI (`ClassIRun`), `Rel a s` and HTIF has not ended: `archRunN n (a, i) = some (a', i')`, `sailRunN n (i, k) s = .ok (i', k) s'`, `Rel a' s'`, `Frame s s'` | `Run` |
+
+The decoder lemma covers all 2^30 words with low bits 0b11 (not only ClassI): it splits on the 32
+opcodes and then on the fields each opcode's patterns compare, and evaluates both decoders on each
+case.
+
+**Not proved yet** (M4): M (MUL, DIV, REM), Zicsr, ECALL, EBREAK, MRET, WFI, FENCE.I, FENCE.TSO and
+the reserved fences in `execute`; traps and interrupts in the step; compressed instructions;
+accesses to the CLINT, HTIF and ROM; fetches outside RAM. The relation covers them (it is the
+whole state), so each is new lemmas, not a new relation.
+
+**Composition with `Fast ⊑ Arch`** (M2.3): `Fast.runN_view` rewrites `Fast.view (Fast.runN ...)`
+into `Arch`'s run; `arch_eq_sail_on_classI` takes `Arch`'s run (`archRunN`, the iterate of
+`Arch.driverStep`) to Sail's. With `Arch.runN` equal to `archRunN` (one `rfl` or one lemma, if
+M2.3 defines it otherwise), `fast_eq_sail_on ClassI` is `rw [Fast.runN_view hInv]` followed by
+`arch_eq_sail_on_classI n (Fast.view m) ...`.
+
+**Cost** (lines; lake build time of each module on a loaded machine, load average 35 to 40, with
+about 2 s of import each; the whole bridge builds in 85 s wall, 186 s of CPU):
+
+| module | lines | build (s) | what |
+|---|---|---|---|
+| `State` | 68 | 2.5 | Sail's state, `readReg`/`writeReg` |
+| `Gen/Xregs` | 539 | 7.8 | generated: x1..x31, `rX`/`wX` by 32-way split |
+| `Rel` | 329 | 6.7 | `Inv`, `expect`, `Rel`, `Frame`, register writes |
+| `Instr` | 134 | 3.0 | `Instr.toSail`, results, `ExecRel` |
+| `Norm` | 147 | 4.7 | `currentlyEnabled` under `Rel`, `sail_simp`, `to_bits_truncate_eq` |
+| `Mem` | 314 | 5.6 | bytes, memory map, `mem_read`/`mem_write_value`/`vmem_read`/`vmem_write` |
+| `ExecAlu` | 59 | 4.2 | LUI, AUIPC, ITYPE, shifts, RTYPE |
+| `ExecCtl` | 141 | 3.0 | `jump_to`, JAL, JALR, branches, FENCE |
+| `ExecMem` | 90 | 3.5 | loads and stores |
+| `Exec` | 101 | 15 | `exec_classI`, `nextPC` stays even |
+| `DecodeBase` | 159 | 7.1 | the decoder's helpers and `dec_leaf` |
+| `DecodeA` | 143 | 14 | 28 opcodes |
+| `DecodeB` | 52 | 19 | OP-IMM, OP |
+| `DecodeC` | 64 | 32 | MISC-MEM, SYSTEM |
+| `Decode` | 70 | 3.1 | `ext_decode_eq` |
+| `StepBase` | 199 | 4.2 | counters, interrupts, fetch, `tick_clock` |
+| `Step` | 213 | 5.9 | `StepI`, `try_step_eq` |
+| `Loop` | 64 | 3.1 | `loopBody`, `sailRunN` |
+| `Run` | 129 | 3.5 | `archRunN`, `ClassIRun`, `arch_eq_sail_on_classI` |
+| `Audit` | 47 | 2.9 | the gate (31 lines) |
+
+A control: `Arch` with SLT and SLTU swapped (a scratch copy) fails `exec_RTYPE` on both, so the
+audit does not build.
 
 ## The link to the RTL (milestone M3)
 
@@ -125,7 +208,7 @@ step makes (interrupts, the HTIF window, the clock tick).
 |---|---|---|
 | M0 | probes: Sail on Lean 4.36, proof cost, interpreter speed | done |
 | M1 | the Sail intake and the oracle | done |
-| M2 | RV32I proved: `Arch`, `Fast`, `decode32_sail`, `fast_eq_sail_on ClassI`; riscv-tests against Spike and Sail; ≥ 5 MIPS | M2.1 done: `Arch` runs, in lockstep with Sail (`lift_lockstep`). M2.2 done: `Fast` and `lift_run` run what `Arch` runs, in lockstep with it; riscv-tests' commit logs equal Spike's and Sail's up to explained differences; 40 to 55 MIPS on M0's workloads. M2.3 done: `Fast` refines `Arch`, every step, kernel-only (`Fast.step_view`, `Fast.runN_view`). Next M2.4: `Arch` equals Sail |
+| M2 | RV32I proved: `Arch`, `Fast`, `decode32_sail`, `fast_eq_sail_on ClassI`; riscv-tests against Spike and Sail; ≥ 5 MIPS | M2.1 done: `Arch` runs, in lockstep with Sail (`lift_lockstep`). M2.2 done: `Fast` and `lift_run` run what `Arch` runs, in lockstep with it; riscv-tests' commit logs equal Spike's and Sail's up to explained differences; 40 to 55 MIPS on M0's workloads. M2.3 done: `Fast` refines `Arch`, every step, kernel-only (`Fast.step_view`, `Fast.runN_view`). M2.4 done: `Arch` = Sail on ClassI (`LIFTRVSail/Bridge`, `arch_eq_sail_on_classI`). Next: the composition `fast_eq_sail_on ClassI` |
 | M3a | the generic RTL theorem and its composition lemma; the toy fixture core | |
 | M3b | instance A: PicoRV32 through S, R1-L0 to R1-L5 | |
 | M3c | instance B: `CommitSpec`, its certificate, PicoRV32 through RVFI, a second core | |
@@ -146,8 +229,9 @@ step makes (interrupts, the HTIF window, the clock tick).
 | `sim/lift_run.lean` | `lift_run`, the simulator's driver | `.build-proj.sh` (its imports); natives by `build-opt.sh` |
 | `formats/commit_log.md` | the commit log of `lift_run` (Spike's `--log-commits` syntax), and how it is compared with Spike's and Sail's | — |
 | `LIFTRVSail/SailAudit.lean` | the axiom gate lines of the Sail model's entry points (decoder, `execute`, `try_step`, `loop`) | lake |
+| `LIFTRVSail/Bridge/` | the bridge (M2.4): `Arch` equal to Sail's model on ClassI, kernel-only (see "The bridge" below); `gen_bridge.py` writes `Gen/Xregs.lean`, the 32-way register lemmas, from one template; `Audit.lean` is its axiom gate | lake |
 | `LIFTRVSail/Oracle/` | `lift_oracle`: the Sail model as a test oracle on an ELF, and its self-test (`Asm.lean`: RV32I, M and Zicsr encoders for programs assembled at test time; `Regs.lean`: generated by `Sail/intake/gen_regs.py`). `lift_lockstep` (`Lockstep.lean`): `Arch` and the Sail model side by side, compared after every step (pc, x1..x31, the privilege, every CSR `Arch` models, HTIF, the bytes each store wrote, and the Sail registers `Arch` takes as constants); its programs (`Programs.lean`: directed self-tests and random programs from a seed) | lake |
-| `tests/` | `sail_oracle_test.sh` (full tier: build, gate, self-test); `oracle_riscv_tests.sh` with `oracle_riscv_tests.tsv` (full tier, `RISCV_TESTS`: 63 riscv-tests, expected verdict, steps, minstret); `lockstep_test.sh` (full tier: the lockstep's control, self-tests, 100 random programs, decoder sweep); `lockstep_riscv_tests.sh` (full tier, `RISCV_TESTS`: the lockstep on the same 63 riscv-tests); `fast_lockstep.lean` (`Fast` against `Arch`: self-tests, control, random programs, an ELF) with `fast_lockstep_test.sh` (quick tier: natives built, control, self-tests, 100 random programs, an SLT/SLTU mutant of `Fast` that must be caught); `fast_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run` and the lockstep on the 63 riscv-tests); `fast_diff_test.sh` with `commit_diff.py` (full tier, `RISCV_TESTS`, `SPIKE`, `SAIL_SIM`: commit logs against Spike's and sail_riscv_sim's) | — |
+| `tests/` | `sail_oracle_test.sh` (full tier: build, gate, self-test); `oracle_riscv_tests.sh` with `oracle_riscv_tests.tsv` (full tier, `RISCV_TESTS`: 63 riscv-tests, expected verdict, steps, minstret); `lockstep_test.sh` (full tier: the lockstep's control, self-tests, 100 random programs, decoder sweep); `lockstep_riscv_tests.sh` (full tier, `RISCV_TESTS`: the lockstep on the same 63 riscv-tests); `fast_lockstep.lean` (`Fast` against `Arch`: self-tests, control, random programs, an ELF) with `fast_lockstep_test.sh` (quick tier: natives built, control, self-tests, 100 random programs, an SLT/SLTU mutant of `Fast` that must be caught); `fast_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run` and the lockstep on the 63 riscv-tests); `fast_diff_test.sh` with `commit_diff.py` (full tier, `RISCV_TESTS`, `SPIKE`, `SAIL_SIM`: commit logs against Spike's and sail_riscv_sim's); `sail_loop_test.sh` (full tier, `RISCV_TESTS`: `sailRunN` against the compiled `loop`); `bridge_test.sh` (quick tier `--text-only`: `Gen/` is what `gen_bridge.py` makes, and no proof gap in the text; full tier: lake builds `LIFTRVSail.Bridge.Audit`, every gate line with only the standard axioms) | — |
 
 ## Run the oracle
 
@@ -216,7 +300,13 @@ $X prog.elf log:commits:prog.log                   # the commit log (formats/com
 
 ## Trust base of this route
 
-- Proved in the kernel: everything from `Fast` up to Sail's Lean model.
+- Proved in the kernel: everything from `Fast` up to Sail's Lean model. Today (M2.4): `Arch` equals
+  Sail's model on ClassI steps (`arch_eq_sail_on_classI`); the Lean kernel checks it, with
+  `propext`, `Classical.choice` and `Quot.sound` only (`LIFTRVSail/Bridge/Audit.lean`).
+- `sailRunN`, the fuel copy of Sail's `loop`, is a textual copy of the `while` body
+  (`Bridge/Loop.lean`): the kernel cannot unfold the `while`, so that copy is tested, not proved:
+  `tests/sail_loop_test.sh` runs `lift_oracle loop:fuel` and `loop:sail` on the 63 riscv-tests
+  and compares the verdict and `minstret` (full tier, `lift_sail_loop`).
 - Tested, not proved: Sail's translation of the RISC-V spec into Lean. The oracle's runs against
   Spike and Sail's C emulator test it.
 - For the RTL link: each design's refinement verdict (an F1 axiom), the memory hypothesis, and the
