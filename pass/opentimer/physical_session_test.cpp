@@ -1199,8 +1199,8 @@ TEST_F(PhysicalSession, PrerouteTimingChecksMarginsAndRestoresAcceptedAndRejecte
   EXPECT_EQ(timer.mark(), nested_mark);
   EXPECT_NEAR(timer.wns(), nested_wns, 1e-6);
   timer.rollback(mark);
-  limits.deadline = std::chrono::steady_clock::now();
-  EXPECT_TRUE(livehd::placement::check_preroute_timing(timer, original, original, {}, limits).timed_out);
+  limits.work     = livehd::placement::Work_budget("test", 0);
+  EXPECT_TRUE(livehd::placement::check_preroute_timing(timer, original, original, {}, limits).work_exhausted);
   auto bad             = original;
   bad.nodes.back().pin = "other:A";
   EXPECT_THROW(livehd::placement::check_preroute_timing(timer, original, bad, {}, limits), std::invalid_argument);
@@ -1275,15 +1275,15 @@ TEST_F(PhysicalSession, RepeaterProposalUsesRoutingRcAndOnlyAddsLegallyFixedCell
   state.preroute_design                             = snapshot;
   const auto                    original_components = frame.components;
   pl::detail::Repeater_proposer proposer(config, tech);
-  const auto                    deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  auto                          proposal = proposer.propose(state, {}, "u:X", {100, 10}, deadline);
+  const livehd::placement::Work_budget work("test", 100000000);
+  auto                          proposal = proposer.propose(state, {}, "u:X", {100, 10}, work);
   ASSERT_TRUE(proposal);
   EXPECT_FALSE(proposal->cells.empty());
   EXPECT_EQ(proposal->sinks, (std::vector<std::string>{"v:A"}));
   EXPECT_EQ(proposal->cells.size(), proposal->tree.buffers.size());
   livehd::opentimer::Physical_session session(options);
   const auto                          feedback = session.evaluate(state.graph, state.parasitics);
-  const auto                          timed    = proposer.propose(state, feedback, "u:X", {100, 10}, deadline);
+  const auto                          timed    = proposer.propose(state, feedback, "u:X", {100, 10}, work);
   ASSERT_TRUE(timed);
   EXPECT_FALSE(timed->cells.empty());
   const auto materialized = pl::detail::repeater_snapshot(state, *timed, {0, 0, 1}, tech, {100, 10});
@@ -1379,7 +1379,7 @@ TEST_F(PhysicalSession, RepeaterProposalUsesRoutingRcAndOnlyAddsLegallyFixedCell
       }
     }
   }
-  EXPECT_FALSE(proposer.propose(fixed_endpoint, {}, "u:X", {100, 10}, deadline));
+  EXPECT_FALSE(proposer.propose(fixed_endpoint, {}, "u:X", {100, 10}, work));
   ph::Route_path prior_path;
   prior_path.layer = layer;
   prior_path.steps = {
@@ -1394,7 +1394,7 @@ TEST_F(PhysicalSession, RepeaterProposalUsesRoutingRcAndOnlyAddsLegallyFixedCell
   });
   const auto fixed_cells    = fixed_endpoint.floorplan.components;
   const auto fixed_nets     = fixed_endpoint.floorplan.nets;
-  const auto fixed_proposal = proposer.propose(fixed_endpoint, {}, "u:X", {100, 10}, deadline);
+  const auto fixed_proposal = proposer.propose(fixed_endpoint, {}, "u:X", {100, 10}, work);
   ASSERT_TRUE(fixed_proposal);
   EXPECT_EQ(fixed_endpoint.floorplan.components, fixed_cells);
   EXPECT_EQ(fixed_endpoint.floorplan.nets, fixed_nets);
@@ -1410,12 +1410,12 @@ TEST_F(PhysicalSession, RepeaterProposalUsesRoutingRcAndOnlyAddsLegallyFixedCell
     }
   }
   fixed_endpoint.floorplan.nets.back().connections.push_back({"u", "X"});
-  EXPECT_FALSE(proposer.propose(fixed_endpoint, {}, "u:X", {100, 10}, deadline));
+  EXPECT_FALSE(proposer.propose(fixed_endpoint, {}, "u:X", {100, 10}, work));
   fixed_endpoint.floorplan.nets.back().connections.pop_back();
   fixed_endpoint.floorplan.nets.back().wires.front().type = "ROUTED";
-  EXPECT_FALSE(proposer.propose(fixed_endpoint, {}, "u:X", {100, 10}, deadline));
+  EXPECT_FALSE(proposer.propose(fixed_endpoint, {}, "u:X", {100, 10}, work));
   tight.floorplan.rows.clear();
-  EXPECT_FALSE(proposer.propose(tight, {}, "u:X", {100, 10}, deadline));
+  EXPECT_FALSE(proposer.propose(tight, {}, "u:X", {100, 10}, work));
   // The scheduler must abandon a long net atomically when no legal repeater
   // site exists, leaving its original graph, geometry and timer available to
   // the downstream router.
@@ -1424,8 +1424,8 @@ TEST_F(PhysicalSession, RepeaterProposalUsesRoutingRcAndOnlyAddsLegallyFixedCell
   pl::Preroute_options stage_options;
   stage_options.tech_profile           = "asap7";
   stage_options.capacity.layers        = {layer};
-  stage_options.per_net_budget         = std::chrono::milliseconds(2000);
-  stage_options.timing.deadline        = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  stage_options.per_net_work           = 100000000;
+  stage_options.timing.work            = livehd::placement::Work_budget("test", 100000000);
   stage_options.timing.setup_margin_ps = stage_options.timing.hold_margin_ps = 0;
   pl::Route_technology_rc stage_rc;
   stage_rc.layers[layer]    = {100, 10};
@@ -1453,9 +1453,9 @@ TEST_F(PhysicalSession, RepeaterProposalUsesRoutingRcAndOnlyAddsLegallyFixedCell
   EXPECT_EQ(stage_timer.mark(), stage_mark);
   EXPECT_NEAR(stage_timer.wns(), stage_wns, 1e-6);
 
-  EXPECT_FALSE(proposer.propose(state, {}, "u:X", {100, 10}, std::chrono::steady_clock::now()));
+  EXPECT_FALSE(proposer.propose(state, {}, "u:X", {100, 10}, livehd::placement::Work_budget("test", 0)));
   state.floorplan.components.front().place.status = ph::Status::FIXED;
-  EXPECT_FALSE(proposer.propose(state, {}, "u:X", {100, 10}, deadline));
+  EXPECT_FALSE(proposer.propose(state, {}, "u:X", {100, 10}, work));
 }
 
 TEST_F(PhysicalSession, RepeaterTimingValidatesTopologyAndRestoresCellsAndWires) {
@@ -1471,7 +1471,7 @@ TEST_F(PhysicalSession, RepeaterTimingValidatesTopologyAndRestoresCellsAndWires)
   std::vector<livehd::physical::Rc_net> branches{repeated.rc->nets.at(1), repeated.rc->nets.at(2)};
   pl::Preroute_timing_limits            limits;
   limits.hold_margin_ps = 0;
-  limits.deadline       = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  limits.work           = livehd::placement::Work_budget("test", 100000000);
   timer.resize("u", "sky130_fd_sc_hd__buf_2");
   const auto mark  = timer.mark();
   const auto wns   = timer.wns();
@@ -1503,8 +1503,8 @@ TEST_F(PhysicalSession, RepeaterTimingValidatesTopologyAndRestoresCellsAndWires)
   EXPECT_ANY_THROW(pl::check_preroute_repeater_timing(timer, net, branches, missing, {}, limits));
   EXPECT_EQ(timer.mark(), mark);
   EXPECT_NEAR(timer.wns(), wns, 1e-6);
-  limits.deadline = std::chrono::steady_clock::now();
-  EXPECT_TRUE(pl::check_preroute_repeater_timing(timer, net, branches, cells, {}, limits).timed_out);
+  limits.work     = livehd::placement::Work_budget("test", 0);
+  EXPECT_TRUE(pl::check_preroute_repeater_timing(timer, net, branches, cells, {}, limits).work_exhausted);
   EXPECT_EQ(timer.mark(), mark);
   timer.rollback(0);
 }
@@ -1587,7 +1587,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
   design.build_maps();
   pl::Preroute_options opt;
   opt.tech_profile   = "asap7";  // The synthetic M1/M2/V1 fixture follows its routing layers.
-  opt.per_net_budget = std::chrono::milliseconds(2000);
+  opt.per_net_work   = 100000000;
   opt.capacity       = {
       fp.die,
       1,
@@ -1599,7 +1599,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
   opt.demand.horizontal_capacity = opt.demand.vertical_capacity = 1. / 36;
   opt.demand.model                                              = dp::RudyModel::rsmt;
   opt.demand.macro_blockages = opt.demand.pin_access = true;
-  opt.timing.deadline                                = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  opt.timing.work                                    = livehd::placement::Work_budget("test", 100000000);
   opt.timing.hold_margin_ps                          = 0;
   pl::Route_technology_rc wire;
   wire.layers["M2"]             = {1, .001};
@@ -1907,11 +1907,11 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
   EXPECT_EQ(unselected.placed.floorplan.nets, straight_input.floorplan.nets);
   EXPECT_EQ(timer.mark(), caller_mark);
   auto expired_options            = opt;
-  expired_options.timing.deadline = std::chrono::steady_clock::now();
+  expired_options.timing.work     = livehd::placement::Work_budget("test", 0);
   const auto expired_stage
       = pl::detail::preroute_stage(stage_input, tech, wire, bindings, timer, stage_config, expired_options, stage_feedback);
   ASSERT_EQ(expired_stage.records.size(), 1);
-  EXPECT_EQ(expired_stage.records.front().reason, "stage deadline");
+  EXPECT_EQ(expired_stage.records.front().reason, "stage work budget");
   EXPECT_EQ(expired_stage.placed.floorplan.nets, fp.nets);
   EXPECT_EQ(timer.mark(), caller_mark);
   auto broken_options            = opt;
@@ -1921,11 +1921,11 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
   EXPECT_EQ(timer.mark(), caller_mark);
   timer.rollback(0);
   auto setup_expired            = opt;
-  setup_expired.timing.deadline = std::chrono::steady_clock::now();
+  setup_expired.timing.work     = livehd::placement::Work_budget("test", 0);
   const auto expired_setup      = pl::preroute(tech, fp, *circuit.rc, snapshot, bindings, wire, timer, setup_expired);
   ASSERT_EQ(expired_setup.records.size(), 1);
-  EXPECT_EQ(expired_setup.records.front().reason, "stage deadline");
-  EXPECT_TRUE(expired_setup.timings_ms.contains("setup_deadline"));
+  EXPECT_EQ(expired_setup.records.front().reason, "stage work budget");
+  EXPECT_TRUE(expired_setup.timings_ms.contains("setup_work_budget"));
   EXPECT_EQ(expired_setup.frame.nets, fp.nets);
   EXPECT_EQ(expired_setup.frame.components, fp.components);
   EXPECT_EQ(timer.mark(), 0);
@@ -1970,7 +1970,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
   EXPECT_EQ(resumed.records.front().reason, "not an unwired signal net");
   const auto expired_fixed = pl::preroute(tech, result.frame, result.parasitics, snapshot, bindings, wire, timer, setup_expired);
   ASSERT_EQ(expired_fixed.records.size(), 1);
-  EXPECT_EQ(expired_fixed.records.front().reason, "stage deadline");
+  EXPECT_EQ(expired_fixed.records.front().reason, "stage work budget");
   EXPECT_EQ(expired_fixed.frame.nets, result.frame.nets);
   EXPECT_EQ(expired_fixed.frame.components, result.frame.components);
   EXPECT_EQ(expired_fixed.frame.vias, result.frame.vias);
@@ -2029,7 +2029,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
     mixed_bindings.front().dont_touch      = true;
     auto limited                           = opt;
     limited.capacity.max_preroute_fraction = 0;
-    limited.timing.deadline                = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    limited.timing.work                    = livehd::placement::Work_budget("test", 100000000);
     const auto mixed
         = pl::preroute_tree(tree_tech, tree_frame, *tree_circuit.rc, tree_snapshot, mixed_bindings, wire, tree_timer, limited);
     EXPECT_FALSE(mixed.result);
@@ -2039,7 +2039,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
     EXPECT_TRUE(mixed.timings_ms.contains("capacity"));
     EXPECT_TRUE(mixed.timings_ms.contains("search_and_timing"));
     auto expired_tree_options            = opt;
-    expired_tree_options.timing.deadline = std::chrono::steady_clock::now();
+    expired_tree_options.timing.work     = livehd::placement::Work_budget("test", 0);
     const auto expired_tree              = pl::preroute_tree(tree_tech,
                                                              tree_frame,
                                                              *tree_circuit.rc,
@@ -2049,7 +2049,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
                                                              tree_timer,
                                                              expired_tree_options);
     EXPECT_FALSE(expired_tree.result);
-    EXPECT_TRUE(expired_tree.timings_ms.contains("setup_deadline"));
+    EXPECT_TRUE(expired_tree.timings_ms.contains("setup_work_budget"));
     EXPECT_EQ(tree_timer.mark(), 0);
     ASSERT_EQ(mixed.rejected_records.size(), 2);
     // Atomic preflight rejects the tree without routing an eligible sibling.
@@ -2185,8 +2185,8 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
     auto                                bo     = opt;
     bo.capacity.bounds                         = bf.die;
     bo.timing.setup_margin_ps = bo.timing.hold_margin_ps = 0;
-    bo.per_net_budget                                    = std::chrono::milliseconds(2000);
-    bo.timing.deadline                                   = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    bo.per_net_work                                      = 100000000;
+    bo.timing.work                                       = livehd::placement::Work_budget("test", 100000000);
     auto brc                                             = wire;
     brc.layers["M2"]                                     = {100, 10};
     Insertion_probe capped_probe(bt);
@@ -2211,7 +2211,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
     EXPECT_EQ(bt.mark(), 0);
     auto capacity_limited                           = bo;
     capacity_limited.capacity.max_preroute_fraction = 0;
-    capacity_limited.timing.deadline                = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    capacity_limited.timing.work                    = livehd::placement::Work_budget("test", 100000000);
     const auto capacity_rejected                    = pl::detail::preroute_stage(input,
                                                                                  buffered_tech,
                                                                                  brc,
@@ -2263,7 +2263,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
     pg_tree_input.floorplan.special_nets.push_back(
         {"VDD", {}, {{"FIXED", {{"M2", 18, {}, {ph::Route_point{0, 3000, 0}, ph::Route_point{24000, 3000, 0}}}}}}, "POWER"});
     auto pg_tree_options            = bo;
-    pg_tree_options.timing.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    pg_tree_options.timing.work     = livehd::placement::Work_budget("test", 100000000);
     const auto pg_tree              = pl::detail::preroute_stage(pg_tree_input,
                                                                  buffered_tech,
                                                                  brc,
@@ -2300,7 +2300,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
     frozen_config.runtime_policy                  = std::make_shared<pl::Mutation_policy>();
     frozen_config.runtime_policy->no_buffer_edits = true;
     Insertion_probe frozen_probe(bt);
-    bo.timing.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    bo.timing.work     = livehd::placement::Work_budget("test", 100000000);
     const auto frozen  = pl::detail::preroute_stage(input,
                                                    buffered_tech,
                                                    brc,
@@ -2326,7 +2326,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
     Insertion_probe broken(bt);
     ASSERT_GE(probe.additions, accepted_tree.repeater_cells);
     broken.fail_at     = probe.additions - accepted_tree.repeater_cells + 1;
-    bo.timing.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    bo.timing.work     = livehd::placement::Work_budget("test", 100000000);
     EXPECT_THROW(pl::detail::preroute_stage(input,
                                             buffered_tech,
                                             brc,
@@ -2347,7 +2347,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
     for (const auto* use : {"CLOCK", "POWER"}) {
       auto non_signal                       = input;
       non_signal.floorplan.nets.front().use = use;
-      bo.timing.deadline                    = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      bo.timing.work                        = livehd::placement::Work_budget("test", 100000000);
       const auto excluded_tree              = pl::detail::preroute_stage(non_signal,
                                                                          buffered_tech,
                                                                          brc,
@@ -2461,7 +2461,7 @@ TEST_F(PhysicalSession, IntegratedPreroutePublishesOnlyAcceptedGeometryAndRestor
   wire.layers["M3"]             = wire.layers.at("M2");
   wire.cut_resistance_ohm["V2"] = 1;
   opt.patterns                  = 100000;
-  opt.timing.deadline           = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  opt.timing.work               = livehd::placement::Work_budget("test", 100000000);
   const auto wide_rejected      = pl::preroute(tech, fp, *circuit.rc, snapshot, bindings, wire, timer, opt);
   ASSERT_EQ(wide_rejected.records.size(), 1);
   EXPECT_EQ(wide_rejected.records[0].reason, "pre-route capacity fraction");

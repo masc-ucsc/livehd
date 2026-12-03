@@ -78,7 +78,7 @@ TEST(FoldBody, FoldsTheBodyAndIsCountedUnderItsSite) {
   EXPECT_EQ(livehd::fold_count("other.site"), 0u);
   livehd::lec::Lec_options lec;
   lec.cones   = "false";
-  lec.timeout = 10;
+  lec.work_budget = 10;
   EXPECT_EQ(livehd::lec::prove_equal(ref.get(), g.get(), lec).verdict, livehd::lec::Verdict::Proven);
 }
 

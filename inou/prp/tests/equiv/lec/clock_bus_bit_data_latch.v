@@ -1,6 +1,6 @@
 /*
 :lec_top: cbd
-:lec_set: formal.phase_sched=false formal.timeout=60
+:lec_set: formal.phase_sched=false formal.work_budget=85
 A DATA latch whose enable is one bit of a multi-bit input. Its enable is not a
 clock (it keeps its own enable through normalization and takes its slot from
 the state its enable reads), so the bus bit is irrelevant -- yet the clock

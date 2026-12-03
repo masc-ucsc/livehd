@@ -19,6 +19,7 @@
 #include "repair.hpp"
 #include "steiner_repair.hpp"
 #include "technology_rc.hpp"
+#include "work_budget.hpp"
 
 namespace livehd::placement::detail {
 using Node         = hhds::Node_class;
@@ -88,6 +89,6 @@ public:
   // Shared long-net characterization; defer until after the short-net batch.
   void                          prepare();
   std::optional<Repeater_graph> propose(const Result&, const Timing_feedback&, const std::string& driver, Layer_rc routing_rc,
-                                        std::chrono::steady_clock::time_point deadline);
+                                        const livehd::placement::Work_budget& work);
 };
 }  // namespace livehd::placement::detail

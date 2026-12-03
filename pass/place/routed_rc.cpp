@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <map>
 #include <numeric>
 #include <set>
 #include <stdexcept>
@@ -59,10 +61,78 @@ std::vector<ph::Rect> endpoint_rects(const ph::Technology& tech, const ph::Floor
   }
   return out;
 }
+// The covered length of [lo, hi] by the spans of other nets on one line.
+int64_t covered(const Route_tracks::Line& line, int64_t lo, int64_t hi, uint32_t own) {
+  auto    it    = std::lower_bound(line.spans.begin(), line.spans.end(), lo - line.longest, [](const auto& s, int64_t v) {
+    return std::get<0>(s) < v;
+  });
+  int64_t total = 0, at = lo;
+  for (; it != line.spans.end() && std::get<0>(*it) < hi; ++it) {
+    const auto [a, b, n] = *it;
+    if (n == own || b <= at) {
+      continue;
+    }
+    total += std::min(b, hi) - std::max(a, at);
+    at     = std::min(b, hi);
+  }
+  return total;
+}
 }  // namespace
+Route_tracks route_tracks(const ph::Technology& tech, const ph::Floorplan& fp) {
+  Route_tracks                                               out;
+  std::map<std::string, std::pair<std::string, std::string>> via_metals;
+  const auto metals_of = [&](const ph::Route_via& v) -> const std::pair<std::string, std::string>* {
+    auto found = via_metals.find(v.name);
+    if (found == via_metals.end()) {
+      std::vector<std::string> metals;
+      try {
+        for (const auto& s : ph::via_geometry(tech, fp, v)) {
+          if (tech.layers.contains(s.layer) && std::ranges::find(metals, s.layer) == metals.end()) {
+            metals.push_back(s.layer);
+          }
+        }
+      } catch (const std::exception&) {
+        metals.clear();
+      }
+      found
+          = via_metals.emplace(v.name, metals.size() == 2 ? std::pair{metals[0], metals[1]} : std::pair<std::string, std::string>{})
+                .first;
+    }
+    return found->second.first.empty() ? nullptr : &found->second;
+  };
+  for (size_t ni = 0; ni < fp.nets.size(); ++ni) {
+    for (const auto& wire : fp.nets[ni].wires) {
+      for (const auto& path : wire.paths) {
+        std::optional<ph::Route_point> previous;
+        auto                           layer = path.layer;
+        for (const auto& step : path.steps) {
+          if (const auto* p = std::get_if<ph::Route_point>(&step)) {
+            if (previous && (previous->x == p->x) != (previous->y == p->y)) {
+              const bool h  = previous->y == p->y;
+              const auto lo = h ? std::min(previous->x, p->x) : std::min(previous->y, p->y);
+              const auto hi = h ? std::max(previous->x, p->x) : std::max(previous->y, p->y);
+              auto&      ln = out.lines[{layer, h, h ? p->y : p->x}];
+              ln.spans.emplace_back(lo, hi, uint32_t(ni));
+              ln.longest = std::max(ln.longest, hi - lo);
+            }
+            previous = *p;
+          } else if (const auto* v = std::get_if<ph::Route_via>(&step)) {
+            if (const auto* m = metals_of(*v)) {
+              layer = m->first == layer ? m->second : m->first;
+            }
+          }
+        }
+      }
+    }
+  }
+  for (auto& [key, line] : out.lines) {
+    std::ranges::sort(line.spans);
+  }
+  return out;
+}
 ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const ph::Net& net, const std::string& driver,
                      const std::vector<Route_rc_pin>& pins, const Route_technology_rc& rc, const ph::Route_components* components,
-                     size_t* loops_broken) {
+                     size_t* loops_broken, const Route_tracks* tracks) {
   std::optional<ph::Route_components> local;
   if (!components) {
     local.emplace(fp);
@@ -348,11 +418,35 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
     id = out.nodes.size();
     out.nodes.push_back({{}, 0});
   }
+  // Coupling-aware capacitance: this net's own index, to leave its metal out of its neighbours.
+  const bool coupled = tracks && !rc.coupling_ff_um.empty();
+  uint32_t   own     = std::numeric_limits<uint32_t>::max();
+  if (coupled) {
+    if (!fp.nets.empty() && &net >= fp.nets.data() && &net < fp.nets.data() + fp.nets.size()) {
+      own = uint32_t(&net - fp.nets.data());
+    } else if (const auto it = std::ranges::find(fp.nets, net.name, &ph::Net::name); it != fp.nets.end()) {
+      own = uint32_t(it - fp.nets.begin());
+    }
+  }
   for (const auto& s : merged) {
     const auto found = rc.layers.find(s.layer);
     if (found == rc.layers.end() || !std::isfinite(found->second.r) || !std::isfinite(found->second.c) || found->second.r < 0
         || found->second.c < 0) {
       throw std::invalid_argument("missing routed layer RC: " + s.layer);
+    }
+    double c_per_um = found->second.c;
+    if (const auto k = coupled ? rc.coupling_ff_um.find(s.layer) : rc.coupling_ff_um.end(); k != rc.coupling_ff_um.end()) {
+      const auto&   l        = tech.layers.at(s.layer);
+      const int64_t pitch    = std::llround((s.horizontal ? l.pitch_y : l.pitch_x) * fp.dbu);
+      double        occupied = 0;
+      if (pitch > 0 && s.hi > s.lo) {
+        for (const int64_t side : {-pitch, pitch}) {
+          if (const auto line = tracks->lines.find({s.layer, s.horizontal, s.cross + side}); line != tracks->lines.end()) {
+            occupied += double(covered(line->second, s.lo, s.hi, own)) / double(s.hi - s.lo);
+          }
+        }
+      }
+      c_per_um = k->second.first + k->second.second * occupied;
     }
     std::vector<std::pair<int64_t, unsigned>> split;
     for (const auto& [p, id] : points) {
@@ -370,7 +464,7 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
       }
       const double width_ratio = s.width / nominal_width;
       const auto   resistance  = length * found->second.r / width_ratio;
-      const auto   capacitance = length * found->second.c * width_ratio;
+      const auto   capacitance = length * c_per_um * width_ratio;
       out.edges.push_back({a, b, resistance});
       out.nodes[a].capacitance_ff += capacitance / 2;
       out.nodes[b].capacitance_ff += capacitance / 2;
@@ -379,6 +473,9 @@ ph::Rc_net routed_rc(const ph::Technology& tech, const ph::Floorplan& fp, const 
   }
   for (const auto& v : vias) {
     out.edges.push_back({points.at(v.a), points.at(v.b), v.resistance});
+    if (coupled) {
+      out.nodes[points.at(v.a)].capacitance_ff += rc.via_ff;
+    }
   }
   for (const auto& c : pad_contacts) {
     const auto& layer = std::get<0>(c.via);

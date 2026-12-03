@@ -182,3 +182,236 @@ TEST(RouteRules, DetourBoundFailsALongerPath) {
   }
 }
 }  // namespace
+
+namespace {
+// A port walled in on its own track gets a jog: metal across the tracks from its bar to the next track. On a RECTONLY
+// layer (ASAP7 M2-M7) the bar, the jog and the landing form one polygon that is not a rectangle: OpenROAD's checker
+// reports 'Rect Only' markers (NVDLA p, mcif2sdp_rd_rsp_pd[38], an M4 port at the die's left edge: 14 of them plus a
+// spacing marker). Here a met3 port at the left edge of the Sky130 frame, with and without RECTONLY on met3.
+TEST(RouteRules, PortJogIsNotMadeOnARectOnlyLayer) {
+  const std::string comps
+      = "COMPONENTS 1 ;\n- u1 sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\nEND COMPONENTS\n"
+        "PINS 1 ;\n- p + NET p + DIRECTION INPUT + USE SIGNAL + LAYER met3 ( -300 -150 ) ( 300 150 ) + PLACED ( 300 5780 ) N ;\n"
+        "END PINS\n";
+  const std::string nets = "NETS 1 ;\n- p ( PIN p ) ( u1 A ) + USE SIGNAL ;\nEND NETS\n";
+  for (const bool rect_only : {false, true}) {
+    SCOPED_TRACE(rect_only);
+    auto tlef = text("inou/lefdef/tests/data/sky130hd.tlef");
+    if (rect_only) {
+      const auto defs = tlef.find("END PROPERTYDEFINITIONS");
+      ASSERT_NE(defs, std::string::npos);
+      tlef.insert(defs, "  LAYER LEF58_RECTONLY STRING ;\n");
+      const auto met3 = tlef.find("LAYER met3");
+      ASSERT_NE(met3, std::string::npos);
+      const auto end = tlef.find("END met3", met3);
+      ASSERT_NE(end, std::string::npos);
+      tlef.insert(end, "  PROPERTY LEF58_RECTONLY \"RECTONLY ;\" ;\n");
+    }
+    const auto tlef_path = write(rect_only ? "rect_only.tlef" : "plain.tlef", tlef);
+    Router     r;
+    r.setup({tlef_path, lefs()[1]}, write("port.def", frame(comps, nets)));
+    const int m3 = layer_index(r, "met3");
+    ASSERT_GE(m3, 0);
+    EXPECT_EQ(r.L[m3].rect_only, rect_only);
+    const int ni = net_index(r, "p");
+    ASSERT_GE(ni, 0);
+    const auto port = std::find_if(r.nets[ni].pins.begin(), r.nets[ni].pins.end(), [](const Pin& p) { return p.comp < 0; });
+    ASSERT_NE(port, r.nets[ni].pins.end());
+    const int  pi    = int(port - r.nets[ni].pins.begin());
+    const auto cands = port->cands.size();
+    EXPECT_EQ(r.port_jog(ni, pi), !rect_only);
+    EXPECT_EQ(r.jogs.size(), rect_only ? 0u : 1u);
+    EXPECT_EQ(r.nets[ni].pins[pi].cands.size(), cands + (rect_only ? 0 : 1)) << "a jog adds the landing on the next track";
+    EXPECT_EQ(r.stat["port_jogs"], rect_only ? 0 : 1);
+    EXPECT_EQ(r.stat["port_jogs_rect_only"], rect_only ? 1 : 0);
+    for (const auto& j : r.jogs) {
+      EXPECT_EQ(j.l, m3);
+      EXPECT_EQ(std::abs(r.L[m3].tc[j.ta] - r.L[m3].tc[j.t]), r.L[m3].pitch);
+    }
+  }
+}
+}  // namespace
+
+namespace {
+// R5 when the cell comes after the via (Sky130 Minimax/NVDLA a/Ternip real 'Metal Spacing' markers): the met1 tab at
+// the end of a mux4 S0 bar (0.29 x 0.23 um, centred on a met1 track) is 0.155 um from the wire strip of the next track,
+// but only 0.095 um from the 0.26 um M1M2 pad of a via on that track. A cell that takes its site after the via was
+// routed has to see the pad.
+TEST(RouteRules, OffTrackCellShapeKeepsTheSpacingFromAViaPadOnTheNextTrack) {
+  Router r;
+  r.setup(lefs(), write("tab.def", frame("COMPONENTS 0 ;\nEND COMPONENTS\n", "NETS 0 ;\nEND NETS\n")));
+  r.nets.resize(2);  // two nets, by index only
+  const int m1 = layer_index(r, "met1");
+  ASSERT_EQ(m1, 0);
+  const auto& ly = r.L[m1];
+  ASSERT_GT(ly.bump, 0);
+  const int      t = 10, x = 4830, below = ly.tc[t], above = ly.tc[t + 1];
+  // the lower piece of the tab of a bar on the track above, as the LEF splits it: y above-115 .. above-70
+  const ph::Rect tab{double(x - 145), double(above - 115), double(x + 145), double(above - 70)};
+  EXPECT_TRUE(r.obstacle_fits("met1", tab, -10)) << "nothing routed yet";
+  r.add_cut(1, x, below, 1);  // M1M2_PR of net 1 on the track below: its met1 pad reaches below + 130
+  EXPECT_FALSE(r.obstacle_fits("met1", tab, -10)) << "0.095 um from the pad";
+  EXPECT_TRUE(r.obstacle_fits("met1", tab, -10, 1)) << "the pad of the pin's own net";
+  const ph::Rect far{double(x + 145 + 140), tab.yl, double(x + 145 + 430), tab.yh};
+  EXPECT_TRUE(r.obstacle_fits("met1", far, -10)) << "past the spacing along the track";
+}
+}  // namespace
+
+namespace {
+// The verify's metal spacing and RECTONLY checks (3p-pnrflow D1) on violations written into a DEF, one per family the
+// referee reports for real (check3.sh on 645 historic runs): an L1M1 pad 0.095 um from another net's M1M2 pad on the
+// next met1 track (Sky130 'Metal Spacing' net+net), a pad 0.095 um from a cell's met1 obstruction tab and 0.1 um from
+// a cell's met1 power pin (inst+net), and a jog across the tracks on a RECTONLY layer ('Rect Only'). Each has a clean
+// twin a few tracks away that must give no finding.
+int64_t verify_count(Router& r, const std::string& def, const char* key) {
+  r.verify(def);
+  return r.stat[key];
+}
+TEST(RouteVerify, PadBesideAnotherNetsPadOnTheNextTrack) {
+  const std::string none = "COMPONENTS 0 ;\nEND COMPONENTS\n";
+  // met1 tracks at 170 + 340 k: 1190 and 1530 are neighbours
+  const std::string bad
+      = "NETS 2 ;\n- a + ROUTED met1 ( 6210 1190 ) M1M2_PR ;\n- b + ROUTED met1 ( 6210 1530 ) L1M1_PR ;\nEND NETS\n";
+  const std::string good
+      = "NETS 2 ;\n- a + ROUTED met1 ( 6210 1190 ) M1M2_PR ;\n- b + ROUTED met1 ( 6210 1870 ) L1M1_PR ;\nEND NETS\n";
+  const std::string same = "NETS 1 ;\n- a + ROUTED met1 ( 6210 1190 ) M1M2_PR\n  NEW met1 ( 6210 1530 ) L1M1_PR ;\nEND NETS\n";
+  {
+    Router     r;
+    const auto def = write("pads_bad.def", frame(none, bad));
+    r.setup(lefs(), def);
+    EXPECT_EQ(verify_count(r, def, "verify_metal_spacing"), 1);
+    ASSERT_FALSE(r.verify_found.empty());
+    const auto& f = r.verify_found.back();
+    EXPECT_EQ(f.kind, "metal-spacing");
+    EXPECT_EQ(f.layer, "met1");
+    EXPECT_EQ(f.yh - f.yl, 95) << "the gap between the pads";
+    EXPECT_EQ(f.xh - f.xl, 290) << "their common run";
+  }
+  for (const auto* nets : {&good, &same}) {
+    Router     r;
+    const auto def = write("pads_good.def", frame(none, *nets));
+    r.setup(lefs(), def);
+    EXPECT_EQ(verify_count(r, def, "verify_metal_spacing"), 0);
+    EXPECT_EQ(r.stat["verify_metal_short"], 0);
+  }
+}
+TEST(RouteVerify, PadBesideCellMetal) {
+  // mux4_1 in row 0 (N): its met1 obstruction strip lies on the track at 850 with tabs to 965; VPWR's rail starts at 2480
+  const std::string comps = "COMPONENTS 1 ;\n- u0 sky130_fd_sc_hd__mux4_1 + PLACED ( 4600 0 ) N ;\nEND COMPONENTS\n";
+  const auto        run   = [&](const char* name, int y_pad, int y_rail_pad) {
+    std::ostringstream n;
+    n << "NETS 2 ;\n- a + ROUTED met1 ( 6215 " << y_pad << " ) M1M2_PR ;\n- b + ROUTED met1 ( 13000 " << y_rail_pad
+      << " ) M1M2_PR ;\nEND NETS\n";
+    Router     r;
+    const auto def = write(name, frame(comps, n.str()));
+    r.setup(lefs(), def);
+    return verify_count(r, def, "verify_metal_spacing");
+  };
+  EXPECT_EQ(run("cell_bad.def", 1190, 2250), 2) << "0.095 um from the tab, 0.1 um from the rail";
+  EXPECT_EQ(run("cell_good.def", 1530, 1870), 0);
+}
+TEST(RouteVerify, JogAcrossTheTracksOfARectOnlyLayer) {
+  for (const bool rect_only : {false, true}) {
+    SCOPED_TRACE(rect_only);
+    auto tlef = text("inou/lefdef/tests/data/sky130hd.tlef");
+    if (rect_only) {
+      tlef.insert(tlef.find("END PROPERTYDEFINITIONS"), "  LAYER LEF58_RECTONLY STRING ;\n");
+      tlef.insert(tlef.find("END met3", tlef.find("LAYER met3")), "  PROPERTY LEF58_RECTONLY \"RECTONLY ;\" ;\n");
+    }
+    const auto        tlef_path = write(rect_only ? "v_rect_only.tlef" : "v_plain.tlef", tlef);
+    // met3 runs along x on tracks at 340 + 680 k; the jog leaves the wire's end for the next track
+    const std::string nets
+        = "NETS 2 ;\n- a + ROUTED met3 ( 3000 4420 ) ( 9000 4420 )\n  NEW met3 ( 9000 4420 ) ( 9000 5100 ) ;\n"
+          "- b + ROUTED met3 ( 3000 7140 ) ( 9000 7140 ) ;\nEND NETS\n";
+    Router     r;
+    const auto def = write("jog.def", frame("COMPONENTS 0 ;\nEND COMPONENTS\n", nets));
+    r.setup({tlef_path, lefs()[1]}, def);
+    EXPECT_EQ(verify_count(r, def, "verify_rect_only"), rect_only ? 1 : 0);
+    EXPECT_EQ(r.stat["verify_metal_spacing"], 0) << "one net's own metal";
+  }
+}
+}  // namespace
+
+namespace {
+// legalize_frame (3p-pnrflow p8, the verdict on the frame the router gets): off-site cells, two overlapping, take legal
+// sites through the router's own legalizer (prelegal), no wire is routed, and the handed-over frame is unchanged.
+TEST(RouteLegalize, LegalizeFrameSeatsEveryCellWithoutWires) {
+  const std::string comps
+      = "COMPONENTS 3 ;\n- u0 sky130_fd_sc_hd__inv_1 + PLACED ( 4613 2900 ) N ;\n"
+        "- u1 sky130_fd_sc_hd__inv_1 + PLACED ( 4700 3000 ) N ;\n"
+        "- u2 sky130_fd_sc_hd__inv_1 + PLACED ( 20111 5500 ) N ;\nEND COMPONENTS\n";
+  const std::string      nets = "NETS 2 ;\n- a ( u0 Y ) ( u1 A ) + USE SIGNAL ;\n- b ( u1 Y ) ( u2 A ) + USE SIGNAL ;\nEND NETS\n";
+  livehd::routing::Frame request;
+  request.input_def      = write("legalize.def", frame(comps, nets));
+  request.lefs           = lefs();
+  const auto    input    = ph::read_def(request.input_def);
+  auto          settings = livehd::routing::parse_settings({"--prelegal"});
+  ph::Floorplan legal;
+  auto          stats = livehd::routing::legalize_frame(request, settings, legal);
+  EXPECT_EQ(stats["legalize_only_settled"], 3);
+  EXPECT_EQ(stats["legalize_only_unsettled"], 0);
+  ASSERT_EQ(legal.components.size(), 3u);  // no pseudo cell of the router (closed row stretches) is handed back
+  std::vector<std::pair<int64_t, int64_t>> spans;
+  for (size_t i = 0; i < legal.components.size(); ++i) {
+    const auto& c = legal.components[i].place;
+    EXPECT_EQ(c.x % 460, 0) << legal.components[i].name.str();
+    EXPECT_EQ(c.y % 2720, 0) << legal.components[i].name.str();
+    EXPECT_EQ(input.components[i].place.x, i == 0 ? 4613 : i == 1 ? 4700 : 20111);  // the input is not changed
+    spans.emplace_back(c.y * 100000 + c.x, c.y * 100000 + c.x + 1380);              // inv_1: 3 sites
+  }
+  std::ranges::sort(spans);
+  for (size_t i = 1; i < spans.size(); ++i) {
+    EXPECT_LE(spans[i - 1].second, spans[i].first) << "cells overlap after the legalization";
+  }
+  for (const auto& n : legal.nets) {
+    EXPECT_TRUE(n.wires.empty()) << n.name.str();
+  }
+}
+}  // namespace
+
+namespace {
+// Owner rule 2026-12-02: no routed result may depend on time. The routing loop's cutoff is counted in search
+// expansions (work_limit), so the same frame gives the same nets and the same DEF on any machine and load; the old
+// CPU-seconds option is refused; the watchdog fails loudly and never returns a quiet partial result.
+TEST(RouteWork, CutoffIsCountedNotTimed) {
+  livehd::routing::Frame request;
+  request.input_def = write("work.def", frame(kMux, kNets));
+  request.lefs      = lefs();
+  std::string first_def;
+  for (int run = 0; run < 2; ++run) {
+    request.output_def = (tmp_dir() / ("work_out" + std::to_string(run) + ".def")).string();
+    const auto out     = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--work-limit", "1"}));
+    EXPECT_NE(out.stats.find("\"nets_stopped_by_work_limit\": 1"), std::string::npos) << out.stats;
+    EXPECT_EQ(out.stats.find("time_limit"), std::string::npos);
+    const auto def = text(request.output_def);
+    if (run == 0) {
+      first_def = def;
+    } else {
+      EXPECT_EQ(def, first_def) << "the cutoff must not depend on the machine";
+    }
+  }
+  EXPECT_THROW(livehd::routing::parse_settings({"--time-limit", "300"}), std::invalid_argument);
+  EXPECT_THROW(livehd::routing::parse_settings({"--work-limit", "1.5e8"}), std::invalid_argument);
+  EXPECT_THROW(livehd::routing::parse_settings({"--watchdog-s", "-1"}), std::invalid_argument);
+}
+
+TEST(RouteWork, WatchdogFailsLoudlyWithTheCounters) {
+  auto r           = mux_router();
+  r.opt.watchdog_s = 0;
+  r.watch_t0       = now_s() - 1e6;
+  EXPECT_NO_THROW(r.watchdog("route-first"));  // off
+  r.opt.watchdog_s = 5;
+  r.watch_t0       = now_s();
+  EXPECT_NO_THROW(r.watchdog("route-first"));  // within the guard
+  r.watch_t0 = now_s() - 10;
+  try {
+    r.watchdog("route-first");
+    FAIL() << "the watchdog must throw";
+  } catch (const livehd::routing::Watchdog_error& e) {
+    const std::string what = e.what();
+    EXPECT_NE(what.find("route-first"), std::string::npos) << what;
+    EXPECT_NE(what.find("expansions"), std::string::npos) << what;
+    EXPECT_NE(what.find("nets routed"), std::string::npos) << what;
+  }
+}
+}  // namespace

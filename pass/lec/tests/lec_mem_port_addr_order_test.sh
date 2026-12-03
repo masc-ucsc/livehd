@@ -46,7 +46,7 @@ gen "$WORK/up.v" "0 1 2 3" "8'h00"
 gen "$WORK/bad.v" "0 1 2 3" "8'h01"
 
 final_word() {
-  grep -aE "^lec: '[^']+' " | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(time|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' '
+  grep -aE "^lec: '[^']+' " | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(budget|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' '
 }
 port_diffs() {  # $1=ref $2=impl -> number of per-port cones that came back DIFF
   LHD_LEC_CONE_LOG=1 $LHD lec --set formal.effort=proof --ref "$WORK/$1" --impl "$WORK/$2" --top foo \

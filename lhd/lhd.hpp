@@ -194,6 +194,11 @@ struct Options {
   // needs a scratch path BEFORE it runs a sub-flow (synth mints <scratch>/synth
   // and then compiles into it) must not turn reuse on by accident.
   bool        workdir_scratch = false;
+  // `lhd synth` flow steps (todo/livehd/3f-flowsteps.html, lhd/flow_steps.hpp): --from STEP, --until STEP, --only STEP
+  // (= --from S --until S), --list-steps, --strict-binary. Not run options: never in `sets`, so they change no run_id,
+  // fingerprint or recorded invocation.
+  std::string step_from, step_until;
+  bool        step_list = false, step_strict_binary = false;
 
   std::vector<std::string>                         raw_args;  // after `--` (elaborate verilog: raw slang args)
 
@@ -274,6 +279,9 @@ struct Result {
   std::vector<std::string> inputs;
   std::vector<std::string> outputs;
   std::vector<std::string> recipe_steps;  // the expanded steps that actually ran
+  // `lhd synth` flow steps (lhd/flow_steps.hpp): the result's "steps" member, a JSON object; empty (absent) unless
+  // lhd.steps or a step flag is on.
+  std::string              steps_json;
 
   // Per-phase wall clock (steady_clock), milliseconds, in COMPLETION order —
   // the result's "phases" member. A row is appended when its phase ENDS, so
@@ -354,7 +362,7 @@ struct Result {
   // `lhd lec`'s VERDICT, as a machine-readable value.
   //
   // The envelope's `status` is the process outcome, not the proof: a
-  // TIMEOUT-time run, a TESTED-sampled run and a real proof ALL exit 0 with
+  // TIMEOUT-budget run, a TESTED-sampled run and a real proof ALL exit 0 with
   // `"status":"pass"` (by design -- running out of budget must not fail a
   // pair), so a consumer that reads only `status` records a non-proof AS a
   // proof. That is the exact conflation lec's verdict discipline exists to
@@ -367,7 +375,7 @@ struct Result {
   //   proven-full          an unbounded (inductive) proof                    exit 0
   //   proven-bounded       no difference for `bound` design cycles from reset exit 0
   //   tested-sampled       a sampled effort preset: `vectors` agreed         exit 0
-  //   timeout-time         a clock limit stopped it; nothing claimed         exit 0 + warning
+  //   timeout-budget       a work budget ran out; nothing claimed            exit 0 + warning
   //   timeout-memory       out of memory, caught; nothing claimed            exit 0 + warning
   //   refuted-cex          a real counterexample                             exit 10
   //   refuted-interface | refuted-unsupported | refuted-unchecked |
@@ -384,6 +392,7 @@ struct Result {
     uint64_t    sample_vectors{0}, sample_traces{0}, sample_partial{0}, sample_queries{0}, sample_capped{0};
     uint64_t    sample_solve_us{0};
     uint64_t    vectors{0};      // tested-sampled: the N of TESTED-sampled(N)
+    int64_t     work_units{0};   // counted work (livehd::work_clock units; 250,000 per formal.work_budget unit)
     std::string solver{};        // cvc5 | bitwuzla | lgyosys | …
     bool        bounded{false};  // proven-bounded: proven only to `bound` design cycles from reset
     int64_t     bound{0};        // the n of PROVEN-bounded(n), in design cycles
@@ -418,7 +427,7 @@ struct Result {
 
   // `lhd formal verify`'s run VERDICT (its obligation rows folded by severity),
   // as a machine-readable value: the same lowercase outcome words as
-  // `lec.verdict` above, for the same reason (a TIMEOUT-time or TESTED-sampled
+  // `lec.verdict` above, for the same reason (a TIMEOUT-budget or TESTED-sampled
   // run exits 0 too). formal_report.json carries the per-obligation rows.
   struct Formal_verdict {
     bool        present{false};
@@ -912,6 +921,22 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "place/legroute_plan_selection.json and the worst gcells; the placement DEF and the gate report are still written. "
      "true: try to see what happens, for debugging, not the default: route the placement anyway (the report is still "
      "written)"},
+    {"place.legroute.verdict",
+     "real",
+     Synth_set_option::Kind::file,
+     "with legroute (3p-pnrflow B5): real | comfort, the global route the stop judges. real: one extra plan at real "
+     "capacity (capacity_model=real, global_rip_window>=1, routed share = real_share) on the selected placement decides "
+     "whether the global router failed; the gate's comfort plan, which steers the rounds and core growth, is still "
+     "reported (legroute_plan_selection.json comfort_failure). comfort: the steering plan's own overflow decides"},
+    {"place.legroute.verdict_frame",
+     "gate",
+     Synth_set_option::Kind::file,
+     "with legroute and route (3p-pnrflow p8): gate | legal, the frame the stop judges. gate: the gate's own frame "
+     "(place.legroute.verdict). legal: the frame the router gets: right before the detailed route the router's own "
+     "legalizer seats every cell of the handed-over frame in memory (route settings and gcell hints, no wire) and one "
+     "plan at real capacity on that legal placement decides; overflow tracks, nets not connected or a gcell over 100% "
+     "stop before pass 0 (error class unroutable, route/legal_verdict.json with both frames); the gate's verdict is "
+     "then reported only. The router still legalizes the handed-over frame itself"},
     {"place.legroute.short_demand",
      "0.85",
      Synth_set_option::Kind::file,
@@ -948,6 +973,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "fixed generated core as xl,yl,xh,yh microns (ORFS CORE_AREA), snapped inward to the site/row grid; "
      "utilization and aspect then do not apply"},
+    {"place.watchdog_s",
+     "86400",
+     Synth_set_option::Kind::file,
+     "wall seconds the placement work of one run may take before the run FAILS (exit 124) with an error naming the "
+     "stage and its counters (work steps, SAT conflict limit). A livelock guard only: no placement step stops early or "
+     "changes a result on elapsed time; 0 is off"},
     {"place.density",
      "0.5",
      Synth_set_option::Kind::file,
@@ -1163,6 +1194,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.pcrs.incremental_trials", "true", Synth_set_option::Kind::boolean, "reuse unchanged clock branches and timing during schedule trials"},
     {"place.pcrs.balance", "true", Synth_set_option::Kind::file,
      "balance native clock subtrees toward their effective arrival targets: true (by timing where it can be checked, kept where it cannot), verified (only when timing accepts it) or false"},
+    {"place.pcrs.balance_bounds", "all", Synth_set_option::Kind::file,
+     "the bounds a timed balanced clock tree must also meet beyond no setup regression: all (no sink arrival moves more than "
+     "skew_period_fraction of the period, no hold slack below its margin, no hold TNS loss), hold (the arrival bound is "
+     "dropped: balancing exists to move arrivals) or setup (only setup decides; hold is left to the hold repair)"},
     {"place.pcrs.arrival_targets", "", Synth_set_option::Kind::file, "JSON object of sink pin names with insertion_ps and wanted_ps"},
     {"place.pcrs.clock_rc_fit", "", Synth_set_option::Kind::file,
      "routed clock RC calibration profile from clock_rc_fit"},
@@ -1189,6 +1224,15 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "buffer, placed on the closest free legal site to the source, and repeaters carry the trunk to the old root (0: off, "
      "the source drives the whole wire). On since 2026-11-30 (same-binary matrix, six designs on two technologies: Sky130 "
      "liteeth 70 -> 51 unrouted and 6 -> 2 DRC markers, Ternip 11 -> 4, sha3 and ASAP7 unchanged, NVDLA a setup 114 -> 107 MHz)"},
+    {"place.pcrs.trunk_replant", "false", Synth_set_option::Kind::boolean,
+     "with the route handoff: after final legalization's global placement rounds, put each native clock trunk buffer (one "
+     "driving another tree buffer) back where the tree planned it, shifted by the mean move of the loads below it, before "
+     "the router sites it (those rounds pull the trunk toward the source: ASAP7 liteeth, a root repeater 415 um off its "
+     "plan, a 324 um unbuffered trunk wire with a 510 ps slew)"},
+    {"place.pcrs.trunk_fanout", "0", Synth_set_option::Kind::file,
+     "most children of a native clock stage above the leaves, 2 to 30 (0: place.pcrs.leaf_fanout). A trunk stage with "
+     "the leaf limit drives up to 24 leaves spread over the die on one net (ASAP7 liteeth: 617 um, 255 to 372 ps slew at "
+     "the leaf inputs)"},
     {"place.pcrs.tree_nets", "true", Synth_set_option::Kind::boolean,
      "the nets of an installed native clock tree keep their placement edges in the global placement rounds after the "
      "tree is built, so its buffers stay with their loads (false: they move with the density alone)"},
@@ -1773,22 +1817,22 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.legroute.plan.tile_patience", "5", Synth_set_option::Kind::integer, "with plan.inflate=tile: rounds without a 0.5% gain before the loop stops"},
     {"place.legroute.plan.tile_rounds", "30", Synth_set_option::Kind::integer, "with plan.inflate=tile: most feedback rounds"},
     {"place.legroute.plan.accept_hpwl",
-     "0",
+     "1.03",
      Synth_set_option::Kind::file,
      "with plan.inflate=tile: a round whose HPWL is over this times the best HPWL measured so far is rejected, and the "
      "loop stops, unless its residual fell by at least the same share (for example 1.03); 0: off"},
     {"place.legroute.plan.local_rounds",
-     "0",
+     "4",
      Synth_set_option::Kind::integer,
      "with legroute.local_soft and plan.inflate=tile: once the route fits, at most this many more rounds spread the "
      "gcells over a local limit (best with plan.accept_hpwl); 0: the loop stops when the route fits"},
     {"place.legroute.plan.accept_hpwl_fits",
-     "false",
+     "true",
      Synth_set_option::Kind::boolean,
      "with plan.accept_hpwl: the HPWL test applies only once a round fits (residual 0); rounds that still clear a "
      "residual are judged by the residual alone"},
     {"place.legroute.plan.local_select",
-     "false",
+     "true",
      Synth_set_option::Kind::boolean,
      "with legroute.local_soft: the rounds are still ranked (best round, plan.accept_hpwl, tile_patience) by the full "
      "residual, the per-gcell limits included; local_soft then only decides when the loop may stop"},
@@ -1814,7 +1858,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with legroute: route on the pin-escape layer as well (ASAP7 M2, FastRoute's MIN_ROUTING_LAYER), its tracks less "
      "the power rails counting toward capacity; false keeps it out of the plan's routing stack"},
     {"place.legroute.local_soft",
-     "false",
+     "keep_hard_pins",
      Synth_set_option::Kind::file,
      "with legroute: the per-gcell limits (hard pins, cell density, internal and external pins) are reported and steer "
      "the loop's spreading but leave the residual that decides whether the plan passes; only unrouted nets and track "
@@ -1891,6 +1935,17 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "with legroute: legacy | real. real: power-grid shapes shorter than a gcell (via landings) take tracks in "
      "proportion to the length they cover, and with capacity_share=auto the routed share is 1 - the technology "
      "profile's ORFS layer adjustment (sky130hd 0.80, asap7 0.75) instead of the asap7 0.75 fallback"},
+    {"place.legroute.pg_partial_tracks",
+     "auto",
+     Synth_set_option::Kind::file,
+     "with legroute: auto | true | false. true: the steering route's power-grid shapes shorter than a gcell (via "
+     "landings) take tracks in proportion to the length they cover (one part of capacity_model=real, which sets it). "
+     "auto: the technology profile decides (sky130hd true, asap7 false: 3p-pnrflow p8)"},
+    {"place.legroute.share_from_profile",
+     "false",
+     Synth_set_option::Kind::boolean,
+     "with legroute and capacity_share=auto: the steering route's share is 1 - the technology profile's ORFS layer "
+     "adjustment (sky130hd 0.80) instead of the asap7 0.75 fallback (one part of capacity_model=real, which sets it)"},
     {"place.legroute.real_share",
      "auto",
      Synth_set_option::Kind::file,
@@ -1978,8 +2033,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "0",
      Synth_set_option::Kind::file,
      "minimum positive data-pin setup slack for noncritical spill in ps (finite, nonnegative)"},
-    {"place.satlegalize.conflicts", "10000", Synth_set_option::Kind::integer, "conflict budget per incremental solve"},
-    {"place.satlegalize.milliseconds", "50", Synth_set_option::Kind::integer, "time budget per incremental solve in milliseconds"},
+    {"place.satlegalize.conflicts",
+     "10000",
+     Synth_set_option::Kind::integer,
+     "SAT conflicts per incremental solve: the only limit (deterministic); replaces the retired "
+     "place.satlegalize.milliseconds (50 ms at the fastest measured rate is 10,000 conflicts)"},
     {"place.satlegalize.skip_conflicts",
      "true",
      Synth_set_option::Kind::boolean,
@@ -2344,8 +2402,16 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "HOLD_BUF nominal input slew in ps, at fanout-one load; auto = the HOLD_BUF's own output slew driving one copy of "
      "itself (the fixed point of a buffer chain)"},
-    {"place.preroute.budget_ms", "10", Synth_set_option::Kind::integer, "per-net pre-route search budget in milliseconds"},
-    {"place.preroute.stage_budget_ms", "10000", Synth_set_option::Kind::integer, "whole pre-route search budget in milliseconds"},
+    {"place.preroute.net_work",
+     "20000",
+     Synth_set_option::Kind::file,
+     "work steps one pre-route net may spend (search, access and timing checks; deterministic); replaces the retired "
+     "place.preroute.budget_ms (10 ms of the reference run)"},
+    {"place.preroute.stage_work",
+     "20000000",
+     Synth_set_option::Kind::file,
+     "work steps of the whole pre-route stage (deterministic); replaces the retired place.preroute.stage_budget_ms "
+     "(10 s of the reference run)"},
     {"place.preroute.bins", "64", Synth_set_option::Kind::integer, "pre-route capacity/RSMT bins per axis, 1..512"},
     {"place.preroute.max_rows", "0", Synth_set_option::Kind::integer, "maximum original-net pin Y span in rows; 0 unlimited"},
     {"place.preroute.max_sites", "0", Synth_set_option::Kind::integer, "maximum original-net pin X span in sites; 0 unlimited"},
@@ -2373,11 +2439,19 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "route the placed design as a last stage of this command (todo/livehd/3p-pnrflow.html): placement hands the router its "
      "wished positions and the router gives the cells their sites, so nothing legalizes before it. Needs full placement with "
      "timing and turns the native clock tree on (an imported floorplan keeps its own). The delivered DEF is the routed one"},
-    {"route.time_limit",
+    {"route.work_limit",
      "0",
      Synth_set_option::Kind::file,
-     "with route: CPU seconds for the routing loop, a guard against a bug or a livelock only (route.retry_frac and "
-     "route.repair_retries decide when the router moves on); 0 is no limit"},
+     "with route: search expansions one run of the routing loop may spend; the nets not reached stay unrouted (reason "
+     "work_limit). Deterministic: the same count on any machine and load. Replaces the retired CPU-seconds "
+     "route.time_limit at 2,000,000 expansions per old CPU second; 0 is no limit (route.retry_frac and "
+     "route.repair_retries decide when the router moves on)"},
+    {"route.watchdog_s",
+     "86400",
+     Synth_set_option::Kind::file,
+     "with route: wall seconds one run of a routing loop (signal, clock stage, post-route repairs) or one SAT pick may "
+     "take before the run FAILS with an error naming the stage and the counters (pops, expansions, nets routed). A "
+     "livelock guard only: it never changes a routed result; 0 is off"},
     {"route.retry_frac",
      "2",
      Synth_set_option::Kind::file,
@@ -2388,7 +2462,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "with route: the repair passes stop after this many repeated route calls per net handed to them (route.repair_floor "
      "covers the few-net case: ASAP7 sha3 used 397 for 16 nets, Sky130HD NVDLA partition_a 2,093 for 17; Sky130HD sha3 "
-     "spent 2,900 s on 38,941 for 1,791 and lost nets). With these budgets the run is deterministic; route.time_limit "
+     "spent 2,900 s on 38,941 for 1,791 and lost nets). With these budgets the run is deterministic; route.watchdog_s "
      "only guards against a bug"},
     {"route.post_size",
      "false",
@@ -2402,11 +2476,52 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "neutral elsewhere, 3-5 min on the congested Sky130 designs; its rip-kept repair step is still unmeasured"},
     {"route.post_size_rounds", "2", Synth_set_option::Kind::file, "with route.post_size: sizing rounds at most (each routes the batch, then at most three more router calls to repair it)"},
     {"route.post_size_cells", "100", Synth_set_option::Kind::file, "with route.post_size: cells resized per round at most, by gain per touched net"},
+    {"route.hold_repair",
+     "true",
+     Synth_set_option::Kind::boolean,
+     "with route: repair hold after the route on the routed RC (3p-pnrflow F2 b): chains of the smallest buffer between failing "
+     "endpoints and their driver, one shared chain at the start net (launch flop output or input port) of several failing "
+     "endpoints, each delay bounded by the setup slack of the pins it delays; only the cut nets are routed again; a round is kept "
+     "only with no new unrouted net or finding, better hold and setup WNS not below min(before, margin); route/post_hold.json"},
+    {"route.hold_repair_rounds", "3", Synth_set_option::Kind::integer, "with route.hold_repair: repair rounds at most (each plans, routes and re-times)"},
+    {"route.hold_target_ps", "10", Synth_set_option::Kind::file, "with route.hold_repair: the hold slack (ps, flow timer) every endpoint should reach"},
+    {"route.hold_setup_margin_ps", "10", Synth_set_option::Kind::file, "with route.hold_repair: setup slack (ps) every delayed pin keeps"},
+    {"route.hold_max_chain", "16", Synth_set_option::Kind::integer, "with route.hold_repair: delay cells per chain at most"},
+    {"route.hold_min_share", "2", Synth_set_option::Kind::integer, "with route.hold_repair: failing endpoints a shared chain at their start net must serve"},
+    {"route.hold_max_cells", "0", Synth_set_option::Kind::integer, "with route.hold_repair: delay cells per round at most (0: no cap)"},
+    {"route.hold_keep_wns",
+     "true",
+     Synth_set_option::Kind::boolean,
+     "with route.hold_repair: every delayed pin keeps at least the design's setup WNS of before the repair (and the margin), so "
+     "the frequency the design reaches does not change; false: only the margin"},
+    {"route.hold_max_area_frac", "0.05", Synth_set_option::Kind::file, "with route.hold_repair: the delay cells add at most this share of the placed standard-cell area (0: no cap)"},
+    {"route.hold_setup_tolerance_ps", "1", Synth_set_option::Kind::file, "with route.hold_repair: setup WNS (ps) a round may lose below its floor and still be kept"},
+    {"route.hold_on_incomplete",
+     "false",
+     Synth_set_option::Kind::boolean,
+     "with route.hold_repair: repair hold also when the route left nets unrouted; false skips the repair then "
+     "(route/post_hold.json: route incomplete), since such a route fails anyway and the repair only spends router calls"},
+    {"route.hold_skip_unfixable",
+     "false",
+     Synth_set_option::Kind::boolean,
+     "with route.hold_repair: no repair when the worst hold deficit (hold_target_ps less the routed hold WNS) exceeds what the "
+     "longest chain adds (hold_max_chain times the delay cell's estimate): a clock-latency problem buffers cannot close "
+     "(route/post_hold.json: unfixable)"},
+    {"route.hold_min_gain_ps", "0", Synth_set_option::Kind::file, "with route.hold_repair: after a kept round that raised the hold WNS by less than this (ps) and cut the failing endpoints by less than hold_min_gain_frac of them, no further round (0: off)"},
+    {"route.hold_min_gain_frac", "0", Synth_set_option::Kind::file, "with route.hold_repair: the failing-endpoint share a round must cut to run another when its hold WNS gain is below hold_min_gain_ps (0: off)"},
+    {"route.hold_buffer", "auto", Synth_set_option::Kind::file, "with route.hold_repair: the delay cell; auto: the smallest-area buffer of the Liberty that is not dont_use"},
     {"route.timing",
      "true",
      Synth_set_option::Kind::boolean,
      "with route: extract the RC of the routed nets from their wires (layer RC of the platform file) and time the design on "
      "it; qor route.wns_ps/tns_ps, and the timing reported after routing is post-route"},
+    {"route.timing_coupling",
+     "",
+     Synth_set_option::Kind::file,
+     "with route.timing: a JSON profile {\"layers\": {\"M3\": {\"ground_ff_um\": g, \"coupling_ff_um\": c}, ...}, \"via_ff\": v}; "
+     "each routed wire's capacitance is then g plus c times the occupied fraction of its two adjacent tracks (0 to 2), plus "
+     "v per via, instead of the platform file's constant layer C (empty: off). ASAP7: the constant C is 0.87 to 1.36 times "
+     "RCX's (dense sha3 to sparse liteeth), the fitted profile within 3% on six designs (3p-pnrflow A4)"},
     {"route.sat_repair",
      "12",
      Synth_set_option::Kind::file,
@@ -2544,6 +2659,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "4",
      Synth_set_option::Kind::file,
      "with route.elastic: free sites tried per failed net, nearest first"},
+    {"route.verify_repair",
+     "0",
+     Synth_set_option::Kind::file,
+     "with route (3p-pnrflow D2): rounds of a last pass after the router's verify: the routed signal nets its geometry "
+     "findings name (shorts, spacing, rect-only, cut spacing, minimum length) are ripped and routed again, and a round is "
+     "kept only when the findings drop and no net is lost; 0: off"},
     {"route.ladder",
      "2",
      Synth_set_option::Kind::file,
@@ -2846,7 +2967,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "structural|region|design: validation required before storing a tuned choice"},
     {"tune.export", "", Synth_set_option::Kind::file, "export compatible synthesis decisions as versioned JSON"},
     {"tune.attempts", "24", Synth_set_option::Kind::integer, "maximum arithmetic candidates per region during explicit profiling"},
-    {"tune.time_ms", "60000", Synth_set_option::Kind::integer, "soft profiling time budget per region"},
     {"tune.patience",
      "3",
      Synth_set_option::Kind::integer,
@@ -3042,5 +3162,8 @@ void write_result(const Options& opts, const Result& res);
 // `lhd synth --gui` when the run failed: show the error (and the error diagnostics) in the page and keep serving, so a
 // restart with other flags is possible, until the user exits. A no-op without a GUI session.
 void gui_report_failure(const Result& res);
+// `lhd pcrs-replay DEF OUT_DIR [--clock-port PORT]... synth ARGS...`: only the final PCRS clock build on a placed DEF
+// (argv[0] is "lhd", argv[1] "pcrs-replay"). Exit 0 when it builds, 7 when it fails, 2 on a usage error.
+int  pcrs_replay(int argc, char** argv);
 
 }  // namespace lhd

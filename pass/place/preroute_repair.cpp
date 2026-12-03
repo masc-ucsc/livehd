@@ -264,9 +264,8 @@ Preroute_stage_result preroute_stage(const Result& original, const physical::Tec
                                      const std::vector<Preroute_binding>& bindings, timing::Whatif& timer,
                                      const Options& placement_options, const Preroute_options& options,
                                      const Timing_feedback& initial_timing) {
-  if (!original.parasitics || !original.preroute_design || options.per_net_budget.count() <= 0
-      || options.timing.deadline == std::chrono::steady_clock::time_point::max() || !std::isfinite(initial_timing.time_unit_ps)
-      || initial_timing.time_unit_ps <= 0) {
+  if (!original.parasitics || !original.preroute_design || !options.per_net_work || !options.timing.work.limited()
+      || !std::isfinite(initial_timing.time_unit_ps) || initial_timing.time_unit_ps <= 0) {
     throw std::invalid_argument("pre-route stage requires physical snapshots, timing units and finite budgets");
   }
   // With frozen buffers, route existing nets and evaluate their RC without proposing new repeater cells.
@@ -284,7 +283,7 @@ Preroute_stage_result preroute_stage(const Result& original, const physical::Tec
   const auto            start = std::chrono::steady_clock::now();
   Preroute_stage_result out;
   out.placed            = original;
-  const auto expired    = [&] { return std::chrono::steady_clock::now() >= options.timing.deadline; };
+  const auto expired    = [&] { return options.timing.work.spend(); };
   // Records always describe the stage input, also after accepted trees.
   const auto record_for = [&](const Preroute_binding& b, std::string reason) {
     return preroute_record(original.floorplan, *original.parasitics, b, std::move(reason));
@@ -304,7 +303,7 @@ Preroute_stage_result preroute_stage(const Result& original, const physical::Tec
   }
   if (expired()) {
     for (const auto& b : bindings) {
-      out.records.push_back(record_for(b, "stage deadline"));
+      out.records.push_back(record_for(b, "stage work budget"));
     }
     return out;
   }
@@ -401,18 +400,18 @@ Preroute_stage_result preroute_stage(const Result& original, const physical::Tec
   auto prepared_options = options;
   if (!options.deferred_pg && !prepared_options.power_grid_occupancy && !original.floorplan.special_nets.empty()
       && out.repeater_margin_eligible != 0 && !expired()) {
-    struct Preparation_deadline {};
+    struct Preparation_exhausted {};
     const auto setup_start = std::chrono::steady_clock::now();
     try {
       prepared_options.power_grid_occupancy = std::make_shared<const physical::Routing_power_grid>(
           tech, original.floorplan, original.floorplan.dbu, [&] {
             if (expired()) {
-              throw Preparation_deadline{};
+              throw Preparation_exhausted{};
             }
           });
-    } catch (const Preparation_deadline&) {
+    } catch (const Preparation_exhausted&) {
       for (const auto& b : bindings) {
-        out.records.push_back(record_for(b, "stage deadline"));
+        out.records.push_back(record_for(b, "stage work budget"));
       }
       out.timings_ms["power_grid_occupancy"] = elapsed_ms(setup_start);
       return out;
@@ -447,7 +446,7 @@ Preroute_stage_result preroute_stage(const Result& original, const physical::Tec
       }
     } else {
       for (const auto& b : short_nets) {
-        out.records.push_back(record_for(b, "stage deadline"));
+        out.records.push_back(record_for(b, "stage work budget"));
       }
     }
     if (!expired()
@@ -470,7 +469,7 @@ Preroute_stage_result preroute_stage(const Result& original, const physical::Tec
       auto        record      = record_for(b, {});
       const auto  trial_start = std::chrono::steady_clock::now();
       if (expired()) {
-        record.reason = "stage deadline";
+        record.reason = "stage work budget";
         out.records.push_back(std::move(record));
         continue;
       }
@@ -480,7 +479,8 @@ Preroute_stage_result preroute_stage(const Result& original, const physical::Tec
         continue;
       }
       auto trial_options            = prepared_options;
-      trial_options.timing.deadline = std::min(options.timing.deadline, trial_start + options.per_net_budget);
+      // One tree's allowance inside the stage's: used up when either is.
+      trial_options.timing.work     = options.timing.work.child("repeater tree", options.per_net_work);
       std::vector<std::string> locked;
       for (const auto& net : out.placed.floorplan.nets) {
         if (net.wires.empty()) {
@@ -540,30 +540,32 @@ Preroute_stage_result preroute_stage(const Result& original, const physical::Tec
       };
       try {
         auto proposal = measured("repeater_proposal", [&] {
-          return proposer.propose(out.placed, feedback, source.driver, planning_rc, trial_options.timing.deadline);
+          return proposer.propose(out.placed, feedback, source.driver, planning_rc, trial_options.timing.work);
         });
         if (!proposal) {
-          record.reason = std::chrono::steady_clock::now() >= trial_options.timing.deadline ? "repeater deadline"
-                                                                                            : "no legal repeater proposal";
-        } else if (std::chrono::steady_clock::now() >= trial_options.timing.deadline) {
-          record.reason = "repeater deadline";
+          record.reason = trial_options.timing.work.exhausted() ? "repeater work budget" : "no legal repeater proposal";
+        } else if (trial_options.timing.work.spend()) {
+          record.reason = "repeater work budget";
         } else {
           if (!prepared_options.capacity_seed && !options.deferred_pg) {
             prepared_options.capacity_seed = measured("repeater_capacity_seed", [&] {
-              return std::make_shared<const Route_capacity_seed>(
-                  tech, out.placed.floorplan, options.capacity, prepared_options.power_grid_occupancy.get(), [&] {
-                    if (std::chrono::steady_clock::now() >= trial_options.timing.deadline) {
-                      throw std::runtime_error("repeater capacity deadline");
-                    }
-                  });
+              return std::make_shared<const Route_capacity_seed>(tech,
+                                                                 out.placed.floorplan,
+                                                                 options.capacity,
+                                                                 prepared_options.power_grid_occupancy.get(),
+                                                                 [&] {
+                                                                   if (trial_options.timing.work.spend()) {
+                                                                     throw std::runtime_error("repeater capacity work budget");
+                                                                   }
+                                                                 });
             });
           }
           trial_options.capacity_seed = prepared_options.capacity_seed;
           snapshot = measured("repeater_snapshot", [&] {
             return make_repeater_snapshot(out.placed, *proposal, b, tech, planning_rc, &*snapshot_wire_filter);
           });
-          if (std::chrono::steady_clock::now() >= trial_options.timing.deadline) {
-            record.reason = "repeater deadline";
+          if (trial_options.timing.work.spend()) {
+            record.reason = "repeater work budget";
           } else {
             routed = measured("repeater_tree", [&] {
               return preroute_repeated_tree(tech,

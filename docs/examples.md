@@ -243,7 +243,7 @@ A selector matching no block FAILS and lists the real names — it never degrade
 into quietly proving only the design's own obligations.
 
 An undecided run (other than a TIMEOUT) always fails. `--formal 'delayn.bound'` is the flag spelling of that selector;
-`--set formal.spec_mining_timeout=15` diagnoses a stuck run (timeout
+`--set formal.spec_mining_work=15` diagnoses a stuck run (timeout
 core in the report) and MINES inductive invariants into `delayn_w/formal_mined.prp`
 (pass it back as another sidecar). EVERY `assume` is a proof obligation —
 CHECKED as an assert before it is used, so a false one REFUTES instead of

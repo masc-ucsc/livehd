@@ -11,12 +11,13 @@
 #include <vector>
 
 #include "cvc5/cvc5.h"
+#include "work_clock.hpp"
 
 namespace livehd::lec {
 
 // Effort presets select immediate sampling or proof-only solving. Each preset is a
 // WORK count, not a wall-clock budget: how many input vectors were checked
-// against the equivalence miter without a mismatch. formal.timeout is only
+// against the equivalence miter without a mismatch. formal.work_budget is only
 // the total backstop. `verify` is the uncapped proof.
 enum class Effort { Legacy, Quick, Test, Long, Verify };
 Effort                            parse_effort(std::string_view name);  // "" and "proof" -> Legacy
@@ -88,9 +89,10 @@ public:
   void   add_output_diff(int cycle, const cvc5::Term& diff) { out_diffs_.push_back({cycle, diff}); }
   void   set_horizon(int cycles) { horizon_ = cycles; }
   void   set_cycles(uint64_t cycles) { cycles_ = cycles; }
-  // Wall deadline of the search queries the sampler issues on its own
-  // solvers (the caller's `check` caps its own queries); unset = no deadline.
-  void   set_deadline(std::chrono::steady_clock::time_point deadline) { deadline_ = deadline; }
+  // Work allowance (livehd::work_clock time point) of the search queries the
+  // sampler issues on its own solvers (the caller's `check` caps its own
+  // queries); unset = none.
+  void   set_deadline(livehd::work_clock::time_point deadline) { deadline_ = deadline; }
   size_t input_count() const { return inputs_.size(); }
 
   struct Outcome {
@@ -100,9 +102,9 @@ public:
     cvc5::Result  result;  // SAT only for a mismatch; its model stays live
     bool          mismatch = false;
   };
-  // check runs one whole checkSat with an extra per-query wall cap in ms
-  // (0 = none) under the caller's accounting; expired reports the caller's
-  // TOTAL formal.timeout as spent.
+  // check runs one whole checkSat with an extra per-query work cap in
+  // work_clock ticks (0 = none; cvc5 rlimit-per) under the caller's
+  // accounting; expired reports the caller's TOTAL formal.work_budget as spent.
   using Check = std::function<cvc5::Result(long long cap_ms)>;
   template <class Solver>
   Outcome run(Solver& solver, const cvc5::Term& bad, Effort effort, const Check& check = {},
@@ -132,7 +134,7 @@ private:
   std::vector<Out_diff>                 out_diffs_;
   int                                   horizon_ = 4;
   uint64_t                              cycles_  = 1;
-  std::chrono::steady_clock::time_point deadline_{};
+  livehd::work_clock::time_point        deadline_{};
 };
 
 }  // namespace livehd::lec

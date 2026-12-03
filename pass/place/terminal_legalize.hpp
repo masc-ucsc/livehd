@@ -26,6 +26,10 @@ struct Terminal_legalize_domain {
   bool                          hold = false;  // retain the complete input pose and status
   std::optional<physical::Rect> origins;       // inclusive lower-left coordinate bounds, not footprint bounds
 };
+// Reference work of the retired 1,000 ms joint-SAT slice (docs/placer.html, legalization): CaDiCaL reached at most
+// ~200,000 conflicts per second on the reference (2026-12-02, opt build: 110k-200k/s over the first 1k-10k conflicts of
+// pigeonhole and random 3-SAT), so no call the second left uncut needs more; rounds assume >= 1 ms per lazy-cut round.
+inline constexpr unsigned kTerminalSatConflicts = 200000, kTerminalSatRounds = 1000;
 struct Terminal_legalize_options {
   // Empty leaves existing behavior unchanged; otherwise one domain per component.
   std::vector<Terminal_legalize_domain> domains;
@@ -53,7 +57,10 @@ struct Terminal_legalize_options {
   // is set (NVDLA O: 33,277 of 230,262 cells are critical, pack with no padding and keep the pin-dense spots).
   bool                                  pin_padding_critical = false;
   unsigned       padding_sites = 1, candidates = 12, pair_move_sites = 4, pair_move_rows = 1;
-  unsigned       sat_conflicts = 10000000, sat_milliseconds = 1000;
+  // Deterministic SAT limits (owner rule 2026-12-02: no wall-clock cutoff): conflicts per solver call, and solver
+  // calls (lazy-cut rounds) per joint solve and for the whole admission fallback. They replace the retired 1,000 ms
+  // per joint solve (kTerminalSatConflicts / kTerminalSatRounds: the reference work of that second).
+  unsigned       sat_conflicts = kTerminalSatConflicts, sat_rounds = kTerminalSatRounds;
   std::string    backend          = "cadical";
   int64_t        macro_halo_x_dbu = 0, macro_halo_y_dbu = 0;
   // Zero disables that alignment stage, without disabling critical-cell locks.
@@ -86,7 +93,7 @@ struct Terminal_legalize_report {
   size_t                              joint_menu_recovered = 0, joint_pool_candidates = 0;
   size_t                              joint_static_obstructions = 0;
   bool                                joint_admission_fallback  = false;
-  size_t                              joint_timeout_deferred    = 0;
+  size_t                              joint_budget_deferred     = 0;  // admissions left out once sat_rounds ran out
   size_t                              joint_density_cuts = 0, joint_obstruction_cuts = 0, joint_corridor_cuts = 0;
   size_t                              supporting_cells = 0, full_site_scans = 0, relaxed_padding_cells = 0, wire_changed_cells = 0;
   size_t                              ignored_nets = 0;

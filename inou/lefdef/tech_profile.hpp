@@ -112,6 +112,11 @@ struct Tech_profile {
   // The ORFS platform fastroute.tcl set_global_routing_layer_adjustment: the share of every layer's tracks OpenROAD's
   // global router holds back (0: unknown). legroute's real capacity check admits 1 minus it.
   double                     route_layer_adjustment = 0;
+  // legroute's steering route takes power-grid shapes shorter than a gcell by the length they cover
+  // (place.legroute.pg_partial_tracks=auto). sky130hd: its 1.6 um met3 landings under every met4 stripe otherwise
+  // leave met3 72% of its tracks (3p-pnrflow p6/p8: sha3 808 vs 1,098 unrouted over 4 paired seeds, no net lost
+  // elsewhere); asap7 keeps the whole-track count.
+  bool                       legroute_pg_partial_tracks = false;
   Pg_strategy                pg;
   // Which policies the profile defines. A profile may state only part of the
   // process policy (a power-grid strategy without a supported routing policy).

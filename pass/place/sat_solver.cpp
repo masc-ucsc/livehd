@@ -8,6 +8,8 @@
 #include <limits>
 #include <stdexcept>
 #include <vector>
+
+#include "work_budget.hpp"
 extern "C" {
 void* lhd_sat_create(int);
 void  lhd_sat_destroy(void*);
@@ -80,6 +82,13 @@ void Sat_solver::parity(std::span<const int> positive_variables, bool odd) {
     previous = gate;
   }
   clause({odd ? previous : -previous});
+}
+Sat_status Sat_solver::solve_counted(std::span<const int> assumptions, unsigned conflicts, std::string_view stage) {
+  const auto result = solve(assumptions, conflicts, place_watchdog_remaining_ms());
+  if (result == Sat_status::unknown && place_watchdog_expired()) {
+    place_watchdog_fire(stage, std::format("SAT solve with a {} conflict limit, {} variables", conflicts, variables));
+  }
+  return result;
 }
 Sat_status Sat_solver::solve(std::span<const int> assumptions, unsigned conflicts, unsigned milliseconds) {
   for (int lit : assumptions) {

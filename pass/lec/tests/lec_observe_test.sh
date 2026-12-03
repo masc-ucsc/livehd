@@ -102,7 +102,7 @@ run() {
   shift 3
   wd=$(mktemp -d "$WORK/w.XXXXXX")  # a fresh workdir: no verdict cache shared between runs
   env "$@" "$LHD" lec --set formal.effort=proof --ref "$WORK/$ref" --impl "$WORK/$impl" --top top --set formal.engine="$eng" \
-    --set formal.timeout=20 --set formal.simfail_run=false --workdir "$wd" 2>&1 | grep "^lec: '" | head -1
+    --set formal.work_budget=20 --set formal.simfail_run=false --workdir "$wd" 2>&1 | grep "^lec: '" | head -1
 }
 expect() {  # $1=label $2=line $3=must-match regex [$4=must-also-match regex]
   if echo "$2" | grep -Eq "$3" && { [ -z "${4:-}" ] || echo "$2" | grep -Eq "$4"; }; then

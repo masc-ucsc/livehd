@@ -321,7 +321,7 @@ for side in a b; do
 done
 if [ "$fail" -eq 0 ]; then
   OUT=$("$LHD" lec --set formal.effort=proof --ref "lg:$W/unknown_a" --impl "lg:$W/unknown_b" --top unknown_parent \
-        --set formal.timeout=1 --workdir "$W/wd_unknown_child" 2>&1); RC=$?
+        --set formal.work_budget=1 --workdir "$W/wd_unknown_child" 2>&1); RC=$?
   if [ "$RC" -ne 0 ]; then
     echo "FAIL: case 8 an inconclusive child stranded a contextually equivalent parent (rc=$RC)"; fail=1
   elif ! echo "$OUT" | grep -qE "'hard' (TIMEOUT|UNSUPPORTED|UNDISCHARGED|UNCONFIRMED|UNPAIRED|UNCHECKED|VACUOUS|UNEXPLAINED)"; then
@@ -570,7 +570,7 @@ EOF
   C "block_$side"
 done
 "$LHD" lec --set formal.effort=proof --ref "lg:$W/block_ref" --impl "lg:$W/block_impl" --top top \
-  --set formal.engine=ind --set formal.lec.hier_order=top_down --set formal.lec.confirm_timeout=5 --workdir "$W/block_run" \
+  --set formal.engine=ind --set formal.lec.hier_order=top_down --set formal.lec.confirm_work=5 --workdir "$W/block_run" \
   --result-json "$W/block.json" > "$W/block.log" 2>&1
 brc=$?
 if [ "$brc" -ne 10 ]; then
@@ -616,7 +616,7 @@ EOF
 done
 for c in unread1 unread2 unread3; do
   "$LHD" lec --set formal.effort=proof --ref "lg:$W/${c}_ref" --impl "lg:$W/${c}_impl" --top top \
-    --set formal.engine=ind --set formal.lec.hier_order=top_down --set formal.lec.confirm_timeout=5 --workdir "$W/${c}_run" \
+    --set formal.engine=ind --set formal.lec.hier_order=top_down --set formal.lec.confirm_work=5 --workdir "$W/${c}_run" \
     --result-json "$W/${c}.json" > "$W/${c}.log" 2>&1
   rc=$?
   if [ "$c" = unread3 ]; then

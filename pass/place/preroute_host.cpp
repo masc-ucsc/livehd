@@ -59,7 +59,7 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
       || !options.handoff_taps || options.pg == "none" || options.pg == "off" || placed.floorplan.special_nets.empty()) {
     throw std::invalid_argument("pre-routing requires completed final placement, timing, taps and native power grid");
   }
-  if (cfg.budget_ms <= 0 || cfg.stage_budget_ms <= 0 || cfg.bins <= 0 || cfg.bins > 512 || !std::isfinite(cfg.setup_margin_ps)
+  if (!cfg.net_work || !cfg.stage_work || cfg.bins <= 0 || cfg.bins > 512 || !std::isfinite(cfg.setup_margin_ps)
       || (cfg.setup_margin_ps < 0 && cfg.setup_margin_ps != -1) || !std::isfinite(cfg.hold_margin_ps)
       || (cfg.hold_margin_ps < 0 && cfg.hold_margin_ps != -1) || !std::isfinite(cfg.nominal_slew_ps)
       || (cfg.nominal_slew_ps < 0 && cfg.nominal_slew_ps != -1) || !std::isfinite(cfg.capacity_fraction)
@@ -73,7 +73,7 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   const auto       initial_timing = evaluate(placed);  // Repaired netlist and final legalized pin coordinates.
   Preroute_options route;
   route.tech_profile           = tech_profile.name;
-  route.per_net_budget         = std::chrono::milliseconds(cfg.budget_ms);
+  route.per_net_work           = cfg.net_work;
   route.timing.setup_margin_ps = cfg.setup_margin_ps;
   route.timing.hold_margin_ps  = cfg.hold_margin_ps;
   if (cfg.setup_margin_ps == -1) {
@@ -202,7 +202,7 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   }
   const auto wire        = technology_route_rc(tech, options.liberty, options.tech_rc_file);
   const auto bindings    = bind_preroute(placed.floorplan, *placed.parasitics, *placed.preroute_design);
-  route.timing.deadline  = std::chrono::steady_clock::now() + std::chrono::milliseconds(cfg.stage_budget_ms);
+  route.timing.work      = Work_budget("pre-route stage", cfg.stage_work);
   const auto route_start = std::chrono::steady_clock::now();
   auto       stage
       = detail::preroute_stage(signal_first ? *signal_first : placed, tech, wire, bindings, timer, options, route, initial_timing);
@@ -216,6 +216,10 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   auto&               alloc = report.GetAllocator();
   report.AddMember("schema_version", 2, alloc);
   report.AddMember("runtime_ms", route_ms, alloc);
+  // The deterministic allowance actually spent (work steps) beside its limits; runtime_ms is a statistic only.
+  report.AddMember("stage_work_used", route.timing.work.used(), alloc);
+  report.AddMember("stage_work", cfg.stage_work, alloc);
+  report.AddMember("net_work", cfg.net_work, alloc);
   // Export the optimization view explicitly for matched timing audits. These
   // are transient physical identities, not persistent graph attributes or
   // implicit changes to the downstream signoff constraints.

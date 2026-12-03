@@ -12,12 +12,42 @@ the driver asserts on the user's behalf.
 
 `quick-check` / `test` / `long-check` start sampling immediately. They select
 **work counts, not wall time**: 256 / 2048 / 16384 input vectors. **The default
-is `test`** (owner-approved 2026-10-13). `formal.timeout` caps elapsed wall
-time if the target cannot be reached; sampling never gets an extra minimum
-allowance or a proof attempt first. `proof` runs only the proof engines, with
-no solver resource limit and a default timeout of 120 seconds. `verify` also
-runs only proof engines, with no default timeout. Parallel proof workers share
-elapsed wall time; their solve times are not added together to spend the budget.
+is `test`** (owner-approved 2026-10-13). `formal.work_budget` caps the counted
+work if the target cannot be reached; sampling never gets an extra minimum
+allowance or a proof attempt first. `proof` runs only the proof engines, with a
+default work budget of 120 units. `verify` also runs only proof engines, with
+no default work budget.
+
+### Deterministic budgets (owner rule 2026-12-02)
+
+No verdict, counter or output may depend on elapsed time: a wall-clock budget
+answers differently from machine to machine and under load. Every LEC and
+`formal verify` decision is a COUNT:
+
+| what | counted in | replaces (retired, `--set` refuses it with a hint) |
+|---|---|---|
+| `formal.work_budget` (default 120 for `lhd lec`, 0 = unbounded for verify) | work units on `livehd::work_clock` (core/work_clock.hpp): 1 unit = 250,000 counted steps = cvc5 resource units (`resource::resourceUnitsUsed`, the counter `rlimit-per` enforces) plus encoder, sampler, observability, inliner and ABC steps charged per node | `formal.timeout` (seconds) |
+| each cvc5 check | `rlimit-per` = what is left of the allowance | `tlimit-per` |
+| `formal.lec.confirm_work` (30) | work units | `formal.lec.confirm_timeout` |
+| `formal.spec_mining_work` (0 = off) | work units | `formal.spec_mining_timeout` |
+| `formal.pdr_conflicts` (1,000,000), `formal.sec_conflicts` (150,000), `formal.abc_conflicts` (1,000,000) | ABC SAT conflicts (PDR total, dsec global, bmc3 per call) | `formal.pdr_timeout`, `formal.sec_timeout`, `formal.abc_budget` (seconds) |
+| ABC cone pre-pass | `formal.lec.conelimit` conflicts + Ivy's total inspection limit per cone | the 250 ms per-cone stall kill and the batch wall deadline |
+| forked racers (portfolio, case split, verify strategies, ABC arithmetic engines) | each racer's own work budget; results REVEALED in index order, the LOWEST-index trusted result wins, results after it are discarded; a deferred racer starts only after the earlier ones finished | first-to-finish winner, the race wall deadline (`race_deadline_ms`), `hard_timeout_mult`, the time-deferred int-blast leg |
+| the hierarchical soft total | each round's defs start from the work count left when the round began; the round's work is charged to the run at the barrier | elapsed wall time since the DAG started |
+| job admission | a counted wait (no deadline) | `acquire(deadline)` |
+
+How the unit relates to time on the 2026-12 reference host (`LHD_WORK_TRACE=1`
+prints units and wall per check): rewrite-dominated BMC of picorv32 runs 379
+resource units per ms (a work unit ~0.66 s), the CaDiCaL search of a multiplier
+miter 40-55 units per ms (a work unit ~5 s). The count is the same on any host;
+the wall time is not.
+
+Elapsed time remains a STATISTIC only, plus ONE loud watchdog per process:
+`formal.watchdog_s` (default 86,400) FAILS the run (exit 124) with the stage and
+the work counters when wall time passes it -- a livelock/freeze guard (a cvc5
+preprocessing step that spends no resources, an ABC phase without a count),
+never a verdict. A budget can only turn Proven into TIMEOUT-budget, never into
+a wrong verdict.
 
 An UNSET effort combined with an option the sampled presets cannot serve
 (a non-cvc5 solver including `lgyosys`, a proof-only engine such as `ind`,
@@ -33,7 +63,7 @@ the SAME codes (owner rulings 2026-10-14). Every verdict carries a modifier;
 | PROVEN-full | unbounded (inductive) proof | 0 | `proven-full` |
 | PROVEN-bounded(n) | no difference for n design cycles from reset; still a proof | 0 | `proven-bounded` (+ `bound`: n) |
 | TESTED-sampled(N) | a sampled effort preset (`quick-check`/`test`/`long-check`): N input vectors agreed; not a proof | 0 | `tested-sampled` (+ `vectors`: N) |
-| TIMEOUT-time | any clock limit: `formal.timeout`, the wall deadline, cvc5 TIMEOUT/RESOURCEOUT/INTERRUPTED, a step budget; no proof, no counterexample | 0 + warning | `timeout-time` |
+| TIMEOUT-budget | a work budget ran out: `formal.work_budget` (cvc5 RESOURCEOUT under `rlimit-per`), a conflict or step count; no proof, no counterexample | 0 + warning | `timeout-budget` |
 | TIMEOUT-memory | out of memory, caught instead of a crash: cvc5 MEMOUT, a forked worker killed at the RLIMIT_AS backstop, `std::bad_alloc` | 0 + warning | `timeout-memory` |
 | REFUTED-cex | a real counterexample trace, including one that needs only a free blackbox / trusted-box OUTPUT, and a refute only at a trusted-box INPUT (`bbin:`): the boxed model is the contract | 10 | `refuted-cex` |
 | REFUTED-interface | a TOP port NAME exists on one side only (a width mismatch is fine; a one-sided input that is not observable -- in the cone of influence of no output, e.g. a `clk` feeding only assertions or instances whose outputs nobody reads -- is ignored and noted in the detail); the selected top only, never a hierarchy child | 7 | `refuted-interface` |
@@ -56,7 +86,7 @@ several attempts (the auto portfolio) is classified from its deciding
 attempt's own detail (`Query_result::cause_detail`), so one arm's wall-clock
 kill never hides another arm's contradictory assumptions, and one engine that
 cannot check the logic -- or that crashed, or gave up with no reason -- plus
-another that timed out is TIMEOUT-time (owner ruling 2026-10-15: an
+another that timed out is TIMEOUT-budget (owner ruling 2026-10-15: an
 undecided-by-time result is never REFUTED-unexplained; the crash stays in the
 detail). Only a design-level refusal (the encoder cannot model the design)
 and a contradictory assume set outrank a time limit.
@@ -68,7 +98,7 @@ armed before it: the clock census it needs is taken per DEFINITION
 instances, with an order-free occurrence walk), only when a one-sided input
 needs it, and the one-sided-input observability walks share one step budget
 before a single backward pass from every compared point answers the rest. A
-deadline reached there is TIMEOUT-time.
+deadline reached there is TIMEOUT-budget.
 
 `lec.verdict` is `tested-sampled` and `lec.sampling.effort_reached` names the level.
 The reached level can be LOWER than requested when the timeout or repeated
@@ -154,7 +184,7 @@ is encoded as usual; the sampler (`effort.cpp`) then works on it in two ways:
 Before this, every sampled step was an SMT query on a fresh non-incremental
 solver (the cvc5 1.4.2 profiles are non-incremental) that re-bit-blasted the
 whole unrolling, with the power-on state left free so a "fully pinned" query
-was a real search: dino's `test` reached formal.timeout=300 s while a proof
+was a real search: dino's `test` reached formal.work_budget=300 s while a proof
 took 1.8 s. Now (mada4): quick-check 2.7 s, test 3.5 s, long-check 11.9 s,
 proof 1.8 s; the bug1 mutation is REFUTED-cex at `test` in 6.5 s (a proof
 takes 199 s). Sampling stops a little before the wall deadline (5% of the
@@ -308,7 +338,7 @@ an exact equivalence), and a query left without arrays is solved as QF_BV.
 cvc5's lazy array solver case-split on every pair of symbolic addresses of the
 unrolling: two 4x8 lanes written through an unknown address took 21 s at BMC
 bound 2 and timed out at bound 3 at 120 s (now about 7 s and 18 s; deeper
-bounds still grow quickly, so `auto` on that design ends TIMEOUT-time).
+bounds still grow quickly, so `auto` on that design ends TIMEOUT-budget).
 
 For a memory-to-bank induction bridge, the memory is represented by stores of
 independent bank state symbols at each valid address. Read definitions are
@@ -536,9 +566,9 @@ search; the bench run reported 30 min in total. The old driver then re-proved `R
 `Rocket` inlined, a bigger miter around the same open question, and ended
 TIMEOUT, discarding the known CEX).
 
-So the confirmation is **bounded** (`formal.lec.confirm_timeout`, default 30 s,
+So the confirmation is **bounded** (`formal.lec.confirm_work`, default 30 s,
 raised to twice the parent's own boxed proof time, never above a third of
-`formal.timeout`, 0 = uncapped; settable as `--set formal.lec.confirm_timeout=N`), and when it stays undecided nothing climbs: the
+`formal.work_budget`, 0 = uncapped; settable as `--set formal.lec.confirm_work=N`), and when it stays undecided nothing climbs: the
 parent's boxed proof already stands, and so does every ancestor's. If *every*
 other def proved in pass A, the whole design is equivalent assuming the block pair
 is, and the block pair is not, so the top is **REFUTED-cex** (exit 10) carrying the
@@ -552,9 +582,9 @@ any other undischarged def, keeps its own cause; a parent that *proves* with the
 block inlined still ABSORBS it exactly as before. The residual risk is an
 equivalent design whose block differs only at inputs the caller never supplies,
 **and** whose absorbing proof is too hard to finish within the cap: raise
-`confirm_timeout` for such a design. The cap also trades away real traces: with
+`confirm_work` for such a design. The cap also trades away real traces: with
 one tap broken, lhdsuite `matched_filter` ends at 31 s with the block witness under
-the default cap, but with `confirm_timeout=0` its flat confirmation settles at
+the default cap, but with `confirm_work=0` its flat confirmation settles at
 92 s with a genuine from-reset top-level trace (dino's confirm already runs at the
 top and is unaffected). Use `0` when the replayable trace matters more than time.
 (`tests/lec_hier_topdown_test.sh` case `s_block`.)
@@ -736,7 +766,7 @@ directly now.
 ## 7. Verdict discipline
 
 PROVEN-* means equivalent (PROVEN-bounded(n) for n cycles); REFUTED-cex means
-definitively different. A clock or memory limit is TIMEOUT-time / TIMEOUT-memory
+definitively different. A clock or memory limit is TIMEOUT-budget / TIMEOUT-memory
 (no proof, no counterexample); unsupported timing is REFUTED-unsupported (or
 REFUTED-unchecked when an option forced the engine); ambiguous correspondence is
 an internal trigger to iterate, and only if it is still unresolved at the top

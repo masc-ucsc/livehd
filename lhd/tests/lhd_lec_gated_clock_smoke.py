@@ -77,7 +77,7 @@ def synth(name):
 def verdict(work, top, ref):
     out = work / f'lec_{ref.stem}.json'
     subprocess.run([lhd, 'lec', '--impl', f'lg:{work}/synth/net', '--ref', f'verilog:{ref}', '--lib', f'lg:{root}/cells',
-                    '--top', top, '--set', 'formal.effort=proof', '--set', 'formal.timeout=10',
+                    '--top', top, '--set', 'formal.effort=proof', '--set', 'formal.work_budget=10',
                     '--workdir', str(work / f'lec_{ref.stem}'), '--result-json', str(out)], capture_output=True, timeout=20)
     result = json.loads(out.read_text())
     assert 'lec' in result, result.get('error')

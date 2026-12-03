@@ -15,12 +15,13 @@
 
 int main(int argc, char** argv) {
   namespace ph = livehd::physical;
+  namespace pl = livehd::placement;
   try {
     std::vector<std::string> lefs;
     std::string              def, net_name, output, rc_file, liberty, driver, rc_output;
     bool                     check_only = false, straight = false, probe = false, clear_routes = false;
     size_t                   patterns  = 10000;
-    int                      budget_ms = 1000;
+    int                      work      = 2000000;  // work steps (deterministic; replaces --budget-ms)
     for (int i = 1; i < argc; ++i) {
       const std::string key = argv[i];
       if (++i == argc) {
@@ -40,18 +41,17 @@ int main(int argc, char** argv) {
         clear_routes = true;
       } else if (key == "--straight" && std::string(argv[i]) == "true") {
         straight = true;
-      } else if (key == "--patterns" || key == "--budget-ms") {
+      } else if (key == "--patterns" || key == "--work") {
         const std::string value  = argv[i];
         int               parsed = 0;
         const auto        result = std::from_chars(value.data(), value.data() + value.size(), parsed);
-        if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || parsed <= 0
-            || (key == "--budget-ms" && parsed > 3600000)) {
+        if (result.ec != std::errc{} || result.ptr != value.data() + value.size() || parsed <= 0) {
           throw std::invalid_argument("invalid positive diagnostic search budget");
         }
         if (key == "--patterns") {
           patterns = parsed;
         } else {
-          budget_ms = parsed;
+          work = parsed;
         }
       } else if (key == "--rc-file") {
         rc_file = argv[i];
@@ -124,17 +124,18 @@ int main(int argc, char** argv) {
     const auto                       occupancy = ph::routing_occupancy(tech, fp, fp.dbu);
     const auto                       profile   = livehd::placement::signal_route_profile(ph::resolve_tech_profile(tech), tech);
     livehd::placement::Signal_router router(tech, fp, occupancy, profile);
-    const auto                       deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(budget_ms);
+    const pl::Work_budget            budget("signal_route", static_cast<uint64_t>(work));
     if (probe) {
       const auto result = router.probe_route(*net,
                                              {
-                                                 {10000, patterns, deadline},
+                                                 {10000, patterns, budget},
                                                  {},
                                                  false,
                                                  straight
       });
-      std::cout << "routable=" << result.routable << " timed_out=" << result.timed_out << " access=" << result.access_examined
-                << " patterns=" << result.patterns_examined << " reason=" << result.reason << '\n';
+      std::cout << "routable=" << result.routable << " work_exhausted=" << result.work_exhausted
+                << " access=" << result.access_examined << " patterns=" << result.patterns_examined << " reason=" << result.reason
+                << '\n';
       return result.routable ? 0 : 2;
     }
     livehd::placement::Signal_route_proposals result;
@@ -172,7 +173,7 @@ int main(int argc, char** argv) {
       std::cerr << '\n';
       result = router.try_route(*net,
                                 {
-                                    {10000, patterns, deadline},
+                                    {10000, patterns, budget},
                                     corridor,
                                     false
       });
@@ -193,7 +194,7 @@ int main(int argc, char** argv) {
     } else {
       result = router.try_route(*net,
                                 {
-                                    {10000, patterns, deadline},
+                                    {10000, patterns, budget},
                                     {},
                                     false
       });

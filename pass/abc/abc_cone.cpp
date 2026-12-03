@@ -21,12 +21,12 @@ int Abc_NtkDarCec(Abc_Ntk_t*, Abc_Ntk_t*, int, int, int);
 
 namespace livehd::abc {
 namespace {
-// What a provider accepts and how it maps. A critical cone is small, has five seconds, and is mapped for delay
-// alone. A whole color has no size limit, ten minutes, and the area recovery of ordinary region synthesis, because
-// only the paths the placement found critical should pay for speed.
+// What a provider accepts and how it maps. A critical cone is small (the input/output/node counts bound its work) and
+// is mapped for delay alone. A whole color has no size limit and the area recovery of ordinary region synthesis,
+// because only the paths the placement found critical should pay for speed. No wall-clock limit: a 5 s / 10 min
+// admission cap made whether a cone was remapped depend on machine load (retired 2026-12-02); elapsed time is a stat.
 struct Cut_profile {
   size_t      inputs, outputs, nodes;
-  double      limit_ms;
   bool        area_recovery;
   const char* module;
 };
@@ -74,10 +74,10 @@ std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth
   ctx.elapsed_ms             = elapsed;
   ctx.admission              = [&](std::string_view) {
     const auto now = cost::process_footprint_bytes();
-    return !refused && elapsed() < profile.limit_ms && (now <= entry_bytes || now - entry_bytes < (uint64_t{12} << 30));
+    return !refused && (now <= entry_bytes || now - entry_bytes < (uint64_t{12} << 30));
   };
   ctx.fits        = [&](uint64_t, size_t, size_t) { return ctx.admission("memory"); };
-  ctx.refuse_time = ctx.refuse_memory = [&](std::string) { refused = true; };
+  ctx.refuse_memory                   = [&](std::string) { refused = true; };
   ctx.trace_stage                     = [](std::string_view) {};
   ctx.pause_graph = ctx.resume_graph = [] {};
   ctx.critical_output                = [](size_t, synth::Region_qor&) {};
@@ -94,7 +94,7 @@ std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth
       sink.rollback(mark);
       return {};
     }
-    // The 5 s budget is for mapping; the per-cone Liberty read does not count.
+    // The elapsed stat is for mapping; the per-cone Liberty read does not count.
     start = std::chrono::steady_clock::now();
     std::optional<Wire_load_scope> wires;
     if (!boundary.wire.length_um.empty()) {
@@ -127,18 +127,18 @@ std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth
 }
 std::optional<synth::Cone_mapping> map_cone(const synth::Lnet& logic, const synth::Cone_boundary& boundary,
                                             const std::string& liberty) {
-  return map_cut(logic, boundary, liberty, {12, 8, 128, 5000, false, "placed_critical_cone"});
+  return map_cut(logic, boundary, liberty, {12, 8, 128, false, "placed_critical_cone"});
 }
 // Two ways to map a color: with the area recovery of ordinary region synthesis, and for delay alone as a cone is.
 std::optional<synth::Cone_mapping> map_color(const synth::Lnet& logic, const synth::Cone_boundary& boundary,
                                              const std::string& liberty) {
   const auto none = std::numeric_limits<size_t>::max();
-  return map_cut(logic, boundary, liberty, {none, none, none, 600000, true, "placed_color"});
+  return map_cut(logic, boundary, liberty, {none, none, none, true, "placed_color"});
 }
 std::optional<synth::Cone_mapping> map_color_delay(const synth::Lnet& logic, const synth::Cone_boundary& boundary,
                                                    const std::string& liberty) {
   const auto none = std::numeric_limits<size_t>::max();
-  return map_cut(logic, boundary, liberty, {none, none, none, 600000, false, "placed_color_delay"});
+  return map_cut(logic, boundary, liberty, {none, none, none, false, "placed_color_delay"});
 }
 // Bounded combinational equivalence of two networks over the same inputs, output by output.
 bool prove_equal(const synth::Lnet& before, const synth::Lnet& after) {

@@ -16,7 +16,7 @@ module structural_wiring(input signed [2:0] s, input [2:0] u,
 endmodule
 V
 "$lhd" lec --impl verilog:structural_wiring/structural_wiring.v --ref verilog:reference.v \
- --top structural_wiring --workdir work --set formal.effort=proof --set formal.timeout=5 \
+ --top structural_wiring --workdir work --set formal.effort=proof --set formal.work_budget=5 \
  --set formal.simfail=false --set pass.satopt=false \
  --result-json result.json -q
 python3 - <<'PY'

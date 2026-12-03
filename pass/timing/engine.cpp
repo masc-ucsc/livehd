@@ -11,6 +11,7 @@
 #include <queue>
 #include <stdexcept>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
@@ -24,6 +25,8 @@ namespace {
 // delay `tau`. Delay is the sink's middle-threshold crossing less the ramp's own, slew the sink's lower->upper span.
 // A long heavily loaded net then reports the multi-ns slew OpenSTA reports at its far sinks; a short wire leaves
 // the driver slew unchanged (delay = tau when tau is under 0.1% of the slew, as OpenSTA does).
+// Each crossing is the midpoint of a fixed bisection; a Newton root first lets the bisection skip the evaluations
+// whose side is already known, so the result is bit-identical to evaluating every midpoint (about 1.9x faster).
 std::pair<float, float> ramp_through_pole(float slew, float tau, const Cell_types::Slew_measure& m) {
   if (!(tau > 0)) {
     return {0.f, slew};
@@ -31,9 +34,9 @@ std::pair<float, float> ramp_through_pole(float slew, float tau, const Cell_type
   if (!(slew > 0) || tau < slew * 1e-3f) {
     return {tau, slew};
   }
-  const double T   = double(slew) * m.derate / (m.upper - m.lower);  // the full 0->1 ramp duration
-  const double tc  = tau;
-  const auto   y   = [&](double t) {
+  const double T  = double(slew) * m.derate / (m.upper - m.lower);  // the full 0->1 ramp duration
+  const double tc = tau;
+  const auto   y  = [&](double t) {
     if (t <= 0) {
       return 0.0;
     }
@@ -42,11 +45,60 @@ std::pair<float, float> ramp_through_pole(float slew, float tau, const Cell_type
     }
     return 1 - tc / T * (std::exp(-(t - T) / tc) - std::exp(-t / tc));
   };
-  const auto cross = [&](double v) {
-    double lo = 0, hi = T + 30 * tc;
+  // y and its slope from one exponential, for the root search only (as accurate as y, not bit-equal to it)
+  const double tail    = -std::expm1(-T / tc);  // 1 - e^(-T / tc)
+  const auto   y_slope = [&](double t) {
+    if (t <= T) {
+      const double e = -std::expm1(-t / tc);
+      return std::pair{(t - tc * e) / T, e / T};
+    }
+    const double d = std::exp(-(t - T) / tc) * tail;
+    return std::pair{1 - tc / T * d, d / T};
+  };
+  // |computed y - true y| stays far below this (the tail term cancels by up to tc / T).
+  const double eps   = 1e-13 * (1 + tc / T);
+  const double width = T + 30 * tc;
+  const auto   cross = [&](double v) {
+    // The bisection below is the reference: its path decides the result. y is monotone, so once y(r - d) and y(r + d)
+    // bracket v with a margin over the rounding of y, a midpoint outside (r - d, r + d) needs no evaluation.
+    double a = 0, b = width, r = std::min(b, v * T + tc), f = 0, s = 0;
+    for (int k = 0; k < 100; ++k) {
+      std::tie(f, s) = y_slope(r);
+      if (f == v || b - a <= 1e-15 * width) {
+        break;
+      }
+      (f < v ? a : b) = r;
+      double next     = s > 0 ? r - (f - v) / s : .5 * (a + b);
+      if (!(next > a && next < b)) {
+        next = .5 * (a + b);
+      }
+      if (std::abs(next - r) <= 1e-15 * width) {
+        break;  // f and s stay those of r
+      }
+      r = next;
+    }
+    // Midpoints at or under below_r are below v, at or over above_r above it. |y''| <= 1 / (tc T), so around r
+    // y(r + d) >= y(r) + s d - d^2 / (2 tc T) (and symmetrically below): a half-width d from the slope alone when
+    // that clears v by the rounding margin; else two evaluations of y at growing distances.
+    double       below_r = -1, above_r = width + 1;
+    const double slope_r = s * (1 - 1e-9), need = std::abs(f - v) + 2 * eps;
+    if (const double d = 2 * need / std::max(slope_r, 1e-300); slope_r > 0 && d * d / (2 * tc * T) < .5 * slope_r * d) {
+      below_r = r - d;
+      above_r = r + d;
+    } else {
+      for (double probe = 1e-12 * width; probe < width; probe *= 100) {
+        if (y(r - probe) + eps < v - eps && y(r + probe) - eps > v + eps) {
+          below_r = r - probe;
+          above_r = r + probe;
+          break;
+        }
+      }
+    }
+    double lo = 0, hi = width;
     for (int i = 0; i < 40 && hi - lo > 1e-4; ++i) {
-      const double mid = .5 * (lo + hi);
-      (y(mid) < v ? lo : hi) = mid;
+      const double mid   = .5 * (lo + hi);
+      const bool   below = mid <= below_r ? true : mid >= above_r ? false : y(mid) < v;
+      (below ? lo : hi)  = mid;
     }
     return .5 * (lo + hi);
   };
@@ -1797,6 +1849,7 @@ void Engine::forward_early(bool trace_origins) {
   early_arrival_.assign(netlist_.pins() * G * 2, inf);
   early_slew_.assign(netlist_.pins() * G * 2, 0.f);
   hold_launch_.assign((clock_spread_ || trace_origins) ? early_arrival_.size() : 0, {});
+  early_port_.assign(trace_origins ? early_arrival_.size() : 0, no_index);  // a trace only: no timed value reads it
   const auto at = [&](uint32_t pin, size_t g, unsigned t) { return (static_cast<size_t>(pin) * G + g) * 2 + t; };
   for (const auto& port : netlist_.ports()) {
     const auto pin = netlist_.pin(port.cell, 0);
@@ -1811,6 +1864,9 @@ void Engine::forward_early(bool trace_origins) {
       const auto seed               = input_seed(port.cell, h, t, true);
       early_arrival_[at(pin, g, t)] = seed.arrival;
       early_slew_[at(pin, g, t)]    = seed.slew;
+      if (!early_port_.empty()) {
+        early_port_[at(pin, g, t)] = pin;
+      }
     }
   }
   for (uint32_t pin = 0; pin < netlist_.pins(); ++pin) {
@@ -1839,6 +1895,9 @@ void Engine::forward_early(bool trace_origins) {
           const auto [d, sl]          = virtual_net(net) ? virtual_sink(net, p, h, t, early_slew_[at(driver, g, t)])
                                                          : ramp_through_pole(early_slew_[at(driver, g, t)], wd, types_.slew_measure(h));
           early_arrival_[at(p, g, t)] = early_arrival_[at(driver, g, t)] + d;
+          if (!early_port_.empty()) {
+            early_port_[at(p, g, t)] = early_port_[at(driver, g, t)];
+          }
           early_slew_[at(p, g, t)]    = sl;
           if (!hold_launch_.empty()) {
             auto launch                = hold_launch_[at(driver, g, t)];
@@ -1882,6 +1941,9 @@ void Engine::forward_early(bool trace_origins) {
           if (!hold_launch_.empty()) {
             const auto from   = hold_launch_[at(from_pin, g, in)];
             auto&      winner = hold_launch_[at(p, g, out)];
+            if (!early_port_.empty() && candidate < best) {
+              early_port_[at(p, g, out)] = early_port_[at(from_pin, g, in)];
+            }
             winner.consider(best, from.pin, candidate);
             if (from.second != inf) {
               winner.consider(best, from.second_pin, from.second + delay);
@@ -1979,6 +2041,27 @@ Engine::Hold_path Engine::worst_hold_path(uint32_t pin) {
     forward_early(true);
   }
   return hold_path(e);
+}
+
+uint32_t Engine::hold_port_origin(uint32_t pin) {
+  if (endpoint_of(pin) == no_endpoint || hold_slack_.empty() || !report_.hold_computed) {
+    return no_index;
+  }
+  if (early_port_.empty() || early_port_.size() != early_arrival_.size()) {  // none yet, or an edit session resized the walk
+    forward_early(true);
+  }
+  float    earliest = inf;
+  uint32_t port     = no_index;
+  for (size_t g = 0; g < groups_; ++g) {
+    for (unsigned t = 0; t < 2; ++t) {
+      const size_t index = (static_cast<size_t>(pin) * groups_ + g) * 2 + t;
+      if (early_arrival_[index] < earliest) {
+        earliest = early_arrival_[index];
+        port     = early_port_[index];
+      }
+    }
+  }
+  return port;
 }
 
 void Engine::check_hold() {

@@ -1210,8 +1210,8 @@ Proof_result prove_instance(const Rule& rule, const Analyses& analyses, const Sk
   }
   livehd::lec::Lec_options options;
   options.cones       = "false";
-  options.timeout     = timeout_s;
-  options.min_timeout = 1;
+  options.work_budget     = timeout_s;
+  options.min_work = 1;
   livehd::lec::Query_result result;
   try {
     result = livehd::lec::prove_equal(lg->g.get(), rg->g.get(), options);

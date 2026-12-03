@@ -676,7 +676,7 @@ uint64_t parallel_memory_limit() {
 }  // namespace
 
 void Region_driver::map_regions(std::span<const livehd::partition::Region_body> regions) {
-  if (!refusal_.empty() || !time_refusal_.empty()) {
+  if (!refusal_.empty()) {
     return;
   }
   const auto     ware_begin    = ware_regions_.size();
@@ -727,14 +727,13 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
   // A refusal is a ROOT CAUSE, so the one the run reports must be the FIRST
   // region's in partition order -- not whichever lane happened to finish first.
   size_t                                 refusal_job = regions.size();
-  std::string                            first_refusal, first_time_refusal;
-  auto                                   note_refusal = [&](size_t job, const std::string& refusal, const std::string& timeout) {
-    if ((refusal.empty() && timeout.empty()) || job >= refusal_job) {
+  std::string                            first_refusal;
+  auto                                   note_refusal = [&](size_t job, const std::string& refusal) {
+    if (refusal.empty() || job >= refusal_job) {
       return;
     }
-    refusal_job        = job;
-    first_refusal      = refusal;
-    first_time_refusal = timeout;
+    refusal_job   = job;
+    first_refusal = refusal;
   };
   // Even a failed thread creation must join existing jobs before their captured
   // result buffers, condition variable and region views are destroyed.
@@ -761,7 +760,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
       }
       --active;
       reserved -= lane.projection;
-      note_refusal(lane.job, lane.driver->refusal_, lane.driver->time_refusal_);
+      note_refusal(lane.job, lane.driver->refusal_);
     }
   };
 
@@ -778,7 +777,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
       qor_.pop_back();
     }
     next_region_id_ = saved_id;
-    note_refusal(job, refusal_, time_refusal_);
+    note_refusal(job, refusal_);
   };
 
   while (next < regions.size() || active != 0) {
@@ -887,8 +886,7 @@ void Region_driver::map_regions(std::span<const livehd::partition::Region_body> 
     worker.region_delay_targets_.clear();
   }
   if (refusal_job != regions.size()) {
-    refusal_      = first_refusal;  // the lowest-index region's, whoever mapped it
-    time_refusal_ = first_time_refusal;
+    refusal_ = first_refusal;  // the lowest-index region's, whoever mapped it
   }
   for (auto& row : results) {
     if (row) {
@@ -1049,7 +1047,7 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
   // A refusal already happened: work() will make it fatal once the backend is
   // torn down, so translating the remaining regions can only burn time and
   // overwrite the FIRST refusal -- the one that is the actual root cause.
-  if (!refusal_.empty() || !time_refusal_.empty()) {
+  if (!refusal_.empty()) {
     return;
   }
 
@@ -1550,7 +1548,6 @@ void Region_driver::map_region(const livehd::partition::Region_body& rb) {
     }
     return !over_budget(rb.module_name, blast.rss_before, blast.blast_total, blast.blast_total);
   };
-  ctx.refuse_time     = [&](std::string why) { time_refusal_ = std::format("region '{}': {}", rb.module_name, why); };
   ctx.refuse_memory   = [&](std::string why) { refusal_ = std::format("region '{}': {}", rb.module_name, why); };
   ctx.pause_graph     = [&] { graph_pause.pause(); };
   ctx.resume_graph    = [&] { graph_pause.resume(); };
@@ -2010,7 +2007,8 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
     const auto baseline = tune_options(w.options);
     std::erase_if(candidates, [&](const auto& c) { return tune_options(c.options) == baseline; });
     auto       selected   = w.options;
-    const auto tune_start = std::chrono::steady_clock::now();
+    // Bounded by counts only (attempts, patience): a wall-clock cap made the kept candidate depend on machine load
+    // (synth.tune.time_ms, retired 2026-12-02).
     uint32_t   attempts   = 0;
     uint32_t   rejects    = 0;  // consecutive non-improving candidates
     for (const auto& candidate : candidates) {
@@ -2019,10 +2017,7 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
         std::print("[pass.abc] ware region='{}' stopped: {} consecutive candidates did not improve\n", name, rejects);
         break;
       }
-      if (attempts++ >= startup_opts_.tune_attempts
-          || (startup_opts_.tune_time_ms
-              && std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - tune_start).count()
-                     >= static_cast<int64_t>(startup_opts_.tune_time_ms))) {
+      if (attempts++ >= startup_opts_.tune_attempts) {
         break;
       }
       hhds::GraphLibrary backup;
@@ -2079,7 +2074,7 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
       if (incr_) {
         incr_->save();
       }
-      const bool mapped  = qor_.size() == count + 1 && refusal_.empty() && time_refusal_.empty();
+      const bool mapped  = qor_.size() == count + 1 && refusal_.empty();
       auto       trial_q = mapped ? qor_.back() : previous;
       if (qor_.size() > count) {
         qor_.resize(count);
@@ -2133,10 +2128,9 @@ void Region_driver::optimize_ware(hhds::GraphLibrary& outlib, std::string_view t
         score    = std::move(trial_score);
       }
       incr_ = nullptr;  // candidate_cache releases its libraries at the end of this iteration
-      if (!refusal_.empty() || !time_refusal_.empty()) {
-        std::print("[pass.abc] ware: trial budget reached; retained previous module: {}{}\n", refusal_, time_refusal_);
+      if (!refusal_.empty()) {
+        std::print("[pass.abc] ware: trial budget reached; retained previous module: {}\n", refusal_);
         refusal_.clear();
-        time_refusal_.clear();
         break;
       }
     }

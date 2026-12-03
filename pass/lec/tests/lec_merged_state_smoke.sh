@@ -54,7 +54,7 @@ VERILOG
 check() {
   local tag=$1 ref=$2 impl=$3 engine=$4 expected=$5 rc=0
   "$LHD" lec --set formal.effort=proof --ref "verilog:$WORK/$ref.v" --impl "verilog:$WORK/$impl.v" --top dut \
-    --set "formal.engine=$engine" --set formal.bound=3 --set formal.timeout=5 \
+    --set "formal.engine=$engine" --set formal.bound=3 --set formal.work_budget=5 \
     --set formal.lec.semdiff=none --set formal.lec.hier=false --set formal.simfail=false \
     --set lhd.incremental=false --workdir "$WORK/$tag" --result-json "$WORK/$tag.json" \
     > "$WORK/$tag.log" 2>&1 || rc=$?

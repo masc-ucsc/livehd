@@ -90,7 +90,7 @@ blocks with `--formal '<glob>'`.
 
 - `--ref` is the reference, `--impl` the implementation; each is
   `verilog:`/`pyrope:`/`ln:`/`lg:`. Solver `--set formal.solver=...`, budget
-  `--set formal.timeout=SECONDS`.
+  `--set formal.work_budget=SECONDS`.
 - Read `lec.verdict` with `lec.bounded` and `lec.bound`: `proven` bounded holds
   only to that depth; `refuted` is a real difference (find which side is
   wrong); `unknown`/timeout leaves the claim open, so back it with simulation.

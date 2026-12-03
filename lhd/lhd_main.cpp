@@ -64,6 +64,23 @@ std::filesystem::path executable_path(const char* argv0) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  // `lhd step STEP --workdir W [--set k=v]...` is `lhd synth --only STEP --workdir W ...`: with no sources, the workdir's
+  // recorded invocation supplies the run's arguments (todo/livehd/3f-flowsteps.html).
+  std::vector<char*> step_argv;
+  if (argc >= 2 && std::string_view(argv[1]) == "step") {
+    if (argc < 3 || std::string_view(argv[2]).starts_with("-")) {
+      std::fprintf(stderr,
+                   "usage: lhd step STEP --workdir W [--set k=v]...   (= lhd synth --only STEP --workdir W; "
+                   "`lhd synth --workdir W --list-steps` lists the steps)\n");
+      return 2;
+    }
+    static char synth_word[] = "synth", only_word[] = "--only";
+    step_argv = {argv[0], synth_word, only_word, argv[2]};
+    step_argv.insert(step_argv.end(), argv + 3, argv + argc);
+    argc = static_cast<int>(step_argv.size());
+    step_argv.push_back(nullptr);
+    argv = step_argv.data();
+  }
   if (argc >= 2 && std::string_view(argv[1]) == "--route-worker") {
     // A route worker belongs to its coordinator: it stops when the coordinator goes away, also when that is killed.
 #ifdef __linux__
@@ -120,6 +137,15 @@ int main(int argc, char** argv) {
       std::fprintf(stderr, "lhd place-chunks: %s\n", e.what());
       return 1;
     }
+  }
+  if (argc >= 2 && std::string_view(argv[1]) == "pcrs-replay") {
+    I_setup();
+    // The foreign-DEF form stays for runs without step checkpoints (it rebuilds the graph from the DEF: no clock roles,
+    // not byte-identical to the flow). A workdir run with lhd.steps=light restarts the real step instead.
+    std::fprintf(stderr,
+                 "lhd pcrs-replay: kept for DEFs without a step checkpoint; on a workdir run with --set lhd.steps=light use "
+                 "`lhd step pass.pcrs.clock.final --workdir W` (the flow's own state, byte-identical)\n");
+    return lhd::pcrs_replay(argc, argv);
   }
   if (argc == 4 && std::string_view(argv[1]) == "--placement-snapshot-owner") {
     return livehd::placement::gui::serve_frozen_owner(std::atoi(argv[2]), std::atoi(argv[3]));

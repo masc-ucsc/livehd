@@ -1,6 +1,6 @@
 /*
 :lec_top: cbs
-:lec_set: formal.phase_sched=false formal.timeout=60
+:lec_set: formal.phase_sched=false formal.work_budget=85
 ONE bit of a multi-bit clock input drives every clock in a design that NEEDS
 edge normalization (a negedge flop). pass.single_edge keys a clock by its input
 net and once declined ANY clock on a bus bit, so with the phase schedule off

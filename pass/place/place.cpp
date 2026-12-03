@@ -102,6 +102,7 @@
 #include "reset_tree.hpp"
 #include "resize_engine.hpp"
 #include "routing_tracks.hpp"
+#include "row_occupancy.hpp"
 #include "signal_router.hpp"
 #include "steiner_net.hpp"
 #include "steiner_topology.hpp"
@@ -761,6 +762,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     h = hash_text("clock-layers:" + o.clock_layers + ":trunk:" + std::to_string(o.clock_trunk_drive_steps), h);
     if (o.clock_balance) {
       h = hash_text(o.clock_balance_unverified ? "clock-balance-unverified" : "clock-balance-verified", h);
+      if (o.clock_balance_bounds) {  // absent at the default, so existing identities stay valid
+        h = hash_text(std::format("clock-balance-bounds:{}", o.clock_balance_bounds), h);
+      }
     }
     if (o.clock_source_fork) {
       h = hash_text("sized-clock-source-root-v1", h);
@@ -790,6 +794,12 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     if (o.clock_leaf_pull > 0) {
       h = hash_text(std::format("clock-leaf-centroids-v1:{}", o.clock_leaf_pull), h);
     }
+    if (o.clock_trunk_replant) {  // absent at the default, so existing identities stay valid
+      h = hash_text("clock-trunk-replant-v1", h);
+    }
+    if (o.clock_trunk_fanout > 0) {
+      h = hash_text(std::format("clock-trunk-fanout:{}", o.clock_trunk_fanout), h);
+    }
     for (const auto& [pin, steps] : o.clock_leaf_schedule) {
       h = hash_text(std::format("{}:{}:{}", pin.size(), pin, steps), h);
     }
@@ -812,7 +822,7 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
   }
   if (o.satlegalize) {
     const auto& a = o.satlegalize_options;
-    h             = hash_text(std::format("satlegalize:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
+    h             = hash_text(std::format("satlegalize:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
                                           a.backend,
                                           a.encoding,
                                           a.max_cells,
@@ -822,7 +832,6 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
                                           a.move_sites,
                                           a.move_rows,
                                           a.conflicts,
-                                          a.milliseconds,
                                           a.skip_conflicts,
                                           a.boundary_growth),
                               h);
@@ -870,7 +879,7 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
                               t.pair_move_sites,
                               t.pair_move_rows,
                               t.sat_conflicts,
-                              t.sat_milliseconds,
+                              t.sat_rounds,
                               t.critical_pair_limit,
                               t.local_pair_limit,
                               t.backend,
@@ -1071,10 +1080,16 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
                                           l.global_astar_weight,
                                           o.allow_increase_area),
                               h);
+    if (!o.legroute_verdict_real) {  // the stop judges the comfort plan (synth.place.legroute.verdict=comfort)
+      h = hash_text("legroute-verdict:comfort", h);
+    }
     if (l.pg_partial_tracks || l.share_from_profile || l.global_rip_window || l.real_share > 0) {  // p5g capacity model
       h = hash_text(
           std::format("legroute-p5g:{}:{}:{}:{}", l.pg_partial_tracks, l.share_from_profile, l.global_rip_window, l.real_share),
           h);
+    }
+    if (l.pg_partial_from_profile) {  // place.legroute.pg_partial_tracks=auto: the profile decides (sky130hd on)
+      h = hash_text("legroute-pg-partial:profile", h);
     }
     const auto& p = o.legroute_plan;
     h             = hash_text(std::format("legroute-plan:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}",
@@ -3661,6 +3676,95 @@ void capture(View& v, const ph::Technology& tech, bool full) {
   // Recompute offsets after changing rows/orientations and round GP coordinates
   // consistently with the graph that STA and subsequent exports will read.
   make_arrays(v, tech);
+}
+// synth.place.pcrs.trunk_replant (route handoff): the GP rounds of final legalization move an installed clock tree's
+// buffers with ordinary net edges, and a chain of trunk buffers slides along its two-pin nets toward the source (ASAP7
+// liteeth: the root repeater 415 um off its plan, leaving a 324 um trunk wire with a 510 ps slew). Each trunk buffer (one
+// that drives another tree buffer) goes back to the position the stage started from (where the tree planned it), shifted
+// by the mean move of the loads at the frontier below it (leaf buffers, gates, flops), so the trunk follows its sinks but
+// keeps its planned spacing. The leaves stay where GP put them. The router gives every buffer its site.
+struct Trunk_replant {
+  size_t moved    = 0;
+  double total_um = 0, max_um = 0;
+};
+Trunk_replant replant_clock_trunk(const View& v, ph::Floorplan& frame, const ph::Floorplan& seed) {
+  Trunk_replant                                 out;
+  const size_t                                  n = std::min(v.cells.size(), frame.components.size());
+  std::vector<char>                             tree(n, 0);
+  std::vector<std::vector<size_t>>              children(n);
+  absl::flat_hash_map<std::string_view, size_t> seed_index;
+  for (size_t i = 0; i < seed.components.size(); ++i) {
+    seed_index.emplace(seed.components[i].name.view(), i);
+  }
+  for (size_t i = 0; i < n; ++i) {
+    tree[i] = v.cells[i].node.attr(attrs::pcrs_clock_buffer).has();
+  }
+  for (const auto& [driver, sinks] : v.nets) {
+    const auto d = v.cell.find(driver.instance);
+    if (d == v.cell.end() || d->second >= n || !tree[d->second]) {
+      continue;
+    }
+    for (const auto& sink : sinks) {
+      if (const auto s = v.cell.find(sink.instance); s != v.cell.end() && s->second < n && s->second != d->second) {
+        children[d->second].push_back(s->second);
+      }
+    }
+  }
+  const auto seed_of = [&](size_t i) -> const ph::Component* {
+    const auto it = seed_index.find(frame.components[i].name.view());
+    return it == seed_index.end() ? nullptr : &seed.components[it->second];
+  };
+  const auto trunk = [&](size_t i) { return tree[i] && std::ranges::any_of(children[i], [&](size_t c) { return tree[c]; }); };
+  // Mean move of the frontier below each trunk buffer (memoized; a cycle cannot occur in a tree, the guard bounds it).
+  std::vector<std::optional<std::array<double, 3>>> below(n);  // sum dx, sum dy, count
+  std::vector<char>                                 visiting(n, 0);
+  std::function<std::array<double, 3>(size_t)>      frontier = [&](size_t i) -> std::array<double, 3> {
+    if (below[i]) {
+      return *below[i];
+    }
+    std::array<double, 3> sum{};
+    if (visiting[i]) {
+      return sum;
+    }
+    visiting[i] = 1;
+    for (const size_t c : children[i]) {
+      if (trunk(c)) {
+        const auto s  = frontier(c);
+        sum[0]       += s[0];
+        sum[1]       += s[1];
+        sum[2]       += s[2];
+      } else if (const auto* from = seed_of(c)) {
+        sum[0] += double(frame.components[c].place.x - from->place.x);
+        sum[1] += double(frame.components[c].place.y - from->place.y);
+        sum[2] += 1;
+      }
+    }
+    visiting[i] = 0;
+    below[i]    = sum;
+    return sum;
+  };
+  for (size_t i = 0; i < n; ++i) {
+    const auto* from = trunk(i) ? seed_of(i) : nullptr;
+    if (!from) {
+      continue;
+    }
+    const auto s  = frontier(i);
+    auto&      p  = frame.components[i].place;
+    double     dx = s[2] > 0 ? s[0] / s[2] : 0, dy = s[2] > 0 ? s[1] / s[2] : 0;
+    int64_t    x = std::llround(double(from->place.x) + dx);
+    int64_t    y = std::llround(double(from->place.y) + dy);
+    x = std::clamp<int64_t>(x, int64_t(frame.die.xl), std::max<int64_t>(int64_t(frame.die.xl), int64_t(frame.die.xh) - p.width));
+    y = std::clamp<int64_t>(y, int64_t(frame.die.yl), std::max<int64_t>(int64_t(frame.die.yl), int64_t(frame.die.yh) - p.height));
+    const double d = double(std::abs(x - p.x) + std::abs(y - p.y)) / std::max<double>(1, frame.dbu);
+    if (d > 0) {
+      ++out.moved;
+      out.total_um += d;
+      out.max_um    = std::max(out.max_um, d);
+    }
+    p.x = x;
+    p.y = y;
+  }
+  return out;
 }
 // Settle constant sources after their functional users have finished moving.
 // Search free row intervals, using actual oriented pin locations. Functional
@@ -8793,7 +8897,39 @@ void check_legality(const ph::Technology& tech, const ph::Floorplan& fp, const O
   }
 }
 
-Steiner_tree steiner_tree(const std::vector<Point>& points) {
+static Steiner_tree build_steiner_tree(const std::vector<Point>& points);
+// Buffer planning asks for the tree of the same terminal set many times (each candidate plan of a net re-times the same
+// groups). The tree is a pure function of its points, so a small per-thread cache of the recent sets returns the
+// identical tree without rebuilding it.
+Steiner_tree        steiner_tree(const std::vector<Point>& points) {
+  if (points.size() < 4) {
+    return build_steiner_tree(points);
+  }
+  struct Entry {
+    uint64_t           hash = 0;
+    std::vector<Point> points;
+    Steiner_tree       tree;
+  };
+  thread_local std::array<Entry, 16> cache;
+  thread_local size_t                next = 0;
+  uint64_t                           hash = 14695981039346656037ULL ^ points.size();
+  for (const auto& [x, y] : points) {
+    hash = (hash ^ std::bit_cast<uint64_t>(x)) * 1099511628211ULL;
+    hash = (hash ^ std::bit_cast<uint64_t>(y)) * 1099511628211ULL;
+  }
+  for (const auto& entry : cache) {
+    if (entry.hash == hash && entry.points == points) {
+      return entry.tree;
+    }
+  }
+  auto  tree   = build_steiner_tree(points);
+  auto& entry  = cache[next++ % cache.size()];
+  entry.hash   = hash;
+  entry.points = points;
+  entry.tree   = tree;
+  return tree;
+}
+static Steiner_tree build_steiner_tree(const std::vector<Point>& points) {
   if (points.empty() || points.size() > std::numeric_limits<unsigned>::max() / 4) {
     throw std::invalid_argument("invalid Steiner terminal count");
   }
@@ -8890,6 +9026,22 @@ static double checkpoint_movement(const dp::Design& physical, const std::vector<
                                    + std::pow((physical.node_y[i] - old->second.second) / bin_y, 2));
       area                   += cell_area;
     }
+  }
+  return area ? std::sqrt(movement / area) : 0;
+}
+// The same, with the previous positions by cell index (cells keep their order between checkpoints).
+static double checkpoint_movement(const dp::Design& physical, const std::vector<Cell>& cells, const std::vector<Point>& previous,
+                                  int bins) {
+  double       movement = 0, area = 0;
+  const double bin_x = (physical.layout.xh - physical.layout.xl) / bins;
+  const double bin_y = (physical.layout.yh - physical.layout.yl) / bins;
+  const size_t count = std::min({cells.size(), static_cast<size_t>(std::max(0, physical.num_movable)), previous.size()});
+  for (size_t i = 0; i < count; ++i) {
+    const double cell_area  = physical.node_size_x[i] * physical.node_size_y[i];
+    movement               += cell_area
+                * (std::pow((physical.node_x[i] - previous[i].first) / bin_x, 2)
+                   + std::pow((physical.node_y[i] - previous[i].second) / bin_y, 2));
+    area += cell_area;
   }
   return area ? std::sqrt(movement / area) : 0;
 }
@@ -11778,6 +11930,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     std::string          gate_stop, gate_cut;
     std::string          short_json;  // the short-of-tracks test and report (B5), one JSON object
     std::string          failure_json;  // legroute_failure (B5): did the global router fail, and why
+    std::string          comfort_failure_json;  // the same test on the comfort (steering) plan, reported only
+    double               verdict_seconds = 0;   // the real capacity verdict plan's time (0: not run)
   };
   std::optional<Plan_outcome>                                 plan_outcome;
   std::optional<Multirow_report>                              multirow_report;
@@ -12500,8 +12654,11 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     // weights alone become stale as macros settle around the frozen centroids.
     // This callback changes only the objective: macro geometry, centroid targets
     // and graph topology stay unchanged. Electrical repair follows legal GP.
-    std::map<std::string, Point> macro_timed_positions;
+    std::vector<Point>           macro_timed_positions;  // by v.cells index (empty: no timed placement yet)
     std::shared_ptr<Tree_cache>  tree_cache;  // the wire trees' identity, for the life of this placement
+    // Set while the legroute gate's planning GP asks for a refresh: its weights steer that GP only, so the per-refresh
+    // weight report (<stage>_weights.json, a full second weighting and every net in JSON) keeps the last GP refresh.
+    bool                         planning_refresh = false;
     unsigned                     macro_checkpoints         = 0;
     bool                         macro_checkpoint_forced   = false;
     double                       macro_checkpoint_overflow = 0;
@@ -12620,11 +12777,12 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           snapshot_frame(checkpoint.floorplan, geometry);
         }
         refresh_timing_weights(checkpoint, options, timing, weight_roles);
-        v.weights           = checkpoint.net_weights;
+        v.weights           = std::move(checkpoint.net_weights);
         dp::GpUpdate update = std::move(topology_update);
+        update.net_weights.reserve(v.drivers.size());
         for (const auto& driver : v.drivers) {
-          const auto name = driver.label();
-          update.net_weights.push_back(v.weights.contains(name) ? v.weights.at(name) : 1.);
+          const auto found = v.weights.find(driver.label());
+          update.net_weights.push_back(found != v.weights.end() ? found->second : 1.);
         }
         if (timing.wns) {
           update.timing_violation = std::max(0., -*timing.wns);
@@ -12635,9 +12793,10 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           }
         }
         macro_timed_positions.clear();
+        macro_timed_positions.reserve(v.cells.size());
         for (size_t i = 0; i < v.cells.size(); ++i) {
           const auto pose = geometry.pose(i);
-          macro_timed_positions.emplace(v.cells[i].name, Point{pose.x, pose.y});
+          macro_timed_positions.emplace_back(pose.x, pose.y);
         }
         ++macro_checkpoints;
         std::ofstream trace(options.output_dir + "/" + timing_stage + "_timing.jsonl",
@@ -12659,12 +12818,20 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         if (!trace) {
           throw std::runtime_error("cannot write macro timing checkpoint report");
         }
-        const auto membership = timing_weights(*checkpoint.parasitics,
-                                               timing,
-                                               options.timing_min_weight, options.timing_max_weight,
-                                               options.timing_margin, options.timing_exponent);
+        const auto membership = planning_refresh ? std::map<std::string, double>{}
+                                                 : timing_weights(*checkpoint.parasitics,
+                                                                  timing,
+                                                                  options.timing_min_weight, options.timing_max_weight,
+                                                                  options.timing_margin, options.timing_exponent);
         if (save_macro_gp_timing) {
           result.macro_gp_timing = Macro_gp_timing{timing, std::move(checkpoint.parasitics), std::move(checkpoint.pin_locations)};
+        }
+        if (planning_refresh) {
+          if (update.replacement) {
+            update.replacement->net_weights = std::move(update.net_weights);
+            v.design.net_weights            = update.replacement->net_weights;
+          }
+          return update;
         }
         rapidjson::StringBuffer                    weights_json;
         rapidjson::Writer<rapidjson::StringBuffer> weights_writer(weights_json);
@@ -14350,6 +14517,11 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       std::vector<ph::Terminal>                  signal_pins;
       timing::Feedback                           timing;
       std::optional<Placement_session::Snapshot> optimizer;
+      // the measured frame and the plan's inputs: the real capacity verdict routes the selected round's frame again
+      ph::Floorplan                              frame;
+      Legroute_power                             power;
+      const ph::Tech_profile*                    profile = nullptr;
+      Legroute_options                           lopt;
     };
     std::optional<Plan_snapshot>      measured_plan;
     std::optional<Planning_selection> plan_selection;
@@ -14706,7 +14878,11 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       measured_plan.emplace(Plan_snapshot{design,
                                           v.fp.terminals,
                                           final_gp_timing,
-                                          live_session ? std::optional{live_session->snapshot()} : std::nullopt});
+                                          live_session ? std::optional{live_session->snapshot()} : std::nullopt,
+                                          frame,
+                                          power,
+                                          profile,
+                                          lopt});
       measured_report = plan;
       {
         const auto report_selection = [&] {
@@ -15102,7 +15278,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           const auto timing_start = std::chrono::steady_clock::now();
           auto       actual       = to_physical(snapshot);
           macro_checkpoint_forced = true;
-          auto update             = control.checkpoint(actual, iteration);
+          planning_refresh        = true;
+          const auto reset        = std::unique_ptr<bool, void (*)(bool*)>(&planning_refresh, [](bool* flag) { *flag = false; });
+          auto       update       = control.checkpoint(actual, iteration);
           timing_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - timing_start).count();
           if (update.replacement || !update.node_size_x.empty() || !update.node_size_y.empty() || !update.pin_offset_x.empty()
               || !update.pin_offset_y.empty()) {
@@ -15438,8 +15616,39 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                             && options.legroute_area_restarts_used < options.legroute_area_restarts;
       // B5: the one definition of "the global router fails" (legroute_failure); growth is the last resort, so a plan
       // that restarts on a larger core has not failed yet
-      const auto failure       = legroute_failure(selected_report, overflow_left && may_grow);
+      const bool                          growth_pending  = overflow_left && may_grow;
+      const auto                          comfort_failure = legroute_failure(selected_report, growth_pending, "comfort");
+      // The verdict (owner rules 2026-12-02): the comfort route above steered the rounds; ONE plan at real capacity
+      // (real_capacity_options) on the selected round's frame decides whether the global router failed. Not run when the
+      // plan restarts on a larger core (nothing is judged yet).
+      std::optional<Legroute_plan_report> verdict_report;
+      double                              verdict_seconds = 0;
+      if (options.legroute_verdict_real && !growth_pending && best_plan) {
+        const auto verdict_start = std::chrono::steady_clock::now();
+        verdict_report           = legroute_plan(tech,
+                                       best_plan->frame,
+                                       best_plan->timing,
+                                       real_capacity_options(best_plan->lopt),
+                                       best_plan->power,
+                                       best_plan->profile,
+                                       options.legroute_plan.net_pops);
+        verdict_seconds          = std::chrono::duration<double>(std::chrono::steady_clock::now() - verdict_start).count();
+        std::fprintf(stderr,
+                     "legroute verdict: real capacity plan of round %u in %.1f s: %zu overflow tracks on %zu edges, %zu nets "
+                     "not connected (comfort plan: %zu overflow tracks, %zu not connected)\n",
+                     selected,
+                     verdict_seconds,
+                     verdict_report->overflow_tracks,
+                     verdict_report->overflow_edges,
+                     verdict_report->unrouted,
+                     selected_report.overflow_tracks,
+                     selected_report.unrouted);
+      }
+      const auto failure       = verdict_report ? legroute_failure(*verdict_report, false, "real") : comfort_failure;
       const bool failure_stops = failure.failed && !options.legroute_continue_on_failure;
+      if (verdict_report) {
+        std::fprintf(stderr, "legroute gate: comfort plan (reported, not judged): %s\n", comfort_failure.line().c_str());
+      }
       std::fprintf(stderr,
                    "legroute gate: %s%s\n",
                    failure.line().c_str(),
@@ -15511,11 +15720,18 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
             moved,
             displacement,
             overflow_left,
-            !overflow_left ? "fits" : may_grow ? "area_restart" : "continued_with_overflow",
+            !overflow_left ? "fits"
+            : may_grow     ? "area_restart"
+                           : "continued_with_overflow",
             selected_local_scope,
             gate_json)
-               << "\"short\":" << short_json << ",\"failure\":" << failure.json() << ',' << legroute_plan_json(selected_report).substr(1)
-               << '\n';
+               << "\"short\":" << short_json << ",\"failure\":" << failure.json()
+               << ",\"comfort_failure\":" << comfort_failure.json() << ",\"verdict\":"
+               << (verdict_report ? std::format(R"({{"model":"real","seconds":{},"plan":{}}})",
+                                                verdict_seconds,
+                                                legroute_plan_json(*verdict_report))
+                                  : std::string(R"({"model":"comfort"})"))
+               << ',' << legroute_plan_json(selected_report).substr(1) << '\n';
         if (!report) {
           throw std::runtime_error("cannot write legroute plan selection");
         }
@@ -15530,7 +15746,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                                   gate_stop.empty() ? stop_reason : gate_stop,
                                   gate_cut_reason,
                                   short_json,
-                                  failure.json()};
+                                  failure.json(),
+                                  comfort_failure.json(),
+                                  verdict_seconds};
       if (!overflow_left) {
         return;
       }
@@ -16073,6 +16291,17 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         for (size_t i = 0; i < v.cells.size() && i < frame.components.size(); ++i) {
           frame.components[i].place = v.cells[i].place;
         }
+        if (options.clock_trunk_replant && options.restart_seed) {
+          const auto r = replant_clock_trunk(v, frame, *options.restart_seed);
+          for (size_t i = 0; i < v.cells.size() && i < frame.components.size(); ++i) {
+            v.cells[i].place = frame.components[i].place;
+          }
+          std::fprintf(stderr,
+                       "pcrs trunk replant: %zu buffers moved, %.1f um total, %.1f um at most\n",
+                       r.moved,
+                       r.total_um,
+                       r.max_um);
+        }
       } else {
         // The terminal legalizer legalizes (after the plan rounds with legroute). A generated core that may grow
         // restarts at a lower utilization when the cells do not fit (legalize_fixed_frame keeps its padding then);
@@ -16601,7 +16830,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     json.EndArray();
     json.Key("fp_density_ready_iteration");
     json.Int(fp_metrics.density_iteration);
-    json.Key("fp_continuation_deadline");
+    json.Key("fp_continuation_iteration");
     json.Int(fp_metrics.continuation_deadline);
     json.Key("fp_continuation_limit");
     json.Bool(fp_metrics.continuation_limit);
@@ -17443,7 +17672,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     json.Bool(metrics.converged);
     json.Key("density_ready_iteration");
     json.Int(metrics.density_iteration);
-    json.Key("continuation_deadline");
+    json.Key("continuation_iteration");
     json.Int(metrics.continuation_deadline);
     json.Key("continuation_limit");
     json.Bool(metrics.continuation_limit);
@@ -17971,7 +18200,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     json.AddMember("gp_target_density", control.target_density, allocator);
     json.AddMember("gp_overflow_floor", cache.hit ? rapidjson::Value() : rapidjson::Value(metrics.overflow_floor), allocator);
     json.AddMember("gp_density_ready_iteration", metrics.density_iteration, allocator);
-    json.AddMember("gp_continuation_deadline", metrics.continuation_deadline, allocator);
+    json.AddMember("gp_continuation_iteration", metrics.continuation_deadline, allocator);
     json.AddMember("gp_objective_converged", metrics.objective_converged, allocator);
     json.AddMember("gp_timing_satisfied",
                    options.gp_rank ? rapidjson::Value() : rapidjson::Value(metrics.timing_satisfied),
@@ -18022,6 +18251,14 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           plan_json.AddMember("failure", rapidjson::Value(failure_doc, allocator), allocator);
         }
       }
+      if (!plan_outcome->comfort_failure_json.empty()) {
+        rapidjson::Document comfort_doc(&allocator);
+        comfort_doc.Parse(plan_outcome->comfort_failure_json.c_str());
+        if (!comfort_doc.HasParseError()) {
+          plan_json.AddMember("comfort_failure", rapidjson::Value(comfort_doc, allocator), allocator);
+        }
+      }
+      plan_json.AddMember("verdict_seconds", plan_outcome->verdict_seconds, allocator);
       json.AddMember("legroute", plan_json, allocator);
     }
     json.AddMember("macro_gp_timing_for_resynthesis", bool(result.macro_gp_timing), allocator);
@@ -18489,17 +18726,17 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     auto clock_env = gui_map_environment(*clock_view, tech, options, control);
     result.publish_exploration = [clock_view = std::move(clock_view), scene = std::move(scene), clock_env = std::move(clock_env)]
                                  (const Result& accepted, const Options& settings) {
-      const auto& tech = settings.technology().lef;
+      const auto& lef = settings.technology().lef;
       const auto& design = clock_view->design;
       auto session = settings.gui;
       session->begin_phase(scene, design.node_x.data(), design.node_y.data(), design.node_x.size(), false);
-      session->set_legalizer(gui_legalizer(*clock_view, tech, settings));
+      session->set_legalizer(gui_legalizer(*clock_view, lef, settings));
       gui::Stats stats;
-      stats.hpwl_um = gui_hpwl_um(design, design.node_x.data(), design.node_y.data(), tech.dbu);
+      stats.hpwl_um = gui_hpwl_um(design, design.node_x.data(), design.node_y.data(), lef.dbu);
       const gui::Map_provider maps = [&](const std::string& k, const gui::Frame& f) {
         return gui_map(k, design, f.x.data(), f.y.data(), f.x.size(), *clock_env);
       };
-      const auto timing = gui_timing_provider(clock_view.get(), &tech, &settings, &accepted, &design,
+      const auto timing = gui_timing_provider(clock_view.get(), &lef, &settings, &accepted, &design,
                                               design.node_x.data(), design.node_y.data(), design.node_x.size(), clock_env.get());
       session->gate("post_cts", design.node_x.data(), design.node_y.data(), design.node_x.size(), stats, &maps, &timing);
       session->set_legalizer({});
@@ -18630,7 +18867,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         if (!aligned && router) {
           const auto net = two_pin_nets.find(endpoints);
           if (net != two_pin_nets.end()) {
-            const Signal_route_limits limits{1024, 256, std::chrono::steady_clock::now() + std::chrono::milliseconds(5)};
+            const Signal_route_limits limits{1024, 256, Work_budget("SAT route probe", kSignalProbeWork)};
             const auto                probe = router->probe_route(*net->second, {limits, {}, false, true});
             if (probe.routable && probe.corridor) {
               witness = *probe.corridor;
@@ -19371,5 +19608,26 @@ gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options
     *report = std::move(plan);
   }
   return hints;
+}
+
+Legroute_plan_report frame_verdict_plan(const physical::Floorplan& placed, const Options& options) {
+  const auto& tech    = options.technology().lef;
+  auto        frame   = placed;
+  auto        lopt    = options.legroute_options;
+  lopt.capacity_share = legroute_capacity_share(options);
+  // the gate's macro halo (place(): macro_halo of the effective halo, on the row site and height)
+  const auto rows     = row_gaps(tech, frame, "legroute verdict");
+  if (!rows.empty()) {
+    const auto [hx, hy]   = effective_halo(resolve_macro_halo(options, double(rows.front().height) / tech.dbu));
+    lopt.macro_halo_x_dbu = macro_halo(hx, tech.dbu, rows.front().step);
+    lopt.macro_halo_y_dbu = macro_halo(hy, tech.dbu, rows.front().height);
+  }
+  return legroute_plan(tech,
+                       frame,
+                       timing::Feedback{},
+                       real_capacity_options(lopt),
+                       {},
+                       physical::detect_tech_profile(tech),
+                       options.legroute_plan.net_pops);
 }
 }  // namespace livehd::placement

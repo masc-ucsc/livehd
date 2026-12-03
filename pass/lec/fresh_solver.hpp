@@ -2,6 +2,7 @@
 #pragma once
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <functional>
 #include <map>
 #include <memory>
@@ -11,12 +12,59 @@
 #include <vector>
 
 #include "array_blast.hpp"
+#include "debug_env.hpp"
 #include "solver_profile.hpp"
+#include "work_clock.hpp"
 
 namespace livehd::lec {
+// The shared WORK allowance (livehd::work_clock) was spent before this check
+// could start. Never a verdict: callers report the obligation undecided
+// (TIMEOUT-budget).
 class Solver_deadline : public std::runtime_error {
 public:
-  Solver_deadline() : std::runtime_error("hit formal.timeout (shared wall deadline)") {}
+  Solver_deadline() : std::runtime_error("work_budget exhausted (formal.work_budget, the shared work allowance)") {}
+};
+
+// cvc5's own deterministic resource counter for this solver instance (the
+// counter rlimit-per enforces). 0 when the statistic is unavailable.
+inline int64_t solver_resource_units(const cvc5::Solver& solver) {
+  try {
+    cvc5::Statistics  st = solver.getStatistics();
+    const cvc5::Stat& v  = st.get("resource::resourceUnitsUsed");
+    return v.isInt() ? static_cast<int64_t>(v.getInt()) : 0;
+  } catch (...) {
+    return 0;
+  }
+}
+// Charge the work a cvc5 solver did since the last charge (`charged` is the
+// caller's per-solver running mark) to this thread's work_clock.
+inline void charge_solver_work(const cvc5::Solver& solver, int64_t& charged) {
+  const int64_t used = solver_resource_units(solver);
+  if (used > charged) {
+    livehd::work_clock::charge(used - charged);
+    charged = used;
+  }
+}
+// rlimit-per value for an allowance in work_clock ticks ("work milliseconds").
+// Set it through the option's alias "reproducible-resource-limit": cvc5 lets
+// that spelling change after the solver is initialized (like tlimit-per),
+// which the incremental verify solvers need between checks.
+inline std::string rlimit_of_ticks(long long ticks) {
+  return std::to_string(livehd::work_clock::units_of_ms(std::max<long long>(1, ticks)));
+}
+// RAII: charges a raw cvc5::Solver's work to the work_clock when it goes out of
+// scope (and on each explicit charge()). Declare it AFTER the solver.
+class Solver_work_meter {
+public:
+  explicit Solver_work_meter(const cvc5::Solver& solver) : solver_(solver) {}
+  ~Solver_work_meter() { charge(); }
+  Solver_work_meter(const Solver_work_meter&)            = delete;
+  Solver_work_meter& operator=(const Solver_work_meter&) = delete;
+  void               charge() { charge_solver_work(solver_, charged_); }
+
+private:
+  const cvc5::Solver& solver_;
+  int64_t             charged_ = 0;
 };
 // Assertion scopes are term-vector snapshots, never SMT push/pop. Every check
 // owns a fresh non-incremental solver; its model survives until the next check.
@@ -45,7 +93,10 @@ public:
     blast_bits_ = max_index_bits;
     blaster_.reset();
   }
-  void set_deadline(std::chrono::steady_clock::time_point deadline) { deadline_ = deadline; }
+  // The shared work allowance (work_clock time point; {} = none): each check's
+  // cvc5 rlimit-per is capped at what is left, and a check that would start
+  // with nothing left throws Solver_deadline.
+  void set_deadline(livehd::work_clock::time_point deadline) { deadline_ = deadline; }
   void assertFormula(const cvc5::Term& term) { assertions_.push_back(term); }
   void push(uint32_t n = 1) {
     while (n--) {
@@ -75,7 +126,9 @@ public:
     }
     rebuild(nullptr, false, &keep);
     checked_ = true;
-    return solver_->checkSat();
+    auto result = solver_->checkSat();
+    charge_solver_work(*solver_, charged_);
+    return result;
   }
   cvc5::Term getValue(const cvc5::Term& term) const {
     if (blasted_) {
@@ -102,14 +155,37 @@ public:
 private:
   cvc5::Result check(const cvc5::Term* assumption) {
     rebuild(assumption, true);
-    checked_    = true;
-    auto result = solver_->checkSat();
+    checked_          = true;
+    const auto w0     = std::chrono::steady_clock::now();  // STATS (LHD_WORK_TRACE) only
+    auto       result = solver_->checkSat();
+    const auto c0     = charged_;
+    charge_solver_work(*solver_, charged_);
+    if (livehd::debug::env<"LHD_WORK_TRACE">() != nullptr) {  // calibration: work units vs wall, by cvc5 step kind
+      std::string steps;
+      try {
+        cvc5::Statistics st = solver_->getStatistics();
+        const auto&      h  = st.get("resource::steps::resource");
+        if (h.isHistogram()) {
+          for (const auto& [k, v] : h.getHistogram()) {
+            steps += " " + k + "=" + std::to_string(v);
+          }
+        }
+      } catch (...) {  // NOLINT(bugprone-empty-catch) -- trace only
+      }
+      std::fprintf(stderr,
+                   "[LHD_WORK] check %lld units %lld us%s\n",
+                   static_cast<long long>(charged_ - c0),
+                   static_cast<long long>(
+                       std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - w0).count()),
+                   steps.c_str());
+    }
     // UNSAT of a weaker base proves the full obligation. SAT/Unknown must be
     // rechecked against the full base; only that model can yield a witness.
     if (sliced_ && !result.isUnsat()) {
       rebuild(assumption, false);
       checked_ = true;
       result   = solver_->checkSat();
+      charge_solver_work(*solver_, charged_);
     }
     return result;
   }
@@ -158,6 +234,10 @@ private:
     return keep;
   }
   void finish() noexcept {
+    if (solver_) {
+      charge_solver_work(*solver_, charged_);  // simplify() work too
+    }
+    charged_ = 0;
     if (solver_ && checked_ && capture_) {
       try {
         capture_(*solver_);
@@ -219,22 +299,22 @@ private:
     }
     configure_solver(*solver_, solver_profile(profile_), ctx);
     // Dynamic caps must win over the profile's initial allowance.
-    if (auto it = options_.find("tlimit-per"); it != options_.end()) {
+    if (auto it = options_.find("reproducible-resource-limit"); it != options_.end()) {
       solver_->setOption(it->first, it->second);
     }
-    if (deadline_ != std::chrono::steady_clock::time_point{}) {
-      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline_ - std::chrono::steady_clock::now()).count();
+    if (deadline_ != livehd::work_clock::time_point{}) {
+      const auto left = livehd::work_clock::units_of(deadline_ - livehd::work_clock::now());
       if (left <= 0) {
         throw Solver_deadline{};
       }
       long long cap = left;
-      if (auto it = options_.find("tlimit-per"); it != options_.end()) {
+      if (auto it = options_.find("reproducible-resource-limit"); it != options_.end()) {
         const auto requested = std::stoll(it->second);
         if (requested > 0) {
           cap = std::min(cap, requested);
         }
       }
-      solver_->setOption("tlimit-per", std::to_string(cap));
+      solver_->setOption("reproducible-resource-limit", std::to_string(cap));
     }
     if (blasted_) {
       for (const auto& t : blasted) {
@@ -260,7 +340,8 @@ private:
   std::vector<cvc5::Term>               assertions_;
   std::vector<size_t>                   scopes_;
   std::unique_ptr<cvc5::Solver>         solver_;
-  std::chrono::steady_clock::time_point deadline_{};
+  livehd::work_clock::time_point        deadline_{};
+  int64_t                               charged_ = 0;
   std::unique_ptr<Array_blaster>        blaster_;
   uint32_t                              blast_bits_ = 0;
   bool                                  checked_ = false, slice_base_ = false, sliced_ = false, blasted_ = false;

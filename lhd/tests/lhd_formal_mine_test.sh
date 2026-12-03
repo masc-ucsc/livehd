@@ -3,14 +3,14 @@
 #
 # P3 invariant mining (2f-verify): a stuck run (hard multiplier obligation whose
 # cone includes a wrap-at-5 counter) mines the counter's range invariant under
-# the formal.spec_mining_timeout budget. Contract under test:
+# the formal.spec_mining_work budget. Contract under test:
 #   * the run reports "mined N inductive invariant(s)" with N >= 1;
 #   * formal_mined.prp is a paste-ready formal block carrying the TIGHT bound
 #     (assume(acc.count <= 5)) with provenance comments;
 #   * formal_report.json mined[] carries the same facts as machine records
 #     (status=inductive, pyrope text, the stuck obligation among targets);
-#   * EXIT POLICY : a budget-limited run is TIMEOUT-time — exit 0 plus a
-#     formal-timeout-time warning (the TOOL ran out, the design is neither
+#   * EXIT POLICY : a budget-limited run is TIMEOUT-budget — exit 0 plus a
+#     formal-timeout-budget warning (the TOOL ran out, the design is neither
 #     proved nor disproved) that says so actionably, while STILL writing its
 #     mining artifacts so an agent loop can read them off the stuck run.
 #   * ROUND-TRIP: re-running with the mined block as a sidecar re-proves each
@@ -26,8 +26,8 @@
 # inductively in ~2s; u8/u10/u12 already TIMEOUT at 60s per query, and u32
 # stays undecided at 120s per query. The permanent TIMEOUT is the whole point of
 # the fixture (something must stay open for mining to have a target) — do NOT
-# try to "fix" it by raising formal.timeout. The short budgets below are enough
-# to establish TIMEOUT-time while leaving most of this test's time for mining.
+# try to "fix" it by raising formal.work_budget. The short budgets below are enough
+# to establish TIMEOUT-budget while leaving most of this test's time for mining.
 
 set -u
 
@@ -37,7 +37,7 @@ mkdir -p "$W"
 
 # Verdict exit codes (pass/lec/property_types.hpp Outcome): a caller can tell a
 # time limit from a DESIGN result. The two this test discriminates:
-RC_TIMEOUT=0        # TIMEOUT-time — the budget ran out; nothing proved, nothing disproved (+ warning)
+RC_TIMEOUT=0        # TIMEOUT-budget — the budget ran out; nothing proved, nothing disproved (+ warning)
 RC_REFUTED=10       # REFUTED-cex  — a real counterexample exists
 
 fail() {
@@ -63,20 +63,20 @@ EOF
 WD="$W/wd"
 mkdir -p "$WD"
 OUT="$W/mine.out"
-"$LHD" formal verify "$W/miner.prp" --top miner --set formal.timeout=1 \
-  --set formal.spec_mining_timeout=2 --set formal.engine=bmc \
+"$LHD" formal verify "$W/miner.prp" --top miner --set formal.work_budget=1 \
+  --set formal.spec_mining_work=2 --set formal.engine=bmc \
   --set formal.mine=speculative --workdir "$WD" >"$OUT" 2>&1
 RC=$?
-# Exit policy (owner ruling): a budget-limited run is TIMEOUT-time — exit 0 with a
-# formal-timeout-time warning. It must NOT read as a proof (the verdict word and
+# Exit policy (owner ruling): a budget-limited run is TIMEOUT-budget — exit 0 with a
+# formal-timeout-budget warning. It must NOT read as a proof (the verdict word and
 # the warning say so) and must NOT be reported as a refutation either — the
 # design is undecided, not disproved.
 [ "$RC" -eq "$RC_TIMEOUT" ] \
-  || fail "the stuck run must exit $RC_TIMEOUT (TIMEOUT-time: not a refutation, not a refusal); got rc=$RC: $(cat "$OUT")"
-grep -q "^formal verify: 'miner.miner' TIMEOUT-time" "$OUT" || fail "the stuck run must report TIMEOUT-time for the design: $(cat "$OUT")"
-grep -q '"code":"formal-timeout-time"' "$OUT" || fail "a TIMEOUT-time run must warn (formal-timeout-time): $(cat "$OUT")"
-grep -q "'hard with count'\": TIMEOUT-time" "$OUT" || fail "the timeout must name the stuck obligation: $(cat "$OUT")"
-grep -q 'raise --set formal.timeout' "$OUT" || fail "the timeout must say the budget ran out (actionable): $(cat "$OUT")"
+  || fail "the stuck run must exit $RC_TIMEOUT (TIMEOUT-budget: not a refutation, not a refusal); got rc=$RC: $(cat "$OUT")"
+grep -q "^formal verify: 'miner.miner' TIMEOUT-budget" "$OUT" || fail "the stuck run must report TIMEOUT-budget for the design: $(cat "$OUT")"
+grep -q '"code":"formal-timeout-budget"' "$OUT" || fail "a TIMEOUT-budget run must warn (formal-timeout-budget): $(cat "$OUT")"
+grep -q "'hard with count'\": TIMEOUT-budget" "$OUT" || fail "the timeout must name the stuck obligation: $(cat "$OUT")"
+grep -q 'raise --set formal.work_budget' "$OUT" || fail "the timeout must say the budget ran out (actionable): $(cat "$OUT")"
 # The mining artifacts are written for the undecided run: the agent loop that
 # consumes them only ever runs on stuck designs, so a timed-out run must emit.
 grep -qE 'mined [1-9][0-9]* inductive invariant' "$OUT" || fail "mining must report inductive survivors: $(cat "$OUT")"
@@ -94,24 +94,24 @@ tight = [m for m in ind if m["pyrope"] == "acc.count <= 5"]
 assert tight, ind
 assert "count" in tight[0]["keys"]
 assert any("hard with count" in json.dumps(o) or True for o in d["obligations"])  # obligations present
-stuck = [o["id"] for o in d["obligations"] if o["verdict"] == "timeout-time"]
+stuck = [o["id"] for o in d["obligations"] if o["verdict"] == "timeout-budget"]
 assert stuck and any(t in stuck for t in tight[0]["targets"]), (stuck, tight[0]["targets"])
 assert all(m["status"] in ("inductive", "speculative") for m in d["mined"])
 PYEOF
 
 # Round-trip: the mined block re-parses as a sidecar; its assumes are INTERNAL
 # (over design state), get RE-PROVEN, and constrain the remaining obligations.
-# The hard obligation is still stuck, so the run is TIMEOUT-time (rc=0) — what
+# The hard obligation is still stuck, so the run is TIMEOUT-budget (rc=0) — what
 # matters is that adding the mined block does NOT turn it into a refutation
 # (rc=10) and that the assumes are proven and used.
 OUT="$W/roundtrip.out"
 "$LHD" formal verify "$W/miner.prp" "$WD/formal_mined.prp" --top miner --set formal.bound=3 \
-  --set formal.timeout=1 --set formal.engine=bmc >"$OUT" 2>&1
+  --set formal.work_budget=1 --set formal.engine=bmc >"$OUT" 2>&1
 RC=$?
 [ "$RC" -eq "$RC_TIMEOUT" ] \
-  || fail "the round-trip must stay merely TIMEOUT-time (rc=$RC_TIMEOUT), not break the run; got rc=$RC: $(cat "$OUT")"
-grep -q "^formal verify: 'miner.miner' TIMEOUT-time" "$OUT" \
-  || fail "the round-trip must stay TIMEOUT-time on the stuck obligation: $(cat "$OUT")"
+  || fail "the round-trip must stay merely TIMEOUT-budget (rc=$RC_TIMEOUT), not break the run; got rc=$RC: $(cat "$OUT")"
+grep -q "^formal verify: 'miner.miner' TIMEOUT-budget" "$OUT" \
+  || fail "the round-trip must stay TIMEOUT-budget on the stuck obligation: $(cat "$OUT")"
 grep -qE '\[miner.mined\]: PROVEN-(full|bounded)' "$OUT" || fail "the mined assume must re-prove on use: $(cat "$OUT")"
 grep -qE 'checked assume\(s\): [1-9][0-9]* proven \(used\)' "$OUT" || fail "the ledger must show the mined assumes as used: $(cat "$OUT")"
 
@@ -127,10 +127,10 @@ sed -e 's/count == 5/count == 7/' \
     -e 's/assert(.*hard with count.*/assert(count != 200, "easy")/' "$W/miner.prp" >"$W/miner7.prp"
 OUT="$W/stale.out"
 "$LHD" formal verify "$W/miner7.prp" "$WD/formal_mined.prp" --top miner --set formal.bound=10 \
-  --set formal.timeout=10 --set formal.engine=bmc >"$OUT" 2>&1
+  --set formal.work_budget=10 --set formal.engine=bmc >"$OUT" 2>&1
 RC=$?
 [ "$RC" -eq "$RC_REFUTED" ] \
   || fail "a stale mined assume must REFUTE the run after the edit (want rc=$RC_REFUTED, got rc=$RC): $(cat "$OUT")"
 grep -q '\[miner.mined\]: REFUTED-cex' "$OUT" || fail "the stale mined assume must be REFUTED: $(cat "$OUT")"
 
-echo "PASS: P3 mining (tight inductive bound mined + emitted; the stuck run is TIMEOUT-time; report mined[] including speculative tier; round-trip re-proves; stale fact refutes)"
+echo "PASS: P3 mining (tight inductive bound mined + emitted; the stuck run is TIMEOUT-budget; report mined[] including speculative tier; round-trip re-proves; stale fact refutes)"

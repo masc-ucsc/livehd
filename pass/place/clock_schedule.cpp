@@ -668,7 +668,13 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
           auto trial             = evaluate(schedule, rounds > 0);
           out.unsupported_checks = trial.unsupported_checks;
           score                  = trial.score;
-          decision = gate_edit_decision(current, trial, original_arrivals, {}, period_fraction, hold_margin_ps, &bound);
+          // synth.place.pcrs.balance_bounds: balancing exists to move arrivals, so 1 and 2 drop the offset bound (meant
+          // for useful skew); 2 also leaves hold to the hold repair (no per-pin margin, no hold TNS test).
+          const bool   free_offset = schedule.balance_bounds >= 1;
+          const bool   free_hold   = schedule.balance_bounds >= 2;
+          const double fraction    = free_offset ? std::numeric_limits<double>::infinity() : period_fraction;
+          const double margin      = free_hold ? -std::numeric_limits<double>::infinity() : hold_margin_ps;
+          decision = gate_edit_decision(current, trial, original_arrivals, Clock_gate_trial{}, fraction, margin, &bound);
           if (decision != "lower_ranked") {
             return;
           }
@@ -682,7 +688,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
             decision = "missing_setup_or_hold_checks";
           } else if (after.setup + slack_epsilon_ps < std::min(0., before.setup)
                      || after.setup_tns + slack_epsilon_ps < before.setup_tns
-                     || after.hold_tns + slack_epsilon_ps < before.hold_tns) {
+                     || (!free_hold && after.hold_tns + slack_epsilon_ps < before.hold_tns)) {
             decision = "timing_regression";
           } else if (schedule.port_source_stages && gain <= slack_epsilon_ps) {
             decision = "no_timing_gain";

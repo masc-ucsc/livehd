@@ -58,7 +58,7 @@ struct Maze_trace {
     try {
       const auto         why = std::uncaught_exceptions() > exceptions ? "exception"
                                : !reason.empty()                       ? reason.c_str()
-                               : out.timed_out                         ? "route deadline"
+                               : out.work_exhausted                    ? "route work budget"
                                : out.geometry                          ? "complete"
                                                                        : "no geometry";
       std::ostringstream line;
@@ -115,7 +115,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
                                      : "net",
                            out,
                            limits.patterns};
-  const Stage_trial  stage{out, limits.deadline};
+  const Stage_trial  stage{out, limits.work};
   const auto         fail = [&](std::string why) {
     if (trace.enabled) {
       trace.reason = why;
@@ -394,7 +394,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     pitch = std::max(pitch, double(t.step));
   }
   // One endpoint-box span of detour room, at least four track pitches. The
-  // die, node budget and wall-clock deadline independently bound exploration.
+  // die, node budget and the request's work budget independently bound exploration.
   const double margin = std::max({xmax - xmin, ymax - ymin, 4 * pitch});
   xmin                = std::max(frame_.die.xl, xmin - margin);
   xmax                = std::min(frame_.die.xh, xmax + margin);
@@ -837,7 +837,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
   const auto can_use_via = [&](const Via_key& via, std::optional<size_t> prefix, bool& reused) {
     const auto& candidate = cuts_for(via);
     const auto  reject    = [&] {
-      if (!out.timed_out) {
+      if (!out.work_exhausted) {
         ++trace.self_cut_rejections;
       }
       return false;
@@ -865,7 +865,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     };
     for (const auto& old : committed_vias) {
       if (!compatible(old)) {
-        if (!out.timed_out && prior_keys.contains(old)) {
+        if (!out.work_exhausted && prior_keys.contains(old)) {
           ++out.prior_cut_rejections;
         }
         return reject();
@@ -886,7 +886,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       const Via_key via{old.via.name, old.via.orientation, old.x, old.y};
       bool          reused = false;
       if (!can_use_via(via, {}, reused)) {
-        return out.timed_out ? out : fail("maze prior cut spacing");
+        return out.work_exhausted ? out : fail("maze prior cut spacing");
       }
       committed_vias.insert(via);
       prior_keys.insert(via);
@@ -900,7 +900,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     const auto via    = via_of(point);
     bool       reused = false;
     if (!can_use_via(via, {}, reused)) {
-      return out.timed_out ? out : fail("maze selected pin cut spacing");
+      return out.work_exhausted ? out : fail("maze selected pin cut spacing");
     }
     committed_vias.insert(via);
   }
@@ -1039,7 +1039,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
         const auto via    = via_of(access[0].points[i]);
         bool       reused = false;
         if (!can_use_via(via, {}, reused)) {
-          if (out.timed_out) {
+          if (out.work_exhausted) {
             return out;
           }
           continue;
@@ -1099,7 +1099,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
           end_cuts = prefix;
           break;
         }
-        if (out.timed_out) {
+        if (out.work_exhausted) {
           return out;
         }
       }
@@ -1173,7 +1173,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
           const Via_key via{connecting_vias[std::min(l, next_layer)], ph::Orientation::N, xs[ix], ys[iy]};
           bool          reused = false;
           if (!can_use_via(via, prefix, reused)) {
-            if (out.timed_out) {
+            if (out.work_exhausted) {
               return out;
             }
             continue;
@@ -1326,7 +1326,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
         } else if (!frame_.die.contains(s.rect)) {
           why = "outside the die";
         } else if (stage.expired()) {
-          why = "deadline";
+          why = "work budget";
         } else {
           for (auto id : occupancy_.query(s.layer, s.rect, *rules_.clearance(s.layer), net.name)) {
             const auto& o = occupancy_.at(id);
@@ -1414,8 +1414,8 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
     return fail(std::move(error));
   }
   if (anchors) {  // a partial net: the caller checks it once every pin is tapped
-    if (auto error = check_prior_cuts(trial, prior, limits.deadline); !error.empty()) {
-      return stage.expired() ? out : fail(std::move(error));
+    if (auto error = check_prior_cuts(trial, prior, limits.work); !error.empty()) {
+      return stage.used_up() ? out : fail(std::move(error));
     }
     out.geometry = std::move(trial);
     return out;
@@ -1427,8 +1427,8 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
   if (!connected.connected) {
     return fail(connected.reason);
   }
-  if (auto error = check_prior_cuts(trial, prior, limits.deadline); !error.empty()) {
-    return stage.expired() ? out : fail(std::move(error));
+  if (auto error = check_prior_cuts(trial, prior, limits.work); !error.empty()) {
+    return stage.used_up() ? out : fail(std::move(error));
   }
   out.geometry = std::move(trial);
   return out;

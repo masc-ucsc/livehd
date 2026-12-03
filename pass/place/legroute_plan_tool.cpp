@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -177,7 +178,9 @@ int main(int argc, char** argv) {
   if (const char* v = std::getenv("DENSITY_LIMIT")) lopt.cell_density_limit = std::atof(v);   // per-gcell limits (0 off)
   if (const char* v = std::getenv("INTERNAL_PIN_LIMIT")) lopt.internal_pin_limit = std::atof(v);
   if (const char* v = std::getenv("EXTERNAL_PIN_LIMIT")) lopt.external_pin_limit = std::atof(v);   // hard pins per gcell (default 12, -1 auto, 0 off)
-  lopt.local_soft = std::getenv("LOCAL_SOFT") != nullptr;  // place.legroute.local_soft: per-gcell terms out of the residual
+  // place.legroute.local_soft (flow default keep_hard_pins): LOCAL_SOFT unset = false, keep_hard_pins, else true
+  lopt.local_soft           = std::getenv("LOCAL_SOFT") != nullptr;
+  lopt.local_soft_keep_hard = lopt.local_soft && std::string_view(std::getenv("LOCAL_SOFT")) == "keep_hard_pins";
   if (const char* v = std::getenv("TILE_ROWS")) lopt.tile_rows = unsigned(std::atoi(v));    // gcell size (defaults 2 x 2)
   if (const char* v = std::getenv("TILE_FLOPS")) lopt.tile_flops = unsigned(std::atoi(v));
   lopt.clock_charge   = std::getenv("NO_CLOCK") == nullptr;
@@ -189,6 +192,11 @@ int main(int argc, char** argv) {
   lopt.share_from_profile = std::getenv("MODEL_REAL") != nullptr || std::getenv("SHARE_PROFILE") != nullptr;
   if (const char* v = std::getenv("REAL_SHARE")) lopt.real_share = std::atof(v);
   if (const char* v = std::getenv("RIP_WINDOW")) lopt.global_rip_window = unsigned(std::atoi(v));  // place.legroute.global_rip_window
+  if (const char* v = std::getenv("HALO_DBU")) {  // the flow's macro halo in DBU, "x,y" (the gate plans with it)
+    lopt.macro_halo_x_dbu = std::atoll(v);
+    const char* comma     = std::strchr(v, ',');
+    lopt.macro_halo_y_dbu = comma ? std::atoll(comma + 1) : lopt.macro_halo_x_dbu;
+  }
   if (const char* path = std::getenv("FEEDBACK")) {  // the router's gcell report: FEEDBACK_K tracks cut per failed net
     const int     k = std::getenv("FEEDBACK_K") ? std::atoi(std::getenv("FEEDBACK_K")) : 1;
     std::ifstream in(path);
@@ -234,7 +242,7 @@ int main(int argc, char** argv) {
   }
   std::printf("%s\n", livehd::placement::legroute_plan_json(plan).c_str());
   {  // the B5 stop rule on this placement, as the flow would judge it with no core growth left
-    const auto failure = livehd::placement::legroute_failure(plan, false);
+    const auto failure = livehd::placement::legroute_failure(plan, false, std::getenv("MODEL_REAL") ? "real" : "comfort");
     std::printf("failure %s\n%s\n", failure.json().c_str(), failure.line().c_str());
   }
   if (std::getenv("FAILS")) {

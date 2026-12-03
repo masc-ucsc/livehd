@@ -18,8 +18,14 @@
 #include "cell.hpp"
 #include "hhds/graph.hpp"
 #include "phase_sched.hpp"
+#include "work_clock.hpp"
 
 namespace livehd::lec {
+// Counted work (livehd::work_clock units) per node the encoder's combinational
+// fixpoint visits: the deterministic stand-in for the encode wall time the
+// retired formal.work_budget charged. A node visit (a few cvc5 term builds, ~10-20
+// us) is charged like that much cvc5 work at kUnitsPerTick = 250 per ~ms.
+inline constexpr int64_t kEncodeUnitsPerNode = 4;
 
 // Shared with the CLI preflight: graph-only shortcuts must obey the same
 // unsupported memory schedule and explicit exclusion policy as the encoder.
@@ -78,7 +84,7 @@ struct Encoded {
   //     model (a Latch, a non-constant Get_mask, an unknown op). Re-running with
   //     a bigger budget cannot help; the query decided NOTHING and every gate
   //     built on it is VACUOUS. The CLI hard-fails these unconditionally, because a silent exit-0 here reads as "verified".
-  //   * unsupported == false — the encoder ran out of BUDGET (formal.timeout).
+  //   * unsupported == false — the encoder ran out of BUDGET (formal.work_budget).
   //     That is the ordinary inconclusive: a bigger budget may decide it, and
   //     the CLI reports UNKNOWN and exits non-zero.
   bool unsupported = false;
@@ -665,7 +671,9 @@ public:
   // failure uses, which the query layer maps to a sound Verdict::Undecided (a
   // budget-out is never a wrong verdict). 0 (the default) = no encode budget.
   // Mirrors Lec_options::timeout, so encode and each checkSat share one knob.
-  void set_encode_budget(int seconds) { budget_seconds_ = seconds; }
+  // Work allowance of one top-level encode() in work units (livehd::work_clock
+  // seconds); 0 = none. The node walk charges kEncodeUnitsPerNode per node.
+  void set_encode_budget(int work_units) { budget_work_ = work_units; }
 
 private:
   // Forward occurrence order of `g` under an opaque scope, cached for this
@@ -732,8 +740,8 @@ private:
   const Phase_plan*                                   phase_plan_ = nullptr;  // 4-microstep schedule (M10); null = legacy
   int                microstep_ = -1;  // which batch commits; <0 = single-step (see set_phase_plan)
   [[nodiscard]] bool single_step() const { return microstep_ < 0; }
-  int                budget_seconds_ = 0;                            // per-encode wall-clock budget in s (2f-lec); 0 = none
-  std::optional<std::chrono::steady_clock::time_point> deadline_{};  // set at each top-level encode() entry from budget_seconds_
+  int                                           budget_work_ = 0;  // per-encode work allowance in work units (2f-lec); 0 = none
+  std::optional<livehd::work_clock::time_point> deadline_{};       // set at each top-level encode() entry from budget_work_
 };
 
 // Fit an undef bit-plane to `width` alongside its value: NULL stays NULL;

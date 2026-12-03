@@ -137,7 +137,7 @@ const char* name(Gate gate) {
 const char* name(Reason reason) {
   switch (reason) {
     case Reason::stable      : return "stable";
-    case Reason::deadline    : return "deadline";
+    case Reason::iteration_limit: return "iteration_limit";
     case Reason::budget      : return "budget";
     case Reason::precondition: return "precondition";
     case Reason::age         : return "age";
@@ -231,9 +231,9 @@ Decision Controller::tick(int at, std::optional<Sample> sample) {
            && std::all_of(metrics.begin(), metrics.end(), [&](auto m) { return trends[index(m)].stable; });
   };
   auto      dwell_to = [&](int64_t length) { return at + static_cast<int>(std::min<int64_t>(length, settings.budget - at)); };
-  const int prepare_deadline = static_cast<int>(std::ceil(.25 * settings.budget));
-  const int timing_deadline  = static_cast<int>(std::ceil(.45 * settings.budget));
-  const int repair_deadline  = settings.budget - static_cast<int>(std::ceil(.25 * settings.budget));
+  const int prepare_iteration = static_cast<int>(std::ceil(.25 * settings.budget));
+  const int timing_iteration  = static_cast<int>(std::ceil(.45 * settings.budget));
+  const int repair_iteration  = settings.budget - static_cast<int>(std::ceil(.25 * settings.budget));
   if (at == settings.budget) {
     finished = true;
     emit(Gate::finish,
@@ -243,30 +243,30 @@ Decision Controller::tick(int at, std::optional<Sample> sample) {
          !repair_active ? "repair prerequisites/budget unmet" : "hard budget exhausted before stable completion");
   } else {
     const bool preparation_stable = stable({Metric::period, Metric::window_tns, Metric::hpwl});
-    if (settings.memory && !memory_active && (preparation_stable || at >= prepare_deadline)) {
+    if (settings.memory && !memory_active && (preparation_stable || at >= prepare_iteration)) {
       memory_active = true;
       dwell_until   = std::max(dwell_until, dwell_to(int64_t{settings.memory_growth} + settings.memory_settle));
-      emit(Gate::memory, preparation_stable ? Reason::stable : Reason::deadline, dwell_until);
+      emit(Gate::memory, preparation_stable ? Reason::stable : Reason::iteration_limit, dwell_until);
     }
     // Independent latches: simultaneous memory/RUDY actions share the longer dwell.
-    if (!rudy_active && (preparation_stable || at >= prepare_deadline)) {
+    if (!rudy_active && (preparation_stable || at >= prepare_iteration)) {
       rudy_active = true;
       dwell_until = std::max(dwell_until, dwell_to(settings.rudy_dwell));
-      emit(Gate::rudy, preparation_stable ? Reason::stable : Reason::deadline, dwell_until);
+      emit(Gate::rudy, preparation_stable ? Reason::stable : Reason::iteration_limit, dwell_until);
     }
     if (!timing_active) {
       const bool settled       = stable({Metric::hpwl, Metric::opaque_rudy});
       const bool prerequisites = rudy_active && (!settings.memory || memory_active) && !dwell_until;
-      if (prerequisites && (settled || at >= timing_deadline) && settings.budget - at > settings.timing_response) {
+      if (prerequisites && (settled || at >= timing_iteration) && settings.budget - at > settings.timing_response) {
         timing_active       = true;
         timing_started      = at;
         correction_at       = at;
         correction_overflow = last_sample ? last_sample->density_overflow : std::nullopt;
         correction_dirty    = false;
         dwell_until         = dwell_to(settings.timing_response);
-        emit(Gate::timing, settled ? Reason::stable : Reason::deadline, dwell_until);
+        emit(Gate::timing, settled ? Reason::stable : Reason::iteration_limit, dwell_until);
         emit(Gate::correction, Reason::epoch, dwell_until, false, "first timing checkpoint");
-      } else if (at >= timing_deadline && !timing_late_reported) {
+      } else if (at >= timing_iteration && !timing_late_reported) {
         timing_late_reported = true;
         emit(Gate::timing, Reason::precondition, dwell_until, true, "RUDY/memory dwell or timing-response budget unmet");
       }
@@ -274,12 +274,12 @@ Decision Controller::tick(int at, std::optional<Sample> sample) {
     if (timing_active && !repair_active) {
       const bool settled       = stable({Metric::period, Metric::window_tns, Metric::hpwl, Metric::opaque_rudy});
       const bool prerequisites = !dwell_until && at - timing_started >= settings.timing_response;
-      if (prerequisites && (settled || at >= repair_deadline) && settings.budget - at >= settings.repair_dwell) {
+      if (prerequisites && (settled || at >= repair_iteration) && settings.budget - at >= settings.repair_dwell) {
         repair_active  = true;
         repair_started = at;
         dwell_until    = dwell_to(settings.repair_dwell);
-        emit(Gate::repair, settled ? Reason::stable : Reason::deadline, dwell_until);
-      } else if (at >= repair_deadline && !repair_late_reported) {
+        emit(Gate::repair, settled ? Reason::stable : Reason::iteration_limit, dwell_until);
+      } else if (at >= repair_iteration && !repair_late_reported) {
         repair_late_reported = true;
         emit(Gate::repair, Reason::precondition, dwell_until, true, "timing response or repair-dwell budget unmet");
       }

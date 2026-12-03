@@ -44,7 +44,7 @@ just the directory orientation.
   deferred to `flush()`. Each splice indexes the clone pins, the instance's
   input drivers and the child's input names once, because hhds answers those
   by walking a pin list (`find_or_create_pin`, `Graph::pin_name`). An
-  optional wall deadline (lec's `formal.timeout`) is checked inside a splice
+  optional wall deadline (lec's `formal.work_budget`) is checked inside a splice
   too; a splice stopped there leaves the host partial (`timed_out()`), and the
   caller abandons it.
 

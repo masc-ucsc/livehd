@@ -24,6 +24,10 @@ struct Clock_schedule {
   // Keep the balanced tree when no timing check can score it (a gate without a gating check, a register behind a
   // clock inverter). The planner already leaves gaps the period tolerates alone and pads only the early band.
   bool                         balance_unverified                       = false;
+  // The bounds a timed balanced tree must meet besides no setup regression (synth.place.pcrs.balance_bounds):
+  // 0 every bound (arrival offset within the period fraction, hold margin, hold TNS), 1 no arrival offset bound,
+  // 2 setup alone (hold is left to the hold repair).
+  uint8_t                      balance_bounds                           = 0;
   unsigned                     port_source_stages                       = 0;
   // When timing rejects the balanced tree, pad leaves only as far as their paths' setup and hold windows need.
   bool                         windows                                  = false;

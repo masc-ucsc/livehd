@@ -124,21 +124,27 @@ Io_environment read_env(const rapidjson::Value& v) {
   result.drives_clock = v.HasMember("drives_clock") && v["drives_clock"].IsBool() && v["drives_clock"].GetBool();
   return result;
 }
-rapidjson::Document read_json(const std::string& path) {
-  std::ifstream input(path);
-  if (!input) {
-    return {};
-  }
-  std::string         text((std::istreambuf_iterator<char>(input)), {});
+rapidjson::Document parse_state(const std::string& text, const std::string& path, bool exact) {
   rapidjson::Document d;
-  d.Parse(text.c_str());
+  if (exact) {
+    d.Parse<rapidjson::kParseFullPrecisionFlag>(text.c_str());
+  } else {
+    d.Parse(text.c_str());
+  }
   if (d.HasParseError() || !d.IsObject() || !d.HasMember("schema") || !d["schema"].IsInt() || d["schema"].GetInt() != 1) {
     throw std::runtime_error("invalid placement synthesis state: " + path);
   }
   return d;
 }
-void publish(const std::string& path, const rapidjson::StringBuffer& buffer) {
-  const auto json = std::string(buffer.GetString(), buffer.GetSize()) + '\n';
+rapidjson::Document read_json(const std::string& path) {
+  std::ifstream input(path);
+  if (!input) {
+    return {};
+  }
+  return parse_state(std::string((std::istreambuf_iterator<char>(input)), {}), path, false);
+}
+void publish(const std::string& path, const std::string& text) {
+  const auto json = text + '\n';
   if (const auto error = file_utils::write_file_atomic(path, json); error) {
     throw std::runtime_error("cannot save placement synthesis state: " + error.message());
   }
@@ -190,12 +196,14 @@ Io_store::Io_store(std::string dir, double period, bool persistent, std::string 
   if (!persistent_) {
     return;
   }
-  auto timing = read_json(directory + "/io_timing.json");
+  load_state(read_json(directory + "/io_timing.json"), read_json(directory + "/wire_load.json"));
+}
+void Io_store::load_state(const rapidjson::Document& timing, const rapidjson::Document& wire) {
   if (!timing.IsNull()) {
     require_state(timing.HasMember("period_ps") && timing["period_ps"].IsNumber() && timing.HasMember("regions")
                   && timing["regions"].IsObject());
   }
-  if (!timing.IsNull() && timing["period_ps"].GetDouble() == period) {
+  if (!timing.IsNull() && timing["period_ps"].GetDouble() == period_ps) {
     if (timing.HasMember("timing_engine")) {
       require_state(timing["timing_engine"].IsString());
     }
@@ -232,7 +240,6 @@ Io_store::Io_store(std::string dir, double period, bool persistent, std::string 
       }
     }
   }
-  auto wire = read_json(directory + "/wire_load.json");
   if (!wire.IsNull()) {
     require_state(wire.HasMember("global") && wire.HasMember("regions") && wire["regions"].IsObject());
     global_wire = read_wire(wire["global"]);
@@ -346,6 +353,11 @@ void Io_store::save() const {
     return;
   }
   std::filesystem::create_directories(directory);
+  const auto [timing, wire] = documents();
+  publish(directory + "/io_timing.json", timing);
+  publish(directory + "/wire_load.json", wire);
+}
+std::pair<std::string, std::string> Io_store::documents() const {
   rapidjson::StringBuffer timing;
   Writer                  t(timing);
   t.StartObject();
@@ -382,7 +394,6 @@ void Io_store::save() const {
   }
   t.EndObject();
   t.EndObject();
-  publish(directory + "/io_timing.json", timing);
   rapidjson::StringBuffer wire;
   Writer                  w(wire);
   w.StartObject();
@@ -398,6 +409,52 @@ void Io_store::save() const {
   }
   w.EndObject();
   w.EndObject();
-  publish(directory + "/wire_load.json", wire);
+  return {std::string(timing.GetString(), timing.GetSize()), std::string(wire.GetString(), wire.GetSize())};
+}
+std::string Io_store::snapshot() const {
+  const auto [timing, wire] = documents();
+  rapidjson::StringBuffer buffer;
+  Writer                  w(buffer);
+  w.StartObject();
+  w.Key("schema");
+  w.Int(1);
+  w.Key("run_id");
+  w.String(run_id.c_str());
+  w.Key("timing");
+  w.RawValue(timing.data(), timing.size(), rapidjson::kObjectType);
+  w.Key("wire");
+  w.RawValue(wire.data(), wire.size(), rapidjson::kObjectType);
+  w.Key("mappings");
+  w.StartArray();
+  for (const auto& [module, m] : mappings) {
+    w.StartArray();
+    w.String(module.c_str());
+    w.String(m.flow.c_str());
+    w.Double(m.budget_ps);
+    w.Bool(m.custom);
+    w.EndArray();
+  }
+  w.EndArray();
+  w.EndObject();
+  return std::string(buffer.GetString(), buffer.GetSize());
+}
+void Io_store::restore(const std::string& text) {
+  const auto doc = parse_state(text, "snapshot", true);
+  require_state(doc.HasMember("run_id") && doc["run_id"].IsString() && doc.HasMember("timing") && doc["timing"].IsObject()
+                && doc.HasMember("wire") && doc["wire"].IsObject() && doc.HasMember("mappings") && doc["mappings"].IsArray());
+  rapidjson::Document timing, wire;
+  timing.CopyFrom(doc["timing"], timing.GetAllocator());
+  wire.CopyFrom(doc["wire"], wire.GetAllocator());
+  rows.clear();
+  wires.clear();
+  global_wire = {};
+  load_state(timing, wire);
+  std::lock_guard lock(mapping_mutex_);
+  mappings.clear();
+  for (const auto& m : doc["mappings"].GetArray()) {
+    require_state(m.IsArray() && m.Size() == 4 && m[0].IsString() && m[1].IsString() && m[2].IsNumber() && m[3].IsBool());
+    mappings[m[0].GetString()] = {m[1].GetString(), m[2].GetDouble(), m[3].GetBool()};
+  }
+  run_id = doc["run_id"].GetString();
 }
 }  // namespace livehd::synth

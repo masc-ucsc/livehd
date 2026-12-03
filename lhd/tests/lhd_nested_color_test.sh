@@ -49,7 +49,7 @@ echo "PASS: the inner color is a submodule of the outer color"
 
 "$LHD" pass liberty gensim "$LIB" --emit-dir "lg:$W/models" --workdir "$W/wg" -q >/dev/null || fail "gensim"
 "$LHD" lec --impl "lg:$W/w/synth/net" --ref "lg:$W/w/synth/lg" --lib "lg:$W/models" --top nested.nested \
-  --set formal.effort=proof --set formal.timeout=60 --workdir "$W/wl" -q --result-json "$W/lec.json" >/dev/null 2>&1
+  --set formal.effort=proof --set formal.work_budget=60 --workdir "$W/wl" -q --result-json "$W/lec.json" >/dev/null 2>&1
 grep -q '"verdict":"proven-full"' "$W/lec.json" || fail "nested netlist not proven: $(cat "$W/lec.json")"
 echo "PASS: the nested netlist is LEC-proven"
 

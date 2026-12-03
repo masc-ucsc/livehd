@@ -124,6 +124,9 @@ struct Gp_observation {
   bool                          rc_reuse_verified = false;
 };
 inline constexpr double kPrerouteSetupFo4 = 1.5;
+// Pre-route work allowances (work steps; see work_budget.hpp), calibrated from the retired wall-clock defaults
+// (10 ms per net, 10 s per stage) at the measured step rate of the reference run (docs/placer.html, pre-routing).
+inline constexpr uint64_t kPrerouteNetWork = 20000, kPrerouteStageWork = 20000000;
 struct Preroute_settings {
   bool        enabled         = false;
   // -1 = auto: setup = kPrerouteSetupFo4 FO4 of the Liberty's smallest NOT; hold = two HOLD_BUF delays;
@@ -131,7 +134,10 @@ struct Preroute_settings {
   double      setup_margin_ps = -1, hold_margin_ps = -1, nominal_slew_ps = -1;
   double      capacity_fraction = .30;
   std::string hold_buffer       = "auto";
-  int         budget_ms = 10, stage_budget_ms = 10000, bins = 64;
+  // Work steps (deterministic; each search/timing check spends one) per net and for the whole stage; they replace the
+  // retired wall-clock place.preroute.budget_ms / stage_budget_ms (kPrerouteNetWork / kPrerouteStageWork).
+  uint64_t    net_work = kPrerouteNetWork, stage_work = kPrerouteStageWork;
+  int         bins = 64;
   int         max_rows = 0, max_sites = 0;  // Zero leaves original-net pin spans unlimited.
 };
 namespace gui {
@@ -338,16 +344,16 @@ struct Options {
     // retries, HPWL 1.18M vs 0.77M at 16). 16 (3p-pnrflow p4c, 2026-12-02): bit-identical on the ten designs at the
     // default seed; binds on some Sky130 seeds within noise. 0: no cap. Either way a widened cell stays within half
     // the core width (hard feasibility, place.cpp).
-    double      accept_hpwl = 0, tile_cell_max = 16;
+    double      accept_hpwl = 1.03, tile_cell_max = 16;
     // With Legroute_options::local_soft: once the route fits, up to local_rounds more rounds spread the gcells over a
     // local limit (bounded local spreading; best with accept_hpwl). 0: the loop stops when the route fits.
-    unsigned    local_rounds = 0;
+    unsigned    local_rounds = 4;
     // accept_hpwl_fits: the HPWL test applies only once a round fits (residual 0); rounds that clear a residual are
     // judged by the residual alone (Sky130 sha3: the test stopped growth that was clearing track overflow)
-    bool        accept_hpwl_fits = false;
+    bool        accept_hpwl_fits = true;
     // local_select: with Legroute_options::local_soft, the rounds are still ranked (selection, accept_hpwl, patience)
     // by the full residual, per-gcell terms included; local_soft then only decides when the loop may stop
-    bool        local_select     = false;
+    bool        local_select     = true;
   } legroute_plan;
   // Runtime owner shared across final-cell placement/refinement/finalization.
   // Not serialized or hashed: it is state of this execution, not configuration.
@@ -460,6 +466,11 @@ struct Options {
   // synth.place.pcrs.source_root_um.
   double   clock_source_root_um = 0;
   bool     clock_tree_nets     = true;  // the nets of an installed clock tree keep their placement edges
+  // synth.place.pcrs.trunk_replant: with the route handoff, the trunk buffers of an installed clock tree go back to their
+  // planned positions (shifted by the mean move of their loads) after final legalization's GP rounds.
+  bool     clock_trunk_replant          = false;
+  // synth.place.pcrs.trunk_fanout: most children of a native clock stage above the leaves (0: the leaf fanout).
+  size_t   clock_trunk_fanout           = 0;
   bool     clock_enable_with_gate = true;
   bool     clock_score_half_cycle = false;
   bool     clock_windows          = false;  // pad leaves only as far as their setup/hold windows need (Clock_schedule::windows)  // score clock trials without the endpoints an inverted clock branch reaches  // a discrete gate's enable storage is balanced with the gate's clock pin
@@ -470,6 +481,9 @@ struct Options {
   bool                                             clock_source_fork        = false;
   bool                                             clock_balance            = false;
   bool clock_balance_unverified = false;  // keep the balanced tree when no check can score it
+  // synth.place.pcrs.balance_bounds: 0 all (arrival offset, hold margin, hold TNS), 1 hold (no arrival offset bound),
+  // 2 setup (setup alone decides a timed balanced tree). Clock_schedule::balance_bounds.
+  uint8_t clock_balance_bounds = 0;
   bool                                             clock_split_scheduled_leaves = false;  // Initial tree for a balanced manual schedule.
   bool                                             clock_incremental_trials = true;
   std::map<std::string, std::pair<std::optional<double>, double>> clock_arrival_targets{};  // insertion override and wanted arrival, ps
@@ -570,6 +584,10 @@ struct Options {
   // unroutable). legroute_continue_on_failure (synth.place.legroute.continue_on_failure): route it anyway, to see what
   // happens (debugging, not the default). Placement itself always finishes and writes its DEF and the gate report.
   bool                                     legroute_continue_on_failure = false;
+  // Which route the stop judges (synth.place.legroute.verdict): true ("real") one extra plan at real capacity
+  // (real_capacity_options) on the selected round's frame decides; the comfort plan that steered the rounds is still
+  // reported (and still drives the rounds and core growth). false ("comfort"): the steering plan itself decides.
+  bool                                     legroute_verdict_real        = true;
   double                                   legroute_short_demand = 0.85, legroute_short_edges = 0.05;
   double                                   area_step      = .92;  // the utilization factor per push-back step
   // The utilization of the first attempt (0: utilization). A push-back below it grows the padded macros' share of a
@@ -793,6 +811,10 @@ Result       place(hhds::Graph& source, hhds::GraphLibrary& flat_library, const 
 // The global route (legroute.global) of a placed frame as the gcell hints the detailed router is bound to
 // (todo/livehd/3p-pnrflow.html, B4): same grid and capacity model as the plan rounds. The frame is not changed.
 gcell::Hints global_route_hints(const physical::Floorplan& placed, const Options& options, Legroute_plan_report* report = nullptr);
+// The real capacity verdict plan (real_capacity_options of the gate's options, the macro halo of the placement) on a
+// frame, e.g. the router's legalization of the handed-over frame (synth.place.legroute.verdict_frame=legal). The frame
+// carries its power grid; nets are ordered without timing. The frame is not changed.
+Legroute_plan_report frame_verdict_plan(const physical::Floorplan& frame, const Options& options);
 // A host owning a temporary input may retire it after the final independent
 // copy. The callback runs once, before that stage's placement work, and only
 // with distinct source/destination libraries. It may destroy source's library.

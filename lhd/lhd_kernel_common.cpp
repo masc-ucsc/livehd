@@ -466,8 +466,15 @@ std::string& workdir(Options& opts) {
 }
 
 std::string next_log_path(Options& opts, std::string_view method) {
+  if (auto* steps = lhd::steps::current()) {  // a step marked by its log (lhd/flow_steps.hpp, "log:" markers)
+    steps->note_phase(std::string("log:") + std::string(method), 0);
+  }
   std::string name{method};
   std::replace(name.begin(), name.end(), '.', '_');
+  if (const auto* steps = lhd::steps::current(); steps && steps->restarting()) {
+    // a restart keeps the recorded run's numbered logs: its own carry its generation
+    return std::format("{}/logs/g{}_{:03d}_lhd_{}.log", workdir(opts), steps->generation(), ++step_counter, name);
+  }
   return std::format("{}/logs/{:03d}_lhd_{}.log", workdir(opts), ++step_counter, name);
 }
 
@@ -1247,7 +1254,6 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
   labels["tune_design"]   = opts.top;
   labels["tune_export"]   = synth_set(opts, "tune.export", "");
   labels["tune_attempts"] = synth_set(opts, "tune.attempts", "24");
-  labels["tune_time_ms"]  = synth_set(opts, "tune.time_ms", "60000");
   labels["tune_patience"] = synth_set(opts, "tune.patience", "3");
   {
     const auto share = synth_set(opts, "tune.min_share", "0.02");
@@ -1402,17 +1408,21 @@ void check_known_set_passes(const Options& opts) {
       // Options by apply_lhd_settings (not consumed by any single pass). Keep
       // this list in sync with apply_lhd_settings / list_set_options.
       if (flag != "seed" && flag != "top" && flag != "stats" && flag != "incremental" && flag != "jobs" && flag != "ram_max_mb"
-          && flag != "ram_budget_mb") {
+          && flag != "ram_budget_mb" && flag != "ram_host_share" && flag != "steps") {
         throw Lhd_error{"usage",
                         std::format("--set/--config references unknown kernel flag 'lhd.{}'", flag),
-                        "the lhd.* namespace takes: seed, top, stats, incremental, jobs, ram_max_mb, ram_budget_mb (`lhd list "
-                        "options lhd`)"};
+                        "the lhd.* namespace takes: seed, top, stats, incremental, jobs, ram_max_mb, ram_budget_mb, "
+                        "ram_host_share, steps (`lhd list options lhd`)"};
+      }
+      if (flag == "steps" && value != "off" && value != "light" && value != "full") {
+        throw Lhd_error{"usage", std::format("lhd.steps expects off|light|full, got '{}'", value), "see `lhd describe lhd.steps`"};
       }
       if (flag == "ram_max_mb" && value != "auto") {
         uint64_t mb             = 0;
         const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), mb);
         if (error != std::errc{} || end != value.data() + value.size() || mb == 0) {
-          throw Lhd_error{"usage", "lhd.ram_max_mb expects auto or a positive number of MiB", "auto = 80% of the machine's RAM"};
+          throw Lhd_error{"usage", "lhd.ram_max_mb expects auto or a positive number of MiB",
+                          "auto = min(80% of the machine's RAM, 96 GiB)"};
         }
       }
       if (flag == "ram_budget_mb") {
@@ -1422,7 +1432,7 @@ void check_known_set_passes(const Options& opts) {
           throw Lhd_error{"usage", "lhd.ram_budget_mb expects a non-negative number of MiB", "0 = no split by memory"};
         }
       }
-      if ((flag == "stats" || flag == "incremental") && !str_tools::parse_bool(value).has_value()) {
+      if ((flag == "stats" || flag == "incremental" || flag == "ram_host_share") && !str_tools::parse_bool(value).has_value()) {
         throw Lhd_error{"usage", std::format("--set/--config lhd.{} expects true|false, got '{}'", flag, value), ""};
       }
       if (flag == "jobs") {
@@ -2021,6 +2031,8 @@ void apply_lhd_settings(Options& opts) {
       // default, re-armed here so a larger value loosens it as well).
       livehd::cost::set_ram_max_mb(value == "auto" ? 0 : std::stoull(value));
       (void)livehd::cost::install_memory_backstop(true);
+    } else if (key == "lhd.ram_host_share") {
+      livehd::cost::set_host_share(str_tools::parse_bool(value).value_or(false));
     }
   }
   auto& jobs = livehd::Job_manager::global(-1, opts.gui);
@@ -2441,8 +2453,12 @@ bool replay_recorded_invocation(Options& opts) {
     return false;
   }
   std::error_code ec;
-  const auto      cwd    = std::filesystem::current_path(ec).string();
-  const auto      record = manifest_get(cwd, "invocation");
+  // `lhd synth --workdir W --from/--only/--until/--list-steps` (and `lhd step`) with no sources: W's recorded run.
+  const bool      steps
+      = opts.command == "synth" && !opts.workdir.empty() && (opts.step_list || !opts.step_from.empty() || !opts.step_until.empty());
+  const auto cwd
+      = steps ? (std::filesystem::absolute(opts.workdir, ec) / "synth").string() : std::filesystem::current_path(ec).string();
+  const auto record = manifest_get(cwd, "invocation");
   if (!record) {
     return false;
   }
@@ -2465,11 +2481,36 @@ bool replay_recorded_invocation(Options& opts) {
   args.emplace_back(opts.invocation_argv.empty() ? std::string{"lhd"} : opts.invocation_argv[0]);
   std::vector<std::string> raw_args;
   bool after_separator = false;
-  for (const auto& v : doc["argv"].GetArray()) {
-    if (v.IsString()) {
-      after_separator = after_separator || std::string_view{v.GetString()} == "--";
-      (after_separator ? raw_args : args).emplace_back(v.GetString());
+  // A step restart applies its own --set on top of the recorded ones: a key given again here replaces the recorded value
+  // (parse_args refuses one key with two values); it never writes over the recorded run's result file.
+  std::set<std::string>    overridden;
+  if (steps) {
+    for (size_t i = 1; i + 1 < opts.invocation_argv.size(); ++i) {
+      if (opts.invocation_argv[i] == "--set") {
+        const auto& kv = opts.invocation_argv[i + 1];
+        overridden.insert(kv.substr(0, kv.find('=')));
+      }
     }
+  }
+  const auto& recorded = doc["argv"].GetArray();
+  for (rapidjson::SizeType i = 0; i < recorded.Size(); ++i) {
+    if (!recorded[i].IsString()) {
+      continue;
+    }
+    const std::string_view a{recorded[i].GetString()};
+    after_separator = after_separator || a == "--";
+    if (steps && !after_separator && (a == "--list-steps" || a == "--strict-binary")) {
+      continue;  // the recorded run's own step flags (a fresh --until run) never steer the restart
+    }
+    if (steps && !after_separator && i + 1 < recorded.Size() && recorded[i + 1].IsString()) {
+      const std::string_view value{recorded[i + 1].GetString()};
+      if (a == "--result-json" || a == "--from" || a == "--until" || a == "--only"
+          || (a == "--set" && overridden.contains(std::string(value.substr(0, value.find('=')))))) {
+        ++i;
+        continue;
+      }
+    }
+    (after_separator ? raw_args : args).emplace_back(a);
   }
   args.emplace_back("--workdir");
   args.emplace_back(doc["workdir"].GetString());
@@ -2477,6 +2518,13 @@ bool replay_recorded_invocation(Options& opts) {
   for (size_t i = 1; i < opts.invocation_argv.size(); ++i) {
     if (!command_word_skipped && opts.invocation_argv[i] == opts.command) {
       command_word_skipped = true;
+      continue;
+    }
+    if (steps && (opts.invocation_argv[i] == "--workdir" || opts.invocation_argv[i] == "--result-json")
+        && i + 1 < opts.invocation_argv.size()) {
+      // the replay runs in the recorded cwd: a relative path typed here must keep meaning this directory
+      args.push_back(opts.invocation_argv[i]);
+      args.push_back(std::filesystem::absolute(opts.invocation_argv[++i], ec).string());
       continue;
     }
     args.push_back(opts.invocation_argv[i]);

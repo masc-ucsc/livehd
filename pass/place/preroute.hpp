@@ -33,7 +33,9 @@ struct Preroute_options {
   Route_capacity_grid                                 capacity;
   DreamPlace::native::RudyOptions                     demand;
   Preroute_timing_limits                              timing;
-  std::chrono::milliseconds                           per_net_budget{10};
+  // Work steps one net may spend inside the stage's timing.work (synth.place.preroute.net_work); replaces the
+  // retired per-net milliseconds.
+  uint64_t                                            per_net_work      = 0;
   size_t                                              access_candidates = 10000, patterns = 10000;
   int                                                 max_rows = 0, max_sites = 0;
   // Experimental signal-first mode: input has no PG special nets/terminals.
@@ -76,7 +78,7 @@ struct Preroute_result {
   physical::Floorplan           frame;
   physical::Parasitics          parasitics;
   std::vector<Preroute_record>  records;
-  // Diagnostic wall times; the stage deadline still includes setup.
+  // Diagnostic wall times (statistics only); the stage work budget includes setup.
   std::map<std::string, double> timings_ms;
 };
 // Stage-level transaction: input frame/parasitics/design are never modified.
@@ -85,7 +87,7 @@ struct Preroute_result {
 // Only the returned result contains FIXED routes and endpoint status changes.
 // Caller must publish the result as one placement/cache transaction and then
 // evaluate its RC in the physical session. Changed RC clears its old identity;
-// the host must assign the final cache identity. A finite stage deadline is required.
+// the host must assign the final cache identity. A finite stage work budget (timing.work) is required.
 // Search uses the technology profile's escape-layer spans and multi-pin
 // escape/branch patterns, followed by bounded maze routing on its signal layers
 // over snapped FLUTE branches. Wires follow each layer's
@@ -103,7 +105,7 @@ struct Preroute_tree_trial {
   std::vector<Preroute_record>   rejected_records;
   std::string                    reason;
   std::string                    capacity_detail;
-  // Route setup/search times survive rollback, including setup-deadline failures.
+  // Route setup/search times survive rollback, including setup work-budget failures.
   std::map<std::string, double>  timings_ms;
 };
 Preroute_tree_trial preroute_tree(const physical::Technology&, const physical::Floorplan&, const physical::Parasitics&,

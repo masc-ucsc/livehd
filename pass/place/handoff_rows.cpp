@@ -364,12 +364,12 @@ std::vector<ph::Component> row_taps(const ph::Floorplan& frame, const ph::Techno
 }
 std::optional<std::vector<physical::Component>> reserve_repeater_sites(const ph::Floorplan& frame, const ph::Technology& tech,
                                                                        const std::vector<Repeater_site_request>& requests,
-                                                                       std::chrono::steady_clock::time_point     deadline) {
+                                                                       const Work_budget&                        work) {
   if (frame.dbu <= 0 || !std::isfinite(frame.die.xl) || !std::isfinite(frame.die.yl) || !std::isfinite(frame.die.xh)
-      || !std::isfinite(frame.die.yh) || frame.die.empty() || deadline == std::chrono::steady_clock::time_point::max()) {
-    throw std::invalid_argument("repeater sites require a valid die, DBU and finite deadline");
+      || !std::isfinite(frame.die.yh) || frame.die.empty() || !work.limited()) {
+    throw std::invalid_argument("repeater sites require a valid die, DBU and a finite work budget");
   }
-  const auto expired   = [&] { return std::chrono::steady_clock::now() >= deadline; };
+  const auto expired   = [&] { return work.spend(); };
   const auto dimension = [&](double microns) {
     const double value   = microns * frame.dbu;
     const auto   rounded = dbu(value);

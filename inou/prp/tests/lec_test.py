@@ -17,7 +17,7 @@ class LecHarness(unittest.TestCase):
 
     def test_only_a_refutation_or_no_verdict_is_a_failure(self):
         # A timeout (lhd's own, exit 0, or the outer watchdog) is never a failure and never a proof.
-        self.assertEqual(verdict(self.result(0, "lec: 'top' TIMEOUT-time (formal.timeout reached; neither proved nor refuted) (x)\n")), 'timeout')
+        self.assertEqual(verdict(self.result(0, "lec: 'top' TIMEOUT-budget (formal.work_budget reached; neither proved nor refuted) (x)\n")), 'timeout')
         self.assertEqual(verdict(self.result(0, "lec: 'top' TIMEOUT-memory (out of memory; neither proved nor refuted)\n")), 'timeout')
         self.assertEqual(verdict(self.result(124, 'FAIL: LEC outer watchdog exceeded 10s (internal budget 5s)\n')), 'timeout')
         self.assertEqual(verdict(self.result(0, "lec: 'top' TESTED-sampled(2048) (test reached)\n")), 'tested')
@@ -35,7 +35,7 @@ class LecHarness(unittest.TestCase):
             (7, "lec: 'top' REFUTED-cex (not equivalent)\n"),
             (10, "lec: 'top' REFUTED-unsupported (x)\n"),
             (0, "lec: 'child' PROVEN-full (x)\nlec: 'top' REFUTED-unsupported (x)\n"),
-            (124, "lec: 'top' TIMEOUT-time (x)\n"),
+            (124, "lec: 'top' TIMEOUT-budget (x)\n"),
             (0, "lec: 'top' PROVEN equivalent\n"),  # the old words are not verdicts any more
         ]:
             self.assertEqual(verdict(self.result(code, text)), 'failed', text)
@@ -57,7 +57,7 @@ class LecHarness(unittest.TestCase):
                       'subprocess.Popen([sys.executable,"-c",{!r}]); '
                       'print("started",flush=True); time.sleep(10)').format(child)
             started = time.monotonic()
-            result = run_lec([sys.executable, '-c', parent, '--set', 'formal.timeout=.1'], timeout=5, scale=1)
+            result = run_lec([sys.executable, '-c', parent, '--set', 'formal.work_budget=.1'], timeout=5, scale=1)
             self.assertEqual(result.returncode, 124)
             self.assertIn(b'outer watchdog', result.stdout)
             self.assertLess(time.monotonic() - started, 2)
@@ -84,18 +84,18 @@ class LecHarness(unittest.TestCase):
     def test_harness_budget_scales_in_dbg_but_a_pinned_one_does_not(self):
         probe = 'import sys; print(" ".join(sys.argv[1:]))'
         result = run_lec([sys.executable, '-c', probe], timeout=5, scale=1)
-        self.assertTrue(result.stdout.strip().endswith(b'formal.timeout=5 --set formal.effort=proof --set formal.simfail_run=false --set lhd.jobs=2'),
+        self.assertTrue(result.stdout.strip().endswith(b'formal.work_budget=5 --set formal.effort=proof --set formal.simfail_run=false --set lhd.jobs=2'),
                         result.stdout)
         result = run_lec([sys.executable, '-c', probe], timeout=5, scale=DBG_WATCHDOG_SCALE)
-        self.assertIn(b'formal.timeout=15', result.stdout)
-        result = run_lec([sys.executable, '-c', probe, '--set', 'formal.timeout=2'], timeout=5, scale=DBG_WATCHDOG_SCALE)
-        self.assertNotIn(b'formal.timeout=6', result.stdout)
-        self.assertTrue(result.stdout.count(b'formal.timeout=2') == 2, result.stdout)
+        self.assertIn(b'formal.work_budget=15', result.stdout)
+        result = run_lec([sys.executable, '-c', probe, '--set', 'formal.work_budget=2'], timeout=5, scale=DBG_WATCHDOG_SCALE)
+        self.assertNotIn(b'formal.work_budget=6', result.stdout)
+        self.assertTrue(result.stdout.count(b'formal.work_budget=2') == 2, result.stdout)
 
     def test_unbounded_budget_is_rejected(self):
         for budget in ('0', '-1', 'nan', 'inf'):
             with self.assertRaises(ValueError):
-                run_lec([sys.executable, '-c', 'pass', '--set', 'formal.timeout=' + budget])
+                run_lec([sys.executable, '-c', 'pass', '--set', 'formal.work_budget=' + budget])
 
 
 if __name__ == '__main__':

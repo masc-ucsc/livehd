@@ -1714,12 +1714,12 @@ double Repeater_proposer::length_limit_um(Layer_rc routing_rc) const {
 }
 std::optional<Repeater_graph> Repeater_proposer::propose(const Result& state, const Timing_feedback& timing,
                                                          const std::string& driver, Layer_rc routing_rc,
-                                                         std::chrono::steady_clock::time_point deadline) {
+                                                         const Work_budget& work) {
   if (!state.graph || !state.parasitics || !std::isfinite(routing_rc.r) || routing_rc.r <= 0 || !std::isfinite(routing_rc.c)
-      || routing_rc.c <= 0 || state.floorplan.dbu != tech_.dbu || deadline == std::chrono::steady_clock::time_point::max()) {
-    throw std::invalid_argument("repeater proposal requires final graph/RC, matching DBU, characterized routing RC and deadline");
+      || routing_rc.c <= 0 || state.floorplan.dbu != tech_.dbu || !work.limited()) {
+    throw std::invalid_argument("repeater proposal requires final graph/RC, matching DBU, characterized routing RC and a finite work budget");
   }
-  const auto expired = [&] { return std::chrono::steady_clock::now() >= deadline; };
+  const auto expired = [&] { return work.spend(); };
   if (expired()) {
     return {};
   }
@@ -1814,7 +1814,7 @@ std::optional<Repeater_graph> Repeater_proposer::propose(const Result& state, co
     proposal.ports.emplace_back(cell.inputs.front(), cell.output);
     requests.push_back({name, master, tree->buffers[i].position.first, tree->buffers[i].position.second});
   }
-  auto sites = reserve_repeater_sites(state.floorplan, tech_, requests, deadline);
+  auto sites = reserve_repeater_sites(state.floorplan, tech_, requests, work);
   if (!sites) {
     return {};
   }
@@ -2962,7 +2962,7 @@ Repair_result finalize_placement(const Result& initial, const Options& requested
                             "gp_iterations",
                             "gp_total_iterations",
                             "gp_density_ready_iteration",
-                            "gp_continuation_deadline",
+                            "gp_continuation_iteration",
                             "gp_objective_converged",
                             "gp_timing_satisfied",
                             "gp_stop_reason",
@@ -3877,7 +3877,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
                           "gp_iterations",
                           "gp_total_iterations",
                           "gp_density_ready_iteration",
-                          "gp_continuation_deadline",
+                          "gp_continuation_iteration",
                           "gp_objective_converged",
                           "gp_timing_satisfied",
                           "gp_stop_reason",

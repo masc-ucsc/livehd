@@ -1,8 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-#include <chrono>
-
 #include "core/timing_whatif.hpp"
+#include "work_budget.hpp"
 
 namespace livehd::placement {
 // Two Liberty HOLD_BUF delays at the platform's explicit nominal slew/load.
@@ -11,14 +10,15 @@ namespace livehd::placement {
 double preroute_hold_margin(timing::Whatif&, const std::string& master, const std::string& input, const std::string& output,
                             double nominal_slew_ps, double nominal_load_ff);
 struct Preroute_timing_limits {
-  double                                setup_margin_ps = 20;
+  double      setup_margin_ps = 20;
   // Must be supplied from platform HOLD_BUF characterization or an explicit
   // option; absent characterization must never become a zero hold margin.
-  double                                hold_margin_ps  = -1;
-  std::chrono::steady_clock::time_point deadline        = std::chrono::steady_clock::time_point::max();
+  double      hold_margin_ps  = -1;
+  // Work steps (each timing check spends one); unlimited by default. Replaces the wall-clock deadline.
+  Work_budget work;
 };
 struct Preroute_timing_trial {
-  bool                  legal = false, timed_out = false;
+  bool                  legal = false, work_exhausted = false;
   std::string           reason, pin;
   std::optional<double> setup_slack_ps, hold_slack_ps;
   // Candidate net only, excluding previously locked pins, for layer ranking.

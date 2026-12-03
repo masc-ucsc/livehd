@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <exception>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -19,6 +20,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "debug_env.hpp"
 #include "eprp.hpp"
+#include "flow_steps.hpp"
 #include "lhd.hpp"
 #include "nest_regions.hpp"
 #include "stage_mem.hpp"
@@ -71,7 +73,7 @@ struct Set_pass {
 // canonical spelling `formal.lec.<flag>`.
 inline constexpr std::string_view kFormalCommonFlags[] = {
     "abc",
-    "abc_budget",
+    "abc_conflicts",
     "abc_mem",
     "assume_check",
     "bound",
@@ -83,22 +85,23 @@ inline constexpr std::string_view kFormalCommonFlags[] = {
     "mine",
     "partitions",
     "pdr",
-    "pdr_timeout",
+    "pdr_conflicts",
     "phase",
     "report",
     "reset",
     "reset_cycles",
     "retry",
     "reuse",
-    "sec_timeout",
+    "sec_conflicts",
     "solver",
-    "spec_mining_timeout",
+    "spec_mining_work",
     "simfail",
     "simfail_run",
     "split",
     "stats",
-    "timeout",
+    "watchdog_s",
     "witness",
+    "work_budget",
 };
 
 // pass.color labels that ONLY the `synth` algorithm reads (color_synth*.cpp):
@@ -181,8 +184,8 @@ inline constexpr std::pair<std::string_view, std::string_view> kRenamedFlags[] =
     // mining), so the spelling now says which. Renaming it also frees the
     // `min_*` space: `min_timeout` (the per-unit floor under the soft total) and
     // `mine_timeout` differed by one letter and meant unrelated things.
-    { "minetimeout", "spec_mining_timeout"},
-    {"mine_timeout", "spec_mining_timeout"},
+    { "minetimeout", "spec_mining_work"},
+    {"mine_timeout", "spec_mining_work"},
     {     "prpfail",             "simfail"},
     {  "prpfailrun",         "simfail_run"},
     { "prpfail_run",         "simfail_run"},
@@ -205,13 +208,13 @@ inline constexpr std::pair<std::string_view, std::string_view> kRemovedFlags[] =
      "registered but never read; drop the flag"                                                                            },
     { "budget_mode",
      "the budget scheduler is no longer a mode. Use formal.effort to select testing or proof and "
-     "formal.timeout for the wall-clock allowance"                                                                         },
+     "formal.work_budget for the deterministic work allowance"                                                                         },
     {      "rlimit",
-     "solver resource limits were removed. Use formal.effort=test for sampled testing or "
-     "formal.effort=proof with formal.timeout for a proof-only wall-clock allowance"                                       },
+     "use formal.work_budget (work units, cvc5 resource units underneath) with formal.effort=proof for a "
+     "proof-only allowance, or formal.effort=test for sampled testing"                                       },
     {"effort_proof",
      "the separate proof resource budget was removed. Use formal.effort to select testing or proof and "
-     "formal.timeout for the wall-clock allowance"                                                                         },
+     "formal.work_budget for the deterministic work allowance"                                                                         },
     {      "absorb",
      "the synth algorithms colour the flat view now, so crossing a module boundary is the default, not a size-triggered "
      "inline; min_ge no longer doubles as the absorb threshold (pass.color.synth.max_gate bounds a `cones` region instead)"},
@@ -272,7 +275,7 @@ inline constexpr Retired_set_option kRetiredSetOptions[] = {
      "allow_oversize",    "The design-size gate was removed: pass.abc always attempts the design; raise pass.abc.memory_budget_mb for a larger "
     "per-color ceiling, and a run that outgrows memory reports TIMEOUT-memory instead of crashing. Drop the setting."                                    },
     {         "pass.lec",
-     "strict",       "formal.strict was removed. Every verdict now carries a modifier: TIMEOUT-time/-memory exit 0 with a warning (no proof "
+     "strict",       "formal.strict was removed. Every verdict now carries a modifier: TIMEOUT-budget/-memory exit 0 with a warning (no proof "
        "claimed), REFUTED-cex exits 10, and every other REFUTED-<why> (interface, unsupported, unchecked, vacuous, unexplained) "
        "exits 7; a contradictory assume set or a check with nothing to compare is REFUTED-vacuous. Drop the setting."                                            },
     {        "pass.usyn",
@@ -403,6 +406,12 @@ inline constexpr std::string_view kRetiredPlaceOptions[] = {
     "place.io.bus_order",
     "place.legroute.stop_short",  // B5, 2026-12-02: the stop is the default; synth.place.legroute.continue_on_failure
 };
+// Placement options that set a wall-clock limit (owner rule 2026-12-02): --set refuses each with retired_set_hint.
+inline constexpr std::string_view kRetiredPlaceTimeOptions[] = {
+    "place.satlegalize.milliseconds",
+    "place.preroute.budget_ms",
+    "place.preroute.stage_budget_ms",
+};
 inline std::string_view retired_set_hint(std::string_view method, std::string_view flag) {
   if ((method == "pass.abc" && flag == "threads") || (method == "synth" && flag == "place.threads")) {
     return "use --set lhd.jobs=<N> (0 = the available CPUs): the one concurrency knob for ABC, placement, USYN, formal "
@@ -438,6 +447,10 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
     if (flag == "time_budget_ms") {
       return "the per-color/per-invocation wall-time limit was removed (no defined recovery when exceeded); drop the setting";
     }
+    if (flag == "tune_time_ms") {
+      return "the wall-clock tuning cap was retired (load-dependent results): tuning is bounded by synth.tune.attempts "
+             "and synth.tune.patience (counts); drop the setting";
+    }
     if (method == "pass.usyn" && flag == "adder_block") {
       return "use --set synth.block_size: one spelling shared by `lhd synth` and `lhd pass abc|usyn`";
     }
@@ -464,14 +477,53 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
            "setting";
   }
   if ((method == "formal" || method == "pass.lec" || method == "pass.formal")
-      && (flag == "min_timeout" || flag == "hard_timeout_mult")) {
-    return "formal.timeout is the one formal budget; the per-unit floor (1 s) and the recovery wall cap (3x timeout) are "
-           "fixed: drop the setting";
+      && (flag == "min_timeout" || flag == "hard_timeout_mult" || flag == "min_work")) {
+    return "formal.work_budget is the one formal budget (deterministic work units); the per-unit floor is fixed and "
+           "the wall-clock recovery cap was retired (owner rule 2026-12-02: no verdict may depend on time; "
+           "formal.watchdog_s only fails a run that hangs): drop the setting";
+  }
+  // LEC / formal verification wall-clock budgets retired by the owner rule of 2026-12-02: every decision is a
+  // deterministic count; elapsed time is a statistic and one loud watchdog (formal.watchdog_s).
+  if (method == "formal" || method == "pass.lec") {
+    if (flag == "timeout") {
+      return "the wall-clock formal.timeout was retired (verdicts changed with machine load): use --set "
+             "formal.work_budget=<work units> (deterministic: 1 unit = 250,000 counted solver steps, ~0.7 s of a "
+             "typical sequential LEC on the reference host; the same default 120). formal.watchdog_s=<s> only fails "
+             "a run that hangs";
+    }
+    if (flag == "confirm_timeout") {
+      return "use --set formal.lec.confirm_work=<work units> (deterministic, default 30; was seconds)";
+    }
+    if (flag == "spec_mining_timeout") {
+      return "use --set formal.spec_mining_work=<work units> (deterministic, 0 = off; was seconds)";
+    }
+    if (flag == "pdr_timeout") {
+      return "use --set formal.pdr_conflicts=<SAT conflicts per property> (deterministic, default 1,000,000; was 20 "
+             "seconds)";
+    }
+    if (flag == "sec_timeout") {
+      return "use --set formal.sec_conflicts=<dsec global conflicts per property> (deterministic, default 150,000; was "
+             "3 seconds)";
+    }
+    if (flag == "abc_budget") {
+      return "use --set formal.abc_conflicts=<bmc3 conflicts per SAT call> (deterministic, default 1,000,000; the "
+             "ABC pre-pass no longer has a seconds budget)";
+    }
+  }
+  if ((method == "pass.formal" || method == "compile.formal") && flag == "timeout") {
+    return "the compile property-checking wall-clock budget was retired (which properties got proven, and the don't-cares "
+           "pass.abc saw, depended on machine load): use --set compile.formal.question_budget=<count> (solver "
+           "questions, 0 = unbounded)";
   }
   if (method == "synth"
       && (flag.starts_with("place.fp.warpspace") || flag.starts_with("place.macro.warpspace")
           || flag.starts_with("place.legalize.warpspace"))) {
     return "warpspace (density warp of FP centroids, macro pulls and terminal cell targets) was removed; drop the setting";
+  }
+  if (method == "synth" && flag == "route.time_limit") {
+    return "no routed result may depend on time (owner rule 2026-12-02): use --set synth.route.work_limit=<search "
+           "expansions> for a deterministic cap (2,000,000 expansions per old CPU second) or synth.route.watchdog_s=<s> "
+           "for a livelock guard that fails the run";
   }
   if (method == "synth" && (flag == "place.legroute.stop_short" || flag == "route.short_route_anyway")) {
     return "the flow now stops by default when the global router fails (todo/livehd/3p-pnrflow.html B5: overflow, "
@@ -485,6 +537,20 @@ inline std::string_view retired_set_hint(std::string_view method, std::string_vi
   if (method == "synth" && std::ranges::find(kRetiredPlaceOptions, flag) != std::end(kRetiredPlaceOptions)) {
     return "this placement experiment failed its keep test and was removed (todo/livehd/3p-pnrflow.html, Retired); drop "
            "the setting";
+  }
+  // Placement wall-clock limits retired by the owner rule of 2026-12-02 (deterministic counters, one loud watchdog).
+  if (method == "synth" && std::ranges::find(kRetiredPlaceTimeOptions, flag) != std::end(kRetiredPlaceTimeOptions)) {
+    return flag == "place.satlegalize.milliseconds"
+               ? "the wall-clock SAT slice was retired (results changed with machine load): each solve is bounded by "
+                 "synth.place.satlegalize.conflicts alone (default 10,000: 50 ms at the fastest measured rate); synth.place.watchdog_s only fails a "
+                 "run that hangs; drop the setting"
+               : "the wall-clock pre-route budgets were retired (results changed with machine load): use "
+                 "synth.place.preroute.net_work and synth.place.preroute.stage_work (work steps; 10 ms = 20,000, "
+                 "10 s = 20,000,000); synth.place.watchdog_s only fails a run that hangs";
+  }
+  if (method == "synth" && flag == "tune.time_ms") {
+    return "the wall-clock tuning cap was retired (load-dependent results): tuning is bounded by synth.tune.attempts "
+           "and synth.tune.patience (counts); drop the setting";
   }
   if (method == "synth" && flag == "place.mesh_variants") {
     return "this option had no effect (the legroute regional mesh retry was removed); drop the setting";
@@ -652,6 +718,15 @@ public:
                    mem.free);
     }
     const double cpu_ms = process_cpu_ms() - cpu0_ms_;
+    try {
+      // a step whose end this phase marks gets its manifest (lhd.steps; lhd/flow_steps.hpp)
+      if (auto* steps = lhd::steps::current(); steps && !std::uncaught_exceptions()) {
+        steps->note_phase(name_, dt.count());
+      } else if (steps) {
+        steps->note_phase_failed(name_);  // left by an exception: that step failed (not after the --until stop)
+      }
+    } catch (...) {  // NOLINT(bugprone-empty-catch) — a step record must never abort the run it describes
+    }
     try {
       res_.phase_ms.emplace_back(std::move(name_), dt.count());
       res_.phase_cpu_ms.emplace_back(res_.phase_ms.size() - 1, cpu_ms);

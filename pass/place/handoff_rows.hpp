@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-#include <chrono>
+#include "work_budget.hpp"
 
 #include "inou/lefdef/physical.hpp"
 
@@ -27,9 +27,9 @@ struct Repeater_site_request {
 };
 // Reserve single-height CORE repeaters in cut N/FS rows without moving any
 // existing component. Greedy nearest-center Manhattan search in request order;
-// failure (including deadline) returns no partial reservations. Invalid input
+// failure (including a used-up work budget) returns no partial reservations. Invalid input
 // throws. Caller publishes these components only with the accepted whole tree.
 std::optional<std::vector<physical::Component>> reserve_repeater_sites(const physical::Floorplan&, const physical::Technology&,
                                                                        const std::vector<Repeater_site_request>&,
-                                                                       std::chrono::steady_clock::time_point deadline);
+                                                                       const Work_budget& work);
 }  // namespace livehd::placement

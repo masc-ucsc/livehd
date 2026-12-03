@@ -192,6 +192,11 @@ TEST(FastEngine, FlopToFlopSetupHoldAndTheWorstPath) {
   EXPECT_NEAR(engine.report().clocks[0].hold_wns_ps, -6.0, 1e-3);
   EXPECT_NEAR(engine.report().clocks[0].hold_tns_ps, -6.0, 1e-3);
   EXPECT_NEAR(engine.early_arrival(d2, 0), fast_at.ar, 1e-3);
+  // The trace post-route hold repair reads: FF1.D's earliest arrival starts at the input port driving it, FF2.D's at a
+  // clock (the launch flop), which is no port.
+  EXPECT_EQ(engine.hold_port_origin(d1), b.netlist->driver_of(b.netlist->net_of(d1)));
+  EXPECT_EQ(engine.hold_port_origin(d2), fast::no_index);
+  EXPECT_NEAR(engine.hold_slack(d1), std::min(0 - 4.0, 0 - 6.0), 1e-3);  // the trace changes no timed value
 
   // The worst path: clock pin, Q, inverter in, inverter out, data pin.
   const auto path = engine.worst_path(d2);

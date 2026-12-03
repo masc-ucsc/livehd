@@ -118,7 +118,7 @@ void expect_equivalent(const std::function<void(Fixture&)>& build, uint32_t min_
   ASSERT_TRUE(infer(impl, min_bits, depth));
   livehd::lec::Lec_options options;
   options.cones     = "false";
-  options.timeout   = 20;
+  options.work_budget   = 20;
   const auto result = livehd::lec::prove_equal(ref.graph.get(), impl.graph.get(), options);
   EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail << " " << result.witness;
 }

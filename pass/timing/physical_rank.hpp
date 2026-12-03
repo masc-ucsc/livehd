@@ -127,9 +127,19 @@ public:
 
   [[nodiscard]] const Statistics&  statistics() const { return stats_; }
   [[nodiscard]] Engine::Hold_path worst_hold_path(uint32_t endpoint) { return engine_->worst_hold_path(endpoint); }
+  // Post-route hold repair (synth.route.hold_repair): per endpoint label (after an evaluate()), the physical driver labels
+  // of the nets its worst hold path may start from: the output pins of the launch flop of that path found in its fan-in cone
+  // at most `depth` cells back; for a path from a port, the input port its earliest arrival starts at
+  // (Engine::hold_port_origin), else every input port of the cone. Empty for an unknown label or an empty cone.
+  [[nodiscard]] std::vector<std::vector<std::string>> hold_starts(std::span<const std::string> endpoints, unsigned depth = 8);
   void evaluate_edits() { engine_->evaluate_edits(); }
   [[nodiscard]] const Engine*      engine() const { return engine_.get(); }
   [[nodiscard]] const Bound_graph* bound() const { return bound_.get(); }
+  // The binding is current for `graph`: the next rank() or evaluate() on it does not bind again (lhd flow steps: a
+  // restarted flow's fresh ranker binds once where the recorded one did not, and reports the recorded counters).
+  [[nodiscard]] bool                                  binding_current(const hhds::Graph& graph) const {
+    return bound_ && bound_graph_ == &graph && bound_epoch_ == binding_epoch(graph);
+  }
   // What the constraint reader and the binding could not honor, for the log.
   [[nodiscard]] std::vector<std::string> unsupported() const;
 

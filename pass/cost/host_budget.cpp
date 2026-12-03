@@ -54,6 +54,13 @@ std::atomic<uint64_t>                     g_ceiling{0};  // the soft RLIMIT_AS i
 std::atomic<bool>                         g_watchdog{false};
 std::atomic<int>                          g_watchdog_pid{0};  // a forked child has no watchdog thread (and must not take its mutex)
 std::atomic<int>                          g_test_root{0};
+// lhd.ram_host_share (default false, owner rule 2026-12-02): the host-wide
+// allowance below shrank as OTHER lhd processes grew, so what a run could
+// admit -- and whether a racer died at its RLIMIT_AS share -- depended on what
+// else ran on the host. Off, every admission and child share uses the FIXED
+// per-process ceiling (host_budget_bytes, lhd.ram_max_mb) and the watchdog only
+// samples for the diagnostic note; on restores the old shrinking allowance.
+std::atomic<bool>                         g_host_share{false};
 
 std::mutex& apply_mutex() {
   static auto* m = new std::mutex;  // leaked: the detached watchdog may run during exit
@@ -390,7 +397,7 @@ uint64_t apply_host_usage(const Host_usage& usage) {
   g_budget.store(budget, std::memory_order_relaxed);
   g_allowance.store(allowance, std::memory_order_release);
   const uint64_t ceiling = g_ceiling.load(std::memory_order_relaxed);
-  if (ceiling != 0 && allowance != 0) {
+  if (g_host_share.load(std::memory_order_relaxed) && ceiling != 0 && allowance != 0) {
     install_soft_limit(next_soft_limit(process_virtual_bytes(), allowance, usage.mine, address_space_limit_bytes(), ceiling));
   }
   return allowance;
@@ -424,8 +431,14 @@ void start_memory_watchdog() {
 
 void set_lhd_family_root_for_test(int root) { g_test_root.store(root, std::memory_order_relaxed); }
 
+void set_host_share(bool on) { g_host_share.store(on, std::memory_order_relaxed); }
+bool host_share() { return g_host_share.load(std::memory_order_relaxed); }
+
 uint64_t configured_budget_bytes() {
   const uint64_t budget    = host_budget_bytes();
+  if (!g_host_share.load(std::memory_order_relaxed)) {
+    return budget;  // the fixed per-process ceiling: results never depend on other processes
+  }
   const uint64_t allowance = g_allowance.load(std::memory_order_acquire);
   return allowance != 0 && budget != 0 ? std::min(allowance, budget) : budget;
 }
@@ -449,7 +462,7 @@ uint64_t arm_child_share(int nsiblings) {
 std::string host_budget_note() {
   const uint64_t allowance = g_allowance.load(std::memory_order_acquire);
   const uint64_t budget    = g_budget.load(std::memory_order_relaxed);
-  if (allowance == 0 || allowance >= budget) {
+  if (!g_host_share.load(std::memory_order_relaxed) || allowance == 0 || allowance >= budget) {
     return {};
   }
   const uint64_t others = g_others.load(std::memory_order_relaxed), mine = g_mine.load(std::memory_order_relaxed);
@@ -484,7 +497,7 @@ std::string host_budget_note() {
 void write_host_budget_note(int fd) {
   const uint64_t allowance = g_allowance.load(std::memory_order_acquire);
   const uint64_t budget    = g_budget.load(std::memory_order_relaxed);
-  if (allowance == 0 || allowance >= budget) {
+  if (!g_host_share.load(std::memory_order_relaxed) || allowance == 0 || allowance >= budget) {
     return;
   }
   char       buf[512];

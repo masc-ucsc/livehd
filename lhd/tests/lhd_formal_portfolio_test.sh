@@ -92,62 +92,58 @@ grep -q 'settled every obligation definitively' "$OUT" \
 [ "$?" -eq 0 ] || fail "engine=bmc must also prove the pure invariant: $(cat "$OUT")"
 grep -qE "^formal verify: 'inv.inv' PROVEN-(full|bounded)" "$OUT" || fail "engine=bmc must prove the invariant: $(cat "$OUT")"
 
-# Step 6's run (see below) is launched now so its 12 s wall wait overlaps step 5's.
+# Step 6's run (see below) is launched now so it overlaps step 5's.
 rm -rf "$W/wd6"
-LHD_LEC_RACER_STALL_ONLY=0 LHD_LEC_RACER_STALL_S=60 "$LHD" formal verify "$W/portfolio.prp" --top portfolio \
-  --workdir "$W/wd6" --set formal.bound=10 --set formal.timeout=1 >"$W/out6" 2>&1 &
+LHD_LEC_RACER_OOM=0 "$LHD" formal verify "$W/portfolio.prp" --top portfolio \
+  --workdir "$W/wd6" --set formal.bound=10 >"$W/out6" 2>&1 &
 WD6_PID=$!
 
-# 5. bmc-first WALL-KILLED, ind-first survives. The race deadline SIGKILLs a
-#    strategy stuck past formal.timeout (cvc5 preprocessing is not covered by its
-#    own limit); LHD_LEC_RACER_STALL_ONLY=0 stalls just bmc-first so it is the
-#    one killed (deadline = max(1+1+10, 3x1) = 12 s). The survivor ran at the
-#    SHALLOW ind-first bound, so its bounded-Proven of `a != 5` (true only to
-#    cycle ~2; the bug is at cycle 7) must NOT be adopted as the run's verdict:
-#    that was a false PROVEN. Only what ind-first SETTLED survives -- the
-#    unbounded twin invariant stays PROVEN-full, the shallow one becomes
-#    TIMEOUT-time ("proven to cycle k"), so the run is TIMEOUT-time: exit 0 with
-#    a formal-timeout-time warning (owner ruling), never a PROVEN-* headline.
-LHD_LEC_RACER_STALL_ONLY=0 LHD_LEC_RACER_STALL_S=60 "$LHD" formal verify "$W/portfolio.prp" --top portfolio \
-  --set formal.bound=10 --set formal.timeout=1 >"$OUT" 2>&1
+# 5. bmc-first produces NO RESULT, ind-first survives. LHD_LEC_RACER_OOM=0 makes
+#    just bmc-first die out of memory (the deterministic stand-in for a strategy
+#    the RLIMIT_AS backstop kills; the retired wall-deadline kill was the old
+#    trigger). The survivor ran at the SHALLOW ind-first bound, so its
+#    bounded-Proven of `a != 5` (true only to cycle ~2; the bug is at cycle 7)
+#    must NOT be adopted as the run's verdict: that was a false PROVEN. Only what
+#    ind-first SETTLED survives -- the unbounded twin invariant stays PROVEN-full,
+#    the shallow one becomes TIMEOUT-memory ("proven to cycle k"), so the run is
+#    TIMEOUT-memory: exit 0 with a warning (owner ruling), never a PROVEN-* headline.
+LHD_LEC_RACER_OOM=0 "$LHD" formal verify "$W/portfolio.prp" --top portfolio \
+  --set formal.bound=10 >"$OUT" 2>&1
 RC=$?
-[ "$RC" -eq 0 ] || fail "a wall-killed bmc-first is a TIMEOUT-time run (rc 0), not a refusal or refute (rc=$RC): $(cat "$OUT")"
-grep -q "^formal verify: 'portfolio.portfolio' TIMEOUT-time" "$OUT" \
-  || fail "a wall-killed bmc-first must not turn ind-first's shallow bounded proof into a PROVEN run: $(cat "$OUT")"
-grep -q '"code":"formal-timeout-time"' "$OUT" || fail "a TIMEOUT-time run must warn (formal-timeout-time): $(cat "$OUT")"
-grep -q 'bmc-first racer exceeded formal.timeout' "$OUT" || fail "the run must name the wall-killed bmc-first: $(cat "$OUT")"
+[ "$RC" -eq 0 ] || fail "a bmc-first with no result is a TIMEOUT run (rc 0), not a refusal or refute (rc=$RC): $(cat "$OUT")"
+grep -q "^formal verify: 'portfolio.portfolio' TIMEOUT-memory" "$OUT" \
+  || fail "a dead bmc-first must not turn ind-first's shallow bounded proof into a PROVEN run: $(cat "$OUT")"
+grep -q '"code":"formal-timeout-memory"' "$OUT" || fail "a TIMEOUT-memory run must warn (formal-timeout-memory): $(cat "$OUT")"
+grep -q 'bmc-first strategy died: out of memory' "$OUT" || fail "the run must name the dead bmc-first: $(cat "$OUT")"
 grep -q 'counter hit five.*PROVEN' "$OUT" \
   && fail "the reachable violation (cycle 7) must not read PROVEN from a bound-1 strategy: $(cat "$OUT")"
-grep -q "counter hit five'\": TIMEOUT-time" "$OUT" || fail "the shallow obligation must be TIMEOUT-time: $(cat "$OUT")"
+grep -q "counter hit five'\": TIMEOUT-memory" "$OUT" || fail "the shallow obligation must be TIMEOUT-memory: $(cat "$OUT")"
 # The demoted obligation names WHY it is open: no solver gave up at any cycle
-# (bmc-first was killed, ind-first was never asked past its shallow bound).
+# (bmc-first died, ind-first was never asked past its shallow bound).
 grep -q 'counter hit five.*solver gave up' "$OUT" \
   && fail "a demoted shallow proof must not read 'solver gave up at cycle N': $(cat "$OUT")"
-grep -q 'counter hit five.*TIMEOUT-time (proven to cycle [0-9]*; not checked past cycle [0-9]*: bmc-first' "$OUT" \
+grep -q 'counter hit five.*TIMEOUT-memory (proven to cycle [0-9]*; not checked past cycle [0-9]*: bmc-first' "$OUT" \
   || fail "a demoted shallow proof must name the demotion: $(cat "$OUT")"
 grep -q 'twin counters stay equal.*PROVEN-full (inductive' "$OUT" \
-  || fail "ind-first's settled (unbounded) proof must survive the wall kill: $(cat "$OUT")"
+  || fail "ind-first's settled (unbounded) proof must survive bmc-first's death: $(cat "$OUT")"
 
-# 6. Same wall bound with a VERDICT CACHE active (any --workdir: incremental is on
-#    by default). The cache path runs the strategies SEQUENTIALLY (bmc-first, then
-#    ind-first) so ind-first reuses bmc-first's cache stores -- but each strategy
-#    still runs in a forked, wall-bounded worker: the stalled bmc-first is killed
-#    at the same 12 s deadline instead of holding `--workdir` runs forever, and
-#    the verdicts match step 5 (no workdir-dependent PROVEN).
-#    It runs CONCURRENTLY with step 5 (both wait out the same 12 s deadline).
+# 6. Same with a VERDICT CACHE active (any --workdir: incremental is on by
+#    default). The cache path ships each strategy's cache traffic back from its
+#    forked worker; a dead bmc-first ships nothing and the verdicts match step 5
+#    (no workdir-dependent PROVEN). It ran CONCURRENTLY with step 5.
 wait "$WD6_PID"
 RC=$?
 OUT6="$W/out6"
-[ "$RC" -eq 0 ] || fail "--workdir: a wall-killed bmc-first is a TIMEOUT-time run (rc 0), not a refusal or refute (rc=$RC): $(cat "$OUT6")"
-grep -q "^formal verify: 'portfolio.portfolio' TIMEOUT-time" "$OUT6" \
-  || fail "--workdir: a wall-killed bmc-first must not turn ind-first's shallow bounded proof into a PROVEN run: $(cat "$OUT6")"
-grep -q 'bmc-first racer exceeded formal.timeout' "$OUT6" \
-  || fail "--workdir (verdict cache active): the stalled bmc-first must be wall-killed like the no-workdir run: $(cat "$OUT6")"
+[ "$RC" -eq 0 ] || fail "--workdir: a bmc-first with no result is a TIMEOUT run (rc 0), not a refusal or refute (rc=$RC): $(cat "$OUT6")"
+grep -q "^formal verify: 'portfolio.portfolio' TIMEOUT-memory" "$OUT6" \
+  || fail "--workdir: a dead bmc-first must not turn ind-first's shallow bounded proof into a PROVEN run: $(cat "$OUT6")"
+grep -q 'bmc-first strategy died: out of memory' "$OUT6" \
+  || fail "--workdir (verdict cache active): the dead bmc-first must be named like the no-workdir run: $(cat "$OUT6")"
 grep -q 'counter hit five.*PROVEN' "$OUT6" \
   && fail "--workdir: the reachable violation (cycle 7) must not read PROVEN from a bound-1 strategy: $(cat "$OUT6")"
 grep -q 'twin counters stay equal.*PROVEN-full (inductive' "$OUT6" \
-  || fail "--workdir: ind-first's settled (unbounded) proof must survive the wall kill: $(cat "$OUT6")"
-grep -q 'counter hit five.*TIMEOUT-time (proven to cycle [0-9]*; not checked past cycle [0-9]*: bmc-first' "$OUT6" \
+  || fail "--workdir: ind-first's settled (unbounded) proof must survive bmc-first's death: $(cat "$OUT6")"
+grep -q 'counter hit five.*TIMEOUT-memory (proven to cycle [0-9]*; not checked past cycle [0-9]*: bmc-first' "$OUT6" \
   || fail "--workdir: a demoted shallow proof must name the demotion: $(cat "$OUT6")"
 grep -q '"undecided_why": "proven to cycle [0-9]*; not checked past cycle [0-9]*: bmc-first' "$W/wd6/formal_report.json" \
   || fail "--workdir: formal_report.json must carry the demotion reason: $(cat "$W/wd6/formal_report.json")"
@@ -164,22 +160,24 @@ for pass_no in 1 2; do
     || fail "--workdir run $pass_no: the forked strategy's verify cache stores must reach formal_cache.json"
 done
 
-# Explicit proof effort uses one wall allowance even with a cache and jobs=1.
-# The outer worker's cache traffic must survive that extra process boundary.
+# Explicit proof effort uses one shared work allowance even with a cache and
+# jobs=1. LHD_LEC_RACER_SPEND_UNITS charges 5 work units up front (no sleep), exhausting
+# the 1-unit allowance before the engine starts. The outer worker's cache
+# traffic must survive that extra process boundary.
 for engine in auto bmc; do
-  LHD_LEC_RACER_STALL_S=5 "$LHD" formal verify "$W/inv.prp" --top inv \
-    --set formal.effort=proof --set formal.timeout=1 --set lhd.jobs=1 \
+  LHD_LEC_RACER_SPEND_UNITS=5 "$LHD" formal verify "$W/inv.prp" --top inv \
+    --set formal.effort=proof --set formal.work_budget=1 --set lhd.jobs=1 \
     --set "formal.engine=$engine" --workdir "$W/proof-$engine" >"$OUT" 2>&1
   RC=$?
-  # A stalled proof is TIMEOUT-time: exit 0 + a formal-timeout-time warning.
-  [ "$RC" -eq 0 ] || fail "stalled proof effort must be TIMEOUT-time (rc 0), got rc=$RC: $(cat "$OUT")"
-  grep -q "^formal verify: 'inv.inv' TIMEOUT-time" "$OUT" || fail "stalled proof effort must time out: $(cat "$OUT")"
-  grep -q '"code":"formal-timeout-time"' "$OUT" || fail "a TIMEOUT-time run must warn (formal-timeout-time): $(cat "$OUT")"
-  grep -q 'property proof shared wall deadline' "$OUT" || fail "proof timeout must name its wall allowance: $(cat "$OUT")"
+  # A stalled proof is TIMEOUT-budget: exit 0 + a formal-timeout-budget warning.
+  [ "$RC" -eq 0 ] || fail "stalled proof effort must be TIMEOUT-budget (rc 0), got rc=$RC: $(cat "$OUT")"
+  grep -q "^formal verify: 'inv.inv' TIMEOUT-budget" "$OUT" || fail "stalled proof effort must time out: $(cat "$OUT")"
+  grep -q '"code":"formal-timeout-budget"' "$OUT" || fail "a TIMEOUT-budget run must warn (formal-timeout-budget): $(cat "$OUT")"
+  grep -q 'property proof shared work allowance' "$OUT" || fail "proof timeout must name its work allowance: $(cat "$OUT")"
 done
 for pass_no in 1 2; do
   "$LHD" formal verify "$W/inv.prp" --top inv --set formal.effort=proof \
-    --set formal.timeout=2 --set lhd.jobs=1 --workdir "$W/proof-cache" >"$OUT" 2>&1
+    --set formal.work_budget=2 --set lhd.jobs=1 --workdir "$W/proof-cache" >"$OUT" 2>&1
   [ "$?" -eq 0 ] || fail "proof cache run $pass_no did not prove: $(cat "$OUT")"
   grep -qE "^formal verify: 'inv.inv' PROVEN-(full|bounded)" "$OUT" || fail "proof cache run $pass_no did not prove: $(cat "$OUT")"
   grep -q '"verify:' "$W/proof-cache/formal_cache.json" || fail "outer proof worker lost its cache stores"

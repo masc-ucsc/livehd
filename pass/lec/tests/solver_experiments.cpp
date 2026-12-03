@@ -135,7 +135,7 @@ int main(int argc, char** argv) {
                                    .witness         = e.models,
                                    .compiler_budget = e.name.starts_with("compiler-minisat"),
                                    .int_blast       = e.profile == "intblast",
-                                   .timeout_ms      = cap};
+                                   .work_ticks      = cap};
         if (!profile_eligible(profile, ctx)) {
           return std::format("{},{},ineligible,0,0,0,0,0", e.name, f.name);
         }

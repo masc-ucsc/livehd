@@ -22,6 +22,10 @@ struct Satlegalize_route_grid {
   unsigned            bins_x = 0, bins_y = 0;
   std::vector<double> horizontal, vertical, pin_utilization;
 };
+// Reference work of the retired 50 ms per incremental solve (docs/placer.html, legalization): at the fastest CaDiCaL
+// rate measured on the reference (~200,000 conflicts/s, 2026-12-02) 50 ms is 10,000 conflicts, the old conflict limit,
+// so every solve the 50 ms never cut runs exactly as before.
+inline constexpr unsigned kSatlegalizeConflicts = 10000;
 struct Satlegalize_options {
   Prects_library                                prects;
   std::string                                   backend = "cadical", encoding = "candidate";
@@ -33,7 +37,9 @@ struct Satlegalize_options {
   // Zero is unbounded. Intended for already legal post-repair placements;
   // count all moved region members, including alignment endpoints and spills.
   unsigned                                      max_moved_cells      = 0;
-  unsigned                                      move_sites = 4, move_rows = 1, conflicts = 10000, milliseconds = 50;
+  // conflicts: the deterministic limit of each incremental solve (synth.place.satlegalize.conflicts). It replaces the
+  // retired 50 ms per solve: kSatlegalizeConflicts (10,000) is both the old limit and the reference work of 50 ms.
+  unsigned                                      move_sites = 4, move_rows = 1, conflicts = kSatlegalizeConflicts;
   bool                                          skip_conflicts  = true;
   double                                        boundary_growth = .05;
   // Both zero preserve the original pair-bounding-box domain exactly.

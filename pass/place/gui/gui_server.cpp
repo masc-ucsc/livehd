@@ -36,8 +36,10 @@
 namespace livehd::placement::gui {
 
 namespace {
-// A session killed (or crashed) leaves its lhd-gui-<pid>.sock behind: a long run of sessions fills /tmp with them.
-// Remove the sockets in `dir` of this naming that belong to a process that no longer exists and to this user.
+// A session killed (or crashed) leaves its lhd-gui-<pid>-<token>.sock behind: a long run of sessions fills /tmp with them.
+// Remove the sockets in `dir` of this naming that belong to this user and that nobody listens on. A process id cannot say
+// whether the owner is alive: sandboxed processes have their own pid namespace and share /tmp, so another live session
+// can own a socket named after a pid that does not exist here (and two sessions can even get the same pid).
 void remove_stale_agent_sockets(const std::filesystem::path& dir) {
   std::error_code ec;
   for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
@@ -45,17 +47,25 @@ void remove_stale_agent_sockets(const std::filesystem::path& dir) {
     if (!name.starts_with("lhd-gui-") || !name.ends_with(".sock")) {
       continue;
     }
-    const auto digits = std::string_view(name).substr(8, name.size() - 8 - 5);
-    long       pid    = 0;
-    const auto [end_of, rc] = std::from_chars(digits.data(), digits.data() + digits.size(), pid);
-    if (digits.empty() || rc != std::errc{} || end_of != digits.data() + digits.size() || pid <= 0) {
-      continue;
-    }
     struct stat st{};
     if (::lstat(it->path().c_str(), &st) != 0 || !S_ISSOCK(st.st_mode) || st.st_uid != ::getuid()) {
       continue;
     }
-    if (::kill(pid_t(pid), 0) != 0 && errno == ESRCH) {
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    const auto native  = it->path().native();
+    if (native.size() >= sizeof(address.sun_path)) {
+      continue;
+    }
+    std::memcpy(address.sun_path, native.c_str(), native.size() + 1);
+    const int probe = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (probe < 0) {
+      continue;
+    }
+    // A listening session accepts (or queues) the connection: only a refused one has no owner.
+    const bool refused = ::connect(probe, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0 && errno == ECONNREFUSED;
+    ::close(probe);
+    if (refused) {
       ::unlink(it->path().c_str());
     }
   }

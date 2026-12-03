@@ -652,17 +652,14 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
         o.reverse_barrel = !o.reverse_barrel;
         candidates.push_back(o);
       }
-      const auto start    = std::chrono::steady_clock::now();
+      // Bounded by counts only (attempts, patience); synth.tune.time_ms was retired 2026-12-02 (load-dependent).
       uint32_t   attempts = 0;
       uint32_t   rejects  = 0;  // consecutive non-improving candidates
       for (const auto& candidate : candidates) {
         if (options.tune_patience != 0 && rejects >= options.tune_patience) {
           break;
         }
-        if (attempts++ >= options.tune_attempts
-            || (options.tune_time_ms
-                && std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count()
-                       >= static_cast<int64_t>(options.tune_time_ms))) {
+        if (attempts++ >= options.tune_attempts) {
           break;
         }
         const auto trial_start = std::chrono::steady_clock::now();

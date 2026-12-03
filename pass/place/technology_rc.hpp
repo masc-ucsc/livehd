@@ -34,6 +34,11 @@ struct Route_technology_rc {
   std::map<std::string, double>   cut_resistance_ohm;
   std::map<std::string, double>   via_resistance_ohm;
   std::string                     source;
+  // Coupling-aware routed wire capacitance (synth.route.timing_coupling), fF/um per layer: a ground part and a part per
+  // adjacent track (either side) that another net's metal occupies, plus fF per via. Empty: the layer C above. Only
+  // routed_rc reads it, and only when it is given the floorplan's Route_tracks.
+  std::map<std::string, std::pair<double, double>> coupling_ff_um;
+  double                                           via_ff = 0;
 };
 // Physical routing uses each layer's characterization and via resistance;
 // a generic set_wire_rc -signal estimate never substitutes for missing layers.

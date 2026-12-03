@@ -1514,7 +1514,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
   };
   // A structural REFUSAL: a cell or shape this encoder does not model. Distinct
   // from the budget-out `fail`s (see Encoded::unsupported) — a refusal decides
-  // nothing and a bigger `formal.timeout` cannot change that, so the CLI turns
+  // nothing and a bigger `formal.work_budget` cannot change that, so the CLI turns
   // it into a hard error instead of an exit-0 "inconclusive" warning (2f-latch
   // M0: a latch design used to report status:pass, making every gate vacuous).
   auto fail_unsupported = [&](const std::string& msg) -> Encoded& {
@@ -1527,19 +1527,19 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
   };
 
   // Budget-aware encode (2f-lec): a fresh top-level encode() call (sub_depth_==0)
-  // arms a `budget_seconds_`-long deadline; a recursive Sub-flatten re-entry
+  // arms a `budget_work_`-unit work allowance (livehd::work_clock); a recursive Sub-flatten re-entry
   // (sub_depth_>0) inherits the parent's deadline so a slow subtree counts against
-  // its parent, not a new clock. `over_budget()` is true once that deadline passes;
+  // its parent, not a new allowance. `over_budget()` is true once it is spent;
   // it's checked at the head of the combinational fixpoint and (throttled) inside
   // its node walk, plus once here so every recursive re-entry is covered. A
   // budget-out degrades to ok=false, which the query layer maps to a sound
   // Verdict::Undecided (never a wrong verdict).
-  if (budget_seconds_ > 0 && sub_depth_ == 0) {
-    deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(budget_seconds_);
+  if (budget_work_ > 0 && sub_depth_ == 0) {
+    deadline_ = livehd::work_clock::now() + std::chrono::seconds(budget_work_);
   }
-  auto over_budget = [&]() -> bool { return deadline_ && std::chrono::steady_clock::now() > *deadline_; };
+  auto over_budget = [&]() -> bool { return deadline_ && livehd::work_clock::now() > *deadline_; };
   if (over_budget()) {
-    return fail("encode budget exceeded (formal.timeout); raise --set formal.timeout to allow more encode time");
+    return fail("encode work_budget exhausted (formal.work_budget); raise --set formal.work_budget to allow more encode work");
   }
 
   // bit-vector literal of `width` bits from a constant pin's Dlop.
@@ -2601,19 +2601,23 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
   }
 
   bool         progress    = true;
-  unsigned int budget_tick = 0;  // throttles the per-node deadline check (avoids a now() per node)
+  unsigned int budget_tick = 0;  // throttles the per-node allowance check
   while (progress) {
     // Budget-aware encode: bail before another full fixpoint pass over the
     // virtually-flattened design — this loop, not cvc5, is the deep-parent time sink.
     if (over_budget()) {
-      return fail("encode budget exceeded during combinational fixpoint (formal.timeout); raise --set formal.timeout");
+      return fail(
+          "encode work_budget exhausted during combinational fixpoint (formal.work_budget); raise --set formal.work_budget");
     }
     progress = false;
     for (auto node : fwd_nodes) {
-      // A single forward_hier pass over a huge flattened design can itself blow
-      // the budget before the while-head re-checks; sample the clock every 1024 nodes.
+      // A single forward_hier pass over a huge flattened design can itself spend
+      // the allowance before the while-head re-checks: each node visit is counted
+      // work (kEncodeUnitsPerNode), checked every 1024 nodes.
+      livehd::work_clock::charge(kEncodeUnitsPerNode);
       if ((++budget_tick & 0x3ff) == 0 && over_budget()) {
-        return fail("encode budget exceeded during combinational fixpoint (formal.timeout); raise --set formal.timeout");
+        return fail(
+            "encode work_budget exhausted during combinational fixpoint (formal.work_budget); raise --set formal.work_budget");
       }
       auto op = gu::type_op_of(node);
 
@@ -4112,7 +4116,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       // (exit 7, "could not decide"). It must NOT ride `nothing_compared`:
       // the driver maps that to `equiv_fail` (exit 10, "here is a
       // counterexample"), so flagging it there would report a structural
-      // refusal — and, worse, a plain `formal.timeout` budget-out — as a
+      // refusal — and, worse, a plain `formal.work_budget` budget-out — as a
       // DISPROOF, with a headline claiming the module is empty. rc 7 and rc 10
       // must never be conflated (pass/lec/tests/lec_verdict_policy_test.sh).
       return fail_unsupported("operand of '" + gu::debug_name(node)

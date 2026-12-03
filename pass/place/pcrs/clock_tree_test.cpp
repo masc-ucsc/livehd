@@ -678,6 +678,37 @@ TEST(PcrsClock, FarSourceDrivesARootBufferBesideIt) {
   }
 }
 
+TEST(PcrsClock, TrunkFanoutBoundsTheStagesAboveTheLeaves) {
+  std::vector<Clock_sink> sinks;
+  for (int i = 0; i < 256; ++i) {
+    sinks.push_back({std::format("ff{}", i), double(i % 16) * 20, double(i / 16) * 20, 1});
+  }
+  const std::vector<Clock_driver> buffers{
+      {"buf", "A", "Y", 1, 1000, 1, 100, 0, 0, 10}
+  };
+  Clock_limits limits{4, 0.01, 0.05};
+  const auto   flat   = plan_clock_tree(sinks, buffers, limits);
+  limits.trunk_fanout = 2;
+  const auto narrow   = plan_clock_tree(sinks, buffers, limits);
+  size_t     widest = 0, leaves = 0, flat_leaves = 0;
+  for (const auto& b : narrow.branches) {
+    if (b.leaf) {
+      ++leaves;
+      EXPECT_LE(b.children.size(), 4u);
+    } else {
+      widest = std::max(widest, b.children.size());
+    }
+  }
+  for (const auto& b : flat.branches) {
+    flat_leaves += b.leaf;
+  }
+  EXPECT_LE(widest, 2u);  // every stage above the leaves forks in two at most; the leaves keep their own limit
+  EXPECT_EQ(leaves, flat_leaves);
+  for (size_t i = 0; i < sinks.size(); ++i) {
+    EXPECT_TRUE(std::isfinite(narrow.arrival_ps.at(i)));
+  }
+}
+
 TEST(PcrsClock, NearbyArrivalTargetsShareElectricallyLegalLeavesWithinEachChunk) {
   const std::vector<Clock_driver> drivers{
       {"buf", "A", "Y", 1, 100, 1, 0, 0, 0, 20}

@@ -75,6 +75,11 @@ bool number(std::string_view s, T& n) {
 }
 
 void add_setting(std::vector<std::string>& args, std::string_view name, const std::string& value, Route_mode mode) {
+  for (const auto& r : route_retired_settings) {
+    if (r.name == name) {
+      usage("route." + std::string(name) + " was retired (no routed result may depend on time): " + std::string(r.hint));
+    }
+  }
   auto it = std::find_if(std::begin(route_settings), std::end(route_settings), [&](auto& s) { return s.name == name; });
   if (it == std::end(route_settings) || !(it->modes & static_cast<int>(mode))) {
     usage("unknown setting for this routing mode: route." + std::string(name));
@@ -110,8 +115,8 @@ void add_setting(std::vector<std::string>& args, std::string_view name, const st
     }
     return;
   }
-  int    integer = 0;
-  double real    = 0;
+  int64_t integer = 0;
+  double  real    = 0;
   if (it->type == Route_value::integer && !number(value, integer)) {
     invalid();
   }
@@ -402,6 +407,8 @@ void route_command(Options& opts, Result& res) {
       throw;
     } catch (const std::invalid_argument& e) {
       throw Lhd_error{"usage", e.what(), "see lhd describe route"};
+    } catch (const livehd::routing::Watchdog_error& e) {  // a livelock guard fired: never a result
+      throw Lhd_error{"internal", e.what(), "a livelock or a bug; route.watchdog_s"};
     } catch (const std::runtime_error& e) {
       throw Lhd_error{"unsupported", e.what(), ""};
     }

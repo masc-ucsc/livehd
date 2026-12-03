@@ -88,7 +88,7 @@ def lec(tag, work, top):
     models = work / 'synth/qor.json.domino/models'
     libs = ['--lib', f'lg:{root}/cells'] + (['--lib', f'lg:{models}'] if any(models.glob('graph_*')) else [])
     subprocess.run([lhd, 'lec', '--impl', f'lg:{work}/synth/net', '--ref', f'verilog:{root}/{top}.v', '--top', top] + libs +
-                   ['--set', 'formal.effort=proof', '--set', 'formal.timeout=10', '--workdir',
+                   ['--set', 'formal.effort=proof', '--set', 'formal.work_budget=10', '--workdir',
                     str(root / f'lec_{tag}'), '--result-json', str(out)],
                    capture_output=True, timeout=25)
     data = json.loads(out.read_text())

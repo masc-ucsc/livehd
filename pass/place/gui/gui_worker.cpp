@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstring>
 #include <format>
+#include <random>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
@@ -161,8 +162,14 @@ const rapidjson::Value* routed_endpoints(const rapidjson::Value& receipt) {
   }
   return &e;
 }
+// The pid alone is not unique: sandboxed processes have separate pid namespaces and share /tmp, so a random token
+// keeps two sessions that both happen to be pid N from taking over each other's socket.
+std::string agent_socket_name() {
+  std::random_device entropy;
+  return std::format("lhd-gui-{}-{:08x}.sock", getpid(), entropy());
+}
 std::string default_agent_socket(const std::string& workdir) {
-  const auto name = std::format("lhd-gui-{}.sock", getpid());
+  const auto name = agent_socket_name();
   if (!workdir.empty()) {
     const auto path = fs::absolute(fs::path(workdir) / "synth/place" / name);
     return path.native().size() < sizeof(sockaddr_un::sun_path) ? path.string() : (fs::path("/tmp") / name).string();
@@ -171,10 +178,10 @@ std::string default_agent_socket(const std::string& workdir) {
   // The controller's PID is not known yet. Leave room for its private worker
   // socket too: a valid main socket alone does not guarantee exploration works.
   const auto longest = worker_socket(scratch_pattern(parent, std::numeric_limits<pid_t>::max()) / worker_pattern);
-  if (longest.native().size() >= sizeof(sockaddr_un::sun_path)) {
+  if (longest.native().size() >= sizeof(sockaddr_un::sun_path) || (parent / name).native().size() >= sizeof(sockaddr_un::sun_path)) {
     parent = "/tmp";
   }
-  return (parent / std::format("lhd-gui-{}.sock", getpid())).string();
+  return (parent / name).string();
 }
 void clean_exploration_roots(const fs::path& parent) {
   std::error_code ec;

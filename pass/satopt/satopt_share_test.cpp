@@ -97,7 +97,7 @@ TEST(SatoptShare, ExclusiveArithmeticSharesAcrossDifferentMuxRegions) {
     EXPECT_EQ(count, 1);
     livehd::lec::Lec_options options;
     options.cones     = "false";
-    options.timeout   = 5;
+    options.work_budget   = 5;
     auto       ref    = refs.find_io("arithmetic_share")->get_graph();
     const auto result = livehd::lec::prove_equal(ref.get(), f.graph.get(), options);
     EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;

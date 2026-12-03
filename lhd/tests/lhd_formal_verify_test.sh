@@ -13,9 +13,9 @@
 #     free UNCHECKED environment constraint
 #     (disclosed; the fcore spelling assume_nocheck_formal also warns);
 #     assume_nocheck_synth is invisible to verify;
-#   * per-obligation timeout isolation: a hard obligation goes TIMEOUT-time on
-#     its own budget while its easy sibling is still checked; a TIMEOUT-time run
-#     exits 0 with a formal-timeout-time warning (owner ruling: a timeout is not a
+#   * per-obligation timeout isolation: a hard obligation goes TIMEOUT-budget on
+#     its own budget while its easy sibling is still checked; a TIMEOUT-budget run
+#     exits 0 with a formal-timeout-budget warning (owner ruling: a timeout is not a
 #     failure, and never a proof);
 #   * knob namespaces: formal.* and the legacy lec.* spelling both work;
 #   * `lhd formal lec` is the lec command (behavior-preserving alias);
@@ -201,7 +201,7 @@ grep -q 'under 1 UNCHECKED assume(s)' "$OUT" || fail "the headline must disclose
 
 # ---------------------------------------------------------------------------
 # 3. Per-obligation timeout isolation: a 32-bit multiply identity blows the 2s
-#    budget and goes TIMEOUT-time at its first checked cycle; the easy sibling is
+#    budget and goes TIMEOUT-budget at its first checked cycle; the easy sibling is
 #    still checked on its own (it never "gives up").
 #
 #    `distrib` is DELIBERATELY undecidable-in-practice, not merely under-budgeted:
@@ -212,7 +212,7 @@ grep -q 'under 1 UNCHECKED assume(s)' "$OUT" || fail "the headline must disclose
 #    per-query budget; at u32 it still times out at 120s (240s wall). Raising the
 #    budget does not move it — that is the point of the fixture.
 #
-#    TIMEOUT-time (exit 0 + warning) while easy obligations are still checked
+#    TIMEOUT-budget (exit 0 + warning) while easy obligations are still checked
 #    independently.
 # ---------------------------------------------------------------------------
 cat >"$W/hard.prp" <<'EOF'
@@ -226,26 +226,26 @@ mod hard(a:U32, b:U32, c:U32, en:Bool) -> (o:U8@[0]) {
   }
 }
 EOF
-# 3a. the run is TIMEOUT-time: exit 0 with a formal-timeout-time warning that
+# 3a. the run is TIMEOUT-budget: exit 0 with a formal-timeout-budget warning that
 #     says it could not DECIDE — it must never read as a proof or a refutation,
 #     and it must point at the budget knob so the user can retry.
 WDU="$W/wd_report_unknown"
 mkdir -p "$WDU"
 verify hard hard --top hard --set formal.engine=bmc --set formal.bound=2 \
-  --set formal.timeout=1 --workdir "$WDU"
-[ "$RC" -eq 0 ] || fail "a TIMEOUT-time run exits 0 with a warning (got rc=$RC): $(cat "$OUT")"
-grep -q "^formal verify: 'hard.hard' TIMEOUT-time" "$OUT" || fail "the run must say it was UNDECIDED (TIMEOUT-time): $(cat "$OUT")"
-grep -q '"code":"formal-timeout-time"' "$OUT" || fail "an undecided run must warn (formal-timeout-time): $(cat "$OUT")"
+  --set formal.work_budget=1 --workdir "$WDU"
+[ "$RC" -eq 0 ] || fail "a TIMEOUT-budget run exits 0 with a warning (got rc=$RC): $(cat "$OUT")"
+grep -q "^formal verify: 'hard.hard' TIMEOUT-budget" "$OUT" || fail "the run must say it was UNDECIDED (TIMEOUT-budget): $(cat "$OUT")"
+grep -q '"code":"formal-timeout-budget"' "$OUT" || fail "an undecided run must warn (formal-timeout-budget): $(cat "$OUT")"
 grep -q 'neither proved nor refuted' "$OUT" || fail "the warning must say nothing was proved or refuted: $(cat "$OUT")"
-grep -q 'raise --set formal.timeout' "$OUT" || fail "the warning must point at the budget knob so the user can retry: $(cat "$OUT")"
+grep -q 'raise --set formal.work_budget' "$OUT" || fail "the warning must point at the budget knob so the user can retry: $(cat "$OUT")"
 grep -qE "^formal verify: .* (PROVEN|REFUTED)-|^  (assert|assume) .*: (PROVEN|REFUTED)-" "$OUT" \
   && fail "an undecided run must not be reported as a proof or a refutation: $(cat "$OUT")"
 # Timeout isolation: the easy sibling is checked on its own -- proven to the
 # depth the shared total allowed (a budget freeze before the requested last cycle
-# is TIMEOUT-time "proven to cycle k", owner ruling 2026-10-14) -- and only the
+# is TIMEOUT-budget "proven to cycle k", owner ruling 2026-10-14) -- and only the
 # hard obligation is the one whose solver gave up.
-grep -qE "'easy'\": (PROVEN-(full|bounded)|TIMEOUT-time \(proven to cycle [1-9])" "$OUT" || fail "the easy sibling must still prove: $(cat "$OUT")"
-grep -q "'distrib'\": TIMEOUT-time (solver gave up at cycle" "$OUT" || fail "the hard obligation must time out ALONE: $(cat "$OUT")"
+grep -qE "'easy'\": (PROVEN-(full|bounded)|TIMEOUT-budget \(proven to cycle [1-9])" "$OUT" || fail "the easy sibling must still prove: $(cat "$OUT")"
+grep -q "'distrib'\": TIMEOUT-budget (solver gave up at cycle" "$OUT" || fail "the hard obligation must time out ALONE: $(cat "$OUT")"
 grep -q "'easy'.*solver gave up" "$OUT" && fail "the easy sibling must not be the one whose solver gave up: $(cat "$OUT")"
 
 # ---------------------------------------------------------------------------
@@ -617,7 +617,7 @@ grep -q 'tick 8 {' "$WD/simfail_cnt.prp" || fail "testbench must step all 8 trac
 # ---------------------------------------------------------------------------
 # 8b. formal_report.json (P2 agent feedback): written on EVERY run — the
 #     REFUTED run above included (before the exit throw) — with per-obligation
-#     verdicts/ids/solve_ms, assume counts, and existing artifact paths; and
+#     verdicts/ids/solve_work, assume counts, and existing artifact paths; and
 #     simfail_cnt.json (the F7 witness JSON) parses with a mapped root cut.
 # ---------------------------------------------------------------------------
 [ -s "$WD/formal_report.json" ] || fail "the REFUTED run must still write formal_report.json"
@@ -633,7 +633,7 @@ assert len(obs) == 2, obs  # parity assert + count!=5 assert
 ref = [o for o in obs if o["verdict"] == "refuted-cex"]
 assert len(ref) == 1 and ref[0]["refuted_at"] == 7 and ref[0]["witness"], ref
 assert ref[0]["id"].startswith("assert@") and ref[0]["file"].endswith("cnt.prp") and ref[0]["line"] > 0, ref
-assert all(o["solve_ms"] >= 0 for o in obs)
+assert all(o["solve_work"] >= 0 for o in obs)
 assert "simfail" in d["artifacts"] and "simfail_json" in d["artifacts"], d["artifacts"]
 ac = d["run"]["assume_counts"]
 assert set(ac) == {"unchecked", "checked_proven", "checked_unproven", "checked_refuted"}
@@ -657,26 +657,26 @@ a = [o for o in d["obligations"] if o["kind"] == "assume"]
 assert len(a) == 1 and a[0]["aclass"] == "internal" and a[0]["verdict"] in ("proven-full", "proven-bounded"), a
 PYEOF
 
-# TIMEOUT-time run report: the solver gave up on the straggler ALONE (the easy
+# TIMEOUT-budget run report: the solver gave up on the straggler ALONE (the easy
 # sibling is at most budget-frozen, "proven to cycle k"); the structured
-# timeout_core names the straggler by id and in_timeout_core marks it; the easy
+# budget_core names the straggler by id and in_budget_core marks it; the easy
 # sibling stays out of the core.
-python3 - "$WDU" <<'PYEOF' || fail "TIMEOUT-time formal_report.json contract check failed"
+python3 - "$WDU" <<'PYEOF' || fail "TIMEOUT-budget formal_report.json contract check failed"
 import json, sys
 d = json.load(open(sys.argv[1] + "/formal_report.json"))
-assert d["run"]["verdict"] == "timeout-time", d["run"]["verdict"]
+assert d["run"]["verdict"] == "timeout-budget", d["run"]["verdict"]
 by = {o["msg"]: o for o in d["obligations"]}
 assert set(by) == {"'easy'", "'distrib'"}, list(by)
 gave_up = [o for o in d["obligations"]
-           if o["verdict"] == "timeout-time" and (o["undecided_why"] or "").startswith("solver gave up")]
+           if o["verdict"] == "timeout-budget" and (o["undecided_why"] or "").startswith("solver gave up")]
 assert len(gave_up) == 1 and gave_up[0]["msg"] == "'distrib'", gave_up
 easy = by["'easy'"]
 assert easy["verdict"] in ("proven-full", "proven-bounded") or (
-    easy["verdict"] == "timeout-time" and easy["proven_to"] >= 1
+    easy["verdict"] == "timeout-budget" and easy["proven_to"] >= 1
     and (easy["undecided_why"] or "").startswith("proven to cycle")), easy
-if d["timeout_core"]:  # best-effort cvc5 API: when present it must be consistent
-    assert gave_up[0]["in_timeout_core"] and gave_up[0]["id"] in d["timeout_core"], (gave_up, d["timeout_core"])
-    assert not easy["in_timeout_core"], easy
+if d["budget_core"]:  # best-effort cvc5 API: when present it must be consistent
+    assert gave_up[0]["in_budget_core"] and gave_up[0]["id"] in d["budget_core"], (gave_up, d["budget_core"])
+    assert not easy["in_budget_core"], easy
 PYEOF
 
 # A refuted FORMAL-BLOCK obligation is embedded into the testbench as a

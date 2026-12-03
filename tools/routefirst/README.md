@@ -120,7 +120,8 @@ tool runs plain shortest-first routing with no repair.
 | `--clock-nets F` | clock nets, one per line, for a pose written before they were tagged `USE CLOCK`: a net name, or an endpoint `cell/pin` (or a port) that keeps its name when nets are renamed |
 | `--space-frac X`, `--space-min-len N`, `--space-min-layer L` | the worst fraction X of the nets by slack whose pins span at least N nm keep the tracks next to their wires empty where still free, from layer index L up (0 is M2; default 5000 nm, M3) |
 | `--verify-report F` | `--verify` plus one line per finding: kind, layer, nets and rectangle |
-| `--time-limit S` | stop routing new nets after S CPU-seconds; what is left stays unrouted |
+| `--work-limit N` | stop routing new nets after N search expansions (deterministic); what is left stays unrouted (reason `work_limit`). The CPU-seconds `--time-limit` is retired and refused |
+| `--watchdog-s S` | livelock guard: a run that takes S wall seconds fails with an error naming the stage and counters (never a partial result) |
 | `--stop-frac X` | stop routing new nets once the fraction X of them has wires; the rest stays unrouted (for experiments that hand the last nets to another router) |
 | `--m2-cost C`, `--m3-cost C` | relative wire cost of the two layers pins escape through (1.6 and 1.1). When neither is given and the stack has four routed layers or fewer they are 1.2 and 1.0 (stat `layer_costs_by_stack`) |
 | `--only F` | route the nets listed in F alone and leave the rest unwired; for debugging one net on an empty chip |

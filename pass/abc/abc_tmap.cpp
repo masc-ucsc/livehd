@@ -162,7 +162,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
       return;
     }
     mapper.map_region(rb);
-    failed = mapper.admission_refusal() || mapper.time_refusal() || diag::sink().has_halting_errors();
+    failed = mapper.admission_refusal() || diag::sink().has_halting_errors();
   };
   const bool  partitioned = Pass_partition::build_decomposition(prepared->resolve_graphs,
                                                                 &output->library,
@@ -180,8 +180,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   // because cached bodies are the refined ones (stored after this point).
   const auto* regions     = cache ? cache->regions() : nullptr;
   const bool  all_hit     = regions && regions->misses() == 0 && regions->hits() > 0;
-  if (partitioned && !failed && !refused && !mapper.admission_refusal() && !mapper.time_refusal() && !all_hit && request.boundary
-      && request.delay_ps > 0) {
+  if (partitioned && !failed && !refused && !mapper.admission_refusal() && !all_hit && request.boundary && request.delay_ps > 0) {
     if (request.admission && !request.admission("boundary")) {
       refused = true;
     } else {
@@ -194,9 +193,6 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
     return {Tmap_status::refused, {}, "caller refused technology-mapping region"};
   }
   if (const auto* reason = mapper.admission_refusal()) {
-    return {Tmap_status::refused, {}, *reason};
-  }
-  if (const auto* reason = mapper.time_refusal()) {
     return {Tmap_status::refused, {}, *reason};
   }
   if (!partitioned || failed) {

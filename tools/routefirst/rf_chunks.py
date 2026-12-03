@@ -309,8 +309,10 @@ def socket_commands(process, path):
                     reply = dict(ok=True, **state)
                 else:
                     if op == "retry":
-                        command = "retry {} {} {} {}".format(
-                            int(req["budget"]), int(req["passes"]), int(req["ripup"]), float(req["seconds"])
+                        if "seconds" in req:
+                            raise ValueError("retry 'seconds' was retired: send 'work' (search expansions, 0: none)")
+                        command = "retry {} {} {} work={}".format(
+                            int(req["budget"]), int(req["passes"]), int(req["ripup"]), int(req["work"])
                         )
                     elif op == "release":
                         name = req["net"]
@@ -424,8 +426,8 @@ def worker(args, frame, box, names, folder):
                     only,
                     "--final-passes",
                     "0",
-                    "--time-limit",
-                    str(args.worker_seconds),
+                    "--work-limit",
+                    str(args.worker_work),
                     "--report",
                     folder / "feedback.tsv",
                     frame,
@@ -515,8 +517,13 @@ def main():
         help="override the two- or four-home ASAP7 starting grid",
     )
     p.add_argument("--workers", type=int, default=4)
-    p.add_argument("--worker-seconds", type=float, default=120)
-    p.add_argument("--finish-seconds", type=float, default=600)
+    # Deterministic work counts in search expansions (owner rule 2026-12-02: no routed result may depend on time);
+    # the retired CPU-second budgets were 120 s and 600 s at 2,000,000 expansions per old CPU second.
+    p.add_argument("--worker-work", type=int, default=240_000_000, help="search expansions per home")
+    p.add_argument("--finish-work", type=int, default=1_200_000_000, help="search expansions for the coordinator")
+    p.add_argument("--watchdog-s", type=float, default=0, help="wall seconds before a router run fails (livelock guard)")
+    p.add_argument("--worker-seconds", type=float, help=argparse.SUPPRESS)
+    p.add_argument("--finish-seconds", type=float, help=argparse.SUPPRESS)
     p.add_argument(
         "--trunks-first", action="store_true", help="route crossing and clock nets before the interior workers"
     )
@@ -544,6 +551,9 @@ def main():
     p.add_argument("--crit-frac", type=float, default=0.0)
     p.add_argument("--pd-alpha", type=float, default=0.3)
     args = p.parse_args()
+    if args.worker_seconds is not None or args.finish_seconds is not None:
+        p.error("--worker-seconds/--finish-seconds were retired (no routed result may depend on time): use "
+                "--worker-work/--finish-work in search expansions (120 s was 240,000,000) or --watchdog-s")
     args.worker = worker_command(args)
     if args.grid is None:
         args.grid = (2, 2)
@@ -570,8 +580,10 @@ def main():
     args.costs[args.costs.index("--pd-alpha") + 1] = str(args.pd_alpha)
     if args.timing:
         args.costs.extend(["--timing", args.timing, "--crit-frac", str(args.crit_frac)])
-    if min(*args.grid, args.workers) < 1 or not (args.worker_seconds > 0 and args.finish_seconds > 0):
-        p.error("grid, workers and CPU budgets must be positive")
+    if args.watchdog_s:
+        args.costs.extend(["--watchdog-s", str(args.watchdog_s)])
+    if min(*args.grid, args.workers) < 1 or not (args.worker_work > 0 and args.finish_work > 0) or args.watchdog_s < 0:
+        p.error("grid, workers and work budgets must be positive (watchdog nonnegative)")
     args.out.mkdir(parents=True, exist_ok=False)
     start = time.monotonic()
     boxes, assignments, cross, labels = partition(args.frame, *args.grid, args.plan)
@@ -594,9 +606,9 @@ def main():
         alpha=args.pd_alpha,
         critical_fraction=args.crit_frac,
         grid=list(args.grid),
-        worker_seconds=args.worker_seconds,
+        worker_work=args.worker_work,
         trunks_first=args.trunks_first,
-        trunk_seconds=args.finish_seconds if args.trunks_first else None,
+        trunk_work=args.finish_work if args.trunks_first else None,
     )
     if not args.reuse and args.reuse_if_compatible:
         prior = args.reuse_if_compatible
@@ -622,8 +634,8 @@ def main():
                     "1",
                     "--only",
                     only,
-                    "--time-limit",
-                    str(args.finish_seconds),
+                    "--work-limit",
+                    str(args.finish_work),
                     "--report",
                     trunk / "feedback.tsv",
                     frame,
@@ -679,8 +691,8 @@ def main():
             "2",
             "--tile-move",
             "--reserve",
-            "--time-limit",
-            str(args.finish_seconds),
+            "--work-limit",
+            str(args.finish_work),
             *(["--agent"] if args.agent else []),
             "--verify-report",
             work / "findings.tsv",

@@ -279,8 +279,8 @@ TEST(LoopCleanup, MappingThenStitchingPreservesIndependentAndCarriedResults) {
       }
       livehd::lec::Lec_options proof_options;
       proof_options.engine      = "ind";
-      proof_options.timeout     = 20;
-      proof_options.min_timeout = 1;
+      proof_options.work_budget     = 20;
+      proof_options.min_work = 1;
       auto proof                = livehd::lec::prove_equal(ref.top.get(), mapped.get(), proof_options, &sub_lib);
       EXPECT_EQ(proof.verdict, livehd::lec::Verdict::Proven) << proof.detail << " " << proof.witness;
     }
@@ -413,8 +413,8 @@ TEST(WareModule, NarySumPreservesAllPortsAndSharesEqualRealizations) {
   }
   livehd::lec::Lec_options proof_options;
   proof_options.engine      = "ind";
-  proof_options.timeout     = 3;  // a solver timeout (Unknown) is not a failure; only a refutation is
-  proof_options.min_timeout = 1;
+  proof_options.work_budget     = 3;  // a solver timeout (Unknown) is not a failure; only a refutation is
+  proof_options.min_work = 1;
   auto proof                = livehd::lec::prove_equal(child.get(), mapped.get(), proof_options, &sub_lib);
   ASSERT_NE(proof.verdict, livehd::lec::Verdict::Refuted) << proof.detail << " " << proof.witness;
   if (proof.verdict == livehd::lec::Verdict::Proven) {
@@ -508,9 +508,9 @@ TEST(TuneValidation, PinnedIndOutcomeWords) {
             "REFUTED-vacuous");
   EXPECT_EQ(word(Verdict::Undecided, false, true, false, "; no COMMON outputs to compare (correspondence incomplete)"),
             "REFUTED-interface");
-  EXPECT_EQ(word(Verdict::Undecided, false, false, false, "(hit formal.timeout=20s: cvc5 reported TIMEOUT, a resource limit)"),
-            "TIMEOUT-time");
-  EXPECT_EQ(word(Verdict::Undecided, false, false, false, "(hit formal.timeout=20s: cvc5 reported MEMOUT, a resource limit)"),
+  EXPECT_EQ(word(Verdict::Undecided, false, false, false, "(work_budget exhausted (formal.work_budget=20 units): cvc5 reported TIMEOUT, a resource limit)"),
+            "TIMEOUT-budget");
+  EXPECT_EQ(word(Verdict::Undecided, false, false, false, "(work_budget exhausted (formal.work_budget=20 units): cvc5 reported MEMOUT, a resource limit)"),
             "TIMEOUT-memory");
   // The forced ind engine giving up on state it cannot decide alone.
   EXPECT_EQ(word(Verdict::Undecided, false, false, false, "; single-step CEX from an ARBITRARY start state"),

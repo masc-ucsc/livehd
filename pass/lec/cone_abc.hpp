@@ -57,21 +57,19 @@ struct Cone_stats {
 // conflict limit is set). Callers on a budget must use abc_prove_unsat_batch.
 Cone_verdict abc_prove_unsat(const cvc5::Term& diff, int64_t backtrack_limit, Cone_stats* st = nullptr);
 
-// Prove as many of `diffs` as possible within `deadline_ms` of wall clock.
-//
-// The work runs in a FORKED CHILD, because that is the only reliable way to put
-// a clock on ABC (see the warning above); the child streams each verdict back as
-// it lands, so a deadline kill keeps every cone proven so far. The returned
-// vector is index-aligned with `diffs`; cones the child never reached come back
-// as Unknown, which callers must treat as "not proven" -- i.e. the obligation
-// stays. deadline_ms <= 0 means no clock (the child still isolates ABC). Under
-// a clock, one cone that stalls past a slice of the deadline is abandoned to
-// cvc5 and the batch resumes after it, so a hard cone cannot starve the rest.
+// Prove as many of `diffs` as possible. Deterministic (owner rule 2026-12-02):
+// every cone runs, in order, in ONE forked child (an ABC crash cannot take lhd
+// down) to its COUNTED limits -- `backtrack_limit` SAT conflicts per call and
+// Ivy's total inspection limit -- never to a wall clock, so the same cones are
+// proven on any machine and load. The returned vector is index-aligned with
+// `diffs`; a cone ABC could not settle comes back Unknown, which callers must
+// treat as "not proven" -- i.e. the obligation stays. The third argument (the
+// caller's remaining work ticks) is accepted for the callers' signature and not
+// used: ABC's work is charged to livehd::work_clock per AIG node instead.
 //
 // Falls back to reporting everything Unknown if the fork fails: losing the
 // optimization is always preferable to losing the bound.
-// `st`, when given, is resized to diffs.size() and filled with each cone's size
-// (cones the deadline cut off keep their zero-initialized entry).
+// `st`, when given, is resized to diffs.size() and filled with each cone's size.
 //
 // `merge` (optional) maps a free symbol onto a representative symbol, so both
 // blast to the SAME primary inputs. This is speculative reduction: assuming two
@@ -162,8 +160,8 @@ struct Seq_model {
   int                     frames     = 0;
   bool                    inexact    = false;  // some state is left free (memories): traces are not real
   std::string             run_id;              // answers stored by this same run are not reused
-  int                     pdr_s      = 20;  // per-property PDR limit (seconds)
-  int                     sec_s      = 3;   // per-property equivalence limit (seconds)
+  int pdr_conflicts = 1'000'000;                                      // per-property PDR total SAT conflicts (formal.pdr_conflicts)
+  int sec_conflicts = 150'000;                                        // per-property dsec global conflicts (formal.sec_conflicts)
 };
 struct Seq_answer {
   int  frame = -2;     // kSeqUnknown; mode 0: first failing cycle or kSeqClean; modes 1/2: >= 0 found, kSeqClean none
@@ -174,9 +172,10 @@ struct Seq_answer {
   std::string how;                // "" | equiv | cex | inv | pdr: what settled it
 };
 constexpr int kSeqClean   = -1;  // no failure in any of the frames
-constexpr int kSeqUnknown = -2;  // unsupported term, ABC limit, or deadline
+constexpr int           kSeqUnknown = -2;  // unsupported term or an ABC conflict limit
 // One answer per property (see Seq_prop::mode).
-// Runs in a forked child under `deadline_ms` (<= 0: no clock).
-std::vector<Seq_answer> abc_seq_bmc(const Seq_model& m, int64_t deadline_ms);
+// Runs in a forked child; each bmc3 SAT call is capped at `conflicts`
+// (formal.abc_conflicts; 0 = ABC's own default). No wall clock.
+std::vector<Seq_answer> abc_seq_bmc(const Seq_model& m, int64_t conflicts);
 
 }  // namespace livehd::lec

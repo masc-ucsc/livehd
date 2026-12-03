@@ -23,6 +23,7 @@ public:
   int                            target_history(uint32_t region_id);
 
 private:
+  friend struct Io_flow_archive;  // placed_checkpoint.cpp: the step checkpoint of the flow's samples
   bool check(const std::string& stage, const std::map<std::string, synth::Io_environment>* measurements, bool automatic);
   std::map<std::string, synth::Io_environment> harvest(const Result& placed, const Timing_feedback& timing);
   std::shared_ptr<hhds::Graph>                 source_;

@@ -195,7 +195,7 @@ final_history = json.loads((root/'fp_macro/synth/place/gp_history.json').read_te
 assert all(s['align_force'] == 0 and s['align_pairs'] == 0 for s in final_history['samples']), final_history
 assert fp['fp_routing_history'], fp
 assert not fp['fp_timing_observed'], fp
-assert 'fp_continuation_deadline' in fp and 'fp_timing_satisfied_at_last_checkpoint' in fp, fp
+assert 'fp_continuation_iteration' in fp and 'fp_timing_satisfied_at_last_checkpoint' in fp, fp
 assert not fp['timing_after_density'] and fp['timing_density_schedule'], fp
 # Its samples stay above 0.2 and rank only on a fresh milestone (checked above).
 assert all(p['overflow'] > .2 for p in fp['timing_density_schedule']), fp

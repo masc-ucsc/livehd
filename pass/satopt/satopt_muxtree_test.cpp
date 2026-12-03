@@ -79,7 +79,7 @@ TEST(SatoptMuxTree, CorrelatedSelectAndWideNonzeroAreProvenInContext) {
     EXPECT_TRUE(f.inner.get_master_node().get_sink_pin(0).get_driver_pin().is_const());
     livehd::lec::Lec_options options;
     options.cones     = "false";
-    options.timeout   = 5;
+    options.work_budget   = 5;
     auto       ref    = ref_lib.find_io("context_satopt")->get_graph();
     const auto result = livehd::lec::prove_equal(ref.get(), f.graph.get(), options);
     EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;

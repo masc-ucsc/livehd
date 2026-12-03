@@ -22,7 +22,7 @@ run() {
   fi
 }
 lec() {  # lec REF IMPL NAME
-  run lec --set formal.effort=proof --ref lg:"$1" --impl lg:"$2" --top instance_out_struct_ident.top --set formal.timeout=60 --set pass.satopt=false \
+  run lec --set formal.effort=proof --ref lg:"$1" --impl lg:"$2" --top instance_out_struct_ident.top --set formal.work_budget=60 --set pass.satopt=false \
     --workdir "$W/lec-$3" --result-json "$W/lec-$3.json"
 }
 run compile "$SRC" --top top --workdir "$W/default" --emit-dir lg:"$W/original" --result-json "$W/default.json"
@@ -106,7 +106,7 @@ done
 run pass liberty gensim "$LIB" --emit-dir lg:"$W/models" --workdir "$W/model-work"
 for mode in on off explicit default-synth; do
   run lec --set formal.effort=proof --impl lg:"$W/$mode-mapped" --ref lg:"$W/original" --lib lg:"$W/models" --set pass.satopt=false \
-    --top instance_out_struct_ident.top --set formal.timeout=60 \
+    --top instance_out_struct_ident.top --set formal.work_budget=60 \
     --workdir "$W/lec-$mode" --result-json "$W/lec-$mode.json"
 done
 run synth "$SRC" --top top --set synth.liberty="$LIB" --set synth.timing=false \

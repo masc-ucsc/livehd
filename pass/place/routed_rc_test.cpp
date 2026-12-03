@@ -199,4 +199,26 @@ TEST(RoutedRc, NonCenterlineContactIsNotSilentlyOmitted) {
   f.net.wires[0].paths.push_back({"M2", {}, {}, {Route_point{300, 120, 0}, Route_point{800, 120, 0}}});
   EXPECT_THROW(routed_rc(f.tech, f.fp, f.net, "a:A", pins(), model()), std::invalid_argument);
 }
+using namespace physical;
+TEST(RoutedRc, CouplingProfileFollowsAdjacentTrackOccupancy) {
+  Fixture f;
+  f.tech.layers["M2"].pitch_y = .05;  // 50 DBU between M2 tracks
+  f.net.name                  = "n";
+  Net other;
+  other.name = "m";
+  other.wires.push_back({"FIXED", {{"M2", {}, {}, {Route_point{100, 150, 0}, Route_point{600, 150, 0}}}}});
+  f.fp.nets                    = {f.net, other};
+  auto coupled                 = model();
+  coupled.coupling_ff_um["M2"] = {1, 4};
+  coupled.via_ff               = .5;
+  const auto tracks            = route_tracks(f.tech, f.fp);
+  // Half of one adjacent track is another net's metal: 1 um x (1 + 4 x 0.5) fF/um, and 0.5 fF at each of the two vias.
+  EXPECT_NEAR(capacitance(routed_rc(f.tech, f.fp, f.fp.nets[0], "a:A", pins(), coupled, nullptr, nullptr, &tracks)), 4, 1e-9);
+  // Without the tracks the platform's layer C stays.
+  EXPECT_NEAR(capacitance(routed_rc(f.tech, f.fp, f.fp.nets[0], "a:A", pins(), coupled)), 3, 1e-9);
+  // An empty neighbourhood is the ground part alone.
+  f.fp.nets.resize(1);
+  const auto alone = route_tracks(f.tech, f.fp);
+  EXPECT_NEAR(capacitance(routed_rc(f.tech, f.fp, f.fp.nets[0], "a:A", pins(), coupled, nullptr, nullptr, &alone)), 2, 1e-9);
+}
 }  // namespace livehd::placement

@@ -64,7 +64,7 @@ modifier and "unknown" is never printed:
 | `PROVEN-full` | unbounded (inductive) proof | 0 |
 | `PROVEN-bounded(n)` | no difference / violation for n design cycles from reset | 0 |
 | `TESTED-sampled(N)` | a sampled `formal.effort` preset: N vectors agreed | 0 |
-| `TIMEOUT-time` | a clock limit (formal.timeout, wall deadline, solver budget) | 0 + warning |
+| `TIMEOUT-budget` | a clock limit (formal.work_budget, wall deadline, solver budget) | 0 + warning |
 | `TIMEOUT-memory` | out of memory, caught instead of a crash | 0 + warning |
 | `REFUTED-cex` | a real counterexample (a boxed model is the contract) | 10 |
 | `REFUTED-interface` | a top port name exists on one side only (lec) | 7 |
@@ -77,7 +77,7 @@ The machine-readable forms are lowercase (`lec.verdict` / `formal.verdict` in
 `--result-json`, `run.verdict` / `obligations[].verdict` in `formal_report.json`). There is no
 design-size gate: a run that outgrows memory reports `TIMEOUT-memory`. Bounded
 proofs disclose their depth; cache hits preserve it and reject legacy records
-without it, and only `TIMEOUT-time` results enter the known-timeout ledger.
+without it, and only `TIMEOUT-budget` results enter the known-timeout ledger.
 The explicit debug setting `formal.solver=lgyosys` also runs default native
 LEC and requires agreement with lgcheck: a native `TIMEOUT-*` adopts lgcheck's
 decision when it has one, a native `REFUTED-cex` stands (with a warning) when

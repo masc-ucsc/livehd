@@ -148,7 +148,7 @@ subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(libdir / 'sky130hd.lib'),
                 '--emit-dir', f'lg:{root}/cells', '--workdir', str(root / 'gensim'), '-q'],
                check=True, capture_output=True, timeout=20)
 lec = [lhd, 'lec', '--impl', f'lg:{root}/net', '--ref', f'verilog:{source}', '--lib', f'lg:{root}/cells', '--top', 'dom',
-       '--set', 'formal.effort=proof', '--set', 'formal.timeout=10']
+       '--set', 'formal.effort=proof', '--set', 'formal.work_budget=10']
 proof = run('lec', lec + ['--lib', f'lg:{bundle}/models', '--workdir', str(root / 'lec')])['lec']
 assert proof['verdict'] == 'proven-full' and not proof['bounded'], proof
 unmodeled = run('lec_unmodeled', lec + ['--workdir', str(root / 'lec2')], False)['lec']
@@ -207,7 +207,7 @@ assert sorted(n.rsplit('.', 1)[-1] for n, _, _, _ in domino_cells) == ['q1', 'q2
 # The placed netlist is still sequentially equivalent with the bundle models.
 placed_proof = run('lec_placed', [lhd, 'lec', '--impl', f'lg:{P}/synth/net', '--ref', f'verilog:{placed_source}',
                                   '--lib', f'lg:{root}/cells', '--lib', f'lg:{P}/synth/qor.json.domino/models',
-                                  '--top', 'domp', '--set', 'formal.effort=proof', '--set', 'formal.timeout=10',
+                                  '--top', 'domp', '--set', 'formal.effort=proof', '--set', 'formal.work_budget=10',
                                   '--workdir', str(root / 'lec_placed')])['lec']
 assert placed_proof['verdict'] == 'proven-full', placed_proof
 

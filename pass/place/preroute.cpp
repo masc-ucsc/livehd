@@ -154,16 +154,14 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
   if (snapshot.pin_labels.size() != design.pin2node.size()) {
     throw std::invalid_argument("pre-route demand pin labels missing");
   }
-  if (options.per_net_budget.count() <= 0 || !options.access_candidates || !options.patterns || options.max_rows < 0
-      || options.max_sites < 0) {
+  if (!options.per_net_work || !options.access_candidates || !options.patterns || options.max_rows < 0 || options.max_sites < 0) {
     throw std::invalid_argument("invalid pre-route search budgets");
   }
   if (!std::isfinite(options.timing.hold_margin_ps) || options.timing.hold_margin_ps < 0) {
     throw std::invalid_argument("pre-routing requires characterized hold margin");
   }
-  if (!std::isfinite(options.timing.setup_margin_ps) || options.timing.setup_margin_ps < 0
-      || options.timing.deadline == std::chrono::steady_clock::time_point::max()) {
-    throw std::invalid_argument("pre-routing requires setup margin and a finite stage deadline");
+  if (!std::isfinite(options.timing.setup_margin_ps) || options.timing.setup_margin_ps < 0 || !options.timing.work.limited()) {
+    throw std::invalid_argument("pre-routing requires setup margin and a finite stage work budget");
   }
   if (!std::isfinite(options.critical_fraction) || options.critical_fraction < 0 || options.critical_fraction > 1) {
     throw std::invalid_argument("invalid aligned critical fraction");
@@ -204,10 +202,10 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
     completed_grid = make_power_grid(tech, frame, reserve_power_grid_channels(tech, frame, *options.deferred_pg), nullptr, true);
     phase("power_grid_setup");
   }
-  struct Setup_deadline {};
+  struct Setup_exhausted {};
   const auto checkpoint = [&] {
-    if (std::chrono::steady_clock::now() >= options.timing.deadline) {
-      throw Setup_deadline{};
+    if (options.timing.work.spend()) {
+      throw Setup_exhausted{};
     }
   };
   std::optional<physical::Routing_occupancy> occupancy_storage;
@@ -275,13 +273,14 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
     }
     phase("capacity");
     checkpoint();
-  } catch (const Setup_deadline&) {
+  } catch (const Setup_exhausted&) {
     // Construction is stage-private and timing has not been edited yet.
     // Preserve the original routes and return a diagnostic for every net.
-    phase("setup_deadline");
+    phase("setup_work_budget");
     for (const auto& b : bindings) {
       const bool unaligned = options.straight_only && !options.straight_routes.contains(frame.nets[b.physical_net].name);
-      result.records.push_back(preroute_record(frame, rc, b, unaligned ? "no retained two-pin SAT alignment" : "stage deadline"));
+      result.records.push_back(
+          preroute_record(frame, rc, b, unaligned ? "no retained two-pin SAT alignment" : "stage work budget"));
     }
     publish_grid();
     return result;
@@ -327,7 +326,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
 
   // Route commitment locks entire endpoint instances. Include their other
   // connected data pins so a safe pin cannot strand an unrelated critical path.
-  const auto            expired = [&] { return std::chrono::steady_clock::now() >= options.timing.deadline; };
+  const auto            expired = [&] { return options.timing.work.spend(); };
   std::set<std::string> excluded_timing_pins;
   for (size_t n = 0; n < design.net_mask.size(); ++n) {
     if (expired()) {
@@ -382,7 +381,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
       continue;
     }
     if (expired()) {
-      reject("stage deadline");
+      reject("stage work budget");
       continue;
     }
     if (b.clock || b.reset || b.tie || b.dont_touch || snapshot.protects(net) || !design.net_mask[b.demand_net]) {
@@ -494,10 +493,10 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
       }
       phase("pin_escape_setup");
       checkpoint();
-    } catch (const Setup_deadline&) {
-      phase("setup_deadline");
+    } catch (const Setup_exhausted&) {
+      phase("setup_work_budget");
       for (const auto& candidate : candidates) {
-        result.records.push_back(preroute_record(frame, rc, candidate.binding, "stage deadline"));
+        result.records.push_back(preroute_record(frame, rc, candidate.binding, "stage work budget"));
       }
       candidates.clear();
     }
@@ -540,15 +539,16 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
       auto        record  = preroute_record(frame, rc, b, {});
       const auto  attempt = [&] {
         if (expired()) {
-          record.reason = "stage deadline";
+          record.reason = "stage work budget";
           return;
         }
-        const auto deadline    = std::min(options.timing.deadline, std::chrono::steady_clock::now() + options.per_net_budget);
+        // One net's allowance inside the stage's: used up when either is.
+        const auto net_work    = options.timing.work.child("pre-route net", options.per_net_work);
         const auto net_expired = [&] {
-          if (std::chrono::steady_clock::now() < deadline) {
+          if (!net_work.spend()) {
             return false;
           }
-          record.reason = "net deadline";
+          record.reason = "net work budget";
           return true;
         };
         // Physical access points of a proposal, in connection order.
@@ -585,8 +585,8 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
           }
         }
         Signal_route_request request{
-                    {options.access_candidates, options.patterns, deadline},
-                    {},
+            {options.access_candidates, options.patterns, net_work},
+            {},
             candidate.critical
         };
         // This consumer commits complete routes, including legal widened via
@@ -629,7 +629,7 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
               const auto pins   = rc_pins(alternative.geometry);
               const auto actual = routed_rc(tech, result.frame, trial, rc.nets[b.rc_net].driver, pins, wire, &route_components);
               auto       limits = options.timing;
-              limits.deadline   = deadline;
+              limits.work       = net_work;
               const auto timing = check_preroute_timing(timer, result.parasitics.nets[b.rc_net], actual, {}, limits);
               if (timing.legal && timing.net_setup_slack_ps) {
                 alternative.score = *timing.net_setup_slack_ps;
@@ -735,8 +735,8 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
               record.capacity_detail = reservation.detail;
               return;
             }
-            auto limits     = options.timing;
-            limits.deadline = deadline;
+            auto limits = options.timing;
+            limits.work = net_work;
             std::vector<std::string> protected_pins(locked.begin(), locked.end());
             protected_pins.insert(protected_pins.end(), candidate.lock_pins.begin(), candidate.lock_pins.end());
             const auto timing = check_preroute_timing(timer, result.parasitics.nets[b.rc_net], actual, protected_pins, limits);

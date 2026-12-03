@@ -200,6 +200,40 @@ Pin_access physical_pin_access(const Design& d, const Grid& g, const Pin& pin) {
     // densities count the cell there, and the global route, which route-first is bound to, starts its pins there,
     // even when the cell straddles a gcell border. The position stays the pin's own.
     result.tile = g.tile_of((body.xl + body.xh) / 2, (body.yl + body.yh) / 2);
+    // Unless that gcell lies inside a hard blockage (no free placement site and no track on the lowest routed layer: a
+    // hard macro's body; global placement put the cell across the macro's edge, as Sky130HD liteeth's tie cells under
+    // an SRAM's bottom pins) or has no routing capacity at all. The legalizer seats such a cell outside, and its pins
+    // left there leave the net topology-disconnected although the detailed router routes it: the pins start in the
+    // nearest gcell with free sites and capacity, by distance from the cell's centre. A gcell of a halo (no site, its
+    // tracks free) keeps the cell: its routing is not blocked.
+    const auto any_capacity = [&](int t) { return std::ranges::any_of(g.cap, [&](const auto& c) { return c[size_t(t)] > 0; }); };
+    const auto sites        = [&](int t) { return size_t(t) >= g.placeable_sites.size() || g.placeable_sites[size_t(t)] > 0; };
+    const auto blocked = [&](int t) { return !any_capacity(t) || (!sites(t) && !g.cap.empty() && g.cap.front()[size_t(t)] <= 0); };
+    const auto has_capacity = [&](int t) { return sites(t) && any_capacity(t); };
+    if (blocked(result.tile)) {
+      const double cx = (body.xl + body.xh) / 2, cy = (body.yl + body.yh) / 2;
+      const int    c0 = g.col(result.tile), r0 = g.row(result.tile);
+      double       best_distance = INFINITY;
+      for (int ring = 1; ring < std::max(g.cols, g.rows) && best_distance == INFINITY; ++ring) {
+        // the whole next ring too: a tile of ring k + 1 can be nearer the centre than a corner of ring k
+        for (int pass = 0; pass < 2; ++pass) {
+          const int k = ring + pass;
+          for (int r = std::max(0, r0 - k); r <= std::min(g.rows - 1, r0 + k); ++r) {
+            for (int c = std::max(0, c0 - k); c <= std::min(g.cols - 1, c0 + k); ++c) {
+              if (std::max(std::abs(c - c0), std::abs(r - r0)) != k || !has_capacity(g.tile(c, r))) {
+                continue;
+              }
+              const double dx = std::clamp(cx, double(g.left(c)), double(g.left(c) + g.tile_w)) - cx;
+              const double dy = std::clamp(cy, double(g.bottom(r)), double(g.bottom(r) + g.tile_h)) - cy;
+              if (const double distance = std::abs(dx) + std::abs(dy); distance < best_distance) {
+                best_distance = distance;
+                result.tile   = g.tile(c, r);
+              }
+            }
+          }
+        }
+      }
+    }
     return result;
   }
   double     best = INFINITY;

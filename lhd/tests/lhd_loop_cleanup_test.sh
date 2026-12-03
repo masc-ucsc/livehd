@@ -13,7 +13,7 @@ run pass partition lg:"$W/source" --top top --set synth.flatten=true \
 run compile lg:"$W/partitioned" --top top --emit-dir lg:"$W/cleaned" --emit verilog:"$W/cleaned.v" --workdir "$W/cleanup"
 run lec --set formal.effort=proof --impl lg:"$W/cleaned" --ref pyrope:inou/prp/tests/equiv/loop_break_leftover_1.prp \
   --impl-top loop_break_leftover.top --ref-top top \
-  --set formal.timeout=60 --workdir "$W/default"
+  --set formal.work_budget=60 --workdir "$W/default"
 # ABC must specialize its own private iteration bodies before mapping: the
 # compact source stays intact while constant indices and break conditions fold.
 LIB=inou/prp/tests/abc/test.lib
@@ -26,5 +26,5 @@ PYQ
 run pass liberty gensim "$LIB" --emit-dir lg:"$W/models" --workdir "$W/models-work"
 run lec --set formal.effort=proof --impl lg:"$W/mapped" --ref pyrope:inou/prp/tests/equiv/loop_break_leftover_1.prp \
   --lib lg:"$W/models" --impl-top loop_break_leftover.top --ref-top top \
-  --set formal.timeout=60 --workdir "$W/mapped-default"
+  --set formal.work_budget=60 --workdir "$W/mapped-default"
 echo 'PASS: cleanup preserves constant carries after partitioning'

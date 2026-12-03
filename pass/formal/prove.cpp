@@ -762,12 +762,6 @@ Query_out Prover::solve(const Term& refute, int cone_nodes, bool stateful) {
     long long rl = std::max(opts_.min_rlimit, static_cast<long long>(opts_.budget_k) * std::max(1, cone_nodes));
     solver.setOption("rlimit", std::to_string(rl));  // deterministic per-query resource cap
   }
-  if (opts_.timeout_ms > 0) {
-    // Wall backstop on top of the rlimit: the caller holds a TOTAL budget and a
-    // single cone can outlast it. `tlimit-per` resets per checkSat and a
-    // time-out returns `unknown` -> Verdict::Undecided -> keep the runtime check.
-    solver.setOption("tlimit-per", std::to_string(opts_.timeout_ms));
-  }
   solver.setOption("produce-models", "true");
   for (const auto& a : assumes_) {
     solver.assertFormula(a);
@@ -1275,9 +1269,6 @@ bool Prover::assumes_consistent() {
     // driver pins encoded so far, i.e. the union of every assume cone.
     long long rl = static_cast<long long>(opts_.budget_k) * static_cast<long long>(std::max<size_t>(1, memo_.size()));
     solver.setOption("rlimit", std::to_string(rl));
-  }
-  if (opts_.timeout_ms > 0) {
-    solver.setOption("tlimit-per", std::to_string(opts_.timeout_ms));
   }
   for (const auto& a : assumes_) {
     solver.assertFormula(a);

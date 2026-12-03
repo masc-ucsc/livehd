@@ -12,7 +12,7 @@ for top in interface_smoke interface_types interface_arrays interface_state inte
   "$YOSYS" -Q -T -p "read_slang --top $top $FIX; proc; flatten; opt; check -assert; write_verilog -noattr $W/$top.gold.v" \
     > "$W/yosys.log" 2>&1 || { cat "$W/yosys.log"; exit 1; }
   "$LHD" lec --impl "$W/$top.v" --ref "$W/$top.gold.v" --top "$top" \
-    --set formal.effort=proof --set formal.timeout=10 --workdir "$W/$top.lec" \
+    --set formal.effort=proof --set formal.work_budget=10 --workdir "$W/$top.lec" \
     --result-json "$W/result.json" > "$W/lec.log" 2>&1 || { cat "$W/lec.log"; exit 1; }
   python3 - "$W/result.json" <<'PY'
 import json, sys

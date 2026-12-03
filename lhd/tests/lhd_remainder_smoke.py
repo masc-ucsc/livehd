@@ -36,10 +36,10 @@ impl = root/'impl.v'
 impl.write_text(text + '\n' + '\n'.join(p.read_text() for p in (root/'cells').glob('*.v')))
 proof = run('lec', ['lec', '--impl', f'verilog:{impl}',  '--ref', f'verilog:{source}',
             '--top', 'remainder', '--set', f'synth.liberty={library}', '--set', 'formal.effort=proof',
-            '--set', 'formal.timeout=5', '--workdir', str(root/'lec')])
+            '--set', 'formal.work_budget=5', '--workdir', str(root/'lec')])
 # LEC-test ruling: a timeout at the 5 s budget passes; refuted or a crash fails
 # (a refutation exits non-zero, which run() already rejects).
 verdict = proof['lec']['verdict']
-assert verdict in ('proven-full', 'timeout-time', 'timeout-memory'), proof
+assert verdict in ('proven-full', 'timeout-budget', 'timeout-memory'), proof
 assert verdict != 'proven-full' or not proof['lec'].get('bounded'), proof
 print(f'Mapped unsigned/runtime/constant and signed remainder; emitted netlist lec: {verdict}')

@@ -114,7 +114,6 @@ public:
   // session), so it records the refusal and the caller turns it into the fatal
   // AFTER stop() has run.
   [[nodiscard]] const std::string* admission_refusal() const { return refusal_.empty() ? nullptr : &refusal_; }
-  [[nodiscard]] const std::string* time_refusal() const { return time_refusal_.empty() ? nullptr : &time_refusal_; }
 
 protected:
   [[nodiscard]] Region_backend& backend() { return *backend_; }
@@ -152,7 +151,6 @@ private:
   bool                               ware_trial_             = false;
   Backend_overrides                  trial_overrides_;  // a ware trial's recorded region overrides
   std::string                        refusal_;
-  std::string                        time_refusal_;
 
   // True (and fills refusal_) when the process has grown past the memory budget
   // while translating `region`. `blasted`/`total` describe how far the

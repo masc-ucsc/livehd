@@ -8,8 +8,9 @@
 
 namespace livehd::placement {
 
-Legroute_failure legroute_failure(const Legroute_plan_report& r, bool growth_pending) {
+Legroute_failure legroute_failure(const Legroute_plan_report& r, bool growth_pending, std::string_view model) {
   Legroute_failure f;
+  f.model                 = model;
   f.growth_pending        = growth_pending;
   f.overflow_tracks       = r.overflow_tracks;
   f.overflow_edges        = r.overflow_edges;
@@ -39,11 +40,22 @@ Legroute_failure legroute_failure(const Legroute_plan_report& r, bool growth_pen
   if (r.hard_pin_full_gcells > 0) {
     f.reasons.emplace_back("gcell_hard_pins_full");
   }
-  f.worst = r.full_gcells;
-  std::ranges::stable_sort(f.worst, [](const auto& a, const auto& b) { return a.value > b.value; });
-  if (f.worst.size() > 8) {
-    f.worst.resize(8);
+  // the worst gcell of each term first (so every term over 100% is named), then the worst of the rest, worst first
+  auto by_value = r.full_gcells;
+  std::ranges::stable_sort(by_value, [](const auto& a, const auto& b) { return a.value > b.value; });
+  std::vector<char> taken(by_value.size(), 0);
+  for (size_t i = 0; i < by_value.size() && f.worst.size() < 8; ++i) {
+    if (std::ranges::none_of(f.worst, [&](const auto& w) { return w.term == by_value[i].term; })) {
+      f.worst.push_back(by_value[i]);
+      taken[i] = 1;
+    }
   }
+  for (size_t i = 0; i < by_value.size() && f.worst.size() < 8; ++i) {
+    if (!taken[i]) {
+      f.worst.push_back(by_value[i]);
+    }
+  }
+  std::ranges::stable_sort(f.worst, [](const auto& a, const auto& b) { return a.value > b.value; });
   f.failed = !growth_pending && !f.reasons.empty();
   return f;
 }
@@ -64,6 +76,26 @@ std::string Legroute_failure::worst_text(size_t n) const {
   return out;
 }
 
+std::string Legroute_failure::terms_over() const {
+  std::string out;
+  const struct {
+    const char* name;
+    size_t      gcells;
+    double      peak;
+  } terms[] = {
+      {    "route",    route_full_gcells,    route_peak},
+      {  "density",  density_full_gcells,  density_peak},
+      {     "pins",      pin_full_gcells,      pin_peak},
+      {"hard pins", hard_pin_full_gcells, hard_pin_peak},
+  };
+  for (const auto& t : terms) {
+    if (t.gcells) {
+      out += std::format("{}{} {} gcells (peak {:.2f})", out.empty() ? "" : ", ", t.name, t.gcells, t.peak);
+    }
+  }
+  return out;
+}
+
 std::string Legroute_failure::json() const {
   std::string reason_list, worst_list;
   for (const auto& reason : reasons) {
@@ -80,10 +112,12 @@ std::string Legroute_failure::json() const {
                               g.value);
   }
   return std::format(
-      R"({{"failed":{},"growth_pending":{},"reasons":[{}],"overflow_tracks":{},"overflow_edges":{},"unrouted":{},"search_limited":{},"topology_disconnected":{},"density_full_gcells":{},"pin_full_gcells":{},"hard_pin_full_gcells":{},"route_full_gcells":{},"density_peak":{},"pin_peak":{},"hard_pin_peak":{},"route_peak":{},"worst_gcells":[{}]}})",
+      R"({{"failed":{},"model":"{}","growth_pending":{},"reasons":[{}],"terms_over":"{}","overflow_tracks":{},"overflow_edges":{},"unrouted":{},"search_limited":{},"topology_disconnected":{},"density_full_gcells":{},"pin_full_gcells":{},"hard_pin_full_gcells":{},"route_full_gcells":{},"density_peak":{},"pin_peak":{},"hard_pin_peak":{},"route_peak":{},"worst_gcells":[{}]}})",
       failed,
+      model,
       growth_pending,
       reason_list,
+      terms_over(),
       overflow_tracks,
       overflow_edges,
       unrouted,
@@ -101,7 +135,8 @@ std::string Legroute_failure::json() const {
 }
 
 std::string Legroute_failure::line() const {
-  const auto peaks = std::format("peaks at real capacity: route {:.2f}, density {:.2f}, pins {:.2f}, hard pins {:.2f}",
+  const auto peaks = std::format("peaks at real capacity ({} route): route {:.2f}, density {:.2f}, pins {:.2f}, hard pins {:.2f}",
+                                 model,
                                  route_peak,
                                  density_peak,
                                  pin_peak,
@@ -118,7 +153,7 @@ std::string Legroute_failure::line() const {
   }
   return std::format(
       "global route FAILED: {} ({} overflow tracks on {} edges, {} nets not connected ({} search-limited, {} "
-      "topology-disconnected), gcells over a real capacity: density {}, pins {}, hard pins {}); {}{}{}",
+      "topology-disconnected), gcells over a real capacity: density {}, pins {}, hard pins {}); {}{}{}{}{}",
       why,
       overflow_tracks,
       overflow_edges,
@@ -129,6 +164,8 @@ std::string Legroute_failure::line() const {
       pin_full_gcells,
       hard_pin_full_gcells,
       peaks,
+      terms_over().empty() ? "" : "; over 100%: ",
+      terms_over(),
       worst.empty() ? "" : "; worst: ",
       worst_text());
 }

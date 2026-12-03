@@ -164,7 +164,7 @@ check() {
   "$LHD" lec --set formal.effort=proof --impl "$WORK/$impl" --ref "$WORK/$ref" --top "$top" --set formal.simfail_run=false \
     --workdir "$WORK/w_$label" > "$log" 2>&1 || rc=$?
   local got
-  got=$(grep -aE "^lec: '[^']+' " "$log" | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(time|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' ')
+  got=$(grep -aE "^lec: '[^']+' " "$log" | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(budget|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' ')
   if [ "$want" = REFUTED-cex ]; then want_rc=10; else want_rc=0; fi
   if [ "$got" != "$want" ] || [ "$rc" -ne "$want_rc" ]; then
     echo "FAIL: $label -> got '$got' rc=$rc, want '$want' rc=$want_rc"

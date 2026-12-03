@@ -373,7 +373,8 @@ with temp as long_temp, log.open('w') as output:
             assert len(scratch)==1,scratch
             os.kill(controller,signal.SIGKILL)
             status=main.wait(timeout=20)
-            failure=next(json.loads(line) for line in log.read_text().splitlines() if line.startswith('{') and '"status":"fail"' in line)
+            failure=next((json.loads(line) for line in log.read_text().splitlines() if line.startswith('{') and '"status":"fail"' in line), None)
+            assert failure is not None, (status, log.read_text()[-3000:])
             assert status==failure['exit_code'] and status>0,(status,failure)
             deadline=time.monotonic()+10
             while time.monotonic()<deadline:

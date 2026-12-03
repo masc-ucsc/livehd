@@ -67,12 +67,12 @@ TEST(HostMem, RssTracksATouchedAllocation) {
   EXPECT_GT(after, before + (64 * kMiB)) << "RSS did not follow a 128 MiB touched allocation";
 }
 
-// lhd.ram_max_mb=auto: 80% of the host, never 0 on a real host (0 reads as
-// "unenforceable, do not gate").
-TEST(HostMem, DefaultRamMaxIsEightyPercent) {
+// lhd.ram_max_mb=auto: 80% of the host capped at the fixed per-process
+// ceiling, never 0 on a real host (0 reads as "unenforceable, do not gate").
+TEST(HostMem, DefaultRamMaxIsEightyPercentCappedAtTheProcessCeiling) {
   const auto phys = livehd::cost::physical_ram_bytes();
   ASSERT_NE(0U, phys);
-  EXPECT_EQ(livehd::cost::default_ram_max_bytes(), phys / 5 * 4);
+  EXPECT_EQ(livehd::cost::default_ram_max_bytes(), std::min(phys / 5 * 4, livehd::cost::kDefaultProcessCeilingBytes));
   EXPECT_EQ(livehd::cost::budget_bytes(0), livehd::cost::default_ram_max_bytes());
   EXPECT_EQ(livehd::cost::configured_budget_bytes(), livehd::cost::default_ram_max_bytes());
 }
@@ -369,6 +369,7 @@ TEST(HostBudget, ChildShareComesFromTheCurrentAllowance) {
   ASSERT_GE(pid, 0);
   if (pid == 0) {
     livehd::cost::set_ram_max_mb(1024);
+    livehd::cost::set_host_share(true);  // the opt-in host-wide allowance (lhd.ram_host_share)
     (void)livehd::cost::apply_host_usage(usage_of(512 * kMiB, livehd::cost::process_footprint_bytes()));
     if (livehd::cost::configured_budget_bytes() != 512 * kMiB) {
       _exit(10);
@@ -394,6 +395,7 @@ TEST(HostBudget, ApplyLowersAndRaisesTheSoftLimit) {
   ASSERT_GE(pid, 0);
   if (pid == 0) {
     livehd::cost::set_ram_max_mb(1024);
+    livehd::cost::set_host_share(true);  // the opt-in host-wide allowance (lhd.ram_host_share)
     const uint64_t backstop = livehd::cost::install_memory_backstop();
     if (backstop == 0) {
       _exit(10);
@@ -428,11 +430,37 @@ TEST(HostBudget, ApplyLowersAndRaisesTheSoftLimit) {
                                     "14=raised limit still refuses";
 }
 
+// Default (lhd.ram_host_share=false): other lhd processes holding memory never
+// shrink this process's ceiling, its child shares, or its soft RLIMIT_AS
+// (owner rule 2026-12-02: admission must not depend on what else runs).
+TEST(HostBudget, FixedCeilingIgnoresOtherProcessesByDefault) {
+  const pid_t pid = ::fork();
+  ASSERT_GE(pid, 0);
+  if (pid == 0) {
+    livehd::cost::set_host_share(false);
+    livehd::cost::set_ram_max_mb(1024);
+    const uint64_t before = livehd::cost::address_space_limit_bytes();
+    (void)livehd::cost::apply_host_usage(usage_of(900 * kMiB, livehd::cost::process_footprint_bytes()));
+    if (livehd::cost::configured_budget_bytes() != 1024 * kMiB) {
+      _exit(10);
+    }
+    if (livehd::cost::address_space_limit_bytes() != before) {
+      _exit(11);
+    }
+    if (!livehd::cost::host_budget_note().empty()) {
+      _exit(12);
+    }
+    _exit(42);
+  }
+  EXPECT_EQ(42, wait_child(pid)) << "10=ceiling shrank, 11=soft limit re-armed, 12=host note printed";
+}
+
 TEST(HostBudget, NoteNamesTheOtherLhdProcesses) {
   const pid_t pid = ::fork();
   ASSERT_GE(pid, 0);
   if (pid == 0) {
     livehd::cost::set_ram_max_mb(1024);
+    livehd::cost::set_host_share(true);  // the opt-in host-wide allowance (lhd.ram_host_share)
     (void)livehd::cost::apply_host_usage(usage_of(0, 10 * kMiB));
     if (!livehd::cost::host_budget_note().empty()) {
       _exit(10);  // nothing shared: no note

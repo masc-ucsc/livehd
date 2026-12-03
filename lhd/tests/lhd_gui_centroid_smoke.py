@@ -35,7 +35,9 @@ pins += [(f'A[{i}]', 'INPUT', 0, 3 + i) for i in range(3)]
 pins += [(f'D[{i}]', 'INPUT', 0, 7 + i) for i in range(5)]
 pins += [(f'Q[{i}]', 'OUTPUT', 15.8, 2 + i) for i in range(5)]
 lef = root / 'ram.lef'
-lef.write_text('VERSION 5.8 ;\nMACRO test_sram\n CLASS BLOCK ; SIZE 160 BY 160 ; SYMMETRY X Y ;\n'
+# 80 um macros: a 160 um macro made a ~1.2 mm core whose legroute plan GP resumes took ~18 s per session in opt (TIMEOUT
+# in dbg); at 80 um the core is ~0.3 mm and each session finishes in about a second, with the same two bank centroids.
+lef.write_text('VERSION 5.8 ;\nMACRO test_sram\n CLASS BLOCK ; SIZE 80 BY 80 ; SYMMETRY X Y ;\n'
                + ''.join(f' PIN {n}\n  DIRECTION {d} ; USE SIGNAL ;\n  PORT LAYER met1 ; RECT {x} {y} {x+.1} {y+.1} ; END\n END {n}\n'
                          for n, d, x, y in pins) + 'END test_sram\nEND LIBRARY\n')
 source = root / 'top.v'
@@ -67,12 +69,12 @@ def session(work, edit):
     """Runs one GUI session to the gate before `macro` and returns the centroid positions there."""
     proc = subprocess.Popen(command(work, '--set', 'synth.place.gui.pause=true', '--gui-interactive', '--gui-no-open'), stdout=subprocess.DEVNULL, stderr=open(root / (work.name + '.log'), 'w'))
     url = None
-    for _ in range(600):
+    watchdog = time.time() + 240  # loud watchdog only (a hang); lhd exiting early fails at once
+    while url is None and proc.poll() is None and time.time() < watchdog:
         time.sleep(0.05)
         m = re.search(r'http://127\S+', (root / (work.name + '.log')).read_text())
         if m:
             url = m.group(0)
-            break
     assert url, (root / (work.name + '.log')).read_text()
     host, token = url.split('/?t=')
 
@@ -84,14 +86,14 @@ def session(work, edit):
         r = urllib.request.Request(f'{host}/cmd?t={token}', data=json.dumps(c).encode(), method='POST')
         return json.loads(urllib.request.urlopen(r, timeout=20).read())
 
-    def wait(pred, timeout=90):
-        end = time.time() + timeout
-        while time.time() < end:
+    def wait(pred):
+        end = time.time() + 240  # loud watchdog only (a hang), not a pass/fail time budget
+        while time.time() < end and proc.poll() is None:
             s = get('/state')
             if pred(s):
                 return s
             time.sleep(0.02)
-        raise AssertionError(get('/state'))
+        raise AssertionError((proc.poll(), (root / (work.name + '.log')).read_text()[-4000:]))
 
     try:
         s = wait(lambda s: s['state'] == 'gate' and s['phase'] == 'fp')
@@ -110,7 +112,7 @@ def session(work, edit):
         cy = struct.unpack(f'<{m}f', raw[off + 4 + 4 * m:off + 4 + 8 * m])
         assert post({'cmd': 'stage', 'name': 'macro', 'on': True})['ok']
         assert post({'cmd': 'finish'})['ok']
-        assert proc.wait(timeout=120) == 0
+        assert proc.wait() == 0  # bazel's test timeout is the watchdog: a debug build needs far more than a fixed 120 s
         return design, list(zip(cx, cy))
     finally:
         if proc.poll() is None:
@@ -131,6 +133,6 @@ def drag(post, design):
 
 _, dragged = session(root / 'B', drag)
 dist = lambda p: ((p[0] - target[0]) ** 2 + (p[1] - target[1]) ** 2) ** .5
-assert dist(dragged[0]) < dist(baseline[0]) - 100, (baseline, dragged, target)
+assert dist(dragged[0]) < dist(baseline[0]) - 0.1 * (die[2] - die[0]), (baseline, dragged, target)
 trace = [json.loads(l) for l in (root / 'B/synth/place/gui_trace.jsonl').read_text().splitlines()]
 assert [t['cmd'] for t in trace][:1] == ['centroid'] and trace[0]['name'] == name, trace

@@ -57,12 +57,12 @@ subprocess.run(['lhd/lhd', 'pass', 'liberty', 'gensim', str(lib/'sky130hd.lib'),
 proof = root / 'proof.json'
 p = subprocess.run(['lhd/lhd', 'lec', '--impl', f'lg:{root}/W/synth/net',
                     '--ref', f'verilog:{source}', '--lib', f'lg:{root}/models', '--top', 'ram',
-                    '--set', 'formal.effort=proof', '--set', 'formal.timeout=5',
+                    '--set', 'formal.effort=proof', '--set', 'formal.work_budget=5',
                     '--workdir', str(root/'proofW'), '--result-json', str(proof), '-q'],
                    capture_output=True, text=True, timeout=30)
 data = json.loads(proof.read_text())
 verdict = data['lec']['verdict']
 # LEC-test ruling: a timeout at the 5 s budget passes; refuted or a crash fails.
-assert p.returncode == 0 and verdict in ('proven-full', 'timeout-time', 'timeout-memory'), (data, p.stderr)
+assert p.returncode == 0 and verdict in ('proven-full', 'timeout-budget', 'timeout-memory'), (data, p.stderr)
 assert verdict != 'proven-full' or not data['lec']['bounded'], data
 print('memory proxy: legal square macro, placed timing, cache, resize flow and unbounded LEC passed')

@@ -1,14 +1,12 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// fork_race wall deadline. cvc5's tlimit-per bounds a checkSat but not the
-// preprocessing a push() runs, so a racer stuck there never returned and the
-// parent's poll(-1) turned formal.timeout=60 into a 15+ minute `lhd lec`
-// (lhdtrack br_fifo_shared_dynamic_flops_push_credit_pop_credit, asap7). These
-// cases pin that the parent now kills a racer past its deadline, reaps it (no
-// zombie), reports it timed_out with NO result (never a verdict), and that a
-// normal race is untouched. A killed racer takes its WHOLE subtree with it (the
-// ABC cone-pass grandchild a racer forks has no clock of its own), and racers
-// do not outlive a parent that is killed alone.
+// fork_race is DETERMINISTIC (owner rule 2026-12-02): results are revealed in
+// method-index order, the LOWEST-index trusted result wins whatever finished
+// first, results after the winner are discarded, a deferred method starts only
+// after the earlier ones finished, and the parent's work_clock is charged the
+// work its revealed racers reported. There is no wall deadline: a hung racer is
+// the process watchdog's business (formal.watchdog_s). A cancelled racer takes
+// its WHOLE subtree with it, and racers do not outlive a parent killed alone.
 
 #include "fork_race.hpp"
 
@@ -23,6 +21,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "gtest/gtest.h"
 
@@ -75,11 +74,79 @@ TEST_F(ForkRace, OneSlotRunsQueuedMethodsWithoutDeadlock) {
   EXPECT_EQ(race.winner,2);EXPECT_TRUE(race.started[0] && race.started[1] && race.started[2]);
   expect_no_children();
 }
-TEST_F(ForkRace, QueuedArmsCannotExtendTheDeadline) {
-  livehd::Job_manager::global().configure(1);
-  auto race=fork_race<int>(2,[](int){sleep(30);return 1;},ser,deser,[](int,const int&){return false;},100);
-  EXPECT_TRUE(race.deadline_hit);EXPECT_TRUE(race.started[0]);EXPECT_FALSE(race.started[1]);
-  EXPECT_TRUE(race.queued[1]);EXPECT_LT(race.elapsed_ms,2000);expect_no_children();
+// The winner never depends on which racer is quicker on this host.
+TEST_F(ForkRace, LowestIndexTrustedResultWinsWhateverFinishedFirst) {
+  for (const int slow : {0, 1}) {  // either racer may be the slow one: the answer is the same
+    auto run = [slow](int i) -> int {
+      if (i == slow) {
+        ::usleep(400000);
+      }
+      return 50 + i;
+    };
+    auto race = fork_race<int>(2, run, ser, deser, [](int, const int&) { return true; });
+    ASSERT_TRUE(race.forked);
+    EXPECT_EQ(race.winner, 0) << "slow=" << slow;
+    EXPECT_EQ(race.results[0], 50);
+    EXPECT_FALSE(race.done[1]) << "a result after the winner is discarded, finished or not";
+    EXPECT_EQ(race.results[1], 0);
+  }
+  expect_no_children();
+}
+
+// trust/resolve see the revealed prefix only, in index order.
+TEST_F(ForkRace, ResolveSeesOnlyTheRevealedPrefix) {
+  auto run = [](int i) -> int {
+    if (i == 0) {
+      ::usleep(300000);  // racer 1 finishes first; it must not be looked at before racer 0
+    }
+    return 60 + i;
+  };
+  std::vector<int> seen;
+  auto             resolve = [&seen](const livehd::lec::Race_result<int>& view) {
+    int n = 0;
+    for (size_t j = 0; j < view.done.size(); ++j) {
+      n += view.done[j] ? 1 : 0;
+    }
+    seen.push_back(n);
+    return -1;
+  };
+  auto race = fork_race<int>(2, run, ser, deser, [](int, const int&) { return false; }, 0, 0, 1, {}, resolve);
+  ASSERT_EQ(seen.size(), 2u);
+  EXPECT_EQ(seen[0], 1) << "the first reveal is racer 0 alone";
+  EXPECT_EQ(seen[1], 2);
+  expect_no_children();
+}
+
+// The parent's work_clock counts the work of the revealed racers only.
+TEST_F(ForkRace, RevealedRacersWorkIsChargedToTheParent) {
+  auto run = [](int i) -> int {
+    livehd::work_clock::charge(int64_t{1000} * (i + 1));
+    return i;
+  };
+  const auto w0   = livehd::work_clock::units();
+  auto       race = fork_race<int>(3, run, ser, deser, [](int, const int&) { return false; });
+  EXPECT_EQ(race.work_charged, 1000 + 2000 + 3000);
+  EXPECT_EQ(livehd::work_clock::units() - w0, 6000);
+  const auto w1    = livehd::work_clock::units();
+  auto       race2 = fork_race<int>(3, run, ser, deser, [](int i, const int&) { return i == 1; });
+  EXPECT_EQ(race2.winner, 1);
+  EXPECT_EQ(race2.work_charged, 1000 + 2000) << "racer 2 lost: its work never reaches the parent";
+  EXPECT_EQ(livehd::work_clock::units() - w1, 3000);
+  expect_no_children();
+}
+
+// A deferred method is a fallback: it starts only when the earlier ones finished untrusted.
+TEST_F(ForkRace, DeferredMethodStartsOnlyAfterTheEarlierOnesFinish) {
+  auto defer = [](int i) -> long long { return i == 1 ? 1 : 0; };
+  auto race  = fork_race<
+       int>(2, [](int i) { return i; }, ser, deser, [](int i, const int&) { return i == 0; }, 0, 0, 1, {}, {}, {}, defer);
+  EXPECT_EQ(race.winner, 0);
+  EXPECT_FALSE(race.started[1]) << "the fallback leg ran although the first one settled";
+  auto race2 = fork_race<
+      int>(2, [](int i) { return i; }, ser, deser, [](int i, const int&) { return i == 1; }, 0, 0, 1, {}, {}, {}, defer);
+  EXPECT_EQ(race2.winner, 1);
+  EXPECT_TRUE(race2.started[1]);
+  expect_no_children();
 }
 
 // The ABC cone helper shape: a racer (here the root, holding the only slot)
@@ -96,7 +163,7 @@ TEST_F(ForkRace, NestedRaceRunsOnItsBlockedCallersCapacity) {
   if (helper == 0) {
     const auto t0   = std::chrono::steady_clock::now();
     auto       race = fork_race<int>(2, [](int i) { return i; }, ser, deser, [](int i, const int&) { return i == 1; }, 10000);
-    const bool ok   = race.forked && race.winner == 1 && !race.deadline_hit && ms_since(t0) < 5000;
+    const bool ok   = race.forked && race.winner == 1 && ms_since(t0) < 5000;
     ::_exit(ok ? 0 : 1);
   }
   int st = 0;
@@ -107,81 +174,30 @@ TEST_F(ForkRace, NestedRaceRunsOnItsBlockedCallersCapacity) {
   expect_no_children();
 }
 
-TEST_F(ForkRace, StalledRacersAreKilledAtTheDeadline) {
-  // Both racers stall far past the 2 s deadline (the stuck-in-preprocessing
-  // shape). The race must return in about the deadline, not after 30 s.
-  auto run = [](int i) -> int {
-    ::sleep(30);
-    return 100 + i;
-  };
-  auto       trust = [](int, const int& r) { return r == 101; };
-  auto       t0    = std::chrono::steady_clock::now();
-  auto       race  = fork_race<int>(2, run, ser, deser, trust, 2000);
-  const auto took  = ms_since(t0);
-  ASSERT_TRUE(race.forked);
-  EXPECT_LT(took, 6000) << "fork_race ignored its 2 s wall deadline";
-  EXPECT_GE(took, 1900);
-  EXPECT_TRUE(race.deadline_hit);
-  EXPECT_EQ(race.winner, -1);
-  for (int i = 0; i < 2; ++i) {
-    EXPECT_TRUE(race.timed_out[i]);
-    EXPECT_FALSE(race.done[i]);
-    EXPECT_EQ(race.results[i], 0) << "a killed racer must carry NO result";
-  }
-  expect_no_children();
-}
-
-TEST_F(ForkRace, FinishedRacerKeptStalledRacerKilled) {
-  // Racer 0 answers quickly but is not trustworthy, so the race keeps waiting
-  // for racer 1 -- which is stuck. Racer 0's result survives; racer 1 is killed.
+TEST_F(ForkRace, TrustedWinnerCancelsStalledLoser) {
+  // A trusted LOWER-index winner kills the stuck higher-index loser at once.
   auto run = [](int i) -> int {
     if (i == 1) {
       ::sleep(30);
     }
-    return 7 + i;
-  };
-  auto trust = [](int, const int&) { return false; };
-  auto t0    = std::chrono::steady_clock::now();
-  auto race  = fork_race<int>(2, run, ser, deser, trust, 2000);
-  EXPECT_LT(ms_since(t0), 6000);
-  EXPECT_TRUE(race.deadline_hit);
-  EXPECT_TRUE(race.done[0]);
-  EXPECT_FALSE(race.timed_out[0]);
-  EXPECT_EQ(race.results[0], 7);
-  EXPECT_TRUE(race.timed_out[1]);
-  EXPECT_FALSE(race.done[1]);
-  EXPECT_EQ(race.results[1], 0);
-  expect_no_children();
-}
-
-TEST_F(ForkRace, TrustedWinnerCancelsStalledLoserWithoutDeadline) {
-  // The early-cancel path is unchanged: a trusted winner kills the stuck loser
-  // long before the (generous) deadline, and that is not a timeout.
-  auto run = [](int i) -> int {
-    if (i == 0) {
-      ::sleep(30);
-    }
     return 40 + i;
   };
-  auto trust = [](int i, const int& r) { return i == 1 && r == 41; };
+  auto trust = [](int i, const int& r) { return i == 0 && r == 40; };
   auto t0    = std::chrono::steady_clock::now();
-  auto race  = fork_race<int>(2, run, ser, deser, trust, 60000);
+  auto race  = fork_race<int>(2, run, ser, deser, trust);
   EXPECT_LT(ms_since(t0), 5000);
-  EXPECT_EQ(race.winner, 1);
-  EXPECT_FALSE(race.deadline_hit);
-  EXPECT_FALSE(race.timed_out[0]);
-  EXPECT_EQ(race.results[1], 41);
+  EXPECT_EQ(race.winner, 0);
+  EXPECT_EQ(race.results[0], 40);
+  EXPECT_FALSE(race.done[1]);
   expect_no_children();
 }
 
-TEST_F(ForkRace, NormalRaceUnderDeadlineCollectsEveryResult) {
+TEST_F(ForkRace, NormalRaceCollectsEveryResult) {
   auto run   = [](int i) -> int { return 10 * (i + 1); };
   auto trust = [](int, const int&) { return false; };
-  auto race  = fork_race<int>(3, run, ser, deser, trust, 30000);
-  EXPECT_FALSE(race.deadline_hit);
+  auto race  = fork_race<int>(3, run, ser, deser, trust);
   for (int i = 0; i < 3; ++i) {
     EXPECT_TRUE(race.done[i]);
-    EXPECT_FALSE(race.timed_out[i]);
     EXPECT_EQ(race.results[i], 10 * (i + 1));
   }
   expect_no_children();
@@ -207,14 +223,18 @@ pid_t read_pid(int fd) {
   return p;
 }
 
-TEST_F(ForkRace, DeadlineKillTakesTheRacersGrandchildren) {
-  // Each racer forks a helper that runs on its own (the ABC cone-pass child
-  // shape: only the racer enforces its clocks) and reports the helper's pid.
-  // Killing just the racer pid left the helper reparented to init, burning a
-  // core for minutes. The deadline kill must take the racer's whole subtree.
+TEST_F(ForkRace, LoserKillTakesTheRacersGrandchildren) {
+  // The losing racer forks a helper that runs on its own (the ABC cone-pass
+  // child shape) and reports the helper's pid. Killing just the racer pid left
+  // the helper reparented to init, burning a core for minutes. Cancelling a
+  // loser must take its whole subtree.
   int p[2];
   ASSERT_EQ(::pipe(p), 0);
   auto run = [&p](int i) -> int {
+    if (i == 0) {
+      ::usleep(500000);  // the helper below exists by then
+      return 1;
+    }
     const pid_t g = ::fork();
     if (g == 0) {
       const pid_t me = ::getpid();
@@ -227,16 +247,14 @@ TEST_F(ForkRace, DeadlineKillTakesTheRacersGrandchildren) {
     ::sleep(30);
     return 100 + i;
   };
-  auto trust = [](int, const int&) { return false; };
-  auto race  = fork_race<int>(2, run, ser, deser, trust, 1500);
+  auto trust = [](int i, const int&) { return i == 0; };
+  auto race  = fork_race<int>(2, run, ser, deser, trust);
   ::close(p[1]);
-  EXPECT_TRUE(race.deadline_hit);
-  for (int i = 0; i < 2; ++i) {
-    const pid_t g = read_pid(p[0]);
-    ASSERT_GT(g, 0) << "racer " << i << " did not report its helper";
-    EXPECT_TRUE(gone_within(g, 3000)) << "helper " << g << " outlived its killed racer (orphan)";
-    ::kill(g, SIGKILL);  // never leak it past the test, whatever the verdict
-  }
+  EXPECT_EQ(race.winner, 0);
+  const pid_t g = read_pid(p[0]);
+  ASSERT_GT(g, 0) << "racer 1 did not report its helper";
+  EXPECT_TRUE(gone_within(g, 3000)) << "helper " << g << " outlived its cancelled racer (orphan)";
+  ::kill(g, SIGKILL);  // never leak it past the test, whatever the verdict
   ::close(p[0]);
   expect_no_children();
 }
@@ -259,7 +277,7 @@ TEST_F(ForkRace, RacersDieWithTheirParent) {
       return i;
     };
     auto trust = [](int, const int&) { return false; };
-    (void)fork_race<int>(2, run, ser, deser, trust, 60000);
+    (void)fork_race<int>(2, run, ser, deser, trust);
     ::_exit(0);
   }
   ::close(p[1]);
@@ -279,53 +297,17 @@ TEST_F(ForkRace, RacersDieWithTheirParent) {
   expect_no_children();
 }
 
-TEST_F(ForkRace, DeadlineFormula) {
-  livehd::lec::Lec_options o;
-  o.timeout = 0;
-  EXPECT_EQ(race_deadline_ms(o), 0) << "formal.timeout=0 is unbounded";
-  o.timeout           = 60;
-  o.min_timeout       = 20;
-  o.hard_timeout_mult = 0;
-  EXPECT_EQ(race_deadline_ms(o), 0) << "hard_timeout_mult=0 disables every wall backstop";
-  o.hard_timeout_mult = 3;
-  EXPECT_EQ(race_deadline_ms(o), (60 + 20 + 15) * 1000LL);
-  o.timeout     = 2;
-  o.min_timeout = 1;
-  EXPECT_EQ(race_deadline_ms(o), (2 + 1 + 10) * 1000LL) << "grace floor is 10 s";
-  o.timeout     = 300;
-  o.min_timeout = 20;
-  EXPECT_EQ(race_deadline_ms(o), (300 + 20 + 60) * 1000LL) << "grace cap is 60 s";
-}
-
-// The verify strategy race may legitimately run to formal.timeout +
-// (unsettled units x the per-unit min_timeout) (Lec_options::min_timeout). Its wall
-// deadline must never undercut that: a flat floor killed ind-first at 14 s on a
-// 24-obligation design whose documented bound was 1 + 24x3 = 73 s, throwing
-// away every unbounded induction proof.
-TEST_F(ForkRace, VerifyDeadlineScalesWithUnits) {
+// The wall-clock race deadlines are retired (owner rule 2026-12-02): both
+// formulas answer 0 ("no deadline") for every option set.
+TEST_F(ForkRace, RaceDeadlinesAreRetired) {
   using livehd::lec::verify_race_deadline_ms;
   livehd::lec::Lec_options o;
-  o.timeout = 0;
-  EXPECT_EQ(verify_race_deadline_ms(o, 24), 0) << "formal.timeout=0 is unbounded";
-  o.timeout           = 1;
-  o.min_timeout       = 3;
-  o.hard_timeout_mult = 0;
-  EXPECT_EQ(verify_race_deadline_ms(o, 24), 0) << "hard_timeout_mult=0 disables every wall backstop";
-  o.hard_timeout_mult = 3;
-  // timeout + units x min_timeout + grace (10 s floor).
-  EXPECT_EQ(verify_race_deadline_ms(o, 24), (1 + 24 * 3 + 10) * 1000LL);
-  EXPECT_GE(verify_race_deadline_ms(o, 24), (1 + 24 * 3) * 1000LL) << "never under the documented per-unit bound";
-  // A unit-free design still keeps one floor (race_deadline_ms) ...
-  EXPECT_EQ(verify_race_deadline_ms(o, 0), race_deadline_ms(o));
-  // ... and never drops under the isolated worker's timeout x mult backstop.
-  o.timeout     = 60;
-  o.min_timeout = 1;
-  EXPECT_EQ(verify_race_deadline_ms(o, 2), 180 * 1000LL);
-  o.min_timeout = 20;
-  EXPECT_EQ(verify_race_deadline_ms(o, 24), (60 + 24 * 20 + 15) * 1000LL);
-  // phase=full runs just_reset and after_reset back to back in one strategy.
-  o.phase = "full";
-  EXPECT_EQ(verify_race_deadline_ms(o, 24), (2 * (60 + 24 * 20) + 15) * 1000LL);
+  for (const int budget : {0, 2, 60, 300}) {
+    o.work_budget = budget;
+    o.min_work    = 20;
+    EXPECT_EQ(race_deadline_ms(o), 0);
+    EXPECT_EQ(verify_race_deadline_ms(o, 24), 0);
+  }
 }
 
 // An exception that escapes a racer's method must never unwind into the
@@ -341,11 +323,10 @@ TEST_F(ForkRace, EscapedExceptionsAreDecodedNotUnwound) {
     }
     throw std::runtime_error("boom");
   };
-  auto race = fork_race<int>(2, run, ser, deser, [](int, const int&) { return false; }, 10000);
+  auto race = fork_race<int>(2, run, ser, deser, [](int, const int&) { return false; });
   ASSERT_TRUE(race.forked);
   for (int i = 0; i < 2; ++i) {
     EXPECT_TRUE(race.done[i]);
-    EXPECT_FALSE(race.timed_out[i]);
     EXPECT_EQ(race.results[i], 0) << "a dead racer must carry NO result";
   }
   EXPECT_NE(race.death[0].find("out of memory"), std::string::npos) << race.death[0];

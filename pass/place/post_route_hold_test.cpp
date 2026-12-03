@@ -1,0 +1,148 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "post_route_hold.hpp"
+
+#include <gtest/gtest.h>
+
+#include <limits>
+
+namespace livehd::placement {
+namespace {
+constexpr double kInf = std::numeric_limits<double>::infinity();
+
+// One delay cell of 10 ps and 1 um2, and a slower, larger one of 25 ps and 3 um2.
+const std::vector<Delay_cell> kCells{
+    {"BUF_SMALL", 10, 1},
+    { "BUF_SLOW", 25, 3}
+};
+
+TEST(PostRouteHold, ChainCoversTheNeedAtTheLeastArea) {
+  // 30 ps: three small cells (3 um2) beat one slow and one small (4 um2).
+  const auto chain = choose_delay_chain(kCells, 30, kInf, 8);
+  ASSERT_EQ(chain.size(), 3u);
+  EXPECT_EQ(chain, (std::vector<size_t>{0, 0, 0}));
+  // 5 ps: one small cell.
+  EXPECT_EQ(choose_delay_chain(kCells, 5, kInf, 8), (std::vector<size_t>{0}));
+}
+
+TEST(PostRouteHold, ChainNeverSpendsMoreThanTheSetupRoom) {
+  // The need is 100 ps but only 34 ps of setup slack is left: the largest delay that fits (25 + 0 = 25, 30 = 3 small).
+  const auto chain = choose_delay_chain(kCells, 100, 34, 8);
+  double     delay = 0;
+  for (const auto i : chain) {
+    delay += kCells[i].delay_ps;
+  }
+  EXPECT_LE(delay, 34);
+  EXPECT_DOUBLE_EQ(delay, 30);
+  // Not even one cell fits.
+  EXPECT_TRUE(choose_delay_chain(kCells, 20, 5, 8).empty());
+  // The chain length is capped: 2 cells of 25 ps at most.
+  const auto capped = choose_delay_chain(kCells, 200, kInf, 2);
+  ASSERT_EQ(capped.size(), 2u);
+  EXPECT_EQ(capped, (std::vector<size_t>{1, 1}));
+}
+
+TEST(PostRouteHold, RoomIsChargedTheSetupDelay) {
+  // A cell adds 10 ps of hold delay but costs 20 ps of setup: with 30 ps of room only one cell fits, though two would
+  // cover a need of 15 ps.
+  const std::vector<Delay_cell> cells{
+      {"BUF", 10, 1, 20}
+  };
+  EXPECT_EQ(choose_delay_chain(cells, 15, 30, 8), (std::vector<size_t>{0}));
+  EXPECT_EQ(choose_delay_chain(cells, 15, 40, 8), (std::vector<size_t>{0, 0}));
+}
+
+// A toy timing graph:
+//   port `in` drives net 0 with sinks a:D, b:D, c:D (all three fail hold by 18 ps, their paths start at `in`) and g:A
+//   (a gate, setup slack 40 ps). Flop q drives net 1 with the single sink d:D (fails by 12 ps, path from q); flop r
+//   drives net 2 with e:D (fails, but has only 5 ps of setup slack).
+std::vector<Hold_net> toy_nets() {
+  return {
+      {"in", {"a:D", "b:D", "c:D", "g:A"}, {100, 90, 80, 40}},
+      {"n1",                      {"d:D"},              {60}},
+      {"n2",                      {"e:D"},               {5}},
+  };
+}
+
+TEST(PostRouteHold, SharedChainAtThePortServesEveryEndpointBehindIt) {
+  const std::vector<Hold_end> ends{
+      {"a:D", 0, -8, 100, {0}},
+      {"b:D", 0, -8,  90, {0}},
+      {"c:D", 0, -8,  80, {0}},
+      {"d:D", 1, -2,  60, {1}},
+      {"e:D", 2, -2,   5, {2}},
+  };
+  Hold_plan_options opt;  // target 10 ps, setup margin 10 ps, min_share 2
+  const auto        fixes = plan_post_route_hold(toy_nets(), ends, kCells, opt);
+  // One shared chain on `in` (all four sinks, room 40 - 10 = 30 ps, need 18 ps: two small cells), one chain at d:D,
+  // and none at e:D (5 ps of setup slack is below the margin).
+  ASSERT_EQ(fixes.size(), 2u);
+  EXPECT_TRUE(fixes[0].shared);
+  EXPECT_EQ(fixes[0].net, 0u);
+  EXPECT_EQ(fixes[0].sinks.size(), 4u);
+  EXPECT_EQ(fixes[0].endpoints.size(), 3u);
+  EXPECT_DOUBLE_EQ(fixes[0].room_ps, 30);
+  EXPECT_EQ(fixes[0].chain, (std::vector<size_t>{0, 0}));
+  EXPECT_FALSE(fixes[1].shared);
+  EXPECT_EQ(fixes[1].net, 1u);
+  EXPECT_EQ(fixes[1].sinks, (std::vector<std::string>{"d:D"}));
+  EXPECT_EQ(fixes[1].chain, (std::vector<size_t>{0, 0}));  // need 12 ps
+}
+
+TEST(PostRouteHold, WithoutStartsEachFailingSinkIsRepairedOnItsNet) {
+  // No start information: the three failing sinks of net 0 share one chain at the endpoint side, g:A is not delayed.
+  const std::vector<Hold_end> ends{
+      {"a:D", 0, -8, 100, {}},
+      {"b:D", 0, -8,  90, {}},
+      {"c:D", 0, -8,  80, {}},
+  };
+  const auto fixes = plan_post_route_hold(toy_nets(), ends, kCells, {});
+  ASSERT_EQ(fixes.size(), 1u);
+  EXPECT_FALSE(fixes[0].shared);
+  EXPECT_EQ(fixes[0].sinks, (std::vector<std::string>{"a:D", "b:D", "c:D"}));
+  EXPECT_DOUBLE_EQ(fixes[0].room_ps, 70);  // the worst moved sink (80) less the margin
+}
+
+TEST(PostRouteHold, ASingleEndpointPerStartIsNotShared) {
+  // min_share 2: d:D alone behind q gets its chain at the endpoint, not on q's net (here the same net, not shared).
+  const std::vector<Hold_end> ends{
+      {"d:D", 1, -2, 60, {1}},
+  };
+  const auto fixes = plan_post_route_hold(toy_nets(), ends, kCells, {});
+  ASSERT_EQ(fixes.size(), 1u);
+  EXPECT_FALSE(fixes[0].shared);
+}
+
+TEST(PostRouteHold, CellCapSkipsAChainThatDoesNotFit) {
+  const std::vector<Hold_end> ends{
+      {"d:D", 1,  -2, 60, {}},
+      {"a:D", 0, -40, 99, {}},
+  };
+  Hold_plan_options opt;
+  opt.max_cells    = 3;
+  const auto fixes = plan_post_route_hold(toy_nets(), ends, kCells, opt);
+  // a:D needs 50 ps: the cheapest chain is five small cells (5 um2 against 6 for two slow ones), over the cap of 3, so
+  // it waits for the next round; d:D (12 ps, two cells) fits.
+  size_t     cells = 0;
+  for (const auto& f : fixes) {
+    cells += f.chain.size();
+  }
+  EXPECT_LE(cells, 3u);
+  ASSERT_EQ(fixes.size(), 1u);
+  EXPECT_EQ(fixes.front().sinks, (std::vector<std::string>{"d:D"}));
+}
+TEST(PostRouteHold, DeficitBeyondTheLongestChainIsUnfixable) {
+  // Sky130 buf_1 (80.52 ps) x 16: 1,288 ps; NVDLA a at -2,514 ps is beyond it, ASAP7 sha3 (14.83 ps x 16) at -170 ps is not.
+  EXPECT_TRUE(hold_deficit_unfixable(-2514.4, 10, 16, 80.52));
+  EXPECT_FALSE(hold_deficit_unfixable(-170.7, 10, 16, 14.83));
+  EXPECT_TRUE(hold_deficit_unfixable(-708.2, 10, 16, 14.83));
+  EXPECT_FALSE(hold_deficit_unfixable(-5000, 10, 16, 0));  // no estimate: never skipped
+}
+
+TEST(PostRouteHold, RoundStallsOnlyWhenBothGainsAreSmall) {
+  EXPECT_FALSE(hold_round_stalled(-688.45, -688.45, 1473, 1473, 0, 0));     // off
+  EXPECT_TRUE(hold_round_stalled(-688.45, -688.45, 1473, 1473, 5, 0.05));   // ASAP7 liteeth round 2
+  EXPECT_FALSE(hold_round_stalled(-71.19, -69.54, 489, 77, 5, 0.05));       // ASAP7 NVDLA a round 2: endpoints cut
+  EXPECT_FALSE(hold_round_stalled(-163.25, -122.36, 1602, 1600, 5, 0.05));  // ASAP7 sha3 round 1: WNS gain
+}
+}  // namespace
+}  // namespace livehd::placement

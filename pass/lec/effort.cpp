@@ -106,9 +106,16 @@ void Input_sampler::add_state_diff(const std::string& key, int cycle, const cvc5
 }
 
 namespace {
+// STATS: wall microseconds (reported, never deciding).
 using Clock = std::chrono::steady_clock;
 uint64_t micros(Clock::time_point start) {
   return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count());
+}
+// DECISIONS: counted work since `start` (livehd::work_clock), in work
+// microseconds (1/1000 of a tick), so the existing thresholds keep their scale.
+using Work = livehd::work_clock;
+uint64_t work_us(Work::time_point start) {
+  return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(Work::now() - start).count());
 }
 }  // namespace
 
@@ -175,7 +182,7 @@ Input_sampler::Outcome Input_sampler::run_solver(Solver& solver, const cvc5::Ter
   uint64_t streak = 0;
   for (uint64_t q = 0; report.vectors < target; ++q) {
     if (expired && expired()) {
-      out.reason = "hit formal.timeout";
+      out.reason = "work_budget exhausted";
       break;
     }
     const int  pin_pct      = kSchedule[q % std::size(kSchedule)];
@@ -220,7 +227,7 @@ Input_sampler::Outcome Input_sampler::run_solver(Solver& solver, const cvc5::Ter
       solver.pop();
       if (expired && expired()) {
         report.solve_us += micros(start);
-        out.reason       = "hit formal.timeout";
+        out.reason       = "work_budget exhausted";
         break;
       }
       prefix.push_back(bad);
@@ -292,7 +299,7 @@ std::vector<cvc5::Term> base_assertions(Fresh_solver& solver) { return solver.as
 template <class Solver>
 Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad, Effort effort, const Check& check,
                                           const std::function<bool()>& expired) {
-  const auto              build_start = Clock::now();
+  const auto              build_work  = Work::now();
   Term_sim                sim(tm_);
   const auto              base = base_assertions(solver);
   std::vector<cvc5::Term> roots{bad};
@@ -317,7 +324,23 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     out.note = "solver-only sampling: " + why;
     return out;
   }
-  const uint64_t build_us   = micros(build_start);
+  // Simulation and cone reduction are WORK the deterministic budget counts
+  // (livehd::work_clock, 250 units per ~ms of cvc5): one unit per 32 term
+  // nodes evaluated (~10 ns each), one per 4 terms a reduction rebuilds
+  // (~1 us each), so the sampling loop and its search-share heuristic stop at
+  // the same step on any machine and load.
+  livehd::work_clock::charge(1 + static_cast<int64_t>(sim.nodes()) / 4);  // the build
+  // The build's counted work (work ticks), for the note: deterministic, unlike its wall time.
+  const uint64_t build_ticks = work_us(build_work) / 1000;
+  const auto sim_eval = [&](bool record = false) {
+    livehd::work_clock::charge(1 + static_cast<int64_t>(sim.nodes()) / 32);
+    return sim.eval(record);
+  };
+  const auto sim_reduce = [&](const std::vector<bool>& symbolic, const std::vector<size_t>& ids) {
+    auto red = sim.reduce(symbolic, ids);
+    livehd::work_clock::charge(1 + static_cast<int64_t>(red.terms) / 4);
+    return red;
+  };
   const size_t   state_root = 1;                        // roots [1, 1+S): paired-register diffs
   const size_t   out_root   = 1 + state_diffs_.size();  // roots [1+S, 1+S+O): per-cycle output diffs
   const bool     windowed   = !out_diffs_.empty();
@@ -414,13 +437,14 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
       }
     }
   };
+  // Work ticks left of the shared allowance (livehd::work_clock).
   auto left_ms = [&]() -> long long {
-    if (deadline_ == Clock::time_point{}) {
+    if (deadline_ == Work::time_point{}) {
       return LLONG_MAX;
     }
-    return std::chrono::duration_cast<std::chrono::milliseconds>(deadline_ - Clock::now()).count();
+    return (deadline_ - Work::now()).count();
   };
-  auto timed_out = [&]() { return (expired && expired()) || left_ms() <= 0; };
+  auto budget_spent = [&]() { return (expired && expired()) || left_ms() <= 0; };
   // One search on a private solver over the reduced formula only.
   auto solve     = [&](const Term_sim::Reduced&       red,
                    const cvc5::Term&              goal,
@@ -432,8 +456,9 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     Solver_query_ctx ctx;
     ctx.has_mem    = red.has_arrays;
     ctx.witness    = true;
-    ctx.timeout_ms = std::max<long long>(1, std::min(cap_ms, left_ms()));
+    ctx.work_ticks = std::max<long long>(1, std::min(cap_ms, left_ms()));
     configure_solver(*s, solver_profile("internal"), ctx);
+    Solver_work_meter meter(*s);
     for (const auto& a : red.assertions) {
       s->assertFormula(a);
     }
@@ -542,7 +567,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
         sim.set_leaf_value(i, s.getValue(leaves[i].term));
       }
     }
-    sim.eval(true);
+    sim_eval(true);
     if (sim.root(0) || !sim.has_arrays()) {
       return sim.pins();
     }
@@ -586,7 +611,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     if (trace_steps) {
       std::fprintf(stderr, "[LEC_SAMPLE] lead at cycle %d on %s (+%zu)\n", first, keys.front().c_str(), keys.size() - 1);
     }
-    if (timed_out()) {
+    if (budget_spent()) {
       return 2;
     }
     std::vector<bool> symbolic(leaves.size(), false);
@@ -603,9 +628,9 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     } else {
       ids.push_back(0);
     }
-    sim.eval(true);
+    sim_eval(true);
     if (!ids.empty()) {
-      const auto              red = sim.reduce(symbolic, ids);
+      const auto              red = sim_reduce(symbolic, ids);
       std::vector<cvc5::Term> goals;
       for (const auto& t : red.roots) {
         if (!(t.isBooleanValue() && !t.getBooleanValue())) {
@@ -663,16 +688,16 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
   uint64_t           search_us      = 0;
   uint64_t           prefix_queries = 0;
   bool               prefix_tried   = false;
-  const auto         run_start      = build_start;
+  const auto         run_start      = build_work;
   for (uint64_t q = 0; report.vectors < target; ++q) {
-    if (timed_out()) {
-      out.reason = "hit formal.timeout";
+    if (budget_spent()) {
+      out.reason = "work_budget exhausted";
       break;
     }
     // 1) Simulate one fully pinned trace.
     randomize();
     ++sims;
-    if (!sim.eval()) {
+    if (!sim_eval()) {
       ++rejected;
       if (++reject_streak >= kRejectStreak) {
         out.reason = "no sampled input vector satisfies the design's assumptions";
@@ -682,7 +707,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     }
     reject_streak = 0;
     if (sim.root(0)) {
-      sim.eval(true);  // record the free-memory reads the witness pins need
+      sim_eval(true);  // record the free-memory reads the witness pins need
       if (replay(sim.pins())) {
         break;
       }
@@ -696,7 +721,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
         break;
       }
       if (rc == 2) {
-        out.reason = "hit formal.timeout";
+        out.reason = "work_budget exhausted";
         break;
       }
       continue;  // a trace with an unconfirmed lead is not counted
@@ -711,10 +736,10 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     // remains sampling: an UNSAT prefix is not a whole-design proof.
     if (!prefix_tried && windowed && report.vectors < target) {
       prefix_tried            = true;
-      const auto prefix_start = Clock::now();
+      const auto prefix_start = Work::now();
       const int  last_prefix  = std::min(last_cycle, first_checked + std::max(1, horizon_));
       for (int cycle = first_checked; cycle <= last_prefix; ++cycle) {
-        if (timed_out() || micros(prefix_start) >= kSearchFloorUs) {
+        if (budget_spent() || work_us(prefix_start) >= kSearchFloorUs) {
           break;
         }
         std::vector<bool> symbolic(leaves.size(), false);
@@ -730,8 +755,8 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
         if (ids.empty()) {
           continue;
         }
-        sim.eval(true);
-        const auto red = sim.reduce(symbolic, ids);
+        sim_eval(true);
+        const auto red = sim_reduce(symbolic, ids);
         if (trace_steps) {
           std::fprintf(stderr, "[LEC_SAMPLE] output prefix through %d: %zu term(s), %zu output(s)\n", cycle, red.terms, ids.size());
         }
@@ -760,7 +785,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
           ++report.unknown;
         }
       }
-      search_us += micros(prefix_start);
+      search_us += work_us(prefix_start);
       if (out.mismatch) {
         break;
       }
@@ -768,17 +793,17 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
 
     // 2) Every other step, a search around the same trace.
     if (!searching || q % 2 == 0 || report.vectors >= target
-        || search_us > std::max(kSearchFloorUs, micros(run_start) - search_us)) {
+        || search_us > std::max(kSearchFloorUs, work_us(run_start) - search_us)) {
       continue;
     }
-    const auto search_start = Clock::now();
+    const auto search_start = Work::now();
     struct Search_clock {
-      uint64_t&         acc;
-      Clock::time_point t0;
-      ~Search_clock() { acc += micros(t0); }
+      uint64_t&        acc;
+      Work::time_point t0;
+      ~Search_clock() { acc += work_us(t0); }
     } search_clock{search_us, search_start};
-    if (timed_out()) {
-      out.reason = "hit formal.timeout";
+    if (budget_spent()) {
+      out.reason = "work_budget exhausted";
       break;
     }
     ++searches;
@@ -814,8 +839,8 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     }
     const auto ids    = search_roots(lo, hi);
     const auto red_t0 = Clock::now();
-    sim.eval(true);  // the concrete memory reads reduce() pins
-    const auto red = sim.reduce(symbolic, ids);
+    sim_eval(true);  // the concrete memory reads reduce() pins
+    const auto red = sim_reduce(symbolic, ids);
     if (trace_steps) {
       std::fprintf(stderr,
                    "[LEC_SAMPLE] search %llu: cycles [%d,%d], %llu free symbol(s), %zu root(s), reduce %llums\n",
@@ -895,7 +920,7 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
         break;
       }
       if (rc == 2) {
-        out.reason = "hit formal.timeout";
+        out.reason = "work_budget exhausted";
         break;
       }
       continue;
@@ -910,13 +935,13 @@ Input_sampler::Outcome Input_sampler::run(Solver& solver, const cvc5::Term& bad,
     out.reason = "too few input vectors checked";
   }
   out.note = std::format(
-      "{} trace(s) simulated over {} term node(s) ({} free symbol(s), {} decoded input field(s), built in {}ms){}, {} "
+      "{} trace(s) simulated over {} term node(s) ({} free symbol(s), {} decoded input field(s), built in {} work tick(s)){}, {} "
       "{}search(es){}{}{}",
       sims,
       sim.nodes(),
       leaves.size(),
       fields.size(),
-      build_us / 1000,
+      build_ticks,
       rejected ? std::format(", {} trace(s) the assumptions rejected", rejected) : std::string{},
       searches,
       windowed ? std::format("{}-cycle-horizon ", horizon) : std::string{},

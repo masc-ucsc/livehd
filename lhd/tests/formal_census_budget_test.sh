@@ -9,10 +9,12 @@
 # walk of every root's virtually-flat hierarchy. That walk scales with the
 # number of OCCURRENCES, not definitions -- on minion it was ~9 s of a ~12 s
 # pass.formal -- and it ran even when no assume existed anywhere. It ate the
-# pass's wall-clock budget (compile.formal.timeout, default 10 s), the budget
-# then ran out part-way through the per-module obligations, and which checks
-# stayed `runtime_check` changed from one cold compile to the next
-# (lhdsuite minion_compile_incremental).
+# pass's then wall-clock budget (compile.formal.work_budget, default 10 s, retired
+# 2026-12-02 for compile.formal.question_budget, a count), the budget then ran
+# out part-way through the per-module obligations, and which checks stayed
+# `runtime_check` changed from one cold compile to the next
+# (lhdsuite minion_compile_incremental). The census asks no solver question, so
+# a tiny question budget must still cover the one leaf obligation.
 #
 #   1. A deep hierarchy (2^13 leaf occurrences, 14 small definitions) with no
 #      assume: pass.formal is fast, a 1 s budget is NOT exhausted, and the
@@ -57,17 +59,17 @@ for k in range(1, depth + 1):
 open(sys.argv[1], "w").write("\n".join(out) + "\n")
 PY
 if $LHD compile "$W/deep.prp" --top l13 --emit-dir "verilog:$W/DEEPV" --emit "diagnostics:$W/d1.jsonl" \
-     --set compile.formal.timeout=1 --workdir "$W/w1" -q --result-json "$W/r1.json" >"$W/l1.log" 2>&1; then
+     --set compile.formal.question_budget=8 --workdir "$W/w1" -q --result-json "$W/r1.json" >"$W/l1.log" 2>&1; then
   if grep -q '"code":"budget-exhausted"' "$W/d1.jsonl" 2>/dev/null; then
-    fail "a 1 s formal budget ran out on a design with no assume (the occurrence census is spending it)"
+    fail "an 8-question formal budget ran out on a design with no assume (the occurrence census is spending it)"
   else
-    echo "ok: no assume anywhere -> the 1 s formal budget is not exhausted"
+    echo "ok: no assume anywhere -> the 8-question formal budget is not exhausted"
   fi
   a=$(runtime_checks "$W/DEEPV")
   if [ "$a" -eq 0 ]; then
     echo "ok: the leaf tautology is proven and its runtime check elided"
   else
-    fail "the leaf tautology assert kept $a runtime check(s) under a 1 s budget"
+    fail "the leaf tautology assert kept $a runtime check(s) under an 8-question budget"
   fi
   ms=$(python3 -c "import json,sys; print(int(sum(p['ms'] for p in json.load(open(sys.argv[1]))['phases'] if p['name']=='pass.formal')))" "$W/r1.json")
   if [ "$ms" -lt 1000 ]; then

@@ -72,7 +72,7 @@ cp "$W/a/leaf.prp" "$W/other_leaf.prp"
 lec_rid() {  # IMPL REF JSON
   "$LHD" lec --set formal.effort=proof --impl "$1" --ref "$2" --top leaf.inc --impl-top "$(basename "$1" .prp).inc" \
     --ref-top "$(basename "$2" .prp).inc" -q --result-json "$3" --workdir "$W/wl" \
-    --set formal.timeout=60 >/dev/null 2>&1
+    --set formal.work_budget=60 >/dev/null 2>&1
   sed 's/.*"run_id":"\([^"]*\)".*/\1/' "$3"
 }
 fwd=$(lec_rid "$W/a/leaf.prp" "$W/other_leaf.prp" "$W/l1.json")

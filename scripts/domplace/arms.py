@@ -242,7 +242,7 @@ def run_leg(args, out, name, arm, command, cells):
                          'reused_final_state': bool(warm.get('qor', {}).get('place', {}).get('reused_final_state'))}
     if args.lec:
         lec = [args.lhd, 'lec', '--impl', f'lg:{leg_dir}/W/synth/net', '--ref', f'verilog:{args.rtl}', '--lib', f'lg:{cells}',
-               '--top', args.top, '--set', 'formal.effort=proof', '--set', f'formal.timeout={args.lec_timeout}',
+               '--top', args.top, '--set', 'formal.effort=proof', '--set', f'formal.work_budget={args.lec_timeout}',
                '--workdir', str(leg_dir / 'lec'), '--result-json', str(leg_dir / 'lec.json')]
         if arm == 3:
             lec += ['--lib', f'lg:{leg_dir}/W/synth/qor.json.domino/models']

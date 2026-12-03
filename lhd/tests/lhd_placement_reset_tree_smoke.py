@@ -116,10 +116,10 @@ subprocess.run(['lhd/lhd', 'pass', 'liberty', 'gensim', str(root / 'arst.lib'), 
                 '--workdir', str(root / 'gensim'), '-q'], check=True, capture_output=True, timeout=30)
 proof = root / 'proof.json'
 subprocess.run(['lhd/lhd', 'lec', '--impl', f'lg:{root}/tree/synth/net', '--ref', f'verilog:{source}', '--lib', f'lg:{root}/models',
-                '--top', 'dut', '--set', 'formal.effort=proof', '--set', 'formal.timeout=10', '--workdir', str(root / 'lec'),
+                '--top', 'dut', '--set', 'formal.effort=proof', '--set', 'formal.work_budget=10', '--workdir', str(root / 'lec'),
                 '--result-json', str(proof), '-q'], check=True, capture_output=True, timeout=60)
 verdict = json.loads(proof.read_text())['lec']['verdict']
-assert verdict in ('proven-full', 'timeout-time', 'timeout-memory'), verdict
+assert verdict in ('proven-full', 'timeout-budget', 'timeout-memory'), verdict
 
 # A deeper tree.
 deep = run('deep', ['--set', 'synth.max_fanout=2'])

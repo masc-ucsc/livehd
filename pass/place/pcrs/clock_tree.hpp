@@ -115,6 +115,10 @@ struct Clock_limits {
   // A source (port or driving cell) farther than this from its single root (Manhattan, um) drives a new root buffer
   // beside it instead, and repeaters carry the trunk from there to the old root. 0: off (the source drives the wire).
   double   source_root_um         = 0;
+  // Most children of a stage above the leaves (0: fanout, the leaf limit). A trunk stage of 23 leaves spread over the die
+  // is one long net (ASAP7 liteeth: 617 um, 255 to 372 ps slew at the leaf inputs).
+  size_t               trunk_fanout           = 0;
+  [[nodiscard]] size_t stage_fanout(bool leaf) const { return leaf || trunk_fanout == 0 ? fanout : std::min(fanout, trunk_fanout); }
 };
 
 struct Clock_branch {

@@ -524,40 +524,40 @@ TEST(ProofPrep, OneSidedInlineIsLinearInTheSplicedSize) {
 }
 
 // formal.timeout covers proof preparation: a deadline already passed splices
-// nothing and says so, and the caller reports TIMEOUT-time.
+// nothing and says so, and the caller reports TIMEOUT-budget.
 TEST(ProofPrep, OneSidedInlineHonoursTheDeadline) {
   auto               d = build(4, 4);
   hhds::GraphLibrary other_lib;
   const auto         other     = other_side(other_lib);
-  bool               timed_out = false;
+  bool               budget_spent = false;
   const size_t       got       = se::inline_instances_missing_from_other_side({},
                                                                   d.graphs,
                                                                   other,
                                                                   d.top.get(),
                                                                   nullptr,
-                                                                  std::chrono::steady_clock::now() - std::chrono::seconds(1),
-                                                                  &timed_out);
-  EXPECT_TRUE(timed_out);
+                                                                  livehd::work_clock::now() - std::chrono::seconds(1),
+                                                                  &budget_spent);
+  EXPECT_TRUE(budget_spent);
   EXPECT_EQ(got, 0U);
   EXPECT_GT(count_op(*d.top, Ntype_op::Sub), 0);
 
-  timed_out = true;  // reset by the call
+  budget_spent = true;  // reset by the call
   EXPECT_EQ(se::inline_instances_missing_from_other_side({},
                                                          d.graphs,
                                                          other,
                                                          d.top.get(),
                                                          nullptr,
-                                                         std::chrono::steady_clock::now() + std::chrono::hours(1),
-                                                         &timed_out),
+                                                         livehd::work_clock::now() + std::chrono::hours(1),
+                                                         &budget_spent),
             static_cast<size_t>(3 * 4 + 2 + 6));
-  EXPECT_FALSE(timed_out);
+  EXPECT_FALSE(budget_spent);
 }
 
 // ...and so does the rest of proof preparation: a deadline already passed
-// stops prepare_time_base before its first step (TIMEOUT-time, no query, the
+// stops prepare_time_base before its first step (TIMEOUT-budget, no query, the
 // sides untouched), and one in the future changes nothing about what it does.
 TEST(ProofPrep, TimeBasePreparationHonoursTheDeadline) {
-  auto prepare = [](std::chrono::steady_clock::time_point deadline) {
+  auto prepare = [](livehd::work_clock::time_point deadline) {
     auto                      ref  = build(2, 3);
     auto                      impl = build(2, 3);
     std::vector<hhds::Graph*> ref_defs, impl_defs;
@@ -569,16 +569,16 @@ TEST(ProofPrep, TimeBasePreparationHonoursTheDeadline) {
     const auto tb     = se::prepare_time_base({}, ref.top.get(), ref_defs, impl.top.get(), impl_defs, true, {}, deadline);
     return std::tuple{tb, before, dump(*ref.top) + dump(*impl.top)};
   };
-  const auto [late, late_before, late_after] = prepare(std::chrono::steady_clock::now() - std::chrono::seconds(1));
-  EXPECT_TRUE(late.timed_out);
-  EXPECT_FALSE(late.timeout_stage.empty());
+  const auto [late, late_before, late_after] = prepare(livehd::work_clock::now() - std::chrono::seconds(1));
+  EXPECT_TRUE(late.budget_spent);
+  EXPECT_FALSE(late.budget_stage.empty());
   EXPECT_FALSE(late.applied);
   EXPECT_EQ(late_before, late_after) << "stopped before the first step: nothing rewritten";
 
   const auto [none, none_before, none_after]       = prepare({});
-  const auto [on_time, on_time_before, on_time_after] = prepare(std::chrono::steady_clock::now() + std::chrono::hours(1));
-  EXPECT_FALSE(none.timed_out);
-  EXPECT_FALSE(on_time.timed_out);
+  const auto [on_time, on_time_before, on_time_after] = prepare(livehd::work_clock::now() + std::chrono::hours(1));
+  EXPECT_FALSE(none.budget_spent);
+  EXPECT_FALSE(on_time.budget_spent);
   EXPECT_EQ(on_time.applied, none.applied);
   EXPECT_EQ(on_time.declined, none.declined);
   EXPECT_EQ(on_time.error, none.error);

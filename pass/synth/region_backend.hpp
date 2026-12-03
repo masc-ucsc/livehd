@@ -82,7 +82,6 @@ struct Driver_options {
   bool                        ware_trials  = false;
   std::string                 tune_profile = "auto", tune_validate = "structural";
   uint32_t                    tune_attempts  = 24;
-  uint64_t                    tune_time_ms   = 60000;
   uint32_t                    tune_patience  = 3;     // consecutive rejects before a region stops (0 = never)
   double                      tune_min_share = 0.02;  // skip regions under this share of the mapped area
   std::shared_ptr<Tune_store> tune_store;
@@ -203,10 +202,10 @@ struct Region_ctx {
   // Exact memory admission after `done` of `total` translation steps; false
   // recorded the refusal. Set for every region the driver maps.
   std::function<bool(uint64_t rss_before, size_t done, size_t total)> fits;
-  // Time and memory admission around a long backend step; false recorded the
-  // refusal.
+  // Memory admission around a long backend step; false recorded the refusal.
+  // (No time admission: a wall-clock refusal made results load-dependent.)
   std::function<bool(std::string_view stage)>                         admission;
-  std::function<void(std::string)>                                    refuse_time, refuse_memory;
+  std::function<void(std::string)>                                    refuse_memory;
   // A backend may release the shared graph lock while it touches only its own
   // objects; it must resume before anything that reads the region's graphs.
   std::function<void()>                                               pause_graph, resume_graph;

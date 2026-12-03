@@ -43,6 +43,6 @@ assert len(nodes) < 32, f"constant table still builds hardware: {len(nodes)} nod
 assert not any(row["kind"] == "shl" for row in nodes), nodes
 PYCOUNT
 "$LHD" lec --set formal.effort=proof --impl lg:"$W/lg" --ref verilog:"$W/gold.v" --top table_columns \
-  --set formal.timeout=60 --workdir "$W/default" \
+  --set formal.work_budget=60 --workdir "$W/default" \
   --result-json "$W/default.json" -q
 grep -qE '"verdict":"proven-(full|bounded)"' "$W/default.json"

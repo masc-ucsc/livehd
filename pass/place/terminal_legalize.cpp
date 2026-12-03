@@ -20,6 +20,7 @@
 #include "row_occupancy.hpp"
 #include "sat_solver.hpp"
 #include "satlegalize.hpp"
+#include "work_budget.hpp"
 
 namespace livehd::placement {
 namespace {
@@ -1142,7 +1143,7 @@ struct Model {
     // Bin capacities and routing witnesses couple more than two cells. Add
     // exact model conflicts lazily; a model is never committed before all of
     // them pass. A resource limit means UNKNOWN, not geometric infeasibility.
-    const auto             solve = [&](double max_distance, int cost_bound = 0, unsigned milliseconds = 0) {
+    const auto             solve = [&](double max_distance, int cost_bound = 0, const Work_budget* shared_rounds = nullptr) {
       std::vector<int> assumptions;
       if (cost_bound) {
         assumptions.push_back(cost_bound);
@@ -1157,13 +1158,13 @@ struct Model {
           }
         }
       }
-      const auto deadline
-          = std::chrono::steady_clock::now() + std::chrono::milliseconds(milliseconds ? milliseconds : options.sat_milliseconds);
-      while (std::chrono::steady_clock::now() < deadline) {
-        const auto remaining
-            = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
+      // Each lazy-cut round is one solver call of at most sat_conflicts conflicts; this solve's own sat_rounds, or the
+      // admission fallback's shared allowance, bounds the rounds (never wall time).
+      const Work_budget own_rounds("terminal legalization joint SAT rounds", options.sat_rounds);
+      const auto&       rounds = shared_rounds ? *shared_rounds : own_rounds;
+      while (!rounds.spend()) {
         ++report.sat_trials;
-        const auto status = solver.solve(assumptions, options.sat_conflicts, std::max<int64_t>(1, remaining));
+        const auto status = solver.solve_counted(assumptions, options.sat_conflicts, "terminal legalization joint SAT");
         if (status != Sat_status::satisfiable) {
           report.sat_unsat   += status == Sat_status::unsatisfiable;
           report.sat_unknown += status == Sat_status::unknown;
@@ -1288,7 +1289,7 @@ struct Model {
         break;
       }
       if (status == Sat_status::unknown) {
-        // An initial timeout provides no placement to retain. Recover an
+        // An initial UNKNOWN (budget used up) provides no placement to retain. Recover an
         // anytime incumbent by admitting the remaining nets in priority order.
         // Every trial still re-solves ALL admitted cells; nothing is anchored
         // or installed until the final validated joint model is selected.
@@ -1297,25 +1298,23 @@ struct Model {
         std::fill(active.begin(), active.end(), false);
         std::fill(solution.begin(), solution.end(), -1);
         std::fill(solution_corridors.begin(), solution_corridors.end(), ph::Shape{});
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(options.sat_milliseconds);
+        const Work_budget admission("terminal legalization joint SAT admission rounds", options.sat_rounds);
         for (size_t e = 0; e < pairs.size(); ++e) {
           if (!pending[e]) {
             continue;
           }
-          const auto remaining
-              = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now()).count();
-          if (remaining <= 0) {
-            ++report.joint_timeout_deferred;
+          if (admission.exhausted()) {
+            ++report.joint_budget_deferred;
             ++report.joint_dropped;
             continue;
           }
           active[e]           = true;
-          const auto admitted = solve(std::numeric_limits<double>::infinity(), 0, unsigned(remaining));
+          const auto admitted = solve(std::numeric_limits<double>::infinity(), 0, &admission);
           if (admitted != Sat_status::satisfiable) {
             active[e] = false;
             ++report.joint_dropped;
             if (admitted == Sat_status::unknown) {
-              ++report.joint_timeout_deferred;
+              ++report.joint_budget_deferred;
             } else {
               // The preceding selection was feasible, so the newly admitted
               // (least critical) net is necessarily part of this conflict.
@@ -1555,7 +1554,7 @@ struct Model {
     const auto [joint, cost, i, j] = feasible.front();
     (void)cost;
     const int  assumptions[] = {va[i], vb[j]};
-    const auto status        = solver.solve(assumptions, options.sat_conflicts, options.sat_milliseconds);
+    const auto status        = solver.solve_counted(assumptions, options.sat_conflicts, "terminal legalization pair SAT");
     if (status != Sat_status::satisfiable) {
       report.sat_unknown += status == Sat_status::unknown;
       report.sat_unsat   += status == Sat_status::unsatisfiable;
@@ -1875,7 +1874,7 @@ Terminal_legalize_report terminal_legalize(const physical::Technology& tech, phy
       || !std::isfinite(options.remainder_wire_weight) || options.remainder_wire_weight < 0 || options.remainder_wire_weight > 100
       || options.padding_max_extra_rows > 1000000 || options.critical_padding_sites > 128 || options.critical_fanin_depth > 8
       || !options.candidates || options.candidates > 128 || options.pair_move_sites > 128 || options.pair_move_rows > 128
-      || !options.sat_conflicts || !options.sat_milliseconds || options.macro_halo_x_dbu < 0 || options.macro_halo_y_dbu < 0
+      || !options.sat_conflicts || !options.sat_rounds || options.macro_halo_x_dbu < 0 || options.macro_halo_y_dbu < 0
       || !std::isfinite(timing.time_unit_ps) || timing.time_unit_ps <= 0) {
     throw std::invalid_argument("invalid terminal legalization controls; target density must be below the hard bin cap");
   }
@@ -1978,7 +1977,7 @@ void write_terminal_legalize_report(const Terminal_legalize_report& r, const phy
   count("joint_obstruction_cuts", r.joint_obstruction_cuts);
   count("joint_static_obstructions", r.joint_static_obstructions);
   count("joint_admission_fallback", r.joint_admission_fallback);
-  count("joint_timeout_deferred", r.joint_timeout_deferred);
+  count("joint_budget_deferred", r.joint_budget_deferred);
   count("joint_corridor_cuts", r.joint_corridor_cuts);
   count("local_pairs", r.local_pairs);
   count("sat_trials", r.sat_trials);

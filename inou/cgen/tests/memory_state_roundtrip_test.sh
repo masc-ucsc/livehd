@@ -16,7 +16,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 # "REFUTED under collapse -> flat confirmation" carry no modifier and never
 # match; an empty result means no verdict was printed at all.
 lec_verdict() {
-  grep -aoE "^lec: '[^']*' (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(time|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |\$)" "$1" \
+  grep -aoE "^lec: '[^']*' (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(budget|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |\$)" "$1" \
     | tail -1 | awk '{print $3}'
 }
 
@@ -34,11 +34,11 @@ grep -q '__lhdmem_h62616e6b5f61_e' "$impl" || fail "bank_a lost cgen memory prov
 grep -q '__lhdmem_h62616e6b5f62_e' "$impl" || fail "bank_b lost cgen memory provenance"
 
 "$LHD" lec --impl verilog:"$impl" --ref lg:"$W/ref_lg" --top "$TOP" \
-  --set formal.effort=proof --set formal.timeout=0 --set lhd.jobs=1 --workdir "$W/w_lec" -q \
+  --set formal.effort=proof --set formal.work_budget=0 --set lhd.jobs=1 --workdir "$W/w_lec" -q \
   >"$W/lec.log" 2>&1 || { tail -40 "$W/lec.log"; fail "native endpoint LEC"; }
 [ "$(lec_verdict "$W/lec.log")" = PROVEN-full ] || { tail -40 "$W/lec.log"; fail "native endpoint did not prove"; }
 
-"$LHD" lec --set formal.effort=proof --set formal.timeout=30 --impl verilog:"$impl" --ref verilog:"$SRC" --top "$TOP" \
+"$LHD" lec --set formal.effort=proof --set formal.work_budget=30 --impl verilog:"$impl" --ref verilog:"$SRC" --top "$TOP" \
   --workdir "$W/w_verilog" -q >"$W/verilog.log" 2>&1 \
   || { tail -40 "$W/verilog.log"; fail "default LEC endpoint LEC or generated-wrapper parse"; }
 if grep -qiaE '"verdict"[[:space:]]*:[[:space:]]*"refuted|^lec: [^ ]+ REFUTED-|SETUP FAILED' "$W/verilog.log"; then
@@ -46,7 +46,7 @@ if grep -qiaE '"verdict"[[:space:]]*:[[:space:]]*"refuted|^lec: [^ ]+ REFUTED-|S
   fail "default LEC rejected the generated memory wrapper round trip"
 fi
 case "$(lec_verdict "$W/verilog.log")" in
-  PROVEN-full | TIMEOUT-time | TIMEOUT-memory) ;;
+  PROVEN-full | TIMEOUT-budget | TIMEOUT-memory) ;;
   *) tail -40 "$W/verilog.log"; fail "default LEC returned no recognized verdict" ;;
 esac
 
@@ -68,13 +68,13 @@ grep -q '__lhdmem_h617272_e_data' "$whole_impl" \
   || fail "inline whole-array state lost cgen memory provenance"
 
 "$LHD" lec --impl verilog:"$whole_impl" --ref lg:"$W/whole_ref_lg" --top "$WHOLE_TOP" \
-  --set formal.effort=proof --set formal.timeout=0 --set lhd.jobs=1 --workdir "$W/w_whole_lec" -q \
+  --set formal.effort=proof --set formal.work_budget=0 --set lhd.jobs=1 --workdir "$W/w_whole_lec" -q \
   >"$W/whole_lec.log" 2>&1 \
   || { tail -40 "$W/whole_lec.log"; fail "whole-array native endpoint LEC"; }
 [ "$(lec_verdict "$W/whole_lec.log")" = PROVEN-full ] \
   || { tail -40 "$W/whole_lec.log"; fail "whole-array native endpoint did not prove"; }
 
-"$LHD" lec --set formal.effort=proof --set formal.timeout=30 --impl verilog:"$whole_impl" --ref verilog:"$WHOLE_SV" --top "$WHOLE_TOP" \
+"$LHD" lec --set formal.effort=proof --set formal.work_budget=30 --impl verilog:"$whole_impl" --ref verilog:"$WHOLE_SV" --top "$WHOLE_TOP" \
   --workdir "$W/w_whole_verilog" -q >"$W/whole_verilog.log" 2>&1 \
   || { tail -40 "$W/whole_verilog.log"; fail "whole-array default LEC endpoint LEC or parse"; }
 if grep -qiaE '"verdict"[[:space:]]*:[[:space:]]*"refuted|^lec: [^ ]+ REFUTED-|SETUP FAILED' "$W/whole_verilog.log"; then
@@ -82,7 +82,7 @@ if grep -qiaE '"verdict"[[:space:]]*:[[:space:]]*"refuted|^lec: [^ ]+ REFUTED-|S
   fail "default LEC rejected the inline whole-array state round trip"
 fi
 case "$(lec_verdict "$W/whole_verilog.log")" in
-  PROVEN-full | TIMEOUT-time | TIMEOUT-memory) ;;
+  PROVEN-full | TIMEOUT-budget | TIMEOUT-memory) ;;
   *) tail -40 "$W/whole_verilog.log"; fail "whole-array default LEC returned no recognized verdict" ;;
 esac
 

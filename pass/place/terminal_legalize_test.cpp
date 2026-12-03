@@ -890,7 +890,7 @@ TEST(TerminalLegalize, InitialBudgetExhaustionRetainsAValidatedJointSubset) {
   f.options.pair_move_rows       = 7;
   f.options.candidates           = 8;
   f.options.sat_conflicts        = 1;
-  f.options.sat_milliseconds     = 1000;
+  f.options.sat_rounds           = kTerminalSatRounds;
   f.options.joint_minimize_total = true;
   for (int i = 0; i < 10; ++i) {
     const auto a = f.cell(5, 0), b = f.cell(65, 0);
@@ -1161,7 +1161,7 @@ void check_parallel_maze(unsigned lanes, unsigned width = 4) {
   f.options.pair_move_sites = f.options.pair_move_rows = 8;
   f.options.joint_minimize_total                       = false;  // This fixture proves track feasibility, not sum optimality.
   f.options.sat_conflicts                              = 1000000;
-  f.options.sat_milliseconds                           = 1000;
+  f.options.sat_rounds                                 = kTerminalSatRounds;
   auto& vertical                                       = f.tech.layers["M2"];
   vertical                                             = f.tech.layers.at("M1");
   vertical.direction                                   = "VERTICAL";

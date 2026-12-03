@@ -146,7 +146,7 @@ Equivalent formulations that map much better (prove each with LEC):
 * Run-wide `--set` values do not override source pins; when an experiment
   shows no change, check whether the module already pins the key.
 * Merging many modules into one region can defeat name-based LEC state
-  pairing; lec then falls back to a flat proof that may end in `TIMEOUT-time`
+  pairing; lec then falls back to a flat proof that may end in `TIMEOUT-budget`
   on a large design. Check per module or pair state explicitly.
 * An attribute that disappears in an optimization (operator merging, inlining)
   should warn; if a pin seems to have no effect, confirm with a run-wide

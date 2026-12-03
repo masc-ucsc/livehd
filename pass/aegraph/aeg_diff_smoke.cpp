@@ -450,7 +450,7 @@ std::string dump(const std::shared_ptr<hhds::Graph>& g) {
 std::string proof_text(const std::shared_ptr<hhds::Graph>& ref, const std::shared_ptr<hhds::Graph>& impl) {
   livehd::lec::Lec_options options;
   options.cones   = "false";
-  options.timeout = 5;
+  options.work_budget = 5;
   const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
   return result.verdict == livehd::lec::Verdict::Refuted ? "prove_equal: REFUTED" : "prove_equal: did not refute";
 }
@@ -498,7 +498,7 @@ TEST(AegDiff, RandomDagsClassicAndAegraphRefineTheOriginal) {
       proved = true;
       livehd::lec::Lec_options options;
       options.cones   = "false";
-      options.timeout = 10;
+      options.work_budget = 10;
       const auto result = livehd::lec::prove_equal(orig.get(), aegraph_dag.get(), options);
       EXPECT_NE(result.verdict, livehd::lec::Verdict::Refuted) << result.detail << '\n' << result.witness;
     }
@@ -520,7 +520,7 @@ TEST(AegDiff, RandomDagsClassicAndAegraphRefineTheOriginal) {
       (void)livehd::aegraph::optimize_body(cp, impl, livehd::aegraph::Options{.check = livehd::aegraph::Options::Check::full});
       livehd::lec::Lec_options options;
       options.cones   = "false";
-      options.timeout = 10;
+      options.work_budget = 10;
       const auto result = livehd::lec::prove_equal(orig.get(), impl.get(), options);
       EXPECT_NE(result.verdict, livehd::lec::Verdict::Refuted) << result.detail << '\n' << result.witness;
       proved = true;

@@ -297,7 +297,7 @@ ladder is promoted). Tiers:
 - `lec` — slang→LNAST→tolg→cgen Verilog, LEC-checked (`lhd lec`, default solver) against
   the source. The strongest tier. Slang tests leave the solver at its default;
   `lgyosys` is reserved for explicit cross-checks of the native LEC engine.
-  The ladder uses `formal.timeout=5` with a ten-second outer watchdog. An explicit internal
+  The ladder uses `formal.work_budget=5` with a ten-second outer watchdog. An explicit internal
   timeout reports `LEC check: inconclusive`; equivalence remains unproven.
   Refutations, unsupported encodings, setup errors and watchdog overruns fail.
 - `verilog` — compiles to Verilog; a known LEC gap is tracked in the ladder

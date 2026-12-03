@@ -55,7 +55,7 @@ public:
 double jaccard(const std::set<std::string>& a, const std::set<std::string>& b);
 
 enum class Gate { memory, rudy, timing, repair, finish, correction, reset };
-enum class Reason { stable, deadline, budget, precondition, age, overflow, epoch, complete };
+enum class Reason { stable, iteration_limit, budget, precondition, age, overflow, epoch, complete };
 const char* name(Gate gate);
 const char* name(Reason reason);
 const char* name(Metric metric);

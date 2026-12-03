@@ -612,7 +612,7 @@ TEST(LoopSplit, SplitLoopIsEquivalentToTheOriginal) {
 
   livehd::lec::Lec_options o;
   o.engine  = "ind";
-  o.timeout = 30;
+  o.work_budget = 43;  // 30 s of the retired wall-clock budget at ~0.7 s per work unit
   auto r    = livehd::lec::prove_equal(ref_host.get(), imp_host.get(), o, &sub_lib);
   EXPECT_EQ(r.verdict, livehd::lec::Verdict::Proven)
       << "splitting a loop into a parallel half and a recurrence half must preserve behavior; got " << r.detail;
@@ -910,7 +910,7 @@ TEST(LegalizeAcyclic, PackedSliceLoopBesideAStatefulInstanceIsSplit) {
 
   livehd::lec::Lec_options o;
   o.engine  = "ind";
-  o.timeout = 30;
+  o.work_budget = 43;  // 30 s of the retired wall-clock budget at ~0.7 s per work unit
   // Unrepaired, the encoder refuses the word-level cycle (never a verdict).
   {
     const auto before = livehd::lec::prove_equal(ref.get(), packed.get(), o);

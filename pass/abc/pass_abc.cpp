@@ -343,7 +343,6 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
   m.add_label_optional("tune_dir", "INTERNAL: workdir synthesis tune root", "");
   m.add_label_optional("tune_persist", "INTERNAL: lhd.incremental gate", "true");
   m.add_label_optional("tune_attempts", "INTERNAL: synth.tune.attempts", "24");
-  m.add_label_optional("tune_time_ms", "INTERNAL: synth.tune.time_ms", "60000");
   m.add_label_optional("tune_patience", "INTERNAL: synth.tune.patience", "3");
   m.add_label_optional("tune_min_share", "INTERNAL: synth.tune.min_share", "0.02");
   m.add_label_optional("barrel", "auto|log|reverse: barrel mux stage order; explicit selection disables trials", "auto");
@@ -1224,7 +1223,6 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   opts.tune_validate      = std::string(var.get("tune_validate", "structural"));
   opts.ware_trials        = opts.tune_profile == "on";
   opts.tune_attempts      = static_cast<uint32_t>(std::stoul(std::string(var.get("tune_attempts", "24"))));
-  opts.tune_time_ms       = std::stoull(std::string(var.get("tune_time_ms", "60000")));
   opts.tune_patience      = static_cast<uint32_t>(std::stoul(std::string(var.get("tune_patience", "3"))));
   opts.tune_min_share     = std::stod(std::string(var.get("tune_min_share", "0.02")));
   opts.tune_store         = std::make_shared<livehd::synth::Tune_store>(std::string(var.get("tune_dir", "")),
@@ -1585,7 +1583,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // (save() runs after this), so ABC need not start at all.
   const bool all_hit = incr && incr->misses() == 0 && incr->hits() > 0;
   livehd::debug::stage_memory("pass.abc", "occurrences-stitched");
-  if (mapper.admission_refusal() == nullptr && mapper.time_refusal() == nullptr && !all_hit) {
+  if (mapper.admission_refusal() == nullptr && !all_hit) {
     mapper.refine_boundaries(outlib, top);
   }
   livehd::debug::stage_memory("pass.abc", "boundaries-refined");
@@ -1598,7 +1596,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   }
   mapper.save_tuning();
   livehd::debug::stage_memory("pass.abc", "cache-saved");
-  if (opts.ware_trials && mapper.admission_refusal() == nullptr && mapper.time_refusal() == nullptr) {
+  if (opts.ware_trials && mapper.admission_refusal() == nullptr) {
     mapper.optimize_ware(outlib, top);
     // Apply the ordinary final boundary environment to the selected bodies,
     // exactly as a cold replay does. Trial scores alone are not the final QoR.
@@ -1608,7 +1606,7 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   bool       canonical_final = false;
   const auto canonical_qor   = out + "/tune_finalize_qor.json";
   if (opts.ware_trials && std::any_of(mapper.qor().begin(), mapper.qor().end(), [](const auto& q) { return q.ware_trials > 0; })
-      && !mapper.admission_refusal() && !mapper.time_refusal()) {
+      && !mapper.admission_refusal()) {
     // Trials size one body against an evolving stitched environment. Reset
     // that history before publication: the selected policy gets exactly the
     // same cold mapping and one boundary refinement as an ordinary replay.
@@ -1759,17 +1757,5 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
     doc.AddMember("tune_canonical_finalization", true, doc.GetAllocator());
     std::ofstream file(qor_path);
     file << livehd::synth_attr::json(doc) << '\n';
-  }
-  if (const auto* refusal = mapper.time_refusal()) {
-    // A clock limit, named with the formal tools' word for it (TIMEOUT-time);
-    // the exit behavior is unchanged (category unsupported).
-    livehd::diag::err("pass.abc", "color-time-oversize", "unsupported")
-        .msg("{}: {}", livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_time), *refusal)
-        .hint(std::format("re-color into more, smaller regions: `lhd pass color synth --top {} lg:... "
-                          "--set pass.color.synth.max_gate=<smaller>` (or `--set pass.color.synth.max_ge=<smaller>` "
-                          "when the coloring used mode=synth|pipe); full/cold may take longer, warm runs should reuse "
-                          "the extra colors",
-                          top))
-        .fatal();
   }
 }

@@ -142,9 +142,9 @@ bool verify_fluid_flop(hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std
     Lec_options o;
     o.engine          = "auto";
     o.effort          = Effort::Legacy;  // a proof, not a sample
-    o.timeout         = 10;
-    o.min_timeout     = 5;
-    o._deadline       = std::chrono::steady_clock::now() + std::chrono::seconds(o.timeout);
+    o.work_budget     = 10;
+    o.min_work        = 5;
+    o._work_end       = livehd::work_clock::now() + std::chrono::seconds(o.work_budget);
     o.valid_qualified = true;
     o.match           = structural_pairs(*impl, io, d, "u");
     // The payload of an empty fluid flop is don't-care: every q leaf is compared

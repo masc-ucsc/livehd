@@ -1275,7 +1275,7 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
       // This checks only the enumerated legal sites and non-overlap clauses.
       // Do not install its model: spill density, pin access, retained
       // alignments and the caller's timing guards still require validation.
-      const auto status           = solver.solve({}, options.conflicts, options.milliseconds);
+      const auto status           = solver.solve_counted({}, options.conflicts, "satlegalize window SAT");
       window_stats.packing_status = status == Sat_status::satisfiable     ? "sat"
                                     : status == Sat_status::unsatisfiable ? "unsat"
                                                                           : "unknown";
@@ -1330,7 +1330,7 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
       assumptions.push_back(activation);
       bool installed = false;
       for (unsigned attempt = 0; attempt < 3; ++attempt) {
-        const auto status = solver.solve(assumptions, options.conflicts, options.milliseconds);
+        const auto status = solver.solve_counted(assumptions, options.conflicts, "satlegalize window SAT");
         if (status == Sat_status::unknown) {
           ++report.unknown;
           ++window_stats.unknown;
@@ -1495,7 +1495,6 @@ bool satlegalize_aligned(const physical::Technology& tech, const physical::Floor
   if (!via_profile) {
     return false;
   }
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(5);
   // Reject impossible common-track candidates before copying the floorplan
   // and indexing its obstructions. Use the whole pin union's bounds, without
   // an enclosure inset: adjacent rectangles can jointly cover a via pad.
@@ -1601,7 +1600,7 @@ bool satlegalize_aligned(const physical::Technology& tech, const physical::Floor
   const auto                occupancy = ph::routing_occupancy(tech, probe, fp.dbu);
   const Signal_router       router(tech, probe, occupancy, *route_rules, signal_route_profile(*via_profile, tech));
   // Bound this optional geometric predicate independently of solver fanout.
-  const Signal_route_limits limits{1024, 256, deadline};
+  const Signal_route_limits limits{1024, 256, Work_budget("SAT route probe", kSignalProbeWork)};
   const auto                result = router.probe_route(net, {limits, {}, false, true});
   if (!result.routable || !result.corridor) {
     return false;

@@ -15,7 +15,7 @@ namespace livehd::lec {
 // list for EVERY node it visits (a std::find over `from`), O(nodes x
 // replacements): a confirmed trace substitutes every leaf and defined symbol
 // of the unrolled miter, and on the fpu (~300k nodes, ~20k symbols) that one
-// call ran past formal.timeout. Iterative, so a deep DAG cannot overflow the
+// call ran past formal.work_budget. Iterative, so a deep DAG cannot overflow the
 // stack. A node is rebuilt only when one of its children changed.
 cvc5::Term substitute_all(cvc5::TermManager& tm, const cvc5::Term& root, const std::vector<cvc5::Term>& from,
                           const std::vector<cvc5::Term>& to);

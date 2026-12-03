@@ -192,6 +192,22 @@ cc_library(
 )
 
 cc_library(
+    name = "flow_steps",
+    srcs = ["flow_steps.cpp"],
+    hdrs = ["flow_steps.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    deps = ["//core", "//core:file_utils", "@rapidjson"],
+)
+
+cc_test(
+    name = "flow_steps_test",
+    srcs = ["flow_steps_test.cpp"],
+    copts = COPTS,
+    deps = [":flow_steps", "@googletest//:gtest_main"],
+)
+
+cc_library(
     name = "export_file",
     srcs = ["export_file.cpp"],
     hdrs = ["export_file.hpp"],
@@ -257,6 +273,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":export_file",
+        ":flow_steps",
         ":lhd_tune",
         ":physical_cache",
         "//core",

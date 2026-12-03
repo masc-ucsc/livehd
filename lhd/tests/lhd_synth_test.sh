@@ -509,7 +509,7 @@ group_ram128() {
   fi
   wait "$p" || exit 1
   run lec --set formal.effort=proof --ref lg:"$W/ram128_source" --impl lg:"$W/ram128_mapped" \
-      --lib lg:"$W/ram128_models" --top ram128_repro --set formal.timeout=30 \
+      --lib lg:"$W/ram128_models" --top ram128_repro --set formal.work_budget=30 \
       --workdir "$W/ram128_lec"
   [ "$(jget "$RJ" lec.verdict)" = proven-full ] || fail "128-bit memory synthesis lacks an unbounded equivalence proof: $(jget "$RJ" lec.verdict)"
   echo "PASS: default synthesis preserves one 128-bit memory with byte writes"

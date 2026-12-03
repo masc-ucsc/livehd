@@ -19,7 +19,11 @@ cc_library(
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
-    deps = ["@cvc5"],
+    deps = [
+        "//core",  # work_clock.hpp: deterministic work budgets (rlimit-per)
+        "//core:debug_env",
+        "@cvc5",
+    ],
 )
 
 # L0 encoder (LGraph -> cvc5 bit-vector terms) + L1 relational query
@@ -225,7 +229,7 @@ cc_test(
     ],
 )
 
-# fork_race wall deadline: a racer stuck past formal.timeout (cvc5 preprocessing
+# fork_race wall deadline: a racer stuck past formal.work_budget (cvc5 preprocessing
 # is not covered by tlimit-per) is SIGKILLed, reaped and reported with no
 # result; a normal race and the trusted-winner early cancel are unchanged.
 cc_test(
@@ -392,7 +396,7 @@ sh_test(
     srcs = ["tests/lec_budget_test.sh"],
     args = ["budget"],
     data = ["//lhd"],
-    tags = ["no-sandbox"],  # 2f-fcore §6 global budget scheduler: formal.timeout is a TOTAL, not per-def
+    tags = ["no-sandbox"],  # 2f-fcore §6 global budget scheduler: formal.work_budget is a TOTAL, not per-def
 )
 
 sh_test(
@@ -459,7 +463,7 @@ sh_test(
 )
 
 # lec.timeout regression: nonlinear-multiplier miters that freeze cvc5 forever
-# must come back promptly as TIMEOUT-time once a per-query solver time limit is set.
+# must come back promptly as TIMEOUT-budget once a per-query solver time limit is set.
 sh_test(
     name = "lec_timeout_test",
     srcs = ["tests/lec_timeout_test.sh"],

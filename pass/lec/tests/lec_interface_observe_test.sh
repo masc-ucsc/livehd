@@ -29,7 +29,7 @@
 # then one backward pass from every compared point for the rest. Cases 1-7
 # are rerun with the forward budget at 0 (LHD_LEC_IFACE_FORWARD_BUDGET), so
 # the backward pass must give the same answers. And it runs under the run's
-# wall deadline: one reached there is TIMEOUT-time, exit 0 (the cva6 netlist
+# wall deadline: one reached there is TIMEOUT-budget, exit 0 (the cva6 netlist
 # spent >80 min in this pre-check before any deadline was armed).
 
 set -u
@@ -183,11 +183,11 @@ export LHD_LEC_IFACE_FORWARD_BUDGET=0
 cases " [backward]" "it reaches a compared point there)"
 unset LHD_LEC_IFACE_FORWARD_BUDGET
 
-# --- the wall deadline bounds the pre-check: TIMEOUT-time, exit 0 ---------------
+# --- the wall deadline bounds the pre-check: TIMEOUT-budget, exit 0 ---------------
 export LHD_LEC_IFACE_DEADLINE_MS=0
 run read_out.v plain.v
-ck "deadline in the interface check: TIMEOUT-time, exit 0" \
-  '[ "$RC" -eq 0 ] && echo "$OUT" | grep -q "^lec: .m. TIMEOUT-time (.*hit formal.timeout=.* in the top-interface check"'
+ck "deadline in the interface check: TIMEOUT-budget, exit 0" \
+  '[ "$RC" -eq 0 ] && echo "$OUT" | grep -q "^lec: .m. TIMEOUT-budget (.*work_budget exhausted (formal.work_budget=.* in the top-interface check"'
 run plain.v plain.v
 ck "matching interfaces never walk (no deadline to hit): PROVEN-full" \
   '[ "$RC" -eq 0 ] && echo "$OUT" | grep -q "^lec: .m. PROVEN-full"'

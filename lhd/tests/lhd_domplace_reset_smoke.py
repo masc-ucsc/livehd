@@ -93,7 +93,7 @@ subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(root / 'seq.lib'), '--emit
                 str(root / 'gensim'), '-q'], check=True, capture_output=True, timeout=20)
 lec_json = root / 'lec.json'
 subprocess.run([lhd, 'lec', '--impl', f'lg:{work}/synth/net', '--ref', f'verilog:{source}', '--lib', f'lg:{root}/cells',
-                '--lib', f'lg:{bundle}/models', '--top', 'rst', '--set', 'formal.effort=proof', '--set', 'formal.timeout=10',
+                '--lib', f'lg:{bundle}/models', '--top', 'rst', '--set', 'formal.effort=proof', '--set', 'formal.work_budget=10',
                 '--workdir', str(root / 'lec'), '--result-json', str(lec_json)], capture_output=True, timeout=20)
 lec = json.loads(lec_json.read_text())['lec']
 assert lec['verdict'] == 'proven-full' and not lec['bounded'], lec
@@ -111,7 +111,7 @@ assert tree['qor']['place']['reset_tree']['nets'] == 1, tree['qor']['place']['re
 assert tree['qor']['place']['reset_tree']['added'] >= 2, tree['qor']['place']['reset_tree']
 subprocess.run([lhd, 'lec', '--impl', f'verilog:{root}/tout/rst.v', '--ref', f'verilog:{source}', '--lib', f'lg:{root}/cells',
                 '--lib', f'lg:{root}/T/synth/qor.json.domino/models', '--top', 'rst', '--set', 'formal.effort=proof',
-                '--set', 'formal.timeout=10', '--workdir', str(root / 'tlec'), '--result-json', str(lec_json)],
+                '--set', 'formal.work_budget=10', '--workdir', str(root / 'tlec'), '--result-json', str(lec_json)],
                capture_output=True, timeout=20)
 lec = json.loads(lec_json.read_text())['lec']
 assert lec['verdict'] == 'proven-full' and not lec['bounded'], lec

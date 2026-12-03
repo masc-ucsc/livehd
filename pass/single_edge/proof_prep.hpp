@@ -26,6 +26,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "hhds/graph.hpp"
+#include "work_clock.hpp"
 
 namespace livehd::single_edge {
 
@@ -71,13 +72,13 @@ int materialize_clock_cells_all(hhds::Graph* top, const std::vector<hhds::Graph*
 // clock into a flop enable where that is a pure P=1 retype. Returns {cells
 // inlined, defs folded}; a def that took a gate but could not fold is added to
 // `unfolded` so the caller keeps it out of the edge-normalization scan. A set
-// `deadline` is checked between defs; reaching it stops with `*timed_out` set
-// and the defs after it untouched -- the caller must report TIMEOUT-time and
+// `deadline` is checked between defs; reaching it stops with `*budget_spent` set
+// and the defs after it untouched -- the caller must report TIMEOUT-budget and
 // not query.
 std::pair<int, int> inline_clock_gates_and_fold(hhds::Graph* top, const std::vector<hhds::Graph*>& defs,
                                                 absl::flat_hash_set<hhds::Graph*>*             unfolded,
                                                 const std::function<bool(const hhds::Graph*)>& is_boxed = {},
-                                                std::chrono::steady_clock::time_point deadline = {}, bool* timed_out = nullptr);
+                                                livehd::work_clock::time_point deadline = {}, bool* budget_spent = nullptr);
 
 // One side dropped part of the other's hierarchy (a synthesis partition fuses a
 // flat view into region modules the RTL never had): inline, into each def the
@@ -89,14 +90,14 @@ std::pair<int, int> inline_clock_gates_and_fold(hhds::Graph* top, const std::vec
 // Linear in the total spliced size (one worklist per host, no re-scan). A set
 // `deadline` is checked between splices, inside a long splice (Host_inliner)
 // and before each host's packed-slice repair; reaching it stops with
-// `*timed_out` set and the side partially inlined -- the caller must report
-// TIMEOUT-time and not query. An instantiated clock gate stays an instance (the encoder models it as a clock cell)
+// `*budget_spent` set and the side partially inlined -- the caller must report
+// TIMEOUT-budget and not query. An instantiated clock gate stays an instance (the encoder models it as a clock cell)
 // unless `keep_clock_gates` is false, for a caller that compares names only (`pass semdiff`).
 size_t inline_instances_missing_from_other_side(const Cell_models&                               sub_lib,
                                                 const std::vector<std::shared_ptr<hhds::Graph>>& side_graphs,
                                                 const std::vector<std::shared_ptr<hhds::Graph>>& other_graphs, hhds::Graph* side_g,
-                                                absl::flat_hash_set<std::string>*     absorbed = nullptr,
-                                                std::chrono::steady_clock::time_point deadline = {}, bool* timed_out = nullptr,
+                                                absl::flat_hash_set<std::string>* absorbed = nullptr,
+                                                livehd::work_clock::time_point deadline = {}, bool* budget_spent = nullptr,
                                                 bool keep_clock_gates = true);
 
 // Outcome of prepare_time_base. Nothing here throws: each caller decides what a
@@ -114,10 +115,10 @@ struct Time_base {
   std::string              error;       // hard failure AFTER planning: the caller must not query
   std::string              error_hint;
   // The `deadline` passed before the preparation finished: both sides may be
-  // partially rewritten, so the caller reports TIMEOUT-time and must not query.
-  // `timeout_stage` names the step that was running (for the report).
-  bool                     timed_out    = false;
-  std::string              timeout_stage;
+  // partially rewritten, so the caller reports TIMEOUT-budget and must not query.
+  // `budget_stage` names the step that was running (for the report).
+  bool                     budget_spent = false;
+  std::string              budget_stage;
 };
 
 // Put `ref` and `impl` into one single-edge time base, symmetrically:
@@ -133,12 +134,12 @@ struct Time_base {
 // `quiet_decline` suppresses the refusal diagnostics of the probe: pass it when
 // a decline is recoverable (the encoder's read-only phase schedule takes over).
 // The caller scales a BMC bound by `slots` when `applied`.
-// A set `deadline` (the run's formal.timeout) is checked between the steps
+// A set `deadline` (the run's formal.work_budget) is checked between the steps
 // above, between the graphs each step walks and between the splices of a
-// flattening; reaching it returns with `timed_out` set (see Time_base).
+// flattening; reaching it returns with `budget_spent` set (see Time_base).
 Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::vector<hhds::Graph*>& ref_defs, hhds::Graph* impl,
                             std::vector<hhds::Graph*>& impl_defs, bool quiet_decline,
                             const std::function<bool(const hhds::Graph*)>& is_boxed = {},
-                            std::chrono::steady_clock::time_point          deadline = {});
+                            livehd::work_clock::time_point                 deadline = {});
 
 }  // namespace livehd::single_edge

@@ -460,14 +460,14 @@ Pin_escape_trial Pin_escape_guard::check(const std::vector<ph::Shape>& shapes, c
     return out;
   }
   if (expired && expired()) {
-    out.reason = "net deadline";
+    out.reason = "net work budget";
     return out;
   }
   std::set<size_t>         blocked;
   std::map<size_t, size_t> lost;
   for (const auto& shape : shapes) {
     if (expired && expired()) {
-      out.reason = "net deadline";
+      out.reason = "net work budget";
       return out;
     }
     if (uncertain_index_.size()) {
@@ -478,7 +478,7 @@ Pin_escape_trial Pin_escape_guard::check(const std::vector<ph::Shape>& shapes, c
       }
       for (auto id : uncertain_index_.query("unresolved", shape.rect, std::max(margin->second.first, margin->second.second), net)) {
         if (expired && expired()) {
-          out.reason = "net deadline";
+          out.reason = "net work budget";
           return out;
         }
         const auto  region = uncertain_index_.at(id);
@@ -502,7 +502,7 @@ Pin_escape_trial Pin_escape_guard::check(const std::vector<ph::Shape>& shapes, c
     const auto clearance = shape.layer == layers_.escape ? metal_clearance_ : cut_clearance_;
     for (const auto index : index_.query(shape.layer, shape.rect, clearance, net)) {
       if (expired && expired()) {
-        out.reason = "net deadline";
+        out.reason = "net work budget";
         return out;
       }
       const auto  id    = indexed_points_.at(index);

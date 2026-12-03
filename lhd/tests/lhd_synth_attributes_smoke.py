@@ -53,7 +53,7 @@ assert all(r["cache"] == "hit" for r in warm["qor"]["abc"]["regions"])
 run("pass", "liberty", "gensim", lib, "--emit-dir", "lg:" + str(work / "models"))
 proof, _ = run("lec", "--set", "formal.effort=proof", "--impl", "lg:" + str(work / "guided-net"), "--ref", guided,
                "--lib", "lg:" + str(work / "models"), "--top", "guided.guided",
-               "--workdir", work / "proof", "--set", "formal.timeout=10")
+               "--workdir", work / "proof", "--set", "formal.work_budget=10")
 assert proof["lec"]["verdict"] == "proven-full", proof
 
 for attrs, code in [("synth.foo=1", "synth-value"),
@@ -123,7 +123,7 @@ cyclic, _ = synth("cycle", cycle)
 assert {r["module"].split("__g_")[-1] for r in cyclic["qor"]["abc"]["regions"]} == {"a", "b"}
 proof, _ = run("lec", "--set", "formal.effort=proof", "--impl", "lg:" + str(work / "cycle-net"), "--ref", cycle,
                "--lib", "lg:" + str(work / "models"), "--top", "cycle.cycle",
-               "--workdir", work / "cycle-proof", "--set", "formal.timeout=10")
+               "--workdir", work / "cycle-proof", "--set", "formal.work_budget=10")
 assert proof["lec"]["verdict"] == "proven-full", proof
 
 # A module-level color covers compact-loop bodies. Call-site specialization must
@@ -148,7 +148,7 @@ looped.write_text('''pub comb looped::[timecheck=false,synth.color="all"](reques
 synth("looped", looped)
 proof, _ = run("lec", "--set", "formal.effort=proof", "--impl", "lg:" + str(work / "looped-net"), "--ref", looped,
                "--lib", "lg:" + str(work / "models"), "--top", "looped.looped",
-               "--workdir", work / "looped-proof", "--set", "formal.timeout=10")
+               "--workdir", work / "looped-proof", "--set", "formal.work_budget=10")
 assert proof["lec"]["verdict"] == "proven-full", proof
 
 # A runtime shift keeps its amount-shaping wiring (`select << 5`, a constant add)
@@ -183,7 +183,7 @@ assert len(set(gates.values())) == 1, gates
 synth("cmul", cmul)
 proof, _ = run("lec", "--set", "formal.effort=proof", "--impl", "lg:" + str(work / "cmul-net"), "--ref", cmul,
                "--lib", "lg:" + str(work / "models"), "--top", "cmul.cmul",
-               "--workdir", work / "cmul-proof", "--set", "formal.timeout=10")
+               "--workdir", work / "cmul-proof", "--set", "formal.work_budget=10")
 assert proof["lec"]["verdict"] == "proven-full", proof
 
 # Exploration ranks regions and stops early: a big adder and a small one. With the

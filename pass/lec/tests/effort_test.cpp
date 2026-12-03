@@ -158,7 +158,7 @@ TEST_F(SamplerFixture, TimeoutStopsBeforeTheLevel) {
   const auto out = sampler.run(solver, tm.mkTerm(Kind::DISTINCT, {a, a}), Effort::Long, {}, [] { return true; });
   EXPECT_EQ(out.report.queries, 0u);
   EXPECT_FALSE(out.report.passed());
-  EXPECT_EQ(out.reason, "hit formal.timeout");
+  EXPECT_EQ(out.reason, "work_budget exhausted");
 }
 
 // Timeout during a state lead must not start another query or count the lead.
@@ -184,7 +184,7 @@ TEST_F(SamplerFixture, TimeoutBeforeLeadConfirmation) {
   EXPECT_EQ(out.report.leads, 1u);
   EXPECT_EQ(out.report.vectors, 0u);
   EXPECT_FALSE(out.report.passed());
-  EXPECT_EQ(out.reason, "hit formal.timeout");
+  EXPECT_EQ(out.reason, "work_budget exhausted");
   EXPECT_TRUE(solver.checkSat().isSat());
 }
 

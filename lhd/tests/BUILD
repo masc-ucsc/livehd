@@ -2548,7 +2548,7 @@ sh_test(
     data = ["//lhd"],
 )
 
-# pass.formal's TOTAL wall-clock budget (compile.formal.timeout): property
+# pass.formal's TOTAL question budget (compile.formal.question_budget): property
 # checking is otherwise unbounded compile time. It must BIND (a tiny budget stops
 # discharging obligations) and DEGRADE SOUNDLY (an exhausted budget defers to
 # runtime checks and still compiles), read against the default-budget baseline.
@@ -3021,10 +3021,82 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_route_hold_smoke",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_route_hold_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
     name = "lhd_route_unroutable_smoke",
     size = "small",
     timeout = "moderate",
     srcs = ["lhd_route_unroutable_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "lhd_flow_steps_smoke",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_flow_steps_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+# Flow steps, group 3 (route and after): --from/--only at pass.route, .timing, .post_size, .hold_repair and
+# pass.place.save give the uninterrupted run's files and QoR.
+sh_test(
+    name = "lhd_flow_steps_route_smoke",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_flow_steps_route_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+# Flow steps, group 2 (placement boundaries): restarts at pass.pcrs.clock.final and pass.place.final_legalize give the
+# uninterrupted run's DEFs, timing and QoR (pass/place/placed_checkpoint.hpp).
+sh_test(
+    name = "lhd_flow_steps_placed_smoke",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_flow_steps_placed_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+# Flow steps, group 4 (front end and early placement): restarts at pass.place.io_resynth, pass.place.virtual_buffers,
+# pass.place.optimize, the restart point of a step without its own entry, and the front-end rerun.
+sh_test(
+    name = "lhd_flow_steps_rest_smoke",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_flow_steps_rest_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
+sh_test(
+    name = "lhd_route_legal_verdict_smoke",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_route_legal_verdict_smoke.py"],
     data = [
         "//inou/lefdef:test_data",
         "//lhd",
@@ -3326,6 +3398,7 @@ sh_test(
     size = "small",
     timeout = "moderate",
     srcs = ["lhd_placement_pcrs_smoke.py"],
+    shard_count = 4,
     data = [
         "sky130_fixture.py",
         "sky130hd_dfbbp_1.lef.part",
@@ -3624,7 +3697,7 @@ sh_test(
     size = "small",
     timeout = "short",
     srcs = ["lhd_placement_macro_smoke.py"],
-    shard_count = 2,
+    shard_count = 3,
     data = [
         "//inou/lefdef:test_data",
         "//lhd",

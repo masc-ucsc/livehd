@@ -39,7 +39,7 @@ synth() {
 }
 prove() {  # prove <tag> <top>
   "$LHD" lec --impl lg:"$W/net_$1" --ref lg:"$W/$1/synth/lg" --lib lg:"$W/models" --top "$2.$2" --set formal.effort=proof \
-    --set formal.timeout=120 --workdir "$W/lec_$1" --result-json "$W/lec_$1.json" >"$W/lec_$1.log" 2>&1
+    --set formal.work_budget=120 --workdir "$W/lec_$1" --result-json "$W/lec_$1.json" >"$W/lec_$1.log" 2>&1
   grep -q '"verdict": *"proven-full"' "$W/lec_$1.json" || fail "$1: the mapped netlist did not PROVE: $(cat "$W/lec_$1.json")"
 }
 

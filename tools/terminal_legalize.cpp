@@ -90,7 +90,7 @@ int main(int argc, char** argv) {
     integer("critical_pair_limit", options.critical_pair_limit);
     integer("local_pair_limit", options.local_pair_limit);
     integer("sat_conflicts", options.sat_conflicts);
-    integer("sat_milliseconds", options.sat_milliseconds);
+    integer("sat_rounds", options.sat_rounds);
     if (config.HasMember("backend")) {
       options.backend = string("backend");
     }

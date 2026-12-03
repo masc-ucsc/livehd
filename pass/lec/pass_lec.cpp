@@ -63,12 +63,19 @@ void Pass_lec::setup() {
                        "silently concretized to 0 on both sides)",
                        "ignore");
   m.add_label_optional("bound", "BMC / induction depth bound k", "6");
-  m.add_label_optional("timeout",
-                       "wall limit in seconds for LEC and explicit property proof effort (0 = unbounded). Queueing, "
-                       "encoding, checks, retries and witness confirmation share one allowance; parallel arms charge "
-                       "elapsed wall time once. Sampled efforts start sampling immediately and use this as their "
-                       "backstop. Legacy property verification retains its soft solver-time budget and per-unit floors",
+  m.add_label_optional("work_budget",
+                       "deterministic work allowance for LEC and explicit property proof effort, in work units (0 = "
+                       "unbounded): 1 unit = 250,000 counted steps (cvc5 resource units, plus encoder/sampler/ABC "
+                       "steps charged per node), ~0.7 s of a typical sequential LEC on the 2026-12 reference host and "
+                       "the same count on any machine and load (it replaced the wall-clock formal.timeout). Encoding, "
+                       "checks, retries, racers and witness confirmation share one allowance; parallel definitions each "
+                       "start from what was left when their round began. Sampled efforts sample until it is spent",
                        "120");
+  m.add_label_optional("watchdog_s",
+                       "wall seconds a formal run may take before the process FAILS (exit 124) naming its stage and its "
+                       "work counters. A livelock/freeze guard, NOT a verdict and never a budget: no proof stops early "
+                       "or changes its answer on elapsed time; 0 is off",
+                       "86400");
   m.add_label_optional("witness", "print the counterexample/witness on Refuted (and gate simfail/simfail_run)", "true");
   m.add_label_optional("simfail",
                        "true|false — with --workdir, write Pyrope simulation tests for REFUTED formal results. "
@@ -191,25 +198,27 @@ void Pass_lec::setup() {
   m.add_label_optional("portfolio", "proof engine:profile list; auto chooses the measured eligible arms", "auto");
   m.add_label_optional("effort",
                        "LEC effort preset: quick-check (256 input vectors), test "
-                       "(2048, the default) or long-check (16384); verify (proof-only, no default timeout); proof "
-                       "(proof-only, timeout default 120). Unset with a non-cvc5 solver, a proof-only engine or a "
+                       "(2048, the default) or long-check (16384); verify (proof-only, no default work_budget); proof "
+                       "(proof-only, work_budget default 120). Unset with a non-cvc5 solver, a proof-only engine or a "
                        "phase other than after_reset falls back to proof. Sampled presets immediately "
-                       "check random input vectors against the miter, bounded by timeout, and report TESTED <level>, "
+                       "check random input vectors against the miter, bounded by work_budget, and report TESTED <level>, "
                        "never PROVEN",
                        "");
-  m.add_label_optional("confirm_timeout",
-                       "hierarchical top-down driver: wall budget (seconds, 0 = uncapped) for ONE in-context confirmation of a "
-                       "refuted block (its parent re-proved with the block inlined). When it stays undecided and every other "
-                       "def proved with the block boxed, the top reports the BLOCK counterexample as REFUTED-cex instead of "
-                       "climbing to ever larger parents and ending TIMEOUT. The effective cap is max(this, 2 x the parent's own "
-                       "boxed proof time), never above a third of formal.timeout. Raise it (or 0) when a real top-level trace "
-                       "is wanted, or when an equivalent design's block differs only at inputs its caller never supplies",
-                       "30");
-  m.add_label_optional("spec_mining_timeout",
-                       "independent budget (seconds, 0 = off) for the SPECULATIVE post-run phase, never drawn from "
-                       "`timeout`: the unproven-def straggler list, the cvc5 timeout-CORE diagnosis (which subset of "
+  m.add_label_optional(
+      "confirm_work",
+      "hierarchical top-down driver: work allowance (work units, 0 = uncapped) for ONE in-context confirmation of a "
+      "refuted block (its parent re-proved with the block inlined). When it stays undecided and every other "
+      "def proved with the block boxed, the top reports the BLOCK counterexample as REFUTED-cex instead of "
+      "climbing to ever larger parents and ending TIMEOUT. The effective cap is max(this, 2 x the parent's own "
+      "boxed proof work), never above a third of formal.work_budget. Raise it (or 0) when a real top-level trace "
+      "is wanted, or when an equivalent design's block differs only at inputs its caller never supplies",
+      "30");
+  m.add_label_optional("spec_mining_work",
+                       "independent work allowance (work units like formal.work_budget, 0 = off) for the SPECULATIVE "
+                       "post-run phase, never drawn from `work_budget`: the unproven-def straggler list, the cvc5 budget-CORE "
+                       "diagnosis (which subset of "
                        "still-undecided obligations is jointly toxic), and P3 invariant mining (see formal.mine, which "
-                       "is inert unless this is set). All three are diagnosis: they cost solver time and can never "
+                       "is inert unless this is set). All three are diagnosis: they cost solver work and can never "
                        "change a verdict",
                        "0");
   m.add_label_optional("report",
@@ -219,8 +228,8 @@ void Pass_lec::setup() {
                        "feedback channel. Value: a filename (default formal_report.json); ''/'false'=off",
                        "formal_report.json");
   m.add_label_optional("mine",
-                       "`lhd formal verify` invariant-mining tier (runs under the formal.spec_mining_timeout budget; "
-                       "spec_mining_timeout=0 disables mining entirely): '' (default) reports only INDUCTIVE survivors — genuine "
+                       "`lhd formal verify` invariant-mining tier (runs under the formal.spec_mining_work budget; "
+                       "spec_mining_work=0 disables mining entirely): '' (default) reports only INDUCTIVE survivors — genuine "
                        "invariants, also emitted as a paste-ready formal block (formal_mined.prp) | speculative "
                        "(additionally report base-proven candidates the induction step dropped)",
                        "");
@@ -232,20 +241,25 @@ void Pass_lec::setup() {
   m.add_label_optional("abc", "`lhd formal verify`: ABC bmc3 pre-pass before cvc5 (true|false)", "false");
   m.add_label_optional("pdr", "`lhd formal verify`: also try an all-cycles PDR (IC3) proof in the ABC pre-pass (true|false)",
                        "false");
-  m.add_label_optional("pdr_timeout", "`lhd formal verify`: PDR seconds per property", "20");
-  m.add_label_optional("sec_timeout", "`lhd formal verify`: reuse=equiv seconds per property", "3");
+  m.add_label_optional("pdr_conflicts", "`lhd formal verify`: PDR total SAT conflicts per property (deterministic)", "1000000");
+  m.add_label_optional("sec_conflicts",
+                       "`lhd formal verify`: reuse=equiv sequential-equivalence (dsec) global conflicts per property "
+                       "(deterministic)",
+                       "150000");
   m.add_label_optional("abc_mem",
                        "`lhd formal verify`: let a design with memories into the ABC pre-pass, memory reads "
                        "abstracted (proofs only; refutes stay with cvc5) (true|false)",
                        "false");
-  m.add_label_optional("abc_budget", "`lhd formal verify`: ABC pre-pass seconds in total (0 = a quarter of timeout)", "0");
+  m.add_label_optional("abc_conflicts",
+                       "`lhd formal verify`: ABC bmc3 pre-pass SAT conflicts per call (deterministic; 0 = ABC's default)",
+                       "1000000");
   m.add_label_optional("split",
                        "case-split control input: auto (default; pick the small-width input feeding the widest "
                        "variable shift-amount / mux-selector pins) | <input-name> (force) | none (disable)",
                        "auto");
   m.add_label_optional("retry",
                        "verdict-cache TIMEOUT policy: changed (default; an unchanged def that already came back "
-                       "TIMEOUT-time at this budget skips the re-attempt, reported \"TIMEOUT-time (skipped: known "
+                       "TIMEOUT-budget at this budget skips the re-attempt, reported \"TIMEOUT-budget (skipped: known "
                        "timeout)\") | all (re-attempt every known timeout)",
                        "changed");
   m.add_label_optional("cross", "also run lgcheck and assert agreement (bring-up only)", "false");
@@ -326,7 +340,7 @@ void Pass_lec::lec(Eprp_var& var) {
     o.effort = lec::Effort::Legacy;
   }
   if (o.effort == lec::Effort::Verify) {
-    o.timeout = str_tools::to_i(var.get("timeout", "0"));
+    o.work_budget = str_tools::to_i(var.get("work_budget", "0"));
   }
   if (lec::is_sampled(o.effort)) {
     if (o.solver != "cvc5" || (o.engine != "auto" && o.engine != "bmc")) {
@@ -363,8 +377,8 @@ void Pass_lec::lec(Eprp_var& var) {
     livehd::diag::err("pass.lec", "unresolved-match", "io").msg("{}", error).fatal();
     return;
   }
-  if (o.timeout > 0) {
-    o._deadline = std::chrono::steady_clock::now() + std::chrono::seconds(o.timeout);
+  if (o.work_budget > 0) {
+    o._work_end = livehd::work_clock::now() + std::chrono::seconds(o.work_budget);
   }
   lec::Query_result r;
   if (lec::is_sampled(o.effort)) {
@@ -389,7 +403,7 @@ void Pass_lec::lec(Eprp_var& var) {
   // The same outcome mapping as `lhd lec` (owner rulings 2026-10-14). This
   // single-pair path runs no escalation of its own, so its result IS final.
   //   PROVEN-* / TESTED-sampled   print, exit 0
-  //   TIMEOUT-time / -memory      print + warning, exit 0
+  //   TIMEOUT-budget / -memory      print + warning, exit 0
   //   REFUTED-cex                 error, code lec-refuted-cex: the kernel maps
   //                               it to the counterexample class (exit 10)
   //   REFUTED-<other>             error, class unsupported (exit 7); this
@@ -418,7 +432,7 @@ void Pass_lec::lec(Eprp_var& var) {
                outcome == lec::Outcome::Timeout_memory ? "ran out of memory before a verdict (no proof, no counterexample)"
                                                        : "hit a time limit before a verdict (no proof, no counterexample)")
           .hint(outcome == lec::Outcome::Timeout_memory ? "run on a host with more memory, or decompose the check"
-                                                        : "raise --set formal.timeout, or decompose the check")
+                                                        : "raise --set formal.work_budget, or decompose the check")
           .emit();
     }
     return;

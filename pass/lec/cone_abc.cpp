@@ -58,6 +58,8 @@ extern Gia_Man_t* Cec5_ManSimulateTest3(Gia_Man_t*, int, int);
 #include "base/main/mainInt.h"
 int        Abc_NtkDarBmc3(Abc_Ntk_t* pNtk, Saig_ParBmc_t* pPars, int fOrDecomp);
 Aig_Man_t* Abc_NtkToDar(Abc_Ntk_t* pNtk, int fExors, int fRegisters);
+int        Cec_ManHandleSpecialCases(Gia_Man_t* p, Cec_ParCec_t* pPars);
+Aig_Man_t* Gia_ManToAig(Gia_Man_t* p, int fChoices);
 }
 // clang-format on
 
@@ -66,6 +68,67 @@ namespace livehd::lec {
 namespace {
 
 enum class Arithmetic_engine { correspondence, ivy, sweep, ripple, tree, array };
+
+// Cec_ManVerify without its unbounded tail (owner rule 2026-12-02): the special
+// cases and the SAT sweep run at `bt_limit` conflicts per call, and an undecided
+// miter gets ONE final SAT call at `final_conflicts` instead of ABC's "old CEC
+// engine" (Fra_FraigCec: escalating fraiging plus a 10,000,000-conflict last
+// gasp, which only the retired wall stall used to cut). 1 = equivalent,
+// 0 = not equivalent, -1 = undecided (the cone stays with cvc5).
+int cec_counted(Gia_Man_t* init, int bt_limit, int final_conflicts) {
+  Cec_ParCec_t pars;
+  Cec_ManCecSetDefaultParams(&pars);
+  pars.fSilent  = 1;
+  pars.nBTLimit = bt_limit;
+  int rv        = Cec_ManHandleSpecialCases(init, &pars);
+  if (rv == 0 || rv == 1) {
+    return rv;
+  }
+  Gia_Man_t* dup = Gia_ManDup(init);
+  Gia_ManEquivFixOutputPairs(dup);
+  Gia_Man_t* miter = Gia_ManCleanup(dup);
+  Gia_ManStop(dup);
+  Cec_ParFra_t fra;
+  Cec_ManFraSetDefaultParams(&fra);
+  fra.nItersMax   = 20;
+  fra.nBTLimit    = bt_limit;
+  fra.TimeLimit   = 0;
+  fra.fCheckMiter = 1;
+  fra.fDualOut    = 1;
+  Gia_Man_t* swept = Cec_ManSatSweeping(miter, &fra, 1);
+  if (swept == nullptr) {
+    const bool cex = miter->pCexComb != nullptr;
+    if (cex) {
+      Gia_ManStop(miter);
+      return 0;
+    }
+    swept = miter;  // undecided by the sweep: the final SAT call takes the whole miter
+  } else {
+    Gia_ManStop(miter);
+  }
+  rv = Cec_ManHandleSpecialCases(swept, &pars);
+  if (rv != 0 && rv != 1) {
+    Gia_Man_t* xored = Gia_ManTransformMiter(swept);
+    Aig_Man_t* aig   = Gia_ManToAig(xored, 0);
+    Gia_ManStop(xored);
+    rv = Fra_FraigSat(aig, static_cast<ABC_INT64_T>(final_conflicts), 0, 0, 0, 0, 1, 0, 0, 0);
+    Aig_ManStop(aig);
+  }
+  Gia_ManStop(swept);
+  return rv;
+}
+
+// Ivy fraiging's total node-inspection limit per cone (Prove_Params
+// nTotalInspectLimit): with the conflict limits, the deterministic bound that
+// replaced the retired 250 ms wall stall. ~5e6 inspections is about what the
+// stall allowed on the 2026-12 reference host.
+constexpr int kAbcInspectLimit = 5'000'000;
+// Arithmetic / wide-mux cones above this many AND nodes skip ABC (see prove_one).
+constexpr int kAbcArithmeticNodeCap = 3000;
+// The conflict count a cone gets when formal.lec.conelimit is 0 (the documented default).
+constexpr int64_t kDefaultConeConflicts = 10000;
+// The arithmetic portfolio's engines each get backtrack_limit / this conflicts.
+constexpr int64_t kArithmeticConflictShare = 100;
 
 using Bit = Abc_Obj_t*;  // AIG signal: node pointer with the complement bit in bit 0
 
@@ -830,6 +893,12 @@ private:
 namespace {
 Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_stats* st, const Cone_merge_map* merge,
                        Arithmetic_engine engine = Arithmetic_engine::correspondence) {
+  // Deterministic in every mode: 0 ("ABC's own default", unlimited) is the
+  // default formal.lec.conelimit instead -- ABC without a conflict count was
+  // bounded only by the retired wall stall.
+  if (backtrack_limit <= 0) {
+    backtrack_limit = kDefaultConeConflicts;
+  }
   if (diff.isNull() || !diff.getSort().isBoolean()) {
     return Cone_verdict::Unsupported;
   }
@@ -876,6 +945,18 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
   }
 
   const bool wide_mux_cone = b.pis() >= 512 && Abc_NtkNodeNum(ntk) >= 1000;
+  // A deterministic size gate (owner rule 2026-12-02) in place of the retired
+  // 250 ms wall stall: a word-level arithmetic or wide-mux cone above
+  // kAbcArithmeticNodeCap AND nodes is left to cvc5 -- ABC's SAT sweeping and
+  // mitering on it is bounded by conflicts but can take minutes per cone (a
+  // 32-bit multiplier commutativity miter: >10 min), which the stall used to
+  // abandon after 250 ms. A wide-mux cone (memory read muxes, no arithmetic)
+  // is not gated: correspondence CEC settles it in a few ms under its counted
+  // conflicts at any size the blaster accepts.
+  if (b.arithmetic() && Abc_NtkNodeNum(ntk) > kAbcArithmeticNodeCap) {
+    Abc_NtkDelete(ntk);
+    return Cone_verdict::Unknown;
+  }
   if ((b.arithmetic() || wide_mux_cone) && engine != Arithmetic_engine::ivy) {
     // The current CEC engine finds internal correspondences before solving the
     // output miter. The legacy Ivy prover below can miss those correspondences
@@ -926,7 +1007,7 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
     // multipliers before their useful internal correspondences are found.
     const int initial_limit = 100;
     cec.nBTLimit = backtrack_limit > 0 ? static_cast<int>(std::min<int64_t>(initial_limit, backtrack_limit)) : initial_limit;
-    const int cec_result = Cec_ManVerify(gia, &cec);
+    const int cec_result = cec_counted(gia, cec.nBTLimit, backtrack_limit > 0 ? static_cast<int>(backtrack_limit) : 10000);
     Gia_ManStop(gia);
     if (cec_result >= 0) {
       Abc_NtkDelete(ntk);
@@ -950,10 +1031,14 @@ Cone_verdict prove_one(const cvc5::Term& diff, int64_t backtrack_limit, Cone_sta
   Prove_Params_t params;
   Prove_ParamsSetDefault(&params);
   params.nItersMax = 1;
+  params.nMiteringLimitLast = static_cast<int>(backtrack_limit);
   if (backtrack_limit > 0) {
     params.nMiteringLimitStart  = static_cast<int>(backtrack_limit);
     params.nTotalBacktrackLimit = backtrack_limit;
   }
+  // Fraiging's node inspections, a deterministic count (it replaced the wall
+  // stall that used to kill a cone ABC could not settle quickly).
+  params.nTotalInspectLimit = kAbcInspectLimit;
   const int rv = Abc_NtkIvyProve(&ntk, &params);  // NOTE: replaces ntk
   Abc_NtkDelete(ntk);
   if (rv == 1) {
@@ -966,11 +1051,13 @@ struct Arithmetic_result {
   Cone_stats   stats;
 };
 
-Cone_verdict prove_arithmetic_portfolio(const cvc5::Term& diff, int64_t backtrack_limit, int64_t deadline_ms, Cone_stats* stats,
+Cone_verdict prove_arithmetic_portfolio(const cvc5::Term& diff, int64_t backtrack_limit, Cone_stats* stats,
                                         const Cone_merge_map* merge) {
-  // Each engine sees the original exact obligation. They share one wall
-  // deadline; a completed proof cancels the others. No candidate match or
-  // simulation result is itself sufficient to prove equivalence.
+  // Each engine sees the original exact obligation, bounded by its conflict
+  // limits; the LOWEST-index engine that settles wins (fork_race reveals in
+  // index order), so the answer never depends on which engine is quicker on
+  // this host. No candidate match or simulation result is itself sufficient to
+  // prove equivalence.
   const std::array engines{Arithmetic_engine::correspondence,
                            Arithmetic_engine::ivy,
                            Arithmetic_engine::sweep,
@@ -981,7 +1068,13 @@ Cone_verdict prove_arithmetic_portfolio(const cvc5::Term& diff, int64_t backtrac
       static_cast<int>(engines.size()),
       [&](int i) {
         Arithmetic_result result;
-        result.verdict = prove_one(diff, backtrack_limit, &result.stats, merge, engines[i]);
+        // A tenth of the cone's conflict limit per engine: six engines share
+        // what the retired 250 ms wall stall used to allow one cone.
+        result.verdict = prove_one(diff,
+                                   std::max<int64_t>(100, (backtrack_limit > 0 ? backtrack_limit : kDefaultConeConflicts) / kArithmeticConflictShare),
+                                   &result.stats,
+                                   merge,
+                                   engines[i]);
         return result;
       },
       [](const Arithmetic_result& result) {
@@ -1000,8 +1093,7 @@ Cone_verdict prove_arithmetic_portfolio(const cvc5::Term& diff, int64_t backtrac
       },
       [](int, const Arithmetic_result& result) {
         return result.verdict == Cone_verdict::Proven || result.verdict == Cone_verdict::Refuted;
-      },
-      deadline_ms);
+      });
   if (!race.forked) {
     return prove_one(diff, backtrack_limit, stats, merge);
   }
@@ -1025,18 +1117,9 @@ Cone_verdict abc_prove_unsat(const cvc5::Term& diff, int64_t backtrack_limit, Co
 namespace {
 constexpr size_t kRecord = 13;  // u32 index | u8 verdict | u32 pis | u32 ands
 
-// A cone ABC has not finished in this long is not easy for it (see prove_one):
-// it goes back to cvc5 and the batch moves on. A larger formal.timeout buys
-// every cone a proportionally longer stall (kConeStallShare of the deadline).
-constexpr int64_t kConeStallMs    = 250;
-constexpr int64_t kConeStallShare = 20;
-
-// The child's first record: ABC is up, so the per-cone stall clock starts now
-// rather than at fork (a loaded machine must not stall a cone before it begins).
-// Until it lands only the overall deadline bounds the wait, and the parent
-// starts ABC once before forking so every child inherits the frame (kReady is
-// then near-immediate instead of paying Abc_Start per fork).
-constexpr uint32_t kReady = 0xffffffffU;
+// Counted work charged per AIG node (inputs + ANDs) of each cone ABC handled:
+// the deterministic stand-in for ABC's time in the caller's work allowance.
+constexpr int64_t kAbcUnitsPerNode = 3;  // ~10 us of ABC per AIG node at 250 units per ~ms
 
 void put_u32(unsigned char* p, uint32_t v) {
   p[0] = static_cast<unsigned char>(v & 0xffU);
@@ -1050,65 +1133,20 @@ uint32_t get_u32(const unsigned char* p) {
          | (static_cast<uint32_t>(p[3]) << 24U);
 }
 
-// One batch pass. stall_override_ms > 0 replaces the per-cone stall budget;
-// stalled (when non-null) collects the cones the stall timer killed.
-std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, int64_t deadline_ms,
-                                     std::vector<Cone_stats>* st, const Cone_merge_map* merge, int64_t stall_override_ms,
-                                     std::vector<size_t>* stalled);
+// One batch: every cone in a forked ABC child, in order, to completion.
+std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, std::vector<Cone_stats>* st,
+                                     const Cone_merge_map* merge);
 }  // namespace
 
-std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit,
-                                                int64_t deadline_ms, std::vector<Cone_stats>* st,
+std::vector<Cone_verdict> abc_prove_unsat_batch(const std::vector<cvc5::Term>& diffs, int64_t                    backtrack_limit,
+                                                int64_t /*work_ticks: see the header*/, std::vector<Cone_stats>* st,
                                                 const Cone_merge_map* merge) {
-  const auto          t0 = std::chrono::steady_clock::now();
-  std::vector<size_t> stalled;
-  auto                out = batch_pass(diffs, backtrack_limit, deadline_ms, st, merge, 0, &stalled);
-  if (deadline_ms <= 0 || stalled.empty()) {
-    return out;
-  }
-  // Only where ABC is clearly effective on this obligation and the stalls are
-  // outliers; on a cone set ABC cannot crack, the retry would just burn the
-  // rest of the carve-out before cvc5 gets its turn.
-  const auto proven = static_cast<size_t>(std::count(out.begin(), out.end(), Cone_verdict::Proven));
-  if (proven < 4 * stalled.size()) {
-    return out;
-  }
-  // SECOND CHANCE. The stall budget (deadline / kConeStallShare) keeps one hard
-  // cone from starving the queue, but a pass that then finishes early leaves
-  // the rest of its deadline unused while the stalled cone goes to cvc5, which
-  // is usually far worse at exactly these cones. Measured on XiangShan's
-  // RenameTable_1 (124 cones): at a 30 s def budget one cone stalled at its
-  // 375 ms share, the pass ended after 1.6 s of 7.5 s, and cvc5 then spent
-  // 40 s without a verdict; at 150 s the same cone took ABC under 2 s. Retry
-  // the stalled cones with the leftover deadline split evenly among them.
-  const auto left
-      = deadline_ms - std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-  const int64_t share = left / static_cast<int64_t>(stalled.size());
-  if (share <= std::max<int64_t>(kConeStallMs, deadline_ms / kConeStallShare)) {
-    return out;  // no more per cone than the first attempt had
-  }
-  std::vector<cvc5::Term> retry;
-  retry.reserve(stalled.size());
-  for (const auto idx : stalled) {
-    retry.push_back(diffs[idx]);
-  }
-  std::vector<Cone_stats> retry_st;
-  const auto              again = batch_pass(retry, backtrack_limit, left, st != nullptr ? &retry_st : nullptr, merge, share, nullptr);
-  for (size_t k = 0; k < stalled.size(); ++k) {
-    if (again[k] != Cone_verdict::Unknown) {
-      out[stalled[k]] = again[k];
-      if (st != nullptr && k < retry_st.size()) {
-        (*st)[stalled[k]] = retry_st[k];
-      }
-    }
-  }
-  return out;
+  return batch_pass(diffs, backtrack_limit, st, merge);
 }
 
 namespace {
-std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, int64_t deadline_ms,
-                                     std::vector<Cone_stats>* st, const Cone_merge_map* merge, int64_t stall_override_ms,
-                                     std::vector<size_t>* stalled) {
+std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64_t backtrack_limit, std::vector<Cone_stats>* st,
+                                     const Cone_merge_map* merge) {
   // Unknown = "not proven" = the cut stays in the cvc5 obligation, so every
   // early return below degrades soundly.
   std::vector<Cone_verdict> out(diffs.size(), Cone_verdict::Unknown);
@@ -1118,165 +1156,103 @@ std::vector<Cone_verdict> batch_pass(const std::vector<cvc5::Term>& diffs, int64
   if (diffs.empty()) {
     return out;
   }
-
-  // A cone that is not easy for ABC must fall to cvc5 FAST (prove_one), but
-  // rewriting/fraiging has no clock of its own: one hard cone -- a 129-bit
-  // popcount spelled two ways, which cvc5 then proves in milliseconds -- held
-  // the child to the whole deadline and starved every cone queued behind it.
-  // So each cone also gets a stall budget (kConeStallMs, or a share of a longer
-  // deadline): on a stall the child is killed, that cone stays Unknown, and a
-  // fresh child resumes with the next.
-  const int64_t cone_ms
-      = deadline_ms <= 0        ? 0
-        : stall_override_ms > 0 ? std::min<int64_t>(deadline_ms, stall_override_ms)
-                                : std::min<int64_t>(deadline_ms, std::max<int64_t>(kConeStallMs, deadline_ms / kConeStallShare));
-  // A word-level arithmetic proof needs longer than a cheap SAT sweep. Reserve
-  // time for every other cone, while letting one arithmetic cone use a useful
-  // fraction of the existing batch deadline.
+  // DETERMINISTIC (owner rule 2026-12-02). Every ABC engine below is bounded
+  // by COUNTS -- the per-cone SAT conflict limit (`backtrack_limit`,
+  // formal.lec.conelimit), Ivy's total backtrack and inspect limits
+  // (kAbcInspectLimit), one non-escalating iteration -- so each cone ends at
+  // the same point on any machine. The retired per-cone wall stall (250 ms or
+  // 1/20 of the deadline, then SIGKILL) and the batch wall deadline made the
+  // set of cones ABC proved depend on the host's load; a cone that hangs in
+  // un-counted ABC work is caught by the process watchdog (formal.watchdog_s).
   std::vector<bool> arithmetic(diffs.size(), false);
   for (size_t i = 0; i < diffs.size(); ++i) {
     arithmetic[i] = has_multiply(diffs[i]);
   }
-  const int64_t arithmetic_ms = deadline_ms > 0 ? std::max(cone_ms, deadline_ms / static_cast<int64_t>(2 * diffs.size())) : 0;
-  const auto t0      = std::chrono::steady_clock::now();
-  auto       elapsed = [](std::chrono::steady_clock::time_point since) {
-    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since).count();
-  };
 
   ensure_abc_started();  // in the parent: every child inherits the frame copy-on-write
 
-  size_t next = 0;  // the first cone no child has reported yet
-  while (next < diffs.size()) {
-    int fds[2];
-    if (pipe(fds) != 0) {
-      return out;
-    }
-    const pid_t pid = fork();
-    if (pid < 0) {
-      close(fds[0]);
-      close(fds[1]);
-      return out;
-    }
-
-    if (pid == 0) {  // ---- child: run ABC where a clock can actually reach it ----
-      close(fds[0]);
-      // ABC chatters on stdout ("Reached global limit on conflicts..."), which
-      // would corrupt lhd's machine-readable stdout. The child has nothing else to
-      // say there; diagnostics go through the parent.
-      if (int devnull = open("/dev/null", O_WRONLY); devnull >= 0) {
-        dup2(devnull, STDOUT_FILENO);
-        close(devnull);
-      }
-      ensure_abc_started();
-      unsigned char ready[kRecord] = {};
-      put_u32(ready, kReady);
-      if (write(fds[1], ready, kRecord) != static_cast<ssize_t>(kRecord)) {
-        _exit(0);
-      }
-      for (size_t i = next; i < diffs.size(); ++i) {
-        Cone_stats         one;
-        const Cone_verdict v = arithmetic[i] && arithmetic_ms >= 1000
-                                   ? prove_arithmetic_portfolio(diffs[i], backtrack_limit, arithmetic_ms - 100, &one, merge)
-                                   : prove_one(diffs[i], backtrack_limit, &one, merge);
-        unsigned char      rec[kRecord];
-        put_u32(rec, static_cast<uint32_t>(i));
-        rec[4] = static_cast<unsigned char>(v);
-        put_u32(rec + 5, static_cast<uint32_t>(one.pis));
-        put_u32(rec + 9, static_cast<uint32_t>(one.ands));
-        if (write(fds[1], rec, kRecord) != static_cast<ssize_t>(kRecord)) {
-          break;  // parent stopped listening (deadline): nothing left to report
-        }
-      }
-      close(fds[1]);
-      _exit(0);  // never run the parent's atexit handlers / flush its buffers
-    }
-
-    // ---- parent: collect whatever lands before the deadline / a stall -------
-    close(fds[1]);
-    auto          cone_t0 = std::chrono::steady_clock::now();
-    unsigned char rec[kRecord];
-    size_t        have   = 0;
-    bool          expire = false;
-    bool          stall  = false;
-    bool          ready  = false;  // the stall clock runs only once the child reports kReady
-    bool          eof    = false;  // the child closed its pipe: it finished, or it died
-    for (;;) {
-      int wait_ms = -1;
-      if (deadline_ms > 0) {
-        const auto left = deadline_ms - elapsed(t0);
-        const auto cone = (next < arithmetic.size() && arithmetic[next] ? arithmetic_ms : cone_ms) - elapsed(cone_t0);
-        if (left <= 0) {
-          expire = true;
-          break;
-        }
-        if (ready && cone <= 0) {
-          stall = true;
-          break;
-        }
-        wait_ms = static_cast<int>(ready ? std::min(left, cone) : left);
-      }
-      pollfd    p{fds[0], POLLIN, 0};
-      const int pr = poll(&p, 1, wait_ms);
-      if (pr == 0) {
-        continue;  // the checks above say which clock ran out
-      }
-      if (pr < 0) {
-        if (errno == EINTR) {
-          continue;
-        }
-        break;
-      }
-      const ssize_t n = read(fds[0], rec + have, kRecord - have);
-      if (n <= 0) {
-        next = diffs.size();  // EOF: the child finished every cone (checked after waitpid)
-        eof  = true;
-        break;
-      }
-      have += static_cast<size_t>(n);
-      if (have < kRecord) {
-        continue;
-      }
-      have               = 0;
-      const uint32_t idx = get_u32(rec);
-      if (idx == kReady) {
-        ready   = true;
-        cone_t0 = std::chrono::steady_clock::now();
-        continue;
-      }
-      const auto v = static_cast<Cone_verdict>(rec[4]);
-      if (idx < out.size() && rec[4] <= static_cast<unsigned char>(Cone_verdict::Unknown)) {
-        out[idx] = v;
-      }
-      if (st != nullptr && idx < st->size()) {
-        (*st)[idx].pis  = static_cast<int>(get_u32(rec + 5));
-        (*st)[idx].ands = static_cast<int>(get_u32(rec + 9));
-      }
-      next    = static_cast<size_t>(idx) + 1;
-      cone_t0 = std::chrono::steady_clock::now();
-    }
+  int fds[2];
+  if (pipe(fds) != 0) {
+    return out;
+  }
+  const pid_t pid = fork();
+  if (pid < 0) {
     close(fds[0]);
-    if (expire || stall) {
-      kill(pid, SIGKILL);
+    close(fds[1]);
+    return out;
+  }
+
+  if (pid == 0) {  // ---- child: ABC in its own process (a crash cannot take lhd down) ----
+    close(fds[0]);
+    // ABC chatters on stdout ("Reached global limit on conflicts..."), which
+    // would corrupt lhd's machine-readable stdout. The child has nothing else to
+    // say there; diagnostics go through the parent.
+    if (int devnull = open("/dev/null", O_WRONLY); devnull >= 0) {
+      dup2(devnull, STDOUT_FILENO);
+      close(devnull);
     }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+    ensure_abc_started();
+    for (size_t i = 0; i < diffs.size(); ++i) {
+      Cone_stats         one;
+      const Cone_verdict v = arithmetic[i] ? prove_arithmetic_portfolio(diffs[i], backtrack_limit, &one, merge)
+                                           : prove_one(diffs[i], backtrack_limit, &one, merge);
+      unsigned char      rec[kRecord];
+      put_u32(rec, static_cast<uint32_t>(i));
+      rec[4] = static_cast<unsigned char>(v);
+      put_u32(rec + 5, static_cast<uint32_t>(one.pis));
+      put_u32(rec + 9, static_cast<uint32_t>(one.ands));
+      if (write(fds[1], rec, kRecord) != static_cast<ssize_t>(kRecord)) {
+        break;  // parent stopped listening
+      }
     }
-    // The only kill is ours (deadline / stall). Any other signal or a non-zero
-    // exit is an ABC crash: it must not read as "every cone stays Unknown".
-    if (eof && (WIFSIGNALED(status) || (WIFEXITED(status) && WEXITSTATUS(status) != 0))) {
-      std::fprintf(stderr,
-                   "livehd:error: lec ABC cone-proof child died (%s %d): this is a crash, not an undecided proof\n",
-                   WIFSIGNALED(status) ? "signal" : "exit",
-                   WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
-      std::abort();
+    close(fds[1]);
+    _exit(0);  // never run the parent's atexit handlers / flush its buffers
+  }
+
+  // ---- parent: collect every record until the child closes its pipe -------
+  close(fds[1]);
+  unsigned char rec[kRecord];
+  size_t        have = 0;
+  for (;;) {
+    const ssize_t n = read(fds[0], rec + have, kRecord - have);
+    if (n < 0 && errno == EINTR) {
+      continue;
     }
-    if (expire || !stall) {
+    if (n <= 0) {
       break;
     }
-    if (stalled != nullptr) {
-      stalled->push_back(next);
+    have += static_cast<size_t>(n);
+    if (have < kRecord) {
+      continue;
     }
-    ++next;  // the stalled cone stays Unknown for cvc5
+    have               = 0;
+    const uint32_t idx = get_u32(rec);
+    const auto     v   = static_cast<Cone_verdict>(rec[4]);
+    if (idx < out.size() && rec[4] <= static_cast<unsigned char>(Cone_verdict::Unknown)) {
+      out[idx] = v;
+    }
+    const auto pis  = static_cast<int>(get_u32(rec + 5));
+    const auto ands = static_cast<int>(get_u32(rec + 9));
+    if (st != nullptr && idx < st->size()) {
+      (*st)[idx].pis  = pis;
+      (*st)[idx].ands = ands;
+    }
+    // Counted work for the caller's shared allowance (livehd::work_clock): a
+    // deterministic stand-in for ABC's time on this cone.
+    livehd::work_clock::charge(kAbcUnitsPerNode * (static_cast<int64_t>(pis) + ands));
+  }
+  close(fds[0]);
+  int status = 0;
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
+  }
+  // Nothing kills this child: any signal or a non-zero exit is an ABC crash, and
+  // it must not read as "every cone stays Unknown".
+  if (WIFSIGNALED(status) || (WIFEXITED(status) && WEXITSTATUS(status) != 0)) {
+    std::fprintf(stderr,
+                 "livehd:error: lec ABC cone-proof child died (%s %d): this is a crash, not an undecided proof\n",
+                 WIFSIGNALED(status) ? "signal" : "exit",
+                 WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
+    std::abort();
   }
   return out;
 }
@@ -1723,7 +1699,7 @@ bool houdini(const Lit_model& m, std::vector<Cube>& inv) {
 
 // PDR on the model, strengthened by `inv` (already inductive, so the
 // reachable states are the same). On a proof, `inv` becomes the full invariant.
-bool pdr_prove(const Lit_model& m, std::vector<Cube>& inv, int timeout_s) {
+bool pdr_prove(const Lit_model& m, std::vector<Cube>& inv, int conflicts) {
   Abc_Ntk_t* ntk = model_ntk(m, inv);
   if (ntk == nullptr) {
     return false;
@@ -1735,8 +1711,9 @@ bool pdr_prove(const Lit_model& m, std::vector<Cube>& inv, int timeout_s) {
   }
   Pdr_Par_t pars;
   Pdr_ManSetDefaultParams(&pars);
-  pars.nTimeOut = std::max(1, timeout_s);
-  pars.fSilent  = 1;
+  pars.nTimeOut   = 0;  // never a wall clock (owner rule 2026-12-02): a total conflict count
+  pars.nConfLimit = std::max(1, conflicts);
+  pars.fSilent    = 1;
   Abc_FrameSetInv(nullptr);
   const int rv = Pdr_ManSolve(aig, &pars);
   if (rv == 1) {
@@ -1817,23 +1794,19 @@ int comb_equal(const Lit_model& a, const Lit_model& b) {
       Gia_ManAppendCo(gia, ob[i]);
     }
     Gia_ManHashStop(gia);
-    Cec_ParCec_t cec;
-    Cec_ManCecSetDefaultParams(&cec);
-    cec.fSilent  = 1;
-    cec.nBTLimit = 1000;
-    rv           = Cec_ManVerify(gia, &cec);
+    rv = cec_counted(gia, 1000, 100000);  // counted conflicts only (comb_equal: the formal verify reuse tier)
   }
   Gia_ManStop(gia);
   return rv != 1 ? 0 : same ? 1 : 2;
 }
 
-int dsec_bounded(const Lit_model& a, const Lit_model& b, int timeout_s);
+int dsec_bounded(const Lit_model& a, const Lit_model& b, int conflicts);
 
 // Sequential equivalence of two models' `target` outputs, inputs matched by
 // name: the structural tier above, then SAT sweeping + induction (ABC's
 // `dsec`, Mishchenko et al.) for register renames and retimed logic.
 // Returns 0 (not shown equal), 1 (structure), 2 (CEC), 3 (dsec).
-int seq_equal(const Lit_model& a, const Lit_model& b, int timeout_s) {
+int seq_equal(const Lit_model& a, const Lit_model& b, int conflicts) {
   if (model_text(a) == model_text(b)) {
     return 1;
   }
@@ -1854,11 +1827,11 @@ int seq_equal(const Lit_model& a, const Lit_model& b, int timeout_s) {
   if (inits(a) != inits(b)) {
     return 0;
   }
-  return dsec_bounded(a, b, timeout_s);
+  return dsec_bounded(a, b, conflicts);
 }
 
 // ABC's dsec on the miter of the two targets: 3 if proven equal, else 0.
-int dsec_equal(const Lit_model& a, const Lit_model& b, int timeout_s) {
+int dsec_equal(const Lit_model& a, const Lit_model& b, int conflicts) {
   Abc_Ntk_t* ntk = build_ntk({&a, &b}, [&](Abc_Aig_t* man, const std::vector<std::vector<Bit>>& val) {
     return Abc_AigXor(man, model_bit(val[0], a.target), model_bit(val[1], b.target));
   });
@@ -1875,7 +1848,8 @@ int dsec_equal(const Lit_model& a, const Lit_model& b, int timeout_s) {
   } else if (Aig_Man_t* aig = Abc_NtkToDar(ntk, 0, 1); aig != nullptr) {
     Fra_Sec_t sp;
     Fra_SecSetDefaultParams(&sp);
-    sp.TimeLimit      = std::max(1, timeout_s);
+    sp.TimeLimit      = 0;  // never a wall clock: the global induction conflict count bounds it
+    sp.nBTLimitGlobal = std::max(1, conflicts);
     sp.fSilent        = 1;
     sp.fVerbose       = 0;
     sp.fUsePdr        = 0;  // SAT sweeping + induction only: PDR, interpolation and
@@ -1888,9 +1862,9 @@ int dsec_equal(const Lit_model& a, const Lit_model& b, int timeout_s) {
   return rv == 1 ? 3 : 0;
 }
 
-// dsec overruns its TimeLimit on large models (15 s at a 3 s limit on Rocket):
-// run it in a child and kill it at the limit.
-int dsec_bounded(const Lit_model& a, const Lit_model& b, int timeout_s) {
+// dsec in a child process, so an ABC crash cannot take lhd down. Bounded by its
+// conflict counts only (the retired wall kill made the answer load-dependent).
+int dsec_bounded(const Lit_model& a, const Lit_model& b, int conflicts) {
   int fds[2];
   if (pipe(fds) != 0) {
     return 0;
@@ -1903,19 +1877,21 @@ int dsec_bounded(const Lit_model& a, const Lit_model& b, int timeout_s) {
   }
   if (pid == 0) {
     close(fds[0]);
-    const auto r = static_cast<unsigned char>(dsec_equal(a, b, timeout_s));
+    const auto r = static_cast<unsigned char>(dsec_equal(a, b, conflicts));
     (void)!write(fds[1], &r, 1);
     _exit(0);
   }
   close(fds[1]);
-  unsigned char r  = 0;
-  pollfd        pf = {fds[0], POLLIN, 0};
-  if (poll(&pf, 1, std::max(1, timeout_s) * 1000) <= 0 || read(fds[0], &r, 1) != 1) {
-    r = 0;  // timed out, or the child died
+  unsigned char r = 0;
+  ssize_t       n = 0;
+  while ((n = read(fds[0], &r, 1)) < 0 && errno == EINTR) {
+  }
+  if (n != 1) {
+    r = 0;  // the child died without an answer
   }
   close(fds[0]);
-  kill(pid, SIGKILL);
-  waitpid(pid, nullptr, 0);
+  while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {
+  }
   return r;
 }
 
@@ -1997,7 +1973,7 @@ int replay(const Lit_model& m, const Trace& tr, int frames) {
 }
 
 // bmc3 on the model alone: true when target cannot be 1 in `frames` frames.
-bool model_bmc_clean(const Lit_model& m, int frames, int timeout_s) {
+bool model_bmc_clean(const Lit_model& m, int frames, int conflicts) {
   if (frames <= 0) {
     return true;
   }
@@ -2008,7 +1984,8 @@ bool model_bmc_clean(const Lit_model& m, int frames, int timeout_s) {
   Saig_ParBmc_t pars;
   Saig_ParBmcSetDefaultParams(&pars);
   pars.nFramesMax = frames;
-  pars.nTimeOut   = timeout_s;
+  pars.nTimeOut   = 0;  // a conflict count, never a wall clock
+  pars.nConfLimit = conflicts;
   pars.fSilent    = 1;
   const int rv    = Abc_NtkDarBmc3(ntk, &pars, 0);
   Abc_NtkDelete(ntk);
@@ -2098,7 +2075,7 @@ void replay_debug(const Lit_model& m, const char* file, const std::string& name,
 }
 
 // One query: build the sequential AIG and run bmc3.
-Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int timeout_s) {
+Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int conflicts) {
   Seq_answer ans;
   Abc_Ntk_t* ntk = Abc_NtkAlloc(ABC_NTK_STRASH, ABC_FUNC_AIG, 1);
   ntk->pName     = Extra_UtilStrsav(const_cast<char*>("lhd_bmc"));
@@ -2375,7 +2352,7 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int timeout_s) {
       const Trace tr = trace_parse(read_file(dir + "/cex.txt"));
       const int   f  = tr.empty() ? -1 : replay(*lm, tr, m.frames);
       const int   w0 = p.always ? 0 : m.reset_hold;  // nothing can fail earlier
-      if (f >= 0 && (f <= w0 || model_bmc_clean(*lm, f, timeout_s))) {
+      if (f >= 0 && (f <= w0 || model_bmc_clean(*lm, f, conflicts))) {
         Seq_answer a;
         a.frame = f;
         a.exact = true;
@@ -2407,7 +2384,10 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int timeout_s) {
       Lit_model         old;
       auto              oa = answer_parse(read_file(dir + "/answer" + sfx + ".txt"));
       if (oa && (m.run_id.empty() || oa->run != m.run_id) && model_parse(read_file(dir + "/model" + sfx + ".txt"), old)
-          && (tier = k == 0 ? seq_equal(old, *lm, m.sec_s) : model_text(old) == model_text(*lm) ? 1 : comb_equal(old, *lm)) != 0) {
+          && (tier = k == 0                               ? seq_equal(old, *lm, m.sec_conflicts)
+                     : model_text(old) == model_text(*lm) ? 1
+                                                          : comb_equal(old, *lm))
+                 != 0) {
         old_ans = oa;
       }
     }
@@ -2446,7 +2426,8 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int timeout_s) {
   Saig_ParBmc_t pars;
   Saig_ParBmcSetDefaultParams(&pars);
   pars.nFramesMax = m.frames;
-  pars.nTimeOut   = timeout_s;
+  pars.nTimeOut   = 0;  // a conflict count, never a wall clock
+  pars.nConfLimit = conflicts;
   pars.fSilent    = 1;
   const int rv    = Abc_NtkDarBmc3(ntk, &pars, 0);
   if (rv == 0 && ntk->pSeqModel != nullptr) {
@@ -2510,7 +2491,7 @@ Seq_answer seq_bmc_one(const Seq_model& m, size_t pix, int timeout_s) {
   }
   if (lm && p.pdr && ans.frame == kSeqClean) {
     std::vector<Cube> inv = seed;
-    if (pdr_prove(*lm, inv, m.pdr_s)) {
+    if (pdr_prove(*lm, inv, m.pdr_conflicts)) {
       ans.unbounded = true;
       ans.how       = seed.empty() ? "pdr" : "pdr+inv";
       if (!dir.empty()) {
@@ -2557,7 +2538,7 @@ bool unpack(std::string_view s, size_t nwatch, Seq_answer& a) {
 }
 }  // namespace
 
-std::vector<Seq_answer> abc_seq_bmc(const Seq_model& m, int64_t deadline_ms) {
+std::vector<Seq_answer> abc_seq_bmc(const Seq_model& m, int64_t conflicts) {
   std::vector<Seq_answer> out(m.props.size());
   if (m.props.empty() || m.frames <= 0) {
     return out;
@@ -2573,16 +2554,16 @@ std::vector<Seq_answer> abc_seq_bmc(const Seq_model& m, int64_t deadline_ms) {
     close(fds[1]);
     return out;
   }
-  if (pid == 0) {  // child: ABC has no wall clock of its own
+  if (pid == 0) {  // child: ABC in its own process (a crash cannot take lhd down)
     close(fds[0]);
     if (int devnull = open("/dev/null", O_WRONLY); devnull >= 0) {
       dup2(devnull, STDOUT_FILENO);
       close(devnull);
     }
     ensure_abc_started();
-    const int tsec = deadline_ms > 0 ? static_cast<int>(std::max<int64_t>(1, deadline_ms / 1000)) : 0;
+    const int climit = static_cast<int>(std::clamp<int64_t>(conflicts, 0, INT32_MAX));
     for (size_t i = 0; i < m.props.size(); ++i) {
-      const std::string body = pack(seq_bmc_one(m, i, tsec));
+      const std::string body = pack(seq_bmc_one(m, i, climit));
       unsigned char     hdr[8];
       put_u32(hdr, static_cast<uint32_t>(i));
       put_u32(hdr + 4, static_cast<uint32_t>(body.size()));
@@ -2595,9 +2576,7 @@ std::vector<Seq_answer> abc_seq_bmc(const Seq_model& m, int64_t deadline_ms) {
     _exit(0);
   }
   close(fds[1]);
-  const auto  t0 = std::chrono::steady_clock::now();
   std::string buf;
-  bool        expired = false;
   for (;;) {
     while (buf.size() >= 8) {  // complete records
       const auto idx = get_u32(reinterpret_cast<const unsigned char*>(buf.data()));
@@ -2611,18 +2590,8 @@ std::vector<Seq_answer> abc_seq_bmc(const Seq_model& m, int64_t deadline_ms) {
       }
       buf.erase(0, 8 + static_cast<size_t>(len));
     }
-    int wait_ms = -1;
-    if (deadline_ms > 0) {
-      const auto left = deadline_ms
-                        - std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-      if (left <= 0) {
-        expired = true;
-        break;
-      }
-      wait_ms = static_cast<int>(left);
-    }
     pollfd    pf{fds[0], POLLIN, 0};
-    const int pr = poll(&pf, 1, wait_ms);
+    const int pr = poll(&pf, 1, -1);
     if (pr == 0) {
       continue;
     }
@@ -2640,9 +2609,6 @@ std::vector<Seq_answer> abc_seq_bmc(const Seq_model& m, int64_t deadline_ms) {
     buf.append(chunk, static_cast<size_t>(n));
   }
   close(fds[0]);
-  if (expired) {
-    kill(pid, SIGKILL);
-  }
   int status = 0;
   while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
   }

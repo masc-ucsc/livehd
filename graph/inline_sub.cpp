@@ -82,8 +82,8 @@ struct Host_state {
   // definition once per batch.
   Io_decl_index                       io_decls;
   // The batch's wall deadline (unset = none) and whether a splice stopped at it.
-  std::chrono::steady_clock::time_point deadline{};
-  bool                                  timed_out = false;
+  livehd::work_clock::time_point      deadline{};
+  bool                                budget_spent = false;
 };
 
 }  // namespace detail
@@ -197,19 +197,24 @@ private:
   bool                                                                             inst_inputs_indexed_ = false;
   std::vector<hhds::Node_class>                                                    cloned_subs_;
   uint32_t                                                                         deadline_ticks_ = 0;
+  // Work units per splice step (a node clone or edge rewire, ~1-4 us):
+  // work_clock charges 250 units per ~ms of cvc5.
+  static constexpr int64_t                                                         kInlineUnitsPerStep = 1;
 
   // The batch deadline (Host_inliner) has passed: checked once every 4096
   // steps of a splice's node walks, so a lone splice or an unset deadline
   // costs one compare per step. Sets failed_: the caller abandons the host.
+  // Each step is counted work (livehd::work_clock, kInlineUnitsPerStep), so the
+  // run allowance stops a splice at the same step on any machine and load.
   [[nodiscard]] bool past_deadline() {
-    if (host_state_ == nullptr || host_state_->deadline == std::chrono::steady_clock::time_point{}
-        || (++deadline_ticks_ & 4095U) != 0) {
+    livehd::work_clock::charge(kInlineUnitsPerStep);
+    if (host_state_ == nullptr || host_state_->deadline == livehd::work_clock::time_point{} || (++deadline_ticks_ & 4095U) != 0) {
       return false;
     }
-    if (std::chrono::steady_clock::now() < host_state_->deadline) {
+    if (livehd::work_clock::now() < host_state_->deadline) {
       return false;
     }
-    host_state_->timed_out = true;
+    host_state_->budget_spent = true;
     failed_                = true;
     return true;
   }
@@ -854,12 +859,12 @@ bool Sub_inliner::run() {
 
 }  // namespace
 
-Host_inliner::Host_inliner(hhds::Graph* host, std::string_view from_pass, std::chrono::steady_clock::time_point deadline)
+Host_inliner::Host_inliner(hhds::Graph* host, std::string_view from_pass, livehd::work_clock::time_point deadline)
     : host_(host), from_pass_(from_pass), state_(std::make_unique<detail::Host_state>()) {
   state_->deadline = deadline;
 }
 
-bool Host_inliner::timed_out() const { return state_->timed_out; }
+bool Host_inliner::budget_spent() const { return state_->budget_spent; }
 
 Host_inliner::~Host_inliner() {
   try {

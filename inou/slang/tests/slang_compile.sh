@@ -182,7 +182,7 @@ run_one() { # <tier> <file>
   base=${declared_top:-$base}
   # Per-fixture LEC budget. lec.py's outer watchdog is 2x this and bounds the
   # WHOLE process (slang parse + upass + tolg + cgen + encode + solve), while
-  # formal.timeout bounds solving only -- so a fixture whose total wall time
+  # formal.work_budget bounds solving only -- so a fixture whose total wall time
   # exceeds 2x the default 5s can never even reach the --sanity allowance; it
   # dies on the watchdog. Such a fixture declares the budget it actually needs.
   local lec_timeout

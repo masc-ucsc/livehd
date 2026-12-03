@@ -1,6 +1,6 @@
 /*
 :lec_top: cbo
-:lec_set: formal.phase_sched=false formal.timeout=60
+:lec_set: formal.phase_sched=false formal.work_budget=85
 Every clock is bit 1 of a multi-bit input, in a design that needs edge
 normalization (a negedge flop). One bit used alone is one clock, so
 pass.single_edge normalizes it -- rebinding every clock_pin to a SELECT of that

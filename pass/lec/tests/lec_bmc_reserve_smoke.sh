@@ -26,18 +26,22 @@ endmodule
 (w/'bad.v').write_text(src.replace('q ^ a','q ^ ~a').replace('q <= d','q <= ~d'))
 with (w/'compile.log').open('w') as log:
  subprocess.run([lhd,'compile',str(w/'cell.v'),'--top','budget_cell','--emit-dir',f'lg:{w}/models','--workdir',str(w/'cell-work')],stdout=log,stderr=subprocess.STDOUT,check=True,timeout=10)
-env=dict(os.environ,LHD_LEC_RACER_STALL_S='60',LHD_LEC_RACER_STALL_ONLY='0')
+# The collapsed induction racer (id 0) spends its whole induction share (1 of the 2
+# work units) up front: the deterministic stand-in for a stalled attempt.
+env=dict(os.environ,LHD_LEC_RACER_SPEND_UNITS='1',LHD_LEC_RACER_STALL_ONLY='0')
 for tag,impl,verdict in [('equal','ref.v','proven-bounded'),('bug','bad.v','refuted-cex')]:
  cmd=[lhd,'lec','--set','formal.effort=proof','--ref',str(w/'ref.v'),'--impl',str(w/impl),'--top','top','--lib',f'lg:{w}/models','--workdir',str(w/tag),'--result-json',str(w/(tag+'.json'))]
  # Test the solver's reserved budget, not counterexample testbench generation:
  # simfail_run=false still recompiles both inputs to emit the Pyrope replay.
- for setting in ['formal.lec.semdiff=none','lhd.jobs=2','formal.timeout=2','formal.lec.int_blast=off','formal.simfail=false']:
+ for setting in ['formal.lec.semdiff=none','lhd.jobs=2','formal.work_budget=2','formal.lec.int_blast=off','formal.simfail=false']:
   cmd+=['--set',setting]
  start=time.monotonic()
  with (w/(tag+'.log')).open('w') as log:
-  result=subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,env=env,timeout=12)
+  result=subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,env=env,timeout=240)  # a hang guard only
  text=(w/(tag+'.log')).read_text();data=json.loads((w/(tag+'.json')).read_text());lec=data.get('lec',{})
- assert time.monotonic()-start<10,(tag,text)
+ # The allowance is counted work (owner rule 2026-12-02), not wall time: bound the work the run reports
+ # (2 units for the collapsed attempt + flat BMC, a 1-unit floor each, 250,000 counted steps per unit).
+ assert 0<lec.get('work_units',0)<=6*250000,(tag,lec,text)
  assert lec.get('verdict')==verdict,(tag,data,text)
  assert result.returncode==(0 if verdict.startswith('proven') else 10),(tag,result.returncode,text)
  assert re.search(r"(TIMEOUT|UNSUPPORTED|UNDISCHARGED|UNCONFIRMED|UNPAIRED|UNCHECKED|VACUOUS|UNEXPLAINED) under collapse", text) and "-> flat retry" in text,(tag,text)

@@ -101,7 +101,7 @@ TEST(SolverProfile, LazyArithmeticNeverReportsFalseSat) {
   cvc5::TermManager tm;
   cvc5::Solver      solver(tm);
   solver.setLogic("QF_BV");
-  configure_solver(solver, solver_profile("lazy"), {.witness = true, .timeout_ms = 1000});
+  configure_solver(solver, solver_profile("lazy"), {.witness = true, .work_ticks = 1000});
   auto bv = tm.mkBitVectorSort(16);
   auto a = tm.mkConst(bv, "a"), b = tm.mkConst(bv, "b"), c = tm.mkConst(bv, "c");
   auto lhs = tm.mkTerm(Kind::BITVECTOR_MULT, {a, tm.mkTerm(Kind::BITVECTOR_ADD, {b, c})});
@@ -171,18 +171,22 @@ TEST(SolverProfile, SlicedBaseCannotRefuteWithoutFullConstraintsAndModel) {
 }
 
 #ifdef LIVEHD_CVC5_SOURCE_BUILD
+// The caps are cvc5 resource allowances (work ticks): small ones stop in the
+// bit-blast, larger ones reach CryptoMiniSat, whose own search cvc5 does not
+// bound by resources (see configure_solver). 8 bits keeps that search to
+// milliseconds; at 16 bits an unbounded CMS solve of this identity ran minutes.
 TEST(SolverProfile, CryptoMiniSatTimeoutCannotBecomeFalseSat) {
   for (const auto cap : {1, 3, 5, 20, 80, 250}) {
     cvc5::TermManager tm;
     cvc5::Solver      solver(tm);
     solver.setLogic("QF_BV");
-    configure_solver(solver, solver_profile("eager-cms"), {.witness = false, .timeout_ms = cap});
-    auto bv = tm.mkBitVectorSort(16);
+    configure_solver(solver, solver_profile("eager-cms"), {.witness = false, .work_ticks = cap});
+    auto bv = tm.mkBitVectorSort(8);
     auto a = tm.mkConst(bv, "a"), b = tm.mkConst(bv, "b");
     auto product = tm.mkTerm(Kind::BITVECTOR_MULT, {tm.mkTerm(Kind::BITVECTOR_UDIV, {a, b}), b});
     auto sum     = tm.mkTerm(Kind::BITVECTOR_ADD, {product, tm.mkTerm(Kind::BITVECTOR_UREM, {a, b})});
     solver.assertFormula(
-        tm.mkTerm(Kind::AND, {tm.mkTerm(Kind::DISTINCT, {b, tm.mkBitVector(16, 0)}), tm.mkTerm(Kind::DISTINCT, {sum, a})}));
+        tm.mkTerm(Kind::AND, {tm.mkTerm(Kind::DISTINCT, {b, tm.mkBitVector(8, 0)}), tm.mkTerm(Kind::DISTINCT, {sum, a})}));
     EXPECT_FALSE(solver.checkSat().isSat()) << "CryptoMiniSat timeout=" << cap;
   }
 }

@@ -98,3 +98,28 @@ TEST(LegrouteFailure, WorstGcellsAreNamedWorstFirst) {
   EXPECT_STREQ(d["worst_gcells"][0]["term"].GetString(), "route_h");
   EXPECT_EQ(d["worst_gcells"][0]["row"].GetInt(), 22);
 }
+
+TEST(LegrouteFailure, EveryTermOverIsNamedAndTheModelReported) {
+  auto r                = clean();
+  r.overflow_tracks     = 4;
+  r.route_full_gcells   = 9;
+  r.route_peak          = 1.8;
+  r.density_full_gcells = 1;
+  r.density_peak        = 1.02;
+  for (int i = 0; i < 10; ++i) {  // ten route gcells worse than the one density gcell
+    r.full_gcells.push_back({"route_h", i, i, 1.0 * i, 1.0 * i, 1.1 + 0.07 * i});
+  }
+  r.full_gcells.push_back({"density", 40, 41, 50.0, 51.0, 1.02});
+  const auto f = lp::legroute_failure(r, false, "real");
+  ASSERT_EQ(f.worst.size(), 8u);
+  EXPECT_EQ(f.worst.back().term, "density");  // kept although seven route gcells are worse
+  EXPECT_DOUBLE_EQ(f.worst.front().value, 1.1 + 0.07 * 9);
+  EXPECT_EQ(f.terms_over(), "route 9 gcells (peak 1.80), density 1 gcells (peak 1.02)");
+  EXPECT_NE(f.line().find("(real route)"), std::string::npos) << f.line();
+  EXPECT_NE(f.line().find("; over 100%: route 9 gcells"), std::string::npos) << f.line();
+  const auto d = parse(f.json());
+  EXPECT_STREQ(d["model"].GetString(), "real");
+  EXPECT_STREQ(d["terms_over"].GetString(), f.terms_over().c_str());
+  EXPECT_STREQ(parse(lp::legroute_failure(clean(), false).json())["model"].GetString(), "comfort");
+  EXPECT_TRUE(lp::legroute_failure(clean(), false).terms_over().empty());
+}

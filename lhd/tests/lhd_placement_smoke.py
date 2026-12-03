@@ -66,12 +66,12 @@ subprocess.run(['lhd/lhd', 'pass', 'liberty', 'gensim', str(libdir/'sky130hd.lib
                check=True, capture_output=True, timeout=15)
 proof = root / 'proof.json'
 subprocess.run(['lhd/lhd', 'lec', '--impl', f'lg:{root}/W/synth/net', '--ref', f'verilog:{source}',
-                '--lib', f'lg:{root}/models', '--top', 'dut', '--set', 'formal.effort=proof', '--set', 'formal.timeout=5',
+                '--lib', f'lg:{root}/models', '--top', 'dut', '--set', 'formal.effort=proof', '--set', 'formal.work_budget=5',
                 '--workdir', str(root/'lec'), '--result-json', str(proof), '-q'],
                check=True, capture_output=True, timeout=30)
 proof_data = json.loads(proof.read_text())['lec']
 # LEC-test ruling: a timeout at the 5 s budget passes; refuted or a crash fails.
-assert proof_data['verdict'] in ('proven-full', 'timeout-time', 'timeout-memory'), proof_data
+assert proof_data['verdict'] in ('proven-full', 'timeout-budget', 'timeout-memory'), proof_data
 assert proof_data['verdict'] != 'proven-full' or not proof_data['bounded'], proof_data
 first_def = (root/'def/out.def').read_bytes()
 warm = run('warm', ['--set', 'synth.place=true', '--emit-dir', f'def:{root}/def'])

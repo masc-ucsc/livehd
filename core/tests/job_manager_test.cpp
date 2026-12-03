@@ -61,12 +61,14 @@ TEST(JobManager, OwnLoadDoesNotDrainCapacityTwice) {
   host.load  = 1;
   EXPECT_TRUE(manager.try_acquire(Job_class::sim_compile));
 }
-TEST(JobManager, MemoryPredictionLearnsAndWaitHasDeadline) {
+TEST(JobManager, MemoryPredictionLearnsAndQueues) {
   Job_manager manager(roomy);
   manager.configure(1);
   auto first  = manager.acquire(Job_class::formal_arm, 64);
   auto before = manager.stats()[0].bytes_per_unit;
-  EXPECT_FALSE(manager.acquire(Job_class::sim_compile, 1, 0, Job_manager::Clock::now() + std::chrono::milliseconds(10)));
+  // acquire() has no wall deadline any more (owner rule 2026-12-02): a full
+  // manager refuses a non-blocking try instead.
+  EXPECT_FALSE(manager.try_acquire(Job_class::sim_compile, 1, 0));
   first.complete(96ull << 20);
   EXPECT_GT(manager.stats()[0].bytes_per_unit, before);
 }
@@ -118,7 +120,7 @@ TEST(JobManager, KilledModifierCannotWedgeSharedAdmission) {
     int status = 0;
     ASSERT_EQ(waitpid(child, &status, 0), child);
     manager.reap_tree(child);
-    auto slot = manager.acquire(Job_class::sim_compile, 1, 0, Job_manager::Clock::now() + std::chrono::milliseconds(50));
+    auto slot = manager.try_acquire(Job_class::sim_compile, 1, 0);
     ASSERT_TRUE(slot);
     EXPECT_EQ(manager.stats()[0].active, 0u);
   }

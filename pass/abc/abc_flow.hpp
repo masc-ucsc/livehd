@@ -27,7 +27,7 @@ struct Flow_plan {
 };
 using Flow_qor = std::optional<std::pair<float, double>>;
 enum class Flow_status { completed, refused, failed };
-enum class Flow_refusal { none, time, memory };
+enum class Flow_refusal { none, memory };  // no time refusal: admission never reads a clock
 struct Flow_result {
   Flow_status  status = Flow_status::completed;
   std::string  stage, command, candidate;

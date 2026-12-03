@@ -15,6 +15,19 @@ struct Route_setting {
 inline constexpr int           flat_route       = static_cast<int>(Route_mode::flat);
 inline constexpr int           chunk_route      = static_cast<int>(Route_mode::chunk);
 inline constexpr int           repair_route     = static_cast<int>(Route_mode::repair);
+// Settings retired by the owner rule of 2026-12-02 (no routed result may depend on time): `lhd route` refuses each with
+// its hint. The work counts replace them at 2,000,000 search expansions per old CPU second (the median rate of 309
+// routed runs, 11-28..12-02, on the 128-core reference machine).
+struct Route_retired_setting {
+  std::string_view name;
+  std::string_view hint;
+};
+inline constexpr Route_retired_setting route_retired_settings[] = {
+    {    "time_limit", "use route.work_limit=<search expansions> (deterministic) or route.watchdog_s=<s> (fails the run)"},
+    {"worker_seconds",                     "use route.worker_work=<search expansions per home> (120 s was 240,000,000)"},
+    {"finish_seconds",                "use route.finish_work=<search expansions for the coordinator> (600 s was 1,200,000,000)"},
+    {       "seconds",                  "use route.pass_work=<search expansions per repair pass> (120 s was 240,000,000)"},
+};
 inline constexpr Route_setting route_settings[] = {
     {            "trace",     flat_route,    Route_value::path,"Trace routing of this net."                                                                                        },
     {             "anim",     flat_route,    Route_value::path,"Write a JSON-lines animation log of the run (cells, wires, rip-ups, failures)."                                },
@@ -67,7 +80,7 @@ inline constexpr Route_setting route_settings[] = {
     {  "pin_guard_power",                              flat_route,  Route_value::number,                   "A guarded landing weighs 1 / (its pin's free landings)^power."},
     {   "pin_guard_span",                              flat_route,  Route_value::number,                  "Nets with a wider pin box (um, half perimeter) pay no pin guard; 0: all."},
     {  "negotiate_final",                              flat_route,    Route_value::flag,                      "Negotiated rip-up only in the final passes, not in route-first."},
-    {       "first_frac",                              flat_route,  Route_value::number,  "Share of time_limit route-first may use before the final passes take the rest (0: no cap)."},
+    {       "first_frac",                              flat_route,  Route_value::number,  "Share of work_limit (expansions) route-first may use before the final passes take the rest (0: no cap)."},
     {       "pocket_rip",                              flat_route, Route_value::integer, "A closed-off pin rips up to this many nets whose metal bounds its region, on any layer."},
     {        "hist_cost",                              flat_route,  Route_value::number,           "Pitches a wire pays per time a stop closed off a pin's region (0: off)."},
     {        "neg_cross",                              flat_route,  Route_value::number,        "Negotiated repair: pitches to cross another net's wire, times the pass and its history."},
@@ -125,6 +138,7 @@ inline constexpr Route_setting route_settings[] = {
     {  "recover_victims",                              flat_route, Route_value::integer,                "Recovery 2: most nets one negotiated repair may rip."},
     {"recover_expansion_ratio",                        flat_route,  Route_value::number,                "Recovery: search expansions all repair passes may spend, in multiples of pass 0's (0: no limit)."},
     {"recover_expansion_after_retry",                  flat_route, Route_value::integer,                "Recovery: 1: recover_expansion_ratio is in multiples of pass 0 plus the retry pass and caps the passes after it (0: pass 0, all repair passes)."},
+    {"verify_repair",                                  flat_route, Route_value::integer,                "With the verify: rounds of a last pass that rips the nets of each geometry finding and routes them again, kept only with fewer findings and no net lost (0: off)."},
     {"post_atomic_stop",                               flat_route, Route_value::integer,                "Recovery: a rip-up queue pass ends, with the passes, once it is this many routed nets below its start between chains (0: never)."},
     {"budget_retry_mult",                              flat_route,  Route_value::number,                "A connection whose search ended on its budget gets this many times the budget on its next attempts (1 or less: off)."},
     {"guide_heur",                                     flat_route,    Route_value::flag,                "A bound connection's search heuristic follows its global route's gcells (a guided search)."},
@@ -145,13 +159,14 @@ inline constexpr Route_setting route_settings[] = {
     {        "stop_frac",                              flat_route,  Route_value::number,          "Stop routing new nets once this fraction has wires; the rest stays unrouted."},
     {        "long_frac",                              flat_route,  Route_value::number,                                      "Fraction of longest data nets routed first."},
     {       "space_frac",                              flat_route,  Route_value::number,                      "Fraction of worst-slack data nets given extra wire spacing."},
-    {       "time_limit",                              flat_route,  Route_value::number,                     "CPU seconds for the routing loop. Zero removes the deadline."},
+    {       "work_limit",                              flat_route, Route_value::integer,      "Search expansions one run of the routing loop may spend; the rest stays unrouted (0: no limit)."},
+    {       "watchdog_s", flat_route | chunk_route | repair_route,  Route_value::number,     "Wall seconds before a routing run FAILS naming its stage and counters; a livelock guard (0: off)."},
     {      "anchor_frac",                              flat_route,  Route_value::number,             "Fraction of worst-slack nets whose cells become fixed after routing."},
     {        "crit_frac",                flat_route | chunk_route,  Route_value::number,                        "Fraction of ordinary nets prioritized by input pin slack."},
     {         "pd_alpha", flat_route | chunk_route | repair_route,  Route_value::number,                                                 "Tree path-delay weight in [0,1]."},
-    {   "worker_seconds",                             chunk_route,  Route_value::number,                                                    "Routing CPU seconds per home."},
-    {   "finish_seconds",                             chunk_route,  Route_value::number,                                         "Routing CPU seconds for the coordinator."},
-    {          "seconds",                            repair_route,  Route_value::number,                                             "Routing CPU seconds per repair pass."},
+    {      "worker_work",                             chunk_route, Route_value::integer,                          "Search expansions per home (default 240,000,000)."},
+    {      "finish_work",                             chunk_route, Route_value::integer,              "Search expansions for the coordinator (default 1,200,000,000)."},
+    {        "pass_work",                            repair_route, Route_value::integer,                   "Search expansions per repair pass (default 240,000,000)."},
     {            "order",                              flat_route,   Route_value::order,                                         "Net order: short, long, pins or fewpins."},
     {             "grid",                             chunk_route,    Route_value::grid,             "Routing homes NXxNY. Default is the measured two- or four-home grid."},
     {          "release",                             chunk_route, Route_value::indices,                        "Comma-separated home indices returned to the coordinator."},

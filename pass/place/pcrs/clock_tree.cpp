@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <format>
 #include <limits>
 #include <map>
 #include <numeric>
@@ -336,7 +337,7 @@ public:
       }
     }
     while (top.size() > 1) {
-      if (limits.allow_source_fork && source && source->direct.empty() && top.size() <= limits.fanout
+      if (limits.allow_source_fork && source && source->direct.empty() && top.size() <= limits.stage_fanout(false)
           && faster_direct_fork(top, *source)) {
         break;
       }
@@ -571,7 +572,7 @@ private:
           roots.push_back(band.front());
         }
         top = std::move(roots);
-        if (top.size() <= limits.fanout) {
+        if (top.size() <= limits.stage_fanout(false)) {
           std::vector<Load> next;
           partition(top, 0, top.size(), false, next);
           top = std::move(next);
@@ -962,7 +963,7 @@ private:
   // small group, each pin's own site, and take the legal one with the least delay. A group that cannot be split,
   // a discrete gate fork, is infeasible only when no site works.
   std::optional<Clock_branch> fit(std::span<const Load> loads, Bounds b, bool leaf) const {
-    if (loads.size() > limits.fanout) {
+    if (loads.size() > limits.stage_fanout(leaf)) {
       return {};
     }
     if (auto middle = fit_at(loads, std::midpoint(b.xl, b.xh), std::midpoint(b.yl, b.yh), leaf)) {
@@ -1031,7 +1032,7 @@ private:
     // The grouping limit bounds what a planned stage fans out to. Pins the existing source keeps (a discrete gate's
     // fork, a retained phase pin) were on it before the tree: they count against its own Liberty limit below, and a
     // source with more of them than the leaf knob is not a reason to fail the build.
-    if (loads.size() > limits.fanout) {
+    if (loads.size() > limits.stage_fanout(leaf)) {
       return {};
     }
     double radius = 0, sink_limit = existing ? direct_slew : std::numeric_limits<double>::infinity();
@@ -1484,7 +1485,17 @@ private:
       throw Clock_infeasible(
           "no legal clock repeater chain "
           + (source ? "from source to " + sinks[children.front().first].name
-                    : "between " + sinks[children.front().first].name + " and " + sinks[children.back().first].name));
+                    : "between " + sinks[children.front().first].name + " and " + sinks[children.back().first].name)
+          + std::format(" ({:.0f} um", length)
+          // The usual cause from a source: its retained pins alone already use its drive, so no first stage fits.
+          + (source
+                     && std::ranges::none_of(drivers,
+                                             [&](const Clock_driver& d) {
+                                               Load input{0, 0, x, y, d.input_ff, d.input_max_slew_ps};
+                                               return fit_at(std::span(&input, 1), x, y, false, {}, source).has_value();
+                                             })
+                 ? std::format("; the source drives no buffer input beside it with its {} retained pins)", direct_loads.size())
+                 : std::string(")")));
     }
     std::array storage{children.front(), children.back()};
     auto       tips = std::span(storage).first(children.size());
@@ -1604,10 +1615,10 @@ private:
     }
     const bool horizontal = b.xh - b.xl >= b.yh - b.yl;
     size_t     mid        = lo + n / 2;
-    if (n > limits.fanout) {
+    if (const size_t cap = limits.stage_fanout(leaf); n > cap) {
       // More than a group's worth: cut whole groups' worth off, so the pieces fill to the limit. Halving by count
       // alone leaves 25 pins as 12 and 13, and 51,677 as 4,096 leaves of about 12 instead of 2,154 of 24.
-      const size_t g = (n + limits.fanout - 1) / limits.fanout;
+      const size_t g = (n + cap - 1) / cap;
       mid            = lo + n * (g / 2) / g;
     }
     // A discrete gate fork with more pins than a leaf may drive has no common leaf at any site (NVDLA partition_o: 45

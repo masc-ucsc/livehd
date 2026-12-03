@@ -43,6 +43,9 @@ Legroute_options resolved_legroute_options(const Legroute_options& o, const phys
   if (o.share_from_profile && profile && profile->route_layer_adjustment > 0) {
     out.capacity_share = 1.0 - profile->route_layer_adjustment;
   }
+  if (o.pg_partial_from_profile && profile && profile->legroute_pg_partial_tracks) {
+    out.pg_partial_tracks = true;
+  }
   return out;
 }
 

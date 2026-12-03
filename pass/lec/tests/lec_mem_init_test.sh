@@ -82,10 +82,10 @@ sync_rom sb "(1,2,3,4)"
 sync_rom sc "(1,2,3,9)"  # wrong init
 
 # final_word: the verdict word of the FINAL top-level `lec: '<top>' <WORD>` line
-# (pass/lec/property_types.hpp: PROVEN-full, PROVEN-bounded(n), TIMEOUT-time,
+# (pass/lec/property_types.hpp: PROVEN-full, PROVEN-bounded(n), TIMEOUT-budget,
 # REFUTED-cex, REFUTED-unchecked, ...); empty when the run printed none.
 final_word() {
-  grep -aE "^lec: '[^']+' " | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(time|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' '
+  grep -aE "^lec: '[^']+' " | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(budget|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' '
 }
 verdict() {  # $1=ref.v $2=impl.prp $3=top -> the final verdict word
   $LHD lec --set formal.effort=proof --ref "verilog:$WORK/$1" --impl "pyrope:$WORK/$2" --top "$3" \

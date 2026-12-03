@@ -865,6 +865,7 @@ Clock_planning_model clock_planning_model(const Options& options, const liberty:
   limits.trunk_drive_steps = options.clock_trunk_drive_steps;
   limits.source_buffer     = options.clock_source_buffer;
   limits.source_root_um    = options.clock_source_root_um;
+  limits.trunk_fanout      = options.clock_trunk_fanout;
   limits.pad_limit_ps      = options.clock_pad_limit_ps;
   limits.split_scheduled_leaves
       = (options.clock_balance || options.clock_split_scheduled_leaves) && !options.clock_leaf_schedule.empty();
@@ -1346,6 +1347,49 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
           source.driver = source_cell(tech, cell->second, pin->second, placed.prects, drive.input_slew_ps);
         }
       }
+      // The reach rule above keeps a retained pin near the source, not within its drive: a weak source with retained pins on
+      // all sides can exceed its slew limit before the tree adds anything, and then no repeater chain can start at it (NVDLA
+      // partition_o: a synthesis BUFx2 at the die edge, six fork pins on 444 um of wire, 'no legal clock repeater chain from
+      // source'). The farthest retained pins then join the tree as ordinary sinks, one at a time, until the source drives the
+      // rest and, when the domain has a tree, one buffer input beside it. A source that drives them is left as it was.
+      if (!source.direct.empty() && !drivers.empty()) {
+        const auto& first  = *std::ranges::min_element(drivers, {}, &pcrs::Clock_driver::input_ff);
+        const auto  drives = [&] {
+          auto probe = source;
+          if (!d.loads.empty()) {
+            probe.direct.push_back({Pin_label(std::string("__pcrs_retained_probe")),
+                                    source.x_um,
+                                    source.y_um,
+                                    first.input_ff,
+                                    false,
+                                    first.input_max_slew_ps});
+          }
+          try {
+            (void)pcrs::plan_clock_tree({}, {}, limits, probe);
+            return true;
+          } catch (const pcrs::Clock_infeasible&) {
+            return false;
+          }
+        };
+        while (!source.direct.empty() && !drives()) {
+          const auto distance
+              = [&](const pcrs::Clock_sink& s) { return std::abs(s.x_um - source.x_um) + std::abs(s.y_um - source.y_um); };
+          size_t k = 0;
+          for (size_t j = 1; j < source.direct.size(); ++j) {
+            if (std::pair{distance(source.direct[k]), source.direct[k].name}
+                < std::pair{distance(source.direct[j]), source.direct[j].name}) {
+              k = j;
+            }
+          }
+          d.loads.push_back(source.direct[k]);
+          d.sinks.push_back(d.direct[k]);
+          d.pins.push_back(direct_pins[k]);
+          source.direct.erase(source.direct.begin() + long(k));
+          d.direct.erase(d.direct.begin() + long(k));
+          direct_pins.erase(direct_pins.begin() + long(k));
+          ++retained_demoted;
+        }
+      }
       d.source_model = std::move(source);
       plans.push_back(std::move(d));
     }
@@ -1366,6 +1410,7 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   Clock_schedule schedule;
   schedule.balance            = options.clock_balance;
   schedule.balance_unverified = options.clock_balance_unverified;
+  schedule.balance_bounds     = options.clock_balance_bounds;
   schedule.windows            = options.clock_windows;
   for (const auto& [name, steps] : options.clock_leaf_schedule) {
     const auto pin = pin_ids.find(name);

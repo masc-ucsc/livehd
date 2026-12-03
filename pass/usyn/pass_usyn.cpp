@@ -532,7 +532,7 @@ std::string shared_budget_suffix() {
 // A refusal by the cooperative resource gate names its limit with the formal
 // tools' words, as pass.abc does: the memory gate is a memory limit caught
 // before the allocation (TIMEOUT-memory), the wall-time gate a clock limit
-// (TIMEOUT-time). Empty when nothing was refused.
+// (TIMEOUT-budget). Empty when nothing was refused.
 std::string refusal_prefix(const livehd::usyn::Resource_budget& resources) {
   if (resources.reason.empty()) {
     return {};
@@ -659,7 +659,6 @@ void Pass_usyn::setup() {
   m.add_label_optional("tune_persist", "INTERNAL: lhd.incremental gate", "true");
   m.add_label_optional("tune_attempts", "INTERNAL: synth.tune.attempts", "24");
   m.add_label_optional("tune_patience", "INTERNAL: synth.tune.patience", "3");
-  m.add_label_optional("tune_time_ms", "INTERNAL: synth.tune.time_ms", "60000");
   m.add_label_optional("barrel", "auto|log|reverse shared barrel architecture", "auto");
   m.add_label_optional("block_size", "Shared CSKA/CLA width (alias of adder_block)", "");
   m.add_label_optional("adder_block", "Native CSKA/CLA group width (0: derive from operating width)", "0");
@@ -857,7 +856,6 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   options.design.tune_validate = std::string(var.get_stage("tune_validate", "structural"));
   options.design.tune_attempts = static_cast<uint32_t>(std::stoul(std::string(var.get_stage("tune_attempts", "24"))));
   options.design.tune_patience = static_cast<uint32_t>(std::stoul(std::string(var.get_stage("tune_patience", "3"))));
-  options.design.tune_time_ms  = std::stoull(std::string(var.get_stage("tune_time_ms", "60000")));
   options.design.tune_store    = std::make_shared<livehd::synth::Tune_store>(std::string(var.get_stage("tune_dir", "")),
                                                                              std::string(var.get_stage("tune_file", "")),
                                                                              std::string(var.get_stage("tune_export", "")),
@@ -953,7 +951,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   resources.process_limit_bytes = livehd::cost::configured_budget_bytes();
   usyn::Budget work{options.work};
   work.admission             = [&] {
-    resources.process_limit_bytes = livehd::cost::configured_budget_bytes();  // host-wide: shrinks as other lhd grow
+    resources.process_limit_bytes = livehd::cost::configured_budget_bytes();  // the fixed per-process ceiling (lhd.ram_max_mb; host-wide only under lhd.ram_host_share)
     return resources.admit(elapsed(), livehd::cost::process_footprint_bytes());
   };
   // One Liberty content snapshot prices native cells. cost_mode ranks logical

@@ -256,7 +256,9 @@ uint64_t host_budget_bytes() {
 
 uint64_t default_ram_max_bytes() {
   const uint64_t phys = physical_ram_bytes();
-  return phys / 5 * 4;  // 80%; 0 when unknown (unenforceable)
+  // 80% of RAM, capped at a FIXED per-process ceiling so a run on a large host
+  // admits the same work as anywhere else; 0 when unknown (unenforceable).
+  return std::min(phys / 5 * 4, kDefaultProcessCeilingBytes);
 }
 
 uint64_t budget_bytes(int budget_mb) {

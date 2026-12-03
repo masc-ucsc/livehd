@@ -21,9 +21,9 @@
 namespace livehd::single_edge {
 
 namespace {
-// Has the run's wall `deadline` (formal.timeout) passed? An unset deadline never does.
-[[nodiscard]] bool past(std::chrono::steady_clock::time_point deadline) {
-  return deadline != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= deadline;
+// Has the run's wall `deadline` (formal.work_budget) passed? An unset deadline never does.
+[[nodiscard]] bool past(livehd::work_clock::time_point deadline) {
+  return deadline != livehd::work_clock::time_point{} && livehd::work_clock::now() >= deadline;
 }
 }  // namespace
 
@@ -780,11 +780,11 @@ std::string inline_stateful_lib_cells(const absl::flat_hash_map<hhds::Gid, hhds:
 // genuine latch or a negedge flop, P>1) refusing. The dry run enforces exactly
 // that: a def whose plan wants a divider is left untouched for the refusal to
 std::pair<int, int> inline_clock_gates_and_fold(hhds::Graph* top, const std::vector<hhds::Graph*>& defs,
-                                                       absl::flat_hash_set<hhds::Graph*>*             unfolded,
-                                                       const std::function<bool(const hhds::Graph*)>& is_boxed,
-                                                       std::chrono::steady_clock::time_point deadline, bool* timed_out) {
-  if (timed_out != nullptr) {
-    *timed_out = false;
+                                                absl::flat_hash_set<hhds::Graph*>*             unfolded,
+                                                const std::function<bool(const hhds::Graph*)>& is_boxed,
+                                                livehd::work_clock::time_point deadline, bool* budget_spent) {
+  if (budget_spent != nullptr) {
+    *budget_spent = false;
   }
   int                               cells  = livehd::latch_contract::inline_clock_gate_cells(top, "pass.single_edge", is_boxed);
   int                               folded = 0;
@@ -797,8 +797,8 @@ std::pair<int, int> inline_clock_gates_and_fold(hhds::Graph* top, const std::vec
       continue;
     }
     if (past(deadline)) {  // between defs: a def is inlined and folded whole or not at all
-      if (timed_out != nullptr) {
-        *timed_out = true;
+      if (budget_spent != nullptr) {
+        *budget_spent = true;
       }
       break;
     }
@@ -903,11 +903,10 @@ std::pair<int, int> inline_clock_gates_and_fold(hhds::Graph* top, const std::vec
 size_t inline_instances_missing_from_other_side(const absl::flat_hash_map<hhds::Gid, hhds::Graph*>& sub_lib,
                                                 const std::vector<std::shared_ptr<hhds::Graph>>&    side_graphs,
                                                 const std::vector<std::shared_ptr<hhds::Graph>>& other_graphs, hhds::Graph* side_g,
-                                                absl::flat_hash_set<std::string>*     absorbed,
-                                                std::chrono::steady_clock::time_point deadline, bool* timed_out,
-                                                bool keep_clock_gates) {
-  if (timed_out != nullptr) {
-    *timed_out = false;
+                                                absl::flat_hash_set<std::string>* absorbed, livehd::work_clock::time_point deadline,
+                                                bool* budget_spent, bool keep_clock_gates) {
+  if (budget_spent != nullptr) {
+    *budget_spent = false;
   }
   // Every walk below (the runaway guard's node count, each host's worklist
   // scan) is linear in a side that can be a whole netlist: none starts once
@@ -916,8 +915,8 @@ size_t inline_instances_missing_from_other_side(const absl::flat_hash_map<hhds::
     if (!past(deadline)) {
       return false;
     }
-    if (timed_out != nullptr) {
-      *timed_out = true;
+    if (budget_spent != nullptr) {
+      *budget_spent = true;
     }
     return true;
   };
@@ -1018,7 +1017,7 @@ size_t inline_instances_missing_from_other_side(const absl::flat_hash_map<hhds::
 
   size_t done = 0;
   for (auto* host : hosts) {
-    if ((timed_out != nullptr && *timed_out) || expired()) {
+    if ((budget_spent != nullptr && *budget_spent) || expired()) {
       break;
     }
     const size_t                 done_before = done;
@@ -1060,12 +1059,12 @@ size_t inline_instances_missing_from_other_side(const absl::flat_hash_map<hhds::
       if (!inst.is_valid()) {
         continue;
       }
-      // formal.timeout covers the whole run, setup included: checked between
+      // formal.work_budget covers the whole run, setup included: checked between
       // splices here and, for one huge definition, inside the splice itself
-      // (Host_inliner stops it part-way and reports timed_out()).
+      // (Host_inliner stops it part-way and reports budget_spent()).
       if (past(deadline)) {
-        if (timed_out != nullptr) {
-          *timed_out = true;
+        if (budget_spent != nullptr) {
+          *budget_spent = true;
         }
         break;
       }
@@ -1090,9 +1089,9 @@ size_t inline_instances_missing_from_other_side(const absl::flat_hash_map<hhds::
       const std::string def_name{inst.get_subnode_io()->get_name()};  // `inst` is gone after the splice
       cloned.clear();
       if (!inliner.splice(inst, &cloned)) {
-        if (inliner.timed_out()) {  // stopped part-way: the host is partial
-          if (timed_out != nullptr) {
-            *timed_out = true;
+        if (inliner.budget_spent()) {  // stopped part-way: the host is partial
+          if (budget_spent != nullptr) {
+            *budget_spent = true;
           }
           break;
         }
@@ -1109,15 +1108,15 @@ size_t inline_instances_missing_from_other_side(const absl::flat_hash_map<hhds::
       }
     }
     inliner.flush();
-    if (timed_out != nullptr && *timed_out) {
-      break;  // the caller reports TIMEOUT-time and never reads these graphs
+    if (budget_spent != nullptr && *budget_spent) {
+      break;  // the caller reports TIMEOUT-budget and never reads these graphs
     }
     icg_defs.erase(host);  // this definition's body changed (should a later host instantiate it)
     if (done != done_before && past(deadline)) {
       // The repair below walks the whole (now larger) host: on a netlist top
       // that absorbed thousands of regions it is not free either.
-      if (timed_out != nullptr) {
-        *timed_out = true;
+      if (budget_spent != nullptr) {
+        *budget_spent = true;
       }
       break;
     }
@@ -1148,7 +1147,7 @@ namespace {
 // splice invalidates every other handle into `host`. Returns the number of
 // instances spliced. Only run when a P>1 time base cannot be built otherwise.
 size_t inline_instances_for_divider(hhds::Graph* host, const std::function<bool(const hhds::Graph*)>& is_boxed,
-                                    std::chrono::steady_clock::time_point deadline, bool& timed_out) {
+                                    livehd::work_clock::time_point deadline, bool& budget_spent) {
   if (host == nullptr) {
     return 0;
   }
@@ -1184,15 +1183,15 @@ size_t inline_instances_for_divider(hhds::Graph* host, const std::function<bool(
   size_t                           done = 0;
   while (!work.empty() && done < 100000) {
     if (past(deadline)) {
-      timed_out = true;
+      budget_spent = true;
       break;
     }
     const auto n = work.front();
     work.pop_front();
     cloned.clear();
     if (!n.is_valid() || !inliner.splice(n, &cloned)) {
-      if (inliner.timed_out()) {
-        timed_out = true;
+      if (inliner.budget_spent()) {
+        budget_spent = true;
         break;
       }
       continue;
@@ -1212,20 +1211,19 @@ size_t inline_instances_for_divider(hhds::Graph* host, const std::function<bool(
 
 Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::vector<hhds::Graph*>& ref_defs, hhds::Graph* impl,
                             std::vector<hhds::Graph*>& impl_defs, bool quiet_decline,
-                            const std::function<bool(const hhds::Graph*)>& is_boxed,
-                            std::chrono::steady_clock::time_point          deadline) {
+                            const std::function<bool(const hhds::Graph*)>& is_boxed, livehd::work_clock::time_point deadline) {
   Time_base tb;
 
-  // formal.timeout bounds the whole run: every step below walks each side's
+  // formal.work_budget bounds the whole run: every step below walks each side's
   // top and defs, and on a large netlist (cva6) the steps add up. Checked
   // between steps and between the graphs a step walks; once it is reached the
   // sides may be partially rewritten and the caller must not query them.
   auto stop = [&](std::string_view stage) {
-    if (!tb.timed_out && past(deadline)) {
-      tb.timed_out     = true;
-      tb.timeout_stage = std::string{stage};
+    if (!tb.budget_spent && past(deadline)) {
+      tb.budget_spent = true;
+      tb.budget_stage = std::string{stage};
     }
-    return tb.timed_out;
+    return tb.budget_spent;
   };
 
   // Either input may be a mapped netlist. Expand explicit state/clock models
@@ -1304,7 +1302,7 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
   if (lib_error.empty()) {
     lib_error = inline_lib_cells(impl, impl_defs);
   }
-  if (tb.timed_out) {
+  if (tb.budget_spent) {
     return tb;
   }
   if (!lib_error.empty()) {
@@ -1346,13 +1344,13 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
     tb.recipe_steps.emplace_back(std::format("pass.single_edge recognized {} impl clock gate(s) as Clock_cell", mi));
   }
   for (auto [which, top, defs] : {std::tuple{"ref", ref, &ref_defs}, std::tuple{"impl", impl, &impl_defs}}) {
-    bool fold_timed_out = false;
+    bool fold_budget_spent = false;
     if (!stop("clock-gate folding")) {
-      note_gates(which, inline_clock_gates_and_fold(top, *defs, &unfolded, is_boxed, deadline, &fold_timed_out));
+      note_gates(which, inline_clock_gates_and_fold(top, *defs, &unfolded, is_boxed, deadline, &fold_budget_spent));
     }
-    if (fold_timed_out || stop("clock-gate folding")) {
-      tb.timed_out     = true;
-      tb.timeout_stage = "clock-gate folding";
+    if (fold_budget_spent || stop("clock-gate folding")) {
+      tb.budget_spent = true;
+      tb.budget_stage = "clock-gate folding";
       return tb;
     }
   }
@@ -1449,11 +1447,11 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
     auto probe_forced = [&](hhds::Graph* side, std::vector<hhds::Graph*>& defs, const char* which) {
       auto res = normalize(side, defs, fo);
       if (res.error && !stop("flattening for the phase divider")) {
-        bool       flat_timed_out = false;
-        const auto n              = inline_instances_for_divider(side, is_boxed, deadline, flat_timed_out);
-        if (flat_timed_out) {
-          tb.timed_out     = true;
-          tb.timeout_stage = "flattening for the phase divider";
+        bool       flat_budget_spent = false;
+        const auto n                 = inline_instances_for_divider(side, is_boxed, deadline, flat_budget_spent);
+        if (flat_budget_spent) {
+          tb.budget_spent = true;
+          tb.budget_stage = "flattening for the phase divider";
           return res;
         }
         if (n > 0 && !stop("flattening for the phase divider")) {
@@ -1467,11 +1465,11 @@ Time_base prepare_time_base(const Cell_models& sub_lib, hhds::Graph* ref, std::v
       return res;
     };
     const auto fr = probe_forced(ref, ref_defs, "ref");
-    if (tb.timed_out) {
+    if (tb.budget_spent) {
       return tb;
     }
     const auto fi = ref == impl ? fr : probe_forced(impl, impl_defs, "impl");
-    if (tb.timed_out) {
+    if (tb.budget_spent) {
       return tb;
     }
     if (fr.error || fi.error) {

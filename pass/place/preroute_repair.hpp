@@ -26,7 +26,7 @@ struct Preroute_stage_result {
   bool                          repeater_classification_complete = false;
 };
 // Short-net batch first, then long-net tree trials sorted by length and slack.
-// Uses one whole-stage deadline, and includes planning in each long-net budget.
+// Uses one whole-stage work budget (timing.work), and includes planning in each long-net (per_net_work) budget.
 // Input graph/geometry and caller timing edits are preserved on every exit.
 Preroute_stage_result preroute_stage(const Result&, const physical::Technology&, const Route_technology_rc&,
                                      const std::vector<Preroute_binding>&, timing::Whatif&, const Options&, const Preroute_options&,

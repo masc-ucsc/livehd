@@ -194,11 +194,18 @@ std::vector<Set_option> list_set_options() {
   out.push_back(Set_option{"lhd.ram_max_mb",
                            "lhd",
                            "auto",
-                           "hard RAM ceiling in MiB, HOST-WIDE: shared by every live lhd process of this user (and their "
-                           "children), checked against the MEASURED footprints (never a prediction) and armed as the RLIMIT_AS "
-                           "backstop, re-armed as other lhd processes grow or shrink: work over it stops with a clean "
-                           "TIMEOUT-memory naming the other lhd pids instead of driving the machine into swap. auto = 80% of "
-                           "physical (or cgroup) RAM"});
+                           "hard RAM ceiling in MiB for this lhd process and its children, FIXED for the run (owner rule "
+                           "2026-12-02: no result may depend on what else runs): checked against the MEASURED footprints "
+                           "(never a prediction) and armed as the RLIMIT_AS backstop; work over it stops with a clean "
+                           "TIMEOUT-memory. auto = min(80% of physical (or cgroup) RAM, 96 GiB: 2.5x the largest recorded "
+                           "P&R peak, 38.2 GiB). lhd.ram_host_share=true makes it the old host-wide budget shared with other lhd processes"});
+  out.push_back(Set_option{"lhd.ram_host_share",
+                           "lhd",
+                           "false",
+                           "true: lhd.ram_max_mb becomes HOST-WIDE again, shrinking as other live lhd processes of this user "
+                           "grow (and re-arming the soft RLIMIT_AS), so concurrent runs stop cleanly instead of swapping -- "
+                           "but what a run admits then depends on the other processes (load-dependent results). Default "
+                           "false: a fixed per-process ceiling"});
   out.push_back(Set_option{"lhd.ram_budget_mb",
                            "lhd",
                            "8192",
@@ -225,6 +232,15 @@ std::vector<Set_option> list_set_options() {
                            "solve-insight report (problem size, conflicts, decisions, propagations, restarts, theory "
                            "lemmas, resource units, timings) and registers a cvc5 plugin that makes the solve ~8x "
                            "SLOWER -- a diagnosis tool, not something to leave on or to time a run with"});
+  out.push_back(Set_option{"lhd.steps",
+                           "lhd",
+                           "off",
+                           "off|light|full: `lhd synth` flow-step records under <workdir>/steps/ (todo/livehd/3f-flowsteps.html). "
+                           "light: a manifest per step (status, the options it depends on, the binary, deterministic counters) "
+                           "and the entry checkpoints of the steps that can restart (pass.pcrs.clock.final, pass.timing), so "
+                           "`--from STEP`, `--only STEP`, `--until STEP` and `lhd step STEP --workdir W` work on the workdir; full: "
+                           "the same (every built boundary is checkpointed in light today). off writes nothing. --from/--only/"
+                           "--until imply light. Never changes a result"});
   out.push_back(
       Set_option{"lhd.incremental",
                  "lhd",
@@ -373,7 +389,7 @@ void run_engine_command(Options& opts, Result& res) {
   if (const char* env = std::getenv("LHD_MEMORY_BUDGET_MB"); env != nullptr && *env != '\0') {
     throw Lhd_error{"usage",
                     "the LHD_MEMORY_BUDGET_MB environment variable was removed",
-                    std::format("use --set lhd.ram_max_mb={} (the measured RAM ceiling; auto = 80% of the machine)", env)};
+                    std::format("use --set lhd.ram_max_mb={} (the measured RAM ceiling; auto = min(80% of the machine, 96 GiB))", env)};
   }
   validate_emits(opts);
   validate_dumps(opts);

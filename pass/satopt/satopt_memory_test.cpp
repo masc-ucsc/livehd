@@ -117,8 +117,8 @@ TEST(SatoptMemory, ExclusiveWriteRewriteIsEquivalent) {
   ASSERT_EQ(result.merged_writes, 1);
   livehd::lec::Lec_options opts;
   opts.engine      = "ind";
-  opts.timeout     = 20;
-  opts.min_timeout = 1;
+  opts.work_budget     = 20;
+  opts.min_work = 1;
   auto proof       = livehd::lec::prove_equal(f.g.get(), impl.get(), opts);
   EXPECT_EQ(proof.verdict, livehd::lec::Verdict::Proven) << proof.detail << " " << proof.witness;
 }
@@ -153,8 +153,8 @@ static void exclusive_reads(bool sync) {
   ASSERT_EQ(result.merged_reads, 1);
   livehd::lec::Lec_options opts;
   opts.engine      = "ind";
-  opts.timeout     = 20;
-  opts.min_timeout = 1;
+  opts.work_budget     = 20;
+  opts.min_work = 1;
   auto proof       = livehd::lec::prove_equal(f.g.get(), impl.get(), opts);
   EXPECT_EQ(proof.verdict, livehd::lec::Verdict::Proven) << proof.detail << " " << proof.witness;
 }
@@ -194,8 +194,8 @@ TEST(SatoptMemory, NarrowWriteDataIsZeroExtended) {
   ASSERT_EQ(result.merged_writes, 1);
   livehd::lec::Lec_options opts;
   opts.engine      = "ind";
-  opts.timeout     = 20;
-  opts.min_timeout = 1;
+  opts.work_budget     = 20;
+  opts.min_work = 1;
   auto proof       = livehd::lec::prove_equal(f.g.get(), impl.get(), opts);
   EXPECT_EQ(proof.verdict, livehd::lec::Verdict::Proven) << proof.detail << " " << proof.witness;
 }

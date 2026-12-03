@@ -507,15 +507,99 @@ def check_chunk_stages():
     cmd('final')
     assert {r['id'] for r in cmd('list','--stage','final','--status','done')} == {a,b}
 
-# Chunk work and the batch floorplan checks use independent workdirs.
+# The four-bank fixture of the copy-count and fp=auto checks; the production default flow below starts from it.
+FOUR_BANKS="""module bank(input clk,we,input [2:0] a,input [4:0] d,output [4:0] q);
+ wire [4:0] mid0,mid1;
+ test_sram ram0(.CLK(clk),.WE(we),.A(a),.D(d),.Q(mid0));
+ test_sram ram1(.CLK(clk),.WE(we),.A(a),.D(mid0 ^ {5{we}}),.Q(mid1));
+ test_sram ram2(.CLK(clk),.WE(we),.A(a),.D(mid1 ^ {5{we}}),.Q(q));
+endmodule
+module top(input clk,we,input [2:0] a,input [4:0] d,output [19:0] q);
+ bank u0(.clk(clk),.we(we),.a(a),.d(d),.q(q[4:0]));
+ bank u1(.clk(clk),.we(we),.a(a),.d(d),.q(q[9:5]));
+ bank u2(.clk(clk),.we(we),.a(a),.d(d),.q(q[14:10]));
+ bank u3(.clk(clk),.we(we),.a(a),.d(d),.q(q[19:15]));
+endmodule
+"""
+# The production default flow on four six-SRAM banks: its own shard, it only needs the files it writes.
+def check_default_flow():
+ global base
+ source.write_text(FOUR_BANKS)
+ # The production default performs FP -> centroid snap -> macro GP/snap ->
+ # fixed-macro cell GP in one synth invocation. Keep only the work budget small.
+ source.write_text(source.read_text().replace('wire [4:0] mid0,mid1;', 'wire [4:0] mid0,mid1,mid2,mid3,mid4;').replace(
+  'test_sram ram2(.CLK(clk),.WE(we),.A(a),.D(mid1 ^ {5{we}}),.Q(q));',
+  'test_sram ram2(.CLK(clk),.WE(we),.A(a),.D(mid1 ^ {5{we}}),.Q(mid2));\n'
+  'test_sram ram3(.CLK(clk),.WE(we),.A(a),.D(mid2),.Q(mid3));\n'
+  'test_sram ram4(.CLK(clk),.WE(we),.A(a),.D(mid3),.Q(mid4));\n'
+  'test_sram ram5(.CLK(clk),.WE(we),.A(a),.D(mid4),.Q(q));'))
+ # 72x72 SRAMs keep each six-SRAM bank above the 3K equivalent-cell floorplan threshold (about 3.9K) on a core a
+ # fifth the area of 160x160 SRAMs, so the default legroute gate (cell density counter included) stays cheap.
+ lef.write_text(re.sub(r'\bSIZE [0-9.]+ BY [0-9.]+', 'SIZE 72 BY 72', lef.read_text()))
+ # Remove the earlier explicit experimental/legacy choices to exercise defaults.
+ clean=[];i=0
+ while i<len(base):
+  if base[i]=='--set' and base[i+1].startswith('synth.place.'):
+   key=base[i+1].split('=',1)[0]
+   # The default utilization (0.30) makes the 24-SRAM core a third of the 0.1 core, so the default legroute gate stays
+   # cheap in a debug build.
+   if key not in ['synth.place.density','synth.place.halo','synth.place.timing_driven']:  # no OpenTimer here
+    i+=2;continue
+  clean.append(base[i]);i+=1
+ base=clean
+ tech_rc=root/'tech_rc.tcl'
+ tech_rc.write_text('set_cmd_units -resistance kohm -capacitance ff\nset_wire_rc -signal -resistance .0323151 -capacitance .173323\n')
+ run('opt_in_three_pass',['--set','synth.place.fp=true','--set',f'synth.wire_rc={tech_rc}','--emit-dir',f'def:{root}/staged_def','--set','lhd.incremental=false','--set','synth.place.iterations=20','--set','synth.place.fp.iterations=20','--set','synth.place.io_iterations=10','--set','synth.place.snapshots=true'])
+ p=root/'W/synth/place'
+ flow=json.loads((p/'flow.json').read_text())
+ fp=json.loads((p/'macro/fp_place.json').read_text())
+ alignment=json.loads((p/'macro/alignment.json').read_text())
+ assert flow['centroid_snap'] and flow['macro_snap'] and not flow['final_centroid_anchors'],flow
+ assert flow['fixed_macros']==24 and fp['bins']==64 and fp['minimum_equivalent_cells']==3000,fp
+ assert len(fp['candidates'])==4 and fp['minimum_copies_per_parent']==4 and fp['refinement_iterations']>0,fp
+ assert alignment['snap'] and fp['fixed_targets_enabled'],(alignment,fp)
+ rc=json.loads((p/'wire_rc.json').read_text())
+ assert rc['source']==str(tech_rc) and abs(rc['horizontal_r']-32.3151)<1e-9 and abs(rc['horizontal_c']-.173323)<1e-9,rc
+ pattern=r'^- (\S+) test_sram \+ FIXED \( (-?\d+) (-?\d+) \) (\S+) ;$'
+ expected=re.findall(pattern,(p/'macro/fixed.def').read_text(),re.M)
+ # Final driver exports have precisely the same locked SRAM frames.
+ text=next((root/'staged_def').glob('*.def')).read_text()
+ assert len(expected)==24 and re.findall(pattern,text,re.M)==expected
+ assert not re.search(r'^- \S+ sky130_fd_sc_\S+ \+ FIXED',text,re.M)
+ print('Opt-in 3-pass flow, both snaps, 3K/four-per-parent/64 bins and fixed macro frames pass')
+
+ base[base.index(str(root/'W'))]=str(root/'default_W')
+ # The legacy fp=false default (fp=auto, the default since 2026-11-07, selects FP for these 4x6 banks).
+ run('default_macro_cells',['--set','synth.place.fp=false','--set',f'synth.wire_rc={tech_rc}','--set','lhd.incremental=false','--set','synth.place.iterations=20','--set','synth.place.io_iterations=10','--set','synth.place.snapshots=true'])
+ p=root/'default_W/synth/place'
+ assert (p/'gp.json').is_file() and (p/'out.def').is_file()
+ flow=json.loads((p/'flow.json').read_text())
+ assert flow['mode']=='macro-cells' and flow['fixed_macros']==24,flow
+ assert not (p/'macro/fp_place.json').exists()
+ assert json.loads((p/'macro/alignment.json').read_text())['snap']
+ print('Legacy fp=false macro/cell stages retain macro snap without FP anchors')
+ run('hierarchy_regular_snap',['--set','synth.place.fp=false','--set',f'synth.wire_rc={tech_rc}','--set','lhd.incremental=false','--set','synth.place.iterations=20','--set','synth.place.io_iterations=10','--set','synth.place.snapshots=true','--set','synth.place.macro.snap_mode=symmetry'])
+ a=json.loads((p/'macro/alignment.json').read_text())
+ assert a['snap_mode']=='symmetry' and a['snap'],a
+ classes={n['node']:n['class'] for n in a['snap_classes']}
+ assert len(classes)==24 and len(set(classes.values()))==4,a['snap_classes']
+ for left,right,axis,offset in a['soft_constraints']:
+  assert classes[left]==classes[right],(left,right)
+ run('bad_snap_mode',['--set','synth.place.macro=none','--set','synth.place.macro.snap_mode=unknown'],False)
+ print('Same-hierarchy/master regularity snap is opt-in and excludes cross-scope arcs')
+
+# Chunk work, the batch floorplan checks and the default flow use independent workdirs: one shard each.
 shards = int(os.environ.get('TEST_TOTAL_SHARDS', 1))
-assert shards in (1, 2)
-if shards == 2:
+assert shards in (1, 3)
+if shards == 3:
     Path(os.environ['TEST_SHARD_STATUS_FILE']).touch()
-if int(os.environ.get('TEST_SHARD_INDEX', 0)) == 0:
+shard = int(os.environ.get('TEST_SHARD_INDEX', 0))
+if shards == 1 or shard == 0:
     check_chunk_stages()
-    if shards == 2:
-        raise SystemExit(0)
+if shards == 3 and shard == 2:
+    check_default_flow()
+if shards == 3 and shard != 1:
+    raise SystemExit(0)
 
 first=run('cold',['--emit-dir',f'def:{root}/def','--emit-dir',f'verilog:{root}/net','--set','synth.place.snapshots=true'])
 assert first['qor']['place']['legal'] and first['qor']['place']['macro']['mode']=='h2d',first
@@ -583,7 +667,9 @@ def check_macro_fork():
  with log.open('w') as output:
   parent=subprocess.Popen(argv,stdout=output,stderr=subprocess.STDOUT)
   def wait(check):
-   for _ in range(200):
+   # A watchdog only (a loaded machine needs far longer than a fixed few seconds): it fails loudly with the log.
+   deadline=time.monotonic()+180
+   while time.monotonic()<deadline:
     if result:=check():
      return result
     assert parent.poll() is None,log.read_text()[-1800:]
@@ -785,19 +871,7 @@ assert color_report['instances'] and all(g['kind']=='color' and not g['snap_elig
 assert all(math.dist(c['before'],c['target'])<=color_fp['snap_max_displacement']+1e-6 for c in color_fp['candidates']) and not color_fp['relations'] and color_fp['snap_attempted']==0,color_fp
 for value in ['1','0','2.5']:
  run('bad_fp_copies_'+value,common+['--set','synth.place.macro=none','--set','synth.place.fp.min_copies='+value],False)
-source.write_text("""module bank(input clk,we,input [2:0] a,input [4:0] d,output [4:0] q);
- wire [4:0] mid0,mid1;
- test_sram ram0(.CLK(clk),.WE(we),.A(a),.D(d),.Q(mid0));
- test_sram ram1(.CLK(clk),.WE(we),.A(a),.D(mid0 ^ {5{we}}),.Q(mid1));
- test_sram ram2(.CLK(clk),.WE(we),.A(a),.D(mid1 ^ {5{we}}),.Q(q));
-endmodule
-module top(input clk,we,input [2:0] a,input [4:0] d,output [19:0] q);
- bank u0(.clk(clk),.we(we),.a(a),.d(d),.q(q[4:0]));
- bank u1(.clk(clk),.we(we),.a(a),.d(d),.q(q[9:5]));
- bank u2(.clk(clk),.we(we),.a(a),.d(d),.q(q[14:10]));
- bank u3(.clk(clk),.we(we),.a(a),.d(d),.q(q[19:15]));
-endmodule
-""")
+source.write_text(FOUR_BANKS)
 run('fp_default_four',default_common+['--set','synth.place.fp.minimum=0']+['--set','synth.place.macro=none','--set','synth.place.fp=true','--set','synth.place.fp.iterations=20'])
 copy_report=json.loads((root/'W/synth/place/fp_candidates.json').read_text())
 assert copy_report['minimum_copies_per_parent']==4 and len(copy_report['instances'])==4,copy_report
@@ -838,64 +912,5 @@ for value in ['maybe','2']:
  run('bad_fp_mode_'+value,['--set','synth.place.macro=none','--set','synth.place.fp='+value],False)
 run('bad_fp_auto_share',['--set','synth.place.macro=none','--set','synth.place.fp=auto','--set','synth.place.fp.auto_share=1.5'],False)
 print('fp=auto selects the floorplan stage only for repeated flop+memory area')
-
-# The production default performs FP -> centroid snap -> macro GP/snap ->
-# fixed-macro cell GP in one synth invocation. Keep only the work budget small.
-source.write_text(source.read_text().replace('wire [4:0] mid0,mid1;', 'wire [4:0] mid0,mid1,mid2,mid3,mid4;').replace(
- 'test_sram ram2(.CLK(clk),.WE(we),.A(a),.D(mid1 ^ {5{we}}),.Q(q));',
- 'test_sram ram2(.CLK(clk),.WE(we),.A(a),.D(mid1 ^ {5{we}}),.Q(mid2));\n'
- 'test_sram ram3(.CLK(clk),.WE(we),.A(a),.D(mid2),.Q(mid3));\n'
- 'test_sram ram4(.CLK(clk),.WE(we),.A(a),.D(mid3),.Q(mid4));\n'
- 'test_sram ram5(.CLK(clk),.WE(we),.A(a),.D(mid4),.Q(q));'))
-# 72x72 SRAMs keep each six-SRAM bank above the 3K equivalent-cell floorplan threshold (about 3.9K) on a core a
-# fifth the area of 160x160 SRAMs, so the default legroute gate (cell density counter included) stays cheap.
-lef.write_text(re.sub(r'\bSIZE [0-9.]+ BY [0-9.]+', 'SIZE 72 BY 72', lef.read_text()))
-# Remove the earlier explicit experimental/legacy choices to exercise defaults.
-clean=[];i=0
-while i<len(base):
- if base[i]=='--set' and base[i+1].startswith('synth.place.'):
-  key=base[i+1].split('=',1)[0]
-  if key not in ['synth.place.utilization','synth.place.density','synth.place.halo','synth.place.timing_driven']:  # no OpenTimer here
-   i+=2;continue
- clean.append(base[i]);i+=1
-base=clean
-tech_rc=root/'tech_rc.tcl'
-tech_rc.write_text('set_cmd_units -resistance kohm -capacitance ff\nset_wire_rc -signal -resistance .0323151 -capacitance .173323\n')
-run('opt_in_three_pass',['--set','synth.place.fp=true','--set',f'synth.wire_rc={tech_rc}','--emit-dir',f'def:{root}/staged_def','--set','lhd.incremental=false','--set','synth.place.iterations=20','--set','synth.place.fp.iterations=20','--set','synth.place.io_iterations=10','--set','synth.place.snapshots=true'])
-p=root/'W/synth/place'
-flow=json.loads((p/'flow.json').read_text())
-fp=json.loads((p/'macro/fp_place.json').read_text())
-alignment=json.loads((p/'macro/alignment.json').read_text())
-assert flow['centroid_snap'] and flow['macro_snap'] and not flow['final_centroid_anchors'],flow
-assert flow['fixed_macros']==24 and fp['bins']==64 and fp['minimum_equivalent_cells']==3000,fp
-assert len(fp['candidates'])==4 and fp['minimum_copies_per_parent']==4 and fp['refinement_iterations']>0,fp
-assert alignment['snap'] and fp['fixed_targets_enabled'],(alignment,fp)
-rc=json.loads((p/'wire_rc.json').read_text())
-assert rc['source']==str(tech_rc) and abs(rc['horizontal_r']-32.3151)<1e-9 and abs(rc['horizontal_c']-.173323)<1e-9,rc
-pattern=r'^- (\S+) test_sram \+ FIXED \( (-?\d+) (-?\d+) \) (\S+) ;$'
-expected=re.findall(pattern,(p/'macro/fixed.def').read_text(),re.M)
-# Final driver exports have precisely the same locked SRAM frames.
-text=next((root/'staged_def').glob('*.def')).read_text()
-assert len(expected)==24 and re.findall(pattern,text,re.M)==expected
-assert not re.search(r'^- \S+ sky130_fd_sc_\S+ \+ FIXED',text,re.M)
-print('Opt-in 3-pass flow, both snaps, 3K/four-per-parent/64 bins and fixed macro frames pass')
-
-base[base.index(str(root/'W'))]=str(root/'default_W')
-# The legacy fp=false default (fp=auto, the default since 2026-11-07, selects FP for these 4x6 banks).
-run('default_macro_cells',['--set','synth.place.fp=false','--set',f'synth.wire_rc={tech_rc}','--set','lhd.incremental=false','--set','synth.place.iterations=20','--set','synth.place.io_iterations=10','--set','synth.place.snapshots=true'])
-p=root/'default_W/synth/place'
-assert (p/'gp.json').is_file() and (p/'out.def').is_file()
-flow=json.loads((p/'flow.json').read_text())
-assert flow['mode']=='macro-cells' and flow['fixed_macros']==24,flow
-assert not (p/'macro/fp_place.json').exists()
-assert json.loads((p/'macro/alignment.json').read_text())['snap']
-print('Legacy fp=false macro/cell stages retain macro snap without FP anchors')
-run('hierarchy_regular_snap',['--set','synth.place.fp=false','--set',f'synth.wire_rc={tech_rc}','--set','lhd.incremental=false','--set','synth.place.iterations=20','--set','synth.place.io_iterations=10','--set','synth.place.snapshots=true','--set','synth.place.macro.snap_mode=symmetry'])
-a=json.loads((p/'macro/alignment.json').read_text())
-assert a['snap_mode']=='symmetry' and a['snap'],a
-classes={n['node']:n['class'] for n in a['snap_classes']}
-assert len(classes)==24 and len(set(classes.values()))==4,a['snap_classes']
-for left,right,axis,offset in a['soft_constraints']:
- assert classes[left]==classes[right],(left,right)
-run('bad_snap_mode',['--set','synth.place.macro=none','--set','synth.place.macro.snap_mode=unknown'],False)
-print('Same-hierarchy/master regularity snap is opt-in and excludes cross-scope arcs')
+if shards == 1:
+    check_default_flow()  # last: it rewrites the shared LEF, source and base command

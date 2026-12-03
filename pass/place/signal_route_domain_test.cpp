@@ -68,7 +68,7 @@ struct Fixture {
     net.connections.push_back({name, "A"});
     frame.nets[0] = net;
   }
-  Signal_route_limits limits() const { return {256, 8000, std::chrono::steady_clock::now() + std::chrono::seconds(3)}; }
+  Signal_route_limits limits() const { return {256, 8000, Work_budget("test", 100000000)}; }
   void                check(const Signal_route_trial& result) const {
     ASSERT_TRUE(result.geometry) << result.reason;
     EXPECT_TRUE(validate_signal_route_domain(tech, frame, net, result.geometry->paths, *domain, &result.geometry->nondefault_rules)

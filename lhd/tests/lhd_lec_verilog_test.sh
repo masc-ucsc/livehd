@@ -437,7 +437,7 @@ done
 echo "PASS: a complete lgcheck BMC is a bounded cross-check; incomplete or stale windows stay unknown"
 
 # lgcheck undecided because ITS time budget ran out (LGCHECK_EQUIV_TIMEOUT; it
-# prints TIMEOUT: before INCONCLUSIVE) is a resource limit: TIMEOUT-time (exit
+# prints TIMEOUT: before INCONCLUSIVE) is a resource limit: TIMEOUT-budget (exit
 # 0 + warning), never REFUTED-unchecked (lhdtrack lec_netlist alpha_blend,
 # br_ram_flops, cpu ... reported "Drop the pinned formal.engine" for it).
 cat >"$W/lgcheck_timeout.sh" <<'SH'
@@ -451,15 +451,15 @@ chmod +x "$W/lgcheck_timeout.sh"
 LHD_LGCHECK="$W/lgcheck_timeout.sh" "$LHD" lec --set formal.effort=proof --impl "$INV" --ref "$INV" --top inv \
   --set formal.solver=lgyosys --workdir "$W/crosscheck_timeout" --result-json "$W/crosscheck_timeout.json" \
   >"$W/crosscheck_timeout.log" 2>&1 \
-  || fail "an lgcheck budget exhaustion did not exit 0 as TIMEOUT-time: $(cat "$W/crosscheck_timeout.log")"
-python3 - "$W/crosscheck_timeout.json" <<'PY' || fail "lgcheck budget exhaustion was not TIMEOUT-time: $(cat "$W/crosscheck_timeout.json")"
+  || fail "an lgcheck budget exhaustion did not exit 0 as TIMEOUT-budget: $(cat "$W/crosscheck_timeout.log")"
+python3 - "$W/crosscheck_timeout.json" <<'PY' || fail "lgcheck budget exhaustion was not TIMEOUT-budget: $(cat "$W/crosscheck_timeout.json")"
 import json, sys
 r = json.load(open(sys.argv[1]))['lec']
-assert r['verdict'] == 'timeout-time', r
-assert r['crosscheck']['verdict'] == 'timeout-time' and r['crosscheck']['exit_code'] == 2, r
+assert r['verdict'] == 'timeout-budget', r
+assert r['crosscheck']['verdict'] == 'timeout-budget' and r['crosscheck']['exit_code'] == 2, r
 PY
 grep -q 'LGCHECK_EQUIV_TIMEOUT' "$W/crosscheck_timeout.log" || fail "lgcheck timeout hint does not name its budget"
-echo "PASS: an lgcheck time-budget exhaustion is TIMEOUT-time"
+echo "PASS: an lgcheck time-budget exhaustion is TIMEOUT-budget"
 
 # Verilog netlists elaborate the --lib cell models. slang reads them as library
 # files: a model is elaborated only when instantiated, so the RTL reference

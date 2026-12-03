@@ -296,6 +296,9 @@ public:
   // Pins responsible for the evaluated minimum check, after common-path credit.
   // An external capture or a conservative untracked launch has no physical pin.
   [[nodiscard]] Hold_path worst_hold_path(uint32_t endpoint);
+  // The input port pin the earliest arrival at an endpoint starts from, or no_index when it starts at a clock (a launch
+  // flop) or is not an endpoint. A trace walk materialized on first use after an evaluation (post-route hold repair).
+  [[nodiscard]] uint32_t  hold_port_origin(uint32_t endpoint);
   // ---- Edit sessions (todo 2q-fasttimer, step G): transient edits on top of an evaluate(), settled
   // incrementally and undone exactly. The late setup state (arrival, slew, depth, required, endpoint
   // slack, loads) is kept up to date; the hold walk and the criticality are not (they are stale until the
@@ -444,6 +447,7 @@ private:
     void     consider(float& first, uint32_t origin, float arrival);
   };
   std::vector<Hold_launch>    hold_launch_;
+  std::vector<uint32_t>       early_port_;  // forward_early(true) only: per early arrival, the input port its path starts at
   std::vector<uint16_t>    depth_;
   std::vector<Predecessor> predecessor_;
   std::vector<uint8_t>     clock_pin_;  // 0 data, 1 inside the clock network, 2 a flop's clock pin

@@ -219,7 +219,7 @@ out="$("$LHD" lec --set formal.effort=proof --impl "lg:$W/lg_hicgdeep_dm" --ref 
 # pattern, so the case would print "ok" without lec ever having run. Pin that it
 # REACHED a verdict first (the sibling cases 4/5a check $? for the same reason),
 # then that the verdict is not a refutation.
-grep -qaE "^lec: .* (PROVEN-(full|bounded)|TESTED-sampled|TIMEOUT-(time|memory)|REFUTED-[a-z]+)" <<<"$out" \
+grep -qaE "^lec: .* (PROVEN-(full|bounded)|TESTED-sampled|TIMEOUT-(budget|memory)|REFUTED-[a-z]+)" <<<"$out" \
   || { echo "$out" | tail -8; fail "case 5b never reached a lec verdict (build failure / refusal / crash) -- it cannot distinguish 'boxed and inconclusive' from 'never ran'"; }
 grep -qaiE '"verdict"[[:space:]]*:[[:space:]]*"refuted-cex"' <<<"$out" \
   && { echo "$out" | tail -6; fail "trusting the clock-gate cell produced a REFUTATION of two equivalent designs -- a trusted def must stay blackboxed, never be inlined into the compared cone"; }

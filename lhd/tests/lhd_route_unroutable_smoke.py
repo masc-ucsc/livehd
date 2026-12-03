@@ -29,7 +29,7 @@ base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '-q',
         '--set', f'synth.liberty={data}/sky130hd.lib', '--set', f'synth.lef={data}/sky130hd.tlef,{data}/sky130hd.lef',
         '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true', '--set', 'synth.route=true',
         '--set', 'synth.place.grid.density=8', '--set', 'synth.place.iterations=80',
-        # the impossible demand: 5% of the tracks, no core growth, one gate round
+        # the impossible demand for the steering route: 5% of the tracks, no core growth, one gate round
         '--set', 'synth.place.legroute.capacity_share=0.05', '--set', 'synth.place.legroute.area_restarts=0',
         '--set', 'synth.place.legroute.plan.tile_rounds=1']
 
@@ -44,8 +44,18 @@ def run(name, extra=(), code=0):
     return value, p.stderr
 
 
-# Default: the global router fails, so the flow stops before the detailed route.
-stopped, log = run('stopped', code=13)
+# The steering route fails but the real capacity verdict (80% of the tracks; this test library has no ORFS layer
+# adjustment, so the real share would default to the steering share) passes: the flow routes, and the comfort plan's
+# failure is still reported.
+real_passes, _ = run('real_passes', ['--set', 'synth.place.legroute.real_share=0.8'])
+assert 'pass.route' in real_passes['recipe'], real_passes.get('error')
+legroute = real_passes['qor']['place']['legroute']
+assert not legroute['failure']['failed'] and legroute['failure']['model'] == 'real', legroute['failure']
+assert legroute['comfort_failure']['failed'] and legroute['verdict_seconds'] > 0, legroute['comfort_failure']
+
+# 5% of the tracks for the verdict too: the global router fails, so the flow stops before the detailed route.
+IMPOSSIBLE = ['--set', 'synth.place.legroute.real_share=0.05']
+stopped, log = run('stopped', IMPOSSIBLE, code=13)
 assert stopped['status'] == 'fail' and stopped['error']['class'] == 'unroutable', stopped.get('error')
 message = stopped['error']['message']
 assert 'global router failed' in message and 'legroute_plan_selection.json' in message, message
@@ -56,6 +66,11 @@ work = root / 'stopped/synth'
 gate = json.loads((work / 'place/final/legroute_plan_selection.json').read_text())
 assert gate['failure']['failed'] and 'global_route_overflow' in gate['failure']['reasons'], gate['failure']
 assert gate['failure']['worst_gcells'], gate['failure']
+# the verdict is the real capacity plan; the comfort (steering) plan is reported beside it
+assert gate['failure']['model'] == 'real' and gate['verdict']['model'] == 'real', gate['verdict']
+assert gate['verdict']['plan']['overflow_tracks'] == gate['failure']['overflow_tracks'], gate['verdict']
+assert gate['comfort_failure']['model'] == 'comfort', gate['comfort_failure']
+assert 'real capacity route' in message and 'over 100%: route' in message, message  # which terms are over 100%
 assert json.loads((work / 'route/unroutable.json').read_text())['failed']
 assert (work / 'place/out.def').is_file(), 'the placement DEF is written for debugging'
 assert not (work / 'route/routed.def').exists(), 'nothing is routed'
@@ -64,11 +79,16 @@ assert place_qor['route']['stopped'] == 'unroutable' and not place_qor['route'][
 assert 'legroute gate: global route FAILED' in (log + ''.join(p.read_text(errors='replace') for p in (root / 'stopped/logs').glob('*place*'))), 'the one log line'
 
 # Debugging: the same placement routed anyway; the report is still written.
-anyway, _ = run('anyway', ['--set', 'synth.place.legroute.continue_on_failure=true'])
+anyway, _ = run('anyway', IMPOSSIBLE + ['--set', 'synth.place.legroute.continue_on_failure=true'])
 route = anyway['qor']['place']['route']
 assert 'pass.route' in anyway['recipe'] and 'stopped' not in route, route
 assert anyway['qor']['place']['legroute']['failure']['failed'], anyway['qor']['place']['legroute']
 assert (root / 'anyway/synth/place/final/legroute_plan_selection.json').is_file()
+
+# The comfort verdict (the steering plan decides, as before 12-02) on the same impossible demand also stops.
+comfort, _ = run('comfort', ['--set', 'synth.place.legroute.verdict=comfort'], code=13)
+cgate = json.loads((root / 'comfort/synth/place/final/legroute_plan_selection.json').read_text())
+assert cgate['failure']['model'] == 'comfort' and cgate['verdict']['model'] == 'comfort', cgate['verdict']
 
 # The two flags the one flag replaced are refused with a hint naming it.
 for old in ('synth.place.legroute.stop_short=true', 'synth.route.short_route_anyway=true'):

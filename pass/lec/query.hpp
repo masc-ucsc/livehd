@@ -18,6 +18,7 @@
 #include "solve_stats.hpp"
 #include "solver_profile.hpp"
 #include "state_match.hpp"
+#include "work_clock.hpp"
 
 namespace livehd::lec {
 
@@ -61,7 +62,7 @@ struct Witness_trace {
 
 struct Portfolio_arm_stats {
   std::string engine, profile, verdict;
-  int64_t     elapsed_ms = 0;
+  int64_t     elapsed_work = 0;
   bool        won = false, killed = false, queued = false;
 };
 struct Query_result {
@@ -124,13 +125,13 @@ struct Query_result {
   // deadline to the run. (The isolated worker's hard_timeout_mult backstop
   // keeps its own, pre-existing retry policy.) Parent-side only: never set
   // inside a child, so not on the wire.
-  bool wall_killed = false;
+  bool budget_killed     = false;
   // Narrower: the IND racer itself was wall-killed (make_undecided keeps
-  // wall_killed = either leg). The int-blast retry exists to turn an ind
+  // budget_killed = either leg). The int-blast retry exists to turn an ind
   // SOLVER give-up into a proof, so it gates on this one: a bmc-only wall kill
   // leaves ind's give-up genuine, and the retry's own race trusts an ind
   // Proven at once (a stuck bmc there is bounded by the retry's deadline).
-  bool ind_wall_killed = false;
+  bool ind_budget_killed = false;
 
   // The INDUCTION-STEP counterexample (inputs, then `| state: ...`) that kept a
   // weaker-than-unbounded verdict from being an unbounded proof: the auto
@@ -148,14 +149,14 @@ struct Query_result {
   // progress/info record). Normally just the requested engine; under the `auto`
   // portfolio it is the engine that reached the trustworthy verdict FIRST
   // (inductive-Proven or BMC-Refuted) — and for an undecided auto run it lists
-  // the attempted engines. `elapsed_ms` is that engine's wall-clock (-1 = unset).
+  // the attempted engines. `elapsed_work` is that engine's wall-clock (-1 = unset).
   std::string engine;
-  long long   elapsed_ms = -1;
+  long long   elapsed_work = -1;
 
-  // Time spent inside formal solver calls only. Unlike elapsed_ms, this excludes
+  // Time spent inside formal solver calls only. Unlike elapsed_work, this excludes
   // parsing, graph transforms, encoding, and CVC5 term construction. Hierarchical
-  // scheduling uses this value to draw down formal.timeout.
-  long long solve_ms = 0;
+  // scheduling uses this value to draw down formal.work_budget.
+  long long solve_work = 0;
 
   // The case-split selector that produced this verdict ("" = no split). The
   // structured twin of the "case-split <name>[Nb]" detail text: the verdict
@@ -246,7 +247,7 @@ struct Monitor;
 
 // Discharge / engine knobs (filled from the lec.* set-options).
 struct Lec_options {
-  std::chrono::steady_clock::time_point _deadline{};                 // one parent-owned deadline, inherited by every arm
+  livehd::work_clock::time_point        _work_end{};                 // one parent-owned deadline, inherited by every arm
   std::string                           profile       = "internal";  // fresh-solver configuration / portfolio arm
   std::string                           portfolio     = "auto";
   Effort   effort        = Effort::Legacy;
@@ -282,7 +283,7 @@ struct Lec_options {
   // ~0.1s as integers, while mask/extract/memory-heavy cones degrade to Undecided
   // (nonlinear integer arithmetic is undecidable). Hence:
   //   auto (default) — solve BV-first; a solver-give-up Undecided earns ONE
-  //     int-blasted re-solve at the the per-unit min_timeout budget (int_blast_retry,
+  //     int-blasted re-solve at the the per-unit min_work budget (int_blast_retry,
   //     called by the drivers — never by the engines, so the portfolio/tier-2
   //     recursion inside prove_equal retries at most once per driver query);
   //   off — never int-blast;
@@ -291,22 +292,24 @@ struct Lec_options {
   // Main lec solve path only (the verify engine never int-blasts).
   std::string int_blast           = "auto";
   int         bound               = 6;  // BMC / induction depth
-  // lhd LEC commands enforce one parent-owned wall allowance across queueing,
-  // encoding, obligations, retries and witnesses. Parallel solvers share elapsed
-  // time; _deadline carries the absolute boundary. In-process query helpers
-  // clamp solver checks to their remaining allowance but cannot preempt native
-  // SAT calls without isolation. Legacy property verification retains its soft
-  // solver-time budget and per-unit floor; explicit proof effort has _deadline
-  // and cannot overrun it. 0 means unbounded. Compiler-private resource budgets
-  // remain independent of public formal effort settings.
-  int         timeout             = 0;
+  // formal.work_budget: the deterministic WORK allowance (livehd::work_clock
+  // "seconds" = work units: 250,000 counted cvc5 resource units / charged
+  // encoder, sampler and ABC steps each; owner rule 2026-12-02 -- no verdict
+  // may depend on elapsed time). lhd LEC commands enforce one parent-owned
+  // allowance across encoding, obligations, retries, racers and witnesses;
+  // _work_end carries the absolute boundary on the work clock, and each cvc5
+  // check gets rlimit-per = what is left. A forked racer's work is charged back
+  // to its parent. Legacy property verification retains its soft solver-work
+  // budget and per-unit floor. 0 means unbounded. Compiler-private resource
+  // budgets remain independent of public formal effort settings.
+  int         work_budget            = 0;
   // FLOOR, in seconds, under the soft total: once `timeout` is spent, a unit
   // that has NO verdict yet still gets at least this much solver time so it
   // earns a real Undecided/CEX instead of a silent "not checked". A "unit" is one
   // obligation (verify) or one def (hier lec).
   //
   // This is deliberately allowed to overshoot `timeout` — that is the point.
-  // The bound is `timeout + (unsettled units x min_timeout)`, and what keeps
+  // The bound is `timeout + (unsettled units x min_work)`, and what keeps
   // the second term at ONE floor per unit (not one per BMC cycle) is the FREEZE
   // in prove_properties: once the budget is spent, a unit that already has a
   // bounded proof stops deepening, and a unit with none takes its single floored
@@ -326,9 +329,9 @@ struct Lec_options {
   // they are pure scheduling.
   //
   // Lower it to trade undecided results back for a tighter overrun; the bound is still
-  // `timeout + (unsettled units x min_timeout)` and the run always reports
+  // `timeout + (unsettled units x min_work)` and the run always reports
   // target/actual/units/floored, so the overrun is never silent.
-  int         min_timeout         = 20;
+  int         min_work               = 20;
   // Hierarchical top-down driver: wall budget (seconds) for ONE in-context
   // confirmation of a refuted block (a parent re-proved with the refuted child
   // INLINED). The block CEX was found in milliseconds and every ancestor already
@@ -336,33 +339,9 @@ struct Lec_options {
   // reachable in context; a from-reset BMC of a large parent routinely cannot
   // answer that (cvc5 preprocesses the whole unrolled design), and spending the
   // whole run on it, then on every larger ancestor, hid the known counterexample
-  // behind a TIMEOUT. The effective cap is max(confirm_timeout, 2 x the parent's
+  // behind a TIMEOUT. The effective cap is max(confirm_work, 2 x the parent's
   // own boxed proof time), never above a third of `timeout`. 0 = uncapped.
-  int         confirm_timeout        = 30;
-  // HARD wall backstop on a forked proof worker, as a multiple of `timeout`
-  // (0 = off). `timeout` is armed as cvc5
-  // `tlimit-per`, which the ResourceManager can only check at a spendResource
-  // point — so it cannot preempt ONE long call. A flat (box-free) miter takes
-  // the eager bit-blaster path, where the whole query IS one CaDiCaL solve
-  // inside BVSolverBitblast::postCheck, and there the limit never fires:
-  // measured, dino PipelinedDualIssueCPU ran 71s of wall at `formal.timeout=5`
-  // (14x) and minion `intpipe_csr_file` ran past 45 MINUTES at 120s (>20x, at
-  // 13.7 GB RSS). Collapsed miters are unaffected — the lazy solver returns
-  // between checkSats, so their legs land within a few percent of the cap.
-  //
-  // Sequential auto uses fresh workers for induction and BMC, reserving half
-  // the finite solver allowance and wall deadline for each. Their combined
-  // deadline never exceeds this existing hard backstop; unused induction time
-  // transfers to BMC. Explicit single-engine runs keep their existing cap.
-  //
-  // Enforced by the PARENT (spawn_isolated_worker), which owns the child pid —
-  // the only place a runaway can actually be stopped. Killing a worker can only
-  // LOSE information, so the degrade is a witness-free Undecided, never a
-  // verdict: sound by construction, and it SAYS the backstop fired.
-  //
-  // 0 also disables the forked-RACE wall deadline (race_deadline_ms): the auto
-  // ind|bmc race, the verify strategy race and the case-split cube workers.
-  int         hard_timeout_mult   = 3;
+  int         confirm_work           = 30;
   // Independent budget (seconds, 0 = off) for the SPECULATIVE post-run phase:
   // the hier straggler list, the cvc5 timeout-CORE diagnosis (which subset of
   // still-Undecided obligations is jointly toxic), and P3 invariant MINING. All
@@ -370,7 +349,7 @@ struct Lec_options {
   // which is why they share one budget that is never drawn from `timeout`
   // (mining's induction rung must be able to open even when the main run is
   // exhausted, which is the normal mining scenario).
-  int         spec_mining_timeout = 0;
+  int         spec_mining_work       = 0;
   // Deterministic per-query budget (cvc5 `rlimit-per`): a machine-/wall-clock-
   // independent internal resource counter, so the SAME config yields the SAME
   // verdict on every machine and build mode. The compile tier (2f-formal) sets
@@ -673,12 +652,9 @@ struct Lec_options {
   // cache file -- it just checks membership. A hit skips abc for that cone.
   absl::flat_hash_set<std::string> _cone_cache;
   bool                             _isolated_worker            = false;  // one global-pool job: no concurrent solver forks
-  // Internal ceiling for a reserved collapsed attempt / flat recovery. This
-  // can only shorten an existing wall backstop; 0 leaves it unchanged.
-  long long                        _wall_timeout_ms            = 0;
   // Preserve BMC's original share when a collapsed induction attempt precedes
   // flat auto recovery. 0 uses the ordinary half-budget reservation.
-  int                              _bmc_reserved_timeout       = 0;
+  int                              _bmc_reserved_work          = 0;
   // Internal recursion guard: prove_equal() has already copied the design into
   // private scratch, summarized every admissible matched compact loop, and
   // materialized the remaining loop occurrences. Portfolio/tier retries must
@@ -748,12 +724,14 @@ struct Lec_options {
   bool        abc          = false;  // ABC bmc3 pre-pass (also on with reuse equiv/cex/inv, pdr, abc_mem)
   bool        pdr          = false;
   bool        abc_mem      = false;
-  int         pdr_s        = 20;
-  int         sec_s        = 3;
-  int         abc_budget_s = 0;  // 0 = a quarter of `timeout`
+  // ABC sequential tier, deterministic counts (owner rule 2026-12-02; the
+  // retired formal.pdr_timeout / sec_timeout / abc_budget were seconds).
+  int         pdr_conflicts = 1'000'000;  // formal.pdr_conflicts: PDR total SAT conflicts per property
+  int         sec_conflicts = 150'000;    // formal.sec_conflicts: dsec global induction conflicts per property
+  int64_t     abc_conflicts = 1'000'000;  // formal.abc_conflicts: bmc3 conflicts per SAT call (both rounds)
   std::string reuse_run;         // this lhd run (its own stored answers are not reuse)
 
-  // P3 mining tier. Mining itself is gated by spec_mining_timeout>0 (it spends that
+  // P3 mining tier. Mining itself is gated by spec_mining_work>0 (it spends that
   // budget, never `timeout`). "" = report only the inductive survivors;
   // "speculative" = also report base-proven candidates the induction step
   // dropped (bounded facts an agent may still find suggestive).
@@ -842,9 +820,6 @@ inline std::string lec_options_range_error(const Lec_options& o) {
   if (o.conelimit < 0) {
     return "formal.lec.conelimit must be >= 0 (0 = ABC default), got " + std::to_string(o.conelimit);
   }
-  if (o.hard_timeout_mult < 0) {
-    return "hard_timeout_mult must be >= 0 (0 = disabled), got " + std::to_string(o.hard_timeout_mult);
-  }
   if (o.int_blast != "auto" && o.int_blast != "off" && o.int_blast != "iand" && o.int_blast != "sum" && o.int_blast != "bitwise"
       && o.int_blast != "bv") {
     return "formal.lec.int_blast unknown '" + o.int_blast + "' (auto | off | iand | sum | bitwise | bv)";
@@ -897,25 +872,25 @@ bool unframe_blob(std::string_view b, std::string_view& payload);
 // auto ind|bmc race, the verify strategy race, the case-split cube workers).
 // cvc5's tlimit-per bounds one checkSat but not its preprocessing (push /
 // NonClausalSimp) nor a single eager CaDiCaL solve, so without this a stuck
-// racer made `formal.timeout` advisory (formal.timeout=60 ran 15+ minutes).
-// Each racer runs ONE leg under one formal.timeout allowance, may draw one
-// the per-unit min_timeout floor once it is spent, and also encodes (which
-// formal.timeout deliberately excludes), so the deadline is
-//   formal.timeout + the per-unit min_timeout + grace,
-//   grace = clamp(formal.timeout / 4, 10 s, 60 s).
-// 0 when formal.timeout == 0 (unbounded / the deterministic rlimit tier) or
+// racer made `formal.work_budget` advisory (formal.work_budget=60 ran 15+ minutes).
+// Each racer runs ONE leg under one formal.work_budget allowance, may draw one
+// the per-unit min_work floor once it is spent, and also encodes (which
+// formal.work_budget deliberately excludes), so the deadline is
+//   formal.work_budget + the per-unit min_work + grace,
+//   grace = clamp(formal.work_budget / 4, 10 s, 60 s).
+// 0 when formal.work_budget == 0 (unbounded / the deterministic rlimit tier) or
 // hard_timeout_mult == 0 (the documented "disable the wall backstops"
 // setting). A killed racer is a witness-free Undecided, never a verdict.
 long long race_deadline_ms(const Lec_options& opts);
 
 // The verify STRATEGY race's wall deadline (engine=auto). Unlike one
-// equivalence leg, a verify strategy may legitimately overshoot formal.timeout
-// by one the per-unit min_timeout floor PER unsettled obligation
-// (Lec_options::min_timeout), so the deadline scales with `n_units` (an upper
+// equivalence leg, a verify strategy may legitimately overshoot formal.work_budget
+// by one the per-unit min_work floor PER unsettled obligation
+// (Lec_options::min_work), so the deadline scales with `n_units` (an upper
 // bound on the obligation count):
-//   (formal.timeout + max(1, n_units) x the per-unit min_timeout) [x2 for phase=full]
+//   (formal.work_budget + max(1, n_units) x the per-unit min_work) [x2 for phase=full]
 //   + grace,
-// never under formal.timeout x hard_timeout_mult. 0 exactly when
+// never under formal.work_budget x hard_timeout_mult. 0 exactly when
 // race_deadline_ms is 0.
 long long verify_race_deadline_ms(const Lec_options& opts, int n_units);
 
@@ -928,7 +903,7 @@ Query_result prove_equal_isolated(hhds::Graph* ref, hhds::Graph* impl, const Lec
 // int_blast=auto second leg: when the BV-first solve `first` came back a
 // SOLVER-GIVE-UP Undecided (not unsupported/nothing-compared — those no
 // budget can change), re-solve ONCE with cvc5's int-blasting (iand) at the
-// the per-unit min_timeout budget and adopt the retry iff it SETTLES; a retry Undecided
+// the per-unit min_work budget and adopt the retry iff it SETTLES; a retry Undecided
 // keeps `first` (its detail names the real bottleneck) with a note appended.
 // DRIVER-level only — call it once per driver query, after any flat-confirm,
 // never from inside the engines: prove_equal recurses (tier-2 discipline, the
@@ -1025,7 +1000,7 @@ struct Prop_result {
                                      // later cycles were not attempted for this property
   // WHY an undecided obligation is open, in the shared classifier's vocabulary
   // (undecided_outcome): the solver's own reason at `undecided_at` ("solver
-  // gave up at cycle N (hit formal.timeout ...)"), a strategy that never
+  // gave up at cycle N (hit formal.work_budget ...)"), a strategy that never
   // reached it ("not checked past cycle K: ... wall-killed"), an obligation
   // whose window/past() history is deeper than formal.bound (checked at no
   // cycle), or a contradictory / undecided assume scope that voided its proof.
@@ -1034,7 +1009,7 @@ struct Prop_result {
   // Cumulative cvc5 time spent on THIS obligation's checks (BMC per-cycle checks
   // + its induction-rung candidate checks; cache hits cost ~0). P2 agent-report
   // signal — the report ranks stragglers by it. Serialized by the wire codec.
-  long long     solve_ms      = 0;
+  long long     solve_work    = 0;
   // R1 Phase 2 — antecedent (guard) diagnostics. `guarded` = the property was
   // written inside an `if`/`match` arm, so the obligation is `guard implies
   // cond`, not `cond`. `vacuous_guard` = that antecedent is UNSAT over every
@@ -1100,9 +1075,9 @@ struct Verify_result {
   // the check's own cause in their undecided_why (a limit stays a TIMEOUT).
   bool                     vacuous          = false;
   std::vector<std::string> vacuous_scopes;
-  // Soft-budget accounting (formal.timeout is a TARGET, not a cap). What was
+  // Soft-budget accounting (formal.work_budget is a TARGET, not a cap). What was
   // actually spent against it, over how many units, and how many of those ran on
-  // the the per-unit min_timeout floor — the floored ones ARE the overrun, so the two
+  // the the per-unit min_work floor — the floored ones ARE the overrun, so the two
   // numbers together say whether to raise the target or lower the floor.
   // budget_target_s == 0 means no budget was in force (unbounded / rlimit tier).
   int                      budget_target_s = 0;
@@ -1111,10 +1086,10 @@ struct Verify_result {
   int                      budget_floored  = 0;  // of those, how many ran on the floor
   int                      budget_floor_s  = 0;
   std::vector<Prop_result> props;  // one entry per fproperty, walk order
-  // STRUCTURED timeout core (formal.spec_mining_timeout): indices into `props` of the
+  // STRUCTURED timeout core (formal.spec_mining_work): indices into `props` of the
   // obligations cvc5 named as the toxic subset (the same set res.detail spells
   // in prose). Empty when the diagnosis is off / unavailable / found nothing.
-  std::vector<int>         timeout_core;
+  std::vector<int>         budget_core;
   // P3 mining output. Every entry passed the BASE proof (holds at every checked
   // BMC cycle, under the env assumes); `inductive` entries also survived the
   // joint Houdini induction step, so they are GENUINE invariants — safe to
@@ -1132,7 +1107,7 @@ struct Verify_result {
     bool                     inductive = false;
   };
   std::vector<Mined_invariant> mined;
-  long long                    elapsed_ms = -1;
+  long long                    elapsed_work = -1;
 
   // cvc5 solve-insight accounting (lhd.stats / --stats) — the verify twin of
   // Query_result::cvc5, with the same TAIL-of-the-wire-codec discipline: the F3

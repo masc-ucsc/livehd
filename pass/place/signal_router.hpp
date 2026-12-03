@@ -1,6 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-#include <chrono>
 #include <map>
 #include <memory>
 #include <optional>
@@ -12,16 +11,22 @@
 #include "inou/lefdef/routing_occupancy.hpp"
 #include "signal_route_domain.hpp"
 #include "signal_route_profile.hpp"
+#include "work_budget.hpp"
 
 namespace livehd::placement {
 class Pin_escape_guard;
 struct Signal_route_limits {
-  size_t                                access_candidates = 0, patterns = 0;
-  std::chrono::steady_clock::time_point deadline;
+  size_t      access_candidates = 0, patterns = 0;
+  // Work steps the request may spend over all its stages (each search check spends one; shared by copies). It
+  // replaces the wall-clock deadline (owner rule 2026-12-02): the same request routes the same on any machine.
+  Work_budget work;
   // Live maze labels kept per coordinate (1: the single best label, the default). More keep costlier labels whose
-  // cut history differs, within the same pattern/state budgets and deadline.
-  size_t                                maze_labels = 1;
+  // cut history differs, within the same pattern/state/work budgets.
+  size_t      maze_labels = 1;
 };
+// Work steps of one optional two-pin witness probe (satlegalize alignments, the retained SAT routes): replaces the
+// retired 5 ms wall-clock deadline at the step rate measured on the reference run (docs/placer.html, pre-routing).
+inline constexpr uint64_t kSignalProbeWork = 10000;
 // Exact same-net via already retained or pending in the caller's transaction.
 // Context constrains new cuts; it is neither occupancy nor newly emitted wiring.
 struct Signal_route_via {
@@ -47,7 +52,7 @@ void apply_signal_route_rules(physical::Floorplan&, const Signal_route_geometry&
 struct Signal_route_trial {
   std::optional<Signal_route_geometry> geometry;
   size_t                               access_examined = 0, patterns_examined = 0;
-  bool                                 timed_out = false;
+  bool                                 work_exhausted = false;  // the request's work budget ran out
   std::string                          reason;
   size_t                               prior_cut_rejections = 0;
 };
@@ -93,14 +98,14 @@ struct Signal_route_request {
 struct Signal_route_proposals {
   std::vector<Signal_route_geometry> candidates;  // baseline first; not timing-ranked
   size_t                             access_examined = 0, patterns_examined = 0;
-  bool                               timed_out = false;
+  bool                               work_exhausted = false;
   std::string                        reason;
   size_t                             prior_cut_rejections = 0;
 };
 // Non-mutating existence query. A negative result means no witness was found
 // within the supplied budget, not a proof that moving a cell cannot help.
 struct Signal_route_probe {
-  bool                           routable = false, timed_out = false, budget_exhausted = false;
+  bool                           routable = false, work_exhausted = false, budget_exhausted = false;
   size_t                         access_examined = 0, patterns_examined = 0;
   std::optional<physical::Shape> corridor;
   std::string                    reason;
@@ -142,15 +147,15 @@ class Signal_router {
                                        const std::map<std::string, double>* layer_cost, std::span<const Signal_route_via>) const;
   // Validate the exact union and omit reused standalone via paths only on
   // success. Failure leaves geometry unchanged; the host still checks its union.
-  std::string        check_prior_cuts(Signal_route_geometry&, std::span<const Signal_route_via>,
-                                      std::chrono::steady_clock::time_point deadline) const;
-  // One search stage's result. Past the deadline, expired() marks it timed
-  // out with the "route deadline" reason; fail() records any other reason.
+  std::string        check_prior_cuts(Signal_route_geometry&, std::span<const Signal_route_via>, const Work_budget& work) const;
+  // One search stage's result. expired() spends one work step; once the budget is used up it marks the trial
+  // work_exhausted with the "route work budget" reason; fail() records any other reason.
   struct Stage_trial {
-    Signal_route_trial&                   out;
-    std::chrono::steady_clock::time_point deadline;
-    bool                                  expired() const;
-    Signal_route_trial                    fail(std::string reason) const;
+    Signal_route_trial& out;
+    Work_budget         work;
+    bool                expired() const;
+    bool                used_up() const;  // the same verdict without spending a step
+    Signal_route_trial  fail(std::string reason) const;
   };
   // Shared proposal plumbing. Access enumeration charges the trial's budget.
   physical::Pin_access_result  endpoint_access(const physical::Component&, const std::string& pin, const physical::Net&,
@@ -180,7 +185,7 @@ public:
   Signal_route_proposals try_route(const physical::Net&, const Signal_route_request&) const;
   // Returns a witness using the requested layer alternatives, without timing ranking.
   Signal_route_probe     probe_route(const physical::Net&, const Signal_route_request&) const;
-  // Shares access, work and deadline budgets across all search stages.
+  // Shares the access, pattern and work budgets across all search stages.
   // Stay inside the retained corridor. An escape-layer witness may use legal
   // pin-access vias while retaining one horizontal signal trunk and no detour.
   Signal_route_trial     propose_aligned(const physical::Net&, const physical::Shape& corridor, const Signal_route_limits&) const;
@@ -190,7 +195,7 @@ public:
                                                const Signal_route_limits&) const;
   Signal_route_trial     propose_straight(const physical::Net&, const physical::Shape& corridor, const Signal_route_limits&) const;
   // Staged span -> pattern -> maze. With a guard, a span/pattern candidate that would take another pin's protected
-  // access is set aside and the later strategies still run (same deadline and remaining allowance).
+  // access is set aside and the later strategies still run (same remaining work and allowance).
   Signal_route_trial     propose(const physical::Net&, const Signal_route_limits&, std::span<const Signal_route_via> prior = {},
                                  const Pin_escape_guard* guard = nullptr) const;
   Signal_route_trial propose_pattern(const physical::Net&, const Signal_route_limits&) const;

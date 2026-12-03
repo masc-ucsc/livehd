@@ -32,7 +32,7 @@ grep -q "????" "$WORK/none.v" || { echo "FAIL: the emitted read has no undefined
 check() {
   local tag=$1 ref=$2 impl=$3 expected=$4 code=0
   shift 4
-  "$LHD" lec --set formal.effort=proof --ref "$ref" --impl "$impl" --top top --set formal.timeout=20 \
+  "$LHD" lec --set formal.effort=proof --ref "$ref" --impl "$impl" --top top --set formal.work_budget=20 \
     --set formal.simfail=false "$@" --workdir "$WORK/$tag" --result-json "$WORK/$tag.json" > "$WORK/$tag.log" 2>&1 || code=$?
   case "$expected" in proven-*) test "$code" = 0 ;; refuted-cex) test "$code" = 10 ;; not-proven) true ;; *) false ;; esac || {
     echo "FAIL: $tag: exit $code (expected $expected)"; grep "^lec: " "$WORK/$tag.log" | tail -3; exit 1; }

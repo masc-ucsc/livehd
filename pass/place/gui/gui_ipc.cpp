@@ -242,7 +242,17 @@ Controller_link::Controller_link(const Config& cfg) : config_(cfg) {
       while (!stop.stop_requested()) {
         if (::poll(&channel, 1, 200) > 0 && (channel.revents & (POLLHUP | POLLERR)) && !stop.stop_requested()) {
           constexpr char message[] = "LiveHD placement stopped because the GUI controller exited.\n";
-          (void)::write(STDERR_FILENO, message, sizeof(message) - 1);
+          // The process dies without unwinding, so write the result record the tools read (status, exit_code and error,
+          // the shape lhd's own failure line has) first. It goes to stderr: stdout is redirected while a pass runs.
+          constexpr char record[]
+              = R"({"schema_version":1,"tool":"lhd","command":"synth","status":"fail","exit_code":1,"error":{"class":"internal",)"
+                R"("message":"LiveHD placement stopped because the GUI controller exited.","hint":"restart lhd synth --gui"}})"
+                "\n";
+          const auto wrote_message = ::write(STDERR_FILENO, message, sizeof(message) - 1);
+          const auto wrote_record  = ::write(STDERR_FILENO, record, sizeof(record) - 1);
+          if (wrote_message < 0 || wrote_record < 0) {
+            // the controller is gone and so is the output: there is nothing else to report
+          }
           ::_exit(1);
         }
       }

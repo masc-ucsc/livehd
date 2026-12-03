@@ -3,6 +3,8 @@
 
 #include <stdexcept>
 
+#include "work_clock.hpp"
+
 namespace livehd::lec {
 const std::vector<Solver_profile>& solver_profiles() {
   static const std::vector<Solver_profile> profiles = {
@@ -95,8 +97,19 @@ void configure_solver(cvc5::Solver& solver, const Solver_profile& p, const Solve
   if (c.witness) {
     solver.setOption("produce-models", "true");
   }
-  if (c.timeout_ms > 0) {
-    solver.setOption("tlimit-per", std::to_string(c.timeout_ms));
+  if (c.work_ticks > 0) {  // deterministic: cvc5 resource units, never wall time
+    solver.setOption("reproducible-resource-limit", std::to_string(livehd::work_clock::units_of_ms(c.work_ticks)));
+  }
+  if (p.name == "eager-cms") {
+    // cvc5 bounds the CryptoMiniSat backend only by the per-call TIME left
+    // (CryptoMinisatSolver::setMaxTime), which is 0 under any resource-only
+    // limit, so every solve came back INCOMPLETE. Give it a per-call time that
+    // never decides anything: past the loud process watchdog (formal.watchdog_s),
+    // which always fires first, or one day when the watchdog is off. CMS's own
+    // search is therefore bounded by the watchdog only (cvc5 counts no resource
+    // units inside it); the bit-blast and rewriting around it keep the rlimit.
+    const long long wd_s = livehd::Work_watchdog::limit_s();
+    solver.setOption("tlimit-per", std::to_string(wd_s > 0 ? (wd_s + 60) * 1000 : 86'400'000LL));
   }
   for (const auto& [key, value] : p.options) {
     solver.setOption(key, value);

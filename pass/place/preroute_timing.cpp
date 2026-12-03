@@ -63,11 +63,11 @@ Preroute_timing_trial check_preroute_timing(timing::Whatif& timer, const physica
   }
   const std::vector<std::string> labels(pins.begin(), pins.end());
   const auto                     expired = [&] {
-    if (std::chrono::steady_clock::now() < limits.deadline) {
+    if (!limits.work.spend()) {
       return false;
     }
-    out.timed_out = true;
-    out.reason    = "pre-route timing deadline";
+    out.work_exhausted = true;
+    out.reason         = "pre-route timing work budget";
     return true;
   };
   if (expired()) {
@@ -220,10 +220,10 @@ Preroute_timing_trial check_preroute_repeater_timing(timing::Whatif& timer, cons
     throw;
   }
   timer.rollback(mark);
-  if (std::chrono::steady_clock::now() >= limits.deadline) {
-    trial.legal     = false;
-    trial.timed_out = true;
-    trial.reason    = "pre-route timing deadline";
+  if (limits.work.exhausted()) {
+    trial.legal          = false;
+    trial.work_exhausted = true;
+    trial.reason         = "pre-route timing work budget";
   }
   return trial;
 }

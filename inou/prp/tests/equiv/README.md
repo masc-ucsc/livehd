@@ -69,9 +69,9 @@ only top-level `.prp` files are discovered as fixtures.
 These fixtures reject contradictory decided verdicts, unsupported encodings,
 and failed setups. An accepted timeout is inconclusive, never proof; an
 expected-refutation case still requires its counterexample. The shared `../lec.py` runner sets
-`formal.timeout` (20 seconds by default for proof gates) and enforces an outer
+`formal.work_budget` (20 seconds by default for proof gates) and enforces an outer
 watchdog at twice that budget, including setup and loading. A `:set:
-formal.timeout=N` override controls both budgets where the harness accepts
+formal.work_budget=N` override controls both budgets where the harness accepts
 `:set:` flags. The Verilog round-trip runner uses `:native_check_timeout: N`
 for its emitted-versus-handwritten Pyrope leg and `:verilog_check_timeout: N`
 for its original-Verilog leg. Both default to 20 seconds. Budget the legs

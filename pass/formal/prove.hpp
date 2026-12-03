@@ -59,14 +59,10 @@ struct Prove_options {
   long long min_rlimit          = 0;
   // Pre-solve gate: a cone larger than this skips the solver entirely -> Unknown.
   int  cone_max                 = 50000;
-  // Wall-clock cap for ONE checkSat, in ms (cvc5 `tlimit-per`). 0 = none, and
-  // the deterministic `budget_k` rlimit alone bounds a query, so the same config
-  // yields the same verdict on every machine and build mode. A non-zero cap
-  // trades that reproducibility for a BOUNDED compile (pass.formal.timeout draws
-  // it down as its total budget drains). Degrading is sound either way: a
-  // time-out is `unknown` -> Verdict::Undecided -> the obligation stays a runtime
-  // check, never a wrong verdict.
-  int  timeout_ms               = 0;
+  // No wall-clock cap: the deterministic `budget_k` rlimit alone bounds a query,
+  // so the same config yields the same verdict on every machine, build mode and
+  // load (the cvc5 `tlimit-per` cap fed by pass.formal.timeout was retired
+  // 2026-12-02; pass.formal bounds its total with a question count instead).
   // Synthesis queries cut each memory dout to an independent free word.
   bool memory_as_symbols        = false;
   bool reject_unknown_constants = false;
@@ -165,10 +161,6 @@ public:
   // Drop every hypothesis (used after a confirmed contradiction: proving under an
   // impossible environment is worse than proving nothing).
   void clear_assumes() { assumes_.clear(); }
-
-  // Re-arm the per-query wall cap (Prove_options::timeout_ms) between queries, so
-  // a caller holding a TOTAL budget can hand each query only what is left of it.
-  void set_timeout_ms(int ms) { opts_.timeout_ms = ms; }
 
   // Every definition a query so far descended into (descend_subs), once each.
   std::vector<hhds::Graph*> descended() const;

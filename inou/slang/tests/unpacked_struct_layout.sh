@@ -15,7 +15,7 @@ module unpacked_struct_nested(input [3:0] x, input [4:0] v, input pick, input si
 endmodule
 SV
 "$LHD" lec --impl "$W/out.v" --ref "$W/gold.v" --top unpacked_struct_nested \
-  --set formal.effort=proof --set formal.timeout=10 --workdir "$W/lec" \
+  --set formal.effort=proof --set formal.work_budget=10 --workdir "$W/lec" \
   --result-json "$W/result.json" > "$W/lec.log" 2>&1 || { cat "$W/lec.log"; exit 1; }
 python3 - "$W/result.json" <<'PY'
 import json, sys
@@ -36,7 +36,7 @@ module unpacked_struct_oob(input [7:0] d, input [1:0] k, output [7:0] e, output 
 endmodule
 SV
 "$LHD" lec --impl "$W/oob.v" --ref "$W/oob_gold.v" --top unpacked_struct_oob \
-  --set formal.effort=proof --set formal.timeout=10 --workdir "$W/oob_lec" \
+  --set formal.effort=proof --set formal.work_budget=10 --workdir "$W/oob_lec" \
   --result-json "$W/oob_result.json" > "$W/oob_lec.log" 2>&1 || { cat "$W/oob_lec.log"; exit 1; }
 python3 - "$W/oob_result.json" <<'PY'
 import json, sys

@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# 2f-fcore §6 global budget scheduler. `formal.timeout` is a TOTAL wall-clock budget
+# 2f-fcore §6 global budget scheduler. `formal.work_budget` is a TOTAL wall-clock budget
 # for the whole hierarchical `lhd lec` command, not a budget PER def. With N hard
 # sub-defs and jobs=1 the OLD behavior spent N*timeout (each def got the full
 # budget); the scheduler caps the TOTAL at ~timeout by handing each def only the
@@ -56,7 +56,7 @@ fail=0
 # --- every "hard" leaf here into a real PROVEN and tripped the false-PROVEN
 # --- guards below. Under the mask the product sits inside an `iand` lazy
 # --- refinement that int-blasting does not finish either (measured UNKNOWN on
-# --- both legs at formal.timeout=30), so the leaves burn their grant again.
+# --- both legs at formal.work_budget=30), so the leaves burn their grant again.
 mkhier() {  # $1=basename $2=nleaves $3=ref|impl
   local e i; if [ "$3" = ref ]; then e='(a*b)*c'; else e='a*(b*c)'; fi
   { for ((i = 0; i < $2; i++)); do
@@ -95,14 +95,14 @@ mkeasy impl
 # run_lec TAG BASE TIMEOUT OUTER_KILL [extra --set ...] -> sets ELAPSED / VERDICT / RC / OUTFILE
 # VERDICT is the word of the FINAL top-level `lec: '<top>' <WORD>` line (the
 # pass/lec/property_types.hpp vocabulary: PROVEN-full, PROVEN-bounded(n),
-# TIMEOUT-time, REFUTED-cex, ...), never a per-def `lec[hier]:` or progress word.
-run_lec() {  # $1=tag $2=basename $3=formal.timeout $4=outer_kill_s; $5.. = extra args
+# TIMEOUT-budget, REFUTED-cex, ...), never a per-def `lec[hier]:` or progress word.
+run_lec() {  # $1=tag $2=basename $3=formal.work_budget $4=outer_kill_s; $5.. = extra args
   local mode=$1 base=$2 to=$3 outer=$4 start end pid wd
   shift 4
   OUTFILE="$WORK/out_${mode}_${base}.txt"
   start=$(date +%s)
   "$LHD" lec --set formal.effort=proof --ref "$WORK/${base}_ref.v" --impl "$WORK/${base}_impl.v" --top top \
-         --set formal.engine=ind --set lhd.jobs=1 --set "formal.timeout=$to" "$@" \
+         --set formal.engine=ind --set lhd.jobs=1 --set "formal.work_budget=$to" "$@" \
          --workdir "$WORK/w_${mode}_${base}" --result-json "$WORK/${mode}_${base}.json" > "$OUTFILE" 2>&1 &
   pid=$!
   # Hang watchdog. It POLLS in 1s steps and exits as soon as the run is reaped,
@@ -118,9 +118,10 @@ run_lec() {  # $1=tag $2=basename $3=formal.timeout $4=outer_kill_s; $5.. = extr
     kill -9 "$pid" 2>/dev/null ) >/dev/null 2>&1 & wd=$!
   wait "$pid"; RC=$?; kill -9 "$wd" 2>/dev/null; wait "$wd" 2>/dev/null
   end=$(date +%s); ELAPSED=$((end-start))
-  VERDICT=$(grep -E "^lec: '[^']+' " "$OUTFILE" | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(time|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' ')
-  # The scheduler's own solving window (compile excluded) — see the header note.
-  ACTUAL=$(python3 -c 'import json,sys,math; q=json.load(open(sys.argv[1])); print(math.ceil(sum(p["ms"] for p in q["phases"] if p["name"]=="pass.lec")/1000))' "$WORK/${mode}_${base}.json")
+  VERDICT=$(grep -E "^lec: '[^']+' " "$OUTFILE" | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(budget|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' ')
+  # The run's counted work in formal.work_budget units (lec.work_units / 250,000), rounded up: the
+  # deterministic measure the budget is charged in (owner rule 2026-12-02; it was the pass.lec wall time).
+  ACTUAL=$(python3 -c 'import json,sys,math; q=json.load(open(sys.argv[1])); print(math.ceil(q["lec"]["work_units"]/250000))' "$WORK/${mode}_${base}.json")
 }
 
 # 1) One TOTAL budget, shared — and every def still attempted. 2 hard leaves + top
@@ -139,7 +140,7 @@ run_lec() {  # $1=tag $2=basename $3=formal.timeout $4=outer_kill_s; $5.. = extr
 #    moved to 20s (2026-07-28): four defs drawing a 20s floor turns a ~10s case
 #    into minutes and blows the `< 12s` window assertion below.
 if [ "$MODE" != floor ]; then
-run_lec wall wide 2 30
+run_lec wall wide 2 240
 # MATCHED/TRUSTED are verdicts too, not skips — and under the top-down order
 # (default) the top can settle via semdiff with its children BOXED, which is a
 # real (conditional) verdict and exactly the cheap path this scheduler wants.
@@ -153,10 +154,10 @@ else
 fi
 # The overrun must be DISCLOSED (target/actual/units/floored), and a non-zero
 # floored count is exactly "these defs ran past the spent total".
-if grep -q "hit formal.timeout" "$OUTFILE"; then
-  echo "ok: exhausted wall allowance is disclosed"
+if grep -q "work_budget exhausted\|work budget [0-9]* units target" "$OUTFILE"; then
+  echo "ok: exhausted work allowance is disclosed"
 else
-  echo "FAIL: deadline exhaustion was not disclosed"; fail=1
+  echo "FAIL: work budget exhaustion was not disclosed"; fail=1
 fi
 # The TOTAL-vs-PER-DEF discriminator is the FLOORED COUNT asserted above.
 # The report now measures elapsed WALL time, including encoding, worker startup
@@ -164,13 +165,12 @@ fi
 # this metric (~13s wall at these grants). Bound the entire proof window by the
 # opt test's 20s allowance; an ungranted def freezes on this miter. Keep the
 # separate end-to-end guard, which also includes source compilation.
-if [ "${ACTUAL:-99}" -le 3 ]; then
-  echo "ok: budget bounded the proof wall window to ${ACTUAL}s (2s allowance plus reporting tolerance)"
+# Each def of a round starts from the allowance left when the round began (deterministic: concurrent defs
+# never draw on one another), so 3 defs x (2 + the 1-unit floor) units bounds the counted work.
+if [ "${ACTUAL:-99}" -le 9 ]; then
+  echo "ok: budget bounded the counted work to ${ACTUAL} work unit(s) (3 defs x (2 + 1 floor))"
 else
-  echo "FAIL: proof wall window was ${ACTUAL:-<none>}s (want <=3s; shared deadline not honored)"; fail=1
-fi
-if [ "$ELAPSED" -ge 25 ]; then
-  echo "FAIL: end-to-end took ${ELAPSED}s for a 2s budget (want < 25s)"; fail=1
+  echo "FAIL: counted work was ${ACTUAL:-<none>} work units (want <= 9; shared allowance not honored)"; fail=1
 fi
 # The hard hierarchy must degrade soundly: never a false PROVEN, and running
 # out of budget is a TIMEOUT-<why> (exit 0, a warning), never a refute.
@@ -195,7 +195,7 @@ fi
 
 # 3) A per-unit floor cannot extend proof mode's shared wall deadline.
 if [ "$MODE" != budget ]; then
-run_lec base hard1 1 30
+run_lec base hard1 1 240
 BASE_ACTUAL=${ACTUAL:-1}
 case "$VERDICT" in
   PROVEN-*) echo "FAIL: hard leaf under budget -> FALSE PROVEN ($VERDICT)"; fail=1 ;;
@@ -206,10 +206,10 @@ case "$VERDICT" in
              fi ;;
   *) echo "FAIL: floor A/B baseline -> '${VERDICT:-<none>}' rc=$RC (want TIMEOUT-*, rc 0): $(cat "$OUTFILE")"; fail=1 ;;
 esac
-if [ "${BASE_ACTUAL:-99}" -le 2 ] && [ "$ELAPSED" -lt 8 ]; then
-  echo "ok: the fixed 1s per-unit floor does not extend the 1s proof wall allowance"
+if [ "${BASE_ACTUAL:-99}" -le 2 ]; then
+  echo "ok: the fixed 1-unit per-unit floor does not extend the 1-unit proof allowance (${BASE_ACTUAL} unit(s) counted)"
 else
-  echo "FAIL: the per-unit floor extended the proof deadline (${BASE_ACTUAL:-<none>}s proof, ${ELAPSED}s end-to-end)"; fail=1
+  echo "FAIL: the per-unit floor extended the proof allowance (${BASE_ACTUAL:-<none>} work units counted)"; fail=1
 fi
 fi
 

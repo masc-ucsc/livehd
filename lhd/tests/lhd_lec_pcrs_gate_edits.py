@@ -40,7 +40,7 @@ def mapped_net(tag, gates, clocks):
 def prove(tag, ref, impl):
     out = root / (tag + '.json')
     subprocess.run([lhd,'lec','--impl',f'lg:{impl}','--ref',f'lg:{ref}','--lib',f'lg:{root}/cells','--top','merged_copied',
-                    '--set','formal.effort=proof','--set','formal.timeout=30','--workdir',str(root/('lec_'+tag)),
+                    '--set','formal.effort=proof','--set','formal.work_budget=30','--workdir',str(root/('lec_'+tag)),
                     '--result-json',str(out)],capture_output=True,timeout=45)
     verdict = json.loads(out.read_text())['lec']
     print(tag,verdict,flush=True)

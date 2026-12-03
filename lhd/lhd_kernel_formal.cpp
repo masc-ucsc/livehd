@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <chrono>
 #include <filesystem>
@@ -40,19 +41,20 @@
 #include "lib_cell_prep.hpp"
 #include "lnast.hpp"
 #include "node_util.hpp"
-#include "width_validation.hpp"
 #include "occurrence_materialize.hpp"
+#include "option_labels.hpp"
 #include "pass.hpp"
+#include "pass/place/pcrs/pcrs.hpp"
 #include "pass_aegraph.hpp"
 #include "pass_single_edge.hpp"
 #include "proof_prep.hpp"
-#include "option_labels.hpp"
-#include "pass/place/pcrs/pcrs.hpp"
 #include "semdiff.hpp"
 #include "solve_stats.hpp"
 #include "split_selfref.hpp"  // //graph — repair a self-ref exposed by flattening a comb instance
 #include "str_tools.hpp"
 #include "taskflow/taskflow.hpp"
+#include "width_validation.hpp"
+#include "work_clock.hpp"
 
 // Proof-preparation helpers (pass/single_edge/proof_prep.hpp).
 using livehd::single_edge::inline_clock_gates_and_fold;
@@ -284,8 +286,8 @@ struct Top_outcome {
 // The last cycle a verify run was ASKED to check (the reset prologue plus the
 // requested bound), and whether a bounded-proven obligation stopped short of
 // it: the total-budget freeze keeps an obligation at the depth it reached once
-// formal.timeout is spent. That is not PROVEN-bounded(n) at a smaller n -- the
-// check was cut before the REQUESTED bound, which is TIMEOUT-time ("proven to
+// formal.work_budget is spent. That is not PROVEN-bounded(n) at a smaller n -- the
+// check was cut before the REQUESTED bound, which is TIMEOUT-budget ("proven to
 // cycle k", owner ruling 2026-10-14).
 [[nodiscard]] static int verify_last_cycle(const livehd::lec::Verify_result& r) { return r.reset_hold + r.checked_steps - 1; }
 [[nodiscard]] static bool prop_cut_short(const livehd::lec::Prop_result& p, const livehd::lec::Verify_result& r) {
@@ -297,7 +299,7 @@ struct Top_outcome {
 [[nodiscard]] static Top_outcome prop_top_outcome(const livehd::lec::Prop_result& p, const livehd::lec::Verify_result& r,
                                                   bool engine_forced, int slots) {
   if (prop_cut_short(p, r)) {
-    return make_top_outcome(livehd::lec::Outcome::Timeout_time);
+    return make_top_outcome(livehd::lec::Outcome::Timeout_budget);
   }
   const auto kind = livehd::lec::prop_outcome(p, engine_forced);
   return make_top_outcome(kind,
@@ -313,7 +315,7 @@ struct Top_outcome {
   if (r.verdict == livehd::lec::Verdict::Proven || r.verdict == livehd::lec::Verdict::Undecided) {
     for (const auto& p : r.props) {
       if (p.kind != "assume" && prop_cut_short(p, r)) {
-        kind = livehd::lec::worse(kind, livehd::lec::Outcome::Timeout_time);
+        kind = livehd::lec::worse(kind, livehd::lec::Outcome::Timeout_budget);
       }
     }
   }
@@ -356,13 +358,13 @@ static void adopt_cause(livehd::lec::Query_result& dst, const livehd::lec::Query
   dst.cause_detail = src.cause_detail.empty() ? src.detail : src.cause_detail;
 }
 
-// A TIMEOUT-time result, and nothing else, goes into the known-timeout ledger.
+// A TIMEOUT-budget result, and nothing else, goes into the known-timeout ledger.
 [[nodiscard]] static bool is_time_limit(const livehd::lec::Query_result& r) {
   if (r.verdict != livehd::lec::Verdict::Undecided || !r.witness.empty() || r.unsupported || r.nothing_compared || r.tested) {
     return false;
   }
   return livehd::lec::undecided_outcome(r.cause_detail.empty() ? r.detail : r.cause_detail, false, false)
-         == livehd::lec::Outcome::Timeout_time;
+         == livehd::lec::Outcome::Timeout_budget;
 }
 
 // Observability of a top INPUT for the interface pre-check below (owner ruling
@@ -389,7 +391,7 @@ static void adopt_cause(livehd::lec::Query_result& dst, const livehd::lec::Query
 //   * observable_inputs: when that budget runs out, ONE BACKWARD pass from
 //     every compared point marks the observable inputs at once.
 // So K one-sided inputs cost O(budget + N), never O(K * N). Both stop at the
-// wall deadline (timed_out(): the caller reports TIMEOUT-time).
+// wall deadline (budget_spent(): the caller reports TIMEOUT-budget).
 class Lec_input_observability {
   using Sub_out_fn = std::function<void(const hhds::Node_class&, hhds::Port_id)>;
 public:
@@ -398,7 +400,7 @@ public:
     bool                       compared = false;  // reaches a compared point inside (a blackbox input)
   };
 
-  explicit Lec_input_observability(std::chrono::steady_clock::time_point deadline) : deadline_(deadline) {
+  explicit Lec_input_observability(livehd::work_clock::time_point deadline) : deadline_(deadline) {
     // Test hook: a forward budget of 0 sends every input to the backward pass.
     if (const char* b = livehd::debug::env<"LHD_LEC_IFACE_FORWARD_BUDGET">(); b != nullptr) {
       forward_budget_ = std::strtoull(b, nullptr, 10);
@@ -407,7 +409,7 @@ public:
 
   // How top input `name` of `top` reaches a compared point (stops at the
   // first); nullopt when the shared forward budget ran out or the deadline
-  // passed (timed_out()) first.
+  // passed (budget_spent()) first.
   [[nodiscard]] std::optional<Reach> of_top_input(hhds::Graph* top, std::string_view name) {
     auto pin = top->get_input_pin(name);
     if (pin.is_invalid()) {
@@ -425,7 +427,7 @@ public:
   }
 
   // The inputs of `top` in the cone of influence of a compared point; empty
-  // with timed_out() set when the deadline passed.
+  // with budget_spent() set when the deadline passed.
   [[nodiscard]] absl::flat_hash_set<std::string> observable_inputs(hhds::Graph* top) {
     absl::flat_hash_set<std::string> obs;
     try {
@@ -444,13 +446,13 @@ public:
         obs.insert(input_name(top, in));
       }
     } catch (const Abort&) {
-      timed_out_ = true;
+      budget_spent_ = true;
       obs.clear();
     }
     return obs;
   }
 
-  [[nodiscard]] bool timed_out() const { return timed_out_; }
+  [[nodiscard]] bool budget_spent() const { return budget_spent_; }
 
   // ONE backward walk of `g`'s body from its compared points and the drivers of
   // its outputs that `out_observed` accepts; `on_sub_out` sees every bodied
@@ -461,7 +463,7 @@ public:
   // forward cones it replaces (one walk per instance output pin) were quadratic
   // on a wide parent (xs_exu's ExuBlock, ~400 instances: the whole 120 s
   // budget, every run).
-  // false when the deadline passed (timed_out()).
+  // false when the deadline passed (budget_spent()).
   [[nodiscard]] bool observed_instance_outputs(hhds::Graph* g, const std::function<bool(std::string_view)>& out_observed,
                                                const Sub_out_fn& on_sub_out) {
     try {
@@ -482,7 +484,7 @@ public:
       (void)back_walk(seeds, &on_sub_out);
       return true;
     } catch (const Abort&) {
-      timed_out_ = true;
+      budget_spent_ = true;
       back_busy_.clear();
       cmp_busy_.clear();
       return false;
@@ -506,15 +508,21 @@ public:
   }
 
 private:
+  // Work units per observability step (one port/edge visit, a few hash
+  // lookups, ~1-4 us): work_clock charges 250 units per ~ms of cvc5.
+  static constexpr int64_t kObservabilityUnitsPerStep = 1;
   using Key = std::pair<const hhds::Graph*, hhds::Port_id>;
   struct Abort {};
   void tick(bool forward) {
     if (forward && !unbounded_ && ++forward_steps_ > forward_budget_) {
       throw Abort{};
     }
-    if ((++steps_ & 4095) == 1 && deadline_ != std::chrono::steady_clock::time_point{}
-        && std::chrono::steady_clock::now() >= deadline_) {
-      timed_out_ = true;
+    // Each observability step is counted work (livehd::work_clock), checked
+    // against the run allowance every 4096 steps: deterministic, unlike the
+    // wall deadline it replaced.
+    livehd::work_clock::charge(kObservabilityUnitsPerStep);
+    if ((++steps_ & 4095) == 1 && deadline_ != livehd::work_clock::time_point{} && livehd::work_clock::now() >= deadline_) {
+      budget_spent_ = true;
       throw Abort{};
     }
   }
@@ -797,11 +805,11 @@ private:
     return r;
   }
 
-  std::chrono::steady_clock::time_point                               deadline_;
+  livehd::work_clock::time_point                                      deadline_;
   uint64_t                                                            forward_budget_ = 1'000'000;  // forward steps over ALL inputs
   uint64_t                                                            steps_          = 0;
   uint64_t                                                            forward_steps_  = 0;
-  bool                                                                timed_out_      = false;
+  bool                                                                budget_spent_   = false;
   bool                                                                unbounded_      = false;  // of_pin: no forward budget
   absl::flat_hash_map<Key, Reach>                                     memo_;
   absl::flat_hash_set<Key>                                            busy_;
@@ -829,16 +837,16 @@ private:
 //
 // The whole check is linear in the port count plus the definition sizes, and
 // runs under the run's wall deadline: the clock census is only taken when a
-// one-sided input needs it, and `timed_out` reports a deadline reached here
-// (TIMEOUT-time, like any other resource limit).
+// one-sided input needs it, and `budget_spent` reports a deadline reached here
+// (TIMEOUT-budget, like any other resource limit).
 struct Lec_interface_report {
   std::vector<std::string> mismatched;  // "output 'x' only in ref", ...
   std::vector<std::string> unused;      // one-sided inputs nothing compared observes (noted, not an error)
-  bool                     timed_out = false;
+  bool                     budget_spent = false;
   [[nodiscard]] bool       ok() const { return mismatched.empty(); }
 };
 
-static Lec_interface_report lec_top_interface(hhds::Graph* ref, hhds::Graph* impl, std::chrono::steady_clock::time_point deadline) {
+static Lec_interface_report lec_top_interface(hhds::Graph* ref, hhds::Graph* impl, livehd::work_clock::time_point deadline) {
   Lec_interface_report rep;
   if (ref == nullptr || impl == nullptr || ref->get_io() == nullptr || impl->get_io() == nullptr) {
     return rep;
@@ -937,8 +945,8 @@ static Lec_interface_report lec_top_interface(hhds::Graph* ref, hhds::Graph* imp
         if (!observable) {
           observable = obs.observable_inputs(g);
         }
-        if (obs.timed_out()) {
-          rep.timed_out = true;
+        if (obs.budget_spent()) {
+          rep.budget_spent = true;
           return rep;
         }
         seen_obs = observable->contains(n);
@@ -1107,7 +1115,7 @@ void load_side_graphs(Options& opts, Result& res, const std::string& kind, const
 // name, the verdict, the engine that reached it (the portfolio winner r.engine
 // when the auto engine set one, else the requested engine), and the elapsed ms.
 static void emit_lec_block_progress(std::string_view block, const livehd::lec::Query_result& r, const livehd::lec::Lec_options& o,
-                                    long long elapsed_ms) {
+                                    long long elapsed_work) {
   std::string code;
   std::string verdict;
   switch (r.verdict) {
@@ -1128,7 +1136,7 @@ static void emit_lec_block_progress(std::string_view block, const livehd::lec::Q
     }
   }
   const std::string eng = r.engine.empty() ? o.engine : r.engine;
-  const long long   ms  = r.elapsed_ms >= 0 ? r.elapsed_ms : elapsed_ms;
+  const long long   ms  = r.elapsed_work >= 0 ? r.elapsed_work : elapsed_work;
   auto              b   = livehd::diag::info("pass.lec", code.c_str(), "progress")
                               .msg("lec block '{}' {}", block, verdict)
                               .verdict(verdict)
@@ -1886,7 +1894,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // per body instead of one per instance output pin. Conservative where it
     // cannot tell: a loop-subnode instance, an instantiation cycle, or a walk
     // past the deadline marks every port of the defs involved observed.
-    Lec_input_observability reach(base._deadline);
+    Lec_input_observability reach(base._work_end);
     struct Def_ports {
       std::string                                     cn;
       absl::flat_hash_map<hhds::Port_id, std::string> outs;
@@ -1951,7 +1959,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
           continue;
         }
         bool walked = false;
-        if (!reach.timed_out()) {
+        if (!reach.budget_spent()) {
           walked = reach.observed_instance_outputs(it->second, out_observed, [&](const hhds::Node_class& inst, hhds::Port_id pid) {
             auto sio = inst.get_subnode_io();
             if (sio == nullptr) {
@@ -2613,16 +2621,16 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   std::vector<uint8_t>                         proven(order.size(), 0);  // each slot written by its owning task
   // Budget scheduler: `settled` marks a def whose verdict is DEFINITIVE (Proven or
   // Refuted), for the straggler diagnosis. When `budget_on` (timeout>0,
-  // no compiler resource cap, >1 def), `base.timeout` is a soft TOTAL wall-clock budget for
+  // no compiler resource cap, >1 def), `base.work_budget` is a soft TOTAL wall-clock budget for
   // the DAG. Concurrent workers share elapsed time; their solve times are not
   // added together. The TOP def is exempt and keeps the full cap. A 1s floor once
   // spent gives a straggler a quick attempt. It is a HINT/target — a bit over
   // or under is fine. Off ⇒ each def
-  // keeps the full base.timeout per-query cap (pre-scheduler behavior).
+  // keeps the full base.work_budget per-query cap (pre-scheduler behavior).
   std::vector<uint8_t>                         settled(order.size(), 0);
   bool                                         budget_on = false;
-  const auto                                   budget_start = std::chrono::steady_clock::now();
-  std::atomic<int>                             defs_floored{0};  // defs dispatched past the soft total, on the min_timeout floor
+  const auto                                   budget_start = livehd::work_clock::now();
+  std::atomic<int>                             defs_floored{0};  // defs dispatched past the soft total, on the min_work floor
   std::atomic<int>                             defs_solved{0};   // defs actually handed to the solver (the "units" of the report)
   livehd::lec::Query_result                    top_result;
   // lhd.stats: the RUN total. Every def gets its own cvc5::Solver (several,
@@ -2712,7 +2720,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   std::vector<uint8_t>                                       confirm_failed(order.size(), 0);
   // Wall ms of each def's FIRST solve (pass A, every child boxed): the yardstick for how long its
   // in-context confirmation may reasonably take. Written in-task, read in later rounds.
-  std::vector<long long>                                     pass_a_ms(order.size(), 0);
+  std::vector<long long>                                     pass_a_work(order.size(), 0);
   // Parents of a def key (reverse of `children`), for the escalation rounds.
   absl::flat_hash_map<std::string, std::vector<std::string>> parents;
   for (const auto& [p, kids] : children) {
@@ -2759,7 +2767,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // attempt from here, the same point its skip check reads the clock, so the
     // seconds recorded and the seconds a later run asks with are comparable
     // (preparation/encoding before the solver's own t0 counts on both sides).
-    const auto  def_dispatch = std::chrono::steady_clock::now();
+    const auto  def_dispatch = livehd::work_clock::now();
 
     // A non-top definition with no output ports has no hardware observation at
     // its instance boundary. Its inputs may feed simulation-only DPI calls or
@@ -2790,7 +2798,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       livehd::lec::Query_result r;
       r.verdict          = Verdict::Proven;
       r.engine           = "structural";
-      r.elapsed_ms       = 0;
+      r.elapsed_work     = 0;
       r.detail           = all_unread ? "no instance reads any output port; the definition cannot affect its parent"
                                       : "no observable output ports; the definition cannot affect its parent";
       proven[def_ix]     = 1;
@@ -2868,44 +2876,43 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       // UNKNOWN after every block proved. One full per-query cap for one def
       // keeps the run bounded (~2x timeout worst case), matching the
       // pre-scheduler behavior a standalone --top run gives it.
-      const long long spent_s
-          = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - budget_start).count();
-      const long long remaining_s = static_cast<long long>(base.timeout) - spent_s;
-      const long long floor_s     = std::max<long long>(1, base.min_timeout);
+      const long long spent_s = std::chrono::duration_cast<std::chrono::seconds>(livehd::work_clock::now() - budget_start).count();
+      const long long remaining_s = static_cast<long long>(base.work_budget) - spent_s;
+      const long long floor_s     = std::max<long long>(1, base.min_work);
       if (remaining_s < floor_s) {
         defs_floored.fetch_add(1);  // this def is running on the floor, past the soft total
       }
-      o.timeout = static_cast<int>(std::max<long long>(floor_s, remaining_s));
+      o.work_budget = static_cast<int>(std::max<long long>(floor_s, remaining_s));
     }
-    if (name != top_key && base._deadline != std::chrono::steady_clock::time_point{}) {
+    if (name != top_key && base._work_end != livehd::work_clock::time_point{}) {
       // A hard child must leave time to check its caller in context. This is a
       // sub-deadline within the shared run allowance, never additional time.
-      const auto now = std::chrono::steady_clock::now();
-      if (now < base._deadline) {
-        o._deadline = now + (base._deadline - now) / 2;
+      const auto now = livehd::work_clock::now();
+      if (now < base._work_end) {
+        o._work_end = now + (base._work_end - now) / 2;
       }
     }
     // The budget the known-timeout ledger is asked about and records: the run's, unless this def is a
     // capped in-context confirmation, which only ever had its cap (a later run with a larger cap or
     // timeout must re-attempt it, not replay "known timeout").
-    int ledger_budget_s = base.timeout;
-    if (!force_flat_refuted[def_ix].empty() && base.confirm_timeout > 0) {
+    int ledger_budget_s = base.work_budget;
+    if (!force_flat_refuted[def_ix].empty() && base.confirm_work > 0) {
       // IN-CONTEXT CONFIRMATION of a refuted child (this def re-proves with it inlined). The child's CEX
       // took milliseconds and every ancestor already proved with the child boxed, so what is left is a
       // reachability question that a from-reset BMC of a large parent often cannot answer at any
       // budget. Bound it by what this def's own boxed proof cost (a benign absorption proves in about
       // that time), never beyond a third of the run, and let the driver report the block CEX when it
       // does not settle (see `confirm_failed`).
-      const long long floor_s = std::max<long long>(1, base.min_timeout);
-      long long       cap     = std::max<long long>(base.confirm_timeout, 2 * ((pass_a_ms[def_ix] + 999) / 1000));
-      if (base.timeout > 0) {
-        cap = std::min<long long>(cap, std::max<long long>(floor_s, base.timeout / 3));
+      const long long floor_s = std::max<long long>(1, base.min_work);
+      long long       cap     = std::max<long long>(base.confirm_work, 2 * ((pass_a_work[def_ix] + 999) / 1000));
+      if (base.work_budget > 0) {
+        cap = std::min<long long>(cap, std::max<long long>(floor_s, base.work_budget / 3));
       }
-      o.timeout       = static_cast<int>(o.timeout > 0 ? std::min<long long>(o.timeout, cap) : cap);
-      ledger_budget_s = o.timeout;
-      const auto dl   = std::chrono::steady_clock::now() + std::chrono::seconds(cap);
-      if (o._deadline == std::chrono::steady_clock::time_point{} || dl < o._deadline) {
-        o._deadline = dl;
+      o.work_budget   = static_cast<int>(o.work_budget > 0 ? std::min<long long>(o.work_budget, cap) : cap);
+      ledger_budget_s = o.work_budget;
+      const auto dl   = livehd::work_clock::now() + std::chrono::seconds(cap);
+      if (o._work_end == livehd::work_clock::time_point{} || dl < o._work_end) {
+        o._work_end = dl;
       }
     }
     if (name != top_key) {
@@ -3127,7 +3134,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         bounded_proof[def_ix]     = hit->bounded ? 1 : 0;
         own_bounded_steps[def_ix] = hit->bounded ? hit->depth : 0;
         cr.engine                 = "cache";
-        cr.elapsed_ms             = 0;
+        cr.elapsed_work           = 0;
         cr.detail                 = lec_cache_hit_detail(ckey, *hit);
         proven[def_ix]            = 1;
         by_cache[def_ix]          = 1;
@@ -3147,13 +3154,13 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       }
       // Known-timeout ledger: an unchanged def that already ran out of TIME at
       // this (or a larger) budget skips the re-grind — it still REPORTS
-      // TIMEOUT-time, exactly as a re-run would; no verdict is transferred, and
-      // only a TIMEOUT-time result is ever ledgered. A digest/option change, a larger
-      // formal.timeout, a prover change (salt), or --set formal.retry=all
+      // TIMEOUT-budget, exactly as a re-run would; no verdict is transferred, and
+      // only a TIMEOUT-budget result is ever ledgered. A digest/option change, a larger
+      // formal.work_budget, a prover change (salt), or --set formal.retry=all
       // re-attempts.
-      // base.timeout, NOT o.timeout: the ledger asks "did a run with THIS MUCH
-      // budget already fail here?", and the user's budget is base.timeout. The
-      // per-def o.timeout is `base.timeout - wall spent so far`, a SCHEDULING
+      // base.work_budget, NOT o.work_budget: the ledger asks "did a run with THIS MUCH
+      // budget already fail here?", and the user's budget is base.work_budget. The
+      // per-def o.work_budget is `base.work_budget - wall spent so far`, a SCHEDULING
       // artifact -- so a def that dispatched 1s into the cold run recorded 119
       // while its neighbour recorded 120, and on a warm run (everything ahead of
       // it now a cache hit, spent~0) both ask for 120: the neighbour skips and it
@@ -3162,31 +3169,31 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       // verdicts hit, and one 127s def re-ground anyway on sub-second jitter.
       // Ask with the time this run can still GIVE the def, not the run's
       // budget: the ledger records the seconds an attempt actually had (see
-      // note_timeout below), so a def a busy cold run cut short is retried
+      // note_budget_exhausted below), so a def a busy cold run cut short is retried
       // once the cache frees the budget, while one that already had all the
       // time this run has left (a top behind fixed load/inline overhead,
       // xs_rob's Rob: ~95 of 120 s) is skipped instead of re-ground. 10% of
       // slack absorbs dispatch jitter (the 119-vs-120 case above).
       int ask_s = ledger_budget_s;
-      if (ask_s > 0 && base._deadline != std::chrono::steady_clock::time_point{}) {
-        const auto left = base._deadline - std::chrono::steady_clock::now();
+      if (ask_s > 0 && base._work_end != livehd::work_clock::time_point{}) {
+        const auto left      = base._work_end - livehd::work_clock::now();
         const auto tolerated = std::chrono::ceil<std::chrono::seconds>((left / 11) * 10).count();
         ask_s = static_cast<int>(std::clamp<long long>(tolerated, 1, ask_s));
       }
-      if (!retry_all && vcache->skip_timeout(ckey, ask_s)) {
+      if (!retry_all && vcache->skip_budget_exhausted(ckey, ask_s)) {
         livehd::lec::Query_result ur;
         ur.verdict    = Verdict::Undecided;
         ur.engine     = "cache-skip";
-        ur.elapsed_ms = 0;
-        ur.detail
-            = std::format("known timeout at formal.timeout<={}s with unchanged digest/options; --set formal.retry=all re-attempts",
-                          o.timeout);
+        ur.elapsed_work = 0;
+        ur.detail       = std::format(
+            "known timeout at formal.work_budget<={}s with unchanged digest/options; --set formal.retry=all re-attempts",
+            o.work_budget);
         std::lock_guard report_lock(report_mutex);
         confirm_failed[def_ix] = force_flat_refuted[def_ix].empty() ? 0 : 1;  // same meaning as a fresh undecided confirmation
         emit_lec_block_progress(name, ur, o, 0);
         std::print("lec[hier]: '{}' {} (skipped: known timeout; formal.retry=all re-attempts)\n",
                    name,
-                   livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_time));
+                   livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_budget));
         if ((name == top_key)) {
           top_result = ur;
           have_top   = true;
@@ -3205,16 +3212,18 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         ++preparation_units;
       }
     }
-    auto preparation_slot = livehd::Job_manager::global().acquire(livehd::Job_class::formal_arm, preparation_units, 0, o._deadline);
+    auto preparation_slot = livehd::Job_manager::global().acquire(livehd::Job_class::formal_arm, preparation_units, 0);
     if (!preparation_slot) {
       livehd::lec::Query_result queued;
       queued.verdict     = Verdict::Undecided;
       queued.engine      = o.engine;
-      queued.wall_killed = true;
-      queued.detail      = "hit formal.timeout while queued for definition preparation";
+      queued.budget_killed = true;
+      queued.detail        = "work_budget exhausted while queued for definition preparation";
       std::lock_guard report_lock(report_mutex);
       emit_lec_block_progress(name, queued, o, 0);
-      std::print("lec[hier]: '{}' {} (queued past formal.timeout)\n", name, livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_time));
+      std::print("lec[hier]: '{}' {} (queued past formal.work_budget)\n",
+                 name,
+                 livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_budget));
       if (name == top_key) {
         top_result = queued;
         have_top   = true;
@@ -3254,7 +3263,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // forces `kids_proven` false by itself: the normalization below can keep the
     // ordinary hierarchical-child gate.
     if ((o.semdiff != "none" && kids_proven) || want_pairing) {
-      auto                             t0 = std::chrono::steady_clock::now();
+      auto                             t0 = livehd::work_clock::now();
       livehd::semdiff::Semdiff_options so;
       so.matching_names             = true;  // anchor flops/mems by hier name (lec's correspondence basis)
       so.state_pairing              = want_pairing;
@@ -3281,11 +3290,11 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         normalized_loop_identity = virtual_loop_fold || mixed_loop_structural_identity(compact, unrolled, so);
       }
       if (normalized_loop_identity) {
-        const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
         livehd::lec::Query_result sr;
         sr.verdict         = Verdict::Proven;
         sr.engine          = "semdiff";
-        sr.elapsed_ms      = ms;
+        sr.elapsed_work    = ms;
         sr.detail          = virtual_loop_fold
                                  ? "structurally identical by compact-loop virtual-occurrence fold (no solver call)"
                                  : "structurally identical after compact-loop materialize+inline normalization (no solver call)";
@@ -3311,7 +3320,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         return;
       }
       auto      m  = livehd::semdiff::structural_match(ref_by_name[name], impl_by_name[name], so);
-      long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+      long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
       if (want_pairing) {
         state_unpaired_ref  = m.a_state_unpaired;
         state_unpaired_impl = m.b_state_unpaired;
@@ -3395,11 +3404,11 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         return livehd::semdiff::structural_identical(ref_by_name[name], impl_by_name[name], exact_options);
       }();
       if (can_skip && (signature_identity || exact_identity)) {
-        ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
         livehd::lec::Query_result sr;
         sr.verdict     = Verdict::Proven;
         sr.engine      = "semdiff";
-        sr.elapsed_ms  = ms;
+        sr.elapsed_work    = ms;
         sr.detail      = exact_identity
                              ? "structurally identical (exact traversal, no solver call)"
                              : std::format("structurally identical (structural: {} matched node(s), no solver call)", m.a_matched);
@@ -3495,7 +3504,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     ensure_forests();
     o.clock_forest      = ref_forest;
     o.clock_forest_impl = impl_forest;
-    auto              t0               = std::chrono::steady_clock::now();
+    auto              t0               = livehd::work_clock::now();
     // A Liberty-model (`--lib`) comparison pits a gate-level netlist against
     // RTL. Under proven-child collapse the boxes are an abstraction the cone
     // pass refutes on cuts the flat miter proves (dino PipelinedDualIssueCPU:
@@ -3510,26 +3519,29 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // for the flat retry (which keeps the requested engine).
     const bool        netlist_cmp      = sub_lib != nullptr && !sub_lib->empty();
     const std::string requested_engine = o.engine;
-    const int         requested_timeout = o.timeout;
-    const bool reserve_flat = netlist_cmp && !coll.empty() && o.engine == "auto" && o.timeout > 0 && o.compile_resource_limit == 0;
-    long long         recovery_wall_ms  = 0;
+    const int         requested_budget = o.work_budget;
+    const bool        reserve_flat
+        = netlist_cmp && !coll.empty() && o.engine == "auto" && o.work_budget > 0 && o.compile_resource_limit == 0;
+    const auto requested_end = o._work_end;
     if (netlist_cmp && !coll.empty() && o.engine == "auto") {
       o.engine = "ind";
       if (reserve_flat) {
-        recovery_wall_ms = livehd::lec::race_deadline_ms(o);
-        if (recovery_wall_ms > 0) {
-          recovery_wall_ms   = std::min(recovery_wall_ms, static_cast<long long>(o.timeout) * 1000 * o.hard_timeout_mult);
-          o._wall_timeout_ms = std::max(1LL, recovery_wall_ms / 2);
+        o.work_budget        = std::max(1, o.work_budget / 2);
+        // The induction share is a deadline too: the inherited _work_end is the
+        // def's whole allowance, so without this the collapsed attempt could
+        // spend the BMC reserve (the retired race deadline used to cut it).
+        const auto share_end = livehd::work_clock::now() + std::chrono::seconds(o.work_budget);
+        if (o._work_end == livehd::work_clock::time_point{} || share_end < o._work_end) {
+          o._work_end = share_end;
         }
-        o.timeout = std::max(1, o.timeout / 2);
       }
     }
     // Single-definition queries also need the parent deadline: a native SAT
     // backend may not return to cvc5's cooperative timeout checks.
     auto r                                 = livehd::lec::prove_equal_isolated(ref_by_name[name], impl_by_name[name], o, sub_lib);
     o.engine                               = requested_engine;
-    o.timeout                              = requested_timeout;
-    o._wall_timeout_ms                     = 0;
+    o.work_budget                          = requested_budget;
+    o._work_end                            = requested_end;
     // Both a REFUTE and an UNKNOWN under proven-child collapse get ONE flat re-solve
     // (collapse cleared, children descended) — for opposite reasons:
     //
@@ -3580,10 +3592,10 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     const bool      refuted_under_collapse = r.verdict == Verdict::Refuted && !coll.empty();
     // "Barely spent it": under a tenth of the per-query cap. A structural refusal
     // returns in ~0ms, so this separates it from a genuine give-up without naming
-    // any single refusal reason -- and it scales with whatever formal.timeout is.
-    const long long cheap_ms               = o.timeout > 0 ? static_cast<long long>(o.timeout) * 100 : 1000;
+    // any single refusal reason -- and it scales with whatever formal.work_budget is.
+    const long long cheap_ms               = o.work_budget > 0 ? static_cast<long long>(o.work_budget) * 100 : 1000;
     // Use solver time for this retry heuristic, independently of the wall
-    // budget. r.elapsed_ms also carries graph
+    // budget. r.elapsed_work also carries graph
     // transforms, encoding and cvc5 term construction -- LiveHD code, ~9x
     // slower in an unoptimized build while cvc5 itself (prebuilt -O2 in every
     // mode) is unchanged -- so keying off it made the SAME def take the retry
@@ -3591,12 +3603,11 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     // leg costs 1.5s optimized and 13.1s debug against the same 12s threshold,
     // and the debug build shipped the collapsed UNKNOWN (exit 7) for a def the
     // flat retry proves.
-    const bool      cheap_unknown          = r.solve_ms < cheap_ms;
+    const bool      cheap_unknown          = r.solve_work < cheap_ms;
     // A wall kill reports no solver accounting and is not a cheap give-up.
     // Only a deliberately shortened collapsed attempt has reserved recovery
     // time: its kill must not suppress the remaining flat/BMC attempt.
-    const bool      unknown_under_collapse = r.verdict == Verdict::Undecided && !coll.empty()
-                                        && (!r.wall_killed || reserve_flat)
+    const bool      unknown_under_collapse = r.verdict == Verdict::Undecided && !coll.empty() && (!r.budget_killed || reserve_flat)
                                         && (!force_flat[def_ix].empty() || cheap_unknown || netlist_cmp);
     //    (c) ABSORBING a known refutation and coming back PROVEN. This is the one
     //        place a wrong PROVEN silently converts a DEFINITE counterexample into
@@ -3637,21 +3648,16 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       // trust list is empty is this the original full clear.
       oflat.collapse.assign(base.trust.begin(), base.trust.end());
       if (reserve_flat) {
-        const int       induction_share = std::max(1, requested_timeout / 2);
-        const long long spent_s         = r.wall_killed ? induction_share : (r.solve_ms + 999) / 1000;
+        const int       induction_share = std::max(1, requested_budget / 2);
+        const long long spent_s         = r.budget_killed ? induction_share : (r.solve_work + 999) / 1000;
         // The reservation hands BMC what the collapsed induction did not use.
         // A collapsed attempt that gave up early (a box it cannot encode: a
         // register clocked by a boxed clock gate is refused before any solve)
         // spent none of the induction share, so the flat retry keeps the whole
         // portfolio, flat induction included, instead of going to BMC alone.
-        oflat._bmc_reserved_timeout     = spent_s < induction_share ? 0 : std::max(1, requested_timeout - induction_share);
-        oflat.timeout                   = static_cast<int>(std::max<long long>(std::max(1, requested_timeout - induction_share),
-                                                             static_cast<long long>(requested_timeout) - spent_s));
-        if (recovery_wall_ms > 0) {
-          const auto elapsed_ms
-              = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
-          oflat._wall_timeout_ms = std::max(1LL, recovery_wall_ms - elapsed_ms);
-        }
+        oflat._bmc_reserved_work        = spent_s < induction_share ? 0 : std::max(1, requested_budget - induction_share);
+        oflat.work_budget               = static_cast<int>(std::max<long long>(std::max(1, requested_budget - induction_share),
+                                                                 static_cast<long long>(requested_budget) - spent_s));
       }
       // When escalation already inlined every ordinary child, `r` is the flat
       // query we are about to request.  Reuse it instead of spending the same
@@ -3703,11 +3709,11 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         }
         auto rd      = livehd::lec::prove_equal_isolated(ref_by_name[name], impl_by_name[name], odeep, sub_lib);
         rd.cvc5     += cand.cvc5;
-        rd.solve_ms += cand.solve_ms;  // the shallow flat leg really ran: the budget must see it
+        rd.solve_work += cand.solve_work;  // the shallow flat leg really ran: the budget must see it
         if (rd.verdict == Verdict::Undecided) {
           // Keep the shallow PROVEN-bounded result; only the effort and a note
           // carry over. The deepened leg is usually the one that burned the
-          // whole per-query cap; dropping its solve_ms here would let every
+          // whole per-query cap; dropping its solve_work here would let every
           // remaining def draw a fresh full timeout.
           cand.detail   += std::format("; deepened flat run (bound {} = {} + flush {}) did not settle ({}), so the "
                                        "checked depth stands",
@@ -3716,7 +3722,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
                                      flush,
                                      livehd::lec::undecided_cause(rd.detail, rd.unsupported).word);
           cand.cvc5      = rd.cvc5;
-          cand.solve_ms  = rd.solve_ms;
+          cand.solve_work  = rd.solve_work;
           return;
         }
         rd.detail = std::format("deepened flat confirmation (bound {} = {} + flush {}); ", odeep.bound, odeep.bound - flush, flush)
@@ -3754,7 +3760,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         if (rf.verdict == Verdict::Undecided) {
           take_flat_cause(rf, flat_leg, flat_leg);
         }
-        rf.elapsed_ms  = -1;  // the progress record carries the combined wall-clock below
+        rf.elapsed_work  = -1;  // the progress record carries the combined wall-clock below
         rf.cvc5       += r.cvc5;
         r              = std::move(rf);
       } else if (proven_absorbing) {
@@ -3768,7 +3774,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         if (rf.verdict != Verdict::Undecided) {
           rf.detail = "flat-confirm after collapsed-box PROVEN absorbing a refutation" + std::string(rf.detail.empty() ? "" : "; ")
                       + rf.detail + (already_flat || r.detail.empty() ? "" : " (collapsed run: " + r.detail + ")");
-          rf.elapsed_ms = -1;
+          rf.elapsed_work = -1;
           if (!already_flat) {
             rf.cvc5 += r.cvc5;
           }
@@ -3785,10 +3791,10 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
           // double-charge the shared solver budget and starve the remaining defs.
           if (already_flat) {
             r.cvc5     = rf.cvc5;
-            r.solve_ms = rf.solve_ms;
+            r.solve_work = rf.solve_work;
           } else {
             r.cvc5     += rf.cvc5;
-            r.solve_ms += rf.solve_ms;  // same reason as the arm below: the flat leg ran
+            r.solve_work += rf.solve_work;  // same reason as the arm below: the flat leg ran
           }
           absorb_demoted = true;  // see the int_blast_retry guard below
         }
@@ -3804,7 +3810,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         if (rf.verdict != Verdict::Undecided) {
           rf.detail      = "flat-retry after collapsed-box undecided result" + std::string(rf.detail.empty() ? "" : "; ") + rf.detail
                            + (r.detail.empty() ? "" : " (collapsed run did not settle: " + r.detail + ")");
-          rf.elapsed_ms  = -1;
+          rf.elapsed_work  = -1;
           rf.cvc5       += r.cvc5;
           r              = std::move(rf);
         } else {
@@ -3826,7 +3832,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       }
     }
     // int_blast=auto second leg: a solver-give-up Unknown (after any flat retry)
-    // earns ONE int-blasted re-solve at the min_timeout floor. Before the
+    // earns ONE int-blasted re-solve at the min_work floor. Before the
     // trusted-box demotion: a retry REFUTE must pass through the same discipline
     // below as any other refute.
     //
@@ -3853,7 +3859,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       }
     }
     disclose_lec_helpers(r, o);
-    const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
     if (budget_on) {
       defs_solved.fetch_add(1);
     }
@@ -3893,7 +3899,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       if (is_time_limit(r) && vcache != nullptr && !ckey.empty()) {
         // Ledger the attempt (NOT a verdict): an unchanged re-run at no more
         // budget skips this def instead of re-burning the full solver timeout.
-        // Only a TIMEOUT-time result: any other cause (a refusal, a memory
+        // Only a TIMEOUT-budget result: any other cause (a refusal, a memory
         // limit, a witness-carrying partial-miter diff) must re-surface on
         // every run, never replay as "known timeout".
         // The budget this attempt actually HAD. A def the SHARED run deadline
@@ -3902,16 +3908,16 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
         // later run with that budget skip it, so a warm run stopped seconds in
         // with most of its budget unspent and those defs were never attempted
         // again (xs_exu: 182 defs skipped, 2.9 s of a 120 s run). Within 10% of
-        // the budget is scheduling jitter (see skip_timeout above): the full
+        // the budget is scheduling jitter (see skip_budget_exhausted above): the full
         // budget. Under a second is no attempt at all: nothing is ledgered.
         const long long spent_ms
-            = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - def_dispatch).count();
+            = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - def_dispatch).count();
         int had_s = ledger_budget_s;
         if (ledger_budget_s > 0 && spent_ms < 900LL * ledger_budget_s) {
           had_s = static_cast<int>(spent_ms / 1000);
         }
         if (had_s > 0 || ledger_budget_s == 0) {
-          vcache->note_timeout(ckey, {had_s, ms});
+          vcache->note_budget_exhausted(ckey, {had_s, ms});
         }
       }
       if (pairs_from_hint && vcache != nullptr) {
@@ -3965,8 +3971,8 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       } else {
         undecided_cause_by_ix.erase(def_ix);
       }
-      if (pass_a_ms[def_ix] == 0) {
-        pass_a_ms[def_ix] = std::max<long long>(1, static_cast<long long>(ms));
+      if (pass_a_work[def_ix] == 0) {
+        pass_a_work[def_ix] = std::max<long long>(1, static_cast<long long>(ms));
       }
       confirm_failed[def_ix] = (!force_flat_refuted[def_ix].empty() && r.verdict == Verdict::Undecided) ? 1 : 0;
       emit_lec_block_progress(name, r, o, ms);
@@ -3977,7 +3983,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
                      arm.engine,
                      arm.profile,
                      arm.verdict,
-                     arm.elapsed_ms,
+                     arm.elapsed_work,
                      arm.won,
                      arm.killed,
                      arm.queued);
@@ -4025,8 +4031,21 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     }
     tf::Taskflow                          proof_dag;
     absl::flat_hash_map<size_t, tf::Task> tasks;
+    // DETERMINISTIC WORK (livehd::work_clock is per thread): every task of this
+    // round starts from the driver's count at dispatch, whichever pool thread
+    // runs it, so a def's allowance never depends on what that thread ran before
+    // or on how the tasks interleave.
+    const int64_t                         dag_base = livehd::work_clock::units();
+    std::atomic<int64_t>                  dag_spent{0};
     for (size_t i : *subset) {
-      tasks.emplace(i, proof_dag.emplace([&, i] { run_def(i); }).name(order[i]));
+      tasks.emplace(i,
+                    proof_dag
+                        .emplace([&, i] {
+                          livehd::Work_scope scope(dag_base);
+                          run_def(i);
+                          dag_spent.fetch_add(scope.spent());
+                        })
+                        .name(order[i]));
     }
     if (!top_down) {
       for (size_t i : *subset) {
@@ -4046,11 +4065,15 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
     }
     tf::Executor executor(static_cast<size_t>(std::max(1, base.jobs)));
     executor.run(proof_dag).wait();
+    // Charge the round's work to this (driver) thread once every task is done:
+    // a later round, and the run allowance after the DAG, see it -- at a barrier,
+    // so the sum never depends on the order tasks happened to finish in.
+    livehd::work_clock::charge(dag_spent.load());
   };
 
   // ── Budget scheduler ──────────────────────────────────────────────────────
   // With a finite timeout and no rlimit, on a multi-def hierarchy,
-  // `base.timeout` is a soft TOTAL wall-clock budget for the DAG: each def's
+  // `base.work_budget` is a soft TOTAL wall-clock budget for the DAG: each def's
   // per-query cap becomes the elapsed wall time remaining when dispatched
   // (run_def, above), without adding together concurrent workers. The TOP def keeps the full per-query cap (it is
   // the requested proof and runs last — see run_def). Fast defs (the common
@@ -4060,7 +4083,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
   // for the deterministic rlimit tier, an unbounded budget (timeout==0), or a
   // lone def. A single DAG pass: the verdict cache / Unknown-ledger and per-def
   // progress stay exactly as before.
-  budget_on = base.timeout > 0 && base.compile_resource_limit == 0 && order.size() > 1;
+  budget_on = base.work_budget > 0 && base.compile_resource_limit == 0 && order.size() > 1;
   dispatch_dag();
 
   // ── DISCHARGE the top-down premises, then ESCALATE only where one failed ───
@@ -4318,7 +4341,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
             refuted_def,
             order.size() - static_cast<size_t>(std::count(refuted_pass_a.begin(), refuted_pass_a.end(), uint8_t{1})),
             absl::StrJoin(unconfirmed, ", "),
-            base.confirm_timeout);
+            base.confirm_work);
         std::print("lec[hier]: BLOCK REFUTATION '{}' stands: {}\n", refuted_def, note);
         top_result         = refuted_result;
         top_result.verdict = Verdict::Refuted;
@@ -4365,30 +4388,29 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
 
   // Soft-budget accounting: `timeout` is a TARGET, so report what it actually
   // cost. `defs_floored` is the overrun's cause — those defs were dispatched
-  // after the total was already spent and each drew a full min_timeout floor —
+  // after the total was already spent and each drew a full min_work floor —
   // so target/actual/units/floored together say whether to raise the target or
   // lower the floor. Printed whenever the target was missed, not only on a
   // failure, because a run that quietly took 3x its budget is the thing an agent
   // loop needs to see.
   if (budget_on) {
-    const long long spent_s
-        = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - budget_start).count();
+    const long long spent_s = std::chrono::duration_cast<std::chrono::seconds>(livehd::work_clock::now() - budget_start).count();
     const int       floored = defs_floored.load();
-    if (spent_s > base.timeout || floored > 0) {
-      std::print("lec[hier]: budget {}s target / {}s actual over {} def(s) solved, {} on the {}s floor\n",
-                 base.timeout,
+    if (spent_s > base.work_budget || floored > 0) {
+      std::print("lec[hier]: work budget {} units target / {} units actual over {} def(s) solved, {} on the {} unit floor\n",
+                 base.work_budget,
                  spent_s,
                  defs_solved.load(),
                  floored,
-                 std::max(1, base.min_timeout));
+                 std::max(1, base.min_work));
     }
   }
 
-  // Diagnosis phase (formal.spec_mining_timeout): name the still-unproven defs so a
+  // Diagnosis phase (formal.spec_mining_work): name the still-unproven defs so a
   // budget-limited run's OUTPUT is actionable. The toxic-core / mining iteration —
-  // itself potentially many cvc5 rounds — gets its OWN budget (formal.spec_mining_timeout),
-  // never drawing from formal.timeout; the straggler list is today's signal.
-  if (base.spec_mining_timeout > 0) {
+  // itself potentially many cvc5 rounds — gets its OWN budget (formal.spec_mining_work),
+  // never drawing from formal.work_budget; the straggler list is today's signal.
+  if (base.spec_mining_work > 0) {
     std::string stragglers;
     int         n = 0;
     for (size_t i = 0; i < order.size(); ++i) {
@@ -4398,7 +4420,7 @@ static livehd::lec::Query_result lec_hierarchical(Result& res, Eprp_var& ref_var
       }
     }
     if (n > 0) {
-      std::print("lec[hier]: {} def(s) unproven within the {}s budget: {}\n", n, base.timeout, stragglers);
+      std::print("lec[hier]: {} def(s) unproven within the {} unit work budget: {}\n", n, base.work_budget, stragglers);
     }
   }
 
@@ -5726,6 +5748,10 @@ void lec_command(Options& opts, Result& res) {
   // lgyosys is a debug comparison request: native Slang/default LEC always
   // runs first, followed by the independent lgcheck oracle.
   const auto        label            = formal_labels(opts);
+  // ONE loud watchdog per process (owner rule 2026-12-02): a livelock guard that FAILS the run naming the
+  // stage and the work counters; it never decides a verdict.
+  livehd::Work_watchdog::arm("formal.watchdog_s", std::atoll(label("watchdog_s", "86400").c_str()));
+  livehd::Work_watchdog::stage("lec: loading the designs");
   auto              o                = livehd::lec::parse_formal_options(label, formal_integer, formal_boolean);
   const std::string requested_solver = o.solver;
   if (requested_solver != "cvc5" && requested_solver != "bitwuzla" && requested_solver != "lgyosys") {
@@ -5927,7 +5953,7 @@ void lec_command(Options& opts, Result& res) {
   };
 
   // The run's wall deadline is armed HERE, before the first pass over the
-  // designs, and every later stage inherits it (formal.timeout bounds the
+  // designs, and every later stage inherits it (formal.work_budget bounds the
   // whole comparison: "hard miters degrade to TIMEOUT, never freeze"). The
   // cva6 netlist spent >80 min in the interface pre-check below with no
   // deadline armed yet.
@@ -5935,38 +5961,28 @@ void lec_command(Options& opts, Result& res) {
   // It counts from BEFORE the lhd driver's run_id content hash (lhd_main.cpp,
   // phase "lhd.run_id"): for an lg: side that hash walks the side's slice and
   // materializes every body in it -- 13-15 s of the cva6 netlist LEC, which
-  // used to come on top of the budget (formal.timeout=30 -> 47 s wall). The
+  // used to come on top of the budget (formal.work_budget=30 -> 47 s wall). The
   // bodies it loads are the ones this proof reads, so the work is charged to
   // the run rather than added to it. (A file-typed side's front end, which ran
   // in between, is not charged: it is elaboration, not proof preparation, and
   // it cannot stop at a deadline anyway.)
-  const int    run_timeout_s = std::atoi(label("timeout", effort == livehd::lec::Effort::Verify ? "0" : "120").c_str());
-  const double run_id_ms     = [&] {
-    double ms_sum = 0;
-    for (const auto& [phase, ms] : res.phase_ms) {
-      ms_sum += phase == "lhd.run_id" ? ms : 0.0;
-    }
-    return ms_sum;
-  }();
-  const auto run_deadline = run_timeout_s > 0 ? std::chrono::steady_clock::now() + std::chrono::seconds(run_timeout_s)
-                                                    - std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                                                        std::chrono::duration<double, std::milli>(run_id_ms))
-                                              : std::chrono::steady_clock::time_point{};
-  auto run_timed_out = [&] {
-    return run_deadline != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= run_deadline;
-  };
-  // A preparation step found the budget spent: TIMEOUT-time, nothing queried.
+  const int  run_work_units = std::atoi(label("work_budget", effort == livehd::lec::Effort::Verify ? "0" : "120").c_str());
+  // DETERMINISTIC (owner rule 2026-12-02): the allowance is counted WORK
+  // (livehd::work_clock: cvc5 resource units + charged preparation steps), not
+  // wall time, so the same run stops at the same point on any machine and load.
+  const auto run_work_end
+      = run_work_units > 0 ? livehd::work_clock::now() + std::chrono::seconds(run_work_units) : livehd::work_clock::time_point{};
+  auto run_budget_spent
+      = [&] { return run_work_end != livehd::work_clock::time_point{} && livehd::work_clock::now() >= run_work_end; };
+  // A preparation step found the budget spent: TIMEOUT-budget, nothing queried.
   // Each step below that walks a whole side (or loads a library) asks first.
-  auto prep_timed_out = [&](std::string_view stage) {
-    if (!run_timed_out()) {
+  auto prep_budget_spent = [&](std::string_view stage) {
+    if (!run_budget_spent()) {
       return false;
     }
-    refuse_presolve(livehd::lec::Outcome::Timeout_time,
-                    std::format("hit formal.timeout={}s {} (the run_id content hash of the inputs took {:.1f}s of it)",
-                                run_timeout_s,
-                                stage,
-                                run_id_ms / 1000.0),
-                    "raise formal.timeout");
+    refuse_presolve(livehd::lec::Outcome::Timeout_budget,
+                    std::format("work_budget exhausted (formal.work_budget={} units) {}", run_work_units, stage),
+                    "raise formal.work_budget");
     return true;
   };
 
@@ -5975,16 +5991,18 @@ void lec_command(Options& opts, Result& res) {
   // (in the cone of influence of an output, through logic, state or instances).
   // Checked before any solve or cache lookup; widths never matter.
   {
-    auto iface_deadline = run_deadline;
+    auto iface_deadline = run_work_end;
     if (const char* ms = livehd::debug::env<"LHD_LEC_IFACE_DEADLINE_MS">(); ms != nullptr) {  // test hook
-      iface_deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::atoll(ms));
+      iface_deadline = livehd::work_clock::now() + std::chrono::milliseconds(std::atoll(ms));
     }
     const auto iface = lec_top_interface(ref_g.get(), impl_g.get(), iface_deadline);
-    if (iface.timed_out) {
+    if (iface.budget_spent) {
       refuse_presolve(
-          livehd::lec::Outcome::Timeout_time,
-          std::format("hit formal.timeout={}s in the top-interface check (one-sided input observability)", run_timeout_s),
-          "raise formal.timeout, or give both tops the same input port names");
+          livehd::lec::Outcome::Timeout_budget,
+          std::format(
+              "work_budget exhausted (formal.work_budget={} units) in the top-interface check (one-sided input observability)",
+              run_work_units),
+          "raise formal.work_budget, or give both tops the same input port names");
       return;
     }
     if (!iface.ok()) {
@@ -6019,7 +6037,7 @@ void lec_command(Options& opts, Result& res) {
   // prove -- a selected-top IO one included (docs 05-assert: every plain
   // assume is an obligation) -- is no hypothesis: it would narrow the compared
   // input space of a miter whose other side never made the claim.
-  if (prep_timed_out("before proof preparation began")) {
+  if (prep_budget_spent("before proof preparation began")) {
     return;
   }
   const auto ref_assumes  = design_assume_occurrences(ref_g.get());
@@ -6033,21 +6051,17 @@ void lec_command(Options& opts, Result& res) {
   o.jobs                = static_cast<int>(livehd::Job_manager::global().ceiling());
   o.effort              = effort;
   if (effort == livehd::lec::Effort::Verify) {
-    o.timeout = std::atoi(label("timeout", "0").c_str());
+    o.work_budget = std::atoi(label("work_budget", "0").c_str());
   }
   // Proof scheduling retains the per-definition minimum allowance. Sampled
   // runs use timeout as a wall-clock cap without extending it to this floor.
-  o.min_timeout         = 1;  // per-unit floor (s) once the shared formal.timeout total is spent (internal)
-  // Hard wall backstop on a forked proof worker, as a multiple of `timeout` (0 = off).
-  // `timeout` is cvc5 tlimit-per, which cannot preempt ONE long CaDiCaL solve -- the
-  // shape a flat box-free miter takes. See Lec_options::hard_timeout_mult.
-  o.confirm_timeout     = std::atoi(label("confirm_timeout", "30").c_str());
-  o.hard_timeout_mult   = 3;  // recovery-solve wall cap = 3 x formal.timeout (internal)
-  o.spec_mining_timeout = std::atoi(label("spec_mining_timeout", "0").c_str());
+  o.min_work            = 1;  // per-unit floor (s) once the shared formal.work_budget total is spent (internal)
+  o.confirm_work        = std::atoi(label("confirm_work", "30").c_str());
+  o.spec_mining_work    = std::atoi(label("spec_mining_work", "0").c_str());
   // Statistics are selected once by --stats / lhd.stats.
   o.stats               = opts.stats;
-  if (label("effort", "") == "proof" && o.timeout > 0) {
-    o._deadline = run_deadline;
+  if (label("effort", "") == "proof" && o.work_budget > 0) {
+    o._work_end = run_work_end;
   }
 
   // formal.lec.match: explicit register correspondence, inline or @FILE.
@@ -6135,7 +6149,7 @@ void lec_command(Options& opts, Result& res) {
   // gensim cell models behind an ABC standard-cell netlist), so lec can flatten
   // a hierarchical/mapped impl. Gids are name-hash stable, so an instance's
   // subnode gid matches its def's gid across libraries.
-  if (!opts.libs.empty() && prep_timed_out("before loading the --lib cell models")) {
+  if (!opts.libs.empty() && prep_budget_spent("before loading the --lib cell models")) {
     return;
   }
   auto        library     = load_sub_lib(opts, "lec", "the cell-model library, e.g. --lib lg:models");
@@ -6212,30 +6226,31 @@ void lec_command(Options& opts, Result& res) {
     // shared with ref_defs — mutating one would be a cross-side edit).
     // Linear in the spliced size, and under the run deadline: a netlist whose
     // top absorbs thousands of region instances (cva6) spends real time here.
-    bool       inline_timed_out = false;
-    const auto ref_flat         = inline_instances_missing_from_other_side(sub_lib,
+    bool       inline_budget_spent = false;
+    const auto ref_flat            = inline_instances_missing_from_other_side(sub_lib,
                                                                    ref_var.graphs,
                                                                    impl_var.graphs,
                                                                    ref_g.get(),
                                                                    nullptr,
-                                                                   run_deadline,
-                                                                   &inline_timed_out);
-    const auto impl_flat        = inline_timed_out ? size_t{0}
-                                                   : inline_instances_missing_from_other_side(sub_lib,
-                                                                                       impl_var.graphs,
-                                                                                       ref_var.graphs,
-                                                                                       impl_g.get(),
-                                                                                       nullptr,
-                                                                                       run_deadline,
-                                                                                       &inline_timed_out);
-    if (inline_timed_out) {
-      refuse_presolve(livehd::lec::Outcome::Timeout_time,
-                      std::format("hit formal.timeout={}s while inlining the instances one hierarchy absorbed ({} ref, {} impl "
+                                                                   run_work_end,
+                                                                   &inline_budget_spent);
+    const auto impl_flat           = inline_budget_spent ? size_t{0}
+                                                         : inline_instances_missing_from_other_side(sub_lib,
+                                                                                          impl_var.graphs,
+                                                                                          ref_var.graphs,
+                                                                                          impl_g.get(),
+                                                                                          nullptr,
+                                                                                          run_work_end,
+                                                                                          &inline_budget_spent);
+    if (inline_budget_spent) {
+      refuse_presolve(livehd::lec::Outcome::Timeout_budget,
+                      std::format("work_budget exhausted (formal.work_budget={} units) while inlining the instances one hierarchy "
+                                  "absorbed ({} ref, {} impl "
                                   "spliced so far)",
-                                  run_timeout_s,
+                                  run_work_units,
                                   ref_flat,
                                   impl_flat),
-                      "raise formal.timeout, or compare designs that keep the same hierarchy");
+                      "raise formal.work_budget, or compare designs that keep the same hierarchy");
       return;
     }
     if (ref_flat + impl_flat > 0) {
@@ -6293,7 +6308,7 @@ void lec_command(Options& opts, Result& res) {
           if (g == nullptr || sub_lib.find(g->get_gid()) != sub_lib.end() || !simplified.insert(g).second) {
             continue;
           }
-          if (run_timed_out()) {
+          if (run_budget_spent()) {
             return false;
           }
           // Re-simplify after the hierarchy transform above. This is not a raw
@@ -6310,11 +6325,12 @@ void lec_command(Options& opts, Result& res) {
         return true;
       };
       if (!simplify_after_inline(ref_var.graphs) || !simplify_after_inline(impl_var.graphs)) {
-        refuse_presolve(livehd::lec::Outcome::Timeout_time,
-                        std::format("hit formal.timeout={}s while simplifying the graphs the inlining changed ({} of them done)",
-                                    run_timeout_s,
+        refuse_presolve(livehd::lec::Outcome::Timeout_budget,
+                        std::format("work_budget exhausted (formal.work_budget={} units) while simplifying the graphs the inlining "
+                                    "changed ({} of them done)",
+                                    run_work_units,
                                     simplified.size() - 1),
-                        "raise formal.timeout, or compare designs that keep the same hierarchy");
+                        "raise formal.work_budget, or compare designs that keep the same hierarchy");
         return;
       }
     }
@@ -6365,14 +6381,16 @@ void lec_command(Options& opts, Result& res) {
                                                            impl_defs,
                                                            o.phase_sched,
                                                            is_boxed,
-                                                           run_deadline);
+                                                           run_work_end);
     for (const auto& step : tb.recipe_steps) {
       res.recipe_steps.push_back(step);
     }
-    if (tb.timed_out) {
-      refuse_presolve(livehd::lec::Outcome::Timeout_time,
-                      std::format("hit formal.timeout={}s in proof preparation ({})", run_timeout_s, tb.timeout_stage),
-                      "raise formal.timeout");
+    if (tb.budget_spent) {
+      refuse_presolve(livehd::lec::Outcome::Timeout_budget,
+                      std::format("work_budget exhausted (formal.work_budget={} units) in proof preparation ({})",
+                                  run_work_units,
+                                  tb.budget_stage),
+                      "raise formal.work_budget");
       return;
     }
     if (tb.declined && !o.phase_sched) {
@@ -6413,7 +6431,7 @@ void lec_command(Options& opts, Result& res) {
         sides.push_back(impl_g.get());
       }
       for (auto* side : sides) {
-        if (prep_timed_out("in proof preparation (latch-enable --lib cell inlining)")) {
+        if (prep_budget_spent("in proof preparation (latch-enable --lib cell inlining)")) {
           return;
         }
         const auto cr = livehd::lec::inline_clock_latch_enable_cells(sub_lib, side, is_boxed);
@@ -6470,7 +6488,7 @@ void lec_command(Options& opts, Result& res) {
            ref_g->get_name(),
            o.engine,
            o.solver,
-           o.timeout > 0 ? std::format("timeout={}s", o.timeout) : std::string{"no timeout"})
+           o.work_budget > 0 ? std::format("timeout={}s", o.work_budget) : std::string{"no timeout"})
       .emit();
 
   // 2f-fcore verdict cache: persistent only under a user-named --workdir
@@ -6478,8 +6496,8 @@ void lec_command(Options& opts, Result& res) {
   // by kFormalSrcSalt — the build-time content hash of the prover sources — so
   // a prover change invalidates every stored verdict automatically. v1 wires
   // it into the hierarchical driver (the default path).
-  if (o.timeout > 0) {
-    o._deadline = run_deadline;  // armed before the interface check: one budget for the whole run
+  if (o.work_budget > 0) {
+    o._work_end = run_work_end;  // armed before the interface check: one budget for the whole run
   }
   std::unique_ptr<livehd::formal::Verdict_cache> vcache;
   // Opened for every PROOF run: a requested proof effort, or a sampled one that
@@ -6543,9 +6561,9 @@ void lec_command(Options& opts, Result& res) {
       effort   = livehd::lec::Effort::Legacy;
       o.effort = effort;
       // The proof engines get what is LEFT of the run's budget, never a fresh
-      // one: formal.timeout bounds the whole run, escalation included.
-      if (o.timeout > 0) {
-        o._deadline = run_deadline;
+      // one: formal.work_budget bounds the whole run, escalation included.
+      if (o.work_budget > 0) {
+        o._work_end = run_work_end;
       }
       r               = livehd::lec::Query_result{};
       sampled_verdict = false;
@@ -6772,27 +6790,28 @@ void lec_command(Options& opts, Result& res) {
           r.checked_steps = hit->bounded ? hit->depth : 0;
           r.engine        = "cache";
           r.detail        = lec_cache_hit_detail(flat_ckey, *hit);
-          r.elapsed_ms    = 0;
+          r.elapsed_work  = 0;
           std::print("lec: '{}' {} (cache)\n",
                      impl_g->get_name(),
                      lec_top_outcome(r, engine_forced, lec_single_edge_slots, o.bound).word);
           settled_by_cache = true;
-        } else if (!flat_retry_all && vcache->skip_timeout(flat_ckey, o.timeout)) {
+        } else if (!flat_retry_all && vcache->skip_budget_exhausted(flat_ckey, o.work_budget)) {
           r.verdict    = livehd::lec::Verdict::Undecided;
           r.engine     = "cache-skip";
-          // The ledger records TIMEOUT-time results only (an attempt that hit
+          // The ledger records TIMEOUT-budget results only (an attempt that hit
           // its budget), so a skip reports the same outcome the attempt did.
-          r.detail     = std::format("skipped: known timeout at >= this budget (formal.timeout={}s; --set formal.retry=all to re-attempt)",
-                                 o.timeout);
-          r.elapsed_ms = 0;
+          r.detail     = std::format(
+              "skipped: known timeout at >= this budget (formal.work_budget={}s; --set formal.retry=all to re-attempt)",
+              o.work_budget);
+          r.elapsed_work = 0;
           std::print("lec: '{}' {} (skipped: known timeout)\n",
                      impl_g->get_name(),
-                     livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_time));
+                     livehd::lec::outcome_word(livehd::lec::Outcome::Timeout_budget));
           settled_by_cache = true;
         }
       }
     }
-    auto t0              = std::chrono::steady_clock::now();
+    auto t0              = livehd::work_clock::now();
     bool confirm_demoted = false;  // a collapsed REFUTE whose flat confirmation could not settle even deepened
     if (!settled_by_cache) {
       r = livehd::lec::prove_equal_isolated(ref_g.get(), impl_g.get(), o, sub_lib_ptr);
@@ -6827,7 +6846,7 @@ void lec_command(Options& opts, Result& res) {
                      flush);
           auto rd      = livehd::lec::prove_equal_isolated(ref_g.get(), impl_g.get(), odeep, sub_lib_ptr);
           rd.cvc5     += rf.cvc5;
-          rd.solve_ms += rf.solve_ms;  // the shallow flat leg really ran
+          rd.solve_work += rf.solve_work;  // the shallow flat leg really ran
           if (rd.verdict == livehd::lec::Verdict::Undecided) {
             // The shallow flat leg checked the requested bound from reset with
             // no counterexample: PROVEN-bounded(n) stands (owner ruling
@@ -6836,7 +6855,7 @@ void lec_command(Options& opts, Result& res) {
                                      odeep.bound,
                                      livehd::lec::undecided_cause(rd.detail, rd.unsupported).word);
             rf.cvc5     = rd.cvc5;
-            rf.solve_ms = rd.solve_ms;  // the deepened leg is usually the expensive one
+            rf.solve_work  = rd.solve_work;  // the deepened leg is usually the expensive one
           } else {
             rd.detail
                 = std::format("deepened flat confirmation (bound {} = {} + flush {}); ", odeep.bound, odeep.bound - flush, flush)
@@ -6853,14 +6872,14 @@ void lec_command(Options& opts, Result& res) {
         }
         rf.detail      = "flat-confirm after collapsed-box REFUTE" + std::string(rf.detail.empty() ? "" : "; ") + rf.detail
                          + (r.detail.empty() ? "" : " (collapsed run: " + r.detail + ")");
-        rf.elapsed_ms  = -1;          // the progress record carries the combined wall-clock below
+        rf.elapsed_work  = -1;          // the progress record carries the combined wall-clock below
         rf.cvc5       += r.cvc5;      // the collapsed run's cvc5 effort was still spent (lhd.stats)
-        rf.solve_ms   += r.solve_ms;  // and so was its solve time
+        rf.solve_work   += r.solve_work;  // and so was its solve time
         r              = std::move(rf);
       }
       // int_blast=auto second leg (same rule as the hierarchical driver): a
       // solver-give-up undecided result earns one int-blasted re-solve at
-      // min_timeout. NOT after an unsettled confirmation: `o` still carries the
+      // min_work. NOT after an unsettled confirmation: `o` still carries the
       // collapse, so this would re-solve the very collapsed miter whose REFUTE is
       // the thing left unconfirmed, and report that spurious-or-not refute as
       // the verdict.
@@ -6882,7 +6901,7 @@ void lec_command(Options& opts, Result& res) {
       }
     }
     disclose_lec_helpers(r, o);
-    const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
     // Store — only for a freshly-solved verdict (a cache/skip hit is already recorded).
     if (!settled_by_cache && vcache != nullptr) {
       if (r.verdict == livehd::lec::Verdict::Proven) {
@@ -6896,10 +6915,10 @@ void lec_command(Options& opts, Result& res) {
         }
         lec_store_pair_hint(vcache.get(), lec_entity_of(impl_g->get_name()), r.uncertain_pairs_used);
       } else if (is_time_limit(r) && flat_cacheable && !flat_ckey.empty()) {
-        // A TIMEOUT-time result, and only that: ledger the attempt. Any other
+        // A TIMEOUT-budget result, and only that: ledger the attempt. Any other
         // undecided cause (a refusal, a memory limit, a witness-carrying
         // partial-miter diff) must re-surface every run.
-        vcache->note_timeout(flat_ckey, {o.timeout, ms});
+        vcache->note_budget_exhausted(flat_ckey, {o.work_budget, ms});
       } else if (pairs_from_hint) {
         // Self-heal (mirror of the hier driver): a replayed pair hint that did
         // not end Proven is stale — drop it so the next run pairs fresh.
@@ -6948,13 +6967,12 @@ void lec_command(Options& opts, Result& res) {
                  arm.engine,
                  arm.profile,
                  arm.verdict,
-                 arm.elapsed_ms,
+                 arm.elapsed_work,
                  arm.won,
                  arm.killed,
                  arm.queued);
     }
   }
-
 
   // VERDICT TAXONOMY (owner rulings 2026-10-14; the table lives in
   // pass/lec/property_types.hpp, shared with `lhd formal verify`):
@@ -6963,7 +6981,7 @@ void lec_command(Options& opts, Result& res) {
   //   PROVEN-bounded(n)    no difference for n DESIGN cycles from reset,
   //                        exhaustive over inputs: a proof, to that depth      -> exit 0
   //   TESTED-sampled(N)    a sampled effort preset: N input vectors agreed     -> exit 0
-  //   TIMEOUT-time/-memory a clock or memory limit stopped it, nothing claimed -> exit 0 + warning
+  //   TIMEOUT-budget/-memory a clock or memory limit stopped it, nothing claimed -> exit 0 + warning
   //   REFUTED-cex          a real counterexample                               -> exit 10
   //   REFUTED-<why>        interface | unsupported | unchecked | vacuous |
   //                        unexplained: no answer, and the word says what to
@@ -7029,7 +7047,7 @@ void lec_command(Options& opts, Result& res) {
                            sampling.reached != sampling.requested
                                ? std::format("; requested {}", livehd::lec::effort_name(sampling.requested))
                                : std::string{});
-      case livehd::lec::Outcome::Timeout_time: return "formal.timeout reached; neither proved nor refuted";
+      case livehd::lec::Outcome::Timeout_budget: return "formal.work_budget reached; neither proved nor refuted";
       case livehd::lec::Outcome::Timeout_memory: return "out of memory; neither proved nor refuted";
       case livehd::lec::Outcome::Refuted_cex:
         if (livehd::lec::one_sided_box_counterexample(r)) {
@@ -7063,6 +7081,9 @@ void lec_command(Options& opts, Result& res) {
     res.lec.bounded = t.kind == livehd::lec::Outcome::Proven_bounded;
     res.lec.bound   = res.lec.bounded ? t.n : int64_t{0};
     res.lec.vectors = t.kind == livehd::lec::Outcome::Tested_sampled ? static_cast<uint64_t>(t.n) : uint64_t{0};
+    // The deterministic work this run counted (livehd::work_clock on the driver thread: its own work, the
+    // work its racers reported, and each hierarchy round's work charged at its barrier).
+    res.lec.work_units = livehd::work_clock::units();
   };
   print_headline(top, r.detail);
   record_verdict(top);
@@ -7182,9 +7203,9 @@ void lec_command(Options& opts, Result& res) {
                  "state cell on both sides, or restore the dropped output ports";
         }
         break;
-      case livehd::lec::Outcome::Timeout_time:
+      case livehd::lec::Outcome::Timeout_budget:
         msg  = std::format("'{}' hit a time limit before a verdict; equivalence is neither proved nor refuted", name);
-        hint = "raise --set formal.timeout, or decompose the check (hierarchy, --collapse)";
+        hint = "raise --set formal.work_budget, or decompose the check (hierarchy, --collapse)";
         break;
       case livehd::lec::Outcome::Timeout_memory:
         msg  = std::format("'{}' ran out of memory before a verdict; equivalence is neither proved nor refuted", name);
@@ -7202,7 +7223,7 @@ void lec_command(Options& opts, Result& res) {
       case livehd::lec::Outcome::Refuted_unsupported:
         msg  = std::format("'{}' cannot be modeled or checked by any engine", name);
         hint = std::format(
-            "{}{}. Nothing was decided and raising formal.timeout cannot help: change the design feature named above, "
+            "{}{}. Nothing was decided and raising formal.work_budget cannot help: change the design feature named above, "
             "exclude it (formal.ignore_memory / formal.lec.trust, both disclosed), or report a LiveHD bug if it should be "
             "supported",
             detail,
@@ -7294,7 +7315,7 @@ void lec_command(Options& opts, Result& res) {
   // lgcheck undecided BECAUSE its shared equivalence budget ran out
   // (LGCHECK_EQUIV_TIMEOUT: it prints `TIMEOUT: ... exhausted the shared
   // equivalence budget` before INCONCLUSIVE). A resource limit, not a
-  // limitation of the logic: the combined verdict is TIMEOUT-time.
+  // limitation of the logic: the combined verdict is TIMEOUT-budget.
   bool      lg_timeout  = false;
   if (code == 2) {
     std::ifstream proof_log(log);
@@ -7320,7 +7341,7 @@ void lec_command(Options& opts, Result& res) {
                                   : lg_bounded ? "proven-bounded"
                                   : lg_refuted ? "refuted-cex"
                                   : lg_failed  ? "failed"
-                                  : lg_timeout ? "timeout-time"
+                                  : lg_timeout ? "timeout-budget"
                                                : "incomplete";
   res.lec.crosscheck_exit_code  = code;
   const std::string lg_verdict  = lg_bounded ? std::format("proven-bounded({})", lg_cycles) : res.lec.crosscheck_verdict;
@@ -7344,7 +7365,7 @@ void lec_command(Options& opts, Result& res) {
   //  * native proven + lgcheck undecided -> REFUTED-unchecked: the cross-check
   //    option requires lgcheck's agreement, and it did not decide;
   //  * ...unless lgcheck was undecided because its time budget ran out: any
-  //    resource limit is TIMEOUT-time (owner ruling 2026-10-15), never a
+  //    resource limit is TIMEOUT-budget (owner ruling 2026-10-15), never a
   //    REFUTED-* word whose hint sends the user after engine options.
   const bool native_proven  = top.kind == livehd::lec::Outcome::Proven_full || top.kind == livehd::lec::Outcome::Proven_bounded;
   const bool native_cex     = top.kind == livehd::lec::Outcome::Refuted_cex;
@@ -7387,7 +7408,7 @@ void lec_command(Options& opts, Result& res) {
         .emit();
   }
   if (native_proven && !lg_proven && !lg_bounded && lg_timeout) {
-    const auto timed = make_top_outcome(livehd::lec::Outcome::Timeout_time);
+    const auto timed = make_top_outcome(livehd::lec::Outcome::Timeout_budget);
     const auto why   = std::format(
         "formal.solver=lgyosys requires lgcheck's agreement and lgcheck exhausted its time budget before deciding (see {}); "
         "the native engine reported {}",
@@ -7940,7 +7961,7 @@ static void emit_formal_report(const std::string& path, const std::string& desig
     return id;
   };
   absl::flat_hash_set<size_t> in_core;
-  for (int ix : r.timeout_core) {
+  for (int ix : r.budget_core) {
     if (ix >= 0 && static_cast<size_t>(ix) < r.props.size()) {
       in_core.insert(static_cast<size_t>(ix));
     }
@@ -7970,10 +7991,10 @@ static void emit_formal_report(const std::string& path, const std::string& desig
                                      ? std::format("    \"depth\": {},\n", run_outcome.n)
                                      : std::string{},
                                  json_esc(r.detail));
-  j               += std::format("    \"elapsed_ms\": {},\n    \"checked_steps\": {},\n    \"reset_hold\": {},\n",
-                                 r.elapsed_ms,
-                                 r.checked_steps,
-                                 r.reset_hold);
+  j                += std::format("    \"elapsed_work\": {},\n    \"checked_steps\": {},\n    \"reset_hold\": {},\n",
+                   r.elapsed_work,
+                   r.checked_steps,
+                   r.reset_hold);
   j               += std::format("    \"reset_detected\": {},\n    \"vacuous\": {},\n",
                                  r.reset_detected ? "true" : "false",
                                  r.vacuous ? "true" : "false");
@@ -7990,11 +8011,11 @@ static void emit_formal_report(const std::string& path, const std::string& desig
   // force). `floored` is the overrun's cause, so an agent can tell "raise the
   // target" from "lower the floor" without re-running.
   j += std::format(
-      "    \"budget\": {{\"timeout_s\": {}, \"min_timeout_s\": {}, "
-      "\"spec_mining_timeout_s\": {}, \"spent_ms\": {}, \"units\": {}, \"floored\": {}}},\n",
-      o.timeout,
-      o.min_timeout,
-      o.spec_mining_timeout,
+      "    \"budget\": {{\"work_budget\": {}, \"min_work\": {}, "
+      "\"spec_mining_work\": {}, \"spent_work_ticks\": {}, \"units\": {}, \"floored\": {}}},\n",
+      o.work_budget,
+      o.min_work,
+      o.spec_mining_work,
       r.budget_spent_ms,
       r.budget_units,
       r.budget_floored);
@@ -8033,9 +8054,10 @@ static void emit_formal_report(const std::string& path, const std::string& desig
     if (!env_assume && p.verdict != livehd::lec::Verdict::Proven && p.verdict != livehd::lec::Verdict::Refuted) {
       why = prop_undecided_why(p, r, /*human=*/false);
     } else if (!env_assume && prop_cut_short(p, r)) {
-      why = std::format("proven to cycle {}; not checked past it: the formal.timeout budget ran out before the requested cycle {}",
-                        p.proven_to,
-                        verify_last_cycle(r));
+      why = std::format(
+          "proven to cycle {}; not checked past it: the formal.work_budget budget ran out before the requested cycle {}",
+          p.proven_to,
+          verify_last_cycle(r));
     }
     const std::string depth
         = !env_assume && po.kind == livehd::lec::Outcome::Proven_bounded ? std::format("\"depth\": {}, ", po.n) : std::string{};
@@ -8047,9 +8069,10 @@ static void emit_formal_report(const std::string& path, const std::string& desig
     j += std::format(
         "    {{\"id\": \"{}\", \"kind\": \"{}\", \"file\": \"{}\", \"line\": {}, \"msg\": \"{}\", "
         "\"block\": \"{}\", \"instance\": \"{}\", \"aclass\": \"{}\", \"verdict\": \"{}\", {}\"unbounded\": {}, \"proven_to\": {}, "
-        "\"refuted_at\": {}, \"undecided_at\": {}, \"undecided_why\": {}, \"solve_ms\": {}, "
-        "\"in_timeout_core\": {}, \"guarded\": {}, \"vacuous_guard\": {}, "
-        "\"cone_nodes\": {}, \"cone_state\": {}, \"cone_digest\": \"{}\", \"cone_reused\": {}, \"reuse_by\": \"{}\", \"witness\": {}}}{}\n",
+        "\"refuted_at\": {}, \"undecided_at\": {}, \"undecided_why\": {}, \"solve_work\": {}, "
+        "\"in_budget_core\": {}, \"guarded\": {}, \"vacuous_guard\": {}, "
+        "\"cone_nodes\": {}, \"cone_state\": {}, \"cone_digest\": \"{}\", \"cone_reused\": {}, \"reuse_by\": \"{}\", \"witness\": "
+        "{}}}{}\n",
         json_esc(prop_id(p)),
         json_esc(p.kind),
         json_esc(file),
@@ -8065,7 +8088,7 @@ static void emit_formal_report(const std::string& path, const std::string& desig
         p.refuted_at,
         p.undecided_at,
         why.empty() ? std::string{"null"} : "\"" + json_esc(why) + "\"",
-        p.solve_ms,
+        p.solve_work,
         in_core.contains(i) ? "true" : "false",
         p.guarded ? "true" : "false",
         p.vacuous_guard ? "true" : "false",
@@ -8077,10 +8100,10 @@ static void emit_formal_report(const std::string& path, const std::string& desig
         p.witness.empty() ? std::string{"null"} : "\"" + json_esc(p.witness) + "\"",
         i + 1 < r.props.size() ? "," : "");
   }
-  j += "  ],\n  \"timeout_core\": [";
+  j += "  ],\n  \"budget_core\": [";
   {
     bool first = true;
-    for (int ix : r.timeout_core) {
+    for (int ix : r.budget_core) {
       if (ix >= 0 && static_cast<size_t>(ix) < r.props.size()) {
         j     += std::format("{}\"{}\"", first ? "" : ", ", json_esc(prop_id(r.props[static_cast<size_t>(ix)])));
         first  = false;
@@ -8324,6 +8347,8 @@ void formal_verify_command(Options& opts, Result& res) {
 
   const auto label = formal_labels(opts);
   auto       o     = livehd::lec::parse_formal_options(label, formal_integer, formal_boolean);
+  livehd::Work_watchdog::arm("formal.watchdog_s", std::atoll(label("watchdog_s", "86400").c_str()));
+  livehd::Work_watchdog::stage("formal verify: loading the design");
 
   Eprp_var var;
   {
@@ -8373,19 +8398,15 @@ void formal_verify_command(Options& opts, Result& res) {
                     "omit formal.effort for property verification, or use verify for an uncapped attempt"};
   }
   if (o.effort == livehd::lec::Effort::Verify) {
-    o.timeout = std::atoi(label("timeout", "0").c_str());
+    o.work_budget = std::atoi(label("work_budget", "0").c_str());
   }
   // Soft total (on iff timeout>0 && rlimit==0): `timeout` is a TOTAL cvc5-time budget spent
   // across every obligation-check, not `timeout` per check (the O×C hazard) —
   // the verify analogue of the hier-lec scheduler. rlimit>0 (deterministic tier)
-  // disables it inside prove_properties. spec_mining_timeout (0=off): an INDEPENDENT
+  // disables it inside prove_properties. spec_mining_work (0=off): an INDEPENDENT
   // diagnosis budget that names the toxic obligation core of a timed-out run.
-  o.min_timeout         = 1;  // per-unit floor (s) once the shared formal.timeout total is spent (internal)
-  // Hard wall backstop on a forked proof worker, as a multiple of `timeout` (0 = off).
-  // `timeout` is cvc5 tlimit-per, which cannot preempt ONE long CaDiCaL solve -- the
-  // shape a flat box-free miter takes. See Lec_options::hard_timeout_mult.
-  o.hard_timeout_mult   = 3;  // recovery-solve wall cap = 3 x formal.timeout (internal)
-  o.spec_mining_timeout = std::atoi(label("spec_mining_timeout", "0").c_str());
+  o.min_work            = 1;  // per-unit floor (s) once the shared formal.work_budget total is spent (internal)
+  o.spec_mining_work    = std::atoi(label("spec_mining_work", "0").c_str());
   o.mine                = label("mine", "");  // P3 mining tier ("" = inductive only | speculative)
   // Cross-version reuse: which techniques (hash is the cone-key verdict cache).
   bool reuse_hash = false;
@@ -8413,13 +8434,13 @@ void formal_verify_command(Options& opts, Result& res) {
   o.abc          = label("abc", "false") == "true";
   o.pdr          = label("pdr", "false") == "true";
   o.abc_mem      = label("abc_mem", "false") == "true";
-  o.pdr_s        = std::max(1, std::atoi(label("pdr_timeout", "20").c_str()));
-  o.sec_s        = std::max(1, std::atoi(label("sec_timeout", "3").c_str()));
-  o.abc_budget_s = std::max(0, std::atoi(label("abc_budget", "0").c_str()));
+  o.pdr_conflicts       = std::max(1, std::atoi(label("pdr_conflicts", "1000000").c_str()));
+  o.sec_conflicts       = std::max(1, std::atoi(label("sec_conflicts", "150000").c_str()));
+  o.abc_conflicts       = std::max<int64_t>(0, std::atoll(label("abc_conflicts", "1000000").c_str()));
   // Statistics are selected once by --stats / lhd.stats.
   o.stats               = opts.stats;
-  if (label("effort", "") == "proof" && o.timeout > 0) {
-    o._deadline = std::chrono::steady_clock::now() + std::chrono::seconds(o.timeout);
+  if (label("effort", "") == "proof" && o.work_budget > 0) {
+    o._work_end = livehd::work_clock::now() + std::chrono::seconds(o.work_budget);
   }
 
   std::unique_ptr<livehd::formal::Verdict_cache> vcache;
@@ -9373,7 +9394,7 @@ void formal_verify_command(Options& opts, Result& res) {
            o.bound,
            o.phase,
            mons.size(),
-           o.timeout > 0 ? std::format("timeout={}s per query", o.timeout) : std::string{"no timeout"})
+           o.work_budget > 0 ? std::format("timeout={}s per query", o.work_budget) : std::string{"no timeout"})
       .emit();
   res.recipe_steps.emplace_back(std::format("pass.lec prove_properties bound:{} phase:{}", o.bound, o.phase));
 
@@ -9416,7 +9437,7 @@ void formal_verify_command(Options& opts, Result& res) {
   // the exit ladder below all read this one Top_outcome, and each row reads
   // prop_top_outcome -- the same words `lhd lec` prints.
   const auto run_outcome = verify_top_outcome(r, engine_forced, single_edge_slots);
-  std::print("formal verify: '{}' {} ({}; {} ms)\n", g->get_name(), run_outcome.word, r.detail, r.elapsed_ms);
+  std::print("formal verify: '{}' {} ({}; {} ms)\n", g->get_name(), run_outcome.word, r.detail, r.elapsed_work);
   record_formal_verdict(res, run_outcome);
   std::string first_fail;                 // the exit policy's headline: the first refuted obligation
   bool        first_fail_assume = false;  // headline is a refuted assume-check, not a design violation
@@ -9466,15 +9487,16 @@ void formal_verify_command(Options& opts, Result& res) {
         if (p.unbounded) {
           std::print("  {}{}{}: {} (inductive — every cycle of every bound){}\n", p.kind, where, msg, po.word, coi);
         } else if (prop_cut_short(p, r)) {
-          std::print("  {}{}{}: {} (proven to cycle {}; not checked past it: the formal.timeout budget ran out before the "
-                     "requested cycle {}; raise --set formal.timeout){}\n",
-                     p.kind,
-                     where,
-                     msg,
-                     po.word,
-                     p.proven_to,
-                     verify_last_cycle(r),
-                     coi);
+          std::print(
+              "  {}{}{}: {} (proven to cycle {}; not checked past it: the formal.work_budget budget ran out before the "
+              "requested cycle {}; raise --set formal.work_budget){}\n",
+              p.kind,
+              where,
+              msg,
+              po.word,
+              p.proven_to,
+              verify_last_cycle(r),
+              coi);
         } else {
           std::print("  {}{}{}: {} (no violation through cycle {}){}\n", p.kind, where, msg, po.word, p.proven_to, coi);
         }
@@ -9511,7 +9533,7 @@ void formal_verify_command(Options& opts, Result& res) {
         }
         break;
       default: {
-        // An undecided obligation: its word names the cause (TIMEOUT-time,
+        // An undecided obligation: its word names the cause (TIMEOUT-budget,
         // REFUTED-unchecked, ...), and a contradictory assume set is attributed
         // to the SCOPE that owns it, so the reason names the block to fix.
         std::print("  {}{}{}: {} ({}){}\n", p.kind, where, msg, po.word, prop_undecided_why(p, r, /*human=*/true), coi);
@@ -9825,11 +9847,11 @@ void formal_verify_command(Options& opts, Result& res) {
         hint = "fix the `if`/`match` guard condition so it can be true, or drop the dead branch and its assert";
       }
       break;
-    case livehd::lec::Outcome::Timeout_time:
+    case livehd::lec::Outcome::Timeout_budget:
       msg  = std::format("'{}' hit a time limit before every obligation was decided; the open ones are neither proved nor "
                          "refuted",
                          name);
-      hint = std::format("{}. Raise --set formal.timeout, or prove fewer obligations per run (--formal <block>)", r.detail);
+      hint = std::format("{}. Raise --set formal.work_budget, or prove fewer obligations per run (--formal <block>)", r.detail);
       break;
     case livehd::lec::Outcome::Timeout_memory:
       msg  = std::format("'{}' ran out of memory before every obligation was decided", name);

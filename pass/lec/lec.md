@@ -158,12 +158,12 @@ information.
   case-split/single-query fast path. An explicit `formal.portfolio` overrides
   that shortcut and supplies a comma-separated list of `bmc:profile` or
   `ind:profile` arms.
-  LEC uses one parent-owned `formal.timeout` wall deadline across queueing,
+  LEC uses one parent-owned `formal.work_budget` wall deadline across queueing,
   encoding, all checks, retries and witness confirmation. Parallel arms share
   the elapsed interval; their solver-time sum is statistics only. A per-unit
   floor or hard-timeout multiplier cannot extend this deadline. A hard child
   receives a sub-deadline so its caller can still be checked in context.
-  `formal.timeout=0` disables the limit. Property verification retains its
+  `formal.work_budget=0` disables the limit. Property verification retains its
   incremental strategy structure; an explicit `formal.effort=proof` also
   selects a shared wall deadline for that command.
 
@@ -315,7 +315,7 @@ information.
   conflicts, while the rewriting/fraiging that dominates a datapath cone runs
   unbounded — an 8-bit multiplier-reassociation miter of ~1k AIG nodes takes ~40s
   at *any* conflict limit), so the pass runs in a **forked child under a deadline**
-  carved out of `formal.timeout`, streaming each verdict back as it lands; a cone the
+  carved out of `formal.work_budget`, streaming each verdict back as it lands; a cone the
   deadline cuts off simply stays with cvc5. One cone may also stall the child for at
   most max(250 ms, 1/20 of the deadline), counted from when ABC is up in the child:
   it is then killed, that cone stays with cvc5, and a fresh child resumes with the
@@ -779,7 +779,7 @@ lhd lec --impl lg:i --ref lg:r --top dut --workdir wl
 
 Output: one verdict word with its modifier (pass/lec/README.md has the full
 table): `PROVEN-full`, `PROVEN-bounded(n)` and `TESTED-sampled(N)` exit 0;
-`TIMEOUT-time` / `TIMEOUT-memory` exit 0 with a warning (no proof, no
+`TIMEOUT-budget` / `TIMEOUT-memory` exit 0 with a warning (no proof, no
 counterexample); `REFUTED-cex` + a counterexample exits 10;
 `REFUTED-interface`, `-unsupported`, `-unchecked`, `-vacuous` (nothing to
 compare, or a contradictory assume set) and `-unexplained` exit 7. `unknown` is never printed.
@@ -801,7 +801,7 @@ pointer to the new name.
 | `formal.portfolio` | `auto` or comma-separated `engine:profile` arms | `auto` |
 | `lhd.jobs` | shared ceiling; 0 selects available CPUs, admission also checks load/memory | `0` |
 | `formal.bound` | BMC / induction depth bound `k` | `6` |
-| `formal.timeout` | Shared wall deadline in seconds for LEC (`0` disables), including queued arms and retries; property verification retains its default soft accounting unless proof effort is explicit | `120` |
+| `formal.work_budget` | Shared wall deadline in seconds for LEC (`0` disables), including queued arms and retries; property verification retains its default soft accounting unless proof effort is explicit | `120` |
 | `formal.witness` | print the counterexample on `Refuted` (and gate the simfail testbench below) | `true` |
 | `formal.simfail` | with `--workdir`, write a self-contained Pyrope simulation test driving BOTH designs with the counterexample sequence. The filename is derived as `simfail_<resolved-top>.prp` | `true` |
 | `formal.simfail_run` | run the generated test through `lhd sim --set sim.vcd=true` to dump the waveform (same basename, `.vcd`) | `true` |

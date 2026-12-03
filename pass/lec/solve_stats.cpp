@@ -448,7 +448,7 @@ void report_cvc5_stats(std::string_view tag, const Cvc5_stats& st, const std::ve
   } else if (dominant == "RewriteStep" && dominant_pct >= 50.0) {
     std::print(
         "{}[stats]: => rewrite-bound: {:.0f}% of {} resource unit(s) went to rewriting, not search "
-        "({} conflict(s) over {} atom(s)) -- shrink the miter rather than raising formal.timeout\n",
+        "({} conflict(s) over {} atom(s)) -- shrink the miter rather than raising formal.work_budget\n",
         tag,
         dominant_pct,
         commas(st.resource_units),
@@ -457,7 +457,7 @@ void report_cvc5_stats(std::string_view tag, const Cvc5_stats& st, const std::ve
   } else if (per_atom >= 10.0) {
     std::print(
         "{}[stats]: => search-bound: {:.1f} conflict(s) per SAT atom over {} check(s) -- raise "
-        "formal.timeout, or split the miter\n",
+        "formal.work_budget, or split the miter\n",
         tag,
         per_atom,
         commas(st.checks));

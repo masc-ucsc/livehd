@@ -532,7 +532,7 @@ TEST(SubInline, AnonymousNestedWrapperKeepsTheInstancePrefix) {
 
 // formal.timeout bounds a whole lec run, and one splice of a huge definition
 // is linear in it: Host_inliner checks a set deadline INSIDE the splice too.
-// A deadline already passed stops the splice part-way (false + timed_out(),
+// A deadline already passed stops the splice part-way (false + budget_spent(),
 // the instance still there); an unset one never stops it.
 TEST(SubInline, HostInlinerStopsALongSpliceAtItsDeadline) {
   constexpr int chain = 20000;  // several 4096-step deadline checks into the splice
@@ -576,17 +576,17 @@ TEST(SubInline, HostInlinerStopsALongSpliceAtItsDeadline) {
 
   {
     auto [host, inst] = make_host("late");
-    gu::Host_inliner inliner(host.get(), "test", std::chrono::steady_clock::now() - std::chrono::seconds(1));
+    gu::Host_inliner inliner(host.get(), "test", livehd::work_clock::now() - std::chrono::seconds(1));
     EXPECT_FALSE(inliner.splice(inst));
-    EXPECT_TRUE(inliner.timed_out());
+    EXPECT_TRUE(inliner.budget_spent());
     EXPECT_EQ(count(*host, Ntype_op::Sub), 1) << "a stopped splice keeps its instance";
     EXPECT_LT(count(*host, Ntype_op::Not), chain) << "the splice stopped part-way, not after the whole body";
   }
   {
     auto [host, inst] = make_host("on_time");
-    gu::Host_inliner inliner(host.get(), "test", std::chrono::steady_clock::now() + std::chrono::hours(1));
+    gu::Host_inliner inliner(host.get(), "test", livehd::work_clock::now() + std::chrono::hours(1));
     EXPECT_TRUE(inliner.splice(inst));
-    EXPECT_FALSE(inliner.timed_out());
+    EXPECT_FALSE(inliner.budget_spent());
     EXPECT_EQ(count(*host, Ntype_op::Sub), 0);
     EXPECT_EQ(count(*host, Ntype_op::Not), chain);
   }
@@ -594,7 +594,7 @@ TEST(SubInline, HostInlinerStopsALongSpliceAtItsDeadline) {
     auto [host, inst] = make_host("unbounded");
     gu::Host_inliner inliner(host.get(), "test");
     EXPECT_TRUE(inliner.splice(inst));
-    EXPECT_FALSE(inliner.timed_out());
+    EXPECT_FALSE(inliner.budget_spent());
     EXPECT_EQ(count(*host, Ntype_op::Not), chain);
   }
 }

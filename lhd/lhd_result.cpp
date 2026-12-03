@@ -909,6 +909,12 @@ void write_result(const Options& opts, const Result& res) {
   }
   w.EndArray();
 
+  // Flow steps (lhd synth, lhd.steps): absent unless on, so the default envelope keeps its bytes.
+  if (!res.steps_json.empty()) {
+    w.Key("steps");
+    w.RawValue(res.steps_json.c_str(), res.steps_json.size(), rapidjson::kObjectType);
+  }
+
   // Per-phase wall clock, in execution order. ABSENT (not []) when nothing was
   // timed, so a command that records no phase keeps its old envelope byte for
   // byte. A name repeats when the step ran twice — the consumer sums.
@@ -1022,6 +1028,8 @@ void write_result(const Options& opts, const Result& res) {
       w.Key("vectors");  // the N of TESTED-sampled(N)
       w.Uint64(res.lec.vectors);
     }
+    w.Key("work_units");  // deterministic counted work (formal.work_budget = 250,000 units each)
+    w.Int64(res.lec.work_units);
     if (!res.lec.effort.empty()) {
       w.Key("effort");
       w.String(res.lec.effort.c_str());

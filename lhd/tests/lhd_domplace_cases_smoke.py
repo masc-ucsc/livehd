@@ -136,7 +136,7 @@ subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(libdir / 'sky130hd.lib'),
 lec_json = root / 'lec.json'
 subprocess.run([lhd, 'lec', '--impl', f'lg:{P}/synth/net', '--ref', f'verilog:{source}', '--lib', f'lg:{root}/cells',
                 '--lib', f'lg:{bundle}/models', '--top', 'domc', '--set', 'formal.effort=proof',
-                '--set', 'formal.timeout=10', '--workdir', str(root / 'lec'), '--result-json', str(lec_json)],
+                '--set', 'formal.work_budget=10', '--workdir', str(root / 'lec'), '--result-json', str(lec_json)],
                capture_output=True, timeout=20)
 proof = json.loads(lec_json.read_text())['lec']
 assert proof['verdict'] == 'proven-full' and not proof['bounded'], proof

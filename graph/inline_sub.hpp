@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "hhds/graph.hpp"
+#include "work_clock.hpp"
 
 namespace livehd::graph_util {
 
@@ -115,17 +116,17 @@ struct Host_state;  // inline_sub.cpp
 //     by walking every declaration; each graph is indexed once per batch.
 // Every refusal and diagnostic is inline_sub_instance's own.
 //
-// A `deadline` (a run's wall budget, e.g. lec's formal.timeout) is also checked
+// A `deadline` (a run's wall budget, e.g. lec's formal.work_budget) is also checked
 // INSIDE a splice, every few thousand cloned nodes and wired sinks, so one huge
 // definition cannot overrun it by its whole splice. A splice that reaches it
-// stops where it is and returns false with timed_out() set, leaving the host
+// stops where it is and returns false with budget_spent() set, leaving the host
 // PARTIALLY spliced (the instance and a fraction of its clones): the caller
-// must abandon the host -- report TIMEOUT-time, never read or query it. An
+// must abandon the host -- report TIMEOUT-budget, never read or query it. An
 // unset deadline (the default) never stops a splice.
 class Host_inliner {
 public:
   Host_inliner(hhds::Graph* host, std::string_view from_pass,
-               std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point{});
+               livehd::work_clock::time_point deadline = livehd::work_clock::time_point{});
   ~Host_inliner();
   Host_inliner(const Host_inliner&)            = delete;
   Host_inliner& operator=(const Host_inliner&) = delete;
@@ -139,7 +140,7 @@ public:
                             std::vector<std::pair<hhds::Node_class, hhds::Node_class>>* clones = nullptr);
 
   // A splice stopped at the deadline (see above): the host is partial.
-  [[nodiscard]] bool timed_out() const;
+  [[nodiscard]] bool budget_spent() const;
 
   // Write the deferred simulation_init merge into the host (idempotent).
   void flush();

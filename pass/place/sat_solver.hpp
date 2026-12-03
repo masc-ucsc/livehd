@@ -2,8 +2,10 @@
 #pragma once
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -27,7 +29,13 @@ public:
   void        clause(std::span<const int> literals);
   void        clause(std::initializer_list<int> literals) { clause(std::span(literals.begin(), literals.size())); }
   void        parity(std::span<const int> positive_variables, bool odd);
-  Sat_status  solve(std::span<const int> assumptions = {}, unsigned conflicts = 10000, unsigned milliseconds = 50);
+  // The conflict limit decides (deterministic). watchdog_ms only arms the solver's wall terminator against a hang: a
+  // caller that passes one must treat an UNKNOWN past it as a failed run, never as a result (solve_counted does).
+  Sat_status  solve(std::span<const int> assumptions = {}, unsigned conflicts = 10000,
+                    unsigned watchdog_ms = std::numeric_limits<unsigned>::max());
+  // Placement's solve: the conflict limit alone decides; the wall terminator is the placement watchdog
+  // (synth.place.watchdog_s), and past it the run FAILS naming the stage and the conflict limit.
+  Sat_status  solve_counted(std::span<const int> assumptions, unsigned conflicts, std::string_view stage);
   // Nonbinding decision-phase hint, applied by CaDiCaL; other backends may ignore it.
   // Positive prefers true, negative prefers false. Does not change clauses or invalidate a model.
   void        prefer(int literal);

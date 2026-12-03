@@ -388,6 +388,63 @@ TEST(LegrouteGrid, MacroBoundaryAccessCannotCrossAnExternalObstruction) {
   EXPECT_DOUBLE_EQ(jog.y, 1625);
 }
 
+// A standard cell whose centre lies in a gcell without routing capacity (global placement put it across a hard macro's
+// body; Sky130HD liteeth's tie cells under an SRAM's bottom pins, 3p-pnrflow p8) starts its pins in the nearest gcell
+// with capacity: the legalizer seats it outside the macro, and left inside its net was topology-disconnected although
+// the detailed router routes it. A cell in a gcell with capacity keeps its centre's gcell.
+TEST(LegrouteGrid, CellInsideAMacroBodyStartsInTheNearestGcellWithCapacity) {
+  Fixture f;
+  auto&   macro                      = f.tech.macros["ram"];
+  macro.width                        = 2.5;
+  macro.height                       = 1.5;
+  macro.klass                        = "BLOCK";
+  macro.blocked_layers               = {"M1", "M2", "M3", "M4", "M5", "M6"};
+  const auto hard                    = f.cell("ram", 4000, 1500);  // its body covers whole gcells
+  f.fp.components[hard].place.status = ph::Status::FIXED;
+  const auto inside = f.cell("inv", 4900, 1750);  // centre (4950, 1875), inside the macro body
+  const auto driver = f.cell("inv", 500, 0), sink = f.cell("inv", 1500, 500);
+  f.net({
+      {driver, "Y"},
+      {inside, "A"}
+  });
+  f.net({
+      {driver, "Y"},
+      {  sink, "A"}
+  });
+  Legroute_options options;
+  options.tile_rows    = 2;
+  options.clock_charge = false;
+  const auto d         = lr::build_design(f.tech, f.fp, f.timing, options, nullptr);
+  const auto g         = lr::build_grid(d, {});
+  const int  centre    = g.tile_of(4950, 1875);
+  for (const auto& c : g.cap) {
+    ASSERT_EQ(c[size_t(centre)], 0) << "the macro body has no routing capacity";
+  }
+  const auto access = lr::physical_pin_access(d, g, d.nets[0].pins[1]);
+  // a gcell with capacity, and none nearer the cell's centre (4950, 1875)
+  const auto capacity = [&](int t) {
+    return std::ranges::any_of(g.cap, [&](const auto& c) { return c[size_t(t)] > 0; });
+  };
+  const auto distance = [&](int t) {
+    const double dx = std::clamp(4950.0, double(g.left(g.col(t))), double(g.left(g.col(t)) + g.tile_w)) - 4950;
+    const double dy = std::clamp(1875.0, double(g.bottom(g.row(t))), double(g.bottom(g.row(t)) + g.tile_h)) - 1875;
+    return std::abs(dx) + std::abs(dy);
+  };
+  EXPECT_NE(access.tile, centre);
+  EXPECT_TRUE(capacity(access.tile));
+  for (int t = 0; t < int(g.size()); ++t) {
+    if (capacity(t)) {
+      EXPECT_GE(distance(t), distance(access.tile)) << t;
+    }
+  }
+  EXPECT_DOUBLE_EQ(access.x, 4900 + 20 + 10);  // the pin keeps its own position
+  const auto keeps = lr::physical_pin_access(d, g, d.nets[1].pins[1]);
+  EXPECT_EQ(keeps.tile, g.tile_of(1550, 625));
+  const auto plan = legroute_plan(f.tech, f.fp, f.timing, options);
+  EXPECT_EQ(plan.topology_disconnected, 0u);
+  EXPECT_EQ(plan.unrouted, 0u);
+}
+
 TEST(LegrouteGrid, CriticalityFollowsTheSlackWindowAndSkipsClockPowerAndResetNets) {
   Fixture    f(64, 4);
   const auto ff = f.cell("dff", 0, 0);

@@ -52,7 +52,7 @@ grep -q "2'd2" "$WORK/bad.v"
 check() {
   local tag=$1 impl=$2 expected=$3 code=0
   "$LHD" lec --set formal.effort=proof --ref "verilog:$WORK/ref.v" --impl "verilog:$WORK/$impl.v" --top top \
-    --set formal.engine=bmc --set formal.bound=2 --set formal.timeout=15 --set formal.simfail=false \
+    --set formal.engine=bmc --set formal.bound=2 --set formal.work_budget=15 --set formal.simfail=false \
     --workdir "$WORK/$tag" --result-json "$WORK/$tag.json" > "$WORK/$tag.log" 2>&1 || code=$?
   if grep -q "write-chains" "$WORK/$tag.log"; then
     echo "FAIL: $tag: cvc5 array constant-chain crash"; exit 1

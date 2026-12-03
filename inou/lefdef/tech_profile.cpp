@@ -116,6 +116,7 @@ Tech_profile sky130hd() {
   p.gcell_internal_pins = 0.10;
   p.gcell_external_pins = 0.20;
   p.route_layer_adjustment = 0.2;  // flow/platforms/sky130hd/fastroute.tcl
+  p.legroute_pg_partial_tracks = true;
   // Pins on li1, escape on met1 through mcon, branches on met2. met5 is listed: the detailed router leaves it out (and
   // the global router with it, place.legroute.sync_route_stack) unless route.upper_wide_pads lets the 1.18 um met4
   // pad of the via to met5 claim the next track. The same stack derive_tech_stack read from the LEF without a policy.

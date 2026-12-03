@@ -39,7 +39,7 @@ check() {
   local tag=$1 impl=$2 expected=$3 code=0
   shift 3
   "$LHD" lec --set formal.effort=proof --ref "verilog:$WORK/ref.v" --impl "verilog:$WORK/$impl.v" --top dut \
-    --set formal.timeout=20 --set formal.simfail=false "$@" --workdir "$WORK/$tag" \
+    --set formal.work_budget=20 --set formal.simfail=false "$@" --workdir "$WORK/$tag" \
     --result-json "$WORK/$tag.json" > "$WORK/$tag.log" 2>&1 || code=$?
   if grep -q "write-chains" "$WORK/$tag.log"; then
     echo "FAIL: $tag: cvc5 array constant-chain crash"; exit 1

@@ -97,7 +97,7 @@ def lec(net, reference, top, name):
     lec_json = root / f'{name}_lec.json'
     subprocess.run([lhd, 'lec', '--impl', f'lg:{net}', '--ref', f'verilog:{reference}', '--lib', f'lg:{root}/cells',
                     '--lib', f'lg:{net.parent}/qor.json.domino/models', '--top', top, '--set', 'formal.effort=proof',
-                    '--set', 'formal.timeout=10', '--workdir', str(root / f'{name}_lec'), '--result-json', str(lec_json)],
+                    '--set', 'formal.work_budget=10', '--workdir', str(root / f'{name}_lec'), '--result-json', str(lec_json)],
                    capture_output=True, timeout=20)
     proof = json.loads(lec_json.read_text())['lec']
     assert proof['verdict'] == 'proven-full' and not proof['bounded'], (name, proof)

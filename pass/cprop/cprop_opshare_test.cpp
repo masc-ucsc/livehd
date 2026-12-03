@@ -41,7 +41,7 @@ TEST(CpropOpSharingProof, SignedEqualityComparesIntegerValues) {
       auto                     implementation = build(implementation_library, true);
       livehd::lec::Lec_options options;
       options.cones   = "false";
-      options.timeout = 5;
+      options.work_budget = 5;
       auto result     = livehd::lec::prove_equal(reference.get(), implementation.get(), options);
       EXPECT_EQ(result.verdict, outside ? livehd::lec::Verdict::Proven : livehd::lec::Verdict::Refuted) << result.detail;
     }
@@ -120,7 +120,7 @@ TEST(CpropOpSharingProof, MixedSignsAndNarrowObservation) {
       EXPECT_EQ(operators, 1);
       livehd::lec::Lec_options options;
       options.cones     = "false";
-      options.timeout   = 5;
+      options.work_budget   = 5;
       const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
       EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail << '\n' << result.witness;
     }
@@ -188,7 +188,7 @@ TEST(CpropMuxTreeProof, TwoGroupSelectionAndExclusiveDefaults) {
       EXPECT_EQ(muxes, !hotmux && default_is_b ? 3 : 2);
       livehd::lec::Lec_options options;
       options.cones   = "false";
-      options.timeout = 5;
+      options.work_budget = 5;
       auto result     = livehd::lec::prove_equal(ref.get(), impl.get(), options);
       EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail << '\n' << result.witness;
     }
@@ -295,7 +295,7 @@ TEST(CpropHotmuxOpSharingProof, GroupsPreserveExplicitAndImplicitDefaults) {
       EXPECT_EQ(operators, 1);
       livehd::lec::Lec_options options;
       options.cones     = "false";
-      options.timeout   = 5;
+      options.work_budget   = 5;
       const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
       EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail << '\n' << result.witness;
     }

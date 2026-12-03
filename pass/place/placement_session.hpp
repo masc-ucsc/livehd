@@ -31,6 +31,7 @@ public:
   };
 
 private:
+  friend struct Session_archive;  // placed_checkpoint.cpp: the step checkpoint of the whole session
   Snapshot           current;
   std::vector<Event> events;
   unsigned           starts = 0;

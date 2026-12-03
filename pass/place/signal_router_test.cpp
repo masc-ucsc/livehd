@@ -60,7 +60,7 @@ struct Fixture {
   Technology          tech = technology();
   Floorplan           fp   = frame();
   Net                 net;
-  Signal_route_limits limits{1000, 1000, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  Signal_route_limits limits{1000, 1000, Work_budget("test", 100000000)};
   Fixture(size_t count = 2, int64_t step = 500) {
     fp.die.xh = 2000 + count * step;
     net.name  = "signal";
@@ -198,8 +198,8 @@ TEST(SignalRouter, ProfileAndNetRequestDoNotDependOnAsapLayerNames) {
       "horizontal",
       {1000, 1036, 1550, 1054}
   };
-  request.limits.deadline = std::chrono::steady_clock::now();
-  EXPECT_TRUE(router.try_route(f.net, request).timed_out);
+  request.limits.work = Work_budget("test", 0);
+  EXPECT_TRUE(router.try_route(f.net, request).work_exhausted);
   EXPECT_TRUE(router.try_route(f.net, request).candidates.empty());
   // Arbitrary-row routing also uses profile-defined access and branch layers.
   f.fp.components[1].place.y += 540;
@@ -231,8 +231,8 @@ TEST(SignalRouter, ProbeReturnsWitnessWithoutMutatingOrSearchingDetours) {
   EXPECT_FALSE(probe.routable);
   EXPECT_TRUE(probe.budget_exhausted);
   request.limits          = f.limits;
-  request.limits.deadline = std::chrono::steady_clock::now();
-  EXPECT_TRUE(router.probe_route(f.net, request).timed_out);
+  request.limits.work = Work_budget("test", 0);
+  EXPECT_TRUE(router.probe_route(f.net, request).work_exhausted);
   request.limits = f.limits;
   occupancy.insert({
       {"M2", {1200, 1000, 1250, 1300}},
@@ -648,8 +648,8 @@ TEST(SignalRouter, BoundsSearchAndRejectsIneligibleEndpoints) {
   limits.access_candidates = 0;
   EXPECT_EQ(router.propose_span(f.net, limits).reason, "pin-access budget");
   limits          = f.limits;
-  limits.deadline = std::chrono::steady_clock::now();
-  EXPECT_TRUE(router.propose_span(f.net, limits).timed_out);
+  limits.work = Work_budget("test", 0);
+  EXPECT_TRUE(router.propose_span(f.net, limits).work_exhausted);
   f.net.use = "CLOCK";
   EXPECT_FALSE(router.propose_span(f.net, f.limits).geometry);
   f.net.use                     = "SIGNAL";
@@ -782,8 +782,8 @@ TEST(SignalRouter, MultiRowTrunkConnectsEveryPinAndSharesSameTrackBranches) {
   EXPECT_FALSE(router.propose_pattern(f.net, f.limits).geometry);
   EXPECT_EQ(occupancy.size(), before + 1);
   auto limits     = f.limits;
-  limits.deadline = std::chrono::steady_clock::now();
-  EXPECT_TRUE(router.propose_pattern(f.net, limits).timed_out);
+  limits.work = Work_budget("test", 0);
+  EXPECT_TRUE(router.propose_pattern(f.net, limits).work_exhausted);
 }
 TEST(SignalRouter, SmallTryRouteUsesBothLShapesButDeclinesZDetours) {
   Fixture f;
@@ -829,7 +829,7 @@ TEST(SignalRouter, SmallTryRouteUsesBothLShapesButDeclinesZDetours) {
   const auto before   = occupied.size();
   auto       rejected = router.try_route(f.net, {f.limits, {}});
   EXPECT_TRUE(rejected.candidates.empty());
-  EXPECT_FALSE(rejected.timed_out);
+  EXPECT_FALSE(rejected.work_exhausted);
   EXPECT_LE(rejected.patterns_examined, 2);
   // There is a legal intermediate-trunk Z route, deliberately outside try-route.
   EXPECT_TRUE(router.propose_pattern(f.net, f.limits).geometry);
@@ -872,8 +872,8 @@ TEST(SignalRouter, SmallTryRouteConnectsOneThroughEightSinks) {
     tiny.patterns = 0;
     EXPECT_TRUE(router.try_route(f.net, {tiny, {}}).candidates.empty());
     tiny          = f.limits;
-    tiny.deadline = std::chrono::steady_clock::now();
-    EXPECT_TRUE(router.try_route(f.net, {tiny, {}}).timed_out);
+    tiny.work = Work_budget("test", 0);
+    EXPECT_TRUE(router.try_route(f.net, {tiny, {}}).work_exhausted);
   }
 }
 
@@ -924,8 +924,8 @@ TEST(SignalRouter, MazeDetoursAroundBlockedSameRowWithoutPublishingFailures) {
   const auto limited = router.propose_maze(f.net, limits);
   EXPECT_FALSE(limited.geometry);
   EXPECT_LE(limited.patterns_examined, limits.patterns);
-  limits.deadline = std::chrono::steady_clock::now();
-  EXPECT_TRUE(router.propose_maze(f.net, limits).timed_out);
+  limits.work = Work_budget("test", 0);
+  EXPECT_TRUE(router.propose_maze(f.net, limits).work_exhausted);
   occupancy.insert({
       {"M2", {1200, 0, 1300, 3000}},
       "wall"
@@ -935,7 +935,7 @@ TEST(SignalRouter, MazeDetoursAroundBlockedSameRowWithoutPublishingFailures) {
       "wall"
   });
   limits.patterns = 10000;
-  limits.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  limits.work = Work_budget("test", 100000000);
   EXPECT_FALSE(router.propose_maze(f.net, limits).geometry);
   EXPECT_EQ(occupancy.size(), before + 2);
 }

@@ -150,7 +150,7 @@ TEST(SignalMaze, DistantJoinDoesNotFillTheEndpointRectangle) {
     }
     ph::Routing_occupancy     occupancy(1000);
     Signal_router             router(f.tech, f.frame, occupancy, f.profile);
-    const Signal_route_limits limits{0, 1000, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+    const Signal_route_limits limits{0, 1000, Work_budget("test", 100000000)};
     const auto                result = router.propose_join(f.net, limits, f.sources, f.targets, {});
     ASSERT_TRUE(result.geometry) << result.reason << " expansions=" << result.patterns_examined;
     EXPECT_LE(result.patterns_examined, limits.patterns);
@@ -166,7 +166,7 @@ TEST(SignalMaze, SameTrackJoinDoesNotRequireLayerChanges) {
   f.targets.front().rect = {4980, 990, 5020, 1010};
   ph::Routing_occupancy     occupancy(1000);
   Signal_router             router(f.tech, f.frame, occupancy, f.profile);
-  const Signal_route_limits limits{0, 1000, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  const Signal_route_limits limits{0, 1000, Work_budget("test", 100000000)};
   const auto                result = router.propose_join(f.net, limits, f.sources, f.targets, {});
   ASSERT_TRUE(result.geometry) << result.reason;
   EXPECT_EQ(result.geometry->vias, 0u);
@@ -177,7 +177,7 @@ TEST(SignalMaze, SaturatedNodeStorageIsReportedAsABudgetLimit) {
   Maze_fixture              f;
   ph::Routing_occupancy     occupancy(1000);
   Signal_router             router(f.tech, f.frame, occupancy, f.profile);
-  const Signal_route_limits limits{0, 256, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  const Signal_route_limits limits{0, 256, Work_budget("test", 100000000)};
   const auto                result = router.propose_join(f.net, limits, f.sources, f.targets, {});
   EXPECT_FALSE(result.geometry);
   EXPECT_EQ(result.reason, "maze node budget");
@@ -199,7 +199,7 @@ TEST(SignalMaze, ForeignOverlapCannotBeRepairedByTryingWiderLandings) {
       "foreign",
       true
   });
-  const Signal_route_limits limits{0, 768, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  const Signal_route_limits limits{0, 768, Work_budget("test", 100000000)};
   const auto result = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_join(f.net, limits, f.sources, f.targets, {});
   EXPECT_FALSE(result.geometry);
   EXPECT_EQ(result.reason, "maze exhausted");
@@ -241,7 +241,7 @@ TEST(SignalMaze, NonOverlappingEolFailureStillTriesWiderLandings) {
                   .legal);
   ph::Routing_occupancy occupancy(1000);
   occupancy.insert({obstacle, "foreign", true});
-  const Signal_route_limits limits{0, 1000, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  const Signal_route_limits limits{0, 1000, Work_budget("test", 100000000)};
   const auto result = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_join(f.net, limits, f.sources, f.targets, {});
   ASSERT_TRUE(result.geometry) << result.reason;
   EXPECT_FALSE(result.geometry->nondefault_rules.empty());
@@ -259,7 +259,7 @@ TEST(SignalMaze, IntrinsicWidthFailuresAreCachedOnlyWithinOneRequest) {
   f.tech.cut_layers["cut"].properties["LEF58_CUTCLASS"]  = {"CUTCLASS square WIDTH .010 ;"};
   f.tech.cut_layers["cut"].properties["LEF58_ENCLOSURE"] = {"ENCLOSURE CUTCLASS square EOL .03225 .012 .001 ;"};
   ph::Routing_occupancy     occupancy(1000);
-  const Signal_route_limits limits{0, 700, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  const Signal_route_limits limits{0, 700, Work_budget("test", 100000000)};
   const auto wide = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_join(f.net, limits, f.sources, f.targets, {});
   ASSERT_TRUE(wide.geometry) << wide.reason << " charged=" << wide.patterns_examined;
   EXPECT_FALSE(wide.geometry->nondefault_rules.empty());
@@ -303,7 +303,7 @@ TEST(SignalMaze, ProposedCutsForceALegalUpperLayerDetour) {
       {"horizontal", {1100, 980, 4800, 1010}},
       "foreign"
   });
-  const Signal_route_limits limits{0, 8192, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  const Signal_route_limits limits{0, 8192, Work_budget("test", 100000000)};
   const auto result = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_join(f.net, limits, f.sources, f.targets, {});
   ASSERT_TRUE(result.geometry) << result.reason << " charged=" << result.patterns_examined;
   EXPECT_LE(result.patterns_examined, limits.patterns);
@@ -333,7 +333,7 @@ TEST(SignalMaze, AnchorsOutsideTheWindowDoNotShapeTheSearch) {
   };  // die is [0,10000]^2
   ph::Routing_occupancy     occupancy(1000);
   Signal_router             router(f.tech, f.frame, occupancy, f.profile);
-  const Signal_route_limits limits{0, 8192, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  const Signal_route_limits limits{0, 8192, Work_budget("test", 100000000)};
   const auto                plain         = router.propose_join(f.net, limits, f.sources, f.targets, {});
   auto                      mixed_targets = f.targets;
   mixed_targets.push_back(remote);
@@ -355,7 +355,7 @@ TEST(SignalMaze, PartlyOutsidePiecesSearchLikeTheirInWindowPart) {
   Maze_fixture                 f;
   ph::Routing_occupancy        occupancy(1000);
   Signal_router                router(f.tech, f.frame, occupancy, f.profile);
-  const Signal_route_limits    limits{0, 8192, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  const Signal_route_limits    limits{0, 8192, Work_budget("test", 100000000)};
   const std::vector<ph::Shape> clipped_s{
       {"horizontal", {980, 990, 10000, 1010}}
   },
@@ -395,7 +395,7 @@ TEST(SignalMaze, KeptCutHistoriesRecoverAPathTheSingleBestLabelLoses) {
       "foreign"
   });
   const auto run = [&](size_t labels) {
-    Signal_route_limits limits{0, 100000, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+    Signal_route_limits limits{0, 100000, Work_budget("test", 100000000)};
     limits.maze_labels = labels;
     return Signal_router(f.tech, f.frame, occupancy, f.profile).propose_join(f.net, limits, f.sources, f.targets, {});
   };
@@ -403,7 +403,7 @@ TEST(SignalMaze, KeptCutHistoriesRecoverAPathTheSingleBestLabelLoses) {
   EXPECT_FALSE(single.geometry);
   EXPECT_EQ(single.reason, "maze exhausted");                     // lost during the search, not a later geometry rejection
   EXPECT_LT(single.patterns_examined, 100000u) << single.reason;  // exhausted, not out of budget
-  EXPECT_FALSE(single.timed_out);
+  EXPECT_FALSE(single.work_exhausted);
   const auto kept = run(4);
   ASSERT_TRUE(kept.geometry) << kept.reason << " charged=" << kept.patterns_examined;
   ph::Signal_cut_set cuts(f.tech, f.frame);  // the whole cut union, independently
@@ -428,10 +428,10 @@ TEST(SignalMaze, ConflictingSourceAndTargetAccessCutsAreNotAccepted) {
   });
   f.tech.cut_layers["contact"].spacing = {.050};
   ph::Routing_occupancy     occupancy(1000);
-  const Signal_route_limits limits{100, 1000, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  const Signal_route_limits limits{100, 1000, Work_budget("test", 100000000)};
   const auto                result = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_maze(f.net, limits);
   EXPECT_FALSE(result.geometry);
-  EXPECT_FALSE(result.timed_out);
+  EXPECT_FALSE(result.work_exhausted);
   EXPECT_TRUE(result.reason == "maze exhausted" || result.reason == "maze node budget") << result.reason;
   EXPECT_LE(result.patterns_examined, limits.patterns);
   EXPECT_EQ(occupancy.size(), 0u);
@@ -444,7 +444,7 @@ TEST(SignalMaze, EarlierBranchesReuseExactlyTheSameVia) {
       {1000, 5000}
   });
   ph::Routing_occupancy     occupancy(1000);
-  const Signal_route_limits limits{100, 8192, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  const Signal_route_limits limits{100, 8192, Work_budget("test", 100000000)};
   const auto                result = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_maze(f.net, limits);
   ASSERT_TRUE(result.geometry) << result.reason;
   // Three pin contacts and three shared lower/upper transitions. The middle
@@ -471,7 +471,7 @@ TEST(SignalMaze, PriorPieceCutsForceADetourWithoutChangingEmptyContextSearch) {
   f.tech.cut_layers["cut"].spacing = {.050};
   ph::Routing_occupancy     occupancy(1000);
   Signal_router             router(f.tech, f.frame, occupancy, f.profile);
-  const Signal_route_limits limits{0, 8192, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  const Signal_route_limits limits{0, 8192, Work_budget("test", 100000000)};
   const auto                baseline = router.propose_join(f.net, limits, f.sources, f.targets, {});
   const auto                empty    = router.propose_join(f.net, limits, f.sources, f.targets, {}, {});
   ASSERT_TRUE(baseline.geometry) << baseline.reason;
@@ -505,7 +505,7 @@ TEST(SignalMaze, ExactPriorViaReuseIsNotReemittedAndAccessIdentityRemainsExact) 
   });
   ph::Routing_occupancy     occupancy(1000);
   Signal_router             router(f.tech, f.frame, occupancy, f.profile);
-  const Signal_route_limits limits{100, 8192, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  const Signal_route_limits limits{100, 8192, Work_budget("test", 100000000)};
   const auto                baseline = router.propose_maze(f.net, limits);
   ASSERT_TRUE(baseline.geometry) << baseline.reason;
   const auto prior = route_vias(*baseline.geometry);
@@ -536,7 +536,7 @@ TEST(SignalMaze, ExactPriorViaReuseIsNotReemittedAndAccessIdentityRemainsExact) 
       const auto rejected = Signal_router(f.tech, f.frame, occupancy, f.profile).propose_maze(f.net, limits, conflict);
       EXPECT_FALSE(rejected.geometry) << "pin=" << pin << " rotate=" << rotate;
       EXPECT_GT(rejected.prior_cut_rejections, 0u);
-      EXPECT_FALSE(rejected.timed_out);
+      EXPECT_FALSE(rejected.work_exhausted);
       EXPECT_LE(rejected.patterns_examined, limits.patterns);
     }
   }
@@ -551,7 +551,7 @@ TEST(SignalMaze, PriorCutRejectsPatternThenUsesOnlyRemainingMazeBudget) {
   f.tech.cut_layers["cut"].spacing = {.050};
   ph::Routing_occupancy     occupancy(1000);
   Signal_router             router(f.tech, f.frame, occupancy, f.profile);
-  const Signal_route_limits limits{300, 8192, std::chrono::steady_clock::now() + std::chrono::seconds(5)};
+  const Signal_route_limits limits{300, 8192, Work_budget("test", 100000000)};
   const auto                pattern = router.propose_pattern(f.net, limits);
   ASSERT_TRUE(pattern.geometry) << pattern.reason;
   const auto pattern_vias = route_vias(*pattern.geometry);
@@ -577,10 +577,10 @@ TEST(SignalMaze, PriorCutRejectsPatternThenUsesOnlyRemainingMazeBudget) {
   const auto limited      = router.try_route(f.net, request);
   EXPECT_TRUE(limited.candidates.empty());
   EXPECT_LE(limited.patterns_examined, 1u);
-  request.limits.deadline = std::chrono::steady_clock::now();
+  request.limits.work = Work_budget("test", 0);
   const auto expired      = router.try_route(f.net, request);
   EXPECT_TRUE(expired.candidates.empty());
-  EXPECT_TRUE(expired.timed_out);
+  EXPECT_TRUE(expired.work_exhausted);
   EXPECT_EQ(expired.patterns_examined, 0u);
   EXPECT_EQ(occupancy.size(), 0u);
 }

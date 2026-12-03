@@ -84,7 +84,7 @@ for flag in ('formal.rlimit', 'formal.lec.rlimit',
              'formal.effort_proof', 'formal.lec.effort_proof'):
     _, result = run('test', extra=['--set', f'{flag}=0'], expect=2, name='removed')
     assert 'removed' in result['error']['message'], (flag, result)
-    assert 'formal.timeout' in result['error']['hint'], (flag, result)
+    assert 'formal.work_budget' in result['error']['hint'], (flag, result)
 
 _, result = run('verify', name='verify')
 assert result['lec']['verdict'] in ('proven-full','proven-bounded'), result
@@ -138,15 +138,18 @@ endmodule\n''')
 _, result = run('long-check', impl=counter, ref=counter, name='counter')
 assert result['lec']['verdict'] == 'proven-bounded' and result['lec']['bounded'], result
 
-# The parent enforces timeout even when the solver has not started sampling.
-# Existing worker-stall hook makes this independent of CPU speed or design cost.
-stall_env = dict(os.environ, LHD_LEC_RACER_STALL_S='4', LHD_LEC_RACER_STALL_ONLY='1')
-proc, result = run('test', extra=['--set', 'formal.timeout=1'],
+# The work budget binds even when the solver has not started sampling. The
+# LHD_LEC_RACER_SPEND_UNITS hook charges racer 1 four work units up front (deterministic, no sleep), so
+# this is independent of CPU speed or design cost.
+stall_env = dict(os.environ, LHD_LEC_RACER_SPEND_UNITS='4', LHD_LEC_RACER_STALL_ONLY='1')
+proc, result = run('test', extra=['--set', 'formal.work_budget=1'],
                    env=stall_env, expect=0, name='sample-timeout')
 # A timeout is reported as TIMEOUT (exit 0): neither a failure nor a proof.
-assert result['lec']['verdict'] == 'timeout-time', result
+assert result['lec']['verdict'] == 'timeout-budget', result
 assert 'TIMEOUT' in proc.stdout and 'UNKNOWN' not in proc.stdout, proc.stdout
 assert result['lec']['sampling']['vectors'] == 0, result
-assert 'hit formal.timeout=1s' in proc.stdout + proc.stderr + json.dumps(result), (proc.stdout, proc.stderr, result)
+# The TIMEOUT names the exhausted budget (the hook spends the racer's whole
+# allowance before cvc5 starts, so no cvc5 RESOURCEOUT detail is involved).
+assert 'work_budget exhausted (formal.work_budget' in proc.stdout, (proc.stdout, proc.stderr, result)
 
 print('formal.effort smoke passed')

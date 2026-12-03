@@ -48,6 +48,8 @@ char get(int fd) {
 // A helper: the same startup an lhd process does (budget, backstop, watchdog).
 void helper_setup(pid_t root) {
   livehd::cost::set_lhd_family_root_for_test(root);
+  // The host-wide allowance is opt-in since 2026-12-02 (lhd.ram_host_share); this smoke covers that mode.
+  livehd::cost::set_host_share(true);
   livehd::cost::set_ram_max_mb(kBudget);
   (void)livehd::cost::install_memory_backstop();
   livehd::cost::start_memory_watchdog();

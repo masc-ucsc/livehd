@@ -2,7 +2,7 @@
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
 # 2f-verify / 2f-formal: three post-V1 `lhd formal verify` knobs.
-#   * TOTAL solver budget (on whenever timeout>0 and rlimit==0): `formal.timeout`
+#   * TOTAL solver budget (on whenever timeout>0 and rlimit==0): `formal.work_budget`
 #     is a TOTAL cvc5-time budget spent across every obligation-check, not
 #     `timeout` PER check (the O×C hazard). An easy sibling still proves; a hard
 #     obligation that eats the budget leaves the rest at their budget-limited
@@ -10,9 +10,9 @@
 #   * SOFT-budget reporting: `timeout` is a target, not a cap, so a run that
 #     overshoots must say by how much, over how many units, and how many ran on
 #     the explicitly selected `the per-unit min_timeout` floor.
-#   * spec_mining_timeout timeout-core diagnosis: under an INDEPENDENT spec_mining_timeout budget a
-#     timed-out run NAMES the toxic obligation subset ("spec_mining_timeout core (k/n ...)").
-#   * A budget-limited run is TIMEOUT-time: exit 0 plus a formal-timeout-time
+#   * spec_mining_work timeout-core diagnosis: under an INDEPENDENT spec_mining_work budget a
+#     timed-out run NAMES the toxic obligation subset ("spec_mining_work core (k/n ...)").
+#   * A budget-limited run is TIMEOUT-budget: exit 0 plus a formal-timeout-budget
 #     warning that says what was left open (owner ruling: a timeout is not a
 #     failure, and never a proof).
 
@@ -30,9 +30,11 @@ mkdir -p "$W"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
-# 1. Total solver budget. Two hard 6-bit multiply identities plus one trivial
-#    sibling. engine=bmc (one strategy, no fork). A generous outer wall-clock cap
-#    confirms the run does NOT spend timeout PER hard obligation.
+# 1. Total solver budget. One hard 6-bit multiply identity plus one trivial
+#    sibling. engine=bmc (one strategy, no fork). The counted spend (work units,
+#    deterministic) confirms the run stays at one floor per obligation. ONE hard
+#    obligation: each burns its whole 1-unit floor in SAT search (~12 s of wall
+#    on the reference host), and a second one only doubled the test time.
 # ---------------------------------------------------------------------------
 cat >"$W/hard2.prp" <<'EOF'
 mod hard2(a:U6, b:U6, c:U6, en:Bool) -> (o:U1@[0]) {
@@ -40,91 +42,83 @@ mod hard2(a:U6, b:U6, c:U6, en:Bool) -> (o:U1@[0]) {
   o = acc
   assert(a + b == b + a, "easy")
   assert((a * b) * ((a * c) + 1) == (a * a * b * c) + (a * b), "distrib1")
-  assert((a * c) * ((a * b) + 1) == (a * a * b * c) + (a * c), "distrib2")
   if en { wrap acc += 1 }
 }
 EOF
 
 start=$(date +%s)
-# One short run covers the shared total, the 1s floor, the TIMEOUT-time policy,
+# One short run covers the shared total, the 1-unit floor, the TIMEOUT-budget policy,
 # every-obligation scheduling, and timeout-core diagnosis. Keeping these checks
 # on the same solver result avoids repeatedly waiting on the deliberately hard
 # multiplier identities.
 "$LHD" formal verify "$W/hard2.prp" --top hard2 --set formal.engine=bmc \
-  --set formal.bound=2 --set formal.timeout=1 \
-  --set formal.spec_mining_timeout=1 --set formal.split=none \
+  --set formal.bound=2 --set formal.work_budget=1 \
+  --set formal.spec_mining_work=1 --set formal.split=none \
   --workdir "$W/budget" >"$W/budget.out" 2>&1
 rc=$?
 end=$(date +%s); elapsed=$((end-start))
 
-# A budget-limited run proves nothing and disproves nothing: it is TIMEOUT-time,
-# which exits 0 with a formal-timeout-time warning (owner ruling: a timeout is
+# A budget-limited run proves nothing and disproves nothing: it is TIMEOUT-budget,
+# which exits 0 with a formal-timeout-budget warning (owner ruling: a timeout is
 # acceptable, never a failure and never a proof). The hardness here is real and
 # not a tool bug: the same three obligations are PROVEN inductively in ~1.5s at
 # 4-bit operands, while the 6-bit bit-blasted nonlinear products outrun the
 # one-second grants — exactly the budget-limited case
 # this file exists to account for. The warning must NAME that cause.
-[ "$rc" -eq 0 ] || fail "a budget-limited TIMEOUT-time run must exit 0 (rc=$rc): $(cat "$W/budget.out")"
-grep -q "^formal verify: 'hard2.hard2' TIMEOUT-time" "$W/budget.out" \
-  || fail "the budget-limited run must report TIMEOUT-time: $(cat "$W/budget.out")"
-grep -q '"code":"formal-timeout-time"' "$W/budget.out" \
-  || fail "a TIMEOUT-time run must warn (formal-timeout-time): $(cat "$W/budget.out")"
+[ "$rc" -eq 0 ] || fail "a budget-limited TIMEOUT-budget run must exit 0 (rc=$rc): $(cat "$W/budget.out")"
+grep -q "^formal verify: 'hard2.hard2' TIMEOUT-budget" "$W/budget.out" \
+  || fail "the budget-limited run must report TIMEOUT-budget: $(cat "$W/budget.out")"
+grep -q '"code":"formal-timeout-budget"' "$W/budget.out" \
+  || fail "a TIMEOUT-budget run must warn (formal-timeout-budget): $(cat "$W/budget.out")"
 grep -q "neither proved nor refuted" "$W/budget.out" \
   || fail "the timeout warning must explain what was left open: $(cat "$W/budget.out")"
 grep -qE "PROVEN-|REFUTED-" <(grep "^formal verify: 'hard2.hard2'" "$W/budget.out") \
   && fail "a budget-limited run must be neither a proof nor a refutation: $(cat "$W/budget.out")"
 grep -q "budget-limited depth" "$W/budget.out" \
   || fail "the budget-freeze disclosure must appear: $(cat "$W/budget.out")"
-grep -qE "budget 1s target / [0-9]+\.[0-9]s actual over [0-9]+ unit\(s\), [0-9]+ on the 1s floor" "$W/budget.out" \
+grep -qE "work budget 1 target / [0-9]+\.[0-9] actual \(work units\) over [0-9]+ unit\(s\), [0-9]+ on the 1 floor" "$W/budget.out" \
   || fail "an overshooting run must report target/actual/units/floored: $(cat "$W/budget.out")"
 # The trivial sibling is still checked under the shared budget. When the hard
 # ones exhaust the total before the requested last cycle it is cut short at the
-# depth it reached: TIMEOUT-time "(proven to cycle k ...)", never PROVEN-bounded
+# depth it reached: TIMEOUT-budget "(proven to cycle k ...)", never PROVEN-bounded
 # at a smaller depth (owner ruling 2026-10-14) — but it must have reached k >= 1.
-grep -qE "'easy'\": (PROVEN-(full|bounded)|TIMEOUT-time \(proven to cycle [1-9])" "$W/budget.out" \
+grep -qE "'easy'\": (PROVEN-(full|bounded)|TIMEOUT-budget \(proven to cycle [1-9])" "$W/budget.out" \
   || fail "the trivial sibling must still prove (to some depth) under the shared budget: $(cat "$W/budget.out")"
-grep -qE "'distrib[12]'\": TIMEOUT-time" "$W/budget.out" \
-  || fail "at least one hard obligation must go TIMEOUT-time under the budget: $(cat "$W/budget.out")"
+grep -qE "'distrib1'\": TIMEOUT-budget" "$W/budget.out" \
+  || fail "at least one hard obligation must go TIMEOUT-budget under the budget: $(cat "$W/budget.out")"
 # NO obligation may be silently skipped for lack of budget. The report is from
 # the same run, so its verdict rows and textual budget accounting cannot drift.
 python3 - "$W/budget/formal_report.json" <<'PYEOF' || fail "an obligation was skipped for lack of budget: $(cat "$W/budget.out")"
 import json, sys
 obs = json.load(open(sys.argv[1]))["obligations"]
-assert len(obs) == 3, obs
+assert len(obs) == 2, obs
 # Fail loudly if the report schema moves (a renamed key would make this vacuous).
 assert all(k in o for o in obs for k in ("verdict", "proven_to", "refuted_at", "undecided_at", "undecided_why")), obs
 skipped = [o["id"] for o in obs
            if (o["undecided_why"] or "").startswith(("not checked", "never checked"))
            or (o["verdict"] not in ("proven-full", "proven-bounded", "refuted-cex")
                and o["proven_to"] < 0 and o["refuted_at"] < 0 and o["undecided_at"] < 0)]
-assert not skipped, f"never-attempted obligation(s) under a 1s budget: {skipped}"
+assert not skipped, f"never-attempted obligation(s) under a 1-unit budget: {skipped}"
 PYEOF
-echo "ok: every obligation still attempted under a 1s total (floor, not skip)"
+echo "ok: every obligation still attempted under a 1-unit total (floor, not skip)"
 
-grep -qE "spec_mining_timeout core \([1-9][0-9]*/[0-9]+ obligation" "$W/budget.out" \
+grep -qE "spec_mining_work core \([1-9][0-9]*/[0-9]+ obligation" "$W/budget.out" \
   || fail "the timeout-core must report a non-empty toxic subset: $(cat "$W/budget.out")"
 grep -q "distrib" "$W/budget.out" \
   || fail "the toxic core must name a hard (distrib) obligation: $(cat "$W/budget.out")"
-budget_actual=$(sed -nE 's/.*budget 1s target \/ ([0-9]+\.[0-9]+)s actual.*/\1/p' "$W/budget.out" | head -1)
+budget_actual=$(sed -nE 's/.*work budget 1 target \/ ([0-9]+\.[0-9]+) actual.*/\1/p' "$W/budget.out" | head -1)
 [ -n "$budget_actual" ] || fail "could not read actual solver spend: $(cat "$W/budget.out")"
-# This is a BLOWUP guard, not a precision bound. What it discriminates is
-# "the total was honored at all": an obligation that never got a grant does not
-# overshoot by a few seconds, it FREEZES on these multiply identities, so
-# any finite bound catches it. The number therefore only has to sit clear of the
-# noise. The reported spend is cvc5's own WALL clock, so it stretches with host
-# load exactly like the `elapsed` cap below does -- measured 11.2s on a machine
-# running the rest of the suite against 5.2s idle, which is what made a 10s
-# bound fail roughly one run in three under `bazel test //lhd/tests:all`.
-awk -v actual="$budget_actual" 'BEGIN { exit !(actual < 20.0) }' \
-  || fail "total solver budget not honored: ${budget_actual}s solver time (want < 20s)"
-# Parsing/lowering and host contention are outside the solver budget. Retain a
-# broad wall cap to catch hangs without making a loaded CI worker fail a solver
-# accounting test whose own report is within bounds.
-if [ "$elapsed" -ge 30 ]; then
-  fail "formal verify wall time is excessive: ${elapsed}s (want < 30s)"
+# The spend is COUNTED work (deterministic, host-load independent): two
+# obligations on the 1-unit floor spend 2.0 (measured); an obligation that never
+# got a grant FREEZES on the multiply identity, so it would blow far past this.
+awk -v actual="$budget_actual" 'BEGIN { exit !(actual < 4.0) }' \
+  || fail "total solver budget not honored: ${budget_actual} work units spent (want < 4: two 1-unit floors)"
+# Wall time is a hang guard only (the counted bound above is the real check).
+if [ "$elapsed" -ge 120 ]; then
+  fail "formal verify wall time is excessive: ${elapsed}s (hang guard: want < 120s)"
 fi
-echo "ok: TIMEOUT-time policy, shared budget, floor disclosure, and timeout core checked in ${budget_actual}s solver / ${elapsed}s wall"
-echo "ok: spec_mining_timeout named the toxic obligation core"
+echo "ok: TIMEOUT-budget policy, shared budget, floor disclosure, and timeout core checked in ${budget_actual} work units / ${elapsed}s wall"
+echo "ok: spec_mining_work named the toxic obligation core"
 
 # ---------------------------------------------------------------------------
 # 3a. Induction + reset: a true twin-register invariant proves UNBOUNDED (the
@@ -176,4 +170,4 @@ grep -q "PROVEN-" "$W/twin_bad.out" \
   && fail "induction must NOT manufacture an unbounded proof for a false invariant: $(cat "$W/twin_bad.out")"
 echo "ok: unequal-reset twin refuted; induction stays sound"
 
-echo "PASS: verify total budget + spec_mining_timeout core + induction/reset soundness"
+echo "PASS: verify total budget + spec_mining_work core + induction/reset soundness"

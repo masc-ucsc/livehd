@@ -502,7 +502,7 @@ int main(int argc, char** argv) {
     sat_limit("legalize_padding_max_extra_rows", terminal_options.padding_max_extra_rows);
     sat_limit("legalize_critical_padding_sites", terminal_options.critical_padding_sites);
     sat_limit("legalize_critical_fanin_depth", terminal_options.critical_fanin_depth);
-    sat_limit("legalize_sat_milliseconds", terminal_options.sat_milliseconds);
+    sat_limit("legalize_sat_rounds", terminal_options.sat_rounds);
     sat_limit("legalize_sat_conflicts", terminal_options.sat_conflicts);
     sat_limit("legalize_candidates", terminal_options.candidates);
     sat_limit("legalize_pair_move_sites", terminal_options.pair_move_sites);
@@ -561,7 +561,6 @@ int main(int argc, char** argv) {
     }
     number_option("satlegalize_spill_slack_margin_ps", sat_options.spill_slack_margin_ps);
     sat_limit("satlegalize_conflicts", sat_options.conflicts);
-    sat_limit("satlegalize_milliseconds", sat_options.milliseconds);
     boolean_option("satlegalize_skip_conflicts", sat_options.skip_conflicts);
     number_option("satlegalize_boundary_growth", sat_options.boundary_growth);
     number_option("eco_connectivity_weight", options.eco_connectivity_weight);

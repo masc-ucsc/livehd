@@ -6,9 +6,11 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "hhds/graph.hpp"
+#include "rapidjson/document.h"
 
 namespace livehd::synth {
 class Region_cache;
@@ -93,6 +95,10 @@ public:
   bool                       target_covered(const std::string& module, const std::string& identity, double period_ps,
                                             const Io_environment& environment) const;
   void                       save() const;
+  // Flow-step checkpoints (lhd/flow_steps.hpp): the whole in-memory store (rows, wire loads, mappings, run id) as one
+  // JSON document, persistent or not; restore() replaces this store's content with it, doubles exact.
+  std::string                snapshot() const;
+  void                       restore(const std::string& text);
   const Wire_load&           wire(const std::string& module) const;
   std::map<std::string, Row> rows;
   std::map<std::string, Wire_load> wires;
@@ -102,6 +108,8 @@ public:
   double                           period_ps;
 
 private:
+  void                                load_state(const rapidjson::Document& timing, const rapidjson::Document& wire);
+  std::pair<std::string, std::string> documents() const;  // io_timing.json, wire_load.json
   std::mutex  mapping_mutex_;
   bool        persistent_;
   std::string timing_identity_;

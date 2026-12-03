@@ -133,12 +133,12 @@ TEST(Timeclosure, StableTraceLatchesIndependentPreparationGatesAndFinishesEarly)
 TEST(Timeclosure, SlopingTraceUsesDeadlinesAndHardBudget) {
   tc::Controller controller;
   const auto     events = run(controller, [](int at) { return sample(at, 1000 - at); });
-  ASSERT_NE(find(events, tc::Gate::rudy, tc::Reason::deadline), nullptr);
-  ASSERT_NE(find(events, tc::Gate::timing, tc::Reason::deadline), nullptr);
-  ASSERT_NE(find(events, tc::Gate::repair, tc::Reason::deadline), nullptr);
-  EXPECT_EQ(find(events, tc::Gate::rudy, tc::Reason::deadline)->iteration, 200);
-  EXPECT_EQ(find(events, tc::Gate::timing, tc::Reason::deadline)->iteration, 360);
-  EXPECT_EQ(find(events, tc::Gate::repair, tc::Reason::deadline)->iteration, 600);
+  ASSERT_NE(find(events, tc::Gate::rudy, tc::Reason::iteration_limit), nullptr);
+  ASSERT_NE(find(events, tc::Gate::timing, tc::Reason::iteration_limit), nullptr);
+  ASSERT_NE(find(events, tc::Gate::repair, tc::Reason::iteration_limit), nullptr);
+  EXPECT_EQ(find(events, tc::Gate::rudy, tc::Reason::iteration_limit)->iteration, 200);
+  EXPECT_EQ(find(events, tc::Gate::timing, tc::Reason::iteration_limit)->iteration, 360);
+  EXPECT_EQ(find(events, tc::Gate::repair, tc::Reason::iteration_limit)->iteration, 600);
   const auto* finish = find(events, tc::Gate::finish, tc::Reason::budget);
   ASSERT_NE(finish, nullptr);
   EXPECT_EQ(finish->iteration, 800);
@@ -151,8 +151,8 @@ TEST(Timeclosure, ShortBudgetReportsPrerequisitesRatherThanSkippingMemoryDwell) 
   tc::Controller controller(config);
   const auto     events = run(controller, [](int at) { return sample(at); });
   EXPECT_NE(find(events, tc::Gate::timing, tc::Reason::precondition), nullptr);
-  EXPECT_EQ(find(events, tc::Gate::timing, tc::Reason::deadline), nullptr);
-  EXPECT_EQ(find(events, tc::Gate::repair, tc::Reason::deadline), nullptr);
+  EXPECT_EQ(find(events, tc::Gate::timing, tc::Reason::iteration_limit), nullptr);
+  EXPECT_EQ(find(events, tc::Gate::repair, tc::Reason::iteration_limit), nullptr);
   const auto* finish = find(events, tc::Gate::finish, tc::Reason::budget);
   ASSERT_NE(finish, nullptr);
   EXPECT_EQ(finish->iteration, 80);
@@ -186,8 +186,8 @@ TEST(Timeclosure, TinyBudgetEndsWithoutPretendingLongDwellsCompleted) {
   config.memory = true;
   tc::Controller controller(config);
   const auto     events = run(controller, [](int at) { return sample(at); });
-  EXPECT_EQ(find(events, tc::Gate::timing, tc::Reason::deadline), nullptr);
-  EXPECT_EQ(find(events, tc::Gate::repair, tc::Reason::deadline), nullptr);
+  EXPECT_EQ(find(events, tc::Gate::timing, tc::Reason::iteration_limit), nullptr);
+  EXPECT_EQ(find(events, tc::Gate::repair, tc::Reason::iteration_limit), nullptr);
   const auto* finish = find(events, tc::Gate::finish, tc::Reason::budget);
   ASSERT_NE(finish, nullptr);
   EXPECT_EQ(finish->iteration, 12);
@@ -219,7 +219,7 @@ TEST(Timeclosure, MissingWindowMetricCannotClaimStableGates) {
   });
   EXPECT_EQ(find(events, tc::Gate::rudy, tc::Reason::stable), nullptr);
   EXPECT_EQ(find(events, tc::Gate::repair, tc::Reason::stable), nullptr);
-  EXPECT_NE(find(events, tc::Gate::repair, tc::Reason::deadline), nullptr);
+  EXPECT_NE(find(events, tc::Gate::repair, tc::Reason::iteration_limit), nullptr);
 }
 TEST(Timeclosure, SkippedObservationsCannotManufacturePlateau) {
   tc::Controller controller;

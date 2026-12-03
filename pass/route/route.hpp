@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -38,7 +39,14 @@ struct Settings {
   int         hard_first      = 0;
   double      cell_cost       = 0;      // extra M2/M3 wire cost over shared-track cells whose pins are not yet routed
   double      anchor_frac     = 0;
-  double      time_limit      = 0;  // CPU seconds for the routing loop; 0 is no limit
+  // Search expansions one run of the routing loop (route-first and the final passes) may spend; the nets not reached
+  // stay unrouted with reason "work_limit". 0 is no limit. A deterministic count (owner rule 2026-12-02: no result may
+  // depend on time); it replaces the retired CPU-seconds time_limit at 2,000,000 expansions per old CPU second (the
+  // median rate of 309 routed runs of 11-28..12-02 on the 128-core reference machine).
+  int64_t     work_limit      = 0;
+  // Livelock guard, wall seconds of one run of the routing loop (and of one SAT pick): exceeding it throws
+  // Watchdog_error naming the stage and the counters. It never changes a result, it fails the run. 0 is off.
+  double      watchdog_s      = 0;
   double      long_frac       = 0;  // share of the data nets, by box, routed ahead of the others
   double      space_frac      = 0;  // worst-slack share of the nets whose long wires keep the next tracks empty
   int         space_min_len = 5000, space_min_layer = 1;
@@ -53,10 +61,10 @@ struct Settings {
   double      neg_cross     = 0;
   double      hist_cost     = 0;  // pitches a wire pays per time a stop closed a pin's region off (0: off)  // a closed-off pin rips up to this many nets whose metal bounds its region, on any layer
   bool        negotiate_final = false;  // negotiated rip-up only in the final passes (the maze phase), not route-first
-  // Route-first gets at most this share of time_limit; the nets it has not reached go to the final passes, which have
-  // the rest (0: route-first runs until its queue is empty or time runs out).
+  // Route-first gets at most this share of work_limit (expansions); the nets it has not reached go to the final passes,
+  // which have the rest (0: route-first runs until its queue is empty or work_limit is spent).
   double      first_frac    = 0;
-  // Deterministic budgets (the time limit only guards against bugs): route-first stops after retry_frac x nets repeated
+  // Deterministic budgets (the watchdog only guards against bugs): route-first stops after retry_frac x nets repeated
   // route calls and hands what is left to the final passes, which stop after repair_retries x the nets handed to them.
   // 0: no budget.
   // A connection whose reachable region has fewer states than this (a breadth-first flood, cheap) and none on the
@@ -99,6 +107,9 @@ struct Settings {
   // routed count, checked between rip-up chains, is this many nets below its start (0: never).
   int         recover_expansion_after_retry = 0;
   int         post_atomic_stop              = 0;
+  // 3p-pnrflow D2: rounds of one last pass after the verify (needs verify). The nets each geometry finding names are
+  // ripped and routed again; a round is kept only when the geometry findings drop and no net is lost (0: off).
+  int         verify_repair                 = 0;
   // The clock stage (todo/livehd/3p-pnrflow.html, B3): only the clock nets are routed and only the cells on them take
   // their sites; every other cell stays where it was. The flow then fixes those cells and wires for the routes after.
   bool        clock_stage                   = false;
@@ -202,6 +213,10 @@ struct Settings {
   // the failed net routes and no net is lost; elastic_moves sites at most per failed net. 0: off.
   int         elastic       = 0;
   int         elastic_moves     = 4;
+  // legalize_frame (3p-pnrflow, the verdict on the frame the router gets): after the setup, the row plan and the gcell
+  // binding, every floating cell takes its site in the router's net order through the router's own legalizer (settle,
+  // the joint site choice) and the run ends there: no wire is routed.
+  bool        legalize_only     = false;
 };
 
 // A pin's slack as the placer measured it: "instance:pin" or a port name, picoseconds.
@@ -246,8 +261,18 @@ struct Outcome {
   std::vector<Verify_finding>    verify_findings;  // every finding of the verify, when it ran
 };
 
+// Settings::watchdog_s fired: a livelock guard, never a result. The message names the stage and the counters.
+struct Watchdog_error : std::runtime_error {
+  using std::runtime_error::runtime_error;
+};
+
 Settings parse_settings(const std::vector<std::string>& args);
 Outcome  route_frame(const Frame& frame, const Settings& settings);
+
+// The placement the router would route: the frame legalized by the router's own legalizer (Settings::legalize_only)
+// with the same settings and gcell hints as the route, in memory, before any wire. A cell the legalizer cannot seat
+// keeps its frame position (counted in the stats as legalize_only_unsettled). Returns the router's stats.
+std::map<std::string, int64_t> legalize_frame(const Frame& frame, const Settings& settings, physical::Floorplan& legal);
 
 // Read back existing wires and physical rules without starting a routing search.
 Outcome verify_frame(const Frame& frame, const Settings& settings);

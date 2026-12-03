@@ -235,10 +235,10 @@ compile packed_select_bad.sv packed_select_bad slang packed_select
 # failure). `auto` races ind|bmc and bmc confirms the CEX from reset, which is
 # what makes the corrupted-RF case below a real refutation rather than a lead.
 # final_word: the verdict word of the FINAL top-level `lec: '<top>' <WORD>` line
-# (pass/lec/property_types.hpp: PROVEN-full, PROVEN-bounded(n), TIMEOUT-time,
+# (pass/lec/property_types.hpp: PROVEN-full, PROVEN-bounded(n), TIMEOUT-budget,
 # REFUTED-cex, REFUTED-unchecked, ...); empty when the run printed none.
 final_word() {
-  grep -aE "^lec: '[^']+' " | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(time|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' '
+  grep -aE "^lec: '[^']+' " | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(budget|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' '
 }
 verdict() {  # $1=impl $2=ref [$3=top] -> PROVEN (full or bounded) | the final verdict word
   local top="${3:-rf}"

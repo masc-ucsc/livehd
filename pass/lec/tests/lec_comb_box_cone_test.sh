@@ -63,7 +63,7 @@ build ref.sv  ref
 build impl.sv impl
 
 LHD_LEC_CONE_LOG=1 $LHD lec --set formal.effort=proof --impl "lg:$WORK/impl" --ref "lg:$WORK/ref" --top cbx \
-   --workdir "$WORK/q_$$" --set formal.lec.semdiff=none --set formal.timeout=30 \
+   --workdir "$WORK/q_$$" --set formal.lec.semdiff=none --set formal.work_budget=30 \
    > "$WORK/out.txt" 2> "$WORK/err.txt"
 
 # Precondition: the child really was proven and collapsed. Without this the test

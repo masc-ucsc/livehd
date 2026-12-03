@@ -122,15 +122,16 @@ else echo "ok: strategy hints persisted"; fi
 # back Unknown skips the re-attempt (still reported inconclusive); a larger
 # budget or formal.retry=all re-attempts. Only WITNESS-FREE Unknowns ledger (a
 # witnessed partial-miter diff is actionable and exits 1 — re-surfaces every
-# run). Fixture: MASKED 64-bit multiply reassociation at timeout=1s — equivalent,
-# so no witness, and far beyond a 1s cvc5 budget.
+# run). The ledger is the "budget_exhausted" section, keyed in work units. Fixture: MASKED
+# 64-bit multiply reassociation at formal.work_budget=1 — equivalent, so no witness, and far
+# beyond a 1-unit cvc5 budget.
 #
 # The `& 64'hF0F0...` matters: width alone no longer makes a multiply-rewrite
 # miter hard, because `formal.lec.int_blast=auto` (the default since 2026-08-03)
 # re-solves a BV give-up as unbounded INTEGERS, where 64 bits is no harder than 8
 # — the bare fixture started proving and nothing was ever ledgered as Unknown.
 # Masking buries the product under an `iand` lazy refinement, which int-blasting
-# does not finish either (measured UNKNOWN on both legs at formal.timeout=30).
+# does not finish either (measured UNKNOWN on both legs at formal.work_budget=30).
 cat > "$WORK/H1.v" <<'EOF'
 module hard(input [63:0] a, input [63:0] b, input [63:0] c, output [63:0] y); assign y = ((a*b)*c) & 64'hF0F0F0F0F0F0F0F0; endmodule
 EOF
@@ -144,20 +145,20 @@ WDU="$WORK/wdu"; mkdir -p "$WDU"
 # def that comes back Unknown, so the 20s default would add 20s to each U run
 # below for no extra coverage — the ledger is what is under test here.
 U() { TO=$1; shift; OUT=$("$LHD" lec --set formal.effort=proof --ref "lg:$WORK/H1" --impl "lg:$WORK/H2" --top hard \
-       --set "formal.timeout=$TO" \
+       --set "formal.work_budget=$TO" \
       "$@" --workdir "$WDU" 2>&1); RC=$?; }
 
 # 8) First run: Unknown, and the attempt is ledgered (not a verdict).
 U 1
 if echo "$OUT" | grep -q "skipped: known timeout"; then echo "FAIL: first Unknown run already skipped"; fail=1
-elif ! python3 -c 'import json,sys; t=json.load(open(sys.argv[1])).get("timeouts",{}); sys.exit(not any(isinstance(v,dict) and "cause" in v and "timeout" in v for v in t.values()))' "$WDU/formal_cache.json"; then
+elif ! python3 -c 'import json,sys; t=json.load(open(sys.argv[1])).get("budget_exhausted",{}); sys.exit(not any(isinstance(v,dict) and "cause" in v and "work_budget" in v for v in t.values()))' "$WDU/formal_cache.json"; then
   echo "FAIL: Unknown attempt not ledgered"; fail=1
 else echo "ok: Unknown attempt ledgered on first run"; fi
 RC1=$RC
 
 # 9) Unchanged re-run: skipped, same reported outcome (inconclusive), same rc.
 U 1
-if ! echo "$OUT" | grep -q "TIMEOUT-time (skipped: known timeout"; then echo "FAIL: unchanged Unknown not skipped"; fail=1
+if ! echo "$OUT" | grep -q "TIMEOUT-budget (skipped: known timeout"; then echo "FAIL: unchanged Unknown not skipped"; fail=1
 elif ! echo "$OUT" | grep -qE "lec\[cache\]: .* [1-9][0-9]* skipped-timeout"; then echo "FAIL: no non-zero skipped-timeout count in summary"; fail=1
 elif [ "$RC" -ne "$RC1" ]; then echo "FAIL: skip changed the exit code ($RC1 -> $RC)"; fail=1
 else echo "ok: unchanged Unknown skips the re-attempt (same outcome)"; fi

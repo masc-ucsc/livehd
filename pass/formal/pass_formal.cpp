@@ -3,8 +3,10 @@
 #include "pass_formal.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <string>
@@ -43,32 +45,32 @@ int  to_int(std::string_view v, int dflt) {
   }
 }
 
-// The pass's TOTAL wall-clock budget (pass.formal.timeout). `lhd compile` runs
-// this pass on every definition of the design, and a property whose cone the
-// prover cannot discharge burns its whole deterministic rlimit before answering
-// Unknown -- on a large design that is minutes of compile spent to learn nothing
-// (measured on minion: 52.5 s of a 55 s compile). The budget bounds that: each
-// query is handed only what is LEFT of it, and once it is gone the remaining
+// The pass's TOTAL work budget (pass.formal.question_budget), a COUNT of solver
+// questions. `lhd compile` runs this pass on every definition of the design, and
+// a property whose cone the prover cannot discharge burns its whole deterministic
+// rlimit before answering Unknown -- on a large design that is minutes of compile
+// spent to learn nothing (measured on minion: 52.5 s of a 55 s compile). The
+// budget bounds that: every question (one obligation, one probe, or one batch
+// engine call charged with the obligations it carries) draws it down, each one is
+// itself bounded by the budget_k rlimit, and once it is gone the remaining
 // obligations are not solved at all.
 //
-// Degrading is sound in one direction only, which is the direction taken: an
-// unsolved obligation stays a RUNTIME CHECK (never elided, never a build error).
-// The cost is reproducibility -- a slower machine proves fewer properties, so
-// which checks get elided is no longer machine-independent. `timeout=0` restores
-// the fully deterministic rlimit-only behavior.
+// Degrading is sound in one direction only: an unsolved obligation stays a
+// RUNTIME CHECK (never elided, never a build error). The count makes WHICH
+// properties get proven the same on every machine and under any load (proven
+// one-hot facts reach pass.abc as don't-cares, so a wall-clock budget made the
+// mapped netlist load-dependent: the old pass.formal.work_budget, retired 2026-12-02).
+// Elapsed time is reported, never decides.
 struct Budget {
   std::chrono::steady_clock::time_point start    = std::chrono::steady_clock::now();
-  long long                             total_ms = 0;  // 0 = unbounded
+  uint64_t                              total    = 0;  // questions allowed; 0 = unbounded
+  uint64_t                              asked    = 0;  // questions charged so far
   int                                   skipped  = 0;  // obligations left unsolved once it ran out
 
-  bool      bounded() const { return total_ms > 0; }
-  long long left_ms() const {
-    const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-    return total_ms - spent;
-  }
-  bool spent() const { return bounded() && left_ms() <= 0; }
-  // What one query may take: everything still unspent, capped to `int`.
-  int  query_ms() const { return static_cast<int>(std::clamp<long long>(left_ms(), 1, std::numeric_limits<int>::max())); }
+  bool   bounded() const { return total > 0; }
+  bool   spent() const { return bounded() && asked >= total; }
+  void   charge(uint64_t questions) { asked += questions; }
+  double elapsed_s() const { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
 };
 // The decoded fproperty instance-name attr ("<kind>\x1f<loc>\x1f<msg>"): the
 // kind ("assert" | "assert_always" | "assume") plus the optional source
@@ -107,7 +109,7 @@ Fprop fprop_parts(const hhds::Node_class& node) {
 // has nothing to do -- yet its design-wide occurrence census walks every root's
 // virtually-flat hierarchy in forward (topological) order to find out. On minion
 // that walk alone was ~9 s of a ~12 s pass.formal; the pass's wall-clock budget
-// (compile.formal.timeout, 10 s) then ran out part-way through the per-module
+// (compile.formal.work_budget, 10 s) then ran out part-way through the per-module
 // obligations, and WHICH Hotmux checks were left as `runtime_check` moved from
 // run to run with machine load (minion_compile_incremental's cold compiles were
 // not reproducible).
@@ -274,16 +276,15 @@ void Pass_formal::setup() {
                        "When no reset is detected the BMC starts from free state, so a refute is NOT treated as reachable",
                        "");
   m.add_label_optional("cone_max", "skip (defer to runtime) cones larger than this many nodes (0 = default 50000)", "0");
-  m.add_label_optional(
-      "timeout",
-      "TOTAL wall-clock seconds this pass may spend in the solver, across every definition and every "
-      "obligation; fractional accepted (0 = unbounded). Its OWN budget, unrelated to formal.timeout (which belongs to `lhd "
-      "formal verify` / `lhd lec`): this one bounds how much of a COMPILE property checking may cost. "
-      "Each query is armed with what is left of it; once it is gone the remaining obligations are not "
-      "solved and stay runtime checks (sound -- nothing is elided on an unsolved property). Note a "
-      "non-zero budget makes WHICH properties get proven machine-dependent; 0 keeps the run fully "
-      "deterministic (the budget_k rlimit alone)",
-      "10");
+  m.add_label_optional("question_budget",
+                       "TOTAL number of solver questions this pass may ask, across every definition and every obligation "
+                       "(an obligation, a probe, or a batch engine call charged per obligation it carries; each question is "
+                       "itself bounded by the budget_k rlimit); 0 = unbounded. Its OWN budget, unrelated to formal.work_budget (which "
+                       "belongs to `lhd formal verify` / `lhd lec`): this one bounds how much of a COMPILE property checking may "
+                       "cost. Once it is spent the remaining obligations are not solved and stay runtime checks (sound -- nothing "
+                       "is elided on an unsolved property). A count, so the result is the same on every machine and under any load. "
+                       "Default 5600 = the retired 10 s wall budget at the measured ~560 questions/s (ternip, 2026-12-02)",
+                       "5600");
   m.add_label_optional("warn_deferred", "true|false warn whenever any obligation is deferred to runtime", "true");
   m.add_label_optional("warn_onehot", "true|false warn on a deferred Hotmux one-hot check", "true");
   m.add_label_optional("warn_assert", "true|false warn on a deferred assert", "true");
@@ -374,29 +375,23 @@ void Pass_formal::work(Eprp_var& var) {
   opts.budget_k                  = budget_k > 0 ? budget_k : 256;
   opts.cone_max                  = cone_max > 0 ? cone_max : 50000;
 
-  // The pass's TOTAL solver budget (see `struct Budget`). It starts ticking here,
-  // so the graph walks that find the obligations are inside it too -- they are
-  // part of what a compile pays for property checking.
+  // The pass's TOTAL solver budget (see `struct Budget`): a count of questions.
+  // No per-query wall cap (Prove_options::timeout_ms stays 0): the budget_k
+  // rlimit bounds each question deterministically.
   Budget budget;
   {
-    // Seconds, FRACTIONAL: `10` is the default and `0.25` is a legal quarter of a
-    // second. A sub-millisecond positive value still buys 1 ms, so only a literal
-    // `0` means unbounded.
-    const std::string text = std::string{var.get("timeout", "10")};
+    const std::string text = std::string{var.get("question_budget", "5600")};
     char*             end  = nullptr;
-    const double      secs = std::strtod(text.c_str(), &end);
-    const bool        ok   = !text.empty() && end != nullptr && *end == '\0' && std::isfinite(secs) && secs >= 0.0;
+    errno                  = 0;
+    const auto n           = std::strtoull(text.c_str(), &end, 10);
+    const bool ok          = !text.empty() && text[0] != '-' && end != nullptr && *end == '\0' && errno == 0;
     if (!ok) {
-      livehd::diag::err("pass.formal", "bad-timeout", "io")
-          .msg("pass.formal timeout must be a non-negative number of seconds, got '{}'", text)
+      livehd::diag::err("pass.formal", "bad-question-budget", "io")
+          .msg("pass.formal question_budget must be a non-negative count of solver questions, got '{}'", text)
           .emit();
       return;
     }
-    const auto ms   = static_cast<long long>(secs * 1000.0);
-    budget.total_ms = (secs > 0.0) ? std::max<long long>(1, ms) : 0;
-  }
-  if (budget.bounded()) {
-    opts.timeout_ms = budget.query_ms();
+    budget.total = n;
   }
 
   // mode=normal BMC-from-reset unroll depth (2f-formal): a TINY bound — the
@@ -594,15 +589,12 @@ void Pass_formal::work(Eprp_var& var) {
         budget.skipped += assumes;
         continue;
       }
+      budget.charge(static_cast<uint64_t>(assumes));  // one batch engine call carrying `assumes` obligations
       livehd::lec::Lec_options ho;
       ho.engine  = "bmc";
       ho.solver  = "cvc5";
       ho.bound   = bmc_bound;
-      // Seconds, and a per-checkSat cap in this engine (the soft-total accounting
-      // is off whenever rlimit is set). One second is the floor, mirroring lec's
-      // own min_timeout: a straggler still earns a real attempt, so a call with
-      // many obligations may overrun the pass budget by up to one second each.
-      ho.timeout = budget.bounded() ? std::max(1, static_cast<int>(budget.left_ms() / 1000)) : 0;
+      ho.work_budget = 0;  // no wall cap: the rlimit below bounds each checkSat, the question budget bounds the pass
       ho.compile_resource_limit
           = static_cast<int>(std::min<long long>(static_cast<long long>(std::max(1, opts.budget_k)) * 4096, 1'000'000'000));
       ho.partitions     = 1;
@@ -751,9 +743,7 @@ void Pass_formal::work(Eprp_var& var) {
         budget.skipped += obligation ? 1 : 0;
         return {};
       }
-      if (budget.bounded()) {
-        prover.set_timeout_ms(budget.query_ms());
-      }
+      budget.charge(1);
       return query();
     };
     // A deferred obligation is normally worth one warning each ("could not be
@@ -961,10 +951,11 @@ void Pass_formal::work(Eprp_var& var) {
     // Unknown, so no proof can happen for it to poison. The `proven` stamp on the
     // unchecked assumes does survive into the persisted graph, and `lhd lec` /
     // `lhd formal verify` re-probe the set and reject it themselves.
-    if (budget.bounded() && !budget.spent()) {
-      prover.set_timeout_ms(budget.query_ms());  // the consistency probe is a solve too
+    const bool probe_consistency = unchecked_hypotheses && !budget.spent();
+    if (probe_consistency) {
+      budget.charge(1);  // the consistency probe is a solve too
     }
-    if (unchecked_hypotheses && !budget.spent() && !prover.assumes_consistent()) {
+    if (probe_consistency && !prover.assumes_consistent()) {
       livehd::diag::warn("pass.formal", "assume-contradiction", "comptime")
           .msg("the active assumptions of '{}' are jointly unsatisfiable: every assertion would prove vacuously", g->get_name())
           .hint("fix the contradicting assume(s); until then the assumptions are ignored and assertions stay runtime checks")
@@ -1121,17 +1112,14 @@ void Pass_formal::work(Eprp_var& var) {
       //   else (bounded-only / Unknown / prologue-only / blackbox-gated / non-top)
       //       -> recover a free-state proof under the proven assumes with the
       //       single-frame Prover (never lose a pre-rebase elision), else keep + defer.
+      budget.charge(props.size());  // one batch engine call carrying every obligation of g
       livehd::lec::Lec_options po;
       po.engine       = "bmc";  // single strategy, in-process (never fork in compile)
       po.solver       = "cvc5";
       po.bound        = bmc_bound;  // tiny BMC depth + the 1-induction step
       po.reset_cycles = 1;
       po.phase        = "after_reset";
-      // Seconds, and a per-checkSat cap here (the soft-total accounting is off
-      // whenever rlimit is set). 0 keeps the fully deterministic, wall-free
-      // behavior; a non-zero pass budget hands over what is left of it, with the
-      // same one-second floor as the preflight above.
-      po.timeout      = budget.bounded() ? std::max(1, static_cast<int>(budget.left_ms() / 1000)) : 0;
+      po.work_budget      = 0;  // no wall cap: the rlimit bounds each checkSat, the question budget bounds the pass
       po.compile_resource_limit
           = static_cast<int>(std::min<long long>(static_cast<long long>(std::max(1, opts.budget_k)) * 4096, 1'000'000'000));
       po.witness = true;
@@ -1256,13 +1244,26 @@ void Pass_formal::work(Eprp_var& var) {
   // would all say the same thing), so this is the only place that reports it.
   // A warning, not an error -- nothing unsound happened, the design just kept
   // runtime checks a longer budget might have discharged.
+  // Stats only (the decision is the count): LHD_FORMAL_QUESTIONS=1 prints what the pass asked and how long it took
+  // (how compile.formal.question_budget was calibrated; a debugging aid, never read by the pass).
+  if (budget.asked > 0 && std::getenv("LHD_FORMAL_QUESTIONS") != nullptr) {
+    std::fprintf(stderr,
+                 "[pass.formal] %llu solver questions asked in %.2fs (question_budget %llu)\n",
+                 static_cast<unsigned long long>(budget.asked),
+                 budget.elapsed_s(),
+                 static_cast<unsigned long long>(budget.total));
+  }
   if (budget.skipped > 0) {
     livehd::diag::warn("pass.formal", "budget-exhausted", "comptime")
-        .msg("the {}s property-checking budget ran out: {} obligation(s) were not solved and stay runtime checks",
-             static_cast<double>(budget.total_ms) / 1000.0,
-             budget.skipped)
+        .msg(
+            "the property-checking budget of {} solver questions was spent ({} asked, {:.1f}s elapsed): {} "
+            "obligation(s) were not solved and stay runtime checks",
+            budget.total,
+            budget.asked,
+            budget.elapsed_s(),
+            budget.skipped)
         .hint(
-            "raise it with --set compile.formal.timeout=<seconds> (0 = unbounded), or skip the pass with --set "
+            "raise it with --set compile.formal.question_budget=<count> (0 = unbounded), or skip the pass with --set "
             "compile.formal.mode=none")
         .emit();
   }

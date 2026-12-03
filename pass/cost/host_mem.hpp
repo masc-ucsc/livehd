@@ -111,13 +111,19 @@ namespace livehd::cost {
 // The kernel sets it once, after option parsing, then re-installs the backstop.
 void set_ram_max_mb(uint64_t mb);
 
-// The ceiling this process may use NOW: host_budget_bytes() (lhd.ram_max_mb
-// when set, clamped to physical RAM, else default_ram_max_bytes()) minus what
-// the other live lhd processes of this user hold, as last published by the
-// watchdog (see HOST-WIDE BUDGET below); the static budget when no watchdog
-// runs. 0 means "unenforceable -- do not gate". It is checked against MEASURED
-// footprint, never a projection.
+// The ceiling this process may use: host_budget_bytes() (lhd.ram_max_mb when
+// set, clamped to physical RAM, else default_ram_max_bytes()), a FIXED
+// per-process (process tree) ceiling, so admission never depends on what else
+// runs (owner rule 2026-12-02). Only with lhd.ram_host_share=true
+// (set_host_share) is it the old shrinking host-wide allowance: the budget
+// minus what the other live lhd processes of this user hold, as last published
+// by the watchdog (see HOST-WIDE BUDGET below). 0 means "unenforceable -- do
+// not gate". It is checked against MEASURED footprint, never a projection.
 [[nodiscard]] uint64_t configured_budget_bytes();
+// lhd.ram_host_share (default false): re-enable the host-wide shrinking
+// allowance and its soft RLIMIT_AS re-arm (load-dependent; see HOST-WIDE BUDGET).
+void                   set_host_share(bool on);
+[[nodiscard]] bool     host_share();
 
 // Resolve the ceiling (configured_budget_bytes) and arm the RLIMIT_AS
 // backstop. Returns the installed limit (0 = not armed). Safe to call before
@@ -149,7 +155,12 @@ void set_ram_max_mb(uint64_t mb);
 // Proven). Host survival is worth a lost verdict; the reverse is not.
 [[nodiscard]] uint64_t arm_child_share(int nsiblings);
 
-// The default lhd.ram_max_mb: 80% of physical (or cgroup) RAM, 0 when unknown.
+// The fixed default per-process ceiling (owner rule 2026-12-02): 96 GiB, 2.5x
+// the largest recorded peak (38.2 GiB parent_peak_rss_bytes over the 2,089
+// result.json of /lscratch/renau/domplace_runs/pnr/runs, 2026-11/12).
+inline constexpr uint64_t kDefaultProcessCeilingBytes = uint64_t{96} << 30;
+// The default lhd.ram_max_mb: min(80% of physical (or cgroup) RAM,
+// kDefaultProcessCeilingBytes), 0 when RAM is unknown.
 [[nodiscard]] uint64_t default_ram_max_bytes();
 
 // `budget_mb` MiB when positive (an explicit limit for a tool or a test), else
@@ -157,7 +168,9 @@ void set_ram_max_mb(uint64_t mb);
 [[nodiscard]] uint64_t budget_bytes(int budget_mb);
 
 // ---------------------------------------------------------------------------
-// HOST-WIDE BUDGET. RLIMIT_AS and the sampled gates above are PER PROCESS, so
+// HOST-WIDE BUDGET (only with lhd.ram_host_share=true since 2026-12-02; by
+// default the ceiling is fixed per process and this section's sampler only
+// feeds diagnostics). RLIMIT_AS and the sampled gates above are PER PROCESS, so
 // N concurrent lhd processes (bazel running several bench tests, a `make -j18`
 // of lhd runs) each got the whole 80%-of-RAM budget and together hung a 64 GiB
 // host (2026-11-30). The configured budget (lhd.ram_max_mb, auto = 80% of RAM)

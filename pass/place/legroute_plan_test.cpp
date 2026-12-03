@@ -357,7 +357,8 @@ TEST(LegroutePlan, RejectsInvalidOptionsAndUnsupportedFrames) {
 }
 
 TEST(LegroutePlan, LocalSoftKeepsGcellTermsOutOfTheResidual) {
-  // a dense clump over the cell density limit: counted by default, reported but out of the residual with local_soft
+  // a dense clump over the cell density limit: counted with local_soft=false, reported but out of the residual with
+  // local_soft (the default since 2026-12-02 is keep_hard_pins: soft, with the hard pins still counted)
   Fixture f(200, 16);
   f.cell("dff", 0, 3500);
   for (int i = 0; i < 8; ++i) {
@@ -369,9 +370,12 @@ TEST(LegroutePlan, LocalSoftKeepsGcellTermsOutOfTheResidual) {
   }
   Legroute_options opt;
   opt.clock_charge       = false;
-  opt.cell_density_limit = 0.05;
-  const auto hard        = legroute_plan(f.tech, f.fp, f.timing, opt);
-  opt.local_soft         = true;
+  EXPECT_TRUE(opt.local_soft && opt.local_soft_keep_hard);
+  opt.cell_density_limit   = 0.05;
+  opt.local_soft           = false;
+  opt.local_soft_keep_hard = false;
+  const auto hard          = legroute_plan(f.tech, f.fp, f.timing, opt);
+  opt.local_soft           = true;
   const auto soft        = legroute_plan(f.tech, f.fp, f.timing, opt);
   ASSERT_GT(hard.density_gcells, 0u);
   EXPECT_EQ(soft.density_gcells, hard.density_gcells);
@@ -408,5 +412,20 @@ TEST(LegroutePlan, RealShareAndProfileShareFollowTheOrfsLayerAdjustment) {
   EXPECT_DOUBLE_EQ(resolved_legroute_options(real_capacity_options(o), &sky).capacity_share, .8);
   o.real_share = 1.5;
   EXPECT_THROW(validate_legroute_options(o), std::invalid_argument);
+}
+
+TEST(LegroutePlan, PartialPowerTracksFromTheProfileOnSky130Only) {
+  // place.legroute.pg_partial_tracks=auto (3p-pnrflow p8): the technology profile decides; asap7 keeps the whole-track
+  // count (byte-identical), an explicit true always wins
+  const auto&      asap7 = physical::tech_profile("asap7");
+  const auto&      sky   = physical::tech_profile("sky130hd");
+  Legroute_options o;
+  EXPECT_FALSE(resolved_legroute_options(o, &sky).pg_partial_tracks);  // not asked: unchanged
+  o.pg_partial_from_profile = true;
+  EXPECT_TRUE(resolved_legroute_options(o, &sky).pg_partial_tracks);
+  EXPECT_FALSE(resolved_legroute_options(o, &asap7).pg_partial_tracks);
+  EXPECT_FALSE(resolved_legroute_options(o, nullptr).pg_partial_tracks);
+  o.pg_partial_tracks = true;
+  EXPECT_TRUE(resolved_legroute_options(o, &asap7).pg_partial_tracks);
 }
 }  // namespace livehd::placement

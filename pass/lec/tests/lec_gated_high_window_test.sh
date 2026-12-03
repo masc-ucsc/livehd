@@ -73,7 +73,7 @@ check() {
   LHD_LEC_PHASE_PLAN=1 "$LHD" lec --impl "verilog:$WORK/$name.v" \
     --ref "verilog:$WORK/$reference.v" --top qualified --workdir "$WORK/work_$name" \
     --set formal.engine=bmc --set formal.effort=proof --set formal.semdiff=off \
-    --set formal.bound=3 --set formal.timeout=15 >"$WORK/$name.log" 2>&1 || rc=$?
+    --set formal.bound=3 --set formal.work_budget=15 >"$WORK/$name.log" 2>&1 || rc=$?
   if ! python3 - "$WORK/$name.log" "$rc" "$expected" <<'PY'
 import json
 from pathlib import Path

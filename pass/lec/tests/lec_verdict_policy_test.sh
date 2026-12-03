@@ -6,7 +6,7 @@
 #   REFUTED -> exit 10 / error class `equiv_fail`                         [hard fail]
 #              (a real counterexample: the designs DIFFER)
 #   TIMEOUT -> exit 0 (owner ruling 2026-10-14)                           [NOT a failure]
-#              (formal.timeout was reached: no verdict, none claimed; reported as
+#              (formal.work_budget was reached: no verdict, none claimed; reported as
 #              TIMEOUT with lec.verdict="timeout" -- never as UNKNOWN, never as a proof)
 #   UNKNOWN -> exit 7 / error class `unsupported`: no verdict for a reason other
 #              than the timeout (an encoder limit); more time cannot help.
@@ -18,7 +18,7 @@
 # Case 1/2/3's UNKNOWN is a MASKED 16-bit multiply-associativity miter
 # (((a*b)*c) & 16'hF0F0 vs (a*(b*c)) & 16'hF0F0): equivalent, but equivalence-checking two
 # structurally different multiplier trees blows up exponentially. Verified genuinely hard,
-# not budget-shaped: it is still UNKNOWN at --set formal.timeout=300, while the same miter
+# not budget-shaped: it is still UNKNOWN at --set formal.work_budget=300, while the same miter
 # at 3/5/8 bits is PROVEN in ms-to-seconds.
 # Do NOT "fix" a future failure here by raising the timeout — if this ever starts proving,
 # the fixture is too easy and needs a wider/harder miter to keep pinning the UNKNOWN path.
@@ -28,7 +28,7 @@
 # the fixture was HARDENED rather than the knob switched off: the `& 16'hF0F0` puts the
 # product under an `iand` lazy refinement, where int-blasting lands in undecidable
 # nonlinear integer arithmetic. Measured UNKNOWN on BOTH legs (int_blast=off and
-# int_blast=iand) at formal.timeout=30.
+# int_blast=iand) at formal.work_budget=30.
 # The int-blast retry's whole budget is the fixed 1s per-unit floor.
 
 set -u
@@ -106,25 +106,26 @@ EOF
 run() {  # $1=label $2..=lhd args ; sets RC/OUT
   # The default timeout is only supplied when the CALLER did not pass one.
   # It used to be appended unconditionally, so a caller's explicit
-  # `--set formal.timeout=20` was silently overridden by this 2 (last-wins) —
+  # `--set formal.work_budget=20` was silently overridden by this 2 (last-wins) —
   # the override never took effect. lhd now rejects the duplicate outright.
-  local to=(--set formal.timeout=2)
+  local to=(--set formal.work_budget=2)
   case " ${*:2} " in
-    *" --set formal.timeout="*) to=() ;;
+    *" --set formal.work_budget="*) to=() ;;
   esac
   OUT=$("$LHD" lec --set formal.effort=proof "${@:2}" --top foo --set formal.lec.hier=false ${to[@]+"${to[@]}"} \
         --workdir "$WORK/w_$1" 2>&1); RC=$?
 }
 
-# 1) TIMEOUT (the hard miter below outlives formal.timeout): reported as TIMEOUT, exit 0 --
+# 1) TIMEOUT (the hard miter below outlives formal.work_budget): reported as TIMEOUT, exit 0 --
 #    not a failure. It must never be dressed up as a REFUTED or as a proof.
 run unk --ref "$WORK/hard_ref.v" --impl "$WORK/hard_impl.v"
 RC_UNK=$RC
 if [ "$RC" -ne 0 ]; then echo "FAIL: TIMEOUT rc=$RC (want 0: a timeout is not a failure)"; fail=1
-elif ! echo "$OUT" | grep -qE "^lec: .* TIMEOUT-(time|memory)"; then echo "FAIL: TIMEOUT: verdict not TIMEOUT-time/-memory"; fail=1
+elif ! echo "$OUT" | grep -qE "^lec: .* TIMEOUT-(budget|memory)"; then echo "FAIL: TIMEOUT: verdict not TIMEOUT-budget/-memory"; fail=1
 elif echo "$OUT" | grep -q "UNKNOWN"; then echo "FAIL: TIMEOUT: still reported as UNKNOWN"; fail=1
 elif echo "$OUT" | grep -q "REFUTED"; then echo "FAIL: TIMEOUT: reported as REFUTED"; fail=1
-elif echo "$OUT" | grep -q "PROVEN"; then echo "FAIL: TIMEOUT: reported as PROVEN"; fail=1
+# The verdict word, not the diagnostic detail ("cones: 0/1 PROVEN" counts sub-proofs).
+elif echo "$OUT" | grep -qE "^lec: '[^']*' PROVEN"; then echo "FAIL: TIMEOUT: reported as PROVEN"; fail=1
 elif ! echo "$OUT" | grep -q "neither proved nor refuted"; then
   echo "FAIL: TIMEOUT: does not say that nothing was decided"; fail=1
 else echo "ok: TIMEOUT -> exit $RC, reported as TIMEOUT (neither proved nor refuted)"; fi
@@ -161,7 +162,7 @@ else echo "ok: PROVEN -> exit 0"; fi
 #    on its own fail a design bmc can prove — the `auto` race only escalates an ind CEX
 #    to a failure when bmc could NOT settle the query.
 # The rescue is a BOUNDED claim, disclosed in the result.
-run unreach --ref "$WORK/unreach_ref.v" --impl "$WORK/unreach_impl.v" --set formal.timeout=20
+run unreach --ref "$WORK/unreach_ref.v" --impl "$WORK/unreach_impl.v" --set formal.work_budget=20
 if [ "$RC" -ne 0 ]; then
   echo "FAIL: unreachable-state ind-refute rc=$RC (want 0: bmc clears a spurious ind CEX)"; fail=1
 elif echo "$OUT" | grep -q "REFUTED"; then
@@ -181,7 +182,7 @@ elif ! echo "$OUT" | grep -q "one-sided internal state is unobservable"; then
 else echo "ok: dead one-sided internal state -> unbounded PROVEN"; fi
 
 # 9) The worker backstop multiplier and the per-unit floor are fixed internals:
-# formal.timeout is the one budget knob, and the retired keys say so.
+# formal.work_budget is the one budget knob, and the retired keys say so.
 for retired in formal.hard_timeout_mult=3 formal.min_timeout=1; do
   run "retired_${retired%%=*}" --ref "$WORK/eq_impl.v" --impl "$WORK/eq_impl.v" --set "$retired"
   if [ "$RC" -eq 0 ] || ! echo "$OUT" | grep -q "no longer a public option"; then

@@ -77,11 +77,11 @@ EOF
 # This checks proof/refutation polarity; witness replay has separate tests.
 # Avoid compiling a witness simulator for every deliberately broken twin.
 # verdict <ref.v> <impl kind:path> -> the result JSON's lec verdict (proven-full,
-# refuted-cex, timeout-time, refuted-unchecked, ...); progress records carry their
+# refuted-cex, timeout-budget, refuted-unchecked, ...); progress records carry their
 # own bare "verdict" words, so read the final `"tool":"lhd"` result record only.
 verdict() {
   $LHD lec --set formal.effort=proof --ref "verilog:$WORK/$1" --ref-top m --impl "$2" --impl-top m \
-       --set formal.timeout=30 --set formal.simfail_run=false --workdir "$WORK/q_$$_$RANDOM" 2>&1 \
+       --set formal.work_budget=30 --set formal.simfail_run=false --workdir "$WORK/q_$$_$RANDOM" 2>&1 \
     | grep -E '^\{"schema_version":[0-9]+,"tool":"lhd"' | tail -1 \
     | grep -oE '"verdict":"[a-z]+-[a-z]+"' | head -1 | sed -E 's/"verdict":"([a-z-]+)"/\1/'
 }

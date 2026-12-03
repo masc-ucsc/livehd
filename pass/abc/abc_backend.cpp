@@ -891,12 +891,10 @@ std::optional<synth::Cell_netlist> Abc_backend::map(const synth::Region_ctx& ctx
     flow_result = execute_flow(frame, plan, flow_admission);
   }
   if (flow_result.status == Flow_status::refused) {
-    if (flow_result.refusal == Flow_refusal::time) {
-      ctx.refuse_time(flow_result.command);
-    } else if (flow_result.refusal == Flow_refusal::memory) {
+    if (flow_result.refusal == Flow_refusal::memory) {
       ctx.refuse_memory(flow_result.command);
     }
-    return std::nullopt;  // the caller reports the recorded time/memory refusal, without publication.
+    return std::nullopt;  // the caller reports the recorded memory refusal, without publication.
   }
   if (flow_result.status == Flow_status::failed) {
     livehd::diag::err("pass.abc", "abc-flow", "internal")

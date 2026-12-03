@@ -159,6 +159,7 @@ cc_library(
         ":fast_timing",
         "//core",
         "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/container:flat_hash_set",
         "@hhds//hhds:graph",
     ],
 )

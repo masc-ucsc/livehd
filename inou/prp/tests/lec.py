@@ -11,25 +11,25 @@ import sys
 
 # `-c dbg` and default fastbuild compile lhd (and yosys/abc) at -O0:
 # everything LiveHD-side runs ~9x
-# slower while the prebuilt cvc5 does not, so formal.timeout (solve time) holds
+# slower while the prebuilt cvc5 does not, so formal.work_budget (solve time) holds
 # but the outer watchdog -- which also covers parse/upass/satopt -- must scale.
 DBG_WATCHDOG_SCALE = 10
-# ...but under formal.effort=proof the engine's formal.timeout is ONE wall
+# ...but under formal.effort=proof the engine's formal.work_budget is ONE wall
 # deadline for the whole run: the hierarchy walk and the LiveHD-side encoding
 # (graph traversal, unrolling; ~7-9x slower at -O0) spend it too, not only the
 # solve. matched_filter_4's flat bmc arm encodes for ~9 s in dbg against ~1 s
 # of cvc5, and a loaded dbg run then hit its 20 s budget. A budget the HARNESS
-# picked is scaled for an unoptimized tree as well; a formal.timeout the test pins
+# picked is scaled for an unoptimized tree as well; a formal.work_budget the test pins
 # itself is its own claim and stays exact.
 DBG_BUDGET_SCALE = 3
 
 # Top-level verdict words of `lhd lec` / `lhd formal verify` (pass/lec/property_types.hpp
 # Outcome). Every verdict carries a modifier; there is no `UNKNOWN`.
 #   PROVEN-full, PROVEN-bounded(n), TESTED-sampled(N)   exit 0
-#   TIMEOUT-time, TIMEOUT-memory                         exit 0 (+ warning): not a failure, never a proof
+#   TIMEOUT-budget, TIMEOUT-memory                         exit 0 (+ warning): not a failure, never a proof
 #   REFUTED-cex                                          exit 10: a real counterexample
 #   REFUTED-interface|unsupported|unchecked|vacuous|unexplained   exit 7: no answer, and a failure
-VERDICT = (r'(?:PROVEN-full|PROVEN-bounded\(\d+\)|TESTED-sampled\(\d+\)|TIMEOUT-(?:time|memory)'
+VERDICT = (r'(?:PROVEN-full|PROVEN-bounded\(\d+\)|TESTED-sampled\(\d+\)|TIMEOUT-(?:budget|memory)'
            r'|REFUTED-(?:cex|interface|unsupported|unchecked|vacuous|unexplained))')
 
 
@@ -44,22 +44,22 @@ def run_lec(cmd, cwd=None, timeout=5, scale=None):
     """Return CompletedProcess with bytes output; kill the whole owned group on overrun."""
     pinned = False
     for i, arg in enumerate(cmd):
-        if arg == '--set' and i + 1 < len(cmd) and cmd[i + 1].startswith('formal.timeout='):
+        if arg == '--set' and i + 1 < len(cmd) and cmd[i + 1].startswith('formal.work_budget='):
             timeout = float(cmd[i + 1].split('=', 1)[1])
             pinned = True
     if not 0 < timeout < float('inf'):
-        raise ValueError('integration LEC requires a finite, positive formal.timeout')
+        raise ValueError('integration LEC requires a finite, positive formal.work_budget')
     dbg = watchdog_scale() if scale is None else scale
     if not pinned and dbg > 1:
         timeout *= DBG_BUDGET_SCALE
-    # pass.lec parses formal.timeout with str_tools::to_i (std::from_chars stops
-    # at the '.'), and formal.timeout=0 means UNBOUNDED. Emitting '0.5' would
+    # pass.lec parses formal.work_budget with str_tools::to_i (std::from_chars stops
+    # at the '.'), and formal.work_budget=0 means UNBOUNDED. Emitting '0.5' would
     # therefore remove the budget entirely -- the opposite of the check above.
     # Send whole seconds to the engine; keep the float for the outer watchdog.
-    cmd = list(cmd) + ['--set', 'formal.timeout={}'.format(max(1, math.ceil(timeout)))]
+    cmd = list(cmd) + ['--set', 'formal.work_budget={}'.format(max(1, math.ceil(timeout)))]
     # Equivalence gates need a PROOF, not a sampled TESTED verdict: the default
     # effort (test) samples input vectors first and reports `tested`, which these
-    # gates reject. `proof` runs only the proof engines, with formal.timeout as
+    # gates reject. `proof` runs only the proof engines, with formal.work_budget as
     # the limit -- the same "try as hard as you can up to the timeout" setting
     # lhdtrack uses against yosys. A test that names its own effort keeps it.
     if not any(arg.startswith('formal.effort=') for arg in cmd):
@@ -116,7 +116,7 @@ def verdict(result, sanity=False):
 
     proven     PROVEN-full or PROVEN-bounded(n): a bounded proof is still a proof
     tested     TESTED-sampled(N) (only when a caller picks a sampled effort): not a failure
-    timeout    TIMEOUT-time / TIMEOUT-memory (or the outer watchdog): not a failure, never a proof
+    timeout    TIMEOUT-budget / TIMEOUT-memory (or the outer watchdog): not a failure, never a proof
     refuted    REFUTED-cex: a real counterexample -- a test failure
     refuted-<why>  REFUTED-interface/-unsupported/-unchecked/-vacuous/-unexplained: no answer, a failure
     failed     no verdict at all (crash, setup error)

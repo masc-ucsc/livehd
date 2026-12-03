@@ -108,7 +108,7 @@ cc_library(
     hdrs = ["preroute_timing.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = ["//core"],
+    deps = [":work_budget", "//core"],
 )
 
 cc_test(
@@ -297,7 +297,7 @@ cc_library(
     hdrs = ["signal_router.hpp", "signal_route_profile.hpp", "signal_route_domain.hpp", "pin_escape_guard.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = [":steiner_topology", "//inou/lefdef:inou_lefdef"],
+    deps = [":steiner_topology", ":work_budget", "//inou/lefdef:inou_lefdef"],
 )
 
 cc_test(
@@ -372,7 +372,7 @@ cc_library(
     hdrs = ["handoff_rows.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = [":repeater_wire_filter", "//inou/lefdef:inou_lefdef"],
+    deps = [":repeater_wire_filter", ":work_budget", "//inou/lefdef:inou_lefdef"],
 )
 
 cc_test(
@@ -409,11 +409,13 @@ filegroup(
         "power_grid_rules.cpp",
         "power_grid_rules.hpp",
         "placement_session.cpp",
+        "placed_checkpoint.cpp",
         "planning_selection.cpp",
         "boundary_pins.cpp",
         "pinalign.cpp",
         "busorder.cpp",
         "placement_session.hpp",
+        "placed_checkpoint.hpp",
         "planning_selection.hpp",
         "boundary_pins.hpp",
         "busorder.hpp",
@@ -518,6 +520,7 @@ filegroup(
         "satlegalize.hpp",
         "sat_solver.cpp",
         "sat_solver.hpp",
+        "work_budget.hpp",
         "legroute.hpp",
         "gcell_hints.hpp",
         "legroute_clock.cpp",
@@ -835,6 +838,7 @@ cc_library(
         "area_fit.cpp",
         "cell_jump.cpp",
         "placement_session.cpp",
+        "placed_checkpoint.cpp",
         "planning_selection.cpp",
         "boundary_pins.cpp",
         "pinalign.cpp",
@@ -874,12 +878,15 @@ cc_library(
         "routing_tracks.cpp",
         "timing_place.cpp",
         "post_route_size.cpp",
+        "post_route_hold.cpp",
     ],
     hdrs = [
         "post_route_size.hpp",
+        "post_route_hold.hpp",
         "area_fit.hpp",
         "cell_jump.hpp",
         "placement_session.hpp",
+        "placed_checkpoint.hpp",
         "planning_selection.hpp",
         "boundary_pins.hpp",
         "busorder.hpp",
@@ -920,6 +927,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":row_occupancy",
+        ":work_budget",
         "//pass/usyn:usyn_logic",
         ":centroid_record",
         ":gui",
@@ -1188,13 +1196,27 @@ cc_test(
     ],
 )
 
+# Deterministic work allowances and the one placement watchdog (owner rule 2026-12-02: no result depends on time).
+cc_library(
+    name = "work_budget",
+    hdrs = ["work_budget.hpp"],
+    copts = COPTS,
+    visibility = ["//visibility:public"],
+)
+cc_test(
+    name = "work_budget_test",
+    size = "small",
+    srcs = ["work_budget_test.cpp"],
+    copts = COPTS,
+    deps = [":work_budget", "@googletest//:gtest_main"],
+)
 cc_library(
     name = "sat_solver",
     srcs = ["sat_solver.cpp"],
     hdrs = ["sat_solver.hpp"],
     copts = COPTS,
     visibility = ["//pass/place:__subpackages__", "//pass/route:__pkg__"],
-    deps = ["@cvc5//:sat_solver"],
+    deps = [":work_budget", "@cvc5//:sat_solver"],
 )
 cc_library(
     name = "terminal_legalize",
@@ -1246,6 +1268,7 @@ cc_library(
         ":fast_route_pattern",
         ":row_occupancy",
         ":steiner_topology",
+        ":work_budget",
         "//core",
         "//inou/lefdef:inou_lefdef",
         "//pass/route:route_tech",
@@ -1387,6 +1410,14 @@ cc_test(
     srcs = ["clock_hold_test.cpp"],
     copts = COPTS,
     deps = [":clock_hold", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "post_route_hold_test",
+    size = "small",
+    srcs = ["post_route_hold_test.cpp"],
+    copts = COPTS,
+    deps = [":place", "@googletest//:gtest_main"],
 )
 
 cc_test(

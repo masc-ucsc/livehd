@@ -5,11 +5,12 @@
 #include <cstdint>
 #include <iosfwd>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
-#include "gcell_hints.hpp"
 #include "core/timing_feedback.hpp"
+#include "gcell_hints.hpp"
 #include "inou/lefdef/physical.hpp"
 #include "inou/lefdef/tech_profile.hpp"
 
@@ -57,7 +58,8 @@ struct Legroute_options {
   // pins, cell density, internal and external pins) stay measured and reported and still steer the loop's spreading,
   // but leave the residual that decides whether the plan passes (Legroute_plan_report::residual). false: they count.
   // local_soft_keep_hard: the hard pins still count (Sky130: the gcells with many hard pins hold the unrouted nets).
-  bool     local_soft = false, local_soft_keep_hard = false;
+  // Default keep_hard_pins (2026-12-02, L4 package of 3p-pnrflow phase 4/6).
+  bool     local_soft = true, local_soft_keep_hard = true;
   // Tracks per routing layer and tile kept out of the capacity. 0 for planning; the place.area=auto oracle keeps
   // the value it was calibrated with (area_fit.cpp).
   unsigned reserved_tracks     = 0;
@@ -97,6 +99,9 @@ struct Legroute_options {
   // cover in proportion to the length they cover (todo/livehd/3p-pnrflow.html, p5g). false: a landing takes its whole
   // tracks across the gcell (Sky130: 1.6 um met3 landings under every met4 stripe left met3 72% of its tracks).
   bool     pg_partial_tracks        = false;
+  // pg_partial_tracks from the technology profile (Tech_profile::legroute_pg_partial_tracks; place.legroute.
+  // pg_partial_tracks=auto): applied by resolved_legroute_options. pg_partial_tracks=true always wins.
+  bool     pg_partial_from_profile  = false;
   // The edge share of the REAL capacity check (p5g; Legroute_plan_report::route_*): an edge over it cannot be routed.
   // Nothing here steers the route. 0: 1 - the profile's ORFS global-routing layer adjustment (the derate OpenROAD's own
   // global router admits before its detailed route: asap7 0.75, sky130hd 0.80), else capacity_share.
@@ -290,12 +295,16 @@ struct Legroute_failure {
   size_t                                        density_full_gcells = 0, pin_full_gcells = 0, hard_pin_full_gcells = 0;
   size_t                                        route_full_gcells = 0;
   double                                        density_peak = 0, pin_peak = 0, hard_pin_peak = 0, route_peak = 0;
-  std::vector<Legroute_plan_report::Gcell_over> worst;         // at most 8, worst first
+  std::vector<Legroute_plan_report::Gcell_over> worst;  // at most 8, worst first, the worst of each term included
+  // the route judged: "real" (the verdict plan at real capacity, real_capacity_options) or "comfort" (the gate's own
+  // steering plan, place.legroute.verdict=comfort)
+  std::string                                   model = "comfort";
   std::string                                   json() const;  // one JSON object, no trailing newline
-  std::string                                   line() const;  // the one log line ("global route failed: ..." or "passes")
-  std::string worst_text(size_t n = 3) const;                  // "route_h 1.42 at gcell (3,7) (12.1, 40.3 um); ..."
+  std::string terms_over() const;  // the gcell terms over 100%: "route 12 gcells (peak 1.42), density 3 (1.07)"; "" none
+  std::string line() const;        // the one log line ("global route failed: ..." or "passes")
+  std::string worst_text(size_t n = 3) const;  // "route_h 1.42 at gcell (3,7) (12.1, 40.3 um); ..."
 };
-Legroute_failure legroute_failure(const Legroute_plan_report&, bool growth_pending);
+Legroute_failure legroute_failure(const Legroute_plan_report&, bool growth_pending, std::string_view model = "comfort");
 
 // Macro tile snap: the origin of a macro (with its halo) rounded to the tile grid of the design's widest flop
 // (2 x flop width, 2 rows), relative to the core origin. Used by macro planning and macro legalization.

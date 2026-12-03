@@ -1,12 +1,15 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <set>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+
 #include "clock_bounds.hpp"
 #include "inou/lefdef/physical.hpp"
 #include "pass/place/pcrs/clock_tree.hpp"
 #include "row_occupancy.hpp"
 #include "satlegalize.hpp"
-
-#include <set>
 
 namespace livehd::placement {
 struct Hold_delay {
@@ -37,9 +40,17 @@ struct Hold_candidate {
 std::vector<Hold_candidate> rank_hold_delays(const physical::Floorplan&, const physical::Technology&, const Hold_repair_options&,
                                              const Endpoint_hold&, double remaining_area, const Endpoint_hold* setup = nullptr,
                                              const std::set<std::pair<size_t, std::string>>& rejected = {});
+// The floorplan lookups plan_hold_delay makes (a component by name; the names a new net must avoid: every net, special
+// net and terminal), built once for a floorplan that many chains go into instead of once per delay cell; insert_hold_chain
+// keeps it current. Views of the floorplan's own names (interned, or terminals that the insertion never adds).
+struct Hold_fp_index {
+  explicit Hold_fp_index(const physical::Floorplan&);
+  std::unordered_map<std::string_view, size_t> component;  // index in fp.components
+  std::unordered_set<std::string_view>         taken;
+};
 std::optional<Hold_delay>   plan_hold_delay(const physical::Floorplan&, const physical::Technology&, const pcrs::Clock_driver&,
                                             const Endpoint_hold&, size_t net_index, const std::vector<Row_gaps>* rows = nullptr,
-                                            unsigned padding_sites = 0);
+                                            unsigned padding_sites = 0, const Hold_fp_index* index = nullptr);
 void                        insert_hold_delay(physical::Floorplan&, const Hold_delay&);
 
 // One target of the batched hold repair (synth.place.pcrs.hold_batch): a chain of delay cells (source side first, the
@@ -67,5 +78,5 @@ std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan&, const
 // Inserts a target's chain (plan_hold_delay per cell on `rows`). Returns the edits in insertion order; an empty result
 // leaves the floorplan unchanged, a chain cut short by a missing site keeps the cells already inserted.
 std::vector<Hold_delay>        insert_hold_chain(physical::Floorplan&, const physical::Technology&, const Hold_batch_target&,
-                                                 std::vector<Row_gaps>& rows, unsigned padding_sites);
+                                                 std::vector<Row_gaps>& rows, unsigned padding_sites, Hold_fp_index* index = nullptr);
 }  // namespace livehd::placement

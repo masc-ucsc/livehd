@@ -1306,7 +1306,7 @@ TEST(LecState, CpropMuxSharingPreservesTransition) {
       options.engine  = "ind";
       options.cones   = "false";
       options.phase   = "free_toreset";
-      options.timeout = 20;
+      options.work_budget = 20;
       auto result     = lec::prove_equal(ref.get(), impl.get(), options);
       EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail << " decoded=" << decoded << " signed=" << signed_data;
     }
@@ -1487,7 +1487,7 @@ TEST(LecNames, TransparentVirtualPhysicalAndInlineNamesAgree) {
   EXPECT_TRUE(semdiff::structural_identical(flat.get(), materialized.get(), so));
   lec::Lec_options lo;
   lo.engine          = "ind";
-  lo.timeout         = 2;
+  lo.work_budget     = 2;
   auto virtual_proof = lec::prove_equal(flat.get(), hier.get(), lo);
   EXPECT_EQ(virtual_proof.verdict, Verdict::Proven) << virtual_proof.detail;
   // Inline the outer call first: a subsequently inlined wrapper carries the
@@ -1523,7 +1523,7 @@ TEST(LecNames, TransparentChangedTransitionDoesNotMatch) {
   lec::Lec_options   lo;
   lo.engine  = "bmc";
   lo.bound   = 2;
-  lo.timeout = 2;
+  lo.work_budget = 2;
   auto proof = lec::prove_equal(ref.get(), bad.get(), lo);
   EXPECT_EQ(proof.verdict, Verdict::Refuted) << proof.detail;
   auto flat_bad = livehd::partition::flatten_hierarchy(bad.get(), &d.lib, "bad_flat");
@@ -1563,7 +1563,7 @@ struct Scoped_racer_stall {
     if (const char* value = std::getenv("LHD_LEC_RACER_STALL_ONLY")) {
       only = value;
     }
-    ::setenv("LHD_LEC_RACER_STALL_S", "60", 1);
+    ::setenv("LHD_LEC_RACER_STALL_S", "2", 1);
     ::setenv("LHD_LEC_RACER_STALL_ONLY", "0", 1);
   }
   ~Scoped_racer_stall() {
@@ -1581,37 +1581,37 @@ struct Scoped_racer_stall {
 };
 }  // namespace
 
-// A preprocessing/CaDiCaL stall ignores cvc5's tlimit. Killing that induction
-// attempt must leave the dispatcher alive to check reachable behaviour by BMC.
-TEST(LecBudget, StalledInductionLeavesBmcForBoundedProofAndReachableRefute) {
-  Scoped_racer_stall stall;
+// Owner rule 2026-12-02: a verdict never depends on how fast a racer runs. The
+// stall hook delays the induction racer (the stand-in for a loaded host); the
+// answer -- verdict, engine, boundedness, witness -- must be the one the same
+// query gives without the delay. (It used to SIGKILL the delayed racer at a
+// wall deadline and answer with whatever BMC had.)
+TEST(LecBudget, DelayedInductionRacerDoesNotChangeTheAnswer) {
   for (const bool wrong : {false, true}) {
-    Transparent_design d;
-    auto               ref  = d.state("q");
-    auto               impl = d.state("q", wrong);
-    lec::Lec_options   options;
-    options.engine            = "auto";
-    options.timeout           = 2;
-    options.min_timeout       = 1;
-    options.bound             = 2;
-    // An entity-name hint must not take the entire grant before the ladder.
-    options._preferred_engine = "ind";
-    const auto start          = std::chrono::steady_clock::now();
-    const auto result         = lec::prove_equal_isolated(ref.get(), impl.get(), options);
-    const auto elapsed        = std::chrono::steady_clock::now() - start;
-    EXPECT_LT(elapsed, std::chrono::seconds(6)) << result.detail;
-    EXPECT_EQ(result.engine, "bmc") << result.detail;
-    EXPECT_FALSE(result.arms.empty()) << result.detail;
-    if (!wrong) { EXPECT_TRUE(std::any_of(result.arms.begin(),result.arms.end(),[](const auto& arm) {return arm.engine == "ind" && (arm.killed || arm.queued);})) << result.detail; }
-    if (wrong) {
-      EXPECT_EQ(result.verdict, Verdict::Refuted) << result.detail;
-      EXPECT_FALSE(result.trace.empty()) << result.detail;
-    } else {
-      EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail;
-      EXPECT_TRUE(result.bounded) << result.detail;
-      EXPECT_GT(result.output_checks, 0);
-      EXPECT_TRUE(result.trace.empty());
-    }
+    auto run = [wrong](bool delayed) {
+      std::optional<Scoped_racer_stall> stall;
+      if (delayed) {
+        stall.emplace();
+      }
+      Transparent_design d;
+      auto               ref  = d.state("q");
+      auto               impl = d.state("q", wrong);
+      lec::Lec_options   options;
+      options.engine      = "auto";
+      options.work_budget = 2;
+      options.min_work    = 1;
+      options.bound       = 2;
+      options._preferred_engine = "ind";
+      return lec::prove_equal_isolated(ref.get(), impl.get(), options);
+    };
+    const auto plain   = run(false);
+    const auto delayed = run(true);
+    EXPECT_EQ(plain.verdict, delayed.verdict) << plain.detail << " | " << delayed.detail;
+    EXPECT_EQ(plain.engine, delayed.engine) << plain.detail << " | " << delayed.detail;
+    EXPECT_EQ(plain.bounded, delayed.bounded);
+    EXPECT_EQ(plain.trace.empty(), delayed.trace.empty());
+    EXPECT_EQ(plain.detail, delayed.detail);
+    EXPECT_EQ(plain.verdict, wrong ? Verdict::Refuted : Verdict::Proven) << plain.detail;
   }
 }
 
@@ -1621,8 +1621,8 @@ TEST(LecBudget, FastInductionStillProvesUnboundedWithReservedBudget) {
   auto               impl = d.state("q");
   lec::Lec_options   options;
   options.engine      = "auto";
-  options.timeout     = 2;
-  options.min_timeout = 1;
+  options.work_budget = 2;
+  options.min_work    = 1;
   const auto result   = lec::prove_equal_isolated(ref.get(), impl.get(), options);
   EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail;
   EXPECT_FALSE(result.bounded) << result.detail;
@@ -1649,8 +1649,8 @@ TEST(LecBudget, UnreachableInductionCounterexampleStillRunsBmc) {
   graph_util::create_const(*impl, *Dlop::create_integer(0)).connect_sink(output);
   lec::Lec_options options;
   options.engine      = "ind";
-  options.timeout     = 2;
-  options.min_timeout = 1;
+  options.work_budget = 2;
+  options.min_work    = 1;
   options.bound       = 2;
   const auto step     = lec::prove_equal_isolated(ref.get(), impl.get(), options);
   EXPECT_NE(step.verdict, Verdict::Proven) << step.detail;
@@ -1671,10 +1671,9 @@ TEST(LecBudget, ExhaustedCollapsedInductionShareGoesDirectlyToBmc) {
   auto               impl = d.state("q");
   lec::Lec_options   options;
   options.engine                = "auto";
-  options.timeout               = 2;
-  options.min_timeout           = 1;
-  options._bmc_reserved_timeout = 2;
-  options._wall_timeout_ms      = 1000;
+  options.work_budget           = 2;
+  options.min_work              = 1;
+  options._bmc_reserved_work    = 2;
   const auto result             = lec::prove_equal_isolated(ref.get(), impl.get(), options);
   EXPECT_EQ(result.verdict, Verdict::Proven) << result.detail;
   EXPECT_TRUE(result.bounded) << result.detail;
@@ -1693,8 +1692,10 @@ TEST(LecOutcome, ClassifierNamesMemoryBoundAndNoReason) {
             Outcome::Timeout_memory);
   EXPECT_EQ(lec::undecided_outcome("isolated proof worker died: killed by signal 9 (Killed); out of memory: a SIGKILL", false, false),
             Outcome::Timeout_memory);
-  EXPECT_EQ(lec::undecided_outcome(" (hit formal.timeout=5s: cvc5 reported TIMEOUT, a resource limit)", false, false),
-            Outcome::Timeout_time);
+  EXPECT_EQ(lec::undecided_outcome(" (work_budget exhausted (formal.work_budget=5 units): cvc5 reported TIMEOUT, a resource limit)",
+                                   false,
+                                   false),
+            Outcome::Timeout_budget);
   EXPECT_EQ(lec::undecided_outcome("never checked: its window/past() needs 29 cycle(s) of history, deeper than formal.bound=4", false,
                                    false),
             Outcome::Refuted_unchecked);
@@ -1713,17 +1714,18 @@ TEST(LecOutcome, PortfolioFoldClassifiesTheDecidingArm) {
   using lec::Outcome;
   lec::Query_result r;
   r.verdict      = Verdict::Undecided;
-  r.detail       = "auto: every engine/profile arm was undecided; bmc:internal=TIMEOUT: hit formal.timeout (shared portfolio "
-                   "wall deadline); ind:internal=VACUOUS: ; active assumption set is CONTRADICTORY (vacuous proof rejected)";
+  r.detail
+      = "auto: every engine/profile arm was undecided; bmc:internal=TIMEOUT: hit formal.work_budget (shared portfolio "
+        "wall deadline); ind:internal=VACUOUS: ; active assumption set is CONTRADICTORY (vacuous proof rejected)";
   r.cause_detail = "auto: ind:internal: ; active assumption set is CONTRADICTORY (vacuous proof rejected)";
   EXPECT_EQ(lec::query_outcome(r, false), Outcome::Refuted_vacuous);  // contradictory assumes: a vacuous check is a problem
   r.cause_detail.clear();
-  EXPECT_EQ(lec::query_outcome(r, false), Outcome::Timeout_time) << "the concatenation alone lets the timeout win";
+  EXPECT_EQ(lec::query_outcome(r, false), Outcome::Timeout_budget) << "the concatenation alone lets the timeout win";
 }
 
 // An arm that ran out of time decides over an arm that crashed or gave up
 // without a reason (owner ruling 2026-10-15: undecided-by-time is
-// TIMEOUT-time, never REFUTED-unexplained; br_ram_flops: two bmc profiles hit
+// TIMEOUT-budget, never REFUTED-unexplained; br_ram_flops: two bmc profiles hit
 // a cvc5 array-theory exception while bmc:intblast reached the wall deadline).
 // A design-level refusal and contradictory assumptions still win.
 TEST(LecOutcome, TimeLimitedArmDecidesOverCrashedArm) {
@@ -1735,7 +1737,7 @@ TEST(LecOutcome, TimeLimitedArmDecidesOverCrashedArm) {
   crash.detail
       = "ENGINE CRASH (bmc): Array theory solver does not yet support write-chains connecting two different "
         "constant arrays";
-  timeout.detail = "hit formal.timeout (shared portfolio wall deadline)";
+  timeout.detail = "work_budget exhausted (shared portfolio allowance)";
   refusal.detail = "; ref encode failed: the encoder does not model cell X";
   vacuous.detail = "; active assumption set is CONTRADICTORY (vacuous proof rejected)";
   EXPECT_EQ(lec::deciding_attempt({&crash, &timeout, &crash}), 1);
@@ -1748,7 +1750,7 @@ TEST(LecOutcome, TimeLimitedArmDecidesOverCrashedArm) {
   folded.detail  = "auto: every engine/profile arm was undecided; bmc:internal=UNEXPLAINED: " + crash.detail
                   + "; bmc:intblast=TIMEOUT: " + timeout.detail;
   folded.cause_detail = "auto: bmc:intblast: " + timeout.detail;
-  EXPECT_EQ(lec::query_outcome(folded, false), Outcome::Timeout_time);
+  EXPECT_EQ(lec::query_outcome(folded, false), Outcome::Timeout_budget);
 }
 
 TEST(LecOutcome, InterfaceVacuousAndBoundedDepth) {
@@ -1829,9 +1831,10 @@ TEST(VerifyOutcome, RowsFoldBySeverity) {
   lec::Prop_result timed;
   timed.kind          = "assert";
   timed.undecided_at  = 4;
-  timed.undecided_why = "solver gave up at cycle 4 (hit formal.timeout=1s: cvc5 reported TIMEOUT, a resource limit)";
+  timed.undecided_why
+      = "solver gave up at cycle 4 (work_budget exhausted (formal.work_budget=1 units): cvc5 reported TIMEOUT, a resource limit)";
   v.props             = {proven, timed};
-  EXPECT_EQ(lec::verify_outcome(v, false), Outcome::Timeout_time);
+  EXPECT_EQ(lec::verify_outcome(v, false), Outcome::Timeout_budget);
   v.props = {proven, timed, never};
   EXPECT_EQ(lec::verify_outcome(v, false), Outcome::Refuted_unchecked) << "rows fold by severity: unchecked > timeout";
   lec::Prop_result silent;

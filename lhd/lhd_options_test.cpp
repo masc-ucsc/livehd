@@ -667,54 +667,69 @@ TEST(LhdOptions, PassCpropIsGone) {
 TEST(LhdOptions, RecommendedSharedDefaults) {
   const auto listed = lhd::list_set_options();
   for (const auto& [key, value] : std::vector<std::pair<std::string, std::string>>{
-           {                "compile.specialize_modules",   "true"},
-           {                          "synth.area_relax",    "100"},
-           {                            "synth.boundary",  "false"},
-           {                       "synth.max_fanout",     "16"},
-           {                          "synth.delay_frac",    "0.4"},
-           {                           "synth.partition", "coarse"},
-           {         "synth.place.pcrs.reset_pipeline",   "true"},
-           {                         "synth.place.pcrs",   "true"},
-           {                       "synth.place.growth",   "0.05"},
-           {         "synth.place.growth.sizing_share",    "0.3"},
-           {           "synth.place.growth.electrical",    "0.3"},
-           {  "synth.place.repair_electrical.any_wns",   "true"},
-           {   "synth.place.repair_electrical.sizing",   "true"},
-           {"synth.place.repair_electrical.fanout_limit", "200"},
-           {"synth.place.repair_electrical.fanout_limit.cluster", "32"},
-           {         "synth.place.repair.iterations",    "3"},
-           {            "synth.place.domino_rail_fanout",     "32"},
-           {                        "synth.place.resize",   "true"},
-           {                "synth.place.buffer_cleanup",   "auto"},
-           {     "synth.place.buffer_cleanup.max_fanout",    "256"},
-           {               "synth.place.virtual_buffers",   "true"},
-           {  "synth.place.virtual_buffers.route_fanout",      "0"},
-           {            "synth.place.clock_gate_flatten",   "true"},
-           {                          "synth.place.halo",   "auto"},
-           {                 "synth.place.fp.pin_adjust",   "true"},
-           {              "synth.place.macro.pin_adjust",   "true"},
-           {               "synth.place.macro.edge_snap",    "off"},
-           {               "synth.place.macro.row_strip",   "auto"},
-           {              "synth.place.macro.dead_space",    "off"},
-           {           "synth.place.macro.refine_rounds",      "0"},
-           {                  "synth.place.macro.anchor",  "false"},
-           {   "synth.place.macro.anchor.start_overflow",    "0.3"},
-           {            "synth.place.macro.anchor.swaps",  "false"},
-           {            "synth.place.final.timing_start",    "200"},
-           {         "synth.place.final.timing_schedule",  "fixed"},
-           {                   "synth.place.route.model",   "rsmt"},
-           {                  "synth.place.rc_pessimism",      "1"},
-           {  "synth.place.legalize.critical_pair_limit",    "256"},
-           {     "synth.place.legalize.local_pair_limit",      "0"},
-           { "synth.place.legalize.joint_minimize_total",   "true"},
-           {"synth.place.legalize.remainder_wire_weight",      "4"},
-           {                         "synth.state_sweep",   "true"},
-           {                          "synth.flat_sweep",  "false"},
-           {                     "synth.merge_registers",   "true"},
-           {                    "synth.place.io_resynth",      "5"},
-           {                       "synth.route.post_size",  "false"},
-           {                "synth.route.post_size_rounds",      "2"},
-           {                 "synth.route.post_size_cells",    "100"}
+           {                        "compile.specialize_modules",   "true"},
+           {                                  "synth.area_relax",    "100"},
+           {                                    "synth.boundary",  "false"},
+           {                                  "synth.max_fanout",     "16"},
+           {                                  "synth.delay_frac",    "0.4"},
+           {                                   "synth.partition", "coarse"},
+           {                   "synth.place.pcrs.reset_pipeline",   "true"},
+           {                                  "synth.place.pcrs",   "true"},
+           {                                "synth.place.growth",   "0.05"},
+           {                   "synth.place.growth.sizing_share",    "0.3"},
+           {                     "synth.place.growth.electrical",    "0.3"},
+           {             "synth.place.repair_electrical.any_wns",   "true"},
+           {              "synth.place.repair_electrical.sizing",   "true"},
+           {        "synth.place.repair_electrical.fanout_limit",    "200"},
+           {"synth.place.repair_electrical.fanout_limit.cluster",     "32"},
+           {                     "synth.place.repair.iterations",      "3"},
+           {                    "synth.place.domino_rail_fanout",     "32"},
+           {                                "synth.place.resize",   "true"},
+           {                        "synth.place.buffer_cleanup",   "auto"},
+           {             "synth.place.buffer_cleanup.max_fanout",    "256"},
+           {                       "synth.place.virtual_buffers",   "true"},
+           {          "synth.place.virtual_buffers.route_fanout",      "0"},
+           {                    "synth.place.clock_gate_flatten",   "true"},
+           {                                  "synth.place.halo",   "auto"},
+           {                         "synth.place.fp.pin_adjust",   "true"},
+           {                      "synth.place.macro.pin_adjust",   "true"},
+           {                       "synth.place.macro.edge_snap",    "off"},
+           {                       "synth.place.macro.row_strip",   "auto"},
+           {                      "synth.place.macro.dead_space",    "off"},
+           {                   "synth.place.macro.refine_rounds",      "0"},
+           {                          "synth.place.macro.anchor",  "false"},
+           {           "synth.place.macro.anchor.start_overflow",    "0.3"},
+           {                    "synth.place.macro.anchor.swaps",  "false"},
+           {                    "synth.place.final.timing_start",    "200"},
+           {                 "synth.place.final.timing_schedule",  "fixed"},
+           {                           "synth.place.route.model",   "rsmt"},
+           {                          "synth.place.rc_pessimism",      "1"},
+           {          "synth.place.legalize.critical_pair_limit",    "256"},
+           {             "synth.place.legalize.local_pair_limit",      "0"},
+           {         "synth.place.legalize.joint_minimize_total",   "true"},
+           {        "synth.place.legalize.remainder_wire_weight",      "4"},
+           {                                 "synth.state_sweep",   "true"},
+           {                                  "synth.flat_sweep",  "false"},
+           {                             "synth.merge_registers",   "true"},
+           {                            "synth.place.io_resynth",      "5"},
+           {                             "synth.route.post_size",  "false"},
+           {                      "synth.route.post_size_rounds",      "2"},
+           {                       "synth.route.post_size_cells",    "100"},
+           {                           "synth.route.hold_repair",   "true"},
+           {                    "synth.route.hold_repair_rounds",      "3"},
+           {                    "synth.route.hold_on_incomplete",  "false"},
+           {                   "synth.route.hold_skip_unfixable",  "false"},
+           {                      "synth.route.hold_min_gain_ps",      "0"},
+           {                    "synth.route.hold_min_gain_frac",      "0"},
+           {                        "synth.route.hold_target_ps",     "10"},
+           {                  "synth.route.hold_setup_margin_ps",     "10"},
+           {                        "synth.route.hold_max_chain",     "16"},
+           {                        "synth.route.hold_min_share",      "2"},
+           {                        "synth.route.hold_max_cells",      "0"},
+           {                         "synth.route.hold_keep_wns",   "true"},
+           {                    "synth.route.hold_max_area_frac",   "0.05"},
+           {               "synth.route.hold_setup_tolerance_ps",      "1"},
+           {                           "synth.route.hold_buffer",   "auto"}
   }) {
     const auto option = std::find_if(listed.begin(), listed.end(), [&](const auto& o) { return o.name == key; });
     ASSERT_NE(option, listed.end()) << key;
@@ -747,53 +762,57 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
   lhd::Options opts;
   opts.command = "synth";
   const std::vector<std::pair<std::string, std::string>> expected{
-      {                        "synth.place.legroute",   "true"},
-      {            "synth.place.legroute.plan.rounds",      "2"},
-      {          "synth.place.legroute.area_restarts",      "1"},
-      {    "synth.place.legroute.continue_on_failure",  "false"},
-      {           "synth.place.legroute.short_demand",   "0.85"},
-      {            "synth.place.legroute.short_edges",   "0.05"},
-      {        "synth.place.legroute.plan.iterations",    "400"},
-      {    "synth.place.legroute.plan.min_iterations",      "0"},
-      {   "synth.place.legroute.plan.timing_interval",      "0"},
-      {       "synth.place.legroute.plan.route_model", "legacy"},
-      {    "synth.place.legroute.plan.route_interval",     "50"},
-      {    "synth.place.legroute.plan.route_net_pops",   "2000"},
-      {"synth.place.legroute.plan.max_degradation_ps",    "off"},
-      {       "synth.place.legroute.plan.local_tiles",      "0"},
-      {          "synth.place.legroute.plan.net_pops", "100000"},
-      {       "synth.place.legroute.plan.max_inflate",    "1.5"},
-      {         "synth.place.legroute.capacity_share",   "auto"},
-      {           "synth.place.legroute.route_escape",   "true"},
-      {             "synth.place.legroute.local_soft",  "false"},
-      {     "synth.place.legroute.cell_density_limit",    "0.9"},
-      {     "synth.place.legroute.internal_pin_limit",   "auto"},
-      {     "synth.place.legroute.external_pin_limit",   "auto"},
-      {         "synth.place.legroute.hard_pin_limit",     "11"},
-      {        "synth.place.legroute.maze_gate_share",    "off"},
-      {             "synth.place.legroute.pin_charge",      "1"},
-      {              "synth.place.legroute.tile_rows",      "4"},
-      {             "synth.place.legroute.tile_flops",      "2"},
-      {          "synth.place.legroute.global_margin",      "8"},
-      {          "synth.place.legroute.global_rounds",     "16"},
-      {         "synth.place.legroute.global_pattern",   "true"},
-      {    "synth.place.legroute.global_astar_weight",      "1"},
-      {      "synth.place.legroute.global_rip_window",      "0"},
-      {         "synth.place.legroute.capacity_model", "legacy"},
-      {             "synth.place.legroute.real_share",   "auto"},
-      {           "synth.place.legroute.plan.inflate",     "tile"},
-      {"synth.place.legroute.plan.tile_min_congestion",   "0.95"},
-      {     "synth.place.legroute.plan.tile_exponent",      "2"},
-      {    "synth.place.legroute.plan.tile_max_ratio",      "3"},
-      {       "synth.place.legroute.plan.tile_budget",   "0.90"},
-      { "synth.place.legroute.plan.tile_budget_parts",     "18"},
-      {     "synth.place.legroute.plan.tile_patience",      "5"},
-      {       "synth.place.legroute.plan.tile_rounds",     "30"},
-      {       "synth.place.legroute.plan.accept_hpwl",      "0"},
-      {     "synth.place.legroute.plan.tile_cell_max",     "16"},
-      {      "synth.place.legroute.plan.local_rounds",      "0"},
-      {  "synth.place.legroute.plan.accept_hpwl_fits",  "false"},
-      {      "synth.place.legroute.plan.local_select",  "false"},
+      {                         "synth.place.legroute",           "true"},
+      {             "synth.place.legroute.plan.rounds",              "2"},
+      {           "synth.place.legroute.area_restarts",              "1"},
+      {     "synth.place.legroute.continue_on_failure",          "false"},
+      {                 "synth.place.legroute.verdict",           "real"},
+      {           "synth.place.legroute.verdict_frame",           "gate"},
+      {            "synth.place.legroute.short_demand",           "0.85"},
+      {             "synth.place.legroute.short_edges",           "0.05"},
+      {         "synth.place.legroute.plan.iterations",            "400"},
+      {     "synth.place.legroute.plan.min_iterations",              "0"},
+      {    "synth.place.legroute.plan.timing_interval",              "0"},
+      {        "synth.place.legroute.plan.route_model",         "legacy"},
+      {     "synth.place.legroute.plan.route_interval",             "50"},
+      {     "synth.place.legroute.plan.route_net_pops",           "2000"},
+      { "synth.place.legroute.plan.max_degradation_ps",            "off"},
+      {        "synth.place.legroute.plan.local_tiles",              "0"},
+      {           "synth.place.legroute.plan.net_pops",         "100000"},
+      {        "synth.place.legroute.plan.max_inflate",            "1.5"},
+      {          "synth.place.legroute.capacity_share",           "auto"},
+      {            "synth.place.legroute.route_escape",           "true"},
+      {              "synth.place.legroute.local_soft", "keep_hard_pins"},
+      {      "synth.place.legroute.cell_density_limit",            "0.9"},
+      {      "synth.place.legroute.internal_pin_limit",           "auto"},
+      {      "synth.place.legroute.external_pin_limit",           "auto"},
+      {          "synth.place.legroute.hard_pin_limit",             "11"},
+      {         "synth.place.legroute.maze_gate_share",            "off"},
+      {              "synth.place.legroute.pin_charge",              "1"},
+      {               "synth.place.legroute.tile_rows",              "4"},
+      {              "synth.place.legroute.tile_flops",              "2"},
+      {           "synth.place.legroute.global_margin",              "8"},
+      {           "synth.place.legroute.global_rounds",             "16"},
+      {          "synth.place.legroute.global_pattern",           "true"},
+      {     "synth.place.legroute.global_astar_weight",              "1"},
+      {       "synth.place.legroute.global_rip_window",              "0"},
+      {          "synth.place.legroute.capacity_model",         "legacy"},
+      {              "synth.place.legroute.real_share",           "auto"},
+      {       "synth.place.legroute.pg_partial_tracks",           "auto"},
+      {      "synth.place.legroute.share_from_profile",          "false"},
+      {            "synth.place.legroute.plan.inflate",           "tile"},
+      {"synth.place.legroute.plan.tile_min_congestion",           "0.95"},
+      {      "synth.place.legroute.plan.tile_exponent",              "2"},
+      {     "synth.place.legroute.plan.tile_max_ratio",              "3"},
+      {        "synth.place.legroute.plan.tile_budget",           "0.90"},
+      {  "synth.place.legroute.plan.tile_budget_parts",             "18"},
+      {      "synth.place.legroute.plan.tile_patience",              "5"},
+      {        "synth.place.legroute.plan.tile_rounds",             "30"},
+      {        "synth.place.legroute.plan.accept_hpwl",           "1.03"},
+      {      "synth.place.legroute.plan.tile_cell_max",             "16"},
+      {       "synth.place.legroute.plan.local_rounds",              "4"},
+      {   "synth.place.legroute.plan.accept_hpwl_fits",           "true"},
+      {       "synth.place.legroute.plan.local_select",           "true"},
   };
   size_t count = 0;
   for (const auto& option : listed) {
@@ -968,6 +987,14 @@ TEST(LhdOptions, RetiredRouteExperimentsAreRefused) {
   // the transaction budget before the move step); sha3 -7.7 mean over three seeds was within 2 std
   EXPECT_FALSE(lhd::retired_set_hint("synth", "route.recover_shift_first").empty());
   EXPECT_TRUE(lhd::retired_set_hint("synth", "route.seed").empty());
+  // Owner rule 2026-12-02: no routed result may depend on time; the CPU-seconds limit is refused with the counter and
+  // the watchdog that replace it, and neither of those is retired.
+  EXPECT_NE(lhd::retired_set_hint("synth", "route.time_limit").find("route.work_limit"), std::string_view::npos);
+  EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "synth.route.work_limit"; }));
+  EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "synth.route.watchdog_s"; }));
+  EXPECT_FALSE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "synth.route.time_limit"; }));
+  EXPECT_FALSE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "route.time_limit"; }));
+  EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "route.work_limit"; }));
 }
 
 // The placement experiments removed by todo/livehd/3p-pnrflow.html H1 are refused with a hint, and none is listed.
@@ -979,6 +1006,29 @@ TEST(LhdOptions, RetiredPlaceExperimentsAreRefused) {
     EXPECT_NE(lhd::retired_set_hint("synth", name).find("3p-pnrflow.html"), std::string_view::npos);
   }
   EXPECT_TRUE(lhd::retired_set_hint("synth", "place.legroute.pin_charge").empty());
+}
+
+// Owner rule 2026-12-02: no placement result depends on time. The wall-clock limits are refused with the counters that
+// replace them; the counters and the one watchdog are listed and not retired.
+TEST(LhdOptions, RetiredPlaceTimeLimitsAreRefused) {
+  const auto listed = lhd::list_set_options();
+  const auto has    = [&](std::string_view name) {
+    return std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == "synth." + std::string(name); });
+  };
+  for (const auto name : lhd::kRetiredPlaceTimeOptions) {
+    SCOPED_TRACE(std::string(name));
+    EXPECT_FALSE(has(name));
+    EXPECT_NE(lhd::retired_set_hint("synth", name).find("synth.place.watchdog_s"), std::string_view::npos);
+  }
+  EXPECT_NE(lhd::retired_set_hint("synth", "place.preroute.budget_ms").find("place.preroute.net_work"), std::string_view::npos);
+  EXPECT_NE(lhd::retired_set_hint("synth", "place.satlegalize.milliseconds").find("place.satlegalize.conflicts"),
+            std::string_view::npos);
+  for (const auto name :
+       {"place.preroute.net_work", "place.preroute.stage_work", "place.satlegalize.conflicts", "place.watchdog_s"}) {
+    SCOPED_TRACE(name);
+    EXPECT_TRUE(has(name));
+    EXPECT_TRUE(lhd::retired_set_hint("synth", name).empty());
+  }
 }
 
 // 3p-pnrflow B5 (owner, 2026-12-02): when the global router fails the flow stops; ONE flag, false by default, routes
@@ -1069,4 +1119,46 @@ TEST(LhdOptions, DebugAcceptsBareRepeatedAndExplicitSelectors) {
   EXPECT_EQ(positional.debug, "aegraph-rule");
   ASSERT_EQ(positional.files.size(), 1u);
   EXPECT_EQ(positional.files.front(), "input.v");
+}
+
+// Owner rule 2026-12-02: no result may depend on elapsed time. The synthesis-side wall-clock limits are retired with
+// a hint naming the deterministic counter that replaces them, and none is listed.
+TEST(LhdOptions, RetiredSynthesisTimeLimitsAreRefused) {
+  const auto listed = lhd::list_set_options();
+  for (const auto* name : {"synth.tune.time_ms", "compile.formal.timeout"}) {
+    SCOPED_TRACE(name);
+    EXPECT_FALSE(std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; }));
+  }
+  EXPECT_NE(lhd::retired_set_hint("synth", "tune.time_ms").find("synth.tune.attempts"), std::string_view::npos);
+  EXPECT_NE(lhd::retired_set_hint("pass.abc", "tune_time_ms").find("synth.tune.patience"), std::string_view::npos);
+  EXPECT_NE(lhd::retired_set_hint("pass.usyn", "tune_time_ms").find("synth.tune.patience"), std::string_view::npos);
+  EXPECT_NE(lhd::retired_set_hint("pass.formal", "timeout").find("question_budget"), std::string_view::npos);
+  EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [](const auto& o) { return o.name == "compile.formal.question_budget"; }));
+}
+
+// The LEC / formal verify wall-clock budgets are retired (owner rule 2026-12-02): each refuses with a hint naming
+// its deterministic replacement, which is listed; the one watchdog is listed and not retired.
+TEST(LhdOptions, RetiredFormalTimeLimitsAreRefused) {
+  const auto                                listed    = lhd::list_set_options();
+  const std::pair<const char*, const char*> retired[] = {
+      {            "timeout",      "formal.work_budget"},
+      {    "confirm_timeout", "formal.lec.confirm_work"},
+      {"spec_mining_timeout", "formal.spec_mining_work"},
+      {        "pdr_timeout",    "formal.pdr_conflicts"},
+      {        "sec_timeout",    "formal.sec_conflicts"},
+      {         "abc_budget",    "formal.abc_conflicts"},
+  };
+  for (const auto& [flag, replacement] : retired) {
+    SCOPED_TRACE(flag);
+    EXPECT_NE(lhd::retired_set_hint("pass.lec", flag).find(replacement), std::string_view::npos);
+  }
+  for (const auto* name : {"formal.timeout", "formal.pdr_timeout", "formal.sec_timeout", "formal.abc_budget"}) {
+    SCOPED_TRACE(name);
+    EXPECT_FALSE(std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; }));
+  }
+  for (const auto* name : {"formal.work_budget", "formal.watchdog_s", "formal.pdr_conflicts", "lhd.ram_host_share"}) {
+    SCOPED_TRACE(name);
+    EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; }));
+  }
+  EXPECT_TRUE(lhd::retired_set_hint("pass.lec", "watchdog_s").empty());
 }

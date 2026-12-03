@@ -428,12 +428,9 @@ Job_slot Job_manager::try_acquire(Job_class cls, uint64_t units, uint64_t predic
   }
   return {};
 }
-Job_slot Job_manager::acquire(Job_class cls, uint64_t units, uint64_t prediction, Clock::time_point deadline) {
+Job_slot Job_manager::acquire(Job_class cls, uint64_t units, uint64_t prediction) {
   bool queued = false;
   for (;;) {
-    if (deadline != Clock::time_point{} && Clock::now() >= deadline) {
-      return {};
-    }
     auto slot = try_acquire(cls, units, prediction, !queued);
     if (slot) {
       return slot;

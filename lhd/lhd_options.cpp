@@ -625,6 +625,17 @@ Options parse_args(int argc, char** argv) {
       opts.ref_top = need_value(a, i, argc, argv, inl);
     } else if (a == "--result-json") {
       opts.result_json = need_value(a, i, argc, argv, inl);
+    } else if (a == "--from") {  // `synth`: restart the flow at a step from its entry checkpoint (3f-flowsteps)
+      opts.step_from = need_value(a, i, argc, argv, inl);
+    } else if (a == "--until") {  // `synth`: stop the flow after a step
+      opts.step_until = need_value(a, i, argc, argv, inl);
+    } else if (a == "--only") {  // `synth`: --from STEP --until STEP
+      opts.step_from  = need_value(a, i, argc, argv, inl);
+      opts.step_until = opts.step_from;
+    } else if (a == "--list-steps") {  // `synth`: the steps of the workdir and their status; no flow runs
+      opts.step_list = true;
+    } else if (a == "--strict-binary") {  // `synth --from`: a checkpoint of another binary is an error, not a warning
+      opts.step_strict_binary = true;
     } else if (a == "--diag-fmt") {
       auto v = need_value(a, i, argc, argv, inl);
       if (v == "json" || v == "jsonl") {
@@ -919,6 +930,12 @@ Options parse_args(int argc, char** argv) {
     return opts;
   }
 
+  if (opts.command != "synth" && opts.command != "help"
+      && (opts.step_list || opts.step_strict_binary || !opts.step_from.empty() || !opts.step_until.empty())) {
+    throw Lhd_error{"usage",
+                    "--from/--until/--only/--list-steps/--strict-binary belong to lhd synth",
+                    "e.g. `lhd synth --workdir W --only pass.timing` (or `lhd step pass.timing --workdir W`)"};
+  }
   if (opts.command != "route" && opts.command != "help") {
     for (const auto& in : opts.ins) {
       if (is_route_input(in.kind)) {

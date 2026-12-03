@@ -83,10 +83,10 @@ subprocess.run(['lhd/lhd', 'pass', 'liberty', 'gensim', str(data/'sky130hd.lib')
 proof = root/'proof.json'
 p = subprocess.run(['lhd/lhd', 'lec', '--impl', 'lg:'+str(root/'plain/synth/net'),
                     '--ref', 'verilog:'+str(source), '--lib', 'lg:'+str(root/'models'), '--top', 'dut',
-                    '--workdir', str(root/'proof'), '--set', 'formal.timeout=2',
+                    '--workdir', str(root/'proof'), '--set', 'formal.work_budget=2',
                     '--result-json', str(proof), '-q'], capture_output=True, text=True, timeout=8)
 assert p.returncode == 0, (p.stdout,p.stderr)
 verdict=json.loads(proof.read_text())['lec']['verdict']
 # effort=test may use sampled simulation; do not mislabel it as a full proof.
-assert verdict in ('tested-sampled','proven-full','proven-bounded','timeout-time','timeout-memory'), verdict
+assert verdict in ('tested-sampled','proven-full','proven-bounded','timeout-budget','timeout-memory'), verdict
 print('IO resynthesis: CLI feedback, bounded restart, warm reuse, off and transient controls passed')

@@ -40,6 +40,7 @@ Technology asap7_like() {
     r.properties["LEF58_EOLKEEPOUT"]    = {"EOLKEEPOUT 0.025 EXTENSION 0.048 0.02425 0.048 CORNERONLY ;"};
     r.properties["LEF58_CORNERSPACING"] = {"CORNERSPACING CONVEXCORNER CORNERONLY 0.048 WIDTH 0.0 SPACING 0.04 ;"};
     r.parallel.push_back({{0, .025}, {0}, {{.024}, {.072}}});
+    r.properties["LEF58_RECTONLY"] = {"RECTONLY ;"};
   }
   for (const char* name : {"M6", "M7"}) {
     auto& r = metal(name, name[1] == '6', .032, .064, .0021875);
@@ -96,6 +97,7 @@ TEST(RouteTech, Asap7LimitsMatchTheCalibratedTable) {
       EXPECT_EQ(got[k], expected[i][k]) << l.name << " field " << k;
     }
     EXPECT_EQ(l.bump, 0) << l.name;  // the pads are as wide as the wires
+    EXPECT_EQ(l.rect_only, l.name == "M4" || l.name == "M5") << l.name;  // the layers given LEF58_RECTONLY here
   }
   ASSERT_EQ(stack.cuts.size(), 6u);
   const int cuts[6][3] = {{9, 9, 18}, {9, 9, 18}, {9, 12, 34}, {12, 12, 34}, {12, 16, 34}, {16, 16, 34}};
@@ -132,6 +134,9 @@ TEST(RouteTech, Sky130StackComesFromTheLef) {
   EXPECT_EQ(met1.wide, 280);
   EXPECT_EQ(stack.layers[3].name, "met4");
   EXPECT_EQ(stack.layers[3].bump, 15);
+  for (const auto& l : stack.layers) {
+    EXPECT_FALSE(l.rect_only) << l.name;  // no LEF58_RECTONLY in Sky130
+  }
   ASSERT_EQ(stack.cuts.size(), 4u);
   EXPECT_EQ(stack.cuts[0].via, "L1M1_PR");
   EXPECT_EQ(stack.cuts[0].name, "mcon");

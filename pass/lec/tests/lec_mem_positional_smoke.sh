@@ -58,7 +58,7 @@ check() {
   local tag=$1 ref=$2 expected=$3 code=0
   shift 3
   "$LHD" lec --set formal.effort=proof --ref "lg:$WORK/ref_$ref" --impl "lg:$WORK/impl" --ref-top top --impl-top lanes.top \
-    --set formal.timeout=20 --set formal.simfail=false --set formal.lec.hier=false "$@" --workdir "$WORK/$tag" \
+    --set formal.work_budget=20 --set formal.simfail=false --set formal.lec.hier=false "$@" --workdir "$WORK/$tag" \
     --result-json "$WORK/$tag.json" > "$WORK/$tag.log" 2>&1 || code=$?
   case "$expected" in proven-*) test "$code" = 0 ;; refuted-cex) test "$code" = 10 ;; *) false ;; esac || {
     echo "FAIL: $tag: exit $code"; tail -5 "$WORK/$tag.log"; exit 1; }

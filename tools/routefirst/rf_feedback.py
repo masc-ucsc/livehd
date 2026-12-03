@@ -207,8 +207,9 @@ def timing_eco(args):
             "4",
             "--final-passes",
             "3",
-            "--time-limit",
-            str(args.seconds),
+            "--work-limit",
+            str(args.pass_work),
+            *(["--watchdog-s", str(args.watchdog_s)] if args.watchdog_s else []),
             "--verify-report",
             folder / "findings.tsv",
             "--report",
@@ -261,7 +262,11 @@ def main():
         action="store_true",
         help="route every net of a blocked cell in the priority pass",
     )
-    p.add_argument("--seconds", type=float, default=120, help="CPU budget per routing pass")
+    # A deterministic work count (owner rule 2026-12-02: no routed result may depend on time); the retired CPU budget
+    # was 120 s per pass at 2,000,000 search expansions per old CPU second.
+    p.add_argument("--pass-work", type=int, default=240_000_000, help="search expansions per routing pass")
+    p.add_argument("--watchdog-s", type=float, default=0, help="wall seconds before a router run fails (livelock guard)")
+    p.add_argument("--seconds", type=float, help=argparse.SUPPRESS)
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("previous", type=Path, help="directory containing routed.def and feedback.tsv")
     p.add_argument("lefs", nargs="+", type=Path)
@@ -279,6 +284,11 @@ def main():
         help="release tracks near failed pins only on the lowest three routing layers, including vias starting there",
     )
     args = p.parse_args()
+    if args.seconds is not None:
+        p.error("--seconds was retired (no routed result may depend on time): use --pass-work in search expansions "
+                "(120 s was 240,000,000) or --watchdog-s")
+    if args.pass_work <= 0 or not (math.isfinite(args.watchdog_s) and args.watchdog_s >= 0):
+        p.error("--pass-work must be positive and --watchdog-s nonnegative")
     args.worker = worker_command(args)
     if args.timing_eco:
         if (
@@ -290,8 +300,8 @@ def main():
             or args.reserve_first
         ):
             p.error("timing ECO and pin-access repair options select different cohorts")
-        if not (args.net_count > 0 and args.seconds > 0 and math.isfinite(args.seconds) and 0 <= args.pd_alpha <= 1):
-            p.error("expected positive count and CPU budget and a tree weight between 0 and 1")
+        if not (args.net_count > 0 and 0 <= args.pd_alpha <= 1):
+            p.error("expected a positive count and a tree weight between 0 and 1")
         # A timing ECO freezes all other signals. Keep open-net repairs on the ordinary feedback path.
         stats = json.loads((args.previous / "stats.json").read_text())
         if "verify_nets_without_wires" not in stats or any(v for k, v in stats.items() if k.startswith("verify_")):
@@ -301,8 +311,8 @@ def main():
     args.pin_neighbors = args.pin_neighbors or args.reserve_first
     if args.radius is None:
         args.radius = 10 * frame_steps(args.previous / "routed.def")[0]
-    if args.radius < 1 or not args.seconds > 0:
-        p.error("radius and CPU budget must be positive")
+    if args.radius < 1:
+        p.error("radius must be positive")
     folder = args.out
     folder.mkdir(parents=True, exist_ok=False)
     start = time.monotonic()
@@ -383,8 +393,9 @@ def main():
     opts = [
         *args.worker,
         *ROUTE,
-        "--time-limit",
-        str(args.seconds),
+        "--work-limit",
+        str(args.pass_work),
+        *(["--watchdog-s", str(args.watchdog_s)] if args.watchdog_s else []),
         "--final-passes",
         "3",
     ]

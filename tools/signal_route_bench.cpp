@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
   try {
     std::vector<std::string> lefs;
     std::string              def, guard = "shared", occupancy_index = "auto";
-    size_t                   samples = 200, seed = 1, access = 10000, patterns = 10000, budget_ms = 200;
+    size_t                   samples = 200, seed = 1, access = 10000, patterns = 10000, work = 400000;
     size_t                   min_sinks = 1, max_sinks = std::numeric_limits<size_t>::max(), bitmap_grid = 0;
     for (int i = 1; i < argc; ++i) {
       const std::string key = argv[i];
@@ -79,8 +79,8 @@ int main(int argc, char** argv) {
           access = n;
         } else if (key == "--patterns") {
           patterns = n;
-        } else if (key == "--budget-ms" && n <= 3600000) {
-          budget_ms = n;
+        } else if (key == "--work") {
+          work = n;
         } else {
           throw std::invalid_argument("unknown argument or invalid budget: " + key);
         }
@@ -199,8 +199,8 @@ int main(int argc, char** argv) {
       w.Uint64(access);
       w.Key("pattern_budget");
       w.Uint64(patterns);
-      w.Key("budget_ms");
-      w.Uint64(budget_ms);
+      w.Key("work");
+      w.Uint64(work);
       w.Key("guard");
       w.String(guard.c_str());
       w.Key("read_seconds");
@@ -235,7 +235,8 @@ int main(int argc, char** argv) {
     // of a standard library's uniform_int_distribution implementation.
     const uint64_t                threshold = -uint64_t(targets.size()) % targets.size();
     std::vector<double>           all, successful, failed;
-    size_t                        timeouts = 0;
+    size_t                        budget_exhausted = 0;
+    uint64_t                      work_used        = 0;
     double                        total    = 0;
     std::map<std::string, size_t> reasons;
     for (size_t i = 0; i < samples; ++i) {
@@ -246,9 +247,10 @@ int main(int argc, char** argv) {
       const auto& target   = targets[draw % targets.size()];
       const auto& net      = frame.nets[target.net];
       const auto  before   = Clock::now();
+      const pl::Work_budget budget("signal_route_bench", work);
       const auto  result   = router.try_route(net,
                                               {
-                                                  {access, patterns, before + std::chrono::milliseconds(budget_ms)},
+                                                  {access, patterns, budget},
                                                   {},
                                                   false
       });
@@ -257,7 +259,8 @@ int main(int argc, char** argv) {
       all.push_back(elapsed);
       const bool success = !result.candidates.empty();
       (success ? successful : failed).push_back(elapsed);
-      timeouts += result.timed_out;
+      budget_exhausted += result.work_exhausted;
+      work_used        += budget.used();
       if (!success) {
         ++reasons[result.reason];
       }
@@ -286,8 +289,10 @@ int main(int argc, char** argv) {
         w.Double(elapsed);
         w.Key("success");
         w.Bool(success);
-        w.Key("timed_out");
-        w.Bool(result.timed_out);
+        w.Key("work_exhausted");
+        w.Bool(result.work_exhausted);
+        w.Key("work_used");
+        w.Uint64(budget.used());
         w.Key("reason");
         w.String(result.reason.c_str());
         w.Key("access_examined");
@@ -334,8 +339,10 @@ int main(int argc, char** argv) {
       w.Uint64(successful.size());
       w.Key("failures");
       w.Uint64(failed.size());
-      w.Key("timeouts");
-      w.Uint64(timeouts);
+      w.Key("budget_exhausted");
+      w.Uint64(budget_exhausted);
+      w.Key("work_used");
+      w.Uint64(work_used);
       w.Key("route_seconds");
       w.Double(total);
       w.Key("attempts_per_second");

@@ -50,20 +50,20 @@ struct Strategy_hint {
 };
 
 // Fourth record kind: the KNOWN-TIMEOUT ledger — not a verdict (a skipped def
-// still reports TIMEOUT-time, exactly what the recorded attempt reported), just
+// still reports TIMEOUT-budget, exactly what the recorded attempt reported), just
 // "this exact digest+options already ran out of TIME at this budget", so an
 // unchanged re-run skips the re-grind instead of burning the full solver budget
-// again. ONLY a TIMEOUT-time result is ledgered: replaying any other undecided
+// again. ONLY a TIMEOUT-budget result is ledgered: replaying any other undecided
 // cause as a timeout would turn an exit-7 refusal into an exit-0 warning.
 // Salt-gated with the verdicts (a prover change justifies a retry) and
-// budget-aware (a larger timeout re-attempts). formal.retry=all forces a full
+// budget-aware (a larger formal.work_budget re-attempts). formal.retry=all forces a full
 // re-grind. On disk each record names its `cause`; a record without one (the
 // pre-2026-10-14 "unknowns" ledger, which held every undecided cause) is
 // dropped on load.
-inline constexpr const char* kTimeoutLedgerCause = "timeout-time";
-struct Timeout_attempt {
-  int       timeout    = 0;  // seconds the attempt was given (0 = unbounded)
-  long long elapsed_ms = 0;
+inline constexpr const char* kBudgetLedgerCause = "timeout-budget";
+struct Budget_attempt {
+  int       work_budget = 0;  // work units the attempt was given (0 = unbounded); formal.work_budget
+  long long spent_work  = 0;  // work ticks it spent (stats)
 };
 
 // Fifth record kind (2f-lec tier-2): state-pair hints — the uncertain flop
@@ -109,12 +109,12 @@ public:
   // re-derives the pairing fresh instead of re-suppressing the signature pass.
   void                     clear_pair_hint(const std::string& entity);
 
-  // Known-timeout ledger: skip_timeout() is true when a re-attempt at
-  // `timeout_s` cannot outspend the recorded attempt (records with timeout 0 =
-  // unbounded dominate everything). note_timeout() must only be called for a
-  // TIMEOUT-time result.
-  bool skip_timeout(const std::string& key, int timeout_s) const;
-  void note_timeout(const std::string& key, Timeout_attempt a);
+  // Known-timeout ledger: skip_budget_exhausted() is true when a re-attempt at
+  // `budget_units` cannot outspend the recorded attempt (records with timeout 0 =
+  // unbounded dominate everything). note_budget_exhausted() must only be called for a
+  // TIMEOUT-budget result.
+  bool skip_budget_exhausted(const std::string& key, int budget_units) const;
+  void note_budget_exhausted(const std::string& key, Budget_attempt a);
 
   // Cone verdicts (lec.cones): the whole PROVEN digest set is handed to the
   // engine by value (Lec_options::_cone_cache) because the engine may run in a
@@ -142,7 +142,7 @@ private:
   absl::flat_hash_map<std::string, Cached_verdict>  verdicts_;
   absl::flat_hash_map<std::string, Strategy_hint>   hints_;
   absl::flat_hash_map<std::string, Pair_hint>       pair_hints_;
-  absl::flat_hash_map<std::string, Timeout_attempt> timeouts_;
+  absl::flat_hash_map<std::string, Budget_attempt>  budget_ledger_;
   absl::flat_hash_set<std::string>                  cones_;
   int                                               cone_hits_ = 0;  // digests loaded from disk
 };

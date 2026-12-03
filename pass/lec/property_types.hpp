@@ -17,7 +17,7 @@ enum class Verdict { Proven, Refuted, Undecided };
 // undecided block is reported by its CAUSE. `word` is the printed verdict, `json` the
 // machine-readable `verdict` value. The cause is read from the run's detail text
 // (and the encoder-refusal flag), so every producer of a detail stays free-form.
-//   TIMEOUT      a resource limit: formal.timeout reached (no proof, no counterexample, nothing claimed),
+//   TIMEOUT      a resource limit: formal.work_budget reached (no proof, no counterexample, nothing claimed),
 //                including cvc5's own TIMEOUT / RESOURCEOUT / MEMOUT / INTERRUPTED
 //   UNSUPPORTED  nothing can check it: the encoder cannot model the design (a cell, a word-level
 //                cycle, an encode failure) or every engine reported it cannot check the functionality
@@ -43,7 +43,7 @@ struct Undecided_cause {
   // Any resource limit is a timeout -- even when another engine also cannot check it.
   // Out of memory is a resource limit too (TIMEOUT-memory at the top level).
   const bool engine_crash = has("engine crash") || has("ENGINE CRASH");
-  if (has("formal.timeout") || has("wall deadline") || has("wall-clock limit") || has("timed out") || has("a resource limit")
+  if (has("work_budget") || has("wall deadline") || has("wall-clock limit") || has("timed out") || has("a resource limit")
       || has("MEMOUT") || has("out of memory") || has("bad_alloc")
       || (!engine_crash && (has("memory backstop") || has("RLIMIT_AS")))) {
     return {"TIMEOUT", "timeout"};
@@ -85,7 +85,7 @@ struct Undecided_cause {
 //   PROVEN-full          unbounded (inductive) proof                                   exit 0
 //   PROVEN-bounded(n)    no difference for n design cycles from reset; still a proof   exit 0
 //   TESTED-sampled(N)    sampled effort presets: N input vectors agreed                exit 0
-//   TIMEOUT-time         any clock limit: formal.timeout, wall deadline, cvc5
+//   TIMEOUT-budget         any clock limit: formal.work_budget, wall deadline, cvc5
 //                        resource/step budget                                          exit 0 + warning
 //   TIMEOUT-memory       out of memory, caught instead of a crash (cvc5 MEMOUT, a
 //                        child killed at the RLIMIT_AS backstop, std::bad_alloc)       exit 0 + warning
@@ -117,7 +117,7 @@ enum class Outcome {
   Proven_full,
   Proven_bounded,
   Tested_sampled,
-  Timeout_time,
+  Timeout_budget,
   Timeout_memory,
   Refuted_cex,
   Refuted_interface,
@@ -145,7 +145,7 @@ struct Outcome_info {
     case Outcome::Proven_bounded: return {"PROVEN-bounded", "proven-bounded", kExitPass, false};
     case Outcome::Refuted_vacuous: return {"REFUTED-vacuous", "refuted-vacuous", kExitNoAnswer, false};
     case Outcome::Tested_sampled: return {"TESTED-sampled", "tested-sampled", kExitPass, false};
-    case Outcome::Timeout_time: return {"TIMEOUT-time", "timeout-time", kExitPass, true};
+    case Outcome::Timeout_budget     : return {"TIMEOUT-budget", "timeout-budget", kExitPass, true};
     case Outcome::Timeout_memory: return {"TIMEOUT-memory", "timeout-memory", kExitPass, true};
     case Outcome::Refuted_cex: return {"REFUTED-cex", "refuted-cex", kExitCex, false};
     case Outcome::Refuted_interface: return {"REFUTED-interface", "refuted-interface", kExitNoAnswer, false};
@@ -159,7 +159,7 @@ struct Outcome_info {
 [[nodiscard]] constexpr bool is_proven(Outcome o) {
   return o == Outcome::Proven_full || o == Outcome::Proven_bounded;
 }
-[[nodiscard]] constexpr bool is_timeout(Outcome o) { return o == Outcome::Timeout_time || o == Outcome::Timeout_memory; }
+[[nodiscard]] constexpr bool is_timeout(Outcome o) { return o == Outcome::Timeout_budget || o == Outcome::Timeout_memory; }
 [[nodiscard]] constexpr bool is_refuted(Outcome o) { return outcome_info(o).exit_code != kExitPass; }
 
 // The printed word, with the depth for the bounded/sampled kinds:
@@ -183,7 +183,7 @@ struct Outcome_info {
     case Outcome::Refuted_unchecked: return 75;
     case Outcome::Refuted_unexplained: return 70;
     case Outcome::Timeout_memory: return 50;
-    case Outcome::Timeout_time: return 45;
+    case Outcome::Timeout_budget     : return 45;
     case Outcome::Tested_sampled: return 30;
     case Outcome::Refuted_vacuous: return 85;
     case Outcome::Proven_bounded: return 15;
@@ -212,8 +212,8 @@ struct Outcome_info {
       || (!engine_crash && (has("memory backstop") || has("RLIMIT_AS")))) {
     return Outcome::Timeout_memory;
   }
-  if (has("formal.timeout") || has("wall deadline") || has("wall-clock limit") || has("timed out") || has("a resource limit")) {
-    return Outcome::Timeout_time;
+  if (has("work_budget") || has("wall deadline") || has("wall-clock limit") || has("timed out") || has("a resource limit")) {
+    return Outcome::Timeout_budget;
   }
   if (has("NO reason")) {
     return Outcome::Refuted_unexplained;

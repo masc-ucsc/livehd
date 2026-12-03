@@ -27,6 +27,9 @@ struct Tech_layer {
   int         w = 0, spacing = 0, e2e = 0, cs = 0, minlen = 0, ext = 0, wide = 0, bump = 0;
   int         pitch = 0;  // LEF pitch across the wires; the router replaces it with the DEF track pitch
   int64_t     min_area = 0;  // minimum area in squared database units, 0 when the LEF states none
+  // LEF58_RECTONLY: every connected polygon of the layer has to be a rectangle (ASAP7 M2-M7), so no metal may run across
+  // the tracks between two wires on neighbouring tracks.
+  bool                             rect_only = false;
   // Spacing kept from metal at least this wide (LEF width table), ascending; empty when the LEF has none.
   std::vector<std::pair<int, int>> width_spacing;
 };

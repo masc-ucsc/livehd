@@ -80,7 +80,7 @@ struct Fixture {
     const auto               changes = ctx::prune(*graph, identity, livehd::cprop_value::is_bool01);
     livehd::lec::Lec_options options;
     options.cones     = "false";
-    options.timeout   = 5;
+    options.work_budget   = 5;
     const auto result = livehd::lec::prove_equal(ref.get(), graph.get(), options);
     EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;
     return changes;

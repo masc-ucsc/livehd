@@ -144,9 +144,26 @@ std::vector<Hold_candidate> rank_hold_delays(const physical::Floorplan& fp, cons
   return choices;
 }
 
+Hold_fp_index::Hold_fp_index(const physical::Floorplan& fp) {
+  component.reserve(fp.components.size());
+  for (size_t i = 0; i < fp.components.size(); ++i) {
+    component.emplace(fp.components[i].name.view(), i);  // the first of a repeated name, as a map built in order keeps
+  }
+  taken.reserve(fp.nets.size() + fp.special_nets.size() + fp.terminals.size());
+  for (const auto& n : fp.nets) {
+    taken.insert(n.name.view());
+  }
+  for (const auto& n : fp.special_nets) {
+    taken.insert(n.name.view());
+  }
+  for (const auto& t : fp.terminals) {
+    taken.insert(t.name);
+  }
+}
 std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const physical::Technology& tech,
                                           const pcrs::Clock_driver& buffer, const Endpoint_hold& hold, size_t index,
-                                          const std::vector<Row_gaps>* rows, unsigned padding_sites) {
+                                          const std::vector<Row_gaps>* rows, unsigned padding_sites,
+                                          const Hold_fp_index* fp_index) {
   if (fp.rows.empty() || index >= fp.nets.size()) {
     return {};
   }
@@ -170,9 +187,16 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const p
       master.width * master.height
   };
   std::map<std::string_view, const physical::Component*> cells;
-  for (const auto& c : fp.components) {
-    cells.emplace(c.name.view(), &c);
+  if (!fp_index) {
+    for (const auto& c : fp.components) {
+      cells.emplace(c.name.view(), &c);
+    }
   }
+  const auto cell_of = [&](std::string_view name) -> const physical::Component& {
+    return fp_index ? fp.components.at(fp_index->component.at(name)) : *cells.at(name);
+  };
+  const auto cell_named
+      = [&](std::string_view name) { return fp_index ? fp_index->component.contains(name) : cells.contains(name); };
   double cx = 0, cy = 0;
   for (const auto& pin : net.connections) {
     const auto it = hold.find(Pin_label(pin.instance, pin.pin));
@@ -187,7 +211,7 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const p
       cx += port->x;
       cy += port->y;
     } else {
-      const auto& c = *cells.at(pin.instance.view());
+      const auto& c = cell_of(pin.instance.view());
       const auto& m = tech.macros.at(c.macro);
       if (m.pins.at(pin.pin).direction != "INPUT") {
         continue;
@@ -246,7 +270,7 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const p
       x = port->x;
       y = port->y;
     } else {
-      const auto& c       = *cells.at(pin.instance.view());
+      const auto& c       = cell_of(pin.instance.view());
       const auto [dx, dy] = hpwl_offset(tech.macros.at(c.macro), pin.pin, c.place.orientation);
       x                   = c.place.x + dx;
       y                   = c.place.y + dy;
@@ -266,8 +290,9 @@ std::optional<Hold_delay> plan_hold_delay(const physical::Floorplan& fp, const p
     const auto name    = i ? base + "_" + std::to_string(i) : base;
     auto       new_net = name + "_" + edit.output;
     const auto named   = [&](const auto& item) { return item.name == new_net; };
-    if (!cells.contains(name) && std::ranges::none_of(fp.nets, named) && std::ranges::none_of(fp.special_nets, named)
-        && std::ranges::none_of(fp.terminals, named)) {
+    if (fp_index ? !cell_named(name) && !fp_index->taken.contains(new_net)
+                 : !cell_named(name) && std::ranges::none_of(fp.nets, named) && std::ranges::none_of(fp.special_nets, named)
+                       && std::ranges::none_of(fp.terminals, named)) {
       edit.cell.name = name;
       edit.new_net   = std::move(new_net);
       return edit;
@@ -611,7 +636,8 @@ std::vector<Hold_batch_target> plan_hold_batch(const physical::Floorplan& fp, co
 }
 
 std::vector<Hold_delay> insert_hold_chain(physical::Floorplan& fp, const physical::Technology& tech,
-                                          const Hold_batch_target& target, std::vector<Row_gaps>& rows, unsigned padding_sites) {
+                                          const Hold_batch_target& target, std::vector<Row_gaps>& rows, unsigned padding_sites,
+                                          Hold_fp_index* index) {
   // plan_hold_delay moves the pins it finds failing in this map: mark exactly the target's sinks.
   Endpoint_hold moved;
   for (const auto& c : target.sinks) {
@@ -620,11 +646,15 @@ std::vector<Hold_delay> insert_hold_chain(physical::Floorplan& fp, const physica
   std::vector<Hold_delay> edits;
   size_t                  net = target.net;
   for (const auto* driver : target.chain) {
-    auto edit = plan_hold_delay(fp, tech, *driver, moved, net, &rows, padding_sites);
+    auto edit = plan_hold_delay(fp, tech, *driver, moved, net, &rows, padding_sites, index);
     if (!edit) {
       break;
     }
     insert_hold_delay(fp, *edit);
+    if (index) {
+      index->component.emplace(fp.components.back().name.view(), fp.components.size() - 1);
+      index->taken.insert(fp.nets.back().name.view());
+    }
     reserve_gaps(rows, padded_rect(tech, edit->cell, padding_sites));
     net = fp.nets.size() - 1;  // the next cell goes between this one and the sinks
     edits.push_back(std::move(*edit));

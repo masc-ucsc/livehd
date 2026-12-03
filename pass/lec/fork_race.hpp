@@ -6,10 +6,23 @@
 // ind|bmc fork race so BOTH lec (Query_result method ladder) and verify
 // (Verify_result strategy race) run over the same fork/pipe/poll/reap loop.
 // Forks one child process per method; each runs its method closure, serializes
-// its result over a pipe, and _exit()s (no atexit/dtors). The parent polls; the
-// FIRST result that satisfies `trust` cancels (SIGKILL) the remaining children.
-// If no result is trustworthy, every child runs to completion (or to the wall
-// deadline) and all results are collected for the caller to merge.
+// its result over a pipe, and _exit()s (no atexit/dtors). The parent polls.
+//
+// DETERMINISTIC WINNER (owner rule 2026-12-02: no result may depend on which
+// process happens to finish first under the host's load). Results are REVEALED
+// in method-index order: result i is looked at (trust, resolve) only once every
+// method j < i has finished and was revealed, so `trust`/`resolve` see the same
+// sequence of states on any machine. The winner is the LOWEST-index result that
+// `trust` accepts; methods after it are cancelled (SIGKILL) and their results,
+// finished or not, are discarded. If no result is trustworthy, every child runs
+// to completion and all results are collected for the caller to merge. Each
+// method is bounded by its own deterministic work budget (cvc5 rlimit-per,
+// livehd::work_clock), never by the race.
+//
+// WORK ACCOUNTING. Each child reports the livehd::work_clock units it spent;
+// the parent charges its own work_clock the sum over the revealed methods (the
+// winner and every method before it, or all of them), so a caller's shared
+// work allowance keeps counting work done in its racers, deterministically.
 //
 // cvc5 cross-instance thread-safety is unverified, so methods race as PROCESSES
 // (never threads). Children fork from a clean state (no cvc5 TermManager in the
@@ -17,21 +30,17 @@
 // before constructing any cvc5 object in the parent.
 //
 // DEFERRED METHODS. `start_after_ms(i)` > 0 makes method i a fallback leg: it
-// is not started before the race has run that long without a trusted result
-// (or every method started so far has finished). Methods start in index
-// order, so deferred ones go last. lec's combinational int-blast retry uses it:
-// a miter the BV solve settles quickly never pays for the second solver.
+// starts only once every method started so far has finished without a trusted
+// result (never on elapsed time). Methods start in index order, so deferred
+// ones go last. lec's combinational int-blast retry uses it: a miter the BV
+// solve settles never pays for the second solver.
 //
-// WALL DEADLINE. cvc5's tlimit-per bounds a checkSat, NOT the preprocessing a
-// push()/refreshAssertions runs (NonClausalSimp, SubstitutionMap::apply) nor a
-// single eager CaDiCaL solve, so a racer CAN outlive formal.timeout without
-// bound: a parent that waited with poll(-1) turned formal.timeout=60 into a 15+
-// minute run (lhdtrack br_fifo_shared_dynamic_flops asap7, 660 s "timeout").
-// `deadline_ms` > 0 makes the parent poll with finite timeouts and, once the
-// deadline passes, SIGKILL every child still running, reap it, and mark it
-// `timed_out` with no result. A killed racer can only LOSE information: the
-// caller reports it as Unknown, never as a verdict. `deadline_ms` <= 0 waits
-// for the children forever (the old behavior). See race_deadline_ms().
+// NO WALL DEADLINE. The retired race deadline (formal.work_budget-derived, SIGKILL
+// at a wall time) made the verdict depend on the host's load. A racer stuck in
+// work cvc5 does not count (a preprocessing step that never spends resources)
+// is caught only by the process watchdog (formal.watchdog_s), which FAILS the
+// run naming the stage -- never a quiet Unknown. `deadline_ms` is ignored and
+// kept only for the callers' signature; `budget_spent` stays all false.
 //
 // R must be default-constructible. `run_method(i)` runs method i and returns R
 // (called ONLY in the forked child). `ser`/`deser` are the wire codec.
@@ -40,13 +49,17 @@
 // in-process sequential fallback. A child that dies without a valid result
 // leaves results[i] == R{} with done[i] == true (the caller tags it); a child
 // the deadline killed leaves results[i] == R{}, done[i] == false and
-// timed_out[i] == true.
+// budget_spent[i] == true.
 //
-// TEST HOOK: LHD_LEC_RACER_STALL_S=<secs> makes every racer sleep that long
-// before running its method — the stand-in for a cvc5 preprocessing step that
-// never returns, so the deadline path is testable end to end.
-// LHD_LEC_RACER_STALL_ONLY=<i> limits the stall to racer i, so a test can
-// wall-kill one strategy while its sibling finishes (verify: 0 = bmc-first).
+// TEST HOOKS. LHD_LEC_RACER_STALL_S=<secs> makes every racer sleep that long
+// before running its method -- the stand-in for a slow or loaded host, which
+// must change NO verdict (no wall deadline exists any more).
+// LHD_LEC_RACER_SPEND_UNITS=<units> makes every racer spend that many work
+// units (formal.work_budget units, charged to its work_clock and reported as
+// its work) before running its method -- the deterministic stand-in for a
+// preprocessing step that eats the racer's allowance, so the budget-exhausted
+// path is testable end to end without any wall clock.
+// LHD_LEC_RACER_STALL_ONLY=<i> limits both to racer i (verify: 0 = bmc-first).
 // `racer_id_base` offsets that id for a caller that runs its methods as
 // successive one-racer races (verify's cache-active path: bmc-first = 0, then
 // ind-first = 1), so the hook names the same strategy on both paths.
@@ -56,7 +69,7 @@
 // deadline then held its slot for the whole race while a queued method -- the
 // one that would have settled it in milliseconds -- was never started: a loaded
 // `bazel test //...` leaves one slot per race, and a bmc arm deepening to the
-// wall starved the induction arm that proves the design in 0.1 s (TIMEOUT-time
+// wall starved the induction arm that proves the design in 0.1 s (TIMEOUT-budget
 // for a provable design). So when a method waits and no slot frees for a
 // quantum (race_slice_quantum_ms), the parent SIGSTOPs the longest-running
 // racer's group and hands ITS slot to the waiting method, round-robin. Never
@@ -97,6 +110,7 @@
 #include "job_manager.hpp"
 #include "process_group.hpp"
 #include "query.hpp"
+#include "work_clock.hpp"
 
 namespace livehd::lec {
 
@@ -104,12 +118,11 @@ template <class R>
 struct Race_result {
   bool                     forked       = true;   // false => run the sequential fallback
   int                      winner       = -1;     // first trustworthy method index, or -1
-  bool                     deadline_hit = false;  // the wall deadline fired (>= 1 racer killed)
-  long long                deadline_ms  = 0;      // the deadline the race ran under (0 = none)
-  long long                elapsed_ms   = 0;      // parent wall time of the whole race
+  long long                elapsed_ms   = 0;      // STATS: parent wall time of the whole race
+  int64_t                  work_charged = 0;      // work_clock units charged to the caller (revealed racers)
   std::vector<R>           results;               // per-method result (default R{} if a child died / was killed)
   std::vector<bool>        done;                  // whether method i produced any result
-  std::vector<bool>        timed_out;             // method i was SIGKILLed at the deadline (no result)
+  std::vector<int64_t>     work;                  // work_clock units method i reported (0 = no result)
   // Why method i DIED without a valid result ("" = it did not): the decoded wait
   // status (child_death_cause). An out-of-memory death says "out of memory", so
   // the caller's undecided detail classifies TIMEOUT-memory; a crash says
@@ -222,8 +235,24 @@ inline void maybe_test_stall(int i) {
   if (const char* s = std::getenv("LHD_LEC_RACER_STALL_S"); s != nullptr && *s != '\0') {
     const long secs = std::strtol(s, nullptr, 10);
     if (secs > 0) {
-      ::sleep(static_cast<unsigned>(secs));
+      ::sleep(static_cast<unsigned>(secs));  // a wall delay only: it must change no verdict
     }
+  }
+  if (const char* s = std::getenv("LHD_LEC_RACER_SPEND_UNITS"); s != nullptr && *s != '\0') {
+    const long units = std::strtol(s, nullptr, 10);
+    if (units > 0) {
+      livehd::work_clock::charge(std::chrono::duration_cast<livehd::work_clock::duration>(std::chrono::seconds(units)));
+    }
+  }
+}
+
+// TEST HOOK: LHD_LEC_RACER_OOM=<i> makes racer i die out of memory (a
+// std::bad_alloc before its method runs) -- the deterministic stand-in for a
+// racer the RLIMIT_AS backstop kills, so the "one strategy produced no result"
+// merge is testable without exhausting real memory.
+inline void maybe_test_oom(int i) {
+  if (const char* s = std::getenv("LHD_LEC_RACER_OOM"); s != nullptr && *s != '\0' && std::strtol(s, nullptr, 10) == i) {
+    throw std::bad_alloc();
   }
 }
 
@@ -267,9 +296,9 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
   std::vector<long long> started_at(nmethods, 0);
   out.results.assign(static_cast<size_t>(nmethods), R{});
   out.done.assign(static_cast<size_t>(nmethods), false);
-  out.timed_out.assign(static_cast<size_t>(nmethods), false);
   out.death.assign(static_cast<size_t>(nmethods), std::string{});
-  out.deadline_ms = deadline_ms > 0 ? deadline_ms : 0;
+  out.work.assign(static_cast<size_t>(nmethods), 0);
+  (void)deadline_ms;  // no race deadline: see NO WALL DEADLINE
   const auto t0   = std::chrono::steady_clock::now();
   auto       ms   = [&t0]() {
     return static_cast<long long>(
@@ -285,7 +314,7 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
   // `slice_at` is when a racer last got the CPU.
   const int                     resident_cap = static_cast<int>(std::max(2u, manager.ceiling()));
   const int                     share_ways   = std::min(nmethods, resident_cap);
-  const long long               quantum      = race_slice_quantum_ms(out.deadline_ms);
+  const long long               quantum      = race_slice_quantum_ms(0);
   std::vector<bool>             stopped(nmethods, false);
   std::vector<long long>        slice_at(nmethods, 0);
   std::vector<int>              parked;
@@ -361,13 +390,19 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
                      nmethods,
                      static_cast<unsigned long long>(share >> 20));
       }
-      race_detail::maybe_test_stall(stall_id ? stall_id(i) : racer_id_base + i);
       // Nothing may unwind out of the child: it would continue in the CALLER's
       // frames as a second copy of the process. An escape exits with a code
       // the parent decodes (child_death_cause).
       try {
-        R           r    = run_method(i);
-        std::string blob = frame_blob(ser(r));
+        const int64_t work0 = livehd::work_clock::units();
+        race_detail::maybe_test_stall(stall_id ? stall_id(i) : racer_id_base + i);
+        race_detail::maybe_test_oom(stall_id ? stall_id(i) : racer_id_base + i);
+        R             r     = run_method(i);
+        // Payload = serialized result + the 8-byte work count this racer spent.
+        std::string   body  = ser(r);
+        const int64_t spent = livehd::work_clock::units() - work0;
+        body.append(reinterpret_cast<const char*>(&spent), sizeof spent);
+        std::string blob = frame_blob(body);
         race_detail::write_fd_all(wfd[i], blob.data(), blob.size());
       } catch (const std::bad_alloc&) {
         ::_exit(kChildExitBadAlloc);
@@ -403,11 +438,11 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
     race_detail::continue_tree(pid[j]);
   };
   int  next = 0;
-  // A DEFERRED method (start_after_ms) is a fallback leg: it starts once the
-  // race has run that long without a trusted result, or at once when every
-  // racer started so far has already finished.
+  // A DEFERRED method (start_after_ms(i) > 0) is a fallback leg: it starts only
+  // when every racer started so far has finished (and none won: the loop stops
+  // at a winner). Never on elapsed time.
   auto due  = [&](int i) {
-    if (!start_after_ms || ms() >= start_after_ms(i)) {
+    if (!start_after_ms || start_after_ms(i) <= 0) {
       return true;
     }
     for (int j = 0; j < nmethods; ++j) {
@@ -501,26 +536,39 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
 
   std::vector<std::string> bufs(nmethods);
   int                      remaining = nmethods;
+  // Results finished (EOF) but not yet revealed wait here until every lower
+  // index is revealed: the deterministic order (see DETERMINISTIC WINNER).
+  std::vector<bool>        finished(nmethods, false);
+  int                      revealed = 0;
+  auto                     masked   = [&]() {  // the state as of the revealed prefix only
+    Race_result<R> view = out;
+    for (int j = revealed; j < nmethods; ++j) {
+      view.done[j]    = false;
+      view.results[j] = R{};
+      view.death[j].clear();
+    }
+    return view;
+  };
+  auto reveal = [&]() {
+    while (revealed < nmethods && out.winner < 0 && finished[revealed]) {
+      const int i = revealed++;
+      if (trust(i, out.results[i])) {
+        out.winner = i;
+      } else if (resolve) {
+        out.winner = resolve(masked());
+      }
+    }
+  };
   while (remaining > 0 && out.winner < 0) {
     admit_all();
-    if (out.deadline_ms <= 0 || ms() < out.deadline_ms) {
-      rotate();
-    }
+    rotate();
     if (!fork_ok) {
       break;
     }
-    // Finite poll: never block past the deadline. The cap of 1 s per poll is
-    // only a re-check cadence; a child's EOF still wakes the poll immediately.
+    // The 10 ms poll is only an admission re-check cadence while a method
+    // waits for a slot; a child's EOF wakes the poll immediately.
     const bool waiting = next < nmethods || !parked.empty();
-    int        wait_ms = waiting ? 10 : -1;
-    if (out.deadline_ms > 0) {
-      const long long left = out.deadline_ms - ms();
-      if (left <= 0) {
-        out.deadline_hit = true;
-        break;
-      }
-      wait_ms = static_cast<int>(std::min<long long>(left, waiting ? 10 : 1000));
-    }
+    const int                  wait_ms = waiting ? 10 : -1;
     std::vector<struct pollfd> pfds;
     std::vector<int>           map;
     for (int i = 0; i < nmethods; ++i) {
@@ -579,32 +627,44 @@ Race_result<R> fork_race(int nmethods, const std::function<R(int)>& run_method, 
       stopped[i] = false;
       std::erase(parked, i);
       std::string_view payload;
-      if (!unframe_blob(bufs[i], payload) || !deser(payload, out.results[i])) {
+      int64_t          spent = 0;
+      if (unframe_blob(bufs[i], payload) && payload.size() >= sizeof spent) {
+        std::memcpy(&spent, payload.data() + payload.size() - sizeof spent, sizeof spent);
+        payload.remove_suffix(sizeof spent);
+      } else {
+        payload = {};
+      }
+      if (payload.empty() || !deser(payload, out.results[i])) {
         out.results[i] = R{};  // truncated/absent frame: no result, never a partial verdict
         out.death[i]   = child_death_cause(status, usage, share_ways, false);
+        spent          = 0;
       }
-      if (trust(i, out.results[i])) {
-        out.winner = i;
-      } else if (resolve) {
-        out.winner = resolve(out);
-      }
+      out.work[i] = spent;
+      finished[i] = true;
+    }
+    reveal();
+  }
+  // Methods after the winner lose, whether or not they already finished: what
+  // the caller sees must not depend on which of them happened to be quicker.
+  if (out.winner >= 0) {
+    for (int i = out.winner + 1; i < nmethods; ++i) {
+      out.done[i]    = false;
+      out.results[i] = R{};
+      out.death[i].clear();
+      out.work[i] = 0;
     }
   }
-  // Reap: kill any worker still running (the losers, or every racer the
-  // deadline caught) together with everything it forked, wait on all (no
-  // zombies). A racer killed by the deadline
-  // is recorded as timed_out with the default (no-verdict) result: whatever
-  // partial bytes it wrote are discarded, never deserialized.
   for (int i = 0; i < nmethods; ++i) {
-    if (!out.done[i] && out.deadline_hit && out.winner < 0) {
-      out.timed_out[i] = true;
+    if (out.done[i]) {
+      out.work_charged += out.work[i];
     }
-    if (!out.done[i] && pid[i] > 0) {
+  }
+  livehd::work_clock::charge(out.work_charged);
+  // Reap: kill any worker still running (the losers after the winner)
+  // together with everything it forked, wait on all (no zombies).
+  for (int i = 0; i < nmethods; ++i) {
+    if (pid[i] > 0) {
       race_detail::kill_tree(pid[i]);
-      if (out.winner < 0 && out.deadline_hit) {
-        out.timed_out[i] = true;
-        out.results[i]   = R{};
-      }
     }
     if (rfd[i] >= 0) {
       ::close(rfd[i]);

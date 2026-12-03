@@ -54,10 +54,10 @@ compile b1.v b1_lg dut
 compile b2.v b2_lg dut
 
 # final_word: the verdict word of the FINAL top-level `lec: '<top>' <WORD>` line
-# (pass/lec/property_types.hpp: PROVEN-full, PROVEN-bounded(n), TIMEOUT-time,
+# (pass/lec/property_types.hpp: PROVEN-full, PROVEN-bounded(n), TIMEOUT-budget,
 # REFUTED-cex, REFUTED-unchecked, ...); empty when the run printed none.
 final_word() {
-  grep -aE "^lec: '[^']+' " | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(time|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' '
+  grep -aE "^lec: '[^']+' " | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(budget|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' '
 }
 # verdict $impl $ref $top $phase  -> echoes PROVEN (full or bounded) | the final verdict word
 verdict() {
@@ -123,7 +123,7 @@ elif ! $LHD compile "$WORK/c_prp/latch_pair.prp" --top latch_pair \
   echo "FAIL: recompile emitted latch_pair Pyrope"; fail=1
 else
   c_out=$($LHD lec --set formal.effort=proof --impl "lg:$WORK/c_impl_lg" --ref "lg:$WORK/c_ref_lg" --top latch_pair \
-          --set formal.engine=ind --set formal.timeout=10 --workdir "$WORK/q_c" 2>&1)
+          --set formal.engine=ind --set formal.work_budget=10 --workdir "$WORK/q_c" 2>&1)
   if ! grep -qa "^lec: .* PROVEN-full" <<<"$c_out"; then
     echo "FAIL: latch round trip was not PROVEN-full"; fail=1
   # Pin the EXACT proof arm. BOTH phase arms spell the word "microstep", so
@@ -181,7 +181,7 @@ if ! $LHD compile "$WORK/d.v" --reader slang --top latch_pair \
   echo "FAIL: compile latch_pair (conditional-fill spelling)"; fail=1
 else
   d_out=$($LHD lec --set formal.effort=proof --impl "lg:$WORK/d_lg" --ref "lg:$WORK/c_ref_lg" --top latch_pair \
-          --set formal.engine=ind --set formal.timeout=10 --workdir "$WORK/q_d" 2>&1)
+          --set formal.engine=ind --set formal.work_budget=10 --workdir "$WORK/q_d" 2>&1)
   if ! grep -qa "^lec: .* PROVEN-full" <<<"$d_out"; then
     echo "FAIL: latch spelling pair was not PROVEN-full"; fail=1
   elif ! grep -qa "phase-step induction" <<<"$d_out"; then
@@ -242,7 +242,7 @@ everdict() {
   shift 3
   $LHD lec --set formal.effort=proof --impl "$WORK/$impl" --ref "$WORK/$ref" --top e_gated --set formal.simfail_run=false "$@" \
        --workdir "$WORK/q_e_$tag" 2>&1 \
-    | final_word | sed -E 's/^(TIMEOUT-(time|memory)|REFUTED-unchecked)$/UNDECIDED/'
+    | final_word | sed -E 's/^(TIMEOUT-(budget|memory)|REFUTED-unchecked)$/UNDECIDED/'
 }
 for s in hier flat; do
   expect "E $s vs complemented ref (auto)" "$(everdict e_$s.v e_ref_bad.v ${s}_bad)" "REFUTED-cex"
@@ -250,7 +250,7 @@ for s in hier flat; do
 done
 # The induction arm alone (semdiff off, no BMC): the complemented pair must
 # stay open, and the equal pair must prove through the compared bridge.
-e_ind=(--set formal.engine=ind --set formal.semdiff=off --set formal.timeout=10)
+e_ind=(--set formal.engine=ind --set formal.semdiff=off --set formal.work_budget=10)
 expect "E hier vs complemented ref (ind)" "$(everdict e_hier.v e_ref_bad.v hier_bad_ind "${e_ind[@]}")" "UNDECIDED"
 expect "E flat vs complemented ref (ind)" "$(everdict e_flat.v e_ref_bad.v flat_bad_ind "${e_ind[@]}")" "UNDECIDED"
 expect "E hier vs equal ref (ind)" "$(everdict e_hier.v e_ref_ok.v hier_ok_ind "${e_ind[@]}")" "PROVEN-full"

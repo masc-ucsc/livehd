@@ -184,6 +184,83 @@ TEST_F(ClockGateMerge, AnInfeasibleDomainLeavesItsSinksOnTheNetAndIsReportedNotF
   EXPECT_GT(infeasible, 0u);
   EXPECT_TRUE(run.buffers.empty());
 }
+TEST_F(ClockGateMerge, RetainedGatePinsTheSourceCannotDriveJoinTheTree) {
+  // Three latch clock gates fork at the clock port; each gate's clock pin is on the private net of one buf_1 at the die
+  // corner, so the three pins stay on that buffer (retained), 0.9 mm apart. buf_1 cannot drive that wire even without a
+  // tree (NVDLA partition_o: a synthesis BUFx2 and 'no legal clock repeater chain from source'). The pins join the tree.
+  auto fp = pair();
+  fp.die  = {0, 0, 1000000, 1000000};
+  fp.rows.clear();
+  for (int i = 0; i < 360; ++i) {
+    fp.rows.push_back({"row" + std::to_string(i),
+                       "unithd",
+                       0,
+                       i * 2720,
+                       2100,
+                       460,
+                       i % 2 ? physical::Orientation::FS : physical::Orientation::N});
+  }
+  const auto flop = fp.components.at(2);
+  fp.components.clear();
+  const auto place = [&](std::string name, std::string macro, int64_t x, int64_t y) {
+    auto c              = flop;
+    c.name              = name;
+    c.macro             = macro;
+    c.place.x           = x;
+    c.place.y           = y - y % 2720;
+    c.place.orientation = (c.place.y / 2720) % 2 ? physical::Orientation::FS : physical::Orientation::N;
+    fp.components.push_back(c);
+  };
+  std::erase_if(fp.nets,
+                [](const physical::Net& n) { return !n.name.starts_with("d") && !n.name.starts_with("q") && n.name != "en"; });
+  auto net = [&](Name name) -> auto& { return *std::ranges::find(fp.nets, name, &physical::Net::name); };
+  for (auto& n : fp.nets) {
+    std::erase_if(n.connections, [](const physical::Connection& c) { return c.instance != "PIN"; });
+  }
+  place("src", "sky130_fd_sc_hd__buf_1", 10000, 10880);
+  fp.nets.push_back({
+      "io_aclk",
+      {{"PIN", "io_aclk"}, {"src", "A"}}
+  });
+  fp.nets.push_back({"gck", {{"src", "X"}}});
+  const std::array<std::pair<int64_t, int64_t>, 3> far{
+      {{900000, 10880}, {10000, 900000}, {900000, 900000}}
+  };
+  for (int i = 0; i < 3; ++i) {
+    const auto k = std::to_string(i);
+    place("l" + k, "sky130_fd_sc_hd__dlxtn_1", 20000 + 8000 * i, 16320);
+    place("g" + k, "sky130_fd_sc_hd__nand2_1", far[i].first, far[i].second);
+    place("r" + k, "sky130_fd_sc_hd__dfxtp_1", far[i].first + 4000, far[i].second);
+    net("io_aclk").connections.push_back({"l" + k, "GATE_N"});
+    net("gck").connections.push_back({"g" + k, "A"});
+    net("en").connections.push_back({"l" + k, "D"});
+    fp.nets.push_back({
+        "e" + k,
+        {{"l" + k, "Q"}, {"g" + k, "B"}}
+    });
+    fp.nets.push_back({
+        "c" + k,
+        {{"g" + k, "Y"}, {"r" + k, "CLK"}}
+    });
+    net("d" + k).connections.push_back({"r" + k, "D"});
+    net("q" + k).connections.push_back({"r" + k, "Q"});
+  }
+  std::erase_if(fp.nets, [](const physical::Net& n) { return n.connections.size() < 2; });
+  std::erase_if(fp.terminals, [&](const physical::Terminal& t) {
+    return std::ranges::find(fp.nets, Name(t.net), &physical::Net::name) == fp.nets.end();
+  });
+  const auto run = build(std::move(fp), 10, 0);
+  ASSERT_EQ(run.report["discrete_clock_gates"].Size(), 3u);
+  bool gated = false;
+  for (const auto& network : run.report["networks"].GetArray()) {
+    EXPECT_FALSE(network.HasMember("infeasible")) << network["source_net"].GetString() << ": " << network["infeasible"].GetString();
+    if (network["source_net"] == "gck") {
+      gated = true;
+      EXPECT_FALSE(network["branches"].Empty());
+    }
+  }
+  EXPECT_TRUE(gated);
+}
 TEST_F(ClockGateMerge, ASearchThatCannotRunSaysWhyInTheReport) {
   const auto run = build(pair(), 10, 2, .05, "set_clock_gating_check_nonsense 1 [get_ports en]\n");
   ASSERT_TRUE(run.report.HasMember("skipped_searches")) << "an unsupported SDC command must be reported";
@@ -664,6 +741,19 @@ TEST_F(ClockGateMerge, BalancingHonorsAZeroSinkOffsetBudget) {
   EXPECT_STREQ(search["balance_decision"].GetString(), "clock_offset");
   EXPECT_EQ(candidate.buffers, nominal.buffers);
   EXPECT_EQ(candidate.placed.floorplan.nets, nominal.placed.floorplan.nets);
+}
+
+TEST_F(ClockGateMerge, BalanceBoundsDropTheSinkOffsetBudget) {
+  // synth.place.pcrs.balance_bounds=hold|setup: the arrival offset bound (meant for useful skew) does not judge balancing.
+  opts.clock_arrival_targets.emplace("r0:CLK", std::pair{500., 0.});
+  opts.clock_balance = true;
+  for (const uint8_t bounds : {uint8_t{1}, uint8_t{2}}) {
+    opts.clock_balance_bounds = bounds;
+    auto        candidate     = build(pair(), 10, 0, 0);
+    const auto& search        = candidate.report["useful_skew"];
+    ASSERT_TRUE(search.HasMember("balance_decision"));
+    EXPECT_STRNE(search["balance_decision"].GetString(), "clock_offset") << int(bounds);
+  }
 }
 
 TEST_F(ClockGateMerge, RaisingASharedGateRemovesUngatedDistributionAheadOfIt) {

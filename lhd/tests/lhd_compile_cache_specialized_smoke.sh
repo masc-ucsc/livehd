@@ -74,7 +74,7 @@ compile edited warm_work
 compile cold cold_work --set lhd.incremental=false
 [ "$("$LHD" tool diff "lg:$W/cold" "lg:$W/edited" --structural -q)" = identical ]
 "$LHD" lec --impl "lg:$W/edited" --ref "lg:$W/cold" --top top \
-  --workdir "$W/proof" --result-json "$W/proof.json" --set formal.timeout=5 --set formal.engine=ind
+  --workdir "$W/proof" --result-json "$W/proof.json" --set formal.work_budget=5 --set formal.engine=ind
 python3 - "$W/proof.json" <<'PYCHECK'
 import json
 import sys

@@ -119,12 +119,12 @@ TEST(Satlegalize, MissingGridUnknownAndFixedSpaceFallBack) {
   EXPECT_TRUE(missing.accepted.empty());
   EXPECT_EQ(f.fp.components, original.components);
   f.fp.tracks.push_back({"Y", "M1", 50, 6, 100});
-  options.milliseconds = 0;
+  options.conflicts    = 0;
   auto unknown         = satlegalize(f.tech, f.fp, f.timing, options);
   EXPECT_TRUE(unknown.accepted.empty());
   EXPECT_GT(unknown.unknown, 0);
   EXPECT_EQ(f.fp.components, original.components);
-  options.milliseconds = 50;
+  options.conflicts    = kSatlegalizeConflicts;
   for (auto& c : f.fp.components) {
     c.place.status = physical::Status::FIXED;
   }
@@ -415,7 +415,7 @@ Satlegalize_options spill_options() {
   options.move_sites                                 = 2;
   options.max_pairs                                  = 1;
   options.boundary_growth                            = 1;
-  options.milliseconds                               = 2000;
+  options.conflicts                                  = 10000;
   return options;
 }
 void expect_no_overlap(const physical::Floorplan& fp) {
@@ -1105,7 +1105,7 @@ TEST(Satlegalize, PackingProbeSeparatesMenuInfeasibilityFromAlignmentAndTimeout)
       if (scenario == 0) {
         f.fp.components[1].place = f.fp.components[0].place;
       } else if (scenario == 2) {
-        options.milliseconds = 0;
+        options.conflicts = 0;
       }
       const auto original = f.fp.components;
       const auto report   = satlegalize(f.tech, f.fp, f.timing, options);

@@ -117,22 +117,24 @@ echo "$out" | grep -q '"name":"formal.lec.assume_check"' \
   && fail "assume_check must be shared as formal.assume_check, not formal.lec.assume_check: $out"
 echo "$out" | grep -q '"name":"compile.formal.assume_check"' \
   && fail "the internal compile mirror must not be listed as a second canonical option: $out"
-# pass.formal's OWN timeout/reset (compile.formal.*) share a NAME with pass.lec's
-# formal.timeout / formal.reset, not a meaning: the common/specific split keys on
-# (method, flag), so a name collision hides neither namespace's option.
-echo "$out" | grep -q '"name":"compile.formal.timeout","method":"pass.formal","default":"10"' \
-  || fail "compile.formal.timeout (pass.formal's own budget) must be listed: $out"
+# pass.formal's OWN reset (compile.formal.reset) shares a NAME with pass.lec's
+# formal.reset, not a meaning: the common/specific split keys on (method, flag),
+# so a name collision hides neither namespace's option. Its budget is a count
+# (compile.formal.question_budget); the wall-clock compile.formal.work_budget is retired.
+echo "$out" | grep -q '"name":"compile.formal.question_budget","method":"pass.formal","default":"5600"' \
+  || fail "compile.formal.question_budget (pass.formal's own budget) must be listed: $out"
+echo "$out" | grep -q '"name":"compile.formal.work_budget"' && fail "retired compile.formal.work_budget is still listed"
 echo "$out" | grep -q '"name":"compile.formal.reset","method":"pass.formal"' || fail "compile.formal.reset must be listed: $out"
-echo "$out" | grep -q '"name":"formal.timeout","method":"pass.lec","default":"120"' \
-  || fail "formal.timeout must still be pass.lec's (default 120): $out"
-"$LHD" describe compile.formal.timeout | grep -q '"method":"pass.formal","default":"10"' \
-  || fail "describe compile.formal.timeout must resolve to pass.formal"
+echo "$out" | grep -q '"name":"formal.work_budget","method":"pass.lec","default":"120"' \
+  || fail "formal.work_budget must still be pass.lec's (default 120): $out"
+"$LHD" describe compile.formal.question_budget | grep -q '"method":"pass.formal","default":"5600"' \
+  || fail "describe compile.formal.question_budget must resolve to pass.formal"
 echo "$out" | grep -q '"name":"formal.strict"' && fail "removed formal.strict is still listed"
 echo "$out" | grep -q '"name":"formal.simfail","method":"pass.lec","default":"true"' || fail "formal.simfail missing or wrong: $out"
 echo "$out" | grep -q '"name":"formal.simfail_run","method":"pass.lec","default":"true"' || fail "formal.simfail_run missing or wrong: $out"
 echo "$out" | grep -q '"name":"formal.lec.simfail"' && fail "simfail must be shared as formal.simfail, not formal.lec.simfail: $out"
 # the verify engine reads ignore_memory too, so it is COMMON (bare formal.*) -- the spelling every diagnostic
-# already prints. min_timeout / hard_timeout_mult are fixed internals now (formal.timeout is the one budget).
+# already prints. min_timeout / hard_timeout_mult are fixed internals now (formal.work_budget is the one budget).
 echo "$out" | grep -q '"name":"formal.ignore_memory","method":"pass.lec"' || fail "formal.ignore_memory (common) missing: $out"
 ! echo "$out" | grep -q '"name":"formal.hard_timeout_mult"\|"name":"formal.min_timeout"' \
   || fail "retired formal.hard_timeout_mult/min_timeout still listed: $out"
@@ -303,13 +305,13 @@ echo "$simlist" | grep -q '^sim\.checkpoint_min_secs=10' || fail "list options s
 "$LHD" compile "$PRP" --set compile.sim.vcd=1 --workdir "$W/w11b" -q >"$W/r11b.json" 2>/dev/null && fail "--set compile.sim.vcd must fail"
 grep -q "use --set sim.vcd=1 instead" "$W/r11b.json" || fail "dead compile.sim.vcd must name the replacement: $(cat "$W/r11b.json")"
 # same for the removed lec.* namespace: common flags point at formal.*, pairing
-# flags at formal.lec.*, and renamed flags compose (lec.minetimeout -> formal.spec_mining_timeout)
+# flags at formal.lec.*, and renamed flags compose (lec.minetimeout -> formal.spec_mining_work)
 "$LHD" compile "$PRP" --set lec.solver=lgyosys --workdir "$W/w11d" -q >"$W/r11d.json" 2>/dev/null && fail "--set lec.solver must fail (namespace removed)"
 grep -q "use --set formal.solver=lgyosys instead" "$W/r11d.json" || fail "lec.solver must point at formal.solver: $(cat "$W/r11d.json")"
 "$LHD" compile "$PRP" --set lec.hier=false --workdir "$W/w11e" -q >"$W/r11e.json" 2>/dev/null && fail "--set lec.hier must fail (namespace removed)"
 grep -q "use --set formal.lec.hier=false instead" "$W/r11e.json" || fail "lec.hier must point at formal.lec.hier: $(cat "$W/r11e.json")"
 "$LHD" compile "$PRP" --set lec.minetimeout=9 --workdir "$W/w11f" -q >"$W/r11f.json" 2>/dev/null && fail "--set lec.minetimeout must fail"
-grep -q "use --set formal.spec_mining_timeout=9 instead" "$W/r11f.json" || fail "lec.minetimeout must compose both renames: $(cat "$W/r11f.json")"
+grep -q "use --set formal.spec_mining_work=9 instead" "$W/r11f.json" || fail "lec.minetimeout must compose both renames: $(cat "$W/r11f.json")"
 # a leaf DELETED outright under a removed namespace names the deletion's own
 # reason, never a rewrite into a second rejected spelling (lec.cache ->
 # "use formal.lec.cache" -> "was removed" was a two-step dead end); the sim.*

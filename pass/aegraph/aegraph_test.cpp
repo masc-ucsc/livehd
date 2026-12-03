@@ -721,7 +721,7 @@ TEST(Aegraph, ElaboratedGraphIsEquivalentToTheInput) {
   ASSERT_LT(arith(impl), arith(ref));
   livehd::lec::Lec_options options;
   options.cones   = "false";
-  options.timeout = 10;
+  options.work_budget = 10;
   const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
   EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;
 }
@@ -766,7 +766,7 @@ TEST(Aegraph, WideChainFlattensIntoOneBank) {
     }
     livehd::lec::Lec_options options;
     options.cones   = "false";
-    options.timeout = 10;
+    options.work_budget = 10;
     const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
     EXPECT_NE(result.verdict, livehd::lec::Verdict::Refuted) << result.detail;
   }
@@ -807,7 +807,7 @@ TEST(Aegraph, SharedChainLinkStopsTheFlatten) {
   EXPECT_EQ(count_op(impl, Ntype_op::Or), 2u) << "the shared Or(i0,i1) and one bank over it plus i2..i5";
   livehd::lec::Lec_options options;
   options.cones   = "false";
-  options.timeout = 10;
+  options.work_budget = 10;
   const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
   EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;
 }
@@ -908,7 +908,7 @@ TEST(Aegraph, PostStepsKeepTheGraphEquivalent) {
   }
   livehd::lec::Lec_options options;
   options.cones   = "false";
-  options.timeout = 10;
+  options.work_budget = 10;
   const auto result = livehd::lec::prove_equal(ref.get(), impl.get(), options);
   EXPECT_NE(result.verdict, livehd::lec::Verdict::Refuted) << result.detail;
 }
@@ -1010,7 +1010,7 @@ TEST(Aegraph, PackedFalseCycleIsResolvedInThePrePass) {
   }
   livehd::lec::Lec_options options;
   options.cones   = "false";
-  options.timeout = 20;
+  options.work_budget = 20;
   const auto result = livehd::lec::prove_equal(orig.get(), aeg.get(), options);
   EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;
 }
@@ -1035,7 +1035,7 @@ TEST(Aegraph, PreflightEngineOnTheDemuxShapeIsStampedAndEquivalent) {
   }
   livehd::lec::Lec_options lec;
   lec.cones   = "false";
-  lec.timeout = 20;
+  lec.work_budget = 20;
   const auto result = livehd::lec::prove_equal(orig.get(), aeg.get(), lec);
   EXPECT_EQ(result.verdict, livehd::lec::Verdict::Proven) << result.detail;
 }

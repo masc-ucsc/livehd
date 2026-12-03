@@ -441,7 +441,10 @@ TEST(ConeDigest, DistinguishesDistinctSymbolsSharingAName) {
 // cones queued behind it: the batch abandons it to cvc5 after its stall budget,
 // a fresh child resumes at the next cone, and the index bookkeeping lands every
 // verdict on its own cone -- all well inside the deadline.
-TEST(ConeAbc, BatchResumesPastAStalledCone) {
+// A hard cone (32-bit multiplier commutativity) ends at its COUNTED limits
+// (conflicts, inspections), never at a wall stall, and the batch goes on to the
+// cones behind it (owner rule 2026-12-02: the same cones are proven on any host).
+TEST(ConeAbc, BatchSettlesEveryConeWithinItsCounts) {
   TermManager tm;
   Sort        wide = tm.mkBitVectorSort(32);
   Sort        bv8  = tm.mkBitVectorSort(8);
@@ -454,19 +457,17 @@ TEST(ConeAbc, BatchResumesPastAStalledCone) {
   const Term  sat  = distinct(tm, a, tm.mkTerm(Kind::BITVECTOR_ADD, {a, tm.mkBitVector(8, 1)}));
   const Term  inv  = distinct(tm, tm.mkTerm(Kind::BITVECTOR_NOT, {tm.mkTerm(Kind::BITVECTOR_NOT, {a})}), a);
 
-  constexpr int64_t                    deadline_ms = 3000;  // a 250 ms stall budget per cone
   std::vector<livehd::lec::Cone_stats> stats;
-  const auto                           t0       = std::chrono::steady_clock::now();
-  const auto                           verdicts = abc_prove_unsat_batch({hard, add, hard, sat, inv}, kLimit, deadline_ms, &stats);
-  const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+  const auto                           verdicts = abc_prove_unsat_batch({hard, add, hard, sat, inv}, kLimit, 0, &stats);
+  const auto                           again    = abc_prove_unsat_batch({hard, add, hard, sat, inv}, kLimit, 0, nullptr);
 
   ASSERT_EQ(verdicts.size(), 5U);
   EXPECT_NE(verdicts[0], Cone_verdict::Refuted) << "commutativity is UNSAT";
   EXPECT_NE(verdicts[2], Cone_verdict::Refuted) << "commutativity is UNSAT";
-  EXPECT_EQ(verdicts[1], Cone_verdict::Proven) << "a+b == b+a behind a stalled cone";
-  EXPECT_EQ(verdicts[3], Cone_verdict::Refuted) << "a vs a+1 behind a stalled cone";
-  EXPECT_EQ(verdicts[4], Cone_verdict::Proven) << "~~a == a after two stalls";
-  EXPECT_LT(ms, deadline_ms) << "a stalled cone held the batch to its deadline";
+  EXPECT_EQ(verdicts[1], Cone_verdict::Proven) << "a+b == b+a behind a hard cone";
+  EXPECT_EQ(verdicts[3], Cone_verdict::Refuted) << "a vs a+1 behind a hard cone";
+  EXPECT_EQ(verdicts[4], Cone_verdict::Proven) << "~~a == a after two hard cones";
+  EXPECT_EQ(verdicts, again) << "the same batch must settle the same cones every time";
 }
 
 TEST(ConeAbc, WideMemoryReadMuxesPreserveDataAndAddress) {

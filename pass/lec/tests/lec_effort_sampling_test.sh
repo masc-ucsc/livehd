@@ -8,7 +8,7 @@
 # not an SMT query. They used to issue one query per trace on a fresh
 # non-incremental solver that re-bit-blasted the whole unrolling, with the
 # register-file contents left free so a "pinned" query was a real search:
-# lhdsuite's dino reached formal.timeout=300 s at `test` (0 vectors reported)
+# lhdsuite's dino reached formal.work_budget=300 s at `test` (0 vectors reported)
 # while a proof took 1.8 s, and never caught its injected ALU bug.
 #
 # Random input values are biased toward the constants the design DECODES an

@@ -14,7 +14,7 @@ struct Solver_query_ctx {
   bool      witness         = true;
   bool      compiler_budget = false;
   bool      int_blast       = false;
-  long long timeout_ms      = 0;
+  long long work_ticks      = 0;  // cvc5 rlimit-per allowance in livehd::work_clock ticks (0 = none)
 };
 struct Solver_profile {
   std::string                                      name;

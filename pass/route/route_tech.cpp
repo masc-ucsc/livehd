@@ -202,7 +202,8 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
         wide = std::max(wide, s.distance);
       }
     }
-    ly.wide = std::max(2 * ly.w, up(wide));
+    ly.wide      = std::max(2 * ly.w, up(wide));
+    ly.rect_only = rules.properties.contains("LEF58_RECTONLY");
     out.layers.push_back(std::move(ly));
   }
   // The default via of each pair of neighbouring layers: one cut, with the narrowest pads across the wires.

@@ -4,7 +4,7 @@
 :pyrope_top: top
 :verilog_top: top
 :lec_top: top
-:lec_set: formal.timeout=5
+:lec_set: formal.work_budget=5
 :lec_grep: PROVEN-full
 */
 // Working spelling: four byte registers carried in a packed register.

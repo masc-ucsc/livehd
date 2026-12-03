@@ -23,6 +23,7 @@
 #include "fast_route_pattern.hpp"
 #include "legroute_internal.hpp"
 #include "steiner_topology.hpp"
+#include "work_budget.hpp"
 
 namespace livehd::placement::lr {
 namespace {
@@ -405,6 +406,14 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
         const double dd                                    = -negative_distance;
         heap.pop();
         ++out.search_pops;
+        if (out.search_pops % 65536 == 0) {
+          // the placement watchdog (synth.place.watchdog_s): fails the run on a livelock, never shortens the search
+          if (place_watchdog_expired()) {
+            place_watchdog_fire(
+                "legroute global route",
+                std::format("net {} ({} pins), {} pending, {} queue pops", k, net.endpoints.size(), left, out.search_pops));
+          }
+        }
         if (out.search_pops % 65536 == 0 && seconds_since(start) >= next_progress) {
           std::fprintf(stderr,
                        "legroute global search: net %zu (%zu pins), %zu pending, %zu queue pops, %.1f s\n",

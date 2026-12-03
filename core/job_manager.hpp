@@ -77,7 +77,9 @@ public:
   bool                owns_slot() const;
   Job_slot            try_acquire(Job_class cls, uint64_t units = 1, uint64_t prediction = 0, bool record_queue = true,
                                   unsigned reserve_cpus = 0, unsigned threads = 1);
-  Job_slot            acquire(Job_class cls, uint64_t units = 1, uint64_t prediction = 0, Clock::time_point deadline = {});
+  // Blocks until admitted (a counted wait: no wall deadline decides anything;
+  // owner rule 2026-12-02). A run stuck here is caught by its process watchdog.
+  Job_slot            acquire(Job_class cls, uint64_t units = 1, uint64_t prediction = 0);
   std::array<Job_stats, static_cast<unsigned>(Job_class::count)> stats() const;
   void                                                           report() const;
   // Used by a parent after killing/reaping a worker, including its nested arms.

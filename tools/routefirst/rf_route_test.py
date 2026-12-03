@@ -434,17 +434,30 @@ END STRAP
         cells = ["- a BUF + FIXED ( 108 270 ) N ;", "- b BUF + FIXED ( 324 270 ) N ;"]
         return self.frame(cells, [f"- n ( a Z ) ( b A ) {wiring};"])
 
-    def test_retry_after_deadline(self):
+    def test_retry_after_work_limit(self):
+        # The cutoff is counted, not timed (owner rule 2026-12-02): one expansion of work lets the first net route and
+        # defers the second (reason work_limit) on any machine and load; a retry with no limit routes it.
         self.with_vias()
-        (self.root / "in.def").write_text(self.two_cells())
-        run = subprocess.run([ROUTER, "--route-worker", "--agent", "--time-limit", "0.000000001", "--verify",
-                              "in.def", "out.def", "tech.lef", "cells.lef"],
-                             cwd=self.root, input="retry 300000 1 1 2\nfinish\n",
-                             capture_output=True, text=True, check=True, timeout=10)
-        initial, resumed, stats = run.stdout.split("\n", 2)
-        self.assertEqual(json.loads(initial)["deferred"], 1)
-        self.assertEqual(json.loads(resumed)["pending"], 0)
-        self.assertEqual(json.loads(stats).get("verify_nets_without_wires", 0), 0)
+        cells = ["- a BUF + FIXED ( 108 270 ) N ;", "- b BUF + FIXED ( 324 270 ) N ;"]
+        (self.root / "in.def").write_text(self.frame(cells, ["- n ( a Z ) ( b A ) ;", "- m ( b Z ) ( a A ) ;"]))
+        for _ in range(2):  # the same count and the same DEF every time
+            run = subprocess.run([ROUTER, "--route-worker", "--agent", "--work-limit", "1", "--verify",
+                                  "in.def", "out.def", "tech.lef", "cells.lef"],
+                                 cwd=self.root, input="retry 300000 1 1 2\nretry 300000 1 1 work=0\nfinish\n",
+                                 capture_output=True, text=True, check=True, timeout=10)
+            initial, refused, resumed, stats = run.stdout.split("\n", 3)
+            first = json.loads(initial)
+            self.assertEqual((first["routed"], first["deferred"]), (1, 1))
+            self.assertEqual(first["failures"][0]["reason"], "work_limit")
+            self.assertIn("work=EXPANSIONS", json.loads(refused)["error"])  # a bare number is the retired seconds
+            self.assertEqual(json.loads(resumed)["pending"], 0)
+            self.assertEqual(json.loads(stats).get("verify_nets_without_wires", 0), 0)
+            self.assertEqual(json.loads(stats).get("nets_stopped_by_work_limit"), 1)
+
+    def test_time_limit_is_retired(self):
+        self.with_vias()
+        err = self.run_router(self.two_cells(), "--time-limit", "100", success=False)
+        self.assertIn("--work-limit", err)
 
     def test_reserve_named_cell_access_before_route(self):
         self.with_vias()
@@ -461,7 +474,7 @@ END STRAP
         self.with_vias()
         (self.root / "in.def").write_text(self.two_cells())
         run = subprocess.run([ROUTER, "--route-worker", "--agent", "--verify", "in.def", "out.def", "tech.lef", "cells.lef"],
-                             cwd=self.root, input="release n\nretry 300000 1 1 2\nfinish\n",
+                             cwd=self.root, input="release n\nretry 300000 1 1 work=0\nfinish\n",
                              capture_output=True, text=True, check=True, timeout=10)
         ready, released, retried, final = run.stdout.split("\n", 3)
         self.assertEqual([json.loads(x)["pending"] for x in (ready, released, retried)], [0, 1, 0])

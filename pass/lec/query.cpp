@@ -328,14 +328,14 @@ std::string memory_index_path(std::string_view hier_name) {
 }
 
 // cvc5's OWN reason for an undecided check, read from the result and never assumed to be the timeout.
-//   TIMEOUT / RESOURCEOUT / INTERRUPTED   a clock/step limit: TIMEOUT-time
+//   TIMEOUT / RESOURCEOUT / INTERRUPTED   a clock/step limit: TIMEOUT-budget
 //   MEMOUT                                 cvc5 ran out of memory: TIMEOUT-memory
 //   INCOMPLETE / UNSUPPORTED / REQUIRES_* / OTHER
 //                                          this engine cannot check this functionality
 //                                          (another engine or profile may; the portfolio goes on)
 //   UNKNOWN_REASON                         cvc5 gave NO reason: a bug, REFUTED-unexplained
 // The wording below is what undecided_outcome / undecided_cause (property_types.hpp) classify.
-std::string cvc5_undecided_detail(const cvc5::Result& r, int timeout_s) {
+std::string cvc5_undecided_detail(const cvc5::Result& r, int budget_units) {
   std::ostringstream name;
   name << r.getUnknownExplanation();
   const std::string why = name.str();
@@ -345,8 +345,9 @@ std::string cvc5_undecided_detail(const cvc5::Result& r, int timeout_s) {
     case cvc5::UnknownExplanation::TIMEOUT:
     case cvc5::UnknownExplanation::RESOURCEOUT:
     case cvc5::UnknownExplanation::INTERRUPTED:
-      return " (hit formal.timeout" + (timeout_s > 0 ? "=" + std::to_string(timeout_s) + "s" : std::string{"=0"}) + ": cvc5 reported "
-             + why + ", a resource limit; a resource limit is a TIMEOUT; raise --set formal.timeout)";
+      return " (work_budget exhausted (formal.work_budget"
+             + (budget_units > 0 ? "=" + std::to_string(budget_units) + " units)" : std::string{"=0)"}) + ": cvc5 reported " + why
+             + ", a resource limit; a resource limit is a TIMEOUT; raise --set formal.work_budget)";
     case cvc5::UnknownExplanation::UNKNOWN_REASON:
       return " (cvc5 gave NO reason (" + why + "): this is a bug; please report it)";
     default:
@@ -724,13 +725,13 @@ namespace {
 //   BMC bounded-Proven (no CEX <= bound)               -> NOT a full PASS;
 //   neither trustworthy                                -> inconclusive.
 // cvc5 cross-instance thread-safety is unverified, so we race separate PROCESSES
-// (fork two workers) — free timeout/kill, no threading landmine. formal.timeout
+// (fork two workers) — free timeout/kill, no threading landmine. formal.work_budget
 // bounds each child's checkSat, but NOT cvc5 preprocessing (push/NonClausalSimp)
 // or one eager CaDiCaL solve, so the parent also enforces a WALL deadline on the
 // race (race_deadline_ms) and SIGKILLs a racer that outlives it -> Unknown.
 
 void put_u32(std::string& b, uint32_t v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
-// Native-endian POD i64, the same scheme the inlined elapsed_ms / solve_ms
+// Native-endian POD i64, the same scheme the inlined elapsed_work / solve_work
 // memcpys already use (they predate this helper and are left as they are).
 void put_i64(std::string& b, int64_t v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
 void put_u64(std::string& b, uint64_t v) { b.append(reinterpret_cast<const char*>(&v), sizeof v); }
@@ -822,7 +823,7 @@ void put_cvc5_stats(std::string& b, const Cvc5_stats& st) {
 
 // Serialize a Query_result over the worker pipe (same binary on both ends, so
 // native-endian POD is fine). Layout: verdict byte, witness, detail, engine,
-// elapsed_ms (i64), then the two unmatched-cut-point lists. Solver-only time is
+// elapsed_work (i64), then the two unmatched-cut-point lists. Solver-only time is
 // a best-effort tail so older/truncated worker blobs retain their old meaning.
 std::string serialize_result(const Query_result& r) {
   std::string b;
@@ -830,7 +831,7 @@ std::string serialize_result(const Query_result& r) {
   put_str(b, r.witness);
   put_str(b, r.detail);
   put_str(b, r.engine);
-  int64_t ms = r.elapsed_ms;
+  int64_t ms = r.elapsed_work;
   b.append(reinterpret_cast<const char*>(&ms), sizeof ms);
   put_u32(b, static_cast<uint32_t>(r.unmatched_ref.size()));
   for (const auto& s : r.unmatched_ref) {
@@ -879,7 +880,7 @@ std::string serialize_result(const Query_result& r) {
   for (const auto& certificate : r.loop_certificates) {
     put_str(b, certificate);
   }
-  put_i64(b, r.solve_ms);  // best-effort tail: solver-only budget accounting
+  put_i64(b, r.solve_work);  // best-effort tail: solver-only budget accounting
   b.push_back(static_cast<char>(r.packed_scalar_step_proven ? 1 : 0));
   b.push_back(static_cast<char>(r.packed_scalar_base_proven ? 1 : 0));
   put_str(b, r.step_cex);  // best-effort tail: the induction-step CEX behind a weak verdict
@@ -901,7 +902,7 @@ std::string serialize_result(const Query_result& r) {
     put_str(b, arm.engine);
     put_str(b, arm.profile);
     put_str(b, arm.verdict);
-    put_i64(b, arm.elapsed_ms);
+    put_i64(b, arm.elapsed_work);
     b.push_back(static_cast<char>(arm.won));
     b.push_back(static_cast<char>(arm.killed));
     b.push_back(static_cast<char>(arm.queued));
@@ -910,6 +911,11 @@ std::string serialize_result(const Query_result& r) {
   // discipline: an older/truncated blob leaves it empty, which classifies the
   // concatenated `detail` exactly as before the field existed.
   put_str(b, r.cause_detail);
+  // Work-allowance exhaustion flags. Same process boundary, same silent-loss
+  // trap: a forked solver that ran out of formal.work_budget (Solver_deadline)
+  // sets them in the child, and the parent's retry/reservation logic reads them.
+  // They used to be set only by the parent's (retired) wall kill.
+  b.push_back(static_cast<char>((r.budget_killed ? 1 : 0) | (r.ind_budget_killed ? 2 : 0)));
   return b;
 }
 
@@ -1084,7 +1090,7 @@ bool deserialize_result(std::string_view b, Query_result& r) {
   }
   std::memcpy(&ms, b.data(), sizeof ms);
   b.remove_prefix(sizeof ms);
-  r.elapsed_ms = ms;
+  r.elapsed_work = ms;
   uint32_t n   = 0;
   if (!get_u32(b, n)) {
     return false;
@@ -1182,9 +1188,9 @@ bool deserialize_result(std::string_view b, Query_result& r) {
     }
     r.loop_certificates.push_back(std::move(certificate));
   }
-  int64_t solve_ms = 0;
-  if (get_i64(b, solve_ms)) {
-    r.solve_ms = solve_ms;
+  int64_t solve_work = 0;
+  if (get_i64(b, solve_work)) {
+    r.solve_work = solve_work;
   }
   if (!b.empty()) {
     r.packed_scalar_step_proven = b.front() != 0;
@@ -1228,7 +1234,7 @@ bool deserialize_result(std::string_view b, Query_result& r) {
     std::vector<Portfolio_arm_stats> arms;
     for (uint32_t i = 0; i < arm_count; ++i) {
       Portfolio_arm_stats arm;
-      if (!get_str(b, arm.engine) || !get_str(b, arm.profile) || !get_str(b, arm.verdict) || !get_i64(b, arm.elapsed_ms)
+      if (!get_str(b, arm.engine) || !get_str(b, arm.profile) || !get_str(b, arm.verdict) || !get_i64(b, arm.elapsed_work)
           || b.size() < 3) {
         return true;
       }
@@ -1242,7 +1248,13 @@ bool deserialize_result(std::string_view b, Query_result& r) {
   } else {
     return true;
   }
-  (void)get_str(b, r.cause_detail);  // best-effort tail (mirror serialize)
+  if (!get_str(b, r.cause_detail)) {  // best-effort tail (mirror serialize)
+    return true;
+  }
+  if (!b.empty()) {  // best-effort tail: the work-allowance exhaustion flags
+    r.budget_killed     = r.budget_killed || (static_cast<uint8_t>(b[0]) & 1) != 0;
+    r.ind_budget_killed = r.ind_budget_killed || (static_cast<uint8_t>(b[0]) & 2) != 0;
+  }
   return true;
 }
 
@@ -1260,7 +1272,7 @@ std::string serialize_verify(const Verify_result& v) {
   put_u32(b, static_cast<uint32_t>(v.n_assumes));
   b.push_back(static_cast<char>(v.vacuous ? 1 : 0));
   b.push_back(static_cast<char>(v.reset_detected ? 1 : 0));
-  int64_t ms = v.elapsed_ms;
+  int64_t ms = v.elapsed_work;
   b.append(reinterpret_cast<const char*>(&ms), sizeof ms);
   put_u32(b, static_cast<uint32_t>(v.props.size()));
   for (const auto& p : v.props) {
@@ -1279,7 +1291,7 @@ std::string serialize_verify(const Verify_result& v) {
     put_u32(b, static_cast<uint32_t>(p.proven_to));
     put_u32(b, static_cast<uint32_t>(p.refuted_at));
     put_u32(b, static_cast<uint32_t>(p.undecided_at));
-    int64_t sms = p.solve_ms;
+    int64_t sms = p.solve_work;
     b.append(reinterpret_cast<const char*>(&sms), sizeof sms);
     // R1 Phase 2 guard diagnostics. Inside the per-prop record (not a tail
     // flag): the records are length-prefixed as a group and followed by more
@@ -1301,8 +1313,8 @@ std::string serialize_verify(const Verify_result& v) {
     put_str(b, p.witness);
     put_trace(b, p.trace);
   }
-  put_u32(b, static_cast<uint32_t>(v.timeout_core.size()));
-  for (int ix : v.timeout_core) {
+  put_u32(b, static_cast<uint32_t>(v.budget_core.size()));
+  for (int ix : v.budget_core) {
     put_u32(b, static_cast<uint32_t>(ix));
   }
   put_u32(b, static_cast<uint32_t>(v.mined.size()));
@@ -1399,7 +1411,7 @@ bool deserialize_verify(std::string_view b, Verify_result& v) {
   }
   std::memcpy(&ms, b.data(), sizeof ms);
   b.remove_prefix(sizeof ms);
-  v.elapsed_ms = ms;
+  v.elapsed_work = ms;
   uint32_t np  = 0;
   if (!get_u32(b, np)) {
     return false;
@@ -1438,7 +1450,7 @@ bool deserialize_verify(std::string_view b, Verify_result& v) {
     }
     std::memcpy(&sms, b.data(), sizeof sms);
     b.remove_prefix(sizeof sms);
-    p.solve_ms = sms;
+    p.solve_work = sms;
     if (b.size() < 2) {
       return false;
     }
@@ -1471,13 +1483,13 @@ bool deserialize_verify(std::string_view b, Verify_result& v) {
   if (!get_u32(b, ntc)) {
     return false;
   }
-  v.timeout_core.clear();
+  v.budget_core.clear();
   for (uint32_t i = 0; i < ntc; ++i) {
     uint32_t ix = 0;
     if (!get_u32(b, ix)) {
       return false;
     }
-    v.timeout_core.push_back(static_cast<int>(ix));
+    v.budget_core.push_back(static_cast<int>(ix));
   }
   uint32_t nmi = 0;
   if (!get_u32(b, nmi)) {
@@ -1605,59 +1617,18 @@ bool unframe_blob(std::string_view b, std::string_view& payload) {
   return true;
 }
 
-long long race_deadline_ms(const Lec_options& opts) {
-  if (opts._deadline != std::chrono::steady_clock::time_point{}) {
-    return std::max(
-        1LL,
-        static_cast<long long>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(opts._deadline - std::chrono::steady_clock::now()).count()));
-  }
+// Retired (owner rule 2026-12-02): no racer is killed at a wall deadline any
+// more; each is bounded by its deterministic work allowance and the process
+// watchdog (formal.watchdog_s) catches a hang by FAILING the run. Both return 0
+// ("no deadline") for the callers' fork_race signature.
+long long race_deadline_ms(const Lec_options&) { return 0; }
 
-  if (opts.timeout <= 0 || opts.hard_timeout_mult <= 0) {
-    return 0;
-  }
-  const long long t_ms     = static_cast<long long>(opts.timeout) * 1000;
-  const long long floor_ms = static_cast<long long>(std::max(0, opts.min_timeout)) * 1000;
-  const long long grace    = std::clamp<long long>(t_ms / 4, 10'000, 60'000);
-  return t_ms + floor_ms + grace;
-}
-
-long long verify_race_deadline_ms(const Lec_options& opts, int n_units) {
-  const long long base = race_deadline_ms(opts);
-  if (opts._deadline != std::chrono::steady_clock::time_point{}) {
-    return base;
-  }
-  if (base <= 0) {
-    return 0;
-  }
-  const long long t_ms     = static_cast<long long>(opts.timeout) * 1000;
-  const long long floor_ms = static_cast<long long>(std::max(0, opts.min_timeout)) * 1000;
-  const long long grace    = base - t_ms - floor_ms;  // race_deadline_ms's clamp(timeout/4, 10 s, 60 s)
-  // One strategy's documented bound: timeout + (unsettled units x min_timeout),
-  // with at least one floor (race_deadline_ms) for a unit-free design.
-  long long legit = t_ms + static_cast<long long>(std::max(1, n_units)) * floor_ms;
-  if (opts.phase == "full") {
-    legit *= 2;  // just_reset then after_reset, back to back, each self-budgeted
-  }
-  return std::max<long long>(legit + grace, t_ms * opts.hard_timeout_mult);
-}
+long long verify_race_deadline_ms(const Lec_options&, int) { return 0; }
 
 namespace {
 
-// Tag every racer the wall deadline killed: a witness-free Unknown that SAYS the
-// deadline fired (never a verdict).
-template <class R>
-std::string race_timeout_note(const Race_result<R>& race, const Lec_options& opts) {
-  return std::format(
-      "racer exceeded formal.timeout: killed at the {:.1f}s wall deadline (formal.timeout={}s + the per-unit min_timeout floor(s) + "
-      "grace; "
-      "cvc5's tlimit-per cannot preempt its preprocessing or one eager CaDiCaL solve)",
-      static_cast<double>(race.deadline_ms) / 1000.0,
-      opts.timeout);
-}
-
-long long now_ms(std::chrono::steady_clock::time_point t0) {
-  return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+long long now_ms(livehd::work_clock::time_point t0) {
+  return std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
 }
 
 // One attempt's verdict as a word for the engine's own detail text and the
@@ -1689,11 +1660,11 @@ std::string vname(const Query_result& r) {
 // "cannot check this functionality" (cvc5 INCOMPLETE, an induction step CEX that
 // may be unreachable, an incomplete state correspondence for induction) is an
 // ARM-LEVEL inability: it yields to any other attempt's cause, so one engine
-// that cannot check the logic plus another that timed out is TIMEOUT-time, and
+// that cannot check the logic plus another that timed out is TIMEOUT-budget, and
 // only when every attempt says it is the result REFUTED-unsupported. Among the
 // rest a design-level refusal (the encoder cannot model the design: no engine
 // and no amount of time can check it) wins, then a memory or time limit: an
-// undecided-by-time result is TIMEOUT-time, never REFUTED-unexplained (owner
+// undecided-by-time result is TIMEOUT-budget, never REFUTED-unexplained (owner
 // ruling 2026-10-15), even when another arm crashed or gave up without a
 // reason -- more time on the limited arm could still decide, and the crash
 // stays in the detail. Only without any such limit does the most severe
@@ -1728,7 +1699,7 @@ int deciding_attempt(const std::vector<const Query_result*>& legs) {
     if (o == Outcome::Timeout_memory) {
       return 250;
     }
-    if (o == Outcome::Timeout_time) {
+    if (o == Outcome::Timeout_budget) {
       return 240;
     }
     return outcome_rank(o);
@@ -1759,14 +1730,14 @@ namespace {
 // and must never be reported as Refuted. Its CEX rides `step_cex` (and
 // `witness`) as a lead for the reader; the top-level outcome comes from the
 // deciding attempt (deciding_attempt), normally the bmc leg's own cause: a
-// TIMEOUT stays TIMEOUT-time, the induction leg's "cannot check this
+// TIMEOUT stays TIMEOUT-budget, the induction leg's "cannot check this
 // functionality" only says induction alone cannot settle it.
 Query_result make_undecided(const Query_result& ind, const Query_result& bmc, const Lec_options& opts, long long total_ms) {
   Query_result r;
   r.verdict          = Verdict::Undecided;
   r.engine           = "auto(ind|bmc)";
-  r.elapsed_ms       = total_ms;
-  r.solve_ms         = ind.solve_ms + bmc.solve_ms;
+  r.elapsed_work      = total_ms;
+  r.solve_work        = ind.solve_work + bmc.solve_work;
   // Both engines share ONE encoder, so a refusal on either leg means the design
   // was never encoded -- carry it so the CLI reports REFUTED-unsupported (M0).
   r.unsupported      = ind.unsupported || bmc.unsupported;
@@ -1775,10 +1746,10 @@ Query_result make_undecided(const Query_result& ind, const Query_result& bmc, co
   // found a comparison to run, the miter was not empty.
   r.nothing_compared = ind.nothing_compared && bmc.nothing_compared;
   // Either leg killed at the race's wall deadline: the run already spent its
-  // wall budget, so drivers must not re-solve it (Query_result::wall_killed).
-  r.wall_killed      = ind.wall_killed || bmc.wall_killed;
+  // wall budget, so drivers must not re-solve it (Query_result::budget_killed).
+  r.budget_killed     = ind.budget_killed || bmc.budget_killed;
   // The int-blast retry re-solves ind's give-up, so it keys on the ind leg only.
-  r.ind_wall_killed  = ind.wall_killed || ind.ind_wall_killed;
+  r.ind_budget_killed = ind.budget_killed || ind.ind_budget_killed;
   // A sub-millisecond-to-low-ms undecided leg is almost never the solver
   // genuinely giving up -- it's usually a structural encode failure (unsupported
   // op, an unresolved combinational-cycle-looking operand) or a now-caught
@@ -1791,13 +1762,13 @@ Query_result make_undecided(const Query_result& ind, const Query_result& bmc, co
     }
     return "";
   };
-  std::string d = "auto: ind=" + vname(ind) + "(" + std::to_string(ind.elapsed_ms) + "ms)" + reason(ind);
+  std::string d = "auto: ind=" + vname(ind) + "(" + std::to_string(ind.elapsed_work) + "ms)" + reason(ind);
   if (ind.verdict == Verdict::Refuted) {
     d += " [single-step CEX -- may be an UNREACHABLE step-case, so NOT a disproof (the result stays undecided) and bmc "
          "could not clear it either; a lead to investigate: "
          + (ind.witness.empty() ? std::string("(no witness)") : ind.witness) + "]";
   }
-  d += ", bmc=" + vname(bmc) + "(" + std::to_string(bmc.elapsed_ms) + "ms)" + reason(bmc);
+  d += ", bmc=" + vname(bmc) + "(" + std::to_string(bmc.elapsed_work) + "ms)" + reason(bmc);
   if (bmc.verdict == Verdict::Proven) {
     d += " [no CEX up to bound " + std::to_string(opts.bound) + " but nothing compared -- not a proof]";
   }
@@ -1916,7 +1887,7 @@ Query_result finish_packed_base(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
     ind = std::move(proof);
   }
   ind.cvc5     += bmc.cvc5;
-  ind.solve_ms += bmc.solve_ms;
+  ind.solve_work += bmc.solve_work;
   return ind;
 }
 
@@ -1929,19 +1900,11 @@ bool graph_is_combinational(hhds::Graph* g, const absl::flat_hash_map<hhds::Gid,
 
 Query_result run_auto_sequential(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts,
                                  const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
-  const auto                        t0 = std::chrono::steady_clock::now();
+  const auto                        t0 = livehd::work_clock::now();
   absl::flat_hash_set<hhds::Graph*> seen;
   const bool combinational = graph_is_combinational(ref, sub_lib, seen) && graph_is_combinational(impl, sub_lib, seen);
-  const bool split_budget  = !combinational && opts.timeout > 0 && opts.compile_resource_limit == 0;
-  long long  wall_ms       = race_deadline_ms(opts);
-  if (wall_ms > 0) {
-    // Never extend the isolated worker's existing hard backstop, even for tiny
-    // grants where the encoding grace is larger than the solver allowance.
-    wall_ms = std::min(wall_ms, static_cast<long long>(opts.timeout) * 1000 * opts.hard_timeout_mult);
-    if (opts._wall_timeout_ms > 0) {
-      wall_ms = std::min(wall_ms, opts._wall_timeout_ms);
-    }
-  }
+  const bool      split_budget  = !combinational && opts.work_budget > 0 && opts.compile_resource_limit == 0;
+  const long long wall_ms       = 0;  // no leg is killed at a wall time (owner rule 2026-12-02): work budgets only
   auto run_leg = [&](Lec_options o, int id, long long deadline_ms) {
     o.partitions = 1;
     o._preferred_engine.clear();
@@ -1952,7 +1915,7 @@ Query_result run_auto_sequential(hhds::Graph* ref, hhds::Graph* impl, const Lec_
       }
       return r;
     };
-    const auto leg_start = std::chrono::steady_clock::now();
+    const auto leg_start = livehd::work_clock::now();
     auto       race      = fork_race<Query_result>(
         1,
         run,
@@ -1966,10 +1929,6 @@ Query_result run_auto_sequential(hhds::Graph* ref, hhds::Graph* impl, const Lec_
       // Fork failure: keep the divided solver limits and trust policy. There
       // is no parent that can preempt a solver running in this process.
       r = run(0);
-    } else if (race.timed_out[0]) {
-      r.wall_killed     = true;
-      r.ind_wall_killed = id == 0;
-      r.detail          = o.engine + " " + race_timeout_note(race, o);
     } else if (!race.done[0] || race.results[0].detail.empty()) {
       r.detail = o.engine + " worker terminated without a result"
                  + (race.death[0].empty() ? std::string{} : ": " + race.death[0]);
@@ -1977,23 +1936,23 @@ Query_result run_auto_sequential(hhds::Graph* ref, hhds::Graph* impl, const Lec_
       r = std::move(race.results[0]);
     }
     r.engine     = o.engine;
-    r.elapsed_ms = now_ms(leg_start);
+    r.elapsed_work = now_ms(leg_start);
     return r;
   };
   Lec_options oi = opts;
   oi.engine      = "ind";
   if (split_budget) {
-    oi.timeout
-        = opts._bmc_reserved_timeout > 0 ? std::max(0, opts.timeout - opts._bmc_reserved_timeout) : std::max(1, opts.timeout / 2);
+    oi.work_budget
+        = opts._bmc_reserved_work > 0 ? std::max(0, opts.work_budget - opts._bmc_reserved_work) : std::max(1, opts.work_budget / 2);
   }
   Query_result ri;
-  if (split_budget && oi.timeout == 0) {
+  if (split_budget && oi.work_budget == 0) {
     ri.engine     = "ind";
-    ri.elapsed_ms = 0;
-    ri.detail     = "induction share of formal.timeout spent by the collapsed attempt; reserved budget goes directly to BMC";
+    ri.elapsed_work = 0;
+    ri.detail       = "induction share of formal.work_budget spent by the collapsed attempt; reserved budget goes directly to BMC";
   } else {
     const long long ind_wall_ms
-        = wall_ms > 0 && split_budget ? std::max(1LL, wall_ms * oi.timeout / std::max(2, opts.timeout)) : wall_ms;
+        = wall_ms > 0 && split_budget ? std::max(1LL, wall_ms * oi.work_budget / std::max(2, opts.work_budget)) : wall_ms;
     ri = run_leg(oi, 0, ind_wall_ms);
   }
   const std::string policy = split_budget ? "auto(seq, 50/50 ind/BMC budget): " : "auto(seq): ";
@@ -2011,16 +1970,16 @@ Query_result run_auto_sequential(hhds::Graph* ref, hhds::Graph* impl, const Lec_
   if (split_budget) {
     // A killed induction leg spent its allocation, even though it could not
     // serialize solver accounting. Otherwise transfer unused solver time, but
-    // always preserve BMC's half against induction's min_timeout floor.
-    const long long spent_s    = ri.wall_killed ? oi.timeout : (ri.solve_ms + 999) / 1000;
-    const long long reserved_s = std::max(1, opts.timeout - oi.timeout);
-    ob.timeout                 = static_cast<int>(std::max(reserved_s, static_cast<long long>(opts.timeout) - spent_s));
+    // always preserve BMC's half against induction's min_work floor.
+    const long long spent_s    = ri.budget_killed ? oi.work_budget : (ri.solve_work + 999) / 1000;
+    const long long reserved_s = std::max(1, opts.work_budget - oi.work_budget);
+    ob.work_budget             = static_cast<int>(std::max(reserved_s, static_cast<long long>(opts.work_budget) - spent_s));
   }
   auto rb     = run_leg(ob, 1, wall_ms > 0 ? std::max(1LL, wall_ms - now_ms(t0)) : 0);
   auto finish = [&](Query_result r) {
-    r.elapsed_ms  = now_ms(t0);
+    r.elapsed_work  = now_ms(t0);
     r.cvc5       += ri.cvc5;
-    r.solve_ms   += ri.solve_ms;
+    r.solve_work   += ri.solve_work;
     r.detail      = policy + r.detail + "; induction attempt: " + ri.detail;
     return r;
   };
@@ -2029,9 +1988,9 @@ Query_result run_auto_sequential(hhds::Graph* ref, hhds::Graph* impl, const Lec_
   }
   Query_result ps;
   if (try_packed_scalar_proven(ri, rb, ps)) {
-    ps.elapsed_ms  = now_ms(t0);
+    ps.elapsed_work  = now_ms(t0);
     ps.cvc5       += rb.cvc5;
-    ps.solve_ms   += rb.solve_ms;
+    ps.solve_work   += rb.solve_work;
     ps.detail       = policy + ps.detail;
     return ps;
   }
@@ -2287,7 +2246,7 @@ Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_optio
   }
   const uint64_t nvals    = uint64_t{1} << pick.width;
   const int      nworkers = static_cast<int>(std::min<uint64_t>(static_cast<uint64_t>(std::max(2, opts.partitions)), nvals));
-  auto           t0       = std::chrono::steady_clock::now();
+  auto           t0       = livehd::work_clock::now();
 
   // Round-robin the selector values across workers (load balance).
   std::vector<std::vector<uint64_t>> slices(nworkers);
@@ -2298,13 +2257,13 @@ Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_optio
   // Per-cube solve cap: a cube whose selector value folds the datapath is trivial
   // (ms), so a short cap costs nothing on a GOOD pick but makes a mis-pick (a
   // selector that does not fold the hard operator) fail fast -> worker Unknown ->
-  // monolithic fallback, instead of grinding the full formal.timeout per cube.
-  const int kCubeTimeout = (opts.timeout > 0 && opts.timeout < 30) ? opts.timeout : 30;
+  // monolithic fallback, instead of grinding the full formal.work_budget per cube.
+  const int kCubeTimeout = (opts.work_budget > 0 && opts.work_budget < 30) ? opts.work_budget : 30;
 
   auto run_seq = [&]() -> Query_result {  // fork-failure fallback: one in-process sweep
     Lec_options o = opts;
     o.engine      = "ind";
-    o.timeout     = kCubeTimeout;
+    o.work_budget = kCubeTimeout;
     o._split_name = pick.name;
     o._split_values.clear();
     for (uint64_t v = 0; v < nvals; ++v) {
@@ -2313,7 +2272,7 @@ Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_optio
     Query_result r = safe_prove_equal(ref, impl, o, sub_lib);
     r.engine       = "casesplit";
     r.split_used   = pick.name;
-    r.elapsed_ms   = now_ms(t0);
+    r.elapsed_work = now_ms(t0);
     r.detail       = "auto: case-split " + pick.name + "[" + std::to_string(pick.width) + "b] " + std::to_string(nvals)
                      + " cubes (sequential fallback); " + r.detail;
     return r;
@@ -2322,7 +2281,7 @@ Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_optio
   auto run_slice = [&](int i) {
     Lec_options o   = opts;
     o.engine        = "ind";
-    o.timeout       = kCubeTimeout;
+    o.work_budget   = kCubeTimeout;
     o._split_name   = pick.name;
     o._split_values = slices[i];
     return safe_prove_equal(ref, impl, o, sub_lib);
@@ -2353,17 +2312,17 @@ Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_optio
   for (int i = 0; i < nworkers; ++i) {
     if (done[i]) {
       cubes          += got[i].cvc5;
-      cubes_solve_ms += got[i].solve_ms;
+      cubes_solve_ms += got[i].solve_work;
     }
   }
   if (refuter >= 0) {
     Query_result out = got[refuter];
     out.engine       = "casesplit";
     out.split_used   = pick.name;
-    out.elapsed_ms   = now_ms(t0);
+    out.elapsed_work = now_ms(t0);
     out.detail       = "auto: case-split " + tag + " REFUTED; " + out.detail;
     out.cvc5         = cubes;  // assign: got[refuter].cvc5 is already one of the summands
-    out.solve_ms     = cubes_solve_ms;
+    out.solve_work   = cubes_solve_ms;
     return out;
   }
   int proven = 0, unknown = 0;
@@ -2377,9 +2336,9 @@ Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_optio
   Query_result out;
   out.engine     = "casesplit";
   out.split_used = pick.name;
-  out.elapsed_ms = now_ms(t0);
+  out.elapsed_work = now_ms(t0);
   out.cvc5       = cubes;
-  out.solve_ms   = cubes_solve_ms;
+  out.solve_work   = cubes_solve_ms;
   if (unknown == 0) {
     out.verdict = Verdict::Proven;
     // PREPEND onto a worker's detail rather than replacing it. Assigning here
@@ -2403,10 +2362,6 @@ Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_optio
         out.detail += "; worker " + std::to_string(i) + " died: " + race.death[i];
       }
     }
-    if (race.deadline_hit) {
-      out.detail += std::format("; worker racer exceeded formal.timeout: killed at the {:.1f}s wall deadline",
-                                static_cast<double>(race.deadline_ms) / 1000.0);
-    }
   }
   return out;
 }
@@ -2414,14 +2369,14 @@ Query_result run_case_split(hhds::Graph* ref, hhds::Graph* impl, const Lec_optio
 Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& original,
                                 const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
   Lec_options opts  = original;
-  const auto  start = std::chrono::steady_clock::now();
-  if (opts._deadline == std::chrono::steady_clock::time_point{} && opts.timeout > 0) {
-    opts._deadline = start + std::chrono::seconds(opts.timeout);
+  const auto  start = livehd::work_clock::now();
+  if (opts._work_end == livehd::work_clock::time_point{} && opts.work_budget > 0) {
+    opts._work_end = start + std::chrono::seconds(opts.work_budget);
   }
-  if (opts._bmc_reserved_timeout > 0) {
+  if (opts._bmc_reserved_work > 0) {
     auto bmc      = opts;
     bmc.engine    = "bmc";
-    bmc.timeout   = opts._bmc_reserved_timeout;
+    bmc.work_budget = opts._bmc_reserved_work;
     auto result   = prove_equal_isolated(ref, impl, bmc, sub_lib);
     result.detail = "reserved budget goes directly to BMC; " + result.detail;
     return result;
@@ -2460,7 +2415,7 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
         return cs;
       }
       carried += cs.cvc5;
-      spent   += cs.solve_ms;
+      spent   += cs.solve_work;
     }
     if (opts.int_blast != "auto" || is_sampled(opts.effort)) {
       auto single    = opts;
@@ -2468,7 +2423,7 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
       auto r         = prove_equal_isolated(ref, impl, single, sub_lib);
       r.detail       = "auto: combinational (no flop/latch/mem) -> single ind query, bmc skipped; " + r.detail;
       r.cvc5        += carried;
-      r.solve_ms    += spent;
+      r.solve_work   += spent;
       hint_note(r, "ind");
       return r;
     }
@@ -2556,13 +2511,13 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
     if (o.profile == "intblast") {
       o.int_blast = "iand";
     }
-    const auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = livehd::work_clock::now();
     auto       r  = safe_prove_equal(ref, impl, o, sub_lib);
     if (o.engine == "ind") {
       r = finish_packed_base(ref, impl, o, std::move(r), sub_lib);
     }
     r.engine     = o.engine;
-    r.elapsed_ms = now_ms(t0);
+    r.elapsed_work = now_ms(t0);
     return r;
   };
   auto trust = [&](int i, const Query_result& r) {
@@ -2609,10 +2564,12 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
     }
     return -1;
   };
-  const long long race_ms = race_deadline_ms(opts);
-  // The combinational int-blast leg is the BV solve's retry: deferred by one
-  // slice quantum, so a miter BV settles quickly never pays for a second solver.
-  const long long retry_after_ms = race_slice_quantum_ms(race_ms);
+  const long long race_ms        = race_deadline_ms(opts);  // 0: no race deadline
+  // The combinational int-blast leg is the BV solve's retry: a deferred method
+  // (fork_race starts it only once the BV arms finished without a trusted
+  // result -- never on elapsed time), so a miter BV settles never pays for a
+  // second solver.
+  const long long retry_after_ms = 1;
   auto            race           = fork_race<Query_result>(
       static_cast<int>(arms.size()),
       run,
@@ -2637,11 +2594,11 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
   if (!race.forked) {
     auto r = run_auto_sequential(ref, impl, opts, sub_lib);
     r.cvc5     += carried;
-    r.solve_ms += spent;
+    r.solve_work += spent;
     return r;
   }
   Cvc5_stats                       total    = carried;
-  long long                        solve_ms = spent;
+  long long                        solve_work = spent;
   std::vector<Portfolio_arm_stats> reports;
   // An early stop on one-sided box points (see one_sided_box) is not a winner.
   const bool box_stop = race.winner >= 0 && one_sided_box(race.results[race.winner]);
@@ -2651,10 +2608,6 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
       r.verdict = Verdict::Undecided;
       r.detail  = "stopped: " + arms[race.winner].label()
                  + " found one-sided box compare points, which no engine can pair on this miter";
-    } else if (race.timed_out[i]) {
-      r.verdict     = Verdict::Undecided;
-      r.wall_killed = true;
-      r.detail      = "hit formal.timeout (shared portfolio wall deadline)";
     } else if (!race.death[i].empty()) {
       r.verdict = Verdict::Undecided;  // died without a result: say what killed it (out of memory / crash)
       r.detail  = "worker died: " + race.death[i];
@@ -2663,7 +2616,7 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
       r.engine = arms[i].engine;
     }
     total    += r.cvc5;
-    solve_ms += r.solve_ms;
+    solve_work += r.solve_work;
     reports.push_back({arms[i].engine,
                        arms[i].profile + (arms[i].decompose == "false" ? "/mono" : ""),
                        vname(r),
@@ -2674,9 +2627,9 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
   }
   auto finish = [&](Query_result r) {
     r.cvc5       = total;
-    r.solve_ms   = solve_ms;
+    r.solve_work   = solve_work;
     r.arms       = reports;
-    r.elapsed_ms = now_ms(start);
+    r.elapsed_work = now_ms(start);
     return r;
   };
   if (race.winner >= 0 && !box_stop) {
@@ -2697,14 +2650,13 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
     if (comb) {
       r.detail = "auto: combinational (no flop/latch/mem) -> single ind query, bmc skipped; "
                  + (arms[race.winner].profile == "intblast"
-                        ? std::format("int-blast retry (the BV solve did not settle within {:.2f}s; re-solved as unbounded "
-                                      "integers (iand) in the same wall allowance): ",
-                                      static_cast<double>(retry_after_ms) / 1000.0)
+                        ? std::string{"int-blast retry (the BV solve did not settle within its work allowance; re-solved as "
+                                      "unbounded integers (iand) in the same allowance): "}
                         : std::string{})
                  + r.detail;
     } else {
       r.detail = "auto: " + arms[race.winner].label() + " reached " + vname(r)
-                 + " first (raced ind|bmc profiles); " + r.detail;
+                 + " (the lowest-index settled arm of the raced ind|bmc profiles); " + r.detail;
     }
     hint_note(r, arms[race.winner].engine);
     return finish(std::move(r));
@@ -2755,8 +2707,9 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
     // design-level refusal, and the miter is empty only if every arm saw it so.
     undecided.unsupported      = undecided.unsupported || r.unsupported;
     undecided.nothing_compared = undecided.nothing_compared && r.nothing_compared;
-    undecided.wall_killed      = undecided.wall_killed || r.wall_killed;
-    undecided.ind_wall_killed  = undecided.ind_wall_killed || (arms[i].engine == "ind" && (r.wall_killed || r.ind_wall_killed));
+    undecided.budget_killed     = undecided.budget_killed || r.budget_killed;
+    undecided.ind_budget_killed
+        = undecided.ind_budget_killed || (arms[i].engine == "ind" && (r.budget_killed || r.ind_budget_killed));
     if (undecided.unmatched_ref.empty() && undecided.unmatched_impl.empty()) {
       undecided.unmatched_ref  = r.unmatched_ref;
       undecided.unmatched_impl = r.unmatched_impl;
@@ -2779,16 +2732,16 @@ Query_result run_auto_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_o
     // The ind hint went ahead of the case split; it did not settle, so the
     // portfolio continues with the split it skipped (hints are ordering only).
     if (hint == "ind" && opts.partitions >= 2 && opts.split != "none" && !opts.split.empty()
-        && (opts._deadline == std::chrono::steady_clock::time_point{} || std::chrono::steady_clock::now() < opts._deadline)) {
+        && (opts._work_end == livehd::work_clock::time_point{} || livehd::work_clock::now() < opts._work_end)) {
       auto cs = run_case_split(ref, impl, opts, sub_lib);
       if (cs.engine == "casesplit" && (cs.verdict == Verdict::Proven || cs.verdict == Verdict::Refuted)) {
         cs.cvc5     += total;
-        cs.solve_ms += solve_ms;
+        cs.solve_work += solve_work;
         cs.arms      = reports;
         return cs;
       }
       total    += cs.cvc5;
-      solve_ms += cs.solve_ms;
+      solve_work += cs.solve_work;
     }
   }
   return finish(std::move(undecided));
@@ -3799,7 +3752,7 @@ private:
 // but not guaranteed; the engine writes through this pointer instead.
 static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts,
                                      const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, Cvc5_stats* acc) {
-  const auto   query_start = std::chrono::steady_clock::now();
+  const auto   query_start = livehd::work_clock::now();
   Query_result res;
   res.detail = "solver=" + opts.solver + " (cvc5 direct, flop-cut inductive miter)";
   res.engine = opts.engine;  // the auto portfolio overrides this with the winning engine
@@ -3913,7 +3866,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         r.cvc5         = rf.cvc5;
         r.detail      += "; pair-free reset/no-reset BMC also undecided: " + rf.detail;
         // The pair-free leg is the only attempt that could decide it: its own
-        // cause (a TIMEOUT stays TIMEOUT-time) is the outcome.
+        // cause (a TIMEOUT stays TIMEOUT-budget) is the outcome.
         r.cause_detail = rf.cause_detail.empty() ? rf.detail : rf.cause_detail;
       } else {
         // The phase option forbids the pair-free after_reset retry that would
@@ -4196,9 +4149,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
 
   solver.set_base_slicing(opts.engine == "bmc" && !is_sampled(opts.effort) && opts.decompose != "false" && opts.decompose != "off"
                           && opts.decompose != "0");
-  solver.set_deadline(opts._deadline != std::chrono::steady_clock::time_point{} ? opts._deadline
-                      : opts.timeout > 0                                        ? query_start + std::chrono::seconds(opts.timeout)
-                                                                                : std::chrono::steady_clock::time_point{});
+  solver.set_deadline(opts._work_end != livehd::work_clock::time_point{} ? opts._work_end
+                      : opts.work_budget > 0                             ? query_start + std::chrono::seconds(opts.work_budget)
+                                                                         : livehd::work_clock::time_point{});
   // Subnode Gids of collapsed leaves, so the inductive/BMC flop collection
   // below can skip descending into them (their state is the box's, not a set of
   // internal flop cuts). Scanned HIERARCHICALLY (a nested-only collapse
@@ -4978,26 +4931,26 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   solver.setOption("arrays-prop", "1");
   // The BMC reference's memory knowledge plane starts as a constant array.
 
-  // Per-checkSat wall-clock bound (formal.timeout seconds; 0 = unbounded). Hard
+  // Per-checkSat wall-clock bound (formal.work_budget seconds; 0 = unbounded). Hard
   // nonlinear miters (a chain of two multiplies — associativity, distributivity,
   // 3-way commutativity at >=16 bits) make cvc5's bit-blast never return. Without
   // this, `lhd lec` freezes forever. A bound makes the timed-out checkSat come
   // back `unknown`, which both checkSat sites already map to Verdict::Undecided — a
   // SOUND degrade (never a false Proven/Refuted). tlimit-per resets per query, so
   // it bounds each decisive checkSat in the comb / inductive / BMC frames.
-  if (opts.timeout > 0) {
-    solver.setOption("tlimit-per", std::to_string(static_cast<long long>(opts.timeout) * 1000));
+  if (opts.work_budget > 0) {
+    solver.setOption("reproducible-resource-limit", rlimit_of_ticks(static_cast<long long>(opts.work_budget) * 1000));
   }
   // Deterministic per-query budget (2f-formal): a machine-independent resource
   // counter, so a verdict is reproducible across build modes / machines. Resets
   // per checkSat, like tlimit-per, and a resource-out returns `unknown` (the same
   // SOUND degrade). The compile tier sets this with timeout=0; both may be set.
   if (opts.compile_resource_limit > 0) {
-    solver.setOption("rlimit-per", std::to_string(opts.compile_resource_limit));
+    solver.setOption("reproducible-resource-limit", std::to_string(opts.compile_resource_limit));
   }
 
   // ── One shared solver allowance for this query ──────────────────────────────
-  // `formal.timeout` covers formal solving only. Parsing, graph transforms, and
+  // `formal.work_budget` covers formal solving only. Parsing, graph transforms, and
   // construction of the CVC5 representation are deliberately outside it. Each
   // checkSat is capped by the allowance left after earlier solver calls.
   //
@@ -5007,12 +4960,12 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // instead of a 0 that would read as UNBOUNDED to cvc5.
   // OFF (byte-identical to the old per-phase behavior) for the deterministic
   // rlimit/compile tier and for timeout==0 (unbounded), so CI stays reproducible.
-  const bool                          budget_on       = opts.timeout > 0 && opts.compile_resource_limit == 0;
-  const long long                     budget_ms       = static_cast<long long>(opts.timeout) * 1000;
-  // the per-unit min_timeout: the floor this query never drops below once the shared
+  const bool                          budget_on       = opts.work_budget > 0 && opts.compile_resource_limit == 0;
+  const long long                     budget_ms       = static_cast<long long>(opts.work_budget) * 1000;
+  // the per-unit min_work: the floor this query never drops below once the shared
   // allowance is spent (>=1ms — 0 reads as UNBOUNDED to cvc5).
-  const long long                     budget_floor_ms = std::max<long long>(1, static_cast<long long>(opts.min_timeout) * 1000);
-  std::chrono::steady_clock::duration solve_spent{};
+  const long long                     budget_floor_ms = std::max<long long>(1, static_cast<long long>(opts.min_work) * 1000);
+  livehd::work_clock::duration        solve_spent{};
   auto                                budget_left_ms = [&]() -> long long {
     const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
     return std::max<long long>(budget_floor_ms, budget_ms - spent);
@@ -5029,19 +4982,19 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   // makes `--stats` undercount.
   //
   // The increment is deliberately OUTSIDE the `if (budget_on)` body: budget_on is
-  // false whenever formal.timeout=0 or the compiler-private resource cap is active, so counting inside would
+  // false whenever formal.work_budget=0 or the compiler-private resource cap is active, so counting inside would
   // report 0 checks on the common configurations.
   auto solve_check = [&]() -> cvc5::Result {
     if (acc != nullptr) {
       ++acc->checks;
     }
     if (budget_on) {
-      solver.setOption("tlimit-per", std::to_string(budget_left_ms()));
+      solver.setOption("reproducible-resource-limit", rlimit_of_ticks(budget_left_ms()));
     }
-    const auto t0  = std::chrono::steady_clock::now();
+    const auto t0   = livehd::work_clock::now();
     auto       r   = solver.checkSat();
-    solve_spent   += std::chrono::steady_clock::now() - t0;
-    res.solve_ms   = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
+    solve_spent    += livehd::work_clock::now() - t0;
+    res.solve_work  = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
     return r;
   };
 
@@ -7596,8 +7549,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       cvc5::Result ar = solve_check();
       if (!ar.isSat()) {
         res.verdict  = Verdict::Undecided;
-        res.detail  += ar.isUnsat() ? "; active assumption set is CONTRADICTORY (every comparison holds vacuously)"
-                                    : "; active assumption consistency check undecided" + cvc5_undecided_detail(ar, opts.timeout);
+        res.detail   += ar.isUnsat()
+                            ? "; active assumption set is CONTRADICTORY (every comparison holds vacuously)"
+                            : "; active assumption consistency check undecided" + cvc5_undecided_detail(ar, opts.work_budget);
         return res;
       }
     }
@@ -7613,34 +7567,32 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
     cvc5::Result sampled_mismatch;
     if (sample_effort && !blocking_incomplete && sampler.input_count() > 0) {
-      // Stop sampling a little BEFORE the wall deadline: an isolated worker is
-      // SIGKILLed at that deadline (spawn_isolated_worker's backstop), and a
-      // killed worker's report is lost -- a run that checked hundreds of
-      // vectors used to come back as "0 input vectors". The margin leaves time
-      // to finish the query in flight and serialize the report.
-      const auto wall_deadline   = opts._deadline != std::chrono::steady_clock::time_point{}
-                                       ? opts._deadline
+      // Stop sampling a little BEFORE the end of the work allowance (a margin
+      // of counted work, kept from the retired wall backstop): the rest of the
+      // allowance finishes the query in flight and the witness/report path.
+      const auto wall_deadline   = opts._work_end != livehd::work_clock::time_point{}
+                                       ? opts._work_end
                                        : query_start + std::chrono::milliseconds(budget_ms);
       const auto report_margin   = std::chrono::milliseconds(std::clamp<long long>(budget_ms / 20, 250, 5000));
       const auto sample_deadline = wall_deadline - report_margin;
-      const auto sample_expired  = [&]() { return budget_on && std::chrono::steady_clock::now() >= sample_deadline; };
+      const auto sample_expired  = [&]() { return budget_on && livehd::work_clock::now() >= sample_deadline; };
       const auto sample_check    = [&](long long cap_ms) {
         // Zero means no extra per-query cap; the total deadline still applies.
         long long ms = cap_ms;
         if (budget_on) {
           const auto left = std::max<long long>(
               1,
-              std::chrono::duration_cast<std::chrono::milliseconds>(sample_deadline - std::chrono::steady_clock::now()).count());
+              std::chrono::duration_cast<std::chrono::milliseconds>(sample_deadline - livehd::work_clock::now()).count());
           ms = cap_ms > 0 ? std::min<long long>(left, cap_ms) : left;
         }
-        solver.setOption("tlimit-per", std::to_string(ms));
+        solver.setOption("reproducible-resource-limit", rlimit_of_ticks(ms));
         if (acc != nullptr) {
           ++acc->checks;
         }
-        const auto t0  = std::chrono::steady_clock::now();
+        const auto t0   = livehd::work_clock::now();
         auto       cr  = solver.checkSat();
-        solve_spent   += std::chrono::steady_clock::now() - t0;
-        res.solve_ms   = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
+        solve_spent    += livehd::work_clock::now() - t0;
+        res.solve_work  = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
         return cr;
       };
       sampler.set_cycles(static_cast<uint64_t>(N));
@@ -7651,7 +7603,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (!outcome.note.empty()) {
         res.detail += "; sampling: " + outcome.note;
       }
-      solver.setOption("tlimit-per", std::to_string(static_cast<long long>(std::max(0, opts.timeout)) * 1000));
+      solver.setOption("reproducible-resource-limit", rlimit_of_ticks(static_cast<long long>(std::max(0, opts.work_budget)) * 1000));
       res.sampling = outcome.report;
       if (outcome.mismatch) {
         sampled_mismatch = outcome.result;  // keep the same model for the normal witness path
@@ -7666,8 +7618,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
                                   outcome.report.partial);
         if (!outcome.reason.empty()) {
           res.detail += "; stopped: " + outcome.reason;
-          if (outcome.reason == "hit formal.timeout") {
-            res.detail += std::format("={}s", opts.timeout);  // the spelling every budget gate greps for
+          if (outcome.reason == "work_budget exhausted") {
+            res.detail += std::format("={}s", opts.work_budget);  // the spelling every budget gate greps for
           }
         }
         return res;
@@ -7693,7 +7645,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (!dr.isUnsat()) {
           all_unsat = false;  // SAT or undecided -> let the monolithic solve decide + build the witness
           cut_why   = dr.isSat() ? " (cut " + dn + " DIFFERS; no witness without the monolithic solve)"
-                                 : " (cut " + dn + " undecided" + cvc5_undecided_detail(dr, opts.timeout) + ")";
+                                 : " (cut " + dn + " undecided" + cvc5_undecided_detail(dr, opts.work_budget) + ")";
           break;
         }
       }
@@ -7955,7 +7907,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
     } else {
       res.verdict  = Verdict::Undecided;
-      res.detail  += "; checkSat undecided" + cvc5_undecided_detail(r, opts.timeout);
+      res.detail   += "; checkSat undecided" + cvc5_undecided_detail(r, opts.work_budget);
     }
     return res;
   }
@@ -9403,8 +9355,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       const auto ar = solve_check();
       if (!ar.isSat()) {
         res.verdict  = Verdict::Undecided;
-        res.detail  += ar.isUnsat() ? "; active assumption set is CONTRADICTORY (every comparison holds vacuously)"
-                                    : "; active assumption consistency check undecided" + cvc5_undecided_detail(ar, opts.timeout);
+        res.detail   += ar.isUnsat()
+                            ? "; active assumption set is CONTRADICTORY (every comparison holds vacuously)"
+                            : "; active assumption consistency check undecided" + cvc5_undecided_detail(ar, opts.work_budget);
         return res;
       }
     }
@@ -9433,10 +9386,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     // SAT here is NOT a disproof: the assumed-equal current state may be
     // unreachable. BMC-from-reset owns refutations.
     res.verdict = Verdict::Undecided;
-    res.detail
-        += pr.isSat() ? "; inductive step SAT (not a disproof: the assumed state may be unreachable, so the inductive "
-                        "engine cannot check this functionality; bmc from reset can)"
-                        : "; solver undecided" + cvc5_undecided_detail(pr, opts.timeout);
+    res.detail  += pr.isSat() ? "; inductive step SAT (not a disproof: the assumed state may be unreachable, so the inductive "
+                                "engine cannot check this functionality; bmc from reset can)"
+                              : "; solver undecided" + cvc5_undecided_detail(pr, opts.work_budget);
     return res;
   }
 
@@ -10790,22 +10742,27 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
   });
   int         cones_proven = 0;
   std::string cones_note;
-  if (lec_cones_try(opts.cones) && !ind_diffs.empty() && opts._split_values.empty()) {
-    const auto    t0               = std::chrono::steady_clock::now();
+  // An allowance already spent (formal.work_budget, the shared work_clock) runs
+  // no cone pass either: the ABC pre-pass is work too, and proving cuts after
+  // the budget is gone would make the verdict depend on what ran before it.
+  const bool  allowance_spent = opts._work_end != livehd::work_clock::time_point{} && livehd::work_clock::now() >= opts._work_end;
+  if (lec_cones_try(opts.cones) && !ind_diffs.empty() && opts._split_values.empty() && !allowance_spent) {
+    const auto    t0 = livehd::work_clock::now();
     // ABC has no wall-clock bound of its own (its Prove_Params limits cap SAT
     // conflicts, but the rewriting/fraiging that dominates a datapath cone is
     // unbounded), so the pass runs in a forked child under a deadline carved out
-    // of formal.timeout. A cone the deadline cuts off simply stays with cvc5.
-    const int64_t cone_deadline_ms = opts.timeout > 0 ? std::max<int64_t>(1000, static_cast<int64_t>(opts.timeout) * 250) : 60000;
+    // of formal.work_budget. A cone the deadline cuts off simply stays with cvc5.
+    const int64_t cone_deadline_ms
+        = opts.work_budget > 0 ? std::max<int64_t>(1000, static_cast<int64_t>(opts.work_budget) * 250) : 60000;
     // ...and it is an ABSOLUTE budget for the WHOLE pass, not a per-call one.
     // abc_prove_unsat_batch restarts its own clock on every call, so handing
     // each of the three rounds (r1, the merge-assisted sub retry, the
     // merge-assisted cut retry) the full `cone_deadline_ms` would let the
-    // pre-pass spend 75% of formal.timeout before cvc5 is asked anything --
+    // pre-pass spend 75% of formal.work_budget before cvc5 is asked anything --
     // enough to turn a PROVEN run into an inconclusive (and, with
     // nonzero-exit) one.
-    auto          cone_budget_left = [&]() -> int64_t {
-      const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    auto cone_budget_left = [&]() -> int64_t {
+      const auto spent = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
       return std::max<int64_t>(1, cone_deadline_ms - spent);
     };
     // Cache lookup first: a cone obligation is self-contained, so its structural
@@ -11593,7 +11550,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     {
       // A few hard slices must not consume the entire pass.
       const auto fresh_deadline
-          = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max<int64_t>(1, cone_budget_left() / 2));
+          = livehd::work_clock::now() + std::chrono::milliseconds(std::max<int64_t>(1, cone_budget_left() / 2));
       bool fresh_budget_spent = false;
       for (const size_t parent : try_ix) {
         if (direct_jobs_of.at(parent).size() <= 1 || fresh_budget_spent) {
@@ -11624,7 +11581,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           // Use the same bounded read propagation as the parent solver.
           // Fresh output slices can still contain large symbolic arrays.
           slice_solver.setOption("arrays-prop", "1");
-          slice_solver.setOption("tlimit-per", "500");
+          slice_solver.setOption("reproducible-resource-limit", rlimit_of_ticks(500));
           slice_solver.assertFormula(group);
           if (livehd::debug::env<"LHD_LEC_CONE_LOG">() != nullptr) {
             std::fprintf(stderr, "[LEC_CONE] fresh slice %s jobs %zu..%zu\n", ind_diffs[parent].first.c_str(), first, last);
@@ -11632,10 +11589,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           if (acc != nullptr) {
             ++acc->checks;
           }
-          const auto check_t0  = std::chrono::steady_clock::now();
+          const auto check_t0  = livehd::work_clock::now();
           const auto sr        = slice_solver.checkSat();
-          solve_spent         += std::chrono::steady_clock::now() - check_t0;
-          res.solve_ms         = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
+          livehd::work_clock::charge(solver_resource_units(slice_solver));
+          solve_spent    += livehd::work_clock::now() - check_t0;
+          res.solve_work  = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
           if (sr.isUnsat()) {
             // Keep the existing result/stats plumbing: ABC receives a literal
             // false for an already-discharged job and returns Proven instantly.
@@ -11652,7 +11610,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           } else {
             ++fresh_slice_unknown;
           }
-          if (std::chrono::steady_clock::now() >= fresh_deadline || (budget_on && budget_left_ms() <= budget_floor_ms)) {
+          if (livehd::work_clock::now() >= fresh_deadline || (budget_on && budget_left_ms() <= budget_floor_ms)) {
             fresh_budget_spent = true;
           }
         }
@@ -11838,7 +11796,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         // but reads of the shared current array). Ask it per entry, briefly;
         // the first entry it does not prove leaves the cut whole.
         const auto entry_deadline
-            = std::chrono::steady_clock::now() + std::chrono::milliseconds(std::max<int64_t>(500, cone_budget_left() / 2));
+            = livehd::work_clock::now() + std::chrono::milliseconds(std::max<int64_t>(500, cone_budget_left() / 2));
         absl::flat_hash_map<size_t, bool> all;
         size_t                            by_cvc5 = 0;
         for (size_t k = 0; k < e_terms.size(); ++k) {
@@ -11846,21 +11804,22 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           if (!it->second || ev[k] == Cone_verdict::Proven) {
             continue;
           }
-          if (ev[k] == Cone_verdict::Refuted || std::chrono::steady_clock::now() >= entry_deadline) {
+          if (ev[k] == Cone_verdict::Refuted || livehd::work_clock::now() >= entry_deadline) {
             it->second = false;
             continue;
           }
           cvc5::Solver entry_solver(tm);
           entry_solver.setLogic("QF_AUFBV");
-          entry_solver.setOption("tlimit-per", "1000");
+          entry_solver.setOption("reproducible-resource-limit", rlimit_of_ticks(1000));
           entry_solver.assertFormula(e_terms[k]);
           if (acc != nullptr) {
             ++acc->checks;
           }
-          const auto check_t0  = std::chrono::steady_clock::now();
+          const auto check_t0  = livehd::work_clock::now();
           const bool unsat     = entry_solver.checkSat().isUnsat();
-          solve_spent         += std::chrono::steady_clock::now() - check_t0;
-          res.solve_ms         = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
+          livehd::work_clock::charge(solver_resource_units(entry_solver));
+          solve_spent          += livehd::work_clock::now() - check_t0;
+          res.solve_work        = std::chrono::duration_cast<std::chrono::milliseconds>(solve_spent).count();
           it->second           = unsat;
           by_cvc5             += unsat ? 1 : 0;
         }
@@ -12095,7 +12054,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       }
       keep.push_back(std::move(ind_diffs[i]));
     }
-    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - t0).count();
     if (cones_proven > 0 || !keep.empty()) {
       // Report abc's work and the cache's separately: "N by abc" must mean abc
       // actually proved N this run, or a warm re-run reads as if it re-did work
@@ -12153,8 +12112,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     cvc5::Result ar = solve_check();
     if (!ar.isSat()) {
       res.verdict  = Verdict::Undecided;
-      res.detail  += ar.isUnsat() ? "; active assumption set is CONTRADICTORY (every comparison holds vacuously)"
-                                  : "; active assumption consistency check undecided" + cvc5_undecided_detail(ar, opts.timeout);
+      res.detail   += ar.isUnsat() ? "; active assumption set is CONTRADICTORY (every comparison holds vacuously)"
+                                   : "; active assumption consistency check undecided" + cvc5_undecided_detail(ar, opts.work_budget);
       return res;
     }
   }
@@ -12287,7 +12246,8 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
           ++proven;
         } else {
           if (cube_why.empty()) {
-            cube_why = "; first undecided cube " + opts._split_name + "=" + std::to_string(v) + cvc5_undecided_detail(cr, opts.timeout);
+            cube_why = "; first undecided cube " + opts._split_name + "=" + std::to_string(v)
+                       + cvc5_undecided_detail(cr, opts.work_budget);
           }
           ++undecided;
         }
@@ -12325,7 +12285,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     std::vector<std::string> hard;
     std::string              hard_why;  // the first undecided cut's own cvc5 reason
     for (const auto& [dn, dt] : ind_diffs) {
-      const auto cut_t0 = std::chrono::steady_clock::now();
+      const auto cut_t0 = livehd::work_clock::now();
       solver.push();
       solver.assertFormula(dt);
       cvc5::Result dr = solve_check();
@@ -12346,7 +12306,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         }
       }
       solver.pop();
-      const auto cut_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - cut_t0).count();
+      const auto cut_ms = std::chrono::duration_cast<std::chrono::milliseconds>(livehd::work_clock::now() - cut_t0).count();
       if (dr.isUnsat()) {
         ++proven;
       } else {
@@ -12354,7 +12314,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         if (dr.isSat()) {
           any_sat = true;
         } else if (hard_why.empty()) {
-          hard_why = "; first undecided cut " + dn + cvc5_undecided_detail(dr, opts.timeout);
+          hard_why = "; first undecided cut " + dn + cvc5_undecided_detail(dr, opts.work_budget);
         }
       }
       if (livehd::debug::env<"LHD_LEC_DECOMP_LOG">() != nullptr) {
@@ -12461,7 +12421,7 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
     }
   } else {
     res.verdict  = Verdict::Undecided;
-    res.detail  += "; checkSat undecided" + cvc5_undecided_detail(r, opts.timeout);
+    res.detail   += "; checkSat undecided" + cvc5_undecided_detail(r, opts.work_budget);
   }
   gate_packed_scalar_step();
   return res;
@@ -13169,7 +13129,7 @@ static Query_result prove_equal_unchecked(hhds::Graph* ref, hhds::Graph* impl, c
     model.profile       = "witness";
     auto confirmed      = prove_equal(ref, impl, model, sub_lib);
     confirmed.cvc5     += first.cvc5;
-    confirmed.solve_ms += first.solve_ms;
+    confirmed.solve_work += first.solve_work;
     confirmed.detail    = "non-model SAT confirmed with witness profile: " + confirmed.detail;
     return confirmed;
   }
@@ -13296,14 +13256,13 @@ Query_result prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options&
     if (!manager.owns_slot() && !manager.nested()) {
       slot = manager.acquire(livehd::Job_class::formal_arm,
                              solver_job_units(ref, impl, opts.engine == "ind" ? 1 : opts.bound, &opts, sub_lib),
-                             0,
-                             opts._deadline);
+                             0);
       if (!slot) {
         Query_result result;
         result.verdict     = Verdict::Undecided;
         result.engine      = opts.engine;
-        result.detail      = "hit formal.timeout while queued for a query";
-        result.wall_killed = true;
+        result.detail        = "work_budget exhausted while queued for a query";
+        result.budget_killed = true;
         if (is_sampled(opts.effort)) {
           result.sampling.requested = opts.effort;
         }
@@ -13321,11 +13280,11 @@ Query_result prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options&
     // equality and keep the better verdict, so the option only adds proofs.
     const bool qualified = opts.valid_qualified && first.detail.find("valid-qualified state:") != std::string::npos;
     const bool full      = first.verdict == Verdict::Proven && !first.bounded;
-    const bool expired   = opts._deadline != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= opts._deadline;
+    const bool   expired   = opts._work_end != livehd::work_clock::time_point{} && livehd::work_clock::now() >= opts._work_end;
     // Only a run that finished without an unbounded proof earns it: a timed-out or
     // wall-killed run would spend its whole budget a second time.
     if (qualified && !full && first.verdict != Verdict::Refuted && !first.unsupported && !first.nothing_compared && !expired
-        && !first.wall_killed && !first.ind_wall_killed && !is_sampled(opts.effort)) {
+        && !first.budget_killed && !first.ind_budget_killed && !is_sampled(opts.effort)) {
       Lec_options strict     = opts;
       strict.valid_qualified = false;
       Query_result second    = prove_equal_unchecked(ref, impl, strict, sub_lib);
@@ -13341,12 +13300,12 @@ Query_result prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options&
       if (rank(second) > rank(first)) {
         second.detail = "full payload equality (the valid-qualified relation was not inductive): " + second.detail;
         second.cvc5 += first.cvc5;
-        second.solve_ms += first.solve_ms;
+        second.solve_work += first.solve_work;
         return second;
       }
       first.detail += "; full payload equality was not better";
       first.cvc5 += second.cvc5;
-      first.solve_ms += second.solve_ms;
+      first.solve_work += second.solve_work;
     }
     return first;
   } catch (const std::bad_alloc& e) {
@@ -13363,7 +13322,7 @@ Query_result prove_equal(hhds::Graph* ref, hhds::Graph* impl, const Lec_options&
     Query_result result;
     result.verdict     = Verdict::Undecided;
     result.engine      = opts.engine;
-    result.wall_killed = true;
+    result.budget_killed = true;
     result.detail      = error.what();
     if (is_sampled(opts.effort)) {
       result.sampling.requested = opts.effort;
@@ -13379,39 +13338,39 @@ namespace {
 // (crash, memory-backstop / OOM kill, hard abort — never a normal verdict), and
 // `why` then decodes the wait status so the caller can say WHAT killed it
 // instead of a bare "no valid result".
-// `hard_killed` distinguishes the ONE cause the caller must not respond to by
+// `worker_killed` distinguishes the ONE cause the caller must not respond to by
 // retrying: the wall backstop below. Every other `died` cause (OOM, crash) is
 // worth splitting the ladder over; a query that ran out of TIME only runs out
 // again, twice, in two fresh workers.
 Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts,
                                    const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, bool& died, std::string& why,
-                                   bool& hard_killed) {
+                                   bool& worker_killed) {
   died        = false;
-  hard_killed = false;
+  worker_killed = false;
   why.clear();
-  const auto t0 = std::chrono::steady_clock::now();
+  const auto                 t0      = livehd::work_clock::now();
   auto&                      manager = livehd::Job_manager::global();
   livehd::Job_manager::Yield parent_slot(manager);
-  const auto                 deadline = opts._deadline != std::chrono::steady_clock::time_point{} ? opts._deadline
-                                        : opts.timeout > 0 ? t0 + std::chrono::seconds(opts.timeout)
-                                                           : std::chrono::steady_clock::time_point{};
+  const auto                 deadline     = opts._work_end != livehd::work_clock::time_point{} ? opts._work_end
+                                            : opts.work_budget > 0 ? t0 + std::chrono::seconds(opts.work_budget)
+                                                                   : livehd::work_clock::time_point{};
   // The worker replaces its caller, which waits for it. In a nested process
   // that caller already runs on its own parent's capacity, so the worker takes
   // a free slot when there is one and otherwise inherits that capacity
   // (Job_manager::nested); only a top-level caller queues for admission.
   const uint64_t worker_units = solver_job_units(ref, impl, opts.bound, &opts, sub_lib);
-  auto           lease        = manager.nested() ? manager.try_acquire(livehd::Job_class::formal_arm, worker_units, 0, false)
-                                                 : manager.acquire(livehd::Job_class::formal_arm, worker_units, 0, deadline);
-  if (!lease && !manager.nested()) {
+  auto                       lease = manager.nested() ? manager.try_acquire(livehd::Job_class::formal_arm, worker_units, 0, false)
+                                                      : manager.acquire(livehd::Job_class::formal_arm, worker_units, 0);
+  if (!lease && !manager.nested()) {  // admission refused outright (never a wait that times out)
     Query_result out;
     out.verdict    = Verdict::Undecided;
-    out.detail     = "hit formal.timeout while queued for a worker";
+    out.detail       = "work_budget exhausted: no worker admitted";
     out.engine     = opts.engine;
-    out.elapsed_ms = now_ms(t0);
+    out.elapsed_work = now_ms(t0);
     if (is_sampled(opts.effort)) {
       out.sampling.requested = opts.effort;
     }
-    hard_killed = true;
+    worker_killed = true;
     return out;
   }
   int        p[2];
@@ -13433,16 +13392,20 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
     lease.adopt(::getpid());
     race_detail::watch_parent(parent);
     ::close(p[0]);
-    race_detail::maybe_test_stall(opts.engine == "bmc" ? 1 : 0);
     // Nothing may unwind out of the child (it would run the caller's code as a
     // second process): an escape exits with a code child_death_cause decodes.
     try {
       Lec_options worker      = opts;
       worker._isolated_worker = true;
-      worker._deadline        = deadline;
+      worker._work_end         = deadline;
       worker.partitions       = 1;
-      Query_result r          = safe_prove_equal(ref, impl, worker, sub_lib);
-      std::string  blob       = frame_blob(serialize_result(r));
+      const int64_t work0      = livehd::work_clock::units();
+      race_detail::maybe_test_stall(opts.engine == "bmc" ? 1 : 0);  // counted as the worker's work
+      Query_result  r          = safe_prove_equal(ref, impl, worker, sub_lib);
+      std::string   body       = serialize_result(r);
+      const int64_t spent      = livehd::work_clock::units() - work0;  // charged to the parent below
+      body.append(reinterpret_cast<const char*>(&spent), sizeof spent);
+      std::string blob = frame_blob(body);
       if (file_utils::write_all(p[1], blob)) {
         ::_exit(kChildExitException);
       }
@@ -13457,21 +13420,12 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
   lease.adopt(c);
   ::setpgid(c, c);
   ::close(p[1]);
-  // HARD wall backstop (Lec_options::hard_timeout_mult). cvc5's tlimit-per cannot
-  // preempt a single CaDiCaL solve, which is exactly what a flat box-free miter
-  // compiles to, so `timeout` is advisory on the one query shape that runs away.
-  // The parent owns the child pid and is therefore the only place the bound can
-  // actually be enforced: poll the result pipe with a deadline instead of blocking
-  // on read(), and SIGKILL the worker if it passes. A killed worker sends no
-  // serialized result, so it falls into the `died` path below and reports as an
-  // Unknown naming the backstop — never a verdict.
-  long long hard_ms
-      = deadline != std::chrono::steady_clock::time_point{}
-            ? std::max(1LL, static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(deadline - t0).count()))
-            : 0;
-  if (hard_ms > 0 && opts._wall_timeout_ms > 0) {
-    hard_ms = std::min(hard_ms, opts._wall_timeout_ms);
-  }
+  // No wall backstop (owner rule 2026-12-02; the retired hard_timeout_mult).
+  // The worker is bounded by its deterministic work allowance (cvc5 rlimit-per,
+  // livehd::work_clock); one that hangs in work cvc5 does not count is caught by
+  // the process watchdog (formal.watchdog_s), which FAILS the run. The kill path
+  // below is kept only for hard_ms > 0, which nothing sets any more.
+  const long long hard_ms = 0;
   bool        killed = false;
   std::string blob;
   char        buf[8192];
@@ -13522,20 +13476,30 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
   manager.reap_tree(c);
   Query_result     out;
   std::string_view payload;
-  if (!unframe_blob(blob, payload) || !deserialize_result(payload, out)) {
+  int64_t          worker_spent = 0;
+  if (unframe_blob(blob, payload) && payload.size() >= sizeof worker_spent) {
+    std::memcpy(&worker_spent, payload.data() + payload.size() - sizeof worker_spent, sizeof worker_spent);
+    payload.remove_suffix(sizeof worker_spent);
+    livehd::work_clock::charge(worker_spent);  // the worker's work counts against the caller's allowance
+  } else {
+    payload = {};
+  }
+  if (payload.empty() || !deserialize_result(payload, out)) {
     died = true;
     if (killed && WIFSIGNALED(status)) {
-      hard_killed = true;
+      worker_killed = true;
       // WE sent that SIGKILL: the wall backstop, not a crash or an OOM. Say so
       // exactly, and name the knob — this is the ONE overrun cvc5's tlimit-per
       // cannot report itself, so a vague "worker died" here would read as a
       // host problem and send the reader hunting for memory.
       if (is_sampled(opts.effort)) {
-        why = std::format("hit formal.timeout={}s while sampling (wall-clock limit)", opts.timeout);
+        why = std::format("work_budget exhausted (formal.work_budget={} units) while sampling (wall-clock limit)",
+                          opts.work_budget);
       } else {
-        why = std::format("hit formal.timeout={}s (shared wall deadline, {:.3f}s remaining at dispatch)",
-                          opts.timeout,
-                          static_cast<double>(hard_ms) / 1000.0);
+        why = std::format(
+            "work_budget exhausted (formal.work_budget={} units) (shared wall deadline, {:.3f}s remaining at dispatch)",
+            opts.work_budget,
+            static_cast<double>(hard_ms) / 1000.0);
       }
     } else {
       // A lone worker inherits the whole memory budget (one sibling). An
@@ -13554,11 +13518,11 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
       out.sampling.requested = opts.effort;
     }
     out.detail     = "isolated proof worker died: " + why;
-    out.elapsed_ms = now_ms(t0);
+    out.elapsed_work = now_ms(t0);
     return out;
   }
-  if (out.elapsed_ms < 0) {
-    out.elapsed_ms = now_ms(t0);
+  if (out.elapsed_work < 0) {
+    out.elapsed_work = now_ms(t0);
   }
   return out;
 }
@@ -13568,9 +13532,9 @@ Query_result spawn_isolated_worker(hhds::Graph* ref, hhds::Graph* impl, const Le
 static Query_result run_sampled_portfolio(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& original,
                                           const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib) {
   auto       opts  = original;
-  const auto start = std::chrono::steady_clock::now();
-  if (opts._deadline == std::chrono::steady_clock::time_point{} && opts.timeout > 0) {
-    opts._deadline = start + std::chrono::seconds(opts.timeout);
+  const auto start = livehd::work_clock::now();
+  if (opts._work_end == livehd::work_clock::time_point{} && opts.work_budget > 0) {
+    opts._work_end = start + std::chrono::seconds(opts.work_budget);
   }
   const auto arms = parse_portfolio(opts.portfolio);
   auto       run  = [&](int i) {
@@ -13580,9 +13544,9 @@ static Query_result run_sampled_portfolio(hhds::Graph* ref, hhds::Graph* impl, c
     one.portfolio     = "auto";
     one.partitions    = 1;
     one.split         = "none";
-    const auto t0     = std::chrono::steady_clock::now();
+    const auto t0       = livehd::work_clock::now();
     auto       result = safe_prove_equal(ref, impl, one, sub_lib);
-    result.elapsed_ms = now_ms(t0);
+    result.elapsed_work = now_ms(t0);
     return result;
   };
   auto race = fork_race<Query_result>(
@@ -13603,7 +13567,7 @@ static Query_result run_sampled_portfolio(hhds::Graph* ref, hhds::Graph* impl, c
   Query_result best;
   best.verdict            = Verdict::Undecided;
   best.sampling.requested = opts.effort;
-  best.detail             = "hit formal.timeout (sampled portfolio wall deadline)";
+  best.detail             = "work_budget exhausted (sampled portfolio allowance)";
   if (race.winner >= 0) {
     best = race.results[race.winner];
   } else {
@@ -13625,11 +13589,11 @@ static Query_result run_sampled_portfolio(hhds::Graph* ref, hhds::Graph* impl, c
   // Coverage is from one sampler only. Different profiles racing the same
   // restricted queries must not multiply the reported testing work.
   best.cvc5     = {};
-  best.solve_ms = 0;
+  best.solve_work = 0;
   for (size_t i = 0; i < arms.size(); ++i) {
     const auto& r  = race.results[i];
     best.cvc5     += r.cvc5;
-    best.solve_ms += r.solve_ms;
+    best.solve_work += r.solve_work;
     best.arms.push_back({"bmc",
                          arms[i].profile,
                          vname(r),
@@ -13638,7 +13602,7 @@ static Query_result run_sampled_portfolio(hhds::Graph* ref, hhds::Graph* impl, c
                          race.started[i] && !race.done[i],
                          race.queued[i]});
   }
-  best.elapsed_ms = now_ms(start);
+  best.elapsed_work = now_ms(start);
   return best;
 }
 
@@ -13655,11 +13619,11 @@ static Query_result prove_equal_isolated_unchecked(hhds::Graph* ref, hhds::Graph
   }
   bool        died = false;
   std::string why;
-  bool        hard_killed = false;
-  auto        r           = spawn_isolated_worker(ref, impl, opts, sub_lib, died, why, hard_killed);
-  if (hard_killed) {
-    r.wall_killed     = true;
-    r.ind_wall_killed = opts.engine == "ind";
+  bool        worker_killed = false;
+  auto        r             = spawn_isolated_worker(ref, impl, opts, sub_lib, died, why, worker_killed);
+  if (worker_killed) {
+    r.budget_killed     = true;
+    r.ind_budget_killed = opts.engine == "ind";
   }
   return r;
 }
@@ -13682,7 +13646,7 @@ Query_result prove_equal_isolated(hhds::Graph* ref, hhds::Graph* impl, const Lec
 
 Query_result int_blast_retry(hhds::Graph* ref, hhds::Graph* impl, const Lec_options& opts, Query_result first,
                              const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib, bool isolated) {
-  if (opts._deadline != std::chrono::steady_clock::time_point{} && std::chrono::steady_clock::now() >= opts._deadline) {
+  if (opts._work_end != livehd::work_clock::time_point{} && livehd::work_clock::now() >= opts._work_end) {
     return first;
   }
 
@@ -13694,41 +13658,44 @@ Query_result int_blast_retry(hhds::Graph* ref, hhds::Graph* impl, const Lec_opti
 
   // Only a SOLVER give-up earns the retry: unsupported/nothing-compared
   // decided nothing and no re-solve can change them (same encoder, same design),
-  // so re-spending min_timeout there would be pure waste.
+  // so re-spending min_work there would be pure waste.
   // Nor does an Unknown whose IND leg was WALL-KILLED: it already spent its whole
-  // wall deadline (Query_result::ind_wall_killed), and a re-solve would add
+  // wall deadline (Query_result::ind_budget_killed), and a re-solve would add
   // another one. A bmc-only wall kill does NOT block it: ind's Unknown was then a
   // genuine solver give-up -- exactly what this retry exists for -- and the
   // retry's race trusts an ind Proven at once, so a stuck bmc cannot hold it past
-  // the retry's own (min_timeout-sized) deadline.
+  // the retry's own (min_work-sized) deadline.
   if (is_sampled(opts.effort) || opts.int_blast != "auto" || first.verdict != Verdict::Undecided || first.unsupported
-      || first.nothing_compared || first.ind_wall_killed) {
+      || first.nothing_compared || first.ind_budget_killed) {
     return first;
   }
-  // The min_timeout floor is the retry's WHOLE budget (the user's soft total is
+  // The min_work floor is the retry's WHOLE budget (the user's soft total is
   // already spent — this mirrors the per-unit floor philosophy: a query with no
   // verdict yet earns one bounded real attempt, never an unbounded one). The
   // measured int-blast wins (reassociated/distributed/commuted multiplies that
   // bit-blasting cannot finish) land in <1s, so the floor is generous.
   Lec_options o2  = opts;
   o2.int_blast    = "iand";
-  o2.timeout      = std::max(1, opts.min_timeout);
-  o2.min_timeout  = std::max(1, opts.min_timeout);
-  o2._bmc_reserved_timeout = 0;
-  o2._wall_timeout_ms      = 0;
+  if (solver_profile(o2.profile).pure_bv_only) {
+    o2.profile = "internal";  // an eager (pure-BV) profile cannot take an int-blasted query
+  }
+  o2.work_budget        = std::max(1, opts.min_work);
+  o2.min_work           = std::max(1, opts.min_work);
+  o2._bmc_reserved_work = 0;
   Query_result r2 = isolated ? prove_equal_isolated(ref, impl, o2, sub_lib) : prove_equal(ref, impl, o2, sub_lib);
   if (r2.verdict == Verdict::Undecided) {
     // Keep the BV result: its detail names the real bottleneck, and the retry's
     // Unknown adds nothing (int-blast lands in undecidable nonlinear arithmetic
     // on mask/extract/memory-heavy cones, so its give-up is the EXPECTED case).
-    first.detail   += "; int-blast retry (iand, " + std::to_string(o2.timeout) + "s) also undecided";
+    first.detail     += "; int-blast retry (iand, " + std::to_string(o2.work_budget) + "s) also undecided";
     first.cvc5     += r2.cvc5;  // the retry really ran (lhd.stats)
-    first.solve_ms += r2.solve_ms;
+    first.solve_work += r2.solve_work;
     return first;
   }
-  r2.detail  = "int-blast retry (BV gave up; re-solved as unbounded integers at " + std::to_string(o2.timeout) + "s): " + r2.detail;
+  r2.detail
+      = "int-blast retry (BV gave up; re-solved as unbounded integers at " + std::to_string(o2.work_budget) + "s): " + r2.detail;
   r2.cvc5   += first.cvc5;  // the BV leg's effort was still spent
-  r2.solve_ms += first.solve_ms;
+  r2.solve_work += first.solve_work;
   return r2;
 }
 
@@ -13939,7 +13906,7 @@ void aggregate_verify_verdict(Verify_result& v) {
 static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_options& opts,
                                            const absl::flat_hash_map<hhds::Gid, hhds::Graph*>* sub_lib,
                                            const std::vector<Monitor>* monitors, Cvc5_stats* acc) {
-  const auto    t0 = std::chrono::steady_clock::now();
+  const auto    t0 = livehd::work_clock::now();
   Verify_result res;
   res.detail = "solver=cvc5 (bmc property engine, phase=" + opts.phase + ")";
   if (opts.solver != "cvc5") {
@@ -13970,6 +13937,14 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       o.engine      = "bmc";
       if (i == 1 && o.bound > kIndFirstBound) {
         o.bound = kIndFirstBound;  // ind-first: shallow base case
+      }
+      if (i == 1) {
+        // The cross-version reuse store (formal.reuse, one directory per
+        // property) belongs to bmc-first alone: two concurrent strategies
+        // read and rewrote the same answer.txt, so whether bmc-first saw the
+        // previous version or its sibling's same-run answer depended on which
+        // process got there first (nondeterministic reuse_by).
+        o.reuse_dir.clear();
       }
       return prove_properties(design, o, sub_lib, monitors);
     };
@@ -14003,11 +13978,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     const bool    cache_active = static_cast<bool>(opts.verify_cache_store) || static_cast<bool>(opts.verify_cache_lookup);
     Verify_result A, B;  // A = bmc-first, B = ind-first
     int           winner = -1;
-    std::string   timeout_note;            // non-empty when the wall deadline killed one strategy
-    bool          race_bmc_killed = false;  // the wall deadline killed bmc-first (vs a crash)
     std::string   death[2];                 // why a strategy's child died without a result ("" = it did not)
-    // A verify strategy may legitimately overshoot formal.timeout by one
-    // min_timeout floor PER unsettled obligation (Lec_options::min_timeout),
+    // A verify strategy may legitimately overshoot formal.work_budget by one
+    // min_work floor PER unsettled obligation (Lec_options::min_work),
     // so its wall deadline scales with the obligation count
     // (verify_race_deadline_ms) and is never tighter than the isolated
     // worker's timeout x hard_timeout_mult backstop. Still a hard wall: a
@@ -14073,25 +14046,12 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       B        = std::move(race.results[1]);
       death[0] = race.death[0];
       death[1] = race.death[1];
-      // The wall deadline killed a strategy: it has no result. Both killed ->
-      // a witness-free Unknown that names the deadline (never a verdict); one
-      // killed -> the crashed-strategy fallback below uses the other one.
-      if (race.timed_out[0] && race.timed_out[1]) {
-        res.verdict    = Verdict::Undecided;
-        res.detail     = "auto verify: both strategies " + race_timeout_note(race, opts);
-        res.elapsed_ms = now_ms(t0);
-        return res;
-      }
-      if (race.timed_out[0] || race.timed_out[1]) {
-        timeout_note = std::string(race.timed_out[0] ? "bmc-first" : "ind-first") + " " + race_timeout_note(race, opts) + "; ";
-      }
-      race_bmc_killed = race.timed_out[0];
     } else {
       // Sequential, but each strategy still runs in its OWN forked, wall-bounded
       // worker (a one-racer fork_race under the same per-strategy deadline):
       // in-process, a cvc5 preprocessing step or one eager CaDiCaL solve held
       // every `--workdir` run (the verdict cache is on by default there) past
-      // formal.timeout without bound, and the same command got a different wall
+      // formal.work_budget without bound, and the same command got a different wall
       // guarantee -- and verdict -- than without a workdir. The worker records
       // its verify_cache_store keys instead of storing them (a child's stores
       // die with its copy-on-write memory) and the keys its lookups HIT (the
@@ -14100,7 +14060,6 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       // ind-first, so ind-first still hits bmc-first's proofs. A killed worker
       // ships nothing: its proofs are only cache misses next run, never a verdict.
       const std::function<bool(int, const Cached_run&)> no_sibling   = [](int, const Cached_run&) { return false; };
-      bool                                              timed_out[2] = {false, false};
       auto                                              run_cached   = [&](int i) -> Verify_result {
         const std::function<Cached_run(int)> work = [&](int) {
           Cached_run  c;
@@ -14108,6 +14067,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           o.engine      = "bmc";
           if (i == 1 && o.bound > kIndFirstBound) {
             o.bound = kIndFirstBound;  // ind-first: shallow base case (== run_strategy)
+          }
+          if (i == 1) {
+            o.reuse_dir.clear();  // the reuse store is bmc-first's alone (== run_strategy)
           }
           if (opts.verify_cache_lookup) {
             o.verify_cache_lookup = [&c, &opts](std::string_view key) {
@@ -14126,22 +14088,17 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         };
         // racer_id_base = i: the stall test hook names bmc-first 0 / ind-first 1,
         // exactly as on the two-racer path.
-        auto race = fork_race<Cached_run>(
-            1,
-            work,
-            ser_cached,
-            deser_cached,
-            no_sibling,
-            opts._deadline != std::chrono::steady_clock::time_point{} ? race_deadline_ms(opts) : verify_deadline,
-            i,
-            strategy_units);
+        auto race
+            = fork_race<Cached_run>(1,
+                                    work,
+                                    ser_cached,
+                                    deser_cached,
+                                    no_sibling,
+                                    opts._work_end != livehd::work_clock::time_point{} ? race_deadline_ms(opts) : verify_deadline,
+                                    i,
+                                    strategy_units);
         if (!race.forked) {
           return run_strategy(i);  // fork unavailable: in-process (no wall bound), as before
-        }
-        if (race.timed_out[0]) {
-          timed_out[i]  = true;
-          timeout_note += std::string(i == 0 ? "bmc-first" : "ind-first") + " " + race_timeout_note(race, opts) + "; ";
-          return Verify_result{};
         }
         death[i] = race.death[0];
         if (opts.verify_cache_lookup) {
@@ -14168,6 +14125,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         if (i == 1 && o.bound > kIndFirstBound) {
           o.bound = kIndFirstBound;
         }
+        if (i == 1) {
+          o.reuse_dir.clear();  // the reuse store is bmc-first's alone (== run_strategy)
+        }
         if (opts.verify_cache_lookup) {
           o.verify_cache_lookup = [&c, &opts](std::string_view key) {
             const bool hit = opts.verify_cache_lookup(key);
@@ -14187,11 +14147,6 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       auto race2 = fork_race<Cached_run>(2, work2, ser_cached, deser_cached, trust2, verify_deadline);
       if (race2.forked) {
         for (int i = 0; i < 2; ++i) {
-          if (race2.timed_out[i]) {
-            timed_out[i]  = true;
-            timeout_note += std::string(i == 0 ? "bmc-first" : "ind-first") + " " + race_timeout_note(race2, opts) + "; ";
-            continue;
-          }
           if (opts.verify_cache_lookup) {
             for (const auto& k : race2.results[i].hits) {
               (void)opts.verify_cache_lookup(k);
@@ -14203,9 +14158,11 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             }
           }
         }
-        winner = race2.winner;
-        A      = std::move(race2.results[0].r);
-        B      = std::move(race2.results[1].r);
+        winner   = race2.winner;
+        A        = std::move(race2.results[0].r);
+        B        = std::move(race2.results[1].r);
+        death[0] = race2.death[0];  // why a strategy died (out of memory is TIMEOUT-memory, never a crash)
+        death[1] = race2.death[1];
       } else {
         A = run_cached(0);  // bmc-first
         if (trust(0, A)) {
@@ -14217,13 +14174,6 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           }
         }
       }
-      race_bmc_killed = timed_out[0];
-      if (timed_out[0] && timed_out[1]) {
-        res.verdict    = Verdict::Undecided;
-        res.detail     = "auto verify (sequential, verdict cache active): both strategies killed; " + timeout_note;
-        res.elapsed_ms = now_ms(t0);
-        return res;
-      }
     }
     if (winner >= 0) {
       // Sum BEFORE the move: the loser's strategy really ran (or was cancelled
@@ -14233,7 +14183,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       Verify_result r  = (winner == 0) ? std::move(A) : std::move(B);
       r.detail = "auto verify: " + std::string(winner == 0 ? "bmc-first" : "ind-first") + " settled every obligation definitively"
                  + " (cancelled the other strategy)" + "; " + r.detail;
-      r.elapsed_ms = now_ms(t0);
+      r.elapsed_work = now_ms(t0);
       r.cvc5       = both;  // assign: the winner's own stats are already inside `both`
       return r;
     }
@@ -14248,7 +14198,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       res.detail     = "auto verify: both strategies died without a result (bmc-first: "
                    + (death[0].empty() ? std::string{"engine crash, no exit status"} : death[0]) + "; ind-first: "
                    + (death[1].empty() ? std::string{"engine crash, no exit status"} : death[1]) + ")";
-      res.elapsed_ms = now_ms(t0);
+      res.elapsed_work = now_ms(t0);
       // Nothing to merge: neither child produced a blob, so both A.cvc5 and
       // B.cvc5 are the default-constructed empty struct.
       return res;
@@ -14278,11 +14228,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       // no result; ind-first was never asked past its shallow bound), so the
       // reports must not say "solver gave up at cycle N".
       const std::string why_dead
-          = !a_ran ? (race_bmc_killed ? std::format("bmc-first strategy wall-killed before the requested bound={} (hit the "
-                                                    "formal.timeout wall deadline; raise --set formal.timeout)",
-                                                    opts.bound)
-                      : !death[0].empty() ? "bmc-first strategy died: " + death[0]
-                                          : std::string{"bmc-first strategy died (engine crash, no exit status)"})
+          = !a_ran ? (!death[0].empty() ? "bmc-first strategy died: " + death[0]
+                                        : std::string{"bmc-first strategy died (engine crash, no exit status)"})
                    : "bmc-first strategy produced a differing obligation count (a bug: the strategies encode the same design)";
       int min_proven_to = -1;
       if (!a_wins && opts.bound > kIndFirstBound) {
@@ -14301,7 +14248,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         recompute_verdict(r);
       }
       r.detail = "auto verify: using " + std::string(a_wins ? "bmc-first" : "ind-first")
-                 + " (the other strategy crashed or produced a differing obligation count); " + timeout_note
+                 + " (the other strategy crashed or produced a differing obligation count); "
                  + (n_demoted > 0 ? std::format("{} shallow bounded proof(s) of ind-first (bound={}) demoted to undecided "
                                                 "(proven to cycle {} at most; bmc-first produced no result at the requested "
                                                 "bound={}: {}); ",
@@ -14312,7 +14259,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
                                                 why_dead)
                                   : std::string{})
                  + r.detail;
-      r.elapsed_ms          = now_ms(t0);
+      r.elapsed_work         = now_ms(t0);
       r.cvc5                = A.cvc5;  // assign then merge: whichever side `r` is, this
       r.cvc5               += B.cvc5;  // rebuilds the pair exactly once (a crashed side is empty)
       return r;
@@ -14365,8 +14312,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     m.cex_free_box   = A.cex_free_box || B.cex_free_box;  // design-wide (cleared below unless Refuted)
     // Structured timeout core: prop indices are walk-stable across the two
     // strategies; keep the richer core but drop entries the merge resolved.
-    m.timeout_core   = A.timeout_core.empty() ? B.timeout_core : A.timeout_core;
-    std::erase_if(m.timeout_core, [&](int ix) {
+    m.budget_core    = A.budget_core.empty() ? B.budget_core : A.budget_core;
+    std::erase_if(m.budget_core, [&](int ix) {
       return ix < 0 || ix >= static_cast<int>(m.props.size()) || m.props[ix].verdict != Verdict::Undecided;
     });
     // Mined invariants: both strategies mine independently; prefer the deeper
@@ -14378,7 +14325,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
                     + " obligation(s) proven unbounded by induction-first; bmc-first: " + A.detail + " || ind-first: " + B.detail;
     m.unsupported = A.unsupported || B.unsupported;  // shared encoder (2f-latch M0)
     aggregate_verify_verdict(m);                       // re-run with the merged unsupported flag
-    m.elapsed_ms  = now_ms(t0);
+    m.elapsed_work = now_ms(t0);
     return m;
   }
 
@@ -14428,7 +14375,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     if (m.verdict != Verdict::Refuted) {
       m.cex_free_box = false;
     }
-    m.elapsed_ms = now_ms(t0);
+    m.elapsed_work = now_ms(t0);
     return m;
   }
 
@@ -14443,6 +14390,17 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   cvc5::Solver      solver(tm);
   probe.attach(solver);
   Stats_guard stats_guard(solver, probe, acc);
+  // Every check on this incremental solver (and on the private iso/gso ones
+  // below) charges its cvc5 resource units to the deterministic work clock.
+  Solver_work_meter solver_meter(solver);
+  int64_t           side_charged = 0;  // the iso / gso side solver's mark
+  const auto        charge_side  = [&](cvc5::Solver& s) {
+    if (&s == &solver) {
+      solver_meter.charge();
+    } else {
+      charge_solver_work(s, side_charged);
+    }
+  };
   // Without memories there are no arrays: QF_BV keeps cvc5 out of theory
   // combination (shared-term equality propagation dominated the profile).
   // Hierarchical: a memory in any submodule still brings in arrays.
@@ -14454,14 +14412,14 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     }
   }
   solver.setLogic(has_mem ? "QF_ABV" : "QF_BV");
-  if (opts.timeout > 0) {
-    solver.setOption("tlimit-per", std::to_string(static_cast<long long>(opts.timeout) * 1000));
+  if (opts.work_budget > 0) {
+    solver.setOption("reproducible-resource-limit", rlimit_of_ticks(static_cast<long long>(opts.work_budget) * 1000));
   }
   // Deterministic per-obligation budget (2f-formal compile tier): machine- and
   // build-mode-independent, so an elided runtime check is reproducible. rlimit-per
   // resets per checkSatAssuming, so each obligation gets the same budget.
   if (opts.compile_resource_limit > 0) {
-    solver.setOption("rlimit-per", std::to_string(opts.compile_resource_limit));
+    solver.setOption("reproducible-resource-limit", std::to_string(opts.compile_resource_limit));
   }
   // Same solver-config rules as prove_equal: the eager internal bit-blaster is
   // the trustworthy config (the lazy default has a spurious-SAT history) but has
@@ -14498,15 +14456,15 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   if (opts.witness) {
     solver.setOption("produce-models", "true");
   }
-  // 2f-verify timeout-core diagnosis (formal.spec_mining_timeout): unsat-core production
+  // 2f-verify timeout-core diagnosis (formal.spec_mining_work): unsat-core production
   // AND the timeout-core budget must be armed at setup — both are rejected once
   // the solver is "fully initialized" (after the first checkSat). Opt-in only
   // (default 0), so a normal run pays nothing. The same gate arms the P3 mining
   // inputs: learned-literal production (candidate source 1) and models (the
   // template seed sample) — all experimental cvc5 surface, guarded at use.
-  if (opts.spec_mining_timeout > 0) {
+  if (opts.spec_mining_work > 0) {
     solver.setOption("produce-unsat-cores", "true");
-    solver.setOption("timeout-core-timeout", std::to_string(static_cast<long long>(opts.spec_mining_timeout) * 1000));
+    solver.setOption("timeout-core-timeout", std::to_string(static_cast<long long>(opts.spec_mining_work) * 1000));
     if (!opts.ignore_assumes) {
       solver.setOption("produce-learned-literals", "true");
       solver.setOption("produce-models", "true");
@@ -14515,8 +14473,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
 
   // ── Total solver-time budget (2f-verify; on iff timeout>0 && rlimit==0) ───
   // Mirror the hierarchical lec scheduler at OBLIGATION granularity: bound the
-  // whole prove_properties run to ~opts.timeout of cvc5 time across every
-  // obligation-check and cycle, instead of opts.timeout PER checkSatAssuming (the
+  // whole prove_properties run to ~opts.work_budget of cvc5 time across every
+  // obligation-check and cycle, instead of opts.work_budget PER checkSatAssuming (the
   // D×T hazard — O obligations × C cycles each getting the full budget). SOUND:
   // it only ever yields Unknown or a shallower bounded proof, never a false
   // Proven/Refuted. OFF for the deterministic rlimit / compile tier (rlimit>0 or
@@ -14524,23 +14482,23 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // run strategies, each its own prove_properties call, so each self-bounds to
   // `timeout` (fork children can't share this in-process accumulator — that is
   // fine: two strategies budgeted to T apiece is the intended parallelism).
-  const bool                                   solve_budget_on = opts.timeout > 0 && opts.compile_resource_limit == 0;
-  const long long             solve_budget_ms = static_cast<long long>(opts.timeout) * 1000;
+  const bool                                   solve_budget_on = opts.work_budget > 0 && opts.compile_resource_limit == 0;
+  const long long                              solve_budget_ms = static_cast<long long>(opts.work_budget) * 1000;
   // The floor every unsettled obligation is guaranteed once the total is spent
-  // (the per-unit min_timeout). Clamped to >=1ms because 0 reads as UNBOUNDED to cvc5,
+  // (the per-unit min_work). Clamped to >=1ms because 0 reads as UNBOUNDED to cvc5,
   // which would turn the floor into "no limit at all" — the exact opposite.
-  const long long             min_ms          = std::max<long long>(1, static_cast<long long>(opts.min_timeout) * 1000);
+  const long long                              min_ms = std::max<long long>(1, static_cast<long long>(opts.min_work) * 1000);
   long long                   solve_spent_ms  = 0;
   bool                        budget_capped   = false;  // an obligation was frozen for lack of budget
   // Prop indices the total-budget freeze stopped deepening: each is cut before
-  // the requested last cycle, which is TIMEOUT-time (not a smaller bounded
+  // the requested last cycle, which is TIMEOUT-budget (not a smaller bounded
   // proof) unless induction later proves it unbounded.
   absl::flat_hash_set<size_t> budget_frozen;
   // Wall time of each obligation's latest solver check (prop index -> ms). The
   // freeze below spares a checked ASSUME whose checks are CHEAP: it does not
   // re-burn the floor, and it is a premise (prove-then-use) -- freezing it left
   // a mined assume that proves in milliseconds per cycle "proven to cycle 2" of
-  // 4, TIMEOUT-time and unused at the deeper cycles, only because a hard
+  // 4, TIMEOUT-budget and unused at the deeper cycles, only because a hard
   // sibling assert had spent the total. Asserts keep the freeze.
   absl::flat_hash_map<size_t, long long> last_check_ms;
   const long long                        cheap_check_ms = std::max<long long>(1, min_ms / 10);
@@ -14590,16 +14548,17 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     if (solve_budget_on) {
       const long long remaining = solve_budget_ms - solve_spent_ms;
       last_check_floored        = remaining < min_ms;  // this check runs past the soft total, on the floor
-      solver.setOption("tlimit-per", std::to_string(std::max<long long>(min_ms, remaining)));
+      solver.setOption("reproducible-resource-limit", rlimit_of_ticks(std::max<long long>(min_ms, remaining)));
     }
-    const auto   tq = std::chrono::steady_clock::now();
+    const auto   tq = livehd::work_clock::now();
     cvc5::Result r  = act.isNull() ? solver.checkSatAssuming(bad) : solver.checkSatAssuming({bad, act});
+    solver_meter.charge();
     if (solve_budget_on) {
       solve_spent_ms += now_ms(tq);
     }
     return r;
   };
-  // Timeout-core diagnosis (formal.spec_mining_timeout): each obligation left Unknown
+  // Timeout-core diagnosis (formal.spec_mining_work): each obligation left Unknown
   // remembers the `bad` term of its stuck cycle, so a post-run getTimeoutCore
   // can name the toxic subset. prop index -> its last violated-condition term.
   absl::flat_hash_map<size_t, cvc5::Term> unknown_bad;
@@ -14717,11 +14676,11 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // unreachable initial state — the compile tier gates its hard error on this.
   res.reset_detected  = !reset_negset.empty();
 
-  // P3 mining bookkeeping (spec_mining_timeout>0 only): every per-cycle STATE symbol is
+  // P3 mining bookkeeping (spec_mining_work>0 only): every per-cycle STATE symbol is
   // remembered with its flop key + cycle so learned literals map back to named
   // signals, and the state map of every cycle is retained so a candidate can be
   // base-proven at each checked cycle by substitution. Zero cost when off.
-  const bool                                 mining_on = opts.spec_mining_timeout > 0 && !opts.ignore_assumes;
+  const bool                                 mining_on = opts.spec_mining_work > 0 && !opts.ignore_assumes;
   absl::flat_hash_map<uint64_t, std::string> sym2key;
   absl::flat_hash_map<uint64_t, int>         sym2cyc;
   std::vector<Io_name_map<Val>>              cyc_state;
@@ -15144,7 +15103,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       res.verdict      = Verdict::Undecided;
       res.unsupported  = e.unsupported;  // refusal, not a budget-out (2f-latch M0)
       res.detail      += "; encode failed: " + e.error;
-      res.elapsed_ms   = now_ms(t0);
+      res.elapsed_work  = now_ms(t0);
       return res;
     }
     for (const auto& [l, r] : e.equalities) {
@@ -15262,14 +15221,14 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
             for (auto i : todo) {
               any_bad.push_back(bads[i]);
             }
-            const auto   tq = std::chrono::steady_clock::now();
+            const auto   tq = livehd::work_clock::now();
             cvc5::Result r  = budget_check(tm.mkTerm(cvc5::Kind::OR, any_bad));
             if (r.isUnsat()) {
               const long long ms = now_ms(tq);
               for (auto i : todo) {
                 auto& pr      = res.props[bix[i]];
                 pr.proven_to  = cyc;
-                pr.solve_ms  += ms / static_cast<long long>(todo.size());
+                pr.solve_work += ms / static_cast<long long>(todo.size());
                 if (opts.verify_cache_store && !bkeys[i].empty()) {
                   opts.verify_cache_store(std::string{bkeys[i]});
                 }
@@ -15486,7 +15445,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         bool             unsat  = cached;
         bool             sat    = false;
         std::string      unknown_reason;  // cvc5's own reason when this obligation comes back undecided
-        const auto       tob    = std::chrono::steady_clock::now();  // per-obligation solve_ms (P2)
+        const auto       tob    = livehd::work_clock::now();  // per-obligation solve_work (P2)
         last_check_floored      = false;  // budget_check re-arms this per check; a cached hit never solves
         if (!cached && !verify_split.name.empty()) {
           auto sit = sh.find(verify_split.name);
@@ -15507,7 +15466,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               }
               if (!cr.isUnsat()) {
                 unsat = false;
-                unknown_reason = cvc5_undecided_detail(cr, opts.timeout);
+                unknown_reason = cvc5_undecided_detail(cr, opts.work_budget);
                 break;
               }
             }
@@ -15520,12 +15479,12 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           unsat          = r.isUnsat();
           sat            = r.isSat();
           if (!unsat && !sat) {
-            unknown_reason = cvc5_undecided_detail(r, opts.timeout);
+            unknown_reason = cvc5_undecided_detail(r, opts.work_budget);
           }
         }
         if (!cached) {
           last_check_ms[ix]  = now_ms(tob);
-          pr.solve_ms       += last_check_ms[ix];
+          pr.solve_work      += last_check_ms[ix];
           if (last_check_floored) {
             floored_units.insert(ix);  // this OBLIGATION ran past the soft total (counted once, not per cycle)
           }
@@ -15580,7 +15539,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           if (pr.kind != "assume") {
             any_unknown = true;  // an unproven internal assume is unused, not a run-degrader
           }
-          if (opts.spec_mining_timeout > 0) {
+          if (opts.spec_mining_work > 0) {
             unknown_bad[ix] = bad;  // remember the toxic term for the post-run timeout-core
           }
         }
@@ -15663,7 +15622,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         if (v == nullptr) {  // validated at setup; defensive: fail loudly, not silently
           res.verdict     = Verdict::Undecided;
           res.detail     += "; monitor '" + mon.block + "' binding '" + b.ident + "' <- '" + b.key + "' did not resolve";
-          res.elapsed_ms  = now_ms(t0);
+          res.elapsed_work  = now_ms(t0);
           bind_ok         = false;
           break;
         }
@@ -15676,7 +15635,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       if (!me.ok) {
         res.verdict     = Verdict::Undecided;
         res.detail     += "; monitor '" + mon.block + "' encode failed: " + me.error;
-        res.elapsed_ms  = now_ms(t0);
+        res.elapsed_work  = now_ms(t0);
         return res;
       }
       if (unanchored) {
@@ -15744,7 +15703,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     // Not when a cvc5-only strategy was asked for (a named case split, invariant mining).
     const bool split_named = !verify_split.name.empty() && opts.split != "auto";
     if (cyc == 0 && cone_key_cyc == 0 && (mem.empty() || opts.abc_mem) && abc_bmc_on && !split_named && !mining_on) {
-      const auto       tabc = std::chrono::steady_clock::now();
+      const auto       tabc = livehd::work_clock::now();
       Seq_model        sm;
       bool             ok = true;
       Io_name_map<Val> ash, acur;
@@ -15936,20 +15895,17 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         }
         sm.reset_hold        = phase_run ? reset_hold : 0;
         sm.frames            = total_cyc;
-        sm.pdr_s             = opts.pdr_s;
+        sm.pdr_conflicts     = opts.pdr_conflicts;
         sm.run_id            = opts.reuse_run;
-        sm.sec_s             = opts.sec_s;
+        sm.sec_conflicts     = opts.sec_conflicts;
         for (const auto& [name, info] : ins) {  // inputs reported in a trace
           if (!reset_negset.contains(name)) {
             sm.watch.push_back(ash[name].term);
           }
         }
-        // ABC gets a quarter of the time budget (at least 1 s), shared by both
-        // rounds, so a property it cannot settle still leaves cvc5 most of it.
-        const int64_t abc_ms = opts.abc_budget_s > 0
-                                   ? static_cast<int64_t>(opts.abc_budget_s) * 1000
-                                   : std::max<int64_t>(1000, static_cast<int64_t>(std::max(1, opts.timeout)) * 250);
-        const auto    first  = abc_seq_bmc(sm, abc_ms);
+        // ABC's bmc3 is bounded per SAT call by a conflict count (formal.abc_conflicts),
+        // so a property it cannot settle still leaves cvc5 its own allowance.
+        const auto    first   = abc_seq_bmc(sm, opts.abc_conflicts);
         int           n_clean = 0, n_fail = 0, n_cex = 0;
         for (size_t vi = 0; vi < vscopes.size(); ++vi) {
           const auto& a = first[n_asked + vi];
@@ -16034,7 +15990,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           }
         }
         if (!cm.props.empty()) {
-          const auto second = abc_seq_bmc(cm, std::max<int64_t>(1000, abc_ms - now_ms(tabc)));
+          const auto second = abc_seq_bmc(cm, opts.abc_conflicts);
           for (size_t ci = 0; ci < cm.props.size(); ++ci) {
             const auto& a = second[ci];
             if (!a.exact || a.frame < 0 || a.values.size() != static_cast<size_t>(cm.props[ci].at) + 1) {
@@ -16086,21 +16042,22 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   // Every candidate must FIRST pass the base proof — UNSAT of "violated at any
   // checked cycle" inside the live BMC frame (env assumes in force) — before it
   // may even be a step candidate, so a sampled-wrong or garbage candidate can
-  // never survive. Mining bills its OWN budget (opts.spec_mining_timeout), never the
+  // never survive. Mining bills its OWN budget (opts.spec_mining_work), never the
   // run's `timeout`. Term shapes that render to Pyrope become paste-ready; the
   // rest are reported as SMT text only.
   std::vector<cvc5::Term>                     mined_rep;   // candidate over rep syms
   std::vector<Verify_result::Mined_invariant> mined_meta;  // parallel metadata
   Io_name_map<Val>                            rep;         // representative frame
   long long                                   mine_spent_ms  = 0;
-  const long long                             mine_budget_ms = static_cast<long long>(opts.spec_mining_timeout) * 1000;
+  const long long                             mine_budget_ms = static_cast<long long>(opts.spec_mining_work) * 1000;
   auto                                        mine_check     = [&](const cvc5::Term& t) -> cvc5::Result {
     if (acc != nullptr) {  // --stats: LiveHD counts checks itself (cvc5 exposes none)
       ++acc->checks;
     }
-    solver.setOption("tlimit-per", std::to_string(std::max<long long>(1000, mine_budget_ms - mine_spent_ms)));
-    const auto   tq  = std::chrono::steady_clock::now();
+    solver.setOption("reproducible-resource-limit", rlimit_of_ticks(std::max<long long>(1000, mine_budget_ms - mine_spent_ms)));
+    const auto   tq  = livehd::work_clock::now();
     cvc5::Result r   = solver.checkSatAssuming(t);
+    solver_meter.charge();
     mine_spent_ms   += now_ms(tq);
     return r;
   };
@@ -16249,12 +16206,13 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     // Source 2: templates over the stuck obligations' registers, seeded from
     // one reachable model of the live frame (produce-models is armed).
     if (!stuck_keys.empty() && mine_spent_ms < mine_budget_ms) {
-      solver.setOption("tlimit-per", std::to_string(std::max<long long>(1000, mine_budget_ms - mine_spent_ms)));
-      const auto ts = std::chrono::steady_clock::now();
+      solver.setOption("reproducible-resource-limit", rlimit_of_ticks(std::max<long long>(1000, mine_budget_ms - mine_spent_ms)));
+      const auto ts = livehd::work_clock::now();
       if (acc != nullptr) {  // --stats: raw checkSat, not through budget_check/mine_check
         ++acc->checks;
       }
       cvc5::Result smp  = solver.checkSat();
+      solver_meter.charge();
       mine_spent_ms    += now_ms(ts);
       if (smp.isSat()) {
         // Per key, ascend to the MAXIMUM reachable last-cycle value by SAT
@@ -16435,7 +16393,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       }
       if (!bases.empty()) {
         std::sort(bases.begin(), bases.end());
-        std::string all = std::format("t={},{};", opts.timeout, opts.min_timeout);
+        std::string all = std::format("t={},{};", opts.work_budget, opts.min_work);
         for (const auto& b : bases) {
           all += b + "|";
         }
@@ -16460,11 +16418,11 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       if (mined_rep.empty() && !has_mem) {
         iso.emplace(tm);
         iso->setLogic("QF_BV");
-        if (opts.timeout > 0) {
-          iso->setOption("tlimit-per", std::to_string(static_cast<long long>(opts.timeout) * 1000));
+        if (opts.work_budget > 0) {
+          iso->setOption("tlimit-per", std::to_string(static_cast<long long>(opts.work_budget) * 1000));
         }
         if (opts.compile_resource_limit > 0) {
-          iso->setOption("rlimit-per", std::to_string(opts.compile_resource_limit));
+          iso->setOption("reproducible-resource-limit", std::to_string(opts.compile_resource_limit));
         }
         if (const char* bvs = livehd::debug::env<"LHD_VERIFY_BV_SOLVER">(); bvs != nullptr && *bvs != '\0') {
           iso->setOption("bv-solver", bvs);
@@ -16485,10 +16443,11 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         if (solve_budget_on) {
           const long long remaining = solve_budget_ms - solve_spent_ms;
           last_check_floored        = remaining < min_ms;
-          rs.setOption("tlimit-per", std::to_string(std::max<long long>(min_ms, remaining)));
+          rs.setOption("reproducible-resource-limit", rlimit_of_ticks(std::max<long long>(min_ms, remaining)));
         }
-        const auto   tq = std::chrono::steady_clock::now();
+        const auto   tq = livehd::work_clock::now();
         cvc5::Result r  = act.isNull() ? rs.checkSatAssuming(bad) : rs.checkSatAssuming({bad, act});
+        charge_side(rs);
         if (solve_budget_on) {
           solve_spent_ms += now_ms(tq);
         }
@@ -16663,6 +16622,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
           ++acc->checks;
         }
         cvc5::Result base = rs.checkSat();
+        charge_side(rs);
         if (base.isSat()) {
           // Houdini fixpoint over the candidate set.
           std::vector<size_t> alive;
@@ -16726,9 +16686,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               // the solver cannot confirm within the remaining budget is simply
               // dropped (kept only on a definitive UNSAT) — a budget-out only ever
               // loses an unbounded upgrade, never manufactures one.
-              const auto trk = std::chrono::steady_clock::now();
+              const auto         trk    = livehd::work_clock::now();
               const cvc5::Result sr = rung_check(bad, act_of(res.props[ix].scope));
-              res.props[ix].solve_ms += now_ms(trk);
+              res.props[ix].solve_work += now_ms(trk);
               if (sr.isUnsat()) {
                 keep.push_back(ix);
               } else {
@@ -16794,18 +16754,18 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     } else if (pr.proven_to >= 0 && !pr.unbounded && budget_frozen.contains(static_cast<size_t>(&pr - res.props.data()))
                && pr.proven_to < total_cyc - 1) {
       // The total-budget freeze stopped this obligation before the REQUESTED
-      // last cycle: a check cut short by the clock is TIMEOUT-time ("proven to
+      // last cycle: a check cut short by the clock is TIMEOUT-budget ("proven to
       // cycle k"), never a PROVEN-bounded at a smaller depth (owner ruling
       // 2026-10-14). Every consumer of the verdict (formal verify, the
       // compile tier) then agrees. proven_to keeps the depth it reached.
       pr.verdict       = Verdict::Undecided;
       pr.undecided_at  = pr.proven_to + 1;
       pr.undecided_why = std::format(
-          "proven to cycle {}; not checked past cycle {}: the formal.timeout={}s total budget ran out before the requested "
-          "cycle {} (raise --set formal.timeout)",
+          "proven to cycle {}; not checked past cycle {}: the formal.work_budget={}s total budget ran out before the requested "
+          "cycle {} (raise --set formal.work_budget)",
           pr.proven_to,
           pr.proven_to,
-          opts.timeout,
+          opts.work_budget,
           total_cyc - 1);
     } else if (pr.proven_to >= 0) {
       pr.verdict = Verdict::Proven;  // BOUNDED: every checked cycle <= proven_to is UNSAT
@@ -16838,7 +16798,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     // check would spuriously VOID genuine bounded-Proven obligations. This check
     // is not billed against solve_spent_ms, so the full timeout is consistent.
     if (solve_budget_on) {
-      solver.setOption("tlimit-per", std::to_string(solve_budget_ms));
+      solver.setOption("reproducible-resource-limit", rlimit_of_ticks(solve_budget_ms));
     }
     // Deterministic order: the design tier first (it can void everything), then
     // the blocks by name, so the detail string is stable across runs.
@@ -16870,6 +16830,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         ++acc->checks;
       }
       cvc5::Result r         = act.isNull() ? solver.checkSat() : solver.checkSatAssuming(act);
+      solver_meter.charge();
       if (r.isSat() && !vkey.empty() && opts.verify_cache_store) {
         opts.verify_cache_store(vkey);
       }
@@ -16890,7 +16851,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         bad_scope   = true;
         why         = (scope.empty() ? std::string{"assume consistency check undecided"}
                                      : std::format("assume consistency check for block '{}' undecided", scope))
-              + cvc5_undecided_detail(r, opts.timeout) + "; proofs under it not reported";
+              + cvc5_undecided_detail(r, opts.work_budget) + "; proofs under it not reported";
         res.detail += "; " + why;
       }
       if (!bad_scope) {
@@ -16989,16 +16950,17 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     }
     cvc5::Solver& gs = gso ? *gso : solver;
     if (solve_budget_on) {
-      gs.setOption("tlimit-per", std::to_string(solve_budget_ms));
-    } else if (gso && opts.timeout > 0) {
-      gs.setOption("tlimit-per", std::to_string(static_cast<long long>(opts.timeout) * 1000));
+      gs.setOption("reproducible-resource-limit", rlimit_of_ticks(solve_budget_ms));
+    } else if (gso && opts.work_budget > 0) {
+      gs.setOption("reproducible-resource-limit", rlimit_of_ticks(static_cast<long long>(opts.work_budget) * 1000));
     }
     auto guard_check = [&](const cvc5::Term& t) -> cvc5::Result {
       if (!gso) {
         return budget_check(t);
       }
-      const auto   tq = std::chrono::steady_clock::now();
+      const auto   tq = livehd::work_clock::now();
       cvc5::Result r  = gs.checkSatAssuming(t);
+      charge_side(gs);
       if (solve_budget_on) {
         solve_spent_ms += now_ms(tq);
       }
@@ -17023,7 +16985,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     if (ve.ok) {
       // PUSH/POP around the frame. This is the only place in prove_properties
       // that ADDS assertions after the verdicts are settled, and the
-      // formal.spec_mining_timeout diagnosis below calls getTimeoutCoreAssuming — which
+      // formal.spec_mining_work diagnosis below calls getTimeoutCoreAssuming — which
       // returns a subset of THE SOLVER'S ASSERTIONS. Leaving a whole extra design
       // frame in the assertion set would let `vg_` equalities show up in a core
       // that is supposed to name the toxic obligations. Popping restores the
@@ -17039,7 +17001,9 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
       if (acc != nullptr) {  // --stats: raw checkSat, not through budget_check/mine_check
         ++acc->checks;
       }
-      if (!gs.checkSat().isSat()) {
+      const bool gs_sat = gs.checkSat().isSat();
+      charge_side(gs);
+      if (!gs_sat) {
         gs.pop();
         vg.clear();
       }
@@ -17069,7 +17033,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         // per guarded obligation and a hard guard can eat a full timeout each,
         // so bypassing the accounting let a diagnostic sweep silently multiply
         // the run's wall clock and leave the target/actual report understating
-        // what was spent. budget_check also applies the min_timeout floor here.
+        // what was spent. budget_check also applies the min_work floor here.
         const cvc5::Result gr = guard_check(holds);
         if (gr.isUnsat()) {
           pr.vacuous_guard = true;
@@ -17239,8 +17203,8 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   }
   // Soft-budget accounting. `timeout` is a TARGET, so the honest report is what
   // was actually spent against it, over how many units, and how many of those
-  // ran on the min_timeout floor (i.e. are the reason for any overrun). Without
-  // the actual figure an agent tuning formal.timeout / the per-unit min_timeout is
+  // ran on the min_work floor (i.e. are the reason for any overrun). Without
+  // the actual figure an agent tuning formal.work_budget / the per-unit min_work is
   // guessing: "budget reached" alone never said whether the run then spent 2s or
   // 300s more.
   if (solve_budget_on) {
@@ -17248,33 +17212,33 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
     for (const auto& pr : res.props) {
       n_units += (pr.kind == "assume" && is_unchecked_assume_class(pr.aclass)) ? 0 : 1;
     }
-    res.budget_target_s = opts.timeout;
+    res.budget_target_s = opts.work_budget;
     res.budget_spent_ms = solve_spent_ms;
     res.budget_units    = n_units;
     res.budget_floored  = static_cast<int>(floored_units.size());
-    res.budget_floor_s  = opts.min_timeout;
+    res.budget_floor_s  = opts.min_work;
     if (solve_spent_ms > solve_budget_ms || !floored_units.empty()) {
-      res.detail += std::format("; budget {}s target / {}.{:01}s actual over {} unit(s), {} on the {}s floor",
-                                opts.timeout,
+      res.detail += std::format("; work budget {} target / {}.{:01} actual (work units) over {} unit(s), {} on the {} floor",
+                                opts.work_budget,
                                 solve_spent_ms / 1000,
                                 (solve_spent_ms % 1000) / 100,
                                 n_units,
                                 floored_units.size(),
-                                opts.min_timeout);
+                                opts.min_work);
     }
   }
   if (budget_capped) {
     res.detail += "; unproven obligation(s) left at their budget-limited depth";
   }
 
-  // ── Timeout-core diagnosis (formal.spec_mining_timeout) ───────────────────────────
+  // ── Timeout-core diagnosis (formal.spec_mining_work) ───────────────────────────
   // A time-limited run leaves obligations Unknown. Under an INDEPENDENT
-  // spec_mining_timeout budget (never drawn from formal.timeout), ask cvc5 which SUBSET
+  // spec_mining_work budget (never drawn from formal.work_budget), ask cvc5 which SUBSET
   // of the still-open obligations is the toxic core — the ones whose combined
   // constraints actually make the solver time out — so the OUTPUT names the real
   // culprit instead of a flat "N unknown". Diagnostic ONLY: it never changes a
   // verdict. The cvc5 timeout-core API is experimental, so it is best-effort.
-  if (opts.spec_mining_timeout > 0 && !unknown_bad.empty()) {
+  if (opts.spec_mining_work > 0 && !unknown_bad.empty()) {
     std::vector<cvc5::Term> bads;
     std::vector<size_t>     bad_ix;
     for (const auto& [ix, t] : unknown_bad) {
@@ -17298,7 +17262,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
               const auto& pr  = res.props[bad_ix[j]];
               names          += (names.empty() ? "" : ", ") + (pr.loc.empty() ? pr.kind : pr.kind + "@" + pr.loc)
                                 + (pr.msg.empty() ? "" : " \"" + pr.msg + "\"");
-              res.timeout_core.push_back(static_cast<int>(bad_ix[j]));  // structured core (P2 report)
+              res.budget_core.push_back(static_cast<int>(bad_ix[j]));  // structured core (P2 report)
               break;
             }
           }
@@ -17309,11 +17273,11 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
         // empty core (names stays empty and is skipped).
         if (!names.empty()) {
           const char* why  = tc.first.isUnsat() ? "jointly UNSATISFIABLE (cannot all be violated)" : "jointly exhaust the solver";
-          res.detail      += "; spec_mining_timeout core (" + std::to_string(tc.second.size()) + "/" + std::to_string(bads.size())
-                             + " obligation(s) " + why + "): " + names;
+          res.detail       += "; spec_mining_work core (" + std::to_string(tc.second.size()) + "/" + std::to_string(bads.size())
+                        + " obligation(s) " + why + "): " + names;
         }
       } catch (const std::exception& e) {
-        res.detail += "; spec_mining_timeout diagnosis unavailable (" + std::string(e.what()) + ")";
+        res.detail += "; spec_mining_work diagnosis unavailable (" + std::string(e.what()) + ")";
       }
     }
   }
@@ -17344,7 +17308,7 @@ static Verify_result prove_properties_impl(hhds::Graph* design, const Lec_option
   }
   (void)any_unknown;  // the per-obligation verdicts already carry it
   aggregate_verify_verdict(res);
-  res.elapsed_ms = now_ms(t0);
+  res.elapsed_work = now_ms(t0);
   return res;
 }
 
@@ -17398,16 +17362,16 @@ static Verify_result prove_properties_dispatch(hhds::Graph* design, const Lec_op
   auto&            manager = livehd::Job_manager::global();
   livehd::Job_slot slot;
   if (!manager.owns_slot() && !manager.nested()) {  // nested: the parent's capacity (see prove_equal)
-    slot = manager.acquire(livehd::Job_class::formal_arm, units, 0, opts._deadline);
+    slot = manager.acquire(livehd::Job_class::formal_arm, units, 0);
     if (!slot) {
       Verify_result result;
       result.verdict = Verdict::Undecided;
-      result.detail  = "hit formal.timeout while queued for property verification";
+      result.detail  = "work_budget exhausted while queued for property verification";
       return result;
     }
   }
 
-  if (opts._deadline == std::chrono::steady_clock::time_point{} || opts._isolated_worker) {
+  if (opts._work_end == livehd::work_clock::time_point{} || opts._isolated_worker) {
     return prove_properties_unchecked(design, opts, sub_lib, monitors);
   }
   auto work = [&](int) {
@@ -17431,6 +17395,17 @@ static Verify_result prove_properties_dispatch(hhds::Graph* design, const Lec_op
         c.stores.push_back(std::move(key));
       };
     }
+    // The shared allowance is absolute on this thread's work_clock: work spent
+    // before the engine starts (the forked worker's setup, the racer stall test
+    // hook) counts against it. An allowance already gone is TIMEOUT-budget
+    // before any obligation, deterministically (the retired wall deadline
+    // killed this worker instead).
+    if (livehd::work_clock::now() >= worker._work_end) {
+      c.r.verdict = Verdict::Undecided;
+      c.r.detail = "work_budget exhausted (formal.work_budget, the property proof shared work allowance) before the engine started";
+      c.r.elapsed_work = 0;
+      return c;
+    }
     c.r = prove_properties_unchecked(design, worker, sub_lib, monitors);
     return c;
   };
@@ -17446,11 +17421,11 @@ static Verify_result prove_properties_dispatch(hhds::Graph* design, const Lec_op
   if (!race.forked) {
     return prove_properties_unchecked(design, opts, sub_lib, monitors);
   }
-  if (race.timed_out[0] || !race.done[0]) {
+  if (!race.done[0]) {
     Verify_result out;
     out.verdict    = Verdict::Undecided;
-    out.detail     = "hit formal.timeout (property proof shared wall deadline)";
-    out.elapsed_ms = race.elapsed_ms;
+    out.detail       = "property proof worker produced no result";
+    out.elapsed_work = race.elapsed_ms;
     return out;
   }
   if (!race.death[0].empty()) {
@@ -17459,7 +17434,7 @@ static Verify_result prove_properties_dispatch(hhds::Graph* design, const Lec_op
     Verify_result out;
     out.verdict    = Verdict::Undecided;
     out.detail     = "property proof worker died: " + race.death[0];
-    out.elapsed_ms = race.elapsed_ms;
+    out.elapsed_work = race.elapsed_ms;
     return out;
   }
   const auto& completed = race.results[0];

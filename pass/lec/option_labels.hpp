@@ -37,7 +37,7 @@ inline Lec_options parse_formal_options(const auto& label, const auto& integer, 
   o.portfolio    = label("portfolio", "auto");
   o.assume_check = boolean(label("assume_check", "true"));
   o.bound        = integer(label("bound", "6"));
-  o.timeout      = integer(label("timeout", "120"));
+  o.work_budget      = integer(label("work_budget", "120"));
   o.witness      = boolean(label("witness", "true"));
   o.phase        = label("phase", "after_reset");
   o.reset_cycles = integer(label("reset_cycles", "2"));

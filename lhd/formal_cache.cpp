@@ -85,20 +85,22 @@ Verdict_cache::Verdict_cache(std::string workdir, uint64_t salt) : workdir_(std:
   // every undecided cause -- an encoder refusal, an unpaired correspondence --
   // and replaying one of those as "known timeout" would turn an exit-7 refusal
   // into an exit-0 warning. Such records are dropped, never trusted.
-  if (doc.HasMember("timeouts") && doc["timeouts"].IsObject()) {
-    for (auto it = doc["timeouts"].MemberBegin(); it != doc["timeouts"].MemberEnd(); ++it) {
+  // Key "budget_exhausted" (work units, owner rule 2026-12-02); the retired wall-clock "timeouts" ledger held
+  // seconds and is ignored, so an old record never skips a re-attempt measured in work units.
+  if (doc.HasMember("budget_exhausted") && doc["budget_exhausted"].IsObject()) {
+    for (auto it = doc["budget_exhausted"].MemberBegin(); it != doc["budget_exhausted"].MemberEnd(); ++it) {
       if (!it->value.IsObject() || !it->value.HasMember("cause") || !it->value["cause"].IsString()
-          || std::string_view{it->value["cause"].GetString()} != kTimeoutLedgerCause) {
+          || std::string_view{it->value["cause"].GetString()} != kBudgetLedgerCause) {
         continue;
       }
-      Timeout_attempt a;
-      if (it->value.HasMember("timeout") && it->value["timeout"].IsInt()) {
-        a.timeout = it->value["timeout"].GetInt();
+      Budget_attempt a;
+      if (it->value.HasMember("work_budget") && it->value["work_budget"].IsInt()) {
+        a.work_budget = it->value["work_budget"].GetInt();
       }
-      if (it->value.HasMember("ms") && it->value["ms"].IsInt64()) {
-        a.elapsed_ms = it->value["ms"].GetInt64();
+      if (it->value.HasMember("spent_work_ticks") && it->value["spent_work_ticks"].IsInt64()) {
+        a.spent_work = it->value["spent_work_ticks"].GetInt64();
       }
-      timeouts_.emplace(it->name.GetString(), a);
+      budget_ledger_.emplace(it->name.GetString(), a);
     }
   }
   // Cone verdicts: a bare digest list (the digest IS the whole claim), inside
@@ -198,31 +200,31 @@ void Verdict_cache::clear_pair_hint(const std::string& entity) {
   }
 }
 
-bool Verdict_cache::skip_timeout(const std::string& key, int timeout_s) const {
+bool Verdict_cache::skip_budget_exhausted(const std::string& key, int budget_units) const {
   std::lock_guard lock(mutex_);
-  auto            it = timeouts_.find(key);
-  if (it == timeouts_.end()) {
+  auto            it = budget_ledger_.find(key);
+  if (it == budget_ledger_.end()) {
     return false;
   }
   // A re-attempt only makes sense with MORE budget than the recorded attempt
   // had: 0 = unbounded dominates everything; otherwise skip when the current
   // budget is no larger.
-  const bool skip = it->second.timeout == 0 || (timeout_s != 0 && timeout_s <= it->second.timeout);
+  const bool skip = it->second.work_budget == 0 || (budget_units != 0 && budget_units <= it->second.work_budget);
   if (skip) {
     ++skips_;
   }
   return skip;
 }
 
-void Verdict_cache::note_timeout(const std::string& key, Timeout_attempt a) {
+void Verdict_cache::note_budget_exhausted(const std::string& key, Budget_attempt a) {
   std::lock_guard lock(mutex_);
-  auto [it, inserted] = timeouts_.try_emplace(key, a);
+  auto [it, inserted] = budget_ledger_.try_emplace(key, a);
   if (!inserted) {
-    // Keep the LARGEST budget that ran out of time (0 = unbounded wins).
-    // NOTE: operator[] would default-construct timeout=0 == "unbounded" and
+    // Keep the LARGEST budget that was exhausted (0 = unbounded wins).
+    // NOTE: operator[] would default-construct work_budget=0 == "unbounded" and
     // wrongly suppress future bigger-budget retries — hence try_emplace.
     auto& rec = it->second;
-    if (rec.timeout != 0 && (a.timeout == 0 || a.timeout >= rec.timeout)) {
+    if (rec.work_budget != 0 && (a.work_budget == 0 || a.work_budget >= rec.work_budget)) {
       rec = a;
     }
   }
@@ -275,22 +277,22 @@ void Verdict_cache::save() const {
                                  i + 1 < vkeys.size() ? "," : "");
   }
   out += "  },\n";
-  out += "  \"timeouts\": {\n";
+  out += "  \"budget_exhausted\": {\n";
   {
     std::vector<std::string> tkeys;
-    tkeys.reserve(timeouts_.size());
-    for (const auto& [k, _] : timeouts_) {
+    tkeys.reserve(budget_ledger_.size());
+    for (const auto& [k, _] : budget_ledger_) {
       tkeys.push_back(k);
     }
     std::sort(tkeys.begin(), tkeys.end());
     for (size_t i = 0; i < tkeys.size(); ++i) {
-      const auto& a  = timeouts_.at(tkeys[i]);
-      out            += std::format("    \"{}\": {{\"cause\": \"{}\", \"timeout\": {}, \"ms\": {}}}{}\n",
-                                    esc(tkeys[i]),
-                                    kTimeoutLedgerCause,
-                                    a.timeout,
-                                    a.elapsed_ms,
-                                    i + 1 < tkeys.size() ? "," : "");
+      const auto& a  = budget_ledger_.at(tkeys[i]);
+      out           += std::format("    \"{}\": {{\"cause\": \"{}\", \"work_budget\": {}, \"spent_work_ticks\": {}}}{}\n",
+                         esc(tkeys[i]),
+                         kBudgetLedgerCause,
+                         a.work_budget,
+                         a.spent_work,
+                         i + 1 < tkeys.size() ? "," : "");
     }
   }
   out += "  },\n";

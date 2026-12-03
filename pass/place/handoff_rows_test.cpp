@@ -268,8 +268,8 @@ TEST(HandoffRows, RepeaterSitesRespectCellsCutsOrientationAndAtomicFailure) {
   fp.components.push_back({"existing", "cell", existing});
   fp.rows             = cut_macro_rows(fp, tech, 0, 0, 0);
   const auto before   = fp.components;
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-  const auto result   = reserve_repeater_sites(fp, tech, {{"b0", "cell", 5, 15}, {"b1", "cell", 5, 15}}, deadline);
+  const Work_budget work = Work_budget("test", 100000000);
+  const auto result   = reserve_repeater_sites(fp, tech, {{"b0", "cell", 5, 15}, {"b1", "cell", 5, 15}}, work);
   ASSERT_TRUE(result);
   ASSERT_EQ(result->size(), 2);
   // One slot above is as close as the next slot in the occupied row; row
@@ -282,9 +282,9 @@ TEST(HandoffRows, RepeaterSitesRespectCellsCutsOrientationAndAtomicFailure) {
   EXPECT_EQ((*result)[1].place.status, ph::Status::FIXED);
   EXPECT_EQ(fp.components, before);
   fp.rows = {{"tiny", "s", 80, 20, 1, 10, ph::Orientation::N}};
-  EXPECT_FALSE(reserve_repeater_sites(fp, tech, {{"b0", "cell", 85, 25}, {"b1", "cell", 85, 25}}, deadline));
+  EXPECT_FALSE(reserve_repeater_sites(fp, tech, {{"b0", "cell", 85, 25}, {"b1", "cell", 85, 25}}, work));
   EXPECT_EQ(fp.components, before);
-  EXPECT_FALSE(reserve_repeater_sites(fp, tech, {{"b0", "cell", 85, 25}}, std::chrono::steady_clock::now()));
+  EXPECT_FALSE(reserve_repeater_sites(fp, tech, {{"b0", "cell", 85, 25}}, Work_budget("test", 0)));
 }
 TEST(HandoffRows, RepeaterSitesRequireEntireWidthAndMasterSymmetry) {
   auto [tech, fp] = fixture();
@@ -294,21 +294,21 @@ TEST(HandoffRows, RepeaterSitesRequireEntireWidthAndMasterSymmetry) {
   auto& cell          = tech.macros["cell"];
   cell.site           = "s";
   cell.width          = .020;
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-  EXPECT_FALSE(reserve_repeater_sites(fp, tech, {{"b", "cell", 100, 15}}, deadline));
+  const Work_budget work = Work_budget("test", 100000000);
+  EXPECT_FALSE(reserve_repeater_sites(fp, tech, {{"b", "cell", 100, 15}}, work));
   cell.symmetry_x   = true;
-  const auto result = reserve_repeater_sites(fp, tech, {{"b", "cell", 100, 15}}, deadline);
+  const auto result = reserve_repeater_sites(fp, tech, {{"b", "cell", 100, 15}}, work);
   ASSERT_TRUE(result);
   EXPECT_EQ(result->front().place.x, 80);
   Ann_place obstacle(75, 10, 20, 10);
   obstacle.status = ph::Status::FIXED;
   fp.components.push_back({"obstacle", "cell", obstacle});
-  const auto blocked = reserve_repeater_sites(fp, tech, {{"b", "cell", 100, 15}}, deadline);
+  const auto blocked = reserve_repeater_sites(fp, tech, {{"b", "cell", 100, 15}}, work);
   ASSERT_TRUE(blocked);
   EXPECT_EQ(blocked->front().place.x, 50);  // partial sites at 70 and 90 remain blocked
-  EXPECT_THROW(reserve_repeater_sites(fp, tech, {{"obstacle", "cell", 0, 0}}, deadline), std::invalid_argument);
+  EXPECT_THROW(reserve_repeater_sites(fp, tech, {{"obstacle", "cell", 0, 0}}, work), std::invalid_argument);
   fp.components.front().place.status = ph::Status::UNPLACED;
-  EXPECT_THROW(reserve_repeater_sites(fp, tech, {{"b", "cell", 0, 0}}, deadline), std::invalid_argument);
+  EXPECT_THROW(reserve_repeater_sites(fp, tech, {{"b", "cell", 0, 0}}, work), std::invalid_argument);
 }
 TEST(HandoffRows, RepeaterNearestSitesAgreeWithExhaustiveGrid) {
   auto [tech, fp]                = fixture();
@@ -330,7 +330,7 @@ TEST(HandoffRows, RepeaterNearestSitesAgreeWithExhaustiveGrid) {
   for (int target = -20; target <= 120; target += 7) {
     const double tx = target, ty = (target + 20) % 47 - 10;
     const auto   result
-        = reserve_repeater_sites(fp, tech, {{"new", "cell", tx, ty}}, std::chrono::steady_clock::now() + std::chrono::seconds(2));
+        = reserve_repeater_sites(fp, tech, {{"new", "cell", tx, ty}}, Work_budget("test", 100000000));
     ASSERT_TRUE(result);
     double expected = std::numeric_limits<double>::infinity();
     for (int y = 0; y < 30; y += 10) {
@@ -365,7 +365,7 @@ TEST(HandoffRows, RepeaterRowIndexHandlesUnsortedMixedHeights) {
   fp.rows = {{"upper", "s", 0, 20, 10, 10, ph::Orientation::N},
              {"lower", "tall", 0, 0, 10, 10, ph::Orientation::N}};
   const auto result = reserve_repeater_sites(fp, tech, {{"a", "tall_cell", 5, 10}, {"b", "cell", 5, 25}},
-                                              std::chrono::steady_clock::now() + std::chrono::seconds(2));
+                                              Work_budget("test", 100000000));
   ASSERT_TRUE(result);
   ASSERT_EQ(result->size(), 2);
   EXPECT_EQ((*result)[0].place.x, 10);
@@ -389,8 +389,8 @@ TEST(HandoffRows, RepeaterSearchSkipsWiresAndClearanceBoundary) {
   net.name = "wired";
   net.wires.push_back({"FIXED", {{"M2", {}, {}, {ph::Route_point{5, 0, 0}, ph::Route_point{5, 10, 0}}}}});
   fp.nets.push_back(net);
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-  const auto result = reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}, {"b", "cell", 5, 5}}, deadline);
+  const Work_budget work = Work_budget("test", 100000000);
+  const auto result = reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}, {"b", "cell", 5, 5}}, work);
   ASSERT_TRUE(result);
   ASSERT_EQ(result->size(), 2);
   // Wire ends at x=6; clearance touches x=10, so both first sites are blocked.
@@ -398,30 +398,30 @@ TEST(HandoffRows, RepeaterSearchSkipsWiresAndClearanceBoundary) {
   EXPECT_EQ((*result)[1].place.x, 30);
   EXPECT_TRUE(fp.components.empty());
   master.obstructions[0].rect.xl = -.020;
-  const auto overhang = reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}}, deadline);
+  const auto overhang = reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}}, work);
   ASSERT_TRUE(overhang);
   EXPECT_EQ((*overhang)[0].place.x, 40);
   master.obstructions[0].rect.xl = 0;
   fp.rows[0].count = 2;
-  EXPECT_FALSE(reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}}, deadline));
+  EXPECT_FALSE(reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}}, work));
   EXPECT_TRUE(fp.components.empty());
   // Upper-layer wiring does not block a cell without geometry on that layer.
   master.obstructions[0].layer = "M1";
-  const auto different_layer = reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}}, deadline);
+  const auto different_layer = reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}}, work);
   ASSERT_TRUE(different_layer);
   EXPECT_EQ((*different_layer)[0].place.x, 0);
   master.obstructions[0].layer = "M2";
   // A pin/OBS overhang flips with an FS row; the body itself stays in-row.
   fp.nets[0].wires[0].paths[0].steps = {ph::Route_point{0, 16, 0}, ph::Route_point{100, 16, 0}};
   master.obstructions[0].rect.yh = .025;
-  EXPECT_FALSE(reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}}, deadline));
+  EXPECT_FALSE(reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}}, work));
   master.symmetry_x = true;
   fp.rows[0].orientation = ph::Orientation::FS;
-  const auto flipped = reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}}, deadline);
+  const auto flipped = reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}}, work);
   ASSERT_TRUE(flipped);
   EXPECT_EQ((*flipped)[0].place.x, 0);
   EXPECT_EQ((*flipped)[0].place.orientation, ph::Orientation::FS);
   layer.rules.loaded = false;
-  EXPECT_THROW(reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}}, deadline), std::invalid_argument);
+  EXPECT_THROW(reserve_repeater_sites(fp, tech, {{"a", "cell", 5, 5}}, work), std::invalid_argument);
 }
 }  // namespace livehd::placement

@@ -153,11 +153,19 @@ void Signal_router::add_wire(Signal_route_geometry& geometry, const ph::Shape& m
   }
 }
 bool Signal_router::Stage_trial::expired() const {
-  if (std::chrono::steady_clock::now() < deadline) {
+  if (!work.spend()) {
     return false;
   }
-  out.timed_out = true;
-  out.reason    = "route deadline";
+  out.work_exhausted = true;
+  out.reason         = "route work budget";
+  return true;
+}
+bool Signal_router::Stage_trial::used_up() const {
+  if (!work.exhausted()) {
+    return false;
+  }
+  out.work_exhausted = true;
+  out.reason         = "route work budget";
   return true;
 }
 Signal_route_trial Signal_router::Stage_trial::fail(std::string reason) const {
@@ -165,7 +173,7 @@ Signal_route_trial Signal_router::Stage_trial::fail(std::string reason) const {
   return out;
 }
 std::string Signal_router::check_prior_cuts(Signal_route_geometry& geometry, std::span<const Signal_route_via> prior,
-                                            std::chrono::steady_clock::time_point deadline) const {
+                                            const Work_budget& work) const {
   if (prior.empty()) {
     return {};
   }
@@ -175,8 +183,8 @@ std::string Signal_router::check_prior_cuts(Signal_route_geometry& geometry, std
   std::vector<size_t> reused_paths;
   try {
     for (const auto& p : prior) {
-      if (std::chrono::steady_clock::now() >= deadline) {
-        return "route prior cuts deadline";
+      if (work.spend()) {
+        return "route prior cuts work budget";
       }
       const Key key{p.via.name, p.via.orientation, p.x, p.y};
       previous.insert(key);
@@ -188,8 +196,8 @@ std::string Signal_router::check_prior_cuts(Signal_route_geometry& geometry, std
       const auto&                    path = geometry.paths[i];
       std::optional<ph::Route_point> at;
       for (const auto& step : path.steps) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-          return "route prior cuts deadline";
+        if (work.spend()) {
+          return "route prior cuts work budget";
         }
         if (const auto* point = std::get_if<ph::Route_point>(&step)) {
           at = *point;
@@ -251,19 +259,20 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
     result.reason = "alignment layer excluded by routing profile";
     return result;
   }
-  const auto expired = [&] { return std::chrono::steady_clock::now() >= request.limits.deadline; };
+  const auto expired   = [&] { return request.limits.work.spend(); };
+  const auto exhausted = [&] { return request.limits.work.exhausted(); };
   // All proposal strategies require search work. Reject exhausted requests
   // before constructing the whole-frame pin-access guard.
   if (expired()) {
-    result.timed_out = true;
-    result.reason    = "route deadline";
+    result.work_exhausted = true;
+    result.reason         = "route work budget";
     return result;
   }
   if (!request.limits.patterns) {
     result.reason = "pattern budget";
     return result;
   }
-  struct Access_deadline {};
+  struct Access_exhausted {};
   std::unique_ptr<Pin_escape_guard> local_escapes;
   const auto*                       escapes         = pin_escapes_;
   const auto                        prepare_escapes = [&] {
@@ -276,16 +285,16 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
             request.limits.access_candidates,
             [&] {
               if (expired()) {
-                throw Access_deadline{};
+                throw Access_exhausted{};
               }
             },
             profile_.access,
             &rules_);
         escapes = local_escapes.get();
-      } catch (const Access_deadline&) {
+      } catch (const Access_exhausted&) {
         result.candidates.clear();
-        result.timed_out = true;
-        result.reason    = "pin escape setup deadline";
+        result.work_exhausted = true;
+        result.reason         = "pin escape setup work budget";
         return false;
       }
     }
@@ -307,7 +316,7 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
                                                                        : propose(net, request.limits, request.prior_vias, escapes);
   result.access_examined      = base.access_examined;
   result.patterns_examined    = base.patterns_examined;
-  result.timed_out            = base.timed_out;
+  result.work_exhausted       = base.work_exhausted;
   result.reason               = base.reason;
   result.prior_cut_rejections = base.prior_cut_rejections;
   if (!base.geometry) {
@@ -319,15 +328,15 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
   result.candidates.push_back(std::move(*base.geometry));
   if (request.compare_layers) {
     for (const auto& layer : profile_.signal_layers) {
-      if (result.patterns_examined >= request.limits.patterns || result.timed_out) {
+      if (result.patterns_examined >= request.limits.patterns || result.work_exhausted) {
         break;
       }
       auto lifted = propose_aligned_layer(net,
                                           result.candidates.front(),
                                           layer,
-                                          {0, request.limits.patterns - result.patterns_examined, request.limits.deadline});
+                                          {0, request.limits.patterns - result.patterns_examined, request.limits.work});
       result.patterns_examined += lifted.patterns_examined;
-      result.timed_out         |= lifted.timed_out;
+      result.work_exhausted    |= lifted.work_exhausted;
       if (lifted.geometry) {
         result.candidates.push_back(std::move(*lifted.geometry));
       }
@@ -341,12 +350,12 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
   bool        rejected_parallel = false;
   const auto  rejected          = [&](Signal_route_geometry& candidate) {
     if (expired()) {
-      result.timed_out = true;
+      result.work_exhausted = true;
       return true;
     }
-    if (auto error = check_prior_cuts(candidate, request.prior_vias, request.limits.deadline); !error.empty()) {
-      result.timed_out            |= expired();
-      result.prior_cut_rejections += !result.timed_out;
+    if (auto error = check_prior_cuts(candidate, request.prior_vias, request.limits.work); !error.empty()) {
+      result.work_exhausted       |= exhausted();
+      result.prior_cut_rejections += !result.work_exhausted;
       access_rejection             = std::move(error);
       return true;
     }
@@ -357,7 +366,7 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
     const auto shapes = proposal_shapes(net, candidate.paths, &candidate.nondefault_rules);
     const auto access = escapes->check(shapes, net.name, expired);
     if (!access.legal) {
-      result.timed_out |= expired();
+      result.work_exhausted |= exhausted();
       access_rejection  = access.reason;
       return true;
     }
@@ -376,7 +385,7 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
       }
       for (auto id : occupancy_.query(shape.layer, r, static_cast<int64_t>(std::ceil(2 * width)), net.name)) {
         if (expired()) {
-          result.timed_out = true;
+          result.work_exhausted = true;
           return true;
         }
         const auto   neighbor = occupancy_.at(id);
@@ -403,8 +412,8 @@ Signal_route_proposals Signal_router::try_route(const ph::Net& net, const Signal
   }
   result.candidates = std::move(accepted);
   if (result.candidates.empty()) {
-    if (result.timed_out) {
-      result.reason = "route acceptance check deadline";
+    if (result.work_exhausted) {
+      result.reason = "route acceptance check work budget";
     } else if (!access_rejection.empty()) {
       result.reason = access_rejection;
     } else if (rejected_parallel) {
@@ -418,8 +427,8 @@ Signal_route_probe Signal_router::probe_route(const ph::Net& net, const Signal_r
   Signal_route_probe result;
   result.access_examined   = proposals.access_examined;
   result.patterns_examined = proposals.patterns_examined;
-  result.timed_out         = proposals.timed_out;
-  result.budget_exhausted  = result.timed_out || proposals.reason.find("budget") != std::string::npos;
+  result.work_exhausted    = proposals.work_exhausted;
+  result.budget_exhausted  = result.work_exhausted || proposals.reason.find("budget") != std::string::npos;
   result.reason            = std::move(proposals.reason);
   if (proposals.candidates.empty()) {
     return result;
@@ -433,9 +442,9 @@ Signal_route_probe Signal_router::probe_route(const ph::Net& net, const Signal_r
     // The complete witness includes the caller's exact retained instances.
     try {
       for (const auto& p : request.prior_vias) {
-        if (std::chrono::steady_clock::now() >= request.limits.deadline) {
-          result.timed_out = result.budget_exhausted = true;
-          result.reason                              = "route connectivity deadline";
+        if (request.limits.work.spend()) {
+          result.work_exhausted = result.budget_exhausted = true;
+          result.reason                                   = "route connectivity work budget";
           return result;
         }
         const auto shapes = ph::via_geometry(tech_, frame_, p.via);
@@ -460,9 +469,9 @@ Signal_route_probe Signal_router::probe_route(const ph::Net& net, const Signal_r
       return result;
     }
   }
-  if (std::chrono::steady_clock::now() >= request.limits.deadline) {
-    result.timed_out = result.budget_exhausted = true;
-    result.reason                              = "route deadline";
+  if (request.limits.work.spend()) {
+    result.work_exhausted = result.budget_exhausted = true;
+    result.reason                                   = "route work budget";
     return result;
   }
   result.routable = true;
@@ -472,13 +481,13 @@ Signal_route_probe Signal_router::probe_route(const ph::Net& net, const Signal_r
 Signal_route_trial Signal_router::propose_simple(const ph::Net& net, const Signal_route_limits& limits) const {
   // Small fanout is the latency-sensitive try-route case. Bound the common-track
   // search and avoid the Cartesian product of accesses and all intervening trunks.
-  auto span = propose_span(net, {limits.access_candidates / 2, std::min(size_t{8}, limits.patterns), limits.deadline});
-  if (span.geometry || span.timed_out || span.patterns_examined >= limits.patterns) {
+  auto span = propose_span(net, {limits.access_candidates / 2, std::min(size_t{8}, limits.patterns), limits.work});
+  if (span.geometry || span.work_exhausted || span.patterns_examined >= limits.patterns) {
     return span;
   }
   auto pattern = propose_pattern_impl(
       net,
-      {limits.access_candidates - span.access_examined, limits.patterns - span.patterns_examined, limits.deadline},
+      {limits.access_candidates - span.access_examined, limits.patterns - span.patterns_examined, limits.work},
       true);
   pattern.access_examined   += span.access_examined;
   pattern.patterns_examined += span.patterns_examined;
@@ -489,7 +498,7 @@ Signal_route_trial Signal_router::propose(const ph::Net& net, const Signal_route
   Signal_route_trial result;
   constexpr size_t   stages = 3;
   for (size_t i = 0; i < stages; ++i) {
-    if (result.geometry || result.timed_out) {
+    if (result.geometry || result.work_exhausted) {
       break;
     }
     const auto remaining_stages = stages - i;
@@ -504,21 +513,21 @@ Signal_route_trial Signal_router::propose(const ph::Net& net, const Signal_route
                                   : i == 1 ? propose_pattern(net, slice)
                                            : propose_maze(net, slice, prior);
     if (i != 2 && next.geometry) {
-      if (auto error = check_prior_cuts(*next.geometry, prior, limits.deadline); !error.empty()) {
+      if (auto error = check_prior_cuts(*next.geometry, prior, limits.work); !error.empty()) {
         next.geometry.reset();
         next.reason                = std::move(error);
-        next.timed_out            |= std::chrono::steady_clock::now() >= limits.deadline;
-        next.prior_cut_rejections += !next.timed_out;
+        next.work_exhausted       |= limits.work.exhausted();
+        next.prior_cut_rejections += !next.work_exhausted;
       }
     }
     if (i != 2 && next.geometry && guard) {  // an access-damaging span/pattern candidate: try the remaining strategies
-      const auto expired = [&] { return std::chrono::steady_clock::now() >= limits.deadline; };
+      const auto expired = [&] { return limits.work.spend(); };
       const auto verdict
           = guard->check(proposal_shapes(net, next.geometry->paths, &next.geometry->nondefault_rules), net.name, expired);
       if (!verdict.legal) {
         next.geometry.reset();
-        next.reason     = "escape: " + verdict.reason;
-        next.timed_out |= expired();
+        next.reason          = "escape: " + verdict.reason;
+        next.work_exhausted |= limits.work.exhausted();
       }
     }
     next.access_examined      += result.access_examined;
@@ -531,19 +540,19 @@ Signal_route_trial Signal_router::propose(const ph::Net& net, const Signal_route
 Signal_route_trial Signal_router::propose_aligned(const ph::Net& net, const ph::Shape& corridor,
                                                   const Signal_route_limits& limits) const {
   auto direct = propose_straight(net, corridor, limits);
-  if (direct.geometry || direct.timed_out || net.connections.size() != 2 || corridor.layer != profile_.access.escape
+  if (direct.geometry || direct.work_exhausted || net.connections.size() != 2 || corridor.layer != profile_.access.escape
       || direct.patterns_examined >= limits.patterns) {
     return direct;
   }
   auto result
-      = propose_span_impl(net, {limits.access_candidates, limits.patterns - direct.patterns_examined, limits.deadline}, &corridor);
+      = propose_span_impl(net, {limits.access_candidates, limits.patterns - direct.patterns_examined, limits.work}, &corridor);
   result.patterns_examined += direct.patterns_examined;
   return result;
 }
 Signal_route_trial Signal_router::propose_aligned_layer(const ph::Net& net, const Signal_route_geometry& aligned,
                                                         const std::string& target, const Signal_route_limits& limits) const {
   Signal_route_trial out;
-  const Stage_trial  stage{out, limits.deadline};
+  const Stage_trial  stage{out, limits.work};
   if (stage.expired()) {
     return out;
   }
@@ -716,7 +725,7 @@ Signal_route_trial Signal_router::propose_aligned_layer(const ph::Net& net, cons
 Signal_route_trial Signal_router::propose_straight(const ph::Net& net, const ph::Shape& corridor,
                                                    const Signal_route_limits& limits) const {
   Signal_route_trial out;
-  const Stage_trial  stage{out, limits.deadline};
+  const Stage_trial  stage{out, limits.work};
   if (stage.expired()) {
     return out;
   }
@@ -839,7 +848,7 @@ Signal_route_trial Signal_router::propose_span_impl(const ph::Net& net, const Si
                                                     const ph::Shape* corridor, const Pin_escape_guard* escapes,
                                                     std::vector<Signal_route_geometry>* candidates, size_t max_candidates) const {
   Signal_route_trial out;
-  const Stage_trial  stage{out, limits.deadline};
+  const Stage_trial  stage{out, limits.work};
   if (stage.expired()) {
     return out;
   }
@@ -1053,7 +1062,7 @@ Signal_route_proposals Signal_router::propose_spans(const ph::Net& net, const Si
   const auto             trial = propose_span_impl(net, limits, nullptr, pin_escapes_, &result.candidates, max_candidates);
   result.access_examined       = trial.access_examined;
   result.patterns_examined     = trial.patterns_examined;
-  result.timed_out             = trial.timed_out;
+  result.work_exhausted        = trial.work_exhausted;
   result.reason                = trial.reason;
   return result;
 }
@@ -1063,7 +1072,7 @@ Signal_route_trial Signal_router::propose_pattern(const ph::Net& net, const Sign
 }
 Signal_route_trial Signal_router::propose_pattern_impl(const ph::Net& net, const Signal_route_limits& limits, bool simple) const {
   Signal_route_trial out;
-  const Stage_trial  stage{out, limits.deadline};
+  const Stage_trial  stage{out, limits.work};
   if (stage.expired()) {
     return out;
   }

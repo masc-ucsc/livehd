@@ -5,8 +5,10 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <set>
 
 #include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
 #include "core/binary_message.hpp"
 
 namespace livehd::timing::fast {
@@ -209,6 +211,76 @@ std::vector<std::string> Physical_ranker::unsupported() const {
   std::vector<std::string> out = constraints_.unsupported;
   if (bound_) {
     out.insert(out.end(), bound_->unsupported.begin(), bound_->unsupported.end());
+  }
+  return out;
+}
+
+std::vector<std::vector<std::string>> Physical_ranker::hold_starts(std::span<const std::string> endpoints, unsigned depth) {
+  std::vector<std::vector<std::string>> out(endpoints.size());
+  if (!bound_ || !engine_) {
+    return out;
+  }
+  const auto&                                netlist = *bound_->netlist;
+  const auto&                                types   = netlist.types();
+  absl::flat_hash_map<uint32_t, const Port*> port_of;  // cell -> input port
+  for (const auto& port : netlist.ports()) {
+    if (port.input) {
+      port_of.emplace(port.cell, &port);
+    }
+  }
+  const auto label_of = [&](uint32_t driver) -> std::string {
+    const auto cell = netlist.cell_of(driver);
+    if (const auto it = port_of.find(cell); it != port_of.end()) {
+      return it->second->name;
+    }
+    return std::string(bound_->name(cell)) + ":" + netlist.pin_type(driver).name;
+  };
+  for (size_t i = 0; i < endpoints.size(); ++i) {
+    const auto pin = resolve_label(Pin_label(endpoints[i]));
+    if (pin == no_index || pin >= netlist.pins()) {
+      continue;
+    }
+    const auto launch      = engine_->worst_hold_path(pin).launch;
+    const auto launch_cell = launch == no_index ? no_index : netlist.cell_of(launch);
+    if (launch == no_index) {  // a port launch: the port the earliest arrival starts at, when the trace knows it
+      if (const auto port = engine_->hold_port_origin(pin); port != no_index && port < netlist.pins()) {
+        out[i].push_back(label_of(port));
+        continue;
+      }
+    }
+    // Breadth-first over drivers, `depth` cells back; a cell other than the launch one that holds state ends a branch.
+    std::vector<uint32_t>         frontier{pin};
+    absl::flat_hash_set<uint32_t> seen{pin};
+    std::set<std::string>         found;
+    for (unsigned level = 0; level <= depth && !frontier.empty() && seen.size() < 4096; ++level) {
+      std::vector<uint32_t> next;
+      for (const auto sink : frontier) {
+        const auto net = netlist.net_of(sink);
+        if (net == no_index) {
+          continue;
+        }
+        const auto driver = netlist.driver_of(net);
+        if (driver == no_index || !seen.insert(driver).second) {
+          continue;
+        }
+        const auto cell = netlist.cell_of(driver);
+        if (launch_cell != no_index ? cell == launch_cell : port_of.contains(cell)) {
+          found.insert(label_of(driver));
+          continue;
+        }
+        const auto& type = types.type(netlist.type_of(cell));
+        if (port_of.contains(cell) || type.sequential || type.untimed()) {
+          continue;
+        }
+        for (uint32_t p = netlist.first_pin(cell); p < netlist.pins() && netlist.cell_of(p) == cell; ++p) {
+          if (p != driver && !netlist.is_driver(p) && netlist.net_of(p) != no_index && seen.insert(p).second) {
+            next.push_back(p);
+          }
+        }
+      }
+      frontier = std::move(next);
+    }
+    out[i].assign(found.begin(), found.end());
   }
   return out;
 }

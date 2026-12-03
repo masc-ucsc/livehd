@@ -36,16 +36,18 @@ livehd::synth::Region_rewrite rewrite_region(const livehd::synth::Lnet& net, con
     return entry_ms + std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   };
   // Admission samples the process footprint (a syscall). The cover asks
-  // often; re-sample at most every 2 ms.
-  auto       last_admission = std::chrono::steady_clock::time_point{};
-  bool       admitted_last  = true;
-  const auto admit          = [&] {
-    const auto now = std::chrono::steady_clock::now();
-    if (admitted_last && now - last_admission < std::chrono::milliseconds(2)) {
+  // often; re-sample every kAdmitStride asks -- a COUNT, so the step at which
+  // a refusal can happen never depends on elapsed time (owner rule
+  // 2026-12-02; it was every 2 ms). The ceiling is the fixed per-process
+  // lhd.ram_max_mb (lhd.ram_host_share=false), not a host-wide share.
+  constexpr uint32_t kAdmitStride  = 64;
+  uint32_t           admit_calls   = 0;
+  bool               admitted_last = true;
+  const auto         admit         = [&] {
+    if (admitted_last && (admit_calls++ % kAdmitStride) != 0) {
       return true;
     }
-    last_admission             = now;
-    effort.process_limit_bytes = livehd::cost::configured_budget_bytes();  // host-wide: shrinks as other lhd grow
+    effort.process_limit_bytes = livehd::cost::configured_budget_bytes();
     admitted_last              = effort.admit(since(), sample());
     return admitted_last;
   };

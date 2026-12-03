@@ -1,10 +1,10 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# Regression for the `formal.timeout` knob (cvc5 tlimit-per wiring). Three tiny but
+# Regression for the `formal.work_budget` knob (cvc5 tlimit-per wiring). Three tiny but
 # nonlinear-multiplier miters (mul associativity / distributivity / 3-way
 # commutativity at 16 bits) make cvc5's bit-blast never return -- without a
-# solver time limit `lhd lec` FREEZES forever. With `--set formal.timeout=N` each
+# solver time limit `lhd lec` FREEZES forever. With `--set formal.work_budget=N` each
 # query must come back promptly as TIMEOUT (a sound degrade, never a false
 # PROVEN/REFUTED). A positive control checks the bound does NOT break a normal,
 # quickly-solvable proof.
@@ -16,7 +16,7 @@
 # test was asserting an obsolete claim. Masking the product buries it under an
 # `iand` lazy refinement, where int-blasting lands in undecidable nonlinear
 # integer arithmetic: measured UNKNOWN on BOTH legs (int_blast=off and
-# int_blast=iand) at formal.timeout=30, so these are genuinely hard and not
+# int_blast=iand) at formal.work_budget=30, so these are genuinely hard and not
 # budget-shaped. Per the standing rule in lec_verdict_policy_test: when a hard
 # fixture starts proving, HARDEN THE FIXTURE — never raise the budget, and never
 # switch the knob off to keep the old fixture alive (that would stop testing the
@@ -85,13 +85,13 @@ EOF
 # Portable watchdog (macOS has no GNU `timeout` on the sandbox PATH): run lhd in
 # the background, a sleeper kills it if it overruns the outer bound. RC>=128 with
 # ELAPSED>=outer means the watchdog fired -> the solver time limit did NOT work.
-run_lec() {  # $1=name $2=formal.timeout secs $3=outer kill secs
+run_lec() {  # $1=name $2=formal.work_budget secs $3=outer kill secs
   local name=$1 tmo=$2 outer=$3 start end of pid wd
   of="$WORK/out_$name.txt"
   start=$(date +%s)
   "$LHD" lec --set formal.effort=proof --ref "$WORK/${name}_ref.v" --impl "$WORK/${name}_impl.v" \
          --top foo --set formal.lec.hier=false --set formal.engine=bmc --set formal.lec.decompose=false \
-         --set formal.timeout="$tmo" --workdir "$WORK/w_$name" > "$of" 2>&1 &
+         --set formal.work_budget="$tmo" --workdir "$WORK/w_$name" > "$of" 2>&1 &
   pid=$!
   # POLL in 1s steps and exit as soon as the run is reaped, rather than one
   # `sleep $outer`: killing the watchdog subshell does NOT kill a long sleep it
@@ -112,16 +112,16 @@ run_lec() {  # $1=name $2=formal.timeout secs $3=outer kill secs
   if [ "$RC" -ge 128 ] && [ "$ELAPSED" -ge "$outer" ]; then HUNG=1; fi
 }
 
-# --- wall deadline on the forked ind|bmc race (fork_race) ---
-# cvc5's tlimit-per does not cover its own preprocessing (push/NonClausalSimp),
-# so a racer stuck there used to hold `lhd lec` FOREVER (formal.timeout=60 ran
-# 15+ minutes on a netlist LEC). LHD_LEC_RACER_STALL_S makes every racer
-# sleep before solving -- the stand-in for that stuck child. With
-# formal.timeout=1 and min_timeout=1 the race deadline is 1 + 1 + 10 s grace =
-# 12 s: the run must come back TIMEOUT naming the deadline well inside the 25 s
-# watchdog, never PROVEN, never hang, and leave no racer process behind (each
-# racer is a fork of this lhd, so its argv carries the unique workdir). Runs in
-# the BACKGROUND, concurrently with the freeze cases below, to keep the test short.
+# --- a racer delayed by the host (load, scheduling) changes NOTHING ---
+# Owner rule 2026-12-02: no verdict may depend on elapsed time. The retired race
+# deadline killed a racer at a wall time, so the same command answered
+# differently on a loaded host. LHD_LEC_RACER_STALL_S makes every racer (or,
+# with LHD_LEC_RACER_STALL_ONLY, one racer) sleep before solving -- the
+# stand-in for a slow or loaded machine. The final verdict line must be
+# BYTE-IDENTICAL with and without the stall (racers are bounded by their work
+# budget and the winner is the lowest-index settled racer, never the first to
+# finish), and no racer may outlive lhd. Runs in the BACKGROUND, concurrently
+# with the hard cases below, to keep the test short.
 cat > "$WORK/stall_ref.v" <<'EOF2'
 module foo(input clk, input reset, input en, output reg [3:0] q);
   always @(posedge clk) if (reset) q <= 4'd0; else if (en) q <= q + 4'd1;
@@ -132,33 +132,8 @@ module foo(input clk, input reset, input en, output reg [3:0] q);
   always @(posedge clk) if (reset) q <= 4'd0; else q <= q + {3'd0, en};
 endmodule
 EOF2
-(
-  s0=$(date +%s)
-  LHD_LEC_RACER_STALL_S=60 "$LHD" lec --set formal.effort=proof --ref "$WORK/stall_ref.v" --impl "$WORK/stall_impl.v" --top foo \
-    --set formal.lec.hier=false --set formal.lec.decompose=false --set formal.timeout=1 \
-    --workdir "$WORK/w_stall_race" > "$WORK/out_stall.txt" 2>&1 &
-  spid=$!
-  ( for ((i = 0; i < 25; i++)); do
-      sleep 1
-      kill -0 "$spid" 2>/dev/null || exit 0
-    done
-    kill -9 "$spid" 2>/dev/null ) >/dev/null 2>&1 &
-  swd=$!
-  wait "$spid"; src=$?
-  kill -9 "$swd" 2>/dev/null; wait "$swd" 2>/dev/null
-  echo "$src $(( $(date +%s) - s0 ))" > "$WORK/stall_rc.txt"
-) &
-stall_bg=$!
-
-# --- a wall-killed BMC racer must not cancel the int-blast retry of a genuine ind give-up ---
-# A registered multiply reassociation: bit-blasted ind gives up at formal.timeout
-# (cvc5's own time limit -- a genuine give-up), and int_blast=auto's retry proves
-# it as unbounded integers in well under a second. LHD_LEC_RACER_STALL_ONLY=1
-# stalls just the bmc racer (the stand-in for a bmc stuck in one eager CaDiCaL
-# solve), so the race deadline kills bmc ONLY. The retry exists for the IND leg's
-# give-up, so it must still run: the verdict must stay PROVEN via the int-blast
-# retry. (It used to be gated on EITHER leg being wall-killed -> UNKNOWN, exit 7.)
-# Runs in the background alongside the other stall case.
+# A registered multiply reassociation: the int-blast retry leg settles it, and
+# LHD_LEC_RACER_STALL_ONLY=1 delays only the bmc racer.
 cat > "$WORK/ibstall_ref.v" <<'EOF2'
 module foo(input clk, input [15:0] a, input [15:0] b, input [15:0] c, output reg [15:0] z);
   always @(posedge clk) z <= (a * b) * c;
@@ -169,39 +144,38 @@ module foo(input clk, input [15:0] a, input [15:0] b, input [15:0] c, output reg
   always @(posedge clk) z <= a * (b * c);
 endmodule
 EOF2
+stall_case() {  # NAME TAG [ENV...] -> $WORK/out_<name>_<tag>.txt
+  local name=$1 tag=$2
+  shift 2
+  env "$@" "$LHD" lec --set formal.effort=proof --ref "$WORK/${name}_ref.v" --impl "$WORK/${name}_impl.v" --top foo \
+    --set formal.lec.hier=false --set formal.lec.decompose=false --set formal.work_budget=1 \
+    --workdir "$WORK/w_${name}_${tag}" > "$WORK/out_${name}_${tag}.txt" 2>&1
+  echo $? > "$WORK/rc_${name}_${tag}.txt"
+}
 (
-  s0=$(date +%s)
-  LHD_LEC_RACER_STALL_ONLY=1 LHD_LEC_RACER_STALL_S=60 "$LHD" lec --set formal.effort=proof --ref "$WORK/ibstall_ref.v" --impl "$WORK/ibstall_impl.v" \
-    --top foo --set formal.lec.hier=false --set formal.lec.decompose=false --set formal.timeout=1 \
-    --workdir "$WORK/w_ibstall" > "$WORK/out_ibstall.txt" 2>&1 &
-  ipid=$!
-  ( for ((i = 0; i < 25; i++)); do
-      sleep 1
-      kill -0 "$ipid" 2>/dev/null || exit 0
-    done
-    kill -9 "$ipid" 2>/dev/null ) >/dev/null 2>&1 &
-  iwd=$!
-  wait "$ipid"; irc=$?
-  kill -9 "$iwd" 2>/dev/null; wait "$iwd" 2>/dev/null
-  echo "$irc $(( $(date +%s) - s0 ))" > "$WORK/ibstall_rc.txt"
+  stall_case stall plain &
+  stall_case stall slow LHD_LEC_RACER_STALL_S=3 &
+  stall_case ibstall plain &
+  stall_case ibstall slow LHD_LEC_RACER_STALL_ONLY=1 LHD_LEC_RACER_STALL_S=3 &
+  wait
 ) &
-ibstall_bg=$!
+stall_bg=$!
 
 # vword: the verdict word of the FINAL top-level `lec: '<top>' <WORD>` line
-# (pass/lec/property_types.hpp: PROVEN-full, PROVEN-bounded(n), TIMEOUT-time,
+# (pass/lec/property_types.hpp: PROVEN-full, PROVEN-bounded(n), TIMEOUT-budget,
 # REFUTED-cex, REFUTED-unchecked, ...); '' when the run printed none.
 vword() {
-  grep -aE "^lec: '[^']+' " | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(time|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' '
+  grep -aE "^lec: '[^']+' " | grep -oE " (PROVEN-full|PROVEN-bounded\([0-9]+\)|TESTED-sampled\([0-9]+\)|TIMEOUT-(budget|memory)|REFUTED-(cex|interface|unsupported|unchecked|vacuous|unexplained))( |$)" | tail -1 | tr -d ' '
 }
 
-# Each hard case: formal.timeout=2s, outer watchdog 25s. Must (a) NOT trip the
+# Each hard case: formal.work_budget=1 (250,000 cvc5 resource units), outer watchdog 60s. Must (a) NOT trip the
 # watchdog -- proving the bound actually fires -- and (b) report TIMEOUT-<why>
 # with exit 0 (a timeout is a warning, not a failure).
 for c in reassoc distrib poly; do
-  run_lec "$c" 2 25
+  run_lec "$c" 1 60
   v=$(echo "$OUT" | vword)
   if [ "$HUNG" -eq 1 ]; then
-    echo "FAIL: $c HUNG past the outer 25s watchdog -> formal.timeout was NOT honored"; fail=1
+    echo "FAIL: $c HUNG past the outer 25s watchdog -> formal.work_budget was NOT honored"; fail=1
   elif [ "${v%%-*}" != "TIMEOUT" ] || [ "$RC" -ne 0 ]; then
     echo "FAIL: $c -> verdict '$v' (want TIMEOUT-*, rc 0); rc=$RC elapsed=${ELAPSED}s"; fail=1
   else
@@ -219,45 +193,26 @@ else
 fi
 
 wait "$stall_bg"
-read -r SRC SEL < "$WORK/stall_rc.txt"
-SOUT=$(cat "$WORK/out_stall.txt")
-sv=$(echo "$SOUT" | vword)
-if [ "$SRC" -ge 128 ] && [ "$SEL" -ge 25 ]; then
-  echo "FAIL: stalled race HUNG past the 25s watchdog -> the fork_race wall deadline was NOT enforced"; fail=1
-elif [ "${sv%%-*}" != "TIMEOUT" ] || [ "$SRC" -ne 0 ]; then
-  echo "FAIL: stalled race -> verdict '$sv' (want TIMEOUT-*, rc 0); rc=$SRC elapsed=${SEL}s"; echo "$SOUT" | tail -5; fail=1
-elif ! echo "$SOUT" | grep -q "shared portfolio wall deadline"; then
-  echo "FAIL: stalled race TIMEOUT does not name the wall deadline ('shared portfolio wall deadline')"; fail=1
-elif [ "$SEL" -gt 20 ]; then
-  echo "FAIL: stalled race took ${SEL}s (deadline 12s): a retry re-spent the wall budget"; fail=1
-elif pgrep -f "$WORK/w_stall_race" >/dev/null 2>&1; then
-  echo "FAIL: a killed racer outlived lhd lec (orphan process still running)"; fail=1
-else
-  echo "ok: stalled race -> TIMEOUT (shared portfolio wall deadline) in ${SEL}s, no orphan racer"
-fi
-
-wait "$ibstall_bg"
-read -r IRC IEL < "$WORK/ibstall_rc.txt"
-IOUT=$(cat "$WORK/out_ibstall.txt")
-iv=$(echo "$IOUT" | vword)
-if [ "$IRC" -ge 128 ] && [ "$IEL" -ge 25 ]; then
-  echo "FAIL: bmc-only stall HUNG past the 25s watchdog"; fail=1
-elif [ "${iv%%-*}" = "REFUTED" ]; then
-  echo "FAIL: bmc-only stall -> REFUTED on an equivalent pair; rc=$IRC"; echo "$IOUT" | tail -5; fail=1
-elif ! echo "$IOUT" | grep -qE "ind(:[a-z-]+)?=(TIMEOUT|Unknown)[^;]*hit formal\.timeout=[0-9]+s: cvc5 reported" && [ "$iv" != "PROVEN-full" ]; then
-  # ind did not give up the way this case needs -- cvc5's own time limit, printed
-  # as "ind:<profile>=TIMEOUT: ... (hit formal.timeout=Ns: cvc5 reported ...)"
-  # (e.g. a much faster machine proved it under BV, or a slower one wall-killed
-  # it too, "... (shared portfolio wall deadline)"): not this bug.
-  echo "ok: bmc-only stall -> '$iv' without a genuine ind give-up (precondition not met; skipped)"
-elif [ "$iv" != "PROVEN-full" ]; then
-  echo "FAIL: bmc-only stall -> verdict '$iv' (want PROVEN via the int-blast retry): a wall-killed BMC racer suppressed the retry of ind's genuine give-up; rc=$IRC"
-  echo "$IOUT" | grep -i "inconclusive\|int-blast" | head -3; fail=1
-elif pgrep -f "$WORK/w_ibstall" >/dev/null 2>&1; then
-  echo "FAIL: a killed bmc racer outlived lhd lec (orphan process still running)"; fail=1
-else
-  echo "ok: bmc-only stall -> PROVEN (int-blast retry of ind's give-up still ran) in ${IEL}s"
-fi
+for name in stall ibstall; do
+  lp=$(grep -aE "^lec: '[^']+' " "$WORK/out_${name}_plain.txt" | tail -1)
+  ls=$(grep -aE "^lec: '[^']+' " "$WORK/out_${name}_slow.txt" | tail -1)
+  rp=$(cat "$WORK/rc_${name}_plain.txt")
+  rs=$(cat "$WORK/rc_${name}_slow.txt")
+  if [ -z "$lp" ]; then
+    echo "FAIL: $name printed no verdict line (rc $rp)"; tail -5 "$WORK/out_${name}_plain.txt"; fail=1
+  elif [ "$lp" != "$ls" ] || [ "$rp" != "$rs" ]; then
+    echo "FAIL: $name answered differently when a racer was delayed (load-dependent verdict):"
+    echo "  plain (rc $rp): $lp"
+    echo "  slow  (rc $rs): $ls"
+    fail=1
+  elif echo "$lp" | grep -q "REFUTED"; then
+    echo "FAIL: $name -> REFUTED on an equivalent pair: $lp"; fail=1
+  elif pgrep -f "$WORK/w_${name}_" >/dev/null 2>&1; then
+    echo "FAIL: a racer of $name outlived lhd lec (orphan process still running)"; fail=1
+  else
+    echo "ok: $name -> identical verdict with and without a delayed racer: $(echo "$lp" | vword)"
+  fi
+done
 
 if [ $fail -ne 0 ]; then echo "lec_timeout_test: FAILED"; exit 1; fi
 echo "lec_timeout_test: PASSED"
