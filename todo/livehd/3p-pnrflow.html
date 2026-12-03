@@ -12,11 +12,10 @@
 <h1><strong class="item-id">3p-pnrflow</strong> One place and route flow, one legalization</h1>
 <section id="dec03-checkpoint">
 <h2>December 3 implementation checkpoint</h2>
-<p>The routing handoff and placement retry changes passed <code>bazel test --config=all -c opt //...</code>.
-All 4,435 tests passed in 354.3 s (4,141 executed and 294 cached).
-The full <code>bazel build -c dbg //...</code> passed in 224.3 s.
-The failure-scorecard checkpoint repeated the regression in 300.0 s, with 4,105 tests executed,
-330 cached and zero failures.</p>
+<p>The routing handoff, endpoint retries and joint wire selection passed
+<code>bazel test --config=all -c opt //...</code>. The latest regression passed all
+4,436 tests (4,103 executed and 333 cached). The full
+<code>bazel build -c dbg //...</code> passed in 128.1 s.</p>
 <p id="dec03-failure-summary"><strong>Seven of the 14 design/platform pairs have
 demonstrated two-seed closure above OpenROAD's extracted frequency in the recorded
 experiments.</strong> Six have done so with existing synthesis options: ASAP7 SHA3,
