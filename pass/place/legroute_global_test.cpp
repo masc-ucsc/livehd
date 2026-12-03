@@ -220,6 +220,24 @@ TEST(LegrouteGlobal, PatternBypassesLargeFanoutRequests) {
   EXPECT_EQ(enabled.trees[0].edges, before.trees[0].edges);
 }
 
+TEST(LegrouteGlobal, SparseBroadcastFitsPatternInsideMazeBudget) {
+  const auto       g = grid(256, 96);
+  std::vector<int> cap(g.size(), 4);
+  Global_net       net;
+  net.endpoints.resize(32);
+  std::iota(net.endpoints.begin(), net.endpoints.end(), 0);
+  net.endpoints.push_back(g.tile(255, 95));
+  constexpr size_t budget = 10000;
+  const auto maze = global_route(g, cap, cap, 1, {net}, 0, 0, budget);
+  ASSERT_EQ(maze.search_limited, 1u);
+  const auto seeded = global_route(g, cap, cap, 1, {net}, 0, 0, budget, 1, true);
+  ASSERT_EQ(seeded.pattern_completed, 1u);
+  EXPECT_LE(seeded.pattern_work, budget);
+  EXPECT_EQ(seeded.search_pops, 0u);
+  EXPECT_EQ(seeded.overflow_tracks, 0u);
+  check_tree(g, seeded.trees.front(), net.endpoints);
+}
+
 TEST(LegrouteGlobal, PatternTreesAreAcyclicAndPrunedForArbitraryTerminalTopologies) {
   auto g   = grid(8, 8);
   g.tile_w = 800;
@@ -565,5 +583,66 @@ TEST(LegrouteGlobal, PerNetWorkCountsAllAttemptsAndKeepsLastAttemptSeparate) {
   EXPECT_EQ(limited.trees[0].search_attempts, 1u);
   EXPECT_TRUE(limited.trees[0].search_limited);
   EXPECT_TRUE(limited.trees[0].edges.empty());
+}
+
+TEST(LegrouteGlobal, PolishedAssignmentChargesEveryTreeAndAvoidsBlockedEdges) {
+  const auto g = grid(9, 7);
+  std::vector<int> h(g.size(), 2), v(g.size(), 2);
+  h[g.tile(4, 3)] = v[g.tile(3, 2)] = 0;
+  std::vector<Global_net> nets;
+  std::mt19937 random(17);
+  for (int i = 0; i < 64; ++i) {
+    const int source = int(random() % g.size());
+    const int sink = (source + 1 + int(random() % (g.size() - 1))) % int(g.size());
+    nets.emplace_back().endpoints = {source, sink};
+  }
+  const auto r = global_route(g, h, v, 1., nets, 3, 8, 1000, 1., true, 1);
+  ASSERT_EQ(r.unrouted, 0u);
+  EXPECT_GT(r.monotone_reroutes, 0u);
+  EXPECT_LE(r.monotone_cells, nets.size() * g.size());
+  std::vector<int> charged_h(g.size()), charged_v(g.size());
+  size_t pops = 0;
+  for (size_t i = 0; i < nets.size(); ++i) {
+    const auto& tree = r.trees[i];
+    check_tree(g, tree, nets[i].endpoints);
+    for (const auto& [a, b] : tree.edges) {
+      const bool horizontal = g.row(a) == g.row(b);
+      const auto& capacity = horizontal ? h : v;
+      EXPECT_GT(std::min(capacity[a], capacity[b]), 0);
+      ++(horizontal ? charged_h : charged_v)[a];
+    }
+    pops += tree.search_pops;
+  }
+  size_t measured = 0;
+  for (size_t t = 0; t < g.size(); ++t) {
+    if (g.col(int(t)) + 1 < g.cols) {
+      measured += std::max(0, charged_h[t] - std::min(h[t], h[t+1]));
+    }
+    if (g.row(int(t)) + 1 < g.rows) {
+      measured += std::max(0, charged_v[t] - std::min(v[t], v[t+g.cols]));
+    }
+  }
+  EXPECT_EQ(r.search_pops, pops);
+  EXPECT_EQ(r.overflow_tracks, measured);
+}
+
+TEST(LegrouteGlobal, BoundedNegotiationPreservesTheConnectedTree) {
+  const auto       g = grid(4, 4);
+  std::vector<int> cap(g.size(), 1);
+  Global_net       net;
+  net.endpoints = {0, 1};
+  // Both routes can join in two pops in the initial one-row window. Trying
+  // a detour in a wider window exhausts that budget before reaching the sink.
+  const auto result = global_route(g, cap, cap, 1, {net, net}, 0, 3, 2, 1., true, 2);
+  EXPECT_GT(result.search_limited, 0u);
+  EXPECT_EQ(result.unrouted, 0u);
+  EXPECT_EQ(result.overflow_tracks, 1u);
+  size_t pops = 0;
+  for (const auto& tree : result.trees) {
+    check_tree(g, tree, net.endpoints);
+    EXPECT_FALSE(tree.search_limited);
+    pops += tree.search_pops;
+  }
+  EXPECT_EQ(pops, result.search_pops);
 }
 }  // namespace livehd::placement::lr

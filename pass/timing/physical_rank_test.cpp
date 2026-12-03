@@ -144,6 +144,21 @@ TEST(PhysicalRank, HierarchicalWireLabelsAndChildEdits) {
   EXPECT_FALSE(std::isfinite(after.ranking->find("stage.ub:D")->slack));
 }
 
+TEST(PhysicalRank, ExpiredTrialBindingCannotMatchAReusedGraphAddress) {
+  Design                design;
+  fast::Physical_ranker ranker(options());
+  // Give two handles the same address and epoch with distinct lifetimes, as
+  // when an allocator reuses a rejected trial's storage for the next graph.
+  {
+    std::shared_ptr<hhds::Graph> trial(std::make_shared<int>(0), design.graph.get());
+    EXPECT_FALSE(ranker.evaluate(trial, rc(0, 0), {}).ranking_only);
+    EXPECT_TRUE(ranker.binding_current(*trial));
+  }
+  EXPECT_FALSE(ranker.binding_current(*design.graph));
+  EXPECT_FALSE(ranker.evaluate(design.graph, rc(0, 0), {}).ranking_only);
+  EXPECT_EQ(ranker.statistics().binds, 2u);
+}
+
 TEST(PhysicalRank, StructuralChangeRebindsAndCutsRemoveTheStart) {
   Design                design;
   fast::Physical_ranker ranker(options());

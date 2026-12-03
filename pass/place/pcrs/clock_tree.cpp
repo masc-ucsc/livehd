@@ -1653,7 +1653,8 @@ private:
           ++right;
         }
         if (left == lo && right == hi) {
-          throw Clock_infeasible("no legal common clock leaf for discrete gate fork " + name);
+          throw Clock_infeasible(std::format("no legal common clock leaf for discrete gate fork {} ({} pins spanning {:.1f} by {:.1f} um)",
+                                            name.str(), n, b.xh - b.xl, b.yh - b.yl));
         }
         mid = (right == hi || (left != lo && mid - left <= right - mid)) ? left : right;
       }

@@ -39,6 +39,11 @@ void                          refresh_timing_weights(Result& state, const Option
 // invocation. Graph-specific control seeds still come from state.prects.
 void                          refresh_timing_weights(Result& state, const Options& options, const Timing_feedback& timing,
                                                      const Prects_library& library_roles);
+Prects_networks timing_weight_controls(const Result& state, const Options& options, const Timing_feedback& timing,
+                                       const Prects_library& library_roles);
+std::map<std::string, double> smoothed_timing_weights(const physical::Parasitics& nets, const Options& options,
+                                                      const Timing_feedback& timing, const std::map<std::string, double>& previous,
+                                                      const Prects_networks* controls);
 // All edges of one newly inserted tree share half the source's excess pull.
 void                          inherit_buffer_weights(std::map<std::string, double>& weights, const std::string& driver,
                                                      const std::vector<std::string>& outputs);

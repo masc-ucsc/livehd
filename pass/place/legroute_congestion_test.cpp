@@ -126,6 +126,7 @@ TEST(LegrouteCongestion, CutCheckBoundsBisectionsAndWholeGrid) {
   EXPECT_EQ(c.cut_index, 0);
   EXPECT_EQ(c.cut_nets, 6u);
   EXPECT_EQ(c.cut_tracks, 4u);
+  EXPECT_EQ(c.minimum_overflow, 2u);
   EXPECT_DOUBLE_EQ(c.cut_ratio, 1.5);
   EXPECT_DOUBLE_EQ(c.demand_ratio_h, 3. / 8);
   EXPECT_DOUBLE_EQ(c.span_ratio_h, 7. / 8);  // spans 5 x 1 + 2

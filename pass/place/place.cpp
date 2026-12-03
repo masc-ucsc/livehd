@@ -95,6 +95,7 @@
 #include "power_grid.hpp"
 #include "power_grid_rules.hpp"
 #include "provisional_cell.hpp"
+#include "quadratic_seed.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -12669,6 +12670,11 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     // Set while the legroute gate's planning GP asks for a refresh: its weights steer that GP only, so the per-refresh
     // weight report (<stage>_weights.json, a full second weighting and every net in JSON) keeps the last GP refresh.
     bool                         planning_refresh = false;
+    // A planning slice holds the netlist and its control roles fixed. Its ranked clock flags can
+    // change with each timing evaluation, so retain the exact indices and their immutable layout.
+    std::shared_ptr<const Timing_feedback::Ranking::Layout> planning_clock_layout;
+    std::vector<size_t>                                     planning_clock_pins;
+    Prects_networks                                         planning_controls;
     unsigned                     macro_checkpoints         = 0;
     bool                         macro_checkpoint_forced   = false;
     double                       macro_checkpoint_overflow = 0;
@@ -12739,10 +12745,10 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         Result checkpoint;
         checkpoint.prects      = v.prects;
         checkpoint.graph       = result.graph;
-        checkpoint.net_weights = v.weights;
         checkpoint.fp_library  = result.fp_library;
         const bool ranking     = options.gp_rank && !trial_scoring;
         if (!ranking) {
+          checkpoint.net_weights = v.weights;
           snapshot_frame(checkpoint.floorplan, geometry);
         }
         auto rc_options = options;
@@ -12781,13 +12787,30 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         // buffering of provisional GP coordinates must not trigger full STA.
         final_gp_timing                      = timing;
         last_final_timing_iteration          = iteration;
-        if (ranking) {
-          // Build the weighting snapshot after the timer retires the previous
-          // RC generation, avoiding simultaneous copies of both at its peak.
-          snapshot_frame(checkpoint.floorplan, geometry);
+        Prects_networks controls;
+        const auto*     active_controls = &controls;
+        if (planning_refresh && ranking && timing.ranking && timing.ranking->layout
+            && timing.ranking->pins.size() == timing.ranking->layout->labels.size()) {
+          std::vector<size_t> clock_pins;
+          for (size_t i = 0; i < timing.ranking->pins.size(); ++i) {
+            if (timing.ranking->pins[i].clock) {
+              clock_pins.push_back(i);
+            }
+          }
+          if (planning_clock_layout != timing.ranking->layout || planning_clock_pins != clock_pins) {
+            snapshot_frame(checkpoint.floorplan, geometry);
+            planning_controls     = timing_weight_controls(checkpoint, options, timing, weight_roles);
+            planning_clock_layout = timing.ranking->layout;
+            planning_clock_pins   = std::move(clock_pins);
+          }
+          active_controls = &planning_controls;
+        } else {
+          if (ranking) {
+            snapshot_frame(checkpoint.floorplan, geometry);
+          }
+          controls = timing_weight_controls(checkpoint, options, timing, weight_roles);
         }
-        refresh_timing_weights(checkpoint, options, timing, weight_roles);
-        v.weights           = std::move(checkpoint.net_weights);
+        v.weights = smoothed_timing_weights(*checkpoint.parasitics, options, timing, v.weights, active_controls);
         dp::GpUpdate update = std::move(topology_update);
         update.net_weights.reserve(v.drivers.size());
         for (const auto& driver : v.drivers) {
@@ -14718,8 +14741,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         write_legroute_input(frame, power, round_dir);
       }
       Legroute_congestion tile_map;
+      gate_cut = {};
       const auto plan = legroute_plan(tech, frame, final_gp_timing, lopt, power, profile, options.legroute_plan.net_pops,
-                                      tile_inflate ? &tile_map : nullptr);
+                                      tile_inflate ? &tile_map : nullptr, nullptr, nullptr, tile_inflate ? &gate_cut : nullptr);
       // Where the route does not fit: the cells of the nets under pressure, and the neighbourhood of the hot tiles.
       const auto&         fill = plan.component_pressure;
       std::vector<size_t> affected_components;
@@ -14780,30 +14804,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       std::fprintf(stderr, "legroute plan %u: %zu of %zu crossing nets needed the maze, in %zu gcells\n", round, plan.maze_nets,
                    plan.crossing_nets, plan.maze_gcells);
       // The cut check (2.2), on the tile map of this route: a report (the gate log, the ledger).
-      gate_cut                  = {};
       gate_cut_reason           = {};
       std::string gate_cut_json = "null";
       if (tile_inflate && tile_map.cols > 0 && tile_map.rows > 0) {
-        const double                    tw = double(tile_map.bounds.xh - tile_map.bounds.xl) / tile_map.cols;
-        const double                    th = double(tile_map.bounds.yh - tile_map.bounds.yl) / tile_map.rows;
-        std::vector<std::array<int, 4>> boxes;
-        boxes.reserve(design.flat_net2pin_start.empty() ? 0 : design.flat_net2pin_start.size() - 1);
-        for (size_t n = 0; n + 1 < design.flat_net2pin_start.size(); ++n) {
-          std::array<int, 4> box{tile_map.cols, tile_map.rows, -1, -1};
-          for (int k = design.flat_net2pin_start[n]; k < design.flat_net2pin_start[n + 1]; ++k) {
-            const int    pin  = design.flat_net2pin[size_t(k)];
-            const int    node = design.pin2node[size_t(pin)];
-            const double x    = design.node_x[size_t(node)] + design.pin_offset_x[size_t(pin)];
-            const double y    = design.node_y[size_t(node)] + design.pin_offset_y[size_t(pin)];
-            const int    tx   = std::clamp(int((x - tile_map.bounds.xl) / tw), 0, tile_map.cols - 1);
-            const int    ty   = std::clamp(int((y - tile_map.bounds.yl) / th), 0, tile_map.rows - 1);
-            box = {std::min(box[0], tx), std::min(box[1], ty), std::max(box[2], tx), std::max(box[3], ty)};
-          }
-          if (box[2] > box[0] || box[3] > box[1]) {
-            boxes.push_back(box);
-          }
-        }
-        gate_cut = legroute_cut_check(tile_map, boxes);
         gate_where          = {};
         gate_where.measured = true;
         for (int x = 0; x < tile_map.cols; ++x) {
@@ -14941,9 +14944,13 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                        hpwl_reject ? ": rejected by plan.accept_hpwl" : "");
         }
         try {
+          // Prefer a measured pose that clears all capacity checks to a smaller comfort residual on a failing pose.
+          // The retained pose still receives the independent real-capacity route.
+          const bool capacity_fit = !hpwl_reject && options.legroute_verdict_real && !legroute_failure(plan, false, "comfort").failed;
           accepted = plan_selection->consider(round,
                                               hpwl_reject ? std::numeric_limits<size_t>::max() : select_residual,
-                                              measured_plan->timing);
+                                              measured_plan->timing,
+                                              capacity_fit);
         } catch (...) {
           report_selection();
           throw;
@@ -14974,6 +14981,28 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
             gate_stop = "hpwl: the round raised the HPWL more than it cleared the residual";
             std::fprintf(stderr, "legroute plan %u: tile loop stops (%s)\n", round, gate_stop.c_str());
             return true;
+          }
+          if (!measure_only && round < feedback_rounds && !plan.unrouted && !plan.overflow_tracks && !plan.pin_moves.empty()) {
+            size_t moved = 0;
+            for (const auto& move : plan.pin_moves) {
+              if (move.component >= size_t(design.num_movable)) {
+                continue;
+              }
+              if (!design.node_boxes.empty()) {
+                const auto& box = design.node_boxes.at(move.component);
+                if (move.x < box.xl || move.x > box.xh || move.y < box.yl || move.y > box.yh) {
+                  continue;
+                }
+              }
+              design.node_x[move.component] = move.x;
+              design.node_y[move.component] = move.y;
+              ++moved;
+            }
+            if (moved) {
+              std::fprintf(stderr, "legroute plan %u: moved %zu cells out of pin-full gcells for the next measured round\n",
+                           round, moved);
+              return false;
+            }
           }
           if ((measured_plan_pass && !local_more) || round >= feedback_rounds
               || tile_misses >= options.legroute_plan.tile_patience) {
@@ -15211,9 +15240,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       const unsigned minimum_steps     = std::max(50u, options.legroute_plan.min_iterations);
       // the real cell sizes and pin offsets, captured before widen(1): STA, coarse routing and coarse feature
       // exports all see the physical pose (the optimization's origin moved left by grow / 2)
-      const auto     physical_template = timing_interval || coarse_feedback ? std::optional{design} : std::nullopt;
-      const auto     to_physical       = [&](const dp::Design& snapshot) {
-        auto actual        = *physical_template;
+      auto physical_template = timing_interval || coarse_feedback ? std::optional{design} : std::nullopt;
+      const auto to_physical = [&](const dp::Design& snapshot) -> const dp::Design& {
+        auto& actual       = *physical_template;
         actual.node_x      = snapshot.node_x;
         actual.node_y      = snapshot.node_y;
         actual.net_weights = snapshot.net_weights;
@@ -15223,6 +15252,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         return actual;
       };
       widen(1);
+      planning_clock_layout.reset();
       {  // (A8) the widest widened cell against its own width and the core: the cell repulsion's grid follows it
         double widest = 0, widest_ratio = 1;
         for (int i = 0; i < design.num_movable; ++i) {
@@ -15286,7 +15316,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           // Inflation is optimization geometry. STA sees the real cell sizes
           // and pin offsets at the corresponding physical lower-left origins.
           const auto timing_start = std::chrono::steady_clock::now();
-          auto       actual       = to_physical(snapshot);
+          const auto& actual      = to_physical(snapshot);
           macro_checkpoint_forced = true;
           planning_refresh        = true;
           const auto reset        = std::unique_ptr<bool, void (*)(bool*)>(&planning_refresh, [](bool* flag) { *flag = false; });
@@ -15307,7 +15337,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         ctl.route.probe                            = false;
         ctl.route_external_interval                = int(options.legroute_plan.route_interval);
         ctl.route_external                         = [&](const dp::Design& optimized, int bins_x, int bins_y) {
-          const auto snapshot     = to_physical(optimized);
+          const auto& snapshot    = to_physical(optimized);
           // Keep the measured PG, row cuts, fixed cells and IO geometry. Only
           // movable physical component poses change; no virtual widths or
           // newly legalized IOs enter this in-flight routing observation.
@@ -15802,7 +15832,15 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         return control.checkpoint(physical, iteration);
       };
     }
+    bool seeded_quadratically = false;
     const auto run_main_gp = [&] {
+      if (options.quadratic_seed_rounds && control.max_iterations > 0 && !seeded_quadratically && !macro_active && !v.centroids
+          && !options.gui && !options.previous && !options.timing_seed && !options.placement_area_resume && options.seed_file.empty()
+          && (!options.restart_seed || options.cell_stage)) {
+        quadratic_seed(v.design, options.quadratic_seed_rounds);
+        seeded_quadratically = true;
+        std::fprintf(stderr, "placement: %u quadratic seed rounds before global placement\n", options.quadratic_seed_rounds);
+      }
       if (!live_session) {
         return gui_native_place(v.design, control, options, [&] {
           return standalone_hints && placement_hints && !placement_hints->has_pull_hints();

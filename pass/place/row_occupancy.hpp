@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -21,6 +22,7 @@ struct Row_gaps {
   size_t                     source;  // index into Floorplan::rows
   int64_t                    x, y, step, height, count;
   std::map<int64_t, int64_t> free;
+  std::optional<int64_t>     prefix_top{};  // highest row top through this segment, set by row_gaps
 };
 // DBU rectangle of sites [lo, hi) of a row.
 inline physical::Rect gap_rect(const Row_gaps& r, int64_t lo, int64_t hi) {

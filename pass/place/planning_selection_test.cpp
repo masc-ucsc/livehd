@@ -32,6 +32,18 @@ timing::Feedback feedback(double slack_ps, bool ranking = false, double unit = 1
 }
 }  // namespace
 
+TEST(PlanningSelection, RetainsCapacityFitOverLowerComfortScore) {
+  Planning_selection selection(5);
+  EXPECT_TRUE(selection.consider(0, 90, feedback(100)));
+  EXPECT_FALSE(selection.consider(1, 96, feedback(90), true));
+  EXPECT_EQ(selection.last().reason, "timing_degraded");
+  EXPECT_TRUE(selection.consider(2, 96, feedback(98), true));
+  EXPECT_FALSE(selection.consider(3, 74, feedback(99)));
+  EXPECT_EQ(selection.last().reason, "capacity_worse");
+  EXPECT_TRUE(selection.consider(4, 80, feedback(98), true));
+  EXPECT_EQ(selection.selected_round(), 4u);
+}
+
 TEST(PlanningSelection, LowerCongestionCannotSpendTimingBeyondTheInitialReference) {
   // The production policy sees legal candidates together with their retained
   // optimizer snapshots. A rejected candidate must not replace either pose or

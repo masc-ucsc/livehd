@@ -12,7 +12,9 @@
 #include <array>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "place.hpp"
@@ -26,15 +28,20 @@ struct Verify_record {
 };
 struct Route_check {
   std::vector<Verify_record> findings;
+  std::optional<physical::Floorplan> routed;
+  physical::Floorplan take_floorplan(const std::string& def) {
+    return routed ? std::move(*routed) : physical::read_def(def);
+  }
 };
 struct Post_route_size_io {
   // Route the nets listed one per line in `only` (their wires already stripped in `fp`; an empty list routes nothing),
   // every other net keeping its metal and every cell its site; write `out_def`; verify the WHOLE written design and
   // return every finding (an unrouted net is a "no-wires" finding).
-  std::function<Route_check(const physical::Floorplan& fp, const std::string& only, const std::string& out_def)> route;
+  std::function<Route_check(physical::Floorplan fp, const std::string& only, const std::string& out_def)> route;
   Route_technology_rc model;
   std::string         dir;            // where the round files go
   unsigned            rounds    = 2;  // route calls at most
+  double              setup_target_ps = 0;  // consider setup paths below this slack on the routed design
   size_t              max_setup = 200;  // setup-path drivers per round, worst slack first
   size_t              max_cells = 100;  // cells per round, by gain per touched net
 };

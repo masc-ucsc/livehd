@@ -65,6 +65,8 @@ w = root / 'w'
 run(flow(w), 'full')
 ref = outputs(w)
 ref_clock = clock_entry(w)
+resynth_report = w / 'synth/place/resynth.json'
+ref_trials = json.loads(resynth_report.read_text())['attempts']
 for step in ('110-pass.place.io_resynth', '140-pass.place', '150-pass.place.virtual_buffers', '160-pass.place.optimize'):
     assert (w / 'steps' / step / 'entry/entry.json').exists(), step
 assert (w / 'steps/010-compile/entry/entry.json').exists()
@@ -73,6 +75,7 @@ assert (w / 'steps/010-compile/entry/entry.json').exists()
 for name, extra in [('r160', ['--only', 'pass.place.optimize']),
                     ('r150', ['--from', 'pass.place.virtual_buffers', '--until', 'pass.place.optimize'])]:
     r = run([lhd, 'synth', '--workdir', str(w)] + extra, name)
+    assert json.loads(resynth_report.read_text())['attempts'] == ref_trials, name
     assert clock_entry(w) == ref_clock, (name, clock_entry(w), ref_clock)
     assert any('stopped after pass.place.optimize' in x for x in r['recipe']), r['recipe']
 

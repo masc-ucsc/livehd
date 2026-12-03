@@ -1239,11 +1239,15 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.pcrs.enable_with_gate", "true", Synth_set_option::Kind::boolean,
      "clock balancing treats the enable latch or opposite-edge enable flop of a discrete clock gate as arriving with the "
      "gate's own clock pin (its gating check), so its arm is not padded up to the flops below the gate"},
+    {"place.pcrs.compact_gate_forks", "false", Synth_set_option::Kind::boolean,
+     "move outlying movable gates or phase cells toward their fork when its clock pins cannot share an electrically legal leaf"},
     {"place.pcrs.score_half_cycle", "false", Synth_set_option::Kind::boolean,
      "clock trials are timed without the endpoints an inverted clock branch reaches (opposite-edge flops, negative latches, "
      "gate enable storage: the fast timer times every sequential pin on the rising edge), instead of leaving the trial unscored "
      "and keeping the balanced tree unverified (Sky130HD NVDLA partition_a, OpenSTA propagated: setup -0.81 to -0.39 ns, "
      "hold -2.40 to -1.62 ns, 22 to 51 DRC markers from the router's slack-ordered nets)"},
+    {"place.pcrs.time_inverted_capture", "false", Synth_set_option::Kind::boolean,
+     "score verified rising-launch to inverted-capture paths with the primary clock waveform in PCRS trials; omit ambiguous phase paths"},
     {"place.pcrs.windows", "false", Synth_set_option::Kind::boolean,
      "when timing rejects the balanced clock tree, pad leaves only as far as the setup and hold of their paths need: one "
      "solve of the least leaf delays over every endpoint's worst launch/capture leaf pair, kept when timing improves"},
@@ -1679,6 +1683,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "0.01",
      Synth_set_option::Kind::file,
      "positive initial density-force multiplier before native gradient normalization"},
+    {"place.quadratic_seed_rounds", "0", Synth_set_option::Kind::integer,
+     "bound-to-bound wirelength relaxation rounds on movable standard cells before global placement (0 disables)"},
     {"place.gp_seed",
      "1000",
      Synth_set_option::Kind::integer,
@@ -1831,6 +1837,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::boolean,
      "with plan.accept_hpwl: the HPWL test applies only once a round fits (residual 0); rounds that still clear a "
      "residual are judged by the residual alone"},
+    {"place.legroute.plan.spread_full_pins", "false", Synth_set_option::Kind::boolean,
+     "try shifting movable cells out of pin-full gcells before another tile round, within two gcells; measure the resulting "
+     "placement with the same routing, HPWL, timing and real-capacity checks"},
     {"place.legroute.plan.local_select",
      "true",
      Synth_set_option::Kind::boolean,
@@ -2477,6 +2486,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "Measured on six P&R runs: no net lost, OpenROAD DRC equal or one better, Sky130 NVDLA a +143 ps OpenSTA WNS, "
      "neutral elsewhere, 3-5 min on the congested Sky130 designs; its rip-kept repair step is still unmeasured"},
     {"route.post_size_rounds", "2", Synth_set_option::Kind::file, "with route.post_size: sizing rounds at most (each routes the batch, then at most three more router calls to repair it)"},
+    {"route.post_size_target_ps", "0", Synth_set_option::Kind::integer, "with route.post_size: target routed setup slack in picoseconds for candidate selection"},
     {"route.post_size_cells", "100", Synth_set_option::Kind::file, "with route.post_size: cells resized per round at most, by gain per touched net"},
     {"route.hold_repair",
      "true",
@@ -2491,6 +2501,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"route.hold_max_chain", "16", Synth_set_option::Kind::integer, "with route.hold_repair: delay cells per chain at most"},
     {"route.hold_min_share", "2", Synth_set_option::Kind::integer, "with route.hold_repair: failing endpoints a shared chain at their start net must serve"},
     {"route.hold_max_cells", "0", Synth_set_option::Kind::integer, "with route.hold_repair: delay cells per round at most (0: no cap)"},
+    {"route.hold_route_attempts", "3", Synth_set_option::Kind::integer,
+     "maximum localized route attempts per hold-repair round, dropping the fixes implicated by each new finding"},
     {"route.hold_keep_wns",
      "true",
      Synth_set_option::Kind::boolean,
@@ -2633,6 +2645,16 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "with route.gcell_bind: in the repair passes a net with gcell hints first searches inside its gcells widened by this "
      "many (guided with route.guide_heur), then in the unbound windows; 0: off"},
+    {"route.port_access_retry", "false", Synth_set_option::Kind::boolean,
+     "retry nearby terminals with distinct via approaches before widening the search"},
+    {"route.retry_failed_branch", "false", Synth_set_option::Kind::boolean,
+     "on a routing retry, visit the Steiner branch of the last trapped sink before its siblings"},
+    {"route.retry_branch_history", "0", Synth_set_option::Kind::integer,
+     "visit branches to this many recently trapped sinks first on a routing retry"},
+    {"route.pocket_rip", "0", Synth_set_option::Kind::integer,
+     "try rerouting up to this many wires that bound a trapped pin's reachable region before moving its cell"},
+    {"route.shared_pin_first", "0", Synth_set_option::Kind::integer,
+     "route data nets with at least this many sinks on shared-track cells ahead of other data nets"},
     {"route.detour_max",
      "3",
      Synth_set_option::Kind::file,
@@ -2792,6 +2814,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "32",
      Synth_set_option::Kind::integer,
      "with place.repair_electrical.fanout_limit: the most sinks per buffer of a split net"},
+    {"place.repair_electrical.split_wire_um",
+     "0",
+     Synth_set_option::Kind::file,
+     "also split a signal net whose estimated Steiner wire length exceeds this many microns and whose sinks exceed one "
+     "fanout_limit.cluster. Uses the same electrical growth allowance and clock exclusions. Zero disables the wire limit."},
     {"place.resize.pick",
      "cover",
      Synth_set_option::Kind::file,

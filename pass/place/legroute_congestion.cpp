@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 #include "legroute_internal.hpp"
 
@@ -87,6 +88,57 @@ Legroute_congestion route_congestion(const Design& d, const Grid& g, const Globa
   }
   return out;
 }
+Legroute_cut_check box_cuts(const std::vector<long>& column_tracks, const std::vector<long>& row_tracks,
+                            const std::vector<std::array<int, 4>>& net_boxes) {
+  Legroute_cut_check out;
+  const int cols = int(column_tracks.size()), rows = int(row_tracks.size());
+  // nets crossing each boundary: a difference array over the box spans
+  std::vector<long> cross_col(size_t(cols) + 1, 0), cross_row(size_t(rows) + 1, 0);
+  double            span_h = 0, span_v = 0;
+  for (const auto& b : net_boxes) {
+    const int xl = std::clamp(b[0], 0, cols - 1), xh = std::clamp(b[2], 0, cols - 1);
+    const int yl = std::clamp(b[1], 0, rows - 1), yh = std::clamp(b[3], 0, rows - 1);
+    if (xh > xl) {
+      span_h += xh - xl;
+      ++cross_col[size_t(xl)];
+      --cross_col[size_t(xh)];
+    }
+    if (yh > yl) {
+      span_v += yh - yl;
+      ++cross_row[size_t(yl)];
+      --cross_row[size_t(yh)];
+    }
+  }
+  const double cap_h = std::accumulate(column_tracks.begin(), column_tracks.end(), 0.);
+  const double cap_v = std::accumulate(row_tracks.begin(), row_tracks.end(), 0.);
+  out.span_ratio_h    = cap_h > 0 ? span_h / cap_h : 0;
+  out.span_ratio_v    = cap_v > 0 ? span_v / cap_v : 0;
+  const auto consider = [&](bool vertical, int index, long nets, long tracks) {
+    if (nets <= 0) {
+      return;
+    }
+    out.minimum_overflow += size_t(std::max(0L, nets - tracks));
+    const double ratio = double(nets) / double(std::max(1L, tracks));
+    if (ratio > out.cut_ratio) {
+      out.cut_ratio    = ratio;
+      out.cut_vertical = vertical;
+      out.cut_index    = index;
+      out.cut_nets     = size_t(nets);
+      out.cut_tracks   = size_t(std::max(0L, tracks));
+    }
+  };
+  long nets = 0;
+  for (int c = 0; c + 1 < cols; ++c) {  // the boundary between column c and c + 1: edge (c, y) -> (c + 1, y)
+    nets        += cross_col[size_t(c)];
+    consider(true, c, nets, column_tracks[c]);
+  }
+  nets = 0;
+  for (int r = 0; r + 1 < rows; ++r) {  // the boundary between row r and r + 1: edge (x, r) -> (x, r + 1)
+    nets        += cross_row[size_t(r)];
+    consider(false, r, nets, row_tracks[r]);
+  }
+  return out;
+}
 }  // namespace lr
 
 Legroute_shortage legroute_shortage(const Legroute_plan_report& plan, const Legroute_cut_check* cut, double short_demand,
@@ -117,64 +169,21 @@ Legroute_cut_check legroute_cut_check(const Legroute_congestion& map, const std:
     return out;  // not an original-grid map: no edge demand to check
   }
   double demand_h = 0, demand_v = 0, cap_h = 0, cap_v = 0;
-  for (size_t k = 0; k < n; ++k) {
-    demand_h += double(map.demand_h[k]);
-    demand_v += double(map.demand_v[k]);
-    cap_h    += double(std::max(0, map.limit_h[k]));
-    cap_v    += double(std::max(0, map.limit_v[k]));
+  std::vector<long> column_tracks(cols), row_tracks(rows);
+  for (int x = 0; x < cols; ++x) {
+    for (int y = 0; y < rows; ++y) {
+      const auto k = size_t(x) * rows + y;
+      demand_h += double(map.demand_h[k]);
+      demand_v += double(map.demand_v[k]);
+      column_tracks[x] += std::max(0, map.limit_h[k]);
+      row_tracks[y] += std::max(0, map.limit_v[k]);
+    }
   }
+  cap_h = std::accumulate(column_tracks.begin(), column_tracks.end(), 0.);
+  cap_v = std::accumulate(row_tracks.begin(), row_tracks.end(), 0.);
+  out = lr::box_cuts(column_tracks, row_tracks, net_boxes);
   out.demand_ratio_h = cap_h > 0 ? demand_h / cap_h : 0;
   out.demand_ratio_v = cap_v > 0 ? demand_v / cap_v : 0;
-  // nets crossing each boundary: a difference array over the box spans
-  std::vector<long> cross_col(size_t(cols) + 1, 0), cross_row(size_t(rows) + 1, 0);
-  double            span_h = 0, span_v = 0;
-  for (const auto& b : net_boxes) {
-    const int xl = std::clamp(b[0], 0, cols - 1), xh = std::clamp(b[2], 0, cols - 1);
-    const int yl = std::clamp(b[1], 0, rows - 1), yh = std::clamp(b[3], 0, rows - 1);
-    if (xh > xl) {
-      span_h += xh - xl;
-      ++cross_col[size_t(xl)];
-      --cross_col[size_t(xh)];
-    }
-    if (yh > yl) {
-      span_v += yh - yl;
-      ++cross_row[size_t(yl)];
-      --cross_row[size_t(yh)];
-    }
-  }
-  out.span_ratio_h    = cap_h > 0 ? span_h / cap_h : 0;
-  out.span_ratio_v    = cap_v > 0 ? span_v / cap_v : 0;
-  const auto consider = [&](bool vertical, int index, long nets, long tracks) {
-    if (nets <= 0) {
-      return;
-    }
-    const double ratio = double(nets) / double(std::max(1L, tracks));
-    if (ratio > out.cut_ratio) {
-      out.cut_ratio    = ratio;
-      out.cut_vertical = vertical;
-      out.cut_index    = index;
-      out.cut_nets     = size_t(nets);
-      out.cut_tracks   = size_t(std::max(0L, tracks));
-    }
-  };
-  long nets = 0;
-  for (int c = 0; c + 1 < cols; ++c) {  // the boundary between column c and c + 1: edge (c, y) -> (c + 1, y)
-    nets        += cross_col[size_t(c)];
-    long tracks  = 0;
-    for (int y = 0; y < rows; ++y) {
-      tracks += std::max(0, map.limit_h[size_t(c) * size_t(rows) + size_t(y)]);
-    }
-    consider(true, c, nets, tracks);
-  }
-  nets = 0;
-  for (int r = 0; r + 1 < rows; ++r) {  // the boundary between row r and r + 1: edge (x, r) -> (x, r + 1)
-    nets        += cross_row[size_t(r)];
-    long tracks  = 0;
-    for (int x = 0; x < cols; ++x) {
-      tracks += std::max(0, map.limit_v[size_t(x) * size_t(rows) + size_t(r)]);
-    }
-    consider(false, r, nets, tracks);
-  }
   size_t hot = 0;
   for (size_t k = 0; k < n; ++k) {
     const double use  = std::max({k < map.horizontal.size() ? map.horizontal[k] : 0.0,

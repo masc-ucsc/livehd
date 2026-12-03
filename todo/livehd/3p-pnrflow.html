@@ -10,6 +10,30 @@
 <nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
 <main>
 <h1><strong class="item-id">3p-pnrflow</strong> One place and route flow, one legalization</h1>
+<section id="dec03-checkpoint">
+<h2>December 3 implementation checkpoint</h2>
+<p>The merged tree passed the full optimized regression with
+<code>bazel test --config=all -c opt //...</code>. All 4,434 tests passed, including 4,384 executed
+in that run and 50 served from the Bazel cache.</p>
+<ul>
+<li><strong>Done on four ASAP7 designs.</strong> SHA3, Ternip and NVDLA A and M each beat OpenROAD's
+extracted operating frequency on both placement seeds, by 7&ndash;26%. All eight placements were legal,
+with positive hold slack, zero opens and zero corrected DRC findings. Seed 1000 ran from RTL through
+routing in 186&ndash;556 s, 2.20&ndash;2.60&times; faster than OpenROAD.
+See the <a href="#dec03-operating">per-design frequencies, elapsed times and CPU times</a>.</li>
+<li><strong>Done on the saved ASAP7 partition C placement.</strong> Global routing connected every signal
+with zero overflow in 10.3 s versus 87.5 s and 121 unresolved nets previously. On the spread placement,
+the full detailed route closed the last three opens, with zero native findings and no off-site or
+overlapping cells. Compared with the row walk alone, it used 3,007 versus 4,734 routing CPU seconds.
+Extracted setup and hold still miss by 14.44 and 2.66 ns.
+See the <a href="#pl-dec03">global</a> and <a href="#pl-dec03-route">detailed route measurements</a>.</li>
+<li><strong>Still open.</strong> Partition O has three open nets. Partition P routes cleanly at a nominal
+611 MHz with &minus;318 ps hold. Sky130HD Minimax passes at 122.8 and 116.5 MHz versus OpenROAD's
+123.3 MHz and takes 77.5 s versus 264.9 s for OpenROAD on seed 1000. Sky130HD Ternip still has 10 and
+2 opens, SHA3 has 143, and LiteEth's best measured hold slack is &minus;685 ps. The end-to-end
+10&ndash;50&times; speed target remains open.</li>
+</ul>
+</section>
 <p><span class="status">Roadmap of 2026-11-30. 2026-12-01: stage 0 built, measured and committed; stage 1 steps 2.1 to 2.3 built, measured and failed (off); 2.4 to 2.6 and the rest of stage 2 not finished; merged with upstream, all tests pass. See the <a href="#review">review summary</a>. Plan review of 2026-12-01: the <a href="#plan">updated plan</a> (A to H) is adopted by the owner; stage 1 steps 2.4 to 2.6 and stage 2 as written are retired.</span> It reworks how the flow routes and converges, so
 that it can deal with the unrouted nets, following the staged plan of <code>pnrpath.md</code> (a development note, kept outside the repository since 2026-12-01): first
 seven concrete fixes on the current flow, measured and committed (stage 0); then a new route architecture without the
@@ -365,6 +389,331 @@ The referee is replaced by the corrected one in the harness.</p>
 </ul></li>
 <li><strong>Left, in this order.</strong> (1) The LEC budget conversion and the tests that still use the retired <code>formal.timeout</code> (the 7 <code>lec-clock_bus_bit</code> tests, <code>cone_abc_test</code>, <code>lec_*_timeout_test</code> and the formal portfolio tests): the forked racers and the first-finisher winner choice are still wall-clock; (2) the front-end steps of the restart API (group 4) and the light-mode disk cost (1.3 GB on NVDLA a); (3) placement routability of NVDLA o and c (the stop now says so in minutes), then global-placement time on p (718 s) and the gate timing refreshes (375 s); (4) liteeth hold (clock latency) and the flow timer&rsquo;s clock capacitance (1.2 to 1.5 times RCX); (5) the owner decisions: the Sky130 real share (0.8 or 0.75), <code>pg_partial_tracks</code>, and whether L4 stays on given Sky130 NVDLA a real DRC +2.9; (6) F3 to F5 and E, D2 on real findings, the dynamic-programming plan (I) only if V0 still fails after the cheap path.</li>
 </ul>
+
+<h3 id="pl-dec03">Partition C global-route replay (2026-12-03)</h3>
+<p>All 121 unresolved nets in the selected <code>big5</code> plan exhausted the 100,000-pop budget.
+Their bounding boxes cover more than 100,000 gcells. The router now tries the bounded pin-tree patterns on such
+broadcasts when the pin count squared fits the pattern budget. A failed pattern falls back to a goal-directed maze.
+Neither search receives a larger budget. Macro-pin escapes use a per-layer index over the actual obstacle rectangles.
+Scanning the whole layer for these short escapes accounted for 78% of samples in the plan executable on this DEF.
+The grid now reads power-net geometry one shape at a time. Each translated via checks its enclosing box once before
+emitting the cached integer-DBU shapes.</p>
+<table><thead><tr><th>ASAP7 partition C placement</th><th>Global nets unresolved, before / after</th><th>Queue pops, millions</th><th>Track overflow</th><th>Plan wall, seconds</th><th>Process user CPU, seconds</th></tr></thead>
+<tbody><tr><td>big5</td><td>121 / 0</td><td>13.04 / 3.07</td><td>0 / 0</td><td>87.5 / 10.3</td><td>92.7 / 16.2</td></tr>
+<tr><td>p3gls</td><td>111 / 0</td><td>12.14 / 3.33</td><td>0 / 0</td><td>90.8 / 10.8</td><td>102.2 / 23.3</td></tr></tbody></table>
+<p>Both replays use the exported DEF, its LEFs, 4-row by 2-flop gcells and real capacity. Process CPU includes DEF/LEF
+input. Peak process memory on big5 fell from 6.1 to 2.1 GiB and on p3gls from 7.8 to 4.0 GiB.
+The p3gls frame passes all global checks. On big5, 12 gcells still exceed real pin capacity, with a peak of 1.75.
+The sparse-net search and obstacle index gave byte-identical final DEFs on ASAP7 SHA3 and Sky130HD Minimax.</p>
+<p>With <code>synth.place.legroute.plan.spread_full_pins=true</code> a measured round can move standard cells
+from pin-full gcells into nearby free sites before the next route. Fresh routes of the proposed DEFs cleared
+all 12 pin-full gcells on <code>big5</code> with 30 cells moved and all 26 on <code>dec03_indexed</code> with
+77 moved. Both global routes connected every signal and had zero track overflow. The optional SHA3
+clock-stage trial still stopped on five pin-full gcells.</p>
+<p>On the spread <code>big5</code> placement, three detailed-router builds used the same real-capacity
+guide and 50-million-expansion work limit. Maintaining the routed-net count incrementally reduced
+detailed-route CPU from 343.0 to 168.3 s. Walking the free intervals in each legalizer row and
+restricting the site search to the allowed guide reduced it further to 39.1 s. Whole-process wall
+times were 428.7, 242.8 and 112.3 s. All three expanded 50,002,612 states, routed 7,670 nets and
+produced byte-identical DEFs, per-net feedback and findings. The cutoff left 1,492 cells to legalize.
+Without a work cutoff the row walk took 4,734 detailed-route CPU seconds versus 5,057 before.
+Both expanded exactly 8,651,286,149 states and produced byte-identical DEFs and per-net feedback.
+Whole-process wall time fell from 5,158 to 4,878 s.</p>
+
+<h3 id="pl-dec03-route">Detailed route and hold repair (2026-12-03)</h3>
+<p>The track search caches the distance to the target layers and keeps the path cost at queue insertion.
+On ASAP7 SHA3 the baseline and revised searches both expanded 144,403,857 states. Detailed-route CPU was
+72.6 s on the original binary, 87.0 s with the global-route changes alone and 64.4 s with the revised search.
+These are single-thread runs on a shared machine. The hold timer previously supplied startpoints from a rejected
+netlist after rollback. Retrying the original fixes whose delayed pins met the setup floor kept 320 of them on
+SHA3. Under the default 5% area budget, extracted hold improved from &minus;112.3 to &minus;48.8 ps,
+with setup at 1,709 MHz and zero opens and two-grid DRC findings.</p>
+<p>One seed, normal <code>lhd synth</code> route-first flow, final routed DEF with propagated clocks and RCX.
+OpenROAD frequencies in the table are from the routed references. The elapsed times cover LiveHD synthesis
+through the routed output. All four designs produced legal DEFs with zero opens and zero two-grid DRC findings.</p>
+<table><thead><tr><th>Design</th><th>LiveHD setup, MHz</th><th>OpenROAD setup, MHz</th><th>LiveHD hold, ps</th><th>LiveHD elapsed, s</th></tr></thead>
+<tbody><tr><td>ASAP7 SHA3</td><td>1,709</td><td>1,182</td><td>&minus;48.8</td><td>238</td></tr>
+<tr><td>ASAP7 Ternip</td><td>1,374</td><td>1,189</td><td>&minus;1.2</td><td>186</td></tr>
+<tr><td>ASAP7 Minimax</td><td>1,052</td><td>1,102</td><td>+8.7</td><td>164</td></tr>
+<tr><td>Sky130HD Minimax</td><td>113.5</td><td>122</td><td>+23.2</td><td>84</td></tr></tbody></table>
+<p>Ternip with a 20 ps hold target and five allowed rounds measured +10.1 ps extracted hold at the same
+1,374 MHz, in 191 s. SHA3 with six rounds and an 8% area cap used 5.38% extra area and reached
+&minus;2.2 ps at 1,708 MHz. Both trials had zero opens and two-grid DRC findings. Benchmark logs and
+extractor output are under <code>/lscratch/renau/domplace_runs/pnr/dec03_global</code>.</p>
+<p>A further detailed-search change rejects dominated via moves before checking their cut clearance and
+reuses decoded search states when inspecting nearby cuts on the current path. Paired runs gave
+byte-identical routed DEFs. ASAP7 SHA3 took 70.2 / 64.0 CPU seconds before / after, with 144,403,857
+expansions in both. Sky130HD Ternip took 174.4 / 154.4 CPU seconds with 210,362,131 expansions and
+26 open nets in both.</p>
+<p>On ASAP7 Minimax the clock planner estimated a setup gain for the balanced tree but rejected a 55.9 ps
+arrival change against a 45 ps limit. With <code>synth.place.pcrs.balance_bounds=hold</code> the timed
+trial retains the setup and hold acceptance checks. The routed result reached 1,159 MHz and +35.3 ps
+hold with zero opens and zero two-grid DRC findings in 150 s. OpenROAD's routed reference is 1,102 MHz.
+The archived OpenROAD run took 322 s from the placed checkpoint through routing with 16 cores. Its elapsed
+time and the one-thread LiveHD RTL-to-route time have different starting points. On placement seed 1001,
+both clock settings gave 1,095 MHz and +30.0 ps, 0.6% below the OpenROAD frequency. On Ternip that seed
+gave 1,348 MHz and +9.9 ps by default and 1,348 MHz and +11.2 ps with the 20 ps hold target and five
+rounds. All four second-seed routes had zero opens and zero two-grid DRC findings.</p>
+<p>On the optional ASAP7 SHA3 clock-stage placement, fixed logic cells consumed sites and their pins
+were charged against the remaining sites. Counting all logic pins against all logic sites, and movable
+pins against free sites, reduced the number of over-capacity gcells from 11 to 5 and the worst ratio
+from 10 to 7. The flow stopped at the global gate in both cases.</p>
+<p>ASAP7 NVDLA P completed the full flow with the global-route index in 1,893 s, with zero opens and zero
+two-grid DRC findings. Its 508 MHz and &minus;1,108 ps hold trail the recorded OpenROAD 689 MHz and 1,791 s.
+The native clock planner recorded an unsupported clock phase and accepted its balanced tree without a timed check.
+On Sky130HD NVDLA A, the opt-in <code>synth.place.pcrs.score_half_cycle=true</code> improved extracted setup
+from 113 to 129 MHz and hold from &minus;2,989 to &minus;897 ps, with zero opens and zero two-grid DRC
+findings in both runs. The clock option leaves opposite-edge endpoints out of its internal trial score.
+The reported setup and hold use the independent propagated-clock timing check.</p>
+<p>ASAP7 SHA3 cleared extracted hold on two placement seeds with a 15 ps hold target, eight allowed
+rounds, an 8% area cap and <code>synth.route.hold_keep_wns=false</code>. This setting lets repair
+spend positive setup slack down to the configured setup margin. Seeds 1000 and 1001 measured
+1,506 and 1,286 MHz, +7.0 and +11.8 ps hold, and 217 and 230 s from RTL to routed DEF.
+Both routes were legal with zero opens and zero two-grid DRC findings. The archived OpenROAD
+reference is 1,182 MHz. With the original setup floor and the 10 ps hold target, the same seeds
+gave 1,708 and 1,526 MHz and &minus;2.2 and +7.3 ps hold.</p>
+<p>Reusing clock-pin classifications within a placement-gate resume reduced the time spent refreshing
+weights and timing on NVDLA P from 134.4 to 108.4 s. Total gate time went from 232.5 to 206.0 s
+with byte-identical final placement DEFs. On Sky130HD LiteEth the timing refresh took 55.7 / 43.1 s
+and the routed DEFs matched byte for byte. LiteEth completed with zero opens and real DRC findings,
+but reached only 53.3 MHz with &minus;1,920 ps hold. Sky130HD SHA3 left 206 opens in the measured
+run, with 3.04 billion detailed-search expansions and 2,566 s of routing CPU.</p>
+
+<p>On the ASAP7 NVDLA O <code>p9o</code> placement, caching the fill cost of an edge until its occupancy
+changed reduced global planning from 56.5 to 48.8 s. Both replays made 329,079,984 queue pops, connected
+every signal net and exceeded capacity by 272,522 tracks. On partition C <code>big5</code> the same change
+measured 10.5 and 10.8 s with identical route statistics.</p>
+<p>Phase-aware clock scoring on ASAP7 NVDLA P reached 626 MHz and &minus;564 ps hold in 1,905 s.
+On partition A it reached 1,136 MHz and &minus;9.7 ps hold in 508 s. Both routed with zero opens
+and two-grid DRC findings. On SHA3 seed 1000, raising the setup floor to 280 ps in the eight-round
+hold trial retained 1,616 MHz and +3.5 ps hold, also with zero opens and two-grid DRC findings.</p>
+<p>The partition P trial with a 15-iteration timing interval passed all reported physical limits on round 3.
+Round 4 lowered the comfort score and overfilled one pin gcell by 12.5%. Selecting round 4 stopped the old flow
+at the real-capacity gate. Round selection now prefers a measured round that fits the reported capacities
+within the existing timing and HPWL bounds. The selected round still undergoes the separate real-capacity route.</p>
+<p>Round 3 passed that route. The full P flow completed in 1,744 s at 614 MHz and &minus;619 ps
+hold with zero opens and zero two-grid DRC findings. The 15-iteration timing interval reduced end-to-end
+time by 161 s relative to the 626 MHz phased-clock run, with 12 MHz less setup frequency.</p>
+
+<p>On ASAP7 NVDLA A, retaining the phase-aware clock score and requesting a 30 ps hold target and
+six repair rounds gave 1,134 and 1,150 MHz on seeds 1000 and 1001. Independent extracted hold
+was +0.6 and +0.9 ps. Both routes were legal with zero opens and zero two-grid DRC findings,
+in 580 and 559 s. The routed OpenROAD reference is about 979 MHz.</p>
+<p>The gate and the standalone partition-O replay now count cut demand from the same physical signal
+endpoints that the global router joins, including its chosen macro access points. On the LiveHD
+<code>p9o</code> frame, 12,667 signal nets crossed a cut with 10,166 admitted tracks.
+On OpenROAD's <code>3_place.odb</code> exported to DEF, the busiest cut was 3,005 over 11,963
+tracks. The same global router and real-capacity model gave zero overflow on that placement.
+Component-origin HPWL on internal nets was 5.32 m on the LiveHD frame and 1.15 m on the OpenROAD frame.
+The newer 128-bin route-grid trial still stopped at the real-capacity gate with 165,864 overflow
+tracks and two unconnected nets.</p>
+<p>As a control for netlist differences, OpenROAD global placement alone was also run on the LiveHD
+partition O netlist and floorplan at 60% target density. The busiest signal cut on the resulting DEF was
+7,399 nets over 10,514 tracks. Running the LiveHD global router still gave 19,606 overflow tracks on
+3,060 edges. This isolates a large placement contribution to congestion even before detailed routing.</p>
+<p>On Sky130HD Minimax the hold-aware clock balance gave 122.8 and 116.5 MHz across seeds 1000
+and 1001, against the 122 MHz OpenROAD reference. Both had zero opens and zero two-grid DRC findings,
+with +94 and +205 ps extracted hold in 78 and 79 s. On Sky130HD LiteEth, adding a single drive-size
+step to the large SRAM clock leaves gave 65.3 MHz and &minus;1,530 ps in 1,208 s, with zero opens
+and zero two-grid DRC findings. The analogous four-step ASAP7 LiteEth trial reduced setup from
+1,072 to 1,009 MHz and worsened hold from &minus;190 to &minus;251 ps.</p>
+<p>An optional bound-to-bound quadratic placement seed uses physical pin offsets and fixed terminals to
+relax movable standard-cell positions before global placement. On the ASAP7 NVDLA P read-DMA block,
+five rounds followed by pin spreading reduced initial placement HPWL from 91,853 to 78,713 &micro;m
+and final HPWL from 118,681 to 101,400 &micro;m. Routed wire was 140.2 / 130.0 mm and full-flow time
+216 / 167 s. Both routed all nets with zero two-grid DRC findings. Extraction with the block&rsquo;s
+1,500 ps SDC gave 665.5 / 720.1 MHz and &minus;59.4 / &minus;35.3 ps hold. The seed without pin
+spreading stopped on 19 pin-full gcells. On the second read-DMA placement seed, time fell from 184 to
+169 s and hold improved from &minus;77.0 to &minus;34.0 ps, but wire grew from 136.5 to 142.6 mm
+and extracted frequency fell from 649.7 to 626.6 MHz. Both routes cleared connectivity and two-grid DRC.
+On the full ASAP7 partition M, five seed rounds alone
+gave 968.9 MHz and +8.5 ps hold. On Sky130HD Ternip the seed reduced opens from 26 to 18 on seed
+1000. These are individual trials and the quadratic initialization stays opt-in.</p>
+<p>A placed-step restart was overwriting restored timing feedback with an empty IO-stage result.
+In 24 partitioned-flow smoke runs the restart spent one extra timing evaluation and lost its fourth
+resynthesis trial. One of the 24 produced a different placed DEF. With the restored prior timing
+retained, all 18 repeat runs matched the uninterrupted trial count and frame. Separately, a rejected
+resynthesis trial can release its graph before the next trial allocates one at the same address and
+mutation epoch. The fast timer now checks the graph lifetime when reusing a binding. All 80 subsequent
+fresh-and-restarted pairs gave the same physical timing on trial four and the same placed DEF.</p>
+<p>On full ASAP7 NVDLA P, the initial-only five-round seed and pin spreading reduced pre-route HPWL
+from 748,547 to 610,701 &micro;m and routed wire from 913.0 to 774.1 mm. With the same 15-iteration
+timing refresh and phase-aware clock score, RTL-to-route time fell from 1,744 to 1,369 s.
+Both runs were legal and had zero opens and zero two-grid DRC findings. Extracted hold improved from
+&minus;619 to &minus;313 ps. Setup fell from 614 to 602 MHz, below the 689 MHz OpenROAD reference.
+The OpenROAD record uses a different starting checkpoint and thread count.</p>
+<p>The global router now retains its lowest-overflow connected assignment through negotiation, restores
+an existing tree when a bounded reroute fails, and checks shortest monotone alternatives for congested
+two-pin nets. It can stop a worsening negotiation early when a physical cut proves that the placement
+cannot fit. On partition O, the <code>p9o</code> frame went from 272,522 overflow tracks in 48.8 s to
+210,033 in 24.1 s. The 128-bin frame went from 172,764 in 41.4 s to 135,803 in 20.0 s. On the same-netlist
+OpenROAD placement the count fell from 19,606 to 15,240 in 11.6 s. All three frames connected every
+global net and still failed the capacity gate. Partition C <code>big5</code> retained zero edge overflow
+in 10.3 s. A fresh 128-bin C run stopped before routing when no common leaf could drive a discrete clock
+gate fork. Replaying its saved placement reproduced the clock failure.</p>
+<p>On Sky130HD LiteEth, post-route cell sizing after the one-step large SRAM clock adjustment raised setup
+from 65.3 to 67.5 MHz. Both extracted holds were &minus;1.53 ns. Wall time grew from 1,208 to 1,416 s,
+with zero opens and zero two-grid DRC findings. On ASAP7 partition M, admitting setup candidates
+within 700 ps of the target produced less than 1 MHz of extracted change. On Sky130HD SHA3, detailed
+router improvements reduced routing CPU from 2,566 to 2,205 s on the measured frame, with the same
+206 opens. Open routes do not qualify for the timing comparison.</p>
+<p>On partition P seed 1001, the same initial-only seed and pin spreading produced 693.4 mm of wire
+in 1,506 s, at 566 MHz and &minus;483 ps hold. A four-child clock trunk with replanting on seed 1000
+reached 519 MHz and &minus;638 ps in 1,475 s. Both routed all nets and had zero two-grid DRC findings.
+On the unseeded placement, raising leaf drive one step with pin spreading reached 624 MHz and
+&minus;505 ps in 1,717 s. On ASAP7 LiteEth the four-child trunk reached 1,086 MHz with &minus;283 ps
+hold, compared with 1,072 MHz and &minus;190 ps in the reference LiveHD run.</p>
+<p>On full ASAP7 partition O the five-round quadratic seed brought pre-route HPWL on the 128-bin flow
+from 5,006,844 to 2,221,993 &micro;m. The placement gate took 611 s versus 1,581 s. The seeded
+placement passed the real gate, and its guide connected all global nets with zero overflow.
+Detailed routing used 3,181 CPU seconds and 3.60 billion expansions. It routed 234,179 nets and left
+eight without wires. Seven failed on AO222 inputs and one on an AO221 input. The final placement
+had zero cell overlaps and zero corrected DRC findings. The RTL-to-route run took 7,088 s. The eight opens disqualify this run from the timing comparison.</p>
+<p>On the saved partition C <code>big5</code> guide, detailed routing finished with 296,943 routed
+nets and three opens. All three attached one driver to two output bars on adjacent M4 tracks.
+The final placement had zero off-site cells and zero overlaps. Those three nets alone consumed
+1.49 billion of the 8.65 billion expansions. A trace showed that the shortest arrival on a crossing
+track left the preceding via too close to the destination via. Widening the window preserved that
+same arrival. With <code>synth.route.port_access_retry=true</code>, the first retry distinguishes
+approaches by their run length in the original window. On the original final DEF all three nets
+routed in a total of 16,557 expansions, with no internal verification findings. All 297,013 other
+DEF net records were byte-identical. The fixed-wire comparison with the feature off left all three open.
+OpenROAD on 540 and 620 DBU grids reported the same 1,301 and 2,139 raw markers on the original and
+repaired DEFs. On each DEF, 30 common markers lay near the grid boundaries. A third grid at 700 DBU
+returned 1,734 raw markers on each DEF and resolved all 30, leaving zero real or ambiguous findings.
+Extracted setup slack was &minus;14.44 ns and hold slack was &minus;2.66 ns on the repaired DEF.
+The worst setup path crosses <code>net_55134</code> from a BUFx24 to 32 sinks. The DEF contains
+4.78 mm of wire on this net. Extraction reports 852 fF at the driver, 12.59 ns to the AOI22 input
+and a further 3.18 ns through the AOI22. The worst hold path starts at an input port.</p>
+<p>Starting the full detailed route again from the same spread placement and real-capacity guide,
+the early exact retry closed every net in 5.89 billion expansions, compared with 8.65 billion
+and three opens with the row walk alone. Detailed routing CPU fell from 4,734 to 3,007 s and
+whole-process elapsed time from 4,878 to 3,164 s. The native final-DEF checker reported zero
+off-site cells, overlaps and routing findings.</p>
+<p>Two fixed-placement experiments changed the data net of write-address bit 6. Rerouting its
+existing 32-load tree with the surrounding wires fixed changed the worst setup slack launched by
+that bit from &minus;14.44 to &minus;1.91 ns. Four BUFx16f repeaters, each feeding eight spatially
+grouped loads, brought the same launch to +0.078 ns. Both trials connected every selected net
+and passed the router&rsquo;s whole-DEF verifier. The adjacent write-address bit 7 then limited
+whole-design setup to &minus;12.66 and &minus;12.74 ns, respectively. Neither trial resolved the
+&minus;2.66 ns input-to-register hold path.</p>
+<p>Rerouting 15 write-address nets on the same frame brought whole-design worst setup slack to
+&minus;8.533 ns. Splitting the same nets among 60 new repeaters gave &minus;8.597 ns. The split
+improved total negative setup slack from &minus;11.451 to &minus;11.071 &micro;s. Both trials connected
+all selected nets and passed the native whole-DEF check. In both, the worst path launched from write-data
+bit 47 and ended at bank 15. Extracted hold remained near &minus;2.663 ns.</p>
+<p>The partition O run that also applied the quadratic seed in later placement stages left three
+opens among 231,471 routed or attempted nets, versus eight among 234,187 with the initial-only seed.
+Two of the three failures were blocked at the source and one at a pin pocket. Detailed search
+expanded 6.87 versus 3.60 billion states and used 9,490 versus 3,181 CPU seconds. RTL-to-route
+elapsed time was 13,483 versus 7,088 s. Both DEFs had zero corrected DRC findings. The active
+flow applies the seed only at initial placement.</p>
+<p>For Sky130HD Ternip, <code>synth.route.retry_failed_branch=true</code> routes the path to a trapped
+pin ahead of its siblings on the next attempt. On the same binary it reduced opens from 26 to 21 and
+from 5 to 2 on placement seeds 1000 and 1001. Routing CPU was 159.5 / 162.7 s and 100.6 / 88.6 s,
+respectively. Both remaining seed-1001 failures were blocked pin pockets, on 129-pin and 65-pin nets.</p>
+<p>With <code>synth.route.pocket_rip</code> enabled, transactional recovery can first reroute the wires
+that bound the reachable region around a trapped pin. On the same binary, budgets of zero, one and
+three boundary wires gave 21, 20 and 13 opens on Ternip seed 1000 and 2, 2 and 5 on seed 1001.
+Routing CPU for the three-wire setting was 147 and 118 s, versus 166 and 94 s for zero.
+All six had zero corrected DRC findings. The wider repair remains opt-in. Prioritizing broadcasts with 24 or 48 shared-track sinks
+changed the two seeds from 21 / 2 opens to 10 / 4 or 12 / 2, respectively. At 48 the routing CPU
+was 126 / 120 s, compared with 178 / 90 s at zero, with zero corrected findings throughout.
+At 48, remembering up to four trapped sinks per net with <code>synth.route.retry_branch_history=4</code>
+changed 12 / 2 opens to 10 / 2 and 136 / 129 routing CPU seconds to 138 / 94.</p>
+<p>On the saved partition C placement, a five-pin discrete gate fork spans 532.5 by 467.6 &micro;m.
+With <code>synth.place.pcrs.compact_gate_forks=true</code>, the clock planner can move an outlying movable
+cell toward the other pins and recheck the common leaf against the same Liberty limits. It moved one cell
+in each of two forks. Clock construction finished in 19.4 s with 9,282 clock buffers and 9,915 clock nets.
+A fresh flow with a single floorplan region exposed a blanket restriction that disabled the repair.
+On the fresh partition C run, four repairs each moved one cell, including the eight-pin fork that
+had stopped clock construction. The flow reached the final-placement and real-capacity checks.
+On this fresh placement the final real-capacity global route had no track overflow or over-capacity
+pin or density gcells. One 35-pin broadcast exhausted its 100,000-pop search budget, and the flow
+stopped before detailed routing. The planner now checks every proposed target against the assigned region and groups same-region fork
+cells when the floorplan has multiple regions. An index over row extents also speeds up the search for free sites. On a saved partition P placement
+the row search produced byte-identical clock DEFs and reduced user CPU from 8.48 to 8.28 s.</p>
+<p>On partition P, <code>synth.place.pcrs.time_inverted_capture=true</code> uses the primary clock waveform
+for an inverted capture when every launch in its data cone has ordinary phase. The saved clock placement
+had 39 such captures. Including them changed nominal setup slack from +139 to &minus;281 ps and identified
+the same read-DMA control to SRAM clock-gate path reported by routed OpenSTA. Four useful-skew rounds
+with a zero hold margin improved the estimated hold from &minus;526 to &minus;491 ps at the same setup.
+These measurements use estimated parasitics on the saved placement.</p>
+<p>The full partition P run with this score, four skew rounds and zero hold margin reached 610.9 MHz
+and &minus;318.1 ps extracted hold in 1,438 s, with zero opens and zero corrected DRC findings.
+The seeded run without those clock settings reached 601.8 MHz and &minus;312.6 ps in 1,369 s.
+On partition M seed 1000, splitting nets above 64 loads into groups of 16 changed extracted setup
+from 995.2 to 1,005.6 MHz and hold from +11.0 to +8.7 ps. Both runs used the inverted-capture score,
+one stronger leaf drive step and a 20 ps repair target. Both were clean and took about 185 s.
+The archived OpenROAD references are 689 MHz on P and 1,032 MHz on M.</p>
+<p><strong>Partition M measured at the operating clock.</strong> The scorecard's conversion
+<code>1e6 / (period_ps - setup_slack_ps)</code> assumes a full-period timing constraint. On the
+LiveHD DEF the nominal worst path ends at a falling-edge latch. A separate period sweep reran
+OpenSTA on each routed DEF with its extracted SPEF, propagated clocks, the original 50% duty
+cycle and the original I/O delays. At each design's fastest passing period (bracketed within 1 ps),
+LiveHD seed 1000 passed at 888.61 ps (1,125.4 MHz, +8.7 ps hold), and a trial moving clock buffers to shorten pin spans passed at 898.50 ps (1,113.0 MHz, +1.7 ps hold). OpenROAD passed at 969.36 ps
+(1,031.6 MHz, +24.4 ps hold). The second LiveHD seed gave 1,132.4 MHz (+13.6 ps) versus 1,130.2 MHz (+8.5 ps) after
+moving the buffers. The nominal-slack conversion ranked the two seed-1000 variants in the opposite
+order. On P the same trial took 1,513 s versus 1,486 s, with setup falling from 610.9 to 609.0 MHz
+and hold from &minus;318 to &minus;361 ps. The clock-buffer move was removed. The two single-thread seed-1000 LiveHD runs took 209 s from RTL through routing. The eight-thread OpenROAD
+archive took 141 s elapsed and 992 s user CPU from its post-CTS checkpoint through routing.</p>
+<p>A second eight-thread OpenROAD route loaded Liberty, the CTS constraints and the platform routing
+settings. On M it passed at 1,034.0 MHz (+26.0 ps hold). On A it passed at 1,140.5 MHz (+11.7 ps),
+versus 1,135.7 MHz (+9.0 ps) on the first OpenROAD route. Both LiveHD A seeds were clean:
+seed 1000 passed at 1,282.9 MHz (+0.6 ps), seed 1001 at 1,352.0 MHz (+0.9 ps).
+The A sweep preserved the original 750/1,265 high-time fraction. Adding the 13 archived RTL-to-CTS
+stage times to the second route gives 1,445 s on A and 428 s on M. The corresponding LiveHD
+times were 580 / 559 s on A and 209 / 194 s on M. OpenROAD used 24,654 / 13,457 CPU seconds
+on these stage sums. The original LiveHD runs recorded wall time. Placement thread counts
+differ in the archived flows and external timing checks are excluded from both totals.</p>
+<p>On Sky130HD SHA3 the five-round placement seed, pin spreading and failed-branch retry together
+reduced opens from 206 to 143 and route CPU from 2,205 to 1,747 s. The new route had two corrected
+DRC findings and remains incomplete. On Sky130HD Ternip a tighter 32-load split into groups of eight
+increased opens from 21 / 2 to 114 / 77 across the two placement seeds.</p>
+<p>On Sky130HD LiteEth, the one-step SRAM clock setting, post-route sizing and a characterized
+<code>dlygate4sd3_1</code> hold cell produced 73.1 MHz and &minus;1,064 ps in 1,204 s, with zero opens
+and zero corrected two-grid findings. All 177 proposed hold fixes were discarded after localized routing
+left one net open on the last retry. The extracted improvement cannot be attributed to inserted delay
+cells. A seven-attempt localized route retained 153 cells in three rounds, cutting estimated failing endpoints from
+310 to 147 and estimated hold TNS from &minus;131.2 to &minus;65.1 ns. At 1,722 s, extracted setup was
+73.9 MHz and hold was &minus;1,066 ps. Both budgets were clean, with the same critical hold violation.
+The planner now keeps individually feasible sinks when a sibling lacks setup headroom for the shortest delay cell.
+The LiteEth replay retained the same 153 cells. Increasing the drive step for the two leaves on the
+previous worst extracted capture path retained 197 delay cells and left 129 estimated failing endpoints.
+The resulting DEF reached 75.5 MHz and &minus;1,047 ps hold in 1,441 s with zero opens and zero corrected
+findings. An earlier sizing run on a different placed DEF reached 40.4 MHz and &minus;1,538 ps.</p>
+<p>Extending the leaf drive schedule from 56 to 119 capture pins improved extracted hold from
+&minus;1,047 to &minus;685 ps, while nominal setup fell from 75.5 to 64.4 MHz. This run retained
+178 delay cells, connected all signals and had zero corrected DRC findings. RTL-to-route elapsed
+time increased from 1,441 to 1,810 s.</p>
+<table><thead><tr><th>Clean routed design and settings</th><th>Extracted setup MHz, seeds 1000 / 1001</th>
+<th>Extracted hold ps</th><th>LiveHD RTL-to-route s</th><th>Archived OpenROAD MHz</th></tr></thead><tbody>
+<tr><td>ASAP7 SHA3, 15 ps hold target, eight rounds, 8% area, spend setup slack</td><td>1,506 / 1,286</td><td>+7.0 / +11.8</td><td>217 / 230</td><td>1,182</td></tr>
+<tr><td>ASAP7 Ternip, 20 ps hold target, five rounds</td><td>1,374 / 1,348</td><td>+10.1 / +11.2</td><td>191 / 177</td><td>1,189</td></tr>
+<tr><td>ASAP7 NVDLA A, phase-aware score, 30 ps hold target, six rounds</td><td>1,134 / 1,150</td><td>+0.6 / +0.9</td><td>580 / 559</td><td>979</td></tr>
+<tr><td>ASAP7 Minimax, hold-bounded clock balance</td><td>1,159 / 1,095</td><td>+35 / +30</td><td>150 / 144</td><td>1,102</td></tr>
+<tr><td>Sky130HD Minimax, hold-bounded clock balance</td><td>122.8 / 116.5</td><td>+94 / +205</td><td>78 / 79</td><td>122</td></tr>
+</tbody></table>
+<p>Every LiveHD entry in this table is a legal placement with zero opens and zero corrected two-grid DRC
+findings. This table uses the nominal-period slack conversion. The two seeds share settings within a row. The OpenROAD numbers come from the archived
+routed reference for each design.</p>
+
+<h4 id="dec03-operating">Operating frequency and RTL-to-route cost</h4>
+<table><thead><tr><th>Platform and design</th><th>LiveHD MHz, seeds 1000 / 1001</th><th>OpenROAD MHz</th>
+<th>LiveHD wall / CPU seconds, seed 1000</th><th>OpenROAD wall / CPU seconds</th></tr></thead><tbody>
+<tr><td>ASAP7 SHA3</td><td>1,505.3 / 1,285.4</td><td>1,196.5</td><td>222.7 / 223.7</td><td>572.1 / 5,998</td></tr>
+<tr><td>ASAP7 Ternip</td><td>1,373.2 / 1,347.3</td><td>1,189.6</td><td>189.8 / 191.9</td><td>417.3 / 12,567</td></tr>
+<tr><td>ASAP7 NVDLA A</td><td>1,282.9 / 1,352.0</td><td>1,140.5</td><td>556.4 / 560.2</td><td>1,444.5 / 24,654</td></tr>
+<tr><td>ASAP7 NVDLA M</td><td>1,125.4 / 1,132.4</td><td>1,034.0</td><td>186.0 / 187.6</td><td>427.5 / 13,457</td></tr>
+<tr><td>Sky130HD Minimax</td><td>122.8 / 116.5</td><td>123.3</td><td>77.5 / 78.0</td><td>264.9 / 3,248</td></tr>
+</tbody></table>
+<p>Frequency is the fastest passing point of an extracted OpenSTA period sweep bracketed within 1 ps.
+The checks use propagated clocks, preserve the specified duty cycle and hold external I/O delays fixed.
+All LiveHD entries have zero opens, zero corrected two-grid findings and positive extracted hold.
+Seed-1000 time comes from a separate repeat that meters the RTL-to-route process and its children.
+OpenROAD time sums 13 archived HighTide stages through CTS and a fresh eight-thread route from that CTS
+checkpoint with Liberty, CTS constraints and the platform routing settings. Placement thread counts differ.
+CPU is user plus system time. Both flow totals exclude the independent checker and timing sweep.</p>
 
 <h3 id="pl-b">B. Less wire: the boxes first, then the route</h3>
 <p>The order comes from A2 and A3. B0 is first since the NVDLA references; B1 to B4 are candidates the code shows today and act on

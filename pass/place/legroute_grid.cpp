@@ -34,13 +34,20 @@ bool reset_pin(const ph::Macro& m, const std::string& pin, const ph::Pin& p) {
 // track centred on the pin, or one of the two tracks on each side of it: the detailed router jogs a pin's escape around a
 // short obstacle (a power via landing, 1.6 um on Sky130 met2 under every met4 stripe, sat on every fifth pin of an SRAM
 // edge and left those pins inside the macro, a gcell without capacity: Sky130HD liteeth, 11 nets disconnected).
-bool escape_clear(const std::vector<ph::Rect>& obstacles, const ph::Rect& escape, const Layer& L) {
+bool escape_clear(const Grid& g, size_t layer, const ph::Rect& escape) {
+  const auto& L = g.layers[layer];
+  const auto& obstacles = g.obstacles[layer];
+  const auto& prefix = g.obstacle_prefix_hi[layer];
   for (const int k : {0, 1, -1, 2, -2}) {
-    const double dx = L.horizontal ? 0.0 : double(k * L.pitch), dy = L.horizontal ? double(k * L.pitch) : 0.0;
-    const bool   clear = std::ranges::none_of(obstacles, [&](const ph::Rect& o) {
-      return escape.xl + dx < o.xh && o.xl < escape.xh + dx && escape.yl + dy < o.yh && o.yl < escape.yh + dy;
-    });
-    if (clear) {
+    const auto wire = escape.translated(L.horizontal ? 0 : k * L.pitch, L.horizontal ? k * L.pitch : 0);
+    auto first = obstacles.begin(), last = obstacles.end();
+    if (!prefix.empty()) {
+      const auto low = L.horizontal ? &ph::Rect::yl : &ph::Rect::xl;
+      const auto high = L.horizontal ? wire.yh : wire.xh;
+      first += std::upper_bound(prefix.begin(), prefix.end(), wire.*low) - prefix.begin();
+      last = std::ranges::lower_bound(first, last, high, {}, low);
+    }
+    if (std::none_of(first, last, [&](const ph::Rect& o) { return wire.overlaps(o); })) {
       return true;
     }
   }
@@ -277,32 +284,19 @@ Pin_access physical_pin_access(const Design& d, const Grid& g, const Pin& pin) {
       if (col < 0 || col >= g.cols || row < 0 || row >= g.rows) {
         continue;
       }
-      {
-        int tile_cap = 0;
-        for (size_t k = 0; k < g.layers.size(); ++k) {
-          tile_cap += g.cap[k][size_t(g.tile(col, row))];
-        }
-        const double d0 = std::abs((L.horizontal ? g.cy(row) : g.cx(col)) - track);
-        // the fallback stands in for a missing track share, never for an obstruction on the pin's own layer
-        const double   reach  = L.horizontal ? g.cx(col) : g.cy(row);
-        const ph::Rect escape = L.horizontal ? ph::Rect{std::min(edge, reach), track - half, std::max(edge, reach), track + half}
-                                             : ph::Rect{track - half, std::min(edge, reach), track + half, std::max(edge, reach)};
-        const bool     clear  = escape_clear(g.obstacles[layer], escape, L);
-        if (tile_cap > 0 && clear && d0 < outside_best) {
-          outside_best = d0;
-          outside      = L.horizontal ? access(g.cx(col), track) : access(track, g.cy(row));
-        }
-      }
-      if (g.cap[layer][size_t(g.tile(col, row))] <= 0) {
+      const double along = L.horizontal ? g.cx(col) : g.cy(row);
+      const ph::Rect span = L.horizontal ? ph::Rect{std::min(edge, along), track - half, std::max(edge, along), track + half}
+                                         : ph::Rect{track - half, std::min(edge, along), track + half, std::max(edge, along)};
+      if (!escape_clear(g, layer, span)) {
         continue;
       }
-      const double   along = L.horizontal ? g.cx(col) : g.cy(row);
-      const ph::Rect span  = L.horizontal ? ph::Rect{std::min(edge, along), track - half, std::max(edge, along), track + half}
-                                          : ph::Rect{track - half, std::min(edge, along), track + half, std::max(edge, along)};
-      if (span.xl < g.die.xl || span.yl < g.die.yl || span.xh > g.die.xh || span.yh > g.die.yh) {
-        continue;
+      const int tile = g.tile(col, row);
+      const double d0 = std::abs((L.horizontal ? g.cy(row) : g.cx(col)) - track);
+      if (d0 < outside_best && std::ranges::any_of(g.cap, [&](const auto& cap) { return cap[size_t(tile)] > 0; })) {
+        outside_best = d0;
+        outside = L.horizontal ? access(g.cx(col), track) : access(track, g.cy(row));
       }
-      if (!escape_clear(g.obstacles[layer], span, L)) {
+      if (g.cap[layer][size_t(tile)] <= 0 || !g.die.contains(span)) {
         continue;
       }
       const double distance = std::abs(along - (pin_lo + pin_hi) / 2);
@@ -331,11 +325,12 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       throw std::invalid_argument("legroute requires one row site");
     }
   }
+  std::vector<ph::Rect> fixed_logic;
   for (size_t i = 0; i < fp.components.size(); ++i) {
     const auto& c = fp.components[i];
     switch (frame_role(tech, c)) {
       case Frame_role::obstacle: reserve_gaps(rows, obstacle_rect(tech, c, d.opt.macro_halo_x_dbu, d.opt.macro_halo_y_dbu)); break;
-      case Frame_role::fixed_logic: reserve_gaps(rows, padded_rect(tech, c, 0)); break;
+      case Frame_role::fixed_logic: fixed_logic.push_back(padded_rect(tech, c, 0)); break;
       default                     : break;
     }
   }
@@ -376,7 +371,7 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   }
   std::vector<ph::Rect> routing_gaps;
   ph::rectangular_placement_frame(row_frame, tech, &routing_gaps);
-  // rows already contain only the original site segments and have reserved fixed occupancy.
+  // Rows contain only the original site segments with the physical obstacles removed.
   // Keep the true notches blocked on every layer; per-master LEF geometry governs a fixed macro.
   if (!routing_gaps.empty()) {
     row_frame.blockages.push_back({false, {}, std::move(routing_gaps)});
@@ -397,18 +392,27 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   g.rows            = (prow + int(g.rows_per_tile) - 1) / int(g.rows_per_tile);
   // Free sites per tile after fixed bodies and hard blockages. A movable cell's own sites are not subtracted:
   // its area is the load this capacity is compared with.
-  g.placeable_sites.assign(g.size(), 0);
-  for (const auto& r : rows) {
-    const auto k      = (r.y - g.y0) / g.row_h;
-    const auto offset = (r.x - g.x0) / g.site;
-    for (auto [lo, hi] : r.free) {
-      const int64_t a = lo + offset, b = hi + offset;  // absolute site index from x0
-      for (int64_t c = a / g.sites; c * g.sites < b; ++c) {
-        const auto tile          = size_t(g.tile(int(c), int(k) / int(g.rows_per_tile)));
-        g.placeable_sites[tile] += std::min(b, (c + 1) * g.sites) - std::max(a, c * g.sites);
+  const auto count_sites = [&] {
+    std::vector<int64_t> sites(g.size(), 0);
+    for (const auto& r : rows) {
+      const auto k      = (r.y - g.y0) / g.row_h;
+      const auto offset = (r.x - g.x0) / g.site;
+      for (auto [lo, hi] : r.free) {
+        const int64_t a = lo + offset, b = hi + offset;  // absolute site index from x0
+        for (int64_t c = a / g.sites; c * g.sites < b; ++c) {
+          sites[size_t(g.tile(int(c), int(k) / int(g.rows_per_tile)))] += std::min(b, (c + 1) * g.sites) - std::max(a, c * g.sites);
+        }
       }
     }
+    return sites;
+  };
+  if (!fixed_logic.empty()) {
+    g.logic_sites = count_sites();
+    for (const auto& rect : fixed_logic) {
+      reserve_gaps(rows, rect);
+    }
   }
+  g.placeable_sites = count_sites();
   // routing layers: the profile's signal layers above the escape layer, else the LEF stack above the second
   // routing layer, at most six. A two-layer stack has no layer to spare for pin escape: both layers route (one
   // horizontal, one vertical; the pins land on them directly), so the grid models what a router has there.
@@ -565,11 +569,11 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
     if (net.wires.empty()) {
       continue;
     }
-    for (const auto& s : ph::route_geometry(tech, fp, net, true)) {
-      if (const auto l = layer_index.find(s.layer); l != layer_index.end()) {
-        take(l->second, s.rect);
+    ph::visit_route_geometry(tech, fp, net, [&](const ph::Shape& shape) {
+      if (const auto l = layer_index.find(shape.layer); l != layer_index.end()) {
+        take(l->second, shape.rect);
       }
-    }
+    }, true);
   }
   for (const auto& s : power.obstacles) {
     if (const auto l = layer_index.find(s.layer); l != layer_index.end()) {
@@ -589,6 +593,7 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       cap       = int16_t(std::max(0, int(cap) - int(std::lround(lost))));
     }
   }
+  std::vector<bool> macro_layer(g.layers.size());
   // macros block the layers of their obstructions and pins over their footprint
   for (size_t i = 0; i < fp.components.size(); ++i) {
     const auto& c = fp.components[i];
@@ -614,6 +619,7 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       if (l == layer_index.end()) {
         continue;
       }
+      macro_layer[l->second] = true;
       g.obstacles[l->second].push_back(body);
       // A tile the body covers only in part keeps the share of its tracks the body leaves free: zeroing it cut the
       // legal cells beside a macro edge off the grid (Sky130HD liteeth f159: 126 nets "disconnected", 123 of them
@@ -627,6 +633,22 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
           cap              = int16_t(fx * fy >= 0.999 ? 0 : std::floor(double(cap) * (1.0 - fx * fy)));
         }
       }
+    }
+  }
+  g.obstacle_prefix_hi.resize(g.layers.size());
+  for (size_t layer = 0; layer < g.layers.size(); ++layer) {
+    if (!macro_layer[layer]) {
+      continue;
+    }
+    auto& obstacles = g.obstacles[layer];
+    const bool horizontal = g.layers[layer].horizontal;
+    std::ranges::sort(obstacles, {}, horizontal ? &ph::Rect::yl : &ph::Rect::xl);
+    auto& prefix = g.obstacle_prefix_hi[layer];
+    prefix.reserve(obstacles.size());
+    double high = -INFINITY;
+    for (const auto& r : obstacles) {
+      high = std::max(high, horizontal ? r.yh : r.xh);
+      prefix.push_back(high);
     }
   }
   return g;

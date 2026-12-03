@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -82,7 +83,7 @@ struct Id_map {
   }
   // Neighbouring stops of a track share a run of slots: a search walks along tracks, so its probes stay in cache.
   size_t slot(int64_t id) const {
-    return ((size_t((uint64_t(id >> 5) * 0x9E3779B97F4A7C15ull) >> (64 - bits)) & ~size_t(31)) | size_t(id & 31));
+    return ((size_t((uint64_t(id >> 3) * 0x9E3779B97F4A7C15ull) >> (64 - bits)) & ~size_t(7)) | size_t(id & 7));
   }
   const V* find(int64_t id) const {
     if (live == 0) {
@@ -201,6 +202,7 @@ struct Net {
   std::string          name;
   std::vector<Pin>     pins;
   bool                 skip = false, routed = false, failed = false, clock = false;
+  bool                 selected = false;  // belongs to the current routing run, including its retries
   bool                 held     = false;  // the clock stage: a pending net that is not routed (its pins are kept)
   bool                 spaced   = false;  // a nondefault rule asks for an empty track on each side
   int64_t              expanded = 0;      // search expansions spent on the net, over every attempt
@@ -213,6 +215,7 @@ struct Net {
   int                  trapped_port = -1;  // a port the last attempt found walled in, if any
   std::vector<Cut>     bars;               // pin jogs in use: first-layer metal across the tracks
   std::string          fail_why;
+  std::vector<int>     fail_pocket_owners;  // routed nets bounding the failed pin's pocket
   int                  rips  = 0;
   double               slack = 1e30;
   bool                 gr_on = false;
@@ -585,6 +588,7 @@ struct Router {
     const int   plo = ly.horiz ? p.yl : p.xl, phi = ly.horiz ? p.yh : p.xh;   // across the tracks
     const int   alo = ly.horiz ? p.xl : p.yl, ahi = ly.horiz ? p.xh : p.yh;   // along them
     const int   s   = wide_spacing(ly, std::min(phi - plo, ahi - alo));
+    const int   reach = std::max(s, ly.spacing);  // either the wide-pad rule or a same-net notch
     auto        b   = std::lower_bound(ly.tc.begin(), ly.tc.end(), plo - s - ly.w / 2);
     for (; b != ly.tc.end() && *b <= phi + s + ly.w / 2; ++b) {
       const int c = *b;
@@ -592,7 +596,12 @@ struct Router {
         continue;  // the via's own track: the interval rules handle it
       }
       const int gap_across = std::max(plo - (c + ly.w / 2), (c - ly.w / 2) - phi);
-      for (const auto& sg : ly.tr[b - ly.tc.begin()].s) {
+      const auto& segs = ly.tr[b - ly.tc.begin()].s;
+      // Track intervals are disjoint and sorted. Both ends of a long wire must participate in this query.
+      auto it = std::lower_bound(segs.begin(), segs.end(), int64_t(alo) - reach,
+                                 [](const Seg& seg, int64_t lo) { return seg.hi < lo; });
+      for (; it != segs.end() && it->lo <= int64_t(ahi) + reach; ++it) {
+        const auto& sg = *it;
         if (own_keep(sg.net, net) || skipped(sg.net)) {
           continue;
         }
@@ -1330,6 +1339,7 @@ struct Router {
       }
       CL.push_back(std::move(cl));
     }
+    clash_reach = std::max(u(160), 2 * far_run);
     for (size_t l = 0; l < L.size(); ++l) {
       auto&      ly  = L[l];
       const auto eff = [&](const ph::Rect& pad) {
@@ -1744,22 +1754,20 @@ struct Router {
               }
               const int plo = int(ly.horiz ? r.yl : r.xl), phi = int(ly.horiz ? r.yh : r.xh);
               const int alo = int(ly.horiz ? r.xl : r.yl), ahi = int(ly.horiz ? r.xh : r.yh);
-              for (size_t t2 = 0; t2 < ly.tc.size(); ++t2) {
-                if (ly.tc[t2] - ly.w / 2 < plo || ly.tc[t2] + ly.w / 2 > phi) {
-                  continue;
-                }
-                block(int(l), int(t2), alo, ahi, int(ni));
-                term_segs.push_back({int(ni), int(l), int(t2), alo, ahi});
-                own_tmp.push_back({int(ni), int(l), int(t2), alo, ahi, int(net.pins.size())});
-                for (size_t s2 = 0; s2 < ly.stops.size(); ++s2) {
-                  if (ly.stops[s2] >= alo && ly.stops[s2] <= ahi) {
-                    Cand cd;
-                    cd.L = int(l);
-                    cd.t = int(t2);
-                    cd.s = int(s2);
-                    xy(cd.L, cd.t, cd.s, cd.x, cd.y);
-                    p.cands.push_back(cd);
-                  }
+              const auto first_track = std::lower_bound(ly.tc.begin(), ly.tc.end(), int64_t(plo) + ly.w / 2);
+              const auto first_stop  = std::lower_bound(ly.stops.begin(), ly.stops.end(), alo);
+              for (auto track = first_track; track != ly.tc.end() && *track <= int64_t(phi) - ly.w / 2; ++track) {
+                const int ti = int(track - ly.tc.begin());
+                block(int(l), ti, alo, ahi, int(ni));
+                term_segs.push_back({int(ni), int(l), ti, alo, ahi});
+                own_tmp.push_back({int(ni), int(l), ti, alo, ahi, int(net.pins.size())});
+                for (auto stop = first_stop; stop != ly.stops.end() && *stop <= ahi; ++stop) {
+                  Cand cd;
+                  cd.L = int(l);
+                  cd.t = ti;
+                  cd.s = int(stop - ly.stops.begin());
+                  xy(cd.L, cd.t, cd.s, cd.x, cd.y);
+                  p.cands.push_back(cd);
                 }
               }
             }
@@ -2036,7 +2044,7 @@ struct Router {
           }
         }
       }
-      net.routed    = true;
+      set_routed(net, true);
       net.routed_by = rb_adopted;
       cell_grid_net(ni, -1);
       ++stat["adopt_nets"];
@@ -2448,10 +2456,17 @@ struct Router {
     const double free_len = std::max(1.0, (tracks - tile_metal(tx, ty, true, false, 0)) * tile);
     return tile_pins[size_t(ty) * tnx + tx] / (free_len / (2.0 * L[1].pitch));
   }
-  // Cost in nm of putting one more cell at (x, y): crowded tiles push the choice elsewhere.
-  double tile_pen(int x, int y) const {
-    const int tx = std::clamp(x / tile, 0, tnx - 1), ty = std::clamp(y / tile, 0, tny - 1);
-    return tile * (2.0 * std::max(0.0, tile_util(tx, ty) - 0.8) + std::max(0.0, tile_access(tx, ty) - 0.5));
+  // Consecutive candidate sites usually share a tile. Its metal and demand are fixed until
+  // the cell chooses a site. Keep the last tile cost only for the duration of this choice.
+  auto site_tile_penalties() const {
+    return [this, last = -1, penalty = 0.0](int index) mutable {
+      if (index != last) {
+        const int tx = index % tnx, ty = index / tnx;
+        penalty = tile * (2.0 * std::max(0.0, tile_util(tx, ty) - 0.8) + std::max(0.0, tile_access(tx, ty) - 0.5));
+        last = index;
+      }
+      return penalty;
+    };
   }
   // Estimated demand of an unrouted net: half of each L between the pins a spanning tree joins.
   void gr_net(int ni, float sign) {
@@ -2626,6 +2641,7 @@ struct Router {
   // `keep_off` excludes the neighbourhood the cell is leaving.
   Site_pick find_site(int c, int ax, int ay, bool need_access, int max_dist, int off_y = INT32_MIN, int off_lo = 0,
                       int off_hi = 0) {
+    auto        tile_penalty = site_tile_penalties();
     Site_pick   best;
     auto&       comp   = fp.components[c];
     const auto& master = tech.macros.at(comp.macro.str());
@@ -2668,7 +2684,7 @@ struct Router {
           if (ry == off_y && x >= off_lo && x < off_hi) {
             continue;
           }
-          const double cost = std::abs(x - ax) + dy + tile_pen(x, ry);
+          const double cost = std::abs(x - ax) + dy + tile_penalty(tile_of(x, ry));
           if (cost >= best.cost || std::abs(x - ax) + dy > max_dist) {
             continue;
           }
@@ -3652,6 +3668,31 @@ struct Router {
       }
     }
   }
+  // Visit legal origins on the given site's lattice in increasing x. A candidate may abut
+  // either neighbour. Skip occupied intervals in one walk of the sorted row.
+  template <typename Visit>
+  void visit_free_sites(int y, int64_t lo, int64_t hi, int width, int origin, Visit visit) {
+    const auto& occupied = row_cells[y];
+    const auto  cell_x   = [&](int cell) { return fp.components[cell].place.x; };
+    auto        right    = std::ranges::lower_bound(occupied, lo, {}, cell_x);
+    int64_t     left     = lo;
+    if (right != occupied.begin()) {
+      const int prev = *std::prev(right);
+      left = std::max(left, cell_x(prev) + cinfo[prev].w);
+    }
+    while (left <= hi) {
+      const int64_t last = right == occupied.end() ? hi : std::min(hi, cell_x(*right) - width);
+      const int64_t first = left + ((origin - left) % site + site) % site;
+      for (int64_t x = first; x <= last; x += site) {
+        visit(int(x));
+      }
+      if (right == occupied.end() || cell_x(*right) > hi + width) {
+        break;
+      }
+      left = std::max(left, cell_x(*right) + cinfo[*right].w);
+      ++right;
+    }
+  }
   bool settle_joint(int c, int ni) {
     if (room_cap.empty()) {
       room_init();
@@ -3710,9 +3751,10 @@ struct Router {
     }
     const double align = opt.joint_align * site;
     const int    home  = tile_of(gx, gy);
+    auto         tile_penalty = site_tile_penalties();
     const auto   cost  = [&](int x, int y) {
-      double     s     = double(std::abs(x - gx) + std::abs(y - gy)) + tile_pen(x, y);
-      const auto t     = size_t(tile_of(x, y));
+      const int t = tile_of(x, y);
+      double s = double(std::abs(x - gx) + std::abs(y - gy)) + tile_penalty(t);
       // after taking the site: the cells placed here, those still waiting here (this one leaves its home tile's list)
       const int64_t short_of = room_used[t] + w + room_wait[t] - (int(t) == home ? w : 0) - room_cap[t];
       if (short_of > 0) {
@@ -3729,14 +3771,6 @@ struct Router {
         }
       }
       return straight ? s - align : s;
-    };
-    const auto free_at = [&](int x, int y) {  // no overlap with the placed cells of the row
-      const auto& v  = row_cells[y];
-      auto        it = std::lower_bound(v.begin(), v.end(), x, [&](int a, int xx) { return fp.components[a].place.x < xx; });
-      if (it != v.end() && int(fp.components[*it].place.x) < x + w) {
-        return false;
-      }
-      return it == v.begin() || int(fp.components[*(it - 1)].place.x) + cinfo[*(it - 1)].w <= x;
     };
     const auto access_penalty = [&] {  // pins left with fewer than two usable landings at the trial site
       if (opt.joint_access <= 0) {
@@ -3765,31 +3799,45 @@ struct Router {
       return std::find(cinfo[c].joint_tried.begin(), cinfo[c].joint_tried.end(), std::pair{x, y}) != cinfo[c].joint_tried.end();
     };
     const int bound_gcell = hint_binding() && size_t(c) < cell_hint.size() ? cell_hint[size_t(c)] : -1;
+    // The hint binds the cell centre. At the outer columns gcell_of clamps, so the row
+    // span, rather than the grid edge, bounds sites on that side.
+    int64_t hint_lo = INT32_MIN, hint_hi = INT32_MAX;
+    if (bound_gcell >= 0) {
+      const int64_t col = bound_gcell % hints->cols, margin = opt.gcell_cell_margin;
+      if (margin < 0) {
+        return false;
+      }
+      if (col > margin) {
+        hint_lo = hints->x0 + (col - margin) * hints->tile_w - w / 2;
+      }
+      if (col + margin + 1 < hints->cols) {
+        hint_hi = hints->x0 + (col + margin + 1) * hints->tile_w - w / 2 - 1;
+      }
+    }
+    const auto r0 = std::lower_bound(row_ys.begin(), row_ys.end(), gy - row_h / 2) - row_ys.begin();
     for (int widen = 1; widen <= 256; widen *= 4) {  // the radius grows until the cell has a legal site
-      const int reach = opt.joint_reach * widen, rows = std::max(1, opt.joint_rows) * widen;
-      const auto r0   = std::lower_bound(row_ys.begin(), row_ys.end(), gy - row_h / 2) - row_ys.begin();
+      const int64_t reach = int64_t(opt.joint_reach) * widen, rows = int64_t(std::max(1, opt.joint_rows)) * widen;
       std::vector<std::tuple<double, int, int>> cands;  // cheap cost (a lower bound of the full one), x, y
       for (auto ri = std::max<int64_t>(0, r0 - rows); ri <= std::min<int64_t>(int64_t(row_ys.size()) - 1, r0 + rows); ++ri) {
-        const int  y  = row_ys[size_t(ri)];
-        const auto sp = row_span.at(y);
+        const int y = row_ys[size_t(ri)];
+        if (bound_gcell >= 0 && std::abs(hint_tile(gx, y + row_h / 2) / hints->cols - bound_gcell / hints->cols) > opt.gcell_cell_margin) {
+          continue;
+        }
         if (!ph::orientation_allowed(master, site_orientation(c, y))) {
           continue;
         }
+        const auto sp = row_span.at(y);
         const int xw = sp.first + std::clamp((gx - sp.first + site / 2) / site * site, 0, std::max(0, sp.second - w - sp.first));
-        for (int k = -reach; k <= reach; ++k) {
-          const int x = xw + k * site;
-          if (x < sp.first || x + w > sp.second || tried(x, y) || !free_at(x, y)) {
-            continue;
-          }
-          if (bound_gcell >= 0) {  // the site's centre stays in the cell's gcell (widened by gcell_cell_margin)
-            const int gc = hint_tile(x + w / 2, y + row_h / 2);
-            if (std::abs(gc % hints->cols - bound_gcell % hints->cols) > opt.gcell_cell_margin
-                || std::abs(gc / hints->cols - bound_gcell / hints->cols) > opt.gcell_cell_margin) {
-              continue;
-            }
-          }
-          cands.emplace_back(cost(x, y), x, y);
+        const int64_t lo = std::max({int64_t(sp.first), xw - reach * site, hint_lo});
+        const int64_t hi = std::min({int64_t(sp.second) - w, xw + reach * site, hint_hi});
+        if (lo > hi) {
+          continue;
         }
+        visit_free_sites(y, lo, hi, w, xw, [&](int x) {
+          if (!tried(x, y)) {
+            cands.emplace_back(cost(x, y), x, y);
+          }
+        });
       }
       std::sort(cands.begin(), cands.end());
       double best = std::numeric_limits<double>::infinity();
@@ -4911,7 +4959,7 @@ struct Router {
   }
   int                      far_run = 0;  // run length past which no cut of the run's first via can clash
   // How far back along its own path a via looks for another cut of the same layer.
-  int                      clash_reach() const { return std::max(u(160), 2 * far_run); }
+  int                      clash_reach = 0;
   std::vector<const Cand*> goal_cands;
   double                   run_began  = -1;  // CPU time the routing loop started at (stats and trace lines only)
   int64_t                  run_e0     = -1;  // expansions when the routing loop started, for opt.work_limit
@@ -4981,7 +5029,7 @@ struct Router {
       unsid(at & id_mask, la, ta, sa);
       unsid(pa & id_mask, lb, tb, sb);
       xy(la, ta, sa, xa, ya);
-      if (std::abs(xa - c->x) + std::abs(ya - c->y) > clash_reach()) {
+      if (std::abs(xa - c->x) + std::abs(ya - c->y) > clash_reach) {
         break;
       }
       if (la != lb && std::max(la, lb) == c->cut && (xa != c->x || ya != c->y)) {
@@ -5001,7 +5049,14 @@ struct Router {
     node.clear();
     search_src = &src;
     search_net = ni;
-    using Item = std::pair<float, int64_t>;
+    struct Item {
+      float    priority;
+      float    queued_g;
+      int64_t  key;
+      bool operator>(const Item& other) const {
+        return priority > other.priority || (priority == other.priority && key > other.key);
+      }
+    };
     std::priority_queue<Item, std::vector<Item>, std::greater<>> pq;
     int src_xl = INT32_MAX, src_yl = INT32_MAX, src_xh = INT32_MIN, src_yh = INT32_MIN;
     for (const auto& c : src) {
@@ -5013,18 +5068,19 @@ struct Router {
     const bool use_cell_cost = opt.cell_cost > 0 && !cell_unrouted.empty();
     // A long net pays no guard: its detours around pins cost more than the pins it would fence in.
     const bool guard_on = opt.pin_guard > 0 && (opt.pin_guard_span <= 0 || double(nets[ni].bbox_hp) <= opt.pin_guard_span * fp.dbu);
-    const auto heur          = [&](int l, int x, int y) {
-      const int dx = std::max({0, goal.xl - x, x - goal.xh}), dy = std::max({0, goal.yl - y, y - goal.yh});
-      int       min_vias = 0;
-      if (mark_layers != 0) {
-        int dl = 8;
-        for (int m = 0; m < int(L.size()); ++m) {
-          if ((mark_layers >> m) & 1u) {
-            dl = std::min(dl, std::abs(l - m));
-          }
+    std::vector<int> layer_distance(L.size(), mark_layers ? 8 : 0);
+    for (int l = 0; l < int(L.size()); ++l) {
+      for (int m = 0; m < 8; ++m) {
+        if ((mark_layers >> m) & 1u) {
+          layer_distance[l] = std::min(layer_distance[l], std::abs(l - m));
         }
-        min_vias = dl;
-        if (dl == 0 && mark_box.xl <= mark_box.xh) {
+      }
+    }
+    const auto heur = [&](int l, int x, int y) {
+      const int dx = std::max({0, goal.xl - x, x - goal.xh}), dy = std::max({0, goal.yl - y, y - goal.yh});
+      int min_vias = layer_distance[l];
+      if (mark_layers != 0) {
+        if (min_vias == 0 && mark_box.xl <= mark_box.xh) {
           const int mdx = std::max({0, mark_box.xl - x, x - mark_box.xh});
           const int mdy = std::max({0, mark_box.yl - y, y - mark_box.yh});
           if (L[l].horiz ? mdy > 0 : mdx > 0) {
@@ -5089,23 +5145,23 @@ struct Router {
       n.entry  = entry;
       n.fl     = fl;
       n.fh     = fh;
-      pq.emplace(g + heur(l, x, y), id);
+      pq.push({g + heur(l, x, y), g, id});
     };
     why = "source-blocked";
     for (const auto& c : src) {
-      if (!cand_ok(ni, c)) {
+      int fl, fh;
+      if (!cand_clearance(ni, c, fl, fh)) {
         continue;
       }
       why = "no-path";
-      int       sx, sy, fl, fh;
+      int       sx, sy;
       const int a = L[c.L].stops[c.s];
       xy(c.L, c.t, c.s, sx, sy);
-      free_range(c.L, c.t, ni, a, fl, fh);
       push(run_key(sid(c.L, c.t, c.s), 0), c.L, c.jog != 0 ? via_cost : 0.0F, -1, sx, sy, a, fl, fh);
     }
     int64_t budget = search_budget > 0 ? search_budget : opt.max_expand;
     while (!pq.empty()) {
-      const auto [f, key] = pq.top();
+      const auto [priority, queued_g, key] = pq.top();
       pq.pop();
       const bool    vias = (key & via_phase) != 0;
       const int64_t id   = key & ~via_phase;  // the node: position and the far flag
@@ -5113,11 +5169,15 @@ struct Router {
       unsid(id & id_mask, l, t, s);
       int x, y;
       xy(l, t, s, x, y);
-      const Node  n        = *node.find(id);  // a copy: a push may move the table
-      const float g        = n.g;
-      const float expected = vias ? min_via_f(l, t, s, x, y, g) : (g + heur(l, x, y));
-      if (f > expected + 0.5f) {
-        continue;
+      Node*       current = node.find(id);
+      const Node  n       = *current;  // a push may move the table
+      const float g       = n.g;
+      // Goals and costs stay fixed for this search. Only a better label since insertion can stale the priority.
+      if (queued_g != g) {
+        const float expected = vias ? min_via_f(l, t, s, x, y, g) : (g + heur(l, x, y));
+        if (priority > expected + 0.5f) {
+          continue;
+        }
       }
       const auto& ly = L[l];
       const int   a  = ly.stops[s];
@@ -5138,7 +5198,7 @@ struct Router {
         if (n.closed) {
           ++search_reexpand;
         } else {
-          node.find(id)->closed = true;
+          current->closed = true;
         }
         for (int d : {-1, 1}) {  // the free stretch around a state is that of every state inside it
           int s2 = s + d;
@@ -5205,7 +5265,7 @@ struct Router {
           push(run_key(sid(l, t, s2), a2 - n.entry), l, g + step, id, x2, y2, n.entry, n.fl, n.fh);
         }
         if (const float vf = min_via_f(l, t, s, x, y, g); std::isfinite(vf)) {
-          pq.emplace(vf, id | via_phase);
+          pq.push({vf, g, id | via_phase});
         }
         continue;
       }
@@ -5219,15 +5279,23 @@ struct Router {
         if (t2 < 0 || s2 < 0) {
           continue;
         }
+        // A via resets the run length. An equal or cheaper arrival at this state already
+        // dominates the move, including its free-range and path-clearance checks.
+        const int64_t next_id = run_key(sid(l2, t2, s2), 0);
+        const float   next_g  = g + via_cost;
+        if (const Node* reached = node.find(next_id); reached && reached->g <= next_g) {
+          continue;
+        }
         const int k = std::max(l, l2);  // cut layer index: V(k+1) joins L[k-1] and L[k]
         if (!cut_ok(k, x, y, ni)) {
           continue;
         }
-        if (std::abs(a - n.entry) <= clash_reach()) {  // the path's own recent cuts on this cut layer; none this far into a run
+        if (std::abs(a - n.entry) <= clash_reach) {  // the path's own recent cuts on this cut layer; none this far into a run
           bool    clash = false;
           int64_t at    = id;
+          int     la = l, xa = x, ya = y;
+          int64_t pa = n.parent;
           for (int step = 0; step < 16 && !clash; ++step) {
-            const int64_t pa = node.find(at)->parent;
             if (pa < 0) {  // the source state: the via of the pin access the commit will take sits here
               for (const auto& c : src) {
                 if (sid(c.L, c.t, c.s) == (at & id_mask) && cand_ok(ni, c)) {
@@ -5242,20 +5310,21 @@ struct Router {
               }
               break;
             }
-            int la, ta, sa, lb, tb, sb, xa, ya;
-            unsid(at & id_mask, la, ta, sa);
-            unsid(pa & id_mask, lb, tb, sb);
-            xy(la, ta, sa, xa, ya);
-            if (std::abs(xa - x) + std::abs(ya - y) > clash_reach()) {
+            if (std::abs(xa - x) + std::abs(ya - y) > clash_reach) {
               break;
             }
+            int lb, tb, sb;
+            unsid(pa & id_mask, lb, tb, sb);
             if (la != lb && std::max(la, lb) == k && (xa != x || ya != y)) {
               const auto&   c  = CL[k];
               const int64_t dx = std::max(0, std::abs(xa - x) - 2 * c.hx), dy = std::max(0, std::abs(ya - y) - 2 * c.hy);
               clash = dx * dx + dy * dy < int64_t(c.space) * c.space;
             }
             clash = clash || (la != lb && pads_notch(std::max(la, lb), xa, ya, k, x, y));
-            at = pa;
+            at    = pa;
+            pa    = node.find(at)->parent;
+            la    = lb;
+            xy(lb, tb, sb, xa, ya);
           }
           if (clash) {
             continue;
@@ -5267,14 +5336,17 @@ struct Router {
         if (!free_range(l2, t2, ni, a2, gl, gh) || gh - gl + 2 * L[l2].ext < (d > 0 ? L[l2].minlen_dn : L[l2].minlen_up)) {
           continue;
         }
-        push(run_key(sid(l2, t2, s2), 0), l2, g + via_cost, id, x, y, a2, gl, gh);
+        push(next_id, l2, next_g, id, x, y, a2, gl, gh);
       }
     }
     return false;
   }
 
   bool cand_ok(int ni, const Cand& c, bool* already_owned = nullptr) const {
-    int       fl, fh;
+    int fl, fh;
+    return cand_clearance(ni, c, fl, fh, already_owned);
+  }
+  bool cand_clearance(int ni, const Cand& c, int& fl, int& fh, bool* already_owned = nullptr) const {
     const int a = L[c.L].stops[c.s];
     if (!free_range(c.L, c.t, ni, a, fl, fh)) {
       return false;
@@ -5350,7 +5422,6 @@ struct Router {
   // they bounded it. Rip-up takes them when a pin is closed off: the metal near the pin is not always what closes it
   // (a free met2 column whose via up lands on taken met3).
   std::map<int, int> pocket_owners;
-  std::vector<int>   last_pocket_owners;
   // Places that closed a region off (opt.hist_cost): the stop where the closing metal starts, per layer and track. A
   // failed pocket test adds one to each; every later search pays for crossing them, so a ripped net does not come back
   // to the same spot and close the region again (the history of negotiated routing, without shared tracks).
@@ -5413,6 +5484,9 @@ struct Router {
     return out;
   }
   bool pocket_trapped(int ni, const std::vector<int64_t>& starts, const Id_map<uint8_t>& goals, int limit = 256) {
+    pocket_last = 0;
+    pocket_owners.clear();
+    pocket_cells.clear();
     if (starts.empty()) {
       return true;
     }
@@ -5420,8 +5494,6 @@ struct Router {
       return false;
     }
     pocket_seen.clear();
-    pocket_owners.clear();
-    pocket_cells.clear();
     std::vector<int64_t> q;
     q.reserve(size_t(limit));
     for (int64_t id : starts) {
@@ -5470,7 +5542,10 @@ struct Router {
         const int t2 = d > 0 ? ly.stop_up[s] : ly.stop_dn[s];
         const int s2 = d > 0 ? ly.tk_up[t] : ly.tk_dn[t];
         int       gl, gh;
-        if (t2 >= 0 && s2 >= 0 && cut_ok(std::max(l, l2), x, y, ni) && !free_range(l2, t2, ni, L[l2].stops[s2], gl, gh)) {
+        if (t2 < 0 || s2 < 0 || !cut_ok(std::max(l, l2), x, y, ni)) {
+          continue;
+        }
+        if (!free_range(l2, t2, ni, L[l2].stops[s2], gl, gh)) {
           note_bounds(l2, t2, ni, L[l2].stops[s2] - 1);  // the via lands on metal: whoever holds it closes this way out
           const auto& T  = L[l2].tr[t2].s;
           const int   at = L[l2].stops[s2];
@@ -5483,8 +5558,7 @@ struct Router {
           }
           continue;
         }
-        if (t2 < 0 || s2 < 0 || !cut_ok(std::max(l, l2), x, y, ni) || !free_range(l2, t2, ni, L[l2].stops[s2], gl, gh)
-            || gh - gl + 2 * L[l2].ext < (d > 0 ? L[l2].minlen_dn : L[l2].minlen_up)) {
+        if (gh - gl + 2 * L[l2].ext < (d > 0 ? L[l2].minlen_dn : L[l2].minlen_up)) {
           continue;
         }
         const int64_t id2 = sid(l2, t2, s2);
@@ -5723,6 +5797,15 @@ struct Router {
   }
   int current_net = -1;  // the net the main loop is routing or repairing, for traces
   const char* rip_reason = "";
+  // Count the selected routes as they change. A rip-up pass checks this after each original net
+  // in its queue, and a full design can have hundreds of thousands of selected nets.
+  int routed_selected = 0;
+  void set_routed(Net& net, bool routed) {
+    if (net.selected) {
+      routed_selected += int(routed) - int(net.routed);
+    }
+    net.routed = routed;
+  }
   void rip(int ni) {
     txn_net(ni);
     if (anim_out && nets[ni].routed) {
@@ -5768,7 +5851,7 @@ struct Router {
         net.gr_on = true;
       }
     }
-    net.routed = false;
+    set_routed(net, false);
     for (const auto& ts : term_segs) {
       if (ts.net == ni) {
         block(ts.l, ts.t, ts.lo, ts.hi, ni);
@@ -5857,6 +5940,8 @@ struct Router {
     std::vector<Steiner_entry> entries;  // driver first, every entry after its parent; empty: no tree
   };
   std::unordered_map<int, Steiner_cached> steiner_cache;
+  // Only failed broadcasts allocate history. Pin indices survive cell moves and tree rebuilds.
+  std::unordered_map<int, std::vector<int>> retry_sinks;
   bool route_net(int ni) {
     auto&        net = nets[ni];
     const size_t n   = net.pins.size();
@@ -5864,7 +5949,9 @@ struct Router {
       net.fail_why = "held";
       return false;
     }
-    last_pocket_owners.clear();
+    const int retry_pin = (net.fail_why == "pocket-blocked" || net.fail_why == "source-blocked") ? net.fail_pin : -1;
+    const int retry_other = net.fail_other;
+    net.fail_pocket_owners.clear();
     net.fail_pin     = -1;
     net.fail_other   = -1;
     net.fail_cell    = -1;
@@ -5887,34 +5974,20 @@ struct Router {
         return false;
       }
     }
-    // Prim-Dijkstra order over pin centres from the driver: alpha 0 is the shortest tree, 1 the shortest paths.
-    std::vector<int>     order{0}, link{-1};
-    std::vector<int64_t> best(n, INT64_MAX), plen(n, 0);
-    std::vector<int>     from(n, 0);
-    std::vector<char>    in(n, 0);
-    const double         alpha = n >= size_t(opt.pd_min_pins) ? opt.pd_alpha : 0.0;
-    in[0]                      = 1;
-    for (size_t i = 1; i < n; ++i) {
-      best[i] = std::abs(net.pins[i].cx - net.pins[0].cx) + std::abs(net.pins[i].cy - net.pins[0].cy);
-    }
-    for (size_t k = 1; k < n; ++k) {
-      int b = -1;
-      for (size_t i = 0; i < n; ++i) {
-        if (!in[i] && (b < 0 || best[i] < best[b])) {
-          b = int(i);
-        }
-      }
-      in[b] = 1;
-      order.push_back(b);
-      link.push_back(from[b]);
-      plen[b] = plen[from[b]] + std::abs(net.pins[b].cx - net.pins[from[b]].cx) + std::abs(net.pins[b].cy - net.pins[from[b]].cy);
-      for (size_t i = 0; i < n; ++i) {
-        const int64_t d = std::abs(net.pins[i].cx - net.pins[b].cx) + std::abs(net.pins[i].cy - net.pins[b].cy)
-                          + int64_t(alpha * double(plen[b]));
-        if (!in[i] && d < best[i]) {
-          best[i] = d;
-          from[i] = b;
-        }
+    // Routing the ancestors of a trapped sink cannot remove foreign metal from its landing tracks.
+    // Check the current geometry after seating cells, since a move or a rip may have freed the sink.
+    if (opt.retry_failed_branch && !dry_run && retry_pin > 0 && size_t(retry_pin) < n && n > 2) {
+      const auto& sink = net.pins[retry_pin];
+      if (std::ranges::none_of(sink.cands, [&](const Cand& c) {
+            int lo, hi;
+            return free_range(c.L, c.t, ni, L[c.L].stops[c.s], lo, hi);
+          })) {
+        net.failed = true;
+        net.fail_why = "source-blocked";
+        net.fail_pin = retry_pin;
+        net.fail_other = retry_other;
+        ++stat["blocked_sink_retries_skipped"];
+        return false;
       }
     }
     // Steiner routing (opt.steiner, user 2026-11-29): the net is routed along its Steiner tree on the pin positions,
@@ -5922,11 +5995,6 @@ struct Router {
     // A Steiner point with three or more branches is a target of its own: it joins the net as a temporary pin whose
     // landings are the free states at its position, the trunk reaches it first and its branches then start from it. A
     // point without a free state, or one the trunk cannot reach, is skipped and its branches hang from its parent.
-    uint64_t pin_key = 1469598103934665603ULL;
-    for (const auto& pp : net.pins) {
-      pin_key = (pin_key ^ uint64_t(uint32_t(pp.cx))) * 1099511628211ULL;
-      pin_key = (pin_key ^ uint64_t(uint32_t(pp.cy))) * 1099511628211ULL;
-    }
     // Route-first bound to the global route (opt.gcell_bind): the search stays in the net's gcells, plus the gcells of
     // its pins and their landings (a pin whose landing is across a gcell border must still start), widened by
     // gcell_margin. A net the global router could not route, or routed over an edge's limit, is not bound.
@@ -6314,6 +6382,11 @@ struct Router {
     }
     const bool tree_from_global = entries != nullptr;
     if (!entries && opt.steiner > 0 && n >= 3 && n <= size_t(std::max(3, opt.steiner_max_pins))) {
+      uint64_t pin_key = 1469598103934665603ULL;
+      for (const auto& pp : net.pins) {
+        pin_key = (pin_key ^ uint64_t(uint32_t(pp.cx))) * 1099511628211ULL;
+        pin_key = (pin_key ^ uint64_t(uint32_t(pp.cy))) * 1099511628211ULL;
+      }
       auto it = steiner_cache.find(ni);
       if (it == steiner_cache.end() || it->second.key != pin_key) {
         Steiner_cached built;
@@ -6369,13 +6442,12 @@ struct Router {
       std::function<void()> f;
       ~Drop_guard() { f(); }
     } drop_guard{drop_virtual};
+    std::vector<int> order{0}, link{-1};
     if (entries) {
       const auto&       E = *entries;
       std::vector<int>  pin_of(E.size(), 0);
       std::vector<char> queued(n, 0);  // pins already in the order (a pin that stands in for its Steiner point)
       queued[0] = 1;
-      order.assign(1, 0);
-      link.assign(1, -1);
       for (size_t e = 1; e < E.size(); ++e) {
         const int up = pin_of[size_t(E[e].parent)];
         if (E[e].pin >= 0) {
@@ -6470,6 +6542,70 @@ struct Router {
         order.push_back(pin_of[e]);
         link.push_back(up);
       }
+    } else if (n == 2) {
+      order.push_back(1);
+      link.push_back(0);
+    } else if (n > 2) {
+      // Prim-Dijkstra order over pin centres from the driver: alpha 0 is the shortest tree, 1 the shortest paths.
+      std::vector<int64_t> best(n, INT64_MAX), plen(n, 0);
+      std::vector<int>     from(n, 0);
+      std::vector<char>    in(n, 0);
+      const double         alpha = n >= size_t(opt.pd_min_pins) ? opt.pd_alpha : 0.0;
+      in[0]                      = 1;
+      for (size_t i = 1; i < n; ++i) {
+        best[i] = std::abs(net.pins[i].cx - net.pins[0].cx) + std::abs(net.pins[i].cy - net.pins[0].cy);
+      }
+      for (size_t k = 1; k < n; ++k) {
+        int b = -1;
+        for (size_t i = 0; i < n; ++i) {
+          if (!in[i] && (b < 0 || best[i] < best[b])) {
+            b = int(i);
+          }
+        }
+        in[b] = 1;
+        order.push_back(b);
+        link.push_back(from[b]);
+        plen[b] = plen[from[b]] + std::abs(net.pins[b].cx - net.pins[from[b]].cx) + std::abs(net.pins[b].cy - net.pins[from[b]].cy);
+        for (size_t i = 0; i < n; ++i) {
+          const int64_t d = std::abs(net.pins[i].cx - net.pins[b].cx) + std::abs(net.pins[i].cy - net.pins[b].cy)
+                            + int64_t(alpha * double(plen[b]));
+          if (!in[i] && d < best[i]) {
+            best[i] = d;
+            from[i] = b;
+          }
+        }
+      }
+    }
+    const auto history_it = retry_sinks.find(ni);
+    const bool retry_last = opt.retry_failed_branch && retry_pin > 0 && size_t(retry_pin) < n;
+    if (n > 2 && (retry_last || history_it != retry_sinks.end())) {
+      // Mark remembered sinks and then their ancestors in one backward walk. The
+      // forward partition keeps the parent-before-child order of both groups.
+      std::vector<char> first(net.pins.size(), false);
+      if (retry_last) {
+        first[retry_pin] = true;
+      }
+      if (history_it != retry_sinks.end()) {
+        for (int sink : history_it->second) {
+          first[sink] = true;
+        }
+      }
+      for (size_t i = order.size(); i-- > 1;) {
+        if (first[order[i]]) {
+          first[link[i]] = true;
+        }
+      }
+      std::vector<int> next_order{0}, next_link{-1};
+      for (bool preferred : {true, false}) {
+        for (size_t i = 1; i < order.size(); ++i) {
+          if (bool(first[order[i]]) == preferred) {
+            next_order.push_back(order[i]);
+            next_link.push_back(link[i]);
+          }
+        }
+      }
+      order.swap(next_order);
+      link.swap(next_link);
     }
     clear_marks();
     const double base_hweight = opt.hweight;
@@ -6567,6 +6703,12 @@ struct Router {
               mark_state(c.L, c.t, c.s);
               seeds.push_back(&c);
             }
+          }
+          if (seeds.empty()) {
+            why = "root-blocked";
+            tree_trapped = true;
+            ++stat["empty_root_searches_skipped"];
+            break;
           }
         } else if (!tree_started) {
           clear_marks();
@@ -6709,7 +6851,9 @@ struct Router {
               }
             }
             if (pocket_trapped(ni, src_sids, mark, opt.pocket_limit)) {
-              last_pocket_owners = pocket_owner_list(ni);
+              if (!steiner_point) {
+                net.fail_pocket_owners = pocket_owner_list(ni);
+              }
               add_history();
               if (!opt.trace.empty() && net.name == opt.trace) {
                 std::cerr << "pocket from " << p.name << ": " << pocket_seen_count() << " states reachable, none on the tree\n";
@@ -6718,13 +6862,27 @@ struct Router {
               ++stat["pocket_source_aborts"];
               break;
             }
-            if (tree_sids.empty() || (int(tree_sids.size()) < opt.pocket_limit && pocket_trapped(ni, tree_sids, pocket_goal, opt.pocket_limit)
-                                      && (last_pocket_owners = pocket_owner_list(ni), add_history(), true))) {
+            if (tree_sids.empty() || (int(tree_sids.size()) < opt.pocket_limit && pocket_trapped(ni, tree_sids, pocket_goal, opt.pocket_limit))) {
+              if (!tree_sids.empty()) {
+                if (!steiner_point) {
+                  net.fail_pocket_owners = pocket_owner_list(ni);
+                }
+                add_history();
+              }
               why          = "root-blocked";
               tree_trapped = true;
               ++stat["pocket_tree_aborts"];
               break;
             }
+          }
+          // Two nearby terminals may need a pair of vias on the same cut layer.
+          // The cheapest arrival can put the second cut too close to the first.
+          // Distinguish its run length while the search still has its local window.
+          if (opt.port_access_retry && attempt == 0 && !steiner_point && link[k] < int(n) && p.comp < 0 && other.comp < 0
+              && span <= clash_reach) {
+            exact_runs = true;
+            ++stat["terminal_exact_retries"];
+            continue;
           }
           if (std::string_view(why) == "budget" && hw_steps < 3) {  // greedier before wider
             ++hw_steps;
@@ -6927,6 +7085,15 @@ struct Router {
             net.fail_pin = order[0];
           }
         }
+        if (!dry_run && opt.retry_branch_history > 0 && n > 2 && net.fail_pin > 0 && size_t(net.fail_pin) < n
+            && (net.fail_why == "pocket-blocked" || net.fail_why == "source-blocked")) {
+          auto& sinks = retry_sinks[ni];
+          std::erase(sinks, net.fail_pin);
+          if (sinks.size() >= size_t(opt.retry_branch_history)) {
+            sinks.erase(sinks.begin());
+          }
+          sinks.push_back(net.fail_pin);
+        }
         return false;
       }
     }
@@ -6934,7 +7101,8 @@ struct Router {
     if (dry_run) {
       return true;
     }
-    net.routed = true;
+    retry_sinks.erase(ni);
+    set_routed(net, true);
     net.routed_by = route_phase == rb_pass0_first && net.calls > 0 ? rb_pass0_retry : route_phase;
     net.victim = false;
     record_used_escapes(ni);
@@ -6944,7 +7112,10 @@ struct Router {
   }
   void build_landings() {
     for (int l = 0; l < 2 && l < int(L.size()); ++l) {
-      land[l].assign(L[l].tc.size(), {});
+      land[l].resize(L[l].tc.size());
+      for (auto& track : land[l]) {
+        track.clear();
+      }
     }
     const auto nearest_track = [&](int l, int across) {
       const auto& tc = L[l].tc;
@@ -6954,6 +7125,7 @@ struct Router {
       }
       return int(it - tc.begin());
     };
+    std::vector<const Cand*> available;
     int64_t entries = 0;
     for (size_t ni = 0; ni < nets.size(); ++ni) {
       const auto& net = nets[ni];
@@ -6964,19 +7136,22 @@ struct Router {
         if (p.conn) {
           continue;
         }
-        const auto& cs    = p.cands;
-        int         free  = 0;
-        for (const auto& c : cs) {
-          free += cand_ok(int(ni), c);
+        available.clear();
+        int free = 0;
+        for (const auto& c : p.cands) {
+          if (cand_ok(int(ni), c)) {
+            ++free;
+            if (c.L < 2) {
+              available.push_back(&c);
+            }
+          }
         }
-        if (free == 0) {
+        if (available.empty()) {
           continue;
         }
         const float w = float(1.0 / std::pow(double(free), opt.pin_guard_power));
-        for (const auto& c : cs) {
-          if (c.L > 1 || !cand_ok(int(ni), c)) {
-            continue;
-          }
+        for (const auto* candidate : available) {
+          const auto& c = *candidate;
           for (int l = c.L; l < 2 && l < int(L.size()); ++l) {  // the landing, and the via pad above it
             const int across = L[l].horiz ? c.y : c.x, along = L[l].horiz ? c.x : c.y;
             const int t      = l == c.L ? c.t : nearest_track(l, across);
@@ -7018,6 +7193,8 @@ struct Router {
     const auto keep_pin  = net.fail_pin, keep_other = net.fail_other, keep_port = net.trapped_port;
     const auto keep_why  = net.fail_why;
     const auto keep_fail = net.failed;
+    const int  keep_cell = net.fail_cell;
+    auto       keep_pocket = std::move(net.fail_pocket_owners);
     rippable.assign(nets.size(), 0);
     for (size_t i = 0; i < nets.size(); ++i) {
       const auto& o = nets[i];
@@ -7039,6 +7216,8 @@ struct Router {
     clear_marks();
     net.fail_pin     = keep_pin;
     net.fail_other   = keep_other;
+    net.fail_cell    = keep_cell;
+    net.fail_pocket_owners = std::move(keep_pocket);
     net.trapped_port = keep_port;
     net.fail_why     = keep_why;
     net.failed       = keep_fail;
@@ -7644,6 +7823,24 @@ struct Router {
       }
       stat["hard_first_nets"] = flagged;
     }
+    // A broadcast can lose landings at several different cells. Count the sinks on
+    // cells with competing pin tracks while they still have their choice of routes.
+    if (opt.shared_pin_first > 0) {
+      hard_pri.resize(nets.size());
+      for (int ni : order) {
+        const auto& net = nets[ni];
+        if (net.clock || net.pins.size() <= size_t(opt.shared_pin_first)) {
+          continue;
+        }
+        const auto shared = std::count_if(net.pins.begin() + 1, net.pins.end(), [&](const auto& pin) {
+          return pin.comp >= 0 && cinfo[pin.comp].shared_tracks;
+        });
+        if (shared >= opt.shared_pin_first) {
+          hard_pri[ni] = true;
+          ++stat["shared_pin_first_nets"];
+        }
+      }
+    }
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) {
       if (nets[a].clock != nets[b].clock) {
         return nets[a].clock;  // the clock tree takes its tracks before data
@@ -7709,9 +7906,13 @@ struct Router {
         }
       }
     }
-    std::vector<bool> selected(nets.size());
+    for (auto& net : nets) {
+      net.selected = false;
+    }
+    routed_selected = 0;
     for (int ni : order) {
-      selected[ni] = true;
+      nets[ni].selected = true;
+      routed_selected += nets[ni].routed;
       if (!nets[ni].gr_on && !nets[ni].routed) {
         gr_net(ni, 1);
         nets[ni].gr_on = true;
@@ -7747,13 +7948,6 @@ struct Router {
     std::unique_ptr<Router> best, chunk;  // pass-level and in-pass checkpoints (opt.keep_best, opt.keep_every)
     int                     best_done = -1, chunk_done = -1, keep_misses = 0;
     int64_t                 chunk_popped = 0;
-    const auto              routed_now = [&] {
-      int d = 0;
-      for (int ni : order) {
-        d += nets[ni].routed;
-      }
-      return d;
-    };
     const auto back_to_best = [&] {  // the counters and statistics stay those of the whole run
       auto       keep_stat = std::move(stat);
       const auto keep_exp  = expansions;
@@ -7767,7 +7961,7 @@ struct Router {
       if (opt.keep_best <= 0) {
         return true;
       }
-      const int done = routed_now();
+      const int done = routed_selected;
       stat["routed_after_pass_" + std::to_string(pass - 1)] = done;
       if (done > best_done) {
         best_done       = done;
@@ -7895,7 +8089,7 @@ struct Router {
         // it started with: below its start by that many nets, it ends (keep_best goes back to the kept state)
         post_stop_on = opt.post_atomic_stop > 0 && opt.keep_best > 0 && !atomic_pass && pass > opt.retry_passes;
         if (post_stop_on) {
-          post_stop_start = routed_now();
+          post_stop_start = routed_selected;
           post_stop_first.assign(nets.size(), 0);
           for (int ni : queue) {
             post_stop_first[ni] = 1;
@@ -7907,7 +8101,7 @@ struct Router {
         if (pass > 0 && opt.keep_best > 0 && opt.keep_every > 0 && (!chunk || popped - chunk_popped >= opt.keep_every)) {
           // Checkpoints inside a repair pass: a stretch of repairs that leaves fewer nets routed is undone (its rip-ups
           // took nets that did not come back); one that does not becomes the new checkpoint.
-          const int done = routed_now();
+          const int done = routed_selected;
           if (!chunk || done >= chunk_done) {
             const double t0 = cpu_s();
             chunk           = std::make_unique<Router>(*this);
@@ -7928,12 +8122,12 @@ struct Router {
         const int ni = queue.front();
         queue.pop_front();
         auto& net = nets[ni];
-        if (net.routed || !selected[ni]) {
+        if (net.routed || !net.selected) {
           continue;  // repairs may queue a neighbor outside the selected cohort
         }
         if (post_stop_on && post_stop_first[ni]) {  // opt.post_atomic_stop: the chains before this net are done
           post_stop_first[ni] = 0;
-          if (const int now = routed_now(); now + opt.post_atomic_stop <= post_stop_start) {
+          if (const int now = routed_selected; now + opt.post_atomic_stop <= post_stop_start) {
             stat["post_atomic_stop_pass"] = pass;
             stat["post_atomic_stop_lost"] = post_stop_start - now;
             stat["post_atomic_stop_left"] = int64_t(queue.size()) + 1;
@@ -8001,12 +8195,7 @@ struct Router {
           break;
         }
         if (opt.stop_frac > 0 && !stop_hit && (popped & 63) == 0) {
-          int64_t all = 0, done = 0;
-          for (size_t i = 0; i < nets.size(); ++i) {
-            all  += selected[i] != 0;
-            done += selected[i] && nets[i].routed;
-          }
-          stop_hit = double(done) >= opt.stop_frac * double(all);
+          stop_hit = double(routed_selected) >= opt.stop_frac * double(order.size());
           if (stop_hit) {
             stat["stop_frac_cpu_ms"] = int64_t((cpu_s() - run_start) * 1000);
           }
@@ -8231,11 +8420,11 @@ struct Router {
         if (opt.pocket_rip > 0 && (net.fail_why == "pocket-blocked" || net.fail_why == "root-blocked")) {
           // The metal that closes the region, on any layer, ahead of the metal near the pin.
           std::vector<int> front;
-          for (int n : last_pocket_owners) {
+          for (int n : net.fail_pocket_owners) {
             if (int(front.size()) >= opt.pocket_rip) {
               break;
             }
-            if (nets[n].rips < opt.ripup && (pass > 0 || nets[n].slack > anchor_slack)
+            if (nets[n].routed && nets[n].rips < opt.ripup && (pass > 0 || nets[n].slack > anchor_slack)
                 && std::find(blockers.begin(), blockers.end(), n) == blockers.end()) {
               front.push_back(n);
             }
@@ -8288,10 +8477,10 @@ struct Router {
         break;
       }
     }
-    if (best && routed_now() <= best_done) {  // the last pass ran out of passes without routing more
-      if (routed_now() < best_done) {
+    if (best && routed_selected <= best_done) {  // the last pass ran out of passes without routing more
+      if (routed_selected < best_done) {
         stat["keep_best_restored_after_pass"] = opt.final_passes;
-        stat["keep_best_lost_nets"]           = best_done - routed_now();
+        stat["keep_best_lost_nets"]           = best_done - routed_selected;
         back_to_best();
       }
     }
@@ -8329,6 +8518,9 @@ struct Router {
         --opt.explain;
         explain(ni, nets[ni].pins[nets[ni].fail_pin]);
       }
+    }
+    if (done != routed_selected) {
+      throw std::logic_error("routed count differs from the final selected net states");
     }
     stat["ms_in_routed_calls"] = int64_t(time_ok * 1000);
     stat["ms_in_failed_calls"] = int64_t(time_fail * 1000);
@@ -8401,6 +8593,28 @@ struct Router {
     };
     const auto why            = net.fail_why;
     const bool access_blocked = why == "source-blocked" || why == "root-blocked" || why == "pocket-blocked";
+    // The pocket search measures which routed wires actually fence in the reachable region.
+    // Try those wires while the failed net still has its repair budget. A failed transaction
+    // restores their metal and sites before the ordinary cell moves run.
+    if (opt.pocket_rip > 0 && (why == "pocket-blocked" || why == "root-blocked") && !net.fail_pocket_owners.empty()) {
+      if (attempt("pocket", [&] {
+            std::vector<int> owners;
+            for (int owner : net.fail_pocket_owners) {
+              if (nets[owner].routed && !nets[owner].held) {
+                owners.push_back(owner);
+                if (int(owners.size()) == opt.pocket_rip) {
+                  break;
+                }
+              }
+            }
+            for (int owner : owners) {
+              rip(owner);
+            }
+            return owners;
+          })) {
+        return true;
+      }
+    }
     std::vector<int> cells;  // the failed pin's cell, then the cell at the other end of the failed connection
     for (int p : {pin, net.fail_other}) {
       if (p >= 0 && net.pins[p].comp >= 0 && std::find(cells.begin(), cells.end(), net.pins[p].comp) == cells.end()) {
@@ -8473,11 +8687,11 @@ struct Router {
     if (attempt("blockers", [&] {
           auto blockers = find_blockers(ni, net.pins[pin], false);
           if (why == "pocket-blocked" || why == "root-blocked") {
-            for (int n : last_pocket_owners) {
+            for (int n : net.fail_pocket_owners) {
               if (int(blockers.size()) >= opt.rip_width + std::max(0, opt.pocket_rip)) {
                 break;
               }
-              if (std::find(blockers.begin(), blockers.end(), n) == blockers.end() && !nets[n].clock) {
+              if (nets[n].routed && std::find(blockers.begin(), blockers.end(), n) == blockers.end() && !nets[n].clock) {
                 blockers.push_back(n);
               }
             }
@@ -8722,7 +8936,8 @@ struct Router {
     std::vector<Via_rec>            vias;
     std::vector<Cut>                bars;
     std::vector<std::pair<int, char>> pins;  // used, conn
-    int                             fail_pin = -1, fail_other = -1, trapped_port = -1;
+    int                             fail_pin = -1, fail_other = -1, fail_cell = -1, trapped_port = -1;
+    std::vector<int>                fail_pocket_owners;
     std::string                     fail_why;  // why it failed last, for a net that was not routed
   };
   Saved_route save_route(int n) const {
@@ -8733,6 +8948,8 @@ struct Router {
     if (!s.routed) {
       s.fail_pin     = nets[n].fail_pin;
       s.fail_other   = nets[n].fail_other;
+      s.fail_cell    = nets[n].fail_cell;
+      s.fail_pocket_owners = nets[n].fail_pocket_owners;
       s.trapped_port = nets[n].trapped_port;
       s.fail_why     = nets[n].fail_why;
       return s;
@@ -8782,7 +8999,7 @@ struct Router {
       net.pins[i].used = s.pins[i].first;
       net.pins[i].conn = s.pins[i].second;
     }
-    net.routed    = true;
+    set_routed(net, true);
     net.routed_by = s.routed_by;
     net.failed    = false;
     clear_esc_keeps(n);
@@ -8953,11 +9170,11 @@ struct Router {
         if (again.empty() && rounds[n] < opt.ripup + opt.shift) {
           again = find_blockers(n, net.pins[net.fail_pin], false);
           if (why == "pocket-blocked" || why == "root-blocked") {
-            for (int b : last_pocket_owners) {
+            for (int b : net.fail_pocket_owners) {
               if (int(again.size()) >= opt.rip_width + std::max(0, opt.pocket_rip)) {
                 break;
               }
-              if (std::find(again.begin(), again.end(), b) == again.end() && !nets[b].clock) {
+              if (nets[b].routed && std::find(again.begin(), again.end(), b) == again.end() && !nets[b].clock) {
                 again.push_back(b);
               }
             }
@@ -9043,6 +9260,8 @@ struct Router {
         n2.failed       = true;
         n2.fail_pin     = s.fail_pin;
         n2.fail_other   = s.fail_other;
+        n2.fail_cell    = s.fail_cell;
+        n2.fail_pocket_owners = s.fail_pocket_owners;
         n2.trapped_port = s.trapped_port;
         n2.fail_why     = s.fail_why;
       }
@@ -9398,9 +9617,9 @@ struct Router {
   // ---------- native check ----------
   // Re-read a written DEF and test the four rules on its geometry alone: nothing of the router's own bookkeeping is
   // used, so a wrong wire in the file is found even when the tracks in memory look right.
-  void verify(const std::string& def) {
+  void verify(const std::string& def, ph::Floorplan* routed = nullptr) {
     const double check_t0 = now_s(), check_c0 = cpu_s();  // vcheck_ms: the verify's own time (not a verify_* finding)
-    const auto   out = ph::read_def_snapshot(def);
+    auto out = routed ? ph::read_def(def) : ph::read_def_snapshot(def);
     // Every finding names its nets and its geometry, so a count can be traced to a place in the layout.
     struct Finding {
       std::string kind, layer, nets;
@@ -10106,6 +10325,9 @@ struct Router {
       std::cerr << "verify " << x.kind << ' ' << x.layer << ' ' << x.nets << " (" << x.xl << ' ' << x.yl << ") (" << x.xh << ' '
                 << x.yh << ")\n";
     }
+    if (routed) {
+      *routed = std::move(out);
+    }
   }
 
   // ---------- output ----------
@@ -10449,6 +10671,8 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       opt.keep_patience = std::stoi(next());
     } else if (a == "--hard-first") {
       opt.hard_first = std::stoi(next());
+    } else if (a == "--shared-pin-first") {
+      opt.shared_pin_first = std::stoi(next());
     } else if (a == "--gcell-hints") {
       opt.gcell_hints = next();
     } else if (a == "--gcell-report") {
@@ -10542,6 +10766,12 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       opt.detour_max = std::stod(next());
     } else if (a == "--detour-slack-ps") {
       opt.detour_slack_ps = std::stod(next());
+    } else if (a == "--port-access-retry") {
+      opt.port_access_retry = true;
+    } else if (a == "--retry-branch-history") {
+      opt.retry_branch_history = std::stoi(next());
+    } else if (a == "--retry-failed-branch") {
+      opt.retry_failed_branch = true;
     } else if (a == "--guide-heur") {
       opt.guide_heur = true;
     } else if (a == "--search-closed") {
@@ -10699,7 +10929,7 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
   }
 }
 
-void run(Router& r, const livehd::routing::Frame& frame, const std::string& report, bool agent, std::ostream& summary) {
+void run(Router& r, const livehd::routing::Frame& frame, const std::string& report, bool agent, std::ostream& summary, ph::Floorplan* routed_frame) {
   for (double fraction : {r.opt.anchor_frac, r.opt.crit_frac, r.opt.space_frac, r.opt.long_frac, r.opt.pd_alpha}) {
     if (!(fraction >= 0 && fraction <= 1)) {
       throw std::runtime_error("routing fractions and pd-alpha must be between 0 and 1");
@@ -10827,7 +11057,7 @@ void run(Router& r, const livehd::routing::Frame& frame, const std::string& repo
   const double t2 = now_s();
   r.write_def(frame.input_def, frame.output_def, frame.floorplan.get());
   if (r.opt.verify) {
-    r.verify(frame.output_def);
+    r.verify(frame.output_def, r.opt.verify_repair > 0 ? nullptr : routed_frame);
   }
   // opt.verify_repair (3p-pnrflow D2): one last pass per round rips the routed signal nets that the verify's geometry
   // findings name (never a clock net) and routes them again with the repair passes; a round is kept only when the
@@ -10980,12 +11210,15 @@ static Outcome outcome(const Router& router, std::string stats) {
   return result;
 }
 
-Outcome route_frame(const Frame& frame, const Settings& settings) {
+Outcome route_frame(const Frame& frame, const Settings& settings, ph::Floorplan* routed) {
   Router router;
   router.opt   = settings;
   router.hints = frame.gcell_hints;
   std::ostringstream summary;
-  run(router, frame, settings.report, settings.agent, summary);
+  run(router, frame, settings.report, settings.agent, summary, routed);
+  if (routed && (!settings.verify || settings.verify_repair > 0)) {
+    *routed = ph::read_def(frame.output_def);
+  }
   return outcome(router, summary.str());
 }
 

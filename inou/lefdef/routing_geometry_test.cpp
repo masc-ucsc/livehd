@@ -112,6 +112,18 @@ TEST(RoutingGeometry, RepeatedViaDefinitionSwitchesLayersInBothDirections) {
   });
   EXPECT_THROW(route_geometry(tech, fp, net), std::runtime_error);
 }
+TEST(RoutingGeometry, ViaTranslationChecksTheWidestEnclosureAtEachPlacement) {
+  Floorplan fp;
+  Net       net;
+  net.wires.push_back({"FIXED", {via_path("M1", 0, 0, "VIA12"), via_path("M1", INT32_MAX - 14, 0, "VIA12")}});
+  const auto shapes = route_geometry(technology(), fp, net);
+  ASSERT_EQ(shapes.size(), 6u);
+  EXPECT_EQ(shapes.back().rect.xh, INT32_MAX);
+  // The lower metal and cut still fit. Only the upper enclosure crosses the DEF coordinate limit.
+  net.wires.front().paths.back() = via_path("M1", INT32_MAX - 13, 0, "VIA12");
+  EXPECT_THROW(route_geometry(technology(), fp, net), std::runtime_error);
+}
+
 TEST(RoutingGeometry, SignalPatchUsesAnchorAndViaLayer) {
   Floorplan fp;
   Net       net;

@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <numeric>
+#include <unordered_map>
 
 #include "attrs.hpp"
 #include "memory_proxy.hpp"
@@ -38,7 +39,7 @@ struct Geometry {
   std::vector<std::pair<std::string, Point>> pins;
 };
 using Nets = std::map<std::string, Geometry>;
-Nets geometry(const Result& state) {
+Nets geometry(const Result& state, bool keep_pins = true) {
   Nets nets;
   for (const auto& net : state.parasitics->nets) {
     auto& g = nets[std::string(net.driver)];
@@ -53,7 +54,9 @@ Nets geometry(const Result& state) {
         g.pins.clear();
         break;
       }
-      g.pins.emplace_back(std::string(node.pin), it->second);
+      if (keep_pins) {
+        g.pins.emplace_back(std::string(node.pin), it->second);
+      }
       g.bounds.add(it->second);
     }
   }
@@ -825,7 +828,8 @@ double free_area(const Result& state, const Options& options) {
   return std::max(0., area);
 }
 bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, const Inventory& cells, const Inventory& roots,
-                     physical::Floorplan& previous, std::vector<std::string>& changed,
+                     physical::Floorplan& previous, const std::unordered_map<std::string_view, size_t>& component_index,
+                     std::vector<std::string>& changed,
                      std::map<std::string, Options::Virtual_buffer>& trees) {
   if (!c.branches.empty()) {
     for (const auto& branch : c.branches) {
@@ -834,7 +838,7 @@ bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, 
       piece.duplicate = true;
       piece.center    = branch.center;
       piece.selected  = branch.sinks;
-      if (!apply_candidate(graph, nodes, piece, cells, roots, previous, changed, trees)) {
+      if (!apply_candidate(graph, nodes, piece, cells, roots, previous, component_index, changed, trees)) {
         throw std::runtime_error("incomplete spatial cluster rewrite");
       }
     }
@@ -869,14 +873,14 @@ bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, 
   seed.status = Ann_place::Status::PLACED;
   seed.x      = std::llround(c.center.first);
   seed.y      = std::llround(c.center.second);
-  if (!c.duplicate && !c.factor && !c.push) {
+  const auto move_root = [&] {
     root.attr(attrs::place).set(seed);
-    for (auto& comp : previous.components) {
-      if (comp.name == root.get_name()) {
-        comp.place = seed;
-        break;
-      }
+    if (const auto it = component_index.find(root.get_name()); it != component_index.end()) {
+      previous.components[it->second].place = seed;
     }
+  };
+  if (!c.duplicate && !c.factor && !c.push) {
+    move_root();
     changed.emplace_back(root.get_name());
     return true;
   }
@@ -942,13 +946,7 @@ bool apply_candidate(hhds::Graph& graph, Node_index& nodes, const Candidate& c, 
     };
     const auto new_root = replace(root, *cell, cells.at(push.root), push.root_arguments);
     branch(c.driver, new_root, false);
-    root.attr(attrs::place).set(seed);
-    for (auto& comp : previous.components) {
-      if (comp.name == original_name) {
-        comp.place = seed;
-        break;
-      }
-    }
+    move_root();
     for (const auto& name : c.successor_names) {
       auto        child = nodes.at(name);
       const auto& type  = *combinational(child, cells);
@@ -1157,8 +1155,17 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
   std::string                         refusal;
   std::string                         rejected_by;
   std::vector<std::vector<Candidate>> pending;
-  const unsigned                      max_trials  = 2U * std::bit_width(batch.size()) + 1U;
-  const auto                          trial_batch = [&]() {
+  const unsigned                      max_trials = 2U * std::bit_width(batch.size()) + 1U;
+  // Each trial starts from a copy of the same component array. Only the trial poses change.
+  std::unordered_map<std::string_view, size_t> component_index;
+  if (!batch.empty()) {
+    component_index.reserve(initial.floorplan.components.size());
+    for (size_t i = 0; i < initial.floorplan.components.size(); ++i) {
+      component_index.emplace(initial.floorplan.components[i].name.view(), i);
+    }
+  }
+  bool       wrote_floorplan = false;
+  const auto trial_batch = [&]() {
     local_failures.clear();
     refusal.clear();
     rejected_by.clear();
@@ -1190,7 +1197,7 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
     trial_options.virtual_buffer_trees = trees;
     trial_options.changed_cells.clear();
     std::erase_if(batch, [&](const auto& c) {
-      return !apply_candidate(*graph, nodes, c, cells, roots, *previous, trial_options.changed_cells, *trees);
+      return !apply_candidate(*graph, nodes, c, cells, roots, *previous, component_index, trial_options.changed_cells, *trees);
     });
     if (batch.empty()) {
       return;
@@ -1218,7 +1225,10 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
     }
     trial_options.own_frame = options.own_frame || options.floorplan.empty();
     trial_options.floorplan = (directory / "floorplan.def").string();
-    detail::write_eco_floorplan(initial.floorplan, trial_options.floorplan);
+    if (!wrote_floorplan) {
+      detail::write_eco_floorplan(initial.floorplan, trial_options.floorplan);
+      wrote_floorplan = true;
+    }
     if (!batch.empty()) {
       auto owner              = std::make_unique<hhds::GraphLibrary>();
       auto trial              = place(*graph, *owner, trial_options);
@@ -1227,17 +1237,18 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
       // Keep electrical expansion available on any remaining overloaded branches.
       auto              alternative = expand_virtual_buffers(std::move(trial), trial_options, trial_evaluate, &trial_stats);
       auto              measured = alternative.timing ? *alternative.timing : trial_evaluate(alternative.placed);
-      const auto        trial_geometry = geometry(alternative.placed);
+      const auto        trial_geometry = geometry(alternative.placed, false);
+      const bool        trial_complete = complete_geometry(trial_geometry);
       trial_hpwl                       = hpwl(trial_geometry);
       trial_wns                        = measured.wns;
-      accepted = baseline_complete && complete_geometry(trial_geometry) && !measured.ranking_only && measured.wns
+      accepted = baseline_complete && trial_complete && !measured.ranking_only && measured.wns
                  && *measured.wns >= *reference.wns
                  && (trial_hpwl < baseline_hpwl
                      || (trial_hpwl == baseline_hpwl
                          && alternative.placed.floorplan.components.size() < baseline.placed.floorplan.components.size()))
                  && measured.violations <= reference.violations && measured.electrical_excess <= reference.electrical_excess
                  && (!reference.tns || (measured.tns && *measured.tns >= *reference.tns));
-      if (!baseline_complete || !complete_geometry(trial_geometry)) {
+      if (!baseline_complete || !trial_complete) {
         rejected_by += " missing_coordinates";
       }
       if (!measured.wns || !reference.wns || *measured.wns < *reference.wns) {

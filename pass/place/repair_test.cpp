@@ -3410,8 +3410,21 @@ TEST_F(Buffer_repair, FanoutLimitSplitsAWidePortNetWhateverTheSetupEstimate) {
   };
   const auto off = repair_buffers(initial, options, evaluate, Repair_scope::forest);
   EXPECT_EQ(count(off.placed, "__place_rebuffer"), 0) << off.report;
-  options.repair_fanout_limit   = 6;
+  // The length limit can select the same net independently of fanout. Shorter
+  // nets and nets already within a cluster keep their original connections.
+  const auto input = std::ranges::find_if(initial.parasitics->nets, [](const auto& net) { return net.driver == "a"; });
+  ASSERT_NE(input, initial.parasitics->nets.end());
+  ASSERT_GT(input->wire_length_um, 0);
+  options.repair_split_wire_um = input->wire_length_um;
   options.repair_fanout_cluster = 3;
+  const auto at_limit = repair_buffers(initial, options, evaluate, Repair_scope::forest);
+  EXPECT_EQ(count(at_limit.placed, "__place_rebuffer"), 0) << at_limit.report;
+  options.repair_split_wire_um = input->wire_length_um / 2;
+  const auto long_net = repair_buffers(initial, options, evaluate, Repair_scope::forest);
+  EXPECT_GT(count(long_net.placed, "__place_rebuffer"), 0) << long_net.report;
+  equivalent(long_net.placed);
+  options.repair_split_wire_um = 0;
+  options.repair_fanout_limit = 6;
   const auto on                 = repair_buffers(initial, options, evaluate, Repair_scope::forest);
   EXPECT_GT(count(on.placed, "__place_rebuffer"), 0) << on.report;
   for (const auto& net : on.placed.parasitics->nets) {

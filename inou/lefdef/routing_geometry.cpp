@@ -120,6 +120,7 @@ void visit_route_geometry(const Technology& tech, const Floorplan& fp, const Net
   struct Cached_via {
     std::vector<Shape>    shapes;
     std::set<std::string> metals;
+    Rect                  bounds;
   };
   std::map<std::pair<std::string, Orientation>, Cached_via> vias;
   for (const auto& wire : net.wires) {
@@ -196,16 +197,24 @@ void visit_route_geometry(const Technology& tech, const Floorplan& fp, const Net
           const auto  key = std::pair{via.name, via.orientation};
           auto        it  = vias.find(key);
           if (it == vias.end()) {
-            Cached_via decoded{via_geometry(tech, fp, via), {}};
+            Cached_via decoded{via_geometry(tech, fp, via), {}, {}};
+            decoded.bounds = decoded.shapes.front().rect;
             for (const auto& shape : decoded.shapes) {
+              decoded.bounds = decoded.bounds.hull(shape.rect);
               if (tech.layers.contains(shape.layer)) {
                 decoded.metals.insert(shape.layer);
               }
             }
             it = vias.emplace(key, std::move(decoded)).first;
           }
+          // The decoded rectangles and route point are already integral DBU. Check the translated
+          // extrema once per via placement, including every cut in a generated array.
+          const auto bounds = it->second.bounds.translated(previous->x, previous->y);
+          if (bounds.xl < INT32_MIN || bounds.yl < INT32_MIN || bounds.xh > INT32_MAX || bounds.yh > INT32_MAX) {
+            throw std::runtime_error("routing geometry cannot be represented in integer DEF DBU");
+          }
           for (const auto& shape : it->second.shapes) {
-            visit({shape.layer, scaled(shape.rect.translated(previous->x, previous->y), 1)});
+            visit({shape.layer, shape.rect.translated(previous->x, previous->y)});
           }
           const auto& metals = it->second.metals;
           if (metals.size() != 2 || !metals.contains(layer)) {

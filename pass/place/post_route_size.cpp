@@ -113,6 +113,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       return std::none_of(v.begin(), v.end(), [&](const auto& s) { return s.first < hi && lo < s.second; });
     };
     const double period = score.clock_period > 0 ? score.clock_period : 0;
+    const double target = io.setup_target_ps / score.time_unit_ps;
     std::vector<Pick> picks;
     std::vector<Pick> setup;
     for (const auto& [name, n] : nodes) {
@@ -126,7 +127,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       }
       const double stress = stress_of(*c, *p, score.time_unit_ps);
       const double slack  = p->slack.value_or(0);
-      const bool   on_worst = score.wns && *score.wns < 0 && slack < 0 && slack <= *score.wns + .1 * period;
+      const bool   on_worst = p->slack && score.wns && *score.wns < target && slack < target && slack <= *score.wns + .1 * period;
       if (stress <= 1 && !on_worst) {
         continue;
       }
@@ -136,7 +137,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       const auto  old_w = std::llround(old_m.width * routed.dbu);
       const double load    = *p->load_ff;
       const double now     = drive_cost(*c, load);
-      const double deficit = -slack * score.time_unit_ps;
+      const double deficit = (target - slack) * score.time_unit_ps;
       std::vector<const Buffer*> ladder;
       for (const auto& [cn, cand] : cells) {
         if (cn == c->name || cand.inputs != c->inputs || cand.output != c->output || cand.footprint != c->footprint || cand.area <= c->area
@@ -253,12 +254,19 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     }
     // --- which nets each pick touches: its own nets, and the nets with metal near its new footprint
     // footprint of the new master, widened by the spacing of each layer the new cell uses (spacing-aware exclusion)
-    std::map<std::string, double> margin;  // layer -> DBU
+    struct Change {
+      ph::Rect rect;
+      size_t   pick;
+    };
+    struct Layer_changes {
+      std::vector<Change> shapes;
+      double              max_height = 0.;
+    };
+    std::unordered_map<std::string, Layer_changes> changes;
     // Where the new master differs from the old one: its pin and obstruction shapes that no old shape on the same layer
     // covers. Other nets' metal within one pitch of those shapes is routed again with the pick (spacing-aware
     // exclusion); metal next to unchanged geometry stays.
     std::vector<ph::Rect>                                    footprint(picks.size());
-    std::vector<std::vector<std::pair<std::string, ph::Rect>>> zone(picks.size());
     for (size_t i = 0; i < picks.size(); ++i) {
       const auto& p    = picks[i];
       const auto& comp = routed.components[comp_of.at(p.instance)];
@@ -288,20 +296,24 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
           return;  // cut and well shapes route nothing
         }
         if (std::none_of(old_shapes.begin(), old_shapes.end(), [&](const auto& o) { return o.first == layer && o.second.contains(r); })) {
-          zone[i].emplace_back(layer, r);
-          if (!margin.contains(layer)) {
-            const auto& ly = tech.layers.at(layer);
-            // one routing pitch: a wire's own width and its spacing to the neighbour track
-            margin[layer] = std::max({ly.pitch_x, ly.pitch_y, 2 * ly.width}) * routed.dbu;
-          }
+          const auto& ly = tech.layers.at(layer);
+          const double gap = std::max({ly.pitch_x, ly.pitch_y, 2 * ly.width}) * routed.dbu;
+          const ph::Rect keepout{r.xl - gap, r.yl - gap, r.xh + gap, r.yh + gap};
+          auto& entry = changes[layer];
+          entry.shapes.push_back({keepout, i});
+          entry.max_height = std::max(entry.max_height, keepout.yh - keepout.yl);
         }
       });
+    }
+    for (auto& [layer, entry] : changes) {
+      std::ranges::sort(entry.shapes, {}, [](const Change& change) { return change.rect.yl; });
     }
     std::map<std::string, std::set<size_t>> picks_of_net;  // net -> picks that touch it
     std::unordered_map<std::string, size_t> pick_of;
     for (size_t i = 0; i < picks.size(); ++i) {
       pick_of.emplace(picks[i].instance, i);
     }
+    std::unordered_map<std::string, const ph::Net*> original_nets;
     for (const auto& net : routed.nets) {
       if (net.use == "POWER" || net.use == "GROUND") {
         continue;
@@ -315,16 +327,17 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       if (!net.wires.empty()) {
         try {
           ph::visit_route_geometry(tech, routed, net, [&](const ph::Shape& s) {
-            const auto mg = margin.find(s.layer);
-            if (mg == margin.end()) {
+            const auto it = changes.find(s.layer);
+            if (it == changes.end()) {
               return;
             }
-            for (size_t i = 0; i < picks.size(); ++i) {
-              for (const auto& [layer, r] : zone[i]) {
-                if (layer == s.layer && ph::Rect{r.xl - mg->second, r.yl - mg->second, r.xh + mg->second, r.yh + mg->second}.overlaps(s.rect)) {
-                  on.insert(i);
-                  break;
-                }
+            const auto& entry = it->second;
+            // A changed shape touching this wire must start at most one shape height below it.
+            const auto first = std::ranges::lower_bound(entry.shapes, s.rect.yl - entry.max_height, {},
+                                                        [](const Change& change) { return change.rect.yl; });
+            for (auto sh = first; sh != entry.shapes.end() && sh->rect.yl < s.rect.yh; ++sh) {
+              if (sh->rect.overlaps(s.rect)) {
+                on.insert(sh->pick);
               }
             }
           });
@@ -333,8 +346,16 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       }
       if (!on.empty()) {
         picks_of_net[net.name.str()] = std::move(on);
+        original_nets.emplace(net.name.str(), &net);
       }
     }
+    const auto restore_wires = [&](ph::Floorplan& fp, const std::set<std::string>& restore) {
+      for (auto& net : fp.nets) {
+        if (restore.contains(net.name.str())) {
+          net.wires = original_nets.at(net.name.str())->wires;
+        }
+      }
+    };
     // --- route the batch: new masters, touched nets without wires; the router verifies the whole design
     std::vector<char> active(picks.size(), 1);
     const auto        build = [&](const ph::Floorplan& base, const std::set<std::string>& strip) {
@@ -444,7 +465,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       write_list(only, touched);
       auto check = io.route(build(routed, touched), only, def);
       ++route_calls;
-      result = ph::read_def(def);
+      result = check.take_floorplan(def);
       fresh  = new_findings(check.findings);
       // Partial acceptance: the picks blamed by a new finding (an unrouted net is a "no-wires" finding) go back to
       // their old master, and their nets get their old wires back.
@@ -464,16 +485,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
           }
         }
         auto repaired = build(result, {});
-        for (auto& net : repaired.nets) {
-          if (back.contains(net.name.str())) {
-            for (const auto& old : routed.nets) {
-              if (old.name == net.name) {
-                net.wires = old.wires;
-                break;
-              }
-            }
-          }
-        }
+        restore_wires(repaired, back);
         // verify the restored frame (an empty net list routes nothing); where an old wire now meets new metal, that net
         // is routed again on the restored masters
         const auto vlist = io.dir + std::format("/post_size_{}r.nets", round);
@@ -513,7 +525,7 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
               net.wires.clear();
             }
           }
-          check = io.route(repaired, vlist, vdef);
+          check = io.route(std::move(repaired), vlist, vdef);
           ++route_calls;
           fresh = new_findings(check.findings);
           if (!fresh.empty()) {
@@ -533,25 +545,16 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
                   back2.insert(net);
                 }
               }
-              auto again = build(ph::read_def(vdef), {});
-              for (auto& net : again.nets) {
-                if (back2.contains(net.name.str())) {
-                  for (const auto& old : routed.nets) {
-                    if (old.name == net.name) {
-                      net.wires = old.wires;
-                      break;
-                    }
-                  }
-                }
-              }
+              auto again = build(check.take_floorplan(vdef), {});
+              restore_wires(again, back2);
               write_list(vlist, {});
-              check = io.route(again, vlist, vdef);
+              check = io.route(std::move(again), vlist, vdef);
               ++route_calls;
               fresh = new_findings(check.findings);
             }
           }
         }
-        result = ph::read_def(vdef);
+        result = check.take_floorplan(vdef);
       }
     } catch (const std::exception& e) {
       report += std::format(",\"kept\":false,\"reason\":\"route: {}\"}}", e.what());
@@ -643,10 +646,8 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     if (keep) {
       routed = std::move(result);
       score  = std::move(after);
-      std::ostringstream def_path;
       out.changed    = true;
       out.routed_def = io.dir + "/post_size_kept.def";
-      ph::write_def(routed, out.routed_def);
       for (size_t i = 0; i < picks.size(); ++i) {
         tried.insert(picks[i].instance);
         if (!active[i]) {
@@ -668,6 +669,9 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
       }
       placed.parasitics = saved_rc;
     }
+  }
+  if (out.changed) {
+    ph::write_def(routed, out.routed_def);
   }
   report += "]}";
   out.report = report;

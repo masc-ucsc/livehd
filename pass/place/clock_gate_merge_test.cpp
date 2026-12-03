@@ -40,7 +40,7 @@ protected:
     rapidjson::Document   report;
   };
   Run build(physical::Floorplan fp, double period, unsigned trials, double fraction = .05, const std::string& extra_sdc = {},
-            const std::map<std::string, std::string>& colors = {}, const std::string& history = {}) {
+            const std::map<std::string, std::string>& colors = {}, const std::string& history = {}, const std::string& waveform = {}) {
     const auto& tech = opts.technology();
     Run         out;
     auto&       result = out.placed;
@@ -68,7 +68,7 @@ protected:
         result.pin_locations[physical::connection_label({c.name, name})] = {c.place.x + x, c.place.y + y};
       }
     }
-    std::string sdc = std::string("create_clock -name io_aclk -period ") + std::to_string(period)
+    std::string sdc = std::string("create_clock -name io_aclk -period ") + std::to_string(period) + waveform
         + " [get_ports io_aclk]\nset_input_delay -clock io_aclk 2 [get_ports {en d0 d1 d2 d3 d4 d5 d6 d7}]\n"
           "set_output_delay -clock io_aclk 2 [all_outputs]\n";
     sdc += extra_sdc;
@@ -261,6 +261,78 @@ TEST_F(ClockGateMerge, RetainedGatePinsTheSourceCannotDriveJoinTheTree) {
   }
   EXPECT_TRUE(gated);
 }
+TEST_F(ClockGateMerge, InfeasibleForkMovesOnlyTheMovableCellToAnElectricallyReachableSite) {
+  auto fp = pair();
+  fp.die.xh = 4'600'000;
+  for (auto& row : fp.rows) {
+    row.count = 10'000;
+  }
+  auto& gate = fp.components[0];
+  auto& latch = fp.components[1];
+  ASSERT_EQ(gate.name, "a");
+  ASSERT_EQ(latch.name, "b");
+  gate.macro = "sky130_fd_sc_hd__nand2_1";
+  gate.place.x = 4'140'000;
+  latch.macro = "sky130_fd_sc_hd__dlxtn_1";
+  latch.place.status = physical::Status::FIXED;
+  const auto fixed = latch.place;
+  const auto far_x = gate.place.x;
+  for (auto& net : fp.nets) {
+    if (net.name == "io_aclk") {
+      net.connections = {{"PIN", "io_aclk"}, {"a", "A"}, {"b", "GATE_N"}};
+    } else if (net.name == "en") {
+      net.connections = {{"PIN", "en"}, {"b", "D"}};
+    } else if (net.name == "g0") {
+      net.connections.front() = {"a", "Y"};
+      for (int i = 4; i < 8; ++i) {
+        net.connections.push_back({"r" + std::to_string(i), "CLK"});
+      }
+    }
+  }
+  std::erase_if(fp.nets, [](const auto& net) { return net.name == "g1"; });
+  fp.nets.push_back({"enable_latched", {{"b", "Q"}, {"a", "B"}}});
+  opts.clock_compact_gate_forks = true;
+  opts.accepted_chunk_plan = std::make_shared<const std::string>(
+      R"({"chunks":[{"id":"core","box_dbu":[0,0,4600000,54400],"members":[]}]})");
+  const auto run = build(std::move(fp), 10, 0);
+  const auto& components = run.placed.floorplan.components;
+  EXPECT_EQ(components[1].place.x, fixed.x);
+  EXPECT_EQ(components[1].place.y, fixed.y);
+  EXPECT_GT(components[0].place.x, fixed.x + 1000);
+  EXPECT_LT(components[0].place.x, far_x);
+  ASSERT_EQ(run.report["relocated_phase_cells"].Size(), 1u);
+  EXPECT_STREQ(run.report["relocated_phase_cells"][0].GetString(), "a");
+  for (const auto& network : run.report["networks"].GetArray()) {
+    EXPECT_FALSE(network.HasMember("infeasible")) << network["source_net"].GetString();
+  }
+}
+
+TEST_F(ClockGateMerge, RisingLaunchToInvertedCaptureUsesTheActualFallingEdge) {
+  auto fp = pair();
+  auto net = [&](Name name) -> auto& { return *std::ranges::find(fp.nets, name, &physical::Net::name); };
+  fp.components.push_back({"phase", "sky130_fd_sc_hd__inv_1", fp.components[2].place});
+  std::erase(net("g0").connections, physical::Connection{"r0", "CLK"});
+  net("io_aclk").connections.push_back({"phase", "A"});
+  fp.nets.push_back({"opposite", {{"phase", "Y"}, {"r0", "CLK"}}});
+  opts.clock_balance               = true;
+  opts.clock_time_inverted_capture = true;
+  const std::string late = "set_input_delay -clock io_aclk 9 [get_ports d0]\n";
+  const auto half = build(fp, 10, 0, .05, late);
+  const auto short_high = build(fp, 10, 0, .05, late, {}, {}, " -waveform {0 3}");
+  const auto& h = half.report["useful_skew"];
+  const auto& s = short_high.report["useful_skew"];
+  ASSERT_TRUE(h.HasMember("timed_inverted_captures"));
+  ASSERT_TRUE(s.HasMember("timed_inverted_captures"));
+  EXPECT_EQ(h["timed_inverted_captures"].GetUint64(), 1u);
+  EXPECT_EQ(s["timed_inverted_captures"].GetUint64(), 1u);
+  EXPECT_NEAR(h["unbalanced_setup_ps"].GetDouble() - s["unbalanced_setup_ps"].GetDouble(), 2000., .1);
+  // Feedback from the inverted-clock flop launches on the opposite edge too.
+  std::erase(net("d0").connections, physical::Connection{"r0", "D"});
+  net("q0").connections.push_back({"r0", "D"});
+  const auto feedback = build(std::move(fp), 10, 0);
+  EXPECT_FALSE(feedback.report["useful_skew"].HasMember("timed_inverted_captures"));
+}
+
 TEST_F(ClockGateMerge, ASearchThatCannotRunSaysWhyInTheReport) {
   const auto run = build(pair(), 10, 2, .05, "set_clock_gating_check_nonsense 1 [get_ports en]\n");
   ASSERT_TRUE(run.report.HasMember("skipped_searches")) << "an unsupported SDC command must be reported";

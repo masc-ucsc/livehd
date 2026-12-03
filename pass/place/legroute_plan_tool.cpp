@@ -171,6 +171,12 @@ int main(int argc, char** argv) {
     }
   }
   livehd::placement::Legroute_options lopt;
+  const char* pin_spread_def = std::getenv("PIN_SPREAD_DEF");
+  lopt.spread_full_pins = pin_spread_def != nullptr;
+  if (pin_spread_def && std::ranges::any_of(fp.nets, [](const auto& net) { return !net.wires.empty(); })) {
+    std::fprintf(stderr, "pin spread requires a placement without routed regular nets\n");
+    return 2;
+  }
   lopt.capacity_share = std::stod(argv[2]);
   lopt.global_pattern = true;
   if (const char* v = std::getenv("PIN_CHARGE")) lopt.pin_charge = std::atof(v);           // pin-aware capacity (default 1, 0 off)
@@ -215,6 +221,7 @@ int main(int argc, char** argv) {
     std::printf("feedback %zu gcells, %zu tracks cut\n", lopt.gcell_cuts.size(), cut);
   }
   livehd::placement::Legroute_congestion cg;
+  livehd::placement::Legroute_cut_check  cut;
   livehd::gcell::Hints                   hints;  // env HINTS=path: the gcell hints file for `lhd route --set route.gcell_hints=path`
   const auto                             plan = livehd::placement::legroute_plan(tech,
                                                      fp,
@@ -225,7 +232,17 @@ int main(int argc, char** argv) {
                                                      100000,
                                                      &cg,
                                                      nullptr,
-                                                     std::getenv("HINTS") ? &hints : nullptr);
+                                                     std::getenv("HINTS") ? &hints : nullptr, &cut);
+  std::printf("signal cut: %zu nets across %s %d, %zu admitted tracks, ratio %.3f\n",
+              cut.cut_nets, cut.cut_vertical ? "column" : "row", cut.cut_index, cut.cut_tracks, cut.cut_ratio);
+  if (pin_spread_def) {
+    for (const auto& move : plan.pin_moves) {
+      fp.components.at(move.component).place.x = move.x;
+      fp.components.at(move.component).place.y = move.y;
+    }
+    ph::write_def(fp, pin_spread_def);
+    std::printf("pin spread: %zu cells in proposal\n", plan.pin_moves.size());
+  }
   for (int h : {1, 0}) {
     const auto& dem = h ? cg.demand_h : cg.demand_v;
     const auto& lim = h ? cg.limit_h : cg.limit_v;

@@ -419,6 +419,8 @@ filegroup(
         "planning_selection.hpp",
         "boundary_pins.hpp",
         "busorder.hpp",
+        "quadratic_seed.cpp",
+        "quadratic_seed.hpp",
         "region_mesh.cpp",
         "region_mesh.hpp",
         "capacity_bins.cpp",
@@ -606,6 +608,21 @@ cc_test(
     srcs = ["filler_budget_test.cpp"],
     copts = COPTS,
     deps = [":filler_budget", "@googletest//:gtest_main"],
+)
+
+cc_library(
+    name = "quadratic_seed",
+    srcs = ["quadratic_seed.cpp"],
+    hdrs = ["quadratic_seed.hpp"],
+    copts = COPTS,
+    deps = ["@dreamplace//dreamplace/native:placer"],
+)
+
+cc_test(
+    name = "quadratic_seed_test",
+    srcs = ["quadratic_seed_test.cpp"],
+    copts = COPTS,
+    deps = [":quadratic_seed", "@googletest//:gtest_main"],
 )
 
 cc_library(
@@ -932,6 +949,7 @@ cc_library(
         ":centroid_record",
         ":gui",
         ":macro_dead_space",
+        ":quadratic_seed",
         ":region_mesh",
         ":custom_cells",
         ":multirow",

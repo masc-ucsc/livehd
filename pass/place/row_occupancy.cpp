@@ -50,31 +50,56 @@ std::vector<Row_gaps> unoccupied_rows(const physical::Technology& tech, const ph
 std::optional<Ann_place> closest_free_site(const physical::Floorplan& fp, const std::vector<Row_gaps>& rows,
                                            const physical::Macro& master, double cx, double cy, unsigned padding_sites) {
   const auto width = std::llround(master.width * fp.dbu), height = std::llround(master.height * fp.dbu);
-  if (width <= 0 || height <= 0) {
+  if (width <= 0 || height <= 0 || !std::isfinite(cx) || !std::isfinite(cy)) {
     return {};
   }
   Ann_place pose;
   double    best = std::numeric_limits<double>::infinity();
-  for (const auto& row : rows) {
+  size_t best_row = rows.size();
+  auto above = std::ranges::lower_bound(rows, cy, {}, &Row_gaps::y);
+  auto below = above;
+  while (above != rows.end() || below != rows.begin()) {
+    const double up = above == rows.end() ? std::numeric_limits<double>::infinity() : std::abs(above->y - cy);
+    const double down = below == rows.begin() ? std::numeric_limits<double>::infinity() : std::abs(std::prev(below)->y - cy);
+    if (std::min(up, down) > best) {
+      break;
+    }
+    const auto it = down < up ? --below : above++;
+    const auto& row = *it;
     const auto& source = fp.rows[row.source];
-    if (source.site != master.site || !physical::orientation_allowed(master, source.orientation) || row.height != height
-        || std::abs(row.y - cy) > best) {
+    if (source.site != master.site || !physical::orientation_allowed(master, source.orientation) || row.height != height) {
       continue;
     }
     const auto sites = (width + row.step - 1) / row.step;
-    for (const auto& [start,end] : row.free) {
-      const int64_t lo=start+padding_sites,hi=end-padding_sites;
+    const int64_t aim = std::llround((cx - row.x) / row.step);
+    const auto consider = [&](const auto& gap) {
+      const int64_t lo = gap.first + padding_sites, hi = gap.second - padding_sites;
       if (hi - lo < sites) {
-        continue;
+        return false;
       }
-      const auto site     = std::clamp<int64_t>(std::llround((cx - row.x) / row.step), lo, hi - sites);
+      const auto site     = std::clamp<int64_t>(aim, lo, hi - sites);
       const auto x        = row.x + site * row.step;
       const auto distance = std::abs(x - cx) + std::abs(row.y - cy);
-      if (distance < best) {
+      const auto index    = size_t(it - rows.begin());
+      if (distance < best || (distance == best && (index < best_row || (index == best_row && x < pose.x)))) {
         best             = distance;
+        best_row         = index;
         pose             = Ann_place(x, row.y, width, height);
         pose.orientation = source.orientation;
         pose.status      = physical::Status::PLACED;
+      }
+      return true;
+    };
+    // On either side of the requested padded origin the first gap wide enough is closest.
+    const auto split = row.free.upper_bound(aim - padding_sites);
+    for (auto left = split; left != row.free.begin();) {
+      if (consider(*--left)) {
+        break;
+      }
+    }
+    for (auto right = split; right != row.free.end(); ++right) {
+      if (consider(*right)) {
+        break;
       }
     }
   }
@@ -133,6 +158,7 @@ std::vector<Row_gaps> row_gaps(const ph::Technology& tech, const ph::Floorplan& 
   std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return std::tie(a.y, a.x) < std::tie(b.y, b.x); });
   for (size_t i = 0; i < rows.size(); ++i) {
     const auto& a = rows[i];
+    rows[i].prefix_top = i ? std::max(*rows[i - 1].prefix_top, a.y + a.height) : a.y + a.height;
     for (size_t j = i + 1; j < rows.size() && rows[j].y < a.y + a.height; ++j) {
       const auto& b = rows[j];
       if (std::max(a.x, b.x) < std::min(a.x + a.count * a.step, b.x + b.count * b.step)) {
@@ -154,7 +180,12 @@ ph::Rect gaps_extent(const std::vector<Row_gaps>& rows) {
 }
 
 void reserve_gaps(std::vector<Row_gaps>& rows, const ph::Rect& b) {
-  for (auto& row : rows) {
+  auto begin = rows.begin();
+  if (!rows.empty() && rows.back().prefix_top) {
+    begin = std::ranges::upper_bound(rows, b.yl, {}, [](const Row_gaps& row) { return *row.prefix_top; });
+  }
+  for (auto it = begin; it != rows.end(); ++it) {
+    auto& row = *it;
     if (row.y >= b.yh) {
       break;
     }

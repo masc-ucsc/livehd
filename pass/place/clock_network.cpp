@@ -618,19 +618,38 @@ struct Phase_moves {
   std::map<std::string, Point> pins;
 };
 
-Phase_moves place_private_phases(const Result& placed, const physical::Technology& tech, const pcrs::Gate_clock_paths& gates,
-                                 const Clock_instances& instances) {
+void record_phase_pose(Phase_moves& result, const Result& placed, const physical::Component& cell, const physical::Macro& master,
+                       const Ann_place& pose) {
+  const auto& fp = placed.floorplan;
+  result.poses.emplace(&cell - fp.components.data(), pose);
+  for (const auto& [terminal, info] : master.pins) {
+    const auto label = physical::connection_label(cell.name, terminal);
+    if (placed.pin_locations.contains(label)) {
+      const auto off = placement_pin_offset(master, terminal, pose.orientation, fp.dbu);
+      result.pins.emplace(label, Point{pose.x + off.first, pose.y + off.second});
+    }
+  }
+}
+
+bool movable_phase_cell(const physical::Floorplan& fp, const physical::Component& cell, const physical::Macro& master) {
+  return cell.place.status == physical::Status::PLACED && master.klass.starts_with("CORE") && !master.origin_x && !master.origin_y
+         && std::ranges::none_of(fp.blockages, [&](const auto& b) { return b.component == cell.name; });
+}
+
+Phase_moves place_clock_phases(const Result& placed, const physical::Technology& tech, const pcrs::Gate_clock_paths& gates,
+                               const Clock_instances& instances, bool compact, const liberty::timing::Library& timing,
+                               const std::vector<pcrs::Clock_driver>& drivers, const pcrs::Clock_limits& limits,
+                               const Clock_chunk_homes& homes, const std::map<std::string, Node, std::less<>>& nodes) {
   Phase_moves result;
   const auto& fp = placed.floorplan;
-  if (gates.private_phase_targets.empty() || fp.rows.empty()) {
+  if (fp.rows.empty() || (gates.private_phase_targets.empty() && (!compact || gates.leaf_group.empty()))) {
     return result;
   }
   auto rows = unoccupied_rows(tech, fp);
   for (const auto& [name, target] : gates.private_phase_targets) {
     const auto& c = *instances.at(name);
     const auto& m = tech.macros.at(c.macro);
-    if (c.place.status != physical::Status::PLACED || !m.klass.starts_with("CORE") || m.origin_x || m.origin_y
-        || std::ranges::any_of(fp.blockages, [&](const auto& b) { return b.component == name; })) {
+    if (!movable_phase_cell(fp, c, m)) {
       continue;
     }
     const auto&  pin = placed.pin_locations.at(target);
@@ -640,12 +659,158 @@ Phase_moves place_private_phases(const Result& placed, const physical::Technolog
       continue;
     }
     reserve_gaps(rows, physical::placed_rect(m, *pose, fp.dbu, {0, 0, m.width, m.height}));
-    result.poses.emplace(&c - fp.components.data(), *pose);
-    for (const auto& [terminal, info] : m.pins) {
-      const auto label = physical::connection_label(c.name, terminal);
-      if (placed.pin_locations.contains(label)) {
-        const auto off = placement_pin_offset(m, terminal, pose->orientation, fp.dbu);
-        result.pins.emplace(label, Point{pose->x + off.first, pose->y + off.second});
+    record_phase_pose(result, placed, c, m, *pose);
+  }
+  if (!compact || std::ranges::any_of(fp.nets, [](const auto& net) { return !net.wires.empty(); })) {
+    return result;
+  }
+  // These pins share an electrical clock edge at a latch-based gate. Keep the fork intact.
+  // Only try moving its members if no permitted driver can serve their actual positions.
+  std::set<size_t> fork_nets;
+  for (const auto& gate : gates.gates) {
+    fork_nets.insert(gate.upstream_net);
+  }
+  std::map<std::string, std::vector<physical::Connection>> groups;
+  std::unordered_map<Name, size_t> membership;
+  for (size_t n : fork_nets) {
+    for (const auto& conn : fp.nets[n].connections) {
+      const auto label = physical::connection_label(conn);
+      if (const auto g = gates.leaf_group.find(label); g != gates.leaf_group.end()) {
+        ++membership[conn.instance];
+        if (!gates.direct_sinks.contains(n) || !gates.direct_sinks.at(n).contains(label)) {
+          groups[g->second].push_back(conn);
+        }
+      }
+    }
+  }
+  for (const auto& [group, pins] : groups) {
+    if (pins.size() < 2 || pins.size() > limits.fanout) {
+      continue;
+    }
+    std::vector<pcrs::Clock_sink> sinks;
+    std::vector<double> xs, ys, stationary_x, stationary_y;
+    std::vector<bool> movable;
+    for (const auto& conn : pins) {
+      const auto label = physical::connection_label(conn);
+      const auto& pos = result.pins.contains(label) ? result.pins.at(label) : placed.pin_locations.at(label);
+      const auto& cell = *instances.at(conn.instance.str());
+      const auto& pin = load_pin(timing, cell, conn);
+      sinks.push_back({label, pos.first / fp.dbu, pos.second / fp.dbu, max_input_cap(pin), false, pin.max_transition_ps.value_or(0)});
+      sinks.back().coupled_group = group;
+      xs.push_back(pos.first);
+      ys.push_back(pos.second);
+      movable.push_back(membership.at(conn.instance) == 1 && !result.poses.contains(&cell - fp.components.data())
+                        && movable_phase_cell(fp, cell, tech.macros.at(cell.macro)));
+      if (!movable.back()) {
+        stationary_x.push_back(pos.first);
+        stationary_y.push_back(pos.second);
+      }
+    }
+    const auto fits = [&] {
+      try {
+        return pcrs::plan_clock_leaves(sinks, drivers, limits).size() == 1;
+      } catch (const pcrs::Clock_infeasible&) {
+        return false;
+      }
+    };
+    if (fits()) {
+      continue;
+    }
+    const std::vector<std::array<double, 4>>* region = nullptr;
+    if (!homes.regions.empty()) {
+      const auto home = [&](const physical::Connection& conn) {
+        const auto label = physical::connection_label(conn);
+        return homes.home(conn, nodes, instances, false, placed.pin_locations.at(label));
+      };
+      if (homes.regions.size() == 1) {
+        region = &homes.regions.begin()->second;
+      } else {
+        const auto owner = home(pins.front());
+        if (!std::ranges::all_of(pins, [&](const auto& conn) { return home(conn) == owner; })) {
+          continue;
+        }
+        region = &homes.regions.at(owner);
+      }
+    }
+    const auto inside_region = [&](const Ann_place& pose) {
+      return !region || std::ranges::any_of(*region, [&](const auto& box) {
+        return pose.x >= box[0] && pose.y >= box[1] && pose.x + pose.width <= box[2] && pose.y + pose.height <= box[3];
+      });
+    };
+    const auto median = [](std::vector<double>& a) {
+      std::ranges::sort(a);
+      return std::midpoint(a[(a.size() - 1) / 2], a[a.size() / 2]);
+    };
+    const double cx = median(stationary_x.empty() ? xs : stationary_x);
+    const double cy = median(stationary_y.empty() ? ys : stationary_y);
+    std::vector<size_t> order(pins.size());
+    std::iota(order.begin(), order.end(), 0);
+    const auto distance = [&](size_t i) { return std::abs(sinks[i].x_um * fp.dbu - cx) + std::abs(sinks[i].y_um * fp.dbu - cy); };
+    std::ranges::stable_sort(order, std::greater<>{}, distance);
+    auto trial_rows = rows;
+    Phase_moves trial;
+    for (size_t i : order) {
+      if (!movable[i]) {
+        continue;
+      }
+      const auto& conn = pins[i];
+      const auto& cell = *instances.at(conn.instance.str());
+      const auto& master = tech.macros.at(cell.macro);
+      const auto off = placement_pin_offset(master, conn.pin, cell.place.orientation, fp.dbu);
+      auto pose = closest_free_site(fp, trial_rows, master, cx - off.first, cy - off.second);
+      if (!pose || !inside_region(*pose)) {
+        continue;
+      }
+      const auto position = [&](const Ann_place& candidate) {
+        const auto offset = placement_pin_offset(master, conn.pin, candidate.orientation, fp.dbu);
+        return Point{candidate.x + offset.first, candidate.y + offset.second};
+      };
+      const auto [x, y] = position(*pose);
+      if (std::abs(x - cx) + std::abs(y - cy) >= distance(i)) {
+        continue;
+      }
+      const auto set_position = [&](const Ann_place& candidate) {
+        const auto [px, py] = position(candidate);
+        sinks[i].x_um = px / fp.dbu;
+        sinks[i].y_um = py / fp.dbu;
+      };
+      set_position(*pose);
+      const bool feasible = fits();
+      if (feasible) {
+        // The median is only a direction. Keep the nearest tested legal pose that
+        // still lets the complete fork meet the characterized electrical limits.
+        const auto far = *pose;
+        double lo = 0, hi = 1;
+        for (int step = 0; step < 8; ++step) {
+          const double t = std::midpoint(lo, hi);
+          auto probe = closest_free_site(fp, trial_rows, master, std::lerp(double(cell.place.x), double(far.x), t),
+                                         std::lerp(double(cell.place.y), double(far.y), t));
+          if (!probe || !inside_region(*probe)) {
+            lo = t;
+            continue;
+          }
+          set_position(*probe);
+          if (fits()) {
+            hi = t;
+            if (std::abs(probe->x - cell.place.x) + std::abs(probe->y - cell.place.y)
+                < std::abs(pose->x - cell.place.x) + std::abs(pose->y - cell.place.y)) {
+              pose = probe;
+            }
+          } else {
+            lo = t;
+          }
+        }
+        set_position(*pose);
+      }
+      reserve_gaps(trial_rows, physical::placed_rect(master, *pose, fp.dbu, {0, 0, master.width, master.height}));
+      record_phase_pose(trial, placed, cell, master, *pose);
+      if (feasible) {
+        std::fprintf(stderr, "PCRS: compacted %zu of %zu cells for a common clock leaf at %s\n",
+                     trial.poses.size(), pins.size(), group.c_str());
+        result.poses.merge(trial.poses);
+        result.pins.merge(trial.pins);
+        rows.swap(trial_rows);
+        break;
       }
     }
   }
@@ -1094,7 +1259,10 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
       }
     }
   }
-  const auto phases       = place_private_phases(placed, tech.lef, gates, instances);
+  const auto& accepted_plan = placed.accepted_chunk_plan ? placed.accepted_chunk_plan : options.accepted_chunk_plan;
+  const Clock_chunk_homes chunk_homes(accepted_plan);
+  const auto phases = place_clock_phases(placed, tech.lef, gates, instances, options.clock_compact_gate_forks,
+                                         timing, drivers, limits, chunk_homes, nodes);
   const auto pin_position = [&](const std::string& label) -> Point {
     if (const auto it = phases.pins.find(label); it != phases.pins.end()) {
       return it->second;
@@ -1144,8 +1312,6 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
 
   std::vector<Clock_distribution> plans;
   std::unordered_set<uint64_t>    reset_stage_pins;  // synth.place.pcrs.reset_follow_sinks: graph pins of reset-pipeline flops
-  const auto&             accepted_plan = placed.accepted_chunk_plan ? placed.accepted_chunk_plan : options.accepted_chunk_plan;
-  const Clock_chunk_homes chunk_homes(accepted_plan);
   std::set<std::string>   buffers;
   for (size_t i = 0; i < fp.nets.size(); ++i) {
     if (!roles.clock_nets.at(i)) {
@@ -2116,7 +2282,14 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     const auto build = [&](const Clock_schedule& requested) {
       plan(requested);
       Clock_trial_layout trial{fp, {}};
-      trial.score_half_cycle = options.clock_score_half_cycle;
+      trial.score_half_cycle = options.clock_score_half_cycle || options.clock_time_inverted_capture;
+      if (options.clock_time_inverted_capture && sdc.clocks.size() == 1 && !sdc.clocks.front().generated) {
+        const auto& clock = sdc.clocks.front();
+        const double high = clock.waveform_given ? clock.fall_ps - clock.rise_ps : clock.period_ps / 2;
+        if (high > 0 && high < clock.period_ps) {
+          trial.falling_to_rising_ps = clock.period_ps - high;
+        }
+      }
       for (const auto& [index, pose] : phases.poses) {
         trial.floorplan.components.at(index).place = pose;
       }
@@ -2332,6 +2505,10 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     if (useful_skew->half_cycle_endpoints) {
       writer.Key("half_cycle_endpoints");
       writer.Uint64(useful_skew->half_cycle_endpoints);
+    }
+    if (useful_skew->timed_inverted_captures) {
+      writer.Key("timed_inverted_captures");
+      writer.Uint64(useful_skew->timed_inverted_captures);
     }
     if (!useful_skew->unsupported_checks.empty()) {
       writer.Key("unsupported_checks");

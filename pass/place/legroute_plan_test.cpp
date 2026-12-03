@@ -13,6 +13,66 @@
 namespace livehd::placement {
 using Fixture = Legroute_test_frame;
 
+TEST(LegroutePlan, FixedLogicPinsUseTheirOccupiedSitesAndMovablePinsStillNeedFreeSites) {
+  Fixture f(8, 1);
+  std::vector<size_t> cells;
+  for (int i = 0; i < 4; ++i) {
+    cells.push_back(f.cell("inv", i * 100, 0));
+    if (i < 3) {
+      f.fp.components.back().place.status = ph::Status::FIXED;
+    }
+  }
+  for (size_t i = 0; i < cells.size(); ++i) {
+    f.net({{cells[i], "Y"}, {cells[(i + 1) % cells.size()], "A"}});
+  }
+  Legroute_options opt;
+  opt.tile_flops = 32;
+  const auto full = legroute_plan(f.tech, f.fp, f.timing, opt);
+  EXPECT_DOUBLE_EQ(full.pin_peak, 1);
+  EXPECT_EQ(full.pin_full_gcells, 0u);
+
+  // One additional movable input on the two remaining sites.
+  const auto extra = f.cell("inv", 300, 0);
+  f.fp.nets.front().connections.push_back({f.fp.components[extra].name, "A"});
+  const auto crowded = legroute_plan(f.tech, f.fp, f.timing, opt);
+  EXPECT_DOUBLE_EQ(crowded.pin_peak, 1.5);
+  EXPECT_EQ(crowded.pin_full_gcells, 1u);
+}
+
+TEST(LegroutePlan, SpreadsOnlyMovableCellsFromPinFullGcellsAndRemeasuresTheProposal) {
+  Fixture f(64, 8);
+  std::vector<size_t> cells;
+  for (int i = 0; i < 8; ++i) {
+    cells.push_back(f.cell("inv", 800, 500));
+  }
+  f.fp.components.front().place.status = ph::Status::FIXED;
+  for (size_t i = 0; i < cells.size(); ++i) {
+    f.net({{cells[i], "Y"}, {cells[(i + 1) % cells.size()], "A"}});
+  }
+  Legroute_options opt;
+  opt.tile_rows   = 2;
+  opt.tile_flops  = 1;
+  opt.clock_charge = false;
+  const auto before = legroute_plan(f.tech, f.fp, f.timing, opt);
+  ASSERT_GT(before.pin_full_gcells, 0u);
+  EXPECT_TRUE(before.pin_moves.empty());
+  opt.spread_full_pins = true;
+  const auto proposal  = legroute_plan(f.tech, f.fp, f.timing, opt);
+  ASSERT_FALSE(proposal.pin_moves.empty());
+  for (const auto& m : proposal.pin_moves) {
+    ASSERT_NE(m.component, cells.front());
+    auto& pos = f.fp.components.at(m.component).place;
+    EXPECT_EQ(pos.x, 800);
+    EXPECT_EQ(pos.y, 500);
+    pos.x = m.x;
+    pos.y = m.y;
+  }
+  const auto after = legroute_plan(f.tech, f.fp, f.timing, opt);
+  EXPECT_EQ(after.pin_full_gcells, 0u);
+  EXPECT_EQ(after.unrouted, 0u);
+  EXPECT_TRUE(after.pin_moves.empty());
+}
+
 TEST(LegroutePlan, TreeReportKeepsEveryPinOfASingleTileNet) {
   Fixture f(64, 4);
   const auto a = f.cell("inv", 0, 0), b = f.cell("inv", 0, 0), c = f.cell("inv", 2500, 250);
@@ -122,7 +182,11 @@ TEST(LegroutePlan, ReportsOverflowPerDirectionAndCapacityPerLayer) {
   opt.global_rounds = 2;
   opt.global_margin = 0;  // the nets cannot leave their row: the negotiation ends with horizontal overflow
   Legroute_congestion map;
-  const auto          plan = legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 100000, &map);
+  Legroute_cut_check  cut;
+  const auto          plan = legroute_plan(f.tech, f.fp, f.timing, opt, {}, nullptr, 100000, &map, nullptr, nullptr, &cut);
+  EXPECT_EQ(cut.cut_nets, 12u);
+  EXPECT_TRUE(cut.cut_vertical);
+  EXPECT_DOUBLE_EQ(cut.span_ratio_v, 0.);
   EXPECT_EQ(plan.unrouted, 0u);
   EXPECT_GT(plan.overflow_tracks_h, 0u);
   EXPECT_EQ(plan.overflow_tracks_v, 0u);

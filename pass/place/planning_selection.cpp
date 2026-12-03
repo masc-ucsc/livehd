@@ -14,13 +14,14 @@ Planning_selection::Planning_selection(double max_degradation_ps) : limit(max_de
   }
 }
 
-bool Planning_selection::consider(unsigned round, size_t routing_score, const timing::Feedback& timing) {
+bool Planning_selection::consider(unsigned round, size_t routing_score, const timing::Feedback& timing, bool capacity_fit) {
   if (!samples.empty() && (!selected || round <= samples.back().round)) {
     throw std::invalid_argument("planning candidates require a valid reference and increasing round numbers");
   }
   Sample sample;
   sample.round         = round;
   sample.routing_score = routing_score;
+  sample.capacity_fit  = capacity_fit;
   sample.ranking_only  = timing.ranking_only;
   uint64_t   scope     = 14695981039346656037ULL;
   const auto include   = [&](std::string_view label, double slack, bool clock) {
@@ -58,7 +59,9 @@ bool Planning_selection::consider(unsigned round, size_t routing_score, const ti
     reference_scope = scope;
   } else {
     const auto& reference = samples.front();
-    if (routing_score > incumbent_score) {
+    if (incumbent_fits && !capacity_fit) {
+      sample.reason = "capacity_worse";
+    } else if (capacity_fit == incumbent_fits && routing_score > incumbent_score) {
       sample.reason = "routing_worse";
     } else if (limit >= 0 && !sample.worst_data_slack_ps) {
       sample.reason = "timing_missing";
@@ -77,6 +80,7 @@ bool Planning_selection::consider(unsigned round, size_t routing_score, const ti
   if (samples.back().accepted) {
     selected        = round;
     incumbent_score = routing_score;
+    incumbent_fits  = capacity_fit;
   } else if (samples.size() == 1) {
     throw std::runtime_error(
         "legroute planning timing guard requires finite nonclock data-pin slack on the initial measured candidate");
@@ -123,7 +127,8 @@ void Planning_selection::write(std::ostream& out) const {
     const auto& s = samples[i];
     out << (i ? "," : "") << "{\"round\":" << s.round << ",\"routing_score\":" << s.routing_score << ",\"worst_data_slack_ps\":";
     number(s.worst_data_slack_ps);
-    out << ",\"data_pins\":" << s.data_pins << ",\"ranking_only\":" << (s.ranking_only ? "true" : "false")
+    out << ",\"data_pins\":" << s.data_pins << ",\"capacity_fit\":" << (s.capacity_fit ? "true" : "false")
+        << ",\"ranking_only\":" << (s.ranking_only ? "true" : "false")
         << ",\"accepted\":" << (s.accepted ? "true" : "false") << ",\"reason\":" << std::quoted(s.reason) << '}';
   }
   out << "]}\n";

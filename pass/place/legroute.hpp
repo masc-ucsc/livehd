@@ -60,6 +60,7 @@ struct Legroute_options {
   // local_soft_keep_hard: the hard pins still count (Sky130: the gcells with many hard pins hold the unrouted nets).
   // Default keep_hard_pins (2026-12-02, L4 package of 3p-pnrflow phase 4/6).
   bool     local_soft = true, local_soft_keep_hard = true;
+  bool     spread_full_pins = false;  // propose local moves for movable cells in gcells over real pin capacity
   // Tracks per routing layer and tile kept out of the capacity. 0 for planning; the place.area=auto oracle keeps
   // the value it was calibrated with (area_fit.cpp).
   unsigned reserved_tracks     = 0;
@@ -72,7 +73,7 @@ struct Legroute_options {
   // and the tracks to take out of that gcell's capacity in both directions, so the next global route sends fewer nets
   // through it. From the router's gcell report (route/gcell_fail.tsv).
   std::vector<std::pair<int, int>> gcell_cuts;
-  // Opt-in bounded FastRoute-derived L/Z seed for <=32 endpoints; failed patterns fall back to the native maze.
+  // Bounded L/Z patterns for small nets and sparse broadcasts spanning more tiles than the maze pop budget.
   bool     global_pattern      = false;
   unsigned global_margin       = 8;  // tiles around a net's bounding box the path search covers (grown when no path fits)
   // negotiation rounds of the router: the nets on an edge over its share reroute under a present-congestion cost
@@ -177,6 +178,7 @@ struct Legroute_plan_report {
   // route edges from such trees.
   size_t             crossing_nets = 0, maze_nets = 0, maze_gcells = 0;
   size_t             pattern_work = 0, pattern_work_limited = 0;
+  size_t             monotone_reroutes = 0, monotone_cells = 0;
   size_t             topology_disconnected = 0;
   double             seconds               = 0;
   // What the rounds rank a placement by: unresolved nets, overflowing tracks and overflowing edges. 0: the route fits.
@@ -197,7 +199,8 @@ struct Legroute_plan_report {
   // split over the gcells it covers; the terminal legalizer's reach from a global placement) over their placeable area. Pins: the gcell's connected cell pins per placeable site (one pin per site
   // column of a row). Hard pins: over the via landings of the lowest routed layer in the gcell (legroute_plan.cpp, the
   // capacity model's). Route: the routed demand of the gcell's edges over their admitted capacity. Peaks are the worst
-  // gcell's ratio; *_full_gcells count those over 1.0. Reported only: nothing here changes the residual or the rounds.
+  // gcell's ratio; *_full_gcells count those over 1.0. The real verdict uses these counts and the planning gate
+  // prefers rounds that fit. The comfort residual used to steer placement is computed separately.
   struct Gcell_over {
     std::string term;  // "route_h", "route_v", "density", "pins", "hard_pins"
     int         col = 0, row = 0;
@@ -209,6 +212,11 @@ struct Legroute_plan_report {
   // reported only, beside the 5 x 5 measure that is the real capacity: one gcell alone, and 3 x 3 gcells
   double                  density_gcell_peak = 0, density_near_peak = 0;
   size_t                  density_gcell_full = 0, density_near_full = 0;
+  struct Pin_move {
+    size_t  component;
+    int64_t x, y;  // proposed lower-left in DBU, before terminal legalization
+  };
+  std::vector<Pin_move> pin_moves;
   std::vector<Gcell_over> full_gcells;             // the worst over 1.0, worst first, a few per term
   size_t                  routing_residual() const { return unrouted + overflow_tracks + overflow_edges + maze_excess; }
   size_t             local_residual() const { return hard_pin_excess + density_gcells + internal_pin_gcells + external_pin_gcells; }
@@ -252,6 +260,7 @@ struct Legroute_cut_check {
   bool   cut_vertical = true;                     // a column boundary (crossed by horizontal tracks)
   int    cut_index    = -1;                       // the column (row) left of (below) the boundary
   size_t cut_nets = 0, cut_tracks = 0;
+  size_t minimum_overflow = 0;  // sum of unavoidable excess tracks on disjoint row and column cuts
   double hot_share = 0;  // share of gcells at or over 1 on H, V or the gcell limits (hard_pin_use)
 };
 Legroute_cut_check   legroute_cut_check(const Legroute_congestion&, const std::vector<std::array<int, 4>>& net_boxes);
@@ -273,7 +282,7 @@ Legroute_shortage    legroute_shortage(const Legroute_plan_report&, const Legrou
 Legroute_plan_report legroute_plan(const physical::Technology&, physical::Floorplan&, const timing::Feedback&,
                                    const Legroute_options&, const Legroute_power& = {}, const physical::Tech_profile* = nullptr,
                                    size_t net_pops = 100000, Legroute_congestion* congestion = nullptr, std::ostream* tree_report = nullptr,
-                                   gcell::Hints* hints = nullptr);  // hints: the gcell decisions for the detailed router
+                                   gcell::Hints* hints = nullptr, Legroute_cut_check* cut = nullptr);
 void                 write_legroute_plan_failures(const Legroute_plan_report&, const std::string& path);
 // The routing part of a plan report as one JSON object (no trailing newline): counts, overflow per direction and
 // the per-layer capacity.

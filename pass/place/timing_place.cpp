@@ -208,34 +208,40 @@ void refresh_timing_weights(Result& state, const Options& options, const Timing_
 }
 void refresh_timing_weights(Result& state, const Options& options, const Timing_feedback& timing,
                             const Prects_library& library_roles) {
-  std::optional<Prects_networks> controls;
-  if (!state.floorplan.nets.empty()) {
-    const auto& tech  = options.technology().lef;
-    auto        roles = library_roles;
-    if (!roles.override_controls) {
-      roles.ports.insert(state.prects.ports.begin(), state.prects.ports.end());
-      roles.pins.insert(state.prects.pins.begin(), state.prects.pins.end());
+  const auto controls = timing_weight_controls(state, options, timing, library_roles);
+  state.net_weights = smoothed_timing_weights(*state.parasitics, options, timing, state.net_weights, &controls);
+}
+Prects_networks timing_weight_controls(const Result& state, const Options& options, const Timing_feedback& timing,
+                                       const Prects_library& library_roles) {
+  if (state.floorplan.nets.empty()) {
+    return {};
+  }
+  auto roles = library_roles;
+  if (!roles.override_controls) {
+    roles.ports.insert(state.prects.ports.begin(), state.prects.ports.end());
+    roles.pins.insert(state.prects.pins.begin(), state.prects.pins.end());
+  }
+  return prects_networks(options.technology().lef, state.floorplan, roles, timing);
+}
+std::map<std::string, double> smoothed_timing_weights(const physical::Parasitics& nets, const Options& options,
+                                                      const Timing_feedback& timing, const std::map<std::string, double>& previous,
+                                                      const Prects_networks* controls) {
+  auto target = data_timing_weights(nets, timing, options.timing_min_weight, options.timing_max_weight,
+                                    options.timing_margin, options.timing_exponent, controls);
+  auto old = previous.begin();
+  for (auto& [driver, weight] : target) {
+    while (old != previous.end() && old->first < driver) {
+      ++old;
     }
-    controls = prects_networks(tech, state.floorplan, roles, timing);
+    const double before = old != previous.end() && old->first == driver ? old->second : 1.0;
+    weight = (1 - options.timing_smoothing) * before + options.timing_smoothing * weight;
   }
-  const auto                    target = data_timing_weights(*state.parasitics,
-                                                             timing,
-                                                             options.timing_min_weight,
-                                                             options.timing_max_weight,
-                                                             options.timing_margin,
-                                                             options.timing_exponent,
-                                                             controls ? &*controls : nullptr);
-  std::map<std::string, double> current;
-  for (const auto& net : state.parasitics->nets) {
-    auto       key  = net.driver.str();  // one label string per net, not one per lookup
-    const auto next = target.find(key);
-    const auto old  = state.net_weights.find(key);
-    const auto weight = next == target.end() ? 1
-                                             : (1 - options.timing_smoothing) * (old == state.net_weights.end() ? 1 : old->second)
-                                                   + options.timing_smoothing * next->second;
-    current[std::move(key)] = weight;
+  if (target.size() < nets.nets.size()) {
+    for (const auto& net : nets.nets) {
+      target.try_emplace(net.driver.str(), 1.0);
+    }
   }
-  state.net_weights = std::move(current);
+  return target;
 }
 void inherit_buffer_weights(std::map<std::string, double>& weights, const std::string& driver,
                             const std::vector<std::string>& outputs) {

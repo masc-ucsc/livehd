@@ -88,6 +88,69 @@ Router mux_router() {
   return r;
 }
 
+TEST(RouteRules, BlockedLandingsSkipSearchUntilTheTrackIsFreed) {
+  const std::string comps = "COMPONENTS 3 ;\n- drv sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"
+                            "- a sky130_fd_sc_hd__inv_1 + PLACED ( 11040 2720 ) FS ;\n"
+                            "- b sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\nEND COMPONENTS\n";
+  const auto def = write("blocked_landings.def", frame(comps, "NETS 1 ;\n- n ( drv Y ) ( a A ) ( b A ) ;\nEND NETS\n"));
+  for (int blocked_pin : {0, 2}) {
+    Router r;
+    r.opt.retry_failed_branch = true;
+    r.setup(lefs(), def);
+    r.touched.resize(r.nets.size());
+    r.probe_skip.assign(r.nets.size(), 0);
+    r.keep_tracks.resize(r.nets.size());
+    const int ni = net_index(r, "n");
+    ASSERT_GE(ni, 0);
+    auto& net = r.nets[ni];
+    ASSERT_EQ(net.pins.size(), 3U);
+    const auto open_tracks = r.L;
+    ASSERT_FALSE(net.pins[blocked_pin].cands.empty());
+    for (const auto& c : net.pins[blocked_pin].cands) {
+      const int a = r.L[c.L].stops[c.s];
+      r.block(c.L, c.t, a - 1, a + 1, -2);
+    }
+    if (blocked_pin > 0) {
+      net.fail_why = "source-blocked";
+      net.fail_pin = blocked_pin;
+      net.fail_other = 0;
+    }
+    EXPECT_FALSE(r.route_net(ni));
+    EXPECT_EQ(net.fail_pin, blocked_pin);
+    EXPECT_EQ(r.expansions, 0);
+    EXPECT_EQ(r.stat[blocked_pin ? "blocked_sink_retries_skipped" : "empty_root_searches_skipped"], 1);
+    r.L = open_tracks;
+    EXPECT_TRUE(r.route_net(ni)) << net.fail_why;
+  }
+}
+
+TEST(RouteRules, CrossingProbeAndRejectedRepairPreserveFailedNetsPocket) {
+  auto      r = mux_router();
+  r.touched.resize(r.nets.size());
+  r.probe_skip.assign(r.nets.size(), 0);
+  r.keep_tracks.resize(r.nets.size());
+  const int ni = net_index(r, "a2"), blocker = net_index(r, "s0");
+  ASSERT_GE(ni, 0);
+  ASSERT_GE(blocker, 0);
+  auto& net = r.nets[ni];
+  net.failed = true;
+  net.fail_why = "pocket-blocked";
+  net.fail_pin = 1;
+  net.fail_pocket_owners = {blocker};
+  // The probe and the repair both encounter a different failure on their trial pose.
+  net.pins[0].cands.clear();
+  EXPECT_TRUE(r.desired_path_victims(ni, true).empty());
+  EXPECT_EQ(net.fail_pin, 1);
+  EXPECT_EQ(net.fail_why, "pocket-blocked");
+  EXPECT_EQ(net.fail_pocket_owners, std::vector<int>{blocker});
+  r.opt.ripup = r.opt.shift = 0;
+  r.txn_begin();
+  EXPECT_EQ(r.txn_end(ni, {}), 0);
+  EXPECT_EQ(net.fail_pin, 1);
+  EXPECT_EQ(net.fail_why, "pocket-blocked");
+  EXPECT_EQ(net.fail_pocket_owners, std::vector<int>{blocker});
+}
+
 TEST(RouteRules, MinimaxA2JogToTheNearMet2TrackPassesEnclosureAndCutRules) {
   auto      r  = mux_router();
   const int ni = net_index(r, "a2");
@@ -184,6 +247,46 @@ TEST(RouteRules, DetourBoundFailsALongerPath) {
 }  // namespace
 
 namespace {
+// Two bars on adjacent tracks need a detour: two cuts at the same column would
+// violate the cut spacing. A slightly dearer arrival can finish the connection.
+TEST(RouteRules, NearbyTerminalsRetryDistinctViaApproachesInTheLocalWindow) {
+  const std::string pins =
+      "COMPONENTS 0 ;\nEND COMPONENTS\nPINS 2 ;\n"
+      "- a + NET n + DIRECTION INPUT + USE SIGNAL + LAYER met3 ( -300 -150 ) ( 300 150 ) + PLACED ( 300 5780 ) N ;\n"
+      "- b + NET n + DIRECTION OUTPUT + USE SIGNAL + LAYER met3 ( -300 -150 ) ( 300 150 ) + PLACED ( 300 6460 ) N ;\nEND PINS\n";
+  const auto def = write("terminal_pair.def", frame(pins, "NETS 1 ;\n- n ( PIN a ) ( PIN b ) ;\nEND NETS\n"));
+  for (bool retry : {false, true}) {
+    SCOPED_TRACE(retry);
+    Router r;
+    r.opt.port_access_retry = retry;
+    r.opt.ladder            = 2;
+    r.opt.budget_retry_mult = 10;
+    r.opt.max_expand        = 1;
+    r.setup(lefs(), def);
+    const int metal = layer_index(r, "met3");
+    ASSERT_GE(metal, 1);
+    ASSERT_LT(metal + 1, int(r.CL.size()));
+    for (int cut : {metal, metal + 1}) {
+      r.CL[cut].space = 550;
+      r.far_run = std::max(r.far_run, r.CL[cut].space + 2 * std::max(r.CL[cut].hx, r.CL[cut].hy));
+    }
+    r.clash_reach = 2 * r.far_run;
+    // Fixed wires on the first crossing tracks force both bars to use a detour.
+    for (int layer : {metal - 1, metal + 1}) {
+      for (int track = 0; track < int(r.L[layer].tc.size()) && r.L[layer].tc[track] < 1500; ++track) {
+        r.block(layer, track, 6050, 6150, -2);
+      }
+    }
+    r.touched.resize(r.nets.size());
+    r.probe_skip.assign(r.nets.size(), 0);
+    r.keep_tracks.resize(r.nets.size());
+    const int ni = net_index(r, "n");
+    ASSERT_GE(ni, 0);
+    EXPECT_EQ(r.route_net(ni), retry) << r.nets[ni].fail_why;
+    EXPECT_EQ(r.stat["terminal_exact_retries"], int(retry));
+  }
+}
+
 // A port walled in on its own track gets a jog: metal across the tracks from its bar to the next track. On a RECTONLY
 // layer (ASAP7 M2-M7) the bar, the jog and the landing form one polygon that is not a rectangle: OpenROAD's checker
 // reports 'Rect Only' markers (NVDLA p, mcif2sdp_rd_rsp_pd[38], an M4 port at the die's left edge: 14 of them plus a
@@ -267,6 +370,21 @@ int64_t verify_count(Router& r, const std::string& def, const char* key) {
   r.verify(def);
   return r.stat[key];
 }
+TEST(RouteVerify, ReturnsTheWrittenLayoutForPostRouteTiming) {
+  livehd::routing::Frame request;
+  request.lefs = lefs();
+  request.input_def = write("return_frame.def", frame(kMux, "NETS 1 ;\n- n ( u0 A2 ) ( u1 Y ) ;\nEND NETS\n"));
+  request.output_def = (tmp_dir() / "return_frame_out.def").string();
+  const std::vector<std::vector<std::string>> configurations{{}, {"--verify"}, {"--verify", "--verify-repair", "1"}};
+  for (const auto& args : configurations) {
+    ph::Floorplan parsed;
+    auto result = livehd::routing::route_frame(request, livehd::routing::parse_settings(args), &parsed);
+    ASSERT_EQ(parsed.nets.size(), 1U);
+    ASSERT_FALSE(parsed.nets.front().wires.empty()) << result.stats;
+    EXPECT_NO_THROW(ph::verify_def_roundtrip(ph::read_def(request.output_def), parsed));
+  }
+}
+
 TEST(RouteVerify, PadBesideAnotherNetsPadOnTheNextTrack) {
   const std::string none = "COMPONENTS 0 ;\nEND COMPONENTS\n";
   // met1 tracks at 170 + 340 k: 1190 and 1530 are neighbours
@@ -370,6 +488,37 @@ TEST(RouteLegalize, LegalizeFrameSeatsEveryCellWithoutWires) {
 }  // namespace
 
 namespace {
+TEST(RouteSites, RowGapWalkMatchesEveryFittingOrigin) {
+  Router r;
+  r.site = 3;
+  const std::vector<std::pair<int, int>> cells{{-8, 4}, {1, 9}, {13, 4}, {17, 2}, {33, 3}};
+  r.cinfo.resize(cells.size());
+  r.fp.components.resize(cells.size());
+  for (size_t i = 0; i < cells.size(); ++i) {
+    r.row_cells[0].push_back(i);
+    r.fp.components[i].place.x = cells[i].first;
+    r.cinfo[i].w = cells[i].second;
+  }
+  for (int y : {0, 1}) {
+    for (int width : {1, 3, 7}) {
+      for (int lo = -10; lo <= 16; ++lo) {
+        for (int origin : {-5, 0, 4}) {
+          std::vector<int> got, want;
+          r.visit_free_sites(y, lo, lo + 24, width, origin, [&](int x) { got.push_back(x); });
+          for (int x = lo; x <= lo + 24; ++x) {
+            if ((x - origin) % r.site == 0 && (y != 0 || std::ranges::none_of(cells, [&](const auto& placed) {
+                  return x < placed.first + placed.second && placed.first < x + width;
+                }))) {
+              want.push_back(x);
+            }
+          }
+          EXPECT_EQ(got, want);
+        }
+      }
+    }
+  }
+}
+
 // Owner rule 2026-12-02: no routed result may depend on time. The routing loop's cutoff is counted in search
 // expansions (work_limit), so the same frame gives the same nets and the same DEF on any machine and load; the old
 // CPU-seconds option is refused; the watchdog fails loudly and never returns a quiet partial result.

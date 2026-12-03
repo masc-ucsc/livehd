@@ -3155,8 +3155,8 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
   // proposal per driver is applied transactionally, then legalized and timed
   // once for the batch. Rejected batches are bisected; the STA budget bounds
   // evaluations, not which two instance names happen to appear first.
-  const bool fanout_nets = scope == Repair_scope::forest && options.repair_fanout_limit > 0;
-  if ((needs_repair() || fanout_nets) && trial_available() && score.has_pins() && scope != Repair_scope::recovery) {
+  const bool split_nets = scope == Repair_scope::forest && (options.repair_fanout_limit > 0 || options.repair_split_wire_um > 0);
+  if ((needs_repair() || split_nets) && trial_available() && score.has_pins() && scope != Repair_scope::recovery) {
     // `electrical`: the design-rule pass (max transition, max capacitance, max fanout) that runs before timing repair,
     // as OpenROAD's repair_design does. Only drivers that break a limit are touched; sizing takes the smallest drive
     // that meets the limits and trees follow only where sizing could not; the electrical growth allowance is open
@@ -3184,7 +3184,10 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
       }
       for (const auto& net : result.placed.parasitics->nets) {
         const auto sinks = std::count_if(net.nodes.begin(), net.nodes.end(), [](const auto& p) { return !p.pin.empty(); }) - 1;
-        if (sinks <= static_cast<int64_t>(limit)) {
+        const bool wide = limit > 0 && sinks > static_cast<int64_t>(limit);
+        const bool long_tree = options.repair_split_wire_um > 0 && net.wire_length_um > options.repair_split_wire_um
+                               && sinks > static_cast<int64_t>(cluster);
+        if (!wide && !long_tree) {
           continue;
         }
         const auto* pin     = score.find_label(net.driver);
@@ -3518,6 +3521,10 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
             if (forced) {
               w.Key("fanout_limit");
               w.Uint64(options.repair_fanout_limit);
+              if (options.repair_split_wire_um > 0) {
+                w.Key("split_wire_um");
+                w.Double(options.repair_split_wire_um);
+              }
             }
             w.Key("electrical_excess");
             w.Double(next.electrical_excess);
@@ -3639,7 +3646,7 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
     // sizing (resize.pick ladder, smallest drive within the limits), then design-rule trees.
     if (scope == Repair_scope::forest) {
       const auto electrical_left = [&] { return score.violations > 0 || score.electrical_excess > 1e-6; };
-      if (fanout_nets) {
+      if (split_nets) {
         sweep(true, true, true, true);
       }
       if (options.repair_electrical_sizing && electrical_left()) {

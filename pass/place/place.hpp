@@ -382,6 +382,7 @@ struct Options {
   // timer sees a port as an ideal driver and misses the far sinks' slew of a long unbuffered wide net.
   unsigned                 repair_fanout_limit       = 0;
   unsigned                 repair_fanout_cluster     = 32;
+  double                   repair_split_wire_um      = 0;  // split a longer estimated tree if its sinks exceed one cluster
   bool                     resize_vt_swap = false;  // allow same-footprint swaps across Liberty files (multi-VT)
   std::vector<std::string> resize_dont_use;         // glob patterns never chosen as a new master
   // What-if handle of the timer behind fp_evaluate/evaluate (required by engine=new).
@@ -473,7 +474,9 @@ struct Options {
   // synth.place.pcrs.trunk_fanout: most children of a native clock stage above the leaves (0: the leaf fanout).
   size_t   clock_trunk_fanout           = 0;
   bool     clock_enable_with_gate = true;
+  bool     clock_compact_gate_forks = false;
   bool     clock_score_half_cycle = false;
+  bool     clock_time_inverted_capture = false;
   bool     clock_windows          = false;  // pad leaves only as far as their setup/hold windows need (Clock_schedule::windows)  // score clock trials without the endpoints an inverted clock branch reaches  // a discrete gate's enable storage is balanced with the gate's clock pin
   // Most balance padding per arm, ps. -2 (auto): clock_skew_period_fraction of the shortest clock period; -1: no limit.
   double   clock_pad_limit_ps  = -1;
@@ -615,6 +618,7 @@ struct Options {
   double                                   stop_overflow = .1, initial_density_weight = .01;
   // synth.place.gp_seed: the native GP's random seed (fillers, local-density jitter); 1000 is DREAMPlace's own default.
   uint32_t                                 seed = 1000;
+  unsigned                                 quadratic_seed_rounds = 0;
   // -1 resolves to ten placement-row heights; nonnegative values are explicit microns per side.
   double                                   halo_x = -1, halo_y = -1;
   // Unset preserves the macro halo for cells. Applied only after the macro frame is fixed.

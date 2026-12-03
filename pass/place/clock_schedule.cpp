@@ -32,7 +32,7 @@ struct Measurement {
   std::map<Pin_label, std::pair<unsigned, double>> electrical;
   Endpoint_hold                                    pin_setup;  // every timed pin's setup slack (hold_batch only)
   std::vector<std::string>                         unsupported_checks;
-  size_t                                           half_cycle_endpoints = 0;  // left out of the score (half_cycle_endpoints())
+  size_t                                           half_cycle_endpoints = 0, timed_inverted_captures = 0;
   bool constraints_supported() const { return unsupported_checks.empty(); }
   size_t                                           slew, cap, fanout;
 };
@@ -63,25 +63,46 @@ public:
     return value;
   }
 };
-// The fast timer times every sequential pin on the rising edge of its domain. A pin reached through an odd number of
-// inversions (an opposite-edge flop, a negative latch, the enable storage of a discrete gate) is launched and captured half
-// a period off, so its own checks and every check its outputs reach are wrong by up to half a period. Those endpoints are
-// left out of the comparison, and the rest of the design is scored as usual. Returns one flag per pin.
-std::vector<char> half_cycle_endpoints(const timing::fast::Engine& engine, const timing::fast::Netlist& netlist) {
-  std::vector<char>     marked(netlist.pins(), 0);
+// The timer uses the domain's rising edge for sequential pins. Mark the cones of inverted launches
+// and the captures that can use the primary clock's falling edge for both setup and hold.
+enum class Clock_phase : uint8_t { nominal, inverted_capture, uncertain };
+
+std::vector<Clock_phase> half_cycle_endpoints(const timing::fast::Engine& engine, const timing::fast::Netlist& netlist,
+                                              bool time_captures) {
+  using Kind = timing::fast::Arc_kind;
+  const auto& constraints = engine.constraints();
+  // Only the ordinary period setup and zero hold relations move with the capture edge.
+  // False paths stay disabled. Absolute delays and multi-clock relations require separate launch groups.
+  if (time_captures) {
+    time_captures = constraints.clocks.size() == 1 && constraints.clocks.front().propagated && !constraints.has_absolute_setup
+                    && std::ranges::all_of(constraints.setup_relation_ps, [&](float r) {
+                         return std::isinf(r) || r == constraints.clocks.front().period_ps;
+                       })
+                    && std::ranges::all_of(constraints.hold_relation_ps, [](float r) { return std::isinf(r) || r == 0; })
+                    && std::ranges::none_of(constraints.endpoint_relations, [](const auto& r) { return std::isfinite(r.setup_ps); });
+  }
+  std::vector<Clock_phase> marked(netlist.pins(), Clock_phase::nominal);
   std::vector<uint32_t> work;
-  const auto&           types = netlist.types();
+  const auto mark = [&](uint32_t pin, Clock_phase phase) {
+    if (marked[pin] != Clock_phase::uncertain && marked[pin] != phase) {
+      marked[pin] = phase;
+      work.push_back(pin);
+    }
+  };
+  const auto& types = netlist.types();
   for (const auto pin : netlist.order()) {
     if (!engine.propagated_clock_sink(pin)) {
       continue;
     }
-    bool inverted = false;
-    for (size_t corner = 0; corner < engine.corners() && !inverted; ++corner) {
+    bool any = false, all = true;
+    for (size_t corner = 0; corner < engine.corners(); ++corner) {
       for (const bool early : {true, false}) {
-        inverted = inverted || engine.clock_edge(pin, corner, 0, early).inverted;
+        const bool inv = engine.clock_edge(pin, corner, 0, early).inverted;
+        any |= inv;
+        all &= inv;
       }
     }
-    if (!inverted) {
+    if (!any) {
       continue;
     }
     const auto cell = netlist.cell_of(pin);
@@ -89,11 +110,15 @@ std::vector<char> half_cycle_endpoints(const timing::fast::Engine& engine, const
       if (arc.from != netlist.local_of(pin)) {
         continue;
       }
+      const bool check = arc.kind == Kind::setup_rise || arc.kind == Kind::hold_rise;
       const auto to = netlist.pin(cell, arc.to);
-      if (!marked[to]) {
-        marked[to] = 1;  // a captured data pin, or a launched output whose cone follows
-        work.push_back(to);
-      }
+      // A data pin can have checks against multiple related clock pins. The correction is exact
+      // only if every timed check uses this same inverted clock pin.
+      const bool same_capture = time_captures && all && check
+          && std::ranges::none_of(types.arcs_into(netlist.type_of(cell), arc.to), [&](const auto& a) {
+               return (a.kind == Kind::setup_rise || a.kind == Kind::hold_rise) && a.from != arc.from;
+             });
+      mark(to, same_capture ? Clock_phase::inverted_capture : Clock_phase::uncertain);
     }
   }
   while (!work.empty()) {
@@ -101,22 +126,14 @@ std::vector<char> half_cycle_endpoints(const timing::fast::Engine& engine, const
     work.pop_back();
     if (netlist.is_driver(pin)) {
       for (const auto sink : netlist.sinks_of(netlist.net_of(pin))) {
-        if (!marked[sink]) {
-          marked[sink] = 1;
-          work.push_back(sink);
-        }
+        mark(sink, Clock_phase::uncertain);
       }
       continue;
     }
     const auto cell = netlist.cell_of(pin);
     for (const auto& arc : types.arcs(netlist.type_of(cell))) {
-      if (arc.from != netlist.local_of(pin) || arc.kind != timing::fast::Arc_kind::combinational) {
-        continue;
-      }
-      const auto to = netlist.pin(cell, arc.to);
-      if (!marked[to]) {
-        marked[to] = 1;
-        work.push_back(to);
+      if (arc.from == netlist.local_of(pin) && arc.kind == Kind::combinational) {
+        mark(netlist.pin(cell, arc.to), Clock_phase::uncertain);
       }
     }
   }
@@ -133,15 +150,23 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
   const auto  label = [&](uint32_t pin) { return binding.get(bound, pin); };
   uint32_t    worst = timing::fast::no_index, worst_hold = timing::fast::no_index;
 
-  const auto half_cycle = engine.report().unsupported_clock_phase && layout.score_half_cycle ? half_cycle_endpoints(engine, netlist)
-                                                                                             : std::vector<char>{};
+  const auto half_cycle = engine.report().unsupported_clock_phase && layout.score_half_cycle
+                              ? half_cycle_endpoints(engine, netlist, layout.falling_to_rising_ps.has_value())
+                              : std::vector<Clock_phase>{};
+  const auto excluded = [&](uint32_t pin) { return !half_cycle.empty() && half_cycle[pin] == Clock_phase::uncertain; };
+  const auto correction = [&](uint32_t pin) {
+    return !half_cycle.empty() && half_cycle[pin] == Clock_phase::inverted_capture ? *layout.falling_to_rising_ps : 0.;
+  };
+  const auto setup_slack = [&](uint32_t pin) { return engine.endpoint_setup_slack(pin) - correction(pin); };
+  const auto hold_slack = [&](uint32_t pin) { return engine.hold_slack(pin) + correction(pin); };
   for (const auto pin : engine.endpoint_pins()) {
-    if (!half_cycle.empty() && half_cycle[pin]) {
+    if (excluded(pin)) {
       ++result.half_cycle_endpoints;
       continue;
     }
-    const auto   name  = label(pin);
-    const double setup = engine.endpoint_setup_slack(pin), hold = engine.hold_slack(pin);
+    result.timed_inverted_captures += correction(pin) > 0;
+    const auto name = label(pin);
+    const double setup = setup_slack(pin), hold = hold_slack(pin);
     if (std::isfinite(setup)) {
       result.setup_pins.emplace(name, setup);
       result.score.setup_tns += std::min(0., setup);
@@ -169,7 +194,8 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
   if (pin_slacks) {
     for (auto pin : netlist.order()) {
       if (const double slack = engine.slack(pin); std::isfinite(slack) && !engine.clock_network(pin)) {
-        result.pin_setup.emplace(label(pin), slack);
+        // An internal pin can fan out to both phases. Protect the earlier deadline when budgeting data delay.
+        result.pin_setup.emplace(label(pin), slack - (result.timed_inverted_captures ? *layout.falling_to_rising_ps : 0.));
       }
     }
   }
@@ -249,7 +275,7 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
     const auto& delayed = hold ? t.launch : t.capture;
     if (delayed) {
       t.delay_period_ps  = delayed->period_ps;
-      const double slack = hold ? engine.hold_slack(pin) - hold_margin : engine.endpoint_setup_slack(pin);
+      const double slack = hold ? hold_slack(pin) - hold_margin : setup_slack(pin);
       t.delay_needed_ps  = std::max(0., -slack);
     }
     return t;
@@ -277,8 +303,11 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
       return it->second;
     };
     for (auto pin : engine.endpoint_pins()) {
+      if (excluded(pin)) {
+        continue;
+      }
       for (bool hold : {false, true}) {
-        const double slack = hold ? engine.hold_slack(pin) : engine.endpoint_setup_slack(pin);
+        const double slack = hold ? hold_slack(pin) : setup_slack(pin);
         if (!std::isfinite(slack)) {
           continue;
         }
@@ -576,6 +605,7 @@ Clock_schedule_result choose_clock_schedule(const Clock_schedule& initial, unsig
   out.schedule           = nominal;
   out.unsupported_checks = current.unsupported_checks;
   out.half_cycle_endpoints = current.half_cycle_endpoints;
+  out.timed_inverted_captures = current.timed_inverted_captures;
   auto original_arrivals = std::move(current.arrivals);
   // synth.place.pcrs.reset_follow_sinks: each reset-pipeline flop's leaf is delayed to the earliest clock arrival of the
   // flops its Q reaches. Kept when hold improves without a setup regression; its pins then take the delayed arrival as

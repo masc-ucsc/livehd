@@ -65,12 +65,18 @@ struct Grid {
   int                                      sites = 0, cols = 0, rows = 0;
   // Free physical placement sites per tile after fixed obstacles and hard blockages (the site capacity).
   std::vector<int64_t>                     placeable_sites;
+  // Site supply for all logic pins, including the sites already occupied by fixed logic.
+  // Empty when no such sites are reserved.
+  std::vector<int64_t>                     logic_sites;
   // The routed stack: the routing layers above the escape layer, bottom-up; capacity per layer and tile (usable
   // tracks across the tile after power, macros, blockages and Legroute_options::reserved_tracks).
   std::string                              escape_layer;
   std::vector<Layer>                       layers;
   std::vector<std::vector<int16_t>>        cap;
   std::vector<std::vector<physical::Rect>> obstacles;  // per layer: power metal and macro bodies (DBU)
+  // On layers with macro pins, obstacles are ordered across the tracks. Prefix maxima of their far
+  // edges bound the range that can intersect a pin escape, including obstacles spanning many tracks.
+  std::vector<std::vector<double>>         obstacle_prefix_hi;
   int                                      tile(int c, int r) const { return r * cols + c; }
   int                                      col(int t) const { return t % cols; }
   int                                      row(int t) const { return t / cols; }
@@ -129,6 +135,8 @@ struct Global_net {
   std::vector<std::pair<int64_t, int64_t>> pin_xy;
   std::vector<int>                         pin_tile;
 };
+Legroute_cut_check box_cuts(const std::vector<long>& column_tracks, const std::vector<long>& row_tracks,
+                            const std::vector<std::array<int, 4>>& net_boxes);
 struct Global_tree {
   bool                             routed = false;
   std::vector<std::pair<int, int>> edges;    // adjacent tile pairs, lower tile first
@@ -151,6 +159,7 @@ struct Global_routes {
   size_t                   topology_disconnected = 0;  // final nets rejected by the static capacity precheck
   size_t                   pattern_attempts = 0, pattern_completed = 0, pattern_fallbacks = 0;
   size_t                   pattern_work = 0, pattern_work_limited = 0;
+  size_t                   monotone_reroutes = 0, monotone_cells = 0;
   double                   seconds = 0;
 };
 // cap_h[t], cap_v[t]: the tile's tracks per direction; margin_tiles: the search box around a net's endpoints; rounds:

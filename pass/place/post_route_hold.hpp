@@ -66,7 +66,7 @@ std::vector<Hold_fix> plan_post_route_hold(const std::vector<Hold_net>& nets, co
 // ---- The repair on the routed design
 struct Post_route_hold_io {
   // Same contract as Post_route_size_io::route.
-  std::function<Route_check(const physical::Floorplan& fp, const std::string& only, const std::string& out_def)> route;
+  std::function<Route_check(physical::Floorplan fp, const std::string& only, const std::string& out_def)> route;
 
   // The start-net driver labels of each endpoint (Physical_ranker::hold_starts on the last evaluation); may be empty.
   std::function<std::vector<std::vector<std::string>>(const std::vector<std::string>& endpoints)> starts;
@@ -78,6 +78,7 @@ struct Post_route_hold_io {
   // synth.route.hold_keep_wns: the setup margin is at least the design's setup WNS before the repair, so a delayed pin
   // never becomes more critical than the worst path and the clock period the design reaches does not change.
   bool                keep_wns           = true;
+  unsigned            route_attempts     = 3;       // bounded local routes per timing round while findings eliminate fixes
   double              setup_tolerance_ps = 1;       // setup WNS a round may lose to the reroute of its neighbours
   double              max_area_frac      = 0.05;    // delay cells add at most this share of the cell area (0: no cap)
   std::string         buffer             = "auto";  // delay cell master; auto: the smallest-area buffer the Liberty offers

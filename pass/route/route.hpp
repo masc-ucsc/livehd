@@ -37,6 +37,7 @@ struct Settings {
   // Nets with this many hard pins (input pins no taller than one track of the first routed layer), and nets whose
   // global route needed the maze (gcell hints), are routed ahead of the other data nets. 0: no such priority.
   int         hard_first      = 0;
+  int         shared_pin_first = 0;
   double      cell_cost       = 0;      // extra M2/M3 wire cost over shared-track cells whose pins are not yet routed
   double      anchor_frac     = 0;
   // Search expansions one run of the routing loop (route-first and the final passes) may spend; the nets not reached
@@ -55,6 +56,9 @@ struct Settings {
   // path crosses are ripped and routed again after it. The value is the most nets one such attempt may rip; 0 is off.
   int         negotiate     = 0;
   int         pocket_rip    = 0;
+  bool        retry_failed_branch = false;
+  bool        port_access_retry = false;  // distinguish near-via arrivals on the first retry between close terminals
+  int         retry_branch_history = 0;  // distinct trapped sinks whose branches lead each retry
   // Negotiated repair (with negotiate): in the dry route, crossing another net's wire is allowed at a price of
   // neg_cross pitches times the final pass number times (1 + the history of that place); a place crossed by a net that
   // then ripped its owner adds one to its history. 0: crossing is free (the first version).
@@ -267,7 +271,8 @@ struct Watchdog_error : std::runtime_error {
 };
 
 Settings parse_settings(const std::vector<std::string>& args);
-Outcome  route_frame(const Frame& frame, const Settings& settings);
+// When requested, return the written DEF parsed with the placement reader for downstream timing/repair.
+Outcome  route_frame(const Frame& frame, const Settings& settings, physical::Floorplan* routed = nullptr);
 
 // The placement the router would route: the frame legalized by the router's own legalizer (Settings::legalize_only)
 // with the same settings and gcell hints as the route, in memory, before any wire. A cell the legalizer cannot seat

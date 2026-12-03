@@ -17,6 +17,7 @@
 
 #include "core/json_util.hpp"
 #include "legroute_internal.hpp"
+#include "row_occupancy.hpp"
 
 namespace livehd::placement {
 void validate_legroute_options(const Legroute_options& o) {
@@ -67,10 +68,66 @@ double legroute_real_share(const Legroute_options& o, const physical::Tech_profi
   return profile && profile->route_layer_adjustment > 0 ? 1.0 - profile->route_layer_adjustment : o.capacity_share;
 }
 
+namespace {
+// Shift a cell only into a nearby gcell with a full complement of unblocked sites. With no
+// site assignment yet, charge its whole footprint and all its pins to that destination.
+std::vector<Legroute_plan_report::Pin_move> spread_full_pins(const lr::Design& d, const lr::Grid& g,
+                                                             const std::vector<unsigned>& cell_pins,
+                                                             const std::vector<int>& cell_tile,
+                                                             std::vector<double> available_pins,
+                                                             std::vector<double> occupied_sites) {
+  std::vector<Legroute_plan_report::Pin_move> moves;
+  for (int c : d.movable) {
+    const int    source = cell_tile[c];
+    const double pins   = cell_pins[c];
+    if (source < 0 || available_pins[source] >= 0 || pins == 0) {
+      continue;
+    }
+    const auto& pos  = d.fp.components[c].place;
+    const auto& m    = *d.macro[c];
+    const bool  swap = physical::swaps_axes(pos.orientation);
+    const auto  w    = std::llround((swap ? m.height : m.width) * g.dbu);
+    const auto  h    = std::llround((swap ? m.width : m.height) * g.dbu);
+    if (w > g.tile_w || h > g.tile_h) {
+      continue;
+    }
+    const double sites = double(w) * h / (double(g.site) * g.row_h);
+    const int    col = g.col(source), row = g.row(source);
+    int          best = -1;
+    int64_t      best_x = 0, best_y = 0, best_distance = INT64_MAX;
+    for (int y = std::max(0, row - 2); y <= std::min(g.rows - 1, row + 2); ++y) {
+      for (int x = std::max(0, col - 2); x <= std::min(g.cols - 1, col + 2); ++x) {
+        const int t = g.tile(x, y);
+        if (g.placeable_sites[t] != int64_t(g.sites) * g.rows_per_tile || available_pins[t] < pins
+            || occupied_sites[t] + sites > g.placeable_sites[t]) {
+          continue;
+        }
+        const int64_t nx = std::clamp<int64_t>(pos.x, g.left(x), g.left(x) + g.tile_w - w);
+        const int64_t ny = std::clamp<int64_t>(pos.y, g.bottom(y), g.bottom(y) + g.tile_h - h);
+        const int64_t distance = std::abs(nx - pos.x) + std::abs(ny - pos.y);
+        if (distance < best_distance) {
+          best = t;
+          best_x = nx;
+          best_y = ny;
+          best_distance = distance;
+        }
+      }
+    }
+    if (best >= 0) {
+      moves.push_back({size_t(c), best_x, best_y});
+      available_pins[source] += pins;
+      available_pins[best]   -= pins;
+      occupied_sites[best]   += sites;
+    }
+  }
+  return moves;
+}
+}  // namespace
+
 Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::Floorplan& fp, const timing::Feedback& timing,
                                    const Legroute_options& requested, const Legroute_power& power,
                                    const physical::Tech_profile* profile, size_t net_pops, Legroute_congestion* congestion,
-                                   std::ostream* tree_report, gcell::Hints* hints) {
+                                   std::ostream* tree_report, gcell::Hints* hints, Legroute_cut_check* cut) {
   const auto start = lr::Clock::now();
   validate_legroute_options(requested);
   const auto options
@@ -80,6 +137,10 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
   Legroute_plan_report out;
   out.local_soft           = options.local_soft;
   out.local_soft_keep_hard = options.local_soft_keep_hard;
+  Legroute_congestion cut_grid;
+  if (cut && !congestion) {
+    congestion = &cut_grid;
+  }
   if (congestion) {
     *congestion = {};
   }
@@ -188,9 +249,14 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
                                   : tech_profile                  ? tech_profile->gcell_external_pins
                                                                   : 0.0;
     std::vector<double> sites(g.size(), 0), internal(g.size(), 0), external(g.size(), 0), overlap_sites(g.size(), 0);
+    std::vector<unsigned> fixed_pins(g.logic_sites.size(), 0);
+    std::vector<bool>     fixed_logic(d.fp.components.size(), false);
     for (size_t c = 0; c < d.fp.components.size(); ++c) {
       const auto& comp = d.fp.components[c];
       const auto* m    = d.macro[c];
+      if (!fixed_pins.empty()) {
+        fixed_logic[c] = frame_role(tech, comp) == Frame_role::fixed_logic;
+      }
       if (!m || !m->klass.starts_with("CORE") || comp.place.status == physical::Status::FIXED || comp.place.status == physical::Status::LOCKED) {
         continue;
       }
@@ -212,6 +278,8 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         }
       }
     }
+    std::vector<unsigned> cell_pins(options.spread_full_pins ? d.fp.components.size() : 0, 0);
+    std::vector<int>      cell_tile(cell_pins.size(), -1);
     for (const auto& net : d.nets) {
       if (net.power || net.pins.size() < 2) {
         continue;
@@ -224,6 +292,13 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       for (size_t i = 0; i < net.pins.size(); ++i) {
         if (net.pins[i].comp >= 0 && d.macro[size_t(net.pins[i].comp)]->klass.starts_with("CORE")) {
           (local ? internal : external)[size_t(tiles[i])] += 1;
+          if (!cell_pins.empty()) {
+            ++cell_pins[net.pins[i].comp];
+            cell_tile[net.pins[i].comp] = tiles[i];
+          }
+          if (fixed_logic[size_t(net.pins[i].comp)]) {
+            ++fixed_pins[size_t(tiles[i])];
+          }
         }
       }
     }
@@ -255,9 +330,6 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     }
     for (size_t t = 0; t < g.size(); ++t) {  // the real capacities (B5): reported, never in the residual
       const double room = double(g.placeable_sites[t]);
-      if (room <= 0) {
-        continue;
-      }
       const auto at = [&](const char* term, double value) {
         out.full_gcells.push_back({term,
                                    g.col(int(t)),
@@ -266,6 +338,24 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
                                    double(g.cy(g.row(int(t)))) / double(g.dbu),
                                    value});
       };
+      // Fixed clock-stage cells occupy sites and their pins still need access. Compare all
+      // pins with all logic sites, and independently charge movable pins to the free sites.
+      const double total_pins = internal[t] + external[t];
+      const double all_sites  = g.logic_sites.empty() ? room : double(g.logic_sites[t]);
+      if (all_sites > 0) {
+        double pins = total_pins / all_sites;
+        if (room > 0 && !fixed_pins.empty()) {
+          pins = std::max(pins, (total_pins - fixed_pins[t]) / room);
+        }
+        out.pin_peak = std::max(out.pin_peak, pins);
+        if (pins > 1.0) {
+          ++out.pin_full_gcells;
+          at("pins", pins);
+        }
+      }
+      if (room <= 0) {
+        continue;
+      }
       // The gate measures a global placement, before the terminal legalizer, which moves cells into the gcells around:
       // a gcell cannot be legalized in place when the cell area of the 5 x 5 gcells around it is over their free area.
       // One gcell alone (density_gcell_*) and 3 x 3 (density_near_*) are reported: on ASAP7 sha3 65 gcells reach 1.61
@@ -288,19 +378,23 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
       out.density_near_peak   = std::max(out.density_near_peak, near);
       out.density_near_full  += near > 1.0 + 1e-6;
       out.density_gcell_full += overlap_sites[t] > room * (1.0 + 1e-6);
-      const double pins       = (internal[t] + external[t]) / room;
       out.density_gcell_peak  = std::max(out.density_gcell_peak, overlap_sites[t] / room);
       out.density_peak        = std::max(out.density_peak, density);
-      out.pin_peak            = std::max(out.pin_peak, pins);
       // a hair over 1.0 is the rounding of split cells and site counts, not a cell that does not fit
       if (density > 1.0 + 1e-6) {
         ++out.density_full_gcells;
         at("density", density);
       }
-      if (pins > 1.0) {
-        ++out.pin_full_gcells;
-        at("pins", pins);
+    }
+    if (options.spread_full_pins && out.pin_full_gcells && !out.density_full_gcells && !out.hard_pin_full_gcells) {
+      std::vector<double> available(g.size());
+      for (size_t t = 0; t < g.size(); ++t) {
+        const auto room = g.placeable_sites[t];
+        const auto all = g.logic_sites.empty() ? room : g.logic_sites[t];
+        const auto supply = room > 0 && !fixed_pins.empty() ? std::min<int64_t>(all, room + fixed_pins[t]) : all;
+        available[t] = all > 0 ? double(supply) - internal[t] - external[t] : 0.;
       }
+      out.pin_moves = spread_full_pins(d, g, cell_pins, cell_tile, std::move(available), std::move(sites));
     }
     const auto q = [](std::vector<double>& v, double f) {
       if (v.empty()) {
@@ -499,6 +593,24 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         congestion->hard_pin_use[size_t(g.col(int(t))) * size_t(g.rows) + size_t(g.row(int(t)))] = std::max(hard, gcell_use[t]);
       }
     }
+  }
+  if (cut) {
+    // A cut bounds this route only for the signal terminals the global router actually has to join.
+    // Clock reservations and macro access points already come from the physical plan.
+    std::vector<std::array<int, 4>> boxes;
+    boxes.reserve(nets.size());
+    for (const auto& request : nets) {
+      if (request.endpoints.size() < 2) {
+        continue;
+      }
+      std::array<int, 4> box{g.cols, g.rows, -1, -1};
+      for (const int tile : request.endpoints) {
+        const int x = g.col(tile), y = g.row(tile);
+        box = {std::min(box[0], x), std::min(box[1], y), std::max(box[2], x), std::max(box[3], y)};
+      }
+      boxes.push_back(box);
+    }
+    *cut = legroute_cut_check(*congestion, boxes);
   }
   const auto pressure = [&](int a, int b) {
     const bool  h     = g.row(a) == g.row(b);
@@ -718,6 +830,8 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
   out.pattern_completed     = routes.pattern_completed;
   out.pattern_fallbacks     = routes.pattern_fallbacks;
   out.pattern_work          = routes.pattern_work;
+  out.monotone_reroutes     = routes.monotone_reroutes;
+  out.monotone_cells        = routes.monotone_cells;
   out.pattern_work_limited  = routes.pattern_work_limited;
   out.topology_disconnected = routes.topology_disconnected;
   out.seconds               = lr::seconds_since(start);
@@ -751,6 +865,7 @@ std::string legroute_plan_json(const Legroute_plan_report& r) {
       << ",\"hard_pin_peak\":" << r.hard_pin_peak << '}'
       << ",\"crossing_nets\":" << r.crossing_nets << ",\"maze_nets\":" << r.maze_nets << ",\"maze_gcells\":" << r.maze_gcells
       << ",\"pattern_completed\":" << r.pattern_completed << ",\"pattern_fallbacks\":" << r.pattern_fallbacks
+      << ",\"monotone_reroutes\":" << r.monotone_reroutes << ",\"monotone_cells\":" << r.monotone_cells
       << ",\"pattern_work\":" << r.pattern_work << ",\"pattern_work_limited\":" << r.pattern_work_limited
       << ",\"hot_tiles\":" << r.hot_tiles << ",\"seconds\":" << r.seconds << '}';
   return out.str();

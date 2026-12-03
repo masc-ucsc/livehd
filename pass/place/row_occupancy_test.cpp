@@ -1,8 +1,12 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "row_occupancy.hpp"
 
+#include <algorithm>
+#include <cstdlib>
+#include <limits>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 
 #include "gtest/gtest.h"
@@ -102,6 +106,55 @@ TEST(RowOccupancy, ReservationCoversEveryOverlappedRowAndPartialSite) {
   EXPECT_EQ(text(rows[0].free), "0-2 5-10");
   EXPECT_EQ(text(rows[1].free), "0-2 5-10");
   EXPECT_EQ(text(rows[2].free), "0-10");
+}
+
+TEST(RowOccupancy, NearestSitePreservesTiesAndSkipsGapsNarrowerThanPadding) {
+  auto tech = technology();
+  auto master = tech.macros.at("CORE");
+  master.height = 1;
+  ph::Floorplan fp;
+  fp.dbu = 100;
+  fp.die = {0, 0, 3000, 300};
+  for (int y : {200, 0, 100}) {
+    fp.rows.push_back({"r" + std::to_string(y), "site", 0, y, 30, 100, ph::Orientation::N});
+  }
+  auto rows = row_gaps(tech, fp, "owner");
+  reserve_gaps(rows, {800, 0, 1500, 300});
+  reserve_gaps(rows, {1700, 100, 1800, 200});
+  // Exhaust all legal origins as a reference, including equal row distances.
+  for (int padding : {0, 1, 2}) {
+    for (int cx = -120; cx < 3150; cx += 100) {
+      for (int cy : {-100, 0, 50, 150, 200, 400}) {
+        std::tuple<int64_t, int64_t, int64_t> expected{std::numeric_limits<int64_t>::max(), 0, 0};
+        for (const auto& row : rows) {
+          for (const auto& [lo, hi] : row.free) {
+            for (auto s = lo + padding; s + 2 + padding <= hi; ++s) {
+              const auto x = row.x + s * row.step;
+              expected = std::min(expected, std::tuple{std::abs(x - cx) + std::abs(row.y - cy), row.y, x});
+            }
+          }
+        }
+        const auto got = closest_free_site(fp, rows, master, cx, cy, padding);
+        ASSERT_TRUE(got);
+        EXPECT_EQ(got->y, std::get<1>(expected));
+        EXPECT_EQ(got->x, std::get<2>(expected));
+      }
+    }
+  }
+}
+
+TEST(RowOccupancy, TallEarlierSegmentStillReservesSitesAboveShorterRows) {
+  auto tech = technology();
+  tech.sites["tall"] = {1, 3, true};
+  ph::Floorplan fp;
+  fp.dbu = 100;
+  fp.die = {0, 0, 3000, 300};
+  fp.rows = {{"t", "tall", 0, 0, 10, 100, ph::Orientation::N},
+             {"s", "site", 1000, 100, 10, 100, ph::Orientation::N}};
+  auto rows = row_gaps(tech, fp, "owner");
+  reserve_gaps(rows, {300, 220, 500, 230});
+  EXPECT_EQ(text(rows.front().free), "0-3 5-10");
+  EXPECT_EQ(text(rows.back().free), "0-10");
 }
 
 TEST(RowOccupancy, FrameRolesAndReservedRectangles) {

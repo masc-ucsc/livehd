@@ -63,6 +63,18 @@ std::vector<Hold_net> toy_nets() {
   };
 }
 
+TEST(PostRouteHold, LocalChainLeavesSetupLimitedSiblingOnItsOriginalDriver) {
+  const std::vector<Hold_net> nets{{"in", {"slow:D", "tight:D", "ok:D"}, {45, 19, 70}}};
+  const std::vector<Hold_end> ends{{"slow:D", 0, -20, 45, {0}}, {"tight:D", 0, -80, 100, {0}}};
+  const auto fixes = plan_post_route_hold(nets, ends, kCells, {});
+  ASSERT_EQ(fixes.size(), 1u);
+  EXPECT_FALSE(fixes[0].shared);
+  EXPECT_EQ(fixes[0].sinks, (std::vector<std::string>{"slow:D"}));
+  EXPECT_EQ(fixes[0].need_ps, 30);
+  EXPECT_EQ(fixes[0].room_ps, 35);
+  EXPECT_EQ(fixes[0].delay_ps, 30);
+}
+
 TEST(PostRouteHold, SharedChainAtThePortServesEveryEndpointBehindIt) {
   const std::vector<Hold_end> ends{
       {"a:D", 0, -8, 100, {0}},
@@ -100,6 +112,19 @@ TEST(PostRouteHold, WithoutStartsEachFailingSinkIsRepairedOnItsNet) {
   EXPECT_FALSE(fixes[0].shared);
   EXPECT_EQ(fixes[0].sinks, (std::vector<std::string>{"a:D", "b:D", "c:D"}));
   EXPECT_DOUBLE_EQ(fixes[0].room_ps, 70);  // the worst moved sink (80) less the margin
+}
+
+TEST(PostRouteHold, SharedStartsCompeteOnlyForStillUncoveredEndpoints) {
+  const std::vector<Hold_net> nets{
+      {"tight", {"p"}, {5}}, {"first", {"q"}, {100}}, {"overlap", {"r"}, {100}}, {"last", {"s"}, {100}}};
+  const std::vector<Hold_end> ends{
+      {"a", 0, -5, 100, {0, 1, 2}}, {"b", 0, -5, 100, {0, 1}}, {"c", 0, -5, 100, {0, 2, 3}}, {"d", 0, -5, 100, {3}}};
+  const auto fixes = plan_post_route_hold(nets, ends, kCells, {});
+  ASSERT_EQ(fixes.size(), 2u);
+  EXPECT_EQ(fixes[0].net, 1u);
+  EXPECT_EQ(fixes[0].endpoints, (std::vector<std::string>{"a", "b"}));
+  EXPECT_EQ(fixes[1].net, 3u);
+  EXPECT_EQ(fixes[1].endpoints, (std::vector<std::string>{"c", "d"}));
 }
 
 TEST(PostRouteHold, ASingleEndpointPerStartIsNotShared) {

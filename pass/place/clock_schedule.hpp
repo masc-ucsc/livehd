@@ -45,6 +45,7 @@ struct Clock_trial_layout {
   bool                               port_source_pair = false;
   // Score the design without the endpoints an inverted clock branch reaches, instead of refusing it (half_cycle_endpoints).
   bool                               score_half_cycle = false;
+  std::optional<double>              falling_to_rising_ps{};  // one primary clock with a known waveform
 };
 struct Clock_score {
   double setup = std::numeric_limits<double>::infinity(), hold = std::numeric_limits<double>::infinity();
@@ -132,6 +133,7 @@ struct Clock_schedule_result {
   std::vector<Clock_source_drive_trial> source_drive_trials;
   std::vector<std::string>              unsupported_checks;
   size_t                                half_cycle_endpoints = 0;  // endpoints left out of every score
+  size_t                                timed_inverted_captures = 0;
   std::string                           window_decision;            // arrival windows (Clock_schedule::windows)
   std::optional<Clock_score>            window_score;
   size_t                                window_leaves = 0, window_requested = 0, window_edges = 0;
