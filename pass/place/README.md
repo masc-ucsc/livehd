@@ -942,6 +942,8 @@ After track alignment, the default macro legalizer checks whether a movable macr
 
 Set `synth.place.legalize.multirow=true` to place library standard cells that span more than one row, such as GT2N flip-flops. The final legalizer anchors these cells on compatible consecutive rows before placing single-row cells. With a separate macro stage, use plain macro placement and set `synth.place.macro.legalize_cells=false` to defer standard-cell legalization to the final stage. The legroute planning rounds require single-row cells.
 
+With `--gui --set synth.route=true`, the `route` gate shows the placement before the router assigns standard-cell sites. In `--gui-interactive`, turn off the `route` stage switch to pause at that gate. The completed session shows the cell positions from the routed DEF and the router's open-net and verification counts.
+
 #### Native power grid
 
 A full placement with `synth.place.pcrs.clock=true` selects the power-grid strategy

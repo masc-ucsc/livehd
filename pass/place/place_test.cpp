@@ -1164,6 +1164,34 @@ TEST(Placement, LibraryMultirowCellsDeferLegalizationToTheFinalStage) {
   EXPECT_EQ(qor["multirow"]["cells"].GetUint64(), 3U);
 }
 
+TEST(Placement, RouteHandoffKeepsMultirowAnchorsWhileMovingTies) {
+  Two_row_chain chain("route_handoff_double_height");
+  auto&         options             = chain.options;
+  options.legalize_library_multirow = true;
+  options.liberty                   = "inou/lefdef/tests/data/sky130hd.lib";
+  options.route_handoff             = true;
+  const auto io                     = chain.graph->get_io();
+  io->add_output("constant", 2);
+  io->set_bits("constant", 1);
+  gu::create_const(*chain.graph, *Dlop::create_integer(1)).connect_sink(chain.graph->get_output_pin("constant"));
+
+  const auto result = place(*chain.graph, chain.next_flat(), options);
+  EXPECT_FALSE(result.cells_legal);
+  std::size_t anchored = 0;
+  for (const auto& cell : result.floorplan.components) {
+    if (cell.macro.starts_with("route_handoff_double_height")) {
+      EXPECT_EQ(cell.place.status, physical::Status::PLACED) << cell.name;
+      EXPECT_TRUE(std::ranges::any_of(result.floorplan.rows, [&](const auto& row) {
+        return cell.place.y == row.y && (cell.place.x - row.x) % row.step == 0;
+      })) << cell.name;
+      ++anchored;
+    }
+  }
+  EXPECT_EQ(anchored, 3U);
+  EXPECT_TRUE(
+      std::ranges::any_of(result.floorplan.components, [](const auto& cell) { return cell.name.starts_with("__place_tiehi"); }));
+}
+
 TEST(Placement, TwoRowPlacementsKeyTheCacheAndReuseItLegally) {
   const auto cache = std::string(std::getenv("TEST_TMPDIR")) + "/two_row_cache";
   const auto setup = [&](Two_row_chain& chain) {

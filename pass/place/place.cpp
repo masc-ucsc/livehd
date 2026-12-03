@@ -3857,8 +3857,10 @@ void localize_tie_sites(View& v, const ph::Technology& tech, const liberty::Cell
       cell.place.x       = std::clamp<int64_t>(std::llround(x - double(cell.place.width) / 2), first.x, xmax);
       const int64_t top  = (v.fp.rows.back().y - first.y) / std::max<int64_t>(1, rh);
       cell.place.y       = first.y + std::clamp<int64_t>(std::llround((y - double(first.y) - double(rh) / 2) / double(rh)), 0, top) * rh;
+      v.design.node_x.at(index) = cell.place.x;
+      v.design.node_y.at(index) = cell.place.y;
     }
-    make_arrays(v, tech);
+    // Rebuilding the arrays would reorder the temporary multi-row anchors in a route handoff.
     return;
   }
   using Interval = std::pair<int64_t, int64_t>;
@@ -4188,7 +4190,8 @@ void assign_io(View& v, const ph::Technology& tech, const Options& options, bool
   // A registered technology names its IO pin layers (OpenROAD's IO_PLACER_H / IO_PLACER_V): the lowest layers are the
   // cell rows' (asap7 M2 tracks follow the rows), so pins there are off the routing grid the router reaches them on.
   try {
-    const auto& profile = placement_tech_profile(tech, options);
+    const auto* route = options.route_handoff ? ph::detect_tech_profile(tech, ph::Tech_policy::route) : nullptr;
+    const auto& profile = route ? *route : placement_tech_profile(tech, options);
     const auto  is      = [&](const std::string& name, const char* direction) {
       const auto it = tech.layers.find(name);
       return it != tech.layers.end() && it->second.direction == direction;
@@ -7616,7 +7619,9 @@ void gui_attach(dp::Options& control, const Options& options, View& v, const ph:
   auto&        d   = v.design;
   const double dbu = tech.dbu;
   session->begin_phase(gui_scene(v, tech, phase, options), d.node_x.data(), d.node_y.data(), d.node_x.size());
-  session->set_legalizer(gui_legalizer(v, tech, options));
+  if (!options.route_handoff) {
+    session->set_legalizer(gui_legalizer(v, tech, options));
+  }
   session->set_intent_provider(std::move(intent));
   session->set_fork_builder([vp = &v, tp = &tech](const gui::Fork_request& r) { return gui_fork_build(*vp, *tp, r); });
   auto       env = gui_map_environment(v, tech, options, control);
@@ -14498,7 +14503,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           power.planned = false;
         }
       }
-      return profile;
+      return profile && profile->provides(ph::Tech_policy::route) ? profile : ph::detect_tech_profile(tech);
     };
     if (options.legroute) {
       clean_cuts_probe = [&](const dp::Design& physical) {
@@ -16271,9 +16276,16 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           return gui_map(kind, d, frame.x.data(), frame.y.data(), frame.x.size(), *map_environment);
         };
         const auto timing = gui_timing_provider(&v, &tech, &options, &result, &d, d.node_x.data(), d.node_y.data(), d.node_x.size(), map_environment.get());
-        options.gui->set_legalizer(gui_legalizer(v, tech, options));
-        auto edits = options.gui->gate("legalize", d.node_x.data(), d.node_y.data(), d.node_x.size(), stats, &maps, &timing);
-        gui_scoped_repair(edits, v, d, tech, options, result, *map_environment);
+        const char* stage = options.route_handoff ? "route" : "legalize";
+        if (options.route_handoff) {
+          options.gui->begin_phase(gui_scene(v, tech, stage, options), d.node_x.data(), d.node_y.data(), d.node_x.size(), false);
+        } else {
+          options.gui->set_legalizer(gui_legalizer(v, tech, options));
+        }
+        auto edits = options.gui->gate(stage, d.node_x.data(), d.node_y.data(), d.node_x.size(), stats, &maps, &timing);
+        if (!options.route_handoff) {
+          gui_scoped_repair(edits, v, d, tech, options, result, *map_environment);
+        }
         gui_apply_positions(d, edits);
       }
       if (options.snapshots && control.max_iterations == 0 && !zero_gp_snapshot_emitted && control.observer) {
@@ -16373,6 +16385,11 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       if (multirow_report) {
         release_multirow_anchors(frame, *multirow_report);
         adopt_rail_twins(v, frame);
+        if (options.route_handoff) {
+          for (const auto& anchor : multirow_report->anchors) {
+            v.cells.at(anchor.component).place.status = frame.components.at(anchor.component).place.status;
+          }
+        }
       }
       std::optional<std::vector<ph::Component>> before_spread;
       if (options.tile_spread && !options.route_handoff) {
@@ -17338,7 +17355,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                              v.fp_coloring.colors.size());
     return result;
   }
-  if (options.gui && options.full && options.completed_stage == Placement_stage::final && !options.timing_seed
+  if (options.gui && !options.route_handoff && options.full && options.completed_stage == Placement_stage::final && !options.timing_seed
       && !options.retain_placement && !options.fp_place && !defer_macro_cells) {
     gui_edit_mode(v, tech, options, result, region_macros, region_ios);
   }
@@ -18779,7 +18796,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       const auto& design = clock_view->design;
       auto session = settings.gui;
       session->begin_phase(scene, design.node_x.data(), design.node_y.data(), design.node_x.size(), false);
-      session->set_legalizer(gui_legalizer(*clock_view, lef, settings));
+      if (!settings.route_handoff) {
+        session->set_legalizer(gui_legalizer(*clock_view, lef, settings));
+      }
       gui::Stats stats;
       stats.hpwl_um = gui_hpwl_um(design, design.node_x.data(), design.node_y.data(), lef.dbu);
       const gui::Map_provider maps = [&](const std::string& k, const gui::Frame& f) {

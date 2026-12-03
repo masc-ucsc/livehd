@@ -12,8 +12,12 @@ TEST(TechProfile, ExplicitNamesAndStrategyAliasesSelectOneEntry) {
   ASSERT_FALSE(tech_profiles().empty());
   for (const auto& profile : tech_profiles()) {
     EXPECT_EQ(&tech_profile(profile.name), &profile);
-    EXPECT_EQ(&tech_profile(profile.pg.name), &profile);
-    EXPECT_EQ(&resolve_tech_profile(empty, profile.name, Tech_policy::power_grid), &profile);
+    if (profile.provides(Tech_policy::power_grid)) {
+      EXPECT_EQ(&tech_profile(profile.pg.name), &profile);
+      EXPECT_EQ(&resolve_tech_profile(empty, profile.name, Tech_policy::power_grid), &profile);
+    } else {
+      EXPECT_THROW(resolve_tech_profile(empty, profile.name, Tech_policy::power_grid), std::invalid_argument);
+    }
     if (profile.provides(Tech_policy::route)) {
       EXPECT_EQ(&resolve_tech_profile(empty, profile.name), &profile);
     } else {
@@ -32,19 +36,22 @@ TEST(TechProfile, AutoDetectionRequiresAProfileSiteOrMacro) {
   tech.macros["INVx1"];
   EXPECT_THROW(resolve_tech_profile(tech), std::invalid_argument);
   for (const auto& profile : tech_profiles()) {
-    const bool routes = profile.provides(Tech_policy::route);
+    const bool routes     = profile.provides(Tech_policy::route);
+    const bool power_grid = profile.provides(Tech_policy::power_grid);
     for (const auto& site : profile.detect_sites) {
       auto with_site = tech;
       with_site.sites[site];
-      EXPECT_EQ(&resolve_tech_profile(with_site, "auto", Tech_policy::power_grid), &profile) << site;
-      EXPECT_EQ(detect_tech_profile(with_site, Tech_policy::power_grid), &profile) << site;
+      EXPECT_EQ(detect_tech_profile(with_site, Tech_policy::power_grid), power_grid ? &profile : nullptr) << site;
+      if (power_grid) {
+        EXPECT_EQ(&resolve_tech_profile(with_site, "auto", Tech_policy::power_grid), &profile) << site;
+      }
       // A routing consumer never sees a profile without a routing policy.
       EXPECT_EQ(detect_tech_profile(with_site), routes ? &profile : nullptr) << site;
     }
     for (const auto& macro : profile.detect_macros) {
       auto with_macro = tech;
       with_macro.macros[macro];
-      EXPECT_EQ(&resolve_tech_profile(with_macro, "auto", Tech_policy::power_grid), &profile) << macro;
+      EXPECT_EQ(detect_tech_profile(with_macro, Tech_policy::power_grid), power_grid ? &profile : nullptr) << macro;
       EXPECT_EQ(detect_tech_profile(with_macro), routes ? &profile : nullptr) << macro;
     }
   }
@@ -55,7 +62,7 @@ TEST(TechProfile, EveryRegistryEntryIsSelfConsistent) {
     SCOPED_TRACE(p.name);
     EXPECT_FALSE(p.name.empty() || p.name == "auto");
     EXPECT_TRUE(names.insert(p.name).second);
-    EXPECT_TRUE(p.pg.name == p.name || names.insert(p.pg.name).second);
+    EXPECT_TRUE(p.pg.name.empty() || p.pg.name == p.name || names.insert(p.pg.name).second);
     EXPECT_FALSE(p.detect_sites.empty() && p.detect_macros.empty());
     const auto& r = p.route;
     if (p.provides(Tech_policy::route)) {
@@ -71,6 +78,9 @@ TEST(TechProfile, EveryRegistryEntryIsSelfConsistent) {
     }
     EXPECT_FALSE(p.io_pin_layers[0].empty() || p.io_pin_layers[1].empty());
     EXPECT_NE(p.io_pin_layers[0], p.io_pin_layers[1]);
+    if (!p.provides(Tech_policy::power_grid)) {
+      continue;
+    }
     EXPECT_FALSE(p.tap_master.empty());
     EXPECT_GT(p.tap_distance, 0);
     EXPECT_GE(p.tap_row_halo, 0);

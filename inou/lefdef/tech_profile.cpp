@@ -139,8 +139,21 @@ Tech_profile sky130hd() {
   pg.pin_names          = {{{"VDD", "VDDPE", "VDDCE", "VPWR", "VPB"}, {"VSS", "VSSE", "VGND", "VNB"}}};
   return p;
 }
+Tech_profile gt2n() {
+  Tech_profile p;
+  p.name                = "gt2n";
+  p.detect_sites        = {"gt2_6t"};
+  // HighTide's GT2N flows route on the front side. The LEF lists the backside metals first.
+  p.route.access        = {"M1", "M2", "V1"};
+  p.route.branch_layer  = "M3";
+  p.route.branch_cut    = "V2";
+  // Use the lowest eight frontside routing layers, the detailed router's stack limit.
+  p.route.signal_layers = {"M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9"};
+  p.io_pin_layers       = {"M2", "M3"};
+  return p;
+}
 const std::vector<Tech_profile>& registry() {
-  static const std::vector<Tech_profile> profiles{asap7(), nangate45(), sky130hd()};
+  static const std::vector<Tech_profile> profiles{asap7(), nangate45(), sky130hd(), gt2n()};
   return profiles;
 }
 std::string known_profiles() {

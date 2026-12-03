@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
+import urllib.request
 
 root = Path(os.environ['TEST_TMPDIR']) / 'route_stage'
 root.mkdir()
@@ -100,4 +102,54 @@ assert bad['status'] == 'fail' and bad['error']['class'] == 'usage' and 'synth.r
 for flag in ('false', '0'):
     bad = run('no_clock', ['--set', 'synth.route=true', '--set', f'synth.place.pcrs.clock={flag}'], success=False, emit=False)
     assert bad['error']['class'] == 'usage' and 'clock' in bad['error']['message'], bad
+
+# The GUI pauses before handing wished positions to the router, then shows the delivered placement.
+gui_log = root / 'gui.log'
+with gui_log.open('w') as log:
+    proc = subprocess.Popen(base + ['--set', 'synth.route=true', '--gui-interactive', '--gui-no-open',
+                                    '--set', 'synth.place.gui.pause=true', '--workdir', str(root / 'gui'),
+                                    '--result-json', str(root / 'gui.json')], stdout=log, stderr=log)
+try:
+    def wait(probe, timeout=45):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if value := probe():
+                return value
+            assert proc.poll() is None, gui_log.read_text()[-3000:]
+            time.sleep(0.025)
+        raise AssertionError(gui_log.read_text()[-3000:])
+
+    url = wait(lambda: re.search(r'http://127\.0\.0\.1:\d+/\?t=\S+', gui_log.read_text())).group(0)
+    host, token = url.split('/?t=')
+
+    def request(path, command=None):
+        body = None if command is None else json.dumps(command).encode()
+        with urllib.request.urlopen(f'{host}/{path}?t={token}', data=body, timeout=10) as response:
+            return json.load(response)
+
+    def state_matches(predicate):
+        state = request('state')
+        assert state['state'] != 'failed', state
+        return state if predicate(state) else None
+
+    def send(cmd, **fields):
+        assert request('cmd', dict(cmd=cmd, **fields))['ok'], (cmd, fields)
+
+    wait(lambda: state_matches(lambda state: state['state'] == 'gate'))
+    send('stage', name='route', on=False)
+    send('continue')
+    gate = wait(lambda: state_matches(lambda state: state['gate'] == 'route'))
+    assert not gate['legalize_available'], gate
+    assert not (root / 'gui/synth/route/routed.def').exists()
+    send('continue')
+    wait(lambda: state_matches(lambda state: state['finished']))
+    assert request('design')['phase'] == 'routed'
+    send('finish')
+    assert proc.wait(timeout=20) == 0, gui_log.read_text()[-3000:]
+    result = json.loads((root / 'gui.json').read_text())
+    assert result['qor']['place']['route']['complete'], result.get('error', result['qor']['place']['route'])
+finally:
+    if proc.poll() is None:
+        proc.kill()
+        proc.wait(timeout=10)
 print('ok')

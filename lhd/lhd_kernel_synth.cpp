@@ -2354,6 +2354,57 @@ std::string resolve_liberty(const Options& opts) {
 }
 
 namespace {
+void publish_routed_gui(const livehd::placement::Options& options, const livehd::physical::Floorplan& routed,
+                        const std::vector<std::string>& route_lefs) {
+  namespace gui       = livehd::placement::gui;
+  const auto previous = options.gui->scene();
+  const auto tech     = livehd::physical::read_lef(route_lefs);
+  auto       scene    = std::make_shared<gui::Scene>();
+  scene->phase        = "routed";
+  scene->design       = routed.design;
+  scene->dbu_per_um   = routed.dbu;
+  scene->frame_die    = {routed.die.xl, routed.die.yl, routed.die.xh, routed.die.yh};
+  scene->die          = previous ? previous->die : scene->frame_die;
+  if (previous) {
+    scene->row_height = previous->row_height;
+    scene->site_width = previous->site_width;
+    scene->exclusions = previous->exclusions;
+  }
+  scene->nodes.reserve(routed.components.size() + routed.terminals.size());
+  std::vector<double> x, y;
+  x.reserve(scene->nodes.capacity());
+  y.reserve(scene->nodes.capacity());
+  for (const auto& component : routed.components) {
+    const auto& master = tech.macros.at(component.macro);
+    auto&       node   = scene->nodes.emplace_back();
+    node.name          = component.name;
+    node.master        = component.macro;
+    node.klass         = master.klass;
+    node.kind          = livehd::physical::hard_macro(master) ? gui::Kind::macro : gui::Kind::cell;
+    node.movable       = false;
+    node.orient        = livehd::physical::orientation_name(component.place.orientation);
+    node.w             = master.width * routed.dbu;
+    node.h             = master.height * routed.dbu;
+    if (livehd::physical::swaps_axes(component.place.orientation)) {
+      std::swap(node.w, node.h);
+    }
+    scene->cell_area += node.w * node.h;
+    x.push_back(component.place.x);
+    y.push_back(component.place.y);
+  }
+  for (const auto& terminal : routed.terminals) {
+    auto& node   = scene->nodes.emplace_back();
+    node.name    = terminal.name;
+    node.kind    = gui::Kind::io;
+    node.movable = false;
+    x.push_back(terminal.x);
+    y.push_back(terminal.y);
+  }
+  scene->build_index();
+  options.gui->begin_phase(scene, x.data(), y.data(), x.size(), false);
+  options.gui->set_result({});
+}
+
 void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd::placement::Placement_session>& placement_session,
                         bool placement_area_resume, unsigned legroute_area_restarts_used = 0);
 }
@@ -3779,7 +3830,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       gc.terminal_buffering = repair_worker ? opts.gui_repair_mode.contains("buffering") : run_resize;
       gc.terminal_resynthesis = repair_worker ? opts.gui_repair_mode.contains("resynthesis") : run_resynth;
       gc.repair_limit = repair_worker ? opts.gui_repair_limit : 0;
-      gc.repair_available      = place_options.full && place_options.final_cells && run_sta && !place_options.unresolved_def_nets;
+      gc.repair_available
+          = place_options.full && place_options.final_cells && run_sta && !place_options.unresolved_def_nets && !run_route;
       gc.heavy_jobs            = std::clamp(std::atoi(synth_set(opts, "place.explore.heavy_jobs", "1").c_str()), 0, 128);
       gc.explore_timeout       = std::max(1, std::atoi(synth_set(opts, "place.explore.timeout", "600").c_str()));
       gc.explore_worker        = synth_set(opts, "place.explore.worker", "auto");
@@ -4115,7 +4167,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     }
     if (!pure_replay) {
       livehd::placement::gui::set_active_session(gui_session);
-      gui_session->set_stages({{"fp", true, true}, {"macro", true, true}, {"macro_legalize", true, true}, {"final", true, true}, {"legalize", true, true}, {"edit", false, true}});
+      gui_session->set_stages({
+          {            "fp",  true,       true},
+          {         "macro",  true,       true},
+          {"macro_legalize",  true,       true},
+          {         "final",  true,       true},
+          {      "legalize",  true, !run_route},
+          {          "edit", false, !run_route},
+          {         "route",  true,  run_route}
+      });
       std::fprintf(stderr, "lhd synth --gui: %s\n", gui_session->url().c_str());
       if (!gui_session->agent_socket().empty()) {
         std::fprintf(stderr, "lhd synth --gui agent socket (local, mode 0600): %s   (tools/lhd_gui.py --workdir W help)\n", gui_session->agent_socket().c_str());
@@ -8838,6 +8898,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       if (run_route && !route_stopped_short) {
         Phase_timer phase(res, "pass.route");
+        if (gui_session) {
+          gui_session->set_note("Routing and legalizing cells");
+        }
         fs::create_directories(route_dir);
         fs::remove(route_dir / "worst_path.txt");
         // The handoff is in memory: the frame the placer holds and the slacks it measured. place/out.def and
@@ -9599,6 +9662,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           res.recipe_steps.emplace_back("pass.route");
           res.outputs.push_back(routed_def);
           res.outputs.push_back((route_dir / "findings.tsv").string());
+          if (gui_session) {
+            publish_routed_gui(place_options, livehd::physical::read_def(routed_def), request.lefs);
+            gui_session->set_note(std::format("Routing finished with {} open nets and {} verification findings", open, findings));
+          }
         }
       }
       if (build_pcrs_clock && physical_clock_ready) {
