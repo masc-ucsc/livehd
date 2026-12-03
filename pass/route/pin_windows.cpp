@@ -4,7 +4,6 @@
 #include <unistd.h>
 
 #include <algorithm>
-#include <array>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -16,6 +15,7 @@
 #include <iterator>
 #include <set>
 #include <system_error>
+#include <tuple>
 
 #include "inou/lefdef/physical.hpp"
 #include "inou/lefdef/routing_connectivity.hpp"
@@ -157,6 +157,73 @@ Sites next_batch(const ph::Floorplan& fp, const Sites& blocked, std::set<std::st
   return batch;
 }
 
+// Release nets on the blocked cell. A small target can also trade tracks at its
+// other endpoints. Each batch starts on the latest accepted fixed placement.
+struct Endpoint_batches {
+  std::map<std::string, std::set<size_t>> incident;
+  std::map<std::string, size_t>           index;
+  std::set<size_t>                        locked;
+  Sites                                   ordered;
+  size_t                                  next = 0;
+
+  void prepare(const ph::Floorplan& fp, const Sites& blocked, const std::set<std::string>& fixed,
+               const std::set<std::string>& clocks) {
+    for (size_t i = 0; i < fp.nets.size(); ++i) {
+      const auto& net = fp.nets[i];
+      index.emplace(net.name.str(), i);
+      if (fixed.contains(net.name.str()) || clocks.contains(net.name.str()) || (!net.use.empty() && net.use != "SIGNAL")) {
+        locked.insert(i);
+      }
+      for (const auto& pin : net.connections) {
+        if (pin.instance != "PIN") {
+          incident[pin.instance.str()].insert(i);
+        }
+      }
+    }
+    for (const auto& pin : blocked) {
+      if (incident.contains(pin.instance) && index.contains(pin.net) && !locked.contains(index.at(pin.net))) {
+        ordered.push_back(pin);
+      }
+    }
+    std::ranges::sort(ordered, {}, [&](const Blocked_pin& pin) {
+      return std::tuple{incident.at(pin.instance).size(), fp.nets[index.at(pin.net)].connections.size(), pin.expansions, pin.net};
+    });
+  }
+
+  std::set<size_t> take(const ph::Floorplan& fp, const Sites& blocked, size_t count) {
+    std::set<std::string> open;
+    for (const auto& pin : blocked) {
+      open.insert(pin.net);
+    }
+    std::set<size_t> nets;
+    while (next < ordered.size() && nets.empty()) {
+      const auto end = std::min(ordered.size(), next + count);
+      for (; next < end; ++next) {
+        const auto& target = ordered[next];
+        if (!open.contains(target.net)) {
+          continue;
+        }
+        const auto i = index.at(target.net);
+        nets.insert(i);
+        const auto& neighbors = incident.at(target.instance);
+        nets.insert(neighbors.begin(), neighbors.end());
+        if (fp.nets[i].connections.size() <= 8) {
+          for (const auto& pin : fp.nets[i].connections) {
+            if (pin.instance != "PIN") {
+              const auto& others = incident.at(pin.instance.str());
+              nets.insert(others.begin(), others.end());
+            }
+          }
+        }
+      }
+      for (auto i : locked) {
+        nets.erase(i);
+      }
+    }
+    return nets;
+  }
+};
+
 // The full-frame verifier names every bare net. A partial search can give a new
 // failed pin only for a net it attempted. Keep the last known site for a net
 // that is still bare on this same placement and return any newly opened nets.
@@ -293,7 +360,7 @@ int64_t expansions(const std::string& stats) {
 }  // namespace
 
 void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Technology& tech, int trials, Outcome& result,
-                        int probe_limit, int terminal_limit, int batch_terminals, int joint_checks) {
+                        int probe_limit, int terminal_limit, int batch_terminals, int joint_checks, int endpoint_batch) {
   if (trials <= 0 || !base.verify || !frame.floorplan || result.blocked_pins.empty() || !only_opens(result)) {
     return;
   }
@@ -346,7 +413,11 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
     queue.emplace_front(0, Window::terminals);
   }
   std::set<std::string> attempted_nets;
-  if (batch_terminals > 0) {
+  Endpoint_batches      endpoints;
+  if (endpoint_batch > 0) {
+    endpoints.prepare(root, result.blocked_pins, fixed, resolve_clock_list(root, base.clock_nets));
+  }
+  if (batch_terminals > 0 || endpoint_batch > 0) {
     queue = {{0, Window::batch}};
   }
   int                                        probes     = 0;
@@ -398,23 +469,45 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
   opt.retry_failed_branch  = base.retry_failed_branch;
   opt.retry_branch_history = base.retry_branch_history;
   opt.shared_pin_first     = base.shared_pin_first;
+  if (endpoint_batch > 0) {
+    opt.recovery_only = false;
+    opt.hweight       = 1.4;
+    opt.ripup         = 0;
+    opt.final_passes  = 0;
+    opt.anchor_frac   = 0;
+    opt.tile_move     = true;
+  }
   while (!queue.empty() && attempts < trials && !layouts[best].blocked.empty()
          && (!base.work_limit || initial_work + spent < base.work_limit)) {
     const auto [parent, mode] = queue.front();
     queue.pop_front();
     auto  parent_frame = [&] { return parent == 0 ? root : ph::read_def(layouts[parent].file.string()); };
     Sites sites        = layouts[parent].blocked;
-    std::array<std::pair<int, size_t>, 2> windows{
-        {{3, 0}, {7, 0}}
+    std::vector<std::pair<int, size_t>> windows{
+        {3, 0},
+        {7, 0}
     };
     std::set<std::string> retry_fixed;
     Sites                 batch;
-    if (mode == Window::batch) {
+    std::set<size_t>      endpoint_nets;
+    int                   endpoint_attempts = 0;
+    if (endpoint_batch > 0) {
+      windows = {
+          {1, 0}
+      };
+      endpoint_nets = endpoints.take(root, sites, size_t(endpoint_batch));
+      if (endpoint_nets.empty()) {
+        break;
+      }
+    } else if (mode == Window::batch) {
       batch = next_batch(root, sites, attempted_nets, size_t(batch_terminals));
       if (batch.empty()) {
         break;
       }
-      windows = {{{0, 0}, {1, 0}}};
+      windows = {
+          {0, 0},
+          {1, 0}
+      };
     } else if (mode == Window::terminals) {
       sites = terminal_sites(root, tech, sites, size_t(terminal_limit));
       if (sites.empty()) {
@@ -422,7 +515,8 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       }
       // Try the nearest wires first, widening by one placement site on failure.
       windows = {
-          {{1, 0}, {2, 0}}
+          {1, 0},
+          {2, 0}
       };
     } else if (mode == Window::groups) {
       const auto before  = spent;
@@ -442,7 +536,8 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       // With several open broadcasts, let short neighboring nets trade tracks
       // first. On the last broadcast start with the narrowest full window.
       windows = {
-          {{1, 0}, {2, 8}}
+          {1, 0},
+          {2, 8}
       };
       if (sites.size() > 1) {
         std::swap(windows[0], windows[1]);
@@ -450,7 +545,8 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       sites.insert(sites.end(), extra.begin(), extra.end());
     } else if (mode == Window::history) {
       windows = {
-          {{2, 0}, {5, 0}}
+          {2, 0},
+          {5, 0}
       };
     }
     auto window = windows.begin();
@@ -460,7 +556,7 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       }
       const auto [width, neighbor_limit] = *window++;
       const bool direct = mode == Window::batch && width == 0;
-      if (mode == Window::batch && !direct && retry_fixed.empty()) {
+      if (!endpoint_batch && mode == Window::batch && !direct && retry_fixed.empty()) {
         sites = terminal_sites(root, tech, batch, size_t(batch_terminals));
         if (sites.empty()) {
           break;
@@ -476,7 +572,19 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       }
       auto                  fp = parent_frame();
       std::set<std::string> selected;
-      if (direct) {
+      if (endpoint_batch > 0) {
+        ++endpoint_attempts;
+        for (auto i : endpoint_nets) {
+          auto& net = fp.nets[i];
+          if (!retry_fixed.contains(net.name.str())) {
+            net.wires.clear();
+            selected.insert(net.name.str());
+          }
+        }
+        if (selected.empty()) {
+          break;
+        }
+      } else if (direct) {
         for (const auto& pin : batch) {
           selected.insert(pin.net);
         }
@@ -517,10 +625,15 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       w.StartObject();
       bool reopened = false;
       if (mode == Window::batch) {
-        w.Key("batch_nets");
-        w.Uint64(batch.size());
-        w.Key("batch_window_sites");
-        w.Int(width);
+        if (endpoint_batch > 0) {
+          w.Key("endpoint_attempt");
+          w.Int(endpoint_attempts);
+        } else {
+          w.Key("batch_nets");
+          w.Uint64(batch.size());
+          w.Key("batch_window_sites");
+          w.Int(width);
+        }
         const auto newly_open = reconcile_batch(patch, layouts[parent].blocked);
         w.Key("reopened");
         w.Uint64(newly_open.size());
@@ -556,8 +669,9 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       w.EndObject();
       if (reopened) {
         fs::remove(trial.output_def);
-        if (!direct && fixed_unchanged && patch.findings.size() == 1 && patch.findings.contains("verify_nets_without_wires")) {
-          --window;  // Retry on the parent with each newly opened neighbor's original wires fixed.
+        if (!direct && fixed_unchanged && patch.findings.size() == 1 && patch.findings.contains("verify_nets_without_wires")
+            && (!endpoint_batch || endpoint_attempts < 3)) {
+          --window;  // Keep each newly opened neighbor's original wires fixed for the retry.
         }
         continue;
       }

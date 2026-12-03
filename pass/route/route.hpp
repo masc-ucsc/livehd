@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -16,6 +17,9 @@ struct Floorplan;
 }
 
 namespace livehd::routing {
+
+// Resolve clock names or pin paths from a clock list against the current DEF.
+std::set<std::string> resolve_clock_list(const physical::Floorplan&, const std::string& file);
 
 struct Settings {
   std::string report;
@@ -263,6 +267,7 @@ struct Verify_finding {
 struct Blocked_pin {
   std::string net, instance, pin;
   int         x, y;
+  int64_t     expansions = 0;
 };
 struct Outcome {
   std::string                    stats;

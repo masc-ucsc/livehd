@@ -2666,6 +2666,9 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "preserve every previously connected net (requires pin_window_trials, 0 uses ordinary windows)"},
     {"route.pin_window_handoff_terminals", "0", Synth_set_option::Kind::integer,
      "skip plain rip-up after stalled atomic repair when every open net has a failed pin and their combined connections fit this limit (requires verified pin-window trials, 0 disables)"},
+    {"route.pin_window_endpoint_batch", "0", Synth_set_option::Kind::integer,
+     "group this many open nets at a time for fixed-placement endpoint repair, protecting clocks and handoff wires; "
+     "pin_window_trials bounds reroutes and pin_window_joint_checks combines alternatives (0 disables)"},
     {"route.pin_window_joint_checks", "0", Synth_set_option::Kind::integer,
      "maximum full-layout checks when choosing compatible wires across pin-window trials (0 disables)"},
     {"route.pin_window_trials", "0", Synth_set_option::Kind::integer,

@@ -140,8 +140,10 @@ TEST_P(PinWindowTerminalLimit, AClosedWindowPreservesSitesAndFixedWires) {
 }
 INSTANTIATE_TEST_SUITE_P(DisabledBelowAndAtLimit, PinWindowTerminalLimit, ::testing::Values(0, 1, 2));
 
-TEST(PinWindows, AVerifiedPartialBatchRetainsTheOtherOpen) {
-  const auto dir = fs::path(std::getenv("TEST_TMPDIR")) / "batch";
+class PinWindowBatch : public ::testing::TestWithParam<bool> {};
+
+TEST_P(PinWindowBatch, AVerifiedPartialBatchRetainsTheOtherOpen) {
+  const auto dir = fs::path(std::getenv("TEST_TMPDIR")) / (GetParam() ? "endpoints" : "batch");
   fs::create_directories(dir);
   rt::Frame frame;
   frame.output_def = (dir / "routed.def").string();
@@ -163,7 +165,7 @@ TEST(PinWindows, AVerifiedPartialBatchRetainsTheOtherOpen) {
   outcome.stats = R"({"expansions":0})";
   outcome.findings["verify_nets_without_wires"] = 2;
   outcome.blocked_pins = {{"second", "c", "c/A", 4600, 8160}, {"first", "b", "b/A", 20240, 2720}};
-  rt::repair_pin_windows(frame, settings, tech, 1, outcome, 0, 0, 2);
+  rt::repair_pin_windows(frame, settings, tech, 1, outcome, 0, 0, 2, 4, GetParam() ? 1 : 0);
   ASSERT_EQ(outcome.blocked_pins.size(), 1u);
   EXPECT_EQ(outcome.blocked_pins.front().net, "second");
   EXPECT_EQ(outcome.blocked_pins.front().pin, "c/A");
@@ -171,7 +173,15 @@ TEST(PinWindows, AVerifiedPartialBatchRetainsTheOtherOpen) {
   const auto partial = ph::read_def(frame.output_def);
   ASSERT_FALSE(partial.nets[0].wires.empty());
   EXPECT_TRUE(partial.nets[1].wires.empty());
-  rt::repair_pin_windows(frame, settings, tech, 1, outcome, 0, 0, 2);
+  if (GetParam()) {
+    settings.clock_nets = (dir / "clock_pins").string();
+    std::ofstream(settings.clock_nets) << "c/A\n";
+    rt::repair_pin_windows(frame, settings, tech, 1, outcome, 0, 0, 0, 4, 1);
+    EXPECT_EQ(outcome.blocked_pins.size(), 1u);
+    EXPECT_EQ(ph::read_def(frame.output_def).nets, partial.nets);
+    settings.clock_nets.clear();
+  }
+  rt::repair_pin_windows(frame, settings, tech, 1, outcome, 0, 0, 2, 4, GetParam() ? 1 : 0);
   EXPECT_TRUE(outcome.blocked_pins.empty());
   EXPECT_TRUE(outcome.findings.empty());
   const auto closed = ph::read_def(frame.output_def);
@@ -179,6 +189,8 @@ TEST(PinWindows, AVerifiedPartialBatchRetainsTheOtherOpen) {
   EXPECT_EQ(closed.nets[0].wires, partial.nets[0].wires);
   EXPECT_FALSE(closed.nets[1].wires.empty());
 }
+
+INSTANTIATE_TEST_SUITE_P(TerminalAndEndpointGroups, PinWindowBatch, ::testing::Bool());
 
 TEST(PinWindows, APartialProbeCannotReplaceTheCompleteNet) {
   const auto dir = fs::path(std::getenv("TEST_TMPDIR"));

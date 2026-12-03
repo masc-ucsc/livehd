@@ -1482,29 +1482,14 @@ struct Router {
       }
       spaced_rules.insert(rule);
     }
-    std::set<std::string> clock_names;  // a pose written before the clock nets were tagged can name them in a file
-    if (!opt.clock_nets.empty()) {
-      std::ifstream f(opt.clock_nets);
-      if (!f) {
-        throw std::runtime_error("cannot open clock-net list: " + opt.clock_nets);
-      }
-      std::string name;
-      while (f >> name) {
-        clock_names.insert(name);
-      }
-    }
+    const auto named_clocks = livehd::routing::resolve_clock_list(fp, opt.clock_nets);
     cinfo.resize(fp.components.size());
     for (size_t i = 0; i < fp.components.size(); ++i) {
       cinfo[i].movable = fp.components[i].place.status == ph::Status::PLACED && !off_rows(int(i));
     }
     for (size_t ni = 0; ni < fp.nets.size(); ++ni) {
       const auto& n           = fp.nets[ni];
-      bool        named_clock = clock_names.erase(n.name.str()) > 0;
-      for (const auto& c : n.connections) {  // or by an endpoint, which keeps its name when the net is renamed
-        named_clock
-            = clock_names.erase(c.instance.str() == "PIN" ? c.pin.str() : c.instance.str() + "/" + c.pin.str()) > 0 || named_clock;
-      }
-      const bool clock           = n.use.str() == "CLOCK" || named_clock;
+      const bool  clock           = n.use == "CLOCK" || named_clocks.contains(n.name.str());
       nets.emplace_back().clock  = clock;
       nets.back().spaced         = fp.snapshot_ndr.net_rules.contains(n.name.str());
       stat["ndr_spaced_nets"]   += nets.back().spaced;
@@ -1529,9 +1514,7 @@ struct Router {
         }
       }
     }
-    if (!clock_names.empty()) {
-      throw std::runtime_error("clock-net list names a net or endpoint absent from the DEF: " + *clock_names.begin());
-    }
+
     def_place.resize(fp.components.size());
     for (const auto& [y, parts] : row_parts) {
       row_span[y] = {parts.front().first, parts.back().second};
@@ -11231,10 +11214,46 @@ Settings parse_settings(const std::vector<std::string>& args) {
   return settings;
 }
 
+std::set<std::string> resolve_clock_list(const ph::Floorplan& frame, const std::string& file) {
+  std::set<std::string> clocks;
+  if (file.empty()) {
+    return clocks;
+  }
+  std::ifstream input(file);
+  if (!input) {
+    throw std::runtime_error("cannot open clock-net list: " + file);
+  }
+  std::set<std::string> names;
+  for (std::string name; input >> name;) {
+    names.insert(name);
+  }
+  for (const auto& net : frame.nets) {
+    if (names.empty()) {
+      break;
+    }
+    bool named = names.erase(net.name.str()) > 0;
+    for (const auto& pin : net.connections) {
+      named |= names.erase(pin.instance == "PIN" ? pin.pin.str() : pin.instance.str() + "/" + pin.pin.str()) > 0;
+    }
+    if (named) {
+      clocks.insert(net.name.str());
+    }
+  }
+  if (!names.empty()) {
+    throw std::runtime_error("clock-net list names a net or endpoint absent from the DEF: " + *names.begin());
+  }
+  return clocks;
+}
+
 static void collect_blocked_pin(const Router& router, const Net& net, std::vector<Blocked_pin>& sites) {
   if (net.selected && !net.routed && net.fail_pin >= 0 && size_t(net.fail_pin) < net.pins.size()) {
     const auto& pin = net.pins[net.fail_pin];
-    sites.push_back({net.name, pin.comp < 0 ? std::string{} : router.fp.components[pin.comp].name.str(), pin.name, pin.cx, pin.cy});
+    sites.push_back({net.name,
+                     pin.comp < 0 ? std::string{} : router.fp.components[pin.comp].name.str(),
+                     pin.name,
+                     pin.cx,
+                     pin.cy,
+                     net.expanded});
   }
 }
 

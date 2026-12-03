@@ -77,6 +77,26 @@ Driving synthesis directly at 854 ps instead produced &minus;23.2/+4.0 and
 &minus;102.2/&minus;149.0 ps at that period. The site search and its timing acceptance
 currently run in the benchmark driver. All 4,436 optimized regression tests passed
 at this scorecard checkpoint (all cached).</li>
+<li id="dec03-endpoint-batches"><strong>Done in synthesis: alternatives at blocked endpoints.</strong>
+<code>synth.route.pin_window_endpoint_batch</code> sets how many open nets share a retry.
+The router releases signal nets incident on the blocked cell and, for targets of up to
+eight terminals, signal nets at the other endpoints. It protects handoff wires and clocks,
+including clocks identified by a pin path. When a trial disconnects a neighbor, it retries
+with that wire fixed. The joint solver can keep compatible whole-net wires across these
+trials. The option defaults to zero and uses the existing trial and expansion limits.
+The optimized regression passed all 4,436 tests (4,104 executed, 332 cached) in
+232.8 s. The full debug build passed in 131.5 s.</li>
+<li><strong>Sky130HD SHA3, endpoint repair on saved detailed-route outputs.</strong>
+With groups of four and up to 24 joint checks, the 126-open output from RTL reached
+123 opens sequentially and 121 after joint selection. The repair took 486.6 s
+(78 trials, 68.4 million routing expansions and seven whole-layout checks).
+Five nets gained wires, all prior connections survived, and the 65 wire-list edits
+preserved all 24,422 component poses and 18,259 net terminal lists. Independent DRC
+found the same four port violations as on entry. On the clean 122-open layout,
+sequential retry reached 121 and joint selection reached 120 in 431.1 s
+(72 trials, 61.0 million expansions and six checks). The two DRC grids had 6 and
+14 raw markers with zero confirmed or ambiguous findings. These times start
+at the saved routed DEF.</li>
 <li id="dec03-joint-retry"><strong>Done in fixed-placement joint retry.</strong>
 <code>synth.route.pin_window_joint_checks</code> lets the router combine whole-net wire
 alternatives from verified pin-window trials. Its default is zero. The dynamic program
@@ -103,8 +123,7 @@ still limits the integrated flow: eight ordinary pin-window trials on this layou
 left 122 opens with joint retry both off and on. Both did 914,162,351 routing
 expansions. Elapsed repair time rose from 822.9 to 835.5 s. From RTL, the ordinary
 24-terminal batch used 5,369.2 s versus 2,287.9 s with retries disabled, and both
-finished with 126 opens and four confirmed geometry findings. The next routing task is
-to generate compatible alternatives for the nets each blocked-pin retry displaces.</li>
+finished with 126 opens and four confirmed geometry findings. The <a href="#dec03-endpoint-batches">endpoint batches</a> now generate alternatives for displaced neighbors.</li>
 <li><strong>Sky130HD SHA3 pin-access experiment.</strong> Starting from the 120-open
 result, mirroring one O211AI cell horizontally at its existing site connected
 <code>io_message_in[35]</code> and kept all prior connections, leaving 119 opens.
@@ -1642,9 +1661,11 @@ of its tests, only of the development, which uses HighTide today to show progres
 <h3 id="pl-i">I. Design asked by the owner: the route after the clock and the critical cells, with dynamic programming</h3>
 <p><strong>December 3 implementation.</strong> A bounded
 <a href="#dec03-joint-retry">dynamic program for detailed-route retries</a> combines
-wire choices at fixed sites. It has closed two additional Sky130HD SHA3 nets on a saved
-layout. Joint selection of global paths and layers, pin-access patterns and row sites
-remains open. The LiteEth two-buffer experiment above gives the clock-site work a
+wire choices at fixed sites. On the saved 126-open Sky130HD SHA3 layout, endpoint
+batches with joint selection closed five nets, including two that sequential retry left open.
+Joint selection of global paths and layers, pin-access patterns and row sites remains open.
+Timing work still includes pricing critical runs by layer resistance and downstream load,
+and evaluating both setup and hold after a combined change. The LiteEth two-buffer experiment above gives the clock-site work a
 specific timing case for testing.</p>
 <p><span class="status">Proposal, not adopted. Asked on 2026-12-01: how the global route changes if it is combined with dynamic
 programming once PCRS and the top X% critical cells are routed, for the gcell step and for the detailed route. Revised the same day
