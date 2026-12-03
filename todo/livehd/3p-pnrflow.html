@@ -17,16 +17,18 @@ All 4,435 tests passed in 354.3 s (4,141 executed and 294 cached).
 The full <code>bazel build -c dbg //...</code> passed in 224.3 s.
 The failure-scorecard checkpoint repeated the regression in 300.0 s, with 4,105 tests executed,
 330 cached and zero failures.</p>
-<p id="dec03-failure-summary"><strong>Six of the 14 design/platform pairs have demonstrated
-two-seed closure above OpenROAD's extracted operating frequency.</strong> These are ASAP7
-SHA3, Ternip, Minimax and NVDLA A and M, and Sky130HD Minimax. ASAP7 Minimax needed one
-conditional sizing retry. Seven other pairs have completed routing and still lack a
-two-seed timing and frequency win. These
-are ASAP7 NVDLA C, O and P and LiteEth, and Sky130HD Ternip, LiteEth and NVDLA A. Sky130HD
+<p id="dec03-failure-summary"><strong>Seven of the 14 design/platform pairs have
+demonstrated two-seed closure above OpenROAD's extracted frequency in the recorded
+experiments.</strong> Six have done so with existing synthesis options: ASAP7 SHA3,
+Ternip, Minimax and NVDLA A and M, and Sky130HD Minimax. ASAP7 Minimax needed one
+conditional sizing retry. The seventh is ASAP7 LiteEth with an external
+<a href="#dec03-clock-sites-paired">timing-driven clock-site retry</a> after synthesis.
+Six other pairs have completed routing and still lack a two-seed timing and frequency
+win: ASAP7 NVDLA C, O and P, and Sky130HD Ternip, LiteEth and NVDLA A. Sky130HD
 NVDLA A's clock-tuned run had zero opens with &minus;139 ps setup and &minus;897 ps hold.
 Sky130HD SHA3 is the remaining pair with open nets. Both measured Sky130HD Ternip seeds now
 route completely and miss hold. This tally counts each platform/design once across the recorded configurations.</p>
-<p><strong>Pending for closure.</strong> On ASAP7, close timing on LiteEth and NVDLA
+<p><strong>Pending for closure.</strong> On ASAP7, integrate the LiteEth site selection into synthesis and close timing on NVDLA
 C, O and P. On Sky130HD, close hold on Ternip and LiteEth, and both setup and hold on
 NVDLA A. On SHA3, finish the remaining connections and reproduce the clean
 port geometry from RTL. Each new result needs two independent placement seeds, legal cells, clean
@@ -56,6 +58,25 @@ discount gave extracted setup/hold of &minus;1.258/&minus;1.650 ns and
 &minus;0.904/&minus;1.433 ns on partition O (two nets). On partition C (eight nets),
 setup/hold changed from &minus;2.367/&minus;2.533 ns to &minus;1.782/&minus;2.142 ns.
 Each native route was fully connected. Both designs still miss timing.</li>
+<li id="dec03-clock-sites-paired"><strong>ASAP7 LiteEth, automated two-seed experiment.</strong>
+Both fresh RTL runs used the integrated 50% clock-trunk discount. At 854 ps,
+the benchmark driver used independent extracted setup and hold to decide whether
+to retry. On seed 1000 it identified two adjacent launch-clock wires from the worst
+setup path, tried 16 legal buffer-site pairs and selected the pair with the largest
+minimum of setup and hold slack. Its check and search took 162.7 s and produced
++1.0/+2.0 ps. Seed 1001 passed on the first check at +18.4/+4.1 ps in 8.3 s.
+The selected DEFs exactly matched the independently checked layouts: zero confirmed
+or ambiguous findings on three grids, and passing frequency sweeps of 1,171.5 and
+1,196.7 MHz. OpenROAD's setup limit was 1,170.5 MHz, with &minus;0.36 ps hold at that
+point. The uninterrupted RTL-to-selection repeats took 794.9 and 592.2 s elapsed
+(1,226.7 and 595.0 s CPU) and reproduced both selected DEFs byte for byte. These times
+include extraction and every site trial, and exclude the independent geometry and frequency sweeps.
+The archived 16-thread OpenROAD run for the swept DEF took 1,911.8 s from the placed
+checkpoint through CTS, routing and finish. The two measurements cover different stages.
+Driving synthesis directly at 854 ps instead produced &minus;23.2/+4.0 and
+&minus;102.2/&minus;149.0 ps at that period. The site search and its timing acceptance
+currently run in the benchmark driver. All 4,436 optimized regression tests passed
+at this scorecard checkpoint (all cached).</li>
 <li id="dec03-joint-retry"><strong>Done in fixed-placement joint retry.</strong>
 <code>synth.route.pin_window_joint_checks</code> lets the router combine whole-net wire
 alternatives from verified pin-window trials. Its default is zero. The dynamic program
@@ -103,7 +124,7 @@ and +18.4/+4.1 ps on seed 1001. Sweeping the period with both checks required ga
 1,060.0 and 1,196.7 MHz, respectively, versus OpenROAD's 1,170.5 MHz setup limit.
 The three-grid geometry checks on the fresh seed-1001 layout and the matching
 seed-1000 replay each found zero confirmed and zero ambiguous markers.
-The two-seed frequency target remains open. This experiment tests clock metal costs.
+Seed 1000 needs a clock-site retry to reach the reference frequency with this metal cost.
 The joint wire selector above uses pin slack for priority and still needs a routed
 delay model to rank setup and hold alternatives.</li>
 <li><strong>Clock sites on the saved LiteEth seed-1000 layout.</strong> At 854 ps,
