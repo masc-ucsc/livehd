@@ -45,7 +45,7 @@ ISA spec. The two are compared on speed, proof effort and fidelity.
 | M0 | feasibility probes (Sail on Lean 4.36, proof cost, interpreter speed) | done; all go (`Design consequences` below) |
 | scaffolding | the folders, prefixes, axiom gates, build and test plumbing | done |
 | M1 | Sail's RV32IMC model as executable Lean, with a test oracle | done (`RISCV/Sail_Refined_Simulator/Sail`) |
-| M2 | RV32I proved: `Arch`, `Fast`, the decoder, every RV32I instruction | M2.1 done: `Arch` runs, in lockstep with Sail. M2.2 done: `Fast` (`lift_run`) runs, in lockstep with `Arch`, 35 to 50 MIPS |
+| M2 | RV32I proved: `Arch`, `Fast`, the decoder, every RV32I instruction | M2.1 done: `Arch` runs, in lockstep with Sail. M2.2 done: `Fast` (`lift_run`) runs, in lockstep with `Arch`, 40 to 55 MIPS. M2.3 done: `Fast` refines `Arch`, kernel-only |
 | M3a | the RTL link, generic: one theorem for every design that passes its refinement check | after M2 |
 | M3b | instance A: PicoRV32 at the bus level, through the ISA spec S | after M3a |
 | M3c | instance B: any core with an RVFI commit port, at the commit level | after M3a |

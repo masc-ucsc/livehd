@@ -19,12 +19,36 @@ and every step goes through a monad. A probe of `Fast`'s shape ran about 2,500 t
 All kernel-only, with gate lines in `LIFTRVSail/Audit.lean` (or `SailAudit.lean` for those that
 import the Sail model).
 
-- **`Fast` refines `Arch`** (a data refinement, through `Fast.view`):
+- **`Fast` refines `Arch`** (a data refinement, through `Fast.view`; proved, milestone M2.3,
+  `LIFTRVSail/Proof/ArchFast.lean`):
   ```lean
-  theorem Fast.step_view (h : Fast.Inv P m) :
-    Fast.Inv P (Fast.step P i m) ∧ Fast.view (Fast.step P i m) = Arch.step P i (Fast.view m)
-  theorem Fast.runN_view : Fast.Inv P m → Fast.view (Fast.runN P s n m) = Arch.runN P s n (Fast.view m)
+  theorem Fast.step_view (m : M) (h : Proof.Inv m) :
+    (∀ m', step m = some m' → Proof.Inv m') ∧ (step m).map view = Arch.driverStep (view m).1 (view m).2
+  theorem Fast.runN_view (n : Nat) (m : M) (h : Proof.Inv m) :
+    (view (runN n m).1, (runN n m).2) = archRunN n (view m)
+  theorem Fast.loop_eq_runN (n : Nat) (m : M) :
+    loop m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n = runN n m
+  theorem Fast.run_init (entry tohost pages) (hp : PagesOK pages) (n : Nat) :
+    (view (run (init entry tohost pages) n).1, (run (init entry tohost pages) n).2) =
+      archRunN n (Arch.init entry.toBitVec (tohost.map (·.toBitVec)) (viewMem pages), 0)
   ```
+  - `view` is `Arch`'s state (and the driver's tick count) of a `Fast` state; `Inv` says the register
+    array has 33 entries with entry 0 zero, every page is empty or full, and the HTIF window's bounds
+    are those of `tohost`.
+  - `Arch.driverStep` is `Arch`'s step with the driver's clock: Sail's `try_step`, then `tick_clock`
+    every second step. `archRunN` is the driver loop, which stops when HTIF is done.
+  - `run_init` covers what `lift_run` runs: `Fast.run` from the start state is `Arch`'s driver loop
+    from `Arch.init`.
+  - How it is proved:
+    - the slow path once, for every case (`Proof/Slow.lean`): `view` undoes `ofArch`, given three
+      facts about every `Arch` step (`Proof/Frame.lean`): memory changes only at the bytes of the
+      instruction's store, `nextPC` is `pc`, the tick count stays 0 or 1;
+    - the fast path class by class (`Proof/FastPath.lean`): the decoder's path facts
+      (`Proof/DecSpec.lean`), then for each instruction what `Arch` computes on `BitVec` and `Int`
+      equals what `Fast` computes on machine words (`Rtype`, `Itype`, `Branch`, `Load`, `Store`,
+      `MulDiv`), and the end of the step (`minstret`, the clock tick) is `Arch`'s (`Proof/Fin.lean`).
+  - Bit-level facts are proved with `simp`, `omega` and `decide` on small domains (one bit position
+    at a time), with no `bv_decide` and no native evaluation.
 - **`Arch` equals Sail**, through `toSail` (Arch's state written into Sail's maps; every RAM byte
   present):
   ```lean
@@ -89,13 +113,19 @@ theorem LIFT.fast_rtl_streams (Sp : EventSpec) (P : Profile) (hP : (Fast.exec P 
 
 M0's probe of the O1 shape already ran 145 to 206 MIPS (Spike: 239 to 324).
 
+Measured on `lift_run` (M2.2, 2026-12-03; M0's four workloads of about 10^8 instructions, one
+pinned CPU with an idle sibling, median of 5; `census/LIFT_speed.tsv`): 40 to 55 MIPS, against 132 to
+190 for M0's v8 probe (which has a decode cache and no interrupts, clock or HTIF checks) and 221 to
+299 for Spike. The gap to the probe is the per-step decode (no cache yet, O2) and the checks every
+step makes (interrupts, the HTIF window, the clock tick).
+
 ## Milestones
 
 | id | content | state |
 |---|---|---|
 | M0 | probes: Sail on Lean 4.36, proof cost, interpreter speed | done |
 | M1 | the Sail intake and the oracle | done |
-| M2 | RV32I proved: `Arch`, `Fast`, `decode32_sail`, `fast_eq_sail_on ClassI`; riscv-tests against Spike and Sail; ≥ 5 MIPS | M2.1 done: `Arch` runs, in lockstep with Sail (`lift_lockstep`). M2.2 done: `Fast` and `lift_run` run what `Arch` runs, in lockstep with it; riscv-tests' commit logs equal Spike's and Sail's up to explained differences; 35 to 50 MIPS on M0's workloads |
+| M2 | RV32I proved: `Arch`, `Fast`, `decode32_sail`, `fast_eq_sail_on ClassI`; riscv-tests against Spike and Sail; ≥ 5 MIPS | M2.1 done: `Arch` runs, in lockstep with Sail (`lift_lockstep`). M2.2 done: `Fast` and `lift_run` run what `Arch` runs, in lockstep with it; riscv-tests' commit logs equal Spike's and Sail's up to explained differences; 40 to 55 MIPS on M0's workloads. M2.3 done: `Fast` refines `Arch`, every step, kernel-only (`Fast.step_view`, `Fast.runN_view`). Next M2.4: `Arch` equals Sail |
 | M3a | the generic RTL theorem and its composition lemma; the toy fixture core | |
 | M3b | instance A: PicoRV32 through S, R1-L0 to R1-L5 | |
 | M3c | instance B: `CommitSpec`, its certificate, PicoRV32 through RVFI, a second core | |
@@ -111,7 +141,8 @@ M0's probe of the O1 shape already ran 145 to 206 MIPS (Spike: 239 to 324).
 | `LIFTRVSail/Profile.lean` | the profiles: `rv32imc`, `rv32i`, `pico` | `.build-proj.sh` |
 | `LIFTRVSail/Arch/` | `Arch`: Sail's RV32IMC configuration as plain functions over `BitVec`, `Nat` and `Bool`, one per Sail function with Sail's name and case structure (`Types`, `Machine`: the state, the configuration's constants, the reset; `Csr`, `Mem`: the platform, CLINT, HTIF and memory accesses; `Trap`, `Decode`, `Exec`, `Step`: `try_step` and the driver's clock). It imports no Sail. Compressed instructions are not modelled yet (M4), except the all-zero illegal one | `.build-proj.sh` (lake too, for the lockstep) |
 | `LIFTRVSail/Fast/` | `Fast`, the simulator (`Mem`: memory in 4 KiB `ByteArray` pages, and its view as `LIFT.Mem`; `State`: the state, `view` as `Arch`'s state and `ofArch` back; `Decode`: the fast path's decoder; `Step`: the fast path, the slow path through `Arch.driverStep`, the run loop; `Log`: program loading and the commit log; `Lockstep`: `Fast` against `Arch`, step by step). It imports no Sail | `.build-proj.sh`; natives by `build-opt.sh` |
-| `LIFTRVSail/Audit.lean` | the axiom gate lines of the route's own theorems, and of `Arch`'s entry points (`try_step`, `driverStep`, `tick_clock`, `ext_decode`, `init`) and `Fast`'s (`step`, `runN`, `loop`, `init`) | `.build-proj.sh` |
+| `LIFTRVSail/Proof/` | the proof that `Fast` refines `Arch` (`ArchFast.lean`: `Fast.step_view`, `Fast.runN_view`, `Fast.loop_eq_runN`, `Fast.run_init`; the other modules are its lemmas, each with a header saying what it proves). Kernel-only | `.build-proj.sh` (about 1 minute) |
+| `LIFTRVSail/Audit.lean` | the axiom gate lines of the route's own theorems (`Fast` refines `Arch` and its main lemmas), and of `Arch`'s entry points (`try_step`, `driverStep`, `tick_clock`, `ext_decode`, `init`) and `Fast`'s (`step`, `runN`, `loop`, `init`) | `.build-proj.sh` |
 | `sim/lift_run.lean` | `lift_run`, the simulator's driver | `.build-proj.sh` (its imports); natives by `build-opt.sh` |
 | `formats/commit_log.md` | the commit log of `lift_run` (Spike's `--log-commits` syntax), and how it is compared with Spike's and Sail's | — |
 | `LIFTRVSail/SailAudit.lean` | the axiom gate lines of the Sail model's entry points (decoder, `execute`, `try_step`, `loop`) | lake |
