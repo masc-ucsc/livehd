@@ -15,7 +15,10 @@
 #          Fast against its model Arch step by step, with no Sail (lift_fast_lockstep:
 #          fast_lockstep_test.sh: lift_run and fast_lockstep built natively, the harness's control,
 #          the self-tests, 100 random programs, and a mutant with SLT and SLTU swapped that must be
-#          caught), the bridge's generated register lemmas and its text (lift_bridge_gen: bridge_test.sh
+#          caught), LIFT's engines through their one interface (lift_engine_lockstep:
+#          engine_lockstep_test.sh: the harness's control on both orders, the self-tests with arch
+#          under test, whole runs by each path lift_run takes, the selector's refusal), the bridge's
+#          generated register lemmas and its text (lift_bridge_gen: bridge_test.sh
 #          --text-only), the Lean-only checks
 #          (image_check: program images; engine_examples: every engine
 #          on lgraph-sim's in-Lean examples, each example's run covered, and the ir route's refusal
@@ -51,7 +54,9 @@
 #          (lift_fast_riscv_tests: lift_run gives the table's verdict, steps and minstret, and Fast
 #          and Arch are the same at every step; lift_fast_diff: lift_run's commit log against Spike's
 #          and sail_riscv_sim's on rv32ui, rv32um and rv32mi, each difference in an explained
-#          class), LIFT's bridge, Arch equal to the Sail model on ClassI (lift_bridge: lake builds
+#          class; lift_engine_riscv_tests: lift_run engine:arch gives the table's verdicts, steps and
+#          minstret and engine:fast's commit log, and arch and fast are the same at every step),
+#          LIFT's bridge, Arch equal to the Sail model on ClassI (lift_bridge: lake builds
 #          LIFTRVSail.Bridge.Audit, every gate line with only the standard axioms), the
 #          exporter's oracles (pass/lean/Exporter/Frontend/scripts/*_oracle.sh: small designs
 #          exported by lhd, every Lean route on their certificates against iverilog on the source,
@@ -90,7 +95,8 @@
 #                traces, vref_test, legacy_sig and opcorpus_test (default $OUT/natroot)
 #   verilator on PATH for vref_test and legacy_sig (full); without it each is a SKIP
 #   RISCV_TESTS  riscv-tests' build/isa, for lift_sail_riscv_tests, lift_lockstep_riscv_tests,
-#                lift_fast_riscv_tests and lift_fast_diff (full); without it each is a SKIP
+#                lift_fast_riscv_tests, lift_fast_diff and lift_engine_riscv_tests (full); without it
+#                each is a SKIP
 #   SPIKE, SAIL_SIM  the spike and sail_riscv_sim binaries, for lift_fast_diff (full); without them a
 #                SKIP
 #   SAIL_ROOT, SAIL_RISCV, z3 on PATH  the Sail toolchain (Sail/intake/generate.sh), for
@@ -180,6 +186,11 @@ run_test lift_sail_intake '^PASS check_intake: ' bash "$SR/Sail/intake/check_int
 LIFT_NATROOT="$OUT/natroot_lift"
 run_test lift_fast_lockstep '^PASS fast_lockstep: ' env NATROOT="$LIFT_NATROOT" \
   bash "$SR/tests/fast_lockstep_test.sh" "$OUT/out_lift_fast"
+# LIFT route 1's engines through their one interface (no Sail): engine_lockstep built natively, the
+# harness's control on both orders, the self-tests with arch under test, whole runs by each path
+# lift_run takes, the selector's refusal
+run_test lift_engine_lockstep '^PASS engine_lockstep: ' env NATROOT="$LIFT_NATROOT" \
+  bash "$SR/tests/engine_lockstep_test.sh" "$OUT/out_lift_engine"
 # LIFT route 1's bridge (Arch = Sail on ClassI): its generated register lemmas and its text
 run_test lift_bridge_gen '^PASS bridge_test: ' bash "$SR/tests/bridge_test.sh" "$OUT/lift_bridge_gen" --text-only
 for c in native_symbolic fp_symbolic mem_addr_check getmask_fast_check wide_fast_check legacy_fast_check \
@@ -326,6 +337,14 @@ if [[ "$TIER" == full ]]; then
   else
     record lift_fast_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
     record lift_fast_diff SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
+  fi
+  # LIFT's engine arch (Arch itself) through lift_run on riscv-tests: the table's verdicts, steps and
+  # minstret, the same commit log as engine:fast, and arch against fast step by step
+  if [[ -n "${RISCV_TESTS:-}" && -d "${RISCV_TESTS:-}" ]]; then
+    run_test lift_engine_riscv_tests '^PASS engine_riscv_tests: ' env NATROOT="$LIFT_NATROOT" \
+      bash "$SR/tests/engine_riscv_tests.sh" "$OUT/out_lift_engine_rvt"
+  else
+    record lift_engine_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"
   fi
   # LIFT route 1's bridge: Arch equal to the Sail model on ClassI, kernel-only, under its axiom gate
   run_test lift_bridge '^PASS bridge_test: .*gate lines with only propext' bash "$SR/tests/bridge_test.sh" \

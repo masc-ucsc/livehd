@@ -38,7 +38,7 @@ of its own, which the theorem takes as a hypothesis.
 Route 1 starts from the ISA and is proved down to the RTL. Route 2 starts from the RTL and needs no
 ISA spec. The two are compared on speed, proof effort and fidelity.
 
-## Status (2026-12-02)
+## Status (2026-12-03)
 
 | milestone | what | state |
 |---|---|---|
@@ -46,6 +46,7 @@ ISA spec. The two are compared on speed, proof effort and fidelity.
 | scaffolding | the folders, prefixes, axiom gates, build and test plumbing | done |
 | M1 | Sail's RV32IMC model as executable Lean, with a test oracle | done (`RISCV/Sail_Refined_Simulator/Sail`) |
 | M2 | RV32I proved: `Arch`, `Fast`, the decoder, every RV32I instruction | M2.1 done: `Arch` runs, in lockstep with Sail. M2.2 done: `Fast` (`lift_run`) runs, in lockstep with `Arch`, 40 to 55 MIPS. M2.3 done: `Fast` refines `Arch`, kernel-only. M2.4 done: `Arch` = Sail on the base integer class, and the decoder on every 32-bit word (`Sail_Refined_Simulator/LIFTRVSail/Bridge`). **Done:** their composition, `fast_eq_sail_on_classI` (`Bridge/FastSail.lean`): `n` steps of `Fast` and `n` iterations of Sail's loop end in related states when `Arch`'s run is ClassI |
+| M2.5 | one interface for LIFT's simulators (`IsaEngine`) | done: the interface (`Shared/LIFT/Engine.lean`, `formats/isa_engine.md`); RISC-V's engines `fast` (`Fast`, the same compiled loop) and `arch` (`Arch` itself), each proved to run `Arch`'s driver loop; the Sail result stated once for every engine, `engine_eq_sail_on_classI`; `lift_run engine:<name>`; one lockstep harness over any two engines |
 | M3a | the RTL link, generic: one theorem for every design that passes its refinement check | after M2 |
 | M3b | instance A: PicoRV32 at the bus level, through the ISA spec S | after M3a |
 | M3c | instance B: any core with an RVFI commit port, at the commit level | after M3a |
@@ -62,8 +63,11 @@ changes a theorem updates that section.
 
 ```
 pass/ISA/
-  Shared/                        prefix LIFT        ISA-independent: byte memory (LIFT.Mem); later events,
-                                                    ByteArray pages, program loading, the run loop, traces
+  formats/                                          documents of the formats and interfaces every ISA shares
+                                                    (isa_engine.md: the engine interface)
+  Shared/                        prefix LIFT        ISA-independent: byte memory (LIFT.Mem), the engine interface
+                                                    (LIFT.Engine: IsaEngine, its contract, the selector); later
+                                                    events, ByteArray pages, program loading, traces
   Generator/                     (no prefix yet)    generating an ISA simulator (reference model, fast
                                                     interpreter, proofs) from a formal ISA spec, for any ISA
   RISCV/                                            the RISC-V simulators
@@ -90,6 +94,10 @@ next.
 - **`Arch`:** a plain model of the ISA over `BitVec`, written for proofs.
 - **`Fast`:** the simulator itself. It runs on machine words, and its state is passed as loop
   arguments.
+- **Engine:** one simulator behind LIFT's one interface, `IsaEngine` (`formats/isa_engine.md`): it
+  loads an image, runs `n` steps, and shows its state as the reference's (`view`). RISC-V's are
+  `fast` and `arch`; `lift_run engine:<name>` chooses one. Each proves once that it runs the
+  reference, and every result about Sail then holds for it.
 - **Profile:** what one run of `Fast` implements, for example `rv32imc`, `rv32i` or `pico`
   (`RISCV/Sail_Refined_Simulator/LIFTRVSail/Profile.lean`).
 - **Certificate (DCERT4):** a design's netlist as LiveHD exports it for its Lean simulators and
@@ -166,11 +174,13 @@ bash ../../pass/lean/tools/tests/run_tier.sh quick                              
   import closure.
 - **The quick tier** (`pass/lean/tools/tests/run_tier.sh quick`) covers LIFT's modules through the
   build, the axiom and csimp gates, `no_name_gate.sh`, the Sail model's text and licences, and the
-  simulator `Fast` against `Arch`, step by step (with a mutant of `Fast` that must be caught).
+  simulator `Fast` against `Arch`, step by step (with a mutant of `Fast` that must be caught), and
+  the engines through their interface (`engine_lockstep_test.sh`: the harness's control, any two
+  engines step by step, whole runs by each path `lift_run` takes, the selector).
 - **The full tier** builds the Sail model with lake under its axiom gate. It runs the oracle's
   self-test and the oracle on riscv-tests (`RISCV_TESTS`), and regenerates the model byte for byte
-  (`SAIL_ROOT`, `SAIL_RISCV`). It runs `lift_run` on riscv-tests, and compares its commit log with
-  Spike's and sail_riscv_sim's (`SPIKE`, `SAIL_SIM`).
+  (`SAIL_ROOT`, `SAIL_RISCV`). It runs `lift_run` on riscv-tests, on both engines, and compares its
+  commit log with Spike's and sail_riscv_sim's (`SPIKE`, `SAIL_SIM`).
 
 ## Adding an ISA or a route
 

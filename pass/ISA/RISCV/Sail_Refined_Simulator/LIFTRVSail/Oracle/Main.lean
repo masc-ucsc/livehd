@@ -19,8 +19,9 @@ stops when HTIF signals done, on a model error, or after `max` steps (default 10
 Sail's memory reads fail on a byte never written, so the first `fill` KiB of RAM (default 64) at
 0x80000000 start as zero, then the ELF's segments are written.
 
-Output, one line: `<name> PASS|FAIL(<code>)|ERROR(<msg>)|TIMEOUT steps=… minstret=… time_s=…
-instr_per_s=…`. Exit 0 on PASS, 1 otherwise, 2 on a usage or load error.
+Output, one line, in `lift_run`'s format (`pass/ISA/formats/isa_engine.md`): `<name>
+PASS|FAIL(<code>)|ERROR(<msg>)|TIMEOUT steps=… minstret=… time_s=… mips=…` (`mips`: `minstret` per
+microsecond). Exit 0 on PASS, 1 otherwise, 2 on a usage or load error.
 
 `selftest` runs two programs assembled here (`LIFTRVSail.Asm`): one computes 5 + 7, compares it
 with 12 and reports pass through HTIF; the control compares with 13 and reports exit code 1. Both
@@ -167,8 +168,8 @@ def main (args : List String) : IO UInt32 := do
       | .ok i => pure i
       | .error e => IO.eprintln s!"{path}: {e}"; return 2
     let r ← run img (HDLProof.Run.elfSymbol? b "tohost") maxSteps fillKiB sailLoop fuelLoop
-    let rate := if r.secs > 0 then r.minstret.toFloat / r.secs else 0
-    IO.println s!"{(path.splitOn "/").getLast!} {r.verdict} steps={r.steps} minstret={r.minstret} time_s={r.secs} instr_per_s={rate.round}"
+    let mips := if r.secs > 0 then r.minstret.toFloat / r.secs / 1e6 else 0
+    IO.println s!"{(path.splitOn "/").getLast!} {r.verdict} steps={r.steps} minstret={r.minstret} time_s={r.secs} mips={mips}"
     return (if r.verdict == "PASS" then 0 else 1)
   | [] => IO.eprintln usage; return 2
 

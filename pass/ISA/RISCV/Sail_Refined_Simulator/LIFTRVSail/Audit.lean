@@ -16,6 +16,9 @@ import LIFTRVSail.Arch.Step
 import LIFTRVSail.Fast.Step
 import LIFTRVSail.Fast.Lockstep
 import LIFTRVSail.Proof.ArchFast
+import LIFTRVSail.Engine
+import LIFTRVSail.EngineSound
+import LIFTRVSail.EngineLockstep
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFTRVSail.rv32i_eq
@@ -41,3 +44,21 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Proof.driverStep_frame
 #audit_axioms LIFTRVSail.Proof.view_ofArch
 #audit_axioms LIFTRVSail.Proof.decode_spec
+-- the engines (milestone M2.5, `Engine.lean`, `EngineSound.lean`): each one's contract, in M2.3's form,
+-- and the selector's
+#audit_axioms LIFTRVSail.archRef_runN
+#audit_axioms LIFTRVSail.Fast.runN_eq_runByStep
+#audit_axioms LIFTRVSail.Fast.loopStats_loop
+#audit_axioms LIFTRVSail.Fast.runStats_run
+#audit_axioms LIFTRVSail.fastEngine_run
+#audit_axioms LIFTRVSail.fastEngine_sound
+#audit_axioms LIFTRVSail.fastEngine_run_view
+#audit_axioms LIFTRVSail.fastEngine_load_inv
+#audit_axioms LIFTRVSail.compactX_eq
+#audit_axioms LIFTRVSail.archStep_eq
+#audit_axioms LIFTRVSail.archEngine_sound
+#audit_axioms LIFTRVSail.archEngine_run_view
+#audit_axioms LIFTRVSail.selectEngine_sound
+#audit_axioms LIFTRVSail.selectEngine_run
+#audit_axioms LIFTRVSail.fastEngine
+#audit_axioms LIFTRVSail.archEngine

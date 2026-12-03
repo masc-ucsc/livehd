@@ -9,9 +9,10 @@
 #   4. `fast_lockstep random`: 100 random programs (seeds 1 to 100, 1000 body instructions each, at
 #      most 2000 steps each), the same at every step;
 #   5. the negative control: a mutant of Fast with the bodies of SLT and SLTU swapped
-#      (LIFTRVSail/Fast/Step.lean, and the modules that inline its step, compiled into a separate
-#      olean folder), run interpreted on 3 random programs, must differ from Arch at an SLT or SLTU
-#      instruction in every program.
+#      (LIFTRVSail/Fast/Step.lean, and every route module that comes after it in the import closure
+#      of tests/fast_lockstep.lean, lean_modules.py's order, compiled into a separate olean folder),
+#      run interpreted on 3 random programs, must differ from Arch at an SLT or SLTU instruction in
+#      every program.
 # Needs formal/lean/.olean-dev (.build-proj.sh) for step 5. Prints `PASS fast_lockstep: ...` (exit 0),
 # else one FAIL line per part that failed (exit 1).
 set -uo pipefail
@@ -46,9 +47,14 @@ part random '^PASS fast_lockstep_random: ' random count:100 steps:2000 seed:1 bo
 # the negative control: SLT and SLTU swapped in Fast
 mutant() {
   local M="$OUT/mutant" f n=0 caught=0
-  rm -rf "$M"; mkdir -p "$M/src/LIFTRVSail/Fast" "$M/olean"
-  cp "$SR/LIFTRVSail/Fast/Step.lean" "$SR/LIFTRVSail/Fast/Log.lean" "$SR/LIFTRVSail/Fast/Lockstep.lean" \
-    "$M/src/LIFTRVSail/Fast/"
+  # Fast/Step and every route module after it in the harness's import closure (dependency order):
+  # each one that imports Step, directly or not, is rebuilt on the mutant
+  local mods
+  mods=$(cd "$L" && python3 Futamura_Projection_Scripts/lean_modules.py "$SR/tests/fast_lockstep.lean" \
+    | sed -n '/^LIFTRVSail\/Fast\/Step$/,$p' | sed -n 's|^LIFTRVSail/||p') || return 1
+  [[ "$(head -1 <<< "$mods")" == Fast/Step ]] || { echo "Fast/Step is not in the harness's imports (update this test)"; return 1; }
+  rm -rf "$M"; mkdir -p "$M/src/LIFTRVSail" "$M/olean"
+  for f in $mods; do mkdir -p "$(dirname "$M/src/LIFTRVSail/$f.lean")"; cp "$SR/LIFTRVSail/$f.lean" "$M/src/LIFTRVSail/$f.lean"; done
   local slt='    | .slt rd a b => r (if slt32 (rget x a) (rget x b) then 1 else 0) rd'
   local sltu='    | .sltu rd a b => r (if rget x a < rget x b then 1 else 0) rd'
   [[ $(grep -cxF "$slt" "$M/src/LIFTRVSail/Fast/Step.lean") == 1 && \
@@ -61,12 +67,12 @@ mutant() {
   diff "$SR/LIFTRVSail/Fast/Step.lean" "$M/src/LIFTRVSail/Fast/Step.lean" > "$M/mutation.diff" \
     && { echo "the mutation changed nothing"; return 1; }
   # Lean takes a package's modules from the first search-path folder that holds the package: the
-  # mutant folder gets all of LIFTRVSail (links to .olean-dev's), with the three modules rebuilt
+  # mutant folder gets all of LIFTRVSail (links to .olean-dev's), with the modules above rebuilt
   cp -as "$L/.olean-dev/LIFTRVSail" "$M/olean/" || return 1
-  for f in Step Log Lockstep; do
-    rm -f "$M/olean/LIFTRVSail/Fast/$f.olean" "$M/olean/LIFTRVSail/Fast/$f.ilean"
-    LEAN_PATH="$M/olean:$L/.olean-dev" lean -R "$M/src" -o "$M/olean/LIFTRVSail/Fast/$f.olean" \
-      "$M/src/LIFTRVSail/Fast/$f.lean" > "$M/build_$f.log" 2>&1 || { echo "mutant $f does not build"; return 1; }
+  for f in $mods; do
+    rm -f "$M/olean/LIFTRVSail/$f.olean" "$M/olean/LIFTRVSail/$f.ilean"
+    LEAN_PATH="$M/olean:$L/.olean-dev" lean -R "$M/src" -o "$M/olean/LIFTRVSail/$f.olean" \
+      "$M/src/LIFTRVSail/$f.lean" > "$M/build_${f//\//_}.log" 2>&1 || { echo "mutant $f does not build"; return 1; }
   done
   (cd "$L" && LEAN_PATH="$M/olean:$L/.olean-dev" lean --run "$SR/tests/fast_lockstep.lean" \
     random count:3 steps:2000 seed:1 body:1000) > "$M/run.txt" 2>&1

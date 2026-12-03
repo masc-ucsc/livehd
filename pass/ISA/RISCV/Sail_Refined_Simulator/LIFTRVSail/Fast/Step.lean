@@ -30,6 +30,7 @@ is a jump back to the loop's start, with no allocation. `runN` is the same loop 
 -/
 import LIFTRVSail.Fast.State
 import LIFTRVSail.Fast.Decode
+import LIFT.Engine
 
 namespace LIFTRVSail.Fast
 
@@ -238,15 +239,10 @@ def step (m : M) : Option M :=
   | .nextS pc x pages minstret mcycle mtime mip minc cnt k => some ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩
   | .stop .. => none
 
-/-- Why a run stopped. -/
-inductive Stop where
-  /-- HTIF reported the end (Sail's `htif_done`) -/
-  | done
-  /-- a compressed instruction `Arch` does not model yet -/
-  | unsupported
-  /-- the step budget ran out -/
-  | fuel
-  deriving Repr, DecidableEq, Inhabited
+/-- Why a run stopped: LIFT's stop reasons, shared by every engine (`LIFT/Engine.lean`). Here
+`done` is HTIF reporting the end (Sail's `htif_done`), `unsupported` a compressed instruction
+`Arch` does not model yet, `fuel` the step budget run out. -/
+abbrev Stop := LIFT.Stop
 
 /-- At most `n` steps, as the driver loop runs them: stop when HTIF is done, or at a step `Arch`
 does not model. Returns the state and the number of steps left. -/

@@ -49,3 +49,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 -- milestone M2: Fast equals Sail's model on ClassI (M2.3 composed with M2.4)
 #audit_axioms LIFTRVSail.Bridge.archRunN_agree
 #audit_axioms LIFTRVSail.Bridge.fast_eq_sail_on_classI
+-- milestone M2.5: every engine with the contract equals Sail's model on ClassI, and its two instances
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_on_classI
+#audit_axioms LIFTRVSail.Bridge.fastEngine_eq_sail_on_classI
+#audit_axioms LIFTRVSail.Bridge.archEngine_eq_sail_on_classI

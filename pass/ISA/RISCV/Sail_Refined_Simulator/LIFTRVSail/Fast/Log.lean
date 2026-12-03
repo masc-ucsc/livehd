@@ -19,7 +19,8 @@ of Spike's `--log-commits` (`formats/commit_log.md`):
   stored, two each).
 
 A step that does not retire an instruction (an interrupt, or an instruction that traps) has no
-line, as in Spike. The state comes from `Fast`; `Arch` only says which instruction the step ran
+line, as in Spike. The line is `commitLineOf` on `Arch`'s state before the step, so every engine
+(`LIFTRVSail/Engine.lean`) writes the same log; `lift_run` writes it with `IsaEngine.logRun`. The state comes from `Fast`; `Arch` only says which instruction the step ran
 and whether it retired (`Arch.run_hart_active` on the view), and gives the CSR values (Sail's
 `write_CSR` on the state before the instruction, before the step's clock tick, as Sail's trace
 prints them).
@@ -60,9 +61,9 @@ def xOf (m : M) (r : Nat) : UInt32 := rget m.x r.toUInt32
 def privNum : Priv → Nat
   | .user => 0 | .supervisor => 1 | .machine => 3
 
-/-- The log line of the step from `m` to `m'`, if it retired an instruction. -/
-def commitLine (m m' : M) : Option String :=
-  let (a, _) := view m
+/-- The log line of a step from `Arch`'s state `a`, if it retired an instruction; `xAfter r` is
+register `r` after the step (1 ≤ r ≤ 31). Every engine's log line is this one, on its view. -/
+def commitLineOf (a : Arch.Machine) (xAfter : Nat → UInt32) : Option String :=
   let a0 : Arch.Machine := { a with minstret_increment := Arch.should_inc_minstret a a.priv }
   match Arch.run_hart_active a0 with
   | (.Step_Execute r w, a1) =>
@@ -77,7 +78,7 @@ def commitLine (m m' : M) : Option String :=
     let reg (rd : BitVec 5) : String :=
       if rd.toNat == 0 then "" else
       let r := s!"x{rd.toNat}"
-      s!" {r}{String.ofList (List.replicate (3 - r.length) ' ')} {hexW (xOf m' rd.toNat).toNat 8}"
+      s!" {r}{String.ofList (List.replicate (3 - r.length) ' ')} {hexW (xAfter rd.toNat).toNat 8}"
     let csrR (c : BitVec 12) : String := s!" c{c.toNat}_{csrName c.toNat} {hexW (Arch.read_CSR a1 c).toNat 8}"
     -- Sail's `doCSR`: the value written, then `write_CSR`'s result, on the state before `execute`
     let pre := Arch.set_next_pc a0 (a0.pc + 4#32)
@@ -103,6 +104,9 @@ def commitLine (m m' : M) : Option String :=
       | _ => ""
     some (head ++ items)
   | _ => none
+
+/-- The log line of the step from `m` to `m'`, if it retired an instruction. -/
+def commitLine (m m' : M) : Option String := commitLineOf (view m).1 (xOf m')
 
 /-- Run at most `n` steps one at a time, with the commit log written to `h`. -/
 partial def logRun (h : IO.FS.Handle) (m : M) (n : Nat) : IO (M × Stop × Nat) := do

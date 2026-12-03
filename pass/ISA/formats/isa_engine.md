@@ -1,0 +1,377 @@
+# LIFT's ISA engines (`IsaEngine`)
+
+An ISA has several simulators in LIFT. RISC-V route 1 has two today: `Arch`, the model written for
+proofs, and `Fast`, the simulator. More will come: a decode cache, basic blocks, route 2's
+generated code. Each one is an **engine**. Drivers, tests and proofs use every engine through one
+interface, so each of them is written once.
+
+This document says what an engine is, how to choose one, what is proved about engines, and the
+output formats every engine shares. It mirrors the RTL side's
+[`pass/lean/tools/formats/engine.md`](../../lean/tools/formats/engine.md) (`Engine`, `Knobs`,
+`EngineSelector`).
+
+- Section 1: what an engine is.
+- Section 2: how to choose one.
+- Section 3: what is proved, and what is not.
+- Section 4: the run kit: engines from a step, the commit log, the lockstep harness.
+- Section 5: the output formats.
+- Section 6: checkpoints.
+- Section 7: how to add an engine.
+
+**Why this file is here.** The interface is LIFT's own: its code is in `pass/ISA/Shared` and its
+RISC-V instance in the route. All of LIFT's documents live under `pass/ISA`, so a reader or a
+downstream port finds them in one tree. `pass/lean/tools/formats` documents the RTL tools
+(certificates, checkpoints, RTL engines). A format of one route stays in that route's `formats/`
+folder (RISC-V route 1: `commit_log.md`).
+
+The code:
+
+| file | what |
+|---|---|
+| `pass/ISA/Shared/LIFT/Engine.lean` | the interface, ISA-independent: `Stop`, `IsaRef`, `IsaEngine`, the contract `IsaEngine.SoundWith`, `runByStep`, `IsaEngine.ofStep`, `logRun`, `select` |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine.lean` | route 1's reference `archRef`, the engines `fastEngine` and `archEngine`, the selector `selectEngine` |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/EngineSound.lean` | each engine's contract, and the selector's |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/EngineLockstep.lean` | the lockstep harness over any two engines, and the output lines |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Bridge/FastSail.lean` | every engine with the contract equals Sail's model on ClassI (lake) |
+
+Lean names below are written as they read with `open LIFT LIFTRVSail`.
+
+## 1. What an engine is
+
+```lean
+-- LIFT/Engine.lean
+structure IsaEngine (Ref : Type) (σ : Type) where
+  name       : String
+  load       : HDLProof.Run.Image → Option Nat → σ
+  run        : σ → Nat → σ × Stop × Nat
+  runStats   : σ → Nat → (σ × Stop × Nat) × Counters
+  view       : σ → Ref
+  commitLine : σ → σ → Option String
+  save?      : Option (σ → ByteArray) := none
+  restore?   : Option (ByteArray → Except String σ) := none
+
+inductive Stop where
+  | done | unsupported | fuel
+
+abbrev Counters := Array (String × Nat)
+```
+
+- `σ` is the engine's own state. An engine keeps whatever makes it fast. `Fast` keeps machine words,
+  a register array and memory pages. `Arch` keeps its own state.
+- `Ref` is the ISA's reference state, the one the proofs speak about. For RISC-V route 1 it is
+  `RefState := Arch.Machine × Nat`: `Arch`'s machine, and the driver's count of steps since the last
+  clock tick.
+
+The fields:
+
+- `name` is the word that selects the engine: `fast` or `arch`.
+- `load img tohost` is the start state for a program image. `img` comes from `HDLProof.Run.Image`
+  (`parseElf`, `imageOfBin`, `imageOfHex`). `tohost` is the address of the program's exit device:
+  for RISC-V, HTIF's `tohost` symbol (`HDLProof.Run.elfSymbol? b "tohost"`).
+- `run s n` runs at most `n` steps. It returns the state, why it stopped, and the steps left of
+  the budget:
+  - `done`: the program reported its end (RISC-V: HTIF);
+  - `unsupported`: a step the engine does not model (route 1: a compressed instruction, until M4);
+    the state is the one before that step;
+  - `fuel`: the budget ran out; 0 steps are left.
+  One step is `run s 1`.
+- `runStats s n` is the same run, with the engine's counters. A counter names a path and counts the
+  steps on it, so the counters add up to the steps run. `fast` has two, `fast` and `slow`: its fast
+  path and `Arch`'s own step. `arch` has one, `arch`.
+- `view s` is the reference state that `s` stands for. Use it to report, to compare two engines, or
+  to state a theorem. It may cost something: call it where you need it, not every step of a fast
+  loop.
+- `commitLine s s'` is the commit-log line of the step from `s` to `s'`, if that step retired an
+  instruction. For RISC-V it is Spike's `--log-commits` syntax
+  ([`commit_log.md`](../RISCV/Sail_Refined_Simulator/formats/commit_log.md)), the same text on every
+  engine.
+- `save?` and `restore?` are checkpoints, when the engine has them (section 6).
+
+### How to hold the state
+
+1. Hand the state from one call to the next as an argument. `run` and `runStats` are pure functions.
+2. Do not keep a second reference to a state while an engine runs from it. `Fast` updates its pages
+   in place only when nothing else holds them. A view of a `Fast` state holds its pages.
+3. A driver loads each engine's state separately. Two engines never share a state.
+   `EngineLockstep.loadIO` and `lift_run`'s `loadIO` are not inlined for this reason.
+4. The fast path of a driver is one call: `run s n` with the whole budget. The engine's own loop
+   runs inside it. `lift_run` does this.
+
+## 2. How to choose an engine
+
+```lean
+-- LIFT/Engine.lean
+structure AnyEngine (Ref : Type) where
+  σ      : Type
+  engine : IsaEngine Ref σ
+
+def select (engines : List (AnyEngine Ref)) (name : String) : Except String (AnyEngine Ref)
+
+-- LIFTRVSail/Engine.lean
+def engines : List (AnyEngine RefState) := [⟨_, fastEngine⟩, ⟨_, archEngine⟩]
+def defaultEngine : String := "fast"
+def selectEngine (name : String) : Except String (AnyEngine RefState) := select engines name
+```
+
+- `selectEngine name` returns the engine called `name`.
+- An unknown name gives the message `unknown engine <name> (engines: fast, arch)`.
+- `AnyEngine` holds a type, so it lives in `Type 1`, and an `IO` action cannot return it. Match on
+  `selectEngine`'s result, and hand the engine to a function that is generic in `σ`:
+
+```lean
+match selectEngine name with
+| .error e => IO.eprintln e
+| .ok sel => runWith sel.engine ...      -- runWith {σ : Type} (E : Engine σ) ... : IO UInt32
+```
+
+There are no knobs yet. An engine's modes, when one has some (a decode cache size, a block
+length), will be its own words, as `Knobs` are on the RTL side.
+
+### The engines of RISC-V route 1
+
+| name | engine | `σ` | its run | speed |
+|---|---|---|---|---|
+| `fast` (the default) | `fastEngine` | `Fast.M` | `Fast.run`, the tail-recursive loop, unchanged | 40 to 60 MIPS on M0's workloads |
+| `arch` | `archEngine` | `RefState` | `runByStep` on `Arch.driverStep` | slow: tens of thousands of instructions per second on riscv-tests; its memory is a function of the writes, so a read walks back through every store |
+
+- `fast` is the simulator. Its counters are `fast` and `slow`. Its commit line is
+  `Fast.commitLine`.
+- `arch` is the reference. Its state is the reference state, and `view` is the identity. After
+  each step it reads the 32 registers into an array (`compactX`), so a register read does not walk
+  back through every earlier write; `compactX_eq` proves this changes nothing. Its one counter is
+  `arch`.
+
+### `lift_run`
+
+```
+lift_run <elf> [engine:fast|arch] [max:N] [stats] [log:commits:<file>]
+```
+
+- `engine:<name>` selects the engine; the default is `fast`.
+- An unknown engine exits 2, before the file is read, with the message above and the usage line.
+- Every engine prints the same line (section 5).
+
+## 3. What is proved
+
+### The contract
+
+```lean
+-- LIFT/Engine.lean
+structure IsaRef (Ref : Type) where
+  start : HDLProof.Run.Image → Option Nat → Ref
+  step  : Ref → Option Ref
+  done  : Ref → Bool
+
+def IsaRef.runN (R : IsaRef Ref) (n : Nat) (r : Ref) : Ref × Stop × Nat := runByStep R.step R.done n r
+
+structure IsaEngine.SoundWith (E : IsaEngine Ref σ) (R : IsaRef Ref) (Inv : σ → Prop) : Prop where
+  load  : ∀ img tohost, E.view (E.load img tohost) = R.start img tohost
+  run   : ∀ s, Inv s → ∀ n, Inv (E.run s n).1 ∧ (E.view (E.run s n).1, (E.run s n).2) = R.runN n (E.view s)
+  stats : ∀ s n, (E.runStats s n).1 = E.run s n
+  ckpt  : ∀ sv rs, E.save? = some sv → E.restore? = some rs → ∀ s, Inv s →
+    ∃ s', rs (sv s) = .ok s' ∧ Inv s' ∧ E.view s' = E.view s
+```
+
+In words:
+- `R` is the reference: its start state, its step, and when the program has ended. `R.runN` is its
+  loop: at most `n` steps, stopping when the program ends or at a step it does not model.
+- A loaded state stands for the reference's start state.
+- From a state with the invariant `Inv`, a run of `n` steps keeps `Inv`. Seen through `view`, it is
+  `n` steps of the reference's loop, with the same stop reason and the same steps left.
+- The counting run is the run.
+- A restored checkpoint has `Inv` and stands for the state that was saved.
+
+For RISC-V route 1 the reference is `archRef`, `Arch`'s driver loop:
+- `start` is `archStart`: `Arch.init` at the image's entry, HTIF at `tohost`, memory the image's
+  bytes below 2^32 (0 elsewhere), and a tick count of 0;
+- `step` is `Arch.driverStep`: Sail's `try_step`, then `tick_clock` every second step;
+- `done` is HTIF's end.
+`archRef_runN` says that `archRef.runN` is M2.3's `Fast.archRunN`. So the contract's run part has
+M2.3's form, `(view (run s n).1, (run s n).2) = Fast.archRunN n (view s)`.
+
+### The theorems
+
+All are kernel-only. Each has an `#audit_axioms` line, which fails the build on any axiom other than
+`propext`, `Classical.choice` and `Quot.sound`.
+
+ISA-independent (`LIFT/Engine.lean`, gate in `LIFT/Audit.lean`):
+
+| theorem | says | assumes |
+|---|---|---|
+| `runByStep_view` | `runByStep` on a step keeps `Inv`, and is the reference's loop on the view | the step keeps `Inv` and is the reference's step on the view; `done` is the reference's on the view |
+| `IsaEngine.ofStep_sound` | the engine of a step (`IsaEngine.ofStep`) has the contract | as above, and its load is the reference's start |
+| `IsaEngine.SoundWith.run_load` | from a loaded state with `Inv`, a run is the reference's loop from its start | the contract |
+| `IsaEngine.SoundWith.agree` | two engines with the contract, loaded from the same image, end `n` steps in the same reference state, stop reason and steps left | the contracts; each loaded state has its `Inv` |
+| `select_mem` | `select` returns an engine of the list, with the name asked for | nothing |
+
+RISC-V route 1 (`LIFTRVSail/EngineSound.lean`, gate in `LIFTRVSail/Audit.lean`):
+
+| theorem | says | assumes |
+|---|---|---|
+| `archRef_runN` | `archRef.runN n s = Fast.archRunN n s` | nothing |
+| `fastEngine_sound` | `fastEngine.SoundWith archRef Proof.Inv` (the contract, with `Fast`'s invariant) | nothing |
+| `fastEngine_run_view` | `(view (run m n).1, (run m n).2) = Fast.archRunN n (view m)` for `fast` (M2.3's `runN_view` restated) | `Proof.Inv m` |
+| `fastEngine_load_inv` | `fast`'s loaded state has `Proof.Inv` | the loaded pages are well formed, `PagesOK (Fast.pagesOf img)` |
+| `archEngine_sound` | `archEngine.SoundWith archRef (fun _ => True)` | nothing |
+| `archEngine_run_view` | the same form for `arch` | nothing |
+| `compactX_eq`, `archStep_eq` | compacting `Arch`'s registers changes nothing; `arch`'s step is `Arch.driverStep` | nothing |
+| `Fast.runStats_run`, `Fast.loopStats_loop`, `Fast.runN_eq_runByStep` | `Fast`'s counting loop runs as its loop; `Fast.runN` is `runByStep` on `Fast.step` | nothing |
+| `selectEngine_sound` | every engine `selectEngine` returns has the contract, and its loaded state has its invariant | `PagesOK (Fast.pagesOf img)` |
+| `selectEngine_run` | `lift_run engine:<name>`: the selected engine's run (plain and counting) from the loaded image is `Fast.archRunN n (archStart img tohost)` | `PagesOK (Fast.pagesOf img)` |
+
+What the contract gives on Sail's model (`LIFTRVSail/Bridge/FastSail.lean`, lake, gate in
+`LIFTRVSail/Bridge/Audit.lean`):
+
+| theorem | says | assumes |
+|---|---|---|
+| `engine_eq_sail_on_classI` | for any engine `E` with the contract: `n` steps of `E` and `n` iterations of Sail's loop (`sailRunN`) end in states related by `Rel`, with the same tick count and the frame kept, and `E` ran all `n` steps | `E.SoundWith archRef Inv`, `Inv m`, `Rel (E.view m).1 s`, HTIF running, `ClassIRun n (E.view m)` |
+| `fastEngine_eq_sail_on_classI`, `archEngine_eq_sail_on_classI` | its two instances | as above, for each engine |
+| `fast_eq_sail_on_classI` | M2's statement, on `Fast.runN` | as above, for `Fast` |
+
+**How a new engine gets the Sail result.** It proves its contract, `E.SoundWith archRef Inv`, and
+nothing about Sail. `engine_eq_sail_on_classI E h` is then its theorem. The proof goes through
+`Arch`: the contract says the engine runs `Arch`'s driver loop (`Fast.archRunN`); M2.4's
+`arch_eq_sail_on_classI` takes that loop to Sail's; `archRunN_agree` joins the two forms of the
+loop. The engine's proof of its contract is what costs: a step lemma against `Arch` (as M2.3's
+`step_view`). `IsaEngine.ofStep_sound` turns a step lemma into the contract.
+
+### What the theorems assume
+
+- `Inv` at the start. `fast` needs well-formed pages, `PagesOK (Fast.pagesOf img)`: every page empty
+  or 4,096 bytes long. The loader `pagesOf` is not proved to give that (tested only). `arch` needs
+  nothing.
+- For the Sail result: `Rel` between the start and Sail's state, and a ClassI run. That the start
+  is related to Sail's start sequence is tested, not proved.
+
+### What is not proved
+
+- The loops that print. `IsaEngine.logRun` (the commit log), the lockstep harness, and `lift_run`'s
+  `main` are programs that call `run`, `runStats` and `commitLine`; the program itself has no proof.
+  `commitLine` has none either: it is a report, compared with Spike's and Sail's in the tests.
+- That `logRun` stops where `run` stops. It calls `runStats s 1` step by step; the tests compare
+  them (`engine_lockstep runs`).
+- The loader `pagesOf`, the ELF reader, and finding `tohost`.
+- The native code: the Lean compiler, the C compiler and Lean's runtime.
+- Speed.
+
+## 4. The run kit
+
+### Engines from a step
+
+```lean
+def runByStep (step : α → Option α) (done : α → Bool) : Nat → α → α × Stop × Nat
+def IsaEngine.ofStep (name load step done view commitLine) : IsaEngine Ref σ
+```
+
+`runByStep` is the loop every engine is compared with. `IsaEngine.ofStep` makes an engine of a
+step: its run is `runByStep`, and its one counter, named after the engine, counts the steps. `arch`
+is made this way. An engine with a loop of its own (`fast`) defines `run` itself and proves it equal
+to `runByStep` on its step.
+
+### The commit log
+
+```lean
+def IsaEngine.logRun (E : IsaEngine Ref σ) (emit : String → IO Unit) (s : σ) (n : Nat) :
+    IO ((σ × Stop × Nat) × Counters)
+```
+
+It runs at most `n` steps, one at a time (`runStats s 1`), and hands each step's commit line to
+`emit`. It ends as `run s n` ends, with the engine's counters. `lift_run log:commits:<file>` passes
+the file's `putStrLn`; a test passes a buffer.
+
+### The lockstep harness (RISC-V route 1)
+
+`EngineLockstep.runImage E₁ E₂ name img tohost max` runs two engines side by side, one step each at
+a time, and compares their views after every step.
+
+- `E₁` is the engine under test. At the end its memory is read at the image's bytes and the first
+  64 KiB of RAM: cheap for `fast`, slower for `arch`.
+- `E₂` gives each step's pc, instruction and store bytes (`Fast.footprint` on its view before the
+  step).
+- Compared after every step: pc, nextPC, the 32 stored registers, the privilege, every CSR,
+  `minstret_increment`, the HTIF state, the tick count, and the bytes of the step's store. At the
+  end: every store's bytes, and the bytes `E₁` changed.
+- No view is held across a step: the step's pc, fetch and store addresses are kept as plain values.
+
+Drivers:
+- `fast_lockstep` (`tests/fast_lockstep.lean`) is the harness on (`fast`, `arch`), with its own
+  control, which perturbs `Fast`'s state.
+- `engine_lockstep <A> <B> selftest | control | random | runs | <elf>`
+  (`tests/engine_lockstep.lean`) runs it on any pair.
+  - `control` perturbs `A`'s view in nine fields, from step 40 of the `traps` self-test on; each must
+    be reported in its field. Three broken copies of `A` (its counters one too many, its commit
+    lines changed, its run one step short) must each be reported by `runs`' comparison.
+  - `runs` runs each program by each path `lift_run` takes (`run`, `runStats`, `logRun`) on both
+    engines: the same end, the same steps left, counters that add up to the steps, the same commit
+    log.
+- The Sail oracle's lockstep, `lift_lockstep` (`Oracle/Lockstep.lean`, lake only), compares `Arch`
+  with Sail's model. It is separate code, because the Sail model is built by lake only and cannot be
+  an engine of `.build-proj.sh`'s build. It prints its lines with the harness's line functions, so
+  its output has the same format.
+
+## 5. The output formats
+
+### The run line
+
+Every engine, through `lift_run`, prints one line:
+
+```
+<name> <verdict> steps=<n> minstret=<n> time_s=<s> mips=<x>[ <counter>=<n>... <first counter>_pct=<p>]
+```
+
+- `<verdict>`: `PASS` (HTIF exit code 0), `FAIL(<code>)`, `UNSUPPORTED(pc=0x<8 digits>)` or `TIMEOUT`.
+- `steps`: the steps run; `minstret`: from the view at the end.
+- `time_s`: the run alone, not the loading; `mips`: `minstret` per microsecond.
+- With `stats`: each counter as `<name>=<n>`, then the first counter's share of the steps, in percent.
+  `fast`: ` fast=<n> slow=<n> fast_pct=<p>`. `arch`: ` arch=<n> arch_pct=<p>`.
+
+`lift_oracle`, the Sail model run as a test oracle (lake only), prints the same fields, with
+`ERROR(<msg>)` as a further verdict and no counters.
+
+### The lockstep lines
+
+One line per program, then detail lines:
+
+```
+<name> SAME steps=<n> verdict=<v> minstret=<n>[ <counter>=<n>]
+<name> UNSUPPORTED step=<n> pc=0x<8> half=0x<4> (compressed; Arch models C at M4)[ <counter>=<n>]
+<name> DIFF step=<n> pc=0x<8> insn=<instruction>
+<name> DIFF step=0 (after the start)
+<name> DIFF at the end (memory)
+  <field> <E₁>=0x<hex> <E₂>=0x<hex>
+  mem[0x<8>] <E₁>=0x<2> <E₂>=0x<2>
+```
+
+- `<counter>` is `E₁`'s first counter, when it has counters (`fast=` for `fast`). `lift_lockstep`
+  has none.
+- `<instruction>` is the fetched word (`0x<8>`), a half-word (`0x<4> (16-bit)`) or
+  `(fetch fault at 0x<8>)`.
+- `<E₁>` and `<E₂>` are the engines' names; `lift_lockstep` uses `sail` and `arch`.
+- `<field>` is a field of the reference state: `pc`, `nextPC`, `x0`..`x31`, `priv`, a CSR's name,
+  `minstret_increment`, `htif_*`, `insnCnt` (the tick count). `lift_lockstep` names the privilege
+  `cur_privilege`, as Sail does, and adds Sail's registers that `Arch` takes as constants.
+- `lift_lockstep` also prints `<name> ERROR …` when Sail's model fails.
+
+A driver's summary line is `PASS <driver>_<mode>: …` or `FAIL <driver>_<mode>: …`.
+
+## 6. Checkpoints
+
+`save?` and `restore?` are part of the interface; the contract's `ckpt` field says what they must
+do. No engine has them yet: both are `none`, and the field holds trivially. The checkpoint format,
+`lift-ckpt v1`, with `restore (save m)` proved, is milestone M6.
+
+## 7. How to add an engine (RISC-V route 1)
+
+1. Write the engine: an `IsaEngine RefState σ` value in `LIFTRVSail/Engine*.lean`. Either give it
+   a step and use `IsaEngine.ofStep`, or write its own loop as `fast` does.
+2. Add it to `engines`, so `selectEngine` and `lift_run engine:<name>` find it.
+3. Prove its contract, `E.SoundWith archRef Inv`, in `EngineSound.lean` or a module beside it:
+   - with `ofStep`: `IsaEngine.ofStep_sound`, from a step lemma `(step s).map view = Arch.driverStep …`;
+   - with a loop of its own: the loop equals `runByStep` on its step (as `Fast.runN_eq_runByStep`),
+     then `runByStep_view`.
+   Gate it with an `#audit_axioms` line in `LIFTRVSail/Audit.lean`. Extend `selectEngine_sound`.
+4. Its Sail theorem is `engine_eq_sail_on_classI E h`. Add its instance and a gate line in
+   `Bridge/FastSail.lean` and `Bridge/Audit.lean`.
+5. Test it: `engine_lockstep <new> arch selftest|control|random|runs`, and on riscv-tests; add it to
+   `tests/engine_lockstep_test.sh` (quick tier) and `tests/engine_riscv_tests.sh` (full tier).
+6. Add its rows to the route README's "What is proved, and what is not", in the same commit.

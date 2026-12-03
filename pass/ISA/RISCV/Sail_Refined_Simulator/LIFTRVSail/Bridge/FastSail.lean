@@ -1,25 +1,31 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# LIFT route 1, milestone M2's theorem: `Fast` equals Sail's model on ClassI
+# LIFT route 1, milestone M2's theorem: every engine equals Sail's model on ClassI
 
 Two results meet here:
 - M2.3, `Fast.runN_view`: `n` steps of the simulator `Fast` are `Arch`'s driver loop on the view,
-  `Fast.archRunN`;
+  `Fast.archRunN`; M2.5 states that form for every engine, as its contract
+  (`IsaEngine.SoundWith archRef`, `EngineSound.lean`);
 - M2.4, `arch_eq_sail_on_classI`: on a ClassI run, `n` driver steps of `Arch`, `archRunN`, and `n`
   iterations of Sail's loop end in states related by `Rel`.
 
 The two runs of `Arch` are written differently. `Fast.archRunN` stops early when HTIF reports the
 end or a step is not modelled, and says why. `archRunN` iterates the driver step exactly `n` times.
-On a ClassI run from a related state with HTIF still running they agree (`archRunN_agree`): every
+On a ClassI run from a related state with HTIF running they agree (`archRunN_agree`): every
 step is modelled, HTIF never reports the end, and `Fast.archRunN` runs out of fuel after all `n`
 steps.
 
-`fast_eq_sail_on_classI` then states the milestone: from a state `Rel` relates to Sail's, if each of
-`Arch`'s first `n` driver steps is a ClassI step, `n` steps of `Fast` and `n` iterations of Sail's
-loop end in related states. Built by lake (it imports Sail's model); gated in `Audit.lean`.
+`engine_eq_sail_on_classI` then states the milestone once, for every RISC-V engine with the
+contract: from a state whose view `Rel` relates to Sail's, if each of `Arch`'s first `n` driver
+steps is a ClassI step, `n` steps of the engine and `n` iterations of Sail's loop end in related
+states. A new engine gets it by proving its contract; it needs no proof about Sail.
+`fastEngine_eq_sail_on_classI` and `archEngine_eq_sail_on_classI` are its two instances, and
+`fast_eq_sail_on_classI` (M2's statement, on `Fast.runN`) is the first one restated. Built by lake
+(it imports Sail's model); gated in `Audit.lean`.
 -/
 import LIFTRVSail.Bridge.Run
 import LIFTRVSail.Proof.ArchFast
+import LIFTRVSail.EngineSound
 
 set_option linter.unusedSimpArgs false
 
@@ -46,26 +52,59 @@ theorem archRunN_agree : ∀ (n : Nat) (a : Arch.Machine) (i : Nat) (s : St),
     · simp only [archRunN, hdrv, Option.bind_some]; exact hq
     · simp only [Fast.archRunN, hd, hdrv, Bool.false_eq_true, ite_false]; exact hf
 
-/-- **Milestone M2: `Fast` equals Sail's model on ClassI.** Let `m` be a state of the simulator
-`Fast` (with its invariant) whose view `Rel` relates to Sail's state `s`, with HTIF still running.
-If each of `Arch`'s first `n` driver steps from that view is a ClassI step, then `n` iterations of
-Sail's loop from `s` end in a state `s'` related to the view of `n` steps of `Fast`, with the same
-tick count, Sail's step number unchanged and the frame kept; and `Fast` ran all `n` steps. -/
-theorem fast_eq_sail_on_classI (n : Nat) (m : Fast.M) (hm : Proof.Inv m) (k : Nat) (s : St)
-    (h : Rel (Fast.view m).1 s) (hd : (Fast.view m).1.htif.done = false)
-    (hc : ClassIRun n (Fast.view m)) :
-    ∃ s', sailRunN n ((Fast.view m).2, k) s = EStateM.Result.ok ((Fast.view (Fast.runN n m).1).2, k) s' ∧
-      Rel (Fast.view (Fast.runN n m).1).1 s' ∧ Frame s s' ∧ (Fast.runN n m).2 = (.fuel, 0) := by
-  obtain ⟨p, hp, hf⟩ := archRunN_agree n (Fast.view m).1 (Fast.view m).2 s h hd hc
+/-- **Milestone M2, for every engine: an engine with the contract equals Sail's model on ClassI.**
+Let `E` be a RISC-V engine with the contract (`E.SoundWith archRef Inv`), and `m` a state of it with
+the invariant, whose view `Rel` relates to Sail's state `s`, with HTIF still running. If each of
+`Arch`'s first `n` driver steps from that view is a ClassI step, then `n` iterations of Sail's loop
+from `s` end in a state `s'` related to the view of `n` steps of `E`, with the same tick count,
+Sail's step number unchanged and the frame kept; and `E` ran all `n` steps. -/
+theorem engine_eq_sail_on_classI {σ : Type} (E : LIFTRVSail.Engine σ) {Inv : σ → Prop}
+    (hE : E.SoundWith archRef Inv) (n : Nat) (m : σ) (hm : Inv m) (k : Nat) (s : St)
+    (h : Rel (E.view m).1 s) (hd : (E.view m).1.htif.done = false) (hc : ClassIRun n (E.view m)) :
+    ∃ s', sailRunN n ((E.view m).2, k) s = EStateM.Result.ok ((E.view (E.run m n).1).2, k) s' ∧
+      Rel (E.view (E.run m n).1).1 s' ∧ Frame s s' ∧ (E.run m n).2 = (.fuel, 0) := by
+  obtain ⟨p, hp, hf⟩ := archRunN_agree n (E.view m).1 (E.view m).2 s h hd hc
   obtain ⟨a', i', s', hrun, hsail, h', hfr, _⟩ :=
-    arch_eq_sail_on_classI n (Fast.view m).1 (Fast.view m).2 k s h hd hc
-  have hf' : Fast.archRunN n (Fast.view m) = (p, .fuel, 0) := hf
-  have hv := Fast.runN_view n m hm
-  rw [hf'] at hv
+    arch_eq_sail_on_classI n (E.view m).1 (E.view m).2 k s h hd hc
+  have hf' : Fast.archRunN n (E.view m) = (p, .fuel, 0) := hf
+  have hv := (hE.run m hm n).2
+  rw [archRef_runN, hf'] at hv
   have hpa : p = (a', i') := Option.some.inj (hp.symm.trans hrun)
   obtain ⟨h1, h2⟩ := Prod.mk.inj hv
   refine ⟨s', ?_, ?_, hfr, h2⟩
   · rw [h1, hpa]; exact hsail
   · rw [h1, hpa]; exact h'
+
+/-- The instance for the engine `fast` (what `lift_run` runs by default). -/
+theorem fastEngine_eq_sail_on_classI (n : Nat) (m : Fast.M) (hm : Proof.Inv m) (k : Nat) (s : St)
+    (h : Rel (Fast.view m).1 s) (hd : (Fast.view m).1.htif.done = false)
+    (hc : ClassIRun n (Fast.view m)) :
+    ∃ s', sailRunN n ((Fast.view m).2, k) s =
+        EStateM.Result.ok ((Fast.view (fastEngine.run m n).1).2, k) s' ∧
+      Rel (Fast.view (fastEngine.run m n).1).1 s' ∧ Frame s s' ∧ (fastEngine.run m n).2 = (.fuel, 0) :=
+  engine_eq_sail_on_classI fastEngine fastEngine_sound n m hm k s h hd hc
+
+/-- The instance for the engine `arch` (`lift_run engine:arch`): its state is `Arch`'s, with no
+invariant. -/
+theorem archEngine_eq_sail_on_classI (n : Nat) (a : RefState) (k : Nat) (s : St)
+    (h : Rel a.1 s) (hd : a.1.htif.done = false) (hc : ClassIRun n a) :
+    ∃ s', sailRunN n (a.2, k) s = EStateM.Result.ok ((archEngine.run a n).1.2, k) s' ∧
+      Rel (archEngine.run a n).1.1 s' ∧ Frame s s' ∧ (archEngine.run a n).2 = (.fuel, 0) :=
+  engine_eq_sail_on_classI archEngine archEngine_sound n a trivial k s h hd hc
+
+/-- **Milestone M2: `Fast` equals Sail's model on ClassI** (the statement of M2, on `Fast.runN`):
+`engine_eq_sail_on_classI` for the engine `fast`, whose run is `Fast.runN`. Let `m` be a state of the
+simulator `Fast` (with its invariant) whose view `Rel` relates to Sail's state `s`, with HTIF still
+running. If each of `Arch`'s first `n` driver steps from that view is a ClassI step, then `n`
+iterations of Sail's loop from `s` end in a state `s'` related to the view of `n` steps of `Fast`,
+with the same tick count, Sail's step number unchanged and the frame kept; and `Fast` ran all `n`
+steps. -/
+theorem fast_eq_sail_on_classI (n : Nat) (m : Fast.M) (hm : Proof.Inv m) (k : Nat) (s : St)
+    (h : Rel (Fast.view m).1 s) (hd : (Fast.view m).1.htif.done = false)
+    (hc : ClassIRun n (Fast.view m)) :
+    ∃ s', sailRunN n ((Fast.view m).2, k) s = EStateM.Result.ok ((Fast.view (Fast.runN n m).1).2, k) s' ∧
+      Rel (Fast.view (Fast.runN n m).1).1 s' ∧ Frame s s' ∧ (Fast.runN n m).2 = (.fuel, 0) := by
+  have := fastEngine_eq_sail_on_classI n m hm k s h hd hc
+  rwa [fastEngine_run] at this
 
 end LIFTRVSail.Bridge
