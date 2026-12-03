@@ -295,7 +295,7 @@ void Physical_ranker::bind(const std::shared_ptr<hhds::Graph>& graph) {
     return io && io->has_graph();
   });
   bound_         = std::make_unique<Bound_graph>(hierarchical ? bind_hier(*graph, types_) : bind_graph(*graph, types_));
-  bound_graph_   = graph.get();
+  bound_graph_   = graph;
   bound_epoch_   = binding_epoch(*graph);
   names_.reset();
   port_index_.clear();
@@ -674,7 +674,7 @@ livehd::timing::Feedback Physical_ranker::rank_trees(const std::shared_ptr<hhds:
   added_cells_.clear();
   added_names_.clear();
   rc_.reset();
-  if (!bound_ || bound_graph_ != graph.get() || bound_epoch_ != binding_epoch(*graph)) {
+  if (!binding_current(*graph)) {
     bind(graph);
   }
   if (!mapping_bound_ || mapping_.source != trees.topology.get()) {
@@ -704,7 +704,7 @@ void Physical_ranker::prepare(const std::shared_ptr<hhds::Graph>& graph, const s
   added_cells_.clear();
   added_names_.clear();
   rc_ = rc;
-  if (!bound_ || bound_graph_ != graph.get() || bound_epoch_ != binding_epoch(*graph)) {
+  if (!binding_current(*graph)) {
     bind(graph);
   }
   if (!mapping_valid(*rc)) {

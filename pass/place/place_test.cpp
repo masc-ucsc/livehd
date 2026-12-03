@@ -1139,6 +1139,31 @@ TEST(Placement, TwoRowCellsAreAnchoredBeforeTerminalLegalization) {
   }
 }
 
+TEST(Placement, LibraryMultirowCellsDeferLegalizationToTheFinalStage) {
+  Two_row_chain chain("library_double_height");
+  auto&         options             = chain.options;
+  options.legalize_library_multirow = true;
+
+  auto macro                 = options;
+  macro.completed_stage      = Placement_stage::macro;
+  macro.macro_legalize_cells = true;
+  try {
+    (void)place(*chain.graph, chain.next_flat(), macro);
+    ADD_FAILURE() << "accepted library multi-row cells in macro-stage standard-cell legalization";
+  } catch (const std::invalid_argument& error) {
+    EXPECT_NE(std::string_view(error.what()).find("synth.place.macro.legalize_cells=false"), std::string_view::npos);
+  }
+  macro.macro_legalize_cells = false;
+  EXPECT_NO_THROW((void)place(*chain.graph, chain.next_flat(), macro));
+
+  const auto result = place(*chain.graph, chain.next_flat(), options);
+  EXPECT_NO_THROW(check_legality(physical::read_lef(options.lefs), result.floorplan));
+  rapidjson::Document qor;
+  qor.Parse(result.qor.c_str());
+  ASSERT_TRUE(qor.HasMember("multirow"));
+  EXPECT_EQ(qor["multirow"]["cells"].GetUint64(), 3U);
+}
+
 TEST(Placement, TwoRowPlacementsKeyTheCacheAndReuseItLegally) {
   const auto cache = std::string(std::getenv("TEST_TMPDIR")) + "/two_row_cache";
   const auto setup = [&](Two_row_chain& chain) {

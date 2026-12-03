@@ -940,6 +940,8 @@ a number or `[x, y]`, and its `"halo"` also accepts `[x, y]`.
 
 After track alignment, the default macro legalizer checks whether a movable macro's halo leaves less than one usable row (top/bottom) or site (left/right) opposite a placed perimeter signal pin. It tries an inward move that preserves the routing phase, sizing local buffer space from the number of pins facing the macro. It skips blocked moves and keeps fixed macros and the selected power-grid alignment. This screens a common source of post-CTS placement failures; detailed placement and routing still require downstream checks.
 
+Set `synth.place.legalize.multirow=true` to place library standard cells that span more than one row, such as GT2N flip-flops. The final legalizer anchors these cells on compatible consecutive rows before placing single-row cells. With a separate macro stage, use plain macro placement and set `synth.place.macro.legalize_cells=false` to defer standard-cell legalization to the final stage. The legroute planning rounds require single-row cells.
+
 #### Native power grid
 
 A full placement with `synth.place.pcrs.clock=true` selects the power-grid strategy

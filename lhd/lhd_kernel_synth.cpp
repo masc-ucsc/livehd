@@ -979,8 +979,9 @@ livehd::placement::Options placement_options(const Options& opts) {
   } catch (const std::invalid_argument& error) {
     throw Lhd_error{"usage", error.what(), ""};
   }
-  auto& terminal                  = out.terminal_legalize_options;
-  terminal.max_density = number("place.legalize.bin.max_density", "0.8");
+  auto& terminal                = out.terminal_legalize_options;
+  out.legalize_library_multirow = truthy(synth_set(opts, "place.legalize.multirow", "false"));
+  terminal.max_density          = number("place.legalize.bin.max_density", "0.8");
   if (const auto grid = synth_set(opts, "place.legalize.bin.grid", "route"); grid != "route") {
     out.legalize_bins = integer("place.legalize.bin.grid", grid);
     if (out.legalize_bins < 1 || out.legalize_bins > 1024) {
@@ -7675,7 +7676,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       if (place_options.fp_chunks && fs::is_regular_file(root + "/place/metadata.json")) {
         place_options.metadata = std::make_shared<const livehd::metadata::Bundle>(livehd::metadata::Bundle::read(root + "/place/metadata.json"));
       }
-      if (io_flow) {
+      if (io_flow && !placed_resume) {
+        // Later entries have already taken this handoff and restored their own prior timing.
         timed_placement.timing = io_flow->take_final_timing();
       }
       if (flow_steps && !macro_plan_only && !placed_resume && place_options.chunk_manifest.empty()

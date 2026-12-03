@@ -2212,6 +2212,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "incident-net wirelength cost during edited-cell legalization, 0..100; zero keeps nearest-seed placement"},
     {"place.legalize.bin.max_density", "0.8", Synth_set_option::Kind::file, "hard per-bin density cap for terminal legalization"},
+    {"place.legalize.multirow", "false", Synth_set_option::Kind::boolean,
+     "anchor movable multi-row Liberty/LEF standard cells before terminal legalization"},
     {"place.legalize.bin.grid",
      "route",
      Synth_set_option::Kind::file,

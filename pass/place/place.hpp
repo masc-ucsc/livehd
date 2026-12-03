@@ -315,6 +315,7 @@ struct Options {
   DreamPlace::native::GpSearch      gp_search;               // opt-in final-GP A/B trials
   DreamPlace::native::MacroTransparency macro_transparency;  // diagnostic final-GP barrier schedule
   Terminal_legalize_options             terminal_legalize_options;
+  bool                                  legalize_library_multirow = false;
   // synth.place.legroute: the routability step at the end of placement (todo/livehd/2r-route.html). On the
   // converged global placement the plan rounds route the placement on a tile grid, widen the cells of congested
   // nets and resume global placement; the best measured round is kept and the regular terminal legalizer

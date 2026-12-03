@@ -26,7 +26,7 @@
 #include <sys/syscall.h>
 #endif
 
-std::string livehd::file_utils::get_exe_path() {
+std::string livehd::file_utils::get_exe_file() {
   char exePath[PATH_MAX] = {
       0,
   };
@@ -39,16 +39,15 @@ std::string livehd::file_utils::get_exe_path() {
   int len = readlink("/proc/self/exe", exePath, PATH_MAX);
 #endif
   I(len > 0 && len < PATH_MAX);
-  for (int p = len - 1; p >= 0; p--) {
-    if (exePath[p] == '/') {
-      len = p;
-      break;
-    }
+  return std::string(exePath, len);
+}
+
+std::string livehd::file_utils::get_exe_path() {
+  auto file = get_exe_file();
+  if (const auto slash = file.rfind('/'); slash != std::string::npos) {
+    file.resize(slash);
   }
-
-  std::string str(exePath, len);
-
-  return str;
+  return file;
 }
 
 std::error_code livehd::file_utils::write_all(int fd, std::string_view bytes) {

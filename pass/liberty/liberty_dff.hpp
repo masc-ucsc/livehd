@@ -222,7 +222,7 @@ std::vector<Dff_cell>    scan_async_dff_cells(const std::string& lib_files);
 // resolve_dff_cells fills Dff_selection::dont_use from the same pass).
 std::vector<std::string> scan_dont_use_cells(const std::string& lib_files);
 
-// The register-mapping pick. With `prefer` empty the candidates are ranked
+// The plain-flop query. With `prefer` empty the candidates are ranked
 // (area asc, n_out asc, non-inverted Q first, name asc): area is the one
 // number a technology library states about a flop, so it is the primary key
 // (ASAP7 DFFHQNx1 over DFFHQx4; sky130 dfxtp_1 over dfxbp_1 and the x2/x4
@@ -268,8 +268,9 @@ struct Wire_load_model {
 };
 std::optional<Wire_load_model> default_wire_load(const std::string& lib_files);
 
-// One scan, both answers. With an explicit `prefer` the ladder is just that
-// cell: a user naming a drive strength gets exactly it.
+// One scan for the default or explicit register cell and the reset and gate
+// ladders. An explicit `prefer` can select an async flop for a plain register
+// with its control pins held inactive. The explicit ladder contains that cell.
 struct Dff_selection {
   std::optional<Dff_cell>  base;
   std::vector<Dff_cell>    ladder;

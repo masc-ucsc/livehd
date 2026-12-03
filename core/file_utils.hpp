@@ -12,6 +12,9 @@
 
 namespace livehd::file_utils {
 
+// Full path of the running executable.
+[[nodiscard]] std::string get_exe_file();
+
 // Directory holding the running binary (used to locate bundled tools/scripts).
 [[nodiscard]] std::string get_exe_path();
 

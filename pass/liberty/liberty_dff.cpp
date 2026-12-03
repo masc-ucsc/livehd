@@ -1490,12 +1490,16 @@ Dff_selection resolve_dff_cells(const std::string& lib_files, std::string_view p
   }
   if (!prefer.empty()) {
     // Explicit request: take it as-is (the ladder is that one cell -- the user
-    // named a drive strength, so no fanout-driven swap to a sibling).
-    for (auto& c : cells) {
-      if (c.name == prefer) {
-        sel.base = c;
-        sel.ladder.push_back(c);
-        break;
+    // named a drive strength, so no fanout-driven swap to a sibling). An
+    // explicit async cell can implement a plain register with its controls
+    // tied inactive.
+    for (const auto* candidates : {&cells, &scan.async}) {
+      for (const auto& c : *candidates) {
+        if (c.name == prefer) {
+          sel.base = c;
+          sel.ladder.push_back(c);
+          return sel;
+        }
       }
     }
     return sel;
@@ -1543,7 +1547,11 @@ std::vector<Dff_cell> selection_cells(const Dff_selection& sel) {
 }
 
 std::optional<Dff_cell> find_dff_cell(const std::string& lib_files, std::string_view prefer) {
-  return resolve_dff_cells(lib_files, prefer).base;
+  auto base = resolve_dff_cells(lib_files, prefer).base;
+  if (base && base->is_async()) {
+    return std::nullopt;  // callers of this query use plain flops without control pins
+  }
+  return base;
 }
 
 std::vector<Dff_cell> find_dff_ladder(const std::string& lib_files, const Dff_cell& base) {

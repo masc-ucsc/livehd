@@ -96,7 +96,7 @@ uint64_t    hash_bytes(std::string_view bytes, uint64_t seed = 1021);
 // A file's content; a directory's files (relative path and content, sorted). 0 when the path does not exist.
 uint64_t    hash_path(const std::filesystem::path& path, uint64_t* bytes = nullptr);
 std::string hex(uint64_t value);
-// woothash of /proc/self/exe, computed once per process.
+// woothash of the running executable, computed once per process.
 uint64_t    binary_hash();
 
 struct File_entry {

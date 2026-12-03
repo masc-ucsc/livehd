@@ -86,7 +86,7 @@ public:
   void propagate_clocks() {
     if (!options_.propagate_clocks) {
       options_.propagate_clocks = true;
-      bound_graph_ = nullptr;  // resolve the new policy at the next evaluation, preserving the what-if session identity
+      bound_graph_.reset();  // resolve the new policy at the next evaluation, preserving the what-if session identity
     }
   }
   static std::unique_ptr<Physical_ranker> from_frozen_checkpoint(std::string_view);
@@ -138,7 +138,7 @@ public:
   // The binding is current for `graph`: the next rank() or evaluate() on it does not bind again (lhd flow steps: a
   // restarted flow's fresh ranker binds once where the recorded one did not, and reports the recorded counters).
   [[nodiscard]] bool                                  binding_current(const hhds::Graph& graph) const {
-    return bound_ && bound_graph_ == &graph && bound_epoch_ == binding_epoch(graph);
+    return bound_ && bound_graph_.lock().get() == &graph && bound_epoch_ == binding_epoch(graph);
   }
   // What the constraint reader and the binding could not honor, for the log.
   [[nodiscard]] std::vector<std::string> unsupported() const;
@@ -186,7 +186,8 @@ private:
   Cell_types                 types_;
   Sdc_units                  sdc_units_;
   std::unique_ptr<Bound_graph> bound_;
-  const hhds::Graph*         bound_graph_ = nullptr;
+  // Rejected placement trials can free their graph and reuse its address for the next trial.
+  std::weak_ptr<hhds::Graph> bound_graph_;
   uint64_t                   bound_epoch_ = 0;
   std::unique_ptr<Engine>    engine_;
   Constraints                constraints_;

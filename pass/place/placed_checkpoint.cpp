@@ -19,17 +19,14 @@
 namespace livehd::placement {
 namespace dp = DreamPlace::native;
 
-// The archive below lists every field of these structs. A field added upstream changes the size and stops the build
-// here: add it to the archive (and to the reader) before bumping the DREAMPlace pin.
+// The archive below lists every field of these structs. Update both the writer and the reader when a type changes.
+// String-bearing records use structured bindings in the writer to check their arity independently of the C++ ABI.
 static_assert(sizeof(dp::GpState) == 1856, "DreamPlace::native::GpState changed: update placed_checkpoint.cpp");
 static_assert(sizeof(dp::Design) == 1208, "DreamPlace::native::Design changed: update placed_checkpoint.cpp");
 static_assert(sizeof(dp::GpConvergence) == 48, "DreamPlace::native::GpConvergence changed: update placed_checkpoint.cpp");
 static_assert(sizeof(dp::PinTiming) == 88, "DreamPlace::native::PinTiming changed: update placed_checkpoint.cpp");
 static_assert(sizeof(dp::PinGapPull) == 64, "DreamPlace::native::PinGapPull changed: update placed_checkpoint.cpp");
 static_assert(sizeof(dp::CohesionGroup) == 112, "DreamPlace::native::CohesionGroup changed: update placed_checkpoint.cpp");
-static_assert(sizeof(dp::CentroidGroup) == 200, "DreamPlace::native::CentroidGroup changed: update placed_checkpoint.cpp");
-static_assert(sizeof(dp::DensityReservation) == 72, "DreamPlace::native::DensityReservation changed: update placed_checkpoint.cpp");
-static_assert(sizeof(dp::RelativeOrder) == 72, "DreamPlace::native::RelativeOrder changed: update placed_checkpoint.cpp");
 static_assert(sizeof(dp::Layout) == 48, "DreamPlace::native::Layout changed: update placed_checkpoint.cpp");
 
 namespace {
@@ -108,20 +105,22 @@ struct Out {
     (*this)(g.target_weight);
   }
   void operator()(const dp::CentroidGroup& g) {
-    (*this)(g.name);
-    (*this)(g.parent);
-    (*this)(g.family);
-    (*this)(g.scope_macros);
-    (*this)(g.scope_cells);
-    (*this)(g.equivalent_cells);
-    (*this)(g.nodes);
-    (*this)(g.colors);
-    (*this)(g.copy_parent);
-    (*this)(g.copies_per_parent);
-    (*this)(g.repulsion_scope);
-    (*this)(g.repulsion_area);
-    (*this)(g.areas);
-    (*this)(g.offsets);
+    const auto& [name, parent, family, scope_macros, scope_cells, equivalent_cells, nodes, colors, copy_parent, copies_per_parent,
+                 repulsion_scope, repulsion_area, areas, offsets] = g;
+    (*this)(name);
+    (*this)(parent);
+    (*this)(family);
+    (*this)(scope_macros);
+    (*this)(scope_cells);
+    (*this)(equivalent_cells);
+    (*this)(nodes);
+    (*this)(colors);
+    (*this)(copy_parent);
+    (*this)(copies_per_parent);
+    (*this)(repulsion_scope);
+    (*this)(repulsion_area);
+    (*this)(areas);
+    (*this)(offsets);
   }
   void operator()(const dp::PositionBox& p) {
     for (const double v : {p.xl, p.yl, p.xh, p.yh}) {
@@ -129,13 +128,15 @@ struct Out {
     }
   }
   void operator()(const dp::RelativeOrder& r) {
-    (*this)(r.from);
-    (*this)(r.to);
-    (*this)(r.axis);
-    (*this)(r.separation);
-    (*this)(r.strength.hard);
-    (*this)(r.strength.weight);
-    (*this)(r.id);
+    const auto& [from, to, axis, separation, strength, id] = r;
+    const auto& [hard, weight] = strength;
+    (*this)(from);
+    (*this)(to);
+    (*this)(axis);
+    (*this)(separation);
+    (*this)(hard);
+    (*this)(weight);
+    (*this)(id);
   }
   void operator()(const dp::PinGapPull& p) {
     (*this)(p.driver);
@@ -153,12 +154,13 @@ struct Out {
     (*this)(p.maximum_gap_fraction);
   }
   void operator()(const dp::DensityReservation& r) {
-    (*this)(r.owner);
-    (*this)(r.x);
-    (*this)(r.y);
-    (*this)(r.width);
-    (*this)(r.height);
-    (*this)(r.materialized_node);
+    const auto& [owner, x, y, width, height, materialized_node] = r;
+    (*this)(owner);
+    (*this)(x);
+    (*this)(y);
+    (*this)(width);
+    (*this)(height);
+    (*this)(materialized_node);
   }
   void operator()(const dp::AlignmentPair& a) {
     (*this)(a.a);

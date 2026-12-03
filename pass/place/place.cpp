@@ -860,6 +860,9 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     h = hash_text(std::format("timing-legalize:{}:{}", o.legalize_timing_strength, o.legalize_timing_threshold), h);
   }
   if (!o.optimization_pending) {
+    if (o.legalize_library_multirow) {
+      h = hash_text("terminal-library-multirow", h);
+    }
     const auto& t = o.terminal_legalize_options;
     if (t.pin_density > 0 || t.pin_footprint > 0) {
       h = hash_text(std::format("terminal-pin-density:{}:{}:{}:{}:{}",
@@ -5151,16 +5154,16 @@ void set_terminal_grid(const ph::Technology& tech, const ph::Floorplan& frame, c
     fit_terminal_legalize_grid(tech, frame, terminal);
   }
 }
-// The anchor prepass controls: the provisional domino masters and their
-// row-access templates, in terminal legalization's occupancy model.
+// The anchor prepass uses terminal legalization's occupancy model. ECO
+// legalization still only admits the provisional domino masters.
 Multirow_options anchor_controls(const Options& options, const Terminal_legalize_options& terminal,
-                                 std::map<std::string, int64_t> core_origins) {
+                                 std::map<std::string, int64_t> core_origins, bool admit_library_cells = false) {
   Multirow_options anchors;
   anchors.access       = options.row_access ? &*options.row_access : nullptr;
   anchors.templates    = &options.multirow_templates;
   anchors.occupancy    = occupancy_controls(terminal);
   anchors.core_origins = std::move(core_origins);
-  anchors.admits       = livehd::is_provisional_domino_cell;
+  anchors.admits       = admit_library_cells ? nullptr : livehd::is_provisional_domino_cell;
   return anchors;
 }
 // Cell i and its netlist instance take `macro`, the rail twin of its master
@@ -11722,23 +11725,30 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   if (refinement_active && movable_macros) {
     throw std::invalid_argument("final boundary refinement requires fixed macros");
   }
-  // Movable two-row CORE cells (provisional domino masters) are packed only by
-  // the anchor prepass of final terminal legalization (multirow.hpp). The macro
-  // stage, native and SAT legalization, the region refinements and ECO
-  // re-placement assume single-row cells, so they refuse them. Only the
-  // reserved domino masters opt in: a library multi-row cell keeps the
-  // single-row paths (and their failures) unchanged.
-  size_t multirow_cells = 0;
+  // The final anchor prepass packs movable multi-row CORE cells. Detect
+  // opted-in library masters before any macro stage that would legalize the
+  // standard cells with a single-row legalizer.
+  const bool macro_legalizes_cells = options.full && (macro_active || options.completed_stage == Placement_stage::macro)
+                                    && !defer_macro_cells && !options.timing_seed && !options.retain_placement
+                                    && !options.analyze_colors_only;
+  const bool anchor_library_cells = options.legalize_library_multirow && (terminal_active || macro_legalizes_cells);
+  size_t     multirow_cells       = 0;
   for (const auto& cell : v.cells) {
     multirow_cells += !cell.locked && cell.place.status != Ann_place::Status::FIXED
-                      && cell.place.status != Ann_place::Status::LOCKED && livehd::is_provisional_domino_cell(cell.macro)
+                      && cell.place.status != Ann_place::Status::LOCKED
+                      && (anchor_library_cells || livehd::is_provisional_domino_cell(cell.macro))
                       && is_multirow_core(tech, tech.macros.at(cell.macro));
   }
   if (multirow_cells) {
     const auto refuse = [&](std::string_view what) {
-      throw std::invalid_argument(
-          std::format("{} movable two-row cell(s) need final terminal legalization: {}", multirow_cells, what));
+      throw std::invalid_argument(std::format("{} movable {} cell(s) need final terminal legalization: {}",
+                                              multirow_cells,
+                                              anchor_library_cells ? "multi-row" : "two-row",
+                                              what));
     };
+    if (anchor_library_cells && macro_legalizes_cells) {
+      refuse("defer macro-stage standard-cell legalization with synth.place.macro.legalize_cells=false in plain macro placement");
+    }
     if (macro_active) {
       refuse("the macro placement stage is not supported");
     }
@@ -16254,7 +16264,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       // Anchor the two-row cells first; terminal legalization packs the
       // single-row cells around them as fixed obstacles, then they are released.
       if (multirow_cells) {
-        multirow_report = anchor_multirow_cells(tech, frame, anchor_controls(options, terminal_options, core_origins));
+        multirow_report
+            = anchor_multirow_cells(tech, frame, anchor_controls(options, terminal_options, core_origins, anchor_library_cells));
       }
       // A fixed core the optimized netlist fills close to its rows cannot hold every cell with its padding sites
       // (a 4-site gate then needs 6), while it can without them. The legalizer itself never relaxes its padding

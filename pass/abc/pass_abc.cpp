@@ -290,7 +290,8 @@ void Pass_abc::add_mapping_labels(Eprp_method& m) {
       "of the module identity (false, the default)",
       "false");
   m.add_label_optional("dff_cell",
-                       "explicit Liberty DFF cell name for register=true (empty => auto-detect a plain posedge D-flop)",
+                       "explicit Liberty DFF cell name for register=true; unused asynchronous controls are tied inactive "
+                       "(empty => auto-detect a plain posedge D-flop)",
                        "");
   m.add_label_optional("delay",
                        "the timing BUDGET in ps (ABC normalizes every Liberty to ps): `{D}` in a flow, and the target "

@@ -62,9 +62,10 @@ count() { grep -h "$2" "$1" | wc -l | tr -d ' '; }
 # cells <netlist.v>: one line per statement (a cell instance joined onto one line).
 cells() { awk 'BEGIN { RS = ";" } { gsub(/[\r\n]+/, " "); sub(/^ +/, ""); print }' "$1"; }
 
-# run_lib <tag>: synthesize, prove, and leave the netlist in $W/<tag>.
+# run_lib <lib> <tag> [mapping options]: synthesize, prove, and leave the netlist in $W/<tag>.
 run_lib() {
-  local tag="$1" lib="lhd/tests/abc_arst_$1.lib" d="$W/$1"
+  local lib="lhd/tests/abc_arst_$1.lib" tag="$2" d="$W/$2"
+  shift 2
   mkdir -p "$d"
   local r="$d/r.json"
   run() { "$LHD" "$@" -q --result-json "$r" > "$d/last.log" 2>&1 || fail "$tag: $* -> $(cat "$r" 2>/dev/null)"; }
@@ -77,7 +78,7 @@ run_lib() {
     --set color.ware_cmp=false --set color.ware_shift=false --workdir "$d/Wcolor"
   run pass "$MAPPER" --top "$TOP" lg:"$d/ref" --emit-dir lg:"$d/net" \
     --emit-dir verilog:"$d/netv" --emit diagnostics:"$d/diag.jsonl" \
-    --set synth.liberty="$lib" --set synth.flatten=true --workdir "$d/W"
+    --set synth.liberty="$lib" --set synth.flatten=true "$@" --workdir "$d/W"
   ! grep -q '"reset-native"' "$d/diag.jsonl" \
     || fail "$tag: an async-reset register stayed native: $(grep '"reset-native"' "$d/diag.jsonl")"
   cat "$d/netv/"*.v > "$d/net.v"
@@ -130,8 +131,8 @@ neg() {
   grep -q '"verdict":"refuted-cex"' "$d/r.json" || fail "$tag/$what: broken twin was not refuted ($solver): $(cat "$d/r.json")"
 }
 
-run_lib q || exit 1
-run_lib qn || exit 1
+run_lib q q || exit 1
+run_lib qn qn || exit 1
 
 # --- sky130-shaped: per-bit clear/preset choice and reset polarity ----------
 N="$W/q/net.v"
@@ -181,6 +182,18 @@ grep -A6 "^DFFASRNx1 \\\\a\\[1\\] (" "$N" | grep -q "RESETN(abc_reset_inv" || fa
 grep -A6 "^DFFASRNx1 \\\\b\\[0\\] (" "$N" | grep -q "SETN(rst_n)" || fail "qn: b[0] resets to 0 on negedge rst_n: SETN must take rst_n"
 grep -A6 "^DFFASRNx1 \\\\c\\[0\\] (" "$N" | grep -q "RESETN(rst_n)" || fail "qn: c[0] resets to 1 on ~rst_n: RESETN must take rst_n"
 echo "PASS: ASAP7-shaped dual QN clear/preset cell (reset0=SETN, reset1=RESETN), cvc5 + lgyosys proven"
+
+if [ "$MAPPER" = abc ]; then
+  # An explicit asynchronous master can also implement synchronous registers.
+  run_lib qn qn_explicit --set pass.abc.dff_cell=DFFASRNx1 || exit 1
+  N="$W/qn_explicit/net.v"
+  [ "$(count "$N" '^DFFASRNx1 ')" = 19 ] || fail "explicit QN: expected all 19 bits on DFFASRNx1"
+  for b in 0 1 2 3; do
+    pins="$(cells "$N" | grep -F "DFFASRNx1 \\s[$b] (")"
+    printf '%s\n' "$pins" | grep -F ".SETN(1'h1)" | grep -qF ".RESETN(1'h1)" \
+      || fail "explicit QN: s[$b] must have both asynchronous pins held inactive"
+  done
+fi
 
 # --- broken twins must refute --------------------------------------------------
 neg q val "s/if (rst) a <= 4'b1010;/if (rst) a <= 4'b1011;/" cvc5 || exit 1

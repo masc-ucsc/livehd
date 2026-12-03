@@ -417,6 +417,26 @@ std::string async_cell(const std::string& name, double area, const std::string& 
 
 }  // namespace
 
+TEST(LibertyDff, CanExplicitlySelectAnAsyncOnlyFlopForMapping) {
+  const auto path = write_lib("async_only.lib",
+                              lib(async_cell("DFFSR",
+                                             0.18144,
+                                             "IQ,IQN",
+                                             "      clear : \"(!RESETN)\";\n      preset : \"(!SETN)\";\n",
+                                             {"RESETN", "SETN"},
+                                             "Q",
+                                             "IQ")));
+  EXPECT_FALSE(livehd::liberty::resolve_dff_cells(path).base);
+  EXPECT_FALSE(livehd::liberty::find_dff_cell(path, "DFFSR"));
+  const auto selected = livehd::liberty::resolve_dff_cells(path, "DFFSR");
+  ASSERT_TRUE(selected.base);
+  ASSERT_EQ(selected.ladder.size(), 1U);
+  EXPECT_EQ(selected.base->reset0_pin, "RESETN");
+  EXPECT_EQ(selected.base->reset1_pin, "SETN");
+  EXPECT_TRUE(selected.base->reset0_low);
+  EXPECT_TRUE(selected.base->reset1_low);
+}
+
 TEST(LibertyDff, Asap7AsyncCellIsStatedInQnTerms) {
   // DFFASRHQNx1 exactly as ASAP7 spells it: the state var is IQN (QN = IQN),
   // `clear : "!SETN"` drives IQN -- hence QN -- to 0 and `preset : "!RESETN"`

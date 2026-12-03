@@ -58,10 +58,20 @@ void remove_stale_agent_sockets(const std::filesystem::path& dir) {
       continue;
     }
     std::memcpy(address.sun_path, native.c_str(), native.size() + 1);
+#ifdef SOCK_CLOEXEC
     const int probe = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+#else
+    const int probe = ::socket(AF_UNIX, SOCK_STREAM, 0);
+#endif
     if (probe < 0) {
       continue;
     }
+#ifndef SOCK_CLOEXEC
+    if (::fcntl(probe, F_SETFD, FD_CLOEXEC) < 0) {
+      ::close(probe);
+      continue;
+    }
+#endif
     // A listening session accepts (or queues) the connection: only a refused one has no owner.
     const bool refused = ::connect(probe, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0 && errno == ECONNREFUSED;
     ::close(probe);

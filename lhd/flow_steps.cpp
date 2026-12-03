@@ -287,10 +287,11 @@ uint64_t hash_path(const fs::path& path, uint64_t* bytes) {
 }
 
 uint64_t binary_hash() {
-  static const uint64_t value = [] {
-    const auto h = hash_path("/proc/self/exe");
-    return h;
-  }();
+#ifdef __linux__
+  static const uint64_t value = hash_path("/proc/self/exe");
+#else
+  static const uint64_t value = hash_path(livehd::file_utils::get_exe_file());
+#endif
   return value;
 }
 

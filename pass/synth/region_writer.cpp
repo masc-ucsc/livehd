@@ -1539,8 +1539,13 @@ bool Region_writer::write(const livehd::partition::Region_body& rb, const Region
             auto rsink = sub.create_sink_pin(cell.reset_pin(aval));
             rdrv.connect_sink(rsink);
           }
-          if (const auto& other = cell.reset_pin(!aval); !other.empty()) {
-            gu::create_const(*body, *Dlop::create_integer(cell.reset_low(!aval) ? 1 : 0)).connect_sink(sub.create_sink_pin(other));
+        }
+        // An unused async control is tied inactive, including both controls
+        // when the explicitly selected master implements a plain register.
+        for (bool value : {false, true}) {
+          const auto& pin = cell.reset_pin(value);
+          if (!pin.empty() && (af == nullptr || value != aval)) {
+            gu::create_const(*body, *Dlop::create_integer(cell.reset_low(value) ? 1 : 0)).connect_sink(sub.create_sink_pin(pin));
           }
         }
         if (lane != nullptr) {
