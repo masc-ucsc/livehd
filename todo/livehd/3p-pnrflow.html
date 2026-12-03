@@ -804,7 +804,10 @@ routed reference for each design.</p>
 </tbody></table>
 <p>Frequency is the fastest passing point of an extracted OpenSTA period sweep bracketed within 1 ps.
 The checks use propagated clocks, preserve the specified duty cycle and hold external I/O delays fixed.
-All LiveHD entries have zero opens, zero corrected two-grid findings and positive extracted hold.
+All LiveHD entries have zero opens, zero corrected DRC findings and positive extracted hold.
+For NVDLA A on seed 1000, the first two checker grids shared 15 ambiguous markers. A third
+grid resolved all 15, leaving zero real or ambiguous markers. The repeat timing sweep reached
+1,282.9 MHz with +0.6 ps hold at the nominal period.
 Seed-1000 time meters the RTL-to-route process and its children. The merged-tree repeat on
 SHA3, Ternip and NVDLA A and M produced routed DEFs byte-identical to the independently timed
 seed-1000 reference runs. The second-seed ASAP7 frequencies are from the earlier measurements.
