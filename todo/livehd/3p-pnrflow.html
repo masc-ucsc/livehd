@@ -946,6 +946,12 @@ connected with zero corrected two-grid findings. Comparing wire records with DEF
 wildcards expanded confirmed that all 673, 316 and 23 protected nets retained their original
 wires in the 8-, 16- and 64-load runs respectively. Disabling reset pipelining in a separate
 run left 16 opens after 936.5 s.</p>
+<p>Fresh RTL runs with the committed sink-pin count reproduced both the 16-load and
+eight-load DEFs byte for byte, including all clock and signal wires. They took 367.0
+and 435.8 s elapsed (356.5 and 423.7 s CPU). Increasing the endpoint-only budget from
+128 to 192 cells per round and allowing six rounds reopened one net on the third
+routing attempt. The first round rolled back and delivered the original zero-open
+DEF in 389.9 s elapsed and 378.7 s CPU, with &minus;491 ps extracted hold.</p>
 <p>A diagnostic on that saved DEF removed two single-load clock buffers and rerouted two clock
 nets. Extracted worst hold improved to &minus;448 ps. Downsizing eight launch-clock drivers and
 then six more after re-extraction improved it to &minus;319 and &minus;289 ps. Resizing a capture
