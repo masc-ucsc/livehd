@@ -139,7 +139,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
   }
   std::set<std::string> critical;
   for (const auto& pin : frame.pin_slack) {
-    if (pin.slack_ps <= 0) {
+    if (pin.slack_ps <= 0 || (pin.hold_slack_ps && *pin.hold_slack_ps <= 0)) {
       critical.insert(pin.pin);
     }
   }

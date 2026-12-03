@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -232,8 +233,9 @@ struct Settings {
 
 // A pin's slack as the placer measured it: "instance:pin" or a port name, picoseconds.
 struct Pin_slack {
-  std::string pin;
-  double      slack_ps = 0;
+  std::string          pin;
+  double               slack_ps = 0;
+  std::optional<double> hold_slack_ps;
 };
 
 struct Frame {

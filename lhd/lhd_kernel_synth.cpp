@@ -8877,10 +8877,12 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           const auto& fb = *finalized.timing;
           route_pin_slack.clear();
           fb.for_each_pin([&](const auto& pin_name, const auto& pin) {
-            const bool finite = pin.slack && std::isfinite(*pin.slack);
-            if (finite || pin.clock) {
+            const bool finite      = pin.slack && std::isfinite(*pin.slack);
+            const bool finite_hold = pin.hold_slack && std::isfinite(*pin.hold_slack);
+            if (finite || pin.clock || finite_hold) {
               const double slack_ps = finite ? *pin.slack * fb.time_unit_ps : 0.0;
-              route_pin_slack.push_back({std::string(pin_name), slack_ps});
+              route_pin_slack.push_back({std::string(pin_name), slack_ps,
+                                         finite_hold ? std::optional<double>(*pin.hold_slack * fb.time_unit_ps) : std::nullopt});
               tsv << std::quoted(std::string(pin_name)) << '\t' << slack_ps << '\t' << (pin.clock ? 1 : 0) << '\n';
             }
             if (pin.hold_slack && std::isfinite(*pin.hold_slack)) {
@@ -9136,6 +9138,25 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         request.output_def = (route_dir / "routed.def").string();
         request.floorplan  = std::make_shared<const livehd::physical::Floorplan>(placed.floorplan);
         request.pin_slack  = route_pin_slack;
+        // Restore hold priorities on resumed runs from the endpoint report written by this placement solve.
+        {
+          std::map<std::string, double> hold_slack;
+          std::ifstream                 endpoints(root + "/place/preroute_slack.tsv");
+          std::string                   line;
+          std::getline(endpoints, line);
+          while (std::getline(endpoints, line)) {
+            std::istringstream fields(line);
+            std::string        pin, setup, hold;
+            if (fields >> pin >> setup >> hold && hold != "-") {
+              hold_slack.emplace(std::move(pin), std::stod(hold));
+            }
+          }
+          for (auto& pin : request.pin_slack) {
+            if (const auto hold = hold_slack.find(pin.pin); hold != hold_slack.end()) {
+              pin.hold_slack_ps = hold->second;
+            }
+          }
+        }
         for (const auto& lef : place_options.lefs) {
           request.lefs.push_back(lef);
         }
