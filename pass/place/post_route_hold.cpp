@@ -244,9 +244,9 @@ std::pair<std::string, std::vector<std::string>> finding_key(const Verify_record
   return {key, names};
 }
 struct Applied {  // one inserted cell in the graph, to undo it
-  hhds::Node_class                                         cell;
-  std::vector<hhds::Node_class>                            helpers;
-  std::vector<std::pair<hhds::Pin_class, hhds::Pin_class>> moved;  // sink, its driver before
+  hhds::Node_class                     cell;
+  std::vector<hhds::Node_class>        helpers;
+  std::vector<detail::Physical_rewire> moved;
 };
 }  // namespace
 
@@ -533,7 +533,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
       for (const auto& label : fixes[f].sinks) {
         try {
           const auto s = detail::physical_pin(*placed.graph, label, nodes, false);
-          ok           = ok && s.width == 1 && !s.pin.get_driver_pin().is_invalid();
+          ok           = ok && (s.width == 1 || s.indexed) && !s.pin.get_driver_pin().is_invalid();
           fix_sinks[f].push_back(s);
         } catch (const std::exception&) {
           ok = false;
@@ -890,9 +890,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
         Applied a{cell, k == 0 ? helpers : std::vector<hhds::Node_class>{}, {}};
         if (k + 1 == edits[f].size()) {
           for (const auto& s : fix_sinks[f]) {
-            a.moved.emplace_back(s.pin, s.pin.get_driver_pin());
-            gu::drop_drivers(s.pin);
-            s.pin.connect_driver(out_pin);
+            a.moved.push_back(detail::connect_bit(*placed.graph, s, out_pin));
           }
         }
         root = out_pin;
@@ -1047,10 +1045,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     report += std::format(R"(,"kept":{}}})", keep);
     if (!keep) {
       for (auto it = applied.rbegin(); it != applied.rend(); ++it) {
-        for (auto& [sink, old] : it->moved) {
-          gu::drop_drivers(sink);
-          sink.connect_driver(old);
-        }
+        detail::undo_bit_connections(it->moved);
         const auto cell_name = std::string(it->cell.get_name());
         for (const auto& pin : {buffer->inputs.front(), buffer->output}) {
           placed.pin_locations.erase(ph::connection_label(cell_name, pin));

@@ -26,6 +26,31 @@ NVDLA A's clock-tuned run had zero opens with &minus;139 ps setup and &minus;897
 Sky130HD SHA3 is the remaining pair with open nets. Both measured Ternip seeds now
 route completely and miss hold. This tally counts each platform/design once across the recorded configurations.</p>
 <ul>
+<li><strong>Done in post-route hold repair.</strong> The repair can delay an individual bit
+of a bus at an SRAM, cell or output port. The graph keeps the other bits on their existing
+drivers. If timing rejects a round, its bit edits unwind in reverse order, including multiple
+edits to the same bus. The regression checks bits 0 and 7 of an eight-bit sink and verifies
+that rollback restores the original driver and removes both inserted masks.
+On the ASAP7 LiteEth control, the worst extracted primary-clock hold path ran directly from
+<code>udp0_sink_data[0]</code> to bit 0 of an SRAM write port. With the previous scalar-sink
+restriction, raising the delay-cell area budget from 5% to 12% and allowing five rounds
+instead of three increased retained cells from
+2,142 to 5,142, but none of the 320 SRAM write-data inputs received a delay chain. Extracted
+hold moved from &minus;216.9 to &minus;216.0 ps. With the same pre-route DEF, initial
+route feedback and 5,142 delay cells, enabling repair on indexed sinks delayed 33 SRAM
+write-data pins, including the former worst endpoint. That endpoint improved to &minus;3.3 ps.
+The new worst endpoint was bit 4 of another SRAM. Extracted design hold improved to
+&minus;178.4 ps and setup moved from +22.0 to +20.8 ps, with zero open nets. Independent
+geometry checks found zero confirmed or ambiguous markers on both layouts (79 / 122 raw
+before and 81 / 123 after). OpenSTA's
+one-path-per-endpoint hold report grew from 230 to 282 failing paths, and their summed
+slack worsened from &minus;14.88 to &minus;17.12 ns. At this 12% budget, starting from
+RTL produced the same routed DEF as the checkpoint replay. Elapsed time rose from 641.0 to
+705.2 s in the RTL runs. At the 5% default budget the flow retained 2,142 cells and
+improved hold from &minus;216.9 to &minus;215.1 ps. A separate
+ASAP7 SHA3 run produced byte-identical final DEFs before and after the change, with
++7.0 ps hold and zero confirmed geometry findings. All 4,435 optimized tests passed and
+the full debug build passed in 240.8 s.</li>
 <li><strong>Done in fixed-placement routing.</strong> With
 <code>synth.route.pin_window_batch_terminals=8</code> and five trials, a saved Sky130HD SHA3
 route went from 143 open nets to 137 in 139.4 CPU seconds (155.9 s elapsed).
@@ -34,7 +59,13 @@ terminal lists. No previously connected net reopened. Two candidate reroutes tha
 neighbors were discarded. Independent geometry checks found the same two met2 markers at
 the same coordinates before and after repair: one minimum-hole and one spacing violation.
 The optimized regression passed all 4,435 tests in 256.9 s (4,105 executed, 330 cached).
-The full debug build passed in 141.0 s.</li>
+The full debug build passed in 141.0 s. On this saved route, both confirmed violations
+belonged to <code>net_11047</code>. Rerouting that net with every other wire fixed removed both
+markers (6 / 12 raw, zero common) and left 137 opens. A subsequent repair that released wires
+incident to the failed cells reduced opens to 129 across two sweeps. Compared with
+the original route, 135 wire lists changed and 14 previously bare nets gained wires.
+All terminals and placements matched, no connected net reopened, and independent geometry
+checks found zero confirmed or ambiguous markers (6 / 12 raw).</li>
 <li><strong>Done on both Sky130HD Ternip routing seeds.</strong> Starting from RTL, seed 1000 closed
 in 352.1 s and seed 1001 in 775.4 s. Independent geometry checks found zero real or ambiguous
 markers on both (0 / 4 and 1 / 0 raw). At 8.43 ns, extracted setup was +1,479 and +1,188 ps,
@@ -43,7 +74,14 @@ The two LiveHD runs used different repair budgets. Seed 1000 closed two opens in
 window trial and kept 192 hold-repair cells. Seed 1001 closed six opens in four trials
 after 122 diagnostic probes. Its hold repair discarded a batch that left nine nets open.
 Both clock trees resolved the automatic padding limit to 421.5 ps and inserted zero balancing buffers.
-Repeating seed 1001 on the same binary with padding disabled produced a byte-identical routed DEF.</li>
+Repeating seed 1001 on the same binary with padding disabled produced a byte-identical routed DEF.
+With identical settings across the two seeds (64 delay cells per round, up to three rounds,
+protect nets with 16 or more loads), both routes again passed connectivity and independent geometry.
+Seeds 1000 / 1001 retained 192 / 79 cells, took 380.0 / 947.9 s elapsed and 363.3 / 931.7 s CPU,
+and had extracted setup of +1,479 / +1,185 ps and hold of &minus;393 / &minus;444 ps.
+Allowing 12 rounds on seed 1000 retained 674 cells and improved hold to &minus;319 ps
+at +1,484 ps setup in 933.3 s, with zero confirmed geometry findings. Seed 1001 returned
+the same routed DEF as the three-round run after its third round failed connectivity.</li>
 <li><strong>Done in clock balancing.</strong> Synthesis now applies the documented
 <code>synth.place.pcrs.pad_limit_ps=auto</code> setting and records the effective limit
 in <code>pcrs_clock.json</code>. On a saved ASAP7 partition C placement with a 1,500 ps clock,

@@ -3,7 +3,11 @@
 
 #include <gtest/gtest.h>
 
+#include <format>
 #include <limits>
+
+#include "node_util.hpp"
+#include "repair_internal.hpp"
 
 namespace livehd::placement {
 namespace {
@@ -14,6 +18,41 @@ const std::vector<Delay_cell> kCells{
     {"BUF_SMALL", 10, 1},
     { "BUF_SLOW", 25, 3}
 };
+
+TEST(PostRouteHold, BusBitRepairsComposeAndUndoOnTheSameSink) {
+  hhds::GraphLibrary library;
+  auto               io = library.create_io("hold_bus");
+  io->add_input("data", 0);
+  io->set_bits("data", 8);
+  io->add_input("delayed", 1);
+  io->add_output("out", 0);
+  io->set_bits("out", 8);
+  auto graph   = io->create_graph();
+  auto data    = graph->get_input_pin("data");
+  auto delayed = graph->get_input_pin("delayed");
+  auto out     = graph->get_output_pin("out");
+  out.connect_driver(data);
+  EXPECT_FALSE(detail::physical_pin(*graph, "out", {}, false).indexed);
+  std::vector<detail::Physical_rewire> edits;
+  auto                                 previous = data;
+  for (int bit : {0, 7}) {
+    auto sink = detail::physical_pin(*graph, std::format("out[{}]", bit), {}, false);
+    ASSERT_TRUE(sink.indexed);
+    ASSERT_EQ(sink.width, 8u);
+    edits.push_back(detail::connect_bit(*graph, sink, delayed));
+    const auto& mask = edits.back().mask;
+    EXPECT_EQ(graph_util::bit_range(mask), std::make_pair(bit, bit + 1));
+    EXPECT_EQ(graph_util::get_driver_of_sink_name(mask, "a"), previous);
+    EXPECT_EQ(graph_util::get_driver_of_sink_name(mask, "value"), delayed);
+    previous = out.get_driver_pin();
+    EXPECT_EQ(graph_util::bits_of(previous), 8);
+  }
+  detail::undo_bit_connections(edits);
+  EXPECT_EQ(out.get_driver_pin(), data);
+  for (auto node : graph->body().nodes()) {
+    EXPECT_NE(graph_util::type_op_of(node), Ntype_op::Set_mask);
+  }
+}
 
 TEST(PostRouteHold, ChainCoversTheNeedAtTheLeastArea) {
   // 30 ps: three small cells (3 um2) beat one slow and one small (4 um2).

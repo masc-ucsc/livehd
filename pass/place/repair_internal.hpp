@@ -31,6 +31,11 @@ using Node_index   = std::unordered_map<std::string, Node>;
 struct Physical_sink {
   Pin      pin;
   unsigned bit = 0, width = 1;
+  bool     indexed = false;
+};
+struct Physical_rewire {
+  Pin  sink, previous;
+  Node mask;  // inserted for a bit of a bus
 };
 const Buffer*         combinational(Node n, const Inventory& cells);
 bool                  identity(const Buffer& cell);
@@ -49,7 +54,8 @@ std::string           physical_label(Pin p);
 std::shared_ptr<hhds::GraphIO> buffer_io(hhds::Graph& graph, const Buffer& b);
 void                           change_master(Node n, const Buffer& from, const Buffer& to);
 Physical_sink                  physical_pin(hhds::Graph& graph, const std::string& label, const Node_index& nodes, bool driver);
-void                           connect_bit(hhds::Graph& graph, const Physical_sink& sink, Pin driver);
+Physical_rewire                connect_bit(hhds::Graph& graph, const Physical_sink& sink, Pin driver);
+void                           undo_bit_connections(std::vector<Physical_rewire>& edits);
 // The accepted state's qor after an optimization engine: the `carried` blocks
 // of the prior qor that its re-placement dropped, then `adjust`, then `key`
 // set to the engine's JSON report; also written to <output_dir>/qor.json.

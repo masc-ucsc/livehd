@@ -969,7 +969,7 @@ Physical_sink physical_pin(hhds::Graph& graph, const std::string& label, const N
       if (const auto b = bit(name, p.name); b) {
         const auto width = static_cast<unsigned>(graph.get_io()->get_bits(p.name));
         if (*b < width) {
-          return {(driver ? graph.get_input_pin(p.name) : graph.get_output_pin(p.name)), *b, width};
+          return {(driver ? graph.get_input_pin(p.name) : graph.get_output_pin(p.name)), *b, width, true};
         }
       }
     }
@@ -991,7 +991,7 @@ Physical_sink physical_pin(hhds::Graph& graph, const std::string& label, const N
         if (const auto b = bit(name, p.name); b) {
           const auto width = static_cast<unsigned>(io->get_bits(p.name));
           if (*b < width) {
-            return {(driver ? n.get_driver_pin(p.port_id) : n.get_sink_pin(p.port_id)), *b, width};
+            return {(driver ? n.get_driver_pin(p.port_id) : n.get_sink_pin(p.port_id)), *b, width, true};
           }
         }
       }
@@ -1006,7 +1006,7 @@ Physical_sink physical_pin(hhds::Graph& graph, const std::string& label, const N
         auto       p     = driver ? n.get_driver_pin(pid) : n.get_sink_pin(pid);
         const auto width = static_cast<unsigned>(std::max(1, gu::bits_of(driver ? p : p.get_driver_pin())));
         if (*b < width) {
-          return {p, *b, width};
+          return {p, *b, width, true};
         }
       }
     }
@@ -1016,13 +1016,15 @@ Physical_sink physical_pin(hhds::Graph& graph, const std::string& label, const N
 Physical_sink physical_sink(hhds::Graph& graph, const std::string& label, const Node_index& nodes) {
   return physical_pin(graph, label, nodes, false);
 }
-void connect_bit(hhds::Graph& graph, const Physical_sink& sink, Pin driver) {
+Physical_rewire connect_bit(hhds::Graph& graph, const Physical_sink& sink, Pin driver) {
   const auto old = sink.pin.get_driver_pin();
   if (old.is_invalid()) {
     throw std::runtime_error("undriven repair sink");
   }
+  Node mask;
   if (sink.width > 1) {
-    auto replacement = gu::create_set_mask(graph, old, driver, sink.bit, sink.bit + 1).get_driver_pin(0);
+    mask             = gu::create_set_mask(graph, old, driver, sink.bit, sink.bit + 1);
+    auto replacement = mask.get_driver_pin(0);
     gu::set_bits(replacement, sink.width);
     if (gu::is_unsign(old)) {
       gu::set_unsign(replacement);
@@ -1033,6 +1035,18 @@ void connect_bit(hhds::Graph& graph, const Physical_sink& sink, Pin driver) {
   }
   gu::drop_drivers(sink.pin);
   sink.pin.connect_driver(driver);
+  return {sink.pin, old, mask};
+}
+void undo_bit_connections(std::vector<Physical_rewire>& edits) {
+  // Several edited bits can share one graph pin. Each mask wraps the previous driver.
+  for (auto edit = edits.rbegin(); edit != edits.rend(); ++edit) {
+    gu::drop_drivers(edit->sink);
+    edit->sink.connect_driver(edit->previous);
+    if (!edit->mask.is_invalid()) {
+      edit->mask.del_node();
+    }
+  }
+  edits.clear();
 }
 struct Apply_index {
   std::vector<std::string>                                                            tree_leaves, tree_instances;
