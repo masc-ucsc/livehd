@@ -9552,6 +9552,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               io.buffer               = synth_set(opts, "route.hold_buffer", "auto");
               io.route_attempts       = static_cast<unsigned>(std::clamp(number("hold_route_attempts", "3"), 1., double(UINT_MAX)));
               io.keep_wns             = truthy(synth_set(opts, "route.hold_keep_wns", "true"));
+              io.capture_after_shared = truthy(synth_set(opts, "route.hold_capture_after_shared", "false"));
               io.max_area_frac        = std::max(0., number("hold_max_area_frac", "0.05"));
               io.setup_tolerance_ps   = std::max(0., number("hold_setup_tolerance_ps", "1"));
               io.on_incomplete        = truthy(synth_set(opts, "route.hold_on_incomplete", "false"));

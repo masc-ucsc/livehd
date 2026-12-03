@@ -20,12 +20,38 @@ The failure-scorecard checkpoint repeated the regression in 300.0 s, with 4,105 
 <p id="dec03-failure-summary"><strong>Six of the 14 design/platform pairs have demonstrated
 two-seed closure above OpenROAD's extracted operating frequency.</strong> These are ASAP7
 SHA3, Ternip, Minimax and NVDLA A and M, and Sky130HD Minimax. ASAP7 Minimax needed one
-conditional sizing retry. Seven other pairs have completed routes with timing violations. These
+conditional sizing retry. Seven other pairs have completed routing and still lack a
+two-seed timing and frequency win. These
 are ASAP7 NVDLA C, O and P and LiteEth, and Sky130HD Ternip, LiteEth and NVDLA A. Sky130HD
 NVDLA A's clock-tuned run had zero opens with &minus;139 ps setup and &minus;897 ps hold.
-Sky130HD SHA3 is the remaining pair with open nets. Both measured Ternip seeds now
+Sky130HD SHA3 is the remaining pair with open nets. Both measured Sky130HD Ternip seeds now
 route completely and miss hold. This tally counts each platform/design once across the recorded configurations.</p>
+<p><strong>Pending for closure.</strong> On ASAP7, close timing on LiteEth and NVDLA
+C, O and P. On Sky130HD, close hold on Ternip and LiteEth, and both setup and hold on
+NVDLA A. On SHA3, finish the remaining connections and reproduce the clean
+port geometry from RTL. Each new result needs two independent placement seeds, legal cells, clean
+routing, extracted setup and hold, and a frequency comparison with OpenROAD.
+The end-to-end 10&ndash;50&times; speed target remains open. ASAP7 SHA3, Ternip and
+NVDLA A and M ran 2.25&ndash;2.79&times; faster than OpenROAD on seed 1000.</p>
 <ul>
+<li><strong>Done in post-route hold repair.</strong> With
+<code>synth.route.hold_capture_after_shared=true</code>, once a shared launch-side delay
+is accepted, later rounds address the remaining deficit at each affected endpoint.
+Rejected edits leave those endpoints eligible for a shared repair. The option defaults to false.
+On the same saved ASAP7 LiteEth route, with a 45 ps hold target, a 40% added-cell-area
+limit and up to 12 rounds, extracted setup/hold changed from +22.0/&minus;147.2 ps to
++18.6/+2.0 ps. Retained delay cells increased from 12,465 to 16,848, and elapsed
+post-route replay time fell from 169.7 to 92.2 s. Extracted failing hold endpoints
+fell from 68 to zero, with summed negative slack improving from &minus;3.20 ns to zero.
+Sweeping the system period with the PHY clock fixed and the SDC I/O delays tracking
+the system period gave 1,001.2 MHz with setup and hold met. OpenROAD reached a
+1,170.5 MHz setup limit; its hold slack was &minus;0.36 ps at that limit.
+At the smaller 12% limit with five
+rounds and a 10 ps target, worst hold improved from &minus;178.4 to &minus;162.9 ps,
+but failing endpoints rose from 282 to 426 and summed hold slack worsened from
+&minus;17.12 to &minus;22.79 ns. The merged binary reproduced the control and
+enabled DEFs byte for byte. All 4,435 optimized tests passed in 295.6 s (4,139
+executed and 296 cached). The full debug build passed in 280.5 s.</li>
 <li><strong>Done in post-route hold repair.</strong> The repair can delay an individual bit
 of a bus at an SRAM, cell or output port. The graph keeps the other bits on their existing
 drivers. If timing rejects a round, its bit edits unwind in reverse order, including multiple
@@ -147,7 +173,9 @@ improved extracted setup to &minus;1.23 ns and hold to &minus;1.55 ns. The initi
 all 293,708 nets with zero native findings in 1,212 CPU seconds. RTL through hold repair took
 7,006 s elapsed and 6,899 s CPU. Changing only the splitting threshold to 180 &micro;m on the
 uncapped clock instead gave &minus;2.69 ns setup and &minus;2.56 ns hold in 7,205 s elapsed.
-Independent geometry checks for these two variants are in progress.</li>
+Three geometry grids on the 180 &micro;m variant resolved all 45 common candidates with
+zero confirmed or ambiguous findings. On the 100 ps clock variant two grids found no
+confirmed markers and 33 candidates requiring a third grid.</li>
 <li><strong>Done in synthesis.</strong> After detailed routing, fixed-placement repair can reconnect
 nets around blocked pins before timing extraction and hold repair. On the saved Sky130HD Ternip
 seed-1001 route it closed both opens in 49.6 s and four trials. The independently checked route
@@ -182,8 +210,14 @@ It took 140.0 s elapsed and retained all cell poses and original connections. Ei
 probes alone left two opens in 464.9 s. See the <a href="#dec03-o-local">partition O measurements</a>.</li>
 <li><strong>Still open.</strong> Partition O has completed from RTL with zero native findings and still needs timing closure. Partition P has a <a href="#dec03-p-operating">563.6 MHz
 extracted setup limit and &minus;318 ps hold</a>, versus 702.4 MHz and +4.2 ps on OpenROAD.
-Sky130HD Ternip missed extracted hold on both closed placements. Sky130HD SHA3
-had 143 opens before the batched repair experiments. Sky130HD LiteEth's best measured hold slack is
+Sky130HD Ternip missed extracted hold on both closed placements. A fresh Sky130HD SHA3
+run left 126 open nets. Fixed-placement repair connected four more, leaving 122 opens
+and preserving connectivity on every previously routed net. Independent geometry checks
+found four persistent met2 violations on the two die-edge port nets, one minimum-hole
+and one spacing finding per net. Rerouting just those two nets cleared all four, with
+zero confirmed or ambiguous findings on two grids. Exactly two wire lists changed,
+all 24,422 cell poses and 18,259 terminal lists matched, and 122 nets remained open.
+Sky130HD LiteEth's best measured hold slack is
 &minus;685 ps. The end-to-end
 10&ndash;50&times; speed target remains open.</li>
 </ul>

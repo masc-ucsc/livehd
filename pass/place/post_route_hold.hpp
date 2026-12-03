@@ -79,6 +79,7 @@ struct Post_route_hold_io {
   // synth.route.hold_keep_wns: the setup margin is at least the design's setup WNS before the repair, so a delayed pin
   // never becomes more critical than the worst path and the clock period the design reaches does not change.
   bool                keep_wns           = true;
+  bool                capture_after_shared = false;  // follow a kept launch-side delay with endpoint-local repair
   unsigned            route_attempts     = 3;       // bounded local routes per timing round while findings eliminate fixes
   size_t              protect_fanout     = 0;       // preserve routed signals with at least this many loads (0: off)
   double              setup_tolerance_ps = 1;       // setup WNS a round may lose to the reroute of its neighbours

@@ -2500,6 +2500,8 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"route.hold_setup_margin_ps", "10", Synth_set_option::Kind::file, "with route.hold_repair: setup slack (ps) every delayed pin keeps"},
     {"route.hold_max_chain", "16", Synth_set_option::Kind::integer, "with route.hold_repair: delay cells per chain at most"},
     {"route.hold_min_share", "2", Synth_set_option::Kind::integer, "with route.hold_repair: failing endpoints a shared chain at their start net must serve"},
+    {"route.hold_capture_after_shared", "false", Synth_set_option::Kind::boolean,
+     "after a shared launch-side delay is accepted, repair any remaining hold deficit at each affected endpoint"},
     {"route.hold_max_cells", "0", Synth_set_option::Kind::integer, "with route.hold_repair: delay cells per round at most (0: no cap)"},
     {"route.hold_protect_fanout", "0", Synth_set_option::Kind::integer,
      "with route.hold_repair: preserve existing routed signal nets with at least this many loads (0 disables)"},

@@ -378,6 +378,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
   double                added_area  = 0;
   bool                  first_round = true;
   std::set<std::string> blocked;  // nets a fix that cost setup was planned on: not planned on again
+  std::set<std::string> shared_delay_endpoints;
   // After rollback the timer still describes the rejected graph. Keep the original fixes
   // whose delayed pins met the setup floor, using net indices from the restored frame.
   std::vector<Hold_fix> retry_fixes;
@@ -483,7 +484,7 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
           continue;
         }
         Hold_end e{failing[i], view(sink_net.at(failing[i])), ps(score, *p->hold_slack), p->slack ? ps(score, *p->slack) : kInf, {}};
-        if (i < starts.size()) {
+        if (i < starts.size() && !shared_delay_endpoints.contains(e.label)) {
           for (const auto& s : starts[i]) {
             if (const auto d = driver_net.find(s); d != driver_net.end() && !blocked.contains(routed.nets[d->second].name.str())) {
               e.starts.push_back(view(d->second));
@@ -1090,6 +1091,9 @@ Post_route_hold_result post_route_hold(Result& placed, const Options& options, c
     for (size_t f = 0; f < fixes.size(); ++f) {
       if (!active[f]) {
         continue;
+      }
+      if (io.capture_after_shared && fixes[f].shared) {
+        shared_delay_endpoints.insert(fixes[f].endpoints.begin(), fixes[f].endpoints.end());
       }
       for (const auto& e : edits[f]) {
         auto       edit = e;
