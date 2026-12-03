@@ -11176,7 +11176,7 @@ Settings parse_settings(const std::vector<std::string>& args) {
 }
 
 static Outcome outcome(const Router& router, std::string stats) {
-  Outcome result{std::move(stats), {}, {}, router.verify_found};
+  Outcome result{std::move(stats), {}, {}, router.verify_found, {}};
   for (const auto& [name, value] : router.stat) {
     if (name.starts_with("verify_") && value) {
       result.findings.emplace(name, value);
@@ -11184,6 +11184,11 @@ static Outcome outcome(const Router& router, std::string stats) {
   }
   for (size_t ni = 0; ni < router.nets.size() && ni < router.fp.nets.size(); ++ni) {
     const auto& net = router.nets[ni];
+    if (net.selected && !net.routed && net.fail_pin >= 0 && size_t(net.fail_pin) < net.pins.size()) {
+      const auto& pin = net.pins[net.fail_pin];
+      result.blocked_pins.push_back(
+          {net.name, pin.comp < 0 ? std::string{} : router.fp.components[pin.comp].name.str(), pin.name, pin.cx, pin.cy});
+    }
     if (net.skip || !net.routed || net.pins.size() < 2) {
       continue;
     }

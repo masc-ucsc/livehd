@@ -4,7 +4,7 @@ load("@rules_cc//cc:defs.bzl", "cc_library")
 genrule(
     name = "worker_identity",
     visibility = ["//lhd:__pkg__"],
-    srcs = ["route.cpp", "route.hpp", "route_tech.cpp", "route_tech.hpp", "//inou/lefdef:inou_lefdef", "//:MODULE.bazel"],
+    srcs = ["route.cpp", "route.hpp", "pin_windows.cpp", "pin_windows.hpp", "route_tech.cpp", "route_tech.hpp", "//inou/lefdef:inou_lefdef", "//:MODULE.bazel"],
     outs = ["route_identity.hpp"],
     cmd = """h=$$(cat $(SRCS) | (shasum -a 256 2>/dev/null || sha256sum) | cut -d' ' -f1)
 printf '#pragma once\n#define LHD_ROUTE_ID "%s"\n' "$$h" > $@""",
@@ -22,10 +22,10 @@ cc_library(
 
 cc_library(
     name = "route",
-    srcs = ["route.cpp", "route_identity.hpp"],
-    hdrs = ["route.hpp"],
+    srcs = ["route.cpp", "pin_windows.cpp", "route_identity.hpp"],
+    hdrs = ["route.hpp", "pin_windows.hpp"],
     visibility = ["//lhd:__pkg__"],
-    deps = [":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:sat_solver", "//pass/place:steiner_topology", "//pass/place:gcell_hints"],
+    deps = [":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:sat_solver", "//pass/place:steiner_topology", "//pass/place:gcell_hints", "@rapidjson"],
 )
 
 # route.cpp as a textual header: route_test compiles the router's internals with it (no second copy is linked).
@@ -49,4 +49,11 @@ cc_test(
     srcs = ["route_tech_test.cpp"],
     data = ["//inou/lefdef:test_data"],
     deps = [":route_tech", "@googletest//:gtest_main"],
+)
+
+cc_test(
+    name = "pin_windows_test",
+    srcs = ["pin_windows_test.cpp"],
+    data = ["//inou/lefdef:test_data"],
+    deps = [":route", "//inou/lefdef:inou_lefdef", "@googletest//:gtest_main"],
 )

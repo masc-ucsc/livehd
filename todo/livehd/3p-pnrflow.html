@@ -12,14 +12,14 @@
 <h1><strong class="item-id">3p-pnrflow</strong> One place and route flow, one legalization</h1>
 <section id="dec03-checkpoint">
 <h2>December 3 implementation checkpoint</h2>
-<p>The merged tree passed the full optimized regression with
-<code>bazel test --config=all -c opt //...</code>. With the broadcast retry and stale failure-report
-fix, all 4,434 tests passed (4,105 executed and 329 cached). The full debug build also passed.</p>
+<p>The merged tree passed <code>bazel test --config=all -c opt //...</code> with the
+fixed-placement repair enabled in its regression fixture. All 4,435 tests passed (4,104 executed
+and 331 cached). The full debug build passed.</p>
 <ul>
 <li><strong>Done on four ASAP7 designs.</strong> SHA3, Ternip and NVDLA A and M each beat OpenROAD's
 extracted operating frequency on both placement seeds, by 7&ndash;26%. All eight placements were legal,
 with positive hold slack, zero opens and zero corrected DRC findings. Seed 1000 ran from RTL through
-routing in 186&ndash;556 s, 2.20&ndash;2.60&times; faster than OpenROAD.
+routing in 185&ndash;518 s, 2.25&ndash;2.79&times; faster than OpenROAD.
 See the <a href="#dec03-operating">per-design frequencies, elapsed times and CPU times</a>.</li>
 <li><strong>ASAP7 Minimax depends on the sizing pass.</strong> With balanced hold repair,
 seeds 1000 and 1001 reached 1,158.6 and 1,094.9 MHz at +35.3 and +30.0 ps hold. The fresh
@@ -39,15 +39,25 @@ last 35-pin broadcast. After moving three cells, an independent global-routing p
 280,571 signals with zero track overflow and no gcell over real capacity in 8.7 s of solver time
 (16.9 s for the command). Detailed routing on that spread placement connected all 290,608 nets in
 1,639 routing CPU seconds with zero native findings, overlaps or off-site cells. Extracted setup
-and hold still missed by 15.64 and 2.78 ns. Restarting synthesis from final placement also passed
-the real-capacity gate and entered detailed routing.</li>
-<li><strong>Done on a saved Sky130HD Ternip route.</strong> Local repairs closed both seed-1001 opens.
-Two repair windows passed independent DRC with zero real or ambiguous findings. Extracted setup
-slack was +1.05 ns on both. Hold still missed by 365 ps.</li>
+and hold still missed by 15.64 and 2.78 ns. Restarting synthesis from the final placement passed
+the real-capacity gate and routed all 290,608 nets with zero native findings in 1,534 CPU seconds
+and 1,603 elapsed seconds of detailed search. On the restarted route, independent extraction
+before hold repair measured &minus;13.13 ns setup and &minus;2.77 ns hold. Three accepted hold rounds
+added 21,538 cells and reduced failing endpoints in the native timer from 37,724 to 31,320.
+Final extracted setup and hold were &minus;13.12 and &minus;2.77 ns.</li>
+<li><strong>Done in synthesis.</strong> After detailed routing, fixed-placement repair can reconnect
+nets around blocked pins before timing extraction and hold repair. On the saved Sky130HD Ternip
+seed-1001 route it closed both opens in 49.6 s and four trials. The independently checked route
+had zero corrected DRC findings and +1.05 ns setup slack. Hold still missed by 365 ps.
+See the <a href="#dec03-pin-windows">paired measurements and OpenROAD reference</a>.</li>
+<li><strong>Done on Sky130HD Minimax.</strong> Both placements on the merged tree beat OpenROAD:
+126.4 and 127.5 MHz versus 123.3 MHz, with +88 and +155 ps extracted hold. Both completed with
+zero opens and zero corrected two-grid findings. RTL through routing took 84.5 and 80.2 s
+(85.1 and 80.7 CPU seconds), versus OpenROAD&rsquo;s 264.9 s. Both completed on the initial route.</li>
 <li><strong>Still open.</strong> Partition O has three open nets. Partition P routes cleanly at a nominal
-611 MHz with &minus;318 ps hold. Sky130HD Minimax passes at 122.8 and 116.5 MHz versus OpenROAD's
-123.3 MHz and takes 77.5 s versus 264.9 s for OpenROAD on seed 1000. The ordinary Sky130HD flow has
-10 and 2 opens on the two Ternip seeds and 143 on SHA3. LiteEth's best measured hold slack is
+611 MHz with &minus;318 ps hold. On fresh Sky130HD Ternip placements, eight repair trials left
+two opens on seed 1000 and reduced six opens to three on seed 1001. Sky130HD SHA3
+has 143 opens in the last measured run. LiteEth's best measured hold slack is
 &minus;685 ps. The end-to-end
 10&ndash;50&times; speed target remains open.</li>
 </ul>
@@ -656,9 +666,37 @@ rerouted 30 nets. Independent DRC found zero real or ambiguous markers and extra
 was +1,046/&minus;365 ps. This experiment starts from the ordinary router&rsquo;s output.
 In a separate trial inside synthesis, 15 transactions released 430 neighboring routes in total
 and still left both seed-1001 nets open. Search grew from 125.9 to 139.8 million expansions.
-That trial was retired. The synthesis flow still needs a repair that reproduces the fixed-layout
-result. On the saved seed-1000 output, ten fixed-layout window trials retained a best result
+That trial was retired. On the saved seed-1000 output, ten fixed-layout window trials retained a best result
 with five of the original ten opens remaining.</p>
+<p id="dec03-pin-windows"><code>synth.route.pin_window_trials</code> bounds a native repair after
+detailed routing and before extraction and hold repair. Each trial releases the failed nets and
+nearby routes. Synthesis replaces the delivered route only when the full DEF verifies with fewer opens,
+every component has the same placement, and the wires outside the selected nets match its parent.
+Prewired nets remain fixed throughout. <code>route/post_window.json</code> records both counts,
+the trials, search expansions, elapsed time and CPU time.</p>
+<p>On the earlier placement of Ternip seed 1001, forbidding recovery cell moves closed both opens
+in four trials (29.78 million search expansions, 49.6 s elapsed and 49.3 s CPU). The version that tried moves and discarded
+changed placements needed eight trials (53.37 million). Both delivered zero native findings.
+On the four-trial route the independent two-grid check found zero real or ambiguous markers.
+Its extracted setup boundary was 135.4 MHz, with &minus;365 ps hold at 8.43 ns. On the earlier
+seed-1000 placement, eight native trials reduced ten opens to six and cost 510.8 s elapsed
+(496.8 s CPU). The two placements had very different recovery costs.</p>
+<p>Fresh RTL-to-route runs on the merged tree, using the same executable for both settings:</p>
+<table><thead><tr><th>Sky130HD Ternip placement seed</th><th>Open nets, disabled / eight trials</th>
+<th>Elapsed seconds, disabled / eight trials</th><th>CPU seconds, disabled / eight trials</th>
+<th>Repair search expansions</th></tr></thead><tbody>
+<tr><td>1000</td><td>2 / 2</td><td>265.9 / 354.4</td><td>269.4 / 357.9</td><td>59.4 million</td></tr>
+<tr><td>1001</td><td>6 / 3</td><td>248.3 / 513.8</td><td>251.7 / 517.9</td><td>310.5 million</td></tr>
+</tbody></table>
+<p>The repaired outputs had zero corrected two-grid DRC findings. Both still have open nets.
+The option defaults to zero. On the previously closed seed-1001 route, capping hold repair at
+16 or 64 new cells per round kept the route connected, but extracted hold remained &minus;367 ps
+in both trials.</p>
+<p>The Sky130HD Ternip reference routed from the archived OpenROAD CTS checkpoint in
+442.6 s with eight routing threads and zero router DRC markers. Including its 13 archived stages
+through CTS gives 594.2 s elapsed and 7,445.9 s CPU from RTL through routing. A propagated-clock
+OpenSTA sweep on the extracted route reached 130.7 MHz, with +333 ps hold at the nominal 8.43 ns
+period. The independent two-grid checker found zero real or ambiguous markers.</p>
 <p>On the saved partition C placement, a five-pin discrete gate fork spans 532.5 by 467.6 &micro;m.
 With <code>synth.place.pcrs.compact_gate_forks=true</code>, the clock planner can move an outlying movable
 cell toward the other pins and recheck the common leaf against the same Liberty limits. It moved one cell
@@ -757,17 +795,20 @@ routed reference for each design.</p>
 <h4 id="dec03-operating">Operating frequency and RTL-to-route cost</h4>
 <table><thead><tr><th>Platform and design</th><th>LiveHD MHz, seeds 1000 / 1001</th><th>OpenROAD MHz</th>
 <th>LiveHD wall / CPU seconds, seed 1000</th><th>OpenROAD wall / CPU seconds</th></tr></thead><tbody>
-<tr><td>ASAP7 SHA3</td><td>1,505.3 / 1,285.4</td><td>1,196.5</td><td>222.7 / 223.7</td><td>572.1 / 5,998</td></tr>
-<tr><td>ASAP7 Ternip</td><td>1,373.2 / 1,347.3</td><td>1,189.6</td><td>189.8 / 191.9</td><td>417.3 / 12,567</td></tr>
-<tr><td>ASAP7 NVDLA A</td><td>1,282.9 / 1,352.0</td><td>1,140.5</td><td>556.4 / 560.2</td><td>1,444.5 / 24,654</td></tr>
-<tr><td>ASAP7 NVDLA M</td><td>1,125.4 / 1,132.4</td><td>1,034.0</td><td>186.0 / 187.6</td><td>427.5 / 13,457</td></tr>
+<tr><td>ASAP7 SHA3</td><td>1,505.3 / 1,285.4</td><td>1,196.5</td><td>217.4 / 218.3</td><td>572.1 / 5,998</td></tr>
+<tr><td>ASAP7 Ternip</td><td>1,373.2 / 1,347.3</td><td>1,189.6</td><td>185.3 / 187.8</td><td>417.3 / 12,567</td></tr>
+<tr><td>ASAP7 NVDLA A</td><td>1,282.9 / 1,352.0</td><td>1,140.5</td><td>518.0 / 521.3</td><td>1,444.5 / 24,654</td></tr>
+<tr><td>ASAP7 NVDLA M</td><td>1,125.4 / 1,132.4</td><td>1,034.0</td><td>189.1 / 190.9</td><td>427.5 / 13,457</td></tr>
 <tr><td>ASAP7 Minimax, one conditional sizing retry</td><td>1,158.6 / 1,205.6</td><td>1,116.8</td><td>203.1 / 189.9</td><td>518.1 / 5,577</td></tr>
-<tr><td>Sky130HD Minimax</td><td>122.8 / 116.5</td><td>123.3</td><td>77.5 / 78.0</td><td>264.9 / 3,248</td></tr>
+<tr><td>Sky130HD Minimax</td><td>126.4 / 127.5</td><td>123.3</td><td>84.5 / 85.1</td><td>264.9 / 3,248</td></tr>
 </tbody></table>
 <p>Frequency is the fastest passing point of an extracted OpenSTA period sweep bracketed within 1 ps.
 The checks use propagated clocks, preserve the specified duty cycle and hold external I/O delays fixed.
 All LiveHD entries have zero opens, zero corrected two-grid findings and positive extracted hold.
-Seed-1000 time comes from a separate repeat that meters the RTL-to-route process and its children.
+Seed-1000 time meters the RTL-to-route process and its children. The merged-tree repeat on
+SHA3, Ternip and NVDLA A and M produced routed DEFs byte-identical to the independently timed
+seed-1000 reference runs. The second-seed ASAP7 frequencies are from the earlier measurements.
+Both Sky130HD Minimax seeds were timed and independently extracted again on the merged tree.
 OpenROAD time sums 13 archived HighTide stages through CTS and a fresh eight-thread route from that CTS
 checkpoint with Liberty, CTS constraints and the platform routing settings. Placement thread counts differ.
 CPU is user plus system time. Both flow totals exclude the independent checker and timing sweep.</p>

@@ -1,0 +1,84 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+#include "pass/route/pin_windows.hpp"
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <tuple>
+
+#include "gtest/gtest.h"
+#include "inou/lefdef/physical.hpp"
+
+namespace {
+namespace ph = livehd::physical;
+namespace rt = livehd::routing;
+namespace fs = std::filesystem;
+
+TEST(PinWindows, AClosedWindowPreservesSitesAndFixedWires) {
+  const auto dir = fs::path(std::getenv("TEST_TMPDIR"));
+  rt::Frame  frame;
+  frame.input_def  = (dir / "frame.def").string();
+  frame.output_def = (dir / "routed.def").string();
+  frame.lefs       = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+  {
+    std::ofstream out(frame.input_def);
+    out << "VERSION 5.8 ;\nDIVIDERCHAR \"/\" ;\nBUSBITCHARS \"[]\" ;\nDESIGN window ;\n"
+        << "UNITS DISTANCE MICRONS 1000 ;\nDIEAREA ( 0 0 ) ( 30360 10880 ) ;\n";
+    for (int r = 0; r < 4; ++r) {
+      out << "ROW row" << r << " unithd 0 " << 2720 * r << (r % 2 ? " FS" : " N") << " DO 66 BY 1 STEP 460 0 ;\n";
+    }
+    for (auto [layer, offset, pitch] : {
+             std::tuple{ "li1",  230,  460},
+             {"met1",  170,  340},
+             {"met2",  230,  460},
+             {"met3",  340,  680},
+             {"met4",  460,  920},
+             {"met5", 1700, 3400}
+    }) {
+      for (char axis : {'X', 'Y'}) {
+        out << "TRACKS " << axis << ' ' << offset << " DO " << ((axis == 'X' ? 30360 : 10880) - offset) / pitch + 1 << " STEP "
+            << pitch << " LAYER " << layer << " ;\n";
+      }
+    }
+    out << "COMPONENTS 4 ;\n- a sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"
+        << "- b sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\n"
+        << "- c sky130_fd_sc_hd__inv_1 + PLACED ( 4600 8160 ) FS ;\n"
+        << "- d sky130_fd_sc_hd__inv_1 + PLACED ( 20240 8160 ) FS ;\nEND COMPONENTS\n"
+        << "NETS 2 ;\n- open ( a Y ) ( b A ) ;\n- adjacent ( d Y ) ( c A ) ;\nEND NETS\nEND DESIGN\n";
+  }
+  // Route the neighbor first. Its metal becomes immutable input to the next pass.
+  rt::Settings first;
+  first.only = (dir / "first.nets").string();
+  std::ofstream(first.only) << "adjacent\n";
+  rt::route_frame(frame, first);
+  auto before = ph::read_def(frame.output_def);
+  ASSERT_FALSE(before.nets[1].wires.empty());
+  frame.floorplan = std::make_shared<const ph::Floorplan>(before);
+  rt::Settings settings;
+  settings.verify = true;
+  rt::Outcome outcome;
+  outcome.stats                                 = R"({"expansions":0})";
+  outcome.findings["verify_nets_without_wires"] = 1;
+  outcome.blocked_pins                          = {
+      {"open", "b", "b/A", 20240, 2720}
+  };
+  const auto tech = ph::read_lef(frame.lefs);
+  rt::repair_pin_windows(frame, settings, tech, 0, outcome);
+  EXPECT_EQ(outcome.blocked_pins.size(), 1u);
+  settings.work_limit = 1;
+  outcome.stats       = R"({"expansions":1})";
+  rt::repair_pin_windows(frame, settings, tech, 1, outcome);
+  EXPECT_EQ(outcome.blocked_pins.size(), 1u);
+  EXPECT_FALSE(fs::exists(dir / "post_window.json"));
+  settings.work_limit    = 0;
+  settings.verify_report = (dir / "findings.tsv").string();
+  rt::repair_pin_windows(frame, settings, tech, 1, outcome);
+  EXPECT_TRUE(fs::is_regular_file(settings.verify_report));
+  EXPECT_TRUE(outcome.blocked_pins.empty());
+  EXPECT_TRUE(outcome.findings.empty());
+  auto after = ph::read_def(frame.output_def);
+  EXPECT_EQ(after.components, before.components);
+  EXPECT_FALSE(after.nets[0].wires.empty());
+  EXPECT_TRUE(after.nets[1].wires == before.nets[1].wires);
+}
+}  // namespace

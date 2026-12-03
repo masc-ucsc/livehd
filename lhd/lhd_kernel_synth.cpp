@@ -118,6 +118,7 @@
 #include "pass/place/technology_rc.hpp"
 #include "pass/place/terminal_legalize.hpp"
 #include "pass/place/work_budget.hpp"
+#include "pass/route/pin_windows.hpp"
 #include "pass/route/route.hpp"
 #include "pass/semdiff/semdiff.hpp"
 #include "pass/synth/sram_macro.hpp"
@@ -8802,6 +8803,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       const bool legal_verdict = run_route && verdict_frame == "legal";
       bool       legal_stop    = false;
       if (run_route && route_state.from <= 200) {  // a restart after pass.route has routed
+        fs::remove(route_dir / "post_window.json");
         rapidjson::Document q;
         q.Parse(placed.qor.c_str());
         if (!q.HasParseError() && q.IsObject() && q.HasMember("legroute") && q["legroute"].IsObject()
@@ -9206,7 +9208,18 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           // A prior run in this workdir may have stopped at either global routing verdict.
           fs::remove(route_dir / "unroutable.json");
           try {
-            result = livehd::routing::route_frame(request, livehd::routing::parse_settings(args));
+            const auto settings = livehd::routing::parse_settings(args);
+            const int trials = std::stoi(synth_set(opts, "route.pin_window_trials", "0"));
+            if (trials < 0) {
+              throw std::invalid_argument("synth.route.pin_window_trials must be nonnegative");
+            }
+            result = livehd::routing::route_frame(request, settings);
+            if (trials > 0) {
+              livehd::routing::repair_pin_windows(request, settings, place_options.technology().lef, trials, result);
+              if (fs::is_regular_file(route_dir / "post_window.json")) {
+                res.outputs.push_back((route_dir / "post_window.json").string());
+              }
+            }
           } catch (const std::invalid_argument& e) {
             throw Lhd_error{"usage", e.what(), "see lhd describe route"};
           } catch (const livehd::routing::Watchdog_error& e) {

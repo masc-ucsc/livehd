@@ -258,11 +258,16 @@ struct Verify_finding {
   std::string kind, layer, nets;
   int64_t     xl = 0, yl = 0, xh = 0, yh = 0;
 };
+struct Blocked_pin {
+  std::string net, instance, pin;
+  int         x, y;
+};
 struct Outcome {
   std::string                    stats;
   std::map<std::string, int64_t> findings;
-  std::vector<Net_access>        access;  // routed nets whose every landing is a plain via or a pin on a routed layer
+  std::vector<Net_access>        access;           // routed nets whose every landing is a plain via or a pin on a routed layer
   std::vector<Verify_finding>    verify_findings;  // every finding of the verify, when it ran
+  std::vector<Blocked_pin>       blocked_pins;
 };
 
 // Settings::watchdog_s fired: a livelock guard, never a result. The message names the stage and the counters.
