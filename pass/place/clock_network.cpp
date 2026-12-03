@@ -2421,6 +2421,12 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   writer.StartObject();
   writer.Key("mode");
   writer.String("tree");
+  writer.Key("pad_limit_ps");
+  if (limits.pad_limit_ps >= 0) {
+    writer.Double(limits.pad_limit_ps);
+  } else {
+    writer.Null();
+  }
   if (!chunk_homes.regions.empty()) {
     writer.Key("chunk_plan_revision");
     writer.String(std::format("{:016x}", hash_util::fnv1a64(*accepted_plan)).c_str());

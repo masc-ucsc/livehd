@@ -181,15 +181,18 @@ if part(1):
     # The balanced tree is the default of the product: it must build, and say how it was decided.
     run('clock_balanced', ['--set', 'synth.place.pcrs.clock=true'], default_balance=True)
     decision = json.loads((root / 'clock_balanced/synth/place/pcrs_clock.json').read_text())['useful_skew']['balance_decision']
+    assert network['pad_limit_ps'] is None  # default off
     assert decision in ('accepted', 'accepted_unverified', 'clock_offset', 'timing_regression', 'lower_ranked', 'no_timing_gain'), decision
     assert (root / 'clock/synth/place/pcrs_clock.json').read_bytes() == (root / 'clock_repeat/synth/place/pcrs_clock.json').read_bytes()
     # No first tree by default: the steps before the final rebuild time an ideal clock, and the one tree built from the
     # optimized positions is there and exported. synth.place.pcrs.initial=true builds the first tree as well.
     assert not (root / 'clock/synth/place/clock_initial').exists()
     assert (root / 'clock/synth/place/pcrs_clock.sdc').is_file()
-    run('clock_early', clock_opts + ['--set', 'synth.place.pcrs.initial=true'])
+    run('clock_early', clock_opts + ['--set', 'synth.place.pcrs.initial=true', '--set', 'synth.place.pcrs.pad_limit_ps=auto',
+                                     '--set', 'synth.place.pcrs.skew_period_fraction=0.01'])
     assert (root / 'clock_early/synth/place/clock_initial').is_dir()
     early = json.loads((root / 'clock_early/synth/place/pcrs_clock.json').read_text())
+    assert early['pad_limit_ps'] == 100, early['pad_limit_ps']  # 1% of the 10 ns clock
     assert early['mode'] == 'tree' and early['networks'], early
     assert [(d['root'], d['flop_clock_pins']) for d in structure['domains']] == [('clk', 48)], structure
     assert structure['unresolved_clock_pins'] == 0 and structure['items'] == [], structure

@@ -1913,7 +1913,9 @@ livehd::placement::Options placement_options(const Options& opts) {
     out.clock_windows          = truthy(synth_set(opts, "place.pcrs.windows", "false"));
     if (const auto pad = synth_set(opts, "place.pcrs.pad_limit_ps", "off"); pad == "off") {
       out.clock_pad_limit_ps = -1;
-    } else if (pad != "auto") {
+    } else if (pad == "auto") {
+      out.clock_pad_limit_ps = -2;  // Resolved against the shortest SDC period when building the tree.
+    } else {
       out.clock_pad_limit_ps = number("place.pcrs.pad_limit_ps", "0");
       if (!(out.clock_pad_limit_ps >= 0) || !std::isfinite(out.clock_pad_limit_ps)) {
         throw Lhd_error{"usage", "invalid synth.place.pcrs.pad_limit_ps", "expected auto, off or a nonnegative delay in ps"};

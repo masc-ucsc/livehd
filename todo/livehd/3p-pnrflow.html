@@ -27,6 +27,13 @@ The remaining two pairs have open nets on measured automatic runs. Sky130HD SHA3
 143 opens. Sky130HD Ternip seed 1001 has two opens, while seed 1000 routes completely
 and misses hold. This tally counts each platform/design once across the recorded configurations.</p>
 <ul>
+<li><strong>Done in clock balancing.</strong> Synthesis now applies the documented
+<code>synth.place.pcrs.pad_limit_ps=auto</code> setting and records the effective limit
+in <code>pcrs_clock.json</code>. On a saved ASAP7 partition C placement with a 1,500 ps clock,
+the 5% limit resolved to 75 ps. The previous automatic setting produced the same clock DEF
+as unlimited padding, with 4,052 balance buffers. The corrected setting produced the explicit
+75 ps DEF byte for byte, with 1,658 balance buffers across 630 clock networks.
+All 4,435 optimized regression tests passed.</li>
 <li><strong>Done in native pin-window repair.</strong> On the fresh Sky130HD Ternip seed-1000
 placement, probing eight sinks at a time located enough blocked pins to close both open nets.
 With the original routing-layer policy, the repair took 22.6 s and one full reroute.
@@ -786,6 +793,9 @@ order. Mean search CPU on NVDLA A fell from 84.86 to 78.47 s, while SHA3 rose fr
 62.23 s and Ternip rose from 80.92 to 83.67 s. Every DEF and both reports still matched.
 The new index remains an experiment because the speedup did not repeat across the designs.
 A full RTL run on each version also produced identical DEFs on NVDLA A and Sky130HD Ternip.</p>
+<p>On the larger saved partition O placement, the same grid lookup increased detailed-search CPU
+from 1,149.1 to 1,268.5 s. Both builds performed 2,491,161,143 expansions and produced identical
+routed DEFs, feedback and findings. Both had one open before the separate window repair.</p>
 <p id="dec03-early-handoff"><code>synth.route.pin_window_handoff_terminals</code> limits the total
 physical connections on all remaining opens at handoff. Every open net must have a known failed pin,
 and verified pin-window trials must be enabled. The handoff skips subsequent plain rip-up passes.
@@ -835,7 +845,17 @@ in 6,041.6 s. Independent extraction before hold repair measured &minus;1.310 ns
 &minus;2.145 ns hold. The native timer after repair reported &minus;1.299 ns setup and &minus;1.892 ns hold,
 with 8,808 endpoints below the hold target. Independent post-repair extraction measured
 &minus;1.318 ns setup and &minus;1.963 ns hold. The delay cells improved worst hold by 182 ps
-and cost 8 ps of worst setup. Independent geometry checking is in progress.</p>
+and cost 8 ps of worst setup. The independent 540 / 620 / 700 DBU grids reported
+1,355 / 2,150 / 1,760 raw markers before hold repair and 1,395 / 2,261 / 1,899 afterward.
+Both layouts had zero real or ambiguous findings after the third-grid check.</p>
+<p>A second RTL configuration capped balancing delay at 100 ps and enabled failed-branch retry.
+It connected all 232,327 initial nets and kept 22,730 hold-repair cells with zero native
+findings. Independent extraction measured &minus;709 ps worst setup and &minus;705 ps worst hold.
+Total negative setup slack improved from &minus;484.23 to &minus;12.93 &micro;s. RTL through hold
+repair took 6,166.4 s elapsed and 6,061.5 s CPU, compared with 6,041.6 s and 5,958.6 s
+for the unlimited-padding run with the same window budget. Neither run entered pin-window repair.</p>
+<p>The three independent grids on the 100 ps layout reported 1,288 / 2,261 / 2,171 raw markers.
+All 119 common candidates were resolved, with zero real or ambiguous findings.</p>
 <p>On that closed partition O layout, the worst setup path ran from a register to an output.
 The worst hold path ran from an input to a register. Both used a clock arm with a 409 ps
 wire delay. A diagnostic added eight repeaters on two clock nets shared by the worst paths.
