@@ -78,6 +78,10 @@ place_qor = json.loads((work / 'place/qor.json').read_text())
 assert place_qor['route']['stopped'] == 'unroutable' and not place_qor['route']['complete'], place_qor['route']
 assert 'legroute gate: global route FAILED' in (log + ''.join(p.read_text(errors='replace') for p in (root / 'stopped/logs').glob('*place*'))), 'the one log line'
 
+retried, _ = run('stopped', ['--set', 'synth.place.legroute.real_share=0.8'])
+assert 'pass.route' in retried['recipe']
+assert not (work / 'route/unroutable.json').exists()
+
 # Debugging: the same placement routed anyway; the report is still written.
 anyway, _ = run('anyway', IMPOSSIBLE + ['--set', 'synth.place.legroute.continue_on_failure=true'])
 route = anyway['qor']['place']['route']

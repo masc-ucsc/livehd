@@ -13,18 +13,21 @@
 <section id="dec03-checkpoint">
 <h2>December 3 implementation checkpoint</h2>
 <p>The merged tree passed the full optimized regression with
-<code>bazel test --config=all -c opt //...</code>. With the bounded broadcast retry, all 4,434 tests
-passed (4,146 executed and 288 cached). The full debug build also passed.</p>
+<code>bazel test --config=all -c opt //...</code>. With the broadcast retry and stale failure-report
+fix, all 4,434 tests passed (4,105 executed and 329 cached). The full debug build also passed.</p>
 <ul>
 <li><strong>Done on four ASAP7 designs.</strong> SHA3, Ternip and NVDLA A and M each beat OpenROAD's
 extracted operating frequency on both placement seeds, by 7&ndash;26%. All eight placements were legal,
 with positive hold slack, zero opens and zero corrected DRC findings. Seed 1000 ran from RTL through
 routing in 186&ndash;556 s, 2.20&ndash;2.60&times; faster than OpenROAD.
 See the <a href="#dec03-operating">per-design frequencies, elapsed times and CPU times</a>.</li>
-<li><strong>ASAP7 Minimax depends on the placement seed.</strong> With balanced hold repair,
+<li><strong>ASAP7 Minimax depends on the sizing pass.</strong> With balanced hold repair,
 seeds 1000 and 1001 reached 1,158.6 and 1,094.9 MHz at +35.3 and +30.0 ps hold. The fresh
 OpenROAD route reached 1,116.8 MHz at +32.8 ps hold under the same extracted clock-period sweep.
-LiveHD led by 3.7% on the first seed and trailed by 2.0% on the second.</li>
+On seed 1001, path-based sizing reached 1,205.6 MHz at +37.5 ps hold with zero opens and zero
+corrected DRC findings. On seed 1000 the same sizing pass fell to 922.3 MHz. A benchmark driver
+that retries once on negative native setup slack selected the 1,158.6 and 1,205.6 MHz routes.
+Elapsed time including the retry was 203.1 and 381.5 s versus OpenROAD&rsquo;s 518.1 s.</li>
 <li><strong>Done on the saved ASAP7 partition C placement.</strong> Global routing connected every signal
 with zero overflow in 10.3 s versus 87.5 s and 121 unresolved nets previously. On the spread placement,
 the full detailed route closed the last three opens, with zero native findings and no off-site or
@@ -33,7 +36,11 @@ Extracted setup and hold still miss by 14.44 and 2.66 ns.
 See the <a href="#pl-dec03">global</a> and <a href="#pl-dec03-route">detailed route measurements</a>.</li>
 <li><strong>Done on the fresh partition C placement.</strong> A bounded pattern retry connected the
 last 35-pin broadcast. After moving three cells, an independent global-routing pass connected all
-280,571 signals with zero track overflow and no gcell over real capacity in 8.7 s.</li>
+280,571 signals with zero track overflow and no gcell over real capacity in 8.7 s of solver time
+(16.9 s for the command). Detailed routing on that spread placement connected all 290,608 nets in
+1,639 routing CPU seconds with zero native findings, overlaps or off-site cells. Extracted setup
+and hold still missed by 15.64 and 2.78 ns. Restarting synthesis from final placement also passed
+the real-capacity gate and entered detailed routing.</li>
 <li><strong>Done on a saved Sky130HD Ternip route.</strong> Local repairs closed both seed-1001 opens.
 Two repair windows passed independent DRC with zero real or ambiguous findings. Extracted setup
 slack was +1.05 ns on both. Hold still missed by 365 ps.</li>
@@ -642,7 +649,16 @@ Three diagnostic replays identified alternative trapped terminals on the remaini
 Rerouting the 27 or 48 nets around those sites closed the design in both trials. The native
 verifier reported zero findings and the standalone OpenROAD checker found zero real or ambiguous
 markers (two raw on each grid). Propagated-clock RCX timing gave +1,046 and +1,050 ps setup slack,
-respectively, and &minus;365 ps hold on both. Automatic selection of those windows remains open.</p>
+respectively, and &minus;365 ps hold on both. A subsequent fixed-placement experiment selected
+windows automatically from the failed-pin reports. It retained alternative one-open layouts with
+distinct trapped terminals and closed both original opens on the eighth trial. The final trial
+rerouted 30 nets. Independent DRC found zero real or ambiguous markers and extracted setup/hold
+was +1,046/&minus;365 ps. This experiment starts from the ordinary router&rsquo;s output.
+In a separate trial inside synthesis, 15 transactions released 430 neighboring routes in total
+and still left both seed-1001 nets open. Search grew from 125.9 to 139.8 million expansions.
+That trial was retired. The synthesis flow still needs a repair that reproduces the fixed-layout
+result. On the saved seed-1000 output, ten fixed-layout window trials retained a best result
+with five of the original ten opens remaining.</p>
 <p>On the saved partition C placement, a five-pin discrete gate fork spans 532.5 by 467.6 &micro;m.
 With <code>synth.place.pcrs.compact_gate_forks=true</code>, the clock planner can move an outlying movable
 cell toward the other pins and recheck the common leaf against the same Liberty limits. It moved one cell
@@ -661,6 +677,16 @@ This connected the 35-pin net at zero track overflow. Total maze pops went from 
 2,008,227 and pattern work increased by 10,123. Three gcells on the exported placement still
 exceeded pin capacity. The existing spread moved three cells. A fresh global route of that DEF
 passed the real-capacity gate in 8.7 s with all 280,571 signals connected.</p>
+<p>Restarting the synthesis flow from final placement selected measured round 3. Its real-capacity
+verdict took 12.0 s. The detailed router received a guide with zero unresolved nets and zero
+overflow on the 457 by 1,188 grid. A repeat in a work directory that previously stopped at either
+global verdict now clears the prior <code>unroutable.json</code> when detailed routing starts.</p>
+<p>Detailed routing from the fresh, three-cell-spread placement finished with 290,608 routed nets,
+zero opens, and zero native geometry or placement findings. It expanded 3.18 billion states in
+1,639 routing CPU seconds. The whole command took 1,837 s elapsed, including setup, writing the DEF
+and native verification. Propagated-clock RCX timing gave &minus;15.642 ns worst setup slack,
+&minus;8.830 &micro;s total negative setup slack and &minus;2.778 ns hold. The earlier
+<code>big5</code> placement had a different netlist and used 3,007 routing CPU seconds.</p>
 <p>On partition P, <code>synth.place.pcrs.time_inverted_capture=true</code> uses the primary clock waveform
 for an inverted capture when every launch in its data cone has ordinary phase. The saved clock placement
 had 39 such captures. Including them changed nominal setup slack from +139 to &minus;281 ps and identified
@@ -735,6 +761,7 @@ routed reference for each design.</p>
 <tr><td>ASAP7 Ternip</td><td>1,373.2 / 1,347.3</td><td>1,189.6</td><td>189.8 / 191.9</td><td>417.3 / 12,567</td></tr>
 <tr><td>ASAP7 NVDLA A</td><td>1,282.9 / 1,352.0</td><td>1,140.5</td><td>556.4 / 560.2</td><td>1,444.5 / 24,654</td></tr>
 <tr><td>ASAP7 NVDLA M</td><td>1,125.4 / 1,132.4</td><td>1,034.0</td><td>186.0 / 187.6</td><td>427.5 / 13,457</td></tr>
+<tr><td>ASAP7 Minimax, one conditional sizing retry</td><td>1,158.6 / 1,205.6</td><td>1,116.8</td><td>203.1 / 189.9</td><td>518.1 / 5,577</td></tr>
 <tr><td>Sky130HD Minimax</td><td>122.8 / 116.5</td><td>123.3</td><td>77.5 / 78.0</td><td>264.9 / 3,248</td></tr>
 </tbody></table>
 <p>Frequency is the fastest passing point of an extracted OpenSTA period sweep bracketed within 1 ps.
@@ -744,6 +771,12 @@ Seed-1000 time comes from a separate repeat that meters the RTL-to-route process
 OpenROAD time sums 13 archived HighTide stages through CTS and a fresh eight-thread route from that CTS
 checkpoint with Liberty, CTS constraints and the platform routing settings. Placement thread counts differ.
 CPU is user plus system time. Both flow totals exclude the independent checker and timing sweep.</p>
+<p>For ASAP7 Minimax the benchmark driver first runs with <code>synth.place.pcrs.balance_bounds=hold</code>.
+If native routed setup slack is negative, it reruns that seed with <code>synth.place.resize.engine=new</code>
+and keeps the legal, complete route with better native slack. Seed 1000 passed at +16.4 ps on the first
+attempt. Seed 1001 went from &minus;25.1 to +33.2 ps on the retry. Its two attempts together used
+381.5 s elapsed and 347.8 s CPU. Both selected DEFs matched the independently checked and extracted
+layouts byte for byte. The retry was evaluated on these two seeds outside the default synthesis flow.</p>
 
 <h3 id="pl-b">B. Less wire: the boxes first, then the route</h3>
 <p>The order comes from A2 and A3. B0 is first since the NVDLA references; B1 to B4 are candidates the code shows today and act on

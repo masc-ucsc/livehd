@@ -9140,6 +9140,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         }
         if (!legal_stop && route_state.from < 210) {
+          // A prior run in this workdir may have stopped at either global routing verdict.
+          fs::remove(route_dir / "unroutable.json");
           try {
             result = livehd::routing::route_frame(request, livehd::routing::parse_settings(args));
           } catch (const std::invalid_argument& e) {
