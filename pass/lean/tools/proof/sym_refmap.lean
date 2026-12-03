@@ -3,8 +3,10 @@
 stuttering, and the spec's own facts.
 
   sym_refmap refmap <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [sim|simS|simI:fp|ir|vc (default vc)] [emit:[f1:|f2:]<file>]
+                    [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]
                     [cache] [solver:<cadical>] [work:<dir>]
   sym_refmap specfacts <file.refmap> [jobs:<n>] [sf:<n>] [wf:<n>] [sim:fp|ir|vc (default vc)] [emit:[f1:|f2:]<file>]
+                    [lit] [litS:<module>=<constant>]
                     [cache] [solver:<cadical>] [work:<dir>]
   sym_refmap judge <file.refmap> trace:<file.tsv> | random:<steps>,<runs>[,<seed>]
                     [sim:fp|ir|vc] [check:<steps>] [classify:<K>] [horizon:<H>] [tries:<n>]
@@ -113,6 +115,24 @@ proofs too large to embed). Every form gives the route-free `Check.RefMapPasses`
 `Check.refmap_compose_ref`, `Check.start_ref` and `Check.refmap_progress_ref` take the fp forms
 directly. `emit:` with no `sim:` runs on fp.
 
+`lit` (with `emit:f1:` only; opt-in, the default is unchanged): the F1 file does not decode the
+certificates' text. It imports each certificate's Lean literal and defines `DI`/`DS` as that
+constant: by default the module lhd writes beside `<dir>/<name>.dcert`, `<name>_Lgraph.lean`
+(module `<name>_Lgraph`, constant `<name>_designCert`), which must be there before the run starts;
+`litI:<module>=<constant>` / `litS:<module>=<constant>` name another module and constant (a copy
+of the literal under another name, so that two designs with the same top name can be imported
+together). The certificate file is still included as text (`certI`/`certS`), and two `#guard`s tie
+the literal to it when the file is built: `CertIO.renderCert` of the literal is the file's bytes
+(by `CertIO.renderCert_injective`, the same certificate), and the literal's `Ckpt.designHash`
+(fnv1a64 of that rendering) is the one of the certificate this run checked, which the docstring
+also records. A `#guard` adds no declaration, so no theorem depends on it (no `native_decide`, no
+axiom besides `checked`); a literal of another design fails the build. Its use: a theorem about the
+literal, which is the constant a kernel proof can unfold, since decoding a real certificate's text
+in the kernel is out of reach. The run refuses (exit 2) a missing literal module and a certificate
+file that is not the DCERT4 rendering of what it describes (a guard could never pass). The module
+must be on the build's search path: lhd's file imports `Compiler.CompileDesign` (Mathlib, `lake`);
+its certificate half (`pass/lean/Exporter/DesignCert/scripts/cert_cut.py`) builds without it.
+
 `cache` reuses an LRAT proof already in `work/` when the obligation's CNF there is
 byte-identical, without running the solver. The verified check re-checks every proof
 either way, so the cache saves solver time only; a wrong or stale proof is rejected.
@@ -138,6 +158,8 @@ import LeanSemanticPrimitives.Compiler.DirectSemantics
 import LeanSemanticPrimitives.Compiler.CompileDesignDefs
 -- the vc judge runs `denoteResidual`'s fast spelling (`@[csimp]`, equal by proof)
 import LeanSemanticPrimitives.Compiler.ResidualFast
+-- `lit`: the design hash of a checked certificate (`Ckpt.designHash`), which an F1 file's guard compares
+import LeanSemanticPrimitives.Compiler.Ckpt
 
 open Compiler Projection HDLProof HDLProof.Sym HDLProof.Kit HDLProof.Check HDLProof.Driver
 open Projection.MemProjection Projection.HwMem Std.Tactic.BVDecide
@@ -364,19 +386,78 @@ def D{tag} : DesignCert := CertIO.certOf cert{tag}
 theorem cert{tag}_reads : CertIO.certReads cert{tag} = true := by native_decide
 "
 
+/-- A certificate's Lean literal, for an `emit:f1:` file with `lit` (`litI:`, `litS:`): the file
+imports `module` and defines the design as the constant `const`. `hash` is the design hash
+(`Ckpt.designHash`, fnv1a64 of the DCERT4 rendering) of the certificate this run checked. -/
+structure Lit where
+  tag    : String
+  module : String
+  const  : String
+  hash   : Nat
+
+/-- A Lean name as the literal options take it: dot-separated parts of letters, digits, `_` and
+`'`, none empty, none starting with a digit. -/
+def isLeanName (s : String) : Bool :=
+  let ps := s.splitOn "."
+  ps.all fun p => !p.isEmpty && !(p.front.isDigit) && p.all fun c => c.isAlphanum || c == '_' || c == '\''
+
+/-- The literal names of certificate `path`: `<module>=<constant>` when given (`litI:`/`litS:`),
+otherwise lhd's beside the file, `<name>_Lgraph.lean` (module `<name>_Lgraph`) defining
+`<name>_designCert`, which must be there. -/
+def litNames (path : String) (named : Option String) : IO (Except String (String × String)) := do
+  match named with
+  | some g => match g.splitOn "=" with
+    | [m, c] =>
+      if isLeanName m && isLeanName c then return .ok (m, c)
+      else return .error s!"lit: `{g}` is not <module>=<constant> with Lean names"
+    | _ => return .error s!"lit: `{g}` is not <module>=<constant>"
+  | none =>
+    let fp := System.FilePath.mk path
+    let name := fp.fileStem.getD ""
+    let file := (fp.parent.getD ".") / s!"{name}_Lgraph.lean"
+    let c := s!"{name}_designCert"
+    unless isLeanName name do return .error s!"lit: {path}: `{name}` is not a Lean name; give litI:/litS:<module>=<constant>"
+    unless ← file.pathExists do return .error s!"lit: no literal module {file} beside {path}"
+    unless ((← IO.FS.readFile file).splitOn "\n").contains s!"def {c} : DesignCert :=" do
+      return .error s!"lit: {file} does not define `{c} : DesignCert`"
+    return .ok (s!"{name}_Lgraph", c)
+
+/-- The certificate `D{tag}` as the Lean literal `L.const`, tied to the certificate file `path` by
+two build-time guards: the literal's DCERT4 rendering is the file, byte for byte, and its design
+hash is the one of the certificate sym_refmap checked. A `#guard` is evaluated when the file is
+compiled and adds no declaration, so no theorem depends on it; a guard that fails fails the build. -/
+def litDef (tag path : String) (dir : System.FilePath) (L : Lit) : IO String := do
+  return s!"/-- The certificate file the verdict was checked on, as text (its SHA-256 is in `checked`'s docstring). -/
+def cert{tag} : String := include_str {leanStr (← relPath dir path)}
+
+/-- The certificate: the Lean literal `{L.const}` (module `{L.module}`). -/
+def D{tag} : DesignCert := {L.const}
+
+-- the tie, checked when this file is built: `D{tag}`'s DCERT4 rendering is the file, byte for byte
+-- (so it is the certificate the file describes: `CertIO.renderCert_injective`), and it has the
+-- design hash of the certificate sym_refmap checked
+#guard Compiler.CertIO.renderCert D{tag} == cert{tag}.toUTF8
+#guard Compiler.Ckpt.designHash D{tag} == {L.hash}
+"
+
 /-- A theorem file for a verdict. `f2`: the proofs are in the file and `verdict` is their
 check, by `native_decide` (trusted native: one `_native` axiom). `f1`: the verdict is a named
-axiom; its docstring records the certificates' and the proofs' hashes. -/
+axiom; its docstring records the certificates' and the proofs' hashes. With `lits` (`f1` only),
+the certificates are the Lean literals they name (`litDef`) instead of `certOf` of their text. -/
 def emitFile (out : System.FilePath) (kind : String) (facts : Bool) (implCert specCert : String)
     (sf wf : Nat) (simI simS : String) (sp : RefMapSpec) (pfs : List ByteArray) (pfDefs : Unit → String)
-    (pfArgs : String) (work : System.FilePath) : IO Unit := do
+    (pfArgs : String) (work : System.FilePath) (lits : List Lit := []) : IO Unit := do
   let dir := out.parent.getD "."
   IO.FS.createDirAll dir
   let name := safeName (out.fileStem.getD "verdict")
   let ns := s!"RefMap{kind.toUpper}.{name}"
   let certs := if facts then [("S", specCert)] else [("I", implCert), ("S", specCert)]
   let mut defs := ""
-  for (t, c) in certs do defs := defs ++ (← certDef t c dir) ++ "\n"
+  for (t, c) in certs do
+    let d ← match lits.find? (·.tag == t) with
+      | some L => litDef t c dir L
+      | none => certDef t c dir
+    defs := defs ++ d ++ "\n"
   let what := if facts then s!"the spec `{specCert.splitOn "/" |>.getLast!}` has its Moore and confluence facts"
     else s!"`{implCert.splitOn "/" |>.getLast!}` refines `{specCert.splitOn "/" |>.getLast!}`"
   -- fp on every design: the fused-route form; otherwise the form that names each route
@@ -406,6 +487,7 @@ theorem checked : {stmt} := ⟨{pfArgs.replace " " ", "}, verdict⟩
     else do
       let mut prov := s!"\n  routes: {routes}"
       for (t, c) in certs do prov := prov ++ s!"\n  certificate {t}: sha256 {← sha256 c}"
+      for L in lits do prov := prov ++ s!"\n  literal {L.tag}: {L.const} (module {L.module}), design hash {L.hash}"
       prov := prov ++ s!"\n  proofs: {pfs.length} LRAT proofs, {pfs.foldl (· + ·.size) 0} bytes, sha256 {← proofsHash work pfs}"
       pure s!"/-- {what}: the proofs passed the check, natively evaluated by sym_refmap.{prov} -/
 axiom checked : {stmt}
@@ -414,10 +496,16 @@ axiom checked : {stmt}
 verified checker, which `native_decide` evaluates (trusted native: one `_native` axiom)."
     else "The verdict is a named axiom: sym_refmap evaluated the verified checker on the
 proofs natively (trust F1); the docstring records what it checked."
+  let certsAre := if lits.isEmpty then "The certificates are included as text."
+    else "The certificates are Lean literals (imported); build-time guards tie each to its
+certificate file, included as text, and to the certificate sym_refmap checked."
+  let litImports := if lits.isEmpty then "" else
+    "import LeanSemanticPrimitives.Compiler.Ckpt\n" ++
+      String.join ((lits.map (·.module)).eraseDups.map (s!"import {·}\n"))
   let src := s!"/- Generated by sym_refmap: {what} ({routes}).
-The certificates are included as text. {trust} -/
+{certsAre} {trust} -/
 import HDLProof.Check.RefMapRef
-open Compiler Projection HDLProof HDLProof.Sym HDLProof.Check
+{litImports}open Compiler Projection HDLProof HDLProof.Sym HDLProof.Check
 
 namespace {ns}
 
@@ -458,6 +546,19 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
   let some specCert := pathOf "spec" | IO.eprintln "no spec <certificate>"; return 2
   let implCert := (pathOf "impl").getD ""
   if !facts && implCert.isEmpty then IO.eprintln "no impl <certificate>"; return 2
+  -- `lit`, `litI:`, `litS:` (emit:f1: only): the theorem file names the certificates' Lean
+  -- literals; their names are checked here, before the run
+  let litOn := rest.contains "lit" || (opt "litI").isSome || (opt "litS").isSome
+  let mut litN : List (String × String × String × String) := []   -- tag, certificate, module, constant
+  if litOn then
+    unless (emitOpt rest).map (·.1) == some "f1" do
+      IO.eprintln "lit, litI:, litS: name the certificates' Lean literals in an F1 file: give emit:f1:<file>"; return 2
+    if facts && (opt "litI").isSome then IO.eprintln "litI: specfacts has no implementation certificate"; return 2
+    let certs := if facts then [("S", specCert, opt "litS")] else [("I", implCert, opt "litI"), ("S", specCert, opt "litS")]
+    for (t, c, g) in certs do
+      match ← litNames c g with
+      | .ok (m, k) => litN := litN ++ [(t, c, m, k)]
+      | .error e => IO.eprintln e; return 2
   let DS ← Projection.CertLoadAny.admitFile specCert
   -- a theorem file embeds each certificate and decodes it with `CertIO.certOf`, the admission
   -- `admitFile` just passed (`readCertChecked`), so its `certReads` theorem holds
@@ -483,6 +584,17 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
       | .error e => do say s!"  RESULT: REFUSED (implementation: {e})"; return 4
     say s!"  impl route sim:{simI}{simWhy gI fpOnly}: {nameI}"
     pure (DI, RI, fuelI)
+  -- each literal's guard compares the certificate file with the literal's DCERT4 rendering, so
+  -- the file must be the rendering of the certificate it describes; the guard's design hash is
+  -- the one of the certificate checked here
+  let mut lits : List Lit := []
+  for (t, c, m, k) in litN do
+    let D := if t == "I" then DI else DS
+    unless Compiler.CertIO.renderCert D == (← IO.FS.readBinFile c) do
+      IO.eprintln s!"lit: {c} is not the DCERT4 rendering (renderCert) of the certificate it describes"; return 2
+    let h := Compiler.Ckpt.designHash D
+    lits := lits ++ [{ tag := t, module := m, const := k, hash := h }]
+    say s!"  literal {t}: {k} (module {m}), design hash {h}"
   let t1 ← IO.monoMsNow
   say s!"  specialized and checked in {t1 - t0} ms"
   say s!"  [time] setup {t1 - t0}"
@@ -530,7 +642,7 @@ def refmapMain (path : String) (rest : List String) (facts : Bool) : IO UInt32 :
     if ok then
       if let some (kind, out) := emitOpt rest then
         emitFile out kind true "" specCert sf wf simI simS sp pfs.toList
-          (fun _ => s!"def pfF : List ByteArray := {leanBytesL pfs.toList}\n") "pfF" work
+          (fun _ => s!"def pfF : List ByteArray := {leanBytesL pfs.toList}\n") "pfF" work lits
         say s!"  {kind.toUpper} theorem file: {out}"
       say "  RESULT: SPEC FACTS PROVED -- runSpecFactsOf_sound: Moore, and the channel spec is confluent"
       return 0
@@ -673,7 +785,7 @@ implementation state at cycle n:\n{"\n".intercalate ((groupedState flopNames st0
       emitFile out kind false implCert specCert sf wf simI simS sp ([pfIB] ++ pfIS.flatten ++ [pfB] ++ pfL.flatten)
         (fun _ => s!"def pfIB : ByteArray := {leanBytes pfIB}\ndef pfIS : List (List ByteArray) := {leanBytesLL pfIS}\n\
 def pfB : ByteArray := {leanBytes pfB}\ndef pfS : List (List ByteArray) := {leanBytesLL pfL}\n")
-        "pfIB pfIS pfB pfS" work
+        "pfIB pfIS pfB pfS" work lits
       say s!"  {kind.toUpper} theorem file: {out}"
     say "  RESULT: REFINEMENT PROVED (refinement map) -- runRefMapOf_sound: on every run from the all-zero state, \
 the map refines the spec with stuttering from the first refined cycle on"
@@ -1588,5 +1700,5 @@ def main (args : List String) : IO UInt32 := do
   | "specfacts" :: path :: rest => refmapMain path rest true
   | "judge" :: path :: rest => judgeMain path rest
   | _ =>
-    IO.eprintln "usage: sym_refmap refmap|specfacts <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]\n       sym_refmap judge <file.refmap> trace:<file.tsv> | random:<steps>,<runs>[,<seed>] [sim:fp|ir|vc] [check:<n>] [classify:<K>] [horizon:<H>] [tries:<n>] [control:pos|neg [delay:<out>=<k>,...] [flip:<out>@<valid>,...]] [sf:<n>] [wf:<n>] [work:<dir>] [label:<name>]"
+    IO.eprintln "usage: sym_refmap refmap|specfacts <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file> [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]] [cache] [solver:<cadical>] [work:<dir>]\n       sym_refmap judge <file.refmap> trace:<file.tsv> | random:<steps>,<runs>[,<seed>] [sim:fp|ir|vc] [check:<n>] [classify:<K>] [horizon:<H>] [tries:<n>] [control:pos|neg [delay:<out>=<k>,...] [flip:<out>@<valid>,...]] [sf:<n>] [wf:<n>] [work:<dir>] [label:<name>]"
     return 2

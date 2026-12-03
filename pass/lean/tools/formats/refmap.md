@@ -5,7 +5,9 @@ stuttering. `proof/sym_refmap.lean` reads it in two modes:
 
 ```bash
 sym_refmap refmap    <file.refmap> [jobs:<n>] [runs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
+                     [lit] [litI:<module>=<constant>] [litS:<module>=<constant>]       (with emit:f1: only)
 sym_refmap specfacts <file.refmap> [jobs:<n>] [sf:<n>] [wf:<n>] [emit:[f1:|f2:]<file>] [cache] [solver:<cadical>] [work:<dir>]
+                     [lit] [litS:<module>=<constant>]                                  (with emit:f1: only)
 ```
 
 ## The model
@@ -208,6 +210,53 @@ text name the same spec certificate.
 - `emit:f1:<file>` states it as one named axiom `checked`. The axiom's docstring records the
   routes and the SHA-256 of the certificates and of the proofs. Use this for proofs too large
   to embed.
+
+### F1 files on Lean literals (`lit`)
+
+By default a theorem file defines each design as `CertIO.certOf` of the certificate's text, and
+proves `CertIO.certReads` of the text by `native_decide` (`cert<I|S>_reads`): `certOf` gives the
+empty design for a text it refuses, and the guard rules that out. Decoding a real certificate's
+text in the kernel is out of reach (the kernel runs out of memory on the codec), so a kernel-only
+proof cannot use that guard, and a theorem about the design has to name the Lean literal that lhd
+writes beside each certificate (`<name>_Lgraph.lean`, `def <name>_designCert : DesignCert`).
+
+`emit:f1:<file> lit` (opt-in; without it the file is as above) writes the F1 file on the
+literals:
+- it imports each certificate's literal module and defines `DI`/`DS` as its constant: by default
+  module `<name>_Lgraph` and constant `<name>_designCert` for the certificate `<dir>/<name>.dcert`,
+  whose `<dir>/<name>_Lgraph.lean` must define it; `litI:<module>=<constant>` and
+  `litS:<module>=<constant>` name others (a copy of the literal under another name, for two
+  designs with the same top name in one build);
+- the certificate file is still included as text (`certI`, `certS`), and two `#guard`s tie the
+  literal to it when the file is compiled:
+  `#guard Compiler.CertIO.renderCert DI == certI.toUTF8` (the literal renders to the file, byte for
+  byte; by `CertIO.renderCert_injective`, equal renderings are the same certificate), and
+  `#guard Compiler.Ckpt.designHash DI == <n>`, the design hash (fnv1a64 of the DCERT4 rendering)
+  of the certificate the run checked, also in the docstring (`literal I: ...`). The second catches
+  a certificate file and literal replaced together after the check;
+- a `#guard` adds no declaration: `checked` depends on the standard axioms and itself only (no
+  `native_decide` anywhere in the file), and a literal of another design fails the build
+  (`did not evaluate to true`).
+
+The run checks before it starts that every literal module named by default exists and defines
+its constant, and after admitting each certificate that the file is the DCERT4 rendering of what
+it describes (`renderCert`); either failure exits 2. `lit` with `emit:f2:` or without `emit:`, and
+`litI:` with `specfacts`, exit 2.
+
+The literal module must be on the build's search path under the module name, and compiled (a
+`#guard` evaluates the constant). lhd's file is such a module, but it imports
+`Compiler.CompileDesign` (Mathlib, `lake env`) and holds the compiler's theorems, whose
+`native_decide` runs the verified compiler on the design while the file builds: a 1,397-node
+spec's file builds in 34 s (most of it the Mathlib import); a 54k-node core's was still building
+after 71 min.
+`pass/lean/Exporter/DesignCert/scripts/cert_module.py <Top>_Lgraph.lean <out.lean>` writes its
+certificate half: lhd's definition byte for byte (cut where `cert_cut.py` cuts), the import
+redirected to `Compiler.CertIOCodec` (it builds against `formal/lean/.olean-dev`), and
+`set_option compiler.extract_closed false` before it, since the code generator's closed-term
+extraction is quadratic on a large array literal. That core's half builds in about 4 min and
+6.3 GB. `--rename <constant>=<new>` and `--namespace <ns>` give the copy another name (for
+`litI:`/`litS:`). The guards check the result, whatever writes it. The self-test builds its
+fixtures this way (`tests/refmap_selftest.sh`, `thm/L1*.lean`, with two negative controls).
 
 `Check.RefMapRef` turns such statements into theorems over `interpretDesign`'s outputs
 (`refOut`). Every statement gives the route-free `Check.RefMapPasses` /

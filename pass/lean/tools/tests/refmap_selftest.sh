@@ -37,6 +37,13 @@ set -euo pipefail
 #     implementation on vc and the spec on fp, two's spec facts on ir (F2), acc2 on vc (F1); and
 #     ComposeAny.lean, which composes verdicts of different routes and statement forms
 #     (Check.start_any, Check.refmap_compose_any, `.passes`)
+#   F1 files on Lean literals (`lit`, `litS:`): acc2, accS (also under another module and
+#     constant), par, alt and two; each imports the certificates' literal modules (their
+#     certificate half, built against .olean-dev) and compiles with its #guards passing, axioms
+#     standard + `checked`; ComposeLit.lean composes par/alt/two in that form; negative controls: a
+#     wrong literal fails the rendering guard, a certificate file and literal swapped together the
+#     design-hash guard; lit without emit:f1:, litI: on specfacts, a missing literal module and a
+#     malformed litS: exit 2 before the run
 #   sqS             spec: acc += x*x (a multiplier with two symbolic operands: fp's mulI)
 #     spec facts                        SPEC FACTS PROVED
 #   sqm refines sqS                     the square by shift-and-add: REFINEMENT PROVED
@@ -621,4 +628,111 @@ ax_of() { tr '\n' ' ' < "$1" | grep -o "'$2' depends on axioms: \[[^]]*\]" | tr 
 [[ "$(ax_of "$T/ComposeAny.out" RefMapDemoAny.same_streams_mixed)" == "'RefMapDemoAny.same_streams_mixed' depends on axioms: [propext, Classical.choice, Quot.sound, RefMapF2.F2par.verdict._native.native_decide.ax_1_1, RefMapF2.F2two.verdict._native.native_decide.ax_1_1, RefMapF2.M2alt.verdict._native.native_decide.ax_1_1]" ]] \
   || { cat "$T/ComposeAny.out"; echo "FAIL: same_streams_mixed axioms"; exit 1; }
 echo "ok: composition across routes (vc, vc+fp, ir) and statement forms kernel-checked; axioms: standard + the verdicts' native_decide"
+# F1 files on Lean literals (`lit`, formats/refmap.md): the file imports the literal module lhd
+# wrote beside each certificate and defines DI/DS as its constant; two #guards tie the literal to
+# the certificate file and to the certificate the run checked. lhd's module imports
+# Compiler.CompileDesign (Mathlib) and the compiler's theorems: the test builds its certificate
+# half (cert_module.py: lhd's definition, its import redirected to CertIOCodec) against
+# .olean-dev, under the module's name.
+LT="$OUT/lit"
+mkdir -p "$LT/src" "$LT/ok" "$LT/bad/src" "$LT/swap/thm" "$LT/swap/acc2_lean" "$LT/swap/accS_lean"
+# <literal module> <out> [cert_module.py options]: its certificate half
+cut_lit() { python3 "$ROOT/pass/lean/Exporter/DesignCert/scripts/cert_module.py" "$@"; }
+lean_lit() { # <olean dirs, colon-separated> <lean args...>
+  local p=$1; shift
+  (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev${p:+:$p}" lean "$@")
+}
+for d in acc2 accS par alt two; do
+  cut_lit "$OUT/${d}_lean/${d}_Lgraph.lean" "$LT/src/${d}_Lgraph.lean" || { echo "FAIL: cut $d"; exit 1; }
+done
+cut_lit "$OUT/accS_lean/accS_Lgraph.lean" "$LT/src/LitAccS.lean" --namespace LitS \
+  || { echo "FAIL: cut LitAccS"; exit 1; }
+# a file with no residual boundary or no literal is refused, never cut by a guess
+! cut_lit "$OUT/accS.sv" "$LT/none.lean" 2> "$LT/none.err" && [[ ! -e "$LT/none.lean" ]] \
+  || { echo "FAIL: cert_module.py cut a file that holds no literal"; exit 1; }
+# the wrong literal: acc1's certificate under acc2's module and constant name
+cut_lit "$OUT/acc1_lean/acc1_Lgraph.lean" "$LT/bad/src/acc2_Lgraph.lean" --rename acc1_designCert=acc2_designCert \
+  || { echo "FAIL: cut the wrong literal"; exit 1; }
+for m in acc2_Lgraph accS_Lgraph par_Lgraph alt_Lgraph two_Lgraph LitAccS; do
+  lean_lit "" -R "$LT/src" -o "$LT/ok/$m.olean" "$LT/src/$m.lean" > "$LT/$m.out" 2>&1 \
+    || { tail -5 "$LT/$m.out"; echo "FAIL: literal module $m"; exit 1; }
+done
+lean_lit "" -R "$LT/bad/src" -o "$LT/bad/acc2_Lgraph.olean" "$LT/bad/src/acc2_Lgraph.lean" > "$LT/bad.out" 2>&1 \
+  || { tail -5 "$LT/bad.out"; echo "FAIL: the wrong literal module"; exit 1; }
+# the options are checked before the run: lit needs emit:f1:, litI: an implementation, and a
+# literal module named by default must exist
+lit_usage() { # <message ERE> <mode> <refmap> args...: exit 2 with the message
+  local msg=$1 mode=$2 rm=$3; shift 3
+  local log="$OUT/run_$(( ++N )).log" rc
+  if [[ -n "$SYM_NAT" ]]; then
+    "$SYM_NAT/sym_refmap" "$mode" "$OUT/$rm.refmap" "$@" "work:$OUT/work_$N" > "$log" 2>&1 && rc=0 || rc=$?
+  else
+    (cd "$ROOT/formal/lean" && LEAN_PATH="$PWD/.olean-dev" lean --run "$ROOT/pass/lean/tools/proof/sym_refmap.lean" \
+      "$mode" "$OUT/$rm.refmap" "$@" "work:$OUT/work_$N") > "$log" 2>&1 && rc=0 || rc=$?
+  fi
+  [[ "$rc" == 2 ]] && grep -qE -- "$msg" "$log" && ! grep -q 'RESULT:' "$log" \
+    || { tail -4 "$log"; echo "FAIL: $mode $rm $* -- expected exit 2 /$msg/ before the run, got exit $rc"; exit 1; }
+  echo "ok: $mode $rm $* -> exit 2 (${msg})"
+}
+mkdir -p "$OUT/nolit_lean"; cp "$OUT/accS_lean/accS.dcert" "$OUT/accS_lean/accS_io.json" "$OUT/nolit_lean/"
+sed 's#^spec accS_lean/#spec nolit_lean/#' "$OUT/accS.refmap" > "$OUT/accS_nolit.refmap"
+lit_usage 'give emit:f1:<file>' refmap acc2 "emit:f2:$T/L2acc2.lean" lit
+lit_usage 'give emit:f1:<file>' refmap acc2 lit
+lit_usage 'litI: specfacts has no implementation' specfacts accS "emit:f1:$T/L1x.lean" "litI:A=B"
+lit_usage 'lit: no literal module .*nolit_lean/accS_Lgraph.lean' specfacts accS_nolit "emit:f1:$T/L1x.lean" lit
+lit_usage 'is not <module>=<constant>' specfacts accS "emit:f1:$T/L1x.lean" "litS:A"
+[[ ! -e "$T/L1x.lean" && ! -e "$T/L2acc2.lean" ]] || { echo "FAIL: a refused lit run wrote a theorem file"; exit 1; }
+run1 refmap    "REFINEMENT PROVED" acc2 "emit:f1:$T/L1acc2.lean" lit
+has_last '^  literal I: acc2_designCert \(module acc2_Lgraph\), design hash [0-9]+$'
+has_last '^  literal S: accS_designCert \(module accS_Lgraph\), design hash [0-9]+$'
+run1 specfacts "SPEC FACTS PROVED" accS "emit:f1:$T/L1accS.lean" lit
+run1 specfacts "SPEC FACTS PROVED" accS "emit:f1:$T/L1accSn.lean" "litS:LitAccS=LitS.accS_designCert"
+run1 refmap    "REFINEMENT PROVED" par  "emit:f1:$T/L1par.lean" lit
+run1 refmap    "REFINEMENT PROVED" alt  "emit:f1:$T/L1alt.lean" lit
+run1 specfacts "SPEC FACTS PROVED" two  "emit:f1:$T/L1two.lean" lit
+f="$T/L1acc2.lean"
+for pat in '^import acc2_Lgraph$' '^import accS_Lgraph$' '^import LeanSemanticPrimitives.Compiler.Ckpt$' \
+    '^def DI : DesignCert := acc2_designCert$' '^def DS : DesignCert := accS_designCert$' \
+    '^def certI : String := include_str "../acc2_lean/acc2.dcert"$' \
+    '^#guard Compiler.CertIO.renderCert DI == certI.toUTF8$' '^#guard Compiler.Ckpt.designHash DI == [0-9]+$' \
+    '^#guard Compiler.CertIO.renderCert DS == certS.toUTF8$' '^#guard Compiler.Ckpt.designHash DS == [0-9]+$' \
+    '^  literal I: acc2_designCert \(module acc2_Lgraph\), design hash [0-9]+$' \
+    '^axiom checked : RefMapChecked 20000 200 20000 200 DI DS spec s0$'; do
+  grep -qE -- "$pat" "$f" || { echo "FAIL: L1acc2.lean has no line /$pat/"; exit 1; }
+done
+! grep -qE 'native_decide|certOf|certReads' "$f" || { echo "FAIL: L1acc2.lean decodes text or uses native_decide"; exit 1; }
+grep -q '^def DS : DesignCert := LitS.accS_designCert$' "$T/L1accSn.lean" && grep -q '^import LitAccS$' "$T/L1accSn.lean" \
+  || { echo "FAIL: litS: names"; exit 1; }
+for f in L1acc2 L1accS L1accSn L1par L1alt L1two; do
+  lean_lit "$LT/ok:$T" -R "$T" -o "$T/$f.olean" "$T/$f.lean" > "$T/$f.out" 2>&1 \
+    || { tail -5 "$T/$f.out"; echo "FAIL: theorem file $f (literal form)"; exit 1; }
+  [[ "$(axioms "$T/$f.out")" == "depends on axioms: [propext, Classical.choice, Quot.sound, checked]" ]] \
+    || { cat "$T/$f.out"; echo "FAIL: $f axioms"; exit 1; }
+done
+echo "ok: F1 files on Lean literals compile, their guards pass; axioms: standard + the named verdict"
+# negative controls: a wrong literal (acc1's certificate under acc2's name) fails the build at the
+# rendering guard; a certificate file and literal replaced together (acc1's, consistent with each
+# other) fail it at the design-hash guard
+lean_lit "$LT/bad:$LT/ok:$T" -R "$T" -o "$LT/bad/L1acc2.olean" "$T/L1acc2.lean" > "$LT/bad/L1acc2.out" 2>&1 \
+  && { echo "FAIL: the wrong literal built"; exit 1; }
+# only_guards <log>: every error in it is a guard's
+only_guards() { [[ "$(grep -c 'error:' "$1")" == "$(grep -c 'did not evaluate to `true`' "$1")" ]]; }
+grep -q 'renderCert DI == certI.toUTF8' "$LT/bad/L1acc2.out" && only_guards "$LT/bad/L1acc2.out" \
+  && [[ ! -e "$LT/bad/L1acc2.olean" ]] \
+  || { cat "$LT/bad/L1acc2.out"; echo "FAIL: the wrong literal did not fail at the rendering guard"; exit 1; }
+cp "$T/L1acc2.lean" "$LT/swap/thm/"; cp "$OUT/acc1_lean/acc1.dcert" "$LT/swap/acc2_lean/acc2.dcert"
+cp "$OUT/accS_lean/accS.dcert" "$LT/swap/accS_lean/"
+lean_lit "$LT/bad:$LT/ok:$T" -R "$LT/swap/thm" -o "$LT/swap/L1acc2.olean" "$LT/swap/thm/L1acc2.lean" > "$LT/swap/L1acc2.out" 2>&1 \
+  && { echo "FAIL: a swapped certificate and literal built"; exit 1; }
+grep -q 'designHash DI ==' "$LT/swap/L1acc2.out" && [[ "$(grep -c 'error:' "$LT/swap/L1acc2.out")" == 1 ]] \
+  && only_guards "$LT/swap/L1acc2.out" && [[ ! -e "$LT/swap/L1acc2.olean" ]] \
+  || { cat "$LT/swap/L1acc2.out"; echo "FAIL: the swapped pair did not fail at the design-hash guard alone"; exit 1; }
+echo "ok: negative controls: a wrong literal fails the rendering guard; a swapped file and literal the design-hash guard"
+sed -e 's/import F2par/import L1par/; s/import F2alt/import L1alt/; s/import F2two/import L1two/' \
+    -e 's/RefMapF2\.F2par/RefMapF1.L1par/g; s/RefMapF2\.F2alt/RefMapF1.L1alt/g; s/RefMapF2\.F2two/RefMapF1.L1two/g' \
+    -e 's/namespace RefMapDemo$/namespace RefMapDemoLit/; s/end RefMapDemo$/end RefMapDemoLit/' "$T/Compose.lean" > "$T/ComposeLit.lean"
+lean_lit "$LT/ok:$T" "$T/ComposeLit.lean" > "$T/ComposeLit.out" 2>&1 || { tail -5 "$T/ComposeLit.out"; echo "FAIL: composition (literal form)"; exit 1; }
+[[ "$(axioms "$T/ComposeLit.out")" == "depends on axioms: [propext, Classical.choice, Quot.sound, RefMapF1.L1alt.checked, RefMapF1.L1par.checked, RefMapF1.L1two.checked]" ]] \
+  || { cat "$T/ComposeLit.out"; echo "FAIL: composition (literal form) axioms"; exit 1; }
+echo "ok: composition par/alt on literal F1 files kernel-checked; axioms: standard + the three named verdicts"
 echo "PASS: refmap_selftest (routes: $ROUTES)"
