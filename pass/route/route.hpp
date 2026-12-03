@@ -111,6 +111,7 @@ struct Settings {
   // routed count, checked between rip-up chains, is this many nets below its start (0: never).
   int         recover_expansion_after_retry = 0;
   int         post_atomic_stop              = 0;
+  int         post_atomic_terminals         = 0;  // hand a stalled best pass to pin-window repair if its open terminals fit
   // 3p-pnrflow D2: rounds of one last pass after the verify (needs verify). The nets each geometry finding names are
   // ripped and routed again; a round is kept only when the geometry findings drop and no net is lost (0: off).
   int         verify_repair                 = 0;

@@ -9208,12 +9208,16 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           // A prior run in this workdir may have stopped at either global routing verdict.
           fs::remove(route_dir / "unroutable.json");
           try {
-            const auto settings = livehd::routing::parse_settings(args);
+            auto settings = livehd::routing::parse_settings(args);
             const int trials = std::stoi(synth_set(opts, "route.pin_window_trials", "0"));
             const int probes = std::stoi(synth_set(opts, "route.pin_window_probes", "0"));
             const int terminals = std::stoi(synth_set(opts, "route.pin_window_terminals", "0"));
-            if (trials < 0 || probes < 0 || terminals < 0) {
-              throw std::invalid_argument("synth.route.pin_window_trials, pin_window_probes and pin_window_terminals must be nonnegative");
+            const int handoff = std::stoi(synth_set(opts, "route.pin_window_handoff_terminals", "0"));
+            if (trials < 0 || probes < 0 || terminals < 0 || handoff < 0) {
+              throw std::invalid_argument("pin-window trial, probe, terminal and handoff limits must be nonnegative");
+            }
+            if (trials > 0 && settings.verify) {
+              settings.post_atomic_terminals = handoff;
             }
             result = livehd::routing::route_frame(request, settings);
             if (trials > 0) {

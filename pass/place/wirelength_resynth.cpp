@@ -1325,8 +1325,14 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
       break;
     }
     if (batch.size() > 1) {
-      std::stable_partition(batch.begin(), batch.end(), [&](const auto& c) { return !local_failures.contains(c.driver); });
+      const auto first_failure = std::stable_partition(batch.begin(), batch.end(), [&](const auto& c) {
+        return !local_failures.contains(c.driver);
+      });
       auto mid = batch.begin() + (batch.size() + 1) / 2;
+      // Test the surviving candidates together before retrying edits that already failed local timing.
+      if (first_failure != batch.begin() && first_failure < mid) {
+        mid = first_failure;
+      }
       pending.emplace_back(std::make_move_iterator(mid), std::make_move_iterator(batch.end()));
       batch.erase(mid, batch.end());
     } else if (!pending.empty()) {

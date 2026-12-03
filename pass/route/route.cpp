@@ -7633,6 +7633,22 @@ struct Router {
     return nets[ni].routed;
   }
 
+  size_t window_terminal_count(const std::vector<int>& order, size_t limit) const {
+    size_t count = 0;
+    for (const int ni : order) {
+      const auto& net = nets[ni];
+      if (net.routed || !net.selected) {
+        continue;
+      }
+      const auto terminals = fp.nets[ni].connections.size();
+      if (net.fail_pin < 0 || size_t(net.fail_pin) >= net.pins.size() || terminals > limit - count) {
+        return 0;
+      }
+      count += terminals;
+    }
+    return count;
+  }
+
   void run(bool resume = false) {
     if (!resume && !anim_out) {
       anim_header();
@@ -7981,6 +7997,14 @@ struct Router {
       if (atomic_pass) {
         atomic_pass = false;
         stat["atomic_until_pass"] = prev;
+        if (opt.post_atomic_terminals > 0 && best) {
+          const auto terminals = best->window_terminal_count(order, size_t(opt.post_atomic_terminals));
+          if (terminals > 0) {
+            stat["post_atomic_window_terminals"] = terminals;
+            back_to_best();
+            return false;
+          }
+        }
         return true;
       }
       // keep_patience: a pass that loses nets may leave them free to come back in the next one (ripped victims that
@@ -10777,6 +10801,8 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       opt.recover_expansion_after_retry = std::stoi(next());
     } else if (a == "--post-atomic-stop") {
       opt.post_atomic_stop = std::stoi(next());
+    } else if (a == "--post-atomic-terminals") {
+      opt.post_atomic_terminals = std::stoi(next());
     } else if (a == "--verify-repair") {
       opt.verify_repair = std::stoi(next());
     } else if (a == "--budget-retry-mult") {

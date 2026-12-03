@@ -12,9 +12,9 @@
 <h1><strong class="item-id">3p-pnrflow</strong> One place and route flow, one legalization</h1>
 <section id="dec03-checkpoint">
 <h2>December 3 implementation checkpoint</h2>
-<p>The all-terminal window change passed <code>bazel test --config=all -c opt //...</code>.
-All 4,435 tests passed (4,104 executed and 331 cached).
-The full debug build passed in 143.6 s.</p>
+<p>The routing handoff and placement retry changes passed <code>bazel test --config=all -c opt //...</code>.
+All 4,435 tests passed in 354.3 s (4,141 executed and 294 cached).
+The full <code>bazel build -c dbg //...</code> passed in 224.3 s.</p>
 <ul>
 <li><strong>Done in native pin-window repair.</strong> On the fresh Sky130HD Ternip seed-1000
 placement, probing eight sinks at a time located enough blocked pins to close both open nets.
@@ -66,7 +66,9 @@ Final extracted setup and hold were &minus;13.12 and &minus;2.77 ns.
 A subsequent run from RTL with 1,500 &micro;m wire splitting and fanout clusters of eight
 connected all 296,056 nets on the initial route in 1,355 CPU seconds with zero native findings.
 After three hold-repair rounds, independent extraction measured &minus;2.37 ns setup
-and &minus;2.53 ns hold. RTL through hold repair took 7,765 s elapsed and 7,595 s CPU.</li>
+and &minus;2.53 ns hold. RTL through hold repair took 7,765 s elapsed and 7,595 s CPU.
+Independent DRC at 540, 620 and 700 DBU reported 1,515 / 1,998 / 1,789 raw markers.
+The third grid resolved all 20 common candidates, with zero real or ambiguous findings.</li>
 <li><strong>Done in synthesis.</strong> After detailed routing, fixed-placement repair can reconnect
 nets around blocked pins before timing extraction and hold repair. On the saved Sky130HD Ternip
 seed-1001 route it closed both opens in 49.6 s and four trials. The independently checked route
@@ -87,6 +89,14 @@ with zero opens and zero corrected DRC findings. With shared repairs and a 16-lo
 hold improved from &minus;488 to &minus;393 ps and runtime fell from 346.3 to 329.2 s. OpenROAD
 took 594.2 s and met hold at +333 ps. The option defaults to zero.
 See the <a href="#dec03-ternip-clock-hold">control, repair budgets and clock measurements</a>.</li>
+<li><strong>Done in detailed routing.</strong> A stalled atomic recovery pass can hand its best route
+to verified pin-window repair before ordinary rip-up. Sky130HD Ternip seed 1000 reached the same
+routed DEF with 43.7 versus 89.3 s of initial detailed-routing CPU when both repairs covered up to
+182 terminals. The option defaults to zero. See the <a href="#dec03-early-handoff">full-flow comparison</a>.</li>
+<li><strong>Done in placement resynthesis.</strong> After a rejected batch, the next trial prioritizes
+edits that passed their local timing checks. On ASAP7 NVDLA A seed 1000, placement and expansion
+of virtual buffers took 89.1 versus 108.1 s and the full flow produced identical routed geometry.
+See the <a href="#dec03-resynth-retry">paired placement and routing measurements</a>.</li>
 <li><strong>Done on the saved ASAP7 partition O placement.</strong> Releasing wires within
 one site of all terminals closed the final three open nets in a single native reroute.
 It took 140.0 s elapsed and retained all cell poses and original connections. Eight-sink
@@ -745,6 +755,42 @@ propagated clocks. OpenROAD spent 3,706 s routing after CTS and 5,788 s from RTL
 routing including 13 archived stages. LiveHD spent 13,483 s on the original run from RTL
 before local repair. Of its 9,490 detailed-search CPU seconds, 8,300 were spent in its
 last recovery pass.</p>
+<p id="dec03-early-handoff"><code>synth.route.pin_window_handoff_terminals</code> limits the total
+physical connections on all remaining opens at handoff. Every open net must have a known failed pin,
+and verified pin-window trials must be enabled. The handoff skips subsequent plain rip-up passes.
+If the available windows cannot close the opens, synthesis reports the incomplete route.
+The separate <code>synth.route.pin_window_terminals</code> limit controls whether a window releases
+wires near every terminal or starts with smaller groups around blocked pins.</p>
+<p>On Sky130HD Ternip seed 1000, two nets with 182 combined terminals remained after the fourth recovery
+pass. With both limits at 182 the handoff cut detailed-search expansions from 111.32 to 66.56 million
+and CPU from 89.3 to 43.7 s. Window repair took four trials and 255.19 million expansions either way.
+RTL through routing took 486.2 s with the handoff versus 523.3 s without it. At an 80-terminal
+limit for both decisions the ordinary pass ran and the grouped window closed both opens in one trial
+and 8.39 million expansions. That flow took 358.9 s. All three routed DEFs were byte-identical,
+with zero corrected DRC findings, +1.479 ns extracted setup and &minus;0.393 ns hold.
+With the handoff limit at 182 and the all-terminal window limit at 80, one grouped
+window closed both nets. In a paired run from RTL, enabling this handoff cut elapsed
+time from 391.2 to 346.8 s and CPU from 376.3 to 328.9 s. The two runs used the same
+8.39 million window expansions and matched the checked DEF byte for byte.</p>
+<p id="dec03-o-early-window">In a replay from partition O&rsquo;s saved placement, timing weights
+and global guide, four detailed-routing recovery passes left one 31-terminal net open. The
+command took 1,215.6 s elapsed and 1,190.1 s CPU, including 1,149.1 s of detailed-search CPU.
+One subsequent fixed-placement window selected 261 nets, closed the open net in 80.8 s
+and used 52.37 million expansions. All 244,226 component poses and 231,512 terminal lists
+matched. Of those nets, 222 changed wire records. OpenROAD accepted the placement.
+The 540 / 620 / 700 DBU checks reported 1,373 / 2,150 / 1,979 raw markers and resolved all
+57 common candidates, with zero real or ambiguous findings.
+Extracted setup and hold were &minus;1.258 and &minus;1.651 ns at 2 ns. The two measured
+stages totalled 1,296.4 s elapsed; this excludes synthesis and placement. The original
+in-memory routing run had three opens at the same pass boundary.</p>
+<p>With up to six passes and an 80-terminal handoff budget, the router automatically handed off
+the same 31-terminal net after pass four. Initial search used 1,084.1 s CPU and 2.491 billion
+expansions. The window closed it in 92.0 s. The full saved-placement replay took 1,226.7 s
+elapsed and 1,219.8 s CPU. Its routed DEF matched the independently checked four-pass result
+byte for byte. With handoff disabled on the same input and binary, the sixth pass closed the
+net directly in a different routed DEF. That run took 1,420.6 s elapsed and 1,404.9 s CPU.
+Both had zero native findings. The handoff saved 193.9 s (13.6%) elapsed in this pair.
+Both replays start after placement and global routing.</p>
 <p>On that closed partition O layout, the worst setup path ran from a register to an output.
 The worst hold path ran from an input to a register. Both used a clock arm with a 409 ps
 wire delay. A diagnostic added eight repeaters on two clock nets shared by the worst paths.
@@ -1056,6 +1102,24 @@ time increased from 1,441 to 1,810 s.</p>
 <p>Every LiveHD entry in this table is a legal placement with zero opens and zero corrected two-grid DRC
 findings. This table uses the nominal-period slack conversion. The two seeds share settings within a row. The OpenROAD numbers come from the archived
 routed reference for each design.</p>
+
+<h4 id="dec03-resynth-retry">Timing-guided retry of wirelength edits</h4>
+<p>On ASAP7 NVDLA A seed 1000, 24 of 29 edits failed local timing in the first trial. Trying the five
+survivors next reduced the total from six trials to five. Both paths accepted the same duplicated
+register. The virtual-buffer placement phase fell from 108.1 to 89.1 s elapsed (108.6 to 89.5 s CPU).
+RTL through routing fell from 519.6 to 503.4 s. Both routes produced the same DEF byte for byte,
+with +383.3 ps extracted setup and +0.6 ps hold. A third grid resolved all 15 common DRC candidates.
+On seed 1001 the first rejected batch contained 26 edits.
+The revised retry accepted the four survivors in its second trial. The original retry took four
+trials to accept those same edits. The phase fell from 76.3 to 45.1 s elapsed (76.7 to 45.3 s CPU)
+and the full flow from 492.6 to 458.5 s. The routed DEFs matched byte for byte, with +395.4 ps
+extracted setup and +0.9 ps hold. On SHA3 the phase took 21.0 versus 20.8 s. On NVDLA M it took 2.1 s either way.
+Both designs also produced byte-identical routed DEFs with zero corrected findings.</p>
+<p>On a saved partition C placement, the same change reduced the virtual-buffer phase from 285.8
+to 187.0 s. Of 327 candidate edits, 293 failed their local timing checks in the first trial.
+The original retry accepted 21 edits after five trials. The revised retry accepted 17 after three.
+Wirelength fell by 168.9 &micro;m versus 163.6 &micro;m, with the same estimated worst setup slack.
+These measurements end at placement resynthesis.</p>
 
 <h4 id="dec03-operating">Operating frequency and RTL-to-route cost</h4>
 <table><thead><tr><th>Platform and design</th><th>LiveHD MHz, seeds 1000 / 1001</th><th>OpenROAD MHz</th>

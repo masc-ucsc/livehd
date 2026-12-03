@@ -88,6 +88,45 @@ Router mux_router() {
   return r;
 }
 
+TEST(RouteRules, EarlyWindowNeedsRoomForEveryOpenConnectionAndAKnownTrapOnEachNet) {
+  auto r = mux_router();
+  const std::vector<int> order{net_index(r, "a2"), net_index(r, "s0")};
+  for (const auto ni : order) {
+    ASSERT_GE(ni, 0);
+    r.nets[ni].selected = true;
+    r.nets[ni].fail_pin = 0;
+  }
+  EXPECT_EQ(r.window_terminal_count(order, 4), 4u);
+  EXPECT_EQ(r.window_terminal_count(order, 3), 0u);
+  r.nets[order[1]].fail_pin = -1;
+  EXPECT_EQ(r.window_terminal_count(order, 4), 0u);
+  r.nets[order[1]].routed = true;
+  EXPECT_EQ(r.window_terminal_count(order, 2), 2u);
+  r.nets[order[0]].selected = false;
+  EXPECT_EQ(r.window_terminal_count(order, 4), 0u);
+}
+
+TEST(RouteRules, StalledAtomicPassHandsOffOnlyWhenTheRemainingNetFits) {
+  for (int limit : {1, 2}) {
+    auto r = mux_router();
+    r.opt.final_passes = 6;
+    r.opt.recover_moves = 0;
+    r.opt.post_atomic_terminals = limit;
+    const int ni = net_index(r, "a2");
+    ASSERT_GE(ni, 0);
+    const auto& pin = r.nets[ni].pins.front();
+    ASSERT_FALSE(pin.cands.empty());
+    for (const auto& landing : pin.cands) {
+      const int point = r.L[landing.L].stops[landing.s];
+      r.block(landing.L, landing.t, point - 1, point + 1, -2);
+    }
+    r.run();
+    EXPECT_FALSE(r.nets[ni].routed);
+    EXPECT_TRUE(r.nets[net_index(r, "s0")].routed);
+    EXPECT_EQ(r.stat["post_atomic_window_terminals"], limit == 2 ? 2 : 0);
+  }
+}
+
 TEST(RouteRules, BlockedLandingsSkipSearchUntilTheTrackIsFreed) {
   const std::string comps = "COMPONENTS 3 ;\n- drv sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"
                             "- a sky130_fd_sc_hd__inv_1 + PLACED ( 11040 2720 ) FS ;\n"
