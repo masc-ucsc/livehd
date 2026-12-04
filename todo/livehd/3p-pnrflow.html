@@ -118,6 +118,19 @@ upstream, all 4,436 optimized Bazel tests passed in 394.1 s (4,204 executed and 
 cached). The full debug build passed in 429.3 s. Both used GCC 14.2. On a fully
 routed Sky130HD Ternip seed, joint retry off and on produced byte-identical routed
 DEFs from RTL, with zero opens and zero geometry markers.</li>
+<li><strong>Multi-route conflict learning in the joint DP.</strong> The solver now
+records exact no-good combinations when a verifier finding implicates three or more
+selected routes; it no longer stops without learning from that finding. Its frontier
+tracks progress toward those combinations, and the completed state with the lowest
+objective score is selected. A unit test confirms that one forbidden triple still
+allows each of its pairs. On the saved 126-open SHA3 route, two runs reached 121 opens
+in 384.3 and 385.5 s, with 68,423,648 expansions, seven whole-layout checks and
+92,846 DP transitions. The new multi-route constraint counter was zero on this input,
+so the replay did not exercise that path. Independent DRC on the final route matched
+the input's four real markers exactly (10/18 raw on grids 4600/5290; zero ambiguous).
+The recorded fixed-cost run also ended at 121 opens, in 486.6 s with 68.4 million
+expansions. The timing comparison is a single saved-layout experiment, not an RTL-to-route
+or OpenROAD performance result.</li>
 <li><strong>Sky130HD SHA3.</strong> From the same independently checked 122-open layout,
 sequential endpoint retries reached 121 opens. Combining saved candidates covering
 434 nets reached 120. The native solver tried 48,688 candidate transitions across six

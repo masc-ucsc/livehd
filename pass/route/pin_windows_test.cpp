@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "pass/route/pin_windows.hpp"
 #include "pass/route/window_choices.hpp"
+#include "pass/route/window_choices_solver.hpp"
 
 #include <cstdlib>
 #include <filesystem>
@@ -34,6 +35,30 @@ void write_rows_and_tracks(std::ostream& out) {
           << pitch << " LAYER " << layer << " ;\n";
     }
   }
+}
+
+TEST(WindowChoiceSolver, LearnsExactMultiRouteNogoods) {
+  struct Option {
+    livehd::routing::detail::Window_score score;
+    std::set<size_t>                     conflicts;
+    bool                                  disabled = false;
+  };
+  using Domain = std::vector<size_t>;
+  std::vector<Option> options{
+      {{{1, 0, 0, 0}}, {}, false}, {{{0, 0, 0, 0}}, {}, false},
+      {{{1, 0, 0, 0}}, {}, false}, {{{0, 0, 0, 0}}, {}, false},
+      {{{1, 0, 0, 0}}, {}, false}, {{{0, 0, 0, 0}}, {}, false},
+      {{{1, 0, 0, 0}}, {}, false}, {{{0, 0, 0, 0}}, {}, false},
+  };
+  const std::vector<Domain> domains{{0, 1}, {2, 3}, {4, 5}, {6, 7}};
+  const std::vector<livehd::routing::detail::Window_nogood> nogoods{{{1, 3, 5}}};
+  size_t states = 0;
+  const auto picked = livehd::routing::detail::assign_window_choices(domains, options, nogoods, states);
+  ASSERT_TRUE(picked);
+  EXPECT_GT(states, 0u);
+  EXPECT_FALSE((*picked)[0] == 1 && (*picked)[1] == 3 && (*picked)[2] == 5);
+  EXPECT_EQ(std::count_if(picked->begin(), picked->begin() + 3, [](size_t v) { return v % 2 == 1; }), 2);
+  EXPECT_EQ((*picked)[3], 7u);
 }
 
 TEST(PinWindows, JointChoiceDiscardsIncompatibleWiresAndRestoresAccess) {

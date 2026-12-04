@@ -748,6 +748,8 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
     w.Int(mixed.checks);
     w.Key("joint_states");
     w.Uint64(mixed.states);
+    w.Key("joint_nogoods");
+    w.Uint64(mixed.nogoods);
     if (!mixed.changed.empty()) {
       auto& patch = mixed.checked;
       layouts.push_back({joint.output_def,

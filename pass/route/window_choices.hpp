@@ -23,7 +23,7 @@ struct Joint_window_result {
   Outcome               checked;
   std::set<std::string> changed;
   int                   checks = 0;
-  size_t                states = 0;
+  size_t                states = 0, nogoods = 0;
 };
 
 // Starts at the best accepted layout. Only returns changed nets after checking the complete

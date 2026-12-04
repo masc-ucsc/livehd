@@ -23,7 +23,7 @@ cc_library(
 cc_library(
     name = "route",
     srcs = ["route.cpp", "pin_windows.cpp", "window_choices.cpp", "route_identity.hpp"],
-    hdrs = ["route.hpp", "pin_windows.hpp", "window_choices.hpp"],
+    hdrs = ["route.hpp", "pin_windows.hpp", "window_choices.hpp", "window_choices_solver.hpp"],
     visibility = ["//lhd:__pkg__"],
     deps = [":route_tech", "//inou/lefdef:inou_lefdef", "//pass/place:sat_solver", "//pass/place:steiner_topology", "//pass/place:gcell_hints", "@rapidjson"],
 )

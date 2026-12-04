@@ -1,9 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "pass/route/window_choices.hpp"
+#include "pass/route/window_choices_solver.hpp"
 
 #include <algorithm>
-#include <array>
-#include <optional>
 #include <sstream>
 
 namespace livehd::routing {
@@ -30,7 +29,7 @@ void collect_window_choices(Window_choices& choices, const ph::Floorplan& origin
 }
 
 namespace {
-using Score = std::array<int64_t, 4>;
+using Score = detail::Window_score;
 struct Option {
   const Window_choice* route;
   Score                score;
@@ -38,96 +37,6 @@ struct Option {
   bool                 disabled = false;
 };
 using Domain = std::vector<size_t>;
-
-// Disconnected conflict components are independent. Within a component two prefixes
-// are interchangeable if they forbid the same options on the remaining nets.
-std::optional<std::vector<size_t>> assign(const std::vector<Domain>& domains, const std::vector<Option>& options, size_t& states) {
-  std::vector<size_t> owner(options.size());
-  for (size_t i = 0; i < domains.size(); ++i) {
-    for (auto v : domains[i]) {
-      owner[v] = i;
-    }
-  }
-  std::vector<std::set<size_t>> adjacent(domains.size());
-  for (size_t v = 0; v < options.size(); ++v) {
-    for (auto w : options[v].conflicts) {
-      adjacent[owner[v]].insert(owner[w]);
-    }
-  }
-  std::vector<bool>   seen(domains.size());
-  std::vector<size_t> assignment(domains.size());
-  for (size_t first = 0; first < domains.size(); ++first) {
-    if (seen[first]) {
-      continue;
-    }
-    std::vector<size_t> group{first};
-    seen[first] = true;
-    for (size_t k = 0; k < group.size(); ++k) {
-      for (auto n : adjacent[group[k]]) {
-        if (!seen[n]) {
-          seen[n] = true;
-          group.push_back(n);
-        }
-      }
-    }
-    std::ranges::stable_sort(group, [&](size_t a, size_t b) { return adjacent[a].size() > adjacent[b].size(); });
-    struct Entry {
-      Score  score{};
-      size_t parent = 0, choice = 0;
-    };
-    using Forbidden = std::set<size_t>;
-    std::map<Forbidden, size_t> frontier{
-        {{}, 0}
-    };
-    std::vector<Entry> history(1);
-    std::set<size_t>   undecided(group.begin(), group.end());
-    for (auto i : group) {
-      undecided.erase(i);
-      std::map<Forbidden, size_t> next;
-      for (const auto& [blocked, parent] : frontier) {
-        for (auto v : domains[i]) {
-          if (options[v].disabled || blocked.contains(v)) {
-            continue;
-          }
-          if (++states > 50000) {
-            return std::nullopt;
-          }
-          Forbidden remaining;
-          for (auto w : blocked) {
-            if (owner[w] != i) {
-              remaining.insert(w);
-            }
-          }
-          for (auto w : options[v].conflicts) {
-            if (undecided.contains(owner[w])) {
-              remaining.insert(w);
-            }
-          }
-          auto score = history[parent].score;
-          for (size_t k = 0; k < score.size(); ++k) {
-            score[k] += options[v].score[k];
-          }
-          const auto [it, inserted] = next.try_emplace(std::move(remaining), history.size());
-          if (inserted) {
-            history.push_back({score, parent, v});
-          } else if (score < history[it->second].score) {
-            history[it->second] = {score, parent, v};
-          }
-        }
-      }
-      if (next.empty()) {
-        return std::nullopt;
-      }
-      frontier = std::move(next);
-    }
-    auto step = frontier.begin()->second;
-    for (auto it = group.rbegin(); it != group.rend(); ++it) {
-      assignment[*it] = history[step].choice;
-      step            = history[step].parent;
-    }
-  }
-  return assignment;
-}
 }  // namespace
 
 Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floorplan fp, const Frame& frame,
@@ -146,6 +55,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
   std::vector<Option>           options;
   std::vector<Domain>           domains;
   std::vector<size_t>           indices;
+  std::vector<detail::Window_nogood> nogoods;
   std::map<std::string, size_t> variable;
   bool                          can_connect = false;
   for (const auto& [i, alts] : pool) {
@@ -198,7 +108,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
   auto verify = fixed_route_verifier(inspect, settings);
   for (int k = 0; k < check_limit; ++k) {
     size_t     states    = 0;
-    const auto selected  = assign(domains, options, states);
+    const auto selected  = detail::assign_window_choices(domains, options, nogoods, states);
     result.states       += states;
     if (!selected) {
       break;
@@ -254,6 +164,13 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
         const auto a = *implicated.begin(), b = *implicated.rbegin();
         learned |= options[a].conflicts.insert(b).second;
         options[b].conflicts.insert(a);
+      } else if (implicated.size() > 2) {
+        std::vector<size_t> forbidden(implicated.begin(), implicated.end());
+        if (std::ranges::find(nogoods, forbidden, &detail::Window_nogood::options) == nogoods.end()) {
+          nogoods.push_back({std::move(forbidden)});
+          result.nogoods = nogoods.size();
+          learned = true;
+        }
       }
     }
     const auto bare         = checked.findings.find("verify_nets_without_wires");
