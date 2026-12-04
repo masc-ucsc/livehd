@@ -346,8 +346,8 @@ struct Options {
     // default seed; binds on some Sky130 seeds within noise. 0: no cap. Either way a widened cell stays within half
     // the core width (hard feasibility, place.cpp).
     double      accept_hpwl = 1.03, tile_cell_max = 16;
-    // With Legroute_options::local_soft: once routing fits, at most local_rounds more rounds address gcells over a
-    // real local capacity. Comfort-limit residuals alone do not resume global placement. 0: stop when routing fits.
+    // With Legroute_options::local_soft: once the route fits, up to local_rounds more rounds spread the gcells over a
+    // local limit (bounded local spreading; best with accept_hpwl). 0: the loop stops when the route fits.
     unsigned    local_rounds = 4;
     // accept_hpwl_fits: the HPWL test applies only once a round fits (residual 0); rounds that clear a residual are
     // judged by the residual alone (Sky130 sha3: the test stopped growth that was clearing track overflow)

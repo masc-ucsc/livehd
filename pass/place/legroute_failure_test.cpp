@@ -33,7 +33,6 @@ rapidjson::Document parse(const std::string& text) {
 TEST(LegrouteFailure, ComfortLimitsAloneNeverFail) {
   const auto r = clean();
   ASSERT_NE(r.residual(), 0u);  // the gate still has something against it: more rounds, but no stop
-  EXPECT_FALSE(r.local_capacity_overflow());  // these comfort terms are not a reason for more GP resumes after route fit
   const auto f = lp::legroute_failure(r, false);
   EXPECT_FALSE(f.failed);
   EXPECT_TRUE(f.reasons.empty());
@@ -41,19 +40,6 @@ TEST(LegrouteFailure, ComfortLimitsAloneNeverFail) {
   const auto d = parse(f.json());
   EXPECT_FALSE(d["failed"].GetBool());
   EXPECT_EQ(d["reasons"].Size(), 0u);
-}
-
-TEST(LegrouteFailure, LocalSpreadingTracksRealCapacityOnly) {
-  auto r = clean();
-  EXPECT_FALSE(r.local_capacity_overflow());
-  r.density_full_gcells = 1;
-  EXPECT_TRUE(r.local_capacity_overflow());
-  r.density_full_gcells = 0;
-  r.pin_full_gcells = 1;
-  EXPECT_TRUE(r.local_capacity_overflow());
-  r.pin_full_gcells = 0;
-  r.hard_pin_full_gcells = 1;
-  EXPECT_TRUE(r.local_capacity_overflow());
 }
 
 TEST(LegrouteFailure, EachRealTermIsAReason) {

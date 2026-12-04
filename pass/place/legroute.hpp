@@ -220,10 +220,6 @@ struct Legroute_plan_report {
   std::vector<Gcell_over> full_gcells;             // the worst over 1.0, worst first, a few per term
   size_t                  routing_residual() const { return unrouted + overflow_tracks + overflow_edges + maze_excess; }
   size_t             local_residual() const { return hard_pin_excess + density_gcells + internal_pin_gcells + external_pin_gcells; }
-  // Once routing fits, comfort-limit residuals alone do not justify another
-  // global-placement resume. Continue local spreading only while a gcell is
-  // actually over one of the real local capacities used by the hard verdict.
-  bool local_capacity_overflow() const { return density_full_gcells || pin_full_gcells || hard_pin_full_gcells; }
   size_t             residual() const {
     return routing_residual() + (!local_soft ? local_residual() : local_soft_keep_hard ? hard_pin_excess : 0);
   }

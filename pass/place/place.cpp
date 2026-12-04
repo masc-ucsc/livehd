@@ -14801,12 +14801,10 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         }
       }
       plan_residual = plan.residual();
-      // local_soft + local_rounds (G1): after routing fits, comfort-limit
-      // residuals alone do not justify another global-placement resume. Keep
-      // spreading only while a gcell exceeds real local capacity; the final
-      // real-capacity verdict must pass before detailed routing.
+      // local_soft + local_rounds (I-a): the route fits but gcells are over a local limit: up to local_rounds more
+      // rounds spread them (bounded; with plan.accept_hpwl a round that inflates the boxes is rejected and stops them)
       const bool local_more = tile_inflate && options.legroute_options.local_soft && plan_residual == 0
-                              && plan.local_capacity_overflow() && round < options.legroute_plan.local_rounds;
+                              && plan.local_residual() > 0 && round < options.legroute_plan.local_rounds;
       // plan.local_select (with local_soft): the rounds are still ranked (selection, plan.accept_hpwl, patience) by the
       // full residual, the per-gcell terms included; local_soft then only decides when the loop may stop. Without it a
       // compact round with gcells over the local limits wins (Asap7 minimax: routed WNS -146 ps against -113 estimated)
