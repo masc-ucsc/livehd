@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <set>
 #include <system_error>
 #include <tuple>
@@ -261,12 +262,7 @@ Sites timing_targets(const ph::Floorplan& fp, const Frame& frame, const ph::Tech
     const int x = int(std::llround((rect.xl + rect.xh) / 2));
     const int y = int(std::llround((rect.yl + rect.yh) / 2));
     for (const auto& net : fp.nets) {
-      if (std::ranges::any_of(net.connections, [&](const auto& connection) {
-            const auto connected = connection.instance == "PIN"
-                                      ? connection.pin.str()
-                                      : connection.instance.str() + ":" + connection.pin.str();
-            return connected == label;
-          })) {
+      if (std::ranges::any_of(net.connections, [&](const auto& connection) { return ph::connection_label(connection) == label; })) {
         targets.push_back({net.name.str(), instance, label, x, y, 0});
       }
     }
@@ -783,18 +779,28 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
   }
 
   int timing_trials = 0, timing_accepted = 0;
-  if (timing_margin_ps > 0 && layouts[best].blocked.empty() && attempts < trials
-      && (!base.work_limit || initial_work + spent < base.work_limit)) {
-    const auto targets = timing_targets(root, frame, tech, timing_margin_ps);
+  const bool                   timing_only = layouts[best].blocked.empty() && timing_margin_ps > 0;
+  std::optional<ph::Floorplan> recovered;
+  if (best && (timing_only || (!choices.empty() && !layouts[best].blocked.empty()))) {
+    recovered.emplace(ph::read_def(layouts[best].file.string()));
+  }
+  if (timing_only) {
+    // Keep connectivity-recovery candidates out of the timing pass. Its trials
+    // all start from the same connected layout and preserve the handoff wires.
+    choices.clear();
+  }
+  if (timing_only && attempts < trials && (!base.work_limit || initial_work + spent < base.work_limit)) {
+    const auto&      current = recovered ? *recovered : root;
+    const auto       targets = timing_targets(current, frame, tech, timing_margin_ps);
     Endpoint_batches timing_endpoints;
-    timing_endpoints.prepare(root, targets, {}, resolve_clock_list(root, base.clock_nets));
+    timing_endpoints.prepare(current, targets, fixed, resolve_clock_list(current, base.clock_nets));
     const size_t batch_size = endpoint_batch > 0 ? size_t(endpoint_batch) : 8;
     while (attempts < trials && (!base.work_limit || initial_work + spent < base.work_limit)) {
-      const auto selected_indices = timing_endpoints.take(root, targets, batch_size);
+      const auto selected_indices = timing_endpoints.take(current, targets, batch_size);
       if (selected_indices.empty()) {
         break;
       }
-      auto fp = root;
+      auto                  fp = current;
       std::set<std::string> selected;
       for (auto i : selected_indices) {
         fp.nets[i].wires.clear();
@@ -825,16 +831,16 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
       auto patch = route_frame(trial, timing, &routed);
       const auto work = expansions(patch.stats);
       spent += work;
-      bool fixed_unchanged = routed.components == root.components && routed.nets.size() == root.nets.size()
-                             && routed.nets.size() == trial.floorplan->nets.size();
+      bool fixed_unchanged  = routed.components == current.components && routed.nets.size() == current.nets.size()
+                              && routed.nets.size() == trial.floorplan->nets.size();
       for (size_t i = 0; fixed_unchanged && i < routed.nets.size(); ++i) {
         const auto& before = trial.floorplan->nets[i];
         const auto& after = routed.nets[i];
-        fixed_unchanged = root.nets[i].name == after.name && root.nets[i].connections == after.connections
-                          && (selected.contains(before.name.str()) || before.wires == after.wires);
+        fixed_unchanged    = current.nets[i].name == after.name && current.nets[i].connections == after.connections
+                             && (selected.contains(before.name.str()) || before.wires == after.wires);
       }
       if (fixed_unchanged && patch.blocked_pins.empty() && patch.findings.empty() && patch.verify_findings.empty()) {
-        collect_window_choices(choices, root, routed, selected, patch.access);
+        collect_window_choices(choices, current, routed, selected, patch.access);
       }
       fs::remove(trial.output_def);
       if (!base.verify_report.empty()) {
@@ -844,9 +850,9 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
   }
 
   w.EndArray();
-  if (!choices.empty() && (!layouts[best].blocked.empty() || timing_margin_ps > 0)) {
-    auto current = best ? ph::read_def(layouts[best].file.string()) : root;
-    if (best) {
+  if (!choices.empty() && (!layouts[best].blocked.empty() || timing_only)) {
+    auto current = recovered ? std::move(*recovered) : root;
+    if (best && !timing_only) {
       std::set<std::string> changed;
       for (size_t i = best; i; i = layouts[i].parent) {
         changed.insert(layouts[i].changed.begin(), layouts[i].changed.end());
@@ -861,14 +867,13 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
     if (!base.verify_report.empty()) {
       verify.verify_report = joint.output_def + ".tsv";
     }
-    const bool timing_only = layouts[best].blocked.empty() && timing_margin_ps > 0;
     auto mixed = combine_window_choices(choices,
-                                       std::move(current),
-                                       joint,
-                                       verify,
-                                       layouts[best].blocked,
-                                       joint_checks,
-                                       timing_only);
+                                        std::move(current),
+                                        joint,
+                                        verify,
+                                        layouts[best].blocked,
+                                        joint_checks,
+                                        timing_only ? timing_margin_ps : 0);
     w.Key("joint_checks");
     w.Int(mixed.checks);
     w.Key("joint_states");

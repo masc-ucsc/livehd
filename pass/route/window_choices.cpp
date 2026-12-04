@@ -42,11 +42,6 @@ double wire_delay_proxy(const std::vector<ph::Wire>& wires, const ph::Technology
   double total = 0;
   for (const auto& wire : wires) {
     for (const auto& path : wire.paths) {
-      const auto layer = tech.layers.find(path.layer);
-      double      rc = layer == tech.layers.end() ? 1.0 : layer->second.resistance * layer->second.capacitance;
-      if (!std::isfinite(rc) || rc <= 0) {
-        rc = 1.0;
-      }
       std::string active_layer = path.layer;
       std::optional<std::pair<int64_t, int64_t>> previous;
       for (const auto& step : path.steps) {
@@ -95,8 +90,9 @@ int64_t relative_delay_delta(double baseline, double candidate) {
 
 Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floorplan fp, const Frame& frame,
                                            const Settings& settings, const std::vector<Blocked_pin>& blocked, int check_limit,
-                                           bool timing_only) {
+                                           double timing_margin_ps) {
   Joint_window_result                result;
+  const bool                         timing_only = timing_margin_ps > 0;
   std::map<std::string, Blocked_pin> opens;
   for (const auto& pin : blocked) {
     opens.emplace(pin.net, pin);
@@ -107,7 +103,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
   std::vector<detail::Window_nogood> nogoods;
   std::map<std::string, size_t> variable;
   const auto                    pin_timing_risks = detail::make_window_pin_timing_risks(frame.pin_slack);
-  const auto                    pin_urgencies = detail::make_window_pin_timing_urgencies(frame.pin_slack);
+  const auto                         pin_urgencies    = detail::make_window_pin_timing_urgencies(frame.pin_slack, timing_margin_ps);
   const auto                    tech = timing_only ? ph::read_lef(frame.lefs) : ph::Technology{};
   bool                          can_connect = false;
   for (const auto& [i, alts] : pool) {
@@ -151,7 +147,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
       const auto timing_delta = delay_delta * (setup_urgency - hold_urgency);
       options.push_back({
           &alt,
-          Score{0, !open ? timing_risk : 0, timing_delta, 0, 1, paths},
+          Score{0, !timing_only && !open ? timing_risk : 0, timing_delta, 0, 1, paths},
           {},
           false
       });
@@ -191,7 +187,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
         closed += opens.contains(fp.nets[indices[i]].name.str());
       }
     }
-    if (!closed && !timing_only) {
+    if (edits.empty() || (!closed && !timing_only)) {
       break;
     }
     std::vector<std::vector<ph::Wire>> originals;

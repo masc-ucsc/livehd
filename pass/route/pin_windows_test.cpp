@@ -154,6 +154,24 @@ TEST(PinWindows, JointChoiceDiscardsIncompatibleWiresAndRestoresAccess) {
   EXPECT_EQ(closed.checked.access.front().net, "lower");
   EXPECT_EQ(ph::read_def(frame.output_def).nets, complete.nets);
 
+  // Removing a redundant copy lowers the wire proxy on a net with negative setup slack.
+  auto       longer    = complete;
+  const auto duplicate = longer.nets[0].wires.front();
+  longer.nets[0].wires.push_back(duplicate);
+  frame.pin_slack = {
+      {"b:A",  -10},
+      {"d:A", -200}
+  };
+  rt::Window_choices timing_choices;
+  rt::collect_window_choices(timing_choices, longer, complete, {"lower"}, routed.access);
+  const auto outside_margin = rt::combine_window_choices(timing_choices, longer, frame, settings, {}, 4, 100);
+  EXPECT_EQ(outside_margin.checks, 0);
+  EXPECT_TRUE(outside_margin.changed.empty());
+  const auto improved = rt::combine_window_choices(timing_choices, longer, frame, settings, {}, 4, 250);
+  EXPECT_EQ(improved.checks, 1);
+  EXPECT_EQ(improved.changed, (std::set<std::string>{"lower"}));
+  EXPECT_TRUE(improved.checked.findings.empty());
+
   rt::Frame inspect;
   inspect.input_def = frame.output_def;
   inspect.lefs      = frame.lefs;
@@ -302,7 +320,9 @@ TEST(PinWindows, TimingTrialsRunWhenEveryNetIsAlreadyRouted) {
   ASSERT_TRUE(outcome.findings.empty());
   ASSERT_TRUE(outcome.blocked_pins.empty());
   const auto original = ph::read_def(frame.output_def);
-  frame.floorplan = std::make_shared<const ph::Floorplan>(original);
+  auto       handoff    = ph::read_def(frame.input_def);
+  handoff.nets[1].wires = original.nets[1].wires;
+  frame.floorplan       = std::make_shared<const ph::Floorplan>(std::move(handoff));
   frame.pin_slack = {{"b:A", 40.0, 70.0}};
   const auto tech = ph::read_lef(frame.lefs);
   rt::repair_pin_windows(frame, settings, tech, 1, outcome, 0, 0, 0, 4, 1, 100.0);
