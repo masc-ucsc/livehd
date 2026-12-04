@@ -1117,6 +1117,7 @@ private:
   std::string                       read_symbol(const slang::ast::ValueSymbol& sym, slang::SourceRange range);
   std::string                       booleanize(std::string v);
   std::string                       lower_unpacked_read(const slang::ast::Expression& expr);  // memory/array element read
+  std::string read_mem_entry(const Mem_info& mi, const std::string& mem_name, const std::string& index);
 
   // ── bool/int kind discipline ───────────────────────────────────────────────
   bool        is_bool_value(const std::string& v) const { return v == "true" || v == "false" || bool_values_.contains(v); }
