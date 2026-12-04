@@ -1702,9 +1702,18 @@ of its tests, only of the development, which uses HighTide today to show progres
 wire choices at fixed sites. On the saved 126-open Sky130HD SHA3 layout, endpoint
 batches with joint selection closed five nets, including two that sequential retry left open.
 Joint selection of global paths and layers, pin-access patterns and row sites remains open.
-Timing work still includes pricing critical runs by layer resistance and downstream load,
-and evaluating both setup and hold after a combined change. The LiteEth two-buffer experiment above gives the clock-site work a
-specific timing case for testing.</p>
+The opt-in <code>synth.route.pin_window_first_pass</code> runs route-first, verified pin-window DP, then the standard full route
+if the DP result is not clean. <code>synth.route.pin_window_timing_margin_ps</code> gathers alternatives around critical endpoints on a
+complete route and ranks whole-net choices by a normalized wire-RC delay proxy; the full route verifier gates every accepted
+choice. Both options default off. This proxy is not extracted timing. The first paired results are in: on ASAP7 LiteEth
+(18,784 cells, 18,981 routed nets), timing DP kept 0 unrouted nets and 0 confirmed DRC, accepted 7 changes from 8 timing
+trials, and reduced total wire by 0.012 mm, but extracted setup stayed 999.5 MHz and hold stayed &minus;215.1 ps; wall time
+was 711.2 s versus 557.1 s with DP off. On Sky130 Ternip (18,177 cells, 18,243 routed nets), both modes ended with 6
+unrouted nets, 0 confirmed DRC, 144.5 MHz and &minus;490.1 ps hold; DP-on took 257.5 s versus 241.2 s off and changed
+neither wire nor timing. The first-pass attempt did not close the open nets. Keep the feature opt-in:
+these runs show no timing or completion gain, and the ASAP7 DP cost is substantial. Broader designs and a more selective timing
+candidate policy remain pending before deciding whether to keep or retire the experiment. The LiteEth two-buffer experiment
+above gives the clock-site work a specific timing case for follow-up.</p>
 <p><span class="status">Proposal, not adopted. Asked on 2026-12-01: how the global route changes if it is combined with dynamic
 programming once PCRS and the top X% critical cells are routed, for the gcell step and for the detailed route. Revised the same day
 after the <a href="#pl-nvdla">NVDLA references</a>: two parts, each with its condition.</span> The principle: a decision is taken at

@@ -15,7 +15,7 @@
 #include <vector>
 
 namespace livehd::routing::detail {
-using Window_score = std::array<int64_t, 4>;
+using Window_score = std::array<int64_t, 6>;
 inline constexpr size_t window_choice_state_limit = 50000;
 
 struct Window_nogood {
@@ -54,6 +54,45 @@ int64_t window_timing_risk(const Pins& pins, const Pin_risks& pin_risks, bool cl
     }
   }
   return risk;
+}
+
+struct Window_timing_urgency {
+  int64_t setup = 0, hold = 0;
+};
+
+// Rank endpoints in a configurable band above the worst observed setup and hold
+// slack. This also gives useful priorities when every endpoint currently passes.
+template <typename Slacks>
+std::map<std::string, Window_timing_urgency> make_window_pin_timing_urgencies(const Slacks& slacks,
+                                                                             double margin_ps = 100) {
+  std::map<std::string, Window_timing_urgency> urgency;
+  if (!std::isfinite(margin_ps) || margin_ps <= 0) {
+    return urgency;
+  }
+  double worst_setup = std::numeric_limits<double>::infinity();
+  double worst_hold  = std::numeric_limits<double>::infinity();
+  for (const auto& slack : slacks) {
+    if (std::isfinite(slack.slack_ps)) {
+      worst_setup = std::min(worst_setup, slack.slack_ps);
+    }
+    if (slack.hold_slack_ps && std::isfinite(*slack.hold_slack_ps)) {
+      worst_hold = std::min(worst_hold, *slack.hold_slack_ps);
+    }
+  }
+  const auto weight = [margin_ps](double worst, double slack) -> int64_t {
+    if (!std::isfinite(worst) || !std::isfinite(slack)) {
+      return 0;
+    }
+    return static_cast<int64_t>(std::ceil(std::clamp(worst + margin_ps - slack, 0.0, margin_ps)));
+  };
+  for (const auto& slack : slacks) {
+    auto& pin = urgency[slack.pin];
+    pin.setup = std::max(pin.setup, weight(worst_setup, slack.slack_ps));
+    if (slack.hold_slack_ps) {
+      pin.hold = std::max(pin.hold, weight(worst_hold, *slack.hold_slack_ps));
+    }
+  }
+  return urgency;
 }
 
 // Disconnected conflict components are independent. Within a component two prefixes

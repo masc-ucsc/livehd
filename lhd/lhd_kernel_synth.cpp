@@ -9091,6 +9091,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       bool       legal_stop    = false;
       if (run_route && route_state.from <= 200) {  // a restart after pass.route has routed
         fs::remove(route_dir / "post_window.json");
+        fs::remove(route_dir / "post_window_first_pass.json");
         rapidjson::Document q;
         q.Parse(placed.qor.c_str());
         if (!q.HasParseError() && q.IsObject() && q.HasMember("legroute") && q["legroute"].IsObject()
@@ -9522,28 +9523,94 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             const int handoff = std::stoi(synth_set(opts, "route.pin_window_handoff_terminals", "0"));
             const int joint     = std::stoi(synth_set(opts, "route.pin_window_joint_checks", "0"));
             const int endpoints = std::stoi(synth_set(opts, "route.pin_window_endpoint_batch", "0"));
-            if (batch < 0 || trials < 0 || probes < 0 || terminals < 0 || handoff < 0 || joint < 0 || endpoints < 0) {
+            const double timing_margin = std::stod(synth_set(opts, "route.pin_window_timing_margin_ps", "0"));
+            const bool dp_first_pass = synth_set(opts, "route.pin_window_first_pass", "false") == "true";
+            if (batch < 0 || trials < 0 || probes < 0 || terminals < 0 || handoff < 0 || joint < 0 || endpoints < 0
+                || !std::isfinite(timing_margin) || timing_margin < 0 || timing_margin > 1000
+                || (timing_margin > 0 && (trials == 0 || joint == 0))
+                || (dp_first_pass && (!settings.verify || trials == 0 || joint == 0))) {
               throw std::invalid_argument(
-                  "pin-window trial, probe, terminal, batch, handoff, joint-check and endpoint limits must be nonnegative");
+                  "pin-window limits must be nonnegative, timing margin must be between 0 and 1000 ps, and first-pass DP requires verification, trials and joint checks");
             }
             if (trials > 0 && settings.verify) {
               settings.post_atomic_terminals = handoff;
             }
+            auto recovery_settings = settings;
+            if (dp_first_pass) {
+              settings.final_passes = 0;
+            }
             result = livehd::routing::route_frame(request, settings);
+            const bool first_route_clean = result.blocked_pins.empty() && result.findings.empty();
+            int first_pass_budget = trials;
+            double first_pass_margin = timing_margin;
+            if (dp_first_pass && timing_margin > 0 && !first_route_clean) {
+              first_pass_budget = trials / 2;
+              first_pass_margin = 0;
+            }
             if (trials > 0) {
               livehd::routing::repair_pin_windows(request,
                                                   settings,
                                                   place_options.technology().lef,
-                                                  trials,
+                                                  first_pass_budget,
                                                   result,
                                                   probes,
                                                   terminals,
                                                   batch,
                                                   joint,
-                                                  endpoints);
-              if (fs::is_regular_file(route_dir / "post_window.json")) {
-                res.outputs.push_back((route_dir / "post_window.json").string());
+                                                  endpoints,
+                                                  first_pass_margin);
+            }
+            int first_pass_trials = 0;
+            const auto first_report = route_dir / "post_window.json";
+            if (dp_first_pass && fs::is_regular_file(first_report)) {
+                std::ifstream input(first_report);
+                const std::string json{std::istreambuf_iterator<char>(input), {}};
+                rapidjson::Document summary;
+                summary.Parse(json.c_str());
+                if (summary.IsObject() && summary.HasMember("trials") && summary["trials"].IsInt()) {
+                  first_pass_trials = summary["trials"].GetInt();
+                }
+            }
+            const bool needs_full_fallback = dp_first_pass && (!result.blocked_pins.empty() || !result.findings.empty());
+            const bool needs_second_repair = dp_first_pass && timing_margin > 0 && trials > first_pass_trials
+                                              && (needs_full_fallback || !first_route_clean);
+            if (dp_first_pass && fs::is_regular_file(first_report)
+                && (needs_full_fallback || needs_second_repair)) {
+                fs::rename(first_report, route_dir / "post_window_first_pass.json");
+            }
+            if (needs_full_fallback) {
+              result = livehd::routing::route_frame(request, recovery_settings);
+              if (trials > first_pass_trials) {
+                livehd::routing::repair_pin_windows(request,
+                                                    recovery_settings,
+                                                    place_options.technology().lef,
+                                                    trials - first_pass_trials,
+                                                    result,
+                                                    probes,
+                                                    terminals,
+                                                    batch,
+                                                    joint,
+                                                    endpoints,
+                                                    timing_margin);
               }
+            } else if (needs_second_repair) {
+              livehd::routing::repair_pin_windows(request,
+                                                  recovery_settings,
+                                                  place_options.technology().lef,
+                                                  trials - first_pass_trials,
+                                                  result,
+                                                  probes,
+                                                  terminals,
+                                                  batch,
+                                                  joint,
+                                                  endpoints,
+                                                  timing_margin);
+            }
+            if (fs::is_regular_file(route_dir / "post_window_first_pass.json")) {
+              res.outputs.push_back((route_dir / "post_window_first_pass.json").string());
+            }
+            if (fs::is_regular_file(route_dir / "post_window.json")) {
+              res.outputs.push_back((route_dir / "post_window.json").string());
             }
           } catch (const std::invalid_argument& e) {
             throw Lhd_error{"usage", e.what(), "see lhd describe route"};

@@ -29,5 +29,5 @@ struct Joint_window_result {
 // Starts at the best accepted layout. Only returns changed nets after checking the complete
 // mixed layout. The verified DEF is written to frame.output_def.
 Joint_window_result combine_window_choices(const Window_choices&, physical::Floorplan, const Frame&, const Settings&,
-                                           const std::vector<Blocked_pin>&, int check_limit);
+                                           const std::vector<Blocked_pin>&, int check_limit, bool timing_only = false);
 }  // namespace livehd::routing

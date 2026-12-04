@@ -89,6 +89,26 @@ TEST(WindowChoiceSolver, RanksSetupAndHoldUrgencyByWorstPinSlack) {
             std::numeric_limits<int64_t>::max() / static_cast<int64_t>(livehd::routing::detail::window_choice_state_limit));
 }
 
+TEST(WindowChoiceSolver, RanksPassingPinsInsideTimingMargin) {
+  struct Slack {
+    std::string          pin;
+    double               slack_ps;
+    std::optional<double> hold_slack_ps;
+  };
+  const auto urgency = livehd::routing::detail::make_window_pin_timing_urgencies(
+      std::vector<Slack>{{"critical:Q", 20.0, 40.0}, {"near:Q", 65.0, 85.0}, {"safe:Q", 140.0, 180.0}});
+  EXPECT_EQ(urgency.at("critical:Q").setup, 100);
+  EXPECT_EQ(urgency.at("near:Q").setup, 55);
+  EXPECT_EQ(urgency.at("safe:Q").setup, 0);
+  EXPECT_EQ(urgency.at("critical:Q").hold, 100);
+  EXPECT_EQ(urgency.at("near:Q").hold, 55);
+  EXPECT_EQ(urgency.at("safe:Q").hold, 0);
+
+  EXPECT_TRUE(livehd::routing::detail::make_window_pin_timing_urgencies(
+                  std::vector<Slack>{{"critical:Q", -10.0, std::nullopt}}, 0)
+                  .empty());
+}
+
 TEST(PinWindows, JointChoiceDiscardsIncompatibleWiresAndRestoresAccess) {
   const auto dir = fs::path(std::getenv("TEST_TMPDIR")) / "joint";
   fs::create_directories(dir);
@@ -259,6 +279,40 @@ TEST_P(PinWindowBatch, AVerifiedPartialBatchRetainsTheOtherOpen) {
 }
 
 INSTANTIATE_TEST_SUITE_P(TerminalAndEndpointGroups, PinWindowBatch, ::testing::Bool());
+
+TEST(PinWindows, TimingTrialsRunWhenEveryNetIsAlreadyRouted) {
+  const auto dir = fs::path(std::getenv("TEST_TMPDIR")) / "timing-only";
+  fs::create_directories(dir);
+  rt::Frame frame;
+  frame.input_def = (dir / "input.def").string();
+  frame.output_def = (dir / "routed.def").string();
+  frame.lefs = {"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"};
+  {
+    std::ofstream out(frame.input_def);
+    write_rows_and_tracks(out);
+    out << "COMPONENTS 4 ;\n- a sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"
+        << "- b sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\n"
+        << "- c sky130_fd_sc_hd__inv_1 + PLACED ( 4600 8160 ) FS ;\n"
+        << "- d sky130_fd_sc_hd__inv_1 + PLACED ( 20240 8160 ) FS ;\nEND COMPONENTS\n"
+        << "NETS 2 ;\n- lower ( a Y ) ( b A ) ;\n- upper ( c Y ) ( d A ) ;\nEND NETS\nEND DESIGN\n";
+  }
+  rt::Settings settings;
+  settings.verify = true;
+  auto outcome = rt::route_frame(frame, settings);
+  ASSERT_TRUE(outcome.findings.empty());
+  ASSERT_TRUE(outcome.blocked_pins.empty());
+  const auto original = ph::read_def(frame.output_def);
+  frame.floorplan = std::make_shared<const ph::Floorplan>(original);
+  frame.pin_slack = {{"b:A", 40.0, 70.0}};
+  const auto tech = ph::read_lef(frame.lefs);
+  rt::repair_pin_windows(frame, settings, tech, 1, outcome, 0, 0, 0, 4, 1, 100.0);
+  std::ifstream report(dir / "post_window.json");
+  const std::string summary{std::istreambuf_iterator<char>(report), {}};
+  EXPECT_NE(summary.find("\"timing_trials\":1"), std::string::npos);
+  EXPECT_TRUE(outcome.findings.empty());
+  EXPECT_TRUE(outcome.blocked_pins.empty());
+  EXPECT_EQ(ph::read_def(frame.output_def).nets, original.nets);
+}
 
 TEST(PinWindows, APartialProbeCannotReplaceTheCompleteNet) {
   const auto dir = fs::path(std::getenv("TEST_TMPDIR"));

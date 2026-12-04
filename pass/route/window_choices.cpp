@@ -37,10 +37,65 @@ struct Option {
   bool                 disabled = false;
 };
 using Domain = std::vector<size_t>;
+
+double wire_delay_proxy(const std::vector<ph::Wire>& wires, const ph::Technology& tech) {
+  double total = 0;
+  for (const auto& wire : wires) {
+    for (const auto& path : wire.paths) {
+      const auto layer = tech.layers.find(path.layer);
+      double      rc = layer == tech.layers.end() ? 1.0 : layer->second.resistance * layer->second.capacitance;
+      if (!std::isfinite(rc) || rc <= 0) {
+        rc = 1.0;
+      }
+      std::string active_layer = path.layer;
+      std::optional<std::pair<int64_t, int64_t>> previous;
+      for (const auto& step : path.steps) {
+        if (const auto* point = std::get_if<ph::Route_point>(&step)) {
+          const auto here = std::pair{point->x, point->y};
+          if (previous) {
+            const auto on_layer = tech.layers.find(active_layer);
+            double      factor = on_layer == tech.layers.end() ? 1.0 : on_layer->second.resistance * on_layer->second.capacitance;
+            if (!std::isfinite(factor) || factor <= 0) {
+              factor = 1.0;
+            }
+            const auto length = std::abs(here.first - previous->first) + std::abs(here.second - previous->second);
+            total += factor * static_cast<double>(length) * static_cast<double>(length);
+          }
+          previous = here;
+        } else if (const auto* via = std::get_if<ph::Route_via>(&step)) {
+          if (const auto found = tech.vias.find(via->name); found != tech.vias.end()) {
+            std::set<std::string> metals;
+            for (const auto& shape : found->second.shapes) {
+              if (tech.layers.contains(shape.layer)) {
+                metals.insert(shape.layer);
+              }
+            }
+            if (metals.contains(active_layer) && metals.size() >= 2) {
+              const auto next = std::ranges::find_if(metals, [&](const auto& name) { return name != active_layer; });
+              if (next != metals.end()) {
+                active_layer = *next;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return total;
+}
+
+int64_t relative_delay_delta(double baseline, double candidate) {
+  if (!std::isfinite(baseline) || !std::isfinite(candidate) || baseline <= 0) {
+    return 0;
+  }
+  const double delta = std::clamp((candidate - baseline) / baseline * 1000.0, -10000.0, 10000.0);
+  return static_cast<int64_t>(std::llround(delta));
+}
 }  // namespace
 
 Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floorplan fp, const Frame& frame,
-                                           const Settings& settings, const std::vector<Blocked_pin>& blocked, int check_limit) {
+                                           const Settings& settings, const std::vector<Blocked_pin>& blocked, int check_limit,
+                                           bool timing_only) {
   Joint_window_result                result;
   std::map<std::string, Blocked_pin> opens;
   for (const auto& pin : blocked) {
@@ -52,6 +107,8 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
   std::vector<detail::Window_nogood> nogoods;
   std::map<std::string, size_t> variable;
   const auto                    pin_timing_risks = detail::make_window_pin_timing_risks(frame.pin_slack);
+  const auto                    pin_urgencies = detail::make_window_pin_timing_urgencies(frame.pin_slack);
+  const auto                    tech = timing_only ? ph::read_lef(frame.lefs) : ph::Technology{};
   bool                          can_connect = false;
   for (const auto& [i, alts] : pool) {
     const auto& net  = fp.nets[i];
@@ -64,11 +121,19 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
       pins.push_back(ph::connection_label(connection));
     }
     const auto timing_risk = detail::window_timing_risk(pins, pin_timing_risks, net.use == "CLOCK");
+    int64_t     setup_urgency = 0, hold_urgency = 0;
+    for (const auto& pin : pins) {
+      if (const auto found = pin_urgencies.find(pin); found != pin_urgencies.end()) {
+        setup_urgency = std::max(setup_urgency, found->second.setup);
+        hold_urgency  = std::max(hold_urgency, found->second.hold);
+      }
+    }
+    const auto baseline_delay = timing_only ? wire_delay_proxy(net.wires, tech) : 0.0;
     // Minimize opens, then unresolved-open risk and edits to timing-sensitive routed nets,
     // then all edits and route paths. Equal scores retain the first candidate.
     options.push_back({
         nullptr,
-        Score{open, open ? timing_risk : 0, 0, 0},
+        Score{open, open ? timing_risk : 0, 0, 0, 0, 0},
         {},
         false
     });
@@ -81,9 +146,12 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
         paths += wire.paths.size();
       }
       domain.push_back(options.size());
+      const auto candidate_delay = timing_only ? wire_delay_proxy(alt.wires, tech) : 0.0;
+      const auto delay_delta = timing_only ? relative_delay_delta(baseline_delay, candidate_delay) : 0;
+      const auto timing_delta = delay_delta * (setup_urgency - hold_urgency);
       options.push_back({
           &alt,
-          Score{0, !open ? timing_risk : 0, 1, paths},
+          Score{0, !open ? timing_risk : 0, timing_delta, 0, 1, paths},
           {},
           false
       });
@@ -92,12 +160,16 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
       options.pop_back();
       continue;
     }
+    if (timing_only && setup_urgency + hold_urgency == 0) {
+      options.resize(domain.front());
+      continue;
+    }
     can_connect    |= open;
     variable[name]  = domains.size();
     domains.push_back(std::move(domain));
     indices.push_back(i);
   }
-  if (!can_connect) {
+  if (!can_connect && !timing_only) {
     return result;
   }
   Frame inspect;
@@ -119,7 +191,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
         closed += opens.contains(fp.nets[indices[i]].name.str());
       }
     }
-    if (!closed) {
+    if (!closed && !timing_only) {
       break;
     }
     std::vector<std::vector<ph::Wire>> originals;

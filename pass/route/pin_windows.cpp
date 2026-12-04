@@ -21,6 +21,7 @@
 #include "inou/lefdef/routing_connectivity.hpp"
 #include "pass/route/route_tech.hpp"
 #include "pass/route/window_choices.hpp"
+#include "pass/route/window_choices_solver.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -224,6 +225,60 @@ struct Endpoint_batches {
   }
 };
 
+Sites timing_targets(const ph::Floorplan& fp, const Frame& frame, const ph::Technology& tech, double margin_ps) {
+  Sites targets;
+  const auto urgencies = detail::make_window_pin_timing_urgencies(frame.pin_slack, margin_ps);
+  for (const auto& [label, urgency] : urgencies) {
+    if (urgency.setup + urgency.hold == 0) {
+      continue;
+    }
+    const auto separator = label.rfind(':');
+    if (separator == std::string::npos) {
+      continue;  // Port endpoints have no movable neighboring-cell window.
+    }
+    const auto instance = label.substr(0, separator);
+    const auto pin_name = label.substr(separator + 1);
+    const auto component = std::ranges::find(fp.components, instance, [](const auto& c) { return c.name.str(); });
+    if (component == fp.components.end()) {
+      continue;
+    }
+    const auto macro = tech.macros.find(component->macro.str());
+    if (macro == tech.macros.end()) {
+      continue;
+    }
+    const auto pin = macro->second.pins.find(pin_name);
+    if (pin == macro->second.pins.end() || pin->second.shapes.empty()) {
+      continue;
+    }
+    auto rect = ph::placed_rect(macro->second, component->place, fp.dbu, pin->second.shapes.front().rect);
+    for (size_t i = 1; i < pin->second.shapes.size(); ++i) {
+      const auto next = ph::placed_rect(macro->second, component->place, fp.dbu, pin->second.shapes[i].rect);
+      rect.xl = std::min(rect.xl, next.xl);
+      rect.yl = std::min(rect.yl, next.yl);
+      rect.xh = std::max(rect.xh, next.xh);
+      rect.yh = std::max(rect.yh, next.yh);
+    }
+    const int x = int(std::llround((rect.xl + rect.xh) / 2));
+    const int y = int(std::llround((rect.yl + rect.yh) / 2));
+    for (const auto& net : fp.nets) {
+      if (std::ranges::any_of(net.connections, [&](const auto& connection) {
+            const auto connected = connection.instance == "PIN"
+                                      ? connection.pin.str()
+                                      : connection.instance.str() + ":" + connection.pin.str();
+            return connected == label;
+          })) {
+        targets.push_back({net.name.str(), instance, label, x, y, 0});
+      }
+    }
+  }
+  std::ranges::sort(targets, {}, [](const auto& target) { return std::tie(target.x, target.y, target.net, target.pin); });
+  targets.erase(std::unique(targets.begin(), targets.end(), [](const auto& a, const auto& b) {
+                  return a.net == b.net && a.pin == b.pin;
+                }),
+                targets.end());
+  return targets;
+}
+
 // The full-frame verifier names every bare net. A partial search can give a new
 // failed pin only for a net it attempted. Keep the last known site for a net
 // that is still bare on this same placement and return any newly opened nets.
@@ -360,8 +415,10 @@ int64_t expansions(const std::string& stats) {
 }  // namespace
 
 void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Technology& tech, int trials, Outcome& result,
-                        int probe_limit, int terminal_limit, int batch_terminals, int joint_checks, int endpoint_batch) {
-  if (trials <= 0 || !base.verify || !frame.floorplan || result.blocked_pins.empty() || !only_opens(result)) {
+                        int probe_limit, int terminal_limit, int batch_terminals, int joint_checks, int endpoint_batch,
+                        double timing_margin_ps) {
+  if (trials <= 0 || !base.verify || !frame.floorplan
+      || (result.blocked_pins.empty() && timing_margin_ps <= 0) || !only_opens(result)) {
     return;
   }
   const int64_t initial_work = expansions(result.stats);
@@ -725,8 +782,69 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
     }
   }
 
+  int timing_trials = 0, timing_accepted = 0;
+  if (timing_margin_ps > 0 && layouts[best].blocked.empty() && attempts < trials
+      && (!base.work_limit || initial_work + spent < base.work_limit)) {
+    const auto targets = timing_targets(root, frame, tech, timing_margin_ps);
+    Endpoint_batches timing_endpoints;
+    timing_endpoints.prepare(root, targets, {}, resolve_clock_list(root, base.clock_nets));
+    const size_t batch_size = endpoint_batch > 0 ? size_t(endpoint_batch) : 8;
+    while (attempts < trials && (!base.work_limit || initial_work + spent < base.work_limit)) {
+      const auto selected_indices = timing_endpoints.take(root, targets, batch_size);
+      if (selected_indices.empty()) {
+        break;
+      }
+      auto fp = root;
+      std::set<std::string> selected;
+      for (auto i : selected_indices) {
+        fp.nets[i].wires.clear();
+        selected.insert(fp.nets[i].name.str());
+      }
+      ++attempts;
+      ++timing_trials;
+      const auto stem = scratch.path / ("timing-" + std::to_string(timing_trials));
+      Frame trial;
+      trial.output_def = stem.string() + ".def";
+      trial.lefs = frame.lefs;
+      trial.floorplan = std::make_shared<const ph::Floorplan>(std::move(fp));
+      trial.pin_slack = frame.pin_slack;
+      Settings timing = opt;
+      timing.only = stem.string() + ".nets";
+      write_selection(timing.only, selected);
+      timing.recovery_only = false;
+      timing.final_passes = 0;
+      timing.ripup = 0;
+      timing.anchor_frac = 0;
+      timing.tile_move = false;
+      timing.verify = true;
+      timing.work_limit = base.work_limit ? base.work_limit - initial_work - spent : 0;
+      if (!base.verify_report.empty()) {
+        timing.verify_report = trial.output_def + ".tsv";
+      }
+      ph::Floorplan routed;
+      auto patch = route_frame(trial, timing, &routed);
+      const auto work = expansions(patch.stats);
+      spent += work;
+      bool fixed_unchanged = routed.components == root.components && routed.nets.size() == root.nets.size()
+                             && routed.nets.size() == trial.floorplan->nets.size();
+      for (size_t i = 0; fixed_unchanged && i < routed.nets.size(); ++i) {
+        const auto& before = trial.floorplan->nets[i];
+        const auto& after = routed.nets[i];
+        fixed_unchanged = root.nets[i].name == after.name && root.nets[i].connections == after.connections
+                          && (selected.contains(before.name.str()) || before.wires == after.wires);
+      }
+      if (fixed_unchanged && patch.blocked_pins.empty() && patch.findings.empty() && patch.verify_findings.empty()) {
+        collect_window_choices(choices, root, routed, selected, patch.access);
+      }
+      fs::remove(trial.output_def);
+      if (!base.verify_report.empty()) {
+        fs::remove(timing.verify_report);
+      }
+    }
+  }
+
   w.EndArray();
-  if (!choices.empty() && !layouts[best].blocked.empty()) {
+  if (!choices.empty() && (!layouts[best].blocked.empty() || timing_margin_ps > 0)) {
     auto current = best ? ph::read_def(layouts[best].file.string()) : root;
     if (best) {
       std::set<std::string> changed;
@@ -743,13 +861,27 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
     if (!base.verify_report.empty()) {
       verify.verify_report = joint.output_def + ".tsv";
     }
-    auto mixed = combine_window_choices(choices, std::move(current), joint, verify, layouts[best].blocked, joint_checks);
+    const bool timing_only = layouts[best].blocked.empty() && timing_margin_ps > 0;
+    auto mixed = combine_window_choices(choices,
+                                       std::move(current),
+                                       joint,
+                                       verify,
+                                       layouts[best].blocked,
+                                       joint_checks,
+                                       timing_only);
     w.Key("joint_checks");
     w.Int(mixed.checks);
     w.Key("joint_states");
     w.Uint64(mixed.states);
     w.Key("joint_nogoods");
     w.Uint64(mixed.nogoods);
+    w.Key("timing_only");
+    w.Bool(timing_only);
+    w.Key("joint_changed_nets");
+    w.Uint64(mixed.changed.size());
+    if (timing_only) {
+      timing_accepted = int(mixed.changed.size());
+    }
     if (!mixed.changed.empty()) {
       auto& patch = mixed.checked;
       layouts.push_back({joint.output_def,
@@ -766,6 +898,10 @@ void repair_pin_windows(const Frame& frame, const Settings& base, const ph::Tech
   w.Uint64(layouts[best].blocked.size());
   w.Key("trials");
   w.Int(attempts);
+  w.Key("timing_trials");
+  w.Int(timing_trials);
+  w.Key("timing_accepted_nets");
+  w.Int(timing_accepted);
   w.Key("expansions");
   w.Int64(spent);
   w.Key("probes");
