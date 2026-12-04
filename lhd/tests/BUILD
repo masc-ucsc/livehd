@@ -801,6 +801,14 @@ sh_test(
     data = ["//lhd"],
 )
 
+sh_test(
+    name = "sim_hier_array_element_test",
+    size = "medium",
+    srcs = ["sim_hier_array_element_test.sh"],
+    data = ["//lhd"],
+    env = {"LHD": "lhd/lhd"},
+)
+
 [sh_test(
     name = "lhd_loop_independent_clocks_%s_%s_smoke" % (design, backend),
     srcs = ["lhd_loop_independent_clocks_smoke.sh"],

@@ -792,6 +792,17 @@ private:
   void                           declare_xmr_nets(const slang::ast::InstanceBodySymbol& body);
   void                           bind_xmr_exports(const slang::ast::InstanceBodySymbol& body);
   std::optional<std::string>     read_xmr(const slang::ast::ValueSymbol& sym, slang::SourceRange range);
+  struct Xmr_element {
+    const slang::ast::ValueSymbol* sym = nullptr;
+    std::vector<int64_t> idx;
+    const slang::ast::Type* type = nullptr;
+    std::string suffix() const;
+  };
+  static std::optional<Xmr_element> xmr_element_of(const slang::ast::Expression& expr, const slang::ast::Symbol& scope);
+  std::optional<Xmr_element> xmr_resolve_leaf(const slang::ast::InstanceBodySymbol& body, const std::string& rel);
+  std::optional<std::string> read_xmr_element(const slang::ast::Expression& expr);
+  std::string read_xmr_element(const Xmr_element& el, slang::SourceRange range);
+  std::string read_own_element(const Xmr_element& el, slang::SourceRange range);
   void lower_instance(const slang::ast::InstanceSymbol& inst);
   // Blackbox instance (slang UninstantiatedDef, i.e. --ignore-unknown-modules):
   // no definition, so port directions come from the collect-pass inference

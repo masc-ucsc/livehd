@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <charconv>
 #include <functional>
 #include <span>
 #include <type_traits>
@@ -1904,14 +1905,14 @@ void Slang_context::emit_module_io(const slang::ast::InstanceSymbol& symbol, con
   if (auto it = xmr_exports_.find(&body); it != xmr_exports_.end()) {
     auto& ln = *builder_.lnast;
     for (const auto& rel : it->second) {
-      const auto* leaf = xmr_resolve(body, rel);
+      const auto leaf = xmr_resolve_leaf(body, rel);
       const auto port = xmr_port(body, rel);
-      if (leaf == nullptr || !leaf->getType().isIntegral()) {
+      if (!leaf || !leaf->type->isIntegral()) {
         emit_unsupported(symbol.location, "unsupported-hierarchical-reference",
                          "cannot export '" + rel + "' from module '" + std::string(symbol.getDefinition().name) + "' to its parent");
         continue;
       }
-      auto ti = tinfo(leaf->getType());
+      auto ti = tinfo(*leaf->type);
       auto entry = ln.add_child(out_tup, Lnast_ntype::create_store());
       ln.add_child(entry, Lnast_node::create_ref(port));
       ln.add_child(entry, Lnast_node::create_const("nil"));
@@ -8625,23 +8626,79 @@ void Slang_context::scan_hier_refs(const slang::ast::RootSymbol& root) {
       visitDefault(b);
       body = outer;
     }
+    void add(const slang::ast::ValueSymbol& leaf, const std::vector<const slang::ast::InstanceSymbol*>& hops, std::string_view suffix) {
+      for (const auto* inst : hops) {
+        auto& rels = ctx.xmr_exports_[lowering_body(*inst)];
+        auto rel = xmr_rel(leaf, *inst) + std::string(suffix);
+        if (std::find(rels.begin(), rels.end(), rel) == rels.end()) {
+          rels.push_back(std::move(rel));
+        }
+      }
+    }
     void handle(const slang::ast::HierarchicalValueExpression& e) {
       if (body != nullptr && is_xmr_kind(e.symbol)) {
         if (auto hops = ctx.xmr_hops(e.symbol, *body)) {
-          for (const auto* inst : *hops) {
-            auto& rels = ctx.xmr_exports_[lowering_body(*inst)];
-            auto rel = xmr_rel(e.symbol, *inst);
-            if (std::find(rels.begin(), rels.end(), rel) == rels.end()) {
-              rels.push_back(std::move(rel));
-            }
-          }
+          add(e.symbol, *hops, "");
         }
       }
       visitDefault(e);
     }
+    void handle(const slang::ast::ElementSelectExpression& es) {
+      if (body != nullptr) {
+        if (auto el = xmr_element_of(es, body->asSymbol())) {
+          if (auto hops = ctx.xmr_hops(*el->sym, *body); hops && !hops->empty()) {
+            add(*el->sym, *hops, el->suffix());
+            return;
+          }
+        }
+      }
+      visitDefault(es);
+    }
   };
   Scan scan(*this);
   root.visit(scan);
+}
+
+std::string Slang_context::Xmr_element::suffix() const {
+  std::string out;
+  for (const auto k : idx) {
+    absl::StrAppend(&out, "[", k, "]");
+  }
+  return out;
+}
+
+std::optional<Slang_context::Xmr_element> Slang_context::xmr_element_of(const slang::ast::Expression& expr, const slang::ast::Symbol& scope) {
+  std::vector<const slang::ast::Expression*> sels;
+  const slang::ast::Expression* e = &expr;
+  while (e->kind == ExpressionKind::ElementSelect) {
+    const auto& es = e->as<slang::ast::ElementSelectExpression>();
+    if (!es.value().type->getCanonicalType().isUnpackedArray()) {
+      return std::nullopt;
+    }
+    sels.push_back(&es.selector());
+    e = &es.value();
+  }
+  if (sels.empty() || e->kind != ExpressionKind::HierarchicalValue || !expr.type->isIntegral()) {
+    return std::nullopt;
+  }
+  const auto& sym = e->as<slang::ast::HierarchicalValueExpression>().symbol;
+  if (!is_xmr_kind(sym)) {
+    return std::nullopt;
+  }
+  Xmr_element el{&sym, {}, expr.type};
+  slang::ast::EvalContext ec(scope);
+  for (auto it = sels.rbegin(); it != sels.rend(); ++it) {
+    const auto cv = (*it)->eval(ec);
+    if (cv.bad() || !cv.isInteger() || cv.integer().hasUnknown()) {
+      return std::nullopt;
+    }
+    const auto k = cv.integer().as<int64_t>();
+    if (!k) {
+      return std::nullopt;
+    }
+    el.idx.push_back(*k);
+  }
+  return el;
 }
 
 const slang::ast::ValueSymbol* Slang_context::xmr_resolve(const slang::ast::InstanceBodySymbol& body, const std::string& rel) {
@@ -8674,51 +8731,93 @@ const slang::ast::ValueSymbol* Slang_context::xmr_resolve(const slang::ast::Inst
   return found == it->second.end() ? nullptr : found->second;
 }
 
+std::optional<Slang_context::Xmr_element> Slang_context::xmr_resolve_leaf(const slang::ast::InstanceBodySymbol& body, const std::string& rel) {
+  if (const auto* whole = xmr_resolve(body, rel)) {
+    return Xmr_element{whole, {}, &whole->getType()};
+  }
+  std::vector<int64_t> idx;
+  size_t cut = rel.size();
+  while (cut > 0 && rel[cut - 1] == ']') {
+    const auto open = rel.rfind('[', cut - 1);
+    if (open == std::string::npos) {
+      return std::nullopt;
+    }
+    int64_t k = 0;
+    const auto txt = std::string_view(rel).substr(open + 1, cut - open - 2);
+    if (const auto [end, ec] = std::from_chars(txt.data(), txt.data() + txt.size(), k); ec != std::errc{} || end != txt.data() + txt.size()) {
+      return std::nullopt;
+    }
+    idx.insert(idx.begin(), k);
+    cut = open;
+  }
+  const auto* sym = idx.empty() ? nullptr : xmr_resolve(body, rel.substr(0, cut));
+  if (sym == nullptr) {
+    return std::nullopt;
+  }
+  const slang::ast::Type* type = &sym->getType();
+  for (size_t d = 0; d < idx.size(); ++d) {
+    const auto& ct = type->getCanonicalType();
+    if (ct.kind != SymbolKind::FixedSizeUnpackedArrayType) {
+      return std::nullopt;
+    }
+    type = &ct.as<slang::ast::FixedSizeUnpackedArrayType>().elementType;
+  }
+  return Xmr_element{sym, std::move(idx), type};
+}
+
 // Before the body lowers: one wire per child signal this module reads, for its
 // own references and for the exports it passes up from deeper instances.
 void Slang_context::declare_xmr_nets(const slang::ast::InstanceBodySymbol& body) {
-  using Need = std::function<void(const slang::ast::ValueSymbol&, slang::SourceLocation)>;
-  Need need = [&](const slang::ast::ValueSymbol& leaf, slang::SourceLocation loc) {
-    auto hops = xmr_hops(leaf, body);
+  using Need = std::function<bool(const Xmr_element&, slang::SourceLocation)>;
+  Need need = [&](const Xmr_element& leaf, slang::SourceLocation loc) {
+    auto hops = xmr_hops(*leaf.sym, body);
     if (!hops || hops->empty()) {
-      return;  // local, or upward (diagnosed at the read)
+      return false;
     }
     const auto* inst = hops->front();
-    auto key = std::make_pair(inst, xmr_rel(leaf, *inst));
+    auto key = std::make_pair(inst, xmr_rel(*leaf.sym, *inst) + leaf.suffix());
     if (xmr_nets_.contains(key)) {
-      return;
+      return true;
     }
-    const auto& type = leaf.getType();
-    if (!type.isIntegral()) {
+    if (!leaf.type->isIntegral()) {
       emit_unsupported(loc, "unsupported-hierarchical-reference",
-                       "'" + leaf.getHierarchicalPath() + "' is read from another module but is not an integral value");
-      return;
+                       "'" + leaf.sym->getHierarchicalPath() + "' is read from another module but is not an integral value",
+                       "a child's unpacked array is read one constant element at a time");
+      return true;
     }
-    auto ti = tinfo(type);
+    auto ti = tinfo(*leaf.type);
     auto name = ref_name_of_raw(unique_suffixed(absl::StrCat(inst->name, "__", xmr_ident(key.second)), "__xmr"));
     builder_.create_declare_stmts(name, "wire", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
     xmr_nets_.emplace(std::move(key), Xmr_net{std::move(name), ti.bits, ti.is_signed});
+    return true;
   };
 
   if (auto it = xmr_exports_.find(&body); it != xmr_exports_.end()) {
     for (const auto& rel : it->second) {
-      if (const auto* leaf = xmr_resolve(body, rel)) {
-        need(*leaf, leaf->location);
+      if (const auto leaf = xmr_resolve_leaf(body, rel)) {
+        need(*leaf, leaf->sym->location);
       }
     }
   }
   struct Refs : slang::ast::ASTVisitor<Refs, slang::ast::VisitFlags::AllGood> {
     const Need& need;
-    explicit Refs(const Need& n) : need(n) {}
+    const slang::ast::InstanceBodySymbol& body;
+    Refs(const Need& n, const slang::ast::InstanceBodySymbol& b) : need(n), body(b) {}
     void handle(const slang::ast::InstanceSymbol&) {}  // a child's own refs are its business
     void handle(const slang::ast::HierarchicalValueExpression& e) {
       if (is_xmr_kind(e.symbol)) {
-        need(e.symbol, e.sourceRange.start());
+        need(Xmr_element{&e.symbol, {}, &e.symbol.getType()}, e.sourceRange.start());
       }
       visitDefault(e);
     }
+    void handle(const slang::ast::ElementSelectExpression& es) {
+      if (const auto el = xmr_element_of(es, body.asSymbol()); el && need(*el, es.sourceRange.start())) {
+        return;
+      }
+      visitDefault(es);
+    }
   };
-  Refs refs(need);
+  Refs refs(need, body);
   body.visit(refs);
 }
 
@@ -8729,12 +8828,14 @@ void Slang_context::bind_xmr_exports(const slang::ast::InstanceBodySymbol& body)
     return;
   }
   for (const auto& rel : it->second) {
-    const auto* leaf = xmr_resolve(body, rel);
-    if (leaf == nullptr || !leaf->getType().isIntegral()) {
+    const auto leaf = xmr_resolve_leaf(body, rel);
+    if (!leaf || !leaf->type->isIntegral()) {
       continue;  // diagnosed in emit_module_io / declare_xmr_nets
     }
-    auto ti = tinfo(leaf->getType());
-    auto value = read_symbol(*leaf, slang::SourceRange(leaf->location, leaf->location));  // a deeper leaf goes via read_xmr
+    auto ti = tinfo(*leaf->type);
+    const slang::SourceRange at(leaf->sym->location, leaf->sym->location);
+    const auto hops = xmr_hops(*leaf->sym, body);
+    auto value = leaf->idx.empty() ? read_symbol(*leaf->sym, at) : hops && hops->empty() ? read_own_element(*leaf, at) : read_xmr_element(*leaf, at);
     builder_.create_assign_stmts(xmr_port(body, rel), fit_wrap(value, ti.bits, ti.is_signed));
   }
 }
@@ -8758,6 +8859,82 @@ std::optional<std::string> Slang_context::read_xmr(const slang::ast::ValueSymbol
                    "'" + sym.getHierarchicalPath() + "' is " + (hops ? "a child signal this module cannot bind" : "not below this module"),
                    "only downward reads into child module instances are supported");
   return "0";
+}
+
+std::optional<std::string> Slang_context::read_xmr_element(const slang::ast::Expression& expr) {
+  const slang::ast::Expression* base = &expr;
+  while (base->kind == ExpressionKind::ElementSelect) {
+    base = &base->as<slang::ast::ElementSelectExpression>().value();
+  }
+  if (body_ == nullptr || base->kind != ExpressionKind::HierarchicalValue) {
+    return std::nullopt;
+  }
+  const auto& sym = base->as<slang::ast::HierarchicalValueExpression>().symbol;
+  if (!is_xmr_kind(sym) || sym.getParentScope() == body_) {
+    return std::nullopt;
+  }
+  const auto hops = xmr_hops(sym, *body_);
+  if (hops && hops->empty()) {
+    return std::nullopt;
+  }
+  if (const auto el = xmr_element_of(expr, body_->asSymbol())) {
+    return read_xmr_element(*el, expr.sourceRange);
+  }
+  emit_unsupported(expr.sourceRange, "unsupported-hierarchical-reference",
+                   "'" + sym.getHierarchicalPath() + "' is indexed from another module by a value that is not a constant",
+                   "a child's unpacked array is read one constant element at a time");
+  return "0";
+}
+
+std::string Slang_context::read_xmr_element(const Xmr_element& el, slang::SourceRange range) {
+  const auto hops = body_ != nullptr ? xmr_hops(*el.sym, *body_) : std::nullopt;
+  if (hops && !hops->empty()) {
+    auto it = xmr_nets_.find(std::make_pair(hops->front(), xmr_rel(*el.sym, *hops->front()) + el.suffix()));
+    if (it != xmr_nets_.end()) {
+      return read_leaf(it->second.name);
+    }
+  }
+  emit_unsupported(
+      range, "unsupported-hierarchical-reference",
+      "'" + el.sym->getHierarchicalPath() + el.suffix() + "' is " + (hops ? "a child array element this module cannot bind" : "not below this module"),
+      "only downward reads into child module instances are supported");
+  return "0";
+}
+
+std::string Slang_context::read_own_element(const Xmr_element& el, slang::SourceRange range) {
+  const auto& sym = *el.sym;
+  if (!declared_.contains(&sym) && !input_syms_.contains(&sym)) {
+    declare_value_symbol(sym, false);
+  }
+  const auto mit = mem_info_.find(&sym);
+  if (mit == mem_info_.end() || el.idx.size() != mit->second.rank()) {
+    emit_unsupported(range, "unsupported-hierarchical-reference",
+                     "cannot export element '" + std::string(sym.name) + el.suffix() + "' of an array this module does not lower as a memory");
+    return "0";
+  }
+  const auto& mi = mit->second;
+  if (flat_port_syms_.contains(&sym)) {
+    const int flat_bits = mi.elem_bits * static_cast<int>(mi.size);
+    const int64_t lo_bit = (mi.descending ? el.idx[0] - mi.lower : mi.upper - el.idx[0]) * mi.elem_bits;
+    if (lo_bit < 0 || lo_bit + mi.elem_bits > flat_bits) {
+      emit_warning(range, "select-out-of-range", "bitwidth", "constant array select is out of range: reads X");
+      return "0";
+    }
+    auto p = to_pattern(to_int_value(read_symbol(sym, range)), flat_bits, false);
+    auto r = extract_field(p, lo_bit, mi.elem_bits);
+    return mi.elem_signed ? builder_.create_sext_stmts(r, std::to_string(mi.elem_bits - 1)) : r;
+  }
+  int64_t entry = 0;
+  for (size_t k = 0; k < el.idx.size(); ++k) {
+    const auto d = mi.dims.empty() ? Mem_info::Dim{mi.lower, mi.size} : mi.dims[k];
+    if (el.idx[k] < d.lower || el.idx[k] - d.lower >= d.width) {
+      emit_warning(range, "select-out-of-range", "bitwidth", "constant array select is out of range: reads X");
+      return "0";
+    }
+    entry = entry * d.width + (el.idx[k] - d.lower);
+  }
+  auto value = read_mem_entry(mi, write_target_of(sym), std::to_string(entry));
+  return mi.elem_signed ? builder_.create_sext_stmts(value, std::to_string(mi.elem_bits - 1)) : value;
 }
 
 void Slang_context::lower_instance(const slang::ast::InstanceSymbol& inst) {

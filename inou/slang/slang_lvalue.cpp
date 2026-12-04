@@ -1507,6 +1507,9 @@ std::string Slang_context::lower_unpacked_read(const slang::ast::Expression& exp
     emit_unsupported(expr.sourceRange, "unsupported-array-read", "only single-element reads of unpacked arrays are supported by --reader slang");
     return "0";
   }
+  if (auto child = read_xmr_element(expr)) {
+    return *child;
+  }
   std::vector<const slang::ast::Expression*> sels;
   const auto& base = *peel_unpacked_chain(expr, sels);
   const auto* base_sym = resolve_base_symbol(base);
