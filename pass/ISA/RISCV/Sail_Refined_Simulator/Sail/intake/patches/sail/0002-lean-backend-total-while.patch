@@ -1,0 +1,100 @@
+diff --git a/src/sail_lean_backend/pretty_print_lean.ml b/src/sail_lean_backend/pretty_print_lean.ml
+--- a/src/sail_lean_backend/pretty_print_lean.ml
++++ b/src/sail_lean_backend/pretty_print_lean.ml
+@@ -705,6 +705,13 @@
+   | false, Some ty -> [string "ExceptM"; ty; doc]
+   | false, None -> [string "Id"; doc]
+ 
++(* The `while` loops without a termination measure of the declaration being printed, numbered from 0. *)
++let while_count = ref 0
++
++(* The fuel a `while` without a termination measure runs with: far more iterations than any run
++   can make, and a machine integer in Lean's runtime (below 2^63). *)
++let while_default_fuel = "(2 ^ 62)"
++
+ let match_or_match_bv (is_match_bv : bool) brs = if is_match_bv then "match_bv " else "match "
+ 
+ let rec doc_match_clause (is_bv : bool) (as_monadic : bool) ctx (Pat_aux (cl, l) as p) =
+@@ -776,6 +783,43 @@
+   let cond_effects = has_effect cond in
+   let vartuple_pp, base_lambda = make_loop_vars [] varstuple in
+   let vars_pp, body_ctx = name_loop_vars ctx in
++  match loop_kind with
++  | `While ->
++      (* A `while` without a termination measure. Lean's own `while` is partial (`Loop.forIn`), so the
++         kernel cannot unfold it. It is emitted as a total loop with fuel instead: three local
++         definitions, which Lean lifts to named top-level ones (with the variables they use as extra
++         arguments). `<f>.while_cond_<k>` is the condition and `<f>.while_body_<k>` one iteration, on
++         the loop variables; `<f>.while_<k>` is at most `fuel` iterations (lean-sail's `whileFuelM`).
++         The loop runs with fuel [while_default_fuel]. The body is printed once, so nested loops are
++         numbered in order. Only the combinator is in the scope of `fuel`, so it hides no variable of
++         the model. *)
++      let k = !while_count in
++      while_count := k + 1;
++      let name what = string (Printf.sprintf "while_%s%d" what k) in
++      let vars_typ_pp = doc_typ (context_with_env ctx (env_of varstuple)) (typ_of varstuple) in
++      let monad_pp typ_pp = separate space (prepend_monad ctx varstuple typ_pp) in
++      let vars_binder_pp = parens (separate space [vars_pp; colon; vars_typ_pp]) in
++      let unpack_pp = string "let " ^^ vartuple_pp ^^ space ^^ coloneq ^^ space ^^ vars_pp in
++      let local_def what typ_pp d =
++        prefix 2 1
++          (separate space [string "let rec"; name what; vars_binder_pp; colon; monad_pp typ_pp; coloneq; string "do"])
++          (unpack_pp ^^ hardline ^^ d)
++      in
++      let cond_def = local_def "cond_" (string "Bool") (doc_exp true ctx cond) in
++      let body_def = local_def "body_" vars_typ_pp (doc_exp true body_ctx body) in
++      let loop_def =
++        prefix 2 1
++          (separate space
++             [string "let rec"; name ""; string "(fuel : Nat)"; vars_binder_pp; colon; monad_pp vars_typ_pp; coloneq]
++          )
++          (separate space [string "whileFuelM fuel"; name "cond_"; vars_pp; name "body_"])
++      in
++      let call =
++        separate space
++          [string "let"; vars_pp; leftarrow; parens (separate space [name ""; string while_default_fuel; vartuple_pp])]
++      in
++      separate hardline [cond_def; body_def; loop_def; call; wrap_with_pure as_monadic vars_pp]
++  | `WhileFuel | `UntilFuel | `Until -> (
+   let body_pp = doc_exp body_effects body_ctx body in
+   let vars_dec_pp = string "let mut " ^^ vars_pp ^^ string " := " ^^ vartuple_pp in
+   let cond_pp = doc_exp cond_effects ctx cond in
+@@ -783,13 +827,7 @@
+   let loop_cond = wrap_with_left_arrow cond_effects (prefix 2 1 cond_pp vars_pp) in
+   let measure = Option.map (fun m -> parens (string "fuel :=" ^^ doc_exp false ctx m)) measure in
+   match loop_kind with
+-  | `While ->
+-      let loop_head = prefix 2 1 (string "while " ^^ loop_cond) (string "do") in
+-      let arrow = if body_effects then leftarrowdo else coloneq in
+-      let loop_body_1 = string "let " ^^ vartuple_pp ^^ space ^^ coloneq ^^ space ^^ vars_pp in
+-      let loop_body = loop_body_1 ^^ hardline ^^ prefix 2 1 (vars_pp ^^ space ^^ arrow) body_pp in
+-      let full_loop = prefix 2 1 loop_head loop_body in
+-      separate hardline [vars_dec_pp; full_loop; wrap_with_pure as_monadic vars_pp]
++  | `While -> raise (Reporting.err_unreachable l __POS__ "while is printed above")
+   | `WhileFuel | `UntilFuel ->
+       let measure = Option.get measure in
+       let cond_pp = parens (string "fun " ^^ vartuple_pp ^^ string " => " ^^ doc_exp true ctx cond) in
+@@ -811,6 +849,7 @@
+       let loop_body = loop_body_1 ^^ hardline ^^ prefix 2 1 (vars_pp ^^ space ^^ arrow) body_pp in
+       let full_loop = prefix 2 1 loop_head loop_body in
+       separate hardline [vars_dec_pp; full_loop; loop_footer; wrap_with_pure as_monadic vars_pp]
++    )
+ 
+ and doc_exp (as_monadic : bool) ctx (E_aux (e, (l, annot)) as full_exp) =
+   let env = env_of_tannot annot in
+@@ -1211,6 +1250,7 @@
+   match funcl with Pat_aux (Pat_exp (pat, _), _) -> pat | Pat_aux (Pat_when (pat, _, _), _) -> pat
+ 
+ let doc_funcl ctx meas funcl =
++  while_count := 0;
+   let comment, signature, ctx, fixup_binders = doc_funcl_init ctx.global funcl in
+   let fnpat = pat_of_funcl funcl in
+   let termination = doc_termination fixup_binders ctx fnpat meas in
+@@ -1309,6 +1349,7 @@
+ 
+ (* Copied from the Coq PP *)
+ let doc_val ctx pat exp =
++  while_count := 0;
+   let global, id, pat_typ =
+     match pat with
+     | P_aux (P_typ (typ, P_aux (P_id id, _)), _) -> (ctx.global, id, Some typ)

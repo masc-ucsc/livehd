@@ -11,10 +11,15 @@ as a test oracle (about 58k instructions/s), not as the simulator.
 The start mirrors the C emulator's `init_sail`: the configuration registers (`sail_model_init`),
 `set_pc_reset_address <entry>`, `enable_htif <tohost>` (the ELF symbol `tohost`), `init_model`,
 `init_boot_requirements`. The step loop mirrors its loop: `try_step <n> true`, counting retired
-steps, and `tick_clock` every `plat_insns_per_tick` retired instructions. `loop:sail` runs Sail's
-own `loop` instead; `loop:fuel` runs `sailRunN max`, the bridge's copy of that loop with fuel
-(`LIFTRVSail/Bridge/Loop.lean`), which `tests/sail_loop_test.sh` compares with `loop:sail`. It
-stops when HTIF signals done, on a model error, or after `max` steps (default 10^7).
+steps, and `tick_clock` every `plat_insns_per_tick` retired instructions. It stops when HTIF
+signals done, on a model error, or after `max` steps (default 10^7).
+
+Two options run Sail's own generated loop instead (`steps` is then 0: Sail's loop does not report
+it). `loop:sail` runs Sail's `loop`, which is `loop.while_0` with fuel `2 ^ 62` from the loop
+variables `(0, 0)`. `loop:fuel` runs `loop.while_0 max (0, 0)`: the same generated loop, with the
+step limit as its fuel; it is the definition the bridge's theorems speak of
+(`LIFTRVSail/Bridge/Loop.lean`). `tests/sail_loop_test.sh` checks that both give the step loop's
+verdict and `minstret`.
 
 Sail's memory reads fail on a byte never written, so the first `fill` KiB of RAM (default 64) at
 0x80000000 start as zero, then the ELF's segments are written.
@@ -31,7 +36,6 @@ import LeanRV32IMC
 import HDLProof.Run.Image
 import LIFTRVSail.Oracle.Regs
 import LIFTRVSail.Oracle.Asm
-import LIFTRVSail.Bridge.Loop
 
 open PreSail Sail LeanRV32IMC.Functions
 
@@ -92,7 +96,7 @@ def run (img : HDLProof.Run.Image) (tohost : Option Nat) (maxSteps fillKiB : Nat
     st := s
     if let .error e := r then err := some e
   else if fuelLoop then
-    let (r, s) := runM (LIFTRVSail.Bridge.sailRunN maxSteps (0, 0)) st
+    let (r, s) := runM (loop.while_0 maxSteps (0, 0)) st
     st := s
     if let .error e := r then err := some e
   else

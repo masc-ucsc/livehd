@@ -125,7 +125,8 @@ next.
   records the LRAT proof that LiveHD's verified checker accepted. They are gated where they are used.
 - **Tested, not proved:**
   - the RTL → certificate front end (lhd's exporter);
-  - the Sail → Lean translation;
+  - the Sail → Lean translation (Sail's Lean backend with LiveHD's patches; one of them emits every
+    `while` as a total loop with fuel, so the proofs speak of Sail's own loop, not of a copy);
   - the Lean compiler and runtime.
 
 ## Design consequences of the feasibility probes (milestone M0)

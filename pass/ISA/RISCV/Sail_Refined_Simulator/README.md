@@ -6,13 +6,14 @@ the way.
 ## What is proved, and what is not
 
 Kept current: any commit that adds, widens or narrows a theorem, or removes an assumption, updates
-this section in the same commit. Status on 2026-12-03 (milestone M2.5).
+this section in the same commit. Status on 2026-12-03 (milestone M2.5; Sail's `loop` total since
+the Sail backend patch 0002).
 
 | claim | status | where |
 |---|---|---|
 | `Fast` equals `Arch` at every step, for every instruction `Fast` runs (its fast path and its slow path), over any number of steps, and from the start state | **proved** (M2.3), assuming the loaded pages are well formed (`PagesOK`, below) | `LIFTRVSail/Proof/ArchFast.lean`: `step_view`, `runN_view`, `loop_eq_runN`, `run_init` |
 | `Arch`'s decoder equals Sail's on every 32-bit instruction word | **proved** (M2.4) | `Bridge/Decode.lean`: `ext_decode_eq` |
-| `Arch` equals Sail's model on runs made of ClassI steps (below) | **proved** (M2.4), from a related state (`Rel`) with every RAM byte present | `Bridge/Run.lean`: `arch_eq_sail_on_classI` |
+| `Arch` equals Sail's model on runs made of ClassI steps (below) | **proved** (M2.4), from a related state (`Rel`) with every RAM byte present. The theorems speak of Sail's own generated loop, `loop.while_0 n` (`n` iterations of the `while` body Sail emits), and Sail's `loop` itself starts with those iterations | `Bridge/Run.lean`: `arch_eq_sail_on_classI`, `sail_loop_on_classI` |
 | `Fast` equals Sail's model on runs made of ClassI steps | **proved** (M2: the two above composed; since M2.5 an instance of the engine theorem below) | `Bridge/FastSail.lean`: `fast_eq_sail_on_classI` |
 | Each engine runs `Arch`'s driver loop (the engine contract). Seen through its view, `n` steps of the engine are `n` steps of `Arch.driverStep`, with the same stop reason and the same steps left. Its counting run (`stats`) is the same run. Its loaded state is `Arch.init` on the image's bytes | **proved** (M2.5) for both engines. `fast`: from M2.3's theorems; a run starts from a state with `Fast`'s invariant, which at the start needs well-formed pages (`PagesOK`, below). `arch`: no assumption | `LIFTRVSail/EngineSound.lean`: `fastEngine_sound`, `archEngine_sound`, `fastEngine_run_view`, `archEngine_run_view` |
 | `lift_run engine:<name>` runs `Arch`'s driver loop from the loaded image, whichever engine the selector returns | **proved** (M2.5), assuming well-formed pages | `EngineSound.lean`: `selectEngine_sound`, `selectEngine_run` |
@@ -22,11 +23,11 @@ this section in the same commit. Status on 2026-12-03 (milestone M2.5).
 | Compressed (C) instructions | **not run**: `Arch` and `Fast` stop at the first one (M4) | — |
 | The start: `Arch.init` and Sail's start sequence give related states | **tested, not proved** (the lockstep compares them at step 0) | — |
 | The loader builds well-formed pages | **tested, not proved** (the lockstep compares `Fast`'s memory with `Arch`'s) | `Fast/Mem.lean`: `pagesOf` |
-| Sail's real `loop` (a `while`) equals its fuel copy `sailRunN` | **tested, not proved**: the kernel cannot unfold a `while` (63 riscv-tests, same verdict and `minstret`) | `Bridge/Loop.lean`, `tests/sail_loop_test.sh` |
+| Sail's real `loop` (a `while`) is what the theorems speak of | **proved**. LiveHD's patch 0002 of Sail's Lean backend emits every `while` without a termination measure as a total loop with fuel, so there is no copy: `loop` is `loop.while_0` with fuel `2 ^ 62` from `(0, 0)` (`rfl`), and `n ≤ 2 ^ 62` iterations of `loop.while_0` are the start of `loop`'s run. What remains: the fuel. Sail's `while` has no bound, while the Lean `loop` stops after `2 ^ 62` iterations; no run comes near it. Tested too: on 63 riscv-tests, `loop` and `loop.while_0` give the step driver's verdict and `minstret` | `Bridge/Loop.lean`: `loop_eq`, `loop_while_add`, `loop_prefix`; `Bridge/Run.lean`: `sail_loop_on_classI`; `tests/sail_loop_test.sh` |
 | `lift_run` itself: reading the ELF, finding `tohost`, the commit log, printing (the run it calls is proved, above) | **tested, not proved** | `sim/lift_run.lean` |
 | The commit log on every engine (`IsaEngine.logRun`, stepping by `runStats s 1`), and the lockstep harness | **tested, not proved**: whole runs by each path (`run`, `runStats`, `logRun`) end the same and give the same commit log on both engines; `lift_run engine:arch` gives `engine:fast`'s commit log on 63 riscv-tests | `pass/ISA/Shared/LIFT/Engine.lean`, `LIFTRVSail/EngineLockstep.lean`, `tests/engine_lockstep_test.sh`, `tests/engine_riscv_tests.sh` |
 | The compiled program does what the Lean definitions say (Lean's compiler, `clang`, the C runtime's arrays and `ByteArray`) | **trusted**; running the native binary in the tests checks it | — |
-| Sail's Lean model means what the RISC-V spec means | **trusted**; tested against Spike and Sail's C emulator (commit logs) | `tests/fast_diff_test.sh`, `tests/oracle_riscv_tests.sh` |
+| Sail's Lean model means what the RISC-V spec means: Sail RISC-V itself, and Sail's Lean backend with LiveHD's two patches (`Sail/intake/patches/sail`: `assert`, and the `while` loops with fuel) | **trusted**; tested against Spike and Sail's C emulator (commit logs). The vendored model is what the patched Sail makes, byte for byte | `tests/fast_diff_test.sh`, `tests/oracle_riscv_tests.sh`, `Sail/intake/check_intake.sh` |
 | LIFT's events equal an RTL core's | **not yet** (M3) | — |
 
 **ClassI**, the class the proofs to Sail cover today. A step of `Arch` is a ClassI step
@@ -116,15 +117,16 @@ import the Sail model).
   ```lean
   theorem decode32_sail : encdec_backwards w (toSail a ρ ξ) = .ok (Instr.toSail (Arch.decode32 (en a) w)) _
   theorem exec_<INSN> (hwf) : execute (<INSN> …) (toSail a ρ ξ) = .ok RETIRE_SUCCESS (toSail (Arch.exec… a) ρ ξ)
-  theorem fast_eq_sail : ∀ n ξ, ∃ ξ', sailRunN n (toSail (Fast.view m) ρ ξ)
+  theorem fast_eq_sail : ∀ n ξ, ∃ ξ', loop.while_0 n (toSail (Fast.view m) ρ ξ)
                                     = .ok () (toSail (Fast.view (Fast.runN P sailTime n m)) ρ ξ')
   ```
   - The decoder lemma covers all 2^32 words. It splits Sail's chain of decode attempts into one lemma
     per alternative, then splits on the opcode and funct fields.
   - There is one lemma per instruction, about 60 in all. Each follows a template: M0's `exec_ADD`,
     with the register lemmas it shares, took 195 lines, 34 s to elaborate and under 2 s in the kernel.
-  - Sail's top-level `loop` is a `while`, which the kernel cannot unfold. The proofs use
-    `sailRunN`, a copy with fuel, and a test compares it with the compiled `loop`.
+  - Sail's top-level `loop` is a `while`. Lean's own `while` is partial, so the kernel cannot
+    unfold it. LiveHD's patch of Sail's Lean backend emits it as a total loop with fuel,
+    `loop.while_0`, and the proofs speak of that generated definition (no copy).
   - While the proofs grow, the result is stated per class of instructions (`fast_eq_sail_on C`),
     and `lift_run stats` reports the share of executed instructions that are in proved classes.
 - **Time:** interrupts are taken only between instructions. The counters and the interrupt lines are
@@ -166,12 +168,14 @@ it unchanged, and every theorem below keeps it.
 | `ext_decode_eq` | for every word `w` with `w[1:0] = 0b11`: `ext_decode w s = .ok (Instr.toSail (Arch.ext_decode a w)) s` | `Decode*` |
 | `exec_classI` | for a ClassI instruction `i` with its side condition (`ExecSide`: a jump target is even; a load or store is `MemOK`): `execute (Instr.toSail i) s = .ok (resToSail (Arch.execute a i).1) s'` with `Rel (Arch.execute a i).2 s'` and `Frame s s'` | `Exec*` |
 | `try_step_eq`, `arch_try_step` | on a ClassI step (`StepI`: no pending interrupt, a 32-bit fetch from RAM outside the devices, a ClassI instruction, `MemSide`, no trap), Sail's `try_step` and `Arch.try_step` keep `Rel` (interrupt check, fetch, decoder, execute, `tick_pc`, `minstret`) | `Step`, `StepBase` |
-| `Rel.tick_clock`, `loopBody_eq` | the driver's `tick_clock` every two steps; one iteration of Sail's loop | `StepBase`, `Run` |
-| `arch_eq_sail_on_classI` | if each of `Arch`'s first `n` driver steps from `(a, i)` is ClassI (`ClassIRun`), `Rel a s` and HTIF has not ended: `archRunN n (a, i) = some (a', i')`, `sailRunN n (i, k) s = .ok (i', k) s'`, `Rel a' s'`, `Frame s s'` | `Run` |
+| `loop_eq`, `loop_while_succ`, `loop_while_add`, `loop_prefix` | Sail's generated loop: `loop () = (loop.while_0 (2 ^ 62) (0, 0) >>= fun _ => pure ())` (`rfl`); one more unit of fuel is the condition, then `loop.while_body_0` and the rest; `n + m` iterations are `n`, then `m` (the condition only reads the state; `whileFuelM_add` for any such `whileFuelM`); for `n ≤ 2 ^ 62`, `loop ()` is `n` iterations of `loop.while_0` from `(0, 0)`, then the rest of its fuel | `Loop` |
+| `Rel.tick_clock`, `loopBody_eq` | the driver's `tick_clock` every two steps; one iteration of Sail's loop, `loop.while_body_0 (i, k)` | `StepBase`, `Run` |
+| `arch_eq_sail_on_classI` | if each of `Arch`'s first `n` driver steps from `(a, i)` is ClassI (`ClassIRun`), `Rel a s` and HTIF has not ended: `archRunN n (a, i) = some (a', i')`, `loop.while_0 n (i, k) s = .ok (i', k) s'`, `Rel a' s'`, `Frame s s'` | `Run` |
+| `sail_loop_on_classI` | the same for Sail's `loop` itself: if `n ≤ 2 ^ 62`, `Rel a s`, HTIF running and `ClassIRun n (a, 0)`, then `archRunN n (a, 0) = some (a', i')`, `Rel a' s'`, `Frame s s'` and `loop () s = (loop.while_0 (2 ^ 62 - n) (i', 0) >>= fun _ => pure ()) s'`: `loop` first runs those `n` steps | `Run` |
 | `archRunN_agree` | on such a run, M2.3's `Fast.archRunN` (which stops early at HTIF's end or an unmodelled step) runs all `n` steps and ends where `archRunN` ends | `FastSail` |
-| **`engine_eq_sail_on_classI`** (milestone M2.5) | for any engine `E` with the contract (`E.SoundWith archRef Inv`) and a state `m` with `Inv m`, `Rel (E.view m).1 s`, HTIF running and `ClassIRun n (E.view m)`: `sailRunN n ((E.view m).2, k) s = .ok ((E.view (E.run m n).1).2, k) s'`, `Rel (E.view (E.run m n).1).1 s'`, `Frame s s'`, and `E` ran all `n` steps | `FastSail` |
+| **`engine_eq_sail_on_classI`** (milestone M2.5) | for any engine `E` with the contract (`E.SoundWith archRef Inv`) and a state `m` with `Inv m`, `Rel (E.view m).1 s`, HTIF running and `ClassIRun n (E.view m)`: `loop.while_0 n ((E.view m).2, k) s = .ok ((E.view (E.run m n).1).2, k) s'`, `Rel (E.view (E.run m n).1).1 s'`, `Frame s s'`, and `E` ran all `n` steps | `FastSail` |
 | `fastEngine_eq_sail_on_classI`, `archEngine_eq_sail_on_classI` | its instances for the engines `fast` and `arch` | `FastSail` |
-| **`fast_eq_sail_on_classI`** (milestone M2) | for a `Fast` state `m` with its invariant, `Rel (view m).1 s`, HTIF running and `ClassIRun n (view m)`: `sailRunN n ((view m).2, k) s = .ok ((view (runN n m).1).2, k) s'`, `Rel (view (runN n m).1).1 s'`, `Frame s s'`, and `Fast` ran all `n` steps; since M2.5 the instance for `fast` restated (on `Fast.runN`, the run of `fast`) | `FastSail` |
+| **`fast_eq_sail_on_classI`** (milestone M2) | for a `Fast` state `m` with its invariant, `Rel (view m).1 s`, HTIF running and `ClassIRun n (view m)`: `loop.while_0 n ((view m).2, k) s = .ok ((view (runN n m).1).2, k) s'`, `Rel (view (runN n m).1).1 s'`, `Frame s s'`, and `Fast` ran all `n` steps; since M2.5 the instance for `fast` restated (on `Fast.runN`, the run of `fast`) | `FastSail` |
 
 The decoder lemma covers all 2^30 words with low bits 0b11 (not only ClassI): it splits on the 32
 opcodes and then on the fields each opcode's patterns compare, and evaluates both decoders on each
@@ -210,9 +214,9 @@ about 2 s of import each; the whole bridge builds in 85 s wall, 186 s of CPU):
 | `Decode` | 70 | 3.1 | `ext_decode_eq` |
 | `StepBase` | 199 | 4.2 | counters, interrupts, fetch, `tick_clock` |
 | `Step` | 213 | 5.9 | `StepI`, `try_step_eq` |
-| `Loop` | 64 | 3.1 | `loopBody`, `sailRunN` |
-| `Run` | 129 | 3.5 | `archRunN`, `ClassIRun`, `arch_eq_sail_on_classI` |
-| `FastSail` | 71 | 3.3 | `archRunN_agree`, `fast_eq_sail_on_classI`: M2.3 composed with M2.4 |
+| `Loop` | 92 | 6.1 | Sail's generated loop: `loop_eq`, `loop_while_add`, `loop_prefix` (no copy since patch 0002) |
+| `Run` | 146 | 5.8 | `archRunN`, `ClassIRun`, `arch_eq_sail_on_classI`, `sail_loop_on_classI` |
+| `FastSail` | 111 | 3.3 | `archRunN_agree`, `fast_eq_sail_on_classI`: M2.3 composed with M2.4 |
 | `Audit` | 47 | 2.9 | the gate (31 lines) |
 
 A control: `Arch` with SLT and SLTU swapped (a scratch copy) fails `exec_RTYPE` on both, so the
@@ -325,10 +329,10 @@ step makes (interrupts, the HTIF window, the clock tick).
 | `sim/lift_run.lean` | `lift_run`, the simulator's driver: `engine:fast` (the default) or `engine:arch` | `.build-proj.sh` (its imports); natives by `build-opt.sh` |
 | `formats/commit_log.md` | the commit log of `lift_run` (Spike's `--log-commits` syntax), the same on every engine, and how it is compared with Spike's and Sail's | — |
 | `../../formats/isa_engine.md` | the engine interface: fields, the selector, the contract and the theorems, the output formats, how to add an engine | — |
-| `LIFTRVSail/SailAudit.lean` | the axiom gate lines of the Sail model's entry points (decoder, `execute`, `try_step`, `loop`) | lake |
+| `LIFTRVSail/SailAudit.lean` | the axiom gate lines of the Sail model's entry points (decoder, `execute`, `try_step`, `loop`, and `loop.while_0`, the fuel loop the backend emits for `loop`'s `while`) | lake |
 | `LIFTRVSail/Bridge/` | the bridge (M2.4): `Arch` equal to Sail's model on ClassI, kernel-only (see "The bridge" below); `gen_bridge.py` writes `Gen/Xregs.lean`, the 32-way register lemmas, from one template; `Audit.lean` is its axiom gate | lake |
 | `LIFTRVSail/Oracle/` | `lift_oracle`: the Sail model as a test oracle on an ELF, and its self-test (`Asm.lean`: RV32I, M and Zicsr encoders for programs assembled at test time; `Regs.lean`: generated by `Sail/intake/gen_regs.py`). `lift_lockstep` (`Lockstep.lean`): `Arch` and the Sail model side by side, compared after every step (pc, x1..x31, the privilege, every CSR `Arch` models, HTIF, the bytes each store wrote, and the Sail registers `Arch` takes as constants); its programs (`Programs.lean`: directed self-tests and random programs from a seed) | lake |
-| `tests/` | `sail_oracle_test.sh` (full tier: build, gate, self-test); `oracle_riscv_tests.sh` with `oracle_riscv_tests.tsv` (full tier, `RISCV_TESTS`: 63 riscv-tests, expected verdict, steps, minstret); `lockstep_test.sh` (full tier: the lockstep's control, self-tests, 100 random programs, decoder sweep); `lockstep_riscv_tests.sh` (full tier, `RISCV_TESTS`: the lockstep on the same 63 riscv-tests); `fast_lockstep.lean` (`Fast` against `Arch`, through the engine harness: self-tests, control, random programs, an ELF) with `fast_lockstep_test.sh` (quick tier: natives built, control, self-tests, 100 random programs, an SLT/SLTU mutant of `Fast` that must be caught); `engine_lockstep.lean` (any two engines: self-tests, control, random programs, whole runs, an ELF) with `engine_lockstep_test.sh` (quick tier: the control on both orders, the self-tests with `arch` under test, whole runs of 29 programs, the selector's refusal) and `engine_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run engine:arch` on the 63 riscv-tests, its commit logs against `engine:fast`'s, and `arch` against `fast` step by step); `fast_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run` and the lockstep on the 63 riscv-tests); `fast_diff_test.sh` with `commit_diff.py` (full tier, `RISCV_TESTS`, `SPIKE`, `SAIL_SIM`: commit logs against Spike's and sail_riscv_sim's); `sail_loop_test.sh` (full tier, `RISCV_TESTS`: `sailRunN` against the compiled `loop`); `bridge_test.sh` (quick tier `--text-only`: `Gen/` is what `gen_bridge.py` makes, and no proof gap in the text; full tier: lake builds `LIFTRVSail.Bridge.Audit`, every gate line with only the standard axioms) | — |
+| `tests/` | `sail_oracle_test.sh` (full tier: build, gate, self-test); `oracle_riscv_tests.sh` with `oracle_riscv_tests.tsv` (full tier, `RISCV_TESTS`: 63 riscv-tests, expected verdict, steps, minstret); `lockstep_test.sh` (full tier: the lockstep's control, self-tests, 100 random programs, decoder sweep); `lockstep_riscv_tests.sh` (full tier, `RISCV_TESTS`: the lockstep on the same 63 riscv-tests); `fast_lockstep.lean` (`Fast` against `Arch`, through the engine harness: self-tests, control, random programs, an ELF) with `fast_lockstep_test.sh` (quick tier: natives built, control, self-tests, 100 random programs, an SLT/SLTU mutant of `Fast` that must be caught); `engine_lockstep.lean` (any two engines: self-tests, control, random programs, whole runs, an ELF) with `engine_lockstep_test.sh` (quick tier: the control on both orders, the self-tests with `arch` under test, whole runs of 29 programs, the selector's refusal) and `engine_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run engine:arch` on the 63 riscv-tests, its commit logs against `engine:fast`'s, and `arch` against `fast` step by step); `fast_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run` and the lockstep on the 63 riscv-tests); `fast_diff_test.sh` with `commit_diff.py` (full tier, `RISCV_TESTS`, `SPIKE`, `SAIL_SIM`: commit logs against Spike's and sail_riscv_sim's); `sail_loop_test.sh` (full tier, `RISCV_TESTS`: Sail's generated loop, `lift_oracle loop:sail` and `loop:fuel`, against the oracle's step driver: the same verdict and `minstret`); `bridge_test.sh` (quick tier `--text-only`: `Gen/` is what `gen_bridge.py` makes, and no proof gap in the text; full tier: lake builds `LIFTRVSail.Bridge.Audit`, every gate line with only the standard axioms) | — |
 
 ## Run the oracle
 
@@ -407,11 +411,13 @@ $X prog.elf engine:arch                            # the same run on Arch itself
   Sail's model on ClassI runs (M2, `fast_eq_sail_on_classI`); and so does every engine with the
   contract (M2.5, `engine_eq_sail_on_classI`). Not everything from `Fast` to Sail is
   proved yet: see "What is proved, and what is not" above.
-- `sailRunN`, the fuel copy of Sail's `loop`, is a textual copy of the `while` body
-  (`Bridge/Loop.lean`): the kernel cannot unfold the `while`, so that copy is tested, not proved:
-  `tests/sail_loop_test.sh` runs `lift_oracle loop:fuel` and `loop:sail` on the 63 riscv-tests
-  and compares the verdict and `minstret` (full tier, `lift_sail_loop`).
-- Tested, not proved: Sail's translation of the RISC-V spec into Lean. The oracle's runs against
-  Spike and Sail's C emulator test it.
+- The theorems speak of Sail's own generated loop. LiveHD's patch 0002 of Sail's Lean backend emits
+  every `while` without a termination measure as a total loop with fuel (`loop.while_0`), and
+  `Bridge/Loop.lean` proves that `loop` starts with `n` iterations of it. The one difference from
+  Sail's `while`: the Lean `loop` stops after `2 ^ 62` iterations. `tests/sail_loop_test.sh` runs
+  `loop` and `loop.while_0` on the 63 riscv-tests against the oracle's step driver (full tier,
+  `lift_sail_loop`).
+- Tested, not proved: Sail's translation of the RISC-V spec into Lean, by Sail's Lean backend with
+  LiveHD's two patches. The oracle's runs against Spike and Sail's C emulator test it.
 - For the RTL link: each design's refinement verdict (an F1 axiom), the memory hypothesis, and the
   RTL → certificate front end.

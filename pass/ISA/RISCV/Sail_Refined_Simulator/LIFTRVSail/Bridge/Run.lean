@@ -4,8 +4,10 @@
 
 `arch_eq_sail_on_classI`: if each of `Arch`'s first `n` driver steps is a ClassI step
 (`ClassIRun`, a predicate on `Arch`'s run alone), then `n` iterations of Sail's loop
-(`sailRunN`, `Loop.lean`) and `n` driver steps of `Arch` (`archRunN`: `Arch.driverStep`, which
-ticks the clock every two steps as Sail's loop does) end in states related by `Rel`.
+(`loop.while_0 n`, Sail's own generated definition, `Loop.lean`) and `n` driver steps of `Arch`
+(`archRunN`: `Arch.driverStep`, which ticks the clock every two steps as Sail's loop does) end in
+states related by `Rel`. `sail_loop_on_classI` says the same of Sail's `loop` itself: its run
+starts with those `n` iterations.
 
 The theorem needs HTIF not to have signalled the end (`a.htif.done = false`): Sail's loop stops
 there. A ClassI step never writes HTIF (`stepResult_htif`), so it stays so.
@@ -70,9 +72,9 @@ theorem arch_driverStep (hs : StepI a) (hinv : Inv a) (i : Nat) :
   simp only [Arch.driverStep, arch_try_step hs hinv, Arch.plat_insns_per_tick]
   by_cases hi : i = 1 <;> simp_all
 
-/-- One iteration of Sail's loop on a ClassI step. -/
+/-- One iteration of Sail's loop (`loop.while_body_0`) on a ClassI step. -/
 theorem loopBody_eq (h : Rel a s) (hs : StepI a) (hd : a.htif.done = false) (i k : Nat) :
-    ∃ s', loopBody (i, k) s =
+    ∃ s', loop.while_body_0 (i, k) s =
         EStateM.Result.ok ((if i + 1 = 2 then (Arch.tick_clock (stepResult a), 0) else (stepResult a, i + 1)).2, k) s' ∧
       Rel (if i + 1 = 2 then (Arch.tick_clock (stepResult a), 0) else (stepResult a, i + 1)).1 s' ∧ Frame s s' := by
   obtain ⟨s1, hstep, h1, hf1⟩ := try_step_eq h hs k
@@ -81,12 +83,12 @@ theorem loopBody_eq (h : Rel a s) (hs : StepI a) (hd : a.htif.done = false) (i k
   · have hi' : i = 1 := by omega
     obtain ⟨s2, htick, h2, hf2⟩ := h1.tick_clock
     refine ⟨s2, ?_, by simpa [hi] using h2, hf1.trans hf2⟩
-    sail_simp [loopBody, hstep, h1.readReg .htif_done _ rfl, hd1, LeanRV32IMC.Functions.plat_insns_per_tick, hi,
-      hi', htick]
+    sail_simp [loop.while_body_0, hstep, h1.readReg .htif_done _ rfl, hd1, LeanRV32IMC.Functions.plat_insns_per_tick,
+      hi, hi', htick]
   · have hi' : ¬i = 1 := by omega
     refine ⟨s1, ?_, by simpa [hi] using h1, hf1⟩
-    sail_simp [loopBody, hstep, h1.readReg .htif_done _ rfl, hd1, LeanRV32IMC.Functions.plat_insns_per_tick, hi,
-      hi']
+    sail_simp [loop.while_body_0, hstep, h1.readReg .htif_done _ rfl, hd1, LeanRV32IMC.Functions.plat_insns_per_tick,
+      hi, hi']
 
 /-- `n` iterations of `Arch`'s driver loop (`Arch.driverStep`: `try_step`, then `tick_clock` every
 2 steps) from the machine and step count `p`; `none` if a step is not supported. -/
@@ -102,13 +104,13 @@ def ClassIRun : Nat → Arch.Machine × Nat → Prop
 
 /-- **`arch_eq_sail_on ClassI`.** If each of `Arch`'s first `n` driver steps from `(a, i)` is a
 ClassI step, `Rel a s` holds and HTIF has not signalled the end, then `n` iterations of Sail's
-loop from `s` (`sailRunN`, the loop variables `(i, k)`) and `n` driver steps of `Arch` end in
+loop from `s` (`loop.while_0 n`, the loop variables `(i, k)`) and `n` driver steps of `Arch` end in
 related states, with the same tick count, Sail's step number unchanged, the frame kept, and HTIF
 still running. -/
 theorem arch_eq_sail_on_classI : ∀ (n : Nat) (a : Arch.Machine) (i k : Nat) (s : St),
     Rel a s → a.htif.done = false → ClassIRun n (a, i) →
     ∃ a' i' s', archRunN n (a, i) = some (a', i') ∧
-      sailRunN n (i, k) s = EStateM.Result.ok (i', k) s' ∧ Rel a' s' ∧ Frame s s' ∧ a'.htif.done = false
+      loop.while_0 n (i, k) s = EStateM.Result.ok (i', k) s' ∧ Rel a' s' ∧ Frame s s' ∧ a'.htif.done = false
   | 0, a, i, k, s, h, hd, _ => ⟨a, i, s, rfl, rfl, h, Frame.refl s, hd⟩
   | n + 1, a, i, k, s, h, hd, ⟨hs, hrest⟩ => by
     obtain ⟨s1, hb, h1, hf1⟩ := loopBody_eq h hs hd i k
@@ -124,6 +126,21 @@ theorem arch_eq_sail_on_classI : ∀ (n : Nat) (a : Arch.Machine) (i k : Nat) (s
     · simp only [archRunN, hdrv, Option.bind_some]; exact hrun
     · have hdone := h.readReg .htif_done _ rfl
       simp only [expect, hd] at hdone
-      sail_simp [sailRunN, hdone, hb, hsail]
+      rw [loop_while_succ]
+      sail_simp [loop.while_cond_0, hdone, hb, hsail]
+
+/-- **Sail's `loop` on ClassI.** Sail's own top-level `loop`, run from a state `s` related to `a`
+with HTIF running, starts with `n ≤ 2 ^ 62` iterations that follow `n` ClassI driver steps of
+`Arch` from `(a, 0)`: it is then in a state `s'` related to `Arch`'s, with the frame kept, and
+continues with the rest of its fuel from the loop variables `(i', 0)`. -/
+theorem sail_loop_on_classI (n : Nat) (hn : n ≤ 2 ^ 62) (a : Arch.Machine) (s : St)
+    (h : Rel a s) (hd : a.htif.done = false) (hc : ClassIRun n (a, 0)) :
+    ∃ a' i' s', archRunN n (a, 0) = some (a', i') ∧ Rel a' s' ∧ Frame s s' ∧
+      loop () s = (loop.while_0 (2 ^ 62 - n) (i', 0) >>= fun _ => pure ()) s' := by
+  obtain ⟨a', i', s', hrun, hsail, h', hf, _⟩ := arch_eq_sail_on_classI n a 0 0 s h hd hc
+  refine ⟨a', i', s', hrun, h', hf, ?_⟩
+  rw [loop_prefix n hn]
+  show EStateM.bind (loop.while_0 n (0, 0)) _ s = _
+  simp only [EStateM.bind, hsail]
 
 end LIFTRVSail.Bridge

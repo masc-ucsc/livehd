@@ -45,8 +45,8 @@
 #          real scanner's multi-domain certificates in Lean (scanner_dcert_test.sh), and the
 #          LIFT's Sail reference (lift_sail_oracle: lean-sail fetched, the Sail model, its axiom gate
 #          lines and lift_oracle built by lake, the oracle's self-test; lift_sail_riscv_tests: the
-#          oracle on riscv-tests against tests/oracle_riscv_tests.tsv; lift_sail_loop: the bridge's
-#          sailRunN against Sail's compiled loop on the same programs; lift_sail_regen: the model
+#          oracle on riscv-tests against tests/oracle_riscv_tests.tsv; lift_sail_loop: Sail's own
+#          generated loop against the oracle's step driver on the same programs; lift_sail_regen: the model
 #          regenerated from Sail RISC-V byte for byte), LIFT's Arch model against the Sail model step
 #          by step (lift_lockstep: lift_lockstep built by lake, the harness's control, the self-tests,
 #          100 random programs and the decoder sweep; lift_lockstep_riscv_tests: riscv-tests, each the
@@ -308,7 +308,7 @@ if [[ "$TIER" == full ]]; then
   run_test lift_sail_oracle '^PASS lift_oracle_selftest' bash "$SR/tests/sail_oracle_test.sh"
   if [[ -n "${RISCV_TESTS:-}" && -d "${RISCV_TESTS:-}" ]]; then
     run_test lift_sail_riscv_tests '^PASS oracle_riscv_tests: ' bash "$SR/tests/oracle_riscv_tests.sh" "$OUT/out_lift_rvt"
-    # the bridge's sailRunN (Sail's loop with fuel) against the compiled loop, on the same programs
+    # Sail's own generated loop (loop:sail, loop:fuel) against the oracle's step driver, on the same programs
     run_test lift_sail_loop '^PASS sail_loop_test: ' bash "$SR/tests/sail_loop_test.sh" "$OUT/out_lift_loop"
   else
     record lift_sail_riscv_tests SKIP 0 "RISCV_TESTS (riscv-tests' build/isa) is not set"

@@ -4,7 +4,8 @@
 Built by lake (`lake build LIFTRVSail.SailAudit`), not by `.build-proj.sh`: it imports the
 generated model `LeanRV32IMC` (Sail/model), which only lake builds. Each line fails the build on
 any axiom beyond `propext`, `Classical.choice` and `Quot.sound` (`Projection/AxiomGate`): the
-decoder, the instruction semantics, one step, Sail's top-level loop, and the oracle's entry.
+decoder, the instruction semantics, one step, Sail's top-level loop and its fuel loop
+`loop.while_0` (Sail's `while`, emitted total by the backend patch 0002), and the oracle's entry.
 -/
 import LeanRV32IMC
 import LIFTRVSail.Oracle.Main
@@ -15,4 +16,5 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LeanRV32IMC.Functions.execute
 #audit_axioms LeanRV32IMC.Functions.try_step
 #audit_axioms LeanRV32IMC.Functions.loop
+#audit_axioms LeanRV32IMC.Functions.loop.while_0
 #audit_axioms LIFTRVSail.Oracle.run

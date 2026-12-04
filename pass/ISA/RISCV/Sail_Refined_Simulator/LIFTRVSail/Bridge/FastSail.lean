@@ -7,7 +7,8 @@ Two results meet here:
   `Fast.archRunN`; M2.5 states that form for every engine, as its contract
   (`IsaEngine.SoundWith archRef`, `EngineSound.lean`);
 - M2.4, `arch_eq_sail_on_classI`: on a ClassI run, `n` driver steps of `Arch`, `archRunN`, and `n`
-  iterations of Sail's loop end in states related by `Rel`.
+  iterations of Sail's loop end in states related by `Rel`. The loop is Sail's own generated
+  `loop.while_0 n` (`Loop.lean`), which Sail's `loop` runs with fuel `2 ^ 62`.
 
 The two runs of `Arch` are written differently. `Fast.archRunN` stops early when HTIF reports the
 end or a step is not modelled, and says why. `archRunN` iterates the driver step exactly `n` times.
@@ -61,7 +62,7 @@ Sail's step number unchanged and the frame kept; and `E` ran all `n` steps. -/
 theorem engine_eq_sail_on_classI {σ : Type} (E : LIFTRVSail.Engine σ) {Inv : σ → Prop}
     (hE : E.SoundWith archRef Inv) (n : Nat) (m : σ) (hm : Inv m) (k : Nat) (s : St)
     (h : Rel (E.view m).1 s) (hd : (E.view m).1.htif.done = false) (hc : ClassIRun n (E.view m)) :
-    ∃ s', sailRunN n ((E.view m).2, k) s = EStateM.Result.ok ((E.view (E.run m n).1).2, k) s' ∧
+    ∃ s', loop.while_0 n ((E.view m).2, k) s = EStateM.Result.ok ((E.view (E.run m n).1).2, k) s' ∧
       Rel (E.view (E.run m n).1).1 s' ∧ Frame s s' ∧ (E.run m n).2 = (.fuel, 0) := by
   obtain ⟨p, hp, hf⟩ := archRunN_agree n (E.view m).1 (E.view m).2 s h hd hc
   obtain ⟨a', i', s', hrun, hsail, h', hfr, _⟩ :=
@@ -79,7 +80,7 @@ theorem engine_eq_sail_on_classI {σ : Type} (E : LIFTRVSail.Engine σ) {Inv : �
 theorem fastEngine_eq_sail_on_classI (n : Nat) (m : Fast.M) (hm : Proof.Inv m) (k : Nat) (s : St)
     (h : Rel (Fast.view m).1 s) (hd : (Fast.view m).1.htif.done = false)
     (hc : ClassIRun n (Fast.view m)) :
-    ∃ s', sailRunN n ((Fast.view m).2, k) s =
+    ∃ s', loop.while_0 n ((Fast.view m).2, k) s =
         EStateM.Result.ok ((Fast.view (fastEngine.run m n).1).2, k) s' ∧
       Rel (Fast.view (fastEngine.run m n).1).1 s' ∧ Frame s s' ∧ (fastEngine.run m n).2 = (.fuel, 0) :=
   engine_eq_sail_on_classI fastEngine fastEngine_sound n m hm k s h hd hc
@@ -88,7 +89,7 @@ theorem fastEngine_eq_sail_on_classI (n : Nat) (m : Fast.M) (hm : Proof.Inv m) (
 invariant. -/
 theorem archEngine_eq_sail_on_classI (n : Nat) (a : RefState) (k : Nat) (s : St)
     (h : Rel a.1 s) (hd : a.1.htif.done = false) (hc : ClassIRun n a) :
-    ∃ s', sailRunN n (a.2, k) s = EStateM.Result.ok ((archEngine.run a n).1.2, k) s' ∧
+    ∃ s', loop.while_0 n (a.2, k) s = EStateM.Result.ok ((archEngine.run a n).1.2, k) s' ∧
       Rel (archEngine.run a n).1.1 s' ∧ Frame s s' ∧ (archEngine.run a n).2 = (.fuel, 0) :=
   engine_eq_sail_on_classI archEngine archEngine_sound n a trivial k s h hd hc
 
@@ -102,7 +103,7 @@ steps. -/
 theorem fast_eq_sail_on_classI (n : Nat) (m : Fast.M) (hm : Proof.Inv m) (k : Nat) (s : St)
     (h : Rel (Fast.view m).1 s) (hd : (Fast.view m).1.htif.done = false)
     (hc : ClassIRun n (Fast.view m)) :
-    ∃ s', sailRunN n ((Fast.view m).2, k) s = EStateM.Result.ok ((Fast.view (Fast.runN n m).1).2, k) s' ∧
+    ∃ s', loop.while_0 n ((Fast.view m).2, k) s = EStateM.Result.ok ((Fast.view (Fast.runN n m).1).2, k) s' ∧
       Rel (Fast.view (Fast.runN n m).1).1 s' ∧ Frame s s' ∧ (Fast.runN n m).2 = (.fuel, 0) := by
   have := fastEngine_eq_sail_on_classI n m hm k s h hd hc
   rwa [fastEngine_run] at this

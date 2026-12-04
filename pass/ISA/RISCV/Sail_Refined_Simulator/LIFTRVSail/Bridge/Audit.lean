@@ -39,6 +39,12 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Bridge.exec_LOAD
 #audit_axioms LIFTRVSail.Bridge.exec_STORE
 #audit_axioms LIFTRVSail.Bridge.exec_classI
+-- Sail's generated top-level loop (total since the backend patch 0002): its fuel, its start
+#audit_axioms LIFTRVSail.Bridge.loop_while_succ
+#audit_axioms LIFTRVSail.Bridge.whileFuelM_add
+#audit_axioms LIFTRVSail.Bridge.loop_while_add
+#audit_axioms LIFTRVSail.Bridge.loop_eq
+#audit_axioms LIFTRVSail.Bridge.loop_prefix
 -- the step and the run
 #audit_axioms LIFTRVSail.Bridge.Rel.fetch
 #audit_axioms LIFTRVSail.Bridge.Rel.tick_clock
@@ -46,6 +52,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Bridge.arch_try_step
 #audit_axioms LIFTRVSail.Bridge.loopBody_eq
 #audit_axioms LIFTRVSail.Bridge.arch_eq_sail_on_classI
+#audit_axioms LIFTRVSail.Bridge.sail_loop_on_classI
 -- milestone M2: Fast equals Sail's model on ClassI (M2.3 composed with M2.4)
 #audit_axioms LIFTRVSail.Bridge.archRunN_agree
 #audit_axioms LIFTRVSail.Bridge.fast_eq_sail_on_classI

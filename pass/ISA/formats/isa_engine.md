@@ -224,7 +224,7 @@ What the contract gives on Sail's model (`LIFTRVSail/Bridge/FastSail.lean`, lake
 
 | theorem | says | assumes |
 |---|---|---|
-| `engine_eq_sail_on_classI` | for any engine `E` with the contract: `n` steps of `E` and `n` iterations of Sail's loop (`sailRunN`) end in states related by `Rel`, with the same tick count and the frame kept, and `E` ran all `n` steps | `E.SoundWith archRef Inv`, `Inv m`, `Rel (E.view m).1 s`, HTIF running, `ClassIRun n (E.view m)` |
+| `engine_eq_sail_on_classI` | for any engine `E` with the contract: `n` steps of `E` and `n` iterations of Sail's loop (`loop.while_0 n`, Sail's own generated fuel loop) end in states related by `Rel`, with the same tick count and the frame kept, and `E` ran all `n` steps | `E.SoundWith archRef Inv`, `Inv m`, `Rel (E.view m).1 s`, HTIF running, `ClassIRun n (E.view m)` |
 | `fastEngine_eq_sail_on_classI`, `archEngine_eq_sail_on_classI` | its two instances | as above, for each engine |
 | `fast_eq_sail_on_classI` | M2's statement, on `Fast.runN` | as above, for `Fast` |
 
