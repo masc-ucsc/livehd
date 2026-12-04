@@ -64,15 +64,22 @@ Tech_profile asap7() {
   };
   return p;
 }
-// NanGate45 (FreePDK45), following the pinned ORFS platform scripts. LiveHD has
-// no supported routing policy for this stack (metal1 pins are horizontal), so
-// the profile provides only the power grid and handoff policy; routing consumers
-// keep their LEF-stack fallback (Tech_policy::route never detects it).
+// NanGate45 (FreePDK45), following the pinned ORFS platform scripts. The pins are metal1 bars (the LEF calls metal1
+// horizontal, the pin shapes are mostly vertical) reached by via1 from metal2, which is vertical: the first routed
+// layer crosses the rows, unlike ASAP7 and Sky130HD. Directions, pads and rules come from the LEF.
 Tech_profile nangate45() {
   Tech_profile p;
   p.name                = "nangate45";
   p.detect_sites        = {"FreePDK45_38x28_10R_NP_162NW_34O"};
+  p.route.access           = {"metal1", "metal2", "via1"};
+  p.route.branch_layer     = "metal3";
+  p.route.branch_cut       = "via2";
+  // ORFS routes metal2 to metal10 (MIN/MAX_ROUTING_LAYER); the detailed router serves at most eight layers, so the
+  // stack stops at metal9. metal10 is the second 1.6 um pitch layer, used by ORFS only past metal9.
+  p.route.signal_layers    = {"metal2", "metal3", "metal4", "metal5", "metal6", "metal7", "metal8", "metal9"};
   p.io_pin_layers       = {"metal5", "metal6"};  // IO_PLACER_H / IO_PLACER_V
+  // flow/platforms/nangate45/fastroute.tcl: 0.5 on metal2-metal3, 0.25 above; the metal4+ value, as one share
+  p.route_layer_adjustment = 0.25;
   p.tap_master          = "TAPCELL_X1";
   p.tap_distance        = 120;
   p.tap_row_halo        = 2;

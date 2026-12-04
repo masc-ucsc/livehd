@@ -234,7 +234,7 @@ Pattern_route pattern_tree(const Grid& g, const Global_net& net, const std::func
 
 Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const std::vector<int>& cap_v, double share,
                            const std::vector<Global_net>& nets, unsigned margin_tiles, unsigned rounds, size_t net_pops,
-                           double astar_weight, bool pattern_seed, unsigned rip_window) {
+                           double astar_weight, bool pattern_seed, unsigned rip_window, size_t rescue_pops) {
   if (!std::isfinite(astar_weight) || astar_weight < 1) {
     throw std::invalid_argument("legroute: global_astar_weight must be finite and at least 1");
   }
@@ -371,6 +371,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
   // margin, plus a quarter then all of the net's span) before the net is given up: a whole-die search per
   // unroutable net cost a large design its minutes
   const size_t pattern_budget = net_pops ? std::min<size_t>(net_pops, 100000) : 100000;
+  size_t       pop_limit      = net_pops;  // the maze's pops per net: net_pops, rescue_pops in the final rescue
   const auto route_one = [&](size_t k, bool allow_over, double first_share = kPathShare, int first_grow = 0) {
     const auto& net  = nets[k];
     // only a wide net has the path share: a net of up to 32 endpoints gets its tree from the pattern topology, and
@@ -480,7 +481,7 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
         ++out.search_pushes;
       }
       while (!heap.empty() && left) {
-        if (net_pops && out.search_pops - initial_pops >= net_pops) {
+        if (pop_limit && out.search_pops - initial_pops >= pop_limit) {
           limited = true;
           ++out.search_limited;
           break;
@@ -723,6 +724,21 @@ Global_routes global_route(const Grid& g, const std::vector<int>& cap_h, const s
       charge_tree(tree, 1);
     }
     out.monotone_cells = search.cells;
+  }
+  if (rescue_pops > net_pops && net_pops) {
+    // The final rescue (deterministic, counted): a net whose maze ran out of its pops is no evidence of missing
+    // capacity (a wide broadcast over a large box, or a long detour round a macro, can need more pops than the per-net
+    // budget with every edge free). Each such net is searched once more with rescue_pops, against all committed trees
+    // and their real limits (over-limit edges cost but stay open, and any overflow it takes is counted below).
+    pop_limit = rescue_pops;
+    for (const size_t k : order) {
+      if (out.trees[k].routed || !out.trees[k].search_limited) {
+        continue;
+      }
+      ++out.rescue_attempts;
+      out.rescue_connected += route_one(k, true);
+    }
+    pop_limit = net_pops;
   }
   for (size_t k = 0; k < nets.size(); ++k) {
     out.unrouted += !out.trees[k].routed;

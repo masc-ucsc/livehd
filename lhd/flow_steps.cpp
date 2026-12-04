@@ -76,9 +76,14 @@ constexpr Prefix_rule kRules[] = {
     // read by the stop before the detailed route (part of pass.route); the gate only reports continue_on_failure (its
     // "stop" field), so a stopped run is resumed with --from pass.route --set ...continue_on_failure=true
     {"synth.place.legroute.continue_on_failure",  true,                "pass.route",    Option_class::semantic},
+    // the final local repair runs after the gate's verdict, in the final placement
+    {             "synth.place.legroute.repair",  true, "pass.place.final_legalize",    Option_class::semantic},
+    {       "synth.place.legroute.repair_moves",  true, "pass.place.final_legalize",    Option_class::semantic},
+    {       "synth.place.legroute.repair_reach",  true, "pass.place.final_legalize",    Option_class::semantic},
+    {        "synth.place.legroute.rescue_pops",  true, "pass.place.final_legalize",    Option_class::semantic},
     {      "synth.place.legroute.verdict_frame",  true,                "pass.route",    Option_class::semantic},
     // a windowed macro move applied to the state entering the final clock tree
-    {                      "synth.place.window.", false,     "pass.pcrs.clock.final",    Option_class::semantic},
+    {                     "synth.place.window.", false,     "pass.pcrs.clock.final",    Option_class::semantic},
     // Conservative until the per-prefix restart test (R4) narrows it: every placement option is read by the first
     // placement step.
     {                            "synth.place.", false,     "pass.place.io_resynth",    Option_class::semantic},

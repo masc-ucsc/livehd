@@ -13,24 +13,24 @@ struct Edge {
   double weight;
 };
 
-void relax_axis(DreamPlace::native::Design& d, bool horizontal) {
+void relax_axis(DreamPlace::native::Design& d, bool horizontal, bool move_macros, double clock_cohesion) {
   auto&       pos = horizontal ? d.node_x : d.node_y;
   const auto& offset = horizontal ? d.pin_offset_x : d.pin_offset_y;
   const auto& width = horizontal ? d.node_size_x : d.node_size_y;
   const int   n = d.num_movable;
-  const auto movable = [&](int cell) {
-    return !d.legalization_fixed(cell) && (d.node_macro.empty() || !d.node_macro[cell]);
-  };
+  const auto  movable
+      = [&](int cell) { return !d.legalization_fixed(cell) && (move_macros || d.node_macro.empty() || !d.node_macro[cell]); };
   const auto at = [&](int pin) { return pos[d.pin2node[pin]] + offset[pin]; };
   std::vector<Edge> edges;
   edges.reserve(d.flat_net2pin.size());
   std::vector<double> diagonal(n, 0.), residual(n, 0.);
   for (size_t net = 0; net + 1 < d.flat_net2pin_start.size(); ++net) {
     const int begin = d.flat_net2pin_start[net], end = d.flat_net2pin_start[net + 1];
-    if (end - begin < 2 || (!d.net_mask.empty() && !d.net_mask[net])) {
+    const bool masked = !d.net_mask.empty() && !d.net_mask[net];
+    if (end - begin < 2 || (masked && (clock_cohesion <= 0 || end - begin > quadratic_seed_cohesion_pins))) {
       continue;
     }
-    const double scale = (d.net_weights.empty() ? 1. : d.net_weights[net]) / (end - begin - 1);
+    const double scale = masked ? clock_cohesion : (d.net_weights.empty() ? 1. : d.net_weights[net]) / (end - begin - 1);
     if (scale <= 0.) {
       continue;
     }
@@ -124,10 +124,10 @@ void relax_axis(DreamPlace::native::Design& d, bool horizontal) {
 }
 }  // namespace
 
-void quadratic_seed(DreamPlace::native::Design& design, unsigned rounds) {
+void quadratic_seed(DreamPlace::native::Design& design, unsigned rounds, bool move_macros, double clock_cohesion) {
   for (unsigned round = 0; round < rounds; ++round) {
-    relax_axis(design, true);
-    relax_axis(design, false);
+    relax_axis(design, true, move_macros, clock_cohesion);
+    relax_axis(design, false, move_macros, clock_cohesion);
   }
 }
 }  // namespace livehd::placement

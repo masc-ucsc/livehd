@@ -177,6 +177,19 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "pin spread requires a placement without routed regular nets\n");
     return 2;
   }
+  // LHD_REPAIR_DEF=path: the gate's final local repair (place.legroute.repair_moves, default 20000 here, or
+  // LHD_REPAIR_MOVES; LHD_REPAIR_REACH gcells; LHD_RESCUE_POPS for the rescue):
+  // the proposed moves applied and written to path
+  const char* repair_def = std::getenv("LHD_REPAIR_DEF");
+  if (repair_def) {
+    lopt.repair_moves = std::getenv("LHD_REPAIR_MOVES") ? unsigned(std::atoi(std::getenv("LHD_REPAIR_MOVES"))) : 20000u;
+    if (const char* v = std::getenv("LHD_REPAIR_REACH")) {
+      lopt.repair_reach = unsigned(std::atoi(v));
+    }
+  }
+  if (const char* v = std::getenv("LHD_RESCUE_POPS")) {
+    lopt.rescue_pops = size_t(std::atoll(v));  // place.legroute.rescue_pops
+  }
   lopt.capacity_share = std::stod(argv[2]);
   lopt.global_pattern = true;
   if (const char* v = std::getenv("PIN_CHARGE")) lopt.pin_charge = std::atof(v);           // pin-aware capacity (default 1, 0 off)
@@ -243,6 +256,14 @@ int main(int argc, char** argv) {
     ph::write_def(fp, pin_spread_def);
     std::printf("pin spread: %zu cells in proposal\n", plan.pin_moves.size());
   }
+  if (repair_def) {
+    for (const auto& move : plan.repairs) {
+      fp.components.at(move.component).place.x = move.x;
+      fp.components.at(move.component).place.y = move.y;
+    }
+    ph::write_def(fp, repair_def);
+    std::printf("repair: %zu cells moved, %zu gcells left over by its count\n", plan.repairs.size(), plan.repair_left);
+  }
   for (int h : {1, 0}) {
     const auto& dem = h ? cg.demand_h : cg.demand_v;
     const auto& lim = h ? cg.limit_h : cg.limit_v;
@@ -289,6 +310,7 @@ int main(int argc, char** argv) {
     std::fprintf(f, "\n");
     std::fclose(f);
   }
+  std::printf("rescue: %zu search-limited nets searched again, %zu connected\n", plan.rescue_attempts, plan.rescue_connected);
   std::printf("maze (no pattern fit) %zu of %zu nets that cross a gcell edge, %zu gcells with a tenth or more of such edges\n", plan.maze_nets, plan.crossing_nets,
               plan.maze_gcells);
   std::printf("signals %zu unrouted %zu disconnected %zu overflow edges %zu tracks %zu (H %zu V %zu) tiles %dx%d tile %lldx%lld dbu\n",

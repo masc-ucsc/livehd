@@ -158,6 +158,9 @@ struct Layer {
   bool                             rect_only = false;
   // Spacing kept from metal at least this wide, from the LEF width table; empty when the LEF has none.
   std::vector<std::pair<int, int>> width_spacing;
+  // The width table by parallel run length, when the spacing depends on the run (Tech_layer::prl_len); else empty.
+  std::vector<int>                              prl_len;
+  std::vector<std::pair<int, std::vector<int>>> prl_rows;
   double             cost = 1.0;
   std::vector<int>   tc;       // track coordinate, perpendicular to the wires
   std::vector<int>   stops;    // along coordinates where a via may sit
@@ -215,6 +218,7 @@ struct Net {
   int                  trapped_port = -1;  // a port the last attempt found walled in, if any
   std::vector<Cut>     bars;               // pin jogs in use: first-layer metal across the tracks
   std::string          fail_why;
+  int                  detour_fails = 0;    // attempts of this net that ended on the detour bound (opt.detour_waive_after)
   std::vector<int>     fail_pocket_owners;  // routed nets bounding the failed pin's pocket
   int                  rips  = 0;
   double               slack = 1e30;
@@ -253,6 +257,7 @@ struct Router {
   int                    esc_min0 = 0, esc_min1 = 0;  // shortest reserved piece on the first two layers (it carries a via pad)
   bool                   any_bump   = false;    // some layer's via pads are wider than its wire
   bool                   esc_pad_only = false;  // a reserved pin holds its landing pad, not a way up
+  bool                   pin_one_track  = false;  // the pin shapes run along the first layer: one landing track a pin
   bool                   esc_trace  = false;    // explain why a cell's pins found no joint way up
   int                    esc_win    = 108;      // reach along the first layer of a pin's reserved way up
   int                    grid = 1;              // manufacturing grid
@@ -285,6 +290,49 @@ struct Router {
       }
     }
     return s;
+  }
+  // Spacing from metal of this width when the two shapes run in parallel over `prl` (the overlap of their projections;
+  // 0 or less for shapes that only face corner to corner). The entry of the widest row and longest column not above
+  // them (a run equal to a column's length takes that column: the stricter reading). Without a run-length table it is
+  // wide_spacing().
+  int prl_spacing(const Layer& ly, int width, int prl) const {
+    if (ly.prl_len.empty()) {
+      return wide_spacing(ly, width);
+    }
+    size_t r = 0, c = 0;
+    while (r + 1 < ly.prl_rows.size() && width >= ly.prl_rows[r + 1].first) {
+      ++r;
+    }
+    while (c + 1 < ly.prl_len.size() && prl >= ly.prl_len[c + 1]) {
+      ++c;
+    }
+    return std::max(width <= ly.w ? ly.spacing : 0, ly.prl_rows[r].second[c]);
+  }
+  // The longest parallel run a shape `gap` away from metal of this width may have: runs shorter than the result keep
+  // the spacing, INT32_MAX when every run does, 0 when none does.
+  int prl_run_max(const Layer& ly, int width, int gap) const {
+    if (ly.prl_len.empty()) {
+      return gap >= wide_spacing(ly, width) ? INT32_MAX : 0;
+    }
+    for (size_t c = 0; c < ly.prl_len.size(); ++c) {
+      if (prl_spacing(ly, width, ly.prl_len[c]) > gap) {
+        return c == 0 ? 0 : ly.prl_len[c];
+      }
+    }
+    return INT32_MAX;
+  }
+  // How far a via pad on layer l reaches along its track past the end of the wire it sits on (the wire runs ext past
+  // the via's centre): what a run-length window has to leave for the pads at its ends.
+  int pad_overhang(int l) const {
+    int        most  = 0;
+    const auto along = [&](const ph::Rect& r) { return int(L[l].horiz ? std::max(-r.xl, r.xh) : std::max(-r.yl, r.yh)); };
+    if (size_t(l) < CL.size()) {
+      most = std::max(most, along(CL[l].upper_pad));
+    }
+    if (size_t(l + 1) < CL.size()) {
+      most = std::max(most, along(CL[l + 1].lower_pad));
+    }
+    return std::max(0, most - L[l].ext);
   }
   std::vector<Net>       nets;
   Routed_by              route_phase = rb_pass0_first;  // the wire ledger's phase a net routed now is counted in
@@ -343,6 +391,11 @@ struct Router {
       y = L[l].stops[s];
     }
   }
+  // The first routed layer's frame: x along its tracks and y across them. Where the layer runs along the rows (ASAP7,
+  // Sky130HD) it is the chip's frame; where it crosses them (nangate45) x and y trade places. The exchange is its own
+  // inverse, so the same pair maps both ways. The pin escape code below reasons in this frame.
+  int f0x(int x, int y) const { return L[0].horiz ? x : y; }
+  int f0y(int x, int y) const { return L[0].horiz ? y : x; }
 
   // Range of centre coordinates around `a` where a piece of `net` keeps R1 against other owners.
   // During a move probe the wires of the nets on the probed cell do not count: they would be ripped with the move.
@@ -818,11 +871,18 @@ struct Router {
         pad_metal(int(l), {int(r.xl), int(r.yl), int(r.xh), int(r.yh), net <= -10 ? net : -1}, true);
       }
       const int reach = std::max(clear, ly.cs);
+      // With a run-length table (nangate45) the wide spacing is kept only where it applies: a wire running into the
+      // shape's end faces it over its own width, and a wire beside the shape may run along it as far as its gap
+      // allows (obstacle_prl). Without one, the largest spacing of the row everywhere.
+      const bool prl   = wide && !ly.prl_len.empty();
       auto      b     = std::lower_bound(ly.tc.begin(), ly.tc.end(), plo - reach - ly.w);
       for (; b != ly.tc.end() && *b <= phi + reach + ly.w; ++b) {
         const int c   = *b;
         const int gap = std::max(plo - (c + ly.w / 2), (c - ly.w / 2) - phi);
         if (gap >= reach) {
+          continue;
+        }
+        if (prl && obstacle_prl(int(l), int(b - ly.tc.begin()), gap, std::min(phi - plo, ahi - alo), alo, ahi, net)) {
           continue;
         }
         // Wide metal keeps the wide spacing past its ends as well; R1 adds the end-to-end spacing to this margin.
@@ -833,6 +893,109 @@ struct Router {
     }
   }
 
+  // obstacle() for track t of layer l, `gap` beside a shape `width` wide that spans [alo, ahi] along the tracks, where
+  // the layer's width table depends on the parallel run (Layer::prl_len). A wire on a track that runs into the shape
+  // (gap <= 0) faces it with its end, a parallel run of its own width. A wire beside the shape keeps the spacing of
+  // the run it has along the shape's span: the track is closed only where a piece would overlap the span by the
+  // longest run the gap allows (prl_run_max), less what via pads add at a piece's ends; the stretches at both ends of
+  // the span stay open. Returns false for a track the general rule serves (closer than the short-run spacing, or
+  // beyond the longest-run spacing but within the corner spacing).
+  bool obstacle_prl(int l, int t, int gap, int width, int alo, int ahi, int net) {
+    const auto& ly    = L[l];
+    const int   owner = net <= -10 ? net : -1;
+    if (gap <= 0) {
+      const int m = std::max(0, prl_spacing(ly, width, ly.w) - ly.e2e);
+      block(l, t, alo - m, ahi + m, owner);
+      return true;
+    }
+    const int run = prl_run_max(ly, width, gap);
+    if (run == 0 || run == INT32_MAX) {
+      return false;
+    }
+    const int keep = run - 1 - pad_overhang(l);  // the most metal of a piece that may lie beside the span
+    if (keep <= 0) {
+      return false;
+    }
+    // a piece's metal ends e2e before a closed stretch (free_range), so these bounds hold every overlap to `keep`
+    int lo = alo + keep + ly.e2e, hi = ahi - keep - ly.e2e;
+    if (lo > hi) {
+      if (ahi - alo <= keep) {
+        return true;  // the span is shorter than the run: any piece beside it keeps the spacing
+      }
+      std::swap(lo, hi);
+    }
+    block(l, t, lo, hi, owner);
+    ++stat["prl_tracks_windowed"];
+    return true;
+  }
+  // A macro edge pin's landing on track u of layer l beside the macro, around `pc` along the track. obstacle_prl closed
+  // the track along the macro for wires that run beside it; a short piece at the landing keeps only the spacing of its
+  // short run. Open a stretch there no longer than every shape of the macro on the layer allows by its gap (and, to
+  // stay local, at most u(150) to each side), where the macro's own keep-out is all that holds the track.
+  void open_landing(int c, int l, int u, int pc) {
+    const auto& ly = L[l];
+    if (ly.prl_len.empty()) {
+      return;
+    }
+    const auto& comp  = fp.components[c];
+    const auto& m     = tech.macros.at(comp.macro.str());
+    const int   id    = -10 - c;
+    const int   tc    = ly.tc[u];
+    const int   over  = pad_overhang(l);
+    int         half  = this->u(150);
+    bool        near  = false;
+    const auto  limit = [&](const ph::Shape& sh) {
+      if (sh.layer != ly.name) {
+        return;
+      }
+      const auto r   = ph::placed_rect(m, comp.place, fp.dbu, sh.rect);
+      const int  plo = int(ly.horiz ? r.yl : r.xl), phi = int(ly.horiz ? r.yh : r.xh);
+      const int  alo = int(ly.horiz ? r.xl : r.yl), ahi = int(ly.horiz ? r.xh : r.yh);
+      if (ahi < pc - half - over - ly.e2e || alo > pc + half + over + ly.e2e) {
+        return;  // beyond the stretch along the track
+      }
+      const int gap = std::max(plo - (tc + ly.w / 2), (tc - ly.w / 2) - phi);
+      const int run = gap <= 0 ? 0 : prl_run_max(ly, std::min(phi - plo, ahi - alo), gap);
+      if (run == INT32_MAX) {
+        return;
+      }
+      near = true;
+      half = std::min(half, (run - 1) / 2 - over);  // the piece and its pads overlap the shape by less than the run
+    };
+    for (const auto& o : m.obstructions) {
+      limit(o);
+    }
+    for (const auto& [pn, p] : m.pins) {
+      for (const auto& sh : p.shapes) {
+        limit(sh);
+      }
+    }
+    if (!near || half < ly.ext || 2 * half < std::max(ly.minlen_dn, ly.minlen_up) - 2 * ly.ext) {
+      return;
+    }
+    auto&     T  = L[l].tr[u].s;
+    const int lo = pc - half - ly.e2e, hi = pc + half + ly.e2e;  // closed stretches end here: metal fits [pc - half, pc + half]
+    auto      it = std::lower_bound(T.begin(), T.end(), lo, [](const Seg& s, int v) { return s.hi < v; });
+    auto      e  = it;
+    for (; e != T.end() && e->lo <= hi; ++e) {
+      if (e->net != id) {
+        return;  // another owner's metal or keep-out shares the stretch
+      }
+    }
+    if (it == e) {
+      return;
+    }
+    std::vector<Seg> rest;
+    if (it->lo < lo) {
+      rest.push_back({it->lo, lo, id});
+    }
+    if ((e - 1)->hi > hi) {
+      rest.push_back({hi, (e - 1)->hi, id});
+    }
+    it = T.erase(it, e);
+    T.insert(it, rest.begin(), rest.end());
+    ++stat["edge_pin_landings_opened"];
+  }
   // Upper-layer shapes of a cell (obstructions and non-M1 pin metal) are owned by the cell so that they can move
   // with it: owner id -10 - component.
   bool comp_obstacles(int ci, bool insert) {
@@ -1235,6 +1398,8 @@ struct Router {
       ly.wide_clear    = sp.wide;
       ly.bump          = sp.bump;
       ly.width_spacing = sp.width_spacing;
+      ly.prl_len       = sp.prl_len;
+      ly.prl_rows      = sp.prl_rows;
       ly.rect_only     = sp.rect_only;
       std::set<int> coords;
       for (const auto& t : fp.tracks) {
@@ -1267,8 +1432,10 @@ struct Router {
     if (L.size() > 8) {
       throw std::runtime_error("the router serves at most eight routed layers");
     }
+    // The first routed layer may run along the rows (ASAP7 M2, Sky130HD met1) or across them (nangate45 metal2): the
+    // pin access below works along and across L[0]'s tracks, whichever way they run.
     if (!L[0].horiz) {
-      throw std::runtime_error("the router needs the first routed layer (" + L[0].name + ") to run along the rows");
+      stat["first_layer_across_rows"] = 1;
     }
     for (size_t l = 0; l < L.size(); ++l) {
       const auto& ly = L[l];
@@ -1371,6 +1538,13 @@ struct Router {
     if (esc_pad_only && !opt.access_patterns) {
       // Via pads wider than the wire leave a pin one track to land on: reserving every cell's landings before
       // routing costs far less than finding them by ripping nets up (Sky130HD minimax: 13 s against 160 s).
+      opt.access_patterns = true;
+      ++stat["access_patterns_by_technology"];
+    }
+    // Pin shapes that run along the first layer's tracks (nangate45: vertical metal1 bars under vertical metal2) give
+    // each pin one landing track, as scarce as a Sky130 pin under a wide pad: every cell reserves its landings up front.
+    pin_one_track = stack.pin_horiz == L[0].horiz;
+    if (pin_one_track && !opt.access_patterns) {
       opt.access_patterns = true;
       ++stat["access_patterns_by_technology"];
     }
@@ -2159,6 +2333,9 @@ struct Router {
       int         first = lo + ly.ext, last = hi - ly.ext;
       auto        tk     = std::lower_bound(a.tc.begin(), a.tc.end(), first);
       const bool  direct = tk == a.tc.end() || *tk > last;
+      for (auto o = tk; !direct && o != a.tc.end() && *o <= last; ++o) {
+        open_landing(c, la, int(o - a.tc.begin()), pc);
+      }
       if (direct) {
         // An existing macro pin supplies its own metal. A via whose complete
         // enclosure fits can land even when a new wire's end margin would not.
@@ -2434,9 +2611,10 @@ struct Router {
   double tile_access(int tx, int ty) const {
     double      tracks    = 0;
     const auto& m2        = L[0];
-    tracks                = double(std::lower_bound(m2.tc.begin(), m2.tc.end(), (ty + 1) * tile)
-                                   - std::lower_bound(m2.tc.begin(), m2.tc.end(), ty * tile));
-    const double free_len = std::max(1.0, (tracks - tile_metal(tx, ty, true, false, 0)) * tile);
+    const int   across    = m2.horiz ? ty : tx;
+    tracks                = double(std::lower_bound(m2.tc.begin(), m2.tc.end(), (across + 1) * tile)
+                    - std::lower_bound(m2.tc.begin(), m2.tc.end(), across * tile));
+    const double free_len = std::max(1.0, (tracks - tile_metal(tx, ty, m2.horiz, false, 0)) * tile);
     return tile_pins[size_t(ty) * tnx + tx] / (free_len / (2.0 * L[1].pitch));
   }
   // Consecutive candidate sites usually share a tile. Its metal and demand are fixed until
@@ -3869,6 +4047,198 @@ struct Router {
     }
     return false;
   }
+  // No free stretch of the rows near a cell is as wide as it (nangate45 minimax: a 9.31 um BUF_X32 in rows whose
+  // widest gap was 9.12 um). Cells already on sites slide apart along one row to open one. `rip_ok`: cells whose nets
+  // are routed may slide too (their nets are ripped; the repair transaction routes them again), else only cells none of
+  // whose nets has a wire. Never: cells that may not move, clocked cells, cells on a clock net or on `ni`'s connected
+  // part. Rows within four times joint_rows of the aim and openings within eight times joint_reach sites of it, the
+  // window widening fourfold until one is found; at most `max_moves` cells slide; the opening that moves the cells
+  // least (plus its distance from the aim) wins.
+  struct Opening {
+    int64_t                          cost = INT64_MAX;
+    int                              x = 0, y = 0;
+    std::vector<std::pair<int, int>> moves;  // cell, new x
+  };
+  Opening find_opening(int c, int ni, bool rip_ok, size_t max_moves) {
+    auto&       comp   = fp.components[c];
+    const auto& master = tech.macros.at(comp.macro.str());
+    const int   w = cinfo[c].w, gx = cinfo[c].gx, gy = cinfo[c].gy;
+    Opening     best;
+    if (!cinfo[c].movable || cinfo[c].settled || row_ys.empty()) {
+      return best;
+    }
+    const auto slides = [&](int k) {
+      if (!cinfo[k].movable || !cinfo[k].settled || pinned.count(k) || cinfo[k].clock_sink || cinfo[k].fixed_wire
+          || gap_width.contains(k) || off_rows(k)) {
+        return false;
+      }
+      for (const auto& [n2, pi] : cinfo[k].pins) {
+        if (nets[n2].clock || (!rip_ok && (n2 == ni || nets[n2].routed || nets[n2].pins[pi].conn))) {
+          return false;
+        }
+      }
+      return true;
+    };
+    // cells still without a site planned between two neighbours, the cell itself not counted
+    const auto pending = [&](int y, int left, int right) {
+      int n = pending_between(y, left, right);
+      if (plan_pos[c] >= 0 && plan_y[c] == y && (left < 0 || plan_pos[left] < plan_pos[c])
+          && (right < 0 || plan_pos[c] < plan_pos[right])) {
+        --n;
+      }
+      return n;
+    };
+    const int r0 = int(std::lower_bound(row_ys.begin(), row_ys.end(), gy - row_h / 2) - row_ys.begin());
+    // The window widens fourfold until an opening is found (cells that may not slide, a clock tree's flops and buffers,
+    // can wall a region in), up to the whole core.
+    for (int widen = 1; widen <= 256 && best.cost == INT64_MAX; widen *= 4) {
+      const int rows = 4 * std::max(1, opt.joint_rows) * widen, reach = 8 * std::max(1, opt.joint_reach) * widen;
+      for (int ri = std::max(0, r0 - rows); ri <= std::min(int(row_ys.size()) - 1, r0 + rows); ++ri) {
+        const int y = row_ys[size_t(ri)];
+        if (!ph::orientation_allowed(master, site_orientation(c, y))) {
+          continue;
+        }
+        const auto  sp = row_span.at(y);
+        const auto& v  = row_cells[y];
+        if (sp.second - sp.first < w) {
+          continue;
+        }
+        const int xw = sp.first + std::clamp((gx - sp.first + site / 2) / site * site, 0, (sp.second - w - sp.first) / site * site);
+        // where an opening may start: at the aim, at a row end, right after a cell or a cell's width before one
+        std::vector<int> starts{xw, sp.first, sp.second - w};
+        for (int e : v) {
+          const int ex = int(fp.components[e].place.x);
+          starts.push_back(ex + cinfo[e].w);
+          starts.push_back(ex - w);
+        }
+        std::sort(starts.begin(), starts.end(), [&](int a, int b) {
+          return std::abs(a - xw) < std::abs(b - xw) || (std::abs(a - xw) == std::abs(b - xw) && a < b);
+        });
+        for (const int at : starts) {
+          const int x = sp.first + (at - sp.first + site - 1) / site * site;
+          if (x < sp.first || x + w > sp.second || std::abs(x - xw) > reach * site) {
+            continue;
+          }
+          const int64_t base = int64_t(std::abs(x - gx)) + std::abs(y - gy);
+          if (base >= best.cost) {
+            continue;
+          }
+          // the cells over [x, x + w) go to the side their centre is on; each pushes the ones beyond it
+          const size_t first
+              = size_t(std::lower_bound(v.begin(),
+                                        v.end(),
+                                        x,
+                                        [&](int e, int xx) { return int(fp.components[e].place.x) + cinfo[e].w <= xx; })
+                       - v.begin());
+          size_t split = first;
+          while (split < v.size() && int(fp.components[v[split]].place.x) < x + w
+                 && 2 * int(fp.components[v[split]].place.x) + cinfo[v[split]].w < 2 * x + w) {
+            ++split;
+          }
+          std::vector<std::pair<int, int>> moves;
+          int64_t                          cost = base;
+          bool                             ok   = true;
+          for (int i = int(split) - 1, bound = x; i >= 0 && ok; --i) {
+            const int e = v[size_t(i)], ex = int(fp.components[e].place.x);
+            if (ex + cinfo[e].w <= bound) {
+              break;
+            }
+            const int nx = sp.first + (bound - cinfo[e].w - sp.first) / site * site;
+            ok           = slides(e) && nx >= sp.first && moves.size() < max_moves;
+            moves.emplace_back(e, nx);
+            cost  += ex - nx;
+            bound  = nx;
+            ok     = ok && cost < best.cost;
+          }
+          for (size_t i = split, bound = size_t(x + w); i < v.size() && ok; ++i) {
+            const int e = v[i], ex = int(fp.components[e].place.x);
+            if (ex >= int(bound)) {
+              break;
+            }
+            const int nx = sp.first + (int(bound) - sp.first + site - 1) / site * site;
+            ok           = slides(e) && nx + cinfo[e].w <= sp.second && moves.size() < max_moves;
+            moves.emplace_back(e, nx);
+            cost  += nx - ex;
+            bound  = size_t(nx + cinfo[e].w);
+            ok     = ok && cost < best.cost;
+          }
+          if (!ok || pending(y, split == 0 ? -1 : v[split - 1], split < v.size() ? v[split] : -1) > 0) {
+            continue;
+          }
+          // the shapes of the cell and of the moved cells against the metal that is there
+          const auto keep        = comp.place;
+          comp.place.x           = x;
+          comp.place.y           = y;
+          comp.place.orientation = site_orientation(c, y);
+          bool fits              = comp_obstacles(c, false);
+          comp.place             = keep;
+          for (const auto& [e, nx] : moves) {
+            auto&      ec = fp.components[e];
+            const auto ex = ec.place.x;
+            ec.place.x    = nx;
+            fits          = fits && comp_obstacles(e, false);
+            ec.place.x    = ex;
+          }
+          if (fits) {
+            best = {cost, x, y, std::move(moves)};
+          }
+        }
+      }
+    }
+    return best;
+  }
+  // Slide the cells of an opening (the outermost first, so the row stays in order at every step) and settle `c` in it.
+  void take_opening(int c, int ni, Opening& o) {
+    std::sort(o.moves.begin(), o.moves.end(), [&](const auto& a, const auto& b) {
+      return std::abs(int(fp.components[a.first].place.x) - o.x) > std::abs(int(fp.components[b.first].place.x) - o.x);
+    });
+    for (const auto& [e, nx] : o.moves) {
+      move_cell(e, nx, o.y);
+      cinfo[e].x0 = nx;
+      ++cinfo[e].moves;
+      ++stat["room_cells_slid"];
+    }
+    plan_move(c, o.y, o.x);
+    anim_net = ni;
+    apply_site(c, o.x, o.y);
+    anim_net            = -1;
+    cinfo[c].x0         = o.x;
+    cinfo[c].y0         = o.y;
+    cinfo[c].settled_by = ni;
+    ++stat["room_openings"];
+    const int64_t d             = std::abs(o.x - int64_t(def_place[c].x)) + std::abs(o.y - int64_t(def_place[c].y));
+    stat["settle_cells"]       += 1;
+    stat["settle_disp_nm"]     += d;
+    stat["settle_disp_max_nm"]  = std::max<int64_t>(stat["settle_disp_max_nm"], d);
+    stat["settle_moved"]       += d != 0;
+  }
+  // The last resort of settle, after the joint search and the row plan found no site: an opening among cells none of
+  // whose nets is routed yet (nothing to rip).
+  bool make_room(int c, int ni) {
+    auto o = find_opening(c, ni, false, size_t(std::max(1, 2 * opt.chain)));
+    if (o.cost == INT64_MAX) {
+      return false;
+    }
+    take_opening(c, ni, o);
+    return true;
+  }
+  // A cell taken back off its site (a repair that settled it was undone): it floats again at its wish.
+  void unsettle(int c) {
+    count_pins(c, -1);
+    cell_grid_update(c, -1);
+    clear_cell_keeps(c);
+    remove_owner(-10 - c);
+    auto& v = row_cells[int(fp.components[c].place.y)];
+    if (const auto at = std::find(v.begin(), v.end(), c); at != v.end()) {  // an undone transaction may have taken it off its row
+      v.erase(at);
+    }
+    fp.components[c].place = def_place[c];
+    cinfo[c].settled       = false;
+    for (const auto& [n2, pi] : cinfo[c].pins) {
+      nets[n2].pins[pi].cands.clear();
+    }
+    ++stat["room_unsettled"];
+  }
   bool settle(int c, int ni = -1) {
     if (opt.joint > 0 && cinfo[c].movable && !cinfo[c].clock_sink && !pinned.count(c) && !cinfo[c].fixed_wire) {
       if (settle_joint(c, ni)) {
@@ -3881,7 +4251,7 @@ struct Router {
       ++stat["joint_fallback_plan"];
     }
     if (plan_pos[c] < 0) {
-      return false;
+      return make_room(c, ni);
     }
     int lo, hi;
     plan_bounds(c, lo, hi);
@@ -3898,7 +4268,7 @@ struct Router {
                     << cinfo[pp[i]].gx << " w " << cinfo[pp[i]].w << '\n';
         }
       }
-      return false;
+      return make_room(c, ni);
     }
     auto&      comp        = fp.components[c];
     const auto keep        = comp.place;
@@ -3936,7 +4306,7 @@ struct Router {
         comp.place = keep;
       }
       ++stat["settle_fail_fit"];
-      return false;
+      return make_room(c, ni);
     }
     anim_net = ni;
     apply_site(c, pick, y);
@@ -4156,11 +4526,12 @@ struct Router {
     if (s3 < 0) {
       return false;
     }
-    auto it = std::lower_bound(m2.stops.begin(), m2.stops.end(), std::max(fl, cd.x - esc_win - L[1].pitch));
-    for (; it != m2.stops.end() && *it <= std::min(fh, cd.x + esc_win + L[1].pitch); ++it) {
+    const int cx = f0x(cd.x, cd.y);
+    auto      it = std::lower_bound(m2.stops.begin(), m2.stops.end(), std::max(fl, cx - esc_win - L[1].pitch));
+    for (; it != m2.stops.end() && *it <= std::min(fh, cx + esc_win + L[1].pitch); ++it) {
       const int t3 = m2.stop_up[it - m2.stops.begin()];
       int       gl, gh;
-      if (t3 >= 0 && cut_ok(1, *it, m2.tc[cd.t], ni) && free_range(1, t3, ni, L[1].stops[s3], gl, gh)
+      if (t3 >= 0 && cut_ok(1, f0x(*it, m2.tc[cd.t]), f0y(*it, m2.tc[cd.t]), ni) && free_range(1, t3, ni, L[1].stops[s3], gl, gh)
           && gh - gl + 2 * L[1].ext >= L[1].minlen_dn) {
         return true;
       }
@@ -4172,7 +4543,7 @@ struct Router {
   // AO32x1, OR4x1)? Computed from the LEF pin geometry alone so no technology cell names are hardcoded.
   bool is_shared_track_cell(int c) const {
     // A cell with two pins has nothing to share, but its pins can be scarce (below): buf_1/A on sky130.
-    if (off_rows(c) || gap_width.contains(c) || (cinfo[c].pins.size() < 3 && !esc_pad_only)) {
+    if (off_rows(c) || gap_width.contains(c) || (cinfo[c].pins.size() < 3 && !esc_pad_only && !pin_one_track)) {
       return false;
     }
     const auto& comp = fp.components[c];
@@ -4193,6 +4564,9 @@ struct Router {
     };
     std::vector<Pin_col> cols;
     const auto&          m2     = L[0];
+    // In the first layer's frame (f0x, f0y): x along its tracks, y across them.
+    const auto           fr     = [&](const ph::Rect& r) { return m2.horiz ? r : ph::Rect{r.yl, r.xl, r.yh, r.xh}; };
+    const auto           lp     = fr(CL[0].lower_pad);
     bool                 scarce = false;
     for (const auto& [ni, pi] : cinfo[c].pins) {
       if (nets[ni].skip) {
@@ -4207,7 +4581,7 @@ struct Router {
       bool                  upper = false;
       for (const auto& s : pdef.shapes) {
         if (s.layer == pin_layer) {
-          rs.push_back(ph::placed_rect(m, pose, fp.dbu, s.rect));
+          rs.push_back(fr(ph::placed_rect(m, pose, fp.dbu, s.rect)));
           hull = hull.hull(rs.back());
         } else if (tech_metal(s.layer)) {
           upper = true;
@@ -4220,8 +4594,7 @@ struct Router {
       auto    t0 = std::lower_bound(m2.tc.begin(), m2.tc.end(), int(hull.yl));
       for (; t0 != m2.tc.end() && *t0 <= hull.yh; ++t0) {
         for (const auto& r : rs) {
-          if (r.yl <= *t0 + CL[0].lower_pad.yl && r.yh >= *t0 + CL[0].lower_pad.yh
-              && r.xh - r.xl >= CL[0].lower_pad.xh - CL[0].lower_pad.xl) {
+          if (r.yl <= *t0 + lp.yl && r.yh >= *t0 + lp.yh && r.xh - r.xl >= lp.xh - lp.xl) {
             pc.tracks.push_back(int(t0 - m2.tc.begin()));
             break;
           }
@@ -4231,7 +4604,7 @@ struct Router {
       // one or two landing tracks loses them to wires that pass over the cell before its net is routed (dfxtp_1/D: three
       // tracks cross the pin, the cell's own met1 takes one; 480 of 647 unrouted nets of NVDLA partition_a ended there).
       // Such a cell gets its pads up front like a shared-track cell.
-      if (esc_pad_only && !pc.tracks.empty()) {
+      if ((esc_pad_only || pin_one_track) && !pc.tracks.empty()) {
         size_t open_tracks = 0;
         for (int t : pc.tracks) {
           const int  y       = m2.tc[t];
@@ -4240,7 +4613,7 @@ struct Router {
             if (o.layer != m2.name) {
               return false;
             }
-            const auto r = ph::placed_rect(m, pose, fp.dbu, o.rect);
+            const auto r = fr(ph::placed_rect(m, pose, fp.dbu, o.rect));
             return r.yl < y + half && r.yh > y - half && r.xl < hull.xh && r.xh > hull.xl;
           });
           open_tracks += !blocked;
@@ -4315,7 +4688,7 @@ struct Router {
       if (e.c < 0 || int(fp.components[e.c].place.x) != e.cell_x || int(fp.components[e.c].place.y) != e.cell_y) {
         continue;
       }
-      if (!cut_ok(0, e.x1, e.y2, ni) || (e.t3 >= 0 && !cut_ok(1, e.x3, e.y2, ni))) {
+      if (!cut_ok(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), ni) || (e.t3 >= 0 && !cut_ok(1, f0x(e.x3, e.y2), f0y(e.x3, e.y2), ni))) {
         continue;
       }
       Undo u;
@@ -4327,12 +4700,12 @@ struct Router {
         restore(u);
         continue;
       }
-      add_cut(0, e.x1, e.y2, owner);
-      esc_keeps[ni].cuts.push_back({0, e.x1, e.y2});
+      add_cut(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), owner);
+      esc_keeps[ni].cuts.push_back({0, f0x(e.x1, e.y2), f0y(e.x1, e.y2)});
       esc_keeps[ni].tracks.emplace_back(0, e.t2);
       if (e.t3 >= 0) {
-        add_cut(1, e.x3, e.y2, owner);
-        esc_keeps[ni].cuts.push_back({1, e.x3, e.y2});
+        add_cut(1, f0x(e.x3, e.y2), f0y(e.x3, e.y2), owner);
+        esc_keeps[ni].cuts.push_back({1, f0x(e.x3, e.y2), f0y(e.x3, e.y2)});
         esc_keeps[ni].tracks.emplace_back(1, e.t3);
       }
     }
@@ -4371,6 +4744,7 @@ struct Router {
         continue;
       }
       const Cand& cd  = p.cands[size_t(p.used)];
+      const int   cx = f0x(cd.x, cd.y), cy = f0y(cd.x, cd.y);  // the first layer's frame
       if (esc_pad_only) {
         const int half = jog_pad_half();
         auto&     sv   = esc_saved[ni];
@@ -4381,10 +4755,10 @@ struct Router {
                       int(fp.components[p.comp].place.x),
                       int(fp.components[p.comp].place.y),
                       cd.t - cd.jog,
-                      cd.x - half,
-                      cd.x + half,
-                      cd.x,
-                      cd.y,
+                      cx - half,
+                      cx + half,
+                      cx,
+                      cy,
                       -1,
                       0,
                       0,
@@ -4393,7 +4767,7 @@ struct Router {
       }
       const Seg*  sg2 = nullptr;
       for (const auto& sg : m2.tr[cd.t].s) {
-        if (sg.net == ni && sg.lo <= cd.x && cd.x <= sg.hi) {
+        if (sg.net == ni && sg.lo <= cx && cx <= sg.hi) {
           sg2 = &sg;
           break;
         }
@@ -4401,24 +4775,25 @@ struct Router {
       if (!sg2) {
         continue;
       }
-      int lo2 = std::max(sg2->lo, cd.x - esc_win - m2.ext), hi2 = std::min(sg2->hi, cd.x + esc_win + m2.ext);
+      int lo2 = std::max(sg2->lo, cx - esc_win - m2.ext), hi2 = std::min(sg2->hi, cx + esc_win + m2.ext);
       if (hi2 - lo2 < esc_min0) {
         lo2 = std::max(sg2->lo, std::min(lo2, sg2->hi - esc_min0));
         hi2 = std::min(sg2->hi, lo2 + esc_min0);
       }
       int t3 = -1, x3 = 0, lo3 = 0, hi3 = 0;
       for (const auto& v : net.vias) {
-        if (v.cl == 1 && v.y == cd.y && v.x >= lo2 && v.x <= hi2) {
-          const int tk3 = find(m3.tc, v.x);
+        const int vx = f0x(v.x, v.y), vy = f0y(v.x, v.y);
+        if (v.cl == 1 && vy == cy && vx >= lo2 && vx <= hi2) {
+          const int tk3 = find(m3.tc, vx);
           if (tk3 < 0) {
             continue;
           }
           for (const auto& sg : m3.tr[tk3].s) {
-            if (sg.net == ni && sg.lo <= cd.y && cd.y <= sg.hi) {
+            if (sg.net == ni && sg.lo <= cy && cy <= sg.hi) {
               t3  = tk3;
-              x3  = v.x;
-              lo3 = std::max(sg.lo, cd.y - u(120) - m3.ext);
-              hi3 = std::min(sg.hi, cd.y + u(120) + m3.ext);
+              x3  = vx;
+              lo3 = std::max(sg.lo, cy - u(120) - m3.ext);
+              hi3 = std::min(sg.hi, cy + u(120) + m3.ext);
               if (hi3 - lo3 < esc_min1) {
                 lo3 = std::max(sg.lo, std::min(lo3, sg.hi - esc_min1));
                 hi3 = std::min(sg.hi, lo3 + esc_min1);
@@ -4441,8 +4816,8 @@ struct Router {
                     cd.t,
                     lo2,
                     hi2,
-                    cd.x,
-                    cd.y,
+                    cx,
+                    cy,
                     t3,
                     x3,
                     lo3,
@@ -4463,15 +4838,15 @@ struct Router {
     // Scarcest pins first; break ties by proximity to the middle of the pin cluster (inner pins have neighbours on both sides).
     int mid_x = 0;
     for (size_t i : idx) {
-      mid_x += cand_lists[i].empty() ? 0 : cand_lists[i].front().x;
+      mid_x += cand_lists[i].empty() ? 0 : f0x(cand_lists[i].front().x, cand_lists[i].front().y);
     }
     mid_x /= int(idx.size());
     std::sort(idx.begin(), idx.end(), [&](size_t a, size_t b) {
       if (cand_lists[a].size() != cand_lists[b].size()) {
         return cand_lists[a].size() < cand_lists[b].size();
       }
-      const int xa = cand_lists[a].empty() ? 0 : cand_lists[a].front().x;
-      const int xb = cand_lists[b].empty() ? 0 : cand_lists[b].front().x;
+      const int xa = cand_lists[a].empty() ? 0 : f0x(cand_lists[a].front().x, cand_lists[a].front().y);
+      const int xb = cand_lists[b].empty() ? 0 : f0x(cand_lists[b].front().x, cand_lists[b].front().y);
       return std::abs(xa - mid_x) < std::abs(xb - mid_x);
     });
 
@@ -4492,33 +4867,34 @@ struct Router {
         if (cd.L != 0 || !cd.v1 || cd.jog != 0) {
           continue;
         }
+        const int cx = f0x(cd.x, cd.y), cy = f0y(cd.x, cd.y);  // the first layer's frame
         if (esc_pad_only) {
           const int half = jog_pad_half();
           int       fl, fh;
-          free_range(0, cd.t, n2, cd.x, fl, fh);
-          const bool room = cd.x >= fl - m2.ext + half && cd.x <= fh + m2.ext - half;
+          free_range(0, cd.t, n2, cx, fl, fh);
+          const bool room = cx >= fl - m2.ext + half && cx <= fh + m2.ext - half;
           if (!room || !cut_ok(0, cd.x, cd.y, n2)) {
             if (esc_trace) {
-              std::cerr << "    cand x " << cd.x << " y " << cd.y << (room ? " pad fits" : " no room for the pad") << " cut "
+              std::cerr << "    cand x " << cx << " y " << cy << (room ? " pad fits" : " no room for the pad") << " cut "
                         << cut_ok(0, cd.x, cd.y, n2) << '\n';
             }
             continue;
           }
           if (std::none_of(scored.begin(), scored.end(), [&](const Scored& s) {
-                return s.item.x1 == cd.x && s.item.t2 == cd.t && s.item.t3 < 0;
+                return s.item.x1 == cx && s.item.t2 == cd.t && s.item.t3 < 0;
               })) {
             scored.push_back({
-                std::abs(cd.x - m2.stops[cd.s]),
-                {c, pi, cell_x, cell_y, cd.t, cd.x - half, cd.x + half, cd.x, cd.y, -1, 0, 0, 0}
+                std::abs(cx - m2.stops[cd.s]),
+                {c, pi, cell_x, cell_y, cd.t, cx - half, cx + half, cx, cy, -1, 0, 0, 0}
             });
           }
           continue;
         }
         int fl2, fh2;
-        if (!free_range(0, cd.t, n2, m2.stops[cd.s], fl2, fh2) || cd.x < fl2 || cd.x > fh2 || !cut_ok(0, cd.x, cd.y, n2)) {
+        if (!free_range(0, cd.t, n2, m2.stops[cd.s], fl2, fh2) || cx < fl2 || cx > fh2 || !cut_ok(0, cd.x, cd.y, n2)) {
           if (esc_trace) {
             const bool fr = free_range(0, cd.t, n2, m2.stops[cd.s], fl2, fh2);
-            std::cerr << "    cand x " << cd.x << " y " << cd.y << " stop " << m2.stops[cd.s] << (fr ? " free " : " track-blocked ")
+            std::cerr << "    cand x " << cx << " y " << cy << " stop " << m2.stops[cd.s] << (fr ? " free " : " track-blocked ")
                       << (fr ? fl2 : 0) << ".." << (fr ? fh2 : 0) << " cut " << cut_ok(0, cd.x, cd.y, n2) << '\n';
           }
           continue;
@@ -4527,55 +4903,57 @@ struct Router {
         if (s3 < 0) {
           continue;
         }
-        auto it = std::lower_bound(m2.stops.begin(), m2.stops.end(), std::max(fl2, cd.x - esc_win));
-        for (; it != m2.stops.end() && *it <= std::min(fh2, cd.x + esc_win); ++it) {
+        auto it = std::lower_bound(m2.stops.begin(), m2.stops.end(), std::max(fl2, cx - esc_win));
+        for (; it != m2.stops.end() && *it <= std::min(fh2, cx + esc_win); ++it) {
           const int t3 = m2.stop_up[it - m2.stops.begin()];
           if (t3 < 0) {
             continue;
           }
           const int x3 = *it;
           int       fl3, fh3;
-          if (!cut_ok(1, x3, cd.y, n2) || !free_range(1, t3, n2, m3.stops[s3], fl3, fh3) || fh3 - fl3 + 2 * m3.ext < esc_min1) {
+          if (!cut_ok(1, f0x(x3, cy), f0y(x3, cy), n2) || !free_range(1, t3, n2, m3.stops[s3], fl3, fh3)
+              || fh3 - fl3 + 2 * m3.ext < esc_min1) {
             if (esc_trace) {
-              std::cerr << "    cand x " << cd.x << " y " << cd.y << " riser x " << x3 << " cut " << cut_ok(1, x3, cd.y, n2) << " free "
-                        << free_range(1, t3, n2, m3.stops[s3], fl3, fh3) << '\n';
+              std::cerr << "    cand x " << cx << " y " << cy << " riser x " << x3 << " cut "
+                        << cut_ok(1, f0x(x3, cy), f0y(x3, cy), n2) << " free " << free_range(1, t3, n2, m3.stops[s3], fl3, fh3)
+                        << '\n';
             }
             continue;
           }
-          const int lo2      = std::min({cd.x, x3, m2.stops[cd.s]}) - m2.ext;
-          const int hi2      = std::max({cd.x, x3, m2.stops[cd.s]}) + m2.ext;
+          const int lo2      = std::min({cx, x3, m2.stops[cd.s]}) - m2.ext;
+          const int hi2      = std::max({cx, x3, m2.stops[cd.s]}) + m2.ext;
           bool      added_m4 = false;
           if (has_m4) {
             const auto& m4 = L[2];
-            auto        t4 = std::lower_bound(m4.tc.begin(), m4.tc.end(), std::max(fl3, cd.y - u(120)));
-            for (; t4 != m4.tc.end() && *t4 <= std::min(fh3, cd.y + u(120)); ++t4) {
+            auto        t4 = std::lower_bound(m4.tc.begin(), m4.tc.end(), std::max(fl3, cy - u(120)));
+            for (; t4 != m4.tc.end() && *t4 <= std::min(fh3, cy + u(120)); ++t4) {
               const int y4 = *t4;
               int       fl4, fh4;
-              if (!cut_ok(2, x3, y4, n2) || !free_range(2, int(t4 - m4.tc.begin()), n2, x3, fl4, fh4)
+              if (!cut_ok(2, f0x(x3, y4), f0y(x3, y4), n2) || !free_range(2, int(t4 - m4.tc.begin()), n2, x3, fl4, fh4)
                   || fh4 - fl4 + 2 * m4.ext < m4.minlen) {
                 continue;
               }
-              int lo3 = std::min(cd.y, y4) - m3.ext, hi3 = std::max(cd.y, y4) + m3.ext;
+              int lo3 = std::min(cy, y4) - m3.ext, hi3 = std::max(cy, y4) + m3.ext;
               if (hi3 - lo3 < esc_min1) {
                 const int pad = (esc_min1 - (hi3 - lo3) + 1) / 2;
                 lo3           = std::max(fl3 - m3.ext, lo3 - pad);
                 hi3           = std::min(fh3 + m3.ext, lo3 + esc_min1);
               }
               scored.push_back({
-                  2 * std::abs(x3 - cd.x) + std::abs(y4 - cd.y),
-                  {c, pi, cell_x, cell_y, cd.t, lo2, hi2, cd.x, cd.y, t3, x3, lo3, hi3}
+                  2 * std::abs(x3 - cx) + std::abs(y4 - cy),
+                  {c, pi, cell_x, cell_y, cd.t, lo2, hi2, cx, cy, t3, x3, lo3, hi3}
               });
               added_m4 = true;
             }
           }
           if (!added_m4 && fh3 - fl3 >= u(96)) {
             const int half = std::max(m3.ext, (esc_min1 + 1) / 2);
-            const int lo3  = std::max(fl3 - m3.ext, cd.y - half);
-            const int hi3  = std::min(fh3 + m3.ext, std::max(cd.y + half, lo3 + esc_min1));
+            const int lo3  = std::max(fl3 - m3.ext, cy - half);
+            const int hi3  = std::min(fh3 + m3.ext, std::max(cy + half, lo3 + esc_min1));
             if (hi3 - lo3 >= esc_min1) {
               scored.push_back({
-                  2 * std::abs(x3 - cd.x) + u(160),
-                  {c, pi, cell_x, cell_y, cd.t, lo2, hi2, cd.x, cd.y, t3, x3, lo3, hi3}
+                  2 * std::abs(x3 - cx) + u(160),
+                  {c, pi, cell_x, cell_y, cd.t, lo2, hi2, cx, cy, t3, x3, lo3, hi3}
               });
             }
           }
@@ -4610,13 +4988,13 @@ struct Router {
       for (size_t k = 0; k < (*use)[depth].size() && nodes < 3000; ++k) {
         const auto& e = (*use)[depth][k];
         ++nodes;
-        if (!cut_ok(0, e.x1, e.y2, n2) || (e.t3 >= 0 && !cut_ok(1, e.x3, e.y2, n2))) {
+        if (!cut_ok(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), n2) || (e.t3 >= 0 && !cut_ok(1, f0x(e.x3, e.y2), f0y(e.x3, e.y2), n2))) {
           continue;
         }
         undo[depth] = Undo{};
-        add_cut(0, e.x1, e.y2, owner);
+        add_cut(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), owner);
         if (e.t3 >= 0) {
-          add_cut(1, e.x3, e.y2, owner);
+          add_cut(1, f0x(e.x3, e.y2), f0y(e.x3, e.y2), owner);
         }
         if (place(0, e.t2, e.lo2, e.hi2, owner, undo[depth], esc_min0)
             && (e.t3 < 0 || place(1, e.t3, e.lo3, e.hi3, owner, undo[depth], esc_min1))) {
@@ -4627,9 +5005,9 @@ struct Router {
         }
         restore(undo[depth]);
         if (e.t3 >= 0) {
-          del_cut(1, e.x3, e.y2, owner);
+          del_cut(1, f0x(e.x3, e.y2), f0y(e.x3, e.y2), owner);
         }
-        del_cut(0, e.x1, e.y2, owner);
+        del_cut(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), owner);
       }
       return false;
     };
@@ -4646,9 +5024,9 @@ struct Router {
           const auto& e     = (*use)[depth][size_t(pick[depth])];
           restore(undo[depth]);
           if (e.t3 >= 0) {
-            del_cut(1, e.x3, e.y2, owner);
+            del_cut(1, f0x(e.x3, e.y2), f0y(e.x3, e.y2), owner);
           }
-          del_cut(0, e.x1, e.y2, owner);
+          del_cut(0, f0x(e.x1, e.y2), f0y(e.x1, e.y2), owner);
         }
       }
       return ok;
@@ -4658,10 +5036,10 @@ struct Router {
       const int   n2 = pins_list[idx[depth]].first;
       const auto& e  = (*use)[depth][size_t(pick[depth])];
       esc_keeps[n2].tracks.emplace_back(0, e.t2);
-      esc_keeps[n2].cuts.push_back({0, e.x1, e.y2});
+      esc_keeps[n2].cuts.push_back({0, f0x(e.x1, e.y2), f0y(e.x1, e.y2)});
       if (e.t3 >= 0) {
         esc_keeps[n2].tracks.emplace_back(1, e.t3);
-        esc_keeps[n2].cuts.push_back({1, e.x3, e.y2});
+        esc_keeps[n2].cuts.push_back({1, f0x(e.x3, e.y2), f0y(e.x3, e.y2)});
       }
       esc_saved[n2].push_back(e);
     }
@@ -4732,25 +5110,34 @@ struct Router {
     p.cx           = int((hull.xl + hull.xh) / 2);
     p.cy           = int((hull.yl + hull.yh) / 2);
     const auto& m2 = L[0];
+    // Along and across the first layer's tracks: x and y where they run along the rows, y and x where they cross them.
+    const bool  h   = m2.horiz;
+    const auto  alo = [h](const ph::Rect& r) { return h ? r.xl : r.yl; };
+    const auto  ahi = [h](const ph::Rect& r) { return h ? r.xh : r.yh; };
+    const auto  clo = [h](const ph::Rect& r) { return h ? r.yl : r.xl; };
+    const auto  chi = [h](const ph::Rect& r) { return h ? r.yh : r.xh; };
     // The landing of the pin via on the pin layer, as the LEF draws it: the via may sit wherever the pin metal covers it.
     const auto& lp  = CL[0].lower_pad;
-    const auto  pad = [&](int x, int y) { return ph::Rect{x + lp.xl, y + lp.yl, x + lp.xh, y + lp.yh}; };
+    const auto  pad = [&](int a, int t) {
+      const int x = h ? a : t, y = h ? t : a;
+      return ph::Rect{x + lp.xl, y + lp.yl, x + lp.xh, y + lp.yh};
+    };
     const auto  snap = [&](double v, bool up) { return int((up ? std::ceil(v / grid) : std::floor(v / grid))) * grid; };
     std::vector<Cand> jogged;
-    auto              t0 = std::lower_bound(m2.tc.begin(), m2.tc.end(), int(hull.yl));
-    for (; t0 != m2.tc.end() && *t0 <= hull.yh; ++t0) {
-      // x positions whose landing pad is covered: grid stops first, else the centre of a covering bar
+    auto              t0 = std::lower_bound(m2.tc.begin(), m2.tc.end(), int(clo(hull)));
+    for (; t0 != m2.tc.end() && *t0 <= chi(hull); ++t0) {
+      // positions along the track whose landing pad is covered: grid stops first, else the centre of a covering bar
       std::vector<int> xs;
-      auto             s0 = std::lower_bound(m2.stops.begin(), m2.stops.end(), int(hull.xl));
-      for (; s0 != m2.stops.end() && *s0 <= hull.xh; ++s0) {
+      auto             s0 = std::lower_bound(m2.stops.begin(), m2.stops.end(), int(alo(hull)));
+      for (; s0 != m2.stops.end() && *s0 <= ahi(hull); ++s0) {
         if (ph::rect_union_covers(pad(*s0, *t0), rs)) {
           xs.push_back(*s0);
         }
       }
       if (xs.empty()) {
         for (const auto& r : rs) {
-          if (r.yl <= *t0 + lp.yl && r.yh >= *t0 + lp.yh && r.xh - r.xl >= lp.xh - lp.xl) {
-            const int x = snap((r.xl + r.xh) / 2, false);
+          if (clo(r) <= *t0 + clo(lp) && chi(r) >= *t0 + chi(lp) && ahi(r) - alo(r) >= ahi(lp) - alo(lp)) {
+            const int x = snap((alo(r) + ahi(r)) / 2, false);
             if (grid == 1 || ph::rect_union_covers(pad(x, *t0), rs)) {
               xs.push_back(x);
             }
@@ -4760,7 +5147,7 @@ struct Router {
       if (p.extra_access) {
         // Try additional covered landing positions when a pin's usual landing is occupied.
         for (const auto& r : rs) {
-          for (int x : {snap(r.xl - lp.xl, true), snap((r.xl + r.xh) / 2, false), snap(r.xh - lp.xh, false)}) {
+          for (int x : {snap(alo(r) - alo(lp), true), snap((alo(r) + ahi(r)) / 2, false), snap(ahi(r) - ahi(lp), false)}) {
             if (std::find(xs.begin(), xs.end(), x) == xs.end() && ph::rect_union_covers(pad(x, *t0), rs)) {
               xs.push_back(x);
             }
@@ -4778,8 +5165,8 @@ struct Router {
           cd.L   = 0;
           cd.t   = int(t0 - m2.tc.begin());
           cd.s   = int(st - m2.stops.begin());
-          cd.x   = x;
-          cd.y   = *t0;
+          cd.x   = h ? x : *t0;
+          cd.y   = h ? *t0 : x;
           cd.v1  = true;
           cd.cut = 0;
           p.cands.push_back(cd);
@@ -6938,7 +7325,13 @@ struct Router {
           detour_ratio = double(walked) / double(std::max<int64_t>(1, std::max<int64_t>(span, way) + pad));
           const double cap
               = opt.detour_slack_ps != 0 && net.slack < opt.detour_slack_ps ? 1 + (opt.detour_max - 1) / 2 : opt.detour_max;
-          if (opt.detour_max > 0 && detour_ratio > cap) {
+          // waived for a net that keeps ending on the bound, in the repair passes after the retry (detour_waive_after)
+          const bool waived = opt.detour_waive_after > 0 && net.detour_fails >= opt.detour_waive_after
+                              && route_phase != rb_pass0_first && route_phase != rb_retry;
+          if (waived && opt.detour_max > 0 && detour_ratio > cap) {
+            ++stat["detour_waived"];
+          }
+          if (opt.detour_max > 0 && !waived && detour_ratio > cap) {
             why = "detour";
             ++stat["detour_rejects"];
             stat["detour_rejected_nm"] += walked * 1000 / std::max<int64_t>(1, fp.dbu);
@@ -7052,6 +7445,7 @@ struct Router {
         net.fail_pin   = order[k];
         net.fail_other = link[k];
         net.fail_why   = why;
+        net.detour_fails += why == "detour" ? 1 : 0;
         if (tree_trapped) {
           int blamed = !tree_started ? order[0] : link[k];
           if (net.pins[blamed].comp < 0) {
@@ -8310,6 +8704,9 @@ struct Router {
           continue;
         }
         if (pin < 0) {
+          if (pass > opt.retry_passes && atomic_pass && net.fail_why == "no-site" && net.fail_cell >= 0) {
+            recover_atomic(ni);  // its cell found no site: the neighbours slide apart to open one
+          }
           continue;
         }
         if (pass > opt.retry_passes && opt.hopeless_repeats > 0) {
@@ -8571,7 +8968,8 @@ struct Router {
   bool recover_atomic(int ni) {
     auto&     net = nets[ni];
     const int pin = net.fail_pin;
-    if (pin < 0) {
+    const int no_site = net.fail_why == "no-site" && net.fail_cell >= 0 ? net.fail_cell : -1;
+    if (pin < 0 && no_site < 0) {
       return false;
     }
     txn_calls_used     = 0;
@@ -8607,6 +9005,32 @@ struct Router {
       }
       return net.routed;
     };
+    if (pin < 0) {
+      // A cell that found no site anywhere near (no stretch of a row is as wide as it): its neighbours slide apart to
+      // open one, their nets ripped and routed again. Undone, the cell floats again.
+      const int64_t kept0 = stat["txn_kept"];
+      const bool    ok    = attempt("room", [&] {
+        auto o = find_opening(no_site, ni, true, size_t(std::max(1, 2 * opt.chain)));
+        if (o.cost == INT64_MAX) {
+          return std::vector<int>{};
+        }
+        std::vector<int> out{ni};
+        for (const auto& [e, nx] : o.moves) {
+          for (const auto& [n2, pi] : cinfo[e].pins) {
+            if (nets[n2].routed && std::find(out.begin(), out.end(), n2) == out.end()) {
+              rip(n2);
+              out.push_back(n2);
+            }
+          }
+        }
+        take_opening(no_site, ni, o);
+        return out;
+      });
+      if (stat["txn_kept"] == kept0 && cinfo[no_site].settled) {
+        unsettle(no_site);
+      }
+      return ok;
+    }
     const auto why            = net.fail_why;
     const bool access_blocked = why == "source-blocked" || why == "root-blocked" || why == "pocket-blocked";
     // The pocket search measures which routed wires actually fence in the reachable region.
@@ -10124,9 +10548,16 @@ struct Router {
             }
             const int64_t wider = std::max(width(a), width(b));
             int64_t       need  = ly.spacing;
-            for (const auto& [from, space] : ly.width_spacing) {
-              if (from > 0 && wider >= from) {
-                need = std::max<int64_t>(need, space);
+            if (!ly.prl_len.empty()) {  // by the parallel run: the overlap of the projections, none for a corner
+              const int64_t run = dy == 0   ? std::min(a.yh, b.yh) - std::max(a.yl, b.yl)
+                                  : dx == 0 ? std::min(a.xh, b.xh) - std::max(a.xl, b.xl)
+                                            : 0;
+              need              = std::max<int64_t>(need, prl_spacing(ly, int(std::min<int64_t>(wider, INT32_MAX)), int(run)));
+            } else {
+              for (const auto& [from, space] : ly.width_spacing) {
+                if (from > 0 && wider >= from) {
+                  need = std::max<int64_t>(need, space);
+                }
               }
             }
             if (dx * dx + dy * dy >= need * need) {
@@ -10803,6 +11234,8 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       opt.detour_max = std::stod(next());
     } else if (a == "--detour-slack-ps") {
       opt.detour_slack_ps = std::stod(next());
+    } else if (a == "--detour-waive-after") {
+      opt.detour_waive_after = std::stoi(next());
     } else if (a == "--port-access-retry") {
       opt.port_access_retry = true;
     } else if (a == "--retry-branch-history") {

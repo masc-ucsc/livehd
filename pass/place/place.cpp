@@ -568,8 +568,8 @@ int64_t macro_halo(double microns, int64_t dbu, int64_t pitch) {
 // technology profile explicitly; otherwise it is detected from the LEF.
 // The power grid's metal as legroute obstacles: the grid depends on rows, macros and taps, not on cell positions,
 // so building it on the legalization frame gives the exact rails, stripes and via-stack landings of the handoff grid.
-// Taps, the native grid and handoff IO layers are power-grid policy (nangate45
-// provides only that); SAT route vias also need the routing policy.
+// Taps, the native grid and handoff IO layers are power-grid policy; SAT route
+// vias also need the routing policy.
 static const ph::Tech_profile& placement_tech_profile(const ph::Technology& tech, const Options& options) {
   const bool pg = options.pg != "none" && options.pg != "off";
   return ph::resolve_tech_profile(tech,
@@ -15724,24 +15724,103 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       // plan restarts on a larger core (nothing is judged yet).
       std::optional<Legroute_plan_report> verdict_report;
       double                              verdict_seconds = 0;
+      unsigned                            repair_passes   = 0;
+      size_t                              repair_moved = 0, repair_skipped = 0;
+      double                              repair_displacement = 0, repair_seconds = 0;
       if (options.legroute_verdict_real && !growth_pending && best_plan) {
         const auto verdict_start = std::chrono::steady_clock::now();
-        verdict_report           = legroute_plan(tech,
-                                       best_plan->frame,
-                                       best_plan->timing,
-                                       real_capacity_options(best_plan->lopt),
-                                       best_plan->power,
-                                       best_plan->profile,
-                                       options.legroute_plan.net_pops);
-        verdict_seconds          = std::chrono::duration<double>(std::chrono::steady_clock::now() - verdict_start).count();
+        // the repair's proposal is only computed when the plan has a gcell over a real pin or density capacity
+        auto       verdict_options   = real_capacity_options(best_plan->lopt);
+        verdict_options.repair_moves = options.legroute_repair_passes > 0 ? options.legroute_repair_moves : 0;
+        verdict_options.repair_reach = options.legroute_repair_reach;
+        verdict_options.rescue_pops  = options.legroute_rescue_pops;
+        const auto verdict_plan      = [&] {
+          return legroute_plan(tech,
+                               best_plan->frame,
+                               best_plan->timing,
+                               verdict_options,
+                               best_plan->power,
+                               best_plan->profile,
+                               options.legroute_plan.net_pops);
+        };
+        verdict_report  = verdict_plan();
+        verdict_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - verdict_start).count();
+        // The final local repair (legroute.repair): a verdict that fails only on gcells over a real pin or density
+        // capacity (a few cells left by the global placement in gcells mostly under a macro halo, or a dense pocket) gets
+        // bounded passes of local moves on the selected round, each measured again by the same verdict plan. Global
+        // rounds would cost a GP slice each for what a few cell moves clear; the overflow, unconnected nets and hard pins
+        // are not local and are never repaired here.
+        for (unsigned pass = 1; pass <= options.legroute_repair_passes; ++pass) {
+          const auto& r = *verdict_report;
+          if (r.overflow_tracks || r.unrouted || r.hard_pin_full_gcells || (!r.pin_full_gcells && !r.density_full_gcells)
+              || r.repairs.empty()) {
+            break;
+          }
+          const auto repair_start = std::chrono::steady_clock::now();
+          size_t     applied      = 0;
+          for (const auto& move : r.repairs) {
+            const size_t c = move.component;
+            if (c >= size_t(design.num_movable) || c >= best_plan->frame.components.size()) {
+              ++repair_skipped;
+              continue;
+            }
+            if (!design.node_boxes.empty()) {  // a region-bound cell stays in its region
+              const auto& box = design.node_boxes.at(c);
+              if (move.x < box.xl || move.x > box.xh || move.y < box.yl || move.y > box.yh) {
+                ++repair_skipped;
+                continue;
+              }
+            }
+            auto& place                  = best_plan->frame.components[c].place;
+            repair_displacement         += double(std::llabs(move.x - place.x) + std::llabs(move.y - place.y));
+            place.x                      = move.x;
+            place.y                      = move.y;
+            design.node_x[c]             = move.x;
+            design.node_y[c]             = move.y;
+            best_plan->design.node_x[c]  = move.x;
+            best_plan->design.node_y[c]  = move.y;
+            if (c < v.cells.size()) {
+              v.cells[c].place.x = move.x;
+              v.cells[c].place.y = move.y;
+            }
+            ++applied;
+          }
+          if (!applied) {
+            break;
+          }
+          repair_moved += applied;
+          ++repair_passes;
+          verdict_report  = verdict_plan();
+          const double s  = std::chrono::duration<double>(std::chrono::steady_clock::now() - repair_start).count();
+          repair_seconds += s;
+          std::fprintf(stderr,
+                       "legroute repair %u: moved %zu cells out of gcells over a real pin or density capacity; real capacity "
+                       "plan again in %.1f s: %zu overflow tracks, %zu nets not connected, gcells over: pins %zu, density %zu, "
+                       "hard pins %zu\n",
+                       pass,
+                       applied,
+                       s,
+                       verdict_report->overflow_tracks,
+                       verdict_report->unrouted,
+                       verdict_report->pin_full_gcells,
+                       verdict_report->density_full_gcells,
+                       verdict_report->hard_pin_full_gcells);
+        }
+        if (repair_passes && live_session) {
+          live_session->synchronize(design, control, session_identities(), "legroute_repair");
+        }
+        verdict_seconds += repair_seconds;
         std::fprintf(stderr,
                      "legroute verdict: real capacity plan of round %u in %.1f s: %zu overflow tracks on %zu edges, %zu nets "
-                     "not connected (comfort plan: %zu overflow tracks, %zu not connected)\n",
+                     "not connected, %zu of %zu search-limited nets connected by the rescue (comfort plan: %zu overflow "
+                     "tracks, %zu not connected)\n",
                      selected,
                      verdict_seconds,
                      verdict_report->overflow_tracks,
                      verdict_report->overflow_edges,
                      verdict_report->unrouted,
+                     verdict_report->rescue_connected,
+                     verdict_report->rescue_attempts,
                      selected_report.overflow_tracks,
                      selected_report.unrouted);
       }
@@ -15832,6 +15911,12 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                                                 verdict_seconds,
                                                 legroute_plan_json(*verdict_report))
                                   : std::string(R"({"model":"comfort"})"))
+               << std::format(R"(,"repair":{{"passes":{},"moved":{},"skipped":{},"displacement_dbu":{},"seconds":{}}})",
+                              repair_passes,
+                              repair_moved,
+                              repair_skipped,
+                              repair_displacement,
+                              repair_seconds)
                << ',' << legroute_plan_json(selected_report).substr(1) << '\n';
         if (!report) {
           throw std::runtime_error("cannot write legroute plan selection");
@@ -15894,13 +15979,22 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       };
     }
     bool seeded_quadratically = false;
-    const auto run_main_gp = [&] {
+    const auto run_main_gp          = [&] {
+      // A staged final cell pass starts from the macro-stage pose (restart_seed); only quadratic_seed_macro=final/both
+      // seeds it. quadratic_seed_macro=final skips the macro-stage seed.
+      const bool seed_macro_stage = options.completed_stage == Placement_stage::macro;
       if (options.quadratic_seed_rounds && control.max_iterations > 0 && !seeded_quadratically && !macro_active && !v.centroids
-          && !options.gui && !options.previous && !options.timing_seed && !options.placement_area_resume && options.seed_file.empty()
-          && (!options.restart_seed || options.cell_stage)) {
-        quadratic_seed(v.design, options.quadratic_seed_rounds);
+          && !options.gui && !options.previous && !options.timing_seed && !options.placement_area_resume
+          && options.seed_file.empty() && (options.quadratic_seed_handoff || !options.restart_seed || options.cell_stage)
+          && !(seed_macro_stage && options.quadratic_seed_macro == "final")) {
+        const bool move_macros = seed_macro_stage && options.quadratic_seed_macro == "macros";
+        quadratic_seed(v.design, options.quadratic_seed_rounds, move_macros, options.quadratic_seed_clock);
         seeded_quadratically = true;
-        std::fprintf(stderr, "placement: %u quadratic seed rounds before global placement\n", options.quadratic_seed_rounds);
+        std::fprintf(stderr,
+                     "placement: %u quadratic seed rounds before global placement (%s stage%s)\n",
+                     options.quadratic_seed_rounds,
+                     seed_macro_stage ? "macro" : "final",
+                     move_macros ? ", movable macros included" : "");
       }
       if (!live_session) {
         return gui_native_place(v.design, control, options, [&] {
@@ -19267,6 +19361,7 @@ static Result place_requested(hhds::Graph& source, hhds::GraphLibrary& library, 
   cell_options.macro_magnet.enabled   = false;
   cell_options.completed_stage        = Placement_stage::final;
   cell_options.restart_seed           = cell_seed;
+  cell_options.quadratic_seed_handoff = options.quadratic_seed_macro == "final" || options.quadratic_seed_macro == "both";
   // Only this completed macro-plan handoff may replace fixed macro poses in
   // the retained cell optimizer. Ordinary rebinds keep fixed bodies immutable.
   cell_options.placement_macro_replan = options.placement_area_resume;

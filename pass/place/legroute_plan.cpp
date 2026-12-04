@@ -3,6 +3,7 @@
 // (todo/livehd/2r-route.html). The grid, the capacity, the clock charge, the router and the report; no gate decides
 // here whether the placement is accepted: the caller ranks the rounds it measured (Legroute_plan_report::residual).
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -122,6 +123,222 @@ std::vector<Legroute_plan_report::Pin_move> spread_full_pins(const lr::Design& d
   }
   return moves;
 }
+
+// The final local repair (Legroute_options::repair_moves): cells out of the gcells over a real pin capacity (pins per
+// free site) and out of the 5 x 5 windows over a real cell density, each to the nearest gcell within `reach` that has
+// at least three quarters of its sites free of blockages (fixed taps take a few), room for the cell's sites, pin room for all its
+// pins, and leaves every 5 x 5 window around it within its free area. Deterministic (fixed orders, ties by index) and bounded by
+// `max_moves`.
+struct Repair_state {
+  std::vector<int>    pin_start, pin_tile;  // per component (CSR): the access tile of each connected pin
+  std::vector<double> available;            // pins a gcell still takes (negative: over its real capacity)
+  std::vector<double> overlap;              // the cell sites over each gcell (each cell split over the gcells it covers)
+};
+
+std::vector<Legroute_plan_report::Pin_move> repair_full_gcells(const lr::Design& d, const lr::Grid& g, Repair_state s,
+                                                               size_t max_moves, int reach, size_t* left) {
+  std::vector<Legroute_plan_report::Pin_move> moves;
+  const int                                   n         = int(g.size());
+  const auto                                  full_room = int64_t(g.sites) * g.rows_per_tile;
+  const auto                                  window    = [&](int t, auto&& f) {
+    const int c = g.col(t), r = g.row(t);
+    for (int y = std::max(0, r - 2); y <= std::min(g.rows - 1, r + 2); ++y) {
+      for (int x = std::max(0, c - 2); x <= std::min(g.cols - 1, c + 2); ++x) {
+        f(g.tile(x, y));
+      }
+    }
+  };
+  std::vector<double> win_cells(size_t(n), 0), win_room(size_t(n), 0);
+  for (int t = 0; t < n; ++t) {
+    window(t, [&](int u) {
+      win_cells[size_t(t)] += s.overlap[size_t(u)];
+      win_room[size_t(t)]  += double(g.placeable_sites[size_t(u)]);
+    });
+  }
+  // the verdict's density term: only gcells with free sites are judged; a hair over 1.0 is rounding
+  const auto density_over
+      = [&](int t) { return g.placeable_sites[size_t(t)] > 0 && win_cells[size_t(t)] > win_room[size_t(t)] * (1.0 + 1e-6); };
+  struct Box {
+    int64_t x = 0, y = 0, w = 0, h = 0;
+  };
+  std::vector<Box>  box(d.fp.components.size());
+  std::vector<char> moved(d.fp.components.size(), 0);
+  for (const int c : d.movable) {
+    const auto& pos  = d.fp.components[size_t(c)].place;
+    const auto& m    = *d.macro[size_t(c)];
+    const bool  swap = physical::swaps_axes(pos.orientation);
+    box[size_t(c)]
+        = {pos.x, pos.y, std::llround((swap ? m.height : m.width) * g.dbu), std::llround((swap ? m.width : m.height) * g.dbu)};
+  }
+  // the sites of a cell over each gcell it covers, as the verdict splits it
+  const auto spread = [&](const Box& b, double sign) {
+    const double x0 = double(b.x), y0 = double(b.y), w = double(b.w), h = double(b.h);
+    for (int gc = g.col_of(x0); gc <= g.col_of(x0 + w - 1); ++gc) {
+      const double ox = std::min(x0 + w, double(g.left(gc) + g.tile_w)) - std::max(x0, double(g.left(gc)));
+      for (int gr = g.row_of(y0); gr <= g.row_of(y0 + h - 1); ++gr) {
+        const double oy = std::min(y0 + h, double(g.bottom(gr) + g.tile_h)) - std::max(y0, double(g.bottom(gr)));
+        if (ox > 0 && oy > 0) {
+          const double a        = sign * ox * (oy / double(g.row_h)) / double(g.site);
+          const int    t        = g.tile(gc, gr);
+          s.overlap[size_t(t)] += a;
+          window(t, [&](int u) { win_cells[size_t(u)] += a; });
+        }
+      }
+    }
+  };
+  const auto try_move = [&](int c) {
+    if (moves.size() >= max_moves || moved[size_t(c)]) {
+      return false;
+    }
+    const auto& b    = box[size_t(c)];
+    const auto  pins = double(s.pin_start[size_t(c) + 1] - s.pin_start[size_t(c)]);
+    if (b.w <= 0 || b.h <= 0 || b.w > g.tile_w || b.h > g.tile_h) {
+      return false;
+    }
+    const double sites = double(b.w) * double(b.h) / (double(g.site) * double(g.row_h));
+    const int    col = g.col_of(double(b.x) + double(b.w) / 2), row = g.row_of(double(b.y) + double(b.h) / 2);
+    int          best   = -1;
+    int64_t      best_x = 0, best_y = 0, best_distance = INT64_MAX;
+    // within reach first; a cell with no destination there (a sliver of free rows between two macro halos, whose
+    // nearest whole free gcells are past the macros) looks once more within four times the reach
+    for (int r = reach; best < 0 && r <= 4 * reach; r *= 4) {
+      for (int y = std::max(0, row - r); y <= std::min(g.rows - 1, row + r); ++y) {
+        for (int x = std::max(0, col - r); x <= std::min(g.cols - 1, col + r); ++x) {
+          const int  t    = g.tile(x, y);
+          const auto room = g.placeable_sites[size_t(t)];
+          // a destination keeps at least three quarters of its sites (fixed tap cells take a few on Sky130); a
+          // whole free gcell takes the cell at its nearest point, one with a few sites taken at its centre (clear of a
+          // blocked strip along an edge)
+          if (4 * room < 3 * full_room || s.overlap[size_t(t)] + sites > double(room)
+              || (pins > 0 && s.available[size_t(t)] < pins)) {
+            continue;
+          }
+          const bool    whole = room == full_room;
+          const int64_t nx
+              = whole ? std::clamp<int64_t>(b.x, g.left(x), g.left(x) + g.tile_w - b.w) : g.left(x) + (g.tile_w - b.w) / 2;
+          const int64_t ny
+              = whole ? std::clamp<int64_t>(b.y, g.bottom(y), g.bottom(y) + g.tile_h - b.h) : g.bottom(y) + (g.tile_h - b.h) / 2;
+          const int64_t distance = std::abs(nx - b.x) + std::abs(ny - b.y);
+          if (distance >= best_distance) {
+            continue;
+          }
+          bool fits = true;  // every 5 x 5 window around the destination stays within its free area
+          window(t, [&](int u) {
+            fits
+                = fits && (g.placeable_sites[size_t(u)] <= 0 || win_cells[size_t(u)] + sites <= win_room[size_t(u)] * (1.0 - 1e-6));
+          });
+          if (fits) {
+            best          = t;
+            best_x        = nx;
+            best_y        = ny;
+            best_distance = distance;
+          }
+        }
+      }
+    }
+    if (best < 0) {
+      return false;
+    }
+    for (int p = s.pin_start[size_t(c)]; p < s.pin_start[size_t(c) + 1]; ++p) {
+      s.available[size_t(s.pin_tile[size_t(p)])] += 1;
+      s.pin_tile[size_t(p)]                       = best;
+    }
+    s.available[size_t(best)] -= pins;
+    spread(b, -1);
+    box[size_t(c)].x = best_x;
+    box[size_t(c)].y = best_y;
+    spread(box[size_t(c)], +1);
+    moved[size_t(c)] = 1;
+    moves.push_back({size_t(c), best_x, best_y});
+    return true;
+  };
+  // 1. pins: the gcells over, the most over first; in each, the cells with the most pins there first
+  {
+    std::vector<int> over;
+    for (int t = 0; t < n; ++t) {
+      if (s.available[size_t(t)] < 0) {
+        over.push_back(t);
+      }
+    }
+    std::ranges::stable_sort(over, [&](int a, int b) { return s.available[size_t(a)] < s.available[size_t(b)]; });
+    std::vector<std::pair<int, int>> tile_cell;  // (over gcell, component), one entry per pin there
+    std::vector<char>                is_over(size_t(n), 0);
+    for (const int t : over) {
+      is_over[size_t(t)] = 1;
+    }
+    for (const int c : d.movable) {
+      for (int p = s.pin_start[size_t(c)]; p < s.pin_start[size_t(c) + 1]; ++p) {
+        if (is_over[size_t(s.pin_tile[size_t(p)])]) {
+          tile_cell.emplace_back(s.pin_tile[size_t(p)], c);
+        }
+      }
+    }
+    std::ranges::sort(tile_cell);
+    for (const int t : over) {
+      std::vector<std::pair<int, int>> candidates;  // (-pins in t, component)
+      for (auto it = std::ranges::lower_bound(tile_cell, std::pair{t, INT_MIN}); it != tile_cell.end() && it->first == t;) {
+        const int c = it->second;
+        int       k = 0;
+        for (; it != tile_cell.end() && it->first == t && it->second == c; ++it) {
+          ++k;
+        }
+        candidates.emplace_back(-k, c);
+      }
+      std::ranges::sort(candidates);
+      for (const auto& [k, c] : candidates) {
+        if (s.available[size_t(t)] >= 0 || moves.size() >= max_moves) {
+          break;
+        }
+        try_move(c);
+      }
+    }
+  }
+  // 2. density: the windows over, the worst first; in each, the cells nearest the window's edge first
+  {
+    std::vector<std::vector<int>> by_tile(static_cast<size_t>(n));
+    for (const int c : d.movable) {
+      if (!moved[size_t(c)]) {
+        const auto& b = box[size_t(c)];
+        by_tile[size_t(g.tile_of(double(b.x) + double(b.w) / 2, double(b.y) + double(b.h) / 2))].push_back(c);
+      }
+    }
+    std::vector<int> over;
+    for (int t = 0; t < n; ++t) {
+      if (density_over(t)) {
+        over.push_back(t);
+      }
+    }
+    std::ranges::stable_sort(over, [&](int a, int b) {
+      return win_cells[size_t(a)] / win_room[size_t(a)] > win_cells[size_t(b)] / win_room[size_t(b)];
+    });
+    for (const int t : over) {
+      if (!density_over(t) || moves.size() >= max_moves) {
+        continue;
+      }
+      std::vector<std::pair<int, int>> candidates;  // (Chebyshev distance to the window's edge, component)
+      window(t, [&](int u) {
+        const int edge = 2 - std::max(std::abs(g.col(u) - g.col(t)), std::abs(g.row(u) - g.row(t)));
+        for (const int c : by_tile[size_t(u)]) {
+          candidates.emplace_back(edge, c);
+        }
+      });
+      std::ranges::sort(candidates);
+      for (const auto& [edge, c] : candidates) {
+        if (!density_over(t) || moves.size() >= max_moves) {
+          break;
+        }
+        try_move(c);
+      }
+    }
+  }
+  if (left) {
+    *left = 0;
+    for (int t = 0; t < n; ++t) {
+      *left += s.available[size_t(t)] < 0 || density_over(t);
+    }
+  }
+  return moves;
+}
 }  // namespace
 
 Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::Floorplan& fp, const timing::Feedback& timing,
@@ -231,13 +448,18 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
                                    double(g.cy(g.row(int(t)))) / double(g.dbu), use});
       }
     }
-    std::fprintf(stderr, "legroute plan: %zu hard pins (inputs one %s track tall); %zu gcells over the limit of %.0f, by %zu pins\n", total,
-                 low.name.c_str(), out.hard_pin_gcells, out.hard_pin_limit, out.hard_pin_excess);
+    std::fprintf(stderr,
+                 "legroute plan: %zu hard pins (inputs one %s track across); %zu gcells over the limit of %.0f, by %zu pins\n",
+                 total,
+                 low.name.c_str(),
+                 out.hard_pin_gcells,
+                 out.hard_pin_limit,
+                 out.hard_pin_excess);
   }
   // Per-gcell cell density and pin densities (pins per placeable site), with their spread over the occupied gcells.
   std::vector<double> gcell_use(g.size(), 0);  // the worst ratio to a limit, per tile
   {
-    // the profile of the process, whichever policies it states (NanGate45 has a power-grid strategy but no routing policy)
+    // the profile of the process, whichever policies it states (a profile may state a power-grid strategy alone)
     const auto* tech_profile = physical::detect_tech_profile(tech, physical::Tech_policy::route);
     if (!tech_profile) {
       tech_profile = physical::detect_tech_profile(tech, physical::Tech_policy::power_grid);
@@ -280,6 +502,7 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
     }
     std::vector<unsigned> cell_pins(options.spread_full_pins ? d.fp.components.size() : 0, 0);
     std::vector<int>      cell_tile(cell_pins.size(), -1);
+    std::vector<std::pair<int, int>> repair_pins;  // (component, access tile) of each connected cell pin (repair_moves)
     for (const auto& net : d.nets) {
       if (net.power || net.pins.size() < 2) {
         continue;
@@ -295,6 +518,9 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
           if (!cell_pins.empty()) {
             ++cell_pins[net.pins[i].comp];
             cell_tile[net.pins[i].comp] = tiles[i];
+          }
+          if (options.repair_moves > 0) {
+            repair_pins.emplace_back(net.pins[i].comp, tiles[i]);
           }
           if (fixed_logic[size_t(net.pins[i].comp)]) {
             ++fixed_pins[size_t(tiles[i])];
@@ -395,6 +621,40 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
         available[t] = all > 0 ? double(supply) - internal[t] - external[t] : 0.;
       }
       out.pin_moves = spread_full_pins(d, g, cell_pins, cell_tile, std::move(available), std::move(sites));
+    }
+    if (options.repair_moves > 0 && (out.pin_full_gcells || out.density_full_gcells)) {
+      Repair_state state;
+      std::ranges::sort(repair_pins);
+      state.pin_start.assign(d.fp.components.size() + 1, 0);
+      for (const auto& [c, t] : repair_pins) {
+        ++state.pin_start[size_t(c) + 1];
+        state.pin_tile.push_back(t);
+      }
+      for (size_t c = 0; c < d.fp.components.size(); ++c) {
+        state.pin_start[c + 1] += state.pin_start[c];
+      }
+      state.available.assign(g.size(), 0);
+      for (size_t t = 0; t < g.size(); ++t) {  // the pins term of the verdict, as room left (spread_full_pins' supply)
+        const auto room    = g.placeable_sites[t];
+        const auto all     = g.logic_sites.empty() ? room : g.logic_sites[t];
+        const auto supply  = room > 0 && !fixed_pins.empty() ? std::min<int64_t>(all, room + fixed_pins[t]) : all;
+        state.available[t] = all > 0 ? double(supply) - internal[t] - external[t] : 0.;
+      }
+      state.overlap = overlap_sites;
+      out.repairs   = repair_full_gcells(d,
+                                       g,
+                                       std::move(state),
+                                       options.repair_moves,
+                                       int(std::max(1u, options.repair_reach)),
+                                       &out.repair_left);
+      std::fprintf(stderr,
+                   "legroute plan: local repair proposes %zu cell moves (within %u gcells) for %zu gcells over a real pin "
+                   "capacity and %zu over a real density; %zu gcells left over by its own count\n",
+                   out.repairs.size(),
+                   std::max(1u, options.repair_reach),
+                   out.pin_full_gcells,
+                   out.density_full_gcells,
+                   out.repair_left);
     }
     const auto q = [](std::vector<double>& v, double f) {
       if (v.empty()) {
@@ -504,7 +764,8 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
                                        net_pops,
                                        options.global_astar_weight,
                                        options.global_pattern,
-                                       options.global_rip_window);
+                                       options.global_rip_window,
+                                       options.rescue_pops);
   if (tree_report) {
     // Each physical terminal has its own row even when several terminals share a tile.
     // Tile pairs are the coarse tree before any detailed routing or track assignment.
@@ -834,6 +1095,8 @@ Legroute_plan_report legroute_plan(const physical::Technology& tech, physical::F
   out.monotone_cells        = routes.monotone_cells;
   out.pattern_work_limited  = routes.pattern_work_limited;
   out.topology_disconnected = routes.topology_disconnected;
+  out.rescue_attempts       = routes.rescue_attempts;
+  out.rescue_connected      = routes.rescue_connected;
   out.seconds               = lr::seconds_since(start);
   return out;
 }
@@ -857,17 +1120,20 @@ std::string legroute_plan_json(const Legroute_plan_report& r) {
   out << "],";
   out << "\"search_pops\":" << r.search_pops << ",\"pattern_attempts\":" << r.pattern_attempts
       << ",\"density_gcells\":" << r.density_gcells << ",\"internal_pin_gcells\":" << r.internal_pin_gcells
-      << ",\"external_pin_gcells\":" << r.external_pin_gcells << ",\"hard_pin_limit\":" << r.hard_pin_limit << ",\"hard_pin_gcells\":" << r.hard_pin_gcells << ",\"hard_pin_excess\":" << r.hard_pin_excess
+      << ",\"external_pin_gcells\":" << r.external_pin_gcells << ",\"hard_pin_limit\":" << r.hard_pin_limit
+      << ",\"hard_pin_gcells\":" << r.hard_pin_gcells << ",\"hard_pin_excess\":" << r.hard_pin_excess
       << ",\"real_capacity\":{\"route_full_gcells\":" << r.route_full_gcells << ",\"density_full_gcells\":" << r.density_full_gcells
       << ",\"pin_full_gcells\":" << r.pin_full_gcells << ",\"hard_pin_full_gcells\":" << r.hard_pin_full_gcells
-      << ",\"route_peak\":" << r.route_peak << ",\"density_peak\":" << r.density_peak << ",\"density_gcell_peak\":" << r.density_gcell_peak << ",\"density_gcell_full\":" << r.density_gcell_full << ",\"density_near_peak\":" << r.density_near_peak
-      << ",\"density_near_full\":" << r.density_near_full << ",\"pin_peak\":" << r.pin_peak
-      << ",\"hard_pin_peak\":" << r.hard_pin_peak << '}'
+      << ",\"route_peak\":" << r.route_peak << ",\"density_peak\":" << r.density_peak
+      << ",\"density_gcell_peak\":" << r.density_gcell_peak << ",\"density_gcell_full\":" << r.density_gcell_full
+      << ",\"density_near_peak\":" << r.density_near_peak << ",\"density_near_full\":" << r.density_near_full
+      << ",\"pin_peak\":" << r.pin_peak << ",\"hard_pin_peak\":" << r.hard_pin_peak << '}'
       << ",\"crossing_nets\":" << r.crossing_nets << ",\"maze_nets\":" << r.maze_nets << ",\"maze_gcells\":" << r.maze_gcells
       << ",\"pattern_completed\":" << r.pattern_completed << ",\"pattern_fallbacks\":" << r.pattern_fallbacks
       << ",\"monotone_reroutes\":" << r.monotone_reroutes << ",\"monotone_cells\":" << r.monotone_cells
       << ",\"pattern_work\":" << r.pattern_work << ",\"pattern_work_limited\":" << r.pattern_work_limited
-      << ",\"hot_tiles\":" << r.hot_tiles << ",\"seconds\":" << r.seconds << '}';
+      << ",\"hot_tiles\":" << r.hot_tiles << ",\"rescue_attempts\":" << r.rescue_attempts
+      << ",\"rescue_connected\":" << r.rescue_connected << ",\"seconds\":" << r.seconds << '}';
   return out.str();
 }
 

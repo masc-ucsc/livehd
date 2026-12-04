@@ -291,7 +291,7 @@ TEST_F(ClockGateMerge, InfeasibleForkMovesOnlyTheMovableCellToAnElectricallyReac
   }
   std::erase_if(fp.nets, [](const auto& net) { return net.name == "g1"; });
   fp.nets.push_back({"enable_latched", {{"b", "Q"}, {"a", "B"}}});
-  opts.clock_compact_gate_forks = true;
+  ASSERT_TRUE(opts.clock_compact_gate_forks);  // on by default: the build fails or cuts the fork without it
   opts.accepted_chunk_plan = std::make_shared<const std::string>(
       R"({"chunks":[{"id":"core","box_dbu":[0,0,4600000,54400],"members":[]}]})");
   const auto run = build(std::move(fp), 10, 0);

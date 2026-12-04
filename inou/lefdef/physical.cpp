@@ -298,6 +298,11 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
     if (layer->hasArea()) {
       cut.unsupported.insert("AREA");
     }
+    if (layer->hasResistancePerCut()) {
+      cut.resistance = layer->resistancePerCut();
+    } else if (layer->hasResistance()) {
+      cut.resistance = layer->resistance();
+    }
     for (int p = 0; p < layer->numProps(); ++p) {
       cut.properties[layer->propName(p)].emplace_back(layer->propValue(p));
       cut.unsupported.insert("PROPERTY " + std::string(layer->propName(p)));

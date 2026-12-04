@@ -275,7 +275,7 @@ void os_threads(std::vector<Os_thread>& out) noexcept {
     if (entry->d_name[0] < '0' || entry->d_name[0] > '9') {
       continue;
     }
-    char path[64];
+    char path[300];  // d_name is up to 255 bytes (gcc 14 -Wformat-truncation)
     std::snprintf(path, sizeof(path), "/proc/self/task/%s/schedstat", entry->d_name);  // "run_ns wait_ns slices"
     const int fd = ::open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0) {

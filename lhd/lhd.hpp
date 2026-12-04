@@ -934,6 +934,28 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "place/legroute_plan_selection.json and the worst gcells; the placement DEF and the gate report are still written. "
      "true: try to see what happens, for debugging, not the default: route the placement anyway (the report is still "
      "written)"},
+    {"place.legroute.repair",
+     "3",
+     Synth_set_option::Kind::integer,
+     "with legroute and verdict=real: when the verdict plan fails only on gcells over a real pin or cell-density "
+     "capacity (no overflow, every net connected, no hard-pin gcell over), at most this many local repair passes: each "
+     "moves cells of the selected round out of those gcells (up to repair_moves cells, each to the nearest gcell within "
+     "repair_reach, or 4 times that when none is, that has at least 3/4 of its sites free and stays within both capacities) and measures the verdict plan again; "
+     "0: no repair (the flow stops as before)"},
+    {"place.legroute.repair_moves",
+     "20000",
+     Synth_set_option::Kind::integer,
+     "with legroute.repair: the cells one repair pass may move (0: no repair)"},
+    {"place.legroute.repair_reach",
+     "8",
+     Synth_set_option::Kind::integer,
+     "with legroute.repair: the gcells (Chebyshev distance) a repaired cell may move"},
+    {"place.legroute.rescue_pops",
+     "1600000",
+     Synth_set_option::Kind::integer,
+     "with legroute and verdict=real: the verdict plan searches each net still without a route because its maze ran "
+     "out of plan.net_pops once more with this many pops (deterministic; over-limit edges stay open and any overflow is "
+     "counted); 0: none"},
     {"place.legroute.verdict",
      "real",
      Synth_set_option::Kind::file,
@@ -1263,8 +1285,10 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.pcrs.enable_with_gate", "true", Synth_set_option::Kind::boolean,
      "clock balancing treats the enable latch or opposite-edge enable flop of a discrete clock gate as arriving with the "
      "gate's own clock pin (its gating check), so its arm is not padded up to the flops below the gate"},
-    {"place.pcrs.compact_gate_forks", "false", Synth_set_option::Kind::boolean,
-     "move outlying movable gates or phase cells toward their fork when its clock pins cannot share an electrically legal leaf"},
+    {"place.pcrs.compact_gate_forks", "true", Synth_set_option::Kind::boolean,
+     "move outlying movable gates or phase cells toward their fork when its clock pins cannot share an electrically legal leaf "
+     "(Sky130HD NVDLA partition_c: a gated clock's buffer left 5.1 mm from its fork by global placement); a fork still "
+     "without a common leaf is cut by position in the final build, with a WARNING and the network's cut_forks"},
     {"place.pcrs.score_half_cycle", "false", Synth_set_option::Kind::boolean,
      "clock trials are timed without the endpoints an inverted clock branch reaches (opposite-edge flops, negative latches, "
      "gate enable storage: the fast timer times every sequential pin on the rising edge), instead of leaving the trial unscored "
@@ -1707,8 +1731,26 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "0.01",
      Synth_set_option::Kind::file,
      "positive initial density-force multiplier before native gradient normalization"},
-    {"place.quadratic_seed_rounds", "0", Synth_set_option::Kind::integer,
-     "bound-to-bound wirelength relaxation rounds on movable standard cells before global placement (0 disables)"},
+    {"place.quadratic_seed_rounds", "5", Synth_set_option::Kind::integer,
+     "bound-to-bound wirelength relaxation rounds on movable standard cells before global placement (0 disables). 5 since "
+     "2026-12-04 (provisional, HighTide all designs, one run each unless noted): ASAP7 NVDLA partition_o (199,088 overflow "
+     "tracks at the gate without it) and partition_c route completely with it, Sky130 sha3 196 to 130 open nets, ASAP7 "
+     "floonoc 766 to 1275 MHz; no complete design lost a net over 27 off/on pairs; frequency about even on ASAP7 and "
+     "nangate45 and +7% on Sky130 (geometric means); known costs: ASAP7 liteeth -9% MHz (mean of 4 placement seeds), "
+     "ASAP7 litepci 57 to 79 real DRC markers"},
+    {"place.quadratic_seed_clock",
+     "0",
+     Synth_set_option::Kind::file,
+     "cohesion weight of the pre-CTS clock/reset distribution nets of at most 64 pins (clock-gate leaves) in the "
+     "quadratic seed, not divided by the net degree; keeps a gated register bank with its clock gate. 0 = ignored, "
+     "like global placement"},
+    {"place.quadratic_seed_macro",
+     "cells",
+     Synth_set_option::Kind::file,
+     "where quadratic_seed_rounds runs on a design with a macro stage: cells = before the macro-stage GP, macros "
+     "anchored; macros = there with the movable macros in the relaxation; final = only before the final cell GP, from "
+     "the macro-stage pose; both = cells, then again in the final cell stage. Designs without macros seed their one "
+     "cell GP"},
     {"place.gp_seed",
      "1000",
      Synth_set_option::Kind::integer,
@@ -2717,6 +2759,12 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "with route.detour_max: a net whose pre-route slack is below this many ps gets half the excess "
      "(1 + (detour_max - 1) / 2); 0: no tighter bound"},
+    {"route.detour_waive_after",
+     "2",
+     Synth_set_option::Kind::integer,
+     "with route.detour_max: a net whose attempts ended on the bound this many times is routed without it in the repair "
+     "passes after the retry (an open net is worse than a long way); 0: never waived. 2 since 2026-12-04: ASAP7 floonoc "
+     "left one reset net open after six attempts that each found a path over the bound"},
     {"route.seed",
      "0",
      Synth_set_option::Kind::integer,

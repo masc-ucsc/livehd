@@ -159,12 +159,20 @@ TEST(TechProfile, Asap7StrategyMatchesOrfsScript) {
   }
   EXPECT_TRUE(tech_profile("asap7").provides(Tech_policy::route));
 }
-// NanGate45 follows flow/platforms/nangate45/grid_strategy-M1-M4-M7.tcl; it provides no routing policy.
+// NanGate45 follows flow/platforms/nangate45/grid_strategy-M1-M4-M7.tcl and config.mk (metal1 pins, signals on
+// metal2 and up; the detailed router's eight layers stop at metal9).
 TEST(TechProfile, Nangate45StrategyMatchesOrfsScript) {
   const auto& p = tech_profile("pg_nangate45");
   EXPECT_EQ(p.name, "nangate45");
-  EXPECT_FALSE(p.provides(Tech_policy::route));
+  EXPECT_TRUE(p.provides(Tech_policy::route));
   EXPECT_TRUE(p.provides(Tech_policy::power_grid));
+  EXPECT_EQ(p.route.access.pin, "metal1");
+  EXPECT_EQ(p.route.access.escape, "metal2");
+  EXPECT_EQ(p.route.access.cut, "via1");
+  EXPECT_EQ(p.route.branch_layer, "metal3");
+  EXPECT_EQ(p.route.signal_layers,
+            (std::vector<std::string>{"metal2", "metal3", "metal4", "metal5", "metal6", "metal7", "metal8", "metal9"}));
+  EXPECT_DOUBLE_EQ(p.route_layer_adjustment, 0.25);
   const auto& pg = p.pg;
   EXPECT_EQ(pg.followpin_layers, (std::vector<std::string>{"metal1"}));
   ASSERT_EQ(pg.stripes.size(), 2u);
@@ -196,8 +204,8 @@ TEST(TechProfile, Nangate45StrategyMatchesOrfsScript) {
   Technology tech;
   tech.sites["FreePDK45_38x28_10R_NP_162NW_34O"];
   EXPECT_EQ(detect_tech_profile(tech, Tech_policy::power_grid), &p);
-  EXPECT_EQ(detect_tech_profile(tech), nullptr);
-  EXPECT_THROW(resolve_tech_profile(tech), std::invalid_argument);
+  EXPECT_EQ(detect_tech_profile(tech), &p);
+  EXPECT_EQ(&resolve_tech_profile(tech), &p);
 }
 TEST(TechProfile, OverlappingMacroGridOrientationsAreRejected) {
   // Two macro grids that both claim N: the first match must not silently win.

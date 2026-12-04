@@ -773,6 +773,37 @@ Without a work cutoff the row walk took 4,734 detailed-route CPU seconds versus 
 Both expanded exactly 8,651,286,149 states and produced byte-identical DEFs and per-net feedback.
 Whole-process wall time fell from 5,158 to 4,878 s.</p>
 
+<h3 id="pl-dec04-gate">Gate convergence: local repair and search rescue (2026-12-04)</h3>
+<p>The most common stop of the default flow (exit 13 with 0 overflow and every net connected) was a handful of gcells
+over the real pin capacity: ASAP7 bp_uno 3 (peak 2.50), NVDLA partition_c 7 (4.00), cnn 40 (5.75), eyeriss 55 (7.50),
+NanGate45 litepci 3 (1.50). Every one of them is 87 to 100% under a macro halo; the global placement leaves 2 to 20
+cells there, and the few free sites left make their pins count several times the capacity. The capacity is right for
+a legal placement: on the router&rsquo;s legalized and routed cnn (<code>d4c</code>, continue_on_failure) the same
+measure has 1 gcell at 1.13 instead of 40 at 5.75, because the legalizer moved those cells out. The comfort rounds
+never targeted these gcells (local_soft) and stopped once the route fitted. A second class is density: NanGate45
+litedram (11 gcells at 1.05, a dense pocket at density 0.92) and Sky130 bp_uno (5 at 1.70, a 1 um sliver of free rows
+between two fakeram halos 81 um apart). <code>legroute.repair</code> (3 passes, 20,000 cells, reach 8 gcells, 4x when
+nothing is in reach) moves cells out of those gcells after a failing verdict and measures the verdict again: one pass
+cleared every case (4, 10, 117, 128, 4, 22 and 5 cells). A passing verdict computes nothing: <code>out.def</code>
+byte-identical to <code>d4</code> on ASAP7 Minimax, NVDLA m and Sky130 Minimax.</p>
+<p>The &ldquo;nets not connected&rdquo; stops with 0 overflow (Sky130 NVDLA partition_c: a 66-pin net, 183 x 133 gcells;
+ASAP7 vortex: two 152-pin broadcasts) were wide nets whose unguided maze ran out of its 100,000 pops.
+<code>legroute.rescue_pops</code> (1,600,000) searches each such net once more in the verdict plan: 1 of 1 and 2 of 2
+connected, no overflow added; both designs pass the gate.</p>
+<table><thead><tr><th>Design (default flow; d4 stopped at the gate)</th><th>Gate fix</th><th>Unrouted</th><th>Real DRC</th><th>Setup MHz</th><th>Hold ps</th><th>CPU s</th></tr></thead>
+<tbody><tr><td>ASAP7 bp_uno</td><td>repair 4 cells</td><td>0</td><td>0</td><td>145.8</td><td>&minus;1,102</td><td>5,971</td></tr>
+<tr><td>ASAP7 cnn</td><td>repair 117</td><td>0</td><td>0</td><td>300.3</td><td>&minus;1,727</td><td>8,115</td></tr>
+<tr><td>ASAP7 eyeriss</td><td>repair 128</td><td>0</td><td>0</td><td>158.7</td><td>&minus;953</td><td>14,529</td></tr>
+<tr><td>ASAP7 NVDLA partition_c</td><td>repair 10</td><td>1 (IO net, router work budget)</td><td>0</td><td>40.2</td><td>&minus;1,600</td><td>16,629</td></tr>
+<tr><td>ASAP7 vortex</td><td>rescue 2 of 2</td><td>0</td><td>0</td><td>243.7</td><td>&minus;2,315</td><td>13,465</td></tr>
+<tr><td>Sky130 NVDLA partition_c</td><td>rescue 1 of 1</td><td>2 (pin access, one cell)</td><td>0</td><td>41.0</td><td>&minus;8,825</td><td>14,640</td></tr>
+<tr><td>Sky130 bp_uno (restart at 180)</td><td>repair 5</td><td>99 (108 unrepaired)</td><td>0</td><td>29.0</td><td>&minus;2,181</td><td>&ndash;</td></tr>
+<tr><td>NanGate45 litepci</td><td>repair 4</td><td>2</td><td>43</td><td>225.0</td><td>&minus;653</td><td>1,124</td></tr>
+<tr><td>NanGate45 litedram</td><td>repair 22</td><td>95 (92 unrepaired)</td><td>&ndash;</td><td>&ndash;</td><td>&ndash;</td><td>147</td></tr></tbody></table>
+<p>Open: the NanGate45 litedram and Sky130 bp_uno unrouted nets are the detailed router&rsquo;s (no_site at density
+0.92; pocket-blocked pin access), the same with and without the repair. NVDLA partition_c setup (WNS &minus;28.9 ns on
+ASAP7) is a 1.2 pF rebuffer load on the cdma2buf write-data broadcast, not the gate. Sky130 eyeriss and coralnpu have
+real overflow and are out of the repair&rsquo;s scope.</p>
 <h3 id="pl-dec03-route">Detailed route and hold repair (2026-12-03)</h3>
 <p>The track search caches the distance to the target layers and keeps the path cost at queue insertion.
 On ASAP7 SHA3 the baseline and revised searches both expanded 144,403,857 states. Detailed-route CPU was

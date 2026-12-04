@@ -304,6 +304,37 @@ TEST(RouteRules, DetourBoundFailsALongerPath) {
     }
   }
 }
+
+// route.detour_waive_after: the bound holds in pass 0 and the retry however often the net ended on it; in a repair pass a
+// net that already ended on it that many times is routed without it (an open net is worse than a long way).
+TEST(RouteRules, DetourBoundIsWaivedForANetThatKeepsEndingOnIt) {
+  const std::string comps
+      = "COMPONENTS 2 ;\n- u0 sky130_fd_sc_hd__inv_1 + PLACED ( 4600 2720 ) FS ;\n"
+        "- u1 sky130_fd_sc_hd__inv_1 + PLACED ( 20240 2720 ) FS ;\nEND COMPONENTS\n";
+  const std::string nets = "NETS 1 ;\n- a ( u0 A ) ( u1 Y ) + USE SIGNAL ;\nEND NETS\n";
+  for (const int waive_after : {0, 2}) {
+    SCOPED_TRACE(waive_after);
+    Router r;
+    r.opt.detour_max         = 0.2;
+    r.opt.detour_waive_after = waive_after;
+    r.setup(lefs(), write("detour_waive.def", frame(comps, nets)));
+    r.touched.resize(r.nets.size());
+    r.probe_skip.assign(r.nets.size(), 0);
+    r.keep_tracks.resize(r.nets.size());
+    const int a = net_index(r, "a");
+    ASSERT_GE(a, 0);
+    for (int attempt = 0; attempt < 3; ++attempt) {  // pass 0: the bound holds
+      EXPECT_FALSE(r.route_net(a));
+      EXPECT_EQ(r.nets[a].fail_why, "detour");
+    }
+    EXPECT_EQ(r.nets[a].detour_fails, 3);
+    EXPECT_EQ(r.stat["detour_waived"], 0);
+    r.route_phase     = rb_ripup;  // a repair pass after the retry
+    const bool routed = r.route_net(a);
+    EXPECT_EQ(routed, waive_after > 0) << r.nets[a].fail_why;
+    EXPECT_EQ(r.stat["detour_waived"] > 0, waive_after > 0);
+  }
+}
 }  // namespace
 
 namespace {
@@ -621,6 +652,254 @@ TEST(RouteWork, WatchdogFailsLoudlyWithTheCounters) {
     EXPECT_NE(what.find("route-first"), std::string::npos) << what;
     EXPECT_NE(what.find("expansions"), std::string::npos) << what;
     EXPECT_NE(what.find("nets routed"), std::string::npos) << what;
+  }
+}
+}  // namespace
+
+namespace {
+// A nangate45-like stack (FreePDK45 numbers, a site name the profiles do not know, so the stack comes from the LEF):
+// metal1 is called horizontal but the pins are vertical bars, and the first routed layer, metal2, runs across the
+// rows. Two vias join metal1 and metal2; the one whose metal1 landing is narrow across the pin bars must be chosen.
+std::vector<std::string> n45_lefs() {
+  const auto out = tmp_dir() / "n45_like.lef";
+  if (!fs::exists(out)) {
+    std::ofstream f(out);
+    f << "VERSION 5.8 ;\nBUSBITCHARS \"[]\" ;\nDIVIDERCHAR \"/\" ;\nUNITS\n DATABASE MICRONS 2000 ;\nEND UNITS\n"
+         "MANUFACTURINGGRID 0.005 ;\nSITE n45like\n SIZE 0.19 BY 1.4 ;\n CLASS CORE ;\n SYMMETRY Y ;\nEND n45like\n";
+    const auto metal = [&](const char* name, const char* dir, double width, double pitch) {
+      f << "LAYER " << name << "\n TYPE ROUTING ;\n DIRECTION " << dir << " ;\n PITCH " << pitch << " ;\n OFFSET 0.095 0.07 ;\n"
+        << " WIDTH " << width << " ;\n SPACING " << (width < .1 ? .07 : .14) << " ;\nEND " << name << "\n";
+    };
+    const auto cut = [&](const char* name, double width, double spacing) {
+      f << "LAYER " << name << "\n TYPE CUT ;\n SPACING " << spacing << " ;\n WIDTH " << width << " ;\n RESISTANCE 5 ;\nEND "
+        << name << "\n";
+    };
+    metal("metal1", "HORIZONTAL", .07, .14);
+    cut("via1", .07, .08);
+    metal("metal2", "VERTICAL", .07, .19);
+    cut("via2", .07, .09);
+    metal("metal3", "HORIZONTAL", .07, .14);
+    cut("via3", .07, .09);
+    metal("metal4", "VERTICAL", .14, .28);
+    const auto via
+        = [&](const char* name, const char* lo, const char* c, const char* hi, double lx, double ly, double ux, double uy) {
+            f << "VIA " << name << " DEFAULT\n LAYER " << c << " ;\n  RECT -0.035 -0.035 0.035 0.035 ;\n LAYER " << lo
+              << " ;\n  RECT " << -lx << ' ' << -ly << ' ' << lx << ' ' << ly << " ;\n LAYER " << hi << " ;\n  RECT " << -ux << ' '
+              << -uy << ' ' << ux << ' ' << uy << " ;\nEND " << name << "\n";
+          };
+    via("via1_7", "metal1", "via1", "metal2", .07, .035, .035, .07);  // metal1 landing across the pin bars: too wide
+    via("via1_4", "metal1", "via1", "metal2", .035, .07, .035, .07);
+    via("via2_5", "metal2", "via2", "metal3", .035, .07, .07, .035);
+    via("via3_2", "metal3", "via3", "metal4", .07, .035, .07, .07);
+    f << "MACRO INV_X1\n CLASS CORE ;\n ORIGIN 0 0 ;\n SIZE 0.38 BY 1.4 ;\n SYMMETRY X Y ;\n SITE n45like ;\n"
+         " PIN A\n  DIRECTION INPUT ;\n  USE SIGNAL ;\n  PORT\n   LAYER metal1 ;\n    RECT 0.06 0.525 0.165 0.7 ;\n  END\n END A\n"
+         " PIN ZN\n  DIRECTION OUTPUT ;\n  USE SIGNAL ;\n  PORT\n   LAYER metal1 ;\n    RECT 0.23 0.15 0.325 1.25 ;\n  END\n END "
+         "ZN\n"
+         " PIN VDD\n  DIRECTION INOUT ;\n  USE POWER ;\n  SHAPE ABUTMENT ;\n  PORT\n   LAYER metal1 ;\n    RECT 0 1.315 0.38 1.485 "
+         ";\n  END\n"
+         " END VDD\n PIN VSS\n  DIRECTION INOUT ;\n  USE GROUND ;\n  SHAPE ABUTMENT ;\n  PORT\n   LAYER metal1 ;\n"
+         "    RECT 0 -0.085 0.38 0.085 ;\n  END\n END VSS\nEND INV_X1\nEND LIBRARY\n";
+  }
+  return {out.string()};
+}
+// Four rows of 40 sites on a 7.6 x 5.6 um die and the LEF's track grid.
+std::string n45_frame(const std::string& components, const std::string& nets) {
+  std::ostringstream d;
+  d << "VERSION 5.8 ;\nDIVIDERCHAR \"/\" ;\nBUSBITCHARS \"[]\" ;\nDESIGN t ;\nUNITS DISTANCE MICRONS 2000 ;\n"
+    << "DIEAREA ( 0 0 ) ( 15200 11200 ) ;\n";
+  for (int r = 0; r < 4; ++r) {
+    d << "ROW ROW_" << r << " n45like 0 " << r * 2800 << (r % 2 ? " FS" : " N") << " DO 40 BY 1 STEP 380 0 ;\n";
+  }
+  for (const auto& [layer, step] : std::vector<std::pair<std::string, int>>{
+           {"metal1", 280},
+           {"metal2", 380},
+           {"metal3", 280},
+           {"metal4", 560}
+  }) {
+    d << "TRACKS X 190 DO " << (15200 - 190) / step + 1 << " STEP " << step << " LAYER " << layer << " ;\n";
+    d << "TRACKS Y 140 DO " << (11200 - 140) / step + 1 << " STEP " << step << " LAYER " << layer << " ;\n";
+  }
+  d << components << nets << "END DESIGN\n";
+  return d.str();
+}
+const std::string kN45Cells
+    = "COMPONENTS 4 ;\n- u0 INV_X1 + PLACED ( 1520 0 ) N ;\n- u1 INV_X1 + PLACED ( 9880 5600 ) N ;\n"
+      "- u2 INV_X1 + PLACED ( 3800 2800 ) FS ;\n- u3 INV_X1 + PLACED ( 2280 0 ) N ;\nEND COMPONENTS\n";
+const std::string kN45Nets = "NETS 2 ;\n- a ( u0 ZN ) ( u1 A ) ( u2 A ) ;\n- b ( u3 ZN ) ( u2 ZN ) ( u0 A ) ;\nEND NETS\n";
+
+TEST(RouteTech, PinShapesGiveThePinLayerDirection) {
+  const auto tech = ph::read_lef(n45_lefs());
+  EXPECT_DOUBLE_EQ(tech.cut_layers.at("via1").resistance, 5) << "the cut layer's RESISTANCE, the routed RC's via fallback";
+  EXPECT_FALSE(livehd::routing::pin_shapes_horizontal(tech, "metal1")) << "the INV_X1 bars are taller than wide";
+  auto tie = tech;
+  tie.macros.clear();  // no pins: the LEF direction decides
+  EXPECT_TRUE(livehd::routing::pin_shapes_horizontal(tie, "metal1"));
+  const auto stack = livehd::routing::derive_tech_stack(tech, 2000, [](const std::string&, bool) { return true; });
+  EXPECT_EQ(stack.pin_layer, "metal1");
+  EXPECT_FALSE(stack.pin_horiz);
+  ASSERT_EQ(stack.layers.size(), 3u);
+  EXPECT_FALSE(stack.layers[0].horiz) << "metal2 crosses the rows";
+  EXPECT_EQ(stack.cuts[0].via, "via1_4") << "the landing narrow across the vertical pin bars";
+  EXPECT_EQ(stack.cuts[0].lower_pad, (ph::Rect{-70, -140, 70, 140}));
+}
+
+// The first routed layer across the rows: a pin is landed where a metal2 track runs over its bar, at the stops along
+// it (the metal3 tracks and the positions half way), and both nets route without a verify finding.
+TEST(RouteRules, FirstLayerAcrossTheRowsLandsAlongThePinBars) {
+  Router r;
+  r.setup(n45_lefs(), write("n45_pins.def", n45_frame(kN45Cells, kN45Nets)));
+  ASSERT_EQ(r.L[0].name, "metal2");
+  ASSERT_FALSE(r.L[0].horiz);
+  EXPECT_EQ(r.stat["first_layer_across_rows"], 1);
+  const int ni = net_index(r, "a");
+  ASSERT_GE(ni, 0);
+  for (const auto& p : r.nets[ni].pins) {
+    ASSERT_FALSE(p.cands.empty()) << p.name;
+    for (const auto& c : p.cands) {
+      EXPECT_EQ(c.L, 0);
+      EXPECT_EQ(c.x, r.L[0].tc[c.t]) << p.name << ": the via sits on the metal2 track";
+      EXPECT_EQ(std::abs(c.y - r.L[0].stops[c.s]) < r.pin_step, true) << p.name;
+    }
+  }
+  // u1 A spans y 0.525..0.7 um of the cell (6650..7000 DBU): a 280 DBU tall landing is covered for centres 6790..6860,
+  // which holds one stop (the metal3 track at 6860), on the one metal2 track over the bar.
+  const auto& a1 = r.nets[ni].pins[1].name == "u1/A" ? r.nets[ni].pins[1] : r.nets[ni].pins[2];
+  ASSERT_EQ(a1.name, "u1/A");
+  ASSERT_EQ(a1.cands.size(), 1u);
+  EXPECT_EQ(a1.cands[0].x, 9880 + 190) << "the metal2 track over the bar (x 0.06..0.165 um of the cell)";
+  EXPECT_EQ(a1.cands[0].y, 6860);
+  livehd::routing::Frame request;
+  request.lefs       = n45_lefs();
+  request.input_def  = write("n45_route.def", n45_frame(kN45Cells, kN45Nets));
+  request.output_def = (tmp_dir() / "n45_route_out.def").string();
+  ph::Floorplan parsed;
+  const auto    result = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify"}), &parsed);
+  ASSERT_EQ(parsed.nets.size(), 2U);
+  for (const auto& n : parsed.nets) {
+    EXPECT_FALSE(n.wires.empty()) << n.name.str() << ' ' << result.stats;
+  }
+  for (const auto& f : result.verify_findings) {
+    ADD_FAILURE() << f.kind << " " << f.layer << " " << f.nets << " " << f.xl << "," << f.yl << " " << f.xh << "," << f.yh;
+  }
+}
+
+// No stretch of row 0 is as wide as a two-site cell (two-site cells with one free site between them): its neighbours
+// slide apart to open one, rather than the cell going to an empty row 2.8 um away.
+TEST(RouteSites, CellsSlideApartForACellWiderThanEveryGap) {
+  std::ostringstream comps;
+  comps << "COMPONENTS 14 ;\n";
+  for (int i = 0; i < 13; ++i) {
+    comps << "- f" << i << " INV_X1 + PLACED ( " << 3 * 380 * i << " 0 ) N ;\n";
+  }
+  comps << "- wide INV_X1 + PLACED ( 6080 0 ) N ;\nEND COMPONENTS\n";
+  Router r;
+  r.setup(n45_lefs(), write("n45_room.def", n45_frame(comps.str(), "NETS 0 ;\nEND NETS\n")));
+  const int c = 13;
+  ASSERT_EQ(r.fp.components[c].name.str(), "wide");
+  r.unsettle(c);
+  ASSERT_FALSE(r.cinfo[c].settled);
+  const auto o = r.find_opening(c, -1, false, 8);
+  ASSERT_NE(o.cost, INT64_MAX);
+  EXPECT_EQ(o.y, 0) << "a slide of one site costs less than the next row";
+  EXPECT_EQ(o.moves.size(), 1u);
+  ASSERT_TRUE(r.make_room(c, -1));
+  EXPECT_TRUE(r.cinfo[c].settled);
+  EXPECT_EQ(r.stat["room_cells_slid"], 1);
+  const auto& row = r.row_cells[0];
+  ASSERT_EQ(row.size(), 14u);
+  for (size_t i = 1; i < row.size(); ++i) {
+    EXPECT_LE(r.fp.components[row[i - 1]].place.x + r.cinfo[row[i - 1]].w, r.fp.components[row[i]].place.x) << i;
+  }
+}
+
+// The nangate45 width table by parallel run length on metal2-metal4, and a block whose obstruction covers metal1-metal4
+// with a metal3 pin at its left edge (the fakeram SRAMs of HighTide). The obstruction is wide metal: a wire running
+// beside it for 4 um keeps 1.5 um, but a via pad or short piece beside it needs only the short-run spacing.
+std::vector<std::string> n45_macro_lefs() {
+  const auto out = tmp_dir() / "n45_macro.lef";
+  if (!fs::exists(out)) {
+    auto       lef   = text(n45_lefs().front());
+    const auto table = [](const char* name, bool thick) {
+      std::ostringstream t;
+      if (thick) {
+        t << " SPACINGTABLE\n  PARALLELRUNLENGTH 0.0 0.9 1.8 2.7 4.0\n  WIDTH 0.0 0.14 0.14 0.14 0.14 0.14\n"
+             "  WIDTH 0.27 0.14 0.27 0.27 0.27 0.27\n  WIDTH 0.5 0.14 0.27 0.5 0.5 0.5\n  WIDTH 0.9 0.14 0.27 0.5 0.9 0.9\n"
+             "  WIDTH 1.5 0.14 0.27 0.5 0.9 1.5 ;\nEND "
+          << name;
+      } else {
+        t << " SPACINGTABLE\n  PARALLELRUNLENGTH 0.0 0.3 0.9 1.8 2.7 4.0\n  WIDTH 0.0 0.07 0.07 0.07 0.07 0.07 0.07\n"
+             "  WIDTH 0.09 0.07 0.09 0.09 0.09 0.09 0.09\n  WIDTH 0.27 0.07 0.09 0.27 0.27 0.27 0.27\n"
+             "  WIDTH 0.5 0.07 0.09 0.27 0.5 0.5 0.5\n  WIDTH 0.9 0.07 0.09 0.27 0.5 0.9 0.9\n"
+             "  WIDTH 1.5 0.07 0.09 0.27 0.5 0.9 1.5 ;\nEND "
+          << name;
+      }
+      return t.str();
+    };
+    for (const auto& [name, thick] : std::vector<std::pair<std::string, bool>>{
+             {"metal2", false},
+             {"metal3", false},
+             {"metal4",  true}
+    }) {
+      const std::string from = std::string(" SPACING ") + (thick ? "0.14" : "0.07") + " ;\nEND " + name;
+      const auto        at   = lef.find(from);
+      EXPECT_NE(at, std::string::npos) << name;
+      lef.replace(at, from.size(), table(name.c_str(), thick));
+    }
+    lef.insert(
+        lef.rfind("END LIBRARY"),
+        "MACRO SRAM\n CLASS BLOCK ;\n ORIGIN 0 0 ;\n SIZE 3.04 BY 5.6 ;\n SYMMETRY X Y ;\n"
+        " PIN rd\n  DIRECTION OUTPUT ;\n  USE SIGNAL ;\n  PORT\n   LAYER metal3 ;\n    RECT 0 2.695 0.21 2.765 ;\n  END\n END rd\n"
+        " OBS\n  LAYER metal1 ;\n   RECT 0 0 3.04 5.6 ;\n  LAYER metal2 ;\n   RECT 0 0 3.04 5.6 ;\n"
+        "  LAYER metal3 ;\n   RECT 0 0 3.04 5.6 ;\n  LAYER metal4 ;\n   RECT 0 0 3.04 5.6 ;\n END\nEND SRAM\n");
+    std::ofstream(out) << lef;
+  }
+  return {out.string()};
+}
+
+// The run-length spacing as the LEF states it, and the macro pin of a block with a full obstruction is reached: the
+// crossing tracks next to the macro edge (metal2 0.25 um away, metal4 0.195 um away) are closed along the macro for
+// long runs but open at the landing, and the route keeps every spacing (the verify reads the same table).
+TEST(RouteRules, MacroEdgePinLandsBesideAWideObstructionByParallelRunLength) {
+  const std::string comps
+      = "COMPONENTS 2 ;\n- m0 SRAM + FIXED ( 9120 0 ) N ;\n- u0 INV_X1 + PLACED ( 1520 2800 ) FS ;\nEND COMPONENTS\n";
+  const std::string nets = "NETS 1 ;\n- q ( m0 rd ) ( u0 A ) ;\nEND NETS\n";
+  Router            r;
+  r.setup(n45_macro_lefs(), write("n45_macro.def", n45_frame(comps, nets)));
+  const int m2 = layer_index(r, "metal2"), m4 = layer_index(r, "metal4");
+  ASSERT_GE(m2, 0);
+  ASSERT_GE(m4, 0);
+  const auto& ly = r.L[m2];
+  ASSERT_FALSE(ly.prl_len.empty());
+  EXPECT_EQ(r.prl_spacing(ly, 11200, 280), 140) << "a pad 0.14 um long beside the 5.6 um wide obstruction";
+  EXPECT_EQ(r.prl_spacing(ly, 11200, 3000), 540) << "a 1.5 um run: the 0.9 um column";
+  EXPECT_EQ(r.prl_spacing(ly, 11200, 8000), 3000) << "a 4 um run: the widest entry";
+  EXPECT_EQ(r.prl_run_max(ly, 11200, 500), 1800) << "0.25 um away: runs shorter than 0.9 um";
+  EXPECT_EQ(r.prl_run_max(ly, 11200, 100), 0) << "closer than the short-run spacing";
+  EXPECT_EQ(r.prl_run_max(ly, 11200, 3000), INT32_MAX);
+  EXPECT_GT(r.stat["edge_pin_landings_opened"], 0);
+  const int ni = net_index(r, "q");
+  ASSERT_GE(ni, 0);
+  int usable = 0;
+  for (const auto& p : r.nets[ni].pins) {
+    if (p.name != "m0/rd") {
+      continue;
+    }
+    for (const auto& c : p.cands) {
+      usable += r.cand_ok(ni, c);
+    }
+  }
+  EXPECT_GT(usable, 0) << "a landing of the macro pin beside the obstruction";
+  (void)m4;
+  livehd::routing::Frame request;
+  request.lefs       = n45_macro_lefs();
+  request.input_def  = write("n45_macro_route.def", n45_frame(comps, nets));
+  request.output_def = (tmp_dir() / "n45_macro_out.def").string();
+  ph::Floorplan parsed;
+  const auto    result = livehd::routing::route_frame(request, livehd::routing::parse_settings({"--verify"}), &parsed);
+  ASSERT_EQ(parsed.nets.size(), 1U);
+  EXPECT_FALSE(parsed.nets[0].wires.empty()) << result.stats;
+  for (const auto& f : result.verify_findings) {
+    ADD_FAILURE() << f.kind << " " << f.layer << " " << f.nets << " " << f.xl << "," << f.yl << " " << f.xh << "," << f.yh;
   }
 }
 }  // namespace

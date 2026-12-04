@@ -59,6 +59,33 @@ struct Up {
 };
 }  // namespace
 
+bool pin_shapes_horizontal(const ph::Technology& tech, const std::string& pin_layer) {
+  int64_t wide = 0, tall = 0;
+  for (const auto& [name, macro] : tech.macros) {
+    if (!macro.klass.starts_with("CORE")) {
+      continue;
+    }
+    for (const auto& [pin_name, pin] : macro.pins) {
+      if (pin.use == "POWER" || pin.use == "GROUND") {
+        continue;
+      }
+      for (const auto& s : pin.shapes) {
+        if (s.layer != pin_layer) {
+          continue;
+        }
+        const double w = s.rect.xh - s.rect.xl, h = s.rect.yh - s.rect.yl;
+        wide += w > h + 1e-9;
+        tall += h > w + 1e-9;
+      }
+    }
+  }
+  if (wide == tall) {
+    const auto layer = tech.layers.find(pin_layer);
+    return layer != tech.layers.end() && layer->second.direction == "HORIZONTAL";
+  }
+  return wide > tall;
+}
+
 Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
                              const std::function<bool(const std::string&, bool)>& has_tracks, bool keep_unfit_top) {
   Tech_stack out;
@@ -110,6 +137,7 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
   if (names.empty() || !tech.layers.contains(out.pin_layer)) {
     throw std::runtime_error("no routable layer with tracks above pin layer " + out.pin_layer);
   }
+  out.pin_horiz = pin_shapes_horizontal(tech, out.pin_layer);
   for (const auto& name : names) {
     const auto found = tech.layers.find(name);
     if (found == tech.layers.end()) {
@@ -197,6 +225,26 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
       }
     }
     std::sort(ly.width_spacing.begin(), ly.width_spacing.end());
+    // One table whose spacing depends on the parallel run: keep it whole (see Tech_layer::prl_len).
+    if (rules.parallel.size() == 1 && rules.parallel.front().lengths.size() > 1) {
+      const auto& table = rules.parallel.front();
+      bool        whole = table.spacing.size() == table.widths.size();
+      for (const auto& row : table.spacing) {
+        whole = whole && row.size() == table.lengths.size();
+      }
+      if (whole) {
+        for (double v : table.lengths) {
+          ly.prl_len.push_back(at(v));
+        }
+        for (size_t i = 0; i < table.widths.size(); ++i) {
+          std::vector<int> row;
+          for (double v : table.spacing[i]) {
+            row.push_back(up(v));
+          }
+          ly.prl_rows.emplace_back(at(table.widths[i]), std::move(row));
+        }
+      }
+    }
     for (const auto& s : rules.spacing) {
       if (s.range) {
         wide = std::max(wide, s.distance);
@@ -211,7 +259,9 @@ Tech_stack derive_tech_stack(const ph::Technology& tech, int64_t dbu,
   for (size_t k = 0; k < out.layers.size(); ++k) {
     const std::string lower = k == 0 ? out.pin_layer : out.layers[k - 1].name;
     const std::string upper = out.layers[k].name;
-    const bool        lower_h = direction(lower), upper_h = direction(upper);
+    // The pin via's landing lies on the pin shapes: across them is what has to be narrow, whatever the LEF calls the
+    // pin layer's direction (nangate45: horizontal metal1, vertical pin bars).
+    const bool              lower_h = k == 0 ? out.pin_horiz : direction(lower), upper_h = direction(upper);
     std::optional<Tech_cut> best;
     double                  best_score = 0;
     for (const auto& [name, via] : tech.vias) {

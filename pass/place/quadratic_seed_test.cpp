@@ -59,4 +59,56 @@ TEST(QuadraticSeed, CouplesMovableEndpointsAndHonorsOriginBounds) {
   EXPECT_EQ(d.node_x[2], 120);
   EXPECT_EQ(d.node_y[2], 60);
 }
+TEST(QuadraticSeed, MovesMovableMacrosOnlyWhenAsked) {
+  // Node 0 is a movable macro between two fixed terminals; node 1 is a fixed macro.
+  DreamPlace::native::Design d;
+  d.layout.xh = d.layout.yh = 1000;
+  d.layout.site_width       = 1;
+  d.num_movable             = 2;
+  d.node_x                  = {100, 600, 400, 450};
+  d.node_y                  = {100, 600, 400, 400};
+  d.node_size_x             = {50, 50, 1, 1};
+  d.node_size_y             = {50, 50, 1, 1};
+  d.node_macro              = {1, 1, 0, 0};
+  d.node_legalize_fixed     = {0, 1};
+  d.flat_net2pin            = {0, 1, 2, 3, 4, 5};
+  d.flat_net2pin_start      = {0, 2, 4, 6};
+  d.pin2node                = {0, 2, 0, 3, 1, 2};
+  d.pin_offset_x.assign(6, 0);
+  d.pin_offset_y.assign(6, 0);
+  const auto before = d;
+  quadratic_seed(d, 3);
+  EXPECT_EQ(d.node_x, before.node_x);
+  EXPECT_EQ(d.node_y, before.node_y);
+  quadratic_seed(d, 3, true);
+  EXPECT_GE(d.node_x[0], 399);
+  EXPECT_LE(d.node_x[0], 451);
+  EXPECT_NEAR(d.node_y[0], 400, 1);
+  EXPECT_EQ(d.node_x[1], 600);
+  EXPECT_EQ(d.node_y[1], 600);
+}
+TEST(QuadraticSeed, ClockCohesionPullsMaskedSmallNetsOnly) {
+  // Two flops, each with a data net to its own fixed pin at opposite edges, share a masked clock-gate net.
+  DreamPlace::native::Design d;
+  d.layout.xh = d.layout.yh = 1000;
+  d.layout.site_width       = 1;
+  d.num_movable             = 2;
+  d.node_x                  = {100, 900, 0, 1000};
+  d.node_y                  = {500, 500, 500, 500};
+  d.node_size_x             = {1, 1, 1, 1};
+  d.node_size_y             = {1, 1, 1, 1};
+  d.flat_net2pin            = {0, 1, 2, 3, 4, 5};
+  d.flat_net2pin_start      = {0, 2, 4, 6};
+  d.pin2node                = {0, 2, 1, 3, 0, 1};
+  d.pin_offset_x.assign(6, 0);
+  d.pin_offset_y.assign(6, 0);
+  d.net_mask = {1, 1, 0};
+  auto plain = d;
+  quadratic_seed(plain, 5);
+  EXPECT_LT(plain.node_x[0], 10);
+  EXPECT_GT(plain.node_x[1], 990);
+  quadratic_seed(d, 5, false, 4);
+  EXPECT_GT(d.node_x[0], 300);
+  EXPECT_LT(d.node_x[1], 700);
+}
 }  // namespace livehd::placement

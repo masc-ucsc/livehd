@@ -636,6 +636,54 @@ bool movable_phase_cell(const physical::Floorplan& fp, const physical::Component
          && std::ranges::none_of(fp.blockages, [&](const auto& b) { return b.component == cell.name; });
 }
 
+// The clock pins of each latch-based discrete gate fork that the planner keeps on one leaf (the pins a retained phase path
+// keeps at the existing source are not among them), and how many fork pins each instance has.
+struct Gate_fork_groups {
+  std::map<std::string, std::vector<physical::Connection>> groups;
+  std::unordered_map<Name, size_t>                         membership;
+};
+Gate_fork_groups gate_fork_groups(const physical::Floorplan& fp, const pcrs::Gate_clock_paths& gates) {
+  Gate_fork_groups result;
+  std::set<size_t> fork_nets;
+  for (const auto& gate : gates.gates) {
+    fork_nets.insert(gate.upstream_net);
+  }
+  for (size_t n : fork_nets) {
+    for (const auto& conn : fp.nets[n].connections) {
+      const auto label = physical::connection_label(conn);
+      if (const auto g = gates.leaf_group.find(label); g != gates.leaf_group.end()) {
+        ++result.membership[conn.instance];
+        if (!gates.direct_sinks.contains(n) || !gates.direct_sinks.at(n).contains(label)) {
+          result.groups[g->second].push_back(conn);
+        }
+      }
+    }
+  }
+  return result;
+}
+
+pcrs::Clock_sink gate_fork_sink(const liberty::timing::Library& timing, const physical::Component& cell,
+                                const physical::Connection& conn, const Point& pos, double dbu, const std::string& group) {
+  const auto&      pin = load_pin(timing, cell, conn);
+  pcrs::Clock_sink sink{physical::connection_label(conn),
+                        pos.first / dbu,
+                        pos.second / dbu,
+                        max_input_cap(pin),
+                        false,
+                        pin.max_transition_ps.value_or(0)};
+  sink.coupled_group = group;
+  return sink;
+}
+
+bool gate_fork_fits(const std::vector<pcrs::Clock_sink>& sinks, const std::vector<pcrs::Clock_driver>& drivers,
+                    const pcrs::Clock_limits& limits) {
+  try {
+    return pcrs::plan_clock_leaves(sinks, drivers, limits).size() == 1;
+  } catch (const pcrs::Clock_infeasible&) {
+    return false;
+  }
+}
+
 Phase_moves place_clock_phases(const Result& placed, const physical::Technology& tech, const pcrs::Gate_clock_paths& gates,
                                const Clock_instances& instances, bool compact, const liberty::timing::Library& timing,
                                const std::vector<pcrs::Clock_driver>& drivers, const pcrs::Clock_limits& limits,
@@ -666,23 +714,7 @@ Phase_moves place_clock_phases(const Result& placed, const physical::Technology&
   }
   // These pins share an electrical clock edge at a latch-based gate. Keep the fork intact.
   // Only try moving its members if no permitted driver can serve their actual positions.
-  std::set<size_t> fork_nets;
-  for (const auto& gate : gates.gates) {
-    fork_nets.insert(gate.upstream_net);
-  }
-  std::map<std::string, std::vector<physical::Connection>> groups;
-  std::unordered_map<Name, size_t> membership;
-  for (size_t n : fork_nets) {
-    for (const auto& conn : fp.nets[n].connections) {
-      const auto label = physical::connection_label(conn);
-      if (const auto g = gates.leaf_group.find(label); g != gates.leaf_group.end()) {
-        ++membership[conn.instance];
-        if (!gates.direct_sinks.contains(n) || !gates.direct_sinks.at(n).contains(label)) {
-          groups[g->second].push_back(conn);
-        }
-      }
-    }
-  }
+  const auto [groups, membership] = gate_fork_groups(fp, gates);
   for (const auto& [group, pins] : groups) {
     if (pins.size() < 2 || pins.size() > limits.fanout) {
       continue;
@@ -694,9 +726,7 @@ Phase_moves place_clock_phases(const Result& placed, const physical::Technology&
       const auto label = physical::connection_label(conn);
       const auto& pos = result.pins.contains(label) ? result.pins.at(label) : placed.pin_locations.at(label);
       const auto& cell = *instances.at(conn.instance.str());
-      const auto& pin = load_pin(timing, cell, conn);
-      sinks.push_back({label, pos.first / fp.dbu, pos.second / fp.dbu, max_input_cap(pin), false, pin.max_transition_ps.value_or(0)});
-      sinks.back().coupled_group = group;
+      sinks.push_back(gate_fork_sink(timing, cell, conn, pos, fp.dbu, group));
       xs.push_back(pos.first);
       ys.push_back(pos.second);
       movable.push_back(membership.at(conn.instance) == 1 && !result.poses.contains(&cell - fp.components.data())
@@ -706,13 +736,7 @@ Phase_moves place_clock_phases(const Result& placed, const physical::Technology&
         stationary_y.push_back(pos.second);
       }
     }
-    const auto fits = [&] {
-      try {
-        return pcrs::plan_clock_leaves(sinks, drivers, limits).size() == 1;
-      } catch (const pcrs::Clock_infeasible&) {
-        return false;
-      }
-    };
+    const auto fits = [&] { return gate_fork_fits(sinks, drivers, limits); };
     if (fits()) {
       continue;
     }
@@ -815,6 +839,35 @@ Phase_moves place_clock_phases(const Result& placed, const physical::Technology&
     }
   }
   return result;
+}
+
+// The discrete gate forks whose clock pins, at their positions after place_clock_phases, no legal leaf driver reaches
+// (compaction off, no free site toward the fork, a fork across floorplan regions, routed nets). The planner cuts these
+// forks by position (Clock_limits::cut_forks) instead of failing the build; any other fork stays refused.
+std::set<Pin_label> unfit_gate_forks(const Result& placed, const pcrs::Gate_clock_paths& gates, const Clock_instances& instances,
+                                     const Phase_moves& phases, const liberty::timing::Library& timing,
+                                     const std::vector<pcrs::Clock_driver>& drivers, const pcrs::Clock_limits& limits) {
+  std::set<Pin_label> unfit;
+  if (gates.leaf_group.empty()) {
+    return unfit;
+  }
+  const auto& fp = placed.floorplan;
+  for (const auto& [group, pins] : gate_fork_groups(fp, gates).groups) {
+    if (pins.size() < 2 || pins.size() > limits.fanout) {
+      continue;  // a fork larger than a leaf is cut by the planner itself
+    }
+    std::vector<pcrs::Clock_sink> sinks;
+    for (const auto& conn : pins) {
+      const auto  label = physical::connection_label(conn);
+      const auto  moved = phases.pins.find(label);
+      const auto& pos   = moved != phases.pins.end() ? moved->second : placed.pin_locations.at(label);
+      sinks.push_back(gate_fork_sink(timing, *instances.at(conn.instance.str()), conn, pos, fp.dbu, group));
+    }
+    if (!gate_fork_fits(sinks, drivers, limits)) {
+      unfit.insert(Pin_label(group));
+    }
+  }
+  return unfit;
 }
 
 class Clock_sdc_design final : public timing::fast::Sdc_design {
@@ -1263,6 +1316,14 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
   const Clock_chunk_homes chunk_homes(accepted_plan);
   const auto phases = place_clock_phases(placed, tech.lef, gates, instances, options.clock_compact_gate_forks,
                                          timing, drivers, limits, chunk_homes, nodes);
+  // A fork still without a common leaf after compaction is cut by position, not refused, and said so.
+  limits.cut_forks               = unfit_gate_forks(placed, gates, instances, phases, timing, drivers, limits);
+  for (const auto& fork : limits.cut_forks) {
+    std::fprintf(stderr,
+                 "WARNING: PCRS: no legal clock leaf reaches all pins of discrete gate fork %s; it is cut by position, its "
+                 "pins on separate leaves balanced by the tree above\n",
+                 fork.str().c_str());
+  }
   const auto pin_position = [&](const std::string& label) -> Point {
     if (const auto it = phases.pins.find(label); it != phases.pins.end()) {
       return it->second;
@@ -3033,6 +3094,14 @@ static Clock_handoff build_clock_handoff_impl(Result& placed, const Options& bas
     if (!d.failure.empty()) {
       writer.Key("infeasible");
       writer.String(d.failure.c_str());
+    }
+    if (!d.tree.cut_forks.empty()) {
+      writer.Key("cut_forks");
+      writer.StartArray();
+      for (const auto& fork : d.tree.cut_forks) {
+        writer.String(fork.c_str());
+      }
+      writer.EndArray();
     }
     writer.Key("minimize_source_latency");
     writer.Bool(d.minimize_source_latency(schedule.balance));

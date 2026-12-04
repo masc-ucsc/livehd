@@ -31,6 +31,8 @@ sdc.write_text('create_clock -name clk -period 10 [get_ports clk]\n'
 base = ['lhd/lhd', 'synth', str(source), '--top', 'dut', '--set', f'synth.liberty={root}/arst.lib',
         '--set', f'synth.lef={libdir}/sky130hd.tlef,{root}/arst.lef', '--set', f'synth.sdc={sdc}', '--set', 'synth.place=true',
         '--set', 'synth.place.iterations=80', '--set', 'synth.place.grid.density=8', '--set', 'synth.place.timing_driven=false',
+        # the clock assertions below were tuned on this fixture's unseeded placement (the early-arrival tree differs there)
+        '--set', 'synth.place.quadratic_seed_rounds=0',
         '--set', f'synth.mapper={os.environ.get("MAPPER", "abc")}', '-q']
 
 

@@ -73,6 +73,139 @@ TEST(LegroutePlan, SpreadsOnlyMovableCellsFromPinFullGcellsAndRemeasuresThePropo
   EXPECT_TRUE(after.pin_moves.empty());
 }
 
+TEST(LegroutePlan, LocalRepairClearsPinFullGcellsWithMovableCellsOnly) {
+  Fixture             f(64, 8);
+  std::vector<size_t> cells;
+  for (int i = 0; i < 8; ++i) {
+    cells.push_back(f.cell("inv", 800, 500));
+  }
+  f.fp.components.front().place.status = ph::Status::FIXED;
+  for (size_t i = 0; i < cells.size(); ++i) {
+    f.net({
+        {                     cells[i], "Y"},
+        {cells[(i + 1) % cells.size()], "A"}
+    });
+  }
+  Legroute_options opt;
+  opt.tile_rows     = 2;
+  opt.tile_flops    = 1;
+  opt.clock_charge  = false;
+  const auto before = legroute_plan(f.tech, f.fp, f.timing, opt);
+  ASSERT_GT(before.pin_full_gcells, 0u);
+  EXPECT_TRUE(before.repairs.empty());  // no proposal unless asked
+  opt.repair_moves    = 100;
+  const auto proposal = legroute_plan(f.tech, f.fp, f.timing, opt);
+  const auto again    = legroute_plan(f.tech, f.fp, f.timing, opt);
+  ASSERT_FALSE(proposal.repairs.empty());
+  EXPECT_EQ(proposal.repair_left, 0u);
+  ASSERT_EQ(again.repairs.size(), proposal.repairs.size());  // deterministic
+  for (size_t i = 0; i < proposal.repairs.size(); ++i) {
+    EXPECT_EQ(again.repairs[i].component, proposal.repairs[i].component);
+    EXPECT_EQ(again.repairs[i].x, proposal.repairs[i].x);
+    EXPECT_EQ(again.repairs[i].y, proposal.repairs[i].y);
+  }
+  for (const auto& m : proposal.repairs) {
+    ASSERT_NE(m.component, cells.front());
+    auto& pos = f.fp.components.at(m.component).place;
+    pos.x     = m.x;
+    pos.y     = m.y;
+  }
+  const auto after = legroute_plan(f.tech, f.fp, f.timing, opt);
+  EXPECT_EQ(after.pin_full_gcells, 0u);
+  EXPECT_EQ(after.density_full_gcells, 0u);
+  EXPECT_EQ(after.unrouted, 0u);
+  EXPECT_TRUE(after.repairs.empty());
+
+  // a bound of one move per proposal: the repair stops there and says what is left
+  Fixture g(64, 8);
+  for (int i = 0; i < 8; ++i) {
+    g.cell("inv", 800, 500);
+  }
+  for (size_t i = 0; i < 8; ++i) {
+    g.net({
+        {          i, "Y"},
+        {(i + 1) % 8, "A"}
+    });
+  }
+  opt.repair_moves   = 1;
+  const auto bounded = legroute_plan(g.tech, g.fp, g.timing, opt);
+  EXPECT_EQ(bounded.repairs.size(), 1u);
+}
+
+TEST(LegroutePlan, LocalRepairUsesGcellsWithAFewSitesTakenByFixedCells) {
+  // every gcell (8 sites x 2 rows) holds a fixed two-site cell, as Sky130 tap cells do: no gcell is wholly free, and
+  // the repair still finds destinations, placing each cell at the centre of the gcell
+  Fixture f(64, 8);
+  for (int c = 0; c < 8; ++c) {
+    for (int r = 0; r < 4; ++r) {
+      f.cell("inv", c * 400, r * 500);
+      f.fp.components.back().place.status = ph::Status::FIXED;
+    }
+  }
+  std::vector<size_t> cells;
+  for (int i = 0; i < 8; ++i) {
+    cells.push_back(f.cell("inv", 800, 500));
+  }
+  for (size_t i = 0; i < cells.size(); ++i) {
+    f.net({
+        {                     cells[i], "Y"},
+        {cells[(i + 1) % cells.size()], "A"}
+    });
+  }
+  Legroute_options opt;
+  opt.tile_rows     = 2;
+  opt.tile_flops    = 1;
+  opt.clock_charge  = false;
+  opt.repair_moves  = 100;
+  const auto before = legroute_plan(f.tech, f.fp, f.timing, opt);
+  ASSERT_GT(before.pin_full_gcells, 0u);
+  ASSERT_FALSE(before.repairs.empty());
+  for (const auto& m : before.repairs) {
+    EXPECT_EQ((m.x - before.repairs.front().x) % before.tile_width_dbu, 0);  // every cell at a gcell's centre
+    auto& pos = f.fp.components.at(m.component).place;
+    pos.x     = m.x;
+    pos.y     = m.y;
+  }
+  const auto after = legroute_plan(f.tech, f.fp, f.timing, opt);
+  EXPECT_EQ(after.pin_full_gcells, 0u);
+  EXPECT_EQ(after.density_full_gcells, 0u);
+}
+
+TEST(LegroutePlan, LocalRepairClearsADensityPocketWithoutFillingAnotherWindow) {
+  // 25 x 8 gcells of 8 sites x 2 rows; 80 two-site cells piled in the corner gcell: its 3 x 3 window (the 5 x 5 window
+  // clipped by the corner) holds 160 sites of cells over 144 free sites
+  Fixture             f(200, 16);
+  std::vector<size_t> cells;
+  for (int i = 0; i < 80; ++i) {
+    cells.push_back(f.cell("inv", 100, 0));
+  }
+  f.net({
+      {cells[0], "Y"},
+      {cells[1], "A"}
+  });
+  Legroute_options opt;
+  opt.tile_rows     = 2;
+  opt.tile_flops    = 1;
+  opt.clock_charge  = false;
+  opt.repair_moves  = 1000;
+  const auto before = legroute_plan(f.tech, f.fp, f.timing, opt);
+  ASSERT_GT(before.density_full_gcells, 0u);
+  ASSERT_FALSE(before.repairs.empty());
+  EXPECT_EQ(before.repair_left, 0u);
+  for (const auto& m : before.repairs) {
+    auto& pos = f.fp.components.at(m.component).place;
+    // never farther than repair_reach gcells (8 x 400 DBU across, 8 x 500 up)
+    EXPECT_LE(std::abs(m.x - pos.x), 9 * 400);
+    EXPECT_LE(std::abs(m.y - pos.y), 9 * 500);
+    pos.x = m.x;
+    pos.y = m.y;
+  }
+  const auto after = legroute_plan(f.tech, f.fp, f.timing, opt);
+  EXPECT_EQ(after.density_full_gcells, 0u);
+  EXPECT_LE(after.density_peak, 1.0 + 1e-6);
+  EXPECT_TRUE(after.repairs.empty());
+}
+
 TEST(LegroutePlan, TreeReportKeepsEveryPinOfASingleTileNet) {
   Fixture f(64, 4);
   const auto a = f.cell("inv", 0, 0), b = f.cell("inv", 0, 0), c = f.cell("inv", 2500, 250);

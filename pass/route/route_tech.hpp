@@ -32,6 +32,12 @@ struct Tech_layer {
   bool                             rect_only = false;
   // Spacing kept from metal at least this wide (LEF width table), ascending; empty when the LEF has none.
   std::vector<std::pair<int, int>> width_spacing;
+  // The width table by parallel run length (SPACINGTABLE PARALLELRUNLENGTH), kept only when the spacing depends on the
+  // run (more than one length column; nangate45, not ASAP7 or Sky130HD): prl_len ascending, and per width row (ascending)
+  // the spacing of each column. A short piece beside wide metal (a via pad next to a macro obstruction) then keeps the
+  // short-run spacing instead of the largest entry of its row.
+  std::vector<int>                 prl_len;
+  std::vector<std::pair<int, std::vector<int>>> prl_rows;
 };
 // The default via between two neighbouring layers. Rectangles are relative to the via origin, in DEF units.
 struct Tech_cut {
@@ -42,6 +48,7 @@ struct Tech_cut {
 };
 struct Tech_stack {
   std::string             pin_layer;  // the layer standard-cell pins are on; not routed
+  bool                     pin_horiz = false;  // the pin shapes are mostly wider than tall (pin_shapes_horizontal)
   std::vector<Tech_layer> layers;     // routed layers, bottom up
   std::vector<Tech_cut>   cuts;       // cuts[k] joins layers[k - 1] (the pin layer for k == 0) and layers[k]
   int                     grid = 1;   // manufacturing grid
@@ -51,6 +58,9 @@ struct Tech_stack {
 // its preferred direction. The routed layers are those of the registered technology profile when the LEF matches one
 // that states a routing policy, and otherwise every routing layer above the lowest one that has tracks. Throws
 // std::runtime_error naming what is missing when the LEF cannot be served by the model.
+// Whether the standard-cell signal pins on `pin_layer` are mostly wider than tall (counted over the rectangles of the
+// CORE macros); the LEF direction of the layer on a tie. The pin via's landing has to be narrow across the pin shapes.
+bool       pin_shapes_horizontal(const physical::Technology& tech, const std::string& pin_layer);
 Tech_stack derive_tech_stack(const physical::Technology& tech, int64_t dbu,
                              const std::function<bool(const std::string&, bool)>& has_tracks, bool keep_unfit_top = false);
 }  // namespace livehd::routing

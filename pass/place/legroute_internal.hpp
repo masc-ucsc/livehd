@@ -160,13 +160,16 @@ struct Global_routes {
   size_t                   pattern_attempts = 0, pattern_completed = 0, pattern_fallbacks = 0;
   size_t                   pattern_work = 0, pattern_work_limited = 0;
   size_t                   monotone_reroutes = 0, monotone_cells = 0;
+  // rescue_pops: the nets still without a route because their search ran out of pops, searched once more at the end
+  // with that budget; how many were tried and how many it connected
+  size_t                   rescue_attempts = 0, rescue_connected = 0;
   double                   seconds = 0;
 };
 // cap_h[t], cap_v[t]: the tile's tracks per direction; margin_tiles: the search box around a net's endpoints; rounds:
 // negotiation rounds (rip-up and reroute of the nets on edges over their share; 0: a full edge is closed, one pass)
 Global_routes       global_route(const Grid&, const std::vector<int>& cap_h, const std::vector<int>& cap_v, double share,
                                  const std::vector<Global_net>&, unsigned margin_tiles, unsigned rounds, size_t net_pops = 0,
-                                 double astar_weight = 1, bool pattern_seed = false, unsigned rip_window = 0);
+                                 double astar_weight = 1, bool pattern_seed = false, unsigned rip_window = 0, size_t rescue_pops = 0);
 Legroute_congestion route_congestion(const Design&, const Grid&, const Global_routes&, const std::vector<Global_net>&,
                                      const std::vector<int>& cap_h, const std::vector<int>& cap_v);
 }  // namespace livehd::placement::lr

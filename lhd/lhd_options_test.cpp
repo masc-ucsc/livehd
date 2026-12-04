@@ -706,7 +706,9 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                    "synth.place.macro.anchor.swaps",  "false"},
            {                    "synth.place.final.timing_start",    "200"},
            {                 "synth.place.final.timing_schedule",  "fixed"},
-           {                 "synth.place.quadratic_seed_rounds",      "0"},
+           {                 "synth.place.quadratic_seed_rounds",      "5"},
+           {                  "synth.place.quadratic_seed_macro",  "cells"},
+           {                  "synth.place.quadratic_seed_clock",      "0"},
            {                           "synth.place.route.model",   "rsmt"},
            {                          "synth.place.rc_pessimism",      "1"},
            {          "synth.place.legalize.critical_pair_limit",    "256"},
@@ -717,8 +719,8 @@ TEST(LhdOptions, RecommendedSharedDefaults) {
            {                                  "synth.flat_sweep",  "false"},
            {                             "synth.merge_registers",   "true"},
            {                            "synth.place.io_resynth",      "5"},
-           {               "synth.place.pcrs.compact_gate_forks",  "false"},
-           {             "synth.place.pcrs.time_inverted_capture",  "false"},
+           {               "synth.place.pcrs.compact_gate_forks",   "true"},
+           {            "synth.place.pcrs.time_inverted_capture",  "false"},
            {                             "synth.route.post_size",  "false"},
            {                      "synth.route.post_size_rounds",      "2"},
            {                   "synth.route.retry_failed_branch",  "false"},
@@ -828,6 +830,10 @@ TEST(LhdOptions, LegrouteOptionsAreTheMinimalCoreAndOptIn) {
       {   "synth.place.legroute.plan.accept_hpwl_fits",           "true"},
       {       "synth.place.legroute.plan.local_select",           "true"},
       {   "synth.place.legroute.plan.spread_full_pins",          "false"},
+      {                  "synth.place.legroute.repair",              "3"},
+      {            "synth.place.legroute.repair_moves",          "20000"},
+      {            "synth.place.legroute.repair_reach",              "8"},
+      {             "synth.place.legroute.rescue_pops",        "1600000"},
   };
   size_t count = 0;
   for (const auto& option : listed) {

@@ -61,6 +61,16 @@ struct Legroute_options {
   // Default keep_hard_pins (2026-12-02, L4 package of 3p-pnrflow phase 4/6).
   bool     local_soft = true, local_soft_keep_hard = true;
   bool     spread_full_pins = false;  // propose local moves for movable cells in gcells over real pin capacity
+  // The gate's final local repair (todo/livehd/3p-pnrflow.html, gate convergence): with repair_moves > 0 the plan also
+  // proposes (Legroute_plan_report::repairs) up to that many cell moves out of the gcells over a REAL pin or cell-density
+  // capacity, each cell to the nearest gcell within repair_reach gcells (4x when none is) that has 3/4 of its sites free
+  // and stays within both capacities (its own pins per site, and the 5 x 5 cell density of every gcell around it).
+  // Nothing is moved here; 0: no proposal (the gate's rounds; only the verdict plan asks for one).
+  unsigned repair_moves = 0, repair_reach = 8;
+  // The final rescue of the global route (lr::global_route rescue_pops): a net still without a route because its maze
+  // ran out of the per-net pops is searched once more with this many pops. 0: none (the gate's rounds; the verdict
+  // plan asks for it, place.legroute.rescue_pops).
+  size_t   rescue_pops         = 0;
   // Tracks per routing layer and tile kept out of the capacity. 0 for planning; the place.area=auto oracle keeps
   // the value it was calibrated with (area_fit.cpp).
   unsigned reserved_tracks     = 0;
@@ -217,6 +227,12 @@ struct Legroute_plan_report {
     int64_t x, y;  // proposed lower-left in DBU, before terminal legalization
   };
   std::vector<Pin_move> pin_moves;
+  // Legroute_options::repair_moves: the proposed moves, in the order they were planned, and the gcells over a real pin
+  // or density capacity the proposal leaves over by its own bookkeeping (the caller measures again to know)
+  std::vector<Pin_move>   repairs;
+  size_t                  repair_left     = 0;
+  // Legroute_options::rescue_pops: the search-limited nets searched again, and how many of them it connected
+  size_t                  rescue_attempts = 0, rescue_connected = 0;
   std::vector<Gcell_over> full_gcells;             // the worst over 1.0, worst first, a few per term
   size_t                  routing_residual() const { return unrouted + overflow_tracks + overflow_edges + maze_excess; }
   size_t             local_residual() const { return hard_pin_excess + density_gcells + internal_pin_gcells + external_pin_gcells; }

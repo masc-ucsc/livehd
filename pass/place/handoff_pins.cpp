@@ -55,6 +55,7 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
   struct Layer {
     std::string          name;
     double               width, length;
+    std::array<double, 2> side{};  // length at the low edge (left, bottom) and the high edge (right, top)
     int64_t              clearance;
     std::vector<int64_t> tracks;
   };
@@ -75,6 +76,60 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
     }
     l.width  = std::ceil(width / (2 * grid)) * 2 * grid;
     l.length = 2 * ph::min_area_half_length(l.width, area, grid);
+    // The router reaches a pin by a via from a crossing track of the routing layer below or above: the pin spans at
+    // least the closer of those pitches, so one such track always crosses it (nangate45 metal5: the 0.14 um square
+    // the width alone gives lies between metal4 tracks 0.28 um apart). The LEF pitch of the neighbouring layers.
+    {
+      const auto&              stack = tech.routing_layers;
+      const auto               at    = std::find(stack.begin(), stack.end(), l.name);
+      double                   cross = 0;
+      std::vector<std::string> crossing;
+      for (auto other :
+           {at == stack.begin() || at == stack.end() ? stack.end() : at - 1, at == stack.end() ? stack.end() : at + 1}) {
+        if (other == stack.end()) {
+          continue;
+        }
+        const auto found = tech.layers.find(*other);
+        if (found == tech.layers.end() || found->second.direction == source.direction) {
+          continue;
+        }
+        crossing.push_back(*other);
+        const double pitch = (found->second.direction == "HORIZONTAL" ? found->second.pitch_y : found->second.pitch_x) * fp.dbu;
+        if (std::isfinite(pitch) && pitch > 0) {
+          cross = cross == 0 ? pitch : std::min(cross, pitch);
+        }
+      }
+      l.length = std::max(l.length, std::ceil(cross / (2 * grid)) * 2 * grid);
+      // The pin sits flush with its die edge, and the crossing tracks need not start at the edge (nangate45: metal5 at
+      // y 0.07 + k 0.28 um, the top 0.29 um below the die's top edge, so a metal6 pin 0.28 um long at the top met none
+      // and 379 floonoc IOs had no landing). At an edge where the pin of this length covers no crossing track with a
+      // half wire width of the pin to spare, it reaches to the nearest one.
+      l.side.fill(l.length);
+      const double          lo = i == 0 ? fp.die.xl : fp.die.yl, hi = i == 0 ? fp.die.xh : fp.die.yh, margin = l.width / 2;
+      std::array<double, 2> need{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+      bool                  covered[2] = {false, false};
+      for (const auto& track : fp.tracks) {
+        if (track.axis != (i == 0 ? "X" : "Y") || track.count <= 0 || track.step <= 0
+            || std::find(crossing.begin(), crossing.end(), track.layer) == crossing.end()) {
+          continue;
+        }
+        for (int64_t n = 0; n < track.count; ++n) {
+          const double t = double(track.start + n * track.step);
+          if (t < lo + margin || t > hi - margin) {
+            continue;
+          }
+          covered[0] = covered[0] || t + margin <= lo + l.length;
+          covered[1] = covered[1] || t - margin >= hi - l.length;
+          need[0]    = std::min(need[0], t + margin - lo);
+          need[1]    = std::min(need[1], hi - t + margin);
+        }
+      }
+      for (size_t k = 0; k < 2; ++k) {
+        if (!covered[k] && std::isfinite(need[k])) {
+          l.side[k] = std::max(l.length, std::ceil(need[k] / (2 * grid)) * 2 * grid);
+        }
+      }
+    }
     for (const auto& track : fp.tracks) {
       if (track.layer != l.name || track.axis != (i == 0 ? "Y" : "X")) {
         continue;
@@ -132,11 +187,14 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
   auto                  result = fp.terminals;
   std::array<double, 4> previous;
   previous.fill(-std::numeric_limits<double>::infinity());
-  for (const auto& pin : pins) {
+  // Place one pin on `edge` at the track nearest `coordinate` along it. `ordered`: past the previous pin of the edge
+  // (the first pass keeps the pins of an edge in their order); otherwise any track that is still legal.
+  const auto place = [&](const Pin& pin, size_t edge, int64_t coordinate, bool ordered, std::string& reason) {
     auto&        t          = result[pin.index];
-    const bool   horizontal = pin.edge < 2;
+    const bool   horizontal = edge < 2;
     const auto&  l          = layers[horizontal ? 0 : 1];
-    const double width = horizontal ? l.length : l.width, height = horizontal ? l.width : l.length;
+    const double length     = l.side[edge == 1 || edge == 3 ? 1 : 0];
+    const double width = horizontal ? length : l.width, height = horizontal ? l.width : length;
     if (width > fp.die.xh - fp.die.xl || height > fp.die.yh - fp.die.yl) {
       throw std::invalid_argument("IO rectangle does not fit die");
     }
@@ -147,21 +205,20 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
     if (xl > xh || yl > yh) {
       throw std::invalid_argument("IO rectangle has no manufacturing-grid origin inside die");
     }
-    auto        right  = std::lower_bound(l.tracks.begin(), l.tracks.end(), pin.coordinate) - l.tracks.begin();
-    auto        left   = right - 1;
-    bool        found  = false;
-    std::string reason = "tracks exhausted";
+    auto right = std::lower_bound(l.tracks.begin(), l.tracks.end(), coordinate) - l.tracks.begin();
+    auto left  = right - 1;
     while (left >= 0 || right < static_cast<std::ptrdiff_t>(l.tracks.size())) {
       const bool take_left
           = left >= 0
             && (right == static_cast<std::ptrdiff_t>(l.tracks.size())
-                || std::abs(double(l.tracks[left]) - pin.coordinate) <= std::abs(double(l.tracks[right]) - pin.coordinate));
+                || std::abs(double(l.tracks[left]) - coordinate) <= std::abs(double(l.tracks[right]) - coordinate));
       const auto coord = l.tracks[take_left ? left-- : right++];
-      if (coord <= previous[pin.edge]) {
+      if (ordered && coord <= previous[edge]) {
         continue;
       }
-      const double    x = horizontal ? std::clamp(std::round(t.x / grid) * grid, xl, xh) : coord;
-      const double    y = horizontal ? coord : std::clamp(std::round(t.y / grid) * grid, yl, yh);
+      // the first pass keeps the pin's own distance to its edge; a spilled pin sits on the edge it moves to
+      const double    x = horizontal ? (ordered ? std::clamp(std::round(t.x / grid) * grid, xl, xh) : edge == 0 ? xl : xh) : coord;
+      const double    y = horizontal ? coord : (ordered ? std::clamp(std::round(t.y / grid) * grid, yl, yh) : edge == 2 ? yl : yh);
       const ph::Shape shape{
           l.name,
           {x - width / 2, y - height / 2, x + width / 2, y + height / 2}
@@ -191,7 +248,7 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
       if (horizontal && stub_reach > 0) {
         // the pin's stub runs inward on this track: its first stretch must clear the supply metal (the power grid's
         // via landings sit on every rail row near the edge), or the router can never reach the pin on this track
-        const double    inward = pin.edge == 0 ? 1 : -1;
+        const double    inward = edge == 0 ? 1 : -1;
         const double    from = x, to = x + inward * stub_reach;
         const ph::Shape stub{
             l.name,
@@ -217,9 +274,39 @@ std::vector<ph::Terminal> handoff_pins(const ph::Technology& tech, const ph::Flo
       t.shapes      = {
           {l.name, {-width / 2, -height / 2, width / 2, height / 2}}
       };
-      previous[pin.edge] = coord;
-      found              = true;
-      break;
+      if (ordered) {
+        previous[edge] = coord;
+      }
+      return true;
+    }
+    return false;
+  };
+  std::vector<std::pair<Pin, std::string>> spilled;
+  for (const auto& pin : pins) {
+    std::string reason = "tracks exhausted";
+    if (!place(pin, pin.edge, pin.coordinate, true, reason)) {
+      spilled.emplace_back(pin, reason);
+    }
+  }
+  // An edge with as many pins as tracks, where supply metal or a neighbour's spacing takes some of them (nangate45
+  // floonoc: 3214 pins on the 3214 metal5 tracks of an edge): the pins left over take the nearest legal track of any
+  // edge, their own first, then by distance to the pin. Without leftovers nothing here runs.
+  for (const auto& [pin, why] : spilled) {
+    const auto&                 t = result[pin.index];
+    const std::array<double, 4> distance
+        = {std::abs(t.x - fp.die.xl), std::abs(t.x - fp.die.xh), std::abs(t.y - fp.die.yl), std::abs(t.y - fp.die.yh)};
+    std::array<size_t, 4> edges{0, 1, 2, 3};
+    std::stable_sort(edges.begin(), edges.end(), [&](size_t a, size_t b) {
+      return std::make_pair(a != pin.edge, distance[a]) < std::make_pair(b != pin.edge, distance[b]);
+    });
+    bool        found  = false;
+    std::string reason = why;
+    for (const auto edge : edges) {
+      std::string edge_reason;
+      if (place(pin, edge, std::llround(edge < 2 ? t.y : t.x), false, edge_reason)) {
+        found = true;
+        break;
+      }
     }
     if (!found) {
       throw std::invalid_argument("no legal IO handoff slot for " + t.name + ": " + reason);

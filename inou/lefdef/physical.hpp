@@ -148,6 +148,7 @@ struct Cut_layer {
   std::map<std::string, std::vector<std::string>> properties;
   // Minimum short/long overhang in microns, below then above the cut.
   std::array<std::array<double, 2>, 2>             enclosure{};
+  double                                           resistance = 0;  // LAYER RESISTANCE: ohms per cut, 0 when absent
   friend bool                                     operator==(const Cut_layer&, const Cut_layer&) = default;
 };
 struct Eol_spacing {

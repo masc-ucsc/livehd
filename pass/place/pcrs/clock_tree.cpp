@@ -9,6 +9,7 @@
 #include <map>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <tuple>
@@ -110,7 +111,19 @@ public:
       if (s.name.empty() || !names.insert(s.name).second || !std::isfinite(s.x_um) || !std::isfinite(s.y_um)
           || !nonnegative(s.cap_ff) || !nonnegative(s.max_slew_ps) || !s.valid_downstream()
           || !nonnegative(s.insertion_ps) || !std::isfinite(s.wanted_ps) || !nonnegative(s.leaf_delay_ps)) {
-        throw std::invalid_argument("invalid or duplicate clock sink " + s.name);
+        throw std::invalid_argument(
+            std::format("invalid or duplicate clock sink {} (at {} um, {} {} fF, max slew {} ps, "
+                        "downstream {}/{} ps, insertion {} ps, wanted {} ps, leaf delay {} ps)",
+                        s.name.str(),
+                        s.x_um,
+                        s.y_um,
+                        s.cap_ff,
+                        s.max_slew_ps,
+                        s.downstream_ps,
+                        s.downstream_min_ps.value_or(s.downstream_ps),
+                        s.insertion_ps,
+                        s.wanted_ps,
+                        s.leaf_delay_ps));
       }
       if (s.previous_position
           && (!std::isfinite(s.previous_position->first) || !std::isfinite(s.previous_position->second)
@@ -512,6 +525,7 @@ private:
   Clock_plan_cache*                          cache;
   std::map<Pin_label, Bounds>                groups;
   std::map<Pin_label, size_t>                group_sizes;  // pins in each discrete gate fork
+  std::set<Pin_label>                        cut_fork_names;  // forks already in tree.cut_forks
   std::map<std::string, double, std::less<>> leaf_wire_skew_ps;
   struct Interval {
     double lo = std::numeric_limits<double>::infinity(), hi = -std::numeric_limits<double>::infinity();
@@ -1627,6 +1641,24 @@ private:
     const auto& fork          = sinks[group.front().id].coupled_group;
     const bool  oversize_fork = leaf && !fork.empty() && group_sizes.contains(fork) && group_sizes.at(fork) > limits.fanout
                                && std::ranges::all_of(group, [&](const Load& p) { return sinks[p.id].coupled_group == fork; });
+    const auto by_position = [&] {
+      const auto order = [&](const Load& a, const Load& c) {
+        return horizontal ? std::tie(a.x, a.y, sinks[a.first].name) < std::tie(c.x, c.y, sinks[c.first].name)
+                          : std::tie(a.y, a.x, sinks[a.first].name) < std::tie(c.y, c.x, sinks[c.first].name);
+      };
+      if (leaf && n <= limits.fanout) {
+        // Electrical or radius failure. Isolate the spatial outliers across the widest gap.
+        std::ranges::sort(group, order);
+        const auto gap = [&](size_t i) { return horizontal ? loads[i].x - loads[i - 1].x : loads[i].y - loads[i - 1].y; };
+        for (size_t i = lo + 1; i < hi; ++i) {
+          if (gap(i) > gap(mid)) {
+            mid = i;
+          }
+        }
+      } else {
+        std::nth_element(loads.begin() + lo, loads.begin() + mid, loads.begin() + hi, order);
+      }
+    };
     if (leaf && !groups.empty() && !oversize_fork) {
       const auto key = [&](const Load& p) {
         const auto& sink = sinks[p.id];
@@ -1653,28 +1685,23 @@ private:
           ++right;
         }
         if (left == lo && right == hi) {
-          throw Clock_infeasible(std::format("no legal common clock leaf for discrete gate fork {} ({} pins spanning {:.1f} by {:.1f} um)",
-                                            name.str(), n, b.xh - b.xl, b.yh - b.yl));
+          // The whole group is one fork and no legal leaf driver reaches its pins (Sky130 NVDLA partition_c: a gated
+          // clock's buffer the placer left 5.1 mm from the three latches it shares a fork with). A fork the caller
+          // found unfit at its placed pins is cut by position like an oversize fork, and listed for the report.
+          auto what = std::format("{} ({} pins spanning {:.1f} by {:.1f} um)", name.str(), n, b.xh - b.xl, b.yh - b.yl);
+          if (!limits.cut_forks.contains(name)) {
+            throw Clock_fork_infeasible("no legal common clock leaf for discrete gate fork " + what);
+          }
+          if (cut_fork_names.insert(name).second) {
+            tree.cut_forks.push_back(std::move(what));
+          }
+          by_position();
+        } else {
+          mid = (right == hi || (left != lo && mid - left <= right - mid)) ? left : right;
         }
-        mid = (right == hi || (left != lo && mid - left <= right - mid)) ? left : right;
       }
     } else {
-      const auto order = [&](const Load& a, const Load& c) {
-        return horizontal ? std::tie(a.x, a.y, sinks[a.first].name) < std::tie(c.x, c.y, sinks[c.first].name)
-                          : std::tie(a.y, a.x, sinks[a.first].name) < std::tie(c.y, c.x, sinks[c.first].name);
-      };
-      if (leaf && n <= limits.fanout) {
-        // Electrical or radius failure. Isolate the spatial outliers across the widest gap.
-        std::ranges::sort(group, order);
-        const auto gap = [&](size_t i) { return horizontal ? loads[i].x - loads[i - 1].x : loads[i].y - loads[i - 1].y; };
-        for (size_t i = lo + 1; i < hi; ++i) {
-          if (gap(i) > gap(mid)) {
-            mid = i;
-          }
-        }
-      } else {
-        std::nth_element(loads.begin() + lo, loads.begin() + mid, loads.begin() + hi, order);
-      }
+      by_position();
     }
     partition(loads, lo, mid, leaf, parents, replace);
     partition(loads, mid, hi, leaf, parents);

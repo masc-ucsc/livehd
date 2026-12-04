@@ -4,6 +4,12 @@
 #include "dreamplace/native/placement.hpp"
 
 namespace livehd::placement {
-// Bound-to-bound wirelength relaxation on movable standard cells before global placement.
-void quadratic_seed(DreamPlace::native::Design& design, unsigned rounds);
+// Bound-to-bound wirelength relaxation on movable standard cells before global placement. With move_macros the
+// movable (not legalization-fixed) macros join the relaxation; otherwise every macro is an anchor. Fixed nodes and
+// terminals never move; macro overlap and halos are left to the macro legalizer. A positive clock_cohesion also
+// relaxes the masked (pre-CTS clock/reset distribution) nets of at most clock_cohesion_pins pins with that net weight,
+// not divided by the degree, so a gated register bank and its clock gate stay together instead of each flop following
+// its own data pin; global placement still ignores those nets.
+inline constexpr int quadratic_seed_cohesion_pins = 64;
+void quadratic_seed(DreamPlace::native::Design& design, unsigned rounds, bool move_macros = false, double clock_cohesion = 0);
 }

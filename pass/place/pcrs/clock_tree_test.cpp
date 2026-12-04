@@ -1298,5 +1298,57 @@ TEST(PcrsClock, AForkLargerThanALeafIsCutByPositionNotRefused) {
   EXPECT_TRUE(std::ranges::all_of(seen, [](int count) { return count == 1; }));
   EXPECT_GE(fork_leaves, 5u);  // 18 pins at 4 per leaf
 }
+
+// Sky130HD NVDLA partition_c: a gated clock feeds three enable latches and a synthesis buffer, one discrete gate fork, but
+// global placement left the buffer 5.1 mm from the latches (all its nets are pre-CTS clock nets, so it had no placement
+// edge). No legal leaf driver reaches the four pins: the plan refuses the fork with Clock_fork_infeasible, and once the
+// caller names it in cut_forks (the build does so for a fork compaction could not fix) it cuts the fork by position,
+// lists it, and still keeps the fork's pieces off the leaves of unrelated flops.
+TEST(PcrsClock, AForkNoLeafReachesIsRefusedThenCutByPositionAndListed) {
+  std::vector<Clock_sink> pins{
+      {"latch_a:GATE_N",    0.,   0., 2.},
+      {"latch_b:GATE_N",   20.,  10., 2.},
+      {"latch_c:GATE_N",   10.,  30., 2.},
+      {      "buffer:A", 5160., 240., 2.}
+  };
+  for (auto& pin : pins) {
+    pin.coupled_group = "buffer:A";
+  }
+  for (int i = 0; i < 6; ++i) {
+    pins.push_back({std::format("flop_{}", i), 30. + 10. * i, 60., 1.});
+  }
+  const std::vector<Clock_driver> drivers{
+      {"buf", "A", "Y", 1, 40, 1, 90}
+  };
+  Clock_limits limits{8, .2, .5};
+  EXPECT_THROW((void)plan_clock_tree(pins, drivers, limits), Clock_fork_infeasible);
+  limits.cut_forks = {Pin_label("some_other_fork")};
+  EXPECT_THROW((void)plan_clock_tree(pins, drivers, limits), Clock_fork_infeasible);
+  limits.cut_forks = {Pin_label("buffer:A")};
+  Clock_tree tree;
+  ASSERT_NO_THROW(tree = plan_clock_tree(pins, drivers, limits));
+  ASSERT_EQ(tree.cut_forks.size(), 1u);
+  EXPECT_TRUE(tree.cut_forks.front().starts_with("buffer:A (4 pins spanning 5160.0 by 240.0 um)")) << tree.cut_forks.front();
+  std::vector<int> seen(pins.size(), 0);
+  for (const auto& branch : tree.branches) {
+    if (!branch.leaf) {
+      continue;
+    }
+    std::set<std::string> forks;
+    for (auto child : branch.children) {
+      ++seen.at(child);
+      forks.insert(pins[child].coupled_group.str());
+    }
+    EXPECT_EQ(forks.size(), 1u) << "a leaf mixes a cut fork with unrelated flops";
+    if (std::ranges::find(branch.children, 3u) != branch.children.end()) {
+      EXPECT_EQ(branch.children.size(), 1u) << "the far buffer pin gets a leaf of its own";
+    }
+  }
+  EXPECT_TRUE(std::ranges::all_of(seen, [](int count) { return count == 1; }));
+  // A fork a legal leaf reaches is never cut, with or without the fallback.
+  pins[3].x_um = 30.;
+  pins[3].y_um = 20.;
+  EXPECT_TRUE(plan_clock_tree(pins, drivers, limits).cut_forks.empty());
+}
 }  // namespace
 }  // namespace livehd::pcrs

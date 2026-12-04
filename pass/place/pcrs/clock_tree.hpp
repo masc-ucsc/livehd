@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -21,6 +22,10 @@ struct Clock_drive_unavailable : std::invalid_argument {
 };
 struct Clock_infeasible : std::runtime_error {
   using std::runtime_error::runtime_error;
+};
+// A discrete gate fork (pins that must share one leaf) that no legal leaf driver reaches at its pins' positions.
+struct Clock_fork_infeasible : Clock_infeasible {
+  using Clock_infeasible::Clock_infeasible;
 };
 
 // One invocation serves one physical clock net. A gating function, a root
@@ -119,6 +124,10 @@ struct Clock_limits {
   // is one long net (ASAP7 liteeth: 617 um, 255 to 372 ps slew at the leaf inputs).
   size_t               trunk_fanout           = 0;
   [[nodiscard]] size_t stage_fanout(bool leaf) const { return leaf || trunk_fanout == 0 ? fanout : std::min(fanout, trunk_fanout); }
+  // Discrete gate forks (Clock_sink::coupled_group) that no legal leaf reaches at their placed pins: each is cut by
+  // position like flops, each piece on its own leaf, instead of failing the plan with Clock_fork_infeasible, and
+  // Clock_tree::cut_forks lists it. Any other fork without a common leaf, such as one a clock trial creates, is refused.
+  std::set<Pin_label>  cut_forks{};
 };
 
 struct Clock_branch {
@@ -165,6 +174,8 @@ struct Clock_tree {
   size_t              schedule_buffers = 0;
   // The root buffer planted beside the source by Clock_limits::source_root_um (index in branches).
   std::optional<size_t> source_root{};
+  // Discrete gate forks cut by position under Clock_limits::cut_forks: "fork (pins, span)", in plan order.
+  std::vector<std::string> cut_forks{};
 };
 
 // A session belongs to one immutable technology/driver library. Source changes

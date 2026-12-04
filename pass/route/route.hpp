@@ -205,6 +205,10 @@ struct Settings {
   // of the connection ("detour") like the others, so every pass and every transaction is judged with it. 0: off.
   // detour_slack_ps: a net whose pre-route slack is below this many ps gets half the excess (1 + (detour_max - 1) / 2).
   double      detour_max = 0, detour_slack_ps = 0;
+  // detour_waive_after: a net whose attempts already ended on the bound this many times is routed without it in the
+  // repair passes after the retry (a connected net with a long way is better than an open one; ASAP7 floonoc left one
+  // reset net open after six attempts that each found a path). 0: the bound is never waived.
+  int         detour_waive_after = 0;
   // Search budget of long nets (todo/livehd/3p-pnrflow.html, Sky130 liteeth budget leftovers). budget_retry_mult: a
   // connection whose search ended on its budget gets this many times the budget on its next attempts (deterministic; 1
   // or less: as before). guide_heur: a bound connection's heuristic is the larger of the distance to its aim and the distance along

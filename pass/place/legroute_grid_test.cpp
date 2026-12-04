@@ -14,7 +14,10 @@ TEST(LegrouteGrid, PowerOnlyProfileUsesTheLefSignalStack) {
   f.cell("dff", 0, 0);
   auto d = lr::build_design(f.tech, f.fp, f.timing, {}, nullptr);
   const auto reference = lr::build_grid(d, {});
-  d.profile = &physical::tech_profile("nangate45");  // a power grid and no routing policy
+  auto       power_only = physical::tech_profile("nangate45");
+  power_only.route      = {};  // a power grid and no routing policy
+  ASSERT_FALSE(power_only.provides(physical::Tech_policy::route));
+  d.profile         = &power_only;
   const auto actual = lr::build_grid(d, {});
   EXPECT_EQ(actual.escape_layer, reference.escape_layer);
   ASSERT_EQ(actual.layers.size(), reference.layers.size());

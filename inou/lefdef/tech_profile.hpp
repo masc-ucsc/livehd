@@ -10,16 +10,18 @@
 #include "physical.hpp"
 
 namespace livehd::physical {
-// The pin-access algorithm supports vertical pin metal and a horizontal escape,
-// connected by one cut layer.
+// Pin metal and the escape layer above it, connected by one cut layer. The
+// native router (pass/route) takes the escape in either direction (ASAP7 and
+// Sky130HD: horizontal, nangate45: vertical); the placement-side pin-access
+// enumerator (pin_access.hpp) serves a horizontal escape only.
 struct Pin_access_layers {
   std::string pin, escape, cut;
 };
-// Routing policy. The current pattern/access algorithms require horizontal
-// escape metal and vertical branch metal; unsupported directions/rules fail closed.
+// Routing policy. Layer directions come from the LEF; the escape and branch
+// layers cross. Consumers that serve one direction only fail closed.
 struct Route_policy {
   Pin_access_layers        access;
-  std::string              branch_layer, branch_cut;  // vertical branch above the escape
+  std::string              branch_layer, branch_cut;  // the layer above the escape, crossing it
   std::vector<std::string> signal_layers;             // bottom-up allowed trunk/maze metals
   bool                     allows(const std::string& layer) const {
     return std::find(signal_layers.begin(), signal_layers.end(), layer) != signal_layers.end();

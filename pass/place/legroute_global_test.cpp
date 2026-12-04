@@ -192,6 +192,33 @@ TEST(LegrouteGlobal, PatternFallbackPreservesMazeDetourAndLeavesNoPartialReserva
   EXPECT_EQ(bounded.search_pops, before.search_pops);
 }
 
+TEST(LegrouteGlobal, RescueSearchesASearchLimitedNetOnceMoreWithItsOwnBudget) {
+  // a wall across row 4 with a gap at column 0: the detour round it needs more pops than a budget of 12
+  const auto       g = grid(9, 9);
+  std::vector<int> h(g.size(), 1), v(g.size(), 1);
+  for (int c = 1; c < g.cols; ++c) {
+    v[size_t(g.tile(c, 4))] = 0;
+  }
+  Global_net net, easy;
+  net.endpoints    = {g.tile(3, 3), g.tile(3, 6)};
+  easy.endpoints   = {g.tile(6, 0), g.tile(7, 0)};
+  const auto plain = global_route(g, h, v, 1, {net, easy}, 0, 0, 12);
+  ASSERT_FALSE(plain.trees[0].routed);
+  ASSERT_TRUE(plain.trees[0].search_limited);
+  EXPECT_EQ(plain.rescue_attempts, 0u);
+  const auto rescued = global_route(g, h, v, 1, {net, easy}, 0, 0, 12, 1, false, 0, 100000);
+  EXPECT_EQ(rescued.rescue_attempts, 1u);  // only the limited net is searched again
+  EXPECT_EQ(rescued.rescue_connected, 1u);
+  EXPECT_EQ(rescued.unrouted, 0u);
+  EXPECT_EQ(rescued.overflow_tracks, 0u);
+  check_tree(g, rescued.trees[0], net.endpoints);
+  EXPECT_EQ(rescued.trees[1].edges, plain.trees[1].edges);
+  // a rescue budget no larger than the per-net one is no rescue
+  const auto same = global_route(g, h, v, 1, {net, easy}, 0, 0, 12, 1, false, 0, 12);
+  EXPECT_EQ(same.rescue_attempts, 0u);
+  EXPECT_EQ(same.unrouted, 1u);
+}
+
 TEST(LegrouteGlobal, PatternWorkLimitDoesNotBecomeAMazeSearchLimit) {
   const auto       g = grid(24, 1);
   std::vector<int> cap(g.size(), 4);

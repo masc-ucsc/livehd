@@ -1035,7 +1035,18 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.fp_timing_max_updates  = integer("place.fp.timing_max_updates", "10");
   out.stop_overflow          = number("place.stop_overflow", "0.1");
   out.initial_density_weight = number("place.initial_density_weight", "0.01");
-  out.quadratic_seed_rounds = integer("place.quadratic_seed_rounds", "0");
+  out.quadratic_seed_rounds = integer("place.quadratic_seed_rounds", "5");
+  out.quadratic_seed_macro   = synth_set(opts, "place.quadratic_seed_macro", "cells");
+  out.quadratic_seed_clock   = number("place.quadratic_seed_clock", "0");
+  if (!std::isfinite(out.quadratic_seed_clock) || out.quadratic_seed_clock < 0 || out.quadratic_seed_clock > 100) {
+    throw Lhd_error{"usage", "invalid synth.place.quadratic_seed_clock", "a weight in [0,100]; 0 disables"};
+  }
+  if (out.quadratic_seed_macro != "cells" && out.quadratic_seed_macro != "macros" && out.quadratic_seed_macro != "final"
+      && out.quadratic_seed_macro != "both") {
+    throw Lhd_error{"usage",
+                    std::format("invalid synth.place.quadratic_seed_macro '{}'", out.quadratic_seed_macro),
+                    "use cells, macros, final or both"};
+  }
   out.seed                   = static_cast<uint32_t>(integer("place.gp_seed", "1000"));
   if (out.timing_smoothing < 0 || out.timing_smoothing > 1 || out.fp_timing_max_updates < 2 || out.stop_overflow < 0
       || out.stop_overflow > 1 || out.initial_density_weight <= 0 || out.macro_timing_interval < 0
@@ -1057,6 +1068,22 @@ livehd::placement::Options placement_options(const Options& opts) {
   out.area_restarts       = integer("place.area_restarts", "12");
   out.legroute_area_restarts = integer("place.legroute.area_restarts", "1");
   out.legroute_continue_on_failure = truthy(synth_set(opts, "place.legroute.continue_on_failure", "false"));
+  out.legroute_repair_passes       = static_cast<unsigned>(std::max(0, integer("place.legroute.repair", "3")));
+  {
+    const int moves = integer("place.legroute.repair_moves", "20000"), reach = integer("place.legroute.repair_reach", "8");
+    if (moves < 0 || reach < 1) {
+      throw Lhd_error{"usage",
+                      "invalid synth.place.legroute.repair_moves or repair_reach",
+                      "repair_moves >= 0 (0: no repair) and repair_reach >= 1"};
+    }
+    out.legroute_repair_moves = static_cast<unsigned>(moves);
+    out.legroute_repair_reach = static_cast<unsigned>(reach);
+  }
+  if (const double pops = number("place.legroute.rescue_pops", "1600000"); pops >= 0 && pops <= 1e12 && std::floor(pops) == pops) {
+    out.legroute_rescue_pops = static_cast<size_t>(pops);
+  } else {
+    throw Lhd_error{"usage", "invalid synth.place.legroute.rescue_pops", "expected a nonnegative integer"};
+  }
   if (const auto verdict = synth_set(opts, "place.legroute.verdict", "real"); verdict == "real" || verdict == "comfort") {
     out.legroute_verdict_real = verdict == "real";
   } else {
@@ -1914,7 +1941,7 @@ livehd::placement::Options placement_options(const Options& opts) {
       throw Lhd_error{"usage", "invalid synth.place.pcrs.trunk_fanout", "0 (the leaf fanout) or 2 to 30"};
     }
     out.clock_enable_with_gate = truthy(synth_set(opts, "place.pcrs.enable_with_gate", "true"));
-    out.clock_compact_gate_forks = truthy(synth_set(opts, "place.pcrs.compact_gate_forks", "false"));
+    out.clock_compact_gate_forks    = truthy(synth_set(opts, "place.pcrs.compact_gate_forks", "true"));
     out.clock_score_half_cycle = truthy(synth_set(opts, "place.pcrs.score_half_cycle", "false"));
     out.clock_time_inverted_capture = truthy(synth_set(opts, "place.pcrs.time_inverted_capture", "false"));
     out.clock_windows          = truthy(synth_set(opts, "place.pcrs.windows", "false"));
@@ -9373,8 +9400,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           }
         }
         // the bound on detours (3p-pnrflow B3): on by default since 2026-12-02 (owner): 3, and 1 ps for the critical nets
-        for (const char* number : {"detour_max", "detour_slack_ps"}) {
-          if (const auto v = synth_set(opts, std::string("route.") + number, std::string_view(number) == "detour_max" ? "3" : "1"); v != "0") {
+        for (const char* number : {"detour_max", "detour_slack_ps", "detour_waive_after"}) {
+          if (const auto v = synth_set(opts,
+                                       std::string("route.") + number,
+                                       std::string_view(number) == "detour_max"           ? "3"
+                                       : std::string_view(number) == "detour_waive_after" ? "2"
+                                                                                          : "1");
+              v != "0") {
             std::string a = std::string("--") + number;
             std::replace(a.begin(), a.end(), '_', '-');
             args.insert(args.end(), {a, v});

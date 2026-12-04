@@ -474,7 +474,7 @@ struct Options {
   // synth.place.pcrs.trunk_fanout: most children of a native clock stage above the leaves (0: the leaf fanout).
   size_t   clock_trunk_fanout           = 0;
   bool     clock_enable_with_gate = true;
-  bool     clock_compact_gate_forks = false;
+  bool     clock_compact_gate_forks     = true;  // synth.place.pcrs.compact_gate_forks
   bool     clock_score_half_cycle = false;
   bool     clock_time_inverted_capture = false;
   bool     clock_windows          = false;  // pad leaves only as far as their setup/hold windows need (Clock_schedule::windows)  // score clock trials without the endpoints an inverted clock branch reaches  // a discrete gate's enable storage is balanced with the gate's clock pin
@@ -600,6 +600,14 @@ struct Options {
   // (real_capacity_options) on the selected round's frame decides; the comfort plan that steered the rounds is still
   // reported (and still drives the rounds and core growth). false ("comfort"): the steering plan itself decides.
   bool                                     legroute_verdict_real        = true;
+  // The final local repair (synth.place.legroute.repair, repair_moves, repair_reach): when the verdict plan fails only on
+  // gcells over a real pin or cell-density capacity (no overflow, every net connected, no hard-pin gcell over), up to
+  // legroute_repair_passes times the plan's proposal (Legroute_options::repair_moves cells, each within repair_reach
+  // gcells) is applied to the selected round and the verdict plan measured again. 0 passes: no repair.
+  unsigned                                 legroute_repair_passes = 3, legroute_repair_moves = 20000, legroute_repair_reach = 8;
+  // The verdict plan's final rescue (synth.place.legroute.rescue_pops; Legroute_options::rescue_pops): the nets whose
+  // maze ran out of plan.net_pops are searched once more with this many pops. 0: none.
+  size_t                                   legroute_rescue_pops  = 1600000;
   double                                   legroute_short_demand = 0.85, legroute_short_edges = 0.05;
   double                                   area_step      = .92;  // the utilization factor per push-back step
   // The utilization of the first attempt (0: utilization). A push-back below it grows the padded macros' share of a
@@ -627,6 +635,14 @@ struct Options {
   // synth.place.gp_seed: the native GP's random seed (fillers, local-density jitter); 1000 is DREAMPlace's own default.
   uint32_t                                 seed = 1000;
   unsigned                                 quadratic_seed_rounds = 0;
+  // synth.place.quadratic_seed_macro: where the seed runs on a design with a macro stage. cells (today): before the
+  // first main GP (the macro stage; macros anchor); macros: there with the movable macros in the relaxation; final:
+  // only before the final cell GP, from the macro-stage pose; both: cells, then again in the final cell stage.
+  std::string                                                quadratic_seed_macro   = "cells";
+  // synth.place.quadratic_seed_clock: cohesion weight of the small masked clock/reset nets in the seed (0: ignored).
+  double                                                     quadratic_seed_clock   = 0;
+  // Internal: set on the staged final cell pass when quadratic_seed_macro asks for a final-stage seed.
+  bool                                                       quadratic_seed_handoff = false;
   // -1 resolves to ten placement-row heights; nonnegative values are explicit microns per side.
   double                                   halo_x = -1, halo_y = -1;
   // Unset preserves the macro halo for cells. Applied only after the macro frame is fixed.
