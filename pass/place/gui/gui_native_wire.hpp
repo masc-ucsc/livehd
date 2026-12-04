@@ -115,6 +115,6 @@ void field(A& a, CentroidTargetUpdate& v) {
 }
 template <class A>
 void field(A& a, InteractUpdate& v) {
-  livehd::binary_message::fields(a, v.moves, v.pins, v.releases, v.centroid_targets, v.release_centroids, v.extend);
+  livehd::binary_message::fields(a, v.moves, v.pins, v.releases, v.centroid_targets, v.release_centroids, v.extend, v.fixed_moves);
 }
 }  // namespace DreamPlace::native

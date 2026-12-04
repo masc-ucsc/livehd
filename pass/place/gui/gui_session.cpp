@@ -101,6 +101,15 @@ std::string make_token() {
 // macro_move orientations, as Ann_place::Orientation values (N, W, S, E, FN, FW, FS, FE). A fixed macro keeps its axes:
 // only the mirrors and the 180-degree turn are accepted, which a square memory proxy can always take.
 constexpr std::array<std::pair<std::string_view, int>, 4> macro_move_orientations{{{"N", 0}, {"S", 2}, {"FN", 4}, {"FS", 6}}};
+// GP steps a solve keeps running after a fixed macro was moved inside it, so the cells leave the macro's new place
+// before legalization (the density weight is already high at that point of a solve).
+constexpr int                                             kFixedMoveSettle = 100;
+// The flow thread is inside a poll or gate whose edits go to a running (or about to run) GP.
+struct Live_solver {
+  bool& flag;
+  Live_solver(bool& f, bool on) : flag(f) { flag = on; }
+  ~Live_solver() { flag = false; }
+};
 int macro_move_orientation(std::string_view name) {
   for (const auto& [text, value] : macro_move_orientations) {
     if (text == name) {
@@ -219,13 +228,29 @@ Session::Session(Config c) : cfg_(std::move(c)) {
       if (later && (cfg_.target != "main" || std::string_view{d["cmd"].GetString()} != "macro_move")) {
         continue;  // after the checkpoint being resumed: not part of this run
       }
-      if (std::string_view{d["cmd"].GetString()} == "macro_move") {
+      // A fixed macro moved inside a running solver ("live") is replayed at the same phase and iteration, like a pin.
+      // After the resumed checkpoint it is a pose to keep, like any other macro_move.
+      const bool live_move = !later && d.HasMember("live") && d["live"].IsBool() && d["live"].GetBool();
+      if (std::string_view{d["cmd"].GetString()} == "macro_move" && !live_move) {
         // A macro put somewhere by the user stays there for the whole flow, whatever checkpoint is resumed.
         Command m;
         if (parse_command(line, m).empty()) {
           for (size_t i = 0; i < m.nodes.size(); ++i) {
             const double orient = m.orientations.empty() ? 0 : std::max(0, macro_move_orientation(m.orientations[i]));
             macro_moves_[m.nodes[i]] = {m.x[i], m.y[i], ++macro_order_, orient};  // file order is move order
+            // This pose is newer than any live move of the same macro recorded before it.
+            for (auto& earlier : replay_) {
+              auto& e = earlier.cmd;
+              for (size_t k = 0; e.live && k < e.nodes.size();) {
+                if (e.nodes[k] != m.nodes[i]) {
+                  ++k;
+                  continue;
+                }
+                e.nodes.erase(e.nodes.begin() + std::ptrdiff_t(k));
+                e.x.erase(e.x.begin() + std::ptrdiff_t(k));
+                e.y.erase(e.y.begin() + std::ptrdiff_t(k));
+              }
+            }
           }
         }
         continue;
@@ -238,10 +263,11 @@ Session::Session(Config c) : cfg_(std::move(c)) {
         item.cmd.cmd   = cmd;
         item.cmd.count = d.HasMember("count") && d["count"].IsInt() ? d["count"].GetInt() : 0;
         replay_.push_back(std::move(item));
-      } else if (cmd == "move" || cmd == "place_positions" || cmd == "pin" || cmd == "stage" || cmd == "policy" || cmd == "intent_apply"
-                 || cmd == "unpin" || cmd == "centroid" || cmd == "centroid_release"
+      } else if (cmd == "move" || cmd == "place_positions" || cmd == "pin" || cmd == "stage" || cmd == "policy"
+                 || cmd == "intent_apply" || cmd == "unpin" || cmd == "centroid" || cmd == "centroid_release" || cmd == "macro_move"
                  || cmd == "timing") {  // run/pause/stage/finish/screenshot have no effect without a user
         if (parse_command(line, item.cmd).empty()) {
+          item.cmd.live = live_move;  // the only macro_move that reaches here
           // A main restart keeps its own authored moves. Scratch replay starts a fresh segment.
           if (cfg_.target == "main" && cmd == "move" && d.HasMember("relationship") && d["relationship"].IsObject()) {
             rapidjson::StringBuffer buffer;
@@ -1069,8 +1095,16 @@ void Session::begin_phase(std::shared_ptr<const Scene> scene, const double* x, c
   scene_      = std::move(scene);
   design_hash_ = physical_scene_identity(*scene_);
   stage_name_ = scene_->phase;
+  if (stage_name_ == "fp" || stage_name_ == "macro") {
+    placed_ = false;
+  } else if (stage_name_ != "final") {
+    placed_ = true;
+  }
+  gp_open_ = stage_name_ == "macro" || (stage_name_ == "final" && !placed_);
   pending_moves_.clear();
   pending_exact_.clear();
+  pending_fixed_.clear();
+  fixed_settle_until_ = -1;
   ++scene_version_;
   dirty_pins_.clear();
   dirty_cpins_.clear();
@@ -1113,6 +1147,23 @@ Edits Session::take_edits_locked() {
     out.exact_positions.push_back({scene_->index.at(name), pose.x, pose.y});
   }
   pending_exact_.clear();
+  if (solver_live_) {
+    for (const auto& [name, pose] : pending_fixed_) {
+      const auto found = scene_->index.find(name);
+      if (found == scene_->index.end()) {
+        continue;
+      }
+      const auto& node = scene_->nodes[size_t(found->second)];
+      if (node.kind == Kind::fixed && !node.movable && !node.exclusion) {
+        out.fixed_moves.push_back({found->second, pose.x, pose.y});
+      }
+    }
+    if (!out.fixed_moves.empty()) {
+      // The cells under the new place need GP steps to leave it: a solve that is about to stop gets them (gp_end).
+      fixed_settle_until_ = iteration_ + std::max(cfg_.min_iters, kFixedMoveSettle);
+    }
+    pending_fixed_.clear();
+  }
   for (auto it = dirty_pins_.begin(); it != dirty_pins_.end();) {
     const auto found = movable_index(*it);
     if (!found) {
@@ -1235,6 +1286,9 @@ void Session::trace_locked(const Command& c) {
     line += c.move_fields_json();
     if (c.trial_exact) {
       line += R"(,"trial_exact":true)";
+    }
+    if (c.live) {
+      line += R"(,"live":true)";
     }
     if (!c.relationship.empty()) {
       line += R"(,"relationship":)" + c.relationship;
@@ -1399,12 +1453,14 @@ void Session::area_locked(const Command& c) {
   }
 }
 
-// A move or pin of macros that the running solver cannot take (they are placed, or this gate has no solver) becomes a
-// macro_move: the flow re-runs with them held there and places everything else around them.
+// A move or pin of macros that are placed, or made at a gate with no solver, becomes a macro_move. A move of fixed macros
+// while the macro or final GP runs goes to that solver (apply_locked decides when the flow thread takes the command):
+// the cells keep their positions and the solve goes on around the new place. Anything else re-runs the flow with the
+// macros held there and places everything else around them.
 void Session::restart_for_macros_locked(Command& c) const {
-  if ((c.cmd != "move" && c.cmd != "pin") || (c.cmd == "move" && !c.final_) || c.trial_exact || c.nodes.empty() || !cfg_.restart
-      || cfg_.target != "main" || !scene_ || !frame_) {
-    return;
+  if ((c.cmd != "move" && c.cmd != "pin") || (c.cmd == "move" && !c.final_) || c.trial_exact || c.nodes.empty()
+      || (!cfg_.restart && (c.cmd != "move" || !gp_open_)) || cfg_.target != "main" || !scene_ || !frame_) {
+    return;  // no restart in this session: only a move the running placer may take goes on
   }
   if (std::ranges::any_of(c.orientations, [](const auto& o) { return macro_move_orientation(o) < 0; })) {
     return;
@@ -1434,7 +1490,41 @@ void Session::restart_for_macros_locked(Command& c) const {
       c.y.push_back(frame_->y.at(i));
     }
   }
-  c.cmd = "macro_move";
+  c.from_move = c.cmd == "move";
+  c.cmd       = "macro_move";
+}
+
+// A dragged macro_move the running solver can take: every node is a fixed macro of this phase, in its own orientation.
+bool Session::fixed_move_live_locked(const Command& c) const {
+  if (!solver_live_ || !scene_ || c.nodes.empty() || c.x.size() < c.nodes.size() || c.y.size() < c.nodes.size()
+      || (!c.orientations.empty() && c.orientations.size() < c.nodes.size())) {
+    return false;
+  }
+  for (size_t i = 0; i < c.nodes.size(); ++i) {
+    const auto found = scene_->index.find(c.nodes[i]);
+    if (found == scene_->index.end()) {
+      return false;
+    }
+    const auto& node = scene_->nodes[size_t(found->second)];
+    if (node.kind != Kind::fixed || node.movable || node.exclusion
+        || (!c.orientations.empty() && c.orientations[i] != node.orient)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// A fixed macro was moved inside this solve less than kFixedMoveSettle steps ago: the solve goes on for the rest of
+// them, whatever the user or the stop rules decided. The decision is recorded, so a replay extends by the same count.
+void Session::settle_fixed_move_locked(End_result& out, int iteration) {
+  if (out.extend > 0 || finishing_ || fixed_settle_until_ <= iteration) {
+    return;
+  }
+  out.extend = fixed_settle_until_ - iteration;
+  Command e;
+  e.cmd   = "extend";
+  e.count = out.extend;
+  trace_locked(e);
 }
 
 // A fixed macro was moved: re-run the flow to the latest checkpoint (where the user is) with the macro where it was put.
@@ -1904,7 +1994,13 @@ bool shift_trace(const std::string& path, double dx, double dy) {
   return true;
 }
 
-void Session::apply_locked(const Command& c, Edits&) {
+void Session::apply_locked(const Command& c, Edits& edits) {
+  if (c.cmd == "macro_move" && c.from_move && !c.live && fixed_move_live_locked(c)) {
+    Command live = c;  // the running solver takes it: recorded and replayed as such
+    live.live    = true;
+    apply_locked(live, edits);
+    return;
+  }
   if (c.cmd == "area") {  // the process re-executes with the new frame (a flag): not an action of the trace
     area_locked(c);
     bump_locked();
@@ -2140,8 +2236,18 @@ void Session::apply_locked(const Command& c, Edits&) {
       if ((n.kind != Kind::fixed && n.kind != Kind::macro) || n.exclusion) {
         continue;
       }
-      const double orient = c.orientations.empty() ? 0 : std::max(0, macro_move_orientation(c.orientations[i]));
-      macro_moves_[c.nodes[i]] = {c.x[i], c.y[i], ++macro_order_, orient};
+      if (c.live) {
+        pending_fixed_[c.nodes[i]] = {found->second, c.x[i], c.y[i]};
+        if (const auto held = macro_moves_.find(c.nodes[i]); held != macro_moves_.end()) {
+          // A macro held for the whole flow: the later stages (and a restart) pack it at the pose it has now.
+          held->second[0] = c.x[i];
+          held->second[1] = c.y[i];
+          held->second[2] = ++macro_order_;
+        }
+      } else {
+        const double orient      = c.orientations.empty() ? 0 : std::max(0, macro_move_orientation(c.orientations[i]));
+        macro_moves_[c.nodes[i]] = {c.x[i], c.y[i], ++macro_order_, orient};
+      }
       if (size_t(found->second) < next->x.size()) {
         next->x[size_t(found->second)] = c.x[i];
         next->y[size_t(found->second)] = c.y[i];
@@ -2151,7 +2257,29 @@ void Session::apply_locked(const Command& c, Edits&) {
     if (any) {
       next->id = ++frame_id_;
       push_frame_locked(std::move(next));
-      if (cfg_.target == "main") {
+      if (c.live) {
+        // Nothing restarts: the solver gets the new place at the end of this poll or gate and goes on from the cells
+        // it has. What was measured with the macro at its old place is stale.
+        stats_.hpwl_um = stats_.overflow = -1;
+        map_dirty_                       = !wanted_map_.empty();
+        regions_dirty_                   = regions_wanted_;
+        stats_.has_timing = has_timing_ = false;
+        if (!cfg_.batch_worker && !replaying()) {
+          timing_wanted_ = true;
+          if (at_gp_end_ && !gp_decided_) {
+            // The placer had stopped at its end: it takes the move, goes on for the cells to leave the new place, and
+            // stops here again (what run does). Recorded as the decision, so a replay extends by the same count.
+            gp_decided_ = true;
+            gp_extend_  = std::max(cfg_.min_iters, kFixedMoveSettle);
+            Command e;
+            e.cmd   = "extend";
+            e.count = gp_extend_;
+            trace_locked(e);
+          }
+          note_ = paused_ && !at_gp_end_ ? "macro moved: run to let the placer go on from the current cells around it"
+                                         : "macro moved: the placer goes on from the current cells around it";
+        }
+      } else if (cfg_.target == "main") {
         macro_restart_locked();
       }
     }
@@ -2494,6 +2622,7 @@ Edits Session::poll(int iteration, const double* x, const double* y, size_t n, c
     return wire::read<Edits>(data);
   }
   std::unique_lock lk(m_);
+  Live_solver      live(solver_live_, stage_name_ == "macro" || (stage_name_ == "final" && !placed_));
   work_.gp_iterations += st.gp_steps;
   Stats            s = st;
   s.iteration        = iteration;
@@ -2567,6 +2696,7 @@ Session::End_result Session::gp_end(const double* x, const double* y, size_t n, 
     return r;
   }
   std::unique_lock lk(m_);
+  Live_solver      live(solver_live_, stage_name_ == "macro" || (stage_name_ == "final" && !placed_));
   Edits            discard;
   drain_locked(discard, lk);
   End_result out;
@@ -2584,11 +2714,14 @@ Session::End_result Session::gp_end(const double* x, const double* y, size_t n, 
       replay_.pop_front();
     }
     out.edits = take_edits_locked();
+    gp_open_  = out.extend > 0;
     return out;
   }
   const bool block = !finishing_ && !replaying() && (paused_ || repause_ || !switch_on_locked("legalize"));
   if (!block) {
     out.edits = take_edits_locked();
+    settle_fixed_move_locked(out, st.iteration);
+    gp_open_ = out.extend > 0;
     return out;
   }
   at_gp_end_  = true;
@@ -2618,6 +2751,8 @@ Session::End_result Session::gp_end(const double* x, const double* y, size_t n, 
   state_name_ = "running";
   bump_locked();
   out.edits = take_edits_locked();
+  settle_fixed_move_locked(out, st.iteration);
+  gp_open_ = out.extend > 0;
   return out;
 }
 
@@ -2790,6 +2925,8 @@ Edits Session::gate(const std::string& stage, const double* x, const double* y, 
     return wire::read<Edits>(data);
   }
   std::unique_lock lk(m_);
+  // The gate that opens the macro or final GP: what is moved here is the solver's starting point.
+  Live_solver      live(solver_live_, stage == stage_name_ && (stage == "macro" || (stage == "final" && !placed_)));
   gate_released_ = false;
   Edits discard;
   drain_locked(discard, lk);
@@ -4651,6 +4788,14 @@ std::string Session::resolve_move_locked(Command& c, const Frame* basis, bool ca
           return "nearest track-aligned pose leaves the core: " + object.name;
         }
       }
+    } else if (c.cmd == "move" && !c.trial_exact && object.kind == Kind::macro && object.movable && !object.exclusion
+               && !scene_->track_lattices.empty()) {
+      // A macro the placer still moves is held where it is dropped, and a drop is wherever the mouse stopped: it goes
+      // to the nearest origin that puts its signal pins on the routing tracks (whole DBU), the pose a hold needs.
+      const auto& orient = c.orientations.empty() ? object.orient : c.orientations[k];
+      const auto  pose   = track_nearest(*scene_, i, orient, std::round(c.x[k]), std::round(c.y[k]));
+      c.x[k]             = pose[0];
+      c.y[k]             = pose[1];
     }
   }
   c.relative = false;

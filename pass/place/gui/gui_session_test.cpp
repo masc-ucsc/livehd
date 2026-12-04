@@ -1270,6 +1270,7 @@ TEST(GuiAgent, ColourValidationAcceptsOnlyHexAndNames) {
 
 TEST(GuiAgent, MoveRefusesAPlacedMacroInsteadOfSkippingItSilently) {
   auto sc               = scene();
+  sc->phase             = "edit";  // no placer runs here (in the macro and final GP the solver takes the move)
   sc->nodes[2].movable  = false;
   sc->nodes[2].kind     = Kind::fixed;  // a macro the macro stage already placed
   Session s(Config{.open_browser = false, .start_paused = false});
@@ -1281,6 +1282,150 @@ TEST(GuiAgent, MoveRefusesAPlacedMacroInsteadOfSkippingItSilently) {
   EXPECT_EQ(s.submit(R"({"cmd":"move","nodes":["c0"],"x":[300],"y":[300]})"), "");  // a cell still moves
   EXPECT_TRUE(ok(s.agent_call(R"({"cmd":"help"})")));
   EXPECT_NE(s.agent_call(R"({"cmd":"help"})").find("macro_move"), std::string::npos);
+}
+
+TEST(GuiAgent, AFixedMacroMovedWhileItsPlacerRunsGoesToThatSolverWithoutARestart) {
+  const auto trace = std::filesystem::temp_directory_path() / ("gui_fixed_move_" + std::to_string(::getpid()) + ".jsonl");
+  std::filesystem::remove(trace);
+  const auto placed = [] {
+    auto sc              = scene();
+    sc->nodes[2].movable = false;
+    sc->nodes[2].kind    = Kind::fixed;  // the macro stage placed it; the final GP holds it
+    return sc;
+  };
+  const double x[4] = {1, 2, 500, 0}, y[4] = {5, 6, 200, 0};
+  int          restarts = 0;
+  {
+    Config cfg{.open_browser = false, .trace_path = trace.string(), .start_paused = false};
+    cfg.restart = [&](const Restart_request&) {
+      ++restarts;
+      return std::string{};
+    };
+    Session s(cfg);
+    s.begin_phase(placed(), x, y, 4);
+    s.gate("final", x, y, 4, {});
+    EXPECT_EQ(s.submit(R"({"cmd":"move","nodes":["ram"],"x":[300],"y":[310]})"), "");
+    const auto edits = s.poll(10, x, y, 4, {});
+    ASSERT_EQ(edits.fixed_moves.size(), 1u);  // the solver moves the obstacle and keeps the cells where they are
+    EXPECT_EQ(edits.fixed_moves[0].node, 2);
+    EXPECT_EQ(edits.fixed_moves[0].x, 300);
+    EXPECT_EQ(edits.fixed_moves[0].y, 310);
+    EXPECT_TRUE(edits.pins.empty());
+    EXPECT_FALSE(edits.empty());
+    EXPECT_EQ(restarts, 0);
+    EXPECT_TRUE(s.macro_moves().empty());                      // not a pose held from the start of the flow
+    EXPECT_TRUE(s.poll(11, x, y, 4, {}).fixed_moves.empty());  // delivered once
+    // The solve is not handed over right after the move: the cells get the time to leave the new place.
+    Stats st;
+    st.iteration = 30;
+    EXPECT_EQ(s.gp_end(x, y, 4, st).extend, 10 + 100 - 30);
+    st.iteration = 110;
+    EXPECT_EQ(s.gp_end(x, y, 4, st).extend, 0);
+    // The placer handed over: nothing can take the move in place, so it re-runs the flow as before.
+    EXPECT_EQ(s.submit(R"({"cmd":"move","nodes":["ram"],"x":[320],"y":[310]})"), "");
+    EXPECT_TRUE(s.gate("legalize", x, y, 4, {}).fixed_moves.empty());
+    EXPECT_EQ(restarts, 1);
+    EXPECT_EQ(s.macro_moves().at("ram")[0], 320);
+    // Past the placement (edit mode, buffers, the clock tree), a short re-placement of the cells does not own the
+    // macros: what was built around them needs the flow re-run.
+    auto edit   = placed();
+    edit->phase = "edit";
+    s.begin_phase(edit, x, y, 4);
+    s.begin_phase(placed(), x, y, 4);
+    s.gate("final", x, y, 4, {});
+    EXPECT_EQ(s.submit(R"({"cmd":"move","nodes":["ram"],"x":[330],"y":[310]})"), "");
+    EXPECT_TRUE(s.poll(5, x, y, 4, {}).fixed_moves.empty());
+    EXPECT_EQ(restarts, 2);
+    EXPECT_EQ(s.macro_moves().at("ram")[0], 330);
+  }
+  // An explicit macro_move, a pin and a mirrored pose still hold the macro from the start of the flow.
+  {
+    Config cfg{.open_browser = false, .start_paused = false};
+    cfg.restart = [&](const Restart_request&) {
+      ++restarts;
+      return std::string{};
+    };
+    Session s(cfg);
+    s.begin_phase(placed(), x, y, 4);
+    s.gate("final", x, y, 4, {});
+    EXPECT_EQ(s.submit(R"({"cmd":"macro_move","nodes":["ram"],"x":[300],"y":[310]})"), "");
+    EXPECT_TRUE(s.poll(10, x, y, 4, {}).fixed_moves.empty());
+    EXPECT_EQ(restarts, 3);
+    EXPECT_EQ(s.macro_moves().at("ram")[0], 300);
+    // ... and a later drag of that held macro moves it in place and keeps the held pose current.
+    EXPECT_EQ(s.submit(R"({"cmd":"move","nodes":["ram"],"x":[340],"y":[310]})"), "");
+    EXPECT_EQ(s.poll(11, x, y, 4, {}).fixed_moves.size(), 1u);
+    EXPECT_EQ(restarts, 3);
+    EXPECT_EQ(s.macro_moves().at("ram")[0], 340);
+  }
+  // A restart replays the move inside the same solve, at its iteration.
+  std::string recorded;
+  {
+    std::ifstream     f(trace);
+    std::stringstream text;
+    text << f.rdbuf();
+    recorded = text.str();
+  }
+  EXPECT_NE(recorded.find(R"("cmd":"macro_move","nodes":["ram"],"x":[300],"y":[310],"live":true)"), std::string::npos) << recorded;
+  {  // the last held pose (330) replaces it: the macro is there from the start of the flow
+    Session s(Config{.open_browser = false, .replay_path = trace.string()});
+    EXPECT_EQ(s.macro_moves().at("ram")[0], 330);
+    s.begin_phase(placed(), x, y, 4);
+    s.gate("final", x, y, 4, {});
+    EXPECT_TRUE(s.poll(10, x, y, 4, {}).fixed_moves.empty());
+  }
+  {
+    std::ofstream f(trace);
+    f << R"({"seq":1,"phase":"final","iter":10,"cmd":"macro_move","nodes":["ram"],"x":[300],"y":[310],"live":true})" << "\n";
+  }
+  {
+    Session s(Config{.open_browser = false, .replay_path = trace.string()});
+    EXPECT_TRUE(s.macro_moves().empty());
+    s.begin_phase(placed(), x, y, 4);
+    s.gate("final", x, y, 4, {});
+    EXPECT_TRUE(s.poll(5, x, y, 4, {}).fixed_moves.empty());
+    const auto edits = s.poll(10, x, y, 4, {});
+    ASSERT_EQ(edits.fixed_moves.size(), 1u);
+    EXPECT_EQ(edits.fixed_moves[0].x, 300);
+  }
+  std::filesystem::remove(trace);
+}
+
+TEST(GuiAgent, AFixedMacroMovedAtTheEndOfItsPlacerResumesThatPlacer) {
+  auto sc              = scene();
+  sc->phase            = "macro";
+  sc->nodes[2].movable = false;
+  sc->nodes[2].kind    = Kind::fixed;  // held by an earlier macro_move
+  int    restarts      = 0;
+  Config cfg{.open_browser = false, .interactive = true, .start_paused = false};
+  cfg.restart = [&](const Restart_request&) {
+    ++restarts;
+    return std::string{};
+  };
+  Session s(cfg);
+  ASSERT_TRUE(s.start());
+  const double x[4] = {1, 2, 500, 0}, y[4] = {5, 6, 200, 0};
+  s.set_stages({
+      {   "macro",  true, true},
+      {"legalize", false, true}
+  });  // the session stops at the end of the GP
+  s.begin_phase(sc, x, y, 4);
+  Session::End_result end;
+  std::thread         flow([&] {
+    Stats st;
+    st.iteration = 1500;
+    end          = s.gp_end(x, y, 4, st);
+  });
+  for (int i = 0; i < 200 && s.agent_call(R"({"cmd":"state"})").find(R"("gate":"gp_end")") == std::string::npos; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  EXPECT_EQ(s.submit(R"({"cmd":"move","nodes":["ram"],"x":[300],"y":[310]})"), "");
+  flow.join();  // no run or continue: the drop itself resumes the placer
+  EXPECT_EQ(restarts, 0);
+  EXPECT_EQ(end.extend, 100);
+  ASSERT_EQ(end.edits.fixed_moves.size(), 1u);
+  EXPECT_EQ(end.edits.fixed_moves[0].node, 2);
+  EXPECT_EQ(end.edits.fixed_moves[0].x, 300);
 }
 
 TEST(GuiAgent, AnyMacroMovesAndPinsAtAnyGateByRestartingTheFlow) {
@@ -1606,13 +1751,17 @@ TEST(GuiAgent, MacroPosesMustLandOnRoutingTracksOrAreNotPinnedAndNotOffered) {
     EXPECT_EQ(std::llround(b["y"].GetDouble()) % 100, 0) << scan;
   }
   EXPECT_TRUE(d["current"]["legal"].GetBool());
-  // a move to an off-track pose is applied but not pinned (a pin would be held exactly and end the run later), and says where to go
+  // a move to an off-track pose (a mouse drop, between DBU) lands on the nearest aligned origin and is held there: a
+  // hold is exact through legalization, and a wrong move must neither end the run nor be silently given back to the placer
   uint64_t sequence = 0;
-  ASSERT_EQ(s.submit(R"({"cmd":"move","nodes":["ram"],"x":[530],"y":[570]})", &sequence), "");
-  s.poll(10, x, y, 4, {});
+  ASSERT_EQ(s.submit(R"({"cmd":"move","nodes":["ram"],"x":[530.4],"y":[570.7]})", &sequence), "");
+  const auto dropped = s.poll(10, x, y, 4, {});
+  ASSERT_EQ(dropped.pins.size(), 1u);
+  EXPECT_EQ(dropped.pins[0].x, 500);
+  EXPECT_EQ(dropped.pins[0].y, 600);
   const auto status = s.agent_call(std::format(R"({{"cmd":"command_status","sequence":{}}})", sequence));
-  EXPECT_NE(status.find("misses_tracks (x axis; nearest aligned origin 500,600)"), std::string::npos) << status;
-  EXPECT_NE(status.find("\"pinned\":false"), std::string::npos) << status;
+  EXPECT_EQ(status.find("misses_tracks"), std::string::npos) << status;
+  EXPECT_NE(status.find("\"pinned\":true"), std::string::npos) << status;
   // an aligned one pins
   ASSERT_EQ(s.submit(R"({"cmd":"move","nodes":["ram"],"x":[500],"y":[600]})", &sequence), "");
   s.poll(20, x, y, 4, {});

@@ -3868,7 +3868,6 @@ struct Router {
       int     ox, oy;  // pin offset from the cell origin
     };
     std::vector<Term> terms;
-    double            floor_cost = 0;
     for (const auto& [n2, pi] : cinfo[c].pins) {
       const auto& nn = nets[n2];
       if (nn.pins.size() < 2 || nn.pins.size() > 64) {
@@ -3890,9 +3889,8 @@ struct Router {
       if (t.xl > t.xh || t.w <= 0) {
         continue;
       }
-      t.ox        = nn.pins[pi].cx - int(keep.x);
-      t.oy        = nn.pins[pi].cy - int(keep.y);
-      floor_cost += t.w * double(t.xh - t.xl + t.yh - t.yl);
+      t.ox = nn.pins[pi].cx - int(keep.x);
+      t.oy = nn.pins[pi].cy - int(keep.y);
       terms.push_back(t);
     }
     // straight connections: the cell's pins on ni against the placed pins of ni
@@ -7445,7 +7443,7 @@ struct Router {
         net.fail_pin   = order[k];
         net.fail_other = link[k];
         net.fail_why   = why;
-        net.detour_fails += why == "detour" ? 1 : 0;
+        net.detour_fails += std::string_view(why) == "detour" ? 1 : 0;
         if (tree_trapped) {
           int blamed = !tree_started ? order[0] : link[k];
           if (net.pins[blamed].comp < 0) {

@@ -154,7 +154,7 @@ void field(A& a, Repair_scope& v) {
 }
 template <class A>
 void field(A& a, Edits& v) {
-  fields(a, v.moves, v.pins, v.exact_positions, v.releases, v.centroids, v.release_centroids, v.repair);
+  fields(a, v.moves, v.pins, v.exact_positions, v.releases, v.centroids, v.release_centroids, v.repair, v.fixed_moves);
 }
 template <class A>
 void field(A& a, Legalize_request& v) {

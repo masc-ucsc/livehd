@@ -6574,6 +6574,9 @@ dp::InteractUpdate gui_update(const gui::Edits& edits) {
     update.centroid_targets.push_back({c.group, c.x, c.y});
   }
   update.release_centroids = edits.release_centroids;
+  for (const auto& p : edits.fixed_moves) {
+    update.fixed_moves.push_back({p.node, p.x, p.y, 0});
+  }
   return update;
 }
 // HPWL (um) of the solver's current positions, over the design's own connectivity.
@@ -7377,6 +7380,226 @@ gui::Legalizer gui_legalizer(const View& view, const ph::Technology& tech, const
   };
 }
 
+// The position nearest to (tx, ty) (Manhattan, DBU) on the site/row lattice through it, inside [x0, x1] x [y0, y1], that
+// `free` accepts: rows by distance from the target; in each row walk left and right from the target column until a free
+// site or the best distance so far is passed.
+template <class Free>
+std::optional<std::pair<int64_t, int64_t>> nearest_free_slot(int64_t tx, int64_t ty, int64_t x0, int64_t x1, int64_t y0, int64_t y1,
+                                                             int64_t sw, int64_t rh, const Free& free) {
+  int64_t bx = 0, by = 0, best = std::numeric_limits<int64_t>::max();
+  for (int64_t k = 0;; ++k) {
+    bool any_row = false;
+    for (const int64_t sign : {1, -1}) {
+      const int64_t y = ty + sign * k * rh;
+      if (y < y0 || y > y1 || (k == 0 && sign == -1)) {
+        continue;
+      }
+      any_row          = true;
+      const int64_t dy = std::abs(y - ty);
+      if (dy >= best) {
+        continue;
+      }
+      for (int64_t j = 0;; ++j) {
+        bool any_col = false;
+        for (const int64_t dir : {1, -1}) {
+          const int64_t x = tx + dir * j * sw;
+          if (x < x0 || x > x1 || (j == 0 && dir == -1)) {
+            continue;
+          }
+          any_col            = true;
+          const int64_t dist = dy + std::abs(x - tx);
+          if (dist < best && free(x, y)) {
+            best = dist;
+            bx   = x;
+            by   = y;
+          }
+        }
+        if (!any_col || std::abs(j * sw) + dy >= best) {
+          break;
+        }
+      }
+    }
+    if (!any_row || (best != std::numeric_limits<int64_t>::max() && k * rh >= best)) {
+      break;
+    }
+  }
+  if (best == std::numeric_limits<int64_t>::max()) {
+    return std::nullopt;
+  }
+  return std::pair{bx, by};
+}
+
+// An object that keeps its place while a macro looks for one: its cell and origin (DBU).
+struct Macro_keepout {
+  size_t  cell;
+  int64_t x, y;
+};
+
+// The legal origin nearest to (wx, wy) for the macro of cell `self`: on the site/row lattice, its halo inside the core,
+// the halo away from every kept standard cell and max(channel, both halos) away from every kept macro (the rule of the
+// proxy packing), and then, like a packed proxy, on the routing tracks (a held macro whose signal pins miss them ends
+// the run later). nullopt with the reason when there is none. `complete`: no macro is left for the placer to move.
+std::optional<std::pair<int64_t, int64_t>> nearest_legal_macro_pose(const View& v, const ph::Technology& tech,
+                                                                    const dp::Design& design, size_t self, double wx, double wy,
+                                                                    int64_t hx, int64_t hy, const std::vector<Macro_keepout>& keep,
+                                                                    bool complete, std::string& why) {
+  const int64_t sw = std::llround(design.layout.site_width), rh = std::llround(design.layout.row_height);
+  if (v.fp.rows.empty() || sw <= 0 || rh <= 0 || self >= v.cells.size() || !std::isfinite(wx) || !std::isfinite(wy)) {
+    why = "no rows to place it on";
+    return std::nullopt;
+  }
+  const auto component = [&](size_t i, int64_t x, int64_t y, Status status) {
+    auto place   = v.cells[i].place;
+    place.x      = x;
+    place.y      = y;
+    place.width  = std::llround(design.node_size_x[i]);
+    place.height = std::llround(design.node_size_y[i]);
+    if (!design.node_orientation.empty()) {
+      place.orientation = physical_orientation(design.node_orientation[i]);
+    }
+    place.status = status;
+    return ph::Component{v.cells[i].name, v.cells[i].macro, place};
+  };
+  const auto&   row0  = v.fp.rows.front();
+  const int64_t width = std::llround(design.node_size_x[self]), height = std::llround(design.node_size_y[self]);
+  const int64_t x0 = row0.x + hx, x1 = row0.x + row0.count * sw - width - hx;
+  const int64_t y0 = row0.y + hy, y1 = v.fp.rows.back().y + rh - height - hy;
+  if (x1 < x0 || y1 < y0) {
+    why = "it does not fit in the core with its halo";
+    return std::nullopt;
+  }
+  struct Obstacle {
+    int64_t xl, yl, xh, yh;  // the body grown by the spacing it needs
+  };
+  std::vector<Obstacle>      obstacles;
+  std::vector<ph::Component> frame;
+  for (const auto& k : keep) {
+    if (k.cell == self || k.cell >= v.cells.size()) {
+      continue;
+    }
+    const auto& master = tech.macros.at(v.cells[k.cell].macro);
+    if (ph::soft_block(master)) {
+      continue;  // a soft block may overlap macros
+    }
+    frame.push_back(component(k.cell, k.x, k.y, Status::FIXED));
+    const bool    standard = master.klass.starts_with("CORE");
+    const int64_t sx = standard ? hx : std::max(v.channel_x, 2 * hx), sy = standard ? hy : std::max(v.channel_y, 2 * hy);
+    const auto&   p = frame.back().place;
+    obstacles.push_back({p.x - sx, p.y - sy, p.x + p.width + sx, p.y + p.height + sy});
+  }
+  const auto free_at = [&](int64_t x, int64_t y) {
+    return std::ranges::none_of(obstacles,
+                                [&](const auto& o) { return x < o.xh && x + width > o.xl && y < o.yh && y + height > o.yl; });
+  };
+  const auto snap = [](double want, int64_t lo, int64_t hi, int64_t origin, int64_t step) {
+    const double sites = std::clamp((want - double(origin)) / double(step), -1e15, 1e15);
+    return std::clamp<int64_t>(origin + std::llround(sites) * step, lo, hi);
+  };
+  const auto slot = nearest_free_slot(snap(wx, x0, x1, row0.x, sw), snap(wy, y0, y1, row0.y, rh), x0, x1, y0, y1, sw, rh, free_at);
+  if (!slot) {
+    why = "no free place for it in the core";
+    return std::nullopt;
+  }
+  try {
+    frame.push_back(component(self, slot->first, slot->second, Status::PLACED));
+    const auto pdn     = macro_pdn_alignment(v, tech);
+    bool       aligned = false;
+    legalize_macro_tracks(tech, v.fp, frame, hx, hy, true, v.channel_x, v.channel_y, pdn ? &*pdn : nullptr, &aligned, complete);
+    return std::pair{frame.back().place.x, frame.back().place.y};
+  } catch (const std::exception& error) {
+    why = error.what();
+    return std::nullopt;
+  }
+}
+
+// The objects of the placement that keep their place whatever the placer does (FIXED or LOCKED cells), except `self`.
+std::vector<Macro_keepout> placed_keepouts(const View& v, size_t self) {
+  std::vector<Macro_keepout> keep;
+  for (size_t i = 0; i < v.cells.size(); ++i) {
+    const auto& c = v.cells[i];
+    if (i != self && (c.place.status == Status::FIXED || c.place.status == Status::LOCKED)) {
+      keep.push_back({i, c.place.x, c.place.y});
+    }
+  }
+  return keep;
+}
+
+// Fixed macros the user moved while the macro or final GP runs (gui::Edits::fixed_moves). Each goes to the legal spot
+// nearest to the drop and stays FIXED there: the placement's own record of it follows, and the edit is rewritten to
+// that spot for the solver, which keeps the cells where they are and goes on around it. A move with no legal spot, or
+// of a node the solver holds for another reason, is dropped with a note. `physical` is the design a solver is about to
+// start from (a move made at the gate before it).
+void gui_fixed_macro_moves(gui::Edits& edits, View& v, const ph::Technology& tech, const dp::Design& design, gui::Session& session,
+                           dp::Design* physical = nullptr) {
+  if (edits.fixed_moves.empty()) {
+    return;
+  }
+  const bool                 complete = std::ranges::none_of(v.cells, [&](const auto& c) {
+    return c.place.status != Status::FIXED && c.place.status != Status::LOCKED && ph::hard_macro(tech.macros.at(c.macro));
+  });
+  std::vector<gui::Edit_pin> kept;
+  for (auto move : edits.fixed_moves) {
+    const auto i = size_t(std::max(0, move.node));
+    if (move.node < design.num_movable || i >= v.cells.size() || i >= design.node_macro.size() || !design.node_macro[i]
+        || design.placement_mask(i) != dp::PlacementMask::none || v.cells[i].place.status != Status::FIXED) {
+      session.set_note("macro move refused: the placer holds this object where it is");
+      continue;
+    }
+    std::string why;
+    const auto  pose
+        = nearest_legal_macro_pose(v, tech, design, i, move.x, move.y, v.halo_x, v.halo_y, placed_keepouts(v, i), complete, why);
+    if (!pose) {
+      session.set_note("macro move refused for " + v.cells[i].name.str() + ": " + why);
+      continue;
+    }
+    v.cells[i].place.x = pose->first;
+    v.cells[i].place.y = pose->second;
+    move.x             = double(pose->first);
+    move.y             = double(pose->second);
+    if (physical) {
+      physical->node_x.at(i) = move.x;
+      physical->node_y.at(i) = move.y;
+    }
+    kept.push_back(move);
+  }
+  edits.fixed_moves = std::move(kept);
+}
+
+// Movable macros the user holds (pins) reach the legalizer as obstacles at the held origin, and a drop is wherever the
+// mouse stopped: between sites, off the routing tracks, over the core edge or another macro. Each goes to the legal
+// origin nearest to its drop first, in the order given (an earlier one is an obstacle of the later ones), and is held
+// there. One with no legal origin is not held: the legalizer places it like any other macro. Never an error: a wrong
+// move must not end the run.
+template <class Pins>
+void gui_legal_macro_holds(dp::Design& physical, Pins& pins, const View& v, const ph::Technology& tech, gui::Session* session) {
+  std::vector<Macro_keepout> held;
+  const int64_t hx = std::max(v.halo_x, v.plan_pad_x), hy = std::max(v.halo_y, v.plan_pad_y);  // as align_macro_geometry
+  std::erase_if(pins, [&](auto& p) {
+    const auto i = size_t(std::max(0, p.node));
+    if (p.node < 0 || p.node >= physical.num_movable || i >= v.cells.size() || physical.node_macro.empty()
+        || !physical.node_macro[i] || physical.placement_mask(i) != dp::PlacementMask::none
+        || ph::soft_block(tech.macros.at(v.cells[i].macro))) {
+      return false;  // a cell, or a block the row rules do not bind
+    }
+    auto keep = placed_keepouts(v, i);
+    keep.insert(keep.end(), held.begin(), held.end());
+    std::string why;
+    const auto  pose = nearest_legal_macro_pose(v, tech, physical, i, p.x, p.y, hx, hy, keep, false, why);
+    if (!pose) {
+      if (session) {
+        session->set_note(v.cells[i].name.str() + " is not held where it was put (" + why + "): the legalizer places it");
+      }
+      return true;
+    }
+    p.x                   = double(pose->first);
+    p.y                   = double(pose->second);
+    physical.node_x.at(i) = p.x;
+    physical.node_y.at(i) = p.y;
+    held.push_back({i, pose->first, pose->second});
+    return false;
+  });
+}
+
 void gui_apply_positions(dp::Design& physical, const gui::Edits& edits) {
   for (const auto* updates : {&edits.moves, &edits.pins}) {
     for (const auto& move : *updates) {
@@ -7656,15 +7879,17 @@ void gui_attach(dp::Options& control, const Options& options, View& v, const ph:
   session->set_orientation_provider({});
   gui_scoped_repair(*pending, v, d, tech, options, result, *env);
   gui_apply_positions(d, *pending);
+  gui_fixed_macro_moves(*pending, v, tech, d, *session, &d);  // moved at this gate: where the solve starts from
   control.interact_interval  = std::max(1, session->config().poll);
   control.interact_centroids = !d.centroid_groups.empty();
   control.interact_optimizer_identity = true;
   const View*                vp = &v;
+  View*                      vm       = &v;  // a fixed macro the user moves in the page: the placement's record of its pose follows
   const ph::Technology*      tp = &tech;
   const Options*             op = &options;
   const Result*              rp = &result;
   control.interact
-      = [session, pending, dbu, env, vp, tp, op, rp, previous = 0, x = std::vector<double>{}, y = std::vector<double>{}](
+      = [session, pending, dbu, env, vp, vm, tp, op, rp, previous = 0, x = std::vector<double>{}, y = std::vector<double>{}](
             const dp::InteractView& view) mutable {
           gui::Stats st;
           // A warm start can use a nonzero iteration offset. Its first poll follows one step.
@@ -7698,12 +7923,14 @@ void gui_attach(dp::Options& control, const Options& options, View& v, const ph:
             st.iteration = view.iteration;
             auto end     = session->gp_end(x.data(), y.data(), x.size(), st, &maps, &timing);
             gui_scoped_repair(end.edits, *vp, *view.design, *tp, *op, *rp, *env);
+            gui_fixed_macro_moves(end.edits, *vm, *tp, *view.design, *session);
             auto update   = gui_update(end.edits);
             update.extend = end.extend;
             return update;
           }
           auto edits = session->poll(view.iteration, x.data(), y.data(), x.size(), st, &maps, &timing);
           gui_scoped_repair(edits, *vp, *view.design, *tp, *op, *rp, *env);
+          gui_fixed_macro_moves(edits, *vm, *tp, *view.design, *session);
           if (view.first) {
             // A new place() call (the GP, then any retry or burst) holds nothing yet: re-send every pin of this phase.
             auto all = session->all_pins();
@@ -7751,6 +7978,7 @@ void gui_attach(dp::Options& control, const Options& options, View& v, const ph:
     // (or without any GP iterations). Reserve the current active anchors.
     auto held = session->all_pins(true);
     gui_apply_positions(physical, held);
+    gui_legal_macro_holds(physical, held.pins, *vp, *tp, session.get());
     gui_legalization_holds(physical, held.pins);
   };
 }
@@ -11117,48 +11345,12 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         return std::clamp<int64_t>(origin + std::llround((want - double(origin)) / double(step)) * step, lo, hi);
       };
       const int64_t tx = snap(it->second[0], x0, x1, row0.x, sw), ty = snap(it->second[1], y0, y1, row0.y, rh);
-      int64_t       bx = -1, by = -1, best = std::numeric_limits<int64_t>::max();
-      // rows by distance from the target; in each row walk left and right from the target column until a free site or
-      // the best distance so far is passed
-      for (int64_t k = 0;; ++k) {
-        bool any_row = false;
-        for (const int64_t sign : {1, -1}) {
-          const int64_t y = ty + sign * k * rh;
-          if (y < y0 || y > y1 || (k == 0 && sign == -1)) {
-            continue;
-          }
-          any_row = true;
-          const int64_t dy = std::abs(y - ty);
-          if (dy >= best) {
-            continue;
-          }
-          for (int64_t j = 0;; ++j) {
-            bool any_col = false;
-            for (const int64_t dir : {1, -1}) {
-              const int64_t x = tx + dir * j * sw;
-              if (x < x0 || x > x1 || (j == 0 && dir == -1)) {
-                continue;
-              }
-              any_col = true;
-              const int64_t dist = dy + std::abs(x - tx);
-              if (dist < best && free_at(macro, x, y)) {
-                best = dist;
-                bx   = x;
-                by   = y;
-              }
-            }
-            if (!any_col || std::abs(j * sw) + dy >= best) {
-              break;
-            }
-          }
-        }
-        if (!any_row || (best != std::numeric_limits<int64_t>::max() && k * rh >= best)) {
-          break;
-        }
-      }
-      if (bx < 0) {
+      const auto    slot
+          = nearest_free_slot(tx, ty, x0, x1, y0, y1, sw, rh, [&](int64_t x, int64_t y) { return free_at(macro, x, y); });
+      if (!slot) {
         continue;  // no legal spot near the drop: the macro stays for the normal packing below
       }
+      const auto [bx, by]      = *slot;
       // The requested mirror or turn, when the master can take it: a virtual memory proxy is synthetic, so any of them
       // (macro_move accepts only orientations that keep the axes, and the proxy is square).
       const auto  wanted = static_cast<Orientation>(int(it->second[3]));

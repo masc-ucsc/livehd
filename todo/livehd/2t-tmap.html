@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TODO 2t-tmap — knowledge-driven native technology mapping (aegraph + usyn + tmap)</title>
+<link rel="stylesheet" href="../todo.css">
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
+<main>
+<h1><strong class="item-id">2t-tmap</strong> Knowledge-driven native technology mapping (aegraph + usyn + tmap)</h1>
+<p><span class="status">Plan of 2026-12-04. Nothing on this page is implemented. Step 0 is measured on four
+designs, with placement only (<a href="#step0">results</a>). The Decisions table holds owner rulings only; the
+"Proposed, not ruled" table holds the assumptions the steps were written with.</span></p>
+
+<p>LiveHD maps to cells through ABC, and USYN has no mapper of its own. This task adds a native technology
+mapper beside ABC and uses it for mapping choices that know about placement and routing, and for a mapper that
+itself uses placement and routing information. Multi-output cells are prepared for, not mapped (T12). The path combines the word-level
+e-graph (<code>pass.aegraph</code>), USYN's XAG and choice classes, and the new mapper.</p>
+
+<p>The default run stays a forward pass. It gets better from two stores of knowledge: the project
+<code>--workdir</code>, which improves one design over repeated invocations, and a technology database shared by
+every design mapped to the same library. Search, trials and training produce that knowledge outside the default
+run.</p>
+
+<h2>Why</h2>
+<ul>
+<li><strong>The mapper sees unit delays.</strong> <code>pass.abc</code> maps with <code>&amp;nf</code> on the
+<code>read_lib -s</code> unit-delay GENLIB, and the pinned ABC parses <code>&amp;nf -D</code> without reading it
+(<code>pass/abc/README.md</code>). The mapping is minimum depth on the smallest cells; every physical decision is
+left to the <code>buffer</code>/<code>upsize</code>/<code>dnsize</code> tail.</li>
+<li><strong>No multi-output cells.</strong> <code>read_lib -s</code> skips them because the read-back handles
+single-output gates only (<code>pass/abc/abc_backend.cpp</code>). Half and full adders are never used.</li>
+<li><strong>USYN's choices never reach a mapper.</strong> USYN builds SOP, DSD, BDD and NPN4 alternatives and
+keeps up to three per root in <code>Xag_choice</code>, but extracts one network by proxy cost before mapping
+(<code>pass/usyn/xag_choice.hpp</code>: "No choices reach tmap"). With mapping, <code>tmap_trials=2</code> maps
+two whole networks and keeps one.</li>
+<li><strong>No position reaches the mapper.</strong> Placement feedback is port arrival and required times plus
+a fanout-to-length wire-load table per color (<code>synth.place.io_resynth</code>,
+<a href="2is-incsynth.html">2is-incsynth</a>).</li>
+<li><strong>Coarse remaps do not correlate.</strong> Whole-color resynthesis inside final placement, measured
+2026-11-26 on ASAP7, produced mappings 6 to 13% smaller that were slower than the bodies they would replace; none
+was kept (<code>pass/place/README.md</code>). E-Layout reports the same direction for OpenROAD's ABC-based restructure
+(average TNS degradation of up to 21.5%).</li>
+<li><strong>The seams exist.</strong> <code>pass/synth/tmap.hpp</code> (<code>Tmap_provider</code>, whole
+graph) and <code>pass/synth/cone_map.hpp</code> (<code>Cone_provider</code>, one placed cut with arrival, slew,
+required time, load and wire table) already let a second mapper register beside ABC.</li>
+</ul>
+
+<h2>Decisions (2026-12-04)</h2>
+<table>
+<tr><th>#</th><th>Topic</th><th>Decision</th></tr>
+<tr><td>T1</td><td>Mapper core</td><td>LiveHD-native, in the USYN style. mockturtle's
+<code>emap.hpp</code> is an algorithmic reference only.</td></tr>
+<tr><td>T2</td><td>Physical information on a cold run</td><td>The first real placement is the oracle. No
+placement of the subject graph before mapping and no floorplan before mapping. A cold run maps with a structural
+delay model, the first placement stage records what it measured, critical regions are remapped once and that
+stage restarts (the once-per-run contract <code>io_resynth</code> has). Later runs on the same workdir are
+physical-aware from the mapping step for unchanged regions.</td></tr>
+<tr><td>T3</td><td>Default run</td><td>Complicated options with backtracking are not on the default path unless
+they are needed for correctness (the example given: ripping up routed nets when routing would otherwise
+fail).</td></tr>
+<tr><td>T4</td><td>Workdir</td><td>Incremental also means keeping metadata for one project. The flow is called
+many times and reuses the last results, so a design improves iteratively through time.</td></tr>
+<tr><td>T5</td><td>Technology DB</td><td>A database of general knowledge about a technology or target, sharing
+hints learned from other designs (or the same one), so results get better or faster whether or not a workdir
+exists. The idea was tried with uroute; uroute was removed because uroute did not work well, not because of the
+DB. The DB holds generic, relative hints ("a cell X that is timing critical and drives Z far away was better
+replaced by Y"), with no absolutes. A fact about one instance ("cell Z at coordinate Y, so X was better here") is
+design specific and belongs to the workdir.</td></tr>
+<tr><td>T6</td><td>DB access</td><td>An option selects read-write or read-only. The default is
+read-write.</td></tr>
+<tr><td>T7</td><td>Similarity lookup</td><td>Learned embeddings, behind a filter of "always better" knowledge
+to avoid scale problems and to cover a DB that is not available. An external C++ vector-index library is
+acceptable (USearch and FAISS were named as examples, neither is chosen).</td></tr>
+<tr><td>T8</td><td>Encoder inference</td><td>A native C++ forward pass inside <code>lhd</code> for a fixed
+small architecture, with the weights as a versioned file in the DB. No ONNX Runtime and no out-of-process
+service.</td></tr>
+<tr><td>T9</td><td>How far the e-graph extends</td><td>Each level keeps its own container, and they share the
+extractor and the knowledge. Word level: <code>pass.aegraph</code> as it is, with prices from the DB and from
+workdir criticality. Bit level: USYN's <code>Xag_choice</code> classes reach the native mapper, which becomes
+their extractor. Cell level: a new small alternative generator for post-placement cones, with decompositions
+derived from the Liberty functions.</td></tr>
+<tr><td>T10</td><td>When the DB is consulted</td><td>The DB is general hints, consulted by passes that are
+running anyway. A DB change is never a reason to rerun a pass or to remap an unchanged region.</td></tr>
+<tr><td>T11</td><td>Precedence</td><td>The workdir is specific to a local instance and always overrules a general
+DB hint when both hit.</td></tr>
+<tr><td>T12</td><td>Multi-output cells</td><td>Single output only for the moment. The flow, setup and process must
+allow multi-output later; two outputs in the mockturtle style is enough, nothing very generic, since most cells
+have one output. If it is only adders, they can be handled ahead of cell generation, because the cells can be
+generated directly for the different adder types.</td></tr>
+<tr><td>T13</td><td>Feedback inside a run</td><td>Feedback from placement (no routing) is fast enough to allow
+inside a run. It is an option, so its benefit and its penalty can be measured.</td></tr>
+</table>
+
+<h2>Proposed, not ruled</h2>
+<p>The steps below assume these. Each needs an owner ruling before the step that depends on it lands.</p>
+<table>
+<tr><th>#</th><th>Topic</th><th>Proposal</th></tr>
+<tr><td>P1</td><td>Selection</td><td>Opt-in: <code>pass.usyn.tmap=native</code> (and a <code>native</code>
+cone provider). Every default stays as it is until the gates of step 11 pass and the owner approves a
+change.</td></tr>
+<tr><td>P2</td><td>mockturtle</td><td>Not linked at all, not even for benchmarks. The baseline is the ABC
+provider.</td></tr>
+<tr><td>P3</td><td>Reading of "generated directly" (T12)</td><td>The arithmetic lowering emits the library's
+adder cells itself, and the mapper preserves them as boundaries (step 2). Opt-in, and decided per operator by
+criticality. Multi-bit flops are out of scope.</td></tr>
+<tr><td>P4</td><td>Reading of the "always better" filter</td><td>Knowledge that wins in every observed context
+is promoted to an exact tier that needs no retrieval and is applied first. Retrieval serves the context-dependent
+rest. A run with no DB or no model still has the exact tier.</td></tr>
+<tr><td>P5</td><td>Reading of T13</td><td>The remap-and-restart after the first placement stage is switched by
+one option (placeholder <code>synth.place.tmap_feedback</code>), on by default as <code>io_resynth</code> is.
+Feedback from routing is never applied inside the run: it is recorded and used by the next invocation.</td></tr>
+<tr><td>P6</td><td>What a workdir hit is</td><td>A workdir record hits when the instance identity matches and
+the relative context it was recorded under still holds within a tolerance. A record whose context moved away
+(for example after a different floorplan) does not hit, and the DB hints apply. Each report records the DB
+generation and the hints it used.</td></tr>
+<tr><td>P7</td><td>DB writes</td><td>A run never edits the DB in place. It publishes one immutable observation
+shard at its end. The DB state is the set of shards, and aggregation does not depend on their arrival
+order.</td></tr>
+<tr><td>P8</td><td>DB location and options</td><td><code>lhd.techdb=&lt;dir&gt;</code> and
+<code>lhd.techdb.mode=rw|ro|off</code>. Default directory in the user cache, one sub-directory per Liberty
+digest and corner. Names are placeholders.</td></tr>
+<tr><td>P9</td><td>Vector index</td><td>Records are the truth; the index is a sidecar rebuilt from them. USearch
+(header-only C++23) when the record count needs one, a flat exact scan before that.</td></tr>
+<tr><td>P10</td><td>Training</td><td>An offline tool in Python with PyTorch under <code>tools/</code>, reading
+DB records and writing a weights file. Never part of a default run.</td></tr>
+<tr><td>P12</td><td>No fanout tree before placement</td><td>The native mapper does not emit a structural buffer
+tree. A high-fanout net stays one virtual net until positions exist (the existing
+<code>synth.place.virtual_buffers</code> path). From the step 0 wirelength result.</td></tr>
+<tr><td>P13</td><td>Order of the steps</td><td>After step 1: load and slew model with sizing (steps 3 and 6), then the
+physical record (step 5), then cones (step 7) with the keyed tables of step 8. Choices (step 4) wait for the
+record. Adder cells (step 2) come last. From the step 0 results.</td></tr>
+<tr><td>P11</td><td>Exploration entry</td><td>One opt-in switch (placeholder <code>synth.explore</code>) turns
+on the producers of step 10. They write to the workdir and the DB; a later default run replays their
+results.</td></tr>
+</table>
+
+<h2>Design</h2>
+<pre><code>                 project --workdir                         technology DB (per Liberty, corner)
+        per-region measurements and decisions        exact tier | keyed tables | embedded records
+                      |        ^                              |          ^
+               read   |        | record               read    |          | one shard per run (rw)
+                      v        |                              v          |
+  compile ----> pass.aegraph ----> pass.usyn ----> native mapper ----> place / CTS / route
+  word level    prices from DB     XAG and         extractor of        measures position, load,
+                and criticality    Xag_choice      the choices         slew, slack per mapped root
+                                                        ^
+                                   local remap and sizing engine (end of mapping, after placement)
+
+  opt-in producers (never on the default path): mapping-order search, weight search,
+  cone-alternative trials, encoder training</code></pre>
+
+<h3>What a default run may do</h3>
+<ul>
+<li>Forward passes over the design: map, size, place, record.</li>
+<li>Read the workdir and the technology DB, and apply what they say.</li>
+<li>One guarded restart after the first placement stage, behind its option (T2, T13).</li>
+<li>Guarded commits that existing stages already have (a batch kept only when timing improves).</li>
+</ul>
+<p>It may not run trial loops, beams, per-run parameter tuning or learned-policy rollouts. Those are the
+producers of step 10.</p>
+
+<h3>What the papers contribute</h3>
+<table>
+<tr><th>Source</th><th>Used for</th><th>Step</th></tr>
+<tr><td>emap; Calvino and De Micheli, "Technology Mapping Using Multi-output Library Cells" (ICCAD 2023)</td>
+<td>Mapper rounds (delay, area flow, exact area), both phases per node. Its two-output form (cuts hashed by
+their leaves, constrained topological order) is the later extension the formats leave room for.</td><td>1, 2</td></tr>
+<tr><td>Liu et al., "A Delay-Driven Iterative Technology Mapping Framework" (TCAD 2025)</td>
+<td>Load and slew estimated from fanout tiers of the subject graph; correction of the model against measured
+delays. Its per-run Bayesian optimization becomes a DB record.</td><td>3, 10</td></tr>
+<tr><td>PigMap2 (TCAD 2026)</td><td>Supergate position from the nodes it covers; critical and total wirelength
+terms; RUDY congestion; round order delay, wirelength, congestion, area.</td><td>5</td></tr>
+<tr><td>PigMap3 (ASP-DAC 2026)</td><td>The goal is the right post-route critical path, not absolute accuracy;
+critical region mapped with timing after each step. Its tree search becomes a producer.</td><td>5, 10</td></tr>
+<tr><td>UniMap (ICCAD 2026)</td><td>Sizing and remapping as one move set judged on a local region with NLDM
+tables.</td><td>6</td></tr>
+<tr><td>CRISTAL, "Revisit Choice Network" (2025); MCH (2025)</td><td>Few, good choices on critical cones only;
+level-oriented alternatives on critical nodes, area-oriented elsewhere.</td><td>4</td></tr>
+<tr><td>E-Layout (ICCAD 2026)</td><td>Post-placement restructuring per small cone of mapped cells, judged on
+design-level timing; learned retrieval over alternatives.</td><td>7, 8</td></tr>
+<tr><td>OpenPhySyn</td><td>Pin swap as a move of the local engine.</td><td>6</td></tr>
+</table>
+
+<h2>Steps</h2>
+
+<h3>Step 0: measure first</h3>
+<p>The numbers order the later steps. They are not a stop gate. Measured on 2026-12-04 for four designs:
+<a href="#step0">results</a>.</p>
+<ul>
+<li><strong>Model gap.</strong> Per design, the delay the mapper assumed against placed and routed timing, and
+how many of the worst endpoints after mapping are still among the worst after routing.</li>
+<li><strong>Adder cells.</strong> Sum and carry pairs the arithmetic lowering creates, and the area a half or
+full adder cell would save on each from the Liberty.</li>
+<li><strong>Cone statistics.</strong> For near-critical paths after placement: size of each fanout-free cone of
+mapped cells, share of complex cells, wire length inside the cone.</li>
+<li><strong>Choice reach.</strong> How often <code>tmap_trials=2</code> picks the choice network today, and by
+how much.</li>
+<li>Designs: the lhdsuite cores on ASAP7 at the per-core SDC, and HighTide ASAP7 minimax, sha3, litedram,
+liteeth, litepci and NVDLA/partition_a. One heavy design at a time, within the 48 GB limit. Done: sha3, minimax,
+picorv32, dino. Left: the designs with macros, and every comparison against routed timing.</li>
+</ul>
+
+<h3>Step 1: native mapper core (<code>pass/tmap</code>)</h3>
+<ul>
+<li><strong>Match library.</strong> From <code>pass/liberty</code>: every usable combinational cell, its
+input permutations and negations up to 6 inputs, both output phases, pin-to-pin arcs. Reuses USYN's
+<code>function</code> and <code>npn4</code> code.</li>
+<li><strong>Cuts.</strong> Priority cuts with truth tables over the USYN XAG. Both phases of a node are
+mapped; one may be an inverter of the other when slack allows.</li>
+<li><strong>Rounds.</strong> One delay round, then area-flow rounds, then exact-area rounds under the required
+times of the previous round. No trial networks.</li>
+<li><strong>Environment.</strong> Per-input arrival and driver, per-output required time and load, from the
+partition-boundary data <code>pass.abc</code> already computes and from <code>Cone_boundary</code>.</li>
+<li><strong>Output.</strong> A <code>Cell_netlist</code>; registered as the <code>native</code>
+<code>Tmap_provider</code> and <code>Cone_provider</code>. Preserves state, memories and body-less domino
+instances as the interface requires.</li>
+<li><strong>Accounting.</strong> Charges USYN's deterministic work budget; its own salt in the
+<code>usyn_cache/tmap</code> identity.</li>
+<li><strong>Not yet.</strong> Sizing and buffering come with step 6. Until then the provider emits the default
+drive. It builds no fanout tree (P12).</li>
+</ul>
+
+<h3>Step 2: single output now, room for two outputs later (T12)</h3>
+<ul>
+<li><strong>Now.</strong> The native mapper matches single-output cells only, like the ABC provider.</li>
+<li><strong>Formats.</strong> The match-library entry, the cover record and the <code>Cell_netlist</code>
+written in step 1 allow a cell with two output pins and a cover with two roots. Nothing produces one yet. Two
+outputs that share their leaves (emap's form) is the limit; nothing more general is planned.</li>
+<li><strong>Adders ahead of mapping.</strong> Most multi-output cells are adders, so they do not need a
+matcher. The arithmetic lowering (<code>adder</code>, <code>multiplier=csa</code>) knows every sum and carry
+pair it builds and can emit the library's half and full adder cells directly, per adder type. The mapper keeps
+such an instance as a preserved boundary, as it keeps a body-less domino instance today.</li>
+<li><strong>Where to emit them.</strong> A word-level decision per operator, from the workdir criticality and
+the operator-price records of step 9. In ASAP7 the two adder cells have inverted outputs and are slower than the
+single-output realization (reported by the emap paper), so they belong off the critical paths.</li>
+<li><strong>Known limit.</strong> The emap paper measured detect-then-keep adders at 2.4% less area against
+7.4% for matching inside the mapper. Step 0 measures the bound on our designs before this is built.</li>
+<li><strong>Audit for a preserved two-output cell.</strong> Places that assume one output per cell today:
+<code>pass/usyn/region_emit.cpp</code>, the mapped read-back, the Liberty cell selection in
+<code>pass/liberty/liberty_dff.hpp</code>, the generated LEC models, <code>pass/synth/state_sweep.cpp</code>,
+and the placement cone and color extraction (single-output cells only). Each either learns the cell or treats
+it as fixed.</li>
+<li><strong>Later.</strong> Two-output matching by leaf hashing, with the roots adjacent in the topological
+order, can be added behind the same formats.</li>
+</ul>
+
+<h3>Step 3: structural load-slew delay model (cold run)</h3>
+<ul>
+<li><strong>Tiers.</strong> For every XAG node, the fanout counts at 1, 2 and 3 edges. They estimate the load
+a cover rooted there will see and the slew its drivers will deliver.</li>
+<li><strong>Coefficients.</strong> Per cell pin, load-dependent and slew-dependent slopes and intrinsic
+delays, from the NLDM tables, for the four edge combinations.</li>
+<li><strong>Weights.</strong> One vector per Liberty and corner, read from the technology DB. With no DB, a
+built-in vector. No tuning inside the run.</li>
+<li><strong>Record.</strong> After mapping, the native timer gives each cell's real delay; the run records the
+error per node in the workdir and, in read-write mode, as an observation for the DB.</li>
+</ul>
+
+<h3>Step 4: choices into the mapper</h3>
+<ul>
+<li><code>Xag_choice</code> classes go to the mapper intact. The cuts of every member are merged into the cut
+set of the incumbent. <code>retain_choice</code> already rejects members that depend on the root's fanout, which
+is what cut enumeration needs.</li>
+<li><strong>Where.</strong> Only on cones the workdir marks critical or the DB marks worthwhile. On a cold run
+with no DB: the cones on the critical paths of the delay round. Critical cones get depth-oriented alternatives,
+the others area-oriented ones. The cap of three per root stays.</li>
+<li>For the native provider this replaces mapping two whole networks (<code>tmap_trials=2</code>) with one
+mapping over choices.</li>
+</ul>
+
+<h3>Step 5: workdir physical record and physical-aware mapping</h3>
+<ul>
+<li><strong>Record.</strong> After each placement stage, per region and per mapped root: position, output
+load, output slew, slack, and the length of the net it drives; plus the positions of the region's ports. Keyed
+by the region's structural identity and its cover, stored as a workdir shard next to the existing
+<code>io_timing.json</code> and <code>wire_load.json</code> state.</li>
+<li><strong>Positions in the mapper.</strong> A covered node takes the position of the cell that covered it.
+A candidate cell's position is the centroid of the nodes it would cover.</li>
+<li><strong>Cost.</strong> Wire delay from position and the technology RC replaces the fanout estimate.
+Rounds: delay, then critical-path and total wirelength, then congestion (a RUDY map from the recorded placement),
+then area. Each round keeps the constraints of the one before it.</li>
+<li><strong>Trigger.</strong> After the first placement stage, a region is remapped when a recorded
+near-critical path disagrees with what the mapper assumed, by the same criticality rule
+<code>io_resynth</code> uses. One batch, then the stage restarts (T2). The option of T13 turns this off; the run then only records, and the
+remap happens at the mapping step of the next invocation.</li>
+<li><strong>Changed regions.</strong> A region whose logic changed has no record. It maps with the cold model,
+anchored by the recorded positions of its ports.</li>
+<li>The port arrival and required times of <a href="2is-incsynth.html">2is-incsynth</a> are reused as they
+are. The per-node record replaces the wire-load table for the native provider.</li>
+</ul>
+
+<h3>Step 6: local remap and sizing engine</h3>
+<ul>
+<li><strong>Moves.</strong> Resize a cell; choose another cut or cell at a node, including choice members;
+absorb or expose an inverter; swap equivalent pins.</li>
+<li><strong>Judging.</strong> On the local region of the node (its drivers, the other loads of those drivers,
+its sinks) with NLDM lookups, and wire RC when positions are known.</li>
+<li><strong>Order.</strong> Level by level on the XAG levelization, so a remap that changes fanins is still
+timed in order. A delay phase, then an area phase that may not create a negative local slack. One forward sweep
+per phase; a move is committed when its local gain is positive.</li>
+<li><strong>Use.</strong> At the end of mapping, replacing the ABC sizing tail for the native provider, and
+after placement as the engine of step 7.</li>
+</ul>
+
+<h3>Step 7: post-placement cone restructuring</h3>
+<ul>
+<li><strong>Unit.</strong> A fanout-free cone of mapped cells on a near-critical path. E-Layout's rewritten
+cones average three cells.</li>
+<li><strong>Alternatives.</strong> A table built once per Liberty: for each cell function, its realizations as
+a few smaller cells, and the cells that merge common small compositions. E-Layout reports 70% of accepted
+rewrites expand a complex cell, 27% only resize, 3% merge.</li>
+<li><strong>Default run.</strong> One candidate per cone, in the order of T11: the workdir record for this
+instance when it hits, else the exact tier, else retrieval (step 8), scored by the local engine. The batch is placed at centroid seeds through the existing ECO path, proved
+(exhaustively up to 12 inputs, else the registered prover) and kept under the stage's existing timing gate.</li>
+<li><strong>After CTS and routing.</strong> A change after CTS needs CTS again, and a change after routing
+needs routing again. The same step is then judged on a window around the changed cells
+(<code>synth.place.window</code>, <a href="2g-guiclean.html">2g-guiclean</a>). Later sub-step.</li>
+<li>Every candidate, its context and its measured outcome are recorded, kept or not.</li>
+</ul>
+
+<h3>Step 8: technology DB</h3>
+<ul>
+<li><strong>State.</strong> A directory per Liberty digest and corner holding immutable observation shards
+(P7), derived tables, the encoder weights and the index sidecar. The generation is the hash of the sorted shard
+set. Records carry function classes, contexts and outcomes, never design, instance or net names, and never
+coordinates.</li>
+<li><strong>Relative contexts (T5).</strong> Every context value is a ratio, so a hint transfers between
+designs: distance in repeater lengths, load as a multiple of the cell's input capacitance, slack as a fraction of
+the clock period, delay in FO4 of the reference inverter, congestion as demand over capacity. A run turns its
+instance facts into DB observations by dropping identity and normalizing; the instance facts themselves stay in
+the workdir.</li>
+<li><strong>Modes (T6).</strong> Read-write: read, and publish one shard at the end of the run. Read-only:
+read. Off: built-in defaults only.</li>
+<li><strong>Record classes.</strong>
+  <ul>
+  <li>Delay-model weights per library and corner (step 3).</li>
+  <li>Cut choices: NPN class of a cut of up to 6 inputs and a bucketed context (load, slew, wire length,
+  criticality) to the implementations seen, with counts and gains.</li>
+  <li>Cone choices: a mapped cone and its context to the alternatives tried and their measured outcome
+  (step 7).</li>
+  <li>Operator prices: a word-level operator, its width bucket and criticality to its mapped area and delay
+  (step 9).</li>
+  </ul></li>
+<li><strong>Exact tier (T7, P4).</strong> An entry is promoted when it has won in every observed context
+across enough designs, on delay, area and wirelength together. The tier is an exact-key table, consulted first,
+and usable with no model.</li>
+<li><strong>Similarity tier (T7, T8).</strong> For records with no exact key. A small graph encoder (a few
+message-passing layers and a pooling step over a cone of tens of nodes) maps a cone and its context to a vector.
+The forward pass is C++ in <code>lhd</code>; the weights are a versioned file in the DB. Retrieved neighbours are
+candidates that the local engine scores exactly; they never decide by themselves.</li>
+<li><strong>Labels.</strong> Outcomes measured after placement or routing on the whole design. E-Layout's
+ablation shows that training on local labels made timing worse.</li>
+<li><strong>Lookup order (T10, T11).</strong> A pass that is visiting a spot asks the workdir first, then the
+exact tier, then the keyed tables, then retrieval. Nothing in the DB schedules work: the mapper reads it for
+regions it is mapping anyway, and the placement-stage cone pass reads it for the near-critical cones it sweeps
+every run. That is how new DB knowledge reaches an unchanged design.</li>
+<li><strong>Query volume.</strong> The mapper's per-cut lookups use the keyed tables only. Retrieval runs per
+cone of step 7 and per selected cone of step 4.</li>
+</ul>
+
+<h3>Step 9: word-level feedback into <code>pass.aegraph</code></h3>
+<ul>
+<li><strong>Calibrated prices.</strong> The <code>synth</code> cost profile prices operators in two-input gate
+equivalents. Operator-price records give the mapped area and delay per library; they overlay the static
+prices.</li>
+<li><strong>Criticality.</strong> An operator on a path the workdir recorded as critical is priced by delay,
+the others by area. This is where the per-instance choice of adder, multiplier and shifter structure belongs
+(item I9 of <a href="2is-incsynth.html">2is-incsynth</a>).</li>
+<li><strong>Cache.</strong> The compile-cache descriptor already names the cost profile. The overlay enters it
+as a digest of bucketed prices, so small DB changes do not recompile a design.</li>
+</ul>
+
+<h3>Step 10: producers (opt-in)</h3>
+<ul>
+<li><strong>Mapping-order search.</strong> On critical regions, search the order in which cells are committed
+with timing after each step (PigMap3's formulation). The winning sequence is a workdir record that a default run
+replays.</li>
+<li><strong>Weight search.</strong> Search the delay-model weights per library (the Delay-Driven paper's
+Bayesian optimization). The result is a DB record.</li>
+<li><strong>Cone trials.</strong> Enumerate several alternatives per cone, place and time each on a private
+copy as <code>wl_resynth</code> does, and record every outcome.</li>
+<li><strong>Training.</strong> The offline tool of P10 turns cone records into encoder weights.</li>
+</ul>
+
+<h3>Step 11: verification and gates</h3>
+<ul>
+<li><code>lhd lec</code> on every mapped design, including preserved adder cells once step 2 emits them; the
+cone prover on every local rewrite. Tests under 30 s in opt builds.</li>
+<li>Same-binary pairs against the ABC provider on the step 0 designs: area, routed wirelength, extracted setup
+slack judged by an independent timer, zero DRC, runtime.</li>
+<li>The in-run placement feedback of T13 as an on/off pair: quality gained against the repeated placement
+stage.</li>
+<li>The knowledge claims, each measured separately: cold run; second and third invocation on the same workdir;
+a design run with a DB filled from other designs and no workdir; read-only against read-write.</li>
+<li>Reproduction: a run in read-only mode on a recorded DB generation gives the same netlist twice.</li>
+</ul>
+
+<h2 id="step0">Step 0 results (2026-12-04, placement only)</h2>
+<p>Routing is left out on purpose: routing commits are pending and are not in this flow. "Placed" below means
+legal placement with placement RC, an ideal clock, no CTS and no route.</p>
+
+<h3>Setup</h3>
+<ul>
+<li><strong>Build.</strong> <code>lhd</code> of the work tree on eb02e8162, built 2026-12-04. Cold runs
+(<code>lhd.incremental=false</code>), 8 jobs, one seed.</li>
+<li><strong>Technology.</strong> ASAP7 RVT FF, the merged Liberty with the ORFS <code>dont_use</code> list, and
+the ORFS LEFs, tracks and RC.</li>
+<li><strong>Designs.</strong> HighTide sha3 (929 ps, utilization 0.70) and minimax (900 ps, 0.65); lhdsuite
+picorv32 and dino from Verilog (1000 ps, 0.50). The mapping budget is 40% of the period
+(<code>synth.delay_frac</code>).</li>
+<li><strong>Arms.</strong>
+  <ul>
+  <li><em>Zero wire</em>: placement with the netlist frozen after mapping (<code>synth.place.policy.fast</code>)
+  and <code>synth.wire_rc=0</code>.</li>
+  <li><em>Frozen</em>: the same netlist, cell for cell, with the platform RC.</li>
+  <li><em>Default</em>: the default placement flow, which sizes, rebuilds buffers and resynthesizes.</li>
+  <li><em>USYN</em>: <code>synth.mapper=usyn</code>, synthesis only.</li>
+  </ul></li>
+<li><strong>Timer.</strong> The native fast timer on every arm. Endpoints are register D pins and output
+ports, ranked by slack.</li>
+</ul>
+
+<h3>Model gap: delay</h3>
+<table>
+<tr><th>Design</th><th>Cells</th><th>Regions meeting the ABC budget</th><th>Worst path, zero wire (ps)</th>
+<th>Worst path, frozen (ps)</th><th>Ratio</th><th>Failing endpoints, frozen</th><th>Worst path, default (ps)</th></tr>
+<tr><td>sha3</td><td>19,356</td><td>2 of 2</td><td>425.5</td><td>1,035.9</td><td>2.43</td><td>631 of 1,856</td><td>785.4</td></tr>
+<tr><td>minimax</td><td>15,613</td><td>1 of 2</td><td>668.3</td><td>1,104.2</td><td>1.65</td><td>2,072 of 2,340</td><td>836.4</td></tr>
+<tr><td>picorv32</td><td>13,115</td><td>3 of 4</td><td>550.9</td><td>620.3</td><td>1.13</td><td>0 of 1,700</td><td>813.1</td></tr>
+<tr><td>dino</td><td>44,672</td><td>12 of 13</td><td>784.7</td><td>1,101.1</td><td>1.40</td><td>232 of 3,775</td><td>963.6</td></tr>
+</table>
+<ul>
+<li>No endpoint fails with zero wire in any design. The default flow ends with no failing endpoint in all
+four.</li>
+<li>picorv32 meets timing in every arm. Its default flow ends slower than the frozen netlist, still with
+positive slack.</li>
+</ul>
+
+<h3>Model gap: which endpoints are critical</h3>
+<p>The share of the worst placed endpoints (frozen arm) that a ranking made before placement also puts among its
+worst. "Unit level" is the cell depth of the endpoint, which is what a unit-delay mapper sees.</p>
+<table>
+<tr><th>Design</th><th>Rank correlation, zero wire</th><th>Rank correlation, unit level</th>
+<th>Worst 1% found (zero wire / level)</th><th>Worst 5% found</th><th>Worst 10% found</th>
+<th>Placed worst endpoint: its zero-wire percentile</th></tr>
+<tr><td>sha3</td><td>0.63</td><td>0.61</td><td>0% / 0%</td><td>9% / 7%</td><td>12% / 13%</td><td>15.4</td></tr>
+<tr><td>minimax</td><td>0.94</td><td>0.70</td><td>0% / 0%</td><td>39% / 23%</td><td>65% / 43%</td><td>6.0</td></tr>
+<tr><td>picorv32</td><td>0.78</td><td>0.61</td><td>6% / 0%</td><td>18% / 4%</td><td>35% / 35%</td><td>13.2</td></tr>
+<tr><td>dino</td><td>0.78</td><td>0.84</td><td>32% / 27%</td><td>85% / 82%</td><td>70% / 71%</td><td>0.8</td></tr>
+</table>
+<ul>
+<li>In three of the four designs, timing before placement finds at most 6% of the worst 1% of placed
+endpoints. The placed worst endpoint sits between the 6th and the 15th percentile of the zero-wire order.</li>
+<li>sha3 has 1,600 near-identical state endpoints, so its overlap is noisy by construction.</li>
+</ul>
+
+<h3>Model gap: load, slew and wire</h3>
+<table>
+<tr><th>Design</th><th>Load, frozen over zero wire: median</th><th>p90</th><th>p99</th><th>Max</th>
+<th>Drivers with more wire than pin load</th><th>Slew ratio: median / p99</th>
+<th>Wire delay on the frozen worst path</th><th>Slowest stage on it</th></tr>
+<tr><td>sha3</td><td>1.19</td><td>2.45</td><td>5.07</td><td>25.2</td><td>14.3%</td><td>1.33 / 3.99</td><td>21.7%</td><td>BUFx2, 91.9 ps</td></tr>
+<tr><td>minimax</td><td>1.20</td><td>2.50</td><td>6.44</td><td>16.0</td><td>13.5%</td><td>1.26 / 3.39</td><td>10.9%</td><td>BUFx2, 70.0 ps</td></tr>
+<tr><td>picorv32</td><td>1.16</td><td>1.99</td><td>7.28</td><td>16.2</td><td>9.9%</td><td>1.17 / 3.08</td><td>7.8%</td><td>NOR2x1, 84.0 ps</td></tr>
+<tr><td>dino</td><td>1.21</td><td>2.89</td><td>8.44</td><td>24.1</td><td>18.1%</td><td>1.28 / 4.12</td><td>6.6%</td><td>AO21x1, 241.9 ps</td></tr>
+</table>
+<ul>
+<li>Wire delay is 7 to 22% of the placed worst path. The rest of the gap is cell delay under the real load and
+slew: a small cell that drives a load the mapper did not see.</li>
+<li>The median driver sees about 1.2 times the load it was sized for; one in ten sees 2 to 2.9 times.</li>
+<li>dino has 4,841 pins over an electrical limit in the frozen arm; the other three have none.</li>
+</ul>
+
+<h3>Wirelength and buffer trees</h3>
+<table>
+<tr><th>Design</th><th>HPWL, frozen (mm)</th><th>HPWL, default (mm)</th><th>Change</th><th>Buffer cells, frozen</th>
+<th>Buffer cells, default</th></tr>
+<tr><td>sha3</td><td>174.9</td><td>122.2</td><td>&minus;30%</td><td>830</td><td>581</td></tr>
+<tr><td>minimax</td><td>112.2</td><td>48.4</td><td>&minus;57%</td><td>1,158</td><td>717</td></tr>
+<tr><td>picorv32</td><td>63.4</td><td>39.8</td><td>&minus;37%</td><td>957</td><td>438</td></tr>
+<tr><td>dino</td><td>337.9</td><td>209.4</td><td>&minus;38%</td><td>3,231</td><td>2,529</td></tr>
+</table>
+<ul>
+<li>Attribution on minimax: keeping the synthesis buffer network but allowing sizing and resynthesis
+(<code>policy.no_buffer_edits</code>) gives 102.1 mm (&minus;9%). Rebuilding the buffers with no sizing and no
+resynthesis gives 58.4 mm (&minus;48%).</li>
+<li>Most of the wire the default flow removes comes from fanout trees that synthesis built without
+positions.</li>
+</ul>
+
+<h3>Near-critical cones</h3>
+<p>Frozen arm. A cone is a fanout-free group of combinational cells; it is near-critical when its root is within
+10% of the period of the worst slack.</p>
+<table>
+<tr><th>Design</th><th>Cones</th><th>Cells per cone: median / mean / p90 / max</th><th>1 cell</th><th>2 to 3</th>
+<th>4 to 8</th><th>Over 8</th><th>At most 6 inputs</th><th>At most 12 inputs</th><th>Complex cells</th>
+<th>Wire inside the cone: median / p90 (µm)</th></tr>
+<tr><td>sha3</td><td>609</td><td>5 / 5.3 / 6 / 45</td><td>15%</td><td>1%</td><td>82%</td><td>2%</td><td>16%</td><td>99%</td><td>65%</td><td>3.5 / 9.6</td></tr>
+<tr><td>minimax</td><td>1,178</td><td>2 / 3.2 / 2 / 101</td><td>18%</td><td>76%</td><td>5%</td><td>2%</td><td>94%</td><td>97%</td><td>79%</td><td>0.7 / 2.1</td></tr>
+<tr><td>picorv32</td><td>1,082</td><td>2 / 3.8 / 4 / 58</td><td>18%</td><td>70%</td><td>7%</td><td>5%</td><td>87%</td><td>94%</td><td>82%</td><td>0.6 / 6.6</td></tr>
+<tr><td>dino</td><td>1,317</td><td>2 / 4.4 / 8 / 182</td><td>30%</td><td>43%</td><td>18%</td><td>10%</td><td>72%</td><td>82%</td><td>69%</td><td>1.6 / 38.7</td></tr>
+</table>
+<ul>
+<li>Near-critical cells are 9 to 18% of the combinational cells.</li>
+<li>The typical cone has 2 to 5 cells, in line with E-Layout's average of three. A complex cell has three or
+more inputs, or is an XOR or a majority.</li>
+<li>72 to 94% of the cones fit a 6-input key, except in sha3 (16%), where 99% still fit the 12-input exhaustive
+proof.</li>
+<li>Wire inside a cone is short at the median. The gain of restructuring is on the boundary nets and loads; the
+dino tail (38.7 µm at p90) is where position matters inside the cone.</li>
+<li>15 to 30% of the cones are one cell. Only sizing applies to them.</li>
+</ul>
+
+<h3>Adder cells</h3>
+<ul>
+<li><strong>Library.</strong> <code>FAx1</code> is usable: 0.204 µm², both outputs inverted. <code>HAxp5</code>
+(0.131 µm²) is on the ORFS <code>dont_use</code> list, so this library has no half adder. ABC maps a lone full
+adder at a tight budget as XOR2, XNOR2 and MAJ: 0.481 µm².</li>
+<li><strong>Detection.</strong> On the mapped netlist: one XOR3 and one majority over the same three nets,
+counted only when the cells they free cover the cell that replaces them. The range is with no inverter and with
+two inverters for output polarity.</li>
+</ul>
+<table>
+<tr><th>Design</th><th>Full adder candidates after mapping</th><th>Combinational area saved</th>
+<th>Adder bits at word level</th><th>Bound if every bit were one FAx1</th></tr>
+<tr><td>16x16 multiplier (calibration)</td><td>95 to 138</td><td>11.6 to 21.1%</td><td>256</td><td></td></tr>
+<tr><td>32-bit adder (calibration)</td><td>4 to 7</td><td>3.4 to 5.7%</td><td>32</td><td></td></tr>
+<tr><td>sha3</td><td>0</td><td>0%</td><td>11</td><td>0.2%</td></tr>
+<tr><td>minimax</td><td>2</td><td>0.02 to 0.03%</td><td>75</td><td>1.6%</td></tr>
+<tr><td>picorv32</td><td>30</td><td>0.13 to 0.37%</td><td>361</td><td>9.0%</td></tr>
+<tr><td>dino</td><td>60</td><td>0.04 to 0.17%</td><td>1,266</td><td>9.0%</td></tr>
+</table>
+<ul>
+<li>The calibration rows are single operators, each at a 400 ps and at a 2,000 ps budget.</li>
+<li>After mapping, almost no adder is left to find in the cores: the timed adders are prefix structures, and
+ABC's restructuring separates sum and carry even in a relaxed 32-bit adder (7 of 32 bits found).</li>
+<li>The bound assumes every word-level adder bit is one FAx1 in a ripple chain in place of 0.481 µm². Timing
+will not allow that on critical adders, so the reachable part is below 9% of the combinational area and close to
+zero on sha3 and minimax.</li>
+<li>Word-level counts are per module definition, with comparators left out (37 bits in picorv32, 320 in dino).
+The cores have no multiplier.</li>
+</ul>
+
+<h3>Choice reach</h3>
+<p>USYN arm with <code>tmap_trials=2</code>: the base network against the network with <code>p1</code> and
+<code>multi_rep</code>. The kept one is the one with fewer mapped gates.</p>
+<table>
+<tr><th>Design</th><th>Kept</th><th>Gates: base / alternative</th><th>Gate change</th>
+<th>Worst region delay: base / alternative (ps)</th><th>Delay change</th><th>Time of the second trial</th></tr>
+<tr><td>sha3</td><td>base</td><td>15,647 / 15,698</td><td>+0.3%</td><td>799.1 / 775.1</td><td>&minus;3.0%</td><td>7.5 s</td></tr>
+<tr><td>minimax</td><td>base</td><td>1,390 / 1,401</td><td>+0.8%</td><td>534.5 / 463.1</td><td>&minus;13.4%</td><td>3.2 s</td></tr>
+<tr><td>picorv32</td><td>base</td><td>11,758 / 11,927</td><td>+1.4%</td><td>773.3 / 782.4</td><td>+1.2%</td><td>5.0 s</td></tr>
+<tr><td>dino</td><td>alternative</td><td>47,541 / 46,535</td><td>&minus;2.1%</td><td>825.7 / 890.1</td><td>+7.8%</td><td>10.3 s</td></tr>
+</table>
+<ul>
+<li>The two networks differ by at most 2.1% in gates. The second trial costs about as much as the first.</li>
+<li>Selection ignores delay: minimax discards a network that is 13% faster, and dino keeps one that is 8%
+slower.</li>
+<li>The USYN arm is slower before placement: its zero-wire worst path is 836, 704, 817 and 1,008 ps against
+426, 668, 551 and 785 ps for the ABC arm.</li>
+<li>The minimax gate count of this arm is not comparable with the ABC arm: the register file is realized
+differently.</li>
+</ul>
+
+<h3>What the numbers change</h3>
+<ul>
+<li><strong>T2 is supported.</strong> Timing before placement does not find the placed critical endpoints in
+three of four designs. Any step that needs criticality should read the workdir record, not the cold model.</li>
+<li><strong>Load and slew first (steps 3 and 6).</strong> The gap is mostly cell delay under a load the mapper
+did not see. A model that predicts load, with sizing that uses it, addresses more of the gap than wire delay
+terms.</li>
+<li><strong>No fanout tree before placement (P12).</strong> Rebuilding the buffers alone removed 48% of the
+wirelength on minimax.</li>
+<li><strong>Step 4 on a cold run.</strong> "The cones on the critical paths of the delay round" picks the wrong
+cones in three of four designs. On a cold run, choices are better spent after the first record, or not at
+all.</li>
+<li><strong>Step 4 extraction.</strong> Choosing between two whole networks by gate count throws away delay.
+Extraction per cone inside the mapper is the point of the step.</li>
+<li><strong>Steps 7 and 8.</strong> Cones are small and most fit a 6-input key, so the keyed tables carry most
+lookups. The similarity tier is for the tail.</li>
+<li><strong>Step 2 last.</strong> Adder cells are worth nothing after mapping and at most 9% of the
+combinational area before it, on the adders that are not critical. Multipliers are where they pay.</li>
+</ul>
+
+<h3>Limits of this measurement</h3>
+<ul>
+<li>No CTS and no routing. Every "placed" number is placement RC from one seed.</li>
+<li>Four designs, none with a macro. litedram, liteeth, litepci and NVDLA were not run. lhdsuite rocket was
+started and stopped after 14 minutes inside macro placement of its first arm. The HighTide RTL
+generators for sha3 and minimax do not run on the measurement host: sha3 used the compiled graph of the
+2026-11-27 run and minimax the upstream <code>minimax.v</code>.</li>
+<li>A cone here is a fanout-free cone, which is smaller than or equal to the MFFC E-Layout uses.</li>
+<li>Adder detection uses 3-input cuts, at most 24 per node, and accepts all-true or all-inverted inputs
+only.</li>
+<li>The scripts and run directories are in a session scratch directory
+(<code>run.sh</code>, <code>analyze.py</code>, <code>adders.py</code>, <code>wordlevel.py</code>), not in the
+repository.</li>
+</ul>
+
+<h2>Risks</h2>
+<ul>
+<li><strong>Read-write by default.</strong> Two cold runs of one design on different DB states can give
+different netlists. T10 keeps cached regions stable, and each report names the generation; exact reproduction
+needs read-only mode.</li>
+<li><strong>Mapper quality.</strong> A new mapper has to match <code>&amp;nf</code> before any of the
+knowledge helps. Step 1 is judged alone, with every later step off.</li>
+<li><strong>Little training data at first.</strong> The encoder has nothing to learn from until steps 5 and 7
+have recorded outcomes on several designs. Until then the keyed tables and the exact tier carry the
+plan.</li>
+<li><strong>Recorded positions go stale.</strong> A remap changes the netlist the positions were measured on.
+The restart re-measures; a region that keeps flipping between two mappings must be detected and frozen.</li>
+<li><strong>Adder cells ahead of mapping.</strong> A preserved cell hides its logic from the mapper, which is
+why the emap paper found the two-step form weaker. The audit of step 2 also touches read-back, LEC, timing and
+placement.</li>
+<li><strong>Negative transfer.</strong> A hint learned on one design can hurt another. Retrieval only proposes
+candidates, and the exact tier requires a win in every observed context.</li>
+</ul>
+
+<h2>Related</h2>
+<ul>
+<li><a href="synth-unate.html">synth-unate</a>: USYN and its mapping interface.</li>
+<li><a href="2is-incsynth.html">2is-incsynth</a>: placement-stage timing feedback and whole-color remap.</li>
+<li><a href="2w-wlresynth.html">2w-wlresynth</a>: wirelength-aware cone resynthesis with USYN.</li>
+<li><a href="2q-fasttimer.html">2q-fasttimer</a>: the native timer the local engine uses.</li>
+<li><a href="3p-pnrflow.html">3p-pnrflow</a> and <a href="3f-flowsteps.html">3f-flowsteps</a>: the flow steps
+and their restart points.</li>
+<li><a href="2g-guiclean.html">2g-guiclean</a>: windowed evaluation of moves after CTS and routing.</li>
+<li><a href="json-metadata.html">json-metadata</a>: record conventions for workdir shards.</li>
+<li>Papers: <code>tmp/tmap/*.pdf</code>. Reference code: <code>../mockturtle/include/mockturtle/algorithms/emap.hpp</code>.</li>
+</ul>
+</main>
+<footer>LiveHD TODO</footer>
+</body>
+</html>

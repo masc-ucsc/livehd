@@ -540,7 +540,12 @@ std::optional<dp::Result> run_native_gp(const std::string& executable, dp::Desig
       Poll_channel scope(!first && !v.finishing && !changed_pulls ? ch.local : -1,
                          v.optimizer_identity,
                          (hooks & pulls) ? &idle_pulls : nullptr);
-      send_message(ch.local, "advance", wire::pack(host.interact(v)));
+      const auto update = host.interact(v);
+      for (const auto& moved : update.fixed_moves) {  // the frames the host draws read fixed bodies from this design
+        design.node_x.at(size_t(moved.node)) = moved.x;
+        design.node_y.at(size_t(moved.node)) = moved.y;
+      }
+      send_message(ch.local, "advance", wire::pack(update));
       continue;
     } else if (op == "observe") {
       dp::Design         physical;

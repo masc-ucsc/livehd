@@ -1528,7 +1528,7 @@ function selMove(dx,dy,final){const ns=[],xs=[],ys=[],fn=[],fx=[],fy=[];for(cons
  dirty=true;return{nodes:ns,x:xs,y:ys,final,fixed:{nodes:fn,x:fx,y:fy}}}
 // Movable nodes are pinned in the running solver; a FIXED macro (a memory) is an obstacle the solver cannot move, so its
 // final position restarts the flow with the macro there (the placer starts it at that spot).
-function sendMove(m){if(m.nodes.length)cmd({cmd:'move',nodes:m.nodes,x:m.x,y:m.y,final:m.final});if(m.final&&m.fixed.nodes.length)cmd({cmd:'macro_move',nodes:m.fixed.nodes,x:m.fixed.x,y:m.fixed.y,final:true})}
+function sendMove(m){if(m.nodes.length)cmd({cmd:'move',nodes:m.nodes,x:m.x,y:m.y,final:m.final});if(m.final&&m.fixed.nodes.length)cmd({cmd:'move',nodes:m.fixed.nodes,x:m.fixed.x,y:m.fixed.y,final:true})}
 function hitCen(px,py){if(!D||!$('l_cen').checked||!D.centroids.length)return -1;for(let i=D.centroids.length-1;i>=0;i--){const c=C&&C.x.length>i?{x:C.x[i],y:C.y[i]}:D.centroids[i];if(Math.hypot(sx(c.x)-px,sy(c.y)-py)<=10)return i}return -1}
 cv.addEventListener('mousedown',e=>{if(!D||!X||e.button!==0)return;
  if(!interactive){

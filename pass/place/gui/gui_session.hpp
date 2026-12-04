@@ -188,10 +188,16 @@ struct Repair_scope {
 struct Edits {
   std::optional<Repair_scope> repair;
   std::vector<Edit_pin>      moves, pins, exact_positions;
+  // Fixed macros moved while a solver runs (phases macro and final): the body goes to the legal spot nearest to x, y and
+  // stays fixed there, the cells keep their positions and the solve goes on around it.
+  std::vector<Edit_pin>       fixed_moves;
   std::vector<int>           releases;
   std::vector<Edit_centroid> centroids;  // targets to apply (all that are still held when a release happens)
   bool                       release_centroids = false;
-  bool empty() const { return !repair && moves.empty() && pins.empty() && exact_positions.empty() && releases.empty() && centroids.empty() && !release_centroids; }
+  bool                        empty() const {
+    return !repair && moves.empty() && pins.empty() && exact_positions.empty() && fixed_moves.empty() && releases.empty()
+           && centroids.empty() && !release_centroids;
+  }
 };
 struct Frame {
   std::uint64_t      id = 0;
@@ -494,9 +500,10 @@ public:
   // an earlier seed) start from it, so an edit survives them.
   void set_placement(std::map<std::string, std::array<std::int64_t, 3>>);
   std::map<std::string, std::array<std::int64_t, 3>> placement_override() const;
-  // Fixed macros (memory proxies packed as obstacles) the user dragged or aligned in the page: name -> lower-left (DBU).
-  // They cannot move inside a running solver, so the flow restarts and the placer starts them here (place.cpp, before the
-  // proxy packing). Read back from the action trace on every restart.
+  // Macros the user holds at a pose for the whole flow (macro_move, or a move of a fixed macro when no solver runs): name ->
+  // lower-left (DBU). The flow restarts and the placer starts them here (place.cpp, before the proxy packing). Read back
+  // from the action trace on every restart. A fixed macro dragged while the macro or final GP runs is not one of these:
+  // it goes to the running solver (Edits::fixed_moves), which keeps the cells where they are and goes on.
   // The third number orders them: the larger, the more recent (the placer settles the newest first). The fourth is the
   // requested orientation as an Ann_place::Orientation value (0 = N; macro_move accepts N, S, FN and FS).
   std::map<std::string, std::array<double, 4>> macro_moves() const;
@@ -564,6 +571,9 @@ private:
     std::optional<bool>                no_resynthesis, no_sizing, no_buffer_edits;
     bool                               relative = false, halo_edges = false, scoped = false, bound_only = false, full_reference = false;
     bool                               strict_pose = false, trial_exact = false;
+    // macro_move: from_move, it comes from a move of a held macro (a drag in the page); live, the running solver takes it
+    // (the cells stay where they are) instead of a flow restart.
+    bool                               from_move = false, live = false;
     int                                iterations = 0;
     std::vector<std::string>           scope_nodes;
     std::vector<std::string>           orientations;
@@ -607,6 +617,8 @@ private:
   void                                         replay_locked(int iteration, Edits&, std::unique_lock<std::mutex>&);
   void           macro_restart_locked();
   void           restart_for_macros_locked(Command&) const;
+  bool                                         fixed_move_live_locked(const Command&) const;
+  void                                         settle_fixed_move_locked(End_result&, int iteration);
   std::map<std::string, std::array<double, 4>> macro_moves_;  // name -> x, y (DBU), recency, orientation
   double                                       macro_order_ = 0;
   struct Inline_request {
@@ -870,6 +882,14 @@ private:
   uint64_t                        intent_revision_ = 0, intent_report_frame_ = 0, intent_report_sequence_ = 0;
   void                            intent_unlocked(const Command&, std::unique_lock<std::mutex>&);
   std::map<std::string, Edit_pin> pending_moves_, pending_exact_;
+  // Fixed macros moved in the page while a solver of this phase runs: delivered to it at the end of the same poll or gate.
+  std::map<std::string, Edit_pin> pending_fixed_;
+  bool                            solver_live_        = false;  // the flow thread is in a poll or gate whose edits a GP takes
+  bool                            gp_open_            = false;  // a macro or final GP was set up and has not handed over yet
+  // The placement left its global placer (edit mode, buffering, the clock tree, a repair): what follows was built
+  // around the macros where they are, and a later short re-placement of the cells does not own their pose.
+  bool                            placed_             = false;
+  int                             fixed_settle_until_ = -1;  // GP iteration the cells need to leave a moved macro's new place
   std::vector<Edit_pin>           legalized_moves_;
   double                          hold_wns_ps_           = std::numeric_limits<double>::quiet_NaN();
   int                             electrical_violations_ = -1;
