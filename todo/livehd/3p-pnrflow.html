@@ -129,7 +129,14 @@ still limits the integrated flow: eight ordinary pin-window trials on this layou
 left 122 opens with joint retry both off and on. Both did 914,162,351 routing
 expansions. Elapsed repair time rose from 822.9 to 835.5 s. From RTL, the ordinary
 24-terminal batch used 5,369.2 s versus 2,287.9 s with retries disabled, and both
-finished with 126 opens and four confirmed geometry findings. The <a href="#dec03-endpoint-batches">endpoint batches</a> now generate alternatives for displaced neighbors.</li>
+finished with 126 opens and four confirmed geometry findings. The <a href="#dec03-endpoint-batches">endpoint batches</a> now generate alternatives for displaced neighbors.
+A bounded four-cost candidate experiment on the saved 126-open layout did not improve
+the fixed-cost result. Cycling costs between endpoint groups reached 124 opens in 78
+trials (69.0 million expansions, three joint checks / 77,079 states, 374.1 s). Trying
+all four costs per group reached 122 opens in 80 trials (89.3 million expansions, six
+checks / 39,558 states, 404.6 s). The prior fixed-cost run reached 121 opens in
+486.6 s with 68.4 million expansions and seven whole-layout checks. The added cost
+variants are not kept.</li>
 <li><strong>Sky130HD SHA3 pin-access experiment.</strong> Starting from the 120-open
 result, mirroring one O211AI cell horizontally at its existing site connected
 <code>io_message_in[35]</code> and kept all prior connections, leaving 119 opens.
