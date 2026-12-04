@@ -131,6 +131,14 @@ the input's four real markers exactly (10/18 raw on grids 4600/5290; zero ambigu
 The recorded fixed-cost run also ended at 121 opens, in 486.6 s with 68.4 million
 expansions. The timing comparison is a single saved-layout experiment, not an RTL-to-route
 or OpenROAD performance result.</li>
+<li><strong>Timing urgency in the joint DP.</strong> The tie-break after open-net
+count now uses the worst setup or hold deficit across a net's pins, rounded up to
+whole picoseconds; clocks retain a minimum priority. This helps choose which open
+to leave or which connected route to preserve when the open count is tied. It ranks
+timing risk from placement slack and does not estimate candidate wire delay. The
+focused route test passed, and the full optimized regression passed all 4,436 tests
+(4,103 executed, 333 cached). Extracted timing on resulting routes is still required
+to validate any timing gain.</li>
 <li><strong>Sky130HD SHA3.</strong> From the same independently checked 122-open layout,
 sequential endpoint retries reached 121 opens. Combining saved candidates covering
 434 nets reached 120. The native solver tried 48,688 candidate transitions across six

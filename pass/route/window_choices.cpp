@@ -46,31 +46,29 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
   for (const auto& pin : blocked) {
     opens.emplace(pin.net, pin);
   }
-  std::set<std::string> critical;
-  for (const auto& pin : frame.pin_slack) {
-    if (pin.slack_ps <= 0 || (pin.hold_slack_ps && *pin.hold_slack_ps <= 0)) {
-      critical.insert(pin.pin);
-    }
-  }
   std::vector<Option>           options;
   std::vector<Domain>           domains;
   std::vector<size_t>           indices;
   std::vector<detail::Window_nogood> nogoods;
   std::map<std::string, size_t> variable;
+  const auto                    pin_timing_risks = detail::make_window_pin_timing_risks(frame.pin_slack);
   bool                          can_connect = false;
   for (const auto& [i, alts] : pool) {
     const auto& net  = fp.nets[i];
     const auto  name = net.name.str();
     Domain      domain{options.size()};
     const bool  open             = opens.contains(name);
-    const bool  timing_sensitive = net.use == "CLOCK" || std::ranges::any_of(net.connections, [&](const auto& c) {
-                                    return critical.contains(ph::connection_label(c));
-                                  });
-    // Minimize opens, then missing critical connections or edits to already-wired critical nets,
-    // then all edits and the number of route paths. Equal scores retain the first candidate.
+    std::vector<std::string> pins;
+    pins.reserve(net.connections.size());
+    for (const auto& connection : net.connections) {
+      pins.push_back(ph::connection_label(connection));
+    }
+    const auto timing_risk = detail::window_timing_risk(pins, pin_timing_risks, net.use == "CLOCK");
+    // Minimize opens, then unresolved-open risk and edits to timing-sensitive routed nets,
+    // then all edits and route paths. Equal scores retain the first candidate.
     options.push_back({
         nullptr,
-        Score{open, open && timing_sensitive, 0, 0},
+        Score{open, open ? timing_risk : 0, 0, 0},
         {},
         false
     });
@@ -85,7 +83,7 @@ Joint_window_result combine_window_choices(const Window_choices& pool, ph::Floor
       domain.push_back(options.size());
       options.push_back({
           &alt,
-          Score{0, !open && timing_sensitive, 1, paths},
+          Score{0, !open ? timing_risk : 0, 1, paths},
           {},
           false
       });

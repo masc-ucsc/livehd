@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <tuple>
 
 #include "gtest/gtest.h"
@@ -59,6 +60,23 @@ TEST(WindowChoiceSolver, LearnsExactMultiRouteNogoods) {
   EXPECT_FALSE((*picked)[0] == 1 && (*picked)[1] == 3 && (*picked)[2] == 5);
   EXPECT_EQ(std::count_if(picked->begin(), picked->begin() + 3, [](size_t v) { return v % 2 == 1; }), 2);
   EXPECT_EQ((*picked)[3], 7u);
+}
+
+TEST(WindowChoiceSolver, RanksSetupAndHoldUrgencyByWorstPinSlack) {
+  struct Slack {
+    std::string          pin;
+    double               slack_ps;
+    std::optional<double> hold_slack_ps;
+  };
+  const std::vector<std::string> pins{"a:Y", "b:A"};
+  const std::vector<Slack>      slacks{{"a:Y", -2.4, 8.0}, {"b:A", 6.0, -18.1}};
+  const auto                        risks = livehd::routing::detail::make_window_pin_timing_risks(slacks);
+  EXPECT_EQ(livehd::routing::detail::window_timing_risk(pins, risks, false), 19);
+  EXPECT_EQ(livehd::routing::detail::window_timing_risk(pins, risks, true), 19);
+  const auto noncritical_risks = livehd::routing::detail::make_window_pin_timing_risks(
+      std::vector<Slack>{{"a:Y", 3.0, 1.0}});
+  EXPECT_EQ(livehd::routing::detail::window_timing_risk(std::vector<std::string>{"a:Y"}, noncritical_risks, false), 0);
+  EXPECT_EQ(livehd::routing::detail::window_timing_risk(std::vector<std::string>{"a:Y"}, noncritical_risks, true), 1);
 }
 
 TEST(PinWindows, JointChoiceDiscardsIncompatibleWiresAndRestoresAccess) {

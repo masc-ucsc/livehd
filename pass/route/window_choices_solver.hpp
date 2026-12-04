@@ -3,10 +3,13 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <tuple>
 #include <vector>
 
@@ -17,6 +20,37 @@ struct Window_nogood {
   // One option per variable. Selecting the whole set reproduces a verifier failure.
   std::vector<size_t> options;
 };
+
+// Timing priority for a net in whole picoseconds. Keep clocks prioritized even
+// when the placer reports nonnegative slack; for data nets, use the worst setup
+// or hold deficit among their pins. This ranks urgency, not candidate wire delay.
+template <typename Slacks>
+std::map<std::string, int64_t> make_window_pin_timing_risks(const Slacks& slacks) {
+  std::map<std::string, int64_t> risks;
+  for (const auto& slack : slacks) {
+    double risk = std::max(0.0, -slack.slack_ps);
+    if (slack.hold_slack_ps) {
+      risk = std::max(risk, -*slack.hold_slack_ps);
+    }
+    if (slack.slack_ps <= 0 || (slack.hold_slack_ps && *slack.hold_slack_ps <= 0)) {
+      risk = std::max(risk, 1.0);
+    }
+    auto& pin_risk = risks[slack.pin];
+    pin_risk      = std::max(pin_risk, static_cast<int64_t>(std::ceil(risk)));
+  }
+  return risks;
+}
+
+template <typename Pins, typename Pin_risks>
+int64_t window_timing_risk(const Pins& pins, const Pin_risks& pin_risks, bool clock) {
+  int64_t risk = clock ? 1 : 0;
+  for (const auto& pin : pins) {
+    if (const auto found = pin_risks.find(pin); found != pin_risks.end()) {
+      risk = std::max(risk, found->second);
+    }
+  }
+  return risk;
+}
 
 // Disconnected conflict components are independent. Within a component two prefixes
 // are interchangeable when they forbid the same remaining options and have made the
