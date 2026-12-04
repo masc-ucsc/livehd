@@ -30,9 +30,6 @@ public:
   // what the positional readers (inp_edges[0], inp_edges[1]) rely on.
   using Inp_pins = absl::InlinedVector<hhds::Pin_class, 8>;
 
-private:
-  static inline int trace_module_cnt = 0;
-
 protected:
   int  max_iterations;
   bool constrain_outputs;

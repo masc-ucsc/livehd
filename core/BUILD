@@ -5,11 +5,6 @@ load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 
 load("//tools:copt_default.bzl", "COPTS")
 
-config_setting(
-    name = "use_profiling",
-    values = {"define": "profiling=1"},
-)
-
 # LHD_LOG (core/log.hpp) is developer trace logging. It compiles to a no-op in
 # -c opt and stays active everywhere else, so the macro define is OFF under the
 # `opt` compilation mode and ON otherwise. `defines` (not local_defines)
@@ -120,11 +115,6 @@ cc_library(
     ),
     copts = ["-std=c++23"] + COPTS,
     defines = select({
-        ":use_profiling": [
-            "LIVEHD_PROFILING=1",
-        ],
-        "//conditions:default": [],
-    }) + select({
         ":opt_build": [],
         "//conditions:default": ["LIVEHD_LOGGING=1"],
     }),
@@ -148,13 +138,7 @@ cc_library(
         "@abseil-cpp//absl/types:span",
         "@iassert",
         "@rapidjson",
-    ] + select({
-        ":use_profiling": [
-            "@com_google_perfetto//:perfetto",
-            "@mimalloc",  # This only works in Linux, comment for yosys2
-        ],
-        "//conditions:default": [],
-    }),
+    ],
 )
 
 # Core headers whose semantics feed the formal verdict cache without changing
@@ -228,6 +212,7 @@ cc_test(
 
 # Stateless pure-function unit tests in one binary (disjoint gtest suites):
 #   - worker_pool_test: livehd::run_workers
+#   - bench_test:       livehd::bench, the `lhd --bench` recorder
 #   - util_smoke:       str_tools / json_util / hash_util / canonical_entity_name
 #   - bus_name_test:    the bus-expansion naming standard (`x[i]`, `m[i][j]`) and
 #                       its parser, which semdiff / LEC state pairing use to
@@ -237,6 +222,7 @@ cc_test(
 cc_test(
     name = "core_unit_test",
     srcs = [
+        "tests/bench_test.cpp",
         "tests/bus_name_test.cpp",
         "tests/debug_env_smoke.cpp",
         "tests/file_name_test.cpp",
@@ -249,6 +235,7 @@ cc_test(
         ":core",
         ":file_name",
         "@googletest//:gtest_main",
+        "@rapidjson",
     ],
 )
 

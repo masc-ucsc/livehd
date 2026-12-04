@@ -1210,8 +1210,10 @@ void pass_command(Options& opts, Result& res) {
     if (!labels.contains("threads")) {
       labels["threads"] = "0";
     }
-    if (!labels["library"].empty()) {
-      res.inputs.push_back(labels["library"]);
+    if (!labels["library"].empty()) {  // the files the user named, not the library merged from them
+      for (const auto& f : liberty_option_files(opts)) {
+        res.inputs.push_back(f);
+      }
     }
     if (opts.stats) {
       labels["stats"] = "true";
@@ -1278,8 +1280,18 @@ void pass_command(Options& opts, Result& res) {
     // timing with no library at all.
     const bool               has_lib
         = std::any_of(tfiles.begin(), tfiles.end(), [](const std::string& f) { return str_tools::ends_with(f, ".lib"); });
+    size_t from_option = 0;  // the leading libraries resolved from synth.liberty
     if (!has_lib) {
+      // A synth.liberty list of several corners times setup with the slowest and hold with the fastest.
+      if (const auto hold = resolve_liberty_hold(opts); !hold.empty()) {
+        tfiles.insert(tfiles.begin(), hold);
+        ++from_option;
+      }
       tfiles.insert(tfiles.begin(), resolve_liberty(opts));
+      ++from_option;
+      for (const auto& f : liberty_option_files(opts)) {  // declared: the files named, not the library merged from them
+        res.inputs.push_back(f);
+      }
     }
     check_inputs_exist(tfiles);
     Eprp_var var;
@@ -1288,11 +1300,15 @@ void pass_command(Options& opts, Result& res) {
       throw Lhd_error{"config", std::format("lg: input {} holds no graphs", lg_in), ""};
     }
     std::string joined;
-    for (const auto& f : tfiles) {
+    for (size_t i = 0; i < tfiles.size(); ++i) {
+      const auto& f = tfiles[i];
       if (!joined.empty()) {
         joined += ",";
       }
       joined += f;
+      if (i < from_option) {
+        continue;
+      }
       res.inputs.push_back(f);
     }
     Eprp_var::Eprp_dict labels{
@@ -1313,6 +1329,11 @@ void pass_command(Options& opts, Result& res) {
         }
       }
       labels["io_load"] = resolve_io_load(opts, first_lib);
+    }
+    if (!has_lib) {  // THE Liberty comes with its macro libraries, as in `lhd synth`
+      if (const auto macros = resolve_macro_liberty(opts); !macros.empty()) {
+        labels["extra_libs"] = macros;
+      }
     }
     merge_sets(opts, "pass.opentimer", labels);
     if (opts.stats) {

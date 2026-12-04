@@ -25,7 +25,6 @@
 #include "hlop/dlop.hpp"
 #include "mask_eval.hpp"
 #include "node_util.hpp"
-#include "perf_tracing.hpp"
 
 using livehd::cprop_value::make_node;
 using livehd::graph_util::consumer_sinks;

@@ -15,7 +15,7 @@
 //
 // In a release build (`-c opt`: LIVEHD_LOGGING is undefined, see core/BUILD)
 // the macro expands to a do-while(false) no-op — its arguments are NOT
-// evaluated and no code is emitted (the core/perf_tracing.hpp pattern). The
+// evaluated and no code is emitted. The
 // runtime helpers (is_channel/parse_level/configure) stay defined in EVERY
 // build so `--set ...log=...` validates identically regardless of the
 // compilation mode (an opt binary just records the level and never logs).

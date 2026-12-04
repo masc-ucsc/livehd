@@ -8,13 +8,13 @@
 #include <string>
 
 #include "absl/container/flat_hash_map.h"
+#include "bench.hpp"
 #include "cell.hpp"
 #include "graph_library_singleton.hpp"
 #include "hhds/attrs/name.hpp"
 #include "hhds/graph.hpp"
 #include "hlop/dlop.hpp"
 #include "node_util.hpp"
-#include "perf_tracing.hpp"
 
 using livehd::Hhds_graph_library;
 using livehd::graph_util::bits_of;
@@ -56,7 +56,7 @@ void Pass_sample::work(Eprp_var& var) {
 }
 
 void Pass_sample::wirecount(Eprp_var& var) {
-  TRACE_EVENT("pass", "SAMPLE_wirecount");
+  LHD_BENCH("pass", "SAMPLE_wirecount");
   Pass_sample p(var);
 
   for (const auto& g : var.graphs) {
@@ -163,7 +163,7 @@ void Pass_sample::do_wirecount(hhds::Graph* g, int indent) {
 }
 
 void Pass_sample::compute_histogram(hhds::Graph* g) {
-  TRACE_EVENT("pass", "SAMPLE_compute_histogram");
+  LHD_BENCH("pass", "SAMPLE_compute_histogram");
 
   std::map<Ntype_op, int> histogram;
 
@@ -182,7 +182,7 @@ void Pass_sample::compute_histogram(hhds::Graph* g) {
 }
 
 void Pass_sample::compute_max_depth(hhds::Graph* g) {
-  TRACE_EVENT("pass", "SAMPLE_max_depth");
+  LHD_BENCH("pass", "SAMPLE_max_depth");
 
   absl::flat_hash_map<hhds::Class_index, int> depth;
 

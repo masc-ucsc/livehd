@@ -294,6 +294,7 @@ cc_library(
         "//pass/color:pass_color",
         "//pass/common:pass",
         "//pass/liberty:liberty_dff",
+        "//pass/liberty:liberty_merge",  # a synth.liberty list as one library per corner
         "//pass/liberty:liberty_text",  # a gzipped Liberty for every reader (read_liberty_file)
         "//pass/specialize",
         "//pass/sweep",

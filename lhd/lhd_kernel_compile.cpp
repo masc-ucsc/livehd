@@ -16,6 +16,8 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/strings/ascii.h"
+#include "absl/strings/str_split.h"
 #include "acyclic.hpp"
 #include "diag.hpp"
 #include "file_utils.hpp"
@@ -32,7 +34,6 @@
 #include "node_util.hpp"
 #include "option_text.hpp"
 #include "pass.hpp"
-#include "perf_tracing.hpp"
 #include "prp2lnast.hpp"
 #include "prp_import.hpp"
 #include "rapidjson/document.h"
@@ -524,7 +525,10 @@ bool force_diag_graphs(const Options& opts);  // fwd (defined below)
 // mapped design. Keep their separate paths for dependency tracking.
 static std::string frontend_liberties(const Options& opts) {
   auto files = synth_set(opts, "liberty", "");
-  if (const auto macros = synth_set(opts, "macro_liberty", ""); !macros.empty()) {
+  if (files.find(',') != std::string::npos) {
+    files = resolve_liberty(opts);  // a list: the one library merged from it
+  }
+  if (const auto macros = resolve_macro_liberty(opts); !macros.empty()) {
     files += (files.empty() ? "" : ",") + macros;
   }
   std::replace(files.begin(), files.end(), ',', ' ');
@@ -568,7 +572,14 @@ void slang_parse(Options& opts, Result& res, Eprp_var& var) {
     std::istringstream list(liberty);
     for (std::string path; list >> path;) {
       check_inputs_exist({path});
-      res.inputs.push_back(path);
+    }
+    // The declared inputs are the files the user named, not the library merged from a list of them.
+    for (const auto key : {"liberty", "macro_liberty"}) {
+      for (const auto item : absl::StrSplit(synth_set(opts, key, ""), ',')) {
+        if (const auto path = absl::StripAsciiWhitespace(item); !path.empty()) {
+          res.inputs.emplace_back(path);
+        }
+      }
     }
     labels["liberty"] = liberty;
   }
@@ -2335,7 +2346,6 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
           .hint("expected for a type/constant-only unit; the library is written empty")
           .emit();
       if (!lib_path.empty()) {
-        TRACE_EVENT("pass", "lg.save");
         Phase_timer phase(res, "lg.save");
         lg_owners_save(res, var, lib_path);
       }
@@ -2343,7 +2353,6 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
     } else {
       // By construction lib_path == the lg output dir whenever one was
       // declared (tolg/copy targeted it), so saving the library is the emit.
-      TRACE_EVENT("pass", "lg.save");
       {
         Phase_timer phase(res, "lg.save");
         lg_owners_save(res, var, lib_path);

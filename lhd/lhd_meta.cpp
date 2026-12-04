@@ -870,6 +870,9 @@ void print_general_help() {
       "shared flags:\n"
       "  --top T   --reader slang (compile also accepts yosys|yosys-slang|yosys-verilog)\n"
       "  --set pass.flag=value   --config lhd.toml   (`lhd list options` for the vocabulary)\n"
+      "  @FILE                   more arguments read from FILE, as gcc/clang do (quotes, '#' comments, nested @FILE)\n"
+      "  --bench[=FILE]          time, memory and busy threads per phase: a ui.perfetto.dev trace (lhd_bench.json) + a table\n"
+      "  --bench-hw              --bench plus hardware counters (instructions per cycle; on Linux also miss rates)\n"
       "  --workdir DIR   --result-json PATH\n"
       "  --diag-fmt auto|json|pretty    result + diagnostic rendering (auto: pretty on a\n"
       "                                 terminal, json when piped/captured)\n"
@@ -1258,7 +1261,8 @@ int help_pass(const std::string& sub) {
         "  --top M                  select the module to map\n"
         "  --emit-dir lg:OUT/       output library (must differ from the input)\n"
         "  --stats                  add one QoR row per (definition, color); resynth=1|0\n"
-        "  --set synth.liberty=PATH   THE Liberty to map to (empty => the\n"
+        "  --set synth.liberty=PATH[,PATH...]  THE Liberty to map to, or a list merged into one\n"
+        "                             library per corner (empty => the\n"
         "                             $LHD_TECH_DIR default). One spelling, shared with\n"
         "                             pass.opentimer and `lhd synth`; `pass.abc.library`\n"
         "                             is refused so no two readers can disagree.\n"
@@ -2043,6 +2047,8 @@ int help_command(const Options& opts) {
                "  lhd synth cpu.prp --top Cpu --workdir W --stats --result-json r.json\n"
                "  lhd synth lg:cpu_lg --top Cpu --emit-dir lg:net --emit-dir report:rep\n"
                "  lhd synth cpu.sv --top cpu --set synth.liberty=cells.lib --set synth.timing=false\n"
+               "  lhd synth cpu.sv --top cpu --set synth.liberty=comb.lib,seq.lib      # a list: one merged library per corner\n"
+               "  lhd synth @pdk.opts cpu.sv --top cpu --workdir W                     # options read from a file\n"
                "  lhd synth cpu.prp --top Cpu --set synth.adder=cla --emit verilog:net.v\n"
                "  lhd synth cpu.sv --top cpu --workdir W --set synth.place=true --gui   # watch, inspect and annotate placement\n");
     return print_options_section({"synth."});

@@ -71,6 +71,29 @@ cc_library(
     deps = ["@zlib//:zlib"],
 )
 
+# A list of Liberty files as one library group per inferred corner (synth.liberty=a.lib,b.lib,...).
+cc_library(
+    name = "liberty_merge",
+    srcs = ["liberty_merge.cpp"],
+    hdrs = ["liberty_merge.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [":scanner"],
+)
+
+cc_test(
+    name = "liberty_merge_test",
+    size = "small",
+    srcs = ["liberty_merge_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":liberty_merge",
+        ":timing_model",
+        "@googletest//:gtest_main",
+    ],
+)
+
 # Liberty DFF-cell scan + model, shared with pass.abc (no Pass_plugin so it can be
 # depended on without pulling the pass.liberty command registration).
 cc_library(
@@ -110,13 +133,14 @@ cc_library(
         exclude = [
             "*test*.cpp",
             "liberty_dff.cpp",
+            "liberty_merge.cpp",
             "liberty_text.cpp",
             "timing_model.cpp",
         ],
     ),
     hdrs = glob(
         ["*.hpp"],
-        exclude = ["liberty_dff.hpp", "liberty_text.hpp", "timing_model.hpp"],
+        exclude = ["liberty_dff.hpp", "liberty_merge.hpp", "liberty_text.hpp", "timing_model.hpp"],
     ),
     copts = COPTS,
     includes = ["."],

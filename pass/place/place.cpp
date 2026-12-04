@@ -3,6 +3,7 @@
 
 #include <sys/resource.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -19483,9 +19484,16 @@ int gui::serve_frozen_owner(int fd, int parent, uint64_t native_identity) {
     return 1;
   }
   fd = 3;
+#if defined(__GLIBC__) && defined(__USE_MISC) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
+  closefrom(4);
+#else
 #ifdef __APPLE__
+  constexpr auto fd_directory = "/dev/fd";
+#else
+  constexpr auto fd_directory = "/proc/self/fd";
+#endif
   std::vector<int> inherited;
-  for (const auto& entry : fs::directory_iterator("/dev/fd")) {
+  for (const auto& entry : fs::directory_iterator(fd_directory)) {
     const auto descriptor = std::atoi(entry.path().filename().c_str());
     if (descriptor >= 4) {
       inherited.push_back(descriptor);
@@ -19494,8 +19502,6 @@ int gui::serve_frozen_owner(int fd, int parent, uint64_t native_identity) {
   for (int descriptor : inherited) {
     close(descriptor);
   }
-#else
-  closefrom(4);
 #endif
   std::set<pid_t> children;
   const auto      owner_pid = getpid();

@@ -2,6 +2,8 @@
 
 #include "pass_prp_writer.hpp"
 
+#include <unistd.h>  // getpid -- the self-check scratch dir's fallback name
+
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -16,17 +18,16 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <unistd.h>  // getpid -- the self-check scratch dir's fallback name
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 #include "absl/container/flat_hash_set.h"
+#include "bench.hpp"
 #include "file_name.hpp"   // livehd::unit_file_stem — the shared long-name policy
 #include "file_utils.hpp"  // get_exe_path / read_file — the self-check recompile
 #include "lnast_prp_writer.hpp"
-#include "perf_tracing.hpp"  // TRACE_EVENT — no-op unless built with --define profiling=1
-#include "worker_pool.hpp"   // livehd::run_workers (big-stack workers)
+#include "worker_pool.hpp"  // livehd::run_workers (big-stack workers)
 
 static Pass_plugin sample("pass_prp_writer", Pass_prp_writer::setup);
 
@@ -445,7 +446,7 @@ void Pass_prp_writer::work(Eprp_var& var) {
     auto&       result    = results[job_idx];
 
     try {
-      TRACE_EVENT("pass", "prp_writer.file", "unit", file_name);
+      LHD_BENCH("pass", "prp_writer.file", file_name);
       // The shared long-name policy: a generated parameter specialization
       // can name a module past NAME_MAX, and the emit must not die on it.
       auto fname = std::format("{}/{}.prp", out_dir, livehd::unit_file_stem(file_name));
@@ -584,7 +585,7 @@ void Pass_prp_writer::work(Eprp_var& var) {
   // range -- used to surface only at the user's next compile). All files are
   // checked together: an emitted file may import its emitted siblings.
   if (selfcheck && !failed) {
-    TRACE_EVENT("pass", "prp_writer.selfcheck");
+    LHD_BENCH("pass", "prp_writer.selfcheck");
     if (const auto err = recompile_error(written); !err.empty()) {
       livehd::diag::err("pass.prp_writer", "prp-writer-invalid-output", "unsupported")
           .msg("the Pyrope written to {} does not recompile: {}", out_dir, err)

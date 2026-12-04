@@ -419,7 +419,7 @@ bool Abc_backend::start_session() {
           .msg("Liberty library '{}' has no {}: ABC cannot technology-map against it", base_.library, what)
           .hint(
               "pass a Liberty that contains both a buffer and an inverter; a vendor library split across views (ASAP7 keeps "
-              "them in its *_INVBUF_* view and its flops in *_SEQ_*) has to be merged into the single file synth.liberty takes")
+              "them in its *_INVBUF_* view and its flops in *_SEQ_*) goes in synth.liberty as a comma-separated list of its views")
           .fatal();
       return false;
     }

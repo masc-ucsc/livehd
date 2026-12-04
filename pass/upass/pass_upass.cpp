@@ -17,10 +17,10 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "bench.hpp"
 #include "diag.hpp"
 #include "io_port_rules.hpp"
-#include "log.hpp"           // LHD_LOG developer tracing on the "upass" channel
-#include "perf_tracing.hpp"  // TRACE_EVENT — no-op unless built with --define profiling=1
+#include "log.hpp"  // LHD_LOG developer tracing on the "upass" channel
 #include "range_bits.hpp"
 #include "str_tools.hpp"
 #include "upass_aeg.hpp"
@@ -582,7 +582,7 @@ void Pass_upass::work(Eprp_var& var) {
     if (ln->is_pre_elaborated() || ln->is_upass_converged() || function_bodies.contains(ln.get())) {
       continue;  // already detupled + lambda-split (loaded import / earlier round)
     }
-    TRACE_EVENT("pass", "upass.lambda_split", "unit", std::string(ln->get_top_module_name()));
+    LHD_BENCH("pass", "upass.lambda_split", std::string(ln->get_top_module_name()));
     // Excerpt provider for any diagnostic emitted while this unit is split.
     livehd::diag::Locator_scope diag_scope(&ln->source_locator());
     for (const auto& new_ln : upass::extract_lambda_functions(ln)) {
@@ -656,7 +656,7 @@ void Pass_upass::work(Eprp_var& var) {
       if (ln->is_pre_elaborated() || ln->is_upass_converged()) {
         continue;  // body already SSA'd (ln: manifest io_meta / earlier round)
       }
-      TRACE_EVENT("pass", "upass.ssa", "unit", std::string(ln->get_top_module_name()));
+      LHD_BENCH("pass", "upass.ssa", std::string(ln->get_top_module_name()));
       uPass_ssa::run(ln, &var.lnasts, up.stream_ssa);
     }
   }
@@ -770,7 +770,7 @@ void Pass_upass::work(Eprp_var& var) {
       continue;
     }
 
-    TRACE_EVENT("pass", "upass.runner", "unit", std::string(ln->get_top_module_name()));
+    LHD_BENCH("pass", "upass.runner", std::string(ln->get_top_module_name()));
     // Excerpt provider: diagnostics emitted while this unit is walked render
     // their caret excerpt through the unit's locator (hash-validated bytes).
     livehd::diag::Locator_scope diag_scope(&ln->source_locator());

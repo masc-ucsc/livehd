@@ -33,7 +33,7 @@ Inou_attr::Inou_attr(const Eprp_var& var) : Pass("inou.attr", var) {}
 void Inou_attr::set_color_to_lg(Eprp_var& var) {
   Inou_attr p(var);
 
-  TRACE_EVENT("inou", "ATTR_set_color");
+  LHD_BENCH("inou", "ATTR_set_color");
 
   auto filename = p.get_files(var);
   for (const auto& g : var.graphs) {
@@ -118,7 +118,7 @@ void Inou_attr::color_lg(hhds::Graph* lg) {
 void Inou_attr::get_color_from_lg(Eprp_var& var) {
   Inou_attr p(var);
 
-  TRACE_EVENT("inou", "ATTR_get_color");
+  LHD_BENCH("inou", "ATTR_get_color");
 
   rapidjson::StringBuffer                          s;
   rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(s);

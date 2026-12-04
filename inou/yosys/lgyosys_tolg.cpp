@@ -25,6 +25,7 @@
 #pragma GCC diagnostic pop
 
 // LiveHD includes — HHDS only (no //lgraph dep)
+#include "bench.hpp"
 #include "bus_name.hpp"
 #include "graph_library_singleton.hpp"
 #include "hhds/attrs/srcid.hpp"
@@ -32,7 +33,6 @@
 #include "hlop/dlop.hpp"
 #include "lgyosys_tolg.hpp"
 #include "node_util.hpp"
-#include "perf_tracing.hpp"
 #include "source_path.hpp"
 #include "split_selfref.hpp"
 #include "str_tools.hpp"
@@ -3504,7 +3504,7 @@ struct Yosys2lg_Pass : public Yosys::Pass {
         partially_assigned_fwd.clear();
         explicit_pin_signs.clear();
 
-        TRACE_EVENT("inou", nullptr, [&mod_name](perfetto::EventContext ctx) { ctx.event()->set_name("YOSYS_tolg_" + mod_name); });
+        LHD_BENCH("inou", "yosys.tolg", mod_name);
 
         for (const auto& conn : mod->connections()) {
           const RTLIL::SigSpec lhs = conn.first;

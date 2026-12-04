@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "bench.hpp"
+
 namespace livehd {
 
 // Every worker this header starts gets this stack. Darwin's default for a
@@ -33,10 +35,18 @@ struct Worker_args {
   const std::function<void(size_t)> *work = nullptr;
   std::exception_ptr *error = nullptr;
   size_t index = 0;
+  // `lhd --bench`: the region open where the workers were started (nullptr
+  // while nothing is recorded). Each worker shows as a slice of that name on
+  // its own track.
+  const char *bench_label = nullptr;
 };
 
 inline void *run_worker(void *opaque) noexcept {
   auto *args = static_cast<Worker_args *>(opaque);
+  bench::Scope bench_scope;
+  if (args->bench_label != nullptr) {
+    bench_scope.begin("worker", args->bench_label);
+  }
   try {
     (*args->work)(args->index);
   } catch (...) {
@@ -95,8 +105,15 @@ public:
   // Starts `work` on a fresh thread. Throws (leaving the worker idle) when the
   // thread cannot be created; the work's own exception surfaces from get().
   template <typename Work> void start(Work &&work) {
-    auto task =
-        std::make_unique<std::packaged_task<void()>>(std::forward<Work>(work));
+    auto task = std::make_unique<std::packaged_task<void()>>(
+        [bench_label = bench::worker_label(),
+         job = std::forward<Work>(work)]() mutable {
+          bench::Scope bench_scope;
+          if (bench_label != nullptr) {
+            bench_scope.begin("worker", bench_label);
+          }
+          job();
+        });
     auto fut = task->get_future();
 
     const worker_pool_detail::Worker_attr attr;
@@ -155,11 +172,12 @@ template <typename Work> void run_workers(size_t worker_count, Work &&work) {
   std::vector<worker_pool_detail::Worker_args> args(worker_count);
 
   const worker_pool_detail::Worker_attr attr;
+  const char *bench_label = bench::worker_label();
 
   int rc = 0;
   size_t started = 0;
   for (; started < worker_count; ++started) {
-    args[started] = {&callable, &errors[started], started};
+    args[started] = {&callable, &errors[started], started, bench_label};
     rc = pthread_create(&threads[started], attr.get(),
                         worker_pool_detail::run_worker, &args[started]);
     if (rc != 0) {

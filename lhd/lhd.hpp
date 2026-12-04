@@ -204,6 +204,12 @@ struct Options {
 
   bool quiet   = false;
   bool verbose = false;
+  // `--bench[=PATH]`: record where the run spends its time and memory (core/bench.hpp): a Chrome trace-event JSON
+  // (PATH, default ./lhd_bench.json; open it in ui.perfetto.dev) and a text table of the phases next to it.
+  // `--bench-hw` adds instructions per cycle (and miss rates where the host exposes them) per phase. Not an input:
+  // never in `sets`, so no run_id, cache key or recorded invocation changes with it.
+  bool        bench = false, bench_hw = false;
+  std::string bench_path;
   // `-d WORD[,WORD...]` (repeatable): the log categories to show (see core/diag.hpp). Not an input: never hashed.
   std::string debug;
 
@@ -540,6 +546,13 @@ struct Lhd_error {
 // argv -> Options. Throws Lhd_error{usage,...} on malformed input.
 void    load_metadata(Options& opts);
 Options parse_args(int argc, char** argv);
+// `lhd @FILE` (gcc/clang response files): every argument that starts with '@' is replaced by the options read
+// from that file, in place. Options are separated by whitespace (so one per line works); '...' and "..." group
+// text with blanks, a backslash takes the next character literally, and a '#' where an option would start
+// comments out the rest of its line. A file may name other @FILEs; paths are relative to the working directory,
+// as on the command line. Nothing after a bare `--` is expanded. args[0] is the program name.
+std::vector<std::string> expand_option_files(const std::vector<std::string>& args);
+
 // Inside a generated `sim/` or `synth/` directory, the same command with no
 // sources replays the invocation recorded in its manifest.json (sources, top,
 // options) and returns true with `opts` rewritten.
@@ -3070,8 +3083,13 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"liberty",
      "",
      Synth_set_option::Kind::file,
-     "PATH -- THE Liberty .lib, for every command that reads one: `lhd synth`, `lhd pass abc` (maps to its cells) "
-     "and `lhd pass opentimer` (times with it, when no .lib positional is given). Empty = "
+     "PATH[,PATH...] -- THE Liberty .lib, for every command that reads one: `lhd synth`, `lhd pass abc` (maps to its "
+     "cells) and `lhd pass opentimer` (times with it, when no .lib positional is given). A comma-separated list is read "
+     "in order like repeated OpenROAD read_liberty calls and becomes one merged library per corner (under "
+     "<workdir>/liberty): libraries at one operating condition (nom_process/nom_voltage/nom_temperature) are one corner "
+     "and keep the first model read of each cell; a cell modelled at several conditions makes each a corner (the "
+     "slowest is mapped to and times setup, the fastest times hold); a library of other units is read like a "
+     "synth.macro_liberty file. `-d synth.liberty` prints the corners. Empty = "
      "$LHD_TECH_DIR/sky130_fd_sc_hd__tt_025C_1v80.lib (install a PDK with `ciel`). It is the ONE spelling -- a "
      "`pass.abc.library` --set is refused -- so no two readers in a flow can land on different cells"},
     {"timing",

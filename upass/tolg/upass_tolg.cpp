@@ -2,7 +2,6 @@
 //  details.
 
 #include "upass_tolg.hpp"
-#include "lexical_callee.hpp"
 
 #include <algorithm>
 #include <array>
@@ -31,6 +30,7 @@
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
 #include "array_dim.hpp"
+#include "bench.hpp"
 #include "cell.hpp"
 #include "default_prologue.hpp"
 #include "graph_library_singleton.hpp"
@@ -39,12 +39,12 @@
 #include "io_port_rules.hpp"
 #include "json_util.hpp"
 #include "latch_contract.hpp"
+#include "lexical_callee.hpp"
 #include "lnast_ntype.hpp"
 #include "loop_index_ports.hpp"
 #include "mask_eval.hpp"
 #include "node_util.hpp"
 #include "pass.hpp"
-#include "perf_tracing.hpp"  // TRACE_EVENT — no-op unless built with --define profiling=1
 #include "port_reach.hpp"
 #include "range_bits.hpp"
 #include "singleton_range.hpp"
@@ -24455,10 +24455,10 @@ std::shared_ptr<hhds::Graph> uPass_tolg::run(const std::shared_ptr<Lnast>& lnast
     check_unlowered_casserts(lnast);
     return nullptr;
   }
-  // One perfetto slice per lowered unit (profiling builds only) — tolg is
-  // invoked directly by the kernel (not via run_step), so without this the
-  // whole LNAST->LGraph phase was a blank stretch in the trace.
-  TRACE_EVENT("pass", "lnast.tolg", "unit", std::string(lnast->get_top_module_name()));
+  // One `lhd --bench` slice per lowered unit — tolg is invoked directly by
+  // the kernel (not via run_step), so without this the whole LNAST->LGraph
+  // phase was a blank stretch in the trace.
+  LHD_BENCH("pass", "lnast.tolg", std::string(lnast->get_top_module_name()));
   if (is_sim_only_unit(lnast)) {
     // Testbench comb — checked by `lhd sim`, not lowered to hardware.
     // Its `assert`s stay for prp_sim; its `cassert`s are elaboration checks

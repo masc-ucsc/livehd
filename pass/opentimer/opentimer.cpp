@@ -42,9 +42,9 @@
 #include "stage_mem.hpp"
 #include "str_tools.hpp"
 
-// WARNING: opentimer has a nasty "define has_member" that overlaps with perfetto methods
+// WARNING: opentimer has a nasty "define has_member" that overlaps with other headers
 #undef has_member
-#include "perf_tracing.hpp"
+#include "bench.hpp"
 
 using livehd::graph_util::bits_of;
 using livehd::graph_util::color_of;
@@ -330,7 +330,7 @@ void Pass_opentimer::time_work(Eprp_var& var) {
 
   Pass_opentimer pass(var);
 
-  TRACE_EVENT("pass", "OPENTIMER_work");
+  LHD_BENCH("pass", "OPENTIMER_work");
 
   // One ot::Timer holds ONE design: building several graphs into the same
   // timer silently merges them, so exactly one def is analyzed per run
@@ -625,7 +625,7 @@ void Pass_opentimer::setup_hier(const std::shared_ptr<hhds::Graph>& g) {
 void Pass_opentimer::power_work(Eprp_var& var) {
   Pass_opentimer pass(var);
 
-  TRACE_EVENT("pass", "OPENTIMER_work");
+  LHD_BENCH("pass", "OPENTIMER_work");
 
   for (const auto& g : var.graphs) {
     if (!g) {
@@ -785,7 +785,7 @@ void Pass_opentimer::build_circuit(const std::shared_ptr<hhds::Graph>& g) {
   // remember. Idempotent.
   ensure_libs();
 
-  TRACE_EVENT("pass", "OPENTIMER_build_circuit");
+  LHD_BENCH("pass", "OPENTIMER_build_circuit");
 
   overwrite_dpin2net.clear();
 
@@ -2312,7 +2312,7 @@ bool Pass_opentimer::physical_pin_is_clock(const ot::Pin& pin) const {
 }
 
 void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
-  TRACE_EVENT("pass", "OPENTIMER_compute_timing");
+  LHD_BENCH("pass", "OPENTIMER_compute_timing");
 
   update_timing_profiled();
 
@@ -3216,7 +3216,7 @@ void Pass_opentimer::write_qor() const {
 }
 
 void Pass_opentimer::compute_power(const std::shared_ptr<hhds::Graph>& g) {
-  TRACE_EVENT("pass", "OPENTIMER_compute_power");
+  LHD_BENCH("pass", "OPENTIMER_compute_power");
 
   update_timing_profiled();
 
@@ -3293,7 +3293,7 @@ void Pass_opentimer::compute_power(const std::shared_ptr<hhds::Graph>& g) {
 }
 
 void Pass_opentimer::populate_table(const std::shared_ptr<hhds::Graph>& g) {
-  TRACE_EVENT("pass", "OPENTIMER_populate_table");
+  LHD_BENCH("pass", "OPENTIMER_populate_table");
 
   if (margin_delay <= 0 || max_delay <= 0) {
     return;

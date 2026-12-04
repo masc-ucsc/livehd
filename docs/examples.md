@@ -300,16 +300,12 @@ PROVEN (a plain `assume` is checked as an assert first and would refute);
 deep (`aluModule.subModule`). A false port claim refutes with a trace like any
 other obligation.
 
-## To Generate Perfetto
+## To see where a run spends its time and memory
 
-Open livehd.trace at https://ui.perfetto.dev
-
-```
-bazel build -c opt --define profiling=1 //lhd:lhd
-```
+Add `--bench` (any build); open lhd_bench.json at https://ui.perfetto.dev and read the table in lhd_bench.txt
 
 ```
-./bazel-bin/lhd/lhd compile --top XSCore xs_core_prp/XSCore.prp --emit-dir lg:tmp/
+./bazel-bin/lhd/lhd compile --top XSCore xs_core_prp/XSCore.prp --emit-dir lg:tmp/ --bench
 ```
 
 ## Fixme tests

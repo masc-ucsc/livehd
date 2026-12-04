@@ -187,12 +187,14 @@ void Pass_opentimer::ensure_libs() {
     return;
   }
   libs_loaded_ = true;
+  // One library times both splits. A pair is max (setup) then min (hold), each read into its own split: reading
+  // the first into both would keep its cells in the min split too (a merge never replaces a cell).
   for (size_t i = 0; i < lib_file_list.size(); ++i) {
     std::print("opentimer using liberty file '{}'\n", lib_file_list[i]);
-    if (i == 0) {
+    if (lib_file_list.size() == 1) {
       timer.read_celllib(lib_file_list[i]);
     } else {
-      timer.read_celllib(lib_file_list[i], ot::MIN);
+      timer.read_celllib(lib_file_list[i], i == 0 ? ot::MAX : ot::MIN);
     }
   }
   for (const auto& file : extra_lib_file_list) {

@@ -1,0 +1,35 @@
+/* The flop, FF corner.
+ * Fixture of lhd_liberty_list_test.sh: one view of one corner, as a PDK ships them (asap7: AO/OA/INVBUF/SEQ/SIMPLE
+ * per corner). Both views name their table template delay_3x3 with different load axes.
+ */
+library(liberty_list_seq_ff) {
+  delay_model : table_lookup;
+  time_unit : "1ps";
+  capacitive_load_unit (1,ff);
+  voltage_unit : "1V";
+  nom_process : 1;
+  nom_voltage : 0.77;
+  nom_temperature : 0;
+
+  lu_table_template(delay_3x3) {
+    variable_1 : input_net_transition;
+    variable_2 : total_output_net_capacitance;
+    index_1 ("5, 10, 20");
+    index_2 ("2, 4, 8");
+  }
+
+  cell(DFFx1) {
+    area : 6;
+    ff(IQ, IQN) { next_state : "D"; clocked_on : "CLK"; }
+    pin(CLK) { direction : input; capacitance : 1; clock : true; }
+    pin(D) { direction : input; capacitance : 1; }
+    pin(Q) { direction : output; function : "IQ";
+      timing() { related_pin : "CLK"; timing_type : rising_edge;
+        cell_rise(delay_3x3) { values("40, 41, 43", "41, 42, 44", "42, 43, 45"); }
+        cell_fall(delay_3x3) { values("40, 41, 43", "41, 42, 44", "42, 43, 45"); }
+        rise_transition(delay_3x3) { values("20, 21, 23", "21, 22, 24", "22, 23, 25"); }
+        fall_transition(delay_3x3) { values("20, 21, 23", "21, 22, 24", "22, 23, 25"); }
+      }
+    }
+  }
+}

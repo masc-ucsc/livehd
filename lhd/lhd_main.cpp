@@ -21,6 +21,7 @@ extern char** environ;
 #include <filesystem>
 #include <new>
 
+#include "bench.hpp"
 #include "debug_env.hpp"
 #include "diag.hpp"
 #include "file_utils.hpp"
@@ -32,7 +33,6 @@ extern char** environ;
 #include "pass/place/chunk_jobs.hpp"
 #include "pass/place/gui/gui_ipc.hpp"
 #include "pass/route/route.hpp"
-#include "perf_tracing.hpp"
 #include "process_group.hpp"
 #include "rules_cc/cc/runfiles/runfiles.h"
 
@@ -46,13 +46,41 @@ void mark_failed(lhd::Result& res, const lhd::Lhd_error& e) {
   res.error_hint    = e.hint;
 }
 
-// Perfetto tracing lifetime (LIVEHD_PROFILING builds only; both calls compile
-// to no-ops otherwise). Used to be anchored to the global Thread_pool's
-// constructor/destructor; that pool was removed, so the process scope lives
-// here as an RAII guard covering every main() exit path.
-struct Trace_guard {
-  Trace_guard() { start_tracing(); }
-  ~Trace_guard() { stop_tracing(); }
+// `lhd --bench` (core/bench.hpp): the recorder's lifetime, an RAII guard covering every main() exit path. The
+// process the user started owns the trace; it names a directory in LHD_BENCH_CHILDREN, and every lhd process below
+// it (route, placement and chunk workers) records into that directory for the owner to merge.
+struct Bench_guard {
+  bool                 active = false, owner = false, quiet = false;
+  livehd::bench::Scope run;  // the whole process, the root of its phases
+
+  void start_owner(const livehd::bench::Config& config, bool quiet_mode) {
+    std::string children_dir;
+    active = livehd::bench::start(config, &children_dir);
+    owner  = active;
+    quiet  = quiet_mode;
+    if (active) {
+      if (!children_dir.empty()) {
+        ::setenv("LHD_BENCH_CHILDREN", children_dir.c_str(), 1);
+      }
+      run.begin_phase(config.process);
+    } else if (!quiet) {
+      std::fprintf(stderr, "lhd: --bench: cannot write %s; nothing is recorded\n", config.path.c_str());
+    }
+  }
+
+  livehd::bench::Report finish(unsigned jobs = 0) {
+    if (!active) {
+      return {};
+    }
+    active = false;
+    run.end();
+    auto report = livehd::bench::finish(jobs);
+    if (owner && !quiet && !report.trace.empty()) {
+      std::fprintf(stderr, "%s  trace: %s (open in https://ui.perfetto.dev)\n", report.table.c_str(), report.trace.c_str());
+    }
+    return report;
+  }
+  ~Bench_guard() { (void)finish(); }
 };
 
 std::filesystem::path executable_path(const char* argv0) {
@@ -64,6 +92,43 @@ std::filesystem::path executable_path(const char* argv0) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  Bench_guard     bench_guard;
+  std::error_code bench_dir_error;
+  if (const char* dir = livehd::debug::env<"LHD_BENCH_CHILDREN">();
+      dir != nullptr && std::filesystem::is_directory(dir, bench_dir_error)) {
+    livehd::bench::Config config;
+    config.children_dir = dir;
+    config.fragment     = true;
+    config.process      = argc >= 2 ? std::string("lhd ") + argv[1] : std::string("lhd");
+    bench_guard.active = livehd::bench::start(config);
+    bench_guard.run.begin_phase(config.process);
+  }
+  // `lhd @FILE ...`: options read from a file, expanded before anything looks at argv (lhd.hpp,
+  // expand_option_files). The internal worker modes take the arguments their parent already expanded.
+  std::vector<std::string> expanded_args;
+  std::vector<char*>       expanded_argv;
+  if (const bool worker = argc >= 2
+                          && (std::string_view(argv[1]).starts_with("--placement-") || std::string_view(argv[1]) == "--route-worker"
+                              || std::string_view(argv[1]) == "--place-one-chunk");
+      !worker && std::any_of(argv + 1, argv + argc, [](const char* arg) { return arg[0] == '@' && arg[1] != '\0'; })) {
+    try {
+      expanded_args = lhd::expand_option_files(std::vector<std::string>(argv, argv + argc));
+    } catch (const lhd::Lhd_error& e) {
+      lhd::Options opts;
+      lhd::Result  res;
+      res.command  = "usage";
+      res.n_errors = 1;
+      mark_failed(res, e);
+      lhd::write_result(opts, res);
+      return res.exit_code;
+    }
+    for (auto& arg : expanded_args) {
+      expanded_argv.push_back(arg.data());
+    }
+    expanded_argv.push_back(nullptr);
+    argc = static_cast<int>(expanded_args.size());
+    argv = expanded_argv.data();
+  }
   // `lhd step STEP --workdir W [--set k=v]...` is `lhd synth --only STEP --workdir W ...`: with no sources, the workdir's
   // recorded invocation supplies the run's arguments (todo/livehd/3f-flowsteps.html).
   std::vector<char*> step_argv;
@@ -109,7 +174,64 @@ int main(int argc, char** argv) {
     auto               page   = files->Rlocation("_main/lhd/chunk_gui.html");
     auto               binary = exe.string();
     std::vector<char*> args{const_cast<char*>("python3"), script.data(), binary.data(), page.data()};
-    args.insert(args.end(), argv + 3, argv + argc + 1);
+    // `--bench` is this process's: the driver and the lhd runs it starts never see it. With it, this process stays
+    // as the owner of the trace and waits for the driver, whose lhd runs record into the children directory.
+    char               help[] = "help";
+    std::vector<char*> bench_args{argv[0], help};
+    bool               raw = false;
+    for (int i = 3; i < argc; ++i) {
+      const std::string_view arg(argv[i]);
+      raw = raw || arg == "--";
+      if (!raw && (arg == "--bench" || arg.starts_with("--bench=") || arg == "--bench-hw" || arg.starts_with("--bench-hw="))) {
+        bench_args.push_back(argv[i]);
+      } else {
+        args.push_back(argv[i]);
+      }
+    }
+    args.push_back(nullptr);
+    if (bench_args.size() > 2) {
+      try {
+        const auto options = lhd::parse_args(static_cast<int>(bench_args.size()), bench_args.data());
+        if (!bench_guard.active) {
+          livehd::bench::Config config;
+          config.path    = options.bench_path;
+          config.process = "lhd synth chunk";
+          config.hw      = options.bench_hw;
+          bench_guard.start_owner(config, false);
+        }
+      } catch (const lhd::Lhd_error& e) {
+        std::fprintf(stderr, "lhd synth chunk: %s\n", e.msg.c_str());
+        return lhd::exit_code_for(e.cls);
+      }
+    }
+    if (bench_guard.active) {
+      pid_t driver = -1;
+      if (const int rc = ::posix_spawnp(&driver, args[0], nullptr, nullptr, args.data(), environ); rc != 0) {
+        errno = rc;
+        std::perror("lhd synth chunk: python3");
+        return 1;
+      }
+      // As in system(3), the terminal's interrupt is the driver's to handle.
+      struct sigaction ignore{};
+      struct sigaction old_int{};
+      struct sigaction old_quit{};
+      ignore.sa_handler = SIG_IGN;
+      sigemptyset(&ignore.sa_mask);
+      ::sigaction(SIGINT, &ignore, &old_int);
+      ::sigaction(SIGQUIT, &ignore, &old_quit);
+      int   status = 0;
+      pid_t waited = -1;
+      do {
+        waited = ::waitpid(driver, &status, 0);
+      } while (waited < 0 && errno == EINTR);
+      ::sigaction(SIGINT, &old_int, nullptr);
+      ::sigaction(SIGQUIT, &old_quit, nullptr);
+      if (waited < 0) {
+        std::perror("lhd synth chunk: waitpid");
+        return 1;
+      }
+      return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
+    }
     execvp(args[0], args.data());
     std::perror("lhd synth chunk: python3");
     return 1;
@@ -225,23 +347,6 @@ int main(int argc, char** argv) {
       limit != 0 && livehd::debug::env<"LHD_MEMORY_DEBUG">() != nullptr) {
     std::fprintf(stderr, "lhd: memory backstop armed (RLIMIT_AS = %llu MiB)\n", static_cast<unsigned long long>(limit >> 20));
   }
-  // The budget is HOST-WIDE: every live lhd process of this user shares it. The
-  // watchdog measures the others' footprints, publishes this process's
-  // allowance to every sampled admission (configured_budget_bytes) and re-arms
-  // the soft RLIMIT_AS under the backstop above (pass/cost/host_mem.hpp).
-  livehd::cost::start_memory_watchdog();
-  if (livehd::debug::env<"LHD_MEMORY_DEBUG">() != nullptr) {
-    const auto note = livehd::cost::host_budget_note();
-    std::fprintf(stderr,
-                 "lhd: host-wide memory budget %llu MiB, this run's allowance %llu MiB%s%s\n",
-                 static_cast<unsigned long long>(livehd::cost::host_budget_bytes() >> 20),
-                 static_cast<unsigned long long>(livehd::cost::configured_budget_bytes() >> 20),
-                 note.empty() ? "" : ": ",
-                 note.c_str());
-  }
-
-  Trace_guard trace_guard;
-
   lhd::Options opts;
   lhd::Result  res;
 
@@ -264,8 +369,23 @@ int main(int argc, char** argv) {
     opts.gui_worker_tier   = worker_tier;
     opts.gui_repair_limit  = repair_limit;
     opts.gui_timing_call_limit = timing_call_limit;
-    opts.gui_repair_mode   = repair_mode;
-    lhd::replay_recorded_invocation(opts);  // `lhd sim|synth` with no sources inside its generated dir
+    opts.gui_repair_mode       = repair_mode;
+    // Replay may change the working directory and parse its saved arguments. Keep benchmark output relative
+    // to the directory where this invocation was started.
+    const bool trace           = opts.bench && !bench_guard.active && worker_id.empty();
+    const bool trace_hw        = opts.bench_hw;
+    auto       trace_path      = opts.bench_path;
+    const auto cwd             = trace ? std::filesystem::current_path() : std::filesystem::path{};
+    if (lhd::replay_recorded_invocation(opts) && trace && cwd != std::filesystem::current_path()) {
+      trace_path = (cwd / trace_path).string();
+    }
+    if (trace) {
+      livehd::bench::Config config;
+      config.path    = trace_path;
+      config.process = opts.language.empty() ? "lhd " + opts.command : "lhd " + opts.command + " " + opts.language;
+      config.hw      = trace_hw;
+      bench_guard.start_owner(config, opts.quiet);
+    }
   } catch (const lhd::Lhd_error& e) {
     res.command  = "usage";
     res.n_errors = 1;
@@ -278,6 +398,21 @@ int main(int argc, char** argv) {
     mark_failed(res, lhd::Lhd_error{"usage", e.what(), ""});
     lhd::write_result(opts, res);
     return res.exit_code;
+  }
+
+  // The budget is HOST-WIDE: every live lhd process of this user shares it. The
+  // watchdog measures the others' footprints, publishes this process's
+  // allowance to every sampled admission (configured_budget_bytes) and re-arms
+  // the soft RLIMIT_AS under the backstop above (pass/cost/host_mem.hpp).
+  livehd::cost::start_memory_watchdog();
+  if (livehd::debug::env<"LHD_MEMORY_DEBUG">() != nullptr) {
+    const auto note = livehd::cost::host_budget_note();
+    std::fprintf(stderr,
+                 "lhd: host-wide memory budget %llu MiB, this run's allowance %llu MiB%s%s\n",
+                 static_cast<unsigned long long>(livehd::cost::host_budget_bytes() >> 20),
+                 static_cast<unsigned long long>(livehd::cost::configured_budget_bytes() >> 20),
+                 note.empty() ? "" : ": ",
+                 note.c_str());
   }
 
   // Configure the diagnostics sink from `opts` ONCE, here, before anything can
@@ -432,6 +567,15 @@ int main(int argc, char** argv) {
   for (const auto& path : opts.metadata_files) {
     if (std::find(res.inputs.begin(), res.inputs.end(), path) == res.inputs.end()) {
       res.inputs.push_back(path);
+    }
+  }
+  if (bench_guard.owner) {
+    auto report = bench_guard.finish(livehd::Job_manager::global().ceiling());
+    if (!report.trace.empty()) {
+      res.outputs.push_back(std::move(report.trace));
+    }
+    if (!report.summary.empty()) {
+      res.outputs.push_back(std::move(report.summary));
     }
   }
   lhd::write_result(opts, res);

@@ -36,12 +36,12 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "bench.hpp"
 #include "cell.hpp"
 #include "graph_access.hpp"
 #include "hhds/graph.hpp"
 #include "hlop/dlop.hpp"
 #include "node_util.hpp"
-#include "perf_tracing.hpp"
 #include "reduce_lower.hpp"
 #include "str_tools.hpp"
 
@@ -2279,7 +2279,7 @@ void normalize_zero_width_get_masks(const Ctx& ctx, const std::vector<Node>& top
 }  // namespace
 
 void Pass_isabelle::emit_for_graph(const std::shared_ptr<hhds::Graph>& graph) const {
-  TRACE_EVENT("pass", "ISABELLE_emit_for_graph");
+  LHD_BENCH("pass", "ISABELLE_emit_for_graph");
 
   if (!graph) {
     livehd::diag::warn("pass.isabelle", "no-input", "io").msg("received a null Graph instance").emit();

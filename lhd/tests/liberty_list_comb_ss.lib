@@ -1,0 +1,106 @@
+/* The combinational cells, SS corner.
+ * Fixture of lhd_liberty_list_test.sh: one view of one corner, as a PDK ships them (asap7: AO/OA/INVBUF/SEQ/SIMPLE
+ * per corner). Both views name their table template delay_3x3 with different load axes.
+ */
+library(liberty_list_comb_ss) {
+  delay_model : table_lookup;
+  time_unit : "1ps";
+  capacitive_load_unit (1,ff);
+  voltage_unit : "1V";
+  nom_process : 1;
+  nom_voltage : 0.63;
+  nom_temperature : 100;
+
+  lu_table_template(delay_3x3) {
+    variable_1 : input_net_transition;
+    variable_2 : total_output_net_capacitance;
+    index_1 ("5, 10, 20");
+    index_2 ("1, 2, 4");
+  }
+
+  cell(INVx1) {
+    area : 1;
+    pin(A) { direction : input; capacitance : 1; }
+    pin(Y) { direction : output; function : "A'";
+      timing() { related_pin : "A";
+        cell_rise(delay_3x3) { values("20, 22, 26", "22, 24, 28", "24, 26, 30"); }
+        cell_fall(delay_3x3) { values("20, 22, 26", "22, 24, 28", "24, 26, 30"); }
+        rise_transition(delay_3x3) { values("10, 12, 16", "12, 14, 18", "14, 16, 20"); }
+        fall_transition(delay_3x3) { values("10, 12, 16", "12, 14, 18", "14, 16, 20"); }
+      }
+    }
+  }
+
+  cell(BUFx1) {
+    area : 2;
+    pin(A) { direction : input; capacitance : 1; }
+    pin(Y) { direction : output; function : "A";
+      timing() { related_pin : "A";
+        cell_rise(delay_3x3) { values("22, 24, 28", "24, 26, 30", "26, 28, 32"); }
+        cell_fall(delay_3x3) { values("22, 24, 28", "24, 26, 30", "26, 28, 32"); }
+        rise_transition(delay_3x3) { values("11, 13, 17", "13, 15, 19", "15, 17, 21"); }
+        fall_transition(delay_3x3) { values("11, 13, 17", "13, 15, 19", "15, 17, 21"); }
+      }
+    }
+  }
+
+  cell(NAND2x1) {
+    area : 3;
+    pin(A) { direction : input; capacitance : 1; }
+    pin(B) { direction : input; capacitance : 1; }
+    pin(Y) { direction : output; function : "(A B)'";
+      timing() { related_pin : "A";
+        cell_rise(delay_3x3) { values("40, 42, 46", "42, 44, 48", "44, 46, 50"); }
+        cell_fall(delay_3x3) { values("40, 42, 46", "42, 44, 48", "44, 46, 50"); }
+        rise_transition(delay_3x3) { values("20, 22, 26", "22, 24, 28", "24, 26, 30"); }
+        fall_transition(delay_3x3) { values("20, 22, 26", "22, 24, 28", "24, 26, 30"); }
+      }
+      timing() { related_pin : "B";
+        cell_rise(delay_3x3) { values("42, 44, 48", "44, 46, 50", "46, 48, 52"); }
+        cell_fall(delay_3x3) { values("42, 44, 48", "44, 46, 50", "46, 48, 52"); }
+        rise_transition(delay_3x3) { values("21, 23, 27", "23, 25, 29", "25, 27, 31"); }
+        fall_transition(delay_3x3) { values("21, 23, 27", "23, 25, 29", "25, 27, 31"); }
+      }
+    }
+  }
+
+  cell(NOR2x1) {
+    area : 3;
+    pin(A) { direction : input; capacitance : 1; }
+    pin(B) { direction : input; capacitance : 1; }
+    pin(Y) { direction : output; function : "(A+B)'";
+      timing() { related_pin : "A";
+        cell_rise(delay_3x3) { values("44, 46, 50", "46, 48, 52", "48, 50, 54"); }
+        cell_fall(delay_3x3) { values("44, 46, 50", "46, 48, 52", "48, 50, 54"); }
+        rise_transition(delay_3x3) { values("22, 24, 28", "24, 26, 30", "26, 28, 32"); }
+        fall_transition(delay_3x3) { values("22, 24, 28", "24, 26, 30", "26, 28, 32"); }
+      }
+      timing() { related_pin : "B";
+        cell_rise(delay_3x3) { values("46, 48, 52", "48, 50, 54", "50, 52, 56"); }
+        cell_fall(delay_3x3) { values("46, 48, 52", "48, 50, 54", "50, 52, 56"); }
+        rise_transition(delay_3x3) { values("23, 25, 29", "25, 27, 31", "27, 29, 33"); }
+        fall_transition(delay_3x3) { values("23, 25, 29", "25, 27, 31", "27, 29, 33"); }
+      }
+    }
+  }
+
+  cell(XOR2x1) {
+    area : 5;
+    pin(A) { direction : input; capacitance : 1; }
+    pin(B) { direction : input; capacitance : 1; }
+    pin(Y) { direction : output; function : "(A^B)";
+      timing() { related_pin : "A";
+        cell_rise(delay_3x3) { values("60, 62, 66", "62, 64, 68", "64, 66, 70"); }
+        cell_fall(delay_3x3) { values("60, 62, 66", "62, 64, 68", "64, 66, 70"); }
+        rise_transition(delay_3x3) { values("30, 32, 36", "32, 34, 38", "34, 36, 40"); }
+        fall_transition(delay_3x3) { values("30, 32, 36", "32, 34, 38", "34, 36, 40"); }
+      }
+      timing() { related_pin : "B";
+        cell_rise(delay_3x3) { values("62, 64, 68", "64, 66, 70", "66, 68, 72"); }
+        cell_fall(delay_3x3) { values("62, 64, 68", "64, 66, 70", "66, 68, 72"); }
+        rise_transition(delay_3x3) { values("31, 33, 37", "33, 35, 39", "35, 37, 41"); }
+        fall_transition(delay_3x3) { values("31, 33, 37", "33, 35, 39", "35, 37, 41"); }
+      }
+    }
+  }
+}

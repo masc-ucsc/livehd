@@ -13,12 +13,12 @@
 #include <tuple>
 #include <utility>
 
+#include "bench.hpp"
 #include "cgen_verilog.hpp"
 #include "diag.hpp"  // livehd::diag::err — flag-value validation
 #include "file_name.hpp"
 #include "file_utils.hpp"
 #include "node_util.hpp"
-#include "perf_tracing.hpp"
 #include "specialize.hpp"
 #include "split_selfref.hpp"
 
@@ -52,7 +52,7 @@ void Inou_cgen::setup() {
 }
 
 void Inou_cgen::to_cgen_verilog(Eprp_var& var) {
-  TRACE_EVENT("inou", "verilog_gen");
+  LHD_BENCH("inou", "verilog_gen");
 
   Inou_cgen pp(var);
 

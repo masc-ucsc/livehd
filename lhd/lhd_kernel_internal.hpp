@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
+#include "bench.hpp"
 #include "debug_env.hpp"
 #include "eprp.hpp"
 #include "flow_steps.hpp"
@@ -666,6 +667,7 @@ class Phase_timer {
 public:
   Phase_timer(Result& res, std::string_view name)
       : res_(res), name_(name), t0_(std::chrono::steady_clock::now()), cpu0_ms_(process_cpu_ms()) {
+    bench_.begin_phase(name_);  // `lhd --bench`: every timed phase is a phase of the trace (a no-op otherwise)
     if (phase_mem::on()) {
       phase_mem::sample_peak();
       phase_mem::reset_high_water();
@@ -699,6 +701,7 @@ public:
     }
     done_                                              = true;
     const std::chrono::duration<double, std::milli> dt = std::chrono::steady_clock::now() - t0_;
+    bench_.end();
     // A long phase can free gigabytes the allocator would otherwise retain.
     if (dt.count() >= 1000.0) {
       phase_mem::trim(/*default_on=*/true);
@@ -751,6 +754,7 @@ private:
   bool                                  done_     = false;
   uint64_t                              start_kb_ = 0;  // LHD_PHASE_MEM: resident memory when the phase started
   uint64_t                              peak_kb_  = 0;
+  livehd::bench::Scope                  bench_;
 };
 
 std::string       join_csv(const std::vector<std::string>& values);
@@ -803,9 +807,18 @@ std::string       synth_set(const Options& opts, std::string_view flag, std::str
 uint64_t          memory_max_bits(const Options& opts);
 // synth.memory as the mappers apply it: `auto` with placement becomes `sram_fit` (see lhd_kernel_common.cpp).
 std::string       effective_memory_mode(const Options& opts);
+// A comma-separated synth.liberty is read like repeated OpenROAD read_liberty calls and resolves to ONE merged
+// library per inferred corner (pass/liberty/liberty_merge.hpp): resolve_liberty is the setup corner (the slowest:
+// mapping, sizing and setup timing), resolve_liberty_hold the fastest when the list holds several corners (else
+// empty), resolve_macro_liberty the synth.macro_liberty list plus the files of the list kept apart for their units,
+// and liberty_option_files the files the user named (the declared inputs).
 std::string       resolve_liberty(const Options& opts);
-// synth.liberty, else $LHD_TECH_DIR/<default Liberty> when that is set, else empty. No existence check and
-// no error (resolve_liberty adds both); every reader that needs the library's path or units goes through it.
+std::string              resolve_liberty_hold(const Options& opts);
+std::string              resolve_macro_liberty(const Options& opts);
+std::vector<std::string> liberty_option_files(const Options& opts);
+// synth.liberty (the setup corner's merged library when it is a list), else $LHD_TECH_DIR/<default Liberty> when
+// that is set, else empty. No existence check and no error (resolve_liberty adds both); every reader that needs
+// the library's path or units goes through it.
 std::string       synth_liberty_or_default(const Options& opts);
 std::optional<double>              sdc_min_clock_period_ps(const std::string& sdc_path, const std::string& liberty_path);
 // The SDC time and load units: the Liberty's first `time_unit` (ps when

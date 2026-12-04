@@ -5,9 +5,9 @@
 #include <string>
 
 #include "absl/container/flat_hash_map.h"
+#include "bench.hpp"
 #include "hhds/graph.hpp"
 #include "pass.hpp"
-#include "perf_tracing.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/error/en.h"
 #include "rapidjson/filereadstream.h"

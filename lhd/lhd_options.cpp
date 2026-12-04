@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <string_view>
@@ -398,6 +399,101 @@ void load_metadata(Options& opts) {
   opts.metadata = std::move(bundle);
 }
 
+// ---- @FILE: options read from a file ------------------------------------------
+namespace {
+std::vector<std::string> option_file_tokens(const std::string& path) {
+  std::error_code ec;
+  std::ifstream in;
+  if (std::filesystem::is_regular_file(path, ec)) {
+    in.open(path, std::ios::binary);
+  }
+  if (!in.is_open()) {
+    throw Lhd_error{"missing_file",
+                    std::format("options file not found: {}", path),
+                    "an argument that starts with @ names a file of command-line options (`lhd @run.opts`)"};
+  }
+  const std::string        text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  std::vector<std::string> tokens;
+  std::string              token;
+  bool                     open  = false;  // a token is being read (an empty quoted one counts)
+  char                     quote = 0;
+  for (size_t at = 0; at < text.size(); ++at) {
+    const char c = text[at];
+    if (quote != 0) {
+      if (c == quote) {
+        quote = 0;
+      } else if (c == '\\' && quote == '"' && at + 1 < text.size() && (text[at + 1] == '"' || text[at + 1] == '\\')) {
+        token.push_back(text[++at]);
+      } else {
+        token.push_back(c);
+      }
+    } else if (c == '\'' || c == '"') {
+      quote = c;
+      open  = true;
+    } else if (c == '\\' && at + 1 < text.size()) {
+      ++at;
+      if (text[at] == '\r' && at + 1 < text.size() && text[at + 1] == '\n') {
+        ++at;
+      }
+      if (text[at] != '\n') {  // a backslash at the end of a line continues it
+        token.push_back(text[at]);
+        open = true;
+      }
+    } else if (std::isspace(static_cast<unsigned char>(c)) != 0) {
+      if (open) {
+        tokens.push_back(std::move(token));
+        token.clear();
+        open = false;
+      }
+    } else if (c == '#' && !open) {
+      at = std::min(text.find('\n', at), text.size());
+    } else {
+      token.push_back(c);
+      open = true;
+    }
+  }
+  if (quote != 0) {
+    throw Lhd_error{"usage", std::format("options file {}: unterminated {} quote", path, quote), ""};
+  }
+  if (open) {
+    tokens.push_back(std::move(token));
+  }
+  return tokens;
+}
+
+void expand_option_arg(const std::string& arg, bool& raw, std::vector<std::string>& active, std::vector<std::string>& out) {
+  if (raw || arg.size() < 2 || arg.front() != '@') {
+    raw = raw || arg == "--";  // what follows are plain file names: `lhd synth -- @odd.v`
+    out.push_back(arg);
+    return;
+  }
+  const auto      path = arg.substr(1);
+  std::error_code ec;
+  const auto      id = std::filesystem::weakly_canonical(path, ec).string();
+  if (std::ranges::find(active, id) != active.end() || active.size() >= 32) {
+    throw Lhd_error{"usage", std::format("options file {} includes itself", path), "remove the @FILE cycle"};
+  }
+  active.push_back(id);
+  for (const auto& token : option_file_tokens(path)) {
+    expand_option_arg(token, raw, active, out);
+  }
+  active.pop_back();
+}
+}  // namespace
+
+std::vector<std::string> expand_option_files(const std::vector<std::string>& args) {
+  std::vector<std::string> out, active;
+  bool                     raw = false;
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (i == 0) {
+      out.push_back(args[i]);
+    } else {
+      expand_option_arg(args[i], raw, active, out);
+    }
+  }
+  return out;
+}
+
 Options parse_args(int argc, char** argv) {
   Options opts;
   for (int i = 0; i < argc; ++i) {
@@ -695,6 +791,23 @@ Options parse_args(int argc, char** argv) {
       opts.quiet = true;
     } else if (a == "--verbose") {
       opts.verbose = true;
+    } else if (a == "--bench") {  // --bench or --bench=PATH (a separate word would read as a source file)
+      opts.bench = true;
+      if (inl.present) {
+        inl.consumed = true;
+        if (inl.value.empty()) {
+          throw Lhd_error{"usage", "--bench= expects a file path", "plain --bench writes lhd_bench.json"};
+        }
+        opts.bench_path = inl.value;
+      }
+      if (opts.bench_path.empty()) {
+        opts.bench_path = "lhd_bench.json";
+      }
+    } else if (a == "--bench-hw") {
+      opts.bench = opts.bench_hw = true;
+      if (opts.bench_path.empty()) {
+        opts.bench_path = "lhd_bench.json";
+      }
     } else if (a == "--setup-only") {  // `sim`: generate the C++ sim, do not build/run
       opts.sim_setup_only = true;
     } else if (a == "--run-only") {  // `sim`: build/run an existing sim (needs --workdir)
@@ -1010,7 +1123,6 @@ Options parse_args(int argc, char** argv) {
       ++it;
     }
   }
-
   return opts;
 }
 

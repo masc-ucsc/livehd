@@ -21,10 +21,10 @@
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/str_cat.h"
 #include "battr.hpp"  // THE attribute vocabulary (//upass/core:battr_hdr, header-only)
+#include "bench.hpp"
 #include "diag.hpp"
 #include "hlop/memory_init.hpp"
 #include "pass.hpp"
-#include "perf_tracing.hpp"  // TRACE_EVENT — no-op unless built with --define profiling=1
 #include "prp_builtins.hpp"
 #include "prp_import.hpp"
 #include "prpparse/lexer.hpp"
@@ -218,7 +218,7 @@ Prp2lnast::Prp2lnast(std::string_view filename, std::string_view module_name, st
     : import_bindings_(std::move(import_bindings)) {
   // One slice per parsed file (profiling builds) — parse cost is per-file, so
   // this is the "which file is slow" view of the trace.
-  TRACE_EVENT("pyrope", "prp2lnast", "file", std::string(filename));
+  LHD_BENCH("pyrope", "prp2lnast", std::string(filename));
   lnast       = std::make_shared<Lnast>(module_name);
   root_lnast_ = lnast;
 

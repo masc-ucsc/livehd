@@ -1877,6 +1877,33 @@ sh_test(
     ],
 )
 
+# synth.liberty as a comma-separated list (one merged library per inferred corner) and `lhd @FILE` options.
+sh_test(
+    name = "lhd_liberty_list_test",
+    size = "small",
+    srcs = ["lhd_liberty_list_test.sh"],
+    data = _FLOW_DATA + [
+        "liberty_list.v",
+        "liberty_list_comb_ff.lib",
+        "liberty_list_comb_ss.lib",
+        "liberty_list_macro.lib",
+        "liberty_list_seq_ff.lib",
+        "liberty_list_seq_ss.lib",
+    ],
+)
+
+# lhd --bench: the trace of a run's phases (time, memory, busy threads) and its table.
+sh_test(
+    name = "lhd_bench_test",
+    size = "small",
+    srcs = ["lhd_bench_test.sh"],
+    data = _FLOW_DATA + [
+        "liberty_list.v",
+        "liberty_list_comb_ss.lib",
+        "liberty_list_seq_ss.lib",
+    ],
+)
+
 # synth.state_sweep's whole-design state proof (pass/synth flat_state): a ring of instances whose registers are
 # constant only jointly gets a folded content-named copy without flattening; proven by the graph-native LEC.
 sh_test(

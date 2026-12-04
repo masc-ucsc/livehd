@@ -15,6 +15,7 @@
 #include "absl/strings/ascii.h"
 #include "absl/strings/escaping.h"
 #include "absl/strings/str_cat.h"
+#include "bench.hpp"
 #include "diag.hpp"  // //core — combinational-loop diagnostic
 #include "file_name.hpp"
 #include "hhds/attrs/name.hpp"
@@ -23,7 +24,6 @@
 #include "iassert.hpp"
 #include "mask_eval.hpp"
 #include "node_util.hpp"  // //graph:graph — livehd::graph_util::* helpers
-#include "perf_tracing.hpp"
 #include "sim_program.hpp"
 #include "split_selfref.hpp"  // //graph — pure-comb hierarchy false-loop repair
 #include "str_tools.hpp"
@@ -5019,10 +5019,7 @@ void Cgen_verilog::create_locals(std::shared_ptr<File_output> fout, hhds::Graph*
 
 void Cgen_verilog::do_from_graph(const std::shared_ptr<hhds::Graph>& graph) {
   livehd::graph_util::require_sized_design(*graph, "inou.cgen.verilog");
-  TRACE_EVENT("pass", nullptr, [&graph](perfetto::EventContext ctx) {
-    std::string converted_str{(char)('A' + (trace_module_cnt++ % 25))};
-    ctx.event()->set_name(absl::StrCat(converted_str, graph->get_name()));
-  });
+  LHD_BENCH("pass", "cgen.verilog", graph->get_name());
 
   assert(nrunning == 0);
   ++nrunning;

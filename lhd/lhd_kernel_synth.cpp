@@ -68,6 +68,7 @@
 #include <vector>
 
 #include "absl/container/flat_hash_set.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
 #include "attrs.hpp"
@@ -2341,27 +2342,6 @@ std::string synth_set(const Options& opts, std::string_view flag, std::string_vi
   return v;
 }
 
-// Resolve THE Liberty: synth.liberty, else the sky130 default under
-// $LHD_TECH_DIR. `synth.liberty` is the ONE spelling every Liberty reader
-// shares -- `lhd synth` (pass.abc + pass.opentimer) and the standalone
-// `lhd pass abc` / `lhd pass opentimer` all resolve through here, so no two
-// of them can ever fall back to a different file. A missing library is a
-// directed missing_file error.
-std::string resolve_liberty(const Options& opts) {
-  std::string lib = synth_liberty_or_default(opts);
-  if (lib.empty()) {
-    throw Lhd_error{"missing_file",
-                    "no Liberty cell library: neither --set synth.liberty nor $LHD_TECH_DIR is set",
-                    "pass --set synth.liberty=cells.lib, or point LHD_TECH_DIR at a sky130 PDK (install one with `ciel`)"};
-  }
-  if (!fs::is_regular_file(lib)) {
-    throw Lhd_error{"missing_file",
-                    std::format("Liberty cell library not found: {}", lib),
-                    "pass --set synth.liberty=cells.lib, or point LHD_TECH_DIR at a sky130 PDK (install one with `ciel`)"};
-  }
-  return lib;
-}
-
 namespace {
 livehd::placement::gui::Adder_view physical_gui_view(const livehd::physical::Floorplan&   routed,
                                                      const livehd::physical::Technology&  tech,
@@ -2831,8 +2811,11 @@ lhd::steps::Option_list steps_effective_options(const Options& opts) {
     }
     std::error_code ec;
     auto            value = v;
-    if (!v.empty() && fs::is_regular_file(v, ec)) {
-      value += "#" + lhd::steps::hex(lhd::steps::hash_path(v));
+    for (const auto item : absl::StrSplit(v, ',')) {  // a list names one input per item
+      const std::string path{absl::StripAsciiWhitespace(item)};
+      if (!path.empty() && fs::is_regular_file(path, ec)) {
+        value += "#" + lhd::steps::hex(lhd::steps::hash_path(path));
+      }
     }
     out.emplace_back(k, std::move(value));
   }
@@ -3711,9 +3694,13 @@ std::string synth_fingerprint(const Options& opts, const Result& res) {
   std::ranges::sort(sets);
   for (const auto& [k, v] : sets) {
     std::error_code ec;
-    if (!v.empty() && fs::is_regular_file(v, ec)) {
-      const auto bytes = livehd::file_utils::read_file(v).value_or("");
-      buf += std::format("|file:{}={:016x}", k, lh::woothash64(bytes.data(), bytes.size(), 1021));
+    // A comma-separated list (synth.liberty, synth.macro_liberty, synth.lef) names one input per item.
+    for (const auto item : absl::StrSplit(v, ',')) {
+      const std::string path{absl::StripAsciiWhitespace(item)};
+      if (!path.empty() && fs::is_regular_file(path, ec)) {
+        const auto bytes  = livehd::file_utils::read_file(path).value_or("");
+        buf              += std::format("|file:{}={:016x}", k, lh::woothash64(bytes.data(), bytes.size(), 1021));
+      }
     }
   }
   return std::format("{:016x}", lh::woothash64(buf.data(), buf.size(), 1021));
@@ -3898,6 +3885,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const bool        input_mapped  = !mapped_def.empty() || truthy(synth_set(opts, "input_mapped", "false"));
   const bool        mapped_output = input_mapped || mapper_maps_cells(opts, mapper_method);
   const std::string liberty       = mapped_output ? resolve_liberty(opts) : std::string{};
+  // A synth.liberty list of several corners: `liberty` is the slowest (mapping, sizing, setup), this the fastest
+  // (hold). The timers take the pair; every other reader takes `liberty`.
+  const std::string liberty_hold  = mapped_output ? resolve_liberty_hold(opts) : std::string{};
+  const std::string sta_liberty   = liberty + (liberty_hold.empty() ? "" : "," + liberty_hold);
   bool              run_sta       = mapped_output && truthy(synth_set(opts, "timing", "true"));
   const bool        run_place     = truthy(synth_set(opts, "place", "false"));
   auto              place_options = run_place ? placement_options(opts) : livehd::placement::Options{};
@@ -3972,7 +3963,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     // Compare the physical inputs by content. Execution shares are local to the worker.
     auto                           inputs = place_options.lefs;
     inputs.insert(inputs.end(), opts.files.begin(), opts.files.end());
-    for (const auto& list : {liberty, synth_set(opts, "macro_liberty", "")}) {
+    for (const auto& list : {sta_liberty, resolve_macro_liberty(opts)}) {
       std::istringstream paths(list);
       for (std::string file; std::getline(paths, file, ',');) {
         inputs.push_back(std::move(file));
@@ -4180,7 +4171,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       paths("sidecars", opts.metadata_files);
       paths("lefs", place_options.lefs);
       entry("liberty", liberty);
-      entry("macro_liberty", synth_set(opts, "macro_liberty", ""));
+      entry("macro_liberty", resolve_macro_liberty(opts));
       entry("sdc", synth_set(opts, "sdc", ""));
       entry("floorplan", place_options.floorplan);
       paths("argv", opts.invocation_argv);
@@ -4583,8 +4574,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       extra.push_back(spef);
     }
     check_inputs_exist(extra);
-    if (!usyn_liberty.empty()) {
-      res.inputs.push_back(usyn_liberty);
+    if (!usyn_liberty.empty()) {  // the files the user named, not the library merged from them
+      for (const auto& f : liberty_option_files(opts)) {
+        res.inputs.push_back(f);
+      }
     }
     for (const auto& f : extra) {
       res.inputs.push_back(f);
@@ -4863,7 +4856,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // An interactive (or replayed) session must run the placement: no whole-flow physical replay, no placement cache.
   if (user_workdir && opts.incremental && run_place && place_options.full && !gui_session) {
     auto        dependencies = place_options.lefs;
-    std::string libraries    = liberty + "," + synth_set(opts, "macro_liberty", "");
+    std::string libraries    = sta_liberty + "," + resolve_macro_liberty(opts);
     std::replace(libraries.begin(), libraries.end(), ',', ' ');
     std::istringstream paths(libraries);
     for (std::string path; paths >> path;) {
@@ -5311,14 +5304,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         Eprp_var trial_net;
         load_lg_into_var(trial_labels["out"], trial_net);
         Eprp_var::Eprp_dict sta{
-            {"files", liberty + (sdc.empty() ? "" : "," + sdc)}
+            {"files", sta_liberty + (sdc.empty() ? "" : "," + sdc)}
         };
         sta["top"]   = top;
         sta["qor"]   = dir + "/timing.json";
         sta["stats"] = "true";
         sta["io_load"] = resolve_io_load(opts, liberty);
         merge_sets(opts, "pass.opentimer", sta);
-        if (const auto macros = synth_set(opts, "macro_liberty", ""); !macros.empty()) {
+        if (const auto macros = resolve_macro_liberty(opts); !macros.empty()) {
           sta["extra_libs"] = macros;
         }
         run_step("pass.opentimer", trial_net, sta, opts, res);
@@ -5459,7 +5452,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // The domino cells' Liberty for OpenTimer (empty without the profile or STA).
   std::string       domino_liberty_path;
   // hard macros (blackbox cells with a LEF MACRO): their Liberty files, read by the timers after synth.liberty
-  const std::string macro_liberty = synth_set(opts, "macro_liberty", "");
+  const std::string macro_liberty = resolve_macro_liberty(opts);
   std::string       sram_liberty_path;  // the generated SRAM macros' Liberty (synth.memory=sram)
   const auto        extra_libs    = [&] {
     std::string list = domino_liberty_path;
@@ -6045,9 +6038,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       }
       Eprp_var timing_options;
       timing_options.dict = {
-          {"files", liberty + (sdc.empty() ? "" : "," + sdc)},
-          {  "top",                                      top},
-          { "hier",                                  "false"}
+          {"files", sta_liberty + (sdc.empty() ? "" : "," + sdc)},
+          {  "top",                                          top},
+          { "hier",                                      "false"}
       };
       timing_options.dict["io_load"] = resolve_io_load(opts, liberty);
       merge_sets(opts, "pass.opentimer", timing_options.dict);
@@ -6110,23 +6103,28 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           return std::move(*text);
         };
         livehd::timing::fast::Physical_ranker::Options ranker_options;
-        std::vector<std::string>                       loaded;  // the files of the setup corner, in order
-        for (const auto path : absl::StrSplit(liberty, absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
-          auto text = read_text(path);
-          loaded.emplace_back(path);
-          // Macro libraries (SRAM, hard macros) join the setup corner. A path listed twice (or equal to
+        std::vector<std::string>                       loaded;  // the files read, in order
+        // The setup corner first; the hold corner of a multi-corner synth.liberty list last (the engine's hold
+        // corner is its last one, and setup is the worst over all of them).
+        for (const auto& path : {liberty, liberty_hold}) {
+          if (path.empty()) {
+            continue;
+          }
+          auto                     text = read_text(path);
+          std::vector<std::string> corner{path};
+          // Macro libraries (SRAM, hard macros) join every corner. A path listed twice (or equal to
           // synth.liberty) is read once; a macro library that synth.liberty already contains is merged by
           // the parser, which keeps an identical cell once and rejects a conflicting one.
           for (const auto extra : absl::StrSplit(extra_libs(), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
-            if (std::ranges::find(loaded, extra) != loaded.end()) {
+            if (std::ranges::find(corner, extra) != corner.end()) {
               continue;
             }
             text += "\n" + read_text(extra);
-            loaded.emplace_back(extra);
+            corner.emplace_back(extra);
           }
+          loaded.insert(loaded.end(), corner.begin(), corner.end());
           ranker_options.liberty_texts.push_back(std::move(text));
           ranker_options.corner_names.emplace_back(path);
-          break;  // one corner for ranking; the min corner joins with hold (step H)
         }
         if (!sdc.empty()) {
           ranker_options.sdc_text = read_text(sdc);
@@ -7487,7 +7485,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           fs::create_directories(fs::path(clock_sdc_path).parent_path());
           fs::copy_file(loaded.dir / "pcrs_clock.sdc", clock_sdc_path, fs::copy_options::overwrite_existing);
           if (!sdc.empty()) {
-            timing_options.dict["files"] = liberty + "," + clock_sdc_path;
+            timing_options.dict["files"] = sta_liberty + "," + clock_sdc_path;
             timing_options.set_stage_labels(timing_options.dict);
             timing_session.set_timing_files(timing_options.dict.at("files"));
           }
@@ -7794,7 +7792,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         }
         if (physical_clock_ready) {  // the clock handoff of pass.pcrs.clock.final (build_clock): the timers on its constraints
           if (!sdc.empty()) {
-            timing_options.dict["files"] = liberty + "," + clock_sdc_path;
+            timing_options.dict["files"] = sta_liberty + "," + clock_sdc_path;
             timing_options.set_stage_labels(timing_options.dict);
             timing_session.set_timing_files(timing_options.dict.at("files"));
           }
@@ -8152,7 +8150,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           handoff << "set_propagated_clock [all_clocks]\n";
           handoff.close();
           if (!sdc.empty()) {
-            timing_options.dict["files"] = liberty + "," + clock_sdc_path;
+            timing_options.dict["files"] = sta_liberty + "," + clock_sdc_path;
             timing_options.set_stage_labels(timing_options.dict);
             timing_session.set_timing_files(timing_options.dict.at("files"));
           }
@@ -10354,15 +10352,22 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     Phase_timer                              phase(res, "pass.timing");
     livehd::timing::fast::Report_inputs      in;
     in.physical_clock_tree = physical_clock_ready;
-    for (const auto path : absl::StrSplit(liberty + "," + extra_libs(), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
-      auto text = livehd::liberty::read_liberty_file(std::string(path));
-      if (!text) {
-        throw Lhd_error{"io", "the timing report cannot read " + std::string(path), ""};
+    const auto read_corner = [&](const std::string& corner) {
+      std::string result;
+      for (const auto path : absl::StrSplit(corner + "," + extra_libs(), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {
+        auto text = livehd::liberty::read_liberty_file(std::string(path));
+        if (!text) {
+          throw Lhd_error{"io", "the timing report cannot read " + std::string(path), ""};
+        }
+        result += *text + "\n";
       }
-      in.liberty_text += *text + "\n";
-      if (in.corner_name.empty()) {
-        in.corner_name = std::string(path);
-      }
+      return result;
+    };
+    in.liberty_text = read_corner(liberty);
+    in.corner_name  = liberty;
+    if (!liberty_hold.empty()) {
+      in.hold_liberty_text = read_corner(liberty_hold);
+      in.hold_corner_name  = liberty_hold;
     }
     if (!sdc.empty()) {
       auto text = livehd::file_utils::read_file(sdc);
@@ -10409,6 +10414,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       digestable = d.valid;
       if (d.valid) {
         uint64_t h = livehd::hash_util::fnv1a64(in.liberty_text);
+        if (!in.hold_liberty_text.empty()) {
+          h = livehd::hash_util::fnv1a64(in.hold_liberty_text, h);
+          h = livehd::hash_util::fnv1a64(in.corner_name, h);
+          h = livehd::hash_util::fnv1a64(in.hold_corner_name, h);
+        }
         h          = livehd::hash_util::fnv1a64(in.sdc_text, h);
         if (in.physical_clock_tree) {
           h = livehd::hash_util::fnv1a64("pcrs-propagated-v2", h);
@@ -10473,7 +10483,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       res.outputs.push_back(timing_path);
     }
   } else if (run_sta && !macro_plan_only && !save_resume) {
-    std::string files = liberty;
+    std::string files = sta_liberty;
     if (!sdc.empty()) {
       files += "," + (physical_clock_ready ? clock_sdc_path : sdc);
     }
@@ -10929,8 +10939,7 @@ int pcrs_replay(int argc, char** argv) {
       r.default_constraints = true;
       ranker                = std::make_unique<livehd::timing::fast::Physical_ranker>(std::move(r));
     }
-    std::vector<std::string> libraries
-        = absl::StrSplit(synth_set(opts, "macro_liberty", ""), absl::ByAnyChar(", \t\n"), absl::SkipEmpty());
+    std::vector<std::string> libraries = absl::StrSplit(resolve_macro_liberty(opts), absl::ByAnyChar(", \t\n"), absl::SkipEmpty());
     std::fprintf(stderr,
                  "pcrs-replay: %zu components, %zu nets, clock ports %s, timed search %s\n",
                  fp.components.size(),

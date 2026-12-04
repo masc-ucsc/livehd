@@ -16,6 +16,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "bench.hpp"
 #include "bitwidth_range.hpp"
 #include "bitwidth_rewrite.hpp"
 #include "diag.hpp"
@@ -25,7 +26,6 @@
 #include "mask_eval.hpp"
 #include "node_util.hpp"
 #include "pass_bitwidth.hpp"
-#include "perf_tracing.hpp"
 #include "split_selfref.hpp"
 
 // "sbits not constrained/known" sentinel. Bits are a plain int32 attr now
@@ -116,10 +116,7 @@ void Bitwidth::do_trans(const std::shared_ptr<hhds::Graph>& g) {
   auto gio  = g->get_io();
   auto name = gio ? std::string{gio->get_name()} : std::string{};
 
-  TRACE_EVENT("pass", nullptr, [&name](perfetto::EventContext ctx) {
-    std::string converted_str{(char)('A' + (trace_module_cnt++ % 25))};
-    ctx.event()->set_name(absl::StrCat(converted_str, name));
-  });
+  LHD_BENCH("pass", "bitwidth", name);
 
 #ifndef NDEBUG
   // Internal hints may be stale after cprop, or absent after bitfuzz. They

@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
-#include "perf_tracing.hpp"
+#include "bench.hpp"
 #include "str_tools.hpp"
 
 static Pass_plugin sample("Pass_lnastfmt", Pass_lnastfmt::setup);
@@ -22,7 +22,7 @@ void Pass_lnastfmt::setup() {
 }
 
 void Pass_lnastfmt::fmt_begin(Eprp_var& var) {
-  TRACE_EVENT("pass", "lnastfmt");
+  LHD_BENCH("pass", "lnastfmt");
 
   Pass_lnastfmt p(var);
 

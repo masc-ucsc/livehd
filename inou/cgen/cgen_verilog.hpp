@@ -28,7 +28,6 @@ private:
   std::string_view  odir;
   const bool        srcmap;  // emit an ECMA-426 .map sidecar
   bool              structural_wiring_ = false;
-  static inline int trace_module_cnt   = 0;
 
   // Re-keyed onto hhds::Class_index — the migration moved cgen off
   // Lgraph::Node_pin::Compact_class / Node::Compact_class.

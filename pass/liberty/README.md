@@ -11,6 +11,17 @@ external process. Invalid syntax/data throws; unsupported table models remain
 explicitly unavailable on the affected arc. Duplicate cell names across corners
 are rejected. Behavioral model generation and its defaults remain unchanged.
 
+`//pass/liberty:liberty_merge` turns a `synth.liberty` list (`a.lib,b.lib,...`, read in order like repeated
+OpenROAD `read_liberty` calls) into ONE library group per inferred corner, so every reader keeps taking a single
+file. Libraries at one operating condition (`nom_process`/`nom_voltage`/`nom_temperature`) merge and keep the first
+model read of each cell (a later different one is a warning); a cell modelled differently at another condition makes
+both libraries corner-specific, and a library that conflicts with none joins every corner. A table template
+redefined under the same name with other axes is renamed for its library. A library of other units is not merged:
+the kernel hands it to the timers like a `synth.macro_liberty` file. The kernel (`resolve_liberty` in
+`lhd/lhd_kernel_common.cpp`) writes the merged files under `<workdir>/liberty/`, ranks the corners by the FO4 delay
+of their smallest inverter (slowest: mapping, sizing, setup; fastest: hold) and reports them under
+`-d synth.liberty`.
+
 `lhd pass liberty gensim <file.lib> --emit-dir lg:models` reads a Liberty file
 (via ABC's `read_lib`) and emits one **LGraph behavioral model per combinational
 cell**. Each model is a `Graph` named exactly after the Mio cell, with input pins

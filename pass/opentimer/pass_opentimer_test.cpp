@@ -1255,6 +1255,48 @@ protected:
     EXPECT_EQ(captures, 3 + 3 + 3 + 4 + 2);  // wa, ra, rb, din, port 0/2 enables
   }
 };
+// A synth.liberty list of two corners reaches the pass as its setup and hold libraries.
+TEST_F(SdcClock, ALibraryPairIsReadAsMaxThenMin) {
+  const auto library = [&](const std::string& name, int delay) {
+    const auto path = directory + "/" + name + ".lib";
+    std::ofstream(path) << std::format(R"lib(library({}) {{
+    time_unit : "1ps"; capacitive_load_unit(1,ff);
+    cell(BUF) {{
+      area : 1;
+      pin(A) {{ direction : input; capacitance : 1; }}
+      pin(Y) {{ direction : output; function : "A";
+        timing() {{ related_pin : "A"; timing_sense : positive_unate;
+          cell_rise(scalar) {{ values("{}"); }} cell_fall(scalar) {{ values("{}"); }}
+          rise_transition(scalar) {{ values("1"); }} fall_transition(scalar) {{ values("1"); }}
+        }}
+      }}
+    }}
+  }})lib",
+                                       name,
+                                       delay,
+                                       delay);
+    return path;
+  };
+  class Probe : public Pass_opentimer {
+  public:
+    explicit Probe(const Eprp_var& var) : Pass_opentimer(var) { timer.set_num_threads(1); }
+    using Pass_opentimer::ensure_libs;
+    using Pass_opentimer::timer;
+  };
+  const auto slow = library("slow", 30), fast = library("fast", 10);
+  var.dict["files"] = slow + "," + fast;
+  var.set_stage_labels(var.dict);
+  Probe pair(var);
+  pair.ensure_libs();
+  EXPECT_EQ(pair.timer.celllib(ot::MAX)->name, "slow");
+  EXPECT_EQ(pair.timer.celllib(ot::MIN)->name, "fast");  // not the first library's BUF kept in both splits
+  var.dict["files"] = slow;
+  var.set_stage_labels(var.dict);
+  Probe one(var);
+  one.ensure_libs();
+  EXPECT_EQ(one.timer.celllib(ot::MAX)->name, "slow");
+  EXPECT_EQ(one.timer.celllib(ot::MIN)->name, "slow");
+}
 TEST_F(PhysicalMemory, TargetOnlyClockConstrainsEveryCaptureButNotClockPins) { check(time(false, "per_port_clock")); }
 TEST_F(PhysicalMemory, PortsWithoutAClockPinCaptureInTheMemoryClock) { check(time(true, "shared_clock")); }
 TEST_F(PhysicalMemory, CriticalModeDoesNotTimeClockPinsAsCaptures) { check(time(false, "critical", true)); }

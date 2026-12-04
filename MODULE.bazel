@@ -292,7 +292,8 @@ git_repository(
 # For local co-development swap the git_repository above for:
 # local_repository(name = "opentimer", path = "../OpenTimer")
 
-# Perfetto
+# Perfetto SDK: only for hhds's own `--define hhds_profiling=1` build (its labels resolve here). LiveHD does not
+# link it: `lhd --bench` (core/bench.hpp) writes its trace without it.
 http_archive(
     name = "com_google_perfetto",
     build_file = "//packages:perfetto.BUILD",

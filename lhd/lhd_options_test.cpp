@@ -1,5 +1,8 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -1173,4 +1176,126 @@ TEST(LhdOptions, RetiredFormalTimeLimitsAreRefused) {
     EXPECT_TRUE(std::any_of(listed.begin(), listed.end(), [&](const auto& o) { return o.name == name; }));
   }
   EXPECT_TRUE(lhd::retired_set_hint("pass.lec", "watchdog_s").empty());
+}
+
+TEST(LhdOptions, OptionFilesExpandInPlace) {
+  namespace fs   = std::filesystem;
+  const auto dir = fs::temp_directory_path() / std::format("lhd_option_files_{}", ::getpid());
+  fs::create_directories(dir);
+  const auto put = [&](const std::string& name, const std::string& text) {
+    const auto path = (dir / name).string();
+    std::ofstream(path) << text;
+    return path;
+  };
+  const auto libs = put("libs.opts", "# the cell libraries\n--set synth.liberty=a.lib,b.lib\n");
+  const auto main = put("run.opts",
+                        "synth  --top 'my top'   # one option or several per line\n"
+                        "--set \"synth.sdc=dir with blank/top.sdc\" \\\n  --workdir W\\ 1\n"
+                        "@" + libs + "\n"
+                        "''  top.v \\#not-a-comment a#b\n");
+  using Args = std::vector<std::string>;
+  EXPECT_EQ(lhd::expand_option_files({"lhd", "@" + main, "--stats"}),
+            (Args{"lhd",
+                  "synth",
+                  "--top",
+                  "my top",
+                  "--set",
+                  "synth.sdc=dir with blank/top.sdc",
+                  "--workdir",
+                  "W 1",
+                  "--set",
+                  "synth.liberty=a.lib,b.lib",
+                  "",
+                  "top.v",
+                  "#not-a-comment",
+                  "a#b",
+                  "--stats"}));
+  // argv[0], a lone '@' and everything after a bare `--` stay as they are.
+  EXPECT_EQ(lhd::expand_option_files({"@lhd", "@", "--", "@" + main}), (Args{"@lhd", "@", "--", "@" + main}));
+  const auto raw = put("raw.opts", "sim -- @kept\n");
+  EXPECT_EQ(lhd::expand_option_files({"lhd", "@" + raw, "@" + libs}), (Args{"lhd", "sim", "--", "@kept", "@" + libs}));
+
+  // The expanded options parse like typed ones.
+  auto               args = lhd::expand_option_files({"lhd", "@" + main});
+  std::vector<char*> argv;
+  for (auto& a : args) {
+    argv.push_back(a.data());
+  }
+  argv.resize(10);  // up to the Liberty list
+  lhd::Options opts;
+  try {
+    opts = lhd::parse_args(static_cast<int>(argv.size()), argv.data());
+  } catch (const lhd::Lhd_error& error) {
+    FAIL() << error.msg;
+  }
+  EXPECT_EQ(opts.command, "synth");
+  EXPECT_EQ(opts.top, "my top");
+  EXPECT_EQ(opts.workdir, "W 1");
+  EXPECT_TRUE(std::ranges::find(opts.sets, std::pair<std::string, std::string>{"synth.liberty", "a.lib,b.lib"}) != opts.sets.end());
+
+  const auto expect_error = [](const std::vector<std::string>& given, std::string_view cls, std::string_view text) {
+    try {
+      (void)lhd::expand_option_files(given);
+      FAIL() << "accepted " << given.back();
+    } catch (const lhd::Lhd_error& error) {
+      EXPECT_EQ(error.cls, cls);
+      EXPECT_NE(error.msg.find(text), std::string::npos) << error.msg;
+    }
+  };
+  expect_error({"lhd", "@" + (dir / "absent.opts").string()}, "missing_file", "options file not found");
+  expect_error({"lhd", "@" + dir.string()}, "missing_file", "options file not found");
+  const auto fifo = (dir / "pipe.opts").string();
+  ASSERT_EQ(::mkfifo(fifo.c_str(), 0600), 0);
+  expect_error({"lhd", "@" + fifo}, "missing_file", "options file not found");
+  expect_error({"lhd", "@" + put("open.opts", "--top 'unfinished\n")}, "usage", "unterminated ' quote");
+  const auto loop = (dir / "loop.opts").string();
+  put("loop.opts", "--stats @" + loop + "\n");
+  expect_error({"lhd", "@" + loop}, "usage", "includes itself");
+  fs::remove_all(dir);
+}
+
+// Benchmark recording is an output of the invocation.
+TEST(LhdOptions, BenchIsAFlagNotAnInput) {
+  const auto parse = [](std::vector<std::string> args) {
+    std::vector<char*> argv;
+    for (auto& arg : args) {
+      argv.push_back(arg.data());
+    }
+    return lhd::parse_args(static_cast<int>(argv.size()), argv.data());
+  };
+  const auto plain = parse({"lhd", "compile", "unused.prp"});
+  EXPECT_FALSE(plain.bench);
+  EXPECT_TRUE(plain.bench_path.empty());
+
+  const auto bare = parse({"lhd", "compile", "unused.prp", "--bench"});
+  EXPECT_TRUE(bare.bench);
+  EXPECT_FALSE(bare.bench_hw);
+  EXPECT_EQ(bare.bench_path, "lhd_bench.json");
+  EXPECT_EQ(bare.sets, plain.sets);
+  EXPECT_EQ(bare.files, plain.files) << "the word after --bench is a source, not its value";
+  EXPECT_EQ(lhd::compute_run_id(bare), lhd::compute_run_id(plain));
+
+  const auto named = parse({"lhd", "--bench=out/trace.json", "synth", "unused.prp"});
+  EXPECT_EQ(named.bench_path, "out/trace.json");
+  EXPECT_EQ(named.command, "synth");
+
+  const auto hw = parse({"lhd", "compile", "unused.prp", "--bench-hw"});
+  EXPECT_TRUE(hw.bench && hw.bench_hw);
+  EXPECT_EQ(hw.bench_path, "lhd_bench.json");
+
+  // after a bare -- everything belongs to the source reader
+  const auto raw = parse({"lhd", "compile", "unused.v", "--", "--bench"});
+  EXPECT_FALSE(raw.bench);
+
+  std::vector<std::string> bad{"lhd", "compile", "unused.prp", "--bench="};
+  std::vector<char*>       argv;
+  for (auto& arg : bad) {
+    argv.push_back(arg.data());
+  }
+  try {
+    (void)lhd::parse_args(static_cast<int>(argv.size()), argv.data());
+    FAIL() << "accepted --bench=";
+  } catch (const lhd::Lhd_error& error) {
+    EXPECT_EQ(error.cls, "usage");
+  }
 }

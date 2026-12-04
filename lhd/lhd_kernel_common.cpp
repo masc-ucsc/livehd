@@ -24,10 +24,10 @@
 #include <set>
 #include <sstream>
 
-#include "option_text.hpp"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/strings/ascii.h"
+#include "absl/strings/str_join.h"
 #include "absl/strings/str_split.h"
 #include "bitwidth.hpp"
 #include "cgen_verilog.hpp"
@@ -35,6 +35,7 @@
 #include "core/debug_env.hpp"
 #include "core/metadata.hpp"
 #include "diag.hpp"
+#include "fflop.hpp"
 #include "file_name.hpp"  // livehd::unit_file_stem — the shared long-name policy
 #include "file_output.hpp"
 #include "file_utils.hpp"
@@ -44,29 +45,29 @@
 #include "hhds/graph.hpp"
 #include "hhds/tree.hpp"
 #include "host_mem.hpp"
-#include "liberty_dff.hpp"
-#include "liberty_text.hpp"
 #include "job_manager.hpp"
 #include "lhd_compile_cache.hpp"
-#include "fflop.hpp"
 #include "lhd_kernel_internal.hpp"
 #include "lhd_sim_options.hpp"
+#include "liberty_dff.hpp"
+#include "liberty_merge.hpp"
+#include "liberty_text.hpp"
 #include "lnast.hpp"
 #include "lnast_sim.hpp"
-#include "tb_llvm.hpp"
 #include "log.hpp"
 #include "node_util.hpp"
-#include "width_validation.hpp"
+#include "option_text.hpp"
 #include "pass.hpp"
 #include "pass/place/sdc_subset.hpp"
 #include "pass/timing/sdc.hpp"
-#include "perf_tracing.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
 #include "satopt_stages.hpp"
 #include "str_tools.hpp"
 #include "synth_policy.hpp"
+#include "tb_llvm.hpp"
+#include "width_validation.hpp"
 #include "woothash.hpp"
 
 namespace lhd {
@@ -760,9 +761,6 @@ void expand_fflop_cells(Eprp_var& var) {
 
 // Run one registered EPRP method synchronously, stdout captured to a log.
 void run_step(std::string_view method, Eprp_var& var, const Eprp_var::Eprp_dict& labels, Options& opts, Result& res) {
-  // One perfetto slice per pipeline step (`--define profiling=1` builds; a
-  // plain build compiles this away), so the trace timeline reads as the recipe.
-  TRACE_EVENT("pass", perfetto::DynamicString{std::string(method)});
   // A sim built with sim.debug=true keeps unproven memory addresses and checks
   // them at run time; any other build must prove them. Set for EVERY step: a
   // compile-cache hit skips pass.bitwidth, yet cgen's own bitwidth runs
@@ -936,7 +934,9 @@ livehd::timing::fast::Sdc sdc_alone(const std::string& path) {
 }
 }  // namespace
 
-std::string synth_liberty_or_default(const Options& opts) {
+namespace {
+// synth.liberty as given: one file, or a comma-separated list read in order (OpenROAD's repeated read_liberty).
+std::string liberty_option_or_default(const Options& opts) {
   auto lib = synth_set(opts, "liberty", "");
   if (lib.empty()) {
     if (const char* tech = std::getenv("LHD_TECH_DIR"); tech != nullptr && *tech != '\0') {
@@ -944,6 +944,278 @@ std::string synth_liberty_or_default(const Options& opts) {
     }
   }
   return lib;
+}
+
+std::vector<std::string> comma_list(std::string_view value) {
+  std::vector<std::string> items;
+  for (const auto part : absl::StrSplit(value, ',')) {
+    if (const auto item = absl::StripAsciiWhitespace(part); !item.empty()) {
+      items.emplace_back(item);
+    }
+  }
+  return items;
+}
+
+// A Liberty list as the files its readers take (pass/liberty/liberty_merge.hpp): one merged library group per
+// inferred corner, and the files kept apart because their units differ.
+struct Liberty_resolution {
+  std::string              setup;     // the slowest corner: what every single-Liberty reader maps to and times with
+  std::string              hold;      // the fastest corner when the list holds several, else empty
+  std::vector<std::string> separate;  // read by the timers like synth.macro_liberty
+  std::string              summary;
+  std::vector<std::string> notes, warnings;
+};
+
+constexpr std::string_view kLibertyMergeVersion = "liberty-merge-2";
+
+bool load_liberty_manifest(const fs::path& manifest, Liberty_resolution& out) {
+  std::ifstream in(manifest);
+  if (!in) {
+    return false;
+  }
+  std::string line;
+  if (!std::getline(in, line) || line != kLibertyMergeVersion) {
+    return false;
+  }
+  bool complete = false;
+  while (std::getline(in, line)) {
+    const auto tab   = line.find('\t');
+    const auto key   = line.substr(0, tab);
+    const auto value = tab == std::string::npos ? std::string{} : line.substr(tab + 1);
+    if (key == "setup") {
+      out.setup = value;
+    } else if (key == "hold") {
+      out.hold = value;
+    } else if (key == "separate") {
+      out.separate.push_back(value);
+    } else if (key == "summary") {
+      out.summary = value;
+    } else if (key == "note") {
+      out.notes.push_back(value);
+    } else if (key == "warning") {
+      out.warnings.push_back(value);
+    } else if (key == "end") {
+      complete = true;
+    }
+  }
+  std::error_code ec;
+  return complete && fs::is_regular_file(out.setup, ec) && (out.hold.empty() || fs::is_regular_file(out.hold, ec));
+}
+
+void write_whole_file(const fs::path& path, std::string_view text) {
+  // Another lhd process may write the same content-named file: publish it with a rename.
+  const auto partial = fs::path(path.string() + std::format(".{}.tmp", ::getpid()));
+  {
+    std::ofstream out(partial, std::ios::binary | std::ios::trunc);
+    out.write(text.data(), static_cast<std::streamsize>(text.size()));
+    out.close();
+    if (!out) {
+      std::error_code ec;
+      fs::remove(partial, ec);
+      throw Lhd_error{"io", std::format("cannot write {}", partial.string()), ""};
+    }
+  }
+  fs::rename(partial, path);
+}
+
+const Liberty_resolution& resolve_liberty_list(const Options& opts, const std::vector<std::string>& files) {
+  static std::mutex                                mutex;
+  static std::map<std::string, Liberty_resolution> resolved;
+  // Under a user workdir the merged files are its artifacts; without one they are content-named files of a
+  // per-user cache directory, so a rerun (or a worker process of this run) finds them instead of merging again.
+  const fs::path dir = !opts.workdir.empty() && !opts.workdir_scratch
+                           ? fs::path(opts.workdir) / "liberty"
+                           : fs::temp_directory_path() / std::format("lhd_liberty_{}", static_cast<unsigned long>(::getuid()));
+  const std::scoped_lock lock(mutex);
+  const auto             memo = absl::StrJoin(files, ",") + "\n" + dir.string();
+  if (const auto it = resolved.find(memo); it != resolved.end()) {
+    return it->second;
+  }
+  livehd::bench::Scope bench_phase;  // reading the list and, the first time, merging it
+  bench_phase.begin_phase("synth.liberty");
+  const std::string_view                       hint = "synth.liberty takes one Liberty file or a comma-separated list of them";
+  std::vector<livehd::liberty::Liberty_source> sources;
+  std::string                                  digest{kLibertyMergeVersion};
+  for (const auto& path : files) {
+    if (std::error_code ec; !fs::is_regular_file(path, ec)) {
+      throw Lhd_error{"missing_file", std::format("Liberty cell library not found: {}", path), std::string(hint)};
+    }
+    auto text = livehd::liberty::read_liberty_file(path);
+    if (!text) {
+      throw Lhd_error{"io", std::format("cannot read the Liberty cell library {}", path), std::string(hint)};
+    }
+    digest += std::format("|{}:{:016x}", path, lh::woothash64(text->data(), text->size(), 1021));
+    sources.push_back({path, std::move(*text)});
+  }
+  const auto         id       = std::format("{:016x}", lh::woothash64(digest.data(), digest.size(), 1021));
+  const auto         manifest = dir / (id + ".txt");
+  Liberty_resolution out;
+  if (!load_liberty_manifest(manifest, out)) {
+    out = {};
+    livehd::liberty::Liberty_plan plan;
+    try {
+      plan = livehd::liberty::merge_liberty(sources);
+    } catch (const std::invalid_argument& error) {
+      throw Lhd_error{"config",
+                      std::string("cannot read the synth.liberty list as one library: ") + error.what(),
+                      "a library of other units that models cells of several corners needs its own merge; a hard macro "
+                      "library can also go in synth.macro_liberty"};
+    }
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec) {
+      throw Lhd_error{"io", std::format("cannot create {}: {}", dir.string(), ec.message()), ""};
+    }
+    struct Corner {
+      std::string path;
+      double      fo4_ps = 0;
+      double      volt   = 0;
+    };
+    std::vector<Corner> corners;
+    bool                measured = true, volted = true;
+    for (const auto& corner : plan.corners) {
+      auto& c = corners.emplace_back();
+      c.path  = corner.verbatim ? corner.files.front() : (dir / std::format("{}.{}.lib", id, corner.name)).string();
+      if (!corner.verbatim) {
+        write_whole_file(c.path, corner.text);
+      }
+      if (plan.corners.size() > 1) {  // rank the corners by the FO4 delay of their smallest inverter
+        const auto proxy  = livehd::liberty::tech_proxy(c.path);
+        c.fo4_ps          = proxy ? proxy->not_fo4_ps : 0;
+        c.volt            = proxy && proxy->voltage ? *proxy->voltage : 0;
+        measured         &= c.fo4_ps > 0;
+        volted           &= c.volt > 0;
+      }
+    }
+    // The slowest corner times setup (and is the one mapped to), the fastest hold. Without an inverter delay to
+    // compare, the lower supply is the slower corner; without that either, the first listed is the setup corner.
+    size_t           setup = 0, hold = corners.size() - 1;
+    std::string_view ranked_by = "list order";
+    if (corners.size() > 1 && (measured || volted)) {
+      const auto slowness = [&](const Corner& c) { return measured ? c.fo4_ps : -c.volt; };
+      for (size_t i = 0; i < corners.size(); ++i) {
+        if (slowness(corners[i]) > slowness(corners[setup])) {
+          setup = i;
+        }
+        if (slowness(corners[i]) < slowness(corners[hold])) {
+          hold = i;
+        }
+      }
+      ranked_by = measured ? "inverter FO4 delay" : "supply voltage";
+    }
+    out.setup    = corners[setup].path;
+    out.hold     = corners.size() > 1 ? corners[hold].path : std::string{};
+    out.separate = plan.separate;
+    out.notes    = plan.notes;
+    out.warnings = plan.warnings;
+    if (corners.size() == 1) {
+      out.summary = std::format("synth.liberty: {} files, one corner {} ({} cells) -> {}",
+                                files.size(),
+                                plan.corners[0].name,
+                                plan.corners[0].cells,
+                                out.setup);
+    } else {
+      out.summary = std::format("synth.liberty: {} files, {} corners (ranked by {}):", files.size(), corners.size(), ranked_by);
+      for (size_t i = 0; i < corners.size(); ++i) {
+        out.summary += std::format(
+            "{} {}{} [{} cells{}; {}] -> {}",
+            i ? ";" : "",
+            plan.corners[i].name,
+            i == setup  ? " = setup, mapping and sizing"
+            : i == hold ? " = hold"
+                        : " = not timed",
+            plan.corners[i].cells,
+            measured ? std::format(", FO4 {:.2f} ps", corners[i].fo4_ps) : "",
+            absl::StrJoin(plan.corners[i].files,
+                          ",",
+                          [](std::string* text, const std::string& path) { text->append(fs::path(path).filename().string()); }),
+            corners[i].path);
+      }
+    }
+    std::string text{kLibertyMergeVersion};
+    text += "\nsetup\t" + out.setup + "\n";
+    if (!out.hold.empty()) {
+      text += "hold\t" + out.hold + "\n";
+    }
+    for (const auto& path : out.separate) {
+      text += "separate\t" + path + "\n";
+    }
+    text += "summary\t" + out.summary + "\n";
+    for (const auto& note : out.notes) {
+      text += "note\t" + note + "\n";
+    }
+    for (const auto& warning : out.warnings) {
+      text += "warning\t" + warning + "\n";
+    }
+    write_whole_file(manifest, text + "end\n");
+  }
+  for (const auto& warning : out.warnings) {
+    livehd::diag::warn("synth.liberty", "liberty-merge", "io").msg("{}", warning).emit();
+  }
+  for (const auto& note : out.notes) {
+    livehd::diag::outcome("synth.liberty", "liberty-separate", "progress").msg("{}", note).emit();
+  }
+  livehd::diag::outcome("synth.liberty", "liberty-corners", "progress").msg("{}", out.summary).emit();
+  return resolved.emplace(memo, std::move(out)).first->second;
+}
+}  // namespace
+
+std::vector<std::string> liberty_option_files(const Options& opts) { return comma_list(liberty_option_or_default(opts)); }
+
+std::string synth_liberty_or_default(const Options& opts) {
+  auto lib = liberty_option_or_default(opts);
+  if (lib.find(',') == std::string::npos) {
+    return lib;
+  }
+  try {
+    return resolve_liberty_list(opts, comma_list(lib)).setup;
+  } catch (const Lhd_error&) {
+    return lib;  // no error here by contract: resolve_liberty reports it
+  }
+}
+
+// Resolve THE Liberty: synth.liberty, else the sky130 default under
+// $LHD_TECH_DIR. `synth.liberty` is the ONE spelling every Liberty reader
+// shares -- `lhd synth` (pass.abc + pass.opentimer) and the standalone
+// `lhd pass abc` / `lhd pass opentimer` all resolve through here, so no two
+// of them can ever fall back to a different file. A missing library is a
+// directed missing_file error. A comma-separated list resolves to the merged
+// library of its setup corner (resolve_liberty_list).
+std::string resolve_liberty(const Options& opts) {
+  const auto files = liberty_option_files(opts);
+  if (files.empty()) {
+    throw Lhd_error{"missing_file",
+                    "no Liberty cell library: neither --set synth.liberty nor $LHD_TECH_DIR is set",
+                    "pass --set synth.liberty=cells.lib, or point LHD_TECH_DIR at a sky130 PDK (install one with `ciel`)"};
+  }
+  if (files.size() > 1) {
+    return resolve_liberty_list(opts, files).setup;
+  }
+  if (!fs::is_regular_file(files.front())) {
+    throw Lhd_error{"missing_file",
+                    std::format("Liberty cell library not found: {}", files.front()),
+                    "pass --set synth.liberty=cells.lib, or point LHD_TECH_DIR at a sky130 PDK (install one with `ciel`)"};
+  }
+  return files.front();
+}
+
+std::string resolve_liberty_hold(const Options& opts) {
+  const auto files = liberty_option_files(opts);
+  return files.size() > 1 ? resolve_liberty_list(opts, files).hold : std::string{};
+}
+
+std::string resolve_macro_liberty(const Options& opts) {
+  auto       macros = synth_set(opts, "macro_liberty", "");
+  const auto files  = liberty_option_files(opts);
+  if (files.size() > 1) {
+    try {
+      for (const auto& path : resolve_liberty_list(opts, files).separate) {
+        macros += (macros.empty() ? "" : ",") + path;
+      }
+    } catch (const Lhd_error&) {  // a flow that maps reports it through resolve_liberty
+    }
+  }
+  return macros;
 }
 
 livehd::placement::late::Sdc_units liberty_sdc_units(const std::string& liberty_path) {
@@ -1171,8 +1443,6 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
         explicit_fraction = true;
       } else if (k == "synth.sdc") {
         sdc = v;
-      } else if (k == "synth.liberty") {
-        liberty = v;
       }
     }
     if (!frac.empty()) {
@@ -1183,9 +1453,7 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
       }
       // The SDC time unit is the Liberty unit of the library the mapper reads: synth.liberty, else the
       // $LHD_TECH_DIR default (an empty path silently meant ps: a 1 ns sky130 clock became 1 ps and `&nf -D 0.400`).
-      if (liberty.empty()) {
-        liberty = synth_liberty_or_default(opts);
-      }
+      liberty           = synth_liberty_or_default(opts);
       const auto period = sdc.empty() ? std::nullopt : sdc_min_clock_period_ps(sdc, liberty);
       if (!period && explicit_fraction) {
         throw Lhd_error{"usage",
@@ -1224,8 +1492,7 @@ void merge_mapper_sets(const Options& opts, std::string_view method, Eprp_var::E
     }
   }
   if (!labels.contains("io_load")) {
-    std::string liberty = synth_set(opts, "liberty", "");
-    labels["io_load"]   = resolve_io_load(opts, liberty.empty() ? synth_liberty_or_default(opts) : liberty);
+    labels["io_load"] = resolve_io_load(opts, synth_liberty_or_default(opts));
   }
   // One default for both mappers where the passes used to differ (an explicit synth.<key> was forwarded above).
   for (const auto& [key, def] : {std::pair{"area_relax", "100"},
@@ -2431,7 +2698,7 @@ void record_invocation(const Options& opts, std::string_view command, const std:
       }
       break;
     }
-    if (a == "--setup-only" || a == "--run-only") {
+    if (a == "--setup-only" || a == "--run-only" || a == "--bench" || a == "--bench-hw" || a.starts_with("--bench=")) {
       continue;
     }
     if (a == "--workdir") {

@@ -16,7 +16,7 @@
 #include "liberty_dff.hpp"
 #include "inou_slang.hpp"
 
-#include "perf_tracing.hpp"
+#include "bench.hpp"
 
 // clang-format on
 
@@ -192,7 +192,7 @@ void Inou_slang::setup() {
 Inou_slang::Inou_slang(const Eprp_var& var) : Pass("inou.slang", var) {}
 
 void Inou_slang::work(Eprp_var& var) {
-  TRACE_EVENT("verilog", "verilog_tolnast");
+  LHD_BENCH("verilog", "verilog_tolnast");
   Inou_slang p(var);
 
   std::vector<char*> argv;

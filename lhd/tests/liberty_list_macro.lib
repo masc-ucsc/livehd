@@ -1,0 +1,24 @@
+/* Fixture of lhd_liberty_list_test.sh: a hard macro in ns/pF beside standard cells in ps/fF. It cannot join their
+ * library group, so a synth.liberty list keeps it as its own library (read like a synth.macro_liberty file).
+ */
+library(liberty_list_macro) {
+  delay_model : table_lookup;
+  time_unit : "1ns";
+  capacitive_load_unit (1,pf);
+  voltage_unit : "1V";
+  nom_process : 1;
+  nom_voltage : 0.7;
+  nom_temperature : 25;
+
+  cell(liberty_list_ram) {
+    area : 100;
+    pin(CLK) { direction : input; capacitance : 0.002; clock : true; }
+    pin(D) { direction : input; capacitance : 0.001; }
+    pin(Q) { direction : output;
+      timing() { related_pin : "CLK"; timing_type : rising_edge;
+        cell_rise(scalar) { values("0.1"); } cell_fall(scalar) { values("0.1"); }
+        rise_transition(scalar) { values("0.01"); } fall_transition(scalar) { values("0.01"); }
+      }
+    }
+  }
+}

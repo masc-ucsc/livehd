@@ -3,7 +3,7 @@
 #include "inou_prp.hpp"
 
 #include "absl/strings/str_split.h"
-#include "perf_tracing.hpp"
+#include "bench.hpp"
 #include "prp2lnast.hpp"
 
 static Pass_plugin sample("inou_prp", Inou_prp::setup);
@@ -18,7 +18,7 @@ void Inou_prp::setup() {
 Inou_prp::Inou_prp(const Eprp_var& var) : Pass("inou.prp", var) {}
 
 void Inou_prp::parse_to_lnast(Eprp_var& var) {
-  TRACE_EVENT("inou", "PRP_parse_to_lnast");
+  LHD_BENCH("inou", "PRP_parse_to_lnast");
 
   Inou_prp p(var);
 

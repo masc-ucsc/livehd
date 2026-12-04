@@ -2,6 +2,7 @@
 #include "report.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
 #include <functional>
@@ -225,16 +226,21 @@ std::string report_json(hhds::GraphLibrary& library, std::string_view top, const
   // Synthesis: the mapped hierarchy is timed in place. The hierarchical traversal binds every cell occurrence to the
   // numeric netlist (no flattened copy), the wire estimate goes straight into the engine's per-net arrays, and the
   // design is evaluated once.
-  auto                  graph   = io->get_graph();
-  const auto            liberty = liberty::timing::parse(inputs.liberty_text);
-  const auto*           corner  = &liberty;
-  const std::string     name    = inputs.corner_name.empty() ? std::string{"corner0"} : inputs.corner_name;
-  const auto            types   = Cell_types::build(std::span<const liberty::timing::Library* const>(&corner, 1),
-                                                    std::span<const std::string>(&name, 1));
-  const Sdc_units       units{liberty.time_unit_ps, liberty.capacitance_unit_ff};
-  const auto            bound   = bind_hier(*graph, types);
-  const Bound_names     names(bound);
-  auto                  constraints = read_constraints(inputs.sdc_text, units, *bound.netlist, &names);
+  const auto                              graph   = io->get_graph();
+  const auto                              liberty = liberty::timing::parse(inputs.liberty_text);
+  std::optional<liberty::timing::Library> hold;
+  if (!inputs.hold_liberty_text.empty()) {
+    hold.emplace(liberty::timing::parse(inputs.hold_liberty_text));
+  }
+  const std::array<const liberty::timing::Library*, 2> libraries{&liberty, hold ? &*hold : nullptr};
+  const std::array<std::string, 2>                     corner_names{inputs.corner_name.empty() ? "corner0" : inputs.corner_name,
+                                                                    inputs.hold_corner_name};
+  const size_t                                         corners = hold ? 2 : 1;
+  const auto        types = Cell_types::build(std::span(libraries).first(corners), std::span(corner_names).first(corners));
+  const Sdc_units   units{liberty.time_unit_ps, liberty.capacitance_unit_ff};
+  const auto        bound = bind_hier(*graph, types);
+  const Bound_names names(bound);
+  auto              constraints = read_constraints(inputs.sdc_text, units, *bound.netlist, &names);
   complete_constraints(constraints, *bound.netlist, inputs.sdc_text.empty(), true, Physical_ranker::Options{}.default_period_ps,
                        inputs.io_load_ff);
   if (inputs.physical_clock_tree) {
@@ -245,7 +251,9 @@ std::string report_json(hhds::GraphLibrary& library, std::string_view top, const
   Timed timed;
   timed.unsupported = constraints.unsupported;
   timed.unsupported.insert(timed.unsupported.end(), bound.unsupported.begin(), bound.unsupported.end());
-  Engine engine(*bound.netlist, std::move(constraints));
+  Options engine_options;
+  engine_options.setup_corners = 1;
+  Engine engine(*bound.netlist, std::move(constraints), std::move(engine_options));
   if (!inputs.wire_length_um.empty() && (inputs.wire_cap_ff_um > 0 || inputs.wire_res_ohm_um > 0)) {
     engine.set_wire(star_wire(*bound.netlist, inputs));
   }
@@ -277,7 +285,12 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
   Physical_ranker::Options options;
   options.liberty_texts.push_back(inputs.liberty_text);
   options.corner_names.push_back(inputs.corner_name);
-  options.sdc_text            = inputs.sdc_text;
+  if (!inputs.hold_liberty_text.empty()) {
+    options.liberty_texts.push_back(inputs.hold_liberty_text);
+    options.corner_names.push_back(inputs.hold_corner_name);
+  }
+  options.engine.setup_corners = 1;
+  options.sdc_text             = inputs.sdc_text;
   options.default_constraints = true;
   options.propagate_clocks    = inputs.physical_clock_tree;
   options.output_load_ff      = inputs.io_load_ff;
