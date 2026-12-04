@@ -881,26 +881,31 @@ lhd synth <same sources and options> --workdir W_ctl --from pass.pcrs.clock.fina
 ```
 
 The box covers the macro at its old and new position plus
-`window.margin_um` (5). Standard cells inside it are legalized around the new
-position with everything outside frozen; `window.iterations` above 1 also runs
-that many local global-placement iterations. Gate sizing and buffer-tree repair
-then run on cells inside the box (`window.rounds`, 2);
-`window.unbuffer=true` first bypasses the earlier repair buffers there. The
-final clock tree is rebuilt for the whole design, and final legalization and
-timing run without the route-aware placement rounds. `place/window_edit.json`
-reports the box, what changed inside and outside it, and timing before CTS.
+`window.margin_um` (5). Standard cells inside it go through local global
+placement and legalization with the exterior frozen. `window.iterations`
+defaults to 1. With a higher cap such as 1000, local global placement keeps
+the timing net weights of the accepted run and can stop when the cells are spread.
+Gate sizing and buffer-tree repair then run on cells inside the box
+(`window.rounds`, 2); `window.unbuffer=true` first bypasses the earlier repair
+buffers there. The final clock tree is rebuilt for the whole design, and final
+legalization and timing run without the route-aware placement rounds.
+`place/window_edit.json` reports the box, what changed inside and outside it,
+and timing before CTS.
 
 Judge the move by comparing the two runs, not by comparing either one with the
-original. The position must put the macro's pins on routing tracks.
+original. The position must put the macro's pins on routing tracks. A box much
+larger than the core (`window.margin_um=100`) re-places the whole design from
+the same checkpoint and is the reference to check a small box against.
 
-Treat the result as a screen, not a verdict. On three moves in a 15k-cell core a
-window run was several times faster than a full run, but it compressed the TNS
-change of the one clearly bad position to a size comparable with the spread
-between its own controls, and it overstated wirelength growth. More local
-iterations (200) showed that bad position clearly but got the direction of a
-small move wrong: the local global placement does not converge in the box.
-Confirm a candidate with a full run before keeping it. The result is not merged
-back into a live GUI session.
+The comparison answers "what happens if the macro moves in this netlist and
+placement". It does not predict a full run with the macro fixed there from the
+start, which builds a different netlist and placement before the checkpoint. On
+a 15k-cell core one far move improved the window run and the whole-core
+reference, yet was clearly worse as a full run. Differences of 1-2 ns of TNS
+(about a quarter of the total) were within the variation between equivalent runs,
+and a full run moved by several ns when the macro shifted by about 1 um. Timing
+is the placement estimate, not routed. The result is not merged back into a
+live GUI session.
 
 Floorplan input requires the same DBU as LEF and N/FS rows on a common site
 lattice. Segmented rows and missing row bands are supported: the solver uses

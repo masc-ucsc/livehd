@@ -130,7 +130,7 @@ struct Window_edit {
   double      x_um = 0, y_um = 0;  // requested lower-left corner of the macro
   bool        apply      = true;
   double      margin_um  = 5;
-  unsigned    iterations = 1;  // local global-placement iterations (1: the cells keep their places, then legalize)
+  unsigned    iterations = 1;  // local global-placement cap, followed by legalization
   bool        unbuffer   = false;
   unsigned    rounds     = 2;  // sizing + tree repair rounds; a round that does not improve timing ends them
 };

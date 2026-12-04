@@ -8238,6 +8238,13 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
       control.add_fillers             = false;
       control.legalize                = true;
       control.detailed_place          = true;
+      if (explicit_window && control.max_iterations > 1) {
+        // The few movable cells already sit spread inside a locked exterior: random fillers would stir them, and the
+        // default starting density weight is too weak to restore the overflow target within the iteration cap.
+        control.add_fillers            = true;
+        control.fillers_in_whitespace  = true;
+        control.initial_density_weight = 1;
+      }
       if (held && !held->empty()) {
         // Held cells keep their position through the window's GP (a hold, as in the interactive GP) and are then
         // legalized like any other cell.

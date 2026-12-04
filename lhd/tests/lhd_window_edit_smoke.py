@@ -108,6 +108,13 @@ _, cx, cy, _ = macro(control)
 assert abs(cx - x) < 1e-3 and abs(cy - y) < 1e-3, (cx, cy, x, y)
 assert value['qor']['place']['legal'], value['qor']['place']
 
+spread, value = trial('spread', ['--set', 'synth.place.window.iterations=1000'])
+spread_report = json.loads((spread / 'synth/place/window_edit.json').read_text())
+assert spread_report['applied'] and spread_report['box_um'] == report['box_um'], spread_report
+_, sx, sy, _ = macro(spread)
+assert abs(sx - to) < 1e-3 and abs(sy - y) < 1e-3, (sx, sy, to, y)
+assert value['qor']['place']['legal'], value['qor']['place']
+
 # The edit needs a checkpoint to start from, and a macro to move.
 refused = run(flow(root / 'fresh') + ['--set', move], 'fresh', 2)
 assert '--from pass.pcrs.clock.final' in refused['error']['hint'], refused['error']

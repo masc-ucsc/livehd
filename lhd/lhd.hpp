@@ -993,7 +993,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "false: the matched control of place.window.move (same box and steps, the macro stays)"},
     {"place.window.margin_um", "5", Synth_set_option::Kind::file, "margin around the macro's old and new footprints"},
     {"place.window.iterations", "1", Synth_set_option::Kind::integer,
-     "local global-placement iterations in the box (1: legalize around the edit; more re-places the box)"},
+     "local global-placement cap in the box (1 iteration before legalization by default)"},
     {"place.window.unbuffer", "false", Synth_set_option::Kind::boolean, "remove earlier repair buffers inside the box first"},
     {"place.window.rounds", "2", Synth_set_option::Kind::integer, "sizing and buffer-tree repair rounds inside the box"},
     {"place.gui.post_cts", "false", Synth_set_option::Kind::boolean,

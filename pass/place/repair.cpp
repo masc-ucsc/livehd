@@ -2394,6 +2394,9 @@ Repair_result window_edit(Result initial, const Options& options, const Window_e
   trial_options.changed_cells       = std::move(changed);
   trial_options.freeze_eco_exterior = true;
   trial_options.edit_window         = box;
+  if (edit.iterations > 1 && !initial.net_weights.empty()) {  // the timing weights the accepted placement ended with
+    trial_options.net_weights = initial.net_weights;
+  }
   trial_options.output_dir          = directory;
   trial_options.own_frame           = options.own_frame || options.floorplan.empty();
   trial_options.floorplan           = directory + "/floorplan.def";
