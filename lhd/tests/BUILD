@@ -1290,6 +1290,14 @@ sh_test(
     data = ["//lhd"],
 )
 
+sh_test(
+    name = "legalize_hotmux_slice_test",
+    size = "medium",
+    srcs = ["legalize_hotmux_slice_test.sh"],
+    data = ["//lhd"],
+    env = {"LHD": "lhd/lhd"},
+)
+
 # A DATA-gated latch whose window still reads a clock through logic the pass
 # cannot resolve (a gate inside an instance) is refused, not lowered with the
 # clock read as data; the same gate written in the top folds, and a window from
