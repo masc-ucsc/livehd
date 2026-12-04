@@ -63,7 +63,7 @@ Memories (milestone 2 of the prototype): per-port read/write (`store(mem, addr, 
 under the enable, `tuple_get(mem, addr)`), sync read ports as `<mem>__rd<i>` registers
 loaded from the same read, the whole-array `update` bus (`set_mask(mem, mem, bus, 0,
 size*bits)` under `update_enable`), the async `read_all` bus (a concat of every entry),
-a zero `initial` image with optional sync/async `reset`, one clock, `ordering "old"`
+a zero `initial` image with optional sync/async `reset`, one clock or one clock input per port, `ordering "old"`
 (fwd = undef = 0). Reads are worklist items, so a write whose data depends on a read of
 the same memory is not a cycle; writes are emitted after every combinational cell.
 Proven on the XiangShan `RenameTable` (70k lines of Verilog) and on flat dino.
@@ -89,7 +89,8 @@ non-prefix matrix, or `fwd` and `undef` both driven, is declined (a matrix is ne
 `undef` (ordering none) collision reads the committed value. A compact loop with a run-time `break` or
 `continue`, or a run-time activation, stays one `for` whose trips are predicated (`Lowering::lower_loop`:
 the first trip takes the loop's activation, trip k is active when trip k-1 was and set its
-`next_active`). Known gaps: several clocks; n-ary Mux/compare, LUT,
+`next_active`). Memory ports may use different clock inputs of the module, without `reset` or `fwd`; `lnast_llvm`
+declines write ports on opposite edges. Known gaps: other splits of a memory's clocks; n-ary Mux/compare, LUT,
 a state element in a compact-loop body.
 
 Memory initial images: a constant `initial` of any value is the memory's power-on contents and its reset

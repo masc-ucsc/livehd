@@ -3456,6 +3456,14 @@ sh_test(
     env = {"LHD": "lhd/lhd"},
 )
 
+sh_test(
+    name = "sim_mem_port_clocks_test",
+    size = "medium",
+    srcs = ["sim_mem_port_clocks_test.sh"],
+    data = ["//lhd"],
+    env = {"LHD": "lhd/lhd"},
+)
+
 test_suite(
     name = "sim_warn_undefined_test",
     tests = ["sim_warn_undefined_" + case for case in _SIM_WARN_CASES],
