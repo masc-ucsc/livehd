@@ -226,7 +226,8 @@ workers still need identical starting placements and the same source and build.
 `compare` reports their shared identity as `replayed_baseline`. These trials
 can inform the agent's choice of recipe.
 With native CTS, opt in to `synth.place.gui.post_cts=true` and leave the earlier edit gate
-with `continue` to pause at the legalized clock tree. Use `clock what=nets` to find a branch
+with `continue` (or set `synth.place.gui.edit_pause=false` to run through it) to pause at the
+legalized clock tree, after final sizing and buffering. That gate measures full timing on its own. Use `clock what=nets` to find a branch
 and `clock what=branch branch=DRIVER highlight=true` to paint its downstream flops.
 `trial tier=T2` with `scope={"clock_branch":"DRIVER"}` only moves the movable flops served
 by that branch. The post-CTS gate keeps those edits in the trial. Clock topology and drive
@@ -864,6 +865,42 @@ path without requiring a persistent cache hit. New buffer and cone cells retain
 the replaced root's `placement_block`, color and synthesis-region provenance.
 Displacement is bounded by the chosen window; there is no separate per-cell
 radius constraint, and solver momentum is not reused across calls.
+
+### Windowed macro move (`synth.place.window`)
+
+Judges a move of one placed macro without redoing the whole flow. It starts from
+the checkpoint before the final clock tree, so the run being edited needs
+`--set lhd.steps=light`. Run the same command twice, each on its own copy of
+the finished workdir:
+
+```sh
+lhd synth <same sources and options> --workdir W_move --from pass.pcrs.clock.final \
+  --set synth.place.window.move=rf.words,49.608,29.712
+lhd synth <same sources and options> --workdir W_ctl --from pass.pcrs.clock.final \
+  --set synth.place.window.move=rf.words,49.608,29.712 --set synth.place.window.apply=false
+```
+
+The box covers the macro at its old and new position plus
+`window.margin_um` (5). Standard cells inside it are legalized around the new
+position with everything outside frozen; `window.iterations` above 1 also runs
+that many local global-placement iterations. Gate sizing and buffer-tree repair
+then run on cells inside the box (`window.rounds`, 2);
+`window.unbuffer=true` first bypasses the earlier repair buffers there. The
+final clock tree is rebuilt for the whole design, and final legalization and
+timing run without the route-aware placement rounds. `place/window_edit.json`
+reports the box, what changed inside and outside it, and timing before CTS.
+
+Judge the move by comparing the two runs, not by comparing either one with the
+original. The position must put the macro's pins on routing tracks.
+
+Treat the result as a screen, not a verdict. On three moves in a 15k-cell core a
+window run was several times faster than a full run, but it compressed the TNS
+change of the one clearly bad position to a size comparable with the spread
+between its own controls, and it overstated wirelength growth. More local
+iterations (200) showed that bad position clearly but got the direction of a
+small move wrong: the local global placement does not converge in the box.
+Confirm a candidate with a full run before keeping it. The result is not merged
+back into a live GUI session.
 
 Floorplan input requires the same DBU as LEF and N/FS rows on a common site
 lattice. Segmented rows and missing row bands are supported: the solver uses

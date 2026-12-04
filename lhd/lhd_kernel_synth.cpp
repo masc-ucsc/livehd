@@ -4392,7 +4392,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           {"macro_legalize",  true,       true},
           {         "final",  true,       true},
           {      "legalize",  true, !run_route},
-          {          "edit", false, !run_route},
+          {          "edit", !truthy(synth_set(opts, "place.gui.edit_pause", "true")), !run_route},
           {         "route",  true,  run_route}
       });
       std::fprintf(stderr, "lhd synth --gui: %s\n", gui_session->url().c_str());
@@ -8450,6 +8450,67 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                : terminal_resize  ? (place_options.resize_engine == "new" ? repaired.timing : design_repaired.timing)
                                   : timed_placement.timing;
       };
+      // synth.place.window.*: a windowed macro move on the placed state before the final clock tree (window_edit,
+      // pass/place/repair.hpp). The final clock tree and legalization then run as usual, without the route-aware
+      // placement rounds: those re-place the whole design, and the window's exterior stays where it is.
+      if (const auto move = synth_set(opts, "place.window.move", ""); !move.empty()) {
+        if (!clock_resume || legal_resume || route_resume) {
+          throw Lhd_error{"usage",
+                          "synth.place.window.move edits a finished run's checkpoint",
+                          std::format("restart a --set lhd.steps=light workdir with --from {}", clock_entry)};
+        }
+        livehd::placement::Window_edit window;
+        const auto                     y_at = move.rfind(',');
+        const auto                     x_at = y_at == std::string::npos || y_at == 0 ? std::string::npos : move.rfind(',', y_at - 1);
+        const auto                     coordinate = [&](const std::string& text) {
+          char*      end   = nullptr;
+          const auto value = std::strtod(text.c_str(), &end);
+          if (text.empty() || *end != '\0' || !std::isfinite(value)) {
+            throw Lhd_error{"usage", "invalid synth.place.window.move: " + move, "expected NAME,X_UM,Y_UM"};
+          }
+          return value;
+        };
+        if (x_at == std::string::npos || x_at == 0) {
+          throw Lhd_error{"usage", "invalid synth.place.window.move: " + move, "expected NAME,X_UM,Y_UM"};
+        }
+        window.macro     = move.substr(0, x_at);
+        window.x_um      = coordinate(move.substr(x_at + 1, y_at - x_at - 1));
+        window.y_um      = coordinate(move.substr(y_at + 1));
+        window.apply     = truthy(synth_set(opts, "place.window.apply", "true"));
+        window.unbuffer  = truthy(synth_set(opts, "place.window.unbuffer", "false"));
+        window.margin_um = coordinate(synth_set(opts, "place.window.margin_um", "5"));
+        window.iterations = static_cast<unsigned>(std::clamp(std::atoi(synth_set(opts, "place.window.iterations", "1").c_str()), 1, 10000));
+        window.rounds     = static_cast<unsigned>(std::clamp(std::atoi(synth_set(opts, "place.window.rounds", "2").c_str()), 0, 8));
+        Phase_timer phase(res, "pass.place.window_edit");
+        phase_step = "pass.place.window_edit";
+        phase_log  = next_log_path(opts, phase_step);
+        set_crash_context(phase_step, phase_log);
+        try {
+          Stdout_to_log redirect(phase_log);
+          // A saved fixed pose of the edited macro moves with it: for the window edit and every later placement step.
+          if (window.apply && place_options.fixed_macro_poses) {
+            auto poses = *place_options.fixed_macro_poses;
+            for (auto& pose : poses) {
+              if (pose.name == window.macro) {
+                pose.x_um = window.x_um;
+                pose.y_um = window.y_um;
+              }
+            }
+            place_options.fixed_macro_poses
+                = std::make_shared<const std::vector<livehd::placement::Macro_pose>>(std::move(poses));
+          }
+          auto edited = livehd::placement::window_edit(std::move(placed), place_options, window, evaluate);
+          placed      = std::move(edited.placed);
+          res.recipe_steps.emplace_back("pass.place.window_edit " + edited.report);
+          repair_loop_keep.push_back(std::move(edited));
+        } catch (const std::exception& e) {
+          throw Lhd_error{"unsupported", std::string("window edit failed: ") + e.what(), "see " + phase_log};
+        }
+        phase_step.clear();
+        phase_log.clear();
+        set_crash_context({}, {});
+        place_options.legroute = false;
+      }
       if (flow_steps && build_pcrs_clock && !clock_resume && !flow_steps->before_from(clock_entry)) {
         save_clock_entry(placed, clock_entry, final_prior().has_value());
       }

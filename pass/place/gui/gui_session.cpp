@@ -206,11 +206,21 @@ Session::Session(Config c) : cfg_(std::move(c)) {
       if (d.HasParseError() || !d.IsObject() || !d.HasMember("cmd") || !d["cmd"].IsString()) {
         continue;
       }
-      if (d.HasMember("seq") && d["seq"].IsUint64() && d["seq"].GetUint64() > cfg_.replay_limit_seq) {
+      const bool later = d.HasMember("seq") && d["seq"].IsUint64() && d["seq"].GetUint64() > cfg_.replay_limit_seq;
+      if (cfg_.target == "main" && std::string_view{d["cmd"].GetString()} == "unpin") {  // releases a macro the user placed
+        Command released;
+        if (parse_command(line, released).empty()) {
+          for (const auto& node : released.nodes) {
+            macro_moves_.erase(node);
+          }
+        }
+      }
+      // The user's macro poses hold for the whole flow, so a move made after the resumed checkpoint counts too.
+      if (later && (cfg_.target != "main" || std::string_view{d["cmd"].GetString()} != "macro_move")) {
         continue;  // after the checkpoint being resumed: not part of this run
       }
       if (std::string_view{d["cmd"].GetString()} == "macro_move") {
-        // A fixed macro put somewhere by the user stays there for the whole flow, whatever checkpoint is resumed.
+        // A macro put somewhere by the user stays there for the whole flow, whatever checkpoint is resumed.
         Command m;
         if (parse_command(line, m).empty()) {
           for (size_t i = 0; i < m.nodes.size(); ++i) {
@@ -1389,6 +1399,44 @@ void Session::area_locked(const Command& c) {
   }
 }
 
+// A move or pin of macros that the running solver cannot take (they are placed, or this gate has no solver) becomes a
+// macro_move: the flow re-runs with them held there and places everything else around them.
+void Session::restart_for_macros_locked(Command& c) const {
+  if ((c.cmd != "move" && c.cmd != "pin") || (c.cmd == "move" && !c.final_) || c.trial_exact || c.nodes.empty() || !cfg_.restart
+      || cfg_.target != "main" || !scene_ || !frame_) {
+    return;
+  }
+  if (std::ranges::any_of(c.orientations, [](const auto& o) { return macro_move_orientation(o) < 0; })) {
+    return;
+  }
+  std::vector<size_t> macros;
+  bool                held = gate_name_ == "post_cts" || finished_;
+  for (const auto& name : c.nodes) {
+    const auto i = scene_->node_index(name);
+    if (i < 0) {
+      return;
+    }
+    const auto& node = scene_->nodes[size_t(i)];
+    if ((node.kind != Kind::macro && node.kind != Kind::fixed) || node.exclusion) {
+      return;  // cells (or a mix with cells) keep the ordinary rules
+    }
+    held |= !node.movable;
+    macros.push_back(size_t(i));
+  }
+  if (!held) {
+    return;
+  }
+  if (c.cmd == "pin") {  // hold them where they are
+    c.x.clear();
+    c.y.clear();
+    for (const auto i : macros) {
+      c.x.push_back(frame_->x.at(i));
+      c.y.push_back(frame_->y.at(i));
+    }
+  }
+  c.cmd = "macro_move";
+}
+
 // A fixed macro was moved: re-run the flow to the latest checkpoint (where the user is) with the macro where it was put.
 void Session::macro_restart_locked() {
   if (!cfg_.restart) {
@@ -2080,7 +2128,7 @@ void Session::apply_locked(const Command& c, Edits&) {
       timing_wanted_ = true;  // show what a released edit did to the timing
     }
   } else if (c.cmd == "macro_move") {
-    // A FIXED macro cannot move inside a running solver: remember where it goes and re-run the flow with it there.
+    // Remember where the macro goes and re-run the flow with it held there: the placer moves the rest around it.
     auto next = frame_ ? std::make_shared<Frame>(*frame_) : std::make_shared<Frame>();
     bool any  = false;
     for (size_t i = 0; scene_ && i < c.nodes.size() && i < c.x.size() && i < c.y.size(); ++i) {
@@ -2089,7 +2137,7 @@ void Session::apply_locked(const Command& c, Edits&) {
         continue;
       }
       const auto& n = scene_->nodes[size_t(found->second)];
-      if (n.movable || n.kind != Kind::fixed) {
+      if ((n.kind != Kind::fixed && n.kind != Kind::macro) || n.exclusion) {
         continue;
       }
       const double orient = c.orientations.empty() ? 0 : std::max(0, macro_move_orientation(c.orientations[i]));
@@ -2124,12 +2172,17 @@ void Session::apply_locked(const Command& c, Edits&) {
       released_.erase(name);
     }
   } else if (c.cmd == "unpin") {
+    bool released_macro = false;
     for (const auto& name : c.nodes) {
+      released_macro |= !replaying() && macro_moves_.erase(name) > 0;
       suspended_pins_.erase(name);
       if (pins_.erase(name)) {
         released_.insert(name);
         dirty_pins_.erase(name);
       }
+    }
+    if (released_macro && cfg_.target == "main") {
+      macro_restart_locked();  // the placer owns it again from the start of the flow
     }
   } else if (c.cmd == "screenshot") {
     if (!cfg_.shot_dir.empty() && scene_ && frame_ && !c.file.empty()) {
@@ -2771,6 +2824,9 @@ Edits Session::gate(const std::string& stage, const double* x, const double* y, 
   }
   if (blocked()) {
     state_name_ = "gate";
+    if (stage == "post_cts") {  // sizing, buffering and the clock tree are in: show this netlist's Fmax unasked
+      full_timing_wanted_ = timing_wanted_ = true;
+    }
     bump_locked();
   }
   service_map(lk, maps, true);
@@ -4507,14 +4563,14 @@ std::string Session::resolve_move_locked(Command& c, const Frame* basis, bool ca
     const size_t i = it->second;
     const auto& object = scene_->nodes[i];
     const bool proposed = fixed_translation && c.cmd == "move" && c.orientations.empty() && object.kind == Kind::fixed && !object.exclusion;
-    if (c.cmd == "macro_move" && (object.kind != Kind::fixed || object.exclusion || !object.master.starts_with("__livehd_memory_"))) {
-      return "macro_move restart only supports placed memory proxies: " + object.name;
+    if (c.cmd == "macro_move" && ((object.kind != Kind::fixed && object.kind != Kind::macro) || object.exclusion)) {
+      return "macro_move places macros; " + object.name + " is not one";
     }
     if (c.cmd == "move" && !proposed && !object.movable && object.kind == Kind::fixed && state_name_ != "done") {
       // The solver cannot move a placed macro: `move` used to skip it and still answer "applied" with its old pose.
       return c.nodes[k] + " is a placed macro at this gate and move cannot move it: use macro_move (it re-runs the flow to the latest gate with the macro there)";
     }
-    if ((c.relative || !c.align.empty()) && !proposed && !object.movable && state_name_ != "done") {
+    if ((c.relative || !c.align.empty()) && c.cmd != "macro_move" && !proposed && !object.movable && state_name_ != "done") {
       return "a relative or aligned move needs a movable node and " + c.nodes[k]
              + " is fixed at this gate (a placed macro): give it absolute x and y, or move it at the fp or macro gate";
     }
@@ -4637,10 +4693,12 @@ std::string Session::submit(const std::string& json, uint64_t* sequence) {
   }
   {
     std::lock_guard lk(m_);
-    if (gate_name_ == "post_cts" && (c.cmd == "move" || c.cmd == "batch" || c.cmd == "pin" || c.cmd == "unpin"
+    restart_for_macros_locked(c);
+    if (gate_name_ == "post_cts" && (c.cmd == "move" || c.cmd == "batch" || c.cmd == "pin"
+        || (c.cmd == "unpin" && !std::ranges::all_of(c.nodes, [&](const auto& n) { return macro_moves_.contains(n); }))
         || c.cmd == "legalize" || c.cmd == "relax" || c.cmd == "centroid" || c.cmd == "centroid_release"
-        || c.cmd == "intent_apply" || c.cmd == "macro_move")) {
-      return "post_cts geometry edits require an isolated trial";
+        || c.cmd == "intent_apply")) {
+      return "post_cts holds no running placer for cells: move macros (the flow restarts around them), or try the edit in a trial";
     }
     if (c.cmd == "repair_scope" && (!cfg_.scoped_repair_worker || !frame_ || (state_name_ != "gate" && state_name_ != "paused"))) {
       return "scoped repair requires its private evaluator at the submitted gate";

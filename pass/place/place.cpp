@@ -6334,6 +6334,8 @@ std::shared_ptr<const gui::Scene> gui_scene(const View& v, const ph::Technology&
       }
     }
   }
+  std::unordered_map<uint64_t, std::pair<uint32_t, uint32_t>> sources;       // source id -> file id, line
+  std::unordered_map<std::string, uint32_t>                   source_files;  // file -> id
   for (size_t i = 0; i < d.node_x.size(); ++i) {
     gui::Node n;
     n.w = d.node_size_x[i];
@@ -6354,18 +6356,26 @@ std::shared_ptr<const gui::Scene> gui_scene(const View& v, const ph::Technology&
       n.movable = int(i) < d.num_movable;
       const bool macro = i < d.node_macro.size() && d.node_macro[i];
       n.kind    = macro ? (n.movable ? gui::Kind::macro : gui::Kind::fixed) : gui::Kind::cell;
-      if (macro) {
-        n.group            = v.cells[i].block;
-        const auto& cell_node = v.cells[i].node;
-        if (!cell_node.is_invalid()) {
-          const auto sid = cell_node.attr(hhds::attrs::srcid);
-          if (sid.has() && sid.get()) {
+      // Where the cell comes from in the source: what `src:FILE:LINE` targets and `find by=src` read.
+      if (const auto& cell_node = v.cells[i].node; !cell_node.is_invalid()) {
+        if (const auto sid = cell_node.attr(hhds::attrs::srcid); sid.has() && sid.get()) {
+          const auto [known, fresh] = sources.try_emplace(uint64_t(sid.get()));
+          if (fresh) {
             const auto span = cell_node.get_graph()->source_locator().resolve_spans(static_cast<hhds::SourceId>(sid.get())).primary;
-            if (!span.is_null()) {
-              n.source_file = span.file;
+            if (!span.is_null() && !span.file.empty()) {
+              const auto [file, added] = source_files.try_emplace(span.file, uint32_t(scene->source_files.size()) + 1);
+              if (added) {
+                scene->source_files.push_back(span.file);
+              }
+              known->second = {file->second, span.start_line.value_or(0)};
             }
           }
+          n.source_file_id = known->second.first;
+          n.source_line    = known->second.second;
         }
+      }
+      if (macro) {
+        n.group            = v.cells[i].block;
         const auto& master = tech.macros.at(n.master);
         if (!ph::swaps_axes(v.cells[i].place.orientation) && (d.node_orientation_fixed.empty() || !d.node_orientation_fixed[i])) {
           n.allowed_orientations = {"N"};
@@ -8089,6 +8099,7 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
   std::map<std::string, const ph::Component*> old;
   std::set<std::string>                       current, dirty(forced.begin(), forced.end());
   const bool                                  frozen_exterior = options.freeze_eco_exterior;
+  const bool                                  explicit_window = frozen_exterior && options.edit_window.has_value() && !window_hint;
   for (const auto& c : reference.components) {
     old.emplace(c.name, &c);
   }
@@ -8158,6 +8169,13 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
     if (strict_window) {
       window = *window_hint;
     }
+    if (explicit_window) {  // the requested box, snapped outward to rows and sites; it never grows
+      const auto& b = *options.edit_window;
+      window        = {std::max(double(first.x), first.x + std::floor((b.xl - first.x) / sw) * sw),
+                       std::max(double(first.y), first.y + std::floor((b.yl - first.y) / rh) * rh),
+                       std::min(core_xh, first.x + std::ceil((b.xh - first.x) / sw) * sw),
+                       std::min(core_yh, first.y + std::ceil((b.yh - first.y) / rh) * rh)};
+    }
     const bool   entire_core = window.xl == first.x && window.yl == first.y && window.xh == core_xh && window.yh == core_yh;
     stats.window             = window;
     stats.attempts           = attempt + 1;
@@ -8171,7 +8189,7 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
       const bool exact_anchor
           = held && held->contains(c.name) && (!dirty.contains(c.name) || !tech.macros.at(c.macro).klass.starts_with("CORE"));
       c.locked |= frozen_exterior && !dirty.contains(c.name);
-      c.locked |= strict_window ? (!contained || exact_anchor) : !intersects;
+      c.locked |= (strict_window || explicit_window) ? (!contained || exact_anchor) : !intersects;
     }
     try {
       make_arrays(v, tech);
@@ -8198,6 +8216,10 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
           d.node_size_x[i] = xh - xl;
           d.node_size_y[i] = yh - yl;
           d.node_halo_x[i] = d.node_halo_y[i] = 0;
+          if (!d.node_orientation.empty() && (d.node_size_x[i] <= 0 || d.node_size_y[i] <= 0)) {
+            // Clipped away: the solver takes no orientation on a point (the pin offsets above are already absolute).
+            d.node_orientation[i] = decltype(d.node_orientation)::value_type{};
+          }
           for (int k = d.flat_node2pin_start[i]; k < d.flat_node2pin_start[i + 1]; ++k) {
             const int p        = d.flat_node2pin[k];
             d.pin_offset_x[p] += x - xl;
@@ -8207,8 +8229,8 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
       }
       dp::Options control;
       control.seed           = options.seed;
-      control.max_iterations = std::min(options.iterations, 60);
-      control.bins_x = control.bins_y = std::min(options.bins, 16);
+      control.max_iterations = explicit_window ? int(options.edit_window->iterations) : std::min(options.iterations, 60);
+      control.bins_x = control.bins_y = std::min(options.bins, explicit_window ? 32 : 16);
       control.num_threads             = options.threads;
       control.target_density          = options.density;
       control.stop_overflow           = options.stop_overflow;
@@ -8266,7 +8288,7 @@ dp::Result local_place(View& v, const ph::Technology& tech, const Options& optio
       make_arrays(v, tech);
       return metrics;
     } catch (const std::runtime_error&) {
-      if (strict_window) {
+      if (strict_window || explicit_window) {
         v.cells = original;
         make_arrays(v, tech);
         throw;
@@ -11017,7 +11039,10 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     // The floorplan stage plans MOVABLE macros (centroid_candidates ignores fixed ones, so packing the memories first left it
     // nothing to plan: the "fp plan" ran as a plain cell GP and no memory ever moved). With it active they stay movable here;
     // global placement moves them with their hierarchy copy and the macro stage legalizes them like any LEF macro.
-    if (!macro_active && (!v.centroids || user_macro_moves.contains(c.name)) && memories.contains(c.node.get_debug_nid())) {
+    const bool memory = memories.contains(c.node.get_debug_nid());
+    // A macro the user placed (any hard macro, whatever stage would otherwise plan it) is packed here, held at that pose.
+    if ((user_macro_moves.contains(c.name) && (memory || ph::hard_macro(tech.macros.at(c.macro))))
+        || (memory && !macro_active && !v.centroids)) {
       macros.push_back(&c);
     }
   }
@@ -11068,7 +11093,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     };
     std::vector<Cell*> by_recency;
     for (auto* macro : macros) {
-      if (moved.contains(macro->name) && macro->place.status != Status::FIXED && macro->place.status != Status::LOCKED) {
+      if (moved.contains(macro->name) && macro->place.status != Status::LOCKED) {  // the user's pose overrides an input FIXED one
         by_recency.push_back(macro);
       }
     }
@@ -11141,7 +11166,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
     }
   }
   for (auto* macro : macros) {
-    if (macro->place.status == Status::FIXED || macro->place.status == Status::LOCKED) {
+    if (macro->place.status == Status::FIXED || macro->place.status == Status::LOCKED
+        || !memories.contains(macro->node.get_debug_nid())) {  // a LEF macro with no legal pose near the drop: the placer's
       continue;
     }
     bool        found = false;
@@ -17480,6 +17506,10 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   }
   shape_io_perimeter_pins(v.fp);
   restore_imported_rows(v.fp, v);
+  // The rows the placer used. The handoff rows below are cut under the macros: a view built on them would call every
+  // macro's own footprint an excluded area, and refuse to move anything over it.
+  const auto placement_rows      = options.gui ? v.fp.rows : std::vector<ph::Row>{};
+  const auto placement_blockages = options.gui ? v.fp.blockages : decltype(v.fp.blockages){};
   std::optional<ph::Floorplan> handoff_grid;
   Pg_channel_stats             handoff_channel_stats;
   // Only a fresh final placement exports the physical handoff frame.
@@ -18806,7 +18836,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   }
   result.prects = v.prects;
   if (options.gui_post_cts && options.has_physical_clock_tree() && options.gui && final_handoff && !options.optimization_pending) {
-    auto clock_view = std::make_shared<View>(v);
+    auto clock_view          = std::make_shared<View>(v);
+    clock_view->fp.rows      = placement_rows;
+    clock_view->fp.blockages = placement_blockages;
     prepare_rows(tech, clock_view->fp);
     clock_view->fp.components.clear();
     make_arrays(*clock_view, tech);
@@ -18836,7 +18868,9 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       && !options.optimization_pending) {
     // Capture at the terminal physical handoff. A speculative repair's capture
     // is destroyed with that result if the ordinary acceptance check rejects it.
-    auto final = v;
+    auto final         = v;
+    final.fp.rows      = placement_rows;
+    final.fp.blockages = placement_blockages;
     prepare_rows(tech, final.fp);
     final.fp.components.clear();
     make_arrays(final, tech);

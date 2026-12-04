@@ -371,13 +371,13 @@ TEST(GuiSession, MacroMeshUsesExactHierarchyAndRequestedSlots) {
   auto s = scene();
   s->nodes[0].name = "core0.mem0";
   s->nodes[0].kind = Kind::macro;
-  s->nodes[0].source_file = "design/Bank.prp";
+  s->set_source(s->nodes[0], "design/Bank.prp");
   s->nodes[1].name = "core0.mem1";
   s->nodes[1].kind = Kind::macro;
-  s->nodes[1].source_file = "design/Bank.prp";
+  s->set_source(s->nodes[1], "design/Bank.prp");
   s->nodes[2].name = "core01.mem0";
   s->nodes[2].kind = Kind::macro;
-  s->nodes[2].source_file = "design/Bank.prp";
+  s->set_source(s->nodes[2], "design/Bank.prp");
   s->chunk_members["west"] = {0, 1, 2};
   s->build_index();
   const double x[] = {100, 200, 400, 900}, y[] = {100, 200, 400, 900};
@@ -401,6 +401,103 @@ TEST(GuiSession, MacroMeshUsesExactHierarchyAndRequestedSlots) {
   EXPECT_EQ(branch["patch"][0]["x"][0].GetInt(), 300);
   EXPECT_EQ(branch["patch"][1]["x"][0].GetInt(), 320 + std::llround(s->nodes[0].w));
   EXPECT_EQ(branch["patch"][1]["y"][0].GetInt(), 600);
+}
+
+TEST(GuiSession, FrontDoorShapesRepliesResolvesTargetsAndFixesCriteria) {
+  auto s = scene();  // c0, c1 (cells), ram (macro), a (io)
+  s->nodes[0].name   = "core.alu.g1";
+  s->nodes[0].master = "XOR2x1";
+  s->set_source(s->nodes[0], "rtl/ALU.prp", 12);
+  s->nodes[1].name = "core.q";
+  s->nodes[1].seq  = true;
+  s->set_source(s->nodes[1], "rtl/ALU.prp", 20);
+  s->build_index();
+  const double x[] = {100, 200, 400, 500}, y[] = {100, 200, 400, 0};
+  Session session(Config{.open_browser = false, .start_paused = true});
+  session.begin_phase(s, x, y, 4);
+  const auto call = [&](const std::string& json) {
+    rapidjson::Document reply;
+    reply.Parse(session.agent_call(json).c_str());
+    EXPECT_TRUE(reply.IsObject()) << json;
+    return reply;
+  };
+  const auto count = [&](const std::string& target) {
+    const auto reply = call(std::format(R"({{"cmd":"find","where":"{}"}})", target));
+    return reply["ok"].GetBool() ? int(reply["count"].GetUint()) : -1;
+  };
+  // Replies: a brief state by default, the whole record on request, any value by path.
+  const auto brief = call(R"({"cmd":"state"})");
+  EXPECT_TRUE(brief["ok"].GetBool());
+  EXPECT_STREQ(brief["phase"].GetString(), "final");
+  EXPECT_FALSE(brief.HasMember("cps"));
+  EXPECT_LT(session.agent_call(R"({"cmd":"state"})").size(), 400u);
+  EXPECT_TRUE(call(R"({"cmd":"state","full":true})").HasMember("cps"));
+  const auto picked = call(R"({"cmd":"state","fields":"where=phase,summary.metrics.hpwl.unit,nope"})");
+  EXPECT_STREQ(picked["where"].GetString(), "final");
+  EXPECT_STREQ(picked["summary.metrics.hpwl.unit"].GetString(), "um");
+  ASSERT_EQ(picked["unknown_fields"].Size(), 1u);
+  EXPECT_STREQ(picked["unknown_fields"][0].GetString(), "nope");
+  EXPECT_FALSE(call(R"({"cmd":"state","fields":7})")["ok"].GetBool());
+  // Help: an overview, one topic, or everything.
+  const auto overview = call(R"({"cmd":"help"})");
+  EXPECT_TRUE(overview.HasMember("overview") && !overview.HasMember("commands"));
+  const auto about_try = call(R"({"cmd":"help","topic":"try"})");
+  EXPECT_TRUE(about_try["commands"].HasMember("try") && about_try["commands"].HasMember("keep,drop,view"));
+  EXPECT_TRUE(about_try["actions"].HasMember("move") && about_try["actions"].HasMember("adder"));
+  EXPECT_TRUE(call(R"({"cmd":"help","topic":"target"})")["target"]["selectors"].HasMember("src:FILE[:LINE]"));
+  EXPECT_TRUE(call(R"({"cmd":"help","topic":"view"})")["commands"].HasMember("keep,drop,view"));
+  EXPECT_FALSE(call(R"({"cmd":"help","topic":"bogus"})")["ok"].GetBool());
+  EXPECT_TRUE(call(R"({"cmd":"help","all":true})")["commands"].HasMember("macro_move"));
+  // Targets: one grammar for every command that names objects.
+  EXPECT_EQ(count("all"), 4);
+  EXPECT_EQ(count("src:ALU.prp:12"), 1);
+  EXPECT_EQ(count("src:rtl/ALU.prp"), 2);
+  EXPECT_EQ(count("src:LU.prp"), 0);  // a path suffix, not a text suffix
+  EXPECT_EQ(count("regs & hier:core"), 1);
+  EXPECT_EQ(count("hier:core & !regs"), 1);
+  EXPECT_EQ(count("!cells"), 2);
+  EXPECT_EQ(count("master:XOR"), 1);
+  EXPECT_EQ(count("io & side:south"), 1);
+  EXPECT_EQ(count("io & side:north"), 0);
+  EXPECT_EQ(count("box:0.05,0.05,0.25,0.25"), 2);
+  EXPECT_EQ(count("near:ram:0.3"), 1);
+  EXPECT_EQ(count("near:ram:0.4"), 2);
+  EXPECT_EQ(count("bogus:1"), -1);
+  EXPECT_EQ(count("src"), -1);
+  EXPECT_EQ(count("regs:1"), -1);
+  EXPECT_EQ(count("name:("), -1);
+  const auto grouped = call(R"({"cmd":"find","where":"src:ALU.prp","by":"src"})");
+  ASSERT_EQ(grouped["groups"].Size(), 2u);
+  EXPECT_STREQ(grouped["groups"][0]["key"].GetString(), "ALU.prp:12");
+  EXPECT_FALSE(grouped.HasMember("names"));
+  EXPECT_EQ(call(R"({"cmd":"find","where":"src:ALU.prp","by":"src","limit":1})")["names"].Size(), 1u);
+  EXPECT_EQ(grouped["bbox_um"].Size(), 4u);
+  EXPECT_DOUBLE_EQ(grouped["bbox_um"][2].GetDouble(), 0.21);
+  EXPECT_EQ(call(R"({"cmd":"find","where":["ram","core.q"]})")["count"].GetUint(), 2u);
+  EXPECT_FALSE(call(R"({"cmd":"find","where":["ghost"]})")["ok"].GetBool());
+  EXPECT_FALSE(call(R"({"cmd":"find","where":"all","regex":"."})")["ok"].GetBool());
+  EXPECT_EQ(call(R"({"cmd":"members","where":"hier:core"})")["count"].GetUint(), 2u);
+  EXPECT_FALSE(call(R"({"cmd":"members","where":"io"})")["count"].GetUint());  // members are instances
+  EXPECT_EQ(call(R"({"cmd":"highlight","where":"regs","label":"flops"})")["count"].GetUint(), 1u);
+  EXPECT_EQ(call(R"({"cmd":"select","where":"macros"})")["count"].GetUint(), 1u);
+  EXPECT_EQ(count("sel"), 1);
+  EXPECT_EQ(count("path"), -1);  // no full timing yet
+  // Try: the request is checked, and the criteria are parsed, before anything is forked.
+  const auto refused = [&](const std::string& json, const std::string& why) {
+    const auto reply = call(json);
+    EXPECT_FALSE(reply["ok"].GetBool()) << json;
+    EXPECT_NE(std::string(reply["error"].GetString()).find(why), std::string::npos) << reply["error"].GetString();
+  };
+  refused(R"({"cmd":"keep"})", "no try yet");
+  refused(R"({"cmd":"try","where":"regs"})", "action=move, branch, adder");
+  refused(R"({"cmd":"try","where":"regs","action":"move","dx_um":1,"keep_if":"speed>1"})", "metrics are wns");
+  refused(R"({"cmd":"try","where":"regs","action":"move","dx_um":1,"keep_if":"wns>=x"})", "needs a number");
+  refused(R"({"cmd":"try","where":"regs","action":"move","dx_um":1,"auto":true})", "auto needs keep_if");
+  refused(R"({"cmd":"try","where":"name:ghost","action":"move","dx_um":1})", "at least one object");
+  refused(R"({"cmd":"try","where":"regs","action":"move"})", "dx_um, dy_um or to_um");
+  refused(R"({"cmd":"try","where":"src:ALU.prp:12","action":"adder","adder":"brent"})", "let the flow finish");
+  refused(R"({"cmd":"try","candidates":{"x":{"action":"move","dx_um":1},"y":{"action":"adder","adder":"rca"}},"where":"regs"})",
+          "share an engine");
 }
 
 TEST(GuiSession, QueuedRelationshipsBindNamesAndResolveInOrder) {
@@ -630,7 +727,7 @@ TEST(GuiSession, DragAcrossPinnedMacrosPreservesTheirAnchorsAndRestoresEnforceme
     ASSERT_TRUE(call(std::format(R"({{"cmd":"move","nodes":["drag"],"x":[{}],"y":[100],"final":false}})", dest))["ok"].GetBool());
     auto edits = s.poll(iter, x, y, 3, {});
     x[0] = dest;
-    auto state = call(R"({"cmd":"state"})");
+    auto state = call(R"({"cmd":"state","full":true})");
     unsigned neighbors = 0;
     for (const auto& p : state["pin_intent"].GetArray()) {
       const std::string_view name = p["name"].GetString();
@@ -1184,6 +1281,29 @@ TEST(GuiAgent, MoveRefusesAPlacedMacroInsteadOfSkippingItSilently) {
   EXPECT_EQ(s.submit(R"({"cmd":"move","nodes":["c0"],"x":[300],"y":[300]})"), "");  // a cell still moves
   EXPECT_TRUE(ok(s.agent_call(R"({"cmd":"help"})")));
   EXPECT_NE(s.agent_call(R"({"cmd":"help"})").find("macro_move"), std::string::npos);
+}
+
+TEST(GuiAgent, AnyMacroMovesAndPinsAtAnyGateByRestartingTheFlow) {
+  auto sc              = scene();
+  sc->nodes[2].movable = false;
+  sc->nodes[2].kind    = Kind::fixed;  // a placed LEF macro, not a memory proxy
+  Config cfg{.open_browser = false, .start_paused = false};
+  cfg.restart = [](const Restart_request&) { return std::string{}; };
+  Session s(cfg);
+  const double x[4] = {1, 2, 500, 0}, y[4] = {5, 6, 200, 0};
+  s.begin_phase(sc, x, y, 4);
+  EXPECT_EQ(s.submit(R"({"cmd":"pin","nodes":["ram"]})"), "");  // pinned where it is
+  s.poll(1, x, y, 4, {});
+  ASSERT_TRUE(s.macro_moves().contains("ram"));
+  EXPECT_EQ(s.macro_moves().at("ram")[0], 500);
+  EXPECT_EQ(s.submit(R"({"cmd":"move","nodes":["ram"],"x":[300],"y":[310]})"), "");
+  s.poll(2, x, y, 4, {});
+  EXPECT_EQ(s.macro_moves().at("ram")[0], 300);
+  EXPECT_EQ(s.macro_moves().at("ram")[1], 310);
+  EXPECT_NE(s.submit(R"({"cmd":"move","nodes":["c0","ram"],"x":[300,300],"y":[300,300]})").find("macro_move"), std::string::npos);
+  EXPECT_EQ(s.submit(R"({"cmd":"unpin","nodes":["ram"]})"), "");
+  s.poll(3, x, y, 4, {});
+  EXPECT_FALSE(s.macro_moves().contains("ram"));
 }
 
 TEST(GuiAgent, MacroMoveCarriesAMirrorToTheRestartedPlacer) {

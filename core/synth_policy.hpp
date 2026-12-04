@@ -72,10 +72,10 @@ inline std::string json(const rapidjson::Value &v) {
   return {b.GetString(), b.GetSize()};
 }
 inline std::string quote(std::string_view s) {
-  rapidjson::StringBuffer b;
-  rapidjson::Writer<rapidjson::StringBuffer> w(b);
-  w.String(s.data(), s.size());
-  return {b.GetString(), b.GetSize()};
+  std::string out = "\"";
+  json_util::escape_append(out, s);
+  out += '"';
+  return out;
 }
 inline std::string text(std::string_view v) {
   rapidjson::Document d;

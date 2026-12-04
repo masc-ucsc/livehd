@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -15,6 +16,7 @@
 
 namespace livehd::routing::detail {
 using Window_score = std::array<int64_t, 4>;
+inline constexpr size_t window_choice_state_limit = 50000;
 
 struct Window_nogood {
   // One option per variable. Selecting the whole set reproduces a verifier failure.
@@ -26,6 +28,8 @@ struct Window_nogood {
 // or hold deficit among their pins. This ranks urgency, not candidate wire delay.
 template <typename Slacks>
 std::map<std::string, int64_t> make_window_pin_timing_risks(const Slacks& slacks) {
+  // Each selected option consumes a transition, so even a sum of maximum risks fits the score.
+  constexpr auto                  max_risk = std::numeric_limits<int64_t>::max() / static_cast<int64_t>(window_choice_state_limit);
   std::map<std::string, int64_t> risks;
   for (const auto& slack : slacks) {
     double risk = std::max(0.0, -slack.slack_ps);
@@ -36,7 +40,7 @@ std::map<std::string, int64_t> make_window_pin_timing_risks(const Slacks& slacks
       risk = std::max(risk, 1.0);
     }
     auto& pin_risk = risks[slack.pin];
-    pin_risk      = std::max(pin_risk, static_cast<int64_t>(std::ceil(risk)));
+    pin_risk       = std::max(pin_risk, static_cast<int64_t>(std::min(std::ceil(risk), static_cast<double>(max_risk))));
   }
   return risks;
 }
@@ -135,7 +139,7 @@ std::optional<std::vector<size_t>> assign_window_choices(const std::vector<std::
           if (options[v].disabled || state.blocked.contains(v)) {
             continue;
           }
-          if (++states > 50000) {
+          if (++states > window_choice_state_limit) {
             return std::nullopt;
           }
           State candidate;

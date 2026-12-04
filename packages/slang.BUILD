@@ -19,6 +19,7 @@ cmake(
         #"SLANG_INCLUDE_INSTALL": "OFF",
         "CMAKE_POSITION_INDEPENDENT_CODE": "ON",
         "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_INSTALL_LIBDIR": "lib",
         # FetchContent dependencies come from Bazel archives, never the host.
         "SLANG_USE_MIMALLOC": "OFF",
         "SLANG_USE_SYSTEM_FMT": "OFF",

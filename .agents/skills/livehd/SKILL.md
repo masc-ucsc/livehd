@@ -7,7 +7,7 @@ description: Use the LiveHD CLI for synthesis, simulation, equivalence, timing a
 
 Use `lhd help <command>` for the current build’s accepted arguments. For incremental builds, proof verdicts and critical-path queries, see the [CLI reference](lhd.md): result contract, sim/formal/lec/synth/STA workflows and triage.
 
-When the user shares a running GUI, use its agent socket as the primary workspace for the experiment. Put highlights, candidate measurements and the applied result in the shared session so the user can follow and undo changes. Use GUI A/B trials for placement edits and for adder changes with a provable physical cut. A broader rebuild requires an explicit choice. [Live GUI workflow](agent_socket.md#testing-changes-in-the-shared-viewer)
+When the user shares a running GUI, use its agent socket as the primary workspace for the experiment. Put highlights, candidate measurements and the applied result in the shared session so the user can follow and undo changes. Run each experiment as one `try` (target, action, criteria fixed before the run): it forks, measures against a matched control and returns a verdict, for placement edits and for adder changes with a provable physical cut. Ask for `fields=` instead of whole replies. A broader rebuild requires an explicit choice. [Live GUI workflow](agent_socket.md#testing-changes-in-the-shared-viewer)
 
 ## Plan and place by chunk
 

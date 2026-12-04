@@ -73,7 +73,9 @@ try:
         out = subprocess.run(['tools/lhd_gui', '--workdir', str(root / 'W'), *args], capture_output=True, text=True, timeout=60)
         assert out.returncode == 0, (args, out.stdout, out.stderr)
         return json.loads(out.stdout)
-    assert 'highlight' in agent('help')['commands']
+    assert 'highlight' in agent('help')['overview']['paint'] and 'commands' not in agent('help')
+    assert 'highlight' in agent('help', 'highlight')['commands'] and 'find' in agent('help', 'all=true')['commands']
+    assert agent('find', 'where=regs & name:^q\\[1[01]\\]$')['count'] == 2
     top = agent('highlight', r'regex=^q\[1[01]\]$', 'scope=regs', 'color=#ffd23f', 'label=top2')
     assert top['count'] == 2 and sorted(top['sample']) == ['q[10]', 'q[11]'], top
     assert agent('find', 'regex=dfxtp', 'field=master', 'scope=cells')['count'] == 12  # registers are found by library cell too

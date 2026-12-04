@@ -540,6 +540,13 @@ struct Options {
   std::shared_ptr<const physical::Floorplan>                 previous;
   std::vector<std::string>                                   changed_cells;
   bool                                                       freeze_eco_exterior = false;
+  // A windowed edit of an accepted placement (window_edit in repair.hpp): box in DBU. With freeze_eco_exterior the
+  // local re-placement stays in the box; buffer repair does not touch instances whose center is outside it.
+  struct Edit_window {
+    double   xl = 0, yl = 0, xh = 0, yh = 0;
+    unsigned iterations = 200;  // local global-placement iterations
+  };
+  std::optional<Edit_window>                                 edit_window;
   // Two-row CORE cells (pass/domplace provisional domino masters) are anchored
   // before terminal legalization (multirow.hpp). With a convention, a master
   // with a template starts only where each local row lands on a row of its

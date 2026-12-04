@@ -685,7 +685,7 @@ def check_macro_fork():
    geo=call(page,'geometry',brief=True)
    core=[p/geo['dbu_per_um'] for p in geo['core_dbu']]
    assert call(page,'cmd',command={'cmd':'fork','box':core})['ok']
-   fork=wait(lambda:call(page,'state')['forks'])[0]
+   fork=wait(lambda:call(page,'state',fields='forks')['forks'])[0]
    wait(lambda:call(fork['url'],'state')['state']=='gate')
    macros=call(fork['url'],'export',what='macros')['macros']
    assert len(macros)==4,macros

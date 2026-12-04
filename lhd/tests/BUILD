@@ -3066,6 +3066,18 @@ sh_test(
     ],
 )
 
+# A windowed macro move from the pass.pcrs.clock.final checkpoint, its matched control and the refusals.
+sh_test(
+    name = "lhd_window_edit_smoke",
+    size = "small",
+    timeout = "moderate",
+    srcs = ["lhd_window_edit_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
 # Flow steps, group 2 (placement boundaries): restarts at pass.pcrs.clock.final and pass.place.final_legalize give the
 # uninterrupted run's DEFs, timing and QoR (pass/place/placed_checkpoint.hpp).
 sh_test(

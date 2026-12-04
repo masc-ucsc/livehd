@@ -132,9 +132,12 @@ flow ends, until it receives `cmd command={"cmd":"finish"}`.
 `LHD_GUI_SOCKET`:
 
 ```sh
-tools/lhd_gui.py --workdir W help        # overview + full command reference
-tools/lhd_gui.py --workdir W hello       # invocation, files, capabilities, options, state
-tools/lhd_gui.py --workdir W state       # phase, gate, iteration, WNS/TNS, checkpoints
+tools/lhd_gui.py --workdir W help        # overview: command groups and the loop (about 1 KB)
+tools/lhd_gui.py --workdir W help try    # one command or group; help target: how to name objects; help all=true: everything
+tools/lhd_gui.py --workdir W state       # brief: frame, phase, gate, finished, WNS/TNS, frequency
+tools/lhd_gui.py --workdir W state fields=summary.timing.hold_wns_ps,cps    # any values of the whole record
+tools/lhd_gui.py --workdir W hello fields=options     # invocation, files, capabilities, options (large: pick fields)
+tools/lhd_gui.py --workdir W advance until=finished   # continue through the gates and wait
 tools/lhd_gui.py --workdir W critical n=20
 tools/lhd_gui.py --workdir W '{"cmd":"whatif","candidates":[{"cmd":"move","nodes":["ram0"],"dx":[2000],"dy":[0]}]}'
 ```
@@ -145,22 +148,97 @@ reply is JSON, and the client exits with status 1 when the reply has
 `"ok": false`. Underneath, each call is `POST /agent` with a body
 `{"cmd": ..., ...}`.
 
+Keep replies small. Every command takes `fields=a,b.c` (or `name=path`) and
+then returns only those values of its reply; paths are dotted, with array
+indices, and a name that is not in the reply comes back in `unknown_fields`.
+`state` is brief by default; `state full=true` is the whole record
+(checkpoints, stages, summary, `adder_trial.scopes`).
+
 The client adds a few helpers of its own:
+- `advance until=finished|GATE timeout=S` continues past the gates until the flow finishes or stops at that gate.
 - `wait state=gate|phase=..|gate=.. timeout=S` polls `state`.
 - `macros` prints every macro's pose, size and orientation, plus the core outline (`export what=macros` underneath).
 - `screenshot out=FILE` saves a PNG.
 - `--retry S` rides out a restart.
 
-Always read `help` first. Its `overview` groups the commands and gives the
-usual loop. Its `commands` entry documents every argument and is the
-authoritative reference for the running build.
+From Python, `tools/lhd_gui.py` is importable: `Gui(workdir='W')` has one
+method per command (`g.find(where='path', by='src')`, `g.try_(...)`,
+`g.advance()`), for an experiment that needs a loop or arithmetic between
+calls.
+
+Read `help` first: its `overview` groups the commands and gives the usual
+loop. `help topic=COMMAND` (or a group name) documents the arguments and is
+the authoritative reference for the running build.
+
+## Name the objects: `where=TARGET`
+
+`find`, `highlight`, `select`, `members`, trial scopes and `try` name
+objects the same way. A target is terms joined by `&`; `!` negates one.
+(`target=` is taken: it names the session, main or an exploration.)
+
+| Term | Objects |
+|---|---|
+| `name:RE`, `master:RE`, `any:RE` | by instance name or library cell (RE2) |
+| `cells`, `comb`, `regs`, `macros`, `io`, `movable`, `fixed`, `instances` | by class |
+| `src:FILE[:LINE]` | every cell synthesized from that source file or line |
+| `hier:INSTANCE`, `chunk:ID`, `group:NAME` | by hierarchy, physical chunk or group |
+| `sel`, `path` | the page's selection; the worst setup path |
+| `cone:INSTANCE[:DEPTH]`, `near:INSTANCE:UM` | by connectivity or distance |
+| `box:XL,YL,XH,YH`, `side:north\|south\|east\|west` | by position (um); the nearest die edge |
+
+```sh
+tools/lhd_gui.py --workdir W find where=path by=src            # which source lines the worst path crosses
+tools/lhd_gui.py --workdir W find where='src:FILE.prp & regs'   # count, names, bbox_um
+tools/lhd_gui.py --workdir W highlight where='io & side:south' label=south
+```
+
+`find` returns the count, the names (up to `limit`), the bounding box and,
+with `by=src|file|hier|master|kind`, the largest groups instead of the names.
+`help topic=target` lists the terms of the running build.
+
+## Try: target + action -> fork -> verdict
+
+One call runs an experiment: it forks the accepted frame, applies the action
+to the target beside an unchanged control, waits, and returns one verdict.
+
+```sh
+tools/lhd_gui.py --workdir W try where=src:FILE.prp:LINE action=adder adder=brent keep_if='wns>=5' hypothesis='shorter carry'
+tools/lhd_gui.py --workdir W try where=sel action=move dx_um=2 tier=T2 keep_if='tns>=0, hpwl<=1%'
+tools/lhd_gui.py --workdir W keep        # or: drop | view side=a|b (adder)
+```
+
+- **Actions** (`help topic=try` lists them with their arguments): `move`
+  (`dx_um`/`dy_um` or `to_um`), `adder` (`adder=KIND` on a source line, at
+  the finished placement), and `branch`, which takes any edit the trial
+  command knows (`moves`, `mesh`, `copy`, `clock`). An unusual request is a
+  script that computes a `branch`; a new kind of edit is one row of the action
+  table in `pass/place/gui/gui_front.cpp`.
+- **Several candidates** share one control:
+  `candidates={"east":{"action":"move","dx_um":2},"north":{"action":"move","dy_um":2}}`.
+- **Verdict**: `control` and each candidate's `metrics` and `delta`
+  (candidate minus control; `wns_ps`, `tns_ps`, `frequency_mhz`, `hpwl_um`,
+  `failing`, `area_um2`), `estimator` (the fidelity of the numbers),
+  `tool_s`, and `best`.
+- **Criteria come first.** `keep_if` is written before the run and applies to
+  the delta (`wns>=5`: at least 5 ps better; `hpwl<=1%`: at most 1% of the
+  control worse). Each candidate reports `pass` and what it `missed`; a
+  metric that was not measured is a miss. `keep` refuses a candidate that
+  missed them: only a person, in the page, can accept it anyway.
+  `auto=true` lets the criteria decide (keep the best, else drop).
+- **Tiers** (placement actions): `T1` (default) times the edit at the new
+  coordinates and cannot be kept; `tier=T2` re-places around it within
+  `scope`/`budget` and can. `scope`, `budget`, `capture`, `policy` and `set`
+  pass through to the trial.
+- Every try is journaled with its hypothesis, criteria and verdict in
+  `W/synth/place/experiments.jsonl`.
 
 ## Command groups (from `help.overview`)
 
 | Group | Commands | Use |
 |---|---|---|
-| start | `hello`, `state`, `summary` | What runs, what it can do, where the flow is |
-| inspect | `find`, `describe`, `selection`, `critical`, `geometry`, `maps`, `clusters`, `signature`, `leverage`, `evidence` | Cells, macros, critical paths, congestion maps, channels and dead space |
+| start | `hello`, `state`, `summary`, `help` | What runs, what it can do, where the flow is |
+| try | `try`, `keep`, `drop`, `view` | One experiment: target + action, a matched fork, one verdict, the decision |
+| inspect | `find`, `members`, `cone`, `describe`, `selection`, `critical`, `geometry`, `maps`, `clusters`, `signature`, `leverage`, `evidence` | Cells, macros, critical paths, congestion maps, channels and dead space |
 | paint | `highlight`, `highlight_names`, `select`, `clear_highlight`, `highlights` | Show findings in the page; the user's clicks come back through `selection` |
 | edit | `move`, `batch`, `macro_move`, `macro_scan`, `pin`, `unpin`, `relax`, `legalize`, `evaluate`, `command_status`, `cmd` | Change the main placement (DBU); `macro_move` places an already-placed macro (restart); `cmd` reaches any page command (run, pause, run_until, stage, area, restart, fork, screenshot, finish, ...) |
 | explore | `whatif`, `explore`, `explore_begin`, `explore_wait`, `explorations`, `compare`, `similarity`, `explore_discard`, `score_config` | Test candidates without touching main: tiers T0 (geometry) to T4 (routed); compare at a matched baseline |
@@ -170,9 +248,10 @@ authoritative reference for the running build.
 
 ## Loop
 
-1. `hello`, then `state` until the flow sits at a gate (`fp`, `macro`,
+1. `state` until the flow sits at a gate (`fp`, `macro`,
    `macro_legalize`, `final`, `legalize`, `edit`). To advance it, use
-   `cmd command={"cmd":"run_until","gate":"..."}`.
+   `advance until=GATE|finished` or `cmd command={"cmd":"run_until","gate":"..."}`.
+   For one change with a clear target, `try` (above) covers steps 2 to 4.
 2. Inspect with `critical`, `geometry`, `maps` and `describe`. Paint what
    you find so the user can see it.
 3. Screen candidates cheaply with `whatif` (a batch of moves at one gate,
@@ -206,25 +285,27 @@ Use `state` to record the epoch, phase and baseline metrics. Paint the objects
 you are investigating so they are visible to the user. Keep the experiment in
 that viewer unless the user asks for a separate run.
 
-- For placement changes, use the in-session trial commands. Use `compare`
+- For placement changes, use `try` (or the trial commands underneath it for
+  finer control). Use `compare`
   against the baseline at the same gate and apply or discard the trial in
   the viewer. For clock changes, use `clock_edit` and its rebuild workflow.
 - For options listed in the viewer's Options panel, submit a `restart` with
   the changes in `set`. Use the checkpoint index when the placement actions
   can be replayed on the new frame.
-- For an adder, read `state.adder_trial.scopes` for the source line and exact
-  placement occurrence. Start `adder_preview` with the scope ID as a string,
-  the architecture, and the accepted frame number. The same action is
-  available under **Options → Adder A/B** in an interactive browser.
+- For an adder, once the flow has finished (`advance until=finished`):
 
   ```sh
-  tools/lhd_gui.py --workdir W '{"cmd":"adder_preview","scope":"2","adder":"prefix","expect":{"frame":490}}'
-  tools/lhd_gui.py --workdir W command_status sequence=SEQ
-  tools/lhd_gui.py --workdir W state
+  tools/lhd_gui.py --workdir W try where=src:FILE:LINE action=adder adder=prefix keep_if='wns>=5'
+  tools/lhd_gui.py --workdir W view side=a      # the reference; side=b: the candidate
+  tools/lhd_gui.py --workdir W keep             # or drop
   ```
 
-  Review the measured A/B placement timing. Use `adder_a` and `adder_b` to
-  switch the shared canvas, then `adder_apply` or `adder_discard`. Apply
+  The verdict carries the measured A/B placement timing; the page shows the
+  candidate. `state fields=adder_trial.scopes` lists the adders with their
+  source lines and scope IDs (`scope=ID` instead of `where`). The same action
+  is under **Options → Adder A/B** in an interactive browser
+  (`adder_preview`, `adder_a`, `adder_b`, `adder_apply`, `adder_discard`
+  underneath). Keep
   records the accepted DEF and graph at `synth/place/accepted_adder.json`.
   Timing uses placement RC and routing is pending. Shared logic or insufficient
   placement room can prevent a scoped trial. Report that refusal to the user.
@@ -232,15 +313,16 @@ that viewer unless the user asks for a separate run.
 
 ## Moving macros: what each command can do
 
+To screen a placed-macro move outside the live session, on a finished `lhd.steps=light` workdir, run the [windowed macro move](../../../pass/place/README.md#windowed-macro-move-synthplacewindow) and its matched control. It redoes only the area around the old and new position before rebuilding the clock tree.
+
 | Situation | Command | Cost |
 |---|---|---|
 | Macro still movable at this gate (`describe` shows `movable: true`, usually at `fp`/`macro`) | `move`, `batch`, `pin` | Applied in place; the solver keeps going |
-| Macro already placed (`kind: fixed`, e.g. at `final`/`legalize`/`edit`) | `macro_move` | Restarts the flow and replays it to the latest gate with the macro at that pose |
+| Macro already placed (`kind: fixed`, e.g. at `final`/`legalize`/`edit`), or any macro at `post_cts`/after the flow | `move`, `pin` or `macro_move` | Restarts the flow and replays it to the latest gate with the macro held at that pose; the placer moves the rest around it |
 | Test a change without touching main | `explore` / `whatif` | T2 runs `budget.iterations` of bounded relaxation on a private copy |
 
-- `move` refuses a placed macro and tells you to use `macro_move`.
-- `macro_move` takes `nodes`, `x`, `y` (DBU, lower-left), one value or one per node.
-- It also takes an optional `orientation` (`N`, `S`, `FN`, `FS`, one or one per node). That works for synthetic memory proxies only. Real LEF macros still need the matching `SYMMETRY`.
+- `move` or `pin` of a placed macro (LEF block or memory proxy) is turned into a `macro_move`; `unpin` releases such a pose (another restart). A command that mixes it with cells is refused: send them separately. `keep` of a `post_cts` trial restarts the flow around the macros it moved.- `macro_move` takes `nodes`, `x`, `y` (DBU, lower-left), one value or one per node.
+- It also takes an optional `orientation` (`N`, `S`, `FN`, `FS`, one or one per node). Real LEF macros need the matching `SYMMETRY`.
 - `describe` → `allowed_orientations` lists what the solver itself may choose. A fixed node reports only `N` even when `macro_move` can flip it.
 - Exploration patches (`move`/`pin`/`unpin`) only accept nodes that are movable at the chosen gate. A placed macro cannot be moved inside a T2 fork today, so use `macro_move` plus a restart for those. Plan geometry experiments at a gate where the macros you want to move are still movable when you can.
 - Restarts keep every `macro_move` pose because the poses are replayed from the action trace. The exception is `cmd command={"cmd":"restart","checkpoint":-1}` (from the start), which **drops all edits**. To try a flag on the current layout, restart from a recorded checkpoint index (`state.cps`) with `"set":{...}`. Afterwards check that the poses survived, by comparing `macros` with what you sent.

@@ -22,6 +22,7 @@
 #include "gui_geometry.hpp"
 #include "gui_scan.hpp"
 #include "gui_session.hpp"
+#include "gui_target.hpp"
 #include "gui_tracks.hpp"
 #include "gui_wire.hpp"
 #include "gui_worker.hpp"
@@ -39,38 +40,58 @@ bool below_instance(std::string_view name, std::string_view hierarchy) {
          && (name[hierarchy.size()] == '.' || name[hierarchy.size()] == '/');
 }
 
-std::optional<std::vector<std::string>> instance_members(const Scene& scene, const rapidjson::Value& request) {
-  for (const auto* key : {"chunk", "hierarchy", "source_file", "kind"}) {
-    if (request.HasMember(key) && (!request[key].IsString() || !request[key].GetStringLength())) {
-      return std::nullopt;
+// The instances a request names: `where` (a target, gui_target.hpp) and/or the older chunk, hierarchy, source_file and kind
+// keys, which are the same selectors spelled as fields. Nothing: the request names no set, or `why` says what is wrong.
+std::optional<std::vector<std::string>> instance_members(const Scene& scene, const rapidjson::Value& request, std::string* why = nullptr) {
+  std::string error;
+  const auto  refuse = [&](std::string reason) {
+    if (why) {
+      *why = std::move(reason);
+    }
+    return std::nullopt;
+  };
+  std::vector<Target_term> terms{{"kind", "instances"}};
+  if (request.HasMember("where")) {
+    if (!request["where"].IsString()) {
+      return refuse("where is a target selector string here (help topic=target)");
+    }
+    auto parsed = parse_target({request["where"].GetString(), request["where"].GetStringLength()}, error);
+    if (!error.empty()) {
+      return refuse(error);
+    }
+    terms.insert(terms.end(), std::make_move_iterator(parsed.begin()), std::make_move_iterator(parsed.end()));
+  }
+  bool named = request.HasMember("where");
+  for (const auto& [key, selector] : {std::pair{"chunk", "chunk"}, std::pair{"hierarchy", "hier"}, std::pair{"source_file", "src"}}) {
+    if (!request.HasMember(key)) {
+      continue;
+    }
+    if (!request[key].IsString() || !request[key].GetStringLength()) {
+      return refuse(std::string(key) + " must be a non-empty string");
+    }
+    terms.push_back({selector, request[key].GetString()});
+    named = true;
+  }
+  if (request.HasMember("kind")) {
+    const std::string kind = request["kind"].IsString() ? request["kind"].GetString() : "";
+    if (kind != "all" && kind != "macros" && kind != "flops") {
+      return refuse("kind is all, macros or flops");
+    }
+    if (kind != "all") {
+      terms.push_back({"kind", kind == "flops" ? "regs" : "macros"});
     }
   }
-  const std::string hierarchy = request.HasMember("hierarchy") ? request["hierarchy"].GetString() : "";
-  const std::string chunk = request.HasMember("chunk") ? request["chunk"].GetString() : "";
-  const std::string file = request.HasMember("source_file") ? request["source_file"].GetString() : "";
-  const std::string suffix = "/" + file;
-  const std::string kind = request.HasMember("kind") ? request["kind"].GetString() : "all";
-  if ((chunk.empty() && hierarchy.empty() && file.empty()) || (kind != "all" && kind != "macros" && kind != "flops")) {
-    return std::nullopt;
+  if (!named) {
+    return refuse("name the members with where=TARGET, or a bound chunk, hierarchy or source_file");
+  }
+  const auto found = resolve_target(Target_view{scene}, terms, error);
+  if (!error.empty()) {
+    return refuse(error);
   }
   std::vector<std::string> names;
-  const auto add = [&](const Node& node) {
-    if ((node.kind != Kind::cell && node.kind != Kind::macro && node.kind != Kind::fixed) || node.exclusion
-        || (!hierarchy.empty() && node.name != hierarchy && !below_instance(node.name, hierarchy))
-        || (kind == "flops" && (!node.seq || node.kind != Kind::cell))
-        || (kind == "macros" && node.kind == Kind::cell) || (!file.empty() && node.source_file != file && !node.source_file.ends_with(suffix))) {
-      return;
-    }
-    names.push_back(node.name);
-  };
-  if (chunk.empty()) {
-    std::ranges::for_each(scene.nodes, add);
-  } else if (const auto found = scene.chunk_members.find(chunk); found != scene.chunk_members.end()) {
-    for (const auto index : found->second) {
-      add(scene.nodes.at(index));
-    }
-  } else {
-    return std::nullopt;
+  names.reserve(found.size());
+  for (const int i : found) {
+    names.push_back(scene.nodes[size_t(i)].name);
   }
   return names;
 }
@@ -1565,8 +1586,33 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
     }
     std::unique_lock lock(m_);
     auto& recorded = trial_groups_.at(id);
-    if (gate_name_ == "post_cts") {
-      return err_json("post_cts experiments cannot be promoted to the flow");
+    if (gate_name_ == "post_cts" || (finished_ && cfg_.restart)) {
+      // No solver waits here, so keeping a candidate re-runs the flow with the macros it moved held at its poses.
+      if (command != "apply" || !cfg_.restart || !frame_) {
+        return err_json("post_cts keep restarts the flow around moved macros and is not available here");
+      }
+      Command moved;
+      moved.cmd = "macro_move";
+      for (size_t i = 0; i < scene_->nodes.size(); ++i) {
+        const auto& node = scene_->nodes[i];
+        if ((node.kind != Kind::macro && node.kind != Kind::fixed) || node.exclusion) {
+          continue;
+        }
+        const auto j = result->scene_->node_index(node.name);
+        if (j < 0 || (result->frame_->x[j] == frame_->x[i] && result->frame_->y[j] == frame_->y[i])) {
+          continue;
+        }
+        moved.nodes.push_back(node.name);
+        moved.x.push_back(result->frame_->x[j]);
+        moved.y.push_back(result->frame_->y[j]);
+      }
+      if (moved.nodes.empty()) {
+        return err_json("post_cts keep restarts the flow around moved macros, and this candidate moved none");
+      }
+      sequence = moved.sequence = recorded.applied = ++queued_sequence_;
+      queue_.push_back(std::move(moved));
+      cv_.notify_all();
+      return std::format(R"({{"ok":true,"status":"restarting","sequence":{}}})", sequence);
     }
     if (!frame_ || (state_name_ != "gate" && state_name_ != "paused") || !queue_.empty() || !foreground_id_.empty()) {
       return err_json("apply and undo require an idle main placement gate");
@@ -1683,7 +1729,7 @@ std::string Session::trial_call(const rapidjson::Value& req, std::string_view co
   return reply;
 }
 
-std::string Session::agent_call(const std::string& json, int timeout_ms) {
+std::string Session::agent_dispatch(const std::string& json, int timeout_ms) {
   rapidjson::Document d;
   d.Parse<rapidjson::kParseFullPrecisionFlag>(json.c_str());
   if (d.HasParseError() || !d.IsObject() || !d.HasMember("cmd") || !d["cmd"].IsString()) {
@@ -1763,9 +1809,10 @@ std::string Session::agent_call(const std::string& json, int timeout_ms) {
     std::vector<std::string> names, boundaries;
     bool truncated = false;
     if (cmd == "members") {
-      auto members = instance_members(*scene, d);
+      std::string why;
+      auto        members = instance_members(*scene, d, &why);
       if (!members) {
-        return err_json("members needs a bound chunk, hierarchy or source_file, and kind all, macros or flops");
+        return err_json("members: " + why);
       }
       names = std::move(*members);
     } else if (cmd == "clock") {
@@ -4473,17 +4520,18 @@ std::string Session::agent_call(const std::string& json, int timeout_ms) {
     return R"HELP({"ok":true,
 "client":"tools/lhd_gui.py --workdir W <command> key=value ... (or --socket PATH, or LHD_GUI_SOCKET); a JSON object as <command> is sent verbatim. Guide: .claude/skills/livehd/agent_socket.md",
 "overview":{
-"start":["hello","state","inspect","summary"],
+"start":["hello","state","inspect","summary","help"],
+"try":["try","keep","drop","view"],
 "trials":["screen","trial","trials","compare","apply","discard","undo"],
 "inspect":["find","members","cone","describe","selection","critical","geometry","maps","clusters","signature","leverage","evidence"],
 "clock":["clock","clock_edit"],
 "adder":["adder_preview","adder_a","adder_b","adder_apply","adder_discard"],
 "centroids":["centroids","centroid_edit"],
 "paint":["highlight","highlight_names","select","clear_highlight","highlights"],
-"edit":["move","batch","pin","unpin","relax","legalize","evaluate","command_status","cmd"],
+"edit":["move","batch","macro_move","macro_scan","pin","unpin","relax","legalize","evaluate","command_status","cmd"],
 "explore":["whatif","explore","explore_begin","explore_wait","explorations","compare","similarity","explore_discard","score_config"],
 "collateral":["export","chunk_edit","chunk_interface","intent_preview","intent_apply"],
-"loop":"hello -> state (wait for a gate) -> inspect -> whatif/explore candidates -> compare -> apply with move/batch + evaluate -> export what=macros|intent|flags"},
+"loop":"state -> find/highlight where=TARGET (what to change) -> try where=TARGET action=... keep_if=... (a matched A/B fork, one verdict) -> keep | drop -> export. Advance the flow with cmd command={cmd:continue}. Any command takes fields=a,b.c to return only those values"},
 "commands":{
 "trial":"{trial?,tier?,branches,scope?,budget?,wait_ms?,hypothesis?,expect?,maps?,capture?,replay_reference?} -> matched branches with an empty control. Each branch has one of moves:[{name,x_dbu,y_dbu}], mesh:{members,columns,origin_dbu,gap_dbu?}, copy:{source,target,offset_dbu} or clock:{option:value}. T2 scope.clock_branch freezes every cell outside the branch. T3 capture names the flop whose data cone to resynthesize. For clock or cone trials replay_reference=true requires identical worker starting poses and permits a separate reference from the live poses",
 "screen":"same branch format as trial; uses T0 geometry",
@@ -4495,7 +4543,7 @@ std::string Session::agent_call(const std::string& json, int timeout_ms) {
 "apply":"{trial,branch,tier:T2,wait_ms?} -> replay legal movable coordinates on the unchanged main frame",
 "undo":"{trial,wait_ms?} -> restore the previous poses at the unchanged applied frame",
 "inspect":"{what:nodes|macros|members|cone|geometry|critical|maps|clock|selection|summary} -> placement inspection",
-"members":"{chunk?,hierarchy?,source_file?,kind?:all|macros|flops,limit?,highlight?,expect?} -> instance names by shared chunk, hierarchy and source filters; the same filters can define a trial scope or bind centroid and mesh members",
+"members":"{where?,chunk?,hierarchy?,source_file?,kind?:all|macros|flops,limit?,highlight?,expect?} -> instance names (cells and macros) of a target, or by the older chunk, hierarchy and source filters; the same keys can define a trial scope or bind centroid and mesh members",
 "cone":"{name,depth?,limit?,highlight?,expect?} -> bounded data fanin, stopping at earlier flops, macros and IO",
 "explore":"{tier:T0|T1|T2|T3|T4, target:main, patch, expect?, label?, client?} -> isolated geometry or frozen-netlist evaluation",
 "feedback":"{op:list|submit|get|reply, id?, text?, view?, status?, limit?, offset?} -> durable human questions and agent replies",
@@ -4531,19 +4579,22 @@ std::string Session::agent_call(const std::string& json, int timeout_ms) {
 "legalize":"{scope?:{nodes:[names] | box:[xl,yl,xh,yh]}} -> legalize the placement at a gate, preserving active pins; see state.legalization",
 "evaluate":"{expect?:{frame,baseline?,target?,intent?,evaluation?}} -> request full timing; state.evaluation_seq identifies the completed attempt, evaluation_frame its placement",
 "move":"{nodes, x/y (one number for every node, or one per node) or dx/dy or align+reference, gap?, edges?:body|halo, orientation?, frame?:die|chunk, chunk?, final?, expect?} -> queue a DBU edit; with frame chunk, x and y are measured from the lower-left corner of the chunk (the one named by chunk, else each node's home chunk) and the instruction stays recorded that way; command_status returns resolved coordinates",
-"macro_move":"{nodes,x,y (DBU, lower-left),orientation?:N|S|FN|FS (one or one per node; memory proxies only),final?} -> place a PLACED (fixed) macro, which move cannot: remembers the pose and re-runs the flow to the latest gate with it there (the session restarts: tools/lhd_gui.py --retry rides it out)",
+"macro_move":"{nodes,x,y (DBU, lower-left),orientation?:N|S|FN|FS (one or one per node),final?} -> hold any macro at a pose and place everything else around it: remembers the pose and re-runs the flow to the latest gate with it there (move/pin of a placed macro, and of any macro at post_cts or after the flow, do the same; unpin releases it) (the session restarts: tools/lhd_gui.py --retry rides it out)",
 "pin":"{nodes} -> anchor legal objects at their published positions",
 "unpin":"{nodes} -> release selected anchors",
-"find":"{regex, scope?, field?, limit?} -> the matching nodes (nothing is painted). scope: all|cells|comb|regs|macros|io|movable|fixed|selected; field: name (default)|master|any",
-"highlight":"{regex, scope?, field?, color?, label?} -> paint the matches in the page; the same label repaints",
+"help":"{topic?: a command, a group of the overview, or target; all?: true} -> the overview; one topic's arguments; or everything",
+"try":"{where?, action, <the action's arguments>, keep_if?, auto?, hypothesis?, tier?, wait_ms?} or {where?, candidates:{NAME:{action,...},...}, ...} -> forks the accepted frame, applies each candidate beside an unchanged control, waits, and returns one verdict: control and per-candidate metrics, delta (candidate minus control), pass and missed criteria, best. keep_if fixes the acceptance criteria before the run, e.g. wns>=5, tns>=0, hpwl<=1% (wns/tns in ps, frequency MHz, hpwl um, failing endpoints, area um2; a % is of the control); keep refuses a candidate that misses them, and auto=true lets them decide (keep the best, else drop). tier (placement actions): T1 timing at the new coordinates (default), T2 bounded re-placement that can be kept. scope, budget, capture, policy and set pass through to the trial. See actions",
+"keep,drop,view":"{try?: the last one, candidate?, side?: a|b, wait_ms?} -> keep applies a candidate to the flow, drop discards the fork, view shows the reference (a) or the candidate (b) of an adder try in the page",
+"find":"{where, by?: src|file|hier|master|kind, limit?} -> the objects of a target: count, names, bbox_um; with by, the largest groups instead of the names (limit brings the names back): find where=path by=src says which source lines the worst path crosses. Older form: {regex, scope?, field?, limit?} with scope all|cells|comb|regs|macros|io|movable|fixed|selected and field name|master|any. Nothing is painted. help topic=target",
+"highlight":"{where | regex, scope?, field?; color?, label?} -> paint the matches in the page; the same label repaints",
 "highlight_names":"{names:[...], color?, label?}",
 "clear_highlight":"{id | label | all:true}",
 "highlights":"{} -> what is painted",
 "critical":"{n? (25), margin_ps?} -> the most critical cells (worst pin slack estimate through the flow's timer), painted as 'critical'",
-"select":"{names:[...]} or {regex, scope?, field?} -> the page's selection",
+"select":"{where} or {names:[...]} or {regex, scope?, field?} -> the page's selection",
 "selection":"{} -> details of what the user selected in the page (name, kind, master, class, size/position in um, pins)",
 "describe":"{name} -> the same details for one node",
-"state":"{} -> phase, state, iteration, WNS/TNS, checkpoints",
+"state":"{full?: true} -> where the flow is and how good: frame, epoch, phase, state, gate, finished, hpwl, wns, tns, period, frequency_mhz. full=true is the whole record (checkpoints, stages, summary, adder_trial.scopes, ...); fields=summary.timing.hold_wns_ps picks from it",
 "command_status":"{target?,sequence} -> queued, applied, rejected, stale, processed or expired; applied moves include DBU poses, pin state and conflicts",
 "cmd":"{command: {...}, target?, expect?} -> any page command (run, pause, continue, stage, move, unpin, centroid, map, timing, screenshot, restart, area {edge,delta um | box:[xl,yl,xh,yh]}, fork {box:[xl,yl,xh,yh] um | nodes:[...]} -> a new page for the region (state.forks), ...)"}})HELP";
   }
@@ -4742,7 +4793,11 @@ std::string Session::agent_call(const std::string& json, int timeout_ms) {
   if (!limit_error.empty()) {
     return err_json(limit_error);
   }
-  if (!(cmd == "highlight_names" || (cmd == "select" && d.HasMember("names"))) && (cmd == "find" || cmd == "highlight" || cmd == "select")) {
+  const bool by_target = d.HasMember("where") && (cmd == "find" || cmd == "highlight" || cmd == "select");
+  if (by_target && (d.HasMember("regex") || d.HasMember("scope") || d.HasMember("field") || d.HasMember("names"))) {
+    return err_json("give where=TARGET, or the older regex/scope/field/names, not both");
+  }
+  if (!by_target && !(cmd == "highlight_names" || (cmd == "select" && d.HasMember("names"))) && (cmd == "find" || cmd == "highlight" || cmd == "select")) {
     if (str("regex").empty()) {
       return err_json(cmd + " needs a regex");
     }
@@ -4772,7 +4827,72 @@ std::string Session::agent_call(const std::string& json, int timeout_ms) {
   size_t                   matched = 0;
   bool                     truncated = false;
   std::string              regex_text = str("regex"), scope = str("scope", "all");
-  if (cmd == "highlight_names" || (cmd == "select" && d.HasMember("names"))) {
+  if (by_target) {
+    // The shared way to name objects (gui_target.hpp). A find also sizes the set: its box and, with by=, what it is made of.
+    const auto by = str("by");
+    if (!by.empty() && (cmd != "find" || !target_group_known(by))) {
+      return err_json("by groups a find: src, file, hier, master or kind");
+    }
+    const auto resolved = target_nodes(d["where"]);
+    if (!resolved.error.empty()) {
+      return err_json(resolved.error);
+    }
+    if (resolved.scene != scene_hold) {
+      return err_json("the frame changed while resolving the target; retry");
+    }
+    matched          = resolved.nodes.size();
+    regex_text       = d["where"].IsString() ? str("where") : std::string("names");
+    scope            = "target";
+    const size_t cap = cmd != "find" ? kMaxNames : by.empty() || d.HasMember("limit") ? size_t(limit) : 0;
+    std::map<std::string, size_t> groups;
+    const bool placed = resolved.frame && resolved.frame->x.size() == s.nodes.size() && resolved.frame->y.size() == s.nodes.size();
+    Box        box{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
+                   -std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+    for (const int i : resolved.nodes) {
+      const auto& n = s.nodes[size_t(i)];
+      if (names.size() < cap) {
+        names.push_back(n.name);
+      } else if (cmd != "find") {
+        truncated = true;
+        break;
+      }
+      if (!by.empty()) {
+        ++groups[target_group_key(s, i, by)];
+      }
+      if (placed) {
+        box.xl = std::min(box.xl, resolved.frame->x[size_t(i)]);
+        box.yl = std::min(box.yl, resolved.frame->y[size_t(i)]);
+        box.xh = std::max(box.xh, resolved.frame->x[size_t(i)] + n.w);
+        box.yh = std::max(box.yh, resolved.frame->y[size_t(i)] + n.h);
+      }
+    }
+    if (cmd == "find") {
+      std::string listed, grouped;
+      for (const auto& name : names) {
+        listed += std::format("{}\"{}\"", listed.empty() ? "" : ",", esc(name));
+      }
+      auto reply = cap ? std::format(R"({{"ok":true,"count":{},"truncated":{},"names":[{}])", matched, matched > names.size() ? "true" : "false", listed)
+                       : std::format(R"({{"ok":true,"count":{})", matched);  // with by=, the groups replace the names
+      if (placed && matched) {
+        const double um = s.dbu_per_um > 0 ? s.dbu_per_um : 1;
+        reply += std::format(R"(,"bbox_um":[{},{},{},{}])", num(box.xl / um), num(box.yl / um), num(box.xh / um), num(box.yh / um));
+      }
+      if (!by.empty()) {
+        std::vector<std::pair<std::string, size_t>> order(groups.begin(), groups.end());
+        std::ranges::stable_sort(order, [](const auto& a, const auto& b) { return a.second > b.second; });
+        size_t rest = 0;
+        for (size_t k = 0; k < order.size(); ++k) {
+          if (k < 20) {
+            grouped += std::format(R"({}{{"key":"{}","count":{}}})", grouped.empty() ? "" : ",", esc(order[k].first.empty() ? "(none)" : order[k].first), order[k].second);
+          } else {
+            rest += order[k].second;
+          }
+        }
+        reply += std::format(R"(,"by":"{}","groups":[{}],"other":{})", esc(by), grouped, rest);
+      }
+      return reply + "}";
+    }
+  } else if (cmd == "highlight_names" || (cmd == "select" && d.HasMember("names"))) {
     if (!d.HasMember("names") || !d["names"].IsArray()) {
       return err_json("names must be an array of strings");
     }

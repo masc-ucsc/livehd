@@ -209,6 +209,39 @@ try:
     s = wait(lambda s: s['finished'])
     scope = next(x['id'] for x in s['adder_trial']['scopes'] if x['source'] == 'adder.v:2')
     original_frame = get('/frame', raw=True)
+
+    def agent(cmd, **arguments):
+        req = urllib.request.Request(f'{host}/agent?t={token}', data=json.dumps({'cmd': cmd, **arguments}).encode(), method='POST')
+        return json.loads(urllib.request.urlopen(req, timeout=90).read())
+    # The agent's front door: a brief state, any value by path, and targets by source line for every cell.
+    brief = agent('state')
+    assert brief['finished'] and brief['frame'] == s['frame'] and 'cps' not in brief and len(json.dumps(brief)) < 400, brief
+    assert agent('state', fields='hz=summary.timing.endpoints.frequency_mhz')['hz'] > 0
+    cells = agent('find', where='src:adder.v:2', by='master')
+    assert cells['count'] >= 16 and cells['groups'] and 'names' not in cells and len(cells['bbox_um']) == 4, cells
+    assert agent('find', where='src:adder.v:2 & regs')['count'] == 0
+    # try: where + action -> fork, measure, one verdict. The criteria are fixed before the run and keep cannot waive them.
+    verdict = agent('try', where='src:adder.v:2', action='adder', adder='prefix', keep_if='frequency>=1000000',
+                    hypothesis='A prefix adder shortens the carry chain')
+    assert verdict['ok'] and verdict['engine'] == 'adder' and verdict['state'] == 'done' and verdict['frame'] == s['frame'], verdict
+    b = verdict['candidates']['b']
+    assert b['metrics']['frequency_mhz'] > 0 and verdict['control']['frequency_mhz'] > 0 and 'wns_ps' in b['delta'], verdict
+    assert b['pass'] is False and b['missed'] and 'best' not in verdict and verdict['tool_s'] > 0, verdict
+    assert get('/state')['adder_trial']['status'] == 'B'  # the page shows the candidate
+    refused = agent('keep')
+    assert not refused['ok'] and 'criteria fixed' in refused['error'], refused
+    assert not agent('try', where='src:adder.v:2', action='adder', adder='brent')['ok']  # one open preview at a time
+    assert agent('view', side='a')['view'] == 'a' and get('/state')['adder_trial']['status'] == 'A'
+    assert agent('drop', **{'try': verdict['try']})['dropped'] and not get('/state')['adder_trial']['status']
+    assert get('/frame', raw=True)[16:] == original_frame[16:]
+    assert not agent('drop')['ok']  # closed
+    events = [json.loads(line) for line in (work / 'synth/place/experiments.jsonl').read_text().splitlines()]
+    assert [e['event'] for e in events if e['event'] == 'try'] == ['try'], events
+    # auto: the criteria decide. Unmet -> dropped.
+    auto = agent('try', scope=int(scope), action='adder', adder='prefix', keep_if='frequency>=1000000', auto=True)
+    assert auto['decision'] == 'dropped' and not get('/state')['adder_trial']['status'], auto
+    assert get('/frame', raw=True)[16:] == original_frame[16:]
+    s = get('/state')
     assert post({'cmd': 'adder_preview', 'scope': scope, 'adder': 'prefix', 'expect': {'frame': s['frame']}})['ok']
     s = wait(lambda s: s['adder_trial']['status'] == 'B' or s['adder_trial']['error'])
     trial = s['adder_trial']
@@ -218,10 +251,10 @@ try:
     assert post({'cmd': 'adder_discard'})['ok']
     wait(lambda s: not s['adder_trial']['status'])
     assert get('/frame', raw=True)[16:] == original_frame[16:]  # positions and centroids, after the new frame ID
-    assert post({'cmd': 'adder_preview', 'scope': scope, 'adder': 'prefix'})['ok']
-    wait(lambda s: s['adder_trial']['status'] == 'B')
-    assert post({'cmd': 'adder_apply'})['ok']
-    wait(lambda s: s['adder_trial']['status'] == 'applied')
+    # Met -> kept: the same hand-off as the page's Apply.
+    auto = agent('try', where='src:adder.v:2', action='adder', adder='prefix', keep_if='hpwl_um<=1000%', auto=True)
+    assert auto['decision'] == 'kept' and auto['best'] == 'b' and auto['candidates']['b']['pass'], auto
+    assert get('/state')['adder_trial']['status'] == 'applied'
     handoff = json.loads((work / 'synth/place/accepted_adder.json').read_text())
     assert handoff['stage'] == 'placement' and Path(handoff['def']).is_file() and Path(handoff['net']).is_dir(), handoff
     assert post({'cmd': 'finish'})['ok']

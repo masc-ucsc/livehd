@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <optional>
 #include <tuple>
 
@@ -77,6 +78,15 @@ TEST(WindowChoiceSolver, RanksSetupAndHoldUrgencyByWorstPinSlack) {
       std::vector<Slack>{{"a:Y", 3.0, 1.0}});
   EXPECT_EQ(livehd::routing::detail::window_timing_risk(std::vector<std::string>{"a:Y"}, noncritical_risks, false), 0);
   EXPECT_EQ(livehd::routing::detail::window_timing_risk(std::vector<std::string>{"a:Y"}, noncritical_risks, true), 1);
+
+  const auto extreme_risks = livehd::routing::detail::make_window_pin_timing_risks(std::vector<Slack>{
+      {"a:Y", -std::numeric_limits<double>::max(),                                      0.0},
+      {"b:A",                                 0.0, -std::numeric_limits<double>::infinity()}
+  });
+  EXPECT_GT(extreme_risks.at("a:Y"), 19);
+  EXPECT_EQ(extreme_risks.at("a:Y"), extreme_risks.at("b:A"));
+  EXPECT_LE(extreme_risks.at("a:Y"),
+            std::numeric_limits<int64_t>::max() / static_cast<int64_t>(livehd::routing::detail::window_choice_state_limit));
 }
 
 TEST(PinWindows, JointChoiceDiscardsIncompatibleWiresAndRestoresAccess) {

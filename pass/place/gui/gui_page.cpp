@@ -1664,8 +1664,8 @@ for(const gate of ['no_resynthesis','no_sizing','no_buffer_edits']) $(gate).onch
 $('freeze').onclick=()=>cmd({cmd:'policy',fast:true});
 $('tim').onclick=()=>cmd({cmd:'timing'});
 $('rp').onclick=sendRestart;$('f_sel').onclick=forkSelection;$('f_view').onclick=forkView;for(const b of document.querySelectorAll('#a_edges button'))b.onclick=()=>{aEdge=b.dataset.e;aStepSet=false;areaInfo();dirty=true};$('a_step').oninput=()=>{aStepSet=true};$('a_shr').onclick=()=>areaNudge(-1);$('a_grow').onclick=()=>areaNudge(1);$('a_apply').onclick=areaApply;$('a_cancel').onclick=areaCancel;$('sb_start').onclick=()=>{stopPlay();scrubTo(0)};$('sb_back').onclick=()=>stepTl(-1);$('sb_fwd').onclick=()=>stepTl(1);$('sb_end').onclick=live;$('sb_play').onclick=togglePlay;$('sb_rng').onpointerdown=()=>{scrubbing=true};window.addEventListener('pointerup',()=>{scrubbing=false});$('sb_rng').oninput=()=>{stopPlay();scrubTo(+$('sb_rng').value)};$('live').onclick=live;$('o_open').onclick=openOptions;$('otog').onclick=()=>{$('opts').className==='on'?$('opts').className='':openOptions()};$('o_close').onclick=()=>{$('opts').className=''};$('o_q').oninput=renderOptions;$('o_chg').onchange=renderOptions;$('o_reset').onclick=()=>{flagEdits={};renderOptions()};$('o_start').onclick=()=>rerun(-1);$('o_cp').onclick=()=>rerun(selCp);
-$('cont').onclick=()=>cmd({cmd:'continue'});
-$('run').onclick=()=>cmd({cmd:S.finished?'finish':S.paused||S.state==='gate'||S.state==='ready'||S.state==='starting'?'run':'pause'});
+$('cont').onclick=()=>{if(!exploration&&rev!==null)live();cmd({cmd:'continue'})};
+$('run').onclick=()=>{if(!exploration&&rev!==null)live();cmd({cmd:S.finished?'finish':S.paused||S.state==='gate'||S.state==='ready'||S.state==='starting'?'run':'pause'})};
 $('help').onclick=()=>$('help').classList.remove('on');$('fit').onclick=fit;$('zin').onclick=()=>zoomBy(1.25);$('zout').onclick=()=>zoomBy(1/1.25);$('ptog').onclick=()=>{const p=$('panel');p.style.display=p.style.display==='none'?'':'none'};
 $('shot').onclick=()=>{draw();cv.toBlob(b=>{const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='placement_'+(S.phase||'x')+'_'+(S.iter||0)+'.png';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)})};
 for(const id of['l_comb','l_regs','l_macros','l_pins','l_io','l_reg','l_cen','l_disp','l_dens','l_halos','l_exclusions','l_usable'])$(id).onchange=()=>{dirty=true};$('l_reg').addEventListener('change',()=>{if(resultView()){dirty=true;return}cmd({cmd:'regions',on:$('l_reg').checked});if(!$('l_reg').checked){R=null;regV=-1;$('reg_note').textContent=''}else $('reg_note').textContent='computing...'});
@@ -1716,11 +1716,16 @@ function frameTimingBreakdown(){
 }
 $('frameTimingGroups').ontoggle=()=>{if(S)frameTimingBreakdown()};
 const setupEvidence=()=>rev===null?S?.summary?.timing?.endpoints:null;
+// The last full Fmax of this run: shown as provisional once the flow has moved past the frame it measured.
+let lastFmax=null,fmaxAsked=null;
+const flowFinal=()=>S.finished||S.gate==='post_cts'||S.summary?.timing?.model==='final_downstream_sta';
+// Every click measures the live placement again (the flow keeps running; it is answered at its next poll or stop).
 $('s_freq').onclick=()=>{
- const details=$('frequencyDetails'),e=setupEvidence();
- if(!e&&!S.finished&&rev===null)cmd({cmd:'evaluate',expect:{frame:S.frame}});
- details.hidden=!details.hidden;
- $('s_freq').setAttribute('aria-expanded',String(!details.hidden));
+ if(!S)return;
+ if(!exploration&&rev!==null)live();
+ if(!S.finished&&!resultView()){fmaxAsked={epoch:S.epoch,seq:S.evaluation_seq};cmd({cmd:'evaluate'})}
+ $('frequencyDetails').hidden=false;$('s_freq').setAttribute('aria-expanded','true');
+ ui();
 };
 $('paintSetupPath').onclick=async()=>{
  const path=setupEvidence()?.worst_setup?.path||[];
@@ -1735,7 +1740,11 @@ function ui(){areaInfo();forkList();loadClock();renderAdder();$('s_phase').textC
  const routed=S.summary?.timing.model==='final_downstream_sta';
  $('s_iter').textContent=S.iter;$('s_pend').textContent=S.pending;$('s_hpwl').textContent=S.hpwl==null?'-':fmt(S.hpwl,1);$('s_ovf').textContent=S.overflow==null||S.overflow<0?'-':fmt(S.overflow,4);
  {const e=setupEvidence(),f=$('s_freq'),periods=Object.entries(e?.clock_periods_ps||e?.clock_periods_ns||{});
-  f.textContent=fmt(e?.frequency_mhz,0);f.style.color='';
+  if(e?.frequency_mhz!=null&&!exploration)lastFmax={epoch:S.epoch,mhz:e.frequency_mhz,at:S.gate||S.phase,final:flowFinal()};
+  const kept=!e&&!exploration&&lastFmax?.epoch===S.epoch?lastFmax:null;
+  const provisional=!exploration&&(kept?!(S.finished&&kept.final):e?.frequency_mhz!=null&&!flowFinal());
+  const measuring=fmaxAsked?.epoch===S.epoch&&fmaxAsked.seq===S.evaluation_seq&&!S.finished;
+  f.textContent=fmt(e?.frequency_mhz??kept?.mhz,0)+(provisional?' provisional':'')+(measuring?' (measuring)':'');f.style.color='';
   const reasons={multiple_clocks:'Multiple clock domains have no single reported frequency.',unresolved_clock:'Capture clock unresolved.',
    unverified_period_dependence:'The timer cannot verify full-cycle coverage.',nonpositive_period:'The derived period is nonpositive.',
    unbound_capture_clock:'Capture clock unresolved.',no_constrained_endpoints:'No constrained setup endpoints.'};
@@ -1743,7 +1752,9 @@ function ui(){areaInfo();forkList();loadClock();renderAdder();$('s_phase').textC
   const periodLabel=periods.map(([clock,period])=>clock+' '+fmt(period,2)+(e?.clock_periods_ps?' ps':' ns'));
   $('clockCoverage').textContent=e?[e.engine,...(e.setup_corners||[]),...periodLabel,e.frequency_mhz==null?f.title:''].filter(Boolean).join(' · '):'';
   const path=e?.worst_setup, pathKey=[S.epoch,S.summary?.timing.frame,S.evaluation_seq].join(':');
-  $('frequencyDetails').textContent=e?.frequency_mhz!=null?[...periodLabel,'setup slack '+fmt(path?.slack_ps??e?.total?.wns_ps,1)+' ps','fixed I/O delays'].join(' · '):f.title;
+  if(kept)f.title='Measured earlier at '+kept.at+'; the placement has changed since.'+(S.finished?'':' Click to measure again.');
+  else if(provisional)f.title='Provisional: not the final netlist. Sizing, buffering or the clock tree can still change it. '+(S.gate!=='edit'?'':interactive?'Press Continue to run them.':'This page is view-only: restart with --gui-interactive, or continue from the agent socket.');
+  $('frequencyDetails').textContent=e?.frequency_mhz!=null?[...periodLabel,'setup slack '+fmt(path?.slack_ps??e?.total?.wns_ps,1)+' ps','fixed I/O delays',...(provisional?[f.title]:[])].join(' · '):f.title;
   $('setupPath').hidden=!path;
   if(path&&$('setupPathPins').dataset.frame!==pathKey){
    $('setupPathPins').dataset.frame=pathKey;

@@ -120,6 +120,8 @@ with temp as long_temp, log.open('w') as output:
         page = wait(lambda: re.search(r'lhd synth --gui: (http://127\S+)', log.read_text()))[1]
         base, token = page.split('/?t=')
         def call(cmd,**kwargs):
+            if cmd == 'state':
+                kwargs.setdefault('full', True)  # the agent's state is brief by default; these checks read the whole record
             req=urllib.request.Request(base+'/agent?t='+token,data=json.dumps({'cmd':cmd,**kwargs}).encode())
             return json.loads(urllib.request.urlopen(req,timeout=30).read())
         if agent_workflows:
@@ -432,6 +434,28 @@ with temp as long_temp, log.open('w') as output:
             assert len(observed) == 1, observed
             assert call('discard', trial=timing_only['trial'])['closed'] == 2
             cell = call('find', scope='cells', regex='.', limit=1)['names'][0]
+            # try: where + action -> the same fork, its matched control and one verdict. The criteria come first.
+            assert len(json.dumps(call('state', full=False))) < 500
+            assert call('find', where='cells & !regs', by='kind')['groups'][0]['key'] == 'comb'
+            verdict = call('try', where=[cell], action='move', dx_um=0.2, keep_if='hpwl<=-1000', maps=False,
+                           hypothesis='A small shift cannot remove a millimetre of wire')
+            assert verdict['ok'] and verdict['engine'] == 'trial' and verdict['state'] == 'done', verdict
+            assert verdict['target'] == {'count': 1} and verdict['estimator'], verdict
+            moved = verdict['candidates']['b']
+            assert moved['state'] == 'done' and moved['pass'] is False and moved['missed'], verdict
+            assert 'wns_ps' in verdict['control'] and 'hpwl_um' in moved['delta'] and moved['delta']['hpwl_um'] != 0, verdict
+            refused = call('keep')
+            assert not refused['ok'] and 'criteria fixed' in refused['error'], refused
+            dropped = call('drop')
+            assert dropped.get('dropped') and not call('drop')['ok'], dropped
+            two = call('try', maps=False, candidates={'east': {'action': 'move', 'dx_um': 0.2},
+                                                    'north': {'action': 'move', 'dy_um': 0.27}}, where=[cell])
+            assert {k: v['state'] for k, v in two['candidates'].items()} == {'east': 'done', 'north': 'done'}, two
+            assert not call('keep', candidate='east')['ok']  # a T1 try measures; T2 can be kept
+            auto = call('try', where=[cell], action='move', dx_um=0.2, maps=False, keep_if='hpwl<=-1000', auto=True)
+            assert auto['decision'] == 'dropped', auto
+            assert call('drop', **{'try': two['try']})['dropped']
+            assert call('state')['placement_identity'] == before['placement_identity']
             preview = call('trial', tier='T2', branches={'stay': {'moves': []}},
                            scope={'around': [cell], 'margin_um': 0.1}, preview=True)
             assert preview['ok'] and preview['baseline'] == before['baseline_identity'], preview

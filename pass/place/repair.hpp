@@ -119,6 +119,22 @@ Repair_result    refine_regions(Result initial, const Options& options, const Ev
 // The experimental SAT legalization (satlegalize, fixed bins) on a placed result: run after resize and repair,
 // immediately before final legalization; nothing resizes afterwards and timing-driven placement is not re-run.
 Repair_result    sat_align_placed(Result initial, const Options& options, const Evaluate& evaluate);
+// A windowed edit of an accepted placement: move one placed macro and judge it on the area around the edit. The box
+// covers the macro at its old and new place plus margin_um. Inside it the standard cells are re-placed with everything
+// outside frozen (after removing the earlier repair buffers, with unbuffer), and sizing and buffer-tree repair run
+// again (rounds).
+// apply=false runs the same steps over the same box with the macro left where it is: the matched control. The clock
+// tree is not built here; the caller continues the flow from before it.
+struct Window_edit {
+  std::string macro;
+  double      x_um = 0, y_um = 0;  // requested lower-left corner of the macro
+  bool        apply      = true;
+  double      margin_um  = 5;
+  unsigned    iterations = 1;  // local global-placement iterations (1: the cells keep their places, then legalize)
+  bool        unbuffer   = false;
+  unsigned    rounds     = 2;  // sizing + tree repair rounds; a round that does not improve timing ends them
+};
+Repair_result window_edit(Result initial, const Options& options, const Window_edit& edit, const Evaluate& evaluate);
 // design_after_sizing consumes an unchanged sizing result: gate sizing only
 // reopens if a forest edit is accepted. forest skips sizing/area recovery.
 enum class Repair_scope { all, sizing, design, design_after_sizing, forest, recovery };

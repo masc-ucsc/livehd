@@ -44,7 +44,8 @@ void field(A& a, Node& v) {
          v.signal_pins,
          v.allowed_orientations,
          v.group,
-         v.source_file);
+         v.source_file_id,
+         v.source_line);
 }
 template <class A>
 void field(A& a, Macro_tracks& v) {
@@ -90,6 +91,7 @@ void physical_scene_fields(A& a, Scene& v) {
          v.dead_pocket_fraction,
          v.dbu_per_um,
          v.nodes,
+         v.source_files,
          v.regions,
          v.exclusions,
          v.groups,

@@ -2241,6 +2241,259 @@ Buffer_cleanup remove_synthesis_buffers(hhds::Graph& source, hhds::GraphLibrary&
   }
   return result;
 }
+// Everything outside a windowed edit is off limits to repair: cells and ports whose center is outside the box.
+static void protect_outside_window(std::set<std::string>& names, const Result& placed, const Options& options) {
+  if (!options.edit_window) {
+    return;
+  }
+  const auto& box    = *options.edit_window;
+  const auto  inside = [&](double x, double y) { return x >= box.xl && x <= box.xh && y >= box.yl && y <= box.yh; };
+  for (auto n : placed.graph->body().nodes()) {
+    if (n.get_name().empty() || !n.attr(attrs::place).has()) {
+      continue;
+    }
+    const Ann_place p = n.attr(attrs::place).get();
+    if (!inside(p.x + p.width / 2., p.y + p.height / 2.)) {
+      names.emplace(n.get_name());
+    }
+  }
+  for (const auto& t : placed.floorplan.terminals) {
+    if (!inside(double(t.x), double(t.y))) {
+      names.insert("@port:" + std::string(t.name));
+    }
+  }
+}
+
+Repair_result window_edit(Result initial, const Options& options, const Window_edit& edit, const Evaluate& evaluate) {
+  using namespace detail;
+  const auto  start = std::chrono::steady_clock::now();
+  const auto& tech  = options.technology().lef;
+  const auto  cells = inventory(options, tech);
+  if (!options.full || !initial.graph) {
+    throw std::invalid_argument("a window edit needs a legal full placement");
+  }
+  Repair_result result;
+  // A floorplan read back from a checkpoint's DEF has no cell sizes, which the ECO compares: take the graph's.
+  {
+    std::unordered_map<std::string, Ann_place> poses;
+    for (auto n : initial.graph->body().nodes()) {
+      if (!n.get_name().empty() && n.attr(attrs::place).has()) {
+        poses.emplace(n.get_name(), n.attr(attrs::place).get());
+      }
+    }
+    for (auto& c : initial.floorplan.components) {
+      if (const auto it = poses.find(std::string(c.name)); it != poses.end()) {
+        c.place.width  = it->second.width;
+        c.place.height = it->second.height;
+      }
+    }
+  }
+  result.libraries.push_back(std::make_unique<hhds::GraphLibrary>());
+  auto graph = copy_with_callees(*result.libraries.back(), *initial.graph);
+  if (!graph) {
+    throw std::runtime_error("cannot clone the placement for a window edit");
+  }
+  Node macro;
+  for (auto n : graph->body().nodes()) {
+    if (n.get_name() == edit.macro) {
+      macro = n;
+    }
+  }
+  if (macro.is_invalid() || !macro.attr(attrs::place).has()) {
+    throw std::invalid_argument("window edit: no placed instance named " + edit.macro);
+  }
+  const auto component = std::ranges::find_if(initial.floorplan.components,
+                                              [&](const auto& c) { return std::string_view(c.name) == edit.macro; });
+  if (component == initial.floorplan.components.end() || !physical::hard_macro(tech.macros.at(std::string(component->macro)))) {
+    throw std::invalid_argument("window edit: " + edit.macro + " is not a hard macro");
+  }
+  const Ann_place from = macro.attr(attrs::place).get();
+  const int64_t   to_x = std::llround(edit.x_um * tech.dbu), to_y = std::llround(edit.y_um * tech.dbu);
+  const double    pad  = edit.margin_um * tech.dbu;
+  Options::Edit_window box{std::min<double>(from.x, to_x) - pad,
+                           std::min<double>(from.y, to_y) - pad,
+                           std::max<double>(from.x, to_x) + from.width + pad,
+                           std::max<double>(from.y, to_y) + from.height + pad,
+                           edit.iterations};
+  if (edit.apply) {
+    Ann_place pose = from;
+    pose.x         = to_x;
+    pose.y         = to_y;
+    macro.attr(attrs::place).set(pose);
+  }
+  const auto movable = [](const Ann_place& p) { return p.status != Ann_place::Status::FIXED && p.status != Ann_place::Status::LOCKED; };
+  const auto within  = [&](const Ann_place& p) {
+    return p.x >= box.xl && p.y >= box.yl && p.x + p.width <= box.xh && p.y + p.height <= box.yh;
+  };
+  // Buffers an earlier repair put in the box were sited for the old floorplan: bypass them and let repair start again.
+  std::vector<std::string> removed;
+  if (edit.unbuffer) {
+    const auto protected_names = protected_buffers(*graph,
+                                                   cells,
+                                                   scan_special_pins(options.technology().cells, !pcrs_active(options)),
+                                                   !pcrs_active(options),
+                                                   options.control_ports);
+    std::vector<Node> doomed;
+    for (auto n : graph->body().nodes()) {
+      const auto name = std::string(n.get_name());
+      if (!name.starts_with("__place_rebuffer_") || protected_names.contains(name) || fixed(n) || !n.attr(attrs::place).has()
+          || !within(n.attr(attrs::place).get())) {
+        continue;
+      }
+      const auto* cell = buffer(n, cells);
+      if (!cell || n.get_sink_pin(cell->inputs.front()).get_driver_pins().size() != 1) {
+        continue;
+      }
+      const auto in = input(n, *cell), out = output(n, *cell);
+      if (in.is_const() || gu::bits_of(in) != 1 || gu::bits_of(out) != 1) {
+        continue;
+      }
+      doomed.push_back(n);
+    }
+    for (auto n : doomed) {
+      const auto* cell = buffer(n, cells);
+      const auto  root = input(n, *cell), out = output(n, *cell);
+      for (auto target : sinks(out)) {
+        target.del_sink(out);
+        target.connect_driver(root);
+      }
+      removed.emplace_back(n.get_name());
+      n.del_node();
+    }
+  }
+  std::vector<std::string> changed = removed;
+  for (auto n : graph->body().nodes()) {
+    if (n.get_name().empty() || !n.attr(attrs::place).has()) {
+      continue;
+    }
+    if (const Ann_place p = n.attr(attrs::place).get(); movable(p) && within(p)) {
+      changed.emplace_back(n.get_name());
+    }
+  }
+  const auto replaced = changed.size() - removed.size();
+  if (edit.apply) {
+    changed.push_back(edit.macro);
+  }
+  const auto directory = options.output_dir + "/window_edit";
+  fs::create_directories(directory);
+  // The reference of the re-placement is the accepted frame with the macro already at its new place: fixed poses are
+  // restored from it.
+  auto frame = initial.floorplan;
+  if (edit.apply) {
+    for (auto& c : frame.components) {
+      if (std::string_view(c.name) == edit.macro) {
+        c.place.x = to_x;
+        c.place.y = to_y;
+      }
+    }
+  }
+  auto trial_options = options;
+  trial_options.cache_dir.clear();
+  trial_options.legalize_cells      = true;
+  trial_options.previous            = std::make_shared<physical::Floorplan>(frame);
+  trial_options.changed_cells       = std::move(changed);
+  trial_options.freeze_eco_exterior = true;
+  trial_options.edit_window         = box;
+  trial_options.output_dir          = directory;
+  trial_options.own_frame           = options.own_frame || options.floorplan.empty();
+  trial_options.floorplan           = directory + "/floorplan.def";
+  write_eco_floorplan(frame, trial_options.floorplan);
+  result.libraries.push_back(std::make_unique<hhds::GraphLibrary>());
+  auto placed               = place(*graph, *result.libraries.back(), trial_options);
+  placed.gp_density_weight  = initial.gp_density_weight;
+  const auto replace_s      = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+  auto       timing         = evaluate(placed);
+  const auto after_replace  = timing;
+  auto       repair_options = trial_options;
+  repair_options.freeze_eco_exterior = false;  // repair legalizes only what it adds or resizes
+  repair_options.previous.reset();
+  repair_options.changed_cells.clear();
+  unsigned rounds = 0;
+  while (rounds < edit.rounds) {
+    ++rounds;
+    const auto before = timing;
+    auto       sized  = repair_buffers(std::move(placed), repair_options, evaluate, Repair_scope::sizing, std::move(timing));
+    auto       trees  = repair_buffers(std::move(sized.placed),
+                                repair_options,
+                                evaluate,
+                                Repair_scope::design_after_sizing,
+                                std::move(sized.timing));
+    placed            = std::move(trees.placed);
+    timing            = trees.timing ? std::move(*trees.timing) : evaluate(placed);
+    for (auto* libraries : {&sized.libraries, &trees.libraries}) {
+      for (auto& library : *libraries) {
+        result.libraries.push_back(std::move(library));
+      }
+    }
+    if (!timing_improves(before, timing)) {
+      break;
+    }
+  }
+  // What changed, split by the box: outside it only legalization of nearby edits should show up.
+  std::map<std::string, const physical::Component*> was;
+  for (const auto& c : initial.floorplan.components) {
+    was.emplace(std::string(c.name), &c);
+  }
+  unsigned moved_in = 0, moved_out = 0, resized_in = 0, resized_out = 0, added_in = 0, added_out = 0;
+  for (const auto& c : placed.floorplan.components) {
+    const bool in  = c.place.x >= box.xl && c.place.x <= box.xh && c.place.y >= box.yl && c.place.y <= box.yh;
+    const auto old = was.find(std::string(c.name));
+    if (old == was.end()) {
+      ++(in ? added_in : added_out);
+    } else if (c.macro != old->second->macro) {
+      ++(in ? resized_in : resized_out);
+    } else if (c.place.x != old->second->place.x || c.place.y != old->second->place.y) {
+      ++(in ? moved_in : moved_out);
+    }
+  }
+  const auto slack = [](const std::optional<double>& v) { return v ? std::format("{:.3f}", *v) : std::string("null"); };
+  const auto um    = [&](double v) { return v / tech.dbu; };
+  const auto report = std::format(
+      "{{\"macro\":\"{}\",\"applied\":{},\"from_um\":[{:.3f},{:.3f}],\"to_um\":[{:.3f},{:.3f}],\"margin_um\":{},"
+      "\"box_um\":[{:.3f},{:.3f},{:.3f},{:.3f}],\"cells_replaced\":{},\"buffers_removed\":{},\"repair_rounds\":{},"
+      "\"moved\":[{},{}],\"resized\":[{},{}],\"added\":[{},{}],"
+      "\"after_replace\":{{\"wns\":{},\"tns\":{}}},\"after_repair\":{{\"wns\":{},\"tns\":{}}},"
+      "\"replace_s\":{:.2f},\"seconds\":{:.2f}}}",
+      edit.macro,
+      edit.apply,
+      um(from.x),
+      um(from.y),
+      edit.x_um,
+      edit.y_um,
+      edit.margin_um,
+      um(box.xl),
+      um(box.yl),
+      um(box.xh),
+      um(box.yh),
+      replaced,
+      removed.size(),
+      rounds,
+      moved_in,
+      moved_out,
+      resized_in,
+      resized_out,
+      added_in,
+      added_out,
+      slack(after_replace.wns),
+      slack(after_replace.tns),
+      slack(timing.wns),
+      slack(timing.tns),
+      replace_s,
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+  std::ofstream(options.output_dir + "/window_edit.json") << report << '\n';
+  if (edit.apply) {
+    const auto landed = std::ranges::find_if(placed.floorplan.components,
+                                             [&](const auto& c) { return std::string_view(c.name) == edit.macro; });
+    if (landed == placed.floorplan.components.end() || landed->place.x != to_x || landed->place.y != to_y) {
+      throw std::runtime_error("window edit: " + edit.macro + " did not stay at the requested position");
+    }
+  }
+  result.placed = std::move(placed);
+  result.report = report;
+  result.timing = std::move(timing);
+  return result;
+}
+
 Repair_result expand_virtual_buffers(Result initial, const Options& options, const Evaluate& evaluate, Virtual_expansion* stats) {
   Repair_result     result;
   Virtual_expansion local;
@@ -3137,11 +3390,12 @@ Repair_result repair_buffers(Result initial, const Options& requested, const Eva
   // any other, on real RC and slack (pcrs sizes for load, and knows neither the wire resistance nor the slack).
   // The next pcrs rebuild of a network strips whatever was added here. Without pcrs the reset stays protected.
   const bool              protect_reset   = !pcrs_active(options);
-  const auto              protected_names = protected_buffers(*result.placed.graph,
+  auto                    protected_names = protected_buffers(*result.placed.graph,
                                                               cells,
                                                               scan_special_pins(options.technology().cells, protect_reset),
                                                               protect_reset,
                                                               options.control_ports);
+  protect_outside_window(protected_names, result.placed, options);
   std::set<std::string>   tried;
   rapidjson::StringBuffer trace;
   rapidjson::Writer<rapidjson::StringBuffer> w(trace);

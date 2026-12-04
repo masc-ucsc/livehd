@@ -10,6 +10,7 @@
 // commands. Nothing in here knows about DREAMPlace: the placement adapter in
 // place.cpp translates between the solver's node indices and the node *names*
 // this session uses, so pins and the action trace survive a change of stage.
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -24,6 +25,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <unordered_map>
@@ -54,7 +56,9 @@ struct Node {
   std::vector<std::string> allowed_orientations;
   std::string              group;          // logical placement block of a macro
   std::string              external_name;  // exact component spelling in the imported DEF
-  std::string              source_file;    // declaration provenance, when preserved by synthesis
+  // Declaration provenance, when preserved by synthesis: Scene::source_files[source_file_id - 1] (0: unknown) and its
+  // 1-based line (0: unknown). Interned: a design has millions of cells and a few hundred files.
+  std::uint32_t source_file_id = 0, source_line = 0;
 };
 struct Box {
   double xl = 0, yl = 0, xh = 0, yh = 0;
@@ -121,6 +125,18 @@ struct Scene {
   static constexpr double                      kMacroFillLimit = 0.70;  // the largest share of a core the macro footprints may take (first-fit packing)
   double                                       dbu_per_um = 1;
   std::vector<Node>                            nodes;  // solver node order
+  std::vector<std::string>                     source_files;  // what Node::source_file_id names
+  std::string_view source_file(const Node& n) const {
+    return n.source_file_id && n.source_file_id <= source_files.size() ? std::string_view(source_files[n.source_file_id - 1]) : std::string_view{};
+  }
+  void set_source(Node& n, std::string_view file, std::uint32_t line = 0) {  // a linear intern: for a handful of nodes
+    auto found = std::ranges::find(source_files, file);
+    if (found == source_files.end()) {
+      found = source_files.insert(source_files.end(), std::string(file));
+    }
+    n.source_file_id = std::uint32_t(found - source_files.begin()) + 1;
+    n.source_line    = line;
+  }
   // Compressed fanin by instance index. Clock, reset and undirected nets are excluded.
   std::vector<int>                             fanin_offsets, fanin_nodes;
   std::vector<Box>                             regions;
@@ -382,6 +398,13 @@ struct Config {
 class Controller_link;
 class Replay_worker;
 class Snapshot_owner;
+// A target resolved on the published frame: the scene and frame it was read from, and the node indices.
+struct Target_nodes {
+  std::shared_ptr<const Scene> scene;
+  std::shared_ptr<const Frame> frame;
+  std::vector<int>             nodes;
+  std::string                  error;
+};
 class Session {
 public:
   explicit Session(Config);
@@ -403,6 +426,8 @@ public:
   const std::string& agent_socket() const { return agent_socket_; }
   // The agent channel (a local process, e.g. an assistant): JSON in, JSON out. Highlights and selection are shown in the
   // page; "critical" asks the flow thread (answered at its next poll or gate, `timeout_ms` at most).
+  // agent_call is the front door (gui_front.cpp): reply shaping (`fields`, the brief `state`), `help` by topic and the
+  // composed verbs (`try`, `keep`, `drop`, `view`). Everything else goes to agent_dispatch, one handler per command.
   std::string agent_call(const std::string& json, int timeout_ms = 15000);
   std::string                     result_snapshot() const;
   std::string                     capture_baseline() const;
@@ -581,6 +606,7 @@ private:
   std::string    parse_command(const std::string& json, Command&) const;
   void                                         replay_locked(int iteration, Edits&, std::unique_lock<std::mutex>&);
   void           macro_restart_locked();
+  void           restart_for_macros_locked(Command&) const;
   std::map<std::string, std::array<double, 4>> macro_moves_;  // name -> x, y (DBU), recency, orientation
   double                                       macro_order_ = 0;
   struct Inline_request {
@@ -637,6 +663,30 @@ private:
   std::mutex trial_completion_mutex_;
   std::set<std::pair<std::string, std::string>> completed_trial_stages_;
   std::string trial_call(const rapidjson::Value& request, std::string_view command);
+  std::string agent_dispatch(const std::string& json, int timeout_ms);
+  std::string help_call(const rapidjson::Value& request);
+  // A target (the `where` of a command: a selector string, see gui_target.hpp, or an array of names) on the published
+  // frame. Takes the lock.
+  Target_nodes target_nodes(const rapidjson::Value& target) const;
+  // try/keep/drop/view (gui_front.cpp): a target and an action become a matched A/B fork and one verdict.
+  struct Try_record {
+    std::string                           engine;       // "trial" (a placement fork) or "adder"
+    std::string                           trial, tier;  // the trial group behind a placement try
+    std::string                           target, criteria, hypothesis;
+    std::vector<std::string>              candidates;
+    std::map<std::string, bool>           passed;       // per measured candidate; empty without criteria
+    bool                                  closed = false;  // kept, dropped, or nothing was forked
+  };
+  struct Tries {
+    std::mutex                        mutex;
+    std::map<std::string, Try_record> records;
+    std::string                       last;
+    uint64_t                          next = 1;
+  };
+  Tries              tries_;
+  std::string        try_call(const rapidjson::Value& request, std::string_view command);
+  std::string        wait_command(uint64_t sequence, int wait_ms) const;
+  static std::string try_help();  // a JSON object: action -> engine and arguments
   std::string record_trial_event(std::string_view event, const std::string& trial, const std::string& tier,
                                  std::string_view payload) const;
   std::string archived_trials(const std::string& trial, const std::string& tier, bool events) const;

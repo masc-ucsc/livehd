@@ -8,7 +8,6 @@ bazel_dep(name = "rules_python", version = "2.5.2")
 
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.toolchain(python_version = "3.12", is_default = True)
-use_repo(python, "python_3_12", "python_3_12_host")
 
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
@@ -66,7 +65,6 @@ single_version_override(
     patches = ["//packages:abseil-bad-alloc-resize.patch"],
     version = "20260526.0",
 )
-bazel_dep(name = "google_benchmark", version = "1.10.0")
 # gui/gui_agent.cpp: the agent `find` regex runs in linear time (a nested quantifier cannot hang the session).
 bazel_dep(name = "re2", version = "2025-11-05.bcr.1")
 # Use Abseil's current mutex API in this RE2 release.
@@ -120,17 +118,6 @@ bazel_dep(name = "libffi", version = "3.8.0")
 # are satisfied at the final `lhd` link by this hermetic BCR build of GMP (no
 # dependency on a system/homebrew libgmp). See packages/cvc5.BUILD.
 bazel_dep(name = "gmp", version = "6.3.0.bcr.5")
-
-# compile_commands.json for clangd/editors: `bazel run @hedron_compile_commands//:refresh_all`.
-# dev_dependency, so it is ignored when livehd is consumed as a module (git_override
-# being root-only is then harmless). Pinned to hedron PR #278 (Bazel 9 fix: py_binary is
-# no longer native); move back to a main-branch commit once that PR merges.
-bazel_dep(name = "hedron_compile_commands", dev_dependency = True)
-git_override(
-    module_name = "hedron_compile_commands",
-    remote = "https://github.com/hedronvision/bazel-compile-commands-extractor.git",
-    commit = "7fe1eab26d2b8eeb5e1c6a2f38bddb001e3f9696",
-)
 
 # iassert / hlop / hhds — the masc-ucsc sibling libraries, fetched as PLAIN
 # git repos (use_repo_rule), NOT as bazel_dep + git_override. A git_override
