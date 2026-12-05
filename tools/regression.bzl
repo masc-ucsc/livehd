@@ -8,7 +8,7 @@ _BACKEND = [
     "inou/lefdef", "pass/place", "pass/domplace", "pass/opentimer", "pass/route",
     "pass/liberty", "pass/timing", "tools/routefirst", "tools/routetruth", "tools/spef", "scripts/domplace",
 ]
-_BOTH = ["lhd", "pass/abc", "pass/usyn", "pass/synth", "pass/domino", "tools", "benchmark"]
+_BOTH = ["lhd", "pass/abc", "pass/usyn", "pass/synth", "pass/tmap", "pass/domino", "tools", "benchmark"]
 _SMOKE = [
     "//:regression_selection_smoke",
     "//graph:cell_test",

@@ -17,6 +17,13 @@ OpenTimer in that mode; explicitly requesting STA is an error. The default
 `tmap=abc` requires Liberty and the registered optional provider, and maps the
 whole selected logical network. An unavailable provider produces a diagnostic.
 
+`tmap=native` maps with LiveHD's own mapper ([pass/tmap](../tmap/README.md)) and
+needs Liberty but no ABC. It is opt-in: it covers with one cell per function,
+sizes the gates of each region against its budget, and reads `delay`,
+`max_fanout` and `reg_margin`; `tmap_pre`,
+`area_relax`, the `boundary*` options and `io_load` have no effect on it. Its
+regions are cached under `usyn_cache/tmap/native`, beside the ABC provider's.
+
 USYN2 defaults enable NPN4 rewriting, final CMOS cleanup and complete shared-cone
 mapping boundaries at fanout 16. With mapping, `tmap_trials=2` compares the base
 native network with a second network using P1 cleanup and bounded SOP/DSD/BDD/XAG
@@ -579,7 +586,8 @@ sorts and value/string serialization remain bulk operations; these checkpoints
 are not a strict peak-byte bound.
 
 The optional `pass/synth/tmap.hpp` capability accepts the resulting top and
-Liberty/settings, returning a separate owned mapped design. Its ABC provider
+Liberty/settings, returning a separate owned mapped design. The `native`
+provider lives under `pass/tmap` and links no ABC. Its ABC provider
 lives entirely under `pass/abc` and uses only the mapping handoff, with no USYN
 link dependency on that package. Integration tests map a native USYN artifact,
 evaluate the mapped next-state function/clock/output over all small assignments,
@@ -599,7 +607,7 @@ All options below use the `pass.usyn.` prefix.
 
 | Options | Defaults and purpose |
 |---|---|
-| `tmap`, `target` | `abc`, `cmos`; `tmap=none` emits logical CMOS |
+| `tmap`, `target` | `abc`, `cmos`; `tmap=none` emits logical CMOS; `tmap=native` maps with [pass/tmap](../tmap/README.md), no ABC |
 | `adder` | `auto`; prefix carry trees for Sum cells at least 16 bits wide and the final multiplier addition, balanced comparison trees at least 8 bits wide, ripple for narrow sums/comparisons and division. Explicit `rca`, `cska`, `cla`, `prefix` apply throughout arithmetic |
 | `adder_block` | 0; derive CSKA/CLA group width from operating width |
 | `eq_balance` | false; experimental balanced equality reductions; retains all extension/guard bits. The default keeps shared prefixes after a gate-count regression in the first controlled ablation |

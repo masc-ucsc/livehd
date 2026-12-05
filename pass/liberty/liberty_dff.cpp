@@ -1840,6 +1840,75 @@ std::vector<Comb_cell> scan_comb_cells(const std::string& lib_files) {
 }
 
 namespace {
+class Function_visitor : public Liberty_visitor {
+public:
+  std::vector<Function_cell> cells;
+  bool complete = false;
+
+  void input_end(const Liberty_cursor& at, bool unclosed) override { complete = at.libraries > 0 && !unclosed; }
+
+  void cell(const Liberty_cursor& /*at*/, std::string_view args, const std::string& body) override {
+    std::string ignored;
+    if (cell_is_dont_use(body) || !scalar_attr(top_level_only(body), "clock_gating_integrated_cell").empty()) {
+      return;
+    }
+    for (const auto* state_kind : {"ff", "ff_bank", "latch", "latch_bank", "statetable"}) {
+      if (find_group(body, state_kind, 0, ignored) != std::string::npos) {
+        return;
+      }
+    }
+    const auto ports = cell_ports(body);
+    if (!ports.closed || !ports.error.empty() || ports.any_bus()) {
+      return;
+    }
+    Function_cell cell;
+    cell.name        = unquote_trim(args);
+    const auto known = [&](const std::string& name) {
+      return std::find(cell.inputs.begin(), cell.inputs.end(), name) != cell.inputs.end()
+             || std::ranges::any_of(cell.outputs, [&](const auto& out) { return out.first == name; });
+    };
+    for (const auto& port : ports.ports) {
+      const auto attrs     = port.attrs();
+      const auto direction = scalar_attr(attrs, "direction");
+      if (!is_bare_ident(port.name) || known(port.name)) {
+        return;
+      }
+      if (direction == "input") {
+        cell.inputs.push_back(port.name);
+      } else if (direction == "output" && scalar_attr(attrs, "three_state").empty()) {
+        auto function = ports.at_port(scalar_attr(attrs, "function"), port);
+        if (function.empty()) {
+          return;
+        }
+        cell.outputs.emplace_back(port.name, std::move(function));
+      } else {
+        return;
+      }
+    }
+    if (!cell.inputs.empty() && !cell.outputs.empty()) {
+      cells.push_back(std::move(cell));
+    }
+  }
+};
+}  // namespace
+
+std::vector<Function_cell> scan_function_cells_text(const std::string& contents) {
+  Function_visitor scan;
+  scan_liberty_text(contents, scan);
+  return std::move(scan.cells);
+}
+
+std::optional<std::vector<Function_cell>> scan_function_cells(const std::string& path) {
+  Function_visitor scan;
+  size_t libraries = 0;
+  auto input = Liberty_input::open(path);
+  if (!input || !scan_liberty(*input, scan, libraries) || !scan.complete) {
+    return std::nullopt;
+  }
+  return std::move(scan.cells);
+}
+
+namespace {
 class Constant_visitor : public Liberty_visitor {
 public:
   explicit Constant_visitor(std::set<std::string> physical_ties = {}) : physical_ties_(std::move(physical_ties)) {}

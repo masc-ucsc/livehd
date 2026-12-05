@@ -1547,8 +1547,8 @@ bool mapper_maps_cells(const Options& opts, std::string_view method) {
   merge_sets(opts, method, labels);
   const auto it   = labels.find("tmap");
   const auto mode = it == labels.end() ? std::string_view{"abc"} : std::string_view{it->second};
-  if (mode != "none" && mode != "abc") {
-    throw Lhd_error{"usage", "pass.usyn.tmap expects none|abc", ""};
+  if (mode != "none" && mode != "abc" && mode != "native") {
+    throw Lhd_error{"usage", "pass.usyn.tmap expects none|abc|native", ""};
   }
   return mode != "none";
 }

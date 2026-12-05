@@ -1,0 +1,263 @@
+// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// The native mapper as providers of the shared synthesis interfaces (todo 2t-tmap, T14): the `native`
+// technology-mapping provider pass.usyn selects with pass.usyn.tmap=native, and the `native` cone providers.
+// Both run the shared region pipeline (synth::Region_driver) over tmap::Tmap_backend.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <format>
+#include <limits>
+
+#include "cone_map.hpp"
+#include "design_prepare.hpp"
+#include "diag.hpp"
+#include "fold_engine.hpp"
+#include "host_mem.hpp"
+#include "memory_module.hpp"
+#include "pass_partition.hpp"
+#include "region_driver.hpp"
+#include "sharing_hint.hpp"
+#include "tmap.hpp"
+#include "tmap_backend.hpp"
+#include "tmap_cache.hpp"
+#include "tmap_salt.hpp"
+
+namespace livehd::tmap {
+namespace {
+
+synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const synth::Tmap_options& request) {
+  using synth::Tmap_status;
+  if (!std::isfinite(request.delay_ps) || request.delay_ps < 0 || request.delay_ps > std::numeric_limits<float>::max()) {
+    return {Tmap_status::invalid, {}, "delay target is outside the supported timing range"};
+  }
+  if (!std::filesystem::is_regular_file(request.library)) {
+    return {Tmap_status::invalid, {}, "technology-mapping Liberty file does not exist: " + request.library};
+  }
+  if (request.admission && !request.admission("prepare")) {
+    return {Tmap_status::refused, {}, "caller refused technology-mapping preparation"};
+  }
+  const std::array roots{top};
+  auto             prepared = synth::prepare_design(roots, false, "pass.usyn.tmap");
+  if (!prepared) {
+    return {Tmap_status::invalid, {}, "technology-mapping preparation failed"};
+  }
+  if (request.sharing_fanout) {
+    for (const auto& graph : prepared->definitions) {
+      const auto hint = synth::preserve_shared_cones(*graph, request.sharing_fanout, request.admission);
+      if (!hint.completed) {
+        return {Tmap_status::refused, {}, "shared-cone mapping hint admission"};
+      }
+    }
+  }
+  // Memories selected for lowering become child modules of registers and decode, mapped like any other definition.
+  const auto memory_mode = synth::parse_memory_fold(request.memory);
+  if (!memory_mode) {
+    return {Tmap_status::invalid, {}, "technology-mapping memory mode must be false|true|auto, got " + request.memory};
+  }
+  if (*memory_mode != synth::Memory_fold::Never) {
+    const auto modules = synth::build_memory_modules(prepared->definitions, *memory_mode, request.memory_max_bits, nullptr);
+    prepared->resolve_graphs.insert(prepared->resolve_graphs.end(), modules.begin(), modules.end());
+  }
+  auto            output = std::make_unique<synth::Mapped_design>();
+  Backend_options options;
+  options.library            = request.library;
+  options.delay              = request.delay_ps > 0 ? std::format("{}", std::max(1.0, request.delay_ps)) : "";
+  options.admission          = request.admission;
+  options.threads            = 1;
+  options.ware_trials        = false;
+  options.memory_fold        = *memory_mode;
+  options.memory_max_bits    = request.memory_max_bits;
+  options.large_ge           = 0;
+  options.max_fanout         = request.max_fanout;
+  options.port_bypass        = request.port_bypass;
+  options.drop_init          = request.drop_init;
+  options.derived_clock      = request.derived_clock;
+  options.reg_margin         = request.reg_margin;
+  // The ABC provider's physical tail (boundary re-size, slack-to-area re-map, GIA `pre` steps) has no native
+  // counterpart yet: sizing against the boundary is step 6 of the plan. Those request fields are not read.
+  options.region_hook_recipe = std::format("native-tmap-v1/sharing-{}/{}{}{}{}{}",
+                                           request.sharing_fanout,
+                                           Tmap_backend::recipe(options),
+                                           request.port_bypass ? "|port_bypass=1" : "",
+                                           request.drop_init ? "|drop_init=1" : "",
+                                           request.derived_clock ? "|derived_clock=1" : "",
+                                           *memory_mode != synth::Memory_fold::Never
+                                               ? std::format("|memory={}/{}", request.memory, request.memory_max_bits)
+                                               : std::string{});
+  // The caller's network is mapped as it stands: no restructuring before the cover.
+  options.region_hook        = [](const synth::Lnet& net, const synth::Region_ctx&) {
+    synth::Region_rewrite result;
+    result.map   = synth::Region_rewrite::Map::tmap;
+    result.logic = net;
+    return result;
+  };
+  const auto                         cells = liberty::resolve_dff_cells(options.library, options.dff_cell);
+  std::unique_ptr<synth::Tmap_cache> cache;
+  output->cache_enabled = !request.cache_directory.empty();
+  if (output->cache_enabled) {
+    const auto salt = synth::Region_cache::make_salt(
+        livehd::fold_salt_mix(kTmapSrcSalt),
+        options.library,
+        options.map_register,
+        options.memory_fold,
+        options.memory_max_bits,
+        liberty::dff_selection_descriptor(cells, options.dff_cell) + "|" + options.region_hook_recipe);
+    // Beside the ABC provider's regions, not over them: one workdir can alternate providers and keep both warm.
+    cache                 = std::make_unique<synth::Tmap_cache>(request.cache_directory + "/native",
+                                                                salt,
+                                                                livehd::cost::configured_budget_bytes(),
+                                                                request.admission);
+    output->cache_invalid = cache->invalid();
+    if (cache->refused()) {
+      return {Tmap_status::refused, {}, "caller refused mapping cache admission"};
+    }
+  }
+  synth::Region_driver mapper{options, std::make_unique<Tmap_backend>(options)};
+  mapper.set_outlib(&output->library);
+  mapper.set_dff_cells(cells);
+  mapper.set_incr(cache ? cache->regions() : nullptr);
+  mapper.prepare_region_opts(prepared->resolve_graphs);
+  bool       failed  = false;
+  bool       refused = false;
+  const auto build   = [&](const partition::Region_body& rb) {
+    if (failed) {
+      return;
+    }
+    if (request.admission && !request.admission("region")) {
+      failed = refused = true;
+      return;
+    }
+    mapper.map_region(rb);
+    failed = mapper.admission_refusal() || diag::sink().has_halting_errors();
+  };
+  const bool partitioned = Pass_partition::build_decomposition(prepared->resolve_graphs,
+                                                               &output->library,
+                                                               top->get_name(),
+                                                               false,
+                                                               build,
+                                                               partition::Flatten_mode::off,
+                                                               mapper.incremental(),
+                                                               {},
+                                                               1,
+                                                               prepared->loops.preserved_defs);
+  mapper.stop();
+  if (refused) {
+    return {Tmap_status::refused, {}, "caller refused technology-mapping region"};
+  }
+  if (const auto* reason = mapper.admission_refusal()) {
+    return {Tmap_status::refused, {}, *reason};
+  }
+  if (!partitioned || failed) {
+    return {Tmap_status::invalid, {}, "technology mapping failed"};
+  }
+  const auto io = output->library.find_io(top->get_name());
+  output->top   = io ? io->get_graph() : nullptr;
+  if (!output->top) {
+    return {Tmap_status::invalid, {}, "technology mapping produced no top definition"};
+  }
+  output->regions  = mapper.qor();
+  output->delay_ps = request.delay_ps > 0 && std::all_of(output->regions.begin(), output->regions.end(), [](const auto& row) {
+                       return row.delay <= 0 || row.delay_ps;
+                     });
+  if (cache) {
+    output->cache_store_failed = !cache->save();
+    if (cache->refused()) {
+      return {Tmap_status::refused, {}, "caller refused mapping cache publication"};
+    }
+  }
+  return {Tmap_status::mapped, std::move(output), {}};
+}
+
+// What a cone provider accepts and how it maps: a critical cone is small and mapped for delay alone, a whole
+// color has no size limit and the area recovery of ordinary mapping (the ABC providers' profiles).
+struct Cut_profile {
+  size_t      inputs, outputs, nodes;
+  bool        area_recovery;
+  const char* module;
+};
+std::optional<synth::Cone_mapping> map_cut(const synth::Lnet& logic, const synth::Cone_boundary& boundary,
+                                           const std::string& liberty, const Cut_profile& profile) {
+  if (logic.inputs().size() > profile.inputs || logic.outputs().empty() || logic.outputs().size() > profile.outputs
+      || logic.size() > profile.nodes || !logic.latches().empty() || boundary.inputs.size() != logic.inputs().size()
+      || boundary.outputs.size() != logic.outputs().size() || !std::isfinite(boundary.budget_ps) || boundary.budget_ps <= 0
+      || boundary.budget_ps > std::numeric_limits<float>::max()) {
+    return {};
+  }
+  for (const auto& in : boundary.inputs) {
+    if (!std::isfinite(in.arrival_ps) || in.arrival_ps < 0 || !std::isfinite(in.slew_ps) || in.slew_ps < 0) {
+      return {};
+    }
+  }
+  for (const auto& out : boundary.outputs) {
+    if (!std::isfinite(out.required_ps) || !std::isfinite(out.load_ff) || out.load_ff < 0) {
+      return {};
+    }
+  }
+  Backend_options options;
+  options.library      = liberty;
+  options.map_register = false;
+  if (!profile.area_recovery) {
+    options.flow_rounds = options.exact_rounds = 0;
+  }
+  partition::Region_body body;
+  body.module_name = profile.module;
+  synth::Region_ctx ctx(body, options);
+  ctx.timing_requested       = true;
+  ctx.budget                 = static_cast<float>(boundary.budget_ps);
+  ctx.input_ge               = logic.size();
+  ctx.physical_boundary      = &boundary;
+  // The footprint is the whole lhd process: admit on the growth since this cone started.
+  const uint64_t entry_bytes = cost::process_footprint_bytes();
+  ctx.admission              = [&](std::string_view) {
+    const auto now = cost::process_footprint_bytes();
+    return now <= entry_bytes || now - entry_bytes < (uint64_t{12} << 30U);
+  };
+  ctx.fits        = [&](uint64_t, size_t, size_t) { return ctx.admission("memory"); };
+  // A cone is an optional trial: on a failure the caller keeps the original cone, so retract what the trial reported.
+  auto&      sink = livehd::diag::sink();
+  const auto mark = sink.mark();
+  try {
+    Tmap_backend backend(options);
+    (void)backend.plan(ctx);
+    if (backend.start(ctx) == synth::Region_backend::Start::failed) {
+      sink.rollback(mark);
+      return {};
+    }
+    synth::Region_blast blast;
+    blast.lnet        = logic;
+    blast.blast_total = logic.size();
+    synth::Region_qor qor;
+    auto              mapped = backend.map(ctx, blast, {}, qor);
+    if (!mapped) {
+      sink.rollback(mark);
+      return {};
+    }
+    return synth::Cone_mapping{std::move(*mapped), backend.cells()};
+  } catch (const std::exception& e) {
+    sink.rollback(mark);
+    livehd::diag::warn("pass.tmap", "cone-discarded", "internal").msg("{} left unmapped: {}", profile.module, e.what()).emit();
+    return {};
+  }
+}
+
+[[maybe_unused]] const bool registered
+    = synth::register_tmap_provider("native", map_design)
+      && synth::register_cone_provider(
+          "native",
+          [](const synth::Lnet& logic, const synth::Cone_boundary& boundary, const std::string& liberty) {
+            return map_cut(logic, boundary, liberty, {12, 8, 128, false, "placed_critical_cone"});
+          })
+      && synth::register_cone_provider(
+          "native.color",
+          [](const synth::Lnet& logic, const synth::Cone_boundary& boundary, const std::string& liberty) {
+            const auto none = std::numeric_limits<size_t>::max();
+            return map_cut(logic, boundary, liberty, {none, none, none, true, "placed_color"});
+          })
+      && synth::register_cone_provider(
+          "native.color.delay", [](const synth::Lnet& logic, const synth::Cone_boundary& boundary, const std::string& liberty) {
+            const auto none = std::numeric_limits<size_t>::max();
+            return map_cut(logic, boundary, liberty, {none, none, none, false, "placed_color_delay"});
+          });
+}  // namespace
+}  // namespace livehd::tmap

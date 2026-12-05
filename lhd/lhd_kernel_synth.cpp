@@ -91,7 +91,9 @@
 #include "liberty_text.hpp"
 #include "node_util.hpp"
 #include "pass.hpp"
+#if LIVEHD_WITH_ABC
 #include "pass/abc/abc_salt.hpp"
+#endif
 #include "pass/domplace/timing/domino_liberty.hpp"
 #include "pass/domplace/timing/stage_timing.hpp"
 #include "pass/domplace/timing/stage_timing_salt.hpp"
@@ -140,6 +142,13 @@ extern char** environ;
 namespace lhd {
 
 namespace {
+
+// The ABC mapper's part of a run identity. A build without ABC (--define=livehd_abc=false) has none.
+#if LIVEHD_WITH_ABC
+constexpr uint64_t kAbcMapperSalt = livehd::abc::kAbcSrcSalt;
+#else
+constexpr uint64_t kAbcMapperSalt = 0;
+#endif
 
 constexpr std::string_view placement_timing_weights_class = "livehd.placement.timing_weights";
 
@@ -3686,7 +3695,7 @@ std::unique_ptr<lhd::steps::Workdir_steps> steps_open(const Options& opts) {
   }
   const auto salts = std::format("{:x}:{:x}:{:x}:{:x}:{:x}",
                                  livehd::kCompileSrcSalt,
-                                 livehd::abc::kAbcSrcSalt,
+                                 kAbcMapperSalt,
                                  livehd::opentimer::kStaSrcSalt,
                                  kPhysicalSrcSalt,
                                  livehd::domplace::timing::kStageTimingSalt);
@@ -3741,7 +3750,7 @@ std::string synth_fingerprint(const Options& opts, const Result& res) {
   std::string buf = compute_run_id(base);
   buf += std::format("|salts:{:x}:{:x}:{:x}:{:x}:{:x}",
                      livehd::kCompileSrcSalt,
-                     livehd::abc::kAbcSrcSalt,
+                     kAbcMapperSalt,
                      livehd::opentimer::kStaSrcSalt,
                      kPhysicalSrcSalt,
                      livehd::domplace::timing::kStageTimingSalt);
@@ -4555,13 +4564,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     throw Lhd_error{"unsupported", "cone resynthesis requires the ABC provider", ""};
   }
   if (run_place && !mapped_output) {
-    throw Lhd_error{"usage", "placement requires technology-mapped output", "use pass.usyn.tmap=abc"};
+    throw Lhd_error{"usage", "placement requires technology-mapped output", "use pass.usyn.tmap=abc or native"};
   }
   if (find_slot(opts.emit_dirs, "def") && (!run_place || !place_options.full)) {
     throw Lhd_error{"usage", "def: output requires synth.place=true and synth.place.mode=full", ""};
   }
   if (!mapped_output && truthy(synth_set(opts, "timing", ""))) {
-    throw Lhd_error{"usage", "logical-only USYN has no cells to time", "use tmap=abc or synth.timing=false"};
+    throw Lhd_error{"usage", "logical-only USYN has no cells to time", "use tmap=abc, tmap=native or synth.timing=false"};
   }
   const bool        run_reduce = truthy(synth_set(opts, "reduce", "false"));
   const std::string sdc        = synth_set(opts, "sdc", "");

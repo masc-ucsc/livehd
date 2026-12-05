@@ -174,10 +174,14 @@ genrule(
         "//inou/lefdef:physical_srcs",
         "//pass/opentimer:pass_opentimer",
         # The mapper emits the placed netlist and the domino bundle placement reads.
-        "//pass/abc:abc_salt",
         "//pass/usyn:usyn_salt",
+        "//pass/tmap:tmap_salt",
         "//pass/domplace:domplace_salt",
-    ],
+    ] + select({
+        # An ABC-removed source checkout has no pass/abc to hash.
+        "//:without_abc": [],
+        "//conditions:default": ["//pass/abc:abc_salt"],
+    }),
     outs = ["physical_salt.hpp"],
     cmd = "h=$$(cat $(SRCS) | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16); " +
           "printf '#pragma once\\n#include <cstdint>\\nnamespace lhd { inline constexpr uint64_t kPhysicalSrcSalt = 0x%sULL; }\\n' \"$$h\" > $@",
@@ -284,6 +288,8 @@ cc_library(
         "//inou/slang:inou_slang",
         "//lnast",
         "//pass/satopt",
+        "//pass/liberty:pass_liberty",  # gensim cell models, from LiveHD's own Liberty reader (no ABC)
+        "//pass/tmap:pass_tmap",  # the `native` technology-mapping and cone providers (no ABC)
         "//pass/usyn:pass_usyn",
         "//pass/domplace:domino_bundle",
         "//pass/domplace/timing:domino_liberty",
@@ -336,7 +342,6 @@ cc_library(
         "//conditions:default": [
             "//inou/yosys:lgyosys",
             "//pass/abc:pass_abc",
-            "//pass/liberty:pass_liberty",
         ],
     }),
 )

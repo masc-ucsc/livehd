@@ -105,6 +105,18 @@ std::vector<Comb_cell>  scan_comb_cells(const std::string& lib_files);
 // observe different bytes if a library file is replaced during an invocation.
 std::vector<Comb_cell>  scan_comb_cells_text(const std::string& contents);
 
+// Every combinational cell a behavioral model can be written for: any number of scalar inputs and one or more
+// scalar outputs, each with a function (a full or half adder has two). Excludes dont_use, state, clock-gate,
+// tri-state and bus cells, and input-free cells (scan_constant_cells). Function syntax is validated by the consumer.
+struct Function_cell {
+  std::string                                      name;
+  std::vector<std::string>                         inputs;
+  std::vector<std::pair<std::string, std::string>> outputs;  // pin, function
+};
+std::vector<Function_cell> scan_function_cells_text(const std::string& contents);
+// One file. An unreadable file or incomplete library group yields nullopt.
+std::optional<std::vector<Function_cell>> scan_function_cells(const std::string& path);
+
 // Input-free, non-dont_use combinational cells whose scalar outputs all have
 // literal 0/1 functions. Reject sequential, bus and three-state cells; pg_pin
 // supplies are not signal inputs. Ties can have multiple outputs (e.g. conb).

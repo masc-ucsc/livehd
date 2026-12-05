@@ -12,6 +12,17 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+cc_test(
+    name = "clock_function_test",
+    size = "small",
+    srcs = ["clock_function_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":clock_function",
+        "@googletest//:gtest_main",
+    ],
+)
+
 cc_library(
     name = "units",
     hdrs = ["units.hpp"],
@@ -160,37 +171,23 @@ cc_test(
 
 cc_library(
     name = "pass_liberty",
-    srcs = glob(
-        ["*.cpp"],
-        exclude = [
-            "*test*.cpp",
-            "liberty_abc_view.cpp",
-            "liberty_dff.cpp",
-            "liberty_merge.cpp",
-            "liberty_stream.cpp",
-            "liberty_text.cpp",
-            "timing_model.cpp",
-        ],
-    ),
-    hdrs = glob(
-        ["*.hpp"],
-        exclude = ["liberty_abc_view.hpp", "liberty_dff.hpp", "liberty_merge.hpp", "liberty_stream.hpp", "liberty_text.hpp", "timing_model.hpp"],
-    ),
+    srcs = ["pass_liberty.cpp"],
+    hdrs = ["pass_liberty.hpp"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = [
+        ":clock_function",
         ":liberty_dff",
         ":liberty_text",
         "//graph",
         "//pass/common:pass",
-        "@abc",
     ],
     alwayslink = True,  # static Pass_plugin registration
 )
 
 filegroup(
     name = "timing_model_sources",
-    srcs = ["timing_model.cpp", "timing_model.hpp"],
+    srcs = ["nldm.hpp", "timing_model.cpp", "timing_model.hpp"],
     visibility = ["//visibility:public"],
 )

@@ -1,10 +1,9 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// pass.liberty gensim — read a Liberty file (via ABC's read_lib) and emit one
-// LGraph behavioral model per combinational cell. Each model is a Graph named
-// exactly after the Liberty/Mio cell, with input pins = Mio pin names and the
-// gate output pin, its function lowered from the cell SOP (Mio_GateReadSop) to
-// And/Or/Not. These resolve the blackbox cell Subs emitted by pass.abc for LEC.
+// pass.liberty gensim — read a Liberty file with LiveHD's own reader (no ABC) and emit one LGraph behavioral
+// model per cell. A combinational model is a Graph named exactly after the Liberty cell, with its input pins and
+// every output pin, each output's `function` lowered to And/Or/EQ0. These resolve the blackbox cell Subs a
+// mapped netlist instantiates (pass.abc, pass.usyn tmap) for LEC and simulation.
 
 #include "pass_liberty.hpp"
 
@@ -19,6 +18,7 @@
 #include <vector>
 
 #include "cell.hpp"
+#include "clock_function.hpp"
 #include "diag.hpp"
 #include "dlop.hpp"
 #include "graph_library_singleton.hpp"
@@ -26,16 +26,6 @@
 #include "liberty_dff.hpp"
 #include "liberty_text.hpp"
 #include "node_util.hpp"
-
-// clang-format off: ABC cmd.h requires main.h to define Abc_Frame_t.
-extern "C" {
-#include "base/abc/abc.h"
-#include "base/main/abcapis.h"
-#include "base/main/main.h"
-#include "base/cmd/cmd.h"
-#include "map/mio/mio.h"
-}
-// clang-format on
 
 namespace gu = livehd::graph_util;
 
@@ -53,86 +43,142 @@ void Pass_liberty::setup() {
 
 namespace {
 
-// One SOP cube: characters '0'/'1'/'-' per input pin (in pin order).
-struct Cube {
-  std::string lits;       // length == n_inputs
-  bool        on = true;  // output value for this cube ('1' => on-set)
-};
-
-std::vector<Cube> parse_sop(const char* sop, int n_inputs) {
-  std::vector<Cube> cubes;
-  if (sop == nullptr) {
-    return cubes;
-  }
-  std::string s{sop};
-  size_t      i = 0;
-  while (i < s.size()) {
-    size_t eol = s.find('\n', i);
-    if (eol == std::string::npos) {
-      eol = s.size();
-    }
-    std::string line = s.substr(i, eol - i);
-    i                = eol + 1;
-    // Split on whitespace into [cube?, out].
-    std::vector<std::string> tok;
-    size_t                   p = 0;
-    while (p < line.size()) {
-      while (p < line.size() && std::isspace(static_cast<unsigned char>(line[p]))) {
-        ++p;
-      }
-      size_t q = p;
-      while (q < line.size() && !std::isspace(static_cast<unsigned char>(line[q]))) {
-        ++q;
-      }
-      if (q > p) {
-        tok.push_back(line.substr(p, q - p));
-      }
-      p = q;
-    }
-    if (tok.empty()) {
-      continue;
-    }
-    Cube c;
-    if (tok.size() == 1) {  // 0-input cell: just the output char
-      c.lits = std::string(static_cast<size_t>(std::max(0, n_inputs)), '-');
-      c.on   = tok[0] == "1";
-    } else {
-      c.lits = tok[0];
-      c.on   = tok.back() == "1";
-    }
-    cubes.push_back(std::move(c));
-  }
-  return cubes;
-}
-
 bool truthy(std::string_view v) { return v != "false" && v != "0" && v != ""; }
 
-// Build one cell model graph into `outlib`. Returns true if modeled.
-bool model_cell(hhds::GraphLibrary& outlib, Mio_Gate_t* g) {
-  std::string              cell{Mio_GateReadName(g)};
-  std::vector<std::string> pins;
-  for (auto* pin = Mio_GateReadPins(g); pin != nullptr; pin = Mio_PinReadNext(pin)) {
-    pins.emplace_back(Mio_PinReadName(pin));
-  }
-  std::string out_name{Mio_GateReadOutName(g)};
-  auto        cubes = parse_sop(Mio_GateReadSop(g), static_cast<int>(pins.size()));
-  if (cubes.empty()) {
-    return false;  // sequential / unparseable: skip (flops stay native in the netlist)
-  }
+// One product of a sum of products: the inputs in `care` must equal their bit in `value`.
+struct Cube {
+  uint32_t care = 0, value = 0;
+};
 
-  if (outlib.find_io(cell)) {
+// A truth table of `vars` inputs: 2^vars bits, in whole words. Up to six inputs it is one word, repeated over 64 bits.
+using Table                   = std::vector<uint64_t>;
+constexpr unsigned kSopInputs = 16;  // a wider cell is written as its expression tree
+constexpr uint64_t kVar[6]    = {0xaaaaaaaaaaaaaaaaULL,
+                                 0xccccccccccccccccULL,
+                                 0xf0f0f0f0f0f0f0f0ULL,
+                                 0xff00ff00ff00ff00ULL,
+                                 0xffff0000ffff0000ULL,
+                                 0xffffffff00000000ULL};
+
+// The irredundant sum of products of a function of up to six inputs (Minato-Morreale): a cover of `lower` inside
+// `upper`, as cubes and as the table of what they cover.
+uint64_t isop(uint64_t lower, uint64_t upper, unsigned vars, Cube prefix, std::vector<Cube>& cubes) {
+  if (lower == 0) {
+    return 0;
+  }
+  if (upper == ~uint64_t{0}) {
+    cubes.push_back(prefix);
+    return ~uint64_t{0};
+  }
+  const auto low  = [](uint64_t t, unsigned i) { return (t & ~kVar[i]) | ((t & ~kVar[i]) << (1U << i)); };
+  const auto high = [](uint64_t t, unsigned i) { return (t & kVar[i]) | ((t & kVar[i]) >> (1U << i)); };
+  unsigned   x    = vars;
+  while (x-- > 0) {  // the top input either table depends on
+    if (low(lower, x) != high(lower, x) || low(upper, x) != high(upper, x)) {
+      break;
+    }
+  }
+  const uint64_t l0 = low(lower, x), l1 = high(lower, x), u0 = low(upper, x), u1 = high(upper, x);
+  Cube           negative = prefix, positive = prefix;
+  negative.care  |= 1U << x;
+  positive.care  |= 1U << x;
+  positive.value |= 1U << x;
+  const auto r0   = isop(l0 & ~u1, u0, x, negative, cubes);
+  const auto r1   = isop(l1 & ~u0, u1, x, positive, cubes);
+  const auto r2   = isop((l0 & ~r0) | (l1 & ~r1), u0 & u1, x, prefix, cubes);
+  return (r0 & ~kVar[x]) | (r1 & kVar[x]) | r2;
+}
+
+// The same over a table of several words: the top input splits it in halves.
+Table isop(const Table& lower, const Table& upper, unsigned vars, Cube prefix, std::vector<Cube>& cubes) {
+  if (vars <= 6) {
+    return {isop(lower[0], upper[0], vars, prefix, cubes)};
+  }
+  if (std::ranges::all_of(lower, [](uint64_t w) { return w == 0; })) {
+    return Table(lower.size(), 0);
+  }
+  if (std::ranges::all_of(upper, [](uint64_t w) { return w == ~uint64_t{0}; })) {
+    cubes.push_back(prefix);
+    return Table(lower.size(), ~uint64_t{0});
+  }
+  const auto half = lower.size() / 2;
+  const auto x    = vars - 1;
+  Table      l0(half), l1(half), both(half), u0(upper.begin(), upper.begin() + half), u1(upper.begin() + half, upper.end());
+  for (size_t w = 0; w < half; ++w) {
+    l0[w]   = lower[w] & ~u1[w];
+    l1[w]   = lower[half + w] & ~u0[w];
+    both[w] = u0[w] & u1[w];
+  }
+  Cube negative = prefix, positive = prefix;
+  negative.care  |= 1U << x;
+  positive.care  |= 1U << x;
+  positive.value |= 1U << x;
+  const auto r0   = isop(l0, u0, x, negative, cubes);
+  const auto r1   = isop(l1, u1, x, positive, cubes);
+  Table      rest(half);
+  for (size_t w = 0; w < half; ++w) {
+    rest[w] = (lower[w] & ~r0[w]) | (lower[half + w] & ~r1[w]);
+  }
+  const auto r2 = isop(rest, both, x, prefix, cubes);
+  Table      cover(lower.size());
+  for (size_t w = 0; w < half; ++w) {
+    cover[w]        = r0[w] | r2[w];
+    cover[half + w] = r1[w] | r2[w];
+  }
+  return cover;
+}
+
+// The truth table of an expression tree over `vars` inputs (at most kSopInputs).
+Table table_of(const livehd::liberty::Function_tree& tree, unsigned vars) {
+  using livehd::liberty::Function_node;
+  const size_t       words = vars <= 6 ? 1 : size_t{1} << (vars - 6);
+  std::vector<Table> value(tree.root + 1);
+  for (uint32_t id = 0; id <= tree.root; ++id) {  // an operand precedes its reader
+    const auto& node = tree.nodes[id];
+    auto&       t    = value[id];
+    t.assign(words, 0);
+    for (size_t w = 0; w < words; ++w) {
+      switch (node.op) {
+        case Function_node::Op::zero: break;
+        case Function_node::Op::one : t[w] = ~uint64_t{0}; break;
+        case Function_node::Op::pin : t[w] = node.a < 6 ? kVar[node.a] : ((w >> (node.a - 6)) & 1U) ? ~uint64_t{0} : 0; break;
+        case Function_node::Op::inv : t[w] = ~value[node.a][w]; break;
+        case Function_node::Op::and2: t[w] = value[node.a][w] & value[node.b][w]; break;
+        case Function_node::Op::or2 : t[w] = value[node.a][w] | value[node.b][w]; break;
+        case Function_node::Op::xor2: t[w] = value[node.a][w] ^ value[node.b][w]; break;
+      }
+    }
+  }
+  return std::move(value[tree.root]);
+}
+
+// Build one cell model graph into `outlib`: every output is its Liberty function over the input pins. Returns
+// true if modeled. A function this reader cannot parse leaves the cell without a model (a black box for LEC).
+bool model_cell(hhds::GraphLibrary& outlib, const livehd::liberty::Function_cell& cell) {
+  using livehd::liberty::Function_node;
+  if (outlib.find_io(cell.name)) {
     return false;  // already modeled (dedup across calls)
   }
-  auto          io  = outlib.create_io(cell);
+  std::vector<livehd::liberty::Function_tree> trees;
+  for (const auto& [pin, function] : cell.outputs) {
+    auto tree = livehd::liberty::function_tree(function, cell.inputs);
+    if (!tree) {
+      return false;
+    }
+    trees.push_back(std::move(*tree));
+  }
+  auto          io  = outlib.create_io(cell.name);
   hhds::Port_id pid = 1;
-  for (const auto& p : pins) {
+  for (const auto& p : cell.inputs) {
     io->add_input(p, pid++);
     io->set_bits(p, 1);
     io->set_unsign(p, true);
   }
-  io->add_output(out_name, pid++);
-  io->set_bits(out_name, 1);
-  io->set_unsign(out_name, true);
+  for (const auto& [name, function] : cell.outputs) {
+    io->add_output(name, pid++);
+    io->set_bits(name, 1);
+    io->set_unsign(name, true);
+  }
 
   auto body = io->create_graph();
 
@@ -141,65 +187,109 @@ bool model_cell(hhds::GraphLibrary& outlib, Mio_Gate_t* g) {
     gu::set_unsign(d);
     return d;
   };
+  auto constant = [&](int value) { return gu::create_const(*body, *Dlop::create_integer(value)); };
   // The logical inverse of a one-bit pin: EQ(a, 0), not Not(a) (the complement of an unbounded integer is -1 or -2, nonzero for
   // every 0/1 input, so once the model is inlined next to a latch or a mux that reads it as a condition it would be constant).
-  auto inv = [&](hhds::Pin_class a) {
+  auto inv      = [&](hhds::Pin_class a) {
     auto n = gu::create_typed_node(*body, Ntype_op::EQ);
     gu::setup_sink_pid(n, 0).connect_driver(a);
-    gu::setup_sink_pid(n, 0).connect_driver(gu::create_const(*body, *Dlop::create_integer(0)));
+    gu::setup_sink_pid(n, 0).connect_driver(constant(0));
     return one_bit(n.create_driver_pin(0));
   };
   auto reduce = [&](const std::vector<hhds::Pin_class>& ins, Ntype_op op) -> hhds::Pin_class {
     if (ins.empty()) {
-      return gu::create_const(*body, *Dlop::create_integer(op == Ntype_op::And ? 1 : 0));
+      return constant(op == Ntype_op::And ? 1 : 0);
     }
     if (ins.size() == 1) {
       return ins[0];
     }
     auto n = gu::create_typed_node(*body, op);
     for (const auto& d : ins) {
-      d.connect_sink(livehd::graph_util::setup_sink_pid(n, 0));
+      d.connect_sink(gu::setup_sink_pid(n, 0));
     }
     return one_bit(n.create_driver_pin(0));
   };
 
-  // Split cubes by phase; prefer the on-set, else complement the off-set.
-  std::vector<Cube> onset;
-  std::vector<Cube> offset;
-  for (auto& c : cubes) {
-    (c.on ? onset : offset).push_back(c);
-  }
-  bool               complement = onset.empty();
-  std::vector<Cube>& use        = complement ? offset : onset;
+  // An irredundant sum of products, each product an And of pins and inverted pins. The cover is the on-set's, or
+  // the off-set's when that has fewer products (it is then inverted), so a NAND2 is EQ(And(A, B), 0). This is the
+  // shape the models always had (it was ABC's SOP of the gate), and the clock-gate recognizers of the LEC read it
+  // (graph/latch_contract.cpp), so it is kept.
+  auto sum_of_products = [&](const Table& truth) -> hhds::Pin_class {
+    const auto        inputs = static_cast<unsigned>(cell.inputs.size());
+    std::vector<Cube> on, off;
+    Table             inverse(truth.size());
+    for (size_t w = 0; w < truth.size(); ++w) {
+      inverse[w] = ~truth[w];
+    }
+    isop(truth, truth, inputs, {}, on);
+    isop(inverse, inverse, inputs, {}, off);
+    const bool                   complement = on.empty() || (!off.empty() && off.size() < on.size());
+    std::vector<hhds::Pin_class> products;
+    for (const auto& cube : complement ? off : on) {
+      std::vector<hhds::Pin_class> lits;
+      for (unsigned k = 0; k < inputs; ++k) {
+        if ((cube.care >> k) & 1U) {
+          auto ipin = body->get_input_pin(cell.inputs[k]);
+          lits.push_back(((cube.value >> k) & 1U) ? ipin : inv(ipin));
+        }
+      }
+      products.push_back(reduce(lits, Ntype_op::And));  // no literal: the constant 1
+    }
+    auto f = reduce(products, Ntype_op::Or);
+    return complement ? inv(f) : f;
+  };
 
-  std::vector<hhds::Pin_class> products;
-  for (auto& c : use) {
-    std::vector<hhds::Pin_class> lits;
-    for (size_t k = 0; k < pins.size() && k < c.lits.size(); ++k) {
-      if (c.lits[k] == '-') {
+  for (size_t out = 0; out < trees.size(); ++out) {
+    if (cell.inputs.size() <= kSopInputs) {
+      sum_of_products(table_of(trees[out], static_cast<unsigned>(cell.inputs.size())))
+          .connect_sink(body->get_output_pin(cell.outputs[out].first));
+      continue;
+    }
+    // Too wide for a table: the function as it is written.
+    const auto&       tree = trees[out];
+    std::vector<bool> used(tree.nodes.size(), false);
+    used[tree.root] = true;
+    for (auto id = tree.nodes.size(); id-- > 0;) {  // an operand precedes its reader
+      if (!used[id]) {
         continue;
       }
-      auto ipin = body->get_input_pin(pins[k]);
-      lits.push_back(c.lits[k] == '1' ? ipin : inv(ipin));
+      const auto& node = tree.nodes[id];
+      if (node.op == Function_node::Op::inv || node.op >= Function_node::Op::and2) {
+        used[node.a] = true;
+      }
+      if (node.op >= Function_node::Op::and2) {
+        used[node.b] = true;
+      }
     }
-    products.push_back(reduce(lits, Ntype_op::And));  // empty => const 1 (tautology cube)
+    std::vector<hhds::Pin_class> value(tree.nodes.size());
+    for (size_t id = 0; id < tree.nodes.size(); ++id) {
+      if (!used[id]) {
+        continue;
+      }
+      const auto& node = tree.nodes[id];
+      switch (node.op) {
+        case Function_node::Op::zero: value[id] = constant(0); break;
+        case Function_node::Op::one : value[id] = constant(1); break;
+        case Function_node::Op::pin : value[id] = body->get_input_pin(cell.inputs[node.a]); break;
+        case Function_node::Op::inv : value[id] = inv(value[node.a]); break;
+        case Function_node::Op::and2: value[id] = reduce({value[node.a], value[node.b]}, Ntype_op::And); break;
+        case Function_node::Op::or2 : value[id] = reduce({value[node.a], value[node.b]}, Ntype_op::Or); break;
+        case Function_node::Op::xor2:  // a one-bit XOR from the operators the other models use
+          value[id] = reduce({reduce({value[node.a], inv(value[node.b])}, Ntype_op::And),
+                              reduce({inv(value[node.a]), value[node.b]}, Ntype_op::And)},
+                             Ntype_op::Or);
+          break;
+      }
+    }
+    value[tree.root].connect_sink(body->get_output_pin(cell.outputs[out].first));
   }
-  hhds::Pin_class f = reduce(products, Ntype_op::Or);
-  if (complement) {
-    f = inv(f);
-  }
-
-  f.connect_sink(body->get_output_pin(out_name));
   body->commit();
   return true;
 }
 
-// ABC's Liberty tokenizer (read_lib) asserts — aborting the whole process —
-// on malformed input rather than returning an error, so the Cmd_CommandExecute
-// != 0 check below never fires for garbage like a lone "(". A well-formed
-// Liberty file's first non-comment token is `library`; pre-validate that cheaply
-// (skipping leading whitespace and /* */ + // comments) so bad input gets a
-// clean diagnostic instead of a SIGABRT. Returns "" if OK, else a reason.
+// A well-formed Liberty file's first non-comment token is `library`; check that cheaply (skipping leading
+// whitespace and /* */ + // comments) so a file that is not a library gets a diagnostic instead of an empty
+// model library. Returns "" if OK, else a reason.
 std::string liberty_prevalidate(const std::string& files) {
   std::stringstream ss(files);
   std::string       path;
@@ -211,7 +301,7 @@ std::string liberty_prevalidate(const std::string& files) {
       continue;  // a genuinely missing file is reported on the open path
     }
     const std::string& body = *text;
-    size_t            i = 0;
+    size_t             i    = 0;
     for (;;) {  // skip whitespace + comments
       while (i < body.size() && std::isspace(static_cast<unsigned char>(body[i]))) {
         ++i;
@@ -231,9 +321,9 @@ std::string liberty_prevalidate(const std::string& files) {
       }
     }
     if (body.size() == head && i + 7 > body.size()) {
-      continue;  // a megabyte of leading comments: the head cannot tell, ABC reads the file
+      continue;  // a megabyte of leading comments: the head cannot tell, the scan reads the file
     }
-    if (body.compare(i, 7, "library") != 0) {
+    if (i >= body.size() || body.compare(i, 7, "library") != 0) {
       return std::format("'{}' is not a Liberty library (expected a 'library(...)' header)", path);
     }
   }
@@ -264,27 +354,23 @@ void Pass_liberty::gensim(Eprp_var& var) {
     return;
   }
 
-  Abc_Start();
-  auto* frame = Abc_FrameGetGlobalFrame();
-  auto  cmd   = std::string{"read_lib "} + files;
-  if (Cmd_CommandExecute(frame, cmd.c_str()) != 0) {
-    livehd::diag::err("pass.liberty", "read-lib", "unsupported").msg("ABC could not read the Liberty library '{}'", files).fatal();
-    Abc_Stop();
-    return;
-  }
-  auto* lib = static_cast<Mio_Library_t*>(Abc_FrameReadLibGen());
-  if (lib == nullptr) {
-    livehd::diag::err("pass.liberty", "no-lib", "unsupported").msg("ABC loaded no standard-cell library from '{}'", files).fatal();
-    Abc_Stop();
-    return;
+  std::stringstream list(files);
+  std::vector<livehd::liberty::Function_cell> function_cells;
+  for (std::string path; list >> path;) {
+    auto cells = livehd::liberty::scan_function_cells(path);
+    if (!cells) {
+      livehd::diag::err("pass.liberty", "read-lib", "io")
+          .msg("could not read a complete Liberty library from '{}'", path)
+          .fatal();
+      return;
+    }
+    function_cells.insert(function_cells.end(), std::make_move_iterator(cells->begin()), std::make_move_iterator(cells->end()));
   }
 
-  auto&       outlib  = livehd::Hhds_graph_library::instance(out);
-  int         modeled = 0;
-  int         skipped = 0;
-  Mio_Gate_t* g       = nullptr;
-  // Preserve all outputs of physical tie cells. Mio is single-output and
-  // otherwise leaves conb's second output as an unmatched formal black box.
+  auto& outlib  = livehd::Hhds_graph_library::instance(out);
+  int   modeled = 0;
+  int   skipped = 0;
+  // Physical tie cells first, with all their outputs (conb has two).
   for (const auto& cell : livehd::liberty::scan_constant_cells(files)) {
     if (outlib.find_io(cell.name)) {
       continue;
@@ -304,17 +390,33 @@ void Pass_liberty::gensim(Eprp_var& var) {
     }
     ++modeled;
   }
-  Mio_LibraryForEachGate(lib, g) {
-    if (model_cell(outlib, g)) {
+  // The two tie cells every mapped netlist may instantiate whatever the library has (ABC's built-in `_const0_` and
+  // `_const1_`, output `z`; the native mapper uses the same names).
+  for (const auto& [name, value] : {
+           std::pair<const char*, int>{"_const0_", 0},
+           {"_const1_", 1}
+  }) {
+    if (outlib.find_io(name)) {
+      continue;
+    }
+    auto io = outlib.create_io(name);
+    io->add_output("z", 1);
+    io->set_bits("z", 1);
+    io->set_unsign("z", true);
+    auto body = io->create_graph();
+    body->get_output_pin("z").connect_driver(gu::create_const(*body, *Dlop::create_integer(value)));
+    body->commit();
+    ++modeled;
+  }
+  for (const auto& cell : function_cells) {
+    if (model_cell(outlib, cell)) {
       ++modeled;
     } else {
       ++skipped;
     }
   }
-  Abc_Stop();
 
-  // ABC's read_lib drops sequential cells, so the Mio loop above never sees the
-  // flop. Scan the Liberty text directly for the plain posedge D-flop pass.abc
+  // The loop above models combinational cells only. Scan the Liberty text for the plain posedge D-flop pass.abc
   // picks and emit a `q = Flop(clk, d)` model -- `Flop(Not(d))` for a QN cell,
   // the state IS the pin (see emit_dff_model) -- so its mapped-DFF Subs resolve
   // for LEC/sim. The whole drive ladder is modeled: pass.abc instantiates any
@@ -325,7 +427,7 @@ void Pass_liberty::gensim(Eprp_var& var) {
   // (Latch(din, enable), see emit_dff_model).
   const auto dff_sel = livehd::liberty::resolve_dff_cells(files);
   // The integrated clock-gate cells pass.abc maps latch+AND clock gates onto
-  // (a statetable cell ABC also drops): Latch(!CLK, en|test) & CLK.
+  // (statetable cells): Latch(!CLK, en|test) & CLK.
   for (const auto& icg : dff_sel.icg_ladder) {
     livehd::liberty::emit_icg_model(outlib, icg);
     ++modeled;

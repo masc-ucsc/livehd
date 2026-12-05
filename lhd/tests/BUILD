@@ -3515,6 +3515,19 @@ sh_test(
     tags = ["pnr-full"],
 )
 
+# pass.usyn.tmap=native (pass/tmap, todo 2t-tmap step 1): USYN's logic mapped by the LiveHD mapper with no ABC
+# step, timed, restored from the mapped-region cache and LEC-proven against the source.
+sh_test(
+    name = "lhd_tmap_native_smoke",
+    size = "small",
+    timeout = "short",
+    srcs = ["lhd_tmap_native_smoke.py"],
+    data = [
+        "//inou/lefdef:test_data",
+        "//lhd",
+    ],
+)
+
 # USYN keeps a memory one native block (also under the domino profile, as a
 # `memory` barrier), native stage timing runs through its proxy macro, and the
 # placed netlist names every register and domino cell after its source state:

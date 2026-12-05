@@ -70,6 +70,38 @@ struct Literal_product {
     return *this;
   }
 };
+// A value that records the expression instead of computing it: every operation is a node of the tree being built.
+struct Tree_value {
+  inline static thread_local std::vector<Function_node>* arena = nullptr;
+  uint32_t                                               id    = 0;
+  explicit Tree_value(int value) : id(add({value ? Function_node::Op::one : Function_node::Op::zero, 0, 0})) {}
+  static uint32_t add(Function_node node) {
+    arena->push_back(node);
+    return static_cast<uint32_t>(arena->size() - 1);
+  }
+  static Tree_value pin(size_t i) {
+    Tree_value value{0};
+    arena->back() = {Function_node::Op::pin, static_cast<uint32_t>(i), 0};
+    return value;
+  }
+  Tree_value operator~() const {
+    Tree_value value{0};
+    arena->back() = {Function_node::Op::inv, id, 0};
+    return value;
+  }
+  Tree_value& operator&=(const Tree_value& other) {
+    id = add({Function_node::Op::and2, id, other.id});
+    return *this;
+  }
+  Tree_value& operator|=(const Tree_value& other) {
+    id = add({Function_node::Op::or2, id, other.id});
+    return *this;
+  }
+  Tree_value& operator^=(const Tree_value& other) {
+    id = add({Function_node::Op::xor2, id, other.id});
+    return *this;
+  }
+};
 template <class Value>
 class Expression {
 public:
@@ -193,6 +225,18 @@ std::optional<uint64_t> function_truth(std::string_view function, const std::vec
                                 return bits;
                               })
       .parse();
+}
+
+std::optional<Function_tree> function_tree(std::string_view function, const std::vector<std::string>& inputs) {
+  Function_tree tree;
+  Tree_value::arena = &tree.nodes;
+  const auto root   = Expression<Tree_value>(function, inputs, Tree_value::pin).parse();
+  Tree_value::arena = nullptr;
+  if (!root) {
+    return {};
+  }
+  tree.root = root->id;
+  return tree;
 }
 
 std::optional<Clock_gate_form> clock_gate_form(std::string_view function, const std::vector<std::string>& inputs) {

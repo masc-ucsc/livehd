@@ -53,6 +53,13 @@ std::string lib(const std::string& cells) {
 
 }  // namespace
 
+TEST(LibertyFunctionCells, RequiresACompleteLibraryFile) {
+  const auto path = write_lib("truncated.lib", "library(x) { cell(INV) {");
+  EXPECT_FALSE(livehd::liberty::scan_function_cells(path));
+  EXPECT_FALSE(livehd::liberty::scan_function_cells(write_lib("missing_group.lib", "library")));
+  EXPECT_TRUE(livehd::liberty::scan_function_cells(write_lib("empty_group.lib", "library(x) {}")));
+}
+
 TEST(LibertyDff, BufferedFilesAndCommentsPreserveCellBoundaries) {
   const auto first = write_lib(
       "comment-first.lib",
@@ -90,6 +97,32 @@ TEST(LibertyDff, CombinationalInventoryKeepsPinOrderAndExcludesUnsupportedCells)
   EXPECT_EQ(cells[1].output, "Y");
   EXPECT_EQ(cells[1].function, "A*!B");
   EXPECT_DOUBLE_EQ(cells[1].area, 2);
+}
+
+TEST(LibertyDff, FunctionCellsKeepEveryOutputAndExcludeWhatHasNoCombinationalModel) {
+  const auto cell = [](const std::string& name, const std::string& extra, const std::string& output) {
+    return "cell(" + name + ") { area: 2; " + extra
+           + " pin(B) {direction:input;} pin(A) {direction:input;} pin(Y) {direction:output; function:\"A*!B\"; " + output + "} }";
+  };
+  const std::string wide
+      = "cell(WIDE) { pin(A) {direction:input;} pin(B) {direction:input;} pin(C) {direction:input;}"
+        " pin(D) {direction:input;} pin(E) {direction:input;} pin(F) {direction:input;} pin(G) {direction:input;}"
+        " pin(Y) {direction:output; function:\"A*B*C*D*E*F*G\";} }";
+  const auto cells = livehd::liberty::scan_function_cells_text(
+      lib(cell("ANDN", "", "") + cell("DISABLED", "dont_use:true;", "") + cell("TRISTATE", "", "three_state:\"A\";")
+          + cell("HALF", "pin(Z) {direction:output; function:\"A^B\";}", "") + cell("NOFUNC", "pin(Z) {direction:output;}", "")
+          + wide + q_cell("STATE", 0.1)));
+  std::vector<std::string> names;
+  for (const auto& c : cells) {
+    names.push_back(c.name);
+  }
+  EXPECT_EQ(names, (std::vector<std::string>{"INVx1", "ANDN", "HALF", "WIDE"}));
+  const auto& half = cells[2];
+  EXPECT_EQ(half.inputs, (std::vector<std::string>{"B", "A"}));
+  ASSERT_EQ(half.outputs.size(), 2U);  // a second output is modeled, not a reason to drop the cell
+  EXPECT_EQ(half.outputs[0], (std::pair<std::string, std::string>{"Z", "A^B"}));
+  EXPECT_EQ(half.outputs[1], (std::pair<std::string, std::string>{"Y", "A*!B"}));
+  EXPECT_EQ(cells[3].inputs.size(), 7U);  // no six-input limit
 }
 
 TEST(LibertyDff, Asap7ShapedQnFamilyIsPickedByArea) {

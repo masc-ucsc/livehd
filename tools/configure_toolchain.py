@@ -67,6 +67,7 @@ int main() {
 C_PROBE = "int main(void) { return 0; }\n"
 
 Compiler = collections.namedtuple("Compiler", "cc cxx family apple version order")
+Result = collections.namedtuple("Result", "returncode stdout stderr")
 
 
 class ToolchainError(Exception):
@@ -78,10 +79,18 @@ def is_macos():
 
 
 def run(cmd, env=None):
+    """Run cmd, capturing text output. Only Python 3.3+ standard library calls."""
     try:
-        return subprocess.run(cmd, env=env, capture_output=True, text=True, errors="replace", timeout=120)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        return subprocess.CompletedProcess(cmd, 127, "", str(exc))
+        proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as exc:
+        return Result(127, "", str(exc))
+    try:
+        out, err = proc.communicate(timeout=120)
+    except subprocess.TimeoutExpired as exc:
+        proc.kill()
+        proc.communicate()
+        return Result(127, "", str(exc))
+    return Result(proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace"))
 
 
 def is_executable(path):

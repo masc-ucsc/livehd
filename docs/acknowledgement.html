@@ -226,7 +226,7 @@ studied for ideas, without using their code, are under <a href="#tools-inspirati
 <li><a href="https://github.com/chipsalliance/firrtl-spec">FIRRTL</a> and <a href="https://www.chisel-lang.org">Chisel</a> — CheckCombLoops summaries and generated-code idioms.</li>
 <li><a href="https://cranelift.dev">Cranelift</a> — the acyclic e-graph and ISLE rules behind <code>pass/aegraph</code>.</li>
 <li><a href="https://google.github.io/xls">Google XLS</a> — keeping loops rolled through the flow.</li>
-<li><a href="https://github.com/lsils/mockturtle">mockturtle</a>, LSOracle and AnySyn — synthesis design references for <code>pass/usyn</code>.</li>
+<li><a href="https://github.com/lsils/mockturtle">mockturtle</a>, LSOracle and AnySyn — synthesis design references for <code>pass/usyn</code>. mockturtle's <code>emap.hpp</code> and ABC's <code>&amp;nf</code> are the references for the native mapper in <code>pass/tmap</code>.</li>
 <li>Synopsys VCS, Design Compiler, Formality, Cadence Conformal and AMD Vivado — language-compatibility and LEC conventions.</li>
 <li><a href="https://compcert.org">CompCert</a>, <a href="https://github.com/ymherklotz/vericert">Vericert</a>, <a href="https://github.com/mit-plv/koika">Kôika</a>, Kami, Vera, <a href="https://github.com/AliveToolkit/alive2">Alive2</a> and seL4 graph-refine — trust boundaries for verified translation.</li>
 <li><a href="https://llvm.org/docs/DeveloperPolicy.html">LLVM Developer Policy</a> — model for the contribution policy.</li>
@@ -417,8 +417,9 @@ Hover a marker for the details; <code>grep -n "todo-check\|fixme" docs/acknowled
 
 <h4>Technology mapping</h4>
 <ul class="refs">
-<li>A. Mishchenko, S. Cho, S. Chatterjee, R. Brayton. <em>Combinational and Sequential Mapping with Priority Cuts.</em> ICCAD 2007. <a href="https://doi.org/10.1109/ICCAD.2007.4397290">doi</a><span class="use"><code>&amp;if</code> and the bounded cut frontier in <code>pass/usyn</code>.</span></li>
-<li>A. Mishchenko, S. Chatterjee, R. Brayton. <em>Improvements to Technology Mapping for LUT-Based FPGAs.</em> IEEE TCAD 26(2), 2007.<span class="use">Area flow and exact area in <code>pass/usyn/lut_cover.cpp</code>.</span></li>
+<li>A. Mishchenko, S. Cho, S. Chatterjee, R. Brayton. <em>Combinational and Sequential Mapping with Priority Cuts.</em> ICCAD 2007. <a href="https://doi.org/10.1109/ICCAD.2007.4397290">doi</a><span class="use"><code>&amp;if</code>, the bounded cut frontier in <code>pass/usyn</code> and the cuts of <code>pass/tmap</code>.</span></li>
+<li>A. Mishchenko, S. Chatterjee, R. Brayton. <em>Improvements to Technology Mapping for LUT-Based FPGAs.</em> IEEE TCAD 26(2), 2007.<span class="use">Area flow and exact area in <code>pass/usyn/lut_cover.cpp</code> and <code>pass/tmap/mapper.cpp</code>.</span></li>
+<li>A. Tempia Calvino, G. De Micheli. <em>Technology Mapping Using Multi-Output Library Cells.</em> ICCAD 2023.<span class="use">emap, the reference for the native cell mapper in <code>pass/tmap</code>: both phases of a node are mapped, a phase is a cell over a cut or an inverter on the other phase, and a delay round is followed by area-flow and exact-area rounds. The multi-output matching of the paper is not implemented.</span></li>
 <li>S. Chatterjee, A. Mishchenko, R. Brayton, X. Wang, T. Kam. <em>Reducing Structural Bias in Technology Mapping.</em> IEEE TCAD 25(12), 2006. <a href="https://doi.org/10.1109/TCAD.2006.882484">doi</a><span class="use">Structural choices in <code>pass/abc</code> and <code>pass/usyn/xag_choice.hpp</code>.</span></li>
 <li>Z. Hu, H. Pan, Y. Xia, L. Wang, Z. Chu. <em>Mixed Structural Choice Operator: Enhancing Technology Mapping with Heterogeneous Representations.</em> DAC 2025. <a href="https://arxiv.org/abs/2504.12824">arXiv</a> <span class="todo-check" title="author list not checked">todo-check</span></li>
 <li>J. Cong, Y. Ding. <em>FlowMap: An Optimal Technology Mapping Algorithm for Delay Optimization in Lookup-Table Based FPGA Designs.</em> IEEE TCAD 13(1), 1994.</li>

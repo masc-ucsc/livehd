@@ -80,7 +80,7 @@ bool read_options(const Eprp_var& var, Options& options) {
       livehd::diag::err("pass.usyn", "obsolete-option", "syntax")
           .msg("pass.usyn.{} belongs to the replaced whole-region cover", key)
           .hint(
-              "use logical_inputs, stack, branches, cut_inputs and clock_phases; tmap=none|abc selects optional mapping; use "
+              "use logical_inputs, stack, branches, cut_inputs and clock_phases; tmap=none|abc|native selects optional mapping; use "
               "pass.abc for ABC synthesis")
           .emit();
       return false;
@@ -168,7 +168,7 @@ bool read_options(const Eprp_var& var, Options& options) {
   options.design.flatten = flatten == "auto"   ? livehd::partition::Flatten_mode::automatic
                            : flatten == "true" ? livehd::partition::Flatten_mode::on
                                                : livehd::partition::Flatten_mode::off;
-  if ((options.tmap != "none" && options.tmap != "abc") || !read("logical_inputs", "8", endpoint.gates.logical_inputs)
+  if ((options.tmap != "none" && options.tmap != "abc" && options.tmap != "native") || !read("logical_inputs", "8", endpoint.gates.logical_inputs)
       || !read("stack", "4", endpoint.gates.stack) || !read("branches", "10", endpoint.gates.branches)
       || !read("cut_inputs", "16", endpoint.window.inputs) || !read("window_nodes", "100000", endpoint.window.nodes)
       || !read("clock_phases", "2", endpoint.clock_phases) || !read("boundaries", "32", endpoint.boundaries)
@@ -543,7 +543,10 @@ std::string refusal_prefix(const livehd::usyn::Resource_budget& resources) {
 
 void Pass_usyn::setup() {
   Eprp_method m("pass.usyn", "Native register-rooted XAG synthesis with optional technology mapping", &Pass_usyn::work);
-  m.add_label_optional("tmap", "Optional technology mapping: none (logical CMOS, no Liberty) or abc (mapping only)", "abc");
+  m.add_label_optional("tmap",
+                       "Optional technology mapping: none (logical CMOS, no Liberty), abc (mapping only) or native (the "
+                       "LiveHD mapper of pass/tmap, no ABC: cut-based delay cover, area recovery and gate sizing against the region budget)",
+                       "abc");
   m.add_label_optional("tmap_trials",
                        "At most two complete native networks: 2 also tries p1+multi_rep and keeps fewer actual mapped gates; "
                        "shares native work and process/time limits; tmap=none runs one network",
@@ -803,7 +806,7 @@ void Pass_usyn::setup() {
   m.add_label_optional("io_load", "load in fF on a primary output for tmap sizing; negative = one typical input pin", "-1");
   m.add_label_optional("threads", "INTERNAL shared worker setting; USYN currently serializes synthesis", "1");
   m.add_label_optional("region_opts", "Per-color targeted synthesis options JSON", "");
-  m.add_label_optional("library", "INTERNAL Liberty from synth.liberty; required only for tmap=abc", "");
+  m.add_label_optional("library", "INTERNAL Liberty from synth.liberty; required for tmap=abc and tmap=native", "");
   m.add_label_optional("out", "Output graph-library directory", "");
   m.add_label_optional("qor", "Output report path", "");
   m.add_label_optional("cache_dir", "INTERNAL logical/tmap cache root; controlled by workdir and lhd.incremental", "");
@@ -840,7 +843,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     if (!livehd::diag::sink().has_halting_errors()) {
       livehd::diag::err("pass.usyn", "invalid-options", "syntax")
           .msg("invalid native USYN limits, flags or tmap mode")
-          .hint("logical_inputs/cut_inputs=1..16, clock_phases=1|2, positive work/node/cost limits, tmap=none|abc")
+          .hint("logical_inputs/cut_inputs=1..16, clock_phases=1|2, positive work/node/cost limits, tmap=none|abc|native")
           .emit();
     }
     return;
@@ -848,7 +851,7 @@ void Pass_usyn::synthesize(Eprp_var& var) {
   if (options.tmap != "none" && !livehd::synth::has_tmap_provider(options.tmap)) {
     livehd::diag::err("pass.usyn", "tmap-unavailable", "unsupported")
         .msg("technology-mapping provider '{}' is unavailable in this build", options.tmap)
-        .hint("use pass.usyn.tmap=none for the complete logical CMOS result")
+        .hint("use pass.usyn.tmap=native to map without ABC, or pass.usyn.tmap=none for the complete logical CMOS result")
         .emit();
     return;
   }

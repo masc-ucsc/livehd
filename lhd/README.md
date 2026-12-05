@@ -34,11 +34,17 @@ Build the same CLI without those dependencies with:
 ```
 bazel build -c opt --define=livehd_abc=false //lhd
 ./bazel-bin/lhd/lhd synth design.v --top top --set synth.mapper=usyn --set pass.usyn.tmap=none --emit verilog:logical.v
+./bazel-bin/lhd/lhd synth design.v --top top --set synth.mapper=usyn --set pass.usyn.tmap=native --set synth.liberty=cells.lib --workdir W
+./bazel-bin/lhd/lhd pass liberty gensim cells.lib --emit-dir lg:cells
+./bazel-bin/lhd/lhd lec --impl lg:W/synth/net --ref verilog:design.v --top top --lib lg:cells
 ```
 
-This configuration omits the ABC mapper/tmap provider, ABC-backed Liberty model
-generation, and Yosys integration (whose kernel links ABC). Native Slang/Pyrope
-compilation, USYN logical synthesis, and CVC5 remain available. The optional ABC
+This configuration omits the ABC mapper/tmap provider (`pass.usyn.tmap=abc`, the
+default, is refused: ask for `native` or `none`) and the Yosys integration
+(whose kernel links ABC). Native Slang/Pyrope compilation, USYN logical
+synthesis, the native technology mapper ([pass/tmap](../pass/tmap/README.md)),
+Liberty model generation (`pass liberty gensim` reads Liberty with LiveHD's own
+reader) and CVC5 remain available. The optional ABC
 cone accelerator returns `Unsupported` for every obligation, leaving those
 obligations with CVC5. No missing accelerator can produce a proven cut.
 `pass.satopt` stays off unless explicitly enabled.

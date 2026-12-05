@@ -26,6 +26,7 @@ class RegressionSelection(unittest.TestCase):
             (['pass/abc/abc.cpp'], 'all'),
             (['pass/usyn/usyn.cpp'], 'all'),
             (['pass/synth/map.cpp'], 'all'),
+            (['pass/tmap/mapper.cpp'], 'all'),
             (['lhd/lhd.cpp'], 'all'),
             (['MODULE.bazel'], 'all'),
             (['graph/cell.cpp', 'pass/place/place.cpp'], 'all'),

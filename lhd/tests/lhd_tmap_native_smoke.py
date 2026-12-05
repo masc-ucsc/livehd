@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""pass.usyn.tmap=native: the LiveHD technology mapper (pass/tmap) behind USYN, with no ABC step.
+
+A: an ALU with registers maps to cells of the Liberty only, the report names the provider, STA runs on the
+   result, and lhd lec proves the mapped netlist PROVEN-full against the source.
+B: the same run again in the same workdir restores every mapped region from the cache.
+C: a delay target is accepted and the netlist is still PROVEN-full.
+D: an unknown provider name is a usage error that lists the three."""
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+root = Path(os.environ['TEST_TMPDIR']) / 'tmapnative'
+root.mkdir()
+lib = Path('inou/lefdef/tests/data/sky130hd.lib')
+lhd = 'lhd/lhd'
+
+(root / 'alu.v').write_text('''module alu(input clk, input rst, input [7:0] a, input [7:0] b, input [2:0] op,
+           output reg [7:0] y, output reg z, output [7:0] acc);
+  reg [7:0] r;
+  reg [7:0] t;
+  always @* begin
+    case (op)
+      3'd0: t = a + b;
+      3'd1: t = a - b;
+      3'd2: t = a & b;
+      3'd3: t = a | b;
+      3'd4: t = a ^ b;
+      3'd5: t = (a < b) ? 8'd1 : 8'd0;
+      3'd6: t = a << b[2:0];
+      default: t = r + a;
+    endcase
+  end
+  always @(posedge clk) begin
+    if (rst) begin r <= 8'd0; y <= 8'd0; z <= 1'b0; end
+    else begin r <= r ^ t; y <= t; z <= (t == 8'd0); end
+  end
+  assign acc = r;
+endmodule
+''')
+
+subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(lib), '--emit-dir', f'lg:{root}/cells', '--workdir',
+                str(root / 'gensim'), '-q'], check=True, capture_output=True, timeout=20)
+
+
+def synth(tag, work, *extra):
+    result = root / f'{tag}.json'
+    argv = [lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(work), '--set',
+            f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=native', '--emit',
+            f'verilog:{root}/{tag}.v', '--result-json', str(result)] + list(extra)
+    completed = subprocess.run(argv, capture_output=True, text=True, timeout=25)
+    assert result.is_file(), (tag, completed.returncode, completed.stdout[-2000:], completed.stderr[-2000:])
+    return completed.returncode, json.loads(result.read_text())
+
+
+def lec(tag, work):
+    out = root / f'{tag}.lec.json'
+    subprocess.run([lhd, 'lec', '--impl', f'lg:{work}/synth/net', '--ref', f'verilog:{root}/alu.v', '--top', 'alu', '--lib',
+                    f'lg:{root}/cells', '--set', 'formal.effort=proof', '--workdir', str(root / f'lec_{tag}'),
+                    '--result-json', str(out)], capture_output=True, timeout=25)
+    data = json.loads(out.read_text())
+    assert 'lec' in data, (tag, data.get('error'))
+    assert data['lec']['verdict'] == 'proven-full' and not data['lec']['bounded'], (tag, data['lec']['verdict'])
+
+
+# A: mapped by the native provider, cells of the library only, timed and proven.
+work = root / 'W'
+code, data = synth('cold', work)
+assert code == 0, data.get('error')
+mapped = data['qor']['abc']
+assert mapped['provider'] == 'native' and mapped['mapper'] == 'usyn', mapped
+assert mapped['total']['gates'] > 100 and mapped['total']['area'] > 0, mapped['total']
+assert mapped['incremental']['misses'] == mapped['incremental']['regions'] > 0, mapped['incremental']
+netlist = (root / 'cold.v').read_text()
+cells = set(re.findall(r'^\s*(sky130_fd_sc_hd__\w+)\s', netlist, re.M))
+assert {'sky130_fd_sc_hd__dfxtp_1', 'sky130_fd_sc_hd__nand2_1'} <= cells, cells
+assert cells <= {f'sky130_fd_sc_hd__{c}' for c in ('buf_1', 'conb_1', 'dfxtp_1', 'inv_1', 'nand2_1', 'nor2_1', 'xor2_1')}, cells
+sta = data['qor']['sta']['designs'][0]
+assert sta['timing_cells_complete'] and sta['max_delay'] > 0, sta
+lec('cold', work)
+
+# B: nothing changed, every region is a cache hit.
+code, data = synth('warm', work)
+assert code == 0, data.get('error')
+warm = data['qor']['abc']
+assert warm['incremental']['hits'] == warm['incremental']['regions'] and warm['incremental']['misses'] == 0, warm['incremental']
+assert warm['total'] == mapped['total'], (warm['total'], mapped['total'])
+
+# C: with a delay target.
+(root / 'alu.sdc').write_text('create_clock -name clk -period 4 [get_ports clk]\n')
+work_t = root / 'WT'
+code, data = synth('timed', work_t, '--set', f'synth.sdc={root}/alu.sdc')
+assert code == 0, data.get('error')
+assert data['qor']['abc']['provider'] == 'native', data['qor']['abc']
+lec('timed', work_t)
+
+# D: an unknown provider.
+bogus = subprocess.run([lhd, 'synth', str(root / 'alu.v'), '--top', 'alu', '-q', '--workdir', str(root / 'WB'), '--set',
+                        f'synth.liberty={lib}', '--set', 'synth.mapper=usyn', '--set', 'pass.usyn.tmap=emap'],
+                       capture_output=True, text=True, timeout=25)
+assert bogus.returncode != 0 and 'none|abc|native' in bogus.stdout + bogus.stderr, (bogus.stdout[-800:], bogus.stderr[-800:])
+print('lhd_tmap_native_smoke: ok')

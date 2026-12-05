@@ -112,6 +112,7 @@ local repository override; do not edit Bazel's fetched external copies.
 - `pass/satopt/`: `pass.satopt`, bounded proof-backed simplification with selectable stages, run only by the compile step (`--set pass.satopt=true`; off by default for every command, including `lhd synth`/`lhd lec`) and `lhd pass satopt`; see `pass/satopt/README.md`
 - `pass/abc/`: the ABC backend and `pass.abc` — the only synthesis code that includes or calls ABC
 - `pass/usyn/`: native register-rooted XAG synthesis (`pass.usyn`, `synth.mapper=usyn`), including logical region reuse; independent of ABC except optional technology mapping through the ABC provider
+- `pass/tmap/`: the native technology mapper (priority cuts, NP matching against Liberty, delay then area rounds); no ABC. Registers the `native` mapping and cone providers (`pass.usyn.tmap=native`, opt-in); see `pass/tmap/README.md`
 - `ware/rtl/`: Memory RTL modules (`cgen_memory_*.v`, `cgen_memory_multiclock_*.v`)
 
 ## Tree library
@@ -161,7 +162,8 @@ design**: the synthesis salts are layered -- `//pass/synth:synth_salt` hashes
 `pass/synth` + the passes a mapped region depends on (graph, memory RTL,
 cprop, enableopt, bitwidth, color, the DFF pick, formal, `pass/partition`),
 `//pass/abc:abc_salt` hashes `pass/abc` + `synth_salt` + `MODULE.bazel` + the
-ABC patch, and `//pass/usyn:usyn_salt` hashes `pass/usyn` + `synth_salt` (no ABC dependency) --
+ABC patch, `//pass/usyn:usyn_salt` hashes `pass/usyn` + `synth_salt` (no ABC dependency), and
+`//pass/tmap:tmap_salt` hashes `pass/tmap` + `synth_salt` for the `native` mapping provider --
 `//pass/opentimer:sta_salt` hashes `pass/opentimer` + `pass/partition` +
 `MODULE.bazel`, `//lhd:formal_salt` hashes the prover (`pass/lec`, `pass/semdiff`,
 the cvc5 pin) + the proof preparation whose output the verdict cache digests

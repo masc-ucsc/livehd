@@ -77,6 +77,7 @@ genrule(
     visibility = [
         "//pass/abc:__pkg__",
         "//pass/satopt:__pkg__",
+        "//pass/tmap:__pkg__",
         "//pass/usyn:__pkg__",
     ],
 )

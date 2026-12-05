@@ -28,15 +28,13 @@ the kernel hands it to the timers like a `synth.macro_liberty` file. The kernel 
 of their smallest inverter (slowest: mapping, sizing, setup; fastest: hold) and reports them under
 `-d synth.liberty`.
 
-`lhd pass liberty gensim <file.lib> --emit-dir lg:models` reads a Liberty file
-(via ABC's `read_lib`) and emits one **LGraph behavioral model per combinational
-cell**. Each model is a `Graph` named exactly after the Mio cell, with input pins
-= Mio pin names and the gate output pin; its function is lowered from the cell
-SOP (`Mio_GateReadSop`) to `And/Or/Not` (or a constant for tie cells).
-
-These models resolve the blackbox cell `Sub`s emitted by `pass abc` so LEC is
-self-contained — no PDK Verilog dependency. Names and pins match the netlist
-`Sub`s exactly because both go through the same `read_lib`-derived Mio library.
+`lhd pass liberty gensim <file.lib> --emit-dir lg:models` uses LiveHD's Liberty reader
+to emit LGraph behavioral models for LEC and simulation. Each model preserves
+the Liberty cell name and pin names. For a combinational cell, each output
+implements its own `function`. Models use a sum of products for up to 16
+inputs and the parsed expression for wider cells. Tie cells expose their
+constant outputs. These models resolve cell instances emitted by both the ABC
+and native technology mappers.
 
 ```
 lhd pass liberty gensim file.lib --emit-dir lg:models

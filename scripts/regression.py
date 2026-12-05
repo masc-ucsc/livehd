@@ -12,7 +12,7 @@ BACKEND = (
     'pass/liberty/', 'tools/routetruth/', 'tools/spef/', 'scripts/domplace/',
 )
 FRONTEND = ('core/', 'graph/', 'lnast/', 'parser/', 'upass/', 'inou/', 'pass/')
-SHARED = ('lhd/', 'pass/abc/', 'pass/usyn/', 'pass/synth/', 'pass/domino/')
+SHARED = ('lhd/', 'pass/abc/', 'pass/usyn/', 'pass/synth/', 'pass/tmap/', 'pass/domino/')
 
 
 def select_group(paths):
