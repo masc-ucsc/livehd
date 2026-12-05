@@ -450,6 +450,17 @@ struct Options {
   double   clock_retained_reach_um = 0;
   // Pull (inverse microns, the unit of a centroid's strength) of the generated centroid around each clock leaf group; zero forms none.
   double   clock_leaf_pull        = 0;
+  // Late leaf-pull grouping rules (pass/place/clock_attract.hpp), with clock_leaf_pull > 0: a member farther than reach (um)
+  // from its group's median centre is left out of the pull; a group of fewer than min flops merges into the nearest group
+  // of its gating domain; no group exceeds max flops. Zero turns a rule off.
+  double   clock_leaf_pull_reach_um = 0;
+  size_t   clock_leaf_pull_min      = 0;
+  size_t   clock_leaf_pull_max      = 0;
+  // Early gate pull (inverse microns): from the start of final cell GP, one generated centroid per clock gate (an ICG, or a
+  // discrete gate with its latch) and the flops it clocks, grouped from the netlist. A gate with more than gate_pull_max
+  // flops forms none (0: no bound). Zero forms none.
+  double   clock_gate_pull          = 0;
+  size_t   clock_gate_pull_max      = 0;
   double   clock_hold_area_um2    = 0;
   // synth.place.pcrs.hold_batch: with clock_hold_area_um2 > 0, repair hold in a few timed rounds of delay chains (one
   // timing per round) in front of failing endpoints or on a net that feeds only failing endpoints, instead of one timing

@@ -421,6 +421,8 @@ filegroup(
         "busorder.hpp",
         "quadratic_seed.cpp",
         "quadratic_seed.hpp",
+        "clock_attract.cpp",
+        "clock_attract.hpp",
         "region_mesh.cpp",
         "region_mesh.hpp",
         "capacity_bins.cpp",
@@ -616,6 +618,22 @@ cc_library(
     hdrs = ["quadratic_seed.hpp"],
     copts = COPTS,
     deps = ["@dreamplace//dreamplace/native:placer"],
+)
+
+# Clock-driven attraction of flops in GP: the leaf-pull grouping rules (opt-in experiments, docs/placer.html).
+cc_library(
+    name = "clock_attract",
+    srcs = ["clock_attract.cpp"],
+    hdrs = ["clock_attract.hpp"],
+    copts = COPTS,
+)
+
+cc_test(
+    name = "clock_attract_test",
+    size = "small",
+    srcs = ["clock_attract_test.cpp"],
+    copts = COPTS,
+    deps = [":clock_attract", "@googletest//:gtest_main"],
 )
 
 cc_test(
@@ -950,6 +968,7 @@ cc_library(
         ":gui",
         ":macro_dead_space",
         ":quadratic_seed",
+        ":clock_attract",
         ":region_mesh",
         ":custom_cells",
         ":multirow",

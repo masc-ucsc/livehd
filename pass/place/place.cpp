@@ -98,6 +98,7 @@
 #include "power_grid_rules.hpp"
 #include "provisional_cell.hpp"
 #include "quadratic_seed.hpp"
+#include "clock_attract.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
@@ -796,6 +797,14 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     }
     if (o.clock_leaf_pull > 0) {
       h = hash_text(std::format("clock-leaf-centroids-v1:{}", o.clock_leaf_pull), h);
+    }
+    if (o.clock_leaf_pull > 0 && (o.clock_leaf_pull_reach_um > 0 || o.clock_leaf_pull_min > 0 || o.clock_leaf_pull_max > 0)) {
+      h = hash_text(std::format("clock-leaf-rules-v1:{}:{}:{}", o.clock_leaf_pull_reach_um, o.clock_leaf_pull_min,
+                                o.clock_leaf_pull_max),
+                    h);
+    }
+    if (o.clock_gate_pull > 0) {  // absent at the default
+      h = hash_text(std::format("clock-gate-centroids-v1:{}:{}", o.clock_gate_pull, o.clock_gate_pull_max), h);
     }
     if (o.clock_trunk_replant) {  // absent at the default, so existing identities stay valid
       h = hash_text("clock-trunk-replant-v1", h);
@@ -2270,36 +2279,21 @@ bool prepare_handoff_pins(const ph::Technology& tech, ph::Floorplan& frame) {
   frame.terminals = handoff_pins(tech, frame, profile->io_pin_layers[0], profile->io_pin_layers[1]);
   return true;
 }
-// A clock leaf group: the flops one leaf driver feeds and the gate that drives them, when the source is one.
-struct Clock_leaf_group {
-  int              gate = -1;
-  std::vector<int> members;
-};
 struct Clock_group_plan {
   std::vector<Centroid> centroids;  // one generated centroid per leaf group, members bound to nodes
   size_t                leaves = 0, infeasible = 0, gate_members = 0, members = 0, fork_pairs = 0;
   double                star_um = 0;
+  Leaf_group_refine_stats refine;                 // the leaf-pull rules (clock_leaf_pull_reach_um, _min, _max)
+  std::array<size_t, 3>   size_bands{0, 0, 0};  // groups of < 6, 6 to 30, > 30 flops after the rules
 };
-Clock_group_plan plan_clock_groups(const View& v, const dp::Design& d, const Options& options, const Clock_planning_model& model,
-                                   const liberty::timing::Library& timing, const Clock_chunk_homes& homes,
-                                   const std::map<Name, Name>& clock_inputs, const std::set<Name>& gates, bool installed_leaves,
-                                   const std::unordered_map<int, Centroid_clock>& centroid_clock) {
-  Clock_group_plan                plan;
-  std::vector<Clock_leaf_group>   groups;
-  std::vector<double>             criticality(d.num_movable, 1);
-  for (size_t pin = 0; pin < d.pin2node.size(); ++pin) {
-    const int node = d.pin2node[pin], net = d.pin2net[pin];
-    if (node >= d.num_movable || !d.net_mask[net]) {
-      continue;
-    }
-    const double extra = d.pin_timing && !d.pin_timing->weight.empty() ? d.pin_timing->weight[pin] : 0;
-    criticality[node]  = std::max(criticality[node], d.net_weights[net] + extra);
-  }
-  // Recover the original gating domains through the installed distribution. A
-  // timing round may regroup flops on different old leaves of the same gate.
-  std::unordered_map<int, size_t>    buffer_input;
+// The clock sink pins of each gating domain, keyed {root net, net}: the root is the source net above any installed PCRS
+// buffer; the second key is the root again, or the actual leaf net when `by_leaf_net` (terminal legalization regroups by the
+// installed leaves).
+std::map<std::pair<size_t, size_t>, std::vector<int>> clock_domain_pins(const View& v, const dp::Design& d, const Options& options,
+                                                                         bool by_leaf_net) {
+  std::unordered_map<int, size_t>                       buffer_input;
   std::map<std::pair<size_t, size_t>, std::vector<int>> domain_pins;
-  const auto                         source = [&](size_t net) { return d.pin2node[d.flat_net2pin[d.flat_net2pin_start[net]]]; };
+  const auto source = [&](size_t net) { return d.pin2node[d.flat_net2pin[d.flat_net2pin_start[net]]]; };
   if (options.has_physical_clock_tree()) {
     for (size_t net = 0; net < v.ignored.clock_nets.size(); ++net) {
       if (!v.ignored.clock_nets[net]) {
@@ -2326,13 +2320,35 @@ Clock_group_plan plan_clock_groups(const View& v, const dp::Design& d, const Opt
       root     = upstream->second;
       upstream = buffer_input.find(source(root));
     }
-    // Terminal legalization can run congestion-feedback GP after the last tree
-    // rebuild. At that point the actual leaf net determines membership.
-    auto& pins = domain_pins[{root, installed_leaves ? net : root}];
+    auto& pins = domain_pins[{root, by_leaf_net ? net : root}];
     pins.insert(pins.end(),
                 d.flat_net2pin.begin() + d.flat_net2pin_start[net] + 1,
                 d.flat_net2pin.begin() + d.flat_net2pin_start[net + 1]);
   }
+  return domain_pins;
+}
+Clock_group_plan plan_clock_groups(const View& v, const dp::Design& d, const Options& options, const Clock_planning_model& model,
+                                   const liberty::timing::Library& timing, const Clock_chunk_homes& homes,
+                                   const std::map<Name, Name>& clock_inputs, const std::set<Name>& gates, bool installed_leaves,
+                                   const std::unordered_map<int, Centroid_clock>& centroid_clock) {
+  Clock_group_plan                plan;
+  std::vector<Clock_leaf_group>   groups;
+  std::vector<double>             criticality(d.num_movable, 1);
+  for (size_t pin = 0; pin < d.pin2node.size(); ++pin) {
+    const int node = d.pin2node[pin], net = d.pin2net[pin];
+    if (node >= d.num_movable || !d.net_mask[net]) {
+      continue;
+    }
+    const double extra = d.pin_timing && !d.pin_timing->weight.empty() ? d.pin_timing->weight[pin] : 0;
+    criticality[node]  = std::max(criticality[node], d.net_weights[net] + extra);
+  }
+  // Recover the original gating domains through the installed distribution. A
+  // timing round may regroup flops on different old leaves of the same gate.
+  // Terminal legalization can run congestion-feedback GP after the last tree
+  // rebuild. At that point the actual leaf net determines membership.
+  const auto domain_pins = clock_domain_pins(v, d, options, installed_leaves);
+  const auto source      = [&](size_t net) { return d.pin2node[d.flat_net2pin[d.flat_net2pin_start[net]]]; };
+  size_t     domain_id   = 0;
   const double dbu = model.limits.dbu_per_um;
   for (const auto& [group, pins] : domain_pins) {
     const auto root        = group.first;
@@ -2423,7 +2439,7 @@ Clock_group_plan plan_clock_groups(const View& v, const dp::Design& d, const Opt
         for (const auto& sink : domain.sinks) {
           plan.star_um += std::abs(sink.x_um - x) + std::abs(sink.y_um - y);
         }
-        groups.push_back({gate, std::move(domain.nodes)});
+        groups.push_back({gate, std::move(domain.nodes), domain_id++});
         continue;
       }
       auto limits             = model.limits;
@@ -2436,14 +2452,30 @@ Clock_group_plan plan_clock_groups(const View& v, const dp::Design& d, const Opt
             const auto& sink  = domain.sinks[child];
             plan.star_um     += std::abs(sink.x_um - branch.x_um) + std::abs(sink.y_um - branch.y_um);
           }
-          groups.push_back({gate, std::move(members)});
+          groups.push_back({gate, std::move(members), domain_id});
         }
+        ++domain_id;
       } catch (const pcrs::Clock_infeasible&) {
         ++plan.infeasible;
       } catch (const pcrs::Clock_drive_unavailable&) {
         ++plan.infeasible;
       }
     }
+  }
+  // The leaf-pull rules (opt-in): a far member leaves the pull, a small group joins its nearest neighbour of the domain.
+  const Leaf_group_refine rule{.reach     = options.clock_leaf_pull_reach_um * dbu,
+                               .min_flops = options.clock_leaf_pull_min,
+                               .max_flops = options.clock_leaf_pull_max};
+  if (rule.active()) {
+    std::vector<double> cx(d.num_movable), cy(d.num_movable);
+    for (int i = 0; i < d.num_movable; ++i) {
+      cx[i] = d.node_x[i] + .5 * d.node_size_x[i];
+      cy[i] = d.node_y[i] + .5 * d.node_size_y[i];
+    }
+    plan.refine = refine_leaf_groups(groups, cx, cy, rule);
+  }
+  for (const auto& group : groups) {
+    ++plan.size_bands[group.members.size() < 6 ? 0 : group.members.size() <= 30 ? 1 : 2];
   }
   plan.leaves = groups.size();
   // The same gate drives every leaf of its distribution, so it counts once over them: an equal share of its area in each leaf,
@@ -2505,6 +2537,82 @@ Clock_group_plan plan_clock_groups(const View& v, const dp::Design& d, const Opt
     l.share = 1. / static_cast<double>(latch_forks.at(latch));
     c.members = {g, l};
     plan.fork_pairs += 1;
+    plan.centroids.push_back(std::move(c));
+  }
+  return plan;
+}
+// The early gate pull (synth.place.pcrs.gate_pull): one generated centroid per clock gate, from the netlist and not from
+// positions: the gate (an ICG, or a discrete gate with its latch) and the flops its output clocks. A gate with more than
+// clock_gate_pull_max flops forms none. Counts for the report: gates, members, skipped (too large), size bands.
+struct Gate_group_plan {
+  std::vector<Centroid> centroids;
+  size_t                gates = 0, members = 0, skipped = 0, latches = 0, skipped_flops = 0;
+  std::array<size_t, 4> size_bands{0, 0, 0, 0};  // gates with <= 8, 9 to 30, 31 to 100, > 100 flops
+};
+Gate_group_plan plan_gate_groups(const View& v, const dp::Design& d, const Options& options, const std::map<Name, Name>& clock_inputs,
+                                 const std::set<Name>& gates) {
+  Gate_group_plan plan;
+  const auto      source = [&](size_t net) { return d.pin2node[d.flat_net2pin[d.flat_net2pin_start[net]]]; };
+  std::unordered_map<int, std::vector<int>> latches;
+  for (const auto& [gate, latch] : v.discrete_gate_pairs) {
+    if (gate < d.num_movable && latch < d.num_movable && gate != latch && !d.legalization_fixed(latch)) {
+      latches[gate].push_back(latch);
+    }
+  }
+  for (const auto& [key, pins] : clock_domain_pins(v, d, options, false)) {
+    const size_t root = key.first;
+    const int    gate = source(root);
+    if (gate >= d.num_movable || d.legalization_fixed(gate)
+        || !(v.discrete_gate_nets.contains(root) || gates.contains(v.cells.at(gate).macro))) {
+      continue;
+    }
+    std::vector<int> flops;
+    for (const int pin : pins) {
+      const int node = d.pin2node[pin];
+      if (node >= d.num_movable || d.legalization_fixed(node) || d.node_macro[node]) {
+        continue;
+      }
+      const auto clock = clock_inputs.find(v.cells.at(node).macro);
+      if (clock != clock_inputs.end() && clock->second == v.pins.at(pin).pin) {
+        flops.push_back(node);
+      }
+    }
+    if (flops.empty()) {
+      continue;
+    }
+    std::ranges::sort(flops);
+    flops.erase(std::unique(flops.begin(), flops.end()), flops.end());
+    const size_t n = flops.size();
+    ++plan.size_bands[n <= 8 ? 0 : n <= 30 ? 1 : n <= 100 ? 2 : 3];
+    if (options.clock_gate_pull_max > 0 && n > options.clock_gate_pull_max) {
+      ++plan.skipped;
+      plan.skipped_flops += n;
+      continue;
+    }
+    Centroid c;
+    c.id        = "gate:" + std::to_string(gate);
+    c.generated = true;
+    c.origin    = "gate";
+    c.strength  = options.clock_gate_pull;
+    const auto add = [&c](int node) {
+      Centroid_member m;
+      m.node = node;
+      c.members.push_back(std::move(m));
+    };
+    for (const int node : flops) {
+      add(node);
+    }
+    add(gate);
+    if (const auto found = latches.find(gate); found != latches.end()) {
+      for (const int latch : found->second) {
+        if (!std::ranges::binary_search(flops, latch)) {
+          add(latch);
+          ++plan.latches;
+        }
+      }
+    }
+    ++plan.gates;
+    plan.members += n;
     plan.centroids.push_back(std::move(c));
   }
   return plan;
@@ -9845,8 +9953,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
   View       v;
   v.chunk_plan=options.accepted_chunk_plan;
   auto weight_roles       = prects_library(options.technology().cells, options.control_ports);
-  if (options.clock_leaf_pull > 0 && !options.fp_place) {
-    v.anchor_technology = options.technology_cache;
+  if ((options.clock_leaf_pull > 0 || options.clock_gate_pull > 0) && !options.fp_place) {
+    v.anchor_technology = options.technology_cache;  // the discrete gate forks (v.discrete_gate_nets) of the leaf and gate pulls
   }
   v.cohesion_pull            = options.cohesion;
   v.clock_tree_nets          = options.clock_tree_nets;
@@ -14455,7 +14563,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           authored += !c.generated;
         }
         report << std::format(
-            R"({{"iteration":{},"groups":{},"members":{},"gate_members":{},"fork_pairs":{},"authored_centroids":{},"dropped":{},"cohesion_groups":{},"installed_leaves":{},"infeasible_domains":{},"star_um":{}}})",
+            R"({{"iteration":{},"groups":{},"members":{},"gate_members":{},"fork_pairs":{},"authored_centroids":{},"dropped":{},"cohesion_groups":{},"installed_leaves":{},"infeasible_domains":{},"star_um":{},"size_lt6":{},"size_6_30":{},"size_gt30":{},"merged":{},"reach_dropped":{},"shed":{}}})",
             iteration,
             plan.leaves,
             plan.members,
@@ -14466,7 +14574,13 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
             groups.size(),
             installed_leaves,
             plan.infeasible,
-            plan.star_um)
+            plan.star_um,
+            plan.size_bands[0],
+            plan.size_bands[1],
+            plan.size_bands[2],
+            plan.refine.merged,
+            plan.refine.reach_dropped,
+            plan.refine.shed)
                << '\n';
         if (!report) {
           throw std::runtime_error("cannot write PCRS clock centroid report");
@@ -14609,6 +14723,44 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       stage.fixed.assign(
           v.design.cohesion_groups.begin(),
           v.design.cohesion_groups.begin() + static_cast<long>(std::min(v.color_groups, v.design.cohesion_groups.size())));
+      if (final_timing && options.clock_gate_pull > 0 && control.max_iterations > 0 && !options.fp_place) {
+        // The early gate pull: netlist groups, bound once for the whole final cell GP (the leaf pull regroups only its own).
+        const auto&          cells = options.technology().cells;
+        std::map<Name, Name> clocks;
+        std::set<Name>       gates;
+        for (const auto* family : {&cells.dffs, &cells.async_dffs}) {
+          for (const auto& flop : *family) {
+            clocks.emplace(flop.name, flop.clk_pin);
+          }
+        }
+        for (const auto& gate : cells.icgs) {
+          gates.emplace(gate.name);
+        }
+        auto       gate_plan = plan_gate_groups(v, v.design, options, clocks, gates);
+        const auto dropped   = stage.set.replace_generated("gate", std::move(gate_plan.centroids), [&](const std::string& name) {
+          return stage.resolve(name);
+        });
+        fs::create_directories(options.output_dir);
+        std::ofstream report(options.output_dir + "/pcrs_gate_centroids.json");
+        report << std::format(
+            R"({{"gates":{},"members":{},"latches":{},"skipped":{},"skipped_flops":{},"dropped":{},"size_le8":{},"size_9_30":{},"size_31_100":{},"size_gt100":{},"strength":{},"max_flops":{}}})",
+            gate_plan.gates,
+            gate_plan.members,
+            gate_plan.latches,
+            gate_plan.skipped,
+            gate_plan.skipped_flops,
+            dropped.size(),
+            gate_plan.size_bands[0],
+            gate_plan.size_bands[1],
+            gate_plan.size_bands[2],
+            gate_plan.size_bands[3],
+            options.clock_gate_pull,
+            options.clock_gate_pull_max)
+               << '\n';
+        if (!report) {
+          throw std::runtime_error("cannot write PCRS gate centroid report");
+        }
+      }
       if (install_leaf_centroids) {
         install_leaf_centroids();
       } else if (stage.active()) {

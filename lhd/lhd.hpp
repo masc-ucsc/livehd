@@ -1200,6 +1200,22 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
     {"place.pcrs.leaf_pull", "0", Synth_set_option::Kind::file,
      "pull, in inverse microns, of the centroid PCRS forms around each clock leaf group during final cell GP (the same unit as "
      "synth.place.centroid_strength); zero forms none"},
+    {"place.pcrs.leaf_pull_reach_um", "0", Synth_set_option::Kind::file,
+     "with place.pcrs.leaf_pull: a flop farther than this (microns, Manhattan) from the median centre of its leaf group is "
+     "left out of that group's pull, so the next regrouping places it with nearer flops; 0 keeps every member"},
+    {"place.pcrs.leaf_pull_min", "0", Synth_set_option::Kind::integer,
+     "with place.pcrs.leaf_pull: a leaf group of fewer flops merges into the nearest group of its gating domain (within "
+     "leaf_pull_reach_um when set, and within leaf_pull_max); 0 disables"},
+    {"place.pcrs.leaf_pull_max", "0", Synth_set_option::Kind::integer,
+     "with place.pcrs.leaf_pull: most flops of one leaf-pull group; a larger group keeps its nearest members; 0: no bound"},
+    {"place.pcrs.gate_pull", "2", Synth_set_option::Kind::file,
+     "pull, in inverse microns, of one centroid per clock gate (an ICG, or a discrete gate and its latch) with the flops it "
+     "clocks, from the netlist, active from the start of final cell GP (the same unit as place.pcrs.leaf_pull); 0 forms "
+     "none. Needs place.pcrs.clock (without it the default is off). 2 since 2026-12-04 (owner): ASAP7 mean MHz over 3 "
+     "placement seeds, off to 2: liteeth 893 to 976, NVDLA partition_m 971 to 998 and ternip 1327 to 1357 (the last two "
+     "better on every seed)"},
+    {"place.pcrs.gate_pull_max", "0", Synth_set_option::Kind::integer,
+     "with place.pcrs.gate_pull: a gate clocking more flops than this forms no centroid; 0: no bound"},
     {"place.pcrs.hold_area_um2", "0", Synth_set_option::Kind::file,
      "pre-route area budget in square microns for buffers inserted to repair hold after native clock synthesis"},
     {"place.pcrs.hold_batch", "false", Synth_set_option::Kind::boolean,

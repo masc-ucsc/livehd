@@ -1803,6 +1803,21 @@ livehd::placement::Options placement_options(const Options& opts) {
                       "invalid PCRS clock leaf pull",
                       "use a nonnegative number and enable PCRS clock synthesis for leaf centroids"};
     }
+    out.clock_leaf_pull_reach_um = number("place.pcrs.leaf_pull_reach_um", "0");
+    out.clock_leaf_pull_min      = static_cast<size_t>(integer("place.pcrs.leaf_pull_min", "0"));
+    out.clock_leaf_pull_max      = static_cast<size_t>(integer("place.pcrs.leaf_pull_max", "0"));
+    if (!std::isfinite(out.clock_leaf_pull_reach_um) || out.clock_leaf_pull_reach_um < 0
+        || (out.clock_leaf_pull_max > 0 && out.clock_leaf_pull_min > out.clock_leaf_pull_max)) {
+      throw Lhd_error{"usage", "invalid PCRS leaf pull rules", "reach is nonnegative microns; leaf_pull_min <= leaf_pull_max"};
+    }
+    // 2 by default (owner, 2026-12-04) wherever PCRS builds the clock; without it only an explicit value is refused
+    out.clock_gate_pull     = number("place.pcrs.gate_pull", out.clock_tree ? "2" : "0");
+    out.clock_gate_pull_max = static_cast<size_t>(integer("place.pcrs.gate_pull_max", "0"));
+    if (!std::isfinite(out.clock_gate_pull) || out.clock_gate_pull < 0 || (out.clock_gate_pull > 0 && !out.clock_tree)) {
+      throw Lhd_error{"usage",
+                      "invalid PCRS gate pull",
+                      "use a nonnegative number and enable PCRS clock synthesis for gate centroids"};
+    }
     out.clock_hold_area_um2  = number("place.pcrs.hold_area_um2", "0");
     out.clock_hold_batch     = truthy(synth_set(opts, "place.pcrs.hold_batch", "false"));
     out.clock_hold_target_ps = number("place.pcrs.hold_target_ps", "0");
