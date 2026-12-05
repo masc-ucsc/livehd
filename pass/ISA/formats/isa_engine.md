@@ -218,6 +218,10 @@ RISC-V route 1 (`LIFTRVSail/EngineSound.lean`, gate in `LIFTRVSail/Audit.lean`):
 | `Fast.runStats_run`, `Fast.loopStats_loop`, `Fast.runN_eq_runByStep` | `Fast`'s counting loop runs as its loop; `Fast.runN` is `runByStep` on `Fast.step` | nothing |
 | `selectEngine_sound` | every engine `selectEngine` returns has the contract, and its loaded state has its invariant | `PagesOK (Fast.pagesOf img)` |
 | `selectEngine_run` | `lift_run engine:<name>`: the selected engine's run (plain and counting) from the loaded image is `Fast.archRunN n (archStart img tohost)` | `PagesOK (Fast.pagesOf img)` |
+| `archStart_image` | `archStart img tohost` is `Arch.init` on the image's memory, `Proof.imageMem img` (the loader proved, `Proof/Loader.lean`: `pagesOf_ok`, `viewMem_pagesOf`) | nothing |
+| `fastEngine_load_inv_image` | `fast`'s loaded state has `Proof.Inv`, for every image | nothing |
+| `selectEngine_loaded` | every engine `selectEngine` returns has the contract, and its loaded state has its invariant, for every image | nothing |
+| `selectEngine_run_image` | `lift_run engine:<name>`: the selected engine's run (plain and counting) from the loaded image is `Arch`'s driver loop from `Arch.init` on the image's memory | nothing |
 
 What the contract gives on Sail's model (`LIFTRVSail/Bridge/FastSail.lean`, lake, gate in
 `LIFTRVSail/Bridge/Audit.lean`):
@@ -227,6 +231,8 @@ What the contract gives on Sail's model (`LIFTRVSail/Bridge/FastSail.lean`, lake
 | `engine_eq_sail_on_classI` | for any engine `E` with the contract: `n` steps of `E` and `n` iterations of Sail's loop (`loop.while_0 n`, Sail's own generated fuel loop) end in states related by `Rel`, with the same tick count and the frame kept, and `E` ran all `n` steps | `E.SoundWith archRef Inv`, `Inv m`, `Rel (E.view m).1 s`, HTIF running, `ClassIRun n (E.view m)` |
 | `fastEngine_eq_sail_on_classI`, `archEngine_eq_sail_on_classI` | its two instances | as above, for each engine |
 | `fast_eq_sail_on_classI` | M2's statement, on `Fast.runN` | as above, for `Fast` |
+| `engine_eq_sail_from_image` (`Bridge/EndToEnd.lean`) | from a program image: `n` steps of `E` from its loaded state, and Sail's start sequence followed by `n` iterations of its loop from the oracle's start state, end in states related by `Rel`; `E` ran all `n` steps; Sail's `loop` passes through that state | `E.SoundWith archRef Inv`, every loaded state has `Inv`, the entry even, `ClassIRun n (archStart img tohost)`, Sail's RAM fully filled at the start (`ramKiB`); for `loop`, `n ≤ 2 ^ 62` |
+| `lift_eq_sail_from_image` | the same for the engine `selectEngine name` returns | as above, without the engine's two |
 
 **How a new engine gets the Sail result.** It proves its contract, `E.SoundWith archRef Inv`, and
 nothing about Sail. `engine_eq_sail_on_classI E h` is then its theorem. The proof goes through
@@ -238,10 +244,13 @@ loop. The engine's proof of its contract is what costs: a step lemma against `Ar
 ### What the theorems assume
 
 - `Inv` at the start. `fast` needs well-formed pages, `PagesOK (Fast.pagesOf img)`: every page empty
-  or 4,096 bytes long. The loader `pagesOf` is not proved to give that (tested only). `arch` needs
-  nothing.
-- For the Sail result: `Rel` between the start and Sail's state, and a ClassI run. That the start
-  is related to Sail's start sequence is tested, not proved.
+  or 4,096 bytes long. The loader `pagesOf` is proved to give that for every image
+  (`Proof/Loader.lean`, `pagesOf_ok`), so `selectEngine_loaded` and `selectEngine_run_image` assume
+  nothing. `arch` needs nothing.
+- For the Sail result: `Rel` between the start and Sail's state, and a ClassI run. The start is
+  proved related to Sail's start sequence (`Bridge/OracleStart.lean`, `oracle_start_rel`) when Sail's
+  start state is the oracle's with the whole RAM filled and the entry is even. The oracle fills 64
+  KiB by default; that its runs equal those from the filled state is tested, not proved.
 
 ### What is not proved
 
@@ -250,7 +259,7 @@ loop. The engine's proof of its contract is what costs: a step lemma against `Ar
   `commitLine` has none either: it is a report, compared with Spike's and Sail's in the tests.
 - That `logRun` stops where `run` stops. It calls `runStats s 1` step by step; the tests compare
   them (`engine_lockstep runs`).
-- The loader `pagesOf`, the ELF reader, and finding `tohost`.
+- The ELF reader, and finding `tohost` (the loader `pagesOf` is proved).
 - The native code: the Lean compiler, the C compiler and Lean's runtime.
 - Speed.
 

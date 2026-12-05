@@ -127,7 +127,9 @@ The bridge proves `loop () = (loop.while_0 (2 ^ 62) (0, 0) >>= fun _ => pure ())
 
 - lean-sail's `readByte` fails on a byte never written.
 - The oracle writes zeros into the first `fill` KiB of RAM before loading a program.
-- The proofs state the relation "every RAM byte is present"; the runtime is not patched for it.
+- The proofs state the relation "every RAM byte is present"; the runtime is not patched for it. The
+  start theorem (`LIFTRVSail/Bridge/OracleStart.lean`) speaks of the oracle's start with the whole
+  RAM filled (`fill:2097152`); the default fill is 64 KiB.
 
 ## Checks done at intake (2026-12-02)
 

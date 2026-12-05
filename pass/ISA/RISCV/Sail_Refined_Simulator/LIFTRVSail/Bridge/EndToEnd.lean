@@ -1,0 +1,93 @@
+/- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
+/-
+# LIFT route 1, the bridge: from a program image, every engine equals Sail's model on ClassI
+
+The end-to-end theorem. It joins three results:
+- the loader (`Proof/Loader.lean`, `selectEngine_loaded`): every engine `lift_run` can select loads
+  the image into a state with its invariant, whose view is `archStart img tohost` (`Arch.init` on
+  the image's memory);
+- the start (`OracleStart.lean`, `oracle_start_rel`): Sail's start sequence, run on the oracle's start
+  state with the whole RAM filled, ends in a state related to `archStart img tohost` by `Rel`;
+- the run (`FastSail.lean`, `engine_eq_sail_on_classI`): from related states, `n` ClassI steps of an
+  engine and `n` iterations of Sail's generated loop end in related states.
+
+`engine_eq_sail_from_image` states it for any engine with the contract; `lift_eq_sail_from_image`
+for the engine `lift_run engine:<name>` selects. The assumptions left:
+- the image's entry is even (a fact about the image; every riscv-test's is);
+- each of `Arch`'s first `n` driver steps from the start is a ClassI step (`ClassIRun`, a predicate
+  on `Arch`'s run alone);
+- Sail's start state is the oracle's with the whole RAM filled (`fill` = `ramKiB`; the default fill
+  is 64 KiB, see `OracleStart.lean`);
+- for Sail's own `loop`: `n ≤ 2 ^ 62`, its fuel.
+Beyond these, the trust base: Lean's kernel, compiler and runtime, and Sail's Lean backend with
+LiveHD's two patches.
+
+Built by lake only: it imports the Sail model.
+-/
+import LIFTRVSail.Bridge.FastSail
+import LIFTRVSail.Bridge.OracleStart
+
+namespace LIFTRVSail.Bridge
+
+open PreSail LeanRV32IMC.Functions
+open LIFT
+
+/-- **From a program image, an engine with the contract equals Sail's model on ClassI.** Let `E`
+be an engine with the contract whose loaded state has its invariant. Load the image (entry even,
+HTIF at `tohost`). If each of `Arch`'s first `n` driver steps from `archStart img tohost` is a ClassI
+step, then:
+- Sail's start sequence followed by `n` iterations of its generated loop, from the oracle's start
+  state with the whole RAM filled, succeeds and ends in a state `s'` related by `Rel` to the view of
+  `n` steps of `E` from the loaded image, with the same tick count;
+- `E` ran all `n` steps;
+- Sail's own `loop`, after the start sequence, passes through `s'` and goes on with the rest of its
+  fuel, when `n ≤ 2 ^ 62`. -/
+theorem engine_eq_sail_from_image {σ : Type} (E : LIFTRVSail.Engine σ) {Inv : σ → Prop}
+    (hE : E.SoundWith archRef Inv) (hl : ∀ img tohost, Inv (E.load img tohost))
+    (img : HDLProof.Run.Image) (tohost : Option Nat) (heven : img.entry % 2 = 0) (n : Nat)
+    (hc : ClassIRun n (archStart img tohost)) :
+    ∃ s', (LIFTRVSail.Oracle.startSeq img.entry tohost >>= fun _ => loop.while_0 n (0, 0))
+          (LIFTRVSail.Oracle.startState img ramKiB) =
+        EStateM.Result.ok ((E.view (E.run (E.load img tohost) n).1).2, 0) s' ∧
+      Rel (E.view (E.run (E.load img tohost) n).1).1 s' ∧
+      (E.run (E.load img tohost) n).2 = (.fuel, 0) ∧
+      (n ≤ 2 ^ 62 →
+        (LIFTRVSail.Oracle.startSeq img.entry tohost >>= fun _ => loop ()) (LIFTRVSail.Oracle.startState img ramKiB) =
+          (loop.while_0 (2 ^ 62 - n) ((E.view (E.run (E.load img tohost) n).1).2, 0) >>= fun _ => pure ()) s') := by
+  obtain ⟨s1, hstart, hrel⟩ := oracle_start_rel img tohost heven
+  have hv : E.view (E.load img tohost) = archStart img tohost := hE.load img tohost
+  have hd : (E.view (E.load img tohost)).1.htif.done = false := by rw [hv]; rfl
+  obtain ⟨s', hloop, hrel', -, hfuel⟩ := engine_eq_sail_on_classI E hE n (E.load img tohost) (hl img tohost) 0 s1
+    (by rw [hv]; exact hrel) hd (by rw [hv]; exact hc)
+  have h0 : (E.view (E.load img tohost)).2 = 0 := by rw [hv]; rfl
+  rw [h0] at hloop
+  refine ⟨s', ?_, hrel', hfuel, fun hn => ?_⟩
+  · show EStateM.bind _ _ _ = _
+    simp only [EStateM.bind, hstart]
+    exact hloop
+  · rw [loop_prefix n hn]
+    show EStateM.bind _ _ _ = _
+    simp only [EStateM.bind, hstart]
+    show EStateM.bind _ _ _ = _
+    simp only [EStateM.bind, hloop]
+
+/-- **`lift_run engine:<name>` from a program image equals Sail's model on ClassI**: the engine the
+selector returns, loaded from the image, and Sail's start sequence followed by its generated loop
+end in related states after `n` ClassI steps (`engine_eq_sail_from_image` for the selected engine;
+the loader's assumption is discharged, `selectEngine_loaded`). -/
+theorem lift_eq_sail_from_image {name : String} {b : AnyEngine RefState} (hsel : selectEngine name = .ok b)
+    (img : HDLProof.Run.Image) (tohost : Option Nat) (heven : img.entry % 2 = 0) (n : Nat)
+    (hc : ClassIRun n (archStart img tohost)) :
+    ∃ s', (LIFTRVSail.Oracle.startSeq img.entry tohost >>= fun _ => loop.while_0 n (0, 0))
+          (LIFTRVSail.Oracle.startState img ramKiB) =
+        EStateM.Result.ok ((b.engine.view (b.engine.run (b.engine.load img tohost) n).1).2, 0) s' ∧
+      Rel (b.engine.view (b.engine.run (b.engine.load img tohost) n).1).1 s' ∧
+      (b.engine.run (b.engine.load img tohost) n).2 = (.fuel, 0) ∧
+      (n ≤ 2 ^ 62 →
+        (LIFTRVSail.Oracle.startSeq img.entry tohost >>= fun _ => loop ()) (LIFTRVSail.Oracle.startState img ramKiB) =
+          (loop.while_0 (2 ^ 62 - n) ((b.engine.view (b.engine.run (b.engine.load img tohost) n).1).2, 0) >>=
+            fun _ => pure ()) s') := by
+  obtain ⟨Inv, hs, hl⟩ := selectEngine_loaded hsel
+  exact engine_eq_sail_from_image b.engine hs hl img tohost heven n hc
+
+end LIFTRVSail.Bridge

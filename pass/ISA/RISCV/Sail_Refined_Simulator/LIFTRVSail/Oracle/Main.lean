@@ -10,9 +10,11 @@ as a test oracle (about 58k instructions/s), not as the simulator.
 
 The start mirrors the C emulator's `init_sail`: the configuration registers (`sail_model_init`),
 `set_pc_reset_address <entry>`, `enable_htif <tohost>` (the ELF symbol `tohost`), `init_model`,
-`init_boot_requirements`. The step loop mirrors its loop: `try_step <n> true`, counting retired
-steps, and `tick_clock` every `plat_insns_per_tick` retired instructions. It stops when HTIF
-signals done, on a model error, or after `max` steps (default 10^7).
+`init_boot_requirements`. It is `startSeq` on `startState` (`Oracle/Start.lean`), the definitions
+the bridge's start theorem names (`Bridge/OracleStart.lean`). The step loop mirrors its loop:
+`try_step <n> true`, counting retired steps, and `tick_clock` every `plat_insns_per_tick` retired
+instructions. It stops when HTIF signals done, on a model error, or after `max` steps (default
+10^7).
 
 Two options run Sail's own generated loop instead (`steps` is then 0: Sail's loop does not report
 it). `loop:sail` runs Sail's `loop`, which is `loop.while_0` with fuel `2 ^ 62` from the loop
@@ -22,7 +24,8 @@ step limit as its fuel; it is the definition the bridge's theorems speak of
 verdict and `minstret`.
 
 Sail's memory reads fail on a byte never written, so the first `fill` KiB of RAM (default 64) at
-0x80000000 start as zero, then the ELF's segments are written.
+0x80000000 start as zero, then the ELF's segments are written. `fill:2097152` fills the whole RAM
+(2 GiB): the start state of the bridge's start theorem (too large to run).
 
 Output, one line, in `lift_run`'s format (`pass/ISA/formats/isa_engine.md`): `<name>
 PASS|FAIL(<code>)|ERROR(<msg>)|TIMEOUT steps=… minstret=… time_s=… mips=…` (`mips`: `minstret` per
@@ -35,13 +38,12 @@ retire 9 instructions. Prints `PASS lift_oracle_selftest: …` or `FAIL lift_ora
 import LeanRV32IMC
 import HDLProof.Run.Image
 import LIFTRVSail.Oracle.Regs
+import LIFTRVSail.Oracle.Start
 import LIFTRVSail.Oracle.Asm
 
 open PreSail Sail LeanRV32IMC.Functions
 
 namespace LIFTRVSail.Oracle
-
-abbrev St := SequentialState RegisterType trivialChoiceSource
 
 /-- Run one Sail action. The state comes back in both cases, so the caller never keeps the old
 state alive across the call (that would share the maps and make every store a full copy). -/
@@ -57,16 +59,6 @@ def htifDone (s : St) : Bool :=
 def exitCode (s : St) : Nat := (s.regs.get? Register.htif_exit_code).map (·.toNat) |>.getD 999
 def minstretOf (s : St) : Nat := (s.regs.get? Register.minstret).map (·.toNat) |>.getD 0
 
-def initMem (img : HDLProof.Run.Image) (fillKiB : Nat) : Std.ExtHashMap Nat (BitVec 8) := Id.run do
-  let mut m : Std.ExtHashMap Nat (BitVec 8) := ∅
-  for i in [0:fillKiB * 1024] do
-    m := m.insert (0x80000000 + i) 0
-  for seg in img.segments do
-    for i in [0:seg.memsz] do
-      let v : UInt8 := if i < seg.bytes.size then seg.bytes.get! i else 0
-      m := m.insert (seg.addr + i) (BitVec.ofNat 8 v.toNat)
-  return m
-
 structure Result where
   verdict  : String
   steps    : Nat
@@ -76,15 +68,7 @@ structure Result where
 /-- Run `img` (HTIF at `tohost`, when given) for at most `maxSteps` steps. -/
 def run (img : HDLProof.Run.Image) (tohost : Option Nat) (maxSteps fillKiB : Nat) (sailLoop : Bool)
     (fuelLoop : Bool := false) : IO Result := do
-  let s0 : St := { regs := initRegs, choiceState := (), mem := initMem img fillKiB,
-                   tags := (), cycleCount := 0, sailOutput := #[] }
-  let init : SailM Unit := do
-    sail_model_init ()
-    set_pc_reset_address (BitVec.ofNat 64 img.entry)
-    if let some th := tohost then enable_htif (BitVec.ofNat 64 th)
-    init_model ""
-    init_boot_requirements ()
-  let mut st ← match runM init s0 with
+  let mut st ← match runM (startSeq img.entry tohost) (startState img fillKiB) with
     | (.ok (), s) => pure s
     | (.error e, _) => return { verdict := s!"ERROR(init: {e})", steps := 0, minstret := 0, secs := 0 }
   let t0 ← IO.monoNanosNow

@@ -16,10 +16,14 @@ Kernel-only, gated in `LIFTRVSail/Audit.lean`.
   `Fast.runN_view`: `(view (run s n).1, (run s n).2) = Fast.archRunN n (view s)`.
 - `selectEngine_sound`, `selectEngine_run`: every engine the selector returns has the contract, and
   `lift_run engine:<name>` runs `Arch`'s driver loop from `archStart`, assuming the loaded pages are
-  well formed (`PagesOK`, the loader's gap: `fast` needs it for its invariant, `arch` does not).
+  well formed (`PagesOK`: `fast` needs it for its invariant, `arch` does not).
+- `selectEngine_loaded`, `selectEngine_run_image`: the same with no assumption. The loader is proved
+  (`Proof/Loader.lean`: `pagesOf_ok`), so every loaded state has its engine's invariant, and the
+  start is `Arch.init` on the image's memory (`archStart_image`, `imageMem`).
 -/
 import LIFTRVSail.Engine
 import LIFTRVSail.Proof.ArchFast
+import LIFTRVSail.Proof.Loader
 
 namespace LIFTRVSail
 
@@ -150,5 +154,39 @@ theorem selectEngine_run {name : String} {b : AnyEngine RefState} (h : selectEng
   refine ⟨?_, hs.stats _ _⟩
   rw [hs.run_load img tohost (hl img tohost hp) n]
   exact archRef_runN n _
+
+/-! ## With the loader proved: no assumption -/
+
+/-- The reference's start for an image is `Arch.init` on the image's memory (`imageMem`: the last
+segment's byte at each address below 2^32 that a segment covers, 0 elsewhere). -/
+theorem archStart_image (img : HDLProof.Run.Image) (tohost : Option Nat) :
+    archStart img tohost =
+      (Arch.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec)) (Proof.imageMem img), 0) := by
+  unfold archStart
+  rw [Proof.viewMem_pagesOf]
+
+/-- `fast`'s loaded state has its invariant, for every image. -/
+theorem fastEngine_load_inv_image (img : HDLProof.Run.Image) (tohost : Option Nat) :
+    Proof.Inv (fastEngine.load img tohost) :=
+  Fast.load_inv img tohost
+
+/-- **Every engine the selector returns has the contract, and its loaded state has the invariant**,
+for every image (`selectEngine_sound` with the loader's assumption discharged). -/
+theorem selectEngine_loaded {name : String} {b : AnyEngine RefState} (h : selectEngine name = .ok b) :
+    ∃ Inv, b.engine.SoundWith archRef Inv ∧ ∀ img tohost, Inv (b.engine.load img tohost) := by
+  obtain ⟨Inv, hs, hl⟩ := selectEngine_sound h
+  exact ⟨Inv, hs, fun img tohost => hl img tohost (Proof.pagesOf_ok img)⟩
+
+/-- **`lift_run engine:<name>`, from any image**: whatever engine the selector returns, its run from
+the loaded image is `Arch`'s driver loop from `Arch.init` on the image's memory (the plain run and
+the counting run alike). `selectEngine_run` with no assumption. -/
+theorem selectEngine_run_image {name : String} {b : AnyEngine RefState} (h : selectEngine name = .ok b)
+    (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
+    (b.engine.view (b.engine.run (b.engine.load img tohost) n).1, (b.engine.run (b.engine.load img tohost) n).2) =
+        Fast.archRunN n (Arch.init img.entry.toUInt32.toBitVec ((tohost.map (·.toUInt64)).map (·.toBitVec))
+          (Proof.imageMem img), 0) ∧
+      (b.engine.runStats (b.engine.load img tohost) n).1 = b.engine.run (b.engine.load img tohost) n := by
+  rw [← archStart_image]
+  exact selectEngine_run h img tohost (Proof.pagesOf_ok img) n
 
 end LIFTRVSail

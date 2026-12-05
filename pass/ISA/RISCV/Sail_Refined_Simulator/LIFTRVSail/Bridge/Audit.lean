@@ -8,6 +8,9 @@ fails the build on any axiom beyond `propext`, `Classical.choice` and `Quot.soun
 -/
 import LIFTRVSail.Bridge.Run
 import LIFTRVSail.Bridge.FastSail
+import LIFTRVSail.Bridge.Reset
+import LIFTRVSail.Bridge.OracleStart
+import LIFTRVSail.Bridge.EndToEnd
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the relation and its register writes
@@ -60,3 +63,20 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Bridge.engine_eq_sail_on_classI
 #audit_axioms LIFTRVSail.Bridge.fastEngine_eq_sail_on_classI
 #audit_axioms LIFTRVSail.Bridge.archEngine_eq_sail_on_classI
+-- the start: Sail's start sequence and Arch.init give related states
+#audit_axioms LIFTRVSail.Bridge.bind_writeReg
+#audit_axioms LIFTRVSail.Bridge.bind_readReg_of
+#audit_axioms LIFTRVSail.Bridge.sail_model_init_eq
+#audit_axioms LIFTRVSail.Bridge.config_is_valid_eq
+#audit_axioms LIFTRVSail.Bridge.reset_misa_eq
+#audit_axioms LIFTRVSail.Bridge.intRange_loop
+#audit_axioms LIFTRVSail.Bridge.reset_pmp_eq
+#audit_axioms LIFTRVSail.Bridge.startSeq_rel
+-- the oracle's own start state: its registers, its memory with the whole RAM filled
+#audit_axioms LIFTRVSail.Bridge.initRegs_atReset
+#audit_axioms LIFTRVSail.Bridge.initMem_eq
+#audit_axioms LIFTRVSail.Bridge.initMem_ram
+#audit_axioms LIFTRVSail.Bridge.oracle_start_rel
+-- end to end: from a program image, every engine (and lift_run's selected one) equals Sail's model on ClassI
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_from_image
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_from_image

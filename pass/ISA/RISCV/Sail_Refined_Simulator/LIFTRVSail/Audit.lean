@@ -16,6 +16,7 @@ import LIFTRVSail.Arch.Step
 import LIFTRVSail.Fast.Step
 import LIFTRVSail.Fast.Lockstep
 import LIFTRVSail.Proof.ArchFast
+import LIFTRVSail.Proof.Loader
 import LIFTRVSail.Engine
 import LIFTRVSail.EngineSound
 import LIFTRVSail.ISemTerms
@@ -45,6 +46,16 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Proof.driverStep_frame
 #audit_axioms LIFTRVSail.Proof.view_ofArch
 #audit_axioms LIFTRVSail.Proof.decode_spec
+-- the loader (`Proof/Loader.lean`): `pagesOf` builds well-formed pages whose view is the image's memory
+#audit_axioms LIFTRVSail.Proof.imageMem
+#audit_axioms LIFTRVSail.Proof.writeBytesFrom_eq
+#audit_axioms LIFTRVSail.Proof.memWrites_range
+#audit_axioms LIFTRVSail.Proof.segsWrite_apply
+#audit_axioms LIFTRVSail.Proof.pagesOf_ok
+#audit_axioms LIFTRVSail.Proof.viewMem_pagesOf
+#audit_axioms LIFTRVSail.Fast.load_inv
+#audit_axioms LIFTRVSail.Fast.view_load
+#audit_axioms LIFTRVSail.Fast.run_load
 -- the engines (milestone M2.5, `Engine.lean`, `EngineSound.lean`): each one's contract, in M2.3's form,
 -- and the selector's
 #audit_axioms LIFTRVSail.archRef_runN
@@ -122,3 +133,8 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.ISem.semOf.sound
 #audit_axioms LIFTRVSail.ISem.execute_eq_isem
 #audit_axioms LIFTRVSail.ISem.archTable_sound
+-- with the loader proved: the start of every engine, and the selector with no assumption
+#audit_axioms LIFTRVSail.archStart_image
+#audit_axioms LIFTRVSail.fastEngine_load_inv_image
+#audit_axioms LIFTRVSail.selectEngine_loaded
+#audit_axioms LIFTRVSail.selectEngine_run_image
