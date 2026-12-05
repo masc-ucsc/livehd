@@ -7,6 +7,9 @@ Every theorem of the route proved in Lean gets an `#audit_axioms` line here (onl
 gated where they are instantiated, not here. A root of `.build-proj.sh`; nothing imports it.
 -/
 import LIFTRVIla.Expr
+import LIFTRVIla.ISem
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFTRVIla.IExpr.eval_x_zero
+-- the ILA's expressions as `ISem` expressions (`ISem.lean`): the embedding keeps the value
+#audit_axioms LIFTRVIla.IExpr.toISem_eval

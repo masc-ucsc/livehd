@@ -8,6 +8,9 @@ imports it.
 -/
 import LIFT.Mem
 import LIFT.Engine
+import LIFT.ISem
+import LIFT.ISemOps
+import LIFT.ISemReify
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFT.Mem.write_same
@@ -19,3 +22,24 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.IsaEngine.SoundWith.run_load
 #audit_axioms LIFT.IsaEngine.SoundWith.agree
 #audit_axioms LIFT.select_mem
+-- `ISem`, the instruction-semantics IR (`ISem.lean`), and Sail's spellings of its operators
+-- (`ISemOps.lean`)
+#audit_axioms LIFT.ISem.Env.get_cons_here
+#audit_axioms LIFT.ISem.Env.get_cons_there
+#audit_axioms LIFT.ISem.Stmt.run_eq
+#audit_axioms LIFT.ISem.Stmt.exec_noTrap
+#audit_axioms LIFT.ISem.ofBool_beq_one
+#audit_axioms LIFT.ISem.extractLsb'_beq_one
+#audit_axioms LIFT.ISem.getElem!_eq_getLsbD'
+#audit_axioms LIFT.ISem.decide_toInt_ge
+#audit_axioms LIFT.ISem.decide_toNat_ge
+#audit_axioms LIFT.ISem.decide_toInt_lt
+#audit_axioms LIFT.ISem.decide_toNat_lt
+#audit_axioms LIFT.ISem.toNat_mod_beq_zero
+#audit_axioms LIFT.ISem.sail_shift_right_arith
+#audit_axioms LIFT.ISem.setWidth_ofInt_of_le
+#audit_axioms LIFT.ISem.ofInt_mul_toInt_lo
+#audit_axioms LIFT.ISem.ofInt_mul_toInt_hi
+#audit_axioms LIFT.ISem.ofInt_mul_toInt_toNat_hi
+#audit_axioms LIFT.ISem.ofInt_mul_toNat_hi
+#audit_axioms LIFT.ISem.ofInt_neg_one

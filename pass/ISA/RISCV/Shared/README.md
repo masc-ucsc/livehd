@@ -7,6 +7,7 @@ What both RISC-V routes use. Nothing here depends on one route.
 | module | what |
 |---|---|
 | `LIFTRV/Arch.lean` | the RV32 architectural state, without memory |
+| `LIFTRV/ISem.lean` | RV32's widths for `ISem` (`isemSig`: 32-bit registers, pc and addresses, 5-bit register numbers, 12-bit CSR numbers), used by both routes |
 | `LIFTRV/Audit.lean` | the axiom gate lines of this prefix's theorems |
 
 `LIFTRV.State` has four parts:

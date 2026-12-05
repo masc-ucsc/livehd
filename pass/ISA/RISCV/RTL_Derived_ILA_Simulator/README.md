@@ -85,6 +85,7 @@ theorem P0.fastStep_eq     : P0.fastStep = P0Ila.step
 | module | what |
 |---|---|
 | `LIFTRVIla/Expr.lean` | `IExpr w`, the ILA's expression language at width `w`, over the state before the instruction, its word and the bus answers; `IExpr.eval`, its meaning; `IExpr.eval_x_zero` (x0 reads 0) |
+| `LIFTRVIla/ISem.lean` | `IExpr` is a fragment of `ISem`'s expressions (`pass/ISA/Shared/LIFT/ISem.lean`): `IExpr.toISem` maps each node to the same `ISem` node (the word and the bus answers to `ISem` expressions the caller gives: a field, a load's value), and `IExpr.toISem_eval` proves the value kept, on any `ISem` state that agrees with the ILA's environment. So an extracted class can be an `ISem` term, for the same back end as route 1's |
 | `LIFTRVIla/Audit.lean` | the axiom gate lines of this prefix's theorems |
 
 Next: A-M1, exploration on PicoRV32's certificate.

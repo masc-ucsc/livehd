@@ -38,7 +38,7 @@ of its own, which the theorem takes as a hypothesis.
 Route 1 starts from the ISA and is proved down to the RTL. Route 2 starts from the RTL and needs no
 ISA spec. The two are compared on speed, proof effort and fidelity.
 
-## Status (2026-12-03)
+## Status (2026-12-05)
 
 | milestone | what | state |
 |---|---|---|
@@ -47,6 +47,7 @@ ISA spec. The two are compared on speed, proof effort and fidelity.
 | M1 | Sail's RV32IMC model as executable Lean, with a test oracle | done (`RISCV/Sail_Refined_Simulator/Sail`) |
 | M2 | RV32I proved: `Arch`, `Fast`, the decoder, every RV32I instruction | M2.1 done: `Arch` runs, in lockstep with Sail. M2.2 done: `Fast` (`lift_run`) runs, in lockstep with `Arch`, 40 to 55 MIPS. M2.3 done: `Fast` refines `Arch`, kernel-only. M2.4 done: `Arch` = Sail on the base integer class, and the decoder on every 32-bit word (`Sail_Refined_Simulator/LIFTRVSail/Bridge`). **Done:** their composition, `fast_eq_sail_on_classI` (`Bridge/FastSail.lean`): `n` steps of `Fast` and `n` iterations of Sail's loop end in related states when `Arch`'s run is ClassI |
 | M2.5 | one interface for LIFT's simulators (`IsaEngine`) | done: the interface (`Shared/LIFT/Engine.lean`, `formats/isa_engine.md`); RISC-V's engines `fast` (`Fast`, the same compiled loop) and `arch` (`Arch` itself), each proved to run `Arch`'s driver loop; the Sail result stated once for every engine, `engine_eq_sail_on_classI`; `lift_run engine:<name>`; one lockstep harness over any two engines |
+| G1 | `ISem`, an IR for what one instruction does, and its first instance | done: the IR and its meaning on any state with an interface (`Shared/LIFT/ISem.lean`); a reifier that reads a model's instructions into `ISem` terms with their proofs (`Shared/LIFT/ISemReify.lean`); RISC-V: the 46 RV32I and M instruction kinds of `Arch`, each term proved equal to `Arch.execute` with no assumption (`RISCV/Sail_Refined_Simulator/LIFTRVSail/ISemTerms.lean`); route 2's expressions embedded. Next: G2 (the bridge to Sail generated) and G3 (a compiler from `ISem` to fast code, proved once), `Generator/README.md` |
 | M3a | the RTL link, generic: one theorem for every design that passes its refinement check | after M2 |
 | M3b | instance A: PicoRV32 at the bus level, through the ISA spec S | after M3a |
 | M3c | instance B: any core with an RVFI commit port, at the commit level | after M3a |
@@ -66,10 +67,12 @@ pass/ISA/
   formats/                                          documents of the formats and interfaces every ISA shares
                                                     (isa_engine.md: the engine interface)
   Shared/                        prefix LIFT        ISA-independent: byte memory (LIFT.Mem), the engine interface
-                                                    (LIFT.Engine: IsaEngine, its contract, the selector); later
-                                                    events, ByteArray pages, program loading, traces
-  Generator/                     (no prefix yet)    generating an ISA simulator (reference model, fast
-                                                    interpreter, proofs) from a formal ISA spec, for any ISA
+                                                    (LIFT.Engine: IsaEngine, its contract, the selector), the
+                                                    instruction-semantics IR and its reifier (LIFT.ISem*);
+                                                    later events, ByteArray pages, program loading, traces
+  Generator/                     (no prefix)        generating an ISA simulator (reference model, fast
+                                                    interpreter, proofs) from a formal ISA spec, for any ISA:
+                                                    the design (G1 to G5); its code so far is LIFT.ISem*
   RISCV/                                            the RISC-V simulators
     Shared/                      prefix LIFTRV      the RV32 architectural state (LIFTRV.Arch); later decode
                                                     helpers and what both RISC-V routes share
@@ -94,6 +97,9 @@ next.
 - **`Arch`:** a plain model of the ISA over `BitVec`, written for proofs.
 - **`Fast`:** the simulator itself. It runs on machine words, and its state is passed as loop
   arguments.
+- **`ISem`:** an IR for what one instruction does: expressions over the state before it, and
+  effects (register, pc, memory, CSR writes; a trap). Each instruction of an ISA is one term, read
+  off the reference model by a program and proved equal to it (`Shared/README.md`).
 - **Engine:** one simulator behind LIFT's one interface, `IsaEngine` (`formats/isa_engine.md`): it
   loads an image, runs `n` steps, and shows its state as the reference's (`view`). RISC-V's are
   `fast` and `arch`; `lift_run engine:<name>` chooses one. Each proves once that it runs the
@@ -177,7 +183,10 @@ bash ../../pass/lean/tools/tests/run_tier.sh quick                              
   build, the axiom and csimp gates, `no_name_gate.sh`, the Sail model's text and licences, and the
   simulator `Fast` against `Arch`, step by step (with a mutant of `Fast` that must be caught), and
   the engines through their interface (`engine_lockstep_test.sh`: the harness's control, any two
-  engines step by step, whole runs by each path `lift_run` takes, the selector).
+  engines step by step, whole runs by each path `lift_run` takes, the selector), and the `ISem`
+  terms against `Arch` as compiled code on random states (`isem_test.sh`, with four wrong pairs
+  that must be caught, and a wrong term the proof step must refuse). The `ISem` terms are not files: they are made from `Arch` when the build
+  reaches `ISemTerms.lean`, with their proofs.
 - **The full tier** builds the Sail model with lake under its axiom gate. It runs the oracle's
   self-test and the oracle on riscv-tests (`RISCV_TESTS`), and regenerates the model byte for byte
   (`SAIL_ROOT`, `SAIL_RISCV`). It runs `lift_run` on riscv-tests, on both engines, and compares its

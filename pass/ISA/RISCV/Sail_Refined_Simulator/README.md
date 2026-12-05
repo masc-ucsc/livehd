@@ -6,8 +6,8 @@ the way.
 ## What is proved, and what is not
 
 Kept current: any commit that adds, widens or narrows a theorem, or removes an assumption, updates
-this section in the same commit. Status on 2026-12-03 (milestone M2.5; Sail's `loop` total since
-the Sail backend patch 0002).
+this section in the same commit. Status on 2026-12-05 (milestone G1, after M2.5; Sail's `loop`
+total since the Sail backend patch 0002).
 
 | claim | status | where |
 |---|---|---|
@@ -19,6 +19,9 @@ the Sail backend patch 0002).
 | `lift_run engine:<name>` runs `Arch`'s driver loop from the loaded image, whichever engine the selector returns | **proved** (M2.5), assuming well-formed pages | `EngineSound.lean`: `selectEngine_sound`, `selectEngine_run` |
 | Every engine with the contract equals Sail's model on runs made of ClassI steps: stated once, with no proof about Sail per engine | **proved** (M2.5: the contract composed with M2.4); `fast` and `arch` are its instances | `Bridge/FastSail.lean`: `engine_eq_sail_on_classI`, `fastEngine_eq_sail_on_classI`, `archEngine_eq_sail_on_classI` |
 | Two engines with the contract, loaded from the same image, end `n` steps in the same state | **proved** (M2.5, for any ISA) | `pass/ISA/Shared/LIFT/Engine.lean`: `IsaEngine.SoundWith.agree` |
+| `Arch`'s `execute`, on each of 46 instruction kinds (RV32I's base integer ones, ClassI below, and the 8 of M), is that kind's `ISem` term run on `Arch`'s machine (`archRun`: the outcome as Sail's `ExecutionResult`, and the machine) | **proved** (G1), for every machine and every field value, with no assumption: the terms keep `Arch`'s traps (a jump target with bit 1 set while `misa.C` is off, misaligned and faulting loads and stores), its device accesses (behind the interface) and division by zero. The terms and the proofs are made by a program (`isem_table`) that is not trusted; the kernel checks each proof | `LIFTRVSail/ISemTerms.lean`: `sem_<NAME>.eq`, `semOf.sound`, `execute_eq_isem`, `archTable_sound`; `LIFTRVSail/ISemIface.lean` (the interface, the helper lemmas); `pass/ISA/Shared/LIFT/ISemReify.lean` |
+| The same on every other instruction (CSR instructions, ECALL, EBREAK, MRET, SRET, WFI, FENCE.I, FENCE.TSO, the reserved fences, illegal and compressed instructions) | **not covered**: `semOf` gives `none`. `ISem` has no statement yet for a read after a write (CSR writes) or for outcomes other than a trap with a value (G2, M4) | — |
+| The compiled `ISem` terms (`Stmt.exec` as native code) agree with `Arch` | **tested**: the 46 terms against `Arch.execute` on 500 random machines each, `semOf`'s dispatch, four wrong pairs caught; the proof step refuses a wrong term | `tests/isem_test.sh` (quick tier, `lift_isem`) |
 | `Arch` equals Sail on every other step: M instructions, CSR instructions, `ecall`, `ebreak`, `mret`, `wfi`, `fence.i`, every trap, interrupts, HTIF/CLINT/ROM accesses | **tested, not proved** (lockstep against Sail at every step: self-tests, 100 random programs, 63 riscv-tests). Proofs: M4 | `tests/lockstep_test.sh`, `tests/lockstep_riscv_tests.sh` |
 | Compressed (C) instructions | **not run**: `Arch` and `Fast` stop at the first one (M4) | — |
 | The start: `Arch.init` and Sail's start sequence give related states | **tested, not proved** (the lockstep compares them at step 0) | — |
@@ -247,6 +250,31 @@ state, why it stopped, the steps left), `runStats` (the same run with the engine
   broken copies of an engine) and whole runs by each path `lift_run` takes. The Sail oracle's
   lockstep (`lift_lockstep`, lake only) is separate and prints the same format.
 
+## `Arch` as `ISem` terms (milestone G1)
+
+`ISem` (`pass/ISA/Shared/LIFT/ISem.lean`) is an IR for what one instruction does. G1 adds an
+equivalent view of `Arch` in it; `Arch` itself is unchanged, and so is every proof about it.
+
+- **The interface** (`ISemIface.lean`, `archIface`): `Arch`'s machine as an `ISem` state. The pc is
+  `PC`, the fall-through pc `nextPC`, a pc update `set_next_pc`; registers are `rX_bits`/`wX_bits`;
+  memory is `mem_read`/`mem_write_value` at the address zero-extended to 34 bits (Bare translation,
+  `translateAddr_eq`); CSRs are `read_CSR`/`write_CSR`. A trap with cause `e` and value `v` is Sail's
+  `Memory_Exception v e` (`toResult`). `archRun t env m` runs a term on a machine.
+- **The terms** (`ISemTerms.lean`): one table row per instruction kind: its fields and the `Arch`
+  instruction they make. `isem_table` reads `Arch.execute` on each row into a term `sem_<NAME>`
+  and proves `sem_<NAME>.eq`; it also makes `archTable` (the rows with their proofs) and `semOf`
+  (the term of an instruction, `none` outside the table) with `semOf.sound`:
+  ```lean
+  theorem execute_eq_isem {i : Instr} {x : Inst LIFTRV.isemSig ExceptionType} (h : semOf i = some x)
+      (m : Machine) : execute m i = archRun x.t x.env m
+  ```
+- **What is hand-written:** the 46 rows, the reifier's configuration (`archReify`), and 8 lemmas
+  about `Arch`'s helpers (Bare translation; `access`; `bool_to_bits`; `shift_right_arith`; Sail's
+  DIV, DIVU, REM, REMU formulas on `Int`). No term is.
+- **Cost:** the 46 terms, their proofs, the table and `semOf` build in about 19 s.
+- **Next:** the bridge to Sail generated from the terms (G2), and `Fast` compiled from them (G3);
+  `pass/ISA/Generator/README.md`.
+
 ## The link to the RTL (milestone M3)
 
 **M3a, the generic theorem**, proved once for every spec, profile and design:
@@ -325,6 +353,8 @@ step makes (interrupts, the HTIF window, the clock tick).
 | `LIFTRVSail/Engine.lean` | the engines (M2.5): the reference `archRef` (`Arch`'s driver loop) and its state `RefState`; `fastEngine` (`Fast`) and `archEngine` (`Arch`); the selector `selectEngine` | `.build-proj.sh` |
 | `LIFTRVSail/EngineSound.lean` | each engine's contract (`fastEngine_sound`, `archEngine_sound`, in M2.3's form `fastEngine_run_view`, `archEngine_run_view`) and the selector's (`selectEngine_run`). Kernel-only | `.build-proj.sh` |
 | `LIFTRVSail/EngineLockstep.lean` | the lockstep harness over any two engines, its control, whole runs by each path, and the output lines every lockstep of the route prints | `.build-proj.sh` |
+| `LIFTRVSail/ISemIface.lean` | `Arch`'s machine as an `ISem` state (`archIface`), `archRun`, the lemmas about `Arch`'s helpers the reifier rewrites with, and the reifier's configuration `archReify` (milestone G1) | `.build-proj.sh` |
+| `LIFTRVSail/ISemTerms.lean` | the table of 46 RV32I and M instruction kinds; `isem_table` makes each kind's `ISem` term from `Arch` and proves it equal to `Arch.execute` (`sem_<NAME>`, `sem_<NAME>.eq`), and `archTable`, `semOf`, `semOf.sound`, `execute_eq_isem`, `archTable_sound`. Kernel-only | `.build-proj.sh` |
 | `LIFTRVSail/Audit.lean` | the axiom gate lines of the route's own theorems (`Fast` refines `Arch` and its main lemmas; the engines' contracts), and of `Arch`'s entry points (`try_step`, `driverStep`, `tick_clock`, `ext_decode`, `init`), `Fast`'s (`step`, `runN`, `loop`, `init`) and the engines | `.build-proj.sh` |
 | `sim/lift_run.lean` | `lift_run`, the simulator's driver: `engine:fast` (the default) or `engine:arch` | `.build-proj.sh` (its imports); natives by `build-opt.sh` |
 | `formats/commit_log.md` | the commit log of `lift_run` (Spike's `--log-commits` syntax), the same on every engine, and how it is compared with Spike's and Sail's | — |
@@ -332,7 +362,7 @@ step makes (interrupts, the HTIF window, the clock tick).
 | `LIFTRVSail/SailAudit.lean` | the axiom gate lines of the Sail model's entry points (decoder, `execute`, `try_step`, `loop`, and `loop.while_0`, the fuel loop the backend emits for `loop`'s `while`) | lake |
 | `LIFTRVSail/Bridge/` | the bridge (M2.4): `Arch` equal to Sail's model on ClassI, kernel-only (see "The bridge" below); `gen_bridge.py` writes `Gen/Xregs.lean`, the 32-way register lemmas, from one template; `Audit.lean` is its axiom gate | lake |
 | `LIFTRVSail/Oracle/` | `lift_oracle`: the Sail model as a test oracle on an ELF, and its self-test (`Asm.lean`: RV32I, M and Zicsr encoders for programs assembled at test time; `Regs.lean`: generated by `Sail/intake/gen_regs.py`). `lift_lockstep` (`Lockstep.lean`): `Arch` and the Sail model side by side, compared after every step (pc, x1..x31, the privilege, every CSR `Arch` models, HTIF, the bytes each store wrote, and the Sail registers `Arch` takes as constants); its programs (`Programs.lean`: directed self-tests and random programs from a seed) | lake |
-| `tests/` | `sail_oracle_test.sh` (full tier: build, gate, self-test); `oracle_riscv_tests.sh` with `oracle_riscv_tests.tsv` (full tier, `RISCV_TESTS`: 63 riscv-tests, expected verdict, steps, minstret); `lockstep_test.sh` (full tier: the lockstep's control, self-tests, 100 random programs, decoder sweep); `lockstep_riscv_tests.sh` (full tier, `RISCV_TESTS`: the lockstep on the same 63 riscv-tests); `fast_lockstep.lean` (`Fast` against `Arch`, through the engine harness: self-tests, control, random programs, an ELF) with `fast_lockstep_test.sh` (quick tier: natives built, control, self-tests, 100 random programs, an SLT/SLTU mutant of `Fast` that must be caught); `engine_lockstep.lean` (any two engines: self-tests, control, random programs, whole runs, an ELF) with `engine_lockstep_test.sh` (quick tier: the control on both orders, the self-tests with `arch` under test, whole runs of 29 programs, the selector's refusal) and `engine_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run engine:arch` on the 63 riscv-tests, its commit logs against `engine:fast`'s, and `arch` against `fast` step by step); `fast_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run` and the lockstep on the 63 riscv-tests); `fast_diff_test.sh` with `commit_diff.py` (full tier, `RISCV_TESTS`, `SPIKE`, `SAIL_SIM`: commit logs against Spike's and sail_riscv_sim's); `sail_loop_test.sh` (full tier, `RISCV_TESTS`: Sail's generated loop, `lift_oracle loop:sail` and `loop:fuel`, against the oracle's step driver: the same verdict and `minstret`); `bridge_test.sh` (quick tier `--text-only`: `Gen/` is what `gen_bridge.py` makes, and no proof gap in the text; full tier: lake builds `LIFTRVSail.Bridge.Audit`, every gate line with only the standard axioms) | — |
+| `tests/` | `sail_oracle_test.sh` (full tier: build, gate, self-test); `oracle_riscv_tests.sh` with `oracle_riscv_tests.tsv` (full tier, `RISCV_TESTS`: 63 riscv-tests, expected verdict, steps, minstret); `lockstep_test.sh` (full tier: the lockstep's control, self-tests, 100 random programs, decoder sweep); `lockstep_riscv_tests.sh` (full tier, `RISCV_TESTS`: the lockstep on the same 63 riscv-tests); `fast_lockstep.lean` (`Fast` against `Arch`, through the engine harness: self-tests, control, random programs, an ELF) with `fast_lockstep_test.sh` (quick tier: natives built, control, self-tests, 100 random programs, an SLT/SLTU mutant of `Fast` that must be caught); `engine_lockstep.lean` (any two engines: self-tests, control, random programs, whole runs, an ELF) with `engine_lockstep_test.sh` (quick tier: the control on both orders, the self-tests with `arch` under test, whole runs of 29 programs, the selector's refusal) and `engine_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run engine:arch` on the 63 riscv-tests, its commit logs against `engine:fast`'s, and `arch` against `fast` step by step); `fast_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run` and the lockstep on the 63 riscv-tests); `fast_diff_test.sh` with `commit_diff.py` (full tier, `RISCV_TESTS`, `SPIKE`, `SAIL_SIM`: commit logs against Spike's and sail_riscv_sim's); `sail_loop_test.sh` (full tier, `RISCV_TESTS`: Sail's generated loop, `lift_oracle loop:sail` and `loop:fuel`, against the oracle's step driver: the same verdict and `minstret`); `bridge_test.sh` (quick tier `--text-only`: `Gen/` is what `gen_bridge.py` makes, and no proof gap in the text; full tier: lake builds `LIFTRVSail.Bridge.Audit`, every gate line with only the standard axioms); `isem_random.lean` with `isem_test.sh` (quick tier, `lift_isem`: the 46 `ISem` terms against `Arch.execute`, native, on 500 random machines each; `semOf`'s dispatch; four wrong pairs that must be caught; the 16 rows that can trap trapped; the proof step, `isem_prove`, refuses SLT against SLTU's term) | — |
 
 ## Run the oracle
 

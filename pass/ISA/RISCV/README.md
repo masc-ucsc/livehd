@@ -18,9 +18,9 @@ RISC-V is LIFT's first ISA. This folder holds its shared modules and one folder 
 
 | folder | prefix | what | state |
 |---|---|---|---|
-| `Shared/` | `LIFTRV` | what both routes share: the RV32 architectural state (`LIFTRV.Arch`) | state type and its register lemmas |
-| `Sail_Refined_Simulator/` | `LIFTRVSail` | route 1: Sail's model, refined into a fast interpreter, proved | Sail model and oracle done (M1); `Arch`, the simulator `Fast` (`lift_run`), the proof that `Fast` refines `Arch`, and `Arch` = Sail on ClassI done (M2.1 to M2.4, M2); the engines `fast` and `arch` behind one interface, the Sail result once for every engine (M2.5) |
-| `RTL_Derived_ILA_Simulator/` | `LIFTRVIla` | route 2: an instruction-level abstraction derived from a core's RTL | expression language only |
+| `Shared/` | `LIFTRV` | what both routes share: the RV32 architectural state (`LIFTRV.Arch`), RV32's widths for `ISem` (`LIFTRV.ISem`) | state type and its register lemmas |
+| `Sail_Refined_Simulator/` | `LIFTRVSail` | route 1: Sail's model, refined into a fast interpreter, proved | Sail model and oracle done (M1); `Arch`, the simulator `Fast` (`lift_run`), the proof that `Fast` refines `Arch`, and `Arch` = Sail on ClassI done (M2.1 to M2.4, M2); the engines `fast` and `arch` behind one interface, the Sail result once for every engine (M2.5); `Arch`'s 46 RV32I and M instruction kinds as `ISem` terms, each proved equal to `Arch.execute` (G1) |
+| `RTL_Derived_ILA_Simulator/` | `LIFTRVIla` | route 2: an instruction-level abstraction derived from a core's RTL | expression language only, embedded in `ISem`'s with its value kept (G1) |
 
 ## The two routes
 

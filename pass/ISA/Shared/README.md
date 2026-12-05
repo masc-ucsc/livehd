@@ -8,6 +8,9 @@ What every ISA's simulators share. Nothing here knows about RISC-V.
 |---|---|
 | `LIFT/Mem.lean` | byte-addressed memory as the reference models see it |
 | `LIFT/Engine.lean` | the engine interface, `IsaEngine`: one interface for an ISA's simulators, its contract, the selector |
+| `LIFT/ISem.lean` | `ISem`, the instruction-semantics IR: expressions, statements, their meaning on any state with an interface, tables of instructions |
+| `LIFT/ISemOps.lean` | Sail's spellings of `ISem`'s operators (a bit test, compares on `Int`, an alignment test, the arithmetic shift, products on `Int`), one lemma each |
+| `LIFT/ISemReify.lean` | the reifier: `isem_reify` and `isem_table` read a reference model's instructions into `ISem` terms, with their proofs |
 | `LIFT/Audit.lean` | the axiom gate lines of this prefix's theorems |
 
 - `LIFT.Mem` is a function from a byte address (`Nat`) to a byte (`BitVec 8`).
@@ -40,6 +43,36 @@ The format, the theorems and how to add an engine: `../formats/isa_engine.md`.
 
 What follows from the contract is proved once per ISA, not per engine. RISC-V route 1: every engine
 with the contract equals Sail's model on ClassI runs (`LIFTRVSail.Bridge.engine_eq_sail_on_classI`).
+
+## `ISem`: what one instruction does (`LIFT/ISem.lean`, milestone G1)
+
+An IR in which each instruction of an ISA is a term, so that one compiler and one set of proofs
+serve every instruction (the design and the next milestones: `../Generator/README.md`).
+
+- **Expressions** (`Expr S Γ t`): bit vectors of any width and Booleans, over the state before the
+  instruction (`pc`, the fall-through pc `npc`, `reg r`, `csr c`), the instruction's fields and the
+  values of earlier loads (typed variables), and constants. The operators of RV32I and M.
+- **Statements** (`Stmt S C Γ`): write a register, set the next pc, write a CSR, branch, load or
+  store `n` bytes (a fault traps with the fault and the address), retire, trap with a cause and a
+  value.
+- **Meaning:** `Expr.eval`, `Stmt.exec`, `Stmt.run` on any state `σ` with an interface
+  (`Iface S C σ`: pc, fall-through pc and its update, registers, memory, CSRs). Expressions read the
+  state before the instruction; effects change the current state.
+- **Tables:** `Inst` (a term with its fields' values) and `Entry` (a row: a name, a term, how the
+  fields make the model's instruction, and the proof that the model's step is the term).
+- **Theorems** (gated in `Audit.lean`): `Env.get_cons_here`, `Env.get_cons_there`, `Stmt.run_eq`,
+  `Stmt.exec_noTrap` (a term with no trap, load or store retires), and the operator lemmas of
+  `ISemOps.lean`.
+
+**The reifier** (`LIFT/ISemReify.lean`): `isem_table cfg table semOf : f where | NAME (x : T) … =>
+instr …` reads `f s instr` for each row: it simplifies the model's definition, splits its branches,
+replaces each memory call by its success value, and reads the rest into an `ISem` term
+(`sem_NAME`). It then proves `f s instr = run sem_NAME env s` (`sem_NAME.eq`): both sides are
+simplified, every branch and memory result is split, and each case closes by reflexivity. It adds
+the table (each row with its proof), `semOf` (the term of an instruction, if it has a row) and
+`semOf.sound`. The program is not trusted: Lean checks every proof. An ISA describes its model to
+the reifier in a `Config` (its widths and types, interface, run function, simp set, the names of its
+state functions). RISC-V route 1's: `LIFTRVSail/ISemIface.lean`, `LIFTRVSail/ISemTerms.lean`.
 
 ## Next
 
