@@ -436,6 +436,9 @@ size_t pyrope_parse(Options& opts, Result& res, Eprp_var& var, const std::vector
   for (const auto& d : ln_import_dirs) {
     res.inputs.push_back(d);
     for (auto& ln : dedup.load(d)) {
+      if (opts.sim_elaborate_tests && ln->is_test()) {
+        continue;  // ln: inputs supply DUT definitions. The positional sources supply the test roots.
+      }
       // A loaded import whose post-upass io_meta was restored is reused as-is:
       // pass.upass skips re-elaborating it (it already holds its final body),
       // resolving callers through the restored interface. Restricted to STATEFUL
@@ -628,7 +631,7 @@ void slang_parse(Options& opts, Result& res, Eprp_var& var) {
 bool emits_need_graphs(const Options& opts) {
   return find_slot(opts.emit_dirs, "lg") != nullptr || find_slot(opts.emits, "verilog") != nullptr
          || find_slot(opts.emit_dirs, "verilog") != nullptr || find_slot(opts.emit_dirs, "isabelle") != nullptr
-         || find_slot(opts.emit_dirs, "lean") != nullptr || find_slot(opts.emit_dirs, "sim") != nullptr || wants_dump(opts, "lg");
+         || find_slot(opts.emit_dirs, "lean") != nullptr || wants_dump(opts, "lg");
 }
 
 // True when any requested observable consumes the post-upass LNAST (gates the
@@ -1174,6 +1177,9 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
   // one user-facing switch; pass.upass receives the same value.
   up["unroll"] = compile_unroll_requested(opts) ? "true" : "false";
   merge_sets(opts, "compile.upass", up);
+  if (opts.sim_elaborate_tests) {
+    up["elaborate_test_ticks"] = "true";
+  }
 
   // A user `--set upass.toln=0` keeps each tree's original (post-lnastfmt,
   // pre-upass-rewrite) body in var.lnasts instead of the rewritten one, so
@@ -2366,7 +2372,6 @@ void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const s
   emit_isabelle_outputs(opts, res, var);
   emit_lean_outputs(opts, res, var);
   emit_verilog_outputs(opts, res, var);
-  emit_sim_outputs(opts, res, var);  // --emit-dir sim:DIR/ (inou.cgen.sim)
   // ln: emit is handled per-path by the caller (source publish vs plain forest),
   // so it is NOT done here.
   emit_pyrope_outputs(opts, res, var);             // --emit-dir pyrope:DIR/ (one .prp per unit)
@@ -2599,7 +2604,8 @@ void compile_link_ir(Options& opts, Result& res, const Ir_inputs& ir) {
 // (recipe + emits). The pyrope path also publishes a first-elaboration `ln:`
 // dir (pub wrappers) when one is requested; the slang path emits the plain
 // post-upass forest.
-void compile_sources(Options& opts, Result& res, const Ir_inputs& ir) {
+Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& ir, bool need_design,
+                         const std::function<bool()>& reuse_duts) {
   Eprp_var                 var;
   std::vector<std::string> captured_paths;
   if (opts.language == "pyrope") {
@@ -2613,7 +2619,7 @@ void compile_sources(Options& opts, Result& res, const Ir_inputs& ir) {
     const auto* lg_out             = find_slot(opts.emit_dirs, "lg");
     const auto* ln_out             = find_slot(opts.emit_dirs, "ln");
     std::string lib_path           = lg_out ? lg_out->path : workdir(opts) + "/lgdb";
-    const bool  need_graphs        = emits_need_graphs(opts) || force_diag_graphs(opts) || !ir.lg_dirs.empty();
+    const bool  need_graphs        = need_design || emits_need_graphs(opts) || force_diag_graphs(opts) || !ir.lg_dirs.empty();
     const bool  defer_cache_lnasts = res.compile_cache.enabled && need_graphs && !emits_need_lnast(opts) && ir.ln_dirs.empty()
                                      && ir.lg_dirs.empty() && !wants_dump(opts, "parse");
     std::vector<Compile_source> sources;
@@ -2638,22 +2644,12 @@ void compile_sources(Options& opts, Result& res, const Ir_inputs& ir) {
     const bool all_sources_clean
         = res.compile_cache_clean_units.size() == res.compile_cache_unit_keys.size() && !res.compile_cache_unit_keys.empty();
     const bool lg_artifact_only = lg_out != nullptr && opts.emit_dirs.size() == 1 && opts.emits.empty() && opts.dumps.empty();
-    if (all_sources_clean && lg_artifact_only && compile_cache_restore_lg_artifact(opts, res, lib_path)) {
+    if (!need_design && all_sources_clean && lg_artifact_only && compile_cache_restore_lg_artifact(opts, res, lib_path)) {
       res.outputs.push_back(lg_out->path);
       const auto closure = harvest_source_files(res, var.lnasts, std::move(captured_paths));
       write_depfile(opts, res);
       write_unused_inputs(opts, res, closure);
-      return;
-    }
-    const auto* sim_out = find_slot(opts.emit_dirs, "sim");
-    const bool  sim_artifact_only = sim_out != nullptr && opts.emit_dirs.size() == 1 && opts.emits.empty() && opts.dumps.empty()
-                                    && ir.ln_dirs.empty() && ir.lg_dirs.empty();
-    if (all_sources_clean && sim_artifact_only && compile_cache_restore_sim_artifact(opts, res, sim_out->path)) {
-      res.outputs.push_back(sim_out->path);
-      const auto closure = harvest_source_files(res, var.lnasts, std::move(captured_paths));
-      write_depfile(opts, res);
-      write_unused_inputs(opts, res, closure);
-      return;
+      return var;
     }
     if (deferred && lnastfmt_enabled(opts)) {
       compile_cache_materialize_sources(res, var, sources);
@@ -2664,7 +2660,13 @@ void compile_sources(Options& opts, Result& res, const Ir_inputs& ir) {
     res.compile_cache_diag_mark = livehd::diag::sink().records().size();
     auto restore                = Graph_restore::miss;
     if (res.compile_cache.enabled && need_graphs && !emits_need_lnast(opts) && ir.ln_dirs.empty() && ir.lg_dirs.empty()) {
-      restore = compile_cache_restore_graphs(res, var, lib_path, deferred, opts.top);
+      restore = compile_cache_restore_graphs(res, var, lib_path, deferred, opts.top, opts.sim_elaborate_tests, reuse_duts);
+      if (restore == Graph_restore::sim_artifacts) {
+        const auto closure = harvest_source_files(res, var.lnasts, std::move(captured_paths));
+        write_depfile(opts, res);
+        write_unused_inputs(opts, res, closure);
+        return var;
+      }
     }
     const bool graph_cache_hit = restore == Graph_restore::complete;
     // Bare `lhd compile FILE.prp` (no emit) still lowers to LGraphs for max
@@ -2775,9 +2777,15 @@ void compile_sources(Options& opts, Result& res, const Ir_inputs& ir) {
   const auto closure = harvest_source_files(res, var.lnasts, std::move(captured_paths));
   write_depfile(opts, res);
   write_unused_inputs(opts, res, closure);
+  return var;
 }
 
 void compile_command(Options& opts, Result& res) {
+  if (find_slot(opts.emit_dirs, "sim") != nullptr) {
+    throw Lhd_error{"unsupported",
+                    "`--emit-dir sim:` no longer generates a C++ simulator (inou.cgen.sim was removed)",
+                    "run `lhd sim` to simulate, or `lhd pass lnast-llvm --emit-dir sim:DIR` for the native kernels"};
+  }
   auto ir = gather_ir_inputs(opts, "compile");
 
   // `--reader <slang|yosys-slang|yosys-verilog> -- -F filelist.f` supplies the

@@ -2,11 +2,10 @@
 #pragma once
 
 // `lhd sim --set sim.fuzz.lambda=NAME` (todo/pyrope/3f-fluid.html subtask I): the randomized harness for any
-// `fluid` or `pipe` lambda (or a mod with fluid-style `x`/`x_valid`/`x_retry` ports). lhd writes the testbench
-// itself, as ordinary Pyrope `test` code, into `<workdir>/fuzz/fuzz_<NAME>.prp`, and the normal LLVM testbench
-// flow (inou/prp/tb_llvm) runs it: random valid on the inputs, random retry on the outputs, and a scoreboard against
-// a reference. Two passes: before the compile a stub declares the instances (so their kernels are built), after it
-// the full harness is written from the DUT descriptors (`<stem>.dut.json`), which name every port leaf and width.
+// `fluid` or `pipe` lambda (or a mod with fluid-style `x`/`x_valid`/`x_retry` ports).
+// lhd writes `<workdir>/fuzz/fuzz_<NAME>.prp` from the prepared DUT descriptors.
+// The usual frontend, uPass and LLVM flow elaborate and run the harness.
+// It randomizes input valid and output retry and checks the resulting tokens against a reference.
 //
 // The reference (sim.fuzz.golden):
 //   - empty: a second instance of the same lambda run at another timing (every input presented as soon as it is
@@ -22,7 +21,7 @@
 #include <string>
 #include <vector>
 
-#include "lhd.hpp"
+#include "descriptor.hpp"
 
 namespace lhd::sim_fuzz {
 
@@ -36,18 +35,12 @@ struct Config {
   uint64_t    seed   = 0;      // lhd.seed (--seed)
 };
 
-// Reads sim.fuzz.* / sim.fluid.jitter and lhd.seed; throws Lhd_error{usage} on an out-of-range value.
-Config parse(const Options& opts);
-
 // The generated testbench of `cfg` under the sim root.
 std::string harness_path(const std::string& simroot, const Config& cfg);
 
-// Before the compile: a stub that declares the instances, so the DUT and the golden get kernels.
-void write_stub(const std::string& path, const Config& cfg);
-
-// After the compile: the full harness from the descriptors in `simdir`. `sources` are searched for a
-// `pipe[N] <lambda>` declaration when the lambda has no handshake ports. Throws Lhd_error.
-void write_harness(const std::string& path, const std::string& simdir, const Config& cfg,
+// After the compile: the full harness from the compiled DUT descriptors. `sources` are searched for a
+// `pipe[N] <lambda>` declaration when the lambda has no handshake ports. Throws Driver_error.
+void write_harness(const std::string& path, const std::vector<livehd::sim::Dut>& duts, const Config& cfg,
                    const std::vector<std::string>& sources);
 
 }  // namespace lhd::sim_fuzz

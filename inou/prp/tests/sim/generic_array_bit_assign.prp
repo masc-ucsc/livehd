@@ -63,7 +63,7 @@ pub mod generic_array_bit_assign(en:Bool, a:U4) -> (q:U4@[0], r:U4@[0], mq:U4@[0
 
 test generic_array_bit_assign.values {
   mut dut = generic_array_bit_assign
-  mut bad = 0
+  mut bad:U64 = 0
   mut mq  = 99
   mut mr  = 99
   tick 16 {
@@ -79,7 +79,7 @@ test generic_array_bit_assign.values {
     const eq = (a3 << 3) | ((a2 ^ 1) << 1) | (a2 ^ 1)
     // row 1: j=0 -> ~a[1]; j=1 -> 0; j=2 -> a[2]; j=3 -> a[3]
     const er = (a3 << 3) | (a2 << 2) | (a1 ^ 1)
-    if dut.q != eq or dut.r != er { bad += 1 }
+    if dut.q != eq or dut.r != er { wrap bad = bad + 1 }
     if clock == 8 { mq = dut.mq ; mr = dut.mr }
   }
   assert(bad == 0, "tri: every row of the expanded matrix")

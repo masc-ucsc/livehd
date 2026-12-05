@@ -24,8 +24,8 @@ pub mod kernel_msb(d:U8, e:U8) -> (st0:U5@[0], st1:U5@[0]) {
 
 test kernel_msb.unsigned_top_bit {
   mut dut = kernel_msb
-  mut e0 = 0
-  mut e1 = 0
+  mut e0:U8 = 0
+  mut e1:U8 = 0
   tick 12 {
     // Every x has its top bit set (4..7); the gate alternates.
     const dv = 0x84 + (clock & 3)

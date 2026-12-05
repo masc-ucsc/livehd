@@ -32,7 +32,7 @@ test stage_valid_gated_clock.moves_with_the_gate {
   mut m0:U16 = 0
   mut m1:U16 = 0
   mut m2:U16 = 0
-  mut seen = 0
+  mut seen:U64 = 0
   tick 48 {
     const en    = (clock % 5) != 3 and (clock % 7) != 5
     const start = (clock % 3) == 0 or clock == 20 or clock == 21
@@ -54,7 +54,7 @@ test stage_valid_gated_clock.moves_with_the_gate {
     const wo:U16 = if v2 { m2 } else { 0 }
     assert(d.ov == v2, "the token valid moves on the gated clock's edges")
     assert(d.o == wo, "the product lands after three enabled edges")
-    if v2 { seen += 1 }
+    if v2 { wrap seen = seen + 1 }
   }
   assert(seen > 8, "tokens flow through the gated pipe")
 }

@@ -32,8 +32,8 @@ pub mod top(req:U4) -> (g:U4@[0], s:U4@[0]) {
 test top.reg_output_child_in_ring {
   mut dut  = top
   mut r:U4 = 8
-  mut bad  = 0
-  mut seen = 0
+  mut bad:U64  = 0
+  mut seen:U64 = 0
   tick 10 {
     mut rq:U4 = (clock * 7 + 5) & 15
     if clock == 4 { rq = 0 }
@@ -47,11 +47,11 @@ test top.reg_output_child_in_ring {
       r = rq & ~r
     }
     step
-    seen = seen + 1
+    wrap seen = seen + 1
     // After `step` the child's register holds q', and the grant is this
     // cycle's (still-driven) request masked by it.
-    if dut.s != r { bad = bad + 1 }
-    if dut.g != (rq & ~r) { bad = bad + 1 }
+    if dut.s != r { wrap bad = bad + 1 }
+    if dut.g != (rq & ~r) { wrap bad = bad + 1 }
   }
   assert(seen == 10, "the comparisons ran (guards against a vacuous pass)")
   assert(bad == 0, "the output-list register loads the grant fed back through the wire")

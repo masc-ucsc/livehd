@@ -1,11 +1,8 @@
 //  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// `lhd_simrt SIMDIR [driver args]` -- the run-time half of the LLVM testbench flow
-// (todo/livehd/2sl-llvm-only-sim.md). It replaces `drv.bin`: no generated C++ and no Slop. It loads the DUT
-// kernel objects pass/lnast_llvm wrote and the testbench object inou/prp/tb_llvm wrote into one JIT
-// dylib (`Native_objects`: relocatable machine code, no host compiler or link step), allocates each
-// test's flat state, applies the power-on policy, runs the test function and reports in the exact
-// shape `lhd sim` reads from the old driver (`PASS name` lines, `--result-json` array, exit code).
+// `lhd_simrt SIMDIR [driver args]` loads the native DUT kernels and testbench object into one JIT dylib.
+// It allocates each test's flat state, applies the power-on policy and runs the test function.
+// The CLI reads the test verdicts, exit code and `--result-json` results.
 //
 // Supported driver arguments: --list-tests, --test NAME (repeatable), --seed N, --init-zero,
 // --result-json PATH, --set KEY=VALUE (sim.unknown_zero, sim.warn_undefined, sim.tune.profile=on: others ignored),
@@ -38,14 +35,17 @@
 #include <vector>
 
 #include "debug_env.hpp"
+#include "descriptor.hpp"
 #include "file_utils.hpp"
 #include "fnv1a.hpp"
 #include "hlop/readmem.hpp"
 #include "json_util.hpp"
 #include "lhd_sim_observe.hpp"
+#include "llvm/ADT/SmallString.h"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
+#include "sim_native_abi.hpp"
 #include "sim_native_rt.hpp"
 #include "sim_program.hpp"
 #include "tb_abi.hpp"
@@ -62,40 +62,8 @@ std::string slurp(const std::string& path) { return livehd::file_utils::read_fil
 using livehd::hash_util::fnv1a64;
 using livehd::json_util::escape;
 
-struct Image_ref {
-  std::string path;
-  int         radix = 0;
-};
-
-struct Field {
-  std::string           name;
-  uint32_t              bits = 0;
-  size_t                word = 0;
-  int                   kind = 0;
-  bool                  sign = false;
-  uint64_t              entries = 0;
-  int                   fill    = 0;
-  std::vector<uint64_t> init;
-  bool                  has_init = false;
-  Image_ref             image;  // a `std.readmemh/b` preload (radix 0: none)
-};
-
-struct Undef_site {
-  std::string what, where;
-  size_t      word  = 0;
-  bool        fatal = false;  // 3f-fluid C: an invalid-read check fails the test (decision Q4)
-};
-
-struct Dut {
-  std::string              sim_init;  // the simulation-only initialization program (core/sim_program.hpp), encoded; empty: none
-  std::vector<Undef_site>  undefined;
-  int64_t                  undefined_any_word = -1;
-  std::string              stem;
-  size_t                   words = 0;
-  std::vector<std::string> kernel_names;
-  std::vector<std::string> objects, clocks;
-  std::vector<Field>       fields;
-};
+using livehd::sim::Dut;
+using Field = livehd::sim::Dut_field;
 
 // Kernel objects in the order the step calls them (e2 before e10): the JIT places the objects in the order they are
 // loaded, so consecutive kernels then sit in consecutive code pages instead of a random permutation of them.
@@ -130,64 +98,6 @@ bool natural_less(const std::string& a, const std::string& b) {
   return a.size() - i < b.size() - j;
 }
 
-Dut load_dut(const std::string& simdir, const std::string& stem) {
-  const auto          text = slurp(simdir + "/" + stem + ".dut.json");
-  rapidjson::Document d;
-  d.Parse(text.c_str());
-  Dut u;
-  u.stem  = stem;
-  u.words = d["words"].GetUint64();
-  for (const char* list : {"edge", "fall", "settle"}) {
-    for (const auto& e : d[list].GetArray()) {
-      u.kernel_names.emplace_back(e.GetString());
-    }
-  }
-  for (const char* one : {"commit", "fall_commit"}) {
-    const bool named = d.HasMember(one) && d[one].IsString() && d[one].GetStringLength() != 0;
-    u.kernel_names.emplace_back(named ? d[one].GetString() : std::string("<") + one + ">");
-  }
-  for (const auto& o : d["objects"].GetArray()) {
-    u.objects.emplace_back(o.GetString());
-  }
-  for (const auto& c : d["clocks"].GetArray()) {
-    u.clocks.emplace_back(c.GetString());
-  }
-  if (d.HasMember("sim_init") && d["sim_init"].IsString()) {
-    u.sim_init = d["sim_init"].GetString();
-  }
-  if (d.HasMember("undefined_any_word") && d["undefined_any_word"].IsInt64()) {
-    u.undefined_any_word = d["undefined_any_word"].GetInt64();
-  }
-  for (const auto& x : d["undefined"].GetArray()) {
-    u.undefined.push_back({x["what"].GetString(),
-                           x["where"].GetString(),
-                           x["word"].GetUint64(),
-                           x.HasMember("fatal") && x["fatal"].IsBool() && x["fatal"].GetBool()});
-  }
-  for (const auto& f : d["fields"].GetArray()) {
-    Field fld;
-    fld.name    = f["name"].GetString();
-    fld.bits    = f["bits"].GetUint();
-    fld.word    = f["word"].GetUint64();
-    fld.kind    = f["kind"].GetInt();
-    fld.sign    = f["sign"].GetBool();
-    fld.entries = f["entries"].GetUint64();
-    fld.fill    = f["fill"].GetInt();
-    if (f.HasMember("image") && f["image"].IsObject()) {
-      fld.image.path  = f["image"]["path"].GetString();
-      fld.image.radix = f["image"]["radix"].GetInt();
-    }
-    if (f["init"].IsArray()) {
-      fld.has_init = true;
-      for (const auto& w : f["init"].GetArray()) {
-        fld.init.push_back(std::strtoull(w.GetString(), nullptr, 16));
-      }
-    }
-    u.fields.push_back(std::move(fld));
-  }
-  return u;
-}
-
 // ---- simulation-only initialization: `initial` blocks with $display / $value$plusargs / $fatal ------------------------
 // A tiny interpreter of core/sim_program.hpp, run once per DUT instance at power-on. Variables are private to the
 // program; a `$fatal` (or a failed assert) is the test's error.
@@ -195,7 +105,7 @@ struct Sv_val {
   bool        is_str = false;
   int         bits   = 0;      // 0 for a string
   bool        sign   = false;
-  uint64_t    value  = 0;
+  llvm::APInt value{1, 0};
   std::string text;
 };
 
@@ -203,15 +113,10 @@ Sv_val sv_fit(Sv_val v, int bits, bool sign) {
   if (v.is_str || bits == 0) {
     return v;
   }
-  if (bits < 1 || bits > 64) {
+  if (bits < 1 || bits > static_cast<int>(livehd::kMaxIntTypeWidth)) {
     throw std::runtime_error("unsupported simulation integer width");
   }
-  if (bits < 64) {
-    v.value &= (uint64_t{1} << bits) - 1;
-    if (sign && ((v.value >> (bits - 1)) & 1) != 0) {
-      v.value |= ~((uint64_t{1} << bits) - 1);
-    }
-  }
+  v.value = v.sign ? v.value.sextOrTrunc(bits) : v.value.zextOrTrunc(bits);
   v.bits = bits;
   v.sign = sign;
   return v;
@@ -299,27 +204,27 @@ std::string sv_format(const std::string& fmt, const std::vector<Sv_val>& args) {
         text = a.text;
       } else {
         for (int bit = ((a.bits + 7) / 8 - 1) * 8; bit >= 0; bit -= 8) {
-          const char c = static_cast<char>(a.value >> bit);
+          const auto available = std::min(8, a.bits - bit);
+          const char c = static_cast<char>(a.value.extractBitsAsZExtValue(available, bit));
           if (c != 0) {
             text += c;
           }
         }
       }
     } else if (kind == 'd') {
-      text = a.sign ? std::to_string(static_cast<int64_t>(a.value)) : std::to_string(a.value);
+      llvm::SmallString<32> digits;
+      a.value.toString(digits, 10, a.sign);
+      text.assign(digits.begin(), digits.end());
       if (!compact && width == 0) {
         width = unsigned((a.bits * 30103) / 100000 + 1 + (a.sign ? 1 : 0));
       }
     } else if (kind == 'h' || kind == 'x' || kind == 'b' || kind == 'o') {
       const unsigned shift = kind == 'b' ? 1 : kind == 'o' ? 3 : 4;
-      uint64_t       v     = a.value;
-      if (a.bits < 64) {
-        v &= (uint64_t{1} << a.bits) - 1;
+      llvm::SmallString<32> digits;
+      a.value.toString(digits, 1U << shift, false);
+      for (const auto digit : digits) {
+        text += static_cast<char>(std::tolower(static_cast<unsigned char>(digit)));
       }
-      do {
-        text.insert(text.begin(), "0123456789abcdef"[v & ((1u << shift) - 1)]);
-        v >>= shift;
-      } while (v != 0);
       if (!compact && width == 0) {
         width = unsigned(a.bits + shift - 1) / shift;
       }
@@ -341,6 +246,7 @@ std::string sv_format(const std::string& fmt, const std::vector<Sv_val>& args) {
 }
 
 Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env);
+std::optional<llvm::APInt> parse_int(std::string_view text);
 
 void sv_assign(const livehd::sim_ir::Node& dest, Sv_val v, Sv_env& env) {
   if (dest.op != "var") {
@@ -359,7 +265,12 @@ Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env) {
     return r;
   }
   if (n.op == "num") {
-    r.value = std::stoull(n.text);
+    const auto parsed = parse_int(n.text);
+    if (!parsed) {
+      throw std::runtime_error("invalid simulation integer");
+    }
+    r.value = *parsed;
+    r.sign = parsed->isNegative();
     return sv_fit(r, n.bits == 0 ? 64 : n.bits, n.sign);
   }
   if (n.op == "var") {
@@ -369,13 +280,13 @@ Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env) {
     return sv_fit(arg(0), n.bits, n.sign);
   }
   if (n.op == "test") {
-    r.value = sv_match(env, n.text) != nullptr ? 1 : 0;
+    r.value = llvm::APInt(1, sv_match(env, n.text) != nullptr);
     return sv_fit(r, 32, true);
   }
   if (n.op == "value") {
     const auto [prefix, kind] = sv_spec(n.text);
     const auto* match         = sv_match(env, prefix);
-    r.value                   = match != nullptr ? 1 : 0;
+    r.value                   = llvm::APInt(1, match != nullptr);
     if (match == nullptr) {
       return sv_fit(r, 32, true);  // the destination stays untouched on a miss
     }
@@ -391,13 +302,26 @@ Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env) {
       sv_assign(dest, s, env);
       return sv_fit(r, 32, true);
     }
-    uint64_t value = 0;
+    if (dest.bits < 1 || dest.bits > static_cast<int>(livehd::kMaxIntTypeWidth)) {
+      throw std::runtime_error("unsupported simulation integer width");
+    }
+    llvm::APInt value(dest.bits, 0);
     if (kind == 's') {
       for (const unsigned char c : text) {
-        value = (value << 8) | c;
+        value = (value << std::min(8, dest.bits)) | c;
       }
     } else if (kind == 'd') {
-      value = static_cast<uint64_t>(std::strtoll(text.c_str(), nullptr, 10));
+      const auto start = text.find_first_not_of(" \r\t\n");
+      if (start != std::string::npos) {
+        const bool neg = text[start] == '-';
+        const auto first = start + (neg || text[start] == '+');
+        for (size_t i = first; i < text.size() && text[i] >= '0' && text[i] <= '9'; ++i) {
+          value = value * llvm::APInt(dest.bits, 10) + llvm::APInt(dest.bits, static_cast<unsigned>(text[i] - '0'));
+        }
+        if (neg) {
+          value = -value;
+        }
+      }
     } else {
       const unsigned shift = kind == 'b' ? 1 : kind == 'o' ? 3 : 4;
       for (const unsigned char c : text) {
@@ -419,7 +343,7 @@ Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env) {
         if (digit >= (1u << shift)) {
           break;
         }
-        value = (value << shift) | digit;
+        value = (value << std::min(shift, static_cast<unsigned>(dest.bits))) | digit;
       }
     }
     Sv_val num;
@@ -428,20 +352,20 @@ Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env) {
     return sv_fit(r, 32, true);
   }
   if (n.op == "unary") {
-    const Sv_val a = arg(0);
-    const auto   u = a.value;
+    auto a = arg(0);
     if (n.text == "!") {
-      r.value = u == 0 ? 1 : 0;
-    } else if (n.text == "~") {
-      r.value = ~u;
+      r.value = llvm::APInt(1, a.value.isZero());
+      return sv_fit(r, n.bits == 0 ? 64 : n.bits, n.sign);
+    }
+    a = sv_fit(std::move(a), n.bits == 0 ? 64 : n.bits, n.sign);
+    if (n.text == "~") {
+      a.value = ~a.value;
     } else if (n.text == "-") {
-      r.value = ~u + 1;
-    } else if (n.text == "+") {
-      r.value = u;
-    } else {
+      a.value = -a.value;
+    } else if (n.text != "+") {
       throw std::runtime_error("invalid simulation unary op");
     }
-    return sv_fit(r, n.bits == 0 ? 64 : n.bits, n.sign);
+    return a;
   }
   if (n.op == "binary") {
     const Sv_val a = arg(0), b = arg(1);
@@ -449,48 +373,53 @@ Sv_val sv_eval(const livehd::sim_ir::Node& n, Sv_env& env) {
       if (!(a.is_str && b.is_str) || (n.text != "==" && n.text != "!=")) {
         throw std::runtime_error("invalid simulation string operation");
       }
-      r.value = (a.text == b.text) == (n.text == "==") ? 1 : 0;
+      r.value = llvm::APInt(1, (a.text == b.text) == (n.text == "=="));
       return sv_fit(r, 32, true);
     }
-    const bool     both_signed = a.sign && b.sign;
-    const uint64_t ua = a.value, ub = b.value;
-    const int64_t  sa = static_cast<int64_t>(ua), sb = static_cast<int64_t>(ub);
+    const bool both_signed = a.sign && b.sign;
+    const int result_bits = n.bits == 0 ? 64 : n.bits;
+    const auto width = std::max({a.bits, b.bits, result_bits});
+    const auto lhs = both_signed ? a.value.sextOrTrunc(width) : a.value.zextOrTrunc(width);
+    const auto rhs = both_signed ? b.value.sextOrTrunc(width) : b.value.zextOrTrunc(width);
     if (n.text == "+") {
-      r.value = ua + ub;
+      r.value = lhs + rhs;
     } else if (n.text == "-") {
-      r.value = ua - ub;
+      r.value = lhs - rhs;
     } else if (n.text == "*") {
-      r.value = ua * ub;
+      r.value = lhs * rhs;
     } else if (n.text == "&") {
-      r.value = ua & ub;
+      r.value = lhs & rhs;
     } else if (n.text == "|") {
-      r.value = ua | ub;
+      r.value = lhs | rhs;
     } else if (n.text == "^") {
-      r.value = ua ^ ub;
+      r.value = lhs ^ rhs;
     } else if (n.text == "<<") {
-      r.value = ub >= 64 ? 0 : ua << ub;
+      const auto v = sv_fit(a, result_bits, n.sign).value;
+      r.value = v.shl(static_cast<unsigned>(b.value.getLimitedValue(result_bits)));
     } else if (n.text == ">>") {
-      r.value = ub >= 64 ? 0 : (a.sign ? static_cast<uint64_t>(sa >> ub) : ua >> ub);
+      const auto v = sv_fit(a, result_bits, n.sign).value;
+      const auto shift = static_cast<unsigned>(b.value.getLimitedValue(result_bits));
+      r.value = a.sign ? v.ashr(shift) : v.lshr(shift);
     } else if (n.text == "==") {
-      r.value = ua == ub;
+      r.value = llvm::APInt(1, lhs == rhs);
     } else if (n.text == "!=") {
-      r.value = ua != ub;
+      r.value = llvm::APInt(1, lhs != rhs);
     } else if (n.text == "<") {
-      r.value = both_signed ? sa < sb : ua < ub;
+      r.value = llvm::APInt(1, both_signed ? lhs.slt(rhs) : lhs.ult(rhs));
     } else if (n.text == "<=") {
-      r.value = both_signed ? sa <= sb : ua <= ub;
+      r.value = llvm::APInt(1, both_signed ? lhs.sle(rhs) : lhs.ule(rhs));
     } else if (n.text == ">") {
-      r.value = both_signed ? sa > sb : ua > ub;
+      r.value = llvm::APInt(1, both_signed ? lhs.sgt(rhs) : lhs.ugt(rhs));
     } else if (n.text == ">=") {
-      r.value = both_signed ? sa >= sb : ua >= ub;
+      r.value = llvm::APInt(1, both_signed ? lhs.sge(rhs) : lhs.uge(rhs));
     } else if (n.text == "&&") {
-      r.value = (ua != 0 && ub != 0) ? 1 : 0;
+      r.value = llvm::APInt(1, !lhs.isZero() && !rhs.isZero());
     } else if (n.text == "||") {
-      r.value = (ua != 0 || ub != 0) ? 1 : 0;
+      r.value = llvm::APInt(1, !lhs.isZero() || !rhs.isZero());
     } else {
       throw std::runtime_error("invalid simulation binary op");
     }
-    return sv_fit(r, n.bits == 0 ? 64 : n.bits, n.sign);
+    return sv_fit(r, result_bits, n.sign);
   }
   throw std::runtime_error("unsupported simulation expression " + n.op);
 }
@@ -556,8 +485,7 @@ void run_sim_init(const Dut& d, const std::vector<std::string>& tokens, std::set
 }
 
 // ---- the state-word layout of one field (lnast_sim_rt.hpp's `put`, kept in step with it) --------------
-uint32_t store_bits(const Field& f) { return f.bits <= 8 ? 8 : f.bits <= 16 ? 16 : f.bits <= 32 ? 32 : ((f.bits + 63) / 64) * 64; }
-bool     packed(const Field& f) { return store_bits(f) != f.bits && uint64_t{f.bits} * f.entries <= 128; }
+using livehd::sim::Native_array_layout;
 
 void put(uint64_t* st, const Field& f, uint64_t e, const uint64_t* in) {
   const size_t n = (f.bits + 63) / 64;
@@ -566,15 +494,23 @@ void put(uint64_t* st, const Field& f, uint64_t e, const uint64_t* in) {
     if (f.sign && f.bits % 64 != 0 && ((in[n - 1] >> ((f.bits - 1) % 64)) & 1) != 0) {
       st[f.word + n - 1] |= ~((uint64_t{1} << (f.bits % 64)) - 1);
     }
-  } else if (packed(f)) {
-    const size_t      bytes = ((uint64_t{f.bits} * f.entries + 63) / 64) * 8;
+    return;
+  }
+  const Native_array_layout layout(f.bits, f.entries);
+  const auto                offset = layout.bit_offset(e);
+  if (layout.packed) {
+    const size_t      bytes = layout.words() * sizeof(uint64_t);
     unsigned __int128 whole = 0;
     std::memcpy(&whole, &st[f.word], bytes);
-    const unsigned __int128 mask = ((static_cast<unsigned __int128>(1) << f.bits) - 1) << (e * f.bits);
-    whole                        = (whole & ~mask) | ((static_cast<unsigned __int128>(in[0]) << (e * f.bits)) & mask);
+    unsigned __int128 value = in[0];
+    if (n > 1) {
+      value |= static_cast<unsigned __int128>(in[1]) << 64;
+    }
+    const unsigned __int128 mask = ((static_cast<unsigned __int128>(1) << f.bits) - 1) << offset;
+    whole                        = (whole & ~mask) | ((value << offset) & mask);
     std::memcpy(&st[f.word], &whole, bytes);
   } else {
-    std::memcpy(reinterpret_cast<char*>(&st[f.word]) + e * (store_bits(f) / 8), in, store_bits(f) / 8);
+    std::memcpy(reinterpret_cast<char*>(&st[f.word]) + offset / 8, in, layout.storage_bits / 8);
   }
 }
 
@@ -687,7 +623,7 @@ struct Ckpt_cfg {
   long        max = 10, every = 0;
 };
 
-// ---- the VCD of a replay (todo/livehd/2sl-llvm-only-sim.md): raw words in, text out; no Slop ----------
+// ---- the VCD of a replay (todo/livehd/2s-sim.html): raw words in, text out; no Slop ----------
 struct Vcd_var {
   size_t      field = 0;  // index in the DUT's fields
   std::string id;
@@ -1201,7 +1137,7 @@ void vcd_sample(Vcd_out& v, const std::string& scope, const Dut& d, const uint64
 std::string sample_hex(const Field& f, const uint64_t* state, int64_t index) {
   uint64_t offset = f.word * 64;
   if (index >= 0) {
-    offset += static_cast<uint64_t>(index) * (packed(f) ? f.bits : store_bits(f));
+    offset += Native_array_layout(f.bits, f.entries).bit_offset(static_cast<uint64_t>(index));
   }
   std::string hex((f.bits + 3) / 4, '0');
   for (size_t i = 0; i < hex.size(); ++i) {
@@ -1298,7 +1234,7 @@ std::string render_hole(const Print_seg& g, const uint64_t* w) {
     return neg ? "-" + digits : digits;
   }
   // hex / binary: the two's-complement bits of the value
-  const unsigned per  = g.base == 'b' ? 1 : 4;
+  const unsigned per  = g.base == 'b' ? 1 : g.base == 'o' ? 3 : 4;
   const char*    set  = g.base == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
   const unsigned nd   = (g.bits + per - 1) / per;
   std::string    all;
@@ -1427,6 +1363,40 @@ int64_t plusarg_cb(prp_tb::Rt* base, int64_t mode, int64_t key_handle, int64_t f
     return fail("+" + key + " expects an integer, got '" + it->second + "'");
   }
   return value->getSExtValue();
+}
+
+void integer_plusarg_cb(prp_tb::Rt* base, int64_t key_handle, uint32_t bits, uint32_t flags, uint64_t* words) {
+  auto* rt = static_cast<Rt_ctx*>(base);
+  const auto fail = [&](std::string message) {
+    if (rt->plusarg_err.empty()) {
+      rt->plusarg_err = std::move(message);
+    }
+  };
+  if (key_handle < 1 || static_cast<size_t>(key_handle) > rt->pool.size() || bits == 0 || bits > prp_tb::kMaxTbWidth) {
+    fail("invalid typed simulation argument binding");
+    return;
+  }
+  const auto& key = rt->pool[static_cast<size_t>(key_handle - 1)];
+  rt->consumed->insert(key);
+  const auto it = rt->plus->find(key);
+  if (it == rt->plus->end()) {
+    if ((flags & prp_tb::kPlusargDefault) == 0) {
+      fail("missing simulation argument +" + key + "=VALUE");
+    }
+    return;
+  }
+  if (rt->flags->contains(key)) {
+    fail("+" + key + " requires a value");
+    return;
+  }
+  const auto number = parse_int(it->second);
+  const bool is_signed = (flags & prp_tb::kPlusargSigned) != 0;
+  if (!number || (is_signed ? !number->isSignedIntN(bits) : number->isNegative() || !number->isIntN(bits))) {
+    fail(std::format("+{} expects an integer within {}{} range, got '{}'", key, is_signed ? 'S' : 'U', bits, it->second));
+    return;
+  }
+  const auto value = is_signed ? number->sextOrTrunc(bits) : number->zextOrTrunc(bits);
+  std::copy_n(value.getRawData(), value.getNumWords(), words);
 }
 
 // An edge kernel flagged an undefined access in instance `inst`: report each site ONCE (what and where), then clear its
@@ -2033,10 +2003,17 @@ int main(int argc, char** argv) {
   const auto          manifest_text = slurp(simdir + "/" + prp_tb::kManifest);
   rapidjson::Document man;
   man.Parse(manifest_text.c_str());
-  if (man.HasParseError() || !man.IsObject()) {
+  if (man.HasParseError() || !man.IsObject() || !man.HasMember("duts") || !man["duts"].IsArray()
+      || !man.HasMember("tests") || !man["tests"].IsArray()) {
     std::fprintf(stderr, "lhd sim: %s/%s is missing or unreadable (run the setup first)\n", simdir.c_str(), prp_tb::kManifest);
     return 2;
   }
+  const auto version = man.FindMember("schema_version");
+  if (version != man.MemberEnd() && !version->value.IsUint()) {
+    std::fprintf(stderr, "lhd sim: invalid schema_version in %s/%s\n", simdir.c_str(), prp_tb::kManifest);
+    return 2;
+  }
+  const unsigned schema = version == man.MemberEnd() ? 0 : version->value.GetUint();
   if (list_tests) {
     std::string j     = "{\"file\":\"" + escape(man["file"].GetString()) + "\",\"tests\":[";
     bool        first = true;
@@ -2059,13 +2036,24 @@ int main(int argc, char** argv) {
     return 0;
   }
 
-  const bool legacy      = !man.HasMember("schema_version") || man["schema_version"].GetInt() < 2;
+  const bool legacy              = schema < 2;
+  const bool nullable_checkpoint = schema >= prp_tb::kNullableCheckpointSchema;
   uint64_t   design_hash = fnv1a64(manifest_text);
 
   // DUT descriptors and the one JIT dylib.
   std::map<std::string, Dut> duts;
   for (const auto& s : man["duts"].GetArray()) {
-    duts.emplace(s.GetString(), load_dut(simdir, s.GetString()));
+    if (!s.IsString()) {
+      std::fprintf(stderr, "lhd sim: invalid DUT entry in %s/%s\n", simdir.c_str(), prp_tb::kManifest);
+      return 2;
+    }
+    const std::string stem(s.GetString(), s.GetStringLength());
+    auto dut = livehd::sim::read_dut(simdir, stem);
+    if (!dut) {
+      std::fprintf(stderr, "lhd sim: %s\n", dut.error().c_str());
+      return 2;
+    }
+    duts.emplace(stem, std::move(*dut));
   }
   std::optional<Signal_catalog> observation;
   if (replay.requested()) {
@@ -2156,14 +2144,14 @@ int main(int argc, char** argv) {
       }
     };
     if (profile_calls.empty()) {
-      for (const auto& fname : d.kernel_names) {
+      for (const auto& fname : d.kernel_names()) {
         if (!fname.starts_with('<')) {
           lookup_kernel(fname);
         }
       }
     } else {
       for (int tier = 0; tier < 3; ++tier) {
-        for (const auto& fname : d.kernel_names) {
+        for (const auto& fname : d.kernel_names()) {
           if (fname.starts_with('<')) {
             continue;
           }
@@ -2412,6 +2400,7 @@ int main(int argc, char** argv) {
           rt.str         = str_cb;
           rt.undefined   = undefined_cb;
           rt.plusarg     = plusarg_cb;
+          rt.integer_plusarg = integer_plusarg_cb;
           rt.pool        = pre_pool;
           for (size_t h = 0; h < pre_pool.size(); ++h) {
             rt.interned.emplace(pre_pool[h], static_cast<int64_t>(h + 1));
@@ -2425,7 +2414,6 @@ int main(int argc, char** argv) {
           rt.unknowns       = &unknowns;
           rt.seed           = seed;
           rt.unknown_zero   = unknown_zero;
-          rt.checkpoint     = checkpoint_cb;
           rt.trace          = trace_cb;
           rt.prints         = &prints;
           rt.user           = nullptr;
@@ -2437,6 +2425,8 @@ int main(int argc, char** argv) {
           // checkpoints: <dir>/<test>/c<cycle>/{state.bin,frame.bin,meta.json,complete}
           rt.ckpt           = ckpt;
           rt.ckpt.enabled   = ckpt.enabled && !observation;
+          // Older objects assume a callable poll even when checkpointing is disabled.
+          rt.checkpoint = rt.ckpt.enabled || !nullable_checkpoint ? checkpoint_cb : nullptr;
           std::string safe;
           for (const char c : name) {
             safe += std::isalnum(static_cast<unsigned char>(c)) != 0 ? c : '_';
@@ -2510,14 +2500,15 @@ int main(int argc, char** argv) {
               if (inst.HasMember("eval_kernel_count")) {
                 const auto& dut = duts.at(inst["stem"].GetString());
                 const auto count = inst["eval_kernel_count"].GetUint64();
-                if (count != dut.kernel_names.size() || count > (state.size() - word - 2) / 2) {
+                const auto kernel_names = dut.kernel_names();
+                if (count != kernel_names.size() || count > (state.size() - word - 2) / 2) {
                   fails = -1;
                   err   = "invalid per-kernel profiling layout on instance '" + std::string(instance) + "'";
                   break;
                 }
                 std::set<std::string_view> seen;
                 size_t slot = 0;
-                for (const auto& kernel : dut.kernel_names) {
+                for (const auto& kernel : kernel_names) {
                   if (seen.insert(kernel).second) {
                     kernel_profile += std::format("{}\t{}\t{}\t{}\t{}\n", name, instance, kernel,
                                                   state[word + 2 + 2 * slot], state[word + 3 + 2 * slot]);

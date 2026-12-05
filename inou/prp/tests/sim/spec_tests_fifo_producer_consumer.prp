@@ -36,8 +36,8 @@ mod Fifo(push:Bool, pop:Bool, din:U8) -> (full:Bool@[0], empty:Bool@[0], dout:U8
 
 test fifo.producer_consumer {
   mut dut  = Fifo
-  mut sent = 0                 // next value to push
-  mut got  = 0                 // next value to expect
+  mut sent:U8 = 0                 // next value to push
+  mut got:U8  = 0                 // next value to expect
 
   tick 1000 {
     // producer task: push while there is room and data left to send
@@ -50,8 +50,8 @@ test fifo.producer_consumer {
 
     step                       // the one shared yield: both tasks advance
 
-    if dut.push { sent = sent + 1 }
-    if dut.pop  { got  = got  + 1 }
+    if dut.push { wrap sent = sent + 1 }
+    if dut.pop  { wrap got = got + 1 }
     if sent == 10 and got == 10 { break }
   }
   assert(sent == 10 and got == 10, "producer/consumer did not finish in 1000 cycles")

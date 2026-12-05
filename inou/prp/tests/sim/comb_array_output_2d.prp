@@ -87,7 +87,7 @@ pub mod comb_array_output_2d(a:U4, i:U1, j:U2) -> (o:U8@[0], p:U8@[0], q:U8@[0],
 
 test comb_array_output_2d.lanes {
   mut dut = comb_array_output_2d
-  mut bad = 0
+  mut bad:U64 = 0
   tick 32 {
     const a = clock & 15
     const i = (clock >> 4) & 1
@@ -96,14 +96,14 @@ test comb_array_output_2d.lanes {
     dut.i = i
     dut.j = j
     step
-    if dut.o != a + 6 { bad += 1 }
-    if dut.p != a + i * 4 + j { bad += 1 }
-    if dut.q != a * 2 + 5 { bad += 1 }
-    if dut.w != a * 2 + i * 3 + 1 { bad += 1 }
-    if dut.z != a + 7 { bad += 1 }
-    if dut.y != 0x00FD_02FF + a * 0x0100_0000 { bad += 1 }
-    if dut.g != a + 5 { bad += 1 }
-    if dut.h != a + (j & 1) * 2 + i { bad += 1 }
+    if dut.o != a + 6 { wrap bad = bad + 1 }
+    if dut.p != a + i * 4 + j { wrap bad = bad + 1 }
+    if dut.q != a * 2 + 5 { wrap bad = bad + 1 }
+    if dut.w != a * 2 + i * 3 + 1 { wrap bad = bad + 1 }
+    if dut.z != a + 7 { wrap bad = bad + 1 }
+    if dut.y != 0x00FD_02FF + a * 0x0100_0000 { wrap bad = bad + 1 }
+    if dut.g != a + 5 { wrap bad = bad + 1 }
+    if dut.h != a + (j & 1) * 2 + i { wrap bad = bad + 1 }
   }
   assert(bad == 0, "every element of a 2-D array port")
 }

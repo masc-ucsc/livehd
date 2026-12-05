@@ -8,6 +8,9 @@ namespace livehd::lnast_stream {
 void Tree_sink::begin(const std::shared_ptr<Lnast>& header) {
   out_ = std::make_shared<Lnast>(header->get_top_module_name());
   out_->set_lambda_kind(header->get_lambda_kind());
+  if (header->is_test()) {
+    out_->set_test_name(header->test_name());
+  }
   out_->set_verilog_origin(header->is_verilog_origin());
   const auto root = out_->set_root(Lnast_ntype::create_top());
   for (auto child : header->children(header->get_root())) {

@@ -19,6 +19,6 @@ test concat_shapes.reset {
     assert((cycle != 2) implies (acc.ascending == 0x13 and acc.sliced == 0x42 and acc.extended == 0x1f and acc.truncated == 7), "reset b")
     assert((cycle == 2) implies (acc.wide == data and acc.signed_q == -3 and acc.tail == 5), "data a")
     assert((cycle == 2) implies (acc.ascending == 0xac and acc.sliced == 0xdb and acc.extended == 0x19 and acc.truncated == 5), "data b")
-    cycle += 1
+    wrap cycle += 1
   }
 }

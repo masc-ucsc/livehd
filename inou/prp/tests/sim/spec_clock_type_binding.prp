@@ -23,15 +23,15 @@ pub mod spec_clock_bind_any_name(core:Clock, zap:Reset, en:Bool) -> (q:U8@[0]) {
 
 test spec_clock_bind_any_name.reset_by_type {
   mut t   = spec_clock_bind_any_name
-  mut g   = 0
-  mut bad = 0
+  mut g:U64   = 0
+  mut bad:U64 = 0
   tick 16 {
     const r = clock < 2 or clock == 10
     t.zap = r
     t.en  = true
-    if r { g = 0 } else { g += 1 }
+    if r { g = 0 } else { wrap g = g + 1 }
     step
-    if t.q != g { bad += 1 }
+    if t.q != g { wrap bad = bad + 1 }
   }
   puts("any_name: g={g} bad={bad}")
   assert(bad == 0)
@@ -161,14 +161,14 @@ pub mod spec_clock_test_two_clocks_autowire(clk_a:Clock, clk_b:Clock, rst:Reset,
 
 test spec_clock_test_two_clocks_autowire.both_tick {
   mut t   = spec_clock_test_two_clocks_autowire
-  mut bad = 0
+  mut bad:U64 = 0
   tick 4 {
     t.rst = false
     t.a   = 3 + clock
     t.b   = 7 + clock
     step
-    if t.qa != 3 + clock { bad += 1 }
-    if t.qb != 7 + clock { bad += 1 }
+    if t.qa != 3 + clock { wrap bad = bad + 1 }
+    if t.qb != 7 + clock { wrap bad = bad + 1 }
   }
   assert(bad == 0)
 }

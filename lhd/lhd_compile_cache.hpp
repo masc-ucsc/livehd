@@ -4,8 +4,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
+#include <functional>
 #include <string>
+#include <string_view>
 #include <vector>
+
+#include "descriptor.hpp"
 
 class Eprp_var;
 
@@ -42,13 +47,14 @@ size_t compile_cache_parse_sources(Options& opts, Result& res, Eprp_var& var, co
 // and re-hash the complete source forest merely to return a cached LGraph.
 void compile_cache_materialize_sources(Result& res, Eprp_var& var, const std::vector<Compile_source>& sources);
 
-enum class Graph_restore { miss, partial, complete };
+enum class Graph_restore { miss, partial, complete, sim_artifacts };
 
 // A partial restore supplies the complete mixed forest for live lowering.
 // `top`: the compile's --top (empty or "-auto-top": none), which bounds the
 // hidden valid ports the same way tolg solves them.
 Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std::string& lib_path,
-                                           const std::vector<Compile_source>* deferred, std::string_view top = {});
+                                           const std::vector<Compile_source>* deferred, std::string_view top = {},
+                                           bool retain_lnasts = false, const std::function<bool()>& reuse_duts = {});
 // After a warning-carrying partial restore runs the full pipeline live, replace
 // clean definitions with their validated cached final bodies. This retains the
 // live diagnostic stream while keeping unchanged graph presentation H5-exact.
@@ -68,10 +74,12 @@ Overlay_status compile_cache_overlay_clean_graphs(Result& res, Eprp_var& var, co
 // All-clean, lg-only fast path: validate the immutable cached library by its
 // published file inventory and reuse/materialize it without deserializing IR.
 bool compile_cache_restore_lg_artifact(Options& opts, Result& res, const std::string& lib_path);
-// All-clean, sim-only fast path: validate existing simdir outputs against the
-// closure key and sim options, skipping LGraph deserialization and pass.lnast_sim.
-bool compile_cache_restore_sim_artifact(Options& opts, Result& res, const std::string& simdir);
-void compile_cache_store_sim_artifact(const Options& opts, const Result& res, const std::string& simdir);
+// Reuse the explicitly recorded DUTs when this compile closure and sim options match.
+std::string compile_cache_sim_artifact_key(const Options& opts, const Result& res, std::string_view test_selector);
+std::optional<std::vector<livehd::sim::Dut>> compile_cache_restore_sim_artifact(std::string_view key, Result& res,
+                                                                             const std::string& simdir);
+void compile_cache_store_sim_artifact(std::string_view key, const Result& res, const std::string& simdir,
+                                      const std::vector<std::string>& files);
 void compile_cache_store_graphs(Options& opts, Result& res, const Eprp_var& var, const std::string& lib_path);
 // F6 ghost-def elimination, MANIFEST-scoped: delete stored graphs that this
 // compile's own units used to define but no longer do (renamed/removed

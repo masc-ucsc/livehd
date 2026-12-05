@@ -32,13 +32,13 @@ pub mod const_clk_data_arg(a:U4) -> (y0:U5@[0], y1:U5@[0], p:U4@[0]) {
 
 test const_clk_data_arg.values {
   mut d = const_clk_data_arg
-  mut bad = 0
+  mut bad:U64 = 0
   tick 16 {
     d.a = clock
     step
-    if d.y0 != clock { bad += 1 }
-    if d.y1 != clock + 1 { bad += 1 }
-    if d.p != clock { bad += 1 }
+    if d.y0 != clock { wrap bad = bad + 1 }
+    if d.y1 != clock + 1 { wrap bad = bad + 1 }
+    if d.p != clock { wrap bad = bad + 1 }
   }
   puts("bad={bad}")
   assert(bad == 0)

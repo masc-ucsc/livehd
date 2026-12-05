@@ -374,6 +374,7 @@ private:
   // stages_min>0 — a mod output legitimately stamps stages(0,0) or
   // stages(nil,nil) and a mod tree must not be mistaken for a pipe.
   std::string                                      lambda_kind_;
+  std::optional<std::string>                       test_name_;
   bool                                             verilog_origin_ = false;  // read by inou.slang (see is_verilog_origin)
   // Transient handoff from uPass_ssa to the shared runner. The source body is
   // structurally reusable, but it contains straight-line scalar redefinitions
@@ -730,6 +731,11 @@ public:
 
   // ── lambda kind (stamped by func_extract on extracted trees) ───
   std::string_view get_lambda_kind() const noexcept { return lambda_kind_; }
+  // Test identity is declared by the frontend's test/test_name attributes.
+  [[nodiscard]] bool is_test() const { return test_name_.has_value(); }
+  [[nodiscard]] std::string_view test_name() const { return test_name_ ? std::string_view(*test_name_) : std::string_view{}; }
+  void set_test_name(std::string_view name) { test_name_.emplace(name); }
+
   void             set_lambda_kind(std::string_view kind) { lambda_kind_ = kind; }
 
   // ── Origin and timing flags (user ruling 2026-09-28 (22)). Two flags with

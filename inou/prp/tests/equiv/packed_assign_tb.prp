@@ -9,13 +9,13 @@ const pa = import("packed_assign.pa")
 
 test packed_assign.sig {
   mut acc = pa
-  mut s   = 0x1234567890ABCDEF
-  mut sig = 0
+  mut s:U64   = 0x1234567890ABCDEF
+  mut sig:U64 = 0
   tick 1000 {
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.sel = s & 0x3
     step
-    sig = sig * 1099511628211 + (acc.z & 0xf)
+    wrap sig = sig * 1099511628211 + (acc.z & 0xf)
   }
   assert((sig & 0x3FFFFFFFFFFFFFFF) == 403444927762190170, "signature mismatch vs iverilog golden packed_assign")
 }

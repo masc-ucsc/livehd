@@ -22,12 +22,12 @@ test detect.stream {
 
   mut acc     = seq_detect
   mut gprev   = false               // golden: previous bit
-  mut gcnt    = 0                   // golden: detection count
+  mut gcnt:U64    = 0                   // golden: detection count
   mut c_final = nil
   tick 6 {
     const s = pattern[clock]               // this cycle's bit
     acc.din = s
-    if gprev and s { gcnt = gcnt + 1 }     // golden mirror of cnt
+    if gprev and s { wrap gcnt = gcnt + 1 }     // golden mirror of cnt
     gprev = s
     step
     c_final = acc.count

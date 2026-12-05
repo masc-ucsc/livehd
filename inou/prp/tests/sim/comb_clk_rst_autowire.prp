@@ -44,7 +44,7 @@ pub mod comb_clk_rst_autowire(rst:Reset, v:U3, en:U1) -> (q:U8@[1], p:U8@[0], z:
 
 test comb_clk_rst_autowire.run {
   mut d = comb_clk_rst_autowire
-  mut bad = 0
+  mut bad:U64 = 0
   tick 12 {
     const in_rst = clock < 2
     const v:U3   = clock & 7
@@ -55,9 +55,9 @@ test comb_clk_rst_autowire.run {
     d.v   = v
     d.en  = U1(en)
     step
-    if d.p != oh { bad += 1 }
-    if d.z != qg { bad += 1 }
-    if d.q != qg { bad += 1 }
+    if d.p != oh { wrap bad = bad + 1 }
+    if d.z != qg { wrap bad = bad + 1 }
+    if d.q != qg { wrap bad = bad + 1 }
   }
   puts("bad={bad}")
   assert(bad == 0)

@@ -9,16 +9,16 @@ const multiply_add = import("mod_mul_add.multiply_add")
 
 test mod_mul_add.sig {
   mut acc = multiply_add
-  mut s   = 0x1234567890ABCDEF
-  mut sig = 0
+  mut s:U64   = 0x1234567890ABCDEF
+  mut sig:U64 = 0
   tick 1000 {
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.in1 = s & 0xffff
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.in2 = s & 0xffff
     step
     if clock >= 32 {
-      sig = sig * 1099511628211 + (acc.out & 0x1ffffffff)
+      wrap sig = sig * 1099511628211 + (acc.out & 0x1ffffffff)
     }
   }
   assert((sig & 0x3FFFFFFFFFFFFFFF) == 4539991667148915504, "signature mismatch vs iverilog golden mod_mul_add")

@@ -60,9 +60,9 @@ test arr.one_reset_cycle {
   tick 20 {
     d.reset = clock == 6  // a single reset cycle, well after the fill
     d.we    = clock < 4
-    d.waddr = clock
+    d.waddr = clock#[0..<2]
     d.din   = 0xA
-    d.raddr = clock - 10
+    d.raddr = (clock - 10)#[0..<2]
     step
     if clock == 10 { e0 = d.o }
     if clock == 11 { e1 = d.o }
@@ -86,9 +86,9 @@ test arr.full_reset_window {
   tick 20 {
     d.reset = clock >= 6 and clock < 10  // 4 cycles = the array size
     d.we    = clock < 4
-    d.waddr = clock
+    d.waddr = clock#[0..<2]
     d.din   = 0xA
-    d.raddr = clock - 10
+    d.raddr = (clock - 10)#[0..<2]
     step
     if clock == 10 { e0 = d.o }
     if clock == 11 { e1 = d.o }

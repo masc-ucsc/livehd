@@ -33,17 +33,17 @@ pub mod std_clog2_port_width(en:Bool) -> (q:U4@[0], w:U8@[0]) {
 
 test std_clog2_port_width.wraps_at_16 {
   mut d = std_clog2_port_width
-  mut g = 0        // golden: count modulo 16 (value after this cycle's step)
-  mut seen = 0
-  mut bad = 0
+  mut g:U4 = 0        // golden: count modulo 16 (value after this cycle's step)
+  mut seen:U64 = 0
+  mut bad:U64 = 0
   mut w:U8 = 0
   tick 30 {
     d.en    = true
     d.reset = clock < 2
-    if clock < 2 { g = 0 } else { g = if g == 15 { 0 } else { g + 1 } }
+    if clock < 2 { g = 0 } else { wrap g += 1 }
     step
-    if d.q != g { bad += 1 }
-    seen += 1
+    if d.q != g { wrap bad = bad + 1 }
+    wrap seen = seen + 1
     w = d.w
   }
   puts("seen={seen} bad={bad} w={w} last={g}")

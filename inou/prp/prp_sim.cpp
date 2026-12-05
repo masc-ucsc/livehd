@@ -1,13 +1,8 @@
 //  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 //
-// prp_sim: the `test` blocks of a Pyrope file, listed (names and parameters). The simulator itself is the LLVM
-// testbench flow (inou/prp/tb_llvm.cpp, lhd/lhd_sim_llvm_rt.cpp); the generated-C++ driver this file used to
-// print is gone (todo/livehd/2sl-llvm-only-sim.md).
+// Source declaration lookup for lhd sim --list-tests.
 
 #include "prp_sim.hpp"
-#include "test_signature.hpp"
-#include "prp_string.hpp"
-#include "pyrope_literal.hpp"
 #include "json_util.hpp"
 
 #include <fstream>
@@ -15,6 +10,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "prp_ast_facade.hpp"
@@ -85,86 +81,26 @@ int for_each_test(const std::string& file, const std::string& test_sel, std::str
   return matched;
 }
 
+std::vector<Param_info> list_parameters(const std::string& source, TSNode test) {
+  std::vector<Param_info> parameters;
+  const auto input = field(test, "input");
+  if (ts_node_is_null(input)) {
+    return parameters;
+  }
+  for (const auto item : ts_node_named_children(input)) {
+    if (ntype(item) == "typed_identifier") {
+      parameters.push_back({text_of(source, field(item, "identifier")), true, {}});
+    } else if (!parameters.empty()) {
+      auto& parameter = parameters.back();
+      auto spelling = text_of(source, item);
+      parameter.required = spelling == "nil";
+      parameter.default_text = parameter.required ? std::string{} : std::move(spelling);
+    }
+  }
+  return parameters;
+}
+
 }  // namespace
-
-std::string unsupported_test_loop(const std::string& file, const std::string& test_sel) {
-  std::string src, parse_error, error;
-  for_each_test(file, test_sel, src, parse_error, [&](TSNode test, const std::string& name) {
-    // Walk every statement container (if/else, match arms, nested scopes,
-    // tick bodies); a loop inside a lambda is the lambda's own business.
-    const auto visit = [&](auto&& self, TSNode node) -> void {
-      const auto kind = ntype(node);
-      if (kind == "for_statement" || kind == "while_statement" || kind == "loop_statement") {
-        error = file + ":" + std::to_string(ts_node_start_point(node).row + 1) + ": unsupported statement in test "
-                + name + ": `" + std::string(kind) + "`; use `tick` for a cycle loop";
-        return;
-      }
-      if (kind == "lambda") {
-        return;
-      }
-      for (TSNode child : ts_node_named_children(node)) {
-        if (!error.empty()) {
-          break;
-        }
-        self(self, child);
-      }
-    };
-    if (error.empty()) {
-      visit(visit, field(test, "code"));
-    }
-  });
-  return error;  // Normal source elaboration owns read and parse errors.
-}
-
-std::vector<Param_raw> read_params_raw(const std::string& src, TSNode test) {
-  std::vector<Param_raw> out;
-  TSNode                 inp = field(test, "input");
-  if (ts_node_is_null(inp)) {
-    return out;
-  }
-  Param_raw  cur;
-  bool       have  = false;
-  const auto flush = [&]() {
-    if (!have) {
-      return;
-    }
-    cur.required  = ts_node_is_null(cur.default_node) || text_of(src, cur.default_node) == "nil";
-    cur.is_string = cur.type == "String";
-    if (!cur.required) {
-      const auto expr     = prp_ast::unwrap_expression(cur.default_node);
-      const auto spelling = text_of(src, cur.default_node);
-      const auto literal  = livehd::parse_pyrope_integer_spelling(spelling);
-      cur.dynamic         = !(literal && !literal->unknown()) && spelling != "true" && spelling != "false";
-      if (ntype(expr) == "string_literal" || ntype(expr) == "interpolated_string_literal") {
-        cur.is_string      = true;
-        cur.string_default = prp_ast::literal_string(expr, src);
-        cur.dynamic        = !cur.string_default.has_value();
-      }
-    }
-    out.push_back(cur);
-    have = false;
-  };
-  for (TSNode ci : ts_node_named_children(inp)) {
-    if (ntype(ci) == "typed_identifier") {
-      flush();
-      cur       = Param_raw{};
-      TSNode id = field(ci, "identifier");
-      cur.name  = ts_node_is_null(id) ? std::string{} : text_of(src, id);
-      for (TSNode child : ts_node_named_children(ci)) {
-        if (ntype(child) == "type_cast") {
-          for (TSNode type : ts_node_named_children(child)) {
-            cur.type = text_of(src, type);
-          }
-        }
-      }
-      have = true;
-    } else if (have) {
-      cur.default_node = ci;
-    }
-  }
-  flush();
-  return out;
-}
 
 std::string tests_to_json(const std::string& file, const std::vector<Test_info>& tests) {
   std::string j  = "{\"file\":\"";
@@ -197,18 +133,7 @@ std::string tests_to_json(const std::string& file, const std::vector<Test_info>&
 int list_tests(const std::string& file, const std::string& test_sel, std::vector<Test_info>& tests, std::string& err) {
   std::string src;
   const int   matched = for_each_test(file, test_sel, src, err, [&](TSNode test, const std::string& name) {
-    Test_info ti;
-    ti.name = name;
-    for (const auto& r : read_params_raw(src, test)) {
-      Param_info pi;
-      pi.name     = r.name;
-      pi.required = r.required;
-      if (!r.required) {
-        pi.default_text = text_of(src, r.default_node);
-      }
-      ti.params.push_back(std::move(pi));
-    }
-    tests.push_back(std::move(ti));
+    tests.push_back({name, list_parameters(src, test)});
   });
   if (matched < 0) {
     return 1;  // err set

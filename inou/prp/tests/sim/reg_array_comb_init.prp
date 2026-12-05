@@ -50,19 +50,19 @@ pub mod reg_array_comb_init(en:Bool, d:U4, s:U2) -> (q:U4@[0], g:U4@[0]) {
 
 test reg_array_comb_init.per_entry_reset {
   mut dut = reg_array_comb_init
-  mut bad = 0
+  mut bad:U8 = 0
   tick 10 {
     dut.reset = clock < 2 or clock == 8
     dut.en    = clock == 6
     dut.d     = 5
-    dut.s     = if clock >= 2 and clock < 6 { clock - 2 } else { 1 }
+    dut.s     = if clock >= 2 and clock < 6 { (clock - 2)#[0..<2] } else { 1 }
     step
     if clock >= 2 and clock < 6 {
-      const want = 15 & ~((1 << (clock - 1)) - 1)     // row clock-2 of the mask
-      if dut.q != want or dut.g != want { bad += 1 }
+      const want = 15 ^ (((1 << (clock - 1)) - 1) & 15)     // row clock-2 of the mask
+      if dut.q != want or dut.g != want { wrap bad += 1 }
     }
-    if clock == 7 and (dut.q != 5 or dut.g != 5) { bad += 1 }    // written lane 1
-    if clock == 9 and (dut.q != 12 or dut.g != 12) { bad += 1 }  // reset restores row 1
+    if clock == 7 and (dut.q != 5 or dut.g != 5) { wrap bad += 1 }    // written lane 1
+    if clock == 9 and (dut.q != 12 or dut.g != 12) { wrap bad += 1 }  // reset restores row 1
   }
   assert(bad == 0, "every entry resets to its own comb-computed value")
 }

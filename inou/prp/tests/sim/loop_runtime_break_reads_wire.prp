@@ -26,8 +26,8 @@ pub mod loop_runtime_break_reads_wire(stop:U8, a:U4) -> (total:U12@[0]) {
 
 test loop_runtime_break_reads_wire.values {
   mut x    = loop_runtime_break_reads_wire
-  mut seen = 0
-  mut bad  = 0
+  mut seen:U64 = 0
+  mut bad:U64  = 0
   tick 18 {
     // bit k of stop is the lowest set bit (none when k == 8), so the loop adds
     // `a` exactly k times
@@ -37,8 +37,8 @@ test loop_runtime_break_reads_wire.values {
     x.stop = sv
     x.a    = av
     step
-    seen += 1
-    if x.total != av * k { bad += 1 }
+    wrap seen = seen + 1
+    if x.total != av * k { wrap bad = bad + 1 }
   }
   assert(seen == 18, "the comparisons ran")
   assert(bad == 0, "every iteration before the break reads the wire driven after the loop")

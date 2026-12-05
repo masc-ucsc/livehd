@@ -31,7 +31,7 @@ test dead_memory_prune.outputs {
     dut.we    = we
     const old:U8 = (mem >> (raddr * 8)) & 0xff
     step
-    if we { mem = (mem & ~(0xff << (addr * 8))) | (din << (addr * 8)) }
+    if we { mem = (mem & (0xffff_ffff_ffff_ffff ^ (0xff << (addr * 8)))) | (din << (addr * 8)) }
     const now:U8 = (mem >> (raddr * 8)) & 0xff
     assert(dut.q == now, "memory read after this edge's write")
     assert(dut.h == old, "register that sampled the read before the edge")

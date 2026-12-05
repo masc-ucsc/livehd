@@ -9,17 +9,17 @@ const mutarr = import("mem_mut_array.mutarr")
 
 test mem_mut_array.sig {
   mut acc = mutarr
-  mut s   = 0x1234567890ABCDEF
-  mut sig = 0
+  mut s:U64   = 0x1234567890ABCDEF
+  mut sig:U64 = 0
   tick 1000 {
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.a = s & 0xff
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.wsel = s & 0x3
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.rsel = s & 0x3
     step
-    sig = sig * 1099511628211 + (acc.z & 0xff)
+    wrap sig = sig * 1099511628211 + (acc.z & 0xff)
   }
   assert((sig & 0x3FFFFFFFFFFFFFFF) == 3045452026397501572, "signature mismatch vs iverilog golden mem_mut_array")
 }

@@ -4,6 +4,9 @@ load("//tools:regression.bzl", "cc_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 
+exports_files(["lnast_ranges.hpp", "range_bits.hpp"])
+exports_files(["array_dim.hpp"], visibility = ["//sim/tb_llvm:__pkg__"])
+
 # Header-only: the ONE reader of an LNAST array type's `[N]` dim text (see
 # array_dim.hpp). Split out like range_bits_hdr so lnast.tolg -- which does not
 # link the upass/core plugin -- can share it instead of re-deriving the rule.
@@ -89,7 +92,15 @@ cc_library(
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
-    deps = ["@hlop//hlop:hlop"],
+    deps = ["//core:integer_limits", "@hlop//hlop:hlop"],
+)
+
+cc_library(
+    name = "lnast_ranges",
+    hdrs = ["lnast_ranges.hpp"],
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [":range_bits_hdr", "//lnast"],
 )
 
 # Header-only: the unused comb-input-default prologue (default_prologue.hpp)

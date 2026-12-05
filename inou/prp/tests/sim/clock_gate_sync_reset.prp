@@ -28,6 +28,6 @@ test clock_gate_sync_reset.t {
     if i == 3 or i == 4 { assert(t.q == 5, "a sync reset waits for a gated edge") }
     if i >= 3 { assert(t.a == 0, "an async reset lands with the gate closed") }
     if i == 5 { assert(t.q == 0, "a sync reset on an open gate") }
-    i += 1
+    wrap i += 1
   }
 }

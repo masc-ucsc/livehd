@@ -59,10 +59,10 @@ pub mod packer(a:U4, b:U4, c:U4) -> (wq:U12@[1], mq:U12@[1], ctl:U4@[1]) {
 
 test packer.wire_and_mut_assemble_alike {
   mut acc  = packer
-  mut seen = 0
-  mut bad_pair = 0
-  mut bad_wire = 0
-  mut bad_ctl  = 0
+  mut seen:U64 = 0
+  mut bad_pair:U64 = 0
+  mut bad_wire:U64 = 0
+  mut bad_ctl:U64  = 0
   tick 8 {
     mut av:U4 = clock & 0xF
     mut bv:U4 = (clock + 5) & 0xF
@@ -74,15 +74,15 @@ test packer.wire_and_mut_assemble_alike {
     // The registers land this period's assembled word, so compare against the
     // word the testbench packs itself from the same three inputs.
     mut golden = av + (bv << 4) + (cv << 8)
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.wq != acc.mq {
-      bad_pair = bad_pair + 1
+      wrap bad_pair = bad_pair + 1
     }
     if acc.wq != golden {
-      bad_wire = bad_wire + 1
+      wrap bad_wire = bad_wire + 1
     }
     if acc.ctl != av {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
   }
   assert(seen == 8, "the comparisons actually ran (guards against a vacuous pass)")

@@ -32,8 +32,8 @@ pub mod sim_fused_loop_prerise(clk:Clock, sel:U2, a:U10, b:U16) -> (qa:U5@[1], q
 
 test sim_fused_loop_prerise.regs {
   mut d = sim_fused_loop_prerise
-  mut seen = 0
-  mut bad = 0
+  mut seen:U64 = 0
+  mut bad:U64 = 0
   tick 8 {
     mut sv:U2 = clock & 3
     mut av:U10 = (clock * 37 + 5) & 0x3FF
@@ -52,10 +52,10 @@ test sim_fused_loop_prerise.regs {
       ea = ea | av#[5..=9]
       eb = eb | bv#[8..=15]
     }
-    seen = seen + 1
+    wrap seen = seen + 1
     if d.qa != ea or d.qb != eb {
       puts("mismatch clock={clock} sel={sv} qa={d.qa} exp={ea} qb={d.qb} exp={eb}")
-      bad = bad + 1
+      wrap bad = bad + 1
     }
   }
   assert(seen == 8, "the comparisons actually ran")

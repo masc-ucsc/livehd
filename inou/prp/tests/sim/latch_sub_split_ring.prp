@@ -101,10 +101,10 @@ pub mod midtop::[timecheck=false](a:U8, b:U8, k:U8, g:Bool)
 
 test midtop.latch_in_the_deepest_callee {
   mut acc  = midtop
-  mut seen = 0
-  mut bad_up   = 0
-  mut bad_down = 0
-  mut bad_ctl  = 0
+  mut seen:U64 = 0
+  mut bad_up:U64   = 0
+  mut bad_down:U64 = 0
+  mut bad_ctl:U64  = 0
   mut g_lat:U16 = 0             // the leaf latch's state, carried across ticks
   tick 8 {
     mut av:U8   = 7 + clock
@@ -125,15 +125,15 @@ test midtop.latch_in_the_deepest_callee {
     }
     mut g_ctl:U16 = (av ^ bv) & 0xFF
 
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.up != g_s1 {
-      bad_up = bad_up + 1
+      wrap bad_up = bad_up + 1
     }
     if acc.down != g_lat {
-      bad_down = bad_down + 1
+      wrap bad_down = bad_down + 1
     }
     if acc.ctl != g_ctl {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
   }
   assert(seen == 8, "the comparisons actually ran (guards against a vacuous pass)")

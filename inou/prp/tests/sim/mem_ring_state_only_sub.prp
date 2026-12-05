@@ -55,10 +55,10 @@ pub mod memring::[timecheck=false](d:U8, we:Bool, flip:U1) -> (rd:U8@[], q_echo:
 
 test memring.state_only_output_breaks_the_memory_ring {
   mut acc  = memring
-  mut seen = 0
-  mut bad_rd   = 0
-  mut bad_echo = 0
-  mut bad_ctl  = 0
+  mut seen:U64 = 0
+  mut bad_rd:U64   = 0
+  mut bad_echo:U64 = 0
+  mut bad_ctl:U64  = 0
   tick 6 {
     // c0 write 11 @0; c1 read @0; c2 write 22 @1 (sel flopped to 1 at c1's
     // edge); c3 read @1; c4 read @1 (flip already low, sel flips at the edge);
@@ -82,7 +82,7 @@ test memring.state_only_output_breaks_the_memory_ring {
     acc.we   = wv
     acc.d    = dv
     step
-    seen = seen + 1
+    wrap seen = seen + 1
     mut golden:U8 = 0
     mut check:Bool = false
     if clock == 0 {
@@ -103,14 +103,14 @@ test memring.state_only_output_breaks_the_memory_ring {
     }
     if check {
       if acc.rd != golden {
-        bad_rd = bad_rd + 1
+        wrap bad_rd = bad_rd + 1
       }
       if acc.q_echo != (golden + 1) {
-        bad_echo = bad_echo + 1
+        wrap bad_echo = bad_echo + 1
       }
     }
     if acc.ctl != dv {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
   }
   assert(seen == 6, "the comparisons actually ran (guards against a vacuous pass)")

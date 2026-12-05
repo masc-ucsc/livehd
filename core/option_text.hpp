@@ -34,4 +34,16 @@ inline void append_csv_names(std::vector<std::string>& names, std::string_view t
   }
 }
 
+inline std::string shell_quote(std::string_view s) {
+  std::string out{"'"};
+  for (char c : s) {
+    if (c == '\'') {
+      out += "'\\''";
+    } else {
+      out += c;
+    }
+  }
+  out += '\'';
+  return out;
+}
 }  // namespace str_tools

@@ -57,7 +57,7 @@ pub mod generic_dim_alias_array_bits(a:U4) -> (aq:U4@[0], ar:U4@[0], tq:U4@[0], 
 
 test generic_dim_alias_array_bits.values {
   mut dut = generic_dim_alias_array_bits
-  mut bad = 0
+  mut bad:U64 = 0
   tick 16 {
     dut.a = clock
     step
@@ -65,11 +65,11 @@ test generic_dim_alias_array_bits.values {
     const a1 = (clock >> 1) & 1
     const a2 = (clock >> 2) & 1
     const a3 = (clock >> 3) & 1
-    if dut.aq != ((a0 << 3) | (a3 << 1)) or dut.ar != a2 { bad += 1 }
+    if dut.aq != ((a0 << 3) | (a3 << 1)) or dut.ar != a2 { wrap bad = bad + 1 }
     // row 2: j=0,1 -> ~a[2]; j=2 -> 0; j=3 -> a[3]
     // row 1: j=0 -> ~a[1]; j=1 -> 0; j=2 -> a[2]; j=3 -> a[3]
-    if dut.tq != ((a3 << 3) | ((a2 ^ 1) << 1) | (a2 ^ 1)) { bad += 1 }
-    if dut.tr != ((a3 << 3) | (a2 << 2) | (a1 ^ 1)) { bad += 1 }
+    if dut.tq != ((a3 << 3) | ((a2 ^ 1) << 1) | (a2 ^ 1)) { wrap bad = bad + 1 }
+    if dut.tr != ((a3 << 3) | (a2 << 2) | (a1 ^ 1)) { wrap bad = bad + 1 }
   }
   assert(bad == 0, "bit assignments into a generic-dim array of alias rows")
 }

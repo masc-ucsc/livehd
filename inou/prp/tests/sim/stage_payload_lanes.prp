@@ -31,7 +31,7 @@ test stage_payload_lanes.lanes_complete {
   mut x11:U9 = 0
   mut x12:U9 = 0
   mut prev:U9 = 0
-  mut held = 0
+  mut held:U64 = 0
   tick 48 {
     const go0 = (clock % 3) == 0
     const go1 = (clock % 4) == 1 or clock == 30
@@ -59,7 +59,7 @@ test stage_payload_lanes.lanes_complete {
       assert((ov >> 9) == w1, "lane 1 lands under its own token")
       if !g02 {
         assert(d.t__li0 == prev, "lane 0's stage-2 payload holds without a token")
-        held += 1
+        wrap held = held + 1
       }
     }
     prev = d.t__li0

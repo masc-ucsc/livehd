@@ -57,7 +57,7 @@ def simulate(lhd, source, top, vectors, work):
                 actual = f'({actual} & {_lit(mask)})'
             lines.append(f'    assert((cycle == {index}) implies ({actual} == {_lit(expected)}), '
                          f'"vector {index}: {pin}")')
-    lines.extend(['    cycle += 1', '  }', '}'])
+    lines.extend(['    wrap cycle += 1', '  }', '}'])
     bench = work / "tb.prp"
     bench.write_text("\n".join(lines) + "\n")
     report = work / "native-result.json"

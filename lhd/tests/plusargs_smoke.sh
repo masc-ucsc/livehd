@@ -8,7 +8,7 @@ cat > "$W/args.prp" <<'PRP'
 mod echo(a:U8) -> (b:U8@[0]) { b = a }
 test echo.run(cycles:U8=3, seed:U8=7, verbose:Bool=false, file="program.hex", derived:U8=std.valueplusarg("fallback_derived", 2)) {
   mut dut = echo
-  const n = std.valueplusarg("cycles", default=3)
+  const n:U8 = std.valueplusarg("cycles", default=3)
   const path = std.valueplusarg("file", "program.hex")
   assert(n == cycles)
   assert(seed == 7)
@@ -16,13 +16,14 @@ test echo.run(cycles:U8=3, seed:U8=7, verbose:Bool=false, file="program.hex", de
   assert(path == file)
   assert(not std.testplusarg("absent"))
   assert(not std.testplusarg("cyc"))
-  if std.testplusarg("request_missing") { const missing = std.valueplusarg("missing"); assert(missing == 1) }
-  if std.testplusarg("required") { const required = std.valueplusarg("required"); assert(required == 1) }
+  if std.testplusarg("request_missing") { const missing:U8 = std.valueplusarg("missing"); assert(missing == 1) }
+  if std.testplusarg("required") { const required:U8 = std.valueplusarg("required"); assert(required == 1) }
   tick cycles { dut.a = 1; step; assert(dut.b == 1) }
   puts("cycles={cycles} verbose={verbose} file={path}")
 }
 test echo.defaults(cycles:U8=9, n:U8=1+2, offset:S8=-2+n, cooked="A\x42{{}}\u{43}\0D", raw='A\n',
                    label="n={n+1}", wide:U80=0x1234_5678_9abc_def0_1234, signed_wide:S80=0sx80000000000000000000,
+                   wide_source:U129=std.valueplusarg("wide_input", 0x100000000000000000000000000000001),
                    tail:U8=n+std.valueplusarg("extra", 1)) {
   assert(n == 3)
   assert(offset == 1)
@@ -31,6 +32,11 @@ test echo.defaults(cycles:U8=9, n:U8=1+2, offset:S8=-2+n, cooked="A\x42{{}}\u{43
   assert(raw == "A\\n")
   assert(label == 'n=4')
   assert(tail == 4)
+  if std.testplusarg("wide_input") {
+    assert(wide_source == 0x100000000000000000000000000000005)
+  } else {
+    assert(wide_source == 0x100000000000000000000000000000001)
+  }
   assert(1K == 1024)
   assert(0so777 == -1)
   assert(0o111 == 73)
@@ -44,7 +50,8 @@ test echo.defaults(cycles:U8=9, n:U8=1+2, offset:S8=-2+n, cooked="A\x42{{}}\u{43
   puts("decoded=\x41{n+1}")
   puts('raw={n}\n')
   puts("nul={cooked}!")
-  assert(cycles == std.valueplusarg("cycles", 9))
+  const supplied_cycles:U8 = std.valueplusarg("cycles", 9)
+  assert(cycles == supplied_cycles)
   if not std.testplusarg("cycles") { assert(cycles == 9) }
 }
 PRP
@@ -63,6 +70,11 @@ drv +derived=2 +fallback_derived=typo > /dev/null
 drv --test echo.defaults +override_wide +wide=1208925819614629174706175 +signed_wide=0x7fffffffffffffffffff > "$W/wide.log"
 grep -Fq 'decoded=A4' "$W/wide.log"
 grep -Fq 'raw={n}\n' "$W/wide.log"
+drv --test echo.defaults +wide_input=340282366920938463463374607431768211461 > "$W/wide-input.log"
+if drv --test echo.defaults +wide_input=0x200000000000000000000000000000000 > "$W/wide-input-error.log" 2>&1; then
+  echo 'accepted an out-of-range computed wide default' >&2; exit 1
+fi
+grep -q 'expects an integer within' "$W/wide-input-error.log"
 python3 - "$W/wide.log" <<'PYEND'
 import pathlib, sys
 assert b'nul=AB{}C\0D!' in pathlib.Path(sys.argv[1]).read_bytes()

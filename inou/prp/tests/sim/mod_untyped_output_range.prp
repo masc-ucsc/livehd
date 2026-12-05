@@ -50,19 +50,19 @@ pub mod mod_untyped_output_range(x:U4, z:U4) -> (y:U8@[0], v:U5@[0], w:U8@[0], s
 
 test mod_untyped_output_range.run {
   mut d   = mod_untyped_output_range
-  mut bad = 0
+  mut bad:U64 = 0
   tick 16 {
     const x:U4 = clock & 15
     const z:U4 = 15 - x
     d.x = x
     d.z = z
     step
-    if d.y != x + 1 { bad += 1 }
-    if d.v != z + 1 { bad += 1 }
-    if d.w != (z + 1) * 2 { bad += 1 }
-    if d.s != (z + 1) * 2 + x + 1 { bad += 1 }
-    if d.b != (x > 3) { bad += 1 }
-    if d.n != (if x > 3 { 1 } else { 0 }) { bad += 1 }
+    if d.y != x + 1 { wrap bad = bad + 1 }
+    if d.v != z + 1 { wrap bad = bad + 1 }
+    if d.w != (z + 1) * 2 { wrap bad = bad + 1 }
+    if d.s != (z + 1) * 2 + x + 1 { wrap bad = bad + 1 }
+    if d.b != (x > 3) { wrap bad = bad + 1 }
+    if d.n != (if x > 3 { 1 } else { 0 }) { wrap bad = bad + 1 }
   }
   puts("bad={bad}")
   assert(bad == 0)

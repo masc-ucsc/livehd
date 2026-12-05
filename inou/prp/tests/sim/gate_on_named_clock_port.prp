@@ -67,12 +67,12 @@ pub mod nametop(clk:Clock, e:Bool, d:U8) -> (qdirect:U8@[], qnamed:U8@[],
 
 test nametop.a_gate_folds_regardless_of_the_clock_ports_name {
   mut acc  = nametop
-  mut seen = 0
-  mut bad_direct = 0
-  mut bad_named  = 0
-  mut bad_ctl    = 0
-  mut bad_any    = 0
-  mut bad_agree  = 0
+  mut seen:U64 = 0
+  mut bad_direct:U64 = 0
+  mut bad_named:U64  = 0
+  mut bad_ctl:U64    = 0
+  mut bad_any:U64    = 0
+  mut bad_agree:U64  = 0
   mut g_gated:U16 = 0
   tick 6 {
     // Enables move only while the clock is LOW -- the discipline every gated
@@ -87,21 +87,21 @@ test nametop.a_gate_folds_regardless_of_the_clock_ports_name {
       g_gated = dv
     }
 
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.ctl != dv {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
     if acc.qdirect != dv {
-      bad_direct = bad_direct + 1
+      wrap bad_direct = bad_direct + 1
     }
     if acc.qnamed != g_gated {
-      bad_named = bad_named + 1
+      wrap bad_named = bad_named + 1
     }
     if acc.qany != g_gated {
-      bad_any = bad_any + 1
+      wrap bad_any = bad_any + 1
     }
     if acc.qany != acc.qnamed {
-      bad_agree = bad_agree + 1
+      wrap bad_agree = bad_agree + 1
     }
   }
   assert(seen == 6, "the comparisons actually ran (guards against a vacuous pass)")

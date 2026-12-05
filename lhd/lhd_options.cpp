@@ -1091,7 +1091,7 @@ Options parse_args(int argc, char** argv) {
     if (any_prp && any_v) {
       throw Lhd_error{"usage", "cannot mix pyrope and verilog sources in one invocation", "split into two compiles"};
     }
-    if (any_prp) {
+    if (any_prp || (opts.command == "sim" && opts.sim_run_only && !any_v)) {
       opts.language = "pyrope";
     } else if (any_v) {
       opts.language = "verilog";

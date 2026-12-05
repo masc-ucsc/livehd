@@ -69,8 +69,8 @@ test fb_top.child_state_reaches_the_grant {
   mut x    = fb_top
   mut r0:U4 = 8
   mut r1:U4 = 8
-  mut bad  = 0
-  mut seen = 0
+  mut bad:U64  = 0
+  mut seen:U64 = 0
   tick 12 {
     const rq:U8 = (clock * 37 + 11) & 0xFF
     x.rst = clock < 1
@@ -87,8 +87,8 @@ test fb_top.child_state_reaches_the_grant {
       if q1 != 0 { r1 = q1 & ~r1 }
     }
     const gexp:U8 = ((q1 & ~r1) << 4) | (q0 & ~r0)
-    seen += 1
-    if x.g != gexp { bad += 1 }
+    wrap seen = seen + 1
+    if x.g != gexp { wrap bad = bad + 1 }
   }
   assert(seen == 12, "the comparisons ran")
   assert(bad == 0, "the arbiter sees its child's CURRENT register, not the reset value")
@@ -98,8 +98,8 @@ test fb_top_reg.registered_grant_sees_child_state {
   mut x     = fb_top_reg
   mut r0:U4 = 8
   mut r1:U4 = 8
-  mut bad   = 0
-  mut seen  = 0
+  mut bad:U64   = 0
+  mut seen:U64  = 0
   tick 12 {
     const rq:U8 = (clock * 37 + 11) & 0xFF
     x.rst = clock < 1
@@ -118,8 +118,8 @@ test fb_top_reg.registered_grant_sees_child_state {
       if q0 != 0 { r0 = g0 }
       if q1 != 0 { r1 = g1 }
       const sexp:U8 = (g1 << 4) | g0
-      seen += 1
-      if x.s != sexp { bad += 1 }
+      wrap seen = seen + 1
+      if x.s != sexp { wrap bad = bad + 1 }
     }
   }
   assert(seen == 11, "the comparisons ran")

@@ -54,6 +54,7 @@ void Inou_cgen::setup() {
 void Inou_cgen::to_cgen_verilog(Eprp_var& var) {
   LHD_BENCH("inou", "verilog_gen");
 
+  var.emitted_files.clear();
   Inou_cgen pp(var);
 
   auto dir    = pp.get_odir(var);
@@ -101,11 +102,26 @@ void Inou_cgen::to_cgen_verilog(Eprp_var& var) {
     }
   }
 
+  absl::flat_hash_map<std::string, std::string> paths;
+  for (const auto& g : var.graphs) {
+    if (!g) {
+      continue;
+    }
+    const auto name = g->get_name();
+    const auto path = Cgen_verilog::output_filename(name);
+    const auto [it, inserted] = paths.try_emplace(path, name);
+    if (!inserted && it->second != name) {
+      livehd::diag::err("inou.cgen", "output-file-collision", "io")
+          .msg("modules `{}` and `{}` both map to `{}`", it->second, name, path)
+          .fatal();
+    }
+  }
+
   for (const auto& g : var.graphs) {
     if (!g) {
       continue;
     }
     Cgen_verilog p(dir, srcmap, &flat_names);
-    p.do_from_graph(g);
+    var.emitted_files.push_back({std::string(g->get_name()), p.do_from_graph(g)});
   }
 }

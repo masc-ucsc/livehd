@@ -40,18 +40,18 @@
 - **Independent tests**: LiveHD scripts and BUILD rules must not access sibling
   benchmark repositories. Test inputs must be provided by this repository or
   declared build dependencies.
-- **Simulator**: `lhd sim` has ONE flow and no fallback. The design is native LLVM kernels
-  (`pass.lg2lnast` -> `pass/lnast_llvm`, one `<stem>.dut.json` + kernel objects per DUT), the testbench's `test`
-  blocks are lowered to ONE object beside them (`inou/prp/tb_llvm.cpp`, `drv.tb.o`), and the tests are run by the
-  standalone `lhd_simrt` (`lhd/lhd_sim_llvm_rt.cpp`, a separate small binary built beside `lhd`: it loads the
-  objects through OrcJIT, so there is no host compiler, no link step and no generated C++ anywhere). A design or run
+- **Simulator**: `lhd sim` uses the native LLVM flow. `sim/dut` uses `pass/lg2lnast` and the shared
+  `pass/lnast_llvm` emitter to produce kernel objects and a `<stem>.dut.json` descriptor for each DUT.
+  `sim/tb_llvm` emits `drv.tb.o` and its manifest from the selected post-uPass test roots and DUT descriptors.
+  `sim/driver` runs the standalone `lhd_simrt`
+  beside `lhd`. The runtime in `sim/runtime` loads the objects through OrcJIT. A design or run
   the flow cannot do is an error that names the construct, never a reroute. `sim.tune.backend=slop` is unsupported. A
   testbench that pokes the DUT's clock port (`acc.rclk = (clock & 1) == 0`) drives it as an explicit waveform: each
   `step` is then one clock event (rise kernels on a 0->1 change, fall kernels on 1->0). `acc.clk = clock` is the
   ordinary binding and changes nothing. File-preloaded memories (`std.readmemh/b`) and simulation-only `initial`
   programs (`$display`, `$value$plusargs`, `$fatal`) are read/interpreted by the runtime at power-on.
   Testbench values are exact-width LLVM integers (carried in 32/64-bit multiples, kept sign-extended; any width is
-  allowed): see `todo/livehd/2sl-llvm-only-sim.md` for the width rules and the measurements behind them.
+  allowed). See [the simulator architecture](sim/README.md) and [the width rules](todo/livehd/2s-sim.html#widths).
   `inou.cgen.sim` (the generated C++ class API) and `lhd compile --emit-dir sim:` were deleted: that emit kind is now
   an `unsupported` error pointing at `lhd sim` / `lhd pass lnast-llvm --emit-dir sim:DIR` (native kernels only).
 - **Sim checkpoints and observation**. The runtime writes native checkpoints under `<workdir>/ckpt/` with

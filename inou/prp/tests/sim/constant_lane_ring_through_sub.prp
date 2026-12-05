@@ -26,17 +26,17 @@ pub mod constant_lane_ring::[timecheck=false](d:U8) -> (o:U1@[], ctl:U8@[]) {
 
 test constant_lane_ring.constant_slice_breaks_false_port_cycle {
   mut acc = constant_lane_ring
-  mut bad_o = 0
-  mut bad_ctl = 0
+  mut bad_o:U64 = 0
+  mut bad_ctl:U64 = 0
   tick 6 {
     mut dv:U8 = clock + 20
     acc.d = dv
     step
     if acc.o != 1 {
-      bad_o = bad_o + 1
+      wrap bad_o = bad_o + 1
     }
     if acc.ctl != dv {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
   }
   assert(bad_o == 0, "the selected constant lane stays one")

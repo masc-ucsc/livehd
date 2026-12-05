@@ -208,11 +208,11 @@ Cone extract(hhds::Graph& graph, const std::string& root, const Cells& cells, co
     if (driver != n.get_driver_pin(c.output)) {
       throw std::runtime_error("unexpected cone output");
     }
-    std::vector<synth::Lid> fanins;
+    std::vector<synth::Lid> inputs;
     for (const auto& pin : c.inputs) {
-      fanins.push_back(self(self, n.get_sink_pin(pin).get_driver_pin(), label(n, pin)));
+      inputs.push_back(self(self, n.get_sink_pin(pin).get_driver_pin(), label(n, pin)));
     }
-    const auto value = cone.logic.add_lut(fanins, *liberty::cell_truth(c));
+    const auto value = cone.logic.add_lut(inputs, *liberty::cell_truth(c));
     values.emplace(id, value);
     busy.erase(id);
     return value;

@@ -45,8 +45,8 @@ mod array_two_carry_loop(err:U2, push:Bool, en:Bool, pe:U3, ok:U1, rs:U6) -> (o:
 test array_two_carry_loop.golden {
   mut dut  = array_two_carry_loop
   mut seed = 7
-  mut gq   = 0
-  mut gr   = 0
+  mut gq:U8 = 0
+  mut gr:U48 = 0
   tick 200 {
     seed = (seed * 1103515245 + 12345) & 0x7FFF_FFFF
     const err  = (seed >> 3) & 3
@@ -61,17 +61,17 @@ test array_two_carry_loop.golden {
     dut.pe   = pe
     dut.ok   = ok
     dut.rs   = rs
-    mut d = gq
-    mut e = gr
+    mut d:U8 = gq
+    mut e:U48 = gr
     if (err & 1) == 1 {
       d = 0
       e = 0
     }
     if push {
       const bit = 1 << pe
-      d = d - (d & bit) + (ok << pe)
+      wrap d = d - (d & bit) + (ok << pe)
       const slot = 63 << (6 * pe)
-      e = e - (e & slot) + (rs << (6 * pe))
+      wrap e = e - (e & slot) + (rs << (6 * pe))
     }
     if en {
       gq = d

@@ -72,11 +72,11 @@ pub mod slicering::[timecheck=false](x:U8, d:U8) -> (o:U16@[], ctl:U16@[],
 
 test slicering.slice_cones_split_across_an_instance {
   mut acc  = slicering
-  mut seen = 0
-  mut bad_ctl  = 0
-  mut bad_o    = 0
-  mut bad_tick = 0
-  mut bad_agree = 0
+  mut seen:U64 = 0
+  mut bad_ctl:U64  = 0
+  mut bad_o:U64    = 0
+  mut bad_tick:U64 = 0
+  mut bad_agree:U64 = 0
   tick 6 {
     mut xv:U8 = 10 + clock
     mut dv:U8 = 40 + clock
@@ -90,18 +90,18 @@ test slicering.slice_cones_split_across_an_instance {
     mut g_hi:U16 = g_fb ^ 0x5A
     mut g_bus:U16 = (g_hi * 256) + g_lo
 
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.tick_ok != dv {
-      bad_tick = bad_tick + 1
+      wrap bad_tick = bad_tick + 1
     }
     if acc.ctl != g_bus {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
     if acc.o != g_bus {
-      bad_o = bad_o + 1
+      wrap bad_o = bad_o + 1
     }
     if acc.o != acc.ctl {
-      bad_agree = bad_agree + 1
+      wrap bad_agree = bad_agree + 1
     }
   }
   assert(seen == 6, "the comparisons actually ran (guards against a vacuous pass)")

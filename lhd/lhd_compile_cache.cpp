@@ -51,6 +51,7 @@
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
 #include "semdiff.hpp"
+#include "sim_artifact_salt.hpp"
 #include "upass_runner.hpp"
 #include "upass_tolg.hpp"
 #include "woothash.hpp"
@@ -357,6 +358,7 @@ struct Graph_inventory {
   bool                               whole_design_only{false};
   std::map<std::string, Stored_unit> units;
   std::vector<std::string>           lnast_order;
+  std::optional<std::vector<size_t>> test_units;
   std::vector<Stored_mint>           mints;
   std::vector<Graph_row>             rows;
   std::vector<Artifact_file>         artifact_files;
@@ -982,6 +984,9 @@ std::string context_descriptor(const Options& opts) {
   if (uPass_tolg::sim_protocol_checks()) {
     text += "|sim_protocol_checks=1";
   }
+  if (opts.sim_elaborate_tests) {
+    text += "|sim_elaborate_tests=1";
+  }
   // Seed identity: scope_name alone is a stem/--top, so two different designs
   // in one workdir would otherwise alias one scope and inherit each other's
   // prior_units — which ghost pruning may then delete from a shared lg: dir.
@@ -1508,6 +1513,19 @@ void write_graph_inventory(const std::string& path, const Result& res, const std
   }
   w.EndArray();
   // Indexed like lnast_order (which skips null entries).
+  w.Key("test_units");
+  w.StartArray();
+  size_t test_index = 0;
+  for (const auto& ln : lnasts) {
+    if (!ln) {
+      continue;
+    }
+    if (ln->is_test()) {
+      w.Uint64(test_index);
+    }
+    ++test_index;
+  }
+  w.EndArray();
   w.Key("mints");
   w.StartArray();
   size_t index = 0;
@@ -1632,6 +1650,19 @@ std::optional<Graph_inventory> read_graph_inventory(const Result& res) {
       return std::nullopt;
     }
     inventory.lnast_order.emplace_back(name.GetString());
+  }
+  if (doc.HasMember("test_units")) {
+    if (!doc["test_units"].IsArray()) {
+      return std::nullopt;
+    }
+    auto& units = inventory.test_units.emplace();
+    for (const auto& index : doc["test_units"].GetArray()) {
+      if (!index.IsUint64() || index.GetUint64() >= inventory.lnast_order.size()
+          || (!units.empty() && index.GetUint64() <= units.back())) {
+        return std::nullopt;
+      }
+      units.push_back(index.GetUint64());
+    }
   }
   if (!doc.HasMember("mints") || !doc["mints"].IsArray()) {
     return std::nullopt;
@@ -1940,7 +1971,7 @@ std::string lnast_unit_dir(std::string_view snapshot_file) {
 
 std::string lowered_lnast_dir(size_t index) { return std::format("unit_{:08}", index); }
 
-constexpr std::string_view kCompactLnastMagic{"lhd.cln12"};  // cln12: 3f-fluid L fluidcheck flag (cln11: E fluid flag)
+constexpr std::string_view kCompactLnastMagic{"lhd.cln13"};  // test identity in the unit metadata
 
 // The header pairs the magic with the stored body's semantic hash. The defer
 // hit path compares it against the inventory row, so a snapshot that was
@@ -2006,6 +2037,10 @@ void save_compact_lnast(const std::shared_ptr<Lnast>& ln, const fs::path& dir, b
   }
   write_pod<uint8_t>(os, meta_flags);
   write_string(os, ln->get_lambda_kind());
+  write_pod<uint8_t>(os, ln->is_test());
+  if (ln->is_test()) {
+    write_string(os, ln->test_name());
+  }
   write_string(os, ln->get_simulation_init());
   write_string(os, ln->get_lg_name());
   // A restored concrete mod/pipe stores a metadata-only body because its
@@ -2241,6 +2276,9 @@ std::shared_ptr<Lnast> load_compact_lnast(const std::string& dir, std::string_vi
   ln->set_fluid((meta_flags & 32) != 0);
   ln->set_skip_fluidcheck((meta_flags & 64) != 0);
   ln->set_lambda_kind(read_string(is));
+  if (read_pod<uint8_t>(is) != 0) {
+    ln->set_test_name(read_string(is));
+  }
   const auto simulation_init = read_string(is);
   ln->set_lg_name(read_string(is));
   const auto tolg_flags = read_pod<uint8_t>(is);
@@ -3162,11 +3200,14 @@ bool compile_cache_restore_lg_artifact(Options& opts, Result& res, const std::st
   return true;
 }
 
-namespace {
-
-std::string sim_artifact_key(const Options& opts, const Result& res) {
+std::string compile_cache_sim_artifact_key(const Options& opts, const Result& res, std::string_view test_selector) {
+  if (!opts.incremental || res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty()) {
+    return {};
+  }
   std::string raw;
-  raw += "v1|";
+  raw += "v3|";
+  raw += kSimArtifactSalt;
+  raw += '|';
   raw += res.compile_cache_closure_key;
   raw += "|top=";
   raw += opts.top;
@@ -3174,8 +3215,23 @@ std::string sim_artifact_key(const Options& opts, const Result& res) {
   raw += opts.sim_observe ? "1" : "0";
   raw += "|bc=";
   raw += opts.sim_dump_bitcode ? "1" : "0";
-  raw += "|tb=";
-  raw += opts.sim_testbench_file;
+  // Positional order determines the selected source when several files have tests.
+  for (const auto& file : opts.files) {
+    raw += std::format("|src={}:{}", file.size(), file);
+  }
+  raw += "|test=";
+  raw += test_selector;
+  // Source closure keys cover parsed files. A library can be republished at
+  // the same path with the same interface and different simulation metadata.
+  for (const auto* inputs : {&opts.ins, &opts.in_dirs}) {
+    for (const auto& input : *inputs) {
+      const auto digest = steps::hash_path(input.path);
+      if (digest == 0) {
+        return {};
+      }
+      raw += std::format("|{}:{:016x}", input.kind, digest);
+    }
+  }
   auto sets = opts.sets;
   std::ranges::sort(sets);
   for (const auto& [k, v] : sets) {
@@ -3239,36 +3295,30 @@ std::string sim_artifact_key(const Options& opts, const Result& res) {
   return std::format("{:016x}", hash_bytes(raw));
 }
 
-}  // namespace
-
-bool compile_cache_restore_sim_artifact(Options& opts, Result& res, const std::string& simdir) {
-  if (!opts.incremental || res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty()
-      || res.compile_cache_clean_units.size() != res.compile_cache_unit_keys.size() || res.compile_cache_unit_keys.empty()) {
-    return false;
+std::optional<std::vector<livehd::sim::Dut>> compile_cache_restore_sim_artifact(std::string_view key, Result& res,
+                                                                             const std::string& simdir) {
+  if (key.empty() || res.compile_cache_clean_units.size() != res.compile_cache_unit_keys.size() || res.compile_cache_unit_keys.empty()) {
+    return std::nullopt;
   }
   if (livehd::debug::env<"LHD_SIM_LNAST_TIME">() != nullptr) {
-    return false;
+    return std::nullopt;
   }
   Phase_timer phase(res, "compile.cache.sim_artifact");
-  auto        expected = read_graph_inventory(res);
-  if (!expected || expected->closure_key != res.compile_cache_closure_key) {
-    return false;
-  }
   const fs::path cache_file = fs::path(simdir) / ".sim_dut_cache.txt";
   const auto     text       = livehd::file_utils::read_file(cache_file.string());
   if (!text) {
-    return false;
+    return std::nullopt;
   }
   std::istringstream in(*text);
   std::string        stored_key;
   std::string        recipe_step;
   if (!std::getline(in, stored_key) || !std::getline(in, recipe_step)) {
-    return false;
+    return std::nullopt;
   }
-  if (stored_key != sim_artifact_key(opts, res)) {
-    return false;
+  if (stored_key != key) {
+    return std::nullopt;
   }
-  size_t          checked = 0;
+  std::vector<livehd::sim::Dut> duts;
   std::string     line;
   std::error_code ec;
   while (std::getline(in, line)) {
@@ -3277,7 +3327,7 @@ bool compile_cache_restore_sim_artifact(Options& opts, Result& res, const std::s
     }
     const auto tab = line.find('\t');
     if (tab == std::string::npos) {
-      return false;
+      return std::nullopt;
     }
     const std::string name     = line.substr(0, tab);
     const uint64_t    exp_size = std::strtoull(line.c_str() + tab + 1, nullptr, 10);
@@ -3285,25 +3335,29 @@ bool compile_cache_restore_sim_artifact(Options& opts, Result& res, const std::s
     ec.clear();
     const auto sz = fs::file_size(p, ec);
     if (ec || sz != exp_size) {
-      return false;
+      return std::nullopt;
     }
-    ++checked;
+    constexpr std::string_view suffix = ".dut.json";
+    if (name.ends_with(suffix)) {
+      auto dut = livehd::sim::read_dut(simdir, std::string_view(name).substr(0, name.size() - suffix.size()));
+      if (!dut) {
+        return std::nullopt;
+      }
+      duts.push_back(std::move(*dut));
+    }
   }
-  if (checked == 0 || !fs::exists(fs::path(simdir) / "manifest.json", ec) || ec) {
-    return false;
+  if (duts.empty() || !fs::exists(fs::path(simdir) / "manifest.json", ec) || ec) {
+    return std::nullopt;
   }
-  res.compile_cache.hits += std::count_if(expected->rows.begin(), expected->rows.end(), [](const Graph_row& row) {
-    return row.has_body && row.design;
-  });
-  replay_pipeline_diags(*expected);
   if (!recipe_step.empty()) {
     res.recipe_steps.push_back(recipe_step);
   }
-  return true;
+  return duts;
 }
 
-void compile_cache_store_sim_artifact(const Options& opts, const Result& res, const std::string& simdir) {
-  if (!opts.incremental || res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty()) {
+void compile_cache_store_sim_artifact(std::string_view key, const Result& res, const std::string& simdir,
+                                      const std::vector<std::string>& emitted_files) {
+  if (key.empty()) {
     return;
   }
   std::string recipe_step;
@@ -3315,25 +3369,18 @@ void compile_cache_store_sim_artifact(const Options& opts, const Result& res, co
   }
   std::vector<std::pair<std::string, uint64_t>> files;
   std::error_code                               ec;
-  for (const auto& entry : fs::directory_iterator(simdir, ec)) {
-    if (ec || !entry.is_regular_file(ec)) {
-      continue;
+  for (const auto& name : emitted_files) {
+    const auto sz = fs::file_size(fs::path(simdir) / name, ec);
+    if (ec) {
+      return;
     }
-    const auto name = entry.path().filename().string();
-    if (name.ends_with(".dut.json") || name.ends_with(".llvm.o")
-        || (opts.sim_dump_bitcode && name.ends_with(".bc"))) {
-      ec.clear();
-      const auto sz = entry.file_size(ec);
-      if (!ec) {
-        files.emplace_back(name, sz);
-      }
-    }
+    files.emplace_back(name, sz);
   }
   if (files.empty()) {
     return;
   }
   std::ranges::sort(files);
-  std::string out = sim_artifact_key(opts, res) + "\n" + recipe_step + "\n";
+  std::string out = std::format("{}\n{}\n", key, recipe_step);
   for (const auto& [name, sz] : files) {
     out += std::format("{}\t{}\n", name, sz);
   }
@@ -3354,7 +3401,8 @@ void compile_cache_store_sim_artifact(const Options& opts, const Result& res, co
 }
 
 Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std::string& lib_path,
-                                           const std::vector<Compile_source>* deferred, std::string_view top) {
+                                           const std::vector<Compile_source>* deferred, std::string_view top, bool retain_lnasts,
+                                           const std::function<bool()>& reuse_duts) {
   if (res.compile_cache_scope.empty() || res.compile_cache_closure_key.empty()) {
     return Graph_restore::miss;
   }
@@ -3376,6 +3424,37 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
     return Graph_restore::miss;
   };
   try {
+    std::vector<std::shared_ptr<Lnast>> restored_forest;
+    if (full_clean && retain_lnasts) {
+      const auto dir = fs::path(res.compile_cache_scope) / "lg/lowered_ln";
+      if (expected->test_units) {
+        // The graph restore already supplies the compiled DUTs. Only the
+        // test roots need their lowered trees in memory for simulator setup.
+        restored_forest.reserve(expected->test_units->size());
+        for (const auto i : *expected->test_units) {
+          auto test = load_compact_lnast((dir / lowered_lnast_dir(i)).string(), expected->lnast_order[i]);
+          if (!test->is_test()) {
+            return refuse("cached test identity changed: ", expected->lnast_order[i]);
+          }
+          restored_forest.push_back(std::move(test));
+        }
+      } else {
+        for (size_t i = 0; i < expected->lnast_order.size(); ++i) {
+          auto unit = load_compact_lnast((dir / lowered_lnast_dir(i)).string(), expected->lnast_order[i]);
+          if (unit->is_test()) {
+            restored_forest.push_back(std::move(unit));
+          }
+        }
+      }
+      // When the final native DUTs are reusable, setup only consumes the lowered
+      // test roots. Leave the persisted graph generation unopened.
+      if (reuse_duts && reuse_duts()) {
+        var.lnasts = std::move(restored_forest);
+        res.compile_cache.hits += std::ranges::count_if(expected->rows, [](const auto& row) { return row.has_body && row.design; });
+        replay_pipeline_diags(*expected);
+        return Graph_restore::sim_artifacts;
+      }
+    }
     check_ir_body_magic(res.compile_cache_scope + "/lg", "graph_", kHhdsGraphBodyMagic, "compile cache lg:");
     auto& cache      = livehd::Hhds_graph_library::instance(res.compile_cache_scope + "/lg");
     bool  digestable = true;
@@ -3663,7 +3742,8 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
           continue;
         }
         const auto kind = ln->get_lambda_kind();
-        if ((kind == "mod" || kind == "pipe" || kind == "comb") && !cache.find_io(std::string(ln->get_graph_name()))) {
+        if (!ln->is_test() && (kind == "mod" || kind == "pipe" || kind == "comb")
+            && !cache.find_io(std::string(ln->get_graph_name()))) {
           const auto owner = owner_of(ln->get_top_module_name(), res);
           if (!owner.empty() && run_live.insert(owner).second) {
             missing_concrete_body = true;
@@ -3926,6 +4006,9 @@ Graph_restore compile_cache_restore_graphs(Result& res, Eprp_var& var, const std
     const size_t total_bodies = std::count_if(expected->rows.begin(), expected->rows.end(), design_body);
     const bool   total        = full_clean && restored_bodies == total_bodies && restored_bodies != 0;
     if (total) {
+      if (retain_lnasts) {
+        var.lnasts = std::move(restored_forest);
+      }
       // Total restore: pass.formal is handed no graph, so replaying the stored
       // set reproduces the cold diagnostics exactly. A partial restore was
       // already refused above when the generation carries any.
@@ -4290,7 +4373,7 @@ void compile_cache_store_graphs(Options& opts, Result& res, const Eprp_var& var,
     // a later overwrite of the user's lg: output from mutating the cache.
     copy_tree_files(lib_path, temp);
     const bool whole_design_only = std::any_of(rows.begin(), rows.end(), [](const Graph_row& row) { return row.snapshot_local; });
-    if (!whole_design_only && !var.lnasts.empty()) {
+    if ((!whole_design_only || opts.command == "sim") && !var.lnasts.empty()) {
       const auto lowered_dir = fs::path(temp) / "lowered_ln";
       fs::create_directories(lowered_dir);
       save_type_layouts(lowered_dir / "type_layouts.bin", var.pyrope_type_layouts.get());

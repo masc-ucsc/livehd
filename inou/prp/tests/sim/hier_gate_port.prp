@@ -76,10 +76,10 @@ pub mod hgp(clk:Clock, en:Bool, d:U8) -> (qdown:U8@[1], qup:U8@[1], ctl:U8@[1]) 
 
 test hgp.a_gate_means_the_same_thing_across_a_port {
   mut acc  = hgp
-  mut seen = 0
-  mut bad_down = 0
-  mut bad_up   = 0
-  mut bad_ctl  = 0
+  mut seen:U64 = 0
+  mut bad_down:U64 = 0
+  mut bad_up:U64   = 0
+  mut bad_ctl:U64  = 0
   tick 5 {
     // c0,c1 open -> load; c2,c3 closed -> HOLD; c4 reopens -> load.
     acc.en = (clock <= 1) or (clock == 4)
@@ -102,15 +102,15 @@ test hgp.a_gate_means_the_same_thing_across_a_port {
     if clock == 4 {
       golden = 88
     }
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.qdown != golden {
-      bad_down = bad_down + 1
+      wrap bad_down = bad_down + 1
     }
     if acc.qup != golden {
-      bad_up = bad_up + 1
+      wrap bad_up = bad_up + 1
     }
     if acc.ctl != dv {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
   }
   assert(seen == 5, "the comparisons actually ran (guards against a vacuous pass)")

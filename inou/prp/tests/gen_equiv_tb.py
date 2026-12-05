@@ -214,9 +214,8 @@ def top_level_split(txt):
     return parts + [cur]
 
 
-def pyrope_bool_ports(ppath, lam, word="Bool"):
-    # The ports of Pyrope lambda `lam` declared `Bool` (or `word`: `Clock`,
-    # `Reset`).
+def pyrope_ports_of_kind(ppath, lam, word="Bool"):
+    # Collect the ports by their Pyrope type, including flattened tuple leaves.
     try:
         txt = open(ppath).read()
     except OSError:
@@ -241,8 +240,10 @@ def pyrope_bool_ports(ppath, lam, word="Bool"):
                 tup = balanced_group(ty, 0)
                 if tup:
                     collect(tup[0], name + ".")
-            elif re.split(r'[@=\s]', ty, maxsplit=1)[0] == word:
-                bools.add(name)
+            else:
+                primitive = re.split(r'[@=(\s]', ty, maxsplit=1)[0]
+                if primitive == word or (word == "Signed" and re.fullmatch(r"S[1-9][0-9]*", primitive)):
+                    bools.add(name)
 
     collect(ins[0], "")
     collect(outs[0], "")
@@ -403,7 +404,7 @@ def pyrope_reset_active_low(ppath, lam, rst, n_resets):
     return bool(pols) and all(pols)
 
 
-def emit_pyrope(base, lam, clk, rst, data_in, outs, golden, bools=frozenset(), rst_low=False):
+def emit_pyrope(base, lam, clk, rst, data_in, outs, golden, bools=frozenset(), rst_low=False, signed=frozenset()):
     seq = clk is not None
     hs = hash_start_of(clk, rst)
     bind = uniq(lam, PRP_KEYWORDS | {n for n, _ in data_in} | {n for n, _ in outs})
@@ -423,14 +424,19 @@ def emit_pyrope(base, lam, clk, rst, data_in, outs, golden, bools=frozenset(), r
     a("")
     a("test %s.sig {" % base)
     a("  mut %s = %s" % (ACC, bind))
-    a("  mut %s   = 0x%X" % (S, SEED))
-    a("  mut %s = 0" % SIG)
+    a("  mut %s:U64   = 0x%X" % (S, SEED))
+    a("  mut %s:U64 = 0" % SIG)
     a("  tick %d {" % NCYC)
     for n, w in data_in:
-        a("    %s = %s * %d + %d" % (S, S, A, C))
+        a("    wrap %s = %s * %d + %d" % (S, S, A, C))
         ml = mask_lit_p(w)
         drive = S if ml is None else "%s & %s" % (S, ml)
-        a("    %s.%s = %s" % (ACC, pid(n), "Bool(%s)" % drive if n in bools else drive))
+        if n in bools:
+            drive = "Bool(%s)" % drive
+        elif n in signed:
+            sign_bit = 1 << (w - 1)
+            drive = "((%s) ^ 0x%x) - 0x%x" % (drive, sign_bit, sign_bit)
+        a("    %s.%s = %s" % (ACC, pid(n), drive))
     if rst:
         # A reset is Bool-like (a `Reset` port, or the minted `reset:Reset`):
         # poke the comparison itself.
@@ -442,7 +448,7 @@ def emit_pyrope(base, lam, clk, rst, data_in, outs, golden, bools=frozenset(), r
         ml = mask_lit_p(w)
         port = "U1(%s.%s)" % (ACC, pid(n)) if n in bools else "%s.%s" % (ACC, pid(n))
         val = port if ml is None else "(%s & %s)" % (port, ml)
-        a("%s%s = %s * %d + %s" % (ind, SIG, SIG, P, val))
+        a("%swrap %s = %s * %d + %s" % (ind, SIG, SIG, P, val))
     if seq:
         a("    }")
     a("  }")
@@ -505,8 +511,8 @@ def process(base, equiv_dir, workdir, do_setup):
         else:
             lam = pyrope_lambda_of(ppath, cand, None)
     lam = lam or pyrope_lambda_of(ppath, modname, lambda_of(modname))
-    resets = pyrope_bool_ports(ppath, lam, "Reset")
-    clk, rst, data_in, outs = classify(ports, pyrope_bool_ports(ppath, lam, "Clock"), resets)
+    resets = pyrope_ports_of_kind(ppath, lam, "Reset")
+    clk, rst, data_in, outs = classify(ports, pyrope_ports_of_kind(ppath, lam, "Clock"), resets)
     if not outs:
         raise GenError("no output ports to hash")
     if not data_in:
@@ -516,13 +522,14 @@ def process(base, equiv_dir, workdir, do_setup):
     tbp = os.path.join(equiv_dir, base + "_tb.prp")
     # A second `Reset` input (not the one the harness drives) is stimulus like
     # any data input, and a Reset is Bool-like: poke it as a Bool.
-    bools = pyrope_bool_ports(ppath, lam) | resets
+    bools = pyrope_ports_of_kind(ppath, lam) | resets
+    signed = pyrope_ports_of_kind(ppath, lam, "Signed")
     rst_low = rst is not None and pyrope_reset_active_low(ppath, lam, rst, len(resets))
 
     if do_setup:
         open(tbv, "w").write(emit_verilog(base, modname, clk, rst, data_in, outs, rst_low))
         golden = run_iverilog(base, vpath, tbv, workdir)
-        open(tbp, "w").write(emit_pyrope(base, lam, clk, rst, data_in, outs, golden, bools, rst_low))
+        open(tbp, "w").write(emit_pyrope(base, lam, clk, rst, data_in, outs, golden, bools, rst_low, signed))
         pubify_equiv.pubify(ppath)          # the _tb.prp imports the DUT -> it must be `pub`
         return ("setup-ok", golden)
     else:

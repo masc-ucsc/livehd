@@ -53,7 +53,7 @@ test compound.plus_eq_in_elif {
     } elif clock < 4 {
       const r = clock + 1
       dut.x = r
-      s += r * r
+      wrap s += r * r
     } else {
       dut.x = 0
     }
@@ -68,7 +68,7 @@ test compound.plus_eq_toplevel {
   tick 4 {
     const r = clock + 1
     dut.x = r
-    s += r * r
+    wrap s += r * r
     step
   }
   assert(s == 30, "1+4+9+16 via += at tick top level")
@@ -80,7 +80,7 @@ test compound.plus_eq_in_if_no_const {
   tick 4 {
     dut.x = 0
     if clock < 4 {
-      s += (clock + 1) * (clock + 1)
+      wrap s += (clock + 1) * (clock + 1)
     }
     step
   }
@@ -95,10 +95,10 @@ test compound.other_ops {
   mut sh:U16 = 1
   tick 4 {
     dut.x = 0
-    a  -= clock + 1            // 100 - (1+2+3+4) = 90
+    wrap a -= clock + 1        // 100 - (1+2+3+4) = 90
     o  |= 1 << clock           // 0b1111
-    m  *= 2                    // 16
-    sh <<= 1                   // 16
+    wrap m *= 2                // 16
+    wrap sh <<= 1              // 16
     step
   }
   assert(a == 90, "-=")
@@ -107,15 +107,15 @@ test compound.other_ops {
   assert(sh == 16, "<<=")
 }
 
-test compound.untyped_local_keeps_width {
+test compound.accumulator_width {
   mut dut = pass_through
-  mut s = 0
+  mut s:U26 = 0
   tick 40 {
     dut.x = 0
-    s += 1000000               // 40M needs 27 bits; the local is not sized from `1000000` alone
+    wrap s += 1000000          // 40M fits in 26 bits, the increment needs only 20
     step
   }
-  assert(s == 40000000, "an untyped accumulator does not truncate")
+  assert(s == 40000000, "the accumulator keeps all 26 bits")
 }
 
 // ============================================================
@@ -166,13 +166,13 @@ mod slice_src(a:U16) -> (o:U16@[0]) {
 
 test slice_src.plus_ranges_are_exact {
   mut x    = slice_src
-  mut seen = 0
+  mut seen:U3 = 0
   tick 4 {
     // bit 4 and bit 12 set in every value, so an extra bit shows up
     const av:U16 = 0x5A3C + clock * 0x0101
     x.a = av
     step
-    seen += 1
+    wrap seen += 1
     assert(x.o#[0..+4] == (av & 0xF), "o#[0..+4] is bits 0..=3")
     assert(x.o#[4..+4] == ((av >> 4) & 0xF), "o#[4..+4] is bits 4..=7")
     assert(x.o#[8..+4] == ((av >> 8) & 0xF), "o#[8..+4] is bits 8..=11")
@@ -207,11 +207,11 @@ test cast_source.width_casts_keep_unsigned_values {
     assert(dut.q == U8(128 + clock))
     assert(U1(clock < 2) == if clock < 2 { 1 } else { 0 })
     assert(U8(255) == 255)
-    assert(U8(0x180) == 128)
-    assert(U8(-1) == 255)
+    assert((0x180#[0..<8]) == 128)
+    assert(((-1)#[0..<8]) == 255)
     assert(U8(255) + 1 == 256)
     assert(U97(1 << 96) == 1 << 96)
-    assert(U97(-1) == (1 << 97) - 1)
+    assert((-1)#[0..<97] == (1 << 97) - 1)
   }
 }
 
@@ -261,8 +261,8 @@ test wide_reg.roundtrip {
 // a shift moves bits ABOVE 64 and they are still there afterwards.
 test wide_reg.arithmetic {
   mut acc = wide_reg
-  mut shifted:U97 = 0
-  mut summed:U97  = 0
+  mut shifted:U177 = 0
+  mut summed:U178  = 0
   tick 2 {
     acc.we  = true
     acc.din = 1

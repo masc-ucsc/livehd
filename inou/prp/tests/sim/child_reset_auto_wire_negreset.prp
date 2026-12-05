@@ -23,14 +23,14 @@ pub mod child_reset_auto_wire_negreset(clk:Clock, rst:Reset, en:Bool) -> (q:U8@[
 
 test child_reset_auto_wire_negreset.counts {
   mut d = child_reset_auto_wire_negreset
-  mut g = 7
-  mut bad = 0
+  mut g:U8 = 7
+  mut bad:U64 = 0
   tick 12 {
     d.rst = clock < 2
     d.en  = true
-    if clock < 2 { g = 7 } else { g += 1 }
+    if clock < 2 { g = 7 } else { wrap g += 1 }
     step
-    if d.q != g { bad += 1 }
+    if d.q != g { wrap bad = bad + 1 }
   }
   puts("negreset: g={g} bad={bad}")
   assert(bad == 0)

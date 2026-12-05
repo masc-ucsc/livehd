@@ -37,11 +37,11 @@ test counter.held_high(cycles:U20=20) {
 test counter.gated {
   mut acc      = counter
   mut en       = false
-  mut expected = 0
+  mut expected:U8 = 0
   mut v_final  = nil
   tick 20 {
     en = not en                       // this cycle's enable
-    if en { expected = expected + 1 } // golden mirror of count
+    if en { wrap expected = expected + 1 } // golden mirror of count
     acc.enable = en
     step
     v_final = acc.value

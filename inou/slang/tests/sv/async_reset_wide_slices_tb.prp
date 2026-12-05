@@ -18,6 +18,6 @@ test wide_slices.reset {
     assert((cycle == 0) implies (acc.q == first), "clocked arm")
     assert((cycle == 1 or cycle == 2) implies (acc.q == rst_val), "reset lost bits past 63 or did not hold")
     assert((cycle == 3) implies (acc.q == second), "clocked arm after release")
-    cycle += 1
+    wrap cycle += 1
   }
 }

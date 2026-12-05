@@ -83,6 +83,11 @@ EOF
     || fail "rejection of $label lacked the explanatory message: $out"
 }
 reject_param 'test:U8 = 2'    'Pyrope reserved test keyword' 'is reserved, so it cannot be a parameter name'
+reject_param 'cycles = 20' 'untyped integer' 'integer test parameter needs an explicit type'
+UNTYPED="$("$LHD" sim "$W/bad.prp" --setup-only --workdir "$W/bad" --diag-fmt jsonl 2>&1)" \
+  && fail "an untyped integer parameter was accepted"
+echo "$UNTYPED" | grep -Eq '"code":"test-param-needs-type".*"file":"[^"]*/bad.prp".*"start_line":6' \
+  || fail "the untyped integer parameter diagnostic lacked its source location: $UNTYPED"
 
 # A parameter is an ordinary name now: nothing becomes a C++ identifier, so what used to be refused (a C++ keyword, a
 # driver-internal name, a leading underscore, a backtick-escaped name) simulates like any other.

@@ -96,11 +96,11 @@ pub mod packtop::[timecheck=false](x:U8, d:U8) -> (out:U32@[], loc:U32@[],
 
 test packtop.one_port_in_one_port_out_slice_cones {
   mut acc  = packtop
-  mut seen = 0
-  mut bad_ctl   = 0
-  mut bad_loc   = 0
-  mut bad_out   = 0
-  mut bad_agree = 0
+  mut seen:U64 = 0
+  mut bad_ctl:U64   = 0
+  mut bad_loc:U64   = 0
+  mut bad_out:U64   = 0
+  mut bad_agree:U64 = 0
   tick 6 {
     mut xv:U8 = 10 + clock
     mut dv:U8 = 40 + clock
@@ -114,18 +114,18 @@ test packtop.one_port_in_one_port_out_slice_cones {
     mut g_hi:U32  = (g_ihi + 7) & 0xFFFF
     mut g_out:U32 = (g_hi * 65536) + g_lo
 
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.ctl != dv {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
     if acc.loc != g_out {
-      bad_loc = bad_loc + 1
+      wrap bad_loc = bad_loc + 1
     }
     if acc.out != g_out {
-      bad_out = bad_out + 1
+      wrap bad_out = bad_out + 1
     }
     if acc.out != acc.loc {
-      bad_agree = bad_agree + 1
+      wrap bad_agree = bad_agree + 1
     }
   }
   assert(seen == 6, "the comparisons actually ran (guards against a vacuous pass)")

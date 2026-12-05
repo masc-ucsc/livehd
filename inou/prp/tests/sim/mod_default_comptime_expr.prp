@@ -76,17 +76,17 @@ pub mod mod_default_comptime_expr(x:U8) -> (st0:U8@[0], st1:U8@[0], st2:U8@[0], 
 
 test mod_default_comptime_expr.run {
   mut d   = mod_default_comptime_expr
-  mut bad = 0
+  mut bad:U64 = 0
   tick 6 {
     const x:U8 = clock + 10
     d.x = x
     step
-    if d.st0 != x + 4 + 8 + 2 { bad += 1 }
-    if d.st1 != 3 + 4 + 3 + 16 { bad += 1 }
-    if d.st2 != x + 8 + 16 + 3 { bad += 1 }
-    if d.p != x + 15 { bad += 1 }
-    if d.fo != x + 30 { bad += 1 }
-    if d.g5 != x + 7 or d.g1 != x + 9 { bad += 1 }
+    if d.st0 != x + 4 + 8 + 2 { wrap bad = bad + 1 }
+    if d.st1 != 3 + 4 + 3 + 16 { wrap bad = bad + 1 }
+    if d.st2 != x + 8 + 16 + 3 { wrap bad = bad + 1 }
+    if d.p != x + 15 { wrap bad = bad + 1 }
+    if d.fo != x + 30 { wrap bad = bad + 1 }
+    if d.g5 != x + 7 or d.g1 != x + 9 { wrap bad = bad + 1 }
   }
   puts("bad={bad}")
   assert(bad == 0)

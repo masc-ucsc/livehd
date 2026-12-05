@@ -93,6 +93,7 @@ struct Lambda_extractor {
   // current def site, temp_* recover SSA-temp values, outer_non_const records
   // names disqualified from capture.
   absl::flat_hash_map<std::string, Dlop>                                   latest_outer_value;
+  absl::flat_hash_map<std::string, Lnast_nid>                              outer_integer_type;
   absl::flat_hash_map<std::string, absl::flat_hash_map<std::string, Dlop>> latest_outer_bundle;
   absl::flat_hash_map<std::string, Dlop>                                   temp_scalar_value;
   absl::flat_hash_map<std::string, absl::flat_hash_map<std::string, Dlop>> temp_bundle_value;
@@ -440,6 +441,7 @@ struct Lambda_extractor {
 
     auto invalidate = [&]() {
       latest_outer_value.erase(lhs_name);
+      outer_integer_type.erase(lhs_name);
       latest_outer_bundle.erase(lhs_name);
       latest_outer_import.erase(lhs_name);
       outer_non_const.insert(lhs_name);
@@ -480,6 +482,11 @@ struct Lambda_extractor {
         latest_outer_import[lhs_name] = imit->second;
         return;
       }
+      if (const auto import = latest_outer_import.find(rhs_text); import != latest_outer_import.end()) {
+        auto target = import->second;
+        latest_outer_import.try_emplace(lhs_name, std::move(target));
+        return;
+      }
       // Self-referential copy (`a = b`, both already outer values): the
       // `operator[]` insert can rehash the very map the iterator points into,
       // so materialize the source BEFORE the insert. Reading `it->second` as
@@ -489,6 +496,10 @@ struct Lambda_extractor {
       if (lvit != latest_outer_value.end()) {
         auto copy                    = lvit->second;
         latest_outer_value[lhs_name] = std::move(copy);
+        if (const auto type = outer_integer_type.find(rhs_text); type != outer_integer_type.end()) {
+          const auto bound = type->second;
+          outer_integer_type.try_emplace(lhs_name, bound);
+        }
         return;
       }
       auto lbit = latest_outer_bundle.find(rhs_text);
@@ -511,6 +522,7 @@ struct Lambda_extractor {
       return;
     }
 
+    const auto definition = lm->get_current_nid();
     move_to_child();
     const auto func_name = std::string(current_text());
     if (!move_to_sibling()) {
@@ -562,6 +574,32 @@ struct Lambda_extractor {
     auto new_lnast = std::make_shared<Lnast>(extracted_name);
     new_lnast->set_lambda_kind(func_kind);
     if (const auto& file_ln = lm->get_lnast(); file_ln) {
+      // The frontend attaches these attributes beside the definition in the
+      // enclosing file. The extracted unit owns them after the split.
+      std::optional<std::string_view> test_name;
+      bool is_test = false;
+      for (auto attr = file_ln->get_sibling_next(definition);
+           attr.is_valid() && Lnast_ntype::is_attr_set(file_ln->get_type(attr));
+           attr = file_ln->get_sibling_next(attr)) {
+        const auto target = file_ln->get_first_child(attr);
+        if (target.is_invalid() || file_ln->get_name(target) != func_name) {
+          break;
+        }
+        const auto key = file_ln->get_sibling_next(target);
+        const auto value = key.is_invalid() ? key : file_ln->get_sibling_next(key);
+        if (value.is_invalid() || !Lnast_ntype::is_const(file_ln->get_type(value))) {
+          continue;
+        }
+        const auto text = file_ln->get_name(value);
+        if (file_ln->get_name(key) == "test") {
+          is_test = text == "true";
+        } else if (file_ln->get_name(key) == "test_name" && text.size() >= 2 && text.front() == '\'' && text.back() == '\'') {
+          test_name = text.substr(1, text.size() - 2);
+        }
+      }
+      if (is_test) {
+        new_lnast->set_test_name(test_name.value_or(""));
+      }
       // Carry the source's Verilog origin, and the TIMING opt-out (this
       // lambda's own `::[timecheck=false]`, or an enclosing one) onto the
       // extracted per-lambda Lnast. The attribute relaxes timing only (user
@@ -682,6 +720,15 @@ struct Lambda_extractor {
           }
           auto it = latest_outer_value.find(name);
           if (it != latest_outer_value.end()) {
+            if (const auto type = outer_integer_type.find(name); new_lnast->is_test() && type != outer_integer_type.end()) {
+              const auto decl = new_lnast->add_child(stmts, Lnast_ntype::create_declare());
+              new_lnast->add_child(decl, Lnast_node::create_ref(name));
+              const auto saved = lm->save_cursor();
+              lm->move_to_nid(type->second);
+              copy_current_subtree(new_lnast, decl);
+              lm->restore_cursor(saved);
+              new_lnast->add_child(decl, Lnast_node::create_const("const"));
+            }
             auto a_idx = new_lnast->add_child(stmts, Lnast_ntype::create_store());
             new_lnast->add_child(a_idx, Lnast_node::create_ref(name));
             new_lnast->add_child(a_idx, Lnast_node::create_const(it->second.to_pyrope()));
@@ -735,7 +782,13 @@ struct Lambda_extractor {
       }
 
       lm->move_to_nid(c);
-      if (Lnast_ntype::is_store(t)) {
+      if (stmts_depth == 1 && (Lnast_ntype::is_declare(t) || Lnast_ntype::is_type_spec(t))) {
+        const auto name = ln->get_first_child(c);
+        const auto type = name.is_valid() ? ln->get_sibling_next(name) : name;
+        if (type.is_valid() && Lnast_ntype::is_prim_type_int(ln->get_type(type))) {
+          outer_integer_type.insert_or_assign(std::string(ln->get_name(name)), type);
+        }
+      } else if (Lnast_ntype::is_store(t)) {
         if (lm->current_num_children() <= 2) {  // scalar store routes to the assign capture (Task 1t: assign==store)
           process_assign();
         }

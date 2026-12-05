@@ -15,7 +15,7 @@ test signed_literal_mask.cases {
   mut dut = signed_literal_mask
   const addresses = [0, 3, 4, 0x80000000, 0x80000003, 0xFEDCBA9876543210, 0xFFFFFFFFFFFFFFFF]
   const mask64 = (1 << 64) - 1
-  mut iteration = 0
+  mut iteration:U64 = 0
   tick 7 {
     const address = addresses[iteration]
     const big = (1 << 129) | (address << 66) | 0x123456789ABCDEF
@@ -26,7 +26,7 @@ test signed_literal_mask.cases {
     assert(dut.all_bits == address, "negative all-ones mask")
     assert(dut.sum == ((address - 4) & mask64), "negative addend")
     assert(dut.wide == (big & -(1 << 70)), "negative mask across packed words")
-    iteration += 1
+    wrap iteration = iteration + 1
   }
   assert(iteration == 7, "all negative literal cases ran")
 }

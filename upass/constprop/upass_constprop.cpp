@@ -4587,7 +4587,12 @@ void uPass_constprop::process_func_call() {
     // below; only a non-scalar (tuple) or a runtime value lands here, and
     // stringify_bundle yields nullopt for the latter (then we bail like before).
     if (kind == Cast::to_string && actual.value.is_invalid() && !actual.var_name.empty()) {
-      if (auto s = stringify_bundle(st().get_bundle(actual.var_name)); s.has_value()) {
+      const auto bundle = st().get_bundle(actual.var_name);
+      if (lm->get_lnast()->is_test() && bundle && !bundle->has_named_top() && bundle->unnamed_top_count() == 0) {
+        move_to_parent();
+        return;  // a runtime scalar can have an empty elaboration bundle
+      }
+      if (auto s = stringify_bundle(bundle); s.has_value()) {
         args.push_back(*s);
         continue;
       }

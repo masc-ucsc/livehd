@@ -28,14 +28,14 @@ pub mod comb_untyped_bits_two_widths(a:U3, b:U6) -> (p:U3@[0], q:U6@[0], sp:U3@[
 
 test comb_untyped_bits_two_widths.t {
   mut dut = comb_untyped_bits_two_widths
-  mut bad = 0
+  mut bad:U64 = 0
   tick 8 {
     dut.a = 7 - clock
     dut.b = 40 + clock
     step
-    if dut.p != ((7 - clock + 1) & 7) >> 1 { bad += 1 }
-    if dut.q != (40 + clock + 1) >> 1 { bad += 1 }
-    if dut.sp != 7 - clock or dut.sq != 40 + clock { bad += 1 }
+    if dut.p != ((7 - clock + 1) & 7) >> 1 { wrap bad = bad + 1 }
+    if dut.q != (40 + clock + 1) >> 1 { wrap bad = bad + 1 }
+    if dut.sp != 7 - clock or dut.sq != 40 + clock { wrap bad = bad + 1 }
   }
   assert(bad == 0, "each call folds its own width")
 }

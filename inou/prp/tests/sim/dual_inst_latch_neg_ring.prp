@@ -99,12 +99,12 @@ pub mod duotop::[timecheck=false](f:U8, gsel:U8, n:U8, glow:Bool)
 
 test duotop.two_instances_one_ring {
   mut acc  = duotop
-  mut seen = 0
-  mut bad_ra   = 0
-  mut bad_rb   = 0
-  mut bad_nq   = 0
-  mut bad_ctl  = 0
-  mut g_lo:U16 = 0             // the active-low latch's state, across ticks
+  mut seen:U8 = 0
+  mut bad_ra:U8   = 0
+  mut bad_rb:U8   = 0
+  mut bad_nq:U8   = 0
+  mut bad_ctl:U8  = 0
+  mut g_lo:U8 = 0             // the active-low latch's state, across ticks
   tick 8 {
     mut fv:U8   = 4 + clock
     mut gv:U8   = 2 + clock
@@ -124,18 +124,18 @@ test duotop.two_instances_one_ring {
     mut g_ea2:U16 = g_lo * gv
     mut g_ctl:U32 = (nv + gv) + (fv * nv)
 
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.ra != g_ea1 {
-      bad_ra = bad_ra + 1
+      wrap bad_ra = bad_ra + 1
     }
     if acc.rb != g_ea2 {
-      bad_rb = bad_rb + 1
+      wrap bad_rb = bad_rb + 1
     }
     if acc.nq != g_ea2 {
-      bad_nq = bad_nq + 1
+      wrap bad_nq = bad_nq + 1
     }
     if acc.ctl != g_ctl {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
   }
   assert(seen == 8, "the comparisons actually ran (guards against a vacuous pass)")

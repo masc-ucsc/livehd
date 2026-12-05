@@ -52,8 +52,8 @@ test ca_top.inactive_periods_hold_state {
   mut x     = ca_top
   mut c0:U4 = 0
   mut c1:U4 = 0
-  mut bad   = 0
-  mut seen  = 0
+  mut bad:U64   = 0
+  mut seen:U64  = 0
   tick 12 {
     const ev:U2    = U2((clock * 3) & 3)
     const act:Bool = (clock == 1) or (clock == 2) or (clock == 5) or (clock == 6) or (clock == 9)
@@ -66,8 +66,8 @@ test ca_top.inactive_periods_hold_state {
       if ev#[1] == 1 { wrap c1 += 1 }
     }
     const sexp:U8 = if act { (c1 << 4) | c0 } else { 0 }
-    seen += 1
-    if x.s != sexp { bad += 1 }
+    wrap seen = seen + 1
+    if x.s != sexp { wrap bad = bad + 1 }
   }
   assert(seen == 12, "the comparisons ran")
   assert(bad == 0, "a conditional rolled loop commits only while active")
@@ -77,8 +77,8 @@ test cb_top.inactive_periods_hold_state {
   mut x     = cb_top
   mut c0:U4 = 0
   mut c1:U4 = 0
-  mut bad   = 0
-  mut seen  = 0
+  mut bad:U64   = 0
+  mut seen:U64  = 0
   tick 12 {
     const ev:U2    = U2((clock * 3) & 3)
     const act:Bool = (clock == 1) or (clock == 2) or (clock == 5) or (clock == 6) or (clock == 9)
@@ -90,8 +90,8 @@ test cb_top.inactive_periods_hold_state {
       if ev#[1] == 1 { wrap c1 += 1 }
     }
     const sexp:U8 = if act { (c1 << 4) | c0 } else { 0 }
-    seen += 1
-    if x.s != sexp { bad += 1 }
+    wrap seen = seen + 1
+    if x.s != sexp { wrap bad = bad + 1 }
   }
   assert(seen == 12, "the comparisons ran")
   assert(bad == 0, "a rolled loop inside a conditional call commits only while active")

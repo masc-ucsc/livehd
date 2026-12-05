@@ -1,18 +1,20 @@
 //  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// The run-time ABI of the LLVM testbench flow (todo/livehd/2sl-llvm-only-sim.md), shared by the generator
-// (inou/prp/tb_llvm) and the standalone runtime (lhd/lhd_sim_llvm_rt.cpp -> `lhd_simrt`). Header-only: the
-// runtime links none of the compiler.
+// The runtime ABI shared by sim/tb_llvm and the standalone lhd_simrt executable.
 
 #include <cstdint>
 
-namespace prp_tb {
+#include "integer_limits.hpp"
 
-constexpr unsigned kMaxTbWidth = 16384;
+namespace prp_tb {
 
 constexpr const char* kObject   = "drv.tb.o";
 constexpr const char* kManifest = "drv.tb.json";
+// Starting with this manifest version, a null callback disables checkpoint polling.
+inline constexpr unsigned kNullableCheckpointSchema = 4;
+// Unsigned parameters carry an extra zero sign bit in the native ABI.
+inline constexpr unsigned kMaxTbWidth = livehd::kMaxIntTypeWidth + 1;
 
 // The run-time ABI shared with lhd/lhd_sim_llvm_rt.cpp. A test function is
 //   int64_t tb_<n>(Rt* rt, uint64_t* state, const int64_t* args)
@@ -51,11 +53,15 @@ struct Rt {
   int64_t  period;       // number of DUT steps already taken, across all tick blocks
   int64_t  tick_index;   // local clock index, saved and restored at a checkpoint
   uint64_t* resolved_params;  // same word offsets as args, written for expression defaults
+  // Typed integer valueplusarg. The buffer arrives initialized to its fallback.
+  void (*integer_plusarg)(Rt* rt, int64_t key, uint32_t bits, uint32_t flags, uint64_t* words);
 };
 // Indices of the fields above in 64-bit words (the generated code addresses them that way).
 constexpr int         kRtAssert = 0, kRtPrint = 1, kRtCheckpoint = 2, kRtTrace = 3, kRtUnknown = 4, kRtStr = 5, kRtUndefined = 6,
                       kRtPlusarg = 7, kRtUser = 8, kRtCycle = 9, kRtCkptLeft = 10, kRtResume = 11, kRtResumeStmt = 12, kRtStop = 13,
                       kRtFrame = 14, kRtPeriod = 15, kRtTickIndex = 16, kRtResolvedParams = 17;
+constexpr int         kRtIntegerPlusarg = 18;
+constexpr uint32_t    kPlusargDefault = 1, kPlusargSigned = 2;
 constexpr const char* kTraceObject = "drv.tb.trace.o";
 
 }  // namespace prp_tb

@@ -13,10 +13,34 @@
 #include "cell.hpp"
 #include "graph_library_singleton.hpp"
 #include "gtest/gtest.h"
+#include "inou_cgen.hpp"
 #include "node_util.hpp"
+#include "pass.hpp"
 
 namespace {
 namespace gu = livehd::graph_util;
+
+TEST(CgenVerilog, CollidingOutputFilesFailBeforeEmission) {
+  const std::string directory = "verilog_collisions";
+  auto& library = livehd::Hhds_graph_library::instance("lgdb_" + directory);
+  Eprp_var design;
+  for (const char* name : {"nested/adder", "nested_adder"}) {
+    auto io = library.create_io(name);
+    ASSERT_NE(io, nullptr);
+    design.add(io->create_graph());
+  }
+  ASSERT_EQ(design.graphs.size(), 2);
+  std::filesystem::create_directories(directory);
+  Inou_cgen::setup();
+  try {
+    Pass::eprp.run_method_now("inou.cgen.verilog", design, {{"odir", directory}});
+    ADD_FAILURE() << "expected a filename collision";
+  } catch (const std::runtime_error& error) {
+    EXPECT_NE(std::string_view(error.what()).find("both map to `nested_adder.v`"), std::string_view::npos) << error.what();
+  }
+  EXPECT_TRUE(design.emitted_files.empty());
+  EXPECT_TRUE(std::filesystem::is_empty(directory));
+}
 
 TEST(CgenVerilog, StructuralWiringUsesPlainVerilogAndExplicitWidths) {
   const std::string name = "structural_wiring";
@@ -466,6 +490,59 @@ TEST(CgenVerilog, AsyncReadClockDoesNotSplitWriteDomain) {
     ASSERT_FALSE(text.empty());
     EXPECT_EQ(text.find("cgen_memory_multiclock_") != std::string::npos, distinct_write_clock);
   }
+}
+
+TEST(CgenVerilog, InterleavedArrayForwarding) {
+  const std::string name = "interleaved_array_forwarding";
+  auto& library = livehd::Hhds_graph_library::instance("lgdb_" + name);
+  auto io = library.create_io(name);
+  int port = 0;
+  for (const auto& [input, bits] : {std::tuple{"a", 2}, std::tuple{"b", 2}, std::tuple{"enable_low", 2},
+                                   std::tuple{"enable_high", 2}, std::tuple{"low", 8}, std::tuple{"high", 8}}) {
+    io->add_input(input, port++);
+    io->set_bits(input, bits);
+    io->set_unsign(input, true);
+  }
+  for (const auto* output : {"last_only", "both"}) {
+    io->add_output(output, port++);
+    io->set_bits(output, 8);
+    io->set_unsign(output, true);
+  }
+  auto graph = io->create_graph();
+  const auto mem = gu::create_typed_node(*graph, Ntype_op::Memory);
+  const auto constant = [&](int64_t v) { return gu::create_const(*graph, *Dlop::create_integer(v)); };
+  const auto pin = [&](const char* n, int block) {
+    return mem.create_sink_pin(Ntype::get_sink_pid(Ntype_op::Memory, n) + block * Ntype::Memory_port_stride);
+  };
+  constant(8).connect_sink(pin("bits", 0));
+  constant(4).connect_sink(pin("size", 0));
+  constant(2).connect_sink(pin("wensize", 0));
+  constant(Ntype::Memory_type_array).connect_sink(pin("type", 0));
+  constant(0b1110).connect_sink(pin("fwd", 0));
+  for (int write = 0; write < 2; ++write) {
+    const auto block = write * 2;
+    graph->get_input_pin("a").connect_sink(pin("addr", block));
+    graph->get_input_pin(write == 0 ? "low" : "high").connect_sink(pin("din", block));
+    graph->get_input_pin(write == 0 ? "enable_low" : "enable_high").connect_sink(pin("enable", block));
+    constant(Ntype::Memory_rdport_write).connect_sink(pin("rdport", block));
+  }
+  for (int read = 0; read < 2; ++read) {
+    const auto block = read * 2 + 1;
+    graph->get_input_pin("b").connect_sink(pin("addr", block));
+    constant(1).connect_sink(pin("enable", block));
+    constant(Ntype::Memory_rdport_async).connect_sink(pin("rdport", block));
+    const auto output = mem.create_driver_pin(2 + read);
+    gu::set_ubits(output, 8);
+    output.connect_sink(graph->get_output_pin(read == 0 ? "last_only" : "both"));
+  }
+  std::filesystem::create_directories(name);
+  ASSERT_NO_THROW(Cgen_verilog{name}.do_from_graph(graph));
+  std::ifstream input(name + "/" + name + ".v");
+  const std::string verilog{std::istreambuf_iterator<char>(input), {}};
+  EXPECT_NE(verilog.find("enable_high[1] &&"), std::string::npos) << verilog;
+  EXPECT_NE(verilog.find("enable_low[0] &&"), std::string::npos) << verilog;
+  EXPECT_NE(verilog.find("high[7:4]"), std::string::npos) << verilog;
+  EXPECT_NE(verilog.find("low[3:0]"), std::string::npos) << verilog;
 }
 
 // A graph-IO pin without a `bits` attr is declared with its GraphIO width also

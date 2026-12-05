@@ -6,12 +6,12 @@
 #include <string_view>
 #include <vector>
 
+#include "descriptor.hpp"
 #include "hhds/graph.hpp"
 
 // `lhd sim`: lgraph -> typed LNAST (pass.lg2lnast) -> native LLVM state kernels (lnast_llvm). Per DUT it writes the
 // kernel objects and `<stem>.dut.json` (the state layout, the kernel schedule and the activity-gating marks); the
-// testbench object inou/prp/tb_llvm lowers calls the kernels directly and reads and writes the port words in place.
-// No C++ is generated.
+// testbench from sim/tb_llvm calls the kernels directly and reads and writes the port words in place.
 namespace livehd::lnast_llvm {
 
 struct Sim_request {
@@ -35,7 +35,7 @@ struct Sim_request {
 struct Sim_emitted {
   bool                     ok = false;
   std::string              why;    // ok == false: what the flow does not cover (first reason)
-  std::vector<std::string> stems;  // native DUT descriptors written (`<stem>.dut.json`)
+  std::vector<sim::Dut>     duts;   // native DUT descriptors written (`<stem>.dut.json`)
   size_t                   words        = 0;
   size_t                   instructions = 0;
   size_t                   invalid_checks = 0;  // 3f-fluid C: residual invalid-read checks the kernels evaluate

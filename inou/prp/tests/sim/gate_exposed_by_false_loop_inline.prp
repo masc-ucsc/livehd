@@ -55,10 +55,10 @@ pub mod gexp::[timecheck=false](clk:Clock, en:Bool, a:U8) -> (q_echo:U8@[], q_cn
 
 test gexp.inlined_callee_gate_still_folds {
   mut acc  = gexp
-  mut seen = 0
-  mut bad_echo = 0
-  mut bad_cnt  = 0
-  mut bad_ctl  = 0
+  mut seen:U64 = 0
+  mut bad_echo:U64 = 0
+  mut bad_cnt:U64  = 0
+  mut bad_ctl:U64  = 0
   mut golden:U8 = 0
   tick 6 {
     // c0,c1 open -> load; c2,c3 closed -> HOLD; c4 reopens -> load; c5 holds.
@@ -69,15 +69,15 @@ test gexp.inlined_callee_gate_still_folds {
     if (clock <= 1) or (clock == 4) {
       golden = av + 4
     }
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.q_echo != (av + 1) {
-      bad_echo = bad_echo + 1
+      wrap bad_echo = bad_echo + 1
     }
     if acc.q_cnt != golden {
-      bad_cnt = bad_cnt + 1
+      wrap bad_cnt = bad_cnt + 1
     }
     if acc.ctl != av {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
   }
   assert(seen == 6, "the comparisons actually ran (guards against a vacuous pass)")

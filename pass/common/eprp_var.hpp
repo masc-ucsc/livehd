@@ -42,10 +42,17 @@ public:
   using Eprp_graphs = std::vector<std::shared_ptr<hhds::Graph>>;
   using Eprp_lnasts = std::vector<std::shared_ptr<Lnast>>;
 
+  struct Emitted_file {
+    std::string name;
+    std::string relative_path;
+  };
+
   Eprp_dict                                            dict;
   Eprp_dict                                            stage_dict;
   Eprp_graphs                                          graphs;
   Eprp_lnasts                                          lnasts;
+  // Files reported by the most recent file-emitting pass.
+  std::vector<Emitted_file>                             emitted_files;
   // Typed in-memory placement RC, consumed by pass.opentimer. No file round trip.
   std::shared_ptr<const livehd::physical::Parasitics>  physical_rc;
   // Ephemeral final-report handoff; consumed by pass.opentimer, never persisted.
@@ -97,6 +104,7 @@ public:
     stage_dict.clear();
     graphs.clear();
     lnasts.clear();
+    emitted_files.clear();
   }
 
   [[nodiscard]] bool empty() const { return dict.empty() && graphs.empty(); }

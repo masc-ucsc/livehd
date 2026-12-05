@@ -40,13 +40,13 @@ pub mod comb_array_output(a:U7) -> (w0:U8@[0], w1:U8@[0], l0:U8@[0], l1:U8@[0]) 
 
 test comb_array_output.lanes {
   mut dut = comb_array_output
-  mut bad = 0
+  mut bad:U64 = 0
   tick 16 {
     const a = (clock * 9) & 127        // 0, 9, ..., 126, 7: every bit toggles
     dut.a = a
     step
-    if dut.w0 != a or dut.w1 != a + 1 { bad += 1 }
-    if dut.l0 != (a ^ 4) or dut.l1 != a + 3 { bad += 1 }
+    if dut.w0 != a or dut.w1 != a + 1 { wrap bad = bad + 1 }
+    if dut.l0 != (a ^ 4) or dut.l1 != a + 3 { wrap bad = bad + 1 }
   }
   assert(bad == 0, "every lane of a comb's array output")
 }

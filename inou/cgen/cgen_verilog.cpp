@@ -24,6 +24,7 @@
 #include "iassert.hpp"
 #include "mask_eval.hpp"
 #include "node_util.hpp"  // //graph:graph — livehd::graph_util::* helpers
+#include "memory_ports.hpp"
 #include "sim_program.hpp"
 #include "split_selfref.hpp"  // //graph — pure-comb hierarchy false-loop repair
 #include "str_tools.hpp"
@@ -1158,6 +1159,10 @@ std::string Cgen_verilog::gen_mem_wrapper(const std::string& mod_name, int n_rd,
 }
 
 void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds::Node_class& node) {
+  using livehd::graph_util::Memory_access;
+  using livehd::graph_util::Memory_forwarding_row;
+  using livehd::graph_util::memory_accesses;
+  using livehd::graph_util::memory_read_output;
   note_src(fout, node);
   // Derived net names must be composed BEFORE escaping: an escaped identifier
   // ends at its terminating space, so escape-then-append yields `\mem _data`
@@ -1166,9 +1171,6 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
   const auto iraw  = std::string(default_instance_name(node));
   const auto image = livehd::graph_util::memory_image_of(node);
   auto       iname = memory_instance_name(node);
-
-  int n_rd_ports = 0;
-  int n_wr_ports = 0;
 
   struct Port_field {
     bool            rdport = false;
@@ -1293,13 +1295,15 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
       const auto& v               = const_of(drv);
       bool        rdport          = !v.is_known_false();
       port_vector[port_id].rdport = rdport;
-      if (rdport) {
-        ++n_rd_ports;
-      } else {
-        ++n_wr_ports;
-      }
     }
   }
+  const auto accesses = memory_accesses(port_vector, [](const auto& p) {
+    return p.addr.is_invalid() && p.din.is_invalid() && p.enable.is_invalid() ? Memory_access::absent
+           : p.rdport                                                      ? Memory_access::read
+                                                                           : Memory_access::write;
+  });
+  const auto n_rd_ports = static_cast<int>(accesses.reads.size());
+  const auto n_wr_ports = static_cast<int>(accesses.writes.size());
 
   int mem_addr_bits = 1;
   for (uint64_t n = mem_size > 1 ? static_cast<uint64_t>(mem_size - 1) : 0; n > 1; n >>= 1) {
@@ -1319,6 +1323,18 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
   // Computed here because it selects the emission style below, not just what
   // that style emits.
   const bool wants_read_all = live_dout_pids.contains(static_cast<uint32_t>(Ntype::Memory_readall_pid));
+  bool       needs_forwarding_chain = mem_type == Ntype::Memory_type_array && mem_wensize > 1;
+  if (mem_type == Ntype::Memory_type_array && !mem_fwd_dpin.is_invalid()) {
+    int previous = 0;
+    for (int r = 0; r < n_rd_ports; ++r) {
+      const auto row = Memory_forwarding_row(const_of(mem_fwd_dpin), n_wr_ports, r).prefix();
+      if (!row || *row < previous) {
+        needs_forwarding_chain = true;
+        break;
+      }
+      previous = *row;
+    }
+  }
 
   // ── Inline reg-array memory ────────────────────────────────────────────────
   // Taken when the `update` bus is driven (the entire array is (re)written from
@@ -1353,7 +1369,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
         .fatal();
     return;
   }
-  if (!mem_update_dpin.is_invalid() || wants_read_all || !mem_reset_dpin.is_invalid()) {
+  if (!mem_update_dpin.is_invalid() || wants_read_all || !mem_reset_dpin.is_invalid() || needs_forwarding_chain) {
     const bool      has_update = !mem_update_dpin.is_invalid();
     const int       lanes      = mem_wensize > 1 ? static_cast<int>(mem_wensize) : 1;  // write-enable lanes per entry
     const int       lane_w     = mem_bits / lanes;
@@ -1577,13 +1593,23 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
                                     ";\n"));
         }
       }
-      for (auto& p : port_vector) {
-        if (p.rdport || p.addr.is_invalid() || p.din.is_invalid() || invalid_const_addr(p.addr)) {
+      for (const auto write : accesses.writes) {
+        const auto& p = port_vector[write];
+        if (p.addr.is_invalid() || p.din.is_invalid() || invalid_const_addr(p.addr)) {
+          continue;
+        }
+        const auto address = get_wire_or_const(p.addr, mem_addr_bits, true);
+        if (lanes > 1) {
+          for (int lane = 0; lane < lanes; ++lane) {
+            const auto en = p.enable.is_invalid() ? "1'b1" : lane_text(p.enable, lane, 1);
+            fout->append(absl::StrCat("  if (", en, ") ", aname, "[", address, "][", (lane + 1) * lane_w - 1, ":",
+                                     lane * lane_w, "] = ", lane_text(p.din, lane * lane_w, lane_w), ";\n"));
+          }
           continue;
         }
         auto w = absl::StrCat(aname,
                               "[",
-                              get_wire_or_const(p.addr, mem_addr_bits, true),
+                              address,
                               "] = ",
                               get_wire_or_const(p.din, mem_bits, true),
                               ";\n");
@@ -1600,26 +1626,17 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
     // row reads the post-write array.
     bool comb_partial = false;
     if (!registered && mem_type == 2) {
-      int r = 0;
-      for (const auto& rp : port_vector) {
-        if (!rp.rdport) {
-          continue;
-        }
-        int w = 0;
-        for (const auto& wp : port_vector) {
-          if (wp.rdport) {
-            continue;
-          }
-          const int bit = r * n_wr_ports + w;
-          ++w;
+      for (int r = 0; r < n_rd_ports; ++r) {
+        for (int w = 0; w < n_wr_ports; ++w) {
+          const auto& wp = port_vector[accesses.writes[static_cast<size_t>(w)]];
           if (wp.addr.is_invalid() || wp.din.is_invalid()) {
             continue;
           }
-          if (!mem_fwd_dpin.is_invalid() && !const_of(mem_fwd_dpin).bit_test(bit)) {  // no matrix: every write
+          if (!mem_fwd_dpin.is_invalid()
+              && !Memory_forwarding_row(const_of(mem_fwd_dpin), n_wr_ports, r).selects(w)) {
             comb_partial = true;
           }
         }
-        ++r;
       }
     }
     const auto basename = absl::StrCat(aname, "_base");
@@ -1666,7 +1683,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
       // A read port nothing consumes simply has no dout pin, and nothing to
       // drive. NOT create_driver_pin, which is find-or-CREATE: a writer
       // quietly growing the caller's graph to name a net no one reads.
-      const auto dout_pid = static_cast<uint32_t>(n_wr_ports + n_rd_pos);
+      const auto dout_pid = memory_read_output(n_wr_ports, n_rd_pos);
       ++n_rd_pos;
       if (!live_dout_pids.contains(dout_pid)) {
         continue;
@@ -1689,16 +1706,11 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
         // matrix and reads the committed contents only -- see the routing
         // comment above.)
         const int                r = n_rd_pos - 1;
-        int                      w = -1;
         std::vector<std::string> lane_rhs;  // per-lane chains (wensize > 1), lane 0 first
-        for (auto it = port_vector.begin(); it != port_vector.end(); ++it) {
-          if (it->rdport) {
-            continue;
-          }
-          ++w;
-          const int  bit = r * n_wr_ports + w;
-          const bool fwd = !mem_fwd_dpin.is_invalid() && const_of(mem_fwd_dpin).bit_test(bit);
-          const bool udf = !mem_undef_dpin.is_invalid() && const_of(mem_undef_dpin).bit_test(bit);
+        for (int w = 0; w < n_wr_ports; ++w) {
+          const auto* it = &port_vector[accesses.writes[static_cast<size_t>(w)]];
+          const bool fwd = !mem_fwd_dpin.is_invalid() && Memory_forwarding_row(const_of(mem_fwd_dpin), n_wr_ports, r).selects(w);
+          const bool udf = !mem_undef_dpin.is_invalid() && Memory_forwarding_row(const_of(mem_undef_dpin), n_wr_ports, r).selects(w);
           if ((!fwd && !udf) || it->addr.is_invalid() || it->din.is_invalid() || invalid_const_addr(it->addr)) {
             continue;
           }
@@ -1997,8 +2009,9 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
         // The dout driver pin for read port N is pid (n_wr_ports + N) — the
         // convention resolve_memory uses in lgyosys_tolg (`wrports + rdport`).
         // Enumerating all out pins here would wire every dout to every port.
-        if (live_dout_pids.contains(static_cast<uint32_t>(n_wr_ports + n_rd_pos))) {
-          auto dout_dpin = node.get_driver_pin(static_cast<hhds::Port_id>(n_wr_ports + n_rd_pos));  // find only
+        const auto dout_pid = memory_read_output(n_wr_ports, n_rd_pos);
+        if (live_dout_pids.contains(dout_pid)) {
+          auto dout_dpin = node.get_driver_pin(dout_pid);  // find only
           fout->append("  ,.rd_dout_", std::to_string(n_rd_pos), "(", get_wire_or_const(dout_dpin), ")\n");
         }
         ++n_rd_pos;
@@ -2083,10 +2096,8 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
     // of the write ports (upass.tolg mints the read ports in program order,
     // so the prefixes never shrink). Interleave each read after its prefix.
     std::vector<std::string> write_stmts;
-    for (auto& p : port_vector) {
-      if (p.rdport) {
-        continue;
-      }
+    for (const auto write : accesses.writes) {
+      const auto& p = port_vector[write];
       if (p.addr.is_invalid() || p.din.is_invalid()) {
         livehd::diag::err("inou.cgen", "mem-malformed", "internal")
             .msg("memory {} write port is not correctly configured", debug_name(node))
@@ -2102,19 +2113,23 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
     }
     size_t emitted  = 0;
     auto   n_rd_pos = 0;
-    for (auto& p : port_vector) {
-      if (!p.rdport) {
-        continue;
-      }
+    for (const auto read : accesses.reads) {
+      const auto& p = port_vector[read];
       if (p.addr.is_invalid()) {
         livehd::diag::err("inou.cgen", "mem-malformed", "internal")
             .msg("array {} read port is not correctly configured", debug_name(node))
             .fatal();
       }
-      size_t prefix = mem_fwd_dpin.is_invalid() ? write_stmts.size() : 0;  // no matrix: every write is seen
-      while (prefix < write_stmts.size()
-             && const_of(mem_fwd_dpin).bit_test(static_cast<int>(static_cast<size_t>(n_rd_pos) * write_stmts.size() + prefix))) {
-        ++prefix;
+      size_t prefix = write_stmts.size();  // no matrix: every write is seen
+      if (!mem_fwd_dpin.is_invalid()) {
+        const auto row = Memory_forwarding_row(const_of(mem_fwd_dpin), static_cast<int>(write_stmts.size()), n_rd_pos).prefix();
+        if (!row) {
+          livehd::diag::err("inou.cgen", "mem-ordering", "unsupported")
+              .msg("array {} read port {} has a forwarding row that is not a write prefix", debug_name(node), n_rd_pos)
+              .fatal();
+          return;
+        }
+        prefix = static_cast<size_t>(*row);
       }
       if (prefix < emitted) {
         livehd::diag::err("inou.cgen", "mem-ordering", "unsupported")
@@ -2125,7 +2140,7 @@ void Cgen_verilog::process_memory(std::shared_ptr<File_output> fout, const hhds:
         fout->append(write_stmts[emitted]);
       }
       // Same dout convention as type 0/1: read port N drives pid (n_wr_ports + N).
-      const auto dout_pid = static_cast<uint32_t>(n_wr_ports + n_rd_pos);
+      const auto dout_pid = memory_read_output(n_wr_ports, n_rd_pos);
       ++n_rd_pos;
       if (!live_dout_pids.contains(dout_pid)) {
         continue;  // read port nothing consumes: no net to drive
@@ -5017,7 +5032,11 @@ void Cgen_verilog::create_locals(std::shared_ptr<File_output> fout, hhds::Graph*
   }
 }
 
-void Cgen_verilog::do_from_graph(const std::shared_ptr<hhds::Graph>& graph) {
+std::string Cgen_verilog::output_filename(std::string_view name) {
+  return livehd::unit_file_stem(name) + ".v";
+}
+
+std::string Cgen_verilog::do_from_graph(const std::shared_ptr<hhds::Graph>& graph) {
   livehd::graph_util::require_sized_design(*graph, "inou.cgen.verilog");
   LHD_BENCH("pass", "cgen.verilog", graph->get_name());
 
@@ -5048,12 +5067,8 @@ void Cgen_verilog::do_from_graph(const std::shared_ptr<hhds::Graph>& graph) {
   map_segments_.clear();
   mem_wrappers_emitted_.clear();
 
-  std::string filename;
-  if (odir.empty()) {
-    filename = absl::StrCat(livehd::unit_file_stem(graph->get_name()), ".v");
-  } else {
-    filename = absl::StrCat(odir, "/", livehd::unit_file_stem(graph->get_name()), ".v");
-  }
+  auto relative_path = output_filename(graph->get_name());
+  const auto filename = odir.empty() ? relative_path : absl::StrCat(odir, "/", relative_path);
 
   auto fout = std::make_shared<File_output>(filename);
 
@@ -5122,4 +5137,5 @@ void Cgen_verilog::do_from_graph(const std::shared_ptr<hhds::Graph>& graph) {
   write_srcmap(fout, filename, graph->source_locator());
 
   --nrunning;
+  return relative_path;
 }

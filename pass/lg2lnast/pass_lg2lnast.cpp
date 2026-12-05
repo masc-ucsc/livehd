@@ -18,6 +18,7 @@
 #include "lnast.hpp"
 #include "lnast_builder.hpp"
 #include "lnast_stream.hpp"
+#include "memory_ports.hpp"
 #include "node_util.hpp"
 
 static Pass_plugin sample("pass_lg2lnast", Pass_lg2lnast::setup);
@@ -833,23 +834,17 @@ bool Lowering::decode_array_rows(const hhds::Node_class& node, Mem_rec& m) {
 // what the caller put there). A row that is not a prefix sets `why` to `not_prefix` and fails.
 bool Lowering::decode_fwd_rows(const Dlop& mat, const std::vector<Mem_port>& ports, int n_wr, std::vector<int>& prefix,
                                std::string_view not_prefix) {
-  int rd = 0;
-  for (size_t i = 0; i < ports.size(); ++i) {
-    if (ports[i].kind == Ntype::Memory_rdport_write) {
-      continue;
+  using livehd::graph_util::Memory_access;
+  const auto accesses = livehd::graph_util::memory_accesses(ports, [](const auto& port) {
+    return port.kind == Ntype::Memory_rdport_write ? Memory_access::write : Memory_access::read;
+  });
+  for (size_t ordinal = 0; ordinal < accesses.reads.size(); ++ordinal) {
+    const auto pre = livehd::graph_util::Memory_forwarding_row(mat, n_wr, static_cast<int>(ordinal)).prefix();
+    if (!pre) {
+      why = std::string(not_prefix);
+      return false;
     }
-    int pre = 0;
-    while (pre < n_wr && mat.bit_test(rd * n_wr + pre)) {
-      ++pre;
-    }
-    for (int w = pre; w < n_wr; ++w) {
-      if (mat.bit_test(rd * n_wr + w)) {
-        why = std::string(not_prefix);
-        return false;
-      }
-    }
-    prefix[i] = pre;
-    ++rd;
+    prefix[accesses.reads[ordinal]] = *pre;
   }
   return true;
 }
@@ -1007,21 +1002,19 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
     }
     raw_ports.push_back(pt);
   }
-  int n_write_total = 0;
-  for (const auto& pt : raw_ports) {
-    n_write_total += pt.kind == Ntype::Memory_rdport_write ? 1 : 0;
-  }
-  int read_ordinal = 0;
-  for (auto& pt : raw_ports) {
-    if (pt.kind != Ntype::Memory_rdport_write) {
-      if (auto it = outs.find(static_cast<hhds::Port_id>(n_write_total + read_ordinal)); it != outs.end()) {
-        pt.out = it->second;
-        m.uns  = is_unsign(pt.out);
-      }
-      ++read_ordinal;
+  using livehd::graph_util::Memory_access;
+  const auto accesses = livehd::graph_util::memory_accesses(raw_ports, [](const auto& port) {
+    return port.kind == Ntype::Memory_rdport_write ? Memory_access::write : Memory_access::read;
+  });
+  const auto n_write_total = static_cast<int>(accesses.writes.size());
+  for (size_t ordinal = 0; ordinal < accesses.reads.size(); ++ordinal) {
+    auto& port = raw_ports[accesses.reads[ordinal]];
+    if (auto it = outs.find(livehd::graph_util::memory_read_output(n_write_total, static_cast<int>(ordinal))); it != outs.end()) {
+      port.out = it->second;
+      m.uns = is_unsign(port.out);
     }
-    m.ports.push_back(pt);
   }
+  m.ports = std::move(raw_ports);
   m.clock = clk;
   if (auto it = outs.find(Ntype::Memory_readall_pid); it != outs.end()) {
     m.read_all = it->second;
@@ -1037,10 +1030,6 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
     // Ordering rows. Bit (r * n_wr + w): read ordinal r, write ordinal w. A `fwd` row is a prefix of the
     // writes whose new data the read sees on a collision; an `undef` (ordering none) collision is a
     // don't-care, read as the committed value; both at once has no ordering spelling.
-    int  n_wr_ports = 0;
-    for (const auto& pt : m.ports) {
-      n_wr_ports += pt.kind == Ntype::Memory_rdport_write ? 1 : 0;
-    }
     const Dlop* fwd_mat   = nullptr;
     bool        undef_set = false;
     if (auto d = get_driver_of_sink_name(node, "fwd"); !d.is_invalid() && !(d.is_const() && const_of(d).is_known_zero())) {
@@ -1063,7 +1052,7 @@ bool Lowering::declare_memory(const hhds::Node_class& node) {
     }
     if (fwd_mat != nullptr) {
       m.fwd_prefix.assign(m.ports.size(), 0);
-      if (!decode_fwd_rows(*fwd_mat, m.ports, n_wr_ports, m.fwd_prefix,
+      if (!decode_fwd_rows(*fwd_mat, m.ports, n_write_total, m.fwd_prefix,
                            "memory whose forwarding row is not a prefix of its write ports")) {
         return false;
       }

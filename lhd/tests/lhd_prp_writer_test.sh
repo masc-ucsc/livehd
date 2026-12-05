@@ -37,6 +37,15 @@ if section emit; then
   || fail "compile with pyrope: emission failed (or verifier count mismatch)"
 
 [ -f "$W/out/manifest.json" ] || fail "pyrope: emission produced no manifest"
+python3 - "$W/out" <<'PY' || fail "the Pyrope manifest does not describe the emitted sources"
+import json
+import pathlib
+import sys
+directory = pathlib.Path(sys.argv[1])
+units = json.loads((directory / 'manifest.json').read_text())['units']
+assert [(unit['name'], unit['file']) for unit in units] == [('writer_rich', 'writer_rich.prp')]
+assert (directory / units[0]['file']).is_file()
+PY
 
 TOP="$W/out/writer_rich.prp"
 [ -s "$TOP" ] || fail "missing emitted top unit writer_rich.prp"

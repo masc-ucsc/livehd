@@ -27,17 +27,17 @@ pub mod ptop(d:U8) -> (qp:U8@[1], qn:U8@[2]) {
 
 test ptop.halfcycle {
   mut acc  = ptop
-  mut bad  = 0
-  mut seen = 0
+  mut bad:U64  = 0
+  mut seen:U64 = 0
   tick 8 {
     acc.d = 11 + (17 * clock)
     step
     // CONTROL: qp is the parent's own posedge stage, correct independently of
     // the fall phase — so a failure below is specifically the negedge timing.
     if clock >= 1 {
-      seen = seen + 1
+      wrap seen = seen + 1
       if acc.qn != acc.qp {
-        bad = bad + 1
+        wrap bad = bad + 1
       }
     }
   }

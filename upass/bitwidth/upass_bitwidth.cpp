@@ -690,6 +690,11 @@ std::optional<Lnast_range> uPass_bitwidth::declared_type_of(std::string_view nam
   // that omits it, so the default must fit the input's declared type.
   // (Its unit is the definition being walked, or inlined: the active tree.)
   if (const auto param = Lnast_io_entry::default_value_param(lm->user_name(base)); !param.empty()) {
+    // Test defaults can depend on supplied parameters. The runtime checks the
+    // computed value only when that default is used.
+    if (lm->get_lnast()->is_test()) {
+      return std::nullopt;
+    }
     const auto& ios = lm->get_lnast()->io_meta();
     const auto* io  = ios.find(param);
     return io != nullptr && io->has_default ? port_envelope_of(param, ios) : std::nullopt;

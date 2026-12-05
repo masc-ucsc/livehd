@@ -41,6 +41,69 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
+exports_files(["integer_limits.hpp", "sim_llvm_object.hpp", "sim_llvm_target.hpp", "sim_native_abi.hpp"])
+
+cc_library(
+    name = "integer_limits",
+    hdrs = ["integer_limits.hpp"],
+    includes = ["."],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "sim_native_abi",
+    hdrs = ["sim_native_abi.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "sim_llvm_target",
+    hdrs = ["sim_llvm_target.hpp"],
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@llvm-project//llvm:Core",
+        "@llvm-project//llvm:MC",
+        "@llvm-project//llvm:Support",
+        "@llvm-project//llvm:Target",
+        "@llvm-project//llvm:TargetParser",
+    ],
+)
+
+cc_library(
+    name = "sim_llvm_object",
+    hdrs = ["sim_llvm_object.hpp"],
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@llvm-project//llvm:BitWriter",
+        "@llvm-project//llvm:Core",
+        "@llvm-project//llvm:Support",
+        "@llvm-project//llvm:Target",
+    ],
+)
+
+cc_library(
+    name = "sim_native_rt",
+    srcs = ["sim_native_rt.cpp"],
+    hdrs = ["sim_native_rt.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":sim_native_abi",
+        ":sim_llvm_target",
+        "@llvm-project//llvm:OrcJIT",
+        "@llvm-project//llvm:Support",
+    ] + select({
+        "@platforms//cpu:aarch64": ["@llvm-project//llvm:AArch64CodeGen", "@llvm-project//llvm:AArch64AsmParser"],
+        "@platforms//cpu:x86_64": ["@llvm-project//llvm:X86CodeGen", "@llvm-project//llvm:X86AsmParser"],
+        "//conditions:default": ["@llvm-project//llvm:AllTargetsCodeGens", "@llvm-project//llvm:AllTargetsAsmParsers"],
+    }),
+)
+
 # The simulation-only initialization IR (`initial` blocks with $display / $value$plusargs / $fatal), header-only: the
 # simulator runtime interprets it without linking the rest of core.
 cc_library(
@@ -97,6 +160,7 @@ cc_library(
             "*test*.cpp",
             "file_name.cpp",
             "file_utils.cpp",
+            "sim_native_rt.cpp",
         ],
     ),
     hdrs = glob(
@@ -110,6 +174,10 @@ cc_library(
             "option_text.hpp",
             "pyrope_ident.hpp",
             "pyrope_literal.hpp",
+            "sim_llvm_object.hpp",
+            "sim_llvm_target.hpp",
+            "sim_native_abi.hpp",
+            "sim_native_rt.hpp",
             "wide_decimal.hpp",
         ],
     ),

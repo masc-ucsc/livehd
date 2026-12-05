@@ -50,6 +50,7 @@ cc_library(
         "inline_sub.hpp",
         "io_decls.hpp",
         "loop_split.hpp",
+        "memory_ports.hpp",
         "width_validation.hpp",
         "node_util.hpp",
         "register_replica.hpp",

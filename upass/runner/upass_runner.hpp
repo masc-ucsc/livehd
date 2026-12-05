@@ -167,6 +167,9 @@ public:
   // for the func_extract pre-loop and whenever take_staging() is consumed.
   void set_materialize(bool m) { materialize_ = m; }
 
+  // Used by the elaborated testbench generator during parity testing.
+  void set_elaborate_test_ticks(bool enabled) { elaborate_test_ticks_ = enabled; }
+
   // The post-walk staging rewrite (the tree aegraph, upass/aeg): run on the
   // complete staging tree right before the post-walk DCE, under the DCE's own
   // gates. Injected by pass.upass so the runner does not link the e-graph
@@ -226,6 +229,8 @@ protected:
   // runner per tree).
   Symbol_table symbol_table_;
   bool         next_block_uncertain_{false};
+  bool         elaborate_test_ticks_{false};
+  std::string  tick_cycle_name_;
 
   // Cache of parsed const-operand literals (resolve_node_operands). Dlop::from_pyrope
   // is a pure function of the literal text but is shln-heavy for wide values, and
@@ -516,6 +521,8 @@ protected:
 
   void process_top() override;
   void process_stmts() override;
+  void walk_stmts(const Dlop* tick_index_max);
+  void bind_tick_cycle(const Dlop& max);
   void process_if() override;
   void process_lnast();
 
@@ -537,7 +544,7 @@ protected:
   void tick_uncertain_body();
   // Register every name a tick body stores to as an uncertain write, without
   // folding the body. Cursor-neutral.
-  void register_tick_body_writes();
+  void register_tick_body_writes(bool reset_ranges = false);
   // Strict bool (user ruling 2026-09-28 (20)) over a tick body, which is
   // emitted verbatim: a kind walk in statement order that reports what
   // typecheck and the call-site argument check would -- a poke of the wrong
@@ -548,7 +555,7 @@ protected:
   // A test block's `mut d = <unit>` (Symbol_table::instance_handles): record
   // the handle and its ports' declared facts. `dst` is the handle's name,
   // `rhs` the bound name.
-  void bind_instance_handle(std::string_view dst, std::string_view rhs);
+  std::optional<std::string> bind_instance_handle(std::string_view dst, std::string_view rhs);
   // A poke `store(d, field..., value)` into an instance handle: kind-checked
   // against the input like a call-site argument, then emitted verbatim (a
   // handle has no fields to write). False when the store is not one.

@@ -36,6 +36,6 @@ test arm_zero.reads_the_same_values {
     dut.a = 5
     step
     assert(dut.out == (if x == 0 { 0 } else { 5 }), "an arm proven 0 when selected still reads 0")
-    x += 1
+    wrap x += 1
   }
 }

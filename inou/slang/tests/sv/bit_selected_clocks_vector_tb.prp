@@ -34,6 +34,6 @@ test bit_selected_clocks.vector {
     assert((cycle == 4) implies (acc.q == 2), "enable bit 2")
     assert((cycle == 5) implies (acc.q == 3), "gate0 only")
     assert((cycle == 6) implies (acc.q == 1), "gate1 only")
-    cycle += 1
+    wrap cycle += 1
   }
 }

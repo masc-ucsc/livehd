@@ -225,6 +225,18 @@ LNAST_NODE( prim_type_reset, prim_type_reset )
 // flush that binds BY TYPE like `Reset`. Appended last for the same reason;
 // prim_type_clear is now the is_type upper bound.
 LNAST_NODE( prim_type_clear, prim_type_clear )
+// Testbench effects. Children are evaluated in order ahead of the effect.
+// sim_assert: condition, message (empty string if omitted), condition text;
+// optionally the two comparison operands and their left/operator/right spellings.
+// sim_print: print kind ("puts"/"print"), printable value.
+// sim_instance: instance name, resolved DUT artifact name.
+// sim_cycle: tick-local index name and exact inclusive maximum (minimum zero).
+LNAST_NODE( sim_assert, sim_assert )
+LNAST_NODE( sim_print, sim_print )
+LNAST_NODE( sim_instance, sim_instance )
+LNAST_NODE( sim_cycle, sim_cycle )
+// sim_cell_write: bound register reference and its new value.
+LNAST_NODE( sim_cell_write, sim_cell_write )
 // Task 1t — DELETED: `prim_type_type`/`prim_type_ref` (moved into the declare
 // `mode` enum), `comp_type_mixin` (FIXME stub), `unknown_type` (folded into the
 // `prim_type_none` sentinel above), `type_def` (→ declare mode==type), and

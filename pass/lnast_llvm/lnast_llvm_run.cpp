@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-#include "inou/cgen/sim_native_rt.hpp"
+#include "sim_native_rt.hpp"
 #include "wide_decimal.hpp"
 
 namespace {

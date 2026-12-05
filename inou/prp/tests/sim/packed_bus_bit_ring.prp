@@ -58,10 +58,10 @@ pub mod bitring::[timecheck=false](go:U1, d:U8) -> (q_resp:U8@[], q_req:U8@[], c
 
 test bitring.packed_buses_thread_at_bit_level {
   mut acc  = bitring
-  mut seen = 0
-  mut bad_resp = 0
-  mut bad_req  = 0
-  mut bad_ctl  = 0
+  mut seen:U64 = 0
+  mut bad_resp:U64 = 0
+  mut bad_req:U64  = 0
+  mut bad_ctl:U64  = 0
   tick 6 {
     mut gv:U1 = 0
     if clock == 1 or clock == 2 or clock == 4 {
@@ -71,19 +71,19 @@ test bitring.packed_buses_thread_at_bit_level {
     acc.go = gv
     acc.d  = dv
     step
-    seen = seen + 1
+    wrap seen = seen + 1
     // end-of-tick: cnt has incremented to clock+2, v holds gv.
     mut cntv:U8 = clock + 2
     mut g_resp:U8 = ((cntv << 1) & 0xFF) | gv
     mut g_req:U8  = (gv << 1) | (cntv & 1)
     if acc.q_resp != g_resp {
-      bad_resp = bad_resp + 1
+      wrap bad_resp = bad_resp + 1
     }
     if acc.q_req != g_req {
-      bad_req = bad_req + 1
+      wrap bad_req = bad_req + 1
     }
     if acc.ctl != dv {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
   }
   assert(seen == 6, "the comparisons actually ran (guards against a vacuous pass)")

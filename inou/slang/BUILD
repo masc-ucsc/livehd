@@ -21,7 +21,9 @@ cc_library(
         "@slang",  # Must be before pass because both have FMT and pass has priority (or slang fails)
     ] + [
         "//core",
+        "//core:integer_limits",
         "//core:pyrope_ident",
+        "//core:sim_program",
         "//pass/common:pass",
         "//pass/liberty:liberty_dff",
     ],

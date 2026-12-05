@@ -101,12 +101,12 @@ pub mod loop_body_reads_wire(a:U8, b:U16, sel:U8)
 
 test loop_body_reads_wire.values {
   mut x    = loop_body_reads_wire
-  mut seen = 0
-  mut badz = 0
-  mut bady = 0
-  mut badw = 0
-  mut bado = 0
-  mut badn = 0
+  mut seen:U64 = 0
+  mut badz:U64 = 0
+  mut bady:U64 = 0
+  mut badw:U64 = 0
+  mut bado:U64 = 0
+  mut badn:U64 = 0
   tick 16 {
     const av:U8  = (clock * 37 + 11) & 0xFF
     const bv:U16 = (clock * 40503 + 12345) & 0xFFFF
@@ -115,14 +115,14 @@ test loop_body_reads_wire.values {
     x.b   = bv
     x.sel = sv
     step
-    seen += 1
+    wrap seen = seen + 1
 
     const zexp = (av ^ 0) + (av ^ 1) + (av ^ 2) + (av ^ 3)
-    if x.z != zexp { badz += 1 }
-    if x.zw != zexp { badw += 1 }
+    if x.z != zexp { wrap badz = badz + 1 }
+    if x.zw != zexp { wrap badw = badw + 1 }
 
     const yexp = (bv & 3) + ((bv >> 2) & 3) + ((bv >> 4) & 3) + ((bv >> 6) & 3)
-    if x.y != yexp { bady += 1 }
+    if x.y != yexp { wrap bady = bady + 1 }
 
     // w == b ^ 0x5555; lane i picks bit (sel_i*4 + i) of it
     const wv:U16 = bv ^ 0x5555
@@ -131,8 +131,8 @@ test loop_body_reads_wire.values {
     const e2:U1 = (wv >> (((sv >> 4) & 3) * 4 + 2)) & 1
     const e3:U1 = (wv >> (((sv >> 6) & 3) * 4 + 3)) & 1
     const oexp:U4 = (e3 << 3) | (e2 << 2) | (e1 << 1) | e0
-    if x.o != oexp { bado += 1 }
-    if x.on != oexp { badn += 1 }
+    if x.o != oexp { wrap bado = bado + 1 }
+    if x.on != oexp { wrap badn = badn + 1 }
   }
   assert(seen == 16, "the comparisons ran")
   assert(badz == 0, "a wire driven after the loop is read by every iteration")

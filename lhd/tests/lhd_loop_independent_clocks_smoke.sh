@@ -49,8 +49,8 @@ test twoclk.t {
     const active = (clock % 2) == 0
     x.en = active
     x.inc = true
-    expected_a += 2
-    if active { expected_b += 2 }
+    wrap expected_a += 2
+    if active { wrap expected_b += 2 }
     step
     assert(x.sa == expected_a, "ungated domain advances while the other clock is closed")
     assert(x.sb == expected_b, "secondary domain holds and resumes independently")
@@ -98,8 +98,8 @@ test fusedg.t {
     const active = (clock % 2) == 0
     x.en = active
     x.a = 1
-    expected_first += 3
-    if active { expected_second += 5 }
+    wrap expected_first += 3
+    if active { wrap expected_second += 5 }
     step
     assert(x.first == expected_first, "fused ungated lanes advance independently")
     assert(x.second == expected_second, "fused gated lanes hold and resume")

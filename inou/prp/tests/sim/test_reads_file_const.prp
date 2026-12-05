@@ -28,11 +28,11 @@ test dut.reads_file_const {
   tick 2 { step }
   assert(d.o == 3 + K)
   assert(d.o + M == 11)
-  mut acc = 0
+  mut acc:S16 = 0
   tick M {
     d.a = K
     step
-    acc += d.o - T.lo
+    wrap acc += d.o - T.lo
   }
   puts("acc={acc}")
   assert(acc == M * (K + K - T.lo))

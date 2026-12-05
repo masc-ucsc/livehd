@@ -27,7 +27,7 @@ test clear_memory.flush_restores {
   tick 12 {
     d.reset = clock == 0
     d.we    = clock >= 1 and clock <= 4
-    d.wa    = clock - 1
+    d.wa    = (clock - 1)#[0..<2]
     d.din   = clock + 40
     d.flush = clock == 6
     d.ra    = clock % 4

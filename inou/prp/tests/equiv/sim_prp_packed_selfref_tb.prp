@@ -9,13 +9,13 @@ const sim_prp_packed_selfref = import("sim_prp_packed_selfref.sim_prp_packed_sel
 
 test sim_prp_packed_selfref.sig {
   mut acc = sim_prp_packed_selfref
-  mut s   = 0x1234567890ABCDEF
-  mut sig = 0
+  mut s:U64   = 0x1234567890ABCDEF
+  mut sig:U64 = 0
   tick 1000 {
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.a = s & 0x3
     step
-    sig = sig * 1099511628211 + (acc.z & 0x3)
+    wrap sig = sig * 1099511628211 + (acc.z & 0x3)
   }
   assert((sig & 0x3FFFFFFFFFFFFFFF) == 410357246864856724, "signature mismatch vs iverilog golden sim_prp_packed_selfref")
 }

@@ -19,6 +19,6 @@ test icg_cell_hier.gate_up_and_down {
     assert(acc.up == want, "UP: a gate cell's output clocks the parent's flop")
     assert(acc.down == want, "DOWN: the gated clock reaches a child's clock port")
     assert(acc.ctl == 10 + i, "CONTROL: the ungated flop loads every cycle")
-    i += 1
+    wrap i += 1
   }
 }

@@ -79,24 +79,24 @@ pub mod enum_port_values(sel:U2) -> (dv:U8@[0], dw:U8@[0], q:U8@[1], hi:Bool@[0]
 
 test enum_port_values.run {
   mut t   = enum_port_values
-  mut bad = 0
+  mut bad:U64 = 0
   tick 8 {
     const sel:U2 = clock & 3
     const want   = 1 << sel      // the one-hot Dir entry `sel` picks
     t.sel = sel
     step
-    if t.dv != want { bad += 1 }
-    if t.dw != 4 { bad += 1 }
-    if t.q != want { bad += 1 }   // what this step latched
+    if t.dv != want { wrap bad = bad + 1 }
+    if t.dw != 4 { wrap bad = bad + 1 }
+    if t.q != want { wrap bad = bad + 1 }   // what this step latched
     if sel == 0 {
-      if not t.hi or not t.hum or t.bird { bad += 1 }
-      if t.sv != 6 or t.av != 40 { bad += 1 }
+      if not t.hi or not t.hum or t.bird { wrap bad = bad + 1 }
+      if t.sv != 6 or t.av != 40 { wrap bad = bad + 1 }
     } else {
-      if t.hi or t.hum or not t.bird { bad += 1 }
-      if t.sv != 5 or t.av != 5 { bad += 1 }
+      if t.hi or t.hum or not t.bird { wrap bad = bad + 1 }
+      if t.sv != 5 or t.av != 5 { wrap bad = bad + 1 }
     }
-    if t.sw != 3 or t.aw != 6 { bad += 1 }
-    if t.hv != (if sel == 2 { 4 } else { 1 }) or t.hw != 6 { bad += 1 }
+    if t.sw != 3 or t.aw != 6 { wrap bad = bad + 1 }
+    if t.hv != (if sel == 2 { 4 } else { 1 }) or t.hw != 6 { wrap bad = bad + 1 }
   }
   puts("bad={bad}")
   assert(bad == 0)

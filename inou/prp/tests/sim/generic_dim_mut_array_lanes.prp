@@ -47,15 +47,15 @@ pub mod generic_dim_mut_array_lanes(a:U4) -> (lq:U4@[0], lr:U4@[0], bq:U4@[0], b
 
 test generic_dim_mut_array_lanes.values {
   mut dut = generic_dim_mut_array_lanes
-  mut bad = 0
+  mut bad:U64 = 0
   tick 16 {
     dut.a = clock
     step
     const a0 = clock & 1
     const a1 = (clock >> 1) & 1
     const a2 = (clock >> 2) & 1
-    if dut.lq != clock or dut.lr != 0 { bad += 1 }
-    if dut.bq != ((a0 << 2) | a1) or dut.br != (a2 << 3) { bad += 1 }
+    if dut.lq != clock or dut.lr != 0 { wrap bad = bad + 1 }
+    if dut.bq != ((a0 << 2) | a1) or dut.br != (a2 << 3) { wrap bad = bad + 1 }
   }
   assert(bad == 0, "every lane of a generic-dim mut array, written or not")
 }

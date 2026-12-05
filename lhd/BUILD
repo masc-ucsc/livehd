@@ -104,6 +104,7 @@ genrule(
         "//pass/upass:pass_upass",
         "//upass/runner:upass_runner",  # the lowering itself: a genrule src of a cc_library hashes only THAT target's archive, and pass_upass's does not contain upass_runner.o
         "//upass/aeg:upass_aeg",  # the tree aegraph step the runner runs before its DCE
+        "//upass/func_extract:upass_func_extract",  # extracted lambda metadata, including test identities
         "//upass/tolg:upass_tolg",
     ] + select({
         "//:without_abc": [],
@@ -118,41 +119,12 @@ genrule(
           "namespace livehd { inline constexpr uint64_t kCompileSrcSalt = 0x%sULL; }\\n' \"$$h\" > $@",
 )
 
-# The profile-guided sim tuner's model (sim_profile.md §5-§8): the JSONL tune
-# store, the workdir lock and CoW retention (lhd_tune), and the pure sim policy
-# (lhd_sim_tune). Its own small library so lhd_sim_tune_test pins the policy
-# without linking the engine, and deliberately OUTSIDE :compile_salt -- no tune
-# change can touch a cached LNAST/LGraph, so none may cold-start a compile scope.
-cc_library(
-    name = "lhd_tune",
-    srcs = [
-        "lhd_sim_tune.cpp",
-        "lhd_tune.cpp",
-    ],
-    hdrs = [
-        "lhd_sim_tune.hpp",
-        "lhd_tune.hpp",
-    ],
-    copts = COPTS,
-    includes = ["."],
-    visibility = ["//visibility:public"],
-    deps = [
-        "//core:file_utils",
-        "//core:option_text",
-        "//core:serialization_hdrs",
-        "//inou/cgen:sim_tune_hdrs",
-        "@rapidjson",
-    ],
-)
-
-cc_test(
-    name = "lhd_sim_tune_test",
-    srcs = ["lhd_sim_tune_test.cpp"],
-    copts = COPTS,
-    deps = [
-        ":lhd_tune",
-        "@googletest//:gtest_main",
-    ],
+genrule(
+    name = "sim_artifact_salt",
+    srcs = ["lhd_kernel_sim.cpp", "//sim/dut:artifact_srcs"],
+    outs = ["sim_artifact_salt.hpp"],
+    cmd = "h=$$(cat $(SRCS) | (shasum -a 256 2>/dev/null || sha256sum) | cut -c1-16); " +
+          "printf '#pragma once\nnamespace lhd { inline constexpr char kSimArtifactSalt[] = \"%s\"; }\n' \"$$h\" > $@",
 )
 
 genrule(
@@ -242,6 +214,8 @@ cc_library(
         "formal_salt.hpp",
         "compile_salt.hpp",
         "physical_salt.hpp",
+        "sim_artifact_salt.hpp",
+        "//sim/tb_llvm:elaborated_salt",
         "lhd_compile_cache.cpp",
         "lhd_compile_cache.hpp",
         "lhd_kernel.cpp",
@@ -259,8 +233,6 @@ cc_library(
         "lhd_meta.cpp",
         "lhd_options.cpp",
         "lhd_result.cpp",
-        "lhd_sim_fuzz.cpp",
-        "lhd_sim_fuzz.hpp",
         "lhd_sim_options.cpp",
         "lhd_sim_options.hpp",
     ],
@@ -279,7 +251,11 @@ cc_library(
     deps = [
         ":export_file",
         ":flow_steps",
-        ":lhd_tune",
+        "//sim/driver:driver",
+        "//sim/driver:lhd_tune",
+        "//sim/dut",
+        "//sim/runtime:tb_abi",
+        "//sim/tb_llvm:elaborated",
         ":physical_cache",
         "//core",
         "//core:file_name",
@@ -359,17 +335,11 @@ config_setting(
     values = {"compilation_mode": "dbg"},
 )
 
-# The run-time half of the LLVM testbench flow (todo/livehd/2sl-llvm-only-sim.md): loads the DUT kernel objects
+# The run-time half of the LLVM testbench flow (todo/livehd/2s-sim.html): loads the DUT kernel objects
 # and the testbench object through OrcJIT and runs the tests. A small executable of its own on purpose --
 # starting the compiler binary costs over a second -- that links none of the compiler (the ABI is header-only).
 cc_binary(
     name = "lhd_simrt",
-    srcs = [
-        "lhd_sim_llvm_rt.cpp",
-        "lhd_sim_observe.cpp",
-        "lhd_sim_observe.hpp",
-    ],
-    copts = COPTS,
     additional_linker_inputs = select({
         "@platforms//os:macos": ["lhd_simrt_exports.txt"],
         "//conditions:default": [],
@@ -379,18 +349,7 @@ cc_binary(
         "//conditions:default": [],
     }),
     visibility = ["//visibility:public"],
-    deps = [
-        "//core:debug_env",
-        "//core:file_utils",
-        "//core:serialization_hdrs",
-        "//core:sim_program",
-        "//core:sim_values",
-        "//inou/cgen:sim_native_rt",
-        "//inou/prp:tb_abi",
-        "//inou/prp:tb_integer",
-        "@hlop//hlop",
-        "@rapidjson",
-    ],
+    deps = ["//sim/runtime"],
 )
 
 [cc_binary(

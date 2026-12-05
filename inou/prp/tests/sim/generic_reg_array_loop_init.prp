@@ -36,18 +36,18 @@ pub mod generic_reg_array_loop_init(en:Bool, d:U4, s:U2) -> (q:U4@[0]) {
 
 test generic_reg_array_loop_init.per_entry_reset {
   mut dut = generic_reg_array_loop_init
-  mut bad = 0
+  mut bad:U8 = 0
   tick 10 {
     dut.reset = clock < 2 or clock == 8
     dut.en    = clock == 6
     dut.d     = 5
-    dut.s     = if clock >= 2 and clock < 6 { clock - 2 } else { 1 }
+    dut.s     = if clock >= 2 and clock < 6 { (clock - 2)#[0..<2] } else { 1 }
     step
     if clock >= 2 and clock < 6 {
-      if dut.q != (15 & ~((1 << (clock - 1)) - 1)) { bad += 1 }   // row clock-2
+      if dut.q != (15 ^ (((1 << (clock - 1)) - 1) & 15)) { wrap bad += 1 }   // row clock-2
     }
-    if clock == 7 and dut.q != 5 { bad += 1 }     // written lane 1
-    if clock == 9 and dut.q != 12 { bad += 1 }    // reset restores row 1
+    if clock == 7 and dut.q != 5 { wrap bad += 1 }     // written lane 1
+    if clock == 9 and dut.q != 12 { wrap bad += 1 }    // reset restores row 1
   }
   assert(bad == 0, "every entry resets to its own loop-computed value")
 }

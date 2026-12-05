@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include <stdexcept>
 
+#include "integer_limits.hpp"
 #include "sim_program.hpp"
 #include "slang/ast/ASTVisitor.h"
 #include "slang/ast/symbols/VariableSymbols.h"
@@ -170,10 +171,10 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
     std::map<const ValueSymbol*, Sim_node> references;
     for (const auto* var : vars.vars) {
       const auto& type = var->getType().getCanonicalType();
-      if (!type.isString() && (!type.isIntegral() || type.getBitWidth() > 64)) {
+      if (!type.isString() && (!type.isIntegral() || type.getBitWidth() > livehd::kMaxIntTypeWidth)) {
         emit_unsupported(var->location,
                          "plusarg-type",
-                         "plusarg debug variables require strings or integral values of at most 64 bits");
+                         "plusarg debug variables require strings or integral values within the supported width limit");
         continue;
       }
       references.emplace(var,
@@ -211,8 +212,8 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
       const auto& type = e.type->getCanonicalType();
       const int   bits = type.isIntegral() ? static_cast<int>(type.getBitWidth()) : 0;
       const bool  sign = type.isSigned();
-      if (bits > 64) {
-        throw std::runtime_error("plusarg debug expressions wider than 64 bits are unsupported");
+      if (bits > static_cast<int>(livehd::kMaxIntTypeWidth)) {
+        throw std::runtime_error("plusarg debug expression is outside the supported integer width limit");
       }
       if (e.kind == ExpressionKind::NamedValue) {
         const auto& sym = e.as<NamedValueExpression>().symbol;
@@ -301,15 +302,8 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
           return {"str", value->str(), 0, false, {}};
         }
         if (value->isInteger() && !value->integer().hasUnknown()) {
-          auto number = value->integer().as<uint64_t>();
-          if (!number) {
-            if (auto signed_number = value->integer().as<int64_t>()) {
-              number = static_cast<uint64_t>(*signed_number);
-            }
-          }
-          if (number) {
-            return {"num", std::to_string(*number), bits, sign, {}};
-          }
+          const auto digits = value->integer().toString(slang::LiteralBase::Decimal, false);
+          return {"num", std::string(digits.data(), digits.size()), bits, sign, {}};
         }
       }
       throw std::runtime_error("unsupported expression in plusarg initialization");
@@ -432,7 +426,7 @@ void Slang_context::prepare_plusargs(const InstanceBodySymbol& body) {
         program.kids.push_back(std::move(decl));
       }
       program.kids.push_back(statement(block->getBody()));
-      (void)livehd::sim_ir::statement(program);  // Validate the complete backend vocabulary now.
+      (void)livehd::sim_ir::sv_statement(program);  // Validate the emitted expressions and variable identifiers.
       all.kids.push_back(std::move(program));
     } catch (const std::exception& e) {
       emit_unsupported(block->location, "plusarg-initialization", e.what());

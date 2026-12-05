@@ -54,7 +54,6 @@
 #include "liberty_slim.hpp"
 #include "liberty_text.hpp"
 #include "lnast.hpp"
-#include "lnast_sim.hpp"
 #include "log.hpp"
 #include "node_util.hpp"
 #include "option_text.hpp"
@@ -67,7 +66,6 @@
 #include "satopt_stages.hpp"
 #include "str_tools.hpp"
 #include "synth_policy.hpp"
-#include "tb_llvm.hpp"
 #include "width_validation.hpp"
 #include "woothash.hpp"
 
@@ -2493,6 +2491,7 @@ struct Manifest_unit {
   // post-upass io_meta/bw_meta side-channels (otherwise empty on adopt, see
   // lnast.hpp). A loaded import restores them and skips re-elaboration.
   const Lnast*              ln{nullptr};
+  std::string               relative_path;
 };
 
 // Persist the SSA io_meta side-channel as JSON. Each entry uses short keys to
@@ -2710,7 +2709,6 @@ void write_manifest(const std::string& dir, std::string_view kind, const std::ve
   }
   // `ln:` units live inside the hhds::Forest save (no per-unit file); the
   // per-unit file kinds carry a "file" entry.
-  std::string_view ext = kind == "pyrope" ? ".prp" : (kind == "verilog" ? ".v" : (kind == "lnast-dump" ? ".lnast" : ""));
   ofs << "{\"schema_version\":1,\"kind\":\"" << kind << "\",\"units\":[";
   bool first = true;
   for (const auto& u : units) {
@@ -2722,14 +2720,8 @@ void write_manifest(const std::string& dir, std::string_view kind, const std::ve
     if (u.ln && u.name != u.ln->get_top_module_name()) {
       ofs << ",\"module_name\":\"" << json_escape_min(u.ln->get_top_module_name()) << "\"";
     }
-    if (!ext.empty()) {
-      // Every per-unit writer runs the unit name through the ONE long-name
-      // policy (livehd::unit_file_stem): directory separators are collapsed (a
-      // path-qualified Pyrope import spells its graph `../lib/core.core`) and a
-      // name past NAME_MAX is shortened to a readable prefix plus a SHA-256.
-      // The manifest must name the file that actually landed on disk.
-      const std::string fname = livehd::unit_file_stem(u.name);
-      ofs << ",\"file\":\"" << json_escape_min(fname) << ext << "\"";
+    if (!u.relative_path.empty()) {
+      ofs << ",\"file\":\"" << json_escape_min(u.relative_path) << "\"";
     }
     ofs << ",\"content_hash\":\"" << std::format("{:016x}", u.hash) << "\"";
     if (!u.unit_kind.empty()) {
@@ -2755,6 +2747,9 @@ void write_manifest(const std::string& dir, std::string_view kind, const std::ve
       ofs << "]";
     }
     if (u.ln != nullptr) {
+      if (u.ln->is_test()) {
+        ofs << ",\"test_name\":\"" << json_escape_min(u.ln->test_name()) << '"';
+      }
       write_unit_meta(ofs, *u.ln);  // persist post-upass io_meta/bw_meta (ln: units)
     }
     ofs << "}";
@@ -2924,6 +2919,9 @@ void write_manifest(const std::string& dir, std::string_view kind, const std::ve
     Manifest_unit mu;  // unit_kind/verilog_origin/pubs keep their defaults
     mu.name = name;
     mu.hash = hash;
+    if (kind == "lnast-dump") {
+      mu.relative_path = livehd::unit_file_stem(name) + ".lnast";
+    }
     rich.push_back(std::move(mu));
   }
   write_manifest(dir, kind, rich);
@@ -3203,6 +3201,12 @@ std::vector<std::shared_ptr<Lnast>> load_ln_dir(const std::string& dir) {
         ln->set_lambda_kind(uk);
       }
     }
+    if (u.HasMember("test_name") && u["test_name"].IsString()) {
+      ln->set_test_name({u["test_name"].GetString(), u["test_name"].GetStringLength()});
+    } else if (ln->get_lambda_kind() == "comb" && module_name.substr(module_name.rfind('.') + 1).starts_with('%')) {
+      // Older forests retained the temporary unit name as their only test marker.
+      ln->set_test_name("");
+    }
     // A Verilog-read tree keeps Verilog semantics across the ln: round-trip
     // (e.g. open output ports are legal — see the tolg undriven/unresolved
     // origin gate), so a reloaded forest stays lenient.
@@ -3296,8 +3300,8 @@ void emit_lnast_dump_outputs(const std::vector<std::shared_ptr<Lnast>>& units, O
 // --set is merged, so the directory emit path (where each `.map` lands adjacent
 // to its `.v`) ships the source map by default while `--set cgen.srcmap=0` can
 // still turn it off.
-std::vector<std::string> cgen_into(Options& opts, Result& res, Eprp_var& input, const std::string& odir, bool default_srcmap,
-                                   std::string_view top) {
+std::vector<Eprp_var::Emitted_file> cgen_into(Options& opts, Result& res, Eprp_var& input, const std::string& odir,
+                                             bool default_srcmap, std::string_view top) {
   Eprp_var selected;
   if (!top.empty()) {
     const auto root = pick_top_graph(input, "", std::string(top), "", "compile", "inou.cgen.verilog");
@@ -3367,19 +3371,34 @@ std::vector<std::string> cgen_into(Options& opts, Result& res, Eprp_var& input, 
   merge_sets(opts, "compile.cgen", labels);  // user --set compile.cgen.srcmap=... overrides the seeded default
   run_step("inou.cgen.verilog", var, labels, opts, res);
 
-  std::vector<std::string> names;
-  names.reserve(var.graphs.size());
-  for (const auto& g : var.graphs) {
-    names.emplace_back(g->get_name());
-  }
-  std::sort(names.begin(), names.end());
-  for (const auto& n : names) {
-    auto f = std::format("{}/{}.v", odir, livehd::unit_file_stem(n));
+  auto files = std::move(var.emitted_files);
+  std::ranges::sort(files, {}, &Eprp_var::Emitted_file::name);
+  for (const auto& file : files) {
+    const auto f = std::format("{}/{}", odir, file.relative_path);
     if (::access(f.c_str(), R_OK) != 0) {
       throw Lhd_error{"internal", std::format("inou.cgen.verilog did not produce {}", f), "check the step log in --workdir"};
     }
   }
-  return names;
+  return files;
+}
+
+void write_emitted_manifest(const std::string& dir, std::string_view kind,
+                            const std::vector<Eprp_var::Emitted_file>& files) {
+  std::vector<Manifest_unit> manifest;
+  manifest.reserve(files.size());
+  for (const auto& file : files) {
+    const auto path = std::format("{}/{}", dir, file.relative_path);
+    const auto content = livehd::file_utils::read_file(path);
+    if (!content) {
+      throw Lhd_error{"internal", std::format("could not read emitted file {}", path), "check the step log in --workdir"};
+    }
+    Manifest_unit unit;
+    unit.name = file.name;
+    unit.hash = hash_bytes(*content);
+    unit.relative_path = file.relative_path;
+    manifest.push_back(std::move(unit));
+  }
+  write_manifest(dir, kind, manifest);
 }
 
 void emit_verilog_outputs(Options& opts, Result& res, Eprp_var& var) {
@@ -3397,13 +3416,8 @@ void emit_verilog_outputs(Options& opts, Result& res, Eprp_var& var) {
     if (e.kind != "verilog") {
       continue;
     }
-    auto                                          names = cgen_into(opts, res, var, e.path, /*default_srcmap=*/true, opts.top);
-    std::vector<std::pair<std::string, uint64_t>> manifest;
-    for (const auto& n : names) {
-      const auto content = livehd::file_utils::read_file(std::format("{}/{}.v", e.path, livehd::unit_file_stem(n)));
-      manifest.emplace_back(n, hash_bytes(content.value_or("")));
-    }
-    write_manifest(e.path, "verilog", manifest);
+    const auto files = cgen_into(opts, res, var, e.path, /*default_srcmap=*/true, opts.top);
+    write_emitted_manifest(e.path, "verilog", files);
     res.outputs.push_back(e.path);
   }
 
@@ -3414,153 +3428,17 @@ void emit_verilog_outputs(Options& opts, Result& res, Eprp_var& var) {
     // One declared file: per-module cgen into scratch, then a deterministic
     // (name-sorted) concatenation.
     auto          scratch = std::format("{}/cgen_{:03d}", workdir(opts), ++step_counter);
-    auto          names   = cgen_into(opts, res, var, scratch, /*default_srcmap=*/false, opts.top);
+    const auto    files   = cgen_into(opts, res, var, scratch, /*default_srcmap=*/false, opts.top);
     std::ofstream ofs(e.path);
     if (!ofs.is_open()) {
       throw Lhd_error{"config", std::format("could not write {}", e.path), ""};
     }
-    for (const auto& n : names) {
-      std::ifstream ifs(std::format("{}/{}.v", scratch, livehd::unit_file_stem(n)));
+    for (const auto& file : files) {
+      std::ifstream ifs(std::format("{}/{}", scratch, file.relative_path));
       ofs << ifs.rdbuf();
     }
     res.outputs.push_back(e.path);
   }
-}
-
-// The DUT side of `lhd sim`: lgraph -> typed LNAST -> native state kernels into `odir` (the stems it wrote).
-std::vector<std::string> sim_into(Options& opts, Result& res, Eprp_var& var, const std::string& odir) {
-  ensure_dir(odir);
-
-  // Resolve the full graph name once to disambiguate modules with the same entity name.
-  std::string top_full;
-  if (!opts.top.empty() && opts.top != "-auto-top") {
-    std::vector<std::string> names;
-    names.reserve(var.graphs.size());
-    for (const auto& g : var.graphs) {
-      if (g) {
-        names.emplace_back(g->get_name());
-      }
-    }
-    top_full = resolve_top_name(names, opts.top, "lhd.sim");
-    if (top_full.empty()) {
-      livehd::diag::warn("lhd.sim", "top-not-found", "name")
-          .msg("top '{}' matches no module (or is ambiguous); the VCD will not be rooted at it", opts.top)
-          .emit();
-      top_full = opts.top;
-    }
-  }
-
-  Eprp_var::Eprp_dict labels{
-      {"odir", odir}
-  };
-  if (opts.sim_observe) {
-    labels["observe"] = "true";
-  }
-  labels["runtime_support"] = opts.sim_runtime_support ? "true" : "false";
-  labels["incremental"]     = opts.incremental ? "true" : "false";
-  merge_sets(opts, "compile.cgen", labels);
-  // sim.* is the ONE sim vocabulary: the codegen
-  // options ride the same names as the runtime `lhd sim` command, and the
-  // compile.sim.* spelling does not exist (a --set of it errors with the
-  // inline sim.* suggestion).
-  for (const auto& [k, v] : opts.sets) {
-    if (k == "sim.vcd") {
-      labels["vcd"] = v;
-    } else if (k == "sim.vcd_fake_delay") {
-      labels["vcd_fake_delay"] = v;
-    } else if (k == "sim.slop_u") {
-      labels["slop_u"] = v;
-    } else if (k == "sim.debug") {
-      labels["debug"] = v;
-    } else if (k == "compile.unknown_zero") {
-      labels["unknown_zero"] = v;
-    } else if (k == "sim.unroll_sites") {
-      labels["unroll_sites"] = v;
-    }
-  }
-  // The tune vector always reaches cgen RESOLVED and concrete (explicit --set >
-  // sim.tune.file > the workdir's tuned decision > default), never through
-  // opts.sets: see Options::sim_tune.
-  labels["jobs"] = std::to_string(livehd::Job_manager::global().ceiling());
-  for (auto& [label, value] : sim_tune_codegen_labels(opts, res)) {
-    labels[label] = std::move(value);
-  }
-  // One knob, three shapes: false = no VCD, FILE = that path, true = a path
-  // derived from the top ("<entity>.vcd" next to wherever the binary runs).
-  if (auto it = labels.find("vcd"); it != labels.end()) {
-    if (it->second == "false" || it->second == "0" || it->second == "off") {
-      it->second.clear();
-    } else if (str_tools::parse_bool(it->second).value_or(false)) {
-      it->second = std::string{top_entity_of(top_full.empty() ? "sim" : top_full)} + ".vcd";
-    }
-  }
-  if (!top_full.empty()) {
-    labels["top"] = top_full;  // only the top module emits the VCD
-  }
-  // `lhd sim` has ONE flow (todo/livehd/2sl-llvm-only-sim.md): lgraph -> typed LNAST (pass.lg2lnast) -> native state
-  // kernels (pass/lnast_llvm), with the testbench lowered to an object beside them (inou/prp/tb_llvm). A design or run
-  // it cannot do is an error. The standalone kernel exporter is lhd pass lnast-llvm.
-  if (opts.command == "sim") {
-    std::string declined;
-    if (labels["backend"] == "slop") {
-      declined = "sim.tune.backend=slop: the generated-C++ Slop simulator was removed (the LLVM kernels are the only simulator)";
-    } else {
-      livehd::lnast_llvm::Sim_request request;
-      request.graphs       = var.graphs;
-      request.top          = top_full;
-      request.odir         = odir;
-      request.incremental  = opts.incremental;
-      request.dump_bitcode = opts.sim_dump_bitcode;
-      request.prune_dead   = !opts.sim_observe && !opts.sim_testbench_file.empty();
-      if (request.prune_dead) {
-        std::string err;
-        if (!prp_tb::discover_cells(opts.sim_testbench_file, request.observed_cells, err)) {
-          throw Lhd_error{"unsupported", err, ""};
-        }
-      }
-      if (auto uz = labels.find("unknown_zero"); uz != labels.end()) {
-        request.unknown_zero = str_tools::parse_bool(uz->second).value_or(false);
-      }
-      // sim.tune.dirty (the resolved tune vector): "true"/"false" when sim.tune.dirty itself is pinned (explicit or
-      // tune file), "auto" otherwise -- a pinned fence alone does not force the gating (sim_tune_codegen_labels)
-      if (auto d = labels.find("color_dirty"); d != labels.end() && d->second != "auto") {
-        request.dirty = str_tools::parse_bool(d->second).value_or(false) ? "on" : "off";
-      }
-      for (const auto& [k, v] : opts.sets) {
-        if (k == "pass.lg2lnast.passes") {
-          request.passes = v;
-        } else if (k == "sim.tune.region") {  // 3f-fluid TG2: token-region kernels (off | on | auto)
-          request.region = v;
-        }
-      }
-      // the last source holds the test blocks; the modules it imports are the DUTs
-      if (request.top.empty() && !opts.sim_testbench_file.empty()) {
-        std::vector<std::string> names;
-        for (const auto& graph : request.graphs) {
-          names.emplace_back(graph->get_name());
-        }
-        std::string err;
-        if (!prp_tb::discover_duts(opts.sim_testbench_file, names, request.duts, err)) {
-          throw Lhd_error{"unsupported", err, ""};
-        }
-      }
-      Phase_timer phase(res, "pass.lnast_sim");
-      const auto  emitted = livehd::lnast_llvm::emit_sim(request);
-      if (emitted.ok) {
-        res.recipe_steps.emplace_back(std::format("pass.lnast_sim words:{} instructions:{} invalid_checks:{}",
-                                                  emitted.words,
-                                                  emitted.instructions,
-                                                  emitted.invalid_checks));
-        return emitted.stems;
-      }
-      declined = emitted.why;
-    }
-    throw Lhd_error{"unsupported", std::format("`lhd sim` does not cover this run: {}", declined), ""};
-  }
-  // The generated C++ simulator (inou.cgen.sim) is gone: `--emit-dir sim:` is only the directory `lhd sim` writes.
-  throw Lhd_error{"unsupported",
-                  "`--emit-dir sim:` no longer generates a C++ simulator (inou.cgen.sim was removed)",
-                  "run `lhd sim` to simulate, or `lhd pass lnast-llvm --emit-dir sim:DIR` for the native kernels"};
 }
 
 // Locate a header staged in the bazel RUNFILES of the running binary (e.g. the
@@ -3667,43 +3545,6 @@ std::string find_header_in_runfiles(std::string_view header) {
   return result;
 }
 
-// `--emit-dir sim:DIR/` — the simulator directory `lhd sim` writes: the kernel objects of pass.lnast_sim plus a
-// manifest of their content hashes.
-void emit_sim_outputs(Options& opts, Result& res, Eprp_var& var) {
-  const auto* sim_out = find_slot(opts.emit_dirs, "sim");
-  if (sim_out == nullptr) {
-    return;
-  }
-  if (var.graphs.empty()) {
-    throw Lhd_error{"config",
-                    "no synthesizable modules to emit as sim:",
-                    "the design produced no LGraphs (a pure-comptime program has no module IO)"};
-  }
-  const auto&                                   dir   = sim_out->path;
-  const auto                                    stems = sim_into(opts, res, var, dir);
-  std::vector<std::pair<std::string, uint64_t>> manifest;
-  const auto                                    record = [&](const std::string& unit, const fs::path& path) {
-    const auto bytes = livehd::file_utils::read_file(path.string());
-    if (!bytes) {
-      throw Lhd_error{"config", "could not read simulator output " + path.string(), ""};
-    }
-    manifest.emplace_back(unit, hash_bytes(*bytes));
-  };
-  for (const auto& stem : stems) {
-    record(stem, fs::path(dir) / (stem + ".dut.json"));
-  }
-  for (const auto& entry : fs::directory_iterator(dir)) {
-    const auto filename = entry.path().filename().string();
-    if (filename.ends_with(".llvm.o")) {
-      record(filename, entry.path());
-    }
-  }
-  std::ranges::sort(manifest);
-  write_manifest(dir, "sim", manifest);
-  compile_cache_store_sim_artifact(opts, res, dir);
-  res.outputs.push_back(dir);
-}
-
 void emit_isabelle_outputs(Options& opts, Result& res, Eprp_var& var) {
   for (const auto& e : opts.emit_dirs) {
     if (e.kind != "isabelle") {
@@ -3773,30 +3614,7 @@ void emit_pyrope_outputs(Options& opts, Result& res, Eprp_var& var) {
     merge_sets(opts, "compile.prp_writer", labels);  // e.g. --set compile.prp_writer.debug=true
     run_step("pass.prp_writer", var, labels, opts, res);
 
-    // pass.prp_writer emits one .prp per SOURCE FILE (a file-level unit plus
-    // every `<file>.<entity>` lambda lifted out of it share `<file>.prp`), so
-    // the manifest is keyed on the file, not on each unit.
-    std::vector<std::string> names;
-    names.reserve(var.lnasts.size());
-    for (const auto& ln : var.lnasts) {
-      if (ln->is_template()) {
-        continue;  // never emitted (see pass.prp_writer)
-      }
-      std::string full(ln->get_top_module_name());
-      names.emplace_back(full.substr(0, full.find('.')));
-    }
-    std::sort(names.begin(), names.end());
-    names.erase(std::unique(names.begin(), names.end()), names.end());
-    std::vector<std::pair<std::string, uint64_t>> manifest;
-    for (const auto& n : names) {
-      auto       f       = std::format("{}/{}.prp", e.path, livehd::unit_file_stem(n));
-      const auto content = livehd::file_utils::read_file(f);
-      if (!content) {
-        throw Lhd_error{"internal", std::format("pass.prp_writer did not produce {}", f), "check the step log in --workdir"};
-      }
-      manifest.emplace_back(n, hash_bytes(*content));
-    }
-    write_manifest(e.path, "pyrope", manifest);
+    write_emitted_manifest(e.path, "pyrope", var.emitted_files);
     res.outputs.push_back(e.path);
   }
 }
@@ -3815,28 +3633,19 @@ void emit_pyrope_single_file(Options& opts, Result& res, Eprp_var& var) {
                     "no LNAST units to emit as pyrope",
                     "pyrope output needs source/ln: inputs (there is no LGraph -> LNAST decompiler)"};
   }
-  // One .prp per source FILE (see emit_pyrope_outputs): a one-file design is
-  // the single-file case even when the file holds several lambdas.
-  std::vector<std::string> names;
-  names.reserve(var.lnasts.size());
-  for (const auto& ln : var.lnasts) {
-    std::string full(ln->get_top_module_name());
-    names.emplace_back(full.substr(0, full.find('.')));
-  }
-  std::sort(names.begin(), names.end());
-  names.erase(std::unique(names.begin(), names.end()), names.end());
-  if (names.size() != 1) {
-    throw Lhd_error{"usage",
-                    std::format("--emit pyrope:{} is a single file, but the design has {} units", e->path, names.size()),
-                    "use --emit-dir pyrope:DIR/ for a multi-unit design (one .prp per unit)"};
-  }
   auto scratch = std::format("{}/prp_{:03d}", workdir(opts), ++step_counter);
   ensure_dir(scratch);
   Eprp_var::Eprp_dict labels;
   labels["odir"] = scratch;
   merge_sets(opts, "compile.prp_writer", labels);  // e.g. --set compile.prp_writer.debug=true
   run_step("pass.prp_writer", var, labels, opts, res);
-  auto          src = std::format("{}/{}.prp", scratch, livehd::unit_file_stem(names.front()));
+  if (var.emitted_files.size() != 1) {
+    throw Lhd_error{"usage",
+                    std::format("--emit pyrope:{} requires one output file, but the design emitted {}", e->path,
+                                var.emitted_files.size()),
+                    "use --emit-dir pyrope:DIR/ for a multi-file design"};
+  }
+  const auto    src = std::format("{}/{}", scratch, var.emitted_files.front().relative_path);
   std::ifstream ifs(src);
   if (!ifs.is_open()) {
     throw Lhd_error{"internal", std::format("pass.prp_writer did not produce {}", src), "check the step log in --workdir"};

@@ -103,7 +103,7 @@ test top.pulse_compression {
       dut.c_in = 0
       const r  = (((clock - 8) * 37) & 15) - 8
       dut.x    = r
-      sumsq   += r * r
+      wrap sumsq += r * r
     } else {
       dut.load = false
       dut.c_in = 0

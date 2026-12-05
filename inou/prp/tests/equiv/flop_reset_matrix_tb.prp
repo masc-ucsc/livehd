@@ -9,22 +9,22 @@ const matrix = import("flop_reset_matrix.matrix")
 
 test flop_reset_matrix.sig {
   mut acc = matrix
-  mut s   = 0x1234567890ABCDEF
-  mut sig = 0
+  mut s:U64   = 0x1234567890ABCDEF
+  mut sig:U64 = 0
   tick 1000 {
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.reset_n = Bool(s & 0x1)
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.en = Bool(s & 0x1)
     acc.reset = clock < 4
     step
     if clock >= 4 {
-      sig = sig * 1099511628211 + (acc.q_pp & 0xff)
-      sig = sig * 1099511628211 + (acc.q_pn & 0xff)
-      sig = sig * 1099511628211 + (acc.q_ps & 0xff)
-      sig = sig * 1099511628211 + (acc.q_np & 0xff)
-      sig = sig * 1099511628211 + (acc.q_nn & 0xff)
-      sig = sig * 1099511628211 + (acc.q_ns & 0xff)
+      wrap sig = sig * 1099511628211 + (acc.q_pp & 0xff)
+      wrap sig = sig * 1099511628211 + (acc.q_pn & 0xff)
+      wrap sig = sig * 1099511628211 + (acc.q_ps & 0xff)
+      wrap sig = sig * 1099511628211 + (acc.q_np & 0xff)
+      wrap sig = sig * 1099511628211 + (acc.q_nn & 0xff)
+      wrap sig = sig * 1099511628211 + (acc.q_ns & 0xff)
     }
   }
   assert((sig & 0x3FFFFFFFFFFFFFFF) == 867573074580689528, "signature mismatch vs iverilog golden flop_reset_matrix")

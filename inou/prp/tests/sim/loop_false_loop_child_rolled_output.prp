@@ -69,8 +69,8 @@ test fr_top.rolled_child_output_is_state_only {
   mut x    = fr_top
   mut r0:U4 = 8
   mut r1:U4 = 8
-  mut bad  = 0
-  mut seen = 0
+  mut bad:U64  = 0
+  mut seen:U64 = 0
   tick 12 {
     const rq:U8 = (clock * 37 + 11) & 0xFF
     x.rst = clock < 1
@@ -90,8 +90,8 @@ test fr_top.rolled_child_output_is_state_only {
     const m0:U4 = r0 | (r0 >> 1) | (r0 >> 2) | (r0 >> 3)
     const m1:U4 = r1 | (r1 >> 1) | (r1 >> 2) | (r1 >> 3)
     const gexp:U8 = ((q1 & ~m1) << 4) | (q0 & ~m0)
-    seen += 1
-    if x.g != gexp { bad += 1 }
+    wrap seen = seen + 1
+    if x.g != gexp { wrap bad = bad + 1 }
   }
   assert(seen == 12, "the comparisons ran")
   assert(bad == 0, "wire -> child reg -> wire is not a combinational loop")
@@ -101,8 +101,8 @@ test fr_top_reg.registered_grant_sees_child_state {
   mut x     = fr_top_reg
   mut r0:U4 = 8
   mut r1:U4 = 8
-  mut bad   = 0
-  mut seen  = 0
+  mut bad:U64   = 0
+  mut seen:U64  = 0
   tick 12 {
     const rq:U8 = (clock * 37 + 11) & 0xFF
     x.rst = clock < 1
@@ -123,8 +123,8 @@ test fr_top_reg.registered_grant_sees_child_state {
       if q0 != 0 { r0 = g0 }
       if q1 != 0 { r1 = g1 }
       const sexp:U8 = (g1 << 4) | g0
-      seen += 1
-      if x.s != sexp { bad += 1 }
+      wrap seen = seen + 1
+      if x.s != sexp { wrap bad = bad + 1 }
     }
   }
   assert(seen == 11, "the comparisons ran")

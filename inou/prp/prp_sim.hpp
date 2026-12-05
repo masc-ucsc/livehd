@@ -1,9 +1,7 @@
 //  This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
-// prp_sim -- the `test` blocks of a Pyrope file: their dotted names and parameters (`lhd sim --list-tests`, and the
-// test table the LLVM testbench flow reports). The simulator is inou/prp/tb_llvm.hpp + lhd/lhd_sim_llvm_rt.cpp; the
-// generated-C++ driver this header used to describe was removed (todo/livehd/2sl-llvm-only-sim.md).
+// Source declaration lookup for lhd sim --list-tests.
 
 #include <string>
 #include <vector>
@@ -30,9 +28,6 @@ struct Test_info {
 // success returns 0; on a parse error / no match returns non-zero + sets `err`.
 // The caller renders the result (e.g. JSON via tests_to_json, or a human list).
 int list_tests(const std::string& file, const std::string& test_sel, std::vector<Test_info>& tests, std::string& err);
-
-// Diagnose unsupported testbench loops before design elaboration tries to expand them.
-std::string unsupported_test_loop(const std::string& file, const std::string& test_sel);
 
 // Render `tests` as the canonical single-line `--list-tests` JSON — the SAME
 // shape the generated binary's `--list-tests` prints (so `lhd sim --list-tests`

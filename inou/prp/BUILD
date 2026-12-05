@@ -128,23 +128,6 @@ cc_library(
     ],
 )
 
-# The run-time ABI of the LLVM testbench flow, header-only: shared by tb_llvm.cpp (generator) and the standalone
-# `lhd_simrt` runtime, which must not link the compiler.
-cc_library(
-    name = "tb_abi",
-    hdrs = ["tb_abi.hpp"],
-    includes = ["."],
-    visibility = ["//visibility:public"],
-)
-
-cc_library(
-    name = "tb_integer",
-    hdrs = ["tb_integer.hpp"],
-    includes = ["."],
-    visibility = ["//visibility:public"],
-    deps = ["//core:sim_values", "@llvm-project//llvm:Support"],
-)
-
 cc_library(
     name = "inou_prp",
     srcs = glob(
@@ -167,10 +150,8 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         "//core",
-        ":tb_integer",
         "//core:serialization_hdrs",
         "//core:sim_values",
-        "//inou/cgen:sim_llvm_target",
         "//lnast",
         "//pass/common:pass",
         # THE attribute-name vocabulary (battr.hpp). Header-only, so this does
@@ -185,29 +166,7 @@ cc_library(
         # 2f-sim B0: prp_sim reads cgen_sim's per-module <stem>.iface.json
         # manifest instead of text-scraping the generated headers.
         "@rapidjson",
-        # tb_llvm: the testbench is lowered straight to an LLVM object (no generated C++).
-        "@llvm-project//llvm:BitWriter",
-        "@llvm-project//llvm:CodeGen",
-        "@llvm-project//llvm:Core",
-        "@llvm-project//llvm:MC",
-        "@llvm-project//llvm:Passes",
-        "@llvm-project//llvm:Support",
-        "@llvm-project//llvm:Target",
-        "@llvm-project//llvm:TargetParser",
-    ] + select({
-        "@platforms//cpu:aarch64": [
-            "@llvm-project//llvm:AArch64AsmParser",
-            "@llvm-project//llvm:AArch64CodeGen",
-        ],
-        "@platforms//cpu:x86_64": [
-            "@llvm-project//llvm:X86AsmParser",
-            "@llvm-project//llvm:X86CodeGen",
-        ],
-        "//conditions:default": [
-            "@llvm-project//llvm:AllTargetsAsmParsers",
-            "@llvm-project//llvm:AllTargetsCodeGens",
-        ],
-    }),
+    ],
     alwayslink = True,
 )
 

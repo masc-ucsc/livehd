@@ -4,6 +4,32 @@ load("//tools:regression.bzl", "cc_test")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 
+exports_files(["integer_transfer.hpp"], visibility = ["//sim/tb_llvm:__pkg__"])
+
+cc_library(
+    name = "integer_transfer",
+    hdrs = ["integer_transfer.hpp"],
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = ["//upass/core:lnast_ranges"],
+)
+
+cc_library(
+    name = "test_ranges",
+    srcs = ["test_ranges.cpp"],
+    hdrs = ["test_ranges.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [":integer_transfer"],
+)
+
+filegroup(
+    name = "test_range_sources",
+    srcs = ["test_ranges.cpp", "test_ranges.hpp"],
+    visibility = ["//sim/tb_llvm:__pkg__"],
+)
+
 cc_library(
     name = "upass_bitwidth",
     srcs = ["upass_bitwidth.cpp"],

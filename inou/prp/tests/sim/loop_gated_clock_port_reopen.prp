@@ -37,8 +37,8 @@ pub mod gl_top(clk:Clock, en:Bool, inc:Bool) -> (s:U8@[]) {
 test gl_top.lanes_resume_after_the_gate_reopens {
   mut x     = gl_top
   mut cnt:U8 = 0
-  mut bad   = 0
-  mut seen  = 0
+  mut bad:U64   = 0
+  mut seen:U64  = 0
   tick 10 {
     // c0,c1 open; c2,c3 closed; c4.. open again
     const en:Bool = (clock <= 1) or (clock >= 4)
@@ -46,8 +46,8 @@ test gl_top.lanes_resume_after_the_gate_reopens {
     x.inc = true
     step
     if en { wrap cnt += 1 }
-    seen += 1
-    if x.s != 2 * cnt { bad += 1 }
+    wrap seen = seen + 1
+    if x.s != 2 * cnt { wrap bad = bad + 1 }
   }
   assert(seen == 10, "the comparisons ran")
   assert(cnt == 8, "the gate reopened (guards against a vacuous pass)")

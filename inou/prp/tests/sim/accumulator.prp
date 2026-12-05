@@ -17,11 +17,11 @@ mod accumulator(din:U8) -> (sum:U32@[0]) {
 
 test accum.sum {
   mut acc      = accumulator
-  mut expected = 0
+  mut expected:U16 = 0
   mut s_final  = nil
   tick 8 {
     acc.din  = clock            // this cycle's input is the cycle index
-    expected = expected + clock // golden mirror: total += din
+    wrap expected = expected + clock // golden mirror: total += din
     step
     s_final = acc.sum
   }

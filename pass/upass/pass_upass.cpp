@@ -324,6 +324,7 @@ Pass_upass::Pass_upass(const Eprp_var& var) : Pass("pass.upass", var) {
   };
   capture_opt("verifier_pass");
   capture_opt("verifier_fail");
+  capture_opt("elaborate_test_ticks");
   capture_opt("coalescer");
   capture_opt("import_defer");
   capture_opt("inline");  // compile.upass.inline=false -> runner emits comb instances instead of inlining

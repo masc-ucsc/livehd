@@ -163,12 +163,12 @@ pub mod array_output_signed_lanes(a:S8) -> (o0:S8@[0], o1:S8@[0], c0:S8@[0], c1:
 
 test array_output_signed_lanes.t {
   mut dut = array_output_signed_lanes
-  mut bad = 0
+  mut bad:U64 = 0
   tick 6 {
     dut.a = clock - 3
     step
-    if dut.o0 != -3 or dut.o1 != clock - 3 { bad += 1 }
-    if dut.c0 != clock - 3 or dut.c1 != -4 { bad += 1 }
+    if dut.o0 != -3 or dut.o1 != clock - 3 { wrap bad = bad + 1 }
+    if dut.c0 != clock - 3 or dut.c1 != -4 { wrap bad = bad + 1 }
   }
   assert(bad == 0, "signed lanes of an array output")
 }

@@ -27,6 +27,7 @@
 #include "pass.hpp"
 #include "prp_builtins.hpp"
 #include "prp_import.hpp"
+#include "prp_string.hpp"
 #include "prpparse/lexer.hpp"
 #include "prpparse/parser.hpp"
 #include "prpparse/prp_diag.hpp"
@@ -2840,19 +2841,82 @@ void Prp2lnast::process_statement(TSNode n) {
           TSNode     cond_node       = nnc >= 1 ? ts_node_named_child(arg_tuple, 0) : TSNode{};
           const bool saved_in_assert = in_assert_lowering_;
           in_assert_lowering_        = true;  // `.[bw_max]`/`.[bw_min]` legal here
+          const bool runtime_assert = simulation_test_depth_ > 0 && fname == "assert";
+          const auto before_condition = lnast->get_last_child(builder.idx_stmts);
           Lnast_node cond_ref        = ts_node_is_null(cond_node) ? Lnast_node::create_const("true") : expr_to_node(cond_node);
+          const auto condition_value = lnast->get_last_child(builder.idx_stmts);
           // Lower the message (if any) BEFORE creating the cassert node so the
           // helper statements an interpolated string emits land ahead of the
           // assertion in source order (otherwise the message ref would dangle).
           bool       have_msg        = nnc >= 2;
           Lnast_node msg_ref;
           if (have_msg) {
-            msg_ref = expr_to_node(ts_node_named_child(arg_tuple, 1));
+            const auto message = ts_node_named_child(arg_tuple, 1);
+            if (runtime_assert) {
+              auto spelling = trim(get_text(message));
+              if (spelling.size() >= 2 && spelling.front() == '"' && spelling.back() == '"') {
+                spelling = spelling.substr(1, spelling.size() - 2);
+              }
+              msg_ref = Lnast_node::create_const(Dlop::create_string(spelling)->to_pyrope());
+            } else {
+              msg_ref = expr_to_node(message);
+            }
           }
           in_assert_lowering_ = saved_in_assert;
-          auto idx            = builder.add_child(Lnast_ntype::create_cassert());
+          auto idx = builder.add_child(runtime_assert ? Lnast_ntype::create_sim_assert() : Lnast_ntype::create_cassert());
           attach_loc(idx, n);  // source span → verifier can point at this assertion
           lnast->add_child(idx, cond_ref);
+          if (runtime_assert) {
+            lnast->add_child(idx, have_msg ? msg_ref : Lnast_node::create_const("''"));
+            const auto source = ts_node_is_null(cond_node) ? std::string{"true"} : std::string(trim(get_text(cond_node)));
+            lnast->add_child(idx, Lnast_node::create_const(Dlop::create_string(source)->to_pyrope()));
+            if (condition_value.is_valid() && condition_value != before_condition) {
+              const auto target = lnast->get_first_child(condition_value);
+              auto condition_expr = cond_node;
+              while (ts_node_named_child_count(condition_expr) == 1) {
+                const std::string_view type = ts_node_type(condition_expr);
+                if (type != "expression_item" && type != "paren_group" && type != "expression_list") {
+                  break;
+                }
+                condition_expr = ts_node_named_child(condition_expr, 0);
+              }
+              std::string left_text, operator_text, right_text;
+              bool simple = true;
+              for (const auto part : ts_node_named_children(condition_expr)) {
+                const std::string_view type = ts_node_type(part);
+                if (type == "binary_logical_op" || (type == "binary_compare_op" && !operator_text.empty())) {
+                  simple = false;
+                  break;
+                }
+                if (type == "binary_compare_op") {
+                  operator_text = trim(get_text(part));
+                } else {
+                  auto& side = operator_text.empty() ? left_text : right_text;
+                  if (!side.empty()) {
+                    side += ' ';
+                  }
+                  side += trim(get_text(part));
+                }
+              }
+              if (simple && target.is_valid() && lnast->get_name(target) == cond_ref.get_name() && !left_text.empty()
+                  && !right_text.empty() && (operator_text == "==" || operator_text == "!=" || operator_text == "<"
+                                             || operator_text == "<=" || operator_text == ">" || operator_text == ">=")) {
+                const auto left = lnast->get_sibling_next(target);
+                const auto right = left.is_invalid() ? left : lnast->get_sibling_next(left);
+                if (right.is_valid() && lnast->get_sibling_next(right).is_invalid()) {
+                  for (const auto& operand : {left, right}) {
+                    const auto name = lnast->get_name(operand);
+                    lnast->add_child(idx, Lnast_ntype::is_ref(lnast->get_type(operand)) ? Lnast_node::create_ref(name)
+                                                                                      : Lnast_node::create_const(name));
+                  }
+                  for (const auto& spelling : {left_text, operator_text, right_text}) {
+                    lnast->add_child(idx, Lnast_node::create_const(Dlop::create_string(spelling)->to_pyrope()));
+                  }
+                }
+              }
+            }
+            return;
+          }
           // The cassert NODE name does not survive upass re-emission, but its
           // CHILDREN do — so carry the obligation kind (assume / assert_always /
           // cassert) as a sentinel const child ahead of the optional user
@@ -2875,6 +2939,17 @@ void Prp2lnast::process_statement(TSNode n) {
           }
           return;
         }
+      }
+      const auto callee = canonical_escaped_ident(fname);
+      if (simulation_test_depth_ > 0 && (callee == "puts" || callee == "print")) {
+        const auto args = child_by_field(n, "argument");
+        const auto arg = ts_node_is_null(args) ? TSNode{} : ts_node_named_child(args, 0);
+        const auto value = ts_node_is_null(arg) ? Lnast_node::create_const("''") : expr_to_node(arg);
+        const auto idx = builder.add_child(Lnast_ntype::create_sim_print());
+        attach_loc(idx, n);
+        lnast->add_child(idx, Lnast_node::create_const(callee));
+        lnast->add_child(idx, value);
+        return;
       }
     }
   }
@@ -5310,9 +5385,10 @@ void Prp2lnast::process_step_statement(TSNode n) {
     return;
   }
 
+  const auto value = ts_node_is_null(count) ? Lnast_node::create_const("1") : expr_to_node(count);
   auto step_idx = builder.add_child(Lnast_ntype::create_step());
   attach_loc(step_idx, n);
-  lnast->add_child(step_idx, ts_node_is_null(count) ? Lnast_node::create_const("1") : expr_to_node(count));
+  lnast->add_child(step_idx, value);
 }
 
 void Prp2lnast::process_control_statement(TSNode n) {
@@ -9439,6 +9515,7 @@ void Prp2lnast::process_test_statement(TSNode n) {
   Capture_frame_guard test_frame(capture_frames_, Capture_frame{.test_scope = true, .lambda_name = test_name});
 
   auto fd_idx = builder.add_child(Lnast_ntype::create_func_def());
+  attach_loc(fd_idx, n);
   auto tmp    = builder.mint_tmp_ref();
   lnast->add_child(fd_idx, tmp);
   lnast->add_child(fd_idx, Lnast_node::create_const("comb"));
@@ -9449,6 +9526,7 @@ void Prp2lnast::process_test_statement(TSNode n) {
   // read_is_visible / prp_collect_sig_targets). The default-value expression is
   // the parameter's value when `--arg` does not override it. An in-flight
   // signature frame lets a later default read an earlier parameter.
+  std::vector<std::pair<std::string, TSNode>> defaults;
   inflight_name_scopes_.emplace_back();
   if (TSNode inp = child_by_field(n, "input"); !ts_node_is_null(inp)) {
     TSNode pending_typed{};
@@ -9457,10 +9535,31 @@ void Prp2lnast::process_test_statement(TSNode n) {
       if (!ts_node_is_null(pending_typed)) {
         emit_arg_assign(in_idx, pending_typed, pending_def, /*is_ref_mod=*/false, nullptr, "comb", /*is_io_output=*/false);
         if (TSNode id = child_by_field(pending_typed, "identifier"); !ts_node_is_null(id)) {
+          const auto type = child_by_field(pending_typed, "type");
+          if (ts_node_is_null(type)) {
+            const auto default_expr = prp_ast::unwrap_expression(pending_def);
+            const std::string_view default_kind(ts_node_type(default_expr));
+            const auto default_text = ts_node_is_null(default_expr) ? std::string_view{} : trim(get_text(default_expr));
+            auto inferred = Lnast_ntype::create_prim_type_none();
+            if (default_kind == "string_literal" || default_kind == "interpolated_string_literal") {
+              inferred = Lnast_ntype::create_prim_type_string();
+            } else if (default_text == "true" || default_text == "false") {
+              inferred = Lnast_ntype::create_prim_type_bool();
+            }
+            if (Lnast_ntype::is_prim_type_none(inferred)) {
+              report_error(id, "test-param-needs-type", "type", "an integer test parameter needs an explicit type",
+                           "declare a bounded integer type, e.g. cycles:U32");
+            } else {
+              lnast->add_child(lnast->get_last_child(in_idx), inferred);
+            }
+          }
           // User ruling 2026-09-28 (31): a test parameter named like a visible
           // file-scope const is shadowing, like a test local; like a lambda
           // input (35), one named like a type or a lambda (the DUT) is too.
           const auto pname = canonical_escaped_ident(get_text(id));
+          if (input_default_in_prologue(pending_def, "comb", /*is_io_output=*/false, /*is_vararg=*/false)) {
+            defaults.emplace_back(pname, pending_def);
+          }
           check_capture_shadow(pname, id);
           check_signature_shadow(pname, id, "test parameter");
           inflight_name_scopes_.back().emplace_back(get_text(id));
@@ -9494,9 +9593,68 @@ void Prp2lnast::process_test_statement(TSNode n) {
   lnast->add_child(fd_idx, Lnast_ntype::create_tuple_add());  // outputs
   auto body_idx = lnast->add_child(fd_idx, Lnast_ntype::create_stmts());
   builder.push_stmts(body_idx);
-  if (!ts_node_is_null(code)) {
+  flush_deferred_port_bounds();
+  for (const auto& [name, definition] : defaults) {
+    const auto value = expr_to_node(definition);
+    const auto store = builder.add_child(Lnast_ntype::create_store());
+    attach_loc(store, definition);
+    lnast->add_child(store, Lnast_node::create_ref(Lnast_io_entry::default_value_name(name)));
+    lnast->add_child(store, value);
+  }
+  const auto unsupported_loop = [](auto&& find, TSNode node) -> TSNode {
+    if (ts_node_is_null(node)) {
+      return {};
+    }
+    const std::string_view kind(ts_node_type(node));
+    if (kind == "for_statement" || kind == "while_statement" || kind == "loop_statement") {
+      return node;
+    }
+    if (kind != "lambda") {
+      for (const auto child : ts_node_named_children(node)) {
+        if (const auto loop = find(find, child); !ts_node_is_null(loop)) {
+          return loop;
+        }
+      }
+    }
+    return {};
+  };
+  if (const auto loop = unsupported_loop(unsupported_loop, code); !ts_node_is_null(loop)) {
+    // Preserve the diagnostic on the test root without expanding the loop or
+    // rejecting a different selected test in the same file.
+    const auto node = builder.add_child(Lnast_ntype::create_func_call());
+    attach_loc(node, loop);
+    lnast->add_child(node, builder.mint_tmp_ref());
+    lnast->add_child(node, Lnast_node::create_const("__sim_unsupported_statement"));
+    lnast->add_child(node, Lnast_node::create_const(ts_node_type(loop)));
+  } else if (!ts_node_is_null(code)) {
     process_scope_statement(code, body_idx);
   }
+
+  absl::flat_hash_set<std::string_view> cell_values, cell_bindings;
+  for (const auto node : lnast->depth_preorder(body_idx)) {
+    const auto op = lnast->get_type(node);
+    if (!Lnast_ntype::is_func_call(op) && !Lnast_ntype::is_store(op)) {
+      continue;
+    }
+    const auto destination = lnast->get_first_child(node);
+    const auto value = destination.is_invalid() ? destination : lnast->get_sibling_next(destination);
+    if (value.is_invalid()) {
+      continue;
+    }
+    if (Lnast_ntype::is_func_call(op)) {
+      if (lnast->get_name(value) == "__sim_regref") {
+        cell_values.insert(lnast->get_name(destination));
+      }
+    } else if (lnast->get_sibling_next(value).is_invalid()) {
+      const auto name = lnast->get_name(destination);
+      if (Lnast_ntype::is_ref(lnast->get_type(value)) && cell_values.contains(lnast->get_name(value))) {
+        cell_bindings.insert(name);
+      } else if (cell_bindings.contains(name)) {
+        lnast->set_type(node, Lnast_ntype::create_sim_cell_write());
+      }
+    }
+  }
+
   builder.pop_stmts();
   auto aidx = builder.add_child(Lnast_ntype::create_attr_set());
   lnast->add_child(aidx, tmp);
@@ -12366,19 +12524,19 @@ Lnast_node Prp2lnast::binary_expr_to_node(TSNode n) {
   auto is_type_pos_op = [](std::string_view k) {
     return k == "op_does" || k == "op_not_does" || k == "op_case" || k == "op_not_case" || k == "op_equals" || k == "op_not_equals";
   };
-  for (size_t j = 0; j < operand_nodes.size(); ++j) {
+  const auto lower_operand = [&](size_t j) {
     const bool type_pos
         = (j > 0 && j - 1 < ops.size() && is_type_pos_op(ops[j - 1].kind)) || (j < ops.size() && is_type_pos_op(ops[j].kind));
     if (!type_pos) {
       check_lambda_used_as_value(operand_nodes[j]);
     }
-    operands.push_back(type_pos ? does_operand_to_node(operand_nodes[j]) : expr_to_node(operand_nodes[j]));
-  }
+    return type_pos ? does_operand_to_node(operand_nodes[j]) : expr_to_node(operand_nodes[j]);
+  };
 
   if (ops.empty()) {
-    return operands.front();
+    return lower_operand(0);
   }
-  I(operands.size() == ops.size() + 1);
+  I(operand_nodes.size() == ops.size() + 1);
 
   // --- Precedence-mixing check (docs/docs/pyrope/04-variables.md "Precedence").
   // Pyrope has very shallow precedence: parentheses may be omitted only when an
@@ -12691,6 +12849,54 @@ Lnast_node Prp2lnast::binary_expr_to_node(TSNode n) {
   };
 
   const Tier first_tier = ops.front().tier;
+
+  if (simulation_test_depth_ > 0 && first_tier == Tier::logical) {
+    const auto guarded_field = [](auto&& search, TSNode node) -> bool {
+      const std::string_view kind(ts_node_type(node));
+      if (kind == "op_has" || kind == "op_not_has") {
+        return true;
+      }
+      for (TSNode child : ts_node_named_children(node)) {
+        if (search(search, child)) {
+          return true;
+        }
+      }
+      return false;
+    };
+    if (guarded_field(guarded_field, n)) {
+      // A field guarded by `d has "field"` may not exist in this DUT variant.
+      // Keep the right operand inside its arm so descriptor specialization can
+      // skip the read when the left operand determines the result.
+      auto lhs = lower_operand(0);
+      for (size_t i = 0; i < ops.size(); ++i) {
+        const auto kind = ops[i].kind;
+        const bool rhs_when_true = kind != "op_log_or" && kind != "op_log_nor";
+        const bool short_value = kind == "op_log_or" || kind == "op_log_nand" || kind == "op_implies";
+        const auto condition = rhs_when_true ? lhs : wrap_not(lhs);
+        const auto result = builder.mint_tmp_ref();
+        const auto branch = builder.add_child(Lnast_ntype::create_if());
+        attach_loc(branch, ops[i].node);
+        lnast->add_child(branch, condition);
+        builder.push_stmts(lnast->add_child(branch, Lnast_ntype::create_stmts()));
+        const auto rhs = lower_operand(i + 1);
+        const auto joined = emit_logical(kind, lhs, rhs);
+        const auto take = builder.add_child(Lnast_ntype::create_store());
+        lnast->add_child(take, result);
+        lnast->add_child(take, joined);
+        builder.pop_stmts();
+        const auto fallback = lnast->add_child(branch, Lnast_ntype::create_stmts());
+        const auto skip = lnast->add_child(fallback, Lnast_ntype::create_store());
+        lnast->add_child(skip, result);
+        lnast->add_child(skip, Lnast_node::create_const(short_value ? "true" : "false"));
+        lhs = result;
+      }
+      return lhs;
+    }
+  }
+
+  for (size_t j = 0; j < operand_nodes.size(); ++j) {
+    operands.push_back(lower_operand(j));
+  }
 
   // Compare tier: Python-style chain. For each adjacent pair emit the
   // corresponding compare; then left-fold `log_and` over the results.
@@ -13884,6 +14090,36 @@ Lnast_node Prp2lnast::function_call_expr_to_node(TSNode n) {
   }
   TSNode func = child_by_field(n, "function");
   TSNode arg  = child_by_field(n, "argument");  // tuple
+  if (simulation_test_depth_ > 0 && !ts_node_is_null(func) && trim(get_text(func)) == "regref") {
+    const auto actual = prp_ast::unwrap_expression(ts_node_named_child(arg, 0));
+    std::string unit, path;
+    if (!ts_node_is_null(actual) && std::string_view(ts_node_type(actual)) == "dot_expression") {
+      unit = canonical_escaped_ident(trim(get_text(ts_node_named_child(actual, 0))));
+      for (uint32_t i = 1; i < ts_node_named_child_count(actual); ++i) {
+        if (!path.empty()) {
+          path += '.';
+        }
+        path += canonical_escaped_ident(trim(get_text(ts_node_named_child(actual, i))));
+      }
+    } else if (const auto literal = prp_ast::literal_string(actual, prp_file)) {
+      if (const auto slash = literal->find('/'); slash != literal->npos) {
+        unit = literal->substr(0, slash);
+        path = literal->substr(slash + 1);
+      }
+    }
+    if (unit.empty() || path.empty() || ts_node_named_child_count(arg) != 1) {
+      report_error(n, "test-regref-path", "name", "`regref` needs a dotted cell name or a fixed \"unit/cell\" path", "");
+      return Lnast_node::create_const("nil");
+    }
+    const auto result = builder.mint_tmp_ref();
+    const auto call = builder.add_child(Lnast_ntype::create_func_call());
+    attach_loc(call, n);
+    lnast->add_child(call, result);
+    lnast->add_child(call, Lnast_node::create_const("__sim_regref"));
+    lnast->add_child(call, Lnast_node::create_const(Dlop::create_string(unit)->to_pyrope()));
+    lnast->add_child(call, Lnast_node::create_const(Dlop::create_string(path)->to_pyrope()));
+    return result;
+  }
 
   // Call-site attribute `callee::[name=X](args)` parses with the callee wrapped
   // in an `attribute_set` (parser.cpp made `attribute_set` callable). Peel it:

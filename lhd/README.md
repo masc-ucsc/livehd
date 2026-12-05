@@ -109,6 +109,11 @@ their Verilog emission is supported and covered by RTL simulation.
 
 ## Inspecting simulator code
 
+`lhd sim` uses `sim/dut` to build native DUT kernels from the compiled graph.
+`sim/tb_llvm` emits the testbench from the selected post-uPass LNAST and the
+typed DUT descriptors. The standalone `lhd_simrt` loads the resulting object,
+descriptors and kernels. See [the simulator package map](../sim/README.md).
+
 Run `lhd sim <inputs> --setup-only --workdir W --set sim.dump_bitcode=true`
 to save the pre-optimization LLVM bitcode beside each object in `W/sim/`.
 For example, `llvm-dis W/sim/drv.tb.bc -o -` prints the testbench IR.

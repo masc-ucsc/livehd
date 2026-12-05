@@ -9,13 +9,13 @@ const rt_wrap_u = import("rt_wrap_u.rt_wrap_u")
 
 test rt_wrap_u.sig {
   mut acc = rt_wrap_u
-  mut s   = 0x1234567890ABCDEF
-  mut sig = 0
+  mut s:U64   = 0x1234567890ABCDEF
+  mut sig:U64 = 0
   tick 1000 {
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.a = s & 0xff
     step
-    sig = sig * 1099511628211 + (acc.z & 0xf)
+    wrap sig = sig * 1099511628211 + (acc.z & 0xf)
   }
   assert((sig & 0x3FFFFFFFFFFFFFFF) == 1691752373146096028, "signature mismatch vs iverilog golden rt_wrap_u")
 }

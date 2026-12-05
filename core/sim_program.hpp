@@ -99,144 +99,18 @@ inline std::string variable(std::string_view name) {
   }
   return "__sv_v" + std::string(name);
 }
-inline std::string fit(const Node& n, const std::string& expr) {
-  if (n.bits == 0) {
-    return expr;
-  }
-  if (n.bits < 1 || n.bits > 64) {
-    throw std::runtime_error("unsupported simulation integer width");
-  }
-  return "__lhd_sv_fit<" + std::to_string(n.bits) + "," + (n.sign ? "true" : "false") + ">(" + expr + ")";
-}
-inline std::string expression(const Node& n) {
-  auto arg = [&](size_t i) { return expression(n.kids.at(i)); };
-  if (n.op == "str") {
-    return "std::string(" + quote(n.text) + ")";
-  }
-  if (n.op == "num") {
-    uint64_t number      = 0;
-    const auto [end, ec] = std::from_chars(n.text.data(), n.text.data() + n.text.size(), number);
-    if (ec != std::errc{} || end != n.text.data() + n.text.size()) {
-      throw std::runtime_error("invalid simulation integer");
-    }
-    return fit(n, std::to_string(number) + "ULL");
-  }
-  if (n.op == "var") {
-    return variable(n.text);
-  }
-  if (n.op == "cast") {
-    return fit(n, arg(0));
-  }
-  if (n.op == "test") {
-    return "__lhd_sv_test(" + quote(n.text) + ")";
-  }
-  if (n.op == "value") {
-    return "__lhd_sv_value<" + std::to_string(n.kids.at(0).bits) + "," + (n.kids.at(0).sign ? "true" : "false") + ">("
-           + quote(n.text) + "," + arg(0) + ")";
-  }
-  if (n.op == "unary") {
-    if (n.text != "!" && n.text != "~" && n.text != "-" && n.text != "+") {
-      throw std::runtime_error("invalid simulation unary op");
-    }
-    return fit(n, "(" + n.text + "static_cast<uint64_t>(" + arg(0) + "))");
-  }
-  if (n.op == "binary") {
-    const std::string allowed = " + - * & | ^ << >> == != < <= > >= && || ";
-    if (allowed.find(" " + n.text + " ") == std::string::npos) {
-      throw std::runtime_error("invalid simulation binary op");
-    }
-    std::string l = arg(0), r = arg(1);
-    if (n.text == "+" || n.text == "-" || n.text == "*" || n.text == "<<") {
-      l = "static_cast<uint64_t>(" + l + ")";
-      r = "static_cast<uint64_t>(" + r + ")";
-    }
-    return fit(n, "(" + l + " " + n.text + " " + r + ")");
-  }
-  throw std::runtime_error("unsupported simulation expression " + n.op);
-}
-inline void validate_format(const Node& n) {
-  size_t argument = 0;
-  for (size_t i = 0; i < n.text.size(); ++i) {
-    if (n.text[i] != '%') {
-      continue;
-    }
-    if (++i == n.text.size()) {
-      throw std::runtime_error("incomplete SV debug format");
-    }
-    if (n.text[i] == '%') {
-      continue;
-    }
-    while (i < n.text.size() && std::isdigit(static_cast<unsigned char>(n.text[i]))) {
-      ++i;
-    }
-    if (i == n.text.size() || argument == n.kids.size()) {
-      throw std::runtime_error("SV debug format argument mismatch");
-    }
-    const auto kind = static_cast<char>(std::tolower(static_cast<unsigned char>(n.text[i])));
-    if (std::string("dbhxos").find(kind) == std::string::npos) {
-      throw std::runtime_error("unsupported SV debug display format");
-    }
-    if (n.kids[argument++].bits == 0 && kind != 's') {
-      throw std::runtime_error("string debug arguments require %s");
-    }
-  }
-  if (argument != n.kids.size()) {
-    throw std::runtime_error("extra SV debug format arguments");
-  }
-}
-inline std::string statement(const Node& n) {
-  if (n.op == "seq") {
-    std::string result = "{\n";
-    for (const auto& k : n.kids) {
-      result += statement(k);
-    }
-    return result + "}\n";
-  }
-  if (n.op == "decl") {
-    return std::string(n.bits == 0 ? "std::string "
-                       : n.sign    ? "int64_t "
-                                   : "uint64_t ")
-           + variable(n.text) + " = " + fit(n, expression(n.kids.at(0))) + ";\n";
-  }
-  if (n.op == "set") {
-    return expression(n.kids.at(0)) + " = " + fit(n.kids.at(0), expression(n.kids.at(1))) + ";\n";
-  }
-  if (n.op == "expr") {
-    return "(void)(" + expression(n.kids.at(0)) + ");\n";
-  }
-  if (n.op == "if") {
-    return "if (" + expression(n.kids.at(0)) + ") {\n" + statement(n.kids.at(1)) + "}\n"
-           + (n.kids.size() > 2 ? "else {\n" + statement(n.kids.at(2)) + "}\n" : "");
-  }
-  if (n.op == "assert") {
-    return "if (!(" + expression(n.kids.at(0)) + ")) throw std::runtime_error(" + quote(n.text) + ");\n";
-  }
-  if (n.op == "display" || n.op == "write" || n.op == "fatal") {
-    validate_format(n);
-    std::string args = "{";
-    for (size_t i = 0; i < n.kids.size(); ++i) {
-      if (i) {
-        args += ",";
-      }
-      const auto& k  = n.kids[i];
-      args          += "__lhd_sv_arg(" + expression(k) + "," + std::to_string(k.bits) + "," + (k.sign ? "true" : "false") + ")";
-    }
-    args                 += "}";
-    const auto formatted  = "__lhd_sv_format(" + quote(n.text) + "," + args + ")";
-    if (n.op == "fatal") {
-      return "throw std::runtime_error(" + formatted + ");\n";
-    }
-    return "__lhd_sv_print(" + formatted + (n.op == "display" ? "+\"\\n\"" : "") + ");\n";
-  }
-  throw std::runtime_error("unsupported simulation statement " + n.op);
-}
 inline std::string sv_expression(const Node& n) {
   auto arg = [&](size_t i) { return sv_expression(n.kids.at(i)); };
   if (n.op == "str") {
     return quote(n.text);
   }
   if (n.op == "num") {
-    return std::to_string(n.bits) + (n.sign ? "'sd" : "'d") + n.text;
+    const bool negative = n.text.starts_with('-');
+    const auto digits = negative ? n.text.substr(1) : n.text;
+    if (digits.empty() || digits.find_first_not_of("0123456789") != std::string::npos) {
+      throw std::runtime_error("invalid simulation integer");
+    }
+    return (negative ? "-" : "") + std::to_string(n.bits) + (n.sign ? "'sd" : "'d") + digits;
   }
   if (n.op == "var") {
     return variable(n.text);

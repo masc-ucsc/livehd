@@ -43,9 +43,9 @@ pub mod sim_loop_ring_lane_slice(clk:Clock, din:U10, x:U4) -> (o:U5@[]) {
 test sim_loop_ring_lane_slice.lanes {
   mut d = sim_loop_ring_lane_slice
   mut rq:U4 = 0   // the testbench's copy of ring_dly.r
-  mut seen = 0
-  mut bad = 0
-  mut lane1 = 0
+  mut seen:U64 = 0
+  mut bad:U64 = 0
+  mut lane1:U64 = 0
   tick 16 {
     mut dv:U10 = (clock * 75 + 41) & 0x3FF
     mut xv:U4 = (clock * 7 + 12) & 0xF
@@ -68,12 +68,12 @@ test sim_loop_ring_lane_slice.lanes {
     }
     if rq#[3] != 0 {
       ev = ev | dv#[5..=9]
-      lane1 = lane1 + 1
+      wrap lane1 = lane1 + 1
     }
-    seen = seen + 1
+    wrap seen = seen + 1
     if d.o != ev {
       puts("mismatch clock={clock} sel={rq} o={d.o} exp={ev}")
-      bad = bad + 1
+      wrap bad = bad + 1
     }
   }
   assert(seen == 16, "the comparisons actually ran")

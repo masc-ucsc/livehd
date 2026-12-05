@@ -9,19 +9,19 @@ const restore = import("mem_pending_reset_restore.restore")
 
 test mem_pending_reset_restore.sig {
   mut acc = restore
-  mut s   = 0x1234567890ABCDEF
-  mut sig = 0
+  mut s:U64   = 0x1234567890ABCDEF
+  mut sig:U64 = 0
   tick 1000 {
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.a = s & 0xf
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.i = s & 0x1
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.we = Bool(s & 0x1)
     acc.reset = clock < 4
     step
     if clock >= 4 {
-      sig = sig * 1099511628211 + (acc.z & 0xf)
+      wrap sig = sig * 1099511628211 + (acc.z & 0xf)
     }
   }
   assert((sig & 0x3FFFFFFFFFFFFFFF) == 4496201036690673682, "signature mismatch vs iverilog golden mem_pending_reset_restore")

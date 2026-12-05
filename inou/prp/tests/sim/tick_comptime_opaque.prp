@@ -53,13 +53,13 @@ mod counter8(en:Bool) -> (v:U8@[0]) {
 // sum = 4*2 = 8, seen = 0+1+2+3 = 6.
 test counter8.induction_vars {
   mut acc  = counter8
-  mut sum  = 0
-  mut seen = 0
+  mut sum:U8  = 0
+  mut seen:U8 = 0
 
   tick 4 {
     acc.en = true
-    sum    = sum + 2          // self-referencing -> R1
-    seen   = seen + clock     // depends on the cycle index -> R1
+    wrap sum  = sum + 2          // self-referencing -> R1
+    wrap seen = seen + clock     // depends on the cycle index -> R1
     step
   }
 

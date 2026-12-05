@@ -21,6 +21,7 @@
 #include "file_name.hpp"  // livehd::unit_file_stem -- the file an import names
 #include "io_port_rules.hpp"
 #include "pyrope_ident.hpp"
+#include "lnast_ranges.hpp"
 #include "range_bits.hpp"
 #include "str_tools.hpp"
 
@@ -1610,28 +1611,9 @@ void Lnast_prp_writer::write_module() {
           ec == std::errc() && p == sz.data() + sz.size() - 1 && n > 0) {
         const std::string nm(strip_prefix(lnast->get_name(c0)));
         array_decl_size_[nm] = n;
-        // The element's declared WINDOW. `prim_type_int` carries its envelope
-        // as (max, min) consts: a negative min means a signed element, whose
-        // window is the wider of the two magnitudes; otherwise max's own width
-        // less its sign slot. Only a sized integer element qualifies -- an
-        // unsized or non-integer one states no window, and a concat window may
-        // never be guessed.
-        if (lnast->get_type(elem) == Lnast_ntype::Lnast_ntype_prim_type_int) {
-          auto mx = lnast->get_child(elem);
-          auto mn = mx.is_invalid() ? mx : lnast->get_sibling_next(mx);
-          if (!mx.is_invalid() && !mn.is_invalid() && Lnast_ntype::is_const(lnast->get_type(mx))
-              && Lnast_ntype::is_const(lnast->get_type(mn))) {
-            auto dmax = Dlop::from_pyrope(std::string(lnast->get_name(mx)));
-            auto dmin = Dlop::from_pyrope(std::string(lnast->get_name(mn)));
-            if (dmax && dmin && dmax->is_integer() && dmin->is_integer() && !dmax->has_unknowns() && !dmin->has_unknowns()) {
-              const bool    sgn = dmin->is_negative();
-              const int64_t bits
-                  = sgn ? std::max<int64_t>(dmax->get_signed_bits(), dmin->get_signed_bits()) : dmax->get_payload_bits();
-              if (bits > 0) {
-                array_decl_elem_[nm] = Array_elem{bits, sgn};
-              }
-            }
-          }
+        // Only a bounded integer declares a concat element window.
+        if (const auto range = upass::integer_range(*lnast, elem).bounded()) {
+          array_decl_elem_[nm] = Array_elem{range->bits, range->is_signed};
         }
       }
     };
@@ -5179,118 +5161,14 @@ static std::optional<long long> parse_int_const(std::string_view s) {
   }
 }
 
-static int hex_digit(char c) {
-  if (c >= '0' && c <= '9') {
-    return c - '0';
-  }
-  if (c >= 'a' && c <= 'f') {
-    return c - 'a' + 10;
-  }
-  if (c >= 'A' && c <= 'F') {
-    return c - 'A' + 10;
-  }
-  return -1;
-}
-
-// Returns N>0 if `s` equals 2^N - 1 (all N low bits set), else 0.  Handles
-// arbitrary-width 0x-hex (the >64-bit data buses firtool emits) and narrow
-// decimal.  Width recovery for the uN/sN spellings can't go through int64
-// (those overflow past 63 bits → the type was lost as `int`).
-static int all_ones_width(std::string_view s) {
-  if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
-    std::string_view h = s.substr(2);
-    size_t           i = 0;
-    while (i + 1 < h.size() && h[i] == '0') {  // strip leading zeros
-      ++i;
-    }
-    h = h.substr(i);
-    if (h.empty()) {
-      return 0;
-    }
-    int top = hex_digit(h[0]);
-    int topbits;
-    switch (top) {  // most-significant nibble of a 2^N-1 value
-      case 1 : topbits = 1; break;
-      case 3 : topbits = 2; break;
-      case 7 : topbits = 3; break;
-      case 15: topbits = 4; break;
-      default: return 0;
-    }
-    for (size_t k = 1; k < h.size(); ++k) {
-      if (hex_digit(h[k]) != 15) {
-        return 0;
-      }
-    }
-    return topbits + 4 * static_cast<int>(h.size() - 1);
-  }
-  auto v = parse_int_const(s);
-  if (!v || *v < 0) {
-    return 0;
-  }
-  for (int n = 1; n < 63; ++n) {
-    if (*v == ((1LL << n) - 1)) {
-      return n;
-    }
-  }
-  return 0;
-}
-
-// Returns k>=0 if |s| equals 2^k (a single set bit), else -1.  Used to confirm
-// the signed sN range bound min == -2^(N-1) at arbitrary width.
-static int pow2_width(std::string_view s) {
-  if (!s.empty() && s[0] == '-') {
-    s = s.substr(1);
-  }
-  if (s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) {
-    std::string_view h = s.substr(2);
-    size_t           i = 0;
-    while (i + 1 < h.size() && h[i] == '0') {
-      ++i;
-    }
-    h = h.substr(i);
-    if (h.empty()) {
-      return -1;
-    }
-    int top = hex_digit(h[0]);
-    int toplog;
-    switch (top) {
-      case 1 : toplog = 0; break;
-      case 2 : toplog = 1; break;
-      case 4 : toplog = 2; break;
-      case 8 : toplog = 3; break;
-      default: return -1;
-    }
-    for (size_t k = 1; k < h.size(); ++k) {
-      if (hex_digit(h[k]) != 0) {
-        return -1;
-      }
-    }
-    return toplog + 4 * static_cast<int>(h.size() - 1);
-  }
-  auto v = parse_int_const(s);
-  if (!v || *v <= 0) {
-    return -1;
-  }
-  for (int k = 0; k < 63; ++k) {
-    if (*v == (1LL << k)) {
-      return k;
-    }
-  }
-  return -1;
-}
-
 // Constant half-open LNAST selection, returned as an inclusive printing window.
 static std::optional<std::pair<int, int>> selection_window(const Lnast& ln, Lnast_nid lo) {
-  if (lo.is_invalid() || !Lnast_ntype::is_const(ln.get_type(lo))) {
+  const auto hi = lo.is_invalid() ? lo : ln.get_sibling_next(lo);
+  const auto window = upass::selection_window(ln, lo, hi, /*single_index=*/true);
+  if (!window || window->hi > static_cast<uint32_t>(std::numeric_limits<int>::max())) {
     return std::nullopt;
   }
-  auto hi = ln.get_sibling_next(lo);
-  auto l  = parse_int_const(ln.get_name(lo));
-  auto h  = hi.is_invalid() ? (l ? std::optional<long long>(*l + 1) : std::nullopt) : parse_int_const(ln.get_name(hi));
-  if (!l || !h || *l < 0 || *h <= *l || *h > std::numeric_limits<int>::max()) {
-    return std::nullopt;
-  }
-  return std::pair<int, int>{*l, *h - 1};
+  return std::pair{static_cast<int>(window->lo), static_cast<int>(window->hi) - 1};
 }
 
 // True if `n` is a declare initializer made only of compile-time constants: a
@@ -5767,18 +5645,8 @@ std::string Lnast_prp_writer::render_type_at(Lnast_nid type_nid) {
       }
       auto max_t = lnast->get_name(c_max);
       auto min_t = lnast->get_name(c_min);
-      // Unsigned uN: min == 0, max == 2^N - 1.  Width recovery is arbitrary-
-      // precision (firtool data buses are routinely 128/256/512 bits wide — the
-      // old int64 path overflowed and silently downgraded them to `int`).
-      if (min_t == "0") {
-        if (int n = all_ones_width(max_t); n > 0) {
-          return "U" + std::to_string(n);
-        }
-      } else if (!min_t.empty() && min_t[0] == '-') {
-        // Signed sN: max == 2^(N-1) - 1 (all-ones width N-1), min == -2^(N-1).
-        if (int m = all_ones_width(max_t); m > 0 && pow2_width(min_t) == m) {
-          return "S" + std::to_string(m + 1);
-        }
+      if (const auto range = upass::integer_range(*lnast, type_nid).bounded(); range && range->has_full_range()) {
+        return std::string(range->is_signed ? "S" : "U") + std::to_string(range->bits);
       }
       // A width-less `Unsigned` (min=0, max=nil) / `Signed` (nil bounds) has
       // no bound expression to spell: `Unsigned(max=nil)` is not comptime.

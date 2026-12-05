@@ -12,6 +12,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -894,12 +895,14 @@ void save_ln_dir(Options& opts, Result& res, const std::vector<std::shared_ptr<L
 std::vector<std::shared_ptr<Lnast>> load_ln_dir(const std::string& dir);
 void                                emit_ln_outputs(const std::vector<std::shared_ptr<Lnast>>& units, Options& opts, Result& res);
 void                     emit_lnast_dump_outputs(const std::vector<std::shared_ptr<Lnast>>& units, Options& opts, Result& res);
-std::vector<std::string> cgen_into(Options& opts, Result& res, Eprp_var& var, const std::string& output_dir,
-                                   bool default_srcmap = false, std::string_view top = {});
+std::vector<Eprp_var::Emitted_file> cgen_into(Options& opts, Result& res, Eprp_var& var, const std::string& output_dir,
+                                             bool default_srcmap = false, std::string_view top = {});
 void                     emit_verilog_outputs(Options& opts, Result& res, Eprp_var& var);
-std::vector<std::string> sim_into(Options& opts, Result& res, Eprp_var& var, const std::string& output_dir);
+void                     write_manifest(const std::string& dir, std::string_view kind,
+                                        const std::vector<std::pair<std::string, uint64_t>>& units);
+void                     write_emitted_manifest(const std::string& dir, std::string_view kind,
+                                                 const std::vector<Eprp_var::Emitted_file>& files);
 std::string              find_header_in_runfiles(std::string_view header);
-void                     emit_sim_outputs(Options& opts, Result& res, Eprp_var& var);
 void                     emit_isabelle_outputs(Options& opts, Result& res, Eprp_var& var);
 void                     emit_lean_outputs(Options& opts, Result& res, Eprp_var& var);
 void                     emit_pyrope_outputs(Options& opts, Result& res, Eprp_var& var);
@@ -972,7 +975,8 @@ void lower_lnasts(Options& opts, Result& res, Eprp_var& var, const std::string& 
 // a pre-compile to lg: just to resolve its imports).
 void parse_pyrope_sources(Eprp_var& var, Result& res, const std::vector<std::string>& seeds);
 void graph_pipeline_and_emits(Options& opts, Result& res, Eprp_var& var, const std::string& lib_path, bool already_final = false);
-void compile_sources(Options& opts, Result& res, const Ir_inputs& inputs);
+Eprp_var compile_sources(Options& opts, Result& res, const Ir_inputs& inputs, bool need_design = false,
+                         const std::function<bool()>& reuse_duts = {});
 void compile_command(Options& opts, Result& res);
 void scan_command(Options& opts, Result& res);
 

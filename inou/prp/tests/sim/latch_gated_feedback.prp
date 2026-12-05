@@ -41,7 +41,7 @@ test gated_feedback.reset_and_pause {
     if clearing {
       expected = 0
     } elif running {
-      expected += 1
+      wrap expected += 1
     }
     step
     assert(acc.sampled == 11 + clock, "reference-clock flop remains active")

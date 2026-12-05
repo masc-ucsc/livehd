@@ -430,6 +430,9 @@ uPass_runner::uPass_runner(std::shared_ptr<upass::Lnast_manager>& _lm, const std
   if (auto it = options.find("dce"); it != options.end()) {
     dce_mark_only_ = it->second == "mark";
   }
+  if (const auto it = options.find("elaborate_test_ticks"); it != options.end()) {
+    elaborate_test_ticks_ = str_tools::option_is_true(it->second);
+  }
 
   // compile.upass.inline=false: keep fully-defined combs as Sub instances
   // (set_function_registry consults this when populating inlinable_callees_).
@@ -9883,7 +9886,7 @@ void uPass_runner::initialize_stream_port_abi() {
     }
   }
   default_prologue_calls_.clear();
-  if (root_lnast_->get_lambda_kind() == "comb" && !default_value_names_.empty()) {
+  if (root_lnast_->get_lambda_kind() == "comb" && !root_lnast_->is_test() && !default_value_names_.empty()) {
     for (auto top : root_lnast_->children(root_lnast_->get_root())) {
       if (!Lnast_ntype::is_stmts(root_lnast_->get_type(top))) {
         continue;
@@ -21975,9 +21978,7 @@ void uPass_runner::process_lnast() {
           // Function values may be bound just like a method/import lambda
           // reference. Materialize the registry identity before constprop
           // copies it to an alias (`const g = f`).
-          const auto unit_name = lm->get_lnast()->get_graph_name();
-          const auto entity_name = unit_name.substr(unit_name.rfind('.') + 1);
-          const bool simulation_body = !entity_name.empty() && entity_name.front() == '%';
+          const bool simulation_body = lm->get_lnast()->is_test();
           // A Sub-instance handle is bound through a tmp (`const child = %child_0`).
           // Carry its stashed declared port facts over to the user-visible name,
           // or `child.flag` still has no declared width.
@@ -22040,7 +22041,14 @@ void uPass_runner::process_lnast() {
             }
           }
           if (simulation_body && !rhs_name.empty() && !self_dst.empty() && rhs_name != self_dst) {
-            bind_instance_handle(self_dst, rhs_name);
+            if (const auto module = bind_instance_handle(self_dst, rhs_name)) {
+              flush_deferred_emits();
+              emit_push(Ntype::create_sim_instance());
+              emit_leaf(Lnast_node::create_ref(self_dst));
+              emit_leaf(Lnast_node::create_const(Dlop::create_string(*module)->to_pyrope()));
+              emit_pop();
+              break;
+            }
           }
           if (is_self) {
             livehd::diag::sink().emit(livehd::diag::Diagnostic{
@@ -22279,6 +22287,18 @@ void uPass_runner::process_lnast() {
     // constprop can fold built-in typecasts (int/uint/uNN/sNN) and cell-ops;
     // anything it declines stays un-folded and the statement is emitted.
     case Ntype::Lnast_ntype_func_call: {
+      if (lm->get_lnast()->is_test() && lm->has_child()) {
+        const auto here = lm->save_cursor();
+        lm->move_to_child();
+        const auto callee = lm->move_to_sibling() ? lm->current_text() : std::string_view{};
+        const bool test_builtin = callee == "__sim_regref" || callee == "__sim_unsupported_statement";
+        lm->restore_cursor(here);
+        if (test_builtin) {
+          flush_deferred_emits();
+          emit_subtree_verbatim();
+          break;
+        }
+      }
       const auto cast = typed_cast_result();  // read before the call lowers or folds
       if (!try_lower_tuple_spread() && !try_lower_wrap_sat() && !try_lower_typecast() && !try_inline_func_call() && !try_construct_call()) {
         process_drop_candidate(&upass::uPass::process_func_call, /*fold_all=*/false);
@@ -22292,7 +22312,19 @@ void uPass_runner::process_lnast() {
     // does/has/case fold to a known boolean (or nil) → drop-candidate.
     A_OP(func_does)
     A_OP(func_equals)
-    A_OP(func_has)
+    case Ntype::Lnast_ntype_func_has: {
+      const auto saved = lm->save_cursor();
+      const bool instance = lm->move_to_child() && lm->move_to_sibling()
+                            && symbol_table_.instance_handles.contains(lm->current_text());
+      lm->restore_cursor(saved);
+      if (instance) {
+        flush_deferred_emits();
+        emit_op_with_fold(/*fold_all=*/false);
+      } else {
+        process_drop_candidate_push(PUSH_FN(func_has), /*fold_all=*/false);
+      }
+      break;
+    }
     A_OP(func_case)
     // `in` is always fully expanded here into `a==b[0] or … or a==b[N-1]` (tuple
     // shapes are comptime, so the element count is known); constprop folds the
@@ -22535,6 +22567,23 @@ void uPass_runner::process_lnast() {
     // verifier so known-true cassert gets dropped).
     case Ntype::Lnast_ntype_cassert:
       process_drop_candidate(&upass::uPass::process_cassert, /*fold_all=*/true);
+      break;
+
+    case Ntype::Lnast_ntype_sim_assert:
+      flush_deferred_emits();
+      dispatch_to_passes(&upass::uPass::process_cassert);
+      emit_op_with_fold(/*fold_all=*/true);
+      break;
+
+    case Ntype::Lnast_ntype_sim_print:
+    case Ntype::Lnast_ntype_step:
+      flush_deferred_emits();
+      emit_op_with_fold(/*fold_all=*/true);
+      break;
+
+    case Ntype::Lnast_ntype_sim_cell_write:
+      flush_deferred_emits();
+      emit_op_with_fold(/*fold_all=*/false);
       break;
 
     // Delay-assign carries timing; emit verbatim (see upass.md invariant 6).
@@ -23329,12 +23378,19 @@ void uPass_runner::process_top() {
 }
 
 void uPass_runner::process_stmts() {
+  walk_stmts(nullptr);
+}
+
+void uPass_runner::walk_stmts(const Dlop* tick_index_max) {
   // The runner owns the scope transition: push the block scope (keyed
   // by the scope uid, which folds in the inline/loop iteration salt) BEFORE
   // any pass dispatch, and mark it uncertain when this stmts is the body of
   // an if-arm whose condition didn't fold (next_block_uncertain_ is set at
   // the notify_uncertain_arm_begin dispatch site).
   enter_block_scope();
+  if (tick_index_max != nullptr) {
+    register_tick_body_writes();
+  }
   // Pre-dispatch lets passes seed per-block state before children are
   // walked; post-dispatch (after emit_pop) lets them tear it down. The
   // cursor is restored by dispatch_to_passes around each pass call, so
@@ -23343,12 +23399,23 @@ void uPass_runner::process_stmts() {
   emit_push(lm->current_type());
   if (lm->has_child()) {
     lm->move_to_child();
-    do {
+    bool have_stmt = true;
+    if (tick_index_max != nullptr) {
+      bind_tick_cycle(*tick_index_max);
+      lm->move_to_sibling();  // skip the frontend's synthetic store
+      have_stmt = lm->move_to_sibling();
+    }
+    const bool ordered = elaborate_test_ticks_ && lm->unit_lnast()->is_test();
+    while (have_stmt) {
       process_lnast();
+      if (ordered) {
+        flush_deferred_emits();
+      }
       if (loop_break_hit_ || loop_continue_hit_) {
         break;  // a comptime `break`/`continue` fired in a nested block — stop emitting the rest
       }
-    } while (lm->move_to_sibling());
+      have_stmt = lm->move_to_sibling();
+    }
     lm->move_to_parent();
   }
   // A declaration at the end of a block (or an ordinary array whose shape
@@ -23368,6 +23435,25 @@ void uPass_runner::process_stmts() {
   // Pop AFTER stmts_post so passes' tear-down hooks (e.g. constprop's pub
   // harvest, which reads the scope depth) still see the block scope active.
   symbol_table_.leave_scope();
+}
+
+void uPass_runner::bind_tick_cycle(const Dlop& max) {
+  lm->move_to_child();
+  tick_cycle_name_ = lm->current_text();
+  lm->move_to_parent();
+  const auto zero = *Dlop::create_integer(0);
+  (void)symbol_table_.declare_bare(tick_cycle_name_);
+  auto bundle = symbol_table_.get_bundle_for_write(tick_cycle_name_);
+  Bundle::Entry entry;
+  entry.kind = upass::Kind::integer;
+  entry.mode = upass::Mode::mut_kind;
+  entry.decl_min = entry.bw_min = zero;
+  entry.decl_max = entry.bw_max = max;
+  bundle->set(bundle_path::of_string("0"), std::move(entry));
+  emit_push(Lnast_ntype::create_sim_cycle());
+  emit_leaf(Lnast_node::create_ref(tick_cycle_name_));
+  emit_leaf(Lnast_node::create_const(max.to_pyrope()));
+  emit_pop();
 }
 
 void uPass_runner::snapshot_unit_body() {
@@ -23410,11 +23496,71 @@ void uPass_runner::tick_uncertain_body() {
     return;
   }
 
+  flush_deferred_emits();
   emit_push(lm->current_type());
   lm->move_to_child();
 
   // child0 — the iteration count, in the ENCLOSING scope.
+  const bool elaborate = elaborate_test_ticks_ && lm->get_lnast()->is_test();
+  auto count = elaborate ? value_range_of(lm->current_node()) : Value_range{};
+  if (elaborate && !count.bounded() && lm->current_node().is_ref()) {
+    if (const auto* port = lm->get_lnast()->io_meta().find(lm->current_text()); port && port->kind == Io_kind::integer) {
+      if (const auto bounds = declared_param_range(lm->get_lnast(), *port, {})) {
+        count.min = bounds->first;
+        count.max = bounds->second;
+      }
+    }
+  }
   process_lnast();
+
+  if (elaborate) {
+    const auto tick_span = lm->current_span();
+    const auto zero = *Dlop::create_integer(0);
+    const auto one = *Dlop::create_integer(1);
+    if (!count.bounded()) {
+      livehd::diag::sink().emit(livehd::diag::Diagnostic{
+          .severity = livehd::diag::Severity::error,
+          .code = "tick-count-unbounded",
+          .category = "type",
+          .pass = "upass.runner",
+          .message = "cannot bound the tick count at compile time",
+          .span = tick_span,
+          .hint = "give the tick count a bounded integer type",
+      });
+    }
+    const auto max = count.max && count.max->gt_op(zero)->is_known_true() ? *count.max->sub_op(one) : zero;
+    if (lm->move_to_sibling()) {
+      const auto& ln = *lm->get_lnast();
+      const auto decl = ln.get_first_child(lm->get_current_nid());
+      const auto seed = decl.is_invalid() ? decl : ln.get_sibling_next(decl);
+      if (seed.is_invalid() || !Lnast_ntype::is_declare(ln.get_type(decl)) || !Lnast_ntype::is_store(ln.get_type(seed))) {
+        emit_subtree_verbatim();
+      } else {
+        // An iteration may read writes made by an earlier iteration. Forget
+        // their enclosing values before the first visit, while retaining the
+        // declarations used for typing the reads.
+        symbol_table_.block_scope(lm->current_scope_uid());
+        symbol_table_.mark_current_uncertain();
+        register_tick_body_writes(/*reset_ranges=*/true);
+        symbol_table_.leave_scope();
+
+        for (auto& e : upasses) {
+          e.pass->notify_if_merge_begin();
+        }
+        dispatch_to_passes(&upass::uPass::notify_uncertain_arm_begin);
+        next_block_uncertain_ = true;
+        walk_stmts(&max);
+        tick_cycle_name_.clear();
+        dispatch_to_passes(&upass::uPass::notify_uncertain_arm_end);
+        for (auto& e : upasses) {
+          e.pass->notify_if_merge_end(/*all_paths_covered=*/false);
+        }
+      }
+    }
+    lm->move_to_parent();
+    emit_pop();
+    return;
+  }
 
   // child1 (and any future trailing children) — the body.
   //
@@ -23462,8 +23608,9 @@ void uPass_runner::tick_uncertain_body() {
 // Walk the subtree under the cursor and register every stored-to NAME as an
 // uncertain write. Cursor-neutral (saved/restored), and it folds nothing — it
 // only reads node types and the first child of each store.
-void uPass_runner::register_tick_body_writes() {
+void uPass_runner::register_tick_body_writes(bool reset_ranges) {
   const auto saved = lm->save_cursor();
+  absl::flat_hash_set<std::string> written_scalars;
 
   std::function<void()> walk = [&]() {
     const auto t = lm->current_type();
@@ -23475,6 +23622,17 @@ void uPass_runner::register_tick_body_writes() {
         std::string_view nm = Bundle::get_first_level(lm->current_text());  // backtick-aware root
         if (!nm.empty()) {
           symbol_table_.note_uncertain_write(nm);
+          if (reset_ranges && lm->current_text() == nm && written_scalars.emplace(nm).second) {
+            const auto bundle = symbol_table_.get_bundle_for_write(nm);
+            const auto key = bundle_path::of_string("0");
+            if (bundle && bundle->has_trivial(key)) {
+              auto value = bundle->get_entry(key);
+              value.bw_min = value.decl_min;
+              value.bw_max = value.decl_max;
+              bundle->set(key, std::move(value));
+              lm->get_lnast()->bw_meta().ranges.erase(std::string(nm));
+            }
+          }
         }
       }
       lm->move_to_parent();
@@ -23492,35 +23650,40 @@ void uPass_runner::register_tick_body_writes() {
   lm->restore_cursor(saved);
 }
 
-void uPass_runner::bind_instance_handle(std::string_view dst, std::string_view rhs) {
+std::optional<std::string> uPass_runner::bind_instance_handle(std::string_view dst, std::string_view rhs) {
   // The bound name is a unit (`mut d = dut`), or an import binding of one:
   // `import("unit.lam")` / `import("ln:…")` bind the tree name, `import("lg:…")`
   // the url of a compiled library whose ports upass cannot see (a handle with
   // no unit: nothing to check, reads stay unknown).
   std::shared_ptr<Lnast> unit;
+  std::string module;
   if (!symbol_table_.has_bundle(rhs)) {
     unit = lookup_callee(rhs);
     if (!unit || unit->io_meta().empty()) {
-      return;
+      return std::nullopt;
     }
   } else if (const auto fv = try_fold_ref(rhs); fv && fv->is_string()) {
     auto fn = fv->to_pyrope();
     if (fn.size() >= 2 && fn.front() == '\'' && fn.back() == '\'') {
       fn = fn.substr(1, fn.size() - 2);
     }
-    if (!fn.starts_with("lg:")) {
+    if (fn.starts_with("lg:")) {
+      module = std::move(fn);
+    } else {
       unit = lookup_callee(fn.starts_with("ln:") ? std::string_view(fn).substr(3) : std::string_view(fn));
       if (!unit || unit->io_meta().empty()) {
-        return;
+        return std::nullopt;
       }
     }
   } else {
-    return;
+    return std::nullopt;
   }
   symbol_table_.instance_handles.insert_or_assign(std::string(dst), unit);
   if (unit) {
     stash_sub_instance_port_facts(dst, unit);  // `d.o` reads carry the port's declared kind/range
+    module = unit->get_graph_name();
   }
+  return module;
 }
 
 bool uPass_runner::try_instance_handle_store() {
@@ -23538,9 +23701,11 @@ bool uPass_runner::try_instance_handle_store() {
   const auto [port, got] = instance_poke_operands([this] { return value_kind_of(lm->current_node()); });
   const auto value       = lm->current_node();
   lm->restore_cursor(saved);
-  check_instance_clock_poke(hit->second, port, got, value, /*value_is_clock=*/false, lm->current_span());
+  const bool cycle = value.is_ref() && !tick_cycle_name_.empty() && value.get_name() == tick_cycle_name_;
+  check_instance_clock_poke(hit->second, port, got, value, cycle, lm->current_span());
   check_instance_poke(hit->second, port, got, value, lm->current_span());
-  emit_subtree_verbatim();  // a poke drives the port; the handle holds no field
+  flush_deferred_emits();
+  emit_op_with_fold(/*fold_all=*/false);
   return true;
 }
 
@@ -23904,7 +24069,7 @@ void uPass_runner::check_tick_body_kinds() {
       } else if (lm->current_type() == Lnast_ntype::Lnast_ntype_prim_type_bool) {
         declared.insert_or_assign(dst, K::boolean);
       }
-    } else if (N::is_cassert(t)) {
+    } else if (N::is_cassert(t) || N::is_sim_assert(t)) {
       // An assert condition in a test is a Bool (docs 09-verification): an integer is a value, not a condition.
       if (operand_is_clock()) {
         type_error("cond-not-bool", "assert condition must be boolean, got a Clock", "compare the Clock, e.g. `clock > 3`");

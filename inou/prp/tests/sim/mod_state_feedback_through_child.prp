@@ -37,8 +37,8 @@ pub mod top(rst:Reset, req:U4) -> (g:U4@[0], s:U4@[0]) {
 test top.grant_feeds_child_state {
   mut dut  = top
   mut r:U4 = 8
-  mut bad  = 0
-  mut seen = 0
+  mut bad:U64  = 0
+  mut seen:U64 = 0
   tick 12 {
     mut rq:U4 = 0
     if clock == 2 { rq = 5 }
@@ -56,11 +56,11 @@ test top.grant_feeds_child_state {
       r = rq & ~r
     }
     step
-    seen = seen + 1
+    wrap seen = seen + 1
     // After `step` the child's register holds r', and the grant is this
     // cycle's (still-driven) request masked by it.
-    if dut.s != r { bad = bad + 1 }
-    if dut.g != (rq & ~r) { bad = bad + 1 }
+    if dut.s != r { wrap bad = bad + 1 }
+    if dut.g != (rq & ~r) { wrap bad = bad + 1 }
   }
   assert(seen == 12, "the comparisons ran (guards against a vacuous pass)")
   assert(bad == 0, "the child's state register loads the grant fed back through the wire")

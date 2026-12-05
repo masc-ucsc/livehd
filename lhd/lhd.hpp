@@ -243,9 +243,9 @@ struct Options {
   // checkpoint intervals and reports answers in the "query" member.
   std::string              sim_query;
   std::string              sim_testbench_file;  // resolved testbench among the positional sources
+  bool                     sim_elaborate_tests = false;
   bool                     sim_dump_bitcode = false;
   bool                     sim_observe = false;  // setup-time hierarchical instrumentation needed by VCD/probe/query
-  bool sim_runtime_support = true;  // generated checkpoint/probe/query methods; false only for a lean checkpoint-off setup
   // The RESOLVED `sim.tune.*` vector (explicit --set > positional simulation tuning > the
   // workdir's tuned decision > default), set by `lhd sim` before it compiles
   // and handed to inou.cgen.sim as concrete labels. Deliberately NOT mirrored

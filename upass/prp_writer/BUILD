@@ -21,6 +21,7 @@ cc_library(
         # The Verilog reader's implicit-clock convention (verilog_clock_name).
         "//upass/core:io_port_rules_hdr",
         "//upass/core:range_bits_hdr",
+        "//upass/core:lnast_ranges",
         "//core:pyrope_ident",
     ],
 )

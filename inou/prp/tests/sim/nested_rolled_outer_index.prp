@@ -31,7 +31,7 @@ pub mod nested_rolled_outer_index(m0:U4, m1:U4, m2:U4, m3:U4) -> (o:U16@[0]) {
 
 test nested_rolled_outer_index.lanes {
   mut dut = nested_rolled_outer_index
-  mut bad = 0
+  mut bad:U64 = 0
   tick 16 {
     const x = (clock * 40503 + 12345) & 0xFFFF
     dut.m0 = x & 15
@@ -39,7 +39,7 @@ test nested_rolled_outer_index.lanes {
     dut.m2 = (x >> 8) & 15
     dut.m3 = (x >> 12) & 15
     step
-    if dut.o != x { bad += 1 }
+    if dut.o != x { wrap bad = bad + 1 }
   }
   assert(bad == 0, "row i of the rolled nest reads v[i]")
 }

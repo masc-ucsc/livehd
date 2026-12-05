@@ -1425,14 +1425,11 @@ struct Valid_port_facts {
 enum class Vp_kind : uint8_t { none, part, opaque, ext };
 
 [[nodiscard]] inline Vp_kind valid_port_kind(const Lnast& ln) {
-  if (ln.is_template() || ln.is_blackbox()) {
+  if (ln.is_template() || ln.is_blackbox() || ln.is_test()) {
     return Vp_kind::none;
   }
   const auto name   = ln.get_graph_name();
   const auto entity = name.substr(name.rfind('.') + 1);
-  if (!entity.empty() && entity.front() == '%') {
-    return Vp_kind::none;
-  }
   if (ln.is_fluid() || ln.is_verilog_origin()) {
     return Vp_kind::ext;
   }
@@ -8486,12 +8483,16 @@ private:
     std::vector<std::pair<Lnast_nid, std::array<std::string, 2>>> pw_cands;
     absl::flat_hash_map<std::string, int>                         tmp_uses;
     int                                                           rolled_depth = 0;
-    std::function<void(const Lnast_nid&)>                         walk         = [&](const Lnast_nid& nid) {
+    std::function<void(const Lnast_nid&, bool)>                   walk         = [&](const Lnast_nid& nid, bool statement) {
+      const auto type = lnast_->get_type(nid);
+      if (Lnast_ntype::is_io(type) || Lnast_ntype::is_func_def(type)) {
+        return;  // Only the current function body is lowered.
+      }
       if (lnast_->is_dce_dead(nid)) {
         return;  // dce:mark — the lowering skips dead stores; counting them
                  // here would desync the pre-scan exactly like the decl-store
       }
-      if (Lnast_ntype::is_ref(lnast_->get_type(nid))) {
+      if (Lnast_ntype::is_ref(type)) {
         if (Lnast::is_tmp(lnast_->get_name(nid))) {
           ++tmp_uses[std::string(lnast_->get_name(nid))];
         }
@@ -8501,7 +8502,9 @@ private:
           pw_cands.emplace_back(nid, *temps);
         }
       }
-      if (Lnast_ntype::is_store(lnast_->get_type(nid))) {
+      // Tuple fields are also encoded as stores. Only statement stores
+      // (including a single-statement if arm) are passed to lower_store.
+      if (statement && Lnast_ntype::is_store(type)) {
         auto c0 = lnast_->get_first_child(nid);
         if (!c0.is_invalid() && Lnast_ntype::is_ref(lnast_->get_type(c0))) {
           auto c1 = lnast_->get_sibling_next(c0);
@@ -8522,17 +8525,17 @@ private:
       }
       // A rolled_for keeps its source body for reference only; lower_rolled_for
       // lowers just the payload, so a store left in the source body is no site.
-      const bool rolled  = Lnast_ntype::is_rolled_for(lnast_->get_type(nid));
+      const bool rolled  = Lnast_ntype::is_rolled_for(type);
       size_t     pos     = 0;
       rolled_depth      += rolled ? 1 : 0;
       for (auto c = lnast_->get_first_child(nid); !c.is_invalid(); c = lnast_->get_sibling_next(c), ++pos) {
         if (!rolled || pos != lnast_rolled_for::source_body) {
-          walk(c);
+          walk(c, Lnast_ntype::is_stmts(type) || Lnast_ntype::is_if_like(type));
         }
       }
       rolled_depth -= rolled ? 1 : 0;
     };
-    walk(lnast_->get_root());
+    walk(lnast_->get_root(), false);
     // Each temp of the triple is defined once and read once (by the next node
     // of the triple): anything else reads the old value or the merged one, and
     // needs the real read port.
@@ -24056,27 +24059,14 @@ std::vector<size_t> uPass_tolg::valid_port_unstable(const std::vector<Valid_port
   return out;
 }
 
-// A compiler-minted (`%`-named entity) unit — the comb a `test` block lowers
-// to — is simulation-only: its body holds
-// `tick`/`step`/`assert` that the `lhd sim` driver (prp_sim) runs, never
-// synthesizable hardware. The front-end even drops the `tick` body (an
-// unhandled statement), so a value written only inside the loop stays nil and
-// its `assert` reads a driverless temp. `inou.cgen.sim` already skips these on
-// the same `%`-entity signal; tolg must too. The io_meta().empty() guards below
-// only catch a *parameterless* testbench — once a `test` declares a parameter
-// (`test t(cycles:u20=20)`) it gains io_meta, defeating that guard, and the
-// sim-only body would otherwise be lowered and fail with a dangling `cassert`
-// reference.
-static bool is_sim_only_unit(const std::shared_ptr<Lnast>& lnast) {
-  const auto name   = lnast->get_graph_name();
-  const auto entity = name.substr(name.rfind('.') + 1);
-  return !entity.empty() && entity.front() == '%';
-}
+// A test can have typed runtime parameters, but its body drives a graph
+// from the simulator and never becomes a GraphIO declaration or body.
+static bool is_sim_only_unit(const std::shared_ptr<Lnast>& lnast) { return lnast->is_test(); }
 
 void uPass_tolg::detect_lg_collisions(const Registry& registry) {
   std::vector<std::pair<std::string, std::string>> seen;  // (graph name, owning unit)
   for (const auto& ln : registry) {
-    if (!ln || ln->is_template() || ln->io_meta().empty()) {
+    if (!ln || ln->is_template() || ln->is_test() || ln->io_meta().empty()) {
       continue;  // same filter as register_io/run: only units that mint a
                  // GraphIO
     }

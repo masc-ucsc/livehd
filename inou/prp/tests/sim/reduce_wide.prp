@@ -22,6 +22,6 @@ test wide_reduce_runtime.boundaries {
     assert(dut.population == 1)
     assert(dut.signed_parity == 1)
     assert(dut.signed_population == 65)
-    position += 1
+    wrap position += 1
   }
 }

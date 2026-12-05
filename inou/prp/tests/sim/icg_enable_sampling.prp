@@ -50,9 +50,9 @@ pub mod icgsamp(clk:Clock, ein:Bool, d:U8) -> (q:U8@[1], ctl:U8@[1]) {
 
 test icgsamp.enable_is_sampled_at_the_closing_edge {
   mut acc  = icgsamp
-  mut seen = 0
-  mut bad_q    = 0
-  mut bad_ctl  = 0
+  mut seen:U64 = 0
+  mut bad_q:U64    = 0
+  mut bad_ctl:U64  = 0
   tick 6 {
     // c0,c1 enabled -> load; c2,c3 disabled -> HOLD; c4 enabled again -> load
     // IN THIS PERIOD; c5 disabled -> hold what c4 loaded.
@@ -78,12 +78,12 @@ test icgsamp.enable_is_sampled_at_the_closing_edge {
     if clock >= 4 {
       golden = 88
     }
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.q != golden {
-      bad_q = bad_q + 1
+      wrap bad_q = bad_q + 1
     }
     if acc.ctl != dv {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
   }
   assert(seen == 6, "the comparisons actually ran (guards against a vacuous pass)")

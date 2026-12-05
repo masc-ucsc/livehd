@@ -1,9 +1,9 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# `lhd sim` through the LLVM testbench flow (todo/livehd/2sl-llvm-only-sim.md):
+# `lhd sim` through the LLVM testbench flow (todo/livehd/2s-sim.html):
 #   * NO generated C++ in the sim directory: the DUT kernels are objects, the testbench is `drv.tb.o`
-#     (inou/prp/tb_llvm), run by `lhd_simrt` (no host compiler, no link step);
+#     (sim/tb_llvm), run by `lhd_simrt` (no host compiler, no link step);
 #   * pass / fail verdicts, the located assert text and the exit codes are the old driver's;
 #   * checkpoints are native (`<workdir>/ckpt/<test>/c<cycle>/`), `--restart-cycle` resumes from the nearest
 #     one and reproduces the full run's final state (DUT register + testbench local);
@@ -38,12 +38,12 @@ const counter = import("cnt.counter")
 
 test good(n:U20 = 60) {
   mut d = counter
-  mut sum = 0
+  mut sum:U64 = 0
   tick n {
     d.enable = (clock & 3) != 0
     d.reset = clock < 2
     step
-    sum += d.value
+    wrap sum += d.value
     if clock == 59 { assert(d.value == 44, "final count") }
   }
   puts("sum={sum} value={d.value}")
@@ -67,13 +67,24 @@ n_cpp=$(ls w/sim | grep -cE '\.(cpp|hpp)$')
 [ "$n_cpp" = "0" ] || fail "the LLVM flow generated C++: $(ls w/sim)"
 [ -f w/sim/drv.tb.o ] || fail "no drv.tb.o"
 
+ln w/sim/drv.tb.o held-good.o || fail "could not retain the first testbench object"
+cp held-good.o expected-good.o || fail "could not copy the first testbench object"
 "$LHD" sim tb.prp bad --workdir w > bad.json 2> bad.err
 grep -q '"status":"fail"' bad.json || fail "bad test did not fail"
+cmp -s expected-good.o held-good.o || fail "rebuilding truncated a previously published testbench object"
+cmp -s held-good.o w/sim/drv.tb.o && fail "the two test selections emitted identical objects"
 grep -q 'assert fail: clock=0: d.value=1 == 99  \[never\]' bad.json bad.err w/sim/sim_tests.json 2>/dev/null \
   || "$SIMRT" w/sim --test bad --no-checkpoint | grep -q 'tb.prp:.*assert fail: clock=0: d.value=1 == 99  \[never\]' \
   || fail "the located assert text differs from the old driver's"
 "$SIMRT" w/sim --test bad --no-checkpoint > /dev/null
 [ $? -eq 1 ] || fail "a failing test must exit 1"
+
+mkdir malformed
+printf '%s\n' '{"schema_version":"invalid","file":"tb.prp","tests":[],"duts":[]}' > malformed/drv.tb.json
+for arg in --list-tests --no-checkpoint; do
+  "$SIMRT" malformed "$arg" > malformed.log 2>&1
+  [ "$?" -eq 2 ] && grep -q 'schema_version' malformed.log || fail "invalid manifest version with $arg: $(cat malformed.log)"
+done
 
 # 2. native checkpoints at the requested cadence, and a restart reproduces the full run
 "$LHD" sim tb.prp good --workdir w --set sim.checkpoint_every=10 > /dev/null 2>&1
@@ -156,8 +167,10 @@ python3 - good.json w/sim <<'PY' || fail "DUT accounting"
 import json, pathlib, re, sys
 result = json.load(open(sys.argv[1]))
 sim = pathlib.Path(sys.argv[2])
-names = [u["name"] for u in json.loads((sim / "manifest.json").read_text())["units"]]
+units = json.loads((sim / "manifest.json").read_text())["units"]
+names = [u["name"] for u in units]
 assert len(names) == len(set(names)), names
+assert all((sim / u["file"]).is_file() for u in units), units
 words = sum(json.loads(f.read_text())["words"] for f in sim.glob("*.dut.json"))
 assert any(re.search(rf"pass.lnast_sim words:{words} ", step) for step in result["recipe"])
 PY
@@ -237,5 +250,28 @@ PRP
 "$LHD" sim lg:clock-lg clock_modes.prp --workdir clock-modes --set sim.vcd=true >clock-modes.log 2>&1 \
   || fail "$(cat clock-modes.log)"
 [ -s clock-modes/sample.periods.vcd ] && [ -s clock-modes/sample.edges.vcd ] || fail "missing clock mode replay"
+mv clock_modes.prp clock_modes.prp.saved
+"$LHD" sim --run-only --workdir clock-modes sample.periods >saved-setup.log 2>&1 || fail "$(cat saved-setup.log)"
+
+cat > select_dut.prp <<'PRP'
+comb first(x:U8) -> (y:U8) { y = x }
+comb second(x:U8) -> (y:U8) { y = x ^ 1 }
+test pick.first {
+  mut d = first
+  d.x = 8
+  step
+  assert(d.y == 8)
+}
+test pick.second {
+  mut d = second
+  d.x = 8
+  step
+  assert(d.y == 9)
+}
+PRP
+for selected in pick.first pick.second pick.first; do
+  "$LHD" sim select_dut.prp "$selected" --setup-only --workdir selections >select.log 2>&1 || fail "$(cat select.log)"
+  "$LHD" sim --run-only --workdir selections "$selected" >select.log 2>&1 || fail "$(cat select.log)"
+done
 
 echo "PASS lhd_sim_llvm_tb_test"

@@ -116,5 +116,5 @@ public:
   static_assert((static_cast<uint8_t>(Lnast_ntype_prim_type_reset) & 1) == 0);
   static_assert((static_cast<uint8_t>(Lnast_ntype_prim_type_clear) & 1) == 0);
   static_assert(Lnast_ntype_prim_type_clear == Lnast_ntype_prim_type_reset + 2);  // appended: no persisted value shifts
-  static_assert(Lnast_ntype_prim_type_clear == Lnast_ntype_last_invalid - 1);
+  static_assert(Lnast_ntype_sim_cell_write == Lnast_ntype_last_invalid - 1);
 };

@@ -44,14 +44,14 @@ pub mod comb_array_port_inline(a:U4, b:U4) -> (lo:U4@[0], hi:U4@[0], st0:U4@[0],
 
 test comb_array_port_inline.t {
   mut dut = comb_array_port_inline
-  mut bad = 0
+  mut bad:U64 = 0
   tick 8 {
     dut.a = 3 + clock
     dut.b = 15 - clock
     step
-    if dut.lo != 3 + clock or dut.hi != 15 - clock { bad += 1 }
-    if dut.st0 != 15 - clock or dut.st1 != 0 { bad += 1 }
-    if dut.f3 != (15 - clock) ^ 3 { bad += 1 }
+    if dut.lo != 3 + clock or dut.hi != 15 - clock { wrap bad = bad + 1 }
+    if dut.st0 != 15 - clock or dut.st1 != 0 { wrap bad = bad + 1 }
+    if dut.f3 != (15 - clock) ^ 3 { wrap bad = bad + 1 }
   }
   assert(bad == 0, "array ports of inlined combs")
 }

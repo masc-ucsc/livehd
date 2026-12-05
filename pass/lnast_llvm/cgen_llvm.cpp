@@ -50,7 +50,6 @@
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Intrinsics.h"
 #include "llvm/IR/LLVMContext.h"
-#include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/MDBuilder.h"
 #include "llvm/IR/Metadata.h"
 #include "llvm/IR/Module.h"
@@ -78,6 +77,7 @@
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/Cloning.h"
 #include "llvm/Transforms/Utils/LowerMemIntrinsics.h"
+#include "sim_llvm_object.hpp"
 #include "sim_llvm_target.hpp"
 
 namespace {
@@ -3201,21 +3201,17 @@ Cgen_llvm::Value Cgen_llvm::lut(Value table, Value address, uint32_t result_widt
 }
 
 size_t Cgen_llvm::array_create(uint32_t bits, uint64_t size) {
+  // Small packed arrays stay in registers under SROA and avoid per-lane repacking.
+  const livehd::sim::Native_array_layout layout(bits, size);
   Impl::Array_local a;
-  a.bits           = std::max<uint32_t>(bits, 1);
-  a.store_bits     = a.bits <= 8 ? 8 : a.bits <= 16 ? 16 : a.bits <= 32 ? 32 : static_cast<uint32_t>(word_count(a.bits) * 64);
-  a.size           = std::max<uint64_t>(size, 1);
-  // A small array of odd-width entries ([16]U1, [16]U5) lives as ONE packed
-  // integer (its own value layout): seeding and the whole read are free, an
-  // entry read is a shift, a write a masked merge, and SROA keeps the whole
-  // array in registers. Byte-per-entry storage would unpack and repack it on
-  // every read sequence.
-  const auto whole = a.bits * a.size;
-  a.packed         = a.store_bits != a.bits && whole <= 128;
+  a.bits       = layout.bits;
+  a.store_bits = layout.storage_bits;
+  a.size       = layout.entries;
+  a.packed     = layout.packed;
   auto&             entry = impl_->builder.GetInsertBlock()->getParent()->getEntryBlock();
   llvm::IRBuilder<> allocations(&entry, entry.getFirstInsertionPt());
   if (a.packed) {
-    a.storage = allocations.CreateAlloca(impl_->builder.getIntNTy(static_cast<uint32_t>(whole)), nullptr, "array.packed");
+    a.storage = allocations.CreateAlloca(impl_->builder.getIntNTy(static_cast<uint32_t>(layout.bit_offset(layout.entries))), nullptr, "array.packed");
     a.storage->setAlignment(llvm::Align(8));
     a.ptr = a.storage;
     a.ty  = a.storage->getAllocatedType();
@@ -3231,25 +3227,20 @@ size_t Cgen_llvm::array_create(uint32_t bits, uint64_t size) {
 }
 
 size_t Cgen_llvm::array_state_words(uint32_t bits, uint64_t size) {
-  bits                      = std::max<uint32_t>(bits, 1);
-  size                      = std::max<uint64_t>(size, 1);
-  const uint32_t store_bits = bits <= 8 ? 8 : bits <= 16 ? 16 : bits <= 32 ? 32 : static_cast<uint32_t>(word_count(bits) * 64);
-  const bool     packed     = store_bits != bits && uint64_t(bits) * size <= 128;
-  const uint64_t total_bits = packed ? uint64_t(bits) * size : uint64_t(store_bits) * size;
-  return static_cast<size_t>((total_bits + 63) / 64);
+  return livehd::sim::Native_array_layout(bits, size).words();
 }
 
 size_t Cgen_llvm::array_create_in_state(uint32_t bits, uint64_t size, size_t word) {
-  if (!impl_->state_abi || word + array_state_words(bits, size) > impl_->state_words) {
+  const livehd::sim::Native_array_layout layout(bits, size);
+  if (!impl_->state_abi || word > impl_->state_words || layout.words() > impl_->state_words - word) {
     impl_->error = "LLVM state array is outside its allocation";
     return 0;
   }
   Impl::Array_local a;
-  a.bits              = std::max<uint32_t>(bits, 1);
-  a.store_bits        = a.bits <= 8 ? 8 : a.bits <= 16 ? 16 : a.bits <= 32 ? 32 : static_cast<uint32_t>(word_count(a.bits) * 64);
-  a.size              = std::max<uint64_t>(size, 1);
-  const auto whole    = a.bits * a.size;
-  a.packed            = a.store_bits != a.bits && whole <= 128;
+  a.bits              = layout.bits;
+  a.store_bits        = layout.storage_bits;
+  a.size              = layout.entries;
+  a.packed            = layout.packed;
   a.in_state          = true;
   a.ptr               = impl_->word_ptr(impl_->inputs, word);
   // The entry stride is store_bits / 8 bytes, as array_state_words lays the state out. An `iN` element
@@ -3260,7 +3251,7 @@ size_t Cgen_llvm::array_create_in_state(uint32_t bits, uint64_t size, size_t wor
   llvm::Type* element = a.store_bits > 64
                             ? static_cast<llvm::Type*>(llvm::ArrayType::get(impl_->builder.getInt64Ty(), a.store_bits / 64))
                             : static_cast<llvm::Type*>(impl_->builder.getIntNTy(a.store_bits));
-  a.ty                = a.packed ? static_cast<llvm::Type*>(impl_->builder.getIntNTy(static_cast<uint32_t>(whole)))
+  a.ty                = a.packed ? static_cast<llvm::Type*>(impl_->builder.getIntNTy(static_cast<uint32_t>(layout.bit_offset(layout.entries))))
                                  : static_cast<llvm::Type*>(llvm::ArrayType::get(element, a.size));
   impl_->arrays.push_back(a);
   return impl_->arrays.size() - 1;
@@ -3355,17 +3346,13 @@ bool Cgen_llvm::array_load_if(size_t array, Value condition, Value image, const 
 }
 
 std::vector<uint64_t> Cgen_llvm::array_state_image(uint32_t bits, uint64_t size, const std::vector<uint64_t>& packed) {
-  bits                       = std::max<uint32_t>(bits, 1);
-  size                       = std::max<uint64_t>(size, 1);
-  const uint32_t store_bits  = bits <= 8 ? 8 : bits <= 16 ? 16 : bits <= 32 ? 32 : static_cast<uint32_t>(word_count(bits) * 64);
-  const bool     packed_kind = store_bits != bits && uint64_t(bits) * size <= 128;
-  std::vector<uint64_t> out(array_state_words(bits, size), 0);
-  const auto            bit_at = [&](uint64_t i) { return i / 64 < packed.size() && ((packed[i / 64] >> (i % 64)) & 1) != 0; };
-  const uint64_t        stride = packed_kind || store_bits == bits ? bits : store_bits;
-  for (uint64_t e = 0; e < size; ++e) {
-    for (uint32_t b = 0; b < bits; ++b) {
-      if (bit_at(e * bits + b)) {
-        const uint64_t at  = e * stride + b;
+  const livehd::sim::Native_array_layout layout(bits, size);
+  std::vector<uint64_t>                  out(layout.words(), 0);
+  const auto bit_at = [&](uint64_t i) { return i / 64 < packed.size() && ((packed[i / 64] >> (i % 64)) & 1) != 0; };
+  for (uint64_t e = 0; e < layout.entries; ++e) {
+    for (uint32_t b = 0; b < layout.bits; ++b) {
+      if (bit_at(e * layout.bits + b)) {
+        const uint64_t at  = layout.bit_offset(e) + b;
         out[at / 64]      |= uint64_t{1} << (at % 64);
       }
     }
@@ -5607,9 +5594,8 @@ std::string Cgen_llvm::sharing_key(std::string& error, bool track_changed) {
   if (impl_->loop_function) {
     impl_->loop_function->setName("__lhd_shared_loop");
   }
-  llvm::SmallVector<char, 0> bytes;
-  llvm::raw_svector_ostream  stream(bytes);
-  llvm::WriteBitcodeToFile(*impl_->module, stream);
+  auto bytes = livehd::sim::serialize_bitcode(*impl_->module);
+  llvm::raw_svector_ostream stream(bytes);
   for (const auto& [input, inactive] : impl_->speculations) {  // write_module splits on these
     stream << "|speculate:" << input << '=' << inactive;
   }
@@ -5630,9 +5616,7 @@ std::string Cgen_llvm::inline_bitcode(std::string& error, bool track_changed) {
   if (impl_->loop_function) {
     impl_->loop_function->setName("__lhd_shared_loop");
   }
-  llvm::SmallVector<char, 0> bytes;
-  llvm::raw_svector_ostream  stream(bytes);
-  llvm::WriteBitcodeToFile(*impl_->module, stream);
+  const auto bytes = livehd::sim::serialize_bitcode(*impl_->module);
   impl_->function->setName(name);
   if (impl_->loop_function) {
     impl_->loop_function->setName(loop_name);
@@ -5929,13 +5913,11 @@ bool Cgen_llvm::write_module(std::string_view path, std::string& error, bool tra
       }
     }
     split_oversized_blocks(*impl_->module);
-    llvm::legacy::PassManager emit;
-    if (machine->addPassesToEmitFile(emit, object, nullptr, llvm::CodeGenFileType::ObjectFile)) {
+    const auto t_emit_start = std::chrono::steady_clock::now();
+    if (!livehd::sim::emit_native_object(*impl_->module, *machine, object)) {
       error = "LLVM target cannot emit native color objects";
       return false;
     }
-    const auto t_emit_start = std::chrono::steady_clock::now();
-    emit.run(*impl_->module);
     if (time_kernels) {
       size_t post_insts = 0;
       for (const auto& function : *impl_->module) {
@@ -6130,12 +6112,10 @@ bool Cgen_llvm::link_bitcode_object(std::string_view host_path, const std::vecto
   llvm::SmallVector<char, 0> native_buffer;
   llvm::raw_svector_ostream  native(native_buffer);
   split_oversized_blocks(*module);
-  llvm::legacy::PassManager emit;
-  if (machine->addPassesToEmitFile(emit, native, nullptr, llvm::CodeGenFileType::ObjectFile)) {
+  if (!livehd::sim::emit_native_object(*module, *machine, native)) {
     error = "LLVM target cannot emit linked simulator objects";
     return false;
   }
-  emit.run(*module);
   profile.mark("native-code-generation");
   {
     File_output out{object_path};

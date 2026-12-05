@@ -40,7 +40,7 @@ pub mod no_clock_caller(v:U3) -> (z:U8@[0]) {
 
 test comb_dead_input_omitted.run {
   mut d   = comb_dead_input_omitted
-  mut bad = 0
+  mut bad:U64 = 0
   tick 12 {
     const in_rst = clock < 2
     const v:U3   = clock & 7
@@ -51,9 +51,9 @@ test comb_dead_input_omitted.run {
     d.v   = v
     d.en  = en
     step
-    if d.p != oh { bad += 1 }
-    if d.q != qg { bad += 1 }
-    if d.m != (1 << v) + U1(in_rst) { bad += 1 }
+    if d.p != oh { wrap bad = bad + 1 }
+    if d.q != qg { wrap bad = bad + 1 }
+    if d.m != (1 << v) + U1(in_rst) { wrap bad = bad + 1 }
   }
   puts("bad={bad}")
   assert(bad == 0)

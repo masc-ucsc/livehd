@@ -96,18 +96,18 @@ pub mod generic_matrix_reg_array(update:Bool, grant:U4) -> (packed:U16@[0], rows
 
 test generic_matrix_reg_array.same_state {
   mut dut  = generic_matrix_reg_array
-  mut bad  = 0
+  mut bad:U64  = 0
   mut seen = 0
   tick 40 {
     dut.reset  = clock == 0
     dut.update = (clock % 3) != 2
     dut.grant  = if clock % 5 == 4 { 0ub0110 } else { 1 << ((clock * 7 + (clock >> 2)) % 4) }
     step
-    if dut.packed != dut.rows { bad += 1 }
+    if dut.packed != dut.rows { wrap bad = bad + 1 }
     // hand-derived: the reset matrix, then requester 3 (clock 1: no change)
     // and requester 1 (clock 3) granted
-    if clock == 1 and dut.rows != 0x08CE { bad += 1 }
-    if clock == 3 and dut.rows != 0x2A0E { bad += 1 }
+    if clock == 1 and dut.rows != 0x08CE { wrap bad = bad + 1 }
+    if clock == 3 and dut.rows != 0x2A0E { wrap bad = bad + 1 }
     seen |= dut.packed ^ 0x08CE        // bits that ever left the reset matrix
   }
   assert(bad == 0, "array-of-rows matrix == packed matrix every cycle")

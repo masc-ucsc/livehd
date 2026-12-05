@@ -42,7 +42,7 @@ mod bool_array_lane_read(err:U2, push:Bool, en:Bool, pe:U2, ok:U1, sel:U2) -> (o
 
 test bool_array_lane_read.golden {
   mut dut = bool_array_lane_read
-  mut g   = 0
+  mut g:U4 = 0
   tick 40 {
     const err  = (clock * 3) & 3
     const push = (clock & 1) == 1
@@ -56,12 +56,12 @@ test bool_array_lane_read.golden {
     dut.pe   = pe
     dut.ok   = ok
     dut.sel  = sel
-    mut d = g
+    mut d:U4 = g
     if err != 0 {
       d = 0
     }
     if push {
-      d = d - (d & (1 << pe)) + (ok << pe)
+      wrap d = d - (d & (1 << pe)) + (ok << pe)
     }
     if en {
       g = d

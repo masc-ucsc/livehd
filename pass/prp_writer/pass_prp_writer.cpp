@@ -231,6 +231,7 @@ void Pass_prp_writer::setup() {
 Pass_prp_writer::Pass_prp_writer(const Eprp_var& var) : Pass("pass.prp_writer", var) {}
 
 void Pass_prp_writer::work(Eprp_var& var) {
+  var.emitted_files.clear();
   Pass_prp_writer p(var);
 
   if (var.lnasts.empty()) {
@@ -414,6 +415,7 @@ void Pass_prp_writer::work(Eprp_var& var) {
   struct File_job {
     const std::string*                   file_name;
     std::vector<std::shared_ptr<Lnast>>* units;
+    std::string                          relative_path;
   };
   struct File_result {
     std::string                                      path;  // the written .prp
@@ -428,7 +430,15 @@ void Pass_prp_writer::work(Eprp_var& var) {
 
   std::vector<File_job> jobs;
   jobs.reserve(by_file.size());
+  std::unordered_map<std::string, std::string_view> paths;
   for (auto& [file_name, units] : by_file) {
+    auto path = livehd::unit_file_stem(file_name) + ".prp";
+    const auto [it, inserted] = paths.try_emplace(path, file_name);
+    if (!inserted) {
+      livehd::diag::err("pass.prp_writer", "output-file-collision", "io")
+          .msg("source units `{}` and `{}` both map to `{}`", it->second, file_name, path)
+          .fatal();
+    }
     // File-level unit (name == file) first, then the lambdas in name order, so
     // the emission is deterministic and the file scope precedes its users;
     // a lambda follows the same-file lambdas it calls.
@@ -436,7 +446,7 @@ void Pass_prp_writer::work(Eprp_var& var) {
       return a->get_top_module_name() < b->get_top_module_name();
     });
     order_callees_first(units, file_name);
-    jobs.push_back(File_job{.file_name = &file_name, .units = &units});
+    jobs.push_back(File_job{.file_name = &file_name, .units = &units, .relative_path = std::move(path)});
   }
 
   std::vector<File_result> results(jobs.size());
@@ -447,9 +457,7 @@ void Pass_prp_writer::work(Eprp_var& var) {
 
     try {
       LHD_BENCH("pass", "prp_writer.file", file_name);
-      // The shared long-name policy: a generated parameter specialization
-      // can name a module past NAME_MAX, and the emit must not die on it.
-      auto fname = std::format("{}/{}.prp", out_dir, livehd::unit_file_stem(file_name));
+      const auto fname = std::format("{}/{}", out_dir, jobs[job_idx].relative_path);
 
       // Two phases: collect the (deduped) file-scope import header from every
       // unit, then render the bodies below it.
@@ -501,6 +509,10 @@ void Pass_prp_writer::work(Eprp_var& var) {
         }
       }
       out.close();
+      if (!out) {
+        result.write_error = fname;
+        return;
+      }
       result.path = fname;
 
       if (!debug_on) {
@@ -548,16 +560,18 @@ void Pass_prp_writer::work(Eprp_var& var) {
   // Publish failures in stable file order even though rendering was parallel.
   bool                     failed = false;
   std::vector<std::string> written;
-  for (const auto& result : results) {
+  for (size_t i = 0; i < results.size(); ++i) {
+    const auto& result = results[i];
     failed |= !result.clock_as_data.empty() || !result.unimplemented.empty();
     if (!result.path.empty()) {
       written.push_back(result.path);
+      var.emitted_files.push_back({*jobs[i].file_name, jobs[i].relative_path});
     }
     if (result.error) {
       std::rethrow_exception(result.error);
     }
     if (!result.write_error.empty()) {
-      livehd::diag::err("pass.prp_writer", "write-failed", "io").msg("could not open output file: {}", result.write_error).fatal();
+      livehd::diag::err("pass.prp_writer", "write-failed", "io").msg("could not write output file: {}", result.write_error).fatal();
     }
     // A Verilog clock that is also data (qa.md section 6) has no Pyrope
     // spelling: the written unit types it U1 and still clocks a register with

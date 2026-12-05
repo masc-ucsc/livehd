@@ -64,8 +64,8 @@ pub mod rno::[timecheck=false](b:U16, sel:U8) -> (o:U4@[0]) {
 
 test rno.lanes_use_their_own_index {
   mut x    = rno
-  mut bad  = 0
-  mut seen = 0
+  mut bad:U64  = 0
+  mut seen:U64 = 0
   tick 16 {
     const bv:U16 = (clock * 40503 + 12345) & 0xFFFF
     const sv:U8  = (clock * 97 + 5) & 0xFF
@@ -83,8 +83,8 @@ test rno.lanes_use_their_own_index {
     const e2:U1 = (av >> (st2 * 4 + 2)) & 1
     const e3:U1 = (av >> (st3 * 4 + 3)) & 1
     const oexp:U4 = (e3 << 3) | (e2 << 2) | (e1 << 1) | e0
-    seen += 1
-    if x.o != oexp { bad += 1 }
+    wrap seen = seen + 1
+    if x.o != oexp { wrap bad = bad + 1 }
   }
   assert(seen == 16, "the comparisons ran")
   assert(bad == 0, "every lane of the materialized loop reads its own ordinal")

@@ -51,7 +51,7 @@ test stage_payload_enable.tokens_complete {
   mut yy3:U9 = 0
   mut z1:U9 = 0
   mut zz2:U9 = 0
-  mut hits = 0
+  mut hits:U64 = 0
   tick 64 {
     const start = (clock % 5) == 0 or clock == 31 or clock == 32 or clock == 33
     const go    = (clock % 4) == 1 or clock == 40
@@ -80,7 +80,7 @@ test stage_payload_enable.tokens_complete {
     assert(d.x2 == wx, "a caller-side stage lands two cycles later under its token")
     assert(d.y3 == wy, "the deficit stages of a call carry its token")
     assert(d.z2 == wz, "a conditionally called multi-stage mod completes its token")
-    if s2 or s3 or g2 { hits += 1 }
+    if s2 or s3 or g2 { wrap hits = hits + 1 }
   }
   assert(hits > 20, "tokens flow")
 }
@@ -89,8 +89,8 @@ test stage_payload_enable.payload_holds {
   mut d = stage_payload_enable
   mut s1 = false
   mut prev:U9 = 0
-  mut held = 0
-  mut loads = 0
+  mut held:U64 = 0
+  mut loads:U64 = 0
   tick 64 {
     const start = (clock % 5) == 0 or clock == 31 or clock == 32
     d.start = start
@@ -100,10 +100,10 @@ test stage_payload_enable.payload_holds {
     step
     if clock >= 2 {
       if s1 {
-        loads += 1
+        wrap loads = loads + 1
       } else {
         assert(d.x == prev, "the stage-2 payload holds when no token reaches it")
-        held += 1
+        wrap held = held + 1
       }
     }
     prev = d.x

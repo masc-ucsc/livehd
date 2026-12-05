@@ -1,0 +1,25 @@
+/*
+:name: mem_tuple_field_name
+:type: simulation
+*/
+
+pub mod mem_tuple_field_name(we:Bool, addr:U1, inp:(memidx:(data:U6))) -> (q:U6@[]) {
+  reg memidx:[2]U6:[ordering="old"] = nil
+  if we {
+    memidx[addr] = inp.memidx.data
+  }
+  q = memidx[addr]
+}
+
+test mem_tuple_field_name.readback {
+  mut dut = mem_tuple_field_name
+  tick 4 {
+    dut.we = clock < 2
+    dut.addr = clock#[0]
+    dut.inp.memidx.data = 20 + clock
+    step
+    if clock >= 2 {
+      assert(dut.q == 18 + clock)
+    }
+  }
+}

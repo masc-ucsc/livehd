@@ -51,15 +51,15 @@ pub mod gtop::[timecheck=false](x:U8) -> (o:U16@[]) {
 test gtop.deep_counter_never_freezes {
   mut acc = gtop
   mut prev:U16 = 0
-  mut frozen = 0
-  mut seen = 0
+  mut frozen:U64 = 0
+  mut seen:U64 = 0
   tick 8 {
     acc.x = 5  // CONSTANT input: both wrappers stay generation-quiet
     step
     if clock > 0 {
-      seen = seen + 1
+      wrap seen = seen + 1
       if acc.o == prev {
-        frozen = frozen + 1
+        wrap frozen = frozen + 1
       }
     }
     prev = acc.o

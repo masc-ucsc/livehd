@@ -42,7 +42,7 @@ pub mod generic_mem_lanes_two_sizes(we:Bool, a:U2, d:U24, be:U3, ra:U2)
 
 test generic_mem_lanes_two_sizes.merge {
   mut dut = generic_mem_lanes_two_sizes
-  mut bad = 0
+  mut bad:U64 = 0
   tick 6 {
     dut.reset = clock == 0
     dut.we    = clock >= 1 and clock <= 3
@@ -55,8 +55,8 @@ test generic_mem_lanes_two_sizes.merge {
     const e3 = if clock == 0 { 0 } elif clock == 1 { 0x112233 } elif clock == 2 { 0xaa22cc } else { 0xaa55cc }
     const e2 = e3 & 0xffff
     if clock >= 1 {
-      if dut.qo3 != e3 or dut.qa3 != e3 { bad += 1 }
-      if dut.qo2 != e2 or dut.qa2 != e2 { bad += 1 }
+      if dut.qo3 != e3 or dut.qa3 != e3 { wrap bad = bad + 1 }
+      if dut.qo2 != e2 or dut.qa2 != e2 { wrap bad = bad + 1 }
     }
   }
   assert(bad == 0, "every lane written in a cycle lands, the others are kept")

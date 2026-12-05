@@ -57,8 +57,8 @@ test lx_top.latched_value_is_current {
   mut r0:U4 = 8
   mut r1:U4 = 8
   mut h:U8  = 0
-  mut bad   = 0
-  mut seen  = 0
+  mut bad:U64   = 0
+  mut seen:U64  = 0
   tick 10 {
     const rq:U8   = (clock * 37 + 11) & 0xFF
     const lv:Bool = (clock == 0) or (clock == 1) or (clock == 4) or (clock == 7)
@@ -77,9 +77,9 @@ test lx_top.latched_value_is_current {
       if q1 != 0 { r1 = q1 & ~r1 }
     }
     const gexp:U8 = ((q1 & ~r1) << 4) | (q0 & ~r0)
-    seen += 1
-    if x.g != gexp { bad += 1 }
-    if x.s != sexp { bad += 1 }
+    wrap seen = seen + 1
+    if x.g != gexp { wrap bad = bad + 1 }
+    if x.s != sexp { wrap bad = bad + 1 }
   }
   assert(seen == 10, "the comparisons ran")
   assert(bad == 0, "a register behind the child's latch output sees the open latch")

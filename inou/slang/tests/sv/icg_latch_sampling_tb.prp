@@ -34,17 +34,17 @@ test icg_latch_sampling.enable_is_sampled_at_the_closing_edge {
     if i >= 4 {
       golden = 88
     }
-    seen += 1
+    wrap seen += 1
     if acc.q != golden {
-      bad_q += 1
+      wrap bad_q += 1
     }
     if acc.q != acc.qraw {
-      bad_pair += 1
+      wrap bad_pair += 1
     }
     if acc.ctl != dv {
-      bad_ctl += 1
+      wrap bad_ctl += 1
     }
-    i += 1
+    wrap i += 1
   }
   assert(seen == 6, "the comparisons actually ran (guards against a vacuous pass)")
   assert(bad_ctl == 0, "CONTROL: the flop on the ungated reference clock loads every tick")

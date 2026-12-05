@@ -29,12 +29,12 @@ test dut.run(n:U8) {
   mut n2 = n + 1
   tick 6 {
     d.en = true
-    d.addr = U2(clock)
+    d.addr = clock#[0..=1]
     d.data = U17(0x10100 + clock)
     step
   }
   tick n2 {
-    d.addr = U2(clock)
+    d.addr = clock#[0..=1]
     d.data = U17(0x10120 + clock)
     step
     if clock == 2 { assert(d.out < 8, "anchor") }
@@ -142,3 +142,66 @@ for bad in \
   "$LHD" sim "$W/observe.prp" dut.run +n=6 --run-only --workdir "$W/run" --query "$query" >"$W/invalid.log" 2>&1 || rc=$?
   [ "$rc" -eq 2 ] || { cat "$W/invalid.log" >&2; exit 1; }
 done
+
+# Native array state on both sides of the packed cutoff, including a one-entry
+# packed array and a multiword element with nonzero words above bit 63.
+cat > "$W/widths.prp" <<'PRP'
+pub mod memory(wen:Bool, x:U5, y:U129, z:U65) -> (lo:U5@[0], hi:U5@[0], wide:U129@[0], one:U65@[0]) {
+  reg a:[25]U5:[ordering="old"] = 3
+  reg b:[26]U5:[ordering="old"] = 4
+  reg c:[2]U129:[ordering="old"] = 340282366920938463463374607431768211507
+  reg d:[1]U65:[ordering="old"] = 18446744073709551625
+  if wen {
+    a[24] = x
+    b[25] = x
+    c[1] = y
+    d[0] = z
+  }
+  lo = a[24]
+  hi = b[25]
+  wide = c[1]
+  one = d[0]
+}
+test sizes {
+  mut dut = memory
+  tick 4 {
+    if clock == 0 {
+      assert(dut.lo == 3)
+      assert(dut.hi == 4)
+      assert(dut.wide == 340282366920938463463374607431768211507)
+      assert(dut.one == 18446744073709551625)
+    }
+    dut.wen = clock == 0
+    dut.x = 29
+    dut.y = 340282366920938463463374607431768211521
+    dut.z = 18446744073709551635
+    step
+    assert(dut.lo == 29)
+    assert(dut.hi == 29)
+    assert(dut.wide == 340282366920938463463374607431768211521)
+    assert(dut.one == 18446744073709551635)
+  }
+}
+PRP
+wide_opts=(--workdir "$W/wide" --seed 53 --set sim.checkpoint_every=1
+  --probe dut.lo,dut.hi,dut.wide,dut.one
+  --break-when 'dut.wide > 340282366920938463463374607431768211507')
+"$LHD" sim "$W/widths.prp" "${wide_opts[@]}" > "$W/wide-full.json"
+"$LHD" sim --run-only --restart-cycle 1 "${wide_opts[@]}" > "$W/wide-restart.json"
+python3 - "$W" <<'PYTEST'
+import json
+import pathlib
+import sys
+
+work = pathlib.Path(sys.argv[1])
+full = json.loads((work / "wide-full.json").read_text())
+restart = json.loads((work / "wide-restart.json").read_text())
+columns = ("cycle", "dut.lo", "dut.hi", "dut.wide", "dut.one")
+wide_initial = (1 << 128) + 51
+one_initial = (1 << 64) + 9
+expected = [dict(zip(columns, (0, 3, 4, wide_initial, one_initial)))]
+expected += [dict(zip(columns, (i, 29, 29, wide_initial + 14, one_initial + 10))) for i in range(1, 4)]
+assert full["debug"]["probe"]["rows"] == expected
+assert full["debug"]["break"]["cycle"] == 1
+assert restart["debug"]["probe"]["rows"][-1] == expected[-1]
+PYTEST

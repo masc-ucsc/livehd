@@ -37,7 +37,7 @@ test stage_timecheck_off_tokens.current_call {
   mut rnd:U32 = 0x0BAD_F00D
   mut d:U8 = 0
   mut last:U8 = 0
-  mut calls = 0
+  mut calls:U64 = 0
   tick 120 {
     wrap rnd = ((rnd ^ (rnd >> 7)) * 0x2545_F491) + 1
     dut.reset = clock < 2
@@ -53,7 +53,7 @@ test stage_timecheck_off_tokens.current_call {
     if go {
       last = d
       d = a
-      calls += 1
+      wrap calls = calls + 1
     }
   }
 }

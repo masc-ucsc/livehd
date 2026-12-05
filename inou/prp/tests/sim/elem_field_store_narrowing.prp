@@ -28,16 +28,16 @@ pub mod elem_field_store_narrowing(a:U4, b:U8) -> (m0:U8@[0], m1:U8@[0], tx:U8@[
 
 test elem_field_store_narrowing.values {
   mut dut = elem_field_store_narrowing
-  mut bad = 0
+  mut bad:U64 = 0
   tick 16 {
     const av = 15 - clock
     const bv = (clock * 37 + 11) & 255
     dut.a = av
     dut.b = bv
     step
-    if dut.m0 != ((av + 1) & 15) { bad += 1 }
-    if dut.m1 != (bv & 15) or dut.tx != (bv & 15) { bad += 1 }
-    if dut.ty != (if bv > 15 { 15 } else { bv }) { bad += 1 }
+    if dut.m0 != ((av + 1) & 15) { wrap bad = bad + 1 }
+    if dut.m1 != (bv & 15) or dut.tx != (bv & 15) { wrap bad = bad + 1 }
+    if dut.ty != (if bv > 15 { 15 } else { bv }) { wrap bad = bad + 1 }
   }
   assert(bad == 0, "every narrowed element and field")
 }

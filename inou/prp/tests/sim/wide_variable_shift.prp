@@ -15,8 +15,8 @@ test wide_variable_shift.cases {
   mut dut = wide_variable_shift
   const distances = [0, 1, 63, 64, 65, 4096, 4097, 8191, 131071]
   const mask = (1 << 4097) - 1
-  mut slot = 0
-  mut iteration = 0
+  mut slot:U64 = 0
+  mut iteration:U64 = 0
   tick 18 {
     const distance = distances[slot]
     mut pattern = (1 << 4095) | 0xFEDCBA987654321
@@ -31,8 +31,8 @@ test wide_variable_shift.cases {
     assert(dut.l#[0..<4097] == ((raw << distance) & mask), "wide left shift")
     assert(dut.u#[0..<4097] == (raw >> distance), "wide logical right shift")
     assert(dut.r == (pattern >> distance), "wide arithmetic right shift")
-    slot += 1
-    iteration += 1
+    wrap slot = slot + 1
+    wrap iteration = iteration + 1
     if slot == 9 {
       slot = 0
     }

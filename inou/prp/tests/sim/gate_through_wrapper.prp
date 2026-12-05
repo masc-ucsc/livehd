@@ -47,9 +47,9 @@ pub mod gtw(clk:Clock, en:Bool, d:U8) -> (q:U8@[1], ctl:U8@[1]) {
 
 test gtw.gate_survives_a_stateless_wrapper {
   mut acc  = gtw
-  mut seen = 0
-  mut bad_q   = 0
-  mut bad_ctl = 0
+  mut seen:U64 = 0
+  mut bad_q:U64   = 0
+  mut bad_ctl:U64 = 0
   mut golden:U8 = 0
   tick 6 {
     acc.en = (clock <= 1) or (clock == 4)
@@ -59,12 +59,12 @@ test gtw.gate_survives_a_stateless_wrapper {
     if (clock <= 1) or (clock == 4) {
       golden = dv
     }
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.q != golden {
-      bad_q = bad_q + 1
+      wrap bad_q = bad_q + 1
     }
     if acc.ctl != dv {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
   }
   assert(seen == 6, "the comparisons actually ran (guards against a vacuous pass)")

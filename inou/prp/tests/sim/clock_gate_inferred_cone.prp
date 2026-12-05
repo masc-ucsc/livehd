@@ -72,8 +72,8 @@ test clock_gate_inferred_cone.matches_the_enable_form {
   tick 96 {
     dut.en  = (clock % 5) == 0 or (clock % 7) == 3
     dut.sel = (clock & 1) == 0
-    dut.x   = (clock * 2654435761) ^ 40503
-    dut.y   = (clock * 40503) ^ 2654435761
+    dut.x   = ((clock * 2654435761) ^ 40503)#[0..<16]
+    dut.y   = ((clock * 40503) ^ 2654435761)#[0..<16]
     const x = dut.x
     const y = dut.y
     // golden: every cone reads the PRE-edge values
@@ -123,8 +123,8 @@ test clock_gate_inferred_reset.reset_beats_a_closed_gate {
     dut.reset = clock == 0 or clock == 41 or clock == 42 or clock == 77
     dut.en    = (clock % 3) == 0 or (clock % 11) == 4
     dut.sel   = (clock % 4) < 2
-    dut.x     = (clock * 2654435761) ^ 40503
-    dut.y     = (clock * 40503) ^ 2654435761
+    dut.x     = ((clock * 2654435761) ^ 40503)#[0..<16]
+    dut.y     = ((clock * 40503) ^ 2654435761)#[0..<16]
     const x  = dut.x
     const y  = dut.y
     const o0 = g0

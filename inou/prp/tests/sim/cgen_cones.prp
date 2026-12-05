@@ -69,7 +69,7 @@ test top.cones {
   const EN = [true, true, false, true, true, false]
 
   mut dut = top
-  mut s   = 0                            // golden accumulator mirror
+  mut s:U16 = 0                            // golden accumulator mirror
   tick 6 {
     const a0 = I0[clock]
     const a1 = I1[clock]
@@ -92,7 +92,7 @@ test top.cones {
 
     step
     // peek after step reads POST-edge state -> advance the golden accumulator first
-    if e { s = s + gq2 }
+    if e { wrap s = s + gq2 }
 
     assert(dut.oa == s,   "oa (stateful sum) disagrees with golden")
     assert(dut.ob == gx1, "ob (shared-cone x) disagrees with golden")

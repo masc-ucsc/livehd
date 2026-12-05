@@ -25,6 +25,7 @@
 #include "diag.hpp"
 #include "hlop/memory_init.hpp"
 #include "lnast.hpp"
+#include "lnast_ranges.hpp"
 #include "node_util.hpp"
 #include "pyrope_literal.hpp"
 #include "sim_compile_workers.hpp"
@@ -191,21 +192,6 @@ struct Type {
   uint32_t bits = 1;
   bool     sign = false;
 };
-
-// prim_type_int(max, min) -> the narrowest carrier holding [min, max].
-Type type_of_range(const Literal& max, const Literal& min) {
-  Type t;
-  if (!min.negative || bit_length(min.mag) == 0) {
-    t.sign = false;
-    t.bits = std::max<uint32_t>(1, bit_length(max.mag));
-    return t;
-  }
-  t.sign             = true;
-  const uint32_t pos = bit_length(max.mag) + 1;
-  const uint32_t neg = is_pow2(min.mag) ? bit_length(min.mag) : bit_length(min.mag) + 1;
-  t.bits             = std::max<uint32_t>(std::max(pos, neg), 1);
-  return t;
-}
 
 // The recorded kernel: the Cgen_llvm calls the LNAST walk makes, kept as data instead of being built
 // at once. One walk of the design then yields every kernel: the tape is pruned to what a kernel
@@ -1565,16 +1551,11 @@ private:
     if (ty(n) != Lnast_ntype::Lnast_ntype_prim_type_int) {
       bail("non-integer type");
     }
-    auto c = kids(n);
-    if (c.size() != 2) {
-      bail("prim_type_int arity");
+    const auto range = upass::integer_range(*ln_, n).bounded();
+    if (!range) {
+      bail("unbounded, symbolic, or invalid type range");
     }
-    auto mx = parse_literal(nm(c[0]));
-    auto mn = parse_literal(nm(c[1]));
-    if (!mx || !mn) {
-      bail("unbounded or symbolic type range");
-    }
-    return type_of_range(*mx, *mn);
+    return {range->bits, range->is_signed};
   }
 
   void   setup_io(const Lnast_nid& io, Frame& f);
@@ -1828,11 +1809,8 @@ V Gen::literal(const Literal& l) {
     auto           words = twos_words(l, w);
     return k_->constant_words(w, words, true);
   }
-  Type t = type_of_range(Literal{false, {0}}, l);
-  if (t.bits == 0) {
-    t.bits = 1;
-  }
-  return k_->constant_words(t.bits, twos_words(l, t.bits), false);
+  const uint32_t bits = std::max(1U, bit_length(l.mag) + (is_pow2(l.mag) ? 0U : 1U));
+  return k_->constant_words(bits, twos_words(l, bits), false);
 }
 
 V Gen::operand(const Lnast_nid& n, const Env& env) {
@@ -2711,15 +2689,14 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       if (c.size() != 4) {
         bail("get_mask arity");
       }
-      V    a  = operand(c[1], env);
-      auto lo = parse_literal(nm(c[2]));
-      auto hi = parse_literal(nm(c[3]));
-      if (!lo || !hi || lo->negative || hi->negative || lo->mag.size() != 1 || hi->mag.size() != 1 || hi->mag[0] <= lo->mag[0]) {
-        bail("get_mask with non-constant or empty window");
+      V a = operand(c[1], env);
+      const auto window = upass::selection_window(*ln_, c[2], c[3]);
+      if (!window) {
+        bail(window.error() == upass::Selection_error::symbolic ? "get_mask with a dynamic window"
+                                                               : "get_mask with an invalid constant window");
       }
-      const auto l = static_cast<uint32_t>(lo->mag[0]);
-      const auto h = static_cast<uint32_t>(hi->mag[0]);
-      V          w = k_->resize(a, std::max(a.width, h), a.unsign);
+      const auto [l, h] = *window;
+      V w = k_->resize(a, std::max(a.width, h), a.unsign);
       if (l != 0) {
         w = k_->binary(Op::lshr, w, k_->constant(32, l, true), w.width, true);
       }
@@ -2731,16 +2708,16 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       if (c.size() != 5) {
         bail("set_mask arity");
       }
-      auto lo = parse_literal(nm(c[3]));
-      auto hi = parse_literal(nm(c[4]));
-      if (!lo || !hi || lo->mag.size() != 1 || hi->mag.size() != 1) {
-        bail("set_mask window");
+      const auto window = upass::selection_window(*ln_, c[3], c[4]);
+      if (!window) {
+        bail(window.error() == upass::Selection_error::symbolic ? "set_mask with a dynamic window"
+                                                               : "set_mask with an invalid constant window");
       }
       if (ty(c[1]) == NT::Lnast_ntype_ref && fr_->reg_idx.contains(nm(c[1])) && regs_[fr_->reg_idx.at(nm(c[1]))].mem_size != 0) {
         // whole-array update bus: entry i <- bus[i*bits +: bits], under the path enable
         const auto& r     = regs_[fr_->reg_idx.at(nm(c[1]))];
         const auto  total = static_cast<uint32_t>(r.mem_size * r.field.bits);
-        if (nm(c[0]) != nm(c[1]) || lo->mag[0] != 0 || hi->mag[0] != total) {
+        if (nm(c[0]) != nm(c[1]) || window->lo != 0 || window->hi != total) {
           bail("partial or renamed whole-array write");
         }
         if (!record_) {
@@ -2761,9 +2738,9 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
       V        base = operand(c[1], env);
       V        ins  = operand(c[2], env);
       auto     tn   = result_type(dst);
-      uint32_t w    = tn ? tn->bits : std::max<uint32_t>(base.width, static_cast<uint32_t>(hi->mag[0]));
+      uint32_t w    = tn ? tn->bits : std::max<uint32_t>(base.width, window->hi);
       bool     sg   = tn ? tn->sign : !base.unsign;
-      finish(dst, k_->bitfield_insert(base, ins, static_cast<uint32_t>(lo->mag[0]), static_cast<uint32_t>(hi->mag[0]), w, !sg));
+      finish(dst, k_->bitfield_insert(base, ins, window->lo, window->hi, w, !sg));
       break;
     }
     case NT::Lnast_ntype_sext: {

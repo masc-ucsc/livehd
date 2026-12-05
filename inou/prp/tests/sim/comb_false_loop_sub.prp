@@ -58,9 +58,9 @@ pub mod ftop::[timecheck=false](a:U8, b:U8, d:U8, bump:U8) -> (sum:U16@[], prod:
 
 test ftop.false_loop_values {
   mut acc  = ftop
-  mut seen = 0
-  mut bad_sum  = 0
-  mut bad_prod = 0
+  mut seen:U64 = 0
+  mut bad_sum:U64  = 0
+  mut bad_prod:U64 = 0
   tick 6 {
     mut av:U8   = 10 + clock
     mut bv:U8   = 20 + (clock * 2)
@@ -76,12 +76,12 @@ test ftop.false_loop_values {
     mut g_o1:U16 = av + bv
     mut g_back:U8 = (g_o1 + bumpv) & 0xFF
     mut g_o2:U16 = g_back * dv
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.sum != g_o1 {
-      bad_sum = bad_sum + 1
+      wrap bad_sum = bad_sum + 1
     }
     if acc.prod != g_o2 {
-      bad_prod = bad_prod + 1
+      wrap bad_prod = bad_prod + 1
     }
   }
   assert(seen == 6, "the comparisons actually ran (guards against a vacuous pass)")

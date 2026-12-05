@@ -52,9 +52,9 @@ pub mod shtop::[timecheck=false](a:U8, b:U8, bump:U8) -> (q1:U16@[], q2:U16@[]) 
 
 test shtop.shared_cone_survives_the_partition_boundary {
   mut acc  = shtop
-  mut seen = 0
-  mut bad_ctl = 0
-  mut bad_fed = 0
+  mut seen:U64 = 0
+  mut bad_ctl:U64 = 0
+  mut bad_fed:U64 = 0
   tick 6 {
     mut av:U8    = 10 + clock
     mut bv:U8    = 20 + (clock * 2)
@@ -67,12 +67,12 @@ test shtop.shared_cone_survives_the_partition_boundary {
     mut g_o1:U16   = g_mid + 1
     mut g_back:U8  = (g_o1 + bumpv) & 0xFF
     mut g_o2:U16   = g_mid + g_back
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.q1 != g_o1 {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
     if acc.q2 != g_o2 {
-      bad_fed = bad_fed + 1
+      wrap bad_fed = bad_fed + 1
     }
   }
   assert(seen == 6, "the comparisons actually ran (guards against a vacuous pass)")

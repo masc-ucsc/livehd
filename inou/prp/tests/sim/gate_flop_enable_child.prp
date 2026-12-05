@@ -38,20 +38,20 @@ pub mod gfec(clk:Clock, rst:Bool, go:Bool) -> (local_o:U4@[], child_o:U4@[]) {
 
 test gfec.child_waits_for_the_gate {
   mut acc     = gfec
-  mut seen    = 0
-  mut bad     = 0
-  mut bad_ctl = 0
+  mut seen:U8    = 0
+  mut bad:U8     = 0
+  mut bad_ctl:U8 = 0
   tick 6 {
     acc.rst = clock < 2
     acc.go  = clock >= 2
     step
-    const golden:U4 = if clock >= 3 { clock - 2 } else { 0 }
-    seen = seen + 1
+    const golden:U4 = if clock >= 3 { (clock - 2)#[0..<4] } else { 0 }
+    wrap seen = seen + 1
     if acc.local_o != golden {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
     if acc.child_o != golden {
-      bad = bad + 1
+      wrap bad = bad + 1
     }
   }
   assert(seen == 6, "the comparisons actually ran (guards against a vacuous pass)")

@@ -54,13 +54,13 @@ mod spec_cdv_acc(din:U8) -> (sum:U32@[0]) {
 
 test spec_cdv.debug_view {
   mut acc  = spec_cdv_acc
-  mut hits = 0
-  mut big  = 0
+  mut hits:U64 = 0
+  mut big:U64  = 0
   tick 12 {
     puts("cycle {clock}")
     assert(clock < 12, "clock is the 0-based cycle index")
-    if clock == 9 { hits += 1 }       // not folded: 9 > 1-bit range
-    if clock >= 3 { big += 1 }        // not folded to false
+    if clock == 9 { wrap hits = hits + 1 }       // not folded: 9 > 1-bit range
+    if clock >= 3 { wrap big = big + 1 }        // not folded to false
     acc.din = clock                    // numeric view drives a data input
     step
   }
@@ -124,10 +124,10 @@ mod spec_drc_min(en:Bool) -> (q:U8@[0]) {
 test spec_drc.reads {
   mut d   = spec_drc_cnt
   mut m   = spec_drc_min
-  mut bad = 0
+  mut bad:U64 = 0
   tick 5 {
-    if d.ck != clock { bad += 1 }      // declared Clock input, auto-wired
-    if m.clock != clock { bad += 1 }   // minted Clock input, auto-wired
+    if d.ck != clock { wrap bad = bad + 1 }      // declared Clock input, auto-wired
+    if m.clock != clock { wrap bad = bad + 1 }   // minted Clock input, auto-wired
     d.en = true
     m.en = true
     step
@@ -153,17 +153,17 @@ mod spec_tci_pass(a:U8) -> (o:U8@[0]) {
 
 test spec_tci.index {
   mut d     = spec_tci_pass
-  mut iters = 0
-  mut bad   = 0
+  mut iters:U64 = 0
+  mut bad:U64   = 0
   mut first = 99
   mut last  = 99
   tick 6 {
     if iters == 0 { first = clock }
-    if clock != iters { bad += 1 }   // pre-step: the 0-based cycle index
+    if clock != iters { wrap bad = bad + 1 }   // pre-step: the 0-based cycle index
     last = clock
     d.a = 1
     step
-    iters += 1
+    wrap iters = iters + 1
   }
   assert(first == 0, "the minted clock must start at 0")
   assert(last == 5, "the last iteration of `tick 6` is cycle 5")
@@ -191,9 +191,9 @@ mod spec_tcp_cnt(en:Bool) -> (q:U8@[0]) {
 test spec_tcp.two_ticks {
   mut d      = spec_tcp_cnt
   mut first2 = 99
-  mut bad    = 0
+  mut bad:U64    = 0
   tick 3 {
-    if clock > 2 { bad += 1 }
+    if clock > 2 { wrap bad = bad + 1 }
     d.en = true
     step
   }
@@ -253,14 +253,14 @@ mod spec_srp_inc(a:U8) -> (o:U9@[0]) {
 
 test spec_srp.placement {
   mut d   = spec_srp_inc
-  mut bad = 0
+  mut bad:U64 = 0
   tick 5 {
     d.a = 10 + clock
     const above = d.o              // what the previous step settled
     step
     const below = d.o              // this cycle's drive, settled
-    if clock > 0 and above != 10 + clock { bad += 1 }   // previous a (= 10+clock-1) plus 1
-    if below != 11 + clock { bad += 1 }
+    if clock > 0 and above != 10 + clock { wrap bad = bad + 1 }   // previous a (= 10+clock-1) plus 1
+    if below != 11 + clock { wrap bad = bad + 1 }
   }
   assert(bad == 0)
 }

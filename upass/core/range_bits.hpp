@@ -8,6 +8,7 @@
 #include <string_view>
 
 #include "hlop/dlop.hpp"
+#include "integer_limits.hpp"
 
 namespace upass {
 
@@ -26,7 +27,7 @@ namespace upass {
 // must reject above this BEFORE materializing a bound: max_from_bits(N) builds a
 // 2^N-1 Dlop and stringifying it into an LNAST const is what actually exhausts
 // memory (a bare `<T=u2000000000>` peaked at 40 GB RSS before this existed).
-inline constexpr int64_t kMaxIntTypeWidth = 1 << 20;
+inline constexpr int64_t kMaxIntTypeWidth = livehd::kMaxIntTypeWidth;
 
 inline Dlop unsigned_max_from_bits(uint32_t bits) {
   return *Dlop::get_mask_value(static_cast<int>(bits));  // 2^bits - 1 (0 bits -> 0)

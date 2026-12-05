@@ -9,15 +9,15 @@ const wreg = import("wire_reg.wreg")
 
 test wire_reg.sig {
   mut acc = wreg
-  mut s   = 0x1234567890ABCDEF
-  mut sig = 0
+  mut s:U64   = 0x1234567890ABCDEF
+  mut sig:U64 = 0
   tick 1000 {
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.a = s & 0xff
     acc.reset = clock < 4
     step
     if clock >= 4 {
-      sig = sig * 1099511628211 + (acc.o & 0x1ff)
+      wrap sig = sig * 1099511628211 + (acc.o & 0x1ff)
     }
   }
   assert((sig & 0x3FFFFFFFFFFFFFFF) == 429982420171053646, "signature mismatch vs iverilog golden wire_reg")

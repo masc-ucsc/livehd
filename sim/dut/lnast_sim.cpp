@@ -6,10 +6,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <format>
-#include <fstream>
 #include <functional>
 #include <map>
-#include <sstream>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
@@ -22,7 +20,6 @@
 #include "node_util.hpp"
 #include "occurrence_materialize.hpp"
 #include "pass_lg2lnast.hpp"
-#include "sim_tune_rt.hpp"
 #include "upass_aeg.hpp"
 #include "width_validation.hpp"
 
@@ -31,24 +28,6 @@ namespace livehd::lnast_llvm {
 namespace {
 
 namespace fs = std::filesystem;
-
-// Generated files are build inputs keyed on mtime: leave an unchanged one alone.
-bool write_if_different(const std::string& path, std::string_view text) {
-  {
-    std::ifstream in(path, std::ios::binary);
-    if (in) {
-      std::stringstream old;
-      old << in.rdbuf();
-      if (old.str() == text) {
-        return true;
-      }
-    }
-  }
-  std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  out << text;
-  out.close();
-  return out.good();
-}
 
 }  // namespace
 
@@ -185,9 +164,6 @@ Sim_emitted emit_sim(const Sim_request& request) {
   for (const auto& g : graphs) {
     const std::string full(g->get_name());
     const auto        entity = entity_of(full);
-    if (!entity.empty() && entity.front() == '%') {
-      continue;
-    }
     const bool selected = !request.top.empty()    ? request.top == full || request.top == entity
                           : !request.duts.empty() ? std::ranges::find(request.duts, full) != request.duts.end()
                                                   : !instantiated.contains(full);
@@ -409,139 +385,76 @@ Sim_emitted emit_sim(const Sim_request& request) {
       }
       return fail(gen.why);
     }
-    // No C++ at all (todo/livehd/2sl-llvm-only-sim.md): `<stem>.dut.json` describes the kernels and the state layout,
-    // and the testbench object (inou/prp/tb_llvm) calls the kernels directly and reads/writes the port words in place.
-    {
-      const auto esc = [](std::string_view s) {
-        std::string out;
-        for (const char ch : s) {
-          if (ch == '"' || ch == '\\') {
-            out += '\\';
-          }
-          out += (static_cast<unsigned char>(ch) < 0x20) ? ' ' : ch;
-        }
-        return out;
-      };
-      const auto str_list = [&](const std::vector<std::string>& v) {
-        std::string out = "[";
-        for (size_t i = 0; i < v.size(); ++i) {
-          out += std::format("{}\"{}\"", i ? "," : "", esc(v[i]));
-        }
-        return out + "]";
-      };
-      std::string d = std::format("{{\"schema_version\":1,\"kind\":\"sim_dut\",\"stem\":\"{}\",\"module\":\"{}\",\"words\":{}", stem, esc(root), gen.words);
-      d += std::format(",\"gate_word\":{},\"gate_bits\":{}", gen.gate_word, gen.gate_bits);
-      d += ",\"edge\":" + str_list(gen.edge_functions) + ",\"fall\":" + str_list(gen.fall_functions)
-           + ",\"settle\":" + str_list(gen.settle_functions);
-      if (!gen.edge_guards.empty()) {  // 3f-fluid TG: token-region kernels (lnast_llvm.hpp): word, shift, width, neg per edge kernel
-        d += ",\"edge_guards\":[";
-        for (size_t i = 0; i < gen.edge_guards.size(); ++i) {
-          const auto& g = gen.edge_guards[i];
-          d += std::format("{}{},{},{},{}", i ? "," : "", g.word, g.shift, g.width, g.neg ? 1 : 0);
-        }
-        d += "]";
-      }
-      d += std::format(",\"commit\":\"{}\",\"fall_commit\":\"{}\"", esc(gen.commit_function), esc(gen.fall_commit_function));
-      d += ",\"clocks\":" + str_list(gen.clocks);
-      if (const auto it = init_programs.find(root); it != init_programs.end()) {
-        std::string quoted = "\"";
-        for (const unsigned char ch : it->second) {  // a full JSON string: the program's frames carry any byte
-          if (ch == '"' || ch == '\\') {
-            quoted += '\\';
-            quoted += static_cast<char>(ch);
-          } else if (ch < 0x20) {
-            quoted += std::format("\\u{:04x}", static_cast<unsigned>(ch));
-          } else {
-            quoted += static_cast<char>(ch);
-          }
-        }
-        d += ",\"sim_init\":" + quoted + "\"";
-      }
-      std::vector<std::string> object_names;
-      for (const auto& object : gen.objects) {
-        object_names.push_back(fs::path(object).filename().string());
-      }
-      d += ",\"objects\":" + str_list(object_names);
-      d += ",\"fields\":[";
-      bool first_field = true;
-      const auto field_row = [&](const Field& f, int kind) {
-        std::string init = "null";
-        const bool  has_table = (f.entries == 0 && f.has_init) || (f.entries != 0 && !f.init_words.empty());
-        if (has_table) {
-          init                = "[";
-          const size_t n      = f.entries != 0 ? f.init_words.size() : (f.bits + 63) / 64;
-          for (size_t w = 0; w < n; ++w) {
-            uint64_t v = w < f.init_words.size() ? f.init_words[w] : 0;
-            if (f.entries == 0 && f.sign && w + 1 == n && f.bits % 64 != 0 && ((v >> ((f.bits - 1) % 64)) & 1) != 0) {
-              v |= ~((uint64_t{1} << (f.bits % 64)) - 1);
-            }
-            init += std::format("{}\"0x{:x}\"", w ? "," : "", v);
-          }
-          init += "]";
-        }
-        std::string image = "null";
-        if (!f.image_path.empty()) {
-          image = std::format("{{\"path\":\"{}\",\"radix\":{}}}", esc(f.image_path), f.image_radix);
-        }
-        std::string marks = "[";
-        for (size_t m = 0; m < f.marks.size(); ++m) {
-          marks += std::format("{}{}", m ? "," : "", f.marks[m]);
-        }
-        marks += "]";
-        d += std::format("{}{{\"name\":\"{}\",\"bits\":{},\"word\":{},\"kind\":{},\"sign\":{},\"entries\":{},\"fill\":{},\"init\":{},\"image\":{},\"marks\":{}}}",
-                         first_field ? "" : ",",
-                         esc(f.name),
-                         kind == 3 ? f.entry_bits : f.bits,
-                         f.word,
-                         kind,
-                         f.sign ? "true" : "false",
-                         f.entries,
-                         f.fill,
-                         init,
-                         image,
-                         marks);
-        first_field = false;
-      };
-      for (const auto& f : gen.inputs) {
-        field_row(f, 0);
-      }
-      for (const auto& f : gen.outputs) {
-        field_row(f, 1);
-      }
-      for (const auto& r : gen.regs) {
-        field_row(r, r.entries != 0 ? 3 : 2);
-      }
-      d += "],";
-      if (gen.undefined_any_word >= 0) {
-        d += std::format("\"undefined_any_word\":{},", gen.undefined_any_word);
-      }
-      d += "\"undefined\":[";
-      for (size_t i = 0; i < gen.undefined.size(); ++i) {
-        d += std::format("{}{{\"what\":\"{}\",\"where\":\"{}\",\"word\":{}{}}}",
-                         i ? "," : "",
-                         esc(gen.undefined[i].what),
-                         esc(gen.undefined[i].where),
-                         gen.undefined[i].word,
-                         gen.undefined[i].fatal ? ",\"fatal\":true" : "");
-        if (gen.undefined[i].fatal) {
-          ++result.invalid_checks;  // 3f-fluid C: a residual invalid-read check
-        }
-      }
-      d += "]}\n";
-      if (!write_if_different(base + ".dut.json", d)) {
-        return fail("could not write " + base + ".dut.json");
-      }
-      mine.insert(stem + ".dut.json");
-      for (const auto& object : gen.objects) {
-        const auto name = fs::path(object).filename().string();
-        mine.insert(name);
-        if (request.dump_bitcode) {
-          mine.insert(fs::path(name).replace_extension(".bc").string());
-        }
-        mine.insert(name.substr(0, name.size() - 1) + "k");  // its reuse sidecar
-      }
+    sim::Dut dut;
+    dut.stem = stem;
+    dut.module = root;
+    dut.words = gen.words;
+    dut.gate_word = gen.gate_word;
+    dut.gate_bits = gen.gate_bits;
+    dut.edge = gen.edge_functions;
+    dut.fall = gen.fall_functions;
+    dut.settle = gen.settle_functions;
+    dut.commit = gen.commit_function;
+    dut.fall_commit = gen.fall_commit_function;
+    dut.clocks = gen.clocks;
+    if (const auto it = init_programs.find(root); it != init_programs.end()) {
+      dut.sim_init = it->second;
     }
-    result.stems.push_back(stem);
+    for (const auto& guard : gen.edge_guards) {
+      dut.edge_guards.push_back({guard.word, guard.shift, guard.width, guard.neg});
+    }
+    for (const auto& object : gen.objects) {
+      dut.objects.push_back(fs::path(object).filename().string());
+    }
+    const auto add_field = [&](const Field& f, sim::Dut_field::Kind kind) {
+      sim::Dut_field field;
+      field.name    = f.name;
+      field.bits    = kind == sim::Dut_field::memory ? f.entry_bits : f.bits;
+      field.word    = f.word;
+      field.kind    = kind;
+      field.sign    = f.sign;
+      field.entries = f.entries;
+      field.fill    = f.fill;
+      field.marks   = f.marks;
+      field.image   = {f.image_path, f.image_radix};
+      field.has_init = f.entries == 0 ? f.has_init : !f.init_words.empty();
+      if (field.has_init) {
+        field.init = f.init_words;
+        if (f.entries == 0) {
+          field.init.resize((f.bits + 63) / 64);
+          if (f.sign && f.bits % 64 != 0 && ((field.init.back() >> ((f.bits - 1) % 64)) & 1) != 0) {
+            field.init.back() |= ~((uint64_t{1} << (f.bits % 64)) - 1);
+          }
+        }
+      }
+      dut.fields.push_back(std::move(field));
+    };
+    for (const auto& f : gen.inputs) {
+      add_field(f, sim::Dut_field::input);
+    }
+    for (const auto& f : gen.outputs) {
+      add_field(f, sim::Dut_field::output);
+    }
+    for (const auto& f : gen.regs) {
+      add_field(f, f.entries != 0 ? sim::Dut_field::memory : sim::Dut_field::reg);
+    }
+    dut.undefined_any_word = gen.undefined_any_word;
+    for (const auto& site : gen.undefined) {
+      dut.undefined.push_back({site.what, site.where, site.word, site.fatal});
+      result.invalid_checks += site.fatal;
+    }
+    if (!sim::write_dut(request.odir, dut)) {
+      return fail("could not write " + base + ".dut.json");
+    }
+    mine.insert(stem + ".dut.json");
+    for (const auto& name : dut.objects) {
+      mine.insert(name);
+      if (request.dump_bitcode) {
+        mine.insert(fs::path(name).replace_extension(".bc").string());
+      }
+      mine.insert(name.substr(0, name.size() - 1) + "k");  // its reuse sidecar
+    }
+    result.duts.push_back(std::move(dut));
     result.words        += gen.words;
     result.instructions += gen.instructions;
   }

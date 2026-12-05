@@ -27,7 +27,7 @@ pub mod rolled_cond_top(mask:U4, stop:U4, a:U8) -> (total:U16@[0]) {
 
 test rolled_cond_top.compact_for_and_conditional_child_if {
   mut dut = rolled_cond_top
-  mut bad = 0
+  mut bad:U64 = 0
   tick 3 {
     dut.a = 1
     dut.mask = 5
@@ -38,7 +38,7 @@ test rolled_cond_top.compact_for_and_conditional_child_if {
     mut want:U16 = 0
     if clock == 0 { want = 4 }
     if clock == 2 { want = 8 }
-    if dut.total != want { bad = bad + 1 }
+    if dut.total != want { wrap bad = bad + 1 }
   }
   assert(bad == 0, "inactive rolled lanes hold state and active lanes resume")
 }

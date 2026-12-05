@@ -36,19 +36,19 @@ pub mod top::[timecheck=false](req:U4) -> (g:U4@[0], s:U4@[0]) {
 test top.pipe_child_in_ring {
   mut dut        = top
   mut prev_s:U4  = 0
-  mut bad        = 0
-  mut seen       = 0
+  mut bad:U64        = 0
+  mut seen:U64       = 0
   tick 10 {
     mut rq:U4 = (clock * 7 + 5) & 15
     dut.req = rq
     step
-    seen = seen + 1
+    wrap seen = seen + 1
     // The pipe flop loaded this cycle's grant, which was the request masked by
     // the flop's previous value; the grant now reads the new value.
     if clock != 0 {
-      if dut.s != (rq & ~prev_s) { bad = bad + 1 }
+      if dut.s != (rq & ~prev_s) { wrap bad = bad + 1 }
     }
-    if dut.g != (rq & ~dut.s) { bad = bad + 1 }
+    if dut.g != (rq & ~dut.s) { wrap bad = bad + 1 }
     prev_s = dut.s
   }
   assert(seen == 10, "the comparisons ran (guards against a vacuous pass)")

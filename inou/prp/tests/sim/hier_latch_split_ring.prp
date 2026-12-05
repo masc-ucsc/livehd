@@ -90,12 +90,12 @@ pub mod ltop::[timecheck=false](x:U8, y:U8, z:U8, w:U8, lat_en:Bool)
 
 test ltop.latch_extends_the_false_ring {
   mut acc  = ltop
-  mut seen = 0
-  mut bad_ctl  = 0
-  mut bad_sum  = 0
-  mut bad_xr   = 0
-  mut bad_ring = 0
-  mut g_hold:U16 = 0            // the latch's state, carried across ticks
+  mut seen:U8 = 0
+  mut bad_ctl:U8  = 0
+  mut bad_sum:U8  = 0
+  mut bad_xr:U8   = 0
+  mut bad_ring:U8 = 0
+  mut g_hold:U8 = 0            // the latch's state, carried across ticks
   tick 8 {
     mut xv:U8    = 10 + clock
     mut yv:U8    = 20 + (clock * 2)
@@ -119,18 +119,18 @@ test ltop.latch_extends_the_false_ring {
     mut g_o3:U16 = g_hold + 1
     mut g_ctl:U16 = (xv + wv) & 0xFF
 
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.ctl != g_ctl {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
     if acc.sum != g_o1 {
-      bad_sum = bad_sum + 1
+      wrap bad_sum = bad_sum + 1
     }
     if acc.xr != g_o2 {
-      bad_xr = bad_xr + 1
+      wrap bad_xr = bad_xr + 1
     }
     if acc.ring3 != g_o3 {
-      bad_ring = bad_ring + 1
+      wrap bad_ring = bad_ring + 1
     }
   }
   assert(seen == 8, "the comparisons actually ran (guards against a vacuous pass)")

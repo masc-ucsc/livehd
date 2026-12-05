@@ -27,6 +27,8 @@ module args(input [7:0] a, output [7:0] b);
     int h, binary, octal;
     logic [15:0] packed_text;
     logic signed [7:0] narrow;
+    logic [128:0] wide_hex;
+    logic signed [65:0] wide_dec;
     h = 0; binary = 0; octal = 0; packed_text = 0; narrow = 0;
     status = $value$plusargs("number=%d", number);
     // begin/end on both arms is REQUIRED, not style: Verilator 5.048 hits an
@@ -47,6 +49,12 @@ module args(input [7:0] a, output [7:0] b);
     status = $value$plusargs("packed=%s", packed_text);
     status = $value$plusargs("narrow=%d", narrow);
     $display("SV number=%0d file=%s h=%0d b=%0d o=%0d p=%0h n=%0d bar=%0d", number, file, h, binary, octal, packed_text, narrow, $test$plusargs("bar"));
+    if ($value$plusargs("wide=%h", wide_hex)) begin
+      status = $value$plusargs("signed=%d", wide_dec);
+      assert (status == 1 && wide_hex + 129'd3 == 129'h100000000000000000000000000000008);
+      assert (wide_dec == -66'sd18446744073709551619);
+      $display("SV wide=%0h signed=%0d", wide_hex, wide_dec);
+    end
     if ($test$plusargs("fail")) $fatal(1, "requested SV failure");
   end
 endmodule
@@ -69,6 +77,8 @@ ARGS=(+number=-7 +number=99 '+file=a=b path.hex' +hex=ff +binary=101 +octal=17 +
 drv "${ARGS[@]}" --result-json "$W/plus.json" > "$W/plus.log" 2>&1
 grep -q 'SV number=-7 file=a=b path.hex h=255 b=5 o=15 p=4142 n=-1 bar=1' "$W/plus.log"
 [ "$(grep -c '^CHILD bar' "$W/plus.log")" = 2 ]
+drv +wide=100000000000000000000000000000005 +signed=-18446744073709551619 > "$W/wide.log"
+grep -q '^SV wide=100000000000000000000000000000005 signed=-18446744073709551619$' "$W/wide.log"
 drv +number +number=9 +file= > "$W/empty.log"
 grep -q 'SV number=9 file= h=0 b=0 o=0 p=0 n=0 bar=0' "$W/empty.log"
 if drv +fail > "$W/fail.log" 2>&1; then echo 'accepted fatal' >&2; exit 1; fi

@@ -38,7 +38,7 @@ mod loop_nested_comb_call(x:U5, push:Bool, a:U8) -> (o:U8@[], sum:U16@[]) {
 
 test loop_nested_comb_call.golden {
   mut dut  = loop_nested_comb_call
-  mut ga   = 0
+  mut ga:U40 = 0
   tick 24 {
     const x = (clock * 7 + 3) & 31
     const a = (clock * 37 + 11) & 255
@@ -46,7 +46,7 @@ test loop_nested_comb_call.golden {
     dut.push = true
     dut.a    = a
     const sh = 5 * (x & 7)
-    ga = ga - (ga & (31 << sh)) + (x << sh)
+    wrap ga = ga - (ga & (31 << sh)) + (x << sh)
     step
     mut m = 0
     const c0 = (ga >> 0) & 31

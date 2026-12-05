@@ -27,7 +27,7 @@ test cond_call_if_expr.lands_with_its_token {
   mut m2 = false
   mut x1:U9 = 0
   mut x2:U9 = 0
-  mut hits = 0
+  mut hits:U64 = 0
   tick 48 {
     const start = (clock % 3) == 0 or clock == 20 or clock == 21
     const sel:U2 = clock % 4
@@ -50,7 +50,7 @@ test cond_call_if_expr.lands_with_its_token {
       assert(d.o == want_o, "if-expression: the result of start two cycles ago")
       assert(d.s == want_o, "statement form: the same")
       assert(d.m == want_m, "match-expression: the result of sel == 1 two cycles ago")
-      if s2 { hits += 1 }
+      if s2 { wrap hits = hits + 1 }
     }
   }
   assert(hits > 10, "tokens landed")

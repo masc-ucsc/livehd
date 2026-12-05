@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -11,7 +12,7 @@
 #include <utility>
 #include <vector>
 
-#include "sim_compile_jobs.hpp"
+#include "job_manager.hpp"
 #include "worker_pool.hpp"
 
 namespace livehd::sim {

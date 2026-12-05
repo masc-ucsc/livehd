@@ -53,8 +53,8 @@ test mtop.each_output_at_its_cycle {
   mut dut       = mtop
   mut want_q:U4 = 0
   mut prev_en   = false
-  mut bad       = 0
-  mut seen      = 0
+  mut bad:U64       = 0
+  mut seen:U64      = 0
   tick 8 {
     mut env   = (clock == 1) or (clock == 2) or (clock == 5)
     mut av:U4 = clock + 3
@@ -67,18 +67,18 @@ test mtop.each_output_at_its_cycle {
       want_q = av
     }
     step
-    seen = seen + 1
+    wrap seen = seen + 1
     // After the edge the delay register holds this cycle's `en` (it lands one
     // cycle after the input that produced it), and the state register holds
     // the last enabled `a`.
     if clock != 0 {
-      if dut.vv != env { bad = bad + 1 }
+      if dut.vv != env { wrap bad = bad + 1 }
     }
     // The chained delay holds the PREVIOUS cycle's `en`.
     if clock >= 2 {
-      if dut.vv2 != prev_en { bad = bad + 1 }
+      if dut.vv2 != prev_en { wrap bad = bad + 1 }
     }
-    if dut.qq != want_q { bad = bad + 1 }
+    if dut.qq != want_q { wrap bad = bad + 1 }
     prev_en = env
   }
   assert(seen == 8, "the comparisons ran (guards against a vacuous pass)")

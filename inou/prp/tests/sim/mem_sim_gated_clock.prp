@@ -49,9 +49,9 @@ pub mod memg(clk:Clock, en:Bool, a:U2, d:U8, we:Bool) -> (rd:U8@[0], ctl:U8@[1])
 
 test memg.gated_memory_holds_while_the_gate_is_closed {
   mut acc  = memg
-  mut seen = 0
-  mut bad_rd  = 0
-  mut bad_ctl = 0
+  mut seen:U64 = 0
+  mut bad_rd:U64  = 0
+  mut bad_ctl:U64 = 0
   tick 6 {
     // c0 write 11 @0 with the gate OPEN; c1 present 22 @0 with the gate CLOSED
     // (must not land); c2 read @0; c3 write 33 @1 open; c4 read @0; c5 read @1.
@@ -78,20 +78,20 @@ test memg.gated_memory_holds_while_the_gate_is_closed {
     acc.we = wev
     acc.en = env
     step
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.ctl != dv {
-      bad_ctl = bad_ctl + 1
+      wrap bad_ctl = bad_ctl + 1
     }
     // Only the NON-writing ticks say anything about the array: a writing tick's
     // read is forwarded and would pass even if nothing was ever stored.
     if clock == 2 or clock == 4 {
       if acc.rd != 11 {
-        bad_rd = bad_rd + 1
+        wrap bad_rd = bad_rd + 1
       }
     }
     if clock == 5 {
       if acc.rd != 33 {
-        bad_rd = bad_rd + 1
+        wrap bad_rd = bad_rd + 1
       }
     }
   }

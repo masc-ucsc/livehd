@@ -29,16 +29,16 @@ pub mod hier_const_shift_bitsel(clk:Clock, x:U4) -> (q:U1@[1], q2:U1@[1]) {
 
 test hier_const_shift_bitsel.bits {
   mut dut = hier_const_shift_bitsel
-  mut seen = 0
-  mut ones = 0
+  mut seen:U64 = 0
+  mut ones:U8 = 0
   tick 16 {
     mut xv:U4 = (clock * 5 + 3) & 15
     dut.x = xv
     step
     const e1 = (xv >> 1) & 1
     const e2 = (xv >> 2) & 1
-    seen = seen + 1
-    ones = ones + e1
+    wrap seen = seen + 1
+    wrap ones = ones + e1
     assert(dut.q == e1, "(x >> 1)#[0] through a child whose k is tied to 1")
     assert(dut.q2 == e2, "(x >> 2)#[0] through a child whose k is tied to 2")
   }

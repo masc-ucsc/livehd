@@ -239,7 +239,8 @@ private:
   void             note_module(const std::shared_ptr<File_output>& fout);
 
 public:
-  void do_from_graph(const std::shared_ptr<hhds::Graph>& graph);
+  static std::string output_filename(std::string_view name);
+  std::string do_from_graph(const std::shared_ptr<hhds::Graph>& graph);
 
   Cgen_verilog(std::string_view _odir, bool _srcmap = false,
                const absl::flat_hash_map<std::string, std::string>* _flat_names = nullptr);

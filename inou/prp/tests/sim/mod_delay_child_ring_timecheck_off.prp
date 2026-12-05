@@ -35,8 +35,8 @@ pub mod rtop::[timecheck=false](req:U4) -> (g:U4@[0]) {
 test rtop.delay_child_in_ring {
   mut dut  = rtop
   mut r:U4 = 8
-  mut bad  = 0
-  mut seen = 0
+  mut bad:U64  = 0
+  mut seen:U64 = 0
   tick 8 {
     mut rq:U4 = (clock * 5 + 3) & 15
     dut.reset = clock == 0
@@ -49,8 +49,8 @@ test rtop.delay_child_in_ring {
       r = rq & ~r
     }
     step
-    seen = seen + 1
-    if dut.g != (rq & ~r) { bad = bad + 1 }
+    wrap seen = seen + 1
+    if dut.g != (rq & ~r) { wrap bad = bad + 1 }
   }
   assert(seen == 8, "the comparisons ran (guards against a vacuous pass)")
   assert(bad == 0, "the delay child's register closes the ring")

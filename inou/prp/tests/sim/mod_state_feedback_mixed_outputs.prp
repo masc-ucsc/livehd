@@ -34,8 +34,8 @@ pub mod top2(req:U4) -> (g:U4@[0], n:U4@[0]) {
 test top2.moore_ring_mealy_side {
   mut dut  = top2
   mut r:U4 = 8
-  mut bad  = 0
-  mut seen = 0
+  mut bad:U64  = 0
+  mut seen:U64 = 0
   tick 10 {
     mut rq:U4 = 0
     if clock == 1 { rq = 7 }
@@ -51,11 +51,11 @@ test top2.moore_ring_mealy_side {
       r = rq & ~r
     }
     step
-    seen = seen + 1
+    wrap seen = seen + 1
     mut want_g:U4 = rq & ~r
     mut want_n:U4 = (want_g + 1) & 15
-    if dut.g != want_g { bad = bad + 1 }
-    if dut.n != want_n { bad = bad + 1 }
+    if dut.g != want_g { wrap bad = bad + 1 }
+    if dut.n != want_n { wrap bad = bad + 1 }
   }
   assert(seen == 10, "the comparisons ran (guards against a vacuous pass)")
   assert(bad == 0, "the Moore output closes the ring and the Mealy output stays correct")

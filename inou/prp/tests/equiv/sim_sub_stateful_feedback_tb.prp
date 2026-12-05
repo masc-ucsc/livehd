@@ -9,17 +9,17 @@ const top = import("sim_sub_stateful_feedback.top")
 
 test sim_sub_stateful_feedback.sig {
   mut acc = top
-  mut s   = 0x1234567890ABCDEF
-  mut sig = 0
+  mut s:U64   = 0x1234567890ABCDEF
+  mut sig:U64 = 0
   tick 1000 {
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.go = s & 0x1
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.flush = s & 0x1
     acc.reset = clock < 4
     step
     if clock >= 4 {
-      sig = sig * 1099511628211 + (acc.ready_o & 0x1)
+      wrap sig = sig * 1099511628211 + (acc.ready_o & 0x1)
     }
   }
   assert((sig & 0x3FFFFFFFFFFFFFFF) == 2941984850869488968, "signature mismatch vs iverilog golden sim_sub_stateful_feedback")

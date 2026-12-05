@@ -620,7 +620,7 @@ int describe_command(const Options& opts) {
   }
   if (name == "compile" || name == "compile verilog" || name == "compile pyrope") {
     print_json_line(
-        R"json({"schema_version":1,"name":"compile","description":"The single source->IR->netlist action (front-end + elaborate + synth fused: one action, one exit code). Takes Pyrope/(System)Verilog sources (language word optional: inferred from .prp/.v/.sv) and/or ln:/lg: IR inputs; positional ln:DIR supplies pre-elaborated imports, lg:DIR pre-compiled libraries; ln:/lg:-only inputs aggregate, optimize, or link. Verilog readers: yosys (alias yosys-slang) uses built-in read_slang; yosys-verilog uses read_verilog, both go through yosys into lg:, slang is the direct SV -> LNAST front-end (ln:/lg: emits, the pyrope flow)","args":{"required":[{"name":"files","type":"path[] and/or ln:DIR|lg:DIR","positional":true}],"optional":[{"name":"top","type":"string"},{"name":"reader","type":"enum","values":["slang","yosys","yosys-slang","yosys-verilog"],"default":"slang"},{"name":"set","type":"pass.flag=value","repeatable":true},{"name":"depfile","type":"path"},{"name":"unused-inputs","type":"path (declared source files absent from the compiled closure, e.g. dropped by --top; one cwd-relative path per line — Bazel unused_inputs_list)"},{"name":"emit","type":"verilog:PATH|pyrope:PATH (or a bare .v/.sv/.prp; kind inferred)"},{"name":"emit-dir","type":"lg:DIR/|ln:DIR/|verilog:DIR/|pyrope:DIR/|lnast-dump:DIR/|isabelle:DIR/|lean:DIR/|sim:DIR/"},{"name":"workdir","type":"path"},{"name":"result-json","type":"path"}]},"inputs":["pyrope","verilog","ln","lg"],"outputs":["lg","verilog","ln","pyrope","lnast-dump","isabelle","lean","sim"],"examples":["lhd compile foo.v --top foo --emit verilog:net.v","lhd compile x.prp --emit net.v --emit-dir lg:x_lgs/","lhd compile x.prp --emit-dir ln:x_lns/","lhd compile ln:x_lns/ --emit verilog:net.v","lhd compile lg:top_lgs/ --emit-dir lg:top_opt_lgs/","lhd compile lg:top_lgs/ --emit-dir isabelle:top_thy/ --emit-dir lean:top_lean/","lhd compile x.prp --emit-dir sim:x_sim/"]})json");
+        R"json({"schema_version":1,"name":"compile","description":"The single source->IR->netlist action (front-end + elaborate + synth fused: one action, one exit code). Takes Pyrope/(System)Verilog sources (language word optional: inferred from .prp/.v/.sv) and/or ln:/lg: IR inputs; positional ln:DIR supplies pre-elaborated imports, lg:DIR pre-compiled libraries; ln:/lg:-only inputs aggregate, optimize, or link. Verilog readers: yosys (alias yosys-slang) uses built-in read_slang; yosys-verilog uses read_verilog, both go through yosys into lg:, slang is the direct SV -> LNAST front-end (ln:/lg: emits, the pyrope flow)","args":{"required":[{"name":"files","type":"path[] and/or ln:DIR|lg:DIR","positional":true}],"optional":[{"name":"top","type":"string"},{"name":"reader","type":"enum","values":["slang","yosys","yosys-slang","yosys-verilog"],"default":"slang"},{"name":"set","type":"pass.flag=value","repeatable":true},{"name":"depfile","type":"path"},{"name":"unused-inputs","type":"path (declared source files absent from the compiled closure, e.g. dropped by --top; one cwd-relative path per line — Bazel unused_inputs_list)"},{"name":"emit","type":"verilog:PATH|pyrope:PATH (or a bare .v/.sv/.prp; kind inferred)"},{"name":"emit-dir","type":"lg:DIR/|ln:DIR/|verilog:DIR/|pyrope:DIR/|lnast-dump:DIR/|isabelle:DIR/|lean:DIR/"},{"name":"workdir","type":"path"},{"name":"result-json","type":"path"}]},"inputs":["pyrope","verilog","ln","lg"],"outputs":["lg","verilog","ln","pyrope","lnast-dump","isabelle","lean"],"examples":["lhd compile foo.v --top foo --emit verilog:net.v","lhd compile x.prp --emit net.v --emit-dir lg:x_lgs/","lhd compile x.prp --emit-dir ln:x_lns/","lhd compile ln:x_lns/ --emit verilog:net.v","lhd compile lg:top_lgs/ --emit-dir lg:top_opt_lgs/","lhd compile lg:top_lgs/ --emit-dir isabelle:top_thy/ --emit-dir lean:top_lean/"]})json");
     return 0;
   }
   if (name == "lg" || name == "design" || name == "lgraph") {
@@ -678,7 +678,7 @@ int describe_command(const Options& opts) {
   }
   if (name == "sim") {
     print_json_line(
-        R"json({"schema_version":1,"name":"sim","description":"The simulator directory `lhd sim` writes (native LLVM state kernels plus the testbench object). `lhd pass lnast-llvm --emit-dir sim:DIR` writes the kernels alone; `lhd compile --emit-dir sim:` no longer generates a C++ simulator","direction":"out"})json");
+        R"json({"schema_version":1,"name":"sim","description":"The simulator directory `lhd sim` writes (native LLVM state kernels plus the testbench object). `lhd pass lnast-llvm --emit-dir sim:DIR` writes a directory of standalone DUT kernels","direction":"out"})json");
     return 0;
   }
   if (name == "pyrope fmt") {
@@ -1638,8 +1638,7 @@ int help_command(const Options& opts) {
         "flags:\n"
         "  --top T              --reader R   slang | yosys | yosys-slang | yosys-verilog (default slang)\n"
         "  --emit verilog:PATH | pyrope:PATH   (or a bare .v/.sv/.prp — kind inferred)\n"
-        "  --emit-dir K:DIR/    lg: | ln: | verilog: | pyrope: | lnast-dump: | isabelle: | lean: | sim:\n"
-        "                       (sim: = the simulator directory written by `lhd sim`)\n"
+        "  --emit-dir K:DIR/    lg: | ln: | verilog: | pyrope: | lnast-dump: | isabelle: | lean:\n"
         "  --set pass.flag=value   --config lhd.toml   --depfile PATH   --workdir DIR\n"
         "  --unused-inputs PATH  declared source files whose contents did not reach the\n"
         "                        compiled closure (e.g. modules outside the --top hierarchy);\n"
@@ -1908,6 +1907,7 @@ int help_command(const Options& opts) {
                "lhd sim — build and run a native simulation of a Pyrope design's `test` blocks\n"
                "\n"
                "usage: lhd sim <file.prp> [test.name] [flags]\n"
+               "       lhd sim --run-only --workdir DIR [test.name] [flags]\n"
                "  Lowers the design's DUT to typed LNAST and native LLVM state kernels, and lowers ALL the `test`\n"
                "  blocks to ONE LLVM testbench object (no C++ is generated). The prebuilt runtime `lhd_simrt` loads\n"
                "  both and runs them — each `test`'s asserts are checked dynamically (by running), not formally. An\n"
@@ -1954,7 +1954,7 @@ int help_command(const Options& opts) {
                "        {\"id\":\"regs\",\"op\":\"signals\",\"scope\":\"cpu.rf\"}]}'\n"
                "                                                # catalog requests need no replay\n"
                "  lhd sim foo.prp --setup-only --workdir build/  # generate the native objects\n"
-               "  lhd sim foo.prp --run-only --workdir build/    # run a prior setup\n");
+               "  lhd sim --run-only --workdir build/            # run a prior setup\n");
     return print_options_section({"sim."});
   }
   if (topic == "route") {

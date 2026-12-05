@@ -39,16 +39,16 @@ pub mod mod_input_default_call(x:U8) -> (y0:U8@[1], y1:U8@[1], y2:U8@[1], g0:Boo
 
 test mod_input_default_call.run {
   mut d = mod_input_default_call
-  mut bad = 0
+  mut bad:U64 = 0
   tick 4 {
     const x:U8 = clock + 20
     d.x = x
     step
-    if d.y0 != x + 7 { bad += 1 }
-    if d.y1 != x + 14 { bad += 1 }
-    if d.y2 != x { bad += 1 }
-    if not d.g0 { bad += 1 }
-    if d.g1 { bad += 1 }
+    if d.y0 != x + 7 { wrap bad = bad + 1 }
+    if d.y1 != x + 14 { wrap bad = bad + 1 }
+    if d.y2 != x { wrap bad = bad + 1 }
+    if not d.g0 { wrap bad = bad + 1 }
+    if d.g1 { wrap bad = bad + 1 }
   }
   puts("bad={bad}")
   assert(bad == 0)

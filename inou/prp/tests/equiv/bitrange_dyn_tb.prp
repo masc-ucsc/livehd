@@ -9,17 +9,17 @@ const rsel = import("bitrange_dyn.rsel")
 
 test bitrange_dyn.sig {
   mut acc = rsel
-  mut s   = 0x1234567890ABCDEF
-  mut sig = 0
+  mut s:U64   = 0x1234567890ABCDEF
+  mut sig:U64 = 0
   tick 1000 {
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.a = s & 0xffff
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.base = s & 0xf
-    s = s * 6364136223846793005 + 1442695040888963407
+    wrap s = s * 6364136223846793005 + 1442695040888963407
     acc.len = s & 0x7
     step
-    sig = sig * 1099511628211 + (acc.z & 0xffff)
+    wrap sig = sig * 1099511628211 + (acc.z & 0xffff)
   }
   assert((sig & 0x3FFFFFFFFFFFFFFF) == 3033662316553131463, "signature mismatch vs iverilog golden bitrange_dyn")
 }

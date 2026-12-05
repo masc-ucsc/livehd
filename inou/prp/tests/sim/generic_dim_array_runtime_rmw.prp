@@ -31,7 +31,7 @@ pub mod generic_dim_array_runtime_rmw(i:U2, j:U2, b:U1, s:U2) -> (q:U4@[0], w:U4
 
 test generic_dim_array_runtime_rmw.t {
   mut dut = generic_dim_array_runtime_rmw
-  mut bad = 0
+  mut bad:U64 = 0
   tick 16 {
     dut.i = 2
     dut.j = 1
@@ -39,9 +39,9 @@ test generic_dim_array_runtime_rmw.t {
     dut.s = clock & 3
     step
     const hit = (clock & 3) == 2
-    if dut.q != (if hit { 2 } else { 0 }) { bad += 1 }
-    if dut.w != 3 { bad += 1 }                      // 3 | 1 == 3 in the hit lane too
-    if dut.z != (if hit { 9 ^ 5 } else { 0 }) { bad += 1 }
+    if dut.q != (if hit { 2 } else { 0 }) { wrap bad = bad + 1 }
+    if dut.w != 3 { wrap bad = bad + 1 }                      // 3 | 1 == 3 in the hit lane too
+    if dut.z != (if hit { 9 ^ 5 } else { 0 }) { wrap bad = bad + 1 }
   }
   assert(bad == 0, "every lane starts from the initializer; the runtime row is updated")
 }

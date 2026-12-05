@@ -68,12 +68,12 @@ pub mod loop_elem_store_iteration_fit(s:U2, a:U4) -> (q:U4@[0]) {
 
 test loop_elem_store_iteration_fit.t {
   mut dut = loop_elem_store_iteration_fit
-  mut bad = 0
+  mut bad:U64 = 0
   tick 4 {
     dut.s = clock
     dut.a = 7
     step
-    if dut.q != clock * 3 { bad += 1 }
+    if dut.q != clock * 3 { wrap bad = bad + 1 }
   }
   assert(bad == 0, "3*i in lane i")
 }
@@ -162,8 +162,8 @@ pub mod roc::[timecheck=false](b:U16, sel:U8) -> (o:U4@[0]) {
 
 test roc.values {
   mut x    = roc
-  mut bad  = 0
-  mut seen = 0
+  mut bad:U64  = 0
+  mut seen:U64 = 0
   tick 16 {
     const bv:U16 = (clock * 40503 + 12345) & 0xFFFF
     const sv:U8  = (clock * 97 + 5) & 0xFF
@@ -181,8 +181,8 @@ test roc.values {
     const e2:U1 = (av >> (st2 * 4 + 2)) & 1
     const e3:U1 = (av >> (st3 * 4 + 3)) & 1
     const oexp:U4 = (e3 << 3) | (e2 << 2) | (e1 << 1) | e0
-    seen += 1
-    if x.o != oexp { bad += 1 }
+    wrap seen = seen + 1
+    if x.o != oexp { wrap bad = bad + 1 }
   }
   assert(seen == 16, "the comparisons ran")
   assert(bad == 0, "the ring through the loop's own carry is not a combinational loop")

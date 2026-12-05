@@ -37,12 +37,12 @@ pub mod conditional_icg_top(clk:Clock, active:U8, gate:Bool, d:U8) -> (q:U8@[], 
 
 test conditional_icg_top.activation_crosses_an_internal_sibling_clock_gate {
   mut dut = conditional_icg_top
-  mut ctl = 0
+  mut ctl:U8 = 0
   tick 5 {
     dut.active = 0x80 | (U1((clock <= 1) or (clock == 4)) << 2)
     dut.gate = true
     dut.d = 1 << clock
-    ctl = ctl + (1 << clock)
+    wrap ctl = ctl + (1 << clock)
     step
 
     assert(dut.ctl == ctl, "ungated control")

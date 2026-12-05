@@ -90,13 +90,13 @@ pub mod negring::[timecheck=false](x:U8) -> (o1:U16@[], o2:U16@[], c2:U16@[],
 
 test negring.callee_negedge_samples_the_ring_this_period {
   mut acc  = negring
-  mut seen = 0
-  mut bad_o1    = 0
-  mut bad_c2    = 0
-  mut bad_pin   = 0
-  mut bad_o2    = 0
-  mut bad_psub  = 0
-  mut bad_agree = 0
+  mut seen:U64 = 0
+  mut bad_o1:U64    = 0
+  mut bad_c2:U64    = 0
+  mut bad_pin:U64   = 0
+  mut bad_o2:U64    = 0
+  mut bad_psub:U64  = 0
+  mut bad_agree:U64 = 0
   tick 6 {
     mut xv:U8 = 10 + (clock * 5)
     acc.x = xv
@@ -104,24 +104,24 @@ test negring.callee_negedge_samples_the_ring_this_period {
     mut g_n1:U16 = xv + 1
     mut g_fb:U16 = (g_n1 + 3) & 0xFF
 
-    seen = seen + 1
+    wrap seen = seen + 1
     if acc.o1 != g_n1 {
-      bad_o1 = bad_o1 + 1
+      wrap bad_o1 = bad_o1 + 1
     }
     if acc.c2 != g_fb {
-      bad_c2 = bad_c2 + 1
+      wrap bad_c2 = bad_c2 + 1
     }
     if acc.pin != g_n1 {
-      bad_pin = bad_pin + 1
+      wrap bad_pin = bad_pin + 1
     }
     if acc.o2 != g_fb {
-      bad_o2 = bad_o2 + 1
+      wrap bad_o2 = bad_o2 + 1
     }
     if acc.psub != g_n1 {
-      bad_psub = bad_psub + 1
+      wrap bad_psub = bad_psub + 1
     }
     if acc.o2 != acc.c2 {
-      bad_agree = bad_agree + 1
+      wrap bad_agree = bad_agree + 1
     }
   }
   assert(seen == 6, "the comparisons actually ran (guards against a vacuous pass)")

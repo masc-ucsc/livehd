@@ -39,16 +39,16 @@ pub mod generic_bool_output_legal(p:Bool, v:U4) -> (y:U4@[0], f:Bool@[0], lq:U8@
 
 test generic_bool_output_legal.values {
   mut d = generic_bool_output_legal
-  mut bad = 0
+  mut bad:U64 = 0
   tick 4 {
     const p = (clock & 1) == 0
     d.p = p
     d.v = 9
     step
     if p {
-      if d.y != 9 or not d.f or d.lq != 5 or not d.lb or not d.ls { bad += 1 }
+      if d.y != 9 or not d.f or d.lq != 5 or not d.lb or not d.ls { wrap bad = bad + 1 }
     } else {
-      if d.y != 0 or d.f or d.lq != 3 or d.lb or d.ls { bad += 1 }
+      if d.y != 0 or d.f or d.lq != 3 or d.lb or d.ls { wrap bad = bad + 1 }
     }
   }
   assert(bad == 0)

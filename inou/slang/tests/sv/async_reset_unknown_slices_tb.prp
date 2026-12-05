@@ -15,6 +15,6 @@ test unknown_slices.reset {
     step
     assert((cycle != 2) implies ((acc.a & 3) == 3 and (acc.b & 5) == 1), "defined reset bits")
     assert((cycle == 2) implies (acc.a == 9 and acc.b == 12), "clocked arm")
-    cycle += 1
+    wrap cycle += 1
   }
 }
