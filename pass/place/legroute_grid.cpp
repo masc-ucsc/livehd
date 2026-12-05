@@ -601,8 +601,17 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       continue;
     }
     std::set<std::string> used = d.macro[i]->blocked_layers;
+    std::map<std::string, ph::Rect> keepouts;
     for (const auto& o : d.macro[i]->obstructions) {
       used.insert(o.layer);
+      if (o.obstruction_rule.kind == ph::Obstruction_rule::spacing) {
+        const auto rect
+            = ph::placed_rect(*d.macro[i], c.place, fp.dbu, o.rect).expanded(ph::rule_dbu(o.obstruction_rule.microns, fp.dbu));
+        const auto [it, inserted] = keepouts.try_emplace(o.layer, rect);
+        if (!inserted) {
+          it->second = it->second.hull(rect);
+        }
+      }
     }
     for (const auto& [_, p] : d.macro[i]->pins) {
       for (const auto& s : p.shapes) {
@@ -610,15 +619,17 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       }
     }
     const bool     rotated = ph::swaps_axes(c.place.orientation);
-    const ph::Rect body{double(c.place.x),
-                        double(c.place.y),
-                        double(c.place.x + std::llround((rotated ? d.macro[i]->height : d.macro[i]->width) * fp.dbu)),
-                        double(c.place.y + std::llround((rotated ? d.macro[i]->width : d.macro[i]->height) * fp.dbu))};
+    const ph::Rect footprint{double(c.place.x),
+                             double(c.place.y),
+                             double(c.place.x + std::llround((rotated ? d.macro[i]->height : d.macro[i]->width) * fp.dbu)),
+                             double(c.place.y + std::llround((rotated ? d.macro[i]->width : d.macro[i]->height) * fp.dbu))};
     for (const auto& name : used) {
       const auto l = layer_index.find(name);
       if (l == layer_index.end()) {
         continue;
       }
+      const auto it          = keepouts.find(name);
+      const auto body        = it == keepouts.end() ? footprint : footprint.hull(it->second);
       macro_layer[l->second] = true;
       g.obstacles[l->second].push_back(body);
       // A tile the body covers only in part keeps the share of its tracks the body leaves free: zeroing it cut the

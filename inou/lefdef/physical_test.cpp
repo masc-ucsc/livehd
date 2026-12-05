@@ -143,6 +143,15 @@ TEST(Physical, PinAndObstructionGeometryRulesAreNotDiscarded) {
         std::ofstream output(path);
         output << text;
       }
+      if (!pin && rule.find(" MASK ") == std::string::npos) {
+        const auto  tech = read_lef({path.string()});
+        const auto& obs  = tech.macros.at("inv").obstructions;
+        ASSERT_EQ(obs.size(), 1);
+        const auto kind
+            = rule.find(" SPACING ") != std::string::npos ? Obstruction_rule::spacing : Obstruction_rule::design_rule_width;
+        EXPECT_EQ(obs.front().obstruction_rule, (Obstruction_rule{kind, 0.05}));
+        continue;
+      }
       try {
         (void)read_lef({path.string()});
         FAIL() << "geometry rule silently discarded: " << rule;

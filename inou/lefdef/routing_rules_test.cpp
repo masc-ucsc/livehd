@@ -25,6 +25,25 @@ Shape metal(double xl, double yl, double xh, double yh) {
   };
 }
 }  // namespace
+TEST(RoutingRules, ObstructionLayerOverridesApplyOnlyToTheirShape) {
+  auto       tech = technology();
+  const auto wire = metal(0, 0, 100, 18);
+  auto       obs  = metal(0, 23, 100, 103);
+  tech.layers["M2"].rules.spacing.push_back({.040, {{.050, .100}}, {}});
+  EXPECT_FALSE(check_metal_spacing(tech, 1000, wire, obs).legal);
+  obs.obstruction_rule = {Obstruction_rule::spacing, 0};
+  EXPECT_TRUE(check_metal_spacing(tech, 1000, wire, obs).legal);
+  EXPECT_FALSE(check_metal_spacing(tech, 1000, metal(0, 20, 100, 25), obs).legal);
+  obs.obstruction_rule = {Obstruction_rule::spacing, .006};
+  EXPECT_FALSE(check_metal_spacing(tech, 1000, wire, obs).legal);
+  obs.obstruction_rule = {Obstruction_rule::spacing, .005};
+  EXPECT_TRUE(check_metal_spacing(tech, 1000, obs, wire).legal);
+  obs.rect             = {0, 38, 100, 118};
+  obs.obstruction_rule = {};
+  EXPECT_FALSE(check_metal_spacing(tech, 1000, wire, obs).legal);
+  obs.obstruction_rule = {Obstruction_rule::design_rule_width, .020};
+  EXPECT_TRUE(check_metal_spacing(tech, 1000, wire, obs).legal);
+}
 TEST(RoutingRules, RectangleWidthAreaSizeAndManufacturingGrid) {
   auto tech = technology();
   EXPECT_TRUE(check_metal_rectangle(tech, 1000, metal(0, 0, 37, 18)).legal);

@@ -51,8 +51,11 @@ Macro block() {
       {{"met2", {0.1, 0.2, 0.24, 1.0}}, {"met1", {-0.05, 0.3, 0.2, 0.44}}}
   };
   m.obstructions = {
-      {"met1", {0.5, 0.5, 2.0, 1.0}},
-      { "li1",    {0, 0, 2.5, 1.25}},
+      {"met1", {0.5, 0.5, 2.0, 1.0}, {Obstruction_rule::spacing, 0}},
+      {"met1", {0.6, 0.5, 2.0, 1.0}, {Obstruction_rule::spacing, 0.125, true}},
+      {"met1", {0.7, 0.5, 2.0, 1.0}, {Obstruction_rule::design_rule_width, 0.025}},
+      {"met1", {0.8, 0.5, 2.0, 1.0}},
+      {"li1", {0, 0, 2.5, 1.25}},
       {"met1", {0.3, 0.1, 0.4, 0.2}}
   };
   m.blocked_layers = {"met1", "li1"};

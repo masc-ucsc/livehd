@@ -61,16 +61,30 @@ const std::string& lef_text(const std::string& text, bool name, const std::strin
   }
   return text;
 }
-void write_rects(std::string& out, const std::vector<Shape>& shapes, const Microns& um, std::string_view indent) {
-  const std::string* layer = nullptr;
+void write_rects(std::string& out, const std::vector<Shape>& shapes, const Microns& um, std::string_view indent, bool obstruction) {
+  const Shape* previous = nullptr;
   for (const auto& shape : shapes) {
     const auto& r = shape.rect;
     if (r.empty()) {
       throw std::invalid_argument(um.where() + ": degenerate rectangle on " + shape.layer);
     }
-    if (!layer || *layer != shape.layer) {
-      layer  = &shape.layer;
-      out   += std::string(indent) + "LAYER " + lef_text(shape.layer, true, um.where()) + " ;\n";
+    if (!previous || previous->layer != shape.layer || previous->obstruction_rule != shape.obstruction_rule) {
+      previous          = &shape;
+      out              += std::string(indent) + "LAYER " + lef_text(shape.layer, true, um.where());
+      const auto& rule  = shape.obstruction_rule;
+      if (!obstruction && rule != Obstruction_rule{}) {
+        throw std::invalid_argument(um.where() + ": OBS qualifier on pin geometry");
+      }
+      if (rule.except_pg_net) {
+        out += " EXCEPTPGNET";
+      }
+      if (rule.kind != Obstruction_rule::layer_default) {
+        if (!(rule.microns >= 0)) {
+          throw std::invalid_argument(um.where() + ": negative OBS layer rule");
+        }
+        out += (rule.kind == Obstruction_rule::spacing ? " SPACING " : " DESIGNRULEWIDTH ") + um(rule.microns);
+      }
+      out += " ;\n";
     }
     out += std::string(indent) + "  RECT " + um(r.xl) + " " + um(r.yl) + " " + um(r.xh) + " " + um(r.yh) + " ;\n";
   }
@@ -120,12 +134,12 @@ std::string write_lef_macros(const std::map<std::string, Macro>& macros, int64_t
         out += "    USE " + lef_text(pin.use, true, um.where()) + " ;\n";
       }
       out += "    PORT\n";
-      write_rects(out, pin.shapes, um, "      ");
+      write_rects(out, pin.shapes, um, "      ", false);
       out += "    END\n  END " + pin_name + "\n";
     }
     if (!m.obstructions.empty()) {
       out += "  OBS\n";
-      write_rects(out, m.obstructions, um, "    ");
+      write_rects(out, m.obstructions, um, "    ", true);
       out += "  END\n";
     }
     out += "END " + name + "\n";

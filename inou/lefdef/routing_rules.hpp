@@ -53,6 +53,7 @@ class Signal_metal_rules {
     bool                     right_way = false, explicit_tracks = false;
     std::string              error;
   };
+  std::map<std::string, int64_t>   obstruction_clearance_;
   Technology                       rules_;
   int64_t                          dbu_;
   std::map<std::string, Extension> extensions_;
@@ -85,6 +86,8 @@ public:
   // Conservative query radius for every spacing rule on this layer; missing
   // or unsupported rules return nullopt instead of an unsafe zero radius.
   std::optional<int64_t> clearance(const std::string& layer) const;
+  // Maximum explicit OBS spacing for broad-phase searches, in DEF DBU.
+  int64_t                obstruction_clearance(const std::string& layer) const;
   // Conservative across-track bound: the largest edge-to-edge distance perpendicular to a wire at which any rule
   // on this layer can apply (ordinary and every PRL table spacing for any width/length, EOL spacing/WITHIN and
   // parallel-edge values, keepout side extension, corner spacing). nullopt when clearance() is nullopt.

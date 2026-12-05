@@ -363,6 +363,23 @@ TEST(Satlegalize, SupplyPinsBlockCorridorsWithoutObsAndBeyondCellBody) {
   macro.pins["VSS"].shapes.front().layer = "M2";
   EXPECT_FALSE(satlegalize_obstructs(f.tech, cell, cell.place, corridor, f.fp.dbu));
 }
+TEST(Satlegalize, ObstructionSpacingExtendsBeyondCellBoundary) {
+  Fixture     f;
+  auto&       macro  = f.tech.macros.at("cell");
+  const auto& cell   = f.fp.components.front();
+  macro.obstructions = {
+      {"M1", {0, 0.4, 0.2, 0.6}, {physical::Obstruction_rule::spacing, 0.3}}
+  };
+  macro.blocked_layers.insert("M1");
+  EXPECT_EQ(satlegalize_obstruction_margins(f.tech, f.fp).front(), 30);
+  physical::Shape corridor{
+      "M1",
+      {165, 45, 175, 55}
+  };
+  EXPECT_TRUE(satlegalize_obstructs(f.tech, cell, cell.place, corridor, f.fp.dbu));
+  corridor.rect = corridor.rect.translated(-5, 0);
+  EXPECT_FALSE(satlegalize_obstructs(f.tech, cell, cell.place, corridor, f.fp.dbu));
+}
 TEST(Satlegalize, OrientationAndObstructionRevalidation) {
   Fixture f;
   f.fp.components[1].place.y = 0;

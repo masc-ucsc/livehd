@@ -174,12 +174,14 @@ Routing_occupancy& Routing_occupancy::operator=(Routing_occupancy&& other) noexc
   logical_size_  = std::exchange(other.logical_size_, 0);
   starts_        = std::move(other.starts_);
   runs_          = std::move(other.runs_);
+  obstruction_rules_ = std::move(other.obstruction_rules_);
   shapes_        = std::move(other.shapes_);
   name_ids_      = std::move(other.name_ids_);
   names_         = std::move(other.names_);
   layers_        = std::move(other.layers_);
   other.starts_.clear();
   other.runs_.clear();
+  other.obstruction_rules_.clear();
   other.shapes_.clear();
   other.name_ids_.clear();
   other.names_.clear();
@@ -218,8 +220,9 @@ Occupied_shape Routing_occupancy::at(size_t id) const {
                           r.first.xh + double(offset) * r.dx,
                           r.first.yh + double(offset) * r.dy};
   }
+  const auto rule = obstruction_rules_.find(physical);
   return {
-      {names_[s.layer], rect},
+      {names_[s.layer], rect, rule == obstruction_rules_.end() ? Obstruction_rule{} : rule->second},
       names_[s.net & name_mask],
       bool(s.net & routed_bit)
   };
@@ -252,6 +255,9 @@ size_t Routing_occupancy::insert(Occupied_shape shape) {
                             intern(shape.net) | (shape.routed ? routed_bit : 0)};
   if (!starts_.empty()) {
     starts_.push_back(logical_size_);
+  }
+  if (shape.shape.obstruction_rule != Obstruction_rule{}) {
+    obstruction_rules_.emplace(id, shape.shape.obstruction_rule);
   }
   shapes_.back().push_back(stored);
   layer.all.push_back(id);
@@ -583,7 +589,8 @@ Routing_occupancy routing_occupancy(const Technology& tech, const Floorplan& fp,
       // Occupancy rounds outwards, never shrinking a physical obstacle.
       return Shape{
           s.layer,
-          {std::floor(r.xl + 1e-9), std::floor(r.yl + 1e-9), std::ceil(r.xh - 1e-9), std::ceil(r.yh - 1e-9)}
+          {std::floor(r.xl + 1e-9), std::floor(r.yl + 1e-9), std::ceil(r.xh - 1e-9), std::ceil(r.yh - 1e-9)},
+          s.obstruction_rule
       };
     };
     const auto body = [&](const std::string& layer) {

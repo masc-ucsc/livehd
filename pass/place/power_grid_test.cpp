@@ -160,6 +160,12 @@ TEST(PowerGrid, SplitRowsAndMacroHalosCutTheMetal) {
   EXPECT_TRUE(std::any_of(plan.metal.begin(), plan.metal.end(), [&](const auto& s) {
     return s.layer == "M6" && s.rect.xl < halo.xh && halo.xl < s.rect.xh && s.rect.yl < halo.yh && halo.yl < s.rect.yh;
   }));
+  macro.blocked_layers.insert("M5");
+  macro.obstructions.front().obstruction_rule.except_pg_net = true;
+  plan                                                      = plan_power_grid(t, f, p);
+  EXPECT_TRUE(std::any_of(plan.metal.begin(), plan.metal.end(), [&](const auto& stripe) {
+    return stripe.layer == "M5" && stripe.rect.overlaps(halo);
+  }));
   f.components[0].place.status = ph::Status::PLACED;
   EXPECT_THROW(plan_power_grid(t, f, p), std::invalid_argument);
 }

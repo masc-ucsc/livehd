@@ -53,7 +53,8 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
   if (!cut_spacing_dbu) {
     return fail(spacing_error);
   }
-  const double cut_spacing = *cut_spacing_dbu;
+  const auto cut_spacing = *cut_spacing_dbu;
+  const auto cut_reach   = std::max(cut_spacing, rules.obstruction_clearance(layers.cut));
   const auto clearance = rules.clearance(layers.escape);
   if (occupancy && !clearance) {
     return fail("unsupported " + layers.escape + " query clearance");
@@ -240,7 +241,7 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
             return !rules.spacing(escape, obstacle).legal;
           }
           if (obstacle.layer == layers.cut) {
-            return violates_cut_spacing(obstacle.rect, cut_rect, cut_spacing);
+            return violates_cut_spacing(obstacle, cut_rect, cut_spacing, fp.dbu);
           }
           return false;
         };
@@ -253,7 +254,7 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
           }
           // Same-net cuts are not exempt from cut spacing.
           if (clear) {
-            for (auto id : occupancy->query(layers.cut, cut_rect, int64_t(cut_spacing))) {
+            for (auto id : occupancy->query(layers.cut, cut_rect, cut_reach)) {
               if (blocked(occupancy->at(id).shape)) {
                 clear = false;
                 break;

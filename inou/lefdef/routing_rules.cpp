@@ -99,10 +99,26 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
   const auto& r  = tech.layers.at(a.layer).rules;
   const auto  dx = std::max({a.rect.xl - b.rect.xh, b.rect.xl - a.rect.xh, 0.});
   const auto  dy = std::max({a.rect.yl - b.rect.yh, b.rect.yl - a.rect.yh, 0.});
+  if (a.obstruction_rule.kind == Obstruction_rule::spacing || b.obstruction_rule.kind == Obstruction_rule::spacing) {
+    double required = 0;
+    for (const auto* shape : {&a, &b}) {
+      if (shape->obstruction_rule.kind == Obstruction_rule::spacing) {
+        required = std::max(required, rule_dbu(shape->obstruction_rule.microns, dbu));
+      }
+    }
+    if (a.rect.expanded(required).overlaps(b.rect)) {
+      return reject("LEF obstruction spacing");
+    }
+    return {true, {}};
+  }
   if (dx == 0 && dy == 0) {
     return reject("different-net metal touches or overlaps");
   }
-  const auto max_width = std::max(width(a.rect), width(b.rect));
+  const auto rule_width = [dbu](const Shape& shape) {
+    return shape.obstruction_rule.kind == Obstruction_rule::design_rule_width ? shape.obstruction_rule.microns * dbu
+                                                                              : width(shape.rect);
+  };
+  const auto max_width = std::max(rule_width(a), rule_width(b));
   const auto run       = std::max(std::min(a.rect.xh, b.rect.xh) - std::max(a.rect.xl, b.rect.xl),
                                   std::min(a.rect.yh, b.rect.yh) - std::max(a.rect.yl, b.rect.yl));
   double     required  = 0;
@@ -115,9 +131,10 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
       if (!number(range[0]) || !number(range[1]) || range[0] > range[1]) {
         return reject("invalid spacing range");
       }
-      const auto matches
-          = [&](const Rect& rect) { return width(rect) >= rule_dbu(range[0], dbu) && width(rect) <= range[1] * dbu + 1e-9; };
-      if (!matches(a.rect) && !matches(b.rect)) {
+      const auto matches = [&](const Shape& shape) {
+        return rule_width(shape) >= rule_dbu(range[0], dbu) && rule_width(shape) <= range[1] * dbu + 1e-9;
+      };
+      if (!matches(a) && !matches(b)) {
         continue;
       }
     }
@@ -331,6 +348,20 @@ Rule_check check_metal_union_context(const Shape& query, std::span<const Shape> 
 Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& fp) : dbu_(fp.dbu) {
   rules_.manufacturing_grid = tech.manufacturing_grid;
   rules_.layers             = tech.layers;
+  // Include OBS overrides in broad-phase searches, even when the requested
+  // clearance exceeds every spacing rule in the technology layer.
+  for (const auto& [master, macro] : tech.macros) {
+    for (const auto& shape : macro.obstructions) {
+      if (shape.obstruction_rule.kind == Obstruction_rule::spacing) {
+        const double distance = rule_dbu(shape.obstruction_rule.microns, dbu_);
+        if (!number(distance) || distance > std::numeric_limits<int32_t>::max()) {
+          throw std::invalid_argument("invalid obstruction spacing on " + shape.layer);
+        }
+        auto& bound = obstruction_clearance_[shape.layer];
+        bound       = std::max(bound, static_cast<int64_t>(distance));
+      }
+    }
+  }
   for (auto& [name, layer] : rules_.layers) {
     auto& extension = extensions_[name];
     for (const auto& track : fp.tracks) {
@@ -544,6 +575,9 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
       || (!b_union.empty() && !check_metal_union_context(b, b_union).legal)) {
     return reject("invalid native metal union context");
   }
+  if (a.obstruction_rule.kind == Obstruction_rule::spacing || b.obstruction_rule.kind == Obstruction_rule::spacing) {
+    return ordinary;
+  }
   // Keep the legacy rectangular hot path allocation-free.
   const auto                       a_rect_edges = edges(a.rect), b_rect_edges = edges(b.rect);
   const auto                       a_exposed = a_union.empty() ? std::vector<Rect_edge>{} : exposed_edges(a, a_union);
@@ -552,13 +586,19 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
   const std::span<const Rect_edge> b_edges   = b_union.empty() ? std::span<const Rect_edge>(b_rect_edges) : b_exposed;
   const auto&                      extension = extensions_.at(a.layer);
   const auto                       directed  = [&](std::span<const Rect_edge> source_edges,
-                                                   std::span<const Rect_edge>
-                                                               target_edges,
-                                                   const Rect& target,
-                                                   bool        existing_source) -> Rule_check {
+                            std::span<const Rect_edge>
+                                         target_edges,
+                            const Shape& source_shape,
+                            const Shape& target_shape,
+                            bool         existing_source) -> Rule_check {
+    const auto& target    = target_shape.rect;
+    const auto  end_width = [this](const Shape& shape, const Rect_edge& edge) {
+      return shape.obstruction_rule.kind == Obstruction_rule::design_rule_width ? shape.obstruction_rule.microns * dbu_
+                                                                                                        : edge.hi - edge.lo;
+    };
     for (const auto& rule : extension.eol) {
       for (const auto& edge : source_edges) {
-        if (edge.hi - edge.lo >= rule_dbu(rule.width, dbu_)) {
+        if (end_width(source_shape, edge) >= rule_dbu(rule.width, dbu_)) {
           continue;
         }
         for (const auto& other : target_edges) {
@@ -569,7 +609,7 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
           if (distance < 0) {
             continue;
           }
-          const bool both_eol = other.hi - other.lo < rule_dbu(rule.width, dbu_);
+          const bool both_eol = end_width(target_shape, other) < rule_dbu(rule.width, dbu_);
           const auto within   = both_eol ? 0. : rule_dbu(rule.within, dbu_);
           if (std::min(edge.hi + within, other.hi) <= std::max(edge.lo - within, other.lo)) {
             continue;
@@ -586,7 +626,7 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
     }
     for (const auto& rule : extension.keepouts) {
       for (const auto& edge : source_edges) {
-        if (edge.hi - edge.lo >= rule_dbu(rule.width, dbu_)) {
+        if (end_width(source_shape, edge) >= rule_dbu(rule.width, dbu_)) {
           continue;
         }
         const auto region
@@ -603,11 +643,11 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
   };
   // Evaluate lazily: an initializer list runs both directional checks even
   // when the first already rejects this candidate.
-  auto check = directed(a_edges, b_edges, b.rect, true);
+  auto check = directed(a_edges, b_edges, a, b, true);
   if (!check.legal) {
     return check;
   }
-  check = directed(b_edges, a_edges, a.rect, false);
+  check = directed(b_edges, a_edges, b, a, false);
   if (!check.legal) {
     return check;
   }
@@ -625,6 +665,10 @@ Rule_check Signal_metal_rules::spacing_context(const Shape& a, const Shape& b, s
     }
   }
   return {true, {}};
+}
+int64_t Signal_metal_rules::obstruction_clearance(const std::string& layer) const {
+  const auto it = obstruction_clearance_.find(layer);
+  return it == obstruction_clearance_.end() ? 0 : it->second;
 }
 std::optional<int64_t> Signal_metal_rules::clearance(const std::string& name) const {
   const auto extension = extensions_.find(name);
@@ -695,7 +739,7 @@ std::optional<int64_t> Signal_metal_rules::clearance(const std::string& name) co
   if (!valid || (rules.spacing.empty() && rules.parallel.empty())) {
     return {};
   }
-  return int64_t(bound);
+  return std::max(int64_t(bound), obstruction_clearance(name));
 }
 std::optional<int64_t> Signal_metal_rules::lateral_reach(const std::string& name) const {
   if (!clearance(name)) {
@@ -721,6 +765,6 @@ std::optional<int64_t> Signal_metal_rules::lateral_reach(const std::string& name
       }
     }
   }
-  return int64_t(rule_dbu(bound, dbu_));
+  return std::max(int64_t(rule_dbu(bound, dbu_)), obstruction_clearance(name));
 }
 }  // namespace livehd::physical

@@ -62,6 +62,7 @@ struct Model {
   std::vector<std::optional<double>>    slacks;
   std::vector<unsigned>                 stages;
   std::vector<size_t>                   obstacles;
+  std::vector<double>                   obstruction_margins;
   std::vector<Satlegalize_alignment>    alignments;
   std::vector<ph::Shape>                corridors;
   std::vector<std::vector<size_t>>      bin_corridors, bin_obstacles;
@@ -226,6 +227,7 @@ struct Model {
     if (options.route_drc) {
       route_rules.emplace(tech, fp);
     }
+    obstruction_margins = satlegalize_obstruction_margins(tech, fp);
     report.bins_x      = options.bins_x;
     report.bins_y      = options.bins_y;
     const size_t count = fp.components.size();
@@ -300,7 +302,8 @@ struct Model {
       throw Terminal_legalize_unfit("terminal legalization: input fixed cells exceed a bin's hard density capacity");
     }
     for (size_t i : obstacles) {
-      grid.each(box(fp.components[i].place), [&](size_t b, double) { bin_obstacles[b].push_back(i); });
+      grid.each(box(fp.components[i].place).expanded(obstruction_margins[i]),
+                [&](size_t b, double) { bin_obstacles[b].push_back(i); });
     }
   }
   bool capacity(const Ann_place& a, const Ann_place* b = nullptr, double limit = -1) const {
@@ -424,7 +427,7 @@ struct Model {
         blocked |= satlegalize_obstructs(tech, fp.components[cell], p, corridor, fp.dbu, drc());
       }
     }
-    grid.each(box(p), [&](size_t bin, double) {
+    grid.each(box(p).expanded(obstruction_margins[cell]), [&](size_t bin, double) {
       for (size_t corridor : bin_corridors[bin]) {
         blocked |= satlegalize_obstructs(tech, fp.components[cell], p, corridors[corridor], fp.dbu);
       }
@@ -616,7 +619,8 @@ struct Model {
     installed[cell] = true;
     stages[cell]    = stage;
     obstacles.push_back(cell);
-    grid.each(box(candidate.place), [&](size_t bin, double) { bin_obstacles[bin].push_back(cell); });
+    grid.each(box(candidate.place).expanded(obstruction_margins[cell]),
+              [&](size_t bin, double) { bin_obstacles[bin].push_back(cell); });
   }
   void place_cell(size_t cell, unsigned stage) {
     if (installed[cell]) {
@@ -1103,7 +1107,8 @@ struct Model {
     std::vector<std::vector<std::pair<size_t, size_t>>> pose_bins(grid.bins.size());
     for (size_t ep = 0; ep < endpoints.size(); ++ep) {
       for (size_t c = 0; c < endpoints[ep].choices.size(); ++c) {
-        grid.each(box(endpoints[ep].choices[c].place), [&](size_t bin, double) { pose_bins[bin].emplace_back(ep, c); });
+        grid.each(box(endpoints[ep].choices[c].place).expanded(obstruction_margins[endpoints[ep].cell]),
+                  [&](size_t bin, double) { pose_bins[bin].emplace_back(ep, c); });
       }
     }
     std::vector<std::vector<size_t>> track_bins(grid.bins.size());
@@ -1189,8 +1194,14 @@ struct Model {
           const auto& cell = endpoints[ep];
           grid.each(box(cell.choices[chosen[ep]].place), [&](size_t bin, double area) {
             bins[bin].emplace_back(cell.literals[chosen[ep]], area);
-            occupied[bin].push_back(ep);
+            if (obstruction_margins[cell.cell] == 0) {
+              occupied[bin].push_back(ep);
+            }
           });
+          if (obstruction_margins[cell.cell] > 0) {
+            grid.each(box(cell.choices[chosen[ep]].place).expanded(obstruction_margins[cell.cell]),
+                      [&](size_t bin, double) { occupied[bin].push_back(ep); });
+          }
         }
         for (const auto& [bin, contributions] : bins) {
           double           area = grid.bins[bin].after;
@@ -1771,7 +1782,8 @@ struct Model {
         bin.clear();
       }
       for (size_t i : obstacles) {
-        grid.each(box(fp.components[i].place), [&](size_t b, double) { bin_obstacles[b].push_back(i); });
+        grid.each(box(fp.components[i].place).expanded(obstruction_margins[i]),
+                  [&](size_t b, double) { bin_obstacles[b].push_back(i); });
       }
       for (size_t i : remaining) {
         fp.components[i].place = original[i];

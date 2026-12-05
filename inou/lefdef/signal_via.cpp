@@ -170,8 +170,9 @@ Rule_check check_signal_via(const Technology& tech, const Floorplan& fp, const S
     const auto& cut = shapes[intrinsic.cut_index];
     // Same-net cuts still need spacing. A trial cannot reuse an existing cut
     // implicitly; shared via reuse is an explicit routing-graph operation.
-    for (auto id : occupancy.query(cut.layer, cut.rect, intrinsic.cut_spacing)) {
-      if (violates_cut_spacing(occupancy.at(id).shape.rect, cut.rect, intrinsic.cut_spacing)) {
+    const auto  cut_reach = std::max(intrinsic.cut_spacing, rules.obstruction_clearance(cut.layer));
+    for (auto id : occupancy.query(cut.layer, cut.rect, cut_reach)) {
+      if (violates_cut_spacing(occupancy.at(id).shape, cut.rect, intrinsic.cut_spacing, fp.dbu)) {
         return fail("signal cut spacing");
       }
     }

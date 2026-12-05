@@ -463,7 +463,38 @@ std::pair<int64_t, int64_t> macro_metal_channel(const ph::Technology& tech, cons
     if (!ph::hard_macro(macro)) {
       continue;
     }
-    for (const auto& layer : macro.blocked_layers) {
+    auto unqualified = macro.blocked_layers;
+    for (const auto& shape : macro.obstructions) {
+      unqualified.erase(shape.layer);
+    }
+    for (const auto& shape : macro.obstructions) {
+      const auto found = tech.layers.find(shape.layer);
+      if (found == tech.layers.end()) {
+        continue;
+      }
+      const auto& rule = shape.obstruction_rule;
+      if (rule.kind == ph::Obstruction_rule::spacing) {
+        spacing = std::max(spacing, rule.microns);
+        continue;
+      }
+      unqualified.insert(shape.layer);
+      if (rule.kind == ph::Obstruction_rule::design_rule_width) {
+        const auto& rules = found->second.rules;
+        for (const auto& entry : rules.spacing) {
+          if (entry.range && rule.microns >= (*entry.range)[0] && rule.microns <= (*entry.range)[1]) {
+            spacing = std::max(spacing, entry.distance);
+          }
+        }
+        for (const auto& table : rules.parallel) {
+          for (size_t i = 0; i < table.widths.size() && i < table.spacing.size(); ++i) {
+            if (table.widths[i] <= rule.microns && !table.spacing[i].empty()) {
+              spacing = std::max(spacing, *std::max_element(table.spacing[i].begin(), table.spacing[i].end()));
+            }
+          }
+        }
+      }
+    }
+    for (const auto& layer : unqualified) {
       if (const auto found = tech.layers.find(layer); found != tech.layers.end()) {
         spacing = std::max(spacing, layer_min_spacing(found->second));
       }
@@ -5900,7 +5931,9 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
           double area = 0;
           for (const auto& shape : master->second.obstructions) {
             if (shape.layer == name) {
-              area += (shape.rect.xh - shape.rect.xl) * (shape.rect.yh - shape.rect.yl);
+              const auto& rule  = shape.obstruction_rule;
+              const auto  box   = shape.rect.expanded(rule.kind == ph::Obstruction_rule::spacing ? rule.microns : 0.);
+              area             += (box.xh - box.xl) * (box.yh - box.yl);
             }
           }
           const auto& m = master->second;

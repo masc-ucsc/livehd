@@ -968,8 +968,11 @@ bodies, separate from the halo (as OpenROAD separates `rtl_macro_placer
 -min_channel_size` from the per-macro cell keep-out). `auto` (the default)
 derives it from the technology: the largest minimum metal spacing (plain
 `SPACING`, or the first `SPACINGTABLE` entry) of the routing layers the placed
-macros obstruct, so two macro obstructions stay DRC-clean. Without such a
-spacing it is one manufacturing grid. `X` or `X,Y` microns are honoured exactly,
+macros obstruct. An explicit `OBS LAYER ... SPACING` supplies the clearance
+for the shapes under that declaration, including zero. `DESIGNRULEWIDTH`
+selects width-dependent spacing while preserving the drawn rectangle. Each new
+`LAYER` starts with its own qualifiers. The automatic macro channel has a
+one-manufacturing-grid minimum. `X` or `X,Y` microns are honoured exactly,
 rounded up only to the LEF `MANUFACTURINGGRID` (else one DBU), never to a site
 width or row height; for example `0.001` keeps a 0.001 µm gap. Two macros keep
 `max(channel, 2 * halo)` per axis; the halo alone still keeps standard cells

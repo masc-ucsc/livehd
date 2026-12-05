@@ -13,6 +13,14 @@ inline bool              violates_cut_spacing(const Rect& a, const Rect& b, doub
   const auto dy = std::max({a.yl - b.yh, b.yl - a.yh, 0.});
   return (dx == 0 && dy == 0) || (dx < spacing && dy < spacing);
 }
+// Cut-to-OBS spacing overrides the normal cut rule for this pair only.
+inline bool violates_cut_spacing(const Shape& obstacle, const Rect& cut, double default_spacing, int64_t dbu) {
+  if (obstacle.obstruction_rule.kind != Obstruction_rule::spacing) {
+    return violates_cut_spacing(obstacle.rect, cut, default_spacing);
+  }
+  const auto distance = rule_dbu(obstacle.obstruction_rule.microns, dbu);
+  return obstacle.rect.expanded(distance).overlaps(cut);
+}
 // Supported LEF58 subset: cut classes, all-DEFAULT pair tables and ASAP7
 // enclosure forms. Unknown syntax fails explicitly. All dimensions are DBU.
 std::map<std::string, std::array<int64_t, 2>> cut_classes(const Cut_layer&, int64_t dbu,

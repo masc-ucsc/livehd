@@ -81,6 +81,25 @@ TEST(SignalVia, ChecksBothMetalsAndSameNetCuts) {
   });  // Exactly 18 DBU cut gap.
   EXPECT_TRUE(f.check().legal) << f.check().reason;
 }
+TEST(SignalVia, CutObstructionUsesExplicitSpacing) {
+  // The candidate cut ends at x=1009 and the technology cut spacing is 18 DBU.
+  const auto check = [](double spacing, int x) {
+    Fixture f;
+    auto&   macro      = f.tech.macros["block"];
+    macro.obstructions = {
+        {"V2", {0, 0, .018, .018}, {Obstruction_rule::spacing, spacing}}
+    };
+    Ann_place place(x, 991, 18, 18);
+    place.status = Status::FIXED;
+    f.fp.components.push_back({"i", "block", place});
+    f.occupancy = routing_occupancy(f.tech, f.fp, 64);
+    return f.check().legal;
+  };
+  EXPECT_FALSE(check(0, 1008));
+  EXPECT_TRUE(check(0, 1009));
+  EXPECT_FALSE(check(.032, 1040));
+  EXPECT_TRUE(check(.032, 1041));
+}
 TEST(SignalVia, ExactOwnerContourRemovesOnlyCoveredLandingEol) {
   Fixture f;
   f.tech.layers["M3"].rules.properties["LEF58_EOLKEEPOUT"] = {"EOLKEEPOUT .01825 EXTENSION 0 0 .031 ;"};

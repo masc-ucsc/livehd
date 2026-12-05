@@ -74,6 +74,8 @@ bool satlegalize_aligned(const physical::Technology&, const physical::Floorplan&
                          const Ann_place&, const std::vector<size_t>& obstacles, physical::Shape* witness = nullptr,
                          const physical::Signal_metal_rules* route_rules = nullptr,
                          const physical::Tech_profile*       via_profile = nullptr);
+// Extra DBU around each cell body needed to index its OBS in any trial orientation.
+std::vector<double> satlegalize_obstruction_margins(const physical::Technology&, const physical::Floorplan&);
 bool satlegalize_obstructs(const physical::Technology&, const physical::Component&, const Ann_place&,
                            const physical::Shape& corridor, int64_t dbu, const physical::Signal_metal_rules* route_rules = nullptr,
                            std::string_view allowed_pin = {});

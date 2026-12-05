@@ -458,40 +458,58 @@ int pin_cb(lefrCallbackType_e, lefiPin* pin, lefiUserData data) {
   return 0;
 }
 int obstruction_cb(lefrCallbackType_e, lefiObstruction* obs, lefiUserData data) {
-  auto&       c        = *static_cast<LefContext*>(data);
-  auto*       geometry = obs->geometries();
-  std::string layer;
+  auto&            c        = *static_cast<LefContext*>(data);
+  auto*            geometry = obs->geometries();
+  std::string      layer;
+  Obstruction_rule rule;
   for (int i = 0; i < geometry->numItems(); ++i) {
+    const auto item = geometry->itemType(i);
+    if (item == lefiGeomLayerExceptPgNetE) {
+      rule.except_pg_net = true;
+      continue;
+    }
+    if (item == lefiGeomLayerMinSpacingE || item == lefiGeomLayerRuleWidthE) {
+      const bool   spacing = item == lefiGeomLayerMinSpacingE;
+      const double value   = spacing ? geometry->getLayerMinSpacing(i) : geometry->getLayerRuleWidth(i);
+      if (layer.empty() || rule.kind != Obstruction_rule::layer_default || !std::isfinite(value) || value < 0) {
+        c.error = "invalid LEF obstruction layer rule: " + c.macro + "/" + layer;
+        return 1;
+      }
+      rule.kind    = spacing ? Obstruction_rule::spacing : Obstruction_rule::design_rule_width;
+      rule.microns = value;
+      continue;
+    }
     if (unsupported_geometry_rule(geometry, i)) {
       c.error = "unsupported LEF obstruction geometry rule: " + c.macro;
       return 1;
     }
-    if (geometry->itemType(i) == lefiGeomLayerE) {
+    if (item == lefiGeomLayerE) {
       layer = geometry->getLayer(i);
-    } else if (geometry->itemType(i) == lefiGeomRectIterE || geometry->itemType(i) == lefiGeomPolygonIterE) {
+      rule  = {};
+    } else if (item == lefiGeomRectIterE || item == lefiGeomPolygonIterE) {
       c.error = "unsupported iterated LEF obstruction geometry: " + c.macro;
       return 1;
-    } else if (geometry->itemType(i) == lefiGeomPathE || geometry->itemType(i) == lefiGeomPathIterE
-               || geometry->itemType(i) == lefiGeomViaE || geometry->itemType(i) == lefiGeomViaIterE) {
+    } else if (item == lefiGeomPathE || item == lefiGeomPathIterE || item == lefiGeomViaE || item == lefiGeomViaIterE) {
       // A via may obstruct several layers, including cuts. Ignoring it or
       // blocking only the current LAYER would leave unsafe routing space.
       c.error = "unsupported LEF obstruction PATH/VIA geometry: " + c.macro;
       return 1;
-    } else if (!layer.empty() && (geometry->itemType(i) == lefiGeomRectE || geometry->itemType(i) == lefiGeomPolygonE)) {
+    } else if (!layer.empty() && (item == lefiGeomRectE || item == lefiGeomPolygonE)) {
       auto& macro = c.tech.macros.at(c.macro);
       macro.blocked_layers.insert(layer);
-      if (geometry->itemType(i) == lefiGeomRectE) {
+      if (item == lefiGeomRectE) {
         const auto* rect = geometry->getRect(i);
         macro.obstructions.push_back({
             layer,
-            {rect->xl, rect->yl, rect->xh, rect->yh}
+            {rect->xl, rect->yl, rect->xh, rect->yh},
+            rule
         });
       } else {
         // The polygon can extend outside SIZE. Retain its bounds as well as
         // the conservative full-cell block used for nonrectangular abstracts.
         const auto* polygon = geometry->getPolygon(i);
         if (polygon->numPoints > 0) {
-          macro.obstructions.push_back({layer, polygon_bounds(*polygon)});
+          macro.obstructions.push_back({layer, polygon_bounds(*polygon), rule});
         }
         macro.conservative_obstructions.insert(layer);
       }
@@ -1009,6 +1027,23 @@ Rect orient_rect(const Rect& r, double w, double h, Orientation o) {
   const auto [x1, y1] = orient_point(r.xh, r.yh, w, h, o);
   return {std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1)};
 }
+std::set<std::string> pg_obstruction_layers(const Macro& macro) {
+  auto layers = macro.blocked_layers;
+  layers.insert(macro.conservative_obstructions.begin(), macro.conservative_obstructions.end());
+  // A repeated LAYER may contain both ordinary and EXCEPTPGNET geometry.
+  for (const auto& shape : macro.obstructions) {
+    if (shape.obstruction_rule.except_pg_net) {
+      layers.erase(shape.layer);
+    }
+  }
+  for (const auto& shape : macro.obstructions) {
+    if (!shape.obstruction_rule.except_pg_net) {
+      layers.insert(shape.layer);
+    }
+  }
+  return layers;
+}
+
 Rect placed_rect(const Macro& m, const Ann_place& place, int64_t dbu, const Rect& local) {
   const auto r = orient_rect(local.translated(m.origin_x, m.origin_y), m.width, m.height, place.orientation);
   return {place.x + r.xl * dbu, place.y + r.yl * dbu, place.x + r.xh * dbu, place.y + r.yh * dbu};

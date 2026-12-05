@@ -1894,6 +1894,17 @@ TEST(Placement, MacroChannelLegalityUsesManufacturingGridClearance) {
   EXPECT_THROW(check_legality(tech, fp, options), std::runtime_error);
   pair(true, 1);
   EXPECT_NO_THROW(check_legality(tech, fp, options));
+  auto& ram = tech.macros.at("channel_ram");
+  ram.blocked_layers.insert("met1");
+  ram.obstructions = {
+      {"met1", {0, 0, ram.width, ram.height}, {physical::Obstruction_rule::spacing, 0}}
+  };
+  EXPECT_NO_THROW(check_legality(tech, fp, options));
+  ram.obstructions.front().obstruction_rule.microns = .25;
+  pair(true, 249);
+  EXPECT_THROW(check_legality(tech, fp, options), std::runtime_error);
+  pair(true, 250);
+  EXPECT_NO_THROW(check_legality(tech, fp, options));
   // Explicit channels round up to the LEF manufacturing grid only.
   tech.manufacturing_grid = .005;
   options.macro_channel   = std::pair{.001, .001};

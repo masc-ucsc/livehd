@@ -42,6 +42,7 @@ struct Rect {
   }
   // Smallest rectangle covering both.
   Rect        hull(const Rect& r) const { return {std::min(xl, r.xl), std::min(yl, r.yl), std::max(xh, r.xh), std::max(yh, r.yh)}; }
+  Rect        expanded(double margin) const { return {xl - margin, yl - margin, xh + margin, yh + margin}; }
   Rect        translated(double dx, double dy) const { return {xl + dx, yl + dy, xh + dx, yh + dy}; }
   friend bool operator==(const Rect&, const Rect&) = default;
 };
@@ -81,9 +82,18 @@ inline bool            integral_dbu(const Rect& r) {
 inline bool swaps_axes(Orientation o) {
   return o == Orientation::W || o == Orientation::E || o == Orientation::FW || o == Orientation::FE;
 }
+// Qualifier on a macro OBS LAYER statement. Distances stay in LEF microns
+// when the rectangle is transformed into placed DEF database units.
+struct Obstruction_rule {
+  enum Kind { layer_default, spacing, design_rule_width } kind             = layer_default;
+  double      microns                                                      = 0;
+  bool        except_pg_net                                                = false;
+  friend bool operator==(const Obstruction_rule&, const Obstruction_rule&) = default;
+};
 struct Shape {
   std::string layer;
   Rect        rect;
+  Obstruction_rule obstruction_rule{};
   friend bool operator==(const Shape&, const Shape&) = default;
 };
 struct Pin {
@@ -100,6 +110,8 @@ struct Macro {
   std::set<std::string>      conservative_obstructions;
   std::set<std::string>      blocked_layers;  // OBS layers; routability uses conservative full-footprint blocking
 };
+// Layers whose OBS block power/ground; signal-only OBS remain in blocked_layers.
+std::set<std::string> pg_obstruction_layers(const Macro& macro);
 // LEF 5.8 `CLASS BLOCK SOFT`: a soft block, the region of a standard-cell
 // cluster. Placement moves it in global placement with its full area in
 // density and its pins (or center) in wirelength, but it is not a hard macro:

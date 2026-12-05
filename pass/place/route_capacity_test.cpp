@@ -1,10 +1,12 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "route_capacity.hpp"
 
-#include "gtest/gtest.h"
-
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <random>
+
+#include "gtest/gtest.h"
 
 namespace livehd::placement {
 namespace {
@@ -216,6 +218,46 @@ TEST(RouteCapacity, MacroOrPowerObstructionRemovesWholeTrackOnce) {
   EXPECT_EQ(trial.reason, "route consumes obstructed track capacity");
   EXPECT_EQ(trial.detail, "layer=M2 bin=(0,0) track=1 usable_tracks=9");
   EXPECT_TRUE(c.check(f.wire(10), f.demand).legal);
+}
+TEST(RouteCapacity, LefObstructionSpacingControlsOnlyTheNamedTracks) {
+  Fixture    f;
+  const auto path = std::filesystem::path(testing::TempDir()) / "m0-obstructions.lef";
+  std::ofstream(path) << R"(VERSION 5.8 ;
+UNITS DATABASE MICRONS 1000 ; END UNITS
+LAYER M0
+ TYPE ROUTING ; DIRECTION HORIZONTAL ; PITCH 0.020 ; WIDTH 0.010 ; SPACING 0.010 ;
+END M0
+LAYER M3
+ TYPE ROUTING ; DIRECTION VERTICAL ; PITCH 0.020 ; WIDTH 0.010 ; SPACING 0.010 ;
+END M3
+SITE unit
+ CLASS CORE ; SIZE 0.100 BY 0.200 ;
+END unit
+MACRO buffer
+ CLASS CORE ; ORIGIN 0 0 ; SIZE 0.100 BY 0.200 ; SITE unit ;
+ OBS
+  LAYER M0 SPACING 0 ;
+    RECT 0.040 0.016 0.060 0.024 ;
+  LAYER M0 EXCEPTPGNET SPACING 0.028 ;
+    RECT 0.040 0.108 0.060 0.112 ;
+  LAYER M3 EXCEPTPGNET SPACING 0 ;
+    RECT 0.046 0.040 0.054 0.060 ;
+ END
+END buffer
+END LIBRARY
+)";
+  f.tech = ph::read_lef({path.string()});
+  EXPECT_EQ(ph::pg_obstruction_layers(f.tech.macros.at("buffer")), (std::set<std::string>{"M0"}));
+  f.grid.layers             = {"M0", "M3"};
+  f.fp.tracks.front().layer = "M0";
+  f.fp.components.push_back({"i", "buffer", Ann_place(0, 0, 100, 200)});
+  f.fp.components.back().place.status = ph::Status::PLACED;
+  const auto     obstacles            = ph::routing_occupancy(f.tech, f.fp, 40);
+  Route_capacity capacity(f.tech, f.fp, obstacles, f.grid);
+  // The zero-spacing strip fits between tracks 10 and 30. The second strip
+  // removes tracks 90, 110 and 130, including tracks beyond default spacing.
+  EXPECT_EQ(capacity.report()[0].usable_tracks, 7);
+  EXPECT_EQ(capacity.report()[1].usable_tracks, 9);
 }
 TEST(RouteCapacity, DirectPinAccountingDoesNotCreditBlockedTracks) {
   Fixture f;

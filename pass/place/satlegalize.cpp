@@ -734,6 +734,7 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
   for (const auto& cell : fp.components) {
     report.before.push_back(cell.place);
   }
+  const auto                      obstruction_margins = satlegalize_obstruction_margins(tech, fp);
   const auto                   excluded    = prects_networks(tech, fp, options.prects, timing);
   const auto                   data_timing = prects_data_timing(timing, excluded);
   const Hpwl_index             hpwl_index(tech, fp, excluded.ignored);
@@ -956,13 +957,10 @@ Satlegalize_report satlegalize(const ph::Technology& tech, ph::Floorplan& fp, co
         continue;
       }
       const auto box = advanced ? obstacle_bounds(tech, fp.components[i], options) : bounds(fp.components[i].place);
-      if (!box.overlaps(domain)) {
-        continue;
-      }
-      if (!advanced || !selected.contains(i)) {
+      if ((!advanced || !selected.contains(i)) && box.expanded(obstruction_margins[i]).overlaps(domain)) {
         obstruction_indexes.push_back(i);
       }
-      if (!selected.contains(i)) {
+      if (!selected.contains(i) && box.overlaps(domain)) {
         obstacles.push_back(box);
       }
     }
@@ -1619,6 +1617,27 @@ bool satlegalize_aligned(const physical::Technology& tech, const physical::Floor
   return true;
 }
 
+std::vector<double> satlegalize_obstruction_margins(const physical::Technology& tech, const physical::Floorplan& fp) {
+  std::map<std::string, double> by_master;
+  std::vector<double>           margins;
+  margins.reserve(fp.components.size());
+  for (const auto& cell : fp.components) {
+    auto [it, inserted] = by_master.try_emplace(cell.macro, 0.);
+    if (inserted && tech.macros.contains(cell.macro)) {
+      const auto& macro = tech.macros.at(cell.macro);
+      for (const auto& shape : macro.obstructions) {
+        const auto& rule   = shape.obstruction_rule;
+        const auto  margin = rule.kind == ph::Obstruction_rule::spacing ? ph::rule_dbu(rule.microns, fp.dbu) : 0.;
+        const auto  r      = shape.rect.translated(macro.origin_x, macro.origin_y);
+        const auto  reach  = std::max({-r.xl, -r.yl, r.xh - macro.width, r.yh - macro.height}) * fp.dbu + margin;
+        it->second         = std::max(it->second, std::ceil(reach - 1e-9));
+      }
+    }
+    margins.push_back(it->second);
+  }
+  return margins;
+}
+
 bool satlegalize_obstructs(const physical::Technology& tech, const physical::Component& cell, const Ann_place& place,
                            const physical::Shape& corridor, int64_t dbu, const physical::Signal_metal_rules* route_rules,
                            std::string_view allowed_pin) {
@@ -1627,8 +1646,13 @@ bool satlegalize_obstructs(const physical::Technology& tech, const physical::Com
     if (shape.layer != corridor.layer) {
       return false;
     }
-    const ph::Shape placed{shape.layer, ph::placed_rect(macro, place, dbu, shape.rect)};
-    return route_rules ? !route_rules->spacing(corridor, placed).legal : corridor.rect.overlaps(placed.rect);
+    const ph::Shape placed{shape.layer, ph::placed_rect(macro, place, dbu, shape.rect), shape.obstruction_rule};
+    if (route_rules) {
+      return !route_rules->spacing(corridor, placed).legal;
+    }
+    const auto& rule   = shape.obstruction_rule;
+    const auto  margin = rule.kind == ph::Obstruction_rule::spacing ? ph::rule_dbu(rule.microns, dbu) : 0.;
+    return placed.rect.expanded(margin).overlaps(corridor.rect);
   };
   // Supply pins are immutable metal, even when LEF does not list them in OBS.
   // Check them before the body shortcut: abutment rails can extend beyond the
@@ -1643,31 +1667,18 @@ bool satlegalize_obstructs(const physical::Technology& tech, const physical::Com
       }
     }
   }
-  if (route_rules) {
-    if (macro.conservative_obstructions.contains(corridor.layer)
-        || (macro.blocked_layers.contains(corridor.layer)
-            && std::none_of(macro.obstructions.begin(), macro.obstructions.end(), [&](const auto& s) {
-                 return s.layer == corridor.layer;
-               }))) {
-      return !route_rules->spacing(corridor, {corridor.layer, bounds(place)}).legal;
-    }
-    return std::any_of(macro.obstructions.begin(), macro.obstructions.end(), conflicts);
-  }
-  if (!corridor.rect.overlaps(bounds(place))) {
-    return false;
-  }
-  if (!macro.blocked_layers.contains(corridor.layer)) {
-    return false;
-  }
-  if (macro.conservative_obstructions.contains(corridor.layer)
-      || std::none_of(macro.obstructions.begin(), macro.obstructions.end(), [&](const auto& obstruction) {
-           return obstruction.layer == corridor.layer;
-         })) {
+  if (std::any_of(macro.obstructions.begin(), macro.obstructions.end(), conflicts)) {
     return true;
   }
-  return std::any_of(macro.obstructions.begin(), macro.obstructions.end(), [&](const auto& obstruction) {
-    return obstruction.layer == corridor.layer && corridor.rect.overlaps(ph::placed_rect(macro, place, dbu, obstruction.rect));
-  });
+  if (macro.conservative_obstructions.contains(corridor.layer)
+      || (macro.blocked_layers.contains(corridor.layer)
+          && std::none_of(macro.obstructions.begin(), macro.obstructions.end(), [&](const auto& shape) {
+               return shape.layer == corridor.layer;
+             }))) {
+    const ph::Shape body{corridor.layer, bounds(place)};
+    return route_rules ? !route_rules->spacing(corridor, body).legal : corridor.rect.overlaps(body.rect);
+  }
+  return false;
 }
 
 bool satlegalize_preserved(const ph::Technology& tech, const ph::Floorplan& fp, const Satlegalize_report& report, size_t prefix) {

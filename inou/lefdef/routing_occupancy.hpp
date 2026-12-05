@@ -72,6 +72,8 @@ class Routing_occupancy {
   // occupancy on its original constant-time access path.
   std::vector<size_t>                   starts_;
   std::unordered_map<size_t, Shape_run> runs_;
+  // Only LEF obstructions with explicit qualifiers need metadata.
+  std::unordered_map<size_t, Obstruction_rule> obstruction_rules_;
   // Chunked storage avoids duplicating all expanded PG via shapes during growth.
   static constexpr size_t               shapes_per_chunk = 4096;
   // Pack route provenance in the owner ID; no per-shape storage growth.

@@ -253,10 +253,15 @@ Power_grid_plan plan_power_grid(const ph::Technology& tech, const ph::Floorplan&
     }
     ph::Rect rect{double(loc.x) - halo, double(loc.y) - halo, double(loc.x) + width + halo, double(loc.y) + height + halo};
     require_rect(rect);
-    auto layers = master->second.blocked_layers;
-    layers.insert(master->second.conservative_obstructions.begin(), master->second.conservative_obstructions.end());
+    auto layers = ph::pg_obstruction_layers(master->second);
     for (const auto& shape : master->second.obstructions) {
-      layers.insert(shape.layer);
+      if (!shape.obstruction_rule.except_pg_net && shape.obstruction_rule.kind == ph::Obstruction_rule::spacing) {
+        const double distance = ph::rule_dbu(shape.obstruction_rule.microns, fp.dbu);
+        const auto   box      = ph::placed_rect(master->second, loc, fp.dbu, shape.rect).expanded(distance);
+        if (!rect.contains(box)) {
+          obstacles.emplace_back(box, std::set<std::string>{shape.layer});
+        }
+      }
     }
     for (const auto& [name, pin] : master->second.pins) {
       for (const auto& shape : pin.shapes) {

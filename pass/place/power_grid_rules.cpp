@@ -57,11 +57,8 @@ Pg_macro_rules pg_macro_rules(const ph::Technology& tech, const ph::Pg_strategy&
         blocked.insert(layer);
       }
     }
-    blocked.insert(m.blocked_layers.begin(), m.blocked_layers.end());
-    blocked.insert(m.conservative_obstructions.begin(), m.conservative_obstructions.end());
-    for (const auto& shape : m.obstructions) {
-      blocked.insert(shape.layer);
-    }
+    const auto pg_layers = ph::pg_obstruction_layers(m);
+    blocked.insert(pg_layers.begin(), pg_layers.end());
     for (const auto& [pin_name, pin] : m.pins) {
       for (const auto& shape : pin.shapes) {
         blocked.insert(shape.layer);
