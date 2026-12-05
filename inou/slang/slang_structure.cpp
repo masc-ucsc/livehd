@@ -5920,6 +5920,45 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     }
     declare_value_symbol(vsym, /*force_reg=*/false);
   }
+  {
+    std::function<void(const slang::ast::Scope&, bool)> hoist_wires = [&](const slang::ast::Scope& sc, bool in_genblock) {
+      for (const auto& member : sc.members()) {
+        if (member.kind == SymbolKind::GenerateBlock) {
+          const auto& gen = member.as<slang::ast::GenerateBlockSymbol>();
+          if (gen.isUninstantiated) {
+            continue;
+          }
+          auto saved_prefix = genblk_prefix_;
+          if (!gen.name.empty() || gen.getParentScope()->asSymbol().kind != SymbolKind::GenerateBlockArray) {
+            genblk_prefix_ = absl::StrCat(genblk_prefix_, gen.getExternalName(), "_");
+          }
+          hoist_wires(gen, true);
+          genblk_prefix_ = saved_prefix;
+          continue;
+        }
+        if (member.kind == SymbolKind::GenerateBlockArray) {
+          const auto& arr = member.as<slang::ast::GenerateBlockArraySymbol>();
+          auto saved_prefix = genblk_prefix_;
+          for (const auto* entry : arr.entries) {
+            std::string idx_txt = entry->arrayIndex != nullptr ? entry->arrayIndex->toString() : std::to_string(entry->constructIndex);
+            genblk_prefix_ = absl::StrCat(saved_prefix, arr.getExternalName(), "_", idx_txt, "_");
+            hoist_wires(*entry, true);
+          }
+          genblk_prefix_ = saved_prefix;
+          continue;
+        }
+        if (!in_genblock || (member.kind != SymbolKind::Variable && member.kind != SymbolKind::Net)) {
+          continue;
+        }
+        const auto& vsym = member.as<slang::ast::ValueSymbol>();
+        if (!wire_syms_.contains(&vsym) || declared_.contains(&vsym) || reg_syms_.contains(&vsym) || wire_split_tmp_.contains(&vsym)) {
+          continue;
+        }
+        declare_value_symbol(vsym, false);
+      }
+    };
+    hoist_wires(scope, false);
+  }
 
   // ── hoist every remaining WRITTEN local's `mut` declare to module top ──────
   // The last lazy-declare hazard. A plain packed local that is neither a reg,

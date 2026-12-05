@@ -944,6 +944,14 @@ sh_test(
     ],
 )
 
+sh_test(
+    name = "sim_genblock_wire_arms_test",
+    size = "small",
+    srcs = ["sim_genblock_wire_arms_test.sh"],
+    data = ["//lhd"],
+    env = {"LHD": "lhd/lhd"},
+)
+
 # The MEMORY half of the same machinery: `ordering="none"` (the Memory cell's
 # `undef` matrix) must leave a same-cycle read-during-write window undefined for
 # the miter, so BOTH the committed-value and the forwarding implementation of it
