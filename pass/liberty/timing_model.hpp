@@ -63,6 +63,9 @@ struct Cell {
   // Scalar storage without asynchronous controls, described by its data function, sampling clock and internal state.
   std::string                storage_data, storage_clock, storage_state, storage_state_inv;
   std::vector<std::string>   state_clocks;
+  // By the name an instance connects: a scalar pin, one bit `N[i]` of a bus, or one member of a bundle (the bundle
+  // name itself is no pin). A bus or bundle named in a function, a `when` or a related pin is already resolved to
+  // the member at this pin's position.
   std::map<std::string, Pin> pins;
   std::vector<std::string>   unsupported;
   bool                       operator==(const Cell&) const = default;

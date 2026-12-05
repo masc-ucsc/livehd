@@ -82,6 +82,7 @@ cc_library(
         "//pass/formal",
         "//pass/lec:lec_query",
         "//pass/synth:tune_validation",
+        "//pass/liberty:liberty_abc_view",
         "//pass/liberty:liberty_dff",
         "//pass/liberty:pass_liberty",
         "//pass/partition:pass_partition",
@@ -159,6 +160,24 @@ cc_test(
     deps = [
         ":pass_abc",
         "//inou/cgen:inou_cgen",
+        "@abc",
+        "@googletest//:gtest_main",
+    ],
+)
+
+# The library a session loads without ABC reading the Liberty (abc_scl.hpp) is
+# the one `read_lib -s` builds from the file: ABC's reader makes the same image
+# of the pass/liberty view as of the Liberty, whatever the Liberty holds that
+# ABC never reads.
+cc_test(
+    name = "abc_scl_test",
+    size = "small",
+    srcs = ["abc_scl_test.cpp"],
+    copts = COPTS,
+    data = ["//inou/prp:abc_tests"],
+    deps = [
+        ":pass_abc",
+        "//pass/liberty:liberty_abc_view",
         "@abc",
         "@googletest//:gtest_main",
     ],

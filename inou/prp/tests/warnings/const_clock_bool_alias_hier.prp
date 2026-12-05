@@ -1,0 +1,28 @@
+/*
+:name: const_clock_bool_alias_hier
+:type: warning
+:stage: lgraph
+:warning: input .en. of .cca_mid. is bound to a constant, which holds the clock gate of register .r. of .cca_leaf. off: it never ticks and is simplified away
+:help: pass a non-constant enable to .en.
+*/
+
+// User ruling 2026-12-04 and docs 04b: a register whose clock resolves to a
+// constant never ticks; it is warned about and simplified away, traced through
+// the instance hierarchy -- including a clock a constant holds off through a
+// gate. `en=false` stops `cca_mid`'s gate, whose output clocks `cca_leaf`'s
+// `r` through an alias.
+mod cca_leaf(ck:Clock, d:U4) -> (q:U4@[1]) {
+  reg r:U4:[clock_pin=ck] = 0
+  r = d
+  q = r
+}
+mod cca_mid(ck:Clock, en:Bool, d:U4) -> (q:U4@[1]) {
+  const g  = Clock(clock_pin=ck, enable=en)
+  const c2 = g
+  const l  = cca_leaf(ck=c2, d=d)
+  q = l.q
+}
+pub mod const_clock_bool_alias_hier(clk:Clock, d:U4) -> (q:U4@[1]) {
+  const m = cca_mid(ck=clk, en=false, d=d)   // locate_warning_here
+  q = m.q
+}

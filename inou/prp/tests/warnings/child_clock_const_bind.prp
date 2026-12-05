@@ -1,0 +1,29 @@
+/*
+:name: child_clock_const_bind
+:type: warning
+:stage: lgraph
+:warning: clock input .clk. of .ccb_cnt. is bound to a constant, but it clocks register .c. of .ccb_cnt.: it never ticks and is simplified away
+:help: omit .clk.
+*/
+
+// User ruling 2026-12-04 (replaces rulings 12/27/52, which made it an error):
+// blocks tie a clock off to disable logic. `clk:Clock` is ccb_cnt's implicit
+// clock, so `ccb_cnt(clk=1, ...)` clocks its register `c` by a constant: it
+// never ticks. LiveHD warns and simplifies the register away in the copy of
+// ccb_cnt this call gets (it reads `?`), so the emitted Verilog, LEC and
+// `lhd sim` agree. Omitting `clk` wires the caller's implicit clock. (A `clk`
+// that is not typed `Clock` is plain data: sim/const_clk_data_arg.prp.)
+//
+// The message names the port and the register; the hint must name the port
+// ("omit `clk` to wire the caller's implicit clock").
+
+mod ccb_cnt(clk:Clock, rst:Reset, en:Bool) -> (q:U8@[0]) {
+  reg c:U8 = 0
+  if en { wrap c = c + 1 }
+  q = c
+}
+
+pub mod child_clock_const_bind(rst:Reset, en:Bool) -> (q:U8@[0]) {
+  const c = ccb_cnt(clk=1, rst=rst, en=en)   // locate_warning_here
+  q = c.q
+}

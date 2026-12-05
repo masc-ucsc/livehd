@@ -6,7 +6,13 @@ supports scalar/one-/two-dimensional delay, transition and setup tables with
 template/local axes, and retains conditional/unateness/clock metadata. Bus members
 inherit bus attributes and can override their own capacitance, function or timing
 groups; explicitly listed members do not manufacture unused bits from a wider
-shared bus type. Tables interpolate/extrapolate in ps/fF without a timer or
+shared bus type. A member is one bit or a range (`pin (Q[7:4])`), and `pin (A, B)` is one pin per name.
+A `bundle` is one scalar pin per `members` name, in that order (the bundle name is no pin); a member
+inherits the bundle's attributes and timing groups the same way a bus bit does. A bus or bundle named in a
+`function`, `when` or `related_pin` stands for its member at the same position as the pin that states it
+(OpenSTA's `bitSubExpr` rule: `bundle (QN) { function : "IQN"; timing () { related_pin : "D"; } }` pairs
+QN0 with D0) when the widths agree; from a scalar pin or another width, and always for `related_bus_pins`,
+the arc comes from every member. Tables interpolate/extrapolate in ps/fF without a timer or
 external process. Invalid syntax/data throws; unsupported table models remain
 explicitly unavailable on the affected arc. Duplicate cell names across corners
 are rejected. Behavioral model generation and its defaults remain unchanged.
@@ -47,6 +53,52 @@ cells (`Latch(din=D, enable=CLK)`, through `Not` for an active-low enable or a
 QN output, with the Latch's own `reset_pin` for a clear/preset latch). Every
 other sequential cell is skipped.
 
+No scan of `liberty_dff.cpp` holds a library in memory. `liberty_stream.hpp` reads a Liberty file (a `.gz` one
+decompressed) a block at a time, drops the comments on the way, and hands a visitor one `cell (name) { body }` at a
+time plus the library text that is not a cell (units, table templates, bus types, wire loads); a library with CCS
+tables is gigabytes and the largest thing in memory is one cell body. A visitor that names the cells it wants
+(`scan_logic_cells`) never stores the others, and one that needs no cell (`default_wire_load`) stops at the end of
+the first library. Every inventory a caller needs together is filled by ONE pass (`tech_proxy`, `Cell_library`). A
+library that states an attribute, a template or a bus type after one of its cells is read a second time with its
+whole header known, and an input that fails part way (a truncated `.gz`) contributes nothing, like an unreadable
+file. `Cell_library` is the one reader that still owns the text (`contents`: the placer's timers parse that
+snapshot), read with one allocation.
+
+`liberty_abc_view.hpp` writes, from the same stream, the part of a library ABC's Liberty reader looks at: every
+statement and group whose key that reader has a lookup for (the header's units, templates and wire loads; per cell
+the attributes, pins, functions, NLDM timing and power tables), cut the way ABC's tokenizer cuts them and copied as
+written. CCS, LVF and noise tables, power pins, constraint arcs and user attributes are dropped, which is nearly
+all of a multi-gigabyte library. `pass.abc` hands ABC this view instead of the file (`pass/abc/abc_scl.hpp`), so
+the mapper's library costs one cell body of memory to prepare; `//pass/abc:abc_scl_test` holds ABC reading the view
+equal to ABC reading the file. A new key in ABC's reader (an ABC repin) needs the key added to `kKept` and
+`kAbcViewVersion` bumped; that test fails on a library that uses it until then.
+
+### Ports: `pin`, `bus`, `bundle`
+
+Every scan of `liberty_dff.cpp` (the instance interfaces of `scan_memory_cells` / `scan_logic_cells`, the output
+drives, the combinational and constant inventories, the flop / latch / clock-gate picks) reads a cell's ports through
+one enumerator, `cell_ports`:
+
+- Only the groups the cell states ITSELF are ports. A `pin` nested in a `test_cell` (the scan view of a flop), in a
+  `bus` (a per-bit override) or in a `bundle` is not another port of the cell.
+- `pin (A, B) { ... }` is one port per name. A `bus` is one port; its range is its `bus_type` (cell scope first,
+  then the library's).
+- `bundle (N) { members (A, B); ... }` is one SCALAR port per member, in `members` order, as OpenSTA and a Verilog
+  view of the cell have it (ASAP7 `DFFHQNV2Xx1`: `CLK, D0, D1, QN0, QN1`). The bundle name is not a port. A member
+  takes the bundle's attributes and groups (`direction`, `function`, capacitance, limits, `timing`,
+  `memory_read`) unless its own `pin` group inside the bundle states them, and a bundle named in a `function` is
+  the member at the same position. A bundle with no `members` leaves its cell out (skipped, with the reason).
+
+A multi-bit state cell (`ff_bank` / `latch_bank`) is therefore an ordinary opaque instance: typed ports,
+clock-edge outputs marked as registered boundaries, output drives, and NLDM arcs per member. It is a state cell
+(`sequential_cell_names`) but never the register pick -- the mapper banks no multi-bit flops -- and
+`gensim` emits no behavioral model for it, as for every sequential cell outside the picks.
+
+Not read, where OpenSTA reads them: `bus_naming_style` other than `name[bit]`, `include_file`, `scaled_cell`,
+timing `mode`, `statetable` semantics (the cell is only known to hold state) and `related_bus_equivalent`.
+A bus type must state `bit_from`, `bit_to` and `bit_width` for an instance interface (the order of a Verilog
+range is not guessed).
+
 The shared text scanner skips quoted timing-table payloads and complete nested
 groups when extracting top-level scalar attributes. It retains the existing quote
 delimiters and malformed-input behavior; braces inside quoted strings do not
@@ -54,7 +106,7 @@ change group depth. This reduces scanning work without changing library contents
 or cell selection.
 
 `lhd synth` and `lhd compile` also use explicitly selected `synth.liberty`
-RAM cells as typed, opaque module interfaces. Scalar and bus pin directions,
+RAM cells as typed, opaque module interfaces. Scalar, bus and bundle-member pin directions,
 widths and declaration order come from that library. The direct Slang reader
 resolves named SRAM instances without `--ignore-unknown-modules`; unrelated
 unknown modules remain errors. Mapping keeps those instances, with no generated

@@ -945,10 +945,11 @@ mcompile tbig "$MW/tbig.wide_cold.json" "$MW/cold_tbig_wide" "$MW/cw_tbig_wide" 
 [ "$(field "$MW/tbig.wide.json" error.message)" = "$(field "$MW/tbig.wide_cold.json" error.message)" ] \
   || fail "warm and cold reject the too-wide argument differently: $(field "$MW/tbig.wide.json" error.message)"
 
-# User ruling 2026-09-28 (27): a constant that reaches a register's clock is
-# rejected warm exactly as cold. The check reads the callee's lowered body,
-# which the restore keeps; the restored unit's metadata-only LNAST has no body,
-# so a scan of it found no register and the warm compile used to pass.
+# User ruling 2026-12-04: a constant that reaches a register's clock never ticks
+# it: a warning (the register is simplified away), reported warm exactly as
+# cold. The check reads the callee's lowered body, which the restore keeps; the
+# restored unit's metadata-only LNAST has no body, so a scan of it found no
+# register and the warm compile used to stay silent.
 cat > "$MW/src/clklib.prp" <<'EOF'
 pub mod cleaf(clk:Clock, d:U4) -> (q:U4@[1]) {
   reg r:U4 = 0
@@ -970,12 +971,25 @@ EOF
 mcompile tclk "$MW/tclk.first.json" "$MW/lg_tclk" "$MW/w_tclk" \
   || fail "tclk: first compile failed: $(cat "$MW/tclk.first.json" 2>/dev/null)"
 medit tclk.prp "cl.cmid(clk=clk" "cl.cmid(clk=0"
-mcompile tclk "$MW/tclk.const.json" "$MW/lg_tclk" "$MW/w_tclk" && fail "a constant clock into a restored callee compiled warm"
+clock_warning() {  # DIAGNOSTICS_JSONL: the clock-const-bind warning message
+  python3 - "$1" <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    hits = [d['message'] for line in stream if line.strip() for d in [json.loads(line)]
+            if d.get('severity') == 'warning' and d.get('code') == 'clock-const-bind']
+print(' || '.join(hits))
+PY
+}
+mcompile tclk "$MW/tclk.const.json" "$MW/lg_tclk" "$MW/w_tclk" --emit diagnostics:"$MW/tclk.const.diag" \
+  || fail "a constant clock into a restored callee did not compile warm: $(cat "$MW/tclk.const.json" 2>/dev/null)"
 [ "$(field "$MW/tclk.const.json" incremental.compile.hits)" -ge 1 ] || fail "tclk: the clean callee was not restored"
 mcompile tclk "$MW/tclk.cold.json" "$MW/cold_tclk" "$MW/cw_tclk" --set lhd.incremental=false \
-  && fail "a constant clock into a callee compiled cold"
-[ "$(field "$MW/tclk.const.json" error.message)" = "$(field "$MW/tclk.cold.json" error.message)" ] \
-  || fail "warm and cold reject the constant clock differently: $(field "$MW/tclk.const.json" error.message)"
+  --emit diagnostics:"$MW/tclk.cold.diag" \
+  || fail "a constant clock into a callee did not compile cold: $(cat "$MW/tclk.cold.json" 2>/dev/null)"
+clock_warning "$MW/tclk.const.diag" | grep -q 'it clocks register .r. of .cleaf.: it never ticks and is simplified away' \
+  || fail "warm: no constant-clock warning naming the register: $(clock_warning "$MW/tclk.const.diag")"
+[ "$(clock_warning "$MW/tclk.const.diag")" = "$(clock_warning "$MW/tclk.cold.diag")" ] \
+  || fail "warm and cold warn about the constant clock differently: $(clock_warning "$MW/tclk.const.diag")"
 
 # A call into a RESTORED `mod` runs the call-site checks warm exactly as cold:
 # its typed output into a narrower `y`, an untyped output's derived range

@@ -1018,22 +1018,24 @@ uint64_t Region_cache::make_salt(uint64_t engine_salt, std::string_view library_
   h          = combine64(h, engine_salt);
   std::ifstream f{std::string{library_path}, std::ios::binary};
   if (f) {
-    // Size-then-read, never istreambuf_iterator: the iterator form goes through
+    // Block reads, never istreambuf_iterator: the iterator form goes through
     // the streambuf one character at a time, which on the 46 MB merged ASAP7
-    // Liberty costs 143 ms against 9 ms here. Measured A/B end to end, that is
-    // 175 ms off the fixed floor of EVERY pass.abc run (0.753 s -> 0.578 s of
-    // non-mapping time on a 1-cell design). Same bytes, so the salt is unchanged
-    // and existing caches stay valid.
-    f.seekg(0, std::ios::end);
-    const auto len = f.tellg();
-    f.seekg(0, std::ios::beg);
-    std::string bytes;
-    if (len > 0) {
-      bytes.resize(static_cast<size_t>(len));
-      f.read(bytes.data(), len);
-      bytes.resize(static_cast<size_t>(f.gcount()));
+    // Liberty costs 143 ms against 9 ms for a read. And never the whole file:
+    // a Liberty with CCS tables is gigabytes, and this ran with all of it in
+    // memory. FNV-1a chains (the hash of a text is the hash of its parts in
+    // order), so the salt is the one the single read gave and existing caches
+    // stay valid.
+    std::vector<char> block(size_t{4} << 20);
+    uint64_t          content = fnv1a64(std::string_view{});
+    while (f) {
+      f.read(block.data(), static_cast<std::streamsize>(block.size()));
+      const auto got = f.gcount();
+      if (got <= 0) {
+        break;
+      }
+      content = fnv1a64(std::string_view{block.data(), static_cast<size_t>(got)}, content);
     }
-    h = combine64(h, fnv1a64(bytes));
+    h = combine64(h, content);
   } else {
     h = combine64(h, fnv1a64(library_path));
   }

@@ -320,3 +320,129 @@ TEST(TimingModel, ExplicitBusMembersInheritAndOverrideWithoutInventingExtraBits)
   EXPECT_EQ(cell.pins.at("Q[0]").arcs[0].delay[0]->lookup({}), 20);
   EXPECT_EQ(cell.pins.at("Q[3]").arcs[0].delay[0]->lookup({}), 10);
 }
+
+// A bundle is one scalar pin per member (OpenSTA's reading): the bundle name is no pin, a member inherits what its own
+// pin group does not state, and a bundle named in an expression is the member at the same position.
+TEST(TimingModel, BundleMembersAreScalarPinsThatInheritAndPairByPosition) {
+  const auto library = nldm::parse(R"(
+    library(x){time_unit:"1ps";capacitive_load_unit(1,ff);
+      cell(DFF2){
+        pin(CLK){direction:input;clock:true;capacitance:1;}
+        pin(EN){direction:input;capacitance:1;}
+        ff_bank(IQN,IQNN,2){clocked_on:"CLK";next_state:"!D";}
+        bundle(D){
+          members(D0, D1);
+          direction:input;capacitance:2;
+          timing(){related_pin:"CLK";timing_type:setup_rising;rise_constraint(scalar){values("5");}}
+          pin(D1){capacitance:3;
+            timing(){related_pin:"CLK";timing_type:setup_rising;rise_constraint(scalar){values("7");}}
+          }
+        }
+        bundle(QN){
+          members("QN0, QN1");
+          direction:output;function:"IQN";
+          timing(){related_pin:"CLK";timing_type:rising_edge;cell_rise(scalar){values("10");}}
+          timing(){related_pin:"D";when:"D & EN";cell_rise(scalar){values("30");}}
+          pin(QN0){max_capacitance:46;
+            timing(){related_pin:"CLK";timing_type:rising_edge;cell_rise(scalar){values("20");}}
+          }
+        }
+        pin(ANY){direction:output;function:"D0 | D1";
+          timing(){related_pin:"D";cell_rise(scalar){values("40");}}
+        }
+      }
+      cell(BROKEN){bundle(Z){direction:output;}}
+    })");
+  const auto& cell = library.cells.at("DFF2");
+  EXPECT_TRUE(cell.unsupported.empty());
+  EXPECT_TRUE(cell.sequential);
+  ASSERT_EQ(cell.pins.size(), 7);  // CLK EN D0 D1 QN0 QN1 ANY: neither D nor QN is a pin
+  EXPECT_FALSE(cell.pins.contains("D"));
+  EXPECT_FALSE(cell.pins.contains("QN"));
+  EXPECT_EQ(cell.pins.at("D0").direction, "input");
+  EXPECT_EQ(cell.pins.at("D0").capacitance_ff[0], 2);
+  EXPECT_EQ(cell.pins.at("D1").capacitance_ff[0], 3);
+  ASSERT_EQ(cell.pins.at("D0").arcs.size(), 1);
+  EXPECT_EQ(cell.pins.at("D0").arcs[0].constraint[0]->lookup({}), 5);
+  ASSERT_EQ(cell.pins.at("D1").arcs.size(), 1);  // the member's arc replaces the bundle's, it does not add to it
+  EXPECT_EQ(cell.pins.at("D1").arcs[0].constraint[0]->lookup({}), 7);
+  const auto& q0 = cell.pins.at("QN0");
+  const auto& q1 = cell.pins.at("QN1");
+  EXPECT_EQ(q0.direction, "output");
+  EXPECT_EQ(q0.function, "IQN");
+  EXPECT_EQ(q0.max_capacitance_ff, 46);
+  EXPECT_FALSE(q1.max_capacitance_ff);
+  const auto arc = [](const nldm::Pin& pin, const std::string& related) -> const nldm::Arc& {
+    for (const auto& a : pin.arcs) {
+      if (a.related_pin == related) {
+        return a;
+      }
+    }
+    throw std::runtime_error("no arc from " + related);
+  };
+  ASSERT_EQ(q0.arcs.size(), 2);
+  ASSERT_EQ(q1.arcs.size(), 2);
+  EXPECT_EQ(arc(q0, "CLK").delay[0]->lookup({}), 20);
+  EXPECT_EQ(arc(q1, "CLK").delay[0]->lookup({}), 10);
+  // related_pin and when name the bundle D: QN0 pairs with D0, QN1 with D1; the scalar EN stays.
+  EXPECT_EQ(arc(q0, "D0").when, "D0 & EN");
+  EXPECT_EQ(arc(q1, "D1").when, "D1 & EN");
+  // A scalar pin has no position: every member may launch its arc.
+  ASSERT_EQ(cell.pins.at("ANY").arcs.size(), 2);
+  EXPECT_EQ(arc(cell.pins.at("ANY"), "D0").delay[0]->lookup({}), 40);
+  EXPECT_EQ(arc(cell.pins.at("ANY"), "D1").delay[0]->lookup({}), 40);
+  // A bundle without members makes its cell unsupported, not the library unreadable.
+  EXPECT_FALSE(library.cells.at("BROKEN").unsupported.empty());
+  EXPECT_TRUE(library.cells.at("BROKEN").pins.empty());
+}
+
+TEST(TimingModel, SeveralNamePinsBusMemberRangesAndBusToBusArcs) {
+  const auto library = nldm::parse(R"(
+    library(x){time_unit:"1ps";capacitive_load_unit(1,ff);
+      type(nib){bit_width:4;bit_from:3;bit_to:0;}
+      type(up){bit_width:4;bit_from:0;bit_to:3;}
+      type(pair){bit_width:2;bit_from:1;bit_to:0;}
+      cell(M){
+        pin(A, B){direction:input;capacitance:2;}
+        bus(D){bus_type:nib;direction:input;capacitance:1;
+          pin(D[3:2]){capacitance:5;}
+          pin(D[0], D[1]){capacitance:6;}
+        }
+        bus(S){bus_type:pair;direction:input;}
+        bus(Q){bus_type:up;direction:output;
+          timing(){related_pin:"D";cell_rise(scalar){values("10");}}
+          timing(){related_bus_pins:"S";cell_rise(scalar){values("20");}}
+        }
+        bus(R){bus_type:nib;direction:output;
+          timing(){related_pin:"S";cell_rise(scalar){values("30");}}
+          pin(R[1:2]){}
+          pin(R[4:5]){}
+        }
+      }
+    })");
+  const auto& cell = library.cells.at("M");
+  EXPECT_EQ(cell.pins.at("A").capacitance_ff[0], 2);
+  EXPECT_EQ(cell.pins.at("B").capacitance_ff[0], 2);
+  EXPECT_EQ(cell.pins.at("D[3]").capacitance_ff[0], 5);
+  EXPECT_EQ(cell.pins.at("D[2]").capacitance_ff[0], 5);
+  EXPECT_EQ(cell.pins.at("D[1]").capacitance_ff[0], 6);
+  EXPECT_EQ(cell.pins.at("D[0]").capacitance_ff[0], 6);
+  const auto related = [&](const std::string& pin) {
+    std::vector<std::string> names;
+    for (const auto& arc : cell.pins.at(pin).arcs) {
+      names.push_back(arc.related_pin);
+    }
+    return names;
+  };
+  // Same width: one-to-one by POSITION (Q is [0:3], D is [3:0]: the first bit of one is the first of the other).
+  // related_bus_pins is every bit of S.
+  EXPECT_EQ(related("Q[0]"), (std::vector<std::string>{"D[3]", "S[1]", "S[0]"}));
+  EXPECT_EQ(related("Q[3]"), (std::vector<std::string>{"D[0]", "S[1]", "S[0]"}));
+  // Another width has no pairing: every bit of S. Only the listed members exist; a range past the type is refused.
+  EXPECT_EQ(related("R[2]"), (std::vector<std::string>{"S[1]", "S[0]"}));
+  EXPECT_TRUE(cell.pins.contains("R[1]"));
+  EXPECT_FALSE(cell.pins.contains("R[0]"));
+  EXPECT_FALSE(cell.pins.contains("R[4]"));
+  ASSERT_EQ(cell.unsupported.size(), 1);
+  EXPECT_NE(cell.unsupported[0].find("outside declared type"), std::string::npos);
+}

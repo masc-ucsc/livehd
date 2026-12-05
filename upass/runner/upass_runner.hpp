@@ -564,10 +564,12 @@ protected:
   void check_instance_poke(const std::shared_ptr<Lnast>& unit, std::string_view port, upass::Kind got, const Lnast_node& value,
                            const livehd::diag::Span& span) const;
   // The Clock/Reset rules of a poke (docs 05b "Running cycles", qa.md section 6):
-  // a `Clock` input (declared, or the minted `clock`) takes only a real Clock --
-  // never a constant (`value` is a literal) and never a Bool expression; a
-  // `Bool` input never takes a Clock (`value_is_clock`); the minted `reset` is
-  // Bool-like, so an integer needs a Bool. Fatal on a violation.
+  // a `Clock` input (declared, or the minted `clock`) takes a real Clock or a
+  // Bool waveform, never a computed integer; a constant (`value` is a literal
+  // or folds to one) ties the clock off and only WARNS (user ruling
+  // 2026-12-04). A `Bool` input never takes a Clock (`value_is_clock`); the
+  // minted `reset` is Bool-like, so an integer needs a Bool. The other
+  // violations are fatal.
   void check_instance_clock_poke(const std::shared_ptr<Lnast>& unit, std::string_view port, upass::Kind got,
                                  const Lnast_node& value, bool value_is_clock, const livehd::diag::Span& span) const;
 

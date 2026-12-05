@@ -1274,3 +1274,187 @@ TEST(LibertyFunction, TechProxyPicksSmallestNotFlopAndVoltage) {
   EXPECT_FALSE(livehd::liberty::tech_proxy(none, &why));
   EXPECT_NE(why.find("NOT"), std::string::npos);
 }
+
+namespace {
+// The ASAP7 two-bit flop (asap7sc7p5t_DFFHQNV2X): its data and outputs are bundles, the state a two-wide ff_bank, and
+// the member pin groups state no direction of their own.
+const char* const bundle_cells = R"(
+  library(bank) { time_unit : "1ps"; capacitive_load_unit (1, "ff");
+    cell (DFF2) { area : 0.5832;
+      pg_pin (VDD) { pg_type : primary_power; }
+      pin (CLK) { clock : true; direction : input; capacitance : 0.46; }
+      ff_bank (IQN, IQNN, 2) { clocked_on : "CLK"; next_state : "!D"; }
+      bundle (D) {
+        members (D0, D1);
+        direction : input;
+        pin (D0) { capacitance : 0.54;
+          timing () { related_pin : "CLK"; timing_type : setup_rising; rise_constraint (c) { values ("9"); } } }
+        pin (D1) { capacitance : 0.55; }
+      }
+      bundle (QN) {
+        members (QN0, QN1);
+        direction : output;
+        function : "IQN";
+        max_capacitance : 23;
+        pin (QN0) { max_capacitance : 46;
+          timing () { related_pin : "CLK"; timing_type : rising_edge;
+            cell_rise (t) { index_2 ("1, 3"); values ("50, 60"); } } }
+        pin (QN1) {
+          timing () { related_pin : "CLK"; timing_type : rising_edge;
+            cell_rise (t) { index_2 ("1, 3"); values ("70, 90"); } } }
+      }
+      test_cell () {
+        pin (SI) { direction : input; }
+        pin (SO) { direction : output; function : "IQN"; }
+      }
+    }
+    cell (AND2B) { area : 1;
+      bundle (A) { members (A0, A1); direction : input; capacitance : 1; }
+      pin (Y) { direction : output; function : "A0 A1"; }
+    }
+    cell (INV2B) { area : 1;
+      bundle (A) { members (A0, A1); direction : input; }
+      bundle (Y) { members (Y0, Y1); direction : output; function : "!A"; }
+    }
+    cell (TIE2B) { area : 1;
+      bundle (H) { members (H0, H1); direction : output; function : "1"; }
+    }
+    cell (SEVERAL) { area : 1;
+      pin (A, B) { direction : input; capacitance : 1; }
+      pin (Y) { direction : output; function : "A B"; }
+    }
+    cell (EMPTY_BUNDLE) { area : 1;
+      pin (A) { direction : input; }
+      bundle (Z) { direction : output; function : "A"; }
+    }
+    cell (FLOP) { area : 0.3;
+      ff (IQ, IQN) { clocked_on : "CLK"; next_state : "D"; }
+      pin (CLK) { direction : input; clock : true; }
+      pin (D) { direction : input; }
+      pin (Q) { direction : output; function : "IQ"; }
+      test_cell () { pin (SI) { direction : input; } pin (SO) { direction : output; } }
+    }
+  })";
+}  // namespace
+
+TEST(LibertyBundle, MembersAreTheScalarPortsOfAnInstantiatedCell) {
+  const auto                                  file = write_lib("bundle_interface.lib", bundle_cells);
+  std::vector<livehd::liberty::Memory_skip>   skipped;
+  const auto cells = livehd::liberty::scan_logic_cells(file, {"DFF2", "SEVERAL", "EMPTY_BUNDLE", "ABSENT"}, &skipped);
+  ASSERT_EQ(cells.size(), 2U);
+  const auto& dff = cells[0];
+  EXPECT_EQ(dff.name, "DFF2");
+  // Inputs first, then outputs, each in declaration order. The bundle names (D, QN), the supply pg_pin and the
+  // test_cell's scan pins are not ports.
+  std::vector<std::string> names, directions;
+  for (const auto& p : dff.pins) {
+    names.push_back(p.name);
+    directions.push_back(p.direction);
+    EXPECT_FALSE(p.bus);
+  }
+  EXPECT_EQ(names, (std::vector<std::string>{"CLK", "D0", "D1", "QN0", "QN1"}));
+  EXPECT_EQ(directions, (std::vector<std::string>{"input", "input", "input", "output", "output"}));
+  EXPECT_TRUE(dff.pins[0].clock_input);
+  EXPECT_TRUE(dff.pins[3].clocked);  // clock-edge-only output arcs: a registered boundary
+  EXPECT_TRUE(dff.pins[4].clocked);
+  const auto decl = livehd::liberty::memory_cell_declarations(cells);
+  EXPECT_NE(decl.find("module \\DFF2 (\\CLK , \\D0 , \\D1 , \\QN0 , \\QN1 );"), std::string::npos) << decl;
+  EXPECT_NE(decl.find("output \\QN1 ;"), std::string::npos) << decl;
+  hhds::GraphLibrary lib;
+  livehd::liberty::declare_memory_cells(lib, cells);
+  const auto io = lib.find_io("DFF2");
+  ASSERT_TRUE(io);
+  EXPECT_TRUE(io->has_input("D1"));
+  EXPECT_TRUE(io->has_output("QN0"));
+  EXPECT_FALSE(io->has_input("D"));
+  EXPECT_TRUE(io->is_loop_break("QN1"));
+  // pin (A, B) is two ports.
+  ASSERT_EQ(cells[1].pins.size(), 3U);
+  EXPECT_EQ(cells[1].pins[0].name, "A");
+  EXPECT_EQ(cells[1].pins[1].name, "B");
+  EXPECT_EQ(cells[1].pins[2].name, "Y");
+  // A bundle that lists no members cannot be declared: the cell is left out with its reason.
+  ASSERT_EQ(skipped.size(), 1U);
+  EXPECT_EQ(skipped[0].name, "EMPTY_BUNDLE");
+  EXPECT_NE(skipped[0].reason.find("no members"), std::string::npos);
+}
+
+TEST(LibertyBundle, MemberOutputsDriveWithTheirOwnLimitsAndTables) {
+  const auto drives = livehd::liberty::scan_output_drives_text(bundle_cells);
+  const auto drive  = [&](const std::string& cell, const std::string& output) -> const livehd::liberty::Output_drive* {
+    const livehd::liberty::Output_drive* found = nullptr;
+    for (const auto& d : drives) {
+      if (d.name == cell && d.output == output) {
+        EXPECT_EQ(found, nullptr) << "duplicate drive " << cell << ":" << output;
+        found = &d;
+      }
+    }
+    return found;
+  };
+  const auto* q0 = drive("DFF2", "QN0");
+  const auto* q1 = drive("DFF2", "QN1");
+  ASSERT_NE(q0, nullptr);
+  ASSERT_NE(q1, nullptr);
+  EXPECT_TRUE(q0->sequential);
+  EXPECT_DOUBLE_EQ(q0->max_capacitance_ff.value(), 46);  // the member's own limit
+  EXPECT_DOUBLE_EQ(q1->max_capacitance_ff.value(), 23);  // the bundle's
+  EXPECT_DOUBLE_EQ(q0->intrinsic_ps, 50);
+  EXPECT_DOUBLE_EQ(q1->intrinsic_ps, 70);
+  EXPECT_NEAR(q0->resistance_ohm, 5000, 1e-8);
+  EXPECT_NEAR(q1->resistance_ohm, 10000, 1e-8);
+  EXPECT_EQ(drive("DFF2", "QN"), nullptr);
+  EXPECT_EQ(drive("DFF2", "SO"), nullptr);  // a test_cell pin is not an output of the cell
+  EXPECT_EQ(drive("FLOP", "SO"), nullptr);
+  ASSERT_NE(drive("FLOP", "Q"), nullptr);
+  ASSERT_NE(drive("INV2B", "Y1"), nullptr);
+  EXPECT_FALSE(drive("INV2B", "Y1")->sequential);
+}
+
+TEST(LibertyBundle, InventoriesReadBundleMembersAndIgnoreTestCellPins) {
+  const auto file = write_lib("bundle_inventories.lib", bundle_cells);
+  // Scalar single-output cells only: a bundle of inputs is its members, a bundle of outputs is several outputs.
+  const auto comb = livehd::liberty::scan_comb_cells(file);
+  ASSERT_EQ(comb.size(), 2U);
+  EXPECT_EQ(comb[0].name, "AND2B");
+  EXPECT_EQ(comb[0].inputs, (std::vector<std::string>{"A0", "A1"}));
+  EXPECT_EQ(comb[0].input_capacitance_ff, (std::vector<double>{1, 1}));
+  EXPECT_EQ(livehd::liberty::cell_truth(comb[0]), 0x8888888888888888ULL);
+  EXPECT_EQ(comb[1].name, "SEVERAL");
+  EXPECT_EQ(comb[1].inputs, (std::vector<std::string>{"A", "B"}));
+  const auto ties = livehd::liberty::scan_constant_cells(file);
+  ASSERT_EQ(ties.size(), 1U);
+  EXPECT_EQ(ties[0].name, "TIE2B");
+  EXPECT_EQ(ties[0].outputs,
+            (std::vector<std::pair<std::string, bool>>{
+                {"H0", true},
+                {"H1", true}
+  }));
+  // The two-bit bank is a state cell, never the single-bit register pick; the plain flop's test_cell adds no output.
+  EXPECT_TRUE(livehd::liberty::sequential_cell_names(file).contains("DFF2"));
+  const auto flops = livehd::liberty::scan_dff_cells(file);
+  ASSERT_EQ(flops.size(), 1U);
+  EXPECT_EQ(flops[0].name, "FLOP");
+  EXPECT_EQ(flops[0].n_out, 1);
+  EXPECT_DOUBLE_EQ(livehd::liberty::smallest_flop_area(file).value(), 0.3);
+}
+
+TEST(LibertyBundle, MemoryBundlePortsKeepTheirRoles) {
+  const auto cells = livehd::liberty::scan_memory_cells_text(R"(
+    library(m) {
+      cell(RF) {
+        memory() { type : ram; address_width : 2; word_width : 2; }
+        pin(CK) { direction : input; clock : true; }
+        bundle(A) { members(A0, A1); direction : input; }
+        bundle(D) { members(D0, D1); direction : input; memory_write() { address : A; clocked_on : CK; } }
+        bundle(Q) { members(Q0, Q1); direction : output; memory_read() { address : A; }
+          timing() { related_pin : "CK"; timing_type : rising_edge; } }
+      }
+    })");
+  ASSERT_EQ(cells.size(), 1U);
+  ASSERT_EQ(cells[0].pins.size(), 7U);
+  std::string roles;
+  for (const auto& p : cells[0].pins) {
+    roles += p.name + (p.address_data_input ? ":ad" : "") + (p.clocked ? ":reg" : "") + " ";
+  }
+  EXPECT_EQ(roles, "CK A0:ad A1:ad D0:ad D1:ad Q0:reg Q1:reg ");
+}

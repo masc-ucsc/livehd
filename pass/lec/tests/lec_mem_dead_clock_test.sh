@@ -11,8 +11,8 @@
 # on EVERY step. A yosys-read memory with `always_ff @(posedge dead)` writes was
 # REFUTED against the same memory without that port (the write landed on a step
 # no clock ticked), and PROVEN against the same memory with that port on the
-# live clock. The port now never commits; with a LIVE enable the encoder
-# refuses (UNKNOWN, rc 7) rather than guess the clock the author meant.
+# live clock. The port now never commits; when a dead-clock port with a LIVE
+# enable still reaches the encoder it refuses (UNKNOWN, rc 7) rather than guess.
 #
 # The first fix only covered the MULTI-CLOCK encoder. Because the census leaves
 # a tied-off clock out, a design whose only other clock is clk_a is SINGLE-clock
@@ -23,9 +23,15 @@
 #   single -- clk_a is the only live clock
 #   neg    -- clk_a only, plus a negedge flop (phase-inductive, single root)
 #
-# The native slang front end refuses a constant clock (`clock-const`), so the
-# live-enable case is only reachable through a yosys reader's lg: library. The
-# idle-port outcome (constant clock, enable held at 0 -> never commits, PROVEN)
+# User ruling 2026-12-04: a constant clock is how a block is disabled, not an
+# error. The native slang front end warns (`clock-const`), and the compile fold
+# (pass/cprop fold_constant_clock_state) idles such a port in every reader's
+# lg:, the yosys readers' used here included. So the verdicts are definite:
+# PROVEN against `nop` (the port never commits) and REFUTED-cex against `live`.
+# Where the fold does not see the constant (yosys-verilog's `neg` shape hands
+# the phase schedule the constant clock as a second root) the encoder's sound
+# refusal (REFUTED-unsupported, rc 7) is still the accepted outcome. The
+# idle-port outcome written in the source (constant clock, enable held at 0)
 # is the inou/prp/tests/equiv/lec/mem_dead_clk_idle.sv fixture group.
 
 set -u
@@ -100,10 +106,17 @@ for shape in multi single neg; do
         --workdir "$W/wl_${shape}_${reader}_$other" --set lhd.incremental=false --set formal.work_budget=20 2>&1)
       rc=$?
       verdict=$(echo "$out" | grep -E "^lec: 'top' " | tail -1)
-      if echo "$verdict" | grep -q "REFUTED-cex"; then
-        fail "$tag: a constant-clocked write port committed (REFUTED-cex): $verdict"
-      elif echo "$verdict" | grep -qE "PROVEN-|TESTED-"; then
-        fail "$tag: a constant-clocked write port committed (PROVEN against $other): $verdict"
+      # The dead port never commits, so the design equals `nop` and differs
+      # from `live`. The opposite verdict is the regression (the port
+      # committed); a sound refusal is accepted for an lg: the fold left alone.
+      if [ "$other" = nop ] && echo "$verdict" | grep -q "REFUTED-cex"; then
+        fail "$tag: a constant-clocked write port committed (REFUTED-cex against nop): $verdict"
+      elif [ "$other" = live ] && echo "$verdict" | grep -qE "PROVEN-|TESTED-"; then
+        fail "$tag: a constant-clocked write port committed (PROVEN against live): $verdict"
+      elif [ "$other" = nop ] && echo "$verdict" | grep -qE "PROVEN-"; then
+        echo "ok: $tag: the dead-clock write port never commits (PROVEN against nop)"
+      elif [ "$other" = live ] && echo "$verdict" | grep -q "REFUTED-cex"; then
+        echo "ok: $tag: the dead-clock write port never commits (REFUTED-cex against live)"
       elif [ $rc -ne 7 ] || ! echo "$verdict" | grep -q "REFUTED-unsupported"; then
         fail "$tag: expected a sound refusal (REFUTED-unsupported, rc 7), got rc=$rc: $verdict"
       elif [ "$shape" = neg ] && echo "$out" | grep -q "phase schedule refused"; then

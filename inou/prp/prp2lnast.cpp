@@ -581,11 +581,10 @@ void Prp2lnast::check_decl_init_kind(std::string_view name, const Lnast_node& va
   }
   Scalar_kind vk = literal_scalar_kind(value);
   if (dk == Scalar_kind::clock && vk != Scalar_kind::unknown) {
-    report_error(anchor,
-                 "clock-const-bind",
-                 "type",
-                 std::format("`{}` is a `Clock`: a Clock is never bound to a constant (`{}`)", name, value.get_name()),
-                 "drive it from a `Clock` input; to hold registers use an enable");
+    // User ruling 2026-12-04: a constant `Clock` is a clock that never ticks,
+    // not an error. upass.tolg warns about the registers it leaves unclocked
+    // (`clock-const`, `clock-const-bind`) and they are simplified away.
+    return;
   }
   if (vk == Scalar_kind::unknown || vk == dk) {
     return;  // no static initializer kind, or kinds already agree
@@ -12021,9 +12020,9 @@ void Prp2lnast::emit_arg_type(const Lnast_nid& assign_parent, TSNode type_node) 
 // takes the signal directly (`clock_pin=clk2`, `reset_pin=any_rst`); the older
 // `ref` spelling is an error (ruling 82: the Clock/Reset types make it
 // unnecessary), and so is an expression (`reset_pin=rst or soft_rst`, user
-// ruling 2026-10-01: name a computed reset first). A `Clock` is never bound to a constant: a constant
-// `clock_pin` is reported by upass.tolg (`clock-const`), where every front
-// end's constant clock lands.
+// ruling 2026-10-01: name a computed reset first). A constant `clock_pin` never ticks: upass.tolg
+// warns about it (`clock-const`, user ruling 2026-12-04), where every front
+// end's constant clock lands, and the register is simplified away.
 void Prp2lnast::check_attribute_value(TSNode item, std::string_view key, TSNode rv) const {
   // A `ref` anywhere in the value (`(ref clk)`, a per-port `(ref c0, c1)`).
   const std::function<TSNode(TSNode)> find_ref = [&](TSNode node) -> TSNode {

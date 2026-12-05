@@ -81,10 +81,30 @@ diff --git source/ast/Expression.cpp source/ast/Expression.cpp
 diff --git source/util/CommandLine.cpp source/util/CommandLine.cpp
 --- source/util/CommandLine.cpp
 +++ source/util/CommandLine.cpp
-@@ -721,6 +721,16 @@
+@@ -422,9 +422,17 @@
+             }
+ 
+             auto lookupStr = std::string(ignoreArg);
+-            if (auto it = cmdIgnore.find(lookupStr); it != cmdIgnore.end()) {
++            auto ignoreIt = cmdIgnore.find(lookupStr);
++            if (ignoreIt == cmdIgnore.end() && isPlusArg) {
++                // A vendor plus arg can also carry its value after an equals sign
++                // (VCS `+warn=noTFIPC`). An exact entry still wins; otherwise the
++                // name up to the equals sign selects the command to ignore.
++                if (size_t equalsIndex = lookupStr.find('='); equalsIndex != std::string::npos)
++                    ignoreIt = cmdIgnore.find(lookupStr.substr(0, equalsIndex));
++            }
++            if (ignoreIt != cmdIgnore.end()) {
+                 // If yes, find how many args to skip.
+-                skip = it->second;
++                skip = ignoreIt->second;
+                 continue;
+             }
+ 
+@@ -721,6 +729,16 @@
          return;
      }
-
+ 
 +    // An existing include directory can itself contain '+' (Bazel canonical
 +    // repository names do). Prefer that literal directory to the legacy list
 +    // interpretation. Missing paths and ordinary +dir1+dir2 lists retain the

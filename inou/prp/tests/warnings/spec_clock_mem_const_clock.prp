@@ -1,0 +1,15 @@
+/*
+:name: spec_clock_mem_const_clock
+:type: warning
+:stage: lgraph
+:warning: memory .m. is clocked by a constant: it never commits and is idled
+*/
+// SPEC (clock lane, user ruling 2026-12-04): a memory port whose clock is a
+// constant never commits: a warning in every front end (same rule as
+// registers), and the port is idled.
+//   docs 04b: "reg counter6::[clock_pin=true]=0       // warning: never ticks"
+pub mod spec_clock_mem_const_clock(clk:Clock, we:Bool, wa:U2, wd:U8, ra:U2) -> (q:U8@[0]) {
+  reg m:[4]U8:[clock_pin=true] = nil   // locate_warning_here
+  if we { m[wa] = wd }
+  q = m[ra]
+}

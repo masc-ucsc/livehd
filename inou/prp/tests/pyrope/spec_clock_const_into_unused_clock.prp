@@ -1,0 +1,15 @@
+/*
+:name: spec_clock_const_into_unused_clock
+:type: compile
+*/
+// SPEC (clock lane, user ruling 2026-12-04): binding a constant to a `Clock`
+// input that clocks nothing is legal and silent -- there is no register to
+// leave without a clock. (A constant that does reach a register is the
+// `clock-const-bind` warning: warnings/child_clock_const_bind.prp.)
+mod leaf(c:Clock, a:U8) -> (o:U8@[0]) {
+  o = a
+}
+pub mod spec_clock_const_into_unused_clock(a:U8) -> (o:U8@[0]) {
+  const x = leaf(c=true, a=a)
+  o = x.o
+}

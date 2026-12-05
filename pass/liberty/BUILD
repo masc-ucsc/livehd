@@ -51,6 +51,8 @@ filegroup(
         "clock_topology.hpp",
         "liberty_dff.cpp",
         "liberty_dff.hpp",
+        "liberty_stream.cpp",
+        "liberty_stream.hpp",
         "liberty_text.cpp",
         "liberty_text.hpp",
         "scanner.hpp",
@@ -60,15 +62,45 @@ filegroup(
 )
 
 # A Liberty file as text, a gzipped one decompressed (every reader of a
-# Liberty goes through it, so a .gz library works wherever the mapper's does).
+# Liberty goes through it, so a .gz library works wherever the mapper's does),
+# and as a stream of cells (liberty_stream.hpp) for a reader that must not
+# hold a multi-gigabyte library in memory.
 cc_library(
     name = "liberty_text",
-    srcs = ["liberty_text.cpp"],
-    hdrs = ["liberty_text.hpp"],
+    srcs = ["liberty_stream.cpp", "liberty_text.cpp"],
+    hdrs = ["liberty_stream.hpp", "liberty_text.hpp"],
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
     deps = ["@zlib//:zlib"],
+)
+
+# The part of a Liberty ABC's reader looks at, written from the stream: what
+# pass.abc hands ABC instead of the file (//pass/abc:abc_scl_test holds ABC
+# reading it equal to ABC reading the file).
+cc_library(
+    name = "liberty_abc_view",
+    srcs = ["liberty_abc_view.cpp"],
+    hdrs = ["liberty_abc_view.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [":liberty_text"],
+)
+
+# The stream contract: the text a visitor sees does not depend on where the
+# blocks cut the input, a library that states an attribute after a cell is read
+# again whole, and an input that fails part way contributes nothing.
+cc_test(
+    name = "liberty_stream_test",
+    size = "small",
+    srcs = ["liberty_stream_test.cpp"],
+    copts = COPTS,
+    deps = [
+        ":liberty_text",
+        "@googletest//:gtest_main",
+        "@zlib//:zlib",
+    ],
 )
 
 # A list of Liberty files as one library group per inferred corner (synth.liberty=a.lib,b.lib,...).
@@ -132,15 +164,17 @@ cc_library(
         ["*.cpp"],
         exclude = [
             "*test*.cpp",
+            "liberty_abc_view.cpp",
             "liberty_dff.cpp",
             "liberty_merge.cpp",
+            "liberty_stream.cpp",
             "liberty_text.cpp",
             "timing_model.cpp",
         ],
     ),
     hdrs = glob(
         ["*.hpp"],
-        exclude = ["liberty_dff.hpp", "liberty_merge.hpp", "liberty_text.hpp", "timing_model.hpp"],
+        exclude = ["liberty_abc_view.hpp", "liberty_dff.hpp", "liberty_merge.hpp", "liberty_stream.hpp", "liberty_text.hpp", "timing_model.hpp"],
     ),
     copts = COPTS,
     includes = ["."],

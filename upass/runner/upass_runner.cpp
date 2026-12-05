@@ -7463,6 +7463,9 @@ void uPass_runner::check_omitted_default_fit(const std::shared_ptr<Lnast>& calle
   if (!dv || !dv->is_integer() || e.array_size != 0) {
     return;
   }
+  if (e.sig == Io_sig::clock) {
+    return;  // a Clock binds by type, like a `clk=0` argument: the constant ties it off (lnast.tolg warns `clock-const-bind`)
+  }
   check_bind_kind(e, e.kind, upass::Kind::integer, bare, call_span);
   const auto declared = declared_param_range(callee, e, gbinds);
   if (!declared || !(dv->lt_op(declared->first)->is_known_true() || dv->gt_op(declared->second)->is_known_true())) {
@@ -23633,12 +23636,22 @@ void uPass_runner::check_instance_clock_poke(const std::shared_ptr<Lnast>& unit,
     // A name that folds to a constant (`const lo = false`, `h.clk = lo`) is a
     // constant too: it never edges.
     if (value.is_const() || (value.is_ref() && try_fold_ref(value.get_name()).has_value())) {
-      fcall_arg_fail(span,
-                     "clock-bound-to-constant",
-                     std::format("the `Clock` input `{}` of `{}` can not be bound to a constant", port, bare),
-                     "a Clock is a real signal, never `1`/`true`: pass the tick's `clock` (or another Clock), or leave the input "
-                     "unbound to auto-wire it",
-                     "type");
+      // User ruling 2026-12-04: a constant clock is how logic is disabled (and
+      // what legacy harnesses write), so it is a warning, not an error. The
+      // testbench holds the clock still: no `step` is an edge for an instance
+      // whose every drive is the same constant (tb_llvm `clk_tied`).
+      livehd::diag::sink().emit(livehd::diag::Diagnostic{
+          .severity = livehd::diag::Severity::warning,
+          .code     = "clock-bound-to-constant",
+          .category = "time",
+          .pass     = "upass.runner",
+          .message  = std::format(
+              "the `Clock` input `{}` of `{}` is driven by a constant: a level that does not change between steps never ticks",
+              port,
+              bare),
+          .span = span,
+          .hint = "pass the tick's `clock` (or another Clock), or leave the input unbound to auto-wire it, if it should tick",
+      });
     } else if (got == upass::Kind::integer && !value_is_clock) {
       // An integer is not a Bool waveform (no implicit conversion, as for a Bool input).
       fcall_arg_fail(span,
@@ -23649,8 +23662,8 @@ void uPass_runner::check_instance_clock_poke(const std::shared_ptr<Lnast>& unit,
                      "drive a Bool waveform such as `(clock & 1) == 0`, or pass a Clock such as the tick's `clock`",
                      "type");
     }
-    // A non-constant Bool poke (`acc.clk = (clock & 1) == 0`) is the test's
-    // EXPLICIT clock waveform: each `step` is then one clock event (the rise
+    // A Bool poke (`acc.clk = (clock & 1) == 0`, or literals that change from
+    // one step to the next) is the test's EXPLICIT clock waveform: each `step` is then one clock event (the rise
     // kernels on a 0->1 change, the fall kernels on 1->0), so a test can change
     // inputs between a rising and the next falling edge (the high phase). Only a
     // test pokes an instance handle, so no hardware Clock is ever derived.

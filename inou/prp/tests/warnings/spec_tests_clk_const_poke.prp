@@ -1,0 +1,28 @@
+/*
+:name: spec_tests_clk_const_poke
+:type: warning
+:warning: the .Clock. input .clk. of .spec_ccp_cnt. is driven by a constant: a level that does not change between steps never ticks
+:help: pass the tick's .clock.
+*/
+
+// User ruling 2026-12-04: a constant clock is how logic is disabled, and what
+// legacy harnesses write (`d.clk = 1`, the old lhdtrack convention), so a test
+// that pokes a constant into the DUT's `Clock` input is a warning, not an
+// error. The clock never ticks for that instance: see
+// tests/sim/const_clock_poke.prp for the simulated behaviour.
+
+mod spec_ccp_cnt(clk:Clock, en:Bool) -> (q:U8@[0]) {
+  reg c:U8 = 0
+  if en { wrap c = c + 1 }
+  q = c
+}
+
+test spec_ccp.const_clk {
+  mut d = spec_ccp_cnt
+  tick 4 {
+    d.clk = 1            // locate_warning_here
+    d.en  = true
+    step
+  }
+  assert(d.q == 0)
+}

@@ -36,6 +36,7 @@
 
 #include "abc_flow.hpp"
 #include "abc_lnet.hpp"
+#include "abc_scl.hpp"
 #include "absl/container/btree_map.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
@@ -382,13 +383,16 @@ bool Abc_backend::start_session() {
   for (auto a : kAbcAliases) {
     Cmd_CommandExecute(frame, std::string{a}.c_str());
   }
+  // What `read_lib -s` loads, without ABC reading the Liberty (abc_scl.hpp): pass/liberty streams the file, ABC's
+  // reader sees only the part it looks at, once per library, and every session loads the result.
   // -s skips multi-output cells (sky130 fa/ha/...): the gate read-back speaks
   // single-output Mio gates only — a multi-output supergate would previously
   // read back as a null-pData node and silently collapse its cone to const0.
-  auto cmd = std::string{"read_lib -s "} + base_.library;
-  if (Cmd_CommandExecute(frame, cmd.c_str()) != 0) {
+  std::string why;
+  const auto  image = scl_image(base_.library, base_.liberty_cache, why);
+  if (image == nullptr || !load_scl(frame, *image, base_.library, why)) {
     livehd::diag::err("pass.abc", "read-lib", "unsupported")
-        .msg("ABC could not read the Liberty library '{}'", base_.library)
+        .msg("ABC could not read the Liberty library '{}': {}", base_.library, why)
         .fatal();
     return false;
   }
@@ -611,6 +615,11 @@ void Abc_backend::end_region() {
 }
 
 uint64_t Abc_backend::projected_memory(uint64_t aig_nodes) const {
+  // A session loads the library image; only the first one of a process reads the Liberty (abc_scl.hpp), and
+  // until it has, the file is the only size there is.
+  if (const auto image_size = scl_image_bytes(base_.library); image_size != 0) {
+    return synth::projected_abc_memory(aig_nodes, image_size);
+  }
   std::error_code ec;
   const auto      library_size = std::filesystem::file_size(base_.library, ec);
   return synth::projected_abc_memory(aig_nodes, ec ? 0 : library_size);

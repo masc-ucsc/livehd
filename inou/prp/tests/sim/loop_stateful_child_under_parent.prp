@@ -23,8 +23,9 @@
 //     implicit clock is minted up the hierarchy and has no root counterpart
 //       -> "no member named '__tick' in '..._lsc_parent_noclk::In'"
 //     (a dbg build aborts on `I(!field.empty())` in cgen_sim.cpp instead).
-// The lhdtrack repro tied the child clock to a constant (`clk=1`), which is
-// now a compile error (user ruling 2026-09-27); it was incidental.
+// The lhdtrack repro tied the child clock to a constant (`clk=1`), which now
+// warns and simplifies the registers away (user ruling 2026-12-04); it was
+// incidental.
 //
 // `:expect_instances: u_loop*=2`: one rolled `j` loop per loop module (the
 // bug lives only on the rolled path).

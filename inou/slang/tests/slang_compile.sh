@@ -20,6 +20,10 @@
 #             (the serialization tier; the construct does not reach tolg yet).
 #   error   - the compile MUST fail cleanly: non-zero exit and at least one
 #             structured diagnostic (no crash/abort).
+#   warning - the compile MUST succeed and emit a warning matching every
+#             `// :warning: <ERE>` header; the emitted Verilog is then checked
+#             against the `// :verilog_re:` / `// :verilog_not_re:` headers
+#             (a constant clock: the register is simplified away).
 #   roundtrip - the lec tier on the Verilog re-emitted from the fixture's
 #             emitted Pyrope (the Pyrope writer round trip).
 #   roundtrip_sim - the Pyrope round trip, value-checked instead of LEC'd (for
@@ -99,9 +103,9 @@ header_values() { # <file> <key>: every `// :<key>: <value>` value, one per line
   sed -nE "s@^//[[:space:]]*:$2:[[:space:]]*(.*[^[:space:]])[[:space:]]*\$@\\1@p" "$1"
 }
 
-# The roundtrip_sim checks on the re-emitted "$wd"/all.v (see the tier list).
-run_roundtrip_sim() { # <file> <base> <scratch>
-  local f=$1 base=$2 wd=$3 re tb tool
+# Every `:verilog_re:` header must match "$wd"/all.v and no `:verilog_not_re:` may.
+check_verilog_headers() { # <file> <base> <scratch>
+  local f=$1 base=$2 wd=$3 re
   while IFS= read -r re; do
     grep -Eq -- "$re" "$wd"/all.v || {
       echo "FAIL(${base}): emitted Verilog does not match :verilog_re: $re"
@@ -115,6 +119,13 @@ run_roundtrip_sim() { # <file> <base> <scratch>
       return 1
     fi
   done < <(header_values "$f" verilog_not_re)
+  return 0
+}
+
+# The roundtrip_sim checks on the re-emitted "$wd"/all.v (see the tier list).
+run_roundtrip_sim() { # <file> <base> <scratch>
+  local f=$1 base=$2 wd=$3 tb tool
+  check_verilog_headers "$f" "$base" "$wd" || return 1
 
   tb=${f%.*}_tb.prp
   [ -s "$tb" ] || {
@@ -271,6 +282,30 @@ with open(sys.argv[2]) as stream:
 if not errors or (match and not any(re.search(match[1], d.get('message', '')) for d in errors)):
     raise SystemExit('FAIL: expected structured compiler error was not emitted')
 CHECK
+      ;;
+    warning)
+      ${LHD} compile "$f" --reader slang --top "$base" --emit verilog:"$wd"/all.v \
+        --emit diagnostics:"$wd"/diag.jsonl --workdir "$wd"/w -q >"$wd"/compile.log 2>&1 || {
+        echo "FAIL(${base}): expected a clean compile with a warning, got exit $?"
+        cat "$wd"/compile.log
+        return 1
+      }
+      python3 - "$wd/diag.jsonl" "$f" <<'CHECK' || return 1
+import json, re, sys
+with open(sys.argv[1]) as stream:
+    diags = [json.loads(line) for line in stream if line.strip()]
+with open(sys.argv[2]) as stream:
+    wanted = re.findall(r'^//\s*:warning:\s*(.*\S)', stream.read(), re.M)
+if any(d.get('severity') == 'error' for d in diags):
+    raise SystemExit('FAIL: a warning fixture reported an error')
+warnings = [d.get('message', '') for d in diags if d.get('severity') == 'warning']
+if not wanted:
+    raise SystemExit('FAIL: a warning fixture needs a // :warning: <ERE> header')
+for pattern in wanted:
+    if not any(re.search(pattern, w) for w in warnings):
+        raise SystemExit('FAIL: no warning matches :warning: {} (emitted: {})'.format(pattern, warnings))
+CHECK
+      check_verilog_headers "$f" "$base" "$wd" || return 1
       ;;
     *)
       echo "FAIL: unknown tier '$tier'"

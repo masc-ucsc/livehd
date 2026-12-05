@@ -53,6 +53,13 @@ static int driverMain(int argc, TArgs argv, Slang_context& slang_tree) {
     SourceLibrary macro_library("lhd-liberty-memories", std::numeric_limits<int>::min());
     Driver        driver;
     driver.addStandardArgs();
+    // Vendor filelists (VCS/Xcelium `-f` files) carry flags slang has no option for. Ignore the ones with
+    // no meaning for this reader, on the raw args and inside every command file (none takes a following
+    // argument): `-sverilog` selects SystemVerilog, which slang always reads; `-warn=..`/`+warn=..`/`+warn+..`
+    // and the same `error` spellings tune the vendor tool's own message ids. inou_yosys_read.ys has the same list.
+    for (const char* vendor_flag : {"-sverilog,0", "-warn,0", "+warn,0", "-error,0", "+error,0"}) {
+      driver.cmdLine.addIgnoreCommand(vendor_flag);
+    }
 
     // --quiet is a driver-frontend flag (not part of addStandardArgs); keep it
     // because inou_slang.cpp passes it. Everything else inou_slang feeds

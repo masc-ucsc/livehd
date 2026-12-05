@@ -204,7 +204,9 @@ std::string liberty_prevalidate(const std::string& files) {
   std::stringstream ss(files);
   std::string       path;
   while (ss >> path) {
-    const auto text = livehd::liberty::read_liberty_file(path);  // a .gz library decompressed
+    // Only the head: the first token decides, and a library can be gigabytes.
+    constexpr size_t head = size_t{1} << 20;
+    const auto       text = livehd::liberty::read_liberty_file(path, head);  // a .gz library decompressed
     if (!text) {
       continue;  // a genuinely missing file is reported on the open path
     }
@@ -227,6 +229,9 @@ std::string liberty_prevalidate(const std::string& files) {
       } else {
         break;
       }
+    }
+    if (body.size() == head && i + 7 > body.size()) {
+      continue;  // a megabyte of leading comments: the head cannot tell, ABC reads the file
     }
     if (body.compare(i, 7, "library") != 0) {
       return std::format("'{}' is not a Liberty library (expected a 'library(...)' header)", path);

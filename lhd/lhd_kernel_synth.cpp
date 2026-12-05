@@ -1048,6 +1048,17 @@ livehd::placement::Options placement_options(const Options& opts) {
                     "use cells, macros, final or both"};
   }
   out.seed                   = static_cast<uint32_t>(integer("place.gp_seed", "1000"));
+  out.vanished_memory        = truthy(synth_set(opts, "place.vanished_memory", "false"));
+  if (out.vanished_memory) {
+    out.vanished_memory_initial_scale     = number("place.vanished_memory.scale", "0.6");
+    out.vanished_memory_start             = static_cast<int>(integer("place.vanished_memory.start", "70"));
+    out.vanished_memory_growth_iterations = static_cast<int>(integer("place.vanished_memory.growth", "25"));
+    if (!std::isfinite(out.vanished_memory_initial_scale) || out.vanished_memory_initial_scale < 0
+        || out.vanished_memory_initial_scale > 1 || out.vanished_memory_start < 0 || out.vanished_memory_start > 1000000
+        || out.vanished_memory_growth_iterations < 1 || out.vanished_memory_growth_iterations > 1000000) {
+      throw Lhd_error{"usage", "invalid synth.place.vanished_memory controls", "scale in [0,1], start >= 0, growth >= 1"};
+    }
+  }
   if (out.timing_smoothing < 0 || out.timing_smoothing > 1 || out.fp_timing_max_updates < 2 || out.stop_overflow < 0
       || out.stop_overflow > 1 || out.initial_density_weight <= 0 || out.macro_timing_interval < 0
       || out.timing_spread_weight < 0 || out.timing_spread_weight > 1) {
@@ -3700,6 +3711,25 @@ std::unique_ptr<lhd::steps::Workdir_steps> steps_open(const Options& opts) {
 // (Verilog read through `--` flags/filelists) or that the caller asked to be
 // written elsewhere (--emit/--emit-dir) always runs the flow.
 namespace {
+// The content of a file as one hash, read in blocks: an option can name a library of gigabytes, which this held
+// whole (twice over) to hash. A file of one block hashes as it did read whole.
+uint64_t file_content_hash(const std::string& path) {
+  std::ifstream     in(path, std::ios::binary);
+  std::vector<char> block(size_t{4} << 20);
+  uint64_t          hash   = 1021;
+  bool              hashed = false;
+  while (in) {
+    in.read(block.data(), static_cast<std::streamsize>(block.size()));
+    const auto got = in.gcount();
+    if (got <= 0) {
+      break;
+    }
+    hash   = lh::woothash64(block.data(), static_cast<uint64_t>(got), hash);
+    hashed = true;
+  }
+  return hashed ? hash : lh::woothash64(block.data(), 0, 1021);
+}
+
 std::string synth_fingerprint(const Options& opts, const Result& res) {
   if (res.run_id.empty() || !opts.raw_args.empty() || opts.workdir.empty()) {
     return {};
@@ -3725,8 +3755,7 @@ std::string synth_fingerprint(const Options& opts, const Result& res) {
     for (const auto item : absl::StrSplit(v, ',')) {
       const std::string path{absl::StripAsciiWhitespace(item)};
       if (!path.empty() && fs::is_regular_file(path, ec)) {
-        const auto bytes  = livehd::file_utils::read_file(path).value_or("");
-        buf              += std::format("|file:{}={:016x}", k, lh::woothash64(bytes.data(), bytes.size(), 1021));
+        buf += std::format("|file:{}={:016x}", k, file_content_hash(path));
       }
     }
   }

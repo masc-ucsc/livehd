@@ -16176,7 +16176,7 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       // seeds it. quadratic_seed_macro=final skips the macro-stage seed.
       const bool seed_macro_stage = options.completed_stage == Placement_stage::macro;
       if (options.quadratic_seed_rounds && control.max_iterations > 0 && !seeded_quadratically && !macro_active && !v.centroids
-          && !options.gui && !options.previous && !options.timing_seed && !options.placement_area_resume
+          && !options.previous && !options.timing_seed && !options.placement_area_resume
           && options.seed_file.empty() && (options.quadratic_seed_handoff || !options.restart_seed || options.cell_stage)
           && !(seed_macro_stage && options.quadratic_seed_macro == "final")) {
         const bool move_macros = seed_macro_stage && options.quadratic_seed_macro == "macros";
@@ -16196,12 +16196,28 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
       auto gp     = control;
       gp.legalize = gp.detailed_place = gp.macro_only_legalize = false;
       const bool resume               = options.placement_area_resume && live_session->live() && !terminal_active;
+      // The partial-size memory schedule (vanished_memory) belongs to the one cold final solve. Every control derived
+      // later (the session's one-step seed, gate resumes, corrections, zero-step finishes) continues that pose with
+      // full-size memories; the native placer refuses a schedule that cannot settle within the control's steps.
+      const auto full_memories = [](dp::Options& c) {
+        c.vanished_memory                   = false;
+        c.vanished_memory_local_floor       = 0;
+        c.vanished_memory_initial_scale     = .6;
+        c.vanished_memory_growth_iterations = 25;
+        c.vanished_memory_start             = 70;
+      };
+      if (resume) {
+        full_memories(gp);
+        full_memories(control);
+      }
       if (options.gui && !resume) {
         // The interactive session's GP is the native owner's (snapshot, fork and optimizer continuation); the plan
         // rounds then open the retained session on its converged positions (their first advance starts it there).
-        return gui_native_place(v.design, gp, options, [&] {
+        auto placed = gui_native_place(v.design, gp, options, [&] {
           return standalone_hints && placement_hints && !placement_hints->has_pull_hints();
         });
+        full_memories(control);
+        return placed;
       }
       if (!resume) {
         // A main GP is an ordinary native solve; the retained session then restarts on its converged pose (a one-step
@@ -16213,6 +16229,8 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         auto solved = gui_native_place(v.design, gp, options, [&] {
           return standalone_hints && placement_hints && !placement_hints->has_pull_hints();
         });
+        full_memories(control);
+        full_memories(gp);  // the retained session continues with full-size memories
         // A cold optimizer is created by its first step: one step from the converged pose, no hooks.
         auto seed                 = gp;
         seed.max_iterations       = seed.schedule_iterations = 1;

@@ -1363,6 +1363,8 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
   // region is digested. The out dir is wiped by the kernel every run, so a cache
   // living inside it would self-destruct -- refuse the overlap.
   auto                                         cache_dir = std::string{var.get("cache_dir", "")};
+  // The library ABC maps with is kept beside the mapped bodies, for the next run (abc_scl.hpp).
+  opts.liberty_cache = cache_dir.empty() ? std::string{} : cache_dir + "_lib";
   // The cache's two graph libraries (mapped bodies, pre-mapping bodies) are opened through the
   // process-wide registry, which keeps a library loaded for the life of the process: after this
   // pass every cached body stayed in memory (minion: 240 MB after a cold run, 100 MB after a warm
@@ -1415,12 +1417,6 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
           .fatal();
       return;
     }
-    // Salt on the RESOLVED cell: an unresolved pick (no DFF in the library, or
-    // an unknown `dff_cell` name) falls back to the raw option so the two
-    // failure shapes stay distinct keys too.
-    const std::string dff_desc = livehd::liberty::dff_selection_descriptor(dff_sel, opts.dff_cell)
-                                 + (opts.drop_init ? "+drop_init" : "") + (opts.port_bypass ? "+port_bypass" : "")
-                                 + (opts.derived_clock ? "+derived_clock" : "");
     if (!opts.io_feedback) {
       std::error_code made;  // the registry loads what is there: the directories must exist first, as the cache makes them
       std::filesystem::create_directories(cache_dir, made);
@@ -1433,15 +1429,8 @@ void Pass_abc::map_with(Eprp_var& var, const std::function<void(livehd::abc::Map
         cache_scope.reset();
       }
     }
-    incr                       = std::make_shared<livehd::synth::Region_cache>(
-        cache_dir,
-        livehd::synth::Region_cache::make_salt(livehd::fold_salt_mix(livehd::abc::kAbcSrcSalt),
-                                               opts.library,
-                                               opts.map_register,
-                                               opts.memory_fold,
-                                               opts.memory_max_bits,
-                                               dff_desc),
-        false);
+    // The cache's salt is the tune salt above (the same items, the same resolved cell): the library is hashed once.
+    incr = std::make_shared<livehd::synth::Region_cache>(cache_dir, opts.tune_salt, false);
   }
 
   // A whole-design flatten maps ONE region and its netlist must hold exactly one

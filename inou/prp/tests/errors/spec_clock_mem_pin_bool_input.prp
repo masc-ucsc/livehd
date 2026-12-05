@@ -8,8 +8,7 @@
 // a `Bool` data input is not a clock.
 //   docs 04b memory attributes: "`clock_pin`: Optional clock pin
 //     (`clock_pin=clk2`), the module's implicit clock by default."
-//   docs 04b: "A `Clock` is never bound to a constant, so `clock_pin` always
-//     names a `Clock` signal." / "an input named `clk` ... that is not typed
+//   docs 04b: "an input named `clk` ... that is not typed
 //     `Clock`/`Reset` (a `Bool`, a `U1`) is plain data."
 //   ruling 55: "`clock_pin=x` must name a CLOCK: a Clock input or a
 //     `Clock_cell` output."

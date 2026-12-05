@@ -49,9 +49,12 @@ struct Memory_skip {
 std::vector<Memory_cell> scan_memory_cells(const std::string& lib_files, std::vector<Memory_skip>* skipped = nullptr);
 std::vector<Memory_cell> scan_memory_cells_text(const std::string& contents, std::vector<Memory_skip>* skipped = nullptr);
 std::string              memory_cell_declarations(const std::vector<Memory_cell>& cells);
-// The pin/bus interface of exactly the NAMED non-RAM cells (standard cells a
-// design instantiates by name), in the same typed form so they reuse
-// memory_cell_declarations/declare_memory_cells. Names that are absent, are RAMs
+// The pin/bus/bundle interface of exactly the NAMED non-RAM cells (standard
+// cells a design instantiates by name), in the same typed form so they reuse
+// memory_cell_declarations/declare_memory_cells. A `bundle` is one scalar pin
+// per member, in `members` order, with the bundle's direction unless the
+// member states its own (ASAP7 DFFHQNV2Xx1: CLK, D0, D1, QN0, QN1); the bundle
+// name is not a port, and neither is a pin nested in a `test_cell`. Names that are absent, are RAMs
 // (the memory inventory owns those) or cannot be represented are left out, the
 // latter two reported in `skipped`. Nothing about the cell's behavior is read.
 std::vector<Memory_cell> scan_logic_cells(const std::string& lib_files, const std::set<std::string>& names,
@@ -63,8 +66,8 @@ void                     declare_memory_cells(hhds::GraphLibrary& library, const
 
 // ABC-free scalar combinational inventory for native cost estimates. Keep the
 // pin order explicit; function syntax is validated by the consumer. Excludes
-// dont_use, state, tri-state and multi-output cells, matching the mapper's
-// supported-cell policy. Areas are from the same cell as the function; no delay
+// dont_use, state, tri-state, bus and multi-output cells, matching the mapper's
+// supported-cell policy. The members of an input bundle are inputs like any pin. Areas are from the same cell as the function; no delay
 // or timing guarantee is inferred from this inventory.
 struct Comb_cell {
   std::string              name;
@@ -80,8 +83,9 @@ struct Comb_cell {
   std::optional<double>    max_capacitance_ff, max_transition_ps, max_fanout;
   double                   intrinsic_ps = 0, resistance_ohm = 0;
 };
-// Read-only drive estimates for instantiated outputs, including RAM bus bits and FFs
-// and multi-output cells. This does not make state cells combinational or
+// Read-only drive estimates for instantiated outputs, including RAM bus bits, FFs,
+// multi-output cells and the members of an output bundle (its own limits and tables
+// first, then the bundle's). This does not make state cells combinational or
 // eligible for gate resizing. Limits remain absent when not characterized.
 struct Output_drive {
   bool                  sequential = false;

@@ -126,7 +126,11 @@ both accepted; at least one must supply sources). lhd hands the args to
 `inou.slang` as the `slang_flags` label (`\x1f`-separated so shell tokens like
 `+incdir+a,b` survive). An existing `+incdir+PATH` directory is treated literally,
 including `+` characters in Bazel canonical repository names. Otherwise the
-standard `+incdir+dir1+dir2` list syntax applies; `-I PATH` is unambiguous. Covered by `tests/slang_filelist.sh`
+standard `+incdir+dir1+dir2` list syntax applies; `-I PATH` is unambiguous. The vendor flags `-sverilog`
+and `-warn=..`/`+warn=..`/`+warn+..`/`-error=..`/`+error=..`/`+error+..` (VCS/Xcelium filelists) are ignored,
+on the raw args and inside a command file, by both the `slang` and the `yosys` readers. Any other unknown flag
+is still an error; drop it with slang's own `--cmd-ignore <flag>,<N>` (`packages/slang.patch` makes a `+flag`
+entry also match `+flag=value`). Covered by `tests/slang_filelist.sh`
 (`bazel test --config=frontend //inou/slang:slang_filelist`).
 
 Fixed unpacked structs with integral leaves lower to a deterministic bitstream
@@ -402,11 +406,13 @@ only the native slang reader can.
 Run the automatically discovered SV corpus with
 `bazel test -c opt //inou/slang:integration`. Each fixture remains an individual
 Bazel test, so failures identify the source and runtimes stay bounded, except the
-`// :test: error` clean-rejection sets that run as one target apiece through
-`slang_compile.sh auto FILE...` (`slang_const_clock_rejects`,
-`slang_derived_clock_rejects`, `slang_reader_rejects`; each failure still prints
-`FAIL(<top>)` naming the fixture). A new fixture is grouped by adding it to the
-matching `_SV_*_REJECTS` list in `BUILD`.
+sets that run as one target apiece through `slang_compile.sh auto FILE...`: the
+`// :test: error` clean-rejection sets (`slang_derived_clock_rejects`,
+`slang_reader_rejects`) and the `// :test: warning` constant-clock set
+(`slang_const_clock_warns`: a clean compile, a `// :warning:` regex, and
+`// :verilog_re:` checks that the register was simplified away). Each failure
+still prints `FAIL(<top>)` naming the fixture. A new fixture is grouped by adding
+it to the matching `_SV_*` list in `BUILD`.
 
 `// :test: roundtrip_sim` emits and recompiles Pyrope, then checks the
 re-emitted Verilog without LEC. This profile covers behavior the formal encoder
@@ -474,7 +480,7 @@ opt-ins (`--set compile.slang.<flag>=true` or the value shown).
 | --- | --- |
 | `liberty_macro_precedence` (default true) | a `synth.liberty` RAM macro WINS over a same-named design module, like `read_liberty -overwrite`: the declarations go into a slang library of the highest priority, every instantiation of that name binds to the macro pins, and the shadowed source module (a vendor behavioral model, a wrapper that re-instantiates the macro under its own name) is never elaborated |
 | `liberty_allow_truncation` | a wider actual on a narrower macro input keeps the low bits, as Verilog does, and `liberty-memory-port-truncation` becomes a warning instead of an error. The upper address/data bits are really discarded: use it only when the reference design does the same |
-| `liberty_cells` (default true) | a module that no source defines but the selected Liberty does (a standard cell such as `BUFx2_ASAP7_75t_R` instantiated by a vendor-primitive stub) is bound as a typed, opaque cell instance with the Liberty's pins and directions, like a RAM macro. A source definition of the name always wins |
+| `liberty_cells` (default true) | a module that no source defines but the selected Liberty does (a standard cell such as `BUFx2_ASAP7_75t_R` instantiated by a vendor-primitive stub) is bound as a typed, opaque cell instance with the Liberty's pins and directions, like a RAM macro (a `bundle` is one scalar port per member, e.g. `D0, D1, QN0, QN1` of the two-bit `DFFHQNV2Xx1_ASAP7_75t_R`; see `pass/liberty/README.md`). A source definition of the name always wins |
 | `blackbox_attribute` | a module marked `(* blackbox *)` is its interface only: ports are declared, no body is built, and every instance stays an opaque `Sub` (the LEF/Liberty macro) instead of an empty module whose outputs read as unknown |
 | `unconnected_input=zero\|one` | an instance input left open reads that constant instead of `x`. Yosys folds a vendor primitive whose controls are open (BUFG_GT's CE/CLR) into its enabled state; an unknown select keeps the whole enable cone as logic on a clock net |
 | `flatten_state_arrays` | a one-dimensional unpacked state array without power-on contents is one packed register vector (constant selectors are element offsets, a runtime selector a shift/mask) instead of a Memory with one port per access site. NyuziProcessor's `pending_stores` has 375 read and 360 write ports, which otherwise take hours to bit-blast |

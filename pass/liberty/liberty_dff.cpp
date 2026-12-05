@@ -23,6 +23,7 @@
 
 #include "cell.hpp"
 #include "dlop.hpp"
+#include "liberty_stream.hpp"
 #include "liberty_text.hpp"
 #include "node_util.hpp"
 #include "scanner.hpp"
@@ -34,6 +35,9 @@ namespace livehd::liberty {
 
 namespace {
 
+// The files as ONE owned text (a .gz library decompressed), only for a caller
+// that keeps the snapshot (Cell_library). Every scan below reads a stream
+// instead: a library can be gigabytes, and no scan needs more than one cell.
 std::string read_files(const std::string& lib_files, size_t* reads = nullptr) {
   std::string       all;
   std::stringstream ss(lib_files);
@@ -43,44 +47,19 @@ std::string read_files(const std::string& lib_files, size_t* reads = nullptr) {
       if (reads) {
         ++*reads;
       }
-      all.append(*text);
+      if (all.empty()) {
+        all = std::move(*text);  // the first (often the only) file is not copied
+      } else {
+        all.append(*text);
+      }
       all.push_back('\n');
     }
   }
   return all;
 }
 
-// Drop comments while preserving quoted payloads.
-std::string strip_comments(const std::string& s) {
-  std::string out;
-  out.reserve(s.size());
-  size_t start = 0;
-  for (size_t slash = s.find_first_of("\"/"); slash != s.npos; slash = s.find_first_of("\"/", slash + 1)) {
-    if (s[slash] == '"') {
-      slash = quoted_end(s, slash);
-      if (slash == s.npos) {
-        break;
-      }
-      continue;
-    }
-    if (slash + 1 == s.size() || (s[slash + 1] != '*' && s[slash + 1] != '/')) {
-      continue;
-    }
-    out.append(s, start, slash - start);
-    const bool block = s[slash + 1] == '*';
-    const auto end   = block ? s.find("*/", slash + 2) : s.find('\n', slash + 2);
-    if (end == std::string::npos) {
-      return out;  // An unfinished comment consumes the remaining text.
-    }
-    start = block ? end + 2 : end;  // Keep a line comment's newline.
-    slash = start - 1;
-  }
-  out.append(s, start, s.size() - start);
-  return out;
-}
-
 // Index of the `}` matching the `{` at `open`, honoring quoted strings.
-size_t match_brace(const std::string& s, size_t open) {
+size_t match_brace(std::string_view s, size_t open) {
   int depth = 0;
   for (size_t i = open; i < s.size(); ++i) {
     const char c = s[i];
@@ -255,7 +234,7 @@ bool parse_next_state(std::string_view expr, std::string& pin, bool& inverted) {
 // whitespace. Consumers search attributes in this returned text; none use its
 // offsets in the original body. Do not copy/blank large timing tables just to
 // look up a scalar attribute (a library scope can contain tens of MB of tables).
-std::string top_level_only(const std::string& body) {
+std::string top_level_only(std::string_view body) {
   std::string out;
   out.reserve(std::min<size_t>(body.size(), 4096));
   int depth = 0;
@@ -264,7 +243,7 @@ std::string top_level_only(const std::string& body) {
     if (c == '"') {
       const auto end = quoted_end(body, i);
       if (depth <= 0) {
-        out.append(body, i, end == std::string::npos ? body.size() - i : end - i + 1);
+        out.append(body.substr(i, end == std::string::npos ? body.size() - i : end - i + 1));
       }
       if (end == std::string::npos) {
         break;
@@ -290,6 +269,237 @@ std::string top_level_only(const std::string& body) {
       out += c;
     }
   }
+  return out;
+}
+
+// The groups a body states ITSELF -- every `kind (args) { ... }` at depth 0 -- in order, in one pass:
+// visit(kind, args, open, close), `kind` a view into the body (its data() is the group's first byte) and the last two
+// the indices of the group's braces. A group nested in another is that group's business, so a `pin` inside a
+// `test_cell` (the scan view of a flop), a `bus` (a per-bit override) or a `bundle` is never mistaken for one of the
+// cell's own. False when a group is not closed.
+template <class Visit>
+bool each_own_group(std::string_view s, Visit&& visit) {
+  for (size_t i = 0; i < s.size();) {
+    const char c = s[i];
+    if (c == '"') {
+      const auto end = quoted_end(s, i);
+      if (end == std::string_view::npos) {
+        return true;  // an unterminated string holds no group
+      }
+      i = end + 1;
+      continue;
+    }
+    if (c == '{') {  // a body without a `kind (args)` head: not a group this reader knows
+      const auto end = match_brace(s, i);
+      if (end == std::string::npos) {
+        return false;
+      }
+      i = end + 1;
+      continue;
+    }
+    if (!ident_char(c)) {
+      ++i;
+      continue;
+    }
+    size_t word = i;
+    while (word < s.size() && ident_char(s[word])) {
+      ++word;
+    }
+    size_t paren = word;
+    while (paren < s.size() && std::isspace(static_cast<unsigned char>(s[paren]))) {
+      ++paren;
+    }
+    if (paren >= s.size() || s[paren] != '(') {
+      i = word;
+      continue;
+    }
+    size_t close = paren + 1;
+    while (close < s.size() && s[close] != ')') {
+      if (s[close] == '"') {
+        close = quoted_end(s, close);
+        if (close == std::string_view::npos) {
+          return true;
+        }
+      }
+      ++close;
+    }
+    if (close >= s.size()) {
+      return true;
+    }
+    size_t brace = close + 1;
+    while (brace < s.size() && std::isspace(static_cast<unsigned char>(s[brace]))) {
+      ++brace;
+    }
+    if (brace >= s.size() || s[brace] != '{') {
+      i = close + 1;  // a complex attribute: `members (A, B);`
+      continue;
+    }
+    const auto end = match_brace(s, brace);
+    if (end == std::string::npos) {
+      return false;
+    }
+    visit(s.substr(i, word - i), s.substr(paren + 1, close - paren - 1), brace, end);
+    i = end + 1;
+  }
+  return true;
+}
+
+// The names in a group head or a complex attribute: `A, B`, `"A", "B"`, `"A, B"`.
+std::vector<std::string> name_list(std::string_view args) {
+  std::vector<std::string> names;
+  for (size_t from = 0; from <= args.size();) {
+    const auto comma = std::min(args.find(',', from), args.size());
+    if (auto name = unquote_trim(args.substr(from, comma - from)); !name.empty()) {
+      names.push_back(std::move(name));
+    }
+    from = comma + 1;
+  }
+  return names;
+}
+
+// The arguments of the complex attribute `key (a, b);` among a group's own attributes (top_level_only text).
+std::string complex_attr(const std::string& top, std::string_view key) {
+  for (size_t p = top.find(key); p != std::string::npos; p = top.find(key, p + 1)) {
+    if (p > 0 && ident_char(top[p - 1])) {
+      continue;
+    }
+    size_t open = p + key.size();
+    while (open < top.size() && std::isspace(static_cast<unsigned char>(top[open]))) {
+      ++open;
+    }
+    if (open >= top.size() || top[open] != '(') {
+      continue;
+    }
+    const auto close = top.find(')', open);
+    return close == std::string::npos ? std::string{} : top.substr(open + 1, close - open - 1);
+  }
+  return {};
+}
+
+// One PORT of a cell: what an instance connects. A `pin (A, B)` group is one port per name and a `bus` is one port (its
+// range comes from its bus type). A `bundle (N) { members (A, B); ... }` is one scalar port per member, in that order:
+// the bundle name is no port, it only stands for "the member at my position" in an expression. A member takes the
+// bundle's attributes and groups (direction, function, capacitance, timing) unless its own `pin` group inside the
+// bundle states them, so attrs() lists its own attributes first (scalar_attr reads the first) and body() its own
+// groups first. Nothing is copied until a reader asks: most readers stop at the first port that disqualifies a cell.
+struct Cell_port {
+  std::string      name;
+  bool             bus = false;
+  std::string_view own;            // the text of its own group, in the cell body; empty for a member without one
+  std::string      bundle;         // the bundle this port is a member of; empty for a pin or a bus
+  size_t           position = 0;   // its place in that bundle's `members`
+  std::string      shared_attrs;   // the bundle's own attributes
+  std::string      shared_body;    // the bundle's text without its pin groups
+
+  [[nodiscard]] std::string attrs() const {
+    auto text = top_level_only(own);
+    if (!bundle.empty()) {
+      text += "\n" + shared_attrs;
+    }
+    return text;
+  }
+  [[nodiscard]] std::string body() const {
+    std::string text(own);
+    if (!bundle.empty()) {
+      text += "\n" + shared_body;
+    }
+    return text;
+  }
+};
+struct Cell_ports {
+  std::vector<Cell_port>                                       ports;          // declaration order
+  std::map<std::string, std::vector<std::string>, std::less<>> bundles;        // bundle name -> members
+  bool                                                         closed = true;  // false: a group is not closed
+  std::string                                                  error;          // a bundle this reader cannot expand
+
+  [[nodiscard]] bool any_bus() const {
+    return std::ranges::any_of(ports, [](const auto& p) { return p.bus; });
+  }
+  // What an expression's operand stands for at one port: the member at the same position of a bundle (OpenSTA's
+  // bitSubExpr rule; a one-member bundle is that member at every position), the name itself otherwise.
+  [[nodiscard]] std::string_view operand(std::string_view name, const Cell_port& at) const {
+    const auto found = bundles.find(name);
+    if (found == bundles.end()) {
+      return name;
+    }
+    if (found->second.size() == 1) {
+      return found->second.front();
+    }
+    return !at.bundle.empty() && at.position < found->second.size() ? std::string_view(found->second[at.position]) : name;
+  }
+  // `expr` (a function, three_state or related_pin value) as it reads at port `at`.
+  [[nodiscard]] std::string at_port(std::string_view expr, const Cell_port& at) const {
+    if (bundles.empty()) {
+      return std::string(expr);
+    }
+    std::string out;
+    for (size_t i = 0; i < expr.size();) {
+      if (!ident_char(expr[i])) {
+        out.push_back(expr[i++]);
+        continue;
+      }
+      size_t end = i;
+      while (end < expr.size() && ident_char(expr[end])) {
+        ++end;
+      }
+      const auto word = expr.substr(i, end - i);
+      out.append(end < expr.size() && expr[end] == '[' ? word : operand(word, at));  // `A[2]` already names its bit
+      i = end;
+    }
+    return out;
+  }
+};
+
+// `cell` must outlive the result (the ports view its text).
+Cell_ports cell_ports(const std::string& cell) {
+  Cell_ports             out;
+  const std::string_view text(cell);
+  out.closed = each_own_group(text, [&](std::string_view kind, std::string_view args, size_t open, size_t close) {
+    const auto body = text.substr(open + 1, close - open - 1);
+    if (kind == "pin" || kind == "bus") {
+      for (auto& name : name_list(args)) {
+        out.ports.push_back(Cell_port{std::move(name), kind == "bus", body, {}, 0, {}, {}});
+      }
+      return;
+    }
+    if (kind != "bundle") {
+      return;
+    }
+    const auto bundle  = unquote_trim(args);
+    auto       top     = top_level_only(body);
+    const auto members = name_list(complex_attr(top, "members"));
+    if (members.empty()) {
+      out.error = "Liberty bundle '" + bundle + "' has no members";
+      return;
+    }
+    // The members' own pin groups, and the rest of the bundle: what every member inherits.
+    std::vector<std::pair<std::string, std::string_view>> own;
+    std::string                                           shared;
+    size_t                                                kept = 0;
+    out.closed &= each_own_group(body, [&](std::string_view inner, std::string_view names, size_t from, size_t to) {
+      if (inner != "pin") {
+        return;
+      }
+      const auto head = static_cast<size_t>(inner.data() - body.data());
+      shared.append(body.substr(kept, head - kept));
+      kept = to + 1;
+      for (auto& name : name_list(names)) {
+        own.emplace_back(std::move(name), body.substr(from + 1, to - from - 1));
+      }
+    });
+    shared.append(body.substr(kept));
+    for (size_t i = 0; i < members.size(); ++i) {
+      const auto mine = std::ranges::find(own, members[i], [](const auto& o) -> const std::string& { return o.first; });
+      out.ports.push_back(Cell_port{members[i], false, mine == own.end() ? std::string_view{} : mine->second, bundle, i, top, shared});
+    }
+    // A pin group in the bundle that is not one of its members is a port of its own (OpenSTA makes one too).
+    for (const auto& [name, group] : own) {
+      if (std::ranges::find(members, name) == members.end()) {
+        out.ports.push_back(Cell_port{name, false, group, {}, 0, {}, {}});
+      }
+    }
+    out.bundles.emplace(bundle, members);
+  });
   return out;
 }
 
@@ -517,19 +727,19 @@ std::optional<Dff_cell> parse_cell(const std::string& name, const std::string& b
   // Per output pin: its clk->Q first-entry delay, resolved once the Q/QN choice
   // below is made (the overhead is the pin the netlist actually uses).
   std::vector<std::pair<std::string, double>> out_clk_to_q;
-  std::string                                 pin_args;
-  for (size_t p = find_group(body, "pin", 0, pin_args); p != std::string::npos; p = find_group(body, "pin", p + 1, pin_args)) {
-    size_t pclose = match_brace(body, p);
-    if (pclose == std::string::npos) {
-      break;
-    }
-    std::string pin_name = unquote_trim(pin_args);
-    std::string pin_body = body.substr(p + 1, pclose - (p + 1));
-    std::string dir      = scalar_attr(top_level_only(pin_body), "direction");
+  const auto                                  ports = cell_ports(body);
+  if (!ports.closed || !ports.error.empty() || ports.any_bus()) {
+    return std::nullopt;  // a single-bit register cell has no bus port
+  }
+  for (const auto& port : ports.ports) {
+    const std::string& pin_name = port.name;
+    const std::string  pin_body = port.body();
+    const std::string  attrs    = port.attrs();
+    const std::string  dir      = scalar_attr(attrs, "direction");
     if (dir == "output") {
       ++n_output;
       sole_output           = pin_name;
-      const std::string fun = scalar_attr(top_level_only(pin_body), "function");
+      const std::string fun = ports.at_port(scalar_attr(attrs, "function"), port);
       if (fun == state_var && q_pin.empty()) {
         q_pin = pin_name;
       } else if (!nstate_var.empty() && fun == nstate_var && qn_pin.empty()) {
@@ -652,15 +862,14 @@ std::optional<Icg_cell> parse_icg_cell(const std::string& name, const std::strin
   };
   Icg_cell    c;
   std::string out_fn, function, state_function;
-  std::string pin_args;
-  for (size_t p = find_group(body, "pin", 0, pin_args); p != std::string::npos; p = find_group(body, "pin", p + 1, pin_args)) {
-    size_t pclose = match_brace(body, p);
-    if (pclose == std::string::npos) {
-      return std::nullopt;
-    }
-    const std::string pin_name = unquote_trim(pin_args);
-    const std::string top      = top_level_only(body.substr(p + 1, pclose - (p + 1)));
-    const std::string dir      = scalar_attr(top, "direction");
+  const auto  ports = cell_ports(body);
+  if (!ports.closed || !ports.error.empty() || ports.any_bus()) {
+    return std::nullopt;
+  }
+  for (const auto& port : ports.ports) {
+    const std::string& pin_name = port.name;
+    const std::string  top      = port.attrs();
+    const std::string  dir      = scalar_attr(top, "direction");
     std::string*      slot     = nullptr;
     if (dir == "input") {
       if (is_true(scalar_attr(top, "clock_gate_clock_pin"))) {
@@ -677,8 +886,8 @@ std::optional<Icg_cell> parse_icg_cell(const std::string& name, const std::strin
         return std::nullopt;
       }
       slot   = &c.out_pin;
-      function = scalar_attr(top, "function");
-      state_function = scalar_attr(top, "state_function");
+      function       = ports.at_port(scalar_attr(top, "function"), port);
+      state_function = ports.at_port(scalar_attr(top, "state_function"), port);
       out_fn = state_function.empty() ? function : state_function;
     } else {
       continue;  // internal state node
@@ -818,18 +1027,17 @@ std::optional<Dff_cell> parse_latch_cell(const std::string& name, const std::str
   std::string qn_pin;
   int         n_output = 0;
   bool        has_d = false, has_en = false, has_clr = clear_pin.empty(), has_pre = preset_pin.empty();
-  std::string pin_args;
-  for (size_t p = find_group(body, "pin", 0, pin_args); p != std::string::npos; p = find_group(body, "pin", p + 1, pin_args)) {
-    const size_t pclose = match_brace(body, p);
-    if (pclose == std::string::npos) {
-      return std::nullopt;
-    }
-    const std::string pin_name = unquote_trim(pin_args);
-    const std::string ptop     = top_level_only(body.substr(p + 1, pclose - (p + 1)));
-    const std::string dir      = scalar_attr(ptop, "direction");
+  const auto  ports = cell_ports(body);
+  if (!ports.closed || !ports.error.empty() || ports.any_bus()) {
+    return std::nullopt;
+  }
+  for (const auto& port : ports.ports) {
+    const std::string& pin_name = port.name;
+    const std::string  ptop     = port.attrs();
+    const std::string  dir      = scalar_attr(ptop, "direction");
     if (dir == "output") {
       ++n_output;
-      const std::string fun = scalar_attr(ptop, "function");
+      const std::string fun = ports.at_port(scalar_attr(ptop, "function"), port);
       if (fun == state_var && q_pin.empty()) {
         q_pin = pin_name;
       } else if (!nstate_var.empty() && fun == nstate_var && qn_pin.empty()) {
@@ -944,51 +1152,93 @@ struct Cell_scan {
   std::vector<std::string> dont_use;  // every cell marked `dont_use : true`, in file order
 };
 
-// One pass over the concatenated Liberty text: the flops (the register pick)
-// and the dont_use set (the one-time report) come from the same read, since
-// a full PDK library is tens of MB.
-Cell_scan scan_cells_text(const std::string& contents) {
-  std::string                            text = strip_comments(contents);
-  // `time_unit` is a library-header attribute; several files may be
-  // concatenated here, so each cell takes the unit of the nearest header
-  // before it (a file without one gets the Liberty default, 1ns).
-  std::vector<std::pair<size_t, double>> units;
-  for (size_t u = text.find("time_unit"); u != std::string::npos; u = text.find("time_unit", u + 1)) {
-    if (u > 0 && ident_char(text[u - 1])) {
-      continue;
+// The time unit of a cell's tables: the nearest time_unit stated before the
+// cell, in its library or an earlier one (several libraries are read in a
+// row; one that states none keeps the last). Before the first, the Liberty
+// default, 1ns.
+class Time_unit {
+public:
+  double before_cell(const Liberty_cursor& at) {
+    if (at.in_library) {
+      read(at.library_so_far, library_seen_);
+    } else {
+      read(at.file_so_far, file_seen_);
     }
-    size_t c = u + std::string_view{"time_unit"}.size();
-    while (c < text.size() && std::isspace(static_cast<unsigned char>(text[c]))) {
-      ++c;
-    }
-    if (c >= text.size() || text[c] != ':') {
-      continue;
-    }
-    units.emplace_back(u, time_unit_ps_default(scalar_value(text, c + 1)));
+    return ps_;
   }
-  const auto unit_at = [&](size_t pos) {
-    double ps = 1000.0;
-    for (const auto& [at, u] : units) {
-      if (at < pos) {
-        ps = u;
+  void library_open(const Liberty_cursor& at) {
+    read(at.file_so_far, file_seen_);
+    library_seen_ = 0;
+  }
+  void library_close(const Liberty_cursor& at) { read(at.library_so_far, library_seen_); }
+  void input_end(const Liberty_cursor& at) {
+    if (at.in_library) {
+      read(at.library_so_far, library_seen_);
+    }
+    read(at.file_so_far, file_seen_);
+    file_seen_ = 0;
+  }
+
+private:
+  void read(std::string_view text, size_t& seen) {
+    constexpr std::string_view key{"time_unit"};
+    for (size_t u = text.find(key, std::min(seen, text.size())); u != std::string_view::npos; u = text.find(key, u + 1)) {
+      if (u > 0 && ident_char(text[u - 1])) {
+        continue;
       }
+      size_t c = u + key.size();
+      while (c < text.size() && std::isspace(static_cast<unsigned char>(text[c]))) {
+        ++c;
+      }
+      if (c >= text.size() || text[c] != ':') {
+        continue;
+      }
+      ps_ = time_unit_ps_default(scalar_value(text, c + 1));
     }
-    return ps;
-  };
-  Cell_scan   out;
-  std::string cell_args;
-  for (size_t p = find_group(text, "cell", 0, cell_args); p != std::string::npos; p = find_group(text, "cell", p + 1, cell_args)) {
-    size_t cclose = match_brace(text, p);
-    if (cclose == std::string::npos) {
-      break;
-    }
-    const std::string name = unquote_trim(cell_args);
-    const std::string body = text.substr(p + 1, cclose - (p + 1));
+    seen = text.size();
+  }
+  double ps_        = 1000.0;
+  size_t file_seen_ = 0, library_seen_ = 0;
+};
+
+// Every part sees every event of ONE pass over the text.
+template <class... Parts>
+class Each : public Liberty_visitor {
+public:
+  std::tuple<Parts...> parts;
+  Each() = default;
+  explicit Each(Parts... each) : parts(std::move(each)...) {}
+  template <class Part>
+  Part& get() {
+    return std::get<Part>(parts);
+  }
+  void cell(const Liberty_cursor& at, std::string_view args, const std::string& body) override {
+    std::apply([&](auto&... part) { (part.cell(at, args, body), ...); }, parts);
+  }
+  void library_open(const Liberty_cursor& at, std::string_view args) override {
+    std::apply([&](auto&... part) { (part.library_open(at, args), ...); }, parts);
+  }
+  void library_close(const Liberty_cursor& at) override {
+    std::apply([&](auto&... part) { (part.library_close(at), ...); }, parts);
+  }
+  void input_end(const Liberty_cursor& at, bool unclosed_library) override {
+    std::apply([&](auto&... part) { (part.input_end(at, unclosed_library), ...); }, parts);
+  }
+};
+
+// The flops (the register pick) and the dont_use set (the one-time report)
+// come from the same pass over the cells.
+class Cell_scan_visitor : public Liberty_visitor {
+public:
+  Cell_scan out;
+  void      cell(const Liberty_cursor& at, std::string_view args, const std::string& body) override {
+    const double      unit_ps = units_.before_cell(at);
+    const std::string name    = unquote_trim(args);
     if (cell_is_dont_use(body)) {
       out.dont_use.push_back(name);
-      continue;
+      return;
     }
-    if (auto dff = parse_cell(name, body, unit_at(p))) {
+    if (auto dff = parse_cell(name, body, unit_ps)) {
       (dff->is_async() ? out.async : out.dffs).push_back(std::move(*dff));
     } else if (auto icg = parse_icg_cell(name, body)) {
       out.icgs.push_back(std::move(*icg));
@@ -996,10 +1246,25 @@ Cell_scan scan_cells_text(const std::string& contents) {
       out.latches.push_back(std::move(*lat));
     }
   }
-  return out;
+  void library_open(const Liberty_cursor& at, std::string_view /*args*/) override { units_.library_open(at); }
+  void library_close(const Liberty_cursor& at) override { units_.library_close(at); }
+  void input_end(const Liberty_cursor& at, bool /*unclosed_library*/) override { units_.input_end(at); }
+
+private:
+  Time_unit units_;
+};
+
+Cell_scan scan_cells_text(const std::string& contents) {
+  Cell_scan_visitor scan;
+  scan_liberty_text(contents, scan);
+  return std::move(scan.out);
 }
 
-Cell_scan scan_cells(const std::string& lib_files) { return scan_cells_text(read_files(lib_files)); }
+Cell_scan scan_cells(const std::string& lib_files) {
+  Cell_scan_visitor scan;
+  scan_liberty_files(lib_files, scan);
+  return std::move(scan.out);
+}
 
 }  // namespace
 
@@ -1017,45 +1282,55 @@ struct Electrical_units {
   // lu_table_template name -> body: variable_1/variable_2 say which axis is the load.
   std::map<std::string, std::string> templates;
 };
-std::map<size_t, Electrical_units> electrical_units(const std::string& text) {
-  std::map<size_t, Electrical_units> result;
-  std::string                        args;
-  for (auto open = find_group(text, "library", 0, args); open != std::string::npos;
-       open      = find_group(text, "library", open + 1, args)) {
-    const auto close = match_brace(text, open);
-    if (close == std::string::npos) {
-      break;
-    }
-    const auto       header = top_level_only(text.substr(open + 1, close - open - 1));
-    Electrical_units u;
-    u.time   = time_unit_ps_default(scalar_attr(header, "time_unit"));
-    auto cap = header.find("capacitive_load_unit");
-    if (cap != std::string::npos) {
-      cap              = header.find('(', cap);
-      const auto comma = header.find(',', cap), end = header.find(')', comma);
-      if (cap != std::string::npos && comma != std::string::npos && end != std::string::npos) {
-        const auto value = positive_number(unquote_trim(header.substr(cap + 1, comma - cap - 1)));
-        const auto unit  = unquote_trim(header.substr(comma + 1, end - comma - 1));
-        if (value) {
-          u.cap = capacitance_unit_ff(*value, unit).value_or(u.cap);
-        }
+// What ONE library states about its units, limits and table templates. body:
+// the library's text without its cells.
+Electrical_units library_units(const std::string& body) {
+  const auto       header = top_level_only(body);
+  Electrical_units u;
+  u.time   = time_unit_ps_default(scalar_attr(header, "time_unit"));
+  auto cap = header.find("capacitive_load_unit");
+  if (cap != std::string::npos) {
+    cap              = header.find('(', cap);
+    const auto comma = header.find(',', cap), end = header.find(')', comma);
+    if (cap != std::string::npos && comma != std::string::npos && end != std::string::npos) {
+      const auto value = positive_number(unquote_trim(header.substr(cap + 1, comma - cap - 1)));
+      const auto unit  = unquote_trim(header.substr(comma + 1, end - comma - 1));
+      if (value) {
+        u.cap = capacitance_unit_ff(*value, unit).value_or(u.cap);
       }
     }
-    u.slew = positive_number(scalar_attr(header, "default_max_transition"));
-    if (u.slew) {
-      *u.slew *= u.time;
-    }
-    u.fanout = positive_number(scalar_attr(header, "default_max_fanout"));
-    for (auto t = find_group(text, "lu_table_template", open + 1, args); t != std::string::npos && t < close;
-         t      = find_group(text, "lu_table_template", t + 1, args)) {
-      if (const auto end = match_brace(text, t); end != std::string::npos && end < close) {
-        u.templates.emplace(unquote_trim(args), text.substr(t + 1, end - t - 1));
-      }
-    }
-    result.emplace(open, u);
   }
-  return result;
+  u.slew = positive_number(scalar_attr(header, "default_max_transition"));
+  if (u.slew) {
+    *u.slew *= u.time;
+  }
+  u.fanout = positive_number(scalar_attr(header, "default_max_fanout"));
+  std::string args;
+  for (auto t = find_group(body, "lu_table_template", 0, args); t != std::string::npos;
+       t      = find_group(body, "lu_table_template", t + 1, args)) {
+    if (const auto end = match_brace(body, t); end != std::string::npos) {
+      u.templates.emplace(unquote_trim(args), body.substr(t + 1, end - t - 1));
+    }
+  }
+  return u;
 }
+// The units of the library a cell is in. A cell outside every library group
+// takes those of the last library read, and the Liberty defaults before the
+// first.
+class Library_units {
+public:
+  const Electrical_units& of(const Liberty_cursor& at) {
+    if (at.in_library && at.libraries != library_) {
+      units_   = library_units(std::string(at.library_text));
+      library_ = at.libraries;
+    }
+    return units_;
+  }
+
+private:
+  Electrical_units units_;
+  size_t           library_ = 0;
+};
 void repair_timing(Comb_cell& cell, const std::string& body, const Electrical_units& units) {
   std::string args;
   for (const auto* key : {"cell_rise", "cell_fall"}) {
@@ -1108,28 +1383,286 @@ void repair_timing(Comb_cell& cell, const std::string& body, const Electrical_un
 }
 }  // namespace
 
-static std::vector<Output_drive> scan_output_drives_text_impl(const std::string&              contents,
-                                                              const std::vector<Memory_cell>* known_memories) {
-  const auto                text            = strip_comments(contents);
-  const auto                units           = electrical_units(text);
-  // A Cell_library already owns this inventory from the same immutable text.
-  // Reuse it instead of scanning every library/cell body a second time. The
-  // standalone entry point still discovers its own memory interfaces.
-  const auto                parsed_memories = known_memories ? std::vector<Memory_cell>{} : scan_memory_cells_text(text);
-  const auto&               memories        = known_memories ? *known_memories : parsed_memories;
-  std::vector<Output_drive> result;
-  std::string               args;
-  for (auto open = find_group(text, "cell", 0, args); open != std::string::npos; open = find_group(text, "cell", open + 1, args)) {
-    const auto close = match_brace(text, open);
+namespace {
+std::optional<int> integer(const std::string& value) {
+  int number              = 0;
+  const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+  if (error != std::errc{} || end != value.data() + value.size() || number < 0 || number > 1000000) {
+    return std::nullopt;
+  }
+  return number;
+}
+bool shallow(const std::string& body, size_t position) {
+  int  depth = 0;
+  bool quote = false, escape = false;
+  for (size_t i = 0; i < position; ++i) {
+    const auto c = body[i];
+    if (escape) {
+      escape = false;
+      continue;
+    }
+    if (quote && c == '\\') {
+      escape = true;
+      continue;
+    }
+    if (c == '"') {
+      quote = !quote;
+      continue;
+    }
+    if (!quote) {
+      depth += (c == '{') - (c == '}');
+    }
+  }
+  return depth == 0;
+}
+// `type()` groups at one scope (library or cell; Liberty allows both). Only
+// malformed braces are fatal here: a group with absent or contradictory
+// bit_from/bit_to/bit_width is kept with its error, which only refuses the
+// library when an accepted RAM bus actually names that type.
+struct Bus_type {
+  int         hi = 0, lo = 0;
+  std::string error;
+};
+std::map<std::string, Bus_type> bus_types(const std::string& scope) {
+  std::map<std::string, Bus_type> types;
+  std::string                     targs;
+  for (size_t at = find_group(scope, "type", 0, targs); at != std::string::npos; at = find_group(scope, "type", at + 1, targs)) {
+    if (!shallow(scope, at)) {
+      continue;
+    }
+    const auto close = match_brace(scope, at);
     if (close == std::string::npos) {
-      break;
+      throw std::runtime_error("unclosed Liberty bus type");
     }
-    const auto       name = unquote_trim(args);
-    const auto       body = text.substr(open + 1, close - open - 1);
-    Electrical_units unit;
-    if (const auto it = units.upper_bound(open); it != units.begin()) {
-      unit = std::prev(it)->second;
+    const auto type = top_level_only(scope.substr(at + 1, close - at - 1));
+    const auto hi = integer(scalar_attr(type, "bit_from")), lo = integer(scalar_attr(type, "bit_to"));
+    const auto width = integer(scalar_attr(type, "bit_width"));
+    Bus_type   entry;
+    if (!hi || !lo || !width) {
+      entry.error = "invalid Liberty bus type integer: " + targs;
+    } else if (std::abs(*hi - *lo) + 1 != *width) {
+      entry.error = "inconsistent Liberty bus width: " + targs;
+    } else {
+      entry.hi = *hi;
+      entry.lo = *lo;
     }
+    types.emplace(unquote_trim(targs), std::move(entry));
+  }
+  return types;
+}
+
+// wanted == nullptr is the RAM inventory: every cell with a memory() group.
+// Otherwise the interface of exactly the NAMED cells that have no memory()
+// group (standard cells a design instantiates by name): pins and buses, their
+// directions, and which outputs are clock-edge registered. No behavior is read.
+// Only the wanted cells are stored and parsed; the rest of the library goes by.
+class Interface_visitor : public Liberty_visitor {
+public:
+  explicit Interface_visitor(const std::set<std::string>* wanted = nullptr) : wanted_(wanted) {}
+  std::vector<Memory_cell> cells;
+  std::vector<Memory_skip> skips;
+
+  bool wants(std::string_view args) override { return wanted_ == nullptr || wanted_->contains(unquote_trim(args)); }
+  void input_end(const Liberty_cursor& /*at*/, bool unclosed_library) override {
+    if (unclosed_library) {
+      throw std::runtime_error("unclosed Liberty library");
+    }
+  }
+  void cell(const Liberty_cursor& at, std::string_view args, const std::string& cell) override {
+    if (!at.in_library) {
+      return;  // an interface is read from a library group only
+    }
+    if (at.libraries != types_library_) {
+      types_         = bus_types(std::string(at.library_text));
+      types_library_ = at.libraries;
+    }
+    const auto* wanted  = wanted_;
+    auto*       skipped = &skips;
+    const auto& types   = types_;
+    const auto  name    = unquote_trim(args);
+    if (wanted != nullptr && !wanted->contains(name)) {
+      return;  // only the named cells are parsed
+    }
+    std::string group;
+    auto        memory = find_group(cell, "memory", 0, group);
+    if (wanted != nullptr) {
+      if (memory != std::string::npos) {
+        if (skipped != nullptr) {
+          skipped->push_back(Memory_skip{name, "a Liberty RAM is declared by the memory inventory"});
+        }
+        return;
+      }
+      memory = 0;  // no memory() group: the logic-cell branch below
+    }
+    if (memory != std::string::npos) {
+      const auto mend = wanted != nullptr ? std::string::npos : match_brace(cell, memory);
+      if (mend == std::string::npos && wanted == nullptr) {
+        throw std::runtime_error("unclosed Liberty memory");
+      }
+      // A memory cell this inventory cannot represent (a ROM, an inout pin,
+      // an untyped bus, ...) is skipped, not fatal: the selected library is
+      // scanned on every slang read, and a design that never instantiates the
+      // cell must not fail for it. Instantiating a skipped cell stays an
+      // unknown-module error. Contradictions inside an accepted RAM still throw.
+      Memory_cell result;
+      const auto  reason = [&]() -> std::string {
+        result.name = name;
+        result.area = parse_area(cell);
+        if (wanted == nullptr) {
+          const auto info = top_level_only(cell.substr(memory + 1, mend - memory - 1));
+          const auto kind = scalar_attr(info, "type");
+          if (kind != "ram") {
+            return "unsupported Liberty memory type '" + kind + "'";
+          }
+          const auto address_bits = integer(scalar_attr(info, "address_width"));
+          const auto word_bits    = integer(scalar_attr(info, "word_width"));
+          if (!address_bits || !word_bits) {
+            return "invalid Liberty memory address_width/word_width";
+          }
+          if (*address_bits == 0 || *word_bits == 0) {
+            return "empty Liberty RAM";
+          }
+          result.address_bits = *address_bits;
+          result.word_bits    = *word_bits;
+        }
+        std::vector<std::string> address_names;
+        const auto               local = bus_types(cell);
+        // Declaration order across scalar pins, buses and bundle members (each member is a scalar port).
+        const auto               ports = cell_ports(cell);
+        if (!ports.closed) {
+          throw std::runtime_error("unclosed Liberty memory pin");
+        }
+        if (!ports.error.empty()) {
+          return ports.error;
+        }
+        for (const auto& declared : ports.ports) {
+          const auto pin_body = declared.body();
+          const auto header   = declared.attrs();
+          Memory_pin port;
+          port.name        = declared.name;
+          port.direction   = scalar_attr(header, "direction");
+          port.bus         = declared.bus;
+          port.clock_input = scalar_attr(header, "clock") == "true";
+          for (const auto* operation : {"memory_read", "memory_write"}) {
+            std::string memory_args;
+            for (auto m = find_group(pin_body, operation, 0, memory_args); m != std::string::npos;
+                 m      = find_group(pin_body, operation, m + 1, memory_args)) {
+              const auto memory_end = match_brace(pin_body, m);
+              if (memory_end == std::string::npos) {
+                throw std::runtime_error("unclosed Liberty memory port: " + name);
+              }
+              const auto address = scalar_attr(top_level_only(pin_body.substr(m + 1, memory_end - m - 1)), "address");
+              if (!address.empty()) {
+                address_names.push_back(address);
+              }
+              port.address_data_input |= port.direction == "input" && std::string_view(operation) == "memory_write";
+            }
+          }
+          if (port.direction == "internal") {
+            continue;  // an internal node, not part of the cell's port list
+          }
+          if (port.direction != "input" && port.direction != "output") {
+            return "unsupported Liberty memory pin direction '" + port.direction + "' on " + port.name;
+          }
+          if (port.direction == "output") {
+            bool        saw_edge = false, only_edges = true;
+            std::string timing_args;
+            for (auto t = find_group(pin_body, "timing", 0, timing_args); t != std::string::npos;
+                 t      = find_group(pin_body, "timing", t + 1, timing_args)) {
+              const auto timing_end = match_brace(pin_body, t);
+              if (timing_end == std::string::npos) {
+                throw std::runtime_error("unclosed Liberty memory timing: " + name);
+              }
+              const auto timing  = top_level_only(pin_body.substr(t + 1, timing_end - t - 1));
+              const auto type    = scalar_attr(timing, "timing_type");
+              const bool edge    = (type == "rising_edge" || type == "falling_edge") && !scalar_attr(timing, "related_pin").empty();
+              saw_edge          |= edge;
+              only_edges        &= edge;
+            }
+            port.clocked = saw_edge && only_edges;
+          }
+          if (port.bus) {
+            // The innermost scope wins: a cell-level type shadows the library's.
+            const auto type_name = scalar_attr(header, "bus_type");
+            auto       type      = local.find(type_name);
+            if (type == local.end()) {
+              type = types.find(type_name);
+              if (type == types.end()) {
+                return "missing Liberty bus type '" + type_name + "' on " + port.name;
+              }
+            }
+            if (!type->second.error.empty()) {
+              throw std::runtime_error(type->second.error + " (" + name + ":" + port.name + ")");
+            }
+            port.msb = type->second.hi;
+            port.lsb = type->second.lo;
+          }
+          if (std::ranges::any_of(result.pins, [&](const auto& p) { return p.name == port.name; })) {
+            throw std::runtime_error("duplicate Liberty memory pin: " + name + ":" + port.name);
+          }
+          result.pins.push_back(std::move(port));
+        }
+        if (result.pins.empty()) {
+          return "Liberty RAM has no pins";
+        }
+        if (wanted != nullptr) {
+          // Inputs first, then outputs: the port-id order pass.abc declares for a mapped cell of the
+          // same name (declare_cell), so a standard cell the design instantiated and one the mapper
+          // re-instantiates share one interface, whatever order the Liberty lists the pins in.
+          std::stable_partition(result.pins.begin(), result.pins.end(), [](const auto& p) { return p.direction == "input"; });
+        }
+        // An address that names a bundle is every member of it.
+        for (size_t i = 0, stated = address_names.size(); i < stated; ++i) {
+          if (const auto bundle = ports.bundles.find(address_names[i]); bundle != ports.bundles.end()) {
+            address_names.insert(address_names.end(), bundle->second.begin(), bundle->second.end());
+          }
+        }
+        for (auto& p : result.pins) {
+          p.address_data_input = p.direction == "input" && !p.clock_input
+                                 && (p.address_data_input || std::ranges::find(address_names, p.name) != address_names.end());
+        }
+        return {};
+      }();
+      if (!reason.empty()) {
+        if (skipped != nullptr) {
+          skipped->push_back(Memory_skip{name, reason});
+        }
+      } else if (const auto duplicate = std::ranges::find_if(cells, [&](const auto& c) { return c.name == name; });
+                 duplicate == cells.end()) {
+        cells.push_back(std::move(result));
+      } else if (duplicate->pins != result.pins || duplicate->word_bits != result.word_bits
+                 || duplicate->address_bits != result.address_bits) {
+        throw std::runtime_error("conflicting Liberty memory interfaces: " + name);
+      }
+    }
+  }
+
+private:
+  const std::set<std::string>*    wanted_;
+  std::map<std::string, Bus_type> types_;
+  size_t                          types_library_ = 0;
+};
+}  // namespace
+
+namespace {
+// Drive estimates of every instantiable output, RAM bus bits included. The RAM
+// interfaces come from the same pass (a bus output is a RAM's).
+class Drive_visitor : public Liberty_visitor {
+public:
+  Interface_visitor         rams;
+  std::vector<Output_drive> result;
+
+  void library_open(const Liberty_cursor& at, std::string_view args) override { rams.library_open(at, args); }
+  void library_close(const Liberty_cursor& at) override {
+    rams.library_close(at);
+    units_.of(at);
+  }
+  void input_end(const Liberty_cursor& at, bool unclosed_library) override { rams.input_end(at, unclosed_library); }
+  void cell(const Liberty_cursor& at, std::string_view args, const std::string& body) override {
+    rams.cell(at, args, body);
+    const auto&                    memories = rams.cells;
+    const auto                     name     = unquote_trim(args);
+    const auto&                    unit     = units_.of(at);
     std::vector<const Memory_pin*> memory_outputs;
     for (const auto& memory : memories) {
       if (memory.name == name) {
@@ -1140,22 +1673,19 @@ static std::vector<Output_drive> scan_output_drives_text_impl(const std::string&
         }
       }
     }
-    for (const auto* kind : {"pin", "bus"}) {
-      std::string pin_args;
-      for (auto pin = find_group(body, kind, 0, pin_args); pin != std::string::npos;
-           pin      = find_group(body, kind, pin + 1, pin_args)) {
-        const auto end = match_brace(body, pin);
-        if (end == std::string::npos) {
-          break;
+    const auto ports = cell_ports(body);
+    for (const bool bus : {false, true}) {  // the scalar outputs (bundle members included), then the RAM bus bits
+      for (const auto& declared : ports.ports) {
+        if (declared.bus != bus) {
+          continue;
         }
-        const auto pin_body = body.substr(pin + 1, end - pin - 1);
-        const auto attrs    = top_level_only(pin_body);
-        const auto output   = unquote_trim(pin_args);
+        const auto  attrs  = declared.attrs();
+        const auto& output = declared.name;
         if (scalar_attr(attrs, "direction") != "output" || !scalar_attr(attrs, "three_state").empty() || !is_bare_ident(output)) {
           continue;
         }
-        const auto port = std::ranges::find_if(memory_outputs, [&](const auto* p) { return p->name == output; });
-        const bool bus  = std::string_view(kind) == "bus";
+        const auto pin_body = declared.body();
+        const auto port     = std::ranges::find_if(memory_outputs, [&](const auto* p) { return p->name == output; });
         if (bus && (port == memory_outputs.end() || !(*port)->bus)) {
           continue;
         }
@@ -1194,27 +1724,30 @@ static std::vector<Output_drive> scan_output_drives_text_impl(const std::string&
       }
     }
   }
-  return result;
-}
+
+private:
+  Library_units units_;
+};
+}  // namespace
+
 std::vector<Output_drive> scan_output_drives_text(const std::string& contents) {
-  return scan_output_drives_text_impl(contents, nullptr);
+  Drive_visitor scan;
+  scan_liberty_text(contents, scan);
+  return std::move(scan.result);
 }
 std::vector<Output_drive> scan_output_drives(const std::string& lib_files) {
-  return scan_output_drives_text(read_files(lib_files));
+  Drive_visitor scan;
+  scan_liberty_files(lib_files, scan);
+  return std::move(scan.result);
 }
 
-std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents) {
-  const auto             text  = strip_comments(contents);
-  const auto             units = electrical_units(text);
+namespace {
+class Comb_visitor : public Liberty_visitor {
+public:
   std::vector<Comb_cell> cells;
-  std::string            args;
-  for (size_t open = find_group(text, "cell", 0, args); open != std::string::npos;
-       open        = find_group(text, "cell", open + 1, args)) {
-    const auto close = match_brace(text, open);
-    if (close == std::string::npos) {
-      break;
-    }
-    const auto  body = text.substr(open + 1, close - open - 1);
+
+  void library_close(const Liberty_cursor& at) override { units_.of(at); }
+  void cell(const Liberty_cursor& at, std::string_view args, const std::string& body) override {
     std::string ignored;
     if (cell_is_dont_use(body) || find_group(body, "ff", 0, ignored) != std::string::npos
         || find_group(body, "latch", 0, ignored) != std::string::npos
@@ -1222,12 +1755,9 @@ std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents) {
         || find_group(body, "latch_bank", 0, ignored) != std::string::npos
         || find_group(body, "statetable", 0, ignored) != std::string::npos
         || !scalar_attr(top_level_only(body), "clock_gating_integrated_cell").empty()) {
-      continue;
+      return;
     }
-    Electrical_units unit;
-    if (const auto it = units.upper_bound(open); it != units.begin()) {
-      unit = std::prev(it)->second;
-    }
+    const auto& unit = units_.of(at);
     Comb_cell cell;
     cell.max_transition_ps = unit.slew;
     cell.max_fanout        = unit.fanout;
@@ -1238,16 +1768,15 @@ std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents) {
     cell.physical_barrier  = scalar_attr(own, "is_isolation_cell") == "true" || scalar_attr(own, "is_level_shifter") == "true"
                             || scalar_attr(own, "always_on") == "true";
     bool        legal = cell.area > 0;
-    std::string pins;
-    for (size_t pin = find_group(body, "pin", 0, pins); pin != std::string::npos; pin = find_group(body, "pin", pin + 1, pins)) {
-      const auto end = match_brace(body, pin);
-      if (end == std::string::npos) {
-        legal = false;
+    const auto  ports = cell_ports(body);
+    legal             = legal && ports.closed && ports.error.empty() && !ports.any_bus();  // scalar ports only
+    for (const auto& port : ports.ports) {
+      if (!legal) {
         break;
       }
-      const auto attrs     = top_level_only(body.substr(pin + 1, end - pin - 1));
+      const auto attrs     = port.attrs();
       const auto direction = scalar_attr(attrs, "direction");
-      auto       name      = unquote_trim(pins);
+      auto       name      = port.name;
       if (!is_bare_ident(name)) {
         legal = false;
         break;
@@ -1271,7 +1800,7 @@ std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents) {
           break;
         }
         cell.output             = std::move(name);
-        cell.function           = scalar_attr(attrs, "function");
+        cell.function           = ports.at_port(scalar_attr(attrs, "function"), port);
         cell.max_capacitance_ff = positive_number(scalar_attr(attrs, "max_capacitance"));
         if (cell.max_capacitance_ff) {
           *cell.max_capacitance_ff *= unit.cap;
@@ -1282,7 +1811,7 @@ std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents) {
         if (const auto fanout = positive_number(scalar_attr(attrs, "max_fanout")); fanout) {
           cell.max_fanout = fanout;
         }
-        repair_timing(cell, body.substr(pin + 1, end - pin - 1), unit);
+        repair_timing(cell, port.body(), unit);
       } else {
         legal = false;
         break;
@@ -1292,85 +1821,97 @@ std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents) {
       cells.push_back(std::move(cell));
     }
   }
-  return cells;
+
+private:
+  Library_units units_;
+};
+}  // namespace
+
+std::vector<Comb_cell> scan_comb_cells_text(const std::string& contents) {
+  Comb_visitor scan;
+  scan_liberty_text(contents, scan);
+  return std::move(scan.cells);
 }
 
-std::vector<Comb_cell> scan_comb_cells(const std::string& lib_files) { return scan_comb_cells_text(read_files(lib_files)); }
+std::vector<Comb_cell> scan_comb_cells(const std::string& lib_files) {
+  Comb_visitor scan;
+  scan_liberty_files(lib_files, scan);
+  return std::move(scan.cells);
+}
 
-static std::vector<Constant_cell> scan_constant_cells_text(const std::string&           contents,
-                                                           const std::set<std::string>& physical_ties = {}) {
-  const auto                 text = strip_comments(contents);
+namespace {
+class Constant_visitor : public Liberty_visitor {
+public:
+  explicit Constant_visitor(std::set<std::string> physical_ties = {}) : physical_ties_(std::move(physical_ties)) {}
   std::vector<Constant_cell> result;
-  std::string                args;
-  for (size_t p = find_group(text, "cell", 0, args); p != std::string::npos; p = find_group(text, "cell", p + 1, args)) {
-    const auto end = match_brace(text, p);
-    if (end == std::string::npos) {
-      break;
-    }
-    const auto  body = text.substr(p + 1, end - p - 1);
+
+  void cell(const Liberty_cursor& /*at*/, std::string_view args, const std::string& body) override {
+    const auto& physical_ties = physical_ties_;
     std::string ignored;
     if ((cell_is_dont_use(body) && !physical_ties.contains(unquote_trim(args)))
         || find_group(body, "ff", 0, ignored) != std::string::npos || find_group(body, "latch", 0, ignored) != std::string::npos
         || find_group(body, "ff_bank", 0, ignored) != std::string::npos
         || find_group(body, "latch_bank", 0, ignored) != std::string::npos
         || find_group(body, "statetable", 0, ignored) != std::string::npos
-        || find_group(body, "memory", 0, ignored) != std::string::npos || find_group(body, "bus", 0, ignored) != std::string::npos
-        || find_group(body, "bundle", 0, ignored) != std::string::npos) {
-      continue;
+        || find_group(body, "memory", 0, ignored) != std::string::npos) {
+      return;
     }
     Constant_cell cell{unquote_trim(args), {}};
-    bool          valid = true;
-    std::string   pin_args;
-    for (size_t pin = find_group(body, "pin", 0, pin_args); pin != std::string::npos;
-         pin        = find_group(body, "pin", pin + 1, pin_args)) {
-      const auto close = match_brace(body, pin);
-      if (close == std::string::npos) {
-        valid = false;
+    const auto    ports = cell_ports(body);
+    bool          valid = ports.closed && ports.error.empty() && !ports.any_bus();
+    for (const auto& port : ports.ports) {
+      if (!valid) {
         break;
       }
-      const auto own       = top_level_only(body.substr(pin + 1, close - pin - 1));
+      const auto own       = port.attrs();  // a bundle member reads the bundle's direction and function
       const auto direction = scalar_attr(own, "direction");
       const auto function  = scalar_attr(own, "function");
       if (direction != "output" || (function != "0" && function != "1") || !scalar_attr(own, "three_state").empty()) {
         valid = false;
         break;
       }
-      cell.outputs.emplace_back(unquote_trim(pin_args), function == "1");
+      cell.outputs.emplace_back(port.name, function == "1");
     }
     if (valid && !cell.outputs.empty()) {
       result.push_back(std::move(cell));
     }
   }
-  return result;
-}
+
+private:
+  std::set<std::string> physical_ties_;
+};
+}  // namespace
 
 std::vector<Constant_cell> scan_constant_cells(const std::string& lib_files) {
-  return scan_constant_cells_text(read_files(lib_files));
+  Constant_visitor scan;
+  scan_liberty_files(lib_files, scan);
+  return std::move(scan.result);
 }
 
 Cell_library::Cell_library(const std::string& lib_files, const std::set<std::string>& physical_ties)
     : contents(read_files(lib_files, &file_reads)) {
-  auto state    = scan_cells_text(contents);
+  // ONE pass over the owned snapshot fills every inventory.
+  Each<Cell_scan_visitor, Comb_visitor, Constant_visitor, Drive_visitor> scan{Cell_scan_visitor{},
+                                                                              Comb_visitor{},
+                                                                              Constant_visitor{physical_ties},
+                                                                              Drive_visitor{}};
+  scan_liberty_text(contents, scan);
+  auto& state   = scan.get<Cell_scan_visitor>().out;
   dffs          = std::move(state.dffs);
   async_dffs    = std::move(state.async);
   latches       = std::move(state.latches);
   icgs          = std::move(state.icgs);
-  combinational = scan_comb_cells_text(contents);
-  constants     = scan_constant_cells_text(contents, physical_ties);
-  memories      = scan_memory_cells_text(contents);
-  drives        = scan_output_drives_text_impl(contents, &memories);
+  combinational = std::move(scan.get<Comb_visitor>().cells);
+  constants     = std::move(scan.get<Constant_visitor>().result);
+  memories      = std::move(scan.get<Drive_visitor>().rams.cells);
+  drives        = std::move(scan.get<Drive_visitor>().result);
 }
 
-std::optional<double> smallest_flop_area(const std::string& lib_files) {
-  const auto            text = strip_comments(read_files(lib_files));
+namespace {
+class Flop_area_visitor : public Liberty_visitor {
+public:
   std::optional<double> smallest;
-  std::string           args;
-  for (size_t p = find_group(text, "cell", 0, args); p != std::string::npos; p = find_group(text, "cell", p + 1, args)) {
-    const auto end = match_brace(text, p);
-    if (end == std::string::npos) {
-      break;
-    }
-    const auto   body = text.substr(p + 1, end - p - 1);
+  void                  cell(const Liberty_cursor& /*at*/, std::string_view /*args*/, const std::string& body) override {
     std::string  ff;
     const double area = parse_area(body);
     if (!cell_is_dont_use(body) && find_group(body, "ff", 0, ff) != std::string::npos && area > 0
@@ -1378,35 +1919,42 @@ std::optional<double> smallest_flop_area(const std::string& lib_files) {
       smallest = area;
     }
   }
-  return smallest;
-}
+};
 
-std::set<std::string> sequential_cell_names_text(const std::string& contents) {
-  const auto            text = strip_comments(contents);
+class Sequential_visitor : public Liberty_visitor {
+public:
   std::set<std::string> names;
-  std::string           args, ignored;
-  for (size_t p = find_group(text, "cell", 0, args); p != std::string::npos; p = find_group(text, "cell", p + 1, args)) {
-    const auto end = match_brace(text, p);
-    if (end == std::string::npos) {
-      break;
-    }
-    const auto body  = text.substr(p + 1, end - p - 1);
-    bool       state = false;
+  void                  cell(const Liberty_cursor& /*at*/, std::string_view args, const std::string& body) override {
+    std::string ignored;
+    bool        state = false;
     for (const auto* group : {"ff", "latch", "ff_bank", "latch_bank"}) {
       state = state || find_group(body, group, 0, ignored) != std::string::npos;
     }
     if (state && body.find("clock_gating_integrated_cell") == std::string::npos) {
-      auto name = args;
+      std::string name{args};
       std::erase_if(name, [](unsigned char c) { return c == '"' || std::isspace(c); });
       names.insert(std::move(name));
     }
-    p = end;
   }
-  return names;
+};
+}  // namespace
+
+std::optional<double> smallest_flop_area(const std::string& lib_files) {
+  Flop_area_visitor scan;
+  scan_liberty_files(lib_files, scan);
+  return scan.smallest;
+}
+
+std::set<std::string> sequential_cell_names_text(const std::string& contents) {
+  Sequential_visitor scan;
+  scan_liberty_text(contents, scan);
+  return std::move(scan.names);
 }
 
 std::set<std::string> sequential_cell_names(const std::string& lib_files) {
-  return sequential_cell_names_text(read_files(lib_files));
+  Sequential_visitor scan;
+  scan_liberty_files(lib_files, scan);
+  return std::move(scan.names);
 }
 
 std::vector<Dff_cell> scan_dff_cells(const std::string& lib_files) { return scan_cells(lib_files).dffs; }
@@ -1420,9 +1968,10 @@ std::vector<Icg_cell> scan_icg_cells_text(const std::string& contents) { return 
 
 std::vector<Dff_cell> scan_latch_cells(const std::string& lib_files) { return scan_cells(lib_files).latches; }
 
-Dff_selection resolve_dff_cells(const std::string& lib_files, std::string_view prefer) {
+namespace {
+// The register, reset, clock-gate and latch picks out of one scan.
+Dff_selection select_cells(Cell_scan scan, std::string_view prefer) {
   Dff_selection sel;
-  auto          scan  = scan_cells(lib_files);
   auto&         cells = scan.dffs;
   sel.dont_use        = std::move(scan.dont_use);
   if (auto best = std::min_element(scan.icgs.begin(), scan.icgs.end(), icg_rank_less); best != scan.icgs.end()) {
@@ -1516,6 +2065,11 @@ Dff_selection resolve_dff_cells(const std::string& lib_files, std::string_view p
   }
   std::stable_sort(sel.ladder.begin(), sel.ladder.end(), rank_less);
   return sel;
+}
+}  // namespace
+
+Dff_selection resolve_dff_cells(const std::string& lib_files, std::string_view prefer) {
+  return select_cells(scan_cells(lib_files), prefer);
 }
 
 std::vector<Dff_cell> selection_cells(const Dff_selection& sel) {
@@ -1809,269 +2363,21 @@ void emit_dff_model(hhds::GraphLibrary& outlib, const Dff_cell& dff) {
 }
 
 std::vector<Memory_cell> scan_memory_cells(const std::string& lib_files, std::vector<Memory_skip>* skipped) {
-  return scan_memory_cells_text(read_files(lib_files), skipped);
-}
-
-namespace {
-// `wanted == nullptr` is the RAM inventory: every cell with a `memory()` group.
-// Otherwise the interface of exactly the NAMED cells that have no `memory()`
-// group (standard cells a design instantiates by name): pins and buses, their
-// directions, and which outputs are clock-edge registered. No behavior is read.
-std::vector<Memory_cell> scan_interface_cells_text(const std::string& contents, std::vector<Memory_skip>* skipped,
-                                                   const std::set<std::string>* wanted) {
-  const auto               text = strip_comments(contents);
-  std::vector<Memory_cell> cells;
-  const auto               integer = [](const std::string& value) -> std::optional<int> {
-    int number              = 0;
-    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
-    if (error != std::errc{} || end != value.data() + value.size() || number < 0 || number > 1000000) {
-      return std::nullopt;
-    }
-    return number;
-  };
-  const auto shallow = [](const std::string& body, size_t position) {
-    int  depth = 0;
-    bool quote = false, escape = false;
-    for (size_t i = 0; i < position; ++i) {
-      const auto c = body[i];
-      if (escape) {
-        escape = false;
-        continue;
-      }
-      if (quote && c == '\\') {
-        escape = true;
-        continue;
-      }
-      if (c == '"') {
-        quote = !quote;
-        continue;
-      }
-      if (!quote) {
-        depth += (c == '{') - (c == '}');
-      }
-    }
-    return depth == 0;
-  };
-  // `type()` groups at one scope (library or cell; Liberty allows both). Only
-  // malformed braces are fatal here: a group with absent or contradictory
-  // bit_from/bit_to/bit_width is kept with its error, which only refuses the
-  // library when an accepted RAM bus actually names that type.
-  struct Bus_type {
-    int         hi = 0, lo = 0;
-    std::string error;
-  };
-  const auto bus_types = [&](const std::string& scope) {
-    std::map<std::string, Bus_type> types;
-    std::string                     targs;
-    for (size_t at = find_group(scope, "type", 0, targs); at != std::string::npos; at = find_group(scope, "type", at + 1, targs)) {
-      if (!shallow(scope, at)) {
-        continue;
-      }
-      const auto close = match_brace(scope, at);
-      if (close == std::string::npos) {
-        throw std::runtime_error("unclosed Liberty bus type");
-      }
-      const auto type = top_level_only(scope.substr(at + 1, close - at - 1));
-      const auto hi = integer(scalar_attr(type, "bit_from")), lo = integer(scalar_attr(type, "bit_to"));
-      const auto width = integer(scalar_attr(type, "bit_width"));
-      Bus_type   entry;
-      if (!hi || !lo || !width) {
-        entry.error = "invalid Liberty bus type integer: " + targs;
-      } else if (std::abs(*hi - *lo) + 1 != *width) {
-        entry.error = "inconsistent Liberty bus width: " + targs;
-      } else {
-        entry.hi = *hi;
-        entry.lo = *lo;
-      }
-      types.emplace(unquote_trim(targs), std::move(entry));
-    }
-    return types;
-  };
-  std::string args;
-  for (size_t lib = find_group(text, "library", 0, args); lib != std::string::npos;) {
-    const auto end = match_brace(text, lib);
-    if (end == std::string::npos) {
-      throw std::runtime_error("unclosed Liberty library");
-    }
-    const auto body  = text.substr(lib + 1, end - lib - 1);
-    const auto types = bus_types(body);
-    for (size_t at = find_group(body, "cell", 0, args); at != std::string::npos;) {
-      const auto close = match_brace(body, at);
-      if (close == std::string::npos) {
-        throw std::runtime_error("unclosed Liberty cell");
-      }
-      const auto name = unquote_trim(args);
-      if (wanted != nullptr && !wanted->contains(name)) {
-        at = find_group(body, "cell", close + 1, args);
-        continue;  // only the named cells are parsed
-      }
-      const auto  cell = body.substr(at + 1, close - at - 1);
-      std::string group;
-      auto        memory = find_group(cell, "memory", 0, group);
-      if (wanted != nullptr) {
-        if (memory != std::string::npos) {
-          if (skipped != nullptr) {
-            skipped->push_back(Memory_skip{name, "a Liberty RAM is declared by the memory inventory"});
-          }
-          at = find_group(body, "cell", close + 1, args);
-          continue;
-        }
-        memory = 0;  // no memory() group: the logic-cell branch below
-      }
-      if (memory != std::string::npos) {
-        const auto mend = wanted != nullptr ? std::string::npos : match_brace(cell, memory);
-        if (mend == std::string::npos && wanted == nullptr) {
-          throw std::runtime_error("unclosed Liberty memory");
-        }
-        // A memory cell this inventory cannot represent (a ROM, an inout pin,
-        // an untyped bus, ...) is skipped, not fatal: the selected library is
-        // scanned on every slang read, and a design that never instantiates the
-        // cell must not fail for it. Instantiating a skipped cell stays an
-        // unknown-module error. Contradictions inside an accepted RAM still throw.
-        Memory_cell result;
-        const auto  reason = [&]() -> std::string {
-          result.name = name;
-          result.area = parse_area(cell);
-          if (wanted == nullptr) {
-            const auto info = top_level_only(cell.substr(memory + 1, mend - memory - 1));
-            const auto kind = scalar_attr(info, "type");
-            if (kind != "ram") {
-              return "unsupported Liberty memory type '" + kind + "'";
-            }
-            const auto address_bits = integer(scalar_attr(info, "address_width"));
-            const auto word_bits    = integer(scalar_attr(info, "word_width"));
-            if (!address_bits || !word_bits) {
-              return "invalid Liberty memory address_width/word_width";
-            }
-            if (*address_bits == 0 || *word_bits == 0) {
-              return "empty Liberty RAM";
-            }
-            result.address_bits = *address_bits;
-            result.word_bits    = *word_bits;
-          }
-          std::vector<std::string> address_names;
-          const auto               local  = bus_types(cell);
-          // Preserve declaration order across scalar pins and buses.
-          size_t                   cursor = 0;
-          for (;;) {
-            std::string pargs, bargs;
-            const auto  pin  = find_group(cell, "pin", cursor, pargs);
-            const auto  bus  = find_group(cell, "bus", cursor, bargs);
-            const auto  next = std::min(pin, bus);
-            if (next == std::string::npos) {
-              break;
-            }
-            const auto pend = match_brace(cell, next);
-            if (pend == std::string::npos) {
-              throw std::runtime_error("unclosed Liberty memory pin");
-            }
-            cursor = pend + 1;
-            if (!shallow(cell, next)) {
-              continue;
-            }
-            const auto pin_body = cell.substr(next + 1, pend - next - 1);
-            const auto header   = top_level_only(pin_body);
-            Memory_pin port;
-            port.name        = unquote_trim(next == pin ? pargs : bargs);
-            port.direction   = scalar_attr(header, "direction");
-            port.bus         = next == bus;
-            port.clock_input = scalar_attr(header, "clock") == "true";
-            for (const auto* operation : {"memory_read", "memory_write"}) {
-              std::string memory_args;
-              for (auto m = find_group(pin_body, operation, 0, memory_args); m != std::string::npos;
-                   m      = find_group(pin_body, operation, m + 1, memory_args)) {
-                const auto memory_end = match_brace(pin_body, m);
-                if (memory_end == std::string::npos) {
-                  throw std::runtime_error("unclosed Liberty memory port: " + name);
-                }
-                const auto address = scalar_attr(top_level_only(pin_body.substr(m + 1, memory_end - m - 1)), "address");
-                if (!address.empty()) {
-                  address_names.push_back(address);
-                }
-                port.address_data_input |= port.direction == "input" && std::string_view(operation) == "memory_write";
-              }
-            }
-            if (port.direction == "internal") {
-              continue;  // an internal node, not part of the cell's port list
-            }
-            if (port.direction != "input" && port.direction != "output") {
-              return "unsupported Liberty memory pin direction '" + port.direction + "' on " + port.name;
-            }
-            if (port.direction == "output") {
-              bool        saw_edge = false, only_edges = true;
-              std::string timing_args;
-              for (auto t = find_group(pin_body, "timing", 0, timing_args); t != std::string::npos;
-                   t      = find_group(pin_body, "timing", t + 1, timing_args)) {
-                const auto timing_end = match_brace(pin_body, t);
-                if (timing_end == std::string::npos) {
-                  throw std::runtime_error("unclosed Liberty memory timing: " + name);
-                }
-                const auto timing = top_level_only(pin_body.substr(t + 1, timing_end - t - 1));
-                const auto type   = scalar_attr(timing, "timing_type");
-                const bool edge = (type == "rising_edge" || type == "falling_edge") && !scalar_attr(timing, "related_pin").empty();
-                saw_edge   |= edge;
-                only_edges &= edge;
-              }
-              port.clocked = saw_edge && only_edges;
-            }
-            if (port.bus) {
-              // The innermost scope wins: a cell-level type shadows the library's.
-              const auto type_name = scalar_attr(header, "bus_type");
-              auto       type      = local.find(type_name);
-              if (type == local.end()) {
-                type = types.find(type_name);
-                if (type == types.end()) {
-                  return "missing Liberty bus type '" + type_name + "' on " + port.name;
-                }
-              }
-              if (!type->second.error.empty()) {
-                throw std::runtime_error(type->second.error + " (" + name + ":" + port.name + ")");
-              }
-              port.msb = type->second.hi;
-              port.lsb = type->second.lo;
-            }
-            if (std::ranges::any_of(result.pins, [&](const auto& p) { return p.name == port.name; })) {
-              throw std::runtime_error("duplicate Liberty memory pin: " + name + ":" + port.name);
-            }
-            result.pins.push_back(std::move(port));
-          }
-          if (result.pins.empty()) {
-            return "Liberty RAM has no pins";
-          }
-          if (wanted != nullptr) {
-            // Inputs first, then outputs: the port-id order pass.abc declares for a mapped cell of the
-            // same name (declare_cell), so a standard cell the design instantiated and one the mapper
-            // re-instantiates share one interface, whatever order the Liberty lists the pins in.
-            std::stable_partition(result.pins.begin(), result.pins.end(), [](const auto& p) { return p.direction == "input"; });
-          }
-          for (auto& p : result.pins) {
-            p.address_data_input = p.direction == "input" && !p.clock_input
-                                   && (p.address_data_input || std::ranges::find(address_names, p.name) != address_names.end());
-          }
-          return {};
-        }();
-        if (!reason.empty()) {
-          if (skipped != nullptr) {
-            skipped->push_back(Memory_skip{name, reason});
-          }
-        } else if (const auto duplicate = std::ranges::find_if(cells, [&](const auto& c) { return c.name == name; });
-                   duplicate == cells.end()) {
-          cells.push_back(std::move(result));
-        } else if (duplicate->pins != result.pins || duplicate->word_bits != result.word_bits
-                   || duplicate->address_bits != result.address_bits) {
-          throw std::runtime_error("conflicting Liberty memory interfaces: " + name);
-        }
-      }
-      at = find_group(body, "cell", close + 1, args);
-    }
-    lib = find_group(text, "library", end + 1, args);
+  Interface_visitor scan;
+  scan_liberty_files(lib_files, scan);
+  if (skipped != nullptr) {
+    skipped->insert(skipped->end(), scan.skips.begin(), scan.skips.end());
   }
-  return cells;
+  return std::move(scan.cells);
 }
-}  // namespace
 
 std::vector<Memory_cell> scan_memory_cells_text(const std::string& contents, std::vector<Memory_skip>* skipped) {
-  return scan_interface_cells_text(contents, skipped, nullptr);
+  Interface_visitor scan;
+  scan_liberty_text(contents, scan);
+  if (skipped != nullptr) {
+    skipped->insert(skipped->end(), scan.skips.begin(), scan.skips.end());
+  }
+  return std::move(scan.cells);
 }
 
 std::vector<Memory_cell> scan_logic_cells(const std::string& lib_files, const std::set<std::string>& names,
@@ -2079,7 +2385,12 @@ std::vector<Memory_cell> scan_logic_cells(const std::string& lib_files, const st
   if (names.empty()) {
     return {};
   }
-  return scan_interface_cells_text(read_files(lib_files), skipped, &names);
+  Interface_visitor scan(&names);
+  scan_liberty_files(lib_files, scan);
+  if (skipped != nullptr) {
+    skipped->insert(skipped->end(), scan.skips.begin(), scan.skips.end());
+  }
+  return std::move(scan.cells);
 }
 
 std::string memory_cell_declarations(const std::vector<Memory_cell>& cells) {
@@ -2161,61 +2472,109 @@ std::optional<Clock_gate_form> clock_gate_form(const Comb_cell& cell) {
   return clock_gate_form(cell.function, cell.inputs);
 }
 
+namespace {
+// The default wire load of the FIRST library group. No cell is read.
+class Wire_load_visitor : public Liberty_visitor {
+public:
+  std::optional<Wire_load_model> model;
+
+  bool wants(std::string_view /*args*/) override { return false; }
+  void cell(const Liberty_cursor& /*at*/, std::string_view /*args*/, const std::string& /*body*/) override {}
+  void library_close(const Liberty_cursor& at) override { read(std::string(at.library_text), true); }
+  void input_end(const Liberty_cursor& at, bool unclosed_library) override {
+    if (unclosed_library) {
+      read(std::string(at.library_text), false);
+    }
+  }
+  [[nodiscard]] bool done() const override { return done_; }
+
+private:
+  void read(const std::string& body, bool closed) {
+    done_             = true;
+    const auto header = top_level_only(body);
+    const auto name   = unquote_trim(scalar_attr(header, "default_wire_load"));
+    if (name.empty()) {
+      return;
+    }
+    const double cap_ff  = closed ? library_units(body).cap : 1000;
+    double       res_ohm = 1000;
+    if (const auto unit = unquote_trim(scalar_attr(header, "pulling_resistance_unit")); !unit.empty()) {
+      res_ohm = unit.ends_with("kohm") ? 1000 * std::strtod(unit.c_str(), nullptr) : std::strtod(unit.c_str(), nullptr);
+    }
+    std::string args;
+    for (auto g = find_group(body, "wire_load", 0, args); g != std::string::npos; g = find_group(body, "wire_load", g + 1, args)) {
+      if (unquote_trim(args) != name) {
+        continue;
+      }
+      const auto      end   = match_brace(body, g);
+      const auto      group = body.substr(g + 1, end - g - 1);
+      Wire_load_model m;
+      m.cap_ff_um  = std::strtod(scalar_attr(group, "capacitance").c_str(), nullptr) * cap_ff;
+      m.res_ohm_um = std::strtod(scalar_attr(group, "resistance").c_str(), nullptr) * res_ohm;
+      m.slope_um   = std::strtod(scalar_attr(group, "slope").c_str(), nullptr);
+      for (size_t at = group.find("fanout_length"); at != std::string::npos; at = group.find("fanout_length", at + 1)) {
+        const auto open = group.find('(', at), comma = group.find(',', open), stop = group.find(')', comma);
+        if (open == std::string::npos || comma == std::string::npos || stop == std::string::npos) {
+          break;
+        }
+        const auto fanout = std::strtoul(group.substr(open + 1, comma - open - 1).c_str(), nullptr, 10);
+        const auto length = std::strtod(group.substr(comma + 1, stop - comma - 1).c_str(), nullptr);
+        if (fanout > 0 && length >= 0) {
+          m.length_um[static_cast<unsigned>(fanout)] = length;
+        }
+      }
+      if (!m.length_um.empty()) {
+        model = std::move(m);
+      }
+      return;
+    }
+  }
+  bool done_ = false;
+};
+
+// The first nom_voltage the libraries state.
+class Voltage_visitor : public Liberty_visitor {
+public:
+  std::string value;
+
+  void cell(const Liberty_cursor& /*at*/, std::string_view /*args*/, const std::string& /*body*/) override {}
+  void library_open(const Liberty_cursor& at, std::string_view /*args*/) override {
+    read(at.file_so_far.substr(std::min(file_seen_, at.file_so_far.size())));
+    file_seen_ = at.file_so_far.size();
+  }
+  void library_close(const Liberty_cursor& at) override { read(at.library_text); }
+  void input_end(const Liberty_cursor& at, bool unclosed_library) override {
+    if (unclosed_library) {
+      read(at.library_text);
+    }
+    read(at.file_so_far.substr(std::min(file_seen_, at.file_so_far.size())));
+    file_seen_ = 0;
+  }
+
+private:
+  void read(std::string_view text) {
+    if (value.empty()) {
+      value = scalar_attr(std::string(text), "nom_voltage");
+    }
+  }
+  size_t file_seen_ = 0;
+};
+}  // namespace
+
 std::optional<Wire_load_model> default_wire_load(const std::string& lib_files) {
-  const auto text = strip_comments(read_files(lib_files));
-  std::string args;
-  const auto  lib = find_group(text, "library", 0, args);
-  if (lib == std::string::npos) {
-    return std::nullopt;
-  }
-  const auto close  = match_brace(text, lib);
-  const auto header = top_level_only(text.substr(lib + 1, close - lib - 1));
-  const auto name   = unquote_trim(scalar_attr(header, "default_wire_load"));
-  if (name.empty()) {
-    return std::nullopt;
-  }
-  const auto units    = electrical_units(text);
-  const double cap_ff = units.empty() ? 1000 : units.begin()->second.cap;
-  double       res_ohm = 1000;
-  if (const auto unit = unquote_trim(scalar_attr(header, "pulling_resistance_unit")); !unit.empty()) {
-    res_ohm = unit.ends_with("kohm") ? 1000 * std::strtod(unit.c_str(), nullptr) : std::strtod(unit.c_str(), nullptr);
-  }
-  for (auto g = find_group(text, "wire_load", lib + 1, args); g != std::string::npos && g < close;
-       g      = find_group(text, "wire_load", g + 1, args)) {
-    if (unquote_trim(args) != name) {
-      continue;
-    }
-    const auto      end  = match_brace(text, g);
-    const auto      body = text.substr(g + 1, end - g - 1);
-    Wire_load_model m;
-    m.cap_ff_um  = std::strtod(scalar_attr(body, "capacitance").c_str(), nullptr) * cap_ff;
-    m.res_ohm_um = std::strtod(scalar_attr(body, "resistance").c_str(), nullptr) * res_ohm;
-    m.slope_um   = std::strtod(scalar_attr(body, "slope").c_str(), nullptr);
-    for (size_t at = body.find("fanout_length"); at != std::string::npos; at = body.find("fanout_length", at + 1)) {
-      const auto open = body.find('(', at), comma = body.find(',', open), stop = body.find(')', comma);
-      if (open == std::string::npos || comma == std::string::npos || stop == std::string::npos) {
-        break;
-      }
-      const auto fanout = std::strtoul(body.substr(open + 1, comma - open - 1).c_str(), nullptr, 10);
-      const auto length = std::strtod(body.substr(comma + 1, stop - comma - 1).c_str(), nullptr);
-      if (fanout > 0 && length >= 0) {
-        m.length_um[static_cast<unsigned>(fanout)] = length;
-      }
-    }
-    if (m.length_um.empty()) {
-      return std::nullopt;
-    }
-    return m;
-  }
-  return std::nullopt;
+  Wire_load_visitor scan;
+  scan_liberty_files(lib_files, scan);
+  return std::move(scan.model);
 }
 
 std::optional<Tech_proxy> tech_proxy(const std::string& lib_files, std::string* why) {
-  const auto contents = read_files(lib_files);
+  // ONE pass: the combinational inventory, the register pick and the supply.
+  Each<Comb_visitor, Cell_scan_visitor, Voltage_visitor> scan;
+  scan_liberty_files(lib_files, scan);
   Tech_proxy proxy;
   // cell_truth repeats a one-input table over 64 bits: f(0)=1, f(1)=0.
-  const Comb_cell* pick = nullptr;
-  const auto       cells = scan_comb_cells_text(contents);
+  const Comb_cell* pick  = nullptr;
+  const auto&      cells = scan.get<Comb_visitor>().cells;
   for (const auto& cell : cells) {
     if (cell.inputs.size() == 1 && !cell.physical_barrier && cell.area > 0 && cell_truth(cell) == 0x5555555555555555ULL
         && (!pick || std::tie(cell.area, cell.name) < std::tie(pick->area, pick->name))) {
@@ -2237,13 +2596,13 @@ std::optional<Tech_proxy> tech_proxy(const std::string& lib_files, std::string* 
     // ohm * fF = 1e-3 ps
     proxy.not_fo4_ps = pick->intrinsic_ps + pick->resistance_ohm * 4 * proxy.not_cin_ff / 1000;
   }
-  if (const auto flop = find_dff_cell(lib_files)) {
+  if (const auto flop = select_cells(std::move(scan.get<Cell_scan_visitor>().out), {}).base) {
     proxy.flop_cell        = flop->name;
     proxy.flop_area        = flop->area;
     proxy.flop_clk_to_q_ps = flop->clk_to_q_ps;
     proxy.flop_setup_ps    = flop->setup_ps;
   }
-  const auto voltage = scalar_attr(strip_comments(contents), "nom_voltage");
+  const auto& voltage = scan.get<Voltage_visitor>().value;
   char*      end     = nullptr;
   const auto v       = std::strtod(voltage.c_str(), &end);
   if (!voltage.empty() && end != voltage.c_str() && std::isfinite(v) && v > 0) {

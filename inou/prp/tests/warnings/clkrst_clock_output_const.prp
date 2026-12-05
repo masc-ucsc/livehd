@@ -1,0 +1,18 @@
+/*
+:name: clkrst_clock_output_const
+:type: warning
+:stage: lgraph
+:warning: register .r. of .clkrst_clock_output_const. is clocked by a constant: it never ticks and is simplified away
+*/
+// docs 07-typesystem (user ruling 2026-12-04): a `Clock` output may be tied to
+// a constant; a register an instantiator clocks through it never ticks, so it
+// is the one warned about and simplified away.
+mod kc() -> (o:Clock@[0]) {
+  o = true
+}
+pub mod clkrst_clock_output_const(d:U8) -> (q:U8@[1]) {
+  const k = kc()
+  reg r:U8:[clock_pin=k.o] = 0   // locate_warning_here
+  q = r
+  r = d
+}

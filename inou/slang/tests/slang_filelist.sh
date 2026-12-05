@@ -67,15 +67,32 @@ module plus(output [7:0] y);
 assign y = `VALUE_A ^ `VALUE_B;
 endmodule
 SV
-printf '"+incdir+%s"\n+incdir+%s+%s\n%s\n' "$SPECIAL" "$PWD/$WD/inc_a" "$PWD/$WD/inc_b" "$PWD/$WD/plus.sv" > "$WD/inner.f"
+# A vendor filelist also carries `-sverilog` (VCS: read as SystemVerilog) and warn/error message-id
+# switches in the `-name=ids`, `+name=ids` and `+name+ids` spellings. slang has no such options; lhd
+# ignores them inside a command file and on the raw arguments, for both slang-based readers.
+printf -- '-sverilog\n-warn=noTFIPC\n+warn=noPCWM,noUII\n-error=noMPD\n+error=IWNF\n+warn+all\n+error+10\n"+incdir+%s"\n+incdir+%s+%s\n%s\n' "$SPECIAL" "$PWD/$WD/inc_a" "$PWD/$WD/inc_b" "$PWD/$WD/plus.sv" > "$WD/inner.f"
 printf -- '-f "%s"\n' "$PWD/$WD/inner.f" > "$WD/outer.f"
 ${LHD} compile --top plus --workdir "$WD/plus_work" --emit verilog:"$WD/plus.v" \
-  -- -f "$WD/outer.f" > "$WD/plus.log" 2>&1 || { cat "$WD/plus.log"; exit 1; }
+  -- -sverilog +warn=all -error=noZONMCM -f "$WD/outer.f" > "$WD/plus.log" 2>&1 || { cat "$WD/plus.log"; exit 1; }
 cat > "$WD/plus_gold.v" <<'SV'
 module plus(output [7:0] y); assign y = 8'hff; endmodule
 SV
 ${LHD} lec --impl "$WD/plus.v" --ref "$WD/plus_gold.v" --top plus \
   --set formal.effort=proof --workdir "$WD/plus_lec" -q > "$WD/plus_lec.log" 2>&1 \
   || { cat "$WD/plus_lec.log"; exit 1; }
+${LHD} compile --reader yosys --top plus --workdir "$WD/plus_yosys_work" --emit verilog:"$WD/plus_yosys.v" \
+  -- -sverilog +warn=all -error=noZONMCM -f "$WD/outer.f" > "$WD/plus_yosys.log" 2>&1 || { cat "$WD/plus_yosys.log"; exit 1; }
+${LHD} lec --impl "$WD/plus_yosys.v" --ref "$WD/plus_gold.v" --top plus \
+  --set formal.effort=proof --workdir "$WD/plus_yosys_lec" -q > "$WD/plus_yosys_lec.log" 2>&1 \
+  || { cat "$WD/plus_yosys_lec.log"; exit 1; }
+# Only the listed vendor flags are dropped: any other unknown flag remains a command-line error.
+if ${LHD} compile --top plus --workdir "$WD/plus_bad_work" --emit verilog:"$WD/plus_bad.v" \
+  -- +lint=all -f "$WD/outer.f" > "$WD/plus_bad.log" 2>&1; then
+  echo "FAIL(filelist): an unknown vendor flag was accepted"
+  exit 1
+fi
+# slang's own escape hatch covers the rest.
+${LHD} compile --top plus --workdir "$WD/plus_ign_work" --emit verilog:"$WD/plus_ign.v" \
+  -- --cmd-ignore +lint,0 +lint=all -f "$WD/outer.f" > "$WD/plus_ign.log" 2>&1 || { cat "$WD/plus_ign.log"; exit 1; }
 echo "PASS(filelist)"
 exit 0

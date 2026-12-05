@@ -4628,6 +4628,174 @@ static void fold_constant_flop_enables(hhds::Graph* graph) {
   }
 }
 
+// A clock that never takes an edge: a constant (an unconnected clock reads
+// `0ub?`), or a Clock_cell whose reference never ticks or whose enable is held
+// at 0.
+static bool clock_never_ticks(const hhds::Pin_class& clk, int hops = 8) {
+  if (clk.is_invalid() || hops <= 0) {
+    return false;
+  }
+  if (clk.is_const()) {
+    return true;
+  }
+  if (is_graph_input_pin(clk)) {
+    return false;
+  }
+  const auto node = clk.get_master_node();
+  if (node.is_invalid() || type_op_of(node) != Ntype_op::Clock_cell) {
+    return false;
+  }
+  const auto en = livehd::graph_util::get_driver_of_sink_name(node, "en");
+  if (!en.is_invalid() && en.is_const() && const_of(en).is_known_false()) {
+    return true;
+  }
+  return clock_never_ticks(livehd::graph_util::get_driver_of_sink_name(node, "clk_ref"), hops - 1);
+}
+
+// User ruling 2026-12-04: state on a clock that never ticks is not an error
+// (blocks tie a clock off to disable logic). tolg warns (`clock-const`,
+// `clock-const-bind`) and the state is simplified away here, so every flow
+// that folds a body (compile, the per-instance specialization, sim, synth)
+// agrees with the emitted Verilog, where `posedge 1'b0` never fires.
+//
+// A register never loads, so it reads `?` unless it has a value that needs no
+// edge: a power-on `initial` (no reset), or the value of an asynchronous
+// reset. A synchronous reset never lands. The logic only the register read is
+// collected by the dead-node cleanup that follows. A fluid flop's three
+// outputs (q, qValid, dinRetry) are unknown alike.
+//
+// A memory port on such a clock never commits: a write port, or a registered
+// read port, is idled (enable 0), the form LiveHD's own ROM emission uses for
+// an unused port. An asynchronous read needs no clock and is left alone.
+//
+// A Clock_cell that never opens becomes the constant 0, so a callee clocked
+// through it is specialized like one clocked by a constant.
+static void fold_constant_clock_state(hhds::Graph* graph) {
+  namespace gu = livehd::graph_util;
+  std::vector<hhds::Node_class> flops;
+  std::vector<hhds::Node_class> memories;
+  std::vector<hhds::Node_class> gates;
+  for (auto node : graph->body().nodes()) {
+    const auto op = type_op_of(node);
+    if ((op == Ntype_op::Flop || op == Ntype_op::Fflop) && clock_never_ticks(gu::get_driver_of_sink_name(node, "clock_pin"))) {
+      flops.push_back(node);
+    } else if (op == Ntype_op::Memory) {
+      memories.push_back(node);
+    } else if (op == Ntype_op::Clock_cell && clock_never_ticks(node.create_driver_pin(0))) {
+      gates.push_back(node);
+    }
+  }
+  const auto unknown_of = [&](const hhds::Pin_class& q) {
+    const auto bits = gu::bits_of(q);
+    if (bits <= 0) {
+      return create_const(*graph, *Dlop::unknown());
+    }
+    return create_const(*graph, *Dlop::from_binary(std::string(static_cast<size_t>(bits), '?'), gu::is_unsign(q)));
+  };
+  for (auto& flop : flops) {
+    hhds::Pin_class value;  // invalid: unknown
+    if (type_op_of(flop) == Ntype_op::Flop) {
+      const auto rst      = gu::get_driver_of_sink_name(flop, "reset_pin");
+      const auto initial  = gu::get_driver_of_sink_name(flop, "initial");
+      const auto async    = gu::get_driver_of_sink_name(flop, "async");
+      const bool is_async = !rst.is_invalid() && !async.is_invalid() && async.is_const() && const_of(async).is_known_true();
+      if (!initial.is_invalid() && (rst.is_invalid() || is_async)) {
+        if (!initial.is_const()) {
+          continue;  // an asynchronous load of a signal: a latch on the reset, kept
+        }
+        value = initial;
+      }
+    }
+    std::vector<hhds::Pin_class> outs;
+    for (auto dpin : flop.out_sorted_pins()) {
+      outs.push_back(dpin);
+    }
+    for (const auto& dpin : outs) {
+      std::vector<hhds::Pin_class> sinks;
+      for (const auto& e : dpin.out_edges()) {
+        sinks.push_back(e.sink);
+      }
+      if (sinks.empty()) {
+        continue;
+      }
+      const auto replacement = value.is_invalid() || dpin.get_port_id() != 0 ? unknown_of(dpin) : value;
+      for (auto& sink : sinks) {
+        sink.del_sink(dpin);
+        replacement.connect_sink(sink);
+      }
+    }
+    livehd::cprop_value::retire(flop);
+  }
+  // A clock gate that never opens is the constant it idles at: a callee clocked
+  // through it then sees a constant clock and is specialized like any other.
+  for (auto it = gates.rbegin(); it != gates.rend(); ++it) {  // a chain: the last gate first
+    auto&                        gate = *it;
+    const auto                   out  = gate.create_driver_pin(0);
+    std::vector<hhds::Pin_class> sinks;
+    for (const auto& e : out.out_edges()) {
+      sinks.push_back(e.sink);
+    }
+    if (!sinks.empty()) {
+      const auto zero = create_const(*graph, *Dlop::create_integer(0));
+      for (auto& sink : sinks) {
+        sink.del_sink(out);
+        zero.connect_sink(sink);
+      }
+    }
+    livehd::cprop_value::retire(gate);
+  }
+  constexpr int stride  = static_cast<int>(Ntype::Memory_port_stride);
+  const auto    mem_pid = [](std::string_view name) { return static_cast<int>(Ntype::get_sink_pid(Ntype_op::Memory, name)); };
+  for (auto& mem : memories) {
+    absl::flat_hash_map<int, hhds::Pin_class> clock;   // port -> its clock driver
+    absl::flat_hash_map<int, hhds::Pin_class> enable;  // port -> its enable driver
+    absl::flat_hash_map<int, int64_t>         rdport;  // port -> 0 write, 1 async read, 2 sync read
+    std::vector<int>                          ports;   // every port has an address
+    bool                                      sync_rd = false;
+    for (auto sink : mem.inp_sorted_pins()) {  // read-only walk
+      const auto pid = static_cast<int>(sink.get_port_id());
+      const auto drv = sink.get_driver_pin();
+      if (pid == mem_pid("type")) {
+        sync_rd = drv.is_const() && const_of(drv).is_just_i64() && const_of(drv).to_just_i64() == 1;
+      } else if (pid == mem_pid("update")) {
+        continue;
+      } else if (pid % stride == mem_pid("addr")) {
+        ports.push_back(pid / stride);
+      } else if (pid % stride == mem_pid("clock_pin")) {
+        clock[pid / stride] = drv;
+      } else if (pid % stride == mem_pid("enable")) {
+        enable[pid / stride] = drv;
+      } else if (pid % stride == mem_pid("rdport")) {
+        rdport[pid / stride] = drv.is_const() && const_of(drv).is_just_i64() ? const_of(drv).to_just_i64() : -1;
+      }
+    }
+    if (clock.empty()) {
+      continue;
+    }
+    for (const auto port : ports) {
+      // One clock sink clocks every port; several clock each their own.
+      const auto cit = clock.size() == 1 ? clock.begin() : clock.find(port);
+      if (cit == clock.end() || !clock_never_ticks(cit->second)) {
+        continue;
+      }
+      const auto rit  = rdport.find(port);
+      const auto kind = rit == rdport.end() ? int64_t{0} : rit->second;
+      if (kind < 0 || (kind == 1 && !sync_rd)) {
+        continue;  // an asynchronous read (or an unknown port kind): no clock to wait for
+      }
+      if (const auto eit = enable.find(port);
+          eit != enable.end() && eit->second.is_const() && const_of(eit->second).is_known_false()) {
+        continue;  // already idle
+      }
+      auto en = gu::setup_sink_pid(mem, static_cast<hhds::Port_id>(port * stride + mem_pid("enable")));
+      if (enable.contains(port)) {
+        en.del_sink();
+      }
+      en.connect_driver(create_const(*graph, *Dlop::create_integer(0)));
+    }
+  }
+}
+
 // The region passes that follow the forward scalar sweep, in classic order.
 // pass.aegraph reuses them verbatim as its post steps (vector-mux narrowing,
 // muxctx, flop-enable folding, ...) until each becomes a native rule, so the
@@ -4656,6 +4824,7 @@ void Cprop::region_passes() {
     }
   }
   fold_constant_flop_enables(current_graph);
+  fold_constant_clock_state(current_graph);
   cleanup_dead_nodes(current_graph, post_nodes_);
 }
 

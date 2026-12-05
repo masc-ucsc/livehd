@@ -3054,6 +3054,12 @@ std::vector<V> Gen::clock_enables(V clock, const std::string& what, bool* invert
     if (k_->ops[id].kind == Tape::K::clock) {
       return enables;
     }
+    if (k_->ops[id].kind == Tape::K::constant || k_->ops[id].kind == Tape::K::constant_words) {
+      // A clock tied to a constant never takes an edge (user ruling 2026-12-04: a warning at compile, and the fold
+      // normally removes the state before it gets here): one enable that is never set holds the element forever.
+      enables.push_back(k_->constant(1, 0, true));
+      return enables;
+    }
     if (k_->ops[id].kind == Tape::K::wire) {
       // The clock arrives through a net that is assigned further down (the instance was called early,
       // on a ring of instances): what gates it is known once the walk is over. Until then one

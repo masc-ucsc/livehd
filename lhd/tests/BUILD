@@ -2665,6 +2665,15 @@ sh_test(
     data = _FLOW_DATA + ["//inou/prp:abc_tests"],
 )
 
+# A Liberty bundle (multi-bit cell: ASAP7 DFFHQNV2X) is one scalar port per member: the instance binds through
+# the slang reader, survives mapping and is timed through its member arcs.
+sh_test(
+    name = "lhd_liberty_bundle_test",
+    size = "medium",
+    srcs = ["lhd_liberty_bundle_test.sh"],
+    data = _FLOW_DATA + ["//inou/prp:abc_tests"],
+)
+
 sh_test(
     name = "lhd_abc_clock_edges_test",
     size = "large",

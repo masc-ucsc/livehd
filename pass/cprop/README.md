@@ -167,6 +167,16 @@ Clock, reset, initialization, and the state width/sign are preserved. Pipeline
 Flops, latches, and shared `din` cones do not receive this enable transformation. Index Muxes and unknown constant operands are also left
 outside the rewrite.
 
+State on a clock that never ticks is removed by the same region passes
+(`fold_constant_clock_state`, user ruling 2026-12-04; `upass.tolg` emits the
+`clock-const` / `clock-const-bind` warning). A Flop or Fflop whose `clock_pin`
+is a constant, or a `Clock_cell` whose enable is held at 0, never loads: its
+readers get `?`, or the `initial` value when no clock edge is needed for it (a
+power-on value with no reset, or an asynchronous reset). A memory port on such
+a clock is idled (enable 0); an asynchronous read is left alone. A `Clock_cell`
+that never opens becomes the constant 0, so `pass.specialize` gives a callee
+clocked through it its own copy.
+
 Regression coverage includes exhaustive small control spaces, decoded and
 unproven Hotmuxes, implicit-zero defaults, signed data, wide selectors, shared
 cones, pipeline holds, and a 2048-level chain with a linear generated-size bound.

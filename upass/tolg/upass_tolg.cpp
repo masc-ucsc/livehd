@@ -438,13 +438,17 @@ std::optional<livehd::port_reach::Def_reach> callee_reach(const std::shared_ptr<
   return livehd::port_reach::stamped(*g);
 }
 
-// User ruling 2026-09-28 (27): a register whose clock resolves to a constant
-// is a compile error. These read it off LOWERED bodies: a callee is lowered
+// User ruling 2026-12-04 (replaces rulings 27/41/42/80, which made it a compile
+// error): a register or memory port whose clock resolves to a constant never
+// ticks. Blocks tie a clock off to disable logic, so it is a WARNING and the
+// state is simplified away (pass/cprop fold_constant_clock_state: the register
+// reads `?` unless an async reset or a power-on `initial` gives it a value).
+// These read it off LOWERED bodies: a callee is lowered
 // before its callers (lowering_order), and a body the compile cache restored
 // reads the same, so the answer never depends on the cache state. Every copy,
 // alias and typed read of a clock is just an edge (or a Get_mask) here.
 
-// The register a constant clock reaches: the one a constant-clock error names.
+// The register a constant clock reaches: the one a constant-clock warning names.
 struct Clocked_state {
   std::string        name{};          // "" for an anonymous (compiler-inserted) register
   std::string        owner{};         // the graph (module) declaring it
@@ -693,6 +697,15 @@ constexpr int kClockHops = 8;  // bounds a backward clock-path fold
         return std::nullopt;
       }
       const auto oname = out.get_pin_name();
+      // The body drives the output with a constant whatever its inputs are (a
+      // `Clock` output tied off).
+      if (child->get_io()->has_output(oname)) {
+        if (const auto osink = child->get_output_pin(oname); !osink.is_invalid()) {
+          if (const auto v = clock_const_of(osink.get_driver_pin(), {}, hops - 1)) {
+            return v;
+          }
+        }
+      }
       for (const auto& op : gu::inp_sink_drivers(n)) {
         if (const auto v = operand(op.driver)) {
           for (const auto& [o, ov] : const_clock_reach(child, op.sink.get_pin_name(), *v).outputs) {
@@ -5475,35 +5488,41 @@ private:
         // 2c-wire — a wire clock signal (a gated/derived clock): use its DRIVER
         // (din) directly, not the passthrough buffer (cgen drops a buffer whose
         // only consumer is a flop control pin).
-        const auto cp = info.clock_pin_is_const ? Pin{} : resolve_attr_signal(info.clock_pin_name);
-        // User rulings 27/41/80: a register clocked by a constant never ticks
-        // in the emitted Verilog while `lhd sim` steps it, whatever the front
-        // end: `const k = 0` then `clock_pin=k`, a Verilog `posedge` on a
-        // tied-off or unconnected (`0ub?`) wire, or on a gate a constant holds
-        // (a `Clock_cell` whose enable is 0, a buffer instance fed a constant).
-        // A constant bound to a callee's clock input is caught at the call
+        auto cp = info.clock_pin_is_const ? Pin{} : resolve_attr_signal(info.clock_pin_name);
+        // User ruling 2026-12-04: a register clocked by a constant never ticks,
+        // whatever the front end: `const k = 0` then `clock_pin=k`, a Verilog
+        // `posedge` on a tied-off or unconnected (`0ub?`) wire, or on a gate a
+        // constant holds (a `Clock_cell` whose enable is 0, a buffer instance
+        // fed a constant). Blocks do this to disable logic: warn, and wire the
+        // constant itself as the clock so the fold that follows removes the
+        // register and the logic only it reads (fold_constant_clock_state). A
+        // constant bound to a callee's clock input is reported at the call
         // (check_const_clock_bind).
-        if (info.clock_pin_is_const || clock_const_of(cp, {}, kClockHops)) {
-          const auto top = lnast_->get_top_module_name();
-          error_hint_at(info.decl_nid,
-                        {"clock-const", "time"},
-                        std::format("register `{}` of `{}` is clocked by a constant", name, top.substr(top.rfind('.') + 1)),
-                        lnast_->is_verilog_origin() ? "a constant never ticks: clock it by a clock signal"
-                                                    : "a constant never ticks: clock it by a clock signal (`clock_pin=clk`), "
-                                                      "or drop `clock_pin` for the implicit clock");
-        }
-        if (cp.is_invalid()) {
-          if (!info.clock_pin_is_const) {
-            error_here(
-                "upass.tolg: reg '{}' names clock_pin '{}' but '{}' has "
-                "no such input/wire",
-                name,
-                info.clock_pin_name,
-                lnast_->get_top_module_name());
-          }
+        if (cp.is_invalid() && !info.clock_pin_is_const) {
+          error_here(
+              "upass.tolg: reg '{}' names clock_pin '{}' but '{}' has "
+              "no such input/wire",
+              name,
+              info.clock_pin_name,
+              lnast_->get_top_module_name());
           continue;
         }
-        check_clock_pin_class(info.decl_nid, std::format("register `{}`", name), info.clock_pin_name, cp);
+        const auto stopped
+            = info.clock_pin_is_const ? std::optional<Dlop>(*Dlop::create_integer(0)) : clock_const_of(cp, {}, kClockHops);
+        if (stopped) {
+          const auto top = lnast_->get_top_module_name();
+          warn_hint_at(info.decl_nid,
+                       {"clock-const", "time"},
+                       std::format("register `{}` of `{}` is clocked by a constant: it never ticks and is simplified away",
+                                   name,
+                                   top.substr(top.rfind('.') + 1)),
+                       lnast_->is_verilog_origin() ? "clock it by a clock signal if it should tick"
+                                                   : "clock it by a clock signal (`clock_pin=clk`), or drop `clock_pin` for the "
+                                                     "implicit clock, if it should tick");
+          cp = create_const(*g_, *stopped);
+        } else {
+          check_clock_pin_class(info.decl_nid, std::format("register `{}`", name), info.clock_pin_name, cp);
+        }
         setup_sink_by_name(flop, "clock_pin").connect_driver(cp);
       } else if (!clock_name_.empty()) {
         setup_sink_by_name(flop, "clock_pin").connect_driver(clock_pin());
@@ -12516,30 +12535,31 @@ private:
     return false;
   }
 
-  // Rulings 42/80: a memory port clocked by a constant (a folded `clock_pin`,
-  // a Verilog `posedge` on a tied-off or unconnected wire, a gate a constant
-  // holds off) never takes an edge in the emitted Verilog while `lhd sim`
-  // steps it. A constant reaching the clock through an instance input is
-  // caught at the call (check_const_clock_bind). `at` locates the report.
+  // User ruling 2026-12-04: a memory port clocked by a constant (a folded
+  // `clock_pin`, a Verilog `posedge` on a tied-off or unconnected wire, a gate
+  // a constant holds off) never takes an edge: a warning, and the fold idles
+  // the port (fold_constant_clock_state). A constant reaching the clock through
+  // an instance input is reported at the call (check_const_clock_bind). `at`
+  // locates the report.
   void check_mem_const_clock(const hhds::Node_class& mem, const Lnast_nid& at, std::string_view name) {
     const auto clock_pid = static_cast<int>(Ntype::get_sink_pid(Ntype_op::Memory, "clock_pin"));
     for (auto sink : mem.inp_sorted_pins()) {  // read-only walk
       if (static_cast<int>(sink.get_port_id()) % kMemPortStride == clock_pid
           && clock_const_of(sink.get_driver_pin(), {}, kClockHops) && !mem_clock_users(mem, sink.get_port_id()).empty()) {
-        error_hint_at(at,
-                      {"clock-const", "time"},
-                      std::format("{} is clocked by a constant",
-                                  clocked_state_label("memory", name, mem_clock_port(mem, sink.get_port_id()))),
-                      lnast_->is_verilog_origin() ? "a constant never ticks: clock it by a clock signal"
-                                                  : "a constant never ticks: name a `Clock` in `clock_pin=`, or drop "
-                                                    "`clock_pin` for the implicit clock");
+        warn_hint_at(at,
+                     {"clock-const", "time"},
+                     std::format("{} is clocked by a constant: it never commits and is idled",
+                                 clocked_state_label("memory", name, mem_clock_port(mem, sink.get_port_id()))),
+                     lnast_->is_verilog_origin() ? "clock it by a clock signal if it should commit"
+                                                 : "name a `Clock` in `clock_pin=`, or drop `clock_pin` for the implicit "
+                                                   "clock, if it should commit");
       }
     }
   }
 
   // The clocks of a memory no `reg` declares (a `__memory(cfg)` cell): the
-  // same rules as a `reg` memory's `clock_pin` -- never a constant, a `Reset`
-  // or data -- checked once the body is wired.
+  // same rules as a `reg` memory's `clock_pin` -- never a `Reset` or data, and
+  // a constant is warned about -- checked once the body is wired.
   void check_builtin_memory_clocks() {
     namespace gu = livehd::graph_util;
     absl::flat_hash_set<uint64_t> declared;
@@ -12643,8 +12663,8 @@ private:
   // the call by check_clock_reset_bind) or a `Clock` output. Any other reader
   // uses the clock as DATA -- legal only when its whole cone ends in
   // properties (`assert(clk < 1000)`, the debug cycle-count view). A `Clock`
-  // output takes a Clock (never a constant, never data), and a register's
-  // clock pin never names a `Reset`.
+  // output takes a Clock, never data (a constant ties it off: the readers
+  // warn `clock-const`), and a register's clock pin never names a `Reset`.
   void check_clock_reset_flow() {
     namespace gu = livehd::graph_util;
     if (lnast_->is_verilog_origin()) {
@@ -12828,7 +12848,9 @@ private:
         }
       }
     }
-    // A `Clock` output passes a Clock through: never a constant, never data.
+    // A `Clock` output passes a Clock through: never data. A constant is a
+    // clock that never ticks (user ruling 2026-12-04): the registers an
+    // instantiator clocks with it are the ones warned about (`clock-const`).
     for (const auto& e : io.outputs) {
       if (e.sig != Io_sig::clock) {
         continue;
@@ -12840,15 +12862,12 @@ private:
         continue;
       }
       const auto cls = pin_signal_class(drv);
-      if (drv.is_const() || (cls && *cls != Io_sig::clock)) {
+      if (!drv.is_const() && cls && *cls != Io_sig::clock) {
         error_hint_at(output_decl(oname),
-                      {drv.is_const() ? "clock-const-bind" : "clock-bind-not-clock", "type"},
-                      drv.is_const()
-                          ? std::format("`Clock` output `{}` is driven by a constant: a Clock is never a constant",
-                                        std::string(canon_io_name(e.name)))
-                          : std::format("`Clock` output `{}` is driven by {}, not by a Clock (there are no derived clocks)",
-                                        std::string(canon_io_name(e.name)),
-                                        *cls == Io_sig::reset ? "a `Reset`" : "data"),
+                      {"clock-bind-not-clock", "type"},
+                      std::format("`Clock` output `{}` is driven by {}, not by a Clock (there are no derived clocks)",
+                                  std::string(canon_io_name(e.name)),
+                                  *cls == Io_sig::reset ? "a `Reset`" : "data"),
                       "drive a `Clock` output from a `Clock` input");
       }
     }
@@ -13017,43 +13036,26 @@ private:
     }
   }
 
-  // User ruling 2026-09-28 (27): a constant bound to callee input `pname` is a
-  // compile error only when it leaves a register clocked by a constant -- in
-  // the callee, or in an instance below it (the implicit-clock auto-wire
-  // included): the emitted Verilog never ticks it (what LEC and Verilator see)
-  // while `lhd sim` steps every clock port. A clk/clock-named input that clocks
-  // nothing is plain data, and a body-less lg: black box proves nothing either
-  // way. `from_default`: the call omits `pname`, which takes its declared
+  // User ruling 2026-12-04: a constant bound to callee input `pname` is worth a
+  // WARNING only when it leaves a register (or a live memory port) clocked by a
+  // constant -- in the callee, or in an instance below it (the implicit-clock
+  // auto-wire included). That state never ticks: pass.specialize gives the
+  // instance its own copy of the callee and the fold removes the state there
+  // (fold_constant_clock_state), so sim, LEC and the emitted Verilog agree. A
+  // clk/clock-named or `Clock`-typed input that clocks nothing is plain data,
+  // and a body-less lg: black box proves nothing either way. Returns whether
+  // the constant leaves such state (the warning was emitted). `from_default`: the call omits `pname`, which takes its declared
   // default. `bound` maps every input of the call to its resolved driver
   // (actual, positional or named, or declared default).
-  void check_const_clock_bind(const Lnast_nid& nid, hhds::GraphIO& gio, std::string_view pname, const Pin& value,
+  bool check_const_clock_bind(const Lnast_nid& nid, hhds::GraphIO& gio, std::string_view pname, const Pin& value,
                               const Lnast* callee_ln, const absl::flat_hash_map<std::string, Pin>& bound,
                               bool from_default = false) {
-    // docs 04b "Implicit clock and reset": binding a constant to a `Clock`
-    // input is ALWAYS a compile error, whether or not a register reads it (a
-    // `Bool` input is data whatever its name). A Verilog-origin callee's
-    // clock is recognized by name, so it keeps the register-reach rule below.
-    if (callee_ln != nullptr && !callee_ln->is_verilog_origin() && is_clock_input(callee_ln->io_meta(), pname)) {
-      const auto callee_nm = callee_ln->get_top_module_name();
-      error_hint_at(nid,
-                    {"clock-const-bind", "time"},
-                    std::format("`Clock` input `{}` of `{}` is {} a constant: a Clock is never bound to a constant",
-                                pname,
-                                callee_nm.substr(callee_nm.rfind('.') + 1),
-                                from_default ? "omitted and defaults to" : "bound to"),
-                    from_default ? std::format("drop the constant default of `{}` so an omitted `{}` is wired to the caller's "
-                                               "clock, or pass a clock signal",
-                                               pname,
-                                               pname)
-                                 : std::format("omit `{}` to wire the caller's implicit clock, or pass a `Clock` signal", pname));
-      return;
-    }
     const auto child = gio.has_graph() ? gio.get_graph() : nullptr;
     if (!child || lowering_pass().pending.contains(child->get_name())) {
-      return;
+      return false;
     }
-    // Rulings 41/42/80: an unconnected clock (`.clk()` reads `0ub?`) is a
-    // constant too, and a memory port's clock is checked like a register's.
+    // An unconnected clock (`.clk()` reads `0ub?`) is a constant too, and a
+    // memory port's clock is checked like a register's.
     const auto& cval     = livehd::graph_util::const_of(value);
     const auto& reach    = const_clock_reach(child, pname, cval);
     // A port of the callee's own memory whose enable this call holds at 0
@@ -13073,7 +13075,7 @@ private:
       }
     }
     if (state == nullptr) {
-      return;
+      return false;
     }
     const std::string               what  = clocked_state_label(state->memory ? "memory" : "register", state->name, state->port);
     const auto                      owner = source_module_name(state->owner);
@@ -13090,41 +13092,55 @@ private:
     const auto  how         = from_default  ? "omitted and defaults to a constant"
                               : unconnected ? "unconnected (or `x`)"
                                             : "bound to a constant";
+    // The state never ticks (a register is simplified away, a memory port
+    // idled): the hint says how to keep it when that is not the intent.
     std::string hint;
     if (!is_clock) {
-      hint = std::format("pass a non-constant enable to `{}`: a clock gate held off never ticks", pname);
+      hint = std::format("pass a non-constant enable to `{}` if it should tick: a clock gate held off never does", pname);
     } else if (from_default && auto_wired) {
-      hint = std::format("pass a clock signal to `{}`, or drop its constant default so an omitted `{}` is wired", pname, pname);
+      hint = std::format(
+          "pass a clock signal to `{}`, or drop its constant default so an omitted `{}` is wired, if it should "
+          "tick",
+          pname,
+          pname);
     } else if (auto_wired) {
-      hint = std::format("omit `{}` to wire the caller's implicit clock, or pass a clock signal", pname);
+      hint = std::format("omit `{}` to wire the caller's implicit clock, or pass a clock signal, if it should tick", pname);
     } else if (unconnected) {
-      hint = std::format("connect a clock signal to `{}`: an unconnected clock never ticks", pname);
+      hint = std::format("connect a clock signal to `{}` if it should tick: an unconnected clock never does", pname);
     } else {
-      hint = std::format("pass a clock signal to `{}`: a constant never ticks", pname);
+      hint = std::format("pass a clock signal to `{}` if it should tick: a constant never does", pname);
     }
-    error_hint_at(nid,
-                  {"clock-const-bind", "time"},
-                  is_clock ? std::format("clock input `{}` of `{}` is {}, but it clocks {} of `{}`",
-                                         pname,
-                                         source_module_name(child->get_name()),
-                                         how,
-                                         what,
-                                         owner)
-                           : std::format("input `{}` of `{}` is {}, which holds the clock gate of {} of `{}` off",
-                                         pname,
-                                         source_module_name(child->get_name()),
-                                         how,
-                                         what,
-                                         owner),
-                  std::move(hint),
-                  std::move(notes));
+    const std::string_view gone = state->memory ? "it never commits and is idled" : "it never ticks and is simplified away";
+    auto d = locate_record(nid,
+                           livehd::diag::Severity::warning,
+                           "clock-const-bind",
+                           "time",
+                           is_clock ? std::format("clock input `{}` of `{}` is {}, but it clocks {} of `{}`: {}",
+                                                  pname,
+                                                  source_module_name(child->get_name()),
+                                                  how,
+                                                  what,
+                                                  owner,
+                                                  gone)
+                                    : std::format("input `{}` of `{}` is {}, which holds the clock gate of {} of `{}` off: {}",
+                                                  pname,
+                                                  source_module_name(child->get_name()),
+                                                  how,
+                                                  what,
+                                                  owner,
+                                                  gone));
+    d.hint = std::move(hint);
+    std::ranges::move(notes, std::back_inserter(d.notes));
+    livehd::diag::sink().emit(std::move(d));
+    return true;
   }
 
   // Ruling 56 (docs 07-typesystem "Clock and Reset"): `Clock(clock_pin=clk,
   // enable=en)` gates a clock -- the only derived Clock -- as a Clock_cell (an
   // ICG). prp2lnast validated the two named arguments. The clock is a Clock
-  // (never a constant, never data) and the result is a Clock (a Clock_cell
-  // output, pin_signal_class).
+  // (never data) and the result is a Clock (a Clock_cell output,
+  // pin_signal_class). A constant clock gives a gate that never ticks: the
+  // registers on it are the ones warned about (`clock-const`).
   void lower_clock_gate(const Lnast_nid& nid, const Lnast_nid& callee_n) {
     const auto       dst = lnast_->get_first_child(nid);
     Pin              clk;
@@ -13159,12 +13175,7 @@ private:
                     std::format("the `enable` of `Clock(...)` is a {}-bit value, not a `Bool`", en_mw),
                     "pass a `Bool` enable, e.g. `enable=(en != 0)`");
     }
-    if (clock_const_of(clk, {}, kClockHops)) {
-      error_hint_at(nid,
-                    {"clock-const", "time"},
-                    "the clock gate `Clock(clock_pin=..., enable=...)` is clocked by a constant: a Clock is never a constant",
-                    "name a `Clock` input in `clock_pin=`");
-    } else if (!check_clock_pin_class(nid, "the clock gate `Clock(...)`", clk_txt, clk)) {
+    if (!clock_const_of(clk, {}, kClockHops) && !check_clock_pin_class(nid, "the clock gate `Clock(...)`", clk_txt, clk)) {
       return;
     }
     bind_result(lnast_->get_name(dst), clock_gate(clk, en, invert), 1);
@@ -13809,7 +13820,15 @@ private:
       }
     }
     for (const auto& [pname, value, from_default] : const_clock_checks) {
-      check_const_clock_bind(nid, *gio, pname, value, callee.get(), bound_pins, from_default);
+      if (check_const_clock_bind(nid, *gio, pname, value, callee.get(), bound_pins, from_default)
+          && livehd::graph_util::const_of(value).has_unknowns()) {
+        // An unconnected clock (`.clk()` reads `0ub?`) never ticks: bind the
+        // level it idles at, so the instance is specialized like one tied to 0
+        // (pass.specialize carries known constants only).
+        auto sink = sub.create_sink_pin(pname);
+        sink.del_sink();
+        sink.connect_driver(create_const(*g_, *Dlop::create_integer(0)));
+      }
     }
 
     // 3f-fluid E: the handshake of a fluid callee (its minted `<root>_valid` /

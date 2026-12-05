@@ -478,6 +478,10 @@ struct Instance {
   // rise kernels on a 0->1 change of the poked level, the fall kernels on 1->0, and settle only otherwise. The poked
   // level and the previous one live in two spilled locals (`__clk_<var>`, `__clkp_<var>`).
   bool        explicit_clk = false;
+  // What the explicit drives pin: -1 none seen, 0/1 every drive is this one constant level, 2 a waveform. A clock
+  // every drive ties to one constant never ticks (user ruling 2026-12-04): each `step` only settles.
+  int                clk_level    = -1;
+  [[nodiscard]] bool clk_tied() const { return explicit_clk && (clk_level == 0 || clk_level == 1); }
 };
 
 class Module_gen {
@@ -971,6 +975,9 @@ public:
       prune_dead(s);  // `if inst has "x"` arms the DUT rules out: no walker below reads them
     }
     for (const auto s : stmts) {
+      discover_const_names(s);
+    }
+    for (const auto s : stmts) {
       discover_clock_drives(s);
     }
     size_t base = 0;
@@ -1199,12 +1206,67 @@ private:
             fail("independent clock waveforms are unsupported for " + names + " (explicit drive of " + base + "." + port + ")");
           }
           inst.explicit_clk = true;
+          const auto lvl    = compound_binop(n).empty() ? clock_const_level(field(n, "rvalue")) : std::nullopt;
+          const int  now    = lvl ? (*lvl ? 1 : 0) : 2;
+          inst.clk_level    = (inst.clk_level < 0 || inst.clk_level == now) ? now : 2;
         }
       }
     }
     for (TSNode c : ts_node_named_children(n)) {
       discover_clock_drives(c);
     }
+  }
+
+  // The names the test binds exactly once, to a literal (`const lo = false`): 0/1 their level, 2 anything else.
+  void discover_const_names(TSNode n) {
+    if (ntype(n) == "assignment") {
+      TSNode lv = field(n, "lvalue");
+      if (!ts_node_is_null(lv) && (ntype(lv) == "identifier" || ntype(lv) == "typed_identifier")) {
+        std::string nm         = text_of(src_, lv);
+        nm                     = nm.substr(0, nm.find_first_of(": \t"));
+        const auto lvl         = compound_binop(n).empty() ? clock_const_level(field(n, "rvalue"), /*names=*/false) : std::nullopt;
+        const auto [it, fresh] = const_names_.try_emplace(nm, lvl ? (*lvl ? 1 : 0) : 2);
+        if (!fresh) {
+          it->second = 2;  // written twice: not one constant
+        }
+      }
+    }
+    for (TSNode c : ts_node_named_children(n)) {
+      discover_const_names(c);
+    }
+  }
+
+  // The level a clock drive pins when its value is a compile-time constant: a literal, or a name the test (or the
+  // file) binds to one. nullopt: a computed waveform.
+  std::optional<bool> clock_const_level(TSNode rv, bool names = true) const {
+    if (ts_node_is_null(rv)) {
+      return std::nullopt;
+    }
+    const std::string raw = text_of(src_, rv);
+    if (raw == "true" || raw == "false") {
+      return raw == "true";
+    }
+    if (raw.empty()) {
+      return std::nullopt;
+    }
+    if (std::isdigit(static_cast<unsigned char>(raw.front())) != 0) {
+      if (const auto parsed = livehd::parse_pyrope_integer_spelling(raw); parsed && !parsed->unknown()) {
+        if (const auto v = integer_value(*parsed)) {
+          return (*v)[0];  // the poked level is bit 0, like a waveform's
+        }
+      }
+      return std::nullopt;
+    }
+    if (!names) {
+      return std::nullopt;
+    }
+    if (const auto it = const_names_.find(raw); it != const_names_.end()) {
+      return it->second == 2 ? std::nullopt : std::optional<bool>(it->second == 1);
+    }
+    if (const auto it = fconsts_.find(raw); it != fconsts_.end()) {
+      return clock_const_level(it->second, /*names=*/false);
+    }
+    return std::nullopt;
   }
 
   int inst_index(const std::string& var) const {
@@ -3121,7 +3183,10 @@ private:
         const auto& in  = insts_[k];
         const auto  fty = llvm::FunctionType::get(m_.void_, {m_.ptr_}, false);
         Value*      sp  = b_.CreateGEP(m_.i64_, st_, {c64(static_cast<int64_t>(in.base))});
-        if (!in.explicit_clk) {
+        if (in.clk_tied()) {
+          // every drive ties the clock to one constant: it never ticks, the step only settles
+          b_.CreateCall(m_.mod().getOrInsertFunction("sim_settle_" + in.dut->sym, fty), {sp});
+        } else if (!in.explicit_clk) {
           b_.CreateCall(m_.mod().getOrInsertFunction("sim_step_" + in.dut->sym, fty), {sp});
         } else {
           // one clock event: rise on 0->1 of the poked level, fall on 1->0, else only the settle
@@ -3470,6 +3535,7 @@ private:
   const std::map<std::string, TSNode>& fconsts_;
   const std::vector<Dut>&              duts_;
   std::vector<Instance>                insts_;
+  std::map<std::string, int>               const_names_;  // discover_const_names: 0/1 a name bound once to that literal, 2 not
   std::map<std::string, llvm::AllocaInst*> locals_;
   std::map<std::string, unsigned>      local_w_;  // each local's width in bits (signed, sign bit included)
   std::set<std::string>                declared_;

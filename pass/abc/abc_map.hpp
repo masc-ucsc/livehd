@@ -41,6 +41,8 @@ struct Map_options : synth::Driver_options {
   // the tier's flow like the built-in flow (a user-supplied large_flow keeps the old rule).
   bool        large_flow_latches = false;
   std::string load;  // {L} substitution
+  // Where the library ABC maps with is kept between runs (abc_scl.hpp); empty: this process only.
+  std::string liberty_cache;
   // A delay target is a BUDGET, not "go as fast as you can". ABC's `&nf -D` is
   // silently IGNORED by the mapper (giaNf reads only `MapDelayTarget`, which
   // `-D` never sets), so a built-in flow always mapped for MINIMUM delay and

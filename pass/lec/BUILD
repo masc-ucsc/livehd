@@ -353,7 +353,7 @@ sh_test(
 # A memory port clocked by a CONSTANT never commits (multi-clock, single-clock
 # and single-root phase schedule); with a live enable the encoder refuses
 # (REFUTED-unsupported) instead of committing it every step.
-# Reached through the yosys readers (slang refuses a constant clock).
+# Reached through the yosys readers (the slang flow warns and idles the port).
 sh_test(
     name = "lec_mem_dead_clock_test",
     size = "small",

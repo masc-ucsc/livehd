@@ -27,7 +27,11 @@ read_verilog -sv -nomeminit {{input}}
 # synthesis meaning and read_slang refuses them by default. This DROPS them
 # silently -- the same synthesis semantics the native --reader slang applies,
 # but note that a simulation-only source loses those side effects here.
-read_slang {{slang_top}} --ignore-timing --no-proc {{slang_flags}} {{files_str}} {{filelist_file_str}}
+#
+# --cmd-ignore: vendor filelists carry `-sverilog` (select SystemVerilog, which slang always reads) and
+# `-warn=..`/`+warn=..`/`-error=..`/`+error=..` (the vendor tool's own message ids); ignore them like the
+# native --reader slang does (same list as inou/slang/slang_driver.cpp).
+read_slang {{slang_top}} --ignore-timing --no-proc --cmd-ignore=-sverilog,0 --cmd-ignore=-warn,0 --cmd-ignore=+warn,0 --cmd-ignore=-error,0 --cmd-ignore=+error,0 {{slang_flags}} {{files_str}} {{filelist_file_str}}
 # --no-proc keeps the "hold the previous value" start of a combinational block, which proc_mux wires into the
 # unmatched path of every case. A case that lists all values of a narrow selector has no such path; mark it
 # full_case so the hold is not built (otherwise it is a false combinational loop through the mux).

@@ -1,0 +1,47 @@
+/*
+:name: const_clock_disabled
+:type: simulation
+*/
+// User ruling 2026-12-04: a block whose clock is tied to a constant is
+// disabled, not an error. Its registers never tick: they are simplified away
+// (a `clock-const-bind` warning) and read `?`, unless an asynchronous reset
+// gives them a value that needs no clock edge. The simulator must agree with
+// the emitted Verilog (`posedge 1'b0` never fires): the live instance of the
+// same module keeps ticking, and nothing steps the disabled one.
+//   * a: sync reset, clock tied off  -> `?` (not checked: any value is legal)
+//   * b: the same module on the implicit clock -> follows `d`
+//   * c: async reset to 5, clock tied off -> the constant 5
+
+mod ccs_leaf(clk:Clock, rst:Reset, d:U4) -> (q:U4@[1]) {
+  reg r:U4 = 0
+  r = d
+  q = r
+}
+
+mod ccs_async(clk:Clock, rst:Reset, d:U4) -> (q:U4@[1]) {
+  reg r:U4:[async=true] = 5
+  r = d
+  q = r
+}
+
+pub mod const_clock_disabled(d:U4) -> (q0:U4@[1], q1:U4@[1], q2:U4@[1]) {
+  const a = ccs_leaf(clk=false, d=d)
+  const b = ccs_leaf(d=d)
+  const c = ccs_async(clk=false, d=d)
+  q0 = a.q
+  q1 = b.q
+  q2 = c.q
+}
+
+test const_clock_disabled.values {
+  mut t = const_clock_disabled
+  mut bad = 0
+  tick 8 {
+    t.d = 3
+    step
+    if clock > 2 and t.q1 != 3 { bad += 1 }
+    if clock > 2 and t.q2 != 5 { bad += 1 }
+  }
+  puts("bad={bad}")
+  assert(bad == 0)
+}

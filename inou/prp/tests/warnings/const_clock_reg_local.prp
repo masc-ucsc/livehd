@@ -1,0 +1,19 @@
+/*
+:name: const_clock_reg_local
+:type: warning
+:stage: lgraph
+:warning: register .r. of .const_clock_reg_local. is clocked by a constant: it never ticks and is simplified away
+:help: drop .clock_pin. for the implicit clock
+*/
+
+// User ruling 2026-12-04: a register whose clock resolves to a constant never
+// ticks (the emitted Verilog would be `always @(posedge 1'h0)`): a warning,
+// and the register is simplified away with the logic only it reads. Here the
+// constant is local: `clock_pin=k` with `const k = 0`.
+
+pub mod const_clock_reg_local(d:U4) -> (q:U4@[1]) {
+  const k = 0
+  reg r:U4:[clock_pin=k] = 0   // locate_warning_here
+  r = d
+  q = r
+}

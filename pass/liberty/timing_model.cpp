@@ -378,11 +378,75 @@ Arc arc(const Group& group, const Units& units) {
   }
   return result;
 }
-Pin pin(const Group& group, const Group& library, const Units& units) {
+// The multi-bit ports of one cell, by name: a bundle's members in `members` order, a bus's bits from bit_from to
+// bit_to. Such a name is no pin. In an expression it stands for the member at the same POSITION as the pin that states
+// it (OpenSTA's bitSubExpr: `bundle (Q) { function : "IQ & EN"; }` with EN a bundle is Q0 = IQ & EN0, ...).
+using Wide = std::map<std::string, std::vector<std::string>, std::less<>>;
+struct Scope {
+  const Wide*           wide = nullptr;
+  std::optional<size_t> position;   // of this pin in its own bus or bundle
+  size_t                width = 1;  // of that bus or bundle
+};
+bool name_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+// `expr` (function, when) as it reads at one pin. `A[3]` already names its bit; a name of another width stays as
+// written (and then matches no pin, as before).
+std::string at_position(std::string_view expr, const Scope& scope) {
+  if (!scope.wide || scope.wide->empty()) {
+    return std::string(expr);
+  }
+  std::string out;
+  for (size_t i = 0; i < expr.size();) {
+    if (!name_char(expr[i])) {
+      out.push_back(expr[i++]);
+      continue;
+    }
+    size_t end = i;
+    while (end < expr.size() && name_char(expr[end])) {
+      ++end;
+    }
+    const auto word  = expr.substr(i, end - i);
+    const auto found = end < expr.size() && expr[end] == '[' ? scope.wide->end() : scope.wide->find(word);
+    if (found == scope.wide->end()) {
+      out.append(word);
+    } else if (found->second.size() == 1) {
+      out.append(found->second.front());
+    } else if (scope.position && *scope.position < found->second.size()) {
+      out.append(found->second[*scope.position]);
+    } else {
+      out.append(word);
+    }
+    i = end;
+  }
+  return out;
+}
+// The pins one timing group relates to. `related_pin` pairs a multi-bit name with its member at this pin's position
+// when the widths agree; seen from a scalar pin or another width, and always for `related_bus_pins`, it is every
+// member (each may launch the arc).
+std::vector<std::string> related_pins(const Group& timing, const Scope& scope) {
+  std::vector<std::string> result;
+  for (const bool every : {false, true}) {
+    std::istringstream names(attr(timing, every ? "related_bus_pins" : "related_pin"));
+    std::string        name;
+    while (names >> name) {
+      const auto found = scope.wide ? scope.wide->find(name) : Wide::const_iterator{};
+      if (!scope.wide || found == scope.wide->end()) {
+        result.push_back(name);
+      } else if (found->second.size() == 1) {
+        result.push_back(found->second.front());
+      } else if (!every && scope.position && found->second.size() == scope.width) {
+        result.push_back(found->second[*scope.position]);
+      } else {
+        result.insert(result.end(), found->second.begin(), found->second.end());
+      }
+    }
+  }
+  return result;
+}
+Pin pin(const Group& group, const Group& library, const Units& units, const Scope& scope = {}) {
   Pin result;
   result.name         = group_name(group);
   result.direction    = attr(group, "direction");
-  result.function     = attr(group, "function");
+  result.function     = at_position(attr(group, "function"), scope);
   result.clock        = attr(group, "clock") == "true" || attr(group, "clock_gate_clock_pin") == "true";
   result.three_state  = group.attributes.contains("three_state");
   const auto common   = number(group, "capacitance", units.cap);
@@ -415,22 +479,103 @@ Pin pin(const Group& group, const Group& library, const Units& units) {
   }
   for (const auto& child : group.groups) {
     if (child.kind == "timing") {
-      auto               model = arc(child, units);
-      std::istringstream related(model.related_pin);
-      std::string        name;
-      bool               any = false;
-      while (related >> name) {
+      auto model = arc(child, units);
+      model.when = at_position(model.when, scope);
+      const auto related = related_pins(child, scope);
+      for (const auto& name : related) {
         auto copy        = model;
         copy.related_pin = name;
         result.arcs.push_back(std::move(copy));
-        any = true;
       }
-      if (!any) {
+      if (related.empty()) {
         result.arcs.push_back(std::move(model));
       }
     }
   }
   return result;
+}
+// The names of a group head: `pin (A, B)` is two pins. A bus range reaches the parser as `Q[7 : 4]` (the colon is a
+// token of its own), so the blanks go.
+std::vector<std::string> head_names(const Group& group) {
+  std::vector<std::string> result;
+  for (auto name : group.arguments) {
+    std::erase_if(name, [](unsigned char c) { return std::isspace(c); });
+    if (!name.empty()) {
+      result.push_back(std::move(name));
+    }
+  }
+  if (result.empty()) {
+    throw std::invalid_argument("Liberty group requires a name: " + group.kind);
+  }
+  return result;
+}
+// The names of a complex attribute: `members (A, B)`, or one quoted list `members ("A, B")`.
+std::vector<std::string> name_list(const Group& group, const std::string& key) {
+  std::vector<std::string> result;
+  if (const auto found = group.attributes.find(key); found != group.attributes.end()) {
+    for (auto argument : found->second) {
+      std::replace(argument.begin(), argument.end(), ',', ' ');
+      std::istringstream input(argument);
+      std::string        name;
+      while (input >> name) {
+        result.push_back(name);
+      }
+    }
+  }
+  return result;
+}
+// The pin group of ONE member of a bus or bundle (or one name of a several-name pin group): the parent's attributes
+// and groups, overridden by the member's own. A member timing group replaces the parent's for the same arc.
+Group inherit(const Group& parent, const Group* member, const std::string& name) {
+  Group inherited     = parent;
+  inherited.kind      = "pin";
+  inherited.arguments = {name};
+  inherited.attributes.erase("members");
+  std::erase_if(inherited.groups, [](const auto& g) { return g.kind == "pin"; });
+  if (member == nullptr) {
+    return inherited;
+  }
+  for (const auto& [key, attribute] : member->attributes) {
+    inherited.attributes[key] = attribute;
+  }
+  for (const auto& local : member->groups) {
+    if (local.kind == "timing") {
+      std::erase_if(inherited.groups, [&](const auto& g) {
+        return g.kind == "timing" && attr(g, "related_pin") == attr(local, "related_pin")
+               && attr(g, "timing_type", "combinational") == attr(local, "timing_type", "combinational")
+               && attr(g, "when") == attr(local, "when");
+      });
+    }
+    inherited.groups.push_back(local);
+  }
+  return inherited;
+}
+// Whether a bus reads differently at each of its bits: it names another multi-bit port in its function or in a timing
+// group (bit i of this bus pairs with member i of that one).
+bool position_dependent(const Group& bus, const Wide& wide) {
+  const auto names_wide = [&](const std::string& text) {
+    for (size_t i = 0; i < text.size();) {
+      if (!name_char(text[i])) {
+        ++i;
+        continue;
+      }
+      size_t end = i;
+      while (end < text.size() && name_char(text[end])) {
+        ++end;
+      }
+      if (const auto found = wide.find(std::string_view(text).substr(i, end - i)); found != wide.end() && found->second.size() > 1) {
+        return true;
+      }
+      i = end;
+    }
+    return false;
+  };
+  if (names_wide(attr(bus, "function"))) {
+    return true;
+  }
+  return std::ranges::any_of(bus.groups, [&](const auto& g) {
+    return g.kind == "timing" && (names_wide(attr(g, "related_pin")) || names_wide(attr(g, "when")));
+  });
 }
 std::pair<int, int> bus_range(const Group& group, const Units& units) {
   const auto type = units.types.find(attr(group, "bus_type"));
@@ -638,65 +783,131 @@ Library parse_library(std::string_view text, Clock_structures* clocks) {
           local_units.types[group_name(child)] = &child;
         }
       }
+      // The multi-bit names first: an expression may name one that is declared after its user.
+      Wide wide;
       for (const auto& child : group.groups) {
-        if (child.kind != "pin" && child.kind != "bus") {
-          continue;
-        }
-        auto model = pin(child, library, local_units);
-        if (child.kind == "bus") {
+        if (child.kind == "bundle" && child.arguments.size() == 1) {
+          wide[child.arguments.front()] = name_list(child, "members");
+        } else if (child.kind == "bus") {
           try {
             const auto [from, to] = bus_range(child, local_units);
-            bool explicit_members = false;
-            for (const auto& member_group : child.groups) {
-              if (member_group.kind != "pin") {
-                continue;
-              }
-              explicit_members  = true;
-              const auto name   = group_name(member_group);
-              const auto prefix = model.name + "[";
-              if (!name.starts_with(prefix) || !name.ends_with(']')) {
-                throw Unsupported("unsupported Liberty bus member name: " + name);
-              }
-              const auto bit = numeric(std::string_view(name).substr(prefix.size(), name.size() - prefix.size() - 1));
-              if (bit != std::floor(bit) || bit < std::min(from, to) || bit > std::max(from, to)) {
-                throw std::invalid_argument("Liberty bus member outside declared type");
-              }
-              Group inherited     = child;
-              inherited.kind      = "pin";
-              inherited.arguments = {name};
-              std::erase_if(inherited.groups, [](const auto& g) { return g.kind == "pin"; });
-              for (const auto& [key, attribute] : member_group.attributes) {
-                inherited.attributes[key] = attribute;
-              }
-              for (const auto& local : member_group.groups) {
-                if (local.kind == "timing") {
-                  std::erase_if(inherited.groups, [&](const auto& g) {
-                    return g.kind == "timing" && attr(g, "related_pin") == attr(local, "related_pin")
-                           && attr(g, "timing_type", "combinational") == attr(local, "timing_type", "combinational")
-                           && attr(g, "when") == attr(local, "when");
-                  });
-                }
-                inherited.groups.push_back(local);
-              }
-              auto member = pin(inherited, library, local_units);
-              if (!cell.pins.emplace(name, std::move(member)).second) {
-                throw std::invalid_argument("duplicate Liberty bus member");
-              }
-            }
-            if (!explicit_members) {
-              for (int bit = std::min(from, to); bit <= std::max(from, to); ++bit) {
-                auto member = model;
-                member.name = model.name + "[" + std::to_string(bit) + "]";
-                if (!cell.pins.emplace(member.name, std::move(member)).second) {
-                  throw std::invalid_argument("duplicate Liberty bus bit");
+            for (const auto& name : head_names(child)) {
+              auto& bits = wide[name];
+              for (int bit = from;; bit += from <= to ? 1 : -1) {
+                bits.push_back(name + "[" + std::to_string(bit) + "]");
+                if (bit == to) {
+                  break;
                 }
               }
             }
-          } catch (const std::invalid_argument& error) {
-            cell.unsupported.push_back(error.what());
+          } catch (const std::invalid_argument&) {
+            // reported with the bus below
           }
-        } else if (!cell.pins.emplace(model.name, std::move(model)).second) {
-          throw std::invalid_argument("duplicate Liberty pin");
+        }
+      }
+      const auto add_pin = [&](Pin model) {
+        const auto name = model.name;
+        if (!cell.pins.emplace(name, std::move(model)).second) {
+          throw std::invalid_argument("duplicate Liberty pin: " + cell.name + ":" + name);
+        }
+      };
+      for (const auto& child : group.groups) {
+        if (child.kind == "pin") {
+          // `pin (A, B) { ... }` is one pin per name.
+          const auto names = head_names(child);
+          if (names.size() == 1) {
+            add_pin(pin(child, library, local_units, Scope{&wide}));
+          } else {
+            for (const auto& name : names) {
+              add_pin(pin(inherit(child, nullptr, name), library, local_units, Scope{&wide}));
+            }
+          }
+        } else if (child.kind == "bundle") {
+          // One scalar pin per member, in `members` order. A member takes every attribute and timing group of the
+          // bundle unless its own pin group inside the bundle states it.
+          const auto bundle  = group_name(child);
+          const auto members = name_list(child, "members");
+          if (members.empty()) {
+            cell.unsupported.push_back("Liberty bundle has no members: " + bundle);
+            continue;
+          }
+          std::vector<std::pair<std::string, const Group*>> own;
+          for (const auto& member_group : child.groups) {
+            if (member_group.kind == "pin") {
+              for (auto& name : head_names(member_group)) {
+                own.emplace_back(std::move(name), &member_group);
+              }
+            }
+          }
+          for (size_t i = 0; i < members.size(); ++i) {
+            const auto mine = std::ranges::find(own, members[i], [](const auto& o) -> const std::string& { return o.first; });
+            add_pin(pin(inherit(child, mine == own.end() ? nullptr : mine->second, members[i]),
+                        library,
+                        local_units,
+                        Scope{&wide, i, members.size()}));
+          }
+          for (const auto& [name, stray] : own) {  // a pin group that is no member is a pin of its own
+            if (std::ranges::find(members, name) == members.end()) {
+              add_pin(pin(inherit(*stray, nullptr, name), library, local_units, Scope{&wide}));
+            }
+          }
+        } else if (child.kind == "bus") {
+          for (const auto& bus : head_names(child)) {
+            // Invalid data on the bus itself throws, as for a pin; a member or a type this reader cannot expand only
+            // makes the cell unsupported.
+            const auto base = pin(inherit(child, nullptr, bus), library, local_units, Scope{&wide});
+            try {
+              const auto [from, to] = bus_range(child, local_units);
+              const auto width      = static_cast<size_t>(std::abs(from - to)) + 1;
+              const auto scope      = [&](int bit) { return Scope{&wide, static_cast<size_t>(std::abs(bit - from)), width}; };
+              bool       explicit_members = false;
+              for (const auto& member_group : child.groups) {
+                if (member_group.kind != "pin") {
+                  continue;
+                }
+                explicit_members = true;
+                for (const auto& name : head_names(member_group)) {
+                  // `pin (Q[3])` or the range `pin (Q[7:4])`, in either order.
+                  const auto prefix = bus + "[";
+                  if (!name.starts_with(prefix) || !name.ends_with(']')) {
+                    throw Unsupported("unsupported Liberty bus member name: " + name);
+                  }
+                  const auto index = std::string_view(name).substr(prefix.size(), name.size() - prefix.size() - 1);
+                  const auto colon = index.find(':');
+                  const auto begin_bit = numeric(index.substr(0, colon));
+                  const auto end_bit  = colon == index.npos ? begin_bit : numeric(index.substr(colon + 1));
+                  for (const auto bit : {begin_bit, end_bit}) {
+                    if (bit != std::floor(bit) || bit < std::min(from, to) || bit > std::max(from, to)) {
+                      throw std::invalid_argument("Liberty bus member outside declared type");
+                    }
+                  }
+                  for (int bit = static_cast<int>(begin_bit);; bit += begin_bit <= end_bit ? 1 : -1) {
+                    const auto member = bus + "[" + std::to_string(bit) + "]";
+                    if (!cell.pins.emplace(member, pin(inherit(child, &member_group, member), library, local_units, scope(bit))).second) {
+                      throw std::invalid_argument("duplicate Liberty bus member");
+                    }
+                    if (bit == static_cast<int>(end_bit)) {
+                      break;
+                    }
+                  }
+                }
+              }
+              if (!explicit_members) {
+                // Every bit is the same model unless the bus pairs its bits with another bus or bundle.
+                const bool per_bit = position_dependent(child, wide);
+                for (int bit = std::min(from, to); bit <= std::max(from, to); ++bit) {
+                  const auto name   = bus + "[" + std::to_string(bit) + "]";
+                  auto       member = per_bit ? pin(inherit(child, nullptr, name), library, local_units, scope(bit)) : base;
+                  member.name       = name;
+                  if (!cell.pins.emplace(name, std::move(member)).second) {
+                    throw std::invalid_argument("duplicate Liberty bus bit");
+                  }
+                }
+              }
+            } catch (const std::invalid_argument& error) {
+              cell.unsupported.push_back(error.what());
+            }
+          }
         }
       }
       const auto cell_name = cell.name;

@@ -1756,6 +1756,16 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::integer,
      "random seed of the native global placement (filler particles, local-density jitter); 1000 is DREAMPlace's own "
      "default and keeps today's placement (3p-pnrflow A1: seed spread)"},
+    {"place.vanished_memory", "false", Synth_set_option::Kind::boolean,
+     "experiment, final cell GP only: each fixed memory starts at vanished_memory.scale of its width and height, centered "
+     "(density charge, routing obstacle and filler accounting follow; pins and legalization keep the full body), holds it "
+     "for vanished_memory.start steps, then grows linearly to full size over vanished_memory.growth steps"},
+    {"place.vanished_memory.scale", "0.6", Synth_set_option::Kind::file,
+     "initial fraction of a memory's width and height with place.vanished_memory, in [0,1] (0.6 keeps 36% of its area)"},
+    {"place.vanished_memory.start", "70", Synth_set_option::Kind::integer,
+     "GP steps the initial memory size is held with place.vanished_memory"},
+    {"place.vanished_memory.growth", "25", Synth_set_option::Kind::integer,
+     "GP steps of the linear growth to full size with place.vanished_memory"},
     {"place.min_iterations", "40", Synth_set_option::Kind::integer, "minimum GP iterations before convergence checks"},
     {"place.region.max_cells",
      "10000",

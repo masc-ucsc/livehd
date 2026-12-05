@@ -1,11 +1,12 @@
 /*
 :name: memory_builtin_const_clock
-:type: error
-:tolg: 1
-:error: memory `res` \(port 0\) is clocked by a constant
+:type: warning
+:stage: lgraph
+:warning: memory .res. \(port 0\) is clocked by a constant: it never commits and is idled
 */
-// Ruling 42: a `__memory` port clocked by a constant never ticks -- the same
-// rule as a `reg` memory's `clock_pin`. Port 0 (the write port) is live.
+// User ruling 2026-12-04: a `__memory` port clocked by a constant never
+// commits -- the same rule as a `reg` memory's `clock_pin`: a warning, and the
+// port is idled. Port 0 (the write port) is the live one here.
 pub mod memory_builtin_const_clock(clk:Clock, we:Bool, wa:U2, wd:U8, ra:U2) -> (q:U8@[]) {
   mut cfg = (
     const addr      = (wa, ra),

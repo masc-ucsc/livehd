@@ -448,8 +448,35 @@ and the node is rebuilt natively (a `Sub` is re-linked to the partitioned child
 def) and reconnected. Boundary PIs/POs are appended after the region ports so the
 region read-back stays index-aligned.
 
-ABC's frame is global: one `Abc_Start`/`Abc_Stop` per run, `read_lib` once before
+ABC's frame is global: one `Abc_Start`/`Abc_Stop` per run, the library loaded once before
 the region loop.
+
+### The library a session loads (`abc_scl.hpp`)
+
+ABC never reads the Liberty file. `read_lib` is two steps -- ABC's Liberty reader turns the text into a compact
+binary of the cells it can map with (the SCL image), and `Abc_SclReadFromStr` builds the library from it -- and the
+first one holds the whole file plus one item per attribute (about 2.6x the file: 8.1 GB for a 3 GB library), which
+every session, one per parallel lane, repeated. Now:
+
+1. `pass/liberty` streams the Liberty and writes the part ABC's reader looks at (`liberty_abc_view.hpp`: the
+   header and, per cell, attributes, pins, functions and NLDM tables; CCS, LVF, noise and everything else ABC has
+   no lookup for is dropped). One cell body is the most it holds: a 3 GB CCS library becomes a 96 MB view in 5 s
+   with 12 MB of memory.
+2. ABC's own reader makes the image of that view, once per library.
+3. The image is kept in the process (every lane loads it: tens of milliseconds instead of a parse) and, under a workdir, in
+   `<workdir>/abc_cache_lib/` for the next run, keyed by the Liberty's path, size and time of last write, the
+   mapper salt and the view version. A damaged file is read as absent.
+
+The image is the reader's, so the library and the GENLIB are the ones `read_lib -s` builds from the file:
+`abc_scl_test` holds the image of the view equal, byte for byte, to the image of the file, and the loaded session
+equal to a `read_lib -s` one. To hold a PDK library to the same contract (checked this way: ASAP7 NLDM and CCS,
+sky130 hd/hs, gf180, NanGate 15 nm NLDM and CCS):
+
+```
+bazel test --config=all //pass/abc:abc_scl_test --test_env=LHD_ABC_VIEW_LIBS=/abs/a.lib:/abs/b.lib.gz
+```
+
+The worker-admission projection counts the image a session loads, not the Liberty file, once the image exists.
 
 ### Partition boundaries: loads, drivers and budgets beyond the region (`boundary`, `abc_boundary.cpp`)
 

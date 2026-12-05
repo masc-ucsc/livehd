@@ -1,0 +1,27 @@
+/*
+:name: spec_tests_minted_clock_const_poke
+:type: warning
+:warning: the .Clock. input .clock. of .spec_mcc_cnt. is driven by a constant: a level that does not change between steps never ticks
+:help: leave the input unbound to auto-wire it
+*/
+
+// The DUT's MINTED `clock:Clock` input (a module with registers and no
+// declared Clock) is a Clock like a declared one: a test that pokes a constant
+// into it (`acc.clock = true`) gets the same constant-clock warning (user
+// ruling 2026-12-04), and the instance never ticks.
+
+mod spec_mcc_cnt(en:Bool) -> (q:U8@[0]) {
+  reg c:U8 = 0
+  if en { wrap c = c + 1 }
+  q = c
+}
+
+test spec_mcc.minted_const {
+  mut acc = spec_mcc_cnt
+  tick 4 {
+    acc.clock = true     // locate_warning_here
+    acc.en    = true
+    step
+  }
+  assert(acc.q == 0)
+}

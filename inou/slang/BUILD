@@ -227,11 +227,14 @@ sh_test(
     ],
 )
 
-# Sets of `// :test: error` fixtures (each keeps its own `// :error:` regex)
-# that run as ONE target apiece through `slang_compile.sh auto f1 f2 ...`:
-# the clock-ruling rejects, and the reader's other clean-rejection diagnostics.
-_SV_CONST_CLOCK_REJECTS = [
-    "tests/sv/const_clock_%s_reject.v" % n
+# Sets of fixtures that run as ONE target apiece through
+# `slang_compile.sh auto f1 f2 ...`: the constant-clock warnings (`// :test:
+# warning`: a clean compile, a `// :warning:` regex and the simplified Verilog,
+# user ruling 2026-12-04), and the `// :test: error` rejects (each keeps its own
+# `// :error:` regex): the derived-clock ones and the reader's other
+# clean-rejection diagnostics.
+_SV_CONST_CLOCK_WARNS = [
+    "tests/sv/const_clock_%s_warn.v" % n
     for n in [
         "alias",
         "gate",
@@ -272,7 +275,7 @@ _SV_READER_REJECTS = [
 ]
 
 _SV_REJECT_SETS = {
-    "slang_const_clock_rejects": _SV_CONST_CLOCK_REJECTS,
+    "slang_const_clock_warns": _SV_CONST_CLOCK_WARNS,
     "slang_derived_clock_rejects": _SV_DERIVED_CLOCK_REJECTS,
     "slang_reader_rejects": _SV_READER_REJECTS,
 }
@@ -293,7 +296,7 @@ _SV_SOURCES = glob(
         "tests/sv/*_tb.v",
         "tests/sv/*_helper.v",
         "tests/sv/*_helper.sv",
-    ] + _SV_CONST_CLOCK_REJECTS + _SV_DERIVED_CLOCK_REJECTS + _SV_READER_REJECTS,
+    ] + _SV_CONST_CLOCK_WARNS + _SV_DERIVED_CLOCK_REJECTS + _SV_READER_REJECTS,
 )
 
 # Fixtures with a `// :lec_solver: lgyosys` header: they shell out to lgcheck.
@@ -303,7 +306,7 @@ _SV_LGYOSYS = [
 ]
 
 # A new ordinary SV regression is one source file: no per-case BUILD or script.
-# Optional // :test: roundtrip|roundtrip_sim|error|lec_no_x headers select shared
+# Optional // :test: roundtrip|roundtrip_sim|error|warning|lec_no_x headers select shared
 # checks (see tests/slang_compile.sh). A roundtrip_sim fixture carries its
 # :verilog_re:/:verilog_not_re: structure checks and a sibling
 # <stem>_tb.prp native testbench; an
