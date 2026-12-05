@@ -4,6 +4,21 @@ load("//tools:regression.bzl", "cc_test")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("//tools:copt_default.bzl", "COPTS")
 
+filegroup(
+    name = "target_sources",
+    srcs = [
+        "bind_graph.cpp",
+        "bind_graph.hpp",
+        "critical_targets.cpp",
+        "critical_targets.hpp",
+        "engine.cpp",
+        "engine.hpp",
+        "physical_rank.cpp",
+        "physical_rank.hpp",
+    ],
+    visibility = ["//lhd:__pkg__"],
+)
+
 # The fast timing engine (todo/livehd/2q-fasttimer.html): Liberty corners as pooled tables, a numeric
 # netlist, and a levelized propagation of all corners in one walk. No OpenTimer, no placement, no hhds.
 cc_library(
@@ -137,6 +152,8 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":physical_rank",
+        ":critical_targets",
+        ":fast_timing",
         "//core",
         "//graph",
         "//inou/lefdef:inou_lefdef",
@@ -144,6 +161,15 @@ cc_library(
         "@hhds//hhds:graph",
         "@rapidjson",
     ],
+)
+
+cc_library(
+    name = "critical_targets",
+    srcs = ["critical_targets.cpp"],
+    hdrs = ["critical_targets.hpp"],
+    copts = COPTS,
+    visibility = ["//visibility:public"],
+    deps = [":bind_graph", ":fast_timing", "//graph", "@hhds//hhds:graph"],
 )
 
 # The fast engine behind the placement rank callback: placed graph + RC snapshot in, Feedback::Ranking out.
@@ -156,6 +182,7 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         ":bind_graph",
+        ":critical_targets",
         ":fast_timing",
         "//core",
         "@abseil-cpp//absl/container:flat_hash_map",
@@ -173,6 +200,7 @@ cc_test(
     ],
     copts = COPTS,
     deps = [
+        ":critical_targets",
         ":physical_rank",
         "//graph",
         "@googletest//:gtest_main",

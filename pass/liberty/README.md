@@ -71,6 +71,38 @@ the mapper's library costs one cell body of memory to prepare; `//pass/abc:abc_s
 equal to ABC reading the file. A new key in ABC's reader (an ABC repin) needs the key added to `kKept` and
 `kAbcViewVersion` bumped; that test fails on a library that uses it until then.
 
+`liberty_slim.hpp` is the same library without the tables of the signoff models: CCS timing, noise and power
+(`output_current_*`, `receiver_capacitance*`, `ccsn_*`, `dynamic_current`, `leakage_current`, ...), LVF
+(`ocv_sigma_*`, `ocv_mean_shift_*`, `ocv_std_dev_*`, `ocv_skewness_*`), ECSM and the noise immunity curves
+(`kDropped` is the whole list). No reader here takes anything from them -- mapping, sizing and timing use the NLDM
+tables -- yet they are nearly all of a library characterized for signoff, and every reader walked past them on each
+of its passes: a run made eight passes over the file and hashed it twice. `write_slim` cuts those groups out, and
+drops the comments, in ONE pass that holds one statement at a time (a 3 GB CCS library: 0.8 s, 6 MB of memory, a
+104 MB copy). Everything else is copied as written, so a group this list does not name stays.
+
+The kernel (`slim_liberty` in `lhd/lhd_kernel_common.cpp`, behind `resolve_liberty`) tries the pass on any
+`synth.liberty` file over 16 MB, keeps the copy under `<workdir>/liberty/` when it is under half the library, and
+hands that copy to every reader: the scans above, the mapper's library, the timers. The copy is named by the
+library's path, size and time of last write, so the next run finds it without opening the library; a library with
+nothing to leave out is remembered (`<id>.whole`) and read as it is. `lhd synth` on that 3 GB library with a
+one-flop design: 54 s before, 2.9 s the first time and 1.4 s after (0.5 s of it the run fingerprint hashing the
+file), with the timers on in 0.6 s more and 760 MB. `-d synth.liberty` says which file is read.
+
+`liberty_slim_test` holds every scan of `liberty_dff.hpp` and the NLDM reader (`timing::parse`) to the same
+answer from the copy as from the file, `//pass/abc:abc_scl_test` holds ABC to the same library, and
+`//lhd/tests:lhd_synth_liberty_slim_test` the flow to the same QoR, diagnostics and timing report. To hold a PDK
+library to it (checked this way: ASAP7 NLDM, CCS and CCSN, sky130 hd/hs, gf180, NanGate 15 nm NLDM and CCS):
+
+```
+bazel test --config=all //pass/liberty:liberty_slim_test --test_env=LHD_SLIM_LIBS=/abs/a.lib:/abs/b.lib.gz
+```
+
+A reader that starts to use one of the dropped models takes its group out of `kDropped` and bumps `kSlimVersion`.
+
+Every Liberty scan, and the quoted-string and brace matching under the cell readers, finds its next character
+eight bytes at a time (`text_scan.hpp`): a library is mostly quoted tables of numbers, and each byte of it used to
+go through a per-character compare. `lhd --bench` counts the passes a run makes as the `liberty.scan` region.
+
 ### Ports: `pin`, `bus`, `bundle`
 
 Every scan of `liberty_dff.cpp` (the instance interfaces of `scan_memory_cells` / `scan_logic_cells`, the output

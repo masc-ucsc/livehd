@@ -14,6 +14,8 @@ Cell_criticality Cell_criticality::from(const timing::Feedback& feedback, const 
   const size_t     count = fp.components.size();
   Cell_criticality result;
   result.timed_units = std::isfinite(feedback.time_unit_ps) && feedback.time_unit_ps > 0;
+  result.shared_targets = bool(feedback.critical_targets);
+  result.in_window.resize(count);
   result.slack_ps.resize(count);
   result.clock_connected.resize(count);
   result.untimed.resize(count);
@@ -37,6 +39,7 @@ Cell_criticality Cell_criticality::from(const timing::Feedback& feedback, const 
       }
       const auto i              = found->second;
       const auto pin            = feedback.pin_rank(c.instance, c.pin);
+      result.in_window[i]       = result.in_window[i] || pin.criticality >= 0;
       result.connected[i]       = true;
       result.clock_connected[i] = result.clock_connected[i] || clock;
       const double slack        = pin.slack * feedback.time_unit_ps;

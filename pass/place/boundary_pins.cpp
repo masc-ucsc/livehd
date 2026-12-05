@@ -187,6 +187,7 @@ Boundary_pin_model split_boundary_nets(const dp::Design& original, const Region_
       d.pin2node.push_back(pin.node);
       d.pin_offset_x.push_back(pin.x);
       d.pin_offset_y.push_back(pin.y);
+      result.original_pin.push_back(pin.original);
       result.pin_is_driver.push_back(pin.original == original.flat_net2pin[original.flat_net2pin_start[net]]);
     }
     d.flat_net2pin_start.push_back(d.pin2node.size());
@@ -626,6 +627,41 @@ Boundary_pins::Boundary_pins(const Region_mesh& regions, Busorder_route router, 
   }
 }
 
+namespace {
+dp::PinTiming split_pin_timing(const Boundary_pin_model& model, const dp::PinTiming& original) {
+  dp::PinTiming result;
+  result.coefficient = original.coefficient;
+  result.driver.assign(model.original_pin.size(), -1);
+  result.weight.assign(model.original_pin.size(), 0);
+  const auto& design = model.design;
+  for (size_t net = 0; net < model.parent_net.size(); ++net) {
+    const int begin = design.flat_net2pin_start[net], end = design.flat_net2pin_start[net + 1];
+    int       source = -1, anchor = -1;
+    for (int i = begin; i < end; ++i) {
+      const int pin = design.flat_net2pin[i];
+      if (model.pin_is_driver[pin]) {
+        source = pin;
+      } else if (anchor < 0 && model.original_pin[pin] < 0) {
+        anchor = pin;
+      }
+    }
+    // A piece detached from the original driver pulls a critical sink toward its local fixed boundary anchor.
+    const int driver = source >= 0 ? source : anchor;
+    if (driver < 0) {
+      continue;
+    }
+    for (int i = begin; i < end; ++i) {
+      const int pin = design.flat_net2pin[i], old = model.original_pin[pin];
+      if (pin != driver && old >= 0 && original.weight[old] > 0) {
+        result.driver[pin] = driver;
+        result.weight[pin] = original.weight[old];
+      }
+    }
+  }
+  return result;
+}
+}  // namespace
+
 void Boundary_pins::refine(dp::Design& physical, const dp::Options& base, Placement_session* session,
                            const std::vector<std::string>& node_names) {
   const auto start = Clock::now();
@@ -705,8 +741,18 @@ void Boundary_pins::refine(dp::Design& physical, const dp::Options& base, Placem
         }
         auto update = base.checkpoint(actual, iteration);
         if (update.replacement || !update.node_size_x.empty() || !update.node_size_y.empty() || !update.pin_offset_x.empty()
-            || !update.pin_offset_y.empty() || (update.pin_timing && update.pin_timing->enabled())) {
-          throw std::runtime_error("boundary session timing requires physical net-weight updates without topology edits");
+            || !update.pin_offset_y.empty()) {
+          throw std::runtime_error("boundary session timing requires weight updates without topology edits");
+        }
+        if (update.pin_timing) {
+          if (!update.pin_timing->gap_pulls.empty()) {
+            throw std::runtime_error("boundary session cannot project timing gap pulls");
+          }
+          actual.pin_timing = update.pin_timing;
+          // A guide that pulls nothing still carries per-pin arrays, which must name the split pins.
+          if (options.split && !update.pin_timing->weight.empty()) {
+            update.pin_timing = split_pin_timing(model, *update.pin_timing);
+          }
         }
         if (!update.net_weights.empty()) {
           actual.net_weights = update.net_weights;
@@ -757,6 +803,7 @@ void Boundary_pins::refine(dp::Design& physical, const dp::Options& base, Placem
   }
   if (session) {
     physical.net_weights = actual.net_weights;
+    physical.pin_timing  = actual.pin_timing;
     session->synchronize(physical, base, node_names, "boundary_release");
   }
   observe(physical, "after_gp");

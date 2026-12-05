@@ -170,6 +170,7 @@ genrule(
         "//pass/place",
         "//pass/place:preroute_host",
         "//pass/place:preroute_srcs",
+        "//pass/timing:target_sources",
         "//pass/route:worker_identity",
         "//inou/lefdef:physical_srcs",
         "//pass/opentimer:pass_opentimer",
@@ -301,6 +302,7 @@ cc_library(
         "//pass/common:pass",
         "//pass/liberty:liberty_dff",
         "//pass/liberty:liberty_merge",  # a synth.liberty list as one library per corner
+        "//pass/liberty:liberty_slim",  # a library of gigabytes without its signoff tables
         "//pass/liberty:liberty_text",  # a gzipped Liberty for every reader (read_liberty_file)
         "//pass/specialize",
         "//pass/sweep",

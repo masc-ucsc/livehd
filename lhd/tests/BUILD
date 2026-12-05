@@ -1952,6 +1952,17 @@ sh_test(
     ],
 )
 
+# A signoff library (CCS, LVF, noise tables) through its slim copy: the same QoR, diagnostics and timing as its NLDM twin.
+sh_test(
+    name = "lhd_synth_liberty_slim_test",
+    size = "small",
+    srcs = ["lhd_synth_liberty_slim_test.sh"],
+    data = _FLOW_DATA + [
+        "abc_arst_q.lib",
+        "synth_signed_dead.v",
+    ],
+)
+
 # Constant bits across instance boundaries (pass.specialize's per-bit join on the mapper's copy): fewer gates than with it off,
 # proven equivalent to the source by the graph-native LEC.
 sh_test(

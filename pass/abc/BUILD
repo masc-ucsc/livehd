@@ -178,6 +178,7 @@ cc_test(
     deps = [
         ":pass_abc",
         "//pass/liberty:liberty_abc_view",
+        "//pass/liberty:liberty_slim",
         "@abc",
         "@googletest//:gtest_main",
     ],

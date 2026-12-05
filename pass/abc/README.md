@@ -461,7 +461,8 @@ every session, one per parallel lane, repeated. Now:
 1. `pass/liberty` streams the Liberty and writes the part ABC's reader looks at (`liberty_abc_view.hpp`: the
    header and, per cell, attributes, pins, functions and NLDM tables; CCS, LVF, noise and everything else ABC has
    no lookup for is dropped). One cell body is the most it holds: a 3 GB CCS library becomes a 96 MB view in 5 s
-   with 12 MB of memory.
+   with 12 MB of memory. Under `lhd synth` the view is made from the library's slim copy
+   (`pass/liberty/liberty_slim.hpp`, already without the CCS, LVF and noise tables), in a fraction of a second.
 2. ABC's own reader makes the image of that view, once per library.
 3. The image is kept in the process (every lane loads it: tens of milliseconds instead of a parse) and, under a workdir, in
    `<workdir>/abc_cache_lib/` for the next run, keyed by the Liberty's path, size and time of last write, the

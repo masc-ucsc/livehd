@@ -15,6 +15,7 @@
 #include <tuple>
 
 #include "cell_criticality.hpp"
+#include "pass/timing/critical_targets.hpp"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
 #include "row_occupancy.hpp"
@@ -1659,9 +1660,19 @@ struct Model {
           }
         }
       }
+      if (timing.critical_targets) {
+        std::erase_if(item.pairs, [&](const auto& pair) {
+          const auto& sink = fp.components[pair.second];
+          return timing.pin_rank(sink.name, pair.second_pin).criticality < 0;
+        });
+        std::erase_if(item.cells, [&](size_t cell) { return !timing.critical_targets->find(fp.components[cell].name); });
+      }
       nets.push_back(std::move(item));
     }
-    std::stable_sort(nets.begin(), nets.end(), [](const auto& a, const auto& b) {
+    std::stable_sort(nets.begin(), nets.end(), [&](const auto& a, const auto& b) {
+      if (timing.critical_targets && a.cells.empty() != b.cells.empty()) {
+        return !a.cells.empty();
+      }
       return std::tie(a.slack, a.index) < std::tie(b.slack, b.index);
     });
     return nets;
@@ -1670,6 +1681,9 @@ struct Model {
     const auto nets      = rank(timing);
     report.timed_nets    = nets.size();
     report.critical_nets = std::min(nets.size(), size_t(std::ceil(std::nextafter(options.critical_fraction * nets.size(), 0.))));
+    if (timing.critical_targets) {
+      report.critical_nets = std::ranges::count_if(nets, [](const Net& net) { return !net.cells.empty(); });
+    }
     std::vector<size_t> selected;
     for (size_t n = 0; n < report.critical_nets; ++n) {
       for (size_t i : nets[n].cells) {

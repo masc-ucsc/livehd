@@ -86,6 +86,7 @@
 #include "pass/place/pcrs/clock_gate.hpp"
 #include "pass/place/pcrs/pcrs.hpp"
 #include "pass/place/place_salt.hpp"
+#include "pass/timing/critical_targets.hpp"
 #include "pass/timing/physical_rank.hpp"
 #include "pg_rails.hpp"
 #include "pin_adjust.hpp"
@@ -810,6 +811,12 @@ std::string environment_key(const Options& o, const ph::Technology& tech) {
     h = hash_text("wl-resynth-v1", h);
   }
   h = hash_text(std::format("timing-slack-weights:{}:{}", o.timing_margin, o.timing_exponent), h);
+  if (o.shared_timing_targets) {  // absent when off, so existing identities stay valid
+    h = hash_text(std::format("shared-timing-targets:{}:{}", o.timing_window_percent, o.timing_max_cell_percent), h);
+  }
+  if (o.resynth_mffc) {
+    h = hash_text("resynth-mffc-v1", h);
+  }
   if (o.satlegalize_options.route_grid) {
     h = hash_text(std::format("sat-route-grid-v1:{}", o.satlegalize_options.route_guidance), h);
   }
@@ -1415,6 +1422,37 @@ struct Endpoint {
   }
   std::string label() const { return ph::connection_label(instance, pin); }
 };
+#ifdef DREAMPLACE_NATIVE_PIN_TIMING_API
+dp::PinTiming shared_pin_timing(const std::vector<Endpoint>& pins, const dp::Design& design, const timing::Feedback& feedback,
+                                const Options& options, const Prects_networks& controls) {
+  dp::PinTiming result;
+  result.coefficient = options.timing_max_weight - 1;
+  result.driver.assign(design.pin2node.size(), -1);
+  result.weight.assign(design.pin2node.size(), 0);
+  for (size_t net = 0; net + 1 < design.flat_net2pin_start.size(); ++net) {
+    const int begin = design.flat_net2pin_start[net], end = design.flat_net2pin_start[net + 1];
+    if (end - begin < 2 || (!design.net_mask.empty() && !design.net_mask[net])) {
+      continue;
+    }
+    const auto  driver = design.flat_net2pin[begin];
+    const auto& from   = pins[driver];
+    if (controls.pins.contains(Pin_label(from.label())) || feedback.pin_rank(from.instance.str(), from.pin.str()).clock) {
+      continue;
+    }
+    for (int i = begin + 1; i < end; ++i) {
+      const auto  sink = design.flat_net2pin[i];
+      const auto& to   = pins[sink];
+      const auto  pin  = feedback.pin_rank(to.instance.str(), to.pin.str());
+      if (pin.criticality <= 0 || pin.clock || controls.pins.contains(Pin_label(to.label()))) {
+        continue;
+      }
+      result.driver[sink] = driver;
+      result.weight[sink] = std::pow(pin.criticality, options.timing_exponent);
+    }
+  }
+  return result;
+}
+#endif
 // Lower wiring by demand. The placed graph retains its bus interfaces and pure
 // wiring nodes; only physical endpoints enter the placer's array model.
 class Resolver {
@@ -12811,6 +12849,16 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           }
           dp::GpUpdate update;
           update.replacement = v.design;
+#ifdef DREAMPLACE_NATIVE_PIN_TIMING_API
+          if (after.critical_targets) {
+            update.replacement->pin_timing = shared_pin_timing(v.pins,
+                                                               v.design,
+                                                               after,
+                                                               options,
+                                                               timing_weight_controls(checkpoint, options, after, weight_roles));
+            std::ranges::fill(update.replacement->net_weights, 1.);
+          }
+#endif
           if (after.wns) {
             update.timing_violation = std::max(0., -*after.wns);
             if (options.gui) {  // read-only: the numbers this checkpoint already computed
@@ -13070,6 +13118,12 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           const auto found = v.weights.find(driver.label());
           update.net_weights.push_back(found != v.weights.end() ? found->second : 1.);
         }
+#ifdef DREAMPLACE_NATIVE_PIN_TIMING_API
+        if (timing.critical_targets) {
+          update.pin_timing = shared_pin_timing(v.pins, physical, timing, options, *active_controls);
+          std::ranges::fill(update.net_weights, 1.);
+        }
+#endif
         if (timing.wns) {
           update.timing_violation = std::max(0., -*timing.wns);
           if (options.gui) {
@@ -13319,7 +13373,11 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
                                     - double(std::lower_bound(ranked.begin(), ranked.end(), *cell_slacks[i]) - ranked.begin())
                                           / (ranked.size() - 1);
           }
-          if (criticality >= options.legalize_timing_threshold) {
+          if (final_gp_timing.critical_targets) {
+            const auto* target = final_gp_timing.critical_targets->find(v.cells[i].name);
+            criticality        = target ? target->score : 0;
+          }
+          if (final_gp_timing.critical_targets || criticality >= options.legalize_timing_threshold) {
             physical.node_legalize_weights[i] = 1 + options.legalize_timing_strength * criticality;
           }
           priorities << v.cells[i].name << '\t' << (cell_slacks[i] ? std::format("{}", *cell_slacks[i]) : "nan") << '\t'

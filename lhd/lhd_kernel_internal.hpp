@@ -820,6 +820,12 @@ std::vector<std::string> liberty_option_files(const Options& opts);
 // that is set, else empty. No existence check and no error (resolve_liberty adds both); every reader that needs
 // the library's path or units goes through it.
 std::string       synth_liberty_or_default(const Options& opts);
+// The file every reader of the Liberty `path` is handed. A library of gigabytes is nearly all tables of the signoff
+// models (CCS, LVF, noise) that no reader here takes anything from: it is read once, in a stream, into a slim copy
+// without them (pass/liberty/liberty_slim.hpp), kept with the merged libraries and named by the library's path, size
+// and time of last write, so a later run finds it without opening the library. Any other file, and a library whose
+// copy cannot be made, is `path` itself. resolve_liberty and synth_liberty_or_default already answer with it.
+std::string       slim_liberty(const Options& opts, const std::string& path);
 std::optional<double>              sdc_min_clock_period_ps(const std::string& sdc_path, const std::string& liberty_path);
 // The SDC time and load units: the Liberty's first `time_unit` (ps when
 // absent, as sdc_min_clock_period_ps reads it) and `capacitive_load_unit`

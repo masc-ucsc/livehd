@@ -6,6 +6,7 @@
 #include <format>
 #include <fstream>
 #include <map>
+#include <queue>
 #include <set>
 #include <stdexcept>
 
@@ -16,6 +17,7 @@
 #include "pass/liberty/liberty_dff.hpp"
 #include "pass/synth/arith.hpp"
 #include "pass/synth/lnet_ops.hpp"
+#include "pass/timing/critical_targets.hpp"
 #include "placement_technology.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -56,34 +58,97 @@ struct Cone {
   std::vector<Node>    nodes;
   std::vector<Pin>     inputs, outputs;
 };
+enum class Cone_selection { full, selected_only, mffc };
+
 Cone extract(hhds::Graph& graph, const std::string& root, const Cells& cells, const Timing_feedback& timing,
-             const std::set<std::string>& protected_names, unsigned max_cells) {
+             const std::set<std::string>& protected_names, unsigned max_cells, const timing::Critical_targets* targets,
+             Cone_selection selection) {
   std::map<std::string, Node> selected;
-  const auto                  visit = [&](auto&& self, Node n, unsigned depth) -> void {
+  const auto                  admit = [&](Node n, unsigned depth) {
     const auto* c    = cell(n, cells);
     const auto  name = std::string(n.get_name());
-    if (!c || fixed(n) || protected_names.contains(name) || selected.contains(name) || depth > 16 || selected.size() == max_cells) {
-      return;
+    if (!c || fixed(n) || protected_names.contains(name) || (targets && n.attr(attrs::user_cell).has()) || selected.contains(name)
+        || depth > 16 || selected.size() == max_cells) {
+      return false;
     }
-    auto out = n.get_driver_pin(c->output);
+    const auto out = n.get_driver_pin(c->output);
     if (out.is_invalid() || gu::bits_of(out) != 1) {
-      return;
+      return false;
     }
     selected.emplace(name, n);
-    for (const auto& pin : c->inputs) {
-      const auto drivers = n.get_sink_pin(pin).get_driver_pins();
+    return true;
+  };
+  const auto fanins = [&](Node n, const auto& add) {
+    for (const auto& pin : cell(n, cells)->inputs) {
+      const auto sink    = n.get_sink_pin(pin);
+      const auto drivers = sink.get_driver_pins();
       if (drivers.size() != 1) {
         throw std::runtime_error("cone input is not singly driven");
       }
       if (!drivers.front().is_const()) {
-        self(self, drivers.front().get_master_node(), depth + 1);
+        add(drivers.front().get_master_node(), pin);
       }
     }
   };
-  for (auto n : graph.body().nodes()) {
-    if (n.get_name() == root) {
+  for (const auto n : graph.body().nodes()) {
+    if (n.get_name() != root) {
+      continue;
+    }
+    if (targets) {
+      struct Entry {
+        Node     node;
+        unsigned depth;
+        float    score;
+        bool     operator<(const Entry& other) const {
+          if (score != other.score) {
+            return score < other.score;
+          }
+          if (depth != other.depth) {
+            return depth > other.depth;
+          }
+          return node.get_name() > other.node.get_name();
+        }
+      };
+      std::priority_queue<Entry>  queue;
+      std::map<hhds::Nid, size_t> external_readers;
+      queue.push({n, 0, 1});
+      while (!queue.empty() && selected.size() < max_cells) {
+        const auto next = queue.top();
+        queue.pop();
+        if (!admit(next.node, next.depth)) {
+          continue;
+        }
+        fanins(next.node, [&](Node input, const std::string& pin) {
+          const auto* target = targets->find(input.get_name());
+          if (selection == Cone_selection::mffc) {
+            const auto* upstream = cell(input, cells);
+            if (!upstream) {
+              return;
+            }
+            auto [it, fresh] = external_readers.try_emplace(input.get_debug_nid(), 0);
+            if (fresh) {
+              it->second = input.get_driver_pin(upstream->output).out_edges().size();
+            }
+            if (it->second == 0 || --it->second != 0) {
+              return;
+            }
+          }
+          if (target || selection != Cone_selection::selected_only) {
+            const auto* feedback = timing.find_label(label(next.node, pin));
+            const float branch   = feedback ? feedback->criticality : -1.f;
+            queue.push({input, next.depth + 1, target && branch >= 0 ? std::min(target->score, branch) : -1.f});
+          }
+        });
+      }
+    } else {
+      const auto visit = [&](auto&& self, Node node, unsigned depth) -> void {
+        if (admit(node, depth)) {
+          fanins(node, [&](Node input, const std::string&) { self(self, input, depth + 1); });
+        }
+      };
       visit(visit, n, 0);
     }
+    break;
   }
   if (selected.empty()) {
     throw std::runtime_error("critical root is fixed, protected or not scalar combinational logic");
@@ -439,6 +504,32 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
   w.String("proved_critical_cone_resynthesis");
   w.Key("before_delay");
   w.Double(score.delay);
+  const auto write_slacks = [&](const char* key, const Timing_feedback& feedback) {
+    w.Key(key);
+    w.StartObject();
+    for (const auto& [metric, value] : {
+             std::pair{     "wns_ps",      feedback.wns},
+             {     "tns_ps",      feedback.tns},
+             {"hold_wns_ps", feedback.hold_wns}
+    }) {
+      w.Key(metric);
+      if (value && std::isfinite(*value)) {
+        w.Double(*value * feedback.time_unit_ps);
+      } else {
+        w.Null();
+      }
+    }
+    w.EndObject();
+  };
+  write_slacks("before_setup_hold", score);
+  if (score.critical_targets) {
+    w.Key("target_population");
+    w.Uint64(score.critical_targets->population());
+    w.Key("target_candidates");
+    w.Uint64(score.critical_targets->candidates());
+    w.Key("target_selected");
+    w.Uint64(score.critical_targets->cells().size());
+  }
   w.Key("trials");
   w.StartArray();
   std::set<std::string> tried;
@@ -451,7 +542,17 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
       break;
     }
     std::string root = capture_root.value_or("");
-    for (auto it = score.path.rbegin(); !capture_root && it != score.path.rend(); ++it) {
+    if (!capture_root && score.critical_targets) {
+      for (const auto& target : score.critical_targets->cells()) {
+        const auto name = score.critical_targets->instance_name(target);
+        if (target.violating() && (!options.resynth_mffc || target.mffc_root) && !tried.contains(std::string(name))
+            && !name.starts_with("__place_resynth_")) {
+          root = name;
+          break;
+        }
+      }
+    }
+    for (auto it = score.path.rbegin(); !capture_root && !score.critical_targets && it != score.path.rend(); ++it) {
       const auto colon = it->rfind(':');
       if (colon == std::string::npos) {
         continue;
@@ -491,13 +592,29 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
         protected_names.merge(detail::protected_buffers(*graph, cells, controls, true, options.control_ports));
       }
       Cone cone;
+      const auto* targets = capture_root ? nullptr : score.critical_targets.get();
       for (const unsigned limit : {32, 16, 8, 4, 2, 1}) {
         try {
-          cone = extract(*graph, root, cells, score, protected_names, limit);
+          cone = extract(*graph,
+                         root,
+                         cells,
+                         score,
+                         protected_names,
+                         limit,
+                         targets,
+                         options.resynth_mffc ? Cone_selection::mffc : Cone_selection::full);
           break;
         } catch (const Cut_limit&) {
           if (limit == 1) {
             throw;
+          }
+          if (targets && !options.resynth_mffc) {
+            try {
+              cone = extract(*graph, root, cells, score, protected_names, limit, targets, Cone_selection::selected_only);
+              break;
+            } catch (const Cut_limit&) {
+              // Try a smaller cut when even the selected fanin exceeds the boundary size.
+            }
           }
         }
       }
@@ -613,6 +730,7 @@ Repair_result resynthesize_cones(Result initial, const Options& requested, const
   w.Bool(admit_trial && !admit_trial());
   w.Key("after_delay");
   w.Double(score.delay);
+  write_slacks("after_setup_hold", score);
   w.EndObject();
   result.report = trace.GetString();
   physical::write_def(result.placed.floorplan, options.output_dir + "/out.def");
@@ -637,6 +755,7 @@ struct Block_view {
   double      cone_area = 0;  // of those, the cells accepted cones left behind
   double      slack_ps  = std::numeric_limits<double>::infinity();
   double      period_ps = 0;
+  bool        critical  = false;
   uint32_t    region    = 0;
 };
 bool replaceable(Node n, const Cells& cells, const std::set<std::string>& protected_names) {
@@ -671,6 +790,10 @@ std::vector<Block_view> block_views(hhds::Graph& graph, const Cells& cells, cons
       if (const auto region = n.attr(attrs::synth_region_id); region.has()) {
         b.region = region.get();
       }
+    }
+    if (timing.critical_targets) {
+      const auto* target  = timing.critical_targets->find(n.get_name());
+      b.critical         |= target && target->violating();
     }
     ++b.cells;
     b.area += c.area;
@@ -1291,7 +1414,9 @@ Repair_result resynthesize_colors(Result initial, const Options& requested, cons
       skipped_history += history == 2;
       continue;
     }
-    if (history == 1 && b.slack_ps > -request.trigger * (b.period_ps > 0 ? b.period_ps : score.delay * score.time_unit_ps)) {
+    if (score.critical_targets
+            ? !b.critical
+            : history == 1 && b.slack_ps > -request.trigger * (b.period_ps > 0 ? b.period_ps : score.delay * score.time_unit_ps)) {
       ++skipped_history;
       continue;
     }

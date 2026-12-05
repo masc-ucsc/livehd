@@ -502,7 +502,11 @@ static Preroute_result preroute_impl(const physical::Technology& tech, const phy
     }
   }
   Signal_router router(tech, result.frame, occupancy, route_profile, pin_escapes.get());
-  if (options.straight_only && options.critical_fraction > 0) {
+  if (options.straight_only && options.critical_nets) {
+    for (auto& candidate : candidates) {
+      candidate.critical = options.critical_nets->contains(frame.nets[candidate.binding.physical_net].name);
+    }
+  } else if (options.straight_only && options.critical_fraction > 0) {
     std::stable_sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) {
       return a.setup_slack < b.setup_slack;
     });

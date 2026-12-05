@@ -5,6 +5,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -23,6 +25,11 @@ struct Wire_load {
 struct Io_environment {
   std::map<std::string, double> inputs, required;
   Wire_load                     wire;
+  // Current timing snapshot only. Workdir feedback records the boundary times.
+  struct Critical_ports {
+    std::set<std::string> inputs, outputs;
+  };
+  std::optional<Critical_ports> critical_ports;
   // Every output of the region is on a net with a clock pin (a discrete clock gate, a clock buffer or mux). Such a
   // region is clock network: a remap may buffer the gated clock, and the buffer is then placed like logic, far from
   // the gate's latch (Sky130HD NVDLA partition_a: 1.2 mm, and no clock tree could be built). It is not resynthesized.

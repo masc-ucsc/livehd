@@ -151,13 +151,13 @@ sat_region_options = ['--set', 'synth.place=true', '--set', 'synth.place.timing_
                       '--set', 'synth.place.satlegalize.check_packing=true',
                       '--set', 'synth.place.satlegalize.bin.size_um=40,40',
                       '--set', 'synth.place.satlegalize.spill_neighbors=true',
-                      '--set', 'synth.place.satlegalize.spill_slack_margin_ps=20']
+                      '--set', 'synth.timing.targets=true', '--set', 'synth.timing.window_percent=20']
 sat_regions = run('sat_fixed_regions', sat_region_options)
 assert sat_regions['qor']['place']['legal'], sat_regions
 region_report = sat_regions['qor']['place']['satlegalize']['fixed_regions']
 assert region_report['width_um'] == region_report['height_um'] == 40, region_report
 assert region_report['spill_neighbors'] and not region_report['region_backoff'], region_report
-assert region_report['spill_slack_margin_ps'] == 20, region_report
+assert sat_regions['qor']['place']['satlegalize']['retained'] <= sat_regions['qor']['place']['satlegalize']['accepted'], sat_regions
 assert sat_regions['qor']['place']['satlegalize']['max_pairs_per_window'] == 2, sat_regions
 assert sat_regions['qor']['place']['satlegalize']['check_packing'], sat_regions
 # Final-state replay needs the physical cache, which only the abc mapper enables.
@@ -190,7 +190,8 @@ run('bad_route_grid_model', ['--set', 'synth.place=true', '--set', 'synth.place.
                              '--set', 'synth.place.satlegalize.bin.grid=route'], False)
 run('bad_route_grid_region', route_grid_options + ['--set', 'synth.place.satlegalize.bin.size_um=40'], False)
 
-for setting in ['bin.size_um=0,40', 'bin.size_um=nan,40', 'spill_slack_margin_ps=-1', 'max_cells=65537',
+run('bad_timing_window', ['--set', 'synth.place=true', '--set', 'synth.timing.window_percent=101'], False)
+for setting in ['bin.size_um=0,40', 'bin.size_um=nan,40', 'max_cells=65537',
                 'max_pairs_per_window=1025', 'max_pairs_per_window=-1',
                 'route_peak_floor=-0.1', 'route_peak_floor=1.1', 'route_peak_floor=nan', 'max_moved_cells=129']:
     run('bad_sat_' + setting.replace('=', '_').replace(',', '_'),

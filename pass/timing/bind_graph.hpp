@@ -38,6 +38,9 @@ struct Bound_graph {
   // bind_hier only (empty after bind_graph): per cell, the dotted instance path of the occurrence (`a.b.`, empty at the
   // top), the full hierarchical name (prefix + node name, the name a flattened copy would give the cell), and the color of
   // the occurrence (its hier_color, else the definition color).
+  hhds::Gid                                      root = hhds::Gid_invalid;
+  std::vector<uint32_t>                          cell_context;
+  std::vector<std::vector<hhds::Hier_attr_step>> context_paths;
   std::vector<uint32_t>         cell_prefix;
   std::vector<std::string>      prefixes;
   std::vector<std::string>      cell_name;
@@ -45,6 +48,9 @@ struct Bound_graph {
   std::vector<std::string>      unsupported;
   size_t                        mapped_cells = 0, opaque_cells = 0, unmapped_nodes = 0, memory_nodes = 0;
   size_t                        constant_sinks = 0, undriven_sinks = 0, multiple_driver_sinks = 0, unresolved_sinks = 0;
+
+  std::vector<uint8_t> frozen_editable;
+  [[nodiscard]] bool   target_editable(uint32_t cell) const;
 
   [[nodiscard]] bool             hierarchical() const { return !cell_name.empty(); }
   // The name of a cell: its hierarchical name after bind_hier, the graph node name after bind_graph.

@@ -7,6 +7,9 @@
 #include <algorithm>
 #include <cctype>
 
+#include "bench.hpp"
+#include "text_scan.hpp"
+
 namespace livehd::liberty {
 
 namespace {
@@ -16,19 +19,6 @@ constexpr auto   npos   = std::string_view::npos;
 bool is_space(char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }
 bool ident_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; }
 bool blank(std::string_view text) { return std::ranges::all_of(text, is_space); }
-
-// The first of the characters `Cs` at or after `from`, npos when there is none. Every byte of a library goes
-// through one of these scans, and find_first_of compares each of them through a function call per candidate.
-template <char... Cs>
-size_t find_any(std::string_view text, size_t from) {
-  const char* const data = text.data();
-  for (size_t at = from; at < text.size(); ++at) {
-    if (const char c = data[at]; ((c == Cs) || ...)) {
-      return at;
-    }
-  }
-  return npos;
-}
 }  // namespace
 
 std::optional<Liberty_input> Liberty_input::open(const std::string& path) {
@@ -389,6 +379,7 @@ private:
 
 namespace stream_detail {
 Outcome scan(Liberty_input& input, Liberty_visitor& visitor, size_t libraries_before, const std::vector<std::string>* known) {
+  LHD_BENCH("liberty", "liberty.scan");  // one pass over a library: `lhd --bench` shows how many a run makes
   Scanner        scanner(visitor, libraries_before, known);
   Comment_filter filter;
   const auto     feed = [&](std::string_view text) { scanner.feed(text); };

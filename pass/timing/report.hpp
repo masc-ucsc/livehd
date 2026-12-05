@@ -5,8 +5,9 @@
 #include <string>
 #include <string_view>
 
-#include "hhds/graph.hpp"
 #include "core/physical_rc.hpp"
+#include "engine.hpp"
+#include "hhds/graph.hpp"
 
 namespace livehd::timing::fast {
 
@@ -31,6 +32,7 @@ struct Report_inputs {
   std::string liberty_text;  // the setup corner: synth.liberty plus the macro libraries, concatenated
   std::string corner_name;
   std::string sdc_text;  // empty: no constraint file
+  std::optional<Critical_target_policy> critical_targets;
   bool        physical_clock_tree = false;
   float       io_load_ff   = 0;
   double      time_unit_ps = 1000;  // the Liberty time unit the report is written in (ns: 1000)

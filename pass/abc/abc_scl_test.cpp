@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "abc_scl.hpp"
 
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +11,7 @@
 
 #include "gtest/gtest.h"
 #include "liberty_abc_view.hpp"
+#include "liberty_slim.hpp"
 
 // clang-format off
 extern "C" {
@@ -262,6 +264,32 @@ TEST(AbcScl, TheViewIsTheLibraryAbcReads) {
                                    << viewed->size() << " from its view";
     EXPECT_EQ(scl_image_bytes(lib), viewed->size());
     EXPECT_EQ(scl_image(lib, "", why), viewed) << "held for the next session";
+  }
+}
+
+// The kernel hands the mapper the slim copy of a signoff library (pass/liberty/liberty_slim.hpp): ABC reads the
+// same library from it, through its view, as from the file.
+TEST(AbcScl, TheSlimCopyIsTheLibraryAbcReads) {
+  const auto dir  = fresh_dir("abc_scl_slim");
+  auto       libs = libraries();
+  libs.push_back((dir / "rich.lib").string());
+  std::ofstream(libs.back()) << kRich;
+  size_t n = 0;
+  for (const auto& lib : libs) {
+    scl_forget();
+    const auto slim = (dir / ("slim" + std::to_string(n++) + ".lib")).string();
+    std::FILE* out  = std::fopen(slim.c_str(), "wb");
+    ASSERT_NE(out, nullptr);
+    std::string why;
+    const bool  written = livehd::liberty::write_slim(lib, out, nullptr, &why);
+    std::fclose(out);
+    ASSERT_TRUE(written) << lib << ": " << why;
+    const auto whole = scl_image_of_file(lib, why);
+    ASSERT_NE(whole, nullptr) << lib << ": " << why;
+    const auto slimmed = scl_image(slim, "", why);
+    ASSERT_NE(slimmed, nullptr) << lib << ": " << why;
+    EXPECT_TRUE(*whole == *slimmed) << lib << ": ABC reads " << whole->size() << " bytes of library from the file and "
+                                    << slimmed->size() << " from its slim copy";
   }
 }
 

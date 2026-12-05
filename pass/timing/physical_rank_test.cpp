@@ -7,6 +7,7 @@
 #include <string>
 
 #include "cell.hpp"
+#include "critical_targets.hpp"
 #include "gtest/gtest.h"
 #include "hhds/graph.hpp"
 #include "node_util.hpp"
@@ -108,6 +109,36 @@ TEST(PhysicalRank, WireDelayLowersTheSlackOfTheEndpointItFeeds) {
   EXPECT_EQ(wire.ranking->layout->net_pins.size(), 4u);
 }
 
+TEST(PhysicalRank, SharedTargetsUseOccurrenceIdentityAndOwnTheirValues) {
+  Design design;
+  auto   policy                  = options();
+  policy.engine.critical_targets = fast::Critical_target_policy{10, 100};
+  fast::Physical_ranker ranker(std::move(policy));
+  const auto            bare = ranker.evaluate(design.graph, rc(0, 0), {});
+  const auto            slow = ranker.evaluate(design.graph, rc(5, 250000), {});
+  ASSERT_TRUE(bare.critical_targets && slow.critical_targets);
+  EXPECT_EQ(bare.critical_targets->population(), 1u);
+  EXPECT_TRUE(bare.critical_targets->cells().empty());
+  const auto* target = slow.critical_targets->find("inv");
+  ASSERT_TRUE(target);
+  EXPECT_TRUE(target->violating());
+  EXPECT_TRUE(target->mffc_root);
+  EXPECT_EQ(target->rank, 1u);
+  for (const auto node : design.graph->body().nodes()) {
+    if (node.get_name() == "inv") {
+      EXPECT_EQ(slow.critical_targets->find(node), target);
+      EXPECT_EQ(slow.critical_targets->pin_score(node.get_sink_pin("A")), slow.find_label("inv:A")->criticality);
+    }
+  }
+  const auto frozen = fast::Physical_ranker::from_frozen_checkpoint(ranker.whatif().frozen_checkpoint());
+  const auto replay = frozen->evaluate_frozen({});
+  ASSERT_TRUE(replay.critical_targets && replay.critical_targets->find("inv"));
+  EXPECT_EQ(replay.critical_targets->population(), slow.critical_targets->population());
+  EXPECT_FLOAT_EQ(replay.find_label("inv:A")->criticality, slow.find_label("inv:A")->criticality);
+  EXPECT_FALSE(ranker.evaluate(design.graph, rc(0, 0), {}).critical_targets->find("inv"));
+  EXPECT_EQ(slow.critical_targets->find("inv"), target);
+}
+
 TEST(PhysicalRank, HierarchicalWireLabelsAndChildEdits) {
   Design     design;
   const auto wrapper = design.library.create_io("wrapper");
@@ -142,6 +173,48 @@ TEST(PhysicalRank, HierarchicalWireLabelsAndChildEdits) {
   EXPECT_EQ(ranker.statistics().binds, 2u);
   ASSERT_TRUE(after.ranking->find("stage.ub:D"));
   EXPECT_FALSE(std::isfinite(after.ranking->find("stage.ub:D")->slack));
+}
+
+TEST(PhysicalRank, SharedTargetsDistinguishSiblingOccurrences) {
+  Design     design;
+  const auto top = design.library.create_io("parent");
+  top->add_input("clk", 1);
+  top->add_input("d", 2);
+  top->add_output("first_q", 3);
+  top->add_output("second_q", 4);
+  const auto graph = top->create_graph();
+  for (const auto* name : {"first", "second"}) {
+    auto stage = gu::create_typed_node(*graph, Ntype_op::Sub);
+    stage.set_subnode(design.graph->get_io());
+    stage.set_name(name);
+    graph->get_input_pin("clk").connect_sink(stage.create_sink_pin("clk"));
+    graph->get_input_pin("d").connect_sink(stage.create_sink_pin("d"));
+    stage.create_driver_pin("q").connect_sink(graph->get_output_pin(std::string(name) + "_q"));
+  }
+  auto       wires      = std::make_shared<ph::Parasitics>(*rc(5, 250000, "first."));
+  const auto fast_wires = rc(0, 0, "second.");
+  wires->nets.insert(wires->nets.end(), fast_wires->nets.begin(), fast_wires->nets.end());
+  auto policy                    = options();
+  policy.engine.critical_targets = fast::Critical_target_policy{10, 50};
+  fast::Physical_ranker ranker(std::move(policy));
+  const auto            feedback = ranker.evaluate(graph, wires, {});
+  ASSERT_TRUE(feedback.critical_targets);
+  const auto& targets = *feedback.critical_targets;
+  EXPECT_EQ(targets.population(), 2u);
+  ASSERT_EQ(targets.cells().size(), 1u);
+  EXPECT_EQ(targets.instance_name(targets.cells().front()), "first.inv");
+  unsigned   seen = 0;
+  const auto view = graph->occurrences();
+  for (const auto& node : view.nodes()) {
+    if (node.get_name() != "inv") {
+      continue;
+    }
+    ++seen;
+    const auto name = node.get_hier_name();
+    EXPECT_EQ(targets.find(node), targets.find(name));
+    EXPECT_EQ(targets.pin_score(node.get_sink_pin("A")), feedback.find_label(name + ":A")->criticality);
+  }
+  EXPECT_EQ(seen, 2u);
 }
 
 TEST(PhysicalRank, ExpiredTrialBindingCannotMatchAReusedGraphAddress) {

@@ -1,5 +1,9 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
+#include <optional>
+#include <set>
+#include <string>
+
 #include "power_grid.hpp"
 #include "preroute_demand.hpp"
 #include "preroute_design.hpp"
@@ -45,6 +49,7 @@ struct Preroute_options {
   bool                                                straight_only     = false;
   // Worst setup-slack fraction of eligible aligned nets; zero disables lifting.
   double                                              critical_fraction = .10;
+  std::optional<std::set<std::string>>                critical_nets;
   std::map<std::string, physical::Shape>              straight_routes;
 };
 // Optional original-net pin-span caps in placement row/site units. Empty means allowed.

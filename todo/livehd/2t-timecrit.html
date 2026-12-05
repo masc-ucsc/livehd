@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2t-timecrit — Shared setup criticality and cell targets</title>
+<link rel="stylesheet" href="../todo.css">
+</head>
+<body>
+<nav><span class="brand">LiveHD TODO</span><a href="../index.html">← All tasks</a></nav>
+<main>
+<h1><strong class="item-id">2t-timecrit</strong> Shared setup criticality and cell targets</h1>
+<p>Compute which timing arcs are close enough to the limiting period to justify a frequency push. Give synthesis, resynthesis and placement the same ranked cell occurrences, an immutable in-memory lookup snapshot on <code>timing::Feedback</code>, and a configurable ceiling on the number of cells they target.</p>
+<p><span class="status">Opt-in implementation under local validation · 2026-12-05</span> First consumer: the existing placed cone resynthesis trial. Its mapper, proof and placement acceptance already work, so the first experiment can isolate root selection.</p>
+
+<h2>Depends on</h2>
+<ul>
+<li><a class="xref" href="2q-fasttimer.html">2q-fasttimer</a> supplies numeric Liberty arcs, setup arrival and required times, launch groups, and hierarchical binding. These parts are available today.</li>
+<li><a class="xref" href="2t-tmap.html">2t-tmap</a> steps 5–7 consume the targets for placed feedback, design-level sizing and MFFC restructuring. They can adopt the API independently of the first placer trial.</li>
+</ul>
+
+<h2>Subtasks — pending</h2>
+<ul class="subtasks">
+<li id="e"><strong>E — Migrate consumers and remove duplicate options.</strong> Feed measured root and boundary timing to tmap, then to placement weighting, legalization, SAT alignment and repair, removing the superseded per-pass criticality/margin/fraction options as each consumer moves onto <code>synth.timing.*</code> (owner ruling, 2026-12-05). The placed flow now applies the selector to GP sink forces, legalization, SAT alignment and spill, setup sizing, cone and color resynthesis, and the ABC boundary tightening trigger.
+The cold USYN and <code>tmap</code> cover builders still depend on 2t's measured root-to-subject identity for word and bit-level targeting. <a href="#consumers">Consumer contracts</a></li>
+<li id="f"><strong>F — Measure coverage, cost and QoR.</strong> Compare the window alone with several cell ceilings on the same timing snapshots. Check independently whether more useful edits survive placement and routed timing. <a href="#validation">Exit checks</a></li>
+</ul>
+
+<h2>Subtasks — landed</h2>
+<ul class="subtasks">
+<li id="a"><strong>A — Define orthogonal synthesis controls.</strong> <span class="status landed">implemented locally</span> Register <code>synth.timing.window_percent</code> and <code>synth.timing.max_cell_percent</code> with fixed defaults (plus an explicit opt-in gate <code>synth.timing.targets</code> until Step F promotion) beside <code>synth.timing.engine</code>. Parse finite decimal percentages in [0,100] once at the driver boundary, then pass a typed policy to consumers. CLI and TOML use the same units and diagnostics. <a href="../../lhd/lhd.hpp">Option registry</a></li>
+<li id="b"><strong>B — Replace the native timing criticality pass.</strong> <span class="status landed">implemented locally</span> Replace <code>Engine::criticality_pass()</code> in place over the settled numeric timing graph and its existing <code>(group, corner)</code> slots, arc-delay and constraint logic. Produce per-pin/branch criticality and reduce to the best qualifying arc per editable cell occurrence. Check window membership against a small exhaustive path oracle before wiring a consumer. <a href="#window">Timing rule and cost</a></li>
+<li id="c"><strong>C — Build an immutable ranked snapshot.</strong> <span class="status landed">implemented locally</span> Provide value-keyed lookup and priority iteration on <code>timing::Feedback</code> with no graph attribute or disk persistence. Add a compact occurrence identity mapping at bind time and test repeated module instances. <a href="#api">C++ interface and ownership</a></li>
+<li id="d"><strong>D — Select placed resynthesis roots.</strong> <span class="status landed">implemented locally</span> Replace the automatic reverse walk of the single reported path with iteration over selected roots when the policy is active. Keep the explicit capture-root experiment and its semantics. Compare the two automatic selectors with the same four trials, provider, proof and placement checkpoint. <a href="../../pass/place/resynthesize.cpp">Placed resynthesis</a></li>
+</ul>
+
+<p>Eighteen focused optimized Bazel targets passed with <code>--config=all</code>. They cover the native timing engine and hierarchical binder, the native mapper, boundary pin projection, placed repair and legalization, CLI and flow-step smoke tests, and the OpenTimer report and physical session. The 1 ns, split-clock, reconvergent and repeated-instance cases are covered by the native tests.</p>
+
+<h2 id="controls">Synthesis options</h2>
+<table>
+<thead><tr><th>Option</th><th>Meaning</th><th>Boundary values</th></tr></thead>
+<tbody>
+<tr><td><code>synth.timing.targets</code></td><td>Opt-in gate enabling the shared <code>Critical_targets</code> selector across consumers until Step F promotes it.</td><td><code>false</code> (default) preserves today's behavior; <code>true</code> activates the window and cell ceiling below.</td></tr>
+<tr><td><code>synth.timing.window_percent</code></td><td>Width of the setup window as a percentage of the larger of requested and achieved period, for each timing relation and setup corner.</td><td>Default <code>10</code>. 0 selects the limiting ties at or beyond the requested period. 100 sets the effective-delay cutoff to zero.</td></tr>
+<tr><td><code>synth.timing.max_cell_percent</code></td><td>Maximum percentage of all timed, editable mapped combinational cell occurrences that can be selected in this design snapshot.</td><td>Default <code>10</code>. 0 selects no cells. 100 admits all window candidates. 10 admits at most one tenth of the population, even if most of the design violates timing.</td></tr>
+</tbody></table>
+<pre><code>lhd synth design.v --top top --set synth.sdc=design.sdc \
+  --set synth.timing.targets=true --set synth.timing.window_percent=10 --set synth.timing.max_cell_percent=10</code></pre>
+<p>Orthogonal opt-in rollout: give each option a fixed, independent default in <code>lhd list options</code> (<code>window_percent=10</code>, <code>max_cell_percent=10</code>) gated behind one explicit switch (<code>synth.timing.targets=false</code> by default until Step F passes and the owner approves promoting it), so sweeping one knob never silently changes the other's default. Record the resolved policy and gate state in checkpoint and reuse keys for consumers whose output depends on it.</p>
+<p><strong>Option removal / deprecation map (owner ruling, 2026-12-05)</strong> — remove superseded per-pass criticality knobs as each consumer migrates to the shared API in Subtask E (rejecting removed <code>--set</code> keys with a clear diagnostic pointing to <code>synth.timing.window_percent</code> / <code>synth.timing.max_cell_percent</code>):</p>
+<ul>
+<li><strong>Remove into <code>synth.timing.window_percent</code> / <code>Pin::criticality</code>:</strong> <code>fast::Options::window_fraction</code> (0.10, removed in Subtask B), <code>synth.place.timing_margin</code> (0.2; GP net weights read <code>Feedback::Ranking::Pin::criticality</code> directly), <code>synth.place.color_resynth.percent</code> (5, <code>Color_request::trigger</code>), <code>synth.place.legalize.timing_threshold</code> (0), <code>synth.place.satlegalize.spill_slack_margin_ps</code> (0; noncritical spill means outside the window), and the boundary-slack half of <code>synth.place.io_resynth</code> (keeping <code>io_resynth</code> strictly as the tightening-delta percent / <code>0</code>=off switch of 2t T18). <a href="../../pass/synth/io_resynth.cpp">IO trigger</a> · <a href="../../lhd/lhd.hpp">Placer option definitions</a></li>
+<li><strong>Remove into <code>synth.timing.max_cell_percent</code> / <code>Critical_targets</code>:</strong> <code>synth.place.legalize.critical_fraction</code> (0.1) and <code>synth.place.satlegalize.route.critical_fraction</code> (0.10), ending mixed <code>[0, 1]</code> fractions vs. <code>[0, 100]</code> percentages.</li>
+<li><strong>Keep separate by contract:</strong> <code>pass.opentimer.critical_percent</code> (5%, <code>lhd tool sta</code> reporting contract) and <code>synth.place.preroute.setup_margin</code> / <code>route.hold_setup_margin_ps</code> (physical FO4 / post-route ps guards).</li>
+</ul>
+
+<h2 id="window">Timing rule and implementation</h2>
+<p>For one setup relation and corner, let <var>T</var> be its finite positive timing budget, <var>s</var><sub>w</sub> the minimum signed endpoint slack under that relation, and <var>x</var> the window fraction. In effective-period units, <var>B</var> = max(<var>T</var>, <var>T</var> − <var>s</var><sub>w</sub>). The delay cutoff is (1 − <var>x</var>)<var>B</var>. The equivalent true-slack limit is <var>L</var> = <var>T</var> − (1 − <var>x</var>)<var>B</var>. Include a path when its slack ≤ <var>L</var>. WNS, TNS and hold continue to use their original checks.</p>
+<table>
+<thead><tr><th>Worst period at a 1 ns goal</th><th>Worst slack</th><th>Paths targeted with a 10% window</th></tr></thead>
+<tbody>
+<tr><td>1.050 ns</td><td>−50 ps</td><td>Effective delay ≥ 0.945 ns: violating paths (−50 to 0 ps, active push + protection) and guardband paths (0 to +55 ps, protection / side margin).</td></tr>
+<tr><td>0.980 ns</td><td>+20 ps</td><td>Effective delay ≥ 0.900 ns (+20 to +100 ps slack): guardband only; area/ECO delay-push passes skip relations that already meet timing.</td></tr>
+<tr><td>0.890 ns</td><td>+110 ps</td><td>Empty. Spending zero cells is a valid result.</td></tr>
+</tbody></table>
+<p><code>Engine::rank()</code> walks late arrivals forward, measures endpoints and propagates requirements back. <code>criticality_pass()</code> reads true endpoint requirements before rebasing, pairs each arrival with its own launch group, corner and transition, and retains the applicable capture relation or explicit max-delay budget. IO delays, setup and uncertainty enter the true requirement. <a href="../../pass/timing/engine.cpp">Native timing propagation</a> · <a href="../../pass/timing/sdc_resolve.cpp">Resolved timing relations</a></p>
+<ol>
+<li>Measure <var>s</var><sub>w</sub> per comparable family, including distinct resolved exceptions. Seed scratch required times at checked endpoints with <code>R_true − L</code>. Propagate minima backward through exactly the enabled wire and cell arcs. Apply the endpoint-specific shift before merging at a shared driver.</li>
+<li>For arc <code>u → v</code> compute <code>m = R_target(v) − A(u) − delay(u,v)</code> in a compatible timing state. The arc qualifies if <code>m ≤ 0</code>. Preserve the individual driver-to-sink branch of a net and the input/output transition pair of a cell. This keeps near-critical reconvergent inputs and excludes slack-rich arcs between two individually critical pins. Boundary pins participate in timing even when their owners cannot be edited.</li>
+<li>Split the <code>[0, 1]</code> score at zero true slack (matching <code>timing_place.cpp</code>) so passing domains never outrank failing ones across clocks. Let <var>w</var><sub>min</sub> = min<sub><var>f</var></sub>(<var>s</var><sub>w,<var>f</var></sub> / <var>T</var><sub><var>f</var></sub>) be the design-wide worst normalized violation across checked families. Score a violating qualifying arc (<var>s</var> &lt; 0) by <code>0.5 + 0.5 · clamp((s / T) / w_min, 0, 1)</code> in <code>(0.5, 1]</code>, an exact zero-slack tie (<var>s</var> = 0) by <code>0.5</code>, and a positive-slack guardband arc (0 &lt; <var>s</var> ≤ <var>L</var>) by <code>0.5 · clamp((L − s) / L, 0, 1)</code> in <code>[0, 0.5)</code> (cutoff ties have score zero and remain eligible). Keep the highest score over compatible families for each cell, recording the winning family and its true through-slack <var>s</var>.</li>
+<li><code>fast::Engine</code> already stores <code>arrival_</code> and <code>required_</code> per <code>slot = group × corners + corner</code> and transition, so different corners and different launch groups never merge during <code>backward()</code>. One backward pass over <code>[pin][slot][transition]</code> is therefore exact for single-clock, multi-corner and asynchronous multi-clock designs; separate scratch batches are needed only when a single <code>(group, corner)</code> slot is synchronously captured by multiple finite scales (cross-clock synchronous capture or <code>set_max_delay</code> overrides). Reuse scratch space between batches, and report the number of sweeps, visited arc states and peak memory. No top-path list is needed for selection.</li>
+</ol>
+<p>Track coverage from the engine. Distinguish a supported empty result from untimed or unsupported relations. Qualifying arcs are exact for a fixed-delay graph with compatible states. Where propagated-clock common-path credit or depth margins depend on the actual launch/path, carry the needed provenance or flag those checks as approximate and verify them before an edit is committed. Preserve the existing false-path cuts, asynchronous groups and hold analysis. <a href="../../pass/timing/engine.hpp">Engine state and timing edit contract</a></p>
+
+<h2 id="api">C++ interface and snapshot ownership</h2>
+<p><code>livehd::timing::Critical_targets</code> is an immutable in-memory snapshot attached to <code>timing::Feedback</code>. A producer computes it once per timing evaluation. Graph consumers query occurrences and sink branches with HHDS <code>Node</code> and <code>Pin</code> handles. Physical layout arrays read per-sink criticality on <code>Feedback::Ranking::Pin</code>. <a href="../../pass/timing/critical_targets.hpp">Public header</a></p>
+<pre><code>// Public lookup interface
+namespace livehd::timing {
+using Critical_target_policy = fast::Critical_target_policy;
+
+struct Critical_target {
+  hhds::Definition_index node;  // Definition node (valid when bound from an hhds::Graph).
+  uint32_t instance_id;         // Interned occurrence path / physical instance index in Critical_targets.
+  uint32_t rank;                // One-based, deterministic within this snapshot (sink-first on score ties).
+  float score;                  // (0.5, 1] violating; [0, 0.5] non-violating guardband.
+  float slack_ps;               // True through-slack for the winning timing check.
+  bool mffc_root;               // True when driving an endpoint, != 1 timed sink, or a non-selected/uneditable sink.
+  size_t relation;              // One-based index of the winning setup relation.
+  bool violating() const { return slack_ps &lt; 0.f; }
+};
+
+class Critical_targets {
+public:
+  std::span&lt;const Critical_target&gt; cells() const;
+  std::string_view instance_name(const Critical_target&amp; t) const;
+  const Critical_target* find(const hhds::Node_class&amp; flat_cell) const;
+  const Critical_target* find(const hhds::Occurrence_node&amp; cell) const;
+  const Critical_target* find(std::string_view instance) const;
+  // Qualifying branch/input criticality (&lt; 0 outside window, [0, 1] inside), including before the cell cap.
+  float pin_score(const hhds::Pin_class&amp; sink_pin) const;
+  float pin_score(const hhds::Occurrence_pin&amp; sink_pin) const;
+  size_t population() const;
+  size_t candidates() const;
+  size_t relations() const;
+  bool approximate() const;
+};
+
+Critical_targets select_critical_targets(const fast::Engine&amp; engine,
+                                         const fast::Bound_graph&amp; bound,
+                                         Critical_target_policy policy);
+}
+
+// Graph passes query HHDS Node/Pin handles directly; physical solvers read Feedback::Ranking::Pin::criticality.
+if (const auto* target = targets.find(occurrence)) {
+  consider(occurrence, target-&gt;score);
+}
+for (const auto sink : flat_cell.inp_sorted_pins()) {
+  if (targets.pin_score(sink) &gt; 0.5f) prioritize_fanin(sink);
+}</code></pre>
+<ul>
+<li><strong>Layering.</strong> Put the typed policy and numeric through-arc query in <code>pass/timing</code>. Its <code>:fast_timing</code> target has no HHDS dependency. Put the graph adapter and public header <code>pass/timing/critical_targets.hpp</code> beside <code>:bind_graph</code>. Carry an optional <code>shared_ptr&lt;const Critical_targets&gt;</code> in <code>timing::Feedback</code> by forward declaration. Numeric-only clients can use the engine result directly. <a href="../../pass/timing/BUILD">Dependency boundary</a> · <a href="../../core/timing_feedback.hpp">Existing feedback type</a></li>
+<li><strong>HHDS Node/Pin API over value indices.</strong> Store plain value keys internally (<code>hhds::Definition_index</code> for nodes and unmasked sink pins, compact <code>Hier_attr_step</code> paths and interned hierarchical names) rather than view-coupled handles or private <code>fast::Netlist</code> IDs, and expose HHDS <code>Node_class</code> / <code>Occurrence_node</code> and <code>Pin_class</code> / <code>Occurrence_pin</code> lookup methods on <code>Critical_targets</code>. Because every net sink pin has a single incoming wire branch (<code>A(v) = A(u) + delay(u→v)</code>), a sink pin's own score gives its exact driver-to-sink branch criticality; also populate <code>float criticality = -1.f</code> on <code>Feedback::Ranking::Pin</code> and <code>Feedback::Pin</code> for flat physical layout arrays and frozen checkpoints. Test ordinal-bearing calls, sibling occurrences of the same definition, and a top-level leaf. <a href="../../pass/timing/bind_graph.hpp">Bound graph</a> · <a href="../../pass/timing/bind_graph.cpp">Binder</a></li>
+<li><strong>In-memory ownership (no graph marks or disk persistence).</strong> Do not add an <code>attrs::hier_criticality</code> tag on <code>hhds::Graph</code> and do not serialize criticality snapshots to disk. Every optimization consumer already receives <code>timing::Feedback</code>; lifetime and invalidation follow value ownership automatically. Tentative trials hold their own <code>Feedback</code> and discard it on rollback, with no stale marks to clear on structural edits, RC updates or restarts. (2t step 5 records its own per-region physical summary in the workdir when opted in.)</li>
+<li><strong>Reporting compatibility.</strong> OpenTimer's <code>attrs::critical</code> and <code>attrs::sta</code> remain untouched for <code>lhd tool sta</code>. Optimization reads <code>Feedback::critical_targets</code> directly without mutating graph attributes. An OpenTimer adapter can populate <code>Critical_targets</code> on <code>Feedback</code> when it supplies equivalent per-relation arc evidence; on an explicit request with insufficient evidence, report the unsupported producer or relation. <a href="../../pass/opentimer/critical.cpp">Current annotator</a> · <a href="../../pass/opentimer/README.md">Persistent query semantics</a></li>
+</ul>
+
+<h2 id="consumers">Cell budget, cones and consumers</h2>
+<p>Let <var>N</var> be the number of distinct timed, editable mapped combinational occurrences in the whole bound design, measured before applying the window. Exclude ports, pseudo-cells, clock infrastructure, sequential or macro boundaries, and fixed or protected logic. Count a multi-output occurrence once. Select up to <var>K</var> = <code>floor(N × max_cell_percent / 100)</code> window candidates globally. Thus a tiny design can legitimately round down to zero. Do not allocate the whole-design allowance afresh to each clock, color or chunk. Use partial selection and sort only the retained <var>K</var> entries. At equal scores break ties <strong>sink-first (reverse topological level)</strong>, then larger normalized controllable arc delay, then a stable occurrence identity — so an enclosing cone/MFFC root always precedes its slower interior gates. Mark <code>mffc_root</code> on selected occurrences whose output feeds an endpoint, multiple timed sinks, or an unselected/uneditable sink, while keeping every selected interior cell in <code>targets</code> so <code>find()</code> works everywhere inside a cone.</p>
+<p><var>K</var> is a static selection cap on <code>Critical_targets</code> (directly bounding single-cell passes and the root pool); do not charge or shrink individual cones against a second mutable <var>K</var>-cell interior counter, which would collapse late MFFCs into un-restructurable 1-cell cuts. Keeping both <code>mffc_root</code> and interior cell scores supports all cone extraction modes under each pass's normal structural limits (<code>≤ 32</code> cells, <code>≤ 12</code> inputs) and trial budget: (1) <strong>full MFFC cones</strong> (2t step 7) start at <code>violating() &amp;&amp; mffc_root</code> and include all fanout-free fanins, including non-critical side gates; (2) <strong>critical-first full cones</strong> (<code>resynthesize_cones</code>) start at sink-first roots, expand fanins best-first by <code>target-&gt;score</code> so the 12-input budget is never spent on slack-rich side branches first, and fill any remaining cut budget with side logic (preserving and proving crossing outputs); and (3) <strong>pure critical cones</strong> restrict expansion to fanins present in <code>targets</code>.</p>
+<table>
+<thead><tr><th>Consumer</th><th>Use of the common result</th></tr></thead>
+<tbody>
+<tr><td>Placed cone resynthesis</td><td>Iterate violating sink-first roots (<code>slack_ps &lt; 0</code>, skipping nodes already replaced by an earlier accepted cut), expand fanins best-first by <code>score</code> (supporting both critical-only and critical-prioritized full cuts up to 32 cells / 12 inputs), preserve the explicit trial budget, prove the boundary function and re-time the placed replacement. Today the automatic path walks one reported path and expands fanins by Liberty pin order. <a href="../../pass/place/resynthesize.cpp">Cone trials</a></td></tr>
+<tr><td>Native mapper and synthesis lowering</td><td>Retain the complete mapping and area recovery sweeps. Use violating selected occurrences (<code>slack_ps &lt; 0</code>) for single-cell delay moves (upsizing, cloning) and violating <code>mffc_root</code> entries for 2t step 7 MFFC delay rewrites, while using the full window (<code>score ≥ 0</code>) to guard non-critical RUDY (T18) and area recovery (<code>LWNS</code>). Carry occurrence evidence through step 5's structural region and cover identity before using it for a word-level architecture or XAG choice. Only count mapped occurrences toward the shared cap. Label cold regional estimates separately. <a href="../../pass/tmap/sizer.cpp">Current regional delay sweep</a> · <a href="2t-tmap.html#step6-status">2t sizing status</a></td></tr>
+<tr><td>Global placement, legalization and repair</td><td>Let <code>placement::Cell_criticality</code> and <code>timing_place.cpp</code> consume <code>Critical_targets</code> and per-sink <code>Feedback::Ranking::Pin::criticality</code> (or <code>targets.pin_score(sink)</code> on HHDS pins) directly — removing <code>synth.place.timing_margin</code>, <code>place.legalize.critical_fraction</code>, <code>place.legalize.timing_threshold</code>, <code>place.satlegalize.route.critical_fraction</code>, <code>place.satlegalize.spill_slack_margin_ps</code>, and <code>place.color_resynth.percent</code> as each pass migrates. One hot sink never increases sibling sinks' forces, and cost-spending repair/refinement passes continue to skip relations that already meet setup. Keep dense legality, density, hold and electrical checks over the full design. <a href="../../pass/place/cell_criticality.hpp">Placer adapter</a> · <a href="../../pass/place/timing_place.cpp">GP weights</a> · <a href="2t-timing_closure_plan.html">Timing-force plan</a></td></tr>
+</tbody></table>
+
+<h2 id="validation">Exit checks</h2>
+<ul>
+<li><strong>Correctness.</strong> Exhaustive path-union oracle on small reconvergent DAGs, including a slack-rich arc joining hot pins. Cover all three 1 ns examples, exact zero-slack and cutoff ties, cross-clock ordering (a failing domain strictly outranks a passing guardband domain), zero and full percentages, fractional caps, different periods sharing a driver, rise/fall and corner disagreement, false paths and an explicit max delay. Check flat-node, hierarchical-occurrence and instance-name lookup against ranked iteration, exactly K or fewer selected entries, no sibling-instance leakage, and tentative-trial isolation across independent <code>Feedback</code> snapshots.</li>
+<li><strong>Compatibility.</strong> Exercise CLI and TOML with orthogonal defaults, explicit opt-in gating, migration diagnostics for removed legacy knobs (e.g. <code>synth.place.timing_margin</code>), malformed values and missing timing. Run existing OpenTimer annotation/query/cache tests, native timing/binder tests, mapper and placer suites with <code>--config=all</code>. Verify a changed policy invalidates a dependent result and a matching restart reproduces the selected set.</li>
+<li><strong>Effect and cost.</strong> Start with the four designs in the 2t census. Its frozen, single-seed placement measurements found 9–18% of combinational cells in near-critical fanout-free groups. Full MFFCs can be larger. On matched placements compare single-path selection, window-only selection and 5/10/20% caps at the same trial count. Report timed population, window candidates, selected roots, distinct cone-interior cells, endpoint coverage, time and peak bytes. Compare accepted edits, true WNS/TNS, hold, area, density and final routed timing. With positive slack or tied endpoints, also compare summed endpoint shortfall against the same frozen window cutoff. Refresh after each accepted batch. <a href="2t-tmap.html#step0">2t measurements and limits</a></li>
+</ul>
+<h3>Local four-design cone sweep</h3>
+<p>ASAP7 RVT, one fixed binary and seed, with the same four-trial allowance and the same ABC cone provider in each arm. Timing-driven GP, resizing, IO resynthesis, buffer edits and boundary movement were disabled before the cone comparison. The five arms start with identical cone-stage WNS, TNS and hold for each design. All Minimax, PicoRV32 and Dino arms also reproduce the same optimization-entry DEF byte for byte. The timing below is from the cone stage, before final legalization and routing.</p>
+<table>
+<thead><tr><th>Design</th><th>Editable cells</th><th>In 10% timing window</th><th>Selected with 5% / 10% / 20% cell cap</th><th>Accepted out of four trials<br>single path / uncapped / 5% / 10% / 20%</th><th>WNS at 10% cap</th></tr></thead>
+<tbody>
+<tr><td>SHA3</td><td>17,756</td><td>2,637</td><td>887 / 1,775 / 2,637</td><td>0 / 3 / 4 / 4 / 3</td><td>−53.68 to −28.36 ps</td></tr>
+<tr><td>Minimax</td><td>13,353</td><td>7,043</td><td>667 / 1,335 / 2,670</td><td>0 / 0 / 0 / 0 / 0</td><td>−177.74 ps</td></tr>
+<tr><td>PicoRV32</td><td>11,432</td><td>0</td><td>0 / 0 / 0</td><td>1 / skipped / skipped / skipped / skipped</td><td>+361.88 ps</td></tr>
+<tr><td>Dino</td><td>41,028</td><td>1,369</td><td>1,369 / 1,369 / 1,369</td><td>0 / 1 / 1 / 1 / 1</td><td>−262.43 to −247.23 ps</td></tr>
+</tbody>
+</table>
+<p>At the 10% cell cap, SHA3's four tried cuts covered 19 distinct cells and reduced TNS from −8.51 ns to −3.84 ns. Hold WNS rose by 2.29 ps. The completed placement run measured +52.77 ps setup slack with the cap and +6.34 ps with single-path selection. Runtime was 113.3 s versus 52.5 s and parent peak RSS was 838 MiB versus 746 MiB. The final placement includes downstream legal placement work and the extra accepted edits. In the same cone-stage sweep, Dino's TNS improved by 24.0 ps and its hold WNS stayed within measurement precision. Minimax selected over half of its editable cells with the window alone, but its first four roots stayed the same across caps and no replacements were accepted. PicoRV32's worst path had more than 10% of its period in slack, so the new selector skipped the delay trials.</p>
+
+<h3>SHA3 routed comparison</h3>
+<p>A separate paired run used the same 929 ps clock, seed and four-trial allowance with the native router and post-route sizing and hold repair disabled. Both arms entered cone optimization at −70.95 ps WNS. The 10% arm kept all four trials and reached −43.49 ps. The single-path arm kept zero. At a 200 million work limit the router left 294 and 177 opens respectively, with estimated RC on those nets. Both <code>pass.route</code> checkpoint replays completed at the same 600 million work limit with zero opens, zero findings and extracted RC on every routed net.</p>
+<table>
+<thead><tr><th>Metric after complete routing</th><th>Single path</th><th>10% cap</th></tr></thead>
+<tbody>
+<tr><td>Setup WNS / TNS (ps)</td><td>−18.55 / −104.64</td><td>−20.45 / −192.18</td></tr>
+<tr><td>Hold WNS / TNS (ps)</td><td>−85.70 / −3,205.98</td><td>−89.53 / −3,130.09</td></tr>
+<tr><td>Endpoints inside the frozen 76.21 ps slack window</td><td>158 of 1,856</td><td>387 of 1,856</td></tr>
+<tr><td>Summed endpoint slack shortfall against that window (ps)</td><td>4,389.53</td><td>11,572.51</td></tr>
+<tr><td>Mapped cell area (µm²)</td><td>2,331.62</td><td>2,331.90</td></tr>
+<tr><td>GP overflow / placed HPWL (µm)</td><td>9.86% / 174,475</td><td>9.86% / 175,574</td></tr>
+</tbody>
+</table>
+<p>The cutoff uses the single-path arm's extracted worst setup slack and the same 10% window rule. Both runs cover the same endpoint names, and both native timing reports flag unsupported Liberty arcs. The cone-stage setup gain disappeared after complete routing. Step F has not passed the routed QoR check, so the selector remains opt-in.</p>
+
+<p>VTR gives the rationale for normalizing across timing constraints. OpenROAD budgets nets for placement reweighting. E-Layout evaluates mapped MFFC replacements in physical context. These support different pieces of the proposal. The LiveHD measurements above determine which consumers benefit from the cell ceiling. <a href="https://www.eecg.toronto.edu/~jayar/pubs/luu/luutrets14.pdf">Luu et al., VTR 7.0, §4.3</a> · <a href="https://openroad.readthedocs.io/en/latest/main/openroad/gpl/README.html">OpenROAD global placement</a> · <a href="https://arxiv.org/abs/2610.26432">Fang et al., E-Layout</a></p>
+</main>
+<footer>LiveHD TODO · 2t-timecrit</footer>
+</body>
+</html>

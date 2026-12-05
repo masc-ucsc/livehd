@@ -6,13 +6,14 @@
 #include <cmath>
 #include <format>
 #include <functional>
-#include <optional>
 #include <limits>
 #include <map>
+#include <optional>
 #include <stdexcept>
 
 #include "absl/container/flat_hash_map.h"
 #include "attrs.hpp"
+#include "critical_targets.hpp"
 #include "hhds/attrs/srcid.hpp"
 #include "node_util.hpp"
 #include "pass/liberty/timing_model.hpp"
@@ -253,6 +254,7 @@ std::string report_json(hhds::GraphLibrary& library, std::string_view top, const
   timed.unsupported.insert(timed.unsupported.end(), bound.unsupported.begin(), bound.unsupported.end());
   Options engine_options;
   engine_options.setup_corners = 1;
+  engine_options.critical_targets = inputs.critical_targets;
   Engine engine(*bound.netlist, std::move(constraints), std::move(engine_options));
   if (!inputs.wire_length_um.empty() && (inputs.wire_cap_ff_um > 0 || inputs.wire_res_ohm_um > 0)) {
     engine.set_wire(star_wire(*bound.netlist, inputs));
@@ -290,6 +292,7 @@ std::string report_json_placed(hhds::GraphLibrary& library, std::string_view top
     options.corner_names.push_back(inputs.hold_corner_name);
   }
   options.engine.setup_corners = 1;
+  options.engine.critical_targets = inputs.critical_targets;
   options.sdc_text             = inputs.sdc_text;
   options.default_constraints = true;
   options.propagate_clocks    = inputs.physical_clock_tree;
@@ -564,6 +567,36 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     w.EndObject();
   }
   w.EndArray();
+  if (inputs.critical_targets) {
+    const auto targets = timed.feedback && timed.feedback->critical_targets
+                             ? timed.feedback->critical_targets
+                             : std::make_shared<const Critical_targets>(
+                                   select_critical_targets(*timed.engine, *timed.bound, *inputs.critical_targets));
+    if (targets->relations() == 0) {
+      throw std::runtime_error("synth.timing.targets found no supported setup timing relations");
+    }
+    w.Key("critical_targets");
+    w.StartObject();
+    w.Key("window_percent");
+    w.Double(inputs.critical_targets->window_percent);
+    w.Key("max_cell_percent");
+    w.Double(inputs.critical_targets->max_cell_percent);
+    w.Key("population");
+    w.Uint64(targets->population());
+    w.Key("candidates");
+    w.Uint64(targets->candidates());
+    w.Key("selected");
+    w.Uint64(targets->cells().size());
+    w.Key("relations");
+    w.Uint64(targets->relations());
+    w.Key("arc_states");
+    w.Uint64(timed.engine->critical_arc_states());
+    w.Key("scratch_bytes");
+    w.Uint64(timed.engine->critical_scratch_bytes());
+    w.Key("approximate");
+    w.Bool(targets->approximate());
+    w.EndObject();
+  }
   if (placed && timed.feedback) {
     const auto& feedback = *timed.feedback;
     // The placed design: the RC it was timed with and every physical pin's timing, in time_unit_ps units.

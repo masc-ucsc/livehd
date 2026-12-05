@@ -272,7 +272,7 @@ bool is_table_name(std::string_view s) {
 }
 
 // "value" -> value; true/false; integer. Throws on anything else.
-std::string toml_value(const std::string& file, int lineno, std::string_view raw) {
+std::string toml_value(const std::string& file, int lineno, std::string_view raw, bool deferred_percent) {
   if (raw.size() >= 2 && raw.front() == '"' && raw.back() == '"') {
     auto body = raw.substr(1, raw.size() - 2);
     if (body.find('"') != std::string_view::npos || body.find('\\') != std::string_view::npos) {
@@ -281,6 +281,10 @@ std::string toml_value(const std::string& file, int lineno, std::string_view raw
     return std::string{body};
   }
   if (raw == "true" || raw == "false") {
+    return std::string{raw};
+  }
+  if (deferred_percent && !raw.empty()) {
+    // Synthesis validates these decimal tokens with the same parser as --set.
     return std::string{raw};
   }
   auto digits = raw;
@@ -350,7 +354,8 @@ void load_config(Options& opts) {
     if (!is_bare_key(key)) {
       throw Lhd_error{"config", std::format("{}:{}: malformed key '{}'", opts.config, lineno, key), ""};
     }
-    auto value = toml_value(opts.config, lineno, trim(t.substr(eq + 1)));
+    const bool timing_percent = table == "synth.timing" && (key == "window_percent" || key == "max_cell_percent");
+    auto       value          = toml_value(opts.config, lineno, trim(t.substr(eq + 1)), timing_percent);
     if (table.empty()) {
       throw Lhd_error{"config",
                       std::format("{}:{}: unknown top-level key '{}'", opts.config, lineno, key),

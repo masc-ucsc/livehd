@@ -2640,7 +2640,7 @@ synth::Io_decision Abc_backend::io_region(hhds::Graph& graph, const synth::Io_en
     const auto   old   = used.inputs.find(key);
     const double delta = current->second - (old == used.inputs.end() ? 0 : old->second);
     const auto   slack = Abc_SclObjGetSlack(timing, Abc_NtkPi(logic, i), period);
-    if (slack <= threshold && delta > result.delta_ps) {
+    if ((env.critical_ports ? env.critical_ports->inputs.contains(key) : slack <= threshold) && delta > result.delta_ps) {
       result.delta_ps = delta;
       result.input    = key;
     }
@@ -2658,13 +2658,14 @@ synth::Io_decision Abc_backend::io_region(hhds::Graph& graph, const synth::Io_en
     const auto   old   = used.required.find(key);
     const double delta = (old == used.required.end() ? period : old->second) - current->second;
     const auto   slack = period - Abc_SclObjTimeMax(timing, Abc_NtkPo(logic, i));
-    if (slack <= threshold && delta > result.delta_ps) {
+    if ((env.critical_ports ? env.critical_ports->outputs.contains(key) : slack <= threshold) && delta > result.delta_ps) {
       result.delta_ps = delta;
       result.output   = key;
     }
   }
   Abc_SclManFree(timing);
-  result.fired    = synth::io_trigger(result.slack_before_ps, result.delta_ps, period, percent);
+  result.fired    = env.critical_ports ? percent > 0 && result.delta_ps > threshold
+                                       : synth::io_trigger(result.slack_before_ps, result.delta_ps, period, percent);
   result.decision = result.fired ? "would resynthesize" : "not critical or no tightening";
   if (target_failed || target_covered) {
     result.fired    = false;

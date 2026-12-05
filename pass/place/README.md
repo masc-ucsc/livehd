@@ -539,7 +539,8 @@ Two calls from the driver (`lhd_kernel_synth.cpp`):
 - **Timing** (`Color_request::Goal::timing`), once, after the first sizing and buffering pass and before the repair
   loop. Candidates are failing occurrences, worst slack first. `Io_timing_flow::target_history` gives what the store
   knows about the region's body: never mapped with placement feedback (called once it fails), met a feedback target
-  (called only past `color_resynth.percent` of the period), missed one (not called). Kept only on `timing_improves`.
+  (called only past 5% of the period), missed one (not called). With `synth.timing.targets` the 5% does not apply:
+  a color is called only when it holds a violating cell of the shared setup targets. Kept only on `timing_improves`.
 - **Area** (`Goal::area`, then `Goal::area_any`), only when `finalize_placement` throws `Terminal_legalize_unfit` on a
   fixed core. `Options::terminal_unfit_keeps_padding` makes the legalizer report the failure before it drops its
   padding. Order: smaller bodies with no timing loss, the padding, smaller bodies at any timing.
@@ -663,13 +664,16 @@ To replay a measured timing-weight policy for one design, add a record to the
 placement metadata sidecar:
 
 ```json
-{"class":"livehd.placement.timing_weights","design":"top","id":"timing-weights","margin":0,"max_weight":4}
+{"class":"livehd.placement.timing_weights","design":"top","id":"timing-weights","max_weight":4}
 ```
 
-The optional numeric fields `margin`, `max_weight`, `min_weight`, and `exponent`
+The optional numeric fields `max_weight`, `min_weight`, and `exponent`
 use the same ranges and defaults as the corresponding `synth.place.timing_*`
 settings. Explicit settings override the record. These weights guide placement;
-they do not change the clock constraints or independent timing measurement.
+they do not change the clock constraints or independent timing measurement. The
+former `margin` field is refused: enable `synth.timing.targets` and use
+`synth.timing.window_percent` and/or `synth.timing.max_cell_percent`
+([setup targets](../timing/README.md#setup-targets)).
 
 The shared synthesis defaults use coarse partitions, state sweeping and register
 merging, a delay budget of 0.4 of the SDC clock period when available, ABC fanout

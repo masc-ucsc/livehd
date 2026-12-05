@@ -14,6 +14,7 @@
 
 #include "cell_criticality.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
+#include "pass/timing/critical_targets.hpp"
 #include "sat_solver.hpp"
 #include "signal_router.hpp"
 
@@ -310,6 +311,11 @@ std::vector<Pair> pairs(const ph::Technology& tech, const ph::Floorplan& fp, con
       if (!std::isfinite(t.slack) || t.clock) {
         continue;
       }
+      if (timing.critical_targets
+          && (t.criticality < 0
+              || (!timing.critical_targets->find(driver->instance) && !timing.critical_targets->find(sink.instance)))) {
+        continue;
+      }
       const auto& pa = fp.components[a].place;
       const auto& pb = fp.components[b].place;
       result.push_back({
@@ -508,7 +514,8 @@ std::vector<bool> spillable(const ph::Technology& tech, const ph::Floorplan& fp,
   std::vector<bool> safe(fp.components.size());
   for (size_t i = 0; i < safe.size(); ++i) {
     safe[i] = criticality.fully_timed(i) && !criticality.clock_connected[i]
-              && *criticality.slack_ps[i] > options.spill_slack_margin_ps && movable(tech, fp.components[i]);
+              && (criticality.shared_targets ? !criticality.in_window[i] : *criticality.slack_ps[i] > options.spill_slack_margin_ps)
+              && movable(tech, fp.components[i]);
   }
   return safe;
 }
@@ -516,12 +523,13 @@ std::pair<std::string, std::optional<double>> spill_evidence(const Cell_critical
                                                              const Satlegalize_options& options, size_t cell,
                                                              bool protected_endpoint) {
   const auto  minimum = criticality.timed_units ? criticality.slack_ps[cell] : std::nullopt;
-  std::string reason  = !options.spill_neighbors                               ? "disabled"
-                        : protected_endpoint                                   ? "protected alignment endpoint"
-                        : criticality.clock_connected[cell]                    ? "clock"
-                        : !criticality.fully_timed(cell)                       ? "missing-or-nonfinite timing"
-                        : minimum && *minimum <= options.spill_slack_margin_ps ? "slack margin"
-                                                                               : "eligible";
+  std::string reason  = !options.spill_neighbors                                    ? "disabled"
+                        : protected_endpoint                                        ? "protected alignment endpoint"
+                        : criticality.clock_connected[cell]                         ? "clock"
+                        : !criticality.fully_timed(cell)                            ? "missing-or-nonfinite timing"
+                        : criticality.shared_targets && criticality.in_window[cell] ? "setup window"
+                        : !criticality.shared_targets && minimum && *minimum <= options.spill_slack_margin_ps ? "slack margin"
+                                                                                                              : "eligible";
   return {reason, minimum};
 }
 

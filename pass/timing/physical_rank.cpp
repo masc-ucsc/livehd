@@ -10,6 +10,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "core/binary_message.hpp"
+#include "critical_targets.hpp"
 
 namespace livehd::timing::fast {
 namespace {
@@ -86,8 +87,14 @@ void field(A& a, Constraints& v) {
                          v.has_absolute_setup);
 }
 template <class A>
+void field(A& a, Critical_target_policy& v) {
+  binary_message::fields(a, v.window_percent, v.max_cell_percent);
+}
+template <class A>
 void field(A& a, Options& v) {
-  binary_message::fields(a, v.setup_corners, v.hold_corner, v.path_corner, v.window_fraction, v.true_slack_in_rank, v.depth_margin);
+  // Preserve the pre-selector frozen input layout. Policy is appended to the checkpoint.
+  float legacy_window = .10f;
+  binary_message::fields(a, v.setup_corners, v.hold_corner, v.path_corner, legacy_window, v.true_slack_in_rank, v.depth_margin);
 }
 template <class A>
 void field(A& a, Wire_model& v) {
@@ -732,6 +739,10 @@ livehd::timing::Feedback Physical_ranker::rank(const std::shared_ptr<hhds::Graph
 livehd::timing::Feedback Physical_ranker::ranking_feedback(const std::shared_ptr<const physical::Parasitics>& rc) {
   const auto feedback_start = Steady::now();
   livehd::timing::Feedback result;
+  if (options_.engine.critical_targets) {
+    result.critical_targets
+        = std::make_shared<const Critical_targets>(select_critical_targets(*engine_, *bound_, *options_.engine.critical_targets));
+  }
   result.ranking_only = true;
   result.time_unit_ps = 1;
   auto& ranking       = result.ranking.emplace();
@@ -750,6 +761,7 @@ livehd::timing::Feedback Physical_ranker::ranking_feedback(const std::shared_ptr
     const float slack = engine_->slack(pin, group);
     ranking.pins[i].slack  = std::isfinite(slack) ? slack : std::numeric_limits<double>::infinity();
     ranking.pins[i].period = periods[group];
+    ranking.pins[i].criticality = engine_->criticality(pin);
     ranking.pins[i].clock = engine_->clock_network(pin) || netlist.pin_type(pin).clock;
   }
   ++stats_.ranks;
@@ -779,6 +791,10 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
   const size_t C            = types.corners();
   const auto&  report       = engine_->report();
   livehd::timing::Feedback result;
+  if (options_.engine.critical_targets) {
+    result.critical_targets
+        = std::make_shared<const Critical_targets>(select_critical_targets(*engine_, *bound_, *options_.engine.critical_targets));
+  }
   result.time_unit_ps = 1;
   const auto periods  = group_periods(engine_->constraints(), engine_->groups());
   result.clock_period = periods.back();
@@ -872,6 +888,7 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
     if (const float cap = std::max(types.pin_cap(type, local, 0, 0), types.pin_cap(type, local, 0, 1)); cap > 0) {
       value.capacitance_ff = cap;
     }
+    value.criticality = engine_->criticality(pin);
     value.clock = engine_->clock_network(pin) || netlist.pin_type(pin).clock;
   }
   // The worst path, as labels.
@@ -979,20 +996,28 @@ public:
     const auto& derates     = engine().constraints().clock_derates;
     const bool  has_derates = derates != Clock_derates{};
     const auto& latencies   = engine().constraints().sink_latencies;
-    if (!propagated.empty() || !output_holds.empty() || has_derates || !masters.empty() || !latencies.empty()) {
+    const auto& targets     = o_.options_.engine.critical_targets;
+    if (targets || !propagated.empty() || !output_holds.empty() || has_derates || !masters.empty() || !latencies.empty()) {
       binary_message::put(a, propagated);
     }
-    if (!output_holds.empty() || has_derates || !masters.empty() || !latencies.empty()) {
+    if (targets || !output_holds.empty() || has_derates || !masters.empty() || !latencies.empty()) {
       binary_message::put(a, output_holds);
     }
-    if (has_derates || !masters.empty() || !latencies.empty()) {
+    if (targets || has_derates || !masters.empty() || !latencies.empty()) {
       binary_message::put(a, derates.cell, derates.net);
     }
-    if (!masters.empty() || !latencies.empty()) {
+    if (targets || !masters.empty() || !latencies.empty()) {
       binary_message::put(a, masters);
     }
-    if (!latencies.empty()) {
+    if (targets || !latencies.empty()) {
       binary_message::put(a, latencies);
+    }
+    if (targets) {
+      std::vector<uint8_t> editable(net.cells());
+      for (uint32_t cell = 0; cell < net.cells(); ++cell) {
+        editable[cell] = o_.bound_->target_editable(cell);
+      }
+      binary_message::put(a, targets, editable);
     }
     return std::move(a.bytes);
   }
@@ -1409,6 +1434,13 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
   if (!reader.bytes.empty()) {
     binary_message::fields(reader, owner->constraints_.sink_latencies);
   }
+  std::vector<uint8_t> editable;
+  if (!reader.bytes.empty()) {
+    binary_message::fields(reader, owner->options_.engine.critical_targets, editable);
+    if (editable.size() != types.size()) {
+      throw std::runtime_error("invalid frozen timing eligibility");
+    }
+  }
   auto labels            = std::make_shared<Feedback::Pin_index>();
   labels->labels         = layout->labels;
   owner->mapping_.index  = std::move(labels);
@@ -1418,6 +1450,8 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
   }
   owner->bound_          = std::make_unique<Bound_graph>();
   owner->bound_->netlist = std::make_unique<Netlist>(owner->types_);
+  owner->bound_->cell_name       = owner->frozen_names_;
+  owner->bound_->frozen_editable = std::move(editable);
   auto& net              = *owner->bound_->netlist;
   for (uint32_t c = 0; c < types.size(); ++c) {
     const auto& name = owner->frozen_names_[c];

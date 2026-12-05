@@ -83,7 +83,7 @@ cc_library(
     hdrs = ["preroute_host.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = [":place", ":prects_networks", ":preroute", ":preroute_repair", ":track_capacity", "//core", "//graph", "//pass/liberty:liberty_dff", "@dreamplace", "@rapidjson"],
+    deps = [":place", ":prects_networks", ":preroute", ":preroute_repair", ":track_capacity", "//core", "//graph", "//pass/liberty:liberty_dff", "//pass/timing:critical_targets", "@dreamplace", "@rapidjson"],
 )
 
 cc_library(
@@ -963,6 +963,7 @@ cc_library(
         ":clock_hold",
         ":clock_bounds",
         ":technology_rc",
+        "//pass/timing:critical_targets",
         "//pass/timing:physical_rank",
         "//pass/timing:fast_timing",
         ":handoff_pins",
@@ -1242,7 +1243,7 @@ cc_library(
     hdrs = ["terminal_legalize.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = [":capacity_bins", ":cell_criticality", ":row_occupancy", ":prects_networks", ":satlegalize", ":sat_solver", "//core", "//inou/lefdef:inou_lefdef", "@dreamplace//dreamplace/native:placer", "@rapidjson"],
+    deps = [":capacity_bins", ":cell_criticality", ":row_occupancy", ":prects_networks", ":satlegalize", ":sat_solver", "//core", "//inou/lefdef:inou_lefdef", "//pass/timing:critical_targets", "@dreamplace//dreamplace/native:placer", "@rapidjson"],
 )
 cc_test(
     name = "terminal_legalize_test",
@@ -1257,7 +1258,7 @@ cc_library(
     srcs = ["satlegalize.cpp"],
     hdrs = ["satlegalize.hpp"],
     copts = COPTS,
-    deps = [":cell_criticality", ":prects_networks", ":sat_solver", ":signal_router", "//core", "//inou/lefdef:inou_lefdef"],
+    deps = [":cell_criticality", ":prects_networks", ":sat_solver", ":signal_router", "//core", "//inou/lefdef:inou_lefdef", "//pass/timing:critical_targets"],
 )
 # legroute: the routability step at the end of placement; today its minimal core (todo/livehd/2r-route.html)
 cc_library(

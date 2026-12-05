@@ -1278,8 +1278,11 @@ Repair_result wirelength_resynthesize(Result initial, const Options& options, co
           }
           const auto* t = measured.find_label(pin);
           const auto  margin = options.timing_margin * (b->period > 0 ? b->period : reference.clock_period);
-          if (!t || (b->slack && (!t->slack || *t->slack < std::min(*b->slack, margin))) || t->violations > b->violations
-              || t->electrical_excess > b->electrical_excess) {
+          const bool  loses_slack
+              = reference.critical_targets
+                    ? b->criticality >= 0 ? !t || !t->slack || (b->slack && *t->slack < *b->slack) : t && t->criticality >= 0
+                    : b->slack && (!t || !t->slack || *t->slack < std::min(*b->slack, margin));
+          if (!t || loses_slack || t->violations > b->violations || t->electrical_excess > b->electrical_excess) {
             accepted = false;
             local_failures.insert(c.driver);
             break;

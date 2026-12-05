@@ -245,19 +245,15 @@ TEST(FastEngine, CriticalityIsMeasuredAgainstTheWorstPath) {
   ASSERT_GT(slack_short, slack_long);
 
   fast::Options options;
-  options.window_fraction =
-      0.5f; // wide enough for the short path to be partly critical
+  options.critical_targets = fast::Critical_target_policy{50, 100};
   fast::Engine engine(*b.netlist, single_clock(period), options);
   engine.rank();
   EXPECT_NEAR(engine.report().wns_ps, slack_long, 1e-2);
-  const double window = 0.5 * (period - slack_long);
-  // The worst path is critical 1; the short path by how far its slack is from
-  // the worst one.
+  const double limit = period - 0.5 * (period - slack_long);
   EXPECT_NEAR(engine.criticality(b.pin(dst_long, "D")), 1.0, 1e-4);
   EXPECT_NEAR(engine.criticality(b.pin(c3, "A")), 1.0, 1e-4);
-  EXPECT_NEAR(engine.criticality(b.pin(dst_short, "D")),
-              std::clamp(1 - (slack_short - slack_long) / window, 0.0, 1.0),
-              1e-3);
+  ASSERT_GT(slack_short, 0);
+  EXPECT_NEAR(engine.criticality(b.pin(dst_short, "D")), 0.5 * (limit - slack_short) / limit, 1e-3);
   // Rebased: after rank the worst endpoint has zero slack.
   EXPECT_NEAR(engine.slack(b.pin(dst_long, "D")), 0.0, 1e-3);
   EXPECT_NEAR(engine.slack(b.pin(dst_short, "D")), slack_short - slack_long,
@@ -267,11 +263,11 @@ TEST(FastEngine, CriticalityIsMeasuredAgainstTheWorstPath) {
 
   // A narrow window leaves the short path out.
   fast::Options narrow;
-  narrow.window_fraction = 0.01f;
+  narrow.critical_targets = fast::Critical_target_policy{1, 100};
   fast::Engine second(*b.netlist, single_clock(period), narrow);
   second.rank();
-  EXPECT_EQ(second.criticality(b.pin(dst_short, "D")), 0.f);
-  EXPECT_EQ(second.criticality(b.pin(a1, "Y")), 0.f);
+  EXPECT_EQ(second.criticality(b.pin(dst_short, "D")), -1.f);
+  EXPECT_EQ(second.criticality(b.pin(a1, "Y")), -1.f);
   EXPECT_NEAR(second.criticality(b.pin(dst_long, "D")), 1.0, 1e-4);
 
   // When the target is met nothing is rebased: the SDC period is the reference.
@@ -280,14 +276,187 @@ TEST(FastEngine, CriticalityIsMeasuredAgainstTheWorstPath) {
   EXPECT_GT(relaxed.report().wns_ps, 0.f);
   EXPECT_NEAR(relaxed.slack(b.pin(dst_long, "D")),
               setup_slack(long_at, 1000, 1), 1e-2);
-  const double relaxed_window =
-      0.5 * relaxed.report().clocks[0].achievable_period_ps;
-  EXPECT_NEAR(
-      relaxed.criticality(b.pin(dst_long, "D")),
-      std::clamp(1 - setup_slack(long_at, 1000, 1) / relaxed_window, 0.0, 1.0),
-      1e-3);
+  EXPECT_EQ(relaxed.criticality(b.pin(dst_long, "D")), -1.f);
   // After evaluate the required times are the true ones, not rebased.
   EXPECT_NEAR(relaxed.required(b.pin(dst_long, "D"), 0, 0), 1000 - 10, 1e-3);
+}
+
+TEST(FastEngine, CriticalWindowUsesTheRequestedPeriodWhenSetupPasses) {
+  const auto run = [](float worst_delay, float branch_delay, double width) {
+    Bench      b({1.0});
+    const auto input  = b.netlist->add_input_port("in");
+    const auto worst  = b.netlist->add_output_port("worst");
+    const auto branch = b.netlist->add_output_port("branch");
+    b.netlist->connect(b.port_pin(input), b.port_pin(worst));
+    b.netlist->connect(b.port_pin(input), b.port_pin(branch));
+    b.netlist->finalize();
+    auto constraints = single_clock(1000);
+    constraints.clocks.front().port.clear();
+    constraints.outputs.push_back({"worst", "clk", worst_delay, 0});
+    constraints.outputs.push_back({"branch", "clk", branch_delay, 0});
+    fast::Options options;
+    options.critical_targets = fast::Critical_target_policy{width, 100};
+    fast::Engine engine(*b.netlist, std::move(constraints), options);
+    engine.evaluate();
+    return std::pair{engine.criticality(b.port_pin(worst)), engine.criticality(b.port_pin(branch))};
+  };
+  const auto failing = run(1050, 945, 10);
+  EXPECT_FLOAT_EQ(failing.first, 1.f);
+  EXPECT_FLOAT_EQ(failing.second, 0.f);  // The 55 ps cutoff ties.
+  const auto passing = run(980, 901, 10);
+  EXPECT_FLOAT_EQ(passing.first, .4f);
+  EXPECT_FLOAT_EQ(passing.second, .005f);
+  EXPECT_EQ(run(890, 880, 10), (std::pair{-1.f, -1.f}));
+  EXPECT_EQ(run(1000, 999, 0), (std::pair{.5f, -1.f}));
+}
+
+TEST(FastEngine, CriticalWindowSeparatesSynchronousCaptureBudgets) {
+  Bench      b({1.0});
+  const auto input = b.netlist->add_input_port("in");
+  const auto near  = b.netlist->add_output_port("near");
+  const auto far   = b.netlist->add_output_port("far");
+  const auto fail  = b.netlist->add_output_port("fail");
+  for (const auto c : {near, far, fail}) {
+    b.netlist->connect(b.port_pin(input), b.port_pin(c));
+  }
+  b.netlist->finalize();
+  auto constraints = single_clock(1000);
+  constraints.clocks.front().port.clear();
+  constraints.clocks.push_back({"slow", "", 10000, 0, 0});
+  constraints.outputs.push_back({"near", "clk", 980, 0});
+  constraints.outputs.push_back({"far", "clk", 800, 0});
+  constraints.outputs.push_back({"fail", "slow", 10500, 0});
+  fast::Options options;
+  options.critical_targets = fast::Critical_target_policy{10, 100};
+  fast::Engine engine(*b.netlist, std::move(constraints), options);
+  engine.evaluate();
+  EXPECT_EQ(engine.critical_relations(), 2u);
+  EXPECT_FLOAT_EQ(engine.criticality(b.port_pin(input)), 1.f);
+  EXPECT_FLOAT_EQ(engine.criticality(b.port_pin(fail)), 1.f);
+  EXPECT_FLOAT_EQ(engine.criticality(b.port_pin(near)), .4f);
+  EXPECT_FLOAT_EQ(engine.criticality(b.port_pin(far)), -1.f);
+}
+
+TEST(FastEngine, CriticalityKeepsReconvergingBranchesSeparate) {
+  Bench      b({1.0});
+  const auto x = b.netlist->add_input_port("x"), o = b.netlist->add_output_port("out");
+  const auto critical = b.cell("INV"), side = b.cell("INV"), merge = b.cell("XOR2");
+  b.netlist->connect(b.port_pin(x), b.pin(critical, "A"));
+  b.netlist->connect(b.port_pin(x), b.pin(side, "A"));
+  b.link(critical, "Y", merge, "A");
+  b.link(side, "Y", merge, "B");
+  b.netlist->connect(b.pin(merge, "Y"), b.port_pin(o));
+  b.netlist->finalize();
+  auto constraints = single_clock(100);
+  constraints.clocks.front().port.clear();
+  constraints.outputs.push_back({"out", "clk", 0, 0});
+  fast::Options options;
+  options.critical_targets = fast::Critical_target_policy{10, 100};
+  fast::Engine     engine(*b.netlist, constraints, options);
+  fast::Wire_model wire;
+  wire.sink_delay_ps.resize(b.netlist->pins());
+  wire.sink_delay_ps[b.pin(critical, "A")] = 65;
+  engine.set_wire(wire);
+  engine.evaluate();
+  EXPECT_GE(engine.criticality(b.pin(critical, "A")), 0.f);
+  EXPECT_LT(engine.criticality(b.pin(side, "A")), 0.f);
+  EXPECT_GE(engine.criticality(b.port_pin(x)), 0.f);
+  EXPECT_GE(engine.criticality(b.pin(merge, "Y")), 0.f);
+  EXPECT_LT(engine.criticality(b.pin(merge, "B")), 0.f);
+  ASSERT_EQ(engine.cell_criticality().size(), b.netlist->cells());
+  EXPECT_LT(engine.cell_criticality()[side].score, 0.f);
+  EXPECT_NE(engine.timed_combinational()[side], 0);  // The side cell belongs to the denominator.
+}
+
+TEST(FastEngine, CriticalArcUnionAgreesWithExplicitPaths) {
+  // The logic is reconvergent and has distinct fixed delays on the two arcs of every cell.
+  const auto arc = [](const char* pin, int delay) {
+    using fast::test::constant;
+    return std::format("timing() {{ related_pin : \"{}\"; timing_sense : positive_unate; {} {} {} {} }}",
+                       pin,
+                       constant("cell_rise", delay, 1),
+                       constant("cell_fall", delay, 1),
+                       constant("rise_transition", 0, 1),
+                       constant("fall_transition", 0, 1));
+  };
+  const auto lib
+      = "cell(ORC) { area : 1; pin(A) { direction : input; capacitance : 0; } "
+        "pin(B) { direction : input; capacitance : 0; } pin(Y) { direction : output; function : \"A+B\"; "
+        + arc("A", 3) + arc("B", 7) + " } }";
+  Bench                 b({1.0}, lib);
+  const auto            x = b.netlist->add_input_port("x"), y = b.netlist->add_input_port("y");
+  std::vector<uint32_t> drivers{b.port_pin(x), b.port_pin(y)};
+  struct Edge {
+    uint32_t from, to;
+    float    delay;
+  };
+  std::vector<Edge> wires, edges;
+  for (unsigned i = 0; i < 8; ++i) {
+    const auto c = b.cell("ORC"), out = b.pin(c, "Y");
+    for (unsigned j = 0; j < 2; ++j) {
+      const auto sink   = b.pin(c, j == 0 ? "A" : "B");
+      const auto driver = drivers[j == 0 ? i : (i * 3 + 1) % (i + 2)];
+      b.netlist->connect(driver, sink);
+      wires.push_back({driver, sink, float(1 + (i + j * 5) % 4)});
+      edges.push_back(wires.back());
+      edges.push_back({sink, out, j == 0 ? 3.f : 7.f});
+    }
+    drivers.push_back(out);
+  }
+  const auto out = b.port_pin(b.netlist->add_output_port("out"));
+  b.netlist->connect(drivers.back(), out);
+  edges.push_back({drivers.back(), out, 0.f});
+  b.netlist->finalize();
+  auto constraints = single_clock(55);
+  constraints.clocks.front().port.clear();
+  constraints.outputs.push_back({"out", "clk", 0, 0});
+  fast::Options options;
+  options.critical_targets = fast::Critical_target_policy{10, 100};
+  fast::Engine     engine(*b.netlist, std::move(constraints), options);
+  fast::Wire_model wire;
+  wire.sink_delay_ps.resize(b.netlist->pins());
+  for (const auto& e : wires) {
+    wire.sink_delay_ps[e.to] = e.delay;
+  }
+  engine.set_wire(std::move(wire));
+  engine.evaluate();
+
+  struct Path {
+    float                 delay;
+    std::vector<uint32_t> pins;
+  };
+  std::vector<Path> paths;
+  const auto        walk = [&](auto&& self, uint32_t pin, Path path) -> void {
+    path.pins.push_back(pin);
+    if (pin == out) {
+      paths.push_back(std::move(path));
+      return;
+    }
+    for (const auto& edge : edges) {
+      if (edge.from == pin) {
+        auto next   = path;
+        next.delay += edge.delay;
+        self(self, edge.to, std::move(next));
+      }
+    }
+  };
+  walk(walk, b.port_pin(x), {0, {}});
+  walk(walk, b.port_pin(y), {0, {}});
+  ASSERT_GT(paths.size(), 2u);
+  const auto worst = std::ranges::max(paths, {}, &Path::delay).delay;
+  EXPECT_NEAR(engine.report().wns_ps, 55 - worst, 1e-3);
+  const auto        cutoff = 0.9 * std::max(55.f, worst);
+  std::vector<bool> expected(b.netlist->pins());
+  for (const auto& path : paths) {
+    if (path.delay >= cutoff) {
+      for (const auto pin : path.pins) {
+        expected[pin] = true;
+      }
+    }
+  }
+  for (uint32_t pin = 0; pin < b.netlist->pins(); ++pin) {
+    EXPECT_EQ(engine.criticality(pin) >= 0, expected[pin]) << pin;
+  }
 }
 
 TEST(FastEngine, FalsePathsAndWhatIsNotTimedAreReported) {

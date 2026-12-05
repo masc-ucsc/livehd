@@ -18,6 +18,7 @@ namespace livehd::physical {
 struct Parasitics;
 }
 namespace livehd::timing {
+class Critical_targets;
 // In-process physical timing feedback. Reports are optional consumers of this
 // data, never the transport between timing and placement/repair.
 struct Feedback {
@@ -30,6 +31,7 @@ struct Feedback {
       // The clock period the slack is measured against, in the slack's unit (the period of the launch group the
       // worst arrival belongs to); 0: unknown, use Feedback::clock_period.
       float  period = 0;
+      float  criticality = -1.f;
     };
     struct Layout {
       std::vector<std::string> labels;  // sorted, unique physical pin identities
@@ -67,6 +69,7 @@ struct Feedback {
     double                electrical_excess = 0;
     bool                  clock             = false;
     std::optional<double> hold_slack{};  // MIN-corner slack, in time_unit_ps units
+    float                 criticality = -1.f;
     float                 period = 0;    // the clock period `slack` is measured against (slack units); 0: unknown
   };
   struct Pin_index {
@@ -118,6 +121,7 @@ struct Feedback {
   // breakdown is present. Consumers may use pin slacks to rank net weights.
   bool                       ranking_only = false;
   std::optional<Ranking>     ranking;
+  std::shared_ptr<const Critical_targets> critical_targets;
   size_t     pin_count() const { return dense ? dense->values.size() - dense->excluded_count : pins.size(); }
   bool       has_pins() const { return pin_count() != 0; }
   const Pin* find_label(std::string_view name) const {
@@ -177,7 +181,8 @@ struct Feedback {
       return value ? *value : Ranking::Pin{};
     }
     const auto* value = find_pin(instance, pin);
-    return value ? Ranking::Pin{value->slack.value_or(std::numeric_limits<double>::infinity()), value->clock} : Ranking::Pin{};
+    return value ? Ranking::Pin{value->slack.value_or(std::numeric_limits<double>::infinity()), value->clock, 0, value->criticality}
+                 : Ranking::Pin{};
   }
   bool is_clock_pin(const std::string& instance, const std::string& pin) const { return pin_rank(instance, pin).clock; }
   std::optional<double> cell_slack(const std::string& instance) const {

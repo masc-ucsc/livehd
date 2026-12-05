@@ -233,6 +233,15 @@ std::map<std::string, synth::Io_environment> Io_timing_flow::harvest(const Resul
         }
         const auto ps     = *value * timing.time_unit_ps;
         auto       record = [&](synth::Io_environment& destination) {
+          if (timing.critical_targets) {
+            if (!destination.critical_ports) {
+              destination.critical_ports.emplace();
+            }
+            if (pin->criticality > 0.5f) {
+              auto& ports = binding.input ? destination.critical_ports->inputs : destination.critical_ports->outputs;
+              ports.insert(binding.port);
+            }
+          }
           auto& times      = binding.input ? destination.inputs : destination.required;
           auto [it, added] = times.try_emplace(binding.port, ps);
           if (!added) {
@@ -362,7 +371,17 @@ bool Io_timing_flow::check(const std::string& stage, const std::map<std::string,
     if (row == store_->rows.end() || row->second.netlist != identity || row->second.stage.empty()) {
       continue;
     }
-    const auto environment  = row->second.placed;
+    auto environment = row->second.placed;
+    if (options_.shared_timing_targets) {
+      if (!measurements) {
+        continue;  // The active policy needs a fresh physical timing snapshot.
+      }
+      const auto current = measurements->find(module);
+      if (current == measurements->end() || !current->second.critical_ports) {
+        continue;
+      }
+      environment.critical_ports = current->second.critical_ports;
+    }
     const auto used         = row->second.used;
     if (environment.drives_clock) {
       continue;  // clock network (a discrete clock gate): placement feedback does not remap it
@@ -374,12 +393,16 @@ bool Io_timing_flow::check(const std::string& stage, const std::map<std::string,
       store_->used(module, synth::mapped_identity(*graph), environment);
     }
     if (decision.fired && !automatic) {
+      // With synth.timing.targets a rerun cannot replay this measurement: its critical ports are not saved.
       diag::warn("synth", "io-resynth-pending", "time")
-          .msg("color '{}' would resynthesize after {} (slack {} ps, tightening {} ps); rerun lhd synth on the same workdir",
+          .msg("color '{}' would resynthesize after {} (slack {} ps, tightening {} ps); {}",
                module,
                stage,
                decision.slack_before_ps,
-               decision.delta_ps)
+               decision.delta_ps,
+               options_.shared_timing_targets
+                   ? "not applied: synth.timing.targets resynthesizes only at a run's first placement stage"
+                   : "rerun lhd synth on the same workdir")
           .emit();
     }
     samples_.push_back({stage, std::move(decision), environment, used, automatic});

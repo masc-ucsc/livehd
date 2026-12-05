@@ -2086,10 +2086,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "false",
      Synth_set_option::Kind::boolean,
      "Permit SAT escape-layer corridors with DRC-checked pin-access vias from the technology profile (experimental)."},
-    {"place.satlegalize.route.critical_fraction",
-     "0.10",
-     Synth_set_option::Kind::file,
-     "Fraction (0..1) of eligible aligned nets ranked by worst setup slack to compare straight upper-metal trunks; 0 disables."},
     {"place.satlegalize.route.pg_after",
      "false",
      Synth_set_option::Kind::boolean,
@@ -2114,10 +2110,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "false",
      Synth_set_option::Kind::boolean,
      "allow noncritical cells to move into less-dense adjacent fixed SAT bins (bin.size_um or bin.grid=route)"},
-    {"place.satlegalize.spill_slack_margin_ps",
-     "0",
-     Synth_set_option::Kind::file,
-     "minimum positive data-pin setup slack for noncritical spill in ps (finite, nonnegative)"},
     {"place.satlegalize.conflicts",
      "10000",
      Synth_set_option::Kind::integer,
@@ -2303,10 +2295,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "route",
      Synth_set_option::Kind::file,
      "terminal legalization bins per axis: route = the routing grid (bounded for tiny cores), or an explicit 1..1024"},
-    {"place.legalize.critical_fraction",
-     "0.1",
-     Synth_set_option::Kind::file,
-     "fraction of timed data nets whose cells are fixed first"},
     {"place.legalize.local_pair_fraction",
      "0.5",
      Synth_set_option::Kind::file,
@@ -2380,31 +2368,21 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "0",
      Synth_set_option::Kind::file,
      "optional timing displacement scaling, 0..99; zero keeps legacy legalization"},
-    {"place.legalize.timing_threshold",
-     "0",
-     Synth_set_option::Kind::file,
-     "criticality protection threshold, 0..1; zero gives continuous priorities"},
     {"place.timing_max_weight",
      "2",
      Synth_set_option::Kind::file,
      "weight of the worst failing net, finite, 1..100. Every timed non-clock net is weighted by its slack relative to the "
-     "clock period of its own domain (x = slack / period): 1 when x >= place.timing_margin, rising to the midpoint "
+     "clock period of its own domain: comfortable nets weigh 1, rising to the midpoint "
      "between 1 and this at zero slack, and failing nets share the other half by how far they are toward the worst one; "
      "1 turns weighting off"},
     {"place.timing_min_weight",
      "0.5",
      Synth_set_option::Kind::file,
-     "legacy slack-rank weights only (place.timing_margin=0): weight of the best-slack net, in (0,1]"},
-    {"place.timing_margin",
-     "0.2",
-     Synth_set_option::Kind::file,
-     "slack, as a fraction of the clock period (0..1), below which a net's placement weight starts to rise; a net with "
-     "more slack weighs exactly 1. 0: the legacy slack-rank weights (worst = place.timing_max_weight, median = 1, best = "
-     "place.timing_min_weight, linear in rank), also used when the timing source reports no clock period"},
+     "legacy slack-rank weights only (the timing source reports no clock period): weight of the best-slack net, in (0,1]"},
     {"place.timing_exponent",
      "1",
      Synth_set_option::Kind::file,
-     "shape of the rise below place.timing_margin, in (0,8]: the criticality (0 at the margin, 0.5 at zero slack, 1 on "
+     "shape of the timing weight, in (0,8]: the criticality (0 at a slack of 0.2 clock periods, 0.5 at zero slack, 1 on "
      "the worst failing net) is raised to this power; above 1 concentrates the weight on the most critical nets"},
     {"place.timing_spread_weight",
      "0",
@@ -2430,6 +2408,11 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "routing-layer R and C (no tech LEF: no wire), `R,C` in ohm/um,fF/um (`0` = no wire), or a technology RC file "
      "with literal set_wire_rc / set_layer_rc data (e.g. ORFS setRC.tcl). Before placement every net gets that RC times "
      "a fanout-length estimate (the Liberty default_wire_load table, else sky130hd's scaled by the placement-row height)"},
+    {"timing.targets", "false", Synth_set_option::Kind::boolean, "enable the shared native setup criticality selector"},
+    {"timing.window_percent", "10", Synth_set_option::Kind::file,
+     "setup target window as a percent of the larger of requested and achieved period per timing relation [0,100]"},
+    {"timing.max_cell_percent", "10", Synth_set_option::Kind::file,
+     "maximum percent of timed editable mapped combinational occurrences to target [0,100]"},
     {"timing.engine",
      "fast",
      Synth_set_option::Kind::file,
@@ -2837,11 +2820,6 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      "on a failing path is mapped again against the arrival and required times placement measured at its boundary, proved "
      "equivalent, and placed again alone; and when the cells do not fit a fixed core, the colors with the most cone area "
      "get a smaller body before the legalizer gives up its padding. At most one timing call and one area call per color"},
-    {"place.color_resynth.percent",
-     "5",
-     Synth_set_option::Kind::file,
-     "with color_resynth: a color whose body met a timing target at synthesis is called again only when it now fails by "
-     "more than this percent of the clock period; a body mapped without timing is called once it fails at all"},
     {"place.color_resynth.max_cells",
      "20000",
      Synth_set_option::Kind::integer,
@@ -3225,6 +3203,12 @@ struct Synth_set_rename {
   std::string_view old_name, hint;
 };
 inline constexpr Synth_set_rename kSynthSetRenames[] = {
+    {"place.timing_margin", "enable synth.timing.targets and use synth.timing.window_percent and/or synth.timing.max_cell_percent"},
+    {"place.color_resynth.percent", "enable synth.timing.targets and use synth.timing.window_percent"},
+    {"place.legalize.timing_threshold", "enable synth.timing.targets and use synth.timing.window_percent"},
+    {"place.satlegalize.spill_slack_margin_ps", "enable synth.timing.targets and use synth.timing.window_percent"},
+    {"place.legalize.critical_fraction", "enable synth.timing.targets and use synth.timing.max_cell_percent"},
+    {"place.satlegalize.route.critical_fraction", "enable synth.timing.targets and use synth.timing.max_cell_percent"},
     {"place.bins", "use --set synth.place.grid.density=<bins>"},
     {"place.seed", "the start-position file is synth.place.start_map; the RNG seed is lhd.seed"},
     {"place.bin_max", "use --set synth.place.grid.density_max"},

@@ -38,6 +38,16 @@ Everything else is listed in `Report::unsupported`, never dropped silently: latc
 gates; falling-edge elements; arcs the Liberty model could not read; sinks driven by a constant; pins behind
 a combinational loop (cut, so approximate); flip-flops whose clock does not come from a clock source.
 
+## Setup targets
+
+`synth.timing.targets=true` attaches occurrence-specific optimization targets to
+native timing feedback. `synth.timing.window_percent` sets the setup window
+per timing relation and corner. `synth.timing.max_cell_percent` limits the
+ranked set to a percentage of the timed editable mapped cells. Each percent
+defaults to 10. Sinks receive individual branch scores, so different sinks on
+one net can get different priority. The legacy OpenTimer annotation continues
+to serve the reporting interface. See the [selector plan](../../todo/livehd/2t-timecrit.html).
+
 ## Launch groups
 
 Every start point launches in one **group**: the flip-flops of a clock in the group of that clock, an input

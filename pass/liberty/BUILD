@@ -30,7 +30,7 @@ cc_library(
 
 cc_library(
     name = "scanner",
-    hdrs = ["scanner.hpp"],
+    hdrs = ["scanner.hpp", "text_scan.hpp"],
 )
 
 cc_library(
@@ -67,6 +67,7 @@ filegroup(
         "liberty_text.cpp",
         "liberty_text.hpp",
         "scanner.hpp",
+        "text_scan.hpp",
         "units.hpp",
     ],
     visibility = ["//pass/synth:__pkg__", "//pass/opentimer:__pkg__"],
@@ -83,7 +84,37 @@ cc_library(
     copts = COPTS,
     includes = ["."],
     visibility = ["//visibility:public"],
-    deps = ["@zlib//:zlib"],
+    deps = [":scanner", "//core", "@zlib//:zlib"],
+)
+
+# A library without the tables no reader here takes anything from (CCS, LVF,
+# noise): what the kernel hands every reader of a library of gigabytes.
+cc_library(
+    name = "liberty_slim",
+    srcs = ["liberty_slim.cpp"],
+    hdrs = ["liberty_slim.hpp"],
+    copts = COPTS,
+    includes = ["."],
+    visibility = ["//visibility:public"],
+    deps = [":liberty_text", ":scanner"],
+)
+
+# The slim contract: only the listed groups go, however the blocks cut the
+# input, and every scan and the NLDM reader answer the same from the slim copy
+# as from the file (LHD_SLIM_LIBS holds a PDK library to it).
+cc_test(
+    name = "liberty_slim_test",
+    size = "small",
+    srcs = ["liberty_slim_test.cpp"],
+    copts = COPTS,
+    data = ["//inou/prp:abc_tests"],
+    deps = [
+        ":liberty_dff",
+        ":liberty_slim",
+        ":liberty_text",
+        ":timing_model",
+        "@googletest//:gtest_main",
+    ],
 )
 
 # The part of a Liberty ABC's reader looks at, written from the stream: what

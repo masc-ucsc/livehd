@@ -156,6 +156,7 @@ struct Options {
   bool capture_exploration_end = false;
   bool gui_post_cts = false;
   std::string resynth_capture;
+  bool resynth_mffc = false;  // native mapped cones use fanout-free interiors
   std::shared_ptr<Repair_trials> repair_trials;  // shared by copies of a bounded experimental repair
   bool trial_available() const { return !repair_trials || !repair_trials->started || repair_trials->used < repair_trials->limit; }
   bool take_repair_trial() const {
@@ -284,6 +285,9 @@ struct Options {
   // Net weights from slack / clock period: a net with at least this fraction of its period as slack weighs 1
   // (0: the legacy slack-rank weights); the rise below the margin is raised to timing_exponent.
   double                            timing_margin = default_timing_margin, timing_exponent = 1;
+  // synth.timing.*: the shared critical-target selector replaces the margin weights when it is on.
+  bool                              shared_timing_targets = false;
+  double                            timing_window_percent = 10, timing_max_cell_percent = 10;
   double                            timing_spread_weight        = 0;  // [0,1] protection from extra routing/local spreading
   int                               macro_timing_interval       = 50;
   int                               final_timing_start          = 200;      // GP warm-up before placement STA

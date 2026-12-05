@@ -90,6 +90,7 @@ public:
 
   void run() {
     auto& netlist = *out_.netlist;
+    out_.root     = top_.get_gid();
     if (hier_) {
       out_.prefixes.emplace_back();  // the top (also the prefix of the port cells)
     }
@@ -121,6 +122,10 @@ public:
     // The contexts and their cells.
     contexts_.push_back(Context{&top_, no_index, {}, 0, {}, {}});
     walk(0);
+    out_.context_paths.reserve(contexts_.size());
+    for (const auto& context : contexts_) {
+      out_.context_paths.push_back(context.steps);
+    }
     if (out_.unmapped_nodes != 0) {
       out_.unsupported.push_back(
           std::format("{} logic nodes are not mapped to cells: the pins behind them are undriven", out_.unmapped_nodes));
@@ -309,6 +314,7 @@ private:
 
   void add_port_row(const std::string& name) {
     out_.cell_node.emplace_back();
+    out_.cell_context.push_back(0);
     if (hier_) {
       out_.cell_prefix.push_back(0);
       out_.cell_name.push_back(name);
@@ -318,6 +324,7 @@ private:
 
   void add_cell_row(uint32_t ctx, const hhds::Node_class& node) {
     out_.cell_node.push_back(node);
+    out_.cell_context.push_back(ctx);
     if (!hier_) {
       return;
     }
@@ -640,6 +647,18 @@ Bound_graph bind_hier(hhds::Graph& top, const Cell_types& types, absl::flat_hash
   out.netlist = std::make_unique<Netlist>(types);
   Binder(top, types, out, true, constants).run();
   return out;
+}
+
+bool Bound_graph::target_editable(uint32_t cell) const {
+  if (!frozen_editable.empty()) {
+    return frozen_editable[cell] != 0;
+  }
+  const auto node = cell_node[cell];
+  if (node.is_invalid() || node.attr(livehd::attrs::user_cell).has()) {
+    return false;
+  }
+  const auto placed = node.attr(livehd::attrs::place);
+  return !placed.has() || (placed.get().status != Ann_place::Status::FIXED && placed.get().status != Ann_place::Status::LOCKED);
 }
 
 Bound_names::Bound_names(const Bound_graph& bound) : bound_(bound) {

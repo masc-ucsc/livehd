@@ -732,10 +732,16 @@ void set_placement_timing_weights(const Options& opts, livehd::placement::Option
   };
   out.timing_max_weight = weight("max_weight", "2");
   out.timing_min_weight = weight("min_weight", "0.5");
-  out.timing_margin     = weight("margin", "0.2");
   out.timing_exponent   = weight("exponent", "1");
+  // Refused rather than ignored: an old record would otherwise silently place under different weights.
+  if (record != nullptr && record->HasMember("margin")) {
+    throw Lhd_error{"config",
+                    "placement timing weight 'margin' is no longer supported",
+                    "remove it; enable synth.timing.targets and use synth.timing.window_percent and/or "
+                    "synth.timing.max_cell_percent"};
+  }
   if (out.timing_max_weight < 1 || out.timing_max_weight > livehd::placement::max_net_weight || out.timing_min_weight <= 0
-      || out.timing_min_weight > 1 || out.timing_margin < 0 || out.timing_margin > 1 || out.timing_exponent <= 0 || out.timing_exponent > 8) {
+      || out.timing_min_weight > 1 || out.timing_exponent <= 0 || out.timing_exponent > 8) {
     throw Lhd_error{"usage", "invalid synth.place timing/density tuning controls", "check lhd describe synth for allowed values"};
   }
 }
@@ -1006,7 +1012,6 @@ livehd::placement::Options placement_options(const Options& opts) {
       throw Lhd_error{"usage", "invalid synth.place.legalize.bin.grid", "expected route or 1..1024 bins per axis"};
     }
   }
-  terminal.critical_fraction      = number("place.legalize.critical_fraction", "0.1");
   terminal.local_pair_fraction    = number("place.legalize.local_pair_fraction", "0.5");
   terminal.padding_sites          = integer("place.legalize.padding_sites", "1");
   terminal.remainder_wire_weight  = number("place.legalize.remainder_wire_weight", "4");
@@ -1033,10 +1038,8 @@ livehd::placement::Options placement_options(const Options& opts) {
     throw Lhd_error{"usage", "timing corrections expect 0..2", ""};
   }
   out.legalize_timing_strength  = number("place.legalize.timing_strength", "0");
-  out.legalize_timing_threshold = number("place.legalize.timing_threshold", "0");
-  if (out.legalize_timing_strength < 0 || out.legalize_timing_strength > 99 || out.legalize_timing_threshold < 0
-      || out.legalize_timing_threshold > 1) {
-    throw Lhd_error{"usage", "invalid timing legalization controls", "strength: 0..99, threshold: 0..1"};
+  if (out.legalize_timing_strength < 0 || out.legalize_timing_strength > 99) {
+    throw Lhd_error{"usage", "invalid synth.place.legalize.timing_strength", "expected a number in [0,99]"};
   }
   out.timing_spread_weight   = number("place.timing_spread_weight", "0");
   out.macro_timing_interval  = static_cast<int>(integer("place.macro.timing_interval", "50"));
@@ -1298,11 +1301,6 @@ livehd::placement::Options placement_options(const Options& opts) {
   if (out.satlegalize_route_vias && !out.satlegalize_route) {
     throw Lhd_error{"usage", "synth.place.satlegalize.route.vias requires synth.place.satlegalize.route", ""};
   }
-  out.satlegalize_route_critical_fraction = number("place.satlegalize.route.critical_fraction", "0.10");
-  if (!std::isfinite(out.satlegalize_route_critical_fraction) || out.satlegalize_route_critical_fraction < 0
-      || out.satlegalize_route_critical_fraction > 1) {
-    throw Lhd_error{"usage", "invalid synth.place.satlegalize.route.critical_fraction", "expected a fraction in 0..1"};
-  }
   out.preroute.enabled       |= out.satlegalize_route;
   out.retain_preroute_design |= out.satlegalize_route;
   auto& sat                   = out.satlegalize_options;
@@ -1342,10 +1340,6 @@ livehd::placement::Options placement_options(const Options& opts) {
     throw Lhd_error{"usage", "invalid synth.place.satlegalize.route_peak_floor", "expected 0..1"};
   }
   sat.spill_neighbors       = truthy(synth_set(opts, "place.satlegalize.spill_neighbors", "false"));
-  sat.spill_slack_margin_ps = number("place.satlegalize.spill_slack_margin_ps", "0");
-  if (!std::isfinite(sat.spill_slack_margin_ps) || sat.spill_slack_margin_ps < 0) {
-    throw Lhd_error{"usage", "invalid synth.place.satlegalize.spill_slack_margin_ps", "expected a finite nonnegative margin in ps"};
-  }
   sat.conflicts       = sat_limit("place.satlegalize.conflicts",
                             std::to_string(livehd::placement::kSatlegalizeConflicts).c_str(),
                             1000000000);
@@ -3944,6 +3938,21 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   // ---- the synth.* knobs --------------------------------------------------
   // (`pass.abc.library` is refused for every command by check_known_set_passes:
   // synth.liberty is the one spelling, so no two Liberty readers can disagree.)
+  const auto timing_percent = [&](std::string_view key) {
+    const auto value        = synth_set(opts, key, "10");
+    double     percent      = 0;
+    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), percent);
+    if (end != value.data() + value.size() || error != std::errc{} || !std::isfinite(percent) || percent < 0 || percent > 100) {
+      throw Lhd_error{"usage", std::format("synth.{} expects a finite percent in [0,100]", key), ""};
+    }
+    return percent;
+  };
+  const livehd::timing::fast::Critical_target_policy target_policy{timing_percent("timing.window_percent"),
+                                                                   timing_percent("timing.max_cell_percent")};
+  const bool                                         use_critical_targets = truthy(synth_set(opts, "timing.targets", "false"));
+  if (use_critical_targets && synth_set(opts, "timing.engine", "fast") != "fast") {
+    throw Lhd_error{"usage", "synth.timing.targets requires native arc criticality", "set synth.timing.engine=fast"};
+  }
   const auto*       mapper        = find_mapper(synth_set(opts, "mapper", "abc"));  // validated by check_known_set_passes
   const auto        mapper_method = std::string{mapper->method};
   const auto        mapped_def    = synth_set(opts, "input_mapped_def", "");
@@ -3955,9 +3964,15 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   const std::string liberty_hold  = mapped_output ? resolve_liberty_hold(opts) : std::string{};
   const std::string sta_liberty   = liberty + (liberty_hold.empty() ? "" : "," + liberty_hold);
   bool              run_sta       = mapped_output && truthy(synth_set(opts, "timing", "true"));
-  const bool        run_place     = truthy(synth_set(opts, "place", "false"));
-  auto              place_options = run_place ? placement_options(opts) : livehd::placement::Options{};
-  const bool isolated = !place_options.chunk_manifest.empty();
+  if (use_critical_targets && !run_sta) {
+    throw Lhd_error{"usage", "synth.timing.targets requires timed mapped cells", "enable synth.timing and technology mapping"};
+  }
+  const bool run_place                  = truthy(synth_set(opts, "place", "false"));
+  auto       place_options              = run_place ? placement_options(opts) : livehd::placement::Options{};
+  place_options.shared_timing_targets   = use_critical_targets;
+  place_options.timing_window_percent   = target_policy.window_percent;
+  place_options.timing_max_cell_percent = target_policy.max_cell_percent;
+  const bool isolated                   = !place_options.chunk_manifest.empty();
   if (!run_place && (synth_set(opts, "place.chunk.run", "flow") != "flow" || !synth_set(opts, "place.chunk.only", "").empty())) {
     throw Lhd_error{"usage", "chunk runs require synth.place=true", ""};
   }
@@ -4004,14 +4019,10 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     if (!livehd::synth::has_cone_provider("abc.color")) {
       throw Lhd_error{"usage", "synth.place.color_resynth requires the ABC mapper", "build lhd with ABC"};
     }
-    const double percent = std::stod(synth_set(opts, "place.color_resynth.percent", "5"));
     const int    cells   = std::stoi(synth_set(opts, "place.color_resynth.max_cells", "20000"));
-    if (!(percent >= 0 && percent <= 100) || cells < 0) {
-      throw Lhd_error{"usage",
-                      "invalid synth.place.color_resynth.percent or max_cells",
-                      "percent is 0..100, max_cells is 0 or more"};
+    if (cells < 0) {
+      throw Lhd_error{"usage", "invalid synth.place.color_resynth.max_cells", "expected a nonnegative cell count"};
     }
-    place_options.color_resynth_trigger   = percent / 100;
     place_options.color_resynth_max_cells = static_cast<unsigned>(cells);
   }
   // 2i-interact: the interactive session serves the whole run and keeps the process alive afterwards.
@@ -4560,8 +4571,13 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
   if ((run_resize || run_timing_place || run_resynth) && (!run_place || !run_sta || !place_options.full)) {
     throw Lhd_error{"usage", "physical optimization requires placement in full mode and OpenTimer", ""};
   }
-  if (run_resynth && !livehd::synth::has_cone_provider("abc")) {
-    throw Lhd_error{"unsupported", "cone resynthesis requires the ABC provider", ""};
+  const auto        tmap = usyn_sets.find("tmap");
+  const std::string cone_provider
+      = use_critical_targets && mapper_method == "pass.usyn" && tmap != usyn_sets.end() && tmap->second == "native" ? "native"
+                                                                                                                    : "abc";
+  place_options.resynth_mffc = cone_provider == "native";
+  if (run_resynth && !livehd::synth::has_cone_provider(cone_provider)) {
+    throw Lhd_error{"unsupported", "cone resynthesis requires the " + cone_provider + " provider", ""};
   }
   if (run_place && !mapped_output) {
     throw Lhd_error{"usage", "placement requires technology-mapped output", "use pass.usyn.tmap=abc or native"};
@@ -6168,6 +6184,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
           return std::move(*text);
         };
         livehd::timing::fast::Physical_ranker::Options ranker_options;
+        if (use_critical_targets) {
+          ranker_options.engine.critical_targets = target_policy;
+        }
         std::vector<std::string>                       loaded;  // the files read, in order
         // The setup corner first; the hold corner of a multi-corner synth.liberty list last (the engine's hold
         // corner is its last one, and setup is the worst over all of them).
@@ -8464,8 +8483,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                 std::move(placed),
                 place_options,
                 evaluate,
-                [](const auto& logic, const auto& boundary, const auto& library) {
-                  return livehd::synth::map_cone("abc", logic, boundary, library);
+                [&cone_provider](const auto& logic, const auto& boundary, const auto& library) {
+                  return livehd::synth::map_cone(cone_provider, logic, boundary, library);
                 },
                 std::move(prior),
                 admit_trial);
@@ -10422,6 +10441,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
     Phase_timer                              phase(res, "pass.timing");
     livehd::timing::fast::Report_inputs      in;
     in.physical_clock_tree = physical_clock_ready;
+    if (use_critical_targets) {
+      in.critical_targets = target_policy;
+    }
     const auto read_corner = [&](const std::string& corner) {
       std::string result;
       for (const auto path : absl::StrSplit(corner + "," + extra_libs(), absl::ByAnyChar(", \t\n"), absl::SkipEmpty())) {

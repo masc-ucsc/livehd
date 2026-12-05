@@ -21,9 +21,10 @@
 
 #include "attrs.hpp"
 #include "debug_env.hpp"
-#include "growth_budget.hpp"
 #include "graph_library_singleton.hpp"
+#include "growth_budget.hpp"
 #include "node_util.hpp"
+#include "pass/timing/critical_targets.hpp"
 #include "placement_technology.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -1297,6 +1298,12 @@ private:
     if (st.input.empty() || !editable(st.inst)) {
       return;
     }
+    if (timing_.critical_targets) {
+      const auto* target = timing_.critical_targets->find(st.inst);
+      if (!target || !target->violating()) {
+        return;
+      }
+    }
     const auto&  inst = insts_.at(st.inst);
     const double l    = load(st.driver);
     const auto   cur  = stage_delay(inst.master, pin_of(st.input), pin_of(st.driver), st.slew_in, l);
@@ -2064,6 +2071,12 @@ private:
     for (const auto& [name, inst] : insts_) {
       if (!editable(name) || inst.added) {
         continue;
+      }
+      if (timing_.critical_targets) {
+        const auto* original = timing_.find_label(inst.output);
+        if (original && original->criticality >= 0) {
+          continue;
+        }
       }
       const auto slack = w_.pin(inst.output).slack;
       if (!slack || *slack < floor + 10 || !believable(*slack)) {

@@ -61,20 +61,20 @@ std::string read_files(const std::string& lib_files, size_t* reads = nullptr) {
 // Index of the `}` matching the `{` at `open`, honoring quoted strings.
 size_t match_brace(std::string_view s, size_t open) {
   int depth = 0;
-  for (size_t i = open; i < s.size(); ++i) {
+  for (size_t i = find_any<'"', '{', '}'>(s, open); i != s.npos; i = find_any<'"', '{', '}'>(s, i + 1)) {
     const char c = s[i];
     if (c == '"') {
       i = quoted_end(s, i);
-      if (i == std::string::npos) {
+      if (i == s.npos) {
         return i;
       }
     } else if (c == '{') {
       ++depth;
-    } else if (c == '}' && --depth == 0) {
+    } else if (--depth == 0) {
       return i;
     }
   }
-  return std::string::npos;
+  return s.npos;
 }
 
 bool ident_char(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }

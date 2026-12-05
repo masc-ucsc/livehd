@@ -52,15 +52,19 @@ assert native['qor']['place']['physical_timing']['detailed_evaluations'] > 0, na
 
 weights_path = root / 'timing_weights.json'
 weights_record = {'class': 'livehd.placement.timing_weights', 'design': 'dut',
-                  'id': 'timing-weights', 'margin': 0, 'max_weight': 4}
+                  'id': 'timing-weights', 'max_weight': 4}
 weights_path.write_text(json.dumps([weights_record, dict(weights_record, design='other', max_weight=5)]))
 metadata_flags = [str(weights_path), '--set', 'synth.place=true']
 metadata_weights = run('metadata_weights', metadata_flags, infer_top=True)['qor']['place']['timing_driven']
-assert metadata_weights['timing_margin'] == 0 and metadata_weights['timing_max_weight'] == 4, metadata_weights
+assert metadata_weights['timing_max_weight'] == 4, metadata_weights
 override_weights = run('override_weights', metadata_flags + ['--set', 'synth.place.timing_max_weight=3'])['qor']['place']['timing_driven']
-assert override_weights['timing_margin'] == 0 and override_weights['timing_max_weight'] == 3, override_weights
-weights_path.write_text(json.dumps([dict(weights_record, margin='0')]))
+assert override_weights['timing_max_weight'] == 3, override_weights
+weights_path.write_text(json.dumps([dict(weights_record, max_weight='4')]))
 run('bad_metadata_weight', metadata_flags, success=False, expect='must be numeric', error_class='config')
+weights_path.write_text(json.dumps([dict(weights_record, margin=0)]))
+run('retired_metadata_margin', metadata_flags, success=False, expect="'margin' is no longer supported", error_class='config')
+run('retired_timing_margin', ['--set', 'synth.place=true', '--set', 'synth.place.timing_margin=0'],
+    success=False, expect='no longer')
 
 run('timing_warmup', ['--set', 'synth.place=true',
                       '--set', 'synth.place.min_iterations=260'], iterations=260)

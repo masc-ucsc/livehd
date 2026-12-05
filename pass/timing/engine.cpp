@@ -365,7 +365,6 @@ void Engine::prepare() {
   slew_.assign(pins * C * 2, 0.f);
   required_.assign(pins * C * 2, inf);
   depth_.assign(pins * C * 2, 0);
-  criticality_.assign(pins, 0.f);
   predecessor_.assign(pins * groups_ * 2, {});
   clock_pin_.assign(pins, 0);
   pin_clock_.assign(pins, 0);
@@ -1547,6 +1546,16 @@ void Engine::recompute_arrival(uint32_t p) {
   }
 }
 
+float Engine::endpoint_budget(size_t e, size_t g) const {
+  const auto& endpoint = endpoints_[e];
+  // The relation between the group and the capture clock, or the one given for this endpoint.
+  float       relation = endpoint.unclocked ? inf : setup_relation(g, endpoint.clock);
+  if (const float given = endpoint_override_[e * groups_ + g]; !std::isnan(given)) {
+    relation = given == inf || (relation == inf && !endpoint.unclocked) ? inf : given;
+  }
+  return relation;
+}
+
 // The requirement of one endpoint in a slot (a corner of a launch group) and transition: the time to the capture
 // edge less the setup (or the output delay), uncertainty and depth margin. +inf: not checked.
 float Engine::endpoint_requirement(size_t e, size_t s, unsigned t, std::vector<Path_point>* path) const {
@@ -1557,11 +1566,7 @@ float Engine::endpoint_requirement(size_t e, size_t s, unsigned t, std::vector<P
   if (arrival_[at] == -inf) {
     return inf;
   }
-  // The relation between the group and the capture clock, or the one given for this endpoint.
-  float relation = endpoint.unclocked ? inf : setup_relation(g, endpoint.clock);
-  if (const float given = endpoint_override_[e * groups_ + g]; !std::isnan(given)) {
-    relation = given == inf || (relation == inf && !endpoint.unclocked) ? inf : given;
-  }
+  const float relation = endpoint_budget(e, g);
   if (relation == inf) {
     return inf;
   }
@@ -1771,27 +1776,154 @@ void Engine::measure_endpoints() {
 }
 
 void Engine::criticality_pass() {
-  const size_t C       = corners_;
-  float        longest = 0.f;
-  for (const auto& clock : report_.clocks) {
-    longest = std::max(longest, clock.achievable_period_ps);
+  if (!options_.critical_targets) {
+    return;
   }
-  const float window = std::max(options_.window_fraction * longest, 1e-3f);
-  for (uint32_t p = 0; p < netlist_.pins(); ++p) {
-    float best = 0.f;
-    for (size_t s = 0; s < slots_; ++s) {
-      if (!(options_.setup_corners >> (s % C) & 1u)) {
+  const auto& policy  = *options_.critical_targets;
+  const auto  percent = [](double value) { return std::isfinite(value) && value >= 0 && value <= 100; };
+  if (!percent(policy.window_percent) || !percent(policy.max_cell_percent)) {
+    throw std::invalid_argument("critical target percentages must be in [0, 100]");
+  }
+
+  struct Family {
+    float               worst = inf;
+    std::vector<size_t> endpoints;
+  };
+  // The slot preserves the launch group and corner. Separate capture budgets before any backward merge.
+  std::map<std::tuple<size_t, size_t, float>, Family> families;
+  float                                               worst_normalized = 0.f;
+  for (size_t e = 0; e < endpoints_.size(); ++e) {
+    const auto pin = endpoints_[e].pin;
+    for (size_t slot = 0; slot < slots_; ++slot) {
+      if (!(options_.setup_corners >> (slot % corners_) & 1u)) {
+        continue;
+      }
+      const auto budget = endpoint_budget(e, slot / corners_);
+      if (!std::isfinite(budget) || budget <= 0) {
+        continue;
+      }
+      const auto slack
+          = [&](unsigned t) { return endpoint_required_[(e * slots_ + slot) * 2 + t] - arrival_[index(pin, slot, t)]; };
+      const float worst = std::min(slack(0), slack(1));
+      if (!std::isfinite(worst)) {
+        continue;
+      }
+      auto& family = families[{slot, endpoints_[e].clock, budget}];
+      family.endpoints.push_back(e);
+      family.worst     = std::min(family.worst, worst);
+      worst_normalized = std::min(worst_normalized, worst / budget);
+    }
+  }
+
+  critical_arc_states_ = 0;
+  pin_criticality_.assign(netlist_.pins(), -1.f);
+  cell_criticality_.assign(netlist_.cells(), {});
+  timed_combinational_.assign(netlist_.cells(), 0);
+  critical_relations_      = families.size();
+  approximate_criticality_ = clock_spread_ || std::ranges::any_of(options_.depth_margin, [](float margin) { return margin > 0; });
+  std::vector<float> required(netlist_.pins() * 2);
+  critical_scratch_bytes_ = required.capacity() * sizeof(float);
+  for (const auto& entry : families) {
+    critical_scratch_bytes_ += sizeof(entry) + entry.second.endpoints.capacity() * sizeof(size_t);
+  }
+  const auto order    = netlist_.order();
+  size_t     relation = 0;
+  for (const auto& [key, family] : families) {
+    ++relation;
+    const auto [slot, capture, budget] = key;
+    const auto   corner                = slot % corners_;
+    const auto   width                 = policy.window_percent / 100;
+    const double limit                 = budget - (1 - width) * (double(budget) - std::min(0.f, family.worst));
+    // A scale-relative tolerance covers rounding from reassociating float path delays.
+    const double tolerance             = 1e-6 * (double(budget) - std::min(0.f, family.worst));
+    const auto   score                 = [&](float slack) {
+      if (slack > limit + tolerance) {
+        return -1.f;
+      }
+      if (slack < 0) {
+        return 0.5f + 0.5f * std::clamp((slack / budget) / worst_normalized, 0.f, 1.f);
+      }
+      if (slack == 0) {
+        return 0.5f;
+      }
+      return limit > 0 ? float(0.5 * std::clamp((limit - slack) / limit, 0., 1.)) : 0.f;
+    };
+    std::ranges::fill(required, inf);
+    for (const auto e : family.endpoints) {
+      for (unsigned t = 0; t < 2; ++t) {
+        const auto pin = endpoints_[e].pin;
+        if (!cut_[pin] && !netlist_.untimed(pin)) {
+          required[pin * 2 + t] = endpoint_required_[(e * slots_ + slot) * 2 + t];
+        }
+      }
+    }
+    for (auto it = order.rbegin(); it != order.rend(); ++it) {
+      const auto pin = *it;
+      if (cut_[pin] || netlist_.untimed(pin) || netlist_.pin_type(pin).clock) {
+        continue;
+      }
+      const auto cell = netlist_.cell_of(pin);
+      const auto net  = netlist_.net_of(pin);
+      const auto type = netlist_.type_of(cell);
+      const auto active
+          = [&](unsigned t) { return std::isfinite(required[pin * 2 + t]) && std::isfinite(arrival_[index(pin, slot, t)]); };
+      if (!active(0) && !active(1)) {
         continue;
       }
       for (unsigned t = 0; t < 2; ++t) {
-        const auto at = index(p, s, t);
-        if (arrival_[at] == -inf || required_[at] == inf) {
+        if (active(t)) {
+          pin_criticality_[pin] = std::max(pin_criticality_[pin], score(required[pin * 2 + t] - arrival_[index(pin, slot, t)]));
+        }
+      }
+      if (net != no_index && !netlist_.is_driver(pin)) {
+        const auto driver = netlist_.driver_of(net);
+        for (unsigned t = 0; t < 2; ++t) {
+          if (active(t)) {
+            ++critical_arc_states_;
+            const float delay = virtual_net(net) ? virtual_sink(net, pin, corner, t, slew_[index(driver, slot, t)]).first
+                                                 : wire_delay(pin, corner);
+            auto&       rat   = required[driver * 2 + t];
+            rat               = std::min(rat, required[pin * 2 + t] - delay);
+          }
+        }
+        continue;
+      }
+      if (clock_pin_[pin] != 0) {  // A sequential Q can carry a score, but does not propagate back through its clock.
+        continue;
+      }
+      const auto* base = types_.arcs(type).data();
+      for (const auto& arc : types_.arcs_into(type, netlist_.local_of(pin))) {
+        if (arc.kind != Arc_kind::combinational) {
           continue;
         }
-        best = std::max(best, std::clamp(1.f - (required_[at] - arrival_[at]) / window, 0.f, 1.f));
+        const auto from = netlist_.pin(cell, arc.from);
+        if (cut_[from] || clock_pin_[from] != 0 || netlist_.untimed(from)) {
+          continue;
+        }
+        const auto combos = combos_of(arc);
+        const auto offset
+            = cell_base_[cell] + arc_offset_[types_.type(type).first_arc + (&arc - base)] * slots_ + slot * combos.size();
+        for (size_t i = 0; i < combos.size(); ++i) {
+          const auto  in = static_cast<unsigned>(combos[i].in), out = static_cast<unsigned>(combos[i].out);
+          const float arrival = arrival_[index(from, slot, in)];
+          if (!active(out) || !std::isfinite(arrival) || types_.table(arc, corner, 0, out) == no_index) {
+            continue;
+          }
+          ++critical_arc_states_;
+          const float delay          = arc_delay_[offset + i];
+          const float propagated     = required[pin * 2 + out] - delay;
+          auto&       rat            = required[from * 2 + in];
+          rat                        = std::min(rat, propagated);
+          timed_combinational_[cell] = 1;
+          const float slack          = propagated - arrival;
+          const float value          = score(slack);
+          auto&       best           = cell_criticality_[cell];
+          if (value >= 0 && (value > best.score || (value == best.score && delay / budget > best.relative_delay))) {
+            best = {value, slack, delay / budget, relation};
+          }
+        }
       }
     }
-    criticality_[p] = best;
   }
 }
 
@@ -2318,10 +2450,11 @@ std::string Engine::endpoint_clock(uint32_t pin) const {
 size_t Engine::bytes() const {
   const auto of
       = [](const auto& vector) { return vector.capacity() * sizeof(typename std::decay_t<decltype(vector)>::value_type); };
-  return of(arrival_) + of(slew_) + of(required_) + of(early_arrival_) + of(early_slew_) + of(hold_slack_) + of(criticality_)
-         + of(hold_launch_) + of(clock_index_) + of(clock_sources_) + of(clock_late_) + of(clock_early_) + of(depth_)
-         + of(predecessor_) + of(clock_pin_) + of(pin_clock_) + of(load_) + of(early_load_) + of(arc_delay_) + of(cell_base_)
-         + of(port_input_) + of(electrical_pins_) + of(arc_offset_) + of(port_load_) + of(endpoints_) + of(cut_) + of(excluded_);
+  return of(arrival_) + of(slew_) + of(required_) + of(early_arrival_) + of(early_slew_) + of(hold_slack_) + of(pin_criticality_)
+         + of(cell_criticality_) + of(timed_combinational_) + of(hold_launch_) + of(clock_index_) + of(clock_sources_)
+         + of(clock_late_) + of(clock_early_) + of(depth_) + of(predecessor_) + of(clock_pin_) + of(pin_clock_) + of(load_)
+         + of(early_load_) + of(arc_delay_) + of(cell_base_) + of(port_input_) + of(electrical_pins_) + of(arc_offset_)
+         + of(port_load_) + of(endpoints_) + of(cut_) + of(excluded_);
 }
 
 // ---- Edit sessions -------------------------------------------------------------------------------------
@@ -2726,7 +2859,6 @@ uint32_t Engine::add_cell(uint32_t type) {
   required_.resize((pins + n) * S * 2, inf);
   depth_.resize((pins + n) * S * 2, 0);
   predecessor_.resize((pins + n) * G * 2);
-  criticality_.resize(pins + n, 0.f);
   clock_pin_.resize(pins + n, 0);
   pin_clock_.resize(pins + n, 0);
   cut_.resize(pins + n, 0);
@@ -2757,7 +2889,6 @@ void Engine::shrink_cells(size_t cells, uint32_t pins) {
   required_.resize(static_cast<size_t>(pins) * S * 2);
   depth_.resize(static_cast<size_t>(pins) * S * 2);
   predecessor_.resize(static_cast<size_t>(pins) * G * 2);
-  criticality_.resize(pins);
   clock_pin_.resize(pins);
   pin_clock_.resize(pins);
   cut_.resize(pins);

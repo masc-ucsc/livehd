@@ -527,6 +527,8 @@ static std::string frontend_liberties(const Options& opts) {
   auto files = synth_set(opts, "liberty", "");
   if (files.find(',') != std::string::npos) {
     files = resolve_liberty(opts);  // a list: the one library merged from it
+  } else if (!files.empty()) {
+    files = slim_liberty(opts, files);  // a library of gigabytes: its slim copy
   }
   if (const auto macros = resolve_macro_liberty(opts); !macros.empty()) {
     files += (files.empty() ? "" : ",") + macros;

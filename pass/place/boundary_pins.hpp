@@ -44,6 +44,7 @@ struct Boundary_pin_model {
   DreamPlace::native::Design design;
   std::vector<Boundary_pin>  anchors;
   std::vector<int>           parent_net;
+  std::vector<int>           original_pin;  // -1 for an inserted boundary anchor
   // Each local net belongs to one rectangle; -1 denotes exterior/unsplit.
   std::vector<int>           piece_region;
   // Original nets are driver-first (the LiveHD native design convention).
@@ -123,6 +124,7 @@ public:
     released_counts  = std::pair{model.design.net_weights.size(), model.design.pin2node.size()};
     model.design     = {};
     model.parent_net = {};
+    model.original_pin  = {};
     model.piece_region  = {};
     model.pin_is_driver = {};
   }

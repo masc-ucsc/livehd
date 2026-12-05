@@ -51,6 +51,7 @@
 #include "lhd_sim_options.hpp"
 #include "liberty_dff.hpp"
 #include "liberty_merge.hpp"
+#include "liberty_slim.hpp"
 #include "liberty_text.hpp"
 #include "lnast.hpp"
 #include "lnast_sim.hpp"
@@ -1018,14 +1019,113 @@ void write_whole_file(const fs::path& path, std::string_view text) {
   fs::rename(partial, path);
 }
 
+// Where the libraries made from synth.liberty are kept. Under a user workdir they are its artifacts; without one
+// they are files of a per-user cache directory, so a rerun (or a worker process of this run) finds them instead of
+// making them again.
+fs::path liberty_artifact_dir(const Options& opts) {
+  return !opts.workdir.empty() && !opts.workdir_scratch
+             ? fs::path(opts.workdir) / "liberty"
+             : fs::temp_directory_path() / std::format("lhd_liberty_{}", static_cast<unsigned long>(::getuid()));
+}
+
+// Below this every pass over a library costs a few milliseconds whatever it holds: it is read as it is.
+constexpr uint64_t kLibertySlimMinBytes = uint64_t{16} << 20;
+}  // namespace
+
+std::string slim_liberty(const Options& opts, const std::string& path) {
+  static std::mutex                         mutex;
+  static std::map<std::string, std::string> resolved;
+  std::error_code                           ec;
+  const auto                                size = fs::file_size(path, ec);
+  if (ec) {
+    return path;  // the reader that needs it reports it
+  }
+  uint64_t least = kLibertySlimMinBytes;
+  if (const char* text = livehd::debug::env<"LHD_LIBERTY_SLIM_MIN_BYTES">(); text != nullptr) {  // tests: a small library
+    least = std::strtoull(text, nullptr, 10);
+  } else if (path.ends_with(".gz")) {
+    least /= 8;  // the text is several times the file
+  }
+  if (size < least) {
+    return path;
+  }
+  const auto             dir = liberty_artifact_dir(opts);
+  const std::scoped_lock lock(mutex);
+  const auto             memo = path + "\n" + dir.string();
+  if (const auto it = resolved.find(memo); it != resolved.end()) {
+    return it->second;
+  }
+  // Named by what a run can learn without opening the library: a later run goes straight to the copy.
+  std::error_code unresolved;
+  const auto      canonical = fs::weakly_canonical(path, unresolved);
+  const auto      written   = fs::last_write_time(path, ec).time_since_epoch().count();
+  const auto      identity  = std::format("liberty-slim-{}|{}|{}|{}",
+                                          livehd::liberty::kSlimVersion,
+                                          unresolved ? path : canonical.string(),
+                                          size,
+                                          written);
+  const auto      id        = std::format("{:016x}", lh::woothash64(identity.data(), identity.size(), 1021));
+  const auto      slim      = dir / (id + ".slim.lib");
+  const auto      whole     = dir / (id + ".whole");  // an earlier run found nothing worth leaving out
+  auto&           result    = resolved.emplace(memo, path).first->second;
+  if (fs::exists(whole, ec)) {
+    return result;
+  }
+  if (fs::is_regular_file(slim, ec)) {
+    result = slim.string();
+    livehd::diag::outcome("synth.liberty", "liberty-slim", "progress")
+        .msg("synth.liberty: {} is read from its slim copy {}", path, result)
+        .emit();
+    return result;
+  }
+  livehd::bench::Scope bench_phase;
+  bench_phase.begin_phase("synth.liberty");
+  fs::create_directories(dir, ec);
+  // Another lhd process may make the same copy: publish it with a rename.
+  const auto                   partial = slim.string() + std::format(".{}.tmp", ::getpid());
+  std::string                  why     = "cannot write " + partial;
+  livehd::liberty::Slim_stats  stats;
+  bool                         made = false;
+  if (std::FILE* out = std::fopen(partial.c_str(), "wb"); out != nullptr) {
+    made = livehd::liberty::write_slim(path, out, &stats, &why);
+    made = std::fclose(out) == 0 && made;
+    if (made && stats.bytes_out > stats.bytes_in / 2) {
+      // An NLDM library: the copy would be the library again. Remember that, and read the file.
+      fs::remove(partial, ec);
+      std::ofstream{whole};
+      return result;
+    }
+    if (made) {
+      fs::rename(partial, slim, ec);
+      made = !ec;
+    }
+    if (!made) {
+      fs::remove(partial, ec);
+    }
+  }
+  if (!made) {  // every reader takes the library as it is
+    livehd::diag::outcome("synth.liberty", "liberty-slim", "progress")
+        .msg("synth.liberty: {} is read whole, no slim copy was made ({})", path, why)
+        .emit();
+    return result;
+  }
+  result = slim.string();
+  livehd::diag::outcome("synth.liberty", "liberty-slim", "progress")
+      .msg("synth.liberty: {} ({} MB) is read from its slim copy {} ({} MB): {} CCS, LVF and noise groups left out",
+           path,
+           stats.bytes_in >> 20U,
+           result,
+           stats.bytes_out >> 20U,
+           stats.groups_dropped)
+      .emit();
+  return result;
+}
+
+namespace {
 const Liberty_resolution& resolve_liberty_list(const Options& opts, const std::vector<std::string>& files) {
   static std::mutex                                mutex;
   static std::map<std::string, Liberty_resolution> resolved;
-  // Under a user workdir the merged files are its artifacts; without one they are content-named files of a
-  // per-user cache directory, so a rerun (or a worker process of this run) finds them instead of merging again.
-  const fs::path dir = !opts.workdir.empty() && !opts.workdir_scratch
-                           ? fs::path(opts.workdir) / "liberty"
-                           : fs::temp_directory_path() / std::format("lhd_liberty_{}", static_cast<unsigned long>(::getuid()));
+  const fs::path                                   dir = liberty_artifact_dir(opts);
   const std::scoped_lock lock(mutex);
   const auto             memo = absl::StrJoin(files, ",") + "\n" + dir.string();
   if (const auto it = resolved.find(memo); it != resolved.end()) {
@@ -1040,7 +1140,7 @@ const Liberty_resolution& resolve_liberty_list(const Options& opts, const std::v
     if (std::error_code ec; !fs::is_regular_file(path, ec)) {
       throw Lhd_error{"missing_file", std::format("Liberty cell library not found: {}", path), std::string(hint)};
     }
-    auto text = livehd::liberty::read_liberty_file(path);
+    auto text = livehd::liberty::read_liberty_file(slim_liberty(opts, path));  // a library of gigabytes: its slim copy
     if (!text) {
       throw Lhd_error{"io", std::format("cannot read the Liberty cell library {}", path), std::string(hint)};
     }
@@ -1165,7 +1265,7 @@ std::vector<std::string> liberty_option_files(const Options& opts) { return comm
 std::string synth_liberty_or_default(const Options& opts) {
   auto lib = liberty_option_or_default(opts);
   if (lib.find(',') == std::string::npos) {
-    return lib;
+    return lib.empty() ? lib : slim_liberty(opts, lib);
   }
   try {
     return resolve_liberty_list(opts, comma_list(lib)).setup;
@@ -1196,7 +1296,7 @@ std::string resolve_liberty(const Options& opts) {
                     std::format("Liberty cell library not found: {}", files.front()),
                     "pass --set synth.liberty=cells.lib, or point LHD_TECH_DIR at a sky130 PDK (install one with `ciel`)"};
   }
-  return files.front();
+  return slim_liberty(opts, files.front());
 }
 
 std::string resolve_liberty_hold(const Options& opts) {

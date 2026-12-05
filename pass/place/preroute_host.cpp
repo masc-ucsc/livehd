@@ -11,12 +11,13 @@
 #include <tuple>
 
 #include "attrs.hpp"
-#include "graph_library_singleton.hpp"
 #include "core/hash_util.hpp"
 #include "dreamplace/native/placement.hpp"
+#include "graph_library_singleton.hpp"
 #include "inou/lefdef/route_store.hpp"
 #include "memory_proxy.hpp"
 #include "pass/liberty/liberty_dff.hpp"
+#include "pass/timing/critical_targets.hpp"
 #include "placement_technology.hpp"
 #include "prects_networks.hpp"
 #include "preroute.hpp"
@@ -143,6 +144,9 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   route.critical_fraction                                = options.satlegalize_route_critical_fraction;
   route.capacity.count_only_usable_tracks                = route.straight_only;
   if (route.straight_only) {
+    if (initial_timing.critical_targets) {
+      route.critical_nets.emplace();
+    }
     for (const auto& net : placed.floorplan.nets) {
       std::set<std::string> pins;
       for (const auto& pin : net.connections) {
@@ -151,6 +155,12 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
       const auto witness = placed.preroute_design->sat_routes.find(pins);
       if (net.connections.size() == 2 && witness != placed.preroute_design->sat_routes.end()) {
         route.straight_routes.emplace(net.name, witness->second);
+        if (route.critical_nets && std::ranges::any_of(net.connections, [&](const auto& pin) {
+              return initial_timing.critical_targets->find(pin.instance)
+                     && initial_timing.pin_rank(pin.instance, pin.pin).criticality >= 0;
+            })) {
+          route.critical_nets->insert(net.name);
+        }
       }
     }
   }
@@ -231,7 +241,11 @@ void preroute_placed(Result& placed, const Options& options, const Evaluate& eva
   report.AddMember("timing_cut_pins", timing_cut_pins, alloc);
   report.AddMember("satlegalize_route", route.straight_only, alloc);
   report.AddMember("satlegalize_route_vias", options.satlegalize_route_vias, alloc);
-  report.AddMember("satlegalize_route_critical_fraction", route.critical_fraction, alloc);
+  if (route.critical_nets) {
+    report.AddMember("satlegalize_route_critical_nets", static_cast<uint64_t>(route.critical_nets->size()), alloc);
+  } else {
+    report.AddMember("satlegalize_route_critical_fraction", route.critical_fraction, alloc);
+  }
   report.AddMember("pg_after_sat_routes", bool(route.deferred_pg), alloc);
   report.AddMember("satlegalize_selected_nets", uint64_t(route.straight_routes.size()), alloc);
   report.AddMember("source_mapped_nets", uint64_t(bindings.size()), alloc);

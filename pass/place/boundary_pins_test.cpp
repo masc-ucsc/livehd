@@ -407,6 +407,10 @@ TEST(BoundaryPins, LiveSessionPreservesFillersAcrossOrderingAndRelease) {
     ++timing_calls;
     dp::GpUpdate update;
     update.net_weights = {4};
+    dp::PinTiming timing;
+    timing.driver     = {-1, 0};
+    timing.weight     = {0., 1.};
+    update.pin_timing = std::move(timing);
     return update;
   };
   Boundary_pin_options options;
@@ -423,9 +427,44 @@ TEST(BoundaryPins, LiveSessionPreservesFillersAcrossOrderingAndRelease) {
   EXPECT_EQ(session.snapshot().optimizer.x.size() - d.node_x.size(), particles);
   EXPECT_EQ(session.snapshot().optimizer.physical.pin2node, topology);
   EXPECT_EQ(d.net_weights, (std::vector<double>{4}));
+  ASSERT_TRUE(d.pin_timing);
+  EXPECT_EQ(d.pin_timing->weight, (std::vector<double>{0., 1.}));
   for (const auto& pin : boundary.pin_model().anchors) {
     EXPECT_EQ(boundary.pin_model().design.node_x[pin.node], pin.x);
     EXPECT_EQ(boundary.pin_model().design.node_y[pin.node], pin.y);
   }
+}
+// A guide that pulls nothing (every weight zero) still has one entry per physical pin; the split model has more pins.
+TEST(BoundaryPins, LiveSessionProjectsDisabledPinTiming) {
+  auto                           d = fixture();
+  const std::vector<std::string> names{"cell:left", "cell:right", "io:out"};
+  dp::Options                    base;
+  base.max_iterations = 20;
+  base.min_iterations = 0;
+  base.bins_x = base.bins_y = 8;
+  base.filler_max_count     = 32;
+  base.max_step             = 1e-5;
+  base.legalize = base.detailed_place = false;
+  Placement_session session;
+  session.advance(d, base, names, "initial", 20);
+  base.checkpoint_interval = 5;
+  base.checkpoint          = [](const dp::Design&, int) {
+    dp::GpUpdate  update;
+    dp::PinTiming timing;
+    timing.driver     = {-1, -1};
+    timing.weight     = {0., 0.};
+    update.pin_timing = std::move(timing);
+    return update;
+  };
+  Boundary_pin_options options;
+  options.order               = true;
+  options.settle_iterations   = 20;
+  options.iterations          = 50;
+  options.max_displacement_um = 20;
+  Boundary_pins boundary(boxes, rsmt, 1, options);
+  ASSERT_NO_THROW(boundary.refine(d, base, &session, names));
+  EXPECT_GT(boundary.pin_model().anchors.size(), 0u);
+  ASSERT_TRUE(d.pin_timing);
+  EXPECT_EQ(d.pin_timing->weight, (std::vector<double>{0., 0.}));
 }
 }  // namespace livehd::placement

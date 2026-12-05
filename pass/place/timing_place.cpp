@@ -33,6 +33,42 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
   if (!std::isfinite(exponent) || exponent <= 0 || exponent > 8) {
     throw std::invalid_argument("timing exponent must be finite and in (0, 8]");
   }
+  if (timing.critical_targets) {
+    std::map<std::string, double> weights;
+    for (const auto& net : nets.nets) {
+      float    score = -1.f;
+      bool     clock = false;
+      bool     timed = false;
+      unsigned sinks = 0;
+      for (const auto& node : net.nodes) {
+        if (node.pin.empty() || (controls && controls->pins.contains(node.pin))) {
+          continue;
+        }
+        const bool sink  = node.pin != net.driver;
+        sinks           += sink;
+        if (timing.ranking) {
+          if (const auto* pin = timing.ranking->find(node.pin)) {
+            clock |= pin->clock;
+            timed |= std::isfinite(pin->slack);
+            if (sink) {
+              score = std::max(score, pin->criticality);
+            }
+          }
+        } else if (const auto* pin = timing.find_label(node.pin)) {
+          clock |= pin->clock;
+          timed |= pin->slack && std::isfinite(*pin->slack);
+          if (sink) {
+            score = std::max(score, pin->criticality);
+          }
+        }
+      }
+      if (timed && !clock) {
+        const double extra = sinks == 1 ? std::pow(std::max(0.f, score), exponent) : 0.;
+        weights.emplace(net.driver.str(), 1 + (max_weight - 1) * extra);
+      }
+    }
+    return weights;
+  }
   struct Timed_net {
     double    slack, period;
     Pin_label driver;

@@ -28,7 +28,7 @@
 //
 // What it computes: per pin, per corner and transition, the late arrival, slew and required time; the
 // early arrival and slew on the hold corner; the endpoint slack; per clock the worst and total negative
-// slack and the achievable period; per pin a criticality (see `window_fraction`); the electrical limit
+// slack and the achievable period; per-pin criticality when requested; the electrical limit
 // violations; the worst path.
 namespace livehd::timing::fast {
 
@@ -128,6 +128,18 @@ struct Wire_model {
   std::vector<Virtual_tree> net_virtual;  // [net]; empty: no virtual nets
 };
 
+struct Critical_target_policy {
+  double window_percent   = 10;
+  double max_cell_percent = 10;
+};
+
+struct Critical_arc {
+  float  score          = -1.f;
+  float  slack_ps       = 0.f;
+  float  relative_delay = 0.f;
+  size_t relation       = 0;
+};
+
 struct Options {
   // Corners whose setup is timed (the worst of them rules), as a bit mask; all corners by default.
   uint32_t           setup_corners   = ~0u;
@@ -135,8 +147,7 @@ struct Options {
   size_t             hold_corner     = no_index;
   // The corner whose worst-path predecessors are recorded.
   size_t             path_corner     = 0;
-  // Criticality falls from 1 on the worst path of a clock to 0 this far (a fraction of the achievable period) away.
-  float              window_fraction = 0.10f;
+  std::optional<Critical_target_policy> critical_targets;
   // rank() leaves the required times against the true requirements instead of rebased ones (one more backward walk).
   bool               true_slack_in_rank = false;
   // Random variation (R14): at an endpoint the arrival grows by margin[corner] / sqrt(logic depth) of itself.
@@ -186,8 +197,8 @@ public:
   void set_wire(Wire_model wire);
   [[nodiscard]] const Wire_model& wire() const { return wire_; }
   [[nodiscard]] const Constraints& constraints() const { return constraints_; }
-  // Setup only: late walk, endpoint slacks, criticality. Required times are left rebased (the worst path of
-  // each clock and corner has zero slack), which is what criticality is measured on.
+  // Setup only: late walk, endpoint slacks and optional setup targets. Legacy pin slacks
+  // can read rebased requirements. Setup targets always use true endpoint checks.
   void rank();
   // Everything: rank, then true required times, the hold walk and check, the electrical checks.
   void evaluate();
@@ -267,7 +278,13 @@ public:
   [[nodiscard]] float         slack(uint32_t pin) const;
   // The same slack, and the launch group whose arrival gives it (0 when no path passes the pin).
   [[nodiscard]] float         slack(uint32_t pin, uint32_t& group) const;
-  [[nodiscard]] float         criticality(uint32_t pin) const { return criticality_[pin]; }
+  [[nodiscard]] float         criticality(uint32_t pin) const { return pin_criticality_.empty() ? -1.f : pin_criticality_[pin]; }
+  [[nodiscard]] std::span<const Critical_arc> cell_criticality() const { return cell_criticality_; }
+  [[nodiscard]] std::span<const uint8_t>      timed_combinational() const { return timed_combinational_; }
+  [[nodiscard]] size_t                        critical_relations() const { return critical_relations_; }
+  [[nodiscard]] bool                          approximate_criticality() const { return approximate_criticality_; }
+  [[nodiscard]] size_t                        critical_arc_states() const { return critical_arc_states_; }
+  [[nodiscard]] size_t                        critical_scratch_bytes() const { return critical_scratch_bytes_; }
   // True for a pin on a clock network (clock source to flip-flop clock pins).
   [[nodiscard]] bool          clock_network(uint32_t pin) const { return clock_pin_[pin] != 0; }
   struct Clock_edge {
@@ -412,6 +429,7 @@ private:
   [[nodiscard]] float                    endpoint_seed(size_t endpoint, size_t slot, unsigned transition) const;
   void                recompute_arrival(uint32_t pin);
   void                recompute_required(uint32_t pin);
+  [[nodiscard]] float                                      endpoint_budget(size_t endpoint, size_t group) const;
   [[nodiscard]] float                    endpoint_requirement(size_t endpoint, size_t corner, unsigned transition,
                                                               std::vector<Path_point>* path = nullptr) const;
   void                backward();
@@ -440,7 +458,13 @@ private:
   Wire_model        wire_;
 
   // Per pin.
-  std::vector<float>       arrival_, slew_, required_, early_arrival_, early_slew_, hold_slack_, criticality_;
+  std::vector<float>        arrival_, slew_, required_, early_arrival_, early_slew_, hold_slack_;
+  std::vector<float>        pin_criticality_;
+  std::vector<Critical_arc> cell_criticality_;
+  std::vector<uint8_t>      timed_combinational_;
+  size_t                    critical_relations_  = 0;
+  size_t                    critical_arc_states_ = 0, critical_scratch_bytes_ = 0;
+  bool                      approximate_criticality_ = false;
   struct Hold_launch {
     uint32_t pin        = no_index;  // the launch clock of the earliest path, or an external input
     uint32_t second_pin = no_index;

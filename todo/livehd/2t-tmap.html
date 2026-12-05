@@ -136,10 +136,14 @@ similar relative contexts, with new cell positions interpolated in the MFFC boun
 <tr><td>T18</td><td>In-run placement feedback switch (T13)</td><td>Reuse the existing
 <code>synth.place.io_resynth=&lt;percent&gt;</code> switch (default 5, 0 disables) and its
 <a href="3f-flowsteps.html">3f-flowsteps</a> entry checkpoints (<code>compile</code>,
-<code>pass.place.io_resynth</code>) as the single control across ABC and native <code>tmap</code>, lifting the
-ABC-only and OpenTimer-only guard in <code>lhd_kernel_synth.cpp</code>. Step 5's RUDY congestion round is
-restricted to non-critical cones so it cannot trade away setup slack. Routing feedback is never applied inside
-the run: it is recorded and used by the next invocation.</td></tr>
+<code>pass.place.io_resynth</code>) as the tightening-delta threshold / on-off control across ABC and native
+<code>tmap</code>, lifting the ABC-only and OpenTimer-only guard in <code>lhd_kernel_synth.cpp</code>, while
+near-critical membership comes from <a href="2t-timecrit.html">2t-timecrit</a>
+(<code>synth.timing.window_percent</code>, skipping already-met relations with <code>slack_ps &ge; 0</code>). Step
+5's RUDY congestion round is restricted to cones that meet timing outside the <code>2t-timecrit</code> window
+(slack &ge; 0 and <code>targets.pin_score(sink) &lt; 0</code> on every input pin) so it protects positive-slack
+guardband paths too. Routing feedback is
+never applied inside the run: it is recorded and used by the next invocation.</td></tr>
 <tr><td>T19</td><td>Workdir hit and oscillation guard</td><td>A workdir record hits when instance identity
 matches and its recorded relative context still holds within tolerance; a stale context (for example after a
 floorplan change) misses and falls back to DB hints. A region that flips between two covers across restarts or
@@ -423,8 +427,8 @@ On minion one region holds 184,928 of the 237,490 cells and reads 1,137 ps again
 worst path of the design (2,004 ps) starts with 818 ps of clock-to-Q on one register output
 (<code>u_frontend.id_inst_thread_id_o</code>) that is overloaded across regions. Neither a region timer nor region
 buffer trees see that load. It needs the design-level walk this step asks for
-(<code>pass/timing</code> before every sweep, through <code>Region_backend::refine</code>) and the high-fanout
-hand-off of T25.</li>
+(<code>pass/timing</code> before every sweep, through <code>Region_backend::refine</code>, on the cells
+<a href="2t-timecrit.html">2t-timecrit</a> selects) and the high-fanout hand-off of T25.</li>
 <li><code>lhd lec</code> at <code>formal.effort=proof</code> proves the dino ALU and control mapped and sized under
 <code>synth.delay=100</code> (967 of the 3,587 ALU cells are then x2 or larger).</li>
 </ul>
@@ -528,9 +532,13 @@ MCH.</li>
 <h3>Step 5: workdir physical record and physical-aware mapping</h3>
 <ul>
 <li><strong>Record.</strong> After each placement stage, per region and per mapped root: position, output load,
-output slew, slack and driven net length, plus region port positions. Keyed by region structural identity, cover
-and timing-engine salt (<code>pass/timing</code> or OpenTimer), stored as a typed workdir shard beside
-<code>io_timing.json</code> and <code>wire_load.json</code>, and snapshotted in
+output slew, raw <code>slack_ps</code> with its timing relation, and driven net length, plus region port
+positions, and one row per timing relation with its budget <code>period_ps</code> and its worst slack (the window
+limit <i>L</i> of <a href="2t-timecrit.html">2t-timecrit</a> needs both). Never a baked <code>Critical_targets</code> bit or score, so warm runs
+re-derive criticality under the active <code>synth.timing.*</code> policy for steps 2, 4, 5 and 9 without
+invalidating the physical record. Keyed by
+region structural identity, cover and timing-engine salt (<code>pass/timing</code> or OpenTimer), stored as a typed
+workdir shard beside <code>io_timing.json</code> and <code>wire_load.json</code>, and snapshotted in
 <a href="3f-flowsteps.html">3f-flowsteps</a> (<code>compile</code> and <code>pass.place.io_resynth</code>
 entries).</li>
 <li><strong>Positions in the mapper.</strong> A covered root takes its placed cell's position; internal XAG
@@ -543,13 +551,18 @@ rounds: (1) delay (backpropagating <code>required</code> times), (2) wirelength 
 backpropagated, <code>TW</code> fanout-discounted total HPWL, weighted together; a cover that worsens the weighted wirelength
 past a cap is dropped), (3)
 <strong>non-critical RUDY congestion</strong> (dynamic cover net-bbox subtraction/addition via
-<code>binding_roots</code>, applied only on nodes with comfortable positive slack so RUDY never degrades WNS,
-T18), and (4) exact area under all prior constraints.</li>
-<li><strong>Trigger and guardrails (T18, T19).</strong> Controlled by
-<code>synth.place.io_resynth=&lt;percent&gt;</code>: after the first placement stage, a region whose measured
-near-critical path disagrees with its synthesis assumptions is remapped once and that placement stage restarts
-(T2). With <code>io_resynth=0</code>, the run only records for the next invocation. Stale contexts miss cleanly
-to DB hints, and flip-oscillating regions freeze (T19).</li>
+<code>binding_roots</code>, applied only on nodes that meet timing outside the <a href="2t-timecrit.html">2t-timecrit</a> window, so RUDY protects
+positive-slack guardband paths too and never degrades WNS, T18; the test is slack &ge; 0 and
+<code>targets.pin_score(sink) &lt; 0</code> on every input pin, not <code>targets.find(node) == nullptr</code>,
+which is also null for a window cell past <code>synth.timing.max_cell_percent</code> and for a violating cell
+outside the window), and (4) exact area under all prior constraints.</li>
+<li><strong>Trigger and guardrails (T18, T19).</strong> Near-critical membership comes from
+<code>Critical_targets</code> (<code>violating()</code> under <code>synth.timing.window_percent</code>, skipping
+already-met relations), while <code>synth.place.io_resynth=&lt;percent&gt;</code> supplies the boundary
+tightening-delta threshold / <code>0</code>=off switch: after the first placement stage, a region holding a <code>violating()</code> target whose
+boundary tightened past <code>io_resynth</code> against its synthesis assumptions is remapped once and that
+placement stage restarts (T2). With <code>io_resynth=0</code>, the run only records for the next invocation. Stale
+contexts miss cleanly to DB hints, and flip-oscillating regions freeze (T19).</li>
 <li><strong>Changed regions.</strong> A region whose logic changed has no internal node record; it maps with the
 step 3 model anchored by its recorded port positions.</li>
 <li>The port arrival and required times of <a href="2is-incsynth.html">2is-incsynth</a> are reused directly; the
@@ -570,17 +583,28 @@ tree's first-stage load instead of raw unbuffered fanout capacitance.</li>
 <li><strong>Order and sweeps.</strong> A levelization of the XAG that puts the two phases of a node in adjacent
 levels, the phase mapped at the lower level first, so inverter moves keep the topological order (UniMap). Runs <strong>multiple outer sweeps
 (3 delay sweeps + 2 area sweeps), executing a full forward/backward <code>pass/timing</code> STA walk before
-every sweep</strong> to refresh slews and required times; area sweeps forbid creating or worsening negative
-local slack (<code>LWNS(r)</code>; a hard rule here, a gain term in UniMap).</li>
+every sweep</strong> to refresh slews and required times. At whole-design scope (<code>Region_backend::refine</code>),
+the 3 delay sweeps visit only <code>violating()</code> (<code>slack_ps &lt; 0</code>) occurrences in
+<a href="2t-timecrit.html">2t-timecrit</a> <code>Critical_targets</code> (bounded by
+<code>synth.timing.max_cell_percent</code>, using <code>targets.pin_score(sink)</code> for pin swaps). The targets
+are selected again from each walk: a snapshot belongs to one timing evaluation. The 2 area sweeps forbid creating
+or worsening negative local slack, and moving a local slack into or further into the <code>2t-timecrit</code> window
+(<code>LWNS(r)</code>; a hard rule here, a gain term in UniMap). The per-region pass at the end of mapping has no
+design timing: it keeps its local rule against the region budget (cells with negative local slack), a cold regional
+estimate that <code>2t-timecrit</code> labels separately and does not count toward the cap.</li>
 <li><strong>Use.</strong> At the end of <code>pass/tmap</code> (replacing the ABC sizing tail) and inside step 7
 to size and score candidate MFFC realizations.</li>
 </ul>
 
 <h3>Step 7: post-placement MFFC cone restructuring</h3>
 <ul>
-<li><strong>Unit.</strong> A <strong>Maximum Fanout-Free Cone (MFFC)</strong> of mapped combinational cells on a
-near-critical path (permitting internal reconvergence for XOR/MUX/MAJ/AO decompositions, unlike strict tree
-FFCs; skipping or bounding around preserved two-output cells).</li>
+<li><strong>Unit.</strong> A <strong>Maximum Fanout-Free Cone (MFFC)</strong> of mapped combinational cells rooted
+at a <a href="2t-timecrit.html">2t-timecrit</a> <code>Critical_targets</code> entry with
+<code>violating() &amp;&amp; mffc_root</code>, iterated in rank order (highest score first,
+<strong>sink-first</strong> on ties) under the static
+<code>synth.timing.max_cell_percent</code> cap (skipping passing relations on default runs, permitting internal
+reconvergence for XOR/MUX/MAJ/AO decompositions and including non-critical fanout-free side gates with no
+interior-cell shrinking; skipping or bounding around preserved two-output cells).</li>
 <li><strong>Candidate generation (equivalence by construction, T17).</strong> Derived from the query MFFC itself
 using a per-Liberty table of cell decompositions/merges (one-level complex-gate split/merge, complex-to-primitive
 expansion, De Morgan and inverter push) plus USYN/<code>tmap</code> alternatives. E-Layout reports ~70% of
@@ -608,8 +632,10 @@ exact/keyed tables, versioned encoder weights and the rebuildable <code>USearch<
 hash of the sorted shard set. Records carry function/transformation classes, relative contexts and whole-design
 outcomes — never design, instance or net names, and never coordinates.</li>
 <li><strong>Relative contexts (T5).</strong> Every context value is dimensionless or normalized to the library:
-distance in repeater lengths, load in multiples of <i>C<sub>in</sub></i>, slack as a fraction of the achievable/target
-clock period, delay and slew in FO4 of the reference inverter, congestion as demand over capacity.</li>
+distance in repeater lengths, load in multiples of <i>C<sub>in</sub></i>, slack as signed <code>slack_ps / T_relation</code> beside the worst <code>slack_ps / T_relation</code> of its
+relation, delay and slew in FO4 of the reference inverter, congestion as demand over capacity. The <a href="2t-timecrit.html">2t-timecrit</a>
+<code>[0, 1]</code> score is derived from the two slack values at query time and is not stored: it depends on
+<code>synth.timing.window_percent</code> and on the worst violation of the design it was measured in.</li>
 <li><strong>Modes (T6, T21).</strong> <code>rw</code> (default outside tests): read, and atomically publish one
 shard at run end. <code>ro</code>: read only. <code>off</code> (automatic default when <code>TEST_TMPDIR</code>
 is set without explicit <code>lhd.techdb</code>): built-in defaults and exact rules only.</li>
@@ -636,7 +662,7 @@ outcomes per non-overlapping edit/mini-batch (E-Layout's ablation showed local-o
 &minus;1.27%).</li>
 <li><strong>Lookup order and query volume (T10, T11).</strong> Workdir &rarr; exact tier &rarr; &le;6-input
 keyed tables &rarr; encoder/<code>USearch</code> retrieval. Per-cut mapper lookups hit exact/keyed tables only;
-encoder inference runs only per near-critical MFFC (step 7) and per selected choice cone (step 4).</li>
+encoder inference runs only per <code>mffc_root</code> target (step 7) and per selected choice cone (step 4).</li>
 </ul>
 
 <h3>Step 9: word-level prices in <code>pass.aegraph</code> and architectures in <code>blast.hpp</code> (T16)</h3>
@@ -661,7 +687,8 @@ position record</strong> (PigMap3's <code>PM3WO</code> guard), run MCTS over sup
 incremental timing updates; store the winning sequence in the workdir for default runs to replay.</li>
 <li><strong>Weight search.</strong> Offline/opt-in Bayesian optimization for a library's step 3 delay-model
 weight vector, written as a Tech DB record.</li>
-<li><strong>MFFC trials.</strong> Enumerate multiple candidate restructurings per near-critical MFFC, ECO-place
+<li><strong>MFFC trials.</strong> Enumerate multiple candidate restructurings per
+<a href="2t-timecrit.html">2t-timecrit</a> <code>mffc_root</code> target, ECO-place
 and evaluate each via <code>pass/timing</code> <code>whatif</code> on private snapshots, and publish outcomes to
 the workdir and Tech DB.</li>
 <li><strong>Training (T23).</strong> Offline Python + PyTorch script under <code>tools/</code> turning Tech DB
@@ -921,6 +948,11 @@ complex-operator reselection.</li>
 <li><a href="2w-wlresynth.html">2w-wlresynth</a>: wirelength-aware cone resynthesis with USYN.</li>
 <li><a href="2q-fasttimer.html">2q-fasttimer</a>: the native <code>pass/timing</code> engine used by step 6
 sweeps and step 7 incremental <code>whatif</code> gating.</li>
+<li><a href="2t-timecrit.html">2t-timecrit</a>: shared setup criticality window, sink-first
+<code>Critical_targets</code> / <code>mffc_root</code> selection, HHDS <code>Node</code>/<code>Pin</code> lookup,
+and option consolidation. While <code>synth.timing.targets</code> is false (its default until 2t-timecrit promotes
+it), <code>Feedback::critical_targets</code> is null and the design-level parts of steps 5, 6 and 7 select
+nothing: there is no second selector.</li>
 <li><a href="3p-pnrflow.html">3p-pnrflow</a> and <a href="3f-flowsteps.html">3f-flowsteps</a>: the flow steps
 and their entry checkpoints (<code>compile</code>, <code>pass.place.io_resynth</code>).</li>
 <li><a href="2g-guiclean.html">2g-guiclean</a>: windowed evaluation of moves after CTS and routing.</li>
