@@ -793,7 +793,7 @@ ph::Floorplan make_power_grid(const ph::Technology& tech, const ph::Floorplan& i
                           [&](const ph::Rect& nearby) { return existing_pin_metal(shape, obstacle, nearby, net); })
                       .legal;
         } else {
-          legal = !ph::violates_cut_spacing(shape.rect, obstacle.shape.rect, *reach);
+          legal = !ph::violates_cut_spacing(shape.rect, obstacle.shape.rect, *reach, tech.clearance_measure);
         }
         if (!legal) {
           throw std::invalid_argument(

@@ -254,18 +254,42 @@ Power_grid_plan plan_power_grid(const ph::Technology& tech, const ph::Floorplan&
     ph::Rect rect{double(loc.x) - halo, double(loc.y) - halo, double(loc.x) + width + halo, double(loc.y) + height + halo};
     require_rect(rect);
     auto layers = ph::pg_obstruction_layers(master->second);
+    std::set<std::string> selective;
     for (const auto& shape : master->second.obstructions) {
-      if (!shape.obstruction_rule.except_pg_net && shape.obstruction_rule.kind == ph::Obstruction_rule::spacing) {
-        const double distance = ph::rule_dbu(shape.obstruction_rule.microns, fp.dbu);
-        const auto   box      = ph::placed_rect(master->second, loc, fp.dbu, shape.rect).expanded(distance);
-        if (!rect.contains(box)) {
-          obstacles.emplace_back(box, std::set<std::string>{shape.layer});
-        }
+      if (shape.obstruction_rule.except_pg_net) {
+        selective.insert(shape.layer);
+        layers.erase(shape.layer);
+      }
+    }
+    for (const auto& shape : master->second.obstructions) {
+      if (shape.obstruction_rule.except_pg_net) {
+        continue;
+      }
+      const auto  placed   = ph::placed_rect(master->second, loc, fp.dbu, shape.rect);
+      const auto& rule     = shape.obstruction_rule;
+      double      distance = 0;
+      if (rule.kind == ph::Obstruction_rule::spacing) {
+        distance = ph::rule_dbu(rule.microns, fp.dbu);
+      } else if (const auto layer = tech.layers.find(shape.layer); layer != tech.layers.end()) {
+        const auto effective = ph::effective_obs_rule(tech, shape);
+        const auto width_um  = effective.kind == ph::Obstruction_rule::design_rule_width
+                                   ? effective.microns
+                                   : std::min(shape.rect.xh - shape.rect.xl, shape.rect.yh - shape.rect.yl);
+        distance             = ph::rule_dbu(pg_layer_spacing(layer->second, width_um), fp.dbu);
+      }
+      const auto keepout = placed.expanded(std::max(double(halo), distance));
+      if (selective.contains(shape.layer) || !rect.contains(keepout)) {
+        obstacles.emplace_back(keepout, std::set<std::string>{shape.layer});
       }
     }
     for (const auto& [name, pin] : master->second.pins) {
       for (const auto& shape : pin.shapes) {
-        layers.insert(shape.layer);
+        if (selective.contains(shape.layer)) {
+          obstacles.emplace_back(ph::placed_rect(master->second, loc, fp.dbu, shape.rect).expanded(halo),
+                                 std::set<std::string>{shape.layer});
+        } else {
+          layers.insert(shape.layer);
+        }
       }
     }
     if (master->second.virtual_proxy) {

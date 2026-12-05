@@ -13,6 +13,7 @@ bool rect_union_covers(const Rect& query, std::span<const Rect> rectangles);
 // not a DRC/legal-access verdict. Unsupported or unrepresentable geometry throws.
 // Via coordinates are local to the via origin, including DEF ORIGIN/OFFSET and
 // the path orientation; callers translate them to the path's current point.
+std::vector<Shape> generated_via_geometry(const Generated_via&, const Technology&);
 std::vector<Shape> via_geometry(const Technology& tech, const Floorplan& fp, const Route_via& via);
 // Visit wires and patches in placed DBU, and each via as a group of oriented local
 // shapes plus its placement point. The spans are valid only during the callback.

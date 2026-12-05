@@ -96,6 +96,28 @@ struct Fixture {
 };
 }  // namespace
 
+TEST(TerminalLegalize, MovesOffAnImplantSpacingViolation) {
+  Fixture f(10, 1);
+  f.options.bins_x = f.options.bins_y = 1;
+  f.options.padding_sites = f.options.critical_padding_sites = 0;
+  f.tech.macros["other"]                                     = f.tech.macros["cell"];
+  f.tech.macros["cell"].obstructions                         = {
+      {"A", {0, 0, 1, 1}}
+  };
+  f.tech.macros["other"].obstructions = {
+      {"B", {0, 0, 1, 1}}
+  };
+  f.tech.implant_layers["A"].spacing["B"] = 1;
+  f.tech.implant_layers["B"]              = {};
+  const auto fixed                        = f.cell(0, 0);
+  f.fp.components[fixed].place.status     = physical::Status::FIXED;
+  const auto moved                        = f.cell(1, 0, "other");
+  EXPECT_THROW(physical::check_implant_rules(f.tech, f.fp), std::runtime_error);
+  ASSERT_NO_THROW(terminal_legalize(f.tech, f.fp, f.timing, f.options));
+  EXPECT_EQ(f.fp.components[moved].place.x, 200);
+  EXPECT_EQ(f.fp.components[fixed].place.x, 0);
+  EXPECT_NO_THROW(physical::check_implant_rules(f.tech, f.fp));
+}
 TEST(TerminalLegalize, PaddedCellsUseWholeRowWithoutFragmentingRemainingCapacity) {
   Fixture f(9, 1);
   f.options.bins_x = f.options.bins_y = 1;

@@ -460,7 +460,9 @@ public:
         for (const auto& c : fp.components) {
           const auto role = frame_role(tech, c);
           if (role == Frame_role::obstacle) {
-            reserve_gaps(rows, obstacle_rect(tech, c, halo.first, halo.second));
+            for (const auto& piece : obstacle_rects(tech, c, halo.first, halo.second)) {
+              reserve_gaps(rows, piece);
+            }
           } else if (role == Frame_role::fixed_logic) {
             reserve_gaps(rows, padded_rect(tech, c, 0));
           }

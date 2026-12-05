@@ -28,9 +28,11 @@
 #include "pass/opentimer/pass_opentimer.hpp"
 #include "place_test_fixture.hpp"
 #include "placement_technology.hpp"
+#include "post_route_size.hpp"
 #include "preroute.hpp"
 #include "rapidjson/document.h"
 #include "repair.hpp"
+#include "row_occupancy.hpp"
 #include "technology_rc.hpp"
 namespace livehd::placement {
 namespace gu = graph_util;
@@ -576,6 +578,66 @@ TEST(Placement, LegroutePlanMeasuresTheRawPoseAndTheTerminalLegalizerLegalizesIt
   }
 }
 
+TEST(Placement, OverlapFootprintLeavesMirroredMacroNotchAvailable) {
+  physical::Technology tech;
+  tech.dbu        = 100;
+  tech.sites["s"] = {1, 1, true};
+  auto& macro     = tech.macros["ram"];
+  macro.klass     = "BLOCK";
+  macro.width = macro.height = 2;
+  tech.overlap_layers.insert("outline");
+  macro.obstructions = {
+      {"outline", {0, 0, 2, 1}},
+      {"outline", {0, 1, 1, 2}}
+  };
+  auto& cell = tech.macros["logic"];
+  cell.klass = "CORE";
+  cell.site  = "s";
+  cell.width = cell.height = 1;
+  physical::Floorplan fp;
+  fp.dbu  = 100;
+  fp.die  = {0, 0, 400, 200};
+  fp.rows = {
+      {"r0", "s", 0,   0, 4, 100},
+      {"r1", "s", 0, 100, 4, 100}
+  };
+  Ann_place block(0, 0, 200, 200);
+  block.status      = physical::Status::FIXED;
+  block.orientation = physical::Orientation::FN;
+  fp.components     = {
+      {"block", "ram", block}
+  };
+  const auto rows = unoccupied_rows(tech, fp);
+  ASSERT_EQ(rows.size(), 2);
+  ASSERT_TRUE(rows[1].free.contains(0));
+  EXPECT_EQ(rows[1].free.at(0), 1);
+  Ann_place logic(0, 100, 100, 100);
+  logic.status = physical::Status::PLACED;
+  fp.components.push_back({"gate", "logic", logic});
+  EXPECT_NO_THROW(check_legality(tech, fp));
+  fp.components.back().place.x = 100;
+  EXPECT_THROW(check_legality(tech, fp), std::runtime_error);
+}
+TEST(Placement, ResizeDetectsSpacingChangeAtAnUnchangedRectangle) {
+  physical::Technology tech;
+  tech.layers["M1"].width        = .01;
+  tech.layers["M1"].rules.loaded = true;
+  tech.layers["M1"].rules.spacing.push_back({.03});
+  physical::Floorplan fp;
+  fp.dbu = 1000;
+  const physical::Signal_metal_rules rules(tech, fp);
+  physical::Macro                    a;
+  a.width = a.height = .1;
+  a.obstructions     = {
+      {"M1", {0, 0, .1, .1}, {physical::Obstruction_rule::spacing, 0.}}
+  };
+  auto      b = a;
+  Ann_place at(10, 20, 100, 100);
+  EXPECT_TRUE(resize_route_keepouts(tech, rules, a, b, at, fp.dbu).empty());
+  b.obstructions.front().obstruction_rule.microns = .03;
+  const auto changes                              = resize_route_keepouts(tech, rules, a, b, at, fp.dbu);
+  EXPECT_TRUE(std::ranges::any_of(changes, [](const auto& s) { return s.layer == "M1" && s.rect.overlaps({135, 25, 140, 35}); }));
+}
 TEST(Placement, RowLegalityAcceptsOnlyTechnologyPermittedHorizontalMirrors) {
   auto                tech = physical::read_lef({"inou/lefdef/tests/data/sky130hd.tlef", "inou/lefdef/tests/data/sky130hd.lef"});
   physical::Floorplan fp;

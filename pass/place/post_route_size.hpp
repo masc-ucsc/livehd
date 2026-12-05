@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "inou/lefdef/routing_rules.hpp"
 #include "place.hpp"
 #include "technology_rc.hpp"
 
@@ -33,6 +34,10 @@ struct Route_check {
     return routed ? std::move(*routed) : physical::read_def(def);
   }
 };
+// Changed pin/OBS influence regions in placed DBU, including changes to layer rules.
+std::vector<physical::Shape> resize_route_keepouts(const physical::Technology&, const physical::Signal_metal_rules&,
+                                                   const physical::Macro& before, const physical::Macro& after, const Ann_place&,
+                                                   int64_t dbu);
 struct Post_route_size_io {
   // Route the nets listed one per line in `only` (their wires already stripped in `fp`; an empty list routes nothing),
   // every other net keeping its metal and every cell its site; write `out_def`; verify the WHOLE written design and

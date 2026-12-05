@@ -166,6 +166,23 @@ TEST(PowerGrid, SplitRowsAndMacroHalosCutTheMetal) {
   EXPECT_TRUE(std::any_of(plan.metal.begin(), plan.metal.end(), [&](const auto& stripe) {
     return stripe.layer == "M5" && stripe.rect.overlaps(halo);
   }));
+  for (auto& grid : p.macro_grids) {
+    grid.halo = 0;
+  }
+  macro.obstructions.front().rect = {0, 0, .18, 1};
+  macro.obstructions.push_back({
+      "M5",
+      {.22, 0, .4, 1},
+      {ph::Obstruction_rule::spacing, 0}
+  });
+  plan               = plan_power_grid(t, f, p);
+  const auto covered = [&](double x) {
+    return std::ranges::any_of(plan.metal, [&](const auto& stripe) {
+      return stripe.layer == "M5" && stripe.rect.contains({x, 8400, x + 1, 8401});
+    });
+  };
+  EXPECT_TRUE(covered(3000));   // VSS crosses the exempt OBS.
+  EXPECT_FALSE(covered(3190));  // The adjacent VDD stripe crosses ordinary OBS.
   f.components[0].place.status = ph::Status::PLACED;
   EXPECT_THROW(plan_power_grid(t, f, p), std::invalid_argument);
 }

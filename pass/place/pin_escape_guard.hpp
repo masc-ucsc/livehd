@@ -47,6 +47,7 @@ class Pin_escape_guard {
   const physical::Pin_access_layers                  layers_;
   std::unique_ptr<physical::Signal_metal_rules>      owned_rules_;
   const physical::Signal_metal_rules&                rules_;
+  physical::Clearance_measure                        clearance_measure_;
   physical::Routing_occupancy                        index_;
   physical::Routing_occupancy                        uncertain_index_;
   std::vector<std::string>                           uncertain_labels_;

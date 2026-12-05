@@ -88,6 +88,7 @@ struct Obstruction_rule {
   enum Kind { layer_default, spacing, design_rule_width } kind             = layer_default;
   double      microns                                                      = 0;
   bool        except_pg_net                                                = false;
+  int         mask                                                         = 0;  // LEF mask number, zero for uncolored geometry
   friend bool operator==(const Obstruction_rule&, const Obstruction_rule&) = default;
 };
 struct Shape {
@@ -208,6 +209,21 @@ struct Layer {
 // Nominal wire width in DBU when it is a positive even integer within the
 // signed 32-bit range, so that centerline paths have integral edges.
 std::optional<int64_t> wire_width_dbu(const Layer&, int64_t dbu);
+enum class Clearance_measure { euclidean, max_xy };
+struct Implant_layer {
+  double                        width = 0;
+  std::map<std::string, double> spacing;  // target implant layer -> minimum spacing in microns
+  friend bool                   operator==(const Implant_layer&, const Implant_layer&) = default;
+};
+// Positive-area overlap is always a conflict, including SPACING 0.
+inline bool spacing_conflict(const Rect& a, const Rect& b, double spacing, Clearance_measure measure) {
+  if (spacing <= 0) {
+    return a.overlaps(b);
+  }
+  const auto dx = std::max({a.xl - b.xh, b.xl - a.xh, 0.});
+  const auto dy = std::max({a.yl - b.yh, b.yl - a.yh, 0.});
+  return dx < spacing && dy < spacing && (measure == Clearance_measure::max_xy || dx * dx + dy * dy < spacing * spacing);
+}
 // LEF geometry is in microns; graph/DEF positions are integer DBU.
 struct Technology {
   int64_t                          dbu = 1000;
@@ -219,7 +235,13 @@ struct Technology {
   std::map<std::string, Lef_via>   vias;
   std::map<std::string, Via_rule>  via_rules;
   std::map<std::string, Cut_layer> cut_layers;
+  std::map<std::string, Implant_layer> implant_layers;
+  std::set<std::string>                overlap_layers;
+  bool                                 use_min_spacing_obs = true;
+  Clearance_measure                    clearance_measure   = Clearance_measure::euclidean;
 };
+// Resolve the library-wide default when using a macro obstruction for DRC.
+Obstruction_rule       effective_obs_rule(const Technology&, const Shape&);
 // Manufacturing grid in DBU: 1 when LEF leaves it unspecified, empty when it
 // is not a positive integral DBU within the signed 32-bit range.
 std::optional<int64_t> manufacturing_grid_dbu(const Technology&, int64_t dbu);
@@ -423,6 +445,9 @@ std::pair<double, double>        orient_point(double x, double y, double width, 
 Rect                             orient_rect(const Rect& r, double width, double height, Orientation orientation);
 // Macro-local LEF rectangle (microns) of a placed instance, in unrounded DBU.
 Rect                             placed_rect(const Macro&, const Ann_place&, int64_t dbu, const Rect& local);
+// Placed overlap-layer rectangles, falling back to the oriented component body.
+std::vector<Rect>                placement_outline(const Technology&, const Component&, int64_t dbu);
+void                             check_implant_rules(const Technology&, const Floorplan&);
 // Center of a macro-local LEF rectangle in the oriented macro frame, in microns.
 std::pair<double, double>        oriented_center(const Macro&, const Rect& local, Orientation orientation);
 void                             verify_def_roundtrip(const Floorplan& expected, const Floorplan& actual);

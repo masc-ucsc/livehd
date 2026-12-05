@@ -86,7 +86,9 @@ void write_rects(std::string& out, const std::vector<Shape>& shapes, const Micro
       }
       out += " ;\n";
     }
-    out += std::string(indent) + "  RECT " + um(r.xl) + " " + um(r.yl) + " " + um(r.xh) + " " + um(r.yh) + " ;\n";
+    const auto mask = shape.obstruction_rule.mask;
+    out += std::string(indent) + "  RECT " + (mask ? "MASK " + std::to_string(mask) + " " : "") + um(r.xl) + " " + um(r.yl) + " "
+           + um(r.xh) + " " + um(r.yh) + " ;\n";
   }
 }
 }  // namespace

@@ -97,8 +97,7 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
     }
   }
   const auto& r  = tech.layers.at(a.layer).rules;
-  const auto  dx = std::max({a.rect.xl - b.rect.xh, b.rect.xl - a.rect.xh, 0.});
-  const auto  dy = std::max({a.rect.yl - b.rect.yh, b.rect.yl - a.rect.yh, 0.});
+
   if (a.obstruction_rule.kind == Obstruction_rule::spacing || b.obstruction_rule.kind == Obstruction_rule::spacing) {
     double required = 0;
     for (const auto* shape : {&a, &b}) {
@@ -106,12 +105,12 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
         required = std::max(required, rule_dbu(shape->obstruction_rule.microns, dbu));
       }
     }
-    if (a.rect.expanded(required).overlaps(b.rect)) {
+    if (spacing_conflict(a.rect, b.rect, required, tech.clearance_measure)) {
       return reject("LEF obstruction spacing");
     }
     return {true, {}};
   }
-  if (dx == 0 && dy == 0) {
+  if (!a.rect.farther_than(b.rect, 0)) {
     return reject("different-net metal touches or overlaps");
   }
   const auto rule_width = [dbu](const Shape& shape) {
@@ -181,8 +180,7 @@ Rule_check check_metal_spacing(const Technology& tech, int64_t dbu, const Shape&
   if (r.spacing.empty() && r.parallel.empty()) {
     return reject("missing metal spacing rule");
   }
-  // A square keepout is conservative relative to Euclidean corner distance.
-  if (dx < required && dy < required) {
+  if (spacing_conflict(a.rect, b.rect, required, tech.clearance_measure)) {
     return reject("metal spacing");
   }
   return {true, {}};
@@ -346,6 +344,7 @@ Rule_check check_metal_union_context(const Shape& query, std::span<const Shape> 
   return {true, {}};
 }
 Signal_metal_rules::Signal_metal_rules(const Technology& tech, const Floorplan& fp) : dbu_(fp.dbu) {
+  rules_.clearance_measure  = tech.clearance_measure;
   rules_.manufacturing_grid = tech.manufacturing_grid;
   rules_.layers             = tech.layers;
   // Include OBS overrides in broad-phase searches, even when the requested

@@ -536,7 +536,7 @@ Access_check check_domino_access(const Geometry_inputs& in, const ph::Macro& m, 
           }
         }
         for (const auto& shape : m.obstructions) {
-          obstacles.push_back({shape.layer, place(shape), shape.obstruction_rule});
+          obstacles.push_back({shape.layer, place(shape), ph::effective_obs_rule(tech, shape)});
         }
         // PG: a rail spanning the cell on each of the three row edges, of the
         // polarity the generated N/FS rows put there (row 0 N: the inverter's

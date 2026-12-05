@@ -63,6 +63,10 @@ struct Model {
   std::vector<unsigned>                 stages;
   std::vector<size_t>                   obstacles;
   std::vector<double>                   obstruction_margins;
+  std::vector<std::vector<const ph::Shape*> const*>    implants;
+  std::map<std::string, std::vector<const ph::Shape*>> implant_masters;
+  double                                               implant_gap = 0;
+
   std::vector<Satlegalize_alignment>    alignments;
   std::vector<ph::Shape>                corridors;
   std::vector<std::vector<size_t>>      bin_corridors, bin_obstacles;
@@ -251,6 +255,24 @@ struct Model {
       original.push_back(c.place);
       preferred.push_back(c.place);
     }
+    if (!tech.implant_layers.empty()) {
+      for (const auto& [layer, rule] : tech.implant_layers) {
+        for (const auto& [other, spacing] : rule.spacing) {
+          implant_gap = std::max(implant_gap, ph::rule_dbu(spacing, fp.dbu));
+        }
+      }
+      for (const auto& cell : fp.components) {
+        auto [it, fresh] = implant_masters.try_emplace(cell.macro);
+        if (fresh) {
+          for (const auto& shape : tech.macros.at(cell.macro).obstructions) {
+            if (tech.implant_layers.contains(shape.layer)) {
+              it->second.push_back(&shape);
+            }
+          }
+        }
+        implants.push_back(&it->second);
+      }
+    }
     // Macro halos and immutable physical infrastructure reduce usable row
     // capacity. Fixed logic cells still consume density, just like critical
     // cells fixed later by this transaction. Taps/spacers need no sizing pad;
@@ -398,7 +420,35 @@ struct Model {
     const auto* b = origin_bounds(cell);
     return !b || (x >= b->xl && x <= b->xh && y >= b->yl && y <= b->yh);
   }
-  void candidate(size_t cell, size_t row, int64_t start, std::vector<Candidate>& result, double limit, bool nearest_only,
+  bool implant_conflict(size_t a, const Ann_place& ap, size_t b, const Ann_place& bp) const {
+    if (implants.empty() || implants[a]->empty() || implants[b]->empty()) {
+      return false;
+    }
+    const auto& ma = tech.macros.at(fp.components[a].macro);
+    const auto& mb = tech.macros.at(fp.components[b].macro);
+    for (const auto* left : *implants[a]) {
+      const auto& ar = tech.implant_layers.at(left->layer).spacing;
+      const auto  ra = ph::placed_rect(ma, ap, fp.dbu, left->rect);
+      for (const auto* right : *implants[b]) {
+        const auto& br = tech.implant_layers.at(right->layer).spacing;
+        const auto  ab = ar.find(right->layer), ba = br.find(left->layer);
+        if (ab == ar.end() && ba == br.end()) {
+          continue;
+        }
+        const auto gap = ph::rule_dbu(std::max(ab == ar.end() ? 0. : ab->second, ba == br.end() ? 0. : ba->second), fp.dbu);
+        const auto rb  = ph::placed_rect(mb, bp, fp.dbu, right->rect);
+        if (left->layer == right->layer && ra.touches(rb)) {
+          continue;
+        }
+        if (ph::spacing_conflict(ra, rb, gap, tech.clearance_measure)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+  // True when this site is legal or already worse than the nearest retained site.
+  bool candidate(size_t cell, size_t row, int64_t start, std::vector<Candidate>& result, double limit, bool nearest_only,
                  bool complete_menu = false) {
     const auto& r = rows[row];
     auto        p = original[cell];
@@ -407,19 +457,19 @@ struct Model {
     p.orientation = fp.rows[r.source].orientation;
     p.status      = ph::Status::PLACED;
     if (!origin_allowed(cell, p.x, p.y)) {
-      return;
+      return false;
     }
     if (nearest_only && !result.empty() && placement_cost(cell, p) > placement_cost(cell, result.front().place)) {
-      return;
+      return true;
     }
     // SAT endpoints retain their original bin membership; a common strip is
     // a selection criterion, not permission to slide along the whole strip.
     if (!nearest_only && grid.bin_xy(p) != grid.bin_xy(original[cell])) {
-      return;
+      return false;
     }
     ++report.candidate_checks;
     if (!capacity(p, nullptr, limit)) {
-      return;
+      return false;
     }
     bool blocked = false;
     if (route_rules) {
@@ -432,8 +482,17 @@ struct Model {
         blocked |= satlegalize_obstructs(tech, fp.components[cell], p, corridors[corridor], fp.dbu);
       }
     });
+    if (!implants.empty() && !implants[cell]->empty()) {
+      grid.each(box(p).expanded(obstruction_margins[cell] + implant_gap + 1), [&](size_t bin, double) {
+        for (auto other : bin_obstacles[bin]) {
+          if (!blocked && cell != other) {
+            blocked = implant_conflict(cell, p, other, fp.components[other].place);
+          }
+        }
+      });
+    }
     if (blocked) {
-      return;
+      return false;
     }
     const int64_t width = (p.width + r.step - 1) / r.step + 2 * padding(cell);
     // Complete local domains enumerate disjoint row/gap/site combinations
@@ -441,7 +500,7 @@ struct Model {
     if (!complete_menu && std::any_of(result.begin(), result.end(), [&](const auto& c) {
           return c.place.x == p.x && c.place.y == p.y && c.place.orientation == p.orientation;
         })) {
-      return;
+      return true;
     }
     result.push_back({p, row, start, start + width});
     if (!complete_menu && result.size() > (nearest_only ? 1 : options.candidates)) {
@@ -464,6 +523,7 @@ struct Model {
       };
       result.erase(std::max_element(result.begin(), result.end(), worse));
     }
+    return true;
   }
   void row_candidates(size_t cell, size_t row, const Ann_place& anchor, double low, double high, std::vector<Candidate>& result,
                       double limit, bool dense_menu, bool complete_menu = false) {
@@ -520,7 +580,21 @@ struct Model {
       }
       const auto chosen = std::clamp(wanted, a, b);
       if (dense_menu || !pack_from_gaps) {
-        candidate(cell, row, chosen, result, limit, !dense_menu, complete_menu);
+        const auto usable = candidate(cell, row, chosen, result, limit, !dense_menu, complete_menu);
+        if (!usable && !dense_menu && !implants.empty() && !implants[cell]->empty()) {
+          // Implant keepouts may end inside the free interval. Try each direction
+          // up to its first usable site, before considering the far end of the row.
+          for (auto left = chosen; left > a;) {
+            if (candidate(cell, row, --left, result, limit, true)) {
+              break;
+            }
+          }
+          for (auto right = chosen; right < b;) {
+            if (candidate(cell, row, ++right, result, limit, true)) {
+              break;
+            }
+          }
+        }
       }
       if (dense_menu) {
         for (unsigned shift = 1; shift <= options.pair_move_sites; ++shift) {
@@ -1012,6 +1086,28 @@ struct Model {
           }
           if (a != b) {
             solver.clause({-endpoints[a].literals[ac], -endpoints[b].literals[bc]});
+          }
+        }
+      }
+    }
+    if (!implants.empty()) {
+      for (size_t a = 0; a < endpoints.size(); ++a) {
+        if (implants[endpoints[a].cell]->empty()) {
+          continue;
+        }
+        for (size_t b = a + 1; b < endpoints.size(); ++b) {
+          if (implants[endpoints[b].cell]->empty()) {
+            continue;
+          }
+          for (size_t i = 0; i < endpoints[a].choices.size(); ++i) {
+            for (size_t j = 0; j < endpoints[b].choices.size(); ++j) {
+              if (implant_conflict(endpoints[a].cell,
+                                   endpoints[a].choices[i].place,
+                                   endpoints[b].cell,
+                                   endpoints[b].choices[j].place)) {
+                solver.clause({-endpoints[a].literals[i], -endpoints[b].literals[j]});
+              }
+            }
           }
         }
       }
@@ -1537,7 +1633,7 @@ struct Model {
     }
     for (size_t i = 0; i < ca.size(); ++i) {
       for (size_t j = 0; j < cb.size(); ++j) {
-        bool valid = overlap(box(ca[i].place), box(cb[j].place)) == 0;
+        bool valid = overlap(box(ca[i].place), box(cb[j].place)) == 0 && !implant_conflict(a, ca[i].place, b, cb[j].place);
         if (!installed[a] && !installed[b] && ca[i].row == cb[j].row) {
           valid &= ca[i].end <= cb[j].start || cb[j].end <= ca[i].start;
         }
@@ -1930,6 +2026,7 @@ Terminal_legalize_report terminal_legalize(const physical::Technology& tech, phy
   }
   Model model(tech, proposal, options);
   model.run(timing);
+  ph::check_implant_rules(tech, proposal);
   for (size_t i = 0; i < options.domains.size(); ++i) {
     model.report.bounded_cells += options.domains[i].origins.has_value();
     if (options.domains[i].hold) {

@@ -996,7 +996,7 @@ Signal_route_trial Signal_router::propose_span_impl(const ph::Net& net, const Si
           }
           std::erase_if(active, [&](const auto& old) { return old.xh + cut_spacing < cut.xl; });
           for (const auto& old : active) {
-            if (ph::violates_cut_spacing(old, cut, cut_spacing)) {
+            if (ph::violates_cut_spacing(old, cut, cut_spacing, tech_.clearance_measure)) {
               legal = false;
               break;
             }

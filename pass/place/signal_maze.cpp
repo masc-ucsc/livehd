@@ -829,7 +829,7 @@ Signal_route_trial Signal_router::propose_maze_impl(const ph::Net& net, const Si
       return true;
     }
     ++trace.self_cut_checks;
-    return !ph::violates_cut_spacing(a.shape.rect, b.shape.rect, a.spacing);
+    return !ph::violates_cut_spacing(a.shape.rect, b.shape.rect, a.spacing, tech_.clearance_measure);
   };
   // Prefix-dependent rejection must never enter via_landings: that cache only
   // describes the immutable external occupancy. Exact emitted-via reuse adds

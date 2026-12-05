@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "inou/lefdef/cut_rules.hpp"
 #include "inou/lefdef/routing_connectivity.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
 #include "placement_technology.hpp"
@@ -52,6 +53,56 @@ struct Pick {
 };
 }  // namespace
 
+std::vector<ph::Shape> resize_route_keepouts(const ph::Technology& tech, const ph::Signal_metal_rules& rules,
+                                             const ph::Macro& before, const ph::Macro& after, const Ann_place& at, int64_t dbu) {
+  using Owned_shape  = std::pair<std::string, ph::Shape>;  // Empty owner denotes OBS.
+  const auto collect = [&](const ph::Macro& master) {
+    std::vector<Owned_shape> shapes;
+    for (const auto& [name, pin] : master.pins) {
+      for (const auto& shape : pin.shapes) {
+        shapes.emplace_back(name, ph::Shape{shape.layer, ph::placed_rect(master, at, dbu, shape.rect)});
+      }
+    }
+    for (const auto& shape : master.obstructions) {
+      shapes.emplace_back(
+          "",
+          ph::Shape{shape.layer, ph::placed_rect(master, at, dbu, shape.rect), ph::effective_obs_rule(tech, shape)});
+    }
+    return shapes;
+  };
+  const auto             old_shapes = collect(before), new_shapes = collect(after);
+  std::vector<ph::Shape> result;
+  const auto             changes = [&](const auto& shapes, const auto& other) {
+    for (const auto& item : shapes) {
+      if (std::ranges::find(other, item) != other.end()) {
+        continue;
+      }
+      const auto& shape = item.second;
+      double      gap   = 0;
+      if (!tech.layers.contains(shape.layer) && !tech.cut_layers.contains(shape.layer)) {
+        continue;
+      }
+      if (shape.obstruction_rule.kind == ph::Obstruction_rule::spacing) {
+        gap = ph::rule_dbu(shape.obstruction_rule.microns, dbu);
+      } else if (const auto metal = tech.layers.find(shape.layer); metal != tech.layers.end()) {
+        const auto& ly = metal->second;
+        // Unknown interaction distance covers the full signed DEF coordinate domain.
+        gap            = std::max(ph::rule_dbu(std::max({ly.pitch_x, ly.pitch_y, 2 * ly.width}), dbu),
+                       double(rules.clearance(shape.layer).value_or(int64_t{1} << 32)));
+      } else if (const auto cut = tech.cut_layers.find(shape.layer); cut != tech.cut_layers.end()) {
+        try {
+          gap = ph::signal_cut_spacing(cut->second, dbu);
+        } catch (const std::invalid_argument&) {
+          gap = double(int64_t{1} << 32);
+        }
+      }
+      result.push_back({shape.layer, shape.rect.expanded(gap)});
+    }
+  };
+  changes(new_shapes, old_shapes);
+  changes(old_shapes, new_shapes);  // Removing adjacent metal can expose a new end-of-line.
+  return result;
+}
 Post_route_size_result post_route_size(Result& placed, const Options& options, const Evaluate& evaluate, ph::Floorplan routed,
                                        const std::vector<Verify_record>& baseline, const Timing_feedback& before,
                                        const Post_route_size_io& io) {
@@ -267,43 +318,18 @@ Post_route_size_result post_route_size(Result& placed, const Options& options, c
     // covers. Other nets' metal within one pitch of those shapes is routed again with the pick (spacing-aware
     // exclusion); metal next to unchanged geometry stays.
     std::vector<ph::Rect>                                    footprint(picks.size());
+    const ph::Signal_metal_rules                             metal_rules(tech, routed);
     for (size_t i = 0; i < picks.size(); ++i) {
       const auto& p    = picks[i];
       const auto& comp = routed.components[comp_of.at(p.instance)];
       const auto& m    = tech.macros.at(p.to->name);
       const auto& om   = tech.macros.at(p.from->name);
       footprint[i]     = {double(comp.place.x), double(comp.place.y), comp.place.x + m.width * routed.dbu, comp.place.y + m.height * routed.dbu};
-      auto place_new  = comp.place;
-      place_new.width = std::llround(m.width * routed.dbu);
-      place_new.height = std::llround(m.height * routed.dbu);
-      auto place_old  = comp.place;
-      place_old.width = std::llround(om.width * routed.dbu);
-      place_old.height = std::llround(om.height * routed.dbu);
-      std::vector<std::pair<std::string, ph::Rect>> old_shapes;
-      const auto collect = [&](const ph::Macro& mac, const Ann_place& at, auto&& sink) {
-        for (const auto& [pn, pin] : mac.pins) {
-          for (const auto& sh : pin.shapes) {
-            sink(sh.layer, ph::placed_rect(mac, at, routed.dbu, sh.rect));
-          }
-        }
-        for (const auto& sh : mac.obstructions) {
-          sink(sh.layer, ph::placed_rect(mac, at, routed.dbu, sh.rect));
-        }
-      };
-      collect(om, place_old, [&](const std::string& layer, const ph::Rect& r) { old_shapes.emplace_back(layer, r); });
-      collect(m, place_new, [&](const std::string& layer, const ph::Rect& r) {
-        if (!tech.layers.contains(layer)) {
-          return;  // cut and well shapes route nothing
-        }
-        if (std::none_of(old_shapes.begin(), old_shapes.end(), [&](const auto& o) { return o.first == layer && o.second.contains(r); })) {
-          const auto& ly = tech.layers.at(layer);
-          const double gap = std::max({ly.pitch_x, ly.pitch_y, 2 * ly.width}) * routed.dbu;
-          const ph::Rect keepout{r.xl - gap, r.yl - gap, r.xh + gap, r.yh + gap};
-          auto& entry = changes[layer];
-          entry.shapes.push_back({keepout, i});
-          entry.max_height = std::max(entry.max_height, keepout.yh - keepout.yl);
-        }
-      });
+      for (const auto& shape : resize_route_keepouts(tech, metal_rules, om, m, comp.place, routed.dbu)) {
+        auto& entry = changes[shape.layer];
+        entry.shapes.push_back({shape.rect, i});
+        entry.max_height = std::max(entry.max_height, shape.rect.yh - shape.rect.yl);
+      }
     }
     for (auto& [layer, entry] : changes) {
       std::ranges::sort(entry.shapes, {}, [](const Change& change) { return change.rect.yl; });

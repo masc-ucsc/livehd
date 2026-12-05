@@ -172,7 +172,7 @@ Rule_check check_signal_via(const Technology& tech, const Floorplan& fp, const S
     // implicitly; shared via reuse is an explicit routing-graph operation.
     const auto  cut_reach = std::max(intrinsic.cut_spacing, rules.obstruction_clearance(cut.layer));
     for (auto id : occupancy.query(cut.layer, cut.rect, cut_reach)) {
-      if (violates_cut_spacing(occupancy.at(id).shape, cut.rect, intrinsic.cut_spacing, fp.dbu)) {
+      if (violates_cut_spacing(occupancy.at(id).shape, cut.rect, intrinsic.cut_spacing, fp.dbu, tech.clearance_measure)) {
         return fail("signal cut spacing");
       }
     }
@@ -212,7 +212,7 @@ bool Signal_cut_set::add(const Route_via& via, int64_t x, int64_t y) {
     }
     const Shape cut{shape.layer, shape.rect.translated(x, y)};
     for (const auto& old : cuts_) {
-      if (old.layer == cut.layer && violates_cut_spacing(old.rect, cut.rect, spacing->second)) {
+      if (old.layer == cut.layer && violates_cut_spacing(old.rect, cut.rect, spacing->second, tech_.clearance_measure)) {
         return false;
       }
     }

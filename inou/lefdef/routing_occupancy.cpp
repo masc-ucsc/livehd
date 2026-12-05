@@ -629,7 +629,9 @@ Routing_occupancy routing_occupancy(const Technology& tech, const Floorplan& fp,
       }
     }
     for (const auto& s : m.obstructions) {
-      append(transform(s), {});
+      auto placed             = transform(s);
+      placed.obstruction_rule = effective_obs_rule(tech, s);
+      append(placed, {});
     }
     for (const auto& layer : m.conservative_obstructions) {
       body(layer);

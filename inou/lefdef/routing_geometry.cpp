@@ -26,7 +26,8 @@ Rect scaled(Rect r, double scale) {
   }
   return r;
 }
-std::vector<Shape> generated_geometry(const Generated_via& g, const Technology& tech) {
+}  // namespace
+std::vector<Shape> generated_via_geometry(const Generated_via& g, const Technology& tech) {
   if (!tech.via_rules.contains(g.rule) || !tech.layers.contains(g.layers[0]) || !tech.cut_layers.contains(g.layers[1])
       || !tech.layers.contains(g.layers[2]) || g.layers[0] == g.layers[2]) {
     throw std::runtime_error("generated via references unknown rule/layers: " + g.rule);
@@ -65,7 +66,6 @@ std::vector<Shape> generated_geometry(const Generated_via& g, const Technology& 
   }
   return shapes;
 }
-}  // namespace
 
 std::vector<Shape> via_geometry(const Technology& tech, const Floorplan& fp, const Route_via& via) {
   if (fp.dbu <= 0) {
@@ -77,7 +77,7 @@ std::vector<Shape> via_geometry(const Technology& tech, const Floorplan& fp, con
     if (local->generated && !local->shapes.empty()) {
       throw std::runtime_error("mixed generated/explicit via: " + via.name);
     }
-    shapes = local->generated ? generated_geometry(*local->generated, tech) : local->shapes;
+    shapes = local->generated ? generated_via_geometry(*local->generated, tech) : local->shapes;
     for (auto& shape : shapes) {
       shape.rect = scaled(shape.rect, 1);
     }

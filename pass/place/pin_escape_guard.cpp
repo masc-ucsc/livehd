@@ -18,6 +18,7 @@ Pin_escape_guard::Pin_escape_guard(const ph::Technology& tech, const ph::Floorpl
     : layers_(std::move(layers))
     , owned_rules_(rules ? nullptr : std::make_unique<ph::Signal_metal_rules>(tech, frame))
     , rules_(rules ? *rules : *owned_rules_)
+    , clearance_measure_(tech.clearance_measure)
     , index_(frame.dbu)
     , uncertain_index_(frame.dbu) {
   const auto clearance = rules_.clearance(layers_.escape);
@@ -431,7 +432,7 @@ bool Pin_escape_guard::compatible(size_t group, const std::set<size_t>& blocked,
           continue;
         }
         if ((!same_net && !rules_.spacing(point.landing, other.landing).legal)
-            || ph::violates_cut_spacing(point.cut.rect, other.cut.rect, cut_clearance_)) {
+            || ph::violates_cut_spacing(point.cut.rect, other.cut.rect, cut_clearance_, clearance_measure_)) {
           legal = false;
           break;
         }
@@ -519,7 +520,7 @@ Pin_escape_trial Pin_escape_guard::check(const std::vector<ph::Shape>& shapes, c
         collides = !rules_.spacing(point.escape, shape).legal || !rules_.spacing(point.landing, shape).legal
                    || !rules_.spacing(point.probe, shape).legal;
       } else {
-        collides = ph::violates_cut_spacing(point.cut.rect, shape.rect, cut_clearance_);
+        collides = ph::violates_cut_spacing(point.cut.rect, shape.rect, cut_clearance_, clearance_measure_);
       }
       if (!collides) {
         continue;
@@ -563,7 +564,7 @@ Pin_escape_guard::Cost Pin_escape_guard::cost(const ph::Shape& shape, const std:
     const bool collides = shape.layer == layers_.escape
                               ? !rules_.spacing(point.escape, shape).legal || !rules_.spacing(point.landing, shape).legal
                                     || !rules_.spacing(point.probe, shape).legal
-                              : ph::violates_cut_spacing(point.cut.rect, shape.rect, cut_clearance_);
+                              : ph::violates_cut_spacing(point.cut.rect, shape.rect, cut_clearance_, clearance_measure_);
     if (!collides) {
       continue;
     }

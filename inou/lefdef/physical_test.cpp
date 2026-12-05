@@ -8,7 +8,9 @@
 #include <limits>
 
 #include "gtest/gtest.h"
+#include "lef_writer.hpp"
 #include "routing_occupancy.hpp"
+#include "routing_rules.hpp"
 namespace livehd::physical {
 namespace {
 std::filesystem::path routing_lef() {
@@ -115,6 +117,18 @@ TEST(Physical, UnsupportedPinAndObstructionGeometryIsNotDropped) {
         std::ofstream output(path);
         output << text;
       }
+      if (!pin) {
+        const auto  tech   = read_lef({path.string()});
+        const auto& shapes = tech.macros.at("inv").obstructions;
+        ASSERT_EQ(shapes.size(), shape.starts_with("PATH") ? 2 : 4);
+        if (shape.starts_with("PATH")) {
+          EXPECT_NEAR(shapes.back().rect.xh, .089, 1e-9);
+        } else {
+          EXPECT_EQ(shapes.back().layer, "M2");
+          EXPECT_NEAR(shapes.back().rect.xl, .026, 1e-9);
+        }
+        continue;
+      }
       try {
         (void)read_lef({path.string()});
         FAIL() << "unsupported geometry silently accepted: " << geometry;
@@ -132,7 +146,7 @@ TEST(Physical, PinAndObstructionGeometryRulesAreNotDiscarded) {
   const std::string original((std::istreambuf_iterator<char>(input)), {});
   input.close();
   for (const bool pin : {false, true}) {
-    for (const std::string rule : {"LAYER M1 SPACING 0.05 ; RECT 0 0 0.03 0.03 ;",
+    for (const std::string rule : {"LAYER M1 SPACING 0.03 ; RECT 0 0 0.03 0.03 ;",
                                    "LAYER M1 DESIGNRULEWIDTH 0.05 ; RECT 0 0 0.03 0.03 ;",
                                    "LAYER M1 ; RECT MASK 1 0 0 0.03 0.03 ;",
                                    "LAYER M1 ; POLYGON MASK 1 0 0 0.03 0 0.03 0.03 0 0.03 ;"}) {
@@ -143,13 +157,17 @@ TEST(Physical, PinAndObstructionGeometryRulesAreNotDiscarded) {
         std::ofstream output(path);
         output << text;
       }
-      if (!pin && rule.find(" MASK ") == std::string::npos) {
+      if (!pin) {
         const auto  tech = read_lef({path.string()});
         const auto& obs  = tech.macros.at("inv").obstructions;
         ASSERT_EQ(obs.size(), 1);
-        const auto kind
-            = rule.find(" SPACING ") != std::string::npos ? Obstruction_rule::spacing : Obstruction_rule::design_rule_width;
-        EXPECT_EQ(obs.front().obstruction_rule, (Obstruction_rule{kind, 0.05}));
+        if (rule.find(" MASK ") != std::string::npos) {
+          EXPECT_EQ(obs.front().obstruction_rule.mask, 1);
+        } else if (rule.find(" SPACING ") != std::string::npos) {
+          EXPECT_EQ(obs.front().obstruction_rule, (Obstruction_rule{Obstruction_rule::spacing, .03}));
+        } else {
+          EXPECT_EQ(obs.front().obstruction_rule, (Obstruction_rule{Obstruction_rule::design_rule_width, .05}));
+        }
         continue;
       }
       try {
@@ -163,6 +181,130 @@ TEST(Physical, PinAndObstructionGeometryRulesAreNotDiscarded) {
       }
     }
   }
+}
+TEST(Physical, ObstructionTechnologyDefaultsArraysAndSpacingLimit) {
+  const auto        path = routing_lef();
+  std::ifstream     source(path);
+  const std::string base((std::istreambuf_iterator<char>(source)), {});
+  auto              text = base;
+  text.insert(text.find("LAYER M1"),
+              "LAYER I1 TYPE IMPLANT ; WIDTH 0.05 ; SPACING 0.02 ; END I1\nLAYER I2 TYPE IMPLANT ; SPACING 0.03 LAYER I1 ; END "
+              "I2\nLAYER FP TYPE OVERLAP ; END FP\n");
+  text.replace(text.find("TYPE CUT ;"), 10, "TYPE CUT ; MASK 2 ;");
+  text.replace(text.find("LAYER V1 ; RECT -0.009 -0.009 0.009 0.009 ;"),
+               std::string_view("LAYER V1 ; RECT -0.009 -0.009 0.009 0.009 ;").size(),
+               "LAYER V1 ; RECT MASK 1 -0.009 -0.009 0.009 0.009 ; RECT MASK 2 0.02 -0.009 0.038 0.009 ;");
+  text.insert(text.find("VIA VIA12"),
+              "LAYER M3 TYPE ROUTING ; DIRECTION HORIZONTAL ; WIDTH 0.018 ; PITCH 0.04 ; SPACING 0.018 ; SPACING 0.03 RANGE 0.05 "
+              "0.2 ; END M3\n");
+  text.insert(text.find("END inv"), R"(OBS
+    LAYER M2 ; RECT ITERATE 0 0 0.1 0.1 DO 2 BY 1 STEP 0.2 0 ;
+    VIA MASK 020 0.01 0.01 VIA12 ;
+    LAYER M2 SPACING 0.04 ; RECT 0 0 0.02 0.02 ;
+    END
+)");
+  std::ofstream(path) << text;
+  const auto tech = read_lef({path.string()});
+  EXPECT_EQ(tech.clearance_measure, Clearance_measure::euclidean);
+  EXPECT_DOUBLE_EQ(tech.implant_layers.at("I2").spacing.at("I1"), .03);
+  EXPECT_DOUBLE_EQ(tech.implant_layers.at("I1").width, .05);
+  EXPECT_TRUE(tech.overlap_layers.contains("FP"));
+  const auto& shapes = tech.macros.at("inv").obstructions;
+  ASSERT_EQ(shapes.size(), 7);
+  EXPECT_DOUBLE_EQ(shapes[1].rect.xl, .2);
+  EXPECT_EQ(effective_obs_rule(tech, shapes.front()), (Obstruction_rule{Obstruction_rule::design_rule_width, .018}));
+  EXPECT_EQ(shapes[3].obstruction_rule.mask, 2);
+  EXPECT_EQ(shapes[4].obstruction_rule.mask, 1);
+  const auto abstract = write_lef_macros(tech.macros, tech.dbu);
+  EXPECT_NE(abstract.find("RECT MASK 2"), std::string::npos);
+  text.insert(text.find("UNITS"), "USEMINSPACING OBS OFF ;\nCLEARANCEMEASURE MAXXY ;\n");
+  std::ofstream(path) << text;
+  const auto off         = read_lef({path.string()});
+  const auto wire_clears = [&](const Technology& t) {
+    Shape wide{
+        "M3",
+        {0, 0, 100, 100}
+    };
+    wide.obstruction_rule = effective_obs_rule(t, wide);
+    return check_metal_spacing(t,
+                               t.dbu,
+                               wide,
+                               {
+                                   "M3",
+                                   {120, 0, 138, 100}
+    })
+        .legal;
+  };
+  EXPECT_TRUE(wire_clears(tech));
+  EXPECT_FALSE(wire_clears(off));
+  EXPECT_EQ(off.clearance_measure, Clearance_measure::max_xy);
+  EXPECT_EQ(effective_obs_rule(off, shapes.front()).kind, Obstruction_rule::layer_default);
+  EXPECT_EQ(effective_obs_rule(off, shapes.back()), (Obstruction_rule{Obstruction_rule::spacing, .04}));
+  text.replace(text.find("M2 SPACING 0.04"), std::string_view("M2 SPACING 0.04").size(), "M2 SPACING 0.041");
+  std::ofstream(path) << text;
+  EXPECT_THROW(read_lef({path.string()}), std::runtime_error);
+}
+TEST(Physical, GeneratedViaObstructionArrayKeepsCutAndLandingOffsets) {
+  const auto    path = routing_lef();
+  std::ifstream source(path);
+  std::string   text((std::istreambuf_iterator<char>(source)), {});
+  text.insert(text.find("SITE unit"), R"(VIA G
+  VIARULE M2_M1 ;
+  CUTSIZE 0.010 0.010 ;
+  LAYERS M1 V1 M2 ;
+  CUTSPACING 0.010 0.010 ;
+  ENCLOSURE 0.002 0.002 0.004 0.004 ;
+  ROWCOL 1 2 ;
+  END G
+)");
+  text.insert(text.find("END inv"), "OBS\n VIA ITERATE 0.1 0.1 G DO 1 BY 2 STEP 0 0.2 ;\n END\n");
+  std::ofstream(path) << text;
+  const auto  t   = read_lef({path.string()});
+  const auto& obs = t.macros.at("inv").obstructions;
+  ASSERT_EQ(obs.size(), 8);
+  unsigned cuts = 0;
+  for (const auto& s : obs) {
+    const auto rect = snapped_dbu(placed_rect(t.macros.at("inv"), Ann_place(0, 0, 0, 0), t.dbu, s.rect), 1e-6);
+    ASSERT_TRUE(rect);
+    if (s.layer == "V1") {
+      ++cuts;
+      EXPECT_TRUE(rect->xl == 85 || rect->xl == 105);
+      EXPECT_TRUE(rect->yl == 95 || rect->yl == 295);
+      EXPECT_EQ(rect->xh - rect->xl, 10);
+    } else {
+      EXPECT_EQ(rect->xh - rect->xl, s.layer == "M1" ? 34 : 38);
+    }
+  }
+  EXPECT_EQ(cuts, 4);
+}
+TEST(Physical, AbuttingImplantsShareWidthAndRespectBothSpacingDirections) {
+  Technology tech;
+  tech.implant_layers["A"]      = {1., {{"A", .4}}};
+  tech.implant_layers["B"]      = {0., {{"A", .5}}};
+  tech.macros["a"].obstructions = {
+      {"A", {0, 0, .5, 1}}
+  };
+  tech.macros["b"].obstructions = {
+      {"B", {0, 0, .5, 1}}
+  };
+  Floorplan fp;
+  fp.dbu        = 100;
+  fp.components = {
+      { "first", "a",   Ann_place(0, 0, 50, 100)},
+      {"filler", "a",  Ann_place(50, 0, 50, 100)},
+      {"second", "b", Ann_place(150, 0, 50, 100)}
+  };
+  EXPECT_NO_THROW(check_implant_rules(tech, fp));
+  --fp.components[2].place.x;
+  EXPECT_THROW(check_implant_rules(tech, fp), std::runtime_error);
+  fp.components.pop_back();
+  fp.components.pop_back();
+  EXPECT_THROW(check_implant_rules(tech, fp), std::runtime_error);
+  tech.implant_layers["A"].width = 0;
+  fp.components.push_back({"next", "a", Ann_place(89, 0, 50, 100)});
+  EXPECT_THROW(check_implant_rules(tech, fp), std::runtime_error);
+  ++fp.components.back().place.x;
+  EXPECT_NO_THROW(check_implant_rules(tech, fp));
 }
 TEST(Physical, PolygonExtensionsOutsideCellRemainBlocked) {
   const auto        path = routing_lef();
@@ -181,13 +323,14 @@ TEST(Physical, PolygonExtensionsOutsideCellRemainBlocked) {
     }
     const auto  tech  = read_lef({path.string()});
     const auto& macro = tech.macros.at("inv");
-    ASSERT_EQ(macro.obstructions.size(), 1);
-    EXPECT_EQ(macro.obstructions.front(),
-              (Shape{
-                  "M1",
-                  {-0.05, 0.02, 0.16, 0.10}
-    }));
-    if (pin) {
+    if (!pin) {
+      ASSERT_EQ(macro.obstructions.size(), 2);
+      EXPECT_EQ(macro.obstructions[0].rect, (Rect{-.05, .02, .16, .05}));
+      EXPECT_EQ(macro.obstructions[1].rect, (Rect{-.05, .05, .03, .10}));
+      EXPECT_TRUE(macro.conservative_obstructions.empty());
+    } else {
+      ASSERT_EQ(macro.obstructions.size(), 1);
+      EXPECT_EQ(macro.obstructions.front().rect, (Rect{-.05, .02, .16, .10}));
       const auto& access = macro.pins.at("A").shapes;
       ASSERT_EQ(access.size(), 1);
       EXPECT_EQ(access.front().rect.xl, access.front().rect.xh);

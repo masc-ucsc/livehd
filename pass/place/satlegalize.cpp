@@ -1642,17 +1642,19 @@ bool satlegalize_obstructs(const physical::Technology& tech, const physical::Com
                            const physical::Shape& corridor, int64_t dbu, const physical::Signal_metal_rules* route_rules,
                            std::string_view allowed_pin) {
   const auto& macro     = tech.macros.at(cell.macro);
-  const auto  conflicts = [&](const ph::Shape& shape) {
+  const auto  conflicts = [&](const ph::Shape& shape, bool obs) {
     if (shape.layer != corridor.layer) {
       return false;
     }
-    const ph::Shape placed{shape.layer, ph::placed_rect(macro, place, dbu, shape.rect), shape.obstruction_rule};
+    const ph::Shape placed{shape.layer,
+                           ph::placed_rect(macro, place, dbu, shape.rect),
+                           obs ? ph::effective_obs_rule(tech, shape) : shape.obstruction_rule};
     if (route_rules) {
       return !route_rules->spacing(corridor, placed).legal;
     }
     const auto& rule   = shape.obstruction_rule;
     const auto  margin = rule.kind == ph::Obstruction_rule::spacing ? ph::rule_dbu(rule.microns, dbu) : 0.;
-    return placed.rect.expanded(margin).overlaps(corridor.rect);
+    return ph::spacing_conflict(placed.rect, corridor.rect, margin, tech.clearance_measure);
   };
   // Supply pins are immutable metal, even when LEF does not list them in OBS.
   // Check them before the body shortcut: abutment rails can extend beyond the
@@ -1662,12 +1664,12 @@ bool satlegalize_obstructs(const physical::Technology& tech, const physical::Com
       continue;
     }
     for (const auto& shape : pin.shapes) {
-      if (conflicts(shape)) {
+      if (conflicts(shape, false)) {
         return true;
       }
     }
   }
-  if (std::any_of(macro.obstructions.begin(), macro.obstructions.end(), conflicts)) {
+  if (std::any_of(macro.obstructions.begin(), macro.obstructions.end(), [&](const auto& s) { return conflicts(s, true); })) {
     return true;
   }
   if (macro.conservative_obstructions.contains(corridor.layer)

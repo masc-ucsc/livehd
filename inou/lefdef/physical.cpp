@@ -1,7 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "physical.hpp"
 
-#include <sstream>
 #include <algorithm>
 #include <array>
 #include <climits>
@@ -12,9 +11,11 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <tuple>
 
+#include "routing_geometry.hpp"
 #include "third_party/misc/def/def/defrReader.hpp"
 #include "third_party/misc/lef/lef/lefrReader.hpp"
 
@@ -37,6 +38,8 @@ File open_file(const std::string& path) {
 struct LefContext {
   Technology  tech;
   std::string macro, error;
+  std::map<std::string, int>    masks;
+  std::map<std::string, double> spacing_limit;
 };
 int units_cb(lefrCallbackType_e, lefiUnits* units, lefiUserData data) {
   auto& c = *static_cast<LefContext*>(data);
@@ -54,11 +57,24 @@ int manufacturing_grid_cb(lefrCallbackType_e, double grid, lefiUserData data) {
   c.tech.manufacturing_grid = grid;
   return 0;
 }
+int min_spacing_cb(lefrCallbackType_e, lefiUseMinSpacing* rule, lefiUserData data) {
+  if (std::string_view(rule->name()) == "OBS") {
+    static_cast<LefContext*>(data)->tech.use_min_spacing_obs = rule->value() != 0;
+  }
+  return 0;
+}
+int clearance_cb(lefrCallbackType_e, const char* value, lefiUserData data) {
+  static_cast<LefContext*>(data)->tech.clearance_measure
+      = std::string_view(value) == "MAXXY" ? Clearance_measure::max_xy : Clearance_measure::euclidean;
+  return 0;
+}
 int site_cb(lefrCallbackType_e, lefiSite* site, lefiUserData data) {
   auto& c                    = *static_cast<LefContext*>(data);
   c.tech.sites[site->name()] = {site->sizeX(), site->sizeY(), site->hasXSymmetry() != 0};
   return 0;
 }
+constexpr size_t  max_obstruction_pieces = 1000000;
+std::vector<Rect> obstruction_polygon(int n, const double* x, const double* y, int64_t dbu);
 int lef_via_cb(lefrCallbackType_e, lefiVia* source, lefiUserData data) {
   auto&   c = *static_cast<LefContext*>(data);
   Lef_via via;
@@ -68,6 +84,54 @@ int lef_via_cb(lefrCallbackType_e, lefiVia* source, lefiUserData data) {
   }
   if (source->hasViaRule()) {
     via.unsupported.insert("generated LEF VIA");
+    if (source->hasCutPattern()) {
+      via.unsupported.insert("generated VIA PATTERN");
+    } else {
+      try {
+        Generated_via g;
+        const auto    units = [&](double n) {
+          const auto value = rounded_dbu(n * c.tech.dbu, 1e-6);
+          if (!value) {
+            throw std::invalid_argument("off-grid generated LEF VIA");
+          }
+          return *value;
+        };
+        g.rule        = source->viaRuleName();
+        g.layers      = {source->botMetalLayer(), source->cutLayer(), source->topMetalLayer()};
+        g.cut_size    = {units(source->xCutSize()), units(source->yCutSize())};
+        g.cut_spacing = {units(source->xCutSpacing()), units(source->yCutSpacing())};
+        g.enclosure = {units(source->xBotEnc()), units(source->yBotEnc()), units(source->xTopEnc()), units(source->yTopEnc())};
+        if (source->hasRowCol()) {
+          g.row_col = {
+              {source->numCutRows(), source->numCutCols()}
+          };
+        }
+        if (source->hasOrigin()) {
+          g.origin = {
+              {units(source->xOffset()), units(source->yOffset())}
+          };
+        }
+        if (source->hasOffset()) {
+          g.offset = {
+              {units(source->xBotOffset()), units(source->yBotOffset()), units(source->xTopOffset()), units(source->yTopOffset())}
+          };
+        }
+        via.shapes = generated_via_geometry(g, c.tech);
+        size_t cut = 0;
+        for (auto& shape : via.shapes) {
+          const auto   r   = shape.rect;
+          const double dbu = c.tech.dbu;
+          shape.rect       = {r.xl / dbu, r.yl / dbu, r.xh / dbu, r.yh / dbu};
+          if (shape.layer == g.layers[1] && c.masks.contains(shape.layer)) {
+            const size_t cols           = g.row_col ? (*g.row_col)[1] : 1;
+            shape.obstruction_rule.mask = 1 + (cut / cols + cut % cols) % c.masks.at(shape.layer);
+            ++cut;
+          }
+        }
+      } catch (const std::exception& error) {
+        via.unsupported.insert(error.what());
+      }
+    }
   }
   if (source->hasForeign()) {
     via.unsupported.insert("FOREIGN");
@@ -76,17 +140,29 @@ int lef_via_cb(lefrCallbackType_e, lefiVia* source, lefiUserData data) {
     via.unsupported.insert("PROPERTY " + std::string(source->propName(p)));
   }
   for (int l = 0; l < source->numLayers(); ++l) {
-    if (source->numPolygons(l)) {
+    for (int i = 0; i < source->numPolygons(l); ++i) {
       via.unsupported.insert("POLYGON");
+      const auto poly = source->getPolygon(l, i);
+      try {
+        for (const auto& box : obstruction_polygon(poly.numPoints, poly.x, poly.y, c.tech.dbu)) {
+          Shape shape{source->layerName(l), box};
+          shape.obstruction_rule.mask = source->polyColorMask(l, i);
+          via.shapes.push_back(shape);
+        }
+      } catch (const std::exception& error) {
+        via.unsupported.insert(error.what());
+      }
     }
     for (int r = 0; r < source->numRects(l); ++r) {
-      if (source->rectColorMask(l, r)) {
+      Shape shape{
+          source->layerName(l),
+                        {source->xl(l, r), source->yl(l, r), source->xh(l, r), source->yh(l, r)}
+      };
+      shape.obstruction_rule.mask = source->rectColorMask(l, r);
+      if (shape.obstruction_rule.mask) {
         via.unsupported.insert("MASK");
       }
-      via.shapes.push_back({
-          source->layerName(l),
-          {source->xl(l, r), source->yl(l, r), source->xh(l, r), source->yh(l, r)}
-      });
+      via.shapes.push_back(shape);
     }
   }
   if (via.shapes.empty()) {
@@ -232,9 +308,7 @@ Metal_rules metal_rules(lefiLayer* layer) {
     rules.properties[name].emplace_back(layer->propValue(i));
     rules.unsupported.insert("PROPERTY " + name);
   }
-  if (layer->hasMask()) {
-    rules.unsupported.insert("MASK");
-  }
+
   if (layer->hasDiagPitch() || layer->hasXYDiagPitch() || layer->hasDiagWidth() || layer->hasDiagSpacing()
       || layer->hasDiagMinEdgeLength()) {
     rules.unsupported.insert("diagonal routing rules");
@@ -251,6 +325,49 @@ Metal_rules metal_rules(lefiLayer* layer) {
   return rules;
 }
 int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
+  auto& context = *static_cast<LefContext*>(data);
+  if (layer->hasMask()) {
+    context.masks[layer->name()] = layer->mask();
+  }
+  auto& limit = context.spacing_limit[layer->name()];
+  for (int i = 0; i < layer->numSpacing(); ++i) {
+    limit = std::max(limit, layer->spacing(i));
+  }
+  for (int i = 0; i < layer->numSpacingTable(); ++i) {
+    const auto* table = layer->spacingTable(i);
+    if (table->isInfluence()) {
+      auto* src = table->influence();
+      for (int j = 0; j < src->numInfluenceEntry(); ++j) {
+        limit = std::max(limit, src->spacing(j));
+      }
+    } else if (table->isParallel()) {
+      auto* src = table->parallel();
+      for (int j = 0; j < src->numWidth(); ++j) {
+        for (int k = 0; k < src->numLength(); ++k) {
+          limit = std::max(limit, src->widthSpacing(j, k));
+        }
+      }
+    } else {
+      auto* src = table->twoWidths();
+      for (int j = 0; j < src->numWidth(); ++j) {
+        for (int k = 0; k < src->numWidthSpacing(j); ++k) {
+          limit = std::max(limit, src->widthSpacing(j, k));
+        }
+      }
+    }
+  }
+  if (layer->hasSpacingTableOrtho()) {
+    auto* table = layer->orthogonal();
+    for (int i = 0; i < table->numOrthogonal(); ++i) {
+      limit = std::max(limit, table->orthoSpacing(i));
+    }
+  }
+  for (int i = 0; i < layer->numProps(); ++i) {
+    if (std::string_view(layer->propName(i)).find("SPACING") != std::string_view::npos) {
+      // Extension tables may specify a larger maximum than the classic rules.
+      limit = std::numeric_limits<double>::infinity();
+    }
+  }
   if (layer->hasType() && std::string_view(layer->type()) == "CUT") {
     Cut_layer cut;
     if (layer->hasWidth()) {
@@ -292,9 +409,7 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
     if (layer->numPreferEnclosure()) {
       cut.unsupported.insert("PREFERENCLOSURE");
     }
-    if (layer->hasMask()) {
-      cut.unsupported.insert("MASK");
-    }
+
     if (layer->hasArea()) {
       cut.unsupported.insert("AREA");
     }
@@ -313,6 +428,25 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
       c.error = "conflicting LEF CUT layer: " + std::string(layer->name());
       return 1;
     }
+    return 0;
+  }
+  if (layer->hasType() && std::string_view(layer->type()) == "IMPLANT") {
+    auto&         c = *static_cast<LefContext*>(data);
+    Implant_layer rule;
+    rule.width = layer->hasWidth() ? layer->width() : 0;
+    for (int i = 0; i < layer->numSpacing(); ++i) {
+      const std::string target = layer->hasSpacingName(i) ? layer->spacingName(i) : layer->name();
+      rule.spacing[target]     = std::max(rule.spacing[target], layer->spacing(i));
+    }
+    const auto [it, inserted] = c.tech.implant_layers.emplace(layer->name(), rule);
+    if (!inserted && it->second != rule) {
+      c.error = "conflicting LEF IMPLANT layer: " + std::string(layer->name());
+      return 1;
+    }
+    return 0;
+  }
+  if (layer->hasType() && std::string_view(layer->type()) == "OVERLAP") {
+    static_cast<LefContext*>(data)->tech.overlap_layers.insert(layer->name());
     return 0;
   }
   if (!layer->hasType() || std::string_view(layer->type()) != "ROUTING") {
@@ -457,63 +591,210 @@ int pin_cb(lefrCallbackType_e, lefiPin* pin, lefiUserData data) {
   }
   return 0;
 }
+// Scan between consecutive vertex ordinates. Manhattan polygons decompose
+// exactly, including concavities. For a diagonal edge, enclose each one-DBU
+// horizontal strip so integer occupancy never opens space inside the polygon.
+std::vector<Rect> obstruction_polygon(int n, const double* x, const double* y, int64_t dbu) {
+  if (n < 3 || dbu <= 0) {
+    throw std::invalid_argument("invalid obstruction polygon");
+  }
+  std::set<double> levels;
+  for (int i = 0, j = n - 1; i < n; j = i++) {
+    if (!std::isfinite(x[i]) || !std::isfinite(y[i]) || !rounded_dbu(x[i] * dbu, 1e-6) || !rounded_dbu(y[i] * dbu, 1e-6)) {
+      throw std::invalid_argument("invalid obstruction polygon coordinate");
+    }
+    levels.insert(y[i]);
+    if (x[i] != x[j] && y[i] != y[j]) {
+      if (std::abs(std::abs(x[i] - x[j]) - std::abs(y[i] - y[j])) * dbu > 1e-6) {
+        throw std::invalid_argument("non-octilinear obstruction polygon");
+      }
+      if (std::abs(y[i] - y[j]) * dbu > max_obstruction_pieces) {
+        throw std::invalid_argument("oversized diagonal obstruction");
+      }
+      for (int64_t k = std::llround(std::min(y[i], y[j]) * dbu) + 1; k < std::llround(std::max(y[i], y[j]) * dbu); ++k) {
+        levels.insert(double(k) / dbu);
+        if (levels.size() > max_obstruction_pieces) {
+          throw std::invalid_argument("oversized obstruction polygon");
+        }
+      }
+    }
+  }
+  std::vector<Rect> result;
+  if (levels.size() < 2) {
+    throw std::invalid_argument("empty obstruction polygon");
+  }
+  for (auto next = std::next(levels.begin()); next != levels.end(); ++next) {
+    const double                           lo = *std::prev(next), hi = *next, mid = (lo + hi) / 2;
+    std::vector<std::pair<double, double>> edges;
+    for (int i = 0, j = n - 1; i < n; j = i++) {
+      if (mid <= std::min(y[i], y[j]) || mid >= std::max(y[i], y[j])) {
+        continue;
+      }
+      const auto at = [&](double v) { return x[i] + (v - y[i]) * (x[j] - x[i]) / (y[j] - y[i]); };
+      edges.emplace_back(at(lo), at(hi));
+    }
+    std::ranges::sort(edges, {}, [](auto edge) { return edge.first + edge.second; });
+    if (edges.size() % 2) {
+      throw std::invalid_argument("invalid obstruction polygon edges");
+    }
+    for (size_t i = 0; i < edges.size(); i += 2) {
+      if (result.size() >= max_obstruction_pieces) {
+        throw std::invalid_argument("oversized obstruction polygon");
+      }
+      result.push_back({std::min(edges[i].first, edges[i].second), lo, std::max(edges[i + 1].first, edges[i + 1].second), hi});
+    }
+  }
+  return result;
+}
+template <typename G>
+std::vector<Rect> obstruction_path(const G& path, double width) {
+  if (!(width > 0) || path.numPoints < 1) {
+    throw std::invalid_argument("invalid obstruction path width or points");
+  }
+  std::vector<Rect> result;
+  for (int i = path.numPoints == 1 ? 0 : 1; i < path.numPoints; ++i) {
+    const auto j = std::max(0, i - 1);
+    if (path.x[i] != path.x[j] && path.y[i] != path.y[j]) {
+      throw std::invalid_argument("non-Manhattan obstruction path");
+    }
+    const Rect segment{std::min(path.x[i], path.x[j]),
+                       std::min(path.y[i], path.y[j]),
+                       std::max(path.x[i], path.x[j]),
+                       std::max(path.y[i], path.y[j])};
+    result.push_back(segment.expanded(width / 2));
+  }
+  return result;
+}
 int obstruction_cb(lefrCallbackType_e, lefiObstruction* obs, lefiUserData data) {
-  auto&            c        = *static_cast<LefContext*>(data);
-  auto*            geometry = obs->geometries();
+  auto&            c     = *static_cast<LefContext*>(data);
+  const auto&      geom  = *obs->geometries();
+  auto&            macro = c.tech.macros.at(c.macro);
   std::string      layer;
   Obstruction_rule rule;
-  for (int i = 0; i < geometry->numItems(); ++i) {
-    const auto item = geometry->itemType(i);
-    if (item == lefiGeomLayerExceptPgNetE) {
-      rule.except_pg_net = true;
-      continue;
-    }
-    if (item == lefiGeomLayerMinSpacingE || item == lefiGeomLayerRuleWidthE) {
-      const bool   spacing = item == lefiGeomLayerMinSpacingE;
-      const double value   = spacing ? geometry->getLayerMinSpacing(i) : geometry->getLayerRuleWidth(i);
-      if (layer.empty() || rule.kind != Obstruction_rule::layer_default || !std::isfinite(value) || value < 0) {
-        c.error = "invalid LEF obstruction layer rule: " + c.macro + "/" + layer;
-        return 1;
+  double           width = 0;
+  try {
+    for (int i = 0; i < geom.numItems(); ++i) {
+      const auto item = geom.itemType(i);
+      if (item == lefiGeomLayerE) {
+        layer = geom.getLayer(i);
+        rule  = {};
+        width = c.tech.layers.contains(layer)           ? c.tech.layers.at(layer).width
+                : c.tech.cut_layers.contains(layer)     ? c.tech.cut_layers.at(layer).width
+                : c.tech.implant_layers.contains(layer) ? c.tech.implant_layers.at(layer).width
+                                                        : 0.;
+        continue;
       }
-      rule.kind    = spacing ? Obstruction_rule::spacing : Obstruction_rule::design_rule_width;
-      rule.microns = value;
-      continue;
-    }
-    if (unsupported_geometry_rule(geometry, i)) {
-      c.error = "unsupported LEF obstruction geometry rule: " + c.macro;
-      return 1;
-    }
-    if (item == lefiGeomLayerE) {
-      layer = geometry->getLayer(i);
-      rule  = {};
-    } else if (item == lefiGeomRectIterE || item == lefiGeomPolygonIterE) {
-      c.error = "unsupported iterated LEF obstruction geometry: " + c.macro;
-      return 1;
-    } else if (item == lefiGeomPathE || item == lefiGeomPathIterE || item == lefiGeomViaE || item == lefiGeomViaIterE) {
-      // A via may obstruct several layers, including cuts. Ignoring it or
-      // blocking only the current LAYER would leave unsafe routing space.
-      c.error = "unsupported LEF obstruction PATH/VIA geometry: " + c.macro;
-      return 1;
-    } else if (!layer.empty() && (item == lefiGeomRectE || item == lefiGeomPolygonE)) {
-      auto& macro = c.tech.macros.at(c.macro);
-      macro.blocked_layers.insert(layer);
-      if (item == lefiGeomRectE) {
-        const auto* rect = geometry->getRect(i);
-        macro.obstructions.push_back({
-            layer,
-            {rect->xl, rect->yl, rect->xh, rect->yh},
-            rule
-        });
-      } else {
-        // The polygon can extend outside SIZE. Retain its bounds as well as
-        // the conservative full-cell block used for nonrectangular abstracts.
-        const auto* polygon = geometry->getPolygon(i);
-        if (polygon->numPoints > 0) {
-          macro.obstructions.push_back({layer, polygon_bounds(*polygon), rule});
+      if (item == lefiGeomWidthE) {
+        width = geom.getWidth(i);
+        continue;
+      }
+      if (item == lefiGeomLayerExceptPgNetE) {
+        rule.except_pg_net = true;
+        continue;
+      }
+      if (item == lefiGeomLayerMinSpacingE || item == lefiGeomLayerRuleWidthE) {
+        const bool   spacing = item == lefiGeomLayerMinSpacingE;
+        const double v       = spacing ? geom.getLayerMinSpacing(i) : geom.getLayerRuleWidth(i);
+        if (layer.empty() || rule.kind != Obstruction_rule::layer_default || !std::isfinite(v) || v < 0) {
+          throw std::invalid_argument("invalid obstruction layer rule");
         }
-        macro.conservative_obstructions.insert(layer);
+        rule.kind    = spacing ? Obstruction_rule::spacing : Obstruction_rule::design_rule_width;
+        rule.microns = v;
+        continue;
+      }
+      // ITERATE repeats the preceding geometry; its rule and mask travel with each copy.
+      const auto append = [&](const Shape& shape, double nx, double ny, double dx, double dy) {
+        if (shape.layer.empty() || shape.rect.empty() || nx < 1 || ny < 1 || nx != std::floor(nx) || ny != std::floor(ny)
+            || nx > INT_MAX || ny > INT_MAX || !std::isfinite(dx) || !std::isfinite(dy)) {
+          throw std::invalid_argument("invalid obstruction geometry or iteration");
+        }
+        const auto copies = (dy == 0 ? 1 : ny) * (dx == 0 ? 1 : nx);
+        if (copies > max_obstruction_pieces - macro.obstructions.size()) {
+          throw std::invalid_argument("oversized obstruction array");
+        }
+        macro.blocked_layers.insert(shape.layer);
+        for (int y = 0; y < (dy == 0 ? 1 : ny); ++y) {
+          for (int x = 0; x < (dx == 0 ? 1 : nx); ++x) {
+            macro.obstructions.push_back({shape.layer, shape.rect.translated(x * dx, y * dy), shape.obstruction_rule});
+          }
+        }
+      };
+      const auto draw = [&](const auto& g, const std::vector<Rect>& rects) {
+        auto qualified = rule;
+        qualified.mask = g.colorMask;
+        if (const auto masks = c.masks.find(layer); masks != c.masks.end() && qualified.mask > masks->second) {
+          throw std::invalid_argument("OBS mask exceeds layer mask count");
+        }
+        for (const auto& box : rects) {
+          if constexpr (requires { g.xStart; }) {
+            append({layer, box, qualified}, g.xStart, g.yStart, g.xStep, g.yStep);
+          } else {
+            append({layer, box, qualified}, 1, 1, 0, 0);
+          }
+        }
+      };
+      const auto rect = [&](const auto& g) {
+        draw(g,
+             {
+                 {g.xl, g.yl, g.xh, g.yh}
+        });
+      };
+      const auto path = [&](const auto& g) { draw(g, obstruction_path(g, width)); };
+      const auto poly = [&](const auto& g) { draw(g, obstruction_polygon(g.numPoints, g.x, g.y, c.tech.dbu)); };
+      const auto via  = [&](const auto& g) {
+        const auto it = c.tech.vias.find(g.name);
+        if (it == c.tech.vias.end() || std::ranges::any_of(it->second.unsupported, [](const auto& feature) {
+              return feature != "MASK" && feature != "POLYGON" && feature != "generated LEF VIA";
+            })) {
+          throw std::invalid_argument("unknown or unsupported obstruction via " + std::string(g.name));
+        }
+        std::vector<std::string> metals;
+        for (const auto& metal : c.tech.routing_layers) {
+          if (std::ranges::any_of(it->second.shapes, [&](const auto& sh) { return sh.layer == metal; })) {
+            metals.push_back(metal);
+          }
+        }
+        std::map<std::string, const Shape*> first;
+        for (const auto& shape : it->second.shapes) {
+          auto& base = first[shape.layer];
+          if (!base || std::tie(shape.rect.yl, shape.rect.xl) < std::tie(base->rect.yl, base->rect.xl)) {
+            base = &shape;
+          }
+        }
+        for (auto shape : it->second.shapes) {
+          shape.rect          = shape.rect.translated(g.x, g.y);
+          const int  mask     = c.tech.cut_layers.contains(shape.layer)           ? g.cutMaskNum
+                                 : !metals.empty() && metals.back() == shape.layer ? g.topMaskNum
+                                                                                   : g.bottomMaskNum;
+          const auto original = shape.obstruction_rule.mask;
+          const auto base     = first.at(shape.layer)->obstruction_rule.mask;
+          const auto colors   = c.masks.contains(shape.layer) ? c.masks.at(shape.layer) : 1;
+          if (mask > colors) {
+            throw std::invalid_argument("VIA mask exceeds layer mask count");
+          }
+          shape.obstruction_rule.mask = !mask || !original || !base ? mask : 1 + (original - base + mask - 1 + colors) % colors;
+          if constexpr (requires { g.xStart; }) {
+            append(shape, g.xStart, g.yStart, g.xStep, g.yStep);
+          } else {
+            append(shape, 1, 1, 0, 0);
+          }
+        }
+      };
+      switch (item) {
+        case lefiGeomRectE       : rect(*geom.getRect(i)); break;
+        case lefiGeomRectIterE   : rect(*geom.getRectIter(i)); break;
+        case lefiGeomPathE       : path(*geom.getPath(i)); break;
+        case lefiGeomPathIterE   : path(*geom.getPathIter(i)); break;
+        case lefiGeomPolygonE    : poly(*geom.getPolygon(i)); break;
+        case lefiGeomPolygonIterE: poly(*geom.getPolygonIter(i)); break;
+        case lefiGeomViaE        : via(*geom.getVia(i)); break;
+        case lefiGeomViaIterE    : via(*geom.getViaIter(i)); break;
+        default                  : throw std::invalid_argument("unknown obstruction geometry");
       }
     }
+  } catch (const std::exception& e) {
+    c.error = c.macro + "/" + layer + ": " + e.what();
+    return 1;
   }
   return 0;
 }
@@ -1027,6 +1308,17 @@ Rect orient_rect(const Rect& r, double w, double h, Orientation o) {
   const auto [x1, y1] = orient_point(r.xh, r.yh, w, h, o);
   return {std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1)};
 }
+Obstruction_rule effective_obs_rule(const Technology& tech, const Shape& shape) {
+  auto rule = shape.obstruction_rule;
+  if (tech.use_min_spacing_obs && rule.kind == Obstruction_rule::layer_default) {
+    const auto layer = tech.layers.find(shape.layer);
+    if (layer != tech.layers.end() && layer->second.width > 0) {
+      rule.kind    = Obstruction_rule::design_rule_width;
+      rule.microns = layer->second.rules.min_width.value_or(layer->second.width);
+    }
+  }
+  return rule;
+}
 std::set<std::string> pg_obstruction_layers(const Macro& macro) {
   auto layers = macro.blocked_layers;
   layers.insert(macro.conservative_obstructions.begin(), macro.conservative_obstructions.end());
@@ -1095,6 +1387,8 @@ Technology read_lef(const std::vector<std::string>& paths) {
     auto file = open_file(path);
     lefrInit();
     lefrSetUnitsCbk(units_cb);
+    lefrSetUseMinSpacingCbk(min_spacing_cb);
+    lefrSetClearanceMeasureCbk(clearance_cb);
     lefrSetManufacturingCbk(manufacturing_grid_cb);
     lefrSetSiteCbk(site_cb);
     lefrSetLayerCbk(layer_cb);
@@ -1112,6 +1406,18 @@ Technology read_lef(const std::vector<std::string>& paths) {
   }
   if (c.tech.dbu <= 0 || c.tech.sites.empty() || c.tech.macros.empty()) {
     throw std::runtime_error("LEF needs units, SITE and MACRO geometry");
+  }
+  // A layer may have been supplied in a separate technology LEF. Check the
+  // cap once after all input files and include every width/run-length row.
+  const auto& limits = c.spacing_limit;
+  for (const auto& [name, macro] : c.tech.macros) {
+    for (const auto& shape : macro.obstructions) {
+      const auto limit = limits.find(shape.layer);
+      if (shape.obstruction_rule.kind == Obstruction_rule::spacing && limit != limits.end()
+          && shape.obstruction_rule.microns > limit->second + 1e-12) {
+        throw std::runtime_error("LEF OBS SPACING exceeds layer maximum: " + name + "/" + shape.layer);
+      }
+    }
   }
   return std::move(c.tech);
 }
@@ -1694,11 +2000,8 @@ Floorplan rectangular_placement_frame(const Floorplan& original, const Technolog
         if (m == technology.macros.end() || !hard_macro(m->second) || placement_mask(c, technology) != Placement_mask::none) {
           continue;
         }
-        const auto& p = c.place;
-        const bool swap = swaps_axes(p.orientation);
-        const auto w = std::llround((swap ? m->second.height : m->second.width) * original.dbu);
-        const auto h = std::llround((swap ? m->second.width : m->second.height) * original.dbu);
-        bodies.push_back({double(p.x), double(p.y), double(p.x + w), double(p.y + h)});
+        const auto pieces = placement_outline(technology, c, original.dbu);
+        bodies.insert(bodies.end(), pieces.begin(), pieces.end());
       }
       if (bodies.empty()) {
         *routing_gaps = missing.rectangles;

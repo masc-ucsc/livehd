@@ -56,6 +56,8 @@ enum class Frame_role : uint8_t { ignored, obstacle, fixed_logic, movable };
 Frame_role     frame_role(const physical::Technology&, const physical::Component&);
 // Sites an obstacle reserves: its footprint, plus the macro halo around a
 // non-CORE master that is not a placement mask.
+std::vector<physical::Rect> obstacle_rects(const physical::Technology&, const physical::Component&, int64_t halo_x_dbu,
+                                           int64_t halo_y_dbu);
 physical::Rect obstacle_rect(const physical::Technology&, const physical::Component&, int64_t halo_x_dbu, int64_t halo_y_dbu);
 // Sites a fixed CORE cell reserves: its footprint widened on both sides by
 // padding sites of its master's SITE. Throws std::invalid_argument without one.

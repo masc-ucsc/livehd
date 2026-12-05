@@ -329,7 +329,11 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
   for (size_t i = 0; i < fp.components.size(); ++i) {
     const auto& c = fp.components[i];
     switch (frame_role(tech, c)) {
-      case Frame_role::obstacle: reserve_gaps(rows, obstacle_rect(tech, c, d.opt.macro_halo_x_dbu, d.opt.macro_halo_y_dbu)); break;
+      case Frame_role::obstacle:
+        for (const auto& piece : obstacle_rects(tech, c, d.opt.macro_halo_x_dbu, d.opt.macro_halo_y_dbu)) {
+          reserve_gaps(rows, piece);
+        }
+        break;
       case Frame_role::fixed_logic: fixed_logic.push_back(padded_rect(tech, c, 0)); break;
       default                     : break;
     }
@@ -366,7 +370,7 @@ Grid build_grid(const Design& d, const Legroute_power& power) {
       row_frame.components.push_back(c);
     }
     if (ph::placement_mask(c, tech) == ph::Placement_mask::hard) {
-      row_frame.blockages.push_back({false, {}, {obstacle_rect(tech, c, 0, 0)}});
+      row_frame.blockages.push_back({false, {}, obstacle_rects(tech, c, 0, 0)});
     }
   }
   std::vector<ph::Rect> routing_gaps;

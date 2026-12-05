@@ -241,7 +241,7 @@ static Pin_access_result enumerate_pin_access_impl(const Technology& tech, const
             return !rules.spacing(escape, obstacle).legal;
           }
           if (obstacle.layer == layers.cut) {
-            return violates_cut_spacing(obstacle, cut_rect, cut_spacing, fp.dbu);
+            return violates_cut_spacing(obstacle, cut_rect, cut_spacing, fp.dbu, tech.clearance_measure);
           }
           return false;
         };

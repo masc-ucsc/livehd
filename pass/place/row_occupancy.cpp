@@ -23,6 +23,12 @@ std::vector<Row_gaps> unoccupied_rows(const physical::Technology& tech, const ph
       return {};
     }
     const auto& m = tech.macros.at(c.macro);
+    if (!m.klass.starts_with("CORE") && !tech.overlap_layers.empty()) {
+      for (const auto& piece : obstacle_rects(tech, c, halo_x, halo_y)) {
+        reserve_gaps(rows, piece);
+      }
+      continue;
+    }
     auto rect = physical::placed_rect(m,c.place,fp.dbu,{-m.origin_x,-m.origin_y,m.width-m.origin_x,m.height-m.origin_y});
     if (m.klass.starts_with("CORE")) {
       if (padding_sites && !fixed_physical_cell(c,m)) {
@@ -229,6 +235,19 @@ ph::Rect obstacle_rect(const ph::Technology& tech, const ph::Component& c, int64
   return b;
 }
 
+std::vector<ph::Rect> obstacle_rects(const ph::Technology& tech, const ph::Component& c, int64_t x, int64_t y) {
+  if (tech.overlap_layers.empty()) {
+    return {obstacle_rect(tech, c, x, y)};
+  }
+  auto pieces = ph::placement_outline(tech, c, tech.dbu);
+  if (!tech.macros.at(c.macro).klass.starts_with("CORE") && ph::placement_mask(c, tech) == ph::Placement_mask::none) {
+    for (auto& r : pieces) {
+      r = {r.xl - x, r.yl - y, r.xh + x, r.yh + y};
+    }
+  }
+  return pieces;
+}
+
 ph::Rect padded_rect(const ph::Technology& tech, const ph::Component& c, unsigned padding_sites) {
   const auto site = tech.sites.find(tech.macros.at(c.macro).site);
   if (site == tech.sites.end()) {
@@ -253,7 +272,9 @@ Row_occupancy row_occupancy(const ph::Technology& tech, const ph::Floorplan& fp,
   for (const auto& c : fp.components) {
     occupancy.roles.push_back(frame_role(tech, c));
     if (occupancy.roles.back() == Frame_role::obstacle) {
-      reserve_gaps(rows, obstacle_rect(tech, c, controls.macro_halo_x_dbu, controls.macro_halo_y_dbu));
+      for (const auto& piece : obstacle_rects(tech, c, controls.macro_halo_x_dbu, controls.macro_halo_y_dbu)) {
+        reserve_gaps(rows, piece);
+      }
     }
   }
   // Obstacles remove row capacity; fixed logic, blockages and later anchors

@@ -63,6 +63,8 @@ TEST(RoutingRules, SpacingTouchRangeAndConservativeCorners) {
   EXPECT_FALSE(check_metal_spacing(tech, 1000, a, metal(0, 18, 100, 36)).legal);
   EXPECT_FALSE(check_metal_spacing(tech, 1000, a, metal(0, 35, 100, 53)).legal);
   EXPECT_TRUE(check_metal_spacing(tech, 1000, a, metal(0, 36, 100, 54)).legal);
+  EXPECT_TRUE(check_metal_spacing(tech, 1000, a, metal(117, 35, 200, 53)).legal);
+  tech.clearance_measure = Clearance_measure::max_xy;
   EXPECT_FALSE(check_metal_spacing(tech, 1000, a, metal(117, 35, 200, 53)).legal);
   EXPECT_TRUE(check_metal_spacing(tech, 1000, a, metal(118, 35, 200, 53)).legal);
   tech.layers["M2"].rules.spacing.push_back({

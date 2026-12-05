@@ -140,13 +140,15 @@ using Status      = ph::Status;
 int auxiliary_route_bins(const Options& o) { return o.route_bins ? o.route_bins : o.dynamic_bins ? o.bins : 0; }
 int route_grid_bins(int auxiliary_bins, int density_bins) { return auxiliary_bins ? auxiliary_bins : density_bins; }
 
+void check_geometry(const ph::Technology&, const ph::Floorplan&, double, double, double, double);
+void check_geometry(const ph::Technology&, const ph::Floorplan&, const Options&);
 void check_fixed_and_macro_legality(const ph::Technology& tech, const ph::Floorplan& fp, const Options& options) {
   auto frame = fp;
   std::erase_if(frame.components, [&](const auto& cell) {
     return tech.macros.at(cell.macro).klass.starts_with("CORE") && cell.place.status != Status::FIXED
            && cell.place.status != Status::LOCKED;
   });
-  check_legality(tech, frame, options);
+  check_geometry(tech, frame, options);
 }
 
 std::string memory_proxy_lef(const std::map<uint64_t, std::string>& memories, const ph::Technology& tech) {
@@ -587,7 +589,7 @@ void check_macro_halo(const ph::Technology& tech, const ph::Floorplan& fp, const
     }
   }
   const auto [cx, cy] = macro_legality_channel(tech, component_masters(macros), options);
-  check_legality(tech, macros, options.halo_x, options.halo_y, double(cx) / tech.dbu, double(cy) / tech.dbu);
+  check_geometry(tech, macros, options.halo_x, options.halo_y, double(cx) / tech.dbu, double(cy) / tech.dbu);
 }
 int64_t macro_halo(double microns, int64_t dbu, int64_t pitch) {
   const double value = std::ceil(microns * dbu / pitch - 1e-9) * pitch;
@@ -9023,6 +9025,12 @@ void save_cache(const View& v, const std::string& path, const std::string& envir
 
 void check_legality(const ph::Technology& tech, const ph::Floorplan& fp, double halo_x, double halo_y, double channel_x,
                     double channel_y) {
+  check_geometry(tech, fp, halo_x, halo_y, channel_x, channel_y);
+  ph::check_implant_rules(tech, fp);
+}
+namespace {
+void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, double halo_x, double halo_y, double channel_x,
+                    double channel_y) {
   if (!std::isfinite(halo_x) || !std::isfinite(halo_y) || halo_x < 0 || halo_y < 0) {
     throw std::invalid_argument("invalid macro halo");
   }
@@ -9058,7 +9066,7 @@ void check_legality(const ph::Technology& tech, const ph::Floorplan& fp, double 
         c.place.height = height;
       }
     }
-    check_legality(tech, sized, halo_x, halo_y, channel_x, channel_y);
+    check_geometry(tech, sized, halo_x, halo_y, channel_x, channel_y);
     return;
   }
   const bool    has_die = fp.die.xh > fp.die.xl && fp.die.yh > fp.die.yl;
@@ -9111,7 +9119,7 @@ void check_legality(const ph::Technology& tech, const ph::Floorplan& fp, double 
       }
       return true;
     });
-    check_legality(tech, hard, halo_x, halo_y, channel_x, channel_y);
+    check_geometry(tech, hard, halo_x, halo_y, channel_x, channel_y);
     return;
   }
   if (channel_x > 0 || channel_y > 0) {
@@ -9131,36 +9139,31 @@ void check_legality(const ph::Technology& tech, const ph::Floorplan& fp, double 
       for (size_t j = i + 1; j < macros.size() && macros[j]->place.x < a.x + a.width + cx; ++j) {
         const auto& b = macros[j]->place;
         if (b.y < a.y + a.height + cy && a.y < b.y + b.height + cy) {
+          if (!tech.overlap_layers.empty()) {
+            const auto left  = ph::placement_outline(tech, *macros[i], tech.dbu);
+            const auto right = ph::placement_outline(tech, *macros[j], tech.dbu);
+            const auto close = [&](const ph::Rect& r) {
+              const ph::Rect expanded{r.xl - cx, r.yl - cy, r.xh + cx, r.yh + cy};
+              return std::ranges::any_of(right, [&](const auto& q) { return expanded.overlaps(q); });
+            };
+            if (std::ranges::none_of(left, close)) {
+              continue;
+            }
+          }
           throw std::runtime_error(
               std::format("macros closer than the {}x{} DBU macro channel: {}, {}", cx, cy, macros[i]->name, macros[j]->name));
         }
       }
     }
   }
-  if (halo_x > 0 || halo_y > 0) {
-    auto       padded = fp;
-    const auto x = macro_halo(halo_x, tech.dbu, sw), y = macro_halo(halo_y, tech.dbu, rh);
-    for (auto& c : padded.components) {
-      if (ph::placement_mask(c, tech) == ph::Placement_mask::none && !tech.macros.at(c.macro).klass.starts_with("CORE")) {
-        auto& p = c.place;
-        // A fixed macro may touch a core edge. Its physical body must fit,
-        // while clearance outside the core has no placeable area to reserve.
-        // Check the body before clipping so an out-of-bounds macro cannot pass.
-        if (p.x < xl || p.y < yl || p.x + p.width > xh || p.y + p.height > yh) {
-          throw std::runtime_error("cell outside core/unplaced: " + c.name);
-        }
-        const bool fixed = p.status == Status::FIXED || p.status == Status::LOCKED;
-        const auto left = p.x - static_cast<int64_t>(x), bottom = p.y - static_cast<int64_t>(y);
-        const auto right = p.x + p.width + static_cast<int64_t>(x), top = p.y + p.height + static_cast<int64_t>(y);
-        p.x      = fixed ? std::max(xl, left) : left;
-        p.y      = fixed ? std::max(yl, bottom) : bottom;
-        p.width  = (fixed ? std::min(xh, right) : right) - p.x;
-        p.height = (fixed ? std::min(yh, top) : top) - p.y;
-      }
-    }
-    check_legality(tech, padded);
-    return;
-  }
+  const auto     hx = macro_halo(halo_x, tech.dbu, sw), hy = macro_halo(halo_y, tech.dbu, rh);
+  const ph::Rect core{double(xl), double(yl), double(xh), double(yh)};
+  struct Occupied_piece {
+    size_t   owner;
+    ph::Rect box;
+  };
+  std::vector<Occupied_piece> occupied;
+  occupied.reserve(fp.components.size());
   const auto                       exclusions = ph::placement_exclusions(fp, {double(xl), double(yl), double(xh), double(yh)});
   std::vector<std::vector<size_t>> by_row((yh - yl + rh - 1) / rh);
   struct Hard_interval {
@@ -9248,52 +9251,62 @@ void check_legality(const ph::Technology& tech, const ph::Floorplan& fp, double 
         }
       }
     }
-    if (ph::placement_mask(a, tech) == ph::Placement_mask::soft) {
+    const auto mask = ph::placement_mask(a, tech);
+    if (mask == ph::Placement_mask::soft) {
       continue;
     }
-    if (a.place.status != Status::FIXED && a.place.status != Status::LOCKED) {
-      for (size_t row = (a.place.y - yl) / rh;
-           row < hard_by_row.size() && yl + static_cast<int64_t>(row) * rh < a.place.y + a.place.height;
-           ++row) {
-        const auto& intervals = hard_by_row[row];
-        auto        it        = std::lower_bound(intervals.begin(),
-                                                 intervals.end(),
-                                                 double(a.place.x + a.place.width),
-                                                 [](const auto& interval, double x) { return interval.rect.xl < x; });
-        while (it != intervals.begin()) {
-          --it;
-          if (it->prefix_xh <= a.place.x) {
-            break;
-          }
-          const auto& r = it->rect;
-          if (a.place.x < r.xh && a.place.y < r.yh && a.place.y + a.place.height > r.yl) {
-            throw std::runtime_error("cell overlaps hard placement blockage: " + a.name);
-          }
+    const bool ordinary  = mask == ph::Placement_mask::none;
+    const auto add_piece = [&](ph::Rect r) {
+      if (ordinary && !standard && (hx || hy)) {
+        r = {r.xl - hx, r.yl - hy, r.xh + hx, r.yh + hy};
+        if (a.place.status == Status::FIXED || a.place.status == Status::LOCKED) {
+          r = r.intersection(core);
+        } else if (!core.contains(r)) {
+          throw std::runtime_error("cell outside core/unplaced: " + a.name);
         }
       }
-    }
-    // Rows below are bucket indices only; macros need not be row-aligned.
-    for (int64_t row = (a.place.y - yl) / rh; row * rh + yl < a.place.y + a.place.height; ++row) {
-      by_row[row].push_back(i);
+      const size_t id = occupied.size();
+      occupied.push_back({i, r});
+      for (size_t row = size_t((r.yl - yl) / rh); row < by_row.size() && yl + int64_t(row) * rh < r.yh; ++row) {
+        if (a.place.status != Status::FIXED && a.place.status != Status::LOCKED) {
+          const auto& intervals = hard_by_row[row];
+          auto        it
+              = std::lower_bound(intervals.begin(), intervals.end(), r.xh, [](const auto& v, double x) { return v.rect.xl < x; });
+          while (it != intervals.begin()) {
+            --it;
+            if (it->prefix_xh <= r.xl) {
+              break;
+            }
+            if (r.overlaps(it->rect)) {
+              throw std::runtime_error("cell overlaps hard placement blockage: " + a.name);
+            }
+          }
+        }
+        by_row[row].push_back(id);
+      }
+    };
+    if (tech.overlap_layers.empty()) {
+      add_piece({double(a.place.x), double(a.place.y), double(a.place.x + a.place.width), double(a.place.y + a.place.height)});
+    } else {
+      for (const auto& piece : ph::placement_outline(tech, a, tech.dbu)) {
+        add_piece(piece);
+      }
     }
   }
-  // Two overlapping rectangles share a row band; within a band sorted by x, the
-  // left one's span reaches the right one's origin.
   for (auto& members : by_row) {
-    std::sort(members.begin(), members.end(), [&](size_t i, size_t j) {
-      return fp.components[i].place.x < fp.components[j].place.x;
-    });
+    std::ranges::sort(members, {}, [&](size_t id) { return occupied[id].box.xl; });
     for (size_t i = 0; i < members.size(); ++i) {
-      const auto& a = fp.components[members[i]];
-      for (size_t j = i + 1; j < members.size() && fp.components[members[j]].place.x < a.place.x + a.place.width; ++j) {
-        const auto& b = fp.components[members[j]];
-        if (a.place.y < b.place.y + b.place.height && b.place.y < a.place.y + a.place.height) {
-          throw std::runtime_error("overlapping cells: " + a.name + ", " + b.name);
+      const auto& a = occupied[members[i]];
+      for (size_t j = i + 1; j < members.size() && occupied[members[j]].box.xl < a.box.xh; ++j) {
+        const auto& b = occupied[members[j]];
+        if (a.owner != b.owner && a.box.overlaps(b.box)) {
+          throw std::runtime_error("overlapping cells: " + fp.components[a.owner].name + ", " + fp.components[b.owner].name);
         }
       }
     }
   }
 }
+}  // namespace
 
 Options final_cell_options(const Options& options) {
   validate_cell_halo(options);
@@ -9331,6 +9344,11 @@ void check_placed_legality(const Result& result, const Options& options) {
   check_legality(tech, result.floorplan, final_cell_options(options));
 }
 void check_legality(const ph::Technology& tech, const ph::Floorplan& fp, const Options& requested) {
+  check_geometry(tech, fp, requested);
+  ph::check_implant_rules(tech, fp);
+}
+namespace {
+void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, const Options& requested) {
   const auto options = resolve_macro_halo(requested, fp.rows.empty() ? 0 : tech.sites.at(fp.rows.front().site).height);
   check_macro_halo(tech, fp, options);
   const auto [x, y]    = effective_halo(options);
@@ -9348,12 +9366,14 @@ void check_legality(const ph::Technology& tech, const ph::Floorplan& fp, const O
     // body (including taps/spacers) must remain nonoverlapping.
     auto logical = fp;
     std::erase_if(logical.components, physical_only_fixed);
-    check_legality(tech, logical, x, y, channel_x, channel_y);
-    check_legality(tech, fp, 0, 0);
+    check_geometry(tech, logical, x, y, channel_x, channel_y);
+    check_geometry(tech, fp, 0, 0, 0, 0);
   } else {
-    check_legality(tech, fp, x, y, channel_x, channel_y);
+    check_geometry(tech, fp, x, y, channel_x, channel_y);
   }
 }
+
+}  // namespace
 
 static Steiner_tree build_steiner_tree(const std::vector<Point>& points);
 // Buffer planning asks for the tree of the same terminal set many times (each candidate plan of a net re-times the same
