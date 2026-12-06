@@ -239,6 +239,24 @@ A built engine can still refuse a step:
   `fp: the residual gave no value`.
 - vc and ref never refuse a step.
 
+### Fallbacks between proved-equivalent modes
+
+Sometimes a route can run a design, but not in the mode the knobs ask for. Then `EngineSelector`
+runs another mode of the same route instead of refusing. Every mode is proved equal to
+`interpretDesign` (section 3), so a fallback changes a run's speed, never its results. There are
+three:
+
+| asked for | what runs | why | where it shows |
+|---|---|---|---|
+| `route:tv` | vc | TV simulators are generated per design (`make_tv_sim.py`); `EngineSelector` has no TV engine | nowhere: `Knobs.apply?` reads `route:tv` as `route:vc` |
+| vc with `inc:event` or `inc:scan` (the default is event-driven), on a program that is not well-ordered: a binding reads a later slot (`ResidualInc.wellOrdered`) | `vcFullEngine` | the incremental modes need a well-ordered program | the note `vc incremental: off (not well-ordered)` (`cert_trace opt:stats`) |
+| vc with the optimizer on (the default), when `ResidualOpt.optimizeWith` refuses its own result | the unoptimized program | an optimization that fails its check is not used | the note `vc optimize: REFUSED (unoptimized)` (`cert_trace opt:stats`) |
+
+These fallbacks are kept on purpose (2026-12-06). They differ from the native simulator's rule in
+AGENTS.md ("a design or run the flow cannot do is an error that names the construct, never a
+reroute"): here the replacement is a proved-equivalent mode of the same route, not another
+simulator. LiveHD's repository-wide rules on fallbacks are still to be settled.
+
 ### The routes
 
 `R0` is `compileDesign D`'s program, and `R` is `ResidualOpt.optimize R0` (`R0` with `opt:off`).
