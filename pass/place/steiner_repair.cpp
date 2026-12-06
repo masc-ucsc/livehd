@@ -358,7 +358,8 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
   std::vector<Scored> scored;
   double best_required = -std::numeric_limits<double>::infinity(), best_area = best_required;
   double best_hpwl = std::numeric_limits<double>::infinity(), spatial_hpwl_limit = best_hpwl;
-  bool found = false;
+  double deep_required = -std::numeric_limits<double>::infinity(), deep_hpwl = 0;
+  bool source_only = false;
   // The topologies to build: one per distinct set of limits (two drives with the same limits give the same tree), and,
   // for a net of little consequence, an even spread of them over the library instead of all of them.
   struct Topology {
@@ -417,6 +418,12 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
       // the best existing alternative. Keep that reference fixed as other
       // spatial candidates improve timing, so the bound cannot drift.
       spatial_hpwl_limit = best_hpwl;
+      // A source repeater has the same bounding box as the unbuffered net.
+      // If all faster Steiner backbones were too deep, let a shallower
+      // replacement use the wire of the fastest rejected backbone.
+      if (source_only && deep_required > best_required) {
+        spatial_hpwl_limit = std::max(spatial_hpwl_limit, deep_hpwl);
+      }
     }
     Buffer_tree plan;
     try {
@@ -640,12 +647,17 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
       std::fprintf(stderr, "[steiner] %zu loads candidate %zu: scored required %.1f ps, %zu buffers, area %.3f\n", loads.size(), candidate, required,
                    plan.buffers.size(), packet.area);
     }
-    if (!too_deep) {
-      if (!found || required > best_required + 1e-6 || (std::abs(required - best_required) <= 1e-6 && packet.area < best_area)) {
+    if (too_deep) {
+      if (required > deep_required) {
+        deep_required = required;
+        deep_hpwl = packet.hpwl;
+      }
+    } else {
+      if (scored.empty() || required > best_required + 1e-6 || (std::abs(required - best_required) <= 1e-6 && packet.area < best_area)) {
         best_required = required;
         best_area = packet.area;
         best_hpwl = packet.hpwl;
-        found = true;
+        source_only = plan.buffers.empty() || (plan.buffers.size() == 1 && plan.buffers.front().position == root);
       }
       scored.push_back({std::move(plan), required, packet.area});
     }
@@ -655,7 +667,7 @@ Buffer_tree plan_buffer_choices(Point root, const std::vector<Point>& loads, con
   // fanout-4 cut along a long Steiner path) won by 0.2 ps at 4x the area of a balanced tree: vortex got a 108-deep
   // chain whose far sinks then became the worst path (1.5 ns of buffers). Required times within max(1 ps, 0.2%)
   // are a tie; among them take the smallest area, then the fewest buffers.
-  found = !scored.empty();
+  const bool found = !scored.empty();
   if (found) {
     double top = -std::numeric_limits<double>::infinity();
     for (const auto& candidate : scored) {

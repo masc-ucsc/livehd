@@ -7,6 +7,7 @@
 // cheapest of them wins.
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -78,5 +79,28 @@ TEST(SteinerChoice, RequiredTimeTieDoesNotPickADaisyChain) {
   };
   EXPECT_LE(depth(plan.root), 17U);
   EXPECT_LE(plan.buffers.size(), 64U);
+}
+TEST(SteinerChoice, DepthRejectedBackboneStillAllowsAShallowSplit) {
+  // The Steiner tree runs around the perimeter. Its repeater chain is too
+  // deep, but a shallow split can use the same wire budget.
+  std::vector<Point> loads(32);
+  for (int i = 0; i < 8; ++i) {
+    const double offset = 70 * i;
+    loads[i] = {offset, 0};
+    loads[8 + i] = {560, offset};
+    loads[16 + i] = {560 - offset, 560};
+    loads[24 + i] = {0, 560 - offset};
+  }
+  const std::vector<Buffer_drive> drives{
+      {1, 120, 65, 32, 20, 750, .2},
+      {1, 240, 65, 32, 20, 400, .2},
+      {1, 480, 65, 32, 20, 200, .2}
+  };
+  const Buffer_drive driver{.5, 42, std::numeric_limits<double>::infinity(), 32, 47, 4100, .07};
+  const auto plan = plan_buffer_choices({280, 280}, loads, std::vector<double>(32, 1), std::vector<double>(32, 0), drives, driver, 26.56, .1658);
+  ASSERT_GT(plan.buffers.size(), 1u);
+  for (const auto& buffer : plan.buffers) {
+    EXPECT_LT(buffer.loads.size(), loads.size());
+  }
 }
 }  // namespace livehd::placement
