@@ -84,7 +84,7 @@ TEST(PhysicalRank, WireDelayLowersTheSlackOfTheEndpointItFeeds) {
   const std::set<std::string> no_cuts;
   const auto              bare = ranker.rank(design.graph, rc(0, 0), no_cuts);
   const auto              wire = ranker.rank(design.graph, rc(5, 2000), no_cuts);  // 2 kΩ into 5 fF + the 2 fF pin
-  ASSERT_TRUE(bare.ranking && wire.ranking);
+  ASSERT_TRUE(bare.ranking() && wire.ranking());
   for (const auto& u : ranker.unsupported()) {
     ADD_FAILURE() << u;
   }
@@ -93,8 +93,8 @@ TEST(PhysicalRank, WireDelayLowersTheSlackOfTheEndpointItFeeds) {
   EXPECT_TRUE(bare.ranking_only);
   EXPECT_EQ(ranker.statistics().binds, 1u);   // the same graph is bound once
   EXPECT_EQ(ranker.statistics().remaps, 1u);  // and the same labels are mapped once
-  const auto* a = bare.ranking->find("ub:D");
-  const auto* b = wire.ranking->find("ub:D");
+  const auto* a = bare.ranking()->find("ub:D");
+  const auto* b = wire.ranking()->find("ub:D");
   ASSERT_TRUE(a && b);
   ASSERT_TRUE(std::isfinite(a->slack));
   // The wire adds about its Elmore delay 2 * (5 + 2) = 14 ps (read through the driver ramp, so a little less: the
@@ -102,11 +102,11 @@ TEST(PhysicalRank, WireDelayLowersTheSlackOfTheEndpointItFeeds) {
   EXPECT_GT(a->slack - b->slack, 12.0);
   EXPECT_LT(a->slack - b->slack, 40.0);
   // The clock pins are marked; the labels are sorted and unique; each net lists its labelled pins.
-  ASSERT_TRUE(wire.ranking->find("inv:A"));
-  const auto& labels = wire.ranking->layout->labels;
+  ASSERT_TRUE(wire.ranking()->find("inv:A"));
+  const auto& labels = wire.ranking()->layout->labels;
   EXPECT_TRUE(std::is_sorted(labels.begin(), labels.end()));
-  EXPECT_EQ(wire.ranking->layout->net_offsets.size(), 3u);
-  EXPECT_EQ(wire.ranking->layout->net_pins.size(), 4u);
+  EXPECT_EQ(wire.ranking()->layout->net_offsets.size(), 3u);
+  EXPECT_EQ(wire.ranking()->layout->net_pins.size(), 4u);
 }
 
 TEST(PhysicalRank, SharedTargetsUseOccurrenceIdentityAndOwnTheirValues) {
@@ -156,12 +156,12 @@ TEST(PhysicalRank, HierarchicalWireLabelsAndChildEdits) {
   fast::Physical_ranker ranker(options());
   const auto wire = rc(5, 2000, "stage.");
   const auto before = ranker.rank(graph, wire, {});
-  ASSERT_TRUE(before.ranking);
-  const auto* pin = before.ranking->find("stage.ub:D");
+  ASSERT_TRUE(before.ranking());
+  const auto* pin = before.ranking()->find("stage.ub:D");
   ASSERT_TRUE(pin && std::isfinite(pin->slack));
   EXPECT_EQ(ranker.statistics().unresolved_labels, 0u);
   const auto again = ranker.rank(graph, wire, {});
-  EXPECT_DOUBLE_EQ(again.ranking->find("stage.ub:D")->slack, pin->slack);
+  EXPECT_DOUBLE_EQ(again.ranking()->find("stage.ub:D")->slack, pin->slack);
   EXPECT_EQ(ranker.statistics().binds, 1u);
 
   for (auto node : design.graph->body().nodes()) {
@@ -171,8 +171,8 @@ TEST(PhysicalRank, HierarchicalWireLabelsAndChildEdits) {
   }
   const auto after = ranker.rank(graph, wire, {});
   EXPECT_EQ(ranker.statistics().binds, 2u);
-  ASSERT_TRUE(after.ranking->find("stage.ub:D"));
-  EXPECT_FALSE(std::isfinite(after.ranking->find("stage.ub:D")->slack));
+  ASSERT_TRUE(after.ranking()->find("stage.ub:D"));
+  EXPECT_FALSE(std::isfinite(after.ranking()->find("stage.ub:D")->slack));
 }
 
 TEST(PhysicalRank, SharedTargetsDistinguishSiblingOccurrences) {
@@ -236,11 +236,11 @@ TEST(PhysicalRank, StructuralChangeRebindsAndCutsRemoveTheStart) {
   Design                design;
   fast::Physical_ranker ranker(options());
   const auto            before = ranker.rank(design.graph, rc(5, 2000), {});
-  const auto*           d0     = before.ranking->find("ub:D");
+  const auto*           d0     = before.ranking()->find("ub:D");
   ASSERT_TRUE(d0 && std::isfinite(d0->slack));
   // Cutting the driver of the first net removes the path through it: ub:D has no arrival any more.
   const auto cut = ranker.rank(design.graph, rc(5, 2000), {"ua:Q"});
-  const auto* d1 = cut.ranking->find("ub:D");
+  const auto* d1  = cut.ranking()->find("ub:D");
   ASSERT_TRUE(d1);
   EXPECT_FALSE(std::isfinite(d1->slack));
   EXPECT_EQ(ranker.statistics().binds, 1u);
@@ -249,7 +249,7 @@ TEST(PhysicalRank, StructuralChangeRebindsAndCutsRemoveTheStart) {
   extra.set_subnode(design.library.find_io("INV"));
   const auto after = ranker.rank(design.graph, rc(5, 2000), {});
   EXPECT_EQ(ranker.statistics().binds, 2u);
-  EXPECT_TRUE(std::isfinite(after.ranking->find("ub:D")->slack));
+  EXPECT_TRUE(std::isfinite(after.ranking()->find("ub:D")->slack));
   // A resize (the same node with another cell) is a structural change too, and the slack follows the new cell.
   auto buf = design.library.create_io("BUF");
   buf->add_input("A", 1);
@@ -261,7 +261,7 @@ TEST(PhysicalRank, StructuralChangeRebindsAndCutsRemoveTheStart) {
   }
   const auto resized = ranker.rank(design.graph, rc(5, 2000), {});
   EXPECT_EQ(ranker.statistics().binds, 3u);
-  EXPECT_NE(resized.ranking->find("ub:D")->slack, after.ranking->find("ub:D")->slack);
+  EXPECT_NE(resized.ranking()->find("ub:D")->slack, after.ranking()->find("ub:D")->slack);
 }
 
 TEST(PhysicalRank, DetailedEvaluationFillsTheFeedback) {
@@ -274,7 +274,7 @@ TEST(PhysicalRank, DetailedEvaluationFillsTheFeedback) {
   EXPECT_GT(fb.area, 0);
   EXPECT_GT(fb.delay, 0);
   EXPECT_FALSE(fb.ranking_only);
-  ASSERT_TRUE(fb.dense.has_value());
+  ASSERT_TRUE(fb.detailed());
   const auto* d = fb.find_label("ub:D");
   ASSERT_TRUE(d);
   ASSERT_TRUE(d->slack && d->required && d->arrival && d->slew);
@@ -554,15 +554,15 @@ TEST(PhysicalRank, RankingFromNumericTreesEqualsRankingFromParasitics) {
   skeleton->nets[1].driver = "inv:Y";
   fast::Physical_ranker numeric(options());
   const auto            from_trees = numeric.rank_trees(design.graph, trees, skeleton, no_cuts);
-  ASSERT_TRUE(from_trees.ranking);
-  EXPECT_EQ(from_trees.ranking->parasitics, skeleton);
-  const auto& a = *from_rc.ranking;
-  const auto& b = *from_trees.ranking;
+  ASSERT_TRUE(from_trees.ranking());
+  EXPECT_EQ(from_trees.ranking()->parasitics, skeleton);
+  const auto& a = *from_rc.ranking();
+  const auto& b = *from_trees.ranking();
   ASSERT_EQ(a.layout->labels, b.layout->labels);
-  ASSERT_EQ(a.pins.size(), b.pins.size());
-  for (size_t i = 0; i < a.pins.size(); ++i) {
-    EXPECT_EQ(a.pins[i].slack, b.pins[i].slack) << a.layout->labels[i];
-    EXPECT_EQ(a.pins[i].clock, b.pins[i].clock);
+  ASSERT_EQ(a.values.size(), b.values.size());
+  for (size_t i = 0; i < a.values.size(); ++i) {
+    EXPECT_EQ(a.values[i].slack, b.values[i].slack) << a.layout->labels[i];
+    EXPECT_EQ(a.values[i].clock, b.values[i].clock);
   }
   EXPECT_EQ(a.layout->net_offsets, b.layout->net_offsets);
   EXPECT_EQ(a.layout->net_pins, b.layout->net_pins);

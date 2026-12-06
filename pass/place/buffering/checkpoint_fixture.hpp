@@ -82,7 +82,7 @@ struct Fixture : livehd::placement::test_fixture::Timing_circuit {
     settings.generate               = [this](const b::Checkpoint_input& input) { return problem(input.locations); };
     refresh(physical);
 #if DREAMPLACE_NATIVE_PIN_TIMING_API >= 3
-    late::Proxy proxy(*graph, timing_settings.models, timing_settings.constraints);
+    late::Waveform_session proxy(*graph, timing_settings.models, timing_settings.constraints);
     timing = proxy.evaluate(&rc, nullptr, {.capture_feasible_graph = true});
     tc::Pin_weight_bank bank;
     weights = bank.update(timing);

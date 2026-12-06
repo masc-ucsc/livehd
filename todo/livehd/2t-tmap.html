@@ -138,7 +138,7 @@ similar relative contexts, with new cell positions interpolated in the MFFC boun
 <a href="3f-flowsteps.html">3f-flowsteps</a> entry checkpoints (<code>compile</code>,
 <code>pass.place.io_resynth</code>) as the tightening-delta threshold / on-off control across ABC and native
 <code>tmap</code>, lifting the ABC-only and OpenTimer-only guard in <code>lhd_kernel_synth.cpp</code>, while
-near-critical membership comes from <a href="2t-timecrit.html">2t-timecrit</a>
+near-critical membership comes from <a href="../../pass/timing/README.md#setup-targets">shared setup selector</a>
 (<code>synth.timing.window_percent</code>, skipping already-met relations with <code>slack_ps &ge; 0</code>). Step
 5's RUDY congestion round is restricted to cones that meet timing outside the <code>2t-timecrit</code> window
 (slack &ge; 0 and <code>targets.pin_score(sink) &lt; 0</code> on every input pin) so it protects positive-slack
@@ -437,7 +437,7 @@ clock-to-Q on a register output of minion overloaded across regions: that load w
 </ul>
 <p id="step6-design"><strong>Landed of step 6: design-level sizing on <code>Critical_targets</code> (2026-12-05, not
 committed).</strong> <code>pass/tmap/design_sizer.{hpp,cpp}</code> (<code>size_design</code>), the native mapper's
-consumer of <a href="2t-timecrit.html#consumers">2t-timecrit</a>. It runs in <code>lhd synth</code> after the native
+consumer of <a href="../../pass/timing/README.md#setup-targets">shared setup selector</a>. It runs in <code>lhd synth</code> after the native
 mapping (phase <code>pass.tmap.size</code>, recipe step <code>synth.tmap.size.up=N.down=M.swap=K</code>) when
 <code>synth.timing.targets=true</code>; with the gate off nothing changes. No option was added: the two
 <code>synth.timing.*</code> percentages are the only knobs.</p>
@@ -513,7 +513,7 @@ itself is now 0, not a library pin; before, it was 16 pins.</li>
 <li><strong>Timer fix 2: one name, one cell.</strong> The hierarchical binding named the gates of two unnamed region
 wrappers alike (<code>g1_INVx1</code> twice), so a lookup by name reached the wrong cell. A first version of the
 sizer that went through names lost 44 ps on ibex and 160 ps on minion to it. <code>bind_hier</code> now keeps the
-wrapper scope on shared names, as a flattened copy does. See <a href="2t-timecrit.html#api">2t-timecrit</a>.</li>
+wrapper scope on shared names, as a flattened copy does. See <a href="../../pass/timing/README.md#setup-targets">shared setup selector</a>.</li>
 <li><strong>Timer fix 3: two inputs of a cell can trade nets.</strong> The timer's order puts a sink right behind
 its own driver, so the other input of the cell can come before the net it would join, and
 <code>Engine::set_net</code> refused the trade (the first test did: a port's sink came before an inverter's output).
@@ -632,7 +632,7 @@ MCH.</li>
 <li><strong>Record.</strong> After each placement stage, per region and per mapped root: position, output load,
 output slew, raw <code>slack_ps</code> with its timing relation, and driven net length, plus region port
 positions, and one row per timing relation with its budget <code>period_ps</code> and its worst slack (the window
-limit <i>L</i> of <a href="2t-timecrit.html">2t-timecrit</a> needs both). Never a baked <code>Critical_targets</code> bit or score, so warm runs
+limit <i>L</i> of <a href="../../pass/timing/README.md#setup-targets">shared setup selector</a> needs both). Never a baked <code>Critical_targets</code> bit or score, so warm runs
 re-derive criticality under the active <code>synth.timing.*</code> policy for steps 2, 4, 5 and 9 without
 invalidating the physical record. Keyed by
 region structural identity, cover and timing-engine salt (<code>pass/timing</code> or OpenTimer), stored as a typed
@@ -649,7 +649,7 @@ rounds: (1) delay (backpropagating <code>required</code> times), (2) wirelength 
 backpropagated, <code>TW</code> fanout-discounted total HPWL, weighted together; a cover that worsens the weighted wirelength
 past a cap is dropped), (3)
 <strong>non-critical RUDY congestion</strong> (dynamic cover net-bbox subtraction/addition via
-<code>binding_roots</code>, applied only on nodes that meet timing outside the <a href="2t-timecrit.html">2t-timecrit</a> window, so RUDY protects
+<code>binding_roots</code>, applied only on nodes that meet timing outside the <a href="../../pass/timing/README.md#setup-targets">shared setup selector</a> window, so RUDY protects
 positive-slack guardband paths too and never degrades WNS, T18; the test is slack &ge; 0 and
 <code>targets.pin_score(sink) &lt; 0</code> on every input pin, not <code>targets.find(node) == nullptr</code>,
 which is also null for a window cell past <code>synth.timing.max_cell_percent</code> and for a violating cell
@@ -687,7 +687,7 @@ timing relation holds period and worst slack. Placed cells are joined to region 
 mapped design, as the ABC IO flow does; a cell the placement added is never read as a region cell.</li>
 <li><strong>No stored selection.</strong> The record holds slack only.
 <code>Physical_record::score(root, window_percent)</code> applies the window rule of
-<a href="2t-timecrit.html#window">2t-timecrit</a> at every use; a unit test reads one record under three windows.</li>
+<a href="../../pass/timing/README.md#setup-targets">shared setup selector</a> at every use; a unit test reads one record under three windows.</li>
 <li><strong>Reader</strong> (only with <code>pass.usyn.record_wires=true</code>; see the findings for why it is off).
 When a region maps again in the structure the placement measured, each root's measured
 wire capacitance loads the cell that realizes that literal, in the region sizing and the region timing. In another
@@ -699,20 +699,17 @@ drives. When the placement split a net with repair buffers, the cell that drove 
 output pin sees now (<code>net_um</code>, <code>wire_ff</code>) and the wire down to the cells it feeds
 (<code>tree_um</code>). A register is told from a cell of the cover by its cell type. A port bit keeps its boundary
 time as the timer gave it: the arrival at the pin an input enters by, the required time at the cell that drives an
-output, with slack and period. Nothing reads the port times yet (see the findings below).</li>
+output, with slack and period. The opt-in cold mapper uses these times for its input arrivals and apportioned output budgets.</li>
 <li><strong>One window rule.</strong> <code>timing::window_limit</code> and <code>timing::window_score</code>
 (<a href="../../pass/timing/window.hpp">pass/timing/window.hpp</a>, no dependency) are what
-<code>Engine::criticality_pass</code> and <code>Physical_record::score</code> both call. Nothing reads the recorded
-score yet.</li>
+<code>Engine::criticality_pass</code> and <code>Physical_record::score</code> both call. The cold cover protects matching violating roots during area recovery.</li>
 </ul>
 <p><strong>Not landed.</strong> The record is written after the final placement only, not after the floorplan and
-macro stages, and is not snapshotted in the flow-step entries. The cover rounds read no position: no Elmore wire from
-position, no wirelength round, no RUDY round. Nothing maps a region again within a run
+macro stages, and is not snapshotted in the flow-step entries. The cover rounds can read measured Elmore delay. Wirelength and RUDY optimization remain open. Nothing maps a region again within a run
 (<code>synth.place.io_resynth</code> is not connected), so even with the label the region sizing reads the record only
 when the mapped cache misses on a region: a new binary, another mapper option, a cleared cache. A changed region does not use its
 recorded ports. The timing identity is the string <code>fast</code>, not a salt of <code>pass/timing</code>. Port bits
-behind a register or a memory of the region are not found (picorv32: 971 of 1,639 are). No unplaced timing reads the
-record: the scalar wire-load table is not replaced, and no mapping reads the port times (see the findings below).</p>
+behind a register or a memory of the region are not found (picorv32: 971 of 1,639 are). The unplaced design sizer still uses its scalar wire-load table.</p>
 <p><strong>A plain rerun.</strong> With the source and options unchanged, <code>lhd synth</code> restores the completed
 physical generation (<code>physical_cache</code>, keyed by the compiled design, not by the mapped netlist) and the
 record stays byte for byte. The record therefore changes a result only on the first placement after a region maps
@@ -751,9 +748,7 @@ outputs, with a guard of the window's share of the period. Before placement, whe
 design sizing ended at a TNS of &minus;299, &minus;183 and &minus;84 ns on three seeds against &minus;117 ns cold; after
 placement it was worse in two of three (mean WNS &minus;1.69 ns). Every region maps at once against the boundary of the
 previous netlist, so both sides of a port spend the same slack, and the cover rounds have no wire, so a time measured
-with wires looks like slack to them. The record keeps the port times. A reader needs, in this order: wire delay in the
-cover rounds (positions, below), then a share of the slack per region or a remap of few regions at a time (the
-trigger).</li>
+with wires looks like slack to them. The replacement reader includes measured wire delay and divides the recorded slack across the measured region occurrences.</li>
 <li><strong>Tried and taken out: measured wires in the design sizing.</strong> On the test library, timing
 <code>pass.tmap.size</code> on the measured wire of each recorded cell read &minus;1.8 ns, and on the whole buffer tree
 as one lumped wire &minus;117 ns, where the fanout estimate reads &minus;2.5 ns and the placement &minus;7.2 ns. A net the
@@ -768,6 +763,37 @@ half-perimeter of 897 mm.</li>
 the literal its cover names), <code>//pass/tmap:sizer_test</code>, <code>//pass/tmap:tmap_provider_test</code>,
 <code>//lhd/tests:lhd_tmap_record_smoke</code> (placed run with registers by name and port times, restore, map again
 without the reader and get the first netlist, map again with it and prove the netlist).</p>
+
+<h3 id="cover-feedback">Cold mapper timing feedback</h3>
+<p>With <code>synth.timing.targets=true</code>, USYN uses the recorded slack and period of a region output to select arithmetic in its fan-in. The bit-level mapper uses root evidence only when the subject digest and literal match. A protected literal retains the arrival achieved in the delay round during area recovery. Cover rounds include measured wire capacitance and source-to-sink Elmore delay. For a comparable single-period boundary, the region starts from the measured input arrival. Its output budget is the measured output arrival plus its share of recorded slack. The denominator is the number of measured region occurrences. An explicit in-run boundary takes precedence.</p>
+<p>The Sky130 ALU regression exercised 53 critical roots, 20 input arrivals and 17 output budgets in its larger matching region. With the full selector enabled, placed WNS changed from &minus;1.338 to &minus;1.165 ns and TNS from &minus;11.791 to &minus;10.501 ns. Area rose from 1,964.38 to 1,994.41 µm². The resulting netlist passed full equivalence against the input RTL. This single placement also includes downstream selector consumers.</p>
+<h3>Local four-design cone sweep</h3>
+<p>ASAP7 RVT, one fixed binary and seed, with the same four-trial allowance and the same ABC cone provider in each arm. Timing-driven GP, resizing, IO resynthesis, buffer edits and boundary movement were disabled before the cone comparison. The five arms start with identical cone-stage WNS, TNS and hold for each design. All Minimax, PicoRV32 and Dino arms also reproduce the same optimization-entry DEF byte for byte. The timing below is from the cone stage, before final legalization and routing.</p>
+<table>
+<thead><tr><th>Design</th><th>Editable cells</th><th>In 10% timing window</th><th>Selected with 5% / 10% / 20% cell cap</th><th>Accepted out of four trials<br>single path / uncapped / 5% / 10% / 20%</th><th>WNS at 10% cap</th></tr></thead>
+<tbody>
+<tr><td>SHA3</td><td>17,756</td><td>2,637</td><td>887 / 1,775 / 2,637</td><td>0 / 3 / 4 / 4 / 3</td><td>−53.68 to −28.36 ps</td></tr>
+<tr><td>Minimax</td><td>13,353</td><td>7,043</td><td>667 / 1,335 / 2,670</td><td>0 / 0 / 0 / 0 / 0</td><td>−177.74 ps</td></tr>
+<tr><td>PicoRV32</td><td>11,432</td><td>0</td><td>0 / 0 / 0</td><td>1 / skipped / skipped / skipped / skipped</td><td>+361.88 ps</td></tr>
+<tr><td>Dino</td><td>41,028</td><td>1,369</td><td>1,369 / 1,369 / 1,369</td><td>0 / 1 / 1 / 1 / 1</td><td>−262.43 to −247.23 ps</td></tr>
+</tbody>
+</table>
+<p>At the 10% cell cap, SHA3's four tried cuts covered 19 distinct cells and reduced TNS from −8.51 ns to −3.84 ns. Hold WNS rose by 2.29 ps. The completed placement run measured +52.77 ps setup slack with the cap and +6.34 ps with single-path selection. Runtime was 113.3 s versus 52.5 s and parent peak RSS was 838 MiB versus 746 MiB. The final placement includes downstream legal placement work and the extra accepted edits. In the same cone-stage sweep, Dino's TNS improved by 24.0 ps and its hold WNS stayed within measurement precision. Minimax selected over half of its editable cells with the window alone, but its first four roots stayed the same across caps and no replacements were accepted. PicoRV32's worst path had more than 10% of its period in slack, so the new selector skipped the delay trials.</p>
+
+<h3>SHA3 routed comparison</h3>
+<p>A separate paired run used the same 929 ps clock, seed and four-trial allowance with the native router and post-route sizing and hold repair disabled. Both arms entered cone optimization at −70.95 ps WNS. The 10% arm kept all four trials and reached −43.49 ps. The single-path arm kept zero. At a 200 million work limit the router left 294 and 177 opens respectively, with estimated RC on those nets. Both <code>pass.route</code> checkpoint replays completed at the same 600 million work limit with zero opens, zero findings and extracted RC on every routed net.</p>
+<table>
+<thead><tr><th>Metric after complete routing</th><th>Single path</th><th>10% cap</th></tr></thead>
+<tbody>
+<tr><td>Setup WNS / TNS (ps)</td><td>−18.55 / −104.64</td><td>−20.45 / −192.18</td></tr>
+<tr><td>Hold WNS / TNS (ps)</td><td>−85.70 / −3,205.98</td><td>−89.53 / −3,130.09</td></tr>
+<tr><td>Endpoints inside the frozen 76.21 ps slack window</td><td>158 of 1,856</td><td>387 of 1,856</td></tr>
+<tr><td>Summed endpoint slack shortfall against that window (ps)</td><td>4,389.53</td><td>11,572.51</td></tr>
+<tr><td>Mapped cell area (µm²)</td><td>2,331.62</td><td>2,331.90</td></tr>
+<tr><td>GP overflow / placed HPWL (µm)</td><td>9.86% / 174,475</td><td>9.86% / 175,574</td></tr>
+</tbody>
+</table>
+<p>The cutoff uses the single-path arm's extracted worst setup slack and the same 10% window rule. Both runs cover the same endpoint names, and both native timing reports flag unsupported Liberty arcs. The cone-stage setup gain disappeared after complete routing. Step F has not passed the routed QoR check, so the selector remains opt-in.</p>
 
 <h3>Step 6: local remap and sizing engine (lands with step 3)</h3>
 <ul>
@@ -786,7 +812,7 @@ levels, the phase mapped at the lower level first, so inverter moves keep the to
 every sweep</strong> to refresh slews and required times. At whole-design scope (<code>Region_backend::refine</code>; landed as a step of
 <code>lhd synth</code>, with delay sweeps that go on while they gain, see <a href="#step6-design">status</a>),
 the delay sweeps visit only <code>violating()</code> (<code>slack_ps &lt; 0</code>) occurrences in
-<a href="2t-timecrit.html">2t-timecrit</a> <code>Critical_targets</code> (bounded by
+<a href="../../pass/timing/README.md#setup-targets">shared setup selector</a> <code>Critical_targets</code> (bounded by
 <code>synth.timing.max_cell_percent</code>, using <code>targets.pin_score(sink)</code> for pin swaps). The targets
 are selected again from each walk: a snapshot belongs to one timing evaluation. The 2 area sweeps forbid creating
 or worsening negative local slack, and moving a local slack into or further into the <code>2t-timecrit</code> window
@@ -800,7 +826,7 @@ to size and score candidate MFFC realizations.</li>
 <h3>Step 7: post-placement MFFC cone restructuring</h3>
 <ul>
 <li><strong>Unit.</strong> A <strong>Maximum Fanout-Free Cone (MFFC)</strong> of mapped combinational cells rooted
-at a <a href="2t-timecrit.html">2t-timecrit</a> <code>Critical_targets</code> entry with
+at a <a href="../../pass/timing/README.md#setup-targets">shared setup selector</a> <code>Critical_targets</code> entry with
 <code>violating() &amp;&amp; mffc_root</code>, iterated in rank order (highest score first,
 <strong>sink-first</strong> on ties) under the static
 <code>synth.timing.max_cell_percent</code> cap (skipping passing relations on default runs, permitting internal
@@ -919,7 +945,7 @@ hash of the sorted shard set. Records carry function/transformation classes, rel
 outcomes — never design, instance or net names, and never coordinates.</li>
 <li><strong>Relative contexts (T5).</strong> Every context value is dimensionless or normalized to the library:
 distance in repeater lengths, load in multiples of <i>C<sub>in</sub></i>, slack as signed <code>slack_ps / T_relation</code> beside the worst <code>slack_ps / T_relation</code> of its
-relation, delay and slew in FO4 of the reference inverter, congestion as demand over capacity. The <a href="2t-timecrit.html">2t-timecrit</a>
+relation, delay and slew in FO4 of the reference inverter, congestion as demand over capacity. The <a href="../../pass/timing/README.md#setup-targets">shared setup selector</a>
 <code>[0, 1]</code> score is derived from the two slack values at query time and is not stored: it depends on
 <code>synth.timing.window_percent</code> and on the worst violation of the design it was measured in.</li>
 <li><strong>Modes (T6, T21).</strong> <code>rw</code> (default outside tests): read, and atomically publish one
@@ -974,7 +1000,7 @@ incremental timing updates; store the winning sequence in the workdir for defaul
 <li><strong>Weight search.</strong> Offline/opt-in Bayesian optimization for a library's step 3 delay-model
 weight vector, written as a Tech DB record.</li>
 <li><strong>MFFC trials.</strong> Enumerate multiple candidate restructurings per
-<a href="2t-timecrit.html">2t-timecrit</a> <code>mffc_root</code> target, ECO-place
+<a href="../../pass/timing/README.md#setup-targets">shared setup selector</a> <code>mffc_root</code> target, ECO-place
 and evaluate each via <code>pass/timing</code> <code>whatif</code> on private snapshots, and publish outcomes to
 the workdir and Tech DB.</li>
 <li><strong>Training (T23).</strong> Offline Python + PyTorch script under <code>tools/</code> turning Tech DB
@@ -1234,7 +1260,7 @@ complex-operator reselection.</li>
 <li><a href="2w-wlresynth.html">2w-wlresynth</a>: wirelength-aware cone resynthesis with USYN.</li>
 <li><a href="2q-fasttimer.html">2q-fasttimer</a>: the native <code>pass/timing</code> engine used by step 6
 sweeps and step 7 incremental <code>whatif</code> gating.</li>
-<li><a href="2t-timecrit.html">2t-timecrit</a>: shared setup criticality window, sink-first
+<li><a href="../../pass/timing/README.md#setup-targets">shared setup selector</a>: shared setup criticality window, sink-first
 <code>Critical_targets</code> / <code>mffc_root</code> selection, HHDS <code>Node</code>/<code>Pin</code> lookup,
 and option consolidation. While <code>synth.timing.targets</code> is false (its default until 2t-timecrit promotes
 it), <code>Feedback::critical_targets</code> is null and the design-level parts of steps 5, 6 and 7 select

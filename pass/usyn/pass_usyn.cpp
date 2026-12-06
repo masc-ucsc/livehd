@@ -251,6 +251,13 @@ bool read_options(const Eprp_var& var, Options& options) {
   if (!flag("drop_init", mapping.drop_init, "false")) {
     return invalid_option("drop_init", "true|false");
   }
+  double window = -1;
+  if (!read("cover_timing_window", "-1", window) || !std::isfinite(window) || (window != -1 && (window < 0 || window > 100))) {
+    return invalid_option("cover_timing_window", "-1 or a percentage in [0,100]");
+  }
+  if (window >= 0) {
+    mapping.timing_window_percent = window;
+  }
   if (!flag("record_wires", options.record_wires, "false")) {
     return invalid_option("record_wires", "true|false");
   }
@@ -806,6 +813,7 @@ void Pass_usyn::setup() {
                        "a tmap region output reads the signal at the root of the buffer chain that leads to it, not the "
                        "chain's last buffer (synth.port_bypass); what is beyond a port is buffered by placement",
                        "false");
+  m.add_label_optional("cover_timing_window", "INTERNAL recorded timing window passed by synth.timing.targets", "-1");
   m.add_label_optional("record_wires",
                        "INTERNAL a tmap=native region that maps again is sized with the wires the workdir physical record "
                        "measured at its roots (todo 2t-tmap step 5). Off: the record is written and no mapping reads it",
@@ -1105,6 +1113,24 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     options.design.literal_tmap_provider = options.tmap;
     options.design.literal_tmap->cache_directory.clear();  // the experiment's cones must not pollute the mapped cache
   }
+  // What a placement of this design measured (todo 2t-tmap, step 5). The regions that map again read it only on
+  // request: the record is advice that has yet to show a gain after placement.
+  if (!options.design.cache.directory.empty()) {
+    try {
+      auto record = livehd::synth::Physical_record::load(options.design.cache.directory.string());
+      if (!record.regions.empty()) {
+        options.record = std::make_shared<const livehd::synth::Physical_record>(std::move(record));
+      }
+    } catch (const std::runtime_error&) {  // an unreadable record is no record
+    }
+  }
+  if (options.record_wires || options.mapping.timing_window_percent) {
+    options.mapping.physical = options.record;
+  }
+  if (options.mapping.timing_window_percent) {
+    options.design.measured              = options.record;
+    options.design.timing_window_percent = options.mapping.timing_window_percent;
+  }
   auto selected = usyn::synthesize_cmos_design(top, options.design, native_work);
   work.absorb(native_work);
   if (!selected.design) {
@@ -1124,20 +1150,6 @@ void Pass_usyn::synthesize(Eprp_var& var) {
     // The alternative uses its own generation below choices, so it cannot
     // make a cold invocation look warm by reading the first trial's stores.
     options.mapping.admission     = [&](std::string_view) { return work.admission(); };
-    // What a placement of this design measured (todo 2t-tmap, step 5). The regions that map again read it only on
-    // request: the record is advice that has yet to show a gain after placement.
-    if (!options.design.cache.directory.empty()) {
-      try {
-        auto record = livehd::synth::Physical_record::load(options.design.cache.directory.string());
-        if (!record.regions.empty()) {
-          options.record = std::make_shared<const livehd::synth::Physical_record>(std::move(record));
-        }
-      } catch (const std::runtime_error&) {  // an unreadable record is no record
-      }
-    }
-    if (options.record_wires) {
-      options.mapping.physical = options.record;
-    }
     auto result                   = livehd::synth::technology_map(options.tmap, selected.design->top, options.mapping);
     if (!result.design) {
       // A memory refusal from the mapping regions (the lhd.ram_max_mb ceiling) carries the formal tools' word for it.

@@ -33,6 +33,7 @@ struct Gate {
   std::array<float, kMaxLeaves> delay{};
   std::array<float, kMaxLeaves> cap{};  // input capacitance, fF
   // Worst-edge delay and output slew of each pin's arc; absent in an untimed library.
+  [[nodiscard]] float           loaded_delay(unsigned pin, float slew_ps, float load_ff) const;
   struct Arc {
     std::vector<liberty::timing::Table> delay, slew;  // every table of the arcs from this pin (rise, fall, each `when`)
   };

@@ -695,17 +695,7 @@ std::string write_report(hhds::GraphLibrary& library, std::string_view top, cons
     };
     w.Key("physical_pins");
     w.StartArray();
-    if (feedback.dense && feedback.dense->index) {
-      for (size_t i = 0; i < feedback.dense->values.size(); ++i) {
-        if (feedback.dense->contains(i)) {
-          pin_json(feedback.dense->index->labels[i], feedback.dense->values[i]);
-        }
-      }
-    } else {
-      for (const auto& [name, pin] : feedback.pins) {
-        pin_json(name, pin);
-      }
-    }
+    feedback.for_each_pin(pin_json);
     w.EndArray();
   }
   w.Key("unsupported");

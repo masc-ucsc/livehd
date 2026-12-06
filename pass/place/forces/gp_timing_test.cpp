@@ -366,7 +366,7 @@ TEST(GpTiming, LegalReferenceAndResponseCoverageCannotBeInventedAtDelivery) {
 TEST(GpTiming, BoundedDriverPolicyIsSharedByReferenceContinuousAndFinalGuards) {
   Circuit c;
   c.settings.driver.bounded_boundary = true;
-  late::Proxy proxy(*c.graph, c.settings.models, c.settings.constraints);
+  late::Waveform_session proxy(*c.graph, c.settings.models, c.settings.constraints);
   const auto  observed = proxy.evaluate(&c.rc, nullptr, {.driver = c.settings.driver});
   EXPECT_TRUE(observed.bounded_boundary_policy);
   EXPECT_FALSE(observed.characterized_boundary_policy);

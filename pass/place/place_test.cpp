@@ -1816,7 +1816,7 @@ TEST(Placement, MacroCellWorkCanBeDeferredWithoutSkippingGpTimingOrFinalLegaliza
         checked_final_weights = true;
       }
       Timing_feedback timing;
-      timing.pins["cell1:A"].slack = -10;
+      timing.pin("cell1:A").slack = -10;
       return timing;
     };
     physical::Floorplan macro_frame;
@@ -7008,7 +7008,7 @@ TEST(Placement, MacroRankingUpdatesOnlyAtDensityMilestones) {
     ++ranking_calls;
     Timing_feedback feedback;
     feedback.ranking_only        = true;
-    feedback.pins["inv:A"].slack = -10;
+    feedback.pin("inv:A").slack  = -10;
     return feedback;
   };
   const auto placed = place(*graph, placed_library, options);
@@ -7063,7 +7063,7 @@ TEST(Placement, WarmAreaRecoveryRanksPeriodicallyAfterDensityMilestonesAreConsum
     ++rankings;
     Timing_feedback feedback;
     feedback.ranking_only        = true;
-    feedback.pins["inv:A"].slack = -10;
+    feedback.pin("inv:A").slack  = -10;
     return feedback;  // Criticality feedback does not require a WNS result.
   };
   const auto initial = place(*graph, initial_library, options);
@@ -7425,10 +7425,10 @@ TEST(Placement, FreshLegalizationTimingRanksPositiveSlackPaths) {
     EXPECT_TRUE(snapshot.parasitics);
     EXPECT_FALSE(snapshot.pin_locations.empty());
     Timing_feedback timing;
-    timing.pins["nand:B"].slack     = .1;
-    timing.pins["inv:A"].slack      = .9;
-    timing.pins["nand:clock"].slack = -100;
-    timing.pins["nand:clock"].clock = true;
+    timing.pin("nand:B").slack      = .1;
+    timing.pin("inv:A").slack       = .9;
+    timing.pin("nand:clock").slack  = -100;
+    timing.pin("nand:clock").clock  = true;
     timing.wns                      = .1;
     timing.tns                      = 0;
     return timing;
@@ -8151,8 +8151,8 @@ TEST(Placement, RouteGridUsesFreshTimingAndSamePhysicalSnapshotWithSatOffOrOn) {
         EXPECT_FALSE(std::filesystem::exists(options.output_dir + "/sat_route_grid.json"));
       }
       Timing_feedback timing;
-      timing.pins["nand:B"].slack = .1;
-      timing.pins["inv:A"].slack  = .9;
+      timing.pin("nand:B").slack  = .1;
+      timing.pin("inv:A").slack   = .9;
       timing.wns                  = .1;
       timing.tns                  = 0;
       timing.hold_wns             = .2;

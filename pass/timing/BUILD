@@ -20,13 +20,19 @@ filegroup(
     visibility = ["//lhd:__pkg__"],
 )
 
-# The window rule of todo/livehd/2t-timecrit.html as two pure functions, for the selector and for any client that
+# The common setup window rule as two pure functions, for the selector and for any client that
 # keeps raw slacks. Header only, no dependency.
 cc_library(
     name = "window",
     hdrs = ["window.hpp"],
     copts = COPTS,
     includes = ["."],
+    visibility = ["//visibility:public"],
+)
+
+cc_library(
+    name = "annotated_arcs",
+    hdrs = ["annotated_arcs.hpp"],
     visibility = ["//visibility:public"],
 )
 

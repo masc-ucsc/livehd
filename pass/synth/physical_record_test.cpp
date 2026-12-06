@@ -132,16 +132,16 @@ struct Placed {
       pin(p + "g1_NAND2:Y", late ? -0.125 : 0.75, 0.04, 2.5);
       pin(p + "g1_DFF:Q", 1.0, 0.03, 1.0);
       // The boundary: y is required at the NAND, a arrives at the pin it enters by.
-      fb.pins[p + "g1_NAND2:Y"].required                 = late ? 1.5 : 1.9;
-      fb.pins[p + "__place_rebuffer_g0_INV_0:A"].arrival = 0.3;
-      fb.pins[p + "__place_rebuffer_g0_INV_0:A"].slack   = late ? 0.1 : 0.6;
-      fb.pins[p + "g1_DFF:CLK"].clock                    = true;
+      fb.pin(p + "g1_NAND2:Y").required                 = late ? 1.5 : 1.9;
+      fb.pin(p + "__place_rebuffer_g0_INV_0:A").arrival = 0.3;
+      fb.pin(p + "__place_rebuffer_g0_INV_0:A").slack   = late ? 0.1 : 0.6;
+      fb.pin(p + "g1_DFF:CLK").clock                    = true;
     }
     net("a", {"u0.__place_rebuffer_g0_INV_0:A", "u1.__place_rebuffer_g0_INV_0:A"}, 20);
     net("clk", {"u0.g1_DFF:CLK", "u1.g1_DFF:CLK"}, 30);
     rc.terminals.push_back({"a", 500, 250});
-    fb.pins["slow:D"].slack  = 3.0;  // a second relation
-    fb.pins["slow:D"].period = 8;
+    fb.pin("slow:D").slack   = 3.0;  // a second relation
+    fb.pin("slow:D").period  = 8;
     sample.stage             = "final";
     sample.timing            = "fast";
     sample.dbu_per_um        = 1000;
@@ -171,7 +171,7 @@ struct Placed {
     rc.nets.push_back(std::move(n));
   }
   void pin(const std::string& label, double slack, double slew, double load) {
-    auto& p   = fb.pins[label];
+    auto& p   = fb.pin(label);
     p.slack   = slack;
     p.slew    = slew;
     p.load_ff = load;

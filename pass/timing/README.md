@@ -34,9 +34,11 @@ a clock ends where another clock is made (a generated clock). An output port ins
 the clock and is not a data endpoint. The electrical checks are the Liberty slew and capacitance limits and
 the fanout limit of the design (`set_max_fanout`).
 
-Everything else is listed in `Report::unsupported`, never dropped silently: latches, memories and clock
-gates; falling-edge elements; arcs the Liberty model could not read; sinks driven by a constant; pins behind
+Everything else is listed in `Report::unsupported`, never dropped silently: transparent data latches, uncharacterized memories and clock
+gates, falling-edge elements, arcs the Liberty model could not read, pins behind
 a combinational loop (cut, so approximate); flip-flops whose clock does not come from a clock source.
+
+Characterized asynchronous memory reads follow their Liberty address-to-output arcs. Clocked macro writes retain their sampled setup/hold checks. Uncharacterized native memory inputs carry zero assumed capacitance. A characterized pin supplies its library value.
 
 ## Setup targets
 
@@ -46,7 +48,7 @@ per timing relation and corner. `synth.timing.max_cell_percent` limits the
 ranked set to a percentage of the timed editable mapped cells. Each percent
 defaults to 10. Sinks receive individual branch scores, so different sinks on
 one net can get different priority. The legacy OpenTimer annotation continues
-to serve the reporting interface. See the [selector plan](../../todo/livehd/2t-timecrit.html).
+to serve the reporting interface. The mapper roadmap records the [cover handoff and routed comparisons](../../todo/livehd/2t-tmap.html#cover-feedback).
 
 ## Launch groups
 
@@ -139,6 +141,7 @@ next top-level command.
 | `create_generated_clock -source [-master_clock] [-divide_by] [-multiply_by] [-edges] [-invert] target` | A clock of its own period on the target pin or port; the master is the clock on the source (or the only clock). On an output port: a forwarded clock, the port is not a data endpoint. |
 | `set_clock_groups -asynchronous / -logically_exclusive / -physically_exclusive -group ..` | No check between clocks of different groups (one group: against every other clock). |
 | `set_false_path -from / -to` clocks | No check from the launch clock to the capture clock. |
+| `set_case_analysis 0/1` on ports or pins | Propagates constants through combinational Liberty functions and selects compatible conditional delay arcs and transition polarities. Unknown inputs retain every possible condition. |
 | `set_false_path -from` ports, pins, cells | The start points are removed (the nets stay wired and loaded). |
 | `set_false_path -to` ports, pins, cells | The endpoints are not checked. |
 | `set_false_path -through` nets, pins, cells | No path through those pins. |
@@ -154,7 +157,8 @@ next top-level command.
 | `set_max_fanout N [current_design]` | The fanout limit, counted with the electrical violations. |
 | `get_ports`, `get_pins`, `get_nets`, `get_cells`, `get_clocks` (`-quiet`, `-regexp`, `-nocase`, `-hierarchical`), `all_inputs [-no_clocks]`, `all_outputs`, `all_clocks`, `current_design` | Object queries; an object in a Tcl value compares by its name. |
 | `current_design`, `set_ideal_network`, `set_ideal_latency`, `set_ideal_transition`, `set_wire_load_*`, `set_units`, `set_operating_conditions`, `group_path`, `set_dont_touch`, `set_dont_use` | Accepted without effect. |
-| `set_multicycle_path`, `set_min_delay`, `set_max_delay` with `-through`, without `-from` and `-to`, or from a register to some of its endpoints, `set_case_analysis`, `set_clock_latency`, `set_max_transition`, `set_max_capacitance`, edge-specific options (`-rise_from`, `-clock_fall`, ..), `-through` together with `-from`/`-to`, a false path from a register to some of its endpoints, `set_load` on a net | Listed as unsupported. |
+| `set_multicycle_path [-setup|-hold] [-start|-end]`, `set_min_delay` | Clock collections select launch/capture pairs. Setup and hold shifts use the selected period. False paths and asynchronous groups take precedence. |
+| Pin-scoped multicycle or minimum-delay exceptions, `set_max_delay` with `-through`, without `-from` and `-to`, or from a register to some of its endpoints, `set_clock_latency`, `set_max_transition`, `set_max_capacitance`, edge-specific options (`-rise_from`, `-clock_fall`, ..), `-through` together with `-from`/`-to`, a false path from a register to some of its endpoints, `set_load` on a net | Listed as unsupported. |
 
 Names. A port is a bit (`d[3]`); a bus name or a pattern selects its bits. A pin is `instance/PIN`, with the
 flattened instance name of the graph (`u_core.u_fifo.count[2]`). A file written against a Yosys netlist names

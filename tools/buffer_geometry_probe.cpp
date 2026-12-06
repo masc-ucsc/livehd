@@ -1045,7 +1045,7 @@ int main(int argc, char** argv) {
           check(config["bounded_driver_boundary"].IsBool(), "bounded boundary policy must be boolean");
           driver.bounded_boundary = config["bounded_driver_boundary"].GetBool();
         }
-        livehd::placement::late::Proxy proxy(*graph, models, constraints);
+        livehd::placement::late::Waveform_session proxy(*graph, models, constraints);
         const auto                     native_start = std::chrono::steady_clock::now();
         const auto                     timing = proxy.evaluate(&rc, nullptr, {.capture_feasible_graph = true, .driver = driver});
         const double native_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - native_start).count();

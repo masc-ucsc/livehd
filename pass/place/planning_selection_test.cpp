@@ -15,18 +15,18 @@ timing::Feedback feedback(double slack_ps, bool ranking = false, double unit = 1
   timing::Feedback out;
   out.time_unit_ps            = unit;
   out.ranking_only            = ranking;
-  out.pins["capture:D"].slack = slack_ps / unit;
-  out.pins["clock:CLK"].slack = -100000 / unit;
-  out.pins["clock:CLK"].clock = true;
+  out.pin("capture:D").slack  = slack_ps / unit;
+  out.pin("clock:CLK").slack  = -100000 / unit;
+  out.pin("clock:CLK").clock  = true;
   if (ranking) {
     auto  layout = std::make_shared<timing::Feedback::Ranking::Layout>();
-    auto& r      = out.ranking.emplace();
+    const auto initial = out;
+    auto&      r       = out.make_ranking();
     r.layout     = layout;
-    for (const auto& [name, pin] : out.pins) {
+    initial.for_each_pin([&](const auto& name, const auto& pin) {
       layout->labels.push_back(name);
-      r.pins.push_back({*pin.slack, pin.clock});
-    }
-    out.pins.clear();
+      r.values.push_back({*pin.slack, pin.clock});
+    });
   }
   return out;
 }
@@ -128,11 +128,12 @@ TEST(PlanningSelection, MissingOrIncompatibleCandidateTimingDoesNotReplaceTheInc
   EXPECT_FALSE(selection.consider(1, 9, {}));
   EXPECT_EQ(selection.last().reason, "timing_missing");
   auto clock_only                    = feedback(-100);
-  clock_only.pins["capture:D"].clock = true;
+  clock_only.pin("capture:D").clock  = true;
   EXPECT_FALSE(selection.consider(2, 8, clock_only));
   EXPECT_EQ(selection.last().reason, "timing_missing");
   auto changed            = feedback(-50);
-  changed.pins["other:D"] = changed.pins.extract("capture:D").mapped();
+  changed.pin("other:D")  = timing::Feedback::Pin(changed.at_pin("capture:D"));
+  changed.erase_pin("capture:D");
   EXPECT_FALSE(selection.consider(3, 7, changed));
   EXPECT_EQ(selection.last().reason, "timing_view_changed");
   EXPECT_FALSE(selection.consider(4, 6, feedback(-50, true)));
@@ -312,7 +313,7 @@ TEST(PlanningSelection, PowerAwareIoPoseDrivesTimingAndOptimizerRollback) {
   EXPECT_EQ(signal_pins[0].net, "logical_a");
   EXPECT_EQ(signal_pins[0].shapes, measured[0].shapes);
   const auto refreshed = feedback(-std::abs(d.node_x[0] - d.node_x[2]));
-  EXPECT_NE(refreshed.pins.at("capture:D").slack, old_timing.pins.at("capture:D").slack);
+  EXPECT_NE(refreshed.at_pin("capture:D").slack, old_timing.at_pin("capture:D").slack);
   session.synchronize(d, controls, names, "plan_measure");
   const auto accepted = session.snapshot();
   EXPECT_EQ(accepted.physical.node_x[2], measured[0].x);
@@ -324,7 +325,7 @@ TEST(PlanningSelection, PowerAwareIoPoseDrivesTimingAndOptimizerRollback) {
   losing[0].x              = 999;
   detail::install_handoff_io(d, signal_pins, 2, losing);
   session.synchronize(d, controls, names, "candidate");
-  ASSERT_FALSE(selection.consider(1, 90, feedback(*refreshed.pins.at("capture:D").slack - 26)));
+  ASSERT_FALSE(selection.consider(1, 90, feedback(*refreshed.at_pin("capture:D").slack - 26)));
   d = accepted.physical;
   detail::install_handoff_io(d, signal_pins, 2, accepted_pins);
   session.restore(accepted);

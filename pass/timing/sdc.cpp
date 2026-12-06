@@ -1014,6 +1014,45 @@ private:
     return {};
   }
 
+  std::string clock_exception(Words& w) {
+    using Rule         = Sdc::Clock_exception;
+    const bool minimum = w[0] == "set_min_delay";
+    const auto o       = minimum ? parse(w, {}, {"-from", "-to", "-comment"})
+                                 : parse(w, {"-start", "-end", "-setup", "-hold"}, {"-from", "-to", "-comment"});
+    if (o.rest.size() != 1 || (o.flag("-setup") && o.flag("-hold")) || (o.flag("-start") && o.flag("-end"))) {
+      throw Error(w[0] + " expects one value and one check and edge selection");
+    }
+    Rule rule{};
+    if (minimum) {
+      rule.kind  = Rule::Kind::minimum_delay;
+      rule.value = time(o.rest.front(), w[0]);
+    } else {
+      double cycles  = 0;
+      bool   integer = false;
+      if (!tcl::to_number(o.rest.front(), cycles, &integer) || !integer || cycles < 0 || cycles > std::numeric_limits<int>::max()) {
+        throw Error(w[0] + " expects a non-negative cycle count");
+      }
+      rule.kind  = o.flag("-hold") ? Rule::Kind::hold_cycles : Rule::Kind::setup_cycles;
+      rule.value = cycles;
+      rule.start = o.flag("-start") || (o.flag("-hold") && !o.flag("-end"));
+    }
+    for (const auto& [key, value] : o.values) {
+      if (key == "-comment") {
+        continue;
+      }
+      auto& selection = key == "-from" ? rule.from : rule.to;
+      selection       = objects(value, {Kind::clock, Kind::port, Kind::pin, Kind::cell}, w[0]);
+      if (selection.empty()) {
+        return {};
+      }
+      if (!std::ranges::all_of(selection, [](const auto& object) { return object.kind == Kind::clock; })) {
+        throw Error(w[0] + " currently supports clock collections at -from and -to");
+      }
+    }
+    sdc_.clock_exceptions.push_back(std::move(rule));
+    return {};
+  }
+
   std::string set_max_delay(Words& w) {
     const auto o = parse(w, {"-rise", "-fall", "-ignore_clock_latency", "-reset_path", "-probe"},
                          {"-from", "-to", "-through", "-rise_from", "-fall_from", "-rise_to", "-fall_to", "-rise_through", "-fall_through", "-comment"});
@@ -1169,18 +1208,32 @@ private:
         "group_path", "set_dont_touch", "set_dont_use", "set_hierarchy_separator", "set_max_area", "set_voltage", "set_max_dynamic_power",
         "set_max_leakage_power"};
     // Constraints that change timing and are not modelled: listed, once each.
-    static const std::set<std::string_view> unmodelled{
-        "set_multicycle_path", "set_min_delay", "set_data_check", "set_logic_zero",
-        "set_logic_one", "set_logic_dc", "set_clock_sense", "set_sense", "set_clock_gating_check", "set_min_pulse_width",
-        "set_max_transition", "set_max_capacitance", "set_min_capacitance", "set_max_time_borrow", "set_resistance", "set_fanout_load",
-        "set_port_fanout_number", "set_input_noise"};
+    static const std::set<std::string_view> unmodelled{"set_data_check",
+                                                       "set_logic_zero",
+                                                       "set_logic_one",
+                                                       "set_logic_dc",
+                                                       "set_clock_sense",
+                                                       "set_sense",
+                                                       "set_clock_gating_check",
+                                                       "set_min_pulse_width",
+                                                       "set_max_transition",
+                                                       "set_max_capacitance",
+                                                       "set_min_capacitance",
+                                                       "set_max_time_borrow",
+                                                       "set_resistance",
+                                                       "set_fanout_load",
+                                                       "set_port_fanout_number",
+                                                       "set_input_noise"};
     static const std::set<std::string_view> queries{"get_ports", "get_port", "get_pins", "get_pin", "get_nets", "get_net", "get_clocks", "get_clock",
                                                     "get_cells", "get_cell", "get_lib_cells", "get_lib_cell", "get_libs", "get_lib_pins", "all_inputs",
                                                     "all_outputs", "all_clocks", "current_design"};
-    static const std::set<std::string_view> modelled{"set_clock_latency", "set_timing_derate", "set_propagated_clock", "create_clock", "create_generated_clock", "set_clock_groups", "set_clock_uncertainty",
-                                                     "set_clock_transition", "set_input_delay", "set_output_delay", "set_input_transition", "set_load",
-                                                     "set_driving_cell", "set_drive", "set_max_fanout", "set_false_path", "set_max_delay",
-                                                     "set_case_analysis", "set_disable_timing"};
+    static const std::set<std::string_view> modelled{
+        "set_clock_latency",      "set_timing_derate",   "set_propagated_clock",  "create_clock",
+        "create_generated_clock", "set_clock_groups",    "set_clock_uncertainty", "set_clock_transition",
+        "set_input_delay",        "set_output_delay",    "set_input_transition",  "set_load",
+        "set_driving_cell",       "set_drive",           "set_max_fanout",        "set_false_path",
+        "set_max_delay",          "set_multicycle_path", "set_min_delay",         "set_case_analysis",
+        "set_disable_timing"};
     const bool query_command = queries.contains(name);
     if (!query_command && !modelled.contains(name) && !ignored.contains(name) && !unmodelled.contains(name)) {
       return false;
@@ -1267,10 +1320,14 @@ private:
         result = set_max_fanout(w);
       } else if (name == "set_false_path") {
         result = set_false_path(w);
+      } else if (name == "set_min_delay" || name == "set_multicycle_path") {
+        result = clock_exception(w);
       } else if (name == "set_max_delay") {
         result = set_max_delay(w);
       } else if (name == "set_case_analysis") {
-        if (w.size() != 3 || (w[1] != "0" && w[1] != "1")) throw Error("set_case_analysis expects 0 or 1 and ports or pins");
+        if (w.size() != 3 || (w[1] != "0" && w[1] != "1")) {
+          throw Error("set_case_analysis expects 0 or 1 and ports or pins");
+        }
         for (auto& object : objects(w[2], {Kind::port, Kind::pin}, name)) {
           sdc_.cases.emplace_back(std::move(object), w[1] == "1");
         }

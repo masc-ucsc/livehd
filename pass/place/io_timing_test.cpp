@@ -78,11 +78,11 @@ TEST(IoTiming, CrossingColorsAndSingleAutomaticRound) {
     for (auto n : placed.graph->body().nodes()) {
       if (auto io = n.get_subnode_io()) {
         for (const auto& p : io->get_input_pin_decls()) {
-          timing.pins[std::string(n.get_name()) + ":" + p.name].arrival
+          timing.pin(std::string(n.get_name()) + ":" + p.name).arrival
               = std::string_view(n.get_name()).starts_with("right_copy.") ? 900 : 950;
         }
         for (const auto& p : io->get_output_pin_decls()) {
-          timing.pins[std::string(n.get_name()) + ":" + p.name].required = 1000;
+          timing.pin(std::string(n.get_name()) + ":" + p.name).required = 1000;
         }
       }
     }
@@ -171,12 +171,12 @@ TEST(IoTiming, CrossingColorsAndSingleAutomaticRound) {
   EXPECT_THROW(probe.after_stage(Placement_stage::macro, placed), std::runtime_error);
   EXPECT_EQ(timing_calls, calls_before_missing);
   placed.macro_gp_timing = Macro_gp_timing{evaluate(placed), placed.parasitics, placed.pin_locations};
-  for (auto& [name, pin] : placed.macro_gp_timing->timing.pins) {
-    (void)name;
+  placed.macro_gp_timing->timing.for_each_pin([&](const auto& name, const auto&) {
+    auto& pin = placed.macro_gp_timing->timing.at_pin(name);
     if (pin.arrival) {
       pin.arrival = 850;
     }
-  }
+  });
   placed.parasitics = std::make_shared<physical::Parasitics>(*placed.parasitics);
   for (auto& net : placed.parasitics->nets) {
     net.wire_length_um = net.driver.starts_with("right_copy.") ? 400 : 1000;
@@ -190,7 +190,7 @@ TEST(IoTiming, CrossingColorsAndSingleAutomaticRound) {
   // Ranking samples deliberately omit arrivals/required times. Resynthesis
   // must measure the saved GP RC frame once before harvesting its boundaries.
   placed.macro_gp_timing->timing.ranking_only = true;
-  placed.macro_gp_timing->timing.pins.clear();
+  placed.macro_gp_timing->timing.make_detailed();
   const auto calls_before_ranked_macro = timing_calls;
   EXPECT_FALSE(probe.after_stage(Placement_stage::macro, placed));
   EXPECT_EQ(timing_calls, calls_before_ranked_macro + 1);

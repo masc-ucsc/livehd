@@ -748,24 +748,24 @@ livehd::timing::Feedback Physical_ranker::ranking_feedback(const std::shared_ptr
   }
   result.ranking_only = true;
   result.time_unit_ps = 1;
-  auto& ranking       = result.ranking.emplace();
+  auto& ranking       = result.make_ranking();
   ranking.layout      = mapping_.layout;
   ranking.parasitics  = rc;
-  ranking.pins.resize(mapping_.layout_pin.size());
+  ranking.values.resize(mapping_.layout_pin.size());
   const auto& netlist = *bound_->netlist;
   const auto  periods = group_periods(engine_->constraints(), engine_->groups());
   result.clock_period = periods.back();
-  for (size_t i = 0; i < ranking.pins.size(); ++i) {
+  for (size_t i = 0; i < ranking.values.size(); ++i) {
     const auto pin = mapping_.layout_pin[i];
     if (pin == no_index) {
       continue;
     }
     uint32_t    group = 0;
     const float slack = engine_->slack(pin, group);
-    ranking.pins[i].slack  = std::isfinite(slack) ? slack : std::numeric_limits<double>::infinity();
-    ranking.pins[i].period = periods[group];
-    ranking.pins[i].criticality = engine_->criticality(pin);
-    ranking.pins[i].clock = engine_->clock_network(pin) || netlist.pin_type(pin).clock;
+    ranking.values[i].slack       = std::isfinite(slack) ? slack : std::numeric_limits<double>::infinity();
+    ranking.values[i].period      = periods[group];
+    ranking.values[i].criticality = engine_->criticality(pin);
+    ranking.values[i].clock       = engine_->clock_network(pin) || netlist.pin_type(pin).clock;
   }
   ++stats_.ranks;
   stats_.feedback_seconds += since(feedback_start);
@@ -833,8 +833,8 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
   for (const auto& e : engine_->electrical_pins()) {
     electrical.emplace(e.pin, std::pair{unsigned(e.count), double(e.excess)});
   }
-  auto& dense = result.dense.emplace();
-  dense.index = mapping_.layout;
+  auto& dense  = result.make_detailed();
+  dense.layout = mapping_.layout;
   dense.values.resize(mapping_.layout_pin.size());
   for (size_t i = 0; i < dense.values.size(); ++i) {
     const auto pin = mapping_.layout_pin[i];
@@ -1000,8 +1000,8 @@ public:
     const bool  has_derates = derates != Clock_derates{};
     const auto& latencies   = engine().constraints().sink_latencies;
     const auto& targets     = o_.options_.engine.critical_targets;
-    const auto& cases = engine().constraints().cases;
-    const bool write_policy = targets.has_value() || !cases.empty();
+    const auto& cases        = engine().constraints().cases;
+    const bool  write_policy = targets.has_value() || !cases.empty() || !net.constants().empty();
     if (write_policy || !propagated.empty() || !output_holds.empty() || has_derates || !masters.empty() || !latencies.empty()) {
       binary_message::put(a, propagated);
     }
@@ -1024,7 +1024,12 @@ public:
       }
       binary_message::put(a, targets, editable);
     }
-    if (!cases.empty()) binary_message::put(a, cases);
+    if (!cases.empty() || !net.constants().empty()) {
+      binary_message::put(a, cases);
+      if (!net.constants().empty()) {
+        binary_message::put(a, net.constants());
+      }
+    }
     return std::move(a.bytes);
   }
   void resize(const std::string& instance, const std::string& master) override {
@@ -1447,7 +1452,13 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
       throw std::runtime_error("invalid frozen timing eligibility");
     }
   }
-  if (!reader.bytes.empty()) binary_message::fields(reader, owner->constraints_.cases);
+  if (!reader.bytes.empty()) {
+    binary_message::fields(reader, owner->constraints_.cases);
+  }
+  std::map<uint32_t, bool> tied;
+  if (!reader.bytes.empty()) {
+    binary_message::fields(reader, tied);
+  }
   owner->mapping_.layout = std::move(layout);
   if (!reader.bytes.empty() || types.size() != owner->frozen_names_.size()) {
     throw std::runtime_error("invalid frozen timer checkpoint");
@@ -1469,6 +1480,9 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
   }
   for (const auto& [driver, sink] : links) {
     net.connect(driver, sink);
+  }
+  for (const auto& [pin, value] : tied) {
+    net.set_constant(pin, value);
   }
   net.finalize();
   owner->engine_ = std::make_unique<Engine>(net, owner->constraints_, owner->options_.engine);

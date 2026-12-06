@@ -128,6 +128,7 @@ cc_library(
         ":lnet",
         "//core",
         "//graph",
+        "//pass/timing:fast_timing",  # Elmore delays of measured root nets
         "//pass/timing:window",  # the 2t-timecrit window rule, for the scores of the physical record
         "//pass/aegraph:fold_engine",
         "//pass/aegraph:pass_aegraph",  # livehd::fold_body (loop cleanup, memory modules)

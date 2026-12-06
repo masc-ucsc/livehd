@@ -9,8 +9,8 @@
 #include <print>
 #include <unordered_map>
 
-#include "color_boundary.hpp"
 #include "arith_choice.hpp"
+#include "color_boundary.hpp"
 #include "design_prepare.hpp"
 #include "diag.hpp"
 #include "fold_engine.hpp"
@@ -18,6 +18,7 @@
 #include "latch_contract.hpp"
 #include "literal_stats.hpp"
 #include "node_util.hpp"
+#include "physical_record.hpp"
 #include "synth_policy.hpp"
 #include "usyn_salt.hpp"
 
@@ -445,6 +446,44 @@ Design_result synthesize_cmos_design(const std::shared_ptr<hhds::Graph>& top, co
       if (ro.block_size) {
         blast_options.source_block = false;
         blast_options.block_size   = *ro.block_size;
+      }
+    }
+    // A placed output is the stable link between a mapped root and the word graph. Subject literal
+    // indices belong to the later mapping and cannot identify a word operator in this graph.
+    absl::flat_hash_set<hhds::Node_class> timing_cone;
+    if (auto_adder && options.measured && options.timing_window_percent) {
+      const auto measured = options.measured->regions.find(rb.module_name);
+      if (measured != options.measured->regions.end()) {
+        std::vector<hhds::Node_class> pending;
+        for (const auto& output_port : rb.outputs) {
+          for (int bit = 0; bit < std::max(1, output_port.bits); ++bit) {
+            const auto label = output_port.bits > 1 ? std::format("{}[{}]", output_port.name, bit) : output_port.name;
+            const auto at    = measured->second.ports.find(label);
+            if (at != measured->second.ports.end() && at->second.slack_ps < 0
+                && options.measured->score(at->second.slack_ps, at->second.period_ps, *options.timing_window_percent) >= 0) {
+              pending.push_back(output_port.src_driver.get_master_node());
+              break;
+            }
+          }
+        }
+        if (!pending.empty()) {
+          absl::flat_hash_set<hhds::Node_class> members(rb.nodes.begin(), rb.nodes.end());
+          while (!pending.empty()) {
+            const auto node = pending.back();
+            pending.pop_back();
+            if (!members.contains(node) || !Ntype::is_comb(gu::type_op_of(node)) || !timing_cone.insert(node).second) {
+              continue;
+            }
+            for (const auto& pin : node.inp_sorted_pins()) {
+              for (const auto& driver : pin.get_driver_pins()) {
+                if (!driver.is_const()) {
+                  pending.push_back(driver.get_master_node());
+                }
+              }
+            }
+          }
+          blast_options.timing_cone = &timing_cone;
+        }
       }
     }
     blast_options.logical_state     = true;

@@ -18,6 +18,7 @@
 #include "gate_waveform.hpp"
 #include "hhds/graph.hpp"
 #include "pass/liberty/timing_model.hpp"
+#include "pass/timing/annotated_arcs.hpp"
 #include "star_rc.hpp"
 
 namespace livehd::placement::late {
@@ -67,10 +68,7 @@ struct Provisional_cells {
   std::map<std::string, Capture_budget> capture;
   std::string                           label;
 };
-struct Predecessor {
-  size_t   pin        = 0;
-  unsigned transition = 0;
-};
+using Predecessor = timing::fast::Arc_predecessor;
 struct State {
   std::optional<double>      arrival_ps, required_ps, slew_ps, load_ff;
   std::optional<Predecessor> predecessor;
@@ -89,7 +87,7 @@ struct Pin_result {
   // arrives through an inversion (its falling edge).
   std::optional<std::string> clock_name;
   bool                       clock_inverted = false;
-  // A clock-gate enable: its setup check is the gate's (Proxy below).
+  // A clock-gate enable: its setup check is the gate's (Waveform_session below).
   bool                       clock_gate     = false;
   std::optional<std::string> gate_clock;  // its check\'s clock (base name)
   // The smallest share of the period between a launch and this capture edge
@@ -188,17 +186,17 @@ struct Result {
 // and Elmore load waveforms with explicit characterized boundary approximations.
 // Provisional cells extend the Liberty lookup; without them (or with an empty
 // set) every result is unchanged.
-class Proxy {
+class Waveform_session {
   struct Impl;
   std::unique_ptr<Impl> impl;
 
 public:
-  Proxy(const hhds::Graph& graph, std::shared_ptr<const liberty::timing::Library> models, Constraints constraints,
-        uint64_t topology_generation = 0, uint64_t model_generation = 0,
-        std::shared_ptr<const Provisional_cells> provisional = nullptr);
-  ~Proxy();
-  Proxy(Proxy&&) noexcept;
-  Proxy& operator=(Proxy&&) noexcept;
+  Waveform_session(const hhds::Graph& graph, std::shared_ptr<const liberty::timing::Library> models, Constraints constraints,
+                   uint64_t topology_generation = 0, uint64_t model_generation = 0,
+                   std::shared_ptr<const Provisional_cells> provisional = nullptr);
+  ~Waveform_session();
+  Waveform_session(Waveform_session&&) noexcept;
+  Waveform_session& operator=(Waveform_session&&) noexcept;
   Result evaluate(const physical::Parasitics* parasitics = nullptr, Star_context* star = nullptr,
                   Evaluation_options options = {}) const;
 };

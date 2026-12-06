@@ -117,8 +117,16 @@ struct Sdc {
   std::vector<Drive>       drives;
   std::vector<Exception>   false_paths;
   std::vector<Path_delay>  max_delays;
+  struct Clock_exception {
+    enum class Kind { setup_cycles, hold_cycles, minimum_delay };
+    Kind                    kind;
+    float                   value;  // cycles, or picoseconds for a minimum delay
+    bool                    start;  // adjust the launch clock edge
+    std::vector<Sdc_object> from, to;
+  };
+  std::vector<Clock_exception>             clock_exceptions;
   std::vector<Clock_group> clock_groups;
-  std::vector<std::pair<Sdc_object,bool>> cases;
+  std::vector<std::pair<Sdc_object, bool>> cases;
   std::vector<Sdc_object>  disabled;  // set_disable_timing: no path through these pins or ports
   Clock_derates            clock_derates;
   std::optional<float>     max_fanout;           // set_max_fanout on the design

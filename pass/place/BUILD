@@ -125,7 +125,7 @@ cc_library(
     hdrs = ["clock_constraints.hpp", "gate_waveform.hpp", "late_timing.hpp", "late_timing_json.hpp", "rc_tree.hpp", "sdc_subset.hpp", "star_rc.hpp", "wire_waveform.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = [":rc_cache", ":require", "//core", "//graph", "//pass/liberty:timing_model", "//pass/liberty:liberty_dff"],
+    deps = [":rc_cache", ":require", "//core", "//graph", "//pass/timing:annotated_arcs", "//pass/liberty:timing_model", "//pass/liberty:liberty_dff"],
 )
 
 # Header-only input validation shared across placement and timing code.
@@ -1277,7 +1277,7 @@ cc_library(
     srcs = ["satlegalize.cpp"],
     hdrs = ["satlegalize.hpp"],
     copts = COPTS,
-    deps = [":cell_criticality", ":prects_networks", ":sat_solver", ":signal_router", "//core", "//inou/lefdef:inou_lefdef", "//pass/timing:critical_targets"],
+    deps = [":cell_criticality", ":prects_networks", ":sat_solver", ":signal_router", "//core", "//inou/lefdef:inou_lefdef", "//pass/timing:critical_targets", "@rapidjson"],
 )
 # legroute: the routability step at the end of placement; today its minimal core (todo/livehd/2r-route.html)
 cc_library(

@@ -1026,6 +1026,20 @@ TEST(Sdc, MaxDelayBetweenClocksAndToAPin) {
   EXPECT_FLOAT_EQ(twice.endpoint_relations[0].setup_ps, 250);
 }
 
+TEST(Sdc, ClockExceptionsUseTheSelectedLaunchAndCapturePeriods) {
+  Two_clocks        d;
+  const std::string base  = std::string(two_clock_text) + "set_multicycle_path 2 -from [get_clocks a] -to [get_clocks b]\n";
+  const auto        setup = d.read(base);
+  ASSERT_TRUE(setup.unsupported.empty()) << all(setup.unsupported);
+  const auto ab = setup.clocks[0].group * 2 + 1;
+  EXPECT_FLOAT_EQ(setup.setup_relation_ps.at(ab), 2000);
+  EXPECT_FLOAT_EQ(setup.hold_relation_ps.at(ab), 1500);
+  const auto hold = d.read(base + "set_multicycle_path 1 -hold -from [get_clocks a] -to [get_clocks b]\n");
+  EXPECT_FLOAT_EQ(hold.hold_relation_ps.at(hold.clocks[0].group * 2 + 1), 500);
+  const auto minimum = d.read(base + "set_min_delay 120 -from [get_clocks a] -to [get_clocks b]\n");
+  EXPECT_FLOAT_EQ(minimum.hold_relation_ps.at(minimum.clocks[0].group * 2 + 1), 120);
+}
+
 TEST(Sdc, MaxDelayFormsThatAreNotModelledAreListed) {
   Exceptions d;
   const auto c = d.read(std::string(exception_clock) + R"(

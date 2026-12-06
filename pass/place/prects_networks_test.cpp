@@ -85,7 +85,7 @@ TEST(PrectsNetworks, DistributionClosureExcludesSiblingsButPreservesDataAndGateE
   timing::Feedback timing;
   for (const auto& net : fp.nets) {
     for (const auto& pin : net.connections) {
-      timing.pins[pin.instance == "PIN" ? pin.pin.str() : pin.instance + ":" + pin.pin].slack = -100;
+      timing.pin(pin.instance == "PIN" ? pin.pin.str() : pin.instance + ":" + pin.pin).slack = -100;
     }
   }
   const auto before   = fp;
@@ -101,20 +101,20 @@ TEST(PrectsNetworks, DistributionClosureExcludesSiblingsButPreservesDataAndGateE
   }
   EXPECT_FALSE(excluded.timing_cuts.contains("icg:e"));
   const auto data = prects_data_timing(timing, excluded);
-  EXPECT_FALSE(data.pins.contains("r0:o"));
-  EXPECT_FALSE(data.pins.contains("ff:c"));
-  EXPECT_TRUE(data.pins.contains("ff:d"));
-  EXPECT_TRUE(data.pins.contains("icg:e"));
-  EXPECT_TRUE(data.pins.contains("reset_counter"));
-  EXPECT_TRUE(timing.pins.contains("r0:o"));
+  EXPECT_FALSE(data.find_label("r0:o"));
+  EXPECT_FALSE(data.find_label("ff:c"));
+  EXPECT_TRUE(data.find_label("ff:d"));
+  EXPECT_TRUE(data.find_label("icg:e"));
+  EXPECT_TRUE(data.find_label("reset_counter"));
+  EXPECT_TRUE(timing.find_label("r0:o"));
   EXPECT_EQ(fp.nets, before.nets);
   EXPECT_EQ(fp.components, before.components);
-  const auto* retained = &timing.pins.at("ff:d");
+  const auto* retained = &timing.at_pin("ff:d");
   timing.path         = {"r0:o", "ff:d"};
   const auto moved    = prects_data_timing(std::move(timing), excluded);
-  EXPECT_EQ(&moved.pins.at("ff:d"), retained);
-  EXPECT_FALSE(moved.pins.contains("r0:o"));
-  EXPECT_FALSE(moved.pins.contains("ff:c"));
+  EXPECT_EQ(&moved.at_pin("ff:d"), retained);
+  EXPECT_FALSE(moved.find_label("r0:o"));
+  EXPECT_FALSE(moved.find_label("ff:c"));
   EXPECT_EQ(moved.path, (std::vector<std::string>{"ff:d"}));
 }
 
@@ -168,7 +168,7 @@ TEST(PrectsNetworks, DataThatAlsoClocksOneStateCellStaysData) {
   EXPECT_TRUE(excluded.pins.contains("f0:c"));
   // STA flags every state cell's clock pin: that is the same structural evidence, and changes nothing.
   timing::Feedback timing;
-  timing.pins["lat:c"].clock = true;
+  timing.pin("lat:c").clock = true;
   excluded                  = prects_networks(tech, fp, roles, timing);
   EXPECT_EQ(excluded.ignored, (std::vector<bool>{false, false, false, true, true, false, false}));
   // A named clock root keeps its whole network a distribution whatever else it feeds.
@@ -227,7 +227,7 @@ TEST(PrectsNetworks, LefAndTimingEvidenceNeedNoFiniteSlack) {
       {"n3", {{"t", "o"}, {"PIN", "c"}}}
   };
   timing::Feedback timing;
-  timing.pins["t/o"].clock = true;
+  timing.pin("t/o").clock  = true;
   const auto excluded      = prects_networks(tech, fp, roles, timing);
   EXPECT_EQ(excluded.ignored, (std::vector<bool>{true, true, true, true}));
   EXPECT_TRUE(excluded.timing_cuts.empty());
@@ -246,15 +246,15 @@ TEST(PrectsNetworks, DenseRankingClocksAndFilteringMatchNamedFeedback) {
       {        "data",   {{"PIN", "d"}, {"t", "i"}}}
   };
   timing::Feedback named;
-  named.pins["b/o"].clock = true;
-  named.pins["t:i"].slack = -1;
+  named.pin("b/o").clock = true;
+  named.pin("t:i").slack = -1;
   timing::Feedback dense;
   dense.ranking_only = true;
   auto layout        = std::make_shared<timing::Feedback::Ranking::Layout>();
   layout->labels     = {"b/o", "t:i"};
-  auto& rank         = dense.ranking.emplace();
+  auto& rank         = dense.make_ranking();
   rank.layout        = layout;
-  rank.pins          = {
+  rank.values        = {
       {std::numeric_limits<double>::infinity(),  true},
       {                                     -1, false}
   };
@@ -267,9 +267,9 @@ TEST(PrectsNetworks, DenseRankingClocksAndFilteringMatchNamedFeedback) {
   EXPECT_FALSE(filtered.is_clock_pin("b", "o"));
   EXPECT_TRUE(dense.is_clock_pin("b", "o"));
   EXPECT_EQ(filtered.pin_rank("t", "i").slack, -1);
-  const auto* storage = dense.ranking->pins.data();
+  const auto* storage  = dense.ranking()->values.data();
   const auto moved    = prects_data_timing(std::move(dense), actual);
-  EXPECT_EQ(moved.ranking->pins.data(), storage);
+  EXPECT_EQ(moved.ranking()->values.data(), storage);
   EXPECT_FALSE(moved.is_clock_pin("b", "o"));
   EXPECT_EQ(moved.pin_rank("t", "i").slack, -1);
 }
@@ -293,7 +293,7 @@ TEST(PrectsNetworks, ExplicitPortsReplaceOptionalMetadataAndLibraryRoots) {
   roles.ports             = override.ports;
   roles.override_controls = override.override_controls;
   timing::Feedback timing;
-  timing.pins["sink:c"].clock = true;
+  timing.pin("sink:c").clock = true;
   EXPECT_EQ(prects_networks(tech, fp, roles, timing).ignored, (std::vector<bool>{false, false, true}));
   roles.ports               = {"clk"};
   const auto clock_override = prects_networks(tech, fp, roles, timing);
@@ -334,23 +334,23 @@ TEST(PrectsNetworks, ExplicitPortsCannotDisableRecognizedResetFalsePaths) {
 
 TEST(PrectsNetworks, DenseFeedbackFilteringPreservesSnapshotsAndLookup) {
   timing::Feedback sparse;
-  sparse.pins["data"].arrival = 0;
-  sparse.pins["u:A"].slack    = -10;
-  sparse.pins["u:B"].slack    = -20;
-  sparse.pins["u:CLK"].clock  = true;
-  sparse.pins["u:CLK"].slack  = -100;
-  sparse.pins["v/B"].required = 50;
+  sparse.pin("data").arrival  = 0;
+  sparse.pin("u:A").slack     = -10;
+  sparse.pin("u:B").slack     = -20;
+  sparse.pin("u:CLK").clock   = true;
+  sparse.pin("u:CLK").slack   = -100;
+  sparse.pin("v/B").required  = 50;
   sparse.path                 = {"data", "u:A", "u:CLK", "v/B"};
   auto             index      = std::make_shared<timing::Feedback::Pin_index>();
   timing::Feedback dense;
-  auto&            values = dense.dense.emplace();
-  for (const auto& [name, pin] : sparse.pins) {
+  auto&            values = dense.make_detailed();
+  sparse.for_each_pin([&](const auto& name, const auto& pin) {
     index->labels.push_back(name);
     values.values.push_back(pin);
-  }
-  values.index = index;
+  });
+  values.layout = index;
   dense.path   = sparse.path;
-  EXPECT_TRUE(dense.pins.empty());
+  EXPECT_TRUE(dense.detailed()->names.empty());
   EXPECT_EQ(dense.pin_count(), sparse.pin_count());
   EXPECT_EQ(dense.cell_slack("u"), sparse.cell_slack("u"));
   ASSERT_NE(dense.find_pin("v", "B"), nullptr);
@@ -362,7 +362,7 @@ TEST(PrectsNetworks, DenseFeedbackFilteringPreservesSnapshotsAndLookup) {
   controls.pins = {"data", "u:CLK", "absent"};
   auto filtered = prects_data_timing(dense, controls);
   auto expected = prects_data_timing(sparse, controls);
-  EXPECT_EQ(filtered.dense->index, dense.dense->index);
+  EXPECT_EQ(filtered.detailed()->layout, dense.detailed()->layout);
   EXPECT_NE(&filtered.at_pin("u:A"), &dense.at_pin("u:A"));
   EXPECT_EQ(filtered.pin_count(), expected.pin_count());
   EXPECT_EQ(filtered.path, expected.path);

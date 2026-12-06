@@ -14,6 +14,8 @@ namespace livehd::usyn {
 
 struct Design_options {
   Logical_options                    logical;
+  std::shared_ptr<const synth::Physical_record> measured;
+  std::optional<double>                         timing_window_percent;
   std::shared_ptr<synth::Tune_store> tune_store;
   std::string                        tune_profile = "auto", tune_validate = "structural";
   uint32_t                           tune_attempts   = 24;

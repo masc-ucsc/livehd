@@ -491,7 +491,7 @@ int main(int argc, char** argv) {
     if (!observations) {
       throw std::runtime_error("cannot create native GP observations");
     }
-    std::unique_ptr<late::Proxy> proxy;
+    std::unique_ptr<late::Waveform_session> proxy;
     const hhds::Graph*           bound          = nullptr;
     unsigned                     samples        = 0;
     double                       timing_seconds = 0;
@@ -611,7 +611,7 @@ int main(int argc, char** argv) {
       const auto begin = elapsed();
       if (bound != snapshot.graph.get()) {
         bound     = snapshot.graph.get();
-        proxy     = std::make_unique<late::Proxy>(*bound, models, constraints);
+        proxy     = std::make_unique<late::Waveform_session>(*bound, models, constraints);
         star.bank = {};
         calibrated_overflow.reset();
       }

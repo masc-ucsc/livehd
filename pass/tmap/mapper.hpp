@@ -76,6 +76,10 @@ struct Map_options {
   // The wire of a cell with no measured literal (a tree buffer, or logic the placement saw in another structure):
   // the mean wire of the region. 0: none.
   float                 wire_default_ff = 0;
+  // Placed roots in the failing timing window retain the arrival reached by the delay round.
+  std::vector<uint32_t> critical_roots;
+  std::vector<float>    wire_delay_ps;  // worst measured sink delay of a literal with the same structural identity
+  bool                  cover_wires = false;
   // Size the gates of the cover against the same target, arrivals and loads (sizer.hpp). Timed libraries only.
   bool                  size = false;
   std::function<bool()> admit;  // polled between nodes; false abandons the mapping

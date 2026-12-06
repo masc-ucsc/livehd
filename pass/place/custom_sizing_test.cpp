@@ -172,7 +172,7 @@ struct Table_timing {
     f.time_unit_ps = unit;
     double     wns = 50, tns = 0, floor = 0;
     const auto endpoint = [&](const std::string& pin, double q) {
-      f.pins[pin].slack  = q / unit;
+      f.pin(pin).slack    = q / unit;
       wns                = std::min(wns, q);
       tns               += std::min(0., q);
     };

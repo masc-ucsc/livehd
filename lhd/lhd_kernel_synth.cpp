@@ -87,11 +87,11 @@
 #include "inou/lefdef/route_store.hpp"
 #include "job_manager.hpp"
 #include "lhd_kernel_internal.hpp"
-#include "route_checkpoint.hpp"
 #include "liberty_dff.hpp"
 #include "liberty_text.hpp"
 #include "node_util.hpp"
 #include "pass.hpp"
+#include "route_checkpoint.hpp"
 #if LIVEHD_WITH_ABC
 #include "pass/abc/abc_salt.hpp"
 #endif
@@ -1441,9 +1441,8 @@ livehd::placement::Options placement_options(const Options& opts) {
       throw Lhd_error{"usage", "synth.place.route.layer_adjustment must be in [0, 1)", ""};
     }
   }
-  const auto valid_route_model = [](std::string_view model) {
-    return model == "off" || model == "rudy" || model == "rsmt" || model == "auto";
-  };
+  const auto valid_route_model
+      = [](std::string_view model) { return model == "off" || model == "rudy" || model == "rsmt" || model == "auto"; };
   const auto read_route = [&](livehd::placement::Stage_route& stage, const std::string& name) {
     const auto prefix            = "place." + name + ".route.";
     stage.model                  = synth_set(opts, prefix + "model", "inherit");
@@ -1457,9 +1456,9 @@ livehd::placement::Options placement_options(const Options& opts) {
     stage.policy.probe            = probe == "true" || probe == "1" || probe == "rsmt";
     stage.policy.probe_iterations = integer(prefix + "probe_iterations", "100");
     const auto model              = stage.model == "inherit" ? out.route_model : stage.model;
-    if (!valid_route_model(model)
-        || stage.policy.switch_overflow < stage.policy.target_overflow || stage.policy.target_overflow < 0 || stage.policy.hold < 1
-        || stage.policy.hold > 1000 || stage.policy.probe_iterations < 1 || stage.policy.probe_iterations > 10000) {
+    if (!valid_route_model(model) || stage.policy.switch_overflow < stage.policy.target_overflow || stage.policy.target_overflow < 0
+        || stage.policy.hold < 1 || stage.policy.hold > 1000 || stage.policy.probe_iterations < 1
+        || stage.policy.probe_iterations > 10000) {
       throw Lhd_error{"usage", "invalid synth." + prefix + " controls", "target must be <= switch; model off/rudy/rsmt/auto"};
     }
   };
@@ -5129,6 +5128,9 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       labels["port_bypass"] = "true";
     }
     merge_mapper_sets(opts, mapper_method, labels);
+    if (native_tmap && use_critical_targets) {
+      labels["cover_timing_window"] = std::format("{}", target_policy.window_percent);
+    }
     labels["library"] = usyn_liberty;  // synth.liberty is the one spelling (pass.abc.library is refused)
     if (domino) {
       // The abstracts use the placement LEFs (synth.lef, or the sky130 default
@@ -6173,11 +6175,11 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
       };
       const auto compare_rankings = [&](const livehd::timing::Feedback& reference, const livehd::timing::Feedback& fast) {
         Stdout_to_log redirect(timing_log);
-        if (!reference.ranking || !fast.ranking) {
+        if (!reference.ranking() || !fast.ranking()) {
           return;
         }
-        const auto&         a = *reference.ranking;
-        const auto&         b = *fast.ranking;
+        const auto&                                                  a = *reference.ranking();
+        const auto&                                                  b = *fast.ranking();
         std::vector<double> diffs;
         std::vector<std::tuple<double, std::string, double, double>> worst_labels;
         size_t              shown_only = 0;
@@ -6185,14 +6187,14 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
         size_t              only_reference = 0, only_fast = 0, clock_mismatch = 0;
         for (size_t i = 0; i < a.layout->labels.size(); ++i) {
           const auto  j  = b.layout->find(a.layout->labels[i]);
-          const bool  ra = std::isfinite(a.pins[i].slack);
-          if (j >= b.pins.size()) {
+          const bool  ra = std::isfinite(a.values[i].slack);
+          if (j >= b.values.size()) {
             continue;
           }
-          const bool fb = std::isfinite(b.pins[j].slack);
-          clock_mismatch += a.pins[i].clock != b.pins[j].clock;
+          const bool fb   = std::isfinite(b.values[j].slack);
+          clock_mismatch += a.values[i].clock != b.values[j].clock;
           if (ra && fb) {
-            const double sa = a.pins[i].slack * reference.time_unit_ps, sb = b.pins[j].slack * fast.time_unit_ps;
+            const double sa = a.values[i].slack * reference.time_unit_ps, sb = b.values[j].slack * fast.time_unit_ps;
             pairs.emplace_back(sa, sb);  // both in ps
             diffs.push_back(std::abs(sa - sb));
             worst_labels.emplace_back(std::abs(sa - sb), a.layout->labels[i], sa, sb);
@@ -6200,7 +6202,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             only_reference += ra;
             only_fast += fb;
             if (ra && !fb && shown_only++ < 4) {
-              std::print("compare only_reference: {} {:.1f} ps\n", a.layout->labels[i], a.pins[i].slack * reference.time_unit_ps);
+              std::print("compare only_reference: {} {:.1f} ps\n", a.layout->labels[i], a.values[i].slack * reference.time_unit_ps);
             }
           }
         }
@@ -6262,7 +6264,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                    ps(reference.hold_wns, reference.time_unit_ps), ps(fast.hold_wns, fast.time_unit_ps),
                    reference.delay * reference.time_unit_ps, fast.delay * fast.time_unit_ps, reference.area, fast.area,
                    reference.violations, fast.violations, reference.electrical_excess, fast.electrical_excess);
-        if (!reference.dense || !fast.dense) {
+        if (!reference.detailed() || !fast.detailed()) {
           return;
         }
         std::vector<double> setup, hold, arrival, slew;
@@ -9855,17 +9857,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
                        << (t.load_ff ? std::format("{:.2f}", *t.load_ff) : std::string("-")) << '\n';
                   }
                 };
-                if (fb.dense) {
-                  for (size_t i = 0; i < fb.dense->values.size(); ++i) {
-                    if (fb.dense->contains(i)) {
-                      dump_pin(fb.dense->index->labels[i], fb.dense->values[i]);
-                    }
-                  }
-                } else {
-                  for (const auto& [label, t] : fb.pins) {
-                    dump_pin(label, t);
-                  }
-                }
+                fb.for_each_pin(dump_pin);
                 std::ofstream cn(route_dir / "clock_nets.tsv");
                 cn << "driver\tpins\twire_um\twire_ff\twire_ohm\n";
                 for (const auto& cnet : placed.parasitics->nets) {
@@ -10187,7 +10179,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
             auto* const library   = mapped_top->get_io()->get_library();
             struct Region_cell {
               std::string_view module;
-              std::string      cell;
+              std::string      cell, occurrence;
               bool             state = false;  // not a gate of the mapper's library: a register of the body
             };
             absl::flat_hash_set<std::string_view> cover_gates;
@@ -10218,6 +10210,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               for (const auto& step : steps) {
                 name += livehd::graph_util::physical_instance_prefix(library->get_node(step.subnode));
               }
+              auto region_path  = name;
               name += node.get_name();
               if (!placed_names.contains(name)) {
                 name = livehd::graph_util::logical_hier_name(name, true);
@@ -10225,7 +10218,8 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               const bool state  = !cover_gates.empty() && !cover_gates.contains(node.get_subnode_io()->get_name());
               state_cells      += state ? 1 : 0;
               if (placed_names.contains(name)) {
-                owner.emplace(std::move(name), Region_cell{module->first, std::string(node.get_name()), state});
+                owner.emplace(std::move(name),
+                              Region_cell{module->first, std::string(node.get_name()), std::move(region_path), state});
               }
             }
             const auto timed   = evaluate(placed);
@@ -10239,7 +10233,7 @@ void synth_command_once(Options& opts, Result& res, const std::shared_ptr<livehd
               if (at == owner.end()) {
                 return {};
               }
-              return {at->second.module, at->second.cell, at->second.state};
+              return {at->second.module, at->second.cell, at->second.state, at->second.occurrence};
             };
             const auto measured = record.measure(sample);
             record.save(directory);

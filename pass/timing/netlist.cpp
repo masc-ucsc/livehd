@@ -108,6 +108,10 @@ uint32_t Netlist::set_net_sinks(uint32_t driver, std::span<const uint32_t> sinks
     }
   }
   for (const auto sink : sinks) {
+    if (const auto tied = constants_.find(sink); tied != constants_.end()) {
+      edit_log_.push_back({Edit::Kind::constant, sink, 0, tied->second, {}});
+      constants_.erase(tied);
+    }
     const auto other = pin_net_[sink];
     if (other != no_index && other != net) {
       // It leaves the other net.
@@ -149,6 +153,7 @@ void Netlist::edit_rollback(size_t mark) {
         net_sink_start_.pop_back();
         edited_.erase(e.a);
         break;
+      case Edit::Kind::constant: constants_[e.a] = e.had; break;
       case Edit::Kind::pin_net: pin_net_[e.a] = e.b; break;
       case Edit::Kind::net_sinks:
         if (e.had) {

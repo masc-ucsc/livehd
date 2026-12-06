@@ -90,7 +90,7 @@ void same_observation(const late::Result& a, const late::Result& b) {
 
 TEST(ProxyObjective, CapturePreservesNativeObservationsAndAllReconvergentTransitionArcs) {
   Reconvergent c;
-  late::Proxy  proxy(*c.graph, c.library, c.constraints());
+  late::Waveform_session proxy(*c.graph, c.library, c.constraints());
   const auto   normal   = proxy.evaluate();
   const auto   captured = proxy.evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   ASSERT_TRUE(captured.certified);
@@ -123,9 +123,9 @@ TEST(ProxyObjective, CapturePreservesNativeObservationsAndAllReconvergentTransit
 TEST(ProxyObjective, NamedAndLegacyClockCaptureGiveTheSamePeriodAndKeepEndpointSeeds) {
   Reconvergent c;
   const auto   legacy
-      = late::Proxy(*c.graph, c.library, c.constraints()).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
-  const auto named
-      = late::Proxy(*c.graph, c.library, c.constraints(true)).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
+      = late::Waveform_session(*c.graph, c.library, c.constraints()).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
+  const auto named = late::Waveform_session(*c.graph, c.library, c.constraints(true))
+                         .evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   ASSERT_TRUE(named.certified);
   ASSERT_TRUE(named.feasible_graph);
   EXPECT_EQ(tc::proxy_objective(legacy).achievable_period, tc::proxy_objective(named).achievable_period);
@@ -171,7 +171,7 @@ TEST(ProxyObjective, AsynchronousSlowDomainDoesNotReceiveEligibleEndpointMass) {
       "a"
   };
   limits.complete = true;
-  const auto r    = late::Proxy(*c.graph, c.library, limits).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
+  const auto r = late::Waveform_session(*c.graph, c.library, limits).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   ASSERT_TRUE(r.certified);
   ASSERT_TRUE(r.feasible_graph);
   ASSERT_TRUE(r.achievable_period_ps);
@@ -188,7 +188,8 @@ TEST(ProxyObjective, AsynchronousSlowDomainDoesNotReceiveEligibleEndpointMass) {
   }
   EXPECT_TRUE(slow_domain);
   limits.asynchronous.clear();
-  const auto related = late::Proxy(*c.graph, c.library, limits).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
+  const auto related
+      = late::Waveform_session(*c.graph, c.library, limits).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   ASSERT_TRUE(related.certified);
   EXPECT_FALSE(related.achievable_period_ps);
   EXPECT_THROW(tc::proxy_objective(related), std::invalid_argument);
@@ -214,7 +215,8 @@ TEST(ProxyObjective, ConstantSensitizationKeepsOnlyFeasibleNonUnateTransitions) 
       "main"
   };
   limits.complete   = true;
-  const auto result = late::Proxy(*c.graph, c.library, limits).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
+  const auto result
+      = late::Waveform_session(*c.graph, c.library, limits).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   ASSERT_TRUE(result.certified);
   ASSERT_TRUE(result.feasible_graph);
   const auto objective = tc::proxy_objective(result);
@@ -233,9 +235,9 @@ TEST(ProxyObjective, ConstantSensitizationKeepsOnlyFeasibleNonUnateTransitions) 
 }
 TEST(ProxyObjective, UnsupportedUncapturedOrInconsistentTimingCannotBecomeWeights) {
   Reconvergent c;
-  auto         r = late::Proxy(*c.graph, c.library, c.constraints()).evaluate();
+  auto         r = late::Waveform_session(*c.graph, c.library, c.constraints()).evaluate();
   EXPECT_THROW(tc::proxy_objective(r), std::invalid_argument);
-  r                = late::Proxy(*c.graph, c.library, c.constraints()).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
+  r = late::Waveform_session(*c.graph, c.library, c.constraints()).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   const auto saved = r;
   r.certified      = false;
   EXPECT_THROW(tc::proxy_objective(r), std::invalid_argument);
@@ -281,7 +283,7 @@ TEST(ProxyObjective, SerializedWireDelaysAndPinLoadsRemainInTheObjectiveGraph) {
       {  "a", {{"a", 0}, {"u:A", 10}}, {{0, 1, 1000}}},
       {"u:Y", {{"u:Y", 0}, {"z", 10}}, {{0, 1, 1000}}}
   };
-  late::Proxy proxy(*c.graph, c.library, limits);
+  late::Waveform_session proxy(*c.graph, c.library, limits);
   const auto  zero  = proxy.evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   const auto  wired = proxy.evaluate(&rc, nullptr, {.capture_feasible_graph = true});
   ASSERT_TRUE(wired.certified);

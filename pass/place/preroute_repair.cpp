@@ -501,7 +501,7 @@ Preroute_stage_result preroute_stage(const Result& original, const physical::Tec
           continue;
         }
         const auto pin   = timer.pin(node.pin);
-        auto&      value = feedback.pins[node.pin];
+        auto&      value = feedback.pin(node.pin);
         if (const auto prior = initial_timing.find_label(node.pin); prior != nullptr) {
           value = *prior;
         }

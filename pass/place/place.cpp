@@ -176,139 +176,6 @@ std::string memory_proxy_lef(const std::map<uint64_t, std::string>& memories, co
   return lef.str();
 }
 
-void sat_window_statistics(rapidjson::Value& json, const Satlegalize_report& report, const Satlegalize_options& options,
-                           rapidjson::Document::AllocatorType& allocator) {
-  rapidjson::Value windows(rapidjson::kArrayType);
-  uint64_t         total = 0, minimum = std::numeric_limits<uint64_t>::max(), maximum = 0;
-  for (const auto& window : report.window_stats) {
-    rapidjson::Value entry(rapidjson::kObjectType), bounds(rapidjson::kArrayType);
-    for (double value : {window.bounds.xl, window.bounds.yl, window.bounds.xh, window.bounds.yh}) {
-      bounds.PushBack(value, allocator);
-    }
-    entry.AddMember("bounds_dbu", bounds, allocator);
-    entry.AddMember("movable_cells", static_cast<uint64_t>(window.movable_cells), allocator);
-    entry.AddMember("oversized", window.oversized, allocator);
-    entry.AddMember("trials", window.trials, allocator);
-    entry.AddMember("accepted", window.accepted, allocator);
-    entry.AddMember("accepted_already_aligned_at_trial_start", window.already_aligned, allocator);
-    entry.AddMember("accepted_newly_aligned_at_trial_start", window.accepted - window.already_aligned, allocator);
-    entry.AddMember("conflicts", window.conflicts, allocator);
-    entry.AddMember("unknown", window.unknown, allocator);
-    entry.AddMember("proposed_moved_cells", window.moved_cells, allocator);
-    entry.AddMember("proposed_displacement_dbu", window.displacement_dbu, allocator);
-    entry.AddMember("proposed_max_displacement_dbu", window.max_displacement_dbu, allocator);
-    entry.AddMember("candidate_packing", rapidjson::Value(window.packing_status.c_str(), allocator), allocator);
-    if (options.route_grid) {
-      entry.AddMember("route_utilization", window.route_utilization, allocator);
-      entry.AddMember("source_gap_cells", static_cast<uint64_t>(window.source_gap_cells), allocator);
-      entry.AddMember("source_gap_candidates", static_cast<uint64_t>(window.source_gap_candidates), allocator);
-    }
-    if (options.region_width_um > 0 || options.route_grid) {
-      entry.AddMember("candidate_cells", static_cast<uint64_t>(window.candidate_cells), allocator);
-      entry.AddMember("retained_candidates", static_cast<uint64_t>(window.retained_candidates), allocator);
-      entry.AddMember("spill_eligible_cells", static_cast<uint64_t>(window.spill_eligible_cells), allocator);
-      if (!window.first_no_candidate_cell.empty()) {
-        rapidjson::Value blocker(rapidjson::kObjectType), pose(rapidjson::kArrayType);
-        blocker.AddMember("cell", rapidjson::Value(window.first_no_candidate_cell.c_str(), allocator), allocator);
-        blocker.AddMember("master", rapidjson::Value(window.first_no_candidate_master.c_str(), allocator), allocator);
-        blocker.AddMember("spill_reason", rapidjson::Value(window.first_no_candidate_spill_reason.c_str(), allocator), allocator);
-        const auto& place = window.first_no_candidate_place;
-        for (int64_t value : {place.x, place.y, place.width, place.height}) {
-          pose.PushBack(value, allocator);
-        }
-        blocker.AddMember("xywh_dbu", pose, allocator);
-        blocker.AddMember("orientation", rapidjson::Value(ph::orientation_name(place.orientation).c_str(), allocator), allocator);
-        blocker.AddMember("minimum_connected_slack_ps",
-                          window.first_no_candidate_slack_ps ? rapidjson::Value(*window.first_no_candidate_slack_ps)
-                                                             : rapidjson::Value(rapidjson::kNullType),
-                          allocator);
-        entry.AddMember("first_no_candidate", blocker, allocator);
-      }
-      entry.AddMember("usable_area_dbu2", window.usable_area, allocator);
-      entry.AddMember("movable_area_before_dbu2", window.movable_area_before, allocator);
-      entry.AddMember("movable_area_after_dbu2", window.movable_area_after, allocator);
-      entry.AddMember(
-          "density_before",
-          std::isfinite(window.density_before) ? rapidjson::Value(window.density_before) : rapidjson::Value(rapidjson::kNullType),
-          allocator);
-      entry.AddMember(
-          "density_after",
-          std::isfinite(window.density_after) ? rapidjson::Value(window.density_after) : rapidjson::Value(rapidjson::kNullType),
-          allocator);
-      entry.AddMember("spill_candidates", window.spill_candidates, allocator);
-      entry.AddMember("spilled_cells", window.spilled_cells, allocator);
-      rapidjson::Value neighbors(rapidjson::kArrayType);
-      for (const auto& neighbor : window.neighbors) {
-        rapidjson::Value tile(rapidjson::kObjectType), tile_bounds(rapidjson::kArrayType);
-        for (double value : {neighbor.bounds.xl, neighbor.bounds.yl, neighbor.bounds.xh, neighbor.bounds.yh}) {
-          tile_bounds.PushBack(value, allocator);
-        }
-        tile.AddMember("bounds_dbu", tile_bounds, allocator);
-        tile.AddMember("movable_cells", static_cast<uint64_t>(neighbor.movable_cells), allocator);
-        if (options.route_grid) {
-          tile.AddMember("route_utilization", neighbor.route_utilization, allocator);
-        }
-        tile.AddMember("usable_area_dbu2", neighbor.usable_area, allocator);
-        tile.AddMember("movable_area_before_dbu2", neighbor.movable_area_before, allocator);
-        tile.AddMember("movable_area_after_dbu2", neighbor.movable_area_after, allocator);
-        tile.AddMember("density_before",
-                       std::isfinite(neighbor.density_before) ? rapidjson::Value(neighbor.density_before)
-                                                              : rapidjson::Value(rapidjson::kNullType),
-                       allocator);
-        tile.AddMember("density_after",
-                       std::isfinite(neighbor.density_after) ? rapidjson::Value(neighbor.density_after)
-                                                             : rapidjson::Value(rapidjson::kNullType),
-                       allocator);
-        neighbors.PushBack(tile, allocator);
-      }
-      entry.AddMember("neighbors", neighbors, allocator);
-    }
-    windows.PushBack(entry, allocator);
-    total   += window.movable_cells;
-    minimum  = std::min(minimum, static_cast<uint64_t>(window.movable_cells));
-    maximum  = std::max(maximum, static_cast<uint64_t>(window.movable_cells));
-  }
-  rapidjson::Value counts(rapidjson::kObjectType);
-  counts.AddMember("regions", static_cast<uint64_t>(report.window_stats.size()), allocator);
-  counts.AddMember("total_memberships", total, allocator);
-  counts.AddMember("minimum", report.window_stats.empty() ? uint64_t{0} : minimum, allocator);
-  counts.AddMember("maximum", maximum, allocator);
-  counts.AddMember("mean", report.window_stats.empty() ? 0. : double(total) / report.window_stats.size(), allocator);
-  json.AddMember("window_cell_counts", counts, allocator);
-  json.AddMember("window_stats", windows, allocator);
-  json.AddMember("max_pairs_per_window", options.max_pairs_per_window, allocator);
-  json.AddMember("check_packing", options.check_packing, allocator);
-  json.AddMember("route_peak_floor", options.route_peak_floor, allocator);
-  json.AddMember("max_moved_cells", options.max_moved_cells, allocator);
-  json.AddMember("accepted_already_aligned_at_trial_start", report.already_aligned, allocator);
-  json.AddMember("accepted_newly_aligned_at_trial_start",
-                 static_cast<uint64_t>(report.accepted.size() - report.already_aligned),
-                 allocator);
-  if (options.region_width_um > 0 || options.route_grid) {
-    rapidjson::Value region(rapidjson::kObjectType);
-    region.AddMember("width_um", options.region_width_um, allocator);
-    region.AddMember("height_um", options.region_height_um, allocator);
-    region.AddMember("spill_neighbors", options.spill_neighbors, allocator);
-    region.AddMember("spill_slack_margin_ps", options.spill_slack_margin_ps, allocator);
-    region.AddMember("sampled_windows", report.sampled_windows, allocator);
-    region.AddMember("routing_grid", options.route_grid, allocator);
-    region.AddMember("routing_guidance", options.route_grid && options.route_guidance, allocator);
-    region.AddMember("cross_grid_pairs", report.cross_grid_pairs, allocator);
-    region.AddMember("ordering",
-                     rapidjson::Value(options.route_grid && options.route_guidance
-                                          ? "initial route utilization descending, current cell density tie-break"
-                                          : "current density descending within sampled timing-selected regions",
-                                      allocator),
-                     allocator);
-    region.AddMember("spill_candidates", report.spill_candidates, allocator);
-    region.AddMember("accepted_cell_transfers", report.spilled_cells, allocator);
-    region.AddMember("density_rejected", report.density_rejected, allocator);
-    region.AddMember("region_backoff", false, allocator);
-    region.AddMember("prefix_backoff", false, allocator);
-    json.AddMember("fixed_regions", region, allocator);
-  }
-}
-
 void disambiguate_physical_instances(hhds::Graph& graph) {
   absl::flat_hash_set<std::string> ports;
   for (const auto& [declaration, is_input] : graph.get_io()->decls_in_port_order()) {
@@ -4782,17 +4649,17 @@ Numeric_rc_snapshot estimate_numeric_rc(const Geometry_view& geometry, const Rc_
 
 template <class PinLabel>
 ph::Rc_net export_tree(const Steiner_net& tree, Pin_label driver, size_t pins, PinLabel label) {
-    ph::Rc_net  net;
-    net.driver         = driver;
-    net.wire_length_um = tree.wire_length_um;
-    net.nodes.reserve(tree.node_cap_ff.size());
-    for (size_t i = 0; i < tree.node_cap_ff.size(); ++i) {
-      net.nodes.push_back({i < pins ? label(i) : Pin_label(), tree.node_cap_ff[i]});
-    }
-    net.edges.reserve(tree.edges.size());
-    for (const auto& edge : tree.edges) {
-      net.edges.push_back({edge.from, edge.to, edge.resistance_ohm});
-    }
+  ph::Rc_net net;
+  net.driver         = driver;
+  net.wire_length_um = tree.wire_length_um;
+  net.nodes.reserve(tree.node_cap_ff.size());
+  for (size_t i = 0; i < tree.node_cap_ff.size(); ++i) {
+    net.nodes.push_back({i < pins ? label(i) : Pin_label(), tree.node_cap_ff[i]});
+  }
+  net.edges.reserve(tree.edges.size());
+  for (const auto& edge : tree.edges) {
+    net.edges.push_back({edge.from, edge.to, edge.resistance_ohm});
+  }
   return net;
 }
 
@@ -4808,7 +4675,7 @@ std::shared_ptr<ph::Parasitics> bind_rc_timing(const Numeric_rc_snapshot& snapsh
   const auto label = [&](Rc_pin_id id) { return Pin_label(v.pins[id].instance, v.pins[id].pin); };
   snapshot.each_net([&](const Rc_geometry& g, const Rc_cache::Built& built) {
     const auto& tree = built.rc;
-    auto net = export_tree(tree, label(g.driver), g.pins.size(), [&](size_t i){ return label(g.pins[i].first); });
+    auto        net      = export_tree(tree, label(g.driver), g.pins.size(), [&](size_t i) { return label(g.pins[i].first); });
     result->approximate |= built.approximate;
     result->nets.push_back(std::move(net));
   });
@@ -4816,64 +4683,64 @@ std::shared_ptr<ph::Parasitics> bind_rc_timing(const Numeric_rc_snapshot& snapsh
 }
 
 void write_wire_provenance(const Net_wire_rc& wire, const Options& options) {
-  const double horizontal_r = wire.signal.horizontal_r, horizontal_c = wire.signal.horizontal_c;
-  const double vertical_r = wire.signal.vertical_r, vertical_c = wire.signal.vertical_c;
-  {
-    rapidjson::StringBuffer                    buffer;
-    rapidjson::Writer<rapidjson::StringBuffer> json(buffer);
-    json.StartObject();
-    json.Key("model");
-    json.String("estimated_driver_aware_Steiner_RC");
-    json.Key("rc_pessimism");
-    json.Double(options.rc_pessimism);
-    json.Key("wire_r_c_scale");
-    json.Double(std::sqrt(options.rc_pessimism));
-    json.Key("source");
-    json.String(wire.signal.source.c_str());
-    json.Key("resistance_units");
-    json.String("ohm_per_um");
-    json.Key("capacitance_units");
-    json.String("fF_per_um");
-    for (auto [key, value] : {
-             std::pair{"horizontal_r", horizontal_r},
-             {"horizontal_c", horizontal_c},
-             {  "vertical_r",   vertical_r},
-             {  "vertical_c",   vertical_c}
-    }) {
-      json.Key(key);
-      json.Double(value);
-    }
-    if (options.clock_tree) {
-      json.Key("clock_horizontal_r");
-      json.Double(wire.clock.horizontal_r);
-      json.Key("clock_horizontal_c");
-      json.Double(wire.clock.horizontal_c);
-      json.Key("clock_vertical_r");
-      json.Double(wire.clock.vertical_r);
-      json.Key("clock_vertical_c");
-      json.Double(wire.clock.vertical_c);
-    }
-    json.EndObject();
-    std::ofstream out(options.output_dir + "/wire_rc.json");
-    if (!(out << buffer.GetString() << '\n')) {
-      throw std::runtime_error("cannot write technology RC provenance");
-    }
+  const double                               horizontal_r = wire.signal.horizontal_r, horizontal_c = wire.signal.horizontal_c;
+  const double                               vertical_r = wire.signal.vertical_r, vertical_c = wire.signal.vertical_c;
+  rapidjson::StringBuffer                    buffer;
+  rapidjson::Writer<rapidjson::StringBuffer> json(buffer);
+  json.StartObject();
+  json.Key("model");
+  json.String("estimated_driver_aware_Steiner_RC");
+  json.Key("rc_pessimism");
+  json.Double(options.rc_pessimism);
+  json.Key("wire_r_c_scale");
+  json.Double(std::sqrt(options.rc_pessimism));
+  json.Key("source");
+  json.String(wire.signal.source.c_str());
+  json.Key("resistance_units");
+  json.String("ohm_per_um");
+  json.Key("capacitance_units");
+  json.String("fF_per_um");
+  for (auto [key, value] : {
+           std::pair{"horizontal_r", horizontal_r},
+           {"horizontal_c", horizontal_c},
+           {  "vertical_r",   vertical_r},
+           {  "vertical_c",   vertical_c}
+  }) {
+    json.Key(key);
+    json.Double(value);
+  }
+  if (options.clock_tree) {
+    json.Key("clock_horizontal_r");
+    json.Double(wire.clock.horizontal_r);
+    json.Key("clock_horizontal_c");
+    json.Double(wire.clock.horizontal_c);
+    json.Key("clock_vertical_r");
+    json.Double(wire.clock.vertical_r);
+    json.Key("clock_vertical_c");
+    json.Double(wire.clock.vertical_c);
+  }
+  json.EndObject();
+  std::ofstream out(options.output_dir + "/wire_rc.json");
+  if (!(out << buffer.GetString() << '\n')) {
+    throw std::runtime_error("cannot write technology RC provenance");
   }
 }
 
 std::shared_ptr<ph::Parasitics> estimate_rc(const Geometry_view& geometry, const ph::Technology& tech, const Options& options,
                                             ph::Pin_locations* pin_locations, Rc_cache* cache = nullptr,
                                             Rc_reuse_stats* reuse = nullptr, bool provenance = true) {
-  const auto&  v            = geometry.view;
-  const auto   wire         = technology_net_wire_rc(tech,
-                                           options.liberty,
-                                           options.tech_rc_file,
-                                           options.resistance_ohm_um,
-                                           options.capacitance_ff_um,
-                                           options.rc_pessimism,
-                                           options.technology().cells.contents,
-                                           options.clock_rc_layers());
-  if (provenance) write_wire_provenance(wire, options);
+  const auto& v    = geometry.view;
+  const auto  wire = technology_net_wire_rc(tech,
+                                            options.liberty,
+                                            options.tech_rc_file,
+                                            options.resistance_ohm_um,
+                                            options.capacitance_ff_um,
+                                            options.rc_pessimism,
+                                            options.technology().cells.contents,
+                                            options.clock_rc_layers());
+  if (provenance) {
+    write_wire_provenance(wire, options);
+  }
   const Rc_policy policy{per_um(wire.signal), double(tech.dbu), wire.signal.source};
   const Rc_policy clock_policy{per_um(wire.clock), double(tech.dbu), wire.clock.source};
   const auto      numeric = estimate_numeric_rc(geometry, policy, clock_policy, options.clock_tree, options.full, cache);
@@ -4934,7 +4801,8 @@ std::shared_ptr<Tree_cache> make_tree_cache(const Geometry_view& geometry) {
   return cache;
 }
 timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, const ph::Technology& tech, const Options& options,
-                                             Tree_cache& cache, ph::Parasitics* named, ph::Pin_locations* pin_locations, const Timing_feedback& previous) {
+                                             Tree_cache& cache, ph::Parasitics* named, ph::Pin_locations* pin_locations,
+                                             const Timing_feedback& previous) {
   const auto&              v      = geometry.view;
   const auto&              design = geometry.design;
   const auto               wire   = technology_net_wire_rc(tech,
@@ -4945,19 +4813,26 @@ timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, cons
                                            options.rc_pessimism,
                                            options.technology().cells.contents,
                                            options.clock_rc_layers());
-  if (named) write_wire_provenance(wire, options);
-  auto identity = hash_util::combine64(0x67705f74726565ULL, v.rc_layout->identity);
+  if (named) {
+    write_wire_provenance(wire, options);
+  }
+  auto                     identity = hash_util::combine64(0x67705f74726565ULL, v.rc_layout->identity);
   timing::fast::Wire_trees trees;
-  trees.topology = cache.topology;
-  trees.node_start.reserve(cache.tree_net.size() + 1);
-  trees.edge_start.reserve(cache.tree_net.size() + 1);
-  trees.node_start.push_back(0);
-  trees.edge_start.push_back(0);
-  trees.node_cap_ff.reserve(cache.topology->pin_label.size() * 2);
-  trees.edges.reserve(cache.topology->pin_label.size() * 2);
+  if (named) {
+    named->approximate = true;  // a GP checkpoint
+    named->nets.reserve(cache.tree_net.size());
+  } else {
+    trees.topology = cache.topology;
+    trees.node_start.reserve(cache.tree_net.size() + 1);
+    trees.edge_start.reserve(cache.tree_net.size() + 1);
+    trees.node_start.push_back(0);
+    trees.edge_start.push_back(0);
+    trees.node_cap_ff.reserve(cache.topology->pin_label.size() * 2);
+    trees.edges.reserve(cache.topology->pin_label.size() * 2);
+  }
   initialize_flute_tables();
   std::vector<std::pair<double, double>> xy;
-  std::vector<float> criticality;
+  std::vector<float>                     criticality;
   for (size_t k = 0; k < cache.tree_net.size(); ++k) {
     const auto net   = cache.tree_net[k];
     const int  begin = design.flat_net2pin_start[net], end = design.flat_net2pin_start[net + 1];
@@ -4966,24 +4841,32 @@ timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, cons
       xy.push_back(geometry.pin_position(p, geometry.pin_offset(p)));
     }
     criticality.clear();
-    if (options.refine_critical_trees && end-begin <= 32) {
-      for (int p=begin; p<end; ++p) {
-        const auto& pin=v.pins[p];
+    if (options.refine_critical_trees && end - begin <= 32) {
+      for (int p = begin; p < end; ++p) {
+        const auto& pin = v.pins[p];
         criticality.push_back(previous.pin_rank(pin.instance, pin.pin).criticality);
       }
     }
-    const auto driver = cache.topology->driver_index[k];
-    const auto& tree = cache.nets[k].update(xy, driver, per_um(options.clock_tree && v.ignored.clock_nets.at(net) ? wire.clock : wire.signal), tech.dbu, criticality);
+    const auto  driver = cache.topology->driver_index[k];
+    const auto& tree   = cache.nets[k].update(xy,
+                                              driver,
+                                              per_um(options.clock_tree && v.ignored.clock_nets.at(net) ? wire.clock : wire.signal),
+                                              tech.dbu,
+                                              criticality);
     if (named) {
       const auto label = [&](size_t pin) { return cache.topology->pin_label[cache.topology->net_pin_start[k] + pin]; };
       named->nets.push_back(export_tree(tree, label(driver), xy.size(), label));
-      for (size_t i=0; i<xy.size(); ++i) {
-        if (pin_locations) pin_locations->emplace(label(i), xy[i]);
+      for (size_t i = 0; i < xy.size(); ++i) {
+        if (pin_locations) {
+          pin_locations->emplace(label(i), xy[i]);
+        }
         identity = hash_util::combine64(identity, rc_double_bits(xy[i].first));
         identity = hash_util::combine64(identity, rc_double_bits(xy[i].second));
       }
-      for (const auto cap: tree.node_cap_ff) identity = hash_util::combine64(identity, rc_double_bits(cap));
-      for (const auto& edge: tree.edges) {
+      for (const auto cap : tree.node_cap_ff) {
+        identity = hash_util::combine64(identity, rc_double_bits(cap));
+      }
+      for (const auto& edge : tree.edges) {
         identity = hash_util::combine64(identity, (uint64_t(edge.from) << 32) | edge.to);
         identity = hash_util::combine64(identity, rc_double_bits(edge.resistance_ohm));
       }
@@ -4998,7 +4881,9 @@ timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, cons
     trees.node_start.push_back(static_cast<uint32_t>(trees.node_cap_ff.size()));
     trees.edge_start.push_back(static_cast<uint32_t>(trees.edges.size()));
   }
-  if (named) named->identity = std::format("{:016x}", identity);
+  if (named) {
+    named->identity = std::format("{:016x}", identity);
+  }
   return trees;
 }
 // Attach the view's cell poses and IO terminal positions to its RC estimate,
@@ -6311,7 +6196,7 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
       const auto  parasitics = estimate_rc(Geometry_view{v, d}, tech, options, nullptr, nullptr, nullptr, false);
       const auto& timer      = options.chunk_timing ? options.chunk_timing : options.gp_rank;
       const auto  fb         = prects_data_timing(timer({source.graph, parasitics, v.ignored}), v.ignored);
-      if (!fb.ranking) {
+      if (!fb.ranking()) {
         windows.resize(d.flat_net2pin_start.size() - 1, {INFINITY, INFINITY});
       }
       slack_ps.assign(d.flat_net2pin_start.size() - 1, INFINITY);
@@ -6319,8 +6204,8 @@ bool plan_color_chunks(View& v, const Options& options, const std::vector<Hint_s
         for (int k = d.flat_net2pin_start[n]; k < d.flat_net2pin_start[n + 1]; ++k) {
           const auto& pin   = v.pins.at(d.flat_net2pin[k]);
           const auto  label = pin.label();
-          if (fb.ranking) {
-            if (auto p = fb.ranking->find(label); p && !p->clock && std::isfinite(p->slack)) {
+          if (fb.ranking()) {
+            if (auto p = fb.ranking()->find(label); p && !p->clock && std::isfinite(p->slack)) {
               slack_ps[n] = std::min(slack_ps[n], p->slack * fb.time_unit_ps);
             }
           } else if (auto p = fb.find_label(label); p && !p->clock && p->slack && std::isfinite(*p->slack)) {
@@ -7088,10 +6973,10 @@ bool gui_timing_feedback(const Timing_feedback& fb, gui::Timing_query& q, const 
         it->second = std::min(it->second, value);
       }
     };
-    if (fb.ranking && fb.ranking->layout) {
-      const auto& rank = *fb.ranking;
-      for (size_t i = 0; i < rank.pins.size() && i < rank.layout->labels.size(); ++i) {
-        record(rank.layout->labels[i], rank.pins[i].slack, rank.pins[i].clock);
+    if (fb.ranking() && fb.ranking()->layout) {
+      const auto& rank = *fb.ranking();
+      for (size_t i = 0; i < rank.values.size() && i < rank.layout->labels.size(); ++i) {
+        record(rank.layout->labels[i], rank.values[i].slack, rank.values[i].clock);
       }
     } else {
       fb.for_each_pin([&](const auto& label, const auto& pin) {
@@ -7126,9 +7011,9 @@ bool gui_timing_feedback(const Timing_feedback& fb, gui::Timing_query& q, const 
   }
   // A ranking evaluation has no sign-off WNS/TNS (and the shared detailed-evaluation allowance must not be spent here):
   // report the worst pin slack as an estimate and leave TNS unknown.
-  if (!q.full && fb.ranking) {
+  if (!q.full && fb.ranking()) {
     double worst = std::numeric_limits<double>::infinity();
-    for (const auto& pin : fb.ranking->pins) {
+    for (const auto& pin : fb.ranking()->values) {
       if (!pin.clock && std::isfinite(pin.slack)) {
         worst = std::min(worst, pin.slack);
       }
@@ -13262,12 +13147,21 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
           // Trial coordinates must not change the topology retained by the accepted placement.
           checkpoint.parasitics = estimate_rc(geometry, tech, rc_options, pin_locations);
         } else {
-          if (!tree_cache) tree_cache = make_tree_cache(geometry);
+          if (!tree_cache) {
+            tree_cache = make_tree_cache(geometry);
+          }
           checkpoint.parasitics = from_trees ? tree_cache->skeleton : std::make_shared<ph::Parasitics>();
-          wire_trees = estimate_wire_trees(geometry, tech, rc_options, *tree_cache,
-                                           from_trees ? nullptr : checkpoint.parasitics.get(), pin_locations, final_gp_timing);
+          wire_trees            = estimate_wire_trees(geometry,
+                                                      tech,
+                                                      rc_options,
+                                                      *tree_cache,
+                                                      from_trees ? nullptr : checkpoint.parasitics.get(),
+                                                      pin_locations,
+                                                      final_gp_timing);
         }
-        if (!from_trees) record_poses(*checkpoint.parasitics, geometry);
+        if (!from_trees) {
+          record_poses(*checkpoint.parasitics, geometry);
+        }
         // Propagation belongs to untimed GP. Do not defer STA to finish jumps.
         final_gp_timing_started |= final_timing;
         auto timing              = prects_data_timing(
@@ -13287,18 +13181,18 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         last_final_timing_iteration          = iteration;
         Prects_networks controls;
         const auto*     active_controls = &controls;
-        if (planning_refresh && ranking && timing.ranking && timing.ranking->layout
-            && timing.ranking->pins.size() == timing.ranking->layout->labels.size()) {
+        if (planning_refresh && ranking && timing.ranking() && timing.ranking()->layout
+            && timing.ranking()->values.size() == timing.ranking()->layout->labels.size()) {
           std::vector<size_t> clock_pins;
-          for (size_t i = 0; i < timing.ranking->pins.size(); ++i) {
-            if (timing.ranking->pins[i].clock) {
+          for (size_t i = 0; i < timing.ranking()->values.size(); ++i) {
+            if (timing.ranking()->values[i].clock) {
               clock_pins.push_back(i);
             }
           }
-          if (planning_clock_layout != timing.ranking->layout || planning_clock_pins != clock_pins) {
+          if (planning_clock_layout != timing.ranking()->layout || planning_clock_pins != clock_pins) {
             snapshot_frame(checkpoint.floorplan, geometry);
             planning_controls     = timing_weight_controls(checkpoint, options, timing, weight_roles);
-            planning_clock_layout = timing.ranking->layout;
+            planning_clock_layout = timing.ranking()->layout;
             planning_clock_pins   = std::move(clock_pins);
           }
           active_controls = &planning_controls;

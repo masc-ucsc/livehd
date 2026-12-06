@@ -22,6 +22,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,6 +53,7 @@ struct Physical_sample {
     std::string_view module;         // the region module; empty: not a cell of a mapped region (a cell the flow added)
     std::string_view cell;           // its name in the body
     bool             state = false;  // a register of the body, not a cell of the cover
+    std::optional<std::string_view> occurrence{};   // hierarchy path before placement shortens a physical name
   };
   std::string                                           stage;   // fp, macro or final
   std::string                                           timing;  // the engine and model of the slacks
@@ -79,6 +81,7 @@ struct Physical_record {
     // Wire length down to the cells it feeds: net_um plus the nets of the cells the flow added behind it (repair
     // buffers). The same as net_um on a net that was not split. A lumped RC of this length is not its delay.
     float    tree_um                       = 0;
+    float    wire_delay_ps                 = 0;  // maximum Elmore delay to a sink of the measured root
     bool     operator==(const Root&) const = default;
   };
   // One port bit of a region as the placement and the timer saw it.

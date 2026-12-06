@@ -15,6 +15,7 @@
 #include "inou/lefdef/routing_rules.hpp"
 #include "inou/lefdef/tech_profile.hpp"
 #include "prects_networks.hpp"
+#include "rapidjson/document.h"
 
 namespace livehd::placement {
 struct Satlegalize_route_grid {
@@ -120,6 +121,8 @@ struct Satlegalize_report {
   std::vector<Satlegalize_alignment>  accepted;
   std::vector<Satlegalize_checkpoint> checkpoints;
 };
+void sat_window_statistics(rapidjson::Value& json, const Satlegalize_report& report, const Satlegalize_options& options,
+                           rapidjson::Document::AllocatorType& allocator);
 struct Satlegalize_route_quality {
   double overflow = 0, peak = 0;
   int    blocked_pins = 0, unroutable_nets = 0;

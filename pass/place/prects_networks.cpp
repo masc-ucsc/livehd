@@ -183,13 +183,13 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
   const Name_set reset_pin_names = view(roles.reset_pins), clock_pin_names = view(roles.clock_pins), pin_names = view(roles.pins);
   // A ranking names every pin it knows as "instance:pin" (a terminal by its bare name): the pins a clock reaches are collected
   // once, instead of a string search over all its labels for every connection.
-  const bool ranked_clocks = timing.ranking && timing.ranking->layout
-                             && timing.ranking->layout->labels.size() == timing.ranking->pins.size();
+  const bool     ranked_clocks
+      = timing.ranking() && timing.ranking()->layout && timing.ranking()->layout->labels.size() == timing.ranking()->values.size();
   Name_set   clock_labels;
   if (ranked_clocks) {
-    const auto& labels = timing.ranking->layout->labels;
+    const auto& labels = timing.ranking()->layout->labels;
     for (size_t i = 0; i < labels.size(); ++i) {
-      if (timing.ranking->pins[i].clock) {
+      if (timing.ranking()->values[i].clock) {
         clock_labels.insert(labels[i]);
       }
     }
@@ -233,8 +233,9 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
       // a port, or a pin that is not its cell's clock pin (decided below, once the cell is known).
       // pin_rank reads "instance:pin", and "instance/pin" only when the first spelling is not in the ranking at all.
       const bool sta_clock = !ranked_clocks ? timing.is_clock_pin(c.instance, c.pin)
-                             : clock_labels.contains(conn_label)
-                                 || (!terminal && clock_labels.contains(conn_slashed) && timing.ranking->find(conn_label) == nullptr);
+                                            : clock_labels.contains(conn_label)
+                                                  || (!terminal && clock_labels.contains(conn_slashed)
+                                                      && timing.ranking()->find(conn_label) == nullptr);
       if (sta_clock) {
         mark_clock(n);
         if (!roles.override_controls) {
@@ -374,12 +375,6 @@ Prects_networks prects_networks(const physical::Technology& tech, const physical
 timing::Feedback prects_data_timing(timing::Feedback result, const Prects_networks& networks) {
   for (const auto& pin : networks.pins) {
     result.erase_pin(pin);
-    if (result.ranking) {
-      const auto index = result.ranking->layout->find(pin);
-      if (index < result.ranking->pins.size()) {
-        result.ranking->pins[index] = {};
-      }
-    }
   }
   std::erase_if(result.path, [&](const auto& pin) { return networks.pins.contains(pin); });
   return result;

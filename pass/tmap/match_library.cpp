@@ -36,6 +36,10 @@ struct Entry {
 
 }  // namespace
 
+float Gate::loaded_delay(unsigned pin, float slew_ps, float load_ff) const {
+  return arcs[pin].delay.empty() ? delay[pin] : worst(arcs[pin].delay, slew_ps, load_ff);
+}
+
 std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_cell> cells, const liberty::timing::Library* timing,
                                                   std::string& why) {
   Match_library lib;

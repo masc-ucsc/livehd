@@ -56,7 +56,7 @@ struct Arc {
   Arc_kind kind   = Arc_kind::combinational;
   // First of corners * 6 table ids: [corner][delay, slew, constraint][rise, fall]; no_index when absent.
   uint32_t tables = no_index;
-  uint16_t role = 0;  // Liberty timing_type within this pin
+  uint16_t role   = 0;         // Liberty timing_type within this pin
   uint32_t when   = no_index;  // index into Cell_types::conditions(); no_index without a `when`
 };
 
@@ -80,12 +80,12 @@ struct Type {
   // Cells the engine does not time; their pins are reported as unsupported instead of timed. A synchronous memory
   // macro (clocked reads, setup checks, no combinational arc) is not `memory` here: it is timed like a flip-flop.
   bool        latch = false, memory = false, clock_gate = false;
-  bool        characterized_gate = false;
+  bool                  characterized_gate = false, characterized_memory = false;
   Clock_shape clock_shape;
   std::vector<uint16_t> logic_inputs, constant_outputs;
-  bool conditional = false;
+  bool                  conditional = false;
 
-  bool        untimed() const { return memory || (clock_gate ? !characterized_gate : latch); }
+  bool untimed() const { return (memory && !characterized_memory) || (clock_gate ? !characterized_gate : latch); }
 };
 
 struct Pooled_table {
@@ -152,7 +152,7 @@ public:
   }
   [[nodiscard]] float lookup(uint32_t table, const Query& query) const;
 
-  [[nodiscard]] std::optional<uint64_t> condition_truth(uint32_t index) const { return condition_truths_[index]; }
+  [[nodiscard]] std::optional<uint64_t>         condition_truth(uint32_t index) const { return condition_truths_[index]; }
   [[nodiscard]] const std::string&              condition(uint32_t index) const { return conditions_[index]; }
   // What the build left out or substituted; one line each, never silent.
   [[nodiscard]] const std::vector<std::string>& diagnostics() const { return diagnostics_; }
@@ -187,7 +187,7 @@ private:
   std::vector<Pooled_table>                 tables_;
   std::vector<Axis>                         axes_;
   std::vector<float>                        axis_values_, values_;
-  std::vector<std::optional<uint64_t>> condition_truths_;
+  std::vector<std::optional<uint64_t>>      condition_truths_;
   std::vector<std::string>                  conditions_, diagnostics_;
   std::unordered_map<std::string, uint32_t> by_name_;
   std::unordered_map<std::string, uint32_t> axis_by_content_;

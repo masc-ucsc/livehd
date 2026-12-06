@@ -136,7 +136,7 @@ TEST(DominoTimingModel, OneSequentialCellPerVariantWithTheRegisterArcsUnswapped)
   late::Constraints constraints;
   constraints.clocks["clk"] = {.period_ps = 100, .roots = {"clk"}};
   constraints.complete      = true;
-  const auto result         = late::Proxy(*circuit.graph, circuit.library, constraints, 0, generation, cells).evaluate();
+  const auto result         = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, generation, cells).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(result.model_generation, generation);
   EXPECT_EQ(result.fractional_endpoints, 2U);
@@ -164,7 +164,7 @@ TEST(DominoTimingModel, NullCoefficientsAreUnsupportedAndNullCapacitancesStayAbs
   late::Constraints constraints;
   constraints.clocks["clk"] = {.period_ps = 100, .roots = {"clk"}};
   constraints.complete      = true;
-  const auto result         = late::Proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
+  const auto result         = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
   EXPECT_FALSE(result.certified);
   EXPECT_TRUE(contains(result.unsupported, "d: domino setup_eval_ps is null (unmeasured)"));
   EXPECT_TRUE(contains(result.unsupported, "missing Liberty input capacitance: d:CLK"));

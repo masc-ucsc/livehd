@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -51,6 +52,8 @@ struct Tmap_options {
   // What a placement of this design measured at the roots of an earlier mapping (todo 2t-tmap, step 5). A provider
   // that keeps a cover applies it to a region it maps whose logic is the one that was measured. Null: none.
   std::shared_ptr<const Physical_record> physical;
+  std::optional<double>                  timing_window_percent;  // recorded timing in cold cover rounds, when selected
+
   std::function<bool(std::string_view)> admission;        // optional cancellation/resource admission
 };
 

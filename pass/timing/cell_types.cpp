@@ -213,12 +213,16 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
       }
     }
     if (inputs.size() <= 6) {
-      for (const auto& name : inputs) type.logic_inputs.push_back(local.at(name));
+      for (const auto& name : inputs) {
+        type.logic_inputs.push_back(local.at(name));
+      }
       if (!reference.sequential && !reference.memory && !reference.latch) {
         for (const auto& name : outputs) {
-          const auto truth = liberty::function_truth(reference.pins.at(name).function, inputs);
+          const auto truth                                      = liberty::function_truth(reference.pins.at(name).function, inputs);
           types.pins_[type.first_pin + local.at(name)].function = truth;
-          if (truth == 0 || truth == ~uint64_t{0}) type.constant_outputs.push_back(local.at(name));
+          if (truth == 0 || truth == ~uint64_t{0}) {
+            type.constant_outputs.push_back(local.at(name));
+          }
         }
       }
     }
@@ -279,13 +283,13 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
     for (const auto& [pin_name, pin] : reference.pins) {
       const auto pin_slot            = type.first_pin + local.at(pin_name);
       types.pin_first_arc_[pin_slot] = static_cast<uint32_t>(types.arcs_.size());
-      std::map<std::string,uint16_t> roles;
+      std::map<std::string, uint16_t> roles;
       std::map<std::string, unsigned> ordinal;  // among the arcs of this pin with the same key
       for (const auto& arc : pin.arcs) {
         const auto key = key_of(arc);
         const auto nth = ordinal[key]++;
         Arc        entry;
-        entry.role = roles.try_emplace(arc.type, roles.size()).first->second;
+        entry.role         = roles.try_emplace(arc.type, roles.size()).first->second;
         entry.to           = local.at(pin_name);
         const auto related = local.find(arc.related_pin);
         const auto sort    = classify(arc.type);
@@ -323,9 +327,11 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
           entry.when = static_cast<uint32_t>(types.conditions_.size());
           types.conditions_.push_back(arc.when);
           type.conditional = true;
-          auto truth = liberty::function_truth(arc.when, inputs);
+          auto truth       = liberty::function_truth(arc.when, inputs);
           types.condition_truths_.push_back(truth);
-          if (!truth) types.diagnostics_.push_back(std::format("{}: unevaluated timing condition {}", cell_name, arc.when));
+          if (!truth) {
+            types.diagnostics_.push_back(std::format("{}: unevaluated timing condition {}", cell_name, arc.when));
+          }
         }
         entry.tables = static_cast<uint32_t>(types.arc_tables_.size());
         for (size_t k = 0; k < count; ++k) {
@@ -379,18 +385,12 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
         }
       }
     }
-    // A synchronous memory macro (an SRAM such as a fakeram: clock-to-output reads and setup checks on its inputs,
-    // no combinational arc) is timed like a flip-flop. A memory with a combinational (asynchronous) read stays
-    // untimed: its read arcs would form loops through the write side that the engine does not model.
+    // Liberty supplies the paths of a memory macro. A write setup/hold check is
+    // an endpoint, while an asynchronous read is a combinational address/data
+    // arc. Storage introduces no implicit path back to a write input.
     if (type.memory) {
-      bool clocked = false, combinational = false;
       for (uint32_t a = type.first_arc; a < type.first_arc + type.arc_count; ++a) {
-        const auto kind = types.arcs_[a].kind;
-        clocked         = clocked || kind == Arc_kind::launch_rise || kind == Arc_kind::setup_rise;
-        combinational   = combinational || kind == Arc_kind::combinational;
-      }
-      if (clocked && !combinational) {
-        type.memory = false;
+        type.characterized_memory |= types.arcs_[a].kind != Arc_kind::ignored;
       }
     }
     types.by_name_.emplace(cell_name, static_cast<uint32_t>(types.types_.size()));
@@ -448,9 +448,9 @@ size_t Cell_types::bytes() const {
   const auto of
       = [](const auto& vector) { return vector.capacity() * sizeof(typename std::decay_t<decltype(vector)>::value_type); };
   size_t total = of(types_) + of(pins_) + of(arcs_) + of(arc_tables_) + of(caps_) + of(max_cap_) + of(max_tran_) + of(tables_)
-                 + of(axes_) + of(axis_values_) + of(values_);
+                 + of(axes_) + of(axis_values_) + of(values_) + of(condition_truths_);
   for (const auto& type : types_) {
-    total += type.name.capacity();
+    total += type.name.capacity() + of(type.logic_inputs) + of(type.constant_outputs);
   }
   for (const auto& pin : pins_) {
     total += pin.name.capacity();

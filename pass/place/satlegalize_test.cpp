@@ -40,7 +40,7 @@ struct Fixture {
     fp.nets = {
         {"n", {{"driver", "Y"}, {"sink", "A"}}}
     };
-    timing.pins["sink:A"].slack = -1;
+    timing.pin("sink:A").slack = -1;
   }
 };
 }  // namespace
@@ -93,11 +93,11 @@ TEST(Satlegalize, DenseRankingPreservesCriticalPairs) {
   Fixture named, dense;
   auto    layout = std::make_shared<timing::Feedback::Ranking::Layout>();
   layout->labels = {"sink:A"};
-  dense.timing.pins.clear();
+  dense.timing.make_detailed();
   dense.timing.ranking_only = true;
-  auto& rank                = dense.timing.ranking.emplace();
+  auto& rank                = dense.timing.make_ranking();
   rank.layout               = layout;
-  rank.pins                 = {
+  rank.values               = {
       {-1, false}
   };
   Satlegalize_options options;
@@ -135,7 +135,7 @@ TEST(Satlegalize, MissingGridUnknownAndFixedSpaceFallBack) {
 }
 TEST(Satlegalize, SharedClockNetIsProtectedEvenForDataSink) {
   Fixture f;
-  f.timing.pins["driver:Y"].clock = true;
+  f.timing.pin("driver:Y").clock  = true;
   const auto original             = f.fp.components;
   const auto report               = satlegalize(f.tech, f.fp, f.timing, Satlegalize_options{});
   EXPECT_TRUE(report.accepted.empty());
@@ -155,8 +155,8 @@ TEST(Satlegalize, CompetingPairsKeepAcceptedPrefix) {
   third.place.y              = 400;
   f.fp.components.push_back(third);
   f.fp.nets.front().connections.push_back({"third", "A"});
-  f.timing.pins["sink:A"].slack  = -2;
-  f.timing.pins["third:A"].slack = -1;
+  f.timing.pin("sink:A").slack  = -2;
+  f.timing.pin("third:A").slack = -1;
   Satlegalize_options options;
   options.move_rows       = 2;
   options.max_candidates  = 32;
@@ -419,7 +419,7 @@ Fixture overflow_fixture() {
     place.status = physical::Status::PLACED;
     f.fp.components.push_back({name, "cell", place});
     f.fp.nets.push_back({name, {{name, "Y"}}});
-    f.timing.pins[name + ":Y"].slack = 1;
+    f.timing.pin(name + ":Y").slack = 1;
   }
   return f;
 }
@@ -485,9 +485,9 @@ TEST(Satlegalize, SpillRequiresCompletePositiveNonclockTimingInPicoseconds) {
     for (size_t i = 2; i < f.fp.components.size(); ++i) {
       const auto pin = f.fp.components[i].name + ":Y";
       if (guard == 0) {
-        f.timing.pins.erase(pin);
+        f.timing.erase_pin(pin);
       } else if (guard == 1) {
-        f.timing.pins[pin].clock = true;
+        f.timing.pin(pin).clock = true;
       } else if (guard == 2) {
         options.spill_slack_margin_ps = 1001;
       } else {
@@ -508,7 +508,7 @@ TEST(Satlegalize, RecipientAggregateDensityRejectsWholeModel) {
   place.status = physical::Status::PLACED;
   f.fp.components.push_back({name, "cell", place});
   f.fp.nets.push_back({name, {{name, "Y"}}});
-  f.timing.pins[std::string(name) + ":Y"].slack = 1;
+  f.timing.pin(std::string(name) + ":Y").slack = 1;
   // Existing GP cells outside the region are immutable, including overlaps.
   // They occupy one geometric slot but count all three footprints in density.
   for (unsigned i = 0; i < 3; ++i) {
@@ -615,7 +615,7 @@ TEST(Satlegalize, MovableObstructionUsesChosenPoseInsteadOfFrozenGpPose) {
   place.status = physical::Status::PLACED;
   f.fp.components.push_back({"blocker", "blocker", place});
   f.fp.nets.push_back({"blocker_data", {{"blocker", "Y"}}});
-  f.timing.pins["blocker:Y"].slack = 1;
+  f.timing.pin("blocker:Y").slack  = 1;
   auto options                     = spill_options();
   options.region_width_um          = 8;
   options.region_height_um         = 2;
@@ -696,8 +696,8 @@ TEST(Satlegalize, FixedRegionChoosesDensestAmongBoundedTimingSeeds) {
       "other",
       {{a.name, "Y"}, {b.name, "A"}}
   });
-  f.timing.pins["sink:A"].slack      = -10;
-  f.timing.pins[b.name + ":A"].slack = -1;
+  f.timing.pin("sink:A").slack      = -10;
+  f.timing.pin(b.name + ":A").slack = -1;
   for (unsigned i = 0; i < 3; ++i) {
     a.name    = "dense" + std::to_string(i);
     a.place.x = 1000 + 100 * i;
@@ -761,11 +761,11 @@ TEST(Satlegalize, UsedRecipientMustBeLegalEvenWhenItsAggregateLoadFalls) {
     const auto name = "large" + std::to_string(i);
     append(name, "large", i < 2 ? 0 : 100, i % 2 ? 400 : 200, 300, 200);
     f.fp.nets.push_back({name, {{name, "Y"}}});
-    f.timing.pins[name + ":Y"].slack = 1;
+    f.timing.pin(name + ":Y").slack = 1;
   }
   append("escape", "small", 200, 200, 100, 200);
   f.fp.nets.push_back({"escape", {{"escape", "Y"}}});
-  f.timing.pins["escape:Y"].slack = 1;
+  f.timing.pin("escape:Y").slack = 1;
   physical::Macro block;
   block.klass             = "BLOCK";
   block.width             = 1;
@@ -800,7 +800,7 @@ TEST(Satlegalize, CandidateFailureDiagnosticCountsWholeWindowAndProtectedEndpoin
   Ann_place obstacle(0, 0, 200, 200);
   obstacle.status = physical::Status::FIXED;
   f.fp.components.push_back({"obstacle", "fixed_macro", obstacle});
-  f.timing.pins["driver:Y"].slack = -2;
+  f.timing.pin("driver:Y").slack  = -2;
   auto options                    = spill_options();
   options.move_sites = options.move_rows = 0;
   const auto original                    = f.fp.components;
@@ -841,11 +841,11 @@ TEST(Satlegalize, CandidateFailureDiagnosticExplainsSpillTimingEligibility) {
     options.move_sites = options.move_rows = 0;
     options.spill_slack_margin_ps          = 20;
     if (reason == 0) {
-      f.timing.pins.erase(pin);
+      f.timing.erase_pin(pin);
     } else if (reason == 1) {
-      f.timing.pins[pin].clock = true;
+      f.timing.pin(pin).clock = true;
     } else if (reason == 2) {
-      f.timing.pins[pin].slack = .01;
+      f.timing.pin(pin).slack = .01;
     }
     const auto original = f.fp.components;
     const auto report   = satlegalize(f.tech, f.fp, f.timing, options);
@@ -967,7 +967,7 @@ TEST(Satlegalize, RoutingGuidancePrioritizesHottestMapBinWithMatchedDensityContr
         "other",
         {{a.name, "Y"}, {b.name, "A"}}
     });
-    f.timing.pins[b.name + ":A"].slack = -1;
+    f.timing.pin(b.name + ":A").slack = -1;
     for (unsigned i = 0; i < 3; ++i) {
       a.name    = "dense" + std::to_string(i);
       a.place.x = 1000 + 100 * i;
@@ -1088,9 +1088,9 @@ TEST(Satlegalize, PerWindowTrialCapReachesAnotherCongestionBin) {
         "other",
         {{driver.name, "Y"}, {sink.name, "A"}}
     });
-    f.timing.pins["sink:A"].slack       = -3;
-    f.timing.pins["third:A"].slack      = -2;
-    f.timing.pins["other_sink:A"].slack = -1;
+    f.timing.pin("sink:A").slack        = -3;
+    f.timing.pin("third:A").slack       = -2;
+    f.timing.pin("other_sink:A").slack  = -1;
     auto grid                           = route_grid(f.fp.die, 2, 1);
     grid->horizontal                    = {2, 1};
     auto options                        = grid_options(grid);
@@ -1231,8 +1231,8 @@ TEST(Satlegalize, RoutingGridRejectsSecondaryCrossBinPairButKeepsBoundaryMembers
       "other",
       {{driver.name, "Y"}, {sink.name, "A"}}
   });
-  f.timing.pins["sink:A"].slack         = -2;
-  f.timing.pins[sink.name + ":A"].slack = -1;
+  f.timing.pin("sink:A").slack          = -2;
+  f.timing.pin(sink.name + ":A").slack  = -1;
   auto obstacle_master                  = f.tech.macros.at("cell");
   obstacle_master.width                 = 1;
   obstacle_master.pins.clear();

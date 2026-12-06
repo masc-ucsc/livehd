@@ -287,12 +287,12 @@ TEST_F(PhysicalSession, RegisteredResetCutChangesDownstreamSlackWithoutChangingL
   const auto                          full = session.evaluate(graph, rc);
   const std::set<std::string>         cuts{"reset_stage:Q", "mix:B"};
   const auto                          data = session.evaluate(graph, rc, cuts);
-  ASSERT_TRUE(full.dense);
-  ASSERT_TRUE(data.dense);
-  EXPECT_TRUE(full.pins.empty());
-  EXPECT_TRUE(data.pins.empty());
-  EXPECT_EQ(full.dense->index, data.dense->index);
-  EXPECT_NE(full.dense->values.data(), data.dense->values.data());
+  ASSERT_TRUE(full.detailed());
+  ASSERT_TRUE(data.detailed());
+  EXPECT_TRUE(full.detailed()->names.empty());
+  EXPECT_TRUE(data.detailed()->names.empty());
+  EXPECT_EQ(full.detailed()->layout, data.detailed()->layout);
+  EXPECT_NE(full.detailed()->values.data(), data.detailed()->values.data());
   ASSERT_TRUE(full.at_pin("y").slack);
   ASSERT_TRUE(data.at_pin("y").slack);
   EXPECT_GT(*data.at_pin("y").slack, *full.at_pin("y").slack + 1);
@@ -331,8 +331,8 @@ TEST_F(PhysicalSession, RegisteredResetCutChangesDownstreamSlackWithoutChangingL
   }
   livehd::opentimer::Physical_session fresh_moved(options);
   const auto                          moved_data = session.evaluate(graph, moved, cuts);
-  ASSERT_TRUE(moved_data.dense);
-  EXPECT_EQ(moved_data.dense->index, full.dense->index);
+  ASSERT_TRUE(moved_data.detailed());
+  EXPECT_EQ(moved_data.detailed()->layout, full.detailed()->layout);
   EXPECT_FALSE(moved_data.at_pin("mix:B").arrival);
   compare(moved_data, fresh_moved.evaluate(graph, moved, cuts));
   reset.attr(livehd::attrs::place).set(original_pose);
@@ -388,7 +388,7 @@ TEST_F(PhysicalSession, RankingTracksRcAndGateChangesWithoutPublishingDetailedTi
   Circuit                             initial(false, false, 100);
   const auto                          first = session.evaluate(initial.graph, initial.rc, {}, Purpose::ranking);
   ASSERT_TRUE(first.ranking_only);
-  ASSERT_TRUE(first.ranking);
+  ASSERT_TRUE(first.ranking());
   ASSERT_TRUE(std::isfinite(first.pin_rank("PIN", "y").slack));
   EXPECT_FALSE(first.has_pins());
   EXPECT_FALSE(first.wns);
@@ -398,7 +398,7 @@ TEST_F(PhysicalSession, RankingTracksRcAndGateChangesWithoutPublishingDetailedTi
   Circuit    longer(false, false, 10000);
   const auto moved = session.evaluate(longer.graph, longer.rc, {}, Purpose::ranking);
   ASSERT_TRUE(std::isfinite(moved.pin_rank("PIN", "y").slack));
-  EXPECT_EQ(first.ranking->layout, moved.ranking->layout);
+  EXPECT_EQ(first.ranking()->layout, moved.ranking()->layout);
   EXPECT_LT(moved.pin_rank("PIN", "y").slack, first.pin_rank("PIN", "y").slack);
   Circuit                             changed(true, false, 10000);
   const auto                          repowered = session.evaluate(changed.graph, changed.rc, {}, Purpose::ranking);
@@ -474,14 +474,14 @@ TEST_F(PhysicalSession, BoundPinIdsSurviveLongNamesAndChangingRcNodeOrder) {
     }
     const auto ranked = session.evaluate(changed.graph, changed.rc, {}, Purpose::ranking);
     if (variant == 0) {
-      EXPECT_EQ(first.ranking->layout, ranked.ranking->layout);
+      EXPECT_EQ(first.ranking()->layout, ranked.ranking()->layout);
     }
     livehd::opentimer::Physical_session fresh(options);
     const auto                          expected = fresh.evaluate(changed.graph, changed.rc, {}, Purpose::ranking);
-    ASSERT_EQ(ranked.ranking->layout->labels, expected.ranking->layout->labels);
-    for (size_t i = 0; i < ranked.ranking->pins.size(); ++i) {
-      EXPECT_EQ(ranked.ranking->pins[i].slack, expected.ranking->pins[i].slack);
-      EXPECT_EQ(ranked.ranking->pins[i].clock, expected.ranking->pins[i].clock);
+    ASSERT_EQ(ranked.ranking()->layout->labels, expected.ranking()->layout->labels);
+    for (size_t i = 0; i < ranked.ranking()->values.size(); ++i) {
+      EXPECT_EQ(ranked.ranking()->values[i].slack, expected.ranking()->values[i].slack);
+      EXPECT_EQ(ranked.ranking()->values[i].clock, expected.ranking()->values[i].clock);
     }
     compare(session.evaluate(changed.graph, changed.rc), fresh.evaluate(changed.graph, changed.rc));
   }
@@ -499,25 +499,25 @@ TEST_F(PhysicalSession, IndexedRankingPreservesWeightsAcrossTopologyAndFiltering
   }) {
     Circuit    circuit(strong, extra, 5000, true);
     const auto rank = session.evaluate(circuit.graph, circuit.rc, {}, Purpose::ranking);
-    ASSERT_TRUE(rank.ranking);
+    ASSERT_TRUE(rank.ranking());
     EXPECT_FALSE(rank.has_pins());
-    EXPECT_EQ(rank.ranking->parasitics, circuit.rc);
+    EXPECT_EQ(rank.ranking()->parasitics, circuit.rc);
     livehd::opentimer::Physical_session fresh(options);
     const auto                          expected = fresh.evaluate(circuit.graph, circuit.rc, {}, Purpose::ranking);
-    EXPECT_EQ(rank.ranking->layout->labels, expected.ranking->layout->labels);
-    for (const auto& label : rank.ranking->layout->labels) {
-      EXPECT_EQ(rank.ranking->find(label)->slack, expected.ranking->find(label)->slack) << label;
-      EXPECT_EQ(rank.ranking->find(label)->clock, expected.ranking->find(label)->clock) << label;
+    EXPECT_EQ(rank.ranking()->layout->labels, expected.ranking()->layout->labels);
+    for (const auto& label : rank.ranking()->layout->labels) {
+      EXPECT_EQ(rank.ranking()->find(label)->slack, expected.ranking()->find(label)->slack) << label;
+      EXPECT_EQ(rank.ranking()->find(label)->clock, expected.ranking()->find(label)->clock) << label;
     }
     Feedback legacy;
     legacy.ranking_only = true;
-    for (const auto& label : rank.ranking->layout->labels) {
-      const auto& value = *rank.ranking->find(label);
+    for (const auto& label : rank.ranking()->layout->labels) {
+      const auto& value = *rank.ranking()->find(label);
       if (std::isfinite(value.slack)) {
-        legacy.pins[label].slack = value.slack;
+        legacy.pin(label).slack = value.slack;
       }
       if (value.clock) {
-        legacy.pins[label].clock = true;
+        legacy.pin(label).clock = true;
       }
     }
     auto reordered = *circuit.rc;
@@ -545,7 +545,7 @@ TEST_F(PhysicalSession, IndexedRankingPreservesWeightsAcrossTopologyAndFiltering
   // Old feedback owns its snapshot and layout after scratch graphs, timer
   // bindings and later topology generations have gone away.
   for (const auto& rank : retained) {
-    EXPECT_FALSE(livehd::placement::timing_weights(*rank.ranking->parasitics, rank, .2).empty());
+    EXPECT_FALSE(livehd::placement::timing_weights(*rank.ranking()->parasitics, rank, .2).empty());
   }
 }
 TEST_F(PhysicalSession, DataCutsSurviveTopologyChangesAndCanBeRemoved) {
@@ -613,9 +613,9 @@ TEST_F(PhysicalSession, PhysicalBindingsOutliveScratchRcAndRebindAfterTopologyCh
       Circuit    circuit(step % 2, step % 3 != 1, 100 + 500 * step, true);
       const auto rank   = session.evaluate(circuit.graph, circuit.rc, {}, Purpose::ranking);
       const auto actual = session.evaluate(circuit.graph, circuit.rc);
-      ASSERT_TRUE(actual.dense);
-      ASSERT_TRUE(rank.ranking);
-      EXPECT_EQ(actual.dense->index->labels, rank.ranking->layout->labels);
+      ASSERT_TRUE(actual.detailed());
+      ASSERT_TRUE(rank.ranking());
+      EXPECT_EQ(actual.detailed()->layout->labels, rank.ranking()->layout->labels);
       livehd::opentimer::Physical_session fresh(options);
       retained.emplace_back(actual, fresh.evaluate(circuit.graph, circuit.rc));
       compare(retained.back().first, retained.back().second);
@@ -1117,9 +1117,9 @@ TEST_F(PhysicalSession, WhatifResizeBufferAndRollbackMatchFreshTiming) {
   EXPECT_GT(*w.pin_capacitance("sky130_fd_sc_hd__buf_1", "A"), 0);
   // A checkpoint may reuse a physical name with a different timer identity.
   const auto refreshed = session.evaluate(buffered.graph, buffered.rc);
-  ASSERT_TRUE(before.dense);
-  ASSERT_TRUE(refreshed.dense);
-  EXPECT_NE(before.dense->index, refreshed.dense->index);
+  ASSERT_TRUE(before.detailed());
+  ASSERT_TRUE(refreshed.detailed());
+  EXPECT_NE(before.detailed()->layout, refreshed.detailed()->layout);
   EXPECT_EQ(before.find_label("b:X"), nullptr);
   EXPECT_NE(refreshed.find_label("b:X"), nullptr);
   ASSERT_TRUE(w.pin("b:X").arrival);

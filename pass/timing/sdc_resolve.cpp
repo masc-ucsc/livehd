@@ -97,8 +97,11 @@ public:
       }
     }
     for (const auto& [object, value] : sdc_.cases) {
-      if (const auto pin = pin_of(object); pin != no_index) out_.cases[pin] = value;
-      else missing(object, "set_case_analysis");
+      if (const auto pin = pin_of(object); pin != no_index) {
+        out_.cases[pin] = value;
+      } else {
+        missing(object, "set_case_analysis");
+      }
     }
     out_.max_fanout = sdc_.max_fanout.value_or(0.f);
     const auto unique = [](std::vector<uint32_t>& v) {
@@ -208,6 +211,9 @@ private:
         relation(sdc_.clocks[l].period_ps, sdc_.clocks[l].rise_ps, sdc_.clocks[c].period_ps, sdc_.clocks[c].rise_ps, setup_[l * n + c], hold_[l * n + c]);
       }
     }
+    if (!sdc_.clock_exceptions.empty()) {
+      apply_clock_exceptions();
+    }
     for (const auto& set : sdc_.clock_groups) {
       std::vector<int> group(n, -1);
       for (size_t g = 0; g < set.groups.size(); ++g) {
@@ -225,6 +231,36 @@ private:
             setup_[a * n + b] = hold_[a * n + b] = inf;
           }
         }
+      }
+    }
+  }
+
+  void apply_clock_exceptions() {
+    using Clock_rule    = Sdc::Clock_exception::Kind;
+    const auto& clocks  = sdc_.clocks;
+    const auto  matches = [](const auto& selection, const auto& clock) {
+      return selection.empty() || std::ranges::any_of(selection, [&](const auto& object) { return object.name == clock.name; });
+    };
+    for (size_t l = 0; l < clocks.size(); ++l) {
+      for (size_t c = 0; c < clocks.size(); ++c) {
+        float                setup_shift = 0, hold_shift = 0;
+        std::optional<float> minimum;
+        for (const auto& rule : sdc_.clock_exceptions) {
+          if (!matches(rule.from, clocks[l]) || !matches(rule.to, clocks[c])) {
+            continue;
+          }
+          const float period = rule.start ? clocks[l].period_ps : clocks[c].period_ps;
+          switch (rule.kind) {
+            case Clock_rule::setup_cycles : setup_shift = (rule.value - 1) * period; break;
+            case Clock_rule::hold_cycles  : hold_shift = rule.value * period; break;
+            case Clock_rule::minimum_delay: minimum = minimum ? std::max(*minimum, rule.value) : rule.value; break;
+          }
+        }
+        const auto index  = l * clocks.size() + c;
+        setup_[index]    += setup_shift;
+        // The cycle preceding the shifted setup edge is the hold edge. An explicit
+        // hold multiplier moves it back, by launch periods unless -end is given.
+        hold_[index]      = minimum.value_or(hold_[index] + setup_shift - hold_shift);
       }
     }
   }

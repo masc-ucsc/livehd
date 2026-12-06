@@ -46,17 +46,9 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
         }
         const bool sink  = node.pin != net.driver;
         sinks           += sink;
-        if (timing.ranking) {
-          if (const auto* pin = timing.ranking->find(node.pin)) {
-            clock |= pin->clock;
-            timed |= std::isfinite(pin->slack);
-            if (sink) {
-              score = std::max(score, pin->criticality);
-            }
-          }
-        } else if (const auto* pin = timing.find_label(node.pin)) {
+        if (const auto pin = timing.find_rank(node.pin)) {
           clock |= pin->clock;
-          timed |= pin->slack && std::isfinite(*pin->slack);
+          timed |= std::isfinite(pin->slack);
           if (sink) {
             score = std::max(score, pin->criticality);
           }
@@ -75,13 +67,13 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
   };
   std::vector<Timed_net> timed;
   timed.reserve(nets.nets.size());
-  const auto*       indexed = timing.ranking && timing.ranking->parasitics.get() == &nets ? &*timing.ranking : nullptr;
+  const auto*       indexed = timing.ranking() && timing.ranking()->parasitics.get() == &nets ? &*timing.ranking() : nullptr;
   // Borrow feedback: filtering controls must not duplicate all detailed pin
   // records or ranking values. Indexed rankings need only one exclusion bit
   // per pin; a different RC snapshot retains the label-based fallback below.
   std::vector<bool> excluded;
   if (indexed && controls && !controls->pins.empty()) {
-    excluded.resize(indexed->pins.size());
+    excluded.resize(indexed->values.size());
     for (const auto& label : controls->pins) {
       const auto index = indexed->layout->find(label);
       if (index < excluded.size()) {
@@ -108,7 +100,7 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
         if (!excluded.empty() && excluded.at(index)) {
           continue;
         }
-        const auto& pin  = indexed->pins.at(index);
+        const auto& pin  = indexed->values.at(index);
         clock           |= pin.clock;
         take(pin.slack, pin.period);
       }
@@ -117,16 +109,9 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
         if (controls && controls->pins.contains(node.pin)) {
           continue;
         }
-        if (timing.ranking) {
-          if (const auto* pin = timing.ranking->find(node.pin)) {
-            clock |= pin->clock;
-            take(pin->slack, pin->period);
-          }
-        } else if (const auto it = timing.find_label(node.pin); it != nullptr) {
-          clock |= it->clock;
-          if (it->slack) {
-            take(*it->slack, it->period);
-          }
+        if (const auto pin = timing.find_rank(node.pin)) {
+          clock |= pin->clock;
+          take(pin->slack, pin->period);
         }
       }
     }
@@ -177,7 +162,7 @@ std::map<std::string, double> data_timing_weights(const physical::Parasitics& ne
         if (indexed) {
           const auto& layout = *indexed->layout;
           for (size_t i = layout.net_offsets.at(n); i < layout.net_offsets.at(n + 1); ++i) {
-            slack = std::min(slack, indexed->pins.at(layout.net_pins[i]).slack);
+            slack = std::min(slack, indexed->values.at(layout.net_pins[i]).slack);
           }
         }
         rows.emplace_back(slack, nets.nets[n].nodes.size(), nets.nets[n].driver.str());

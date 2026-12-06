@@ -38,7 +38,7 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
 | `match_library.{hpp,cpp}` | Liberty cells indexed by the function they compute under every input permutation and input negation |
 | `mapper.{hpp,cpp}` | the subject graph (`Subject`), `subject_from_lnet`, the mapper (`map`) and the netlist timer (`time_netlist`) |
 | `sizer.{hpp,cpp}` | gate sizing and pin swap of one mapped region against the region budget (`size_netlist`) |
-| `design_sizer.{hpp,cpp}` | gate sizing and pin swap of the whole mapped design on the native timer, on the cells [2t-timecrit](../../todo/livehd/2t-timecrit.html) selects (`size_design`) |
+| `design_sizer.{hpp,cpp}` | gate sizing and pin swap of the whole mapped design on the native timer, on the cells [the shared selector](../timing/README.md#setup-targets) selects (`size_design`) |
 | `tmap_backend.{hpp,cpp}` | the `Region_backend`; it reports the cover and reads the workdir physical record |
 | `tmap_provider.cpp` | the `Tmap_provider` and the cone providers |
 | `test_library.hpp` | test support: small libraries and bit-parallel simulation |
@@ -172,15 +172,15 @@ reason measured below.
   through the bus plumbing of the mapped body, and its boundary time as the
   timer gave it: the arrival at the pin an input enters by, the required
   time at the cell that drives an output, with slack and period
-  (`Physical_record::Port`). Nothing reads the port times yet. One row per timing relation
+  (`Physical_record::Port`). One row per timing relation
   holds its period and its worst slack.
 - **No stored criticality.** The record holds slack, never a selection.
   `Physical_record::score(root, window_percent)` applies the window rule of
   2t-timecrit to the recorded slack at every use, so a run with another
   `synth.timing.window_percent` reads the same record. The rule is one pair
   of functions, `pass/timing/window.hpp`, that the timing engine calls too.
-  Nothing reads the score yet.
-- **Read** (only with `pass.usyn.record_wires=true`). When a region is
+  With `synth.timing.targets=true`, the cold USYN arithmetic choice uses the violating output cone and tmap protects matching subject literals during cover recovery.
+- **Recorded sizing loads** (`pass.usyn.record_wires=true`). When a region is
   mapped in the structure the record measured,
   the wire capacitance of each root loads the cell that realizes that
   literal, in the region sizing and in the region timing
@@ -188,8 +188,7 @@ reason measured below.
   another structure of the region, drives the mean wire of the region
   (`wire_default_ff`). `pass.usyn` compares two mappings of a design by
   mapped cost, so both must carry wire: with wire on the measured one only,
-  it lost the comparison for that reason alone. The cover rounds do not read
-  the record.
+  it lost the comparison for that reason alone. The shared-selector opt-in additionally applies measured capacitance and Elmore delay in the cover rounds. For single-period records, each output receives its measured arrival plus the recorded slack divided by the number of measured region occurrences.
 - **Join.** Placed cells are matched to region cells through the hierarchy
   of the mapped design (instance path plus cell name). A cell the placement
   added is not a region cell, whatever its name. A register is told from a
@@ -253,10 +252,8 @@ it.
   of -299, -183 and -84 ns on three seeds against -117 ns cold; after
   placement it was worse in two of three (mean WNS -1.69 ns). Every region
   maps at once against the boundary of the previous netlist, so both sides
-  of a port spend the same slack, and the cover rounds have no wire, so a
-  time measured with wires looks like slack to them. The record keeps the
-  port times; a reader needs wire delay in the cover rounds and a share of
-  the slack per region first.
+  of a port spend the same slack, and those cover rounds had no wire, so a
+  time measured with wires looks like slack to them. The current reader includes both the wire delay and the per-region share of slack.
 - **Tried and taken out: measured wires in the design sizing.** On the test
   library, timing `pass.tmap.size` on the measured wire of each recorded
   cell read -1.8 ns, and on the whole buffer tree as one lumped wire
@@ -394,8 +391,7 @@ sizing below.
   wirelength or congestion round. No region is mapped again within a run
   (`synth.place.io_resynth`), and a region whose logic changed does not use
   its recorded ports. Port bits behind a register or a memory of the region
-  are not found (picorv32: 971 of 1,639 bits are). No unplaced timing reads
-  the record (see above). The timing identity of the record is the string
+  are not found (picorv32: 971 of 1,639 bits are). The timing identity of the record is the string
   `fast`, not a salt of `pass/timing`.
 - The `native` `Io_mapper` and the placement callers; high-fanout nets
   handed to placement as virtual buffer trees (T25).

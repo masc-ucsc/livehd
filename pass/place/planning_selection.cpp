@@ -39,11 +39,11 @@ bool Planning_selection::consider(unsigned round, size_t routing_score, const ti
     scope  = livehd::hash_util::fnv1a64(label, scope);
     scope *= livehd::hash_util::kFnv1a64_prime;  // NUL separator between physical pin identities
   };
-  if (timing.ranking) {
-    const auto& rank = *timing.ranking;
-    if (rank.layout && rank.layout->labels.size() == rank.pins.size()) {
-      for (size_t i = 0; i < rank.pins.size(); ++i) {
-        include(rank.layout->labels[i], rank.pins[i].slack, rank.pins[i].clock);
+  if (timing.ranking()) {
+    const auto& rank = *timing.ranking();
+    if (rank.layout && rank.layout->labels.size() == rank.values.size()) {
+      for (size_t i = 0; i < rank.values.size(); ++i) {
+        include(rank.layout->labels[i], rank.values[i].slack, rank.values[i].clock);
       }
     }
   } else {

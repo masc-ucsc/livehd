@@ -282,6 +282,7 @@ private:
   std::vector<uint32_t> stack_;
   std::vector<Cut>      fresh_, left_, right_;  // the candidate cuts of the node being enumerated and of its fanins
   double                cover_area_ = 0;
+  std::vector<float>    root_limits_;
   std::vector<float>    out_req_;  // per output, set by the first cover
 
   [[nodiscard]] static uint32_t leaf_lit(const Cut& cut, const Match& match, unsigned i) {
@@ -337,11 +338,23 @@ private:
     return area;
   }
 
-  [[nodiscard]] float match_arrival(const Cut& cut, const Match& match) const {
+  [[nodiscard]] float wire_delay(uint32_t literal) const {
+    return literal < opt_.wire_delay_ps.size() ? opt_.wire_delay_ps[literal] : 0.f;
+  }
+  [[nodiscard]] float wire_load(uint32_t literal) const {
+    return literal < opt_.wire_ff.size() && opt_.wire_ff[literal] > 0 ? opt_.wire_ff[literal] : opt_.wire_default_ff;
+  }
+  [[nodiscard]] float pin_delay(uint32_t literal, const Gate& gate, unsigned pin) const {
+    const float wire = opt_.cover_wires ? wire_load(literal) : 0;
+    return wire > 0 ? gate.loaded_delay(pin, lib_.reference_slew_ps(), lib_.reference_load_ff() + wire) : gate.delay[pin];
+  }
+  [[nodiscard]] float match_arrival(uint32_t literal, const Cut& cut, const Match& match) const {
     const auto& gate = lib_.gate(match.gate);
     float       arr  = 0;
     for (unsigned i = 0; i < cut.k; ++i) {
-      arr = std::max(arr, arr_[leaf_lit(cut, match, i)] + gate.delay[match.leaf_pin[i]]);
+      arr = std::max(
+          arr,
+          arr_[leaf_lit(cut, match, i)] + wire_delay(leaf_lit(cut, match, i)) + pin_delay(literal, gate, match.leaf_pin[i]));
     }
     return arr;
   }
@@ -372,12 +385,12 @@ private:
 
   // The best cell for one phase of one cut. delay: the earliest. flow/exact: the cheapest that meets `limit`,
   // or the earliest when none does.
-  void consider(Cand& best, uint32_t cut_id, const Cut& cut, unsigned phase, Mode mode, float limit, float est) {
+  void consider(Cand& best, uint32_t node, uint32_t cut_id, const Cut& cut, unsigned phase, Mode mode, float limit, float est) {
     for (const auto& match : lib_.matches(phase ? ~cut.truth : cut.truth, cut.k)) {
       Cand cand;
       cand.cut      = cut_id;
       cand.match    = &match;
-      cand.arr      = match_arrival(cut, match);
+      cand.arr      = match_arrival(2 * node + phase, cut, match);
       cand.feasible = cand.arr <= limit + kEps;
       if (mode == Mode::delay) {
         cand.cost = match_flow(cut, match, est);
@@ -404,7 +417,7 @@ private:
     Cand        best;
     const float est = est_[2 * node + phase];
     for (auto c = cut_begin_[node]; c < cut_begin_[node + 1]; ++c) {
-      consider(best, c, cuts_[c], phase, mode, limit, est);
+      consider(best, node, c, cuts_[c], phase, mode, limit, est);
     }
     return best;
   }
@@ -415,7 +428,7 @@ private:
   }
   void set_inverter(uint32_t v) {
     impl_[v] = {Kind::inverter, kNone, nullptr};
-    arr_[v]  = arr_[v ^ 1U] + inv_.delay[0];
+    arr_[v]  = arr_[v ^ 1U] + wire_delay(v ^ 1U) + pin_delay(v, inv_, 0);
     flow_[v] = (static_cast<float>(inv_.area) + flow_[v ^ 1U]) / est_[v];
   }
 
@@ -489,7 +502,7 @@ void Mapper::enumerate(uint32_t node, Mode mode, std::span<const Cut> forced) {
     Ranked rank{c, kInf, kInf};
     for (unsigned phase = 0; phase < 2; ++phase) {
       Cand best;
-      consider(best, c, fresh_[c], phase, mode, mode == Mode::delay ? kInf : req_[2 * node + phase], est_[2 * node + phase]);
+      consider(best, node, c, fresh_[c], phase, mode, mode == Mode::delay ? kInf : req_[2 * node + phase], est_[2 * node + phase]);
       if (!best.valid()) {
         continue;
       }
@@ -558,7 +571,7 @@ bool Mapper::select(uint32_t node, Mode mode) {
     float gain = 0;
     for (unsigned p = 0; p < 2; ++p) {
       const auto  v        = v0 + p;
-      const float inv_arr  = real[p ^ 1U].arr + inv_.delay[0];
+      const float inv_arr  = real[p ^ 1U].arr + wire_delay(v ^ 1U) + pin_delay(v, inv_, 0);
       const float inv_flow = (static_cast<float>(inv_.area) + real[p ^ 1U].cost) / est_[v];
       float       g        = 0;
       if (mode == Mode::delay) {
@@ -617,7 +630,7 @@ bool Mapper::select_exact(uint32_t node) {
     if (!base.valid()) {
       continue;
     }
-    const bool feasible = base.feasible && base.arr + inv_.delay[0] <= req_[v0 + p] + kEps;
+    const bool feasible = base.feasible && base.arr + wire_delay((v0 + p) ^ 1U) + pin_delay(v0 + p, inv_, 0) <= req_[v0 + p] + kEps;
     offer(static_cast<int>(p), feasible, ((used[0] || used[1]) ? base.cost : 0) + (used[p] ? inv_area : 0));
   }
   for (unsigned p = 0; p < 2; ++p) {
@@ -654,6 +667,9 @@ void Mapper::cover() {
   // The first cover is the fastest one and fixes the required time of every output for the rounds after it. A
   // target it misses (or no target) becomes what it reached: the worst miss is added to every output.
   if (out_req_.empty()) {
+    for (const auto root : opt_.critical_roots) {
+      root_limits_.push_back(arr_.at(root));
+    }
     const auto wanted
         = [&](size_t i) { return opt_.required.empty() ? static_cast<float>(opt_.target) : static_cast<float>(opt_.required[i]); };
     float miss = 0;
@@ -672,6 +688,10 @@ void Mapper::cover() {
       req_[out] = std::min(req_[out], out_req_[i]);
     }
   }
+  for (size_t i = 0; i < root_limits_.size(); ++i) {
+    const auto root = opt_.critical_roots[i];
+    req_[root]      = std::min(req_[root], root_limits_[i]);
+  }
   for (auto node = static_cast<uint32_t>(g_.nodes.size()); node-- > 1;) {
     const uint32_t v0 = 2 * node, v1 = v0 + 1;
     for (const auto v : impl_[v0].kind == Kind::inverter ? std::array<uint32_t, 2>{v0, v1} : std::array<uint32_t, 2>{v1, v0}) {
@@ -680,13 +700,13 @@ void Mapper::cover() {
       }
       const auto& impl = impl_[v];
       if (impl.kind == Kind::inverter) {
-        req_[v ^ 1U] = std::min(req_[v ^ 1U], req_[v] - inv_.delay[0]);
+        req_[v ^ 1U] = std::min(req_[v ^ 1U], req_[v] - wire_delay(v ^ 1U) - pin_delay(v, inv_, 0));
       } else if (impl.kind == Kind::gate) {
         const auto& cut  = cuts_[impl.cut];
         const auto& gate = lib_.gate(impl.match->gate);
         for (unsigned i = 0; i < cut.k; ++i) {
           const auto leaf = leaf_lit(cut, *impl.match, i);
-          req_[leaf]      = std::min(req_[leaf], req_[v] - gate.delay[impl.match->leaf_pin[i]]);
+          req_[leaf]      = std::min(req_[leaf], req_[v] - wire_delay(leaf) - pin_delay(v, gate, impl.match->leaf_pin[i]));
         }
       }
     }
@@ -809,7 +829,8 @@ uint32_t buffer_fanout(synth::Cell_netlist& net, const Match_library& lib, uint3
 Map_result Mapper::run() {
   Map_result result;
   const auto nodes = g_.nodes.size();
-  if (g_.sources.size() < g_.latches || g_.outputs.size() < g_.latches
+  if (std::ranges::any_of(opt_.critical_roots, [nodes](uint32_t root) { return root / 2 >= nodes; })
+      || g_.sources.size() < g_.latches || g_.outputs.size() < g_.latches
       || (!opt_.arrival.empty() && opt_.arrival.size() != g_.sources.size())
       || (!opt_.input_slew_ps.empty() && opt_.input_slew_ps.size() != g_.sources.size())
       || (!opt_.required.empty() && opt_.required.size() != g_.outputs.size())) {
@@ -933,7 +954,7 @@ Map_result Mapper::run() {
     wire.assign(result.netlist.cells.size(), 0.0);
     for (size_t c = 0; c < wire.size(); ++c) {
       const auto root     = result.roots[c];
-      wire[c]             = root < opt_.wire_ff.size() && opt_.wire_ff[root] > 0 ? opt_.wire_ff[root] : opt_.wire_default_ff;
+      wire[c]              = wire_load(root);
       result.stats.wired += wire[c] > 0 ? 1 : 0;
     }
   }

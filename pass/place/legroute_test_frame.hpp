@@ -96,7 +96,7 @@ struct Legroute_test_frame {
     ph::Net n{"n" + std::to_string(fp.nets.size()), {}};
     for (const auto& [c, p] : pins) {
       n.connections.push_back({fp.components[c].name, p});
-      timing.pins[fp.components[c].name + ":" + p].slack = slack;
+      timing.pin(fp.components[c].name + ":" + p).slack = slack;
     }
     n.use = std::move(use);
     fp.nets.push_back(std::move(n));
@@ -147,7 +147,7 @@ struct Legroute_test_frame {
     for (int k = 0; k < flops; ++k) {
       for (const auto& [c, p] : q_sinks[k]) {
         fp.nets[q_net[k]].connections.push_back({fp.components[c].name, p});
-        timing.pins[fp.components[c].name + ":" + p].slack = 5;
+        timing.pin(fp.components[c].name + ":" + p).slack = 5;
       }
     }
     fp.terminals.push_back({"clk", "clk", "INPUT", 0, 2000, ph::Orientation::N, ph::Status::FIXED, {{"M4", {-10, -10, 10, 10}}}});

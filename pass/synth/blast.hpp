@@ -34,6 +34,8 @@ struct Blast_options {
   std::optional<arith::Adder_kind> sum_adder;
   std::optional<arith::Adder_kind> multiplier_adder;
   std::optional<arith::Adder_kind> comparator_adder;
+  // Region-local word operators feeding a measured, violating output. Explicit source choices still win.
+  const absl::flat_hash_set<hhds::Node_class>* timing_cone                = nullptr;
   int                              comparator_adder_min_width = 0;
   int                              sum_adder_min_width        = 0;
   int                              block_size       = 0;  // CSKA skip-block / CLA group width; 0 = auto from the operating width
@@ -211,6 +213,9 @@ void blast_comb(const hhds::Node_class& n, int out_bits, Slots& slots, Ops& ops,
   auto       comparator_adder = defaults.comparator_adder.value_or(defaults.adder);
   auto       multiplier_adder = defaults.multiplier_adder.value_or(defaults.adder);
   auto       opts_            = defaults;
+  if (defaults.timing_cone && defaults.timing_cone->contains(n)) {
+    opts_.sum_adder_min_width = opts_.comparator_adder_min_width = 0;
+  }
   const auto policy_attribute = n.attr(livehd::attrs::synth_policy);
   const auto node_policy = policy_attribute.has() ? livehd::synth_attr::read(policy_attribute.get()) : livehd::synth_attr::Policy{};
   if (defaults.inherited_adder && livehd::synth_attr::get(node_policy, "adder") != "auto") {

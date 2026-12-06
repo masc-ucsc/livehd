@@ -103,6 +103,8 @@ assert regions >= 1 and roots > 100 and ports >= 20, (regions, roots, ports)
 assert any(p['name'] == 'pass.tmap.record' for p in data['phases']), [p['name'] for p in data['phases']]
 first = shard.read_text()
 measured = check(json.loads(first), roots, ports)
+assert any(delay > 0 for r in measured for delay in r['wire_delays'])
+assert all(len(r['wire_delays']) == len(r['roots']) for r in measured)
 assert any(row[7] > 0 for r in measured for row in r['roots'])  # the placement gave the nets wire
 
 # B: nothing changed: the placement is restored and the record stays.
@@ -135,11 +137,24 @@ regions, roots, ports = recorded(data)
 check(json.loads(shard.read_text()), roots, ports)
 subprocess.run([lhd, 'pass', 'liberty', 'gensim', str(lib), '--emit-dir', f'lg:{root}/cells', '--workdir',
                 str(root / 'gensim'), '-q'], check=True, capture_output=True, timeout=20)
-out = root / 'again.lec.json'
-subprocess.run([lhd, 'lec', '--impl', f'lg:{work}/synth/net', '--ref', f'verilog:{root}/alu.v', '--top', 'alu', '--lib',
-                f'lg:{root}/cells', '--set', 'formal.effort=proof', '--workdir', str(root / 'lec'), '--result-json', str(out)],
-               capture_output=True, timeout=25)
-verdict = json.loads(out.read_text())
-assert 'lec' in verdict, verdict.get('error')
-assert verdict['lec']['verdict'] == 'proven-full' and not verdict['lec']['bounded'], verdict['lec']['verdict']
+def prove(tag):
+    out = root / f'{tag}.lec.json'
+    subprocess.run([lhd, 'lec', '--impl', f'lg:{work}/synth/net', '--ref', f'verilog:{root}/alu.v', '--top', 'alu', '--lib',
+                    f'lg:{root}/cells', '--set', 'formal.effort=proof', '--workdir', str(root / f'{tag}.lec'), '--result-json', str(out)],
+                   capture_output=True, timeout=25)
+    verdict = json.loads(out.read_text())
+    assert 'lec' in verdict, verdict.get('error')
+    assert verdict['lec']['verdict'] == 'proven-full' and not verdict['lec']['bounded'], verdict['lec']['verdict']
+
+prove('wires')
+
+# E: replay the measured roots and boundary budgets through a cold native cover.
+work.joinpath('usyn_cache/physical_record.json').write_text(first)
+data, wired = again('targets', '--set', 'synth.timing.targets=true', '-d', 'cover-feedback',
+                    '--emit', f'diagnostics:{root}/cover.jsonl')
+logs = (root / 'cover.jsonl').read_text()
+rows = re.findall(r'used (\d+) critical roots, (\d+) input arrivals, (\d+) output budgets', logs)
+assert rows and any(int(roots) for roots, _, _ in rows), logs[-3000:]
+assert any(int(inputs) or int(outputs) for _, inputs, outputs in rows), rows
+prove('targets')
 print('PASS')

@@ -69,7 +69,9 @@ def place(tag, *extra):
 
 
 # A: the cones of the shared targets are planned on the timer of the delivered placement.
-data = place('targets', '--set', 'synth.timing.targets=true')
+# Exercise every qualifying cone in this small fixture so the test reaches the splice.
+data = place('targets', '--set', 'synth.timing.targets=true', '--set', 'synth.timing.window_percent=100',
+             '--set', 'synth.timing.max_cell_percent=100')
 assert 'pass.place.resynth.final' in data['recipe'] and 'pass.place.resynth' not in data['recipe'], data['recipe']
 qor = data['qor']['place']
 assert 'resynth' not in qor and 'final_legalization' in qor and 'before_final_legalization' in qor, sorted(qor)

@@ -15,6 +15,7 @@
 #include "file_utils.hpp"
 #include "hhds/graph.hpp"
 #include "node_util.hpp"
+#include "pass/timing/wire.hpp"
 #include "physical_rc.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
@@ -86,17 +87,7 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
       it->second = std::min(it->second, slack);
     }
   };
-  if (fb.dense) {
-    for (size_t i = 0; i < fb.dense->values.size(); ++i) {
-      if (fb.dense->contains(i)) {
-        relate(fb.dense->values[i]);
-      }
-    }
-  } else {
-    for (const auto& [label, pin] : fb.pins) {
-      relate(pin);
-    }
-  }
+  fb.for_each_pin([&](const auto&, const auto& pin) { relate(pin); });
   relations.clear();
   for (const auto& [period, slack] : relation) {
     relations.push_back({period, slack});
@@ -168,8 +159,49 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
     std::map<std::string, std::array<float, 3>, std::less<>> state;
     float                                                    slack = std::numeric_limits<float>::infinity();
   };
+  timing::fast::Elmore                 wire_solver;
+  std::vector<float>                   caps;
+  std::vector<timing::fast::Wire_edge> edges;
+  const auto                           worst_wire = [&](const physical::Rc_net& net) {
+    uint32_t driver = UINT32_MAX;
+    caps.clear();
+    edges.clear();
+    for (const auto& node : net.nodes) {
+      double cap = node.capacitance_ff;
+      if (node.pin == net.driver) {
+        driver = static_cast<uint32_t>(caps.size());
+      } else if (!node.pin.empty()) {
+        if (const auto* pin = fb.find_label(node.pin)) {
+          cap += pin->capacitance_ff.value_or(0.);
+        }
+      }
+      caps.push_back(static_cast<float>(cap));
+    }
+    for (const auto& e : net.edges) {
+      edges.push_back({e.from, e.to, static_cast<float>(e.resistance_ohm)});
+    }
+    float worst = 0;
+    if (wire_solver.solve(caps, edges, driver)) {
+      for (size_t i = 0; i < net.nodes.size(); ++i) {
+        if (!net.nodes[i].pin.empty()) {
+          worst = std::max(worst, wire_solver.delay_ps(i));
+        }
+      }
+    }
+    return worst;
+  };
   // By region module, then by the path of the instance of the region.
   std::map<std::string_view, std::map<std::string_view, Occurrence>> seen;
+  // Flattening may shorten just the unambiguous names in an occurrence.
+  // Resolve a port's cell using that occurrence and its original body name.
+  std::map<std::pair<std::string_view, std::string_view>, absl::flat_hash_map<std::string_view, std::string_view>> physical_cells;
+  for (const auto& cell : rc.cells) {
+    const auto name  = cell.name.view();
+    const auto owner = sample.region_of(name);
+    if (owner.occurrence) {
+      physical_cells[{owner.module, *owner.occurrence}].emplace(owner.cell, name);
+    }
+  }
   for (const auto& net : rc.nets) {
     if (net.driver.empty() || net.driver.bare()) {
       continue;
@@ -178,10 +210,11 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
     driven_net.try_emplace(instance, static_cast<uint32_t>(&net - rc.nets.data()));
     const auto owner  = sample.region_of(instance);
     const auto region = owner.module.empty() ? regions.end() : regions.find(owner.module);
-    if (region == regions.end() || !instance.ends_with(owner.cell)) {
+    if (region == regions.end() || (!owner.occurrence && !instance.ends_with(owner.cell))) {
       continue;
     }
-    const auto path = instance.substr(0, instance.size() - owner.cell.size());  // of the instance of the region
+    const auto path = owner.occurrence ? *owner.occurrence
+                                       : instance.substr(0, instance.size() - owner.cell.size());  // of the instance of the region
     float      wire = 0;
     for (const auto& node : net.nodes) {
       wire += static_cast<float>(node.capacitance_ff);
@@ -205,6 +238,7 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
     root.y_um    = um(rc.cells[at->second].y);
     root.net_um  = length;
     root.wire_ff = wire;
+    root.wire_delay_ps = worst_wire(net);
     root.tree_um = tree(net);
     if (const auto* pin = fb.find_label(net.driver)) {
       root.load_ff   = static_cast<float>(pin->load_ff.value_or(0));
@@ -264,7 +298,16 @@ Physical_record::Harvest Physical_record::measure(const Physical_sample& sample)
     harvest.roots       += static_cast<uint32_t>(region.roots.size());
     if (const auto ports = sample.ports.find(module); ports != sample.ports.end()) {
       for (const auto& port : ports->second) {
-        auto cell = std::string(kept->first) + port.cell;
+        std::string cell;
+        if (const auto names = physical_cells.find({module, kept->first}); names != physical_cells.end()) {
+          const auto at = names->second.find(port.cell);
+          if (at == names->second.end()) {
+            continue;
+          }
+          cell = at->second;
+        } else {
+          cell = std::string(kept->first) + port.cell;
+        }
         if (!port.output) {
           wanted[cell + ":" + port.pin].push_back({&region, port.name});
         } else if (const auto at = cell_at.find(cell); at != cell_at.end()) {
@@ -415,6 +458,12 @@ std::string Physical_record::text() const {
       w.EndArray();
     }
     w.EndArray();
+    w.Key("wire_delays");
+    w.StartArray();
+    for (const auto& root : region.roots) {
+      w.Double(root.wire_delay_ps);
+    }
+    w.EndArray();
     w.Key("ports");
     w.StartObject();
     // port bit -> x, y, and with a timed path: period, boundary time, slack
@@ -494,6 +543,14 @@ Physical_record Physical_record::parse(std::string_view text) {
       }
       require(region.roots.empty() || region.roots.back().literal < root.literal);
       region.roots.push_back(root);
+    }
+    if (v.HasMember("wire_delays")) {
+      const auto& delays = v["wire_delays"];
+      require(delays.IsArray() && delays.Size() == region.roots.size());
+      for (unsigned i = 0; i < delays.Size(); ++i) {
+        region.roots[i].wire_delay_ps = number(delays[i]);
+        require(region.roots[i].wire_delay_ps >= 0);
+      }
     }
     for (const auto& port : v["ports"].GetObject()) {
       require(port.value.IsArray() && (port.value.Size() == 2 || port.value.Size() == 5));

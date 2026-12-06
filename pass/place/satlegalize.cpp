@@ -1707,4 +1707,125 @@ void satlegalize_restore(ph::Floorplan& fp, const Satlegalize_report& report, si
     }
   }
 }
+void sat_window_statistics(rapidjson::Value& json, const Satlegalize_report& report, const Satlegalize_options& options,
+                           rapidjson::Document::AllocatorType& allocator) {
+  rapidjson::Value windows(rapidjson::kArrayType);
+  uint64_t         total = 0, minimum = std::numeric_limits<uint64_t>::max(), maximum = 0;
+  const auto       density = [&](rapidjson::Value& entry, const auto& tile) {
+    const auto number = [](double v) { return std::isfinite(v) ? rapidjson::Value(v) : rapidjson::Value(rapidjson::kNullType); };
+    entry.AddMember("usable_area_dbu2", tile.usable_area, allocator);
+    entry.AddMember("movable_area_before_dbu2", tile.movable_area_before, allocator);
+    entry.AddMember("movable_area_after_dbu2", tile.movable_area_after, allocator);
+    entry.AddMember("density_before", number(tile.density_before), allocator);
+    entry.AddMember("density_after", number(tile.density_after), allocator);
+  };
+  for (const auto& window : report.window_stats) {
+    rapidjson::Value entry(rapidjson::kObjectType), bounds(rapidjson::kArrayType);
+    for (double value : {window.bounds.xl, window.bounds.yl, window.bounds.xh, window.bounds.yh}) {
+      bounds.PushBack(value, allocator);
+    }
+    entry.AddMember("bounds_dbu", bounds, allocator);
+    entry.AddMember("movable_cells", static_cast<uint64_t>(window.movable_cells), allocator);
+    entry.AddMember("oversized", window.oversized, allocator);
+    entry.AddMember("trials", window.trials, allocator);
+    entry.AddMember("accepted", window.accepted, allocator);
+    entry.AddMember("accepted_already_aligned_at_trial_start", window.already_aligned, allocator);
+    entry.AddMember("accepted_newly_aligned_at_trial_start", window.accepted - window.already_aligned, allocator);
+    entry.AddMember("conflicts", window.conflicts, allocator);
+    entry.AddMember("unknown", window.unknown, allocator);
+    entry.AddMember("proposed_moved_cells", window.moved_cells, allocator);
+    entry.AddMember("proposed_displacement_dbu", window.displacement_dbu, allocator);
+    entry.AddMember("proposed_max_displacement_dbu", window.max_displacement_dbu, allocator);
+    entry.AddMember("candidate_packing", rapidjson::Value(window.packing_status.c_str(), allocator), allocator);
+    if (options.route_grid) {
+      entry.AddMember("route_utilization", window.route_utilization, allocator);
+      entry.AddMember("source_gap_cells", static_cast<uint64_t>(window.source_gap_cells), allocator);
+      entry.AddMember("source_gap_candidates", static_cast<uint64_t>(window.source_gap_candidates), allocator);
+    }
+    if (options.region_width_um > 0 || options.route_grid) {
+      entry.AddMember("candidate_cells", static_cast<uint64_t>(window.candidate_cells), allocator);
+      entry.AddMember("retained_candidates", static_cast<uint64_t>(window.retained_candidates), allocator);
+      entry.AddMember("spill_eligible_cells", static_cast<uint64_t>(window.spill_eligible_cells), allocator);
+      if (!window.first_no_candidate_cell.empty()) {
+        rapidjson::Value blocker(rapidjson::kObjectType), pose(rapidjson::kArrayType);
+        blocker.AddMember("cell", rapidjson::Value(window.first_no_candidate_cell.c_str(), allocator), allocator);
+        blocker.AddMember("master", rapidjson::Value(window.first_no_candidate_master.c_str(), allocator), allocator);
+        blocker.AddMember("spill_reason", rapidjson::Value(window.first_no_candidate_spill_reason.c_str(), allocator), allocator);
+        const auto& place = window.first_no_candidate_place;
+        for (int64_t value : {place.x, place.y, place.width, place.height}) {
+          pose.PushBack(value, allocator);
+        }
+        blocker.AddMember("xywh_dbu", pose, allocator);
+        blocker.AddMember("orientation", rapidjson::Value(ph::orientation_name(place.orientation).c_str(), allocator), allocator);
+        blocker.AddMember("minimum_connected_slack_ps",
+                          window.first_no_candidate_slack_ps ? rapidjson::Value(*window.first_no_candidate_slack_ps)
+                                                             : rapidjson::Value(rapidjson::kNullType),
+                          allocator);
+        entry.AddMember("first_no_candidate", blocker, allocator);
+      }
+      density(entry, window);
+      entry.AddMember("spill_candidates", window.spill_candidates, allocator);
+      entry.AddMember("spilled_cells", window.spilled_cells, allocator);
+      rapidjson::Value neighbors(rapidjson::kArrayType);
+      for (const auto& neighbor : window.neighbors) {
+        rapidjson::Value tile(rapidjson::kObjectType), tile_bounds(rapidjson::kArrayType);
+        for (double value : {neighbor.bounds.xl, neighbor.bounds.yl, neighbor.bounds.xh, neighbor.bounds.yh}) {
+          tile_bounds.PushBack(value, allocator);
+        }
+        tile.AddMember("bounds_dbu", tile_bounds, allocator);
+        tile.AddMember("movable_cells", static_cast<uint64_t>(neighbor.movable_cells), allocator);
+        if (options.route_grid) {
+          tile.AddMember("route_utilization", neighbor.route_utilization, allocator);
+        }
+        density(tile, neighbor);
+        neighbors.PushBack(tile, allocator);
+      }
+      entry.AddMember("neighbors", neighbors, allocator);
+    }
+    windows.PushBack(entry, allocator);
+    total   += window.movable_cells;
+    minimum  = std::min(minimum, static_cast<uint64_t>(window.movable_cells));
+    maximum  = std::max(maximum, static_cast<uint64_t>(window.movable_cells));
+  }
+  rapidjson::Value counts(rapidjson::kObjectType);
+  counts.AddMember("regions", static_cast<uint64_t>(report.window_stats.size()), allocator);
+  counts.AddMember("total_memberships", total, allocator);
+  counts.AddMember("minimum", report.window_stats.empty() ? uint64_t{0} : minimum, allocator);
+  counts.AddMember("maximum", maximum, allocator);
+  counts.AddMember("mean", report.window_stats.empty() ? 0. : double(total) / report.window_stats.size(), allocator);
+  json.AddMember("window_cell_counts", counts, allocator);
+  json.AddMember("window_stats", windows, allocator);
+  json.AddMember("max_pairs_per_window", options.max_pairs_per_window, allocator);
+  json.AddMember("check_packing", options.check_packing, allocator);
+  json.AddMember("route_peak_floor", options.route_peak_floor, allocator);
+  json.AddMember("max_moved_cells", options.max_moved_cells, allocator);
+  json.AddMember("accepted_already_aligned_at_trial_start", report.already_aligned, allocator);
+  json.AddMember("accepted_newly_aligned_at_trial_start",
+                 static_cast<uint64_t>(report.accepted.size() - report.already_aligned),
+                 allocator);
+  if (options.region_width_um > 0 || options.route_grid) {
+    rapidjson::Value region(rapidjson::kObjectType);
+    region.AddMember("width_um", options.region_width_um, allocator);
+    region.AddMember("height_um", options.region_height_um, allocator);
+    region.AddMember("spill_neighbors", options.spill_neighbors, allocator);
+    region.AddMember("spill_slack_margin_ps", options.spill_slack_margin_ps, allocator);
+    region.AddMember("sampled_windows", report.sampled_windows, allocator);
+    region.AddMember("routing_grid", options.route_grid, allocator);
+    region.AddMember("routing_guidance", options.route_grid && options.route_guidance, allocator);
+    region.AddMember("cross_grid_pairs", report.cross_grid_pairs, allocator);
+    region.AddMember("ordering",
+                     rapidjson::Value(options.route_grid && options.route_guidance
+                                          ? "initial route utilization descending, current cell density tie-break"
+                                          : "current density descending within sampled timing-selected regions",
+                                      allocator),
+                     allocator);
+    region.AddMember("spill_candidates", report.spill_candidates, allocator);
+    region.AddMember("accepted_cell_transfers", report.spilled_cells, allocator);
+    region.AddMember("density_rejected", report.density_rejected, allocator);
+    region.AddMember("region_backoff", false, allocator);
+    region.AddMember("prefix_backoff", false, allocator);
+    json.AddMember("fixed_regions", region, allocator);
+  }
+}
+
 }  // namespace livehd::placement

@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
         if (!(row >> pin >> slack >> clock) || !std::isfinite(slack) || (clock != 0 && clock != 1)) {
           throw std::invalid_argument("invalid timing feedback line");
         }
-        auto& p = timing.pins[pin];
+        auto& p = timing.pin(pin);
         p.slack = slack;
         p.clock = clock;
       }

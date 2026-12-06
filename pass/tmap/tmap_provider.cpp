@@ -75,6 +75,7 @@ synth::Tmap_result map_design(const std::shared_ptr<hhds::Graph>& top, const syn
   options.derived_clock      = request.derived_clock;
   options.reg_margin         = request.reg_margin;
   options.physical           = request.physical;
+  options.timing_window_percent = request.timing_window_percent;
   // The ABC provider's physical tail (boundary re-size, slack-to-area re-map, GIA `pre` steps) has no native
   // counterpart yet: sizing against the boundary is step 6 of the plan. Those request fields are not read.
   options.region_hook_recipe = std::format("native-tmap-v1/sharing-{}/{}{}{}{}{}",

@@ -81,7 +81,7 @@ using Gp_timing_prepare            = std::function<void(const late::Result&, con
 
 class Gp_timing_session {
   Gp_timing_settings    settings;
-  late::Proxy           proxy;
+  late::Waveform_session waveforms;
   late::Star_context    star;
   Pin_weight_bank       bank;
   Period_guard          guard;

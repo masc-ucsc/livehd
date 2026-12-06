@@ -302,7 +302,7 @@ int main(int argc, char** argv) {
       }
       driver.bounded_boundary = config["bounded_driver_boundary"].GetBool();
     }
-    late::Proxy  proxy(*graph, library, std::move(constraints));
+    late::Waveform_session proxy(*graph, library, std::move(constraints));
     const double binding_seconds    = elapsed() - bind_started;
     const double evaluation_started = elapsed();
     const auto   result

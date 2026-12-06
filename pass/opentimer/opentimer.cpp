@@ -2792,9 +2792,9 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
     const double unit_ps   = timer.time_unit() ? timer.time_unit()->value() * 1e12 : 1000;
     if (feedback_) {
       feedback_->time_unit_ps = unit_ps;
-      auto& dense = feedback_->dense.emplace();
-      dense.index = physical_feedback_index_;
-      dense.values.resize(dense.index->labels.size());
+      auto& dense             = feedback_->make_detailed();
+      dense.layout            = physical_feedback_index_;
+      dense.values.resize(dense.layout->labels.size());
     }
     if (render) {
       j += std::format(",\"time_unit_ps\":{},\"physical_pins\":[", unit_ps);
@@ -2834,7 +2834,7 @@ void Pass_opentimer::compute_timing(const std::shared_ptr<hhds::Graph>& g) {
       }
       value.clock = physical_pin_is_clock(pin);
       if (feedback_) {
-        feedback_->dense->values[index] = value;
+        feedback_->detailed()->values[index] = value;
       }
       if (render) {
         if (comma) {

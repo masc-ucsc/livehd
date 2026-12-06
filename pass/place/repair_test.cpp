@@ -303,7 +303,7 @@ TEST_F(Buffer_repair, WirelengthMovesOrCopiesOneRootOnAPrivatePlacement) {
     t.wns = 100;
     t.tns = 0;
     for (const auto& [pin, xy] : r.pin_locations) {
-      t.pins[std::string(pin)].slack = 100;
+      t.pin(std::string(pin)).slack = 100;
     }
     return t;
   };
@@ -394,7 +394,7 @@ TEST_F(Buffer_repair, WirelengthRejectsConeWithRenamedUpstreamCell) {
     timing.wns = 100;
     timing.tns = 0;
     for (const auto& [pin, xy] : placed.pin_locations) {
-      timing.pins[std::string(pin)].slack = 100;
+      timing.pin(std::string(pin)).slack = 100;
     }
     return timing;
   };
@@ -484,7 +484,7 @@ TEST_F(Buffer_repair, WireRegisterProofFoldsOnlyTheSameStateAfterReset) {
     t.wns = 100;
     t.tns = 0;
     for (const auto& [pin, xy] : r.pin_locations) {
-      t.pins[std::string(pin)].slack = 100;
+      t.pin(std::string(pin)).slack = 100;
     }
     return t;
   };
@@ -1490,7 +1490,7 @@ TEST_F(Buffer_repair, FloorplanSizesAllStressedDriversIncludingEqualAreaDrives) 
   before.delay = 20;
   before.area  = 32;
   for (unsigned i = 0; i < 32; ++i) {
-    auto& pin   = before.pins["b" + std::to_string(i) + ":X"];
+    auto& pin   = before.pin("b" + std::to_string(i) + ":X");
     pin.load_ff = 20;
     pin.slack   = -1;
   }
@@ -1582,7 +1582,7 @@ TEST_F(Buffer_repair, FloorplanSizesAllStressedDriversIncludingEqualAreaDrives) 
     for (const auto& cell : trial.floorplan.components) {
       const auto i = std::stoul(cell.name.substr(1));
       if (cell.macro == to && i % 4 == 0) {
-        auto& pin = feedback.pins[cell.name + ":X"];
+        auto& pin = feedback.pin(cell.name + ":X");
         if (i % 8 == 0) {
           pin.violations        = 1;
           pin.electrical_excess = .5;
@@ -2294,7 +2294,7 @@ TEST_F(Buffer_repair, PreparsedTimingRolesRetainDynamicControlSeeds) {
     net.nodes.push_back({});
     net.nodes.back().pin = driver;
     state.parasitics->nets.push_back(net);
-    feedback.pins[driver].slack = std::string_view(driver) == "a" ? -100 : -10;
+    feedback.pin(driver).slack = std::string_view(driver) == "a" ? -100 : -10;
   }
   options.timing_smoothing = .5;
   const auto roles         = prects_library(options.liberty, options.control_ports);
@@ -2326,19 +2326,19 @@ TEST_F(Buffer_repair, TimingControlMaskMatchesFilteredFeedbackAcrossRepresentati
         {{driver, 0}, {sink + (i % 2 ? "/A" : ":A"), 0}},
         {}
     });
-    feedback.pins[driver].slack = i - 30.;
+    feedback.pin(driver).slack = i - 30.;
     for (const auto& label : {sink + ":A", sink + "/A"}) {
-      feedback.pins[label].slack = i - 40.;
-      feedback.pins[label].clock = i == 1;
+      feedback.pin(label).slack = i - 40.;
+      feedback.pin(label).clock = i == 1;
     }
     state.net_weights[driver] = 3;
   }
   // Missing slack and an untimed clock must not become critical data nets.
-  feedback.pins["d18"].slack.reset();
-  feedback.pins["u18:A"].slack.reset();
-  feedback.pins["u18/A"].slack.reset();
-  feedback.pins["u19/A"].slack.reset();
-  feedback.pins["u19/A"].clock = true;
+  feedback.pin("d18").slack.reset();
+  feedback.pin("u18:A").slack.reset();
+  feedback.pin("u18/A").slack.reset();
+  feedback.pin("u19/A").slack.reset();
+  feedback.pin("u19/A").clock  = true;
   feedback.path                = {"d0", "u0:A", "d4"};
   Prects_library roles;
   roles.reset_ports     = {"d0"};
@@ -2353,14 +2353,13 @@ TEST_F(Buffer_repair, TimingControlMaskMatchesFilteredFeedbackAcrossRepresentati
       auto input = feedback;
       if (representation) {
         auto layout = std::make_shared<Timing_feedback::Ranking::Layout>();
-        input.ranking.emplace();
-        auto& ranking      = *input.ranking;
+        auto& ranking      = input.make_ranking();
         ranking.layout     = layout;
         ranking.parasitics = state.parasitics;
-        for (const auto& [label, pin] : input.pins) {
+        feedback.for_each_pin([&](const auto& label, const auto& pin) {
           layout->labels.push_back(label);
-          ranking.pins.push_back({pin.slack.value_or(std::numeric_limits<double>::infinity()), pin.clock});
-        }
+          ranking.values.push_back({pin.slack.value_or(std::numeric_limits<double>::infinity()), pin.clock});
+        });
         for (const auto& net : state.parasitics->nets) {
           layout->net_offsets.push_back(layout->net_pins.size());
           for (const auto& node : net.nodes) {
@@ -2368,7 +2367,6 @@ TEST_F(Buffer_repair, TimingControlMaskMatchesFilteredFeedbackAcrossRepresentati
           }
         }
         layout->net_offsets.push_back(layout->net_pins.size());
-        input.pins.clear();
       }
       auto actual = state;
       if (representation == 2) {
@@ -2397,11 +2395,11 @@ TEST_F(Buffer_repair, TimingControlMaskMatchesFilteredFeedbackAcrossRepresentati
         EXPECT_EQ(pin.slack, original.at_pin(label).slack);
         EXPECT_EQ(pin.clock, original.at_pin(label).clock);
       });
-      if (input.ranking) {
-        ASSERT_EQ(input.ranking->pins.size(), original.ranking->pins.size());
-        for (size_t i = 0; i < input.ranking->pins.size(); ++i) {
-          EXPECT_EQ(input.ranking->pins[i].slack, original.ranking->pins[i].slack);
-          EXPECT_EQ(input.ranking->pins[i].clock, original.ranking->pins[i].clock);
+      if (input.ranking()) {
+        ASSERT_EQ(input.ranking()->values.size(), original.ranking()->values.size());
+        for (size_t i = 0; i < input.ranking()->values.size(); ++i) {
+          EXPECT_EQ(input.ranking()->values[i].slack, original.ranking()->values[i].slack);
+          EXPECT_EQ(input.ranking()->values[i].clock, original.ranking()->values[i].clock);
         }
       }
     }
@@ -2484,11 +2482,11 @@ TEST(Timing_weights, RankCurveWeightsEveryTimedNetAndExcludesUntimedClocks) {
   for (int i = 0; i < 101; ++i) {  // slack ordering d0 (worst) .. d100 (best); all negative, spacing irregular
     const auto driver = "d" + std::to_string(i);
     rc.nets.push_back({driver, {{driver, 0}}, {}});
-    timing.pins[driver].slack = -1000. + i * i;
+    timing.pin(driver).slack = -1000. + i * i;
   }
   rc.nets.push_back({"clock", {{"clock", 0}}, {}});
-  timing.pins["clock"].slack = -5000;
-  timing.pins["clock"].clock = true;
+  timing.pin("clock").slack = -5000;
+  timing.pin("clock").clock = true;
   rc.nets.push_back({"untimed", {{"untimed", 0}}, {}});
   const auto w = timing_weights(rc, timing);
   EXPECT_EQ(w.size(), 101U);  // every timed non-clock net, none dropped by a fraction
@@ -2503,10 +2501,10 @@ TEST(Timing_weights, RankCurveWeightsEveryTimedNetAndExcludesUntimedClocks) {
     EXPECT_LT(w.at("d" + std::to_string(i)), w.at("d" + std::to_string(i - 1)));  // strictly progressive
   }
   // Rank only: a monotone distortion of the slacks (even a sign change) keeps every weight.
-  for (auto& [name, pin] : timing.pins) {
-    (void)name;
+  timing.for_each_pin([&](const auto& name, const auto&) {
+    auto& pin = timing.at_pin(name);
     pin.slack = std::pow(*pin.slack, 3) + 1e6;
-  }
+  });
   EXPECT_EQ(w, timing_weights(rc, timing));
   // The step is a setup: 3 / 0.25 and the off switch 1 / 1.
   const auto steep = timing_weights(rc, timing, .25, 3);
@@ -2530,7 +2528,7 @@ TEST(Timing_weights, EqualSlackNetsShareOneWeightIndependentOfInputOrder) {
   for (int i = 0; i < 100; ++i) {
     const auto driver = std::format("d{:03}", i);
     rc.nets.push_back({driver, {{driver, 0}}, {}});
-    timing.pins[driver].slack = -1;
+    timing.pin(driver).slack = -1;
   }
   const auto expected = timing_weights(rc, timing);
   ASSERT_EQ(expected.size(), 100U);
@@ -2541,7 +2539,7 @@ TEST(Timing_weights, EqualSlackNetsShareOneWeightIndependentOfInputOrder) {
   std::reverse(rc.nets.begin(), rc.nets.end());
   EXPECT_EQ(timing_weights(rc, timing), expected);
   // One fast net among tied failing nets: the tie keeps the median-or-worse side, the fast net the best weight.
-  timing.pins["d000"].slack = 100;
+  timing.pin("d000").slack  = 100;
   const auto mixed          = timing_weights(rc, timing);
   EXPECT_DOUBLE_EQ(mixed.at("d000"), .5);
   EXPECT_GT(mixed.at("d001"), 1);
@@ -2939,8 +2937,8 @@ TEST_F(Buffer_repair, GrowthLimitRejectsSizingBeforeTimingAndPreservesTheOrigina
   Timing_feedback before;
   before.delay                  = 10;
   before.area                   = 1;
-  before.pins["root:X"].load_ff = 100;
-  before.pins["root:X"].slack   = -1;
+  before.pin("root:X").load_ff  = 100;
+  before.pin("root:X").slack    = -1;
   unsigned       calls          = 0;
   const Evaluate evaluate       = [&](const Result&) {
     ++calls;
@@ -2978,8 +2976,8 @@ TEST_F(Buffer_repair, GrowthLimitedBatchSpendsHeadroomOnTheMostCriticalDriver) {
       graph->get_io()->set_bits(port, 1);
     }
     graph->get_output_pin(port).connect_driver(gate(weak, name, graph->get_input_pin("a")));
-    before.pins[name + ":X"].load_ff = 100;
-    before.pins[name + ":X"].slack   = i == 39 ? -100 : -1;
+    before.pin(name + ":X").load_ff = 100;
+    before.pin(name + ":X").slack   = i == 39 ? -100 : -1;
   }
   // The sizing share of the allowance (3%) of forty equal cells admits one doubled-area drive, not two.
   // The one drive goes to the worst setup slack (b39); an electrical violation (b38) decides only among equal
@@ -2994,13 +2992,13 @@ TEST_F(Buffer_repair, GrowthLimitedBatchSpendsHeadroomOnTheMostCriticalDriver) {
     SCOPED_TRACE(electrical);
     auto score                            = before;
     if (equal_slack) {
-      score.pins["b39:X"].slack = -1;
+      score.pin("b39:X").slack = -1;
     }
     score.electrical_pin_feedback         = electrical;
     score.electrical_excess               = electrical ? 100 : 0;
     score.violations                      = electrical ? 1 : 0;
-    score.pins["b38:X"].electrical_excess = score.electrical_excess;
-    score.pins["b38:X"].violations        = score.violations;
+    score.pin("b38:X").electrical_excess  = score.electrical_excess;
+    score.pin("b38:X").violations         = score.violations;
     initialize_growth_budget(*graph, options);
     options.growth_budget->fraction = .03 / sizing_growth_share;
     hhds::GraphLibrary owner;
@@ -3039,8 +3037,8 @@ TEST_F(Buffer_repair, LegacySizingHonorsDontUseWithoutLosingExistingModels) {
     const bool      sized    = r.floorplan.components.at(0).macro == strong;
     f.delay                  = sized ? 1 : 10;
     f.area                   = r.floorplan.components.size();
-    f.pins["root:X"].load_ff = 100;
-    f.pins["root:X"].slack   = -1;
+    f.pin("root:X").load_ff  = 100;
+    f.pin("root:X").slack    = -1;
     return f;
   };
   for (bool excluded : {false, true}) {
@@ -3085,7 +3083,7 @@ TEST_F(Buffer_repair, LegacyRebufferHonorsDontUseForEveryInsertedDrive) {
             if (point.pin.empty()) {
               continue;
             }
-            auto& pin   = f.pins[point.pin];
+            auto& pin   = f.pin(point.pin);
             pin.slack   = -1;
             pin.load_ff = pin.capacitance_ff = 100;
             pin.required                     = 0;
@@ -3356,7 +3354,7 @@ TEST_F(Buffer_repair, HealthyCharacterizedStateOutputDoesNotRequestAFanoutTree) 
         if (point.pin.empty()) {
           continue;
         }
-        auto& pin          = f.pins[point.pin];
+        auto& pin          = f.pin(point.pin);
         pin.slack          = 100;
         pin.slew           = .001;
         pin.load_ff        = .01;
@@ -3643,7 +3641,7 @@ TEST_F(Buffer_repair, BuffersEveryBitOfFixedMacroOutput) {
         score.area  = count(trial, "__place_rebuffer") ? 0 : 100;
         for (const auto& [name, xy] : trial.pin_locations) {
           (void)xy;
-          auto& pin          = score.pins[name];
+          auto& pin          = score.pin(name);
           pin.capacitance_ff = 1;
           pin.required       = 1;
         }
@@ -3725,7 +3723,7 @@ TEST_F(Buffer_repair, ElectricalSizingDoesNotSpendTrialsDownsizingHealthyNeighbo
           feedback.violations              = fixed_stress ? 0 : 1;
           feedback.electrical_excess       = fixed_stress ? 0 : 1;
           for (const auto* name : {"healthy:X", "stressed:X"}) {
-            auto& pin   = feedback.pins[name];
+            auto& pin   = feedback.pin(name);
             pin.slack   = 10000;
             pin.slew    = 1;
             pin.load_ff = std::string_view(name) == "stressed:X" ? 10000 : 1;
@@ -3781,7 +3779,7 @@ TEST_F(Buffer_repair, ElectricalForestRepairSkipsHealthyBufferChains) {
               if (point.pin.empty()) {
                 continue;
               }
-              auto& pin   = feedback.pins[point.pin];
+              auto& pin   = feedback.pin(point.pin);
               pin.slack   = 100;
               pin.slew    = 1;
               pin.load_ff = 1;
@@ -3820,7 +3818,7 @@ TEST_F(Buffer_repair, UnchangedForestDoesNotRepeatCompletedSizing) {
     feedback.electrical_pin_feedback = true;
     feedback.violations              = 1;
     feedback.electrical_excess       = 1;
-    auto& pin                        = feedback.pins["stressed:X"];
+    auto& pin                        = feedback.pin("stressed:X");
     pin.slack                        = 10000;
     pin.slew                         = 1;
     pin.load_ff                      = 10000;

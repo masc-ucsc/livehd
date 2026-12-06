@@ -174,8 +174,8 @@ Stage_timing evaluate_stage_timing(const hhds::Graph& graph, const physical::Par
     throw std::invalid_argument("stage timing needs a Liberty timing model");
   }
   const auto&              constraints = source.constraints;
-  late::Proxy              proxy(graph, library, constraints, topology_generation, options.model_generation, provisional);
-  auto                     all = proxy.evaluate(parasitics);
+  late::Waveform_session   waveforms(graph, library, constraints, topology_generation, options.model_generation, provisional);
+  auto                     all = waveforms.evaluate(parasitics);
   // An endpoint whose fan-in holds no constrained launch (only cut ports) is
   // outside the measured subset: cut it with that reason, not uncovered.
   std::vector<std::string> unreached;
@@ -189,8 +189,8 @@ Stage_timing evaluate_stage_timing(const hhds::Graph& graph, const physical::Par
       source.constraints.cuts.insert(name);
       source.excluded.emplace_back(name, "unreached: no constrained launch in its fan-in");
     }
-    proxy = late::Proxy(graph, library, constraints, topology_generation, options.model_generation, provisional);
-    all   = proxy.evaluate(parasitics);
+    waveforms = late::Waveform_session(graph, library, constraints, topology_generation, options.model_generation, provisional);
+    all       = waveforms.evaluate(parasitics);
   }
   const auto domino_master
       = [&](std::string_view master) { return provisional && provisional->library.cells.contains(std::string(master)); };
@@ -346,14 +346,14 @@ Stage_timing evaluate_stage_timing(const hhds::Graph& graph, const physical::Par
   };
   if (options.classes) {
     const auto flops
-        = proxy.evaluate(parasitics,
-                         nullptr,
-                         {.launch_filter = [&](std::string_view cell) { return !domino_master(cell); }, .seed_inputs = false});
+        = waveforms.evaluate(parasitics,
+                             nullptr,
+                             {.launch_filter = [&](std::string_view cell) { return !domino_master(cell); }, .seed_inputs = false});
     const auto dominos
-        = proxy.evaluate(parasitics,
-                         nullptr,
-                         {.launch_filter = [&](std::string_view cell) { return domino_master(cell); }, .seed_inputs = false});
-    const auto inputs = proxy.evaluate(parasitics, nullptr, {.launch_filter = [](std::string_view) { return false; }});
+        = waveforms.evaluate(parasitics,
+                             nullptr,
+                             {.launch_filter = [&](std::string_view cell) { return domino_master(cell); }, .seed_inputs = false});
+    const auto inputs = waveforms.evaluate(parasitics, nullptr, {.launch_filter = [](std::string_view) { return false; }});
     accumulate(flops, "flop");
     accumulate(dominos, "domino");
     accumulate(inputs, "input");
@@ -595,7 +595,8 @@ Stage_timing evaluate_stage_timing(const hhds::Graph& graph, const physical::Par
       }
       std::vector<std::optional<double>> scaled(all.pins.size());
       for (const double fraction : fractions) {
-        const auto split = proxy.evaluate(parasitics, nullptr, {.capture_filter = [fraction](double f) { return f == fraction; }});
+        const auto split
+            = waveforms.evaluate(parasitics, nullptr, {.capture_filter = [fraction](double f) { return f == fraction; }});
         for (size_t i = 0; i < split.pins.size(); ++i) {
           if (const auto slack = worst_slack(split.pins[i])) {
             scaled[i] = std::min(scaled[i].value_or(slack->value / fraction), slack->value / fraction);
@@ -608,7 +609,7 @@ Stage_timing evaluate_stage_timing(const hhds::Graph& graph, const physical::Par
         if (!scaled[i]) {
           continue;
         }
-        out.feedback.pins[all.pins[i].name].slack = scaled[i];
+        out.feedback.pin(all.pins[i].name).slack = scaled[i];
         if (all.pins[i].endpoint) {
           out.feedback.wns   = std::min(out.feedback.wns.value_or(*scaled[i]), *scaled[i]);
           *out.feedback.tns += std::min(0., *scaled[i]);
@@ -633,7 +634,7 @@ Stage_timing evaluate_stage_timing(const hhds::Graph& graph, const physical::Par
 
   w.Key("model");
   w.StartObject();
-  text(w, "timer", "native_late_proxy");
+  text(w, "timer", "native_annotated_arcs");
   text(w, "netlist", options.netlist);
   text(w, "generation", std::format("{:016x}", options.model_generation));
   real(w, "output_load_ff", options.output_load_ff);

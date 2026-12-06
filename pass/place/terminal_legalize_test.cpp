@@ -53,8 +53,8 @@ struct Fixture {
   }
   void net(size_t a, size_t b, double slack) {
     fp.nets.push_back({"n" + std::to_string(fp.nets.size()), {{fp.components[a].name, "Y"}, {fp.components[b].name, "A"}}});
-    timing.pins[fp.components[b].name + ":A"].slack = slack;
-    timing.pins[fp.components[a].name + ":Y"].slack = slack;
+    timing.pin(fp.components[b].name + ":A").slack = slack;
+    timing.pin(fp.components[a].name + ":Y").slack = slack;
   }
   void check(const Terminal_legalize_report& r) {
     std::vector<unsigned> pads(fp.components.size(), options.padding_sites);
@@ -334,11 +334,11 @@ TEST(TerminalLegalize, DenseRankingPreservesCriticalCellsAndFinalGeometry) {
   auto dense     = named;
   auto layout    = std::make_shared<timing::Feedback::Ranking::Layout>();
   layout->labels = {"c0:Y", "c1:A"};
-  dense.timing.pins.clear();
+  dense.timing.make_detailed();
   dense.timing.ranking_only = true;
-  auto& rank                = dense.timing.ranking.emplace();
+  auto& rank                = dense.timing.make_ranking();
   rank.layout               = layout;
-  rank.pins                 = {
+  rank.values               = {
       {-1, false},
       {-1, false}
   };
@@ -359,10 +359,10 @@ TEST(TerminalLegalize, ControlEdgesCannotConsumeCriticalBudgetOrContaminateCellS
   f.options.prects.controls["cell"].insert("R");
   f.tech.macros["cell"].pins["R"]         = f.tech.macros["cell"].pins["A"];
   f.fp.nets.back().connections.back().pin = "R";
-  f.timing.pins["c3:R"].slack             = -1000;
+  f.timing.pin("c3:R").slack              = -1000;
   // Buffered reset also touches a data-critical cell, on a separate pin.
   f.fp.nets.back().connections.push_back({"c0", "R"});
-  f.timing.pins["c0:R"].slack     = -1000;
+  f.timing.pin("c0:R").slack      = -1000;
   f.options.critical_fraction     = 1;
   f.options.remainder_wire_weight = 4;
   const auto report               = terminal_legalize(f.tech, f.fp, f.timing, f.options);
@@ -712,7 +712,7 @@ TEST(TerminalLegalize, FragmentationRetryPreservesCriticalLocks) {
   for (const auto& [i, slack] : {std::pair{locked, -10.}, std::pair{small, 0.}}) {
     const auto& name = f.fp.components[i].name;
     f.fp.nets.push_back({"n" + name, {{"PIN", "in"}, {name, "A"}}});
-    f.timing.pins[name + ":A"].slack = slack;
+    f.timing.pin(name + ":A").slack = slack;
   }
   const auto report = terminal_legalize(f.tech, f.fp, f.timing, f.options);
   f.check(report);

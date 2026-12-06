@@ -93,8 +93,8 @@ bool depends_on_load(const model::Table& table) {
 }
 }  // namespace
 
-struct Proxy::Impl {
-  using Delays = std::array<std::array<std::optional<double>, 2>, 2>;
+struct Waveform_session::Impl {
+  using Delays = timing::fast::Transition_delays;
   struct Launch {
     size_t   pin, clock;
     unsigned transition;
@@ -1161,35 +1161,15 @@ struct Proxy::Impl {
         }
       }
       std::vector<Delays> reached(edges.size());
-      for (auto from : order) {
-        ++result.visited_pins;
-        for (auto id : outgoing[from]) {
-          const auto& edge = edges[id];
-          for (unsigned in = 0; in < 2; ++in) {
-            const auto arrival = state(from, in).arrival_ps;
-            // Legacy policy: a source transition also needs its waveform slew.
-            if (!arrival || (legacy && !result.pins[from].transitions[in].slew_ps)) {
-              continue;
-            }
-            for (unsigned out = 0; out < 2; ++out) {
-              const auto delay = usable[id][in][out];
-              if (!delay) {
-                if (legacy && missing[id][in][out]) {
-                  issue("missing cell delay/transition table: " + pins[edge.to].name);
-                }
-                continue;
-              }
-              reached[id][in][out] = delay;
-              auto& target         = state(edge.to, out);
-              if (!target.arrival_ps || *arrival + *delay > *target.arrival_ps) {
-                target.arrival_ps  = *arrival + *delay;
-                target.predecessor = Predecessor{from, in};
-              }
-              ++result.evaluated_arcs;
-            }
-          }
+      const auto enabled = [&](size_t pin, unsigned in) { return !legacy || result.pins[pin].transitions[in].slew_ps.has_value(); };
+      const auto uncharacterized = [&](size_t id, unsigned in, unsigned out) {
+        if (legacy && missing[id][in][out]) {
+          issue("missing cell delay/transition table: " + pins[edges[id].to].name);
         }
-      }
+      };
+      result.visited_pins += order.size();
+      result.evaluated_arcs
+          += timing::fast::propagate_annotated_arrivals(order, edges, outgoing, usable, reached, state, enabled, uncharacterized);
       for (const auto& check : checks) {
         if (options.capture_filter && !options.capture_filter(check.fraction)) {
           continue;
@@ -1271,20 +1251,8 @@ struct Proxy::Impl {
       // Legacy policy: requirements propagate only through arcs an arrival
       // reached; named domains propagate through every usable arc.
       const auto& backward = legacy ? reached : usable;
-      for (auto it = order.rbegin(); it != order.rend(); ++it) {
-        ++result.required_pins;
-        for (auto id : outgoing[*it]) {
-          const auto& edge = edges[id];
-          for (unsigned in = 0; in < 2; ++in) {
-            for (unsigned out = 0; out < 2; ++out) {
-              const auto required = state(edge.to, out).required_ps;
-              if (required && backward[id][in][out]) {
-                minimum(state(*it, in).required_ps, *required - *backward[id][in][out]);
-              }
-            }
-          }
-        }
-      }
+      timing::fast::propagate_annotated_requirements(order, edges, outgoing, backward, state);
+      result.required_pins += order.size();
     };
     if (legacy) {
       // The single domain is result.pins itself.
@@ -1816,14 +1784,14 @@ struct Proxy::Impl {
   }
 };
 
-Proxy::Proxy(const hhds::Graph& graph, std::shared_ptr<const model::Library> models, Constraints constraints, uint64_t topology,
-             uint64_t generation, std::shared_ptr<const Provisional_cells> provisional)
+Waveform_session::Waveform_session(const hhds::Graph& graph, std::shared_ptr<const model::Library> models, Constraints constraints,
+                                   uint64_t topology, uint64_t generation, std::shared_ptr<const Provisional_cells> provisional)
     : impl(std::make_unique<Impl>(graph, std::move(models), std::move(constraints), topology, generation, std::move(provisional))) {
 }
-Proxy::~Proxy()                           = default;
-Proxy::Proxy(Proxy&&) noexcept            = default;
-Proxy& Proxy::operator=(Proxy&&) noexcept = default;
-Result Proxy::evaluate(const physical::Parasitics* parasitics, Star_context* star, Evaluation_options options) const {
+Waveform_session::~Waveform_session()                                      = default;
+Waveform_session::Waveform_session(Waveform_session&&) noexcept            = default;
+Waveform_session& Waveform_session::operator=(Waveform_session&&) noexcept = default;
+Result Waveform_session::evaluate(const physical::Parasitics* parasitics, Star_context* star, Evaluation_options options) const {
   return impl->evaluate(parasitics, star, options);
 }
 
@@ -1836,9 +1804,9 @@ timing::Feedback Result::feedback() const {
   result.wns           = wns_ps;
   result.tns           = tns_ps;
   result.delay         = *achievable_period_ps;
-  result.source_report = "native_late_proxy";
+  result.source_report = "native_annotated_arcs";
   for (const auto& pin : pins) {
-    auto& target = result.pins[pin.name];
+    auto& target = result.pin(pin.name);
     target.clock = pin.clock;
     for (const auto& state : pin.transitions) {
       if (state.arrival_ps) {

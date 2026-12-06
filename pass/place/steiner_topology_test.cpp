@@ -1,6 +1,5 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "steiner_topology.hpp"
-#include "steiner_net.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -9,6 +8,8 @@
 #include <stdexcept>
 
 #include "gtest/gtest.h"
+#include "pass/timing/wire.hpp"
+#include "steiner_net.hpp"
 namespace livehd::placement {
 TEST(SteinerTopology, BranchesShareSteinerJunctionAndKeepPinOrder) {
   const std::vector<Steiner_location> pins{
@@ -246,18 +247,57 @@ TEST(SteinerTopology, LargeDenseVisibilityStopsAtWorkBound) {
   EXPECT_THROW(timing_steiner_topology(pins, 0), std::length_error);
 }
 TEST(SteinerTopology, SmallMovesUpdateDirectionalWireUntilAccumulatedDisplacementRequiresRebuild) {
-  Moving_steiner_net tree;
-  std::vector<Moving_steiner_net::Point> pins{{0,0},{100,10}};
-  const std::array<double,4> units{2,3,4,5};
-  const auto first = tree.update(pins, 0, units, 1);
-  pins[1] = {105, 12};
-  const auto moved = tree.update(pins, 0, units, 1);
+  Moving_steiner_net                     tree;
+  std::vector<Moving_steiner_net::Point> pins{
+      {  0,  0},
+      {100, 10}
+  };
+  const std::array<double, 4> units{2, 3, 4, 5};
+  const auto                  first = tree.update(pins, 0, units, 1);
+  pins[1]                           = {105, 12};
+  const auto moved                  = tree.update(pins, 0, units, 1);
   EXPECT_EQ(tree.builds(), 1u);
   EXPECT_DOUBLE_EQ(moved.wire_length_um, 117);
   EXPECT_EQ(moved, steiner_net(pins, 0, units, 1));
   EXPECT_NE(first, moved);
-  pins[1] = {112,12};
-  EXPECT_EQ(tree.update(pins,0,units,1), steiner_net(pins,0,units,1));
+  pins[1] = {112, 12};
+  EXPECT_EQ(tree.update(pins, 0, units, 1), steiner_net(pins, 0, units, 1));
   EXPECT_EQ(tree.builds(), 2u);
+}
+TEST(SteinerTopology, CriticalSinkRefinementReducesElmoreDelayWithinLengthBound) {
+  const std::vector<Moving_steiner_net::Point> pins{
+      {  0,   0},
+      {210,  57},
+      { 30, 110},
+      {152,  18},
+      { 73,  68},
+      { 62, 170},
+      {140, 130},
+      {101, 212}
+  };
+  const std::array<double, 4> units{2, 3, 4, 5};
+  const auto                  delay = [](const Steiner_net& rc, size_t sink) {
+    timing::fast::Elmore                 solver;
+    std::vector<float>                   caps(rc.node_cap_ff.begin(), rc.node_cap_ff.end());
+    std::vector<timing::fast::Wire_edge> edges;
+    for (const auto& edge : rc.edges) {
+      edges.push_back({edge.from, edge.to, static_cast<float>(edge.resistance_ohm)});
+    }
+    EXPECT_TRUE(solver.solve(caps, edges, 0));
+    return solver.delay_ps(sink);
+  };
+  const auto reference = steiner_net(pins, 0, units, 1);
+  size_t     improved  = 0;
+  for (size_t sink = 1; sink < pins.size(); ++sink) {
+    Moving_steiner_net tree;
+    std::vector<float> weights(pins.size());
+    weights[sink]       = 1;
+    const auto& refined = tree.update(pins, 0, units, 1, weights);
+    EXPECT_LE(refined.wire_length_um, reference.wire_length_um * 1.1);
+    const auto before = delay(reference, sink), after = delay(refined, sink);
+    EXPECT_LE(after, before);
+    improved += after < before;
+  }
+  EXPECT_GT(improved, 0u);
 }
 }  // namespace livehd::placement

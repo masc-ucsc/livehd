@@ -104,10 +104,10 @@ TEST(LateTiming, ProvisionalCellBindsLaunchesAndCutsLikeItsRegister) {
   late::Constraints constraints;
   constraints.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
   constraints.complete       = true;
-  const auto unknown         = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto unknown         = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_FALSE(unknown.certified);
   EXPECT_TRUE(issue(unknown, "uncharacterized cell: ff (PFF)"));
-  const auto result = late::Proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(pin(result, "ff:CLK").clock_name, "main");
   EXPECT_FALSE(pin(result, "ff:D").clock_name);
@@ -134,7 +134,7 @@ TEST(LateTiming, HalfCycleCaptureScalesRequirementAndPeriod) {
   late::Constraints constraints;
   constraints.clocks["main"] = {.period_ps = 100, .uncertainty_ps = 5, .roots = {"clk"}};
   constraints.complete       = true;
-  const auto result          = late::Proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
+  const auto result          = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(pin(result, "p:R0").transitions[0].arrival_ps, 15);
   EXPECT_EQ(pin(result, "p:R0").transitions[1].arrival_ps, 27);
@@ -150,7 +150,7 @@ TEST(LateTiming, HalfCycleCaptureScalesRequirementAndPeriod) {
   EXPECT_EQ(result.fractional_endpoints, 1);
   // The capture filter keeps one budget's checks: the other endpoint keeps
   // no requirement, and arrivals are unchanged.
-  const late::Proxy proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells);
+  const late::Waveform_session proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells);
   const auto        halves = proxy.evaluate(nullptr, nullptr, {.capture_filter = [](double f) { return f == .5; }});
   const auto        fulls  = proxy.evaluate(nullptr, nullptr, {.capture_filter = [](double f) { return f == 1; }});
   EXPECT_EQ(pin(halves, "p:R0").transitions[1].required_ps, 46);
@@ -183,7 +183,7 @@ TEST(LateTiming, MixedFullAndHalfEndpointsTakeTheLargerPeriod) {
   late::Constraints constraints;
   constraints.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
   constraints.complete       = true;
-  const auto result          = late::Proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
+  const auto result          = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(pin(result, "ff:D").transitions[0].arrival_ps, 60);
   EXPECT_EQ(pin(result, "ff:D").transitions[1].arrival_ps, 60);
@@ -205,7 +205,7 @@ TEST(LateTiming, HalfCycleAcrossClocksIsUnsupported) {
   constraints.clocks["a"] = {.period_ps = 100, .roots = {"ca"}};
   constraints.clocks["b"] = {.period_ps = 100, .roots = {"cb"}};
   constraints.complete    = true;
-  const auto across       = late::Proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
+  const auto across       = late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, cells).evaluate();
   EXPECT_FALSE(across.certified);
   EXPECT_TRUE(issue(across, "half-cycle capture across launch domains is unsupported: p:R0"));
   EXPECT_EQ(across.fractional_endpoints, 0);
@@ -216,7 +216,7 @@ TEST(LateTiming, HalfCycleAcrossClocksIsUnsupported) {
       .roots     = {"ca", "cb"}
   };
   legacy.complete = true;
-  const auto old  = late::Proxy(*circuit.graph, circuit.library, legacy, 0, 0, cells).evaluate();
+  const auto old  = late::Waveform_session(*circuit.graph, circuit.library, legacy, 0, 0, cells).evaluate();
   EXPECT_FALSE(old.certified);
   EXPECT_TRUE(issue(old, "half-cycle capture requires a named clock: p:R0"));
 }
@@ -233,7 +233,7 @@ TEST(LateTiming, FractionalEndpointsRefuseTheFeasibleGraph) {
   late::Constraints constraints;
   constraints.clocks["main"] = {.period_ps = 100, .roots = {"clk"}};
   constraints.complete       = true;
-  const late::Proxy proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells);
+  const late::Waveform_session proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells);
   EXPECT_TRUE(proxy.evaluate().certified);
   const auto captured = proxy.evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   EXPECT_FALSE(captured.certified);
@@ -247,7 +247,7 @@ TEST(LateTiming, ProvisionalNameCollisionThrows) {
   auto    clash = *cells;
   clash.library.cells.emplace("FF", circuit.library->cells.at("FF"));
   const auto build = [&](const late::Provisional_cells& set) {
-    return late::Proxy(*circuit.graph, circuit.library, {}, 0, 0, std::make_shared<late::Provisional_cells>(set));
+    return late::Waveform_session(*circuit.graph, circuit.library, {}, 0, 0, std::make_shared<late::Provisional_cells>(set));
   };
   EXPECT_THROW(build(clash), std::invalid_argument);
   for (const double fraction : {0., 1.5, -.5, std::nan("")}) {
@@ -282,7 +282,7 @@ TEST(LateTiming, LaunchFilterSeparatesLaunchClasses) {
   constraints.inputs["a"].arrival_ps = {3, 4};
   constraints.inputs["a"].clock      = "main";
   constraints.complete               = true;
-  const late::Proxy proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells);
+  const late::Waveform_session proxy(*circuit.graph, circuit.library, constraints, 0, 0, cells);
   const auto        all = proxy.evaluate();
   ASSERT_TRUE(all.certified) << (all.unsupported.empty() ? "" : all.unsupported.front());
   const auto flops  = proxy.evaluate(nullptr,
@@ -312,11 +312,11 @@ TEST(LateTiming, EmptyProvisionalIsBitExact) {
     const auto empty = std::make_shared<late::Provisional_cells>();
     for (const bool capture : {false, true}) {
       const auto plain
-          = livehd::placement::test_fixture::late_timing_dump(late::Proxy(*circuit.graph, circuit.library, constraints)
+          = livehd::placement::test_fixture::late_timing_dump(late::Waveform_session(*circuit.graph, circuit.library, constraints)
                                                                   .evaluate(nullptr, nullptr, {.capture_feasible_graph = capture}));
-      const auto extended
-          = livehd::placement::test_fixture::late_timing_dump(late::Proxy(*circuit.graph, circuit.library, constraints, 0, 0, empty)
-                                                                  .evaluate(nullptr, nullptr, {.capture_feasible_graph = capture}));
+      const auto extended = livehd::placement::test_fixture::late_timing_dump(
+          late::Waveform_session(*circuit.graph, circuit.library, constraints, 0, 0, empty)
+              .evaluate(nullptr, nullptr, {.capture_feasible_graph = capture}));
       EXPECT_EQ(plain, extended) << capture;
     }
   };
@@ -352,8 +352,8 @@ TEST(LateTiming, NamedClockMatchesLegacyTimingOnTheSameRegisterLoop) {
   auto named      = legacy;
   named.clock.reset();
   named.clocks["main"] = *legacy.clock;
-  const auto old       = late::Proxy(*circuit.graph, circuit.library, legacy).evaluate();
-  const auto now       = late::Proxy(*circuit.graph, circuit.library, named).evaluate();
+  const auto old       = late::Waveform_session(*circuit.graph, circuit.library, legacy).evaluate();
+  const auto now       = late::Waveform_session(*circuit.graph, circuit.library, named).evaluate();
   ASSERT_TRUE(now.certified) << (now.unsupported.empty() ? "" : now.unsupported.front());
   EXPECT_EQ(now.wns_ps, old.wns_ps);
   EXPECT_EQ(now.tns_ps, old.tns_ps);
@@ -396,7 +396,7 @@ TEST(LateTiming, AsynchronousLaunchesKeepTheirOwnRequiredTimesAndClockMetrics) {
       "b"
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(result.wns_ps, 80);
   EXPECT_EQ(result.clocks.at("a").wns_ps, 80);
@@ -428,7 +428,7 @@ TEST(LateTiming, RelatedClockOffsetsUseLaunchCaptureEdgePairs) {
       "a"
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(pin(result, "a:D").transitions[1].arrival_ps, 30);
   EXPECT_EQ(pin(result, "a:D").transitions[1].required_ps, 17);
@@ -462,7 +462,7 @@ TEST(LateTiming, ASlowerAsynchronousArrivalCannotPoisonAnEligibleSetupCheck) {
       "a"
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(result.wns_ps, 75);
   EXPECT_EQ(result.achievable_period_ps, 25);
@@ -496,13 +496,13 @@ TEST(LateTiming, ForwardedClockAliasesRequireAValidatedPositiveClockPath) {
       "fwd"
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_TRUE(pin(result, "clk_out").clock);
   EXPECT_FALSE(pin(result, "clk_out").endpoint);
   EXPECT_EQ(result.achievable_period_ps, 20);
   constraints.clock_aliases["fwd"].roots = {"d"};
-  const auto unsupported                 = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto unsupported                 = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_FALSE(unsupported.certified);
   EXPECT_TRUE(issue(unsupported, "forwarded-clock root is not reached"));
 }
@@ -532,7 +532,7 @@ TEST(LateTiming, AnUnconnectedGateInputDoesNotMakeAClockBuffer) {
       {}
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_FALSE(result.certified);
   EXPECT_TRUE(issue(result, "ideal clock through unsupported inversion/gating: g:Y"));
   EXPECT_FALSE(pin(result, "ff:CLK").clock);
@@ -582,7 +582,7 @@ TEST(LateTiming, IdealClockPassesARecognizedClockGate) {
       "main"
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(pin(result, "r:CLK").clock_name, "main");
   EXPECT_FALSE(pin(result, "r:CLK").clock_inverted);
@@ -628,7 +628,7 @@ TEST(LateTiming, AClockGateEnableStorageOnTheCaptureEdgeIsUnsupported) {
       "main"
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_FALSE(result.certified);
   EXPECT_TRUE(issue(result, "clock gate enable storage changes while its enable reaches the gated clock: s"));
 }
@@ -654,7 +654,7 @@ TEST(LateTiming, IdealClockPassesAnIntegratedClockGate) {
       "main"
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.certified) << (result.unsupported.empty() ? "" : result.unsupported.front());
   EXPECT_EQ(pin(result, "r:CLK").clock_name, "main");
   EXPECT_TRUE(pin(result, "g:GCLK").clock);
@@ -679,7 +679,7 @@ TEST(LateTiming, InversionTracksTransitionsAndBackwardRequirements) {
       {  5,  6}
   };
   constraints.complete = true;
-  late::Proxy proxy(*circuit.graph, circuit.library, constraints, 17, 23);
+  late::Waveform_session proxy(*circuit.graph, circuit.library, constraints, 17, 23);
   const auto  result = proxy.evaluate();
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_TRUE(result.certified);
@@ -720,7 +720,7 @@ TEST(LateTiming, NonUnateAndReconvergenceKeepTheWorstPredecessor) {
       { 0,  0}
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_EQ(pin(result, "z").transitions[0].arrival_ps, 35);
   EXPECT_EQ(pin(result, "z").transitions[1].arrival_ps, 37);
   EXPECT_EQ(result.wns_ps, -12);
@@ -739,7 +739,7 @@ TEST(LateTiming, ClockToQAndSetupCutARegisterFeedbackCycle) {
   late::Constraints constraints;
   constraints.clock    = late::Ideal_clock{.period_ps = 100, .roots = {"clk"}};
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_TRUE(result.certified);
   EXPECT_TRUE(pin(result, "ff:CLK").clock);
@@ -758,7 +758,7 @@ TEST(LateTiming, UnresolvedCombinationalCycleIsRejected) {
   a.create_sink_pin("A").connect_driver(b.create_driver_pin("Y"));
   b.create_sink_pin("A").connect_driver(a.create_driver_pin("Y"));
   circuit.graph->get_output_pin("z").connect_driver(a.create_driver_pin("Y"));
-  EXPECT_THROW((late::Proxy(*circuit.graph, circuit.library, {})), std::invalid_argument);
+  EXPECT_THROW((late::Waveform_session(*circuit.graph, circuit.library, {})), std::invalid_argument);
 }
 TEST(LateTiming, IdenticalRCTreeAddsPinLoadOnceAndPreservesTransitionLoads) {
   Circuit circuit({"a"}, {"z"});
@@ -777,7 +777,7 @@ TEST(LateTiming, IdenticalRCTreeAddsPinLoadOnceAndPreservesTransitionLoads) {
       {  "a", {{"a", .2}, {"u:A", .4}}, {{0, 1, 1000}}},
       {"u:Y",   {{"u:Y", 0}, {"z", 0}},    {{0, 1, 0}}}
   };
-  late::Proxy proxy(*circuit.graph, circuit.library, constraints);
+  late::Waveform_session proxy(*circuit.graph, circuit.library, constraints);
   const auto  result = proxy.evaluate(&rc);
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_NEAR(*pin(result, "a").transitions[0].load_ff, 2.6, 1e-12);
@@ -800,7 +800,7 @@ TEST(LateTiming, MissingConstraintsAndRCDoNotCertifyZeroDelay) {
       {  0,   0}
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_FALSE(result.certified);
   EXPECT_FALSE(result.wns_ps);
   EXPECT_FALSE(pin(result, "z").transitions[0].arrival_ps);
@@ -808,7 +808,7 @@ TEST(LateTiming, MissingConstraintsAndRCDoNotCertifyZeroDelay) {
   EXPECT_TRUE(issue(result, "unconstrained input"));
   constraints.inputs["a"] = {};
   livehd::physical::Parasitics empty;
-  const auto                   missing_rc = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate(&empty);
+  const auto                   missing_rc = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate(&empty);
   EXPECT_FALSE(missing_rc.certified);
   EXPECT_TRUE(issue(missing_rc, "missing physical RC"));
 }
@@ -823,7 +823,7 @@ TEST(LateTiming, RepeatedEvaluationDoesNotRetainOldRCArrivals) {
       {100, 100},
       {  0,   0}
   };
-  late::Proxy                  proxy(*circuit.graph, circuit.library, constraints);
+  late::Waveform_session       proxy(*circuit.graph, circuit.library, constraints);
   const auto                   before = proxy.evaluate();
   livehd::physical::Parasitics rc;
   rc.nets = {
@@ -865,7 +865,7 @@ TEST(LateTiming, LoadIndependentDelayTablesExposeTheDelayOnlyWireApproximation) 
       {  "a",  {{"a", 0}, {"u:A", 0}},    {{0, 1, 0}}},
       {"u:Y", {{"u:Y", 0}, {"z", 10}}, {{0, 1, 1000}}}
   };
-  const auto result = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate(&rc);
+  const auto result = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate(&rc);
   EXPECT_EQ(result.delay_only_wire_drivers, 1);
   EXPECT_EQ(pin(result, "z").transitions[0].arrival_ps, 15);
   EXPECT_EQ(pin(result, "z").transitions[1].arrival_ps, 17);
@@ -903,7 +903,7 @@ TEST(LateTiming, CalibratedStarUsesRealPinLoadsAndRespondsToMotionWithoutRefresh
       {"u:Y",  {0, 0}},
       {  "z", {10, 0}}
   };
-  late::Proxy proxy(*circuit.graph, circuit.library, constraints);
+  late::Waveform_session proxy(*circuit.graph, circuit.library, constraints);
   const auto  control = proxy.evaluate(&rc), anchor = proxy.evaluate(&rc, &star);
   EXPECT_TRUE(anchor.certified);
   EXPECT_EQ(star.stats.calibrated, 2);
@@ -957,7 +957,7 @@ TEST(LateTiming, DistributedDriverFittingPreservesPhysicalLoadsAndExposesNumeric
       {  "a", {{"a", 0}, {"u:A", 0}},     {{0, 1, 0}}},
       {"u:Y", {{"u:Y", 2}, {"z", 3}}, {{0, 1, 10000}}}
   };
-  const auto fitted = late::Proxy(*circuit.graph, library, constraints).evaluate(&rc);
+  const auto fitted = late::Waveform_session(*circuit.graph, library, constraints).evaluate(&rc);
   EXPECT_TRUE(fitted.certified);
   EXPECT_EQ(fitted.driver_fit_failures, 0);
   EXPECT_EQ(fitted.distributed_driver_fits, 2);
@@ -977,7 +977,7 @@ TEST(LateTiming, DistributedDriverFittingPreservesPhysicalLoadsAndExposesNumeric
       {"u:Y",  {0, 0}},
       {  "z", {10, 0}}
   };
-  const auto corrected = late::Proxy(*circuit.graph, library, constraints).evaluate(&rc, &star);
+  const auto corrected = late::Waveform_session(*circuit.graph, library, constraints).evaluate(&rc, &star);
   EXPECT_TRUE(corrected.certified);
   EXPECT_EQ(corrected.driver_fit_failures, fitted.driver_fit_failures);
   for (const auto& original : fitted.pins) {
@@ -998,14 +998,14 @@ TEST(LateTiming, DistributedDriverFittingPreservesPhysicalLoadsAndExposesNumeric
   for (unsigned t = 0; t < 2; ++t) {
     arc.slew[t]->values = {0, 0};
   }
-  const auto failed = late::Proxy(*circuit.graph, library, constraints).evaluate(&rc);
+  const auto failed = late::Waveform_session(*circuit.graph, library, constraints).evaluate(&rc);
   EXPECT_FALSE(failed.certified);
   EXPECT_GT(failed.driver_fit_failures, 0);
   EXPECT_TRUE(issue(failed, "distributed driver fit failed"));
   EXPECT_TRUE(pin(failed, "z").transitions[0].arrival_ps);
   EXPECT_THROW(failed.feedback(), std::invalid_argument);
-  const auto boundary
-      = late::Proxy(*circuit.graph, library, constraints).evaluate(&rc, nullptr, {.driver = {.characterized_boundary = true}});
+  const auto boundary = late::Waveform_session(*circuit.graph, library, constraints)
+                            .evaluate(&rc, nullptr, {.driver = {.characterized_boundary = true}});
   EXPECT_TRUE(boundary.certified);
   EXPECT_TRUE(boundary.characterized_boundary_policy);
   EXPECT_FALSE(failed.characterized_boundary_policy);
@@ -1015,13 +1015,13 @@ TEST(LateTiming, DistributedDriverFittingPreservesPhysicalLoadsAndExposesNumeric
   EXPECT_FALSE(boundary.warnings.empty());
   EXPECT_EQ(boundary.wns_ps, failed.wns_ps);
   EXPECT_EQ(pin(boundary, "z").transitions[0].slew_ps, pin(failed, "z").transitions[0].slew_ps);
-  const auto continuous_boundary
-      = late::Proxy(*circuit.graph, library, constraints).evaluate(&rc, &star, {.driver = {.characterized_boundary = true}});
+  const auto continuous_boundary = late::Waveform_session(*circuit.graph, library, constraints)
+                                       .evaluate(&rc, &star, {.driver = {.characterized_boundary = true}});
   EXPECT_TRUE(continuous_boundary.certified);
   EXPECT_EQ(continuous_boundary.table_boundary_driver_fits, 2);
   EXPECT_EQ(continuous_boundary.wns_ps, boundary.wns_ps);
   constraints.complete = false;
-  EXPECT_FALSE(late::Proxy(*circuit.graph, library, constraints)
+  EXPECT_FALSE(late::Waveform_session(*circuit.graph, library, constraints)
                    .evaluate(&rc, nullptr, {.driver = {.characterized_boundary = true}})
                    .certified);
 }
@@ -1054,7 +1054,7 @@ TEST(LateTiming, ConstantCaseDisablesFalseConditionalArcsButUnknownCasesRemainCo
       {   0,    0}
   };
   constraints.complete = true;
-  const auto fixed     = late::Proxy(*circuit.graph, library, constraints).evaluate();
+  const auto fixed     = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
   ASSERT_TRUE(fixed.unsupported.empty()) << fixed.unsupported.front();
   EXPECT_EQ(pin(fixed, "z").transitions[0].arrival_ps, 10);
   EXPECT_EQ(pin(fixed, "z").transitions[1].arrival_ps, 20);
@@ -1062,7 +1062,7 @@ TEST(LateTiming, ConstantCaseDisablesFalseConditionalArcsButUnknownCasesRemainCo
   EXPECT_TRUE(fixed.certified);
   constraints.constants.clear();
   constraints.inputs["en"] = {};
-  const auto unknown       = late::Proxy(*circuit.graph, library, constraints).evaluate();
+  const auto unknown       = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
   EXPECT_EQ(pin(unknown, "z").transitions[0].arrival_ps, 100);
   EXPECT_EQ(pin(unknown, "z").transitions[1].arrival_ps, 200);
 }
@@ -1087,7 +1087,7 @@ TEST(LateTiming, TieConstantsPropagateWithoutInventingATransitionArrival) {
       {  0,   0}
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
   EXPECT_TRUE(result.unsupported.empty());
   EXPECT_EQ(pin(result, "t:Y").constant, false);
   EXPECT_EQ(pin(result, "u:A").constant, false);
@@ -1130,7 +1130,7 @@ TEST(LateTiming, OutputRelatedGroupsRetainCharacterizedSerialTiming) {
       {   0,    0}
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_TRUE(result.certified);
   ASSERT_EQ(result.warnings.size(), 1);
@@ -1167,7 +1167,7 @@ TEST(LateTiming, UnconnectedRelatedOutputUsesItsDeclarationWithoutChangingTheGra
       {   0,    0}
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_EQ(pin(result, "z").transitions[0].arrival_ps, 300);
   EXPECT_TRUE(pin(result, "adder:ZCON").graph_pin.is_invalid());
@@ -1193,7 +1193,7 @@ TEST(LateTiming, CaseAnalysisRestrictsNonUnateArcsToTheirActualPolarity) {
       {  0,   0}
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_EQ(pin(result, "z").transitions[0].arrival_ps, 6);
   EXPECT_EQ(pin(result, "z").transitions[1].arrival_ps, 27);
@@ -1225,7 +1225,7 @@ TEST(LateTiming, SensitizedConditionOverridesTheUnconditionalDefault) {
       {100, 100},
       {  0,   0}
   };
-  const auto result = late::Proxy(*circuit.graph, library, constraints).evaluate();
+  const auto result = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
   EXPECT_EQ(pin(result, "z").transitions[0].arrival_ps, 10);
   EXPECT_EQ(pin(result, "z").transitions[1].arrival_ps, 20);
 }
@@ -1250,7 +1250,7 @@ TEST(LateTiming, UncompiledSetupConditionCannotCertifyEitherClockModel) {
       constraints.clock = clock;
     }
     constraints.complete = true;
-    const auto result    = late::Proxy(*circuit.graph, library, constraints).evaluate();
+    const auto result    = late::Waveform_session(*circuit.graph, library, constraints).evaluate();
     EXPECT_FALSE(result.certified) << "named clocks: " << named;
     EXPECT_TRUE(issue(result, "unsupported conditional setup expression: ff:D")) << "named clocks: " << named;
   }
@@ -1282,7 +1282,7 @@ TEST(LateTiming, InputDrivingCellAddsOnlyLoadDependentDelayToTheWire) {
       {  0,   0}
   };
   constraints.complete = true;
-  const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   ASSERT_TRUE(result.unsupported.empty()) << result.unsupported.front();
   EXPECT_EQ(pin(result, "a").transitions[0].arrival_ps, 5);
   EXPECT_EQ(pin(result, "a").transitions[1].arrival_ps, 6);
@@ -1293,7 +1293,7 @@ TEST(LateTiming, InputDrivingCellAddsOnlyLoadDependentDelayToTheWire) {
   EXPECT_EQ(pin(result, "z").transitions[0].arrival_ps, 12);
   EXPECT_EQ(pin(result, "z").transitions[1].arrival_ps, 16);
   constraints.inputs["a"].driving_cell->cell = "MISSING";
-  const auto missing                         = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+  const auto missing                         = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
   EXPECT_FALSE(missing.certified);
   EXPECT_TRUE(issue(missing, "uncharacterized input driving cell"));
   EXPECT_FALSE(pin(missing, "z").transitions[0].arrival_ps);
@@ -1332,7 +1332,7 @@ TEST(LateTiming, BoundedDriverPolicyCountsItsModelsAndPreservesDefaultObservatio
       {  "a",    {{"a", 0}, {"u:A", 0}},  {{0, 1, 0}}},
       {"u:Y", {{"u:Y", .8}, {"z", 4.2}}, {{0, 1, 20}}}
   };
-  late::Proxy proxy(*circuit.graph, library, constraints);
+  late::Waveform_session proxy(*circuit.graph, library, constraints);
   const auto  original = proxy.evaluate(&rc);
   const auto  bounded  = proxy.evaluate(&rc, nullptr, {.driver = {.bounded_boundary = true}});
   EXPECT_FALSE(original.bounded_boundary_policy);
@@ -1386,7 +1386,8 @@ struct Characterization {
         try {
           auto copy = star ? std::optional<late::Star_context>(*star) : std::nullopt;
           return livehd::placement::test_fixture::late_timing_dump(
-              late::Proxy(graph, library, *constraints).evaluate(rc, copy ? &*copy : nullptr, {.capture_feasible_graph = capture}));
+              late::Waveform_session(graph, library, *constraints)
+                  .evaluate(rc, copy ? &*copy : nullptr, {.capture_feasible_graph = capture}));
         } catch (const std::exception& error) {
           return std::string("throws ") + error.what() + "\n";
         }
@@ -1471,7 +1472,7 @@ TEST(LateTiming, MissingCellDelaysFollowEachClockModel) {
         constraints.outputs["w"].clock = "main";
       }
     }
-    return late::Proxy(*half.circuit.graph, half.circuit.library, constraints).evaluate();
+    return late::Waveform_session(*half.circuit.graph, half.circuit.library, constraints).evaluate();
   };
   // Legacy reports a missing delay only where an arrival reaches it; named
   // clocks report every sensitized arc that lacks one.
@@ -1510,7 +1511,7 @@ TEST(LateTiming, ACutInputConeDoesNotUncertifyEitherClockModel) {
     }
     constraints.cuts     = {"a", "w"};
     constraints.complete = true;
-    const auto result    = late::Proxy(*circuit.graph, circuit.library, constraints).evaluate();
+    const auto result    = late::Waveform_session(*circuit.graph, circuit.library, constraints).evaluate();
     ASSERT_TRUE(result.certified) << "named clocks: " << named << ": "
                                   << (result.unsupported.empty() ? "" : result.unsupported.front());
     EXPECT_EQ(result.achievable_period_ps, 38) << "named clocks: " << named;

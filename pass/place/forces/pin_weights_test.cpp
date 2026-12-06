@@ -260,7 +260,8 @@ rise_transition(scalar){values("1");}fall_transition(scalar){values("1");}}}}})"
       "main"
   };
   ASSERT_TRUE(cell.try_get_driver_pin(2).is_invalid());
-  const auto timing = late::Proxy(*graph, models, constraints).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
+  const auto timing
+      = late::Waveform_session(*graph, models, constraints).evaluate(nullptr, nullptr, {.capture_feasible_graph = true});
   ASSERT_TRUE(timing.certified);
   ASSERT_EQ(timing.achievable_period_ps, 90);
   tc::Pin_weight_bank bank({.blend_base = 1});

@@ -9,8 +9,8 @@
 #include <set>
 #include <stdexcept>
 
-#include "steiner_topology.hpp"
 #include "pass/timing/wire.hpp"
+#include "steiner_topology.hpp"
 
 namespace livehd::placement {
 
@@ -281,83 +281,100 @@ Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size
 }
 
 void Moving_steiner_net::update_segments(const std::vector<Point>& pins) {
-    tree_.wire_length_um = 0;
-    std::ranges::fill(tree_.node_cap_ff, 0.);
-    for (auto& edge : tree_.edges) {
-      const auto [ax, ay]           = tracks_[edge.from];
-      const auto [bx, by]           = tracks_[edge.to];
-      const double dx               = std::abs(std::round(pins[ax].first) - std::round(pins[bx].first));
-      const double dy               = std::abs(std::round(pins[ay].second) - std::round(pins[by].second));
-      edge.resistance_ohm           = std::max(1e-9, (dx * per_um_[0] + dy * per_um_[2])/dbu_);
-      const double half_cap         = (dx * per_um_[1] + dy * per_um_[3]) / dbu_ / 2;
-      tree_.node_cap_ff[edge.from] += half_cap;
-      tree_.node_cap_ff[edge.to]   += half_cap;
-      tree_.wire_length_um         += (dx + dy)/dbu_;
-    }
+  tree_.wire_length_um = 0;
+  std::ranges::fill(tree_.node_cap_ff, 0.);
+  for (auto& edge : tree_.edges) {
+    const auto [ax, ay]           = tracks_[edge.from];
+    const auto [bx, by]           = tracks_[edge.to];
+    const double dx               = std::abs(std::round(pins[ax].first) - std::round(pins[bx].first));
+    const double dy               = std::abs(std::round(pins[ay].second) - std::round(pins[by].second));
+    edge.resistance_ohm           = std::max(1e-9, (dx * per_um_[0] + dy * per_um_[2]) / dbu_);
+    const double half_cap         = (dx * per_um_[1] + dy * per_um_[3]) / dbu_ / 2;
+    tree_.node_cap_ff[edge.from] += half_cap;
+    tree_.node_cap_ff[edge.to]   += half_cap;
+    tree_.wire_length_um         += (dx + dy) / dbu_;
+  }
 }
 
 // Shortlist reattachments of the most critical sink. Keep the winner only if the
 // weighted Elmore delay over all critical sinks falls inside the wirelength budget.
 void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const float> weights) {
   const auto none = static_cast<size_t>(-1);
-  if (weights.empty() || pins.size() > 32 || per_um_ == std::array<double,4>{}) {
+  if (weights.empty() || pins.size() > 32 || per_um_ == std::array<double, 4>{}) {
     last_critical_ = none;
     return;
   }
-  if (weights.size() != pins.size()) throw std::invalid_argument("one criticality per Steiner terminal required");
-  size_t sink = none;
-  for (size_t i=0; i<weights.size(); ++i) {
-    if (i!=driver_ && weights[i]>0 && (sink==none || weights[i]>weights[sink])) sink=i;
+  if (weights.size() != pins.size()) {
+    throw std::invalid_argument("one criticality per Steiner terminal required");
   }
-  if (sink==last_critical_) return;
-  last_critical_=sink;
-  if (sink==none) return;
-  timing::fast::Elmore solver;
-  std::vector<timing::fast::Wire_edge> edges(tree_.edges.size());
-  std::vector<float> caps(tree_.node_cap_ff.size());
-  auto cost = [&] {
-    std::copy(tree_.node_cap_ff.begin(),tree_.node_cap_ff.end(),caps.begin());
-    for (size_t i=0; i<edges.size(); ++i) {
-      const auto& e=tree_.edges[i];
-      edges[i]={e.from,e.to,static_cast<float>(e.resistance_ohm)};
+  size_t sink = none;
+  for (size_t i = 0; i < weights.size(); ++i) {
+    if (i != driver_ && weights[i] > 0 && (sink == none || weights[i] > weights[sink])) {
+      sink = i;
     }
-    if (!solver.solve(caps,edges,driver_)) throw std::logic_error("invalid critical-sink tree");
-    double delay=0;
-    for (size_t i=0; i<weights.size(); ++i) delay+=std::max(0.f,weights[i])*solver.delay_ps(i);
+  }
+  if (sink == last_critical_) {
+    return;
+  }
+  last_critical_ = sink;
+  if (sink == none) {
+    return;
+  }
+  timing::fast::Elmore                 solver;
+  std::vector<timing::fast::Wire_edge> edges(tree_.edges.size());
+  std::vector<float>                   caps(tree_.node_cap_ff.size());
+  auto                                 cost = [&] {
+    std::copy(tree_.node_cap_ff.begin(), tree_.node_cap_ff.end(), caps.begin());
+    for (size_t i = 0; i < edges.size(); ++i) {
+      const auto& e = tree_.edges[i];
+      edges[i]      = {e.from, e.to, static_cast<float>(e.resistance_ohm)};
+    }
+    if (!solver.solve(caps, edges, driver_)) {
+      throw std::logic_error("invalid critical-sink tree");
+    }
+    double delay = 0;
+    for (size_t i = 0; i < weights.size(); ++i) {
+      delay += std::max(0.f, weights[i]) * solver.delay_ps(i);
+    }
     return delay;
   };
-  double best=cost();
-  auto& attachment=tree_.edges[sink].to;  // terminal edges are first, in submission order
-  auto best_parent=attachment;
-  const auto limit=tree_.wire_length_um*1.1;
-  for (unsigned node=pins.size(); node<tracks_.size(); ++node) {
-    attachment=node;
+  double     best        = cost();
+  auto&      attachment  = tree_.edges[sink].to;  // terminal edges are first, in submission order
+  auto       best_parent = attachment;
+  const auto limit       = tree_.wire_length_um * 1.1;
+  for (unsigned node = pins.size(); node < tracks_.size(); ++node) {
+    attachment = node;
     update_segments(pins);
-    if (tree_.wire_length_um<=limit) {
-      if (const auto delay=cost(); delay<best) {
-        best=delay;
-        best_parent=node;
+    if (tree_.wire_length_um <= limit) {
+      if (const auto delay = cost(); delay < best) {
+        best        = delay;
+        best_parent = node;
       }
     }
   }
-  attachment=best_parent;
+  attachment      = best_parent;
   // Shift the attachment junction along each adjacent track, keeping the same edges.
-  auto best_track=tracks_[attachment];
-  for (const auto& edge:tree_.edges) {
-    if (edge.from!=attachment && edge.to!=attachment) continue;
-    const auto adjacent=tracks_[edge.from==attachment ? edge.to : edge.from];
-    for (const auto trial : {std::pair{adjacent.first,best_track.second},std::pair{best_track.first,adjacent.second}}) {
-      tracks_[attachment]=trial;
+  auto best_track = tracks_[attachment];
+  for (const auto& edge : tree_.edges) {
+    if (edge.from != attachment && edge.to != attachment) {
+      continue;
+    }
+    const auto adjacent = tracks_[edge.from == attachment ? edge.to : edge.from];
+    for (const auto trial : {
+             std::pair{  adjacent.first, best_track.second},
+             std::pair{best_track.first,   adjacent.second}
+    }) {
+      tracks_[attachment] = trial;
       update_segments(pins);
-      if (tree_.wire_length_um<=limit) {
-        if (const auto delay=cost(); delay<best) {
-          best=delay;
-          best_track=trial;
+      if (tree_.wire_length_um <= limit) {
+        if (const auto delay = cost(); delay < best) {
+          best       = delay;
+          best_track = trial;
         }
       }
     }
   }
-  tracks_[attachment]=best_track;
+  tracks_[attachment] = best_track;
   update_segments(pins);
 }
 
@@ -391,7 +408,7 @@ const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, si
     update_segments(pins);
     // Estimate the fresh length by scaling the original length with HPWL.
     if (tree_.wire_length_um * baseline_box_ <= 1.15 * baseline_length_ * box) {
-      refine(pins,criticality);
+      refine(pins, criticality);
       return tree_;
     }
   }
@@ -399,16 +416,22 @@ const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, si
   bool                                       approximate = false;
   auto                                       tree        = build_steiner_net(pins, driver, per_um, dbu, &approximate, &coordinates);
   std::map<int, unsigned>                    x_tracks, y_tracks;
+  std::map<std::pair<int, int>, unsigned>    terminals;
   std::vector<std::pair<unsigned, unsigned>> tracks;
   tracks.reserve(coordinates.size());
   for (unsigned i = 0; i < pins.size(); ++i) {
     tracks.emplace_back(i, i);
+    terminals.try_emplace(coordinates[i], i);
     x_tracks.try_emplace(coordinates[i].first, i);
     y_tracks.try_emplace(coordinates[i].second, i);
   }
   for (size_t i = pins.size(); i < coordinates.size(); ++i) {
     const auto [x, y] = coordinates[i];
-    tracks.emplace_back(x_tracks.at(x), y_tracks.at(y));
+    if (const auto at = terminals.find(coordinates[i]); at != terminals.end()) {
+      tracks.emplace_back(at->second, at->second);
+    } else {
+      tracks.emplace_back(x_tracks.at(x), y_tracks.at(y));
+    }
   }
   reference_       = pins;
   tree_            = std::move(tree);
@@ -421,7 +444,7 @@ const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, si
   approximate_     = approximate;
   ++builds_;
   last_critical_ = static_cast<size_t>(-1);
-  refine(pins,criticality);
+  refine(pins, criticality);
   return tree_;
 }
 }  // namespace livehd::placement

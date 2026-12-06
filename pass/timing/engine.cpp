@@ -195,10 +195,6 @@ Engine::Engine(Netlist& netlist, Constraints constraints, Options options)
       }
     }
   }
-  for (const auto& [pin,value] : netlist_.constants()) {
-    const auto [it, inserted] = constraints_.cases.emplace(pin,value);
-    if (!inserted && it->second != value) throw std::invalid_argument("case analysis contradicts a tied pin");
-  }
   refresh_cases(false);
   prepare();
 }
@@ -346,16 +342,22 @@ Engine::Seed Engine::input_seed(uint32_t port_cell, size_t k, unsigned t, bool e
 }
 
 // Rows of a six-input truth table on which input i is high.
-constexpr std::array<uint64_t, 6> case_basis{0xaaaaaaaaaaaaaaaaULL, 0xccccccccccccccccULL,
-    0xf0f0f0f0f0f0f0f0ULL, 0xff00ff00ff00ff00ULL, 0xffff0000ffff0000ULL, 0xffffffff00000000ULL};
+constexpr std::array<uint64_t, 6> case_basis{0xaaaaaaaaaaaaaaaaULL,
+                                             0xccccccccccccccccULL,
+                                             0xf0f0f0f0f0f0f0f0ULL,
+                                             0xff00ff00ff00ff00ULL,
+                                             0xffff0000ffff0000ULL,
+                                             0xffffffff00000000ULL};
 
 void Engine::refresh_cases(bool schedule) {
   cases_dirty_ = false;
-  std::vector<int8_t> values(netlist_.pins(), -1);
+  std::vector<int8_t>   values(netlist_.pins(), -1);
   std::vector<uint64_t> rows(netlist_.cells(), ~uint64_t{0});
   std::vector<uint32_t> work;
-  auto assign = [&](uint32_t p, bool value) {
-    if (p >= values.size()) throw std::invalid_argument("case pin out of range");
+  auto                  assign = [&](uint32_t p, bool value) {
+    if (p >= values.size()) {
+      throw std::invalid_argument("case pin out of range");
+    }
     if (values[p] < 0) {
       values[p] = value;
       work.push_back(p);
@@ -363,45 +365,63 @@ void Engine::refresh_cases(bool schedule) {
       throw std::invalid_argument("conflicting case values on a timing pin");
     }
   };
-  for (const auto& [pin,value] : constraints_.cases) assign(pin,value);
+  for (const auto& [pin, value] : netlist_.constants()) {
+    assign(pin, value);
+  }
+  for (const auto& [pin, value] : constraints_.cases) {
+    assign(pin, value);
+  }
   for (uint32_t c = 0; c < netlist_.cells(); ++c) {
     const auto type = netlist_.type_of(c);
     for (const auto local : types_.type(type).constant_outputs) {
-      assign(netlist_.pin(c,local), *types_.pin(type,local).function != 0);
+      assign(netlist_.pin(c, local), *types_.pin(type, local).function != 0);
     }
   }
   // Monotone worklist: even through a combinational cycle each pin can become fixed only once.
-  for (size_t i=0; i<work.size(); ++i) {
+  for (size_t i = 0; i < work.size(); ++i) {
     const auto p = work[i], c = netlist_.cell_of(p), type = netlist_.type_of(c);
     if (netlist_.is_driver(p)) {
-      for (auto sink : netlist_.sinks_of(netlist_.net_of(p))) assign(sink,values[p]);
+      for (auto sink : netlist_.sinks_of(netlist_.net_of(p))) {
+        assign(sink, values[p]);
+      }
     }
     const auto& logic = types_.type(type);
-    auto it = std::ranges::find(logic.logic_inputs, netlist_.local_of(p));
-    if (it == logic.logic_inputs.end()) continue;
-    const auto basis = case_basis[it-logic.logic_inputs.begin()];
-    rows[c] &= values[p] ? basis : ~basis;
-    for (uint32_t local=0; local<logic.pin_count; ++local) {
-      const auto truth = types_.pin(type,local).function;
-      if (!truth) continue;
+    auto        it    = std::ranges::find(logic.logic_inputs, netlist_.local_of(p));
+    if (it == logic.logic_inputs.end()) {
+      continue;
+    }
+    const auto basis  = case_basis[it - logic.logic_inputs.begin()];
+    rows[c]          &= values[p] ? basis : ~basis;
+    for (uint32_t local = 0; local < logic.pin_count; ++local) {
+      const auto truth = types_.pin(type, local).function;
+      if (!truth) {
+        continue;
+      }
       const auto ones = *truth & rows[c];
-      if (ones == 0 || ones == rows[c]) assign(netlist_.pin(c,local), ones != 0);
+      if (ones == 0 || ones == rows[c]) {
+        assign(netlist_.pin(c, local), ones != 0);
+      }
     }
   }
   case_value_.swap(values);
   case_rows_.swap(rows);
   if (schedule) {
-    for (uint32_t p=0; p<case_value_.size(); ++p) {
-      const auto c=netlist_.cell_of(p);
-      if ((p < values.size() ? values[p] : -1) == case_value_[p]
-          && (c < rows.size() ? rows[c] : ~uint64_t{0}) == case_rows_[c]) continue;
-      if (key_[p] == unset_key) continue;
+    for (uint32_t p = 0; p < case_value_.size(); ++p) {
+      const auto c = netlist_.cell_of(p);
+      if ((p < values.size() ? values[p] : -1) == case_value_[p] && (c < rows.size() ? rows[c] : ~uint64_t{0}) == case_rows_[c]) {
+        continue;
+      }
+      if (key_[p] == unset_key) {
+        continue;
+      }
       push_forward(p);
       push_backward(p);
       dirty_clock(p);
       if (const auto e = endpoint_of(p); e != no_endpoint) {
-        for (size_t slot=0; slot<slots_; ++slot) {
-          for (unsigned t=0;t<2;++t) store(endpoint_required_, (e*slots_+slot)*2+t, endpoint_requirement(e,slot,t));
+        for (size_t slot = 0; slot < slots_; ++slot) {
+          for (unsigned t = 0; t < 2; ++t) {
+            store(endpoint_required_, (e * slots_ + slot) * 2 + t, endpoint_requirement(e, slot, t));
+          }
         }
         touch_endpoint(p);
       }
@@ -410,28 +430,49 @@ void Engine::refresh_cases(bool schedule) {
 }
 
 bool Engine::arc_enabled(uint32_t cell, const Arc& arc) const {
-  const auto type = netlist_.type_of(cell);
-  const auto& logic = types_.type(type);
-  const uint64_t rows = cell < case_rows_.size() ? case_rows_[cell] : ~uint64_t{0};
-  if (rows != ~uint64_t{0} && arc.kind == Arc_kind::combinational) {
-    const auto truth = types_.pin(type,arc.to).function;
-    const auto it = std::ranges::find(logic.logic_inputs, arc.from);
-    if (truth && it != logic.logic_inputs.end()) {
-      const auto i = it-logic.logic_inputs.begin();
-      // Is there any compatible assignment where toggling this input toggles the output?
-      if (!((*truth ^ (*truth >> (1u << i))) & rows & ~case_basis[i])) return false;
-    }
+  const auto     type  = netlist_.type_of(cell);
+  const auto&    logic = types_.type(type);
+  const uint64_t rows  = cell < case_rows_.size() ? case_rows_[cell] : ~uint64_t{0};
+  if (!logic.conditional) {
+    return true;
   }
-  if (!logic.conditional) return true;
   if (arc.when != no_index) {
     const auto truth = types_.condition_truth(arc.when);
     return !truth || (*truth & rows) != 0;
   }
-  for (const auto& peer : types_.arcs_into(type,arc.to)) {
-    if (peer.when == no_index || peer.from != arc.from || peer.role != arc.role) continue;
-    if (auto truth = types_.condition_truth(peer.when); truth && (*truth & rows) == rows) return false;
+  uint64_t covered = 0;
+  for (const auto& peer : types_.arcs_into(type, arc.to)) {
+    if (peer.when == no_index || peer.from != arc.from || peer.role != arc.role) {
+      continue;
+    }
+    if (auto truth = types_.condition_truth(peer.when)) {
+      covered |= *truth;
+    }
   }
-  return true;
+  return (rows & ~covered) != 0;
+}
+
+bool Engine::transition_enabled(uint32_t cell, const Arc& arc, unsigned in, unsigned out) const {
+  if (cell >= case_rows_.size() || case_rows_[cell] == ~uint64_t{0} || arc.kind != Arc_kind::combinational) {
+    return true;
+  }
+  const auto type  = netlist_.type_of(cell);
+  const auto truth = types_.pin(type, arc.to).function;
+  if (!truth) {
+    return true;
+  }
+  const auto& inputs = types_.type(type).logic_inputs;
+  const auto  it     = std::ranges::find(inputs, arc.from);
+  if (it == inputs.end()) {
+    return true;
+  }
+  const auto i            = it - inputs.begin();
+  const auto stride       = 1u << i;
+  // Compare adjacent assignments that differ only on the switching input.
+  const auto low_rows     = case_rows_[cell] & (case_rows_[cell] >> stride) & ~case_basis[i];
+  const auto high_outputs = *truth >> stride;
+  const auto allowed      = in == out ? (~*truth & high_outputs) : (*truth & ~high_outputs);
+  return (allowed & low_rows) != 0;
 }
 
 void Engine::prepare() {
@@ -732,7 +773,9 @@ void Engine::mark_clock_network() {
         continue;
       }
       for (const auto& arc : types_.arcs(netlist_.type_of(cell))) {
-        if (!arc_enabled(cell,arc)) continue;
+        if (!arc_enabled(cell, arc)) {
+          continue;
+        }
         if (arc.kind == Arc_kind::combinational && arc.from == local) {
           const auto output = netlist_.pin(cell, arc.to);
           if (netlist_.has_published_clock() && !netlist_.published_clock_driver(output)) {
@@ -779,7 +822,9 @@ void Engine::trace_generated_clock_logic() {
       }
       const auto cell = netlist_.cell_of(pin), type = netlist_.type_of(cell);
       for (const auto& arc : types_.arcs_into(type, netlist_.local_of(pin))) {
-        if (!arc_enabled(cell,arc)) continue;
+        if (!arc_enabled(cell, arc)) {
+          continue;
+        }
         const auto from = netlist_.pin(cell, arc.from);
         if (arc.kind == Arc_kind::launch_rise) {
           if (clock_pin_[from] && pin_clock_[from] == master) visit(from);
@@ -879,7 +924,9 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
       } else {
         const auto cell = netlist_.cell_of(p);
         for (const auto& arc : types_.arcs_into(netlist_.type_of(cell), netlist_.local_of(p))) {
-          if (!arc_enabled(cell,arc)) continue;
+          if (!arc_enabled(cell, arc)) {
+            continue;
+          }
           if (arc.kind == Arc_kind::combinational || ((master != generated_masters_.end() || !clock_pin_[p]) && arc.kind == Arc_kind::launch_rise)) {
             link(netlist_.pin(cell, arc.from));
           }
@@ -986,7 +1033,9 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
         loads[k] = transition_loads(net, k, early);
       }
       for (const auto& arc : types_.arcs_into(type, netlist_.local_of(p))) {
-        if (!arc_enabled(cell,arc)) continue;
+        if (!arc_enabled(cell, arc)) {
+          continue;
+        }
         const auto from = netlist_.pin(cell, arc.from);
         const auto gate = netlist_.discrete_clock_gates().find(p);
         if (gate != netlist_.discrete_clock_gates().end() && from != gate->second.clock) {
@@ -997,6 +1046,9 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
         }
         for (size_t k = 0; k < corners_; ++k) {
           for (const auto& [in_t, out_t] : combos_of(arc)) {
+            if (!transition_enabled(cell, arc, in_t, out_t)) {
+              continue;
+            }
             const auto in    = input(from, k, in_t);
             const auto table = types_.table(arc, k, 0, out_t);
             if (in.arrival == missing || table == no_index) {
@@ -1039,7 +1091,9 @@ void Engine::propagate_clocks(std::span<const uint32_t> dirty) {
     }
     const auto cell = netlist_.cell_of(p);
     for (const auto& arc : types_.arcs(netlist_.type_of(cell))) {
-      if (!arc_enabled(cell,arc)) continue;
+      if (!arc_enabled(cell, arc)) {
+        continue;
+      }
       if (arc.from != netlist_.local_of(p)) {
         continue;
       }
@@ -1192,7 +1246,9 @@ float Engine::setup_clock_credit(uint32_t pin, size_t slot, unsigned transition,
     }
     const auto* base = types_.arcs(type).data();
     for (const auto& arc : types_.arcs_into(type, netlist_.local_of(p))) {
-      if (!arc_enabled(cell,arc)) continue;
+      if (!arc_enabled(cell, arc)) {
+        continue;
+      }
       if (!timed_arc(arc) || types_.table(arc, corner, 0, t) == no_index) {
         continue;
       }
@@ -1204,7 +1260,7 @@ float Engine::setup_clock_credit(uint32_t pin, size_t slot, unsigned transition,
       const auto offset
           = cell_base_[cell] + arc_offset_[types_.type(type).first_arc + (&arc - base)] * slots_ + slot * combos.size();
       for (size_t m = 0; m < combos.size(); ++m) {
-        if (static_cast<unsigned>(combos[m].out) != t) {
+        if (static_cast<unsigned>(combos[m].out) != t || !transition_enabled(cell, arc, combos[m].in, combos[m].out)) {
           continue;
         }
         const auto  in        = static_cast<unsigned>(combos[m].in);
@@ -1357,7 +1413,9 @@ void Engine::plan_virtual_trees() {
         continue;
       }
       for (const auto& arc : types_.arcs_into(dtype, dlocal)) {
-        if (!arc_enabled(dcell,arc)) continue;
+        if (!arc_enabled(dcell, arc)) {
+          continue;
+        }
         if (!timed_arc(arc)) {
           continue;
         }
@@ -1534,11 +1592,15 @@ void Engine::forward_late() {
 void Engine::recompute_arrival(uint32_t p) {
   const size_t C = corners_, S = slots_;
   if (fixed(p)) {
-    for (size_t s=0; s<slots_; ++s) for (unsigned t=0;t<2;++t) {
-      store(arrival_, index(p,s,t), -inf);
-      store(slew_, index(p,s,t), 0.f);
-      store(depth_, index(p,s,t), uint16_t{0});
-      if (s % corners_ == options_.path_corner) store_predecessor(path_index(p,s/corners_,t), {});
+    for (size_t s = 0; s < slots_; ++s) {
+      for (unsigned t = 0; t < 2; ++t) {
+        store(arrival_, index(p, s, t), -inf);
+        store(slew_, index(p, s, t), 0.f);
+        store(depth_, index(p, s, t), uint16_t{0});
+        if (s % corners_ == options_.path_corner) {
+          store_predecessor(path_index(p, s / corners_, t), {});
+        }
+      }
     }
     return;
   }
@@ -1616,7 +1678,9 @@ void Engine::recompute_arrival(uint32_t p) {
     }
     const auto load = transition_loads(net, k, false);
     for (const auto& arc : arcs) {
-      if (!arc_enabled(cell,arc)) continue;
+      if (!arc_enabled(cell, arc)) {
+        continue;
+      }
       if (!timed_arc(arc)) {
         continue;
       }
@@ -1629,7 +1693,7 @@ void Engine::recompute_arrival(uint32_t p) {
       for (size_t m = 0; m < combos.size(); ++m) {
         const auto in = static_cast<unsigned>(combos[m].in), out = static_cast<unsigned>(combos[m].out);
         const auto from = index(from_pin, s, in), to = index(p, s, out);
-        if (arrival_[from] == -inf) {
+        if (arrival_[from] == -inf || !transition_enabled(cell, arc, in, out)) {
           delay_changed_ = delay_changed_ || arc_delay_[offset + m] != 0.f;
           store(arc_delay_, offset + m, 0.f);
           continue;
@@ -1692,7 +1756,9 @@ float Engine::endpoint_requirement(size_t e, size_t s, unsigned t, std::vector<P
     uint32_t   worst_capture = no_index;
     const auto type          = netlist_.type_of(cell);
     for (const auto& arc : types_.arcs_into(type, netlist_.local_of(pin))) {
-      if (!arc_enabled(cell,arc)) continue;
+      if (!arc_enabled(cell, arc)) {
+        continue;
+      }
       if (arc.kind != Arc_kind::setup_rise) {
         continue;
       }
@@ -1763,7 +1829,11 @@ void Engine::backward() {
 // one, the sinks of its net less the wire delay, the cell outputs it feeds less the arc delay.
 void Engine::recompute_required(uint32_t p) {
   if (fixed(p)) {
-    for (size_t s=0; s<slots_; ++s) for (unsigned t=0;t<2;++t) store(required_,index(p,s,t),inf);
+    for (size_t s = 0; s < slots_; ++s) {
+      for (unsigned t = 0; t < 2; ++t) {
+        store(required_, index(p, s, t), inf);
+      }
+    }
     return;
   }
   if (netlist_.untimed(p) || clock_pin_[p] != 0 || cut_[p]) {
@@ -1794,7 +1864,7 @@ void Engine::recompute_required(uint32_t p) {
       }
       for (size_t j = 0; j < arcs.size(); ++j) {
         const auto& arc = arcs[j];
-        if (arc.kind != Arc_kind::combinational || arc.from != local || !arc_enabled(cell,arc)) {
+        if (arc.kind != Arc_kind::combinational || arc.from != local || !arc_enabled(cell, arc)) {
           continue;
         }
         const auto combos = combos_of(arc);
@@ -1802,7 +1872,7 @@ void Engine::recompute_required(uint32_t p) {
             = cell_base_[cell] + (arc_offset_[types_.type(type).first_arc + (&arc - type_arcs)]) * S + s * combos.size();
         const auto to_pin = netlist_.pin(cell, arc.to);
         for (size_t m = 0; m < combos.size(); ++m) {
-          if (static_cast<unsigned>(combos[m].in) != t) {
+          if (static_cast<unsigned>(combos[m].in) != t || !transition_enabled(cell, arc, combos[m].in, combos[m].out)) {
             continue;
           }
           const auto out_required = required_[index(to_pin, s, static_cast<unsigned>(combos[m].out))];
@@ -1998,7 +2068,9 @@ void Engine::criticality_pass() {
       }
       const auto* base = types_.arcs(type).data();
       for (const auto& arc : types_.arcs_into(type, netlist_.local_of(pin))) {
-        if (!arc_enabled(cell,arc)) continue;
+        if (!arc_enabled(cell, arc)) {
+          continue;
+        }
         if (arc.kind != Arc_kind::combinational) {
           continue;
         }
@@ -2012,7 +2084,8 @@ void Engine::criticality_pass() {
         for (size_t i = 0; i < combos.size(); ++i) {
           const auto  in = static_cast<unsigned>(combos[i].in), out = static_cast<unsigned>(combos[i].out);
           const float arrival = arrival_[index(from, slot, in)];
-          if (!active(out) || !std::isfinite(arrival) || types_.table(arc, corner, 0, out) == no_index) {
+          if (!transition_enabled(cell, arc, in, out) || !active(out) || !std::isfinite(arrival)
+              || types_.table(arc, corner, 0, out) == no_index) {
             continue;
           }
           ++critical_arc_states_;
@@ -2168,7 +2241,9 @@ void Engine::forward_early(bool trace_origins) {
     for (size_t g = 0; g < G; ++g) {
       std::array<float, 2> slew_min{inf, inf};
       for (const auto& arc : arcs) {
-        if (!arc_enabled(cell,arc)) continue;
+        if (!arc_enabled(cell, arc)) {
+          continue;
+        }
         if (!timed_arc(arc)) {
           continue;
         }
@@ -2178,7 +2253,7 @@ void Engine::forward_early(bool trace_origins) {
         }
         for (const auto& combo : combos_of(arc)) {
           const auto in = static_cast<unsigned>(combo.in), out = static_cast<unsigned>(combo.out);
-          if (early_arrival_[at(from_pin, g, in)] == inf) {
+          if (!transition_enabled(cell, arc, in, out) || early_arrival_[at(from_pin, g, in)] == inf) {
             continue;
           }
           const auto delay_table = types_.table(arc, h, 0, out);
@@ -2249,7 +2324,9 @@ Engine::Hold_path Engine::hold_path(size_t e) const {
         continue;
       }
       for (const auto& arc : types_.arcs_into(type, netlist_.local_of(pin))) {
-        if (!arc_enabled(cell,arc)) continue;
+        if (!arc_enabled(cell, arc)) {
+          continue;
+        }
         if (arc.kind != Arc_kind::hold_rise) {
           continue;
         }
@@ -2476,7 +2553,9 @@ std::vector<uint32_t> Engine::endpoint_pins() const {
 float Engine::arc_delay(uint32_t cell, uint32_t arc, size_t corner, unsigned in, unsigned out) const {
   const auto  type   = netlist_.type_of(cell);
   const auto& a      = types_.arcs(type)[arc];
-  if (!arc_enabled(cell,a)) return std::numeric_limits<float>::quiet_NaN();
+  if (!arc_enabled(cell, a) || !transition_enabled(cell, a, in, out)) {
+    return std::numeric_limits<float>::quiet_NaN();
+  }
   const auto  combos = combos_of(a);
   for (size_t m = 0; m < combos.size(); ++m) {
     if (combos[m].in == static_cast<int8_t>(in) && combos[m].out == static_cast<int8_t>(out)) {
@@ -2563,7 +2642,7 @@ size_t Engine::bytes() const {
          + of(cell_criticality_) + of(timed_combinational_) + of(hold_launch_) + of(clock_index_) + of(clock_sources_)
          + of(clock_late_) + of(clock_early_) + of(depth_) + of(predecessor_) + of(clock_pin_) + of(pin_clock_) + of(load_)
          + of(early_load_) + of(arc_delay_) + of(cell_base_) + of(port_input_) + of(electrical_pins_) + of(arc_offset_)
-         + of(port_load_) + of(endpoints_) + of(cut_) + of(excluded_);
+         + of(case_value_) + of(case_rows_) + of(port_load_) + of(endpoints_) + of(cut_) + of(excluded_);
 }
 
 // ---- Edit sessions -------------------------------------------------------------------------------------
@@ -2641,7 +2720,9 @@ void Engine::refresh_endpoint(size_t e) {
 }
 
 void Engine::settle() {
-  if (cases_dirty_) refresh_cases(true);
+  if (cases_dirty_) {
+    refresh_cases(true);
+  }
   if (!dirty_clocks_.empty() || !fwd_heap_.empty() || !bwd_heap_.empty()) {
     report_.hold_computed = false;
   }
@@ -2685,7 +2766,7 @@ void Engine::settle() {
     if (delay_changed_) {
       // The requirement of the pins that feed this one through an arc uses the arc delay.
       for (const auto& arc : types_.arcs_into(netlist_.type_of(cell), local)) {
-          if (arc.kind == Arc_kind::combinational) {
+        if (arc.kind == Arc_kind::combinational) {
           push_backward(netlist_.pin(cell, arc.from));
         }
       }
@@ -2809,7 +2890,7 @@ void Engine::rollback(size_t to) {
     std::memcpy(&v, &bits, sizeof v);
     return v;
   };
-  bool restore_cases = false;
+  bool restore_cases   = false;
   bool clocks_restored = false;
   if (journal_.size() > to) {
     report_.hold_computed = false;
@@ -2837,13 +2918,21 @@ void Engine::rollback(size_t to) {
         clock_undo_.pop_back();
         clocks_restored = true;
         break;
-      case Undo_kind::cell_type        : restore_cases |= u.aux != 0; netlist_.retype(static_cast<uint32_t>(u.index), u.old_bits); break;
-      case Undo_kind::netlist_edit     : restore_cases |= u.aux != 0; netlist_.edit_rollback(u.index); break;
+      case Undo_kind::cell_type:
+        restore_cases |= u.aux != 0;
+        netlist_.retype(static_cast<uint32_t>(u.index), u.old_bits);
+        break;
+      case Undo_kind::netlist_edit:
+        restore_cases |= u.aux != 0;
+        netlist_.edit_rollback(u.index);
+        break;
       case Undo_kind::grow_cells       : shrink_cells(u.index, u.old_bits); break;
       case Undo_kind::grow_nets        : shrink_nets(u.index); break;
     }
   }
-  if (cases_dirty_ || restore_cases) refresh_cases(false);
+  if (cases_dirty_ || restore_cases) {
+    refresh_cases(false);
+  }
   if (clocks_restored) {
     refresh_clock_metadata();
   }
@@ -2974,7 +3063,8 @@ uint32_t Engine::add_cell(uint32_t type) {
     throw std::invalid_argument("Engine::add_cell: only combinational cells can be added");
   }
   const size_t cells = netlist_.cells(), pins = netlist_.pins();
-  journal_.push_back({Undo_kind::netlist_edit, 0, 0, netlist_.edit_mark()});
+  cases_dirty_ = !t.constant_outputs.empty();
+  journal_.push_back({Undo_kind::netlist_edit, static_cast<uint8_t>(cases_dirty_), 0, netlist_.edit_mark()});
   const auto cell = netlist_.append_cell(type);
   const size_t n = t.pin_count, C = corners_;
   journal_.push_back({Undo_kind::grow_cells, 0, static_cast<uint32_t>(pins), cells});
@@ -3169,7 +3259,7 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks, std::
       uint64_t   next  = ~uint64_t{0};
       if (!types_.type(netlist_.type_of(cell)).untimed()) {
         for (const auto& arc : types_.arcs(netlist_.type_of(cell))) {
-              if (arc.from == local && (arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch_rise)) {
+          if (arc.from == local && (arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch_rise)) {
             next = std::min(next, key_[netlist_.first_pin(cell) + arc.to]);
           }
         }
@@ -3190,7 +3280,7 @@ uint32_t Engine::set_net(uint32_t driver, std::span<const uint32_t> sinks, std::
       }
     }
   }
-  cases_dirty_ = fixed(driver) || std::ranges::any_of(sinks,[&](uint32_t p) { return fixed(p); });
+  cases_dirty_ = fixed(driver) || std::ranges::any_of(sinks, [&](uint32_t p) { return fixed(p); });
   journal_.push_back({Undo_kind::netlist_edit, static_cast<uint8_t>(cases_dirty_), 0, netlist_.edit_mark()});
   std::vector<uint32_t> touched;
   const auto            net = netlist_.set_net_sinks(driver, sinks, &touched);

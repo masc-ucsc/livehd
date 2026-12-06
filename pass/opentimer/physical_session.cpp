@@ -1146,13 +1146,13 @@ struct Physical_session::Impl : Pass_opentimer {
     }
     result.ranking_only = true;
     result.time_unit_ps = timer.time_unit() ? timer.time_unit()->value() * 1e12 : 1000;
-    auto& ranking       = result.ranking.emplace();
+    auto& ranking       = result.make_ranking();
     ranking.layout      = ranking_layout;
     ranking.parasitics  = physical_rc_;
-    ranking.pins.resize(ranking_pins.size());
+    ranking.values.resize(ranking_pins.size());
     for (size_t index = 0; index < ranking_pins.size(); ++index) {
       const auto& pin   = *ranking_pins[index];
-      auto&       value = ranking.pins[index];
+      auto&       value = ranking.values[index];
       value.clock       = physical_pin_is_clock(pin);
       for (const auto transition : {ot::RISE, ot::FALL}) {
         if (const auto slack = pin.slack(ot::MAX, transition); slack && std::isfinite(*slack)) {

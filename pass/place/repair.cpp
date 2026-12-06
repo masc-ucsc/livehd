@@ -2819,7 +2819,9 @@ Timing_feedback timing_feedback(std::string_view text) {
       p.clock             = pin["clock"].GetBool();
       p.violations        = pin.HasMember("violations") ? pin["violations"].GetUint() : 0;
       p.electrical_excess = number("electrical_excess").value_or(0);
-      result.pins.emplace(pin["pin"].GetString(), p);
+      if (!result.find_label(pin["pin"].GetString())) {
+        result.pin(pin["pin"].GetString()) = p;
+      }
       physical_names.emplace(pin["timer_pin"].GetString(), pin["pin"].GetString());
     }
   }

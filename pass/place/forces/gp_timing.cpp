@@ -53,7 +53,7 @@ void Gp_timing_settings::validate() const {
 }
 Gp_timing_session::Gp_timing_session(const hhds::Graph& graph, Gp_timing_settings config, Rc_policy policy)
     : settings(checked(std::move(config)))
-    , proxy(graph, settings.models, settings.constraints)
+    , waveforms(graph, settings.models, settings.constraints)
     , bank(settings.weights)
     , guard({.repeatability_noise  = settings.repeatability_noise_ps,
              .regression_tolerance = settings.regression_tolerance_ps,
@@ -69,7 +69,7 @@ Startup_weights Gp_timing_session::startup_weights(const physical::Parasitics& r
   const double mean
       = settings.startup_average_wire_um ? *settings.startup_average_wire_um : startup_mean_branch_length(rc, star.policy.per_um);
   const auto prior  = startup_average_parasitics(rc, star.policy.per_um, mean);
-  const auto timing = proxy.evaluate(&prior, nullptr, {.capture_feasible_graph = true, .driver = settings.driver});
+  const auto timing = waveforms.evaluate(&prior, nullptr, {.capture_feasible_graph = true, .driver = settings.driver});
   if (!covered(timing) || !timing.feasible_graph) {
     Startup_weights result;
     result.driver_fit_failures   = timing.driver_fit_failures;
@@ -83,7 +83,7 @@ Startup_weights Gp_timing_session::startup_weights(const physical::Parasitics& r
   return result;
 }
 Gp_legalization_update Gp_timing_session::legalization_weights(const physical::Parasitics& rc) const {
-  const auto timing = proxy.evaluate(&rc, nullptr, {.capture_feasible_graph = true, .driver = settings.driver});
+  const auto timing = waveforms.evaluate(&rc, nullptr, {.capture_feasible_graph = true, .driver = settings.driver});
   if (!covered(timing)) {
     throw std::invalid_argument(coverage_message("native legalization timing lacks supported period coverage", timing));
   }
@@ -119,13 +119,13 @@ Gp_timing_update Gp_timing_session::update(const physical::Parasitics& rc, const
       throw std::invalid_argument(coverage_message("native GP timing lacks supported period coverage", value));
     }
   };
-  const auto reference = proxy.evaluate(&rc, nullptr, {.driver = settings.driver});
+  const auto reference = waveforms.evaluate(&rc, nullptr, {.driver = settings.driver});
   supported(reference);
   auto next_star      = star;
   next_star.locations = locations;
   next_star.refresh   = corrected_at < 0 || iteration - corrected_at >= settings.correction_max_age
                       || (corrected_overflow && *corrected_overflow - overflow >= settings.correction_overflow_drop);
-  auto continuous = proxy.evaluate(&rc, &next_star, {.capture_feasible_graph = true, .driver = settings.driver});
+  auto continuous = waveforms.evaluate(&rc, &next_star, {.capture_feasible_graph = true, .driver = settings.driver});
   supported(continuous);
   auto comparison   = late::compare_timing(continuous, reference);
   bool recalibrated = false;
@@ -139,7 +139,7 @@ Gp_timing_update Gp_timing_session::update(const physical::Parasitics& rc, const
       // coordinates. Native coverage, every numerical/ranking gate, and the
       // stationary Steiner period guard remain mandatory.
       next_star.refresh = true;
-      continuous        = proxy.evaluate(&rc, &next_star, {.capture_feasible_graph = true, .driver = settings.driver});
+      continuous        = waveforms.evaluate(&rc, &next_star, {.capture_feasible_graph = true, .driver = settings.driver});
       supported(continuous);
       comparison   = late::compare_timing(continuous, reference);
       recalibrated = true;
@@ -207,7 +207,7 @@ double Gp_timing_session::set_legal_reference(const physical::Parasitics& rc, bo
   if (!legal || legal_reference_period || last_iteration >= 0) {
     throw std::invalid_argument("native legal timing reference requires one proven legal frame before GP");
   }
-  const auto timing = proxy.evaluate(&rc, nullptr, {.driver = settings.driver});
+  const auto timing = waveforms.evaluate(&rc, nullptr, {.driver = settings.driver});
   if (!covered(timing)) {
     throw std::invalid_argument(coverage_message("native legal reference lacks supported period coverage", timing));
   }
@@ -225,7 +225,7 @@ Legal_timing_check Gp_timing_session::check_legal_output(const physical::Parasit
     result.reason   = "legal output requires a compatible proven legal reference and candidate";
     return result;
   }
-  const auto timing          = proxy.evaluate(&rc, nullptr, {.driver = settings.driver});
+  const auto timing          = waveforms.evaluate(&rc, nullptr, {.driver = settings.driver});
   result.candidate_period_ps = timing.achievable_period_ps;
   if (!covered(timing)) {
     result.reason = coverage_message("native legal output lacks supported period coverage", timing);

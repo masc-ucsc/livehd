@@ -10,12 +10,16 @@
 namespace livehd::tmap {
 
 std::string Tmap_backend::recipe(const Backend_options& options) {
-  return std::format("tmap.native-v2|cuts={}|flow={}|exact={}|max_fanout={}|size={}",
-                     options.cut_limit,
-                     options.flow_rounds,
-                     options.exact_rounds,
-                     options.max_fanout,
-                     options.sizing ? 1 : 0);
+  auto recipe = std::format("tmap.native-v2|cuts={}|flow={}|exact={}|max_fanout={}|size={}",
+                            options.cut_limit,
+                            options.flow_rounds,
+                            options.exact_rounds,
+                            options.max_fanout,
+                            options.sizing ? 1 : 0);
+  if (options.timing_window_percent) {
+    recipe += std::format("|cover_window={}", *options.timing_window_percent);
+  }
+  return recipe;
 }
 
 synth::Region_backend::Start Tmap_backend::start(const synth::Region_ctx&) {
@@ -30,6 +34,11 @@ synth::Region_backend::Start Tmap_backend::start(const synth::Region_ctx&) {
         .hint("it needs an inverter and a two-input AND, NAND, OR or NOR cell with a function it can read")
         .emit();
     return Start::failed;
+  }
+  if (base_.physical && base_.timing_window_percent) {
+    for (const auto& entry : base_.physical->regions) {
+      measured_occurrences_ += entry.second.occurrences;
+    }
   }
   cells_ = library_->cells();
   return Start::started;
@@ -125,14 +134,73 @@ std::optional<synth::Cell_netlist> Tmap_backend::map(const synth::Region_ctx& ct
   const auto structure = std::format("{:016x}", digest(subject));
   if (base_.physical && library_->timed()) {
     if (const auto measured = base_.physical->regions.find(ctx.rb.module_name); measured != base_.physical->regions.end()) {
+      size_t timed_inputs = 0, timed_outputs = 0;
+      options.cover_wires     = base_.timing_window_percent.has_value();
       options.wire_default_ff = measured->second.wire_ff;
+      // Port times are relative to a launch edge. Only combine comparable single-period evidence.
+      if (options.cover_wires && !ctx.physical_boundary && base_.physical->relations.size() == 1 && ctx.budget > 0) {
+        const float period = base_.physical->relations.front().period_ps;
+        const auto  port   = [&](const auto& decl, int bit) -> const synth::Physical_record::Port* {
+          const auto name  = decl.bits <= 1 ? std::string(decl.name) : std::format("{}[{}]", decl.name, bit);
+          const auto found = measured->second.ports.find(name);
+          return found != measured->second.ports.end() && found->second.period_ps == period && std::isfinite(found->second.slack_ps)
+                     ? &found->second
+                     : nullptr;
+        };
+        for (size_t i = 0; i < blast.all_pi_order.size(); ++i) {
+          const auto [kind, index] = blast.all_pi_order[i];
+          if (kind != synth::Pi_kind::region_input) {
+            continue;
+          }
+          const auto [p, b] = blast.pi_order.at(index);
+          if (const auto* measured_port = port(ctx.rb.inputs.at(p), b)) {
+            if (options.arrival.empty()) {
+              options.arrival.assign(subject.sources.size(), 0.);
+            }
+            ++timed_inputs;
+            options.arrival.at(i) = measured_port->time_ps;
+          }
+        }
+        for (size_t i = 0; i < blast.po_order.size(); ++i) {
+          const auto [p, b] = blast.po_order[i];
+          if (const auto* measured_port = port(ctx.rb.outputs.at(p), b)) {
+            if (options.required.empty()) {
+              options.required.assign(subject.outputs.size(), ctx.budget);
+            }
+            // Recover the measured arrival. Each region may spend or recover only its share of path slack.
+            ++timed_outputs;
+            options.required.at(i) = measured_port->time_ps - measured_port->slack_ps
+                                     + measured_port->slack_ps / std::max<uint64_t>(1, measured_occurrences_);
+          }
+        }
+      }
       if (measured->second.structure == structure && !measured->second.roots.empty()) {
         options.wire_ff.assign(2 * subject.nodes.size(), 0.0F);
+        if (options.cover_wires) {
+          options.wire_delay_ps.resize(2 * subject.nodes.size());
+        }
         for (const auto& root : measured->second.roots) {
           if (root.literal < options.wire_ff.size()) {
             options.wire_ff[root.literal] = root.wire_ff;
+            if (options.cover_wires) {
+              options.wire_delay_ps[root.literal] = root.wire_delay_ps;
+            }
+            if (base_.timing_window_percent && root.slack_ps < 0
+                && base_.physical->score(root, *base_.timing_window_percent) >= 0) {
+              options.critical_roots.push_back(root.literal);
+            }
           }
         }
+      }
+      if (options.cover_wires) {
+        livehd::diag::info("pass.tmap", "cover-feedback", "timing")
+            .msg("region {} used {} critical roots, {} input arrivals, {} output budgets and {} measured occurrences",
+                 ctx.rb.module_name,
+                 options.critical_roots.size(),
+                 timed_inputs,
+                 timed_outputs,
+                 measured_occurrences_)
+            .emit();
       }
     }
   }

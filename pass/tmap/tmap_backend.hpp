@@ -23,6 +23,7 @@ struct Backend_options : synth::Driver_options {
   bool     sizing = true;                      // size the gates of every region against its budget (sizer.hpp)
   // The workdir physical record: a region with the measured logic is timed and sized with the measured wires.
   std::shared_ptr<const synth::Physical_record> physical;
+  std::optional<double>                         timing_window_percent;  // recorded timing in cold cover rounds, when selected
 };
 
 class Tmap_backend final : public synth::Region_backend {
@@ -51,6 +52,7 @@ private:
   // Cell_library caches graph declarations on first use. Keep those with the backend that owns the output.
   synth::Cell_library                  cells_;
   Backend_options                      base_;
+  uint64_t                             measured_occurrences_ = 0;
   std::shared_ptr<const Match_library> library_;
 };
 
