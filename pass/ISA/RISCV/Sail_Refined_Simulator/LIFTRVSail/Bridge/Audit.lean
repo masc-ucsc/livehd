@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# The bridge's axiom gate (`Arch` = Sail on ClassI, milestone M2.4; with M, G2 and M4: devices, traps, CSR and system instructions)
+# The bridge's axiom gate (`Arch` = Sail on ClassI, milestone M2.4; with M, G2 and M4: devices, traps, CSR and system instructions, interrupts and fetch faults)
 
 Built by lake (`lake build LIFTRVSail.Bridge.Audit`): the bridge imports Sail's model. Each line
 fails the build on any axiom beyond `propext`, `Classical.choice` and `Quot.sound`
@@ -16,6 +16,8 @@ import LIFTRVSail.Bridge.ClassIM
 import LIFTRVSail.Bridge.ClassIMD
 import LIFTRVSail.Bridge.ClassIMT
 import LIFTRVSail.Bridge.ClassS
+import LIFTRVSail.Bridge.Interrupt
+import LIFTRVSail.Bridge.FetchFault
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the relation and its register writes
@@ -546,3 +548,41 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_from_image_classS
 #audit_axioms LIFTRVSail.Bridge.lift_eq_sail_to_end_from_image_classS
 #audit_axioms LIFTRVSail.Bridge.lift_exit_eq_sail_to_end_classS
+-- a step that takes a pending interrupt (Interrupt.lean)
+#audit_axioms LIFTRVSail.Bridge.getPendingSet_machine
+#audit_axioms LIFTRVSail.Bridge.dispatchInterrupt_machine
+#audit_axioms LIFTRVSail.Bridge.interruptType_bits_eq
+#audit_axioms LIFTRVSail.Bridge.Rel.dispatchInterrupt_some
+#audit_axioms LIFTRVSail.Bridge.Rel.handle_interrupt
+#audit_axioms LIFTRVSail.Bridge.handle_interrupt_nextPC_even
+#audit_axioms LIFTRVSail.Bridge.StepIntr.some
+#audit_axioms LIFTRVSail.Bridge.intrResult_eq
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_intr
+#audit_axioms LIFTRVSail.Bridge.try_step_intr
+#audit_axioms LIFTRVSail.Bridge.stepNext_intr
+#audit_axioms LIFTRVSail.Bridge.StepIntr.agree
+#audit_axioms LIFTRVSail.Bridge.intrResult_htif
+-- a step whose fetch fails (FetchFault.lean)
+#audit_axioms LIFTRVSail.Bridge.FetchFaultAt.congr
+#audit_axioms LIFTRVSail.Bridge.FetchFault.congr
+#audit_axioms LIFTRVSail.Bridge.arch_mem_read_fetchFault
+#audit_axioms LIFTRVSail.Bridge.arch_mem_read_lo
+#audit_axioms LIFTRVSail.Bridge.fetch_align_eq
+#audit_axioms LIFTRVSail.Bridge.arch_fetch_misaligned
+#audit_axioms LIFTRVSail.Bridge.arch_fetch_lo
+#audit_axioms LIFTRVSail.Bridge.arch_fetch_hi
+#audit_axioms LIFTRVSail.Bridge.arch_fetch_fault
+#audit_axioms LIFTRVSail.Bridge.Rel.clint_load_fetch
+#audit_axioms LIFTRVSail.Bridge.Rel.htif_load_fetch
+#audit_axioms LIFTRVSail.Bridge.Rel.mem_read_mmio_fetch
+#audit_axioms LIFTRVSail.Bridge.Rel.mem_read_none_fetch
+#audit_axioms LIFTRVSail.Bridge.Rel.mem_read_fetchFault
+#audit_axioms LIFTRVSail.Bridge.sail_access_eq
+#audit_axioms LIFTRVSail.Bridge.Rel.fetch_fault
+#audit_axioms LIFTRVSail.Bridge.fetchFaultResult_eq
+#audit_axioms LIFTRVSail.Bridge.fetch_withInc
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_fetchFault
+#audit_axioms LIFTRVSail.Bridge.try_step_fetchFault
+#audit_axioms LIFTRVSail.Bridge.stepNext_fetchFault
+#audit_axioms LIFTRVSail.Bridge.StepFetchFault.agree
+#audit_axioms LIFTRVSail.Bridge.fetchFaultResult_htif
