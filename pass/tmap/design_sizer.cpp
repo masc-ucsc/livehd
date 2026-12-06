@@ -205,7 +205,7 @@ Design_size_stats size_design(hhds::GraphLibrary& library, std::string_view top,
     const auto load  = engine.net_load_ff(netlist.net_of(driver), kCorner);
     float      slope = 0;
     for (const auto& arc : types.arcs_into(type, netlist.local_of(driver))) {
-      if (arc.kind != fast::Arc_kind::combinational && arc.kind != fast::Arc_kind::launch_rise) {
+      if (arc.kind != fast::Arc_kind::combinational && arc.kind != fast::Arc_kind::launch) {
         continue;
       }
       const auto from = netlist.pin(cell, arc.from);

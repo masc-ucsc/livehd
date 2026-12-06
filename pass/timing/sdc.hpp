@@ -72,13 +72,14 @@ struct Sdc {
   struct Delay {
     Sdc_object  port;
     std::string clock;
-    float       delay_ps = 0;
+    double      delay_ps = 0;
     bool        input = true;
+    bool        falling_clock = false;
     bool        min = true, max = true;  // which analysis the number is for
   };
   struct Load {
     Sdc_object port;
-    float      load_ff = 0;
+    double     load_ff = 0;
   };
   struct Transition {
     Sdc_object port;
@@ -88,6 +89,7 @@ struct Sdc {
     Sdc_object  port;
     std::string cell, pin;  // the library cell and its output pin (empty: its only output)
     float       input_slew_ps = 0;
+    std::array<double, 2> edge_slew_ps{};
   };
   // set_false_path. A list holds clocks, ports, pins, nets (through) and cells.
   struct Exception {
@@ -147,7 +149,8 @@ struct Sdc {
 // Runs the SDC text against the design. Without a design the constraint file is surveyed alone: every object
 // query answers with the pattern itself.
 Sdc read_sdc(std::string_view text, Sdc_units units, const Sdc_design& design);
-Sdc read_sdc(std::string_view text, Sdc_units units = {});
+using Sdc_command_check = std::function<void(const std::vector<std::string>&)>;
+Sdc read_sdc(std::string_view text, Sdc_units units = {}, const Sdc_command_check& check = {});
 
 // The names of a netlist beyond its ports, for `resolve` and for the design the reader queries: the cell of an
 // instance, the pin that drives a named net. A binder that has a graph implements it.
@@ -181,6 +184,9 @@ private:
 // clock groups to cut pins, excluded endpoints and launch groups (see Constraints). What names nothing in the
 // netlist, and what the engine cannot express, is recorded in `unsupported` of the result.
 Constraints resolve(const Sdc& sdc, const Netlist& netlist, const Design_names* names = nullptr);
+
+// Supply edge groups for programmatic clocks without SDC.
+void complete_clock_phases(Constraints& constraints, const Netlist& netlist);
 
 // read_sdc against the netlist, then resolve.
 Constraints read_constraints(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names = nullptr);

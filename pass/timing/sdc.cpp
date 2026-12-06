@@ -256,10 +256,11 @@ public:
 
 class Reader {
 public:
-  Reader(Sdc& sdc, Sdc_units units, const Sdc_design& design)
+  Reader(Sdc& sdc, Sdc_units units, const Sdc_design& design, Sdc_command_check check = {})
       : sdc_(sdc)
       , units_(units)
       , design_(design)
+      , check_(std::move(check))
       , interp_([this](Words& w, std::string& result) { return command(w, result); }, [](std::string_view text) { return plain_of(text); }) {
     design_.ports([&](std::string_view name, bool input) {
       port_index_.emplace(std::string(name), ports_.size());
@@ -831,7 +832,7 @@ private:
     const auto o     = parse(w,
                              {"-clock_fall", "-rise", "-fall", "-max", "-min", "-add_delay", "-network_latency_included", "-source_latency_included"},
                              {"-clock", "-reference_pin"});
-    for (const char* option : {"-clock_fall", "-rise", "-fall"}) {
+    for (const char* option : {"-rise", "-fall"}) {
       if (o.flag(option)) {
         throw Error(w[0] + " " + option + " is not supported");
       }
@@ -844,7 +845,8 @@ private:
     }
     Sdc::Delay d;
     d.input    = input;
-    d.delay_ps = static_cast<float>(time(o.rest[0], w[0]));
+    d.falling_clock = o.flag("-clock_fall");
+    d.delay_ps = time(o.rest[0], w[0]);
     d.max      = o.flag("-max") || !o.flag("-min");
     d.min      = o.flag("-min") || !o.flag("-max");
     if (const auto* name = o.value("-clock")) {
@@ -898,7 +900,7 @@ private:
       if (object.kind != Kind::port) {
         throw Error("set_load on a net is not supported");
       }
-      sdc_.loads.push_back({std::move(object), static_cast<float>(value * units_.capacitance_ff)});
+      sdc_.loads.push_back({std::move(object), value * units_.capacitance_ff});
     }
     return {};
   }
@@ -921,9 +923,11 @@ private:
     if (const auto* pin = o.value("-pin")) {
       drive.pin = plain_of(*pin);
     }
-    for (const char* option : {"-input_transition_rise", "-input_transition_fall"}) {
+    for (unsigned t = 0; t < 2; ++t) {
+      const auto option = t == 0 ? "-input_transition_rise" : "-input_transition_fall";
       if (const auto* text = o.value(option)) {
-        drive.input_slew_ps = std::max(drive.input_slew_ps, static_cast<float>(time(*text, std::string("set_driving_cell ") + option)));
+        drive.edge_slew_ps[t] = time(*text, std::string("set_driving_cell ") + option);
+        drive.input_slew_ps = std::max(drive.input_slew_ps, static_cast<float>(drive.edge_slew_ps[t]));
       }
     }
     for (auto& object : objects(o.rest[0], {Kind::port}, "set_driving_cell")) {
@@ -1199,6 +1203,7 @@ private:
   // The SDC commands. Returns false for a name that is not one. An SDC command that fails (an option that is
   // not modelled, a query that cannot be answered) is listed and returns nothing; the script goes on.
   bool command(Words& w, std::string& result) {
+    if (check_) check_(w);
     const std::string name = w[0];
     // No effect on what the engine computes: the design is already selected, the clocks are ideal, wire load
     // models are not used, and the `ideal` commands are accepted without effect, as OpenSTA does.
@@ -1350,6 +1355,7 @@ private:
   Sdc&                                                 sdc_;
   Sdc_units                                            units_;
   const Sdc_design&                                    design_;
+  Sdc_command_check check_;
   tcl::Interp                                          interp_;
   std::vector<Port>                                    ports_;
   std::unordered_map<std::string, size_t>              port_index_;
@@ -1366,7 +1372,12 @@ Sdc read_sdc(std::string_view text, Sdc_units units, const Sdc_design& design) {
   return sdc;
 }
 
-Sdc read_sdc(std::string_view text, Sdc_units units) { return read_sdc(text, units, Unknown_design()); }
+Sdc read_sdc(std::string_view text, Sdc_units units, const Sdc_command_check& check) {
+  Sdc sdc;
+  Unknown_design design;
+  Reader(sdc, units, design, check).run(text);
+  return sdc;
+}
 
 Constraints read_constraints(std::string_view text, Sdc_units units, const Netlist& netlist, const Design_names* names) {
   return resolve(read_sdc(text, units, Netlist_design(netlist, names)), netlist, names);

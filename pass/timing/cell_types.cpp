@@ -55,18 +55,14 @@ Classified classify(const std::string& type) {
   if (type == "clear" || type == "preset") {
     return {Arc_kind::ignored, nullptr};
   }
-  if (type == "rising_edge") {
-    return {Arc_kind::launch_rise, nullptr};
+  if (type == "rising_edge" || type == "falling_edge") {
+    return {Arc_kind::launch, nullptr};
   }
-  if (type == "setup_rising" || type == "recovery_rising") {
-    return {Arc_kind::setup_rise, nullptr};
+  if (type == "setup_rising" || type == "recovery_rising" || type == "setup_falling" || type == "recovery_falling") {
+    return {Arc_kind::setup, nullptr};
   }
-  if (type == "hold_rising" || type == "removal_rising") {
-    return {Arc_kind::hold_rise, nullptr};
-  }
-  if (type == "falling_edge" || type == "setup_falling" || type == "hold_falling" || type == "recovery_falling"
-      || type == "removal_falling") {
-    return {Arc_kind::ignored, "falling-edge timing"};
+  if (type == "hold_rising" || type == "removal_rising" || type == "hold_falling" || type == "removal_falling") {
+    return {Arc_kind::hold, nullptr};
   }
   return {Arc_kind::ignored, nullptr};  // min_pulse_width, minimum_period, nochange, skew, ...
 }
@@ -319,6 +315,8 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
           ++types.ignored_arcs_;
           continue;
         }
+        entry.falling = arc.type == "falling_edge" || arc.type.ends_with("_falling");
+        type.falling_clock |= entry.falling;
         entry.from  = related->second;
         entry.sense = arc.sense == lt::Sense::positive   ? Sense::positive
                       : arc.sense == lt::Sense::negative ? Sense::negative

@@ -100,6 +100,30 @@ std::string run(std::string_view script) {
 }
 }  // namespace
 
+TEST(SdcRegisterPaths, OneLaunchToOneCapturePreservesCompetingPaths) {
+  Design d;
+  const auto clk = d.in("clk");
+  for (const auto cell : {"a", "b", "c", "other"}) {
+    d.cell("FF", cell);
+    d.wire(clk, d.pin(cell, "CLK"));
+  }
+  d.cell("XOR2", "mix");
+  d.wire(d.pin("a","Q"), d.pin("mix","A"));
+  d.wire(d.pin("b","Q"), d.pin("mix","B"));
+  d.wire(d.pin("mix","Y"), d.pin("c","D"));
+  d.wire(d.pin("a","Q"), d.pin("other","D"));
+  d.netlist->finalize();
+  const std::string clocks = "create_clock -period 100 [get_ports clk]\n";
+  const auto paths = d.read(clocks + "set_max_delay 23 -from [get_cells a] -to [get_pins c/D]\n"
+                                     "set_false_path -from [get_cells b] -to [get_pins c/D]");
+  ASSERT_TRUE(paths.unsupported.empty()) << all(paths.unsupported);
+  fast::Engine base(*d.netlist,d.read(clocks)), timer(*d.netlist,paths);
+  base.evaluate();
+  timer.evaluate();
+  EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(d.pin("c","D")), base.endpoint_setup_slack(d.pin("c","D")) - 77);
+  EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(d.pin("other","D")), base.endpoint_setup_slack(d.pin("other","D")));
+}
+
 TEST(SdcClockLatency, SchedulesIndividualIdealSinkEdgesAndAnalyses) {
   Design d;
   const auto clk = d.in("clk");
@@ -1052,13 +1076,15 @@ set_min_delay 5 -to [get_pins ff1/D]
 )");
   EXPECT_TRUE(listed(c.unsupported, "set_max_delay -through")) << all(c.unsupported);
   EXPECT_TRUE(listed(c.unsupported, "set_max_delay -rise_from"));
-  EXPECT_TRUE(listed(c.unsupported, "set_max_delay from a register"));
+  EXPECT_FALSE(listed(c.unsupported, "set_max_delay from a register"));
   EXPECT_TRUE(listed(c.unsupported, "nothere"));
   EXPECT_TRUE(listed(c.unsupported, "set_max_delay without -from or -to"));
   EXPECT_TRUE(listed(c.unsupported, "set_min_delay"));
-  // None of them changed a relation.
-  EXPECT_TRUE(c.endpoint_relations.empty());
-  EXPECT_EQ(c.groups, 1u);
+  // Only ffq launched toward ff1 has the explicit maximum.
+  ASSERT_EQ(c.endpoint_relations.size(), 1u);
+  EXPECT_EQ(c.endpoint_relations.front().pin, d.pin("ff1", "D"));
+  EXPECT_FLOAT_EQ(c.endpoint_relations.front().setup_ps, 50);
+  EXPECT_EQ(c.groups, 2u);
 }
 
 // ---- driving cells and the fanout limit in the engine ----

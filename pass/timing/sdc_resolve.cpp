@@ -61,7 +61,7 @@ struct Launch {
 
 class Resolver {
 public:
-  Resolver(const Sdc& sdc, const Netlist& netlist, const Design_names* names) : sdc_(sdc), netlist_(netlist), types_(netlist.types()), names_(names) {
+  Resolver(const Sdc& sdc, const Netlist& netlist, const Design_names* names, bool phase_groups = false) : phase_groups_(phase_groups), sdc_(sdc), netlist_(netlist), types_(netlist.types()), names_(names) {
     out_.unsupported = sdc.unsupported;
     out_.clock_derates = sdc.clock_derates;
     out_.has_absolute_setup = !sdc.max_delays.empty();
@@ -170,7 +170,7 @@ private:
       return true;
     }
     for (const auto& arc : types_.arcs_into(netlist_.type_of(cell), netlist_.local_of(pin))) {
-      if (arc.kind == Arc_kind::setup_rise) {
+      if (arc.kind == Arc_kind::setup) {
         return true;
       }
     }
@@ -378,7 +378,7 @@ private:
         continue;  // nothing is launched from a cell that is not timed
       }
       for (const auto& arc : types_.arcs_into(type, netlist_.local_of(pin))) {
-        if (arc.kind == Arc_kind::launch_rise) {
+        if (arc.kind == Arc_kind::launch) {
           found.insert(netlist_.pin(cell, arc.from));
         } else if (arc.kind == Arc_kind::combinational) {
           visit(netlist_.pin(cell, arc.from));
@@ -420,7 +420,7 @@ private:
         found.insert(pin);
       }
       for (const auto& arc : types_.arcs(type)) {
-        if (arc.from == local && (arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch_rise)) {
+        if (arc.from == local && (arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch)) {
           visit(netlist_.pin(cell, arc.to));
         }
       }
@@ -527,10 +527,6 @@ private:
         }
       }
       for (const auto pin : from.pins) {
-        if (netlist_.type_of(netlist_.cell_of(pin)) != Cell_types::input_port_type) {
-          note("set_false_path from a register to some of the endpoints it reaches (not modelled: the paths stay timed)");
-          continue;
-        }
         for (const auto end : to.pins) {
           merge(start_relations_[pin], end, inf);
         }
@@ -562,7 +558,6 @@ private:
         delay_ports_.insert(pin);
       }
     };
-    const auto is_port = [&](uint32_t pin) { return netlist_.type_of(netlist_.cell_of(pin)) == Cell_types::input_port_type; };
     // The output ports no clock checks: reached by a delay that names no end point.
     std::optional<std::vector<uint32_t>> open_outputs;
     const auto                           unclocked = [&]() -> const std::vector<uint32_t>& {
@@ -592,7 +587,6 @@ private:
         note("set_max_delay without -from or -to (not modelled)");
         continue;
       }
-      bool registers = false;
       if (!to.given) {
         for (const auto l : from.clocks) {
           for (size_t c = 0; c < n; ++c) {
@@ -603,10 +597,6 @@ private:
           }
         }
         for (const auto pin : from.pins) {
-          if (!is_port(pin)) {
-            registers = true;
-            continue;
-          }
           merge(start_all_, pin, v);
           for (const auto out : unclocked()) {
             relate(start_relations_[pin], out, v);
@@ -642,10 +632,6 @@ private:
           continue;
         }
         for (const auto pin : from.pins) {
-          if (!is_port(pin)) {
-            registers = true;
-            continue;
-          }
           for (const auto end : to.pins) {
             relate(start_relations_[pin], end, v);
           }
@@ -654,9 +640,6 @@ private:
           }
           start_relations_[pin];
         }
-      }
-      if (registers) {
-        note("set_max_delay from a register to some of the endpoints it reaches (not modelled: the paths keep their clock relation)");
       }
     }
     command_ = "set_false_path";
@@ -695,7 +678,7 @@ private:
       const bool network = std::ranges::any_of(out_.clocks[l].source_pins, [&](uint32_t pin) {
         return netlist_.type_of(netlist_.cell_of(pin)) != Cell_types::output_port_type;
       });
-      if (network) {
+      if (network || phase_groups_) {
         out_.clocks[l].group = id_of(of_clock(l), 0);
       }
     }
@@ -749,13 +732,42 @@ private:
         inputs[drive.port.name].drive = &drive;
       }
     }
-    for (const auto& [pin, relations] : start_relations_) {
-      (void)relations;
-      inputs[netlist_.ports()[port_index(pin)].name];
-    }
-    for (const auto& [pin, delay] : start_all_) {
-      (void)delay;
-      inputs[netlist_.ports()[port_index(pin)].name];
+    const auto apply_start = [&](uint32_t pin, Launch launch) {
+      if (const auto it = start_all_.find(pin); it != start_all_.end()) {
+        for (auto& relation : launch.setup) {
+          relation = relation == inf ? inf : it->second;
+        }
+      }
+      if (const auto it = start_clocks_.find(pin); it != start_clocks_.end()) {
+        for (const auto& [c, v] : it->second) {
+          if (v == inf) {
+            launch.setup[c] = launch.hold[c] = inf;
+          } else if (launch.setup[c] != inf) {
+            launch.setup[c] = v;
+          }
+        }
+      }
+      if (const auto it = start_relations_.find(pin); it != start_relations_.end() && !it->second.empty()) {
+        Relations merged(launch.relations.begin(), launch.relations.end());
+        for (const auto& [end, v] : it->second) {
+          merge(merged, end, v);
+        }
+        launch.relations.assign(merged.begin(), merged.end());
+      }
+      return launch;
+    };
+    std::set<uint32_t> starts;
+    for (const auto& entry : start_relations_) starts.insert(entry.first);
+    for (const auto& entry : start_all_) starts.insert(entry.first);
+    for (auto pin : starts) {
+      if (netlist_.type_of(netlist_.cell_of(pin)) == Cell_types::input_port_type) {
+        inputs[netlist_.ports()[port_index(pin)].name];
+        continue;
+      }
+      auto& groups = out_.register_groups[pin];
+      for (uint32_t clock = 0; clock < n; ++clock) {
+        groups.push_back(id_of(apply_start(pin, of_clock(clock)), out_.clocks[clock].group));
+      }
     }
     for (const auto& [name, in] : inputs) {
       const auto pin = netlist_.pin(ports_.at(name)->cell, 0u);
@@ -809,28 +821,7 @@ private:
       // The launch group: the port's clock, less what its own exceptions remove.
       const auto clock = in.clock.empty() ? ((in.late || in.early) && n != 0 ? 0u : no_index) : clock_of(in.clock);
       Launch     launch = clock == no_index ? any : of_clock(clock);
-      if (const auto it = start_all_.find(pin); it != start_all_.end()) {
-        for (auto& relation : launch.setup) {
-          relation = relation == inf ? inf : it->second;
-        }
-      }
-      if (const auto it = start_clocks_.find(pin); it != start_clocks_.end()) {
-        for (const auto& [c, v] : it->second) {
-          if (v == inf) {
-            launch.setup[c] = launch.hold[c] = inf;
-          } else if (launch.setup[c] != inf) {
-            launch.setup[c] = v;
-          }
-        }
-      }
-      if (const auto it = start_relations_.find(pin); it != start_relations_.end() && !it->second.empty()) {
-        Relations merged(launch.relations.begin(), launch.relations.end());
-        for (const auto& [end, v] : it->second) {
-          merge(merged, end, v);
-        }
-        launch.relations.assign(merged.begin(), merged.end());
-      }
-      entry.group = id_of(std::move(launch), clock == no_index ? 0 : out_.clocks[clock].group);
+      entry.group = id_of(apply_start(pin, std::move(launch)), clock == no_index ? 0 : out_.clocks[clock].group);
       out_.inputs.push_back(std::move(entry));
     }
     // A clock without a network has the group its input ports made, if any.
@@ -932,6 +923,7 @@ private:
 
   static constexpr size_t cone_limit = 200'000;
 
+  bool phase_groups_;
   const Sdc&                                               sdc_;
   const Netlist&                                           netlist_;
   const Cell_types&                                        types_;
@@ -958,6 +950,61 @@ private:
   std::string                                              command_ = "set_false_path";
   bool                                                     input_load_ = false;
 };
+
+// Give the existing relation solver both edge phases. The companion takes part in
+// launch-group equivalence and SDC exceptions, but owns no physical clock pins.
+Constraints resolve_phases(const Sdc& sdc, const Netlist& netlist, const Design_names* names) {
+  if (sdc.clocks.empty() || (!netlist.has_falling_clock()
+      && !std::ranges::any_of(sdc.delays, &Sdc::Delay::falling_clock))) {
+    return Resolver(sdc, netlist, names).run();
+  }
+  Sdc expanded = sdc;
+  std::set<std::string> used;
+  std::map<std::string, std::string> falling;
+  for (const auto& clock : sdc.clocks) used.insert(clock.name);
+  for (const auto& clock : sdc.clocks) {
+    auto companion = clock;
+    companion.name += "/fall";
+    while (!used.insert(companion.name).second) companion.name += "/fall";
+    falling.emplace(clock.name, companion.name);
+    companion.rise_ps = clock.fall_ps;
+    companion.generated = false;
+    expanded.clocks.push_back(std::move(companion));
+  }
+  const auto expand = [&](auto& objects) {
+    const auto count = objects.size();
+    for (size_t i = 0; i < count; ++i) {
+      if (objects[i].kind == Kind::clock && falling.contains(objects[i].name)) objects.push_back({Kind::clock, falling.at(objects[i].name)});
+    }
+  };
+  const auto expand_paths = [&](auto& paths) {
+    for (auto& path : paths) {
+      expand(path.from);
+      expand(path.to);
+    }
+  };
+  expand_paths(expanded.false_paths);
+  expand_paths(expanded.max_delays);
+  expand_paths(expanded.clock_exceptions);
+  for (auto& sets : expanded.clock_groups) {
+    for (auto& group : sets.groups) {
+      const auto count = group.size();
+      for (size_t i = 0; i < count; ++i) if (falling.contains(group[i])) group.push_back(falling.at(group[i]));
+    }
+  }
+  for (auto& delay : expanded.delays) {
+    if (delay.falling_clock) {
+      const auto it = falling.find(delay.clock.empty() ? sdc.clocks.front().name : delay.clock);
+      if (it != falling.end()) delay.clock = it->second;
+    }
+  }
+  auto out = Resolver(expanded, netlist, names, true).run();
+  for (size_t c = sdc.clocks.size(); c < out.clocks.size(); ++c) {
+    out.falling_clocks.push_back(static_cast<uint32_t>(c));
+    out.clocks[c].source_pins.clear();
+  }
+  return out;
+}
 
 }  // namespace
 
@@ -1027,9 +1074,49 @@ Constraints resolve(const Sdc& sdc, const Netlist& netlist, const Design_names* 
     clock.period_ps = clock.period_ps > 0 ? clock.period_ps : 1.0;
     clock.fall_ps   = clock.period_ps / 2;
     with.clocks.push_back(std::move(clock));
-    return Resolver(with, netlist, names).run();
+    return resolve_phases(with, netlist, names);
   }
-  return Resolver(sdc, netlist, names).run();
+  return resolve_phases(sdc, netlist, names);
+}
+
+void complete_clock_phases(Constraints& constraints, const Netlist& netlist) {
+  // Programmatic constraints without SDC describe an ideal 50% waveform.
+  // Form the same edge groups as the file reader for this commonly used input.
+  if (constraints.falling_clocks.empty() && !constraints.clocks.empty() && netlist.has_falling_clock()) {
+    if (constraints.groups == 1 && constraints.setup_relation_ps.empty() && constraints.hold_relation_ps.empty()) {
+      Sdc source;
+      for (const auto& clock : constraints.clocks) {
+        Sdc::Clock c;
+        c.name = clock.name;
+        c.period_ps = clock.period_ps;
+        c.fall_ps = c.period_ps / 2;
+        if (!clock.port.empty()) c.sources.push_back({Sdc_object::Kind::port, clock.port});
+        source.clocks.push_back(std::move(c));
+      }
+      auto edges = resolve(source, netlist);
+      for (size_t c = 0; c < source.clocks.size(); ++c) {
+        constraints.clocks[c].group = edges.clocks[c].group;
+        auto shadow = constraints.clocks[c];
+        shadow.name = edges.clocks[edges.falling_clocks[c]].name;
+        shadow.group = edges.clocks[edges.falling_clocks[c]].group;
+        shadow.source_pins.clear();
+        shadow.port.clear();
+        shadow.master = no_index;
+        constraints.clocks.push_back(std::move(shadow));
+      }
+      constraints.falling_clocks = std::move(edges.falling_clocks);
+      constraints.groups = edges.groups;
+      constraints.default_input_group = edges.default_input_group;
+      constraints.setup_relation_ps = std::move(edges.setup_relation_ps);
+      constraints.hold_relation_ps = std::move(edges.hold_relation_ps);
+      for (auto& input : constraints.inputs) {
+        const auto clock = std::ranges::find(constraints.clocks, input.clock, &Clock::name);
+        input.group = clock == constraints.clocks.end() ? constraints.clocks.front().group : clock->group;
+      }
+    } else {
+      constraints.unsupported.emplace_back("falling clock phases missing from pre-resolved constraints");
+    }
+  }
 }
 
 }  // namespace livehd::timing::fast

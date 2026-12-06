@@ -13,7 +13,7 @@
 //   XOR2  A, B -> Y non unate       rise 25k, fall 27k
 //   MUXC  A -> Y when "S"           rise 12k, fall 13k
 //   FF    rising edge; CLK -> Q 30k / 40k (slew 50k / 60k); setup 10k / 12k; hold 4k / 6k; D max_transition 12
-//   NEGFF falling-edge flip-flop (not timed)
+//   NEGFF falling-edge flip-flop with one characterized output transition
 namespace livehd::timing::fast::test {
 
 inline std::string linear(const char* name, double a, double c, double k) {

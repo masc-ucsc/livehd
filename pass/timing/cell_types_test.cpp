@@ -19,11 +19,7 @@ TEST(CellTypes, LookupMatchesLibraryTables) {
   const std::string  names[] = {"fast", "slow"};
   const auto         types   = fast::Cell_types::build(libs, names);
   EXPECT_EQ(types.corners(), 2u);
-  // Only the falling-edge flip-flop is left out: its launch and its setup arc.
-  EXPECT_EQ(types.ignored_arcs(), 2u);
-  for (const auto& line : types.diagnostics()) {
-    EXPECT_NE(line.find("NEGFF"), std::string::npos) << line;
-  }
+  EXPECT_EQ(types.ignored_arcs(), 0u);
   // Two port types, then the library's cells in name order.
   ASSERT_EQ(types.types(), 2u + fastc.cells.size());
   EXPECT_EQ(types.type(fast::Cell_types::input_port_type).pin_count, 1);
@@ -35,9 +31,6 @@ TEST(CellTypes, LookupMatchesLibraryTables) {
   for (size_t k = 0; k < 2; ++k) {
     const auto& library = k == 0 ? fastc : slow;
     for (const auto& [name, cell] : library.cells) {
-      if (name == "NEGFF") {
-        continue;  // its arcs are not timed
-      }
       const auto type = types.find(name);
       ASSERT_NE(type, fast::no_index) << name;
       for (const auto& [pin_name, pin] : cell.pins) {
@@ -103,22 +96,18 @@ TEST(CellTypes, ArcKindsSensesAndConditions) {
   ASSERT_NE(ff, fast::no_index);
   EXPECT_TRUE(types.type(ff).sequential);
   EXPECT_TRUE(types.pin(ff, types.find_pin(ff, "CLK")).clock);
-  EXPECT_EQ(types.arcs_into(ff, types.find_pin(ff, "Q"))[0].kind, fast::Arc_kind::launch_rise);
+  EXPECT_EQ(types.arcs_into(ff, types.find_pin(ff, "Q"))[0].kind, fast::Arc_kind::launch);
   const auto checks = types.arcs_into(ff, types.find_pin(ff, "D"));
   ASSERT_EQ(checks.size(), 2u);
-  EXPECT_EQ(checks[0].kind == fast::Arc_kind::setup_rise || checks[1].kind == fast::Arc_kind::setup_rise, true);
-  EXPECT_EQ(checks[0].kind == fast::Arc_kind::hold_rise || checks[1].kind == fast::Arc_kind::hold_rise, true);
+  EXPECT_EQ(checks[0].kind == fast::Arc_kind::setup || checks[1].kind == fast::Arc_kind::setup, true);
+  EXPECT_EQ(checks[0].kind == fast::Arc_kind::hold || checks[1].kind == fast::Arc_kind::hold, true);
   EXPECT_EQ(checks[0].from, types.find_pin(ff, "CLK"));
-  // A falling-edge element and a pulse-width arc are not timed, and the first says so.
   const auto neg = types.find("NEGFF");
   ASSERT_NE(neg, fast::no_index);
-  EXPECT_EQ(types.arcs_into(neg, types.find_pin(neg, "Q")).size(), 0u);
-  EXPECT_GT(types.ignored_arcs(), 0u);
-  bool said = false;
-  for (const auto& line : types.diagnostics()) {
-    said = said || line.find("falling-edge") != std::string::npos;
-  }
-  EXPECT_TRUE(said);
+  const auto launch = types.arcs_into(neg, types.find_pin(neg, "Q"));
+  ASSERT_EQ(launch.size(), 1u);
+  EXPECT_TRUE(launch[0].falling);
+  EXPECT_EQ(launch[0].kind, fast::Arc_kind::launch);
   // The state-dependent arc keeps its condition.
   const auto mux = types.find("MUXC");
   ASSERT_NE(mux, fast::no_index);

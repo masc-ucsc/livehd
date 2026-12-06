@@ -7,6 +7,13 @@
 
 namespace livehd::timing::fast {
 
+bool Netlist::has_falling_clock() const {
+  for (uint32_t cell = 0; cell < cells(); ++cell) {
+    if (types().type(type_of(cell)).falling_clock) return true;
+  }
+  return false;
+}
+
 uint32_t Netlist::add_cell(uint32_t type) {
   if (type >= types_->types()) {
     throw std::invalid_argument("Netlist::add_cell: unknown cell type");
@@ -50,7 +57,7 @@ void Netlist::retype(uint32_t cell, uint32_t type) {
   same = same && arcs_from.size() == arcs_to.size();
   for (size_t i = 0; same && i < arcs_from.size(); ++i) {
     same = arcs_from[i].from == arcs_to[i].from && arcs_from[i].to == arcs_to[i].to && arcs_from[i].kind == arcs_to[i].kind
-           && arcs_from[i].sense == arcs_to[i].sense;
+           && arcs_from[i].sense == arcs_to[i].sense && arcs_from[i].falling == arcs_to[i].falling;
   }
   if (!same) {
     throw std::invalid_argument(std::format("Netlist::retype: {} and {} do not have the same interface", from.name, to.name));
@@ -203,7 +210,7 @@ void Netlist::find_discrete_clock_gates() {
       }
     }
     for (const auto& arc : types_->arcs(type_of(c))) {
-      if (arc.kind != Arc_kind::launch_rise && arc.kind != Arc_kind::setup_rise && arc.kind != Arc_kind::hold_rise) {
+      if (arc.kind != Arc_kind::launch && arc.kind != Arc_kind::setup && arc.kind != Arc_kind::hold) {
         continue;
       }
       const auto n = net_of(pin(c, arc.from));
@@ -294,11 +301,11 @@ void Netlist::finalize() {
     const auto  clock = inputs[0], data = inputs[1];
     bool        setup = false, hold = false;
     for (const auto& arc : types_->arcs_into(type_of(cell), data)) {
-      if (arc.from != clock) {
+      if (arc.from != clock || (types_->type(type_of(cell)).latch && arc.falling == types_->type(type_of(cell)).clock_shape.polarity)) {
         continue;
       }
-      setup |= arc.kind == Arc_kind::setup_rise;
-      hold  |= arc.kind == Arc_kind::hold_rise;
+      setup |= arc.kind == Arc_kind::setup;
+      hold  |= arc.kind == Arc_kind::hold;
     }
     unchecked_clock_gate_     |= !setup || !hold;
     untimed_[pin(cell, data)] = untimed_[pin(cell, clock)] = 0;
@@ -322,7 +329,7 @@ void Netlist::levelize() {
   // Levelization (Kahn): the edges are net edges (driver -> sink) and the delay arcs inside a cell. The arcs of a cell
   // the engine does not time (above) are no edges: the engine never propagates through it (its pins keep their seed),
   // so a latch-based register file is no combinational loop, and no cut through it can move with the cell order.
-  const auto timed_arc  = [](const Arc& arc) { return arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch_rise; };
+  const auto timed_arc  = [](const Arc& arc) { return arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch; };
   const auto            timed_cell = [&](uint32_t cell) { return !types_->type(type_of(cell)).untimed(); };
   std::vector<uint32_t> waiting(pin_count, 0);
   for (uint32_t p = 0; p < pin_count; ++p) {

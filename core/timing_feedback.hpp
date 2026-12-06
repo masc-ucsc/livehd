@@ -119,9 +119,15 @@ struct Feedback {
     }
     auto [it, fresh] = table.names.try_emplace(std::string(name), table.values.size());
     if (fresh) {
-      table.values.emplace_back();
-      if (!table.excluded.empty()) {
-        table.excluded.push_back(false);
+      try {
+        if (!table.excluded.empty()) {
+          table.excluded.push_back(false);
+        }
+        table.values.emplace_back();
+      } catch (...) {
+        table.excluded.resize(std::min(table.values.size(), table.excluded.size()));
+        table.names.erase(it);
+        throw;
       }
     } else if (!table.contains(it->second)) {
       table.excluded[it->second] = false;
@@ -229,9 +235,12 @@ struct Feedback {
       }
     };
     if (const auto* rank = ranking()) {
+      if (!rank->layout) return {};
       const auto& labels = rank->layout->labels;
       for (auto it = std::lower_bound(labels.begin(), labels.end(), prefix); it != labels.end() && it->starts_with(prefix); ++it) {
-        const auto& value = rank->values[it - labels.begin()];
+        const auto i = size_t(it - labels.begin());
+        if (i >= rank->values.size()) break;
+        const auto& value = rank->values[i];
         include(value.slack, value.clock);
       }
     } else if (const auto* table = detailed(); table->layout) {

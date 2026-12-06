@@ -24,18 +24,17 @@ engine-owned wire trees (the rest of D), synthesis (H), calibration (I), hold re
 
 ## What it times
 
-Combinational delay arcs; rising-edge flip-flops with ideal clocks (clock to output, setup and hold); primary
+Combinational delay arcs; rising- and falling-edge flip-flops with ideal or propagated clocks (clock to output, setup and hold); primary
 inputs (delay, transition, a driving cell) and outputs (delay, load). Cell delay and output slew are looked up
 at the input slew and the **total** load of the net (pin capacitances, plus a wire model when one is given);
 rise and fall are kept apart; the worst arrival and the worst slew win at a merge. Hold is the fastest corner
-with minimum arrivals. The clock is ideal: the network from a clock source to the clock pins of flip-flops is
-not timed. A clock source is a port or a pin of a cell (the output of a macro, a divider), and the network of
+with minimum arrivals. An ideal clock has zero insertion delay. A propagated clock uses the clock-network cell and wire delays. A clock source is a port or a pin of a cell (the output of a macro, a divider), and the network of
 a clock ends where another clock is made (a generated clock). An output port inside a clock network forwards
 the clock and is not a data endpoint. The electrical checks are the Liberty slew and capacitance limits and
 the fanout limit of the design (`set_max_fanout`).
 
 Everything else is listed in `Report::unsupported`, never dropped silently: transparent data latches, uncharacterized memories and clock
-gates, falling-edge elements, arcs the Liberty model could not read, pins behind
+gates, arcs the Liberty model could not read, pins behind
 a combinational loop (cut, so approximate); flip-flops whose clock does not come from a clock source.
 
 Characterized asynchronous memory reads follow their Liberty address-to-output arcs. Clocked macro writes retain their sampled setup/hold checks. Uncharacterized native memory inputs carry zero assumed capacitance. A characterized pin supplies its library value.
@@ -145,10 +144,10 @@ next top-level command.
 | `set_false_path -from` ports, pins, cells | The start points are removed (the nets stay wired and loaded). |
 | `set_false_path -to` ports, pins, cells | The endpoints are not checked. |
 | `set_false_path -through` nets, pins, cells | No path through those pins. |
-| `set_false_path -from` points `-to` points | An endpoint exclusion when nothing else reaches those endpoints, a cut when the start points reach nothing else, otherwise a launch group for those ports. |
-| `set_max_delay D [-from ..] [-to ..] [-ignore_clock_latency]` | The paths may take `D` from their launch edge, in place of the time to the capture edge; the setup time or the output delay and the uncertainty still come off, an input delay is part of the arrival, hold is unchanged. Between clocks it is their relation; to ports, pins or cells it is the relation of those endpoints; from ports it is the relation of a launch group of those ports. An output port without an output delay becomes an endpoint of such a path. A false path or clock groups win over it; of two delays the smaller. A block with no clock at all is reported under a virtual clock named `set_max_delay`. |
+| `set_false_path -from` points `-to` points | An endpoint exclusion when nothing else reaches those endpoints, a cut when the start points reach nothing else, otherwise a separate group for the selected port or register launches. |
+| `set_max_delay D [-from ..] [-to ..] [-ignore_clock_latency]` | The paths may take `D` from their launch edge, in place of the time to the capture edge; the setup time or the output delay and the uncertainty still come off, an input delay is part of the arrival, hold is unchanged. Between clocks it is their relation; to ports, pins or cells it is the relation of those endpoints; a selected port or register gets a launch group with its own exceptions. An output port without an output delay becomes an endpoint of such a path. A false path or clock groups win over it; of two delays the smaller. A block with no clock at all is reported under a virtual clock named `set_max_delay`. |
 | `set_disable_timing` ports, pins | No path through them. |
-| `set_input_delay / set_output_delay [-clock] [-min] [-max] [-add_delay]` | Late and early launch of an input; separate setup and hold requirements at an output. A negative minimum output delay reserves external hold time. |
+| `set_input_delay / set_output_delay [-clock] [-clock_fall] [-min] [-max] [-add_delay]` | Late and early launch of an input; separate setup and hold requirements at an output. A negative minimum output delay reserves external hold time. |
 | `set_input_transition`, `set_driving_cell -lib_cell -pin [-input_transition_rise/fall]` | The slew of an input, or the driving cell: its delay at the load of the port's net less its delay without load, and its output slew. |
 | `set_load` on output ports | The load of the port. |
 | `set_clock_transition`, `set_clock_uncertainty [-setup]` | The slew at clock pins; the setup uncertainty. |
@@ -158,7 +157,7 @@ next top-level command.
 | `get_ports`, `get_pins`, `get_nets`, `get_cells`, `get_clocks` (`-quiet`, `-regexp`, `-nocase`, `-hierarchical`), `all_inputs [-no_clocks]`, `all_outputs`, `all_clocks`, `current_design` | Object queries; an object in a Tcl value compares by its name. |
 | `current_design`, `set_ideal_network`, `set_ideal_latency`, `set_ideal_transition`, `set_wire_load_*`, `set_units`, `set_operating_conditions`, `group_path`, `set_dont_touch`, `set_dont_use` | Accepted without effect. |
 | `set_multicycle_path [-setup|-hold] [-start|-end]`, `set_min_delay` | Clock collections select launch/capture pairs. Setup and hold shifts use the selected period. False paths and asynchronous groups take precedence. |
-| Pin-scoped multicycle or minimum-delay exceptions, `set_max_delay` with `-through`, without `-from` and `-to`, or from a register to some of its endpoints, `set_clock_latency`, `set_max_transition`, `set_max_capacitance`, edge-specific options (`-rise_from`, `-clock_fall`, ..), `-through` together with `-from`/`-to`, a false path from a register to some of its endpoints, `set_load` on a net | Listed as unsupported. |
+| Pin-scoped multicycle or minimum-delay exceptions, `set_max_delay` with `-through`, without `-from` and `-to`, general clock latency, `set_max_transition`, `set_max_capacitance`, transition-specific options (`-rise_from`, `-rise`, ..), `-through` together with `-from`/`-to`, `set_load` on a net | Listed as unsupported. |
 
 Names. A port is a bit (`d[3]`); a bus name or a pattern selects its bits. A pin is `instance/PIN`, with the
 flattened instance name of the graph (`u_core.u_fifo.count[2]`). A file written against a Yosys netlist names

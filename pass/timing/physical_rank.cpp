@@ -1001,7 +1001,10 @@ public:
     const auto& latencies   = engine().constraints().sink_latencies;
     const auto& targets     = o_.options_.engine.critical_targets;
     const auto& cases        = engine().constraints().cases;
-    const bool  write_policy = targets.has_value() || !cases.empty() || !net.constants().empty();
+    const auto& falling_clocks = engine().constraints().falling_clocks;
+    const auto& register_groups = engine().constraints().register_groups;
+    const bool write_phases = !falling_clocks.empty() || !register_groups.empty();
+    const bool  write_policy = write_phases || targets.has_value() || !cases.empty() || !net.constants().empty();
     if (write_policy || !propagated.empty() || !output_holds.empty() || has_derates || !masters.empty() || !latencies.empty()) {
       binary_message::put(a, propagated);
     }
@@ -1024,10 +1027,12 @@ public:
       }
       binary_message::put(a, targets, editable);
     }
-    if (!cases.empty() || !net.constants().empty()) {
+    if (write_phases || !cases.empty() || !net.constants().empty()) {
       binary_message::put(a, cases);
-      if (!net.constants().empty()) {
+      if (write_phases || !net.constants().empty()) {
         binary_message::put(a, net.constants());
+        if (write_phases) binary_message::put(a, falling_clocks);
+        if (!register_groups.empty()) binary_message::put(a, register_groups);
       }
     }
     return std::move(a.bytes);
@@ -1459,6 +1464,8 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
   if (!reader.bytes.empty()) {
     binary_message::fields(reader, tied);
   }
+  if (!reader.bytes.empty()) binary_message::fields(reader, owner->constraints_.falling_clocks);
+  if (!reader.bytes.empty()) binary_message::fields(reader, owner->constraints_.register_groups);
   owner->mapping_.layout = std::move(layout);
   if (!reader.bytes.empty() || types.size() != owner->frozen_names_.size()) {
     throw std::runtime_error("invalid frozen timer checkpoint");

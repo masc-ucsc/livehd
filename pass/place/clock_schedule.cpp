@@ -110,13 +110,13 @@ std::vector<Clock_phase> half_cycle_endpoints(const timing::fast::Engine& engine
       if (arc.from != netlist.local_of(pin)) {
         continue;
       }
-      const bool check = arc.kind == Kind::setup_rise || arc.kind == Kind::hold_rise;
+      const bool check = arc.kind == Kind::setup || arc.kind == Kind::hold;
       const auto to = netlist.pin(cell, arc.to);
       // A data pin can have checks against multiple related clock pins. The correction is exact
       // only if every timed check uses this same inverted clock pin.
       const bool same_capture = time_captures && all && check
           && std::ranges::none_of(types.arcs_into(netlist.type_of(cell), arc.to), [&](const auto& a) {
-               return (a.kind == Kind::setup_rise || a.kind == Kind::hold_rise) && a.from != arc.from;
+               return (a.kind == Kind::setup || a.kind == Kind::hold) && a.from != arc.from;
              });
       mark(to, same_capture ? Clock_phase::inverted_capture : Clock_phase::uncertain);
     }
@@ -261,7 +261,7 @@ Measurement measure(timing::fast::Physical_ranker& timer, const Clock_trial_layo
       }
       const auto cell = netlist.cell_of(pin);
       for (const auto& arc : netlist.types().arcs_into(netlist.type_of(cell), netlist.local_of(pin))) {
-        if (arc.kind != timing::fast::Arc_kind::setup_rise) {
+        if (arc.kind != timing::fast::Arc_kind::setup) {
           continue;
         }
         const auto parent = leaf(netlist.pin(cell, arc.from));

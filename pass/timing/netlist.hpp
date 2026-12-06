@@ -41,6 +41,7 @@ struct Discrete_clock_gate {
 };
 class Netlist {
 public:
+  [[nodiscard]] bool has_falling_clock() const;
   explicit Netlist(const Cell_types& types) : types_(&types) { first_pin_.push_back(0); }
 
   // Building. A pin has at most one driver; a second one is reported by `diagnostics` and ignored.

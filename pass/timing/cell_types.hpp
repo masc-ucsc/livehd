@@ -33,11 +33,10 @@ inline constexpr uint32_t no_index = std::numeric_limits<uint32_t>::max();
 enum class Variable : uint8_t { none, input_slew, output_load, related_slew, constrained_slew };
 enum class Direction : uint8_t { input, output, inout, internal };
 enum class Sense : uint8_t { positive, negative, non_unate };
-// What an arc is to the engine. `launch_rise` is a clock-to-output arc of a rising-edge element; the checks
+// What an arc is to the engine. `launch` is a clock-to-output arc of an edge-triggered element; the checks
 // are on the constrained (data) pin with the clock as the related pin. Recovery and removal are timed as
-// setup and hold. Arcs the engine does not time (pulse width, no-change, skew, falling-edge launch and
-// capture, unsupported tables) are `ignored` and counted.
-enum class Arc_kind : uint8_t { combinational, launch_rise, setup_rise, hold_rise, ignored };
+// setup and hold. Arcs the engine does not time (pulse width, no-change, skew, unsupported tables) are `ignored` and counted.
+enum class Arc_kind : uint8_t { combinational, launch, setup, hold, ignored };
 
 struct Query {
   float input_slew = 0, output_load = 0, related_slew = 0, constrained_slew = 0;
@@ -56,6 +55,7 @@ struct Arc {
   Arc_kind kind   = Arc_kind::combinational;
   // First of corners * 6 table ids: [corner][delay, slew, constraint][rise, fall]; no_index when absent.
   uint32_t tables = no_index;
+  bool falling = false;  // active clock transition of a sequential arc
   uint16_t role   = 0;         // Liberty timing_type within this pin
   uint32_t when   = no_index;  // index into Cell_types::conditions(); no_index without a `when`
 };
@@ -77,6 +77,7 @@ struct Type {
   uint16_t    pin_count  = 0;
   uint16_t    arc_count  = 0;
   bool        sequential = false;
+  bool        falling_clock = false;
   // Cells the engine does not time; their pins are reported as unsupported instead of timed. A synchronous memory
   // macro (clocked reads, setup checks, no combinational arc) is not `memory` here: it is timed like a flip-flop.
   bool        latch = false, memory = false, clock_gate = false;

@@ -459,6 +459,25 @@ TEST(FastEngine, CriticalArcUnionAgreesWithExplicitPaths) {
   }
 }
 
+TEST(FastEngine, OppositeEdgesUseTheDeclaredDutyCycle) {
+  Bench b({1});
+  const auto clk = b.netlist->add_input_port("clk");
+  const auto rising = b.cell("FF"), falling = b.cell("NEGFF"), next = b.cell("FF");
+  for (const auto cell : {rising, falling, next}) b.netlist->connect(b.port_pin(clk), b.pin(cell, "CLK"));
+  b.link(rising, "Q", falling, "D");
+  b.link(falling, "Q", next, "D");
+  b.netlist->finalize();
+  auto c = fast::read_constraints("create_clock -name clk -period 100 -waveform {5 40} [get_ports clk]", {}, *b.netlist);
+  fast::Engine timer(*b.netlist, c);
+  timer.evaluate();
+  EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(b.pin(falling, "D")), 35 - 30 - 10);
+  EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(b.pin(next, "D")), 65 - 30 - 10);
+  EXPECT_FLOAT_EQ(timer.hold_slack(b.pin(next, "D")), 30 + 35 - 4);
+  fast::Engine half(*b.netlist, single_clock(100));
+  half.evaluate();
+  EXPECT_FLOAT_EQ(half.endpoint_setup_slack(b.pin(next, "D")), 50 - 30 - 10);
+}
+
 TEST(FastEngine, FalsePathsAndWhatIsNotTimedAreReported) {
   Bench b({1.0});
   const auto d_in = b.netlist->add_input_port("d_in"),
@@ -477,12 +496,6 @@ TEST(FastEngine, FalsePathsAndWhatIsNotTimedAreReported) {
   plain.evaluate();
   EXPECT_EQ(plain.report().endpoints, 2u);
   EXPECT_LT(plain.slack(b.pin(i1, "Y")), 1000.f);
-  bool said = false;
-  for (const auto &line : plain.report().unsupported) {
-    said = said || line.find("Liberty arcs are not timed") != std::string::npos;
-  }
-  EXPECT_TRUE(said);
-
   // A false path through the inverter's input: nothing arrives behind it and
   // the endpoint has no check.
   auto cut = single_clock(100);
