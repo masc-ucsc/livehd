@@ -266,6 +266,10 @@ different routes and in different forms compose:
   environment `E` give equal streams on every channel;
 - `start_any`: their starts agree when their `init` lines do (`InitAgree`);
 - `refmap_progress_any`: under justice, every allowed ranked channel gets an event.
+- `refmap_compose_exec_any` (`Check.RefMapExec`): one map, the spec's facts, and an executable
+  model's run of the same spec (`Theory.Exec`, its refinement proved about the model on the
+  spec's own map) from the same start, both answered by one `E`, give equal streams on every
+  channel (`refmap_compose_exec_ref` for the fp form).
 
 `refmap_compose_ref`, `start_ref` and `refmap_progress_ref` are the same theorems for the fp
 form, taken directly. The selftest's `thm/Compose.lean` (fp) and `thm/ComposeAny.lean` (vc,

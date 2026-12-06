@@ -14,6 +14,7 @@ import HDLProof.Sym.Conj
 import HDLProof.Sym.ConjT
 import HDLProof.Theory.Progress
 import HDLProof.Check.RefMapRef
+import HDLProof.Check.RefMapExec
 import HDLProof.Sym.Closed
 
 namespace HDLProof
@@ -73,5 +74,13 @@ namespace HDLProof
 #audit_axioms Check.start_any
 #audit_axioms Check.refmap_compose_any
 #audit_axioms Check.refmap_progress_any
+-- A checked implementation composed with an executable model of the same spec (`Check.RefMapExec`):
+-- from the checks' facts, in the reference semantics for verdicts of any route, for fp verdicts;
+-- agreeing streams of comparable lengths.
+#audit_axioms Check.refmap_compose_exec
+#audit_axioms Check.refmap_compose_exec_any
+#audit_axioms Check.refmap_compose_exec_ref
+#audit_axioms Theory.PrefixAgree.isPrefix_of_length_le
+#audit_axioms Theory.PrefixAgree.eq_of_length_eq
 
 end HDLProof
