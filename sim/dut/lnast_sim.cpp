@@ -62,7 +62,7 @@ Sim_emitted emit_sim(const Sim_request& request) {
     auto  source_io      = source->get_io();
     auto* source_library = source_io ? source_io->get_library() : nullptr;
     if (source_library == nullptr) {
-      return fail(std::format("graph '{}' has no library", std::string(source->get_name())));
+      return fail(std::format("graph '{}' has no library", source->get_name()));
     }
     for (const auto& graph : source->definitions().graphs()) {
       if (!visited.insert(graph.get()).second) {
@@ -74,7 +74,7 @@ Sim_emitted emit_sim(const Sim_request& request) {
         continue;
       }
       if (!library.copy_from(*source_library, graph->get_name())) {
-        return fail(std::format("could not copy '{}' into the simulator's private library", std::string(graph->get_name())));
+        return fail(std::format("could not copy '{}' into the simulator's private library", graph->get_name()));
       }
     }
   }
@@ -135,7 +135,7 @@ Sim_emitted emit_sim(const Sim_request& request) {
         }
         for (auto it = loops.rbegin(); it != loops.rend(); ++it) {
           if (!livehd::graph_util::materialize_occurrence(g.get(), *it, "pass.lnast_sim")) {
-            return fail(std::format("{}: a compact loop with state in its body could not be expanded", std::string(g->get_name())));
+            return fail(std::format("{}: a compact loop with state in its body could not be expanded", g->get_name()));
           }
           changed = true;
         }
@@ -146,12 +146,12 @@ Sim_emitted emit_sim(const Sim_request& request) {
   lap("expand stateful loops");
   // The DUT root: the named top, else the one definition nothing instantiates (a `%`-named graph
   // is a lowered `test` block, not hardware).
-  absl::flat_hash_set<std::string> instantiated;
+  absl::flat_hash_set<hhds::Gid> instantiated;
   for (const auto& g : graphs) {
     for (const auto node : g->body().nodes()) {
       if (livehd::graph_util::type_op_of(node) == Ntype_op::Sub) {
         if (auto child = node.get_subnode_graph()) {
-          instantiated.insert(std::string(child->get_name()));
+          instantiated.insert(child->get_gid());
         }
       }
     }
@@ -160,21 +160,20 @@ Sim_emitted emit_sim(const Sim_request& request) {
     const auto dot = full.rfind('.');
     return dot == std::string_view::npos ? full : full.substr(dot + 1);
   };
-  std::vector<std::string> roots;
+  std::vector<std::shared_ptr<hhds::Graph>> roots;
   for (const auto& g : graphs) {
-    const std::string full(g->get_name());
+    const auto        full     = g->get_name();
     const auto        entity = entity_of(full);
-    const bool selected = !request.top.empty()    ? request.top == full || request.top == entity
-                          : !request.duts.empty() ? std::ranges::find(request.duts, full) != request.duts.end()
-                                                  : !instantiated.contains(full);
+    const bool        selected = !request.top.empty()    ? request.top == full || request.top == entity
+                                 : !request.duts.empty() ? std::ranges::find(request.duts, full) != request.duts.end()
+                                                         : !instantiated.contains(g->get_gid());
     if (selected) {
-      roots.push_back(full);
+      roots.push_back(g);
     }
   }
   if (roots.empty()) {
     return fail("no DUT root (every definition is instantiated by another one)");
   }
-  std::sort(roots.begin(), roots.end());
 
   // Lower what the roots reach, on demand: lowering a graph splices the instances that sit on an
   // instance-level ring into it, so afterwards it calls fewer modules than it instantiated -- and a
@@ -183,33 +182,28 @@ Sim_emitted emit_sim(const Sim_request& request) {
   // well, the same logic was lowered three times.
   std::vector<std::shared_ptr<Lnast>>              lnasts;
   std::vector<std::pair<std::string, std::string>> skipped;
-  absl::flat_hash_map<std::string, std::string>    init_programs;  // graph name -> its simulation-only initialization program
+  absl::flat_hash_map<hhds::Gid, std::string>      init_programs;
   {
-    absl::flat_hash_set<std::string>          lowered;
-    std::vector<std::shared_ptr<hhds::Graph>> work;
-    for (const auto& g : graphs) {
-      if (std::ranges::find(roots, std::string(g->get_name())) != roots.end()) {
-        work.push_back(g);
-      }
-    }
+    absl::flat_hash_set<hhds::Gid> lowered;
+    auto work = roots;  // Visit roots in their original graph order; emit descriptors in name order below.
     while (!work.empty()) {
       auto g = std::move(work.back());
       work.pop_back();
-      if (!lowered.insert(std::string(g->get_name())).second) {
+      if (!lowered.insert(g->get_gid()).second) {
         continue;
       }
       // Simulation-only initialization (`initial` blocks with $display / $value$plusargs / $fatal): a program the graph
       // carries beside the circuit (core/sim_program.hpp). It is not circuit state: it travels in `<stem>.dut.json` and
       // the runtime interprets it at each instance's power-on.
       if (auto init = g->get_input_node().attr(livehd::attrs::simulation_init); init.has() && !init.get().empty()) {
-        init_programs[std::string(g->get_name())] = init.get();
+        init_programs[g->get_gid()] = init.get();
       }
       if (!Pass_lg2lnast::lower({g}, request.passes, lnasts, &skipped, false, true)) {
         return fail("unknown LNAST stream pass in pass.lg2lnast.passes");
       }
       for (const auto node : g->body().nodes()) {  // what it still calls
         if (livehd::graph_util::type_op_of(node) == Ntype_op::Sub && !node.is_loop_subnode()) {
-          if (auto child = node.get_subnode_graph(); child && !lowered.contains(std::string(child->get_name()))) {
+          if (auto child = node.get_subnode_graph(); child && !lowered.contains(child->get_gid())) {
             work.push_back(std::move(child));
           }
         }
@@ -261,22 +255,17 @@ Sim_emitted emit_sim(const Sim_request& request) {
   }
   if (lowered_stmts >= kTreeAegMinStmts) {
     upass::Staging_rewrite_stats                                   total;
-    absl::flat_hash_map<std::string, std::shared_ptr<hhds::Graph>> by_name;
-    for (const auto& g : graphs) {
-      by_name.emplace(std::string(g->get_name()), g);
-    }
     for (const auto& ln : lnasts) {
       Lnast_tree_io io;
-      if (const auto it = by_name.find(ln->get_top_module_name()); it != by_name.end() && it->second->get_io()) {
-        const auto&                      g   = it->second;
-        auto                             gio = g->get_io();
+      const auto    gio = library.find_io(ln->get_top_module_name());
+      if (const auto g = gio ? gio->get_graph() : nullptr) {
         // lg2lnast types every port as an integer; an input that clocks state is a clock to the step:
         // a flop's clock_pin, a latch's enable (its gate) and every memory port's clock (offset 2 of
         // each port block). A flop's or memory's enable is data.
-        absl::flat_hash_set<std::string> clocks;
+        absl::flat_hash_set<hhds::Port_id> clocks;
         const auto                       note_clock = [&](const hhds::Pin_class& d) {
           if (!d.is_invalid() && livehd::graph_util::is_graph_input_pin(d)) {
-            clocks.emplace(std::string(d.get_pin_name()));
+            clocks.insert(d.get_port_id());
           }
         };
         for (auto node : g->body().nodes()) {
@@ -300,7 +289,7 @@ Sim_emitted emit_sim(const Sim_request& request) {
           e.bits      = static_cast<int32_t>(d.bits);
           e.is_signed = !d.unsign;
           e.kind      = Io_kind::integer;
-          e.sig       = clocks.contains(e.name) ? Io_sig::clock : Io_sig::none;
+          e.sig       = clocks.contains(d.port_id) ? Io_sig::clock : Io_sig::none;
           io.inputs.push_back(std::move(e));
         }
         for (const auto& d : gio->get_output_pin_decls()) {
@@ -328,7 +317,9 @@ Sim_emitted emit_sim(const Sim_request& request) {
   absl::flat_hash_set<std::string> mine;
   std::error_code                  ec;
   fs::create_directories(request.odir, ec);
-  for (const auto& root : roots) {
+  std::ranges::sort(roots, {}, &hhds::Graph::get_name);
+  for (const auto& graph : roots) {
+    const auto             root = graph->get_name();
     std::shared_ptr<Lnast> top;
     for (const auto& ln : lnasts) {
       if (ln->get_top_module_name() == root) {
@@ -359,13 +350,8 @@ Sim_emitted emit_sim(const Sim_request& request) {
     objects.region         = request.region;  // 3f-fluid TG2
     objects.prune_dead     = request.prune_dead;
     objects.observed_cells = request.observed_cells;
-    for (const auto& g : graphs) {
-      if (g->get_name() == root) {
-        if (const auto tie = g->get_input_node().attr(livehd::attrs::valid_port_inputs); tie.has() && !tie.get().empty()) {
-          objects.valid_tie_inputs = absl::StrSplit(tie.get(), '\n');
-        }
-        break;
-      }
+    if (const auto tie = graph->get_input_node().attr(livehd::attrs::valid_port_inputs); tie.has() && !tie.get().empty()) {
+      objects.valid_tie_inputs = absl::StrSplit(tie.get(), '\n');
     }
     // sim.warn_undefined is a run-time switch (drv.bin --set sim.warn_undefined=false), so the sites
     // are always instrumented, as inou.cgen.sim does.
@@ -397,8 +383,8 @@ Sim_emitted emit_sim(const Sim_request& request) {
     dut.commit = gen.commit_function;
     dut.fall_commit = gen.fall_commit_function;
     dut.clocks = gen.clocks;
-    if (const auto it = init_programs.find(root); it != init_programs.end()) {
-      dut.sim_init = it->second;
+    if (const auto it = init_programs.find(graph->get_gid()); it != init_programs.end()) {
+      dut.sim_init = std::move(it->second);
     }
     for (const auto& guard : gen.edge_guards) {
       dut.edge_guards.push_back({guard.word, guard.shift, guard.width, guard.neg});

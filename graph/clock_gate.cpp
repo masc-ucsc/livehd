@@ -6,9 +6,12 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/container/inlined_vector.h"
 #include "node_util.hpp"
 
 namespace livehd::clock_gate {
@@ -34,7 +37,7 @@ bool one_bit(const Pin& p) {
   }
   if (gu::is_graph_input_pin(p)) {
     const auto io = p.get_master_node().get_graph()->get_io();
-    return io && io->get_bits(std::string{p.get_pin_name()}) == 1;
+    return io && io->get_bits(p.get_pin_name()) == 1;
   }
   return false;
 }
@@ -200,6 +203,17 @@ Pin stamped(const Pin& p) {
   return p;
 }
 
+// These caches live within one graph body. Keep the operand order chosen by the builder.
+using Pin_sequence = absl::InlinedVector<hhds::Class_index, 4>;
+Pin_sequence operand_ids(const std::vector<Pin>& pins) {
+  Pin_sequence ids;
+  ids.reserve(pins.size());
+  for (const auto& pin : pins) {
+    ids.push_back(pin.get_class_index());
+  }
+  return ids;
+}
+
 // And over `pins` (one pin is itself), cached by its operand identity so equal enables share one node.
 class Builder {
 public:
@@ -209,10 +223,7 @@ public:
     if (pins.size() == 1) {
       return pins.front();
     }
-    std::string key;
-    for (const auto& p : pins) {
-      key += std::to_string(pin_id(p)) + ',';
-    }
+    auto key = operand_ids(pins);
     if (const auto it = ands_.find(key); it != ands_.end()) {
       return it->second;
     }
@@ -221,11 +232,11 @@ public:
       gu::setup_sink_pid(n, 0).connect_driver(p);
     }
     inherit_color(n, pins.front());
-    return ands_.emplace(key, stamped(n.create_driver_pin(0))).first->second;
+    return ands_.emplace(std::move(key), stamped(n.create_driver_pin(0))).first->second;
   }
 
   Pin either(const Pin& a, const Pin& b) {
-    const auto key = std::to_string(pin_id(a)) + '|' + std::to_string(pin_id(b));
+    const auto key = std::pair{a.get_class_index(), b.get_class_index()};
     if (const auto it = ors_.find(key); it != ors_.end()) {
       return it->second;
     }
@@ -258,7 +269,8 @@ public:
 
 private:
   hhds::Graph&               graph_;
-  std::map<std::string, Pin> ands_, ors_;
+  absl::flat_hash_map<Pin_sequence, Pin>                                    ands_;
+  absl::flat_hash_map<std::pair<hhds::Class_index, hhds::Class_index>, Pin> ors_;
   std::map<uint64_t, Pin>    nots_;
 };
 
@@ -379,7 +391,7 @@ bool collapse_cells(hhds::Graph& graph, Builder& build, Collapse_counts& counts,
   }
   bool                       changed = false;
   // Same clock, same enable set: one gate.
-  std::map<std::string, Pin> seen;
+  absl::flat_hash_map<std::pair<hhds::Class_index, Pin_sequence>, Pin> seen;
   for (auto n : cells) {
     if (n.is_invalid()) {
       continue;
@@ -437,10 +449,7 @@ bool collapse_cells(hhds::Graph& graph, Builder& build, Collapse_counts& counts,
     }
     const auto  final_clk  = gu::get_driver_of_sink_name(n, "clk_ref");
     const auto  final_conj = conjuncts_of(gu::get_driver_of_sink_name(n, "en"));
-    std::string key        = std::to_string(pin_id(final_clk)) + ':';
-    for (const auto& c : final_conj.value_or(rest)) {
-      key += std::to_string(pin_id(c)) + ',';
-    }
+    auto        key        = std::pair{final_clk.get_class_index(), operand_ids(final_conj ? *final_conj : rest)};
     if (const auto it = seen.find(key); it != seen.end()) {
       redirect_readers(out, it->second);
       gu::drop_drivers(n);
@@ -680,12 +689,21 @@ std::optional<Clock_gate_stats> infer_clock_gates(std::span<const std::shared_pt
       }
     }
     // One domain: the same clock net and the same synchronous reset behavior.
-    std::map<std::string, std::vector<Reg*>> domains;
+    using Domain = std::tuple<uint64_t, std::optional<uint64_t>, bool>;
+    absl::flat_hash_map<Domain, size_t>                    domain_indices;
+    std::vector<std::pair<std::string, std::vector<Reg*>>> domains;
     for (auto& r : regs) {
-      const auto key = std::to_string(pin_id(r.clk)) + '/'
-                       + (r.reset.is_invalid() ? std::string{"-"} : std::to_string(pin_id(r.reset)) + (r.negreset ? "n" : "p"));
-      domains[key].push_back(&r);
+      const auto clk         = pin_id(r.clk);
+      const auto reset       = r.reset.is_invalid() ? std::nullopt : std::optional{pin_id(r.reset)};
+      const auto [it, added] = domain_indices.try_emplace(Domain{clk, reset, reset && r.negreset}, domains.size());
+      if (added) {
+        // Gate creation and budget admission follow the original lexical order of domains.
+        auto order = std::to_string(clk) + '/' + (reset ? std::to_string(*reset) + (r.negreset ? "n" : "p") : "-");
+        domains.emplace_back(std::move(order), std::vector<Reg*>{});
+      }
+      domains[it->second].second.push_back(&r);
     }
+    std::ranges::sort(domains, {}, &decltype(domains)::value_type::first);
     Builder build(*graph);
     Context ctx{build, options, *stats, admit};
     for (auto& [key, group] : domains) {

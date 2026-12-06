@@ -504,7 +504,7 @@ protected:
       return false;
     }
     for (const auto& o : src) {
-      if (o.name.empty() || !st().nil_seeded.contains(std::string(o.name))) {
+      if (o.name.empty() || !st().nil_seeded.contains(o.name)) {
         continue;
       }
       const auto v = operand_value(o);

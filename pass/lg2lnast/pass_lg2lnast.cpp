@@ -3161,7 +3161,7 @@ bool Pass_lg2lnast::lower(const std::vector<std::shared_ptr<hhds::Graph>>& graph
     }
   }
   for (const auto& g : graphs) {
-    if (!g || loop_bodies.contains(std::string(g->get_name()))) {
+    if (!g || loop_bodies.contains(g->get_name())) {
       continue;
     }
     Lowering lw(*g);

@@ -90,7 +90,7 @@ const uPass_attributes::Type_info* uPass_attributes::lookup_type_info_bundle(std
   // `req.addr.[bits]`) is typed by the field it read: follow the extraction
   // origin when the temp has no declared facts of its own.
   if ((!f || !f->has_type_spec) && Lnast::is_tmp(var)) {
-    if (const auto oit = runner_st->tget_origin.find(std::string(var)); oit != runner_st->tget_origin.end()) {
+    if (const auto oit = runner_st->tget_origin.find(var); oit != runner_st->tget_origin.end()) {
       if (auto of = upass::decl_facts::lookup(*runner_st, ln, oit->second); of && of->has_type_spec) {
         f = std::move(of);
       }
@@ -363,7 +363,7 @@ std::optional<Dlop> uPass_attributes::derive_valid(std::string_view base) const 
     }
   }
   if (v->is_nil()) {
-    if (runner_st != nullptr && runner_st->nil_seeded.contains(std::string(base))) {
+    if (runner_st != nullptr && runner_st->nil_seeded.contains(base)) {
       return std::nullopt;
     }
     return *Dlop::create_bool(false);
@@ -471,7 +471,7 @@ void uPass_attributes::evaluate_attr_get(std::string_view dst, std::string_view 
       // extraction origin comes from Symbol_table::tget_origin.
       std::string field_seg;
       if (runner_st != nullptr) {
-        if (auto oit = runner_st->tget_origin.find(std::string(base)); oit != runner_st->tget_origin.end()) {
+        if (auto oit = runner_st->tget_origin.find(base); oit != runner_st->tget_origin.end()) {
           const auto f = Bundle::get_last_level(oit->second);
           // Named segments only (a positional index is not a key).
           if (!f.empty() && f.find_first_not_of("0123456789") != std::string_view::npos) {

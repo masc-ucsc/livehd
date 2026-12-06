@@ -285,7 +285,7 @@ std::optional<Dlop> uPass_attributes::derive_aggregate_typename(std::string_view
   std::string parent;
   std::string field;
   if (runner_st != nullptr) {
-    if (auto oit = runner_st->tget_origin.find(std::string(base)); oit != runner_st->tget_origin.end()) {
+    if (auto oit = runner_st->tget_origin.find(base); oit != runner_st->tget_origin.end()) {
       parent = std::string(Bundle::get_first_level(oit->second));
       field  = std::string(Bundle::get_all_but_first_level(oit->second));
     }
@@ -342,7 +342,7 @@ std::optional<Dlop> uPass_attributes::lookup_attr_with_inheritance(std::string_v
     return v;
   }
   if (runner_st != nullptr) {
-    if (auto oit = runner_st->tget_origin.find(std::string(base)); oit != runner_st->tget_origin.end()) {
+    if (auto oit = runner_st->tget_origin.find(base); oit != runner_st->tget_origin.end()) {
       if (auto v = lookup_attr_value(oit->second, attr); v) {
         return v;
       }

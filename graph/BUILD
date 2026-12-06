@@ -67,6 +67,8 @@ cc_library(
     visibility = ["//visibility:public"],
     deps = [
         "//core",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/container:inlined_vector",
         "@hhds//hhds:graph",
         "@rapidjson",
     ],

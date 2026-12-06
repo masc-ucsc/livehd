@@ -819,7 +819,7 @@ std::optional<std::tuple<Dlop, Dlop, Dlop>> uPass_runner::try_range(std::string_
 }
 
 std::optional<std::string> uPass_runner::try_tuple_slot_ref(std::string_view name, std::string_view slot) {
-  auto it = symbol_table_.tuple_slot_ref.find(std::string(name));
+  auto it = symbol_table_.tuple_slot_ref.find(name);
   if (it == symbol_table_.tuple_slot_ref.end()) {
     return std::nullopt;
   }
@@ -837,7 +837,7 @@ std::optional<std::vector<std::pair<std::string, bool>>> uPass_runner::try_tuple
   std::vector<std::pair<std::string, bool>> out;
   std::set<std::string>                     seen;
   auto is_positional = [](const std::string& k) { return !k.empty() && k.find_first_not_of("0123456789") == std::string::npos; };
-  const auto slots   = symbol_table_.tuple_slot_ref.find(std::string(name));
+  const auto                                slots         = symbol_table_.tuple_slot_ref.find(name);
   if (auto b = symbol_table_.get_bundle(name); b) {
     // A runtime tuple split into per-field leaves (split_runtime_tuple_store)
     // has exactly those fields: every slot reads a split leaf, its own or the
@@ -1232,7 +1232,7 @@ void uPass_runner::emit_ref_or_folded(std::string_view name) {
 }
 
 std::string uPass_runner::pkg_origin_of(std::string_view name) const {
-  const auto it = symbol_table_.tget_origin.find(std::string(name));
+  const auto it = symbol_table_.tget_origin.find(name);
   if (it == symbol_table_.tget_origin.end()) {
     return {};
   }
@@ -1770,7 +1770,7 @@ void uPass_runner::check_concat_lanes() {
 // Runs where a concat's TEMP is bound to a named destination, because the
 // concat node's own dst is always a compiler temp.
 void uPass_runner::check_concat_dest(std::string_view dest_name, std::string_view value_name) {
-  const auto cit = concat_result_bits_.find(std::string(value_name));
+  const auto cit = concat_result_bits_.find(value_name);
   if (cit == concat_result_bits_.end()) {
     return;
   }
@@ -1866,7 +1866,7 @@ uint32_t uPass_runner::concat_lane_declared_bits(std::string_view lane_name, std
   if (lane_name.empty()) {
     return 0;
   }
-  if (const auto it = concat_result_bits_.find(std::string(lane_name)); it != concat_result_bits_.end()) {
+  if (const auto it = concat_result_bits_.find(lane_name); it != concat_result_bits_.end()) {
     return it->second;
   }
   // A BOOLEAN lane is 1 bit BY DEFINITION -- it has no declared `:uN`, but its
@@ -1946,7 +1946,7 @@ uint32_t uPass_runner::concat_lane_declared_bits(std::string_view lane_name, std
       }
     }
   }
-  auto origin = symbol_table_.tget_origin.find(std::string(lane_name));
+  auto origin = symbol_table_.tget_origin.find(lane_name);
   if (origin != symbol_table_.tget_origin.end()) {
     const auto f = upass::decl_facts::lookup(symbol_table_, lm ? lm->get_lnast().get() : nullptr, origin->second);
     if (f && f->has_type_spec && f->bits != 0) {
@@ -1957,11 +1957,11 @@ uint32_t uPass_runner::concat_lane_declared_bits(std::string_view lane_name, std
   // base name. Without this strip every lane in an SSA'd body -- which is every
   // lane a frontend produces -- looks undeclared.
   const auto base = concat_logical_name(lane_name);
-  if (const auto it = concat_result_bits_.find(std::string(base)); it != concat_result_bits_.end()) {
+  if (const auto it = concat_result_bits_.find(base); it != concat_result_bits_.end()) {
     return it->second;
   }
   if (!base.empty() && base != lane_name) {
-    origin = symbol_table_.tget_origin.find(std::string(base));
+    origin = symbol_table_.tget_origin.find(base);
     if (origin != symbol_table_.tget_origin.end()) {
       const auto f = upass::decl_facts::lookup(symbol_table_, lm ? lm->get_lnast().get() : nullptr, origin->second);
       if (f && f->has_type_spec && f->bits != 0) {
@@ -3717,8 +3717,7 @@ void uPass_runner::emit_inline_binding(const std::string& lhs, const Lnast_node&
   // (`hs = inl1_r` where inl1_r is a runtime-valued output that stayed nil-
   // seeded): the LHS is then equally a runtime-placeholder nil, so constprop's
   // nil-operand check skips it (it is not a genuine illegal nil).
-  if ((rhs.is_const() && rhs.get_name() == "nil")
-      || (rhs.is_ref() && symbol_table_.nil_seeded.contains(std::string(rhs.get_name())))) {
+  if ((rhs.is_const() && rhs.get_name() == "nil") || (rhs.is_ref() && symbol_table_.nil_seeded.contains(rhs.get_name()))) {
     symbol_table_.nil_seeded.insert(lhs);
   }
   if (!scratch_forest_) {
@@ -6946,7 +6945,7 @@ uPass_runner::Value_range uPass_runner::value_range_of(const Lnast_node& v) cons
   // type of its own: the instance port bounds it (stash_sub_instance_port_facts).
   // (Also a single-output instance read through its handle, `f(a=s1)`.)
   const Symbol_table::Port_range* port = nullptr;
-  if (const auto origin = symbol_table_.tget_origin.find(std::string(name)); origin != symbol_table_.tget_origin.end()) {
+  if (const auto origin = symbol_table_.tget_origin.find(name); origin != symbol_table_.tget_origin.end()) {
     port = symbol_table_.sub_output_range(origin->second);
   } else if (const auto h = symbol_table_.sub_output_ranges.find(name);
              h != symbol_table_.sub_output_ranges.end() && h->second.size() == 1) {

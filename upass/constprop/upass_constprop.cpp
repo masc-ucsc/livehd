@@ -824,7 +824,7 @@ void uPass_constprop::note_copy_origin(std::string_view lhs, std::string_view rh
     return;
   }
   std::string origin;
-  if (const auto it = st().tget_origin.find(std::string(rhs)); it != st().tget_origin.end()) {
+  if (const auto it = st().tget_origin.find(rhs); it != st().tget_origin.end()) {
     origin = it->second;
   } else if (!Lnast::is_tmp(rhs) && !rhs.starts_with("___")) {
     origin = own_declared_type_name(rhs);
@@ -840,7 +840,7 @@ void uPass_constprop::note_copy_origin(std::string_view lhs, std::string_view rh
   }
   if (st().is_conditional_write(lhs)) {
     // A variable's value before the `if` is another arm; a temp has none.
-    const auto it = st().tget_origin.find(std::string(lhs));
+    const auto it = st().tget_origin.find(lhs);
     if (st().origin_poisoned.contains(lhs) || (it == st().tget_origin.end() ? !Lnast::is_tmp(lhs) : it->second != origin)) {
       drop_copy_origin(lhs);  // arms disagree
       return;
@@ -913,7 +913,7 @@ void uPass_constprop::process_assign() {
     // Bundle aliasing (A = ___t1) is just pointer bookkeeping — the scalar
     // values it carries are propagated by process_tuple_get, not here.
     // Step 1: carry the slot→ref map across the alias so `A[i]` resolves.
-    if (auto it = st().tuple_slot_ref.find(std::string(current_text())); it != st().tuple_slot_ref.end()) {
+    if (auto it = st().tuple_slot_ref.find(current_text()); it != st().tuple_slot_ref.end()) {
       // Copy out first: operator[] can rehash the flat_hash_map and move the
       // element `it` points at (heap-use-after-free otherwise).
       auto slots                                 = it->second;
@@ -1184,7 +1184,7 @@ void uPass_constprop::process_assign() {
       }
       // Aliasing an inliner runtime-seed nil keeps the LHS a runtime placeholder
       // (not a genuine nil) — propagate the mark so the nil-operand check skips it.
-      if (st().nil_seeded.contains(std::string(current_text()))) {
+      if (st().nil_seeded.contains(current_text())) {
         st().nil_seeded.insert(std::string(lhs_text));
       }
     } else if (st().has_trivial(current_text())) {
@@ -1196,7 +1196,7 @@ void uPass_constprop::process_assign() {
       }
       store_trivial(lhs_text, value);
       // Propagate the inliner runtime-seed nil mark along the alias (see above).
-      if (st().nil_seeded.contains(std::string(current_text()))) {
+      if (st().nil_seeded.contains(current_text())) {
         st().nil_seeded.insert(std::string(lhs_text));
       }
     } else if (st().has_trivial(lhs_text) && st().in_uncertain_scope()) {
@@ -1529,7 +1529,7 @@ bool uPass_constprop::report_nil_operand(upass::Src_span src) {
     // tolg wires the real producer. A user's `const a = nil` is not seeded here.
     // EXCEPTION: a still-`uninitialized` scalar output seed (read in an op before
     // its first write) IS a genuine read-before-write — do not skip it.
-    if (!o.name.empty() && st().nil_seeded.contains(std::string(o.name)) && !st().uninitialized.contains(std::string(o.name))) {
+    if (!o.name.empty() && st().nil_seeded.contains(o.name) && !st().uninitialized.contains(o.name)) {
       continue;
     }
     if (operand_value(o).is_nil()) {
@@ -2525,7 +2525,7 @@ upass::Vote uPass_constprop::process_tuple_add(std::string_view dst_name, Bundle
   // dotted prefix (`p.lo.hi` ← `q.hi`) so a later multi-segment read
   // `p.lo.hi` resolves to the runtime wire instead of erroring in tolg.
   auto propagate_sub_slot_refs = [&](const std::string& field, std::string_view src_var) {
-    auto it = st().tuple_slot_ref.find(std::string(src_var));
+    auto it = st().tuple_slot_ref.find(src_var);
     if (it == st().tuple_slot_ref.end()) {
       return;
     }
@@ -2553,7 +2553,7 @@ upass::Vote uPass_constprop::process_tuple_add(std::string_view dst_name, Bundle
     // const, an SSA version or a tmp (a function-name ref is never renamed).
     const auto raw = lm->current_raw_text();
     if (Lnast::is_tmp(raw) || raw.find("___ssa_") != std::string_view::npos || st().has_known(ref_text)
-        || lm->get_lnast()->io_meta().find(raw) != nullptr || st().tuple_slot_ref.contains(std::string(ref_text))) {
+        || lm->get_lnast()->io_meta().find(raw) != nullptr || st().tuple_slot_ref.contains(ref_text)) {
       return false;
     }
     // A field may refer to an enclosing/file-scope function, not just one

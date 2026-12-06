@@ -30,6 +30,7 @@
 #include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 #include "llvm/ADT/Statistic.h"
+#include "llvm/ADT/StringMap.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Analysis/LoopInfo.h"
@@ -1632,7 +1633,7 @@ public:
     }
   }
   std::vector<Guarded_output>             guarded_outputs;
-  std::unordered_map<std::string, Memory> memories;
+  llvm::StringMap<Memory>                 memories;
 
   Impl() : builder(context), state_abi(true) {}
 
@@ -3570,10 +3571,10 @@ Cgen_llvm::Value Cgen_llvm::array_read_all(size_t array, uint32_t result_width, 
   return impl_->remember(cast_integer(b, value, result_width, result_unsign), result_width, result_unsign);
 }
 
-void Cgen_llvm::bind_memory(std::string_view symbol, const Memory& memory) { impl_->memories.emplace(symbol, memory); }
+void Cgen_llvm::bind_memory(std::string_view symbol, const Memory& memory) { impl_->memories.try_emplace(symbol, memory); }
 
 bool Cgen_llvm::memory_commit(std::string_view symbol) {
-  const auto found = impl_->memories.find(std::string(symbol));
+  const auto found = impl_->memories.find(symbol);
   if (found == impl_->memories.end()) {
     impl_->error = "LLVM memory commit references an unbound memory";
     return false;
@@ -3583,7 +3584,7 @@ bool Cgen_llvm::memory_commit(std::string_view symbol) {
 }
 
 Cgen_llvm::Value Cgen_llvm::memory_read(std::string_view symbol, Value address, uint32_t result_width, bool result_unsign) {
-  const auto it = impl_->memories.find(std::string(symbol));
+  const auto it = impl_->memories.find(symbol);
   if (it == impl_->memories.end() || address.width == 0 || result_width == 0) {
     return {};
   }
@@ -3656,7 +3657,7 @@ Cgen_llvm::Value Cgen_llvm::memory_read(std::string_view symbol, Value address, 
 }
 
 Cgen_llvm::Value Cgen_llvm::memory_read_all(std::string_view symbol, uint32_t result_width, bool result_unsign) {
-  const auto it = impl_->memories.find(std::string(symbol));
+  const auto it = impl_->memories.find(symbol);
   if (it == impl_->memories.end() || result_width == 0) {
     return {};
   }
@@ -3679,7 +3680,7 @@ Cgen_llvm::Value Cgen_llvm::memory_read_all(std::string_view symbol, uint32_t re
 }
 
 bool Cgen_llvm::memory_apply(std::string_view symbol, Value data) {
-  const auto it = impl_->memories.find(std::string(symbol));
+  const auto it = impl_->memories.find(symbol);
   if (it == impl_->memories.end() || data.width == 0) {
     return false;
   }
@@ -3699,7 +3700,7 @@ bool Cgen_llvm::memory_apply(std::string_view symbol, Value data) {
 }
 
 bool Cgen_llvm::memory_clear(std::string_view symbol) {
-  const auto it = impl_->memories.find(std::string(symbol));
+  const auto it = impl_->memories.find(symbol);
   if (it == impl_->memories.end()) {
     return false;
   }
@@ -3711,7 +3712,7 @@ bool Cgen_llvm::memory_clear(std::string_view symbol) {
 }
 
 bool Cgen_llvm::memory_stage_whole(std::string_view symbol, Value enable, Value force, Value data) {
-  const auto it = impl_->memories.find(std::string(symbol));
+  const auto it = impl_->memories.find(symbol);
   if (it == impl_->memories.end() || !memory_apply(symbol, data)) {
     return false;
   }
@@ -3729,7 +3730,7 @@ bool Cgen_llvm::memory_stage_whole(std::string_view symbol, Value enable, Value 
 }
 
 bool Cgen_llvm::memory_stage_write(std::string_view symbol, Value enable, Value address, Value data) {
-  const auto it = impl_->memories.find(std::string(symbol));
+  const auto it = impl_->memories.find(symbol);
   if (it == impl_->memories.end() || data.width == 0 || enable.width == 0 || address.width == 0) {
     return false;
   }

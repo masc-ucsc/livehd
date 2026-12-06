@@ -125,7 +125,7 @@ Lnast_range uPass_bitwidth::range_of_operand(const upass::Operand& o) const {
   // (process_tuple_get). A runner scratch emit (a cast's value-preserving
   // bind) reads through here, where the unit's bw_meta is not the active one.
   if (runner_st != nullptr) {
-    if (const auto origin = runner_st->tget_origin.find(std::string(o.name)); origin != runner_st->tget_origin.end()) {
+    if (const auto origin = runner_st->tget_origin.find(o.name); origin != runner_st->tget_origin.end()) {
       if (const auto* port = runner_st->sub_output_range(origin->second)) {
         return current(range_from_entry(port->second, port->first));
       }

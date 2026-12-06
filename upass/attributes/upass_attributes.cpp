@@ -401,7 +401,7 @@ void uPass_attributes::set_binding_attr(std::string_view target, std::string_vie
   // a literal lowers to `tuple_get tmp ___1 b ; attr_set tmp poison 99`):
   // echo onto the source field so aggregate reads (`t.b.[poison]`) resolve.
   if (fpath.empty()) {
-    if (auto oit = runner_st->tget_origin.find(std::string(root)); oit != runner_st->tget_origin.end()) {
+    if (auto oit = runner_st->tget_origin.find(root); oit != runner_st->tget_origin.end()) {
       const auto src_root  = Bundle::get_first_level(oit->second);
       const auto src_fpath = Bundle::get_all_but_first_level(oit->second);
       if (!src_fpath.empty()) {

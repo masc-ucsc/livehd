@@ -1,11 +1,13 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "register_merge.hpp"
 
-#include <algorithm>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
+#include "absl/container/inlined_vector.h"
 #include "node_util.hpp"
 
 namespace livehd::synth {
@@ -14,25 +16,49 @@ namespace {
 
 namespace gu = livehd::graph_util;
 
-// What the register is, as a string: every operand (a constant by value, a signal by the identity
-// of its driver pin), the width and the sign. Empty when the register is not a plain one.
-std::string register_key(const hhds::Node_class& node) {
-  const auto q = node.get_driver_pin(0);
-  if (q.is_invalid() || gu::bits_of(q) == 0) {
-    return {};
+// All IDs are local to one definition. For constants keep the original value-spelling
+// equivalence, including distinct constant types that print the same way.
+struct Constant_drivers {
+  absl::flat_hash_map<hhds::Class_index, hhds::Class_index> by_pin;
+  absl::flat_hash_map<std::string, hhds::Class_index>       by_value;
+
+  hhds::Class_index id(const hhds::Pin_class& driver) {
+    const auto pin = driver.get_class_index();
+    if (!driver.is_const()) {
+      return pin;
+    }
+    auto [it, fresh] = by_pin.try_emplace(pin);
+    if (fresh) {
+      it->second = by_value.try_emplace(gu::const_of(driver).to_pyrope(), pin).first->second;
+    }
+    return it->second;
   }
-  std::string key = std::to_string(gu::bits_of(q)) + (gu::is_unsign(q) ? "u" : "s");
+};
+
+struct Register_key {
+  int32_t                                                             width;
+  bool                                                                unsign;
+  absl::InlinedVector<std::pair<hhds::Port_id, hhds::Class_index>, 4> inputs;
+  bool                                                                operator==(const Register_key&) const = default;
+  template <class H>
+  friend H AbslHashValue(H h, const Register_key& key) {
+    return H::combine(std::move(h), key.width, key.unsign, key.inputs);
+  }
+};
+
+std::optional<Register_key> register_key(const hhds::Node_class& node, Constant_drivers& constants) {
+  const auto q = node.get_driver_pin(0);
+  const auto width = gu::bits_of(q);
+  if (width == 0) {
+    return std::nullopt;
+  }
+  Register_key key{width, gu::is_unsign(q), {}};
   for (auto sink : node.inp_sorted_pins()) {
     const auto drivers = sink.get_driver_pins();
     if (drivers.size() != 1) {
-      return {};
+      return std::nullopt;
     }
-    key += '|' + std::to_string(sink.get_port_id()) + '=';
-    if (drivers[0].is_const()) {
-      key += 'c' + gu::const_of(drivers[0]).to_pyrope();
-    } else {
-      key += 'p' + std::to_string(drivers[0].get_class_index().value) + ':' + std::to_string(drivers[0].get_port_id());
-    }
+    key.inputs.emplace_back(sink.get_port_id(), constants.id(drivers.front()));
   }
   return key;
 }
@@ -54,7 +80,8 @@ std::optional<Register_merge_stats> merge_equal_registers(std::span<const std::s
         continue;
       }
       dirty[index] = false;
-      absl::flat_hash_map<std::string, hhds::Node_class> survivors;
+      Constant_drivers                                           constants;
+      absl::flat_hash_map<Register_key, hhds::Node_class>        survivors;
       std::vector<std::pair<hhds::Node_class, hhds::Node_class>> merges;  // duplicate, survivor
       for (auto node : graph->body().nodes()) {
         if (!admit_preparation(budget, "register-merge-scan")) {
@@ -63,11 +90,11 @@ std::optional<Register_merge_stats> merge_equal_registers(std::span<const std::s
         if (gu::type_op_of(node) != Ntype_op::Flop) {
           continue;
         }
-        auto key = register_key(node);
-        if (key.empty()) {
+        auto key = register_key(node, constants);
+        if (!key) {
           continue;
         }
-        const auto [it, added] = survivors.emplace(std::move(key), node);
+        const auto [it, added] = survivors.try_emplace(std::move(*key), node);
         if (!added) {
           merges.emplace_back(node, it->second);
         }

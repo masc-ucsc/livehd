@@ -1459,7 +1459,7 @@ private:
       suffix.remove_prefix(8);
       size_t key = 0;
       if (auto sep = suffix.find('_'); sep != std::string_view::npos) {
-        const auto it = fr_->reg_idx.find(std::string(suffix.substr(sep + 1)));
+        const auto it = fr_->reg_idx.find(suffix.substr(sep + 1));
         key           = it != fr_->reg_idx.end() && regs_[it->second].mem_size ? it->second + 2 : Tape::none;
         suffix        = suffix.substr(0, sep);
       } else if (suffix.starts_with("fall") || suffix.starts_with("rise")) {
@@ -2368,8 +2368,7 @@ void Gen::exec_stmt(const std::vector<Lnast_nid>& stmts, size_t& i, Env& env) {
         bail("fcall shape");
       }
       if (constexpr std::string_view prefix = livehd::graph_util::lgundef_name_prefix;
-          nm(c[1]) == livehd::graph_util::lgundef_module_name
-          && !lib_.contains(std::string(livehd::graph_util::lgundef_module_name))) {
+          nm(c[1]) == livehd::graph_util::lgundef_module_name && !lib_.contains(livehd::graph_util::lgundef_module_name)) {
         // A sim.warn_undefined marker (pass.lg2lnast, `lhd sim` only): `cond` is true while the access it
         // guards stays defined, the path condition already folded in; the name is "<prefix><what>\x1f<loc>".
         if (c.size() != 3 || ty(c[2]) != NT::Lnast_ntype_store || kids(c[2]).size() != 2) {

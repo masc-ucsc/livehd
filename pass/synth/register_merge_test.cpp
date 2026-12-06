@@ -107,6 +107,16 @@ TEST(RegisterMerge, KeepsRegistersThatDifferInResetValueEnableOrWidth) {
   EXPECT_EQ(f.flops(), 4U);
 }
 
+TEST(RegisterMerge, DistinguishesDataPortsOnTheSameInputNode) {
+  Fixture f;
+  f.reg(f.graph->get_input_pin("d"), {}, 8);
+  f.reg(f.graph->get_input_pin("en"), {}, 8);
+  const auto stats = merge(f);
+  ASSERT_TRUE(stats);
+  EXPECT_EQ(stats->registers, 0U);
+  EXPECT_EQ(f.flops(), 2U);
+}
+
 TEST(RegisterMerge, RegistersFedByMergedTwinsMergeToo) {
   Fixture f;
   auto    a = f.reg(f.graph->get_input_pin("d"), f.graph->get_input_pin("en"), 8);
