@@ -150,11 +150,22 @@ Since M4's first slice the table's instructions are in the step and run theorems
 (each step retires, has its execute lemma and an even `nextPC`, and leaves HTIF alone); ClassI and
 ClassI with M are its instances.
 
+Since M4's device accesses the same route covers the loads and stores that succeed on the CLINT or
+HTIF (`DevOK`: LW, SW at a device register): the simulation with a wider memory predicate (`accOK`,
+`MemOK` or `DevOK`; its memory fields proved on the device paths from `Rel`, `sailSimAcc`) and the
+per-kind theorem for the loads and stores at a device, made by the same bridge tactic with the device
+lemmas (`sail_semOf_sound_dev`, `Bridge/ISemSailDev.lean`). The run theorems are proved once for steps
+that may write HTIF (`StepRun`: HTIF still running after each step; `StepSound`'s forms are its
+instances), and once more for the last step, which sets HTIF's `done`: from a program image, `lift_run`
+and Sail's own `loop` end together with the same exit code (`Bridge/ClassIMD.lean`,
+`lift_eq_sail_to_end_from_image_classIMD`).
+
 ### What is left
 
-- Misaligned loads and stores (the terms carry the trap) and accesses to the CLINT, HTIF, the ROM or
-  no device: `MemOK` excludes them; they need lemmas for Sail's `vmem_read`/`vmem_write` on those
-  paths, and a weaker side condition.
+- Misaligned loads and stores (the terms carry the trap), faulting device accesses and accesses to
+  no device: a trap in the step (Sail's device code is already proved for the faults,
+  `Rel.mem_read_mmio`, `Rel.mem_write_value_mmio`). The ROM: `Rel` relates RAM bytes only, and Sail's
+  memory has no ROM byte at the oracle's start (route README).
 - For M4, the same scheme covers the CSR instructions and traps once `ISem` has the statements G1
   lists (a read after a write, outcomes other than a trap with a value); the relation `Rel` already
   covers the whole state, and the simulation needs only the new operations' lemmas. A further class

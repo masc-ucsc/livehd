@@ -24,9 +24,11 @@ states. A new engine gets it by proving its contract; it needs no proof about Sa
 `fast_eq_sail_on_classI` (M2's statement, on `Fast.runN`) is the first one restated. Built by lake
 (it imports Sail's model); gated in `Audit.lean`.
 
-As in `Run.lean`, the two theorems are proved once for any steps with `StepSound`
-(`archRunN_agree_of`, `engine_eq_sail_on_of`); the ClassI ones are their instances for `StepI`, and
-the widened class with M (`ClassIM.lean`) is another.
+As in `Run.lean`, the two theorems are proved once for any steps with `StepRun` (each step `StepOK`,
+HTIF still running after it: `archRunN_agree_run`, `engine_eq_sail_on_run`); the `StepSound` forms
+(`archRunN_agree_of`, `engine_eq_sail_on_of`) are their instances, the ClassI ones are instances for
+`StepI`, the widened class with M (`ClassIM.lean`) is another, and the class with device accesses
+(`ClassIMD.lean`) one more.
 -/
 import LIFTRVSail.Bridge.Run
 import LIFTRVSail.Proof.ArchFast
@@ -40,25 +42,33 @@ open PreSail LeanRV32IMC.Functions
 
 variable {P : Arch.Machine → Prop}
 
+/-- On a run of `P` steps (`StepRun P`) from a state related to Sail's, with HTIF running,
+`Fast.archRunN` runs all `n` driver steps (it stops for lack of fuel, with none left) and ends where
+`archRunN` ends. -/
+theorem archRunN_agree_run (hP : StepRun P) : ∀ (n : Nat) (a : Arch.Machine) (i : Nat) (s : St),
+    Rel a s → a.htif.done = false → RunOf P n (a, i) →
+    ∃ p, archRunN n (a, i) = some p ∧ Fast.archRunN n (a, i) = (p, .fuel, 0)
+  | 0, a, i, _, _, _, _ => ⟨(a, i), rfl, rfl⟩
+  | n + 1, a, i, s, h, hd, ⟨hs, hrest⟩ => by
+    obtain ⟨s1, _, h1, _⟩ := loopBody_run hP h hs hd i 0
+    have hdrv := arch_driverStep_run hP hs h.inv i
+    have hd1 : (if i + 1 = 2 then (Arch.tick_clock (stepResult a), 0) else (stepResult a, i + 1)).1.htif.done =
+        false := by
+      split <;> simp only [tick_clock_htif, hP.done hs hd]
+    generalize (if i + 1 = 2 then (Arch.tick_clock (stepResult a), 0) else (stepResult a, i + 1)) = p
+      at h1 hdrv hd1
+    obtain ⟨q, hq, hf⟩ := archRunN_agree_run hP n p.1 p.2 s1 h1 hd1 (hrest _ hdrv)
+    refine ⟨q, ?_, ?_⟩
+    · simp only [archRunN, hdrv, Option.bind_some]; exact hq
+    · simp only [Fast.archRunN, hd, hdrv, Bool.false_eq_true, ite_false]; exact hf
+
 /-- On a run of `P` steps (`StepSound P`) from a state related to Sail's, with HTIF running,
 `Fast.archRunN` runs all `n` driver steps (it stops for lack of fuel, with none left) and ends where
 `archRunN` ends. -/
 theorem archRunN_agree_of (hP : StepSound P) : ∀ (n : Nat) (a : Arch.Machine) (i : Nat) (s : St),
     Rel a s → a.htif.done = false → RunOf P n (a, i) →
-    ∃ p, archRunN n (a, i) = some p ∧ Fast.archRunN n (a, i) = (p, .fuel, 0)
-  | 0, a, i, _, _, _, _ => ⟨(a, i), rfl, rfl⟩
-  | n + 1, a, i, s, h, hd, ⟨hs, hrest⟩ => by
-    obtain ⟨s1, _, h1, _⟩ := loopBody_of hP h hs hd i 0
-    have hdrv := arch_driverStep_of hP hs h.inv i
-    have hd1 : (if i + 1 = 2 then (Arch.tick_clock (stepResult a), 0) else (stepResult a, i + 1)).1.htif.done =
-        false := by
-      split <;> simp only [tick_clock_htif, hP.htif hs, hd]
-    generalize (if i + 1 = 2 then (Arch.tick_clock (stepResult a), 0) else (stepResult a, i + 1)) = p
-      at h1 hdrv hd1
-    obtain ⟨q, hq, hf⟩ := archRunN_agree_of hP n p.1 p.2 s1 h1 hd1 (hrest _ hdrv)
-    refine ⟨q, ?_, ?_⟩
-    · simp only [archRunN, hdrv, Option.bind_some]; exact hq
-    · simp only [Fast.archRunN, hd, hdrv, Bool.false_eq_true, ite_false]; exact hf
+    ∃ p, archRunN n (a, i) = some p ∧ Fast.archRunN n (a, i) = (p, .fuel, 0) :=
+  archRunN_agree_run hP.run
 
 /-- On a ClassI run from a state related to Sail's, with HTIF running, `Fast.archRunN` runs all `n`
 driver steps (it stops for lack of fuel, with none left) and ends where `archRunN` ends. -/
@@ -66,6 +76,29 @@ theorem archRunN_agree : ∀ (n : Nat) (a : Arch.Machine) (i : Nat) (s : St),
     Rel a s → a.htif.done = false → ClassIRun n (a, i) →
     ∃ p, archRunN n (a, i) = some p ∧ Fast.archRunN n (a, i) = (p, .fuel, 0) :=
   fun n a i s h hd hc => archRunN_agree_of stepI_sound n a i s h hd hc.runOf
+
+/-- **An engine with the contract equals Sail's model on any steps with `StepRun`.** Let `E` be a
+RISC-V engine with the contract (`E.SoundWith archRef Inv`), and `m` a state of it with the
+invariant, whose view `Rel` relates to Sail's state `s`, with HTIF still running. If each of
+`Arch`'s first `n` driver steps from that view is a `P` step, then `n` iterations of Sail's loop
+from `s` end in a state `s'` related to the view of `n` steps of `E`, with the same tick count,
+Sail's step number unchanged and the frame kept; and `E` ran all `n` steps. -/
+theorem engine_eq_sail_on_run (hP : StepRun P) {σ : Type} (E : LIFTRVSail.Engine σ) {Inv : σ → Prop}
+    (hE : E.SoundWith archRef Inv) (n : Nat) (m : σ) (hm : Inv m) (k : Nat) (s : St)
+    (h : Rel (E.view m).1 s) (hd : (E.view m).1.htif.done = false) (hc : RunOf P n (E.view m)) :
+    ∃ s', loop.while_0 n ((E.view m).2, k) s = EStateM.Result.ok ((E.view (E.run m n).1).2, k) s' ∧
+      Rel (E.view (E.run m n).1).1 s' ∧ Frame s s' ∧ (E.run m n).2 = (.fuel, 0) := by
+  obtain ⟨p, hp, hf⟩ := archRunN_agree_run hP n (E.view m).1 (E.view m).2 s h hd hc
+  obtain ⟨a', i', s', hrun, hsail, h', hfr, _⟩ :=
+    arch_eq_sail_on_run hP n (E.view m).1 (E.view m).2 k s h hd hc
+  have hf' : Fast.archRunN n (E.view m) = (p, .fuel, 0) := hf
+  have hv := (hE.run m hm n).2
+  rw [archRef_runN, hf'] at hv
+  have hpa : p = (a', i') := Option.some.inj (hp.symm.trans hrun)
+  obtain ⟨h1, h2⟩ := Prod.mk.inj hv
+  refine ⟨s', ?_, ?_, hfr, h2⟩
+  · rw [h1, hpa]; exact hsail
+  · rw [h1, hpa]; exact h'
 
 /-- **An engine with the contract equals Sail's model on any steps with `StepSound`.** Let `E` be a
 RISC-V engine with the contract (`E.SoundWith archRef Inv`), and `m` a state of it with the
@@ -77,18 +110,8 @@ theorem engine_eq_sail_on_of (hP : StepSound P) {σ : Type} (E : LIFTRVSail.Engi
     (hE : E.SoundWith archRef Inv) (n : Nat) (m : σ) (hm : Inv m) (k : Nat) (s : St)
     (h : Rel (E.view m).1 s) (hd : (E.view m).1.htif.done = false) (hc : RunOf P n (E.view m)) :
     ∃ s', loop.while_0 n ((E.view m).2, k) s = EStateM.Result.ok ((E.view (E.run m n).1).2, k) s' ∧
-      Rel (E.view (E.run m n).1).1 s' ∧ Frame s s' ∧ (E.run m n).2 = (.fuel, 0) := by
-  obtain ⟨p, hp, hf⟩ := archRunN_agree_of hP n (E.view m).1 (E.view m).2 s h hd hc
-  obtain ⟨a', i', s', hrun, hsail, h', hfr, _⟩ :=
-    arch_eq_sail_on_of hP n (E.view m).1 (E.view m).2 k s h hd hc
-  have hf' : Fast.archRunN n (E.view m) = (p, .fuel, 0) := hf
-  have hv := (hE.run m hm n).2
-  rw [archRef_runN, hf'] at hv
-  have hpa : p = (a', i') := Option.some.inj (hp.symm.trans hrun)
-  obtain ⟨h1, h2⟩ := Prod.mk.inj hv
-  refine ⟨s', ?_, ?_, hfr, h2⟩
-  · rw [h1, hpa]; exact hsail
-  · rw [h1, hpa]; exact h'
+      Rel (E.view (E.run m n).1).1 s' ∧ Frame s s' ∧ (E.run m n).2 = (.fuel, 0) :=
+  engine_eq_sail_on_run hP.run E hE n m hm k s h hd hc
 
 /-- **Milestone M2, for every engine: an engine with the contract equals Sail's model on ClassI.**
 Let `E` be a RISC-V engine with the contract (`E.SoundWith archRef Inv`), and `m` a state of it with

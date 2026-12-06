@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# The bridge's axiom gate (`Arch` = Sail on ClassI, milestone M2.4; with M, G2 and M4)
+# The bridge's axiom gate (`Arch` = Sail on ClassI, milestone M2.4; with M, G2 and M4, devices included)
 
 Built by lake (`lake build LIFTRVSail.Bridge.Audit`): the bridge imports Sail's model. Each line
 fails the build on any axiom beyond `propext`, `Classical.choice` and `Quot.sound`
@@ -13,6 +13,7 @@ import LIFTRVSail.Bridge.OracleStart
 import LIFTRVSail.Bridge.EndToEnd
 import LIFTRVSail.Bridge.ISemSailTerms
 import LIFTRVSail.Bridge.ClassIM
+import LIFTRVSail.Bridge.ClassIMD
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the relation and its register writes
@@ -161,3 +162,98 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Bridge.fast_eq_sail_on_classIM
 #audit_axioms LIFTRVSail.Bridge.engine_eq_sail_from_image_classIM
 #audit_axioms LIFTRVSail.Bridge.lift_eq_sail_from_image_classIM
+-- milestone M4, device accesses: loads and stores that succeed on a device (the CLINT, HTIF), Sail's device
+-- code under Rel, stepped by rewriting (Device.lean)
+#audit_axioms LIFTRVSail.Bridge.bind_apply
+#audit_axioms LIFTRVSail.Bridge.map_apply
+#audit_axioms LIFTRVSail.Bridge.readReg_apply
+#audit_axioms LIFTRVSail.Bridge.excOfSail_excToSail
+#audit_axioms LIFTRVSail.Bridge.clint_offsets
+#audit_axioms LIFTRVSail.Bridge.Rel.clint_load
+#audit_axioms LIFTRVSail.Bridge.Rel.htif_load
+#audit_axioms LIFTRVSail.Bridge.Rel.mmio_read
+#audit_axioms LIFTRVSail.Bridge.Rel.mem_read_mmio
+#audit_axioms LIFTRVSail.Bridge.Rel.setMtimecmp
+#audit_axioms LIFTRVSail.Bridge.clint_write_rel
+#audit_axioms LIFTRVSail.Bridge.Rel.clint_store
+#audit_axioms LIFTRVSail.Bridge.Rel.setHtif
+#audit_axioms LIFTRVSail.Bridge.Rel.htif_store
+#audit_axioms LIFTRVSail.Bridge.Rel.mmio_write
+#audit_axioms LIFTRVSail.Bridge.Rel.mem_write_value_mmio
+#audit_axioms LIFTRVSail.Bridge.vmem_read_of_mem_read
+#audit_axioms LIFTRVSail.Bridge.vmem_write_of_mem_write_value
+#audit_axioms LIFTRVSail.Bridge.DevOK.mmio_w
+#audit_axioms LIFTRVSail.Bridge.DevOK.congr
+#audit_axioms LIFTRVSail.Bridge.DevOK.read_ok
+#audit_axioms LIFTRVSail.Bridge.DevOK.write_ok
+#audit_axioms LIFTRVSail.Bridge.DevOK.urem_beq
+#audit_axioms LIFTRVSail.Bridge.Rel.vmem_read_dev
+#audit_axioms LIFTRVSail.Bridge.Rel.mem_write_value_dev
+#audit_axioms LIFTRVSail.Bridge.Rel.vmem_write_dev
+-- G2's route widened to the devices: the simulation with the wider memory predicate, the generated
+-- per-kind theorem, the composition (ISemSailDev.lean)
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_rdMem_dev
+#audit_axioms LIFTRVSail.Bridge.Rel.sail_wrMem_dev
+#audit_axioms LIFTRVSail.Bridge.arch_rdMem_dev
+#audit_axioms LIFTRVSail.Bridge.arch_wrMem_dev
+#audit_axioms LIFTRVSail.Bridge.sailSimAcc
+#audit_axioms LIFTRVSail.Bridge.sail_sim_acc
+#audit_axioms LIFTRVSail.Bridge.sail_sim_run_acc
+#audit_axioms LIFTRVSail.Bridge.sail_semOf_sound_dev
+#audit_axioms LIFTRVSail.Bridge.semOf_accessOK_acc
+#audit_axioms LIFTRVSail.Bridge.exec_isemD
+#audit_axioms LIFTRVSail.Bridge.devSide_semOf
+#audit_axioms LIFTRVSail.Bridge.exec_dev
+-- the run theorems for steps that may write HTIF (StepRun; the StepSound forms above are their
+-- instances: Run.lean, FastSail.lean, EndToEnd.lean)
+#audit_axioms LIFTRVSail.Bridge.StepSound.run
+#audit_axioms LIFTRVSail.Bridge.arch_driverStep_run
+#audit_axioms LIFTRVSail.Bridge.loopBody_run
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_on_run
+#audit_axioms LIFTRVSail.Bridge.sail_loop_on_run
+#audit_axioms LIFTRVSail.Bridge.archRunN_agree_run
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_on_run
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_from_image_run
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_from_image_run
+-- runs to the program's end: Sail's loop stops at HTIF's done, the engines stop with .done (RunEnd.lean)
+#audit_axioms LIFTRVSail.Bridge.tick_clock_minstret
+#audit_axioms LIFTRVSail.Bridge.arch_driverStep_ok
+#audit_axioms LIFTRVSail.Bridge.archRunN_succ
+#audit_axioms LIFTRVSail.Bridge.archRunN_agree_add
+#audit_axioms LIFTRVSail.Bridge.loop_while_done
+#audit_axioms LIFTRVSail.Bridge.loopBody_end
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_to_end_run
+#audit_axioms LIFTRVSail.Bridge.sail_loop_to_end_run
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_run
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_from_image_run
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_to_end_from_image_run
+#audit_axioms LIFTRVSail.Bridge.lift_exit_eq_sail_to_end_run
+-- the class with device accesses, its step, run, engines and end to end, to the program's end
+-- (ClassIMD.lean)
+#audit_axioms LIFTRVSail.Bridge.decode_loadOK
+#audit_axioms LIFTRVSail.Bridge.decode_not_LWU
+#audit_axioms LIFTRVSail.Bridge.arch_vmem_read_dev
+#audit_axioms LIFTRVSail.Bridge.arch_vmem_write_dev
+#audit_axioms LIFTRVSail.Bridge.mmio_write_nextPC
+#audit_axioms LIFTRVSail.Bridge.exec_dev_nextPC
+#audit_axioms LIFTRVSail.Bridge.MemSide.toMemSideD
+#audit_axioms LIFTRVSail.Bridge.side_of_memD
+#audit_axioms LIFTRVSail.Bridge.exec_classIMD
+#audit_axioms LIFTRVSail.Bridge.StepIM.toStepD
+#audit_axioms LIFTRVSail.Bridge.StepD.side
+#audit_axioms LIFTRVSail.Bridge.StepD.nextPC_even
+#audit_axioms LIFTRVSail.Bridge.StepD.toStepOK
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_classIMD
+#audit_axioms LIFTRVSail.Bridge.try_step_eq_classIMD
+#audit_axioms LIFTRVSail.Bridge.stepDR_run
+#audit_axioms LIFTRVSail.Bridge.stepDE_ok
+#audit_axioms LIFTRVSail.Bridge.ClassIMRun.toClassIMDRun
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_on_classIMD
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_on_classIMD
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_from_image_classIMD
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_to_end_classIMD
+#audit_axioms LIFTRVSail.Bridge.sail_loop_to_end_classIMD
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_classIMD
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_from_image_classIMD
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_to_end_from_image_classIMD
+#audit_axioms LIFTRVSail.Bridge.lift_exit_eq_sail_to_end_classIMD
