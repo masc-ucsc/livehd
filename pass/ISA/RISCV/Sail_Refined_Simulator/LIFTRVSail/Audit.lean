@@ -20,6 +20,7 @@ import LIFTRVSail.Proof.Loader
 import LIFTRVSail.Engine
 import LIFTRVSail.EngineSound
 import LIFTRVSail.ISemTerms
+import LIFTRVSail.ISemTermsC
 import LIFTRVSail.EngineLockstep
 import LIFTRVSail.Gen.IfaceSound
 import LIFTRVSail.Gen.Funs
@@ -276,3 +277,7 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Proof.run_hart_active_ne_unsupported
 #audit_axioms LIFTRVSail.Proof.try_step_ne_unsupported
 #audit_axioms LIFTRVSail.Proof.driverStep_isSome
+-- milestone M4, C: G1 for the compressed instructions (`ISemTermsC.lean`): each one's term is its base
+-- instruction's row (`expandC`); no new row, no new term
+#audit_axioms LIFTRVSail.ISem.semOf_expandC_isSome
+#audit_axioms LIFTRVSail.ISem.execute_C_eq_isem

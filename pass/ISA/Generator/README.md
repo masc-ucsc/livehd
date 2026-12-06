@@ -88,7 +88,11 @@ constructors.
   - about `Arch`'s helpers (`LIFTRVSail/ISemIface.lean`, 8 lemmas): Bare translation, `access`,
     `bool_to_bits`, `shift_right_arith`, and the four quotient and remainder formulas of Sail
     RISC-V's DIV, DIVU, REM, REMU (on `Int`, with Sail's division by zero and its clamp).
-- Not covered (`semOf` gives `none`): compressed instructions (M4: C).
+- The compressed instructions (M4: C) add no row: each one's `execute` is its base instruction's
+  (`Arch.expandC`, the call in its `execute_C_*`), so its term is that row's (`execute_C_eq_isem`,
+  `RISCV/Sail_Refined_Simulator/LIFTRVSail/ISemTermsC.lean`), and Sail's `execute` on it is Sail's on the
+  base instruction (`sail_execute_C_isem`, `Bridge/ExecCmp.lean`). Not covered (`semOf` gives `none`):
+  `C_UNSUPPORTED` (decoded by nothing since M4's C slice) and LWU.
 
 ## G2 (done): the bridge to Sail through `ISem`
 

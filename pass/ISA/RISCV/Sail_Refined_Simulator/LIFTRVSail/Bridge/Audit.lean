@@ -19,6 +19,8 @@ import LIFTRVSail.Bridge.ClassS
 import LIFTRVSail.Bridge.Interrupt
 import LIFTRVSail.Bridge.FetchFault
 import LIFTRVSail.Bridge.ClassSI
+import LIFTRVSail.Bridge.DecodeCmp
+import LIFTRVSail.Bridge.ExecCmp
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the relation and its register writes
@@ -608,3 +610,28 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_from_image_classSI
 #audit_axioms LIFTRVSail.Bridge.lift_eq_sail_to_end_from_image_classSI
 #audit_axioms LIFTRVSail.Bridge.lift_exit_eq_sail_to_end_classSI
+-- milestone M4, C: the compressed decoder equals Sail's on every 16-bit parcel, Zca on and off
+-- (`DecodeCmp.lean`); G2 and the execute lemma for the compressed instructions: Sail's `execute` on one is
+-- its `execute` on the base instruction, so the base row's term under `Rel`, and `ExecRel` (`ExecCmp.lean`)
+#audit_axioms LIFTRVSail.Bridge.c15_10_iff
+#audit_axioms LIFTRVSail.Bridge.c15_12_iff
+#audit_axioms LIFTRVSail.Bridge.c6_0_iff
+#audit_axioms LIFTRVSail.Bridge.cword_iff
+#audit_axioms LIFTRVSail.Bridge.encdec_creg_backwards_eq
+#audit_axioms LIFTRVSail.Bridge.encdec_creg_backwards_matches_eq
+#audit_axioms LIFTRVSail.Bridge.sail_sp_eq
+#audit_axioms LIFTRVSail.Bridge.sail_zreg_eq
+#audit_axioms LIFTRVSail.Bridge.cbv2_cases
+#audit_axioms LIFTRVSail.Bridge.cbv1_cases
+#audit_axioms LIFTRVSail.Bridge.decC_0
+#audit_axioms LIFTRVSail.Bridge.decC_1
+#audit_axioms LIFTRVSail.Bridge.decC_2
+#audit_axioms LIFTRVSail.Bridge.decC_3
+#audit_axioms LIFTRVSail.Bridge.decC_off
+#audit_axioms LIFTRVSail.Bridge.ext_decode_compressed_eq
+#audit_axioms LIFTRVSail.Bridge.sail_execute_expandC
+#audit_axioms LIFTRVSail.Bridge.sail_execute_C_isem
+#audit_axioms LIFTRVSail.Bridge.exec_expandC
+#audit_axioms LIFTRVSail.Bridge.classS_expandC
+#audit_axioms LIFTRVSail.Bridge.expandC_not_LWU
+#audit_axioms LIFTRVSail.Bridge.exec_C
