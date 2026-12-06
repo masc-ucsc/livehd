@@ -1,4 +1,5 @@
-// This file is distributed under the BSD 3-Clause License. See LICENSE for details.
+// This file is distributed under the BSD 3-Clause License. See LICENSE for
+// details.
 #include "physical.hpp"
 
 #include <zlib.h>
@@ -29,10 +30,10 @@ using namespace LefDefParser;
 // The Si2 readers have process-global callback/configuration state.
 std::mutex reader_mutex;
 struct FileCloser {
-  void operator()(FILE* file) const noexcept { std::fclose(file); }
+  void operator()(FILE *file) const noexcept { std::fclose(file); }
 };
 using File = std::unique_ptr<FILE, FileCloser>;
-File open_file(const std::string& path) {
+File open_file(const std::string &path) {
   File file(std::fopen(path.c_str(), "r"));
   if (!file) {
     throw std::runtime_error("cannot open physical input: " + path);
@@ -40,23 +41,25 @@ File open_file(const std::string& path) {
   return file;
 }
 struct LefContext {
-  Technology  tech;
-  bool                          fixed_mask = false;
+  Technology tech;
+  bool fixed_mask = false;
   std::string macro, error;
-  std::set<std::string>         file_macros;
-  bool                          skip_macro = false;
+  std::set<std::string> file_macros;
+  bool skip_macro = false;
   std::map<std::string, double> spacing_limit;
 };
-int units_cb(lefrCallbackType_e, lefiUnits* units, lefiUserData data) {
-  auto& c = *static_cast<LefContext*>(data);
+int units_cb(lefrCallbackType_e, lefiUnits *units, lefiUserData data) {
+  auto &c = *static_cast<LefContext *>(data);
   if (units->hasDatabase()) {
     c.tech.dbu = std::llround(units->databaseNumber());
   }
   return 0;
 }
 int manufacturing_grid_cb(lefrCallbackType_e, double grid, lefiUserData data) {
-  auto& c = *static_cast<LefContext*>(data);
-  if (!std::isfinite(grid) || grid <= 0 || (c.tech.manufacturing_grid > 0 && std::abs(c.tech.manufacturing_grid - grid) > 1e-12)) {
+  auto &c = *static_cast<LefContext *>(data);
+  if (!std::isfinite(grid) || grid <= 0 ||
+      (c.tech.manufacturing_grid > 0 &&
+       std::abs(c.tech.manufacturing_grid - grid) > 1e-12)) {
     c.error = "invalid or conflicting LEF MANUFACTURINGGRID";
     return 1;
   }
@@ -64,44 +67,53 @@ int manufacturing_grid_cb(lefrCallbackType_e, double grid, lefiUserData data) {
   return 0;
 }
 int fixed_mask_cb(lefrCallbackType_e, int value, lefiUserData data) {
-  static_cast<LefContext*>(data)->fixed_mask = value != 0;
+  static_cast<LefContext *>(data)->fixed_mask = value != 0;
   return 0;
 }
-int min_spacing_cb(lefrCallbackType_e, lefiUseMinSpacing* rule, lefiUserData data) {
+int min_spacing_cb(lefrCallbackType_e, lefiUseMinSpacing *rule,
+                   lefiUserData data) {
   if (std::string_view(rule->name()) == "PIN") {
-    static_cast<LefContext*>(data)->tech.use_min_spacing_pin = rule->value() != 0;
+    static_cast<LefContext *>(data)->tech.use_min_spacing_pin =
+        rule->value() != 0;
   }
   if (std::string_view(rule->name()) == "OBS") {
-    static_cast<LefContext*>(data)->tech.use_min_spacing_obs = rule->value() != 0;
+    static_cast<LefContext *>(data)->tech.use_min_spacing_obs =
+        rule->value() != 0;
   }
   return 0;
 }
-int clearance_cb(lefrCallbackType_e, const char* value, lefiUserData data) {
-  static_cast<LefContext*>(data)->tech.clearance_measure
-      = std::string_view(value) == "MAXXY" ? Clearance_measure::max_xy : Clearance_measure::euclidean;
+int clearance_cb(lefrCallbackType_e, const char *value, lefiUserData data) {
+  static_cast<LefContext *>(data)->tech.clearance_measure =
+      std::string_view(value) == "MAXXY" ? Clearance_measure::max_xy
+                                         : Clearance_measure::euclidean;
   return 0;
 }
-int site_cb(lefrCallbackType_e, lefiSite* site, lefiUserData data) {
-  auto& c                    = *static_cast<LefContext*>(data);
-  Site  def{site->sizeX(), site->sizeY(), site->hasXSymmetry() != 0, site->hasYSymmetry() != 0, site->has90Symmetry() != 0};
+int site_cb(lefrCallbackType_e, lefiSite *site, lefiUserData data) {
+  auto &c = *static_cast<LefContext *>(data);
+  Site def{site->sizeX(), site->sizeY(), site->hasXSymmetry() != 0,
+           site->hasYSymmetry() != 0, site->has90Symmetry() != 0};
   if (site->hasClass()) {
     def.klass = site->siteClass();
   }
   for (int i = 0; i < site->numSites(); ++i) {
-    def.row_pattern.emplace_back(site->siteName(i), parse_orientation(site->siteOrientStr(i)));
+    def.row_pattern.emplace_back(site->siteName(i),
+                                 parse_orientation(site->siteOrientStr(i)));
   }
   c.tech.sites[site->name()] = std::move(def);
   return 0;
 }
-// Rectangles of one pin or of one macro's obstructions. A compiled memory lists a few million (sky130 OpenRAM:
-// 0.45 M rectangles and 43 k chamfered polygons); the bound stops a runaway ITERATE, not a large abstract.
-constexpr size_t  max_geometry_pieces = 8000000;
-// Strips per diagonal polygon edge. A longer edge (an inductor turn, a guard ring corner) gets taller strips: that
-// only widens the enclosure of an obstruction and narrows the landing of a pin.
+// Rectangles of one pin or of one macro's obstructions. A compiled memory lists
+// a few million (sky130 OpenRAM: 0.45 M rectangles and 43 k chamfered
+// polygons); the bound stops a runaway ITERATE, not a large abstract.
+constexpr size_t max_geometry_pieces = 8000000;
+// Strips per diagonal polygon edge. A longer edge (an inductor turn, a guard
+// ring corner) gets taller strips: that only widens the enclosure of an
+// obstruction and narrows the landing of a pin.
 constexpr int64_t max_diagonal_strips = 1024;
-std::vector<Rect> polygon_rectangles(int n, const double* x, const double* y, int64_t dbu, bool require_dbu = true,
-                                     std::vector<Rect>* fringe = nullptr);
-bool              manhattan_polygon(int n, const double* x, const double* y) {
+std::vector<Rect> polygon_rectangles(int n, const double *x, const double *y,
+                                     int64_t dbu, bool require_dbu = true,
+                                     std::vector<Rect> *fringe = nullptr);
+bool manhattan_polygon(int n, const double *x, const double *y) {
   for (int i = 0, j = n - 1; i < n; j = i++) {
     if (x[i] != x[j] && y[i] != y[j]) {
       return false;
@@ -109,8 +121,8 @@ bool              manhattan_polygon(int n, const double* x, const double* y) {
   }
   return true;
 }
-int lef_via_cb(lefrCallbackType_e, lefiVia* source, lefiUserData data) {
-  auto&   c = *static_cast<LefContext*>(data);
+int lef_via_cb(lefrCallbackType_e, lefiVia *source, lefiUserData data) {
+  auto &c = *static_cast<LefContext *>(data);
   Lef_via via;
   via.is_default = source->hasDefault();
   if (source->hasResistance()) {
@@ -122,46 +134,48 @@ int lef_via_cb(lefrCallbackType_e, lefiVia* source, lefiUserData data) {
     } else {
       try {
         Generated_via g;
-        const auto    units = [&](double n) {
+        const auto units = [&](double n) {
           const auto value = rounded_dbu(n * c.tech.dbu, 1e-6);
           if (!value) {
             throw std::invalid_argument("off-grid generated LEF VIA");
           }
           return *value;
         };
-        g.rule        = source->viaRuleName();
-        g.layers      = {source->botMetalLayer(), source->cutLayer(), source->topMetalLayer()};
-        g.cut_size    = {units(source->xCutSize()), units(source->yCutSize())};
-        g.cut_spacing = {units(source->xCutSpacing()), units(source->yCutSpacing())};
-        g.enclosure = {units(source->xBotEnc()), units(source->yBotEnc()), units(source->xTopEnc()), units(source->yTopEnc())};
+        g.rule = source->viaRuleName();
+        g.layers = {source->botMetalLayer(), source->cutLayer(),
+                    source->topMetalLayer()};
+        g.cut_size = {units(source->xCutSize()), units(source->yCutSize())};
+        g.cut_spacing = {units(source->xCutSpacing()),
+                         units(source->yCutSpacing())};
+        g.enclosure = {units(source->xBotEnc()), units(source->yBotEnc()),
+                       units(source->xTopEnc()), units(source->yTopEnc())};
         if (source->hasRowCol()) {
-          g.row_col = {
-              {source->numCutRows(), source->numCutCols()}
-          };
+          g.row_col = {{source->numCutRows(), source->numCutCols()}};
         }
         if (source->hasOrigin()) {
-          g.origin = {
-              {units(source->xOffset()), units(source->yOffset())}
-          };
+          g.origin = {{units(source->xOffset()), units(source->yOffset())}};
         }
         if (source->hasOffset()) {
-          g.offset = {
-              {units(source->xBotOffset()), units(source->yBotOffset()), units(source->xTopOffset()), units(source->yTopOffset())}
-          };
+          g.offset = {{units(source->xBotOffset()), units(source->yBotOffset()),
+                       units(source->xTopOffset()),
+                       units(source->yTopOffset())}};
         }
         via.shapes = generated_via_geometry(g, c.tech);
         size_t cut = 0;
-        for (auto& shape : via.shapes) {
-          const auto   r   = shape.rect;
+        for (auto &shape : via.shapes) {
+          const auto r = shape.rect;
           const double dbu = c.tech.dbu;
-          shape.rect       = {r.xl / dbu, r.yl / dbu, r.xh / dbu, r.yh / dbu};
-          if (shape.layer == g.layers[1] && c.tech.layer_masks.contains(shape.layer)) {
-            const size_t cols           = g.row_col ? (*g.row_col)[1] : 1;
-            shape.obstruction_rule.mask = 1 + (cut / cols + cut % cols) % c.tech.layer_masks.at(shape.layer);
+          shape.rect = {r.xl / dbu, r.yl / dbu, r.xh / dbu, r.yh / dbu};
+          if (shape.layer == g.layers[1] &&
+              c.tech.layer_masks.contains(shape.layer)) {
+            const size_t cols = g.row_col ? (*g.row_col)[1] : 1;
+            shape.obstruction_rule.mask =
+                1 +
+                (cut / cols + cut % cols) % c.tech.layer_masks.at(shape.layer);
             ++cut;
           }
         }
-      } catch (const std::exception& error) {
+      } catch (const std::exception &error) {
         via.unsupported.insert(error.what());
       }
     }
@@ -186,20 +200,20 @@ int lef_via_cb(lefrCallbackType_e, lefiVia* source, lefiUserData data) {
         via.unsupported.insert("diagonal VIA POLYGON");
       }
       try {
-        for (const auto& box : polygon_rectangles(poly.numPoints, poly.x, poly.y, c.tech.dbu)) {
+        for (const auto &box :
+             polygon_rectangles(poly.numPoints, poly.x, poly.y, c.tech.dbu)) {
           Shape shape{source->layerName(l), box};
           shape.obstruction_rule.mask = source->polyColorMask(l, i);
           via.shapes.push_back(shape);
         }
-      } catch (const std::exception& error) {
+      } catch (const std::exception &error) {
         via.unsupported.insert(error.what());
       }
     }
     for (int r = 0; r < source->numRects(l); ++r) {
-      Shape shape{
-          source->layerName(l),
-                        {source->xl(l, r), source->yl(l, r), source->xh(l, r), source->yh(l, r)}
-      };
+      Shape shape{source->layerName(l),
+                  {source->xl(l, r), source->yl(l, r), source->xh(l, r),
+                   source->yh(l, r)}};
       shape.obstruction_rule.mask = source->rectColorMask(l, r);
       via.shapes.push_back(shape);
     }
@@ -214,19 +228,21 @@ int lef_via_cb(lefrCallbackType_e, lefiVia* source, lefiUserData data) {
   }
   return 0;
 }
-Same_net_spacing same_net_rule(const lefiSpacing& rule) {
+Same_net_spacing same_net_rule(const lefiSpacing &rule) {
   return {rule.name1(), rule.name2(), rule.distance(), rule.hasStack() != 0};
 }
-int same_net_cb(lefrCallbackType_e, lefiSpacing* rule, lefiUserData data) {
-  static_cast<LefContext*>(data)->tech.same_net_spacing.push_back(same_net_rule(*rule));
+int same_net_cb(lefrCallbackType_e, lefiSpacing *rule, lefiUserData data) {
+  static_cast<LefContext *>(data)->tech.same_net_spacing.push_back(
+      same_net_rule(*rule));
   return 0;
 }
-int lef_ndr_cb(lefrCallbackType_e kind, lefiNonDefault* source, lefiUserData data) {
-  auto&   c = *static_cast<LefContext*>(data);
+int lef_ndr_cb(lefrCallbackType_e kind, lefiNonDefault *source,
+               lefiUserData data) {
+  auto &c = *static_cast<LefContext *>(data);
   Lef_ndr rule;
   rule.hard = source->hasHardspacing();
   for (int i = 0; i < source->numLayers(); ++i) {
-    auto& layer = rule.layers[source->layerName(i)];
+    auto &layer = rule.layers[source->layerName(i)];
     if (source->hasLayerWidth(i)) {
       layer.width = source->layerWidth(i);
     }
@@ -250,7 +266,7 @@ int lef_ndr_cb(lefrCallbackType_e kind, lefiNonDefault* source, lefiUserData dat
     }
   }
   for (int i = 0; i < source->numVias(); ++i) {
-    auto* via = source->viaRule(i);
+    auto *via = source->viaRule(i);
     if (lef_via_cb(kind, via, data)) {
       return 1;
     }
@@ -268,17 +284,18 @@ int lef_ndr_cb(lefrCallbackType_e kind, lefiNonDefault* source, lefiUserData dat
   for (int i = 0; i < source->numSpacingRules(); ++i) {
     rule.same_net.push_back(same_net_rule(*source->spacingRule(i)));
   }
-  const auto [it, added] = c.tech.nondefault_rules.emplace(source->name(), rule);
+  const auto [it, added] =
+      c.tech.nondefault_rules.emplace(source->name(), rule);
   if (!added && it->second != rule) {
     c.error = "conflicting LEF NONDEFAULTRULE: " + std::string(source->name());
     return 1;
   }
   return 0;
 }
-int via_rule_cb(lefrCallbackType_e, lefiViaRule* source, lefiUserData data) {
-  auto&    c = *static_cast<LefContext*>(data);
+int via_rule_cb(lefrCallbackType_e, lefiViaRule *source, lefiUserData data) {
+  auto &c = *static_cast<LefContext *>(data);
   Via_rule rule;
-  rule.generate   = source->hasGenerate();
+  rule.generate = source->hasGenerate();
   rule.is_default = source->hasDefault();
   for (int p = 0; p < source->numProps(); ++p) {
     rule.unsupported.insert("PROPERTY " + std::string(source->propName(p)));
@@ -287,7 +304,7 @@ int via_rule_cb(lefrCallbackType_e, lefiViaRule* source, lefiUserData data) {
     rule.vias.emplace_back(source->viaName(i));
   }
   for (int i = 0; i < source->numLayers(); ++i) {
-    const auto*    src = source->layer(i);
+    const auto *src = source->layer(i);
     Via_rule_layer layer;
     layer.name = src->name();
     if (src->hasDirection()) {
@@ -321,7 +338,7 @@ int via_rule_cb(lefrCallbackType_e, lefiViaRule* source, lefiUserData data) {
   }
   return 0;
 }
-Metal_rules metal_rules(lefiLayer* layer) {
+Metal_rules metal_rules(lefiLayer *layer) {
   Metal_rules rules;
   rules.loaded = true;
   if (layer->hasArea()) {
@@ -341,46 +358,54 @@ Metal_rules metal_rules(lefiLayer* layer) {
     }
     if (layer->hasSpacingEndOfLine(i)) {
       Eol_spacing eol;
-      eol.width  = layer->spacingEolWidth(i);
+      eol.width = layer->spacingEolWidth(i);
       eol.within = layer->spacingEolWithin(i);
       if (layer->hasSpacingParellelEdge(i)) {
-        eol.parallel_edge = {layer->spacingParSpace(i), layer->spacingParWithin(i)};
+        eol.parallel_edge = {layer->spacingParSpace(i),
+                             layer->spacingParWithin(i)};
       }
       eol.two_edges = layer->hasSpacingTwoEdges(i);
-      rule.eol      = eol;
+      rule.eol = eol;
     }
-    if (layer->hasSpacingName(i) || layer->hasSpacingLayerStack(i) || layer->hasSpacingAdjacent(i)
-        || layer->hasSpacingCenterToCenter(i) || layer->hasSpacingRangeUseLengthThreshold(i) || layer->hasSpacingRangeInfluence(i)
-        || layer->hasSpacingRangeInfluenceRange(i) || layer->hasSpacingRangeRange(i) || layer->hasSpacingLengthThreshold(i)
-        || layer->hasSpacingLengthThresholdRange(i) || layer->hasSpacingParallelOverlap(i) || layer->hasSpacingArea(i)
-        || layer->hasSpacingAdjacentExcept(i) || layer->hasSpacingSamenet(i) || layer->hasSpacingSamenetPGonly(i)
-        || layer->hasSpacingNotchLength(i) || layer->hasSpacingEndOfNotchWidth(i)) {
+    if (layer->hasSpacingName(i) || layer->hasSpacingLayerStack(i) ||
+        layer->hasSpacingAdjacent(i) || layer->hasSpacingCenterToCenter(i) ||
+        layer->hasSpacingRangeUseLengthThreshold(i) ||
+        layer->hasSpacingRangeInfluence(i) ||
+        layer->hasSpacingRangeInfluenceRange(i) ||
+        layer->hasSpacingRangeRange(i) || layer->hasSpacingLengthThreshold(i) ||
+        layer->hasSpacingLengthThresholdRange(i) ||
+        layer->hasSpacingParallelOverlap(i) || layer->hasSpacingArea(i) ||
+        layer->hasSpacingAdjacentExcept(i) || layer->hasSpacingSamenet(i) ||
+        layer->hasSpacingSamenetPGonly(i) || layer->hasSpacingNotchLength(i) ||
+        layer->hasSpacingEndOfNotchWidth(i)) {
       rules.unsupported.insert("qualified SPACING");
     }
     rules.spacing.push_back(rule);
   }
   for (int i = 0; i < layer->numSpacingTable(); ++i) {
-    auto* table = layer->spacingTable(i);
+    auto *table = layer->spacingTable(i);
     if (!table->isParallel()) {
       if (table->isInfluence()) {
-        auto* src = table->influence();
+        auto *src = table->influence();
         for (int j = 0; j < src->numInfluenceEntry(); ++j) {
-          rules.influence.push_back({src->width(j), src->distance(j), src->spacing(j)});
+          rules.influence.push_back(
+              {src->width(j), src->distance(j), src->spacing(j)});
         }
         rules.unsupported.insert("SPACINGTABLE INFLUENCE");
         continue;
       }
-      const auto&        src = *table->twoWidths();
+      const auto &src = *table->twoWidths();
       Two_widths_spacing two;
-      bool               valid = src.numWidth() > 0;
+      bool valid = src.numWidth() > 0;
       for (int j = 0; j < src.numWidth(); ++j) {
-        const auto w   = src.width(j);
+        const auto w = src.width(j);
         const auto prl = src.hasWidthPRL(j) ? src.widthPRL(j) : 0;
-        valid &= src.numWidthSpacing(j) == src.numWidth() && w >= 0 && prl >= 0 && (two.rows.empty() || w >= two.rows.back().width);
-        auto& row = two.rows.emplace_back(w, prl, std::vector<double>{});
+        valid &= src.numWidthSpacing(j) == src.numWidth() && w >= 0 &&
+                 prl >= 0 && (two.rows.empty() || w >= two.rows.back().width);
+        auto &row = two.rows.emplace_back(w, prl, std::vector<double>{});
         for (int k = 0; k < src.numWidthSpacing(j); ++k) {
-          const auto distance  = src.widthSpacing(j, k);
-          valid               &= distance >= 0 && std::isfinite(distance);
+          const auto distance = src.widthSpacing(j, k);
+          valid &= distance >= 0 && std::isfinite(distance);
           row.spacing.push_back(distance);
         }
       }
@@ -391,14 +416,14 @@ Metal_rules metal_rules(lefiLayer* layer) {
       }
       continue;
     }
-    const auto*      source = table->parallel();
+    const auto *source = table->parallel();
     Parallel_spacing table_rule;
     for (int j = 0; j < source->numLength(); ++j) {
       table_rule.lengths.push_back(source->length(j));
     }
     for (int j = 0; j < source->numWidth(); ++j) {
       table_rule.widths.push_back(source->width(j));
-      auto& row = table_rule.spacing.emplace_back();
+      auto &row = table_rule.spacing.emplace_back();
       for (int k = 0; k < source->numLength(); ++k) {
         row.push_back(source->widthSpacing(j, k));
       }
@@ -438,8 +463,9 @@ Metal_rules metal_rules(lefiLayer* layer) {
     rules.unsupported.insert("PROPERTY " + name);
   }
 
-  if (layer->hasDiagPitch() || layer->hasXYDiagPitch() || layer->hasDiagWidth() || layer->hasDiagSpacing()
-      || layer->hasDiagMinEdgeLength()) {
+  if (layer->hasDiagPitch() || layer->hasXYDiagPitch() ||
+      layer->hasDiagWidth() || layer->hasDiagSpacing() ||
+      layer->hasDiagMinEdgeLength()) {
     rules.unsupported.insert("diagonal routing rules");
   }
   for (int i = 0; i < layer->numMinimumcut(); ++i) {
@@ -451,9 +477,11 @@ Metal_rules metal_rules(lefiLayer* layer) {
       rule.within = layer->minimumcutWithin(i);
     }
     if (layer->hasMinimumcutNumCuts(i)) {
-      rule.length_within.emplace(layer->minimumcutLength(i), layer->minimumcutDistance(i));
+      rule.length_within.emplace(layer->minimumcutLength(i),
+                                 layer->minimumcutDistance(i));
     }
-    // The plain form counts the cuts of a via on a wide wire: the via builders enforce it (minimum_cuts).
+    // The plain form counts the cuts of a via on a wide wire: the via builders
+    // enforce it (minimum_cuts).
     if (rule.within || rule.length_within) {
       rules.unsupported.insert("MINIMUMCUT WITHIN/LENGTH");
     }
@@ -462,71 +490,94 @@ Metal_rules metal_rules(lefiLayer* layer) {
   for (int i = 0; i < layer->numMinenclosedarea(); ++i) {
     rules.min_enclosed_area.emplace_back(
         layer->minenclosedarea(i),
-        layer->hasMinenclosedareaWidth(i) ? std::optional(layer->minenclosedareaWidth(i)) : std::nullopt);
+        layer->hasMinenclosedareaWidth(i)
+            ? std::optional(layer->minenclosedareaWidth(i))
+            : std::nullopt);
     if (layer->hasMinenclosedareaWidth(i)) {
       rules.unsupported.insert("MINENCLOSEDAREA WIDTH");
     }
   }
   if (layer->hasProtrusion()) {
-    rules.protrusion = {layer->protrusionWidth1(), layer->protrusionLength(), layer->protrusionWidth2()};
+    rules.protrusion = {layer->protrusionWidth1(), layer->protrusionLength(),
+                        layer->protrusionWidth2()};
     rules.unsupported.insert("PROTRUSIONWIDTH");
   }
   return rules;
 }
-int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
-  auto& context = *static_cast<LefContext*>(data);
+int layer_cb(lefrCallbackType_e, lefiLayer *layer, lefiUserData data) {
+  auto &context = *static_cast<LefContext *>(data);
   for (int i = 0; i < layer->numProps(); ++i) {
     if (std::string_view(layer->propName(i)) == "LEF58_REGION") {
       // A region annotation does not participate in the physical routing stack.
-      context.tech.other_layer_properties[layer->name()][layer->propName(i)].emplace_back(layer->propValue(i));
+      context.tech.other_layer_properties[layer->name()][layer->propName(i)]
+          .emplace_back(layer->propValue(i));
       return 0;
     }
   }
-  // A LAYER without TYPE that names a known layer extends it with properties. It never retypes the layer or
-  // replaces rules read earlier. A new layer without TYPE is a routing layer, as in OpenDB.
-  const bool extension = !layer->hasType() && context.tech.layer_types.contains(layer->name());
+  // A LAYER without TYPE that names a known layer extends it with properties.
+  // It never retypes the layer or replaces rules read earlier. A new layer
+  // without TYPE is a routing layer, as in OpenDB.
+  const bool extension =
+      !layer->hasType() && context.tech.layer_types.contains(layer->name());
   if (!extension) {
-    context.tech.layer_types[layer->name()] = layer->hasType() ? layer->type() : "ROUTING";
+    context.tech.layer_types[layer->name()] =
+        layer->hasType() ? layer->type() : "ROUTING";
   }
   const std::string layer_type = context.tech.layer_types.at(layer->name());
   if (layer_type != "CUT" && layer_type != "ROUTING") {
     for (int i = 0; i < layer->numProps(); ++i) {
-      context.tech.other_layer_properties[layer->name()][layer->propName(i)].emplace_back(layer->propValue(i));
+      context.tech.other_layer_properties[layer->name()][layer->propName(i)]
+          .emplace_back(layer->propValue(i));
     }
   }
   for (int i = 0; i < layer->numAntennaModel(); ++i) {
-    const auto& model                   = *layer->antennaModel(i);
-    auto&       antenna                 = context.tech.layer_antenna[layer->name()][model.antennaOxide()];
-    antenna.area_diffuse_only           = model.hasAntennaAreaFactorDUO();
-    antenna.side_diffuse_only           = model.hasAntennaSideAreaFactorDUO();
+    const auto &model = *layer->antennaModel(i);
+    auto &antenna =
+        context.tech.layer_antenna[layer->name()][model.antennaOxide()];
+    antenna.area_diffuse_only = model.hasAntennaAreaFactorDUO();
+    antenna.side_diffuse_only = model.hasAntennaSideAreaFactorDUO();
     antenna.cumulative_routing_plus_cut = model.hasAntennaCumRoutingPlusCut();
-    const auto factor                   = [&](const char* keyword, auto has, auto get) {
+    const auto factor = [&](const char *keyword, auto has, auto get) {
       if ((model.*has)()) {
         antenna.factors.emplace(keyword, (model.*get)());
       }
     };
-    const auto curve = [&](const char* keyword, lefiAntennaPWL* pwl) {
+    const auto curve = [&](const char *keyword, lefiAntennaPWL *pwl) {
       if (pwl) {
-        auto& points = antenna.curves[keyword];
+        auto &points = antenna.curves[keyword];
         for (int j = 0; j < pwl->numPWL(); ++j) {
           points.emplace_back(pwl->PWLdiffusion(j), pwl->PWLratio(j));
         }
       }
     };
-    factor("ANTENNAAREARATIO", &lefiAntennaModel::hasAntennaAreaRatio, &lefiAntennaModel::antennaAreaRatio);
-    factor("ANTENNADIFFAREARATIO", &lefiAntennaModel::hasAntennaDiffAreaRatio, &lefiAntennaModel::antennaDiffAreaRatio);
-    factor("ANTENNACUMAREARATIO", &lefiAntennaModel::hasAntennaCumAreaRatio, &lefiAntennaModel::antennaCumAreaRatio);
-    factor("ANTENNACUMDIFFAREARATIO", &lefiAntennaModel::hasAntennaCumDiffAreaRatio, &lefiAntennaModel::antennaCumDiffAreaRatio);
-    factor("ANTENNAAREAFACTOR", &lefiAntennaModel::hasAntennaAreaFactor, &lefiAntennaModel::antennaAreaFactor);
-    factor("ANTENNASIDEAREARATIO", &lefiAntennaModel::hasAntennaSideAreaRatio, &lefiAntennaModel::antennaSideAreaRatio);
-    factor("ANTENNADIFFSIDEAREARATIO", &lefiAntennaModel::hasAntennaDiffSideAreaRatio, &lefiAntennaModel::antennaDiffSideAreaRatio);
-    factor("ANTENNACUMSIDEAREARATIO", &lefiAntennaModel::hasAntennaCumSideAreaRatio, &lefiAntennaModel::antennaCumSideAreaRatio);
+    factor("ANTENNAAREARATIO", &lefiAntennaModel::hasAntennaAreaRatio,
+           &lefiAntennaModel::antennaAreaRatio);
+    factor("ANTENNADIFFAREARATIO", &lefiAntennaModel::hasAntennaDiffAreaRatio,
+           &lefiAntennaModel::antennaDiffAreaRatio);
+    factor("ANTENNACUMAREARATIO", &lefiAntennaModel::hasAntennaCumAreaRatio,
+           &lefiAntennaModel::antennaCumAreaRatio);
+    factor("ANTENNACUMDIFFAREARATIO",
+           &lefiAntennaModel::hasAntennaCumDiffAreaRatio,
+           &lefiAntennaModel::antennaCumDiffAreaRatio);
+    factor("ANTENNAAREAFACTOR", &lefiAntennaModel::hasAntennaAreaFactor,
+           &lefiAntennaModel::antennaAreaFactor);
+    factor("ANTENNASIDEAREARATIO", &lefiAntennaModel::hasAntennaSideAreaRatio,
+           &lefiAntennaModel::antennaSideAreaRatio);
+    factor("ANTENNADIFFSIDEAREARATIO",
+           &lefiAntennaModel::hasAntennaDiffSideAreaRatio,
+           &lefiAntennaModel::antennaDiffSideAreaRatio);
+    factor("ANTENNACUMSIDEAREARATIO",
+           &lefiAntennaModel::hasAntennaCumSideAreaRatio,
+           &lefiAntennaModel::antennaCumSideAreaRatio);
     factor("ANTENNACUMDIFFSIDEAREARATIO",
            &lefiAntennaModel::hasAntennaCumDiffSideAreaRatio,
            &lefiAntennaModel::antennaCumDiffSideAreaRatio);
-    factor("ANTENNASIDEAREAFACTOR", &lefiAntennaModel::hasAntennaSideAreaFactor, &lefiAntennaModel::antennaSideAreaFactor);
-    factor("ANTENNAGATEPLUSDIFF", &lefiAntennaModel::hasAntennaGatePlusDiff, &lefiAntennaModel::antennaGatePlusDiff);
-    factor("ANTENNAAREAMINUSDIFF", &lefiAntennaModel::hasAntennaAreaMinusDiff, &lefiAntennaModel::antennaAreaMinusDiff);
+    factor("ANTENNASIDEAREAFACTOR", &lefiAntennaModel::hasAntennaSideAreaFactor,
+           &lefiAntennaModel::antennaSideAreaFactor);
+    factor("ANTENNAGATEPLUSDIFF", &lefiAntennaModel::hasAntennaGatePlusDiff,
+           &lefiAntennaModel::antennaGatePlusDiff);
+    factor("ANTENNAAREAMINUSDIFF", &lefiAntennaModel::hasAntennaAreaMinusDiff,
+           &lefiAntennaModel::antennaAreaMinusDiff);
     if (model.hasAntennaDiffAreaRatioPWL()) {
       curve("ANTENNADIFFAREARATIO", model.antennaDiffAreaRatioPWL());
     }
@@ -537,7 +588,8 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
       curve("ANTENNADIFFSIDEAREARATIO", model.antennaDiffSideAreaRatioPWL());
     }
     if (model.hasAntennaCumDiffSideAreaRatioPWL()) {
-      curve("ANTENNACUMDIFFSIDEAREARATIO", model.antennaCumDiffSideAreaRatioPWL());
+      curve("ANTENNACUMDIFFSIDEAREARATIO",
+            model.antennaCumDiffSideAreaRatioPWL());
     }
     if (model.hasAntennaAreaDiffReducePWL()) {
       curve("ANTENNAAREADIFFREDUCE", model.antennaAreaDiffReducePWL());
@@ -545,31 +597,32 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
   }
   if (layer->hasMask()) {
     if (layer->mask() <= 0) {
-      context.error = "invalid LEF layer mask count: " + std::string(layer->name());
+      context.error =
+          "invalid LEF layer mask count: " + std::string(layer->name());
       return 1;
     }
     context.tech.layer_masks[layer->name()] = layer->mask();
   }
-  auto& limit = context.spacing_limit[layer->name()];
+  auto &limit = context.spacing_limit[layer->name()];
   for (int i = 0; i < layer->numSpacing(); ++i) {
     limit = std::max(limit, layer->spacing(i));
   }
   for (int i = 0; i < layer->numSpacingTable(); ++i) {
-    const auto* table = layer->spacingTable(i);
+    const auto *table = layer->spacingTable(i);
     if (table->isInfluence()) {
-      auto* src = table->influence();
+      auto *src = table->influence();
       for (int j = 0; j < src->numInfluenceEntry(); ++j) {
         limit = std::max(limit, src->spacing(j));
       }
     } else if (table->isParallel()) {
-      auto* src = table->parallel();
+      auto *src = table->parallel();
       for (int j = 0; j < src->numWidth(); ++j) {
         for (int k = 0; k < src->numLength(); ++k) {
           limit = std::max(limit, src->widthSpacing(j, k));
         }
       }
     } else {
-      auto* src = table->twoWidths();
+      auto *src = table->twoWidths();
       for (int j = 0; j < src->numWidth(); ++j) {
         for (int k = 0; k < src->numWidthSpacing(j); ++k) {
           limit = std::max(limit, src->widthSpacing(j, k));
@@ -578,26 +631,30 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
     }
   }
   if (layer->hasSpacingTableOrtho()) {
-    auto* table = layer->orthogonal();
+    auto *table = layer->orthogonal();
     for (int i = 0; i < table->numOrthogonal(); ++i) {
       limit = std::max(limit, table->orthoSpacing(i));
     }
   }
   for (int i = 0; i < layer->numProps(); ++i) {
-    if (std::string_view(layer->propName(i)).find("SPACING") != std::string_view::npos) {
+    if (std::string_view(layer->propName(i)).find("SPACING") !=
+        std::string_view::npos) {
       // Extension tables may specify a larger maximum than the classic rules.
       limit = std::numeric_limits<double>::infinity();
     }
   }
   if (extension) {
-    if (const auto cut = context.tech.cut_layers.find(layer->name()); layer_type == "CUT" && cut != context.tech.cut_layers.end()) {
+    if (const auto cut = context.tech.cut_layers.find(layer->name());
+        layer_type == "CUT" && cut != context.tech.cut_layers.end()) {
       for (int p = 0; p < layer->numProps(); ++p) {
-        cut->second.properties[layer->propName(p)].emplace_back(layer->propValue(p));
-        cut->second.unsupported.insert("PROPERTY " + std::string(layer->propName(p)));
+        cut->second.properties[layer->propName(p)].emplace_back(
+            layer->propValue(p));
+        cut->second.unsupported.insert("PROPERTY " +
+                                       std::string(layer->propName(p)));
       }
     } else if (const auto metal = context.tech.layers.find(layer->name());
                layer_type == "ROUTING" && metal != context.tech.layers.end()) {
-      auto& rules = metal->second.rules;
+      auto &rules = metal->second.rules;
       for (int p = 0; p < layer->numProps(); ++p) {
         const std::string name = layer->propName(p);
         if (!compile_lef58_metal_property(rules, name, layer->propValue(p))) {
@@ -614,10 +671,12 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
       cut.width = layer->width();
     }
     for (int i = 0; i < layer->numSpacing(); ++i) {
-      if (layer->hasSpacingName(i) || layer->hasSpacingLayerStack(i) || layer->hasSpacingAdjacent(i)
-          || layer->hasSpacingCenterToCenter(i) || layer->hasSpacingParallelOverlap(i) || layer->hasSpacingArea(i)
-          || layer->hasSpacingAdjacentExcept(i) || layer->hasSpacingSamenet(i) || layer->hasSpacingSamenetPGonly(i)) {
-        auto& rule    = cut.qualified_spacing.emplace_back();
+      if (layer->hasSpacingName(i) || layer->hasSpacingLayerStack(i) ||
+          layer->hasSpacingAdjacent(i) || layer->hasSpacingCenterToCenter(i) ||
+          layer->hasSpacingParallelOverlap(i) || layer->hasSpacingArea(i) ||
+          layer->hasSpacingAdjacentExcept(i) || layer->hasSpacingSamenet(i) ||
+          layer->hasSpacingSamenetPGonly(i)) {
+        auto &rule = cut.qualified_spacing.emplace_back();
         rule.distance = layer->spacing(i);
         if (layer->hasSpacingName(i)) {
           rule.other_layer = layer->spacingName(i);
@@ -626,14 +685,15 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
           rule.area = layer->spacingArea(i);
         }
         if (layer->hasSpacingAdjacent(i)) {
-          rule.adjacent.emplace(layer->spacingAdjacentCuts(i), layer->spacingAdjacentWithin(i));
+          rule.adjacent.emplace(layer->spacingAdjacentCuts(i),
+                                layer->spacingAdjacentWithin(i));
         }
         rule.center_to_center = layer->hasSpacingCenterToCenter(i);
-        rule.stack            = layer->hasSpacingLayerStack(i);
+        rule.stack = layer->hasSpacingLayerStack(i);
         rule.parallel_overlap = layer->hasSpacingParallelOverlap(i);
-        rule.same_net         = layer->hasSpacingSamenet(i);
-        rule.pg_only          = layer->hasSpacingSamenetPGonly(i);
-        rule.except_same_pg   = layer->hasSpacingAdjacentExcept(i);
+        rule.same_net = layer->hasSpacingSamenet(i);
+        rule.pg_only = layer->hasSpacingSamenetPGonly(i);
+        rule.except_same_pg = layer->hasSpacingAdjacentExcept(i);
         if (!rule.other_layer.empty() || rule.stack) {
           cut.unsupported.insert("cross-layer cut SPACING");
         }
@@ -642,13 +702,15 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
       }
     }
     if (layer->hasSpacingTableOrtho()) {
-      auto* table = layer->orthogonal();
+      auto *table = layer->orthogonal();
       for (int i = 0; i < table->numOrthogonal(); ++i) {
-        cut.orthogonal_spacing.emplace_back(table->cutWithin(i), table->orthoSpacing(i));
+        cut.orthogonal_spacing.emplace_back(table->cutWithin(i),
+                                            table->orthoSpacing(i));
       }
     }
     if (layer->hasArraySpacing()) {
-      auto& array = cut.array_spacing.emplace(layer->hasLongArray() != 0, layer->cutSpacing());
+      auto &array = cut.array_spacing.emplace(layer->hasLongArray() != 0,
+                                              layer->cutSpacing());
       if (layer->hasViaWidth()) {
         array.width = layer->viaWidth();
       }
@@ -657,12 +719,16 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
       }
     }
     for (int i = 0; i < layer->numEnclosure(); ++i) {
-      const std::string side = layer->hasEnclosureRule(i) ? layer->enclosureRule(i) : "";
-      const double first = layer->enclosureOverhang1(i), second = layer->enclosureOverhang2(i);
-      if (!std::isfinite(first) || !std::isfinite(second) || first < 0 || second < 0) {
+      const std::string side =
+          layer->hasEnclosureRule(i) ? layer->enclosureRule(i) : "";
+      const double first = layer->enclosureOverhang1(i),
+                   second = layer->enclosureOverhang2(i);
+      if (!std::isfinite(first) || !std::isfinite(second) || first < 0 ||
+          second < 0) {
         throw std::invalid_argument("invalid LEF cut enclosure");
       }
-      if (layer->hasEnclosureWidth(i) || layer->hasEnclosureMinLength(i) || layer->hasEnclosureExceptExtraCut(i)) {
+      if (layer->hasEnclosureWidth(i) || layer->hasEnclosureMinLength(i) ||
+          layer->hasEnclosureExceptExtraCut(i)) {
         Cut_enclosure enc{side, first, second, {}, {}, {}};
         if (layer->hasEnclosureWidth(i)) {
           enc.width = layer->enclosureMinWidth(i);
@@ -678,13 +744,14 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
       }
       for (int above = 0; above < 2; ++above) {
         if (side.empty() || side == (above ? "ABOVE" : "BELOW")) {
-          auto& enc = cut.enclosure[above];
+          auto &enc = cut.enclosure[above];
           enc[0] = std::max(enc[0], std::min(first, second));
           enc[1] = std::max(enc[1], std::max(first, second));
         }
       }
     }
-    // PREFERENCLOSURE is a yield recommendation above the minimum ENCLOSURE, not a rule: it restricts nothing.
+    // PREFERENCLOSURE is a yield recommendation above the minimum ENCLOSURE,
+    // not a rule: it restricts nothing.
 
     if (layer->hasArea()) {
       cut.unsupported.insert("AREA");
@@ -698,7 +765,7 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
       cut.properties[layer->propName(p)].emplace_back(layer->propValue(p));
       cut.unsupported.insert("PROPERTY " + std::string(layer->propName(p)));
     }
-    auto& c                   = *static_cast<LefContext*>(data);
+    auto &c = *static_cast<LefContext *>(data);
     const auto [it, inserted] = c.tech.cut_layers.emplace(layer->name(), cut);
     if (!inserted && it->second != cut) {
       c.error = "conflicting LEF CUT layer: " + std::string(layer->name());
@@ -707,14 +774,16 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
     return 0;
   }
   if (layer->hasType() && std::string_view(layer->type()) == "IMPLANT") {
-    auto&         c = *static_cast<LefContext*>(data);
+    auto &c = *static_cast<LefContext *>(data);
     Implant_layer rule;
     rule.width = layer->hasWidth() ? layer->width() : 0;
     for (int i = 0; i < layer->numSpacing(); ++i) {
-      const std::string target = layer->hasSpacingName(i) ? layer->spacingName(i) : layer->name();
-      rule.spacing[target]     = std::max(rule.spacing[target], layer->spacing(i));
+      const std::string target =
+          layer->hasSpacingName(i) ? layer->spacingName(i) : layer->name();
+      rule.spacing[target] = std::max(rule.spacing[target], layer->spacing(i));
     }
-    const auto [it, inserted] = c.tech.implant_layers.emplace(layer->name(), rule);
+    const auto [it, inserted] =
+        c.tech.implant_layers.emplace(layer->name(), rule);
     if (!inserted && it->second != rule) {
       c.error = "conflicting LEF IMPLANT layer: " + std::string(layer->name());
       return 1;
@@ -722,17 +791,17 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
     return 0;
   }
   if (layer->hasType() && std::string_view(layer->type()) == "OVERLAP") {
-    static_cast<LefContext*>(data)->tech.overlap_layers.insert(layer->name());
+    static_cast<LefContext *>(data)->tech.overlap_layers.insert(layer->name());
     return 0;
   }
   if (context.tech.layer_types.at(layer->name()) != "ROUTING") {
     return 0;
   }
-  auto& tech = static_cast<LefContext*>(data)->tech;
+  auto &tech = static_cast<LefContext *>(data)->tech;
   if (!tech.layers.contains(layer->name())) {
     tech.routing_layers.emplace_back(layer->name());
   }
-  auto& l = tech.layers[layer->name()];
+  auto &l = tech.layers[layer->name()];
   l.rules = metal_rules(layer);
   if (layer->hasThickness()) {
     l.thickness = layer->thickness();
@@ -750,12 +819,12 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
     l.pitch_x = l.pitch_y = layer->pitch();
   }
   if (layer->hasXYOffset()) {
-    l.offset_x   = layer->offsetX();
-    l.offset_y   = layer->offsetY();
+    l.offset_x = layer->offsetX();
+    l.offset_y = layer->offsetY();
     l.has_offset = true;
   } else if (layer->hasOffset()) {
     l.offset_x = l.offset_y = layer->offset();
-    l.has_offset            = true;
+    l.has_offset = true;
   }
   if (layer->hasResistance()) {
     l.resistance = layer->resistance();
@@ -771,8 +840,8 @@ int layer_cb(lefrCallbackType_e, lefiLayer* layer, lefiUserData data) {
   }
   return 0;
 }
-int macro_begin_cb(lefrCallbackType_e, const char* name, lefiUserData data) {
-  auto& c = *static_cast<LefContext*>(data);
+int macro_begin_cb(lefrCallbackType_e, const char *name, lefiUserData data) {
+  auto &c = *static_cast<LefContext *>(data);
   c.macro = name;
   c.skip_macro = !c.file_macros.insert(name).second;
   if (c.skip_macro) {
@@ -785,15 +854,15 @@ int macro_begin_cb(lefrCallbackType_e, const char* name, lefiUserData data) {
   c.tech.macros.emplace(name, Macro{});
   return 0;
 }
-int macro_cb(lefrCallbackType_e, lefiMacro* macro, lefiUserData data) {
-  auto& c = *static_cast<LefContext*>(data);
+int macro_cb(lefrCallbackType_e, lefiMacro *macro, lefiUserData data) {
+  auto &c = *static_cast<LefContext *>(data);
   if (c.skip_macro) {
     return 0;
   }
-  auto& m = c.tech.macros.at(c.macro);
+  auto &m = c.tech.macros.at(c.macro);
   m.has_size = macro->hasSize();
   if (m.has_size) {
-    m.width  = macro->sizeX();
+    m.width = macro->sizeX();
     m.height = macro->sizeY();
   }
   m.origin_x = macro->originX();
@@ -811,42 +880,34 @@ int macro_cb(lefrCallbackType_e, lefiMacro* macro, lefiUserData data) {
     m.leq = macro->LEQ();
   }
   for (int i = 0; i < macro->numProperties(); ++i) {
-    const auto& prop = m.properties.emplace_back(macro->propName(i), macro->propValue(i), macro->propType(i));
+    const auto &prop = m.properties.emplace_back(
+        macro->propName(i), macro->propValue(i), macro->propType(i));
     if (prop.name == "LEF58_CLASS") {
-      auto       value      = prop.value;
+      auto value = prop.value;
       const auto terminator = value.find(';');
-      if (terminator == value.npos || value.find_first_not_of(" \t\n\r", terminator + 1) != value.npos) {
+      if (terminator == value.npos ||
+          value.find_first_not_of(" \t\n\r", terminator + 1) != value.npos) {
         continue;
       }
-      std::istringstream                                        words(value.substr(0, terminator));
-      std::string                                               keyword, klass, subtype, extra;
+      std::istringstream words(value.substr(0, terminator));
+      std::string keyword, klass, subtype, extra;
       static const std::map<std::string, std::set<std::string>> types{
-          {  "CORE",{"", "FEEDTHRU", "TIEHIGH", "TIELOW", "SPACER", "ANTENNACELL", "WELLTAP"}                    },
-          { "BLOCK",                                                  {"", "BLACKBOX", "SOFT"}},
-          { "COVER",                                                              {"", "BUMP"}},
-          {  "RING",                                                                      {""}},
-          {   "PAD",             {"", "INPUT", "OUTPUT", "INOUT", "POWER", "SPACER", "AREAIO"}},
+          {"CORE",
+           {"", "FEEDTHRU", "TIEHIGH", "TIELOW", "SPACER", "ANTENNACELL",
+            "WELLTAP"}},
+          {"BLOCK", {"", "BLACKBOX", "SOFT"}},
+          {"COVER", {"", "BUMP"}},
+          {"RING", {""}},
+          {"PAD",
+           {"", "INPUT", "OUTPUT", "INOUT", "POWER", "SPACER", "AREAIO"}},
           {"ENDCAP",
-           {"BOTTOMEDGE",
-           "TOPEDGE",
-           "RIGHTEDGE",
-           "LEFTEDGE",
-           "RIGHTBOTTOMEDGE",
-           "LEFTBOTTOMEDGE",
-           "RIGHTTOPEDGE",
-           "LEFTTOPEDGE",
-           "RIGHTBOTTOMCORNER",
-           "LEFTBOTTOMCORNER",
-           "RIGHTTOPCORNER",
-           "LEFTTOPCORNER",
-           "PRE",
-           "POST",
-           "TOPLEFT",
-           "TOPRIGHT",
-           "BOTTOMLEFT",
-           "BOTTOMRIGHT"}                                                                     }
-      };
-      if (words >> keyword >> klass && keyword == "CLASS" && types.contains(klass)) {
+           {"BOTTOMEDGE", "TOPEDGE", "RIGHTEDGE", "LEFTEDGE", "RIGHTBOTTOMEDGE",
+            "LEFTBOTTOMEDGE", "RIGHTTOPEDGE", "LEFTTOPEDGE",
+            "RIGHTBOTTOMCORNER", "LEFTBOTTOMCORNER", "RIGHTTOPCORNER",
+            "LEFTTOPCORNER", "PRE", "POST", "TOPLEFT", "TOPRIGHT", "BOTTOMLEFT",
+            "BOTTOMRIGHT"}}};
+      if (words >> keyword >> klass && keyword == "CLASS" &&
+          types.contains(klass)) {
         words >> subtype;
         if (!(words >> extra) && types.at(klass).contains(subtype)) {
           if (!m.base_class) {
@@ -857,38 +918,45 @@ int macro_cb(lefrCallbackType_e, lefiMacro* macro, lefiUserData data) {
       }
     }
   }
-  m.fixed_mask   = c.fixed_mask || macro->isFixedMask();
-  m.symmetry_x   = macro->hasXSymmetry();
-  m.symmetry_y   = macro->hasYSymmetry();
+  m.fixed_mask = c.fixed_mask || macro->isFixedMask();
+  m.symmetry_x = macro->hasXSymmetry();
+  m.symmetry_y = macro->hasYSymmetry();
   m.symmetry_r90 = macro->has90Symmetry();
   return 0;
 }
 // Scan between consecutive vertex ordinates. Manhattan polygons decompose
 // exactly, including concavities. For a diagonal edge, enclose each one-DBU
 // horizontal strip so integer occupancy never opens space inside the polygon.
-std::vector<Rect> polygon_rectangles(int n, const double* x, const double* y, int64_t dbu, bool require_dbu,
-                                     std::vector<Rect>* fringe) {
+std::vector<Rect> polygon_rectangles(int n, const double *x, const double *y,
+                                     int64_t dbu, bool require_dbu,
+                                     std::vector<Rect> *fringe) {
   if (n < 3 || dbu <= 0) {
     throw std::invalid_argument("invalid LEF polygon");
   }
   std::set<double> levels;
   for (int i = 0, j = n - 1; i < n; j = i++) {
-    if (!std::isfinite(x[i]) || !std::isfinite(y[i])
-        || (require_dbu && (!rounded_dbu(x[i] * dbu, 1e-6) || !rounded_dbu(y[i] * dbu, 1e-6)))) {
+    if (!std::isfinite(x[i]) || !std::isfinite(y[i]) ||
+        (require_dbu &&
+         (!rounded_dbu(x[i] * dbu, 1e-6) || !rounded_dbu(y[i] * dbu, 1e-6)))) {
       throw std::invalid_argument("invalid LEF polygon coordinate");
     }
     levels.insert(y[i]);
     if (x[i] != x[j] && y[i] != y[j]) {
-      if (!rounded_dbu(x[i] * dbu, INFINITY) || !rounded_dbu(y[i] * dbu, INFINITY) || !rounded_dbu(x[j] * dbu, INFINITY)
-          || !rounded_dbu(y[j] * dbu, INFINITY)) {
+      if (!rounded_dbu(x[i] * dbu, INFINITY) ||
+          !rounded_dbu(y[i] * dbu, INFINITY) ||
+          !rounded_dbu(x[j] * dbu, INFINITY) ||
+          !rounded_dbu(y[j] * dbu, INFINITY)) {
         throw std::invalid_argument("LEF polygon exceeds the DBU range");
       }
       if (std::abs(y[i] - y[j]) * dbu > max_geometry_pieces) {
         throw std::invalid_argument("oversized diagonal obstruction");
       }
-      const auto step = std::max<int64_t>(1, std::ceil(std::abs(y[i] - y[j]) * dbu / max_diagonal_strips));
-      for (int64_t k  = static_cast<int64_t>(std::floor(std::min(y[i], y[j]) * dbu)) + step; k < std::max(y[i], y[j]) * dbu - 1e-9;
-           k         += step) {
+      const auto step = std::max<int64_t>(
+          1, std::ceil(std::abs(y[i] - y[j]) * dbu / max_diagonal_strips));
+      for (int64_t k =
+               static_cast<int64_t>(std::floor(std::min(y[i], y[j]) * dbu)) +
+               step;
+           k < std::max(y[i], y[j]) * dbu - 1e-9; k += step) {
         levels.insert(double(k) / dbu);
         if (levels.size() > max_geometry_pieces) {
           throw std::invalid_argument("oversized LEF polygon");
@@ -900,21 +968,25 @@ std::vector<Rect> polygon_rectangles(int n, const double* x, const double* y, in
   if (levels.size() < 2) {
     throw std::invalid_argument("empty LEF polygon");
   }
-  // Exact pieces of the slab below, by x interval: a piece with the same interval continues it. Vertices elsewhere
-  // in the polygon then do not cut every piece at their level (a memory macro's obstruction has thousands).
+  // Exact pieces of the slab below, by x interval: a piece with the same
+  // interval continues it. Vertices elsewhere in the polygon then do not cut
+  // every piece at their level (a memory macro's obstruction has thousands).
   std::map<std::pair<double, double>, size_t> below;
   for (auto next = std::next(levels.begin()); next != levels.end(); ++next) {
-    const double                                lo = *std::prev(next), hi = *next, mid = (lo + hi) / 2;
+    const double lo = *std::prev(next), hi = *next, mid = (lo + hi) / 2;
     std::map<std::pair<double, double>, size_t> exact;
-    std::vector<std::pair<double, double>>      edges;
+    std::vector<std::pair<double, double>> edges;
     for (int i = 0, j = n - 1; i < n; j = i++) {
       if (mid <= std::min(y[i], y[j]) || mid >= std::max(y[i], y[j])) {
         continue;
       }
-      const auto at = [&](double v) { return x[i] + (v - y[i]) * (x[j] - x[i]) / (y[j] - y[i]); };
+      const auto at = [&](double v) {
+        return x[i] + (v - y[i]) * (x[j] - x[i]) / (y[j] - y[i]);
+      };
       edges.emplace_back(at(lo), at(hi));
     }
-    std::ranges::sort(edges, {}, [](auto edge) { return edge.first + edge.second; });
+    std::ranges::sort(edges, {},
+                      [](auto edge) { return edge.first + edge.second; });
     if (edges.size() % 2) {
       throw std::invalid_argument("invalid LEF polygon edges");
     }
@@ -922,11 +994,12 @@ std::vector<Rect> polygon_rectangles(int n, const double* x, const double* y, in
       if (result.size() >= max_geometry_pieces) {
         throw std::invalid_argument("oversized LEF polygon");
       }
-      const auto [left_lo, left_hi]   = edges[i];
+      const auto [left_lo, left_hi] = edges[i];
       const auto [right_lo, right_hi] = edges[i + 1];
       if (left_lo == left_hi && right_lo == right_hi) {
         if (left_lo < right_lo) {
-          if (const auto piece = below.find({left_lo, right_lo}); piece != below.end()) {
+          if (const auto piece = below.find({left_lo, right_lo});
+              piece != below.end()) {
             result[piece->second].yh = hi;
             exact.emplace(piece->first, piece->second);
           } else {
@@ -936,9 +1009,14 @@ std::vector<Rect> polygon_rectangles(int n, const double* x, const double* y, in
         }
         continue;
       }
-      const auto down = [dbu](double v) { return std::floor(v * dbu + 1e-9) / dbu; };
-      const auto up   = [dbu](double v) { return std::ceil(v * dbu - 1e-9) / dbu; };
-      const Rect outer{down(std::min(left_lo, left_hi)), lo, up(std::max(right_lo, right_hi)), hi};
+      const auto down = [dbu](double v) {
+        return std::floor(v * dbu + 1e-9) / dbu;
+      };
+      const auto up = [dbu](double v) {
+        return std::ceil(v * dbu - 1e-9) / dbu;
+      };
+      const Rect outer{down(std::min(left_lo, left_hi)), lo,
+                       up(std::max(right_lo, right_hi)), hi};
       if (!fringe) {
         result.push_back(outer);
         continue;
@@ -946,7 +1024,8 @@ std::vector<Rect> polygon_rectangles(int n, const double* x, const double* y, in
       if (fringe->size() + 2 > max_geometry_pieces) {
         throw std::invalid_argument("oversized polygon fringe");
       }
-      const Rect inner{up(std::max(left_lo, left_hi)), lo, down(std::min(right_lo, right_hi)), hi};
+      const Rect inner{up(std::max(left_lo, left_hi)), lo,
+                       down(std::min(right_lo, right_hi)), hi};
       if (inner.empty()) {
         fringe->push_back(outer);
         continue;
@@ -964,7 +1043,7 @@ std::vector<Rect> polygon_rectangles(int n, const double* x, const double* y, in
   return result;
 }
 template <typename G>
-std::vector<Rect> path_rectangles(const G& path, double width) {
+std::vector<Rect> path_rectangles(const G &path, double width) {
   if (!(width > 0) || path.numPoints < 1) {
     throw std::invalid_argument("invalid LEF path width or points");
   }
@@ -974,24 +1053,24 @@ std::vector<Rect> path_rectangles(const G& path, double width) {
     if (path.x[i] != path.x[j] && path.y[i] != path.y[j]) {
       throw std::invalid_argument("non-Manhattan LEF path");
     }
-    const Rect segment{std::min(path.x[i], path.x[j]),
-                       std::min(path.y[i], path.y[j]),
-                       std::max(path.x[i], path.x[j]),
-                       std::max(path.y[i], path.y[j])};
+    const Rect segment{
+        std::min(path.x[i], path.x[j]), std::min(path.y[i], path.y[j]),
+        std::max(path.x[i], path.x[j]), std::max(path.y[i], path.y[j])};
     result.push_back(segment.expanded(width / 2));
   }
   return result;
 }
 template <typename G, typename F>
-void geometry_offsets(const G& source, size_t remaining, F visit) {
-  int    cols = 1, rows = 1;
+void geometry_offsets(const G &source, size_t remaining, F visit) {
+  int cols = 1, rows = 1;
   double dx = 0, dy = 0;
   if constexpr (requires { source.xStart; }) {
     const double nx = source.xStart, ny = source.yStart;
     dx = source.xStep;
     dy = source.yStep;
-    if (nx < 1 || ny < 1 || nx != std::floor(nx) || ny != std::floor(ny) || nx > INT_MAX || ny > INT_MAX || !std::isfinite(dx)
-        || !std::isfinite(dy)) {
+    if (nx < 1 || ny < 1 || nx != std::floor(nx) || ny != std::floor(ny) ||
+        nx > INT_MAX || ny > INT_MAX || !std::isfinite(dx) ||
+        !std::isfinite(dy)) {
       throw std::invalid_argument("invalid geometry iteration");
     }
     // Coincident copies have identical geometry and qualifiers.
@@ -1008,30 +1087,36 @@ void geometry_offsets(const G& source, size_t remaining, F visit) {
   }
 }
 template <typename G>
-void append_geometry(std::vector<Shape>& shapes, const Shape& shape, const G& source) {
-  geometry_offsets(source, max_geometry_pieces - shapes.size(), [&](double dx, double dy) {
-    shapes.push_back({shape.layer, shape.rect.translated(dx, dy), shape.obstruction_rule});
-  });
+void append_geometry(std::vector<Shape> &shapes, const Shape &shape,
+                     const G &source) {
+  geometry_offsets(
+      source, max_geometry_pieces - shapes.size(), [&](double dx, double dy) {
+        shapes.push_back({shape.layer, shape.rect.translated(dx, dy),
+                          shape.obstruction_rule});
+      });
 }
-int read_macro_geometry(LefContext& c, const lefiGeometries& geom, const char* pin_name) {
+int read_macro_geometry(LefContext &c, const lefiGeometries &geom,
+                        const char *pin_name) {
   if (c.skip_macro) {
     return 0;
   }
-  auto&            macro  = c.tech.macros.at(c.macro);
-  auto&            shapes = pin_name ? macro.pins.at(pin_name).shapes : macro.obstructions;
-  std::string      layer;
+  auto &macro = c.tech.macros.at(c.macro);
+  auto &shapes = pin_name ? macro.pins.at(pin_name).shapes : macro.obstructions;
+  std::string layer;
   Obstruction_rule rule;
-  double           width = 0;
+  double width = 0;
   try {
     for (int i = 0; i < geom.numItems(); ++i) {
       const auto item = geom.itemType(i);
       if (item == lefiGeomLayerE) {
         layer = geom.getLayer(i);
-        rule  = {};
-        width = c.tech.layers.contains(layer)           ? c.tech.layers.at(layer).width
-                : c.tech.cut_layers.contains(layer)     ? c.tech.cut_layers.at(layer).width
-                : c.tech.implant_layers.contains(layer) ? c.tech.implant_layers.at(layer).width
-                                                        : 0.;
+        rule = {};
+        width = c.tech.layers.contains(layer) ? c.tech.layers.at(layer).width
+                : c.tech.cut_layers.contains(layer)
+                    ? c.tech.cut_layers.at(layer).width
+                : c.tech.implant_layers.contains(layer)
+                    ? c.tech.implant_layers.at(layer).width
+                    : 0.;
         continue;
       }
       if (item == lefiGeomWidthE) {
@@ -1043,17 +1128,20 @@ int read_macro_geometry(LefContext& c, const lefiGeometries& geom, const char* p
         continue;
       }
       if (item == lefiGeomLayerMinSpacingE || item == lefiGeomLayerRuleWidthE) {
-        const bool   spacing = item == lefiGeomLayerMinSpacingE;
-        const double v       = spacing ? geom.getLayerMinSpacing(i) : geom.getLayerRuleWidth(i);
-        if (layer.empty() || rule.kind != Obstruction_rule::layer_default || !std::isfinite(v) || v < 0) {
+        const bool spacing = item == lefiGeomLayerMinSpacingE;
+        const double v =
+            spacing ? geom.getLayerMinSpacing(i) : geom.getLayerRuleWidth(i);
+        if (layer.empty() || rule.kind != Obstruction_rule::layer_default ||
+            !std::isfinite(v) || v < 0) {
           throw std::invalid_argument("invalid LEF layer rule");
         }
-        rule.kind     = spacing ? Obstruction_rule::spacing : Obstruction_rule::design_rule_width;
+        rule.kind = spacing ? Obstruction_rule::spacing
+                            : Obstruction_rule::design_rule_width;
         rule.pin_rule = pin_name != nullptr;
         rule.microns = v;
         continue;
       }
-      const auto append = [&](const auto& g, const Shape& shape) {
+      const auto append = [&](const auto &g, const Shape &shape) {
         if (shape.layer.empty() || shape.rect.empty()) {
           throw std::invalid_argument("empty layer or geometry");
         }
@@ -1067,27 +1155,27 @@ int read_macro_geometry(LefContext& c, const lefiGeometries& geom, const char* p
         qualified.mask = mask;
         return qualified;
       };
-      const auto draw = [&](const auto& g, const std::vector<Rect>& rects) {
+      const auto draw = [&](const auto &g, const std::vector<Rect> &rects) {
         const auto qualified = shape_rule(g.colorMask);
-        for (const auto& box : rects) {
+        for (const auto &box : rects) {
           append(g, {layer, box, qualified});
         }
       };
-      const auto rect = [&](const auto& g) {
-        // LEF gives two opposite corners; either diagonal describes the same rectangle.
-        const Shape shape{
-            layer,
-            {std::min(g.xl, g.xh), std::min(g.yl, g.yh), std::max(g.xl, g.xh), std::max(g.yl, g.yh)},
-            shape_rule(g.colorMask)
-        };
+      const auto rect = [&](const auto &g) {
+        // LEF gives two opposite corners; either diagonal describes the same
+        // rectangle.
+        const Shape shape{layer,
+                          {std::min(g.xl, g.xh), std::min(g.yl, g.yh),
+                           std::max(g.xl, g.xh), std::max(g.yl, g.yh)},
+                          shape_rule(g.colorMask)};
         if ((g.xl == g.xh || g.yl == g.yh) && !layer.empty()) {
           const auto begin = shapes.size();
           append_geometry(shapes, shape, g);
           if (!pin_name) {
             macro.blocked_layers.insert(layer);
-            for (size_t i = begin; i < shapes.size(); ++i) {
-              auto& r = shapes[i].rect;
-              macro.line_obstructions.emplace(i, r);
+            for (size_t k = begin; k < shapes.size(); ++k) {
+              auto &r = shapes[k].rect;
+              macro.line_obstructions.emplace(k, r);
               if (r.xl == r.xh) {
                 r.xl -= 1. / c.tech.dbu;
                 r.xh += 1. / c.tech.dbu;
@@ -1102,124 +1190,172 @@ int read_macro_geometry(LefContext& c, const lefiGeometries& geom, const char* p
           append(g, shape);
         }
       };
-      const auto path = [&](const auto& g) { draw(g, path_rectangles(g, width)); };
-      const auto poly = [&](const auto& g) {
+      const auto path = [&](const auto &g) {
+        draw(g, path_rectangles(g, width));
+      };
+      const auto poly = [&](const auto &g) {
         if (manhattan_polygon(g.numPoints, g.x, g.y)) {
-          draw(g, polygon_rectangles(g.numPoints, g.x, g.y, c.tech.dbu, !pin_name));
+          draw(g, polygon_rectangles(g.numPoints, g.x, g.y, c.tech.dbu,
+                                     !pin_name));
           return;
         }
         if (layer.empty()) {
           throw std::invalid_argument("LEF polygon without layer");
         }
         std::vector<Rect> fringe;
-        auto              pieces = polygon_rectangles(g.numPoints, g.x, g.y, c.tech.dbu, !pin_name, pin_name ? &fringe : nullptr);
+        auto pieces =
+            polygon_rectangles(g.numPoints, g.x, g.y, c.tech.dbu, !pin_name,
+                               pin_name ? &fringe : nullptr);
         if (pieces.empty()) {
-          // A sub-DBU pin has no rectangular landing. Keep its location for placement.
+          // A sub-DBU pin has no rectangular landing. Keep its location for
+          // placement.
           if (!pin_name || fringe.empty()) {
             throw std::invalid_argument("empty LEF polygon");
           }
           pieces.push_back({g.x[0], g.y[0], g.x[0], g.y[0]});
         }
-        const auto qualified   = shape_rule(g.colorMask);
-        auto&      projections = pin_name ? macro.pins.at(pin_name).polygons : macro.obstruction_polygons;
-        size_t     copies      = (max_geometry_pieces - shapes.size()) / pieces.size();
+        const auto qualified = shape_rule(g.colorMask);
+        auto &projections = pin_name ? macro.pins.at(pin_name).polygons
+                                     : macro.obstruction_polygons;
+        size_t copies = (max_geometry_pieces - shapes.size()) / pieces.size();
         if (!fringe.empty()) {
-          copies = std::min(copies, (max_geometry_pieces - macro.obstructions.size()) / fringe.size());
+          copies = std::min(copies,
+                            (max_geometry_pieces - macro.obstructions.size()) /
+                                fringe.size());
         }
         geometry_offsets(g, copies, [&](double dx, double dy) {
-          auto& vertices = projections.emplace(shapes.size(), Polygon_projection{pieces.size(), {}}).first->second.vertices;
+          auto &vertices =
+              projections
+                  .emplace(shapes.size(), Polygon_projection{pieces.size(), {}})
+                  .first->second.vertices;
           for (int k = 0; k < g.numPoints; ++k) {
             vertices.emplace_back(g.x[k] + dx, g.y[k] + dy);
           }
-          for (const auto& piece : pieces) {
+          for (const auto &piece : pieces) {
             shapes.push_back({layer, piece.translated(dx, dy), qualified});
           }
           if (!pin_name || !fringe.empty()) {
             macro.blocked_layers.insert(layer);
           }
           if (!fringe.empty()) {
-            macro.obstruction_polygons.emplace(macro.obstructions.size(), Polygon_projection{fringe.size(), {}});
-            for (const auto& piece : fringe) {
-              macro.obstructions.push_back({layer, piece.translated(dx, dy), qualified});
+            macro.obstruction_polygons.emplace(
+                macro.obstructions.size(),
+                Polygon_projection{fringe.size(), {}});
+            for (const auto &piece : fringe) {
+              macro.obstructions.push_back(
+                  {layer, piece.translated(dx, dy), qualified});
             }
           }
         });
       };
-      const auto via = [&](const auto& g) {
+      const auto via = [&](const auto &g) {
         const auto it = c.tech.vias.find(g.name);
-        if (it == c.tech.vias.end() || std::ranges::any_of(it->second.unsupported, [&](const auto& feature) {
-              return pin_name || feature != "diagonal VIA POLYGON";
-            })) {
-          throw std::invalid_argument("unknown or unsupported via " + std::string(g.name));
+        if (it == c.tech.vias.end() ||
+            std::ranges::any_of(
+                it->second.unsupported, [&](const auto &feature) {
+                  return pin_name || feature != "diagonal VIA POLYGON";
+                })) {
+          throw std::invalid_argument("unknown or unsupported via " +
+                                      std::string(g.name));
         }
         std::vector<std::string> metals;
-        for (const auto& metal : c.tech.routing_layers) {
-          if (std::ranges::any_of(it->second.shapes, [&](const auto& sh) { return sh.layer == metal; })) {
+        for (const auto &metal : c.tech.routing_layers) {
+          if (std::ranges::any_of(it->second.shapes, [&](const auto &sh) {
+                return sh.layer == metal;
+              })) {
             metals.push_back(metal);
           }
         }
-        std::map<std::string, const Shape*> first;
-        for (const auto& shape : it->second.shapes) {
-          auto& base = first[shape.layer];
-          if (!base || std::tie(shape.rect.yl, shape.rect.xl) < std::tie(base->rect.yl, base->rect.xl)) {
+        std::map<std::string, const Shape *> first;
+        for (const auto &shape : it->second.shapes) {
+          auto &base = first[shape.layer];
+          if (!base || std::tie(shape.rect.yl, shape.rect.xl) <
+                           std::tie(base->rect.yl, base->rect.xl)) {
             base = &shape;
           }
         }
         for (auto shape : it->second.shapes) {
-          shape.rect          = shape.rect.translated(g.x, g.y);
-          const int  mask     = c.tech.cut_layers.contains(shape.layer)           ? g.cutMaskNum
-                                 : !metals.empty() && metals.back() == shape.layer ? g.topMaskNum
-                                                                                   : g.bottomMaskNum;
+          shape.rect = shape.rect.translated(g.x, g.y);
+          const int mask = c.tech.cut_layers.contains(shape.layer)
+                               ? g.cutMaskNum
+                           : !metals.empty() && metals.back() == shape.layer
+                               ? g.topMaskNum
+                               : g.bottomMaskNum;
           const auto original = shape.obstruction_rule.mask;
-          const auto base     = first.at(shape.layer)->obstruction_rule.mask;
-          const auto colors   = c.tech.layer_masks.contains(shape.layer) ? c.tech.layer_masks.at(shape.layer) : 1;
+          const auto base = first.at(shape.layer)->obstruction_rule.mask;
+          const auto colors = c.tech.layer_masks.contains(shape.layer)
+                                  ? c.tech.layer_masks.at(shape.layer)
+                                  : 1;
           if (mask > colors) {
             throw std::invalid_argument("VIA mask exceeds layer mask count");
           }
-          shape.obstruction_rule.mask = c.tech.cut_layers.contains(shape.layer) && mask && original && base
-                                            ? 1 + (int64_t(original) - base + mask - 1 + colors) % colors
-                                            : mask;
+          shape.obstruction_rule.mask =
+              c.tech.cut_layers.contains(shape.layer) && mask && original &&
+                      base
+                  ? 1 + (int64_t(original) - base + mask - 1 + colors) % colors
+                  : mask;
           append(g, shape);
         }
       };
       switch (item) {
-        case lefiGeomRectE       : rect(*geom.getRect(i)); break;
-        case lefiGeomRectIterE   : rect(*geom.getRectIter(i)); break;
-        case lefiGeomPathE       : path(*geom.getPath(i)); break;
-        case lefiGeomPathIterE   : path(*geom.getPathIter(i)); break;
-        case lefiGeomPolygonE    : poly(*geom.getPolygon(i)); break;
-        case lefiGeomPolygonIterE: poly(*geom.getPolygonIter(i)); break;
-        case lefiGeomViaE        : via(*geom.getVia(i)); break;
-        case lefiGeomViaIterE    : via(*geom.getViaIter(i)); break;
-        case lefiGeomClassE:
-          if (pin_name) {
-            macro.pins.at(pin_name).ports.back().klass = geom.getClass(i);
-          }
-          break;
-        default: throw std::invalid_argument("unknown LEF geometry");
+      case lefiGeomRectE:
+        rect(*geom.getRect(i));
+        break;
+      case lefiGeomRectIterE:
+        rect(*geom.getRectIter(i));
+        break;
+      case lefiGeomPathE:
+        path(*geom.getPath(i));
+        break;
+      case lefiGeomPathIterE:
+        path(*geom.getPathIter(i));
+        break;
+      case lefiGeomPolygonE:
+        poly(*geom.getPolygon(i));
+        break;
+      case lefiGeomPolygonIterE:
+        poly(*geom.getPolygonIter(i));
+        break;
+      case lefiGeomViaE:
+        via(*geom.getVia(i));
+        break;
+      case lefiGeomViaIterE:
+        via(*geom.getViaIter(i));
+        break;
+      case lefiGeomClassE:
+        if (pin_name) {
+          macro.pins.at(pin_name).ports.back().klass = geom.getClass(i);
+        }
+        break;
+      default:
+        throw std::invalid_argument("unknown LEF geometry");
       }
     }
-  } catch (const std::exception& e) {
-    c.error = c.macro + (pin_name ? "/" + std::string(pin_name) : "/OBS") + "/" + layer + ": " + e.what();
+  } catch (const std::exception &e) {
+    c.error = c.macro + (pin_name ? "/" + std::string(pin_name) : "/OBS") +
+              "/" + layer + ": " + e.what();
     return 1;
   }
   return 0;
 }
-int obstruction_cb(lefrCallbackType_e, lefiObstruction* obs, lefiUserData data) {
-  return read_macro_geometry(*static_cast<LefContext*>(data), *obs->geometries(), nullptr);
+int obstruction_cb(lefrCallbackType_e, lefiObstruction *obs,
+                   lefiUserData data) {
+  return read_macro_geometry(*static_cast<LefContext *>(data),
+                             *obs->geometries(), nullptr);
 }
-int pin_cb(lefrCallbackType_e, lefiPin* pin, lefiUserData data) {
-  auto& c = *static_cast<LefContext*>(data);
+int pin_cb(lefrCallbackType_e, lefiPin *pin, lefiUserData data) {
+  auto &c = *static_cast<LefContext *>(data);
   if (c.skip_macro) {
     return 0;
   }
-  auto& p = c.tech.macros.at(c.macro).pins[pin->name()];
+  auto &p = c.tech.macros.at(c.macro).pins[pin->name()];
   if (pin->hasDirection()) {
     p.direction = pin->direction();
     if (p.direction == "OUTPUT TRISTATE") {
-      // A tristate output still drives its net. Keep the direction comparable with "OUTPUT".
+      // A tristate output still drives its net. Keep the direction comparable
+      // with "OUTPUT".
       p.direction = "OUTPUT";
-      p.tristate  = true;
+      p.tristate = true;
     }
   }
   if (pin->hasUse()) {
@@ -1228,71 +1364,55 @@ int pin_cb(lefrCallbackType_e, lefiPin* pin, lefiUserData data) {
   if (pin->hasShape()) {
     p.shape = pin->shape();
   }
-  const auto read_antenna
-      = [&](const auto& model, auto count, auto value, auto layer, const char* keyword, const std::string& oxide) {
-          for (int i = 0; i < (model.*count)(); ++i) {
-            const char* name = (model.*layer)(i);
-            p.antenna[oxide].push_back({keyword, name ? name : "", (model.*value)(i)});
-          }
-        };
-  read_antenna(*pin,
-               &lefiPin::numAntennaPartialMetalArea,
+  const auto read_antenna = [&](const auto &model, auto count, auto value,
+                                auto layer, const char *keyword,
+                                const std::string &oxide) {
+    for (int i = 0; i < (model.*count)(); ++i) {
+      const char *name = (model.*layer)(i);
+      p.antenna[oxide].push_back(
+          {keyword, name ? name : "", (model.*value)(i)});
+    }
+  };
+  read_antenna(*pin, &lefiPin::numAntennaPartialMetalArea,
                &lefiPin::antennaPartialMetalArea,
                &lefiPin::antennaPartialMetalAreaLayer,
-               "ANTENNAPARTIALMETALAREA",
-               "");
-  read_antenna(*pin,
-               &lefiPin::numAntennaPartialMetalSideArea,
+               "ANTENNAPARTIALMETALAREA", "");
+  read_antenna(*pin, &lefiPin::numAntennaPartialMetalSideArea,
                &lefiPin::antennaPartialMetalSideArea,
                &lefiPin::antennaPartialMetalSideAreaLayer,
-               "ANTENNAPARTIALMETALSIDEAREA",
-               "");
-  read_antenna(*pin,
-               &lefiPin::numAntennaPartialCutArea,
-               &lefiPin::antennaPartialCutArea,
-               &lefiPin::antennaPartialCutAreaLayer,
-               "ANTENNAPARTIALCUTAREA",
-               "");
-  read_antenna(*pin,
-               &lefiPin::numAntennaDiffArea,
-               &lefiPin::antennaDiffArea,
-               &lefiPin::antennaDiffAreaLayer,
-               "ANTENNADIFFAREA",
-               "");
+               "ANTENNAPARTIALMETALSIDEAREA", "");
+  read_antenna(
+      *pin, &lefiPin::numAntennaPartialCutArea, &lefiPin::antennaPartialCutArea,
+      &lefiPin::antennaPartialCutAreaLayer, "ANTENNAPARTIALCUTAREA", "");
+  read_antenna(*pin, &lefiPin::numAntennaDiffArea, &lefiPin::antennaDiffArea,
+               &lefiPin::antennaDiffAreaLayer, "ANTENNADIFFAREA", "");
   for (int i = 0; i < pin->numAntennaModel(); ++i) {
-    const auto&       model = *pin->antennaModel(i);
+    const auto &model = *pin->antennaModel(i);
     const std::string oxide = model.antennaOxide();
-    read_antenna(model,
-                 &lefiPinAntennaModel::numAntennaGateArea,
+    read_antenna(model, &lefiPinAntennaModel::numAntennaGateArea,
                  &lefiPinAntennaModel::antennaGateArea,
-                 &lefiPinAntennaModel::antennaGateAreaLayer,
-                 "ANTENNAGATEAREA",
+                 &lefiPinAntennaModel::antennaGateAreaLayer, "ANTENNAGATEAREA",
                  oxide);
-    read_antenna(model,
-                 &lefiPinAntennaModel::numAntennaMaxAreaCar,
+    read_antenna(model, &lefiPinAntennaModel::numAntennaMaxAreaCar,
                  &lefiPinAntennaModel::antennaMaxAreaCar,
                  &lefiPinAntennaModel::antennaMaxAreaCarLayer,
-                 "ANTENNAMAXAREACAR",
-                 oxide);
-    read_antenna(model,
-                 &lefiPinAntennaModel::numAntennaMaxSideAreaCar,
+                 "ANTENNAMAXAREACAR", oxide);
+    read_antenna(model, &lefiPinAntennaModel::numAntennaMaxSideAreaCar,
                  &lefiPinAntennaModel::antennaMaxSideAreaCar,
                  &lefiPinAntennaModel::antennaMaxSideAreaCarLayer,
-                 "ANTENNAMAXSIDEAREACAR",
-                 oxide);
-    read_antenna(model,
-                 &lefiPinAntennaModel::numAntennaMaxCutCar,
+                 "ANTENNAMAXSIDEAREACAR", oxide);
+    read_antenna(model, &lefiPinAntennaModel::numAntennaMaxCutCar,
                  &lefiPinAntennaModel::antennaMaxCutCar,
                  &lefiPinAntennaModel::antennaMaxCutCarLayer,
-                 "ANTENNAMAXCUTCAR",
-                 oxide);
+                 "ANTENNAMAXCUTCAR", oxide);
   }
   for (int i = 0; i < pin->numProperties(); ++i) {
     if (std::string_view(pin->propName(i)) == "LEF58_MUSTJOINALLPORTS") {
       std::istringstream value(pin->propValue(i));
-      std::string        keyword;
+      std::string keyword;
       value >> keyword;
-      p.must_join_all_ports = keyword == "MUSTJOINALLPORTS" || keyword == "MUSTJOINALLPORTS;";
+      p.must_join_all_ports =
+          keyword == "MUSTJOINALLPORTS" || keyword == "MUSTJOINALLPORTS;";
     }
   }
   for (int port = 0; port < pin->numPorts(); ++port) {
@@ -1302,86 +1422,83 @@ int pin_cb(lefrCallbackType_e, lefiPin* pin, lefiUserData data) {
       return 1;
     }
     if (p.shapes.size() == first) {
-      // A PORT without geometry offers no connection. It must not become a required MUSTJOINALLPORTS endpoint.
+      // A PORT without geometry offers no connection. It must not become a
+      // required MUSTJOINALLPORTS endpoint.
       p.ports.pop_back();
     }
   }
   return 0;
 }
 struct DefContext {
-  Floorplan   fp;
+  Floorplan fp;
   std::string error;
-  bool        snapshot = false;
+  bool snapshot = false;
 };
 int def_units_cb(defrCallbackType_e, double units, defiUserData data) {
-  static_cast<DefContext*>(data)->fp.dbu = std::llround(units);
+  static_cast<DefContext *>(data)->fp.dbu = std::llround(units);
   return 0;
 }
-int def_design_cb(defrCallbackType_e, const char* name, defiUserData data) {
-  static_cast<DefContext*>(data)->fp.design = name;
+int def_design_cb(defrCallbackType_e, const char *name, defiUserData data) {
+  static_cast<DefContext *>(data)->fp.design = name;
   return 0;
 }
-int die_cb(defrCallbackType_e, defiBox* box, defiUserData data) {
-  auto& c = *static_cast<DefContext*>(data);
+int die_cb(defrCallbackType_e, defiBox *box, defiUserData data) {
+  auto &c = *static_cast<DefContext *>(data);
   if (box->getPoint().numPoints != 2 && box->getPoint().numPoints != 4) {
     c.error = "only rectangular DEF DIEAREA is supported";
     return 1;
   }
   auto points = box->getPoint();
-  c.fp.die    = {static_cast<double>(box->xl()),
-                 static_cast<double>(box->yl()),
-                 static_cast<double>(box->xh()),
-                 static_cast<double>(box->yh())};
+  c.fp.die = {static_cast<double>(box->xl()), static_cast<double>(box->yl()),
+              static_cast<double>(box->xh()), static_cast<double>(box->yh())};
   for (int i = 0; i < points.numPoints; ++i) {
-    if ((points.x[i] != c.fp.die.xl && points.x[i] != c.fp.die.xh) || (points.y[i] != c.fp.die.yl && points.y[i] != c.fp.die.yh)) {
+    if ((points.x[i] != c.fp.die.xl && points.x[i] != c.fp.die.xh) ||
+        (points.y[i] != c.fp.die.yl && points.y[i] != c.fp.die.yh)) {
       c.error = "nonrectangular DEF DIEAREA is unsupported";
       return 1;
     }
   }
   return 0;
 }
-int row_cb(defrCallbackType_e, defiRow* row, defiUserData data) {
-  auto& c = *static_cast<DefContext*>(data);
+int row_cb(defrCallbackType_e, defiRow *row, defiUserData data) {
+  auto &c = *static_cast<DefContext *>(data);
   if (!row->hasDoStep() || row->yNum() != 1) {
     c.error = "DEF ROW must use DO count BY 1";
     return 1;
   }
-  c.fp.rows.push_back({row->name(),
-                       row->macro(),
-                       std::llround(row->x()),
-                       std::llround(row->y()),
-                       std::llround(row->xNum()),
+  c.fp.rows.push_back({row->name(), row->macro(), std::llround(row->x()),
+                       std::llround(row->y()), std::llround(row->xNum()),
                        std::llround(row->xStep()),
                        parse_orientation(row->orientStr())});
   return 0;
 }
-int track_cb(defrCallbackType_e, defiTrack* track, defiUserData data) {
-  auto& fp = static_cast<DefContext*>(data)->fp;
+int track_cb(defrCallbackType_e, defiTrack *track, defiUserData data) {
+  auto &fp = static_cast<DefContext *>(data)->fp;
   for (int i = 0; i < track->numLayers(); ++i) {
-    fp.tracks.push_back({track->macro(),
-                         track->layer(i),
-                         std::llround(track->x()),
-                         std::llround(track->xNum()),
-                         std::llround(track->xStep()),
-                         track->firstTrackMask(),
+    fp.tracks.push_back({track->macro(), track->layer(i),
+                         std::llround(track->x()), std::llround(track->xNum()),
+                         std::llround(track->xStep()), track->firstTrackMask(),
                          track->sameMask() != 0});
   }
   return 0;
 }
-int gcell_grid_cb(defrCallbackType_e, defiGcellGrid* grid, defiUserData data) {
-  auto& c = *static_cast<DefContext*>(data);
-  if (grid->xNum() <= 0 || !std::isfinite(grid->xStep()) || grid->xStep() <= 0 || std::round(grid->xStep()) != grid->xStep()) {
+int gcell_grid_cb(defrCallbackType_e, defiGcellGrid *grid, defiUserData data) {
+  auto &c = *static_cast<DefContext *>(data);
+  if (grid->xNum() <= 0 || !std::isfinite(grid->xStep()) ||
+      grid->xStep() <= 0 || std::round(grid->xStep()) != grid->xStep()) {
     c.error = "DEF GCELLGRID requires positive integral count/step";
     return 1;
   }
-  c.fp.gcell_grid.push_back({grid->macro(), grid->x(), grid->xNum(), std::llround(grid->xStep())});
+  c.fp.gcell_grid.push_back(
+      {grid->macro(), grid->x(), grid->xNum(), std::llround(grid->xStep())});
   return 0;
 }
-// The writer escapes a bare `/` inside a name, since `/` is the DIVIDERCHAR. Undo exactly that pair on reading, so a
-// name with `/` (a flattened netlist has them) reads back as it was written. Every other escape is retained.
-std::string plain_divider(const char* text) {
+// The writer escapes a bare `/` inside a name, since `/` is the DIVIDERCHAR.
+// Undo exactly that pair on reading, so a name with `/` (a flattened netlist
+// has them) reads back as it was written. Every other escape is retained.
+std::string plain_divider(const char *text) {
   std::string out;
-  for (const char* p = text; *p; ++p) {
+  for (const char *p = text; *p; ++p) {
     if (p[0] == '\\' && p[1] != 0) {
       if (p[1] != '/') {
         out += '\\';
@@ -1393,55 +1510,58 @@ std::string plain_divider(const char* text) {
   }
   return out;
 }
-int component_cb(defrCallbackType_e, defiComponent* component, defiUserData data) {
-  auto&     c = *static_cast<DefContext*>(data);
+int component_cb(defrCallbackType_e, defiComponent *component,
+                 defiUserData data) {
+  auto &c = *static_cast<DefContext *>(data);
   Ann_place p;
-  p.x           = component->placementX();
-  p.y           = component->placementY();
+  p.x = component->placementX();
+  p.y = component->placementY();
   p.orientation = parse_orientation(component->placementOrientStr());
-  p.status      = component->isFixed() || component->isCover() ? Status::FIXED
-                  : component->isPlaced()                      ? Status::PLACED
-                                                               : Status::UNPLACED;
-  c.fp.components.push_back({plain_divider(component->id()), component->name(), p});
+  p.status = component->isFixed() || component->isCover() ? Status::FIXED
+             : component->isPlaced()                      ? Status::PLACED
+                                                          : Status::UNPLACED;
+  c.fp.components.push_back(
+      {plain_divider(component->id()), component->name(), p});
   return 0;
 }
-int terminal_cb(defrCallbackType_e, defiPin* pin, defiUserData data) {
-  auto&    c = *static_cast<DefContext*>(data);
+int terminal_cb(defrCallbackType_e, defiPin *pin, defiUserData data) {
+  auto &c = *static_cast<DefContext *>(data);
   Terminal p;
   p.name = plain_divider(pin->pinName());
-  p.net  = plain_divider(pin->netName());
+  p.net = plain_divider(pin->netName());
   if (pin->hasDirection()) {
     p.direction = pin->direction();
   }
   if (pin->hasUse()) {
     p.use = pin->use();
   }
-  const auto placement = [&](const auto* item) {
+  const auto placement = [&](const auto *item) {
     if (item->hasPlacement()) {
-      p.x           = item->placementX();
-      p.y           = item->placementY();
+      p.x = item->placementX();
+      p.y = item->placementY();
       p.orientation = parse_orientation(item->orientStr());
-      p.status      = item->isFixed() || item->isCover() ? Status::FIXED : item->isPlaced() ? Status::PLACED : Status::UNPLACED;
+      p.status = item->isFixed() || item->isCover() ? Status::FIXED
+                 : item->isPlaced()                 ? Status::PLACED
+                                                    : Status::UNPLACED;
     }
   };
-  const auto shapes = [&](const auto* item) {
+  const auto shapes = [&](const auto *item) {
     for (int i = 0; i < item->numLayer(); ++i) {
       int xl, yl, xh, yh;
       item->bounds(i, &xl, &yl, &xh, &yh);
-      p.shapes.push_back({
-          item->layer(i),
-          {double(xl), double(yl), double(xh), double(yh)}
-      });
+      p.shapes.push_back(
+          {item->layer(i), {double(xl), double(yl), double(xh), double(yh)}});
     }
   };
   placement(pin);
   shapes(pin);
   if (pin->numPorts() > 1 || (pin->numPorts() && pin->numLayer())) {
-    c.error = "DEF PIN with multiple ports or mixed direct/PORT geometry is unsupported";
+    c.error = "DEF PIN with multiple ports or mixed direct/PORT geometry is "
+              "unsupported";
     return 1;
   }
   if (pin->numPorts() == 1) {
-    const auto* port = pin->pinPort(0);
+    const auto *port = pin->pinPort(0);
     if (port->numPolygons() || port->numVias()) {
       c.error = "DEF PIN PORT requires rectangular LAYER shapes";
       return 1;
@@ -1454,18 +1574,24 @@ int terminal_cb(defrCallbackType_e, defiPin* pin, defiUserData data) {
   c.fp.terminals.push_back(std::move(p));
   return 0;
 }
-int nondefault_cb(defrCallbackType_e, defiNonDefault* source, defiUserData data) {
-  auto& c = *static_cast<DefContext*>(data);
-  if ((!c.snapshot && source->hasHardspacing()) || source->numProps() || source->numVias() || source->numViaRules() || source->numMinCuts()
-      || !source->numLayers() || c.fp.nondefault_rules.contains(source->name())) {
+int nondefault_cb(defrCallbackType_e, defiNonDefault *source,
+                  defiUserData data) {
+  auto &c = *static_cast<DefContext *>(data);
+  if ((!c.snapshot && source->hasHardspacing()) || source->numProps() ||
+      source->numVias() || source->numViaRules() || source->numMinCuts() ||
+      !source->numLayers() || c.fp.nondefault_rules.contains(source->name())) {
     c.error = "unsupported or duplicate DEF nondefault rule";
     return 1;
   }
   std::map<std::string, int64_t> widths;
   Snapshot_ndr::Spacing spacing{source->hasHardspacing() != 0, {}};
   for (int i = 0; i < source->numLayers(); ++i) {
-    if (source->hasLayerDiagWidth(i) || (source->hasLayerSpacing(i) && (!c.snapshot || source->layerSpacingVal(i) < 0)) || source->hasLayerWireExt(i) || source->layerWidthVal(i) <= 0
-        || !widths.emplace(source->layerName(i), source->layerWidthVal(i)).second) {
+    if (source->hasLayerDiagWidth(i) ||
+        (source->hasLayerSpacing(i) &&
+         (!c.snapshot || source->layerSpacingVal(i) < 0)) ||
+        source->hasLayerWireExt(i) || source->layerWidthVal(i) <= 0 ||
+        !widths.emplace(source->layerName(i), source->layerWidthVal(i))
+             .second) {
       c.error = "unsupported DEF nondefault layer rule";
       return 1;
     }
@@ -1479,20 +1605,23 @@ int nondefault_cb(defrCallbackType_e, defiNonDefault* source, defiUserData data)
   c.fp.nondefault_rules.emplace(source->name(), std::move(widths));
   return 0;
 }
-int net_cb(defrCallbackType_e kind, defiNet* net, defiUserData data) {
-  auto& c = *static_cast<DefContext*>(data);
-  Net   n;
+int net_cb(defrCallbackType_e kind, defiNet *net, defiUserData data) {
+  auto &c = *static_cast<DefContext *>(data);
+  Net n;
   n.name = plain_divider(net->name());
   if (net->hasUse()) {
     n.use = net->use();
   }
   for (int i = 0; i < net->numConnections(); ++i) {
-    n.connections.push_back({plain_divider(net->instance(i)), plain_divider(net->pin(i))});
+    n.connections.push_back(
+        {plain_divider(net->instance(i)), plain_divider(net->pin(i))});
   }
   // Never silently drop a route feature: doing so could open a FIXED net or
   // erase a power-grid obstruction while leaving the handoff apparently valid.
-  if (net->hasSubnets() || (net->hasNonDefaultRule() && (!c.snapshot || kind == defrSNetCbkType)) || net->numPolygons() || net->numRectangles() || net->numShields()
-      || net->numNoShields() || net->numPaths()) {
+  if (net->hasSubnets() ||
+      (net->hasNonDefaultRule() && (!c.snapshot || kind == defrSNetCbkType)) ||
+      net->numPolygons() || net->numRectangles() || net->numShields() ||
+      net->numNoShields() || net->numPaths()) {
     c.error = "unsupported DEF routing geometry on net " + n.name;
     return 1;
   }
@@ -1500,87 +1629,107 @@ int net_cb(defrCallbackType_e kind, defiNet* net, defiUserData data) {
     c.fp.snapshot_ndr.net_rules.emplace(n.name.str(), net->nonDefaultRule());
   }
   for (int i = 0; i < net->numWires(); ++i) {
-    auto* input = net->wire(i);
-    Wire  wire;
+    auto *input = net->wire(i);
+    Wire wire;
     wire.type = input->wireType();
     if (wire.type != "FIXED" && wire.type != "ROUTED" && wire.type != "COVER") {
       c.error = "unsupported DEF wire type on net " + n.name;
       return 1;
     }
     for (int j = 0; j < input->numPaths(); ++j) {
-      auto*      source = input->path(j);
+      auto *source = input->path(j);
       Route_path path;
       source->initTraverse();
-      for (int token = source->next(); token != DEFIPATH_DONE; token = source->next()) {
+      for (int token = source->next(); token != DEFIPATH_DONE;
+           token = source->next()) {
         switch (token) {
-          case DEFIPATH_TAPER:
-            if (!c.snapshot || !net->hasNonDefaultRule()) {
-              c.error = "DEF path TAPER needs a snapshot net with a nondefault rule";
-              return 1;
-            }
-            path.taper = true;
-            break;
-          case DEFIPATH_TAPERRULE : path.taper_rule = source->getTaperRule(); break;
-          case DEFIPATH_LAYER     : path.layer = source->getLayer(); break;
-          case DEFIPATH_WIDTH     : path.width = source->getWidth(); break;
-          case DEFIPATH_SHAPE     : path.shape = source->getShape(); break;
-          case DEFIPATH_POINT     :
-          case DEFIPATH_FLUSHPOINT: {
-            int         x, y, extension = 0;
-            Route_point point;
-            if (token == DEFIPATH_FLUSHPOINT) {
-              source->getFlushPoint(&x, &y, &extension);
-              point.extension = extension;
-            } else {
-              source->getPoint(&x, &y);
-            }
-            point.x = x;
-            point.y = y;
-            path.steps.emplace_back(point);
-            break;
+        case DEFIPATH_TAPER:
+          if (!c.snapshot || !net->hasNonDefaultRule()) {
+            c.error =
+                "DEF path TAPER needs a snapshot net with a nondefault rule";
+            return 1;
           }
-          case DEFIPATH_RECT: {
-            int xl, yl, xh, yh;
-            source->getViaRect(&xl, &yl, &xh, &yh);
-            path.steps.emplace_back(Route_rect{xl, yl, xh, yh});
-            break;
+          path.taper = true;
+          break;
+        case DEFIPATH_TAPERRULE:
+          path.taper_rule = source->getTaperRule();
+          break;
+        case DEFIPATH_LAYER:
+          path.layer = source->getLayer();
+          break;
+        case DEFIPATH_WIDTH:
+          path.width = source->getWidth();
+          break;
+        case DEFIPATH_SHAPE:
+          path.shape = source->getShape();
+          break;
+        case DEFIPATH_POINT:
+        case DEFIPATH_FLUSHPOINT: {
+          int x, y, extension = 0;
+          Route_point point;
+          if (token == DEFIPATH_FLUSHPOINT) {
+            source->getFlushPoint(&x, &y, &extension);
+            point.extension = extension;
+          } else {
+            source->getPoint(&x, &y);
           }
-          case DEFIPATH_VIA: path.steps.emplace_back(Route_via{source->getVia()}); break;
-          case DEFIPATH_VIAROTATION:
-            if (path.steps.empty() || !std::holds_alternative<Route_via>(path.steps.back())) {
-              c.error = "DEF via orientation without via on net " + n.name;
-              return 1;
-            }
-            std::get<Route_via>(path.steps.back()).orientation = parse_orientation(source->getViaRotationStr());
-            break;
-          default: c.error = "unsupported DEF path token " + std::to_string(token) + " on net " + n.name; return 1;
+          point.x = x;
+          point.y = y;
+          path.steps.emplace_back(point);
+          break;
+        }
+        case DEFIPATH_RECT: {
+          int xl, yl, xh, yh;
+          source->getViaRect(&xl, &yl, &xh, &yh);
+          path.steps.emplace_back(Route_rect{xl, yl, xh, yh});
+          break;
+        }
+        case DEFIPATH_VIA:
+          path.steps.emplace_back(Route_via{source->getVia()});
+          break;
+        case DEFIPATH_VIAROTATION:
+          if (path.steps.empty() ||
+              !std::holds_alternative<Route_via>(path.steps.back())) {
+            c.error = "DEF via orientation without via on net " + n.name;
+            return 1;
+          }
+          std::get<Route_via>(path.steps.back()).orientation =
+              parse_orientation(source->getViaRotationStr());
+          break;
+        default:
+          c.error = "unsupported DEF path token " + std::to_string(token) +
+                    " on net " + n.name;
+          return 1;
         }
       }
       wire.paths.push_back(std::move(path));
     }
     n.wires.push_back(std::move(wire));
   }
-  (kind == defrSNetCbkType ? c.fp.special_nets : c.fp.nets).push_back(std::move(n));
+  (kind == defrSNetCbkType ? c.fp.special_nets : c.fp.nets)
+      .push_back(std::move(n));
   return 0;
 }
-int via_cb(defrCallbackType_e, defiVia* source, defiUserData data) {
-  auto& c = *static_cast<DefContext*>(data);
-  Via   via;
+int via_cb(defrCallbackType_e, defiVia *source, defiUserData data) {
+  auto &c = *static_cast<DefContext *>(data);
+  Via via;
   via.name = source->name();
-  if (source->numPolygons() || source->hasPattern() || source->hasCutPattern()) {
+  if (source->numPolygons() || source->hasPattern() ||
+      source->hasCutPattern()) {
     c.error = "unsupported DEF via geometry: " + via.name;
     return 1;
   }
   if (source->hasViaRule()) {
     Generated_via g;
-    char *        rule, *bottom, *cut, *top;
-    int           sx, sy, dx, dy, bx, by, tx, ty;
-    source->viaRule(&rule, &sx, &sy, &bottom, &cut, &top, &dx, &dy, &bx, &by, &tx, &ty);
-    g.rule        = rule;
-    g.layers      = {bottom, cut, top};
-    g.cut_size    = {sx, sy};
+    char *rule, *bottom, *cut, *top;
+    int sx, sy, dx, dy, bx, by, tx, ty;
+    source->viaRule(&rule, &sx, &sy, &bottom, &cut, &top, &dx, &dy, &bx, &by,
+                    &tx, &ty);
+    g.rule = rule;
+    g.layers = {bottom, cut, top};
+    g.cut_size = {sx, sy};
     g.cut_spacing = {dx, dy};
-    g.enclosure   = {bx, by, tx, ty};
+    g.enclosure = {bx, by, tx, ty};
     if (source->hasRowCol()) {
       source->rowCol(&sx, &sy);
       g.row_col = {sx, sy};
@@ -1600,19 +1749,18 @@ int via_cb(defrCallbackType_e, defiVia* source, defiUserData data) {
       c.error = "unsupported DEF masked via: " + via.name;
       return 1;
     }
-    char* layer;
-    int   xl, yl, xh, yh;
+    char *layer;
+    int xl, yl, xh, yh;
     source->layer(i, &layer, &xl, &yl, &xh, &yh);
-    via.shapes.push_back({
-        layer,
-        {double(xl), double(yl), double(xh), double(yh)}
-    });
+    via.shapes.push_back(
+        {layer, {double(xl), double(yl), double(xh), double(yh)}});
   }
   c.fp.vias.push_back(std::move(via));
   return 0;
 }
-int blockage_snapshot_cb(defrCallbackType_e, defiBlockage* input, defiUserData data) {
-  auto&    c = *static_cast<DefContext*>(data);
+int blockage_snapshot_cb(defrCallbackType_e, defiBlockage *input,
+                         defiUserData data) {
+  auto &c = *static_cast<DefContext *>(data);
   Blockage b;
   b.placement = input->hasPlacement();
   if (bool(input->hasLayer()) == b.placement) {
@@ -1623,12 +1771,13 @@ int blockage_snapshot_cb(defrCallbackType_e, defiBlockage* input, defiUserData d
     b.layer = input->layerName();
   }
   if (input->hasComponent()) {
-    b.component = plain_divider(b.placement ? input->placementComponentName() : input->layerComponentName());
+    b.component = plain_divider(b.placement ? input->placementComponentName()
+                                            : input->layerComponentName());
   }
-  b.soft      = input->hasSoft();
-  b.slots     = input->hasSlots();
-  b.fills     = input->hasFills();
-  b.pushdown  = input->hasPushdown();
+  b.soft = input->hasSoft();
+  b.slots = input->hasSlots();
+  b.fills = input->hasFills();
+  b.pushdown = input->hasPushdown();
   b.except_pg = input->hasExceptpgnet();
   if (input->hasPartial()) {
     b.partial_density = input->placementMaxDensity();
@@ -1643,11 +1792,12 @@ int blockage_snapshot_cb(defrCallbackType_e, defiBlockage* input, defiUserData d
     b.mask = input->mask();
   }
   for (int i = 0; i < input->numRectangles(); ++i) {
-    b.rectangles.push_back({double(input->xl(i)), double(input->yl(i)), double(input->xh(i)), double(input->yh(i))});
+    b.rectangles.push_back({double(input->xl(i)), double(input->yl(i)),
+                            double(input->xh(i)), double(input->yh(i))});
   }
   for (int i = 0; i < input->numPolygons(); ++i) {
-    const auto points  = input->getPolygon(i);
-    auto&      polygon = b.polygons.emplace_back();
+    const auto points = input->getPolygon(i);
+    auto &polygon = b.polygons.emplace_back();
     for (int j = 0; j < points.numPoints; ++j) {
       polygon.emplace_back(points.x[j], points.y[j]);
     }
@@ -1655,15 +1805,19 @@ int blockage_snapshot_cb(defrCallbackType_e, defiBlockage* input, defiUserData d
   c.fp.snapshot_blockages.push_back(std::move(b));
   return 0;
 }
-int blockage_cb(defrCallbackType_e, defiBlockage* blockage, defiUserData data) {
-  auto& c = *static_cast<DefContext*>(data);
+int blockage_cb(defrCallbackType_e, defiBlockage *blockage, defiUserData data) {
+  auto &c = *static_cast<DefContext *>(data);
   if (c.snapshot) {
     return blockage_snapshot_cb(defrBlockageCbkType, blockage, data);
   }
-  if (!blockage->hasPlacement() || blockage->hasLayer() || blockage->hasPartial() || blockage->hasPushdown() || blockage->hasSlots()
-      || blockage->hasFills() || blockage->hasExceptpgnet() || blockage->hasSpacing() || blockage->hasDesignRuleWidth()
-      || blockage->hasMask() || blockage->numPolygons() || !blockage->numRectangles()) {
-    c.error = "DEF BLOCKAGES support only hard/soft rectangular PLACEMENT constraints";
+  if (!blockage->hasPlacement() || blockage->hasLayer() ||
+      blockage->hasPartial() || blockage->hasPushdown() ||
+      blockage->hasSlots() || blockage->hasFills() ||
+      blockage->hasExceptpgnet() || blockage->hasSpacing() ||
+      blockage->hasDesignRuleWidth() || blockage->hasMask() ||
+      blockage->numPolygons() || !blockage->numRectangles()) {
+    c.error = "DEF BLOCKAGES support only hard/soft rectangular PLACEMENT "
+              "constraints";
     return 1;
   }
   Placement_blockage item;
@@ -1672,7 +1826,8 @@ int blockage_cb(defrCallbackType_e, defiBlockage* blockage, defiUserData data) {
     item.component = plain_divider(blockage->placementComponentName());
   }
   for (int i = 0; i < blockage->numRectangles(); ++i) {
-    const Rect rect{double(blockage->xl(i)), double(blockage->yl(i)), double(blockage->xh(i)), double(blockage->yh(i))};
+    const Rect rect{double(blockage->xl(i)), double(blockage->yl(i)),
+                    double(blockage->xh(i)), double(blockage->yh(i))};
     if (rect.xh <= rect.xl || rect.yh <= rect.yl) {
       c.error = "DEF placement blockage needs positive rectangular area";
       return 1;
@@ -1682,41 +1837,55 @@ int blockage_cb(defrCallbackType_e, defiBlockage* blockage, defiUserData data) {
   c.fp.blockages.push_back(std::move(item));
   return 0;
 }
-void validate_blockages(const Floorplan& fp) {
+void validate_blockages(const Floorplan &fp) {
   if (!fp.snapshot_ndr.net_rules.empty() || !fp.snapshot_ndr.spacing.empty()) {
-    throw std::invalid_argument("placement cannot consume snapshot nondefault routing constraints");
+    throw std::invalid_argument(
+        "placement cannot consume snapshot nondefault routing constraints");
   }
   if (!fp.snapshot_blockages.empty()) {
-    throw std::invalid_argument("placement cannot consume read-only DEF snapshot blockages");
+    throw std::invalid_argument(
+        "placement cannot consume read-only DEF snapshot blockages");
   }
-  for (const auto& blockage : fp.blockages) {
+  for (const auto &blockage : fp.blockages) {
     if (blockage.rectangles.empty()) {
       throw std::invalid_argument("placement blockage needs rectangles");
     }
-    if (!blockage.component.empty()
-        && std::none_of(fp.components.begin(), fp.components.end(), [&](const auto& c) { return c.name == blockage.component; })) {
-      throw std::invalid_argument("placement blockage references absent component: " + blockage.component);
+    if (!blockage.component.empty() &&
+        std::none_of(
+            fp.components.begin(), fp.components.end(),
+            [&](const auto &c) { return c.name == blockage.component; })) {
+      throw std::invalid_argument(
+          "placement blockage references absent component: " +
+          blockage.component);
     }
-    for (const auto& r : blockage.rectangles) {
-      const auto coordinate = [](double x) { return std::isfinite(x) && x >= INT_MIN && x <= INT_MAX && std::trunc(x) == x; };
-      if (!coordinate(r.xl) || !coordinate(r.yl) || !coordinate(r.xh) || !coordinate(r.yh) || r.xh <= r.xl || r.yh <= r.yl) {
-        throw std::invalid_argument("placement blockage needs positive integer-DBU rectangles");
+    for (const auto &r : blockage.rectangles) {
+      const auto coordinate = [](double x) {
+        return std::isfinite(x) && x >= INT_MIN && x <= INT_MAX &&
+               std::trunc(x) == x;
+      };
+      if (!coordinate(r.xl) || !coordinate(r.yl) || !coordinate(r.xh) ||
+          !coordinate(r.yh) || r.xh <= r.xl || r.yh <= r.yl) {
+        throw std::invalid_argument(
+            "placement blockage needs positive integer-DBU rectangles");
       }
     }
   }
 }
-std::string identifier(const std::string& text) {
-  // The text is already DEF-escaped (the reader retains escapes): copy `\x` pairs as-is and escape only bare specials.
+std::string identifier(const std::string &text) {
+  // The text is already DEF-escaped (the reader retains escapes): copy `\x`
+  // pairs as-is and escape only bare specials.
   std::string out;
   for (size_t i = 0; i < text.size(); ++i) {
     const unsigned char c = text[i];
     if (c == '\\') {
       out += '\\';
-      // A trailing lone backslash would escape the following separator, so escape it itself.
+      // A trailing lone backslash would escape the following separator, so
+      // escape it itself.
       out += i + 1 < text.size() ? text[++i] : '\\';
       continue;
     }
-    if (c <= ' ' || c == '(' || c == ')' || c == ';' || c == '+' || c == '/') {  // `/` is the DIVIDERCHAR
+    if (c <= ' ' || c == '(' || c == ')' || c == ';' || c == '+' ||
+        c == '/') { // `/` is the DIVIDERCHAR
       out += '\\';
     }
     out += char(c);
@@ -1726,70 +1895,92 @@ std::string identifier(const std::string& text) {
   }
   return out;
 }
-const char* status_name(Status status) { return status == Status::FIXED || status == Status::LOCKED ? "FIXED" : "PLACED"; }
-void        validate_wires(const Floorplan& fp, const std::vector<Net>& nets, bool special) {
-  for (const auto& net : nets) {
+const char *status_name(Status status) {
+  return status == Status::FIXED || status == Status::LOCKED ? "FIXED"
+                                                             : "PLACED";
+}
+void validate_wires(const Floorplan &fp, const std::vector<Net> &nets,
+                    bool special) {
+  for (const auto &net : nets) {
     const auto assignment = fp.snapshot_ndr.net_rules.find(net.name.str());
-    if (assignment != fp.snapshot_ndr.net_rules.end() && !fp.nondefault_rules.contains(assignment->second)) {
-      throw std::runtime_error("undefined DEF net nondefault rule on " + net.name);
+    if (assignment != fp.snapshot_ndr.net_rules.end() &&
+        !fp.nondefault_rules.contains(assignment->second)) {
+      throw std::runtime_error("undefined DEF net nondefault rule on " +
+                               net.name);
     }
-    for (const auto& wire : net.wires) {
-      if ((wire.type != "FIXED" && wire.type != "ROUTED" && wire.type != "COVER") || wire.paths.empty()) {
+    for (const auto &wire : net.wires) {
+      if ((wire.type != "FIXED" && wire.type != "ROUTED" &&
+           wire.type != "COVER") ||
+          wire.paths.empty()) {
         throw std::runtime_error("invalid DEF wire on net " + net.name);
       }
-      for (const auto& path : wire.paths) {
-        if (path.layer.empty() || path.steps.empty() || !std::holds_alternative<Route_point>(path.steps.front())
-            || (special && (!path.width || *path.width < 0)) || (!special && path.width)) {
+      for (const auto &path : wire.paths) {
+        if (path.layer.empty() || path.steps.empty() ||
+            !std::holds_alternative<Route_point>(path.steps.front()) ||
+            (special && (!path.width || *path.width < 0)) ||
+            (!special && path.width)) {
           throw std::runtime_error("invalid DEF path on net " + net.name);
         }
-        if (path.taper && (assignment == fp.snapshot_ndr.net_rules.end() || !path.taper_rule.empty() || special)) {
+        if (path.taper && (assignment == fp.snapshot_ndr.net_rules.end() ||
+                           !path.taper_rule.empty() || special)) {
           throw std::runtime_error("invalid DEF path TAPER on net " + net.name);
         }
-        if (!path.taper_rule.empty()
-            && (special || !fp.nondefault_rules.contains(path.taper_rule)
-                || !fp.nondefault_rules.at(path.taper_rule).contains(path.layer))) {
-          throw std::runtime_error("undefined or invalid DEF path taper rule on net " + net.name);
+        if (!path.taper_rule.empty() &&
+            (special || !fp.nondefault_rules.contains(path.taper_rule) ||
+             !fp.nondefault_rules.at(path.taper_rule).contains(path.layer))) {
+          throw std::runtime_error(
+              "undefined or invalid DEF path taper rule on net " + net.name);
         }
-        if (!path.shape.empty()
-            && (!special
-                || (path.shape != "RING" && path.shape != "STRIPE" && path.shape != "FOLLOWPIN" && path.shape != "IOWIRE"
-                    && path.shape != "COREWIRE" && path.shape != "BLOCKWIRE" && path.shape != "BLOCKAGEWIRE"
-                    && path.shape != "FILLWIRE" && path.shape != "FILLWIREOPC" && path.shape != "DRCFILL"))) {
+        if (!path.shape.empty() &&
+            (!special ||
+             (path.shape != "RING" && path.shape != "STRIPE" &&
+              path.shape != "FOLLOWPIN" && path.shape != "IOWIRE" &&
+              path.shape != "COREWIRE" && path.shape != "BLOCKWIRE" &&
+              path.shape != "BLOCKAGEWIRE" && path.shape != "FILLWIRE" &&
+              path.shape != "FILLWIREOPC" && path.shape != "DRCFILL"))) {
           throw std::runtime_error("invalid DEF wire shape on net " + net.name);
         }
-        const Route_point* previous = nullptr;
-        bool               has_via  = false;
-        for (const auto& step : path.steps) {
-          if (const auto* point = std::get_if<Route_point>(&step)) {
-            if ((point->extension && *point->extension < 0) || (previous && previous->x != point->x && previous->y != point->y)
-                || (special && *path.width == 0 && previous)) {
-              throw std::runtime_error("invalid Manhattan DEF segment on net " + net.name);
+        const Route_point *previous = nullptr;
+        bool has_via = false;
+        for (const auto &step : path.steps) {
+          if (const auto *point = std::get_if<Route_point>(&step)) {
+            if ((point->extension && *point->extension < 0) ||
+                (previous && previous->x != point->x &&
+                 previous->y != point->y) ||
+                (special && *path.width == 0 && previous)) {
+              throw std::runtime_error("invalid Manhattan DEF segment on net " +
+                                       net.name);
             }
             previous = point;
-          } else if (const auto* rect = std::get_if<Route_rect>(&step)) {
-            if (special || rect->xl >= rect->xh || rect->yl >= rect->yh || rect->xl < INT32_MIN || rect->yl < INT32_MIN
-                || rect->xh > INT32_MAX || rect->yh > INT32_MAX) {
-              throw std::runtime_error("invalid DEF signal patch on net " + net.name);
+          } else if (const auto *rect = std::get_if<Route_rect>(&step)) {
+            if (special || rect->xl >= rect->xh || rect->yl >= rect->yh ||
+                rect->xl < INT32_MIN || rect->yl < INT32_MIN ||
+                rect->xh > INT32_MAX || rect->yh > INT32_MAX) {
+              throw std::runtime_error("invalid DEF signal patch on net " +
+                                       net.name);
             }
           } else if (std::get<Route_via>(step).name.empty()) {
-            throw std::runtime_error("unnamed DEF route via on net " + net.name);
+            throw std::runtime_error("unnamed DEF route via on net " +
+                                     net.name);
           } else {
             has_via = true;
           }
         }
         if (special && *path.width == 0 && !has_via) {
-          throw std::runtime_error("zero-width special path must contain a via on net " + net.name);
+          throw std::runtime_error(
+              "zero-width special path must contain a via on net " + net.name);
         }
       }
     }
   }
 }
-}  // namespace
+} // namespace
 std::string orientation_name(Orientation o) {
-  static constexpr const char* names[] = {"N", "W", "S", "E", "FN", "FW", "FS", "FE"};
+  static constexpr const char *names[] = {"N",  "W",  "S",  "E",
+                                          "FN", "FW", "FS", "FE"};
   return names[static_cast<unsigned>(o)];
 }
-Orientation parse_orientation(const std::string& name) {
+Orientation parse_orientation(const std::string &name) {
   for (unsigned i = 0; i < 8; ++i) {
     if (orientation_name(static_cast<Orientation>(i)) == name) {
       return static_cast<Orientation>(i);
@@ -1800,45 +1991,59 @@ Orientation parse_orientation(const std::string& name) {
   }
   throw std::runtime_error("unsupported orientation: " + name);
 }
-std::pair<double, double> orient_point(double x, double y, double w, double h, Orientation o) {
+std::pair<double, double> orient_point(double x, double y, double w, double h,
+                                       Orientation o) {
   switch (o) {
-    case Orientation::N : return {x, y};
-    case Orientation::S : return {w - x, h - y};
-    case Orientation::FN: return {w - x, y};
-    case Orientation::FS: return {x, h - y};
-    case Orientation::W : return {h - y, x};
-    case Orientation::E : return {y, w - x};
-    case Orientation::FW: return {h - y, w - x};
-    case Orientation::FE: return {y, x};
+  case Orientation::N:
+    return {x, y};
+  case Orientation::S:
+    return {w - x, h - y};
+  case Orientation::FN:
+    return {w - x, y};
+  case Orientation::FS:
+    return {x, h - y};
+  case Orientation::W:
+    return {h - y, x};
+  case Orientation::E:
+    return {y, w - x};
+  case Orientation::FW:
+    return {h - y, w - x};
+  case Orientation::FE:
+    return {y, x};
   }
   throw std::runtime_error("invalid orientation");
 }
-Rect orient_rect(const Rect& r, double w, double h, Orientation o) {
+Rect orient_rect(const Rect &r, double w, double h, Orientation o) {
   const auto [x0, y0] = orient_point(r.xl, r.yl, w, h, o);
   const auto [x1, y1] = orient_point(r.xh, r.yh, w, h, o);
-  return {std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1)};
+  return {std::min(x0, x1), std::min(y0, y1), std::max(x0, x1),
+          std::max(y0, y1)};
 }
-Obstruction_rule effective_obs_rule(const Technology& tech, const Shape& shape) {
+Obstruction_rule effective_obs_rule(const Technology &tech,
+                                    const Shape &shape) {
   auto rule = shape.obstruction_rule;
-  if (tech.use_min_spacing_obs && rule.kind == Obstruction_rule::layer_default) {
+  if (tech.use_min_spacing_obs &&
+      rule.kind == Obstruction_rule::layer_default) {
     const auto layer = tech.layers.find(shape.layer);
     if (layer != tech.layers.end() && layer->second.width > 0) {
-      rule.kind    = Obstruction_rule::design_rule_width;
-      rule.microns = layer->second.rules.min_width.value_or(layer->second.width);
+      rule.kind = Obstruction_rule::design_rule_width;
+      rule.microns =
+          layer->second.rules.min_width.value_or(layer->second.width);
     }
   }
   return rule;
 }
-std::set<std::string> pg_obstruction_layers(const Macro& macro) {
+std::set<std::string> pg_obstruction_layers(const Macro &macro) {
   auto layers = macro.blocked_layers;
-  layers.insert(macro.conservative_obstructions.begin(), macro.conservative_obstructions.end());
+  layers.insert(macro.conservative_obstructions.begin(),
+                macro.conservative_obstructions.end());
   // A repeated LAYER may contain both ordinary and EXCEPTPGNET geometry.
-  for (const auto& shape : macro.obstructions) {
+  for (const auto &shape : macro.obstructions) {
     if (shape.obstruction_rule.except_pg_net) {
       layers.erase(shape.layer);
     }
   }
-  for (const auto& shape : macro.obstructions) {
+  for (const auto &shape : macro.obstructions) {
     if (!shape.obstruction_rule.except_pg_net) {
       layers.insert(shape.layer);
     }
@@ -1846,23 +2051,30 @@ std::set<std::string> pg_obstruction_layers(const Macro& macro) {
   return layers;
 }
 
-Rect placed_rect(const Macro& m, const Ann_place& place, int64_t dbu, const Rect& local) {
-  const auto r = orient_rect(local.translated(m.origin_x, m.origin_y), m.width, m.height, place.orientation);
-  return {place.x + r.xl * dbu, place.y + r.yl * dbu, place.x + r.xh * dbu, place.y + r.yh * dbu};
+Rect placed_rect(const Macro &m, const Ann_place &place, int64_t dbu,
+                 const Rect &local) {
+  const auto r = orient_rect(local.translated(m.origin_x, m.origin_y), m.width,
+                             m.height, place.orientation);
+  return {place.x + r.xl * dbu, place.y + r.yl * dbu, place.x + r.xh * dbu,
+          place.y + r.yh * dbu};
 }
-std::pair<double, double> oriented_center(const Macro& m, const Rect& local, Orientation o) {
-  return orient_point((local.xl + local.xh) / 2 + m.origin_x, (local.yl + local.yh) / 2 + m.origin_y, m.width, m.height, o);
+std::pair<double, double> oriented_center(const Macro &m, const Rect &local,
+                                          Orientation o) {
+  return orient_point((local.xl + local.xh) / 2 + m.origin_x,
+                      (local.yl + local.yh) / 2 + m.origin_y, m.width, m.height,
+                      o);
 }
 std::optional<int64_t> rounded_dbu(double value, double tolerance) {
   const auto rounded = std::round(value);
-  if (!std::isfinite(value) || std::abs(value - rounded) > tolerance || rounded < std::numeric_limits<int32_t>::min()
-      || rounded > std::numeric_limits<int32_t>::max()) {
+  if (!std::isfinite(value) || std::abs(value - rounded) > tolerance ||
+      rounded < std::numeric_limits<int32_t>::min() ||
+      rounded > std::numeric_limits<int32_t>::max()) {
     return {};
   }
   return static_cast<int64_t>(rounded);
 }
 std::optional<Rect> snapped_dbu(Rect r, double tolerance) {
-  for (auto* v : {&r.xl, &r.yl, &r.xh, &r.yh}) {
+  for (auto *v : {&r.xl, &r.yl, &r.xh, &r.yh}) {
     if (!std::isfinite(*v) || std::abs(*v - std::round(*v)) > tolerance) {
       return {};
     }
@@ -1870,37 +2082,43 @@ std::optional<Rect> snapped_dbu(Rect r, double tolerance) {
   }
   return r;
 }
-std::optional<int64_t> wire_width_dbu(const Layer& layer, int64_t dbu) {
+std::optional<int64_t> wire_width_dbu(const Layer &layer, int64_t dbu) {
   const auto width = rounded_dbu(layer.width * dbu, 0);
   if (!width || *width <= 0 || *width % 2) {
     return {};
   }
   return width;
 }
-std::optional<int64_t> manufacturing_grid_dbu(const Technology& tech, int64_t dbu) {
+std::optional<int64_t> manufacturing_grid_dbu(const Technology &tech,
+                                              int64_t dbu) {
   if (tech.manufacturing_grid == 0) {
     return 1;
   }
   const double grid = tech.manufacturing_grid * dbu;
   return grid < 1 ? std::nullopt : rounded_dbu(grid, 1e-9);
 }
-std::optional<int64_t> explicit_manufacturing_grid_dbu(const Technology& tech, int64_t dbu) {
-  return tech.manufacturing_grid > 0 ? manufacturing_grid_dbu(tech, dbu) : std::nullopt;
+std::optional<int64_t> explicit_manufacturing_grid_dbu(const Technology &tech,
+                                                       int64_t dbu) {
+  return tech.manufacturing_grid > 0 ? manufacturing_grid_dbu(tech, dbu)
+                                     : std::nullopt;
 }
-Technology read_lef(const std::vector<std::string>& paths) {
+Technology read_lef(const std::vector<std::string> &paths) {
   std::scoped_lock lock(reader_mutex);
-  LefContext       c;
+  LefContext c;
   if (paths.empty()) {
     throw std::runtime_error("no LEF inputs");
   }
-  for (const auto& path : paths) {
-    // gzopen reads plain and gzip streams. Si2 passes this handle back to the supplied read callback.
-    std::unique_ptr<gzFile_s, decltype(&gzclose)> file(gzopen(path.c_str(), "rb"), gzclose);
+  for (const auto &path : paths) {
+    // gzopen reads plain and gzip streams. Si2 passes this handle back to the
+    // supplied read callback.
+    std::unique_ptr<gzFile_s, decltype(&gzclose)> file(
+        gzopen(path.c_str(), "rb"), gzclose);
     if (!file) {
       throw std::runtime_error("cannot open LEF: " + path);
     }
     c.file_macros.clear();
-    // The parser keeps process-wide state. Release it on every exit, including a callback that throws.
+    // The parser keeps process-wide state. Release it on every exit, including
+    // a callback that throws.
     struct Parser_cleanup {
       ~Parser_cleanup() {
         lefrUnsetReadFunction();
@@ -1909,36 +2127,46 @@ Technology read_lef(const std::vector<std::string>& paths) {
     };
     lefrInit();
     const Parser_cleanup cleanup;
-    // An abstract or an extension-property LEF may describe a partial routing layer.
+    // An abstract or an extension-property LEF may describe a partial routing
+    // layer.
     lefrSetRelaxMode();
-    lefrSetReadFunction([](FILE* handle, char* buffer, size_t length) -> size_t {
-      const auto count = gzread(reinterpret_cast<gzFile>(handle), buffer, static_cast<unsigned>(std::min<size_t>(length, INT_MAX)));
-      return count < 0 ? 0 : static_cast<size_t>(count);
-    });
+    lefrSetReadFunction(
+        [](FILE *handle, char *buffer, size_t length) -> size_t {
+          const auto count =
+              gzread(reinterpret_cast<gzFile>(handle), buffer,
+                     static_cast<unsigned>(std::min<size_t>(length, INT_MAX)));
+          return count < 0 ? 0 : static_cast<size_t>(count);
+        });
     lefrSetUnitsCbk(units_cb);
     lefrSetVersionCbk([](lefrCallbackType_e, double v, lefiUserData d) {
-      static_cast<LefContext*>(d)->tech.lef_version = v;
+      static_cast<LefContext *>(d)->tech.lef_version = v;
       return 0;
     });
-    lefrSetBusBitCharsCbk([](lefrCallbackType_e, const char* v, lefiUserData d) {
-      static_cast<LefContext*>(d)->tech.bus_bits = v;
-      return 0;
-    });
-    lefrSetDividerCharCbk([](lefrCallbackType_e, const char* v, lefiUserData d) {
-      static_cast<LefContext*>(d)->tech.divider = v;
-      return 0;
-    });
+    lefrSetBusBitCharsCbk(
+        [](lefrCallbackType_e, const char *v, lefiUserData d) {
+          static_cast<LefContext *>(d)->tech.bus_bits = v;
+          return 0;
+        });
+    lefrSetDividerCharCbk(
+        [](lefrCallbackType_e, const char *v, lefiUserData d) {
+          static_cast<LefContext *>(d)->tech.divider = v;
+          return 0;
+        });
     lefrSetCaseSensitiveCbk([](lefrCallbackType_e, int v, lefiUserData d) {
-      static_cast<LefContext*>(d)->tech.case_sensitive = v != 0;
+      static_cast<LefContext *>(d)->tech.case_sensitive = v != 0;
       return 0;
     });
-    lefrSetNoWireExtensionCbk([](lefrCallbackType_e, const char* v, lefiUserData d) {
-      static_cast<LefContext*>(d)->tech.no_wire_extension_at_pin = std::string_view(v) == "ON";
-      return 0;
-    });
-    lefrSetPropCbk([](lefrCallbackType_e, lefiProp* p, lefiUserData d) {
+    lefrSetNoWireExtensionCbk(
+        [](lefrCallbackType_e, const char *v, lefiUserData d) {
+          static_cast<LefContext *>(d)->tech.no_wire_extension_at_pin =
+              std::string_view(v) == "ON";
+          return 0;
+        });
+    lefrSetPropCbk([](lefrCallbackType_e, lefiProp *p, lefiUserData d) {
       if (std::string_view(p->propType()) == "library" && p->hasString()) {
-        static_cast<LefContext*>(d)->tech.library_rules[p->propName()].emplace_back(p->string());
+        static_cast<LefContext *>(d)
+            ->tech.library_rules[p->propName()]
+            .emplace_back(p->string());
       }
       return 0;
     });
@@ -1956,9 +2184,10 @@ Technology read_lef(const std::vector<std::string>& paths) {
     lefrSetMacroCbk(macro_cb);
     lefrSetPinCbk(pin_cb);
     lefrSetObstructionCbk(obstruction_cb);
-    const int   rc           = lefrRead(reinterpret_cast<FILE*>(file.get()), path.c_str(), &c);
-    int         stream_error = Z_OK;
-    const char* message      = gzerror(file.get(), &stream_error);
+    const int rc =
+        lefrRead(reinterpret_cast<FILE *>(file.get()), path.c_str(), &c);
+    int stream_error = Z_OK;
+    const char *message = gzerror(file.get(), &stream_error);
     if (stream_error != Z_OK && stream_error != Z_STREAM_END) {
       throw std::runtime_error("LEF read failed: " + path + ": " + message);
     }
@@ -1971,24 +2200,28 @@ Technology read_lef(const std::vector<std::string>& paths) {
   }
   // A layer may have been supplied in a separate technology LEF. Check the
   // cap once after all input files and include every width/run-length row.
-  const auto validate_mask = [&](const std::string& name, const Shape& shape) {
+  const auto validate_mask = [&](const std::string &name, const Shape &shape) {
     const auto masks = c.tech.layer_masks.find(shape.layer);
-    if (shape.obstruction_rule.mask < 0 || (masks != c.tech.layer_masks.end() && shape.obstruction_rule.mask > masks->second)) {
+    if (shape.obstruction_rule.mask < 0 ||
+        (masks != c.tech.layer_masks.end() &&
+         shape.obstruction_rule.mask > masks->second)) {
       throw std::runtime_error("invalid LEF mask: " + name + "/" + shape.layer);
     }
   };
-  for (const auto& [name, via] : c.tech.vias) {
-    for (const auto& shape : via.shapes) {
+  for (const auto &[name, via] : c.tech.vias) {
+    for (const auto &shape : via.shapes) {
       validate_mask(name, shape);
     }
   }
-  const auto& limits = c.spacing_limit;
-  for (const auto& [name, macro] : c.tech.macros) {
-    macro.for_each_shape([&](const Shape& shape) {
+  const auto &limits = c.spacing_limit;
+  for (const auto &[name, macro] : c.tech.macros) {
+    macro.for_each_shape([&](const Shape &shape) {
       validate_mask(name, shape);
       const auto limit = limits.find(shape.layer);
-      if (shape.obstruction_rule.has_spacing() && limit != limits.end() && shape.obstruction_rule.microns > limit->second + 1e-12) {
-        throw std::runtime_error("LEF SPACING exceeds layer maximum: " + name + "/" + shape.layer);
+      if (shape.obstruction_rule.has_spacing() && limit != limits.end() &&
+          shape.obstruction_rule.microns > limit->second + 1e-12) {
+        throw std::runtime_error("LEF SPACING exceeds layer maximum: " + name +
+                                 "/" + shape.layer);
       }
     });
   }
@@ -1996,29 +2229,37 @@ Technology read_lef(const std::vector<std::string>& paths) {
   return std::move(c.tech);
 }
 namespace {
-void resolve_library_rules(Floorplan& fp, const Technology& tech) {
-  const auto resolve = [&](const std::string& name) {
+void resolve_library_rules(Floorplan &fp, const Technology &tech) {
+  const auto resolve = [&](const std::string &name) {
     if (name.empty() || fp.nondefault_rules.contains(name)) {
       return;
     }
     const auto it = tech.nondefault_rules.find(name);
     if (it == tech.nondefault_rules.end()) {
-      return;  // validate_wires diagnoses the unresolved reference with the net name.
+      return; // validate_wires diagnoses the unresolved reference with the net
+              // name.
     }
     fp.snapshot_ndr.library_rules.insert(name);
-    auto&                 widths = fp.nondefault_rules[name];
+    auto &widths = fp.nondefault_rules[name];
     Snapshot_ndr::Spacing spacing{it->second.hard, {}};
-    const auto            units = [&](double value) {
+    const auto units = [&](double value) {
       const auto dbu = rounded_dbu(value * fp.dbu, 1e-6);
       if (!dbu || *dbu < 0) {
-        throw std::runtime_error("unrepresentable LEF nondefault rule: " + name);
+        throw std::runtime_error("unrepresentable LEF nondefault rule: " +
+                                 name);
       }
       return *dbu;
     };
-    for (const auto& [layer, entry] : it->second.layers) {
-      // DEF path ends extend by half the wire width. Another extension would change the reconstructed metal.
-      if (entry.wire_extension && (!entry.width || std::abs(*entry.wire_extension - *entry.width / 2) * fp.dbu > 1e-6)) {
-        throw std::runtime_error("unsupported LEF nondefault rule wire extension: " + name + "/" + layer);
+    for (const auto &[layer, entry] : it->second.layers) {
+      // DEF path ends extend by half the wire width. Another extension would
+      // change the reconstructed metal.
+      if (entry.wire_extension &&
+          (!entry.width ||
+           std::abs(*entry.wire_extension - *entry.width / 2) * fp.dbu >
+               1e-6)) {
+        throw std::runtime_error(
+            "unsupported LEF nondefault rule wire extension: " + name + "/" +
+            layer);
       }
       if (entry.width) {
         widths[layer] = units(*entry.width);
@@ -2031,21 +2272,22 @@ void resolve_library_rules(Floorplan& fp, const Technology& tech) {
       fp.snapshot_ndr.spacing.emplace(name, std::move(spacing));
     }
   };
-  for (const auto& [net, name] : fp.snapshot_ndr.net_rules) {
+  for (const auto &[net, name] : fp.snapshot_ndr.net_rules) {
     resolve(name);
   }
-  for (const auto& net : fp.nets) {
-    for (const auto& wire : net.wires) {
-      for (const auto& path : wire.paths) {
+  for (const auto &net : fp.nets) {
+    for (const auto &wire : net.wires) {
+      for (const auto &path : wire.paths) {
         resolve(path.taper_rule);
       }
     }
   }
 }
-Floorplan read_def_impl(const std::string& path, bool snapshot, const Technology* tech) {
+Floorplan read_def_impl(const std::string &path, bool snapshot,
+                        const Technology *tech) {
   std::scoped_lock lock(reader_mutex);
-  auto             file = open_file(path);
-  DefContext       c;
+  auto file = open_file(path);
+  DefContext c;
   c.snapshot = snapshot;
   defrInit();
   defrSetUnitsCbk(def_units_cb);
@@ -2077,67 +2319,85 @@ Floorplan read_def_impl(const std::string& path, bool snapshot, const Technology
   validate_wires(c.fp, c.fp.special_nets, true);
   return std::move(c.fp);
 }
-}  // namespace
-Floorplan read_def(const std::string& path) { return read_def_impl(path, false, nullptr); }
-Floorplan read_def_snapshot(const std::string& path, const Technology* tech) { return read_def_impl(path, true, tech); }
-void      write_def(const Floorplan& fp, std::ostream& out) {
+} // namespace
+Floorplan read_def(const std::string &path) {
+  return read_def_impl(path, false, nullptr);
+}
+Floorplan read_def_snapshot(const std::string &path, const Technology *tech) {
+  return read_def_impl(path, true, tech);
+}
+void write_def(const Floorplan &fp, std::ostream &out) {
   if (!fp.snapshot_blockages.empty()) {
-    throw std::runtime_error("placement DEF writer cannot discard snapshot blockages");
+    throw std::runtime_error(
+        "placement DEF writer cannot discard snapshot blockages");
   }
   validate_blockages(fp);
   validate_wires(fp, fp.nets, false);
   validate_wires(fp, fp.special_nets, true);
-  for (const auto& grid : fp.gcell_grid) {
-    if ((grid.axis != "X" && grid.axis != "Y") || grid.count <= 0 || grid.step <= 0) {
+  for (const auto &grid : fp.gcell_grid) {
+    if ((grid.axis != "X" && grid.axis != "Y") || grid.count <= 0 ||
+        grid.step <= 0) {
       throw std::runtime_error("invalid DEF GCELLGRID");
     }
   }
-  for (const auto& via : fp.vias) {
+  for (const auto &via : fp.vias) {
     if (via.generated ? !via.shapes.empty() : via.shapes.empty()) {
-      throw std::runtime_error("DEF via must have either generated or explicit geometry: " + via.name);
+      throw std::runtime_error(
+          "DEF via must have either generated or explicit geometry: " +
+          via.name);
     }
   }
-  for (const auto& [name, widths] : fp.nondefault_rules) {
+  for (const auto &[name, widths] : fp.nondefault_rules) {
     if (name.empty() || widths.empty()) {
       throw std::runtime_error("invalid DEF nondefault rule");
     }
-    for (const auto& [layer, width] : widths) {
+    for (const auto &[layer, width] : widths) {
       if (layer.empty() || width <= 0 || width > INT32_MAX) {
         throw std::runtime_error("invalid DEF nondefault width");
       }
     }
   }
-  const auto corners = [](const Rect& r) {
-    return std::format("( {} {} ) ( {} {} )", std::llround(r.xl), std::llround(r.yl), std::llround(r.xh), std::llround(r.yh));
+  const auto corners = [](const Rect &r) {
+    return std::format("( {} {} ) ( {} {} )", std::llround(r.xl),
+                       std::llround(r.yl), std::llround(r.xh),
+                       std::llround(r.yh));
   };
-  // "/" like every ORFS/Yosys netlist: OpenROAD splits `inst/pin` (findITerm, the SDC and platform scripts) on the
-  // divider, and LiveHD's flattened instance names keep their own `.` path inside one name, as Yosys's do.
-  out << "VERSION 5.8 ;\nDIVIDERCHAR \"/\" ;\nBUSBITCHARS \"[]\" ;\nDESIGN " << identifier(fp.design)
-      << " ;\nUNITS DISTANCE MICRONS " << fp.dbu << " ;\nDIEAREA " << corners(fp.die) << " ;\n";
-  for (const auto& row : fp.rows) {
-    out << "ROW " << identifier(row.name) << ' ' << identifier(row.site) << ' ' << row.x << ' ' << row.y << ' '
-        << orientation_name(row.orientation) << " DO " << row.count << " BY 1 STEP " << row.step << " 0 ;\n";
+  // "/" like every ORFS/Yosys netlist: OpenROAD splits `inst/pin` (findITerm,
+  // the SDC and platform scripts) on the divider, and LiveHD's flattened
+  // instance names keep their own `.` path inside one name, as Yosys's do.
+  out << "VERSION 5.8 ;\nDIVIDERCHAR \"/\" ;\nBUSBITCHARS \"[]\" ;\nDESIGN "
+      << identifier(fp.design) << " ;\nUNITS DISTANCE MICRONS " << fp.dbu
+      << " ;\nDIEAREA " << corners(fp.die) << " ;\n";
+  for (const auto &row : fp.rows) {
+    out << "ROW " << identifier(row.name) << ' ' << identifier(row.site) << ' '
+        << row.x << ' ' << row.y << ' ' << orientation_name(row.orientation)
+        << " DO " << row.count << " BY 1 STEP " << row.step << " 0 ;\n";
   }
-  for (const auto& track : fp.tracks) {
-    out << "TRACKS " << track.axis << ' ' << track.start << " DO " << track.count << " STEP " << track.step;
+  for (const auto &track : fp.tracks) {
+    out << "TRACKS " << track.axis << ' ' << track.start << " DO "
+        << track.count << " STEP " << track.step;
     if (track.mask) {
       out << " MASK " << track.mask << (track.same_mask ? " SAMEMASK" : "");
     }
     out << " LAYER " << identifier(track.layer) << " ;\n";
   }
-  for (const auto& grid : fp.gcell_grid) {
-    out << "GCELLGRID " << grid.axis << ' ' << grid.start << " DO " << grid.count << " STEP " << grid.step << " ;\n";
+  for (const auto &grid : fp.gcell_grid) {
+    out << "GCELLGRID " << grid.axis << ' ' << grid.start << " DO "
+        << grid.count << " STEP " << grid.step << " ;\n";
   }
   if (!fp.vias.empty()) {
     out << "VIAS " << fp.vias.size() << " ;\n";
-    for (const auto& via : fp.vias) {
+    for (const auto &via : fp.vias) {
       out << "- " << identifier(via.name);
       if (via.generated) {
-        const auto& g = *via.generated;
-        out << " + VIARULE " << identifier(g.rule) << " + CUTSIZE " << g.cut_size[0] << ' ' << g.cut_size[1] << " + LAYERS "
-            << identifier(g.layers[0]) << ' ' << identifier(g.layers[1]) << ' ' << identifier(g.layers[2]) << " + CUTSPACING "
-            << g.cut_spacing[0] << ' ' << g.cut_spacing[1] << " + ENCLOSURE " << g.enclosure[0] << ' ' << g.enclosure[1] << ' '
-            << g.enclosure[2] << ' ' << g.enclosure[3];
+        const auto &g = *via.generated;
+        out << " + VIARULE " << identifier(g.rule) << " + CUTSIZE "
+            << g.cut_size[0] << ' ' << g.cut_size[1] << " + LAYERS "
+            << identifier(g.layers[0]) << ' ' << identifier(g.layers[1]) << ' '
+            << identifier(g.layers[2]) << " + CUTSPACING " << g.cut_spacing[0]
+            << ' ' << g.cut_spacing[1] << " + ENCLOSURE " << g.enclosure[0]
+            << ' ' << g.enclosure[1] << ' ' << g.enclosure[2] << ' '
+            << g.enclosure[3];
         if (g.row_col) {
           out << " + ROWCOL " << (*g.row_col)[0] << ' ' << (*g.row_col)[1];
         }
@@ -2145,27 +2405,30 @@ void      write_def(const Floorplan& fp, std::ostream& out) {
           out << " + ORIGIN " << (*g.origin)[0] << ' ' << (*g.origin)[1];
         }
         if (g.offset) {
-          out << " + OFFSET " << (*g.offset)[0] << ' ' << (*g.offset)[1] << ' ' << (*g.offset)[2] << ' ' << (*g.offset)[3];
+          out << " + OFFSET " << (*g.offset)[0] << ' ' << (*g.offset)[1] << ' '
+              << (*g.offset)[2] << ' ' << (*g.offset)[3];
         }
       }
-      for (const auto& shape : via.shapes) {
-        out << " + RECT " << identifier(shape.layer) << ' ' << corners(shape.rect);
+      for (const auto &shape : via.shapes) {
+        out << " + RECT " << identifier(shape.layer) << ' '
+            << corners(shape.rect);
       }
       out << " ;\n";
     }
     out << "END VIAS\n";
   }
-  const auto local_ndrs = std::ranges::count_if(fp.nondefault_rules, [&](const auto& rule) {
-    return !fp.snapshot_ndr.library_rules.contains(rule.first);
-  });
+  const auto local_ndrs =
+      std::ranges::count_if(fp.nondefault_rules, [&](const auto &rule) {
+        return !fp.snapshot_ndr.library_rules.contains(rule.first);
+      });
   if (local_ndrs) {
     out << "NONDEFAULTRULES " << local_ndrs << " ;\n";
-    for (const auto& [name, widths] : fp.nondefault_rules) {
+    for (const auto &[name, widths] : fp.nondefault_rules) {
       if (fp.snapshot_ndr.library_rules.contains(name)) {
         continue;
       }
       out << "- " << identifier(name);
-      for (const auto& [layer, width] : widths) {
+      for (const auto &[layer, width] : widths) {
         out << " + LAYER " << identifier(layer) << " WIDTH " << width;
       }
       out << " ;\n";
@@ -2173,39 +2436,45 @@ void      write_def(const Floorplan& fp, std::ostream& out) {
     out << "END NONDEFAULTRULES\n";
   }
   out << "COMPONENTS " << fp.components.size() << " ;\n";
-  for (const auto& c : fp.components) {
+  for (const auto &c : fp.components) {
     out << "- " << identifier(c.name) << ' ' << identifier(c.macro);
     if (c.place.status == Status::UNPLACED) {
       out << " + UNPLACED";
     } else {
-      out << " + " << status_name(c.place.status) << " ( " << c.place.x << ' ' << c.place.y << " ) "
-          << orientation_name(c.place.orientation);
+      out << " + " << status_name(c.place.status) << " ( " << c.place.x << ' '
+          << c.place.y << " ) " << orientation_name(c.place.orientation);
     }
     out << " ;\n";
   }
   out << "END COMPONENTS\nPINS " << fp.terminals.size() << " ;\n";
-  for (const auto& p : fp.terminals) {
-    out << "- " << identifier(p.name) << " + NET " << identifier(p.net) << " + DIRECTION " << p.direction << " + USE " << p.use;
-    for (const auto& shape : p.shapes) {
-      out << " + LAYER " << identifier(shape.layer) << ' ' << corners(shape.rect);
+  for (const auto &p : fp.terminals) {
+    out << "- " << identifier(p.name) << " + NET " << identifier(p.net)
+        << " + DIRECTION " << p.direction << " + USE " << p.use;
+    for (const auto &shape : p.shapes) {
+      out << " + LAYER " << identifier(shape.layer) << ' '
+          << corners(shape.rect);
     }
-    out << " + " << status_name(p.status) << " ( " << p.x << ' ' << p.y << " ) " << orientation_name(p.orientation) << " ;\n";
+    out << " + " << status_name(p.status) << " ( " << p.x << ' ' << p.y << " ) "
+        << orientation_name(p.orientation) << " ;\n";
   }
   out << "END PINS\n";
-  const auto write_nets = [&](const std::vector<Net>& nets, const char* section) {
+  const auto write_nets = [&](const std::vector<Net> &nets,
+                              const char *section) {
     out << section << ' ' << nets.size() << " ;\n";
-    for (const auto& net : nets) {
+    for (const auto &net : nets) {
       out << "- " << identifier(net.name);
-      for (const auto& c : net.connections) {
-        out << " ( " << identifier(c.instance) << ' ' << identifier(c.pin) << " )";
+      for (const auto &c : net.connections) {
+        out << " ( " << identifier(c.instance) << ' ' << identifier(c.pin)
+            << " )";
       }
       if (!net.use.empty()) {
         out << " + USE " << net.use;
       }
-      for (const auto& wire : net.wires) {
+      for (const auto &wire : net.wires) {
         for (size_t i = 0; i < wire.paths.size(); ++i) {
-          const auto& route = wire.paths[i];
-          out << (i ? " NEW " : " + " + wire.type + " ") << identifier(route.layer);
+          const auto &route = wire.paths[i];
+          out << (i ? " NEW " : " + " + wire.type + " ")
+              << identifier(route.layer);
           if (!route.taper_rule.empty()) {
             out << " TAPERRULE " << identifier(route.taper_rule);
           }
@@ -2215,17 +2484,18 @@ void      write_def(const Floorplan& fp, std::ostream& out) {
           if (!route.shape.empty()) {
             out << " + SHAPE " << route.shape;
           }
-          for (const auto& step : route.steps) {
-            if (const auto* point = std::get_if<Route_point>(&step)) {
+          for (const auto &step : route.steps) {
+            if (const auto *point = std::get_if<Route_point>(&step)) {
               out << " ( " << point->x << ' ' << point->y;
               if (point->extension) {
                 out << ' ' << *point->extension;
               }
               out << " )";
-            } else if (const auto* rect = std::get_if<Route_rect>(&step)) {
-              out << " RECT ( " << rect->xl << ' ' << rect->yl << ' ' << rect->xh << ' ' << rect->yh << " )";
+            } else if (const auto *rect = std::get_if<Route_rect>(&step)) {
+              out << " RECT ( " << rect->xl << ' ' << rect->yl << ' '
+                  << rect->xh << ' ' << rect->yh << " )";
             } else {
-              const auto& via = std::get<Route_via>(step);
+              const auto &via = std::get<Route_via>(step);
               out << ' ' << identifier(via.name);
               if (via.orientation != Orientation::N) {
                 out << ' ' << orientation_name(via.orientation);
@@ -2244,7 +2514,7 @@ void      write_def(const Floorplan& fp, std::ostream& out) {
   write_nets(fp.nets, "NETS");
   if (!fp.blockages.empty()) {
     out << "BLOCKAGES " << fp.blockages.size() << " ;\n";
-    for (const auto& blockage : fp.blockages) {
+    for (const auto &blockage : fp.blockages) {
       out << "- PLACEMENT";
       if (blockage.soft) {
         out << " + SOFT";
@@ -2252,7 +2522,7 @@ void      write_def(const Floorplan& fp, std::ostream& out) {
       if (!blockage.component.empty()) {
         out << " + COMPONENT " << identifier(blockage.component);
       }
-      for (const auto& r : blockage.rectangles) {
+      for (const auto &r : blockage.rectangles) {
         out << " RECT " << corners(r);
       }
       out << " ;\n";
@@ -2261,8 +2531,9 @@ void      write_def(const Floorplan& fp, std::ostream& out) {
   }
   out << "END DESIGN\n";
 }
-void write_def(const Floorplan& fp, const std::string& path) {
-  // Serialize first: a frame the writer rejects must not open (and truncate) the output.
+void write_def(const Floorplan &fp, const std::string &path) {
+  // Serialize first: a frame the writer rejects must not open (and truncate)
+  // the output.
   std::ostringstream text;
   write_def(fp, text);
   std::ofstream out(path);
@@ -2275,8 +2546,9 @@ void write_def(const Floorplan& fp, const std::string& path) {
     throw std::runtime_error("failed writing DEF: " + path);
   }
 }
-void verify_def_roundtrip(const Floorplan& a, const Floorplan& b) {
-  if (a.nondefault_rules != b.nondefault_rules || a.snapshot_ndr != b.snapshot_ndr) {
+void verify_def_roundtrip(const Floorplan &a, const Floorplan &b) {
+  if (a.nondefault_rules != b.nondefault_rules ||
+      a.snapshot_ndr != b.snapshot_ndr) {
     throw std::runtime_error("DEF roundtrip changed nondefault rules");
   }
   if (a.gcell_grid != b.gcell_grid) {
@@ -2285,30 +2557,40 @@ void verify_def_roundtrip(const Floorplan& a, const Floorplan& b) {
   if (a.vias != b.vias || a.special_nets != b.special_nets) {
     throw std::runtime_error("DEF roundtrip changed vias or special nets");
   }
-  if (a.design != b.design || a.dbu != b.dbu || a.die != b.die || a.rows != b.rows || a.tracks != b.tracks
-      || a.terminals != b.terminals || a.nets != b.nets || a.blockages != b.blockages
-      || a.snapshot_blockages != b.snapshot_blockages || a.components.size() != b.components.size()) {
-    const auto  field = a.design != b.design                           ? "design"
-                        : a.dbu != b.dbu                               ? "units"
-                        : a.die != b.die                               ? "die"
-                        : a.rows != b.rows                             ? "rows"
-                        : a.tracks != b.tracks                         ? "tracks"
-                        : a.terminals != b.terminals                   ? "terminals"
-                        : a.nets != b.nets                             ? "nets"
-                        : a.blockages != b.blockages                   ? "blockages"
-                        : a.snapshot_blockages != b.snapshot_blockages ? "snapshot blockages"
-                                                                       : "component count";
+  if (a.design != b.design || a.dbu != b.dbu || a.die != b.die ||
+      a.rows != b.rows || a.tracks != b.tracks || a.terminals != b.terminals ||
+      a.nets != b.nets || a.blockages != b.blockages ||
+      a.snapshot_blockages != b.snapshot_blockages ||
+      a.components.size() != b.components.size()) {
+    const auto field = a.design != b.design         ? "design"
+                       : a.dbu != b.dbu             ? "units"
+                       : a.die != b.die             ? "die"
+                       : a.rows != b.rows           ? "rows"
+                       : a.tracks != b.tracks       ? "tracks"
+                       : a.terminals != b.terminals ? "terminals"
+                       : a.nets != b.nets           ? "nets"
+                       : a.blockages != b.blockages ? "blockages"
+                       : a.snapshot_blockages != b.snapshot_blockages
+                           ? "snapshot blockages"
+                           : "component count";
     std::string detail;
     if (a.nets != b.nets) {
-      detail = " (nets " + std::to_string(a.nets.size()) + " -> " + std::to_string(b.nets.size()) + ")";
+      detail = " (nets " + std::to_string(a.nets.size()) + " -> " +
+               std::to_string(b.nets.size()) + ")";
       for (size_t i = 0; i < std::min(a.nets.size(), b.nets.size()); ++i) {
         if (a.nets[i] != b.nets[i]) {
-          detail += " at " + std::to_string(i) + ": " + a.nets[i].name + " -> " + b.nets[i].name + " connections "
-                    + std::to_string(a.nets[i].connections.size()) + " -> " + std::to_string(b.nets[i].connections.size());
-          for (size_t j = 0; j < std::min(a.nets[i].connections.size(), b.nets[i].connections.size()); ++j) {
+          detail += " at " + std::to_string(i) + ": " + a.nets[i].name +
+                    " -> " + b.nets[i].name + " connections " +
+                    std::to_string(a.nets[i].connections.size()) + " -> " +
+                    std::to_string(b.nets[i].connections.size());
+          for (size_t j = 0; j < std::min(a.nets[i].connections.size(),
+                                          b.nets[i].connections.size());
+               ++j) {
             if (a.nets[i].connections[j] != b.nets[i].connections[j]) {
-              detail += " endpoint " + a.nets[i].connections[j].instance + ":" + a.nets[i].connections[j].pin + " -> "
-                        + b.nets[i].connections[j].instance + ":" + b.nets[i].connections[j].pin;
+              detail += " endpoint " + a.nets[i].connections[j].instance + ":" +
+                        a.nets[i].connections[j].pin + " -> " +
+                        b.nets[i].connections[j].instance + ":" +
+                        b.nets[i].connections[j].pin;
               break;
             }
           }
@@ -2316,10 +2598,12 @@ void verify_def_roundtrip(const Floorplan& a, const Floorplan& b) {
         }
       }
     }
-    throw std::runtime_error(std::string("DEF roundtrip changed floorplan/connectivity: ") + field + detail);
+    throw std::runtime_error(
+        std::string("DEF roundtrip changed floorplan/connectivity: ") + field +
+        detail);
   }
   for (size_t i = 0; i < a.components.size(); ++i) {
-    auto c        = a.components[i];
+    auto c = a.components[i];
     c.place.width = c.place.height = 0;
     if (c.place.status == Status::LOCKED) {
       c.place.status = Status::FIXED;
@@ -2333,15 +2617,17 @@ namespace {
 // Sweep large physical-only obstacle inventories without subtracting every
 // previously accepted rectangle. Fixed bodies own overlap, then hard masks,
 // then soft masks. The small-input path below retains its historical partition.
-std::vector<Placement_exclusion> sweep_exclusions(const Floorplan& fp, const Rect& domain, const std::vector<Rect>& occupied) {
+std::vector<Placement_exclusion>
+sweep_exclusions(const Floorplan &fp, const Rect &domain,
+                 const std::vector<Rect> &occupied) {
   struct Event {
     double y, xl, xh;
     size_t kind;
-    int    delta;
+    int delta;
   };
-  std::vector<Event>  events;
+  std::vector<Event> events;
   std::vector<double> xs;
-  const auto          add = [&](const Rect& r, size_t kind) {
+  const auto add = [&](const Rect &r, size_t kind) {
     const auto c = r.intersection(domain);
     if (!c.empty()) {
       events.push_back({c.yl, c.xl, c.xh, kind, 1});
@@ -2350,12 +2636,12 @@ std::vector<Placement_exclusion> sweep_exclusions(const Floorplan& fp, const Rec
       xs.push_back(c.xh);
     }
   };
-  for (const auto& b : fp.blockages) {
-    for (const auto& r : b.rectangles) {
+  for (const auto &b : fp.blockages) {
+    for (const auto &r : b.rectangles) {
       add(r, b.soft ? 1 : 0);
     }
   }
-  for (const auto& r : occupied) {
+  for (const auto &r : occupied) {
     add(r, 2);
   }
   if (events.empty()) {
@@ -2363,17 +2649,19 @@ std::vector<Placement_exclusion> sweep_exclusions(const Floorplan& fp, const Rec
   }
   std::sort(xs.begin(), xs.end());
   xs.erase(std::unique(xs.begin(), xs.end()), xs.end());
-  std::sort(events.begin(), events.end(), [](const auto& a, const auto& b) { return a.y < b.y; });
+  std::sort(events.begin(), events.end(),
+            [](const auto &a, const auto &b) { return a.y < b.y; });
   struct Node {
     std::array<int, 3> cover{};
-    unsigned           any = 0;
+    unsigned any = 0;
   };
   std::vector<Node> tree(4 * xs.size());
-  const auto        update = [&](auto&& self, size_t n, size_t l, size_t h, size_t ql, size_t qh, size_t kind, int delta) -> void {
+  const auto update = [&](auto &&self, size_t n, size_t l, size_t h, size_t ql,
+                          size_t qh, size_t kind, int delta) -> void {
     if (qh <= l || h <= ql) {
       return;
     }
-    auto& t = tree[n];
+    auto &t = tree[n];
     if (ql <= l && h <= qh) {
       t.cover[kind] += delta;
     } else {
@@ -2389,19 +2677,21 @@ std::vector<Placement_exclusion> sweep_exclusions(const Floorplan& fp, const Rec
     }
   };
   struct Span {
-    double         xl, xh;
+    double xl, xh;
     Placement_mask kind;
   };
   std::vector<Span> spans;
-  const auto        emit = [&](size_t l, size_t h, Placement_mask kind) {
-    if (!spans.empty() && spans.back().xh == xs[l] && spans.back().kind == kind) {
+  const auto emit = [&](size_t l, size_t h, Placement_mask kind) {
+    if (!spans.empty() && spans.back().xh == xs[l] &&
+        spans.back().kind == kind) {
       spans.back().xh = xs[h];
     } else {
       spans.push_back({xs[l], xs[h], kind});
     }
   };
-  const auto collect = [&](auto&& self, size_t n, size_t l, size_t h, std::array<int, 3> cover) -> void {
-    const auto& t = tree[n];
+  const auto collect = [&](auto &&self, size_t n, size_t l, size_t h,
+                           std::array<int, 3> cover) -> void {
+    const auto &t = tree[n];
     for (size_t k = 0; k < 3; ++k) {
       cover[k] += t.cover[k];
     }
@@ -2423,14 +2713,14 @@ std::vector<Placement_exclusion> sweep_exclusions(const Floorplan& fp, const Rec
     }
   };
   using Key = std::tuple<double, double, Placement_mask>;
-  std::map<Key, size_t>            previous;
+  std::map<Key, size_t> previous;
   std::vector<Placement_exclusion> result;
   for (size_t i = 0; i < events.size();) {
     const double y = events[i].y;
     do {
-      const auto& e = events[i++];
-      const auto  l = std::lower_bound(xs.begin(), xs.end(), e.xl) - xs.begin();
-      const auto  h = std::lower_bound(xs.begin(), xs.end(), e.xh) - xs.begin();
+      const auto &e = events[i++];
+      const auto l = std::lower_bound(xs.begin(), xs.end(), e.xl) - xs.begin();
+      const auto h = std::lower_bound(xs.begin(), xs.end(), e.xh) - xs.begin();
       update(update, 1, 0, xs.size() - 1, l, h, e.kind, e.delta);
     } while (i < events.size() && events[i].y == y);
     if (i == events.size()) {
@@ -2439,54 +2729,59 @@ std::vector<Placement_exclusion> sweep_exclusions(const Floorplan& fp, const Rec
     spans.clear();
     collect(collect, 1, 0, xs.size() - 1, {});
     std::map<Key, size_t> next;
-    for (const auto& s : spans) {
-      const Key  key{s.xl, s.xh, s.kind};
+    for (const auto &s : spans) {
+      const Key key{s.xl, s.xh, s.kind};
       const auto it = previous.find(key);
       if (it != previous.end() && result[it->second].rect.yh == y) {
         result[it->second].rect.yh = events[i].y;
         next.emplace(key, it->second);
       } else {
         next.emplace(key, result.size());
-        result.push_back({
-            {s.xl, y, s.xh, events[i].y},
-            s.kind
-        });
+        result.push_back({{s.xl, y, s.xh, events[i].y}, s.kind});
       }
     }
     previous = std::move(next);
   }
-  std::stable_partition(result.begin(), result.end(), [](const auto& e) { return e.kind == Placement_mask::hard; });
+  std::stable_partition(result.begin(), result.end(), [](const auto &e) {
+    return e.kind == Placement_mask::hard;
+  });
   return result;
 }
-}  // namespace
-std::vector<Placement_exclusion> placement_exclusions(const Floorplan& fp, const Rect& domain,
-                                                      const std::vector<Rect>& fixed_occupancy) {
+} // namespace
+std::vector<Placement_exclusion>
+placement_exclusions(const Floorplan &fp, const Rect &domain,
+                     const std::vector<Rect> &fixed_occupancy) {
   validate_blockages(fp);
-  if (!std::isfinite(domain.xl) || !std::isfinite(domain.yl) || !std::isfinite(domain.xh) || !std::isfinite(domain.yh)
-      || domain.xh <= domain.xl || domain.yh <= domain.yl) {
+  if (!std::isfinite(domain.xl) || !std::isfinite(domain.yl) ||
+      !std::isfinite(domain.xh) || !std::isfinite(domain.yh) ||
+      domain.xh <= domain.xl || domain.yh <= domain.yl) {
     throw std::invalid_argument("invalid placement exclusion domain");
   }
   std::vector<Rect> occupied;
-  for (const auto& r : fixed_occupancy) {
-    if (!std::isfinite(r.xl) || !std::isfinite(r.yl) || !std::isfinite(r.xh) || !std::isfinite(r.yh) || r.xh < r.xl
-        || r.yh < r.yl) {
+  for (const auto &r : fixed_occupancy) {
+    if (!std::isfinite(r.xl) || !std::isfinite(r.yl) || !std::isfinite(r.xh) ||
+        !std::isfinite(r.yh) || r.xh < r.xl || r.yh < r.yl) {
       throw std::invalid_argument("invalid fixed placement occupancy");
     }
     if (const auto c = r.intersection(domain); !c.empty()) {
       occupied.push_back(c);
     }
   }
-  for (const auto& blockage : fp.blockages) {
+  for (const auto &blockage : fp.blockages) {
     if (!blockage.component.empty()) {
-      const auto component
-          = std::find_if(fp.components.begin(), fp.components.end(), [&](const auto& c) { return c.name == blockage.component; });
-      if (component->place.status != Status::FIXED && component->place.status != Status::LOCKED) {
-        throw std::invalid_argument("placement blockage associated with movable component: " + blockage.component);
+      const auto component = std::find_if(
+          fp.components.begin(), fp.components.end(),
+          [&](const auto &c) { return c.name == blockage.component; });
+      if (component->place.status != Status::FIXED &&
+          component->place.status != Status::LOCKED) {
+        throw std::invalid_argument(
+            "placement blockage associated with movable component: " +
+            blockage.component);
       }
     }
   }
   size_t rectangles = occupied.size();
-  for (const auto& blockage : fp.blockages) {
+  for (const auto &blockage : fp.blockages) {
     rectangles += blockage.rectangles.size();
   }
   if (rectangles > 1024) {
@@ -2496,30 +2791,29 @@ std::vector<Placement_exclusion> placement_exclusions(const Floorplan& fp, const
   // Hard geometry owns overlap with soft geometry. Each accepted piece is
   // subtracted from subsequent rectangles, so density sees a union once.
   for (bool soft : {false, true}) {
-    for (const auto& blockage : fp.blockages) {
+    for (const auto &blockage : fp.blockages) {
       if (blockage.soft != soft) {
         continue;
       }
-      for (const auto& original : blockage.rectangles) {
-        const auto        clipped = original.intersection(domain);
+      for (const auto &original : blockage.rectangles) {
+        const auto clipped = original.intersection(domain);
         std::vector<Rect> pieces;
         if (!clipped.empty()) {
           pieces.push_back(clipped);
         }
-        for (const auto& obstacle : occupied) {
+        for (const auto &obstacle : occupied) {
           std::vector<Rect> next;
-          for (const auto& r : pieces) {
+          for (const auto &r : pieces) {
             const auto overlap = r.intersection(obstacle);
             if (overlap.empty()) {
               next.push_back(r);
               continue;
             }
-            for (const Rect piece : {
-                     Rect{      r.xl,       r.yl, overlap.xl,       r.yh},
-                     Rect{overlap.xh,       r.yl,       r.xh,       r.yh},
-                     Rect{overlap.xl,       r.yl, overlap.xh, overlap.yl},
-                     Rect{overlap.xl, overlap.yh, overlap.xh,       r.yh}
-            }) {
+            for (const Rect piece :
+                 {Rect{r.xl, r.yl, overlap.xl, r.yh},
+                  Rect{overlap.xh, r.yl, r.xh, r.yh},
+                  Rect{overlap.xl, r.yl, overlap.xh, overlap.yl},
+                  Rect{overlap.xl, overlap.yh, overlap.xh, r.yh}}) {
               if (!piece.empty()) {
                 next.push_back(piece);
               }
@@ -2530,8 +2824,9 @@ std::vector<Placement_exclusion> placement_exclusions(const Floorplan& fp, const
             break;
           }
         }
-        for (const auto& r : pieces) {
-          result.push_back({r, soft ? Placement_mask::soft : Placement_mask::hard});
+        for (const auto &r : pieces) {
+          result.push_back(
+              {r, soft ? Placement_mask::soft : Placement_mask::hard});
           occupied.push_back(r);
         }
       }
@@ -2539,32 +2834,45 @@ std::vector<Placement_exclusion> placement_exclusions(const Floorplan& fp, const
   }
   return result;
 }
-Floorplan rectangular_placement_frame(const Floorplan& original, const Technology& technology, std::vector<Rect>* routing_gaps) {
+Floorplan rectangular_placement_frame(const Floorplan &original,
+                                      const Technology &technology,
+                                      std::vector<Rect> *routing_gaps) {
   validate_blockages(original);
   if (original.rows.empty() || original.dbu != technology.dbu) {
-    throw std::invalid_argument("placement frame needs original rows and matching LEF/DEF units");
+    throw std::invalid_argument(
+        "placement frame needs original rows and matching LEF/DEF units");
   }
-  const auto& first = original.rows.front();
-  const auto  site  = technology.sites.find(first.site);
+  const auto &first = original.rows.front();
+  const auto site = technology.sites.find(first.site);
   if (site == technology.sites.end()) {
-    throw std::invalid_argument("placement frame SITE missing from LEF: " + first.site);
+    throw std::invalid_argument("placement frame SITE missing from LEF: " +
+                                first.site);
   }
-  const auto width = site->second.width * technology.dbu, height = site->second.height * technology.dbu;
-  if (!std::isfinite(width) || !std::isfinite(height) || width <= 0 || height <= 0 || width > INT_MAX || height > INT_MAX) {
-    throw std::invalid_argument("placement frame needs finite positive site dimensions in DEF range");
+  const auto width = site->second.width * technology.dbu,
+             height = site->second.height * technology.dbu;
+  if (!std::isfinite(width) || !std::isfinite(height) || width <= 0 ||
+      height <= 0 || width > INT_MAX || height > INT_MAX) {
+    throw std::invalid_argument(
+        "placement frame needs finite positive site dimensions in DEF range");
   }
   const int64_t sw = std::llround(width);
   const int64_t rh = std::llround(height);
   if (sw <= 0 || rh <= 0) {
-    throw std::invalid_argument("placement frame needs positive site dimensions");
+    throw std::invalid_argument(
+        "placement frame needs positive site dimensions");
   }
-  int64_t                                    xl = first.x, yl = first.y, xh = first.x, yh = first.y;
-  std::map<int64_t, std::vector<const Row*>> levels;
-  for (const auto& row : original.rows) {
-    if (row.site != first.site || row.step != sw || row.count <= 0 || row.count > INT_MAX / sw
-        || (row.orientation != Orientation::N && row.orientation != Orientation::FS) || row.x < original.die.xl
-        || row.y < original.die.yl || row.x + row.count * sw > original.die.xh || row.y + rh > original.die.yh) {
-      throw std::invalid_argument("placement frame requires positive on-grid N/FS row segments within DIEAREA");
+  int64_t xl = first.x, yl = first.y, xh = first.x, yh = first.y;
+  std::map<int64_t, std::vector<const Row *>> levels;
+  for (const auto &row : original.rows) {
+    if (row.site != first.site || row.step != sw || row.count <= 0 ||
+        row.count > INT_MAX / sw ||
+        (row.orientation != Orientation::N &&
+         row.orientation != Orientation::FS) ||
+        row.x < original.die.xl || row.y < original.die.yl ||
+        row.x + row.count * sw > original.die.xh ||
+        row.y + rh > original.die.yh) {
+      throw std::invalid_argument("placement frame requires positive on-grid "
+                                  "N/FS row segments within DIEAREA");
     }
     xl = std::min(xl, row.x);
     yl = std::min(yl, row.y);
@@ -2573,26 +2881,31 @@ Floorplan rectangular_placement_frame(const Floorplan& original, const Technolog
     levels[row.y].push_back(&row);
   }
   if ((xh - xl) % sw || (yh - yl) % rh || (yh - yl) / rh > 1000000) {
-    throw std::invalid_argument("placement frame row bounds are off-grid or exceed the supported row count");
+    throw std::invalid_argument("placement frame row bounds are off-grid or "
+                                "exceed the supported row count");
   }
-  for (const auto& row : original.rows) {
+  for (const auto &row : original.rows) {
     if ((row.x - xl) % sw || (row.y - yl) % rh) {
-      throw std::invalid_argument("placement frame row segments are off the common site lattice");
+      throw std::invalid_argument(
+          "placement frame row segments are off the common site lattice");
     }
   }
   Floorplan result = original;
   result.rows.clear();
-  Placement_blockage                            missing;
+  Placement_blockage missing;
   std::map<std::pair<int64_t, int64_t>, size_t> previous;
   for (int64_t y = yl; y < yh; y += rh) {
-    auto& segments = levels[y];
-    std::sort(segments.begin(), segments.end(), [](const auto* a, const auto* b) { return a->x < b->x; });
-    const auto                               orientation = segments.empty() ? Orientation::N : segments.front()->orientation;
-    int64_t                                  cursor      = xl;
+    auto &segments = levels[y];
+    std::sort(segments.begin(), segments.end(),
+              [](const auto *a, const auto *b) { return a->x < b->x; });
+    const auto orientation =
+        segments.empty() ? Orientation::N : segments.front()->orientation;
+    int64_t cursor = xl;
     std::vector<std::pair<int64_t, int64_t>> gaps;
-    for (const auto* row : segments) {
+    for (const auto *row : segments) {
       if (row->orientation != orientation || row->x < cursor) {
-        throw std::invalid_argument("placement frame has overlapping or differently oriented row segments");
+        throw std::invalid_argument("placement frame has overlapping or "
+                                    "differently oriented row segments");
       }
       if (row->x > cursor) {
         gaps.emplace_back(cursor, row->x);
@@ -2603,11 +2916,13 @@ Floorplan rectangular_placement_frame(const Floorplan& original, const Technolog
       gaps.emplace_back(cursor, xh);
     }
     std::map<std::pair<int64_t, int64_t>, size_t> current;
-    for (const auto& gap : gaps) {
-      const auto   found = previous.find(gap);
-      const size_t index = found == previous.end() ? missing.rectangles.size() : found->second;
+    for (const auto &gap : gaps) {
+      const auto found = previous.find(gap);
+      const size_t index =
+          found == previous.end() ? missing.rectangles.size() : found->second;
       if (found == previous.end()) {
-        missing.rectangles.push_back({double(gap.first), double(y), double(gap.second), double(y + rh)});
+        missing.rectangles.push_back(
+            {double(gap.first), double(y), double(gap.second), double(y + rh)});
       } else {
         missing.rectangles[index].yh = y + rh;
       }
@@ -2615,18 +2930,21 @@ Floorplan rectangular_placement_frame(const Floorplan& original, const Technolog
     }
     previous = std::move(current);
     result.rows.push_back(
-        {"__lhd_rect_row_" + std::to_string(result.rows.size()), first.site, xl, y, (xh - xl) / sw, sw, orientation});
+        {"__lhd_rect_row_" + std::to_string(result.rows.size()), first.site, xl,
+         y, (xh - xl) / sw, sw, orientation});
   }
   if (routing_gaps) {
     routing_gaps->clear();
     if (!missing.rectangles.empty()) {
       std::vector<Rect> bodies;
-      for (const auto& c : original.components) {
-        if (c.place.status != Status::FIXED && c.place.status != Status::LOCKED) {
+      for (const auto &c : original.components) {
+        if (c.place.status != Status::FIXED &&
+            c.place.status != Status::LOCKED) {
           continue;
         }
         const auto m = technology.macros.find(c.macro);
-        if (m == technology.macros.end() || !hard_macro(m->second) || placement_mask(c, technology) != Placement_mask::none) {
+        if (m == technology.macros.end() || !hard_macro(m->second) ||
+            placement_mask(c, technology) != Placement_mask::none) {
           continue;
         }
         const auto pieces = placement_outline(technology, c, original.dbu);
@@ -2635,11 +2953,12 @@ Floorplan rectangular_placement_frame(const Floorplan& original, const Technolog
       if (bodies.empty()) {
         *routing_gaps = missing.rectangles;
       } else {
-        // Only subtract from inferred missing sites. DEF BLOCKAGES, including any
-        // explicit hard rectangle inside a macro, remain authoritative.
+        // Only subtract from inferred missing sites. DEF BLOCKAGES, including
+        // any explicit hard rectangle inside a macro, remain authoritative.
         Floorplan inferred;
         inferred.blockages.push_back(missing);
-        for (const auto& e : placement_exclusions(inferred, original.die, bodies)) {
+        for (const auto &e :
+             placement_exclusions(inferred, original.die, bodies)) {
           routing_gaps->push_back(e.rect);
         }
       }
@@ -2650,4 +2969,4 @@ Floorplan rectangular_placement_frame(const Floorplan& original, const Technolog
   }
   return result;
 }
-}  // namespace livehd::physical
+} // namespace livehd::physical
