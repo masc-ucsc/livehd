@@ -2833,8 +2833,46 @@ void Prp2lnast::process_statement(TSNode n) {
       }
       const auto callee = canonical_escaped_ident(fname);
       if (simulation_test_depth_ > 0 && (callee == "puts" || callee == "print")) {
-        const auto args = child_by_field(n, "argument");
-        const auto arg = ts_node_is_null(args) ? TSNode{} : ts_node_named_child(args, 0);
+        auto args = child_by_field(n, "argument");
+        if (!ts_node_is_null(args) && std::string_view(ts_node_type(args)) == "expression_list" && ts_node_named_child_count(args) == 1) {
+          const auto inner = ts_node_named_child(args, 0);
+          const std::string_view inner_type(ts_node_type(inner));
+          if (inner_type == "tuple" || inner_type == "tuple_sq") {
+            args = inner;
+          }
+        }
+        TSNode arg{};
+        if (!ts_node_is_null(args)) {
+          for (const auto item : ts_node_named_children(args)) {
+            const std::string_view item_type(ts_node_type(item));
+            if (item_type == "comment") {
+              continue;
+            }
+            auto value = item;
+            if (item_type == "arg_assignment" || item_type == "assignment") {
+              const auto lv = child_by_field(item, "lvalue");
+              auto key = std::string(trim(get_text(lv)));
+              if (std::string_view(ts_node_type(lv)) == "typed_identifier") {
+                if (const auto id = child_by_field(lv, "identifier"); !ts_node_is_null(id)) {
+                  key = trim(get_text(id));
+                }
+              }
+              key = str_tools::canonical_escaped_path(key);
+              value = child_by_field(item, "rvalue");
+              if (key != "msg" || ts_node_is_null(value)) {
+                report_error(item, "sim-print-argument", "unsupported", std::format("`lhd sim` does not support the `{}` argument `{}`", callee, key),
+                             "print the message alone: `puts(msg)` or `puts(msg=...)`");
+                return;
+              }
+            }
+            if (!ts_node_is_null(arg)) {
+              report_error(item, "sim-print-argument", "unsupported", std::format("`{}` takes one message; a second argument is not supported", callee),
+                           "put the values in the message: `puts(\"a={a} b={b}\")`");
+              return;
+            }
+            arg = value;
+          }
+        }
         const auto value = ts_node_is_null(arg) ? Lnast_node::create_const("''") : expr_to_node(arg);
         const auto idx = builder.add_child(Lnast_ntype::create_sim_print());
         attach_loc(idx, n);

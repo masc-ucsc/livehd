@@ -462,6 +462,12 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_sim_print_args_test",
+    srcs = ["lhd_sim_print_args_test.sh"],
+    data = ["//lhd"],
+)
+
+sh_test(
     name = "lhd_sim_observe_test",
     srcs = ["lhd_sim_observe_test.sh"],
     data = ["//lhd"],
