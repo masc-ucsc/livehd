@@ -1,6 +1,7 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
 
+#include <functional>
 #include <string>
 
 #include "fflop.hpp"
@@ -14,6 +15,10 @@
 // (fflop, ___fstage_*, ___fflop_*, "fluid") only makes a def a candidate.
 namespace livehd::lec {
 
+struct Query_result;
+struct Lec_options;
+using Fluid_prover = std::function<Query_result(hhds::Graph*, hhds::Graph*, const Lec_options&)>;
+
 // True when `io` behaves as fflop.v. Each def is proven once per process
 // (keyed by its library and graph id); `why` gets the verdict of a refusal.
 bool verify_fluid_flop(hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std::string* why);
@@ -23,6 +28,7 @@ int collapse_verified_fluid_flops(hhds::Graph& g);
 
 // With a keep filter (see livehd::fflop::collapse_instances): `keep(key)` gets
 // "<graph entity>/<cell name>" of each verified instance.
-int collapse_verified_fluid_flops(hhds::Graph& g, const std::function<bool(const std::string&)>& keep, bool warn);
+int collapse_verified_fluid_flops(hhds::Graph& g, const std::function<bool(const std::string&)>& keep, bool warn,
+                                  const Fluid_prover& prove = {});
 
 }  // namespace livehd::lec

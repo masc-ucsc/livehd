@@ -109,9 +109,15 @@ std::string port_name(const hhds::GraphIO& io, hhds::Port_id pid, bool output) {
   return {};
 }
 
-}  // namespace
+bool clear_is_unused(hhds::Graph& impl, const hhds::GraphIO& io, const livehd::fflop::Def_ports& d) {
+  if (d.clear == hhds::Port_invalid || d.registered_io) {
+    return false;
+  }
+  const auto clear = impl.get_input_pin(port_name(io, d.clear, false));
+  return !clear.is_invalid() && clear.out_edges().empty();
+}
 
-bool verify_fluid_flop(hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std::string* why) {
+bool verify_with(hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std::string* why, const Fluid_prover& prove) {
   static std::mutex                                     mu;
   static absl::flat_hash_map<std::string, Verdict_memo> memo;
   // The reference graphs live in their own library: they never join the
@@ -132,6 +138,10 @@ bool verify_fluid_flop(hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std
   auto         impl = io.get_graph();
   if (!impl) {
     v.why = "no body";
+  } else if (clear_is_unused(*impl, io, d)) {
+    // The reference clears qValid on flush. A body with no reader of clear cannot implement
+    // that obligation. The caller separately proves the no-clear model for tied-off instances.
+    v.why = "the declared clear input is unused";
   } else {
     // Both sides share one shell (the def's ports, posedge registers around the
     // fluid ports for a latch / negedge body): the reference fluid flop and the
@@ -164,7 +174,7 @@ bool verify_fluid_flop(hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std
       }
       return false;
     }
-    const auto r = prove_equal(ref.get(), cand.get(), o);
+    const auto r = prove ? prove(ref.get(), cand.get(), o) : prove_equal(ref.get(), cand.get(), o);
     v.ok         = r.verdict == Verdict::Proven && !r.bounded && !r.unsupported && !r.nothing_compared;
     if (!v.ok && livehd::debug::env<"LHD_FFLOP_VERIFY_LOG">() != nullptr) {
       std::fprintf(stderr, "fflop_verify %s: %s\n  witness: %s\n", std::string(io.get_name()).c_str(), r.detail.c_str(), r.witness.c_str());
@@ -182,15 +192,24 @@ bool verify_fluid_flop(hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std
   return ok;
 }
 
+}  // namespace
+
+bool verify_fluid_flop(hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std::string* why) {
+  return verify_with(io, d, why, {});
+}
+
 int collapse_verified_fluid_flops(hhds::Graph& g) {
   return livehd::fflop::collapse_instances(g, [](hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std::string* why) {
     return verify_fluid_flop(io, d, why);
   });
 }
 
-int collapse_verified_fluid_flops(hhds::Graph& g, const std::function<bool(const std::string&)>& keep, bool warn) {
+int collapse_verified_fluid_flops(hhds::Graph& g, const std::function<bool(const std::string&)>& keep, bool warn,
+                                  const Fluid_prover& prove) {
   return livehd::fflop::collapse_instances(
-      g, [](hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std::string* why) { return verify_fluid_flop(io, d, why); }, keep,
+      g,
+      [&](hhds::GraphIO& io, const livehd::fflop::Def_ports& d, std::string* why) { return verify_with(io, d, why, prove); },
+      keep,
       warn);
 }
 

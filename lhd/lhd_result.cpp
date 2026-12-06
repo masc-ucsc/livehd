@@ -82,6 +82,7 @@ bool append_lg_slice_content(std::string& buf, const std::string& dir, const std
   if (top.empty() || !fs::exists(fs::path(dir) / "library.txt", ec) || ec) {
     return false;
   }
+  const auto initial_size = buf.size();
   try {
     auto& lib = livehd::Hhds_graph_library::instance(dir);
 
@@ -143,28 +144,28 @@ bool append_lg_slice_content(std::string& buf, const std::string& dir, const std
       }
     }
 
-    // Build the slice apart from `buf`: a throw mid-way must not leave partial
-    // slice bytes in front of the whole-directory fallback.
+    // Append directly to the run ID input. Roll back a partial slice before the directory fallback.
     std::sort(cone.begin(), cone.end());
-    std::string slice;
+    buf += "lgslice";
+    buf += '\0';
     for (const hhds::Gid id : cone) {
-      slice += std::format("g{}", id);  // gid is the name hash: renames change the slice
-      slice += '\0';
+      buf += std::format("g{}", id);  // gid is the name hash: renames change the slice
+      buf += '\0';
       if (auto gio = lib.find_io(id); gio) {
-        auto decls = [&slice](std::string_view tag, const auto& pins) {
+        auto decls = [&buf](std::string_view tag, const auto& pins) {
           for (const auto& d : pins) {
-            slice += std::format("{} {} {} {} {} {}", tag, d.name, d.port_id, d.bits, d.unsign ? 1 : 0, d.loop_break ? 1 : 0);
-            slice += '\0';
+            buf += std::format("{} {} {} {} {} {}", tag, d.name, d.port_id, d.bits, d.unsign ? 1 : 0, d.loop_break ? 1 : 0);
+            buf += '\0';
           }
         };
         decls("i", gio->get_input_pin_decls());
         decls("o", gio->get_output_pin_decls());
       }
-      append_dir_content(slice, (fs::path(dir) / std::format("graph_{}", id)).string());
+      append_dir_content(buf, (fs::path(dir) / std::format("graph_{}", id)).string());
     }
-    buf += slice;
     return true;
   } catch (...) {
+    buf.resize(initial_size);
     return false;  // any library/load hiccup: the whole-dir hash still works
   }
 }
@@ -195,6 +196,10 @@ std::vector<Prp_import_row> prp_import_closure(const std::vector<std::pair<std::
   while (!pending.empty()) {
     const auto [importer, bytes] = std::move(pending.back());
     pending.pop_back();
+    // No import keyword can occur without these literal bytes. The compiler still diagnoses malformed sources.
+    if (bytes->find("import") == std::string::npos) {
+      continue;
+    }
     std::vector<std::string> imports;
     try {
       imports = Prp2lnast::scan_imports(importer, *bytes);
@@ -813,12 +818,7 @@ std::string compute_run_id(const Options& opts) {
     if (fs::is_directory(f)) {
       // Slice only a true lg: side: an ln:/pyrope: DIRECTORY side may share
       // its db dir with a (stale) graph library, but lec reads the sources.
-      std::string slice;
-      if (kind == "lg" && append_lg_slice_content(slice, f, eff_top)) {
-        buf += "lgslice";
-        buf += '\0';
-        buf += slice;
-      } else {
+      if (kind != "lg" || !append_lg_slice_content(buf, f, eff_top)) {
         buf += "dir";
         buf += '\0';
         append_dir_content(buf, f);

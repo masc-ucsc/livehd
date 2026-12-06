@@ -1238,6 +1238,44 @@ static std::string lec_pair_cache_key(const livehd::semdiff::Canonical_digest& d
       sorted_join(vo_pairs));  // a payload compared only under its valid is a weaker claim
 }
 
+// Fluid-flop verification constructs proof shells after inlining cell models and wiring valid qualifiers.
+// A remaining instance could change independently of its shell, so only cache fully flattened proofs.
+static livehd::semdiff::Canonical_digest flat_fluid_digest(hhds::Graph* graph) {
+  for (auto node : graph->body().nodes()) {
+    if (livehd::graph_util::type_op_of(node) == Ntype_op::Sub) {
+      return {};
+    }
+  }
+  return livehd::semdiff::canonical_digest(graph);
+}
+
+static livehd::lec::Query_result prove_fluid_flop(std::optional<livehd::formal::Verdict_cache>& certificates,
+                                                  const std::string& workdir, hhds::Graph* ref, hhds::Graph* impl,
+                                                  const livehd::lec::Lec_options& options) {
+  const auto ref_digest  = flat_fluid_digest(ref);
+  const auto impl_digest = flat_fluid_digest(impl);
+  if (!ref_digest.valid || !impl_digest.valid) {
+    return livehd::lec::prove_equal(ref, impl, options);
+  }
+  if (!certificates) {
+    const auto      dir = workdir + "/incr/fflop";
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    certificates.emplace(dir, livehd::fold_salt_mix(livehd::kFormalSrcSalt));
+  }
+  const auto key = lec_pair_cache_key(ref_digest, impl_digest, options);
+  if (const auto hit = certificates->lookup(key); hit && !hit->bounded) {
+    livehd::lec::Query_result result;
+    result.verdict = livehd::lec::Verdict::Proven;
+    return result;
+  }
+  auto result = livehd::lec::prove_equal(ref, impl, options);
+  if (result.verdict == livehd::lec::Verdict::Proven && !result.bounded && !result.unsupported && !result.nothing_compared) {
+    certificates->insert(key, {.engine = result.engine, .detail = result.detail});
+  }
+  return result;
+}
+
 // The detail of a verdict-cache hit. Names the matched digests (ref:impl,
 // before the option segment of `ckey`) so a hit is auditable: it can only
 // replay a verdict for these exact graphs.
@@ -5837,6 +5875,14 @@ void lec_command(Options& opts, Result& res) {
   // real implementation (a negedge stage, or a mapped-cell netlist body the
   // check cannot see into): both keep what they are instead.
   if (formal_boolean(label("fflop", "true"))) {
+    Phase_timer                                  preparation(res, "lec.fflop");
+    std::optional<livehd::formal::Verdict_cache> certificates;
+    livehd::lec::Fluid_prover                    prove;
+    if (workdir_set && opts.incremental && label("retry", "changed") != "all") {
+      prove = [&](hhds::Graph* ref, hhds::Graph* impl, const livehd::lec::Lec_options& options) {
+        return prove_fluid_flop(certificates, opts.workdir, ref, impl, options);
+      };
+    }
     // A netlist stage kept as an instance is a body of library cells: its
     // check flattens them from the --lib models.
     auto fflop_models = load_sub_lib(opts, "lec", "the cell-model library, e.g. --lib lg:models");
@@ -5858,7 +5904,8 @@ void lec_command(Options& opts, Result& res) {
                 keys[si].insert(k);
                 return false;
               },
-              true);
+              true,
+              prove);
         }
       }
       ++si;
@@ -5888,7 +5935,10 @@ void lec_command(Options& opts, Result& res) {
       for (const auto& g : side->graphs) {
         if (g && !both.empty()) {
           const int n = livehd::lec::collapse_verified_fluid_flops(
-              *g, [&](const std::string& k) { return both.contains(k); }, false);
+              *g,
+              [&](const std::string& k) { return both.contains(k); },
+              false,
+              prove);
           if (n > 0) {
             // Expand here: expand_fflop_cells skips a graph it already scanned
             // (the compile pipeline's own expansion), and the encoder models
@@ -5903,6 +5953,12 @@ void lec_command(Options& opts, Result& res) {
       livehd::diag::info("pass.lec", "fflop-collapsed", "progress")
           .msg("{} verified fluid flop instance(s) paired as Fflop cells", collapsed)
           .emit();
+    }
+    if (certificates) {
+      certificates->save();
+      if (opts.stats) {
+        std::print("lec[fflop-cache]: {} hit(s), {} stored\n", certificates->hits(), certificates->stores());
+      }
     }
   }
   // A fluid flop cell is proved as its fflop.v decomposition (graph/fflop.hpp).

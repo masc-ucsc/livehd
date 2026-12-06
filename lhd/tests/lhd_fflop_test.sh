@@ -38,6 +38,11 @@ grep -q "registers ref 2/2 paired (100.0%)" "$W/sd.log" || fail "the fluid flops
   --workdir "$W/lw" --result-json "$W/lec.json" -q >"$W/lec.log" 2>&1 || fail "lec refused: $(cat "$W/lec.log")"
 grep -q '"proven-full"' "$W/lec.json" || fail "lec is not PROVEN-full: $(cat "$W/lec.json")"
 
+# An unchanged run must reuse the prerequisite fluid-flop proofs as well as the top verdict.
+"$LHD" lec --ref lg:"$W/v.lg" --impl lg:"$W/p.lg" --top fflop_pipe --set formal.effort=proof \
+  --workdir "$W/lw" --stats >"$W/warm.log" 2>&1 || fail "warm lec refused: $(cat "$W/warm.log")"
+grep -Eq 'lec\[fflop-cache\]: [1-9][0-9]* hit\(s\), 0 stored' "$W/warm.log" || fail "missing fluid-flop proof reuse"
+
 # 3. lhd pass fflop: the collapsed library is proved equal to its input (the
 #    expansion is fflop.v), and it compiles to Verilog through the expansion.
 "$LHD" pass fflop --top fflop_pipe lg:"$W/v.lg" --emit-dir lg:"$W/vc.lg" >"$W/pf.log" 2>&1 \
@@ -59,7 +64,7 @@ cmp -s "$FF" "$W/fflop_bug.v" && fail "the mutant edit did not apply"
 "$LHD" compile "$W/fflop_bug.v" "$V" --top fflop_pipe --emit-dir lg:"$W/b.lg" --workdir "$W/wb" -q 2>/dev/null \
   || fail "compile of the mutant failed"
 "$LHD" lec --ref lg:"$W/b.lg" --impl lg:"$W/p.lg" --top fflop_pipe --set formal.effort=proof \
-  --workdir "$W/lwb" -q >"$W/lecb.log" 2>&1
+  --workdir "$W/lw" -q >"$W/lecb.log" 2>&1
 rc=$?
 [ "$rc" = 10 ] || fail "the mutant was not refuted (exit $rc): $(cat "$W/lecb.log")"
 # A fluid flop is collapsed only after lhd lec proves its def equivalent to
@@ -68,6 +73,15 @@ rc=$?
   || fail "pass fflop of the mutant failed: $(cat "$W/pfb.log")"
 grep -q "collapsed 0 fluid flop instance" "$W/pfb.log" || fail "the mutant fluid flop was collapsed: $(cat "$W/pfb.log")"
 grep -q "fflop-not-collapsed" "$W/pfb.log" || fail "the refused mutant gave no reason: $(cat "$W/pfb.log")"
+
+# Two instances of a body that ignores clear. Only the one with clear tied low is equivalent.
+sed -e "s/reset || clear/reset/g" -e "s/~clear \& //g" "$FF" >"$W/fflop_noclear.v"
+sed -e "/t1_s(/s/clear(1'b0)/clear(a_valid)/" "$V" >"$W/mixed_clear.v"
+"$LHD" compile "$W/fflop_noclear.v" "$W/mixed_clear.v" --top fflop_pipe --emit-dir lg:"$W/mixed.lg" \
+  --workdir "$W/wmixed" -q || fail "mixed-clear pipe failed to compile"
+"$LHD" pass fflop --top fflop_pipe lg:"$W/mixed.lg" --emit-dir lg:"$W/mixedc.lg" >"$W/mixed.log" 2>&1 \
+  || fail "mixed-clear collapse failed"
+grep -q "collapsed 1 fluid flop instance" "$W/mixed.log" || fail "expected only the tied-clear instance to collapse: $(cat "$W/mixed.log")"
 
 # 4b. A module that is only NAMED fluid (my_fluid_buf: fflop.v with its registers
 #     renamed) is a fluid flop by behaviour: collapsed after the proof, and the
