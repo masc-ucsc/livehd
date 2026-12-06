@@ -14,6 +14,7 @@ What every ISA's simulators share. Nothing here knows about RISC-V.
 | `LIFT/ISemSim.lean` | the simulation theorem, once for every term: under a simulation between two interfaces, a term gives the same outcome and related states on both (`Stmt.run_sim`, milestone G2) |
 | `LIFT/ISemBridge.lean` | the reifier's proof for a second model: `isem_bridge` proves a second model's step equal to a term under hypotheses; `isem_unfold`; the control `#isem_bridge_refuses` (milestone G2) |
 | `LIFT/ISemCompile.lean` | the compiler from terms to machine-word code over a target interface (`FIface`), and its theorem, once for every term (`compileRun_sound`, milestone G3) |
+| `LIFT/ISemGen.lean` | the specializer `isem_gen`: emits one plain function per term, the compiler's code with the term fixed, and its proof by `rfl` (milestone G3) |
 | `LIFT/Audit.lean` | the axiom gate lines of this prefix's theorems |
 
 - `LIFT.Mem` is a function from a byte address (`Nat`) to a byte (`BitVec 8`).
@@ -124,6 +125,10 @@ and changed in machine words, its memory accesses allowed to decline. `compileS 
 term (`none` for a constructor not compiled); `compileRun_sound`: under the target's interface lemmas
 (`FIface.Sound F I V Ok`), when the code returns an outcome and a state, the term run on the view `V`
 gives the same outcome and the view of that state.
+
+`LIFT/ISemGen.lean`: `isem_gen F unfolding <helpers> for <terms>` specializes the compiler on each
+closed term (partial evaluation with the unfolding restricted to the compiler, `F` and the helpers)
+and emits `gen_NAME` with `gen_NAME.eq : gen_NAME … = compileRun F sem_NAME …`, proved by `rfl`.
 
 ## Next
 

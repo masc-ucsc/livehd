@@ -14,6 +14,7 @@ import LIFT.ISemReify
 import LIFT.ISemSim
 import LIFT.ISemBridge
 import LIFT.ISemCompile
+import LIFT.ISemGen
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFT.Mem.write_same

@@ -1,0 +1,42 @@
+/- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
+/-
+# LIFT route 1, `gen`: the 46 RV32I and M instruction kinds as plain functions (milestone G3)
+
+`isem_gen` (`pass/ISA/Shared/LIFT/ISemGen.lean`) specializes the compiler on each kind's term
+(`ISemTerms.lean`) for `Fast`'s state (`fastIface`, `Gen/Iface.lean`) and emits, for each kind `NAME`:
+- `gen_NAME (f0 … : UInt32) (m : Fast.M) (s : CS) : Option (Outcome ExceptionType 32 × CS)`, `@[inline]`:
+  straight-line code on machine words (`rget`, `rset`, `rd*`, `wr*`, `UInt32` operations), taking the
+  kind's fields in the order of the table, each a `UInt32` whose low bits are the field;
+- `gen_NAME.eq : gen_NAME f0 … m s = compileRun fastIface sem_NAME (REnv.cons f0 …) m s`, by `rfl`,
+  checked by the kernel.
+
+Nothing below is written by hand except the list of kinds. The kinds are the 46 the compiler compiles
+(RV32I's base integer instructions and M); the 16 CSR and system kinds read or write CSRs at a
+computed number and are not compiled: `gen` runs them on `Fast`'s slow path, as `fast` does.
+
+`gen_ADDI` is, for example (`#print LIFTRVSail.Gen.gen_ADDI`):
+`some (.retire, { npc := s.npc, x := rset s.x (regIdx f2) (rget s.x (regIdx f1) + sext32 12 f0), pages := s.pages })`.
+-/
+import LIFT.ISemGen
+import LIFTRVSail.Gen.Iface
+import LIFTRVSail.ISemTerms
+
+namespace LIFTRVSail.Gen
+
+open LIFT.ISem LIFTRVSail.ISem
+
+isem_gen fastIface unfolding rdMemF wrMemF LIFTRV.isemSig for
+  sem_LUI sem_AUIPC sem_JAL sem_JALR sem_BEQ sem_BNE sem_BLT sem_BGE sem_BLTU sem_BGEU
+  sem_LB sem_LH sem_LW sem_LBU sem_LHU sem_SB sem_SH sem_SW
+  sem_ADDI sem_SLTI sem_SLTIU sem_XORI sem_ORI sem_ANDI sem_SLLI sem_SRLI sem_SRAI
+  sem_ADD sem_SUB sem_SLL sem_SLT sem_SLTU sem_XOR sem_SRL sem_SRA sem_OR sem_AND sem_FENCE
+  sem_MUL sem_MULH sem_MULHSU sem_MULHU sem_DIV sem_DIVU sem_REM sem_REMU
+
+/-! The control: a term the compiler does not compile (CSRRW reads and writes a CSR at a computed
+number) is refused, not emitted. -/
+
+/-- error: isem_gen: LIFTRVSail.ISem.sem_CSRRW is not compiled (its code is `none`) -/
+#guard_msgs in
+isem_gen fastIface unfolding rdMemF wrMemF LIFTRV.isemSig for sem_CSRRW
+
+end LIFTRVSail.Gen

@@ -223,6 +223,15 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   makes the code return `none`, and the caller runs the step another way. RISC-V's target on `Fast`'s
   state, proved against `Arch`: `../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/IfaceSound.lean`
   (`fastIface_sound`, `compileRun_arch`).
+- **The specializer** (`../Shared/LIFT/ISemGen.lean`): `isem_gen F unfolding <helpers> for <terms>`
+  partially evaluates `compileRun F sem_NAME (REnv.cons f0 …) c s` at elaboration time, unfolding only
+  the compiler's functions, `F` and the named helpers, deciding the width tests (literals in a closed
+  term) and the target's dispatch on the access size, and folding closed `UInt32` values. It emits
+  `gen_NAME`, `@[inline]`, straight-line code, and `gen_NAME.eq`, proved by `rfl` in the kernel, so
+  the specializer is not trusted. It refuses a term that does not compile and a result that still
+  calls the compiler. RISC-V: the 46 RV32I and M kinds, about 1 s for all
+  (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/Funs.lean`); `gen_ADDI` is
+  `some (.retire, { npc := s.npc, x := rset s.x (regIdx f2) (rget s.x (regIdx f1) + sext32 12 f0), pages := s.pages })`.
 - **What G1 taught for G3:**
   - expressions read the state before the instruction, and RISC-V writes one register at the end,
     so compiled code can read registers into locals first;
