@@ -21,6 +21,8 @@ import LIFTRVSail.Bridge.FetchFault
 import LIFTRVSail.Bridge.ClassSI
 import LIFTRVSail.Bridge.DecodeCmp
 import LIFTRVSail.Bridge.ExecCmp
+import LIFTRVSail.Bridge.StepCmp
+import LIFTRVSail.Bridge.ClassSIC
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the relation and its register writes
@@ -635,3 +637,52 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Bridge.classS_expandC
 #audit_axioms LIFTRVSail.Bridge.expandC_not_LWU
 #audit_axioms LIFTRVSail.Bridge.exec_C
+-- milestone M4, C: a step that runs a compressed instruction (`StepCmp.lean`): the 16-bit fetch, Sail's
+-- `run_hart_active` with `nextPC = pc + 2`, the three results (retire, a trap with a value, illegal), and the
+-- class step `StepC`
+#audit_axioms LIFTRVSail.Bridge.FetchOKC.congr
+#audit_axioms LIFTRVSail.Bridge.arch_fetchC
+#audit_axioms LIFTRVSail.Bridge.Rel.fetchC
+#audit_axioms LIFTRVSail.Bridge.arch_run_hart_activeC
+#audit_axioms LIFTRVSail.Bridge.run_hart_active_execC
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_C_of
+#audit_axioms LIFTRVSail.Bridge.try_step_C_of
+#audit_axioms LIFTRVSail.Bridge.stepNext_C_of
+#audit_axioms LIFTRVSail.Bridge.StepOKC.agree
+#audit_axioms LIFTRVSail.Bridge.trapResultC_eq
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_trapC
+#audit_axioms LIFTRVSail.Bridge.try_step_trapC
+#audit_axioms LIFTRVSail.Bridge.stepNext_trapC
+#audit_axioms LIFTRVSail.Bridge.StepTrapC.agree
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_illegalC
+#audit_axioms LIFTRVSail.Bridge.try_step_illegalC
+#audit_axioms LIFTRVSail.Bridge.stepNext_illegalC
+#audit_axioms LIFTRVSail.Bridge.StepIllegalC.agree
+#audit_axioms LIFTRVSail.Bridge.exec_C_result
+#audit_axioms LIFTRVSail.Bridge.expandC_offsetEven
+#audit_axioms LIFTRVSail.Bridge.side_of_memTC
+#audit_axioms LIFTRVSail.Bridge.StepC.side
+#audit_axioms LIFTRVSail.Bridge.StepC.exec
+#audit_axioms LIFTRVSail.Bridge.StepC.nextPC_even
+#audit_axioms LIFTRVSail.Bridge.StepC.agree
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_classC
+#audit_axioms LIFTRVSail.Bridge.try_step_eq_classC
+-- milestone M4, C: the class with compressed steps and its run, engine and end-to-end theorems (`ClassSIC.lean`)
+#audit_axioms LIFTRVSail.Bridge.StepSI.toStepSIC
+#audit_axioms LIFTRVSail.Bridge.StepSIC.agree
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_classSIC
+#audit_axioms LIFTRVSail.Bridge.try_step_eq_classSIC
+#audit_axioms LIFTRVSail.Bridge.stepSICR_run
+#audit_axioms LIFTRVSail.Bridge.stepSICE_end
+#audit_axioms LIFTRVSail.Bridge.ClassSIRun.toClassSICRun
+#audit_axioms LIFTRVSail.Bridge.ClassSIEnd.toClassSICEnd
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_on_classSIC
+#audit_axioms LIFTRVSail.Bridge.sail_loop_on_classSIC
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_on_classSIC
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_from_image_classSIC
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_to_end_classSIC
+#audit_axioms LIFTRVSail.Bridge.sail_loop_to_end_classSIC
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_classSIC
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_from_image_classSIC
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_to_end_from_image_classSIC
+#audit_axioms LIFTRVSail.Bridge.lift_exit_eq_sail_to_end_classSIC

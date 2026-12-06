@@ -225,4 +225,54 @@ theorem selectEngine_run_image {name : String} {b : AnyEngine RefState} (h : sel
   rw [← archStart_image]
   exact selectEngine_run h img tohost (Proof.pagesOf_ok img) n
 
+/-! ## No engine stops at a compressed instruction (milestone M4: C)
+
+Before M4's C slice, `Arch`'s driver step was `none` at a compressed instruction it did not model, and
+every engine stopped there (`.unsupported`). `Arch` now models them all (`Proof.driverStep_isSome`), so
+its driver loop never stops `.unsupported`, and neither does any engine with the contract: `fast` and
+`gen` run compressed instructions through their slow path, which is `Arch`'s step. -/
+
+/-- A loop of a step that never returns `none` never stops `.unsupported`. -/
+theorem runByStep_ne_unsupported {α : Type} (step : α → Option α) (done : α → Bool)
+    (hs : ∀ s, (step s).isSome = true) : ∀ (n : Nat) (s : α), (runByStep step done n s).2.1 ≠ .unsupported
+  | 0, _ => by simp [runByStep]
+  | n + 1, s => by
+    unfold runByStep
+    by_cases hd : done s = true
+    · simp [hd]
+    · simp only [hd, Bool.false_eq_true, ↓reduceIte]
+      rcases h : step s with _ | s'
+      · have := hs s; rw [h] at this; cases this
+      · exact runByStep_ne_unsupported step done hs n s'
+
+/-- `Arch`'s driver loop never stops `.unsupported`. -/
+theorem archRef_runN_ne_unsupported (n : Nat) (s : RefState) : (archRef.runN n s).2.1 ≠ .unsupported :=
+  runByStep_ne_unsupported archRef.step archRef.done (fun s => Proof.driverStep_isSome s.1 s.2) n s
+
+/-- **No engine with the contract stops `.unsupported`**, from any state with its invariant. -/
+theorem engine_ne_unsupported {σ : Type} {E : Engine σ} {Inv : σ → Prop} (hE : E.SoundWith archRef Inv)
+    (s : σ) (hs : Inv s) (n : Nat) : (E.run s n).2.1 ≠ .unsupported := by
+  intro hu
+  have h := congrArg (fun p => p.2.1) (hE.run s hs n).2
+  simp only [hu] at h
+  exact archRef_runN_ne_unsupported n _ h.symm
+
+/-- **`lift_run engine:<name>` never stops `.unsupported`** (every compressed instruction runs), whatever
+engine the selector returns, from any image. -/
+theorem selectEngine_ne_unsupported {name : String} {b : AnyEngine RefState} (h : selectEngine name = .ok b)
+    (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
+    (b.engine.run (b.engine.load img tohost) n).2.1 ≠ .unsupported := by
+  obtain ⟨Inv, hs, hl⟩ := selectEngine_loaded h
+  exact engine_ne_unsupported hs _ (hl img tohost) n
+
+/-- `fast` never stops `.unsupported` from a loaded image. -/
+theorem fastEngine_ne_unsupported (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
+    (fastEngine.run (fastEngine.load img tohost) n).2.1 ≠ .unsupported :=
+  engine_ne_unsupported fastEngine_sound _ (fastEngine_load_inv_image img tohost) n
+
+/-- `gen` never stops `.unsupported` from a loaded image. -/
+theorem genEngine_ne_unsupported (img : HDLProof.Run.Image) (tohost : Option Nat) (n : Nat) :
+    (genEngine.run (genEngine.load img tohost) n).2.1 ≠ .unsupported :=
+  engine_ne_unsupported genEngine_sound _ (genEngine_load_inv img tohost (Proof.pagesOf_ok img)) n
+
 end LIFTRVSail

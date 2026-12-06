@@ -281,3 +281,10 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 -- instruction's row (`expandC`); no new row, no new term
 #audit_axioms LIFTRVSail.ISem.semOf_expandC_isSome
 #audit_axioms LIFTRVSail.ISem.execute_C_eq_isem
+-- milestone M4, C: no engine stops at a compressed instruction (`EngineSound.lean`)
+#audit_axioms LIFTRVSail.runByStep_ne_unsupported
+#audit_axioms LIFTRVSail.archRef_runN_ne_unsupported
+#audit_axioms LIFTRVSail.engine_ne_unsupported
+#audit_axioms LIFTRVSail.selectEngine_ne_unsupported
+#audit_axioms LIFTRVSail.fastEngine_ne_unsupported
+#audit_axioms LIFTRVSail.genEngine_ne_unsupported
