@@ -26,6 +26,15 @@ Steiner_topology steiner_topology(const std::vector<Steiner_location>& pins);
 // Large pathological inputs throw length_error at a work bound, allowing the
 // caller to use a spatially partitioned approximation.
 Steiner_topology timing_steiner_topology(const std::vector<Steiner_location>& pins, size_t driver);
+// Buffer planning uses rounded placement coordinates and retains terminal order and duplicate pins.
+using Point = std::pair<double, double>;
+struct Steiner_tree {
+  std::vector<Point>                         points;
+  std::vector<std::pair<unsigned, unsigned>> edges;
+  std::vector<unsigned>                      terminals;
+};
+Steiner_tree steiner_tree(const std::vector<Point>& points);
+
 namespace detail {
 // Internal empty-rectangle visibility graph, in deterministic sweep order.
 // Locations must be distinct; used by the timing tree and its regression checks.

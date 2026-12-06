@@ -315,7 +315,7 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
           ++types.ignored_arcs_;
           continue;
         }
-        entry.falling = arc.type == "falling_edge" || arc.type.ends_with("_falling");
+        entry.falling       = arc.type == "falling_edge" || arc.type.ends_with("_falling");
         type.falling_clock |= entry.falling;
         entry.from  = related->second;
         entry.sense = arc.sense == lt::Sense::positive   ? Sense::positive
@@ -373,6 +373,26 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
       }
     }
     type.arc_count = static_cast<uint16_t>(arcs_of_type);
+    if (type.clock_shape.kind == liberty::Clock_cell_kind::latch && !type.clock_gate) {
+      const auto& shape = type.clock_shape;
+      bool        data = false, gate = false, closing = false;
+      for (uint32_t a = type.first_arc; a < type.first_arc + type.arc_count; ++a) {
+        const auto& arc  = types.arcs_[a];
+        data            |= arc.to == shape.output && arc.from == shape.inputs[1] && arc.kind == Arc_kind::combinational;
+        gate            |= arc.to == shape.output && arc.from == shape.inputs[0] && arc.kind == Arc_kind::launch
+                           && arc.falling == shape.polarity;
+        closing         |= arc.from == shape.inputs[0] && arc.to == shape.inputs[1] && arc.kind == Arc_kind::setup
+                           && arc.falling != shape.polarity;
+      }
+      type.characterized_latch  = data && gate && closing;
+      type.falling_clock       |= type.characterized_latch;
+      if (type.characterized_latch) {
+        for (uint32_t a = type.first_arc; a < type.first_arc + type.arc_count; ++a) {
+          auto& arc      = types.arcs_[a];
+          arc.latch_data = arc.kind == Arc_kind::combinational && arc.from == shape.inputs[1] && arc.to == shape.output;
+        }
+      }
+    }
     if (type.clock_gate) {
       for (uint32_t a = type.first_arc; a < type.first_arc + type.arc_count; ++a) {
         const auto& arc = types.arcs_[a];

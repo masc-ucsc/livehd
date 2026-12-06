@@ -9,7 +9,9 @@ namespace livehd::timing::fast {
 
 bool Netlist::has_falling_clock() const {
   for (uint32_t cell = 0; cell < cells(); ++cell) {
-    if (types().type(type_of(cell)).falling_clock) return true;
+    if (types().type(type_of(cell)).falling_clock) {
+      return true;
+    }
   }
   return false;
 }
@@ -283,7 +285,7 @@ void Netlist::finalize() {
   untimed_cells_ = 0;
   for (uint32_t cell = 0; cell < cells(); ++cell) {
     const auto& type = types_->type(cell_type_[cell]);
-    if (type.untimed()) {
+    if (type.untimed() || gating_latch(cell)) {
       if (!gating_latch(cell)) {
         ++untimed_cells_;
       }
@@ -301,7 +303,8 @@ void Netlist::finalize() {
     const auto  clock = inputs[0], data = inputs[1];
     bool        setup = false, hold = false;
     for (const auto& arc : types_->arcs_into(type_of(cell), data)) {
-      if (arc.from != clock || (types_->type(type_of(cell)).latch && arc.falling == types_->type(type_of(cell)).clock_shape.polarity)) {
+      if (arc.from != clock
+          || (types_->type(type_of(cell)).latch && arc.falling == types_->type(type_of(cell)).clock_shape.polarity)) {
         continue;
       }
       setup |= arc.kind == Arc_kind::setup;
@@ -330,7 +333,7 @@ void Netlist::levelize() {
   // the engine does not time (above) are no edges: the engine never propagates through it (its pins keep their seed),
   // so a latch-based register file is no combinational loop, and no cut through it can move with the cell order.
   const auto timed_arc  = [](const Arc& arc) { return arc.kind == Arc_kind::combinational || arc.kind == Arc_kind::launch; };
-  const auto            timed_cell = [&](uint32_t cell) { return !types_->type(type_of(cell)).untimed(); };
+  const auto timed_cell = [&](uint32_t cell) { return !types_->type(type_of(cell)).untimed() && !gating_latch(cell); };
   std::vector<uint32_t> waiting(pin_count, 0);
   for (uint32_t p = 0; p < pin_count; ++p) {
     if (pin_net_[p] != no_index && net_driver_[pin_net_[p]] != p) {

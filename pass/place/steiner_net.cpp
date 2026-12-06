@@ -298,7 +298,8 @@ void Moving_steiner_net::update_segments(const std::vector<Point>& pins) {
 
 // Shortlist reattachments of the most critical sink. Keep the winner only if the
 // weighted Elmore delay over all critical sinks falls inside the wirelength budget.
-void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const float> weights) {
+void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const float> weights,
+                                std::span<const float> pin_caps_ff) {
   const auto none = static_cast<size_t>(-1);
   if (weights.empty() || pins.size() > 32 || per_um_ == std::array<double, 4>{}) {
     last_critical_ = none;
@@ -325,6 +326,11 @@ void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const 
   std::vector<float>                   caps(tree_.node_cap_ff.size());
   auto                                 cost = [&] {
     std::copy(tree_.node_cap_ff.begin(), tree_.node_cap_ff.end(), caps.begin());
+    for (size_t i = 0; i < pin_caps_ff.size(); ++i) {
+      if (i != driver_) {
+        caps[i] += pin_caps_ff[i];
+      }
+    }
     for (size_t i = 0; i < edges.size(); ++i) {
       const auto& e = tree_.edges[i];
       edges[i]      = {e.from, e.to, static_cast<float>(e.resistance_ohm)};
@@ -379,7 +385,10 @@ void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const 
 }
 
 const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, size_t driver, const std::array<double, 4>& per_um,
-                                              double dbu, std::span<const float> criticality) {
+                                              double dbu, std::span<const float> criticality, std::span<const float> pin_caps_ff) {
+  if (!pin_caps_ff.empty() && pin_caps_ff.size() != pins.size()) {
+    throw std::invalid_argument("one load per Steiner terminal required");
+  }
   if (driver >= pins.size() || !(dbu > 0) || !std::isfinite(dbu)) {
     throw std::invalid_argument("invalid moving Steiner tree driver or DBU");
   }
@@ -388,6 +397,9 @@ const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, si
   auto xmax = xmin, ymax = ymin;
   for (size_t i = 0; i < pins.size(); ++i) {
     const auto [x, y] = pins[i];
+    if (!pin_caps_ff.empty() && !(pin_caps_ff[i] >= 0 && std::isfinite(pin_caps_ff[i]))) {
+      throw std::invalid_argument("Steiner pin load must be finite and nonnegative");
+    }
     if (!std::isfinite(x) || !std::isfinite(y) || std::max(std::abs(x), std::abs(y)) > std::numeric_limits<int>::max() / 4.) {
       throw std::invalid_argument("coordinates exceed FLUTE integer range");
     }
@@ -408,7 +420,7 @@ const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, si
     update_segments(pins);
     // Estimate the fresh length by scaling the original length with HPWL.
     if (tree_.wire_length_um * baseline_box_ <= 1.15 * baseline_length_ * box) {
-      refine(pins, criticality);
+      refine(pins, criticality, pin_caps_ff);
       return tree_;
     }
   }
@@ -444,7 +456,7 @@ const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, si
   approximate_     = approximate;
   ++builds_;
   last_critical_ = static_cast<size_t>(-1);
-  refine(pins, criticality);
+  refine(pins, criticality, pin_caps_ff);
   return tree_;
 }
 }  // namespace livehd::placement

@@ -1789,6 +1789,25 @@ variants with a common nominal RC model or extracted post-route timing; their
 pessimistic optimization slacks are not directly comparable.
 
 
+### Numeric Steiner trees at GP checkpoints
+
+Each junction follows the terminal tracks that defined it. Checkpoints update segment lengths, resistance
+and capacitance in place. GP rebuilds the tree if any pin moves more than 10% of the reference half-perimeter,
+or its wirelength exceeds the reference length scaled by the current half-perimeter by more than 15%.
+A connectivity or RC policy change also requires a fresh tree. The numeric timing model and named
+parasitics export use the same edges and wire capacitance.
+
+A single-threaded optimized microbenchmark built 4,096 identical trees, then moved one terminal by one DBU
+on each of 16 checkpoints. Eight-pin trees used about 1,032 heap bytes per net and took 3.74 µs to build
+and 0.063 µs to update. At 32 pins the figures were 4,564 bytes, 19.23 µs and 0.338 µs. Neither case
+rebuilt a tree after initialization. The heap deltas include the retained tree objects and their arrays.
+
+With `synth.place.refine_critical_trees=true`, nets of up to 32 pins can reattach a critical sink and
+move its junction. The search scores weighted Elmore delay with Liberty sink loads and allows up to
+10% additional wirelength per refinement. On a sky130hd ALU with 40 GP iterations, both settings routed
+all 420 extracted nets with zero findings. Enabling refinement changed routed setup WNS from −1092.87
+to −1111.39 ps and TNS from −11011.88 to −11038.88 ps. The option defaults to false.
+
 ### Imported placement masks and SRAM-channel repair
 
 Fixed-frame replay distinguishes reserved pinless BLOCK instances by name:
@@ -2103,13 +2122,11 @@ An input boundary can also specify `driving_cell` with `cell`, `output`, optiona
 intrinsic delay and applies only the load-dependent increment on outgoing port
 wire arcs, while retaining the characterized output slew. This preserves the
 SDC port arrival itself. Ambiguous, missing or conditional driver models remain
-unsupported rather than silently becoming ideal sources. The native
-`sdc_subset.{hpp,cpp}` reader checks every command before affirming late-mode
-coverage. It covers both original saved benchmark SDCs: exact selectors, ideal
-clocks and positive offsets, divide-by-one aliases, asynchronous groups, clocked
-IO delays, driving cells and pin loads. Unknown commands, wildcard/variable
-substitution and nontrivial clock transforms are rejected. This is a strict data
-reader, not a Tcl interpreter. Independent tiny OpenSTA comparisons check
+unsupported rather than silently becoming ideal sources. The saved-stage adapter in
+`sdc_subset.cpp` validates constraints as the shared Tcl reader evaluates the file. The adapter
+requires exact selectors and supports ideal clocks with positive offsets, divide-by-one aliases,
+asynchronous groups, clocked IO delays, driving cells and pin loads. It reports commands and options
+outside the stage model. Independent tiny OpenSTA comparisons check
 asynchronous cuts, related clock phases and unequal related periods.
 
 The frozen CNN/litepci evaluation in `repros/timeclosure_20261024/` keeps
@@ -2197,7 +2214,7 @@ loads recompute compensation at the frozen anchor without reconstructing its
 Steiner geometry. Membership, geometry-policy revisions and explicit refreshes
 create new anchors. Complete-frame failures leave the prior bank intact.
 
-`late::Proxy::evaluate(rc, &star_context)` consumes this model with actual
+`late::Waveform_session::evaluate(rc, &star_context)` consumes this model with actual
 per-transition loads from the native timing binding. The GP probe enables it
 with `continuous_star_wire:true`; `compare_continuous_star:true` also runs the
 ordinary native Steiner model on the same checkpoint and reports all-pin

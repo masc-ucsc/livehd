@@ -30,6 +30,15 @@ std::vector<float> group_periods(const Constraints& constraints, size_t groups) 
       slot       = slot == 0 ? clock.period_ps : std::min(slot, clock.period_ps);
     }
   }
+  for (const auto& [pin, by_clock] : constraints.register_groups) {
+    for (size_t i = 0; i < std::min(by_clock.size(), constraints.clocks.size()); ++i) {
+      const auto group  = by_clock[i];
+      const auto period = constraints.clocks[i].period_ps;
+      if (group < groups && period > 0 && std::isfinite(period)) {
+        out[group] = out[group] == 0 ? period : std::min(out[group], period);
+      }
+    }
+  }
   for (auto& slot : out) {
     slot = slot == 0 ? shortest : slot;
   }
@@ -762,6 +771,8 @@ livehd::timing::Feedback Physical_ranker::ranking_feedback(const std::shared_ptr
     }
     uint32_t    group = 0;
     const float slack = engine_->slack(pin, group);
+    const auto  type = netlist.type_of(netlist.cell_of(pin)), local = netlist.local_of(pin);
+    ranking.values[i].capacitance_ff = std::max(types_.pin_cap(type, local, 0, 0), types_.pin_cap(type, local, 0, 1));
     ranking.values[i].slack       = std::isfinite(slack) ? slack : std::numeric_limits<double>::infinity();
     ranking.values[i].period      = periods[group];
     ranking.values[i].criticality = engine_->criticality(pin);
@@ -1001,10 +1012,10 @@ public:
     const auto& latencies   = engine().constraints().sink_latencies;
     const auto& targets     = o_.options_.engine.critical_targets;
     const auto& cases        = engine().constraints().cases;
-    const auto& falling_clocks = engine().constraints().falling_clocks;
+    const auto& falling_clocks  = engine().constraints().falling_clocks;
     const auto& register_groups = engine().constraints().register_groups;
-    const bool write_phases = !falling_clocks.empty() || !register_groups.empty();
-    const bool  write_policy = write_phases || targets.has_value() || !cases.empty() || !net.constants().empty();
+    const bool  write_phases    = !falling_clocks.empty() || !register_groups.empty();
+    const bool  write_policy    = write_phases || targets.has_value() || !cases.empty() || !net.constants().empty();
     if (write_policy || !propagated.empty() || !output_holds.empty() || has_derates || !masters.empty() || !latencies.empty()) {
       binary_message::put(a, propagated);
     }
@@ -1031,8 +1042,15 @@ public:
       binary_message::put(a, cases);
       if (write_phases || !net.constants().empty()) {
         binary_message::put(a, net.constants());
-        if (write_phases) binary_message::put(a, falling_clocks);
-        if (!register_groups.empty()) binary_message::put(a, register_groups);
+        if (write_phases) {
+          binary_message::put(a, falling_clocks);
+        }
+        if (!register_groups.empty() || !engine().constraints().nominal_edges_ps.empty()) {
+          binary_message::put(a, register_groups);
+        }
+        if (!engine().constraints().nominal_edges_ps.empty()) {
+          binary_message::put(a, engine().constraints().nominal_edges_ps);
+        }
       }
     }
     return std::move(a.bytes);
@@ -1464,8 +1482,15 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
   if (!reader.bytes.empty()) {
     binary_message::fields(reader, tied);
   }
-  if (!reader.bytes.empty()) binary_message::fields(reader, owner->constraints_.falling_clocks);
-  if (!reader.bytes.empty()) binary_message::fields(reader, owner->constraints_.register_groups);
+  if (!reader.bytes.empty()) {
+    binary_message::fields(reader, owner->constraints_.falling_clocks);
+  }
+  if (!reader.bytes.empty()) {
+    binary_message::fields(reader, owner->constraints_.register_groups);
+  }
+  if (!reader.bytes.empty()) {
+    binary_message::fields(reader, owner->constraints_.nominal_edges_ps);
+  }
   owner->mapping_.layout = std::move(layout);
   if (!reader.bytes.empty() || types.size() != owner->frozen_names_.size()) {
     throw std::runtime_error("invalid frozen timer checkpoint");

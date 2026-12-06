@@ -1258,12 +1258,11 @@ observed context, and RUDY is restricted to non-critical cones (T17, T18).</li>
 <li><a href="2is-incsynth.html">2is-incsynth</a>: placement-stage timing feedback, whole-color remap, and I9
 complex-operator reselection.</li>
 <li><a href="2w-wlresynth.html">2w-wlresynth</a>: wirelength-aware cone resynthesis with USYN.</li>
-<li><a href="2q-fasttimer.html">2q-fasttimer</a>: the native <code>pass/timing</code> engine used by step 6
+<li><a href="../../pass/timing/README.md">the native timing engine</a> used by step 6
 sweeps and step 7 incremental <code>whatif</code> gating.</li>
 <li><a href="../../pass/timing/README.md#setup-targets">shared setup selector</a>: shared setup criticality window, sink-first
 <code>Critical_targets</code> / <code>mffc_root</code> selection, HHDS <code>Node</code>/<code>Pin</code> lookup,
-and option consolidation. While <code>synth.timing.targets</code> is false (its default until 2t-timecrit promotes
-it), <code>Feedback::critical_targets</code> is null and the design-level parts of steps 5, 6 and 7 select
+and option consolidation. While <code>synth.timing.targets</code> is false (the default), <code>Feedback::critical_targets</code> is null and the design-level parts of steps 5, 6 and 7 select
 nothing: there is no second selector.</li>
 <li><a href="3p-pnrflow.html">3p-pnrflow</a> and <a href="3f-flowsteps.html">3f-flowsteps</a>: the flow steps
 and their entry checkpoints (<code>compile</code>, <code>pass.place.io_resynth</code>).</li>

@@ -86,7 +86,9 @@ struct Constraints {
   std::vector<Clock>        clocks;
   // The clock relation and launch group of each physical clock's falling edge.
   // Entries identify virtual clocks with their own phase and no network.
-  std::vector<uint32_t> falling_clocks;
+  std::vector<uint32_t>                     falling_clocks;
+  // Unshifted launch-to-capture separation before exceptions, for transparent latch windows.
+  std::vector<float>                        nominal_edges_ps;
   // A register start with a pin-specific exception has a group per source clock.
   std::map<uint32_t, std::vector<uint32_t>> register_groups;
   std::vector<Input_delay>  inputs;   // an input port without an entry: arrival 0, default slew, default_input_group
@@ -406,7 +408,12 @@ private:
   [[nodiscard]] size_t path_index(uint32_t pin, size_t group, unsigned t) const {
     return (static_cast<size_t>(pin) * groups_ + group) * 2 + t;
   }
-  [[nodiscard]] uint32_t launch_group(uint32_t pin, uint32_t clock) const;
+  struct Latch_phase {
+    uint32_t group;
+    float    opening_ps;
+  };
+  [[nodiscard]] Latch_phase latch_phase(uint32_t cell, uint32_t group, bool early = false) const;
+  [[nodiscard]] uint32_t    launch_group(uint32_t pin, uint32_t clock) const;
   [[nodiscard]] float setup_relation(size_t group, size_t clock) const;
   [[nodiscard]] float hold_relation(size_t group, size_t clock) const;
   struct Seed {
@@ -431,8 +438,9 @@ private:
   void                               refresh_clock_metadata();
   void                               dirty_clock(uint32_t pin);
   [[nodiscard]] std::optional<float> scheduled_latency(uint32_t pin, unsigned transition, bool early) const;
-  float                              common_clock_credit(uint32_t early_pin, uint32_t late_pin, size_t corner, unsigned early_edge, unsigned late_edge) const;
-  float setup_clock_credit(uint32_t pin, size_t slot, unsigned transition, uint32_t capture, unsigned capture_edge, std::vector<Path_point>* path) const;
+  float common_clock_credit(uint32_t early_pin, uint32_t late_pin, size_t corner, unsigned early_edge, unsigned late_edge) const;
+  float setup_clock_credit(uint32_t pin, size_t slot, unsigned transition, uint32_t capture, unsigned capture_edge,
+                           std::vector<Path_point>* path) const;
   bool  clock_spread_ = false;
   std::vector<uint8_t>                                     clock_has_children_;
   mutable std::vector<std::unordered_map<uint64_t, float>> clock_credit_cache_;
@@ -450,7 +458,7 @@ private:
   [[nodiscard]] float                    endpoint_seed(size_t endpoint, size_t slot, unsigned transition) const;
   void                recompute_arrival(uint32_t pin);
   void                recompute_required(uint32_t pin);
-  [[nodiscard]] float                                      endpoint_budget(size_t endpoint, size_t group, uint32_t clock = no_index) const;
+  [[nodiscard]] float                    endpoint_budget(size_t endpoint, size_t group, uint32_t clock = no_index) const;
   [[nodiscard]] float                    endpoint_requirement(size_t endpoint, size_t corner, unsigned transition,
                                                               std::vector<Path_point>* path = nullptr) const;
   void                backward();

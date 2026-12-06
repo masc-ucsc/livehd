@@ -18,7 +18,7 @@ Option and step names are proposals.</span></p>
 cheap timer, timing forces on the placer, early virtual buffers, a latched phase controller, and
 buffering and sizing during GP. Part of it was built as an experiment. Today the native GP timing
 loop runs only from <code>tools/timeclosure_gp_probe</code>; <code>lhd</code> cannot turn it on.
-The timer part has moved to <a href="2q-fasttimer.html">2q-fasttimer</a>. This page keeps what
+The timing model is documented in <a href="../../pass/timing/README.md">the native timing engine</a>. This page keeps what
 is still pending and worth doing. It also lists what is dropped, and why.</p>
 
 <h2>Where the plan stands</h2>
@@ -106,13 +106,13 @@ and 2q step G moves it to the new engine. Revisit only if T7 shows a gap. Vt swa
 <li><strong>Post-route hold ECO and useful skew</strong>: left to the OpenROAD flow now that 3x-reroute is
 dropped. Hold before routing is a best-effort guard in 2q step J.</li>
 <li><strong>Timer, incremental updates, calibration and path-style factors</strong>: owned by
-<a href="2q-fasttimer.html">2q-fasttimer</a>.</li>
+<a href="../../pass/timing/README.md">the native timing engine</a>.</li>
 </ul>
 
 <h2>Related</h2>
 <ul>
 <li><a href="timing_closure_plan.md">timing_closure_plan.md</a>: the design rationale, formulas and references.</li>
-<li><a href="2q-fasttimer.html">2q-fasttimer</a>: the timing engine these steps build on (T1 waits for its step E).</li>
+<li><a href="../../pass/timing/README.md">the native timing engine</a> supplies the placed timing feedback for T1.</li>
 <li><a href="1f-fixes.html">1f-fixes</a>: the default timing loop that T7 compares against.</li>
 <li><code>pass/place/README.md</code>, "Timing-closure observation controller": acceptance gates and the
 current interfaces.</li>

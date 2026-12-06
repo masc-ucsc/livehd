@@ -37,6 +37,7 @@
 #include "pass/place/pcrs/pcrs.hpp"
 #include "placement_session.hpp"
 #include "power_grid.hpp"
+#include "steiner_topology.hpp"
 #include "prects_networks.hpp"
 #include "preroute_design.hpp"
 #include "rc_cache.hpp"
@@ -844,13 +845,6 @@ struct Result {
   // this without analyzing provisional cells after macro-only legalization.
   std::optional<Macro_gp_timing>                   macro_gp_timing;
 };
-using Point = std::pair<double, double>;
-struct Steiner_tree {
-  std::vector<Point>                         points;
-  std::vector<std::pair<unsigned, unsigned>> edges;
-  std::vector<unsigned>                      terminals;
-};
-Steiner_tree steiner_tree(const std::vector<Point>& points);
 // flat_library must outlive the returned graph. Source graphs are read-only.
 Result       place(hhds::Graph& source, hhds::GraphLibrary& flat_library, const Options& options);
 // The global route (legroute.global) of a placed frame as the gcell hints the detailed router is bound to

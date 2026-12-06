@@ -276,10 +276,13 @@ TEST(SteinerTopology, CriticalSinkRefinementReducesElmoreDelayWithinLengthBound)
       {101, 212}
   };
   const std::array<double, 4> units{2, 3, 4, 5};
-  const auto                  delay = [](const Steiner_net& rc, size_t sink) {
+  const auto                  delay = [](const Steiner_net& rc, size_t sink, const std::vector<float>& loads) {
     timing::fast::Elmore                 solver;
     std::vector<float>                   caps(rc.node_cap_ff.begin(), rc.node_cap_ff.end());
     std::vector<timing::fast::Wire_edge> edges;
+    for (size_t i = 1; i < loads.size(); ++i) {
+      caps[i] += loads[i];
+    }
     for (const auto& edge : rc.edges) {
       edges.push_back({edge.from, edge.to, static_cast<float>(edge.resistance_ohm)});
     }
@@ -287,17 +290,21 @@ TEST(SteinerTopology, CriticalSinkRefinementReducesElmoreDelayWithinLengthBound)
     return solver.delay_ps(sink);
   };
   const auto reference = steiner_net(pins, 0, units, 1);
-  size_t     improved  = 0;
-  for (size_t sink = 1; sink < pins.size(); ++sink) {
-    Moving_steiner_net tree;
-    std::vector<float> weights(pins.size());
-    weights[sink]       = 1;
-    const auto& refined = tree.update(pins, 0, units, 1, weights);
-    EXPECT_LE(refined.wire_length_um, reference.wire_length_um * 1.1);
-    const auto before = delay(reference, sink), after = delay(refined, sink);
-    EXPECT_LE(after, before);
-    improved += after < before;
+  for (float pin_load : {0.f, 150.f}) {
+    size_t improved = 0;
+    for (size_t sink = 1; sink < pins.size(); ++sink) {
+      Moving_steiner_net tree;
+      std::vector<float> weights(pins.size());
+      weights[sink] = 1;
+      std::vector<float> loads(pins.size(), pin_load);
+      loads[sink]         *= 3;
+      const auto& refined  = tree.update(pins, 0, units, 1, weights, loads);
+      EXPECT_LE(refined.wire_length_um, reference.wire_length_um * 1.1);
+      const auto before = delay(reference, sink, loads), after = delay(refined, sink, loads);
+      EXPECT_LE(after, before);
+      improved += after < before;
+    }
+    EXPECT_GT(improved, 0u);
   }
-  EXPECT_GT(improved, 0u);
 }
 }  // namespace livehd::placement

@@ -32,13 +32,13 @@ class Moving_steiner_net {
 public:
   using Point = std::pair<double, double>;
   const Steiner_net& update(const std::vector<Point>& pins, size_t driver, const std::array<double, 4>& per_um, double dbu,
-                            std::span<const float> criticality = {});
+                            std::span<const float> criticality = {}, std::span<const float> pin_caps_ff = {});
   size_t             builds() const { return builds_; }
   bool               approximate() const { return approximate_; }
 
 private:
   void                                       update_segments(const std::vector<Point>& pins);
-  void                                       refine(const std::vector<Point>& pins, std::span<const float> criticality);
+  void refine(const std::vector<Point>& pins, std::span<const float> criticality, std::span<const float> pin_caps_ff);
   size_t                                     last_critical_ = static_cast<size_t>(-1);
   Steiner_net                                tree_;
   std::vector<Point>                         reference_;

@@ -74,8 +74,8 @@ struct Sdc {
     std::string clock;
     double      delay_ps = 0;
     bool        input = true;
-    bool        falling_clock = false;
     bool        min = true, max = true;  // which analysis the number is for
+    bool        falling_clock = false;
   };
   struct Load {
     Sdc_object port;

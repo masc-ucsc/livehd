@@ -36,7 +36,7 @@ cc_library(
     visibility = ["//visibility:public"],
 )
 
-# The fast timing engine (todo/livehd/2q-fasttimer.html): Liberty corners as pooled tables, a numeric
+# The fast timing engine: Liberty corners as pooled tables, a numeric
 # netlist, and a levelized propagation of all corners in one walk. No OpenTimer, no placement, no hhds.
 cc_library(
     name = "fast_timing",

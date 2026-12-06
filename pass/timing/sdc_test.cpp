@@ -101,27 +101,27 @@ std::string run(std::string_view script) {
 }  // namespace
 
 TEST(SdcRegisterPaths, OneLaunchToOneCapturePreservesCompetingPaths) {
-  Design d;
+  Design     d;
   const auto clk = d.in("clk");
   for (const auto cell : {"a", "b", "c", "other"}) {
     d.cell("FF", cell);
     d.wire(clk, d.pin(cell, "CLK"));
   }
   d.cell("XOR2", "mix");
-  d.wire(d.pin("a","Q"), d.pin("mix","A"));
-  d.wire(d.pin("b","Q"), d.pin("mix","B"));
-  d.wire(d.pin("mix","Y"), d.pin("c","D"));
-  d.wire(d.pin("a","Q"), d.pin("other","D"));
+  d.wire(d.pin("a", "Q"), d.pin("mix", "A"));
+  d.wire(d.pin("b", "Q"), d.pin("mix", "B"));
+  d.wire(d.pin("mix", "Y"), d.pin("c", "D"));
+  d.wire(d.pin("a", "Q"), d.pin("other", "D"));
   d.netlist->finalize();
   const std::string clocks = "create_clock -period 100 [get_ports clk]\n";
   const auto paths = d.read(clocks + "set_max_delay 23 -from [get_cells a] -to [get_pins c/D]\n"
                                      "set_false_path -from [get_cells b] -to [get_pins c/D]");
   ASSERT_TRUE(paths.unsupported.empty()) << all(paths.unsupported);
-  fast::Engine base(*d.netlist,d.read(clocks)), timer(*d.netlist,paths);
+  fast::Engine base(*d.netlist, d.read(clocks)), timer(*d.netlist, paths);
   base.evaluate();
   timer.evaluate();
-  EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(d.pin("c","D")), base.endpoint_setup_slack(d.pin("c","D")) - 77);
-  EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(d.pin("other","D")), base.endpoint_setup_slack(d.pin("other","D")));
+  EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(d.pin("c", "D")), base.endpoint_setup_slack(d.pin("c", "D")) - 77);
+  EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(d.pin("other", "D")), base.endpoint_setup_slack(d.pin("other", "D")));
 }
 
 TEST(SdcClockLatency, SchedulesIndividualIdealSinkEdgesAndAnalyses) {

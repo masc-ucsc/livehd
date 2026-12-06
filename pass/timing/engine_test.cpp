@@ -459,15 +459,82 @@ TEST(FastEngine, CriticalArcUnionAgreesWithExplicitPaths) {
   }
 }
 
-TEST(FastEngine, OppositeEdgesUseTheDeclaredDutyCycle) {
-  Bench b({1});
+TEST(FastEngine, TransparentLatchesBorrowAcrossOppositePhases) {
+  const auto latch = [](const std::string& name, bool low) {
+    auto arc = [](std::string source, std::string kind, int delay) {
+      return "timing() { related_pin : " + source + "; timing_type : " + kind
+             + "; timing_sense : positive_unate; cell_rise(scalar) { values(\"" + std::to_string(delay)
+             + "\"); } cell_fall(scalar) { values(\"" + std::to_string(delay) + "\"); } } ";
+    };
+    const auto closing = low ? "rising" : "falling";
+    return "cell(" + name + ") { latch(IQ,IQN) { enable : \"" + (low ? "!G" : "G") +
+           "\"; data_in : \"D\"; } pin(G) { direction : input; } pin(D) { direction : input; "
+           "timing() { related_pin : G; timing_type : setup_" + closing +
+           "; rise_constraint(scalar) { values(\"2\"); } fall_constraint(scalar) { values(\"2\"); } } } "
+           "pin(Q) { direction : output; function : \"IQ\"; " + arc("D", "combinational", 8) +
+           arc("G", low ? "falling_edge" : "rising_edge", 5) + "} }";
+  };
+  Bench      b({1}, latch("HIGH", false) + latch("LOW", true));
   const auto clk = b.netlist->add_input_port("clk");
+  const auto a = b.cell("FF"), high = b.cell("HIGH"), low = b.cell("LOW"), end = b.cell("FF");
+  b.netlist->connect(b.port_pin(clk), b.pin(a, "CLK"));
+  b.netlist->connect(b.port_pin(clk), b.pin(end, "CLK"));
+  b.netlist->connect(b.port_pin(clk), b.pin(high, "G"));
+  b.netlist->connect(b.port_pin(clk), b.pin(low, "G"));
+  b.link(a, "Q", high, "D");
+  b.link(high, "Q", low, "D");
+  b.link(low, "Q", end, "D");
+  b.netlist->finalize();
+  auto         c = fast::read_constraints("create_clock -period 100 -waveform {0 45} [get_ports clk]", {}, *b.netlist);
+  fast::Engine engine(*b.netlist, c);
+  engine.evaluate();
+  ASSERT_TRUE(b.types.type(b.types.find("HIGH")).characterized_latch);
+  EXPECT_FLOAT_EQ(engine.endpoint_setup_slack(b.pin(high, "D")), 45 - 40 - 2);
+  EXPECT_FLOAT_EQ(engine.endpoint_setup_slack(b.pin(low, "D")), 100 - 48 - 2);
+  // The latest fall reaches LOW.D at 48, borrows 3 ps beyond the opening,
+  // then takes 8 ps to Q and 12 ps of setup at the rising-edge register.
+  EXPECT_FLOAT_EQ(engine.endpoint_setup_slack(b.pin(end, "D")), 55 - 3 - 8 - 12);
+  EXPECT_FLOAT_EQ(engine.early_arrival(b.pin(low, "Q"), 0), 5);
+  const auto path = engine.worst_path(b.pin(end, "D"));
+  ASSERT_GE(path.size(), 6u);
+  EXPECT_FLOAT_EQ(path.back().arrival_ps - path.front().arrival_ps, 56);
+  const auto mark = engine.mark();
+  const auto sink = b.pin(low, "D"), endpoint = b.pin(end, "D");
+  engine.set_net_wire(b.netlist->net_of(sink), std::array{0.f}, std::array{sink}, std::array{4.f}, std::array{0.f});
+  EXPECT_FLOAT_EQ(engine.settled_slack(endpoint), 55 - 7 - 8 - 12);
+  engine.rollback(mark);
+  EXPECT_FLOAT_EQ(engine.settled_slack(endpoint), 55 - 3 - 8 - 12);
+}
+
+TEST(FastEngine, RejectsMalformedPhaseAndRegisterGroupTables) {
+  Bench      b({1});
+  const auto clk = b.netlist->add_input_port("clk");
+  const auto ff  = b.cell("NEGFF");
+  b.netlist->connect(b.port_pin(clk), b.pin(ff, "CLK"));
+  b.netlist->finalize();
+  const auto valid  = fast::read_constraints("create_clock -period 100 [get_ports clk]", {}, *b.netlist);
+  auto       broken = valid;
+  broken.nominal_edges_ps.pop_back();
+  EXPECT_THROW((fast::Engine(*b.netlist, broken)), std::invalid_argument);
+  broken                        = valid;
+  broken.falling_clocks.front() = valid.clocks.size();
+  EXPECT_THROW((fast::Engine(*b.netlist, broken)), std::invalid_argument);
+  broken                                   = valid;
+  broken.register_groups[b.pin(ff, "CLK")] = {valid.groups};
+  EXPECT_THROW((fast::Engine(*b.netlist, broken)), std::invalid_argument);
+}
+
+TEST(FastEngine, OppositeEdgesUseTheDeclaredDutyCycle) {
+  Bench      b({1});
+  const auto clk    = b.netlist->add_input_port("clk");
   const auto rising = b.cell("FF"), falling = b.cell("NEGFF"), next = b.cell("FF");
-  for (const auto cell : {rising, falling, next}) b.netlist->connect(b.port_pin(clk), b.pin(cell, "CLK"));
+  for (const auto cell : {rising, falling, next}) {
+    b.netlist->connect(b.port_pin(clk), b.pin(cell, "CLK"));
+  }
   b.link(rising, "Q", falling, "D");
   b.link(falling, "Q", next, "D");
   b.netlist->finalize();
-  auto c = fast::read_constraints("create_clock -name clk -period 100 -waveform {5 40} [get_ports clk]", {}, *b.netlist);
+  auto         c = fast::read_constraints("create_clock -name clk -period 100 -waveform {5 40} [get_ports clk]", {}, *b.netlist);
   fast::Engine timer(*b.netlist, c);
   timer.evaluate();
   EXPECT_FLOAT_EQ(timer.endpoint_setup_slack(b.pin(falling, "D")), 35 - 30 - 10);

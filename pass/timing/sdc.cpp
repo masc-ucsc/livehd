@@ -261,7 +261,8 @@ public:
       , units_(units)
       , design_(design)
       , check_(std::move(check))
-      , interp_([this](Words& w, std::string& result) { return command(w, result); }, [](std::string_view text) { return plain_of(text); }) {
+      , interp_([this](Words& w, std::string& result) { return command(w, result); },
+                [](std::string_view text) { return plain_of(text); }) {
     design_.ports([&](std::string_view name, bool input) {
       port_index_.emplace(std::string(name), ports_.size());
       bus_[base_of(name)].push_back(ports_.size());
@@ -846,7 +847,7 @@ private:
     Sdc::Delay d;
     d.input    = input;
     d.falling_clock = o.flag("-clock_fall");
-    d.delay_ps = time(o.rest[0], w[0]);
+    d.delay_ps      = time(o.rest[0], w[0]);
     d.max      = o.flag("-max") || !o.flag("-min");
     d.min      = o.flag("-min") || !o.flag("-max");
     if (const auto* name = o.value("-clock")) {
@@ -927,7 +928,7 @@ private:
       const auto option = t == 0 ? "-input_transition_rise" : "-input_transition_fall";
       if (const auto* text = o.value(option)) {
         drive.edge_slew_ps[t] = time(*text, std::string("set_driving_cell ") + option);
-        drive.input_slew_ps = std::max(drive.input_slew_ps, static_cast<float>(drive.edge_slew_ps[t]));
+        drive.input_slew_ps   = std::max(drive.input_slew_ps, static_cast<float>(drive.edge_slew_ps[t]));
       }
     }
     for (auto& object : objects(o.rest[0], {Kind::port}, "set_driving_cell")) {
@@ -1203,7 +1204,9 @@ private:
   // The SDC commands. Returns false for a name that is not one. An SDC command that fails (an option that is
   // not modelled, a query that cannot be answered) is listed and returns nothing; the script goes on.
   bool command(Words& w, std::string& result) {
-    if (check_) check_(w);
+    if (check_) {
+      check_(w);
+    }
     const std::string name = w[0];
     // No effect on what the engine computes: the design is already selected, the clocks are ideal, wire load
     // models are not used, and the `ideal` commands are accepted without effect, as OpenSTA does.
@@ -1355,7 +1358,7 @@ private:
   Sdc&                                                 sdc_;
   Sdc_units                                            units_;
   const Sdc_design&                                    design_;
-  Sdc_command_check check_;
+  Sdc_command_check                                    check_;
   tcl::Interp                                          interp_;
   std::vector<Port>                                    ports_;
   std::unordered_map<std::string, size_t>              port_index_;
@@ -1373,7 +1376,7 @@ Sdc read_sdc(std::string_view text, Sdc_units units, const Sdc_design& design) {
 }
 
 Sdc read_sdc(std::string_view text, Sdc_units units, const Sdc_command_check& check) {
-  Sdc sdc;
+  Sdc            sdc;
   Unknown_design design;
   Reader(sdc, units, design, check).run(text);
   return sdc;

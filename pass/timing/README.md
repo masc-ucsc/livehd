@@ -1,19 +1,18 @@
 # Fast timing engine (`pass/timing`)
 
 A small native timing engine for the loops of synthesis and placement, in single precision, that times
-several Liberty corners in one walk. Plan: [`todo/livehd/2q-fasttimer.html`](../../todo/livehd/2q-fasttimer.html).
+several Liberty corners in one walk.
 OpenTimer stays for the report and for validation. Namespace `livehd::timing::fast`.
 
-This directory has steps A, B (numeric binding, the graph binder and the SDC reader), C, the first parts of D
-(the Elmore solver, numeric trees from the placer) and E to G behind `synth.timing.engine`. Not here yet:
-engine-owned wire trees (the rest of D), synthesis (H), calibration (I), hold repair (J), chunking (L).
+Placement passes numeric Steiner trees to the engine at GP checkpoints. OpenTimer and file exports
+can request named parasitics from the same trees. USYN and tmap consume timing feedback saved by synthesis.
 
 ## Layers
 
 | File | What it is |
 |---|---|
 | `cell_types.{hpp,cpp}` | The cells of N Liberty corners as one table of types. Pins, arcs (delay, launch, setup, hold), pin capacitance and electrical limits per corner, NLDM tables pooled in `float` with shared axes. `lookup` is the interpolation of `liberty::timing::Table::lookup`. |
-| `netlist.{hpp,cpp}` | A mapped netlist as numbers: cells with a type, pins as consecutive indices, nets with one driver and a list of sinks. Ports are cells of two built-in types. `finalize()` levelizes the pins (the arcs of a cell the engine does not time, a latch, memory or clock gate, are no edges, so a latch-based register file is no loop); a combinational loop is cut at one pin and the cut is listed. |
+| `netlist.{hpp,cpp}` | A mapped netlist as numbers: cells with a type, pins as consecutive indices, nets with one driver and a list of sinks. Ports are cells of two built-in types. `finalize()` levelizes the pins using the characterized timing arcs. Levelization cuts a cycle at a pin and reports the cut. |
 | `engine.{hpp,cpp}` | Late arrival and slew forward, required time backward, for every corner; early arrival on the hold corner; endpoint slack, per clock WNS/TNS and achievable period; criticality; electrical limits; the worst path. |
 | `bind_graph.{hpp,cpp}` | A mapped hhds graph to a `Netlist`: Liberty Sub instances, the bits of the ports, and the wiring nodes (`get_mask`, `set_mask`, `concat`, constant shifts) resolved bit by bit down to the driving pin. `bind_graph` binds one flat body; `bind_hier` binds the instance hierarchy in place (no flattened copy): every module instance is a context, a connection crosses an instance boundary only at the module IO (a declared port is a cast: unsigned reads 0 above its width, signed repeats its top bit), and cells carry the dotted instance names a flattened copy would have. `Bound_names` gives the constraint reader the instances and nets of the graph by name. |
 | `report.{hpp,cpp}` | `lhd synth`'s timing.json: the synthesis path binds the mapped hierarchy with `bind_hier`, writes the wire estimate (a star per net, Elmore in closed form) straight into the engine and evaluates once; a placed design goes through the `Physical_ranker`, whose RC is named by pin labels. |
@@ -33,9 +32,12 @@ a clock ends where another clock is made (a generated clock). An output port ins
 the clock and is not a data endpoint. The electrical checks are the Liberty slew and capacitance limits and
 the fanout limit of the design (`set_max_fanout`).
 
-Everything else is listed in `Report::unsupported`, never dropped silently: transparent data latches, uncharacterized memories and clock
-gates, arcs the Liberty model could not read, pins behind
-a combinational loop (cut, so approximate); flip-flops whose clock does not come from a clock source.
+A transparent data latch needs Liberty data-to-Q and opening gate-to-Q arcs and a setup check on the
+closing edge. Its output can follow data during the open phase. The engine carries borrowed time across
+opposite-phase latches using the declared clock waveform. A constant gate selects transparency or storage.
+
+`Report::unsupported` lists missing device models, unresolved clocks, unsupported clock phases and
+combinational-loop cuts. Timing downstream of a cut is approximate.
 
 Characterized asynchronous memory reads follow their Liberty address-to-output arcs. Clocked macro writes retain their sampled setup/hold checks. Uncharacterized native memory inputs carry zero assumed capacitance. A characterized pin supplies its library value.
 
@@ -121,6 +123,13 @@ driver, so its inputs connect in any order and its output last (the cone restruc
 `pass/place/resynthesize.cpp` adds multi-input cells this way). When the room between a driver and its nearest reader
 is used up, the new cell takes the next room among the later readers of that driver.
 
+A sky130hd ALU comparison using the same placement RC and a 1.5 ns clock with explicit zero output
+delay covered all 1,172 final pin labels. The final detailed OpenTimer and native setup WNS were
+−1334.5 ps and −1377.3 ps. Both reported +278.0 ps hold WNS. Median absolute arrival and slack
+differences were 9.26 ps and 26.23 ps. With no explicit output delays the default output requirements
+differ by one period. OpenTimer seeds zero required time and the native placement timer uses the first
+clock with zero output delay. Supply explicit IO delays when comparing setup slack between engines.
+
 ## The constraint reader (SDC)
 
 An SDC file is a Tcl script and the benchmark files use it as one, so `read_sdc` runs the text in a small Tcl
@@ -151,6 +160,7 @@ next top-level command.
 | `set_input_transition`, `set_driving_cell -lib_cell -pin [-input_transition_rise/fall]` | The slew of an input, or the driving cell: its delay at the load of the port's net less its delay without load, and its output slew. |
 | `set_load` on output ports | The load of the port. |
 | `set_clock_transition`, `set_clock_uncertainty [-setup]` | The slew at clock pins; the setup uncertainty. |
+| `set_clock_latency [-min/-max] [-rise/-fall]` on sequential clock sink pins | Sets the selected sink insertion delays. |
 | `set_timing_derate -clock -early/-late [ -cell_delay / -net_delay ] factor` | Multiplies propagated clock cell or wire delay. Omitting the delay type selects both. The default factor is 1. Data, check, transition-specific and object-scoped derates are reported as unsupported. |
 | `set_propagated_clock [get_clocks ...]` | Propagates clock insertion delay and transition for setup and hold. Setup credit follows the shared clock path for each competing launch. A launch from an external input gets zero common-path credit. |
 | `set_max_fanout N [current_design]` | The fanout limit, counted with the electrical violations. |

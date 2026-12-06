@@ -175,8 +175,8 @@ reason measured below.
   (`Physical_record::Port`). One row per timing relation
   holds its period and its worst slack.
 - **No stored criticality.** The record holds slack, never a selection.
-  `Physical_record::score(root, window_percent)` applies the window rule of
-  2t-timecrit to the recorded slack at every use, so a run with another
+  `Physical_record::score(root, window_percent)` applies the shared setup window
+  to the recorded slack at every use, so a run with another
   `synth.timing.window_percent` reads the same record. The rule is one pair
   of functions, `pass/timing/window.hpp`, that the timing engine calls too.
   With `synth.timing.targets=true`, the cold USYN arithmetic choice uses the violating output cone and tmap protects matching subject literals during cover recovery.

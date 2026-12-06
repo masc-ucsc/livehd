@@ -73,7 +73,6 @@
 #include "handoff_pins.hpp"
 #include "handoff_rows.hpp"
 #include "hash_util.hpp"
-#include "inou/lefdef/index_union_find.hpp"
 #include "inou/lefdef/routing_geometry.hpp"
 #include "macro_edge.hpp"
 #include "macro_snap.hpp"
@@ -4832,7 +4831,7 @@ timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, cons
   }
   initialize_flute_tables();
   std::vector<std::pair<double, double>> xy;
-  std::vector<float>                     criticality;
+  std::vector<float>                     criticality, pin_caps_ff;
   for (size_t k = 0; k < cache.tree_net.size(); ++k) {
     const auto net   = cache.tree_net[k];
     const int  begin = design.flat_net2pin_start[net], end = design.flat_net2pin_start[net + 1];
@@ -4841,10 +4840,13 @@ timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, cons
       xy.push_back(geometry.pin_position(p, geometry.pin_offset(p)));
     }
     criticality.clear();
+    pin_caps_ff.clear();
     if (options.refine_critical_trees && end - begin <= 32) {
       for (int p = begin; p < end; ++p) {
         const auto& pin = v.pins[p];
-        criticality.push_back(previous.pin_rank(pin.instance, pin.pin).criticality);
+        const auto  rank = previous.pin_rank(pin.instance, pin.pin);
+        criticality.push_back(rank.criticality);
+        pin_caps_ff.push_back(rank.capacitance_ff);
       }
     }
     const auto  driver = cache.topology->driver_index[k];
@@ -4852,7 +4854,8 @@ timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, cons
                                               driver,
                                               per_um(options.clock_tree && v.ignored.clock_nets.at(net) ? wire.clock : wire.signal),
                                               tech.dbu,
-                                              criticality);
+                                              criticality,
+                                              pin_caps_ff);
     if (named) {
       const auto label = [&](size_t pin) { return cache.topology->pin_label[cache.topology->net_pin_start[k] + pin]; };
       named->nets.push_back(export_tree(tree, label(driver), xy.size(), label));
@@ -9296,119 +9299,6 @@ void check_geometry(const ph::Technology& tech, const ph::Floorplan& fp, const O
 
 }  // namespace
 
-static Steiner_tree build_steiner_tree(const std::vector<Point>& points);
-// Buffer planning asks for the tree of the same terminal set many times (each candidate plan of a net re-times the same
-// groups). The tree is a pure function of its points, so a small per-thread cache of the recent sets returns the
-// identical tree without rebuilding it.
-Steiner_tree        steiner_tree(const std::vector<Point>& points) {
-  if (points.size() < 4) {
-    return build_steiner_tree(points);
-  }
-  struct Entry {
-    uint64_t           hash = 0;
-    std::vector<Point> points;
-    Steiner_tree       tree;
-  };
-  thread_local std::array<Entry, 16> cache;
-  thread_local size_t                next = 0;
-  uint64_t                           hash = 14695981039346656037ULL ^ points.size();
-  for (const auto& [x, y] : points) {
-    hash = (hash ^ std::bit_cast<uint64_t>(x)) * 1099511628211ULL;
-    hash = (hash ^ std::bit_cast<uint64_t>(y)) * 1099511628211ULL;
-  }
-  for (const auto& entry : cache) {
-    if (entry.hash == hash && entry.points == points) {
-      return entry.tree;
-    }
-  }
-  auto  tree   = build_steiner_tree(points);
-  auto& entry  = cache[next++ % cache.size()];
-  entry.hash   = hash;
-  entry.points = points;
-  entry.tree   = tree;
-  return tree;
-}
-static Steiner_tree build_steiner_tree(const std::vector<Point>& points) {
-  if (points.empty() || points.size() > std::numeric_limits<unsigned>::max() / 4) {
-    throw std::invalid_argument("invalid Steiner terminal count");
-  }
-  Steiner_tree                            result;
-  std::map<std::pair<int, int>, unsigned> indices;
-  const auto                              vertex = [&](Point p) {
-    if (!std::isfinite(p.first) || !std::isfinite(p.second) || std::abs(p.first) > std::numeric_limits<int>::max() / 4.0
-        || std::abs(p.second) > std::numeric_limits<int>::max() / 4.0) {
-      throw std::invalid_argument("invalid Steiner coordinate");
-    }
-    const auto key         = std::pair{int(std::llround(p.first)), int(std::llround(p.second))};
-    const auto [it, added] = indices.emplace(key, result.points.size());
-    if (added) {
-      result.points.emplace_back(key.first, key.second);
-    }
-    return it->second;
-  };
-  for (const auto& p : points) {
-    result.terminals.push_back(vertex(p));
-  }
-  if (indices.size() == 1) {
-    return result;
-  }
-  if (indices.size() > 1000) {
-    // FLUTE has a bounded degree. A deterministic spatial tree keeps large nets
-    // repairable without passing an unsupported degree to FLUTE. Median splits
-    // bound depth and avoid the quadratic all-pairs search on high-fanout nets.
-    std::vector<unsigned> terminals(result.points.size());
-    std::iota(terminals.begin(), terminals.end(), 0);
-    const auto build = [&](auto&& self, size_t begin, size_t end) -> unsigned {
-      if (end - begin == 1) {
-        return terminals[begin];
-      }
-      double xl = std::numeric_limits<double>::infinity(), yl = xl, xh = -xl, yh = -xl;
-      for (size_t i = begin; i < end; ++i) {
-        const auto p = result.points[terminals[i]];
-        xl           = std::min(xl, p.first);
-        xh           = std::max(xh, p.first);
-        yl           = std::min(yl, p.second);
-        yh           = std::max(yh, p.second);
-      }
-      const bool x   = xh - xl >= yh - yl;
-      const auto mid = begin + (end - begin) / 2;
-      std::nth_element(terminals.begin() + begin, terminals.begin() + mid, terminals.begin() + end, [&](unsigned a, unsigned b) {
-        const auto pa = result.points[a], pb = result.points[b];
-        return x ? std::tie(pa.first, pa.second) < std::tie(pb.first, pb.second)
-                 : std::tie(pa.second, pa.first) < std::tie(pb.second, pb.first);
-      });
-      const auto a = self(self, begin, mid), b = self(self, mid, end);
-      const auto hub = vertex({(xl + xh) / 2, (yl + yh) / 2});
-      if (a != hub) {
-        result.edges.emplace_back(a, hub);
-      }
-      if (b != hub) {
-        result.edges.emplace_back(b, hub);
-      }
-      return hub;
-    };
-    build(build, 0, terminals.size());
-    // Coincident split points can close a cycle. Retain a spanning tree; all
-    // original terminals remain connected and preserve their terminal IDs.
-    ph::Index_union_find sets(result.points.size());
-    std::erase_if(result.edges, [&](const auto& edge) { return !sets.merge(edge.second, edge.first); });
-    return result;
-  }
-  std::vector<Steiner_location> locations;
-  locations.reserve(indices.size());
-  for (const auto& [xy, index] : indices) {
-    locations.emplace_back(xy.first, xy.second);
-  }
-  const auto tree = steiner_topology(locations);
-  for (const auto& [ai, bi] : tree.edges) {
-    const auto& [ax, ay] = tree.locations[ai];
-    const auto& [bx, by] = tree.locations[bi];
-    const auto a         = vertex({double(ax), double(ay)});
-    const auto b         = vertex({double(bx), double(by)});
-    result.edges.emplace_back(a, b);
-  }
-  return result;
-}
 // Area-weighted RMS movement, in density bins, of the movable cells since the
 // previous timing checkpoint. Shared by the FP and macro GP checkpoints.
 static double checkpoint_movement(const dp::Design& physical, const std::vector<Cell>& cells,

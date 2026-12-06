@@ -38,7 +38,7 @@ struct Feedback {
   struct Rank_pin {
     double slack  = std::numeric_limits<double>::infinity();
     bool   clock  = false;
-    float  period = 0, criticality = -1.f;
+    float  period = 0, criticality = -1.f, capacitance_ff = 0;
   };
   struct Net_layout : Pin_index {
     std::vector<size_t> net_offsets, net_pins;
@@ -211,7 +211,8 @@ struct Feedback {
       return Ranking::Pin{value->slack.value_or(std::numeric_limits<double>::infinity()),
                           value->clock,
                           value->period,
-                          value->criticality};
+                          value->criticality,
+                          static_cast<float>(value->capacitance_ff.value_or(0))};
     }
     return {};
   }
@@ -235,11 +236,15 @@ struct Feedback {
       }
     };
     if (const auto* rank = ranking()) {
-      if (!rank->layout) return {};
+      if (!rank->layout) {
+        return {};
+      }
       const auto& labels = rank->layout->labels;
       for (auto it = std::lower_bound(labels.begin(), labels.end(), prefix); it != labels.end() && it->starts_with(prefix); ++it) {
         const auto i = size_t(it - labels.begin());
-        if (i >= rank->values.size()) break;
+        if (i >= rank->values.size()) {
+          break;
+        }
         const auto& value = rank->values[i];
         include(value.slack, value.clock);
       }

@@ -55,7 +55,8 @@ struct Arc {
   Arc_kind kind   = Arc_kind::combinational;
   // First of corners * 6 table ids: [corner][delay, slew, constraint][rise, fall]; no_index when absent.
   uint32_t tables = no_index;
-  bool falling = false;  // active clock transition of a sequential arc
+  bool     latch_data = false;
+  bool     falling    = false;     // active clock transition of a sequential arc
   uint16_t role   = 0;         // Liberty timing_type within this pin
   uint32_t when   = no_index;  // index into Cell_types::conditions(); no_index without a `when`
 };
@@ -77,16 +78,18 @@ struct Type {
   uint16_t    pin_count  = 0;
   uint16_t    arc_count  = 0;
   bool        sequential = false;
-  bool        falling_clock = false;
+  bool                  falling_clock = false;
   // Cells the engine does not time; their pins are reported as unsupported instead of timed. A synchronous memory
   // macro (clocked reads, setup checks, no combinational arc) is not `memory` here: it is timed like a flip-flop.
   bool        latch = false, memory = false, clock_gate = false;
-  bool                  characterized_gate = false, characterized_memory = false;
+  bool                  characterized_gate = false, characterized_memory = false, characterized_latch = false;
   Clock_shape clock_shape;
   std::vector<uint16_t> logic_inputs, constant_outputs;
   bool                  conditional = false;
 
-  bool untimed() const { return (memory && !characterized_memory) || (clock_gate ? !characterized_gate : latch); }
+  bool untimed() const {
+    return (memory && !characterized_memory) || (clock_gate ? !characterized_gate : latch && !characterized_latch);
+  }
 };
 
 struct Pooled_table {
