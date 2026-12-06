@@ -997,6 +997,13 @@ sh_test(
     data = ["//lhd"],
 )
 
+sh_test(
+    name = "slang_struct_flat_bus_split_test",
+    size = "medium",
+    srcs = ["slang_struct_flat_bus_split_test.sh"],
+    data = ["//lhd"],
+)
+
 # Regression for SCALAR named-type aliases (`type W = u10; wire x:W`, local or
 # imported `pkg.W`) carrying their width to the declaration, plus the `pub type`
 # grammar needed to export a scalar alias from a package unit (just //lhd).

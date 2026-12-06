@@ -5876,6 +5876,7 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       continue;
     }
     bool split_struct = false;
+    bool split_flat = false;
     if (wire_syms_.contains(&vsym)) {
       auto wit = writers_of.find(&vsym);
       const int driver_count = wit != writers_of.end() ? static_cast<int>(wit->second.size()) : 0;
@@ -5884,10 +5885,18 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
       if (driver_count > 1 || store_count > 1 || partial_writes.contains(&vsym) || (proc_written.contains(&vsym) && !definite_proc_written.contains(&vsym))
           || wire_split_tmp_.contains(&vsym)) {
         split_struct = is_scalar_struct_var(vsym);
+        split_flat = !split_struct && !wire_split_tmp_.contains(&vsym) && is_module_level(vsym) && vsym.getType().getCanonicalType().isIntegral();
         wire_syms_.erase(&vsym);  // writes retain procedural accumulator semantics
       }
     }
     declare_value_symbol(vsym, /*force_reg=*/false);
+    if (split_flat && declared_.contains(&vsym)) {
+      std::string orig = lname_of(vsym);
+      std::string wnet = suffixed_ref_of(orig, "__wnet");
+      wire_split_tmp_[&vsym] = std::move(orig);
+      wire_split_flat_.insert(&vsym);
+      sym_lname_[&vsym] = std::move(wnet);
+    }
     if (split_struct) {
       const auto accumulator = lname_of(vsym);
       const auto resolved = unique_suffixed(accumulator, "__resolved");
@@ -6169,10 +6178,14 @@ void Slang_context::lower_members(const slang::ast::Scope& scope) {
     // A FLATTENED-AGGREGATE split: the mut accumulator is the ALREADY-declared
     // flat bus — declare only the reader-side wire, at the bus's flat width.
     if (wire_split_flat_.contains(wsym)) {
-      const auto& mi = mem_info_.at(vs);
-      const int flat_bits = mi.elem_bits * static_cast<int>(mi.size);
       set_pending_loc(vs->location);
-      builder_.create_declare_stmts(lname_of(*vs), "wire", int_max_str(flat_bits, false), int_min_str(flat_bits, false));
+      if (auto mit = mem_info_.find(vs); mit != mem_info_.end()) {
+        const int flat_bits = mit->second.elem_bits * static_cast<int>(mit->second.size);
+        builder_.create_declare_stmts(lname_of(*vs), "wire", int_max_str(flat_bits, false), int_min_str(flat_bits, false));
+      } else {
+        const auto ti = tinfo(vs->getType());
+        builder_.create_declare_stmts(lname_of(*vs), "wire", int_max_str(ti.bits, ti.is_signed), int_min_str(ti.bits, ti.is_signed));
+      }
       clear_pending_loc();
       continue;
     }
