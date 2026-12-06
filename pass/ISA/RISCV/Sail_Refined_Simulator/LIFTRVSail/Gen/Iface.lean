@@ -1,0 +1,62 @@
+/- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
+/-
+# LIFT route 1, `gen`: `Fast`'s state as the target of the `ISem` compiler (milestone G3)
+
+The compiler (`pass/ISA/Shared/LIFT/ISemCompile.lean`) turns an `ISem` term into code over an interface
+of machine words (`FIface`). This module gives `Fast`'s state that interface, `fastIface`:
+- the context is `Fast`'s state before the instruction (`Fast.M`): the pc and `K` (for `misa`, the
+  RAM bounds and the HTIF window) are read from it;
+- the state the code changes is `CS`: the next pc, the registers (`Fast`'s `Array UInt32`, read with
+  `rget` and written with `rset`, the register number masked to 5 bits) and the pages;
+- a load or store of 1, 2 or 4 bytes is `rd8`/`rd16`/`rd32` or `wr8`/`wr16`/`wr32` when it is a plain
+  RAM access (`ramOK`: aligned, in RAM, outside the HTIF window); otherwise it declines (`none`), and the
+  step goes to `Fast`'s slow path;
+- the only CSR read is `misa` (0x301), from `K`; a term that reads another is not compiled.
+The proof that each operation is `archIface`'s on the view (`fastIface_sound`) is in `Gen/IfaceSound.lean`.
+-/
+import LIFT.ISemCompile
+import LIFTRV.ISem
+import LIFTRVSail.Fast.Step
+
+namespace LIFTRVSail.Gen
+
+open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast
+
+/-- What compiled code changes: the next pc, the registers and the pages. -/
+structure CS where
+  npc   : UInt32
+  x     : Array UInt32
+  pages : Pages
+
+/-- The compiled code's start from `Fast`'s state: the next pc is pc + 4. -/
+@[inline] def start (m : M) : CS := ⟨m.pc + 4, m.x, m.pages⟩
+
+/-- A register number: its low 5 bits (a 5-bit field arrives as a `UInt32` whose low bits are it). -/
+@[inline] def regIdx (r : UInt32) : UInt32 := r &&& 31
+
+/-- A load of `n` bytes at `a`, when it is a plain RAM access. -/
+@[inline] def rdMemF (k : K) (pages : Pages) : (n : Nat) → UInt32 → Option (Word (8 * n))
+  | 1 => fun a => if ramOK k a 0 then some ((rd8 pages a).toUInt32 : UInt32) else none
+  | 2 => fun a => if ramOK k a 1 then some ((rd16 pages a).toUInt32 : UInt32) else none
+  | 4 => fun a => if ramOK k a 3 then some (rd32 pages a : UInt32) else none
+  | _ => fun _ => none
+
+/-- A store of `n` bytes at `a`, when it is a plain RAM access. -/
+@[inline] def wrMemF (k : K) (pages : Pages) : (n : Nat) → UInt32 → Word (8 * n) → Option Pages
+  | 1 => fun a v => if ramOK k a 0 then some (wr8 pages a (v : UInt32).toUInt8) else none
+  | 2 => fun a v => if ramOK k a 1 then some (wr16 pages a (v : UInt32)) else none
+  | 4 => fun a v => if ramOK k a 3 then some (wr32 pages a (v : UInt32)) else none
+  | _ => fun _ _ => none
+
+/-- `Fast`'s state as the compiler's target. -/
+@[inline] def fastIface : FIface isemSig Arch.ExceptionType M CS where
+  pc m _ := (m.pc : UInt32)
+  npc _ s := (s.npc : UInt32)
+  setPc _ s v := { s with npc := (v : UInt32) }
+  rdReg _ s r := (rget s.x (regIdx r) : UInt32)
+  wrReg _ s r v := { s with x := rset s.x (regIdx r) (v : UInt32) }
+  rdMem m s n a := rdMemF m.k s.pages n (a : UInt32)
+  wrMem m s n a v := (wrMemF m.k s.pages n (a : UInt32) v).map fun p => { s with pages := p }
+  rdCsr c := if c = 0x301#12 then some fun m _ => (m.k.misa : UInt32) else none
+
+end LIFTRVSail.Gen

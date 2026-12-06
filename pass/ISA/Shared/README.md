@@ -13,6 +13,7 @@ What every ISA's simulators share. Nothing here knows about RISC-V.
 | `LIFT/ISemReify.lean` | the reifier: `isem_reify` and `isem_table` read a reference model's instructions into `ISem` terms, with their proofs |
 | `LIFT/ISemSim.lean` | the simulation theorem, once for every term: under a simulation between two interfaces, a term gives the same outcome and related states on both (`Stmt.run_sim`, milestone G2) |
 | `LIFT/ISemBridge.lean` | the reifier's proof for a second model: `isem_bridge` proves a second model's step equal to a term under hypotheses; `isem_unfold`; the control `#isem_bridge_refuses` (milestone G2) |
+| `LIFT/ISemCompile.lean` | the compiler from terms to machine-word code over a target interface (`FIface`), and its theorem, once for every term (`compileRun_sound`, milestone G3) |
 | `LIFT/Audit.lean` | the axiom gate lines of this prefix's theorems |
 
 - `LIFT.Mem` is a function from a byte address (`Nat`) to a byte (`BitVec 8`).
@@ -112,6 +113,17 @@ and state under the relation), whose instances become rewrite rules. The term is
 bridge only proves, and the kernel checks each proof. `#isem_bridge_refuses cfg goal` is its
 control: it fails the build if the tactic proves a wrong pairing. RISC-V route 1 uses it for Sail's
 `execute` against `Arch`'s 46 terms (`LIFTRVSail/Bridge/ISemSailTerms.lean`).
+
+## The compiler to machine-word code (milestone G3)
+
+`LIFT/ISemCompile.lean`. A value of width `w` is a `Word w`: a `UInt32` up to 32 bits, a `UInt64` up to
+64, a `BitVec` above; a word stands for its low `w` bits (`WK.abs`). Each operator is one function, the
+machine operation where it is exact and the `BitVec` one otherwise, with one lemma (`WK.*_abs`). A
+target is an `FIface S C χ τ`: a context `χ` (the state before the instruction) and a state `τ`, read
+and changed in machine words, its memory accesses allowed to decline. `compileS t` is the code of a
+term (`none` for a constructor not compiled); `compileRun_sound`: under the target's interface lemmas
+(`FIface.Sound F I V Ok`), when the code returns an outcome and a state, the term run on the view `V`
+gives the same outcome and the view of that state.
 
 ## Next
 

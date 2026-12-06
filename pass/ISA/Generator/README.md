@@ -189,7 +189,7 @@ no change to the run. Runs of ClassS steps go from a program image to the progra
   (`handle_interrupt`, not an instruction's `execute`); like every other class of steps it enters the
   run theorems through `StepAgree`, with no change to the run.
 
-## G3: the verified compiler `ISem` → fast code
+## G3 (in progress): the verified compiler `ISem` → fast code
 
 Today `Fast`'s fast path is written by hand and proved per instruction class (M2.3:
 `Proof/{Rtype,Itype,Branch,Load,Store,MulDiv}.lean`). With `ISem`:
@@ -210,6 +210,19 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   `compileRun sem_<NAME>` by unfolding. `Fast`'s step is then the decoder followed by those
   functions, and `Fast = Arch` follows from the compiler theorem and `semOf.sound`: M2.3's
   per-instruction modules are not needed for a new ISA.
+- **Done so far** (`../Shared/LIFT/ISemCompile.lean`): values in machine kinds (`WK.of w`: `UInt32` up
+  to width 32, `UInt64` up to 64, `BitVec` above; a word stands for its low `w` bits, so a field arrives
+  as the decoder's `UInt32`); one function and one lemma per operator (the machine operation at the
+  kind's full width, the exact-on-low-bits ones at every width, sign extension by two shifts, zero
+  extension by a mask, extraction by a shift, concatenation, a bit test, a 5-bit shift amount; the
+  `BitVec` operation otherwise); the target interface `FIface` and its lemmas `FIface.Sound`; the
+  compiler `compileE`/`compileS`/`compileRun`, `none` for a constructor it does not compile (CSR reads
+  and writes at a computed number, the trap return, the privilege, the CSR access check); and the
+  theorem, once for every term (`compileRun_sound`): when the code returns an outcome and a state, the
+  term run on the view gives the same. The shape is the code's: a load or store the target declines
+  makes the code return `none`, and the caller runs the step another way. RISC-V's target on `Fast`'s
+  state, proved against `Arch`: `../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/IfaceSound.lean`
+  (`fastIface_sound`, `compileRun_arch`).
 - **What G1 taught for G3:**
   - expressions read the state before the instruction, and RISC-V writes one register at the end,
     so compiled code can read registers into locals first;

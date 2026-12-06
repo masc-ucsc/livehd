@@ -21,6 +21,7 @@ import LIFTRVSail.Engine
 import LIFTRVSail.EngineSound
 import LIFTRVSail.ISemTerms
 import LIFTRVSail.EngineLockstep
+import LIFTRVSail.Gen.IfaceSound
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFTRVSail.rv32i_eq
@@ -162,3 +163,9 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.fastEngine_load_inv_image
 #audit_axioms LIFTRVSail.selectEngine_loaded
 #audit_axioms LIFTRVSail.selectEngine_run_image
+-- milestone G3: `Fast`'s state as the target of the ISem compiler (`Gen/IfaceSound.lean`): its interface
+-- lemmas against `archIface`, and the compiler's theorem on it, in the form M2.3's `fast_retire` takes
+#audit_axioms LIFTRVSail.Gen.mem_read_cview
+#audit_axioms LIFTRVSail.Gen.mem_write_cview
+#audit_axioms LIFTRVSail.Gen.fastIface_sound
+#audit_axioms LIFTRVSail.Gen.compileRun_arch

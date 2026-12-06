@@ -13,6 +13,7 @@ import LIFT.ISemOps
 import LIFT.ISemReify
 import LIFT.ISemSim
 import LIFT.ISemBridge
+import LIFT.ISemCompile
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFT.Mem.write_same
@@ -50,3 +51,27 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.ISem.Expr.eval_sim
 #audit_axioms LIFT.ISem.Stmt.exec_sim
 #audit_axioms LIFT.ISem.Stmt.run_sim
+-- milestone G3: the compiler from terms to machine-word code (`ISemCompile.lean`): one lemma per
+-- operator (the word's value is the operation on the values), and the theorem, once for every term:
+-- when the code returns, the term run on the view gives the same outcome and the view of the state
+#audit_axioms LIFT.ISem.WK.abs_ofBV
+#audit_axioms LIFT.ISem.WK.low2_abs
+#audit_axioms LIFT.ISem.WK.low1_abs
+#audit_axioms LIFT.ISem.WK.full2_abs
+#audit_axioms LIFT.ISem.WK.cmp_abs
+#audit_axioms LIFT.ISem.WK.shift_abs
+#audit_axioms LIFT.ISem.WK.zext_abs
+#audit_axioms LIFT.ISem.WK.sext_abs
+#audit_axioms LIFT.ISem.WK.extract_abs
+#audit_axioms LIFT.ISem.WK.concat_abs
+#audit_axioms LIFT.ISem.WK.ofBool_abs
+#audit_axioms LIFT.ISem.WK.bit_abs
+#audit_axioms LIFT.ISem.sext32_eq
+#audit_axioms LIFT.ISem.ashr32_eq
+#audit_axioms LIFT.ISem.slt32_eq
+#audit_axioms LIFT.ISem.mulhss32_eq
+#audit_axioms LIFT.ISem.mulhsu32_eq
+#audit_axioms LIFT.ISem.mulhuu32_eq
+#audit_axioms LIFT.ISem.compileE_sound
+#audit_axioms LIFT.ISem.compileS_sound
+#audit_axioms LIFT.ISem.compileRun_sound
