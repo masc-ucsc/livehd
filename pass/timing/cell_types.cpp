@@ -212,6 +212,16 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
         outputs.push_back(pin);
       }
     }
+    if (inputs.size() <= 6) {
+      for (const auto& name : inputs) type.logic_inputs.push_back(local.at(name));
+      if (!reference.sequential && !reference.memory && !reference.latch) {
+        for (const auto& name : outputs) {
+          const auto truth = liberty::function_truth(reference.pins.at(name).function, inputs);
+          types.pins_[type.first_pin + local.at(name)].function = truth;
+          if (truth == 0 || truth == ~uint64_t{0}) type.constant_outputs.push_back(local.at(name));
+        }
+      }
+    }
     constexpr uint64_t positive = 0xaaaaaaaaaaaaaaaaULL, negative = ~positive;
     if (type.sequential && !type.clock_gate && !reference.storage_state.empty()) {
       for (const auto& ck : inputs) {
@@ -269,11 +279,13 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
     for (const auto& [pin_name, pin] : reference.pins) {
       const auto pin_slot            = type.first_pin + local.at(pin_name);
       types.pin_first_arc_[pin_slot] = static_cast<uint32_t>(types.arcs_.size());
+      std::map<std::string,uint16_t> roles;
       std::map<std::string, unsigned> ordinal;  // among the arcs of this pin with the same key
       for (const auto& arc : pin.arcs) {
         const auto key = key_of(arc);
         const auto nth = ordinal[key]++;
         Arc        entry;
+        entry.role = roles.try_emplace(arc.type, roles.size()).first->second;
         entry.to           = local.at(pin_name);
         const auto related = local.find(arc.related_pin);
         const auto sort    = classify(arc.type);
@@ -310,6 +322,10 @@ Cell_types Cell_types::build(std::span<const lt::Library* const> corners, std::s
         if (!arc.when.empty()) {
           entry.when = static_cast<uint32_t>(types.conditions_.size());
           types.conditions_.push_back(arc.when);
+          type.conditional = true;
+          auto truth = liberty::function_truth(arc.when, inputs);
+          types.condition_truths_.push_back(truth);
+          if (!truth) types.diagnostics_.push_back(std::format("{}: unevaluated timing condition {}", cell_name, arc.when));
         }
         entry.tables = static_cast<uint32_t>(types.arc_tables_.size());
         for (size_t k = 0; k < count; ++k) {

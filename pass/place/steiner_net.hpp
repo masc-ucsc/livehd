@@ -2,6 +2,7 @@
 #pragma once
 #include <array>
 #include <cstddef>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -25,4 +26,25 @@ struct Steiner_net {
 // set when the work-bounded fallback built the tree.
 Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size_t driver_index,
                         const std::array<double, 4>& per_um, double dbu, bool* approximate = nullptr);
+// One net of a fixed connectivity layout. Junctions follow the terminal coordinates
+// that defined their horizontal and vertical tracks in the original Steiner tree.
+class Moving_steiner_net {
+public:
+  using Point = std::pair<double, double>;
+  const Steiner_net& update(const std::vector<Point>& pins, size_t driver, const std::array<double, 4>& per_um, double dbu, std::span<const float> criticality = {});
+  size_t             builds() const { return builds_; }
+  bool               approximate() const { return approximate_; }
+
+private:
+  void update_segments(const std::vector<Point>& pins);
+  void refine(const std::vector<Point>& pins, std::span<const float> criticality);
+  size_t last_critical_ = static_cast<size_t>(-1);
+  Steiner_net                                tree_;
+  std::vector<Point>                         reference_;
+  std::vector<std::pair<unsigned, unsigned>> tracks_;
+  double                                     baseline_box_ = 0, baseline_length_ = 0, dbu_ = 0;
+  std::array<double, 4>                      per_um_{};
+  size_t                                     driver_ = 0, builds_ = 0;
+  bool                                       approximate_ = false;
+};
 }  // namespace livehd::placement

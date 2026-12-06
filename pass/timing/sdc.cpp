@@ -1170,7 +1170,7 @@ private:
         "set_max_leakage_power"};
     // Constraints that change timing and are not modelled: listed, once each.
     static const std::set<std::string_view> unmodelled{
-        "set_multicycle_path", "set_min_delay", "set_data_check", "set_case_analysis", "set_logic_zero",
+        "set_multicycle_path", "set_min_delay", "set_data_check", "set_logic_zero",
         "set_logic_one", "set_logic_dc", "set_clock_sense", "set_sense", "set_clock_gating_check", "set_min_pulse_width",
         "set_max_transition", "set_max_capacitance", "set_min_capacitance", "set_max_time_borrow", "set_resistance", "set_fanout_load",
         "set_port_fanout_number", "set_input_noise"};
@@ -1180,7 +1180,7 @@ private:
     static const std::set<std::string_view> modelled{"set_clock_latency", "set_timing_derate", "set_propagated_clock", "create_clock", "create_generated_clock", "set_clock_groups", "set_clock_uncertainty",
                                                      "set_clock_transition", "set_input_delay", "set_output_delay", "set_input_transition", "set_load",
                                                      "set_driving_cell", "set_drive", "set_max_fanout", "set_false_path", "set_max_delay",
-                                                     "set_disable_timing"};
+                                                     "set_case_analysis", "set_disable_timing"};
     const bool query_command = queries.contains(name);
     if (!query_command && !modelled.contains(name) && !ignored.contains(name) && !unmodelled.contains(name)) {
       return false;
@@ -1269,6 +1269,11 @@ private:
         result = set_false_path(w);
       } else if (name == "set_max_delay") {
         result = set_max_delay(w);
+      } else if (name == "set_case_analysis") {
+        if (w.size() != 3 || (w[1] != "0" && w[1] != "1")) throw Error("set_case_analysis expects 0 or 1 and ports or pins");
+        for (auto& object : objects(w[2], {Kind::port, Kind::pin}, name)) {
+          sdc_.cases.emplace_back(std::move(object), w[1] == "1");
+        }
       } else if (name == "set_disable_timing") {
         result = set_disable_timing(w);
       } else if (unmodelled.contains(name)) {

@@ -785,7 +785,7 @@ cc_library(
     deps = ["@dreamplace//dreamplace/native:placer"],
 )
 
-# The centroid helper's record, its validation and its compilation to the native placer's cohesion groups (todo 2p-pcrs, G1/G2).
+# Centroid records, validation and compilation to the native placer's cohesion groups.
 cc_library(
     name = "centroid_record",
     srcs = ["centroid_record.cpp"],
@@ -1490,7 +1490,7 @@ cc_library(
     hdrs = ["steiner_net.hpp", "steiner_topology.hpp"],
     copts = COPTS,
     visibility = ["//visibility:public"],
-    deps = ["//inou/lefdef:index_union_find", "@dreamplace//thirdparty/flute"],
+    deps = ["//inou/lefdef:index_union_find", "//pass/timing:fast_timing", "@dreamplace//thirdparty/flute"],
 )
 
 cc_library(

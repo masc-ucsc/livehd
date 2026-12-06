@@ -23,5 +23,12 @@ the descriptors.
 
 The native state ABI and array layout live in `//core:sim_native_abi`.
 The shared kernel emitter also supports the standalone
-`lhd pass lnast-llvm` command. See [2s-sim](../todo/livehd/2s-sim.html)
-for the testbench migration and integer width rules.
+`lhd pass lnast-llvm` command.
+
+## Integer widths
+
+Testbench integer ranges are inferred or bounded at compile time. Integer
+test parameters require explicit types because runtime arguments can override
+their defaults. A local whose range cannot be bounded needs a type annotation.
+The LLVM carrier and native storage widths preserve the value's logical width
+and signedness, including for integers wider than 64 bits.

@@ -457,7 +457,7 @@ sh_test(
 )
 
 # `lhd sim` through the LLVM testbench flow: no generated C++, native checkpoints and
-# restart, VCD as a replay over checkpoints (todo/livehd/2s-sim.html).
+# restart, and VCD replay over checkpoints.
 sh_test(
     name = "lhd_sim_llvm_tb_test",
     srcs = ["lhd_sim_llvm_tb_test.sh"],

@@ -4780,6 +4780,22 @@ Numeric_rc_snapshot estimate_numeric_rc(const Geometry_view& geometry, const Rc_
   return result;
 }
 
+template <class PinLabel>
+ph::Rc_net export_tree(const Steiner_net& tree, Pin_label driver, size_t pins, PinLabel label) {
+    ph::Rc_net  net;
+    net.driver         = driver;
+    net.wire_length_um = tree.wire_length_um;
+    net.nodes.reserve(tree.node_cap_ff.size());
+    for (size_t i = 0; i < tree.node_cap_ff.size(); ++i) {
+      net.nodes.push_back({i < pins ? label(i) : Pin_label(), tree.node_cap_ff[i]});
+    }
+    net.edges.reserve(tree.edges.size());
+    for (const auto& edge : tree.edges) {
+      net.edges.push_back({edge.from, edge.to, edge.resistance_ohm});
+    }
+  return net;
+}
+
 // Compatibility boundary for the existing named OpenTimer/physical feedback
 // interface. Labels already belong to the placement view; RC never builds,
 // compares, hashes or retains them. Tree pins are its input IDs, followed by
@@ -4792,38 +4808,17 @@ std::shared_ptr<ph::Parasitics> bind_rc_timing(const Numeric_rc_snapshot& snapsh
   const auto label = [&](Rc_pin_id id) { return Pin_label(v.pins[id].instance, v.pins[id].pin); };
   snapshot.each_net([&](const Rc_geometry& g, const Rc_cache::Built& built) {
     const auto& tree = built.rc;
-    ph::Rc_net  net;
-    net.driver         = label(g.driver);
-    net.wire_length_um = tree.wire_length_um;
-    net.nodes.reserve(tree.node_cap_ff.size());
-    for (size_t i = 0; i < tree.node_cap_ff.size(); ++i) {
-      net.nodes.push_back({i < g.pins.size() ? label(g.pins[i].first) : Pin_label(), tree.node_cap_ff[i]});
-    }
-    net.edges.reserve(tree.edges.size());
-    for (const auto& edge : tree.edges) {
-      net.edges.push_back({edge.from, edge.to, edge.resistance_ohm});
-    }
+    auto net = export_tree(tree, label(g.driver), g.pins.size(), [&](size_t i){ return label(g.pins[i].first); });
     result->approximate |= built.approximate;
     result->nets.push_back(std::move(net));
   });
   return result;
 }
 
-std::shared_ptr<ph::Parasitics> estimate_rc(const Geometry_view& geometry, const ph::Technology& tech, const Options& options,
-                                            ph::Pin_locations* pin_locations, Rc_cache* cache = nullptr,
-                                            Rc_reuse_stats* reuse = nullptr, bool provenance = true) {
-  const auto&  v            = geometry.view;
-  const auto   wire         = technology_net_wire_rc(tech,
-                                           options.liberty,
-                                           options.tech_rc_file,
-                                           options.resistance_ohm_um,
-                                           options.capacitance_ff_um,
-                                           options.rc_pessimism,
-                                           options.technology().cells.contents,
-                                           options.clock_rc_layers());
+void write_wire_provenance(const Net_wire_rc& wire, const Options& options) {
   const double horizontal_r = wire.signal.horizontal_r, horizontal_c = wire.signal.horizontal_c;
   const double vertical_r = wire.signal.vertical_r, vertical_c = wire.signal.vertical_c;
-  if (provenance) {
+  {
     rapidjson::StringBuffer                    buffer;
     rapidjson::Writer<rapidjson::StringBuffer> json(buffer);
     json.StartObject();
@@ -4864,6 +4859,21 @@ std::shared_ptr<ph::Parasitics> estimate_rc(const Geometry_view& geometry, const
       throw std::runtime_error("cannot write technology RC provenance");
     }
   }
+}
+
+std::shared_ptr<ph::Parasitics> estimate_rc(const Geometry_view& geometry, const ph::Technology& tech, const Options& options,
+                                            ph::Pin_locations* pin_locations, Rc_cache* cache = nullptr,
+                                            Rc_reuse_stats* reuse = nullptr, bool provenance = true) {
+  const auto&  v            = geometry.view;
+  const auto   wire         = technology_net_wire_rc(tech,
+                                           options.liberty,
+                                           options.tech_rc_file,
+                                           options.resistance_ohm_um,
+                                           options.capacitance_ff_um,
+                                           options.rc_pessimism,
+                                           options.technology().cells.contents,
+                                           options.clock_rc_layers());
+  if (provenance) write_wire_provenance(wire, options);
   const Rc_policy policy{per_um(wire.signal), double(tech.dbu), wire.signal.source};
   const Rc_policy clock_policy{per_um(wire.clock), double(tech.dbu), wire.clock.source};
   const auto      numeric = estimate_numeric_rc(geometry, policy, clock_policy, options.clock_tree, options.full, cache);
@@ -4881,10 +4891,11 @@ std::shared_ptr<ph::Parasitics> estimate_rc(const Geometry_view& geometry, const
 }
 // The wire trees of the nets of a placement view as numbers, for a ranker that never needs them as strings. The identity
 // (which pins are on which tree, by label) is built once, while the view keeps its connectivity; each call then only
-// reads the pin positions and builds the numeric tree of every net.
+// updates segment lengths and rebuilds trees that outgrow their movement or stretch bounds.
 struct Tree_cache {
   std::shared_ptr<const timing::fast::Tree_topology> topology;
   std::shared_ptr<ph::Parasitics>                    skeleton;  // one net per tree, driver label only
+  std::vector<Moving_steiner_net>                    nets;
   std::vector<uint32_t>                              tree_net;  // the view's net index of each tree
 };
 std::shared_ptr<Tree_cache> make_tree_cache(const Geometry_view& geometry) {
@@ -4918,11 +4929,12 @@ std::shared_ptr<Tree_cache> make_tree_cache(const Geometry_view& geometry) {
     cache->skeleton->nets.emplace_back();
     cache->skeleton->nets.back().driver = Pin_label(driver.instance, driver.pin);
   }
+  cache->nets.resize(cache->tree_net.size());
   cache->topology = std::move(topology);
   return cache;
 }
 timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, const ph::Technology& tech, const Options& options,
-                                             const Tree_cache& cache) {
+                                             Tree_cache& cache, ph::Parasitics* named, ph::Pin_locations* pin_locations, const Timing_feedback& previous) {
   const auto&              v      = geometry.view;
   const auto&              design = geometry.design;
   const auto               wire   = technology_net_wire_rc(tech,
@@ -4933,6 +4945,8 @@ timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, cons
                                            options.rc_pessimism,
                                            options.technology().cells.contents,
                                            options.clock_rc_layers());
+  if (named) write_wire_provenance(wire, options);
+  auto identity = hash_util::combine64(0x67705f74726565ULL, v.rc_layout->identity);
   timing::fast::Wire_trees trees;
   trees.topology = cache.topology;
   trees.node_start.reserve(cache.tree_net.size() + 1);
@@ -4943,6 +4957,7 @@ timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, cons
   trees.edges.reserve(cache.topology->pin_label.size() * 2);
   initialize_flute_tables();
   std::vector<std::pair<double, double>> xy;
+  std::vector<float> criticality;
   for (size_t k = 0; k < cache.tree_net.size(); ++k) {
     const auto net   = cache.tree_net[k];
     const int  begin = design.flat_net2pin_start[net], end = design.flat_net2pin_start[net + 1];
@@ -4950,10 +4965,30 @@ timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, cons
     for (int p = begin; p < end; ++p) {
       xy.push_back(geometry.pin_position(p, geometry.pin_offset(p)));
     }
-    const auto tree = steiner_net(xy,
-                                  cache.topology->driver_index[k],
-                                  per_um(options.clock_tree && v.ignored.clock_nets.at(net) ? wire.clock : wire.signal),
-                                  tech.dbu);
+    criticality.clear();
+    if (options.refine_critical_trees && end-begin <= 32) {
+      for (int p=begin; p<end; ++p) {
+        const auto& pin=v.pins[p];
+        criticality.push_back(previous.pin_rank(pin.instance, pin.pin).criticality);
+      }
+    }
+    const auto driver = cache.topology->driver_index[k];
+    const auto& tree = cache.nets[k].update(xy, driver, per_um(options.clock_tree && v.ignored.clock_nets.at(net) ? wire.clock : wire.signal), tech.dbu, criticality);
+    if (named) {
+      const auto label = [&](size_t pin) { return cache.topology->pin_label[cache.topology->net_pin_start[k] + pin]; };
+      named->nets.push_back(export_tree(tree, label(driver), xy.size(), label));
+      for (size_t i=0; i<xy.size(); ++i) {
+        if (pin_locations) pin_locations->emplace(label(i), xy[i]);
+        identity = hash_util::combine64(identity, rc_double_bits(xy[i].first));
+        identity = hash_util::combine64(identity, rc_double_bits(xy[i].second));
+      }
+      for (const auto cap: tree.node_cap_ff) identity = hash_util::combine64(identity, rc_double_bits(cap));
+      for (const auto& edge: tree.edges) {
+        identity = hash_util::combine64(identity, (uint64_t(edge.from) << 32) | edge.to);
+        identity = hash_util::combine64(identity, rc_double_bits(edge.resistance_ohm));
+      }
+      continue;
+    }
     for (const auto cap : tree.node_cap_ff) {
       trees.node_cap_ff.push_back(static_cast<float>(cap));
     }
@@ -4963,6 +4998,7 @@ timing::fast::Wire_trees estimate_wire_trees(const Geometry_view& geometry, cons
     trees.node_start.push_back(static_cast<uint32_t>(trees.node_cap_ff.size()));
     trees.edge_start.push_back(static_cast<uint32_t>(trees.edges.size()));
   }
+  if (named) named->identity = std::format("{:016x}", identity);
   return trees;
 }
 // Attach the view's cell poses and IO terminal positions to its RC estimate,
@@ -13222,16 +13258,16 @@ static Result place_single_frame(hhds::Graph& source, hhds::GraphLibrary& librar
         // Ranking from numeric trees: no RC strings, no hash text, no pin-location map; only a skeleton of the nets.
         const bool from_trees = ranking && options.gp_rank_trees && !save_macro_gp_timing;
         std::optional<timing::fast::Wire_trees> wire_trees;
-        if (from_trees) {
-          if (!tree_cache) {
-            tree_cache = make_tree_cache(geometry);
-          }
-          checkpoint.parasitics = tree_cache->skeleton;
-          wire_trees            = estimate_wire_trees(geometry, tech, rc_options, *tree_cache);
-        } else {
+        if (trial_scoring) {
+          // Trial coordinates must not change the topology retained by the accepted placement.
           checkpoint.parasitics = estimate_rc(geometry, tech, rc_options, pin_locations);
-          record_poses(*checkpoint.parasitics, geometry);
+        } else {
+          if (!tree_cache) tree_cache = make_tree_cache(geometry);
+          checkpoint.parasitics = from_trees ? tree_cache->skeleton : std::make_shared<ph::Parasitics>();
+          wire_trees = estimate_wire_trees(geometry, tech, rc_options, *tree_cache,
+                                           from_trees ? nullptr : checkpoint.parasitics.get(), pin_locations, final_gp_timing);
         }
+        if (!from_trees) record_poses(*checkpoint.parasitics, geometry);
         // Propagation belongs to untimed GP. Do not defer STA to finish jumps.
         final_gp_timing_started |= final_timing;
         auto timing              = prects_data_timing(

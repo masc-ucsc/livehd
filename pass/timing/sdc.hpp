@@ -118,6 +118,7 @@ struct Sdc {
   std::vector<Exception>   false_paths;
   std::vector<Path_delay>  max_delays;
   std::vector<Clock_group> clock_groups;
+  std::vector<std::pair<Sdc_object,bool>> cases;
   std::vector<Sdc_object>  disabled;  // set_disable_timing: no path through these pins or ports
   Clock_derates            clock_derates;
   std::optional<float>     max_fanout;           // set_max_fanout on the design

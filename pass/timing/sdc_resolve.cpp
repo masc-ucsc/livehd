@@ -96,6 +96,10 @@ public:
         missing(object, "set_disable_timing");
       }
     }
+    for (const auto& [object, value] : sdc_.cases) {
+      if (const auto pin = pin_of(object); pin != no_index) out_.cases[pin] = value;
+      else missing(object, "set_case_analysis");
+    }
     out_.max_fanout = sdc_.max_fanout.value_or(0.f);
     const auto unique = [](std::vector<uint32_t>& v) {
       std::sort(v.begin(), v.end());

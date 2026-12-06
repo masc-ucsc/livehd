@@ -155,7 +155,6 @@ private:
     const void*                                                      source = nullptr;  // the Tree_topology of a tree mapping
     std::shared_ptr<const livehd::timing::Feedback::Ranking::Layout> layout;
     std::vector<uint32_t>                                            layout_pin;  // per label of the layout
-    std::shared_ptr<const livehd::timing::Feedback::Pin_index>       index;       // the same labels, for dense feedback
   };
 
   void     prepare(const std::shared_ptr<hhds::Graph>& graph, const std::shared_ptr<const physical::Parasitics>& rc,

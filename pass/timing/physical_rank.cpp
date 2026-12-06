@@ -464,9 +464,6 @@ void Physical_ranker::build_layout(Mapping& m, std::vector<std::pair<Pin_label, 
     }
   }
   layout->net_offsets.push_back(layout->net_pins.size());
-  auto index    = std::make_shared<livehd::timing::Feedback::Pin_index>();
-  index->labels = layout->labels;
-  m.index       = std::move(index);
   m.layout      = std::move(layout);
 }
 
@@ -837,7 +834,7 @@ livehd::timing::Feedback Physical_ranker::detailed_feedback() {
     electrical.emplace(e.pin, std::pair{unsigned(e.count), double(e.excess)});
   }
   auto& dense = result.dense.emplace();
-  dense.index = mapping_.index;
+  dense.index = mapping_.layout;
   dense.values.resize(mapping_.layout_pin.size());
   for (size_t i = 0; i < dense.values.size(); ++i) {
     const auto pin = mapping_.layout_pin[i];
@@ -1003,28 +1000,31 @@ public:
     const bool  has_derates = derates != Clock_derates{};
     const auto& latencies   = engine().constraints().sink_latencies;
     const auto& targets     = o_.options_.engine.critical_targets;
-    if (targets || !propagated.empty() || !output_holds.empty() || has_derates || !masters.empty() || !latencies.empty()) {
+    const auto& cases = engine().constraints().cases;
+    const bool write_policy = targets.has_value() || !cases.empty();
+    if (write_policy || !propagated.empty() || !output_holds.empty() || has_derates || !masters.empty() || !latencies.empty()) {
       binary_message::put(a, propagated);
     }
-    if (targets || !output_holds.empty() || has_derates || !masters.empty() || !latencies.empty()) {
+    if (write_policy || !output_holds.empty() || has_derates || !masters.empty() || !latencies.empty()) {
       binary_message::put(a, output_holds);
     }
-    if (targets || has_derates || !masters.empty() || !latencies.empty()) {
+    if (write_policy || has_derates || !masters.empty() || !latencies.empty()) {
       binary_message::put(a, derates.cell, derates.net);
     }
-    if (targets || !masters.empty() || !latencies.empty()) {
+    if (write_policy || !masters.empty() || !latencies.empty()) {
       binary_message::put(a, masters);
     }
-    if (targets || !latencies.empty()) {
+    if (write_policy || !latencies.empty()) {
       binary_message::put(a, latencies);
     }
-    if (targets) {
+    if (write_policy) {
       std::vector<uint8_t> editable(net.cells());
       for (uint32_t cell = 0; cell < net.cells(); ++cell) {
         editable[cell] = o_.bound_->target_editable(cell);
       }
       binary_message::put(a, targets, editable);
     }
+    if (!cases.empty()) binary_message::put(a, cases);
     return std::move(a.bytes);
   }
   void resize(const std::string& instance, const std::string& master) override {
@@ -1447,9 +1447,7 @@ std::unique_ptr<Physical_ranker> Physical_ranker::from_frozen_checkpoint(std::st
       throw std::runtime_error("invalid frozen timing eligibility");
     }
   }
-  auto labels            = std::make_shared<Feedback::Pin_index>();
-  labels->labels         = layout->labels;
-  owner->mapping_.index  = std::move(labels);
+  if (!reader.bytes.empty()) binary_message::fields(reader, owner->constraints_.cases);
   owner->mapping_.layout = std::move(layout);
   if (!reader.bytes.empty() || types.size() != owner->frozen_names_.size()) {
     throw std::runtime_error("invalid frozen timer checkpoint");

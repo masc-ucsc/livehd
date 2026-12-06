@@ -1601,6 +1601,7 @@ inline constexpr Synth_set_option kSynthSetOptions[] = {
      Synth_set_option::Kind::file,
      "optional TSV (instance, x, y in DBU) of initial cell positions; a forked region starts from its parent's placement. "
      "Not an RNG seed: that is the shared `lhd.seed`"},
+    {"place.refine_critical_trees", "false", Synth_set_option::Kind::boolean, "refine GP Steiner trees against critical-sink wire delay"},
     {"place.rc_pessimism",
      "1",
      Synth_set_option::Kind::file,

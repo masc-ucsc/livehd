@@ -200,9 +200,6 @@ public:
       keep_shared_names_apart();
     }
     netlist.finalize();
-    if (out_.constant_sinks != 0) {
-      out_.unsupported.push_back(std::format("{} sink pins are driven by a constant: not timed", out_.constant_sinks));
-    }
     if (out_.multiple_driver_sinks != 0) {
       out_.unsupported.push_back(std::format("{} sink pins have more than one driver: not timed", out_.multiple_driver_sinks));
     }
@@ -434,6 +431,7 @@ private:
         break;
       case Terminal::Kind::constant:
         ++out_.constant_sinks;
+        out_.netlist->set_constant(sink, terminal.value);
         if (constants_) {
           constants_->emplace(sink, terminal.value);
         }

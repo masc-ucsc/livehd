@@ -51,7 +51,7 @@
   ordinary binding and changes nothing. File-preloaded memories (`std.readmemh/b`) and simulation-only `initial`
   programs (`$display`, `$value$plusargs`, `$fatal`) are read/interpreted by the runtime at power-on.
   Testbench values are exact-width LLVM integers (carried in 32/64-bit multiples, kept sign-extended; any width is
-  allowed). See [the simulator architecture](sim/README.md) and [the width rules](todo/livehd/2s-sim.html#widths).
+  allowed). See [the simulator architecture](sim/README.md) and [the width rules](sim/README.md#integer-widths).
   `inou.cgen.sim` (the generated C++ class API) and `lhd compile --emit-dir sim:` were deleted: that emit kind is now
   an `unsupported` error pointing at `lhd sim` / `lhd pass lnast-llvm --emit-dir sim:DIR` (native kernels only).
 - **Sim checkpoints and observation**. The runtime writes native checkpoints under `<workdir>/ckpt/` with

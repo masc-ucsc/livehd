@@ -11073,6 +11073,145 @@ struct Router {
   }
 };
 void parse_options(Settings& opt, const std::vector<std::string>& args, std::vector<std::string>& pos) {
+  static const std::map<std::string_view, bool Settings::*> flags{
+      {"--access-patterns", &Settings::access_patterns},
+      {"--adopt", &Settings::adopt},
+      {"--agent", &Settings::agent},
+      {"--align-two", &Settings::align_two},
+      {"--clock-stage", &Settings::clock_stage},
+      {"--complex-first", &Settings::complex_first},
+      {"--gcell-bind", &Settings::gcell_bind},
+      {"--gcell-bind-overflow", &Settings::gcell_bind_overflow},
+      {"--guide-heur", &Settings::guide_heur},
+      {"--legalize-only", &Settings::legalize_only},
+      {"--negotiate-final", &Settings::negotiate_final},
+      {"--port-access-retry", &Settings::port_access_retry},
+      {"--prelegal", &Settings::prelegal},
+      {"--recovery-only", &Settings::recovery_only},
+      {"--reserve", &Settings::reserve},
+      {"--retry-failed-branch", &Settings::retry_failed_branch},
+      {"--search-closed", &Settings::search_closed},
+      {"--tile-move", &Settings::tile_move},
+      {"--upper-wide-pads", &Settings::upper_wide_pads},
+      {"--verify", &Settings::verify},
+      {"-v", &Settings::verbose},
+  };
+  static const std::map<std::string_view, std::string Settings::*> strings{
+      {"--anim", &Settings::anim},
+      {"--clock-nets", &Settings::clock_nets},
+      {"--diagnose", &Settings::diagnose},
+      {"--gcell-hints", &Settings::gcell_hints},
+      {"--gcell-report", &Settings::gcell_report},
+      {"--only", &Settings::only},
+      {"--order", &Settings::order},
+      {"--report", &Settings::report},
+      {"--reserve-cells", &Settings::reserve_cells},
+      {"--timing", &Settings::timing},
+      {"--trace", &Settings::trace},
+  };
+  static const std::map<std::string_view, int Settings::*> integers{
+      {"--chain", &Settings::chain},
+      {"--corridor-tiles", &Settings::corridor_tiles},
+      {"--corridor-width", &Settings::corridor_width},
+      {"--detour-waive-after", &Settings::detour_waive_after},
+      {"--elastic", &Settings::elastic},
+      {"--elastic-moves", &Settings::elastic_moves},
+      {"--explain", &Settings::explain},
+      {"--final-passes", &Settings::final_passes},
+      {"--flop-reach", &Settings::flop_reach},
+      {"--gcell-cell-margin", &Settings::gcell_cell_margin},
+      {"--gcell-margin", &Settings::gcell_margin},
+      {"--hard-first", &Settings::hard_first},
+      {"--hopeless-repeats", &Settings::hopeless_repeats},
+      {"--joint", &Settings::joint},
+      {"--joint-reach", &Settings::joint_reach},
+      {"--joint-retry", &Settings::joint_retry},
+      {"--joint-rows", &Settings::joint_rows},
+      {"--keep-best", &Settings::keep_best},
+      {"--keep-every", &Settings::keep_every},
+      {"--keep-patience", &Settings::keep_patience},
+      {"--ladder", &Settings::ladder},
+      {"--leftover-tube", &Settings::leftover_tube},
+      {"--limit", &Settings::limit},
+      {"--margin", &Settings::margin},
+      {"--negotiate", &Settings::negotiate},
+      {"--pin-tile", &Settings::pin_tile},
+      {"--plan-bin", &Settings::plan_bin},
+      {"--plan-order", &Settings::plan_order},
+      {"--pocket-limit", &Settings::pocket_limit},
+      {"--pocket-rip", &Settings::pocket_rip},
+      {"--post-atomic-stop", &Settings::post_atomic_stop},
+      {"--post-atomic-terminals", &Settings::post_atomic_terminals},
+      {"--recover-calls", &Settings::recover_calls},
+      {"--recover-expansion-after-retry", &Settings::recover_expansion_after_retry},
+      {"--recover-moves", &Settings::recover_moves},
+      {"--recover-victims", &Settings::recover_victims},
+      {"--retry-branch-history", &Settings::retry_branch_history},
+      {"--retry-passes", &Settings::retry_passes},
+      {"--rip-width", &Settings::rip_width},
+      {"--ripup", &Settings::ripup},
+      {"--sat-cands", &Settings::sat_cands},
+      {"--sat-group", &Settings::sat_group},
+      {"--sat-repair", &Settings::sat_repair},
+      {"--sat-window", &Settings::sat_window},
+      {"--shared-pin-first", &Settings::shared_pin_first},
+      {"--shift", &Settings::shift},
+      {"--shift-cap", &Settings::shift_cap},
+      {"--shift-reach", &Settings::shift_reach},
+      {"--space-min-layer", &Settings::space_min_layer},
+      {"--space-min-len", &Settings::space_min_len},
+      {"--spread-rounds", &Settings::spread_rounds},
+      {"--steiner", &Settings::steiner},
+      {"--steiner-max-pins", &Settings::steiner_max_pins},
+      {"--steiner-min-pitches", &Settings::steiner_min_pitches},
+      {"--txn-calls", &Settings::txn_calls},
+      {"--upfront-upper", &Settings::upfront_upper},
+      {"--verify-repair", &Settings::verify_repair},
+      {"--victim-calls", &Settings::victim_calls},
+      {"--wide-rip", &Settings::wide_rip},
+  };
+  static const std::map<std::string_view, double Settings::*> numbers{
+      {"--align-angle", &Settings::align_angle},
+      {"--align-reach", &Settings::align_reach_um},
+      {"--align-short", &Settings::align_short_um},
+      {"--anchor-frac", &Settings::anchor_frac},
+      {"--budget-retry-mult", &Settings::budget_retry_mult},
+      {"--cell-cost", &Settings::cell_cost},
+      {"--clock-trunk-discount", &Settings::clock_trunk_discount},
+      {"--corridor-cong", &Settings::corridor_cong},
+      {"--crit-frac", &Settings::crit_frac},
+      {"--detour-max", &Settings::detour_max},
+      {"--detour-slack-ps", &Settings::detour_slack_ps},
+      {"--first-frac", &Settings::first_frac},
+      {"--hi-cost", &Settings::hi_cost},
+      {"--hist-cost", &Settings::hist_cost},
+      {"--hweight", &Settings::hweight},
+      {"--joint-access", &Settings::joint_access},
+      {"--joint-align", &Settings::joint_align},
+      {"--joint-crit", &Settings::joint_crit},
+      {"--joint-room", &Settings::joint_room},
+      {"--joint-this", &Settings::joint_this},
+      {"--joint-wl", &Settings::joint_wl},
+      {"--long-frac", &Settings::long_frac},
+      {"--neg-cross", &Settings::neg_cross},
+      {"--pd-alpha", &Settings::pd_alpha},
+      {"--pin-cost", &Settings::pin_cost},
+      {"--pin-footprint", &Settings::pin_footprint},
+      {"--pin-guard", &Settings::pin_guard},
+      {"--pin-guard-power", &Settings::pin_guard_power},
+      {"--pin-guard-span", &Settings::pin_guard_span},
+      {"--recover-expand", &Settings::recover_expand},
+      {"--recover-expansion-ratio", &Settings::recover_expansion_ratio},
+      {"--recover-total", &Settings::recover_total},
+      {"--repair-floor", &Settings::repair_floor},
+      {"--repair-retries", &Settings::repair_retries},
+      {"--retry-frac", &Settings::retry_frac},
+      {"--sat-left", &Settings::sat_left},
+      {"--space-frac", &Settings::space_frac},
+      {"--spread", &Settings::spread},
+      {"--stop-frac", &Settings::stop_frac},
+      {"--via-cost", &Settings::via_cost},
+  };
   for (size_t i = 0; i < args.size(); ++i) {
     const auto& a    = args[i];
     const auto  next = [&] {
@@ -11081,76 +11220,22 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       }
       return args[++i];
     };
-    if (a == "--agent") {
-      opt.agent = true;
-    } else if (a == "--order") {
-      opt.order = next();
+    if (const auto it = flags.find(a); it != flags.end()) {
+      opt.*it->second = true;
+    } else if (const auto it = strings.find(a); it != strings.end()) {
+      opt.*it->second = next();
+    } else if (const auto it = integers.find(a); it != integers.end()) {
+      opt.*it->second = std::stoi(next());
+    } else if (const auto it = numbers.find(a); it != numbers.end()) {
+      opt.*it->second = std::stod(next());
     } else if (a == "--m2-cost") {
       opt.m2_cost           = std::stod(next());
       opt.layer_costs_given = true;
     } else if (a == "--m3-cost") {
       opt.m3_cost           = std::stod(next());
       opt.layer_costs_given = true;
-    } else if (a == "--negotiate") {
-      opt.negotiate = std::stoi(next());
-    } else if (a == "--hist-cost") {
-      opt.hist_cost = std::stod(next());
-    } else if (a == "--pocket-rip") {
-      opt.pocket_rip = std::stoi(next());
-    } else if (a == "--neg-cross") {
-      opt.neg_cross = std::stod(next());
-    } else if (a == "--negotiate-final") {
-      opt.negotiate_final = true;
-    } else if (a == "--upper-wide-pads") {
-      opt.upper_wide_pads = true;
-    } else if (a == "--align-two") {
-      opt.align_two = true;
-    } else if (a == "--align-angle") {
-      opt.align_angle = std::stod(next());
-    } else if (a == "--align-reach") {
-      opt.align_reach_um = std::stod(next());
-    } else if (a == "--align-short") {
-      opt.align_short_um = std::stod(next());
-    } else if (a == "--pocket-limit") {
-      opt.pocket_limit = std::stoi(next());
-    } else if (a == "--retry-frac") {
-      opt.retry_frac = std::stod(next());
-    } else if (a == "--repair-retries") {
-      opt.repair_retries = std::stod(next());
-    } else if (a == "--repair-floor") {
-      opt.repair_floor = std::stod(next());
     } else if (a == "--abacus") {
       opt.abacus = std::stoi(next()) != 0;
-    } else if (a == "--joint") {
-      opt.joint = std::stoi(next());
-    } else if (a == "--joint-reach") {
-      opt.joint_reach = std::stoi(next());
-    } else if (a == "--joint-wl") {
-      opt.joint_wl = std::stod(next());
-    } else if (a == "--joint-crit") {
-      opt.joint_crit = std::stod(next());
-    } else if (a == "--victim-calls") {
-      opt.victim_calls = std::stoi(next());
-    } else if (a == "--keep-patience") {
-      opt.keep_patience = std::stoi(next());
-    } else if (a == "--hard-first") {
-      opt.hard_first = std::stoi(next());
-    } else if (a == "--shared-pin-first") {
-      opt.shared_pin_first = std::stoi(next());
-    } else if (a == "--gcell-hints") {
-      opt.gcell_hints = next();
-    } else if (a == "--gcell-report") {
-      opt.gcell_report = next();
-    } else if (a == "--gcell-bind") {
-      opt.gcell_bind = true;
-    } else if (a == "--gcell-bind-overflow") {
-      opt.gcell_bind_overflow = true;
-    } else if (a == "--gcell-margin") {
-      opt.gcell_margin = std::stoi(next());
-    } else if (a == "--gcell-cell-margin") {
-      opt.gcell_cell_margin = std::stoi(next());
-    } else if (a == "--clock-stage") {
-      opt.clock_stage = true;
     } else if (a == "--macro-halo") {
       const auto v     = next();
       const auto comma = v.find(',');
@@ -11162,207 +11247,17 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
       if (opt.macro_halo_x < 0 || opt.macro_halo_y < 0) {
         throw std::invalid_argument("--macro-halo must not be negative: " + v);
       }
-    } else if (a == "--steiner") {
-      opt.steiner = std::stoi(next());
-    } else if (a == "--steiner-min-pitches") {
-      opt.steiner_min_pitches = std::stoi(next());
-    } else if (a == "--steiner-max-pins") {
-      opt.steiner_max_pins = std::stoi(next());
-    } else if (a == "--hopeless-repeats") {
-      opt.hopeless_repeats = std::stoi(next());
-    } else if (a == "--joint-rows") {
-      opt.joint_rows = std::stoi(next());
-    } else if (a == "--joint-align") {
-      opt.joint_align = std::stod(next());
-    } else if (a == "--joint-access") {
-      opt.joint_access = std::stod(next());
-    } else if (a == "--joint-room") {
-      opt.joint_room = std::stod(next());
-    } else if (a == "--retry-passes") {
-      opt.retry_passes = std::stoi(next());
-    } else if (a == "--corridor-tiles") {
-      opt.corridor_tiles = std::stoi(next());
-    } else if (a == "--corridor-width") {
-      opt.corridor_width = std::stoi(next());
-    } else if (a == "--corridor-cong") {
-      opt.corridor_cong = std::stod(next());
-    } else if (a == "--joint-retry") {
-      opt.joint_retry = std::stoi(next());
-    } else if (a == "--joint-this") {
-      opt.joint_this = std::stod(next());
-    } else if (a == "--upfront-upper") {
-      opt.upfront_upper = std::stoi(next());
-    } else if (a == "--plan-bin") {
-      opt.plan_bin = std::stoi(next());
-    } else if (a == "--plan-order") {
-      opt.plan_order = std::stoi(next());
-    } else if (a == "--keep-every") {
-      opt.keep_every = std::stoi(next());
-    } else if (a == "--wide-rip") {
-      opt.wide_rip = std::stoi(next());
-    } else if (a == "--sat-group") {
-      opt.sat_group = std::stoi(next());
-    } else if (a == "--sat-repair") {
-      opt.sat_repair = std::stoi(next());
-    } else if (a == "--anim") {
-      opt.anim = next();
-    } else if (a == "--recovery-only") {
-      opt.recovery_only = true;
-    } else if (a == "--adopt") {
-      opt.adopt = true;
     } else if (a == "--atomic") {
       opt.atomic = std::stoi(next()) != 0;
-    } else if (a == "--recover-moves") {
-      opt.recover_moves = std::stoi(next());
-    } else if (a == "--recover-victims") {
-      opt.recover_victims = std::stoi(next());
-    } else if (a == "--recover-expansion-ratio") {
-      opt.recover_expansion_ratio = std::stod(next());
-    } else if (a == "--recover-expansion-after-retry") {
-      opt.recover_expansion_after_retry = std::stoi(next());
-    } else if (a == "--post-atomic-stop") {
-      opt.post_atomic_stop = std::stoi(next());
-    } else if (a == "--post-atomic-terminals") {
-      opt.post_atomic_terminals = std::stoi(next());
-    } else if (a == "--verify-repair") {
-      opt.verify_repair = std::stoi(next());
-    } else if (a == "--budget-retry-mult") {
-      opt.budget_retry_mult = std::stod(next());
-    } else if (a == "--detour-max") {
-      opt.detour_max = std::stod(next());
-    } else if (a == "--detour-slack-ps") {
-      opt.detour_slack_ps = std::stod(next());
-    } else if (a == "--detour-waive-after") {
-      opt.detour_waive_after = std::stoi(next());
-    } else if (a == "--port-access-retry") {
-      opt.port_access_retry = true;
-    } else if (a == "--retry-branch-history") {
-      opt.retry_branch_history = std::stoi(next());
-    } else if (a == "--retry-failed-branch") {
-      opt.retry_failed_branch = true;
-    } else if (a == "--guide-heur") {
-      opt.guide_heur = true;
-    } else if (a == "--search-closed") {
-      opt.search_closed = true;
-    } else if (a == "--leftover-tube") {
-      opt.leftover_tube = std::stoi(next());
     } else if (a == "--seed") {
       opt.seed = static_cast<uint32_t>(std::stoul(next()));
-    } else if (a == "--elastic") {
-      opt.elastic = std::stoi(next());
-    } else if (a == "--elastic-moves") {
-      opt.elastic_moves = std::stoi(next());
-    } else if (a == "--txn-calls") {
-      opt.txn_calls = std::stoi(next());
-    } else if (a == "--recover-calls") {
-      opt.recover_calls = std::stoi(next());
-    } else if (a == "--recover-expand") {
-      opt.recover_expand = std::stod(next());
-    } else if (a == "--recover-total") {
-      opt.recover_total = std::stod(next());
-    } else if (a == "--diagnose") {
-      opt.diagnose = next();
-    } else if (a == "--sat-left") {
-      opt.sat_left = std::stod(next());
-    } else if (a == "--sat-cands") {
-      opt.sat_cands = std::stoi(next());
-    } else if (a == "--sat-window") {
-      opt.sat_window = std::stoi(next());
-    } else if (a == "--ladder") {
-      opt.ladder = std::stoi(next());
-    } else if (a == "--keep-best") {
-      opt.keep_best = std::stoi(next());
-    } else if (a == "--first-frac") {
-      opt.first_frac = std::stod(next());
-    } else if (a == "--pin-guard") {
-      opt.pin_guard = std::stod(next());
-    } else if (a == "--pin-guard-span") {
-      opt.pin_guard_span = std::stod(next());
-    } else if (a == "--pin-guard-power") {
-      opt.pin_guard_power = std::stod(next());
-    } else if (a == "--stop-frac") {
-      opt.stop_frac = std::stod(next());
-    } else if (a == "--hweight") {
-      opt.hweight = std::stod(next());
-    } else if (a == "--pd-alpha") {
-      opt.pd_alpha = std::stod(next());
-    } else if (a == "--pin-cost") {
-      opt.pin_cost = std::stod(next());
-    } else if (a == "--pin-footprint") {
-      opt.pin_footprint = std::stod(next());
-    } else if (a == "--spread") {
-      opt.spread = std::stod(next());
-    } else if (a == "--spread-rounds") {
-      opt.spread_rounds = std::stoi(next());
-    } else if (a == "--pin-tile") {
-      opt.pin_tile = std::stoi(next());
-    } else if (a == "--clock-trunk-discount") {
-      opt.clock_trunk_discount = std::stod(next());
-    } else if (a == "--hi-cost") {
-      opt.hi_cost = std::stod(next());
-    } else if (a == "--via-cost") {
-      opt.via_cost = std::stod(next());
-    } else if (a == "--margin") {
-      opt.margin = std::stoi(next());
-    } else if (a == "--limit") {
-      opt.limit = std::stoi(next());
-    } else if (a == "--report") {
-      opt.report = next();
-    } else if (a == "--ripup") {
-      opt.ripup = std::stoi(next());
-    } else if (a == "--rip-width") {
-      opt.rip_width = std::stoi(next());
     } else if (a == "--budget") {
       opt.max_expand = std::stoll(next());
-    } else if (a == "--shift") {
-      opt.shift = std::stoi(next());
-    } else if (a == "--shift-reach") {
-      opt.shift_reach = std::stoi(next());
-    } else if (a == "--flop-reach") {
-      opt.flop_reach = std::stoi(next());
-    } else if (a == "--shift-cap") {
-      opt.shift_cap = std::stoi(next());
-    } else if (a == "--chain") {
-      opt.chain = std::stoi(next());
-    } else if (a == "--final-passes") {
-      opt.final_passes = std::stoi(next());
-    } else if (a == "--explain") {
-      opt.explain = std::stoi(next());
     } else if (a == "--aim-tree") {
       opt.aim_link = false;
-    } else if (a == "--clock-nets") {
-      opt.clock_nets = next();
-    } else if (a == "--long-frac") {
-      opt.long_frac = std::stod(next());
-    } else if (a == "--only") {
-      opt.only = next();
-    } else if (a == "--prelegal") {
-      opt.prelegal = true;
-    } else if (a == "--legalize-only") {
-      opt.legalize_only = true;
-    } else if (a == "--tile-move") {
-      opt.tile_move = true;
-    } else if (a == "--reserve") {
-      opt.reserve = true;
-    } else if (a == "--reserve-cells") {
-      opt.reserve_cells = next();
-    } else if (a == "--access-patterns") {
-      opt.access_patterns = true;
-    } else if (a == "--complex-first") {
-      opt.complex_first = true;
-    } else if (a == "--cell-cost") {
-      opt.cell_cost = std::stod(next());
     } else if (a == "--verify-report") {
       opt.verify        = true;
       opt.verify_report = next();
-    } else if (a == "--verify") {
-      opt.verify = true;
-    } else if (a == "--space-frac") {
-      opt.space_frac = std::stod(next());
-    } else if (a == "--space-min-len") {
-      opt.space_min_len = std::stoi(next());
-    } else if (a == "--space-min-layer") {
-      opt.space_min_layer = std::stoi(next());
     } else if (a == "--work-limit") {
       const auto v    = next();
       size_t     used = 0;
@@ -11381,16 +11276,6 @@ void parse_options(Settings& opt, const std::vector<std::string>& args, std::vec
           "--time-limit was retired (owner rule 2026-12-02: no routed result may depend on time): use --work-limit "
           "EXPANSIONS for a deterministic cap (2,000,000 expansions per old CPU second) or --watchdog-s S for a "
           "livelock guard that fails the run");
-    } else if (a == "--anchor-frac") {
-      opt.anchor_frac = std::stod(next());
-    } else if (a == "--timing") {
-      opt.timing = next();
-    } else if (a == "--crit-frac") {
-      opt.crit_frac = std::stod(next());
-    } else if (a == "--trace") {
-      opt.trace = next();
-    } else if (a == "-v") {
-      opt.verbose = true;
     } else if (a.starts_with("--")) {
       throw std::runtime_error("unknown rf_route option: " + a);
     } else {

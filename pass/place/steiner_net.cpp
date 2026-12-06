@@ -10,21 +10,23 @@
 #include <stdexcept>
 
 #include "steiner_topology.hpp"
+#include "pass/timing/wire.hpp"
 
 namespace livehd::placement {
 
 // Placement RC uses driver-aware Steiner trees, with half each wire's capacitance on each end. Coincident pins
 // attach to a shared junction through 1e-9 ohm edges. If driver-aware construction exceeds its work bound, spatial
 // FLUTE groups are joined by representative trees and any cycles are removed.
-Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size_t driver_index, const std::array<double, 4>& per_um,
-                        double dbu, bool* approximate) {
+static Steiner_net build_steiner_net(const std::vector<std::pair<double, double>>& pins, size_t driver_index,
+                                     const std::array<double, 4>& per_um, double dbu, bool* approximate,
+                                     std::vector<std::pair<int, int>>* coordinates) {
   if (driver_index >= pins.size()) {
     throw std::invalid_argument("Steiner RC requires a driver pin");
   }
   struct {
     double horizontal_r, horizontal_c, vertical_r, vertical_c;
   } wire{per_um[0], per_um[1], per_um[2], per_um[3]};
-  Steiner_net rc;
+  Steiner_net                             rc;
   std::vector<int>                        xs, ys;
   std::map<std::pair<int, int>, unsigned> junction;
   std::vector<std::pair<int, int>>        positions;
@@ -36,12 +38,18 @@ Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size
     positions.emplace_back(std::llround(xy.first), std::llround(xy.second));
     rc.node_cap_ff.push_back(0);
   }
+  if (coordinates) {
+    *coordinates = positions;
+  }
   if (wire.horizontal_r == 0 && wire.vertical_r == 0 && wire.horizontal_c == 0 && wire.vertical_c == 0) {
     // Post-synthesis timing has no physical wire model. Its seed positions must
     // not affect criticality through arbitrary junctions or epsilon resistors.
     // One ideal junction gives every pin the same load and zero wire delay.
     const auto hub = static_cast<unsigned>(rc.node_cap_ff.size());
     rc.node_cap_ff.push_back(0);
+    if (coordinates) {
+      coordinates->push_back(positions[driver_index]);
+    }
     for (unsigned pin = 0; pin < hub; ++pin) {
       rc.edges.push_back({pin, hub, 0});
     }
@@ -50,6 +58,9 @@ Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size
   auto vertex = [&](std::pair<int, int> xy) {
     auto [it, added] = junction.emplace(xy, rc.node_cap_ff.size());
     if (added) {
+      if (coordinates) {
+        coordinates->push_back(xy);
+      }
       rc.node_cap_ff.push_back(0);
     }
     return it->second;
@@ -74,7 +85,7 @@ Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size
     rc.edges.push_back({a, b, std::max(1e-9, resistance)});
     edge_capacitance.push_back(capacitance);
     edge_length.push_back((dx + dy) / dbu);
-    rc.wire_length_um          += edge_length.back();
+    rc.wire_length_um += edge_length.back();
     rc.node_cap_ff[a] += capacitance / 2;
     rc.node_cap_ff[b] += capacitance / 2;
   };
@@ -100,6 +111,9 @@ Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size
         rc_vertex[terminal] = vertex(tree.locations[terminal]);
       }
       for (size_t i = locations.size(); i < tree.locations.size(); ++i) {
+        if (coordinates) {
+          coordinates->push_back(tree.locations[i]);
+        }
         rc_vertex[i] = rc.node_cap_ff.size();
         rc.node_cap_ff.push_back(0);
       }
@@ -243,11 +257,11 @@ Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size
       size_t retained   = 0;
       for (size_t i = 0; i < rc.edges.size(); ++i) {
         if (keep[i]) {
-          rc.wire_length_um                  += edge_length[i];
-          const auto edge                     = rc.edges[i];
+          rc.wire_length_um         += edge_length[i];
+          const auto edge            = rc.edges[i];
           rc.node_cap_ff[edge.from] += edge_capacitance[i] / 2;
           rc.node_cap_ff[edge.to]   += edge_capacitance[i] / 2;
-          rc.edges[retained++]                = edge;
+          rc.edges[retained++]       = edge;
         }
       }
       rc.edges.resize(retained);
@@ -260,5 +274,154 @@ Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size
     }
   }
   return rc;
+}
+Steiner_net steiner_net(const std::vector<std::pair<double, double>>& pins, size_t driver, const std::array<double, 4>& per_um,
+                        double dbu, bool* approximate) {
+  return build_steiner_net(pins, driver, per_um, dbu, approximate, nullptr);
+}
+
+void Moving_steiner_net::update_segments(const std::vector<Point>& pins) {
+    tree_.wire_length_um = 0;
+    std::ranges::fill(tree_.node_cap_ff, 0.);
+    for (auto& edge : tree_.edges) {
+      const auto [ax, ay]           = tracks_[edge.from];
+      const auto [bx, by]           = tracks_[edge.to];
+      const double dx               = std::abs(std::round(pins[ax].first) - std::round(pins[bx].first));
+      const double dy               = std::abs(std::round(pins[ay].second) - std::round(pins[by].second));
+      edge.resistance_ohm           = std::max(1e-9, (dx * per_um_[0] + dy * per_um_[2])/dbu_);
+      const double half_cap         = (dx * per_um_[1] + dy * per_um_[3]) / dbu_ / 2;
+      tree_.node_cap_ff[edge.from] += half_cap;
+      tree_.node_cap_ff[edge.to]   += half_cap;
+      tree_.wire_length_um         += (dx + dy)/dbu_;
+    }
+}
+
+// Shortlist reattachments of the most critical sink. Keep the winner only if the
+// weighted Elmore delay over all critical sinks falls inside the wirelength budget.
+void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const float> weights) {
+  const auto none = static_cast<size_t>(-1);
+  if (weights.empty() || pins.size() > 32 || per_um_ == std::array<double,4>{}) {
+    last_critical_ = none;
+    return;
+  }
+  if (weights.size() != pins.size()) throw std::invalid_argument("one criticality per Steiner terminal required");
+  size_t sink = none;
+  for (size_t i=0; i<weights.size(); ++i) {
+    if (i!=driver_ && weights[i]>0 && (sink==none || weights[i]>weights[sink])) sink=i;
+  }
+  if (sink==last_critical_) return;
+  last_critical_=sink;
+  if (sink==none) return;
+  timing::fast::Elmore solver;
+  std::vector<timing::fast::Wire_edge> edges(tree_.edges.size());
+  std::vector<float> caps(tree_.node_cap_ff.size());
+  auto cost = [&] {
+    std::copy(tree_.node_cap_ff.begin(),tree_.node_cap_ff.end(),caps.begin());
+    for (size_t i=0; i<edges.size(); ++i) {
+      const auto& e=tree_.edges[i];
+      edges[i]={e.from,e.to,static_cast<float>(e.resistance_ohm)};
+    }
+    if (!solver.solve(caps,edges,driver_)) throw std::logic_error("invalid critical-sink tree");
+    double delay=0;
+    for (size_t i=0; i<weights.size(); ++i) delay+=std::max(0.f,weights[i])*solver.delay_ps(i);
+    return delay;
+  };
+  double best=cost();
+  auto& attachment=tree_.edges[sink].to;  // terminal edges are first, in submission order
+  auto best_parent=attachment;
+  const auto limit=tree_.wire_length_um*1.1;
+  for (unsigned node=pins.size(); node<tracks_.size(); ++node) {
+    attachment=node;
+    update_segments(pins);
+    if (tree_.wire_length_um<=limit) {
+      if (const auto delay=cost(); delay<best) {
+        best=delay;
+        best_parent=node;
+      }
+    }
+  }
+  attachment=best_parent;
+  // Shift the attachment junction along each adjacent track, keeping the same edges.
+  auto best_track=tracks_[attachment];
+  for (const auto& edge:tree_.edges) {
+    if (edge.from!=attachment && edge.to!=attachment) continue;
+    const auto adjacent=tracks_[edge.from==attachment ? edge.to : edge.from];
+    for (const auto trial : {std::pair{adjacent.first,best_track.second},std::pair{best_track.first,adjacent.second}}) {
+      tracks_[attachment]=trial;
+      update_segments(pins);
+      if (tree_.wire_length_um<=limit) {
+        if (const auto delay=cost(); delay<best) {
+          best=delay;
+          best_track=trial;
+        }
+      }
+    }
+  }
+  tracks_[attachment]=best_track;
+  update_segments(pins);
+}
+
+const Steiner_net& Moving_steiner_net::update(const std::vector<Point>& pins, size_t driver, const std::array<double, 4>& per_um,
+                                              double dbu, std::span<const float> criticality) {
+  if (driver >= pins.size() || !(dbu > 0) || !std::isfinite(dbu)) {
+    throw std::invalid_argument("invalid moving Steiner tree driver or DBU");
+  }
+  bool reuse        = reference_.size() == pins.size() && driver == driver_ && per_um == per_um_ && dbu == dbu_;
+  auto [xmin, ymin] = pins.front();
+  auto xmax = xmin, ymax = ymin;
+  for (size_t i = 0; i < pins.size(); ++i) {
+    const auto [x, y] = pins[i];
+    if (!std::isfinite(x) || !std::isfinite(y) || std::max(std::abs(x), std::abs(y)) > std::numeric_limits<int>::max() / 4.) {
+      throw std::invalid_argument("coordinates exceed FLUTE integer range");
+    }
+    xmin = std::min(xmin, x);
+    xmax = std::max(xmax, x);
+    ymin = std::min(ymin, y);
+    ymax = std::max(ymax, y);
+    if (reuse) {
+      const auto [bx, by] = reference_[i];
+      reuse               = std::abs(x - bx) + std::abs(y - by) <= .1 * baseline_box_;
+    }
+  }
+  const double box = xmax - xmin + ymax - ymin;
+  if (reuse) {
+    if (per_um == std::array<double, 4>{}) {
+      return tree_;  // ideal star
+    }
+    update_segments(pins);
+    // Estimate the fresh length by scaling the original length with HPWL.
+    if (tree_.wire_length_um * baseline_box_ <= 1.15 * baseline_length_ * box) {
+      refine(pins,criticality);
+      return tree_;
+    }
+  }
+  std::vector<std::pair<int, int>>           coordinates;
+  bool                                       approximate = false;
+  auto                                       tree        = build_steiner_net(pins, driver, per_um, dbu, &approximate, &coordinates);
+  std::map<int, unsigned>                    x_tracks, y_tracks;
+  std::vector<std::pair<unsigned, unsigned>> tracks;
+  tracks.reserve(coordinates.size());
+  for (unsigned i = 0; i < pins.size(); ++i) {
+    tracks.emplace_back(i, i);
+    x_tracks.try_emplace(coordinates[i].first, i);
+    y_tracks.try_emplace(coordinates[i].second, i);
+  }
+  for (size_t i = pins.size(); i < coordinates.size(); ++i) {
+    const auto [x, y] = coordinates[i];
+    tracks.emplace_back(x_tracks.at(x), y_tracks.at(y));
+  }
+  reference_       = pins;
+  tree_            = std::move(tree);
+  tracks_          = std::move(tracks);
+  baseline_box_    = box;
+  baseline_length_ = tree_.wire_length_um;
+  driver_          = driver;
+  dbu_             = dbu;
+  per_um_          = per_um;
+  approximate_     = approximate;
+  ++builds_;
+  last_critical_ = static_cast<size_t>(-1);
+  refine(pins,criticality);
+  return tree_;
 }
 }  // namespace livehd::placement

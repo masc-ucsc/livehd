@@ -16,7 +16,7 @@
 <h2>Depends on</h2>
 <ul>
 <li><a class="xref" href="2r-route.html">2r-route</a> supplies the pose before terminal legalization and the pin slacks (<code>legroute_plan*/input.def</code>, <code>timing.tsv</code>).</li>
-<li><a class="xref" href="2p-pcrs.html">2p-pcrs</a> supplies the clock tree. Its cells are in the DEF; its wires are not (see <a href="#clock">Clock</a>).</li>
+<li>PCRS supplies the clock cells in the DEF. The router connects them (see <a href="#clock">Clock</a>).</li>
 <li><a class="xref" href="2f-scalability.html">2f-scalability</a> supplies the chunks for <a href="#chunks">routing by chunks</a>.</li>
 <li><a class="xref" href="3s-postroute.html">3s-postroute</a> is the finishing pass after this router (free M2 and M3 for power and clock, fillers, antennas, hold). Not started.</li>
 </ul>

@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <span>
 #include <string>
 #include <string_view>
@@ -48,6 +49,8 @@ public:
   uint32_t add_output_port(std::string name, bool internal = false);
   void     connect(uint32_t driver_pin, uint32_t sink_pin);
   void     finalize();
+  void set_constant(uint32_t pin, bool value) { constants_[pin] = value; }
+  const auto& constants() const { return constants_; }
   // After finalize: the same cell with another type of the same interface (a resize). The pins keep their
   // indices, so the order and the nets stay valid; it throws when the new type has other pins (names, order),
   // other arc connectivity or another untimed class, and the netlist is then unchanged.
@@ -117,6 +120,7 @@ private:
   std::unordered_map<uint32_t, Discrete_clock_gate> discrete_gates_;  // output pin to gate
   bool                                              unchecked_clock_gate_ = false;
   std::unordered_set<uint32_t>                      gate_enable_storage_, published_clock_drivers_;
+  std::map<uint32_t,bool> constants_;
   const Cell_types*                          types_;
   std::vector<uint32_t>                      cell_type_, first_pin_, pin_cell_;
   std::vector<Port>                          ports_;

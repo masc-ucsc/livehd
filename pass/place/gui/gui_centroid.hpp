@@ -7,7 +7,7 @@
 
 #include "rapidjson/document.h"
 
-// Centroid records as the GUI page and the agent socket edit them (todo 2p-pcrs, G3). A centroid is a record of the placement
+// Centroid records as the GUI page and the agent socket edit them. A centroid is a record of the placement
 // hints (livehd.placement.hints, kind "centroid"); the GUI keeps the ones it creates in one hints record, "gui-centroids",
 // and leaves every other record of the bundle exactly as it was. Everything here is a pure function of the bundle text: the
 // session applies the returned bundle through the same intent path as any other hint edit, so a rejected record is reported

@@ -1,6 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #pragma once
-// Centroid helper (todo 2p-pcrs, track C): a point that pulls its members during placement.
+// A centroid is a point that pulls its members during placement.
 //
 // A centroid is a record of livehd.placement.hints (kind "centroid"). Its members are instances (cells, flops, memories,
 // macros) named relative to the template scope, or other centroids (nesting). The record fixes where the point is (free,

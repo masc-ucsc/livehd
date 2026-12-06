@@ -757,6 +757,7 @@ struct Options {
   // Pull of an authored centroid record that has no strength of its own, in the same unit as cohesion.
   double                               centroid_strength = 0.1;
   double                               resistance_ohm_um = -1, capacitance_ff_um = -1;
+  bool                                 refine_critical_trees = false;
   double                               rc_pessimism = 1;  // wire R and C each scale by sqrt(factor)
   int                                  iterations = 1500, bins = 64, threads = 1;
   double                               fixed_macro_overlap_weight = 0;

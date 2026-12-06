@@ -22,6 +22,18 @@ class Critical_targets;
 // In-process physical timing feedback. Reports are optional consumers of this
 // data, never the transport between timing and placement/repair.
 struct Feedback {
+  struct Pin_index {
+    std::vector<std::string> labels;  // sorted, unique physical identities
+    size_t                   find(std::string_view name) const {
+      const auto it = std::lower_bound(labels.begin(), labels.end(), name);
+      return it != labels.end() && *it == name ? size_t(it - labels.begin()) : labels.size();
+    }
+    template <std::same_as<Pin_label> L>
+    size_t find(const L& name) const {
+      const auto it = std::lower_bound(labels.begin(), labels.end(), name, [](const std::string& a, const L& b) { return a < b; });
+      return it != labels.end() && name == *it ? size_t(it - labels.begin()) : labels.size();
+    }
+  };
   // GP transports only path ordering, in a dense array. The immutable layout
   // is shared across geometry updates; only a topology change rebuilds it.
   struct Ranking {
@@ -33,20 +45,8 @@ struct Feedback {
       float  period = 0;
       float  criticality = -1.f;
     };
-    struct Layout {
-      std::vector<std::string> labels;  // sorted, unique physical pin identities
-      std::vector<size_t>      net_offsets, net_pins;
-      size_t                   find(std::string_view name) const {
-        const auto it = std::lower_bound(labels.begin(), labels.end(), name);
-        return it != labels.end() && *it == name ? size_t(it - labels.begin()) : labels.size();
-      }
-      // A pin label compares with the stored text piece by piece; no text is built for the search.
-      template <std::same_as<Pin_label> L>
-      size_t find(const L& name) const {
-        const auto it
-            = std::lower_bound(labels.begin(), labels.end(), name, [](const std::string& a, const L& b) { return a < b; });
-        return it != labels.end() && name == *it ? size_t(it - labels.begin()) : labels.size();
-      }
+    struct Layout : Pin_index {
+      std::vector<size_t> net_offsets, net_pins;
     };
     std::shared_ptr<const Layout>               layout;
     // Own the exact immutable RC snapshot: a reordered/different netlist must
@@ -71,18 +71,6 @@ struct Feedback {
     std::optional<double> hold_slack{};  // MIN-corner slack, in time_unit_ps units
     float                 criticality = -1.f;
     float                 period = 0;    // the clock period `slack` is measured against (slack units); 0: unknown
-  };
-  struct Pin_index {
-    std::vector<std::string> labels;  // sorted, unique physical identities
-    size_t                   find(std::string_view name) const {
-      const auto it = std::lower_bound(labels.begin(), labels.end(), name);
-      return it != labels.end() && *it == name ? size_t(it - labels.begin()) : labels.size();
-    }
-    template <std::same_as<Pin_label> L>
-    size_t find(const L& name) const {
-      const auto it = std::lower_bound(labels.begin(), labels.end(), name, [](const std::string& a, const L& b) { return a < b; });
-      return it != labels.end() && name == *it ? size_t(it - labels.begin()) : labels.size();
-    }
   };
   struct Dense_pins {
     std::shared_ptr<const Pin_index> index;
@@ -181,7 +169,7 @@ struct Feedback {
       return value ? *value : Ranking::Pin{};
     }
     const auto* value = find_pin(instance, pin);
-    return value ? Ranking::Pin{value->slack.value_or(std::numeric_limits<double>::infinity()), value->clock, 0, value->criticality}
+    return value ? Ranking::Pin{value->slack.value_or(std::numeric_limits<double>::infinity()), value->clock, value->period, value->criticality}
                  : Ranking::Pin{};
   }
   bool is_clock_pin(const std::string& instance, const std::string& pin) const { return pin_rank(instance, pin).clock; }

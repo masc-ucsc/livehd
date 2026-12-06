@@ -134,6 +134,8 @@ genrule(
         "export_file.hpp",
         "lhd.hpp",
         "lhd_kernel_synth.cpp",
+        "route_checkpoint.cpp",
+        "route_checkpoint.hpp",
         "lhd_options.cpp",  # automatic core-search density policy
         "physical_cache.cpp",
         "physical_cache.hpp",
@@ -224,6 +226,8 @@ cc_library(
         "lhd_kernel_formal.cpp",
         "lhd_kernel_internal.hpp",
         "lhd_kernel_synth.cpp",
+        "route_checkpoint.cpp",
+        "route_checkpoint.hpp",
         "lhd_kernel_route.cpp",
         "lhd_route_options.hpp",
         "lhd_synth_provenance.cpp",
@@ -337,7 +341,7 @@ config_setting(
     values = {"compilation_mode": "dbg"},
 )
 
-# The run-time half of the LLVM testbench flow (todo/livehd/2s-sim.html): loads the DUT kernel objects
+# The run-time half of the LLVM testbench flow loads the DUT kernel objects
 # and the testbench object through OrcJIT and runs the tests. A small executable of its own on purpose --
 # starting the compiler binary costs over a second -- that links none of the compiler (the ABI is header-only).
 cc_binary(

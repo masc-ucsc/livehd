@@ -245,7 +245,7 @@ struct Ckpt_cfg {
   long        max = 10, every = 0;
 };
 
-// ---- the VCD of a replay (todo/livehd/2s-sim.html): raw words in, text out; no Slop ----------
+// ---- VCD output from replayed native state ----------
 struct Vcd_var {
   size_t      field = 0;  // index in the DUT's fields
   std::string id;

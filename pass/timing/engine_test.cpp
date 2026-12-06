@@ -2057,3 +2057,23 @@ TEST(FastEngine, PropagatedClockChecksGateEnableAndTraversesGate) {
   EXPECT_NEAR(timer.required(en, 0, 0), 200 + insertion - 10, .001);
   EXPECT_NEAR(timer.hold_slack(en), -insertion - 4, .001);
 }
+
+TEST(FastTiming, ConditionalDelayTracksPropagatedConstantsAndDefaultArc) {
+  auto gate = std::string{"cell(C) { pin(A){direction:input;} pin(S){direction:input;} pin(Y){direction:output;function:\"A\";"}
+    + fast::test::comb("A","positive_unate",10,12,1,"S") + fast::test::comb("A","positive_unate",50,52,1) + "}}";
+  Bench b({1.0},gate);
+  auto& net=*b.netlist;
+  const auto a=net.add_input_port("a"), s=net.add_input_port("s"), y=net.add_output_port("y");
+  const auto inv=b.cell("INV"), cell=b.cell("C");
+  b.link(a,"o",cell,"A"); b.link(s,"o",inv,"A"); b.link(inv,"Y",cell,"S"); b.link(cell,"Y",y,"i");
+  net.finalize();
+  for (int value: {-1,0,1}) {
+    const auto sdc = std::string{"create_clock -name v -period 100\nset_output_delay 0 -clock v [get_ports y]\n"}
+      + (value<0 ? "" : "set_case_analysis "+std::to_string(value)+" [get_ports s]\n");
+    auto constraints=fast::read_constraints(sdc,{1,1},net);
+    EXPECT_TRUE(constraints.unsupported.empty());
+    fast::Engine engine(net,std::move(constraints));
+    engine.evaluate();
+    EXPECT_NEAR(engine.arrival(b.port_pin(y),0,0), value==0 ? 10 : 50, 0.01);
+  }
+}

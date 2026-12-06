@@ -1,7 +1,7 @@
 #!/bin/bash
 # This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #
-# `lhd sim` through the LLVM testbench flow (todo/livehd/2s-sim.html):
+# Coverage for the `lhd sim` LLVM testbench flow:
 #   * NO generated C++ in the sim directory: the DUT kernels are objects, the testbench is `drv.tb.o`
 #     (sim/tb_llvm), run by `lhd_simrt` (no host compiler, no link step);
 #   * pass / fail verdicts, the located assert text and the exit codes are the old driver's;

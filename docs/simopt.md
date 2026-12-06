@@ -13,8 +13,8 @@ and checkpoint settings with each result.
    generation and trace replay separately when measuring observation costs.
 
 Use the same inputs and machine for both builds, alternate the run order, and
-report the median of repeated warm measurements. See the [LLVM simulator design
-notes](../todo/livehd/2s-sim.html#widths) for the state layout and width rules.
+report the median of repeated warm measurements. See the [native simulator
+documentation](../sim/README.md) for the state layout and width rules.
 
 Add `--set sim.dump_bitcode=true` to setup to write the LLVM bitcode before
 optimization. Each native object has a matching `.bc` under `work/sim/`,

@@ -88,6 +88,7 @@ struct Constraints {
   std::vector<Output_delay> outputs;  // an output port without an entry is not an endpoint
   float                     default_input_slew_ps = 0;
   // False paths: no arrival or required time passes through a cut pin, and an excluded endpoint has no check.
+  std::map<uint32_t,bool> cases;
   std::vector<uint32_t>     cut_pins, excluded_endpoints;
   // Launch groups. Every start point (the flip-flops of a clock, an input port) launches in one group, and the
   // arrivals of the groups are kept apart, so a check can depend on where the path started: a false path or an
@@ -409,7 +410,13 @@ private:
   [[nodiscard]] uint32_t input_group(uint32_t port_cell) const;
   [[nodiscard]] double   fanout_excess(uint32_t pin) const;
 
-  void                prepare();
+  void prepare();
+  void refresh_cases(bool schedule);
+  bool arc_enabled(uint32_t cell, const Arc& arc) const;
+  bool fixed(uint32_t pin) const { return pin < case_value_.size() && case_value_[pin] >= 0; }
+  std::vector<int8_t> case_value_;
+  std::vector<uint64_t> case_rows_;
+  bool cases_dirty_ = false;
   void                mark_clock_network();
   void trace_generated_clock_logic();
   [[nodiscard]] uint32_t waveform_domain(uint32_t pin) const;

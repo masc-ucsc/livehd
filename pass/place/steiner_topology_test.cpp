@@ -1,5 +1,6 @@
 // This file is distributed under the BSD 3-Clause License. See LICENSE for details.
 #include "steiner_topology.hpp"
+#include "steiner_net.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -243,5 +244,20 @@ TEST(SteinerTopology, LargeDenseVisibilityStopsAtWorkBound) {
     pins.emplace_back(i, 1);
   }
   EXPECT_THROW(timing_steiner_topology(pins, 0), std::length_error);
+}
+TEST(SteinerTopology, SmallMovesUpdateDirectionalWireUntilAccumulatedDisplacementRequiresRebuild) {
+  Moving_steiner_net tree;
+  std::vector<Moving_steiner_net::Point> pins{{0,0},{100,10}};
+  const std::array<double,4> units{2,3,4,5};
+  const auto first = tree.update(pins, 0, units, 1);
+  pins[1] = {105, 12};
+  const auto moved = tree.update(pins, 0, units, 1);
+  EXPECT_EQ(tree.builds(), 1u);
+  EXPECT_DOUBLE_EQ(moved.wire_length_um, 117);
+  EXPECT_EQ(moved, steiner_net(pins, 0, units, 1));
+  EXPECT_NE(first, moved);
+  pins[1] = {112,12};
+  EXPECT_EQ(tree.update(pins,0,units,1), steiner_net(pins,0,units,1));
+  EXPECT_EQ(tree.builds(), 2u);
 }
 }  // namespace livehd::placement
