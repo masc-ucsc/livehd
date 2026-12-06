@@ -6,8 +6,8 @@
 constructor names. The maps below are renamings: `Instr.toSail` wraps register indices in Sail's
 `regidx`, widens the load and store width to Sail's `Int`, and adds Sail's `Unit` arguments.
 
-`C_UNSUPPORTED` (a compressed instruction `Arch` does not model yet) has no Sail image; it maps to
-Sail's `C_ILLEGAL`. `Arch.ext_decode` never returns it (only `ext_decode_compressed` does).
+The compressed instructions wrap their 3-bit registers in Sail's `cregidx`. `C_UNSUPPORTED` (not a
+Sail constructor; no decoder returns it since M4's C slice) maps to Sail's `C_ILLEGAL`.
 -/
 import LIFTRVSail.Bridge.Rel
 
@@ -88,6 +88,33 @@ def Instr.toSail : Arch.Instr → instruction
   | .FENCEI => .FENCEI ()
   | .ILLEGAL w => .ILLEGAL w
   | .C_ILLEGAL h => .C_ILLEGAL h
+  | .C_NOP imm => .C_NOP imm
+  | .C_ADDI4SPN rdc nzimm => .C_ADDI4SPN (.Cregidx rdc, nzimm)
+  | .C_LW uimm rsc rdc => .C_LW (uimm, .Cregidx rsc, .Cregidx rdc)
+  | .C_SW uimm rsc1 rsc2 => .C_SW (uimm, .Cregidx rsc1, .Cregidx rsc2)
+  | .C_ADDI imm rsd => .C_ADDI (imm, .Regidx rsd)
+  | .C_JAL imm => .C_JAL imm
+  | .C_LI imm rd => .C_LI (imm, .Regidx rd)
+  | .C_ADDI16SP imm => .C_ADDI16SP imm
+  | .C_LUI imm rd => .C_LUI (imm, .Regidx rd)
+  | .C_SRLI shamt rsd => .C_SRLI (shamt, .Cregidx rsd)
+  | .C_SRAI shamt rsd => .C_SRAI (shamt, .Cregidx rsd)
+  | .C_ANDI imm rsd => .C_ANDI (imm, .Cregidx rsd)
+  | .C_SUB rsd rs2 => .C_SUB (.Cregidx rsd, .Cregidx rs2)
+  | .C_XOR rsd rs2 => .C_XOR (.Cregidx rsd, .Cregidx rs2)
+  | .C_OR rsd rs2 => .C_OR (.Cregidx rsd, .Cregidx rs2)
+  | .C_AND rsd rs2 => .C_AND (.Cregidx rsd, .Cregidx rs2)
+  | .C_J imm => .C_J imm
+  | .C_BEQZ imm rs => .C_BEQZ (imm, .Cregidx rs)
+  | .C_BNEZ imm rs => .C_BNEZ (imm, .Cregidx rs)
+  | .C_SLLI shamt rsd => .C_SLLI (shamt, .Regidx rsd)
+  | .C_LWSP uimm rd => .C_LWSP (uimm, .Regidx rd)
+  | .C_SWSP uimm rs2 => .C_SWSP (uimm, .Regidx rs2)
+  | .C_JR rs1 => .C_JR (.Regidx rs1)
+  | .C_JALR rs1 => .C_JALR (.Regidx rs1)
+  | .C_MV rd rs2 => .C_MV (.Regidx rd, .Regidx rs2)
+  | .C_EBREAK => .C_EBREAK ()
+  | .C_ADD rsd rs2 => .C_ADD (.Regidx rsd, .Regidx rs2)
   | .C_UNSUPPORTED h => .C_ILLEGAL h
 
 /-- `Arch`'s exception as Sail's. -/

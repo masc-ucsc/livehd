@@ -19,8 +19,9 @@ every second step, the clock tick (`mcycle`, `mtime`, `mip.MTI`), as `Arch` does
 
 **The slow path** is everything else: CSR instructions, ECALL, EBREAK, MRET, WFI, FENCE.I, traps,
 interrupts, accesses to the CLINT, HTIF and ROM, misaligned and faulting accesses, illegal and
-compressed instructions. It converts the state to `Arch`'s (`view`), runs `Arch.driverStep`, and
-converts the result back (`ofArch`). `Arch`'s memory is a function, so the pages are brought up to
+compressed instructions (no fast path for C yet), and 32-bit instructions at a pc that is not
+4-aligned. It converts the state to `Arch`'s (`view`), runs `Arch.driverStep`, and converts the result
+back (`ofArch`). `Arch`'s memory is a function, so the pages are brought up to
 date from it only at the bytes the step can write: the bytes of the instruction's store, when it
 is a store (`footprint`). The proofs show that no other byte changes.
 
@@ -38,7 +39,7 @@ open LIFTRV
 
 /-- The result of a step on the state's fields: the next state, from the fast path (`next`) or the
 slow path (`nextS`), or `stop` with the state unchanged when `Arch` stops (a compressed instruction
-it does not model). `stop` carries the state back so that the loop holds no reference to the pages
+it did not model before M4's C slice; `Arch` never stops since, `Proof/Frame.lean`). `stop` carries the state back so that the loop holds no reference to the pages
 during a step, and a write to them never copies the page table. -/
 inductive R where
   | next (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
@@ -93,11 +94,16 @@ HTIF window (the CLINT and ROM are outside RAM). -/
 /-! ## The slow path -/
 
 /-- The addresses a step of `Arch` from `a` can write: the bytes of the store at `a.pc`, when the
-instruction there is a store; else none. -/
+instruction there is a store (a 32-bit one, or C.SW or C.SWSP, whose base instruction `expandC` is
+a store); else none. -/
 def footprint (a : Arch.Machine) : List Nat :=
   match Arch.fetch a with
   | .F_Base w =>
     match Arch.ext_decode a w with
+    | .STORE imm _ rs1 width => (List.range width).map ((Arch.rX_bits a rs1 + imm.signExtend 32).toNat + ·)
+    | _ => []
+  | .F_RVC h =>
+    match Arch.expandC (Arch.ext_decode_compressed h) with
     | .STORE imm _ rs1 width => (List.range width).map ((Arch.rX_bits a rs1 + imm.signExtend 32).toNat + ·)
     | _ => []
   | _ => []
@@ -232,7 +238,7 @@ reads the pages) is gone, so the pages are no longer shared and `copyBack` chang
 
 /-! ## The step and the run, on the record -/
 
-/-- One step: `none` when `Arch` stops (a compressed instruction it does not model yet). -/
+/-- One step: `none` when `Arch` stops (never since M4's C slice: `Arch.driverStep_isSome`). -/
 def step (m : M) : Option M :=
   match stepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k with
   | .next pc x pages minstret mcycle mtime mip minc cnt k => some ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩
@@ -240,8 +246,8 @@ def step (m : M) : Option M :=
   | .stop .. => none
 
 /-- Why a run stopped: LIFT's stop reasons, shared by every engine (`LIFT/Engine.lean`). Here
-`done` is HTIF reporting the end (Sail's `htif_done`), `unsupported` a compressed instruction
-`Arch` does not model yet, `fuel` the step budget run out. -/
+`done` is HTIF reporting the end (Sail's `htif_done`), `unsupported` a step `Arch` does not model
+(a compressed instruction before M4's C slice; none since), `fuel` the step budget run out. -/
 abbrev Stop := LIFT.Stop
 
 /-- At most `n` steps, as the driver loop runs them: stop when HTIF is done, or at a step `Arch`

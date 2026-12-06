@@ -35,7 +35,8 @@ its toy instance proved, and checked on a toy design and its mutant in the quick
 speed fixes, the compiled code in continuation style, proved to be the direct code with its
 continuations, so that each branch of `gen`'s step ends in the end of a step as `fast`'s does, and the
 decoder's immediates used as the decoder computes them, sign-extended or in place, each form's
-promise proved for the decoder).
+promise proved for the decoder; since M4's C slice, the compressed instructions run in `Arch` and every
+engine as Sail runs them, and `Arch` never stops).
 
 | claim | status | where |
 |---|---|---|
@@ -73,7 +74,7 @@ promise proved for the decoder).
 | The same on compressed instructions (`C_ILLEGAL`, `C_UNSUPPORTED`) and the RV64 load shape LWU (never decoded) | **not covered**: `semOf` gives `none` (M4: C) | — |
 | The compiled `ISem` terms (`Stmt.exec` as native code) agree with `Arch` | **tested**: the 62 terms against `Arch.execute` on 500 random machines each (a random privilege, Machine mostly; the CSR instructions on a CSR number `Arch` names half the time), `semOf`'s dispatch, six wrong pairs caught; the proof step refuses a wrong term | `tests/isem_test.sh` (quick tier, `lift_isem`) |
 | `Arch` equals Sail on every other step: compressed instructions (a run with one is outside `ClassSIRun`; M steps are proved since M4's first slice, the device accesses that succeed since M4's device accesses, the loads and stores that trap, with the trap entry, since M4's traps, and the CSR and system instructions (CSR accesses, `ecall`, `ebreak`, `mret`, `wfi`, `fence.i`, illegal instructions), their `execute` and their steps, since M4's CSR slice, and a step that takes a pending interrupt and a step whose fetch fails, with runs of them, since M4's interrupts and fetch faults, above) | **tested, not proved** (lockstep against Sail at every step: self-tests, 100 random programs, 63 riscv-tests). Proofs: M4 | `tests/lockstep_test.sh`, `tests/lockstep_riscv_tests.sh` |
-| Compressed (C) instructions | **not run**: `Arch` and `Fast` stop at the first one (M4) | — |
+| Compressed (C) instructions are run, as Sail runs them: `Arch` has Sail's RV32 C constructors, its compressed decoder (`ext_decode_compressed`, Sail's with Zca on; Sail's `run_hart_active` executes a parcel only when Zca is on, `Arch`'s too), its `execute_C_*` (each a call of the base `execute_*`, `expandC` naming it) and the 16-bit step (`nextPC = pc + 2`); `fast` and `gen` run them through their slow path (`Arch`'s step; no fast path for C yet); no engine stops at one any more | **proved** that `Arch` never stops (`try_step_ne_unsupported`, `driverStep_isSome`: every parcel decodes to a compressed instruction, never to `C_UNSUPPORTED`), that a compressed instruction executes as its base instruction (`execute_expandC`, for every machine), and the slow path's frame with a compressed store (`footprint` and `NotStored` grew; `run_hart_active_mem`); **tested**: the engines against each other at every step (quick tier) and against Sail (full tier: rv32uc-p-rvc, rv32mi-p-ma_fetch). Before M4's C slice `Arch` and `Fast` stopped `UNSUPPORTED` at the first compressed instruction other than the all-zero one | `Arch/Decode.lean`, `Arch/Exec.lean`, `Proof/Frame.lean` |
 | The start: `Arch.init` and Sail's start sequence give related states | **proved** for a Sail state whose registers are at their reset values (`RegsAtReset`) and whose RAM holds the image's memory at every byte; and so for the oracle's own start state with the whole RAM filled (`fill:2097152`, 2 GiB), for an image whose entry is even. What remains: the oracle fills 64 KiB by default (`fill:64`). Its start state is the same on every byte it has and lacks the others, so `Rel` does not hold there; that a run reading only bytes it has is the same run is **tested, not proved** (a read of another byte stops the oracle with an error). The lockstep compares the start at step 0 | `Bridge/Reset.lean`: `startSeq_rel`; `Bridge/OracleStart.lean`: `initRegs_atReset`, `initMem_ram`, `oracle_start_rel` |
 | The loader builds well-formed pages, and their view is the image's memory | **proved** for every image: the pages are well formed (`PagesOK`), and their view is `imageMem img`, the last covering segment's byte at each address below 2^32 (0 where no segment covers it) | `Proof/Loader.lean`: `pagesOf_ok`, `viewMem_pagesOf` |
 | **End to end, from a program image:** if `Arch`'s run from the loaded start is ClassI for `n` steps, `lift_run`'s run (any engine with the contract, through the selector) and Sail's start sequence followed by its generated loop end in related states | **proved**. Assumes: the image's entry is even; `ClassIRun n` from the start (a predicate on `Arch`'s run); Sail starts from the oracle's start state with the whole RAM filled; for Sail's `loop` itself, `n ≤ 2 ^ 62` (its fuel). The rest is the trust base (below). With M instructions too: `lift_eq_sail_from_image_classIM` (`ClassIMRun`, above); with device accesses, and to the program's end: `lift_eq_sail_to_end_from_image_classIMD` (above); with steps that trap: `lift_eq_sail_to_end_from_image_classIMT` (above); with the CSR and system instructions: `lift_eq_sail_to_end_from_image_classS`; with interrupts and fetch faults: `lift_eq_sail_to_end_from_image_classSI` (above) | `Bridge/EndToEnd.lean`: `lift_eq_sail_from_image`, `engine_eq_sail_from_image` |
@@ -951,10 +952,11 @@ lake build lift_lockstep
 ```
 
 Each program prints `SAME`, `DIFF` (with the step, the instruction and the differing fields),
-`UNSUPPORTED` (a compressed instruction; `Arch` models C at M4) or `ERROR` (Sail's model failed), in
-the format every lockstep of the route prints (`pass/ISA/formats/isa_engine.md`).
-On the 63 riscv-tests of `tests/oracle_riscv_tests.tsv`, 61 run the same to their end; rv32uc-p-rvc
-and rv32mi-p-ma_fetch run the same up to their first compressed instruction.
+`UNSUPPORTED` (a step `Arch` does not model: a compressed instruction before M4's C slice, none
+since) or `ERROR` (Sail's model failed), in the format every lockstep of the route prints
+(`pass/ISA/formats/isa_engine.md`). On the 63 riscv-tests of `tests/oracle_riscv_tests.tsv`, all must
+run the same to their end, rv32uc-p-rvc and rv32mi-p-ma_fetch (which run compressed instructions)
+included since M4's C slice.
 
 ## Run the simulator (`lift_run`)
 
@@ -974,10 +976,10 @@ $X prog.elf engine:arch                            # the same run on Arch itself
 
 - The start is `lift_oracle`'s: the ELF's segments, the pc at its entry, HTIF at its `tohost`
   symbol, Sail's reset. The loop is the oracle's: a step, and the clock every second step.
-- It stops when HTIF reports the end, at a compressed instruction (`UNSUPPORTED`), or after `max`
-  steps (default 10^10).
+- It stops when HTIF reports the end, or after `max` steps (default 10^10). (`UNSUPPORTED`, a step
+  `Arch` does not model, was a compressed instruction before M4's C slice; `Arch` never stops since.)
 - On the 63 riscv-tests of `tests/oracle_riscv_tests.tsv` it gives the table's verdict, steps and
-  minstret; rv32uc-p-rvc and rv32mi-p-ma_fetch stop at their first compressed instruction.
+  minstret, rv32uc-p-rvc and rv32mi-p-ma_fetch included since M4's C slice.
 
 ### How `Fast` is built
 

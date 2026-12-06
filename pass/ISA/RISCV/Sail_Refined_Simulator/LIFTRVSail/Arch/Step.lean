@@ -50,8 +50,9 @@ def fetch (m : Machine) : FetchResult :=
 def is_landing_pad_expected (_m : Machine) : Bool := false
 
 /-- Sail's `run_hart_active`: an interrupt, a fetch failure, or one executed instruction. A
-compressed instruction other than `C_ILLEGAL 0` is `Step_Unsupported_C` when C is on (Arch does
-not model C yet); when C is off, every compressed parcel is an illegal instruction, as in Sail. -/
+compressed parcel is decoded (`ext_decode_compressed`) and, when C is on (Zca), executed with
+`nextPC = pc + 2`; when C is off, it is an illegal instruction, as in Sail. The `C_UNSUPPORTED`
+branch (`Step_Unsupported_C`) is unreachable since M4's C slice: no parcel decodes to it. -/
 def run_hart_active (m : Machine) : Step × Machine :=
   match dispatchInterrupt m m.priv with
   | some (intr, priv) => (.Step_Pending_Interrupt intr priv, m)
@@ -83,7 +84,8 @@ def wait_is_nop : WaitReason → Bool
 inductive TryStep where
   /-- Sail's result: whether the hart now waits (never, here), and the new machine -/
   | stepped (waiting : Bool) (m : Machine)
-  /-- a compressed instruction `Arch` does not model yet; the machine is unchanged -/
+  /-- a compressed instruction `Arch` did not model before M4's C slice; unreachable since
+  (`Proof.try_step_ne_unsupported`) -/
   | unsupported (h : BitVec 16)
 
 /-- Sail's `try_step`. -/
@@ -117,7 +119,8 @@ def try_step (m : Machine) : TryStep :=
 
 /-- One iteration of the driver loop (`lift_oracle`, the C emulator): `try_step`, then
 `tick_clock` when this is the `plat_insns_per_tick`-th step since the last tick that did not wait.
-`insnCnt` counts those steps. `none` on an unsupported instruction. -/
+`insnCnt` counts those steps. `none` on an unsupported instruction (never since M4's C slice:
+`Proof.driverStep_isSome`). -/
 def driverStep (m : Machine) (insnCnt : Nat) : Option (Machine × Nat) :=
   match try_step m with
   | .unsupported _ => none

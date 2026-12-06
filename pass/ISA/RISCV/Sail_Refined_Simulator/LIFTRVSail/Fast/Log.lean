@@ -18,6 +18,10 @@ of Spike's `--log-commits` (`formats/commit_log.md`):
 - a load's address (`mem 0x<addr>`), or a store's address and value (as many hex digits as bytes
   stored, two each).
 
+A compressed instruction (milestone M4) has `<insn>` of 4 hex digits, and the items of its base
+instruction (`Arch.expandC`: C.LW is a load, C.SW a store, C.JAL and C.JALR write x1, C.MV, C.LI, ...
+write their register).
+
 A step that does not retire an instruction (an interrupt, or an instruction that traps) has no
 line, as in Spike. The line is `commitLineOf` on `Arch`'s state before the step, so every engine
 (`LIFTRVSail/Engine.lean`) writes the same log; `lift_run` writes it with `IsaEngine.logRun`. The state comes from `Fast`; `Arch` only says which instruction the step ran
@@ -74,7 +78,9 @@ def commitLineOf (a : Arch.Machine) (xAfter : Nat → UInt32) : Option String :=
     if !retired then none else
     let insn := if w.toNat < 0x10000 && w.toNat &&& 3 != 3 then hexW w.toNat 4 else hexW w.toNat 8
     let head := s!"core   0: {privNum a.priv} {hexW a.pc.toNat 8} ({insn})"
-    let i := Arch.ext_decode a0 w
+    let rvc := w.toNat < 0x10000 && w.toNat &&& 3 != 3
+    -- the instruction, as the step decoded it; a compressed one by its base instruction
+    let i := if rvc then Arch.expandC (Arch.ext_decode_compressed (w.extractLsb 15 0)) else Arch.ext_decode a0 w
     let reg (rd : BitVec 5) : String :=
       if rd.toNat == 0 then "" else
       let r := s!"x{rd.toNat}"

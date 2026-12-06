@@ -103,12 +103,20 @@ theorem vmem_write_mem (m : Machine) (rs : regidx) (off : BitVec 32) (width : Na
 /-- The effective address of a store or load. -/
 abbrev eaOf (m : Machine) (rs1 : regidx) (imm : BitVec 12) : Nat := (rX_bits m rs1 + imm.signExtend 32).toNat
 
-/-- `x` is not a byte the instruction `i` can write on `m`. -/
+/-- `x` is not a byte the instruction `i` can write on `m`: not a byte of its store, when its base
+instruction (`expandC`: itself, or the base instruction of a compressed one) is a store. -/
 def NotStored (m : Machine) (i : Instr) (x : Nat) : Prop :=
-  ∀ imm rs2 rs1 width, i = .STORE imm rs2 rs1 width →
+  ∀ imm rs2 rs1 width, expandC i = .STORE imm rs2 rs1 width →
     x < eaOf m rs1 imm ∨ eaOf m rs1 imm + width ≤ x ∨ 2 ^ 32 ≤ x
 
-theorem execute_mem (m : Machine) (i : Instr) (x : Nat) (h : NotStored m i x) :
+/-- The base instruction of any instruction is not a compressed one. -/
+theorem isC_expandC (i : Instr) : isC (expandC i) = false := by
+  cases i <;> rfl
+
+/-- `execute_mem` for an instruction that is not compressed. -/
+theorem execute_mem_base (m : Machine) (i : Instr) (x : Nat) (hc : isC i = false)
+    (h : ∀ imm rs2 rs1 width, i = .STORE imm rs2 rs1 width →
+      x < eaOf m rs1 imm ∨ eaOf m rs1 imm + width ≤ x ∨ 2 ^ 32 ≤ x) :
     (execute m i).2.mem x = m.mem x := by
   cases i with
   | STORE imm rs2 rs1 width =>
@@ -149,7 +157,12 @@ theorem execute_mem (m : Machine) (i : Instr) (x : Nat) (h : NotStored m i x) :
   | WFI => unfold execute execute_WFI; dsimp only; split <;> (try split) <;> rfl
   | CSRReg csr rs1 rd op => unfold execute execute_CSRReg; rw [doCSR_mem]
   | CSRImm csr imm rd op => unfold execute execute_CSRImm; rw [doCSR_mem]
-  | _ => rfl
+  | _ => first | (cases hc; done) | rfl
+
+theorem execute_mem (m : Machine) (i : Instr) (x : Nat) (h : NotStored m i x) :
+    (execute m i).2.mem x = m.mem x := by
+  rw [execute_expandC]
+  exact execute_mem_base m (expandC i) x (isC_expandC i) h
 
 theorem notMem_range (e w x : Nat) : x ∉ (List.range w).map (e + ·) ↔ x < e ∨ e + w ≤ x := by
   simp only [List.mem_map, List.mem_range, not_exists, not_and]
@@ -165,9 +178,28 @@ theorem notMem_range (e w x : Nat) : x ∉ (List.range w).map (e + ·) ↔ x < e
 theorem fetch_minc (a : Machine) (b : Bool) : fetch { a with minstret_increment := b } = fetch a := rfl
 theorem ext_decode_minc (a : Machine) (b : Bool) (w) : ext_decode { a with minstret_increment := b } w = ext_decode a w := rfl
 
+/-- Every parcel decodes to a compressed instruction (`C_ILLEGAL` included). -/
+theorem isC_ext_decode_compressed (h : BitVec 16) : isC (ext_decode_compressed h) = true := by
+  unfold ext_decode_compressed
+  simp only []
+  repeat' split
+  all_goals rfl
+
+/-- A 32-bit word never decodes to a compressed instruction, so it is its own base instruction. -/
+theorem expandC_ext_decode (m : Machine) (w : BitVec 32) : expandC (ext_decode m w) = ext_decode m w := by
+  unfold ext_decode
+  simp only []
+  repeat' split
+  all_goals rfl
+
 theorem ext_decode_compressed_ne_store (h : BitVec 16) imm rs2 rs1 width :
     ext_decode_compressed h ≠ .STORE imm rs2 rs1 width := by
-  unfold ext_decode_compressed; split <;> simp
+  intro he; have := isC_ext_decode_compressed h; rw [he] at this; cases this
+
+/-- No parcel decodes to `C_UNSUPPORTED` (since M4's C slice). -/
+theorem ext_decode_compressed_ne_unsupported (h h' : BitVec 16) :
+    ext_decode_compressed h ≠ .C_UNSUPPORTED h' := by
+  intro he; have := isC_ext_decode_compressed h; rw [he] at this; cases this
 
 theorem run_hart_active_mem (a : Machine) (b : Bool) (x : Nat)
     (hx : x ∉ LIFTRVSail.Fast.footprint a ∨ 2 ^ 32 ≤ x) :
@@ -179,18 +211,24 @@ theorem run_hart_active_mem (a : Machine) (b : Bool) (x : Nat)
   · rw [fetch_minc]
     split
     · rfl
-    · rename_i h _
+    · rename_i hh hf
       split
       · split
         · rfl
         · apply execute_mem
           intro imm rs2 rs1 width hi
-          exact absurd hi (ext_decode_compressed_ne_store _ _ _ _ _)
+          unfold LIFTRVSail.Fast.footprint at hx
+          simp only [hf, hi] at hx
+          rcases hx with hx | hx
+          · rw [notMem_range] at hx; rcases hx with hx | hx
+            · exact .inl hx
+            · exact .inr (.inl hx)
+          · exact .inr (.inr hx)
       · rfl
     · rename_i w hf
       apply execute_mem
       intro imm rs2 rs1 width hi
-      rw [ext_decode_minc] at hi
+      rw [ext_decode_minc, expandC_ext_decode] at hi
       unfold LIFTRVSail.Fast.footprint at hx
       simp only [hf, hi] at hx
       rcases hx with hx | hx
@@ -270,5 +308,48 @@ theorem driverStep_frame (a a' : Machine) (n n' : Nat) (h : driverStep a n = som
     · refine ⟨fun x hx => ?_, hpc, ?_⟩
       · rw [hmem]; exact run_hart_active_mem a _ x hx
       · intro hn; rename_i hne; simp [plat_insns_per_tick] at hne; omega
+
+/-! ## `Arch` never stops (milestone M4: C)
+
+Before M4's C slice, a compressed instruction other than the all-zero one decoded to `C_UNSUPPORTED`
+and `Arch`'s step stopped there (`TryStep.unsupported`, `driverStep = none`). No parcel decodes to it
+any more, so every step steps. -/
+
+/-- `run_hart_active` never gives `Step_Unsupported_C`. -/
+theorem run_hart_active_ne_unsupported (a : Machine) (h : BitVec 16) :
+    (run_hart_active a).1 ≠ .Step_Unsupported_C h := by
+  unfold run_hart_active
+  dsimp only
+  split
+  · simp
+  · split
+    · simp
+    · rename_i hh _
+      split
+      · split
+        · rename_i h' he; exact absurd he (ext_decode_compressed_ne_unsupported hh h')
+        · simp
+      · simp
+    · simp
+
+/-- **`Arch`'s step never stops**: `try_step` always steps (every compressed instruction is modelled). -/
+theorem try_step_ne_unsupported (a : Machine) (h : BitVec 16) : try_step a ≠ .unsupported h := by
+  have hne := run_hart_active_ne_unsupported { a with minstret_increment := should_inc_minstret a a.priv }
+  unfold try_step
+  dsimp only
+  rcases hr : run_hart_active { a with minstret_increment := should_inc_minstret a a.priv } with ⟨sv, m1⟩
+  rw [hr] at hne
+  dsimp only
+  cases sv with
+  | Step_Unsupported_C hh => exact absurd rfl (hne hh)
+  | Step_Execute r ib => cases r <;> simp
+  | _ => simp
+
+/-- **`Arch`'s driver step never stops** (`none` was a compressed instruction `Arch` did not model). -/
+theorem driverStep_isSome (a : Machine) (n : Nat) : (driverStep a n).isSome = true := by
+  unfold driverStep
+  split
+  · rename_i h hts; exact absurd hts (try_step_ne_unsupported a h)
+  · split <;> (dsimp only; split <;> rfl)
 
 end LIFTRVSail.Proof

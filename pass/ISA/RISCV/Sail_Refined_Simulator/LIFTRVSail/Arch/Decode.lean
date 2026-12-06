@@ -17,8 +17,16 @@ Facts of this configuration the decoder uses:
   Zicsr and `FENCE.I` Zifencei (both on);
 - `SFENCE.VMA` needs virtual memory and `LPAD` Zicfilp (both off), so those words are `ILLEGAL`.
 
-`ext_decode_compressed` decodes only the all-zero half-word (`C_ILLEGAL`); every other compressed
-instruction is `C_UNSUPPORTED` until the C extension is modelled (milestone M4).
+`ext_decode_compressed` is Sail's compressed decoder (`encdec_compressed_backwards`, 26 patterns in a
+row, `InstsEnd.lean`), written the same way: one `match` on bits 1..0 and 15..13, then on the fields
+the patterns compare, in Sail's order where patterns overlap (C.NOP before C.ADDI, C.ADDI16SP before
+C.LUI, C.EBREAK before C.JALR and C.ADD), with the immediates assembled as Sail writes them. Every
+Sail pattern also asks `currentlyEnabled Ext_Zca` (`misa.C`); `run_hart_active` executes the decoded
+instruction only when Zca is on (Sail tests it there too) and is otherwise illegal, so this decoder
+is Sail's with Zca on, and Sail's gives `C_ILLEGAL` for every parcel when Zca is off. The decoder
+lemma (`Bridge/DecodeCmp.lean`) states both cases on all 2^16 parcels. RV64-only patterns
+(`C.LD`, `C.SD`, `C.ADDIW`, `C.SUBW`, `C.ADDW`, `C.LDSP`, `C.SDSP`, shift amounts with bit 5 set) and
+the F and D ones (not in this configuration) are `C_ILLEGAL`, as are the reserved encodings.
 -/
 import LIFTRVSail.Arch.Csr
 
@@ -162,9 +170,78 @@ def ext_decode (m : Machine) (w : BitVec 32) : Instr :=
 /-- Sail's `isRVC`: a half-word whose low two bits are not 0b11 starts a compressed instruction. -/
 def isRVC (h : BitVec 16) : Bool := !(h.extractLsb 1 0 == 0b11#2)
 
-/-- Sail's `ext_decode_compressed`, for the all-zero half-word only (Sail decodes it to
-`C_ILLEGAL`); every other compressed half-word is `C_UNSUPPORTED`. -/
+/-- Sail's `ext_decode_compressed` (`encdec_compressed_backwards`) with Zca on: the RV32 C
+instructions of this configuration, `C_ILLEGAL h` for every other parcel. `rd`/`rs1` is bits 11..7,
+`rs2` bits 6..2; the compressed registers (`cregidx`) are bits 9..7 and 4..2. -/
 def ext_decode_compressed (h : BitVec 16) : Instr :=
-  if h == 0x0000#16 then .C_ILLEGAL h else .C_UNSUPPORTED h
+  let op : BitVec 2 := h.extractLsb 1 0
+  let funct3 : BitVec 3 := h.extractLsb 15 13
+  let rd : regidx := h.extractLsb 11 7
+  let rs2 : regidx := h.extractLsb 6 2
+  let rc1 : cregidx := h.extractLsb 9 7
+  let rc2 : cregidx := h.extractLsb 4 2
+  let b12 : BitVec 1 := h.extractLsb 12 12
+  -- the 6-bit immediate of C.NOP, C.ADDI, C.LI, C.LUI, C.ANDI and the shift amounts: imm[5] imm[4:0]
+  let imm6 : BitVec 6 := b12 ++ h.extractLsb 6 2
+  -- C.JAL and C.J: imm[11|4|9:8|10|6|7|3:1|5] as Sail assembles it
+  let jimm : BitVec 11 := h.extractLsb 12 12 ++ (h.extractLsb 8 8 ++ (h.extractLsb 10 9 ++
+    (h.extractLsb 6 6 ++ (h.extractLsb 7 7 ++ (h.extractLsb 2 2 ++ (h.extractLsb 11 11 ++ h.extractLsb 5 3))))))
+  -- C.BEQZ and C.BNEZ: imm[8|4:3] … imm[7:6|2:1|5]
+  let bimm : BitVec 8 := h.extractLsb 12 12 ++ (h.extractLsb 6 5 ++ (h.extractLsb 2 2 ++
+    (h.extractLsb 11 10 ++ h.extractLsb 4 3)))
+  -- C.LW and C.SW: uimm[5:3] … uimm[2|6]
+  let wimm : BitVec 5 := h.extractLsb 5 5 ++ (h.extractLsb 12 10 ++ h.extractLsb 6 6)
+  match op with
+  | 0b00#2 =>
+    match funct3 with
+    | 0b000#3 =>
+      let nz : BitVec 8 := h.extractLsb 10 7 ++ (h.extractLsb 12 11 ++ (h.extractLsb 5 5 ++ h.extractLsb 6 6))
+      if nz != 0b00000000#8 then .C_ADDI4SPN rc2 nz else .C_ILLEGAL h
+    | 0b010#3 => .C_LW wimm rc1 rc2
+    | 0b110#3 => .C_SW wimm rc1 rc2
+    | _ => .C_ILLEGAL h
+  | 0b01#2 =>
+    match funct3 with
+    | 0b000#3 => if rd == 0b00000#5 then .C_NOP imm6 else .C_ADDI imm6 rd
+    | 0b001#3 => .C_JAL jimm
+    | 0b010#3 => .C_LI imm6 rd
+    | 0b011#3 =>
+      let nzi : BitVec 6 := h.extractLsb 12 12 ++ (h.extractLsb 4 3 ++ (h.extractLsb 5 5 ++
+        (h.extractLsb 2 2 ++ h.extractLsb 6 6)))
+      if rd == 0b00010#5 then (if nzi != 0b000000#6 then .C_ADDI16SP nzi else .C_ILLEGAL h)
+      else if imm6 != 0b000000#6 then .C_LUI imm6 rd
+      else .C_ILLEGAL h
+    | 0b100#3 =>
+      match h.extractLsb 11 10 with
+      | 0b00#2 => if b12 == 0#1 then .C_SRLI imm6 rc1 else .C_ILLEGAL h
+      | 0b01#2 => if b12 == 0#1 then .C_SRAI imm6 rc1 else .C_ILLEGAL h
+      | 0b10#2 => .C_ANDI imm6 rc1
+      | _ =>
+        if b12 == 0#1 then
+          match h.extractLsb 6 5 with
+          | 0b00#2 => .C_SUB rc1 rc2
+          | 0b01#2 => .C_XOR rc1 rc2
+          | 0b10#2 => .C_OR rc1 rc2
+          | _ => .C_AND rc1 rc2
+        else .C_ILLEGAL h
+    | 0b101#3 => .C_J jimm
+    | 0b110#3 => .C_BEQZ bimm rc1
+    | _ => .C_BNEZ bimm rc1
+  | 0b10#2 =>
+    match funct3 with
+    | 0b000#3 => if b12 == 0#1 then .C_SLLI imm6 rd else .C_ILLEGAL h
+    | 0b010#3 =>
+      if rd != 0b00000#5 then .C_LWSP (h.extractLsb 3 2 ++ (h.extractLsb 12 12 ++ h.extractLsb 6 4)) rd
+      else .C_ILLEGAL h
+    | 0b100#3 =>
+      if b12 == 0#1 then
+        if rs2 == 0b00000#5 then (if rd != 0b00000#5 then .C_JR rd else .C_ILLEGAL h)
+        else .C_MV rd rs2
+      else
+        if rs2 == 0b00000#5 then (if rd == 0b00000#5 then .C_EBREAK else .C_JALR rd)
+        else .C_ADD rd rs2
+    | 0b110#3 => .C_SWSP (h.extractLsb 8 7 ++ h.extractLsb 12 9) rs2
+    | _ => .C_ILLEGAL h
+  | _ => .C_ILLEGAL h
 
 end LIFTRVSail.Arch

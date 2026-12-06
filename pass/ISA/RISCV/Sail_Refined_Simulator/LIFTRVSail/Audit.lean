@@ -259,3 +259,20 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.genEngine_load_inv
 -- the RTL link for `lift_run`'s engines (`RTL.lean`, milestone M3a)
 #audit_axioms LIFTRVSail.lift_rtl_streams
+-- milestone M4, C: `Arch` decodes and executes the compressed instructions (`Arch/Decode.lean`,
+-- `Arch/Exec.lean`): each compressed instruction executes as its base instruction (`expandC`); every
+-- parcel decodes to a compressed instruction, never to `C_UNSUPPORTED`, so `Arch`'s step never stops; the
+-- frame of a step with a compressed store (`Proof/Frame.lean`)
+#audit_axioms LIFTRVSail.Arch.ext_decode_compressed
+#audit_axioms LIFTRVSail.Arch.execute_expandC
+#audit_axioms LIFTRVSail.Proof.isC_expandC
+#audit_axioms LIFTRVSail.Proof.execute_mem_base
+#audit_axioms LIFTRVSail.Proof.execute_mem
+#audit_axioms LIFTRVSail.Proof.isC_ext_decode_compressed
+#audit_axioms LIFTRVSail.Proof.expandC_ext_decode
+#audit_axioms LIFTRVSail.Proof.ext_decode_compressed_ne_store
+#audit_axioms LIFTRVSail.Proof.ext_decode_compressed_ne_unsupported
+#audit_axioms LIFTRVSail.Proof.run_hart_active_mem
+#audit_axioms LIFTRVSail.Proof.run_hart_active_ne_unsupported
+#audit_axioms LIFTRVSail.Proof.try_step_ne_unsupported
+#audit_axioms LIFTRVSail.Proof.driverStep_isSome

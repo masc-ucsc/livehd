@@ -9,6 +9,10 @@ arguments in Sail's order, and its case structure. Each takes the machine and re
 
 The integer arithmetic of M (MUL, MULH*, DIV, REM) is Sail's: on `Int`, then truncated to bits
 (`to_bits_truncate`). Signed comparisons are Sail's too: on `BitVec.toInt`.
+
+The compressed instructions (milestone M4) are Sail's `execute_C_*`: each but `execute_C_NOP` and
+`C_ILLEGAL` calls a base `execute_*` with Sail's field transforms (a compressed register `i` is
+x(8 + i), `creg2reg_idx`). `expandC` names that base instruction (`execute_expandC`).
 -/
 import LIFTRVSail.Arch.Trap
 import LIFTRVSail.Arch.Decode
@@ -255,7 +259,134 @@ def execute_CSRImm (m : Machine) (csr : BitVec 12) (imm : BitVec 5) (rd : regidx
     ExecutionResult × Machine :=
   doCSR m csr (imm.zeroExtend 32) rd op (op == .CSRRW || imm != 0#5)
 
-/-- Sail's `execute`. `C_UNSUPPORTED` never reaches it (`run_hart_active` stops before). -/
+/-! ## The compressed instructions (Sail's `execute_C_*`) -/
+
+/-- Sail's `creg2reg_idx`: the compressed register `i` is x(8 + i). -/
+def creg2reg_idx (i : cregidx) : regidx := (1#1 ++ i).zeroExtend 5
+
+/-- Sail's `zreg`, `ra` and `sp`: x0, x1, x2. -/
+def zreg : regidx := 0#5
+def ra : regidx := 1#5
+def sp : regidx := 2#5
+
+/-- Sail's `execute_C_NOP`. -/
+def execute_C_NOP (_imm : BitVec 6) : ExecutionResult := RETIRE_SUCCESS
+
+/-- Sail's `execute_C_ADDI4SPN`. -/
+def execute_C_ADDI4SPN (m : Machine) (rdc : cregidx) (nzimm : BitVec 8) : ExecutionResult × Machine :=
+  let imm : BitVec 12 := 0b00#2 ++ (nzimm ++ 0b00#2)
+  let rd := creg2reg_idx rdc
+  execute_ITYPE m imm sp rd .ADDI
+
+/-- Sail's `execute_C_LW`. -/
+def execute_C_LW (m : Machine) (uimm : BitVec 5) (rsc rdc : cregidx) : ExecutionResult × Machine :=
+  let imm : BitVec 12 := (uimm ++ 0b00#2).zeroExtend 12
+  let rd := creg2reg_idx rdc
+  let rs := creg2reg_idx rsc
+  execute_LOAD m imm rs rd false 4
+
+/-- Sail's `execute_C_SW`. -/
+def execute_C_SW (m : Machine) (uimm : BitVec 5) (rsc1 rsc2 : cregidx) : ExecutionResult × Machine :=
+  let imm : BitVec 12 := (uimm ++ 0b00#2).zeroExtend 12
+  let rs1 := creg2reg_idx rsc1
+  let rs2 := creg2reg_idx rsc2
+  execute_STORE m imm rs2 rs1 4
+
+/-- Sail's `execute_C_ADDI`. -/
+def execute_C_ADDI (m : Machine) (imm : BitVec 6) (rsd : regidx) : ExecutionResult × Machine :=
+  execute_ITYPE m (imm.signExtend 12) rsd rsd .ADDI
+
+/-- Sail's `execute_C_JAL` (RV32 only). -/
+def execute_C_JAL (m : Machine) (imm : BitVec 11) : ExecutionResult × Machine :=
+  execute_JAL m ((imm ++ 0#1).signExtend 21) ra
+
+/-- Sail's `execute_C_LI`. -/
+def execute_C_LI (m : Machine) (imm : BitVec 6) (rd : regidx) : ExecutionResult × Machine :=
+  execute_ITYPE m (imm.signExtend 12) zreg rd .ADDI
+
+/-- Sail's `execute_C_ADDI16SP`. -/
+def execute_C_ADDI16SP (m : Machine) (imm : BitVec 6) : ExecutionResult × Machine :=
+  execute_ITYPE m ((imm ++ 0x0#4).signExtend 12) sp sp .ADDI
+
+/-- Sail's `execute_C_LUI`. -/
+def execute_C_LUI (m : Machine) (imm : BitVec 6) (rd : regidx) : ExecutionResult × Machine :=
+  execute_UTYPE m (imm.signExtend 20) rd .LUI
+
+/-- Sail's `execute_C_SRLI`. -/
+def execute_C_SRLI (m : Machine) (shamt : BitVec 6) (rsd : cregidx) : ExecutionResult × Machine :=
+  execute_SHIFTIOP m shamt (creg2reg_idx rsd) (creg2reg_idx rsd) .SRLI
+
+/-- Sail's `execute_C_SRAI`. -/
+def execute_C_SRAI (m : Machine) (shamt : BitVec 6) (rsd : cregidx) : ExecutionResult × Machine :=
+  execute_SHIFTIOP m shamt (creg2reg_idx rsd) (creg2reg_idx rsd) .SRAI
+
+/-- Sail's `execute_C_ANDI`. -/
+def execute_C_ANDI (m : Machine) (imm : BitVec 6) (rsd : cregidx) : ExecutionResult × Machine :=
+  execute_ITYPE m (imm.signExtend 12) (creg2reg_idx rsd) (creg2reg_idx rsd) .ANDI
+
+/-- Sail's `execute_C_SUB`. -/
+def execute_C_SUB (m : Machine) (rsd rs2 : cregidx) : ExecutionResult × Machine :=
+  execute_RTYPE m (creg2reg_idx rs2) (creg2reg_idx rsd) (creg2reg_idx rsd) .SUB
+
+/-- Sail's `execute_C_XOR`. -/
+def execute_C_XOR (m : Machine) (rsd rs2 : cregidx) : ExecutionResult × Machine :=
+  execute_RTYPE m (creg2reg_idx rs2) (creg2reg_idx rsd) (creg2reg_idx rsd) .XOR
+
+/-- Sail's `execute_C_OR`. -/
+def execute_C_OR (m : Machine) (rsd rs2 : cregidx) : ExecutionResult × Machine :=
+  execute_RTYPE m (creg2reg_idx rs2) (creg2reg_idx rsd) (creg2reg_idx rsd) .OR
+
+/-- Sail's `execute_C_AND`. -/
+def execute_C_AND (m : Machine) (rsd rs2 : cregidx) : ExecutionResult × Machine :=
+  execute_RTYPE m (creg2reg_idx rs2) (creg2reg_idx rsd) (creg2reg_idx rsd) .AND
+
+/-- Sail's `execute_C_J`. -/
+def execute_C_J (m : Machine) (imm : BitVec 11) : ExecutionResult × Machine :=
+  execute_JAL m ((imm ++ 0#1).signExtend 21) zreg
+
+/-- Sail's `execute_C_BEQZ`. -/
+def execute_C_BEQZ (m : Machine) (imm : BitVec 8) (rs : cregidx) : ExecutionResult × Machine :=
+  execute_BTYPE m ((imm ++ 0#1).signExtend 13) zreg (creg2reg_idx rs) .BEQ
+
+/-- Sail's `execute_C_BNEZ`. -/
+def execute_C_BNEZ (m : Machine) (imm : BitVec 8) (rs : cregidx) : ExecutionResult × Machine :=
+  execute_BTYPE m ((imm ++ 0#1).signExtend 13) zreg (creg2reg_idx rs) .BNE
+
+/-- Sail's `execute_C_SLLI`. -/
+def execute_C_SLLI (m : Machine) (shamt : BitVec 6) (rsd : regidx) : ExecutionResult × Machine :=
+  execute_SHIFTIOP m shamt rsd rsd .SLLI
+
+/-- Sail's `execute_C_LWSP`. -/
+def execute_C_LWSP (m : Machine) (uimm : BitVec 6) (rd : regidx) : ExecutionResult × Machine :=
+  let imm : BitVec 12 := (uimm ++ 0b00#2).zeroExtend 12
+  execute_LOAD m imm sp rd false 4
+
+/-- Sail's `execute_C_SWSP`. -/
+def execute_C_SWSP (m : Machine) (uimm : BitVec 6) (rs2 : regidx) : ExecutionResult × Machine :=
+  let imm : BitVec 12 := (uimm ++ 0b00#2).zeroExtend 12
+  execute_STORE m imm rs2 sp 4
+
+/-- Sail's `execute_C_JR`. -/
+def execute_C_JR (m : Machine) (rs1 : regidx) : ExecutionResult × Machine :=
+  execute_JALR m 0#12 rs1 zreg
+
+/-- Sail's `execute_C_JALR`. -/
+def execute_C_JALR (m : Machine) (rs1 : regidx) : ExecutionResult × Machine :=
+  execute_JALR m 0#12 rs1 ra
+
+/-- Sail's `execute_C_MV`. -/
+def execute_C_MV (m : Machine) (rd rs2 : regidx) : ExecutionResult × Machine :=
+  execute_RTYPE m rs2 zreg rd .ADD
+
+/-- Sail's `execute_C_EBREAK`. -/
+def execute_C_EBREAK (m : Machine) : ExecutionResult × Machine :=
+  execute_EBREAK m
+
+/-- Sail's `execute_C_ADD`. -/
+def execute_C_ADD (m : Machine) (rsd rs2 : regidx) : ExecutionResult × Machine :=
+  execute_RTYPE m rs2 rsd rsd .ADD
+
+/-- Sail's `execute`. `C_UNSUPPORTED` never reaches it (no decoder returns it). -/
 def execute (m : Machine) (i : Instr) : ExecutionResult × Machine :=
   match i with
   | .UTYPE imm rd op => execute_UTYPE m imm rd op
@@ -284,6 +415,83 @@ def execute (m : Machine) (i : Instr) : ExecutionResult × Machine :=
   | .FENCEI => (execute_FENCEI, m)
   | .ILLEGAL _ => (.Illegal_Instruction, m)
   | .C_ILLEGAL _ => (.Illegal_Instruction, m)
+  | .C_NOP imm => (execute_C_NOP imm, m)
+  | .C_ADDI4SPN rdc nzimm => execute_C_ADDI4SPN m rdc nzimm
+  | .C_LW uimm rsc rdc => execute_C_LW m uimm rsc rdc
+  | .C_SW uimm rsc1 rsc2 => execute_C_SW m uimm rsc1 rsc2
+  | .C_ADDI imm rsd => execute_C_ADDI m imm rsd
+  | .C_JAL imm => execute_C_JAL m imm
+  | .C_LI imm rd => execute_C_LI m imm rd
+  | .C_ADDI16SP imm => execute_C_ADDI16SP m imm
+  | .C_LUI imm rd => execute_C_LUI m imm rd
+  | .C_SRLI shamt rsd => execute_C_SRLI m shamt rsd
+  | .C_SRAI shamt rsd => execute_C_SRAI m shamt rsd
+  | .C_ANDI imm rsd => execute_C_ANDI m imm rsd
+  | .C_SUB rsd rs2 => execute_C_SUB m rsd rs2
+  | .C_XOR rsd rs2 => execute_C_XOR m rsd rs2
+  | .C_OR rsd rs2 => execute_C_OR m rsd rs2
+  | .C_AND rsd rs2 => execute_C_AND m rsd rs2
+  | .C_J imm => execute_C_J m imm
+  | .C_BEQZ imm rs => execute_C_BEQZ m imm rs
+  | .C_BNEZ imm rs => execute_C_BNEZ m imm rs
+  | .C_SLLI shamt rsd => execute_C_SLLI m shamt rsd
+  | .C_LWSP uimm rd => execute_C_LWSP m uimm rd
+  | .C_SWSP uimm rs2 => execute_C_SWSP m uimm rs2
+  | .C_JR rs1 => execute_C_JR m rs1
+  | .C_JALR rs1 => execute_C_JALR m rs1
+  | .C_MV rd rs2 => execute_C_MV m rd rs2
+  | .C_EBREAK => execute_C_EBREAK m
+  | .C_ADD rsd rs2 => execute_C_ADD m rsd rs2
   | .C_UNSUPPORTED _ => (.Illegal_Instruction, m)
+
+/-! ## The base instruction of a compressed one -/
+
+/-- The compressed instructions: Sail's RV32 C constructors (`C_UNSUPPORTED` is not one). -/
+def isC : Instr → Bool
+  | .C_ILLEGAL .. | .C_NOP .. | .C_ADDI4SPN .. | .C_LW .. | .C_SW .. | .C_ADDI .. | .C_JAL .. | .C_LI ..
+  | .C_ADDI16SP .. | .C_LUI .. | .C_SRLI .. | .C_SRAI .. | .C_ANDI .. | .C_SUB .. | .C_XOR .. | .C_OR ..
+  | .C_AND .. | .C_J .. | .C_BEQZ .. | .C_BNEZ .. | .C_SLLI .. | .C_LWSP .. | .C_SWSP .. | .C_JR ..
+  | .C_JALR .. | .C_MV .. | .C_EBREAK | .C_ADD .. => true
+  | _ => false
+
+/-- The base instruction a compressed one executes as: the call in its `execute_C_*`, with the
+same fields (identity on every other instruction). `C_NOP` and `C_ILLEGAL` call no base function;
+their images (`FENCEI`, `ILLEGAL`) have the same `execute`, the constants `RETIRE_SUCCESS` and
+`Illegal_Instruction`, in Sail and here. So `expandC` is an equality of `execute`
+(`execute_expandC`), not a claim about the meaning of an encoding. -/
+def expandC : Instr → Instr
+  | .C_NOP _ => .FENCEI
+  | .C_ADDI4SPN rdc nzimm => .ITYPE (0b00#2 ++ (nzimm ++ 0b00#2)) sp (creg2reg_idx rdc) .ADDI
+  | .C_LW uimm rsc rdc => .LOAD ((uimm ++ 0b00#2).zeroExtend 12) (creg2reg_idx rsc) (creg2reg_idx rdc) false 4
+  | .C_SW uimm rsc1 rsc2 => .STORE ((uimm ++ 0b00#2).zeroExtend 12) (creg2reg_idx rsc2) (creg2reg_idx rsc1) 4
+  | .C_ADDI imm rsd => .ITYPE (imm.signExtend 12) rsd rsd .ADDI
+  | .C_JAL imm => .JAL ((imm ++ 0#1).signExtend 21) ra
+  | .C_LI imm rd => .ITYPE (imm.signExtend 12) zreg rd .ADDI
+  | .C_ADDI16SP imm => .ITYPE ((imm ++ 0x0#4).signExtend 12) sp sp .ADDI
+  | .C_LUI imm rd => .UTYPE (imm.signExtend 20) rd .LUI
+  | .C_SRLI shamt rsd => .SHIFTIOP shamt (creg2reg_idx rsd) (creg2reg_idx rsd) .SRLI
+  | .C_SRAI shamt rsd => .SHIFTIOP shamt (creg2reg_idx rsd) (creg2reg_idx rsd) .SRAI
+  | .C_ANDI imm rsd => .ITYPE (imm.signExtend 12) (creg2reg_idx rsd) (creg2reg_idx rsd) .ANDI
+  | .C_SUB rsd rs2 => .RTYPE (creg2reg_idx rs2) (creg2reg_idx rsd) (creg2reg_idx rsd) .SUB
+  | .C_XOR rsd rs2 => .RTYPE (creg2reg_idx rs2) (creg2reg_idx rsd) (creg2reg_idx rsd) .XOR
+  | .C_OR rsd rs2 => .RTYPE (creg2reg_idx rs2) (creg2reg_idx rsd) (creg2reg_idx rsd) .OR
+  | .C_AND rsd rs2 => .RTYPE (creg2reg_idx rs2) (creg2reg_idx rsd) (creg2reg_idx rsd) .AND
+  | .C_J imm => .JAL ((imm ++ 0#1).signExtend 21) zreg
+  | .C_BEQZ imm rs => .BTYPE ((imm ++ 0#1).signExtend 13) zreg (creg2reg_idx rs) .BEQ
+  | .C_BNEZ imm rs => .BTYPE ((imm ++ 0#1).signExtend 13) zreg (creg2reg_idx rs) .BNE
+  | .C_SLLI shamt rsd => .SHIFTIOP shamt rsd rsd .SLLI
+  | .C_LWSP uimm rd => .LOAD ((uimm ++ 0b00#2).zeroExtend 12) sp rd false 4
+  | .C_SWSP uimm rs2 => .STORE ((uimm ++ 0b00#2).zeroExtend 12) rs2 sp 4
+  | .C_JR rs1 => .JALR 0#12 rs1 zreg
+  | .C_JALR rs1 => .JALR 0#12 rs1 ra
+  | .C_MV rd rs2 => .RTYPE rs2 zreg rd .ADD
+  | .C_EBREAK => .EBREAK
+  | .C_ADD rsd rs2 => .RTYPE rs2 rsd rsd .ADD
+  | .C_ILLEGAL h => .ILLEGAL (h.zeroExtend 32)
+  | i => i
+
+/-- A compressed instruction executes as its base instruction (every instruction, every machine). -/
+theorem execute_expandC (m : Machine) (i : Instr) : execute m i = execute m (expandC i) := by
+  cases i <;> rfl
 
 end LIFTRVSail.Arch

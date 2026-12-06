@@ -55,14 +55,20 @@ structure mul_op where
 /-- A register index (Sail's `regidx`: 5 bits, since the E base is off). -/
 abbrev regidx := BitVec 5
 
-/-- The instructions this configuration decodes: Sail's `instruction` constructors for RV32I, M,
-Zicsr and Zifencei, with Sail's names and fields. Sail's constructors for RV64 (`ADDIW`, `RTYPEW`,
-`SHIFTIWOP`, `MULW`, `DIVW`, `REMW`), for virtual memory (`SFENCE_VMA`) and for Zicfilp (`LPAD`)
-are never decoded here, so they are left out.
+/-- A compressed register index (Sail's `cregidx`: 3 bits, the registers x8..x15). -/
+abbrev cregidx := BitVec 3
 
-The compressed instructions are not modelled yet (milestone M4). Only `C_ILLEGAL 0` is: the
-all-zero half-word, which riscv-tests use as an illegal instruction. Every other compressed
-half-word decodes to `C_UNSUPPORTED`, which `Arch` does not execute (it is not a Sail constructor). -/
+/-- The instructions this configuration decodes: Sail's `instruction` constructors for RV32I, M,
+Zicsr, Zifencei and C (Zca), with Sail's names and fields. Sail's constructors for RV64 (`ADDIW`,
+`RTYPEW`, `SHIFTIWOP`, `MULW`, `DIVW`, `REMW`, and the compressed `C_LD`, `C_SD`, `C_ADDIW`, `C_SUBW`,
+`C_ADDW`, `C_LDSP`, `C_SDSP`), for virtual memory (`SFENCE_VMA`) and for Zicfilp (`LPAD`) are never
+decoded here, so they are left out.
+
+The compressed instructions (milestone M4) are Sail's RV32 C constructors, `C_NOP` to `C_ADD`, and
+`C_ILLEGAL` (the encodings no pattern takes, the all-zero half-word among them). `C_UNSUPPORTED`
+is not a Sail constructor: before M4's C slice every other compressed half-word decoded to it and
+`Arch` stopped there. No decoder returns it any more (`ext_decode_compressed_ne_unsupported`); it is
+kept, unused, so that no existing statement changes. -/
 inductive Instr where
   | UTYPE (imm : BitVec 20) (rd : regidx) (op : uop)
   | JAL (imm : BitVec 21) (rd : regidx)
@@ -90,7 +96,34 @@ inductive Instr where
   | FENCEI
   | ILLEGAL (s : BitVec 32)
   | C_ILLEGAL (s : BitVec 16)
-  /-- not a Sail constructor: a compressed instruction `Arch` does not model yet -/
+  | C_NOP (imm : BitVec 6)
+  | C_ADDI4SPN (rdc : cregidx) (nzimm : BitVec 8)
+  | C_LW (uimm : BitVec 5) (rsc : cregidx) (rdc : cregidx)
+  | C_SW (uimm : BitVec 5) (rsc1 : cregidx) (rsc2 : cregidx)
+  | C_ADDI (imm : BitVec 6) (rsd : regidx)
+  | C_JAL (imm : BitVec 11)
+  | C_LI (imm : BitVec 6) (rd : regidx)
+  | C_ADDI16SP (imm : BitVec 6)
+  | C_LUI (imm : BitVec 6) (rd : regidx)
+  | C_SRLI (shamt : BitVec 6) (rsd : cregidx)
+  | C_SRAI (shamt : BitVec 6) (rsd : cregidx)
+  | C_ANDI (imm : BitVec 6) (rsd : cregidx)
+  | C_SUB (rsd : cregidx) (rs2 : cregidx)
+  | C_XOR (rsd : cregidx) (rs2 : cregidx)
+  | C_OR (rsd : cregidx) (rs2 : cregidx)
+  | C_AND (rsd : cregidx) (rs2 : cregidx)
+  | C_J (imm : BitVec 11)
+  | C_BEQZ (imm : BitVec 8) (rs : cregidx)
+  | C_BNEZ (imm : BitVec 8) (rs : cregidx)
+  | C_SLLI (shamt : BitVec 6) (rsd : regidx)
+  | C_LWSP (uimm : BitVec 6) (rd : regidx)
+  | C_SWSP (uimm : BitVec 6) (rs2 : regidx)
+  | C_JR (rs1 : regidx)
+  | C_JALR (rs1 : regidx)
+  | C_MV (rd : regidx) (rs2 : regidx)
+  | C_EBREAK
+  | C_ADD (rsd : regidx) (rs2 : regidx)
+  /-- not a Sail constructor; unused since M4's C slice (kept so that no statement changes) -/
   | C_UNSUPPORTED (s : BitVec 16)
   deriving Repr, DecidableEq, Inhabited
 
@@ -192,8 +225,8 @@ inductive FetchResult where
   deriving Repr, DecidableEq, Inhabited
 
 /-- Sail's `Step`, without `Step_Ext_Fetch_Failure` and `Step_Waiting` (the hart never waits:
-`wait_is_nop WAIT_WFI`). `Step_Unsupported_C` is `Arch`'s own: a compressed instruction it does
-not model yet. -/
+`wait_is_nop WAIT_WFI`). `Step_Unsupported_C` is `Arch`'s own: a compressed instruction it did not
+model before M4's C slice; no step gives it any more (`try_step_ne_unsupported`). -/
 inductive Step where
   | Step_Pending_Interrupt (i : InterruptType) (p : LIFTRV.Priv)
   | Step_Fetch_Failure (vaddr : BitVec 32) (e : ExceptionType)
