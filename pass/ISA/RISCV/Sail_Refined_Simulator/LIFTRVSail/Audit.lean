@@ -226,6 +226,12 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Gen.genFin_spec
 #audit_axioms LIFTRVSail.Gen.genK_spec
 #audit_axioms LIFTRVSail.Gen.armK_stop
+#audit_axioms LIFTRVSail.Gen.immI_s
+#audit_axioms LIFTRVSail.Gen.immS_s
+#audit_axioms LIFTRVSail.Gen.immB_s
+#audit_axioms LIFTRVSail.Gen.immJ_s
+#audit_axioms LIFTRVSail.Gen.immU_z
+#audit_axioms LIFTRVSail.Gen.immU_f
 #audit_axioms LIFTRVSail.Gen.arm3
 #audit_axioms LIFTRVSail.Gen.arm2
 #audit_axioms LIFTRVSail.Gen.itype_gen

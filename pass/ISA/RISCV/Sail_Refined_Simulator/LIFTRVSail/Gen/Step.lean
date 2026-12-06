@@ -6,9 +6,9 @@ The engine `gen` runs `Fast`'s state (`Fast.M`) with a step made of:
 - `Fast`'s guards (`noIrq`: no interrupt can be taken; `ramOK pc 3`: the fetch reads RAM), its fetch
   (`rd32`) and its decoder (`fastDecode`), unchanged;
 - for each decoded kind, the function `isem_gen` generated from the kind's `ISem` term (`Gen/Funs.lean`),
-  on the decoder's fields (the U-type immediate, the immediate shift amount and FENCE's fields are taken
-  from the word by a shift: the functions read a field's low bits), from `start m` (the next pc at
-  pc + 4);
+  on the decoder's fields, from `start m` (the next pc at pc + 4): the immediates as the decoder
+  computes them (sign-extended, and LUI's and AUIPC's in place: the forms `rvForm`), the immediate shift
+  amount and FENCE's fields from the word by a shift (the functions read their low bits);
 - the functions are in continuation style; each arm passes `retK done slow`: when the function retires,
   `Fast`'s end of a step (`fin`: Sail's `minstret` update and the clock) at the function's next pc,
   registers and pages; on anything else (a trap, including the term's own misaligned-jump and alignment
@@ -65,8 +65,8 @@ set_option linter.unusedVariables false in
     -- the slow path from the state before the step, shared by the arms
     let slow (_ : Unit) : R := slowF pc x pages minstret mcycle mtime mip minc cnt k
     match fastDecode w (k.misa &&& 0x1000 != 0) with
-    | .lui rd _ => arm (gen_LUI (w >>> 12) rd)
-    | .auipc rd _ => arm (gen_AUIPC (w >>> 12) rd)
+    | .lui rd imm => arm (gen_LUI imm rd)
+    | .auipc rd imm => arm (gen_AUIPC imm rd)
     | .jal rd imm => arm (gen_JAL imm rd)
     | .jalr rd rs1 imm => arm (gen_JALR imm rs1 rd)
     | .beq a b imm => arm (gen_BEQ imm b a)

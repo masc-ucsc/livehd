@@ -76,21 +76,72 @@ theorem f20_4 (w : UInt32) : (w >>> 20).toBitVec.setWidth 4 = w.toBitVec.extract
   rw [show (20 : UInt32) = UInt32.ofNat 20 from rfl, shr_f w 20 4 (by decide) (by decide),
     shr_extract w 20 4 (by decide) (by decide)]; rfl
 
+/-! ## The decoder's immediates in their forms (`rvForm`) -/
+
+/-- The decoder's immediates are sign-extended (the form `sext`). -/
+theorem immI_s (w : UInt32) : FForm.Holds .sext (t := .bv 12) (immI w) := by
+  show (immI w).toBitVec = ((immI w).toBitVec.setWidth 12).signExtend 32
+  rw [immI_f]; exact immI_eq w
+
+theorem immS_s (w : UInt32) : FForm.Holds .sext (t := .bv 12) (immS w) := by
+  show (immS w).toBitVec = ((immS w).toBitVec.setWidth 12).signExtend 32
+  rw [immS_f]; exact immS_eq w
+
+theorem immB_s (w : UInt32) : FForm.Holds .sext (t := .bv 13) (immB w) := by
+  show (immB w).toBitVec = ((immB w).toBitVec.setWidth 13).signExtend 32
+  rw [immB_f]; exact immB_eq w
+
+theorem immJ_s (w : UInt32) : FForm.Holds .sext (t := .bv 21) (immJ w) := by
+  show (immJ w).toBitVec = ((immJ w).toBitVec.setWidth 21).signExtend 32
+  rw [immJ_f]; exact immJ_eq w
+
+/-- The decoder's upper immediate `w &&& 0xFFFFF000` has its low 12 bits zero (the form `shl 12`). -/
+theorem immU_z (w : UInt32) : FForm.Holds (.shl 12) (t := .bv 20) (w &&& 0xFFFFF000) := by
+  show (w &&& 0xFFFFF000) &&& UInt32.ofNat (2 ^ 12 - 1) = 0
+  apply UInt32.toBitVec_inj.mp
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  have e : (0xFFFFF000 : UInt32).toBitVec = 0xFFFFF000#32 := rfl
+  have e2 : (UInt32.ofNat (2 ^ 12 - 1)).toBitVec = 0xFFF#32 := rfl
+  have hc : ∀ i < 32, (0xFFFFF000#32 &&& 0xFFF#32 : BitVec 32).getLsbD i = false := by decide
+  rw [UInt32.toBitVec_and, UInt32.toBitVec_and, e, e2, BitVec.and_assoc, BitVec.getLsbD_and, hc i hi]
+  simp
+
+theorem shr12_and (w : UInt32) : (w &&& 0xFFFFF000) >>> UInt32.ofNat 12 = w >>> 12 := by
+  apply UInt32.toBitVec_inj.mp
+  have e12 : (UInt32.ofNat 12).toNat % 32 = 12 := rfl
+  have f12 : (12 : UInt32).toNat % 32 = 12 := rfl
+  rw [u32_shr, u32_shr, e12, f12, UInt32.toBitVec_and]
+  apply BitVec.eq_of_getLsbD_eq; intro i hi
+  have e : (0xFFFFF000 : UInt32).toBitVec = 0xFFFFF000#32 := rfl
+  have hc : ∀ i < 32, (0xFFFFF000#32 : BitVec 32).getLsbD i = decide (12 ≤ i) := by decide
+  rw [e, BitVec.getLsbD_ushiftRight, BitVec.getLsbD_ushiftRight, BitVec.getLsbD_and]
+  by_cases h : 12 + i < 32
+  · rw [hc _ h]; simp
+  · simp [BitVec.getLsbD_of_ge w.toBitVec (12 + i) (by omega)]
+
+/-- The field of the upper immediate in its form: bits 31..12 of the word. -/
+theorem immU_f (w : UInt32) :
+    Rep.abs ((FForm.shl 12).val (t := .bv 20) (w &&& 0xFFFFF000)) = w.toBitVec.extractLsb 31 12 := by
+  show ((w &&& 0xFFFFF000) >>> UInt32.ofNat 12).toBitVec.setWidth 20 = w.toBitVec.extractLsb 31 12
+  rw [shr12_and]; exact f12_20 w
+
 /-! ## One arm -/
 
 /-- **Every arm of `gen`'s step**: the fetched word decodes to `i`, `semOf i` is the term `t` with the
-fields `env`, and the arm runs the code of `t` (`r`) from `start m`. -/
+fields' values through their forms (`env.absF fm`, the words keeping the forms' promises), and the arm
+runs the code of `t` (`r`) from `start m`. -/
 theorem genFin_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)
     (hlow : rd32 m.pages m.pc &&& 3 = 3) (i : Instr)
     (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec = i)
-    {Γ : List Ty} (t : Stmt isemSig ExceptionType Γ) (env : REnv Γ) (hsem : semOf i = some ⟨Γ, t, env.abs⟩)
-    (r : Option (Outcome ExceptionType 32 × CS)) (hr : r = compileRun fastIface t env m (start m)) :
+    {Γ : List Ty} (t : Stmt isemSig ExceptionType Γ) (env : REnv Γ) (fm : List FForm) (hfm : env.Holds fm)
+    (hsem : semOf i = some ⟨Γ, t, env.absF fm⟩)
+    (r : Option (Outcome ExceptionType 32 × CS)) (hr : r = compileRun fastIface fm t env m (start m)) :
     RSpec m (genFin r m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k) := by
   subst hr
   unfold genFin
   split
   next s' heq =>
-    obtain ⟨hok, hrun⟩ := compileRun_arch m h t env heq
+    obtain ⟨hok, hrun⟩ := compileRun_arch m h t env hfm heq
     apply fast_retire m h hirq hpc hlow i hdec s'.npc s'.x s'.pages hok.2.1 hok.2.2.1 hok.2.2.2
     rw [execute_eq_isem hsem]; exact hrun
   next => exact slowF_spec m h
@@ -109,21 +160,22 @@ with the continuations `armK m` and `armKf m`; by `compileRunK_eq` it is `genFin
 theorem genK_spec (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)
     (hlow : rd32 m.pages m.pc &&& 3 = 3) (i : Instr)
     (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec = i)
-    {Γ : List Ty} (t : Stmt isemSig ExceptionType Γ) (env : REnv Γ) (hsem : semOf i = some ⟨Γ, t, env.abs⟩)
-    (y : R) (hy : y = compileRunK fastIface R t env m (start m) (armK m) (armKf m)) : RSpec m y := by
+    {Γ : List Ty} (t : Stmt isemSig ExceptionType Γ) (env : REnv Γ) (fm : List FForm) (hfm : env.Holds fm)
+    (hsem : semOf i = some ⟨Γ, t, env.absF fm⟩)
+    (y : R) (hy : y = compileRunK fastIface R fm t env m (start m) (armK m) (armKf m)) : RSpec m y := by
   subst hy
   rw [compileRunK_eq]
-  have e := genFin_spec m h hirq hpc hlow i hdec t env hsem _ rfl
+  have e := genFin_spec m h hirq hpc hlow i hdec t env fm hfm hsem _ rfl
   revert e
-  rcases compileRun fastIface t env m (start m) with _ | ⟨o, s'⟩
+  rcases compileRun fastIface fm t env m (start m) with _ | ⟨o, s'⟩
   · exact id
   · cases o <;> exact id
 
 /-- A step of an arm that stops is the slow path's stop: the state is unchanged. -/
-theorem armK_stop {Γ : List Ty} {t : Stmt isemSig ExceptionType Γ} {env : REnv Γ} {c : M} {s : CS}
+theorem armK_stop {fm : List FForm} {Γ : List Ty} {t : Stmt isemSig ExceptionType Γ} {env : REnv Γ} {c : M} {s : CS}
     {pc : UInt32} {x : Array UInt32} {pages : Pages} {minstret mcycle mtime : UInt64} {mip : UInt32}
     {minc cnt : Bool} {k : K} {pc' x' pages' minstret' mcycle' mtime' mip' minc' cnt' k'}
-    (h : compileRunK fastIface R t env c s
+    (h : compileRunK fastIface R fm t env c s
       (retK (fun npc x pages => fin npc x pages minstret mcycle mtime mip cnt k)
         (fun _ => slowF pc x pages minstret mcycle mtime mip minc cnt k))
       (fun _ => slowF pc x pages minstret mcycle mtime mip minc cnt k) =
@@ -144,24 +196,27 @@ theorem armK_stop {Γ : List Ty} {t : Stmt isemSig ExceptionType Γ} {env : REnv
 theorem arm3 (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)
     (hlow : rd32 m.pages m.pc &&& 3 = 3) (i : Instr) (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec = i)
     {t0 t1 t2 : Ty} (t : Stmt isemSig ExceptionType [t0, t1, t2]) (f0 : Rep t0) (f1 : Rep t1) (f2 : Rep t2)
-    (e0 : t0.denote) (e1 : t1.denote) (e2 : t2.denote) (h0 : Rep.abs f0 = e0) (h1 : Rep.abs f1 = e1)
-    (h2 : Rep.abs f2 = e2) (hsem : semOf i = some ⟨_, t, .cons e0 (.cons e1 (.cons e2 .nil))⟩)
-    (y : R) (hy : y = compileRunK fastIface R t (.cons f0 (.cons f1 (.cons f2 .nil))) m (start m) (armK m) (armKf m)) :
+    (p0 p1 p2 : FForm) (e0 : t0.denote) (e1 : t1.denote) (e2 : t2.denote) (h0 : Rep.abs (p0.val f0) = e0)
+    (h1 : Rep.abs (p1.val f1) = e1) (h2 : Rep.abs (p2.val f2) = e2)
+    (hsem : semOf i = some ⟨_, t, .cons e0 (.cons e1 (.cons e2 .nil))⟩)
+    (hfm : REnv.Holds [p0, p1, p2] (.cons f0 (.cons f1 (.cons f2 .nil))))
+    (y : R) (hy : y = compileRunK fastIface R [p0, p1, p2] t (.cons f0 (.cons f1 (.cons f2 .nil))) m (start m)
+      (armK m) (armKf m)) :
     RSpec m y := by
-  refine genK_spec m h hirq hpc hlow i hdec t _ ?_ y hy
-  show semOf i = some ⟨_, t, .cons (Rep.abs f0) (.cons (Rep.abs f1) (.cons (Rep.abs f2) .nil))⟩
+  refine genK_spec m h hirq hpc hlow i hdec t _ [p0, p1, p2] hfm ?_ y hy
+  show semOf i = some ⟨_, t, .cons (Rep.abs (p0.val f0)) (.cons (Rep.abs (p1.val f1)) (.cons (Rep.abs (p2.val f2)) .nil))⟩
   rw [h0, h1, h2]; exact hsem
 
 /-- An arm with two fields. -/
 theorem arm2 (m : M) (h : Inv m) (hirq : noIrq m.mip m.k = true) (hpc : ramOK m.k m.pc 3 = true)
     (hlow : rd32 m.pages m.pc &&& 3 = 3) (i : Instr) (hdec : ext_decode (view m).1 (rd32 m.pages m.pc).toBitVec = i)
-    {t0 t1 : Ty} (t : Stmt isemSig ExceptionType [t0, t1]) (f0 : Rep t0) (f1 : Rep t1)
-    (e0 : t0.denote) (e1 : t1.denote) (h0 : Rep.abs f0 = e0) (h1 : Rep.abs f1 = e1)
-    (hsem : semOf i = some ⟨_, t, .cons e0 (.cons e1 .nil)⟩)
-    (y : R) (hy : y = compileRunK fastIface R t (.cons f0 (.cons f1 .nil)) m (start m) (armK m) (armKf m)) :
+    {t0 t1 : Ty} (t : Stmt isemSig ExceptionType [t0, t1]) (f0 : Rep t0) (f1 : Rep t1) (p0 p1 : FForm)
+    (e0 : t0.denote) (e1 : t1.denote) (h0 : Rep.abs (p0.val f0) = e0) (h1 : Rep.abs (p1.val f1) = e1)
+    (hsem : semOf i = some ⟨_, t, .cons e0 (.cons e1 .nil)⟩) (hfm : REnv.Holds [p0, p1] (.cons f0 (.cons f1 .nil)))
+    (y : R) (hy : y = compileRunK fastIface R [p0, p1] t (.cons f0 (.cons f1 .nil)) m (start m) (armK m) (armKf m)) :
     RSpec m y := by
-  refine genK_spec m h hirq hpc hlow i hdec t _ ?_ y hy
-  show semOf i = some ⟨_, t, .cons (Rep.abs f0) (.cons (Rep.abs f1) .nil)⟩
+  refine genK_spec m h hirq hpc hlow i hdec t _ [p0, p1] hfm ?_ y hy
+  show semOf i = some ⟨_, t, .cons (Rep.abs (p0.val f0)) (.cons (Rep.abs (p1.val f1)) .nil)⟩
   rw [h0, h1]; exact hsem
 
 section Arms
@@ -182,52 +237,59 @@ theorem itype_gen (op : iop) (hop : opOf W = 0x13) (hdec : ext_decode (view m).1
     (t : Stmt isemSig ExceptionType [.bv 12, .bv 5, .bv 5])
     (hsem : semOf (.ITYPE IMMI RS1 RD op) = some ⟨_, t, .cons IMMI (.cons RS1 (.cons RD .nil))⟩)
     (y : R)
-    (hy : y = compileRunK fastIface R t (.cons (immI W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immI_f W) rfl rfl hsem y hy
+    (hy : y = compileRunK fastIface R [.sext, .low, .low] t (.cons (immI W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ .sext .low .low _ _ _ (immI_f W) rfl rfl hsem
+    ⟨immI_s W, trivial, trivial, trivial⟩ y hy
 
 theorem load_gen (u : Bool) (width : Nat) (hop : opOf W = 0x03)
     (hdec : ext_decode (view m).1 (W).toBitVec = .LOAD IMMI RS1 RD u width)
     (t : Stmt isemSig ExceptionType [.bv 12, .bv 5, .bv 5])
     (hsem : semOf (.LOAD IMMI RS1 RD u width) = some ⟨_, t, .cons IMMI (.cons RS1 (.cons RD .nil))⟩)
     (y : R)
-    (hy : y = compileRunK fastIface R t (.cons (immI W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immI_f W) rfl rfl hsem y hy
+    (hy : y = compileRunK fastIface R [.sext, .low, .low] t (.cons (immI W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ .sext .low .low _ _ _ (immI_f W) rfl rfl hsem
+    ⟨immI_s W, trivial, trivial, trivial⟩ y hy
 
 theorem jalr_gen (hop : opOf W = 0x67) (hdec : ext_decode (view m).1 (W).toBitVec = .JALR IMMI RS1 RD)
     (t : Stmt isemSig ExceptionType [.bv 12, .bv 5, .bv 5])
     (hsem : semOf (.JALR IMMI RS1 RD) = some ⟨_, t, .cons IMMI (.cons RS1 (.cons RD .nil))⟩)
     (y : R)
-    (hy : y = compileRunK fastIface R t (.cons (immI W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immI_f W) rfl rfl hsem y hy
+    (hy : y = compileRunK fastIface R [.sext, .low, .low] t (.cons (immI W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ .sext .low .low _ _ _ (immI_f W) rfl rfl hsem
+    ⟨immI_s W, trivial, trivial, trivial⟩ y hy
 
 /-- The fields `(rs2, rs1, rd)`: the register operations and M. -/
 theorem rtype_gen (op : rop) (hop : opOf W = 0x33) (hdec : ext_decode (view m).1 (W).toBitVec = .RTYPE RS2 RS1 RD op)
     (t : Stmt isemSig ExceptionType [.bv 5, .bv 5, .bv 5])
     (hsem : semOf (.RTYPE RS2 RS1 RD op) = some ⟨_, t, .cons RS2 (.cons RS1 (.cons RD .nil))⟩)
     (y : R)
-    (hy : y = compileRunK fastIface R t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ rfl rfl rfl hsem y hy
+    (hy : y = compileRunK fastIface R [.low, .low, .low] t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ .low .low .low _ _ _ rfl rfl rfl hsem
+    ⟨trivial, trivial, trivial, trivial⟩ y hy
 
 theorem mul_gen (op : mul_op) (hop : opOf W = 0x33) (hdec : ext_decode (view m).1 (W).toBitVec = .MUL RS2 RS1 RD op)
     (t : Stmt isemSig ExceptionType [.bv 5, .bv 5, .bv 5])
     (hsem : semOf (.MUL RS2 RS1 RD op) = some ⟨_, t, .cons RS2 (.cons RS1 (.cons RD .nil))⟩)
     (y : R)
-    (hy : y = compileRunK fastIface R t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ rfl rfl rfl hsem y hy
+    (hy : y = compileRunK fastIface R [.low, .low, .low] t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ .low .low .low _ _ _ rfl rfl rfl hsem
+    ⟨trivial, trivial, trivial, trivial⟩ y hy
 
 theorem div_gen (u : Bool) (hop : opOf W = 0x33) (hdec : ext_decode (view m).1 (W).toBitVec = .DIV RS2 RS1 RD u)
     (t : Stmt isemSig ExceptionType [.bv 5, .bv 5, .bv 5])
     (hsem : semOf (.DIV RS2 RS1 RD u) = some ⟨_, t, .cons RS2 (.cons RS1 (.cons RD .nil))⟩)
     (y : R)
-    (hy : y = compileRunK fastIface R t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ rfl rfl rfl hsem y hy
+    (hy : y = compileRunK fastIface R [.low, .low, .low] t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ .low .low .low _ _ _ rfl rfl rfl hsem
+    ⟨trivial, trivial, trivial, trivial⟩ y hy
 
 theorem rem_gen (u : Bool) (hop : opOf W = 0x33) (hdec : ext_decode (view m).1 (W).toBitVec = .REM RS2 RS1 RD u)
     (t : Stmt isemSig ExceptionType [.bv 5, .bv 5, .bv 5])
     (hsem : semOf (.REM RS2 RS1 RD u) = some ⟨_, t, .cons RS2 (.cons RS1 (.cons RD .nil))⟩)
     (y : R)
-    (hy : y = compileRunK fastIface R t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ rfl rfl rfl hsem y hy
+    (hy : y = compileRunK fastIface R [.low, .low, .low] t (.cons (rs2Of W) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ .low .low .low _ _ _ rfl rfl rfl hsem
+    ⟨trivial, trivial, trivial, trivial⟩ y hy
 
 theorem shift_gen (op : sop) (hop : opOf W = 0x13)
     (hdec : ext_decode (view m).1 (W).toBitVec = .SHIFTIOP ((W).toBitVec.extractLsb 25 20) RS1 RD op)
@@ -235,16 +297,19 @@ theorem shift_gen (op : sop) (hop : opOf W = 0x13)
     (hsem : semOf (.SHIFTIOP ((W).toBitVec.extractLsb 25 20) RS1 RD op) =
       some ⟨_, t, .cons ((W).toBitVec.extractLsb 25 20) (.cons RS1 (.cons RD .nil))⟩)
     (y : R)
-    (hy : y = compileRunK fastIface R t (.cons (W >>> 20) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (f20_6 W) rfl rfl hsem y hy
+    (hy : y = compileRunK fastIface R [.low, .low, .low] t (.cons (W >>> 20) (.cons (rs1Of W) (.cons (rdOf W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ .low .low .low _ _ _ (f20_6 W) rfl rfl hsem
+    ⟨trivial, trivial, trivial, trivial⟩ y hy
 
 theorem utype_gen (op : uop) (c : UInt32) (hop : opOf W = c) (hc : c &&& 3 = 3)
     (hdec : ext_decode (view m).1 (W).toBitVec = .UTYPE ((W).toBitVec.extractLsb 31 12) RD op)
     (t : Stmt isemSig ExceptionType [.bv 20, .bv 5])
     (hsem : semOf (.UTYPE ((W).toBitVec.extractLsb 31 12) RD op) = some ⟨_, t, .cons ((W).toBitVec.extractLsb 31 12) (.cons RD .nil)⟩)
     (y : R)
-    (hy : y = compileRunK fastIface R t (.cons (W >>> 12) (.cons (rdOf W) .nil)) m (start m) (armK m) (armKf m)) : GK y :=
-  arm2 m h hirq hpc (low_of_op _ _ hop hc) _ hdec t _ _ _ _ (f12_20 W) rfl hsem y hy
+    (hy : y = compileRunK fastIface R [.shl 12, .low] t (.cons (W &&& 0xFFFFF000) (.cons (rdOf W) .nil)) m (start m)
+      (armK m) (armKf m)) : GK y :=
+  arm2 m h hirq hpc (low_of_op _ _ hop hc) _ hdec t _ _ (.shl 12) .low _ _ (immU_f W) rfl hsem
+    ⟨immU_z W, trivial, trivial⟩ y hy
 
 theorem branch_gen (op : bop) (hop : opOf W = 0x63)
     (hdec : ext_decode (view m).1 (W).toBitVec = .BTYPE ((W).toBitVec.extractLsb 31 31 ++ (W).toBitVec.extractLsb 7 7 ++
@@ -254,8 +319,9 @@ theorem branch_gen (op : bop) (hop : opOf W = 0x63)
       (W).toBitVec.extractLsb 11 8 ++ 0#1) RS2 RS1 op) = some ⟨_, t, .cons ((W).toBitVec.extractLsb 31 31 ++
         (W).toBitVec.extractLsb 7 7 ++ (W).toBitVec.extractLsb 30 25 ++ (W).toBitVec.extractLsb 11 8 ++ 0#1) (.cons RS2 (.cons RS1 .nil))⟩)
     (y : R)
-    (hy : y = compileRunK fastIface R t (.cons (immB W) (.cons (rs2Of W) (.cons (rs1Of W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immB_f W) rfl rfl hsem y hy
+    (hy : y = compileRunK fastIface R [.sext, .low, .low] t (.cons (immB W) (.cons (rs2Of W) (.cons (rs1Of W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ .sext .low .low _ _ _ (immB_f W) rfl rfl hsem
+    ⟨immB_s W, trivial, trivial, trivial⟩ y hy
 
 theorem store_gen (width : Nat) (hop : opOf W = 0x23)
     (hdec : ext_decode (view m).1 (W).toBitVec = .STORE ((W).toBitVec.extractLsb 31 25 ++ (W).toBitVec.extractLsb 11 7) RS2 RS1 width)
@@ -263,8 +329,9 @@ theorem store_gen (width : Nat) (hop : opOf W = 0x23)
     (hsem : semOf (.STORE ((W).toBitVec.extractLsb 31 25 ++ (W).toBitVec.extractLsb 11 7) RS2 RS1 width) =
       some ⟨_, t, .cons ((W).toBitVec.extractLsb 31 25 ++ (W).toBitVec.extractLsb 11 7) (.cons RS2 (.cons RS1 .nil))⟩)
     (y : R)
-    (hy : y = compileRunK fastIface R t (.cons (immS W) (.cons (rs2Of W) (.cons (rs1Of W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
-  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ _ _ (immS_f W) rfl rfl hsem y hy
+    (hy : y = compileRunK fastIface R [.sext, .low, .low] t (.cons (immS W) (.cons (rs2Of W) (.cons (rs1Of W) .nil))) m (start m) (armK m) (armKf m)) : GK y :=
+  arm3 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ .sext .low .low _ _ _ (immS_f W) rfl rfl hsem
+    ⟨immS_s W, trivial, trivial, trivial⟩ y hy
 
 theorem jal_gen (hop : opOf W = 0x6f)
     (hdec : ext_decode (view m).1 (W).toBitVec = .JAL ((W).toBitVec.extractLsb 31 31 ++ (W).toBitVec.extractLsb 19 12 ++
@@ -275,21 +342,23 @@ theorem jal_gen (hop : opOf W = 0x6f)
         ((W).toBitVec.extractLsb 31 31 ++ (W).toBitVec.extractLsb 19 12 ++ (W).toBitVec.extractLsb 20 20 ++
           (W).toBitVec.extractLsb 30 25 ++ (W).toBitVec.extractLsb 24 21 ++ 0#1) (.cons RD .nil)⟩)
     (y : R)
-    (hy : y = compileRunK fastIface R t (.cons (immJ W) (.cons (rdOf W) .nil)) m (start m) (armK m) (armKf m)) : GK y :=
-  arm2 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ _ _ (immJ_f W) rfl hsem y hy
+    (hy : y = compileRunK fastIface R [.sext, .low] t (.cons (immJ W) (.cons (rdOf W) .nil)) m (start m) (armK m) (armKf m)) : GK y :=
+  arm2 m h hirq hpc (low_of_op _ _ hop (by decide)) _ hdec t _ _ .sext .low _ _ (immJ_f W) rfl hsem
+    ⟨immJ_s W, trivial, trivial⟩ y hy
 
 theorem fence_gen (hw : W &&& 0xF00FFFFF = 0x0000000F) (t : Stmt isemSig ExceptionType [.bv 4, .bv 4])
     (hsem : semOf (.FENCE ((W).toBitVec.extractLsb 27 24) ((W).toBitVec.extractLsb 23 20)) =
       some ⟨_, t, .cons ((W).toBitVec.extractLsb 27 24) (.cons ((W).toBitVec.extractLsb 23 20) .nil)⟩)
     (y : R)
-    (hy : y = compileRunK fastIface R t (.cons (W >>> 24) (.cons (W >>> 20) .nil)) m (start m) (armK m) (armKf m)) : GK y := by
+    (hy : y = compileRunK fastIface R [.low, .low] t (.cons (W >>> 24) (.cons (W >>> 20) .nil)) m (start m) (armK m) (armKf m)) : GK y := by
   have hlow : W &&& 3 = 3 := by
     have e : (W &&& 0xF00FFFFF) &&& 3 = 0x0000000F &&& 3 := by rw [hw]
     refine Eq.trans ?_ e
     apply UInt32.toBitVec_inj.mp
     simp only [UInt32.toBitVec_and, BitVec.and_assoc]
     congr 1
-  exact arm2 m h hirq hpc hlow _ (fence_dec _ _ hw) t _ _ _ _ (f24_4 W) (f20_4 W) hsem y hy
+  exact arm2 m h hirq hpc hlow _ (fence_dec _ _ hw) t _ _ .low .low _ _ (f24_4 W) (f20_4 W) hsem
+    ⟨trivial, trivial, trivial⟩ y hy
 
 end Arms
 

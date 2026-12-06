@@ -224,8 +224,10 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   makes the code return `none`, and the caller runs the step another way. RISC-V's target on `Fast`'s
   state, proved against `Arch`: `../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/IfaceSound.lean`
   (`fastIface_sound`, `compileRun_arch`).
-- **The specializer** (`../Shared/LIFT/ISemGen.lean`): `isem_gen F unfolding <helpers> for <terms>`
-  partially evaluates `compileRunK F ρ sem_NAME (REnv.cons f0 …) c s k kf` (the compiler's code in
+- **The specializer** (`../Shared/LIFT/ISemGen.lean`): `isem_gen F forms P unfolding <helpers> for
+  <terms>` partially evaluates `compileRunK F ρ fm sem_NAME (REnv.cons f0 …) c s k kf` (`fm`: the
+  engine's promise `P` about each field's word, by its sort; RISC-V's `rvForm`: the decoder's I, S, B, J
+  immediates are sign-extended, its U immediate is in place; the compiler's code in
   continuation style, `compileK`: each branch ends in `k o s'` or `kf ()`; `compileRunK_eq`: it is the
   direct code with its continuations) at elaboration time, unfolding only
   the compiler's functions, `F` and the named helpers, deciding the width tests (literals in a closed
@@ -234,7 +236,7 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   the specializer is not trusted. It refuses a term that does not compile and a result that still
   calls the compiler. RISC-V: the 46 RV32I and M kinds, about 1 s for all
   (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/Funs.lean`); `gen_ADDI` is
-  `k .retire { npc := s.npc, x := rset s.x (regIdx f2) (rget s.x (regIdx f1) + sext32 12 f0), pages := s.pages }`.
+  `k .retire { npc := s.npc, x := rset s.x (regIdx f2) (rget s.x (regIdx f1) + f0), pages := s.pages }`.
   The functions are irreducible to the elaborator (proofs use `gen_NAME.eq`).
 - **The engine `gen`** (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/{Step,Sound}.lean`,
   `Engine.lean`, `EngineSound.lean`): `Fast`'s guards, fetch and decoder, then the generated function of
@@ -258,7 +260,16 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   `retK`): no state record in `genStepF` (two allocations per step, the step's result, as in `fast`);
   measured `gen`/`fast`: branch not taken 1.05, taken 0.97, jal 0.95, add 0.96, addi 1.04, lui 0.90,
   auipc 0.92, loads and stores 0.98 to 1.04, mul 0.93; divu fell from 0.85 to 0.78 (the C of its arm
-  has the same shape as before; not explained). The server's timing decides.
+  has the same shape as before; not explained). Fix 3, the decoder's immediates (the fields' forms,
+  `rvForm`: `sext` for the I, S, B, J immediates, `shl 12` for LUI's and AUIPC's): the inlined loop's
+  machine code loses its 36 sign-extension shifts (`shl`/`sar` by 20, 19, 11: the decoder's
+  `immI`/`immB`/`immJ` re-extended); measured against fix 1 in the same session (interleaved): jal 0.95
+  -> 1.05 (its target, pc plus the immediate, is on the next fetch's path), auipc 0.91 -> 0.94, add and
+  sltu 0.96 -> 0.98, lbu 0.98 -> 1.01, sb 1.03 -> 1.06; lui unchanged at 0.91: its immediate's machine
+  code was already `fast`'s (`(w >>> 12) <<< 12` folded by clang to the same `and $0xfffff000`), so
+  its remaining gap is elsewhere (the register write is inlined in every arm: 43 calls of
+  `lean_array_uset` in `gen`'s loop against 11 in `fast`'s, which shares one join point; not
+  measured). The server's timing decides.
 - **What G1 taught for G3:**
   - expressions read the state before the instruction, and RISC-V writes one register at the end,
     so compiled code can read registers into locals first;

@@ -34,6 +34,18 @@ structure CS where
 /-- A register number: its low 5 bits (a 5-bit field arrives as a `UInt32` whose low bits are it). -/
 @[inline] def regIdx (r : UInt32) : UInt32 := r &&& 31
 
+/-- What `gen`'s step promises about the decoder's fields, by the field's sort (`isem_gen`'s `forms`):
+the 12-, 13- and 21-bit immediates (I, S, B, J) are the decoder's `immI`/`immS`/`immB`/`immJ`, already
+sign-extended (`sext`); the 20-bit upper immediate is the decoder's `w &&& 0xFFFFF000`, the field
+shifted up by 12 (`shl 12`); any other field (register numbers, the shift amount, FENCE's fields) is
+the word's low bits (`low`). -/
+def rvForm : Ty → FForm
+  | .bv 12 => .sext
+  | .bv 13 => .sext
+  | .bv 21 => .sext
+  | .bv 20 => .shl 12
+  | _ => .low
+
 /-- A load of `n` bytes at `a`, when it is a plain RAM access. -/
 @[inline] def rdMemF (k : K) (pages : Pages) : (n : Nat) → UInt32 → Option (Word (8 * n))
   | 1 => fun a => if ramOK k a 0 then some ((rd8 pages a).toUInt32 : UInt32) else none

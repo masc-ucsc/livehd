@@ -33,6 +33,15 @@ term some other way. The code it gives returns `none` when a memory access decli
 **The theorem** (`compileRun_sound`), by induction on `Expr` and `Stmt`: when the code returns an
 outcome and a state, the term run on the view gives the same outcome and the view of that state.
 
+**Field forms** (`FForm`): what the engine promises about each field's word beyond its low bits, fixed
+when the compiler is specialized, so the code can use a value the decoder has already computed. A
+field of form `sext` is the field sign-extended to the word (an immediate a decoder sign-extends): its
+sign extension to 32 bits is the word itself. A field of form `shl v` is the field shifted up by `v`
+bits, zeros below (an upper immediate as a decoder places it): the field is the word shifted down
+(`FForm.val`; the theorem's fields are `REnv.absF`), and its concatenation with `v` low bits is the
+word or-ed with them. The promise is the theorem's hypothesis (`REnv.Holds`), which the engine proves
+for the words it passes; a field of form `low` promises nothing.
+
 **Continuation style** (`compileK`, `compileRunK`): the same code ending in a call of a continuation,
 `k o s'` for the outcome and the state after or `kf ()` when an access declines, so that no outcome or
 state is built where the branches of a term join (a caller that inlines it passes its own continuation,
@@ -528,6 +537,140 @@ theorem REnv.abs_get : ∀ {Γ : List Ty} {t : Ty} (e : REnv Γ) (x : Var Γ t),
   | _, _, .cons _ _, .here => rfl
   | _, _, .cons _ e, .there x => REnv.abs_get e x
 
+/-! ## What the engine promises about a field -/
+
+/-- A `UInt32` that is its low `w` bits sign-extended to 32 bits. -/
+def WK.SExt : (k : WK) → (w : Nat) → k.T w → Prop
+  | .u32, w, a => (a : UInt32).toBitVec = ((a : UInt32).toBitVec.setWidth w).signExtend 32
+  | .u64, _, _ => True
+  | .bv, _, _ => True
+
+/-- A `UInt32` whose low `v` bits are zero. -/
+def WK.ShlZ : (k : WK) → (w v : Nat) → k.T w → Prop
+  | .u32, _, v, a => (a : UInt32) &&& UInt32.ofNat (2 ^ v - 1) = 0
+  | .u64, _, _, _ => True
+  | .bv, _, _, _ => True
+
+/-- The word shifted down by `v` bits (the field of a word of form `shl v`). -/
+@[inline] def WK.shr : (k : WK) → (w v : Nat) → k.T w → k.T w
+  | .u32, _, v, a => (a : UInt32) >>> UInt32.ofNat v
+  | .u64, w, v, a => WK.ofBV .u64 w (WK.abs .u64 w a >>> v)
+  | .bv, _, v, a => a >>> v
+
+/-- Sign extension of a word that is already sign-extended (`WK.SExt`): to 32 bits within `u32`, the
+word itself; else `WK.sext`. -/
+@[inline] def WK.sextS (k : WK) (w : Nat) (kv : WK) (v : Nat) (a : k.T w) : kv.T v :=
+  match k, kv, a with
+  | .u32, .u32, a => if v = 32 then (a : UInt32) else WK.sext .u32 w .u32 v a
+  | k, kv, a => WK.sext k w kv v a
+
+theorem WK.sextS_abs : ∀ (k : WK) (w : Nat) (kv : WK) (v : Nat), k.Fits w → kv.Fits v → ∀ a, WK.SExt k w a →
+    kv.abs v (WK.sextS k w kv v a) = (k.abs w a).signExtend v := by
+  intro k w kv v hw hv a ha
+  cases k <;> cases kv <;> simp only [WK.sextS] <;> try exact WK.sext_abs _ _ _ _ hw hv a
+  split
+  · rename_i h; subst h
+    simp only [WK.abs]
+    rw [BitVec.setWidth_eq]; exact ha
+  · exact WK.sext_abs _ _ _ _ hw hv a
+
+/-- Concatenation with a high part of form `shl v` (its word is the part shifted up by `v`, zeros
+below): within `u32` at 32 bits, the word or-ed with the low part's `v` bits; else `WK.concat` of the
+part (`WK.shr`). -/
+@[inline] def WK.concatS (ka : WK) (w : Nat) (kb : WK) (v : Nat) (kr : WK) (a : ka.T w) (b : kb.T v) :
+    kr.T (w + v) :=
+  match ka, kb, kr, a, b with
+  | .u32, .u32, .u32, a, b =>
+    if w + v = 32 then (a : UInt32) ||| ((b : UInt32) &&& UInt32.ofNat (2 ^ v - 1))
+    else WK.concat .u32 w .u32 v .u32 (WK.shr .u32 w v a) b
+  | ka, kb, kr, a, b => WK.concat ka w kb v kr (WK.shr ka w v a) b
+
+theorem testBit_mask32 (v i : Nat) (hv : v ≤ 32) (hi : i < 32) :
+    (UInt32.ofNat (2 ^ v - 1)).toBitVec.getLsbD i = decide (i < v) := by
+  have hlt : 2 ^ v - 1 < 2 ^ 32 := by
+    have := Nat.pow_le_pow_right (n := 2) (by decide) hv; omega
+  rw [UInt32.toBitVec_ofNat', BitVec.getLsbD_ofNat, Nat.testBit_two_pow_sub_one]
+  simp [hi]
+
+theorem WK.concatS_abs : ∀ (ka : WK) (w : Nat) (kb : WK) (v : Nat) (kr : WK), ka.Fits w → kb.Fits v →
+    kr.Fits (w + v) → ∀ a b, WK.ShlZ ka w v a →
+    kr.abs (w + v) (WK.concatS ka w kb v kr a b) = ka.abs w (WK.shr ka w v a) ++ kb.abs v b := by
+  intro ka w kb v kr _ _ hr a b ha
+  cases ka <;> cases kb <;> cases kr <;> simp only [WK.concatS] <;> try exact WK.concat_abs _ _ _ _ _ hr _ _
+  split
+  · rename_i h
+    have hv : v ≤ 32 := by omega
+    simp only [WK.ShlZ] at ha
+    have hz : ∀ i, i < v → a.toBitVec.getLsbD i = false := by
+      intro i hi
+      have e := congrArg (fun x : UInt32 => x.toBitVec.getLsbD i) ha
+      simp only [UInt32.toBitVec_and, BitVec.getLsbD_and] at e
+      rw [testBit_mask32 v i hv (by omega)] at e
+      simpa [hi] using e
+    apply BitVec.eq_of_getLsbD_eq; intro i hi
+    simp only [WK.abs, WK.shr, BitVec.getLsbD_setWidth, BitVec.getLsbD_append, UInt32.toBitVec_or,
+      UInt32.toBitVec_and, BitVec.getLsbD_or, BitVec.getLsbD_and, u32_shr]
+    rw [testBit_mask32 v i hv (by omega)]
+    by_cases hiv : i < v
+    · simp [hiv, hz i hiv, show i < w + v by omega]
+    · have e : v % 32 = v := Nat.mod_eq_of_lt (by omega)
+      simp [hiv, BitVec.getLsbD_ushiftRight, show i - v < w by omega, show i < w + v by omega, e,
+        show v + (i - v) = i by omega]
+  · exact WK.concat_abs _ _ _ _ _ hr _ _
+
+/-- What the engine promises about a field's word beyond its low bits; one per field, fixed when the
+compiler is specialized. -/
+inductive FForm where
+  /-- nothing: the field is the word's low bits -/
+  | low
+  /-- the field sign-extended to the word (`WK.SExt`): an immediate a decoder sign-extends -/
+  | sext
+  /-- the field shifted up by `v` bits, zeros below (`WK.ShlZ`): an upper immediate in place -/
+  | shl (v : Nat)
+  deriving DecidableEq, Repr
+
+/-- The form of field `x` (by position; `low` past the list's end). -/
+def formOf : List FForm → {Γ : List Ty} → {t : Ty} → Var Γ t → FForm
+  | f :: _, _, _, .here => f
+  | _ :: fm, _, _, .there x => formOf fm x
+  | [], _, _, _ => .low
+
+/-- A field's word keeps its form's promise. -/
+def FForm.Holds : FForm → {t : Ty} → Rep t → Prop
+  | .low, _, _ => True
+  | .sext, .bv w, a => WK.SExt (WK.of w) w a
+  | .shl v, .bv w, a => WK.ShlZ (WK.of w) w v a
+  | _, .bool, _ => True
+
+/-- The field's word in the compiler's own form (its low bits are the field): the word shifted down
+for `shl v`, else the word. -/
+def FForm.val : FForm → {t : Ty} → Rep t → Rep t
+  | .shl v, .bv w, a => WK.shr (WK.of w) w v a
+  | _, _, a => a
+
+/-- Every field's word keeps its form's promise. -/
+def REnv.Holds : List FForm → {Γ : List Ty} → REnv Γ → Prop
+  | f :: fm, _, .cons v e => f.Holds v ∧ REnv.Holds fm e
+  | _, _, _ => True
+
+theorem REnv.Holds.get : ∀ {fm : List FForm} {Γ : List Ty} {t : Ty} {env : REnv Γ}, env.Holds fm →
+    ∀ x : Var Γ t, (formOf fm x).Holds (env.get x)
+  | _ :: _, _, _, .cons _ _, h, .here => h.1
+  | _ :: _, _, _, .cons _ _, h, .there x => REnv.Holds.get h.2 x
+  | [], _, _, _, _, _ => trivial
+
+/-- The fields' values, through their forms. -/
+def REnv.absF : List FForm → {Γ : List Ty} → REnv Γ → Env Γ
+  | f :: fm, _, .cons v e => .cons (Rep.abs (f.val v)) (REnv.absF fm e)
+  | _ :: _, _, .nil => .nil
+  | [], _, e => e.abs
+
+theorem REnv.absF_get : ∀ {fm : List FForm} {Γ : List Ty} {t : Ty} (env : REnv Γ) (x : Var Γ t),
+    Rep.abs ((formOf fm x).val (env.get x)) = (env.absF fm).get x
+  | _ :: _, _, _, .cons _ _, .here => rfl
+  | _ :: _, _, _, .cons _ e, .there x => REnv.absF_get e x
+  | [], _, _, e, x => REnv.abs_get e x
+
 /-! ## The target -/
 
 /-- How compiled code reads the context `χ` (the state before the instruction) and reads and changes
@@ -594,78 +737,119 @@ theorem map_some {α β : Type} {x : Option α} {f : α → β} {r : β} (h : x.
   | none => simp at h
   | some a => exact ⟨a, rfl, Option.some.inj h⟩
 
+/-- The field `x` when `e` is the field `x` and its form is `sext`. -/
+def sextVar? {S : Sig} {Γ : List Ty} (fm : List FForm) : {t : Ty} → Expr S Γ t → Option (Var Γ t)
+  | _, .var x => match formOf fm x with
+    | .sext => some x
+    | _ => none
+  | _, _ => none
+
+theorem sextVar?_some {S : Sig} {Γ : List Ty} {fm : List FForm} {t : Ty} {e : Expr S Γ t} {x : Var Γ t}
+    (h : sextVar? fm e = some x) : e = .var x ∧ formOf fm x = .sext := by
+  cases e
+  case var y =>
+    simp only [sextVar?] at h
+    split at h
+    · rename_i hy; simp only [Option.some.injEq] at h; subst h; exact ⟨rfl, hy⟩
+    · simp at h
+  all_goals simp [sextVar?] at h
+
+/-- The field `x` when `e` is the field `x` and its form is `shl v`. -/
+def shlVar? {S : Sig} {Γ : List Ty} (fm : List FForm) (v : Nat) : {t : Ty} → Expr S Γ t → Option (Var Γ t)
+  | _, .var x => match formOf fm x with
+    | .shl v' => if v' = v then some x else none
+    | _ => none
+  | _, _ => none
+
+theorem shlVar?_some {S : Sig} {Γ : List Ty} {fm : List FForm} {v : Nat} {t : Ty} {e : Expr S Γ t}
+    {x : Var Γ t} (h : shlVar? fm v e = some x) : e = .var x ∧ formOf fm x = .shl v := by
+  cases e
+  case var y =>
+    simp only [shlVar?] at h
+    split at h
+    · rename_i v' hy
+      split at h
+      · rename_i hv; subst hv; simp only [Option.some.injEq] at h; subst h; exact ⟨rfl, hy⟩
+      · simp at h
+    · simp at h
+  all_goals simp [shlVar?] at h
+
 /-- An expression as code: given the fields, the context and the state before the instruction, its
-value in machine form. `none` for a constructor it does not compile. -/
-def compileE {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) {Γ : List Ty} :
+value in machine form. `none` for a constructor it does not compile. `fm`: the fields' forms. -/
+def compileE {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (fm : List FForm) {Γ : List Ty} :
     {t : Ty} → Expr S Γ t → Option (REnv Γ → χ → τ → Rep t)
-  | _, .var x => some fun env _ _ => env.get x
+  | _, .var x => some fun env _ _ => (formOf fm x).val (env.get x)
   | _, @Expr.const _ _ w k => some fun _ _ _ => (WK.of w).ofBV w k
   | _, .bconst b => some fun _ _ _ => b
   | _, .pc => some fun _ c s => F.pc c s
   | _, .npc => some fun _ c s => F.npc c s
-  | _, .reg r => (compileE F r).map fun fr env c s => F.rdReg c s (fr env c s)
+  | _, .reg r => (compileE F fm r).map fun fr env c s => F.rdReg c s (fr env c s)
   | _, .csr n => (F.rdCsr n).map fun f _ c s => f c s
-  | _, @Expr.add _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.add _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.low2 (fun _ x y => x + y) (· + ·) (· + ·) (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.sub _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.sub _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.full2 (fun _ x y => x - y) (· - ·) (· - ·) (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.mul _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.mul _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.low2 (fun _ x y => x * y) (· * ·) (· * ·) (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.and _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.and _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.low2 (fun _ x y => x &&& y) (· &&& ·) (· &&& ·) (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.or _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.or _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.low2 (fun _ x y => x ||| y) (· ||| ·) (· ||| ·) (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.xor _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.xor _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.low2 (fun _ x y => x ^^^ y) (· ^^^ ·) (· ^^^ ·) (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.not _ _ w a => (compileE F a).map fun fa env c s =>
+  | _, @Expr.not _ _ w a => (compileE F fm a).map fun fa env c s =>
     WK.low1 (fun _ x => ~~~x) (~~~·) (~~~·) (WK.of w) w (fa env c s)
-  | _, @Expr.udiv _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.udiv _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.full2 (fun _ x y => x / y) (· / ·) (· / ·) (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.urem _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.urem _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.full2 (fun _ x y => x % y) (· % ·) (· % ·) (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.sdiv _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.sdiv _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.full2 (fun _ x y => x.sdiv y) (fun p q => (p.toInt32 / q.toInt32).toUInt32)
       (fun p q => (p.toInt64 / q.toInt64).toUInt64) (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.srem _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.srem _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.full2 (fun _ x y => x.srem y) (fun p q => (p.toInt32 % q.toInt32).toUInt32)
       (fun p q => (p.toInt64 % q.toInt64).toUInt64) (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.mulhss _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.mulhss _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.full2 (fun _ x y => mulhss x y) mulhss32 (fun p q => UInt64.ofBitVec (mulhss p.toBitVec q.toBitVec))
       (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.mulhsu _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.mulhsu _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.full2 (fun _ x y => mulhsu x y) mulhsu32 (fun p q => UInt64.ofBitVec (mulhsu p.toBitVec q.toBitVec))
       (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.mulhuu _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.mulhuu _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.full2 (fun _ x y => mulhuu x y) mulhuu32 (fun p q => UInt64.ofBitVec (mulhuu p.toBitVec q.toBitVec))
       (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.shl _ _ w v a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.shl _ _ w v a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.shift (fun _ x n => x <<< n) (· <<< ·) (WK.of w) w (WK.of v) v (fa env c s) (fb env c s)
-  | _, @Expr.lshr _ _ w v a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.lshr _ _ w v a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.shift (fun _ x n => x >>> n) (· >>> ·) (WK.of w) w (WK.of v) v (fa env c s) (fb env c s)
-  | _, @Expr.ashr _ _ w v a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.ashr _ _ w v a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.shift (fun _ x n => x.sshiftRight n) ashr32 (WK.of w) w (WK.of v) v (fa env c s) (fb env c s)
-  | _, @Expr.zext _ _ w v a => (compileE F a).map fun fa env c s =>
+  | _, @Expr.zext _ _ w v a => (compileE F fm a).map fun fa env c s =>
     WK.zext (WK.of w) w (WK.of v) v (fa env c s)
-  | _, @Expr.sext _ _ w v a => (compileE F a).map fun fa env c s =>
-    WK.sext (WK.of w) w (WK.of v) v (fa env c s)
-  | _, @Expr.extract _ _ w start len a => (compileE F a).map fun fa env c s =>
+  | _, @Expr.sext _ _ w v a => match sextVar? fm a with
+    | some x => some fun env _ _ => WK.sextS (WK.of w) w (WK.of v) v (env.get x)
+    | none => (compileE F fm a).map fun fa env c s => WK.sext (WK.of w) w (WK.of v) v (fa env c s)
+  | _, @Expr.extract _ _ w start len a => (compileE F fm a).map fun fa env c s =>
     WK.extract (WK.of w) w start len (WK.of len) (fa env c s)
-  | _, @Expr.concat _ _ w v a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
-    WK.concat (WK.of w) w (WK.of v) v (WK.of (w + v)) (fa env c s) (fb env c s)
-  | _, .ofBool b => (compileE F b).map fun fb env c s => WK.ofBool (WK.of 1) (fb env c s)
-  | _, @Expr.eq _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.concat _ _ w v a b => match shlVar? fm v a with
+    | some x => (compileE F fm b).map fun fb env c s =>
+      WK.concatS (WK.of w) w (WK.of v) v (WK.of (w + v)) (env.get x) (fb env c s)
+    | none => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
+      WK.concat (WK.of w) w (WK.of v) v (WK.of (w + v)) (fa env c s) (fb env c s)
+  | _, .ofBool b => (compileE F fm b).map fun fb env c s => WK.ofBool (WK.of 1) (fb env c s)
+  | _, @Expr.eq _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.cmp (fun _ x y => x == y) (· == ·) (· == ·) (WK.of w) w (fa env c s) (fb env c s)
-  | _, @Expr.ult _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.ult _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.cmp (fun _ x y => x.ult y) (fun p q => decide (p < q)) (fun p q => decide (p < q)) (WK.of w) w
       (fa env c s) (fb env c s)
-  | _, @Expr.slt _ _ w a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s =>
+  | _, @Expr.slt _ _ w a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s =>
     WK.cmp (fun _ x y => x.slt y) slt32 (fun p q => p.toBitVec.slt q.toBitVec) (WK.of w) w
       (fa env c s) (fb env c s)
-  | _, @Expr.bit _ _ w i a => (compileE F a).map fun fa env c s => WK.bit i (WK.of w) w (fa env c s)
-  | _, .band a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s => fa env c s && fb env c s
-  | _, .bor a b => opt2 (compileE F a) (compileE F b) fun fa fb env c s => fa env c s || fb env c s
-  | _, .bnot a => (compileE F a).map fun fa env c s => !fa env c s
-  | _, .ite b x y => opt3 (compileE F b) (compileE F x) (compileE F y) fun fb fx fy env c s =>
+  | _, @Expr.bit _ _ w i a => (compileE F fm a).map fun fa env c s => WK.bit i (WK.of w) w (fa env c s)
+  | _, .band a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s => fa env c s && fb env c s
+  | _, .bor a b => opt2 (compileE F fm a) (compileE F fm b) fun fa fb env c s => fa env c s || fb env c s
+  | _, .bnot a => (compileE F fm a).map fun fa env c s => !fa env c s
+  | _, .ite b x y => opt3 (compileE F fm b) (compileE F fm x) (compileE F fm y) fun fb fx fy env c s =>
     if fb env c s then fx env c s else fy env c s
   | _, .priv => none
   | _, .csrOK _ _ => none
@@ -673,22 +857,22 @@ def compileE {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) {Γ : List Ty} :
 /-- A statement as code: given the fields, the context, the state before the instruction and the
 current state, the outcome and the state after, or `none` when a memory access declines. The outer
 `none`: a constructor it does not compile. -/
-def compileS {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) :
+def compileS {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (fm : List FForm) :
     {Γ : List Ty} → Stmt S C Γ → Option (REnv Γ → χ → τ → τ → Option (Outcome C S.xlen × τ))
   | _, .ret => some fun _ _ _ s => some (.retire, s)
-  | _, .trap e v => (compileE F v).map fun fv env c s0 s => some (.trap e (Word.abs (fv env c s0)), s)
-  | _, .wreg r v k => opt3 (compileE F r) (compileE F v) (compileS F k) fun fr fv fk env c s0 s =>
+  | _, .trap e v => (compileE F fm v).map fun fv env c s0 s => some (.trap e (Word.abs (fv env c s0)), s)
+  | _, .wreg r v k => opt3 (compileE F fm r) (compileE F fm v) (compileS F fm k) fun fr fv fk env c s0 s =>
     fk env c s0 (F.wrReg c s (fr env c s0) (fv env c s0))
-  | _, .setpc v k => opt2 (compileE F v) (compileS F k) fun fv fk env c s0 s =>
+  | _, .setpc v k => opt2 (compileE F fm v) (compileS F fm k) fun fv fk env c s0 s =>
     fk env c s0 (F.setPc c s (fv env c s0))
   | _, .wcsr _ _ _ => none
-  | _, .ite b x y => opt3 (compileE F b) (compileS F x) (compileS F y) fun fb fx fy env c s0 s =>
+  | _, .ite b x y => opt3 (compileE F fm b) (compileS F fm x) (compileS F fm y) fun fb fx fy env c s0 s =>
     if fb env c s0 then fx env c s0 s else fy env c s0 s
-  | _, .load n a k => opt2 (compileE F a) (compileS F k) fun fa fk env c s0 s =>
+  | _, .load n a k => opt2 (compileE F fm a) (compileS F (.low :: fm) k) fun fa fk env c s0 s =>
     match F.rdMem c s n (fa env c s0) with
     | some v => fk (.cons v env) c s0 s
     | none => none
-  | _, .store n a v k => opt3 (compileE F a) (compileE F v) (compileS F k) fun fa fv fk env c s0 s =>
+  | _, .store n a v k => opt3 (compileE F fm a) (compileE F fm v) (compileS F fm k) fun fa fv fk env c s0 s =>
     match F.wrMem c s n (fa env c s0) (fv env c s0) with
     | some s' => fk env c s0 s'
     | none => none
@@ -697,36 +881,36 @@ def compileS {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) :
   | _, .xret _ => none
   | _, .illegal => some fun _ _ _ s => some (.illegal, s)
   | _, .wait => some fun _ _ _ s => some (.wait, s)
-  | _, .trapAt e a => (compileE F a).map fun fa env c s0 s => some (.trapAt e (Word.abs (fa env c s0)), s)
+  | _, .trapAt e a => (compileE F fm a).map fun fa env c s0 s => some (.trapAt e (Word.abs (fa env c s0)), s)
 
 /-- One instruction as code, from the state `s` with the fields `env` and the context `c`: the
 outcome and the state after, or `none` (not compiled, or an access the target declines). -/
-@[inline] def compileRun {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) {Γ : List Ty} (t : Stmt S C Γ)
-    (env : REnv Γ) (c : χ) (s : τ) : Option (Outcome C S.xlen × τ) :=
-  match compileS F t with
+@[inline] def compileRun {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (fm : List FForm) {Γ : List Ty}
+    (t : Stmt S C Γ) (env : REnv Γ) (c : χ) (s : τ) : Option (Outcome C S.xlen × τ) :=
+  match compileS F fm t with
   | some f => f env c s s
   | none => none
 
 /-- A statement as code in continuation style: given the fields, the context, the state before the
 instruction, the current state, a continuation `k` for the outcome and the state after, and `kf` for an
 access the target declines, the code ends in a call of `k` or `kf`. The outer `none`: as `compileS`. -/
-def compileK {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (ρ : Type) :
+def compileK {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (ρ : Type) (fm : List FForm) :
     {Γ : List Ty} → Stmt S C Γ →
       Option (REnv Γ → χ → τ → τ → (Outcome C S.xlen → τ → ρ) → (Unit → ρ) → ρ)
   | _, .ret => some fun _ _ _ s k _ => k .retire s
-  | _, .trap e v => (compileE F v).map fun fv env c s0 s k _ => k (.trap e (Word.abs (fv env c s0))) s
-  | _, .wreg r v t => opt3 (compileE F r) (compileE F v) (compileK F ρ t) fun fr fv ft env c s0 s k kf =>
+  | _, .trap e v => (compileE F fm v).map fun fv env c s0 s k _ => k (.trap e (Word.abs (fv env c s0))) s
+  | _, .wreg r v t => opt3 (compileE F fm r) (compileE F fm v) (compileK F ρ fm t) fun fr fv ft env c s0 s k kf =>
     ft env c s0 (F.wrReg c s (fr env c s0) (fv env c s0)) k kf
-  | _, .setpc v t => opt2 (compileE F v) (compileK F ρ t) fun fv ft env c s0 s k kf =>
+  | _, .setpc v t => opt2 (compileE F fm v) (compileK F ρ fm t) fun fv ft env c s0 s k kf =>
     ft env c s0 (F.setPc c s (fv env c s0)) k kf
   | _, .wcsr _ _ _ => none
-  | _, .ite b x y => opt3 (compileE F b) (compileK F ρ x) (compileK F ρ y) fun fb fx fy env c s0 s k kf =>
+  | _, .ite b x y => opt3 (compileE F fm b) (compileK F ρ fm x) (compileK F ρ fm y) fun fb fx fy env c s0 s k kf =>
     if fb env c s0 then fx env c s0 s k kf else fy env c s0 s k kf
-  | _, .load n a t => opt2 (compileE F a) (compileK F ρ t) fun fa ft env c s0 s k kf =>
+  | _, .load n a t => opt2 (compileE F fm a) (compileK F ρ (.low :: fm) t) fun fa ft env c s0 s k kf =>
     match F.rdMem c s n (fa env c s0) with
     | some v => ft (.cons v env) c s0 s k kf
     | none => kf ()
-  | _, .store n a v t => opt3 (compileE F a) (compileE F v) (compileK F ρ t) fun fa fv ft env c s0 s k kf =>
+  | _, .store n a v t => opt3 (compileE F fm a) (compileE F fm v) (compileK F ρ fm t) fun fa fv ft env c s0 s k kf =>
     match F.wrMem c s n (fa env c s0) (fv env c s0) with
     | some s' => ft env c s0 s' k kf
     | none => kf ()
@@ -735,13 +919,14 @@ def compileK {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (ρ : Type) :
   | _, .xret _ => none
   | _, .illegal => some fun _ _ _ s k _ => k .illegal s
   | _, .wait => some fun _ _ _ s k _ => k .wait s
-  | _, .trapAt e a => (compileE F a).map fun fa env c s0 s k _ => k (.trapAt e (Word.abs (fa env c s0))) s
+  | _, .trapAt e a => (compileE F fm a).map fun fa env c s0 s k _ => k (.trapAt e (Word.abs (fa env c s0))) s
 
 /-- One instruction as code in continuation style, from the state `s`: `k` of the outcome and the
 state after, or `kf ()` (not compiled, or an access the target declines). -/
-@[inline] def compileRunK {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (ρ : Type) {Γ : List Ty}
-    (t : Stmt S C Γ) (env : REnv Γ) (c : χ) (s : τ) (k : Outcome C S.xlen → τ → ρ) (kf : Unit → ρ) : ρ :=
-  match compileK F ρ t with
+@[inline] def compileRunK {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (ρ : Type) (fm : List FForm)
+    {Γ : List Ty} (t : Stmt S C Γ) (env : REnv Γ) (c : χ) (s : τ) (k : Outcome C S.xlen → τ → ρ)
+    (kf : Unit → ρ) : ρ :=
+  match compileK F ρ fm t with
   | some f => f env c s s k kf
   | none => kf ()
 
@@ -762,12 +947,13 @@ variable {S : Sig} {C χ τ σ : Type} {F : FIface S C χ τ} {I : Iface S C σ}
   {Ok : χ → τ → Prop}
 
 /-- Every expression the compiler compiles: its code's value is the expression's value on the view. -/
-theorem compileE_sound (hF : F.Sound I V Ok) {c : χ} {s : τ} (hs : Ok c s) {Γ : List Ty} (env : REnv Γ) :
-    ∀ {t : Ty} (e : Expr S Γ t) (f : REnv Γ → χ → τ → Rep t), compileE F e = some f →
-      Rep.abs (f env c s) = e.eval I env.abs (V c s) := by
+theorem compileE_sound (hF : F.Sound I V Ok) {c : χ} {s : τ} (hs : Ok c s) {Γ : List Ty} (env : REnv Γ)
+    {fm : List FForm} (hfm : env.Holds fm) :
+    ∀ {t : Ty} (e : Expr S Γ t) (f : REnv Γ → χ → τ → Rep t), compileE F fm e = some f →
+      Rep.abs (f env c s) = e.eval I (env.absF fm) (V c s) := by
   intro t e
   induction e with
-  | var x => intro f h; simp only [compileE, Option.some.injEq] at h; subst h; exact REnv.abs_get env x
+  | var x => intro f h; simp only [compileE, Option.some.injEq] at h; subst h; exact REnv.absF_get env x
   | const k => intro f h; simp only [compileE, Option.some.injEq] at h; subst h; exact WK.abs_ofBV _ _ (WK.of_fits _) k
   | bconst b => intro f h; simp only [compileE, Option.some.injEq] at h; subst h; rfl
   | pc => intro f h; simp only [compileE, Option.some.injEq] at h; subst h; exact hF.pc hs
@@ -888,20 +1074,45 @@ theorem compileE_sound (hF : F.Sound I V Ok) {c : χ} {s : τ} (hs : Ok c s) {Γ
     show (Rep.abs (fa env c s)).setWidth v = _
     rw [iha fa ha]; rfl
   | sext v a iha =>
-    intro f h; obtain ⟨fa, ha, rfl⟩ := map_some h
-    refine (WK.sext_abs _ _ _ _ (WK.of_fits _) (WK.of_fits _) _).trans ?_
-    show (Rep.abs (fa env c s)).signExtend v = _
-    rw [iha fa ha]; rfl
+    intro f h
+    simp only [compileE] at h
+    split at h
+    · rename_i x hx
+      simp only [Option.some.injEq] at h; subst h
+      obtain ⟨rfl, hz⟩ := sextVar?_some hx
+      have hc := hfm.get x
+      have hv := REnv.absF_get (fm := fm) env x
+      rw [hz] at hc hv
+      refine (WK.sextS_abs _ _ _ _ (WK.of_fits _) (WK.of_fits _) _ hc).trans ?_
+      have hv' : Rep.abs (env.get x) = (env.absF fm).get x := hv
+      show (Rep.abs (env.get x)).signExtend v = _
+      rw [hv']; rfl
+    · obtain ⟨fa, ha, rfl⟩ := map_some h
+      refine (WK.sext_abs _ _ _ _ (WK.of_fits _) (WK.of_fits _) _).trans ?_
+      show (Rep.abs (fa env c s)).signExtend v = _
+      rw [iha fa ha]; rfl
   | extract start len a iha =>
     intro f h; obtain ⟨fa, ha, rfl⟩ := map_some h
     refine (WK.extract_abs _ _ _ _ _ (WK.of_fits _) (WK.of_fits _) _).trans ?_
     show (Rep.abs (fa env c s)).extractLsb' start len = _
     rw [iha fa ha]; rfl
   | concat a b iha ihb =>
-    intro f h; obtain ⟨fa, fb, ha, hb, rfl⟩ := opt2_some h
-    refine (WK.concat_abs _ _ _ _ _ (WK.of_fits _) _ _).trans ?_
-    show Rep.abs (fa env c s) ++ Rep.abs (fb env c s) = _
-    rw [iha fa ha, ihb fb hb]; rfl
+    intro f h
+    simp only [compileE] at h
+    split at h
+    · rename_i x hx
+      obtain ⟨fb, hb, rfl⟩ := map_some h
+      obtain ⟨rfl, hz⟩ := shlVar?_some hx
+      have hc := hfm.get x
+      have hv := REnv.absF_get (fm := fm) env x
+      rw [hz] at hc hv
+      refine (WK.concatS_abs _ _ _ _ _ (WK.of_fits _) (WK.of_fits _) (WK.of_fits _) _ _ hc).trans ?_
+      show Rep.abs ((FForm.shl _).val (env.get x)) ++ Rep.abs (fb env c s) = _
+      rw [hv, ihb fb hb]; rfl
+    · obtain ⟨fa, fb, ha, hb, rfl⟩ := opt2_some h
+      refine (WK.concat_abs _ _ _ _ _ (WK.of_fits _) _ _).trans ?_
+      show Rep.abs (fa env c s) ++ Rep.abs (fb env c s) = _
+      rw [iha fa ha, ihb fb hb]; rfl
   | ofBool b ihb =>
     intro f h; obtain ⟨fb, hb, rfl⟩ := map_some h
     refine (WK.ofBool_abs _ (WK.of_fits _) _).trans ?_
@@ -941,7 +1152,7 @@ theorem compileE_sound (hF : F.Sound I V Ok) {c : χ} {s : τ} (hs : Ok c s) {Γ
     rw [iha fa ha]; rfl
   | ite b x y ihb ihx ihy =>
     intro f h; obtain ⟨fb, fx, fy, hb, hx, hy, rfl⟩ := opt3_some h
-    have e : fb env c s = b.eval I env.abs (V c s) := ihb fb hb
+    have e : fb env c s = b.eval I (env.absF fm) (V c s) := ihb fb hb
     show Rep.abs (if fb env c s then fx env c s else fy env c s) = _
     simp only [Expr.eval]
     rw [← e]
@@ -954,119 +1165,120 @@ theorem compileE_sound (hF : F.Sound I V Ok) {c : χ} {s : τ} (hs : Ok c s) {Γ
 /-- Every statement the compiler compiles: when its code returns an outcome and a state, the statement
 run on the views gives the same outcome and the view of that state. -/
 theorem compileS_sound (hF : F.Sound I V Ok) {c : χ} {s0 : τ} (h0 : Ok c s0) :
-    ∀ {Γ : List Ty} (t : Stmt S C Γ) (f : REnv Γ → χ → τ → τ → Option (Outcome C S.xlen × τ))
-      (env : REnv Γ) (s : τ), compileS F t = some f → Ok c s →
+    ∀ {Γ : List Ty} (t : Stmt S C Γ) (fm : List FForm) (f : REnv Γ → χ → τ → τ → Option (Outcome C S.xlen × τ))
+      (env : REnv Γ) (s : τ), compileS F fm t = some f → env.Holds fm → Ok c s →
       ∀ {o : Outcome C S.xlen} {s' : τ}, f env c s0 s = some (o, s') →
-        Ok c s' ∧ t.exec I (V c s0) env.abs (V c s) = (o, V c s') := by
+        Ok c s' ∧ t.exec I (V c s0) (env.absF fm) (V c s) = (o, V c s') := by
   intro Γ t
   induction t with
   | ret =>
-    intro f env s h hs o s' hr
+    intro fm f env s h hfm hs o s' hr
     simp only [compileS, Option.some.injEq] at h; subst h
     simp only [Option.some.injEq, Prod.mk.injEq] at hr; obtain ⟨rfl, rfl⟩ := hr
     exact ⟨hs, rfl⟩
   | trap e v =>
-    intro f env s h hs o s' hr
+    intro fm f env s h hfm hs o s' hr
     obtain ⟨fv, hv, rfl⟩ := map_some h
     simp only [Option.some.injEq, Prod.mk.injEq] at hr; obtain ⟨rfl, rfl⟩ := hr
     refine ⟨hs, ?_⟩
-    have e := compileE_sound hF h0 env v fv hv
+    have e := compileE_sound hF h0 env hfm v fv hv
     simp only [Stmt.exec]
     rw [← e]; rfl
   | wreg r v k ih =>
-    intro f env s h hs o s' hr
+    intro fm f env s h hfm hs o s' hr
     obtain ⟨fr, fv, fk, hr', hv, hk, rfl⟩ := opt3_some h
     obtain ⟨hs1, hv1⟩ := hF.wrReg (fr env c s0) (fv env c s0) hs
-    obtain ⟨hs', he⟩ := ih fk env _ hk hs1 hr
+    obtain ⟨hs', he⟩ := ih fm fk env _ hk hfm hs1 hr
     refine ⟨hs', ?_⟩
     simp only [Stmt.exec]
-    rw [← compileE_sound hF h0 env r fr hr', ← compileE_sound hF h0 env v fv hv]
-    show k.exec I (V c s0) env.abs (I.wrReg (V c s) (Word.abs (fr env c s0)) (Word.abs (fv env c s0))) = _
+    rw [← compileE_sound hF h0 env hfm r fr hr', ← compileE_sound hF h0 env hfm v fv hv]
+    show k.exec I (V c s0) (env.absF fm) (I.wrReg (V c s) (Word.abs (fr env c s0)) (Word.abs (fv env c s0))) = _
     rw [← hv1]; exact he
   | setpc v k ih =>
-    intro f env s h hs o s' hr
+    intro fm f env s h hfm hs o s' hr
     obtain ⟨fv, fk, hv, hk, rfl⟩ := opt2_some h
     obtain ⟨hs1, hv1⟩ := hF.setPc (fv env c s0) hs
-    obtain ⟨hs', he⟩ := ih fk env _ hk hs1 hr
+    obtain ⟨hs', he⟩ := ih fm fk env _ hk hfm hs1 hr
     refine ⟨hs', ?_⟩
     simp only [Stmt.exec]
-    rw [← compileE_sound hF h0 env v fv hv]
-    show k.exec I (V c s0) env.abs (I.setPc (V c s) (Word.abs (fv env c s0))) = _
+    rw [← compileE_sound hF h0 env hfm v fv hv]
+    show k.exec I (V c s0) (env.absF fm) (I.setPc (V c s) (Word.abs (fv env c s0))) = _
     rw [← hv1]; exact he
-  | wcsr _ _ _ _ => intro f env s h; simp [compileS] at h
+  | wcsr _ _ _ _ => intro fm f env s h; simp [compileS] at h
   | ite b x y ihx ihy =>
-    intro f env s h hs o s' hr
+    intro fm f env s h hfm hs o s' hr
     obtain ⟨fb, fx, fy, hb, hx, hy, rfl⟩ := opt3_some h
-    have e : fb env c s0 = b.eval I env.abs (V c s0) := compileE_sound hF h0 env b fb hb
+    have e : fb env c s0 = b.eval I (env.absF fm) (V c s0) := compileE_sound hF h0 env hfm b fb hb
     simp only [Stmt.exec]
     rw [← e]
     simp only at hr
     split
-    · rename_i hc; rw [ite_eq_left hc] at hr; exact ihx fx env s hx hs hr
-    · rename_i hc; rw [ite_eq_right hc] at hr; exact ihy fy env s hy hs hr
+    · rename_i hc; rw [ite_eq_left hc] at hr; exact ihx fm fx env s hx hfm hs hr
+    · rename_i hc; rw [ite_eq_right hc] at hr; exact ihy fm fy env s hy hfm hs hr
   | load n a k ih =>
-    intro f env s h hs o s' hr
+    intro fm f env s h hfm hs o s' hr
     obtain ⟨fa, fk, ha, hk, rfl⟩ := opt2_some h
     simp only at hr
     split at hr
     · rename_i v hm
       have hrd := hF.rdMem n (fa env c s0) v hs hm
-      obtain ⟨hs', he⟩ := ih fk (.cons v env) s hk hs hr
+      obtain ⟨hs', he⟩ := ih (.low :: fm) fk (.cons v env) s hk ⟨trivial, hfm⟩ hs hr
       refine ⟨hs', ?_⟩
       simp only [Stmt.exec]
-      rw [← compileE_sound hF h0 env a fa ha]
+      rw [← compileE_sound hF h0 env hfm a fa ha]
       show (match I.rdMem (V c s) n (Word.abs (fa env c s0)) with
-        | .ok v => k.exec I (V c s0) (.cons v env.abs) (V c s)
+        | .ok v => k.exec I (V c s0) (.cons v (env.absF fm)) (V c s)
         | .error e => (.trap e (Word.abs (fa env c s0)), V c s)) = _
       rw [hrd]; exact he
     · simp at hr
   | store n a v k ih =>
-    intro f env s h hs o s' hr
+    intro fm f env s h hfm hs o s' hr
     obtain ⟨fa, fv, fk, ha, hv, hk, rfl⟩ := opt3_some h
     simp only at hr
     split at hr
     · rename_i s1 hm
       obtain ⟨hs1, hwr⟩ := hF.wrMem n (fa env c s0) (fv env c s0) s1 hs hm
-      obtain ⟨hs', he⟩ := ih fk env s1 hk hs1 hr
+      obtain ⟨hs', he⟩ := ih fm fk env s1 hk hfm hs1 hr
       refine ⟨hs', ?_⟩
       simp only [Stmt.exec]
-      rw [← compileE_sound hF h0 env a fa ha, ← compileE_sound hF h0 env v fv hv]
+      rw [← compileE_sound hF h0 env hfm a fa ha, ← compileE_sound hF h0 env hfm v fv hv]
       show (match I.wrMem (V c s) n (Word.abs (fa env c s0)) (Word.abs (fv env c s0)) with
-        | (none, s') => k.exec I (V c s0) env.abs s'
+        | (none, s') => k.exec I (V c s0) (env.absF fm) s'
         | (some e, s') => (.trap e (Word.abs (fa env c s0)), s')) = _
       rw [hwr]; exact he
     · simp at hr
-  | rdcsr _ _ _ => intro f env s h; simp [compileS] at h
-  | wrcsr _ _ _ _ => intro f env s h; simp [compileS] at h
-  | xret _ _ => intro f env s h; simp [compileS] at h
+  | rdcsr _ _ _ => intro fm f env s h; simp [compileS] at h
+  | wrcsr _ _ _ _ => intro fm f env s h; simp [compileS] at h
+  | xret _ _ => intro fm f env s h; simp [compileS] at h
   | illegal =>
-    intro f env s h hs o s' hr
+    intro fm f env s h hfm hs o s' hr
     simp only [compileS, Option.some.injEq] at h; subst h
     simp only [Option.some.injEq, Prod.mk.injEq] at hr; obtain ⟨rfl, rfl⟩ := hr
     exact ⟨hs, rfl⟩
   | wait =>
-    intro f env s h hs o s' hr
+    intro fm f env s h hfm hs o s' hr
     simp only [compileS, Option.some.injEq] at h; subst h
     simp only [Option.some.injEq, Prod.mk.injEq] at hr; obtain ⟨rfl, rfl⟩ := hr
     exact ⟨hs, rfl⟩
   | trapAt e a =>
-    intro f env s h hs o s' hr
+    intro fm f env s h hfm hs o s' hr
     obtain ⟨fa, ha, rfl⟩ := map_some h
     simp only [Option.some.injEq, Prod.mk.injEq] at hr; obtain ⟨rfl, rfl⟩ := hr
     refine ⟨hs, ?_⟩
-    have e := compileE_sound hF h0 env a fa ha
+    have e := compileE_sound hF h0 env hfm a fa ha
     simp only [Stmt.exec]
     rw [← e]; rfl
 
 /-- **The compiler's theorem**, for every term: when the code of `t` returns an outcome and a state,
 `t` run on the view gives the same outcome and the view of that state, which keeps `Ok`. -/
-theorem compileRun_sound (hF : F.Sound I V Ok) {Γ : List Ty} (t : Stmt S C Γ) (env : REnv Γ) (c : χ) (s : τ)
-    (hs : Ok c s) {o : Outcome C S.xlen} {s' : τ} (h : compileRun F t env c s = some (o, s')) :
-    Ok c s' ∧ t.run I env.abs (V c s) = (o, V c s') := by
+theorem compileRun_sound (hF : F.Sound I V Ok) {fm : List FForm} {Γ : List Ty} (t : Stmt S C Γ) (env : REnv Γ)
+    (c : χ) (s : τ) (hs : Ok c s) (hfm : env.Holds fm) {o : Outcome C S.xlen} {s' : τ}
+    (h : compileRun F fm t env c s = some (o, s')) :
+    Ok c s' ∧ t.run I (env.absF fm) (V c s) = (o, V c s') := by
   unfold compileRun at h
   split at h
   · rename_i f hf
-    exact compileS_sound hF hs t f env s hf hs h
+    exact compileS_sound hF hs t fm f env s hf hfm hs h
   · simp at h
 
 end Sound
@@ -1080,37 +1292,38 @@ variable {S : Sig} {C χ τ : Type} (F : FIface S C χ τ) (ρ : Type)
 /-- **The code in continuation style is the direct code with its continuations**, for every term (by
 induction on `Stmt`): the same constructors compile, and the code calls `k` with what the direct code
 returns, or `kf ()` where it returns `none`. -/
-theorem compileK_eq : ∀ {Γ : List Ty} (t : Stmt S C Γ), compileK F ρ t = (compileS F t).map toK := by
-  intro Γ t
-  induction t with
+theorem compileK_eq : ∀ (fm : List FForm) {Γ : List Ty} (t : Stmt S C Γ),
+    compileK F ρ fm t = (compileS F fm t).map toK := by
+  intro fm Γ t
+  induction t generalizing fm with
   | ret => rfl
   | trap e v =>
     simp only [compileK, compileS]
-    cases compileE F v <;> rfl
+    cases compileE F fm v <;> rfl
   | wreg r v t ih =>
     simp only [compileK, compileS, ih]
-    cases compileE F r <;> cases compileE F v <;> cases compileS F t <;> rfl
+    cases compileE F fm r <;> cases compileE F fm v <;> cases compileS F fm t <;> rfl
   | setpc v t ih =>
     simp only [compileK, compileS, ih]
-    cases compileE F v <;> cases compileS F t <;> rfl
+    cases compileE F fm v <;> cases compileS F fm t <;> rfl
   | wcsr _ _ _ _ => rfl
   | ite b x y ihx ihy =>
     simp only [compileK, compileS, ihx, ihy]
-    cases compileE F b <;> cases compileS F x <;> cases compileS F y <;> try rfl
+    cases compileE F fm b <;> cases compileS F fm x <;> cases compileS F fm y <;> try rfl
     simp only [opt3, Option.map_some, Option.some.injEq]
     funext env c s0 s k kf
     simp only [toK]
     split <;> rfl
   | load n a t ih =>
     simp only [compileK, compileS, ih]
-    cases compileE F a <;> cases compileS F t <;> try rfl
+    cases compileE F fm a <;> cases compileS F (.low :: fm) t <;> try rfl
     simp only [opt2, Option.map_some, Option.some.injEq]
     funext env c s0 s k kf
     simp only [toK]
     split <;> rfl
   | store n a v t ih =>
     simp only [compileK, compileS, ih]
-    cases compileE F a <;> cases compileE F v <;> cases compileS F t <;> try rfl
+    cases compileE F fm a <;> cases compileE F fm v <;> cases compileS F fm t <;> try rfl
     simp only [opt3, Option.map_some, Option.some.injEq]
     funext env c s0 s k kf
     simp only [toK]
@@ -1122,20 +1335,20 @@ theorem compileK_eq : ∀ {Γ : List Ty} (t : Stmt S C Γ), compileK F ρ t = (c
   | wait => rfl
   | trapAt e a =>
     simp only [compileK, compileS]
-    cases compileE F a <;> rfl
+    cases compileE F fm a <;> rfl
 
 /-- **One instruction in continuation style**: `k` of the outcome and state the direct code returns,
 or `kf ()` where it returns `none`. With `compileRun_sound`, the continuation is called only with the
 outcome the term gives on the view and a state whose view is the term's. -/
-theorem compileRunK_eq {Γ : List Ty} (t : Stmt S C Γ) (env : REnv Γ) (c : χ) (s : τ)
+theorem compileRunK_eq (fm : List FForm) {Γ : List Ty} (t : Stmt S C Γ) (env : REnv Γ) (c : χ) (s : τ)
     (k : Outcome C S.xlen → τ → ρ) (kf : Unit → ρ) :
-    compileRunK F ρ t env c s k kf =
-      match compileRun F t env c s with
+    compileRunK F ρ fm t env c s k kf =
+      match compileRun F fm t env c s with
       | some (o, s') => k o s'
       | none => kf () := by
   unfold compileRunK compileRun
   rw [compileK_eq]
-  cases compileS F t <;> rfl
+  cases compileS F fm t <;> rfl
 
 end Cont
 

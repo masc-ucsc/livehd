@@ -236,13 +236,15 @@ theorem fastIface_sound : fastIface.Sound archIface cview COk where
     · simp at hf
 
 /-- **The compiler's theorem for RISC-V on `Fast`'s state.** When the code of a term `t` with the fields
-`env` returns an outcome `o` and a state `s'` from the start of an instruction at `m`, the term run on
-`Arch`'s machine `preExec m` (the machine `Arch`'s step runs `execute` on) gives `o` and `Arch`'s machine
+`env` (keeping their forms `fm`) returns an outcome `o` and a state `s'` from the start of an
+instruction at `m`, the term run on the fields' values (`env.absF fm`) on `Arch`'s machine `preExec m`
+(the machine `Arch`'s step runs `execute` on) gives `o` and `Arch`'s machine
 `afterExec (view m).1 s'.npc s'.x s'.pages`; and `s'` keeps its registers and pages in shape. -/
-theorem compileRun_arch (m : M) (h : Inv m) {Γ : List Ty} (t : Stmt isemSig ExceptionType Γ) (env : REnv Γ)
-    {o : Outcome ExceptionType 32} {s' : CS} (hc : compileRun fastIface t env m (start m) = some (o, s')) :
-    COk m s' ∧ archRun t env.abs (preExec m) = (toResult o, afterExec (view m).1 s'.npc s'.x s'.pages) := by
-  obtain ⟨hok, hrun⟩ := compileRun_sound fastIface_sound t env m (start m) (cok_start m h) hc
+theorem compileRun_arch (m : M) (h : Inv m) {fm : List FForm} {Γ : List Ty} (t : Stmt isemSig ExceptionType Γ)
+    (env : REnv Γ) (hfm : env.Holds fm) {o : Outcome ExceptionType 32} {s' : CS}
+    (hc : compileRun fastIface fm t env m (start m) = some (o, s')) :
+    COk m s' ∧ archRun t (env.absF fm) (preExec m) = (toResult o, afterExec (view m).1 s'.npc s'.x s'.pages) := by
+  obtain ⟨hok, hrun⟩ := compileRun_sound fastIface_sound t env m (start m) (cok_start m h) hfm hc
   refine ⟨hok, ?_⟩
   unfold archRun
   rw [← cview_start m, hrun]

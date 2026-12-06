@@ -131,12 +131,16 @@ gives the same outcome and the view of that state. `compileK t` is the same code
 style: each branch ends in a continuation, `k o s'` for the outcome and the state after or `kf ()`
 where an access declines, so a caller that inlines it builds no outcome or state where the branches
 join; `compileRunK_eq` (from `compileK_eq`, by induction on `Stmt`): it is the direct code with its
-continuations.
+continuations. The fields' forms (`FForm`): what the engine promises about each field's word (`sext`:
+the field sign-extended; `shl v`: the field shifted up by `v`, zeros below); `sext 32` of a `sext` field
+is the word itself, and a `shl v` field's concatenation with `v` low bits is the word or-ed with them;
+the theorems take the promise as a hypothesis (`env.Holds fm`) and give the term the fields' values
+through their forms (`env.absF fm`).
 
-`LIFT/ISemGen.lean`: `isem_gen F unfolding <helpers> for <terms>` specializes the compiler on each
+`LIFT/ISemGen.lean`: `isem_gen F forms P unfolding <helpers> for <terms>` specializes the compiler on each
 closed term (partial evaluation with the unfolding restricted to the compiler, `F` and the helpers)
 and emits `gen_NAME` in continuation style with `gen_NAME.eq : gen_NAME … k kf = compileRunK F ρ
-sem_NAME … k kf`, proved by `rfl`.
+fm sem_NAME … k kf` (`fm`: the policy `P` on the term's fields' sorts), proved by `rfl`.
 
 ## Next
 

@@ -82,6 +82,14 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 -- branches join) is the direct code with its continuations, for every term
 #audit_axioms LIFT.ISem.compileK_eq
 #audit_axioms LIFT.ISem.compileRunK_eq
+-- the fields' forms (the engine's promise about a field's word, the theorems' hypothesis `REnv.Holds`):
+-- a sign-extended immediate is used as it is, an upper immediate in place is or-ed with its low part
+#audit_axioms LIFT.ISem.WK.sextS_abs
+#audit_axioms LIFT.ISem.WK.concatS_abs
+#audit_axioms LIFT.ISem.REnv.Holds.get
+#audit_axioms LIFT.ISem.REnv.absF_get
+#audit_axioms LIFT.ISem.sextVar?_some
+#audit_axioms LIFT.ISem.shlVar?_some
 -- the RTL link (`RTL.lean`, milestone M3a): an engine with the contract has the reference's events;
 -- the model's refinement from one obligation per step; an engine's streams equal a design's that
 -- passes its refinement-map check (verdicts of any route, fp verdicts), as a prefix, and its results
