@@ -474,6 +474,12 @@ sh_test(
 )
 
 sh_test(
+    name = "lhd_sim_print_pool_test",
+    srcs = ["lhd_sim_print_pool_test.sh"],
+    data = ["//lhd"],
+)
+
+sh_test(
     name = "lhd_sim_restart_pre_read_test",
     srcs = ["lhd_sim_restart_pre_read_test.sh"],
     data = ["//lhd"],
