@@ -18,6 +18,7 @@ import LIFTRVSail.Bridge.ClassIMT
 import LIFTRVSail.Bridge.ClassS
 import LIFTRVSail.Bridge.Interrupt
 import LIFTRVSail.Bridge.FetchFault
+import LIFTRVSail.Bridge.ClassSI
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the relation and its register writes
@@ -586,3 +587,24 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Bridge.stepNext_fetchFault
 #audit_axioms LIFTRVSail.Bridge.StepFetchFault.agree
 #audit_axioms LIFTRVSail.Bridge.fetchFaultResult_htif
+-- runs with interrupts and fetch faults, to the program's end (ClassSI.lean)
+#audit_axioms LIFTRVSail.Bridge.StepS.toStepSI
+#audit_axioms LIFTRVSail.Bridge.StepSI.agree
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_classSI
+#audit_axioms LIFTRVSail.Bridge.try_step_eq_classSI
+#audit_axioms LIFTRVSail.Bridge.StepIntr.toStepSIR
+#audit_axioms LIFTRVSail.Bridge.StepFetchFault.toStepSIR
+#audit_axioms LIFTRVSail.Bridge.stepSIR_run
+#audit_axioms LIFTRVSail.Bridge.stepSIE_end
+#audit_axioms LIFTRVSail.Bridge.ClassSRun.toClassSIRun
+#audit_axioms LIFTRVSail.Bridge.ClassSEnd.toClassSIEnd
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_on_classSI
+#audit_axioms LIFTRVSail.Bridge.sail_loop_on_classSI
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_on_classSI
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_from_image_classSI
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_to_end_classSI
+#audit_axioms LIFTRVSail.Bridge.sail_loop_to_end_classSI
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_classSI
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_to_end_from_image_classSI
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_to_end_from_image_classSI
+#audit_axioms LIFTRVSail.Bridge.lift_exit_eq_sail_to_end_classSI

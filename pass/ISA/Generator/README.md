@@ -185,9 +185,10 @@ no change to the run. Runs of ClassS steps go from a program image to the progra
 
 - The ROM: `Rel` relates RAM bytes only, and Sail's memory has no ROM byte at the oracle's start
   (route README).
-- For M4, interrupts and compressed instructions. A pending interrupt is a step of its own
-  (`handle_interrupt`, not an instruction's `execute`); like every other class of steps it enters the
-  run theorems through `StepAgree`, with no change to the run.
+- For M4, compressed instructions. Since M4's interrupts and fetch faults a pending interrupt is a step of
+  its own (`handle_interrupt`, not an instruction's `execute`) that enters the run theorems through
+  `StepAgree`, with no change to the run, and so is a fetch that fails (route README;
+  `Bridge/ClassSI.lean`).
 
 ## G3 (done): the verified compiler `ISem` → fast code, and the engine `gen`
 
