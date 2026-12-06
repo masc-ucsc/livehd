@@ -2,13 +2,15 @@
 /-
 # lift_run: LIFT's RISC-V simulator (route 1)
 
-    lift_run <elf> [engine:fast|arch] [max:N] [stats] [log:commits:<file>]
+    lift_run <elf> [engine:fast|arch|gen] [max:N] [stats] [log:commits:<file>]
 
 Runs a RISC-V ELF on one of route 1's engines (`LIFTRVSail/Engine.lean`,
 `pass/ISA/formats/isa_engine.md`), chosen by `engine:<name>`:
 - `fast` (the default): `Fast` (`LIFTRVSail/Fast`), the simulator, proved to step as `Arch`
   (`Proof/ArchFast.lean`);
-- `arch`: `Arch` itself, the reference, slow (its memory is a function of the writes).
+- `arch`: `Arch` itself, the reference, slow (its memory is a function of the writes);
+- `gen` (milestone G3): `Fast`'s state and decoder, with the functions generated from the `ISem` terms
+  (`Gen/Step.lean`), proved to step as `Arch` through the compiler's theorem (`EngineSound.lean`).
 `Arch` mirrors Sail RISC-V's RV32IMC configuration (`Sail/intake/configs/rv32imc_lift.json`). Every
 engine the selector returns runs `Arch`'s driver loop (`EngineSound.lean`, `selectEngine_run`).
 
@@ -30,7 +32,8 @@ PASS, 1 otherwise, 2 on a usage or load error (an unknown engine included).
 Options:
 - `stats` adds the engine's counters, ` <name>=<n>` each, then the first one's share of the steps,
   ` <name>_pct=<p>`. `fast`: ` fast=<n> slow=<n> fast_pct=<p>`, the steps taken on the fast path and
-  on the slow path (`Arch`'s own step). `arch`: ` arch=<n> arch_pct=<p>`.
+  on the slow path (`Arch`'s own step). `arch`: ` arch=<n> arch_pct=<p>`. `gen`:
+  ` gen=<n> slow=<n> gen_pct=<p>`.
 - `log:commits:<file>` writes the commit log, one line per retired instruction, in Spike's
   `--log-commits` format (`formats/commit_log.md`), the same text on every engine. It runs one step
   at a time (`IsaEngine.logRun`), so it is slower.

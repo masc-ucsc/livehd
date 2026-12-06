@@ -12,11 +12,15 @@ Kernel-only, gated in `LIFTRVSail/Audit.lean`.
   its counting run `Fast.runStats` runs as `Fast.run` (`runStats_run`).
 - `archEngine_sound`: `arch` has the contract, with no invariant: `Arch`'s step is the reference's
   step, and `compactX a = a`.
-- `fastEngine_run_view`, `archEngine_run_view`: each engine's run in the form of M2.3's
+- `genEngine_sound` (milestone G3): `gen` has the contract, with `Fast`'s invariant: its step is
+  `Arch`'s driver step on the view (`Gen.genStep_view`, from the compiler's theorem, `semOf.sound` and
+  the slow path's lemma, `Gen/Sound.lean`), its loop is `runByStep` on that step (`Gen.genLoop_eq`),
+  and its counting run is its run (`Gen.genRunStats_run`).
+- `fastEngine_run_view`, `archEngine_run_view`, `genEngine_run_view`: each engine's run in the form of M2.3's
   `Fast.runN_view`: `(view (run s n).1, (run s n).2) = Fast.archRunN n (view s)`.
 - `selectEngine_sound`, `selectEngine_run`: every engine the selector returns has the contract, and
   `lift_run engine:<name>` runs `Arch`'s driver loop from `archStart`, assuming the loaded pages are
-  well formed (`PagesOK`: `fast` needs it for its invariant, `arch` does not).
+  well formed (`PagesOK`: `fast` and `gen` need it for their invariant, `arch` does not).
 - `selectEngine_loaded`, `selectEngine_run_image`: the same with no assumption. The loader is proved
   (`Proof/Loader.lean`: `pagesOf_ok`), so every loaded state has its engine's invariant, and the
   start is `Arch.init` on the image's memory (`archStart_image`, `imageMem`).
@@ -24,6 +28,7 @@ Kernel-only, gated in `LIFTRVSail/Audit.lean`.
 import LIFTRVSail.Engine
 import LIFTRVSail.Proof.ArchFast
 import LIFTRVSail.Proof.Loader
+import LIFTRVSail.Gen.Sound
 
 namespace LIFTRVSail
 
@@ -129,6 +134,36 @@ theorem archEngine_run_view (s : RefState) (n : Nat) :
     (archEngine.view (archEngine.run s n).1, (archEngine.run s n).2) = Fast.archRunN n (archEngine.view s) := by
   rw [(archEngine_sound.run s trivial n).2, archRef_runN]
 
+/-! ## `gen` -/
+
+/-- `gen`'s run is LIFT's `runByStep` on its step. -/
+theorem genEngine_run (m : Fast.M) (n : Nat) :
+    genEngine.run m n = runByStep Gen.genStep (fun m => m.k.htif.done) n m :=
+  Gen.genLoop_eq n m
+
+/-- **`gen` has the contract**, with `Fast`'s invariant. -/
+theorem genEngine_sound : genEngine.SoundWith archRef Proof.Inv where
+  load img tohost := Fast.view_init _ _ _
+  run m h n := by
+    rw [genEngine_run]
+    exact runByStep_view Gen.genStep (fun m => m.k.htif.done) Fast.view archRef Proof.Inv
+      (fun m h => Gen.genStep_view m h) (fun _ => rfl) n m h
+  stats m n := by
+    show (match Gen.genRunStats m n with
+      | (m', st, left, slow) => ((m', st, left), #[("gen", n - left - slow), ("slow", slow)])).1 = Gen.genRun m n
+    rw [← Gen.genRunStats_run m n]
+  ckpt _ _ h := by simp [genEngine] at h
+
+/-- `gen`'s run in M2.3's form: `n` steps are `n` steps of `Arch`'s driver loop on the view. -/
+theorem genEngine_run_view (m : Fast.M) (h : Proof.Inv m) (n : Nat) :
+    (genEngine.view (genEngine.run m n).1, (genEngine.run m n).2) = Fast.archRunN n (genEngine.view m) := by
+  rw [(genEngine_sound.run m h n).2, archRef_runN]
+
+/-- `gen`'s loaded state has the invariant when the loaded pages are well formed. -/
+theorem genEngine_load_inv (img : HDLProof.Run.Image) (tohost : Option Nat)
+    (hp : Proof.PagesOK (Fast.pagesOf img)) : Proof.Inv (genEngine.load img tohost) :=
+  Fast.init_inv _ _ _ hp
+
 /-! ## The selector -/
 
 /-- **Every engine the selector returns has the contract**, and its loaded state has the invariant
@@ -138,9 +173,10 @@ theorem selectEngine_sound {name : String} {b : AnyEngine RefState} (h : selectE
       ∀ img tohost, Proof.PagesOK (Fast.pagesOf img) → Inv (b.engine.load img tohost) := by
   have hm := (select_mem h).1
   simp only [engines, List.mem_cons, List.mem_nil_iff, or_false] at hm
-  rcases hm with rfl | rfl
+  rcases hm with rfl | rfl | rfl
   · exact ⟨Proof.Inv, fastEngine_sound, fun img tohost hp => fastEngine_load_inv img tohost hp⟩
   · exact ⟨fun _ => True, archEngine_sound, fun _ _ _ => trivial⟩
+  · exact ⟨Proof.Inv, genEngine_sound, fun img tohost hp => genEngine_load_inv img tohost hp⟩
 
 /-- **`lift_run engine:<name>`**: whatever engine the selector returns, its run from the loaded image
 is `Arch`'s driver loop from `archStart` (the plain run and the counting run alike), when the

@@ -16,8 +16,12 @@ Route 1's simulators as LIFT engines (`LIFT/Engine.lean`, `pass/ISA/formats/isa_
   (`compactX`), so a register read never walks back through every earlier write; `compactX a = a`
   (`EngineSound.lean`). Memory stays `Arch`'s function of writes, so a read walks back through the
   stores: a run of millions of stores is slow. Its one counter, `arch`, counts the steps.
+- `genEngine` (milestone G3) runs `Fast`'s state with a step made of `Fast`'s guards and decoder, then
+  the functions `isem_gen` generated from the `ISem` terms (`Gen/Step.lean`), else `Fast`'s slow path;
+  its loop, load, view and commit line are built as `fast`'s; its counters are the steps on the
+  generated functions (`gen`) and on the slow path (`slow`).
 
-Both engines' commit lines are `Fast.commitLineOf` on the state before the step, so their logs are
+The engines' commit lines are `Fast.commitLineOf` on the state before the step, so their logs are
 the same text for the same run.
 
 `selectEngine name` picks one by name (`lift_run engine:<name>`); `defaultEngine` is `fast`.
@@ -28,6 +32,7 @@ selector's: `EngineSound.lean`. What the contract gives on Sail's model:
 -/
 import LIFT.Engine
 import LIFTRVSail.Fast.Log
+import LIFTRVSail.Gen.Step
 
 namespace LIFTRVSail
 
@@ -87,10 +92,24 @@ def archCommitLine (s s' : RefState) : Option String :=
 def archEngine : Engine RefState :=
   IsaEngine.ofStep "arch" archStart archStep (fun s => s.1.htif.done) id archCommitLine
 
+/-! ## `gen`: `Fast`'s decoder and the functions generated from the `ISem` terms (milestone G3) -/
+
+/-- `gen`: `Fast.load`, the run loop `Gen.genRun` (`Fast.loop` with `Gen.genStepF`), the counting loop
+`Gen.genRunStats`, `Fast.view`, `Fast.commitLine`. -/
+def genEngine : Engine Fast.M where
+  name := "gen"
+  load := Fast.load
+  run m n := Gen.genRun m n
+  runStats m n :=
+    match Gen.genRunStats m n with
+    | (m', st, left, slow) => ((m', st, left), #[("gen", n - left - slow), ("slow", slow)])
+  view := Fast.view
+  commitLine := Fast.commitLine
+
 /-! ## Choosing one -/
 
 /-- The engines `lift_run` can run, by name. -/
-def engines : List (AnyEngine RefState) := [⟨_, fastEngine⟩, ⟨_, archEngine⟩]
+def engines : List (AnyEngine RefState) := [⟨_, fastEngine⟩, ⟨_, archEngine⟩, ⟨_, genEngine⟩]
 
 /-- The engine `lift_run` runs when none is named. -/
 def defaultEngine : String := "fast"

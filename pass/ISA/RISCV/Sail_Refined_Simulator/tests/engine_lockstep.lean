@@ -8,7 +8,7 @@
     engine_lockstep <A> <B> runs [count:N] [steps:N] [seed:S] [body:N]
     engine_lockstep <A> <B> <elf> [max:N]
 
-`<A>` and `<B>` name engines (`LIFTRVSail/Engine.lean`: `fast`, `arch`). The harness is
+`<A>` and `<B>` name engines (`LIFTRVSail/Engine.lean`: `fast`, `arch`, `gen`). The harness is
 `LIFTRVSail/EngineLockstep.lean`; `A` is the engine under test (its memory is read at the end), `B`
 the one whose view gives each step's pc, instruction and store bytes. The programs are
 `lift_lockstep`'s (`Oracle/Programs.lean`), assembled in Lean at run time.

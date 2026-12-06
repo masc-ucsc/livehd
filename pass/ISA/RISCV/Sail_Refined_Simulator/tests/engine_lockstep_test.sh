@@ -13,7 +13,12 @@
 #   4. `engine_lockstep fast arch runs`: the self-tests and 20 random programs (seeds 1 to 20) run by
 #      each path lift_run takes (run, runStats, logRun) on both engines: the same end, counters that
 #      add up to the steps, the same commit log;
-#   5. the selector: `lift_run <file> engine:nope` and `engine_lockstep nope arch selftest` exit 2
+#   5. the engine gen (milestone G3: Fast's decoder, then the functions generated from the ISem terms,
+#      else the slow path) against arch and fast: `engine_lockstep gen arch selftest` (the directed
+#      programs, step by step), `engine_lockstep gen fast random count:20` (20 random programs, step
+#      by step against Fast), `engine_lockstep gen arch runs count:5` (whole runs by each path lift_run
+#      takes, on both engines);
+#   6. the selector: `lift_run <file> engine:nope` and `engine_lockstep nope arch selftest` exit 2
 #      and name the engines there are, before reading any file.
 # Prints `PASS engine_lockstep: ...` (exit 0), else one FAIL line per part that failed (exit 1).
 set -uo pipefail
@@ -45,9 +50,13 @@ part control_fast_arch '^PASS engine_lockstep_control: fast against arch: ' fast
 part control_arch_fast '^PASS engine_lockstep_control: arch against fast: ' arch fast control
 part selftest_arch_fast '^PASS engine_lockstep_selftest: arch against fast: ' arch fast selftest
 part runs_fast_arch '^PASS engine_lockstep_runs: fast against arch: ' fast arch runs count:20 steps:2000 seed:1 body:1000
+# gen (G3) against arch and fast
+part selftest_gen_arch '^PASS engine_lockstep_selftest: gen against arch: ' gen arch selftest
+part random_gen_fast '^PASS engine_lockstep_random: gen against fast: ' gen fast random count:20 steps:2000 seed:1 body:1000
+part runs_gen_arch '^PASS engine_lockstep_runs: gen against arch: ' gen arch runs count:5 steps:2000 seed:1 body:1000
 
 # the selector refuses an unknown engine (exit 2, naming the engines) before it reads the file
-want='unknown engine nope (engines: fast, arch)'
+want='unknown engine nope (engines: fast, arch, gen)'
 "$NATROOT/nat/lift_run" "$OUT/no_such.elf" engine:nope > "$OUT/select_lift_run.txt" 2>&1; rc=$?
 if [[ $rc -ne 2 ]] || ! grep -qxF "$want" "$OUT/select_lift_run.txt"; then
   echo "FAIL engine_lockstep: lift_run engine:nope (exit $rc; $OUT/select_lift_run.txt)"; bad=1
@@ -57,4 +66,4 @@ if [[ $rc -ne 2 ]] || ! grep -qxF "$want" "$OUT/select_engine_lockstep.txt"; the
   echo "FAIL engine_lockstep: engine_lockstep nope (exit $rc; $OUT/select_engine_lockstep.txt)"; bad=1
 fi
 [[ $bad -eq 0 ]] || exit 1
-echo "PASS engine_lockstep: the harness's control on both orders, the self-tests with arch under test, whole runs of 29 programs on both engines (run, runStats, logRun), and the selector's refusal (results in $OUT)"
+echo "PASS engine_lockstep: the harness's control on both orders, the self-tests with arch under test, whole runs of 29 programs on both engines (run, runStats, logRun), gen against arch (self-tests, whole runs) and fast (20 random programs), and the selector's refusal (results in $OUT)"

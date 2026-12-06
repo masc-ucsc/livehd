@@ -1,0 +1,145 @@
+/- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
+/-
+# LIFT route 1, `gen`: the step, made of `Fast`'s decoder and the generated functions (milestone G3)
+
+The engine `gen` runs `Fast`'s state (`Fast.M`) with a step made of:
+- `Fast`'s guards (`noIrq`: no interrupt can be taken; `ramOK pc 3`: the fetch reads RAM), its fetch
+  (`rd32`) and its decoder (`fastDecode`), unchanged;
+- for each decoded kind, the function `isem_gen` generated from the kind's `ISem` term (`Gen/Funs.lean`),
+  on the decoder's fields (the U-type immediate, the immediate shift amount and FENCE's fields are taken
+  from the word by a shift: the functions read a field's low bits), from `start m` (the next pc at
+  pc + 4);
+- `genFin`: when the function retires, `Fast`'s end of a step (`fin`: Sail's `minstret` update and the
+  clock) at the function's next pc, registers and pages; on anything else (a trap, including the term's
+  own misaligned-jump and alignment traps, or a load or store that is not a plain RAM access) and on
+  every word the decoder does not know, `Fast`'s slow path (`slowF`: `Arch`'s own step on the view).
+
+Nothing here is hand-written instruction semantics: the semantics come from the terms through the
+compiler. `genLoop` and `genLoopStats` are `Fast.loop` and `Fast.loopStats` with this step. The proof
+that it is `Arch`'s driver step on the view is `Gen/Sound.lean`.
+-/
+import LIFTRVSail.Gen.Funs
+
+namespace LIFTRVSail.Gen
+
+open LIFT LIFT.ISem LIFTRV LIFTRVSail.Fast
+
+/-- The end of a step from a generated function's result: on `retire`, `Fast`'s end of a step at the
+function's next pc, registers and pages; on anything else, the slow path. -/
+@[inline] def genFin (r : Option (Outcome Arch.ExceptionType 32 × CS)) (pc : UInt32) (x : Array UInt32)
+    (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
+  match r with
+  | some (.retire, s') => fin s'.npc s'.x s'.pages minstret mcycle mtime mip cnt k
+  | _ => slowF pc x pages minstret mcycle mtime mip minc cnt k
+
+set_option hygiene false in
+/-- An arm of `genStepF`: `genFin` of the generated function `f` from `start`, written out in each arm
+(not shared between the arms through a local function holding the registers and pages, which would make
+every register write and store copy them), with the end of a retired step through `done`, which holds
+no array and is shared. -/
+local macro "arm " f:term : term =>
+  `(match ($f ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩ ⟨pc + 4, x, pages⟩) with
+    | some (.retire, s') => done s'.npc s'.x s'.pages
+    | _ => slowF pc x pages minstret mcycle mtime mip minc cnt k)
+
+-- `done` is used through the `arm` macro, which the unused-variables linter does not see
+set_option linter.unusedVariables false in
+/-- One step of `gen` on the state's fields. -/
+@[inline] def genStepF (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64)
+    (mip : UInt32) (minc cnt : Bool) (k : K) : R :=
+  if noIrq mip k && ramOK k pc 3 then
+    let w := rd32 pages pc
+    -- the end of a step that retired, shared by the arms; it holds no array
+    let done (npc : UInt32) (x' : Array UInt32) (pages' : Pages) : R :=
+      fin npc x' pages' minstret mcycle mtime mip cnt k
+    match fastDecode w (k.misa &&& 0x1000 != 0) with
+    | .lui rd _ => arm (gen_LUI (w >>> 12) rd)
+    | .auipc rd _ => arm (gen_AUIPC (w >>> 12) rd)
+    | .jal rd imm => arm (gen_JAL imm rd)
+    | .jalr rd rs1 imm => arm (gen_JALR imm rs1 rd)
+    | .beq a b imm => arm (gen_BEQ imm b a)
+    | .bne a b imm => arm (gen_BNE imm b a)
+    | .blt a b imm => arm (gen_BLT imm b a)
+    | .bge a b imm => arm (gen_BGE imm b a)
+    | .bltu a b imm => arm (gen_BLTU imm b a)
+    | .bgeu a b imm => arm (gen_BGEU imm b a)
+    | .lb rd a imm => arm (gen_LB imm a rd)
+    | .lh rd a imm => arm (gen_LH imm a rd)
+    | .lw rd a imm => arm (gen_LW imm a rd)
+    | .lbu rd a imm => arm (gen_LBU imm a rd)
+    | .lhu rd a imm => arm (gen_LHU imm a rd)
+    | .sb a b imm => arm (gen_SB imm b a)
+    | .sh a b imm => arm (gen_SH imm b a)
+    | .sw a b imm => arm (gen_SW imm b a)
+    | .addi rd a imm => arm (gen_ADDI imm a rd)
+    | .slti rd a imm => arm (gen_SLTI imm a rd)
+    | .sltiu rd a imm => arm (gen_SLTIU imm a rd)
+    | .xori rd a imm => arm (gen_XORI imm a rd)
+    | .ori rd a imm => arm (gen_ORI imm a rd)
+    | .andi rd a imm => arm (gen_ANDI imm a rd)
+    | .slli rd a _ => arm (gen_SLLI (w >>> 20) a rd)
+    | .srli rd a _ => arm (gen_SRLI (w >>> 20) a rd)
+    | .srai rd a _ => arm (gen_SRAI (w >>> 20) a rd)
+    | .add rd a b => arm (gen_ADD b a rd)
+    | .sub rd a b => arm (gen_SUB b a rd)
+    | .sll rd a b => arm (gen_SLL b a rd)
+    | .slt rd a b => arm (gen_SLT b a rd)
+    | .sltu rd a b => arm (gen_SLTU b a rd)
+    | .xor rd a b => arm (gen_XOR b a rd)
+    | .srl rd a b => arm (gen_SRL b a rd)
+    | .sra rd a b => arm (gen_SRA b a rd)
+    | .or rd a b => arm (gen_OR b a rd)
+    | .and rd a b => arm (gen_AND b a rd)
+    | .mul rd a b => arm (gen_MUL b a rd)
+    | .mulh rd a b => arm (gen_MULH b a rd)
+    | .mulhsu rd a b => arm (gen_MULHSU b a rd)
+    | .mulhu rd a b => arm (gen_MULHU b a rd)
+    | .div rd a b => arm (gen_DIV b a rd)
+    | .divu rd a b => arm (gen_DIVU b a rd)
+    | .rem rd a b => arm (gen_REM b a rd)
+    | .remu rd a b => arm (gen_REMU b a rd)
+    | .fence => arm (gen_FENCE (w >>> 24) (w >>> 20))
+    | .slow => slowF pc x pages minstret mcycle mtime mip minc cnt k
+  else slowF pc x pages minstret mcycle mtime mip minc cnt k
+
+/-- One step of `gen` on the record: `none` when `Arch` stops (a compressed instruction it does not
+model yet). -/
+def genStep (m : M) : Option M :=
+  match genStepF m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k with
+  | .next pc x pages minstret mcycle mtime mip minc cnt k => some ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩
+  | .nextS pc x pages minstret mcycle mtime mip minc cnt k => some ⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩
+  | .stop .. => none
+
+/-- `gen`'s run loop on the state's fields (`Fast.loop` with `genStepF`). -/
+def genLoop (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32)
+    (minc cnt : Bool) (k : K) : Nat → M × Fast.Stop × Nat
+  | 0 => (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .fuel, 0)
+  | n + 1 =>
+    if k.htif.done then (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .done, n + 1)
+    else match genStepF pc x pages minstret mcycle mtime mip minc cnt k with
+      | .next pc x pages minstret mcycle mtime mip minc cnt k => genLoop pc x pages minstret mcycle mtime mip minc cnt k n
+      | .nextS pc x pages minstret mcycle mtime mip minc cnt k => genLoop pc x pages minstret mcycle mtime mip minc cnt k n
+      | .stop pc x pages minstret mcycle mtime mip minc cnt k =>
+        (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .unsupported, n + 1)
+
+/-- `genLoop` from a record. -/
+@[noinline] def genRun (m : M) (n : Nat) : M × Fast.Stop × Nat :=
+  genLoop m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k n
+
+/-- The same loop, counting the steps of the slow path. -/
+def genLoopStats (pc : UInt32) (x : Array UInt32) (pages : Pages) (minstret mcycle mtime : UInt64) (mip : UInt32)
+    (minc cnt : Bool) (k : K) (slow : Nat) : Nat → M × Fast.Stop × Nat × Nat
+  | 0 => (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .fuel, 0, slow)
+  | n + 1 =>
+    if k.htif.done then (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .done, n + 1, slow)
+    else match genStepF pc x pages minstret mcycle mtime mip minc cnt k with
+      | .next pc x pages minstret mcycle mtime mip minc cnt k => genLoopStats pc x pages minstret mcycle mtime mip minc cnt k slow n
+      | .nextS pc x pages minstret mcycle mtime mip minc cnt k => genLoopStats pc x pages minstret mcycle mtime mip minc cnt k (slow + 1) n
+      | .stop pc x pages minstret mcycle mtime mip minc cnt k =>
+        (⟨pc, x, pages, minstret, mcycle, mtime, mip, minc, cnt, k⟩, .unsupported, n + 1, slow)
+
+/-- `genLoopStats` from a record. -/
+@[noinline] def genRunStats (m : M) (n : Nat) : M × Fast.Stop × Nat × Nat :=
+  genLoopStats m.pc m.x m.pages m.minstret m.mcycle m.mtime m.mip m.minc m.cnt m.k 0 n
+
+end LIFTRVSail.Gen

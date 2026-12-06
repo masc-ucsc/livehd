@@ -10,7 +10,8 @@ time and emits a plain Lean function, with its proof:
     isem_gen <F> unfolding <h₁> … <hₖ> for <sem_A> … <sem_Z>
 
 For each term `sem_NAME : Stmt S C Γ` (a constant) it emits, in the current namespace:
-- `gen_NAME (f0 : Word w₀) … (c : χ) (s : τ) : Option (Outcome C S.xlen × τ)`, `@[inline]`: the code of
+- `gen_NAME (f0 : Word w₀) … (c : χ) (s : τ) : Option (Outcome C S.xlen × τ)`, `@[inline]` and
+  `@[irreducible]` (proofs use it through `gen_NAME.eq`, never by unfolding it): the code of
   the term with the fields `f0 …` as arguments, straight-line machine code (`if`s and `match`es only
   where the term branches or a memory access may decline);
 - `gen_NAME.eq : gen_NAME f0 … c s = compileRun F sem_NAME (REnv.cons f0 …) c s`, proved by `rfl`: the
@@ -91,7 +92,11 @@ partial def peval (allowed : Name → Bool) (e : Lean.Expr) : MetaM Lean.Expr :=
     let e' := mkAppN f args'
     if args' == args then return e'
     let e'' ← withCanUnfoldPred pred (whnf e')
-    if e'' == e' then return e' else peval allowed e''
+    if e'' == e' then
+      -- the arguments are normalized now (a kind `WK.of w` became `.u32`): fold a closed value
+      if let some c ← foldConst e' then return c
+      return e'
+    else peval allowed e''
   | _ => return e
 
 /-- The sorts of a context `[t₀, …]`. -/
@@ -139,10 +144,16 @@ def genOne (F : Lean.Expr) (extra : List Name) (tn : Name) (ns : Name) : TermEla
     let gTy ← inferType val
     let dv : DefinitionVal :=
       { name := gName, levelParams := [], type := gTy, value := val, hints := .regular 0, safety := .safe }
-    addAndCompile (.defnDecl dv)
+    addDecl (.defnDecl dv)
+    -- `@[inline]` before compiling: the compiler records at compile time whether a function may be
+    -- inlined into its callers (the engine's step), where the records it takes then disappear
     match Compiler.setInlineAttribute (← getEnv) gName .inline with
     | .ok env => setEnv env
     | .error err => throwError "isem_gen: {err}"
+    compileDecl (.defnDecl dv)
+    -- irreducible to elaboration: its meaning is `gen_NAME.eq`, so a goal that mentions it never makes
+    -- `whnf` run its body (whose `UInt32` constants would be evaluated); the kernel ignores this
+    setReducibilityStatus gName .irreducible
     addDocStringCore gName s!"The code of `{tn}`, specialized by `isem_gen` (generated)."
     let lhs := mkAppN (Lean.mkConst gName) args
     let thmTy ← mkForallFVars args (← mkEq lhs rhs)

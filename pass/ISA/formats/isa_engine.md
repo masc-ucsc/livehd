@@ -29,7 +29,7 @@ The code:
 | file | what |
 |---|---|
 | `pass/ISA/Shared/LIFT/Engine.lean` | the interface, ISA-independent: `Stop`, `IsaRef`, `IsaEngine`, the contract `IsaEngine.SoundWith`, `runByStep`, `IsaEngine.ofStep`, `logRun`, `select` |
-| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine.lean` | route 1's reference `archRef`, the engines `fastEngine` and `archEngine`, the selector `selectEngine` |
+| `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Engine.lean` | route 1's reference `archRef`, the engines `fastEngine`, `archEngine` and `genEngine`, the selector `selectEngine` |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/EngineSound.lean` | each engine's contract, and the selector's |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/EngineLockstep.lean` | the lockstep harness over any two engines, and the output lines |
 | `pass/ISA/RISCV/Sail_Refined_Simulator/LIFTRVSail/Bridge/FastSail.lean` | every engine with the contract equals Sail's model on ClassI (lake) |
@@ -64,7 +64,7 @@ abbrev Counters := Array (String × Nat)
 
 The fields:
 
-- `name` is the word that selects the engine: `fast` or `arch`.
+- `name` is the word that selects the engine: `fast`, `arch` or `gen`.
 - `load img tohost` is the start state for a program image. `img` comes from `HDLProof.Run.Image`
   (`parseElf`, `imageOfBin`, `imageOfHex`). `tohost` is the address of the program's exit device:
   for RISC-V, HTIF's `tohost` symbol (`HDLProof.Run.elfSymbol? b "tohost"`).
@@ -108,13 +108,13 @@ structure AnyEngine (Ref : Type) where
 def select (engines : List (AnyEngine Ref)) (name : String) : Except String (AnyEngine Ref)
 
 -- LIFTRVSail/Engine.lean
-def engines : List (AnyEngine RefState) := [⟨_, fastEngine⟩, ⟨_, archEngine⟩]
+def engines : List (AnyEngine RefState) := [⟨_, fastEngine⟩, ⟨_, archEngine⟩, ⟨_, genEngine⟩]
 def defaultEngine : String := "fast"
 def selectEngine (name : String) : Except String (AnyEngine RefState) := select engines name
 ```
 
 - `selectEngine name` returns the engine called `name`.
-- An unknown name gives the message `unknown engine <name> (engines: fast, arch)`.
+- An unknown name gives the message `unknown engine <name> (engines: fast, arch, gen)`.
 - `AnyEngine` holds a type, so it lives in `Type 1`, and an `IO` action cannot return it. Match on
   `selectEngine`'s result, and hand the engine to a function that is generic in `σ`:
 
@@ -133,6 +133,7 @@ length), will be its own words, as `Knobs` are on the RTL side.
 |---|---|---|---|---|
 | `fast` (the default) | `fastEngine` | `Fast.M` | `Fast.run`, the tail-recursive loop, unchanged | 40 to 60 MIPS on M0's workloads |
 | `arch` | `archEngine` | `RefState` | `runByStep` on `Arch.driverStep` | slow: tens of thousands of instructions per second on riscv-tests; its memory is a function of the writes, so a read walks back through every store |
+| `gen` (G3) | `genEngine` | `Fast.M` | `Gen.genRun`: `Fast.loop` with `Gen.genStepF` (`Fast`'s guards and decoder, then the functions generated from the `ISem` terms, else `Fast`'s slow path) | of `fast`'s order; not yet measured on the server |
 
 - `fast` is the simulator. Its counters are `fast` and `slow`. Its commit line is
   `Fast.commitLine`.
@@ -140,11 +141,15 @@ length), will be its own words, as `Knobs` are on the RTL side.
   each step it reads the 32 registers into an array (`compactX`), so a register read does not walk
   back through every earlier write; `compactX_eq` proves this changes nothing. Its one counter is
   `arch`.
+- `gen` (milestone G3) runs `Fast`'s state; its step's instruction semantics are the code of the
+  `ISem` terms, compiled and specialized (`Gen/Funs.lean`), proved through the compiler's theorem. Its
+  counters are `gen` (steps on the generated functions) and `slow`. Its commit line is
+  `Fast.commitLine`.
 
 ### `lift_run`
 
 ```
-lift_run <elf> [engine:fast|arch] [max:N] [stats] [log:commits:<file>]
+lift_run <elf> [engine:fast|arch|gen] [max:N] [stats] [log:commits:<file>]
 ```
 
 - `engine:<name>` selects the engine; the default is `fast`.
@@ -215,6 +220,9 @@ RISC-V route 1 (`LIFTRVSail/EngineSound.lean`, gate in `LIFTRVSail/Audit.lean`):
 | `archEngine_sound` | `archEngine.SoundWith archRef (fun _ => True)` | nothing |
 | `archEngine_run_view` | the same form for `arch` | nothing |
 | `compactX_eq`, `archStep_eq` | compacting `Arch`'s registers changes nothing; `arch`'s step is `Arch.driverStep` | nothing |
+| `genEngine_sound` | `genEngine.SoundWith archRef Proof.Inv` (the contract, with `Fast`'s invariant; from `Gen.genStep_view`, the compiler's theorem and `semOf.sound`) | nothing |
+| `genEngine_run_view` | the same form as `fastEngine_run_view` for `gen` | `Proof.Inv m` |
+| `genEngine_load_inv` | `gen`'s loaded state has `Proof.Inv` | `PagesOK (Fast.pagesOf img)` |
 | `Fast.runStats_run`, `Fast.loopStats_loop`, `Fast.runN_eq_runByStep` | `Fast`'s counting loop runs as its loop; `Fast.runN` is `runByStep` on `Fast.step` | nothing |
 | `selectEngine_sound` | every engine `selectEngine` returns has the contract, and its loaded state has its invariant | `PagesOK (Fast.pagesOf img)` |
 | `selectEngine_run` | `lift_run engine:<name>`: the selected engine's run (plain and counting) from the loaded image is `Fast.archRunN n (archStart img tohost)` | `PagesOK (Fast.pagesOf img)` |
@@ -332,7 +340,8 @@ Every engine, through `lift_run`, prints one line:
 - `steps`: the steps run; `minstret`: from the view at the end.
 - `time_s`: the run alone, not the loading; `mips`: `minstret` per microsecond.
 - With `stats`: each counter as `<name>=<n>`, then the first counter's share of the steps, in percent.
-  `fast`: ` fast=<n> slow=<n> fast_pct=<p>`. `arch`: ` arch=<n> arch_pct=<p>`.
+  `fast`: ` fast=<n> slow=<n> fast_pct=<p>`. `arch`: ` arch=<n> arch_pct=<p>`. `gen`:
+  ` gen=<n> slow=<n> gen_pct=<p>`.
 
 `lift_oracle`, the Sail model run as a test oracle (lake only), prints the same fields, with
 `ERROR(<msg>)` as a further verdict and no counters.

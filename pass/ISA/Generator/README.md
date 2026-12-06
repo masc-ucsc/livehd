@@ -189,7 +189,7 @@ no change to the run. Runs of ClassS steps go from a program image to the progra
   (`handle_interrupt`, not an instruction's `execute`); like every other class of steps it enters the
   run theorems through `StepAgree`, with no change to the run.
 
-## G3 (in progress): the verified compiler `ISem` → fast code
+## G3 (done): the verified compiler `ISem` → fast code, and the engine `gen`
 
 Today `Fast`'s fast path is written by hand and proved per instruction class (M2.3:
 `Proof/{Rtype,Itype,Branch,Load,Store,MulDiv}.lean`). With `ISem`:
@@ -232,6 +232,17 @@ Today `Fast`'s fast path is written by hand and proved per instruction class (M2
   calls the compiler. RISC-V: the 46 RV32I and M kinds, about 1 s for all
   (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/Funs.lean`); `gen_ADDI` is
   `some (.retire, { npc := s.npc, x := rset s.x (regIdx f2) (rget s.x (regIdx f1) + sext32 12 f0), pages := s.pages })`.
+  The functions are irreducible to the elaborator (proofs use `gen_NAME.eq`).
+- **The engine `gen`** (`../RISCV/Sail_Refined_Simulator/LIFTRVSail/Gen/{Step,Sound}.lean`,
+  `Engine.lean`, `EngineSound.lean`): `Fast`'s guards, fetch and decoder, then the generated function of
+  the decoded kind on the decoder's fields; on `retire`, `Fast`'s end of step; on anything else (a trap,
+  a load or store that is not a plain RAM access) and on every word `Fast`'s decoder does not take,
+  `Fast`'s slow path. `genEngine_sound`: it has the engine contract, with every arm proved by one lemma
+  (`genFin_spec`: the compiler's theorem, `semOf.sound` and M2.3's `fast_retire`) and the decoder's
+  facts; no instruction is proved by hand. It is in `engines` beside `fast` and `arch`; the default
+  stays `fast`. The plan's `Fast = Arch from the compiler theorem` is this engine's contract: M2.3's
+  per-instruction modules are not used for its instruction semantics (only its decoder facts, the slow
+  path and the end of step).
 - **What G1 taught for G3:**
   - expressions read the state before the instruction, and RISC-V writes one register at the end,
     so compiled code can read registers into locals first;

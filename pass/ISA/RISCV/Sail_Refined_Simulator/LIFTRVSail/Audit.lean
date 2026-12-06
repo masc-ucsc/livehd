@@ -23,6 +23,7 @@ import LIFTRVSail.ISemTerms
 import LIFTRVSail.EngineLockstep
 import LIFTRVSail.Gen.IfaceSound
 import LIFTRVSail.Gen.Funs
+import LIFTRVSail.Gen.Sound
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFTRVSail.rv32i_eq
@@ -218,3 +219,32 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Gen.gen_DIVU.eq
 #audit_axioms LIFTRVSail.Gen.gen_REM.eq
 #audit_axioms LIFTRVSail.Gen.gen_REMU.eq
+-- milestone G3: the engine `gen` (`Gen/Step.lean`, `Gen/Sound.lean`, `EngineSound.lean`): every arm of its step
+-- from the compiler's theorem and `semOf.sound`, its step as `Arch`'s driver step on the view, its loops,
+-- and its contract
+#audit_axioms LIFTRVSail.Gen.genFin_spec
+#audit_axioms LIFTRVSail.Gen.arm3
+#audit_axioms LIFTRVSail.Gen.arm2
+#audit_axioms LIFTRVSail.Gen.itype_gen
+#audit_axioms LIFTRVSail.Gen.load_gen
+#audit_axioms LIFTRVSail.Gen.jalr_gen
+#audit_axioms LIFTRVSail.Gen.rtype_gen
+#audit_axioms LIFTRVSail.Gen.mul_gen
+#audit_axioms LIFTRVSail.Gen.div_gen
+#audit_axioms LIFTRVSail.Gen.rem_gen
+#audit_axioms LIFTRVSail.Gen.shift_gen
+#audit_axioms LIFTRVSail.Gen.utype_gen
+#audit_axioms LIFTRVSail.Gen.branch_gen
+#audit_axioms LIFTRVSail.Gen.store_gen
+#audit_axioms LIFTRVSail.Gen.jal_gen
+#audit_axioms LIFTRVSail.Gen.fence_gen
+#audit_axioms LIFTRVSail.Gen.genStepF_spec
+#audit_axioms LIFTRVSail.Gen.genStepF_stop
+#audit_axioms LIFTRVSail.Gen.genStep_view
+#audit_axioms LIFTRVSail.Gen.genLoop_eq
+#audit_axioms LIFTRVSail.Gen.genLoopStats_loop
+#audit_axioms LIFTRVSail.Gen.genRunStats_run
+#audit_axioms LIFTRVSail.genEngine_run
+#audit_axioms LIFTRVSail.genEngine_sound
+#audit_axioms LIFTRVSail.genEngine_run_view
+#audit_axioms LIFTRVSail.genEngine_load_inv

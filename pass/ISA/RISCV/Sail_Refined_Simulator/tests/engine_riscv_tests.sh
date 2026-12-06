@@ -7,7 +7,10 @@
 #      the pc and after the steps given here;
 #   2. `lift_run <test> engine:arch log:commits:<file>` against `engine:fast`'s: the same text;
 #   3. `engine_lockstep arch fast <test>`: arch and fast the same at every step, the harness the
-#      other way round from fast_riscv_tests.sh (arch under test).
+#      other way round from fast_riscv_tests.sh (arch under test);
+#   4. the engine gen (milestone G3): `lift_run <test> engine:gen stats` gives the same verdict, steps
+#      and minstret as 1, its commit log equals engine:fast's, and `engine_lockstep gen fast <test>`
+#      is the same at every step.
 # Needs NATROOT/nat/{lift_run,engine_lockstep} (NATROOT default OUT_DIR/natroot;
 # engine_lockstep_test.sh builds them). Prints `PASS engine_riscv_tests: ...` (exit 0) or one
 # `FAIL ...` line per difference (exit 1).
@@ -30,7 +33,7 @@ declare -A UNSUPPORTED_C=(
 )
 mkdir -p "$OUT/logs"
 : > "$OUT/runs.txt"
-n=0; bad=0; nsame=0; nunsup=0
+n=0; bad=0; nsame=0; nunsup=0; ngsame=0; ngunsup=0
 while IFS=$'\t' read -r test verdict steps minstret; do
   [[ -z "$test" || "$test" == \#* ]] && continue
   n=$((n + 1))
@@ -69,6 +72,33 @@ while IFS=$'\t' read -r test verdict steps minstret; do
     sed -n '2,12p' "$OUT/$test.lockstep.txt"
     bad=$((bad + 1))
   fi
+  # gen (G3): the same verdict, steps and minstret, fast's commit log, and gen = fast at every step
+  lg=$("$X" "$T/$test" engine:gen stats 2>&1 | tail -1)
+  echo "$lg" >> "$OUT/runs.txt"
+  read -r hv hs hm <<< "$(awk '{sub("steps=","",$3); sub("minstret=","",$4); print $2, $3, $4}' <<< "$lg")"
+  if [[ -n "${UNSUPPORTED_C[$test]:-}" ]]; then gotg="$hv $hs"; else gotg="$hv $hs $hm"; fi
+  if [[ "$gotg" != "$want" ]]; then
+    echo "FAIL engine_riscv_tests: lift_run engine:gen $test: '$lg', expected '$want'"
+    bad=$((bad + 1))
+  fi
+  "$X" "$T/$test" engine:gen "log:commits:$d.gen" > /dev/null 2>&1
+  if [[ ! -s "$d.gen" ]] || ! cmp -s "$d.fast" "$d.gen"; then
+    echo "FAIL engine_riscv_tests: $test: the commit logs of engine:fast and engine:gen differ ($d.fast, $d.gen)"
+    bad=$((bad + 1))
+  fi
+  "$Y" gen fast "$T/$test" > "$OUT/$test.lockstep_gen.txt" 2>&1
+  l3=$(head -1 "$OUT/$test.lockstep_gen.txt")
+  echo "$l3" >> "$OUT/runs.txt"
+  if [[ -n "${UNSUPPORTED_C[$test]:-}" ]]; then
+    if [[ "$l3" == "$test UNSUPPORTED step=$((usteps + 1)) pc=$upc "* ]]; then ngunsup=$((ngunsup + 1))
+    else echo "FAIL engine_riscv_tests: engine_lockstep gen fast $test: '$l3'"; bad=$((bad + 1)); fi
+  elif [[ "$l3" == "$test SAME steps=$steps verdict=$verdict minstret=$minstret "* ]]; then
+    ngsame=$((ngsame + 1))
+  else
+    echo "FAIL engine_riscv_tests: engine_lockstep gen fast $test: '$l3'"
+    sed -n '2,12p' "$OUT/$test.lockstep_gen.txt"
+    bad=$((bad + 1))
+  fi
 done < "$HERE/oracle_riscv_tests.tsv"
 [[ $n -gt 0 && $bad -eq 0 ]] || { [[ $n -gt 0 ]] || echo "FAIL engine_riscv_tests: no test listed"; exit 1; }
-echo "PASS engine_riscv_tests: $n tests: lift_run engine:arch gives the table's verdict, steps and minstret on $nsame and stops UNSUPPORTED at the first compressed instruction on $nunsup; its commit logs equal engine:fast's; arch and fast the same at every step on all"
+echo "PASS engine_riscv_tests: $n tests: lift_run engine:arch gives the table's verdict, steps and minstret on $nsame and stops UNSUPPORTED at the first compressed instruction on $nunsup; its commit logs equal engine:fast's; arch and fast the same at every step on all; gen: the same verdicts, steps and minstret, commit logs equal to engine:fast's, and gen and fast the same at every step ($ngsame same, $ngunsup UNSUPPORTED)"
