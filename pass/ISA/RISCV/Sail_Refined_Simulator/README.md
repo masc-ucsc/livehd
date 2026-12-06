@@ -24,7 +24,9 @@ that is illegal, returns ECALL's `Trap` or waits (WFI) is one `Arch` and Sail ta
 ClassS steps, which may also access CSRs, return with MRET, call the environment, take a breakpoint or
 wait, equal Sail's from a program image to the program's end; since G3, a compiler from `ISem` terms to
 machine-word code over `Fast`'s state, proved once for every term, its code specialized per kind,
-and the engine `gen` made of it, with the engine contract).
+and the engine `gen` made of it, with the engine contract; since M3a, the RTL link stated once for
+every spec, ISA reference, engine, design and observation map: an engine's event streams equal a
+design's when the design passes its refinement-map check and the reference refines the same spec).
 
 | claim | status | where |
 |---|---|---|
@@ -69,7 +71,9 @@ and the engine `gen` made of it, with the engine contract).
 | The compiled program does what the Lean definitions say (Lean's compiler, `clang`, the C runtime's arrays and `ByteArray`) | **trusted**; running the native binary in the tests checks it | — |
 | Sail's Lean model means what the RISC-V spec means: Sail RISC-V itself, and Sail's Lean backend with LiveHD's two patches (`Sail/intake/patches/sail`: `assert`, and the `while` loops with fuel) | **trusted**; tested against Spike and Sail's C emulator (commit logs). The vendored model is what the patched Sail makes, byte for byte | `tests/fast_diff_test.sh`, `tests/oracle_riscv_tests.sh`, `Sail/intake/check_intake.sh` |
 | The RTL link's composition, for any spec, design and executable model: a design that passes the refinement-map check against a spec (with the spec's own facts) and a run of an executable model that refines the same spec, from the same start and answered by one environment, show the same streams on every channel, stalls removed on both sides | **proved** (M3a; HDLProof, Mathlib-free, for verdicts of any route) | `pass/lean/tools/HDLProof/Check/RefMapExec.lean`: `refmap_compose_exec`, `refmap_compose_exec_any`, `refmap_compose_exec_ref` |
-| LIFT's events equal an RTL core's | **not yet** (M3) | — |
+| **The RTL link, once for every spec, ISA reference (profile), engine with the contract, design and observation map**: an engine loaded from an image and a design that passes the refinement-map check against a spec certificate (`RefMapChecked`, with the spec's own facts, `SpecFactsChecked`) show the same streams on every channel, stalls removed, when the reference's run refines the same spec (`hP`), both start in the same spec state, and one environment answers both; when the design has shown as many events as the engine's run, the streams and every result read off them are equal | **proved** (M3a), with the design's check, the spec's facts and `hP` as hypotheses: the check is a SAT verdict per design (an F1 axiom outside LiveHD's gates), `hP` a proof per spec and profile. The model's side is about the reference only and holds for every engine by the contract | `pass/ISA/Shared/LIFT/RTL.lean`: `LIFT.fast_rtl_streams`, `fast_rtl_streams_any` (verdicts of any route), `fast_rtl_prefix`, `fast_rtl_result`, `IsaEngine.SoundWith.exec_eq`, `IsaRef.exec_refines` (`hP` from one obligation per step) |
+| The same for `lift_run`'s engines: every engine the selector returns (`fast`, `arch`, `gen`), the model's side stated on `Arch`'s run from the image | **proved** (M3a; the spec, its map and the design quantified) | `LIFTRVSail/RTL.lean`: `lift_rtl_streams` |
+| LIFT's events equal a real core's (PicoRV32 through Run 3's spec S, M3b; any core with an RVFI port, M3c) | **not yet**: needs a RISC-V spec, its `hP` and each core's check | — |
 
 **ClassI**, the class the proofs to Sail cover today. A step of `Arch` is a ClassI step
 (`Bridge/Step.lean`, `StepI`) when all of these hold:
@@ -737,18 +741,35 @@ auxiliary matchers of old pattern-matching proofs that are now instances of the 
 
 ## The link to the RTL (milestone M3)
 
-**M3a, the generic theorem**, proved once for every spec, profile and design:
+**M3a, the generic theorem** (`pass/ISA/Shared/LIFT/RTL.lean`), proved once for every spec, ISA
+reference (profile), engine, design and observation map:
 ```lean
-theorem LIFT.fast_rtl_streams (Sp : EventSpec) (P : Profile) (hP : (Fast.exec P img).Refines Sp)
-    (D : DesignCert) (α : ObsMap D Sp) (hD : RefinesR D α Sp) (hE : EnvObeys D α (env img)) :
-    ∀ n m c, PrefixAgree (chanOf c (Fast.events P img n)) (implStreamR D α c m)
+theorem LIFT.fast_rtl_streams (hEng : Eng.SoundWith R Inv) (img) (tohost) (hl : Inv (Eng.load img tohost))
+    (hF : SpecFactsChecked sfF wfF DS spF) (M : EventMap Ref StateM Nat (List Int))
+    (hP : (R.exec M (R.start img tohost)).Refines (specOf DS spF))
+    (hD : RefMapChecked sf wf sfS wfS DI DS sp s0) (hfa : SameSpec spF sp)
+    (hins : ∀ n, (ins n).toList.map BV.width = sp.inv.inW) (hg : ∀ n, GoodR DI sp (StateM.denote s0) ins n)
+    (hstart : M.st (R.start img tohost) = alphaSt sp (refOut DI (StateM.denote s0) ins sp.R0))
+    (hEP : (R.exec M (R.start img tohost)).Obeys (specOf DS spF) E)
+    (hED : ImplObeysR DI sp (StateM.denote s0) ins E) :
+    ∀ n m x, PrefixAgree ((Eng.exec M (Eng.load img tohost)).stream (specOf DS spF) x n)
+      (implStreamR DI sp (StateM.denote s0) ins x m)
 ```
-- `hP` links LIFT to the spec. It is proved once per spec or profile.
-- `hD` is the only per-design fact. It comes from a refinement check (SAT or IC3, verified LRAT),
-  whose verdict is an F1 axiom outside LiveHD.
-- `hE` is the memory hypothesis: loads read the last store to their address.
-- The proof is a generic composition lemma, `refmap_compose_exec` (`HDLProof/Check/RefMapExec.lean`).
-- A toy core in LiveHD's fixtures tests it. A mutated toy core must fail its check.
+- The spec is a spec certificate `DS` (with the map `spF` its facts were checked on); `specOf DS spF`
+  is its channel spec. The design's observation map is `sp` (`RefMapSpec`), of the same spec.
+- `M` (`EventMap`) maps the reference's states to spec states and its steps to spec events;
+  `R.exec M r` and `Eng.exec M s` are the runs as runs of the spec (a stopped run stutters).
+- `hP` links LIFT to the spec, proved once per spec and profile, about the reference only
+  (`IsaRef.exec_refines`: one obligation per step); the contract carries it to every engine
+  (`IsaEngine.SoundWith.exec_eq`).
+- `hD` is the only per-design fact: a refinement check (SAT, verified LRAT; `sym_refmap`), whose
+  verdict is an F1 axiom outside LiveHD. `hF` is the spec's own check, once per spec.
+- `hEP`, `hED`: one environment answers both (for a bus spec: loads read the last store to their
+  address); `hstart`: they start in the same spec state.
+- The proof is the generic composition lemma `refmap_compose_exec_any`
+  (`pass/lean/tools/HDLProof/Check/RefMapExec.lean`) after `exec_eq`. `fast_rtl_prefix`,
+  `fast_rtl_result`: with as many events on both sides, equal streams and equal results.
+- Route 1: `LIFTRVSail.lift_rtl_streams`, for every engine `lift_run` selects.
 
 **M3c, instance B, the commit level, for any core with an RVFI port:**
 - The spec is `CommitSpec P`: `Arch` emitting one commit record per instruction. There is one per
@@ -794,7 +815,7 @@ step makes (interrupts, the HTIF window, the clock tick).
 | M1 | the Sail intake and the oracle | done |
 | M2 | RV32I proved: `Arch`, `Fast`, `decode32_sail`, `fast_eq_sail_on ClassI`; riscv-tests against Spike and Sail; ≥ 5 MIPS | M2.1 done: `Arch` runs, in lockstep with Sail (`lift_lockstep`). M2.2 done: `Fast` and `lift_run` run what `Arch` runs, in lockstep with it; riscv-tests' commit logs equal Spike's and Sail's up to explained differences; 40 to 55 MIPS on M0's workloads. M2.3 done: `Fast` refines `Arch`, every step, kernel-only (`Fast.step_view`, `Fast.runN_view`). M2.4 done: `Arch` = Sail on ClassI (`LIFTRVSail/Bridge`, `arch_eq_sail_on_classI`). **M2 done:** `fast_eq_sail_on_classI` (`LIFTRVSail/Bridge/FastSail.lean`), M2.3 composed with M2.4, standard axioms only. **Follow-ups done:** the loader (`Proof/Loader.lean`: `pagesOf_ok`, `viewMem_pagesOf`) and the start (`Bridge/Reset.lean`, `Bridge/OracleStart.lean`: `startSeq_rel`, `oracle_start_rel`) proved; end to end from a program image, `lift_eq_sail_from_image` (`Bridge/EndToEnd.lean`) |
 | M2.5 | one interface for the simulators (`IsaEngine`): the engines `fast` and `arch`, each one's contract, the Sail result once for every engine, `lift_run engine:<name>`, one lockstep harness over any two engines | done: `LIFT/Engine.lean`, `LIFTRVSail/Engine*.lean`, `engine_eq_sail_on_classI`; `fast` compiles to the same loop (MIPS unchanged) |
-| M3a | the generic RTL theorem and its composition lemma; the toy fixture core | |
+| M3a | the generic RTL theorem and its composition lemma; the toy fixture core | the theorem and the lemma proved (`LIFT/RTL.lean`, `HDLProof/Check/RefMapExec.lean`, `LIFTRVSail/RTL.lean`); the toy fixture next |
 | M3b | instance A: PicoRV32 through S, R1-L0 to R1-L5 | |
 | M3c | instance B: `CommitSpec`, its certificate, PicoRV32 through RVFI, a second core | |
 | M4 | RV32IMC: M, Zicsr, Zicntr, Zifencei, C, MRET, WFI, interrupts; the unconditional theorem | M proved: its `execute` through `ISem` (G2, `exec_M`), and runs with M instructions from the step lemma to the end-to-end theorem (`Bridge/ClassIM.lean`, `lift_eq_sail_from_image_classIM`). Device accesses that succeed (LW, SW at the CLINT and HTIF) proved, and runs with them to the program's real end (HTIF's `done`, the exit code), from a program image (`Bridge/ClassIMD.lean`, `lift_eq_sail_to_end_from_image_classIMD`); the ROM not covered (`Rel` relates RAM only; Sail has no ROM byte). Traps in the step proved: Sail's trap entry (`handle_exception`) is `Arch`'s, misaligned and faulting loads and stores, and runs whose steps may trap, to the program's end (`Bridge/Trap.lean`, `Bridge/ClassIMT.lean`, `lift_eq_sail_to_end_from_image_classIMT`). CSR and system instructions: their `execute` proved against Sail through `ISem` (`exec_sys`; Sail's CSR access check for every number, its reads, writes and legalizations, MRET's return: `Bridge/Csr.lean`), and as steps: runs of ClassS steps (with CSR accesses, ECALL, EBREAK, MRET, WFI, the fences and illegal instructions, besides traps and device accesses) from a program image to the program's end (`Bridge/ClassS.lean`, `lift_eq_sail_to_end_from_image_classS`). The rest open: interrupts, C |
@@ -813,6 +834,7 @@ step makes (interrupts, the HTIF window, the clock tick).
 | `LIFTRVSail/Engine.lean` | the engines (M2.5): the reference `archRef` (`Arch`'s driver loop) and its state `RefState`; `fastEngine` (`Fast`) and `archEngine` (`Arch`); `genEngine` (`gen`, G3); the selector `selectEngine` | `.build-proj.sh` |
 | `LIFTRVSail/EngineSound.lean` | each engine's contract (`fastEngine_sound`, `archEngine_sound`, in M2.3's form `fastEngine_run_view`, `archEngine_run_view`) and the selector's (`selectEngine_run`; with the loader proved, `selectEngine_loaded`, `selectEngine_run_image`, `archStart_image`). Kernel-only | `.build-proj.sh` |
 | `LIFTRVSail/EngineLockstep.lean` | the lockstep harness over any two engines, its control, whole runs by each path, and the output lines every lockstep of the route prints | `.build-proj.sh` |
+| `LIFTRVSail/RTL.lean` | the RTL link for `lift_run`'s engines (M3a): `lift_rtl_streams`, `LIFT.fast_rtl_streams` for every engine the selector returns, the model's side on `Arch`'s run | `.build-proj.sh` |
 | `LIFTRVSail/ISemIface.lean` | `Arch`'s machine as an `ISem` state (`archIface`), `archRun`, the lemmas about `Arch`'s helpers the reifier rewrites with, and the reifier's configuration `archReify` (milestone G1) | `.build-proj.sh` |
 | `LIFTRVSail/ISemTerms.lean` | the table of 62 instruction kinds (RV32I, M, and the CSR and system instructions); `isem_table` makes each kind's `ISem` term from `Arch` and proves it equal to `Arch.execute` (`sem_<NAME>`, `sem_<NAME>.eq`), and `archTable`, `semOf`, `semOf.sound`, `execute_eq_isem`, `archTable_sound`. Kernel-only | `.build-proj.sh` |
 | `LIFTRVSail/Gen/` | G3, `ISem` compiled to `Fast`'s machine words: `Iface.lean`, `Fast`'s state as the compiler's target (`fastIface`); `IfaceSound.lean`, its interface lemmas against `archIface` and the compiler's theorem on it (`fastIface_sound`, `compileRun_arch`); `Funs.lean`, the 46 RV32I and M kinds as functions generated by `isem_gen`, with their proofs (`gen_NAME`, `gen_NAME.eq`); `Step.lean`, the step and loops of the engine `gen`; `Sound.lean`, its step proved to be `Arch`'s driver step on the view (`genStepF_spec`, `genStep_view`, `genLoop_eq`) | `.build-proj.sh` |

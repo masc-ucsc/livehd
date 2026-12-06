@@ -15,6 +15,7 @@ import LIFT.ISemSim
 import LIFT.ISemBridge
 import LIFT.ISemCompile
 import LIFT.ISemGen
+import LIFT.RTL
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFT.Mem.write_same
@@ -76,3 +77,13 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.ISem.compileE_sound
 #audit_axioms LIFT.ISem.compileS_sound
 #audit_axioms LIFT.ISem.compileRun_sound
+-- the RTL link (`RTL.lean`, milestone M3a): an engine with the contract has the reference's events;
+-- the model's refinement from one obligation per step; an engine's streams equal a design's that
+-- passes its refinement-map check (verdicts of any route, fp verdicts), as a prefix, and its results
+#audit_axioms LIFT.IsaEngine.SoundWith.exec_eq
+#audit_axioms LIFT.runByStep_succ
+#audit_axioms LIFT.IsaRef.exec_refines
+#audit_axioms LIFT.fast_rtl_streams_any
+#audit_axioms LIFT.fast_rtl_streams
+#audit_axioms LIFT.fast_rtl_prefix
+#audit_axioms LIFT.fast_rtl_result

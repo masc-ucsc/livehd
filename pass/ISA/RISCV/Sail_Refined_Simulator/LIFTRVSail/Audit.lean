@@ -24,6 +24,7 @@ import LIFTRVSail.EngineLockstep
 import LIFTRVSail.Gen.IfaceSound
 import LIFTRVSail.Gen.Funs
 import LIFTRVSail.Gen.Sound
+import LIFTRVSail.RTL
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFTRVSail.rv32i_eq
@@ -248,3 +249,5 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.genEngine_sound
 #audit_axioms LIFTRVSail.genEngine_run_view
 #audit_axioms LIFTRVSail.genEngine_load_inv
+-- the RTL link for `lift_run`'s engines (`RTL.lean`, milestone M3a)
+#audit_axioms LIFTRVSail.lift_rtl_streams
