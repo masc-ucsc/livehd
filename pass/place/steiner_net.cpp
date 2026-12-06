@@ -366,7 +366,7 @@ void Moving_steiner_net::refine(const std::vector<Point>& pins, std::span<const 
       continue;
     }
     const auto adjacent = tracks_[edge.from == attachment ? edge.to : edge.from];
-    for (const auto trial : {
+    for (const auto& trial : {
              std::pair{  adjacent.first, best_track.second},
              std::pair{best_track.first,   adjacent.second}
     }) {
