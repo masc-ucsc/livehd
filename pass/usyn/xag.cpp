@@ -2,6 +2,7 @@
 #include "xag.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <limits>
 #include <set>
 #include <stdexcept>
@@ -263,23 +264,28 @@ Window_function lift_function(const Truth_table& table, std::span<const Id> inpu
     }
   }
   unique.clear();
-  std::vector<uint32_t> positions;
-  for (auto id : inputs) {
-    const auto found = std::find(basis.begin(), basis.end(), id);
-    if (!unique.insert(id).second || found == basis.end()) {
+  // Incrementing a basis assignment flips its low bits through the carry.
+  // Project those flips onto the input ordering once for each carry position.
+  std::array<uint32_t, max_logical_inputs> carry_mask{};
+  for (uint32_t j = 0; j < inputs.size(); ++j) {
+    const auto found = std::find(basis.begin(), basis.end(), inputs[j]);
+    if (!unique.insert(inputs[j]).second || found == basis.end()) {
       return out;
     }
-    positions.push_back(static_cast<uint32_t>(found - basis.begin()));
+    carry_mask[found - basis.begin()] = 1U << j;
   }
-  out.status = Status::search_exhausted;
-  out.table  = Truth_table(static_cast<uint32_t>(basis.size()));
+  for (size_t j = 1; j < basis.size(); ++j) {
+    carry_mask[j] |= carry_mask[j - 1];
+  }
+  out.status     = Status::search_exhausted;
+  out.table      = Truth_table(static_cast<uint32_t>(basis.size()));
+  uint32_t input = 0;
   for (uint32_t x = 0; x < (1U << basis.size()); ++x) {
-    if (!work.spend(positions.size() + 1)) {
+    if (!work.spend(inputs.size() + 1)) {
       return out;
     }
-    uint32_t input = 0;
-    for (uint32_t j = 0; j < positions.size(); ++j) {
-      input |= ((x >> positions[j]) & 1) << j;
+    if (x != 0) {
+      input ^= carry_mask[std::countr_zero(x)];
     }
     out.table.set(x, table.get(input));
   }
@@ -456,15 +462,27 @@ Window_function window_function(const Xag& g, const Xag_window& w, Budget& work)
     return out;
   }
   out.table = Truth_table(static_cast<uint32_t>(w.leaves.size()));
-  std::unordered_map<Id, uint32_t> position{
-      {0, 0}
+  // Translate graph IDs once. Every word of a wide truth table executes the
+  // same topologically ordered gates against these local slots.
+  struct Step {
+    Xsignal   a, b;
+    Xag::Kind kind;
   };
+  std::unordered_map<Id, uint32_t> position;
+  position.reserve(1 + w.leaves.size() + w.interior.size());
+  position.emplace(0, 0);
   for (auto id : w.leaves) {
     position.emplace(id, static_cast<uint32_t>(position.size()));
   }
+  const auto        local = [&](Xsignal signal) -> Xsignal { return {position.at(signal.id), signal.inverted}; };
+  std::vector<Step> steps;
+  steps.reserve(w.interior.size());
   for (auto id : w.interior) {
+    const auto& n = g.node(id);
+    steps.push_back({local(n.inputs[0]), local(n.inputs[1]), n.kind});
     position.emplace(id, static_cast<uint32_t>(position.size()));
   }
+  const auto                        root = local(w.root);
   std::vector<uint64_t>             values(position.size());
   constexpr std::array<uint64_t, 6> variable{0xaaaaaaaaaaaaaaaaULL,
                                              0xccccccccccccccccULL,
@@ -481,15 +499,15 @@ Window_function window_function(const Xag& g, const Xag_window& w, Budget& work)
       values[j + 1] = j < 6 ? variable[j] : ((word >> (j - 6)) & 1) ? ~uint64_t{0} : 0;
     }
     const auto read = [&](Xsignal s) {
-      const auto value = values[position.at(s.id)];
+      const auto value = values[s.id];
       return s.inverted ? ~value : value;
     };
-    for (auto id : w.interior) {
-      const auto& n = g.node(id);
-      const auto  a = read(n.inputs[0]), b = read(n.inputs[1]);
-      values[position.at(id)] = n.kind == Xag::Kind::and_gate ? a & b : a ^ b;
+    size_t output = w.leaves.size() + 1;
+    for (const auto& step : steps) {
+      const auto a = read(step.a), b = read(step.b);
+      values[output++] = step.kind == Xag::Kind::and_gate ? a & b : a ^ b;
     }
-    out.table.words[word] = read(w.root);
+    out.table.words[word] = read(root);
   }
   const auto bits = 1U << out.table.inputs;
   if (bits < 64) {

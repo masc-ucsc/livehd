@@ -124,6 +124,22 @@ TEST(Xag, RejectsInvalidCutsAndPreservesExplicitBudgetFailures) {
   EXPECT_EQ(f.table.inputs, 0U);
   EXPECT_EQ(f.table.words[0], 1U);
 }
+TEST(Xag, LiftProjectsCarriesAcrossTruthTableWords) {
+  const std::array<Id, 8> basis{1, 2, 3, 4, 5, 6, 7, 8};
+  const std::array<Id, 3> inputs{8, 1, 7};
+  Truth_table             table(3);
+  table.set(1, true);
+  table.set(6, true);
+  Budget     work{256 * 4};
+  const auto lifted = lift_function(table, inputs, basis, work);
+  ASSERT_EQ(lifted.status, Status::feasible);
+  EXPECT_EQ(work.remaining, 0U);
+  for (uint32_t x = 0; x < 256; ++x) {
+    const auto projected = ((x >> 7) & 1U) | ((x & 1U) << 1) | (((x >> 6) & 1U) << 2);
+    EXPECT_EQ(lifted.table.get(x), table.get(projected));
+  }
+}
+
 TEST(Xag, DivisorFunctionsKeepCommonBasisOrderAndUnusedInputs) {
   Xag              g;
   const auto       a = g.input("a"), b = g.input("b"), c = g.input("c");
