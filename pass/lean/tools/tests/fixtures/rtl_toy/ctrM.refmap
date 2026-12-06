@@ -1,0 +1,8 @@
+# ctrM, the mutant of ctrI, against the toy spec ctrS with ctrI's map: its check must fail (comm c)
+impl ctrM.dcert
+spec ctrS.dcert
+reset 0
+alpha c c_o
+init c 0
+chan step allow:ok obs:c_o
+slot step in:go obs:out:c_o

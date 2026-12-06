@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "kind": "lean_design_io",
+  "top": "ctrS",
+  "runtime_input_arity": 0,
+  "inputs": [
+    {"name": "clk", "ordinal": 0, "width": 1, "used_by_model": false}
+  ],
+  "outputs": [
+    {"name": "c_o", "ordinal": 0, "width": 4, "used_by_model": true},
+    {"name": "ok", "ordinal": 1, "width": 1, "used_by_model": true}
+  ],
+  "clocks": [
+    {"name": "clk", "ordinal": 0, "implicit": false}
+  ],
+  "flops": [
+    {"name": "c", "ordinal": 0, "width": 4}
+  ],
+  "memories": []
+}

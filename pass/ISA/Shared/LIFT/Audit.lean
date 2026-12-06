@@ -16,6 +16,7 @@ import LIFT.ISemBridge
 import LIFT.ISemCompile
 import LIFT.ISemGen
 import LIFT.RTL
+import LIFT.RTLToy
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 #audit_axioms LIFT.Mem.write_same
@@ -87,3 +88,13 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFT.fast_rtl_streams
 #audit_axioms LIFT.fast_rtl_prefix
 #audit_axioms LIFT.fast_rtl_result
+-- the toy instance (`RTLToy.lean`, M3a's self-test): the engine's contract, the toy spec certificate's
+-- step evaluated in the kernel, the model's refinement and environment, the start from the map's
+-- init, and `fast_rtl_streams` at the toy spec
+#audit_axioms LIFT.RTLToy.ctrEngine_sound
+#audit_axioms LIFT.RTLToy.ctr_interp
+#audit_axioms LIFT.RTLToy.ctr_spec
+#audit_axioms LIFT.RTLToy.ctr_refines
+#audit_axioms LIFT.RTLToy.ctr_obeys
+#audit_axioms LIFT.RTLToy.ctr_start
+#audit_axioms LIFT.RTLToy.rtl_streams

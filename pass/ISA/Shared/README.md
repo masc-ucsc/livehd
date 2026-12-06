@@ -16,6 +16,7 @@ What every ISA's simulators share. Nothing here knows about RISC-V.
 | `LIFT/ISemCompile.lean` | the compiler from terms to machine-word code over a target interface (`FIface`), and its theorem, once for every term (`compileRun_sound`, milestone G3) |
 | `LIFT/ISemGen.lean` | the specializer `isem_gen`: emits one plain function per term, the compiler's code with the term fixed, and its proof by `rfl` (milestone G3) |
 | `LIFT/RTL.lean` | the RTL link (milestone M3a): an ISA reference's runs as runs of a channel spec (`EventMap`, `IsaRef.exec`, `IsaEngine.exec`), and `fast_rtl_streams`: an engine's streams equal a design's that passes its refinement-map check, once for every spec, reference, engine, design and map |
+| `LIFT/RTLToyCert.lean`, `LIFT/RTLToy.lean` | the toy instance of the RTL link (M3a's self-test): a counter spec certificate exported by lhd (its literal), a toy engine proved to refine it by evaluating the certificate in the kernel, `rtl_streams` for every design that passes its check against it |
 | `LIFT/Audit.lean` | the axiom gate lines of this prefix's theorems |
 
 - `LIFT.Mem` is a function from a byte address (`Nat`) to a byte (`BitVec 8`).

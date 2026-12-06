@@ -1,0 +1,3 @@
+# the toy spec ctrS: its spec facts (sym_refmap specfacts)
+spec ctrS.dcert
+chan step allow:ok obs:c_o

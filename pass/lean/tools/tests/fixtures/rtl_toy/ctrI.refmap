@@ -1,0 +1,8 @@
+# ctrI against the toy spec ctrS: one event on each cycle where go is high, a stutter otherwise (tests/rtl_toy_test.sh)
+impl ctrI.dcert
+spec ctrS.dcert
+reset 0
+alpha c c_o
+init c 0
+chan step allow:ok obs:c_o
+slot step in:go obs:out:c_o
