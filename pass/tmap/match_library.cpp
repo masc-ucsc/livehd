@@ -4,9 +4,9 @@
 #include <algorithm>
 #include <bit>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <mutex>
-#include <numeric>
 
 #include "pass/liberty/liberty_text.hpp"
 
@@ -95,12 +95,17 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
     lib.cells_.add(std::move(type));
     lib.gates_.push_back(std::move(gate));
   }
-  // --- one representative per function: the smallest cell, the first on a tie ---
+  // Start with the minimum area of each function to establish the FO4 reference.
   std::map<std::pair<unsigned, uint64_t>, uint32_t> classes;
+  std::optional<uint32_t>                           timing_inverter;
   for (uint32_t id = 0; id < lib.gates_.size(); ++id) {
     const auto& gate       = lib.gates_[id];
     const auto  key        = std::pair<unsigned, uint64_t>{gate.pins, gate.truth};
     const auto [it, fresh] = classes.emplace(key, id);
+    if (gate.pins == 1 && gate.truth == ~kVar[0] && !gate.arcs[0].delay.empty() && !gate.arcs[0].slew.empty()
+        && (!timing_inverter || gate.area < lib.gates_[*timing_inverter].area)) {
+      timing_inverter = id;
+    }
     if (!fresh && gate.area < lib.gates_[it->second].area) {
       it->second = id;
     }
@@ -110,15 +115,11 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
     why = "the library has no usable inverter";
     return std::nullopt;
   }
-  lib.inverter_ = inverter->second;
-  lib.cells_.set_inverter(lib.inverter_);
-  if (const auto buffer = classes.find({1U, kVar[0]}); buffer != classes.end()) {
-    lib.buffer_ = buffer->second;
-  }
+  std::vector<float> pin_delay_sum(lib.gates_.size(), 0.0F);
   // --- the reference point of the load-independent delays: an inverter driving four of itself ---
   {
-    const auto& inv = lib.gates_[lib.inverter_];
-    lib.timed_      = !inv.arcs[0].delay.empty() && !inv.arcs[0].slew.empty();
+    const auto& inv = lib.gates_[timing_inverter.value_or(inverter->second)];
+    lib.timed_      = timing_inverter.has_value();
     if (lib.timed_) {
       lib.load_ff_ = 4.0F * (inv.cap[0] > 0 ? inv.cap[0] : 1.0F);
       float slew   = 10.0F;
@@ -127,15 +128,32 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
       }
       lib.slew_ps_ = slew;
     }
-    for (auto& gate : lib.gates_) {
+    for (uint32_t id = 0; id < lib.gates_.size(); ++id) {
+      auto& gate = lib.gates_[id];
       for (unsigned pin = 0; pin < gate.pins; ++pin) {
-        const bool tables = lib.timed_ && !gate.arcs[pin].delay.empty();
+        const bool tables  = lib.timed_ && !gate.arcs[pin].delay.empty();
         // A cell with no table for a pin in a timed library is timed like the inverter, so it is neither free nor banned.
-        gate.delay[pin]   = !lib.timed_ ? 1.0F
-                            : tables    ? worst(gate.arcs[pin].delay, lib.slew_ps_, lib.load_ff_)
-                                        : worst(inv.arcs[0].delay, lib.slew_ps_, lib.load_ff_);
+        gate.delay[pin]    = !lib.timed_ ? 1.0F
+                             : tables    ? worst(gate.arcs[pin].delay, lib.slew_ps_, lib.load_ff_)
+                                         : worst(inv.arcs[0].delay, lib.slew_ps_, lib.load_ff_);
+        pin_delay_sum[id] += lib.timed_ && !tables ? std::numeric_limits<float>::infinity() : gate.delay[pin];
       }
     }
+  }
+  // Width and threshold-voltage variants can have identical area. Use their
+  // characterized delays at the same slew/load before discarding a variant.
+  // A missing arc cannot win a timing comparison with a characterized cell.
+  for (uint32_t id = 0; id < lib.gates_.size(); ++id) {
+    const auto& gate = lib.gates_[id];
+    auto&       rep  = classes.at({gate.pins, gate.truth});
+    if (gate.area == lib.gates_[rep].area && pin_delay_sum[id] < pin_delay_sum[rep]) {
+      rep = id;
+    }
+  }
+  lib.inverter_ = inverter->second;
+  lib.cells_.set_inverter(lib.inverter_);
+  if (const auto buffer = classes.find({1U, kVar[0]}); buffer != classes.end()) {
+    lib.buffer_ = buffer->second;
   }
   // --- the drive strengths of every function ---
   {
@@ -182,8 +200,8 @@ std::optional<Match_library> Match_library::build(std::span<const liberty::Comb_
     if (ga.area != gb.area) {
       return ga.area < gb.area;
     }
-    const auto da = std::accumulate(ga.delay.begin(), ga.delay.begin() + ga.pins, 0.0F);
-    const auto db = std::accumulate(gb.delay.begin(), gb.delay.begin() + gb.pins, 0.0F);
+    const auto da = pin_delay_sum[a.gate];
+    const auto db = pin_delay_sum[b.gate];
     return da != db ? da < db : a.gate < b.gate;
   };
   for (const auto& [key, id] : classes) {

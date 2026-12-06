@@ -10,7 +10,7 @@
 namespace livehd::tmap {
 
 std::string Tmap_backend::recipe(const Backend_options& options) {
-  auto recipe = std::format("tmap.native-v2|cuts={}|flow={}|exact={}|max_fanout={}|size={}",
+  auto recipe = std::format("tmap.native-v3|cuts={}|flow={}|exact={}|max_fanout={}|size={}",
                             options.cut_limit,
                             options.flow_rounds,
                             options.exact_rounds,

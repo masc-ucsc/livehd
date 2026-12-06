@@ -285,8 +285,8 @@ struct Wire_load_model {
 std::optional<Wire_load_model> default_wire_load(const std::string& lib_files);
 
 // One scan for the default or explicit register cell and the reset and gate
-// ladders. An explicit `prefer` can select an async flop for a plain register
-// with its control pins held inactive. The explicit ladder contains that cell.
+// ladders. When no plain flop exists, an async flop implements the register
+// with its controls held inactive. An explicit pick has a single-cell ladder.
 struct Dff_selection {
   std::optional<Dff_cell>  base;
   std::vector<Dff_cell>    ladder;

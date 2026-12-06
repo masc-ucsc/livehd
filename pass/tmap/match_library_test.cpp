@@ -103,6 +103,19 @@ TEST(MatchLibrary, ReloadsAReplacedLibrary) {
   EXPECT_FALSE(shared_match_library(path.string(), why));
 }
 
+TEST(MatchLibrary, UsesCharacterizedDelayToBreakMinimumAreaTies) {
+  auto text = test::sized_library();
+  // An uncharacterized minimum-area inverter appearing first must not disable timing.
+  text.insert(text.find("  cell(INVx1)"), test::cell("INV_no_tables", 1, {"A"}, "!A"));
+  text.insert(text.rfind('}'), test::timed_cell("NANDfast", 2, 1, {"A", "B"}, {5, 6}, 2, "!(A&B)"));
+  const auto lib   = test::timed_library_of(text);
+  const auto found = lib.matches(~(kVar[0] & kVar[1]), 2);
+  EXPECT_TRUE(lib.timed());
+  EXPECT_EQ(lib.gate(lib.inverter()).name, "INVx1");
+  ASSERT_FALSE(found.empty());
+  EXPECT_EQ(lib.gate(found.front().gate).name, "NANDfast");
+}
+
 TEST(MatchLibrary, ReadsPinDelaysFromTheTables) {
   std::string why;
   const auto  lib = shared_match_library("inou/prp/tests/abc/timing.lib", why);

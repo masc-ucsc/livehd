@@ -450,7 +450,7 @@ std::string async_cell(const std::string& name, double area, const std::string& 
 
 }  // namespace
 
-TEST(LibertyDff, CanExplicitlySelectAnAsyncOnlyFlopForMapping) {
+TEST(LibertyDff, CanSelectAnAsyncOnlyFlopForMapping) {
   const auto path = write_lib("async_only.lib",
                               lib(async_cell("DFFSR",
                                              0.18144,
@@ -459,7 +459,12 @@ TEST(LibertyDff, CanExplicitlySelectAnAsyncOnlyFlopForMapping) {
                                              {"RESETN", "SETN"},
                                              "Q",
                                              "IQ")));
-  EXPECT_FALSE(livehd::liberty::resolve_dff_cells(path).base);
+
+  const auto automatic = livehd::liberty::resolve_dff_cells(path);
+  ASSERT_TRUE(automatic.base);
+  EXPECT_EQ(automatic.base->name, "DFFSR");
+  ASSERT_EQ(automatic.ladder.size(), 1U);
+  EXPECT_FALSE(livehd::liberty::find_dff_cell(path));
   EXPECT_FALSE(livehd::liberty::find_dff_cell(path, "DFFSR"));
   const auto selected = livehd::liberty::resolve_dff_cells(path, "DFFSR");
   ASSERT_TRUE(selected.base);

@@ -47,8 +47,10 @@ netlist (see [the ABC-free build](../../lhd/README.md#abc-free-build)).
 
 1. **Match library.** Each single-output combinational cell of up to 6 inputs
    is a candidate. Cells of the same function are one class, and the class
-   keeps its smallest cell: the cover does not choose a drive strength, the
-   sizing after it does. Each class is entered under every input permutation and input negation. A lookup
+   keeps its smallest cell. Equal-area variants are ranked by the sum of their
+   pin delays at the reference slew and load. Sizing can select a larger drive
+   strength after covering. Each class is entered under every input permutation
+   and input negation. A lookup
    takes a truth table and a leaf count and returns the cells that compute it,
    with the pin of each leaf and the leaves that must be complemented. The
    parsed library is reused while its path, size and modification time match.

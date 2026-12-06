@@ -2043,8 +2043,7 @@ namespace {
 // The register, reset, clock-gate and latch picks out of one scan.
 Dff_selection select_cells(Cell_scan scan, std::string_view prefer) {
   Dff_selection sel;
-  auto&         cells = scan.dffs;
-  sel.dont_use        = std::move(scan.dont_use);
+  sel.dont_use = std::move(scan.dont_use);
   if (auto best = std::min_element(scan.icgs.begin(), scan.icgs.end(), icg_rank_less); best != scan.icgs.end()) {
     std::vector<Icg_cell> same;
     for (const auto& c : scan.icgs) {
@@ -2113,7 +2112,7 @@ Dff_selection select_cells(Cell_scan scan, std::string_view prefer) {
     // named a drive strength, so no fanout-driven swap to a sibling). An
     // explicit async cell can implement a plain register with its controls
     // tied inactive.
-    for (const auto* candidates : {&cells, &scan.async}) {
+    for (const auto* candidates : {&scan.dffs, &scan.async}) {
       for (const auto& c : *candidates) {
         if (c.name == prefer) {
           sel.base = c;
@@ -2124,7 +2123,11 @@ Dff_selection select_cells(Cell_scan scan, std::string_view prefer) {
     }
     return sel;
   }
-  auto best = std::min_element(cells.begin(), cells.end(), rank_less);
+  // A library such as GT2n has only clear/preset flops. The region writer
+  // holds every unused control inactive for a plain register.
+  const auto& cells = scan.dffs.empty() ? scan.async : scan.dffs;
+  const auto  rank  = scan.dffs.empty() ? async_rank_less : rank_less;
+  const auto  best  = std::min_element(cells.begin(), cells.end(), rank);
   if (best == cells.end()) {
     return sel;
   }
@@ -2134,7 +2137,7 @@ Dff_selection select_cells(Cell_scan scan, std::string_view prefer) {
       sel.ladder.push_back(c);
     }
   }
-  std::stable_sort(sel.ladder.begin(), sel.ladder.end(), rank_less);
+  std::stable_sort(sel.ladder.begin(), sel.ladder.end(), rank);
   return sel;
 }
 }  // namespace
