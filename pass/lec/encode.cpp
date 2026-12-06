@@ -1236,10 +1236,7 @@ Mem_x_state mem_x_restart(cvc5::TermManager& tm, const Mem_x_state& s, const Mem
   return out;
 }
 
-// Structural node identity within one design (see encode.hpp). Must stay in
-// lock-step with the encoder's pinkey convention (INVALID -> ROOT), so the
-// query-side box-correspondence builder and the encoder name the same instance
-// identically no matter which walk found it.
+// Structural text shared with the query-side box-correspondence builder (see encode.hpp).
 std::string box_node_key(const hhds::Node_class& n) {
   auto hp = n.get_hier_pos();
   if (hp == hhds::INVALID) {
@@ -1249,8 +1246,7 @@ std::string box_node_key(const hhds::Node_class& n) {
          + std::to_string(static_cast<uint64_t>(n.get_debug_nid()));
 }
 
-std::string box_node_key(const hhds::Occurrence_node& n) {
-  const auto  index = n.get_occurrence_index();
+static std::string occurrence_key_text(const hhds::Occurrence_index& index) {
   std::string key   = std::to_string(static_cast<uint64_t>(index.path.root_gid()));
   for (const auto& step : index.path.steps()) {
     key += "/" + std::to_string(static_cast<uint64_t>(step.subnode.gid)) + ":"
@@ -1261,6 +1257,8 @@ std::string box_node_key(const hhds::Occurrence_node& n) {
          + std::to_string(static_cast<uint64_t>(index.object.value));
   return key;
 }
+
+std::string box_node_key(const hhds::Occurrence_node& n) { return occurrence_key_text(n.get_occurrence_index()); }
 
 // Backward walk from a property's cond driver. Counts each occurrence node
 // once and keeps going through state, so the result is the whole COI. Also
@@ -1463,39 +1461,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
   Encoded out;
   auto    gio = g->get_io();
 
-  // driver-pin -> Val (SSA value table). Keyed by a HIER-stable string
-  // "gid:hier_pos:pid" so that, under occurrences().nodes(hhds::Node_order::forward), a producer deep in an
-  // instance and a consumer reading it across the boundary (the sink's
-  // get_driver_pins() resolves the real leaf driver, carrying its instance
-  // hier_pos) agree on one key.
-  absl::flat_hash_map<std::string, Val> pin2val;
-  auto                                  pinkey = [](const auto& p) -> std::string {
-    using Pin = std::remove_cvref_t<decltype(p)>;
-    if constexpr (std::same_as<Pin, hhds::Occurrence_pin>) {
-      const auto  index = p.get_occurrence_index();
-      std::string key   = std::to_string(static_cast<uint64_t>(index.path.root_gid()));
-      for (const auto& step : index.path.steps()) {
-        key += "/" + std::to_string(static_cast<uint64_t>(step.subnode.gid)) + ":"
-               + std::to_string(static_cast<uint64_t>(step.subnode.value)) + ":";
-        key += step.ordinal ? std::to_string(*step.ordinal) : "-";
-      }
-      key += "#" + std::to_string(static_cast<uint64_t>(index.object.gid)) + ":"
-             + std::to_string(static_cast<uint64_t>(index.object.value));
-      return key;
-    } else {
-      // A top-level pin reached via the class API (g->get_output_pin, a node's
-      // driver pin outside a hier walk) carries hier_pos == INVALID, while the
-      // same node reached via forward_hier carries ROOT. Both denote the top
-      // frame, so canonicalize INVALID -> ROOT (a real sub-instance always has a
-      // distinct child tree_pos, so this never aliases two different pins).
-      auto hp = p.get_hier_pos();
-      if (hp == hhds::INVALID) {
-        hp = hhds::ROOT;
-      }
-      return std::to_string(static_cast<uint64_t>(p.get_current_gid())) + ":" + std::to_string(static_cast<int64_t>(hp)) + ":"
-             + std::to_string(static_cast<uint64_t>(p.get_debug_pid()));
-    }
-  };
+  // A producer and its consumer can reach the same pin through different hierarchy views.
+  // The occurrence index preserves instance paths and loop ordinals across those views.
+  absl::flat_hash_map<hhds::Occurrence_index, Val> pin2val;
   Io_name_map<int> bbox_occ;  // LEGACY blackbox occurrence per def-name — only when no box_keys_ map is set
   // Two-phase blackbox bookkeeping (keyed by structural nodekey): the assigned
   // correspondence key once its OUTPUTS are emitted, and the seeded state symbol
@@ -1526,20 +1494,19 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     return out;
   };
 
-  // Budget-aware encode (2f-lec): a fresh top-level encode() call (sub_depth_==0)
-  // arms a `budget_work_`-unit work allowance (livehd::work_clock); a recursive Sub-flatten re-entry
-  // (sub_depth_>0) inherits the parent's deadline so a slow subtree counts against
-  // its parent, not a new allowance. `over_budget()` is true once it is spent;
-  // it's checked at the head of the combinational fixpoint and (throttled) inside
-  // its node walk, plus once here so every recursive re-entry is covered. A
-  // budget-out degrades to ok=false, which the query layer maps to a sound
-  // Verdict::Undecided (never a wrong verdict).
+  // A sampled miter supplies its total deadline. For a standalone per-encode allowance,
+  // a recursive call inherits its parent's deadline.
+  auto exhausted = [&]() -> Encoded& {
+    out.budget_exhausted = true;
+    return fail("encode work_budget exhausted (formal.work_budget)");
+  };
   if (budget_work_ > 0 && sub_depth_ == 0) {
     deadline_ = livehd::work_clock::now() + std::chrono::seconds(budget_work_);
   }
-  auto over_budget = [&]() -> bool { return deadline_ && livehd::work_clock::now() > *deadline_; };
+  auto over_budget
+      = [&]() -> bool { return deadline_ != livehd::work_clock::time_point{} && livehd::work_clock::now() >= deadline_; };
   if (over_budget()) {
-    return fail("encode work_budget exhausted (formal.work_budget); raise --set formal.work_budget to allow more encode work");
+    return exhausted();
   }
 
   // bit-vector literal of `width` bits from a constant pin's Dlop.
@@ -1590,46 +1557,45 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
   // occurrence sink resolves it across instance boundaries
   // to the real LEAF driver: a constant, a top primary input (a pin on the root
   // INPUT_NODE — resolved by port name from the seeded, cross-design-shared
-  // inputs), or an ordinary producer node (looked up by its hier pinkey).
-  std::string missing_driver_key;
-  auto        driver_val = [&](const auto& dpin, bool& ok) -> Val {
+  // inputs), or an ordinary producer pin identified by its occurrence.
+  std::optional<hhds::Occurrence_index> missing_driver_key;
+  auto missing_driver_text = [&]() { return missing_driver_key ? occurrence_key_text(*missing_driver_key) : std::string{}; };
+  auto driver_val          = [&](const hhds::Occurrence_pin& dpin, bool& ok) -> Val {
     ok = true;
     if (dpin.is_const()) {
       return const_val(dpin);
     }
     if (gu::is_graph_input_pin(dpin)) {
-      using Pin = std::remove_cvref_t<decltype(dpin)>;
-      if constexpr (std::same_as<Pin, hhds::Occurrence_pin>) {
-        // A native loop's domain index is a call binding, not a stored graph
-        // edge. HHDS leaves the callee input boundary pin as the value-bearing
-        // occurrence handle; recover the exact ordinal value from its final
-        // path step. All ordinary/invariant inputs resolve through the parent
-        // edge and therefore do not reach this branch with a non-empty path.
-        const auto steps = dpin.path().steps();
-        if (!steps.empty() && steps.back().ordinal) {
-          auto  io     = dpin.get_graph()->get_io();
-          auto* lib    = io ? io->get_library() : nullptr;
-          auto  parent = lib ? lib->get_graph(steps.back().subnode.gid) : std::shared_ptr<hhds::Graph>{};
-          if (parent) {
-            auto site = parent->get_node(hhds::Class_index{steps.back().subnode.value});
-            if (auto loop = site.subnode_loop(); loop && loop->index_input && dpin.get_port_id() == *loop->index_input) {
-              const int64_t value = loop->index_at(*steps.back().ordinal);
-              const int     width = std::max(1, gu::real_width(dpin));
-              return Val{bv_const(tm_, width, static_cast<uint64_t>(value)), width, value < 0};
-            }
+      // A native loop's domain index is a call binding, not a stored graph
+      // edge. HHDS leaves the callee input boundary pin as the value-bearing
+      // occurrence handle; recover the exact ordinal value from its final
+      // path step. All ordinary/invariant inputs resolve through the parent
+      // edge and therefore do not reach this branch with a non-empty path.
+      const auto steps = dpin.path().steps();
+      if (!steps.empty() && steps.back().ordinal) {
+        auto  io     = dpin.get_graph()->get_io();
+        auto* lib    = io ? io->get_library() : nullptr;
+        auto  parent = lib ? lib->get_graph(steps.back().subnode.gid) : std::shared_ptr<hhds::Graph>{};
+        if (parent) {
+          auto site = parent->get_node(hhds::Class_index{steps.back().subnode.value});
+          if (auto loop = site.subnode_loop(); loop && loop->index_input && dpin.get_port_id() == *loop->index_input) {
+            const int64_t value = loop->index_at(*steps.back().ordinal);
+            const int     width = std::max(1, gu::real_width(dpin));
+            return Val{bv_const(tm_, width, static_cast<uint64_t>(value)), width, value < 0};
           }
         }
       }
-      auto it = out.inputs.find(std::string(dpin.get_pin_name()));
+      auto it = out.inputs.find(dpin.get_pin_name());
       if (it != out.inputs.end()) {
         return it->second;
       }
       ok = false;
       return {};
     }
-    auto it = pin2val.find(pinkey(dpin));
+    const auto key = dpin.get_occurrence_index();
+    auto       it  = pin2val.find(key);
     if (it == pin2val.end()) {
-      missing_driver_key = pinkey(dpin);
+      missing_driver_key = key;
       ok                 = false;
       return {};
     }
@@ -1885,7 +1851,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         continue;  // the selector is the gate, not an arm
       }
       for (const auto& driver : sink.get_driver_pins()) {
-        if (!driver.is_invalid() && pinkey(driver) == pinkey(q)) {
+        if (!driver.is_invalid() && driver.get_occurrence_index() == q.get_occurrence_index()) {
           has_q_arm = true;
         } else if (other.is_invalid()) {
           other = driver;
@@ -1897,7 +1863,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     }
     return {};
   };
-  absl::flat_hash_map<std::string, Val> deferred_preview_state;
+  absl::flat_hash_map<hhds::Occurrence_index, Val> deferred_preview_state;
   auto                                  forwards_preview = [&](const hhds::Occurrence_node& node) {
     if (!phased || single_step() || microstep_ != static_cast<int>(Phase::Fall)) {
       return false;
@@ -1953,9 +1919,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     // the ICG is off. Defer Q until D is encoded, so no downstream cone can
     // cache the stale state value during the combinational fixpoint.
     if (forwards_preview(node)) {
-      deferred_preview_state[pinkey(qpin)] = v;
+      deferred_preview_state[qpin.get_occurrence_index()] = v;
     } else {
-      pin2val[pinkey(qpin)] = v;
+      pin2val[qpin.get_occurrence_index()] = v;
     }
     out.inputs[nm]        = v;
     flops.push_back(node);
@@ -2363,7 +2329,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         }
       }
       if (!dout_dpin.is_invalid()) {
-        pin2val[pinkey(dout_dpin)] = Val{fresh, mc.sig.bits, sgn, sync_threaded ? carried_xm : Term{}};
+        pin2val[dout_dpin.get_occurrence_index()] = Val{fresh, mc.sig.bits, sgn, sync_threaded ? carried_xm : Term{}};
       }
       // ordering="none" (the `undef` matrix): this read has no defined value in
       // a collision window. Mint a deferred X bit-plane symbol NOW and tie it to
@@ -2385,7 +2351,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         for (size_t w = 0; w < n_wr_cells; ++w) {
           if (mc.undef->bit_test(static_cast<int>(static_cast<size_t>(n_rd_pos) * n_wr_cells + w))) {
             xm                                = tm_.mkConst(bv(mc.sig.bits), std::string(prefix) + rk + ":xm");
-            pin2val[pinkey(dout_dpin)].x_mask = sync_threaded ? carried_xm : xm;
+            pin2val[dout_dpin.get_occurrence_index()].x_mask = sync_threaded ? carried_xm : xm;
             break;
           }
         }
@@ -2394,14 +2360,14 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       // define individual lanes. Attach this plane before consumers are encoded.
       if (x_dontcare_ && xm.isNull() && !dout_dpin.is_invalid() && !p.en.is_invalid() && !p.en.is_known_true()) {
         xm                                = tm_.mkConst(bv(mc.sig.bits), std::string(prefix) + rk + ":xm");
-        pin2val[pinkey(dout_dpin)].x_mask = sync_threaded ? carried_xm : xm;
+        pin2val[dout_dpin.get_occurrence_index()].x_mask = sync_threaded ? carried_xm : xm;
       }
       // A non-power-of-two array has addresses with no stored word. Publish
       // their undefined plane before the combinational consumers are encoded.
       if (x_dontcare_ && xm.isNull() && !dout_dpin.is_invalid()
           && (static_cast<uint64_t>(mc.sig.size) < (uint64_t{1} << mc.sig.addr_w))) {
         xm                                = tm_.mkConst(bv(mc.sig.bits), std::string(prefix) + rk + ":xm");
-        pin2val[pinkey(dout_dpin)].x_mask = sync_threaded ? carried_xm : xm;
+        pin2val[dout_dpin.get_occurrence_index()].x_mask = sync_threaded ? carried_xm : xm;
       }
       // The memory's knowledge plane: an entry left unknown by an earlier
       // write (x_cur), or a write this cycle that the read forwards. With
@@ -2414,7 +2380,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       }
       if ((!mc.x_cur.is_null() || fwd_write) && xm.isNull() && !dout_dpin.is_invalid()) {
         xm                                = tm_.mkConst(bv(mc.sig.bits), std::string(prefix) + rk + ":xm");
-        pin2val[pinkey(dout_dpin)].x_mask = sync_threaded ? carried_xm : xm;
+        pin2val[dout_dpin.get_occurrence_index()].x_mask = sync_threaded ? carried_xm : xm;
       }
       // The IMPLEMENTATION's undefined read (set_undef_read_free): a collision
       // window the `undef` matrix leaves undefined returns a value nothing
@@ -2448,7 +2414,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       int  rw  = mc.sig.size * mc.sig.bits;
       if (mc.is_comb) {
         mc.ra_fresh                = tm_.mkConst(bv(rw), std::string(prefix) + mc.key + ":ra");
-        pin2val[pinkey(mc.ra_pin)] = Val{mc.ra_fresh, rw, sgn};
+        pin2val[mc.ra_pin.get_occurrence_index()] = Val{mc.ra_fresh, rw, sgn};
       } else {
         // `x`: read the knowledge state's entries instead of the array's.
         auto whole = [&](const Term& arr, const Mem_x_state* x = nullptr) {
@@ -2475,7 +2441,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         if (mc.x_track && !mc.x_cur.is_null()) {
           ra.x_mask = whole(Term{}, &mc.x_cur);
         }
-        pin2val[pinkey(mc.ra_pin)] = ra;
+        pin2val[mc.ra_pin.get_occurrence_index()] = ra;
       }
     }
     mem_cuts.push_back(std::move(mc));
@@ -2492,8 +2458,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
   // So process to a FIXPOINT: a node whose operands are not yet resolved is
   // deferred to a later pass; an acyclic graph converges, and a node still stuck
   // after no-progress is a genuine error (a real comb cycle / missing driver).
-  absl::flat_hash_set<std::string> done;
-  auto                             nodekey = [](const auto& n) -> std::string { return box_node_key(n); };
+  absl::flat_hash_set<hhds::Occurrence_index> done;
   // Resolve a named state-cell sink through the occurrence, so drivers across
   // an instance boundary are threaded into this hierarchy position. Latch pin
   // ids intentionally match Flop pin ids (graph/cell.cpp).
@@ -2524,16 +2489,16 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
   // remains ordinary data and is still available to guard_term(). If a marked
   // node also drives an ordinary data consumer, it deliberately carries no Val
   // and that consumer fails closed below.
-  absl::flat_hash_set<std::string> clock_control_timing;
+  absl::flat_hash_set<hhds::Occurrence_index> clock_control_timing;
   if (phased) {
-    absl::flat_hash_map<std::string, bool> clock_dep_memo;
-    absl::flat_hash_set<std::string>       clock_dep_visiting;
+    absl::flat_hash_map<hhds::Occurrence_index, bool> clock_dep_memo;
+    absl::flat_hash_set<hhds::Occurrence_index>       clock_dep_visiting;
     auto                                   clock_dependent = [&](auto&& self, const hhds::Occurrence_pin& p) -> bool {
       if (p.is_invalid() || p.is_const() || gu::is_graph_input_pin(p)) {
         return false;
       }
       auto              n = p.get_master_node();
-      const std::string k = nodekey(n);
+      const auto        k = n.get_occurrence_index();
       if (auto it = clock_dep_memo.find(k); it != clock_dep_memo.end()) {
         return it->second;
       }
@@ -2570,7 +2535,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         return;
       }
       auto              n = p.get_master_node();
-      const std::string k = nodekey(n);
+      const auto        k = n.get_occurrence_index();
       if (!clock_control_timing.insert(k).second) {
         return;
       }
@@ -2606,8 +2571,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     // Budget-aware encode: bail before another full fixpoint pass over the
     // virtually-flattened design — this loop, not cvc5, is the deep-parent time sink.
     if (over_budget()) {
-      return fail(
-          "encode work_budget exhausted during combinational fixpoint (formal.work_budget); raise --set formal.work_budget");
+      return exhausted();
     }
     progress = false;
     for (auto node : fwd_nodes) {
@@ -2616,8 +2580,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       // work (kEncodeUnitsPerNode), checked every 1024 nodes.
       livehd::work_clock::charge(kEncodeUnitsPerNode);
       if ((++budget_tick & 0x3ff) == 0 && over_budget()) {
-        return fail(
-            "encode work_budget exhausted during combinational fixpoint (formal.work_budget); raise --set formal.work_budget");
+        return exhausted();
       }
       auto op = gu::type_op_of(node);
 
@@ -2641,7 +2604,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         if (!is_transparent_latch(node) && !preview_forward) {
           continue;  // scheduled state endpoint, cut with the flops above
         }
-        if (done.contains(nodekey(node))) {
+        if (done.contains(node.get_occurrence_index())) {
           continue;
         }
         hhds::Occurrence_pin dd;
@@ -2682,7 +2645,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           }
           const Val  held    = seed_state(pe.guard_key, 1, false);
           const Term enabled = tm_.mkTerm(Kind::DISTINCT, {held.term, bv_const(tm_, 1, 0)});
-          const Val& stored  = deferred_preview_state.at(pinkey(qp));
+          const Val& stored  = deferred_preview_state.at(qp.get_occurrence_index());
           qv.term            = tm_.mkTerm(Kind::ITE, {enabled, stored.term, qv.term});
           if (!stored.x_mask.isNull() || !qv.x_mask.isNull()) {
             const Term stored_x = stored.x_mask.isNull() ? bv_const(tm_, qw, 0) : stored.x_mask;
@@ -2690,8 +2653,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             qv.x_mask           = tm_.mkTerm(Kind::ITE, {enabled, stored_x, live_x});
           }
         }
-        pin2val[pinkey(qp)] = qv;
-        done.insert(nodekey(node));
+        pin2val[qp.get_occurrence_index()] = qv;
+        done.insert(node.get_occurrence_index());
         progress = true;
         continue;
       }
@@ -2705,7 +2668,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       if (op == Ntype_op::Fflop || op == Ntype_op::Latch) {
         return fail_unsupported("sequential op '" + std::string(Ntype::get_name(op)) + "' not supported yet (M2 = Flop only)");
       }
-      if (done.contains(nodekey(node))) {
+      if (done.contains(node.get_occurrence_index())) {
         continue;  // already encoded in an earlier fixpoint pass
       }
       // Sub (instance) flattening (M5): encode the def inline with its inputs
@@ -2794,6 +2757,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           Encoded sub_out = encode(def, &bound, std::format("{}{}.", prefix, static_cast<uint64_t>(node.get_debug_nid())));
           --sub_depth_;
           if (!sub_out.ok) {
+            if (sub_out.budget_exhausted) {
+              return exhausted();
+            }
             // A refusal inside the child IS a refusal of the parent (the parent's
             // encoding is incomplete for the same non-budget reason), so carry the
             // classification across the boundary instead of demoting it to a
@@ -2811,9 +2777,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             if (oit == sub_out.outputs.end()) {
               return fail("Sub def '" + std::string(def->get_name()) + "' has no output '" + nit->second + "'");
             }
-            pin2val[pinkey(dp)] = oit->second;
+            pin2val[dp.get_occurrence_index()] = oit->second;
           }
-          done.insert(nodekey(node));
+          done.insert(node.get_occurrence_index());
           progress = true;
           continue;
         }
@@ -2833,7 +2799,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         // available to resolve its own (stall-fed) input. The input-dependent
         // bbin compare points / UF-tie equalities + next-state are deferred to a
         // later pass (synthetic, read by no combinational node, so they block none).
-        std::string      nk = nodekey(node);
+        std::string      nk = box_node_key(node);
         std::string      defname(sub_io->get_name());
         std::string      bk;
         const State_box* sbox = nullptr;
@@ -2905,7 +2871,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
                 // the precise per-cone X planes).
                 ov = Val{tm_.mkConst(bv(ow), std::string(prefix) + "cb:" + bk + ":" + port), ow, osgn};
               }
-              pin2val[pinkey(dp)] = ov;
+              pin2val[dp.get_occurrence_index()] = ov;
             }
           } else if (sbox != nullptr) {  // state-aware: outputs are MOORE — UF_out(state).
             Val S            = seed_state(std::string("\x01") + "leafstate:" + bk, sbox->state_w, false);
@@ -2925,7 +2891,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
               // downstream compare vacuous — a false PROVEN with no fallback. An X
               // divergence at worst refutes spuriously, which the driver's flat
               // confirmation re-solves with the precise per-cone X planes.
-              pin2val[pinkey(dp)] = bov;
+              pin2val[dp.get_occurrence_index()] = bov;
             }
           } else {  // stateless: outputs are shared free symbols.
             for (const auto& e : node.out_edges()) {
@@ -2951,7 +2917,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
                 }
                 ov = Val{tm_.mkConst(bv(w), "bb:" + key), w, !gu::is_unsign(dp)};
               }
-              pin2val[pinkey(dp)] = ov;
+              pin2val[dp.get_occurrence_index()] = ov;
             }
           }
           progress = true;
@@ -3050,7 +3016,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
               auto        dp   = e.driver;
               auto        nit  = out_name.find(dp.get_port_id());
               std::string port = nit != out_name.end() ? nit->second : std::to_string(dp.get_port_id());
-              auto        vit  = pin2val.find(pinkey(dp));
+              auto        vit  = pin2val.find(dp.get_occurrence_index());
               if (vit == pin2val.end()) {
                 continue;  // no phase-1 value (unreachable: phase 1 seeds every out edge)
               }
@@ -3067,7 +3033,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
               out.equalities.emplace_back(vit->second.term, fit(app, vit->second.width));
             }
           }
-          done.insert(nk);
+          done.insert(node.get_occurrence_index());
           progress = true;
           continue;
         }
@@ -3142,7 +3108,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           Val nsv{tm_.mkTerm(Kind::APPLY_UF, next_args), sbox->state_w, false};
           out.outputs[std::string("\x01") + "nxt:\x01leafstate:" + bk] = nsv;
         }
-        done.insert(nk);
+        done.insert(node.get_occurrence_index());
         progress = true;
         continue;
       }
@@ -3221,8 +3187,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         Term level            = active_low ? tm_.mkTerm(Kind::OR, {ref_hot, tm_.mkTerm(Kind::NOT, {en_hot})})
                                            : tm_.mkTerm(Kind::AND, {ref_hot, en_hot});
         auto dpin             = node.get_driver_pin(0);
-        pin2val[pinkey(dpin)] = Val{tm_.mkTerm(Kind::ITE, {level, bv_const(tm_, 1, 1), bv_const(tm_, 1, 0)}), 1, false};
-        done.insert(nodekey(node));
+        pin2val[dpin.get_occurrence_index()]
+            = Val{tm_.mkTerm(Kind::ITE, {level, bv_const(tm_, 1, 1), bv_const(tm_, 1, 0)}), 1, false};
+        done.insert(node.get_occurrence_index());
         progress = true;
         continue;
       }
@@ -3239,7 +3206,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           || op == Ntype_op::Or) {
         clock_wrapper = !clock_cell_on(node.get_driver_pin(0)).cell.is_invalid();
       }
-      const bool step_granular_timing = single_step() && (clock_wrapper || clock_control_timing.contains(nodekey(node)));
+      const bool step_granular_timing
+          = single_step() && (clock_wrapper || clock_control_timing.contains(node.get_occurrence_index()));
       if (op == Ntype_op::Clock_cell || step_granular_timing) {
         // 2f-latch M9: a Clock_cell has NO DATA VALUE. Its output is a CLOCK, and
         // the binding rule is that it may only reach a clock sink -- the flop and
@@ -3251,7 +3219,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
         // Not an error, just no value: a DATA consumer then fails with "has no
         // encodable driver", which is the honest refusal for the DFT /
         // clock-monitor shape that samples a gated clock.
-        done.insert(nodekey(node));
+        done.insert(node.get_occurrence_index());
         progress = true;
         continue;
       }
@@ -3949,10 +3917,10 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           const int width    = declared > 0 ? declared : W;
           Val       value{fit(out_val, width), width, declared > 0 ? !gu::is_unsign(e.driver) : out_val.is_signed};
           value.x_mask              = fit_x_mask_to(tm_, out_val, width);
-          pin2val[pinkey(e.driver)] = value;
+          pin2val[e.driver.get_occurrence_index()] = value;
         }
       } else {
-        pin2val[pinkey(dpin)] = out_val;
+        pin2val[dpin.get_occurrence_index()] = out_val;
       }
       {
         static const std::set<uint64_t> dbg_nodes = [] {
@@ -3984,7 +3952,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
           }
         }
       }
-      done.insert(nodekey(node));
+      done.insert(node.get_occurrence_index());
       progress = true;
     }
   }
@@ -4002,19 +3970,19 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     if (op == Ntype_op::Sub && node.get_subnode_graph() != nullptr) {
       continue;  // descended
     }
-    if (!done.contains(nodekey(node))) {
+    if (!done.contains(node.get_occurrence_index())) {
       // Diagnose the ROOT of the stall, not the first undone node in walk
       // order: follow undone operands until either (a) a node repeats — a real
       // word-level cycle, print its members — or (b) a node whose blocking
       // operand is not another undone node (an unmapped input-pin name, an
       // opaque driver, ...), print that operand.
       std::vector<std::string>         chain;
-      absl::flat_hash_set<std::string> seen;
+      absl::flat_hash_set<hhds::Occurrence_index> seen;
       auto                             cur       = node;
       bool                             diagnosed = false;
       std::string                      diag;
       while (!diagnosed) {
-        if (!seen.insert(nodekey(cur)).second) {
+        if (!seen.insert(cur.get_occurrence_index()).second) {
           diag = "WORD-LEVEL CYCLE through: ";
           for (const auto& c : chain) {
             diag += c + " -> ";
@@ -4051,7 +4019,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
               continue;
             }
             auto mn = drv.get_master_node();
-            if (!done.contains(nodekey(mn))) {
+            if (!done.contains(mn.get_occurrence_index())) {
               cur       = mn;
               hopped    = true;
               stop_walk = true;
@@ -4066,8 +4034,8 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
             // data cone (and made Minion's intpipe_csr_file look like an
             // inexplicable deferred Mux/Or). Diagnose the missing pin directly.
             if (!drv_ok) {
-              diag  = "data input of '" + gu::debug_name(cur) + "' is driven by timing-only or unencoded pin '" + gu::debug_name(mn)
-                      + "' (op " + std::string(Ntype::get_name(gu::type_op_of(mn))) + ", key " + missing_driver_key + ")";
+              diag = "data input of '" + gu::debug_name(cur) + "' is driven by timing-only or unencoded pin '" + gu::debug_name(mn)
+                     + "' (op " + std::string(Ntype::get_name(gu::type_op_of(mn))) + ", key " + missing_driver_text() + ")";
               diag += "; consumer inputs{";
               bool first = true;
               for (const auto& isink : cur.inp_sorted_pins()) {
@@ -4485,7 +4453,7 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
       w = 1;
     }
     bool       sgn = !gu::is_unsign(qpin);
-    const Val& qv  = pin2val[pinkey(qpin)];  // Q (output stage) current-state, seeded above
+    const Val& qv  = pin2val[qpin.get_occurrence_index()];  // Q (output stage) current-state, seeded above
     bool       ok  = true;
 
     // ---- PHASE SCHEDULE (2f-lec / 2f-latch M10) -------------------------------
@@ -5979,8 +5947,9 @@ Encoded Encoder::encode(hhds::Graph* g, const Io_name_map<Val>* shared_inputs, s
     bool ok = true;
     Val  v  = driver_val(output_drivers.front(), ok);
     if (!ok) {
-      return fail("output '" + d.name + "' driver not encodable (missing " + missing_driver_key + ", values "
-                  + std::to_string(pin2val.size()) + (pin2val.empty() ? ")" : ", first " + pin2val.begin()->first + ")"));
+      return fail("output '" + d.name + "' driver not encodable (missing " + missing_driver_text() + ", values "
+                  + std::to_string(pin2val.size())
+                  + (pin2val.empty() ? ")" : ", first " + occurrence_key_text(pin2val.begin()->first) + ")"));
     }
     int ow = gu::real_width(spin, *gio, d.name);
     if (ow == 0) {

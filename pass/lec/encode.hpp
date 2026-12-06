@@ -88,6 +88,7 @@ struct Encoded {
   //     That is the ordinary inconclusive: a bigger budget may decide it, and
   //     the CLI reports UNKNOWN and exits non-zero.
   bool unsupported = false;
+  bool budget_exhausted = false;
 
   // Graph IO, by declared port name (case-sensitive ref/impl pairing).
   Io_name_map<Val> inputs;
@@ -673,7 +674,15 @@ public:
   // Mirrors Lec_options::timeout, so encode and each checkSat share one knob.
   // Work allowance of one top-level encode() in work units (livehd::work_clock
   // seconds); 0 = none. The node walk charges kEncodeUnitsPerNode per node.
-  void set_encode_budget(int work_units) { budget_work_ = work_units; }
+  void set_encode_budget(int work_units) {
+    budget_work_ = work_units;
+    deadline_    = {};
+  }
+  // An absolute allowance shared across frames and both sides of a sampled miter.
+  void set_encode_deadline(livehd::work_clock::time_point deadline) {
+    budget_work_ = 0;
+    deadline_    = deadline;
+  }
 
 private:
   // Forward occurrence order of `g` under an opaque scope, cached for this
@@ -741,7 +750,7 @@ private:
   int                microstep_ = -1;  // which batch commits; <0 = single-step (see set_phase_plan)
   [[nodiscard]] bool single_step() const { return microstep_ < 0; }
   int                                           budget_work_ = 0;  // per-encode work allowance in work units (2f-lec); 0 = none
-  std::optional<livehd::work_clock::time_point> deadline_{};       // set at each top-level encode() entry from budget_work_
+  livehd::work_clock::time_point                deadline_{};       // zero is unlimited
 };
 
 // Fit an undef bit-plane to `width` alongside its value: NULL stays NULL;

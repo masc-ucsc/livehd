@@ -88,6 +88,10 @@ ck "opcode bug at the default effort: REFUTED-cex, exit 10" '[ "$RC" -eq 10 ] &&
 run bug.v --set formal.effort=quick-check
 ck "opcode bug at quick-check: REFUTED-cex, exit 10" '[ "$RC" -eq 10 ] && echo "$OUT" | grep -q "^lec: .m. REFUTED-cex"'
 
+# Encoding both sides of a long trace shares one deterministic allowance.
+run alt.v --set formal.bound=2048 --set formal.work_budget=1
+ck "sampled preparation stops at its work budget" '[ "$RC" -eq 0 ] && echo "$OUT" | grep -q "^lec: .*TIMEOUT-budget.*encode work_budget exhausted"'
+
 if [ $fail -ne 0 ]; then echo "lec_effort_sampling_test: FAILED"; exit 1; fi
 echo "lec_effort_sampling_test: PASSED"
 exit 0

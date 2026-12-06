@@ -4149,9 +4149,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
 
   solver.set_base_slicing(opts.engine == "bmc" && !is_sampled(opts.effort) && opts.decompose != "false" && opts.decompose != "off"
                           && opts.decompose != "0");
-  solver.set_deadline(opts._work_end != livehd::work_clock::time_point{} ? opts._work_end
-                      : opts.work_budget > 0                             ? query_start + std::chrono::seconds(opts.work_budget)
-                                                                         : livehd::work_clock::time_point{});
+  const auto query_deadline = opts._work_end != livehd::work_clock::time_point{} ? opts._work_end
+                              : opts.work_budget > 0 ? query_start + std::chrono::seconds(opts.work_budget)
+                                                     : livehd::work_clock::time_point{};
+  solver.set_deadline(query_deadline);
   // Subnode Gids of collapsed leaves, so the inductive/BMC flop collection
   // below can skip descending into them (their state is the box's, not a set of
   // internal flop cuts). Scanned HIERARCHICALLY (a nested-only collapse
@@ -5517,6 +5518,9 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
         continue;
       }
       Encoder denc(tm);
+      if (is_sampled(opts.effort)) {
+        denc.set_encode_deadline(query_deadline);
+      }
       denc.set_sub_lib(sub_lib);
       denc.set_name_alias(&name_alias);
       denc.set_collapse_defs(collapse_ptr);
@@ -5622,6 +5626,11 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       return res;
     }
     Encoder   enc(tm);
+    if (sample_effort) {
+      // All reset and trace frames share the sampler's work budget. Stop building a miter
+      // when no work remains to run even one vector.
+      enc.set_encode_deadline(query_deadline);
+    }
     enc.set_sub_lib(sub_lib);
     enc.set_name_alias(&name_alias);
     enc.set_collapse_defs(collapse_ptr);
@@ -7209,7 +7218,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (!re.ok) {
         res.verdict      = Verdict::Undecided;
         res.unsupported  = re.unsupported;
-        res.detail      += "; ref encode failed: " + re.error;
+        if (re.budget_exhausted && sample_effort) {
+          res.sampling.requested = opts.effort;
+        }
+        res.detail       += re.budget_exhausted ? "; " + re.error : "; ref encode failed: " + re.error;
         return res;
       }
       enc.set_box_keys(&impl_box_keys);
@@ -7223,7 +7235,10 @@ static Query_result prove_equal_impl(hhds::Graph* ref, hhds::Graph* impl, const 
       if (!ie.ok) {
         res.verdict      = Verdict::Undecided;
         res.unsupported  = ie.unsupported;
-        res.detail      += "; impl encode failed: " + ie.error;
+        if (ie.budget_exhausted && sample_effort) {
+          res.sampling.requested = opts.effort;
+        }
+        res.detail       += ie.budget_exhausted ? "; " + ie.error : "; impl encode failed: " + ie.error;
         return res;
       }
       // F7: the impl-side flop decl locations (same key set every cycle) — the impl
