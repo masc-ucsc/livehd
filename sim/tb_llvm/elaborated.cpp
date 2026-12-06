@@ -35,7 +35,9 @@ using llvm::BasicBlock;
 using llvm::Function;
 using llvm::Value;
 
-void text(Writer& w, std::string_view value) { w.String(value.data(), static_cast<rapidjson::SizeType>(value.size())); }
+void text(Writer& w, std::string_view value) {
+  w.String(value.empty() ? "" : value.data(), static_cast<rapidjson::SizeType>(value.size()));
+}
 
 void text(Writer& w, const char* key, std::string_view value) {
   w.Key(key);
