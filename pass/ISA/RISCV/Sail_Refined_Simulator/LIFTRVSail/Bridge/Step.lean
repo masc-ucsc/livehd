@@ -13,6 +13,11 @@ execute lemma (`exec_classI`), `tick_pc` and the `minstret` update.
 
 The jump offsets of JAL and the branches need no hypothesis: every decoded offset is even
 (`decode_offsetEven`), and the pc is even (`Inv.pc0`), so Sail's `jump_to` assertion holds.
+
+The class enters the proof only through the execute lemma and the even `nextPC`. So the step lemma
+is proved once for any step with those facts (`StepOK`: `try_step_of`, `arch_try_step_of`), and
+`try_step_eq` and `arch_try_step` are its instances for ClassI (`StepI.toStepOK`); the widened class
+with M (`ClassIM.lean`) is another.
 -/
 import LIFTRVSail.Bridge.StepBase
 import LIFTRVSail.Bridge.Decode
@@ -85,9 +90,10 @@ theorem MemOK.congr {a a' : Arch.Machine} {v : BitVec 32} {w : Nat} (h : MemOK a
 theorem rX_preExec (r : BitVec 5) : Arch.rX_bits (preExec a) r = Arch.rX_bits a r := rfl
 theorem pc_preExec : (preExec a).pc = a.pc := rfl
 
-theorem StepI.side (hs : StepI a) (hinv : Inv a) : ExecSide (preExec a) (instrAt a) := by
+/-- The side condition of the instruction at the pc, on the machine it executes on, from its memory
+access alone (`MemSide`): a decoded jump or branch offset is even, and so is the pc. -/
+theorem side_of_mem (hm : MemSide a (instrAt a)) (hinv : Inv a) : ExecSide (preExec a) (instrAt a) := by
   have he := decode_offsetEven a (fetchWord a)
-  have hm := hs.mem
   unfold instrAt at hm ⊢
   cases hi : Arch.ext_decode a (fetchWord a) <;> rw [hi] at he hm <;> simp only [ExecSide, MemSide, offsetEven] at he hm ⊢
   all_goals try simp only [rX_preExec, pc_preExec]
@@ -95,6 +101,8 @@ theorem StepI.side (hs : StepI a) (hinv : Inv a) : ExecSide (preExec a) (instrAt
     | trivial
     | exact hm.congr rfl
     | (apply add_bit0 _ _ (by simpa using hinv.pc0); simp [BitVec.getElem_signExtend, he])
+
+theorem StepI.side (hs : StepI a) (hinv : Inv a) : ExecSide (preExec a) (instrAt a) := side_of_mem hs.mem hinv
 
 /-- `try_step` sets `minstret_increment` first; the machine it then works on. -/
 abbrev withInc (a : Arch.Machine) : Arch.Machine := { a with minstret_increment := Arch.should_inc_minstret a a.priv }
@@ -131,8 +139,34 @@ theorem preExec_eq : preExec a = Arch.set_next_pc (withInc a) (a.pc + 4#32) := r
 
 theorem instrAt_withInc : Arch.ext_decode (withInc a) (fetchWord (withInc a)) = instrAt a := rfl
 
-/-- Sail's `run_hart_active` on a ClassI step, after `minstret_increment` is set. -/
-theorem run_hart_active_eq (h : Rel (withInc a) s) (hs : StepI a) (n : Nat) :
+/-- `nextPC` is even when the ClassI instruction retires. -/
+theorem StepI.nextPC_even (hs : StepI a) (hinv : Inv a) :
+    (Arch.execute (preExec a) (instrAt a)).2.nextPC[0] = false := by
+  apply exec_nextPC_even _ hs.classI (hs.side hinv)
+  show (a.pc + 4#32)[0] = false
+  exact add_bit0 _ _ (by simpa using hinv.pc0) (by decide)
+
+/-- **What the step lemma uses of a step**, whatever its instruction's class: no pending interrupt,
+a 32-bit instruction fetched from RAM (`FetchOK`), no trap (it retires), Sail's `execute` on the
+instruction is `Arch`'s from every related state (`ExecRel`, the execute lemma), and `nextPC` stays
+even. A ClassI step has it (`StepI.toStepOK`). -/
+structure StepOK (a : Arch.Machine) : Prop where
+  intr : Arch.dispatchInterrupt a a.priv = none
+  fetch : FetchOK a
+  retire : (Arch.execute (preExec a) (instrAt a)).1 = .Retire_Success
+  exec : ∀ s, Rel (preExec a) s → ExecRel (preExec a) s (instrAt a)
+  nextPC : (Arch.execute (preExec a) (instrAt a)).2.nextPC[0] = false
+
+/-- A ClassI step is `StepOK`: its execute lemma is `exec_classI`. -/
+theorem StepI.toStepOK (hs : StepI a) (hinv : Inv a) : StepOK a where
+  intr := hs.intr
+  fetch := hs.fetch
+  retire := hs.retire
+  exec := fun _ h => exec_classI h (instrAt a) hs.classI (hs.side hinv)
+  nextPC := hs.nextPC_even hinv
+
+/-- Sail's `run_hart_active` on a `StepOK` step, after `minstret_increment` is set. -/
+theorem run_hart_active_of (h : Rel (withInc a) s) (hs : StepOK a) (n : Nat) :
     ∃ s', run_hart_active n s =
         EStateM.Result.ok (Step.Step_Execute (ExecutionResult.Retire_Success (), zero_extend (fetchWord a))) s' ∧
       Rel (Arch.execute (preExec a) (instrAt a)).2 s' ∧ Frame s s' := by
@@ -140,7 +174,7 @@ theorem run_hart_active_eq (h : Rel (withInc a) s) (hs : StepI a) (n : Nat) :
   have hint : Arch.dispatchInterrupt (withInc a) (withInc a).priv = none := hs.intr
   have hdec := ext_decode_eq h (fetchWord a) hs.fetch.low
   have h2 : Rel (preExec a) (s.setReg .nextPC (a.pc + 4#32)) := h.setNextPC _
-  obtain ⟨s2, hx, hr, hfr⟩ := exec_classI h2 (instrAt a) hs.classI (hs.side (h.inv.congr rfl rfl rfl h.inv.pc0))
+  obtain ⟨s2, hx, hr, hfr⟩ := hs.exec _ h2
   have hfw : fetchWord (withInc a) = fetchWord a := rfl
   have hdi : Arch.ext_decode (withInc a) (fetchWord a) = instrAt a := rfl
   have hpc : (withInc a).pc = a.pc := rfl
@@ -153,15 +187,15 @@ theorem run_hart_active_eq (h : Rel (withInc a) s) (hs : StepI a) (n : Nat) :
     hdec, get_config_print_instr, is_landing_pad_expected, h.readReg .elp _ rfl, landing_pad_bits_backwards,
     h.readReg .PC _ rfl, Sail.BitVec.addInt, instrAt_withInc, hx, resToSail, hfw, hdi, hpc]
 
-/-- `nextPC` is even when the ClassI instruction retires. -/
-theorem StepI.nextPC_even (hs : StepI a) (hinv : Inv a) :
-    (Arch.execute (preExec a) (instrAt a)).2.nextPC[0] = false := by
-  apply exec_nextPC_even _ hs.classI (hs.side hinv)
-  show (a.pc + 4#32)[0] = false
-  exact add_bit0 _ _ (by simpa using hinv.pc0) (by decide)
+/-- Sail's `run_hart_active` on a ClassI step, after `minstret_increment` is set. -/
+theorem run_hart_active_eq (h : Rel (withInc a) s) (hs : StepI a) (n : Nat) :
+    ∃ s', run_hart_active n s =
+        EStateM.Result.ok (Step.Step_Execute (ExecutionResult.Retire_Success (), zero_extend (fetchWord a))) s' ∧
+      Rel (Arch.execute (preExec a) (instrAt a)).2 s' ∧ Frame s s' :=
+  run_hart_active_of h (hs.toStepOK (h.inv.congr rfl rfl rfl h.inv.pc0)) n
 
-/-- `Arch`'s step on a ClassI step. -/
-theorem arch_try_step (hs : StepI a) (hinv : Inv a) : Arch.try_step a = .stepped false (stepResult a) := by
+/-- `Arch`'s step on a `StepOK` step. -/
+theorem arch_try_step_of (hs : StepOK a) (hinv : Inv a) : Arch.try_step a = .stepped false (stepResult a) := by
   have hint : Arch.dispatchInterrupt (withInc a) (withInc a).priv = none := hs.intr
   have hf : Arch.fetch (withInc a) = .F_Base (fetchWord a) :=
     arch_fetch (hs.fetch.congr rfl rfl rfl rfl) (by show a.pc[0] = false; simpa using hinv.pc0)
@@ -176,14 +210,18 @@ theorem arch_try_step (hs : StepI a) (hinv : Inv a) : Arch.try_step a = .stepped
   erw [hX]
   rfl
 
-/-- **The step lemma.** Under `Rel`, on a ClassI step, Sail's `try_step` succeeds (not waiting),
-its state holds `Arch`'s next machine, and the frame is kept. -/
-theorem try_step_eq (h : Rel a s) (hs : StepI a) (n : Nat) :
+/-- `Arch`'s step on a ClassI step. -/
+theorem arch_try_step (hs : StepI a) (hinv : Inv a) : Arch.try_step a = .stepped false (stepResult a) :=
+  arch_try_step_of (hs.toStepOK hinv) hinv
+
+/-- **The step lemma, for any `StepOK` step.** Under `Rel`, Sail's `try_step` succeeds (not
+waiting), its state holds `Arch`'s next machine, and the frame is kept. -/
+theorem try_step_of (h : Rel a s) (hs : StepOK a) (n : Nat) :
     ∃ s', try_step n true s = EStateM.Result.ok false s' ∧ Rel (stepResult a) s' ∧ Frame s s' := by
   have h1 : Rel (withInc a) (s.setReg .minstret_increment (Arch.should_inc_minstret a a.priv)) :=
     h.setMinstretIncrement _
-  obtain ⟨s2, hrun, h2, hf2⟩ := run_hart_active_eq h1 hs n
-  have hn := hs.nextPC_even h.inv
+  obtain ⟨s2, hrun, h2, hf2⟩ := run_hart_active_of h1 hs n
+  have hn := hs.nextPC
   have h3 := h2.tickPC hn
   -- the machine after tick_pc and its minstret_increment
   have hmi : (Arch.tick_pc (Arch.execute (preExec a) (instrAt a)).2).minstret_increment =
@@ -209,5 +247,11 @@ theorem try_step_eq (h : Rel a s) (hs : StepI a) (n : Nat) :
     · simp only [stepResult, hmi, hinc, ite_true]; exact h4
     · exact (((Frame.setModeled s .minstret_increment _ (by simp)).trans hf2).trans
         (Frame.setModeled _ .PC _ (by simp))).trans (Frame.setModeled _ .minstret _ (by simp))
+
+/-- **The step lemma.** Under `Rel`, on a ClassI step, Sail's `try_step` succeeds (not waiting),
+its state holds `Arch`'s next machine, and the frame is kept. -/
+theorem try_step_eq (h : Rel a s) (hs : StepI a) (n : Nat) :
+    ∃ s', try_step n true s = EStateM.Result.ok false s' ∧ Rel (stepResult a) s' ∧ Frame s s' :=
+  try_step_of h (hs.toStepOK h.inv) n
 
 end LIFTRVSail.Bridge

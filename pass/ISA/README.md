@@ -52,7 +52,7 @@ ISA spec. The two are compared on speed, proof effort and fidelity.
 | M3a | the RTL link, generic: one theorem for every design that passes its refinement check | after M2 |
 | M3b | instance A: PicoRV32 at the bus level, through the ISA spec S | after M3a |
 | M3c | instance B: any core with an RVFI commit port, at the commit level | after M3a |
-| M4 | RV32IMC with CSRs, interrupts, compressed instructions | M's `execute` proved against Sail (G2, `exec_M`); the rest after M3 |
+| M4 | RV32IMC with CSRs, interrupts, compressed instructions | M proved against Sail: its `execute` (G2, `exec_M`), and runs with M instructions from the step lemma to the end-to-end theorem from a program image (`lift_eq_sail_from_image_classIM`, `RISCV/Sail_Refined_Simulator/LIFTRVSail/Bridge/ClassIM.lean`); the rest after M3 |
 | M5 | speed: decode cache and basic blocks, each proved | after M4 |
 | route 2 A-M0..A-M9 | the ILA route on PicoRV32 | expression language only |
 | transactions | specs for designs other than CPUs | spec shape only |

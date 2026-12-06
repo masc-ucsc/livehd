@@ -144,16 +144,22 @@ for every instruction in the table, under `Rel` and M2.4's `ExecSide`:
 - ClassI again (`exec_classI_isem`), except the RV64 shape `LOAD _ _ _ true 4` (no row; never
   decoded). M2.4's lemmas and `exec_classI` are unchanged.
 
+Since M4's first slice the table's instructions are in the step and run theorems too, M included
+(`Bridge/ClassIM.lean`: `StepIM`, `ClassIMRun`, `try_step_eq_classIM` to
+`lift_eq_sail_from_image_classIM`). Those theorems are proved once for any steps with `StepSound`
+(each step retires, has its execute lemma and an even `nextPC`, and leaves HTIF alone); ClassI and
+ClassI with M are its instances.
+
 ### What is left
 
 - Misaligned loads and stores (the terms carry the trap) and accesses to the CLINT, HTIF, the ROM or
   no device: `MemOK` excludes them; they need lemmas for Sail's `vmem_read`/`vmem_write` on those
   paths, and a weaker side condition.
-- M steps in the step and run theorems: `try_step_eq` and what follows take ClassI steps; widening
-  them to the table is a change of `StepI` (`exec_isem` gives the execute part).
 - For M4, the same scheme covers the CSR instructions and traps once `ISem` has the statements G1
   lists (a read after a write, outcomes other than a trap with a value); the relation `Rel` already
-  covers the whole state, and the simulation needs only the new operations' lemmas.
+  covers the whole state, and the simulation needs only the new operations' lemmas. A further class
+  of steps that retire enters the step and run theorems through `StepSound`; a step that traps has
+  another result and needs its own step lemma.
 
 ## G3: the verified compiler `ISem` → fast code
 

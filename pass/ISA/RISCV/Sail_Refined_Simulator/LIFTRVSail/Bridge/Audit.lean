@@ -1,6 +1,6 @@
 /- This file is distributed under the BSD 3-Clause License. See LICENSE for details. -/
 /-
-# The bridge's axiom gate (`Arch` = Sail on ClassI, milestone M2.4)
+# The bridge's axiom gate (`Arch` = Sail on ClassI, milestone M2.4; with M, G2 and M4)
 
 Built by lake (`lake build LIFTRVSail.Bridge.Audit`): the bridge imports Sail's model. Each line
 fails the build on any axiom beyond `propext`, `Classical.choice` and `Quot.sound`
@@ -12,6 +12,7 @@ import LIFTRVSail.Bridge.Reset
 import LIFTRVSail.Bridge.OracleStart
 import LIFTRVSail.Bridge.EndToEnd
 import LIFTRVSail.Bridge.ISemSailTerms
+import LIFTRVSail.Bridge.ClassIM
 import LeanSemanticPrimitives.Projection.AxiomGate
 
 -- the relation and its register writes
@@ -112,3 +113,51 @@ import LeanSemanticPrimitives.Projection.AxiomGate
 #audit_axioms LIFTRVSail.Bridge.exec_M
 #audit_axioms LIFTRVSail.Bridge.classI_semOf
 #audit_axioms LIFTRVSail.Bridge.exec_classI_isem
+-- the step and run theorems once for any steps with their facts (StepOK, StepSound, RunOf): the
+-- ClassI theorems above are their instances (Step.lean, Run.lean, FastSail.lean, EndToEnd.lean)
+#audit_axioms LIFTRVSail.Bridge.side_of_mem
+#audit_axioms LIFTRVSail.Bridge.StepI.toStepOK
+#audit_axioms LIFTRVSail.Bridge.run_hart_active_of
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_of
+#audit_axioms LIFTRVSail.Bridge.try_step_of
+#audit_axioms LIFTRVSail.Bridge.MemSide.preExec
+#audit_axioms LIFTRVSail.Bridge.stepResult_htif_of
+#audit_axioms LIFTRVSail.Bridge.stepI_sound
+#audit_axioms LIFTRVSail.Bridge.arch_driverStep_of
+#audit_axioms LIFTRVSail.Bridge.loopBody_of
+#audit_axioms LIFTRVSail.Bridge.ClassIRun.runOf
+#audit_axioms LIFTRVSail.Bridge.RunOf.mono
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_on_of
+#audit_axioms LIFTRVSail.Bridge.sail_loop_on_of
+#audit_axioms LIFTRVSail.Bridge.archRunN_agree_of
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_on_of
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_from_image_of
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_from_image_of
+-- milestone M4, M in the step and run theorems: the class ClassI and M, its step, run, engines and
+-- end to end (ClassIM.lean)
+#audit_axioms LIFTRVSail.Bridge.classI_classIM
+#audit_axioms LIFTRVSail.Bridge.exec_M_nextPC
+#audit_axioms LIFTRVSail.Bridge.exec_M_htif
+#audit_axioms LIFTRVSail.Bridge.mKind_of_classIM
+#audit_axioms LIFTRVSail.Bridge.exec_classIM
+#audit_axioms LIFTRVSail.Bridge.exec_nextPC_even_classIM
+#audit_axioms LIFTRVSail.Bridge.exec_htif_classIM
+#audit_axioms LIFTRVSail.Bridge.decode_mulOK
+#audit_axioms LIFTRVSail.Bridge.decode_MUL_mKind
+#audit_axioms LIFTRVSail.Bridge.StepI.toStepIM
+#audit_axioms LIFTRVSail.Bridge.StepIM.side
+#audit_axioms LIFTRVSail.Bridge.StepIM.nextPC_even
+#audit_axioms LIFTRVSail.Bridge.StepIM.toStepOK
+#audit_axioms LIFTRVSail.Bridge.arch_try_step_classIM
+#audit_axioms LIFTRVSail.Bridge.try_step_eq_classIM
+#audit_axioms LIFTRVSail.Bridge.stepResult_htif_classIM
+#audit_axioms LIFTRVSail.Bridge.stepIM_sound
+#audit_axioms LIFTRVSail.Bridge.ClassIRun.toClassIMRun
+#audit_axioms LIFTRVSail.Bridge.arch_eq_sail_on_classIM
+#audit_axioms LIFTRVSail.Bridge.sail_loop_on_classIM
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_on_classIM
+#audit_axioms LIFTRVSail.Bridge.fastEngine_eq_sail_on_classIM
+#audit_axioms LIFTRVSail.Bridge.archEngine_eq_sail_on_classIM
+#audit_axioms LIFTRVSail.Bridge.fast_eq_sail_on_classIM
+#audit_axioms LIFTRVSail.Bridge.engine_eq_sail_from_image_classIM
+#audit_axioms LIFTRVSail.Bridge.lift_eq_sail_from_image_classIM

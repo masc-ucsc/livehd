@@ -9,7 +9,8 @@ Kept current: any commit that adds, widens or narrows a theorem, or removes an a
 this section in the same commit. Status on 2026-12-05 (milestones M2.5, G1 and G2; Sail's `loop`
 total since the Sail backend patch 0002; the loader and the start proved, and the end-to-end
 theorem from a program image; since G2, `Arch` = Sail on the `execute` of every `ISem` kind, M
-included).
+included; since M4's first slice, M in the step and run theorems: a run of ClassI and M steps equals
+Sail's, from the step to the end-to-end theorem).
 
 | claim | status | where |
 |---|---|---|
@@ -25,14 +26,15 @@ included).
 | Any `ISem` term, run on `Arch`'s machine and on Sail's state (`sailIface`: Sail's own register, memory and CSR operations) from related states, gives the same outcome and related final states | **proved once, for every term** (G2), by induction on `Stmt` and `Expr` (the ISA-independent `Stmt.run_sim`) from M2.4's `Rel` lemmas, for a term that reads only `misa` among the CSRs, writes none, and whose loads and stores are `MemOK` (aligned, RAM, not a device) where `Arch`'s run reaches them; Sail's frame is unchanged | `Bridge/ISemSail.lean`: `sailSim`, `sail_sim`, `sail_sim_run`; `pass/ISA/Shared/LIFT/ISemSim.lean`: `Stmt.run_sim` |
 | Sail's own `execute`, on each of the 46 kinds, is that kind's `ISem` term run on Sail's state (`sailRun`) | **proved** (G2), under `Rel` and the kind's side condition (`ExecSide`, M2.4's: an even jump or branch target, a `MemOK` load or store; nothing for the others). Sail's code can fail (a register missing from its map, an assertion) and reads registers the terms do not (Zicfilp, FIOM), so the equation needs `Rel`. The 46 proofs are made by a program (`isem_bridge` with Sail's configuration) that is not trusted; the kernel checks each, and the control (built with them) shows the program refuses ADD against SUB's term and LW against LH's | `Bridge/ISemSailTerms.lean`: `sail_semOf_sound`; `Bridge/ISemSailReify.lean` (the configuration, the rewriting lemmas); `pass/ISA/Shared/LIFT/ISemBridge.lean` |
 | **`Arch` equals Sail's `execute` on each of the 46 kinds, M included**: Sail returns `Arch`'s result and a state related to `Arch`'s new machine, frame unchanged (M2.4's `ExecRel`) | **proved** (G2): G1's theorem, the simulation and the per-kind theorem composed. Assumes `Rel` and `ExecSide`. New: the 8 kinds of M (MUL, MULH, MULHSU, MULHU, DIV, DIVU, REM, REMU), with no side condition; M2.4 covers only ClassI. ClassI again on this route (`exec_classI_isem`), except the RV64 shape `LOAD _ _ _ true 4` (LWU), which has no `ISem` row and is never decoded; M2.4's `exec_classI` is unchanged | `Bridge/ISemSailTerms.lean`: `exec_isem`, `exec_M`, `exec_classI_isem` |
+| **`Arch`, every engine with the contract and `lift_run` equal Sail's model on runs of ClassI and M steps** (`ClassIMRun`: each step as in ClassI, below, but the instruction is ClassI or one of the 8 kinds of M), from the step lemma to the end-to-end theorem from a program image | **proved** (M4, first slice). Each statement is its ClassI theorem's with `StepIM`/`ClassIMRun` for `StepI`/`ClassIRun`, under the same assumptions. On M the execute lemma is `exec_M` (G2), the side conditions (`ExecSide`, `MemSide`) are `True`, nothing is stored and the next pc is pc + 4 (`exec_M_nextPC`, `exec_M_htif`). The step and run theorems are proved once for any steps with `StepSound` (each step is `StepOK`: no pending interrupt, `FetchOK`, it retires, the execute lemma from every related state, `nextPC` even; and it leaves HTIF alone); ClassI and ClassI-and-M are its two instances, and every ClassI statement is unchanged. A ClassI run is a ClassI-and-M run (`ClassIRun.toClassIMRun`), and every M instruction the decoder makes is in the class (`decode_MUL_mKind`) | `Bridge/ClassIM.lean`: `try_step_eq_classIM`, `arch_try_step_classIM`, `arch_eq_sail_on_classIM`, `sail_loop_on_classIM`, `engine_eq_sail_on_classIM`, `fastEngine_eq_sail_on_classIM`, `archEngine_eq_sail_on_classIM`, `fast_eq_sail_on_classIM`, `engine_eq_sail_from_image_classIM`, `lift_eq_sail_from_image_classIM`; the generic forms in `Bridge/Step.lean` (`StepOK`, `try_step_of`), `Run.lean` (`StepSound`, `RunOf`, `arch_eq_sail_on_of`, `sail_loop_on_of`), `FastSail.lean` (`engine_eq_sail_on_of`), `EndToEnd.lean` (`lift_eq_sail_from_image_of`) |
 | The same for a misaligned load or store (the terms trap, as `Arch` and Sail do), or one to the CLINT, HTIF, the ROM or no device | **not yet**: `ExecSide`'s `MemOK` excludes them; Sail's `vmem_read`/`vmem_write` on those paths need lemmas of their own (M4) | — |
 | The same on every other instruction (CSR instructions, ECALL, EBREAK, MRET, SRET, WFI, FENCE.I, FENCE.TSO, the reserved fences, illegal and compressed instructions) | **not covered**: `semOf` gives `none`. `ISem` has no statement yet for a read after a write (CSR writes) or for outcomes other than a trap with a value (G2, M4) | — |
 | The compiled `ISem` terms (`Stmt.exec` as native code) agree with `Arch` | **tested**: the 46 terms against `Arch.execute` on 500 random machines each, `semOf`'s dispatch, four wrong pairs caught; the proof step refuses a wrong term | `tests/isem_test.sh` (quick tier, `lift_isem`) |
-| `Arch` equals Sail on every other step: CSR instructions, `ecall`, `ebreak`, `mret`, `wfi`, `fence.i`, every trap, interrupts, HTIF/CLINT/ROM accesses; and a step or a run with M instructions (since G2 each M instruction's `execute` is proved, `exec_M`, but the step and run theorems, `try_step_eq` to `lift_eq_sail_from_image`, still take ClassI steps only) | **tested, not proved** (lockstep against Sail at every step: self-tests, 100 random programs, 63 riscv-tests). Proofs: M4 | `tests/lockstep_test.sh`, `tests/lockstep_riscv_tests.sh` |
+| `Arch` equals Sail on every other step: CSR instructions, `ecall`, `ebreak`, `mret`, `wfi`, `fence.i`, every trap, interrupts, HTIF/CLINT/ROM accesses (a run with one such step is outside `ClassIMRun`; M steps are proved since M4's first slice, above) | **tested, not proved** (lockstep against Sail at every step: self-tests, 100 random programs, 63 riscv-tests). Proofs: M4 | `tests/lockstep_test.sh`, `tests/lockstep_riscv_tests.sh` |
 | Compressed (C) instructions | **not run**: `Arch` and `Fast` stop at the first one (M4) | — |
 | The start: `Arch.init` and Sail's start sequence give related states | **proved** for a Sail state whose registers are at their reset values (`RegsAtReset`) and whose RAM holds the image's memory at every byte; and so for the oracle's own start state with the whole RAM filled (`fill:2097152`, 2 GiB), for an image whose entry is even. What remains: the oracle fills 64 KiB by default (`fill:64`). Its start state is the same on every byte it has and lacks the others, so `Rel` does not hold there; that a run reading only bytes it has is the same run is **tested, not proved** (a read of another byte stops the oracle with an error). The lockstep compares the start at step 0 | `Bridge/Reset.lean`: `startSeq_rel`; `Bridge/OracleStart.lean`: `initRegs_atReset`, `initMem_ram`, `oracle_start_rel` |
 | The loader builds well-formed pages, and their view is the image's memory | **proved** for every image: the pages are well formed (`PagesOK`), and their view is `imageMem img`, the last covering segment's byte at each address below 2^32 (0 where no segment covers it) | `Proof/Loader.lean`: `pagesOf_ok`, `viewMem_pagesOf` |
-| **End to end, from a program image:** if `Arch`'s run from the loaded start is ClassI for `n` steps, `lift_run`'s run (any engine with the contract, through the selector) and Sail's start sequence followed by its generated loop end in related states | **proved**. Assumes: the image's entry is even; `ClassIRun n` from the start (a predicate on `Arch`'s run); Sail starts from the oracle's start state with the whole RAM filled; for Sail's `loop` itself, `n ≤ 2 ^ 62` (its fuel). The rest is the trust base (below) | `Bridge/EndToEnd.lean`: `lift_eq_sail_from_image`, `engine_eq_sail_from_image` |
+| **End to end, from a program image:** if `Arch`'s run from the loaded start is ClassI for `n` steps, `lift_run`'s run (any engine with the contract, through the selector) and Sail's start sequence followed by its generated loop end in related states | **proved**. Assumes: the image's entry is even; `ClassIRun n` from the start (a predicate on `Arch`'s run); Sail starts from the oracle's start state with the whole RAM filled; for Sail's `loop` itself, `n ≤ 2 ^ 62` (its fuel). The rest is the trust base (below). With M instructions too: `lift_eq_sail_from_image_classIM` (`ClassIMRun`, above) | `Bridge/EndToEnd.lean`: `lift_eq_sail_from_image`, `engine_eq_sail_from_image` |
 | Sail's real `loop` (a `while`) is what the theorems speak of | **proved**. LiveHD's patch 0002 of Sail's Lean backend emits every `while` without a termination measure as a total loop with fuel, so there is no copy: `loop` is `loop.while_0` with fuel `2 ^ 62` from `(0, 0)` (`rfl`), and `n ≤ 2 ^ 62` iterations of `loop.while_0` are the start of `loop`'s run. What remains: the fuel. Sail's `while` has no bound, while the Lean `loop` stops after `2 ^ 62` iterations; no run comes near it. Tested too: on 63 riscv-tests, `loop` and `loop.while_0` give the step driver's verdict and `minstret` | `Bridge/Loop.lean`: `loop_eq`, `loop_while_add`, `loop_prefix`; `Bridge/Run.lean`: `sail_loop_on_classI`; `tests/sail_loop_test.sh` |
 | `lift_run` itself: reading the ELF, finding `tohost`, the commit log, printing (the run it calls is proved, above) | **tested, not proved** | `sim/lift_run.lean` |
 | The commit log on every engine (`IsaEngine.logRun`, stepping by `runStats s 1`), and the lockstep harness | **tested, not proved**: whole runs by each path (`run`, `runStats`, `logRun`) end the same and give the same commit log on both engines; `lift_run engine:arch` gives `engine:fast`'s commit log on 63 riscv-tests | `pass/ISA/Shared/LIFT/Engine.lean`, `LIFTRVSail/EngineLockstep.lean`, `tests/engine_lockstep_test.sh`, `tests/engine_riscv_tests.sh` |
@@ -55,6 +57,14 @@ included).
 `fast_eq_sail_on_classI` says nothing about a run with any other step. For example, riscv-tests'
 start-up code (CSR writes, `mret`) is outside it. The M0 speed workloads are inside it, except
 their final stores to `tohost`.
+
+**ClassI and M** (`Bridge/ClassIM.lean`), the class of the `_classIM` theorems: a step is a ClassI
+and M step (`StepIM`) when it is a ClassI step, except that the instruction may also be one of the 8
+kinds of M: MUL, MULH, MULHSU, MULHU, DIV, DIVU, REM, REMU (`classIM`). An M instruction reads two
+registers and writes one; it has no memory access and never traps, so the other conditions are
+ClassI's. `ClassIMRun` asks it of every step of the run. Like ClassI, it says nothing about a run
+with any other step: riscv-tests' rv32um tests start with the same CSR writes and `mret` as the
+others.
 
 **Words used above.**
 - *Pages:* `Fast`'s memory, 2^20 pages of 4 KiB, each a `ByteArray`. A page never written is empty
@@ -91,7 +101,7 @@ their final stores to `tohost`.
 | layer | what | form | state |
 |---|---|---|---|
 | Sail | Sail RISC-V's RV32IMC model, translated to Lean by Sail | executable Lean; hash-map state in a monad; about 58k instructions/s | done (M1, `Sail/`) |
-| `Arch` | the same ISA as a plain model, written for proofs | total functions over `BitVec`, one per Sail function; one `match` decoder | runs, the same as Sail at every step (M2.1, `LIFTRVSail/Arch`); proved equal to Sail on ClassI, the base integer class (M2.4, `LIFTRVSail/Bridge`) |
+| `Arch` | the same ISA as a plain model, written for proofs | total functions over `BitVec`, one per Sail function; one `match` decoder | runs, the same as Sail at every step (M2.1, `LIFTRVSail/Arch`); proved equal to Sail on ClassI, the base integer class (M2.4, `LIFTRVSail/Bridge`), and on ClassI with M (M4) |
 | `Fast` | the simulator | machine words; registers in an `Array UInt32`; memory in `ByteArray` pages; the state passed as arguments of a tail-recursive loop; a fast path for the base-integer and M instructions that do not trap, `Arch`'s own step for the rest | runs, the same as `Arch` at every step (M2.2, `LIFTRVSail/Fast`, `lift_run`); proved equal in M2.3 |
 
 Why not run Sail's model directly: its state is hash maps, its decoder tries 68 patterns in a row,
@@ -209,16 +219,19 @@ it unchanged, and every theorem below keeps it.
 | **`startSeq_rel`** (the start) | for every entry, `tohost`, memory `mem` and Sail state `s0` whose registers are at their reset values (`RegsAtReset s0`) and whose every RAM byte holds `mem`'s, with the entry even: `Oracle.startSeq entry tohost s0 = .ok () s1`, `Rel (Arch.init entry tohost mem) s1`, and `s1.mem = s0.mem` | `Reset` |
 | `initRegs_atReset`, `initMem_ram`, **`oracle_start_rel`** | the oracle's registers (`initRegs`) are at their reset values; with the whole RAM filled (`ramKiB` = 2,097,152 KiB), every RAM byte of the oracle's start memory holds `imageMem img`'s; so Sail's start sequence on `Oracle.startState img ramKiB` ends in a state related to `archStart img tohost`, every engine's start (entry even) | `OracleStart` |
 | **`engine_eq_sail_from_image`**, **`lift_eq_sail_from_image`** (end to end) | for an engine with the contract whose loaded states have its invariant (or the engine `selectEngine name` returns), an image with an even entry, and `ClassIRun n (archStart img tohost)`: `(Oracle.startSeq img.entry tohost >>= fun _ => loop.while_0 n (0, 0)) (Oracle.startState img ramKiB) = .ok (i', 0) s'` with `Rel` between the engine's view after `n` steps (tick count `i'`) and `s'`; the engine ran all `n` steps; and for `n ≤ 2 ^ 62`, Sail's own `loop` after the start sequence passes through `s'` and goes on with the rest of its fuel | `EndToEnd` |
+| `try_step_of`, `arch_try_step_of`; `arch_eq_sail_on_of`, `sail_loop_on_of`, `archRunN_agree_of`, `engine_eq_sail_on_of`, `engine_eq_sail_from_image_of`, `lift_eq_sail_from_image_of` | the step and run theorems once for any steps: the step lemma for a step with `StepOK` (no pending interrupt, `FetchOK`, it retires, Sail's `execute` on its instruction is `Arch`'s from every related state, `nextPC` stays even); the run theorems for a predicate `P` on `Arch`'s machines with `StepSound P` (each `P` step is `StepOK` and leaves HTIF alone), on the runs `RunOf P`. The ClassI theorems above are their instances (`StepI.toStepOK`, `stepI_sound`, `ClassIRun.runOf`), with their statements unchanged | `Step`, `Run`, `FastSail`, `EndToEnd` |
+| **`try_step_eq_classIM`**, `arch_try_step_classIM`, **`arch_eq_sail_on_classIM`**, `sail_loop_on_classIM`, **`engine_eq_sail_on_classIM`**, `fastEngine_…`, `archEngine_…`, `fast_eq_sail_on_classIM`, **`engine_eq_sail_from_image_classIM`**, **`lift_eq_sail_from_image_classIM`** (M4: M in the step and run) | the ClassI theorems' statements with `StepIM`/`ClassIMRun` (the instruction ClassI or M) for `StepI`/`ClassIRun`: the generic theorems' instances for `stepIM_sound`; the execute lemma is `exec_classIM` (`exec_classI`, or G2's `exec_M`) | `ClassIM` |
 
 The decoder lemma covers all 2^30 words with low bits 0b11 (not only ClassI): it splits on the 32
 opcodes and then on the fields each opcode's patterns compare, and evaluates both decoders on each
 case.
 
 **Not proved yet** (M4): Zicsr, ECALL, EBREAK, MRET, WFI, FENCE.I, FENCE.TSO and the reserved fences
-in `execute` (M's `execute` is proved since G2, through `ISem`: `exec_M`, "The bridge through `ISem`"
-below); traps and interrupts in the step; M steps in the step and run theorems; compressed instructions;
-accesses to the CLINT, HTIF and ROM; fetches outside RAM. The relation covers them (it is the
-whole state), so each is new lemmas, not a new relation.
+in `execute` (M is proved: its `execute` since G2, through `ISem`, `exec_M`, "The bridge through
+`ISem`" below; M steps in the step and run theorems since M4's first slice, `ClassIM.lean`); traps
+and interrupts in the step; compressed instructions; accesses to the CLINT, HTIF and ROM; fetches
+outside RAM. The relation covers them (it is the whole state), so each is new lemmas, not a new
+relation.
 
 **Composition with `Fast ⊑ Arch`** (M2.3): `Fast.runN_view` rewrites `Fast.view (Fast.runN ...)`
 into `Arch`'s run; `arch_eq_sail_on_classI` takes `Arch`'s run (`archRunN`, the iterate of
@@ -258,14 +271,15 @@ modules):
 | `DecodeC` | 64 | 32 | MISC-MEM, SYSTEM |
 | `Decode` | 70 | 3.1 | `ext_decode_eq` |
 | `StepBase` | 199 | 4.2 | counters, interrupts, fetch, `tick_clock` |
-| `Step` | 213 | 5.9 | `StepI`, `try_step_eq` |
+| `Step` | 257 | 5.9 | `StepI`, `StepOK`, `try_step_of`, `try_step_eq` |
 | `Loop` | 92 | 6.1 | Sail's generated loop: `loop_eq`, `loop_while_add`, `loop_prefix` (no copy since patch 0002) |
-| `Run` | 146 | 5.8 | `archRunN`, `ClassIRun`, `arch_eq_sail_on_classI`, `sail_loop_on_classI` |
-| `FastSail` | 111 | 3.3 | `archRunN_agree`, `fast_eq_sail_on_classI`: M2.3 composed with M2.4 |
+| `Run` | 221 | 5.8 | `archRunN`, `ClassIRun`, `StepSound`, `RunOf`, `arch_eq_sail_on_of`, `arch_eq_sail_on_classI`, `sail_loop_on_classI` |
+| `FastSail` | 138 | 3.3 | `archRunN_agree`, `engine_eq_sail_on_of`, `fast_eq_sail_on_classI`: M2.3 composed with M2.4 |
 | `Reset` | 637 | 49 | the step lemmas, the start functions, `RegsAtReset`, `startSeq_rel` |
 | `OracleStart` | 141 | 32 | the oracle's registers (27 s: one lookup through 166 inserts per register) and memory, `oracle_start_rel` |
-| `EndToEnd` | 93 | 3.2 | `engine_eq_sail_from_image`, `lift_eq_sail_from_image` |
-| `Audit` | 82 | 2.8 | the gate (56 lines) |
+| `EndToEnd` | 143 | 3.2 | `engine_eq_sail_from_image`, `lift_eq_sail_from_image` (and their `_of` forms) |
+| `ClassIM` | 295 | 1.4 | M4: ClassI and M, `StepIM`, `ClassIMRun`, the step, run, engine and end-to-end theorems for them (measured on an unloaded machine) |
+| `Audit` | 163 | 2.8 | the gate (126 lines) |
 
 A control: `Arch` with SLT and SLTU swapped (a scratch copy) fails `exec_RTYPE` on both, so the
 audit does not build.
@@ -380,8 +394,48 @@ the `ISem` terms, in three parts; `Arch`, Sail, `Rel` and every M2.4 theorem are
   and the control, 8 s); a cold lake build of the bridge's gate, the Sail model included, takes 83 s
   at a 2.6 GiB peak.
 - **Not covered:** a misaligned load or store and an access to a device or to no memory (excluded
-  by `MemOK`), CSR and system instructions (no `ISem` term yet), and M steps in the step and run
-  theorems (`try_step_eq` and what follows still take ClassI steps).
+  by `MemOK`), and CSR and system instructions (no `ISem` term yet). M steps in the step and run
+  theorems are proved since M4's first slice (below).
+
+## M in the step and run theorems (milestone M4, first slice)
+
+G2 proved `Arch` = Sail on M's `execute` (`exec_M`), but the step and run theorems took ClassI
+steps only, through one field, `StepI.classI`. This slice puts M into the whole chain; no existing
+statement or definition changes.
+
+- **One development for any steps.** The class enters the step lemma only through the execute lemma
+  and the even `nextPC`; the run theorems use a step only through the step lemma, `Arch.try_step`'s
+  result and HTIF left alone. These are now proved once, with M2.4's and M2.5's proofs: `StepOK`,
+  `try_step_of`, `arch_try_step_of` (`Step.lean`); `StepSound P`, `RunOf P`, `arch_eq_sail_on_of`,
+  `sail_loop_on_of` (`Run.lean`); `archRunN_agree_of`, `engine_eq_sail_on_of` (`FastSail.lean`);
+  `engine_eq_sail_from_image_of`, `lift_eq_sail_from_image_of` (`EndToEnd.lean`). The ClassI
+  theorems are their instances for `StepI` (`stepI_sound`, `ClassIRun.runOf`).
+- **The class with M** (`Bridge/ClassIM.lean`): `classIM i = classI i || mKind i`; `StepIM` is
+  `StepI` with that class; `ClassIMRun` is `RunOf StepIM`. On M the execute lemma is `exec_M`, with
+  no side condition (`ExecSide` and `MemSide` are `True`); an M instruction writes only `rd`, so
+  `nextPC` stays pc + 4 and HTIF is untouched (`exec_M_nextPC`, `exec_M_htif`). So
+  `stepIM_sound : StepSound StepIM`, and each theorem of the chain is an instance:
+  ```lean
+  theorem try_step_eq_classIM (h : Rel a s) (hs : StepIM a) (n : Nat) :
+      ∃ s', try_step n true s = EStateM.Result.ok false s' ∧ Rel (stepResult a) s' ∧ Frame s s'
+  theorem lift_eq_sail_from_image_classIM {name : String} {b : AnyEngine RefState}
+      (hsel : selectEngine name = .ok b) (img : HDLProof.Run.Image) (tohost : Option Nat)
+      (heven : img.entry % 2 = 0) (n : Nat) (hc : ClassIMRun n (archStart img tohost)) :
+      -- lift_eq_sail_from_image's conclusion, word for word
+  ```
+  and `arch_try_step_classIM`, `arch_eq_sail_on_classIM`, `sail_loop_on_classIM`,
+  `engine_eq_sail_on_classIM`, `fastEngine_eq_sail_on_classIM`, `archEngine_eq_sail_on_classIM`,
+  `fast_eq_sail_on_classIM`, `engine_eq_sail_from_image_classIM`.
+- **The new theorems contain the old ones:** a ClassI run is a ClassI-and-M run
+  (`ClassIRun.toClassIMRun`). The class is not narrower than M as the decoder makes it: each decoded
+  `MUL` has one of the four `mul_op`s `mKind` lists (`decode_MUL_mKind`), and every `DIV` and `REM`
+  is in it.
+- **Cost:** `ClassIM` builds in 1.4 s with lake. Nothing is proved twice, and no new proof unfolds
+  `bind` (the generic forms keep the two top-level unfoldings, of an already computed result, that
+  `sail_loop_on_classI` and `engine_eq_sail_from_image` had). The bridge's gate has 126 lines, each
+  with only the standard axioms.
+- **Not covered:** a run with any step outside ClassI and M: CSR and system instructions, traps,
+  interrupts, device and misaligned accesses, compressed instructions (the rest of M4).
 
 ## The link to the RTL (milestone M3)
 
@@ -445,7 +499,7 @@ step makes (interrupts, the HTIF window, the clock tick).
 | M3a | the generic RTL theorem and its composition lemma; the toy fixture core | |
 | M3b | instance A: PicoRV32 through S, R1-L0 to R1-L5 | |
 | M3c | instance B: `CommitSpec`, its certificate, PicoRV32 through RVFI, a second core | |
-| M4 | RV32IMC: M, Zicsr, Zicntr, Zifencei, C, MRET, WFI, interrupts; the unconditional theorem | M's `execute` proved through `ISem` (G2, `exec_M`); the rest open |
+| M4 | RV32IMC: M, Zicsr, Zicntr, Zifencei, C, MRET, WFI, interrupts; the unconditional theorem | M proved: its `execute` through `ISem` (G2, `exec_M`), and runs with M instructions from the step lemma to the end-to-end theorem (`Bridge/ClassIM.lean`, `lift_eq_sail_from_image_classIM`); the rest open |
 | M5 | speed O2 and O3 | |
 | M6 | checkpoints, the paged-memory default, format documents | |
 
@@ -468,7 +522,7 @@ step makes (interrupts, the HTIF window, the clock tick).
 | `formats/commit_log.md` | the commit log of `lift_run` (Spike's `--log-commits` syntax), the same on every engine, and how it is compared with Spike's and Sail's | — |
 | `../../formats/isa_engine.md` | the engine interface: fields, the selector, the contract and the theorems, the output formats, how to add an engine | — |
 | `LIFTRVSail/SailAudit.lean` | the axiom gate lines of the Sail model's entry points (decoder, `execute`, `try_step`, `loop`, and `loop.while_0`, the fuel loop the backend emits for `loop`'s `while`) and of the oracle's start (`initMem`, `startState`, `startSeq`) | lake |
-| `LIFTRVSail/Bridge/` | the bridge (M2.4): `Arch` equal to Sail's model on ClassI, kernel-only (see "The bridge" below); the start (`Reset.lean`, `OracleStart.lean`) and the end-to-end theorem (`EndToEnd.lean`); the bridge through `ISem` (G2: `ISemSail.lean`, Sail's state as an `ISem` state and the simulation; `ISemSailReify.lean`, the bridge tactic's configuration for Sail; `ISemSailTerms.lean`, Sail's `execute` as each term and `Arch` = Sail on the 46 kinds, M included, with the control); `gen_bridge.py` writes `Gen/Xregs.lean`, the 32-way register lemmas, from one template; `Audit.lean` is its axiom gate | lake |
+| `LIFTRVSail/Bridge/` | the bridge (M2.4): `Arch` equal to Sail's model on ClassI, kernel-only (see "The bridge" below); the start (`Reset.lean`, `OracleStart.lean`) and the end-to-end theorem (`EndToEnd.lean`); the bridge through `ISem` (G2: `ISemSail.lean`, Sail's state as an `ISem` state and the simulation; `ISemSailReify.lean`, the bridge tactic's configuration for Sail; `ISemSailTerms.lean`, Sail's `execute` as each term and `Arch` = Sail on the 46 kinds, M included, with the control); M in the step and run theorems (M4: `ClassIM.lean`); `gen_bridge.py` writes `Gen/Xregs.lean`, the 32-way register lemmas, from one template; `Audit.lean` is its axiom gate | lake |
 | `LIFTRVSail/Oracle/` | `lift_oracle`: the Sail model as a test oracle on an ELF, and its self-test (`Start.lean`: its start memory, start state and start sequence, which the bridge's start theorem names; `Asm.lean`: RV32I, M and Zicsr encoders for programs assembled at test time; `Regs.lean`: generated by `Sail/intake/gen_regs.py`). `lift_lockstep` (`Lockstep.lean`): `Arch` and the Sail model side by side, compared after every step (pc, x1..x31, the privilege, every CSR `Arch` models, HTIF, the bytes each store wrote, and the Sail registers `Arch` takes as constants); its programs (`Programs.lean`: directed self-tests and random programs from a seed) | lake |
 | `tests/` | `sail_oracle_test.sh` (full tier: build, gate, self-test); `oracle_riscv_tests.sh` with `oracle_riscv_tests.tsv` (full tier, `RISCV_TESTS`: 63 riscv-tests, expected verdict, steps, minstret); `lockstep_test.sh` (full tier: the lockstep's control, self-tests, 100 random programs, decoder sweep); `lockstep_riscv_tests.sh` (full tier, `RISCV_TESTS`: the lockstep on the same 63 riscv-tests); `fast_lockstep.lean` (`Fast` against `Arch`, through the engine harness: self-tests, control, random programs, an ELF) with `fast_lockstep_test.sh` (quick tier: natives built, control, self-tests, 100 random programs, an SLT/SLTU mutant of `Fast` that must be caught); `engine_lockstep.lean` (any two engines: self-tests, control, random programs, whole runs, an ELF) with `engine_lockstep_test.sh` (quick tier: the control on both orders, the self-tests with `arch` under test, whole runs of 29 programs, the selector's refusal) and `engine_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run engine:arch` on the 63 riscv-tests, its commit logs against `engine:fast`'s, and `arch` against `fast` step by step); `fast_riscv_tests.sh` (full tier, `RISCV_TESTS`: `lift_run` and the lockstep on the 63 riscv-tests); `fast_diff_test.sh` with `commit_diff.py` (full tier, `RISCV_TESTS`, `SPIKE`, `SAIL_SIM`: commit logs against Spike's and sail_riscv_sim's); `sail_loop_test.sh` (full tier, `RISCV_TESTS`: Sail's generated loop, `lift_oracle loop:sail` and `loop:fuel`, against the oracle's step driver: the same verdict and `minstret`); `bridge_test.sh` (quick tier `--text-only`: `Gen/` is what `gen_bridge.py` makes, and no proof gap in the text; full tier: lake builds `LIFTRVSail.Bridge.Audit`, every gate line with only the standard axioms; since G2 that build includes the bridge through `ISem` and its control, `#isem_bridge_refuses`); `isem_random.lean` with `isem_test.sh` (quick tier, `lift_isem`: the 46 `ISem` terms against `Arch.execute`, native, on 500 random machines each; `semOf`'s dispatch; four wrong pairs that must be caught; the 16 rows that can trap trapped; the proof step, `isem_prove`, refuses SLT against SLTU's term) | — |
 
@@ -547,15 +601,16 @@ $X prog.elf engine:arch                            # the same run on Arch itself
 - Proved in the kernel, with `propext`, `Classical.choice` and `Quot.sound` only: `Fast` equals
   `Arch` at every step (M2.3); `Arch` equals Sail's model on ClassI steps (M2.4); so `Fast` equals
   Sail's model on ClassI runs (M2, `fast_eq_sail_on_classI`); and so does every engine with the
-  contract (M2.5, `engine_eq_sail_on_classI`). The loader (`pagesOf_ok`, `viewMem_pagesOf`) and the
+  contract (M2.5, `engine_eq_sail_on_classI`). The same holds on runs of ClassI and M steps (M4,
+  `engine_eq_sail_on_classIM`, `lift_eq_sail_from_image_classIM`). The loader (`pagesOf_ok`, `viewMem_pagesOf`) and the
   start (`startSeq_rel`, `oracle_start_rel`) are proved too, so the result holds from a program
   image (`lift_eq_sail_from_image`): `lift_run`'s run and Sail's start sequence followed by its loop.
   Not everything from `Fast` to Sail is proved yet: see "What is proved, and what is not" above.
 - What that end-to-end theorem still assumes, besides the trust base below: the image's entry is
-  even; the run is ClassI (`ClassIRun`); Sail starts from the oracle's start state with the whole
-  RAM filled (`fill:2097152`), while the oracle fills 64 KiB by default (the same state on every byte
-  it has; that a run reading only those bytes is the same run is tested, not proved); and, for
-  Sail's `loop` itself, `n ≤ 2 ^ 62`.
+  even; the run is ClassI (`ClassIRun`), or ClassI and M for the `_classIM` form (`ClassIMRun`);
+  Sail starts from the oracle's start state with the whole RAM filled (`fill:2097152`), while the
+  oracle fills 64 KiB by default (the same state on every byte it has; that a run reading only those
+  bytes is the same run is tested, not proved); and, for Sail's `loop` itself, `n ≤ 2 ^ 62`.
 - The theorems speak of Sail's own generated loop. LiveHD's patch 0002 of Sail's Lean backend emits
   every `while` without a termination measure as a total loop with fuel (`loop.while_0`), and
   `Bridge/Loop.lean` proves that `loop` starts with `n` iterations of it. The one difference from
